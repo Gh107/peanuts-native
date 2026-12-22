@@ -108,7 +108,17 @@ public final class ModBuildService extends Service {
         BuildLogShare.remember(this, r.titleId, r.workDir);
         try {
             // a remote APK: the game's build kit, as for its own build (in the cache since that build, or downloaded now: Kits.fetch says why it cannot)
-            Kits.fetch(this, r.titleId, name, (done, total) -> progress(0, "Getting the build kit"), line -> BuildLogShare.line(this, r.titleId, line));
+            boolean hasPnk = PnkStore.installedMeta(this, r.titleId) != null;
+            if (hasPnk && !Kits.manifest(this).containsKey(r.titleId)) {
+                BuildLogShare.line(this, r.titleId, "build kit: " + r.titleId + " is not in the remote manifest; the installed .pnk kit builds the game");
+            } else {
+                try {
+                    Kits.fetch(this, r.titleId, name, (done, total) -> progress(0, "Getting the build kit"), line -> BuildLogShare.line(this, r.titleId, line));
+                } catch (IOException e) {
+                    if (!hasPnk) throw e;
+                    BuildLogShare.line(this, r.titleId, "build kit: none downloaded (" + e.getMessage() + "): the installed .pnk kit of " + r.titleId + " builds the game");
+                }
+            }
             File normalShaders = ModdedBuild.normalShadersDir(r.normalPack);
             Prepare p = new Prepare(this);
             prepare = p;

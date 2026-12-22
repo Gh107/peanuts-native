@@ -211,7 +211,8 @@ final class Overlay {
         if (mem) askMemory();
         if (dot || cpu) readCpu();
         if (dot) { readThermal(); level = level(); note(); }
-        if (bat) readBattery();
+        boolean classic = dev.peanuts.overlay.Hud.classic(ctx);
+        if (bat || !classic) readBattery();   // Pill and Table warn about a hot battery even with its row off
         boolean fresh = (fps || gpu) && Native.fps(rate);
 
         // One short item a line, so that the block fits in the black bar right of the game's 16:9 picture on a wide phone and stays off the game's own HUD
@@ -232,7 +233,7 @@ final class Overlay {
         dev.peanuts.overlay.Hud.generator(gen);   // the table's FG row and the pill's rate name it too
         if (fps && (rate[3] == 1 || rate[3] == 2)) line(s, gen != null ? gen : "FG");
         if (fps && rate[3] < 0) line(s, "no FG");   // the one chosen could not run (the in-game panel's "Now:" line says why)
-        if (gpu && dev.peanuts.overlay.Hud.classic(ctx)) {   // GPU load % and clock (Hud.gpuText)
+        if (gpu && classic) {   // GPU load % and clock (Hud.gpuText)
             String gpuVal = dev.peanuts.overlay.Hud.gpuText(rate[5], fresh);
             if (!gpuVal.isEmpty()) line(s, "GPU " + gpuVal);
         } else if (gpu && fresh && rate[5] >= 0) {
@@ -241,7 +242,7 @@ final class Overlay {
         if (cpu) caps(s);
         if (soc) dev.peanuts.overlay.SocTemp.append(s);   // SoC temperature line (SocTemp)
         if (bat && batLevel >= 0) {
-            float w = Prefs.overlayItem(ctx, "power") && dev.peanuts.overlay.Hud.classic(ctx) ? dev.peanuts.overlay.Hud.power(ctx, charging) : Float.NaN;   // one power reading (Hud.power)
+            float w = Prefs.overlayItem(ctx, "power") && classic ? dev.peanuts.overlay.Hud.power(ctx, charging) : Float.NaN;   // one power reading (Hud.power)
             line(s, (Float.isNaN(batTemp) ? "" : String.format(Locale.ROOT, "%.0f°C ", batTemp)) + batLevel + (charging ? "% ⚡\uFE0E" : "%")
                     + dev.peanuts.overlay.FrameStats.powerText(w, charging));
         }

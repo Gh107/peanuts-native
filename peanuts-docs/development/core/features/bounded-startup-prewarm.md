@@ -19,7 +19,7 @@ The feature splits cleanly into three small, single-responsibility Rust componen
 
 ```mermaid
 flowchart TD
-    A["Startup: pw_start() / vka_pso_watch()"] --> B["total_ram_mb() from /proc/meminfo"]
+    A["Startup: pw_start() / vka_pso_watch()"] --> B["pn_mem_total_mb_cached() from /proc/meminfo"]
     B --> C["pn_pso_prewarm_cap_for_ram(max, explicit, total_mb)"]
     C -->|"< 6144 MiB & unset"| C1["Cap at 4096"]
     C -->|">= 6144 MiB or explicit"| C2["Keep configured cap (default 8192)"]
@@ -116,7 +116,7 @@ Each C call site delegates policy and hashing decisions to Rust while keeping ex
 
 ## Worked Persistence Scenario
 
-1. **Cold launch (4 GiB device, no `DM_VK_PREWARM_MAX` set):** `total_ram_mb()` returns `4096`. `pw_start()` bounds `max` from `8192` to `4096`; `pf_main()` disables background prefetch (`0`). During `g_sw_only` prewarm, if `MemAvailable` drops to `1000` MiB (`< 25%` of `4096` MiB), `pw_main()` stops early and logs the available memory.
+1. **Cold launch (4 GiB device, no `DM_VK_PREWARM_MAX` set):** `pn_mem_total_mb_cached()` returns `4096`. `pw_start()` bounds `max` from `8192` to `4096`; `pf_main()` disables background prefetch (`0`). During `g_sw_only` prewarm, if `MemAvailable` drops to `1000` MiB (`< 25%` of `4096` MiB), `pw_main()` stops early and logs the available memory.
 2. **Prewarm completion:** `vka_pso_prepare_launch()` joins prewarm workers and calls `vka_pso_save(1)`. `save_now()` retrieves the new cache blob, sees `g_pc_blob_hash == 0`, writes it atomically with `fsync`, and records `g_pc_blob_hash = h1` and `g_pc_blob_len = n1`.
 3. **Subsequent identical save:** the game triggers a few already-cached lookups; `g_made` advances past `g_saved_at`, and the saver thread runs `save_now()`. `vkGetPipelineCacheData` returns the exact same bytes and length. `pn_pso_cache_should_save(h1, n1, d, n1, &bh)` returns `false`; `save_now()` updates `g_saved_at = made`, frees `d`, and avoids the flash write and `fsync`.
 4. **Subsequent new pipeline:** a genuinely new pipeline is compiled, altering the cache blob or its byte length. `pn_pso_cache_should_save(h1, n1, d, n2, &bh)` returns `true`, writes the new blob atomically, and updates `g_pc_blob_hash = h2` and `g_pc_blob_len = n2` after `pc_write_atomic()` succeeds.
@@ -161,7 +161,7 @@ Expected behavior across supported backends (all unmeasured on real hardware and
 2. **Failed write retry:** `g_pc_blob_hash` is updated only inside the `if (pc_write_atomic(...))` success branch. If disk space runs out or `fsync` fails, the old hash stays intact so the next save attempts again.
 3. **FNV-1a collision risk:** a 64-bit hash has a theoretical collision probability of roughly $2^{-64}$ per pair of distinct blobs, which is negligible for a single-session cache-write skip heuristic. The worst case of a hypothetical collision is skipping one incremental save until the next pipeline change produces a different blob.
 4. **Empty blob protection:** if `vkGetPipelineCacheData` ever reports `VK_SUCCESS` with `n == 0`, `should_save_blob` returns `(false, prev_hash)` so an existing valid cache file on disk is never truncated.
-5. **Unreadable `/proc/meminfo`:** `total_ram_mb()` and `mem_avail_mb()` return `0` when `/proc/meminfo` cannot be read. Both the RAM-tier cap and the 25% stop check treat `0` as "unknown" and leave defaults untouched.
+5. **Unreadable `/proc/meminfo`:** `pn_mem_total_mb_cached()` and `vka_hal_mem_avail_mb()` return `0` when `/proc/meminfo` cannot be read. Both the RAM-tier cap and the 25% stop check treat `0` as "unknown" and leave defaults untouched.
 6. **Panic containment:** `pn_pso_cache_blob_hash` and `pn_pso_cache_should_save` wrap execution in `std::panic::catch_unwind`, defaulting safely to saving `(true, 0)` on any unexpected panic.
 7. **Watch-counter consistency:** `vka_pso_watch()` applies the same `pn_pso_prewarm_cap_for_ram()` calculation as `pw_start()`, so the UI counter for "records made ahead on the next start" agrees with what `pw_start()` actually builds.
 8. **Interaction with `g_saved_at`:** when `pn_pso_cache_should_save()` skips a redundant write, `save_now()` still sets `g_saved_at = made` so the saver thread does not repeatedly re-query and re-hash the exact same unchanged blob every 20 seconds until another pipeline is actually compiled.

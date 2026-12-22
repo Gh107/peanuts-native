@@ -78,6 +78,7 @@ pub const PACK_ENGINE_VERSION: &str = "peanuts-pack-rust/0.2.1";
 const MAX_NSO_FILE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_SPV_FILE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_INSPECT_SAMPLES: usize = 64;
+const MAX_TRUST_FILE_BYTES: usize = 4 << 20;
 const NSO_MAGIC: [u8; 4] = *b"NSO0";
 
 #[derive(Debug, Serialize)]
@@ -2524,14 +2525,7 @@ pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeVerifyAndFilterFee
         let sig = jstring_to_rust(env, sig_hex)?;
         let pubkey = jstring_to_rust(env, pubkey_hex)?;
         let installed = jstring_to_rust(env, installed_json)?;
-        Ok(feed::verify_and_filter_feed_json(
-            &feed,
-            &sig,
-            &pubkey,
-            &installed,
-            rt_config::PN_EPOCH_FLOOR,
-            rt_config::PN_EPOCH_CURRENT,
-        ))
+        Ok(feed::verify_and_filter_feed_trusted(&feed, &sig, &pubkey, &installed))
     })
 }
 
@@ -2554,7 +2548,7 @@ pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativePlanStreamingOverl
 }
 
 fn opt_byte_array(env: *mut JNIEnv, arr: jbyteArray) -> Result<Option<Vec<u8>>, PnkError> {
-    unsafe { jvm::bytes(env, arr) }.map_err(|e| PnkError::new("jni", format!("read byte[]: {e}")))
+    unsafe { jvm::bytes(env, arr, MAX_TRUST_FILE_BYTES) }.map_err(|e| PnkError::new("jni", format!("read byte[]: {e}")))
 }
 
 /// Loads the app's bundled `.pnk` trust files (`root_keys.toml`, optional `delegations.toml` / `revocations.toml`)

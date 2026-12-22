@@ -4,7 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 /**
- * Smoother next start (experimental; a switch per game in the quick menu's Peanuts tab): while a game runs, Peanuts counts
+ * Smoother next start (Settings › Graphics › Learn shaders while playing for all games, and a switch for this one in the in-game menu): while a game runs, Peanuts counts
  * its stutters and learns the shaders the host had to build during play, so that the next start's shader preparation builds them before play begins and the
  * same hitch does not come twice.
  * <p>
@@ -20,11 +20,11 @@ public final class ShaderWatch {
     /** A number the backend does not know (or there is no backend) */
     public static final int UNKNOWN = -1;
 
-    /** What this session has seen: stutters (the tab's count), shaders learned this session and shaders ready for the next start (the backend's) */
+    /** What this session has seen: stutters (the tab's count), shaders learned this session, ready for the next start, and made ahead at this one (the backend's) */
     public static final class Status {
-        public final int stutters, learned, ready;
+        public final int stutters, learned, ready, ahead;
         public final long lastStutterAt;   // SystemClock.elapsedRealtime of the newest stutter, 0 none
-        Status(int stutters, int learned, int ready, long lastStutterAt) { this.stutters = stutters; this.learned = learned; this.ready = ready; this.lastStutterAt = lastStutterAt; }
+        Status(int stutters, int learned, int ready, int ahead, long lastStutterAt) { this.stutters = stutters; this.learned = learned; this.ready = ready; this.ahead = ahead; this.lastStutterAt = lastStutterAt; }
     }
 
     /** The backend: whether it works for this game (its build, the driver), what it learned this session and what is ready, and learning on or off */
@@ -32,6 +32,7 @@ public final class ShaderWatch {
         boolean available(Context c, String titleId);
         int learned();
         int ready(Context c, String titleId);
+        int ahead();
         void learning(Context c, String titleId, boolean on);
     }
 
@@ -45,11 +46,14 @@ public final class ShaderWatch {
         try { return b != null && b.available(c, titleId); } catch (RuntimeException e) { return false; }
     }
 
-    /** Learning while playing, for this game: off until the player turns it on (an experimental feature); kept in the game's prefs file */
-    public static boolean on(Context c, String titleId) { return prefs(c).getBoolean("learn_" + titleId, false); }
+    /** Learning while playing, for this game: its own choice from the in-game menu, else Settings › Graphics › Learn shaders while playing (PeanutsPrefs.learnShaders) */
+    public static boolean on(Context c, String titleId) { return prefs(c).getBoolean("learn_" + titleId, dev.peanuts.PeanutsPrefs.learnShaders(c)); }
 
+    /** The in-game switch. A choice that is the same as the one for all games is not kept, so the game follows that one again */
     public static void on(Context c, String titleId, boolean on) {
-        prefs(c).edit().putBoolean("learn_" + titleId, on).apply();
+        SharedPreferences.Editor e = prefs(c).edit();
+        if (on == dev.peanuts.PeanutsPrefs.learnShaders(c)) e.remove("learn_" + titleId); else e.putBoolean("learn_" + titleId, on);
+        e.apply();
         Backend b = backend;
         if (b != null) try { b.learning(c, titleId, on); } catch (RuntimeException ignored) { }
     }
@@ -58,11 +62,11 @@ public final class ShaderWatch {
 
     public static Status status(Context c, String titleId) {
         Backend b = backend;
-        int learned = UNKNOWN, ready = UNKNOWN;
+        int learned = UNKNOWN, ready = UNKNOWN, ahead = UNKNOWN;
         if (b != null) {
-            try { learned = b.learned(); ready = b.ready(c, titleId); } catch (RuntimeException ignored) { }
+            try { learned = b.learned(); ready = b.ready(c, titleId); ahead = b.ahead(); } catch (RuntimeException ignored) { }
         }
-        synchronized (ShaderWatch.class) { return new Status(stutters, learned, ready, lastStutterAt); }
+        synchronized (ShaderWatch.class) { return new Status(stutters, learned, ready, ahead, lastStutterAt); }
     }
 
     // ---- Stutters, from the frame times (Bridge.frameTimes, newest last) ----

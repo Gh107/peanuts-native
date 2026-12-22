@@ -10,7 +10,12 @@ public final class ControllerSettingsJvmTest {
 
     public static void main(String[] args) {
         // ---- defaults for a player who never set them
-        check(ControllerSettings.OPACITY == 0.7f && ControllerSettings.SIZE == 1f, "opacity 70 %, size 100 %");
+        check(ControllerSettings.OPACITY == 0.45f && ControllerSettings.SIZE == 1f, "opacity 45 %, size 100 %");
+        check(ControllerSettings.SIZE_LO == 60 && ControllerSettings.SIZE_HI == 250, "the size goes from 60 to 250 %");
+        // a player who set Size, or Spacing and offset, before the default grew on a large screen keeps the size they fitted
+        check(ControllerSettings.sized(java.util.Set.of("scale")) && ControllerSettings.sized(java.util.Set.of("scale@0100152000022000"))
+                && ControllerSettings.sized(java.util.Set.of("spacing_x@landscape")) && ControllerSettings.sized(java.util.Set.of("offset_y@portrait")), "sized by the player");
+        check(!ControllerSettings.sized(java.util.Set.of("opacity", "layout", "grid_size", "shown", "mode")), "other settings do not change a size");
         check(ControllerSettings.FIT && ControllerSettings.GRID && ControllerSettings.HAPTICS && ControllerSettings.BUTTON, "fit, grid, vibrate and the button on");
         check(ControllerSettings.GRID_DP == 16 && java.util.Arrays.binarySearch(ControllerSettings.GRID_SIZES, 16) >= 0, "a 16 dp grid, one of the sizes");
         check(ControllerSettings.shiftKey("offset_y", false).equals("offset_y@portrait") && ControllerSettings.shiftKey("spacing_x", true).equals("spacing_x@landscape"), "a pref per orientation");
@@ -64,6 +69,9 @@ public final class ControllerSettingsJvmTest {
         check(new java.util.HashSet<>(ControllerSettings.owned(keys, "0100152000022000")).equals(java.util.Set.of("opacity@0100152000022000", "stick_r@0100152000022000")),
                 "owned: the game's settings, not its layout, not another game's: " + ControllerSettings.owned(keys, "0100152000022000"));
         check(ControllerSettings.owned(keys, null).isEmpty(), "no game: nothing of its own");
+        check(ControllerSettings.owned(java.util.Set.of("invert_y@0100152000022000", "invert_x"), "0100152000022000").equals(List.of("invert_y@0100152000022000")), "a game's own inverted stick");
+        check(ControllerSettings.invert(false, false) == 0 && ControllerSettings.invert(true, false) == 1 && ControllerSettings.invert(false, true) == 2 && ControllerSettings.invert(true, true) == 3, "the host's bits");
+        check(!ControllerSettings.INVERT && Character.valueOf('b').equals(Pnc.SETTINGS.get("invert_y")) && Character.valueOf('b').equals(Pnc.SETTINGS.get("invert_x")), "off by default, and in a .pnc");
         System.out.println("ok");
     }
 }

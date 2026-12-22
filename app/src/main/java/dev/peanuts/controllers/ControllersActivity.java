@@ -479,7 +479,7 @@ public final class ControllersActivity extends Activity implements InputManager.
             View buttons = item("Buttons", buttonsLine(s), v -> { mode = BUTTONS; render(); });
             list.addView(buttons);
             list.addView(item(s.setUp ? "Set up again" : "Set up", s.setUp ? "Press each button once" : "Not set up yet. Press each button once, about a minute", v -> startWizard(d)));
-            list.addView(item("Sticks", "Dead zone " + PadSetup.percent(s.dzLeft) + " and " + PadSetup.percent(s.dzRight), v -> { mode = STICKS; render(); }));
+            list.addView(item("Sticks", "Dead zone " + PadSetup.percent(s.dzLeft) + " and " + PadSetup.percent(s.dzRight) + (s.invert() == 0 ? "" : ". Right stick inverted"), v -> { mode = STICKS; render(); }));
             rumbleActive = vibrator(d) != null;
             rumbleRow = setting("Rumble", rumbleActive ? PadSetup.RUMBLE_NAMES[s.rumble] : sentOnByAyn(d) ? "Not while the AYN Thor's mapping service passes it on" : "Not on this controller", rumbleActive ? v -> rumble(d) : null);
             list.addView(rumbleRow.view);
@@ -913,7 +913,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         InputDevice d = shown();
         PadSetup s = PadPrefs.get(this, d);
         content.addView(PUi.header(this, PUi.back(this, v -> { mode = PAGE; render(); }), "Sticks", "Player " + (player + 1) + ": " + name(d),
-                PUi.button(this, "Reset", PUi.Kind.QUIET, v -> { PadSetup t = PadPrefs.get(this, d); t.dzLeft = t.dzRight = -1; t.rangeLeft = t.rangeRight = 1; PadPrefs.put(this, d, t); render(); })));
+                PUi.button(this, "Reset", PUi.Kind.QUIET, v -> { PadSetup t = PadPrefs.get(this, d); t.dzLeft = t.dzRight = -1; t.rangeLeft = t.rangeRight = 1; t.invertRightX = t.invertRightY = false; PadPrefs.put(this, d, t); render(); })));
         boolean land = land();
         LinearLayout row = land ? PUi.row(this) : content;
         if (land) { row.setGravity(Gravity.TOP); PUi.add(content, row, 8); }
@@ -937,6 +937,10 @@ public final class ControllersActivity extends Activity implements InputManager.
                 PadSetup t = PadPrefs.get(this, d); if (st == 0) t.rangeLeft = v / 100f; else t.rangeRight = v / 100f; PadPrefs.put(this, d, t);
                 stickViews[st].range = v / 100f; stickViews[st].invalidate();
             }));
+            if (i == 1) {
+                card.addView(invert("Invert up / down", "Up looks down in games", s.invertRightY, on -> { PadSetup t = PadPrefs.get(this, d); t.invertRightY = on; PadPrefs.put(this, d, t); }));
+                card.addView(invert("Invert left / right", "Left looks right in games", s.invertRightX, on -> { PadSetup t = PadPrefs.get(this, d); t.invertRightX = on; PadPrefs.put(this, d, t); }));
+            }
             if (land) {
                 LinearLayout.LayoutParams lp = PUi.weight();
                 if (i == 1) lp.leftMargin = PUi.dp(this, 12);
@@ -946,6 +950,15 @@ public final class ControllersActivity extends Activity implements InputManager.
         PUi.add(content, PUi.small(this, "The dot is your stick right now. Let go of it: the yellow circle should just hold the dot. A bigger circle stops drift, a smaller one reacts "
                 + "sooner. Range: a stick that never reaches its edge gets full tilt sooner with less."), 12);
         second(c -> testHalf(c, d, "Press anything to test it. What you press lights up."));
+    }
+
+    /** A switch of the right stick's card: one axis turned over for games (the circle above keeps showing the stick as it is) */
+    private View invert(String title, String value, boolean on, java.util.function.Consumer<Boolean> set) {
+        PUi.Setting r = setting(title, value, null);
+        r.toggle(this, on, (b, now) -> { set.accept(now); Feel.toggled(b, now); });
+        r.view.setOnClickListener(v -> r.toggle.toggle());
+        r.view.setFocusable(true);
+        return r.view;
     }
 
     private View slider(String label, int value, int min, int max, java.util.function.IntConsumer set) {

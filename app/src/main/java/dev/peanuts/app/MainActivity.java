@@ -84,6 +84,8 @@ public final class MainActivity extends Activity {
         build();
         if (!onHome()) dev.peanuts.ui.PagePlace.restore(saved, pageScroll());   // made again (a fold, dark mode, Android ended the process): the page where it was (dev.peanuts.ui.PagePlace)
         if (saved == null) { setIntent(gated(getIntent())); fromIntent(getIntent()); if (!dev.peanuts.GameReturn.back(this, getIntent())) dev.peanuts.users.WhoPlaysActivity.appOpened(this, getIntent()); /* Home made anew by the app's icon while a game runs (GameReturn); else, opened by the icon, "Who's playing?" first with two users or more (dev.peanuts.users) */ }   // start() reads no_pause from getIntent() too
+        SiteUpload.kickIfWaiting(this);   // a report that waited through a restart goes now (peanuts-native.dev, off unless the build has it)
+        SiteReports.appOpened(this);   // My reports and the account's badges asked again, once a process (off unless the build has it)
         GpuGl.probe(this, () -> { if (!isFinishing() && settingsGame != null) gameSettingsAgain(); });   // the GPU's name and, before any readiness check, the system driver's facts for the recommendations
         Updater.onStart(this);   // the release app: a newer release on GitHub opens the update popup (once per process start: not on a resume or a rotation)
         dev.peanuts.ctl.Ctl.attach(this);   // control commands that waited for this screen run now (they come from dev.peanuts.ctl's own queue, never from this intent)
@@ -372,6 +374,8 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Cancel", null).show());
         rot.value(rotationLabel(Prefs.rotation(this)));
         play.addView(rot.view);
+        play.addView(new Ui.Setting(this, "", "Arrange screens", v -> TouchEditor.arrange(this)).chevron(this)
+                .value("Where the game sits on this screen").view);
         // How a controller opens the in-game panel (PadPanel); the panel opens by touch with a swipe in from the right edge or Back
         Ui.Setting padPanel = new Ui.Setting(this, "🎛️", "Controller: in-game panel", null).chevron(this);
         padPanel.view.setOnClickListener(v -> new dev.peanuts.ui.Sheet(this).setTitle("Open the in-game panel with a controller")
@@ -388,6 +392,8 @@ public final class MainActivity extends Activity {
         perf.addView(ResScale.defaultRow(this).view);   // Resolution scale's default for every game
         perf.addView(new Ui.Setting(this, "🚀", "Use fast cores", null).toggle(this, Prefs.pinThreads(this), (b, on) -> Prefs.pinThreadsDefault(this, on))
                 .value("Keeps the busiest threads off the small cores").view);
+        perf.addView(new Ui.Setting(this, "✨", "Learn shaders while playing", null).toggle(this, dev.peanuts.PeanutsPrefs.learnShaders(this), (b, on) -> dev.peanuts.PeanutsPrefs.learnShaders(this, on))
+                .value("For all games. A game can have its own choice in the in-game menu").view);
         // the Xbox button label swap row is removed (owner 2026-11-26; Prefs.dropXboxSwap)
         upsRow = new Ui.Setting(this, "🔍", "Upscaler", v -> pick("Upscaler", GameUpscaler.MODES, GameUpscaler.mode(this), w -> GameUpscaler.modeDefault(this, w))).chevron(this);
         perf.addView(upsRow.view);
@@ -466,6 +472,18 @@ public final class MainActivity extends Activity {
                 .value("Can this phone run your games?").chevron(this).view);   // (ReadinessActivity.java)
         help.addView(new Ui.Setting(this, "🧪", "Graphics self-test", v -> startActivity(new Intent(this, SelftestActivity.class))).value("Needs no game").chevron(this).view);
         help.addView(new Ui.Setting(this, "📨", "Share log", v -> dev.peanuts.ui.BuildLogUi.shareLog(this, this::shareLog)).value("The newest log").chevron(this).view);   // the newest build instead, when a build log changed after the newest run (Share build log)
+        if (SiteLink.on()) {   // the peanuts-native.dev link and reports (BuildConfig.NX_SITE_LINK, SiteLink): the default user's link, and Send log for it
+            String uid = dev.peanuts.users.UsersPort.defaultUid(this);
+            Ui.Setting site = new Ui.Setting(this, "🔗", "peanuts-native.dev", null).chevron(this);
+            Runnable shown = () -> site.value(SiteLink.rowText(this, uid) + SiteLink.badgeLine(this, uid));
+            site.view.setOnClickListener(v -> SiteLink.tap(this, uid, shown));
+            shown.run();
+            help.addView(site.view);
+            help.addView(new Ui.Setting(this, "📋", "My reports", v -> SiteReports.show(this, uid)).value("Your reports, their replies and fixes to try").chevron(this).view);
+            help.addView(new Ui.Setting(this, "🔔", "Report updates", null).toggle(this, SiteReports.daily(this), (b, on) -> SiteReports.daily(this, on))
+                    .says("A daily check: a notice when a report gets a reply, a review or a fix", "Off").view);
+            help.addView(new Ui.Setting(this, "📤", "Send log", v -> sendLog(uid)).value("A report with the newest log, to peanuts-native.dev").chevron(this).view);
+        }
         help.addView(new Ui.Setting(this, "🧰", "Tester settings", null).toggle(this, Prefs.testerRows(this), (b, on) -> Prefs.testerRows(this, on))
                 .says("Showing the rows made for testing: Advanced resolution, Upscaler and Dynamic resolution", "Hidden: a game with Resolution choices shows just those").view);   // (Prefs.simpleRes)
         if (BuildConfig.NX_RELEASE) {   // a test build always takes adb's commands (Prefs.adbControl); the Peanuts release has the switch too
@@ -549,6 +567,7 @@ public final class MainActivity extends Activity {
         if ((settingsPage || settingsGame != null) && (i.hasExtra("game") || i.hasExtra("add_game") || i.hasExtra("ondevice_dump") || i.hasExtra("ondevice_pause"))) page(false);   // these act on Home's cards
         Ondevice.fromIntent(this, i);   // --es ondevice_dump <dump folder> [--ez ondevice_start true] (Ondevice)
         dev.peanuts.ui.BuildsPage.fromIntent(this, i);   // a build's notification opens the Builds page (dev.peanuts.ui.BuildsPage)
+        siteSendBuild(i);   // a failed build's notification: Send report (BuildService)
         GpuDriver.fromIntent(this, i);   // --es gpu_driver_zip <zip> / --es gpu_driver <name | system>
         if (!BuildConfig.NX_RELEASE && i.getBooleanExtra("release_page_sample", false)) Updater.popup(this, ReleasePage.sample(this));   // test builds: --ez release_page_sample true shows the release page with a sample body
         PackUi.fromIntent(this, i);   // test app: --es pack_title <id> --es pack_export <folder> | --es pack_import <zip or folder>
@@ -1016,6 +1035,13 @@ public final class MainActivity extends Activity {
         CharSequence played = dev.peanuts.launch.PlayTime.line(this, g.titleId); if (played != null) more.addView(new Ui.Setting(this, "⏱️", "Played", null).value(played).view);   // total play time (dev.peanuts.launch.PlayTime)
         if (noProfile == null && Shortcuts.supported(this))
             more.addView(new Ui.Setting(this, "🏠", "Add to home screen", v -> Shortcuts.pin(this, g)).value("A shortcut that starts this game").chevron(this).view);
+        String siteUid = SiteLink.on() ? SiteLink.uidFor(this, g.titleId) : null;
+        java.util.Map<String, String> retest = siteUid == null ? null : SiteReports.dueFor(this, siteUid, g.titleId);   // a fix to try in this app version (My reports)
+        if (retest != null) {
+            Ui.Setting again = new Ui.Setting(this, "🔁", "Try again", null).value("Your report is marked fixed in " + BuildConfig.VERSION_NAME + ": does it work now?").chevron(this);
+            again.view.setOnClickListener(v -> SiteReports.ask(this, siteUid, retest, () -> again.view.setVisibility(View.GONE)));
+            more.addView(again.view);
+        }
         more.addView(new Ui.Setting(this, "📨", "Share log…", v -> dev.peanuts.ui.BuildLogUi.shareLog(this, g.titleId, g.name, null, () -> shareLog(g.titleId))).value("This game's newest run or build").chevron(this).view);   // one row asks which (dev.peanuts.ui.BuildLogUi.shareLog; upstream: Share log, shareLog(g.titleId))
         String lp = Pack.libraryProblem(new File(g.packDir), g.titleId);
         File save = Folders.save(this, g);
@@ -1871,6 +1897,47 @@ public final class MainActivity extends Activity {
     void openLink(String url) {
         try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
         catch (android.content.ActivityNotFoundException e) { error("No app can open " + url); }
+    }
+
+    /** The extras a failed build's Send report carries: the game's title ID and the notification's one-time value (SiteSend.buildNonce). It only opens the sheet; nothing is sent without the player's Send */
+    public static final String SITE_SEND_BUILD = "dev.peanuts.site_send_build", SITE_SEND_NONCE = "dev.peanuts.site_send_nonce";
+
+    private void siteSendBuild(Intent i) {
+        String tid = i == null ? null : i.getStringExtra(SITE_SEND_BUILD);
+        if (tid == null) return;
+        String nonce = i.getStringExtra(SITE_SEND_NONCE);
+        i.removeExtra(SITE_SEND_BUILD);
+        i.removeExtra(SITE_SEND_NONCE);
+        if (!SiteLink.on() || !tid.matches("[0-9A-Fa-f]{16}") || !SiteSend.takeBuildNonce(this, tid, nonce)) return;   // only this app's own notification, once
+        String uid = SiteLink.uidFor(this, tid);
+        if (!SiteSend.offered(uid)) return;
+        SiteSend.Draft d = new SiteSend.Draft();
+        d.uid = uid;
+        d.titleId = tid;
+        d.rating = 1;
+        d.kind = "The game will not build";
+        d.when = "While building";
+        // the summary from the app's own build history, never from the intent (any app can start this screen)
+        dev.peanuts.build.BuildHistory.Record r = dev.peanuts.build.BuildPipeline.history(this).last(tid.toUpperCase(java.util.Locale.ROOT));
+        d.game = r == null ? null : r.name;
+        d.head = "Build summary: " + (r == null ? "no record" : r.result + ", " + r.code + ", step " + r.stage + " at " + r.percent + "%: " + r.message) + "\nPhone: " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + ", Android " + android.os.Build.VERSION.RELEASE + "\n";
+        File log = dev.peanuts.build.BuildLog.file(dev.peanuts.build.BuildLogShare.dir(this), tid);
+        d.log = log.isFile() ? log : null;
+        d.logName = "build-" + tid.toUpperCase(java.util.Locale.ROOT) + ".log";
+        getWindow().getDecorView().post(() -> SiteSend.open(this, d));
+    }
+
+    /** Settings' Send log: a report about the newest run's game, with its log (SiteSend); an unlinked user links first (SiteSend.open) */
+    private void sendLog(String uid) {
+        File log = LogProvider.newest(this);
+        String tid = log == null ? null : log.getName().replaceFirst("-.*", "");
+        if (tid == null || !tid.matches("[0-9A-Fa-f]{16}")) { error("There is no log of a game run yet. Play the game, then send the report."); return; }
+        SiteSend.Draft d = new SiteSend.Draft();
+        d.uid = uid;
+        d.titleId = tid;
+        d.log = log;
+        d.logName = log.getName();
+        SiteSend.open(this, d);
     }
 
     void error(String msg) { new dev.peanuts.ui.Sheet(this).setMessage(msg).setPositiveButton("OK", null).show(); }

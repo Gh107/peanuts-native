@@ -110,6 +110,13 @@ Folded on a phone; tap **Show**. These are for testers; the defaults are the tes
 - **What to expect:** the game's own frame is shown last, so the picture is one game frame behind. The closed-loop pacer (`PnFgPacer`) caps generated frames to panel refresh limits. A game that is limited by the GPU gets no free frames from it: how much it costs on a phone is **not measured yet** in this wiki.
 - **Default:** off; **Flow quality** follows the active HAL backend (`50%` on Mali/Generic, `65%` on Qualcomm Stock / Xclipse RADV, `75%` on Turnip).
 
+## Learn shaders while playing
+
+- **What it does:** remembers the shaders a game uses while you play, so its next start makes them before the game begins. The switch for all games is **Settings** › **Graphics** › **Learn shaders while playing**; the in-game menu's Peanuts tab has one for the running game, which wins.
+- **When to toggle:** leave it on. Turn it off for a game that runs short of memory.
+- **What to expect:** the first start only learns; it stutters less from the second one on. The phone's own Qualcomm driver gains the most. After a change of the GPU driver the game starts from what the last driver learned. The Peanuts tab says how many shaders were ready before the start and how many were new while you played.
+- **Default:** On.
+
 ## Overlay
 
 - **What it does:** a text block over the game: top left the build tag, top right the frame rate and frame time, a **throttle dot** (green, yellow or red), GPU load, clock and time per frame, CPU clock caps, battery temperature and level, and memory. A master switch and one switch per item (Frame rate and frame time, Throttle dot, GPU load, clock and time a frame, CPU clock caps, Battery temperature and level, Build tag, Memory).

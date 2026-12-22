@@ -4,8 +4,8 @@ import java.util.Locale;
 
 /**
  * One controller model's own setup (the Controllers page and its set-up): the layout its face buttons are labelled in, whether A is the button labelled A
- * or the one on the right as on a Switch, its button map (the host's DM_PAD_MAP form, "" for the default), each stick's dead zone and range, and how strong
- * it rumbles. Kept per model (vendor, product, name: two of the same controller share it). Plain Java, so ControllersJvmTest checks it on the JVM.
+ * or the one on the right as on a Switch, its button map (the host's DM_PAD_MAP form, "" for the default), each stick's dead zone and range, whether the
+ * right stick is inverted, and how strong it rumbles. Kept per model (vendor, product, name: two of the same controller share it). Plain Java, so ControllersJvmTest checks it on the JVM.
  */
 public final class PadSetup {
     public static final int UNKNOWN = 0, XBOX = 1, NINTENDO = 2, PLAYSTATION = 3;
@@ -18,6 +18,7 @@ public final class PadSetup {
     public String map = "";                  // DM_PAD_MAP form, "" for the default
     public float dzLeft = -1, dzRight = -1;  // 0..0.9; -1: the default (10 %)
     public float rangeLeft = 1, rangeRight = 1;   // 0.5..1.5
+    public boolean invertRightY, invertRightX;    // the right stick's up / down and left / right, turned over for games
     public int rumble = 2;
     public boolean setUp;                    // the set-up ran to its end
 
@@ -235,15 +236,20 @@ public final class PadSetup {
     /** The layout from the set-up's "press A": the position the controller's A is at (TOP .. LEFT), UNKNOWN for none (symbols: PlayStation) */
     public static int layoutFromA(int pos) { return pos == BOTTOM ? XBOX : pos == RIGHT ? NINTENDO : UNKNOWN; }
 
+    /** The right stick's inverted axes as the host takes them (input_map.h, NXIN_INVERT_RX / NXIN_INVERT_RY): 1 left / right, 2 up / down */
+    public int invert() { return (invertRightX ? 1 : 0) | (invertRightY ? 2 : 0); }
+
+    /** The inverted axes go behind the map, and only when there are any: a setup without them stays as earlier versions wrote it */
     public String encode() {
-        return String.format(Locale.ROOT, "v1;%d;%d;%.2f;%.2f;%.2f;%.2f;%d;%d;%s", layout, aByLabel ? 1 : 0, dzLeft, dzRight, rangeLeft, rangeRight, rumble, setUp ? 1 : 0, map);
+        return String.format(Locale.ROOT, "v1;%d;%d;%.2f;%.2f;%.2f;%.2f;%d;%d;%s", layout, aByLabel ? 1 : 0, dzLeft, dzRight, rangeLeft, rangeRight, rumble, setUp ? 1 : 0, map)
+                + (invert() == 0 ? "" : ";" + invert());
     }
 
     /** A stored setup; the defaults when it cannot be read */
     public static PadSetup decode(String s) {
         PadSetup p = new PadSetup();
         if (s == null || !s.startsWith("v1;")) return p;
-        String[] f = s.split(";", 10);
+        String[] f = s.split(";", 11);
         if (f.length < 10) return p;
         try {
             p.layout = Integer.parseInt(f[1]);
@@ -255,6 +261,9 @@ public final class PadSetup {
             p.rumble = Math.max(0, Math.min(3, Integer.parseInt(f[7])));
             p.setUp = f[8].equals("1");
             p.map = f[9];
+            int inv = f.length > 10 ? Integer.parseInt(f[10]) : 0;
+            p.invertRightX = (inv & 1) != 0;
+            p.invertRightY = (inv & 2) != 0;
         } catch (NumberFormatException e) {
             return new PadSetup();
         }

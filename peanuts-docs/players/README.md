@@ -9,7 +9,7 @@ Using Peanuts Native: setting it up, playing, the settings, and what to do when 
 - Installing the app and building a first game: the README's [Getting started](../../README.md#getting-started), and
   [How do I go from a fresh install to a running game?](faq/getting-started.md#how-do-i-go-from-a-fresh-install-to-a-running-game)
   in the FAQ.
-- The games this version includes, each with its title ID and game update: [Supported games](supported-games.md).
+- The full searchable list of supported games, kit versions, and updates is in [peanuts-kits](https://github.com/davdxpx/peanuts-kits#supported-games); the local list for this release is in [Supported games](supported-games.md).
 - Something went wrong: [Troubleshooting](troubleshooting/README.md).
 
 ## Questions and answers

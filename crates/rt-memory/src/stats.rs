@@ -916,28 +916,37 @@ pub unsafe extern "C" fn pn_mem_format_place_phases(
     .unwrap_or(false)
 }
 
-/// Reads and caches `MemTotal` in MiB from `/proc/meminfo` (0 if unavailable).
+/// `cache`'s value, or `read`'s when it has none; a failed read (0) is not kept, so the next call reads again.
+fn cached_nonzero(cache: &core::sync::atomic::AtomicU64, read: impl FnOnce() -> u64) -> u64 {
+    use core::sync::atomic::Ordering;
+    let v = cache.load(Ordering::Relaxed);
+    if v != 0 {
+        return v;
+    }
+    let v = read();
+    if v != 0 {
+        cache.store(v, Ordering::Relaxed);
+    }
+    v
+}
+
+/// Reads and caches `MemTotal` in MiB from `/proc/meminfo` (0 if unavailable, then read again at the next call).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_total_mb_cached() -> u64 {
-    use core::sync::atomic::{AtomicI64, Ordering};
-    static CACHED: AtomicI64 = AtomicI64::new(-1);
-    let v = CACHED.load(Ordering::Relaxed);
-    if v >= 0 {
-        return v as u64;
-    }
-    let kb = std::fs::read_to_string("/proc/meminfo")
-        .ok()
-        .and_then(|s| {
-            s.lines().find_map(|ln| {
-                ln.strip_prefix("MemTotal:")
-                    .and_then(|rest| rest.split_whitespace().next())
-                    .and_then(|n| n.parse::<i64>().ok())
+    static CACHED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+    cached_nonzero(&CACHED, || {
+        std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|s| {
+                s.lines().find_map(|ln| {
+                    ln.strip_prefix("MemTotal:")
+                        .and_then(|rest| rest.split_whitespace().next())
+                        .and_then(|n| n.parse::<u64>().ok())
+                })
             })
-        })
-        .unwrap_or(0);
-    let mb = if kb > 0 { kb / 1024 } else { 0 };
-    CACHED.store(mb, Ordering::Relaxed);
-    mb as u64
+            .unwrap_or(0)
+            / 1024
+    })
 }
 
 /// Reads `write_bytes:` from `/proc/self/io` (-1 if unavailable).
@@ -984,6 +993,14 @@ pub unsafe extern "C" fn pn_mem_maps_line_of(addr: u64, out: *mut c_char, cap: u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_read_is_not_cached() {
+        let cache = core::sync::atomic::AtomicU64::new(0);
+        assert_eq!(cached_nonzero(&cache, || 0), 0);
+        assert_eq!(cached_nonzero(&cache, || 7), 7);
+        assert_eq!(cached_nonzero(&cache, || 9), 7);
+    }
 
     #[test]
     fn join_reason_and_fileback_kinds_cover_branches() {

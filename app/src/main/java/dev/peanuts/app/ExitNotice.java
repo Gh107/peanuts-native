@@ -166,4 +166,15 @@ final class ExitNotice {
         String s = msg == null ? cls : cls + ": " + msg;
         return s.replace('\n', ' ').replace('\r', ' ');
     }
+
+    static final String SHARE_TAIL = "Share log sends the log of that run, which says more.";
+
+    /** The notice's words when its button is Share or send (peanuts-native.dev or another app) */
+    static String siteWords(String text) { return text.replace(SHARE_TAIL, "Share or send gives the log of that run, which says more, to peanuts-native.dev or another app."); }
+
+    /** A report note from the notice: its first paragraph ("<game>: <what happened>"), at most 300 characters */
+    static String noteOf(String text) {
+        String first = text == null ? "" : text.split("\n\n", 2)[0].trim();
+        return first.isEmpty() ? null : "Game stopped: " + (first.length() > 300 ? first.substring(0, 300) : first);
+    }
 }

@@ -87,6 +87,11 @@ public final class EditorModelJvmTest {
         e.setSize(0, 2); e.setShown(0, false);
         e.reset(0, true);
         check(e.get(0).size == 1 && e.get(0).shown && e.get(0).x == 0.3f, "an added button: size 1, shown, where it is");
+        e.defaultSize = 1.5f;   // a tablet: a button of the player's own and the default's both go back to its size
+        e.reset(0, true);
+        m.defaultSize = 1.5f; m.defaultBand = 0.6f;
+        m.reset(b, true);
+        check(e.get(0).size == 1.5f && m.get(b).equals(Defaults.control("b", true, 0.6f, 1.5f)) && m.get(b).size == 1.5f, "Reset on a large screen");
 
         // ---- which control a touch is on: within reach, the nearest for its size, a hidden one never
         float[] cx = {100, 160, 400}, cy = {100, 100, 400}, r = {50, 20, 0};
@@ -119,6 +124,15 @@ public final class EditorModelJvmTest {
         check(ControlsDoc.ROUND.equals(sm.get(sd).style), "Reset: round again");
         sm.nextStyle(sa); sm.nextStyle(sl);
         check(sm.get(sa).style == null && sm.get(sl).style == null, "a button and a stick have no style");
+        // a cross's Shape: arm width and reach in steps of 10 %, 50 to 150 %, and its centre; Cancel and Reset put them back; a button has none
+        sm.setShape(sd, 0.64f, 2f, 0.1f, true);
+        check(sm.get(sd).arm == 0.6f && sm.get(sd).wide == 1.5f && sm.get(sd).tall == 0.5f && sm.get(sd).centre, "the shape in steps, clamped: " + sm.get(sd).arm + " " + sm.get(sd).wide);
+        sm.openBar(sd); sm.setShape(sd, 1, 1, 1, false); sm.cancelBar();
+        check(sm.get(sd).wide == 1.5f && sm.get(sd).centre, "Cancel puts the shape back");
+        sm.reset(sd, true);
+        check(sm.get(sd).arm == 1 && sm.get(sd).wide == 1 && sm.get(sd).tall == 1 && !sm.get(sd).centre, "Reset: the default shape");
+        sm.setShape(sa, 0.5f, 0.5f, 0.5f, true);
+        check(sm.get(sa).wide == 1 && !sm.get(sa).centre, "a button has no shape");
         // a control's own look (its bar's Look): a colour or none, an opacity 10 to 100 % in steps of 5 or none; Cancel and Reset put them back
         sm.setColor(sa, "#2EB88A"); sm.setOpacity(sa, 0.33f);
         check("#2EB88A".equals(sm.get(sa).color) && sm.get(sa).opacity == 0.35f, "its own color, its opacity in steps of 5 %: " + sm.get(sa).opacity);
@@ -156,6 +170,23 @@ public final class EditorModelJvmTest {
         check(x.get(x.index("dpad")).presses == null, "the D-pad presses its directions only");
         check(ControlsDoc.label(Defaults.control("minus", true)).equals("−") && ControlsDoc.label(Defaults.control("l3", true)).equals("L3")
                 && ControlsDoc.label(Defaults.control("stick_l", true)).isEmpty() && ControlsDoc.label(Defaults.control("home", true)).isEmpty(), "labels as before");
+        // ---- Mode: turbo or a macro, one of them; each Switch button they press takes one of the host's controls
+        EditorModel tm = new EditorModel(Defaults.controls(true), false);
+        int ta = tm.index("a");
+        check(tm.slots() == 15 && tm.setTurbo(ta, 10, 1, false) && tm.get(ta).turbo == 10 && tm.slots() == 15, "turbo on A: its parked A for the A it was");
+        check(tm.setMacro(ta, java.util.List.of(new ControlsDoc.Step(java.util.List.of("a", "b")), new ControlsDoc.Step(java.util.List.of("x"))))
+                && tm.get(ta).turbo == 0 && tm.get(ta).macro.size() == 2 && tm.slots() == 17, "a macro instead: A, B and X parked: " + tm.slots());
+        check(tm.setMacro(ta, java.util.List.of()) && tm.get(ta).macro.size() == 2, "no steps change nothing");
+        check(tm.setTurbo(tm.index("dpad"), 10, 1, false) && tm.get(tm.index("dpad")).turbo == 0, "a button's only");
+        while (tm.add(java.util.List.of("y"), 0.5f, 0.5f) >= 0) { }
+        check(tm.slots() == ControlsDoc.HOST_MAX, "full with the parked ones: " + tm.slots());
+        java.util.List<ControlsDoc.Step> more = java.util.List.of(new ControlsDoc.Step(java.util.List.of("a", "b", "x", "y")));
+        check(!tm.setMacro(ta, more) && tm.get(ta).macro.size() == 2, "no room for one more: put back");
+        check(tm.setTurbo(ta, 5, 10, false) && tm.get(ta).turbo == 5 && tm.get(ta).turboSeconds == 10, "5 in 10 seconds");
+        check(tm.setTurbo(ta, 99, 2, false) && tm.get(ta).turbo == 60 && tm.setTurbo(ta, 1, 99, false) && tm.get(ta).turboSeconds == ControlsDoc.TURBO_SECONDS_MAX, "brought into range");
+        check(tm.setTurbo(ta, 0, 1, true) && tm.get(ta).timed() && tm.get(ta).toggle && tm.setMacro(ta, java.util.List.of(new ControlsDoc.Step(java.util.List.of("a")))) && !tm.get(ta).toggle, "held from tap to tap; a macro ends that");
+        tm.setTurbo(ta, 0, 1, false);
+        check(!tm.get(ta).timed() && tm.get(ta).bits() == 1, "held again");
         System.out.println("ok");
     }
 }

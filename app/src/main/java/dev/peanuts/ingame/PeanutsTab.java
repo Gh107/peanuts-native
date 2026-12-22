@@ -125,7 +125,7 @@ public final class PeanutsTab extends LinearLayout {
         live.add(() -> guardLine.setText(guardText(h)));
 
         // Smoother next start (experimental)
-        addView(head(a, "Smoother next start", "Experimental"));
+        addView(head(a, "Smoother next start", null));
         CheckBox learn = new CheckBox(a);
         learn.setText("Learn shaders while playing");
         learn.setChecked(ShaderWatch.on(a, tid));
@@ -257,6 +257,29 @@ public final class PeanutsTab extends LinearLayout {
         sl.leftMargin = Look.dp(a, 8);
         buttons.addView(export, el);
         buttons.addView(share, sl);
+        // peanuts-native.dev (BuildConfig.NX_SITE_LINK): Send, a report from this session's own file (latest.json is rewritten every minute) and this run's log
+        String uid = dev.peanuts.users.WhoPlays.uid(a.getIntent().getStringExtra(dev.peanuts.users.WhoPlays.EXTRA), dev.peanuts.users.UsersPort.defaultUid(a));
+        if (dev.peanuts.app.SiteSend.offered(uid)) {   // an unlinked user links first (SiteSend.open)
+            TextView send = button(a, "Send", false);
+            send.setOnClickListener(v -> {
+                File f = Session.save();
+                dev.peanuts.app.SiteSend.Draft d = new dev.peanuts.app.SiteSend.Draft();
+                d.uid = uid;
+                d.titleId = tid;
+                try {
+                    org.json.JSONObject j = new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(new File(f.getParentFile(), f.getName().replace(".txt", ".json")).toPath()), java.nio.charset.StandardCharsets.UTF_8));
+                    d.game = j.optString("name", null);   // game_version and fps: SiteSend.fill, from this run's log and session report
+                } catch (java.io.IOException | org.json.JSONException | RuntimeException e) {
+                    android.util.Log.w("peanuts", "session report for Send: " + e.getClass().getSimpleName());   // the report goes without the session's numbers
+                }
+                d.log = dev.peanuts.app.SiteSend.newestLog(a, tid);
+                d.logName = d.log == null ? null : d.log.getName();
+                dev.peanuts.app.SiteSend.open(a, d);
+            });
+            LinearLayout.LayoutParams nl = new LinearLayout.LayoutParams(0, Look.dp(a, 38), 1);
+            nl.leftMargin = Look.dp(a, 8);
+            buttons.addView(send, nl);
+        }
         card.addView(buttons);
         live.add(() -> {
             graph.set(Session.fpsHistory(60));
@@ -327,7 +350,7 @@ public final class PeanutsTab extends LinearLayout {
         String st = "This session: " + s.stutters + (s.stutters == 1 ? " stutter" : " stutters");
         if (!ShaderWatch.available(c, tid)) return st + ". Not available for this game yet.";
         if (!ShaderWatch.on(c, tid)) return st + ". On: the shaders this game uses are made before its next start, so it stutters less.";
-        return st + (s.learned >= 0 ? ", " + s.learned + " shaders learned" : "") + "." + (s.ready > 0 ? " " + s.ready + " are ready for the next start." : "");
+        return st + (s.ahead > 0 ? ", " + s.ahead + " shaders ready before it" : "") + (s.learned >= 0 ? ", " + s.learned + " new ones learned" : "") + "." + (s.ready > 0 ? " " + s.ready + " are ready for the next start." : "");
     }
 
     // ---- Small views in the panel's conventions (PanelPolish styles them) ----

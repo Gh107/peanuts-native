@@ -208,10 +208,11 @@ public final class LibrarySettings {
                 .toggle(a, PeanutsPrefs.betaUpdates(a), (b, on) -> { Feel.toggled(b, on); PeanutsPrefs.betaUpdates(a, on); UpdatePage.betaChanged(a, on); });
         beta.view.setOnClickListener(v -> beta.toggle.toggle());
         card.addView(beta.view);
-        // Build kits (dev.peanuts.build.Kits; SettingsSections puts the row under App › Updates): only an APK that downloads them has the row. An APK that brings
-        // them and takes newer mod kits only has the row Mod kits in its place
+        // Build kits (dev.peanuts.build.Kits, PnkFeedClient; SettingsSections puts the row under App › Updates):
+        // always show Build kits for the .pnk feed and local imports, while keeping Mod kits intact on bundled builds
         if (dev.peanuts.build.Kits.remote()) card.addView(KitsUi.row(a));
         else if (dev.peanuts.build.ModKits.fetches()) card.addView(KitsUi.modRow(a));
+        if (!dev.peanuts.build.Kits.remote()) card.addView(KitsUi.row(a));
         // Smooth Experience (dev.peanuts.smooth; SettingsSections puts the row under App › Extras): its switch (on by default), and right under it, while it is on, one switch
         // per thing it takes away (SmoothItems, all on by default), in a tinted block set in under the switch's title, so they read as its parts. The block
         // is not a row of its own: SettingsPage carries it with the row it follows

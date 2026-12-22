@@ -87,7 +87,9 @@ class Window(unittest.TestCase):
     def test_only_with_a_controller_and_the_setting(self):
         beside = read('dev/peanuts/companion/CompanionBeside.java')
         self.assertIn('return game != null && pad && PeanutsPrefs.beside(game) && Companion.besideFree(game);', beside)
-        self.assertIn('getBoolean("companion_beside", true)', read('dev/peanuts/PeanutsPrefs.java'))
+        prefs = read('dev/peanuts/PeanutsPrefs.java')   # off by default where the on-screen controls are used, on where the device has its own
+        self.assertIn('getBoolean("companion_beside", ownControls())', prefs)
+        self.assertIn('== dev.peanuts.controllers.PadKind.HANDHELD) return true;', body(prefs, 'private static boolean ownControls() {'))
 
 
 class Menus(unittest.TestCase):
@@ -104,6 +106,15 @@ class Menus(unittest.TestCase):
         prefs = read('dev/peanuts/PeanutsPrefs.java')
         self.assertIn('c.getSharedPreferences("peanuts_beside", Context.MODE_MULTI_PROCESS)', prefs)
         self.assertIn('e.commit();', prefs[prefs.index('public static void besideLayout('):])
+
+    def test_arrange_the_picture_alone(self):
+        # without a companion beside it the game's box is there alone, placed by the touch layer (picture@<shape>); Back keeps nothing
+        arrange = read('dev/peanuts/companion/ArrangeScreens.java')
+        self.assertIn('CompanionBeside.on() ? null : CompanionBeside.picture()', arrange)
+        self.assertIn('if (picture != null) { picture.picturePlace(px, py);', body(arrange, 'private void done() {'))
+        self.assertEqual(arrange.count('picture.picturePlace(px, py)'), 1)
+        self.assertIn('if (picture == null) bar.addView(button(c, "Swap"', arrange)
+        self.assertIn('if (picture == null) box(c, 4, "Companion"', arrange)
 
     def test_setting_only_without_a_second_screen(self):
         src = read('dev/peanuts/ui/LibrarySettings.java')

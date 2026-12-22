@@ -618,6 +618,12 @@ fn randomized_fuzz_against_linear_model() {
 
             // Cross-check queries against brute-force model.
             let done = gw.done_snap_locked();
+            // All of memory: the count answers it without a walk.
+            assert_eq!(
+                gw.tbuf_has(),
+                model_tbuf_pending(&model, 0, u64::MAX, done),
+                "tbuf_has mismatch at step {step}"
+            );
             for _ in 0..3 {
                 let qaddr = next_u64() % 0x10000;
                 let qn = (next_u64() % 256) + 1;

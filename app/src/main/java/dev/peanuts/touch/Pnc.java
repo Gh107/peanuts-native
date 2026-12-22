@@ -48,8 +48,8 @@ public final class Pnc {
     private Pnc() {}
 
     public static final int VERSION = 2, MAX_SKINS = 16, MAX_ENTRIES = 1024;
-    /** The file's revision: 1 version 1 (0.2.0), 2 version 2 (0.2.1), 3 unknown fields kept. Raise it with each set of fields added to a release */
-    public static final int REVISION = 3;
+    /** The file's revision: 1 version 1 (0.2.0), 2 version 2 (0.2.1), 3 unknown fields kept, 4 the right stick's inverted directions. Raise it with each set of fields added to a release */
+    public static final int REVISION = 4;
     public static final String ENTRY = "controls.json", SKINS = "skins/", SOURCE = "source";
     /** The player's own editor background (EditorBackdrop's own.jpg), in a file whose setting backdrop is own */
     public static final String BACKDROP = "editor/backdrop.jpg";
@@ -68,8 +68,8 @@ public final class Pnc {
     public static final Map<String, Character> SETTINGS;
     static {
         Map<String, Character> m = new LinkedHashMap<>();
-        String[] f = {"mode", "i", "button", "b", "hide_after", "i", "scale", "f", "opacity", "f", "fit", "b", "haptics", "b", "beside", "b", "stick_l", "s",
-                "stick_r", "s", "swipe", "f", "skin", "s", "grid", "b", "grid_size", "i", "backdrop", "s"};
+        String[] f = {"mode", "i", "button", "b", "hide_after", "i", "scale", "f", "opacity", "f", "fit", "b", "haptics", "b", PressFeel.FEEL, "s", PressFeel.OWN, "s", PressFeel.STRENGTH, "f", "beside", "b", "stick_l", "s",
+                "stick_r", "s", "invert_y", "b", "invert_x", "b", "swipe", "f", "skin", "s", "grid", "b", "grid_size", "i", "backdrop", "s"};
         for (int k = 0; k < f.length; k += 2) m.put(f[k], f[k + 1].charAt(0));
         for (String s : ControllerSettings.SHIFTS) { m.put(ControllerSettings.shiftKey(s, true), 'f'); m.put(ControllerSettings.shiftKey(s, false), 'f'); }
         SETTINGS = Collections.unmodifiableMap(m);

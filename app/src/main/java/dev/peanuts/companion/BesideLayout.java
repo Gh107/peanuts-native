@@ -76,6 +76,12 @@ final class BesideLayout {
         return r;
     }
 
+    /** A picture's place in its free space (0 to 1) let go near an edge or the middle: there */
+    static float snap(float v) {
+        for (float t : new float[] {0, 0.5f, 1}) if (Math.abs(v - t) < 0.06f) return t;
+        return v;
+    }
+
     /** As fractions of the window, for the player's prefs ("x,y,w,h,x,y,w,h" with four decimals) */
     static String save(int[] l, int w, int h) {
         StringBuilder b = new StringBuilder();

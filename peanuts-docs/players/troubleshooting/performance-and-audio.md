@@ -9,7 +9,7 @@ The overlay shows the numbers over the game. It is on unless you turned it off: 
 - The frame rate and the frame time, with a frame time graph and the 1% low.
 - The GPU's time a frame, and the CPU clock: how much of its top clock the processor may use now. A lower figure means the phone holds its processor back, as a hot phone does.
 - The temperature of the hottest CPU or GPU zone: yellow from 70 °C, red from 80 °C.
-- The battery's level, and its temperature once it is warm: yellow above 42 °C, red above 45 °C.
+- The battery's level and temperature. **Pill** and **Table** show the temperature even with **Battery** off when it is above 42 °C. It turns yellow above 42 °C and red above 45 °C.
 - Power draw in watts (in the **Table** style), and memory: the game's and the phone's.
 
 In the **Pill** style a warm temperature shows in colour even when its item is off. In the **Classic** style a throttle dot sums it up: green, yellow, or red when Android reports the phone hot or the main CPU cores are held well below their top clock.

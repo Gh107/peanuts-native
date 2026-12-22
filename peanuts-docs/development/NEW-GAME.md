@@ -1,5 +1,8 @@
 # Adding a game that has no profile yet
 
+> [!NOTE]
+> Game profiles and build kits are now managed in [peanuts-kits](https://github.com/davdxpx/peanuts-kits). Open new game kit pull requests and **Kit in progress** claims there. The steps below remain for reference and for existing profiles in this repository.
+
 [BUILDER.md](BUILDER.md) builds a game whose profile is already in `games/<title ID>/`, and stops with `no profile for <id> in games` otherwise. This page covers that second case. It takes a Switch 1 game with no profile, in Peanuts or in Banana Native, to a pack that plays on the device and a pull request. It was first walked end to end with Kirby's Return to Dream Land Deluxe (`01006B601380E000`, base game only) on macOS and an AYN Thor; see [its note](../../games/01006B601380E000/README.md).
 
 Most of the work is automatic. Two things decide how long it takes:

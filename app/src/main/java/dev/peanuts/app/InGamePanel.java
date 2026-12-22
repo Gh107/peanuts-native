@@ -88,17 +88,17 @@ public final class InGamePanel {
                 menu.close(() -> dev.peanuts.companion.Companion.openHere(a));
             });
             rows.add(companionRow);
-            // Arrange screens, where the game and the companion sit while they share the screen (dev.peanuts.companion.CompanionBeside, with a controller)
-            arrangeRow = new GameMenu.Item("panel", "Arrange screens", false, () -> {
-                String why = dev.peanuts.companion.CompanionBeside.notArrangeable(a);
-                arrangeRow.value(why, false);
-                if (why != null) return;
-                SidePanel open = one();
-                if (open != null) open.close();
-                menu.close(() -> dev.peanuts.companion.ArrangeScreens.open(a));
-            });
-            rows.add(arrangeRow);
         }
+        // Arrange screens, in every game: where its picture sits, and the companion while the two share the screen (dev.peanuts.companion.ArrangeScreens)
+        arrangeRow = new GameMenu.Item("panel", "Arrange screens", false, () -> {
+            String why = dev.peanuts.companion.CompanionBeside.notArrangeable(a);
+            arrangeRow.value(why, false);
+            if (why != null) return;
+            SidePanel open = one();
+            if (open != null) open.close();
+            menu.close(() -> dev.peanuts.companion.ArrangeScreens.open(a));
+        });
+        rows.add(arrangeRow);
         quickRow = new GameMenu.Item("panel", "Quick menu", true, () -> quick(a, true, padOpened));
         rows.add(quickRow);
         int qk = dev.peanuts.PeanutsPrefs.quickKey(a);

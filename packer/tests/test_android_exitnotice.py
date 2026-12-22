@@ -34,6 +34,12 @@ class ExitNotice(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.rstrip('\n').split(' ', 1)[1]
 
+    def test_site_words_and_note(self):
+        text = 'Game: Android closed the game.\\n\\nClose other apps.\\n\\nShare log sends the log of that run, which says more.'
+        self.assertEqual(self.java('site', text), 'Game: Android closed the game.\\n\\nClose other apps.\\n\\nShare or send gives the log of that run, which says more, to peanuts-native.dev or another app.')
+        self.assertEqual(self.java('note', text), 'Game stopped: Game: Android closed the game.')
+        self.assertEqual(self.java('note', ''), 'null')
+
     def test_worker_reduction_requires_a_matching_memory_exit(self):
         for reason, status, reports, expected in (
             (LOW_MEMORY, 0, True, True), (SIGNALED, 9, False, True), (SIGNALED, 9, True, False),

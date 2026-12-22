@@ -48,6 +48,16 @@ static void t_sticks(void) {
     CHECK(rx < DM_STICK_MAX * 0.7 && rx > DM_STICK_MAX * 0.6, "range is at most 1.5: %d", rx);
     nxin_stick_range(0.5f, 0, 0, 0, 0, &lx, &ly); nxin_stick_ex(0.5f, 0, 0, 0, &rx, &ry);
     CHECK(lx == rx, "range 0 (unset) is Android's own: %d %d", lx, rx);
+    // the right stick inverted, one axis at a time and both; the left stick never
+    nxin_pad q = {0}; int32_t nx, ny, ox, oy; nxin_sticks n = {{0.1f, 0.1f}, {0, 0}, {1, 1}};
+    nxin_pad_axis(&q, AA_X, 0.5f); nxin_pad_axis(&q, AA_Y, 0.4f); nxin_pad_axis(&q, AA_Z, 0.5f); nxin_pad_axis(&q, AA_RZ, -0.6f);
+    nxin_pad_out_sticks(&q, &n, &b, &ox, &oy, &nx, &ny);
+    CHECK(nx > 0 && ny > 0, "right and up without invert: %d %d", nx, ny);
+    for (int inv = 1; inv <= 3; inv++) {
+        n.invert = inv; nxin_pad_out_sticks(&q, &n, &b, &lx, &ly, &rx, &ry);
+        CHECK(rx == (inv & NXIN_INVERT_RX ? -nx : nx) && ry == (inv & NXIN_INVERT_RY ? -ny : ny), "invert %d: %d %d from %d %d", inv, rx, ry, nx, ny);
+        CHECK(lx == ox && ly == oy, "invert %d leaves the left stick: %d %d", inv, lx, ly);
+    }
 }
 static void t_pad(void) {
     nxin_pad p = {0}; uint64_t b; int32_t lx, ly, rx, ry;
@@ -126,6 +136,23 @@ static void t_touch(void) {
     CHECK(b == (DM_BTN_RIGHT | DM_BTN_DOWN), "D-pad down-right: %#llx", (unsigned long long)b);
     nxin_touch_event(&t, AM_MOVE, 1, D->x, D->y - D->r * 0.8f); nxin_touch_pad(&t, &b, &lx, &ly, &rx, &ry); CHECK(b == DM_BTN_UP, "slides to up: %#llx", (unsigned long long)b);
     nxin_touch_event(&t, AM_UP, 1, 0, 0);
+    // a cross D-pad's shape: its centre presses too, and its reach across and up and down follows its arms; only a D-pad has one, a new layout is round again
+    int ai = ctl(&t, DM_BTN_A), kept = 0;
+    CHECK(nxin_touch_dpad_shape(&t, ai, 1, 1, 1) == 0 && nxin_touch_dpad_shape(&t, -1, 1, 1, 1) == 0 && t.wide[ai] == 0, "a button takes no shape");
+    CHECK(nxin_touch_dpad_shape(&t, di, 9, 0.1f, 1) == 1 && t.wide[di] == 1.5f && t.tall[di] == 0.5f && t.centre[di] == 1, "the shape is clamped to 0.5-1.5: %.2f %.2f", t.wide[di], t.tall[di]);
+    nxin_touch_event(&t, AM_DOWN, 1, D->x + D->r * 0.15f / a, D->y); nxin_touch_pad(&t, &b, &lx, &ly, &rx, &ry);
+    CHECK(b == DM_BTN_RIGHT, "the centre presses: in the old dead spot, right: %#llx", (unsigned long long)b);
+    nxin_touch_event(&t, AM_MOVE, 1, D->x + D->r * 1.8f / a, D->y); nxin_touch_pad(&t, &b, &lx, &ly, &rx, &ry);
+    CHECK(b == DM_BTN_RIGHT, "a long arm across reaches 1.8 radii: %#llx", (unsigned long long)b);
+    nxin_touch_event(&t, AM_UP, 1, 0, 0);
+    CHECK(nxin_touch_event(&t, AM_DOWN, 1, D->x, D->y - D->r * 0.8f) != 1, "a short arm up and down: 0.8 radii up is off the D-pad");
+    nxin_touch_event(&t, AM_UP, 1, 0, 0);
+    nxin_touch_dpad_shape(&t, di, 1, 1, 0);
+    nxin_touch_event(&t, AM_DOWN, 1, D->x + D->r * 0.15f / a, D->y); nxin_touch_pad(&t, &b, &lx, &ly, &rx, &ry); CHECK(b == 0, "centre off: the dead spot again");
+    nxin_touch_event(&t, AM_UP, 1, 0, 0);
+    nxin_touch_dpad_shape(&t, di, 1.2f, 1.2f, 1);
+    nxin_touch_set_layout(&t, t.c, t.n, &kept);
+    CHECK(kept == t.n && t.wide[di] == 0 && t.centre[di] == 0, "a new layout: round");
     // a letterboxed picture: touches map into it, touches in the bars outside any control are dropped
     t.gx = 0.125f; t.gw = 0.75f;
     nxin_touch_event(&t, AM_DOWN, 2, 0.5f, 0.3f); n = nxin_touch_fingers(&t, f, 16);
@@ -303,6 +330,20 @@ static void t_feel(void) {
     around(&t, D, 30, 0.7f, &x, &y); CHECK(tap(&t, x, y, 0) == (RT | UP), "both: the finger point's diagonal");
     nxin_touch_tune(&t, -5, 400, 7, 9, 1000); CHECK(t.pair == 0 && t.diagonal == 100 && t.dpad_slide == 1 && t.method == NXT_BOTH && t.contact == 300, "clamped");
     nxin_touch_tune(&t, 50, 80, 1, NXT_FINGER_POINT, 10); CHECK(t.contact == 50, "contact at least 50 %%");
+
+    // the right stick turned over for the game: each axis on its own, the left stick and the drawn state as the thumbs are
+    nxin_touch v; nxin_touch_init(&v); int L0 = -1, R0 = -1;
+    for (int i = 0; i < v.n; i++) if (v.c[i].kind == NXT_STICK) { if (v.c[i].stick) R0 = i; else L0 = i; }
+    CHECK(L0 >= 0 && R0 >= 0, "the default layout has both sticks");
+    nxin_touch_event(&v, AM_DOWN, 1, v.c[L0].x, v.c[L0].y); nxin_touch_event(&v, AM_DOWN, 2, v.c[R0].x, v.c[R0].y);
+    nxin_touch_event(&v, AM_MOVE, 1, v.c[L0].x + 0.02f, v.c[L0].y - 0.03f); nxin_touch_event(&v, AM_MOVE, 2, v.c[R0].x + 0.02f, v.c[R0].y - 0.03f);
+    int32_t l0, l1, r0, r1; nxin_touch_pad(&v, &b, &l0, &l1, &r0, &r1); const float sx = v.sx[1], sy = v.sy[1];
+    CHECK(l0 > 0 && l1 > 0 && r0 > 0 && r1 > 0, "both sticks right and up");
+    for (int inv = 0; inv < 4; inv++) {
+        v.invert = inv; nxin_touch_pad(&v, &b, &lx, &ly, &rx, &ry);
+        CHECK(lx == l0 && ly == l1 && rx == (inv & NXIN_INVERT_RX ? -r0 : r0) && ry == (inv & NXIN_INVERT_RY ? -r1 : r1), "invert %d: %d %d %d %d", inv, lx, ly, rx, ry);
+        CHECK(v.sx[1] == sx && v.sy[1] == sy, "invert %d: the drawn stick follows the thumb", inv);
+    }
 
     // an older launcher: no contact size (nxin_touch_event) and no tune, so the default feel; its contact sizes would read 0
     nxin_touch u; nxin_touch_init(&u); nxin_touch_set_layout(&u, c, 9, NULL);

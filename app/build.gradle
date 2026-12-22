@@ -82,6 +82,11 @@ def nxPackEngine = providers.gradleProperty('nxPackEngine').getOrElse(nxConforma
 // Nextendo, one provider of Peanuts Online, is parked while its servers are gone: off unless -PnxNextendo=true (BuildConfig.NEXTENDO). Off, nothing of it shows or starts (dev.peanuts.online.Nextendo.on),
 // the build carries no client ID and the release needs none; the players' stored sign-ins stay as they are, for when it is on again
 def nxNextendo = providers.gradleProperty('nxNextendo').getOrElse('false').toBoolean()
+// The peanuts-native.dev device link and reports (Settings › App › Account, Send report): off unless -PnxSiteLink=true (BuildConfig.NX_SITE_LINK), so nothing of it
+// shows or runs in other builds. The site accepts links only from the release's signing key (key attestation); -PnxSiteUrl=https://... points a test build at a staging site
+def nxSiteLink = providers.gradleProperty('nxSiteLink').getOrElse('false').toBoolean()
+def nxSiteUrl = providers.gradleProperty('nxSiteUrl').getOrElse('https://peanuts-native.dev').trim()
+if (!(nxSiteUrl ==~ /https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?/)) throw new GradleException("nxSiteUrl must be https://<host> with no path, not $nxSiteUrl")
 def nxNextendoClientId = nxNextendo ? providers.gradleProperty('nxNextendoClientId').getOrElse(nxRelease ? (System.getenv('NX_NEXTENDO_CLIENT_ID') ?: '') : '').trim() : ''
 if (nxNextendo && nxRelease && !nxNextendoClientId && !providers.gradleProperty('nxNextendoClientId').isPresent()) throw new GradleException('nxRelease needs the Nextendo client ID: NX_NEXTENDO_CLIENT_ID (or -PnxNextendoClientId=, empty for a release that cannot sign in)')
 if (!(nxNextendoClientId ==~ /(nxc_[A-Za-z0-9_-]{4,64})?/)) throw new GradleException("nxNextendoClientId must be nxc_ followed by letters, digits, _ or -, not $nxNextendoClientId")
@@ -499,6 +504,8 @@ android {
         buildConfigField 'String', 'NX_PEANUTS_ID', "\"$nxPeanutsId\""   // see nxPeanutsId above
         buildConfigField 'String', 'NEXTENDO_CLIENT_ID', "\"$nxNextendoClientId\""   // see nxNextendoClientId above
         buildConfigField 'boolean', 'NEXTENDO', "$nxNextendo"   // see nxNextendo above
+        buildConfigField 'boolean', 'NX_SITE_LINK', "$nxSiteLink"   // see nxSiteLink above
+        buildConfigField 'String', 'NX_SITE_URL', "\"$nxSiteUrl\""
         buildConfigField 'boolean', 'NX_LSFG', "$nxLsfg"
         buildConfigField 'boolean', 'NX_ZEROFG', "$nxZerofg"   // ZeroFG is built in: frame generation runs without a Lossless.dll (see nxZerofg above)
         buildConfigField 'boolean', 'NX_RELEASE', "$nxRelease"   // the Peanuts Native release (adb control is off by default in it, as in a play build: Prefs.adbControl)
@@ -528,11 +535,11 @@ android {
                 def cmakeRustArgs = ["-DPN_RT_HOST_LIB=$nxRustHostLib".toString()]
                 if (nxGenericHost) {
                     arguments(*(['-DNX_GENERIC_HOST=ON', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}"] + cmakeRustArgs))
-                    targets(*(['nxhost', 'nxlaunch', 'nxadreno', 'hook_impl', 'main_hook'] + nxModLibs + (nxApp == 'peanuts' ? ['nximport'] : [])))
+                    targets(*(['nxhost', 'nxlaunch', 'nxadreno', 'hook_impl', 'main_hook'] + nxModLibs + (nxApp == 'peanuts' ? ['nximport', 'pntouch'] : [])))
                 } else {
                     arguments(*(["-DNX_GAMES=${nxGames.join(',')}", '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}"] + cmakeRustArgs))
                     // a host and its shim per game, then the custom GPU drivers' loader and hooks (DM_VK_DRIVER)
-                    targets(*(nxGames.collectMany { ["nxhost_$it".toString(), "nxlaunch_$it".toString()] } + ['nxadreno', 'hook_impl', 'main_hook'] + nxModLibs + (nxApp == 'peanuts' ? ['nximport'] : [])))   // the importer library
+                    targets(*(nxGames.collectMany { ["nxhost_$it".toString(), "nxlaunch_$it".toString()] } + ['nxadreno', 'hook_impl', 'main_hook'] + nxModLibs + (nxApp == 'peanuts' ? ['nximport', 'pntouch'] : [])))   // the importer library
                 }
             }
         }

@@ -14,6 +14,18 @@ public final class StickFloatJvmTest {
     static int pick(int[] taken, float x, float y, int[] modes) { return StickFloat.pick(5, KIND, STICK, CX, CY, R, taken, x, y, modes, 400); }
     static int hit(float x, float y) { return StickFloat.hit(5, KIND, CX, CY, R, x, y); }
 
+    /** The stick's tilt times its time over a swipe of len ms at px pixels a ms, a finger seen at hz, on a 100 px stick: how far the camera turns */
+    private static double turned(int hz, float px, int len) {
+        double sum = 0;
+        long last = 0;
+        for (int i = 1; i * 1000L / hz <= len; i++) {
+            long t = i * 1000L / hz;   // whole ms, as an event's time
+            sum += StickFloat.swipe((t - last) * px, 0, t - last, 100, 1)[0] * (t - last);
+            last = t;
+        }
+        return sum;
+    }
+
     public static void main(String[] a) {
         int[] free = {-1, -1}, leftHeld = {7, -1};
         // Floating (mid 0): ZONE radii around each stick
@@ -68,15 +80,28 @@ public final class StickFloatJvmTest {
         check(pick(free, 100, 300, new int[] {StickFloat.FIXED, StickFloat.FIXED}) == -1, "both Fixed: nothing floats");
         check(StickFloat.mode("floating") == StickFloat.FLOATING && StickFloat.mode("swipe") == StickFloat.SWIPE && StickFloat.mode("nonsense") == StickFloat.FIXED
                 && StickFloat.mode(null) == StickFloat.FIXED, "the layout's names");
-        // swipe: movement since the last event, scaled by the stick's radius and the sensitivity, never past full tilt
-        float[] v = StickFloat.swipe(6, 0, 100, 1);
-        check(Math.abs(v[0] - 0.4f) < 1e-5 && v[1] == 0, "6 px right on a 100 px stick at 1x: 0.4 right (" + v[0] + ")");
-        v = StickFloat.swipe(0, 6, 100, 2);
-        check(Math.abs(v[1] + 0.8f) < 1e-5 && v[0] == 0, "6 px down at 2x: 0.8 down, y up is positive (" + v[1] + ")");
-        v = StickFloat.swipe(30, 40, 100, 1);
+        // swipe: the finger's speed, scaled by the stick's radius and the sensitivity, never past full tilt
+        float[] v = StickFloat.swipe(6, 0, 16, 100, 1);
+        check(Math.abs(v[0] - 0.4167f) < 1e-3 && v[1] == 0, "6 px right in 16 ms on a 100 px stick at 1x: 0.42 right (" + v[0] + ")");
+        v = StickFloat.swipe(0, 6, 16, 100, 2);
+        check(Math.abs(v[1] + 0.8333f) < 1e-3 && v[0] == 0, "6 px down at 2x: 0.83 down, y up is positive (" + v[1] + ")");
+        v = StickFloat.swipe(30, 40, 16, 100, 1);
         check(Math.abs(Math.hypot(v[0], v[1]) - 1) < 1e-5 && Math.abs(v[0] / v[1] + 0.75f) < 1e-5 && v[1] < 0, "a fast swipe: full tilt in its direction");
-        v = StickFloat.swipe(0, 0, 100, 1);
+        v = StickFloat.swipe(0, 0, 16, 100, 1);
         check(v[0] == 0 && v[1] == 0, "no movement: centre");
+        // the same swipe turns the camera as far at every touch rate: 200 px in 1 s, each event's tilt held until the next one (60 Hz's 33 px of tilt x time; dev had 0.42 of it at 144 Hz)
+        double at60 = turned(60, 0.2f, 1000);
+        for (int hz : new int[] {90, 120, 144, 165, 240}) {
+            double at = turned(hz, 0.2f, 1000);
+            check(Math.abs(at / at60 - 1) < 0.05, "a slow swipe turns as far at " + hz + " Hz as at 60 (" + at + ", " + at60 + ")");
+        }
+        // a late event (a busy UI thread) holds more movement over more time: the same tilt
+        check(Math.abs(StickFloat.swipe(3, 0, 16, 100, 1)[0] - StickFloat.swipe(6, 0, 32, 100, 1)[0]) < 1e-5, "two events in one: the same tilt");
+        // the first movement after a rest: its time counts from when the stick went back to its centre, not from when the finger stopped
+        check(StickFloat.swipe(3, 0, 5000, 100, 1)[0] == StickFloat.swipe(3, 0, StickFloat.SWIPE_REST_MS, 100, 1)[0], "after a long rest: as after SWIPE_REST_MS");
+        // two events with one time stamp: no division by zero, never past full tilt
+        v = StickFloat.swipe(1, 0, 0, 100, 1);
+        check(v[0] > 0 && v[0] <= 1, "no time between two events (" + v[0] + ")");
         System.out.println("ok");
     }
 }

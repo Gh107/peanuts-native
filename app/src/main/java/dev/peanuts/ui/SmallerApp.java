@@ -41,7 +41,7 @@ final class SmallerApp {
 
     /** Home's scan (Library.kits): the library's games and the packs of the built ones */
     static void offer(Activity a, List<String> titleIds, Map<String, File> packs) {
-        if (asked || !Kits.remote() || !PeanutsPrefs.setupDone(a) || LayoutChoice.asking()) return;   // one question a start
+        if (asked || !Kits.remote() || !PeanutsPrefs.setupDone(a) || LayoutChoice.asking() || KitsUi.asking()) return;   // one question a start
         int times = prefs(a).getInt("asked", 0);
         if (!due(true, Kits.allowed(a), prefs(a).getBoolean("answered", false), times, packs.values())) return;
         asked = true;

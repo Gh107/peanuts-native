@@ -37,6 +37,8 @@
         android:manageSpaceActivity="dev.peanuts.ui.ClearDataPage"
         android:dataExtractionRules="@xml/data_extraction_rules">
         <service android:name="dev.peanuts.build.KitsAhead" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />   <!-- build kits ready ahead (Settings › App › Build kits) -->
+        <service android:name="dev.peanuts.app.SiteUpload" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />   <!-- the only sender of reports to peanuts-native.dev (BuildConfig.NX_SITE_LINK; its outbox in files/site) -->
+        <service android:name="dev.peanuts.app.SiteReports" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />   <!-- Report updates: the daily check of My reports (BuildConfig.NX_SITE_LINK, off until the player turns it on) -->
         <service android:name="dev.peanuts.GameHold" android:exported="false" android:process=":game" android:foregroundServiceType="mediaPlayback" />   <!-- keeps the game's process in the foreground group while the Thor's lid is closed -->
         <provider android:name="dev.peanuts.online.NextendoProvider" android:authorities="${applicationId}.nextendo" android:exported="false" />   <!-- an online game's beats to Nextendo, made in the launcher's process where the account lives (dev.peanuts.online.OnlineBeat) -->
         <activity android:name="dev.peanuts.companion.CompanionScreen" android:exported="false" android:process=":game" android:taskAffinity="dev.peanuts.companion" android:launchMode="singleInstance" android:excludeFromRecents="true" android:noHistory="true" android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" />   <!-- the companion on the built-in display while Swap screens moved the game (dev.peanuts.screens.Screens, #131) -->
@@ -170,6 +172,13 @@
             android:screenOrientation="sensorLandscape"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" />
+        <!-- A wired controller Peanuts reads itself (UsbPad, UsbAttach): its filter lets Android keep the player's yes, so the controller is not asked about again -->
+        <activity android:name=".UsbAttach" android:exported="true" android:theme="@android:style/Theme.NoDisplay" android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" android:resource="@xml/usb_pads" />
+        </activity>
         <!-- Settings › Controls › On-screen controller, its Colors page, and its layout editor without a game (full screen and turned as a game's window: TouchEditor) -->
         <activity android:name=".TouchPage" android:label="On-screen controller" android:exported="false" android:theme="@style/Theme.Peanuts" />
         <activity android:name=".TouchColors" android:label="Colors" android:exported="false" android:theme="@style/Theme.Peanuts" />

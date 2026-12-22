@@ -1,5 +1,8 @@
 # What a new-game pull request brings
 
+> [!NOTE]
+> Game profiles and build kits are now managed in [peanuts-kits](https://github.com/davdxpx/peanuts-kits). Open new game kit pull requests and **Kit in progress** claims there. This page remains for reference and for existing profiles in this repository.
+
 The rules of a new-game pull request (one game, based on `dev`, what never goes in): [CONTRIBUTING.md](../../CONTRIBUTING.md#a-new-game-pull-request).
 Bringing a game up, step by step: [NEW-GAME.md](NEW-GAME.md). The order to finish its pull request in:
 [08-new-game-pr.md](../agents/08-new-game-pr.md). This page is what the pull request brings.

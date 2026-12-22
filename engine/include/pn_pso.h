@@ -105,6 +105,12 @@
 #define PN_PSO_PREWARM_MIN_AVAIL_PCT 25
 
 /**
+ * What only runs before the last one used is made ahead only while this much more (MiB) than the
+ * memory floor is available, on a driver that holds about 6 MB for each pipeline.
+ */
+#define PN_PSO_PREWARM_OLDER_SPARE_MB 3072
+
+/**
  * A build lasting at least this many milliseconds records its shader in `.heavy`.
  */
 #define PN_PSO_GATE_HEAVY_MS 1000
@@ -247,14 +253,37 @@ typedef struct PnPsoPpcoverEnt {
 } PnPsoPpcoverEnt;
 
 /**
- * Each worker range starts with the pipelines used in previous runs.
+ * Each worker range starts with the pipelines used in previous runs, the last run's first.
  */
 typedef struct PnPrewarmOrder {
     uint32_t count;
     uint32_t mesh;
+    /**
+     * The learned records at the start of the mesh range and of the other one.
+     */
     uint32_t hot_mesh;
     uint32_t hot_other;
+    /**
+     * Those of them the last run used, at the start of each.
+     */
+    uint32_t last_mesh;
+    uint32_t last_other;
 } PnPrewarmOrder;
+
+/**
+ * One entry of the `.hot` file (`pn_sw_ent`).
+ */
+typedef struct PnLearnedPipeline {
+    /**
+     * The prewarm record's hash with bit 0 set.
+     */
+    uint64_t hash;
+    /**
+     * The runs since one last used it: 0 is the last run.
+     */
+    uint8_t age;
+    uint8_t pad[7];
+} PnLearnedPipeline;
 
 /**
  * Gate counters held under the caller's mutex (excluding the asking thread).
@@ -661,6 +690,17 @@ uint32_t *pn_pso_instance_alloc(const uint32_t *w,
                                 size_t errn);
 
 /**
+ * A driver this game has not run on yet has no `.hot` file, and its pipeline cache is empty too:
+ * the newest one of another driver beside the list says what the game uses. Writes its path to
+ * `hot` and the path of its transform feedback file to `tf`; false when there is none or a path
+ * does not fit. Records of the other vertex input form are dropped by the prewarm.
+ *
+ * # Safety
+ * `list` and `own` are NUL-terminated strings; `hot` and `tf` each hold `cap` writable bytes.
+ */
+bool pn_pso_learned_other(const char *list, const char *own, char *hot, char *tf, size_t cap);
+
+/**
  * Return VKA_PW_OK, SHORT, FORMAT or LAYOUT as defined in vka_pwlist.h.
  * # Safety
  * data must cover len readable bytes and out must be writable and disjoint.
@@ -968,18 +1008,37 @@ uint32_t pn_pso_cs_lane_wait_us(uint32_t mem_mb,
                                 uint64_t waited_ms);
 
 /**
- * Order offsets within the mesh and non-mesh ranges, preserving first use
- * within each group. Only the capped prefix is read by prewarm workers.
+ * Order the prewarm list's offsets by what earlier runs used, the last run's records first.
+ * Only the capped prefix is read by prewarm workers.
  * # Safety
- * For nonzero n, offsets and hot are disjoint arrays of n initialized
- * elements. offsets is writable. A null hot means no history is available.
+ * For nonzero n, offsets and hashes (the records' hashes) are disjoint arrays of n initialized
+ * elements, and offsets is writable. learned holds learned_n entries. A null hashes or learned
+ * means no history is available.
  */
 struct PnPrewarmOrder pn_pso_prewarm_order(size_t *offsets,
-                                           const uint8_t *hot,
+                                           const uint64_t *hashes,
                                            uint32_t n,
                                            uint32_t mesh,
                                            uint32_t limit,
-                                           bool only);
+                                           bool only,
+                                           const struct PnLearnedPipeline *learned,
+                                           size_t learned_n);
+
+/**
+ * Whether the record at position `i` of `order` is one an earlier run used.
+ */
+bool pn_pso_prewarm_learned(struct PnPrewarmOrder order, uint32_t i);
+
+/**
+ * Whether the learned record at position `i` is left out to spare memory: the last run did not
+ * use it, so the game may never ask for it, and less than [`PN_PSO_PREWARM_OLDER_SPARE_MB`] over
+ * the floor is available. What the last run used is made again by the game anyway, only later.
+ * An `avail_mb` or `min_avail_mb` of 0 (not known, no floor) spares nothing.
+ */
+bool pn_pso_prewarm_spares(struct PnPrewarmOrder order,
+                           uint32_t i,
+                           uint64_t avail_mb,
+                           uint64_t min_avail_mb);
 
 /**
  * Computes concurrent background compile slots allowed by `avail_mb` and mapping headroom.

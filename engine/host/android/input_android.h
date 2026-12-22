@@ -23,8 +23,8 @@ NXHOST_API bool nxhost_input_axis(int device, int axis, float value);
 NXHOST_API bool nxhost_input_axes(int device, const int *axes, const float *values, int n);
 NXHOST_API void nxhost_input_deadzone(float dz);   // radial stick dead zone, 0..0.9 (default 0.1, or DM_PAD_DEADZONE)
 // One controller's own setup (the launcher's Controllers page), before or after it connects, at once while it plays: its button map (as DM_PAD_MAP; NULL or "": DM_PAD_MAP's),
-// each stick's dead zone (0..0.9, < 0: the default) and range (0.5..1.5, <= 0: 1). Forgotten when the device goes
-NXHOST_API void nxhost_input_device_setup(int device, const char *map, float dz_left, float dz_right, float range_left, float range_right);
+// each stick's dead zone (0..0.9, < 0: the default) and range (0.5..1.5, <= 0: 1), and the right stick's inverted axes (NXIN_INVERT_RX 1 | NXIN_INVERT_RY 2). Forgotten when the device goes
+NXHOST_API void nxhost_input_device_setup(int device, const char *map, float dz_left, float dz_right, float range_left, float range_right, int invert_right);
 // A gamepad's own motion sensors (the launcher reads them with InputDevice.getSensorManager, PadMotion.java): one sample of the device's accelerometer (m/s², Android's specific force)
 // and gyroscope (rad/s) in the controller's frame, as player n's six-axis sensor (dm_motion_set), a rest offset taken off the gyro (pad_motion.h). DM_MOTION_AXES maps the controller's
 // axes to the Switch's, DM_MOTION_LOG=1 logs the result. False when controller motion is off (DM_MOTION=0 or DM_PAD_MOTION=0): the launcher then stops reading the sensors.
@@ -40,6 +40,8 @@ NXHOST_API void nxhost_input_touch2(int action, int id, float x, float y, float 
 // How the on-screen buttons and D-pad feel (nxin_touch_tune in input_map.h): two buttons at once 0-100 % (50), D-pad diagonals 0-100 % (80), D-pad slide (on),
 // method 0 finger point / 1 contact area / 2 both (0), contact size 50-300 % (100). A host without this keeps its own feel
 NXHOST_API void nxhost_touch_tune(int pair, int diagonal, bool dpad_slide, int method, int contact);
+// The on-screen right stick's inverted axes (NXIN_INVERT_RX 1 | NXIN_INVERT_RY 2; 0: none), at once
+NXHOST_API void nxhost_touch_invert(int invert_right);
 // The view's size in pixels and where the game's picture lies in it (normalized; 0, 0, 1, 1 when the picture fills the view)
 NXHOST_API void nxhost_touch_layout(float view_w, float view_h, float pic_x, float pic_y, float pic_w, float pic_h);
 NXHOST_API void nxhost_touch_controls_enable(bool on);   // on by default; off sends every touch to the game (a gamepad is in use, say)
@@ -49,6 +51,9 @@ NXHOST_API void nxhost_touch_controls_state(uint64_t *pressed, int max, float st
 // The launcher's own layout (it draws the controls; the host still decides what each touch drives): n controls in the units above, at most NXT_MAX; n <= 0 or NULL brings
 // the default layout back. Touches held on the old layout are let go. Returns the number of controls now
 NXHOST_API int nxhost_touch_controls_set(const nxhost_touch_control *c, int n);
+// A cross D-pad's shape, after nxhost_touch_controls_set: control i reaches wide radii across and tall up and down (0.5 to 1.5), and with centre its middle presses the
+// direction a touch lies in (no dead spot). False when control i is not a D-pad. A host without this keeps every D-pad round, with the dead spot
+NXHOST_API bool nxhost_touch_dpad_shape(int i, float wide, float tall, bool centre);
 
 // ---- Motion ----
 // The phone's gyro and accelerometer through ASensorManager, at 100 Hz, as player 1's six-axis sensor, and phone shakes as DM_BTN_SHAKE. Start in onResume, stop in onPause.

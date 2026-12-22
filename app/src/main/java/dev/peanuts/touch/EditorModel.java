@@ -18,6 +18,8 @@ public final class EditorModel {
     public boolean grid;
     /** The bottom band of a landscape view the default takes (Defaults.band), 1 = the whole view */
     public float defaultBand = 1f;
+    /** Each control's size in the default (Defaults.size) */
+    public float defaultSize = 1f;
 
     public EditorModel(List<ControlsDoc.Control> start, boolean grid) {
         controls = ControlsDoc.copy(start);
@@ -102,6 +104,16 @@ public final class EditorModel {
         if (ControlsDoc.DPAD.equals(c.kind)) c.style = ControlsDoc.CROSS.equals(c.style) ? ControlsDoc.ROUND : ControlsDoc.CROSS;
     }
 
+    /** The D-pad's shape as a cross: its arm width and its reach across and up and down, each 0.5 to 1.5 in steps of 0.1, and whether its centre presses too; nothing
+     *  for another control */
+    public void setShape(int i, float arm, float wide, float tall, boolean centre) {
+        ControlsDoc.Control c = controls.get(i);
+        if (!ControlsDoc.DPAD.equals(c.kind)) return;
+        c.arm = shape(arm); c.wide = shape(wide); c.tall = shape(tall); c.centre = centre;
+    }
+
+    private static float shape(float v) { return Math.max(ControlsDoc.SHAPE_MIN, Math.min(ControlsDoc.SHAPE_MAX, Math.round(v * 10) / 10f)); }
+
     /** Control i's own colour (#RRGGBB), or null: as the others; anything that is not a colour changes nothing */
     public void setColor(int i, String color) {
         if (color == null || ControlsDoc.isColor(color)) controls.get(i).color = color;
@@ -122,9 +134,20 @@ public final class EditorModel {
         return k;
     }
 
+    /**
+     * How many of the host's controls this screen needs. A timed button (turbo, macro) is the launcher's own, but each Switch button any of them presses takes one
+     * (TouchControls parks it off the view); never less than hostCount, which a version without them sends
+     */
+    public int slots() {
+        int plain = 0;
+        long timed = 0;
+        for (ControlsDoc.Control c : controls) if (c.host()) { if (c.timed()) timed |= c.allBits(); else plain++; }
+        return Math.max(hostCount(), plain + Long.bitCount(timed));
+    }
+
     /** A button of the player's own (extra1, extra2 ...) pressing presses, at (x, y); its index, or -1 at the host's limit or with nothing to press */
     public int add(java.util.List<String> presses, float x, float y) {
-        if (presses == null || presses.isEmpty() || hostCount() >= ControlsDoc.HOST_MAX) return -1;
+        if (presses == null || presses.isEmpty() || slots() >= ControlsDoc.HOST_MAX) return -1;
         int k = 1;
         while (index("extra" + k) >= 0) k++;
         ControlsDoc.Control c = ControlsDoc.control("extra" + k, clamp01(x), clamp01(y));
@@ -141,23 +164,45 @@ public final class EditorModel {
         return true;
     }
 
-    /** What button i presses: one or more Switch buttons (their bits are ORed); nothing to press changes nothing */
-    public void setPresses(int i, java.util.List<String> presses) {
-        ControlsDoc.Control c = controls.get(i);
-        if (!ControlsDoc.BUTTON.equals(c.kind) || presses == null || presses.isEmpty()) return;
-        c.presses = new java.util.ArrayList<>(presses);
+    /** What button i presses: one or more Switch buttons (their bits are ORed); nothing to press changes nothing. False when the host has no room for it (slots) */
+    public boolean setPresses(int i, java.util.List<String> presses) {
+        if (presses == null || presses.isEmpty()) return true;
+        return change(i, c -> c.presses = new java.util.ArrayList<>(presses));
     }
 
-    /** Control i as the default has it (its place, size, presses and mode, shown); an added button keeps its place at size 1 */
+    /** Button i presses times in seconds seconds while it is held (each brought into its range; toggle: from one tap to the next), 0: once, for as long as it is held; a macro goes. False when the host has no room for it (slots) */
+    public boolean setTurbo(int i, int times, int seconds, boolean toggle) {
+        int sec = times <= 0 ? 1 : Math.max(1, Math.min(ControlsDoc.TURBO_SECONDS_MAX, seconds));
+        return change(i, c -> { c.turbo = Math.max(0, Math.min(ControlsDoc.TURBO_MAX * sec, times)); c.turboSeconds = sec; c.toggle = toggle; c.macro = null; });
+    }
+
+    /** A press of button i plays these steps; none changes nothing; turbo goes. False when the host has no room for them (slots) */
+    public boolean setMacro(int i, java.util.List<ControlsDoc.Step> steps) {
+        if (steps == null || steps.isEmpty()) return true;
+        java.util.List<ControlsDoc.Step> s = steps.subList(0, Math.min(steps.size(), ControlsDoc.STEPS_MAX));
+        return change(i, c -> { c.macro = ControlsDoc.steps(s); c.turbo = 0; c.turboSeconds = 1; c.toggle = false; });
+    }
+
+    /** A change to button i (nothing for another control), put back when the screen then needs more of the host's controls than it has */
+    private boolean change(int i, java.util.function.Consumer<ControlsDoc.Control> edit) {
+        if (!ControlsDoc.BUTTON.equals(controls.get(i).kind)) return true;
+        ControlsDoc.Control before = controls.get(i).copy();
+        edit.accept(controls.get(i));
+        if (slots() <= ControlsDoc.HOST_MAX) return true;
+        controls.set(i, before);
+        return false;
+    }
+
+    /** Control i as the default has it (its place, size, presses and mode, shown); an added button keeps its place at the default's size */
     public void reset(int i, boolean landscape) {
-        ControlsDoc.Control c = controls.get(i), d = Defaults.control(c.id, landscape, defaultBand);
-        if (d == null) { c.size = 1; c.shown = true; return; }
+        ControlsDoc.Control c = controls.get(i), d = Defaults.control(c.id, landscape, defaultBand, defaultSize);
+        if (d == null) { c.size = defaultSize; c.shown = true; return; }
         controls.set(i, d);
     }
 
     /** Every control as the default has it */
     public void resetAll(boolean landscape) {
-        controls = Defaults.controls(landscape, defaultBand);
+        controls = Defaults.controls(landscape, defaultBand, defaultSize);
         selected = -1;
     }
 

@@ -12,19 +12,26 @@ package dev.peanuts.build;
  */
 public final class PnkNative {
     private static volatile boolean loaded;
+    private static volatile String missing = "libpeanuts_pack.so is not loaded";
 
     private PnkNative() {}
 
-    /** Loads `libpeanuts_pack.so` once; returns false cleanly on builds packaged without Rust native libs. */
+    /** Loads `libpeanuts_pack.so` once; false when the APK has none ({@link #missing} says why: the kit calls' error and the game's log line show it). */
     public static synchronized boolean load() {
         if (loaded) return true;
         try {
             System.loadLibrary("peanuts_pack");
             loaded = true;
             return true;
-        } catch (UnsatisfiedLinkError ignored) {
+        } catch (UnsatisfiedLinkError e) {
+            missing = "libpeanuts_pack.so is missing from this APK, which every build carries (peanuts-docs/development/rust.md): " + e.getMessage();
             return false;
         }
+    }
+
+    /** Why {@link #load} answered false */
+    static String missing() {
+        return missing;
     }
 
     public static boolean isLoaded() {
@@ -66,7 +73,10 @@ public final class PnkNative {
     /** Extracts a Switch archive (Yaz0, PFS0, RomFS, NUP, SARC) streamingly with path-traversal guards (JSON). */
     public static native String nativeExtractArchive(String archivePath, String outDir, String filter);
 
-    /** Verifies an Ed25519-signed `.pnk` feed manifest and diffs it against installed kits and engine epochs (JSON). */
+    /**
+     * Verifies an Ed25519-signed `.pnk` feed manifest and diffs it against installed kits and engine epochs (JSON).
+     * An empty `pubkeyHex` verifies against the trusted root and unscoped official delegated keys loaded via {@link #nativeSetTrust}.
+     */
     public static native String nativeVerifyAndFilterFeed(
             String feedJson,
             String sigHex,
@@ -81,7 +91,7 @@ public final class PnkNative {
 
     /**
      * Loads the app's `.pnk` trust (bundled `root_keys.toml`, optional root-signed `delegations.toml` / `revocations.toml`) for
-     * every later kit call in this process. A document whose serial is below the given minimum is refused (JSON).
+     * every later kit and feed call in this process. A document whose serial is below the given minimum is refused (JSON).
      */
     public static native String nativeSetTrust(
             byte[] rootKeys,
@@ -198,7 +208,7 @@ public final class PnkNative {
             String sigHex,
             String pubkeyHex,
             String installedJson) {
-        if (feedJson == null || sigHex == null || pubkeyHex == null) {
+        if (feedJson == null || sigHex == null) {
             return "{\"ok\":false,\"error\":\"null feed argument\",\"signature_verified\":false,\"channel\":\"\",\"generated_at\":\"\",\"entries\":[]}";
         }
         if (!load()) return unavailableJson();
@@ -206,7 +216,7 @@ public final class PnkNative {
             return nativeVerifyAndFilterFeed(
                     feedJson,
                     sigHex,
-                    pubkeyHex,
+                    pubkeyHex == null ? "" : pubkeyHex,
                     installedJson == null ? "[]" : installedJson);
         } catch (UnsatisfiedLinkError e) {
             return unavailableJson();
@@ -240,15 +250,13 @@ public final class PnkNative {
     }
 
     private static String unavailableJson() {
-        return "{\"ok\":false,\"code\":\"native_unavailable\",\"error\":\"libpeanuts_pack.so is not loaded in this build\"}";
+        String why = missing.replace("\\", "\\\\").replace("\"", "\\\"").replaceAll("[\\x00-\\x1f]", " ");
+        return "{\"ok\":false,\"code\":\"native_unavailable\",\"error\":\"" + why + "\"}";
     }
 
     /** One line for the game log naming the loaded Rust library, or [RED] when absent. */
     public static String logLine() {
-        try {
-            return "rust: libpeanuts_pack.so " + version();
-        } catch (UnsatisfiedLinkError e) {
-            return "[RED] rust: " + e.getMessage();
-        }
+        String version = version();
+        return version == null ? "[RED] rust: " + missing : "rust: libpeanuts_pack.so " + version;
     }
 }

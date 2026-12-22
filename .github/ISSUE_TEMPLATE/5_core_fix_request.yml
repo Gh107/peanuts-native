@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        A game profile makes a game better than on the console; it should never be what makes the game work. When a game needs a key or a DM_ switch to draw or run correctly, the cause is in the shared core, and this form asks for that fix so every game gets it (peanuts-docs/project/ARCHITECTURE.md). You can keep the key in your profile pull request meanwhile: link this issue in it. The maintainer reads these in the triage pass. Write in English if you can; another language is fine too.
+        A game profile makes a game better than on the console; it should never be what makes the game work. When a game needs a key or a DM_ switch to draw or run correctly, the cause is in the shared core, and this form asks for that fix so every game gets it (peanuts-docs/project/ARCHITECTURE.md). Game profiles and build kits are maintained in [peanuts-kits](https://github.com/davdxpx/peanuts-kits): you can keep the key in your kit pull request meanwhile and link this issue in it. The maintainer reads these in the triage pass. Write in English if you can; another language is fine too.
   - type: input
     id: game
     attributes:
