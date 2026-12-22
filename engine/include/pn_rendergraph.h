@@ -397,7 +397,7 @@
 
 #define PN_RG_UBM_SCAN 8
 
-#define PN_RG_UBL_N 128
+#define PN_RG_UBL_N 512
 
 #define PN_RG_STAGE_DRAW_INDIRECT 2
 
@@ -1070,6 +1070,7 @@ typedef struct PnRgUbQueue {
     int32_t m_next;
     int32_t m_hash;
     uint64_t m_epoch;
+    uint64_t bloom[8];
     struct PnRgUbEntry e[PN_RG_UB_MAX];
 } PnRgUbQueue;
 
@@ -1802,14 +1803,12 @@ bool pn_rg_ub_touched_since(const struct PnRgUbQueue *q,
 
 /**
  * Return the memo slot holding a current shadow of `[addr, addr + size)` for `other`, or -1.
+ * On a clean hit, advances the slot's `seq` to `q.seq` so repeated hits stay inside the log window.
  *
  * # Safety
- * `q` must be null or a valid `PnRgUbQueue`.
+ * `q` must be null or a valid, exclusively borrowed `PnRgUbQueue`.
  */
-int32_t pn_rg_ub_memo_find(const struct PnRgUbQueue *q,
-                           uint64_t addr,
-                           uint64_t size,
-                           uint64_t other);
+int32_t pn_rg_ub_memo_find(struct PnRgUbQueue *q, uint64_t addr, uint64_t size, uint64_t other);
 
 /**
  * Allocate and mark current a memo slot for `(addr, size, other)`, returning its index.
@@ -1945,7 +1944,8 @@ uint32_t pn_rg_ubtrk_prebar(struct PnRgUbTracker *t,
 uint64_t pn_rg_ub_reach(const struct PnRgUbEntry *q, uint32_t n, uint64_t from);
 
 /**
- * Maxwell sizes constant buffers in 256-byte units. Keep the zero-size fallback.
+ * Maxwell sizes constant buffers in 256-byte units, capped at Maxwell's 64 KiB maximum.
+ * Keeps the zero-size fallback and respects smaller device limits.
  */
 uint64_t pn_rg_ub_bind_size(uint64_t size, uint64_t limit, bool round);
 

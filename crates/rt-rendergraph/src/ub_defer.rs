@@ -10,7 +10,7 @@ use crate::ubtrk::{PnRgUbEntry, PnRgUbRange};
 pub const PN_RG_UB_MAX: usize = 256;
 pub const PN_RG_UBM_N: usize = 512;
 pub const PN_RG_UBM_SCAN: usize = 8;
-pub const PN_RG_UBL_N: usize = 128;
+pub const PN_RG_UBL_N: usize = 512;
 
 /// One shadow memo slot tracking a reconstructed uniform buffer range `[addr, addr + size)`.
 #[repr(C)]
@@ -36,13 +36,104 @@ pub struct PnRgUbQueue {
     pub m_next: i32,
     pub m_hash: i32,
     pub m_epoch: u64,
+    pub bloom: [u64; 8],
     pub e: [PnRgUbEntry; PN_RG_UB_MAX],
 }
 
 #[inline]
 fn memo_slot(addr: u64, size: u64, other: u64) -> usize {
     let h = (addr ^ size.rotate_left(24) ^ other.rotate_left(48)).wrapping_mul(0x9E3779B97F4A7C15);
-    (h >> 55) as usize
+    ((h >> 55) as usize) & !3
+}
+
+#[inline]
+fn bloom_word_bits(start: usize, end_incl: usize) -> u64 {
+    let width = end_incl - start + 1;
+    if width >= 64 {
+        !0u64
+    } else {
+        ((1u64 << width) - 1) << start
+    }
+}
+
+#[inline]
+fn bloom_range_set(bloom: &mut [u64; 8], lo: usize, hi: usize) {
+    let w0 = lo >> 6;
+    let w1 = hi >> 6;
+    let lo_b = lo & 63;
+    let hi_b = hi & 63;
+    if w0 == w1 {
+        bloom[w0] |= bloom_word_bits(lo_b, hi_b);
+    } else {
+        bloom[w0] |= bloom_word_bits(lo_b, 63);
+        for w in &mut bloom[(w0 + 1)..w1] {
+            *w = !0u64;
+        }
+        bloom[w1] |= bloom_word_bits(0, hi_b);
+    }
+}
+
+#[inline]
+fn bloom_range_any(bloom: &[u64; 8], lo: usize, hi: usize) -> bool {
+    let w0 = lo >> 6;
+    let w1 = hi >> 6;
+    let lo_b = lo & 63;
+    let hi_b = hi & 63;
+    if w0 == w1 {
+        (bloom[w0] & bloom_word_bits(lo_b, hi_b)) != 0
+    } else {
+        if (bloom[w0] & bloom_word_bits(lo_b, 63)) != 0 {
+            return true;
+        }
+        for &w in &bloom[(w0 + 1)..w1] {
+            if w != 0 {
+                return true;
+            }
+        }
+        (bloom[w1] & bloom_word_bits(0, hi_b)) != 0
+    }
+}
+
+#[inline]
+fn bloom_add(bloom: &mut [u64; 8], addr: u64, size: u64) {
+    if size == 0 {
+        return;
+    }
+    let b0 = addr >> 8;
+    let b1 = addr.saturating_add(size - 1) >> 8;
+    let span = b1.saturating_sub(b0);
+    if span >= 512 {
+        *bloom = [!0u64; 8];
+        return;
+    }
+    let s0 = (b0 as usize) & 511;
+    let e0 = s0 + (span as usize) + 1;
+    if e0 <= 512 {
+        bloom_range_set(bloom, s0, e0 - 1);
+    } else {
+        bloom_range_set(bloom, s0, 511);
+        bloom_range_set(bloom, 0, e0 - 513);
+    }
+}
+
+#[inline]
+fn bloom_may_hit(bloom: &[u64; 8], addr: u64, size: u64) -> bool {
+    if size == 0 {
+        return false;
+    }
+    let b0 = addr >> 8;
+    let b1 = addr.saturating_add(size - 1) >> 8;
+    let span = b1.saturating_sub(b0);
+    if span >= 512 {
+        return true;
+    }
+    let s0 = (b0 as usize) & 511;
+    let e0 = s0 + (span as usize) + 1;
+    if e0 <= 512 {
+        bloom_range_any(bloom, s0, e0 - 1)
+    } else {
+        bloom_range_any(bloom, s0, 511) || bloom_range_any(bloom, 0, e0 - 513)
+    }
 }
 
 #[inline]
@@ -127,6 +218,7 @@ pub unsafe extern "C" fn pn_rg_ub_reset(q: *mut PnRgUbQueue) {
     q.n = 0;
     q.lo = 0;
     q.hi = 0;
+    q.bloom = [0; 8];
     q.m_epoch = q.m_epoch.wrapping_add(1);
 }
 
@@ -163,12 +255,13 @@ pub unsafe extern "C" fn pn_rg_ub_touched_since(
 }
 
 /// Return the memo slot holding a current shadow of `[addr, addr + size)` for `other`, or -1.
+/// On a clean hit, advances the slot's `seq` to `q.seq` so repeated hits stay inside the log window.
 ///
 /// # Safety
-/// `q` must be null or a valid `PnRgUbQueue`.
+/// `q` must be null or a valid, exclusively borrowed `PnRgUbQueue`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_rg_ub_memo_find(
-    q: *const PnRgUbQueue,
+    q: *mut PnRgUbQueue,
     addr: u64,
     size: u64,
     other: u64,
@@ -176,24 +269,26 @@ pub unsafe extern "C" fn pn_rg_ub_memo_find(
     if q.is_null() {
         return -1;
     }
-    // SAFETY: caller guarantees `q` is valid.
-    let q = unsafe { &*q };
+    // SAFETY: caller guarantees `q` is valid and unaliased.
+    let q = unsafe { &mut *q };
     let (i0, n) = if q.m_hash != 0 {
-        (memo_slot(addr, size, other), 1)
+        (memo_slot(addr, size, other), 4)
     } else {
         (0, PN_RG_UBM_SCAN)
     };
     let cur = q.m_epoch.wrapping_add(1);
     for i in i0..i0 + n {
-        let m = &q.m[i];
-        // SAFETY: `q` is valid.
-        if m.valid == cur
-            && m.addr == addr
-            && m.size == size
-            && m.other == other
-            && !unsafe { pn_rg_ub_touched_since(q, m.seq, addr, size) }
-        {
-            return i as i32;
+        let (valid, m_addr, m_size, m_other, m_seq) = {
+            let m = &q.m[i];
+            (m.valid, m.addr, m.size, m.other, m.seq)
+        };
+        if valid == cur && m_addr == addr && m_size == size && m_other == other {
+            // SAFETY: `q` is valid and `pn_rg_ub_touched_since` only reads it.
+            let touched = unsafe { pn_rg_ub_touched_since(q, m_seq, addr, size) };
+            if !touched {
+                q.m[i].seq = q.seq;
+                return i as i32;
+            }
         }
     }
     -1
@@ -215,8 +310,29 @@ pub unsafe extern "C" fn pn_rg_ub_memo_put(
     }
     // SAFETY: caller guarantees `q` is valid and unaliased.
     let q = unsafe { &mut *q };
+    let cur = q.m_epoch.wrapping_add(1);
     let i = if q.m_hash != 0 {
-        memo_slot(addr, size, other)
+        let i0 = memo_slot(addr, size, other);
+        let mut pick: Option<usize> = None;
+        let mut free: Option<usize> = None;
+        let mut oldest = i0;
+        let mut oldest_age = q.seq.wrapping_sub(q.m[i0].seq);
+        for idx in i0..i0 + 4 {
+            let m = &q.m[idx];
+            if m.valid == cur && m.addr == addr && m.size == size && m.other == other {
+                pick = Some(idx);
+                break;
+            }
+            if m.valid != cur && free.is_none() {
+                free = Some(idx);
+            }
+            let age = q.seq.wrapping_sub(m.seq);
+            if age > oldest_age {
+                oldest = idx;
+                oldest_age = age;
+            }
+        }
+        pick.or(free).unwrap_or(oldest)
     } else {
         let idx = (q.m_next as usize) % PN_RG_UBM_SCAN;
         q.m_next = ((idx + 1) % PN_RG_UBM_SCAN) as i32;
@@ -227,7 +343,7 @@ pub unsafe extern "C" fn pn_rg_ub_memo_put(
         size,
         seq: q.seq,
         other,
-        valid: q.m_epoch.wrapping_add(1),
+        valid: cur,
         clean: 0,
     };
     i as i32
@@ -250,7 +366,7 @@ pub unsafe extern "C" fn pn_rg_ub_memo_prev(
     // SAFETY: caller guarantees `q` is valid.
     let q = unsafe { &*q };
     let (i0, n) = if q.m_hash != 0 {
-        (memo_slot(addr, size, other), 1)
+        (memo_slot(addr, size, other), 4)
     } else {
         (0, PN_RG_UBM_SCAN)
     };
@@ -312,6 +428,9 @@ pub unsafe extern "C" fn pn_rg_ub_overlaps(q: *const PnRgUbQueue, addr: u64, siz
     if q.n <= 0 || size == 0 || b <= q.lo || addr >= q.hi {
         return false;
     }
+    if !bloom_may_hit(&q.bloom, addr, size) {
+        return false;
+    }
     let count = (q.n as usize).min(PN_RG_UB_MAX);
     for e in &q.e[..count] {
         let e_hi = e.dst.saturating_add(e.n);
@@ -340,6 +459,9 @@ pub unsafe extern "C" fn pn_rg_ub_apply(
     let q = unsafe { &*q };
     let b = end_sat(addr, size as u64);
     if q.n <= 0 || b <= q.lo || addr >= q.hi {
+        return;
+    }
+    if !bloom_may_hit(&q.bloom, addr, size as u64) {
         return;
     }
     let count = (q.n as usize).min(PN_RG_UB_MAX);
@@ -473,6 +595,7 @@ pub unsafe extern "C" fn pn_rg_ub_defer(
         }
         q.n += 1;
     }
+    bloom_add(&mut q.bloom, dst, n);
     q.seq = q.seq.wrapping_add(1);
     let slot_idx = (q.seq as usize) % PN_RG_UBL_N;
     q.log[slot_idx] = PnRgUbRange { lo: dst, hi: end };
@@ -715,39 +838,39 @@ mod tests {
 
         assert!(unsafe { pn_rg_ub_defer(q.as_mut_ptr(), BASE, 4, w4.as_ptr(), &mut ch) });
         assert!(ch);
-        assert!(unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE, 64, 7) } < 0);
+        assert!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 64, 7) } < 0);
         let ma = unsafe { pn_rg_ub_memo_put(q.as_mut_ptr(), BASE, 64, 7) };
-        assert_eq!(unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE, 64, 7) }, ma);
-        assert!(unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE, 32, 7) } < 0);
-        assert!(unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE, 64, 8) } < 0);
+        assert_eq!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 64, 7) }, ma);
+        assert!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 32, 7) } < 0);
+        assert!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 64, 8) } < 0);
 
         assert!(unsafe { pn_rg_ub_defer(q.as_mut_ptr(), BASE + 200, 4, w4.as_ptr(), &mut ch) });
         assert!(ch);
-        assert_eq!(unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE, 64, 7) }, ma);
+        assert_eq!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 64, 7) }, ma);
         let mb = unsafe { pn_rg_ub_memo_put(q.as_mut_ptr(), BASE + 128, 64, 7) };
         assert_ne!(mb, ma);
         assert_eq!(
-            unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE + 128, 64, 7) },
+            unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE + 128, 64, 7) },
             mb
         );
 
         w4[0] = 9;
         assert!(unsafe { pn_rg_ub_defer(q.as_mut_ptr(), BASE + 60, 4, w4.as_ptr(), &mut ch) });
         assert!(ch);
-        assert!(unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE, 64, 7) } < 0);
+        assert!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 64, 7) } < 0);
         assert_eq!(
-            unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE + 128, 64, 7) },
+            unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE + 128, 64, 7) },
             mb
         );
         assert!(unsafe { pn_rg_ub_defer(q.as_mut_ptr(), BASE + 60, 4, w4.as_ptr(), &mut ch) });
         assert!(!ch);
         assert_eq!(
-            unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE + 128, 64, 7) },
+            unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE + 128, 64, 7) },
             mb
         );
         assert!(unsafe { pn_rg_ub_defer(q.as_mut_ptr(), BASE + 127, 2, w4.as_ptr(), &mut ch) });
         assert!(ch);
-        assert!(unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE + 128, 64, 7) } < 0);
+        assert!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE + 128, 64, 7) } < 0);
 
         // Log wrap invalidates slots.
         let mc = unsafe { pn_rg_ub_memo_put(q.as_mut_ptr(), BASE, 8, 7) };
@@ -756,45 +879,49 @@ mod tests {
             w4[1] = i as u8;
             assert!(unsafe { pn_rg_ub_defer(q.as_mut_ptr(), BASE + 240, 4, w4.as_ptr(), &mut ch) });
         }
-        assert!(unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE, 8, 7) } < 0);
+        assert!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 8, 7) } < 0);
 
         // Reset invalidates slots while keeping seq monotonic.
         unsafe { pn_rg_ub_memo_put(q.as_mut_ptr(), BASE, 8, 7) };
         let seq0 = q.0.seq;
         unsafe { pn_rg_ub_reset(q.as_mut_ptr()) };
-        assert!(unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE, 8, 7) } < 0);
+        assert!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 8, 7) } < 0);
         assert_eq!(q.0.seq, seq0);
 
         // Oldest-first scan reuse.
         for i in 0..(PN_RG_UBM_SCAN + 1) {
             unsafe { pn_rg_ub_memo_put(q.as_mut_ptr(), BASE + (i as u64) * 16, 16, 7) };
         }
-        assert!(unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE, 16, 7) } < 0);
-        assert!(unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE + 16, 16, 7) } >= 0);
+        assert!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 16, 7) } < 0);
+        assert!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE + 16, 16, 7) } >= 0);
 
-        // Hashed slots.
+        // Hashed slots (4-way set-associative: 128 sets x 4 ways).
         q.0.m_hash = 1;
         let mh = unsafe { pn_rg_ub_memo_put(q.as_mut_ptr(), BASE + 4096, 64, 7) };
         assert_eq!(mh, pn_rg_ub_memo_slot(BASE + 4096, 64, 7));
         assert!((0..PN_RG_UBM_N as i32).contains(&mh));
         assert_eq!(
-            unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE + 4096, 64, 7) },
+            unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE + 4096, 64, 7) },
             mh
         );
-        assert!(unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE + 4096, 64, 8) } < 0);
+        assert!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE + 4096, 64, 8) } < 0);
         w4[0] = 3;
         assert!(unsafe { pn_rg_ub_defer(q.as_mut_ptr(), BASE + 4100, 4, w4.as_ptr(), &mut ch) });
         assert!(ch);
-        assert!(unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE + 4096, 64, 7) } < 0);
+        assert!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE + 4096, 64, 7) } < 0);
         unsafe { pn_rg_ub_memo_put(q.as_mut_ptr(), BASE + 4096, 64, 7) };
         unsafe { pn_rg_ub_reset(q.as_mut_ptr()) };
-        assert!(unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE + 4096, 64, 7) } < 0);
+        assert!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE + 4096, 64, 7) } < 0);
 
+        let sets = PN_RG_UBM_N / 4;
         let mut seen = [false; PN_RG_UBM_N];
-        for i in 0..(4 * PN_RG_UBM_N as u64) {
-            seen[pn_rg_ub_memo_slot(BASE + i * 256, 256, 7) as usize] = true;
+        for i in 0..(4 * sets as u64) {
+            let slot = pn_rg_ub_memo_slot(BASE + i * 256, 256, 7);
+            assert_eq!(slot & 3, 0);
+            assert!((0..PN_RG_UBM_N as i32).contains(&slot));
+            seen[slot as usize] = true;
         }
-        assert!(seen.iter().filter(|&&b| b).count() > PN_RG_UBM_N / 2);
+        assert!(seen.iter().filter(|&&b| b).count() > sets / 2);
 
         // Incremental shadows.
         unsafe { pn_rg_ub_reset(q.as_mut_ptr()) };
@@ -813,7 +940,7 @@ mod tests {
         assert!(unsafe { pn_rg_ub_memo_prev(q.as_ptr(), BASE + 4, 64, 7) } < 0);
 
         assert!(unsafe { pn_rg_ub_defer(q.as_mut_ptr(), BASE + 40, 4, b4.as_ptr(), &mut ch) });
-        assert!(unsafe { pn_rg_ub_memo_find(q.as_ptr(), BASE, 64, 7) } < 0);
+        assert!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 64, 7) } < 0);
         assert_eq!(unsafe { pn_rg_ub_memo_prev(q.as_ptr(), BASE, 64, 7) }, m1);
         let mut sh2 = sh1;
         unsafe { pn_rg_ub_apply(q.as_ptr(), BASE, sh2.as_mut_ptr(), 64) };
@@ -850,7 +977,7 @@ mod tests {
             pn_rg_ub_free(std::ptr::null_mut());
             pn_rg_ub_apply(std::ptr::null(), 0, out.as_mut_ptr(), out.len());
             assert!(pn_rg_ub_touched_since(std::ptr::null(), 0, 0, 4));
-            assert_eq!(pn_rg_ub_memo_find(std::ptr::null(), 0, 4, 0), -1);
+            assert_eq!(pn_rg_ub_memo_find(std::ptr::null_mut(), 0, 4, 0), -1);
             assert_eq!(pn_rg_ub_memo_put(std::ptr::null_mut(), 0, 4, 0), -1);
             assert_eq!(pn_rg_ub_memo_prev(std::ptr::null(), 0, 4, 0), -1);
             assert!(!pn_rg_ub_overlaps(std::ptr::null(), 0, 4));
@@ -937,13 +1064,13 @@ mod tests {
         // pn_rg_ub_memo_clear invalidates slots while keeping queued updates intact.
         unsafe {
             let slot = pn_rg_ub_memo_put(q.as_mut_ptr(), 104, 8, 9);
-            assert_eq!(pn_rg_ub_memo_find(q.as_ptr(), 104, 8, 9), slot);
+            assert_eq!(pn_rg_ub_memo_find(q.as_mut_ptr(), 104, 8, 9), slot);
             pn_rg_ub_memo_clear(q.as_mut_ptr());
-            assert_eq!(pn_rg_ub_memo_find(q.as_ptr(), 104, 8, 9), -1);
+            assert_eq!(pn_rg_ub_memo_find(q.as_mut_ptr(), 104, 8, 9), -1);
             assert_eq!(q.0.n, 1);
         }
 
-        // Exact log-wrap boundary: seq - since == PN_RG_UBL_N (128) stays exact; 129 forces stale.
+        // Exact log-wrap boundary: seq - since == PN_RG_UBL_N stays exact; PN_RG_UBL_N + 1 forces stale.
         unsafe {
             pn_rg_ub_reset(q.as_mut_ptr());
             let since = q.0.seq;
@@ -965,5 +1092,157 @@ mod tests {
             pn_rg_ub_free(q.as_mut_ptr());
             pn_rg_ub_free(q.as_mut_ptr());
         }
+    }
+
+    #[test]
+    fn bloom_rejects_disjoint_256b_neighbors_and_handles_wrap_and_wide_queries() {
+        let mut bloom = [0u64; 8];
+        bloom_add(&mut bloom, 0x1000, 16);
+        assert!(!bloom_may_hit(&bloom, 0x1000, 0));
+        assert!(bloom_may_hit(&bloom, 0x1000, 1));
+        assert!(bloom_may_hit(&bloom, 0x10FF, 2));
+        assert!(!bloom_may_hit(&bloom, 0x0F00, 256));
+        assert!(!bloom_may_hit(&bloom, 0x1100, 256));
+        assert!(!bloom_may_hit(&bloom, 0x1000 + 512 * 256 - 256, 256));
+
+        // Modulo-512 wrap across bucket 511 -> bucket 0.
+        let mut wrap = [0u64; 8];
+        let b511 = 511u64 * 256;
+        bloom_add(&mut wrap, b511 + 128, 256);
+        assert!(bloom_may_hit(&wrap, b511, 16));
+        assert!(bloom_may_hit(&wrap, 512u64 * 256, 16));
+        assert!(bloom_may_hit(&wrap, 0, 16));
+        assert!(!bloom_may_hit(&wrap, 510u64 * 256, 256));
+        assert!(!bloom_may_hit(&wrap, 256, 256));
+        assert!(bloom_may_hit(&wrap, 510u64 * 256, 768));
+
+        // Wide query and wide add saturate conservatively.
+        let empty = [0u64; 8];
+        assert!(bloom_may_hit(&empty, 0, 512 * 256 + 1));
+        assert!(!bloom_may_hit(&empty, u64::MAX - 10, 100));
+        let mut wide = [0u64; 8];
+        bloom_add(&mut wide, 0x2000, 0);
+        assert_eq!(wide, [0u64; 8]);
+        bloom_add(&mut wide, 0x2000, 512 * 256 + 1);
+        assert_eq!(wide, [!0u64; 8]);
+        assert!(bloom_may_hit(&wide, 0x9000, 16));
+
+        // Integration through queue defer, overlaps, apply, and reset.
+        let mut q = OwnedQueue::new();
+        let mut ch = false;
+        let data = [0x42u8; 8];
+        assert!(unsafe { pn_rg_ub_defer(q.as_mut_ptr(), 0x1000, 8, data.as_ptr(), &mut ch) });
+        assert!(unsafe { pn_rg_ub_defer(q.as_mut_ptr(), 0x1400, 8, data.as_ptr(), &mut ch) });
+        assert!(unsafe { pn_rg_ub_overlaps(q.as_ptr(), 0x1000, 64) });
+        assert!(!unsafe { pn_rg_ub_overlaps(q.as_ptr(), 0x1200, 256) });
+        let mut out = [0xA5u8; 256];
+        unsafe { pn_rg_ub_apply(q.as_ptr(), 0x1200, out.as_mut_ptr(), out.len()) };
+        assert_eq!(out, [0xA5u8; 256]);
+        unsafe { pn_rg_ub_reset(q.as_mut_ptr()) };
+        assert_eq!(q.0.bloom, [0u64; 8]);
+    }
+
+    #[test]
+    fn memo_find_advances_seq_past_log_window() {
+        const BASE: u64 = 0x4000;
+        let mut q = OwnedQueue::new();
+        let mut ch = false;
+        let mut b = [1u8; 4];
+
+        assert!(unsafe { pn_rg_ub_defer(q.as_mut_ptr(), BASE, 4, b.as_ptr(), &mut ch) });
+        let slot = unsafe { pn_rg_ub_memo_put(q.as_mut_ptr(), BASE, 64, 11) };
+        assert!(slot >= 0);
+
+        // Keep touching the memo slot on every disjoint write well past PN_RG_UBL_N.
+        for i in 0..(PN_RG_UBL_N * 2) {
+            b[0] = (i as u8).wrapping_add(2);
+            assert!(unsafe { pn_rg_ub_defer(q.as_mut_ptr(), BASE + 0x1000, 4, b.as_ptr(), &mut ch) });
+            assert_eq!(
+                unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 64, 11) },
+                slot
+            );
+            assert_eq!(q.0.m[slot as usize].seq, q.0.seq);
+        }
+
+        // Without hits, exceeding PN_RG_UBL_N disjoint updates invalidates the slot.
+        for i in 0..=PN_RG_UBL_N {
+            let next = (i as u32 + 1).to_le_bytes();
+            assert!(unsafe {
+                pn_rg_ub_defer(q.as_mut_ptr(), BASE + 0x1000, 4, next.as_ptr(), &mut ch)
+            });
+            assert!(ch);
+        }
+        assert_eq!(
+            unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 64, 11) },
+            -1
+        );
+    }
+
+    #[test]
+    fn hash_memo_four_way_absorbs_same_set_collisions() {
+        let mut q = OwnedQueue::new();
+        q.0.m_hash = 1;
+        let mut ch = false;
+
+        let target_set = pn_rg_ub_memo_slot(0x10_0000, 64, 7);
+        let mut keys = Vec::new();
+        let mut addr = 0x10_0000u64;
+        while keys.len() < 5 {
+            if pn_rg_ub_memo_slot(addr, 64, 7) == target_set {
+                keys.push(addr);
+            }
+            addr += 0x100;
+        }
+
+        let mut slots = [0i32; 4];
+        for i in 0..4 {
+            let byte = (i as u8) + 1;
+            assert!(unsafe { pn_rg_ub_defer(q.as_mut_ptr(), 0x50_0000, 1, &byte, &mut ch) });
+            slots[i] = unsafe { pn_rg_ub_memo_put(q.as_mut_ptr(), keys[i], 64, 7) };
+            assert!((target_set..target_set + 4).contains(&slots[i]));
+        }
+        for i in 0..4 {
+            for j in (i + 1)..4 {
+                assert_ne!(slots[i], slots[j]);
+            }
+            assert_eq!(
+                unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), keys[i], 64, 7) },
+                slots[i]
+            );
+        }
+
+        // Re-putting an existing key reuses its slot.
+        assert_eq!(
+            unsafe { pn_rg_ub_memo_put(q.as_mut_ptr(), keys[1], 64, 7) },
+            slots[1]
+        );
+
+        // Advance seq and refresh keys 0, 2, 3 so key 1 is oldest in the set.
+        let byte = 99u8;
+        assert!(unsafe { pn_rg_ub_defer(q.as_mut_ptr(), 0x50_0000, 1, &byte, &mut ch) });
+        for &i in &[0usize, 2, 3] {
+            assert_eq!(
+                unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), keys[i], 64, 7) },
+                slots[i]
+            );
+        }
+
+        // Inserting the 5th colliding key evicts key 1 (oldest) and preserves keys 0, 2, 3.
+        let s4 = unsafe { pn_rg_ub_memo_put(q.as_mut_ptr(), keys[4], 64, 7) };
+        assert_eq!(s4, slots[1]);
+        assert_eq!(
+            unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), keys[1], 64, 7) },
+            -1
+        );
+        for &i in &[0usize, 2, 3] {
+            assert_eq!(
+                unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), keys[i], 64, 7) },
+                slots[i]
+            );
+        }
+        assert_eq!(
+            unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), keys[4], 64, 7) },
+            s4
+        );
     }
 }

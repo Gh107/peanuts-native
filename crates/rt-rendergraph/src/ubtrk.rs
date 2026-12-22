@@ -268,17 +268,21 @@ pub unsafe extern "C" fn pn_rg_ub_reach(q: *const PnRgUbEntry, n: u32, from: u64
         .min(64 << 20)
 }
 
-/// Maxwell sizes constant buffers in 256-byte units. Keep the zero-size fallback.
+const MAXWELL_UB_MAX: u64 = 65536;
+
+/// Maxwell sizes constant buffers in 256-byte units, capped at Maxwell's 64 KiB maximum.
+/// Keeps the zero-size fallback and respects smaller device limits.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_rg_ub_bind_size(size: u64, limit: u64, round: bool) -> u64 {
+    let cap = limit.min(MAXWELL_UB_MAX);
     let size = if size == 0 {
-        65536
+        cap
     } else if round {
         size.saturating_add(255) & !255
     } else {
         size
     };
-    size.min(limit)
+    size.min(cap)
 }
 
 #[test]
@@ -295,6 +299,22 @@ fn uniform_range() {
     }
     assert_eq!(pn_rg_ub_bind_size(64, 65536, false), 64);
     assert_eq!(pn_rg_ub_bind_size(270, 300, true), 300);
+}
+
+#[test]
+fn uniform_range_caps_at_maxwell_64k_on_wide_driver_limit() {
+    for limit in [128u64 << 20, u64::MAX] {
+        assert_eq!(pn_rg_ub_bind_size(0, limit, true), 65536);
+        assert_eq!(pn_rg_ub_bind_size(0, limit, false), 65536);
+        assert_eq!(pn_rg_ub_bind_size(100_000, limit, true), 65536);
+        assert_eq!(pn_rg_ub_bind_size(100_000, limit, false), 65536);
+        assert_eq!(pn_rg_ub_bind_size(65536, limit, true), 65536);
+        assert_eq!(pn_rg_ub_bind_size(257, limit, true), 512);
+        assert_eq!(pn_rg_ub_bind_size(64, limit, false), 64);
+    }
+    assert_eq!(pn_rg_ub_bind_size(0, 32768, true), 32768);
+    assert_eq!(pn_rg_ub_bind_size(65536, 32768, false), 32768);
+    assert_eq!(pn_rg_ub_bind_size(270, 32768, true), 512);
 }
 
 #[cfg(test)]
