@@ -22,13 +22,13 @@ ASIF = $(if $(filter Linux,$(shell uname -s)),$(PN_ASIF) -D_GNU_SOURCE)
 # static library, librt_host.a (crates/rt-host: all runtime crates, one std), and turns on the C bridges it uses. $(call RT_LINK,<names>) gives the flags that link
 # it and turn on those bridges as the Android host does (PN_HAS_RT_<NAME>=1, headers in engine/include); a test lists $(RT_LIB) among its prerequisites, and cargo
 # builds it for this computer (the first time, then when its sources change) in RT_TARGET, apart from crates/target, which Windows and Android builds use.
-# Names: config gpu_hal memory rendergraph scheduler framegen companion pso texture. Example: t_rt_link (make rt-link).
+# Names: config gpu_hal memory rendergraph scheduler framegen companion pso texture vk_backend. Example: t_rt_link (make rt-link).
 CARGO ?= cargo
 RT_CRATES = $(abspath ../../../crates)
 RT_TARGET ?= $(RT_CRATES)/target/host-tests
 RT_LIB = $(RT_TARGET)/release/librt_host.a
 RT_LINK = -I../../include $(patsubst %,-DPN_HAS_RT_%=1,$(shell echo $(1) | tr a-z A-Z)) $(RT_LIB) -lpthread -ldl -lm
-RT_ALL = config gpu_hal memory rendergraph scheduler framegen companion pso texture
+RT_ALL = config gpu_hal memory rendergraph scheduler framegen companion pso texture vk_backend
 $(RT_LIB): rt-cargo ;
 .PHONY: rt-cargo
 rt-cargo:

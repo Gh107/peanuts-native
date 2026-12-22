@@ -1,3 +1,42 @@
 kind	name	function	commit	fate	where	test	why
 branch	if (sh[1] && vka_hal_defaults()->d16_depth_split && R.df == VK_FORMAT_D16_UNORM && !R.nci && (uint64_t)DM_GAME_DEPTH_SPLIT_AFTER != 0 && sh[1]->key == (uint64_t)DM_GAME_DEPTH_SPLIT_AFTER)	draw_body	ba5eb6f58a	gone			replaced by d16_pass_end combined helper in upstream d07ed3b788
 branch	if (pn_pso_is_first_square_draw(DRAW_LIVE_BOOL(pso_first_atlas, 0), im->serial, vka_frame(), lv, t->d.target, t->d.flags, t->d.width, t->d.height))	rp_begin		gone			replaced by passing unscaled mip level im->base + lv to pn_pso_is_first_square_draw in rp_begin
+function	bisect_drop			moved	crates/rt-vk-backend/src/diag/draws.rs::bisect	crates/rt-vk-backend/src/diag/reference.rs::the_bisect	
+function	disp_count			moved	crates/rt-vk-backend/src/diag/dispatch.rs::count	crates/rt-vk-backend/src/diag/reference.rs::the_dispatch_census	
+function	do_mix			moved	crates/rt-vk-backend/src/diag/dispatch.rs::mix	crates/rt-vk-backend/src/diag/reference.rs::the_dispatch_objects	
+function	dobj_note			moved	crates/rt-vk-backend/src/diag/dispatch.rs::note	crates/rt-vk-backend/src/diag/reference.rs::the_dispatch_objects	
+function	dobj_on			moved	crates/rt-vk-backend/src/diag/dispatch.rs::follows	crates/rt-vk-backend/src/diag/reference.rs::dispatch_objects_past_a_probe_run_are_counted_as_not_kept	
+function	dobj_slot			moved	crates/rt-vk-backend/src/diag/dispatch.rs::slot	crates/rt-vk-backend/src/diag/reference.rs::dispatch_objects_past_a_probe_run_are_counted_as_not_kept	
+function	draw_log_from			moved	crates/rt-vk-backend/src/diag/mod.rs::log_from	crates/rt-vk-backend/src/diag/watch.rs::only_the_frames_asked_for_and_only_with_memory	
+function	gmem_reach			moved	crates/rt-vk-backend/src/diag/peek.rs::gmem_reach	crates/rt-vk-backend/src/diag/reference.rs::storage_peeks_the_watch_and_the_reach	
+function	peek_done			moved	crates/rt-vk-backend/src/diag/peek.rs::done	crates/rt-vk-backend/src/diag/reference.rs::storage_peeks_the_watch_and_the_reach	
+function	peek_dump			moved	crates/rt-vk-backend/src/diag/peek.rs::dump	crates/rt-vk-backend/src/diag/reference.rs::a_peeked_buffer_is_dumped_once_as_far_as_it_is_readable	
+function	peek_line			moved	crates/rt-vk-backend/src/diag/peek.rs::log	crates/rt-vk-backend/src/diag/reference.rs::storage_peeks_the_watch_and_the_reach	
+function	peek_line1			moved	crates/rt-vk-backend/src/diag/peek.rs::line	crates/rt-vk-backend/src/diag/reference.rs::storage_peeks_the_watch_and_the_reach	
+function	peek_room			moved	crates/rt-vk-backend/src/diag/mod.rs::take_line	crates/rt-vk-backend/src/diag/mod.rs::a_raised_limit_gives_room_again	
+function	res_buf			moved	crates/rt-vk-backend/src/diag/textures.rs::add_table	crates/rt-vk-backend/src/diag/reference.rs::the_record_table_of_the_texture_scan	
+function	res_what			moved	crates/rt-vk-backend/src/diag/textures.rs::kind	crates/rt-vk-backend/src/diag/reference.rs::the_record_table_of_the_texture_scan	
+function	res_word			moved	crates/rt-vk-backend/src/diag/textures.rs::word	crates/rt-vk-backend/src/diag/reference.rs::the_record_table_of_the_texture_scan	
+function	rw_copy			gone			replaced by watch_step in vka_draw.c, which records the copy pn_vkb_diag_watch_step names
+function	rw_done			moved	crates/rt-vk-backend/src/diag/watch.rs::log	crates/rt-vk-backend/src/diag/watch.rs::each_step_that_changed_the_bytes_is_logged_with_what_it_was	
+function	rw_hex			moved	crates/rt-vk-backend/src/diag/cfmt.rs::words	crates/rt-vk-backend/src/diag/watch.rs::each_step_that_changed_the_bytes_is_logged_with_what_it_was	
+function	rw_on			moved	crates/rt-vk-backend/src/diag/watch.rs::step	crates/rt-vk-backend/src/diag/watch.rs::only_the_frames_asked_for_and_only_with_memory	
+function	rw_range			moved	crates/rt-vk-backend/src/diag/watch.rs::range	crates/rt-vk-backend/src/diag/watch.rs::only_the_frames_asked_for_and_only_with_memory	
+function	sb_peek_note			moved	crates/rt-vk-backend/src/diag/peek.rs::storage	crates/rt-vk-backend/src/diag/reference.rs::storage_peeks_the_watch_and_the_reach	
+function	sb_watch_add			moved	crates/rt-vk-backend/src/diag/peek.rs::watch_add	crates/rt-vk-backend/src/diag/reference.rs::storage_peeks_the_watch_and_the_reach	
+function	sb_watch_use			moved	crates/rt-vk-backend/src/diag/peek.rs::watch_use	crates/rt-vk-backend/src/diag/reference.rs::storage_peeks_the_watch_and_the_reach	
+function	skip_fs			moved	crates/rt-vk-backend/src/diag/draws.rs::skip_fs	crates/rt-vk-backend/src/diag/reference.rs::the_skipped_pixel_shaders	
+function	ss_cmp			moved	crates/rt-vk-backend/src/diag/draws.rs::dump	crates/rt-vk-backend/src/diag/reference.rs::shader_stats	
+function	ss_dump			moved	crates/rt-vk-backend/src/diag/draws.rs::dump	crates/rt-vk-backend/src/diag/reference.rs::shader_stats	
+function	ss_now			moved	crates/rt-vk-backend/src/diag/draws.rs::now_ns	crates/rt-vk-backend/src/diag/reference.rs::shader_stats	
+function	ss_slot			moved	crates/rt-vk-backend/src/diag/draws.rs::slot	crates/rt-vk-backend/src/diag/reference.rs::a_full_shader_table_keeps_counting_what_it_knows	
+function	ss_tick			moved	crates/rt-vk-backend/src/diag/draws.rs::tick	crates/rt-vk-backend/src/diag/reference.rs::shader_stats	
+function	tex_peek			moved	crates/rt-vk-backend/src/diag/textures.rs::log_binding	crates/rt-vk-backend/src/diag/reference.rs::texture_and_target_peeks	
+function	tex_peek_new			moved	crates/rt-vk-backend/src/diag/textures.rs::first	crates/rt-vk-backend/src/diag/reference.rs::a_full_table_of_seen_lines_logs_nothing_new	
+function	tex_peek_on			moved	crates/rt-vk-backend/src/diag/textures.rs::on	crates/rt-vk-backend/src/diag/reference.rs::texture_and_target_peeks	
+function	tex_peek_room			moved	crates/rt-vk-backend/src/diag/textures.rs::wants	crates/rt-vk-backend/src/diag/reference.rs::texture_and_target_peeks	
+function	texstats_table			moved	crates/rt-vk-backend/src/diag/textures.rs::tex_scan	crates/rt-vk-backend/src/diag/reference.rs::the_record_table_of_the_texture_scan	
+function	ub_peek_note			moved	crates/rt-vk-backend/src/diag/peek.rs::uniform	crates/rt-vk-backend/src/diag/reference.rs::uniform_peeks	
+branch	if (!DRAW_DBG(PN_DBG_SB_WATCH) || !DRAW_LIVE_BOOL(sb_watch, 0) || !(r->flags & DMSH_VK_BF_RW))	sb_watch_add		moved	crates/rt-vk-backend/src/diag/peek.rs::watch_add	crates/rt-vk-backend/src/diag/reference.rs::storage_peeks_the_watch_and_the_reach	
+branch	if (!mesh && DRAW_DBG(PN_DBG_SHADER_STATS) && DRAW_LIVE_BOOL(shader_stats, 0))	draw_body		moved	crates/rt-vk-backend/src/diag/draws.rs::draw	crates/rt-vk-backend/src/diag/reference.rs::shader_stats	
+branch	if (DRAW_DBG(PN_DBG_SHADER_STATS) && DRAW_LIVE_BOOL(shader_stats, 0) && g_ss_last >= 0)	draw_body		moved	crates/rt-vk-backend/src/diag/draws.rs::joined	crates/rt-vk-backend/src/diag/reference.rs::shader_stats	

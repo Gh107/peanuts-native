@@ -24,6 +24,7 @@ a crate without a layer fails ([Crate layers](../peanuts-docs/development/core/R
 | runtime | [rt-scheduler](rt-scheduler/README.md) | Thread and clock decisions: audio update and catch-up, buffer depth, concealment, the stall watchdog |
 | runtime | [rt-framegen](rt-framegen/README.md) | Frame generation's readiness, image slab, pacer and the bounded `Lossless.dll` reader |
 | runtime | [rt-companion](rt-companion/README.md) | The host API an extension gets, the extension registry and the `anchors.toml` parser |
+| backend | [rt-vk-backend](rt-vk-backend/README.md) | The Vulkan output of the replay as it leaves C: today the draw path's diagnostics |
 | link | [rt-host](rt-host/README.md) | `librt_host.a`, the one static library a host binary links |
 | build | [archives](archives/README.md) | Streaming readers of the Switch's containers and compressions |
 | build | [shader-split](shader-split/README.md) | Finds, deduplicates and packages a game's shaders |
@@ -36,12 +37,11 @@ a crate without a layer fails ([Crate layers](../peanuts-docs/development/core/R
 | tool | [conformance](conformance/README.md) | The judge and combiner of conformance reports |
 | testhost | [desktop-host](desktop-host/README.md) | The replay's conformance run on an x86_64 Linux desktop (lavapipe), correctness only |
 
-The layer `backend` (`rt-vk-backend`, `rt-nvn`) is in the script's table for the Vulkan output and the NVN front end; no
-crate of it exists yet.
+The layer `backend` also has a place for `rt-nvn`, the NVN front end, which does not exist yet.
 
 ## One static library
 
-Only [rt-host](rt-host/README.md) is a static library. The runtime crates are rlibs, and rt-host puts them, with one copy of
+Only [rt-host](rt-host/README.md) is a static library. The runtime and backend crates are rlibs, and rt-host puts them, with one copy of
 `std` and of each crate they share, into `librt_host.a`, which `libnxhost.so`, `nxreplay` and the C host tests link. The C
 side reaches each crate through its header in `engine/include/`, written by cbindgen from the crate's `cbindgen.toml`; a
 test in the crate checks the header is what cbindgen makes. `android-pack-jni` and `spv-passes` are shared libraries of

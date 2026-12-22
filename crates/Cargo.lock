@@ -257,6 +257,7 @@ dependencies = [
  "rt-rendergraph",
  "rt-scheduler",
  "rt-texture",
+ "rt-vk-backend",
  "serde_json",
 ]
 
@@ -673,6 +674,7 @@ dependencies = [
  "rt-rendergraph",
  "rt-scheduler",
  "rt-texture",
+ "rt-vk-backend",
 ]
 
 [[package]]
@@ -711,6 +713,13 @@ version = "0.3.0-alpha.1"
 dependencies = [
  "rt-config",
  "rt-gpu-hal",
+]
+
+[[package]]
+name = "rt-vk-backend"
+version = "0.3.0-alpha.1"
+dependencies = [
+ "rt-config",
 ]
 
 [[package]]

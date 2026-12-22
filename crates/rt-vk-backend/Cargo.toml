@@ -1,0 +1,13 @@
+[package]
+name = "rt-vk-backend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+description = "The Vulkan output of the replay: the parts of the draw path that left C"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+rt-config = { path = "../rt-config" }

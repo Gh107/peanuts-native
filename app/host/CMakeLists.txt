@@ -74,7 +74,7 @@ if(NOT PN_RT_HOST_LIB OR NOT EXISTS "${PN_RT_HOST_LIB}")
     "pass -DPN_RT_HOST_LIB=<path to librt_host.a>")
 endif()
 # The runtime crates in librt_host.a, whose C bridges a host turns on (PN_HAS_RT_<NAME>); a crate that joins crates/rt-host joins here
-set(PN_RT_PARTS CONFIG GPU_HAL FRAMEGEN COMPANION RENDERGRAPH MEMORY SCHEDULER PSO TEXTURE)
+set(PN_RT_PARTS CONFIG GPU_HAL FRAMEGEN COMPANION RENDERGRAPH MEMORY SCHEDULER PSO TEXTURE VK_BACKEND)
 # Links the Rust core into <tgt> and turns on its C bridges (PN_HAS_RT_*)
 function(pn_rt_link tgt)
   foreach(rt ${PN_RT_PARTS})

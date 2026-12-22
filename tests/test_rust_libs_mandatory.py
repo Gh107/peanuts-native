@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CMAKE = ROOT / "app" / "host" / "CMakeLists.txt"
 GRADLE = ROOT / "app" / "build.gradle"
 HAL_C = ROOT / "engine" / "gfx" / "vk_android" / "vka_hal.c"
-RT_PARTS = ("CONFIG", "GPU_HAL", "FRAMEGEN", "COMPANION", "RENDERGRAPH", "MEMORY", "SCHEDULER", "PSO", "TEXTURE")
+RT_PARTS = ("CONFIG", "GPU_HAL", "FRAMEGEN", "COMPANION", "RENDERGRAPH", "MEMORY", "SCHEDULER", "PSO", "TEXTURE", "VK_BACKEND")
 
 
 class RustLibsMandatoryTests(unittest.TestCase):

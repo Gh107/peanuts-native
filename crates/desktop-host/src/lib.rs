@@ -177,6 +177,8 @@ mod platform {
     use rt_scheduler as _;
     #[cfg(feature = "native-replay")]
     use rt_texture as _;
+    #[cfg(feature = "native-replay")]
+    use rt_vk_backend as _;
 
     #[cfg(feature = "native-replay")]
     #[allow(clippy::fn_to_numeric_cast, function_casts_as_integer)]

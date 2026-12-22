@@ -19,3 +19,4 @@ rt-framegen = { path = "../rt-framegen" }
 rt-companion = { path = "../rt-companion" }
 rt-pso = { path = "../rt-pso" }
 rt-texture = { path = "../rt-texture" }
+rt-vk-backend = { path = "../rt-vk-backend" }
