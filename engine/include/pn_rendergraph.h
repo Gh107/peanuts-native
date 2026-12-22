@@ -391,6 +391,26 @@
  */
 #define PN_RG_END_RUNTIME_FIRST 16
 
+/**
+ * `vkCmdCopyImage`: same size, no mirror, same block size and sample count.
+ */
+#define PN_RG_T2T_COPY 1
+
+/**
+ * `vkCmdBlitImage`: scaled or mirrored, between formats of one kind.
+ */
+#define PN_RG_T2T_BLIT 2
+
+/**
+ * Full-viewport draw that samples the source and writes `gl_FragDepth`.
+ */
+#define PN_RG_T2T_DEPTH_DRAW 3
+
+/**
+ * Needs a draw the replay does not have: not done.
+ */
+#define PN_RG_T2T_NONE 4
+
 #define PN_RG_UB_MAX 256
 
 #define PN_RG_UBM_N 512
@@ -1767,6 +1787,46 @@ void pn_rg_format_bar_stats(uint64_t bar_in,
                             double frames,
                             char *out,
                             size_t cap);
+
+/**
+ * Select the Vulkan execution path for a texture-to-texture copy.
+ *
+ * `exact`: a plain copy is possible.
+ * `skind`, `dkind`: `vka_fmt.kind` of source and destination
+ * (0 float/unorm/snorm, 1 uint, 2 sint, 3 depth, 4 stencil, 5 depth-stencil).
+ * `compressed`: either format is block-compressed.
+ * `ms`: either image is multisampled.
+ * `blit_dst`: the destination `VkFormat` has `VK_FORMAT_FEATURE_BLIT_DST_BIT` (optimal tiling).
+ */
+int32_t pn_rg_t2t_path(bool exact,
+                       int32_t skind,
+                       int32_t dkind,
+                       bool compressed,
+                       bool ms,
+                       bool blit_dst);
+
+/**
+ * Clamp plain `vkCmdCopyImage` extents to both source and destination mip dimensions.
+ *
+ * NVN clips `CopyTextureToTexture` to the subresource extents; passing an oversized region
+ * to `vkCmdCopyImage` is undefined in Vulkan and overflows out of the destination image on
+ * Adreno. Returns `true` when a positive region remains, `false` otherwise.
+ *
+ * # Safety
+ * Each non-null output pointer (`out_w`, `out_h`) must be valid for a `u32` write.
+ */
+bool pn_rg_t2t_clamp_extent(int32_t sx,
+                            int32_t sy,
+                            int32_t dx,
+                            int32_t dy,
+                            int32_t w,
+                            int32_t h,
+                            uint32_t sw,
+                            uint32_t sh,
+                            uint32_t dw,
+                            uint32_t dh,
+                            uint32_t *out_w,
+                            uint32_t *out_h);
 
 /**
  * Invalidate all shadow memo slots by advancing the epoch.

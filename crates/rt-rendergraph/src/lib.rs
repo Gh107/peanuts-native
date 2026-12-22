@@ -15,6 +15,7 @@ pub mod plan;
 pub mod replay;
 pub mod shadow;
 pub mod stats;
+pub mod t2t_path;
 pub mod ub_defer;
 pub mod ubtrk;
 pub mod vk_bits;
@@ -26,6 +27,7 @@ pub use graph::{
 };
 pub use helpers::*;
 pub use stats::*;
+pub use t2t_path::*;
 pub use ub_defer::*;
 pub use vk_bits::*;
 mod selftest;

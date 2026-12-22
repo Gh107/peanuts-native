@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	t2t_path			moved	crates/rt-rendergraph/src/t2t_path.rs::pn_rg_t2t_path	crates/rt-rendergraph/src/t2t_path.rs::exact_copy_takes_precedence	The replay calls the Rust rule directly.
+function	t2t_clamp_extent			moved	crates/rt-rendergraph/src/t2t_path.rs::pn_rg_t2t_clamp_extent	crates/rt-rendergraph/src/t2t_path.rs::clamp_extent_clamping_and_rejections	The replay calls the Rust rule directly.
