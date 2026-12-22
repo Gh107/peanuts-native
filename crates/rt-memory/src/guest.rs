@@ -236,6 +236,57 @@ pub struct Resolved {
     pub bda: u64,
 }
 
+/// Summary returned by [`GuestMap::export_chunks`] and `pn_mem_gs_export_chunks`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnChunksExport {
+    pub n_out: i32,
+    pub n_direct: i32,
+    pub n_virt: i32,
+    pub n_segs: i32,
+    pub virt_bytes: u64,
+    pub truncated: bool,
+}
+
+/// Linear merge of two sorted, disjoint `[lo, hi) -> bda` tables into `out` (matching `vkp_merge_chunks`).
+fn merge_chunks(
+    a: &[(u64, u64, u64)],
+    b: &[(u64, u64, u64)],
+    out_lo: &mut [u64],
+    out_hi: &mut [u64],
+    out_bda: &mut [u64],
+    max: usize,
+) -> usize {
+    let (mut ia, mut ib, mut n) = (0usize, 0usize, 0usize);
+    while n < max && (ia < a.len() || ib < b.len()) {
+        let take_a = ib >= b.len() || (ia < a.len() && a[ia].0 <= b[ib].0);
+        let (mut cl, ch, mut cb) = if take_a {
+            let x = a[ia];
+            ia += 1;
+            x
+        } else {
+            let x = b[ib];
+            ib += 1;
+            x
+        };
+        if ch <= cl {
+            continue;
+        }
+        if n > 0 && cl < out_hi[n - 1] {
+            if ch <= out_hi[n - 1] {
+                continue;
+            }
+            cb = cb.wrapping_add(out_hi[n - 1] - cl);
+            cl = out_hi[n - 1];
+        }
+        out_lo[n] = cl;
+        out_hi[n] = ch;
+        out_bda[n] = cb;
+        n += 1;
+    }
+    n
+}
+
 /// The placed segments (sorted by start, disjoint) and the holes in them.
 #[derive(Clone, Debug, Default)]
 pub struct GuestMap {
@@ -262,6 +313,138 @@ impl GuestMap {
                 true
             }
             Err(_) => false,
+        }
+    }
+
+    /// Exports direct placed segments (walking `self.segs`, split around `holes`), resolves
+    /// already-placed pieces of virtual-pool runs `(v_lo, v_hi, p_lo)`, and merges both sorted
+    /// lists linearly into `(out_lo, out_hi, out_bda)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn export_chunks(
+        &self,
+        holes: Option<&PnHoles>,
+        v_lo: &[u64],
+        v_hi: &[u64],
+        p_lo: &[u64],
+        out_lo: &mut [u64],
+        out_hi: &mut [u64],
+        out_bda: &mut [u64],
+    ) -> PnChunksExport {
+        let max = out_lo.len().min(out_hi.len()).min(out_bda.len());
+        let n_segs = self.segs.len();
+        let active_holes = holes.filter(|h| !h.is_empty());
+
+        let mut direct: Vec<(u64, u64, u64)> = Vec::new();
+        let mut direct_total = 0usize;
+        if max > 0 {
+            for s in &self.segs {
+                if s.bda == 0 {
+                    continue;
+                }
+                if direct.len() >= max {
+                    direct_total += 1;
+                    continue;
+                }
+                match active_holes {
+                    Some(h) if h.over(s.lo, s.hi) => {
+                        let mut at = s.lo;
+                        while let Some(p) = h.next_piece(s.hi, &mut at) {
+                            direct_total += 1;
+                            if direct.len() < max {
+                                direct.push((p.lo, p.hi, s.bda.wrapping_add(p.lo - s.lo)));
+                            }
+                        }
+                    }
+                    _ => {
+                        direct_total += 1;
+                        direct.push((s.lo, s.hi, s.bda));
+                    }
+                }
+            }
+        }
+
+        let nvr = v_lo.len().min(v_hi.len()).min(p_lo.len());
+        let mut virt: Vec<(u64, u64, u64)> = Vec::new();
+        let mut virt_bytes = 0u64;
+        let mut virt_overflow = false;
+        if max > 0 && nvr > 0 {
+            for j in 0..nvr {
+                let (mut cur_v, end_v, mut cur_p) = (v_lo[j], v_hi[j], p_lo[j]);
+                while cur_v < end_v {
+                    if virt.len() >= max {
+                        virt_overflow = true;
+                        break;
+                    }
+                    let idx = self.segs.partition_point(|s| s.lo <= cur_p);
+                    let si = idx.checked_sub(1);
+                    let hit = si.filter(|&k| cur_p < self.segs[k].hi && self.segs[k].bda != 0);
+                    let Some(k) = hit else {
+                        let mut nxt = idx;
+                        while nxt < self.segs.len() && self.segs[nxt].bda == 0 {
+                            nxt += 1;
+                        }
+                        let Some(limit) = cur_p.checked_add(end_v - cur_v) else {
+                            break;
+                        };
+                        if nxt >= self.segs.len() || self.segs[nxt].lo >= limit {
+                            break;
+                        }
+                        let skip = self.segs[nxt].lo - cur_p;
+                        cur_v += skip;
+                        cur_p += skip;
+                        continue;
+                    };
+                    let s = self.segs[k];
+                    let take = (s.hi - cur_p).min(end_v - cur_v);
+                    match active_holes {
+                        Some(h) if h.over(cur_p, cur_p + take) => {
+                            let mut at = cur_p;
+                            while let Some(p) = h.next_piece(cur_p + take, &mut at) {
+                                if virt.len() >= max {
+                                    virt_overflow = true;
+                                    break;
+                                }
+                                let va = cur_v + (p.lo - cur_p);
+                                let ve = cur_v + (p.hi - cur_p);
+                                virt.push((va, ve, s.bda.wrapping_add(p.lo - s.lo)));
+                                virt_bytes = virt_bytes.saturating_add(ve - va);
+                            }
+                        }
+                        _ => {
+                            virt.push((cur_v, cur_v + take, s.bda.wrapping_add(cur_p - s.lo)));
+                            virt_bytes = virt_bytes.saturating_add(take);
+                        }
+                    }
+                    cur_v += take;
+                    cur_p += take;
+                }
+            }
+        }
+
+        let n_direct = direct.len();
+        let n_virt = virt.len();
+        let n_out = if n_virt > 0 {
+            merge_chunks(&direct, &virt, out_lo, out_hi, out_bda, max)
+        } else {
+            for (i, &(cl, ch, cb)) in direct.iter().enumerate() {
+                out_lo[i] = cl;
+                out_hi[i] = ch;
+                out_bda[i] = cb;
+            }
+            n_direct
+        };
+        let truncated = direct_total > max
+            || virt_overflow
+            || (max > 0
+                && n_out == max
+                && (n_out < n_segs || n_out < n_direct.saturating_add(n_virt)));
+        PnChunksExport {
+            n_out: n_out as i32,
+            n_direct: n_direct as i32,
+            n_virt: n_virt as i32,
+            n_segs: n_segs as i32,
+            virt_bytes,
+            truncated,
         }
     }
 

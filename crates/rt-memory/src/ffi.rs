@@ -13,7 +13,9 @@ use crate::bounds::{self, BoundsTable, PnBoundHit};
 use crate::bss_fileback::{self, HolePunchSweep, PnBssDecision, PnPunchRange};
 use crate::gmem_radix::{GmemRadix, PnRadixRun, PnRadixStats};
 use crate::gml_coalesce::{self, PnAliasFlushIn, PnFlushDecision, PnGmlCoalesceCfg, PnGmlRange};
-use crate::guest::{self, Found, GuestMap, PnHoles, PnMemRange, ReleasePlan, Segment};
+use crate::guest::{
+    self, Found, GuestMap, PnChunksExport, PnHoles, PnMemRange, ReleasePlan, Segment,
+};
 use crate::lifetime::{Lifetimes, PnResHandle, ReleaseError};
 use crate::pool_policy::{self, PnPoolKind, PnPoolPlan, PnPoolPolicyCfg, PnPoolState, PnRamTier};
 use crate::seg_linger::{self, PnSegLingerCfg, PnSegLingerDecision, SegLinger};
@@ -1027,6 +1029,79 @@ pub extern "C" fn pn_mem_gs_insert(lo: u64, hi: u64, buf: u64, bda: u64, mem: u6
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_gs_remove_run(lo: u64, hi: u64, n: u64) -> bool {
     guest_map_mut(false, |g| g.remove_run(lo, hi) as u64 == n)
+}
+
+/// Exports sorted, disjoint direct and virtual-pool `[lo, hi) -> bda` chunks from the guest map
+/// (walking placed segments directly), writing at most `max` entries into
+/// `(out_lo, out_hi, out_bda)` and optional summary metadata into `out_info`.
+///
+/// # Safety
+/// `holes` is null or a live [`PnHoles`] locked by the caller. When `nvr > 0`, `v_lo`, `v_hi`, and
+/// `p_lo` must each point to at least `nvr` readable `u64`s. When `max > 0`, `out_lo`, `out_hi`,
+/// and `out_bda` must each point to at least `max` writable `u64`s. `out_info` is null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_gs_export_chunks(
+    holes: *const PnHoles,
+    v_lo: *const u64,
+    v_hi: *const u64,
+    p_lo: *const u64,
+    nvr: i32,
+    out_lo: *mut u64,
+    out_hi: *mut u64,
+    out_bda: *mut u64,
+    max: i32,
+    out_info: *mut PnChunksExport,
+) -> i32 {
+    if max <= 0 || out_lo.is_null() || out_hi.is_null() || out_bda.is_null() {
+        if !out_info.is_null() {
+            // SAFETY: checked non-null; caller guarantees valid writable pointer.
+            unsafe { *out_info = PnChunksExport::default() };
+        }
+        return 0;
+    }
+    let cap = max as usize;
+    let nv_in = if nvr > 0 && !v_lo.is_null() && !v_hi.is_null() && !p_lo.is_null() {
+        nvr as usize
+    } else {
+        0
+    };
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: as documented.
+        let h = unsafe { holes.as_ref() };
+        let (vl, vh, pl) = if nv_in > 0 {
+            // SAFETY: checked non-null and `nv_in > 0`.
+            unsafe {
+                (
+                    core::slice::from_raw_parts(v_lo, nv_in),
+                    core::slice::from_raw_parts(v_hi, nv_in),
+                    core::slice::from_raw_parts(p_lo, nv_in),
+                )
+            }
+        } else {
+            (&[][..], &[][..], &[][..])
+        };
+        // SAFETY: checked non-null and `cap > 0`.
+        let (olo, ohi, obda) = unsafe {
+            (
+                core::slice::from_raw_parts_mut(out_lo, cap),
+                core::slice::from_raw_parts_mut(out_hi, cap),
+                core::slice::from_raw_parts_mut(out_bda, cap),
+            )
+        };
+        let g = GUEST.read().ok()?;
+        let Some(map) = g.as_ref() else {
+            return Some(PnChunksExport::default());
+        };
+        Some(map.export_chunks(h, vl, vh, pl, olo, ohi, obda))
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or_default();
+    if !out_info.is_null() {
+        // SAFETY: checked non-null; caller guarantees valid writable pointer.
+        unsafe { *out_info = res };
+    }
+    res.n_out
 }
 
 /// A lookup's answer (`pn_mem_gs_lookup`): the part without holes `[lo, hi)` that holds the

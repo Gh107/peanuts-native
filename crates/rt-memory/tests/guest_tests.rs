@@ -7,6 +7,7 @@
 use rt_memory::guest::{
     GuestMap, PnHoles, PnMemRange, ReleasePlan, Resolved, Segment, release_part,
 };
+use rt_memory::{PnChunksExport, pn_mem_gs_export_chunks, pn_mem_gs_insert, pn_mem_gs_remove_run};
 
 fn sane(h: &PnHoles) -> bool {
     h.ranges().iter().all(|r| r.hi > r.lo) && h.ranges().windows(2).all(|w| w[1].lo > w[0].hi)
@@ -625,4 +626,148 @@ fn a_run_removal_keeps_the_segment_starting_at_its_end() {
         m.segments().iter().map(|s| s.lo).collect::<Vec<_>>(),
         vec![0x3000]
     );
+}
+
+fn export_seg(lo: u64, hi: u64, bda: u64) -> Segment {
+    Segment {
+        lo,
+        hi,
+        buf: 1,
+        bda,
+        mem: 1,
+        shadow: 0,
+    }
+}
+
+#[test]
+fn export_chunks_keeps_one_entry_per_segment_and_tracks_remove_run() {
+    let mut m = GuestMap::default();
+    m.insert(export_seg(0x10_0000, 0x10_2000, 0x80_0000));
+    m.insert(export_seg(0x10_2000, 0x10_4000, 0x80_2000));
+    m.insert(export_seg(0x18_0000, 0x18_1000, 0));
+    m.insert(export_seg(0x20_0000, 0x20_1000, 0x90_0000));
+
+    let (mut lo, mut hi, mut bda) = ([0u64; 8], [0u64; 8], [0u64; 8]);
+    let info = m.export_chunks(None, &[], &[], &[], &mut lo, &mut hi, &mut bda);
+    assert_eq!(info.n_out, 3);
+    assert_eq!(info.n_direct, 3);
+    assert_eq!(info.n_virt, 0);
+    assert_eq!(info.n_segs, 4);
+    assert!(!info.truncated);
+    assert_eq!(&lo[..3], &[0x10_0000, 0x10_2000, 0x20_0000]);
+    assert_eq!(&hi[..3], &[0x10_2000, 0x10_4000, 0x20_1000]);
+    assert_eq!(&bda[..3], &[0x80_0000, 0x80_2000, 0x90_0000]);
+
+    assert_eq!(m.remove_run(0x10_0000, 0x10_4000), 2);
+    let info2 = m.export_chunks(None, &[], &[], &[], &mut lo, &mut hi, &mut bda);
+    assert_eq!(info2.n_out, 1);
+    assert_eq!(&lo[..1], &[0x20_0000]);
+    assert_eq!(&hi[..1], &[0x20_1000]);
+    assert_eq!(&bda[..1], &[0x90_0000]);
+}
+
+#[test]
+fn export_chunks_holes_split_direct_segments_and_adjust_bda() {
+    let mut m = GuestMap::default();
+    m.insert(export_seg(0x10_0000, 0x10_5000, 0x80_0000));
+    let mut holes = PnHoles::default();
+    holes.add(0x10_2000, 0x10_3000);
+
+    let (mut lo, mut hi, mut bda) = ([0u64; 4], [0u64; 4], [0u64; 4]);
+    let info = m.export_chunks(Some(&holes), &[], &[], &[], &mut lo, &mut hi, &mut bda);
+    assert_eq!(info.n_out, 2);
+    assert_eq!(&lo[..2], &[0x10_0000, 0x10_3000]);
+    assert_eq!(&hi[..2], &[0x10_2000, 0x10_5000]);
+    assert_eq!(&bda[..2], &[0x80_0000, 0x80_3000]);
+}
+
+#[test]
+fn export_chunks_virtual_pool_runs_skip_gaps_split_holes_merge_and_truncate() {
+    let mut m = GuestMap::default();
+    m.insert(export_seg(0x10_0000, 0x10_4000, 0x80_0000));
+    m.insert(export_seg(0x10_6000, 0x10_8000, 0x81_0000));
+    let mut holes = PnHoles::default();
+    holes.add(0x10_2000, 0x10_3000);
+
+    let vlo = [0x05_0000];
+    let vhi = [0x05_8000];
+    let plo = [0x10_0000];
+
+    let (mut lo, mut hi, mut bda) = ([0u64; 8], [0u64; 8], [0u64; 8]);
+    let info = m.export_chunks(Some(&holes), &vlo, &vhi, &plo, &mut lo, &mut hi, &mut bda);
+    assert_eq!(info.n_direct, 3);
+    assert_eq!(info.n_virt, 3);
+    assert_eq!(info.virt_bytes, 0x5000);
+    assert_eq!(info.n_out, 6);
+    assert!(!info.truncated);
+    assert_eq!(
+        &lo[..6],
+        &[
+            0x05_0000, 0x05_3000, 0x05_6000, 0x10_0000, 0x10_3000, 0x10_6000
+        ]
+    );
+    assert_eq!(
+        &bda[..6],
+        &[
+            0x80_0000, 0x80_3000, 0x81_0000, 0x80_0000, 0x80_3000, 0x81_0000
+        ]
+    );
+
+    let (mut tlo, mut thi, mut tbda) = ([0u64; 2], [0u64; 2], [0u64; 2]);
+    let tinfo = m.export_chunks(
+        Some(&holes),
+        &vlo,
+        &vhi,
+        &plo,
+        &mut tlo,
+        &mut thi,
+        &mut tbda,
+    );
+    assert_eq!(tinfo.n_out, 2);
+    assert!(tinfo.truncated);
+}
+
+#[test]
+fn ffi_export_chunks_null_safety_and_roundtrip() {
+    let mut info = PnChunksExport {
+        n_out: 99,
+        ..PnChunksExport::default()
+    };
+    let n = unsafe {
+        pn_mem_gs_export_chunks(
+            core::ptr::null(),
+            core::ptr::null(),
+            core::ptr::null(),
+            core::ptr::null(),
+            0,
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+            0,
+            &mut info,
+        )
+    };
+    assert_eq!(n, 0);
+    assert_eq!(info.n_out, 0);
+
+    let base = 0x30_0000_0000u64;
+    pn_mem_gs_insert(base, base + 0x2000, 7, 0x90_0000_0000, 7, 0);
+    let (mut lo, mut hi, mut bda) = ([0u64; 4], [0u64; 4], [0u64; 4]);
+    let n2 = unsafe {
+        pn_mem_gs_export_chunks(
+            core::ptr::null(),
+            core::ptr::null(),
+            core::ptr::null(),
+            core::ptr::null(),
+            0,
+            lo.as_mut_ptr(),
+            hi.as_mut_ptr(),
+            bda.as_mut_ptr(),
+            4,
+            &mut info,
+        )
+    };
+    assert!(n2 >= 1);
+    assert!((0..n2 as usize).any(|i| lo[i] == base && hi[i] == base + 0x2000));
+    assert!(pn_mem_gs_remove_run(base, base + 0x2000, 1));
 }

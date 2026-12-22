@@ -876,6 +876,18 @@ typedef struct PnMemRange {
 } PnMemRange;
 
 /**
+ * Summary returned by [`GuestMap::export_chunks`] and `pn_mem_gs_export_chunks`.
+ */
+typedef struct PnChunksExport {
+    int32_t n_out;
+    int32_t n_direct;
+    int32_t n_virt;
+    int32_t n_segs;
+    uint64_t virt_bytes;
+    bool truncated;
+} PnChunksExport;
+
+/**
  * A lookup's answer (`pn_mem_gs_lookup`): the part without holes `[lo, hi)` that holds the
  * address, `boff` bytes into its segment's buffer `buf`, its device address `bda` (0: the segment
  * has none), and the segment's `mem` and `shadow`; for an address in no segment, `[lo, hi)` is
@@ -1995,6 +2007,27 @@ void pn_mem_gs_insert(uint64_t lo,
  * its lookups no longer answer as the table would.
  */
 bool pn_mem_gs_remove_run(uint64_t lo, uint64_t hi, uint64_t n);
+
+/**
+ * Exports sorted, disjoint direct and virtual-pool `[lo, hi) -> bda` chunks from the guest map
+ * (walking placed segments directly), writing at most `max` entries into
+ * `(out_lo, out_hi, out_bda)` and optional summary metadata into `out_info`.
+ *
+ * # Safety
+ * `holes` is null or a live [`PnHoles`] locked by the caller. When `nvr > 0`, `v_lo`, `v_hi`, and
+ * `p_lo` must each point to at least `nvr` readable `u64`s. When `max > 0`, `out_lo`, `out_hi`,
+ * and `out_bda` must each point to at least `max` writable `u64`s. `out_info` is null or valid.
+ */
+int32_t pn_mem_gs_export_chunks(const struct PnHoles *holes,
+                                const uint64_t *v_lo,
+                                const uint64_t *v_hi,
+                                const uint64_t *p_lo,
+                                int32_t nvr,
+                                uint64_t *out_lo,
+                                uint64_t *out_hi,
+                                uint64_t *out_bda,
+                                int32_t max,
+                                struct PnChunksExport *out_info);
 
 /**
  * Which segment holds guest address `addr`, holes from `holes` (the C table's, read under its lock):

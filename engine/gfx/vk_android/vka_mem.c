@@ -1558,70 +1558,25 @@ int vka_mem_chunks(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max) {
     return n;
 }
 static int chunks_walk(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max) {
-    // list already-placed NVN virtual-pool runs alongside direct segments and merge linearly (no gpb_pool_need here)
     int vcap = (max > 0 && nvn_sparse_has()) ? (max > 4096 ? 4096 : max) : 0;
     uint64_t *vbuf = vcap > 0 ? malloc((size_t)vcap * 3 * sizeof(uint64_t)) : NULL;
-    int nvr = 0;
-    if (vbuf) nvr = nvn_sparse_runs(vbuf, vbuf + vcap, vbuf + 2 * vcap, vcap);
-    uint64_t *tmp = (nvr > 0 && max > 0) ? malloc((size_t)max * 6 * sizeof(uint64_t)) : NULL;
-    uint64_t *dlo = tmp ? tmp : lo, *dhi = tmp ? tmp + max : hi, *dbda = tmp ? tmp + 2 * max : bda;
-    uint64_t *mlo = tmp ? tmp + 3 * max : NULL, *mhi = tmp ? tmp + 4 * max : NULL, *mbda = tmp ? tmp + 5 * max : NULL;
-
+    int nvr = vbuf ? nvn_sparse_runs(vbuf, vbuf + vcap, vbuf + 2 * vcap, vcap) : 0;
+    PnChunksExport info = {0};
     pthread_rwlock_rdlock(&g_rw);
-    int n = 0; for (int i = 0; i < g_nsg && n < max; i++) if (g_sg[i].bda) {
-        if (!atomic_load_explicit(&g_nhole, memory_order_relaxed) || !pn_mem_holes_over(g_hole, g_sg[i].lo, g_sg[i].hi)) { dlo[n] = g_sg[i].lo; dhi[n] = g_sg[i].hi; dbda[n] = g_sg[i].bda; n++; continue; }   // PEANUTS: dlo/dhi/dbda
-        // PEANUTS: a segment with ranges given back inside it: its parts between them (an access in one goes to the sink, as in no pool)
-        for (uint64_t at = g_sg[i].lo, a, e; n < max && pn_mem_holes_next_piece(g_hole, g_sg[i].lo, g_sg[i].hi, &at, &a, &e);) { dlo[n] = a; dhi[n] = e; dbda[n] = g_sg[i].bda + (a - g_sg[i].lo); n++; }   // PEANUTS: dlo/dhi/dbda
-    }
-    // resolve already-placed pieces of each virtual-pool run (skipping unplaced physical gaps) and merge linearly
-    int nv = 0; uint64_t vbytes = 0;
-    if (tmp && vbuf && nvr > 0) {
-        uint64_t *vlo = vbuf, *vhi = vbuf + vcap, *plo = vbuf + 2 * vcap;
-        for (int j = 0; j < nvr && nv < max; j++) {
-            uint64_t cur_v = vlo[j], end_v = vhi[j], cur_p = plo[j];
-            while (cur_v < end_v && nv < max) {
-                int si = sg_find((uintptr_t)cur_p);
-                if (si < 0 || cur_p >= g_sg[si].hi || !g_sg[si].bda) {
-                    int nxt = si + 1;
-                    while (nxt < g_nsg && !g_sg[nxt].bda) nxt++;
-                    if (nxt >= g_nsg || g_sg[nxt].lo >= cur_p + (end_v - cur_v)) break;
-                    uint64_t skip = g_sg[nxt].lo - cur_p;
-                    cur_v += skip; cur_p += skip;
-                    continue;
-                }
-                uint64_t take = g_sg[si].hi - cur_p;
-                if (take > end_v - cur_v) take = end_v - cur_v;
-                if (!atomic_load_explicit(&g_nhole, memory_order_relaxed) || !pn_mem_holes_over(g_hole, cur_p, cur_p + take)) {
-                    mlo[nv] = cur_v; mhi[nv] = cur_v + take; mbda[nv] = g_sg[si].bda + (cur_p - g_sg[si].lo); nv++; vbytes += take;
-                } else {
-                    for (uint64_t at = cur_p, a, e; nv < max && pn_mem_holes_next_piece(g_hole, cur_p, cur_p + take, &at, &a, &e);) {
-                        uint64_t va = cur_v + (a - cur_p), ve = cur_v + (e - cur_p);
-                        mlo[nv] = va; mhi[nv] = ve; mbda[nv] = g_sg[si].bda + (a - g_sg[si].lo); nv++; vbytes += (ve - va);
-                    }
-                }
-                cur_v += take; cur_p += take;
-            }
-        }
-    }
-    int n_total = n + nv, nsg = g_nsg;   // (nsg: dev's check below, read under the lock)
+    int has_holes = atomic_load_explicit(&g_nhole, memory_order_relaxed) != 0;
+    int n = pn_mem_gs_export_chunks(has_holes ? g_hole : NULL,
+                                    vbuf, vbuf ? vbuf + vcap : NULL, vbuf ? vbuf + 2 * vcap : NULL, nvr,
+                                    lo, hi, bda, max, &info);
     pthread_rwlock_unlock(&g_rw);
     free(vbuf);
-    if (tmp) {
-        if (nv > 0) {
-            static _Atomic int vlogged;
-            if (!atomic_exchange(&vlogged, 1))
-                VLOG("gmem virtual pools: %d placed runs (%.1f MiB) merged into gmem_map (%d direct)", nv, vbytes / (1024.0 * 1024.0), n);
-            n = vkp_merge_chunks(dlo, dhi, dbda, n, mlo, mhi, mbda, nv, lo, hi, bda, max);
-        } else if (n > 0) {
-            memcpy(lo, dlo, (size_t)n * sizeof *lo); memcpy(hi, dhi, (size_t)n * sizeof *hi); memcpy(bda, dbda, (size_t)n * sizeof *bda);
-        }
-        free(tmp);
+    if (info.n_virt > 0) {
+        static _Atomic int vlogged;
+        if (!atomic_exchange(&vlogged, 1))
+            VLOG("gmem virtual pools: %d placed runs (%.1f MiB) merged into gmem_map (%d direct)", info.n_virt, info.virt_bytes / (1024.0 * 1024.0), info.n_direct);
     }
-    // the direct segments or the virtual-pool runs did not all fit (max entries; nvn_sparse_runs lists at most vcap runs, capped at 4096, and drops what is past them)
-    if ((n == max && (n < nsg || n < n_total)) || (vcap && nvr == vcap))
+    if (info.truncated || (vcap && nvr == vcap))
         VRED_ONCE("more than %d placed segments or %d virtual-pool runs (at most 4096): raw global memory sees the first %d segments and %d runs", max, vcap, n, nvr);
     if (n > 0 && vka_shadow_on()) vka_shadow_note_read_all();
-    // PEANUTS end
     return n;
 }
 

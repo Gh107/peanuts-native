@@ -93,7 +93,7 @@ pub use gml_coalesce::{
     PnGmlCoalesceCfg, PnGmlRange, can_merge, coalesce_ranges, decide_alias_flush, make_range,
     strategy_supports_alias_flush_skip, total_bytes,
 };
-pub use guest::{GuestMap, PnHoles, PnMemRange};
+pub use guest::{GuestMap, PnChunksExport, PnHoles, PnMemRange};
 pub use imgfam::*;
 pub use lifetime::{Fence, Lifetimes, PnResHandle, ReleaseError};
 pub use mapbudget::*;
