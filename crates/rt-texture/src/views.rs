@@ -3,6 +3,33 @@
 //! NVN texture targets, shader dimensions and sampled view reinterpretation.
 use crate::format::vk::*;
 
+/// Vulkan format feature required by the final view and NVN sampler.
+/// Min/max reduction falls back to weighted averaging without device support.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_filter_feature(
+    min: u8,
+    mag: u8,
+    aniso: f32,
+    reduction: u8,
+    compare: u8,
+    device_minmax: i32,
+) -> u32 {
+    let filtered = !matches!(min, 0 | 2) || mag == 1 || aniso > 1.0;
+    if !filtered {
+        return 0;
+    }
+    if device_minmax != 0 && matches!(reduction, 1 | 2) {
+        return 0x10000;
+    }
+    if compare == 1 { 0 } else { 0x1000 }
+}
+
+/// Keep mip access when falling back to nearest sampling.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_nearest_min(min: u8) -> u8 {
+    if min >= 2 { 2 } else { 0 }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_tex_target_view(target: i32, layers: u32) -> i32 {
     // VkImageViewType. One-dimensional NVN images are stored as one-row 2D images.
@@ -277,4 +304,16 @@ fn storage_views() {
         );
     }
     assert_eq!((a, n), (6, 12));
+}
+
+#[test]
+fn sampler_features() {
+    for min in 0..=5 {
+        let nearest = pn_tex_nearest_min(min);
+        assert_eq!(nearest, if min < 2 { 0 } else { 2 });
+        assert_eq!(pn_tex_filter_feature(nearest, 0, 1.0, 0, 0, 1), 0);
+    }
+    assert_eq!(pn_tex_filter_feature(0, 0, 2.0, 1, 0, 1), 0x10000);
+    assert_eq!(pn_tex_filter_feature(0, 0, 2.0, 1, 0, 0), 0x1000);
+    assert_eq!(pn_tex_filter_feature(0, 0, f32::NAN, 0, 0, 0), 0);
 }

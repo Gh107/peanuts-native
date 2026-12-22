@@ -25,17 +25,43 @@ const NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS: u32 = 0x1;
 const NVN_MEMORY_POOL_FLAGS_VIRTUAL: u32 = 0x200;
 
 const LINEAR_FLAGS: u32 = NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET;
-const TILED_DISALLOWED_FLAGS: u32 = NVN_TEXTURE_FLAGS_LINEAR
-    | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET
-    | NVN_TEXTURE_FLAGS_SPARSE
-    | NVN_TEXTURE_FLAGS_COMPRESSIBLE
-    | NVN_TEXTURE_FLAGS_IMAGE;
+const SAMPLE_EXCLUDED: u32 = LINEAR_FLAGS | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_IMAGE;
+const TILED_DISALLOWED_FLAGS: u32 = SAMPLE_EXCLUDED | NVN_TEXTURE_FLAGS_COMPRESSIBLE;
 const MIRROR_MIP_DISALLOWED_FLAGS: u32 = NVN_TEXTURE_FLAGS_IMAGE
     | NVN_TEXTURE_FLAGS_COMPRESSIBLE
     | NVN_TEXTURE_FLAGS_LINEAR
     | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET;
 const POOL_DISALLOWED_FLAGS: u32 =
     NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_VIRTUAL;
+
+/// NVN2 tracks coherent storage even when empty. On NVN1 only nonzero data
+/// establishes CPU ownership, including in a compressible pool.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_sampled_content(
+    nvn2: i32,
+    flags: u32,
+    pool: u32,
+    layout: i32,
+    compressed: i32,
+    kind: i32,
+    sampled: i32,
+    has_data: i32,
+) -> i32 {
+    if sampled == 0
+        || layout != 0
+        || compressed != 0
+        || kind >= 3
+        || pool & POOL_DISALLOWED_FLAGS != 0
+        || flags & SAMPLE_EXCLUDED != 0
+    {
+        return 0;
+    }
+    if nvn2 != 0 {
+        i32::from(flags & NVN_TEXTURE_FLAGS_COMPRESSIBLE == 0)
+    } else {
+        has_data
+    }
+}
 
 #[derive(Debug, Default)]
 struct WbInner {
@@ -828,4 +854,20 @@ pub fn mirror_mip_ok(input: &PnMirrorMipIn) -> Option<(u32, u32)> {
         return None;
     }
     Some((la0, nz))
+}
+
+#[test]
+fn first_sample_storage() {
+    for flags in 0..128 {
+        let eligible = flags & SAMPLE_EXCLUDED == 0;
+        assert_eq!(pn_tex_sampled_content(0, flags, 0, 0, 0, 1, 1, 0), 0);
+        assert_eq!(
+            pn_tex_sampled_content(0, flags, 0, 0, 0, 1, 1, 1) != 0,
+            eligible
+        );
+        assert_eq!(
+            pn_tex_sampled_content(1, flags, 0, 0, 0, 1, 1, 0) != 0,
+            eligible && flags & NVN_TEXTURE_FLAGS_COMPRESSIBLE == 0
+        );
+    }
 }

@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	vksf_nearest			moved	crates/rt-texture/src/views.rs::pn_tex_nearest_min	crates/rt-texture/src/views.rs::sampler_features	The replay calls the Rust rule directly.
+function	vksf_required			moved	crates/rt-texture/src/views.rs::pn_tex_filter_feature	crates/rt-texture/src/views.rs::sampler_features	The replay calls the Rust rule directly.

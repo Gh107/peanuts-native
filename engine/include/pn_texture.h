@@ -1526,6 +1526,22 @@ int32_t pn_tex_linear_wb_split(uint64_t mem,
  */
 bool pn_tex_mirror_mip_ok(const struct PnMirrorMipIn *input, uint32_t *out_la0, uint32_t *out_nz);
 
+/**
+ * Vulkan format feature required by the final view and NVN sampler.
+ * Min/max reduction falls back to weighted averaging without device support.
+ */
+uint32_t pn_tex_filter_feature(uint8_t min,
+                               uint8_t mag,
+                               float aniso,
+                               uint8_t reduction,
+                               uint8_t compare,
+                               int32_t device_minmax);
+
+/**
+ * Keep mip access when falling back to nearest sampling.
+ */
+uint8_t pn_tex_nearest_min(uint8_t min);
+
 int32_t pn_tex_target_view(int32_t target, uint32_t layers);
 
 int32_t pn_tex_dimension_view(uint8_t dim);
@@ -1585,6 +1601,19 @@ int32_t pn_tex_cube_range(int32_t set,
                           uint32_t faces,
                           uint32_t *base,
                           uint32_t *layers);
+
+/**
+ * NVN2 tracks coherent storage even when empty. On NVN1 only nonzero data
+ * establishes CPU ownership, including in a compressible pool.
+ */
+int32_t pn_tex_sampled_content(int32_t nvn2,
+                               uint32_t flags,
+                               uint32_t pool,
+                               int32_t layout,
+                               int32_t compressed,
+                               int32_t kind,
+                               int32_t sampled,
+                               int32_t has_data);
 
 #ifdef __cplusplus
 }  // extern "C"

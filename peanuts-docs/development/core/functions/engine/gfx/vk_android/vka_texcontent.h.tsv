@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_tc_sampled_content			moved	crates/rt-texture/src/writeback.rs::pn_tex_sampled_content	crates/rt-texture/src/writeback.rs::first_sample_storage	The replay calls the Rust rule directly.

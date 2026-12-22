@@ -34,9 +34,7 @@
 #include "game_profile.h"
 #include "vka_texown.h"
 #include "vka_presentpin.h"   // PEANUTS(upstream-candidate): the present's pin only on a serial miss (engine/host/tests/t_android_presentpin.c)
-#include "vka_sampfilter.h"   // PEANUTS
 #include "vka_tbuf.h"   // PEANUTS: which GPU writes keep a texel buffer from being read through the CPU's copy
-#include "vka_texcontent.h"   // PEANUTS: which first-sampled textures take their content from their storage, NVN2 and NVN1 (engine/host/tests/t_android_texcontent.c)
 #include "vka_texfollow.h"   // the follow rule: CPU-written textures for every game, kept off GPU-written storage (engine/host/tests/t_android_texfollow.c)
 #include "vka_wbfollow.h"
 #include "vka_gwrows.h"   // DM_VK_GW_ROWS (upload_gw_rows)
@@ -945,8 +943,8 @@ static int mem_any_mapped(const uint8_t *c, const tex_t *t) {
 // Storage still all zero is tracked too: a later texture object of the same shape over a reused slot shares this image (same_shape) and never has a first use of its own, so the CPU's later fill must reach it through the tracking. The sampled table's descriptors are written for every dirty registered ID at each submission (vka_tex_prepare → write_tex), so a render target registered for sampling counts as sampled first when its draw comes later: its stale storage is uploaded (what the Switch shows too) until its first draw makes it GPU content.
 // Mario Kart World stores its terrain tiles (260x260 R16 height, RG8 material, RGBA8 and R11G11B10F colour, 68x68 RGBA16; MINIMAL_LAYOUT, one CPU_CACHED | GPU_CACHED pool, flags 0x24) into reused slots before nvnTextureInitialize and never flushes them: as zero images its ground beside the roads came out flat and untextured. A texture first used as an attachment, a copy destination or a shader image stays GPU content.
 // The rule and the finding follow kartnative (pahorema/kartnative, MIT: "Switch 2: uncompressed storage the CPU wrote before a texture's first sample", nvn_mtl.m tex_cpu_content).
-// PEANUTS(upstream-candidate) begin: the NVN1 arm of the first-sample storage rule (storage_sampled_content, vka_texcontent.h)
-// Switch 1 (NVN1) runs the same rule with one more condition (measured 2026-11-20 on FINAL FANTASY XII THE ZODIAC AGE): its memory is not coherent, so the rule follows the storage only where it shows the CPU's work: data in the storage at the texture's first use (vka_texcontent.h).
+// PEANUTS(upstream-candidate) begin: the NVN1 arm of the first-sample storage rule (storage_sampled_content, pn_tex_sampled_content)
+// Switch 1 (NVN1) runs the same rule with one more condition (measured 2026-11-20 on FINAL FANTASY XII THE ZODIAC AGE): its memory is not coherent, so the rule follows the storage only where it shows the CPU's work: data in the storage at the texture's first use (pn_tex_sampled_content).
 // FFXII stores its target rings that way: a 128x128 RGBA8 texture (serial 1118, no packaged layout, no WriteTexels) in a CPU_CACHED | GPU_CACHED | COMPRESSIBLE pool (flags 0xa4), the storage holding data when the game first sampled it: the host made a zero image and every target circle and line drew transparent.
 // An all-zero storage keeps the old behaviour (a Switch 1 game with a reused slot's leftovers must not upload them: the game overwrites the texture on the GPU, which ends the tracking as gpu_owned). The game's texture carries NVN_TEXTURE_FLAGS_COMPRESSIBLE, as its whole UI pool does; the NVN1 arm takes it (a texture the CPU fills holds plain texels), the NVN2 arm keeps it out.
 static _Thread_local int g_first_sampled;
@@ -986,8 +984,8 @@ static int tf_skip_locked(vka_img *im) {
 static int storage_sampled_content(const tex_t *t, const vka_fmt *f, unsigned pf, int sampled, const uint8_t *c) {
     int n2 = vka_nvn2();   // (vka_nvn2: captures too)
     // has_data 1: the header's NVN2 arm ignores it (coherent memory is tracked from zeros too, and reading the storage here would cost every texture made);
-    // the NVN1 arm's data check is the mem_any below, at the first use only (vka_texcontent.h)
-    if (!t->pool || !vka_tc_sampled_content(n2, t->d.flags, pf, t->has_layout, is_comp_nvn(&t->d, f), f->kind, sampled, 1)) return 0;
+    // the NVN1 arm's data check is the mem_any below, at the first use only (pn_tex_sampled_content)
+    if (!t->pool || !pn_tex_sampled_content(n2, t->d.flags, pf, t->has_layout, is_comp_nvn(&t->d, f), f->kind, sampled, 1)) return 0;
     if (!n2 && !mem_any_mapped(c, t)) return 0;
     return !gpu_image_over(t->mem);
 }
@@ -5487,7 +5485,7 @@ int vka_tex_id_pending(int id) {
 // PEANUTS begin: a direct combined descriptor pairs a guest sampler with a particular image view. Linear magnification, minification AND mip interpolation require
 // FILTER_LINEAR for ordinary non-comparison sampling (04553/04770), or FILTER_MINMAX for min/max reduction (09598/09599). Comparison filtering is independent.
 // Unpaired samplers, including the separate bindless pool, retain their guest state. One sampler ID can still filter other views in the very same draw.
-_Static_assert(VKSF_LINEAR == VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT && VKSF_MINMAX == VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_MINMAX_BIT, "vka_sampfilter.h feature bits");
+_Static_assert(0x1000 == VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT && 0x10000 == VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_MINMAX_BIT, "rt-texture filter feature bits");
 static VkSampler samp_id(int id, VkFormat fmt, int *pin) {
     if (id <= 0 || id >= 4096 * 8) return VK_NULL_HANDLE;   // every pool's span
     static struct { int id; uint32_t ver; VkFormat fmt; VkSampler s; int pin; } memo[2048];
@@ -5505,12 +5503,12 @@ static VkSampler samp_id(int id, VkFormat fmt, int *pin) {
         if (id >= g_nsres) { int n = g_nsreg; g_sres = realloc(g_sres, (size_t)n * sizeof *g_sres); memset(g_sres + g_nsres, 0, (size_t)(n - g_nsres) * sizeof *g_sres); g_nsres = n; }
         const samp_par *p = &g_sreg[id];   // PEANUTS: sampler chosen by the view format
         level = sampler_pin(p, true);
-        unsigned required = fmt == VK_FORMAT_UNDEFINED ? 0 : vksf_required(p, V.minmax);
+        unsigned required = fmt == VK_FORMAT_UNDEFINED ? 0 : pn_tex_filter_feature(p->minf, p->magf, p->aniso, p->reduction, p->cmp_mode, V.minmax);
         int nearest = required && !(feats(fmt) & required);
         if (!(s = g_sres[id][nearest])) {
             if (nearest) {
                 samp_par n = *p;
-                vksf_nearest(&n);
+                n.minf = pn_tex_nearest_min(n.minf); n.magf = NVN_MAG_FILTER_NEAREST; n.aniso = 1;
                 s = sampler_of(&n);
                 static unsigned notes; if (s && notes < 8) { notes++; VLOG("sampler ID %d: VkFormat %d does not support its filter (min %u, mag %u); nearest sampling for this view", id, fmt, p->minf, p->magf); }
             } else s = sampler_of(p);
