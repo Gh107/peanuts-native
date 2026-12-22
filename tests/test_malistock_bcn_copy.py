@@ -73,49 +73,70 @@ class TestMaliStockBcnCopy(unittest.TestCase):
 
     def test_write_region_and_write_back_exclude_swbcn(self) -> None:
         wr = _func(self.tex_c, "void gpb_tex_write_region(")
-        self.assertLess(wr.index("vka_bcn_is_nvn(im->d.format) && !compressed(f)"), wr.index("uint32_t bx = (r->width + f->bw - 1) / f->bw;"))
-        self.assertIn("!vka_bcn_is_nvn(im->d.format)", _func(self.tex_c, "static int tiled_wb_kind(const vka_img *im) {"))
-        img_wb = next(l for l in self.tex_c.splitlines() if l.startswith("static int img_wb_kind("))
-        self.assertIn("!vka_bcn_is_nvn(im->d.format)", img_wb)
-        self.assertIn("software-decoded BCn", _func(self.tex_c, "int vka_tex_b2t_mirror("))
+        flag = ".is_bcn_decoded = vka_bcn_is_nvn(im->d.format) && !compressed(f),"
+        self.assertIn(flag, wr)
+        self.assertLess(wr.index(flag), wr.index("pn_tex_rw_push(rw_get()"))
+        self.assertIn("vka_bcn_is_nvn(im->d.format) != 0", _func(self.tex_c, "static int tiled_wb_kind(const vka_img *im) {"))
+        img_wb = _func(self.tex_c, "static inline int img_wb_kind(")
+        self.assertIn("vka_bcn_is_nvn(im->d.format) != 0", img_wb)
+        # the exclusion itself lives in the Rust validators
+        rw_rs = (ROOT / "crates/rt-texture/src/region_writes.rs").read_text(encoding="utf-8")
+        self.assertIn("|| input.is_bcn_decoded", rw_rs)
+        wb_rs = (ROOT / "crates/rt-texture/src/writeback.rs").read_text(encoding="utf-8")
+        self.assertIn("&& !is_bcn_nvn", wb_rs)
+        self.assertIn("&& !input.is_bcn_nvn", wb_rs)
+        # software-decoded BCn copies still mirror, using the NVN format's block geometry
+        self.assertIn("if (vka_bcn_is_nvn(t->d.format) && !compressed(&im->f)) {", _func(self.tex_c, "int vka_tex_b2t_mirror("))
         t2t = _func(self.exec_c, "static void copy_t2t(const p_copy_t2t *c) {")
         self.assertLess(t2t.index("ssw != dsw"), t2t.index("vkCmdCopyImage(g_cb"))
 
     def test_partial_uploads_exclude_astc_transcoded_bcn(self) -> None:
         # a transcoded image's own format is compressed, so "BCn and not compressed" alone lets raw BCn blocks into the ASTC image
-        for header, copy in (
-            ("static int upload_rows_tracked(", "vkCmdCopyBufferToImage"),
-            ("static int upload_bands_tracked(", "vkCmdCopyBufferToImage"),
-            ("void gpb_tex_write_region(", "g_reg_writes[g_nreg_writes"),
-        ):
+        for header in ("static int upload_rows_tracked(", "static int upload_bands_tracked("):
             with self.subTest(header):
                 body = _func(self.tex_c, header)
-                self.assertLess(body.index("im->astc_transcode ||"), body.index(copy))
+                self.assertLess(body.index("im->astc_transcode ||"), body.index("vkCmdCopyBufferToImage"))
+        with self.subTest("void gpb_tex_write_region("):
+            body = _func(self.tex_c, "void gpb_tex_write_region(")
+            self.assertLess(body.index(".astc_transcode = im->astc_transcode != 0,"), body.index("pn_tex_rw_push(rw_get()"))
+            self.assertLess(body.index(".is_bcn_decoded = vka_bcn_is_nvn(im->d.format) && !compressed(f),"), body.index("pn_tex_rw_push(rw_get()"))
+            rw_rs = (ROOT / "crates/rt-texture/src/region_writes.rs").read_text(encoding="utf-8")
+            self.assertIn("|| input.astc_transcode", rw_rs)
+            self.assertIn("|| input.is_bcn_decoded", rw_rs)
 
     def test_tiled_write_back_looks_up_each_level(self) -> None:
         rec = _func(self.tex_c, "static uint32_t tiled_wb_record(")
+        geom = _func(self.tex_c, "static void wb_geom_fill(")
+        bind = _func(self.tex_c, "static int wb_bind_descs(")
         self.assertNotIn("im->L.size, &dst", rec)
-        self.assertIn("vka_addr(addr, bytes, &dst, &dst_off, NULL)", rec)
-        self.assertIn("vka_mem_describe(addr", rec)
-        self.assertIn("vka_aux_desc_alloc", rec)
-        self.assertIn("vka_shadow_note_write((uint64_t)(uintptr_t)im->mem + L[k].base, L[k].bytes)", rec)
+        self.assertNotIn("im->L.size, &dst", geom)
+        self.assertIn("vka_addr((uint64_t)(uintptr_t)mem + g->base, g->bytes, &g->dst, &g->doff, NULL)", geom)
+        self.assertLess(rec.index("wb_geom_fill(&g, &im->d, im->mem, im->L.size, lv, 0, im->f.bpb);"), rec.index("lin[n_in++]"))
+        self.assertIn("vka_mem_describe((uint64_t)(uintptr_t)im->mem, segs, sizeof segs)", rec)
+        self.assertIn("wb_bind_descs(cb, staging.buf, staging.off, out.staging_size, (VkBuffer)(uintptr_t)gp_p[gi].dst_buf, gp_p[gi].bind_base, gp_p[gi].bind_size)", rec)
+        self.assertIn("vka_aux_desc_alloc(g_tiled_wb_dsl)", bind)
+        self.assertIn("vka_shadow_note_write((uint64_t)(uintptr_t)im->mem + lv_p[k].base, lv_p[k].bytes)", rec)
         wb = _func(self.tex_c, "void vka_tex_writeback(VkCommandBuffer cb) {")
-        # texture storage is never joined (vka_mem.c pool_need): a missing level is logged, not asked for
+        # unplaced storage is retried after gpb_pool_need, then the missing levels are logged and counted
         self.assertNotIn("mtl_pool_need", rec)
-        self.assertNotIn("mtl_pool_need", wb)
-        self.assertIn("im->tiled_wb_levels & ~done", wb)
+        self.assertIn('gpb_pool_need((const void *)(uintptr_t)mem, sz, "block-linear texture writeback");', wb)
+        self.assertLess(wb.index("gpb_pool_need("), wb.index("tiled_wb_record(cb, found, lvls & ~done, NULL)"))
+        self.assertIn("uint32_t lost = lvls & ~done;", wb)
         self.assertIn("vka_swbcn_n[VKA_WB_LEVELS_LOST]", wb)
         self.assertNotIn("VRED_ONCE", wb[wb.index("uint32_t lost"):wb.index("unref_locked(im);")])
 
     def test_tiled_write_back_shares_one_set_per_buffer(self) -> None:
         rec = _func(self.tex_c, "static uint32_t tiled_wb_record(")
-        group = rec[rec.index("for (uint32_t i = 0, j; i < count; i = j)"):]
-        # one descriptor set per run of levels in the same buffer, allocated before its dispatches, not per level
-        self.assertIn("L[j].dst == L[i].dst", group)
-        self.assertEqual(group.count("vka_aux_desc_alloc(g_tiled_wb_dsl)"), 1)
-        self.assertLess(group.index("vka_aux_desc_alloc"), group.index("for (uint32_t k = i; k < j; k++)"))
-        self.assertIn("L[k].g[1] = (uint32_t)((L[k].dst_off - gb) / 4);", group)
-        self.assertNotIn("vka_aux_desc_alloc", rec[:rec.index("for (uint32_t i = 0, j; i < count; i = j)")])
+        bind = _func(self.tex_c, "static int wb_bind_descs(")
+        group = rec[rec.index("for (uint32_t gi = 0; gi < out.n_groups; gi++) {"):]
+        # the Rust planner groups levels by destination buffer; C binds one descriptor set per group before its dispatches, not per level
+        self.assertIn("wb_bind_descs(cb, staging.buf, staging.off, out.staging_size, (VkBuffer)(uintptr_t)gp_p[gi].dst_buf, gp_p[gi].bind_base, gp_p[gi].bind_size)", group)
+        self.assertEqual(group.count("wb_bind_descs("), 1)
+        self.assertLess(group.index("wb_bind_descs("), group.index("for (uint32_t k = gp_p[gi].first; k < gp_p[gi].first + gp_p[gi].count; k++)"))
+        self.assertEqual(bind.count("vka_aux_desc_alloc(g_tiled_wb_dsl)"), 1)
+        self.assertNotIn("vka_aux_desc_alloc", rec)
+        wb_rs = (ROOT / "crates/rt-texture/src/writeback.rs").read_text(encoding="utf-8")
+        self.assertIn("out_levels[j].dst_buf == out_levels[i].dst_buf", wb_rs)
 
     def test_swbcn_copy_mirrors_storage_and_counts_refusals(self) -> None:
         sw = _func(self.exec_c, "static void copy_bt_swbcn(")
@@ -123,7 +144,12 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         self.assertIn("vka_img_slices(im, lv)", sw)
         self.assertIn("vka_swbcn_n[VKA_SWBCN_T2B_REFUSED]", sw)
         mirror = _func(self.tex_c, "int vka_tex_b2t_mirror(")
-        self.assertIn("ibpb = (uint32_t)nvn_fmt_bpb(t->d.format, &bw, &bh)", mirror)
+        self.assertIn("int nbw = (int)bw, nbh = (int)bh;", mirror)
+        self.assertIn("ibpb = (uint32_t)nvn_fmt_bpb(t->d.format, &nbw, &nbh);", mirror)
+        self.assertIn("bw = (uint32_t)nbw;", mirror)
+        self.assertIn("bh = (uint32_t)nbh;", mirror)
+        self.assertLess(mirror.index("ibpb = (uint32_t)nvn_fmt_bpb(t->d.format, &nbw, &nbh);"), mirror.index("PnB2tMirrorIn in = {"))
+        self.assertIn("g.bpb, ibpb, bw, bh,", mirror)
         self.assertNotIn('B2T_SKIP("software-decoded BCn', mirror)
         t2t = _func(self.exec_c, "static void copy_t2t(const p_copy_t2t *c) {")
         self.assertIn("vka_swbcn_n[VKA_SWBCN_T2T_REFUSED]", t2t)
@@ -134,8 +160,11 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         self.assertIn("int placed = !is3d && vka_gpu_addr(c->src, span, &mb, &mo);", sw)
         self.assertIn("vka_swbcn_n[VKA_SWBCN_MIRROR_SKIPPED]", sw[sw.index("if (!is3d && !placed)"):])
         # pairs past the table are still logged; the window line takes a lock
-        self.assertIn("if (!n) n = ++more;", _func(self.exec_c, "static uint64_t refusal_count(uint32_t key) {"))
-        self.assertIn("pthread_mutex_lock(&mu);", _func(self.exec_c, "void vka_swbcn_line(unsigned long long frame) {"))
+        self.assertIn("return pn_rg_refusal_count(key);", _func(self.exec_c, "static uint64_t refusal_count(uint32_t key) {"))
+        self.assertIn("pn_rg_format_swbcn_line(frame, c, buf, sizeof buf)", _func(self.exec_c, "void vka_swbcn_line(unsigned long long frame) {"))
+        stats_rs = (ROOT / "crates/rt-rendergraph/src/stats.rs").read_text(encoding="utf-8")
+        self.assertIn("self.overflow += 1;", stats_rs)
+        self.assertIn("SWBCN_PREV.lock()", stats_rs)
 
     def test_conformance_scenario_is_registered(self) -> None:
         conf = (VKA_DIR / "vka_conformance.c").read_text(encoding="utf-8")
