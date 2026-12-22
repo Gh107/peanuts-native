@@ -1820,6 +1820,13 @@ uint64_t pn_mem_pool_part_min(uint32_t cfg_mb, bool env_explicit, enum PnRamTier
 uint64_t pn_mem_join_floor_mb(enum PnRamTier tier);
 
 /**
+ * Effective Unreal `r.Streaming.PoolSize` target in MiB scaled for device RAM.
+ */
+uint32_t pn_mem_ue_texture_pool_mb(uint32_t configured_mb,
+                                   bool env_explicit,
+                                   uint64_t total_ram_mb);
+
+/**
  * Returns whether any shader has bound `gmem_map` in this session.
  */
 bool pn_mem_pool_gmem_active(void);

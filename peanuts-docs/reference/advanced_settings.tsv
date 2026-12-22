@@ -614,7 +614,7 @@ DM_VK_SPV_OVERRIDE	developer	Diagnostics			text			both
 DM_VK_STATS	developer	Diagnostics			text			both						
 DM_VK_STRETCH	developer	Graphics			text			both						
 DM_VK_SUBGROUP_GS	developer	Graphics			text		0 (one-lane geometry subgroups) with Turnip, 1 with other drivers	both						
-DM_VK_SUBGROUP_PIN	developer	Performance			text		0 (no pinning) with Qualcomm's driver, 1 (every stage that can) with other drivers	both						
+DM_VK_SUBGROUP_PIN	developer	Performance			text		0 (no pinning) with Qualcomm's driver before 512.800, 1 (every stage that can) with other drivers	both						
 DM_VK_SWAP_RB	developer	Diagnostics			text			both						
 DM_VK_SYNCLOG	developer	Diagnostics			text			both						
 DM_VK_TABLE_POOL	developer	Memory			text			both						

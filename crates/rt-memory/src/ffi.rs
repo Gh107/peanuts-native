@@ -1577,6 +1577,16 @@ pub extern "C" fn pn_mem_join_floor_mb(tier: PnRamTier) -> u64 {
     pool_policy::low_mem_join_floor_mb(tier)
 }
 
+/// Effective Unreal `r.Streaming.PoolSize` target in MiB scaled for device RAM.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_ue_texture_pool_mb(
+    configured_mb: u32,
+    env_explicit: bool,
+    total_ram_mb: u64,
+) -> u32 {
+    pool_policy::effective_ue_texture_pool_mb(configured_mb, env_explicit, total_ram_mb)
+}
+
 /// Returns whether any shader has bound `gmem_map` in this session.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_pool_gmem_active() -> bool {

@@ -29,7 +29,7 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
     PnBackendDefaults {
         version: PN_BACKEND_DEFAULTS_VERSION,
         qcom_old: old,
-        subgroup_pin: !q,                         // vka_shader.c sg_plan
+        subgroup_pin: !old,                       // vka_shader.c sg_plan (Qualcomm < 512.800 only)
         subgroup_gs: !t,                          // vka_shader.c sg_plan
         shuffle_lds: t,                           // vka_shader.c shuffle_plan
         one_lane_profile: q,                      // vka_shader.c one_lane_env / one_lane_forced

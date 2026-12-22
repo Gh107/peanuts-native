@@ -184,7 +184,9 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
     PnBackendDefaults {
         version: PN_BACKEND_DEFAULTS_VERSION,
         qcom_old: old,
-        subgroup_pin: !qcom,
+        // Qualcomm libllvm-qgl crashed on pinned compute subgroup shaders on drivers before 512.800;
+        // 512.800+ (e.g. 512.886.6) booted cleanly, and Adreno 840 (min == max == 64) is a no-op.
+        subgroup_pin: !old,
         subgroup_gs: !turnip,
         shuffle_lds: turnip,
         one_lane_profile: qcom,
