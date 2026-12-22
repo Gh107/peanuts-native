@@ -10,7 +10,6 @@
 #include "vka_present_rot.h"
 #include "vka_depthcopy_spv.h"
 #include "vka_mclear_spv.h"
-#include "vka_memu_ahead.h"
 #include "vka_t2tpath.h"
 #include "vka_qsched.h"
 #include "vka_cmdhandle.h"
@@ -841,7 +840,7 @@ static inline void chunk_check(void) {
     }
 }
 static uint64_t g_cur_fence;   // the fence of the submission being replayed, reserved before it (vka_worker.c); 0 = reserved at its commit
-uint64_t vka_retire_fence(void) { return vka_retire_at(g_cur_fence, vka_fence_last()); }   // (vka.h)
+uint64_t vka_retire_fence(void) { return pn_rg_retire_at(g_cur_fence, vka_fence_last()); }   // (vka.h)
 // Commits without a signal (vka_qsched.h qs_commit: a part cut at a wait, or a submission replayed while a lower fence is parked): their completion effects wait here, in
 // the order they were recorded, and go with the first signal that covers their fence, so they land only after their GPU work
 typedef struct { uint64_t fence; pop *ops; int n; } carry_t;
@@ -2324,7 +2323,7 @@ static void memu_scan(const uint8_t *p) {
 }
 int nvn_mesh_recorded(void);   // nvn_record.c
 static void memu_before_draw(const uint8_t *p, const p_draw *d) {
-    if (!vka_memu_look_ahead(vka_memu_on(), nvn_mesh_recorded(), EXEC_CFG_BOOL(exec.mesh_scan_always, 0))) return;   // vka_memu_ahead.h
+    if (!pn_rg_mesh_look_ahead(vka_memu_on(), nvn_mesh_recorded(), EXEC_CFG_BOOL(exec.mesh_scan_always, 0))) return;   // rt-rendergraph
     if (g_memu_sub != g_n_sub) { g_memu_sub = g_n_sub; g_memu_cover = 0; }
     int mesh = d && d->prim == NVN_PRIM_MESH;
     if (!vka_rp_on()) { if (!g_memu_cover || (mesh && !vka_memu_has(p))) memu_scan(p); }

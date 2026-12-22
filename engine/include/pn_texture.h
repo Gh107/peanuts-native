@@ -1545,6 +1545,47 @@ uint32_t pn_tex_channel_mask(int32_t format);
  */
 int32_t pn_tex_feedback_levels(uint32_t *base, uint32_t *count, uint32_t attachment, int32_t pin);
 
+/**
+ * A render target can be finalized before the replay records its first draw.
+ * Keep recent GPU content eligible for reuse at the same storage and shape.
+ */
+int32_t pn_tex_linger_keep(int32_t on,
+                           int32_t memory,
+                           int32_t owned,
+                           int32_t refs,
+                           int32_t lingering,
+                           int32_t fresh,
+                           int32_t gpu_content,
+                           uint64_t frame,
+                           uint64_t last);
+
+/**
+ * A whole 32-bit storage texel, rather than one integer channel.
+ */
+int32_t pn_tex_raw32_class(int32_t on,
+                           int32_t storage,
+                           int32_t want,
+                           uint32_t bytes,
+                           uint32_t width,
+                           uint32_t height,
+                           int32_t color);
+
+/**
+ * Convert NVN cubes to Vulkan faces (1), or expand a shader cube (2).
+ * Already complete face ranges and invalid requests leave both outputs untouched.
+ * # Safety
+ * Non-null outputs must each point to a writable layer value.
+ */
+int32_t pn_tex_cube_range(int32_t set,
+                          uint32_t first,
+                          uint32_t count,
+                          int32_t cube,
+                          int32_t shader,
+                          int32_t compatible,
+                          uint32_t faces,
+                          uint32_t *base,
+                          uint32_t *layers);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus

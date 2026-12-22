@@ -30,7 +30,6 @@
 #pragma weak vka_fileback_bytes
 #pragma weak vka_bcn_astc_init
 #pragma weak vka_bcn_astc_dispatch
-#include "vka_linger.h"   // PEANUTS
 #include "../../include/pn_pso.h"
 #include "game_profile.h"
 #include "vka_texown.h"
@@ -41,8 +40,6 @@
 #include "vka_texfollow.h"   // the follow rule: CPU-written textures for every game, kept off GPU-written storage (engine/host/tests/t_android_texfollow.c)
 #include "vka_wbfollow.h"
 #include "vka_gwrows.h"   // DM_VK_GW_ROWS (upload_gw_rows)
-#include "vka_raw32.h"   // PEANUTS: profile image_raw32 (id_view)
-#include "vka_cubeview.h"   // PEANUTS(upstream-candidate): a cube view's layers, NVN cubes as Vulkan faces (view_of, storage_subres)
 #include "vka_relist.h"   // a sampled view in a format the image's list lacks: the image remade with it (img_relist; engine/host/tests/t_android_relist.c)
 #include "vka_sparse_plain.h"   // PEANUTS: profile sparse_plain_all, on by default (storage_mode, mirror_mip_storage, vka_tex_mirror_mip)
 #include "vka_block_linear_spv.h"   // PEANUTS: the block-linear write-back shader (block_linear.comp)
@@ -3426,12 +3423,12 @@ static int linger_keep(vka_img *im, const tex_t *t) {   // the texture object's 
     int on = TEX_CFG_BOOL(tex.tex_linger, 1);
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     int32_t fv = TEX_CFG_I32(tex.tex_linger_fresh, -1);
-    int fresh = fv < 0 ? tex_epoch_default(PnEpochGateId_VkTexLingerFresh) : (fv != 0);   // PEANUTS: an image the replay has not drawn yet, used this frame (vka_linger.h, issue #1499)
+    int fresh = fv < 0 ? tex_epoch_default(PnEpochGateId_VkTexLingerFresh) : (fv != 0);   // PEANUTS: an image the replay has not drawn yet, used this frame (rt-texture, issue #1499)
 #else
-    int fresh = tex_epoch_default(3u);   // PEANUTS: an image the replay has not drawn yet, used this frame (vka_linger.h, issue #1499)
+    int fresh = tex_epoch_default(3u);   // PEANUTS: an image the replay has not drawn yet, used this frame (rt-texture, issue #1499)
 #endif
     uint64_t vka_frame(void);
-    if (!im || !vkln_keep(on, t->mem != NULL, im->gpu_owned, im->refs, im->linger != 0, fresh, im->mode == ST_ZERO, vka_frame(), im->last_frame)) return 0;
+    if (!im || !pn_tex_linger_keep(on, t->mem != NULL, im->gpu_owned, im->refs, im->linger != 0, fresh, im->mode == ST_ZERO, vka_frame(), im->last_frame)) return 0;
     linger_prune_locked();
     if (g_nlinger == LINGER_MAX) { int o = 0; for (int i = 1; i < g_nlinger; i++) if (g_linger[i]->linger < g_linger[o]->linger) o = i; linger_drop_at(o); }
     im->linger = vka_frame() + 1;   // (+1: never 0)
@@ -4434,11 +4431,11 @@ static int fb_pin_of(int sid) {
 // The aspects of such views since the last vka_tex_fb_loop_take, on the recording thread (views of a pass's own target are never memoized: view_of runs at each draw)
 static _Thread_local uint32_t t_fb_loop;
 uint32_t vka_tex_fb_loop_take(void) { uint32_t m = t_fb_loop; t_fb_loop = 0; return m; }
-// PEANUTS(upstream-candidate) begin: a cube view's layer range as Vulkan counts it, faces (vka_cubeview.h cube_view_range: NVN counts a cube view's layers in cubes). v: the registration's view; tgt: its NVN target; shader_cube: the shader declares a cube or cube array. Returns 0 (unchanged), 1 (counted in cubes) or 2 (sampled as a cube) DM_VK_CUBE_VIEW_FIX=0 (diagnostic): the counts are taken as faces, as before (a cube view of one layer then has no cube view: it reads as unbound)
+// PEANUTS(upstream-candidate) begin: a cube view's layer range as Vulkan counts it, faces (rt-texture pn_tex_cube_range: NVN counts a cube view's layers in cubes). v: the registration's view; tgt: its NVN target; shader_cube: the shader declares a cube or cube array. Returns 0 (unchanged), 1 (counted in cubes) or 2 (sampled as a cube) DM_VK_CUBE_VIEW_FIX=0 (diagnostic): the counts are taken as faces, as before (a cube view of one layer then has no cube view: it reads as unbound)
 static int cube_view_layers(const view_t *v, const vka_img *im, int tgt, int shader_cube, uint32_t *a0, uint32_t *na) {
     if (!v) return 0;
     uint32_t b0 = *a0, bn = *na;
-    int how = cube_view_range(v->set_layers, v->min_layer, v->nlayers, tgt == NVN_TEXTURE_TARGET_CUBEMAP || tgt == NVN_TEXTURE_TARGET_CUBEMAP_ARRAY, shader_cube,
+    int how = pn_tex_cube_range(v->set_layers, v->min_layer, v->nlayers, tgt == NVN_TEXTURE_TARGET_CUBEMAP || tgt == NVN_TEXTURE_TARGET_CUBEMAP_ARRAY, shader_cube,
                               (im->cflags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) != 0, im->layers, &b0, &bn);
     if (!how || !TEX_LIVE_BOOL(cube_view_fix, 1)) return 0;
     *a0 = b0; *na = bn;
@@ -5013,7 +5010,7 @@ static int dim_view_fmt_ovr(const vka_fmt *vf, uint8_t dim, int storage, VkImage
     if (want != have && !(vf->kind >= 3 && want == 0)) {
         VkFormat tw = class_twin(vf->vk, want);
         int32_t r32_v = TEX_LIVE_I32(raw32, -1);
-        int r32 = raw32_class((r32_v < 0 ? (DM_GAME_IMAGE_RAW32) : r32_v) != 0, storage != 0, want, vf->bpb, vf->bw, vf->bh, aspect == VK_IMAGE_ASPECT_COLOR_BIT);
+        int r32 = pn_tex_raw32_class((r32_v < 0 ? (DM_GAME_IMAGE_RAW32) : r32_v) != 0, storage != 0, want, vf->bpb, vf->bw, vf->bh, aspect == VK_IMAGE_ASPECT_COLOR_BIT);
         if (r32) tw = r32 == 1 ? VK_FORMAT_R32_UINT : VK_FORMAT_R32_SINT;
         if (!tw || vf->kind > 2) return 0;
         *ovr = tw;

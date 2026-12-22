@@ -1,3 +1,3 @@
 line	ref	note	disposition	proof	phase	function
-1	note	whether a shader image binding is viewed as its texel's raw bits (vka_tex_desc.c id_view), free of Vulkan so the Mac's unit test (engine/host/tests/t_android_raw32.c) can check it.	open		intake	raw32_class
+-	note	whether a shader image binding is viewed as its texel's raw bits (vka_tex_desc.c id_view), free of Vulkan so the Mac's unit test (engine/host/tests/t_android_raw32.c) can check it.	test	crates/rt-texture/src/views.rs::storage_views	intake	raw32_class
 -	PEANUTS	PEANUTS: whether a shader image binding is viewed as its texel's raw bits (vka_tex.c id_view), free of Vulkan so the Mac's unit test (engine/host/tests/t_android_raw32.c) can check it.	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		raw32_class

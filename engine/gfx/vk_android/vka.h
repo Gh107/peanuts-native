@@ -260,8 +260,7 @@ int vka_bcn_astc_dispatch(
     uint32_t row_blocks,
     uint32_t layer,
     int emit_barrier);
-#include "vka_retire.h"
-uint64_t vka_retire_fence(void);   // (vka_exec.c) the fence to retire an object at while the replay records: the recording submission's (vka_retire.h)
+uint64_t vka_retire_fence(void);   // (vka_exec.c) the fence to retire an object at while the replay records: the recording submission's (rt-rendergraph)
 
 // Host-visible scratch memory for one submission (uploads, deswizzled texels, readbacks); valid until the submission's fence
 typedef struct { VkBuffer buf; uint8_t *ptr; VkDeviceSize off; } vka_span;

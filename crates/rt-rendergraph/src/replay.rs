@@ -131,6 +131,22 @@ pub unsafe extern "C" fn pn_rg_replay_stats(
     }
 }
 
+/// Without a worker reservation the recording submission takes the next fence.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_rg_retire_at(current: u64, last: u64) -> u64 {
+    if current != 0 {
+        current
+    } else {
+        last.wrapping_add(1)
+    }
+}
+
+/// No mesh draw can be ahead before the guest has recorded one.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_rg_mesh_look_ahead(enabled: i32, recorded: i32, always: i32) -> i32 {
+    (enabled != 0 && (recorded != 0 || always != 0)).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,5 +169,12 @@ mod tests {
             stats.report(2.),
             "discard census per frame: 2.00 discards (25 % in an open pass): depth-stencil 2.00; 1.00 tiled cache actions: binning-off 1.00\nmesh look-ahead stops per frame: copy / clear 1.0"
         );
+    }
+    #[test]
+    fn recording_rules() {
+        assert_eq!(pn_rg_retire_at(0, 42), 43);
+        assert_eq!(pn_rg_retire_at(41, 42), 41);
+        assert_eq!(pn_rg_mesh_look_ahead(1, 0, 0), 0);
+        assert_eq!(pn_rg_mesh_look_ahead(1, 0, 1), 1);
     }
 }

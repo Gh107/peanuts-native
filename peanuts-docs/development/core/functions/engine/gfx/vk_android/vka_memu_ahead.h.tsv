@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_memu_look_ahead			moved	crates/rt-rendergraph/src/replay.rs::pn_rg_mesh_look_ahead	crates/rt-rendergraph/src/replay.rs::recording_rules	The replay calls the Rust rule directly.

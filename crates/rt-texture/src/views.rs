@@ -182,3 +182,99 @@ fn feedback_mips() {
         }
     }
 }
+
+/// A render target can be finalized before the replay records its first draw.
+/// Keep recent GPU content eligible for reuse at the same storage and shape.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_linger_keep(
+    on: i32,
+    memory: i32,
+    owned: i32,
+    refs: i32,
+    lingering: i32,
+    fresh: i32,
+    gpu_content: i32,
+    frame: u64,
+    last: u64,
+) -> i32 {
+    let recent = fresh != 0 && gpu_content != 0 && last != 0 && frame <= last.wrapping_add(1);
+    (on != 0 && memory != 0 && refs == 1 && lingering == 0 && (owned != 0 || recent)).into()
+}
+
+/// A whole 32-bit storage texel, rather than one integer channel.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_raw32_class(
+    on: i32,
+    storage: i32,
+    want: i32,
+    bytes: u32,
+    width: u32,
+    height: u32,
+    color: i32,
+) -> i32 {
+    if on != 0
+        && storage != 0
+        && matches!(want, 1 | 2)
+        && (bytes, width, height) == (4, 1, 1)
+        && color != 0
+    {
+        want
+    } else {
+        0
+    }
+}
+
+/// Convert NVN cubes to Vulkan faces (1), or expand a shader cube (2).
+/// Already complete face ranges and invalid requests leave both outputs untouched.
+/// # Safety
+/// Non-null outputs must each point to a writable layer value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_cube_range(
+    set: i32,
+    first: u32,
+    count: u32,
+    cube: i32,
+    shader: i32,
+    compatible: i32,
+    faces: u32,
+    base: *mut u32,
+    layers: *mut u32,
+) -> i32 {
+    if set == 0 || count % 6 == 0 || compatible == 0 || base.is_null() || layers.is_null() {
+        return 0;
+    }
+    let (mode, start, len) = if cube != 0 {
+        if (u64::from(first) + u64::from(count)) * 6 > u64::from(faces) {
+            return 0;
+        }
+        (1, first * 6, count * 6)
+    } else if shader != 0 && count < 6 && u64::from(first) + 6 <= u64::from(faces) {
+        (2, first, 6)
+    } else {
+        return 0;
+    };
+    // SAFETY: both outputs are writable under the caller contract.
+    unsafe {
+        base.write(start);
+        layers.write(len);
+    }
+    mode
+}
+
+#[test]
+fn storage_views() {
+    assert_eq!(pn_tex_raw32_class(1, 1, 2, 4, 1, 1, 1), 2);
+    assert_eq!(pn_tex_raw32_class(1, 1, 2, 4, 4, 4, 1), 0);
+    assert_eq!(pn_tex_linger_keep(1, 1, 0, 1, 0, 1, 1, 5, 4), 1);
+    assert_eq!(pn_tex_linger_keep(1, 1, 0, 1, 0, 1, 1, 6, 4), 0);
+    let (mut a, mut n) = (0, 0);
+    // SAFETY: both output variables are writable.
+    unsafe {
+        assert_eq!(pn_tex_cube_range(1, 1, 2, 1, 0, 1, 18, &mut a, &mut n), 1);
+        assert_eq!(
+            pn_tex_cube_range(1, u32::MAX, 2, 1, 0, 1, 18, &mut a, &mut n),
+            0
+        );
+    }
+    assert_eq!((a, n), (6, 12));
+}

@@ -1,3 +1,3 @@
 line	ref	note	disposition	proof	phase	function
-1	note	a cube view's layer range as Vulkan counts it (vka_tex_desc.c cube_view_layers, used by view_of and storage_subres), free of Vulkan so the unit test (engine/host/tests/t_android_cubeview.c) can check it.	open		intake	cube_view_range
+-	note	a cube view's layer range as Vulkan counts it (vka_tex_desc.c cube_view_layers, used by view_of and storage_subres), free of Vulkan so the unit test (engine/host/tests/t_android_cubeview.c) can check it.	test	crates/rt-texture/src/views.rs::storage_views	intake	cube_view_range
 -	PEANUTS	PEANUTS(upstream-candidate): a cube view's layer range as Vulkan counts it (vka_tex.c cube_view_layers, used by view_of and storage_subres), free of Vulkan so the unit test (engine/host/tests/t_android_cubeview.c) can check it.	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		cube_view_range

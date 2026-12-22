@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_retire_at			moved	crates/rt-rendergraph/src/replay.rs::pn_rg_retire_at	crates/rt-rendergraph/src/replay.rs::recording_rules	The replay calls the Rust rule directly.

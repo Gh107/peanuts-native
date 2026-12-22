@@ -1,14 +1,14 @@
-// a cube view's layer range as Vulkan counts it (engine/gfx/vk_android/vka_cubeview.h; vka_tex_desc.c cube_view_layers, view_of, storage_subres):
+// a cube view's layer range as Vulkan counts it (engine/gfx/vk_android/rt-texture; vka_tex_desc.c cube_view_layers, view_of, storage_subres):
 // NVN counts a cube view's layers in cubes, Vulkan in faces. A count that is not whole cubes is read in cubes over a cube-compatible image that holds them; nothing else changes
 #include <stdio.h>
-#include "../../gfx/vk_android/vka_cubeview.h"
+#include "../../include/pn_texture.h"
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 // (set, m0, n, cube target, shader cube, compatible, faces) → how, a0, na (a0 / na start at 77 / 88: left alone when how is 0)
 static int run(int set, uint32_t m0, uint32_t n, int tgt, int shc, int compat, uint32_t faces, uint32_t *a0, uint32_t *na) {
-    *a0 = 77; *na = 88; return cube_view_range(set, m0, n, tgt, shc, compat, faces, a0, na);
+    *a0 = 77; *na = 88; return pn_tex_cube_range(set, m0, n, tgt, shc, compat, faces, a0, na);
 }
 
 int main(void) {

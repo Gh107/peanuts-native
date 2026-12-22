@@ -1602,6 +1602,16 @@ int32_t pn_rg_mesh_stop(uint32_t op);
 void pn_rg_replay_stats(struct PnReplayStats *stats, char *b, size_t n, double frames);
 
 /**
+ * Without a worker reservation the recording submission takes the next fence.
+ */
+uint64_t pn_rg_retire_at(uint64_t current, uint64_t last);
+
+/**
+ * No mesh draw can be ahead before the guest has recorded one.
+ */
+int32_t pn_rg_mesh_look_ahead(int32_t enabled, int32_t recorded, int32_t always);
+
+/**
  * Lowers and plans submission `sub` (a key unique while it is open, such as its fence) for `queue`
  * (the replay's queue serial). Returns 0, -1 on bad arguments (null or misaligned pointers, a
  * missing callback), a poisoned instance or a foreign thread, -2 when the records could not be

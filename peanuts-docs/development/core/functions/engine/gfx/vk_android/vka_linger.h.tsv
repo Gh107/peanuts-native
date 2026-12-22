@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	vkln_keep			moved	crates/rt-texture/src/views.rs::pn_tex_linger_keep	crates/rt-texture/src/views.rs::storage_views	The replay calls the Rust rule directly.
