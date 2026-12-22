@@ -1243,7 +1243,7 @@ static int pw_heavy_hold(uint64_t key, uint64_t heavy_ns) {
 static uint64_t mem_avail_mb(void);
 int plat_maps_count(int *max);
 static pthread_mutex_t g_gate_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_gate_cv = PTHREAD_COND_INITIALIZER;
-static vkpg_state g_gate; static _Atomic int g_gate_slots = 1, g_gate_slots_logged; static _Atomic uint64_t g_gate_t, g_gate_frame_wait_ns, g_gate_spec_wait_ns;
+static vkpg_state g_gate; static _Atomic int g_gate_slots = 1, g_gate_slots_logged, g_as_depth; static _Atomic uint64_t g_gate_t, g_gate_frame_wait_ns, g_gate_spec_wait_ns;   // the asynchronous queue's depth (defined with the queue, below), for opt_main
 // DM_VK_PSO_SLOTS's default: 1 on Turnip (driverID), 4 elsewhere (vka_psogate.h vkpg_cap_default)
 static int gate_cap(int *explicit_set) {
     int v = PSO_LIVE_GET(pso_slots, -1);
@@ -1267,6 +1267,10 @@ static int gate_slots(void) {
 // frame: a compile a draw waits for (an asynchronous thread's); heavy: its shader is in the .heavy list. Returns the token gate_leave takes (-1: not gated)
 static int gate_enter_ex(int frame, int heavy, const _Atomic int *abort) {
     uint64_t t0 = now_ns(); int waited = 0;
+    for (int yi = 0; yi < 100 && !frame && atomic_load(&g_as_depth) > 0 && !atomic_load(&g_pw_counting) && !(abort && atomic_load_explicit(abort, memory_order_acquire)); yi++) {
+        usleep(2000);
+        if (!abort) pause_point(1);
+    }
     for (;;) {
         int slots = gate_slots();   // (outside the lock: a refresh reads /proc/self/maps)
         pthread_mutex_lock(&g_gate_mu);
@@ -1280,6 +1284,7 @@ static int gate_enter_ex(int frame, int heavy, const _Atomic int *abort) {
         }
         vkpg_state o = g_gate;   // the others: this thread's own wait left out
         if (waited) { if (frame) { if (heavy) o.frame_heavy_wait--; else o.frame_wait--; } else { if (heavy) o.spec_heavy_wait--; else o.spec_wait--; } }
+        if (!frame && atomic_load(&g_as_depth) > 0 && !atomic_load(&g_pw_counting)) o.frame_wait++;
         if (vkpg_may_enter(&o, slots, frame, heavy)) break;   // (with the lock held)
         if (!waited) { waited = 1; if (frame) { if (heavy) g_gate.frame_heavy_wait++; else g_gate.frame_wait++; } else { if (heavy) g_gate.spec_heavy_wait++; else g_gate.spec_wait++; } }
         struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 250000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
@@ -1326,7 +1331,6 @@ static uint64_t gate_hold(int tok, uint64_t key) {
 typedef struct opt_job { struct opt_job *next; gval *g; vka_shader *sh[VKA_NSTAGE]; vka_layout lay; vka_gkey k; } opt_job;
 static opt_job *g_opt_head, **g_opt_tail = &g_opt_head; static pthread_mutex_t g_opt_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_opt_cv = PTHREAD_COND_INITIALIZER;
 static _Atomic uint64_t g_opt_waiting;   // _Atomic so pf_main yields to opt_main
-static _Atomic int g_as_depth;   // the asynchronous queue's depth (defined with the queue, below), for opt_main
 static void *opt_main(void *a) {
     (void)a; pthread_setname_np(pthread_self(), "vk-psopt"); vka_fp_host("vk-psopt");
     // Under the game's threads, as the prewarm and asynchronous threads: nothing waits for an optimized pipeline (its linked one draws meanwhile). Before 2026-11-10 it kept
@@ -1997,7 +2001,7 @@ static void busy_wait(gval *g) {
 // Turnip, is not addressed. cs: a compute job (sh[5] its shader, g an entry of g_cs; len, k unused)
 typedef struct as_job { struct as_job *next; gval *g; size_t len; vka_shader *sh[VKA_NSTAGE]; vka_layout lay; vka_gkey k; uint64_t t0, cost; int cs; uint64_t um, sm, fm, h4, h2; } as_job;   // um, sm (a retyped compute variant)
 static as_job *g_as_head, **g_as_tail = &g_as_head; static pthread_mutex_t g_as_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_as_cv = PTHREAD_COND_INITIALIZER;
-static _Atomic uint64_t g_as_queued, g_as_made, g_as_skips, g_as_ns, g_as_lat_max_ns; static _Atomic int g_as_depth, g_as_depth_max;
+static _Atomic uint64_t g_as_queued, g_as_made, g_as_skips, g_as_ns, g_as_lat_max_ns; static _Atomic int g_as_depth_max;
 // whether the frame path's last lookup that returned no pipeline did so because a background thread is to make it, not because the driver refused it
 // (the replay thread's only, as the lookups), and how many pipelines the asynchronous threads have queued or are making: vka_draw.c counts those skips apart from the
 // driver's refusals, and the "Preparing graphics" notice says while they happen (vka_warmnote.h)
@@ -2083,7 +2087,6 @@ static void cw_start(void) {
     if (!on) return;   // PEANUTS: Turnip only by default (above)
     pthread_t th; if (!pthread_create(&th, NULL, cw_main, NULL)) pthread_detach(th);
 }
-
 static void *as_main(void *a) {
     (void)a; pthread_setname_np(pthread_self(), "vk-psoasync"); vka_fp_host("vk-psoasync");
     setpriority(PRIO_PROCESS, 0, 10);   // under the game's threads, as the prewarm threads: no frame waits for these builds (their draws are skipped instead)
@@ -2111,6 +2114,7 @@ static void *as_main(void *a) {
         uint64_t t0 = now_ns();
         if (j->cs) cs_build(j->g, j->sh[5], &j->lay, j->um | j->sm | j->fm ? vka_shader_img_module(j->sh[5], j->um, j->sm, j->fm, j->h4, j->h2) : vka_shader_cs_module(j->sh[5]), j->um, j->sm, j->fm, j->h4, j->h2, 0, 1);   // a retyped variant's module
         else gfx_build(j->g, j->len, j->sh, &j->lay, &j->k, 0, 1, j->t0);
+        atomic_fetch_sub(&g_as_depth, 1);
         gate_leave(tok);
         setpriority(PRIO_PROCESS, 0, 10);   // back under the game's threads if a waiting draw raised it (vka_gfx_pipeline_now)
         uint64_t t1 = now_ns(), lat = t1 - j->t0, cur = atomic_load(&g_as_lat_max_ns);
@@ -2119,7 +2123,7 @@ static void *as_main(void *a) {
         if (oldest) { g_as_credit -= (int64_t)(t1 - t0); g_as_old_n++; g_as_lat_old_ns += lat; } else { g_as_credit += (int64_t)(t1 - t0); g_as_cheap_n++; g_as_lat_cheap_ns += lat; }
         if (g_as_credit > (int64_t)VKPG_FAIR_NS) g_as_credit = (int64_t)VKPG_FAIR_NS;   // (cheap time saved up while nothing was old does not buy a run of oldest picks later)
         pthread_mutex_unlock(&g_as_mu);
-        atomic_fetch_add(&g_as_ns, t1 - t0); atomic_fetch_add(&g_as_made, 1); atomic_fetch_sub(&g_as_depth, 1);
+        atomic_fetch_add(&g_as_ns, t1 - t0); atomic_fetch_add(&g_as_made, 1);
         free(j);
     }
     return NULL;
@@ -2775,7 +2779,6 @@ static _Atomic int g_pp_worker_done[PP_MAXT];
 static _Atomic uint32_t g_pp_done_since_purge, g_pp_done_since_recycle, g_pp_done_in_shard, g_pp_since_budget;
 static _Atomic uint64_t g_pp_baseline_rss_mb, g_pp_peak_rss_mb, g_pp_purge_count, g_pp_recycle_count;
 static pthread_mutex_t g_pp_claim_mu = PTHREAD_MUTEX_INITIALIZER;
-
 static void pg_open(void) {
     const char *skip_env = pn_env_get("DM_VK_PSO_SKIP_MIN_AVAIL_MB");
     uint64_t sf = 2560;
@@ -3439,7 +3442,6 @@ void vka_pso_frame_waits(uint64_t *kept_ns, uint64_t *skips, uint64_t *fill_ns) 
     if (skips) *skips = atomic_load_explicit(&g_as_skips, memory_order_relaxed);
     if (fill_ns) *fill_ns = atomic_load(&g_pfill_ns);
 }
-
 static void ln_miss_note(vka_shader *const sh[VKA_NSTAGE], const vka_gkey *k) {
     // every miss by what the lists held (g_mr_*); the first 60 logged
     prec r; memset(&r, 0, sizeof r); r.samples = 1;
@@ -3522,7 +3524,6 @@ static gval *gfx_obtain(const gkey_full *fk, uint64_t h, size_t len, vka_shader 
                 return g;
             }
         }
-
         free(P);
         if (p) {
             pw_note(VKA_PW_GFX, sh, k, (uint32_t)(len - offsetof(gkey_full, k))); pw_explain(VKA_PW_GFX, sh, k, (uint32_t)(len - offsetof(gkey_full, k)), (now_ns() - t_make) / 1e6, 0, " on the frame path");
@@ -3667,7 +3668,6 @@ VkPipeline vka_gfx_pipeline_now(vka_shader *const sh[VKA_NSTAGE], int why, long 
                    waited ? ", waited for a background thread that had it" : "", p ? "" : ", refused");
     return p;
 }
-
 // ---------- Compute pipelines ----------
 typedef struct { vka_shader *cs; VkPipelineLayout layout; uint64_t umask, smask, fmask, h4mask, h2mask; } ckey;   // masks: storage images retyped for integer textures (vka_shader_img_module)   // fmask / h4mask / h2mask (vka_spv_img_floatize)
 static kmap g_cs = {.klen = sizeof(ckey)};
