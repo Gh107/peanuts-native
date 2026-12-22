@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+function	vke_init			moved	crates/rt-memory/src/extents.rs::pn_mem_ext_new	crates/rt-memory/src/extents.rs::ext_split_align_and_coalesce	The replay calls the Rust allocator directly.
+function	vke_fini			moved	crates/rt-memory/src/extents.rs::pn_mem_ext_free	crates/rt-memory/src/extents.rs::ext_null_safety	The replay calls the Rust allocator directly.
+function	vke_empty			moved	crates/rt-memory/src/extents.rs::pn_mem_ext_empty	crates/rt-memory/src/extents.rs::ext_split_align_and_coalesce	The replay calls the Rust allocator directly.
+function	vke_room			moved	crates/rt-memory/src/extents.rs::pn_mem_ext_alloc	crates/rt-memory/src/extents.rs::ext_split_align_and_coalesce	Rust Vec manages extent storage growth internally.
+function	vke_alloc			moved	crates/rt-memory/src/extents.rs::pn_mem_ext_alloc	crates/rt-memory/src/extents.rs::ext_split_align_and_coalesce	The replay calls the Rust allocator directly.
+function	vke_free			moved	crates/rt-memory/src/extents.rs::pn_mem_ext_release	crates/rt-memory/src/extents.rs::ext_double_free_and_overflow_rejection	The replay calls the Rust allocator directly.

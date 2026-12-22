@@ -1,0 +1,10 @@
+kind	name	function	commit	fate	where	test	why
+function	vkz_max			moved	crates/rt-memory/src/zshare.rs::pn_mem_zshare_max	crates/rt-memory/src/zshare.rs::zshare_max_and_candidate_policy	The replay calls the Rust rule directly.
+function	vkz_candidate			moved	crates/rt-memory/src/zshare.rs::pn_mem_zshare_candidate	crates/rt-memory/src/zshare.rs::zshare_max_and_candidate_policy	The replay calls the Rust rule directly.
+function	vkz_find			moved	crates/rt-memory/src/zshare.rs::pn_mem_zshare_ref	crates/rt-memory/src/zshare.rs::zshare_ref_unref_swap_remove_and_stats	Internal lookup inside PnMemZShare.
+function	vkz_find_h			moved	crates/rt-memory/src/zshare.rs::pn_mem_zshare_unref	crates/rt-memory/src/zshare.rs::zshare_ref_unref_swap_remove_and_stats	Internal lookup inside PnMemZShare.
+function	vkz_ref			moved	crates/rt-memory/src/zshare.rs::pn_mem_zshare_ref	crates/rt-memory/src/zshare.rs::zshare_ref_unref_swap_remove_and_stats	The replay calls the Rust table directly.
+function	vkz_add			moved	crates/rt-memory/src/zshare.rs::pn_mem_zshare_add	crates/rt-memory/src/zshare.rs::zshare_ref_unref_swap_remove_and_stats	The replay calls the Rust table directly.
+function	vkz_unref			moved	crates/rt-memory/src/zshare.rs::pn_mem_zshare_unref	crates/rt-memory/src/zshare.rs::zshare_ref_unref_swap_remove_and_stats	The replay calls the Rust table directly.
+function	vkz_note_own			moved	crates/rt-memory/src/zshare.rs::pn_mem_zshare_note_own	crates/rt-memory/src/zshare.rs::zshare_ref_unref_swap_remove_and_stats	The replay calls the Rust table directly.
+function	vkz_stats			moved	crates/rt-memory/src/zshare.rs::pn_mem_zshare_stats	crates/rt-memory/src/zshare.rs::zshare_ref_unref_swap_remove_and_stats	The replay calls the Rust table directly.

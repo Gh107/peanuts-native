@@ -261,6 +261,16 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 
 #define PN_MEM_VW_MIRROR 1
 
+/**
+ * Maximum key length in bytes for zero-shared image deduplication.
+ */
+#define PN_MEM_ZSHARE_KEY_MAX 128
+
+/**
+ * Default upper limit (32 MiB) for depth/stencil zero-sharing and non-Turnip color images.
+ */
+#define PN_MEM_ZSHARE_CAP ((32 * 1024) * 1024)
+
 typedef enum PnLtRelease {
     PnLtRelease_Ok = 0,
     PnLtRelease_Stale = 1,
@@ -452,6 +462,16 @@ typedef struct PnHoles PnHoles;
  * The table behind a `PnLifetimes *` (payload: what C destroys, e.g. its `vka_img *` or a view).
  */
 typedef struct PnLifetimes PnLifetimes;
+
+/**
+ * Opaque sorted list of free extents `[start, start + len)` in units.
+ */
+typedef struct PnMemExtents PnMemExtents;
+
+/**
+ * Opaque zero-shared image memory table.
+ */
+typedef struct PnMemZShare PnMemZShare;
 
 /**
  * Relocated `main` module geometry passed from `engine/host/hle_fpslock.c`.
@@ -1036,6 +1056,78 @@ typedef struct PnSegLingerCfg {
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+/**
+ * Allocates a new free-extent list covering `[0, units)`.
+ */
+struct PnMemExtents *pn_mem_ext_new(uint32_t units);
+
+/**
+ * Frees a list returned by [`pn_mem_ext_new`]. Null-safe.
+ *
+ * # Safety
+ * `l` must be null or a unique pointer previously returned by [`pn_mem_ext_new`].
+ */
+void pn_mem_ext_free(struct PnMemExtents *l);
+
+/**
+ * Returns `true` if no units are allocated (or if `l` is null).
+ *
+ * # Safety
+ * `l` must be null or a valid pointer to a [`PnMemExtents`].
+ */
+bool pn_mem_ext_empty(const struct PnMemExtents *l);
+
+/**
+ * Returns the number of allocated units (0 if `l` is null).
+ *
+ * # Safety
+ * `l` must be null or a valid pointer to a [`PnMemExtents`].
+ */
+uint32_t pn_mem_ext_used(const struct PnMemExtents *l);
+
+/**
+ * Returns the total unit capacity of the list (0 if `l` is null).
+ *
+ * # Safety
+ * `l` must be null or a valid pointer to a [`PnMemExtents`].
+ */
+uint32_t pn_mem_ext_units(const struct PnMemExtents *l);
+
+/**
+ * Returns the number of disjoint free extents (0 if `l` is null).
+ *
+ * # Safety
+ * `l` must be null or a valid pointer to a [`PnMemExtents`].
+ */
+uint32_t pn_mem_ext_nf(const struct PnMemExtents *l);
+
+/**
+ * Reads the `idx`-th free extent into `out_a` and `out_n`. Returns `false` if `l` is null or
+ * `idx` is out of range.
+ *
+ * # Safety
+ * `l`, `out_a`, and `out_n` must be null or valid pointers.
+ */
+bool pn_mem_ext_at(const struct PnMemExtents *l, uint32_t idx, uint32_t *out_a, uint32_t *out_n);
+
+/**
+ * First-fit allocation of `n` units aligned to `align` (power of two).
+ * Returns the starting unit, or `-1` on invalid arguments, null pointer, or no fit.
+ *
+ * # Safety
+ * `l` must be null or a valid exclusive pointer to a [`PnMemExtents`].
+ */
+int64_t pn_mem_ext_alloc(struct PnMemExtents *l, uint32_t n, uint32_t align);
+
+/**
+ * Returns `n` units starting at `a` back to the free list, coalescing with adjacent extents.
+ * Returns `0` on success, or `-2` on null pointer, overlap, invalid range, or `n > used`.
+ *
+ * # Safety
+ * `l` must be null or a valid exclusive pointer to a [`PnMemExtents`].
+ */
+int32_t pn_mem_ext_release(struct PnMemExtents *l, uint32_t a, uint32_t n);
 
 /**
  * Locate Frostbite's `SimulationTimeSettings` (`ForceSimRate`, `MaxSimFps`), its
@@ -2517,6 +2609,98 @@ uint32_t pn_mem_tl_cold_plan(const struct PnEvictCand *cands,
                              uint64_t cold_frames,
                              uint32_t max_pick,
                              uint32_t *out_order);
+
+/**
+ * Returns the maximum image size eligible for zero-sharing (`0` means no upper limit).
+ *
+ * Depth/stencil images always keep [`PN_MEM_ZSHARE_CAP`]. For color images, a non-negative
+ * `env_mb` overrides the cap in MiB (`0` disables the cap); otherwise `big_color_ok` removes the
+ * cap when true and keeps [`PN_MEM_ZSHARE_CAP`] when false.
+ */
+uint64_t pn_mem_zshare_max(bool depth, bool big_color_ok, int64_t env_mb);
+
+/**
+ * Returns whether an image with these properties is a candidate for zero-shared memory.
+ */
+bool pn_mem_zshare_candidate(uint64_t storage_bytes,
+                             uint64_t min_bytes,
+                             uint64_t max_bytes,
+                             bool res,
+                             uint32_t samples,
+                             bool is3d,
+                             bool compressed,
+                             bool linear_or_display);
+
+/**
+ * Allocates a new zero-shared image memory table.
+ */
+struct PnMemZShare *pn_mem_zshare_new(void);
+
+/**
+ * Frees a table returned by [`pn_mem_zshare_new`]. Null-safe.
+ *
+ * # Safety
+ * `t` must be null or a unique pointer previously returned by [`pn_mem_zshare_new`].
+ */
+void pn_mem_zshare_free(struct PnMemZShare *t);
+
+/**
+ * Looks up `key[..klen]`, increments its reference count, writes the handle to `out_handle` if
+ * non-null, and returns the entry index, or `-1` if absent or invalid.
+ *
+ * # Safety
+ * `t` and `out_handle` must be null or valid pointers; `key` must be valid for `klen` bytes when
+ * `klen > 0`.
+ */
+int32_t pn_mem_zshare_ref(struct PnMemZShare *t,
+                          const uint8_t *key,
+                          uint32_t klen,
+                          uint64_t *out_handle);
+
+/**
+ * Inserts a new allocation `handle` of `size` bytes under `key[..klen]` with `refs = 1`.
+ * Returns the entry index, or `-1` on invalid arguments or null pointer.
+ *
+ * # Safety
+ * `t` must be null or a valid exclusive pointer; `key` must be valid for `klen` bytes when
+ * `klen > 0`.
+ */
+int32_t pn_mem_zshare_add(struct PnMemZShare *t,
+                          const uint8_t *key,
+                          uint32_t klen,
+                          uint64_t handle,
+                          uint64_t size);
+
+/**
+ * Drops one reference to `handle`: returns `1` when the last image freed and removed the entry,
+ * `0` when references remain, or `-1` if `t` is null or `handle` was not found.
+ *
+ * # Safety
+ * `t` must be null or a valid exclusive pointer.
+ */
+int32_t pn_mem_zshare_unref(struct PnMemZShare *t, uint64_t handle);
+
+/**
+ * Counts one image that left its shared entry for memory of its own. Null-safe.
+ *
+ * # Safety
+ * `t` must be null or a valid exclusive pointer.
+ */
+void pn_mem_zshare_note_own(struct PnMemZShare *t);
+
+/**
+ * Writes current table statistics into each non-null output pointer.
+ *
+ * # Safety
+ * All pointers must be null or valid pointers.
+ */
+void pn_mem_zshare_stats(const struct PnMemZShare *t,
+                         uint64_t *images,
+                         uint64_t *allocs,
+                         uint64_t *bytes,
+                         uint64_t *saved,
+                         uint64_t *made,
+                         uint64_t *owned);
 
 #ifdef __cplusplus
 }  // extern "C"

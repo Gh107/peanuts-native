@@ -28,11 +28,14 @@
 //! - [`tex_defer`]: bounded interval-coalescing queue for deferred texture-pool address ranges.
 //! - [`seg_linger`]: bounded placed-segment linger cache (`refs == 0` grace period) with churn
 //!   detection and adaptive async give-back hysteresis.
+//! - [`extents`]: first-fit aligned free-extent allocator for image memory blocks (`vka_imgmem.c`).
+//! - [`zshare`]: zero-shared image memory bookkeeping (`vka_imgmem.c`, `vka_tex.c`).
 //! - [`ffi`]: the C ABI (`engine/include/pn_memory.h`), called per resource lifetime event, per
 //!   prune and once at device setup.
 
 pub mod bounds;
 pub mod bss_fileback;
+pub mod extents;
 pub mod fb_set;
 pub mod ffi;
 pub mod gmem_radix;
@@ -48,6 +51,7 @@ pub mod tex_defer;
 pub mod texlimit;
 pub mod trim;
 pub mod vwin;
+pub mod zshare;
 
 pub use bounds::{BoundsTable, PN_MEM_BIG_POOL_MIN, PN_MEM_BOUNDS_DEFAULT_CAP, PnBoundHit};
 pub use bss_fileback::{
@@ -61,6 +65,7 @@ pub use fb_set::{
     pn_mem_fb_set_tick,
 };
 
+pub use extents::*;
 pub use ffi::*;
 pub use gmem_radix::{
     GmemRadix, PN_MEM_RADIX_ENTRIES, PN_MEM_RADIX_LEVEL_BITS, PN_MEM_RADIX_LEVEL_MASK,
@@ -97,3 +102,4 @@ pub use vwin::{
     PnVwMirrorReason, PnVwPiece, PnVwScatter, Windows, decide_mirror, mirror_cap_for_tier,
     rw_window_cap_for_tier,
 };
+pub use zshare::*;
