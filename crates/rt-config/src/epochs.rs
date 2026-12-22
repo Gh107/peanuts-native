@@ -2,14 +2,16 @@
 // Copyright (C) 2026 davdxpx
 //! Universal Epoch Gate registry and baseline window resolution across Vulkan, NVN, Host, and Packer.
 
+use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Floor epoch `F`: newest retired epoch whose legacy code path has been removed.
 /// Currently `0` (no gates retired yet in `peanuts-docs/reference/env_gates_retired.tsv`).
 pub const PN_EPOCH_FLOOR: u32 = 0;
 
 /// Current epoch `E`: highest epoch supported by this runtime build.
-/// Epochs 1..=3 mirror `vka_dgates.h`; epoch 4 introduces the multi-subsystem gates.
+/// Epochs 1..=3 cover the original Vulkan default gates; epoch 4 introduces the multi-subsystem gates.
 pub const PN_EPOCH_CURRENT: u32 = 4;
 
 /// Subsystem owning an Epoch Gate.
@@ -267,6 +269,98 @@ pub fn resolve_epoch_gate_with_floor(
 #[inline]
 pub fn find_gate(gate_id: PnEpochGateId) -> Option<&'static PnEpochGateInfo> {
     EPOCH_GATES.iter().find(|g| g.id == gate_id)
+}
+
+/// Maps a switch environment variable name to its registered Epoch Gate ID.
+#[inline]
+pub fn gate_id_from_env_key(key: &str) -> Option<PnEpochGateId> {
+    match key {
+        "DM_VK_IMG_DECL_REMAKE" => Some(PnEpochGateId::VkImgDeclRemake),
+        "DM_VK_IMG_DEAD" => Some(PnEpochGateId::VkImgDead),
+        "DM_VK_TEX_LINGER_FRESH" => Some(PnEpochGateId::VkTexLingerFresh),
+        "DM_VK_IMG_GPU_ONCE" => Some(PnEpochGateId::VkImgGpuOnce),
+        "DM_VK_REUP_SAME" => Some(PnEpochGateId::VkReupSame),
+        "DM_VK_UB_INC" => Some(PnEpochGateId::VkUbInc),
+        "DM_VK_QUAD_DERIV" => Some(PnEpochGateId::VkQuadDeriv),
+        _ => None,
+    }
+}
+
+/// Returns the legacy default value and epoch for `key` when `baseline < gate.epoch`.
+///
+/// Returns `false` if any pointer is null, `key` is invalid UTF-8, `key` does not match a
+/// registered epoch gate, or `baseline >= gate.epoch`.
+///
+/// # Safety
+///
+/// `key` must be either null or a valid, NUL-terminated C string. `out_old_default` and
+/// `out_epoch` must be either null or valid, writable, aligned pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_epoch_legacy_default(
+    key: *const c_char,
+    baseline: u32,
+    out_old_default: *mut f64,
+    out_epoch: *mut u32,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if key.is_null() || out_old_default.is_null() || out_epoch.is_null() {
+            return false;
+        }
+        let Ok(name) = unsafe { CStr::from_ptr(key) }.to_str() else {
+            return false;
+        };
+        let Some(gate_id) = gate_id_from_env_key(name) else {
+            return false;
+        };
+        let Some(gate) = find_gate(gate_id) else {
+            return false;
+        };
+        if baseline >= gate.epoch {
+            return false;
+        }
+        unsafe {
+            *out_old_default = gate.old_default as f64;
+            *out_epoch = gate.epoch;
+        }
+        true
+    }))
+    .unwrap_or(false)
+}
+
+static LEGACY_GATE_LOGGED: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+pub(crate) fn gate_log_once_bit(mask: &AtomicU64, gate_id: PnEpochGateId) -> bool {
+    let bit = gate_hold_bit(gate_id);
+    if bit == 0 {
+        return false;
+    }
+    (mask.fetch_or(bit, Ordering::Relaxed) & bit) == 0
+}
+
+/// Returns `true` the first time `key` is reported as a legacy default in this process.
+///
+/// Returns `false` if `key` is null, invalid UTF-8, not a registered epoch gate, or was
+/// already reported earlier in this process.
+///
+/// # Safety
+///
+/// `key` must be either null or a valid, NUL-terminated C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_epoch_legacy_log_once(key: *const c_char) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if key.is_null() {
+            return false;
+        }
+        let Ok(name) = unsafe { CStr::from_ptr(key) }.to_str() else {
+            return false;
+        };
+        let Some(gate_id) = gate_id_from_env_key(name) else {
+            return false;
+        };
+        gate_log_once_bit(&LEGACY_GATE_LOGGED, gate_id)
+    }))
+    .unwrap_or(false)
 }
 
 /// Safe Rust helper resolving whether `gate_id` is active under `PN_EPOCH_FLOOR`.

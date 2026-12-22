@@ -11,10 +11,17 @@
 // Every answer is a log line starting "[vk] ctl:" (tools/nxctl.sh waits for them)
 #include "vka.h"
 #include "vk_android.h"
-#include "vka_dgate.h"
 #include "vka_hal.h"
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
+static double gate_default(const char *key, double def) {   // legacy default (rt-config), logged once per run
+    double old = 0; uint32_t ep = 0;
+    if (!pn_epoch_legacy_default(key, (uint32_t)DM_GAME_BASELINE, &old, &ep)) return def;
+    if (pn_epoch_legacy_log_once(key)) LOG("[gate] %s=%g: its default before epoch %u, which this game's baseline %u has not taken", key, old, ep, (unsigned)DM_GAME_BASELINE);
+    return old;
+}
+#else
+#define gate_default(k, d) (d)
 #endif
 #include "../../include/pn_rt_env.h"
 #include <stdio.h>
@@ -47,14 +54,6 @@ int vka_env_str(const char *key, char *out, size_t n) { return str_get(key, out,
 // The same for code outside this library's hidden symbols: mod libraries get it in their table (dm_mod.h env_str, filled by hle_mod.c)
 __attribute__((visibility("default"))) int nxhost_env_str(const char *key, char *out, size_t n) { return str_get(key, out, n); }
 const char *vka_env_str_slow(vka_ctlenv_strc *c, uint32_t gen, const char *key) { return vka_ctlenv_str(c, gen, &g_sw, key); }   // VKA_ENV_STR (vka.h)
-// An unset switch's default: a default gate's old one for a game below the gate's epoch (vka_dgate.h), with one [gate] line for the switch in the run; else the call site's
-static double gate_default(const char *key, double def) {
-    const vka_dgate *gt = vka_dgate_of(vka_dgates, VKA_NDGATES, key, DM_GAME_BASELINE);
-    if (!gt) return def;
-    static _Atomic unsigned char said[VKA_NDGATES + 1];
-    if (!atomic_exchange(&said[gt - vka_dgates], 1)) { char b[192]; vka_dgate_line(b, sizeof b, gt, DM_GAME_BASELINE); LOG("%s", b); }
-    return gt->old_default;
-}
 double vka_env_slow(vka_envc *c, const char *key, double def) {
     uint32_t g = atomic_load(&vka_env_gen);   // before the value: a change applied meanwhile makes the next call read again
     char b[256]; double v = str_get(key, b, sizeof b) ? strtod(b, NULL) : gate_default(key, def);

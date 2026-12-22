@@ -1,7 +1,7 @@
 """peanuts-docs/reference/env_switches.tsv lists every DM_* switch the code reads, each with a class and a meaning (packer/env_switches.py writes it; class and meaning are kept by hand).
 A switch the code reads that the table does not list, a row for a switch nothing reads any more, or a row without a meaning fails here; a profile option
 that only packer/docs_patches.py OPTION_LEDGER names is no switch the code reads and needs no row. So does a default gate
-(peanuts-docs/development/development.md "Default gates") that cannot hold, or a engine/gfx/vk_android/vka_dgates.h that is not the table's default gates."""
+(peanuts-docs/development/development.md "Default gates") that cannot hold against crates/rt-config/src/epochs.rs (EPOCH_GATES)."""
 from pathlib import Path
 import subprocess
 import sys
@@ -102,6 +102,29 @@ class Gates(unittest.TestCase):
         self.assertEqual(env_switches.gate_problems({'DM_VK_SAME': ('3', '0', '2027-01-04')}),
                          ['DM_VK_SAME: read besides rt-config, where its epoch gate does not apply (engine/host/x.c)'])
 
+    def test_rt_config_gate_fn_cross_check(self):
+        epochs = (
+            self.RT_GATES
+            + 'pub fn gate_id_from_env_key(key: &str) -> Option<PnEpochGateId> {\n'
+            + '    match key {\n'
+            + '        "DM_VK_SAME" => Some(PnEpochGateId::VkSame),\n'
+            + '        "DM_VK_EXTRA" => Some(PnEpochGateId::VkSame),\n'
+            + '        _ => None,\n'
+            + '    }\n'
+            + '}\n'
+        )
+        self.tree({'crates/rt-config/src/epochs.rs': epochs})
+        probs = env_switches.gate_problems({'DM_VK_SAME': ('2', '1', '2027-01-04')})
+        self.assertIn("DM_VK_SAME: rt-config's epoch gate has epoch 3 and old default 0, the row 2 and 1", probs)
+        self.assertIn('DM_VK_EXTRA: registered in gate_id_from_env_key() (PnEpochGateId::VkSame) but missing from env_switches.tsv default gates', probs)
+        self.tree({'crates/rt-config/src/epochs.rs': epochs})
+        probs_missing = env_switches.gate_problems({
+            'DM_VK_SAME': ('3', '0', '2027-01-04'),
+            'DM_VK_EXTRA': ('3', '0', '2027-01-04'),
+            'DM_VK_UNMAPPED': ('3', '0', '2027-01-04'),
+        })
+        self.assertIn(f'DM_VK_UNMAPPED: default gate in env_switches.tsv is missing from gate_id_from_env_key() in {env_switches.RT_CONFIG}/epochs.rs', probs_missing)
+
     def test_retire_by_status(self):
         import datetime
         gates = {
@@ -112,11 +135,6 @@ class Gates(unittest.TestCase):
         overdue, upcoming = env_switches.retire_by_status(gates, today=datetime.date(2026, 12, 16), warn_days=30)
         self.assertEqual(overdue, [('DM_A', '2026-12-01', -15)])
         self.assertEqual(upcoming, [('DM_B', '2026-12-20', 4)])
-
-    def test_header(self):
-        self.assertTrue(env_switches.gates_h({}).endswith('\n#define VKA_DGATES(X)\n'))
-        self.assertTrue(env_switches.gates_h({'DM_VK_B': ('5', '0.5', '2027-01-04'), 'DM_VK_A': ('2', '1', '2027-01-04')})
-                        .endswith('\n#define VKA_DGATES(X) \\\n    X("DM_VK_A", 2u, 1) \\\n    X("DM_VK_B", 5u, 0.5)\n'), 'by epoch')
 
     def test_window(self):
         with tempfile.TemporaryDirectory() as t:

@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_dgate_line			gone			replaced by inline LOG in vka_ctl.c::gate_default gated by pn_epoch_legacy_log_once in crates/rt-config/src/epochs.rs
+function	vka_dgate_of			moved	crates/rt-config/src/epochs.rs::pn_epoch_legacy_default	crates/rt-config/src/lib.rs::epoch_legacy_default_lookup	

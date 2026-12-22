@@ -22,7 +22,7 @@
 
 /**
  * Current epoch `E`: highest epoch supported by this runtime build.
- * Epochs 1..=3 mirror `vka_dgates.h`; epoch 4 introduces the multi-subsystem gates.
+ * Epochs 1..=3 cover the original Vulkan default gates; epoch 4 introduces the multi-subsystem gates.
  */
 #define PN_EPOCH_CURRENT 4
 
@@ -2822,6 +2822,34 @@ const char *pn_rt_env_get(const char *key);
  * NUL-terminated C string.
  */
 void pn_rt_env_set_override(const char *key, const char *val);
+
+/**
+ * Returns the legacy default value and epoch for `key` when `baseline < gate.epoch`.
+ *
+ * Returns `false` if any pointer is null, `key` is invalid UTF-8, `key` does not match a
+ * registered epoch gate, or `baseline >= gate.epoch`.
+ *
+ * # Safety
+ *
+ * `key` must be either null or a valid, NUL-terminated C string. `out_old_default` and
+ * `out_epoch` must be either null or valid, writable, aligned pointers.
+ */
+bool pn_epoch_legacy_default(const char *key,
+                             uint32_t baseline,
+                             double *out_old_default,
+                             uint32_t *out_epoch);
+
+/**
+ * Returns `true` the first time `key` is reported as a legacy default in this process.
+ *
+ * Returns `false` if `key` is null, invalid UTF-8, not a registered epoch gate, or was
+ * already reported earlier in this process.
+ *
+ * # Safety
+ *
+ * `key` must be either null or a valid, NUL-terminated C string.
+ */
+bool pn_epoch_legacy_log_once(const char *key);
 
 /**
  * Resolves whether `gate_id` is active for `baseline` and `holds` bitmask under `PN_EPOCH_FLOOR`.

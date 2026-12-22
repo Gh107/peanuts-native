@@ -1,13 +1,13 @@
 """A submission's GPU time goes to the frame the game submitted it in (vka_exec.c vka_rp_sub_begin: g_job_frame, which the replay worker sets per job through
 vka_exec_sub_frame), not to the frame the game is at when the worker records it (g_frame). The worker runs about a frame behind, so with g_frame two submissions
 recorded during one game frame both counted there and the frame before read no GPU time. The number drives the GPU clock floor and the ADPF reports too, so it holds
-for every game: DM_VK_GPU_TIME_JOB is a kill switch (default 1), not a default gate (vka_dgates.h)."""
+for every game: DM_VK_GPU_TIME_JOB is a kill switch (default 1), not a default gate (crates/rt-config/src/epochs.rs)."""
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EXEC = ROOT / 'engine/gfx/vk_android/vka_exec.c'
-GATES = ROOT / 'engine/gfx/vk_android/vka_dgates.h'
+GATES = ROOT / 'crates/rt-config/src/epochs.rs'
 SWITCHES = ROOT / 'peanuts-docs/reference/env_switches.tsv'
 
 

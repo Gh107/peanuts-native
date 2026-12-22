@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The DM_* (and DMSH_VK_*) environment switches the code reads, as one table: peanuts-docs/reference/env_switches.tsv (name, class, meaning; class and meaning kept by hand, peanuts-docs/development/development.md says what
 the classes are). A default gate's row has three more columns, epoch, old_default and retire_by (peanuts-docs/development/development.md "Default gates"): a game whose baseline (game.tsv) is
-below the epoch keeps the old default. The default gates also go into engine/gfx/vk_android/vka_dgates.h, which the replay reads (vka_dgate.h).
-  env_switches.py           write the table and vka_dgates.h: a new switch gets a row with a guessed class and no meaning, a switch nothing reads any more loses its row
-  env_switches.py --check   exit 1 when the table or vka_dgates.h is not current, or a row has no meaning, an unknown class or a default gate that cannot hold
+below the epoch keeps the old default. Default gates are checked against crates/rt-config/src/epochs.rs (EPOCH_GATES).
+  env_switches.py           write the table: a new switch gets a row with a guessed class and no meaning, a switch nothing reads any more loses its row
+  env_switches.py --check   exit 1 when the table is not current, or a row has no meaning, an unknown class or a default gate that cannot hold
   env_switches.py --check --strict-retire   also exit 1 when any default gate's retire_by date is overdue
   env_switches.py --epoch   print the newest epoch (0 without default gates): a new game's baseline
 Writing and --check also print the gate lag: how many games' baselines are below the newest epoch (information only, target 0; it fails nothing).
@@ -24,7 +24,6 @@ REPO = Path(__file__).resolve().parents[1]
 TABLE = REPO / 'peanuts-docs/reference/env_switches.tsv'
 VENDORED = REPO / 'packer/env_switches_vendored.tsv'   # name<TAB>module: switches read by third_party/<module>
 HEAD = 'name\tclass\tmeaning\tepoch\told_default\tretire_by\n'   # a row that is no default gate ends after its meaning
-GATES_H = REPO / 'engine/gfx/vk_android/vka_dgates.h'
 RETIRED = 'peanuts-docs/reference/env_gates_retired.tsv'   # name and epoch of each default gate whose old path is gone: the newest epoch never falls, and the newest of these is the floor
 LEDGER = 'packer/docs_patches.py'   # its OPTION_LEDGER names profile option rows (ledger_options)
 AUTO_H = REPO / 'engine/gfx/vk_android/vka_auto.h'   # the switches whose default depends on the driver
@@ -139,11 +138,25 @@ def guess(name, files, player):   # a new row's class, for whoever writes its me
     return 'diagnostic'
 
 
-def rt_gates(texts):
-    """{switch: (epoch, old_default)} for the switches rt-config resolves through an epoch gate: its docs name the gate (`-1` = epoch gate `<Id>`), EPOCH_GATES its numbers"""
+def rt_epoch_table(texts):
+    """(table, env_map, has_fn) parsed from crates/rt-config/src:
+    - table: {PnEpochGateId: (epoch, old_default)} from EPOCH_GATES
+    - env_map: {switch: PnEpochGateId} from gate_id_from_env_key()
+    - has_fn: True when gate_id_from_env_key() is defined"""
     src = ''.join(t for p, t in texts.items() if p.startswith(RT_CONFIG + '/'))
     block = re.search(r'pub const EPOCH_GATES: &\[PnEpochGateInfo\] = &\[(.*?)\n\];', src, re.S)   # the table itself, not the tests' own gate rows
     table = {g: (e, d) for g, e, d in re.findall(r'id: PnEpochGateId::(\w+),\s*subsystem: [\w:]+,\s*epoch: (\d+),\s*old_default: (-?\d+),', block.group(1) if block else '')}
+    fn = re.search(r'pub fn gate_id_from_env_key\([^{]*\{(.*?)\n\}', src, re.S)
+    env_map = dict(re.findall(r'"(' + NAME + r')"\s*=>\s*Some\(PnEpochGateId::(\w+)\)', fn.group(1))) if fn else {}
+    return table, env_map, fn is not None
+
+
+def rt_gates(texts):
+    """{switch: (epoch, old_default)} for the switches rt-config resolves through an epoch gate (gate_id_from_env_key() or docs, backed by EPOCH_GATES)."""
+    table, env_map, has_fn = rt_epoch_table(texts)
+    if has_fn:
+        return {n: table[g] for n, g in env_map.items() if g in table}
+    src = ''.join(t for p, t in texts.items() if p.startswith(RT_CONFIG + '/'))
     return {n: table[g] for n, g in re.findall(r'`(' + NAME + r')`: `-1` = epoch gate `(\w+)`', src) if g in table}
 
 
@@ -172,7 +185,17 @@ def gate_problems(gates):
     out = []
     auto = set(re.findall(r'VKA_AUTO_ADD\([^;]*?"(DM_[A-Z0-9_]+)"', AUTO_H.read_text(encoding='utf-8'))) if gates else set()
     texts = {p: (REPO / p).read_text(encoding='utf-8', errors='replace') for p in tracked() if gates and p.endswith(CODE) and (REPO / p).is_file()}
+    table, env_map, has_fn = rt_epoch_table(texts)
     rt = rt_gates(texts)
+    if has_fn:
+        for n, g in sorted(env_map.items()):
+            if g not in table:
+                out.append(f'{n}: gate_id_from_env_key() names PnEpochGateId::{g}, which is missing from EPOCH_GATES')
+            if n not in gates:
+                out.append(f'{n}: registered in gate_id_from_env_key() (PnEpochGateId::{g}) but missing from env_switches.tsv default gates')
+        for n in sorted(gates):
+            if n not in env_map:
+                out.append(f'{n}: default gate in env_switches.tsv is missing from gate_id_from_env_key() in {RT_CONFIG}/epochs.rs')
     for n, (epoch, old, retire) in sorted(gates.items()):
         if not re.fullmatch('[1-9][0-9]{0,5}', epoch): out.append(f'{n}: epoch {epoch!r} is not a whole number from 1')
         if not re.fullmatch(r'-?[0-9]+(\.[0-9]+)?', old): out.append(f'{n}: old_default {old!r} is not a number (the replay reads it as one)')
@@ -182,7 +205,7 @@ def gate_problems(gates):
             out.append(f'{n}: retire_by {retire!r} is not a date (YYYY-MM-DD)')
         if n in auto: out.append(f'{n}: its default depends on the driver (vka_auto.h), so one old default cannot stand for it')
         quoted = {p: len(re.findall(r'["\']' + n + r'=?["\']|\$\{?' + n + r'\b', t)) for p, t in texts.items()}   # as scan() finds reads
-        skip = ('engine/gfx/vk_android/vka_ctl.c', 'engine/gfx/vk_android/vka_dgates.h', LEDGER)   # vka_ctl.c: the live tables name keys; docs_patches.py: the option ledger names them
+        skip = ('engine/gfx/vk_android/vka_ctl.c', LEDGER)   # vka_ctl.c: the live tables name keys; docs_patches.py: the option ledger names them
         if n in rt:   # rt-config's epoch gate applies the old default
             if rt[n] != (epoch, old): out.append(f'{n}: rt-config\'s epoch gate has epoch {rt[n][0]} and old default {rt[n][1]}, the row {epoch} and {old}')
             others = [p for p in texts if quoted[p] and not p.startswith(RT_CONFIG + '/') and '/tests/' not in p and p not in skip]
@@ -202,14 +225,6 @@ def gate_problems(gates):
         if l and (len(f) != 2 or not re.fullmatch(NAME, f[0]) or not re.fullmatch('[1-9][0-9]{0,5}', f[1])): out.append(f'{RETIRED}: {l!r} is not a retired default gate (name, epoch)')
         elif l and f[0] in gates: out.append(f'{f[0]}: retired ({RETIRED}) and still a default gate')
     return out
-
-
-def gates_h(gates):
-    """vka_dgates.h for the default gates {switch: (epoch, old_default, retire_by)}, by epoch"""
-    rows = sorted(gates.items(), key=lambda g: (int(g[1][0]) if g[1][0].isdigit() else 0, g[0]))
-    return ('// Generated by packer/env_switches.py from peanuts-docs/reference/env_switches.tsv (a default gate\'s epoch and old_default); do not edit. vka_dgate.h reads it.\n'
-            '// X(switch, epoch, old default): a game whose baseline is below the epoch keeps the old default\n'
-            '#define VKA_DGATES(X)' + ''.join(f' \\\n    X("{n}", {e}u, {d})' for n, (e, d, _) in rows) + '\n')
 
 
 def window(repo=REPO):
@@ -238,7 +253,7 @@ def gate_lag(epoch, games=REPO / 'games'):
 
 
 def rows():
-    """(table text, vka_dgates.h text, rows without a meaning or with an unknown class, what keeps a default gate from holding, names the docs quote that nothing reads)"""
+    """(table text, rows without a meaning or with an unknown class, what keeps a default gate from holding, names the docs quote that nothing reads)"""
     reads, docs = scan()
     vendored_reads(reads)
     player = set()   # (the iOS / Mac launcher's player-switch list is gone) a row keeps its class, a new one is guessed
@@ -259,7 +274,7 @@ def rows():
         out.append(l)   # PEANUTS
     families = [n[:-len('_<n>')] for n in reads if n.endswith('_<n>')]   # the docs name a family as `<NAME>_<n>` (quoted up to <NAME>) or by a member (`<NAME>_0`)
     unread = sorted(n for n in docs if n not in reads and not n.endswith('_') and not any(n == f or re.fullmatch(re.escape(f) + r'_\d+', n) for f in families))
-    return HEAD + ''.join(out), gates_h(gates), bad, gate_problems(gates), unread
+    return HEAD + ''.join(out), bad, gate_problems(gates), unread
 
 
 if __name__ == '__main__':
@@ -271,7 +286,7 @@ if __name__ == '__main__':
     if args == {'--epoch'}:
         print(window()[1])
         sys.exit(0)
-    text, gates_text, bad, gate_bad, unread = rows()
+    text, bad, gate_bad, unread = rows()
     if unread: print('quoted in the docs but read nowhere (check that each mention says it was removed): ' + ' '.join(unread))
     epoch = window()[1]
     lag, ngames = gate_lag(epoch)
@@ -286,7 +301,6 @@ if __name__ == '__main__':
         problems = []
         if not TABLE.exists() or TABLE.read_text(encoding='utf-8') != text: problems.append('peanuts-docs/reference/env_switches.tsv does not list the switches the code reads: run packer/env_switches.py, then write the new rows\' meanings')
         if bad: problems.append('switches without a meaning or a class (one of ' + ', '.join(CLASSES) + '): ' + ' '.join(bad))
-        if not GATES_H.exists() or GATES_H.read_text(encoding='utf-8') != gates_text: problems.append('engine/gfx/vk_android/vka_dgates.h is not the table\'s default gates: run packer/env_switches.py')
         problems += ['default gate ' + x for x in gate_bad]
         if '--strict-retire' in args and overdue:
             problems += [f'default gate {n}: retire_by {d} is overdue ({-delta}d ago)' for n, d, delta in overdue]
@@ -294,5 +308,4 @@ if __name__ == '__main__':
         sys.exit(1 if problems else 0)
     TABLE.write_text(text, encoding='utf-8', newline='\n')   # LF on Windows too: the file is kept byte for byte (.gitattributes: -text)
     print(f'{TABLE.relative_to(REPO)}: {text.count(chr(10)) - 1} switches, {len(bad)} without a meaning')
-    GATES_H.write_text(gates_text, encoding='utf-8', newline='\n')
     for x in gate_bad: print('default gate ' + x)
