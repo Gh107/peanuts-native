@@ -213,7 +213,6 @@
     },
     "engine/gfx/vk_android/vka_gkey.h": 20,
     "engine/gfx/vk_android/vka_gl.c": 608,
-    "engine/gfx/vk_android/vka_glattr.h": 66,
     "engine/gfx/vk_android/vka_gmem.h": 40,
     "engine/gfx/vk_android/vka_gml.h": 32,
     "engine/gfx/vk_android/vka_gprof.c": 207,
