@@ -268,6 +268,17 @@ typedef struct PnTexWbQueue PnTexWbQueue;
  */
 typedef struct PnUploadPlan PnUploadPlan;
 
+typedef struct PnTiledLevel {
+    uint64_t base;
+    uint32_t bpb;
+    uint32_t row_bytes;
+    uint32_t rows;
+    uint32_t slices;
+    uint32_t gobs;
+    uint32_t th;
+    uint32_t td;
+} PnTiledLevel;
+
 /**
  * A device's optimal-tiling `VkFormatFeatureFlags` for a VkFormat.
  */
@@ -770,6 +781,57 @@ typedef int32_t (*PnTexHoldsFn)(size_t obj, uint64_t serial);
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+extern int32_t nvn_gob_switch2;
+
+extern uint32_t nvn_band_min_bytes;
+
+uint64_t nvn_bl_offset(uint32_t x,
+                       uint32_t y,
+                       uint32_t z,
+                       uint32_t row_bytes,
+                       uint32_t rows,
+                       uint32_t th,
+                       uint32_t td);
+
+/**
+ * Copy only the requested rows in each slice. Small levels favor a row walk;
+ * larger ones finish one GOB before advancing to the next column.
+ *
+ * # Safety
+ * The two buffers must be disjoint, cover the indicated rows of the level
+ * and be writable on the destination side. Pitches and offsets are in bytes.
+ * Sparse storage and partial upload buffers can have virtual bases before
+ * the allocation. Only the final segment pointers must be in bounds.
+ */
+int32_t pn_tex_move_tiled(struct PnTiledLevel l,
+                          uint8_t *tiled,
+                          uint8_t *linear,
+                          size_t pitch,
+                          bool decode,
+                          uint32_t first,
+                          uint32_t end);
+
+/**
+ * Compute block dimensions for a mip using NVN's format and layout queries.
+ * Zero bytes per block marks an unsupported level.
+ */
+struct PnTiledLevel pn_tex_tiled_level(struct PnTiledLevel l,
+                                       int32_t target,
+                                       uint32_t w,
+                                       uint32_t h,
+                                       uint32_t depth,
+                                       uint32_t level,
+                                       uint32_t bw,
+                                       uint32_t bh);
+
+uint64_t nvn_tiled_level_bytes(uint32_t gobs, uint32_t rows, uint32_t th);
+
+/**
+ * # Safety
+ * Both outputs must be writable and disjoint.
+ */
+int32_t pn_tex_tiled_bands(struct PnTiledLevel l, uint32_t *rows, uint64_t *bytes);
 
 /**
  * C ABI wrapper for [`edge_hash`].

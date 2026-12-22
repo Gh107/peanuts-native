@@ -439,28 +439,28 @@ HLE_FORCE("_Z35nvnTextureInitializeFromNativeImageP10NVNtextureP14NVNnativeImage
 // Non-3D textures: only the bytes inside the region are written, by block-linear address, without decoding the whole level. Metroid Dread's minimap (main+0x160e80) calls WriteTexels once per texel (a 1×1 region);
 // previously every call decoded, patched and re-encoded the whole level, and after a few minutes the main thread spent whole frames there (frames stopped from 175 s). Returns −1 when the region is out of range or the format unsupported, falling back to the whole-level path
 static int write_region_bl(const tex_t *t, unsigned level, unsigned layer, const NVNcopyRegion *r, const uint8_t *src, size_t row, int bw, int bh, int bpb) {
-    uint32_t row_bytes, rows, slices, gbpb; uint64_t base; unsigned th, td;
-    if (nvn_deswizzle_geom(&t->d, level, layer, &row_bytes, &rows, &slices, &base, &th, &td, &gbpb) || (int)gbpb != bpb || r->xoffset < 0 || r->yoffset < 0 || r->width < 0 || r->height < 0) return -1;   // bounded WriteTexels dirty prep, #403 (0.1.8)
+    PnTiledLevel g = nvn_tiled_level(&t->d, level, layer);
+    if (!g.bpb || (int)g.bpb != bpb || r->xoffset < 0 || r->yoffset < 0 || r->width < 0 || r->height < 0) return -1;   // bounded WriteTexels dirty prep, #403 (0.1.8)
     uint32_t x0 = (uint32_t)(r->xoffset / bw) * (uint32_t)bpb, y0 = (uint32_t)(r->yoffset / bh);
     size_t wb = (size_t)((r->width + bw - 1) / bw) * (size_t)bpb, hb = (size_t)((r->height + bh - 1) / bh);
-    if (x0 + wb > row_bytes || y0 + hb > rows) return -1;
+    if (x0 + wb > g.row_bytes || y0 + hb > g.rows) return -1;
     if (!wb || !hb) return 0;
-    uint32_t lb = nvn_tex_level_gobs(&t->d, level) * 64; if (lb < row_bytes) lb = row_bytes;   // the row as laid out (padded in a sparse texture's tiled levels)
-    uint64_t off_lo = nvn_bl_offset(x0, y0, 0, lb, rows, th, td);
+    uint32_t lb = g.gobs * 64;   // includes sparse tile padding
+    uint64_t off_lo = nvn_bl_offset(x0, y0, 0, lb, g.rows, g.th, g.td);
     if (hb == 1 && (x0 >> 4) == ((x0 + (uint32_t)wb - 1) >> 4)) {
         // single 16-byte GOB segment (all 1x1 texel writes): prepare and copy just those bytes
-        if (base + off_lo + wb > t->L.size) return -1;
-        dm_guest_write_prepare(t->mem + base + off_lo, wb);
-        memcpy(t->mem + base + off_lo, src, wb);
+        if (g.base + off_lo + wb > t->L.size) return -1;
+        dm_guest_write_prepare(t->mem + g.base + off_lo, wb);
+        memcpy(t->mem + g.base + off_lo, src, wb);
         return 0;
     }
-    uint64_t off_hi = nvn_bl_offset(x0 + (uint32_t)wb - 1, y0 + (uint32_t)hb - 1, 0, lb, rows, th, td) + 1;
-    if (off_hi < off_lo || base + off_hi > t->L.size) return -1;
-    dm_guest_write_prepare(t->mem + base + off_lo, (size_t)(off_hi - off_lo));
+    uint64_t off_hi = nvn_bl_offset(x0 + (uint32_t)wb - 1, y0 + (uint32_t)hb - 1, 0, lb, g.rows, g.th, g.td) + 1;
+    if (off_hi < off_lo || g.base + off_hi > t->L.size) return -1;
+    dm_guest_write_prepare(t->mem + g.base + off_lo, (size_t)(off_hi - off_lo));
     for (size_t y = 0; y < hb; y++)
         for (size_t x = 0; x < wb;) {   // 16-byte runs are contiguous within a GOB
             uint32_t bx = x0 + (uint32_t)x; size_t n = 16 - bx % 16; if (n > wb - x) n = wb - x;
-            memcpy(t->mem + base + nvn_bl_offset(bx, y0 + (uint32_t)y, 0, lb, rows, th, td), src + y * row + x, n); x += n;
+            memcpy(t->mem + g.base + nvn_bl_offset(bx, y0 + (uint32_t)y, 0, lb, g.rows, g.th, g.td), src + y * row + x, n); x += n;
         }
     return 0;
 }

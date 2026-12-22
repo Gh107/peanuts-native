@@ -11,9 +11,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+if __package__:
+    from .native_tools import host_hal_lib
+else:
+    from native_tools import host_hal_lib
+
 ROOT = Path(__file__).resolve().parents[1]
 VKA_TEX = ROOT / 'engine/gfx/vk_android/vka_tex.c'
-SOURCES = [ROOT / 'engine/gfx/nvn/nvn_tex.c', ROOT / 'engine/gfx/tex/nvn_deswizzle.c']
+LAYOUT = ROOT / 'engine/gfx/nvn/nvn_tex.c'
 
 PRELUDE = r'''
 #include <limits.h>
@@ -125,7 +130,7 @@ class ReadTexelsBounds(unittest.TestCase):
             r = subprocess.run(['cc', '-std=gnu11', '-O1', '-g', '-Wall', '-Werror', '-Wno-unused-function',
                                 '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
                                 '-I', str(ROOT / 'engine/gfx/nvn/include'), '-I', str(ROOT / 'engine/gfx/nvn'),
-                                '-o', str(exe), str(c), *map(str, SOURCES)], capture_output=True, text=True)
+                                '-o', str(exe), str(c), LAYOUT, host_hal_lib(), '-lpthread', '-ldl', '-lm'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, f'compile failed:\n{r.stderr}')
             for case in CASES:
                 with self.subTest(case=case):

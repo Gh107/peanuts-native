@@ -1,6 +1,6 @@
 // NVN textures as Vulkan images, and the texture / sampler pools as update-after-bind descriptor arrays.
 // An image lives in its own device memory, not over the pool: Vulkan's optimal tiling is not the Tegra block-linear layout. A texture the CPU filled (packaged data, WriteTexels,
-// a CPU write the dirty tracker saw: gpb_tex_cpu_written) is deswizzled from its pool storage (nvn_tex.c layout, tex/nvn_deswizzle.c) into scratch memory and copied in;
+// a CPU write the dirty tracker saw: gpb_tex_cpu_written) is deswizzled from its pool storage (nvn_tex.c layout, rt-texture/src/deswizzle.rs) into scratch memory and copied in;
 // every other texture starts cleared to zero and is GPU content from then on (render targets, copy destinations), as nvn_mtl.m's private textures are.
 // Images are found by the texture's serial (the game copies texture objects by value). A texture over the same storage and shape as a live one shares its image, so a clear through
 // one object and a present through another meet. Every image stays in VK_IMAGE_LAYOUT_GENERAL after its first use: no layout tracking until the draw path needs it
@@ -1485,7 +1485,7 @@ static int upload_bands_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb,
                 uint32_t y0 = k * band_rows, y1 = k1 * band_rows < by ? k1 * band_rows : by;
                 size_t sz = (size_t)(y1 - y0) * pitch;
                 vka_span s; if (!vka_scratch(sz, 16, &s)) { free(bst); return 0; }
-                if (nvn_deswizzle_rows(d, tl, ly, t->mem, s.ptr - (size_t)y0 * pitch, pitch, y0, y1)) {
+                if (nvn_deswizzle_rows(d, tl, ly, t->mem, (void *)((uintptr_t)s.ptr - (size_t)y0 * pitch), pitch, y0, y1)) {
                     VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target); free(bst); return 0; }
                 uint32_t py0 = y0 * f->bh, py1 = y1 * f->bh > h ? h : y1 * f->bh;
                 VkBufferImageCopy cp = {s.off, bx * f->bw, (y1 - y0) * f->bh, {im->aspect, lv, ly, 1}, {0, (int32_t)py0, 0}, {w, py1 - py0, 1}};
@@ -1641,7 +1641,7 @@ static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, u
                         desw_dst = dec_src;
                     }
                     // the deswizzler reads level lv of layer ly at its offset in the whole storage, and writes row y at y * pitch: part holds just this run's bytes
-                    if (nvn_deswizzle_rows(d, lv, ly, (const uint8_t *)((uintptr_t)part - (uintptr_t)so), desw_dst - (size_t)y0 * pitch, pitch, y0, y1)) {
+                    if (nvn_deswizzle_rows(d, lv, ly, (const uint8_t *)((uintptr_t)part - (uintptr_t)so), (void *)((uintptr_t)desw_dst - (size_t)y0 * pitch), pitch, y0, y1)) {
                         VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)im->serial, d->format, d->target); goto out; }
                     if (bcn_fb) vka_bcn_fallback_decode(d->format, w, py1 - py0, dz, dec_src, pitch, s.ptr, dpitch);
                     up += sz;
@@ -2893,7 +2893,7 @@ static int up_part_do(const up_part *q) {   // nonzero: not deswizzled or not de
     if (!q->nf) return nvn_deswizzle_rows(q->d, q->lv, q->ly, q->src, q->dst, q->pitch, q->y0, q->y1);
     size_t n = (size_t)(q->y1 - q->y0) * q->pitch;
     uint8_t *tmp = malloc(n ? n : 1);
-    int bad = !tmp || nvn_deswizzle_rows(q->d, q->lv, q->ly, q->src, tmp - (size_t)q->y0 * q->pitch, q->pitch, q->y0, q->y1)
+    int bad = !tmp || nvn_deswizzle_rows(q->d, q->lv, q->ly, q->src, (void *)((uintptr_t)tmp - (size_t)q->y0 * q->pitch), q->pitch, q->y0, q->y1)
               || !pn_tex_bcn_decode_rows(q->nf, q->w, q->h, q->y0, q->y1, tmp, q->pitch, q->dst, q->dpitch);
     free(tmp);
     return bad;
@@ -3625,10 +3625,10 @@ typedef struct {
 } wb_geom;
 static void wb_geom_fill(wb_geom *g, const nvn_texdesc *d, const uint8_t *mem, uint64_t sz, uint32_t lv, uint32_t ly, uint32_t ibpb) {
     *g = (wb_geom){0};
-    int grc = nvn_deswizzle_geom(d, lv, ly, &g->row, &g->rows, &g->sl, &g->base, &g->th, &g->td, &g->bpb);
-    g->geom_ok = (grc == 0);
-    if (grc) return;
-    g->gobs = nvn_tex_level_gobs(d, lv);
+    PnTiledLevel l = nvn_tiled_level(d, lv, ly);
+    if (!l.bpb) return;
+    g->geom_ok = 1; g->row = l.row_bytes; g->rows = l.rows; g->sl = l.slices; g->base = l.base;
+    g->th = l.th; g->td = l.td; g->bpb = l.bpb; g->gobs = l.gobs;
     g->bytes = nvn_tiled_level_bytes(g->gobs, g->rows, g->th);
     if (!g->td && g->sl == 1 && g->bpb == ibpb && !(g->base % 4) && g->bpb && g->gobs && g->bytes <= sz && g->base <= sz - g->bytes)
         g->addr_ok = vka_addr((uint64_t)(uintptr_t)mem + g->base, g->bytes, &g->dst, &g->doff, NULL) && g->dst;

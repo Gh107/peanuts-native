@@ -1,35 +1,35 @@
-// Tegra block-linear ↔ linear. Level / layer offsets and per-level block height and block depth always come from nvn/nvn_tex.c (nvn_tex_level_offset / nvn_tex_layout / nvn_tex_level_tiles).
+// Resolve NVN storage here so the standalone Rust archive needs no NVN symbols.
 #pragma once
-#include <stddef.h>
-#include <stdint.h>
 #include "../nvn/nvn_tex.h"
-// Decode one level/layer (all depth slices) to linear block rows. dst_pitch covers a row, slices follow at dst_pitch × block rows.
-// Returns -1 for multisampling, LINEAR or BUFFER, 0 on success.
-int nvn_deswizzle(const nvn_texdesc *d, unsigned level, unsigned layer, const void *src_storage, void *dst_linear, size_t dst_pitch);
-// The same for block rows [y0, y1) of every slice only, each at its place in dst_linear (several threads can decode one level in parts: the Vulkan replay's uploads)
-int nvn_deswizzle_rows(const nvn_texdesc *d, unsigned level, unsigned layer, const void *src_storage, void *dst_linear, size_t dst_pitch, uint32_t y0, uint32_t y1);
-// Block rows of a level (one slice), or -1 where nvn_deswizzle refuses the texture
-int nvn_deswizzle_block_rows(const nvn_texdesc *d, unsigned level);
-// A level's bands (not 3D): band k is block rows [k * band_rows, (k + 1) * band_rows) (one row of GOB blocks), stored in bytes [k * band_bytes, (k + 1) * band_bytes) from the level
-// and layer's start, so nvn_deswizzle_rows over a band reads only those bytes (the Vulkan replay uploads a sparse texture's mapped bands only). -1 where nvn_deswizzle refuses it or for 3D
-int nvn_deswizzle_bands(const nvn_texdesc *d, unsigned level, uint32_t *band_rows, uint64_t *band_bytes);
-// Reverse (for unit test round trips): linear src_linear → written into the corresponding level / layer of the whole-texture storage dst_storage
-int nvn_swizzle(const nvn_texdesc *d, unsigned level, unsigned layer, const void *src_linear, size_t src_pitch, void *dst_storage);
-// Single-point address: within this level and layer, linear (x byte, y block row, z slice) → block-linear byte offset relative to the start of this level and layer (unit tests verify against hand calculation).
-// row_bytes: the row as laid out, which a sparse texture's tiled levels pad to whole tiles (nvn_tex_level_gobs × 64)
-// The GOB's inner order: 0 the Tegra X1's (Switch), 1 the Switch 2's, whose 16-byte pieces go x5 y2 x4 y1 y0 from the GOB's start where the X1's go x5 y2 y1 x4 y0 (bits 5 and 6 of the
-// offset exchanged). Measured on Donkey Kong Bananza's BNTX textures (BC4, BC7; level 0 decoded both ways): with the X1's order every 16-byte piece kept its GOB but not its place in it,
-// which left the rocks' normal maps a weave of misplaced 4x4 blocks along every edge. The NVN layer sets it for games built for the Switch 2 (nvn_device.c)
-extern int nvn_gob_switch2;
-// Levels under this many linear bytes (row bytes x block rows x slices) are walked row by row, larger ones by bands of GOB rows (the row walk is faster while a level stays in the cache).
-// A variable only so that the unit test and its benchmark can move it; nothing else sets it.
-#define NVN_BAND_MIN_BYTES (512u * 1024)   // AYN Thor big core: the band walk wins from 512 KiB (x1.26 to x1.97), at 256 KiB it is level (x0.85 to x1.11)
-extern uint32_t nvn_band_min_bytes;
-uint64_t nvn_bl_offset(uint32_t x, uint32_t y, uint32_t z, uint32_t row_bytes, uint32_t rows, unsigned tileH, unsigned tileD);
+#include "../../include/pn_texture.h"
+#define NVN_BAND_MIN_BYTES (512u * 1024)
 
-int nvn_deswizzle_geom(const nvn_texdesc *d, unsigned level, unsigned layer,
-                       uint32_t *row_bytes, uint32_t *rows, uint32_t *slices, uint64_t *base, unsigned *tileH, unsigned *tileD, uint32_t *bpb);
-// One 2D level, including padding to full rows of GOB blocks. rows counts format blocks, tileH is log2(GOBs).
-static inline uint64_t nvn_tiled_level_bytes(uint32_t gobs, uint32_t rows, unsigned tileH) {
-    return (uint64_t)gobs * ((rows + (8u << tileH) - 1) >> (3 + tileH)) * (512u << tileH);
+static inline PnTiledLevel nvn_tiled_level(const nvn_texdesc *d, unsigned level, unsigned layer) {
+    PnTiledLevel l = {0};
+    if (d->target == 5 || d->target == 6 || d->target == 10 || (d->flags & 0x50) || d->samples > 1 ||
+        level >= 32 || level >= (d->levels ? d->levels : 1)) return l;
+    int bw, bh, bpb = nvn_fmt_bpb(d->format, &bw, &bh);
+    if (!bpb) return l;
+    nvn_texlayout layout; nvn_tex_layout(d, &layout);
+    if (layer >= layout.layers) return l;
+    l.base = layer * layout.layer_size + nvn_tex_level_offset(d, level);
+    l.bpb = bpb; l.gobs = nvn_tex_level_gobs(d, level);
+    nvn_tex_level_tiles(d, level, &l.th, &l.td);
+    return pn_tex_tiled_level(l, d->target, d->width, d->height, d->depth, level, bw, bh);
+}
+static inline int nvn_deswizzle_block_rows(const nvn_texdesc *d, unsigned level) {
+    PnTiledLevel l = nvn_tiled_level(d, level, 0);
+    return l.bpb ? (int)l.rows : -1;
+}
+static inline int nvn_deswizzle_bands(const nvn_texdesc *d, unsigned level, uint32_t *rows, uint64_t *bytes) {
+    return d->target == 2 ? -1 : pn_tex_tiled_bands(nvn_tiled_level(d, level, 0), rows, bytes);
+}
+static inline int nvn_deswizzle_rows(const nvn_texdesc *d, unsigned level, unsigned layer, const void *src, void *dst, size_t pitch, uint32_t y0, uint32_t y1) {
+    return pn_tex_move_tiled(nvn_tiled_level(d, level, layer), (uint8_t *)src, dst, pitch, true, y0, y1);
+}
+static inline int nvn_deswizzle(const nvn_texdesc *d, unsigned level, unsigned layer, const void *src, void *dst, size_t pitch) {
+    return nvn_deswizzle_rows(d, level, layer, src, dst, pitch, 0, UINT32_MAX);
+}
+static inline int nvn_swizzle(const nvn_texdesc *d, unsigned level, unsigned layer, const void *src, size_t pitch, void *dst) {
+    return pn_tex_move_tiled(nvn_tiled_level(d, level, layer), dst, (uint8_t *)src, pitch, false, 0, UINT32_MAX);
 }

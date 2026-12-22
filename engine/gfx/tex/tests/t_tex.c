@@ -53,47 +53,47 @@ static void roundtrip(const char *tag, int target, int fmt, uint32_t w, uint32_t
 // Compare both copy directions against byte addresses, independently of move()'s segment arithmetic.
 // Comparing all storage bytes and padded rows also checks that tails leave unrelated data untouched.
 static void differential(const nvn_texdesc *d, unsigned level, unsigned layer) {
-    uint32_t rb, rows, slices, bpb; uint64_t base; unsigned th, td;
-    int rc = nvn_deswizzle_geom(d, level, layer, &rb, &rows, &slices, &base, &th, &td, &bpb);
-    CHECK(!rc, "D geometry failed"); if (rc) return;
+    PnTiledLevel g = nvn_tiled_level(d, level, layer);
+    CHECK(g.bpb, "D geometry failed");
+    if (!g.bpb) return;
     nvn_texlayout L; nvn_tex_layout(d, &L);
-    size_t pitch = rb + 1 + (rnd() & 31), nlin = pitch * rows * slices, nst = L.size + 32;
+    size_t pitch = g.row_bytes + 1 + (rnd() & 31), nlin = pitch * g.rows * g.slices, nst = L.size + 32;
     uint8_t *storage = malloc(nst), *expected = malloc(nst), *linear = malloc(nlin + 32), *out = malloc(nlin + 32);
     for (size_t i = 0; i < nst; i++) storage[i] = rnd();
     memset(linear, 0xAB, nlin + 32); memset(out, 0xAB, nlin + 32);
-    uint32_t lb = nvn_tex_level_gobs(d, level) * 64;
-    if (lb < rb) lb = rb;
-    for (uint32_t z = 0; z < slices; z++) for (uint32_t y = 0; y < rows; y++) for (uint32_t x = 0; x < rb; x++)
-        linear[((size_t)z * rows + y) * pitch + x] = storage[base + nvn_bl_offset(x, y, z, lb, rows, th, td)];
+    uint32_t lb = g.gobs * 64;
+    for (uint32_t z = 0; z < g.slices; z++) for (uint32_t y = 0; y < g.rows; y++) for (uint32_t x = 0; x < g.row_bytes; x++)
+        linear[((size_t)z * g.rows + y) * pitch + x] = storage[g.base + nvn_bl_offset(x, y, z, lb, g.rows, g.th, g.td)];
     CHECK(!nvn_deswizzle(d, level, layer, storage, out, pitch) && !memcmp(linear, out, nlin + 32),
           "D read differs target %d format %#x flags %#x mip %u layer %u", d->target, d->format, d->flags, level, layer);
     for (size_t i = 0; i < nlin; i++) linear[i] = rnd();
     memcpy(expected, storage, nst);
-    for (uint32_t z = 0; z < slices; z++) for (uint32_t y = 0; y < rows; y++) for (uint32_t x = 0; x < rb; x++)
-        expected[base + nvn_bl_offset(x, y, z, lb, rows, th, td)] = linear[((size_t)z * rows + y) * pitch + x];
+    for (uint32_t z = 0; z < g.slices; z++) for (uint32_t y = 0; y < g.rows; y++) for (uint32_t x = 0; x < g.row_bytes; x++)
+        expected[g.base + nvn_bl_offset(x, y, z, lb, g.rows, g.th, g.td)] = linear[((size_t)z * g.rows + y) * pitch + x];
     CHECK(!nvn_swizzle(d, level, layer, linear, pitch, storage) && !memcmp(storage, expected, nst),
           "D write differs target %d format %#x flags %#x mip %u layer %u", d->target, d->format, d->flags, level, layer);
-    CHECK(nvn_swizzle(d, level, layer, linear, rb - 1, storage) == -1 && !memcmp(storage, expected, nst),
+    CHECK(nvn_swizzle(d, level, layer, linear, g.row_bytes - 1, storage) == -1 && !memcmp(storage, expected, nst),
           "D short source pitch accepted");
-    CHECK(nvn_deswizzle(d, level, layer, storage, out, rb - 1) == -1,
+    CHECK(nvn_deswizzle(d, level, layer, storage, out, g.row_bytes - 1) == -1,
           "D short destination pitch accepted");
     free(storage); free(expected); free(linear); free(out);
 }
 
 // Bands (nvn_deswizzle_bands): each band deswizzled from a storage that holds only that band's bytes equals the same rows of the whole level (the Vulkan replay's sparse uploads)
 static unsigned bands_check(const nvn_texdesc *d, unsigned level, unsigned layer) {
-    uint32_t brows; uint64_t bbytes, base; uint32_t rb, rows, slices, bpb; unsigned th, td;
-    if (nvn_deswizzle_bands(d, level, &brows, &bbytes) || nvn_deswizzle_geom(d, level, layer, &rb, &rows, &slices, &base, &th, &td, &bpb)) return 0;
+    uint32_t brows; uint64_t bbytes;
+    PnTiledLevel g = nvn_tiled_level(d, level, layer);
+    if (!g.bpb || nvn_deswizzle_bands(d, level, &brows, &bbytes)) return 0;
     nvn_texlayout L; nvn_tex_layout(d, &L);
-    size_t pitch = rb, nlin = pitch * rows, nst = L.size;
+    size_t pitch = g.row_bytes, nlin = pitch * g.rows, nst = L.size;
     uint8_t *st = malloc(nst), *only = malloc(nst), *full = malloc(nlin), *part = malloc(nlin);
     for (size_t i = 0; i < nst; i++) st[i] = rnd();
     nvn_deswizzle(d, level, layer, st, full, pitch);
     unsigned n = 0;
-    for (uint32_t k = 0; k * brows < rows; k++, n++) {
-        uint64_t o = base + k * bbytes, e = o + bbytes < nst ? o + bbytes : nst;
+    for (uint32_t k = 0; k * brows < g.rows; k++, n++) {
+        uint64_t o = g.base + k * bbytes, e = o + bbytes < nst ? o + bbytes : nst;
         memset(only, 0, nst); memcpy(only + o, st + o, e - o); memset(part, 0xCD, nlin);
-        uint32_t y0 = k * brows, y1 = y0 + brows < rows ? y0 + brows : rows;
+        uint32_t y0 = k * brows, y1 = y0 + brows < g.rows ? y0 + brows : g.rows;
         CHECK(!nvn_deswizzle_rows(d, level, layer, only, part, pitch, y0, y1) && !memcmp(part + (size_t)y0 * pitch, full + (size_t)y0 * pitch, (size_t)(y1 - y0) * pitch),
               "N band %u of format %#x %ux%u flags %#x level %u layer %u reads outside its bytes", k, d->format, d->width, d->height, d->flags, level, layer);
     }
@@ -117,18 +117,19 @@ static unsigned tiles_check(const nvn_texdesc *d, unsigned layer) {
     uint32_t tw, th, td; int ntl = nvn_tex_sparse_tiles(d, &tw, &th, &td); unsigned n = 0;
     uint32_t bw = d->format == 0x8E ? 8 : (d->format >= 0x41 && d->format <= 0x50) ? 4 : 1, bh = bw;
     for (int l = 0; l < ntl; l++) {
-        uint32_t rb, rows, slices, bpb, brows; uint64_t base, bbytes; unsigned tH, tD;
-        if (nvn_deswizzle_geom(d, (unsigned)l, layer, &rb, &rows, &slices, &base, &tH, &tD, &bpb) || nvn_deswizzle_bands(d, (unsigned)l, &brows, &bbytes)) { CHECK(0, "T format %#x level %d: no geometry", d->format, l); continue; }
+        uint32_t brows; uint64_t bbytes;
+        PnTiledLevel g = nvn_tiled_level(d, (unsigned)l, layer);
+        if (!g.bpb || nvn_deswizzle_bands(d, (unsigned)l, &brows, &bbytes)) { CHECK(0, "T format %#x level %d: no geometry", d->format, l); continue; }
         uint32_t w = mipd(d->width, (unsigned)l), ntx = (w + tw - 1) / tw;
         CHECK(brows * bh == th && bbytes == (uint64_t)ntx * 0x10000, "T format %#x %ux%u level %d: bands of %u block rows / %llu bytes, tiles %ux%u x%u", d->format, d->width, d->height, l, brows,
               (unsigned long long)bbytes, tw, th, ntx);
         uint32_t bx = (w + bw - 1) / bw; int bad = 0;
-        for (uint32_t y = 0; y < rows && !bad; y++) for (uint32_t x = 0; x < bx && !bad; x++) {
-            uint64_t o = nvn_bl_offset(x * bpb, y, 0, rb, rows, tH, tD), t = (uint64_t)(y * bh / th) * ntx + x * bw / tw;
+        for (uint32_t y = 0; y < g.rows && !bad; y++) for (uint32_t x = 0; x < bx && !bad; x++) {
+            uint64_t o = nvn_bl_offset(x * g.bpb, y, 0, g.row_bytes, g.rows, g.th, g.td), t = (uint64_t)(y * bh / th) * ntx + x * bw / tw;
             if (o / 0x10000 != t) { bad = 1; CHECK(0, "T format %#x level %d block (%u, %u) at %#llx, not in tile %llu", d->format, l, x, y, (unsigned long long)o, (unsigned long long)t); }
             n++;
         }
-        CHECK(base % 0x10000 == 0, "T format %#x level %d layer %u starts at %#llx, not on a tile", d->format, l, layer, (unsigned long long)base);
+        CHECK(g.base % 0x10000 == 0, "T format %#x level %d layer %u starts at %#llx, not on a tile", d->format, l, layer, (unsigned long long)g.base);
     }
     return n;
 }
@@ -165,22 +166,21 @@ static void differential_shapes(void) {
 
 // ---------- R the walk one GOB row at a time against the segment-by-segment walk it replaced (kept here as the reference, with the old arithmetic) ----------
 static int ref_move(const nvn_texdesc *d, unsigned level, unsigned layer, uint8_t *bl, uint8_t *lin, size_t pitch, int to_linear, uint32_t y0, uint32_t y1) {
-    uint32_t row_bytes, rows, slices, bpb; uint64_t base; unsigned th, td;
-    if (nvn_deswizzle_geom(d, level, layer, &row_bytes, &rows, &slices, &base, &th, &td, &bpb)) return -1;
-    if (pitch < row_bytes) return -1;
-    bl += base; uint32_t lb = nvn_tex_level_gobs(d, level) * 64;
-    if (lb < row_bytes) lb = row_bytes;
+    PnTiledLevel g = nvn_tiled_level(d, level, layer);
+    if (!g.bpb || pitch < g.row_bytes) return -1;
+    bl += g.base; uint32_t lb = nvn_tex_level_gobs(d, level) * 64;
+    if (lb < g.row_bytes) lb = g.row_bytes;
     static const uint16_t kox1[4] = {0, 32, 256, 288}, koy1[8] = {0, 16, 64, 80, 128, 144, 192, 208};
     static const uint16_t kox2[4] = {0, 64, 256, 320}, koy2[8] = {0, 16, 32, 48, 128, 144, 160, 176};
     const uint16_t *kox = nvn_gob_switch2 ? kox2 : kox1, *koy = nvn_gob_switch2 ? koy2 : koy1;
-    uint32_t bh = 1u << th, bd = 1u << td;
-    uint64_t block = 512ull * bh * bd, gobs_x = (uint64_t)(lb + 63) >> 6, blocks_y = ((uint64_t)rows + 8 * bh - 1) >> (3 + th);
-    for (uint32_t z = 0; z < slices; z++) {
-        uint64_t zb = (uint64_t)(z >> td) * gobs_x * blocks_y * block + (uint64_t)(z & (bd - 1)) * bh * 512;
-        for (uint32_t y = y0; y < rows && y < y1; y++) {
-            uint64_t p = (uint64_t)(y >> (3 + th)) * gobs_x * block + (uint64_t)((y & (8 * bh - 1)) >> 3) * 512 + koy[y & 7];
-            uint8_t *row = lin + ((size_t)z * rows + y) * pitch;
-            uint64_t yb = zb + p; uint32_t nfull = row_bytes >> 4, tail = row_bytes & 15;
+    uint32_t bh = 1u << g.th, bd = 1u << g.td;
+    uint64_t block = 512ull * bh * bd, gobs_x = (uint64_t)(lb + 63) >> 6, blocks_y = ((uint64_t)g.rows + 8 * bh - 1) >> (3 + g.th);
+    for (uint32_t z = 0; z < g.slices; z++) {
+        uint64_t zb = (uint64_t)(z >> g.td) * gobs_x * blocks_y * block + (uint64_t)(z & (bd - 1)) * bh * 512;
+        for (uint32_t y = y0; y < g.rows && y < y1; y++) {
+            uint64_t p = (uint64_t)(y >> (3 + g.th)) * gobs_x * block + (uint64_t)((y & (8 * bh - 1)) >> 3) * 512 + koy[y & 7];
+            uint8_t *row = lin + ((size_t)z * g.rows + y) * pitch;
+            uint64_t yb = zb + p; uint32_t nfull = g.row_bytes >> 4, tail = g.row_bytes & 15;
             if (to_linear) {
                 for (uint32_t j = 0; j < nfull; j++) memcpy(row + (j << 4), bl + yb + ((uint64_t)(j >> 2) * block) + kox[j & 3], 16);
                 if (tail) memcpy(row + (nfull << 4), bl + yb + ((uint64_t)(nfull >> 2) * block) + kox[nfull & 3], tail);
@@ -195,12 +195,12 @@ static int ref_move(const nvn_texdesc *d, unsigned level, unsigned layer, uint8_
 
 // One level: both directions, a random row range, a padded pitch; storage and destination start as the same random bytes, so untouched bytes must stay equal too
 static unsigned ref_case(const nvn_texdesc *d, unsigned level, unsigned layer, int partial) {
-    uint32_t rb, rows, slices, bpb; uint64_t base; unsigned th, td;
-    if (nvn_deswizzle_geom(d, level, layer, &rb, &rows, &slices, &base, &th, &td, &bpb)) return 0;
+    PnTiledLevel g = nvn_tiled_level(d, level, layer);
+    if (!g.bpb) return 0;
     nvn_texlayout L; nvn_tex_layout(d, &L);
-    size_t pitch = rb + (rnd() & 1 ? 0 : rnd() & 63), nst = L.size + 64, nlin = pitch * rows * slices + 64;
+    size_t pitch = g.row_bytes + (rnd() & 1 ? 0 : rnd() & 63), nst = L.size + 64, nlin = pitch * g.rows * g.slices + 64;
     uint32_t y0 = 0, y1 = UINT32_MAX;
-    if (partial) { y0 = rnd() % (rows + 1); y1 = y0 + rnd() % (rows + 3); }
+    if (partial) { y0 = rnd() % (g.rows + 1); y1 = y0 + rnd() % (g.rows + 3); }
     uint8_t *s0 = malloc(nst), *s1 = malloc(nst), *l0 = malloc(nlin), *l1 = malloc(nlin);
     for (size_t i = 0; i < nst; i++) s0[i] = s1[i] = rnd();
     for (size_t i = 0; i < nlin; i++) l0[i] = l1[i] = rnd();
@@ -263,9 +263,9 @@ static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
 // Each rep takes the next of enough copies of the storage and of the destination to be far larger than the last-level cache, so every rep reads cold; old and new take turns first in each round
 static void bench_one(const char *tag, int fmt, uint32_t w, uint32_t h, size_t extra_pitch) {
     nvn_texdesc d = {0}; d.target = 1; d.format = fmt; d.width = w; d.height = h; d.depth = 1; d.levels = 1;
-    uint32_t rb, rows, sl, bpb; uint64_t base; unsigned th, td; nvn_deswizzle_geom(&d, 0, 0, &rb, &rows, &sl, &base, &th, &td, &bpb);
+    PnTiledLevel g = nvn_tiled_level(&d, 0, 0);
     nvn_texlayout L; nvn_tex_layout(&d, &L);
-    size_t pitch = rb + extra_pitch, n = pitch * rows, copies = (size_t)(512u * 1024 * 1024) / (L.size + n) + 2;
+    size_t pitch = g.row_bytes + extra_pitch, n = pitch * g.rows, copies = (size_t)(512u * 1024 * 1024) / (L.size + n) + 2;
     uint8_t **st = malloc(copies * sizeof *st), **lin = malloc(copies * sizeof *lin);
     for (size_t i = 0; i < copies; i++) { st[i] = malloc(L.size); lin[i] = malloc(n); memset(st[i], 0x5C + (int)i, L.size); memset(lin[i], 0, n); }
     unsigned reps = (unsigned)copies * 2; double best[3] = {1e9, 1e9, 1e9};   // 0 the old row walk, 1 the band walk, 2 what nvn_deswizzle picks (the threshold, T_TEX_BAND_MIN bytes to move it)
@@ -279,8 +279,8 @@ static void bench_one(const char *tag, int fmt, uint32_t w, uint32_t h, size_t e
         }
     }
     nvn_band_min_bytes = NVN_BAND_MIN_BYTES;
-    double mb = (double)rb * rows * reps / 1048576.0;
-    printf("  B %-26s %7.1f KiB: %6.0f MB/s old, %6.0f band (x%.2f), %6.0f dispatched (x%.2f)\n", tag, (double)rb * rows / 1024, mb / best[0], mb / best[1], best[0] / best[1], mb / best[2], best[0] / best[2]);
+    double mb = (double)g.row_bytes * g.rows * reps / 1048576.0;
+    printf("  B %-26s %7.1f KiB: %6.0f MB/s old, %6.0f band (x%.2f), %6.0f dispatched (x%.2f)\n", tag, (double)g.row_bytes * g.rows / 1024, mb / best[0], mb / best[1], best[0] / best[1], mb / best[2], best[0] / best[2]);
     for (size_t i = 0; i < copies; i++) { free(st[i]); free(lin[i]); }
     free(st); free(lin);
 }
@@ -469,11 +469,11 @@ int main(void) {
             uint32_t tw, th, td; nvn_tex_sparse_tiles(&d, &tw, &th, &td);
             CHECK(tw == c3[c].tw && th == c3[c].th && td == c3[c].td && L.size == c3[c].size, "S3 format %#x: tiles %ux%ux%u storage %#llx, expected %ux%ux%u / %#llx", c3[c].fmt, tw, th, td,
                   (unsigned long long)L.size, c3[c].tw, c3[c].th, c3[c].td, (unsigned long long)c3[c].size);
-            uint32_t rb, rows, slices, bpb; uint64_t base; unsigned tH, tD;
-            if (nvn_deswizzle_geom(&d, 0, 0, &rb, &rows, &slices, &base, &tH, &tD, &bpb)) { CHECK(0, "S3 format %#x: no geometry", c3[c].fmt); continue; }
+            PnTiledLevel g = nvn_tiled_level(&d, 0, 0);
+            if (!g.bpb) { CHECK(0, "S3 format %#x: no geometry", c3[c].fmt); continue; }
             uint32_t ntx = 512 / tw, nty = 256 / th; int bad = 0;
-            for (uint32_t z = 0; z < slices && !bad; z++) for (uint32_t y = 0; y < rows && !bad; y++) for (uint32_t x = 0; x < rb / bpb && !bad; x++) {
-                uint64_t o = nvn_bl_offset(x * bpb, y, z, rb, rows, tH, tD), t = ((uint64_t)(z / td) * nty + y * 4 / th) * ntx + x * 4 / tw;
+            for (uint32_t z = 0; z < g.slices && !bad; z++) for (uint32_t y = 0; y < g.rows && !bad; y++) for (uint32_t x = 0; x < g.row_bytes / g.bpb && !bad; x++) {
+                uint64_t o = nvn_bl_offset(x * g.bpb, y, z, g.row_bytes, g.rows, g.th, g.td), t = ((uint64_t)(z / td) * nty + y * 4 / th) * ntx + x * 4 / tw;
                 if (o / 0x10000 != t) { bad = 1; CHECK(0, "S3 format %#x block (%u, %u, %u) at %#llx, not in tile %llu", c3[c].fmt, x, y, z, (unsigned long long)o, (unsigned long long)t); }
             }
             CHECK(!bad, "S3 format %#x: bricks", c3[c].fmt);

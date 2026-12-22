@@ -10,10 +10,14 @@ NVN format numbers become Vulkan formats in the replay (`fmt_ent_of` in `../vk_a
 
 | File | Contents |
 |---|---|
-| `nvn_deswizzle.h`, `nvn_deswizzle.c` | `nvn_deswizzle()`: deswizzles one level and one layer from block linear to linear; `nvn_deswizzle_rows()`: the same for a range of block rows, so several threads can decode one level in parts; `nvn_deswizzle_bands()`: a level's bands of GOB rows, so a sparse texture's mapped bands are uploaded alone; `nvn_swizzle()`: the reverse; `nvn_bl_offset()`: the block-linear address of a single point. Pure C |
+| `nvn_deswizzle.h`, `crates/rt-texture/src/deswizzle.rs` | `nvn_deswizzle()`: deswizzles one level and one layer from block linear to linear; `nvn_deswizzle_rows()`: the same for a range of block rows, so several threads can decode one level in parts; `nvn_deswizzle_bands()`: a level's bands of GOB rows, so a sparse texture's mapped bands are uploaded alone; `nvn_swizzle()`: the reverse; `nvn_bl_offset()`: the block-linear address of a single point. Rust with NVN layout queries in C |
 | `tests/` | Unit tests |
 
 The offsets of each level and layer within the storage, and the block height and block depth actually used by each level, are all taken from `../nvn/nvn_tex.c` (`nvn_tex_layout`, `nvn_tex_level_offset`, `nvn_tex_level_tiles`); this directory only does addressing and moving within a level. Packaged parameters override the automatic block dimensions: [Packaged texture block dimensions and linear storage rows](../../../peanuts-docs/reference/nvn-objects.md#packaged-texture-block-dimensions-and-linear-storage-rows).
+
+`nvn_tiled_level` returns zero bytes per block for unsupported levels. A linear slice occupies the row pitch times the block row count. For partial uploads, each worker copies only its half-open range of rows in every slice. Sparse bands can map just that range, so a virtual base address need not point inside the mapped range. Only the accessed segments must be mapped and the two buffers must be disjoint.
+
+The Switch 2 exchanges offset bits 5 and 6 within a GOB. This was verified on BC4 and BC7 textures in Donkey Kong Bananza. Below 512 KiB, the row walk favors cache locality. From 512 KiB the band walk won by 1.26 to 1.97 times on the AYN Thor big core. The threshold can be varied by the benchmark.
 
 ## Tests
 

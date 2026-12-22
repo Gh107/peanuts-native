@@ -12,19 +12,16 @@ static void check(int fmt, uint32_t w, uint32_t h, uint32_t levels, uint32_t bpb
     nvn_tex_layout(&d, &L);
     uint64_t end_prev = 0;
     for (uint32_t lv = 0; lv < levels; lv++) {
-        uint32_t row, rows, slices, bpb;
-        uint64_t base;
-        unsigned th, td;
-        int rc = nvn_deswizzle_geom(&d, lv, 0, &row, &rows, &slices, &base, &th, &td, &bpb);
+        PnTiledLevel g = nvn_tiled_level(&d, lv, 0);
         printf("fmt %#x %ux%u level %u\n", fmt, w, h, lv);
         fflush(stdout); /* (a failing assert below follows this line) */
-        assert(!rc && !td && slices == 1 && bpb == bpb_img && base % 4 == 0);
-        uint32_t gobs = nvn_tex_level_gobs(&d, lv);
-        uint64_t bytes = nvn_tiled_level_bytes(gobs, rows, th);
-        assert(gobs && bytes && base + bytes <= L.size);
-        assert(base >= end_prev); /* levels in order, no overlap */
-        assert(row == ((w >> lv ? w >> lv : 1) * bpb_img) && rows == (h >> lv ? h >> lv : 1));
-        end_prev = base + bytes;
+        assert(!g.td && g.slices == 1 && g.bpb == bpb_img && g.base % 4 == 0);
+        assert(g.gobs == nvn_tex_level_gobs(&d, lv));
+        uint64_t bytes = nvn_tiled_level_bytes(g.gobs, g.rows, g.th);
+        assert(g.gobs && bytes && g.base + bytes <= L.size);
+        assert(g.base >= end_prev); /* levels in order, no overlap */
+        assert(g.row_bytes == ((w >> lv ? w >> lv : 1) * bpb_img) && g.rows == (h >> lv ? h >> lv : 1));
+        end_prev = g.base + bytes;
     }
 }
 int main(void) {

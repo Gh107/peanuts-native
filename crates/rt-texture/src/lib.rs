@@ -22,6 +22,7 @@
 /// cbindgen:ignore
 pub mod astc_spv;
 pub mod astc_state;
+pub mod deswizzle;
 pub mod edge_hash;
 pub mod ffi;
 pub mod format;
