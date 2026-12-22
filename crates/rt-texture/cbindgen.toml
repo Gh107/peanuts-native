@@ -30,6 +30,10 @@ exclude = ["MIB", "CLASS_12GB", "PSI_STEP", "REDRAW_FRAMES", "REDRAW_RUN", "FEAT
 # The names C has for the texture cache's image and its memory.
 "PnTexImg" = "vka_img"
 "PnTexMemory" = "vka_imem"
+# And for the copies of aliased storage images.
+"PnCsaBind" = "vka_csa_bind"
+"PnCsaKey" = "vka_csa_key"
+"PN_CSA_CACHE" = "VKA_CSA_CACHE"
 
 [enum]
 prefix_with_name = true

@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	main			gone			replaced by the unit tests in crates/rt-texture/src/storage_alias.rs

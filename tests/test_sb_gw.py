@@ -1,11 +1,11 @@
 """A sized storage buffer's stores as pending GPU writes (games/README.md, sb_gw): the Android replay counts the stores of a storage buffer bound with a size of
-its own as pending GPU writes for buffer textures, as stores through storage texel buffers are (engine/gfx/vk_android/vka_draw.c stage_writes, vka_tbuf.h
-vka_tbuf_sb_tb), for every game. It was the profile key sb_gw first: Hyrule Warriors: Age of Calamity (#936: its light list, stored by a dispatch and read by the
+its own as pending GPU writes for buffer textures, as stores through storage texel buffers are (engine/gfx/vk_android/vka_draw.c stage_writes; why:
+crates/rt-texture/src/texel_buffers.rs), for every game. It was the profile key sb_gw first: Hyrule Warriors: Age of Calamity (#936: its light list, stored by a dispatch and read by the
 lit draws of the same submission, hung the GPU entering the save menu at 60 fps) and Fire Emblem: Three Houses (#281); no profile sets it now. The key stays
 readable (`on` only) and changes nothing; its field in profile.bin went to tail_declared_sizes. DM_VK_SB_GW=0 (env.txt, Extra environment) turns it off for a diagnostic run.
 
 Checked here: game.py's values, that no macro is left of it, tail_declared_sizes and tail_release in game.py and in the runtime profile (gen_runtime_profile.py), and the stage_writes
-line cut from vka_draw.c and compiled with vka_tbuf.h over sizes, profile values and DM_VK_SB_GW set, unset and empty."""
+line cut from vka_draw.c and compiled over sizes, profile values and DM_VK_SB_GW set, unset and empty."""
 from pathlib import Path
 import os
 import re
@@ -19,7 +19,6 @@ ROOT = Path(__file__).resolve().parents[1]
 GAME = ROOT / 'games/game.py'
 GEN = ROOT / 'engine/peanuts/profile/gen_runtime_profile.py'
 DRAW = ROOT / 'engine/gfx/vk_android/vka_draw.c'
-TBUF = ROOT / 'engine/gfx/vk_android/vka_tbuf.h'
 ID = '0100000000F0F000'
 TSV = ('title_id\t' + ID + '\nname\tTest\nprogram_id\t' + ID + '\nmodules\tmain\nromfs_marker\tromfs.img\n'
        'mem_reserve\t0x100000\nmem_alias\t0x100000\nmem_stack\t0x100000\napp_pool\t0x100000\n')
@@ -101,7 +100,6 @@ PROG = r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include "vka_tbuf.h"
 #define VKA_ENV(k, def) (getenv(k) && *getenv(k) ? atoi(getenv(k)) : (def))
 #define DRAW_LIVE_BOOL(field, def) LIVE_##field(def)   // the live control vka_draw.c reads (rt-config fills it from the environment)
 #define LIVE_sb_gw(def) VKA_ENV("DM_VK_SB_GW", def)
@@ -133,7 +131,7 @@ class StageWrites(unittest.TestCase):   # vka_draw.c stage_writes' writable stor
             c = Path(cls.tmp.name, f'p{prof}.c')
             c.write_text(PROG % {'BLOCK': m[1]})
             b = Path(cls.tmp.name, f'p{prof}')
-            subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-I', str(TBUF.parent), '-o', str(b), str(c)], check=True)
+            subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-o', str(b), str(c)], check=True)
             cls.bins[prof] = b
 
     @classmethod

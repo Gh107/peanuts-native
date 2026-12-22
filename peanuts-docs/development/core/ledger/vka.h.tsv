@@ -1,6 +1,6 @@
 line	ref	note	disposition	proof	phase	function
 12	note	getenv/atoi (vka_red_repeat)	open		intake	
-18	note	compute storage image alias copy	open		intake	
+-	note	compute storage image alias copy	obsolete	Include label; held by crates/rt-texture/src/storage_alias.rs	intake	
 23	#6	DM_VK_RED_REPEAT=<n> prints each VRED_ONCE site up to n times (default 1, as before): a failure that recurs later in a run, after its first print, was silent (Mario Kart 8 Deluxe's black attract race, issue #6, printed nothing while it was black)	open		intake	
 39	PEANUTS	PEANUTS: repeat (above)	open			
 64	note	the in-game parts cache (vka_pso.c pcl_open)	open		intake	
@@ -75,7 +75,8 @@ line	ref	note	disposition	proof	phase	function
 697	note	depth feedback splits (vka_dloop.h vka_dfeed_split), with the replay statistics	open		intake	
 719	note	DM_VK_DESC_LOCK (vka_dev.c desc_lock_install)	open		intake	
 738	note	render conditions the GPU decides (DM_VK_RC_GPU, vka_exec.c): vka_rcg_begin just before a draw's or a dispatch's own vkCmd* (vka_draw.c), vka_rcg_close after it and before a pass ends (the conditional rendering begun inside a pass ends inside it)	open		intake	
-765	note	an opaque write made by stores through a storage texel buffer (vka_tbuf.h)	open		intake	
+-	note	an opaque write made by stores through a storage texel buffer (vka_tbuf.h)	obsolete	comment reworded; tracked open by the current row	intake	
+888	note	an opaque write made by stores through a storage texel buffer (rt-texture texel_buffers.rs)	open		intake	
 766	note	how many writes besides inline updates g_gw has taken (uniform buffer shadows are reused only while it holds)	open		intake	
 767	note	lock-free check whether any pending GPU writes are tracked	open		intake	
 769	note	the newest GPU write's sequence number	open		intake	

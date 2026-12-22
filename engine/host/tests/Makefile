@@ -89,7 +89,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_auto
 	$(B)/t_android_dgate
 	$(B)/t_android_presentpin   # the present's pin only on a serial miss (vka_presentpin.h)
-	$(B)/t_android_tbstatic   # static texel buffers (vka_tbuf.h vktb_static_step)
 	$(B)/t_android_imgfam   # image families (vka_imgfam.h)
 # A BindProgram record's own copy of the program and its keys (nvn_progsnap.h)
 	$(B)/t_nvn_progsnap
@@ -103,8 +102,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 # uncompressed SPARSE plain-pool tracking and 2D_ARRAY mip mirroring (profile sparse_plain_all)
 	$(B)/t_android_sparse_plain
 	$(B)/t_android_pckeep
-# cross-format compute storage aliasing
-	$(B)/t_android_csalias
 # cube views' layers, NVN cubes as Vulkan faces
 	$(B)/t_android_cubeview
 # occlusion queries out of tile memory (DM_VK_OQ_SYSMEM)
@@ -138,7 +135,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_pend_race
 	$(B)/t_android_placediag
 	$(B)/t_android_psosync
-	$(B)/t_android_tbuf
 	$(B)/t_android_tf
 	$(B)/t_android_warmnote
 	$(B)/t_android_zonly
@@ -214,7 +210,6 @@ no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD)) fs-directory audio-device res
 	$(B)/t_android_auto
 	$(B)/t_android_dgate
 	$(B)/t_android_presentpin   # PEANUTS(upstream-candidate): the present's pin only on a serial miss (vka_presentpin.h)
-	$(B)/t_android_tbstatic   # static texel buffers (vka_tbuf.h vktb_static_step)
 	$(B)/t_android_imgfam   # image families (vka_imgfam.h)
 # A BindProgram record's own copy of the program and its keys (nvn_progsnap.h)
 	$(B)/t_nvn_progsnap
@@ -227,8 +222,6 @@ no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD)) fs-directory audio-device res
 # PEANUTS: uncompressed SPARSE plain-pool tracking and 2D_ARRAY mip mirroring (profile sparse_plain_all)
 	$(B)/t_android_sparse_plain
 	$(B)/t_android_pckeep
-# PEANUTS: cross-format compute storage aliasing
-	$(B)/t_android_csalias
 # PEANUTS(upstream-candidate): cube views' layers, NVN cubes as Vulkan faces
 	$(B)/t_android_cubeview
 # PEANUTS: occlusion queries out of tile memory (DM_VK_OQ_SYSMEM)
@@ -678,10 +671,6 @@ run: $(B)/t_android_zonly
 # The pipeline cache stamp: which file a run reads after a shader library update (rt-pso/src/stamp.rs; rt-vk-backend/src/pipeline/cache.rs)
 $(B)/t_android_pckeep: t_android_pckeep.c $(RT_LIB) ../../include/pn_pso.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_pckeep.c $(call RT_LINK,pso)
-# cross-format compute storage aliasing (vka_csalias.h; vka_draw.c cs_img_alias_prep)
-run: $(B)/t_android_csalias
-$(B)/t_android_csalias: t_android_csalias.c $(VKA)/vka_csalias.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ $<
 # a cube view's layer range, NVN cubes as Vulkan faces (rt-texture; vka_tex_desc.c cube_view_layers)
 run: $(B)/t_android_cubeview
 $(B)/t_android_cubeview: t_android_cubeview.c ../../include/pn_texture.h $(RT_LIB) | $(B)
@@ -763,22 +752,6 @@ $(B)/t_android_fgbackend: t_android_fgbackend.c $(VKA)/vka_fg_backend.h ../../in
 .PHONY: android-fgbackend
 android-fgbackend: $(B)/t_android_fgbackend
 	$(B)/t_android_fgbackend
-# how a texel buffer is read (vka_tbuf.h; vka_draw.c tbuf_view, DM_VK_TBUF_GW): in place, the CPU's copy or a copy the GPU makes, for every combination
-# of its inputs, and which GPU writes count as pending. Built with run; android-tbuf builds and runs it
-run: $(B)/t_android_tbuf
-$(B)/t_android_tbuf: t_android_tbuf.c $(VKA)/vka_tbuf.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_tbuf.c
-.PHONY: android-tbuf
-android-tbuf: $(B)/t_android_tbuf
-	$(B)/t_android_tbuf
-# Static texel buffers (vka_tbuf.h vktb_static_step; vka_draw.c tbuf_static, DM_VK_TBUF_STATIC): which read-only texel buffers are viewed in place instead of copied,
-# over a model of the dirty tracker. Built with run; android-tbstatic builds and runs it
-run: $(B)/t_android_tbstatic
-$(B)/t_android_tbstatic: t_android_tbstatic.c $(VKA)/vka_tbuf.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_tbstatic.c
-.PHONY: android-tbstatic
-android-tbstatic: $(B)/t_android_tbstatic
-	$(B)/t_android_tbstatic
 # Image families (vka_imgfam.h; rt-vk-backend images.rs, DM_VK_IMG_FAMILY): live resolution variants share one allocation, sized by the largest live description.
 # Built with run; android-imgfam builds and runs it
 run: $(B)/t_android_imgfam

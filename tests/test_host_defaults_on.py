@@ -4,7 +4,7 @@
 - DM_VK_TBUF_STATIC: static texel buffers viewed in place (engine/gfx/vk_android/vka_draw.c tbuf_static); 0 copies them every submission.
 - DM_VK_IMG_FAMILY: live resolution variants share one allocation (engine/gfx/vk_android/vka_tex.c ifam_on); 0 gives each image its own memory.
 rt-config reads both switches and holds their defaults; the replay's own fallback (a build without rt-config) says the same.
-The logic of the last two is unit-tested in engine/host/tests/t_android_tbstatic.c and t_android_imgfam.c."""
+The logic of the last two is unit-tested in crates/rt-texture/src/texel_buffers.rs and engine/host/tests/t_android_imgfam.c."""
 from pathlib import Path
 import os
 import re

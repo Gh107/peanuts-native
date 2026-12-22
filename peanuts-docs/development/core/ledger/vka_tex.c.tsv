@@ -1,6 +1,6 @@
 line	ref	note	disposition	proof	phase	function
 32	PEANUTS	PEANUTS(upstream-candidate): the present's pin only on a serial miss (engine/host/tests/t_android_presentpin.c)	open			
-33	PEANUTS	PEANUTS: which GPU writes keep a texel buffer from being read through the CPU's copy	open			
+-	PEANUTS	PEANUTS: which GPU writes keep a texel buffer from being read through the CPU's copy	obsolete	Include label; held by crates/rt-texture/src/texel_buffers.rs		
 35	PEANUTS	PEANUTS: profile sparse_plain_all, on by default (first_mode, mirror_mip_storage, vka_tex_mirror_mip)	open			
 106	PEANUTS	PEANUTS: stage-scoped barriers recorded (vka_exec.c replay statistics)	open			
 107	driver	DM_VK_XP_TS=mask (experiment, live): a bottom-of-pipe timestamp (Turnip: a wait for idle) at chosen sites, to find which one the Turnip LRZ hang needs (peanuts-docs/reference/rendering.md "Turnip hangs in the first 3D frame of a cold run"): 1 after a pass end's barrier, 2 at an upload batch's end, 4 before a depth pass begins, 8 after every other full barrier	open			vka_xp_ts

@@ -15,7 +15,6 @@
 #include "../../host/dm.h"
 #include "../../include/pn_texture.h"   // PnTexImgLink, PnTexFormats
 #include "../../include/pn_vk_backend.h"
-#include "vka_csalias.h"   // compute storage image alias copy
 #include "vka_ctlenv.h"   // the switches set live (VKA_ENV_STR's cache)
 
 #define VLOG(...) LOG("[vk] " __VA_ARGS__)
@@ -741,7 +740,7 @@ void vka_tex_gw_copy(uint64_t src, uint64_t dst, uint64_t n);   // GPU writes in
 void vka_tex_gw_fill(uint64_t dst, uint64_t n, uint32_t value);
 void vka_tex_gw_update(uint64_t dst, uint64_t n, const void *data);
 void vka_tex_gw_opaque(uint64_t dst, uint64_t n);   // bytes the host does not know at recording (shader stores, texture → buffer copies)
-void vka_tex_gw_tbuf(uint64_t dst, uint64_t n);   // an opaque write made by stores through a storage texel buffer (vka_tbuf.h)
+void vka_tex_gw_tbuf(uint64_t dst, uint64_t n);   // an opaque write made by stores through a storage texel buffer (rt-texture texel_buffers.rs)
 uint64_t vka_tex_gw_other(void);   // how many writes besides inline updates g_gw has taken (uniform buffer shadows are reused only while it holds)
 int vka_tex_gw_has(void);   // lock-free check whether any pending GPU writes are tracked
 int vka_tex_gw_tbuf_has(void);   // any tracked storage texel buffer stores. For a particular range use vka_tex_gw_tbuf_pending

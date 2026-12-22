@@ -32,6 +32,9 @@
 //! - [`relist`]: images remade with a view format their list lacks, once per format.
 //! - [`res_scale`]: the resolution scale: a scaled image's size, rectangles in its pixels, the shapes kept at 1x.
 //! - [`soft`]: images that start at a finer texture level than 0: soft textures and sparse ones.
+//! - [`storage_alias`]: compute storage images read and written through two formats in one dispatch, and their copies.
+//! - [`texel_buffers`]: what a binding of a buffer texture reads (guest memory, the CPU's copy or the GPU's), and the
+//!   static ones. How its elements lie in an image is [`tbuf`]'s.
 //! - [`writeback`]: mip write-back and storage-mirror queue, follow policy, and planners.
 //! - [`ffi`]: the C ABI (`engine/include/pn_texture.h`), asked once per NVN format.
 
@@ -63,7 +66,9 @@ pub mod sampler;
 pub mod serial_map;
 pub mod soft;
 pub mod sparse;
+pub mod storage_alias;
 pub mod tbuf;
+pub mod texel_buffers;
 pub mod texfollow;
 pub mod texlimit;
 pub mod texown;

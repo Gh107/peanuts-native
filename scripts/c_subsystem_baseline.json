@@ -125,7 +125,6 @@
     "engine/gfx/vk_android/vka_cmdhandle.h": 28,
     "engine/gfx/vk_android/vka_compwake.h": 16,
     "engine/gfx/vk_android/vka_conformance.c": 2501,
-    "engine/gfx/vk_android/vka_csalias.h": 63,
     "engine/gfx/vk_android/vka_ctl.c": 598,
     "engine/gfx/vk_android/vka_ctlenv.h": {
       "ceiling": 68,
@@ -242,7 +241,6 @@
     "engine/gfx/vk_android/vka_skipwarn.h": 46,
     "engine/gfx/vk_android/vka_sparse.c": 337,
     "engine/gfx/vk_android/vka_sparse_plain.h": 25,
-    "engine/gfx/vk_android/vka_tbuf.h": 156,
     "engine/gfx/vk_android/vka_tex.c": 4546,
     "engine/gfx/vk_android/vka_tf.c": 313,
     "engine/gfx/vk_android/vka_tf.h": 23,
@@ -421,7 +419,6 @@
     "engine/host/tests/t_android_av.c": 343,
     "engine/host/tests/t_android_cmdhandle.c": 46,
     "engine/host/tests/t_android_compwake.c": 47,
-    "engine/host/tests/t_android_csalias.c": 157,
     "engine/host/tests/t_android_ctlenv.c": {
       "ceiling": 145,
       "exception": "upstream/dev intake ba5eb6f58a"
@@ -485,8 +482,6 @@
     "engine/host/tests/t_android_sparse_plain.c": 36,
     "engine/host/tests/t_android_spvpatch.c": 1297,
     "engine/host/tests/t_android_t2tpath.c": 40,
-    "engine/host/tests/t_android_tbstatic.c": 133,
-    "engine/host/tests/t_android_tbuf.c": 150,
     "engine/host/tests/t_android_texcontent.c": 47,
     "engine/host/tests/t_android_texfollow.c": 134,
     "engine/host/tests/t_android_texown.c": {

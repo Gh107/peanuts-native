@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_csa_find			moved	crates/rt-texture/src/storage_alias.rs::pn_tex_csa_find	crates/rt-texture/src/storage_alias.rs::another_class_or_format_of_the_same_subresource_aliases	
+function	vka_csa_slot_find			moved	crates/rt-texture/src/storage_alias.rs::pn_tex_csa_slot_find	crates/rt-texture/src/storage_alias.rs::two_bindings_of_one_shape_take_two_slots	
+function	vka_csa_slot_pick			moved	crates/rt-texture/src/storage_alias.rs::pn_tex_csa_slot_pick	crates/rt-texture/src/storage_alias.rs::a_full_cache_gives_up_the_least_recently_used	

@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	bind			moved	crates/rt-texture/src/texel_buffers.rs::bind	crates/rt-texture/src/texel_buffers.rs::a_refilled_buffer_is_copied_for_good	
+function	cpu_write			moved	crates/rt-texture/src/texel_buffers.rs::cpu_write	crates/rt-texture/src/texel_buffers.rs::a_refilled_buffer_is_copied_for_good	
+function	main			gone			replaced by the unit tests in crates/rt-texture/src/texel_buffers.rs
+function	protect			moved	crates/rt-texture/src/texel_buffers.rs::protect	crates/rt-texture/src/texel_buffers.rs::a_refilled_buffer_is_copied_for_good	
+function	wrote			gone			replaced by the unit tests in crates/rt-texture/src/texel_buffers.rs

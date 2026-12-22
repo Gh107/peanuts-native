@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	before			moved	crates/rt-texture/src/texel_buffers.rs::before	crates/rt-texture/src/texel_buffers.rs::every_combination_of_a_binding	
+function	commit			gone			replaced by crates/rt-texture/tests/gpu_writes_tests.rs (the tracker itself)
+function	main			gone			replaced by the unit tests in crates/rt-texture/src/texel_buffers.rs
+function	mark			gone			replaced by crates/rt-texture/tests/gpu_writes_tests.rs (the tracker itself)
+function	pending			gone			replaced by crates/rt-texture/tests/gpu_writes_tests.rs (the tracker itself)

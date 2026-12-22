@@ -1,0 +1,18 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_tbuf_copy_live			gone			replaced by the comparison c->fence != g_tbc_sub in vka_draw.c tbuf_view
+function	vka_tbuf_gw_pending			gone			dead: only its unit test called it; the tracker has the rule (crates/rt-texture/src/gpu_writes.rs::tbuf_pending_locked, tested by crates/rt-texture/tests/gpu_writes_tests.rs::tbuf_pending_uses_prepared_done_snapshot)
+function	vka_tbuf_img_choice			gone			dead: written out in its one caller, vka_draw.c tbuf_img_ask
+function	vka_tbuf_path			moved	crates/rt-texture/src/texel_buffers.rs::pn_tex_tbuf_path	crates/rt-texture/src/texel_buffers.rs::every_combination_of_a_binding	
+function	vka_tbuf_sb_tb			gone			replaced by its condition (DM_VK_SB_GW and a size of its own) in vka_draw.c stage_writes, tested by tests/test_sb_gw.py StageWrites
+function	vktb_memo_bind_gpu			moved	crates/rt-texture/src/texel_buffers.rs::pn_tex_tbuf_memo_bind_gpu	crates/rt-texture/src/texel_buffers.rs::a_draw_keeps_its_first_answer	
+function	vktb_memo_find			moved	crates/rt-texture/src/texel_buffers.rs::pn_tex_tbuf_memo_find	crates/rt-texture/src/texel_buffers.rs::a_draw_keeps_its_first_answer	
+function	vktb_memo_fresh			moved	crates/rt-texture/src/texel_buffers.rs::pn_tex_tbuf_memo_fresh	crates/rt-texture/src/texel_buffers.rs::a_draw_keeps_its_first_answer	
+function	vktb_memo_put			moved	crates/rt-texture/src/texel_buffers.rs::pn_tex_tbuf_memo_put	crates/rt-texture/src/texel_buffers.rs::a_full_memo_answers_the_row_image	
+function	vktb_memo_reset			gone			replaced by g_tig.n = 0 in vka_draw.c draw_body and vka_dispatch
+function	vktb_static_get			moved	crates/rt-texture/src/texel_buffers.rs::pn_tex_tbuf_static_get	crates/rt-texture/src/texel_buffers.rs::a_full_table_drops_stale_and_refilled_ranges_once_a_submission	
+function	vktb_static_hash			moved	crates/rt-texture/src/texel_buffers.rs::hash	crates/rt-texture/src/texel_buffers.rs::ranges_are_found_again_by_address_and_size	
+function	vktb_static_rebuild			moved	crates/rt-texture/src/texel_buffers.rs::rebuild	crates/rt-texture/src/texel_buffers.rs::a_full_table_drops_stale_and_refilled_ranges_once_a_submission	
+function	vktb_static_slot			moved	crates/rt-texture/src/texel_buffers.rs::place_of	crates/rt-texture/src/texel_buffers.rs::ranges_are_found_again_by_address_and_size	
+function	vktb_static_start			moved	crates/rt-texture/src/texel_buffers.rs::watched	crates/rt-texture/src/texel_buffers.rs::a_buffer_written_once_is_viewed_in_place	
+function	vktb_static_step			gone			dead: only its unit test called it
+function	vktb_static_step2			moved	crates/rt-texture/src/texel_buffers.rs::pn_tex_tbuf_static_step	crates/rt-texture/src/texel_buffers.rs::gpu_writes_count_at_once	

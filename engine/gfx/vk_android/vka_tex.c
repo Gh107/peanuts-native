@@ -30,7 +30,6 @@
 #include "../../include/pn_pso.h"
 #include "game_profile.h"
 #include "vka_presentpin.h"   // PEANUTS(upstream-candidate): the present's pin only on a serial miss (engine/host/tests/t_android_presentpin.c)
-#include "vka_tbuf.h"   // PEANUTS: which GPU writes keep a texel buffer from being read through the CPU's copy
 #include "vka_gwrows.h"   // DM_VK_GW_ROWS (upload_gw_rows)
 #include "vka_sparse_plain.h"   // PEANUTS: profile sparse_plain_all, on by default (first_mode, mirror_mip_storage, vka_tex_mirror_mip)
 #include "../nvn/nvn_tex.h"
@@ -3710,9 +3709,9 @@ VkImageView vka_tex_alias_copy(int id, VkCommandBuffer cb, uint8_t dim, uint32_t
     if (view_f == VK_FORMAT_UNDEFINED || !(feats(view_f) & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) || !src_img) return VK_NULL_HANDLE;
     vka_csa_key want = {(uint32_t)img_f, (uint32_t)view_f, (uint32_t)vt, w, h, na, 0, 1};
     uint32_t used = used_slots ? *used_slots : 0;
-    int slot = vka_csa_slot_find(g_csa_k, VKA_CSA_CACHE, &want, used);
+    int slot = pn_tex_csa_slot_find(g_csa_k, VKA_CSA_CACHE, &want, used);
     if (slot < 0) {
-        slot = vka_csa_slot_pick(g_csa_k, VKA_CSA_CACHE, used);
+        slot = pn_tex_csa_slot_pick(g_csa_k, VKA_CSA_CACHE, used);
         if (slot < 0) return VK_NULL_HANDLE;
         csa_res old = g_csa_r[slot], nw = {0};
         VkFormat fls[2] = {img_f, view_f};
