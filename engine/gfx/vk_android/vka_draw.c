@@ -1030,7 +1030,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         if (!v) continue;
         ca[i].imageView = v; R.cf[i] = f.view; R.ckind[i] = f.kind; R.catt[i] = im; samples = im->samples; fb_im[nfb] = im; fb_lv[nfb++] = lv; s_im[i] = im; s_lv[i] = lv; s_nl[i] = nl;
         R.cim[R.nci] = im; R.clv[R.nci] = lv; R.cl0[R.nci] = l0; R.cnl_ci[R.nci++] = nl;   // PEANUTS: cnl_ci
-        if (pn_pso_is_first_square_draw(DRAW_LIVE_BOOL(pso_first_atlas, 0), im->serial, vka_frame(), lv, t->d.target, t->d.flags, t->d.width, t->d.height)) R.first_square = 1;
+        if (pn_pso_is_first_square_draw(DRAW_LIVE_BOOL(pso_first_atlas, 0), im->serial, vka_frame(), im->base + lv, t->d.target, t->d.flags, t->d.width, t->d.height)) R.first_square = 1;
         rt_peek("colour", i, t, im, lv, l0, nl);
         uint32_t lw = im->w >> lv ? im->w >> lv : 1, lh = im->h >> lv ? im->h >> lv : 1;
         R.cnl[i] = nl; R.cext[i] = (VkExtent2D){lw, lh};

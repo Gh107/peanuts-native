@@ -1,2 +1,3 @@
 kind	name	function	commit	fate	where	test	why
 branch	if (sh[1] && vka_hal_defaults()->d16_depth_split && R.df == VK_FORMAT_D16_UNORM && !R.nci && (uint64_t)DM_GAME_DEPTH_SPLIT_AFTER != 0 && sh[1]->key == (uint64_t)DM_GAME_DEPTH_SPLIT_AFTER)	draw_body	ba5eb6f58a	gone			replaced by d16_pass_end combined helper in upstream d07ed3b788
+branch	if (pn_pso_is_first_square_draw(DRAW_LIVE_BOOL(pso_first_atlas, 0), im->serial, vka_frame(), lv, t->d.target, t->d.flags, t->d.width, t->d.height))	rp_begin		gone			replaced by passing unscaled mip level im->base + lv to pn_pso_is_first_square_draw in rp_begin

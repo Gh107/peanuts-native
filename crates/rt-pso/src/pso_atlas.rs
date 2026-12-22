@@ -220,8 +220,13 @@ pub extern "C" fn pn_pso_is_first_square_draw(
         return false;
     }
     if target == NVN_TEXTURE_TARGET_CUBEMAP || target == NVN_TEXTURE_TARGET_CUBEMAP_ARRAY {
+        if w == 0 || h == 0 {
+            return false;
+        }
+        let mw = w.checked_shr(level).unwrap_or(0).max(1);
+        let mh = h.checked_shr(level).unwrap_or(0).max(1);
         return catch_unwind(AssertUnwindSafe(|| {
-            is_first_cubemap_draw(serial, level, frame, w, h)
+            is_first_cubemap_draw(serial, level, frame, mw, mh)
         }))
         .unwrap_or(false);
     }
@@ -448,6 +453,49 @@ mod tests {
         // Serial 0 and size 0 rejected.
         assert!(!pn_pso_is_first_square_draw(false, 0, 1, 0, 0x8, 0, 256, 256));
         assert!(!pn_pso_is_first_square_draw(false, 1109, 1, 0, 0x8, 0, 0, 0));
+    }
+
+    #[test]
+    fn cubemap_mip_dimensions_and_shift_safety() {
+        // 1024x1024 cubemap: mip 0 is 1024x1024 (skipped), mip 1 is 512x512 (captured).
+        assert!(!pn_pso_is_first_square_draw(
+            false, 1201, 1, 0, 0x8, 0, 1024, 1024
+        ));
+        assert!(pn_pso_is_first_square_draw(
+            false, 1201, 1, 1, 0x8, 0, 1024, 1024
+        ));
+        assert!(!pn_pso_is_first_square_draw(
+            false, 1201, 2, 1, 0x8, 0, 1024, 1024
+        ));
+        // Cubemap array (0x9) also uses mip dimensions.
+        assert!(!pn_pso_is_first_square_draw(
+            false, 1202, 1, 0, 0x9, 0, 1024, 1024
+        ));
+        assert!(pn_pso_is_first_square_draw(
+            false, 1202, 1, 1, 0x9, 0, 1024, 1024
+        ));
+        // Zero base dimensions stay rejected even when shifted.
+        assert!(!pn_pso_is_first_square_draw(false, 1203, 1, 32, 0x8, 0, 0, 0));
+        // level >= 32 uses checked_shr -> 1x1 without panic or shift overflow.
+        assert!(pn_pso_is_first_square_draw(
+            false, 1204, 1, 32, 0x8, 0, 1024, 1024
+        ));
+        assert!(pn_pso_is_first_square_draw(
+            false, 1205, 1, u32::MAX, 0x8, 0, 1024, 1024
+        ));
+        assert!(!pn_pso_is_first_square_draw(
+            false, 1204, 2, 32, 0x8, 0, 1024, 1024
+        ));
+        // Non-cubemap 2D atlas path remains unchanged (level 0 only, enabled required).
+        assert!(!pn_pso_is_first_square_draw(
+            false, 1206, 1, 0, 0x1, 0, 1024, 1024
+        ));
+        assert!(!pn_pso_is_first_square_draw(
+            true, 1206, 1, 1, 0x1, 0, 1024, 1024
+        ));
+        assert!(pn_pso_is_first_square_draw(
+            true, 1206, 1, 0, 0x1, 0, 1024, 1024
+        ));
     }
 
     #[test]
