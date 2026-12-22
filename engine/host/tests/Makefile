@@ -365,8 +365,8 @@ $(B)/t_pack_modules: t_pack_modules.c ../pack_modules.h | $(B)
 $(B)/t_game_args: t_game_args.c ../game_args.h | $(B)
 	$(CLANG) -O1 -Wall -Werror -fsanitize=undefined -I.. -o $@ t_game_args.c
 
-$(B)/t_heap_size: t_heap_size.c ../hle_svc.c ../dm.h $(GAME_H) | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -fsanitize=undefined -I.. $(GINC) -o $@ t_heap_size.c
+$(B)/t_heap_size: t_heap_size.c ../hle_svc.c ../dm.h ../../include/pn_memory.h $(GAME_H) $(RT_LIB) | $(B)
+	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -fsanitize=undefined -I.. $(GINC) -o $@ t_heap_size.c $(call RT_LINK,memory)
 .PHONY: heap_size
 heap_size: $(B)/t_heap_size
 	$(B)/t_heap_size
@@ -439,8 +439,8 @@ $(B)/libpn_mod_dbfz.so: $(wildcard ../../mods/dbfz/*.c ../../mods/dbfz/*.h) ../d
 	$(CLANG) -O1 -g -Wall -Wextra -Wno-unused-function -D_GNU_SOURCE -shared -fPIC -fvisibility=hidden -I.. -o $@ $(wildcard ../../mods/dbfz/*.c) -lm
 # the Unreal 4.27 page alignment (#236)
 run: $(B)/t_sa_align
-$(B)/t_sa_align: t_sa_align.c ../sa_align.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_sa_align.c
+$(B)/t_sa_align: t_sa_align.c ../../include/pn_memory.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_sa_align.c $(call RT_LINK,memory)
 $(B)/t_ue_heap_alignment: t_ue_heap_alignment.c ../hle_uemalloc.c ../hle.h ../dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -Wno-unused-function -Wl,-dead_strip $(GINC) -o $@ t_ue_heap_alignment.c
 $(B)/t_swkbd: t_swkbd.c ../hle_swkbd.c ../hle.h ../dm.h $(GAME_H) | $(B)
@@ -549,28 +549,25 @@ tsan: $(B)/t_audio_spsc_tsan $(B)/t_hid_tsan
 	TMPDIR="$(abspath $(B))" $(B)/t_hid_tsan
 
 MEM_FLAGS = -O1 -Wall -Werror -Wno-unused-function -Imemory_profile -I..
-MEM_DEPS = t_svc_memory.c memory_profile/game_profile.h ../hle_svc.c ../hle_guestthread.c ../hle.h ../dm.h
+MEM_DEPS = t_svc_memory.c memory_profile/game_profile.h ../hle_svc.c ../hle_guestthread.c ../hle.h ../dm.h ../../include/pn_memory.h $(RT_LIB)
 $(B)/t_svc_memory: $(MEM_DEPS) | $(B)
-	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -o $@ t_svc_memory.c
+	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -o $@ t_svc_memory.c $(call RT_LINK,memory)
 $(B)/t_svc_memory_unlimited: $(MEM_DEPS) | $(B)
-	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -DDM_GAME_MEM_MAP_LIMIT=0 -o $@ t_svc_memory.c
-$(B)/t_svc_memory_switchpool: $(MEM_DEPS) ../map_limit.h | $(B)
-	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -DDM_SWITCH_APP_POOL=0x01800000 -o $@ t_svc_memory.c
-$(B)/t_map_limit: t_map_limit.c ../map_limit.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -I.. -o $@ t_map_limit.c
+	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -DDM_GAME_MEM_MAP_LIMIT=0 -o $@ t_svc_memory.c $(call RT_LINK,memory)
+$(B)/t_svc_memory_switchpool: $(MEM_DEPS) | $(B)
+	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -DDM_SWITCH_APP_POOL=0x01800000 -o $@ t_svc_memory.c $(call RT_LINK,memory)
 $(B)/t_svc_memory_16k: $(MEM_DEPS) | $(B)
-	$(CLANG) $(MEM_FLAGS) -fsanitize=address,undefined -DTEST_PAGE_16K -o $@ t_svc_memory.c
+	$(CLANG) $(MEM_FLAGS) -fsanitize=address,undefined -DTEST_PAGE_16K -o $@ t_svc_memory.c $(call RT_LINK,memory)
 $(B)/t_svc_memory_tsan: $(MEM_DEPS) | $(B)
-	$(CLANG) $(MEM_FLAGS) -fsanitize=thread -o $@ t_svc_memory.c
+	$(CLANG) $(MEM_FLAGS) -fsanitize=thread -o $@ t_svc_memory.c $(call RT_LINK,memory)
 $(B)/t_svc_memory_dirty: $(MEM_DEPS) ../../gfx/nvn/nvn_dirty.c ../../gfx/nvn/nvn_dirty.h | $(B)
-	$(CLANG) $(MEM_FLAGS) -DTEST_REAL_DIRTY -o $@ t_svc_memory.c ../../gfx/nvn/nvn_dirty.c
+	$(CLANG) $(MEM_FLAGS) -DTEST_REAL_DIRTY -o $@ t_svc_memory.c ../../gfx/nvn/nvn_dirty.c $(call RT_LINK,memory)
 .PHONY: memory memory-tsan memory-dirty memory-profile
-memory: $(B)/t_svc_memory $(B)/t_svc_memory_unlimited $(B)/t_svc_memory_16k $(B)/t_svc_memory_switchpool $(B)/t_map_limit
+memory: $(B)/t_svc_memory $(B)/t_svc_memory_unlimited $(B)/t_svc_memory_16k $(B)/t_svc_memory_switchpool
 	$(B)/t_svc_memory
 	$(B)/t_svc_memory_unlimited
 	$(B)/t_svc_memory_16k
 	$(B)/t_svc_memory_switchpool
-	$(B)/t_map_limit
 memory-tsan: $(B)/t_svc_memory_tsan
 	$(B)/t_svc_memory_tsan
 memory-dirty: $(B)/t_svc_memory_dirty

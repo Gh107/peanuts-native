@@ -587,7 +587,7 @@ def profile_folder(args, nsp_dir, app):
 
 # The memory rows profile_guess.py sizes by rule, not from a run: written under a "# guess" line, which a measured value replaces (set_keys drops it with the row);
 # pr_ready.py warns on a profile a pull request leaves with one.
-# mem_stack and app_pool are written only when they differ from game.py's KEY_DEFAULTS (a profile states them only then; 3285 MiB is the console's pool, engine/host/map_limit.h)
+# mem_stack and app_pool are written only when they differ from game.py's KEY_DEFAULTS (a profile states them only then; 3285 MiB is the console's pool, crates/rt-memory/src/app_pool.rs)
 GUESSED = ('mem_reserve', 'mem_alias', 'mem_stack', 'app_pool')
 GUESS_MARK = 'guess'
 

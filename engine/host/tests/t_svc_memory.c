@@ -109,7 +109,7 @@ static _Noreturn void memory_abort(void) {
     _exit(77);
 }
 enum { P = 0x1000, BAD = 0xd401, OOM = 0xd001, LIMIT = 0x10801 };
-// The pool the map limit counts against (map_limit.h): the larger of the profile's and the Switch's (DM_SWITCH_APP_POOL; the profile's in the test profile, 24 MB in
+// The pool the map limit counts against (rt-memory app_pool.rs): the larger of the profile's and the Switch's (DM_SWITCH_APP_POOL; the profile's in the test profile, 24 MB in
 // t_svc_memory_switchpool)
 #define T_LIMIT_POOL (DM_SWITCH_APP_POOL > DM_GAME_APP_POOL ? DM_SWITCH_APP_POOL : DM_GAME_APP_POOL)
 static uintptr_t alias, stack, heap;
@@ -637,16 +637,16 @@ static void reported_lower(void) {
     assert(!pages(1, alias, past));                                              // past the reported total: not refused
     assert(g_rep_total == half);
     uint64_t used = info(I_UsedNonSys);                                          // the read past the total: lifted
-    assert(used == half + P && g_rep_total == DM_GAME_APP_POOL);                // to the profile's pool, also under a larger limit (map_limit_lift)
+    assert(used == half + P && g_rep_total == DM_GAME_APP_POOL);                // to the profile's pool, also under a larger limit (pn_mem_map_limit_lift)
     assert(info(I_TotalMem) == DM_GAME_APP_POOL && info(I_TotalNonSys) == DM_GAME_APP_POOL && info(I_UsedMem) == used);
     assert(!pages(0, alias, g_alias_cap) && !g_alias_mapped);
 }
-// A profile pool below the Switch's (map_limit.h): GetInfo reports the profile's pool, the limit is the Switch's, so a game that maps past the reported pool (Unity 2022:
+// A profile pool below the Switch's (rt-memory app_pool.rs): GetInfo reports the profile's pool, the limit is the Switch's, so a game that maps past the reported pool (Unity 2022:
 // Cult of the Lamb, Castlevania: Belmont's Curse) is not refused there, and a map past the Switch's pool still is
 static void switch_pool(void) {
     if (T_LIMIT_POOL == DM_GAME_APP_POOL) return;
     g_rep_total = 0;
-    assert(g_ml == ML_SWITCH && g_ml_pool == DM_SWITCH_APP_POOL);
+    assert(g_ml.mode == PnMapLimitMode_Switch && g_ml.pool == DM_SWITCH_APP_POOL);
     assert(info(I_TotalMem) == DM_GAME_APP_POOL);                                // the game is told the profile's pool
     // a heap sized as total - used (Pokémon Brilliant Diamond, Fire Emblem Engage): used memory reaches the reported total, which stays the profile's pool
     assert(!resize(DM_GAME_APP_POOL - DM_GAME_MEM_USED) && info(I_UsedMem) == DM_GAME_APP_POOL);

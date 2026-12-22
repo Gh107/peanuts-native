@@ -4,7 +4,7 @@
 
 This change covers two independent memory-handling improvements:
 
-1. **Consistent `used_beside_heap()` accounting (`engine/host/hle_svc.c`):** `SetHeapSize`, `MapPhysicalMemory`, and `GetInfo(I_UsedMem / I_UsedNonSys)` all compute non-heap used memory through a single helper. `SetHeapSize` keeps its `image_bytes()` guard against `APP_POOL` and checks `used_beside_heap()` against `g_ml_pool` when `g_ml` is active.
+1. **Consistent `used_beside_heap()` accounting (`engine/host/hle_svc.c`):** `SetHeapSize`, `MapPhysicalMemory`, and `GetInfo(I_UsedMem / I_UsedNonSys)` all compute non-heap used memory through a single helper. `SetHeapSize` keeps its `image_bytes()` guard against `APP_POOL` and checks `used_beside_heap()` against `g_ml.pool` when `g_ml.mode` is active.
 2. **Lock-free Android memory-pressure bridge (`GameActivity` -> `Native` -> `nxlaunch.c` -> `input_android.c`):** `onTrimMemory`, `onLowMemory`, and `onResume` (when clearing a background/UI-hidden trim level `>= 20`) forward Android trim levels through a weak C hook (`pn_hal_os_trim`) with zero locks, zero heap allocations, and zero `/proc` I/O on the UI thread.
 
 ## 1. `used_beside_heap()` consistency in `hle_svc.c`
@@ -13,7 +13,7 @@ This change covers two independent memory-handling improvements:
 
 Previously, the three memory SVCs in `engine/host/hle_svc.c` did not agree on the figure charged against the application pool:
 
-- `SetHeapSize` checked `image_bytes()` against `APP_POOL` before checking `DM_GAME_MEM_USED + big_bss_bytes() + atomic_load(&g_alias_mapped)` against `g_ml_pool`. Because `image_bytes()` counts rewritten module images (including host patch areas and key pages) that `GetInfo` never reports, a game sizing its heap from `TotalMemorySize - UsedMemorySize` could be rejected with `0x10801` (`ResultLimitReached`) when its rewritten modules exceeded `DM_GAME_MEM_USED`.
+- `SetHeapSize` checked `image_bytes()` against `APP_POOL` before checking `DM_GAME_MEM_USED + big_bss_bytes() + atomic_load(&g_alias_mapped)` against `g_ml.pool`. Because `image_bytes()` counts rewritten module images (including host patch areas and key pages) that `GetInfo` never reports, a game sizing its heap from `TotalMemorySize - UsedMemorySize` could be rejected with `0x10801` (`ResultLimitReached`) when its rewritten modules exceeded `DM_GAME_MEM_USED`.
 - `MapPhysicalMemory` and `GetInfo` duplicated the arithmetic inline.
 
 ### Change
@@ -28,8 +28,8 @@ static uint64_t used_beside_heap(void) {
 
 All three call sites now use `used_beside_heap()`:
 
-- **`SetHeapSize` (SVC `0x01`):** preserves the `image_bytes()` guard against `APP_POOL` with its `[mem] SetHeapSize %#zx + modules %#zx > app pool %#llx` log format (keeping the `map_limit.h` contract and `games/profile_guess.py` log parsing intact), and checks `used_beside_heap()` against `g_ml_pool` when `g_ml` is active, returning `0x10801` (`ResultLimitReached`) if either guard is exceeded.
-- **`MapPhysicalMemory` (SVC `0x2C`):** computes available room as `(int64_t)g_ml_pool - (int64_t)(g_heap_cur + used_beside_heap())` when `g_ml` is active.
+- **`SetHeapSize` (SVC `0x01`):** preserves the `image_bytes()` guard against `APP_POOL` with its `[mem] SetHeapSize %#zx + modules %#zx > app pool %#llx` log format (keeping the `app_pool.rs` contract and `games/profile_guess.py` log parsing intact), and checks `used_beside_heap()` against `g_ml.pool` when `g_ml.mode` is active, returning `0x10801` (`ResultLimitReached`) if either guard is exceeded.
+- **`MapPhysicalMemory` (SVC `0x2C`):** computes available room as `(int64_t)g_ml.pool - (int64_t)(g_heap_cur + used_beside_heap())` when `g_ml.mode` is active.
 - **`GetInfo` (SVC `0x29`, `I_UsedMem` / `I_UsedNonSys`):** reports `g_heap_cur + used_beside_heap()`.
 
 The `image_bytes()` helper remains defined and active in `hle_svc.c` (and `engine/host/tests/t_svc_memory.c` asserts on it directly). Unused blank separator lines were removed so the file stays within its existing baseline ceiling without packing statements.

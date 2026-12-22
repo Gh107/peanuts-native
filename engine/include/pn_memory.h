@@ -17,6 +17,11 @@
 static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int hal_default) { return live >= 0 ? live != 0 : hal_default != 0; }
 
 /**
+ * The application pool of a 4 GB Switch (3285 MiB), game.py's `app_pool` default.
+ */
+#define PN_MEM_SWITCH_APP_POOL 3444572160
+
+/**
  * Default bounded capacity for the process-global buffer bounds table.
  */
 #define PN_MEM_BOUNDS_DEFAULT_CAP 16384
@@ -254,6 +259,11 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define HIGH_MEM_FLOOR_MB (10 * 1024)
 
 /**
+ * The GPU's big page: a pool's GPU address on hardware is aligned to it, and so are blocks of this size and more.
+ */
+#define PN_MEM_SA_BIG_ALIGN 65536
+
+/**
  * Trim level at or above which lingering is disabled and all entries are evicted.
  */
 #define PN_MEM_LINGER_TRIM_CUTOFF 10
@@ -371,6 +381,55 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
  * Default upper limit (32 MiB) for depth/stencil zero-sharing and non-Turnip color images.
  */
 #define PN_MEM_ZSHARE_CAP ((32 * 1024) * 1024)
+
+/**
+ * The pool the limit counts against.
+ */
+enum PnMapLimitMode
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    /**
+     * No limit.
+     */
+    PnMapLimitMode_Off = 0,
+    /**
+     * The profile's `app_pool` (the limit before 0.1.11).
+     */
+    PnMapLimitMode_Profile = 1,
+    /**
+     * The larger of the profile's `app_pool` and the Switch's.
+     */
+    PnMapLimitMode_Switch = 2,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnMapLimitMode PnMapLimitMode;
+#else
+typedef uint8_t PnMapLimitMode;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
+ * What decided the mode.
+ */
+enum PnMapLimitFrom
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    PnMapLimitFrom_Host = 0,
+    PnMapLimitFrom_Profile = 1,
+    PnMapLimitFrom_Env = 2,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnMapLimitFrom PnMapLimitFrom;
+#else
+typedef uint8_t PnMapLimitFrom;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
 
 typedef enum PnLtRelease {
     PnLtRelease_Ok = 0,
@@ -549,6 +608,32 @@ typedef enum PnFlushDecision {
 } PnFlushDecision;
 
 /**
+ * How an aligned request ended.
+ */
+enum PnSaResult
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    /**
+     * Refused both ways (the SDK's own answer, null, goes back to the game).
+     */
+    PnSaResult_Refused = 0,
+    PnSaResult_Aligned = 1,
+    /**
+     * Refused aligned and taken without the alignment.
+     */
+    PnSaResult_Fallback = 2,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnSaResult PnSaResult;
+#else
+typedef uint8_t PnSaResult;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
  * Opaque handle behind `PnGmemRadix *`.
  */
 typedef struct PnGmemRadix PnGmemRadix;
@@ -580,6 +665,15 @@ typedef struct PnMemIfCensus PnMemIfCensus;
  * Opaque zero-shared image memory table.
  */
 typedef struct PnMemZShare PnMemZShare;
+
+typedef struct PnMapLimit {
+    /**
+     * The pool in bytes; with the limit off the profile's, which [`pn_mem_map_limit_lift`] still uses.
+     */
+    uint64_t pool;
+    PnMapLimitMode mode;
+    PnMapLimitFrom from;
+} PnMapLimit;
 
 /**
  * Relocated `main` module geometry passed from `engine/host/hle_fpslock.c`.
@@ -1222,9 +1316,57 @@ typedef struct PnMemMbHist {
     uint64_t bytes;
 } PnMemMbHist;
 
+/**
+ * The aligned requests of the run (64 KB and more while on).
+ */
+typedef struct PnSaCounts {
+    uint64_t n;
+    /**
+     * Their sizes summed.
+     */
+    uint64_t bytes;
+    /**
+     * Of them, sizes that are a whole number of 4 KB pages (what a memory pool's storage must be).
+     */
+    uint64_t pool_shape;
+    uint64_t fallback;
+    uint64_t refused;
+    /**
+     * The most they can leave unused before them, in bytes: 60 KB each.
+     */
+    uint64_t unused_max;
+} PnSaCounts;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+/**
+ * The run's map limit. `profile_on`: the profile's `mem_map_limit`. `env`: `DM_MEM_MAP_LIMIT` (0, 1 or 2; null or
+ * anything else is not set), which wins for one run. `ios`: the platform keeps the profile's pool.
+ *
+ * # Safety
+ * `env` must be null or NUL-terminated.
+ */
+struct PnMapLimit pn_mem_map_limit(bool profile_on,
+                                   const char *env,
+                                   bool ios,
+                                   uint64_t app_pool,
+                                   uint64_t switch_pool);
+
+/**
+ * The total GetInfo reports after a memory read: `reported` so far, `used` the used memory this read reports,
+ * `app_pool` the profile's, `limit_pool` the limit's. A reported total below the profile's pool (`DM_APP_POOL_MB`) is
+ * lifted to it when used memory comes within `margin` of the total: a game that sizes its heap as total - used (Pokémon
+ * Brilliant Diamond, Fire Emblem Engage, Super Mario RPG, Chained Echoes) and SetHeapSize, which still refuses past the
+ * profile's pool, see the pool they always saw. Only used memory strictly past the profile's pool, which only the larger
+ * limit allows (Unity 2022's alias maps), lifts the total to the limit's pool.
+ */
+uint64_t pn_mem_map_limit_lift(uint64_t reported,
+                               uint64_t used,
+                               uint64_t margin,
+                               uint64_t app_pool,
+                               uint64_t limit_pool);
 
 /**
  * Allocates a new free-extent list covering `[0, units)`.
@@ -2735,6 +2877,26 @@ void pn_mem_mb_hist_add(struct PnMemMbHist *h, const char *ln, size_t len);
  * writable for `k` `i32`s.
  */
 int32_t pn_mem_mb_hist_top(const struct PnMemMbHist *h, int32_t *idx, int32_t k);
+
+/**
+ * Whether large blocks are aligned. `env` (`DM_ALLOC_BIG_ALIGN`, 0 / 1) wins for one run, else on for every game. The
+ * profile key `alloc_big_align on` forces it as before and is now the default; it stays readable so the profiles that
+ * set it keep working. `why` receives the source for the log line.
+ *
+ * # Safety
+ * `env` must be null or NUL-terminated; `why` must be writable.
+ */
+bool pn_mem_sa_align_on(const char *env,
+                        bool profile_on,
+                        const char **why);
+
+/**
+ * Counts one aligned request. True when it is to be logged; `out` then holds the counts so far.
+ *
+ * # Safety
+ * `out` must be writable.
+ */
+bool pn_mem_sa_note(size_t size, PnSaResult result, struct PnSaCounts *out);
 
 /**
  * Updates cumulative give-back stats and formats a log line into `out` when due

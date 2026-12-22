@@ -178,7 +178,7 @@ uint64_t nvn_pool_live(const void *pool, unsigned *flags, int *sparse) {
     pthread_mutex_unlock(&g_pl_mu); return g;
 }
 // Pools whose GPU address is not on a 64 KB boundary: on hardware NVN maps every pool at a GPU address aligned to the GPU's big page, here the GPU address is the storage's
-// CPU address. StandardAllocator blocks of 64 KB and more are 64 KB aligned for that (engine/host/sa_align.h); a pool counted here took its storage from elsewhere (another
+// CPU address. StandardAllocator blocks of 64 KB and more are 64 KB aligned for that (crates/rt-memory/src/sa_align.rs); a pool counted here took its storage from elsewhere (another
 // allocator, a static buffer, a part of a larger block), and an engine that cuts it at 64 KB relative to its GPU address loses the front (Vanillaware's ring heaps). Counted, the first 8 logged
 static _Atomic uint32_t g_pool_unaligned;
 static void pool_check_big_align(const pool_t *o) {

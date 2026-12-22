@@ -4,7 +4,7 @@
 #include "hle.h"
 #include "../include/pn_rt_env.h"
 #include <stdatomic.h>
-#include "sa_align.h"
+#include "../include/pn_memory.h"
 
 // ---------- Side table ----------
 #define OM_SIZE (1u << 18)
@@ -164,7 +164,7 @@ HLE_FORCE("getenv", "the game profile's game_env answers its names; the SDK's ow
     return orig(name);
 }
 
-// ---------- nn::mem::StandardAllocator::Allocate(size): blocks of 64 KB and more start on a 64 KB boundary, as a memory pool's GPU address does on hardware (sa_align.h) ----------
+// ---------- nn::mem::StandardAllocator::Allocate(size): blocks of 64 KB and more start on a 64 KB boundary, as a memory pool's GPU address does on hardware (rt-memory sa_align.rs) ----------
 // Found on 13 Sentinels 1.10's own malloc (main 4b632573…, main+0x310550), which is StandardAllocator::Allocate(size). It gets the storage of a GPU memory pool from malloc rounded only to 4 KB (main+0x3073b8),
 //   then cuts three ring heaps out of the pool at 64 KB alignment relative to the GPU address (main+0x30c118), and the pool size is exactly their sum (main+0x307adc). On the Switch a pool's GPU address is aligned to a big page;
 //   the host's GPU address is the CPU address, which is only 4 KB aligned, so up to 60 KB is lost at the start, the third ring heap (16 MB, used by the main thread's allocations while a command buffer is recorded) does not fit and keeps base 0,
@@ -173,11 +173,10 @@ HLE_FORCE("getenv", "the game profile's game_env answers its names; the SDK's ow
 //   Past the title screen the first allocation from it returned 0, which operator new's null check skipped, and the next returned 0x200; its constructor (main+0x5a3224 via main+0x4c754) wrote to 0x268.
 // This was the profile key alloc_big_align (those two games' five profiles); it is now the default for every game, so a pool's storage from the SDK's allocator gets the alignment
 //   its GPU address has on hardware whatever engine cuts it. DM_ALLOC_BIG_ALIGN=0 turns it off for one run. An aligned request the heap refuses is asked again without the
-//   alignment (the request hardware would have seen). Counters and the cost model: sa_align.h; the log line at the 1st, 2nd, 4th … aligned block gives them with the heap's free space
+//   alignment (the request hardware would have seen). Counters and the cost model: rt-memory sa_align.rs; the log line at the 1st, 2nd, 4th … aligned block gives them with the heap's free space
 static void *(*g_sa_alloc)(void *, size_t), *(*g_sa_alloc_al)(void *, size_t, size_t);
 static size_t (*g_sa_free_size)(const void *), (*g_sa_free_big)(const void *);   // GetTotalFreeSize / GetAllocatableSize, for the log line only (NULL in an SDK without them)
-static int g_sa_big_align;
-static sa_stats g_sa_st;
+static bool g_sa_big_align;
 static pthread_once_t g_sa_once = PTHREAD_ONCE_INIT;
 static void sa_init(void) {
     module_t *ms = NULL; for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "sdk")) ms = &g_mod[i];
@@ -186,21 +185,21 @@ static void sa_init(void) {
     if (!g_sa_alloc || !g_sa_alloc_al) die("StandardAllocator::Allocate not found in the SDK");
     g_sa_free_size = ms ? module_sym(ms, "_ZNK2nn3mem17StandardAllocator16GetTotalFreeSizeEv") : NULL;
     g_sa_free_big = ms ? module_sym(ms, "_ZNK2nn3mem17StandardAllocator18GetAllocatableSizeEv") : NULL;
-    const char *why; g_sa_big_align = sa_align_mode(pn_env_get("DM_ALLOC_BIG_ALIGN"), DM_GAME_ALLOC_BIG_ALIGN, &why);
-    LOG("StandardAllocator::Allocate: allocations ≥ 64 KB %s (%s; a memory pool's GPU address on hardware, see sa_align.h)", g_sa_big_align ? "are 64 KB aligned" : "keep the SDK's alignment", why);
+    const char *why; g_sa_big_align = pn_mem_sa_align_on(pn_env_get("DM_ALLOC_BIG_ALIGN"), DM_GAME_ALLOC_BIG_ALIGN, &why);
+    LOG("StandardAllocator::Allocate: allocations ≥ 64 KB %s (%s; a memory pool's GPU address on hardware, see rt-memory sa_align.rs)", g_sa_big_align ? "are 64 KB aligned" : "keep the SDK's alignment", why);
 }
-HLE_FORCE("_ZN2nn3mem17StandardAllocator8AllocateEm", "blocks of 64 KB and more 64 KB aligned for every game (a memory pool's GPU address on hardware, sa_align.h; DM_ALLOC_BIG_ALIGN=0 off), smaller ones passed straight to the SDK", void *, h_mem_SAAllocate, void *self, size_t size) {
+HLE_FORCE("_ZN2nn3mem17StandardAllocator8AllocateEm", "blocks of 64 KB and more 64 KB aligned for every game (a memory pool's GPU address on hardware, rt-memory sa_align.rs; DM_ALLOC_BIG_ALIGN=0 off), smaller ones passed straight to the SDK", void *, h_mem_SAAllocate, void *self, size_t size) {
     pthread_once(&g_sa_once, sa_init);
-    size_t al = sa_align_for(size, g_sa_big_align);
-    if (!al) return g_sa_alloc(self, size);
-    void *p = g_sa_alloc_al(self, size, al); int res = 1;
-    if (!p) { p = g_sa_alloc(self, size); res = p ? 2 : 0; }
-    if (sa_note(&g_sa_st, size, res)) {
+    if (!g_sa_big_align || size < PN_MEM_SA_BIG_ALIGN) return g_sa_alloc(self, size);
+    void *p = g_sa_alloc_al(self, size, PN_MEM_SA_BIG_ALIGN); PnSaResult res = PnSaResult_Aligned;
+    if (!p) { p = g_sa_alloc(self, size); res = p ? PnSaResult_Fallback : PnSaResult_Refused; }
+    PnSaCounts c;
+    if (pn_mem_sa_note(size, res, &c)) {
         double M = 1048576.0;
         LOG("%sStandardAllocator::Allocate: %s %#zx at %p; aligned so far %llu (%.1f MiB, %llu a whole number of 4 KB pages), refused aligned %llu, refused %llu; at most %.1f MiB left unused before them; heap free %.1f MiB, largest block %.1f MiB",
-            res == 1 ? "" : "[RED] ", res == 1 ? "64 KB aligned" : res == 2 ? "refused 64 KB aligned, given unaligned:" : "refused:", size, p,
-            (unsigned long long)atomic_load(&g_sa_st.n), atomic_load(&g_sa_st.bytes) / M, (unsigned long long)atomic_load(&g_sa_st.pool_shape),
-            (unsigned long long)atomic_load(&g_sa_st.fallback), (unsigned long long)atomic_load(&g_sa_st.failed), sa_pad_bound(&g_sa_st) / M,
+            res == PnSaResult_Aligned ? "" : "[RED] ", res == PnSaResult_Aligned ? "64 KB aligned" : res == PnSaResult_Fallback ? "refused 64 KB aligned, given unaligned:" : "refused:", size, p,
+            (unsigned long long)c.n, c.bytes / M, (unsigned long long)c.pool_shape,
+            (unsigned long long)c.fallback, (unsigned long long)c.refused, c.unused_max / M,
             g_sa_free_size ? g_sa_free_size(self) / M : -1.0, g_sa_free_big ? g_sa_free_big(self) / M : -1.0);
     }
     return p;

@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	sa_align_for			gone			replaced by the size test in hle_os.c h_mem_SAAllocate: small blocks make no call into Rust
+function	sa_align_mode			moved	crates/rt-memory/src/sa_align.rs::pn_mem_sa_align_on	crates/rt-memory/src/sa_align.rs::the_switch_decides_one_run	
+function	sa_note			moved	crates/rt-memory/src/sa_align.rs::pn_mem_sa_note	crates/rt-memory/src/sa_align.rs::counts_and_log_points	
+function	sa_pad_bound			moved	crates/rt-memory/src/sa_align.rs::counts	crates/rt-memory/src/sa_align.rs::counts_and_log_points	PnSaCounts.unused_max.
+branch	#ifndef DM_SA_ALIGN_H			gone			dead: the include guard of a removed header

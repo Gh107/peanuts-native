@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	map_limit_lift			moved	crates/rt-memory/src/app_pool.rs::pn_mem_map_limit_lift	crates/rt-memory/src/app_pool.rs::the_reported_total_is_lifted_only_as_far_as_used	
+function	map_limit_mode			moved	crates/rt-memory/src/app_pool.rs::pn_mem_map_limit	crates/rt-memory/src/app_pool.rs::who_decides_the_pool	One call answers the mode, its source and the pool.
+function	map_limit_pool			moved	crates/rt-memory/src/app_pool.rs::pn_mem_map_limit	crates/rt-memory/src/app_pool.rs::who_decides_the_pool	One call answers the mode, its source and the pool.

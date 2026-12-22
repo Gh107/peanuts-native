@@ -33,9 +33,12 @@
 //! - [`imgfam`]: live resolution-variant image families and shared allocation planning
 //!   (`vka_tex.c`, `vka_imgmem.c`).
 //! - [`zshare`]: zero-shared image memory bookkeeping (`vka_imgmem.c`, `vka_tex.c`).
+//! - [`app_pool`]: the application pool the map limit counts against, and the total GetInfo reports.
+//! - [`sa_align`]: 64 KB alignment of the SDK allocator's large blocks, and its counters.
 //! - [`ffi`]: the C ABI (`engine/include/pn_memory.h`), called per resource lifetime event, per
 //!   prune and once at device setup.
 
+pub mod app_pool;
 pub mod bounds;
 pub mod bss_fileback;
 pub mod extents;
@@ -48,6 +51,7 @@ pub mod imgfam;
 pub mod lifetime;
 pub mod mapbudget;
 pub mod pool_policy;
+pub mod sa_align;
 pub mod seg_linger;
 pub mod shadow;
 pub mod stats;
@@ -58,6 +62,10 @@ pub mod trim;
 pub mod vwin;
 pub mod zshare;
 
+pub use app_pool::{
+    PN_MEM_SWITCH_APP_POOL, PnMapLimit, PnMapLimitFrom, PnMapLimitMode, pn_mem_map_limit,
+    pn_mem_map_limit_lift,
+};
 pub use bounds::{BoundsTable, PN_MEM_BIG_POOL_MIN, PN_MEM_BOUNDS_DEFAULT_CAP, PnBoundHit};
 pub use bss_fileback::{
     HolePunchSweep, PN_MEM_BSS_DISK_RESERVE, PN_MEM_BSS_MIN_BYTES, PN_MEM_BSS_PAGE,
@@ -89,6 +97,9 @@ pub use mapbudget::*;
 pub use pool_policy::{
     HIGH_MEM_FLOOR_MB, LOW_MEM_CEIL_MB, PnPoolKind, PnPoolPlan, PnPoolPolicyCfg, PnPoolState,
     PnRamTier, effective_part_min_bytes, low_mem_join_floor_mb,
+};
+pub use sa_align::{
+    PN_MEM_SA_BIG_ALIGN, PnSaCounts, PnSaResult, pn_mem_sa_align_on, pn_mem_sa_note,
 };
 pub use seg_linger::{
     PN_MEM_LINGER_MAP_PRESSURE_CUTOFF, PN_MEM_LINGER_TRIM_CUTOFF, PnSegLingerCfg,
