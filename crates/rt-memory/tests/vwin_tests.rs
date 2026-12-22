@@ -473,18 +473,12 @@ fn rw_window_cap_enforced_per_tier() {
         t.check_rw_window_cap(0, 64 * MIB + 1, PnRamTier::LowMem),
         Err(Refusal::RwWindowCap(PN_MEM_VW_RW_WIN_CAP_LOW))
     );
-    assert_eq!(
-        t.check_rw_window_cap(0, 128 * MIB, PnRamTier::Mid),
-        Ok(())
-    );
+    assert_eq!(t.check_rw_window_cap(0, 128 * MIB, PnRamTier::Mid), Ok(()));
     assert_eq!(
         t.check_rw_window_cap(0, 128 * MIB + 1, PnRamTier::Mid),
         Err(Refusal::RwWindowCap(PN_MEM_VW_RW_WIN_CAP))
     );
-    assert_eq!(
-        t.check_rw_window_cap(0, 128 * MIB, PnRamTier::High),
-        Ok(())
-    );
+    assert_eq!(t.check_rw_window_cap(0, 128 * MIB, PnRamTier::High), Ok(()));
     assert_eq!(
         t.check_rw_window_cap(0, 128 * MIB + G, PnRamTier::High),
         Err(Refusal::RwWindowCap(PN_MEM_VW_RW_WIN_CAP))

@@ -573,7 +573,9 @@ impl Windows {
 
     /// Whether mirror `w` needs an in-command-buffer gather before its next GPU use.
     pub fn need_gather(&self, w: usize, _is_rw: bool) -> bool {
-        self.wins.get(w).is_some_and(|win| win.mirror && !win.gathered)
+        self.wins
+            .get(w)
+            .is_some_and(|win| win.mirror && !win.gathered)
     }
 
     /// Plans an in-command-buffer gather of all mapped pieces and zero-fills for mirror `w`

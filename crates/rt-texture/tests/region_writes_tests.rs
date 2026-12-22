@@ -441,7 +441,7 @@ fn push_multi_slice_repacks_row_and_img_strides_and_cancels_cleanly() {
     let q = PnTexRwQueue::new();
     // 2x2 texels, 4 bpp -> row_bytes = 8, by = 2, slice_bytes = 16
     // Padded src_row = 12, padded src_img = 32, nz = 2 slices starting at layer0=1, zoffset=1
-    let mut src = vec![0xEEu8; 64];
+    let mut src = [0xEEu8; 64];
     for z in 0..2u8 {
         for y in 0..2u8 {
             let off = (z as usize) * 32 + (y as usize) * 12;
@@ -501,7 +501,7 @@ fn push_multi_slice_repacks_row_and_img_strides_and_cancels_cleanly() {
 #[test]
 fn push_coalesce_overflow_cancels_im_and_owner_and_reports_exact_counts() {
     let q = PnTexRwQueue::new();
-    let src = vec![1u8; 64];
+    let src = [1u8; 64];
     let ok = base_in(1, 1);
 
     // Unrelated entry for image 999 must survive
@@ -544,7 +544,7 @@ fn push_coalesce_overflow_cancels_im_and_owner_and_reports_exact_counts() {
 #[test]
 fn has_pending_respects_any_layer_flag() {
     let q = PnTexRwQueue::new();
-    let src = vec![0u8; 16];
+    let src = [0u8; 16];
     let inp = PnRwValidateIn {
         level: 2,
         layer0: 1,

@@ -189,6 +189,7 @@ fn validate_bound(words: &[u32]) {
 /// Build a valid compute shader using an R32ui (signed=false, fmt=33) or R32i (signed=true, fmt=24)
 /// storage texel buffer with OpImageTexelPointer feeding OpAtomicIAdd, OpAtomicUMax/SMax,
 /// and OpAtomicCompareExchange.
+#[allow(clippy::too_many_arguments)]
 fn build_atomic_tbuf_module(
     version: u32,
     set: Option<u32>,
@@ -474,7 +475,7 @@ fn ffi_roundtrip_and_invalid_args() {
     );
 
     // Unchanged fast-path -> 0
-    let noop = vec![SPV_MAGIC, SPV_1_3, 0, 8, 0];
+    let noop = [SPV_MAGIC, SPV_1_3, 0, 8, 0];
     let rc0 = unsafe {
         pn_pso_tbuf_atomic_rewrite(noop.as_ptr(), noop.len(), &mut out_ptr, &mut out_len, &mut out_mask)
     };

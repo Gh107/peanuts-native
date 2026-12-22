@@ -711,10 +711,20 @@ fn the_window_table_through_the_abi() {
         assert!(!pn_mem_vw_scatter(1, &mut sc));
         pn_mem_vw_invalidate_gathered();
         assert!(pn_mem_vw_need_gather(rw, true));
-        assert!(!pn_mem_linger_evict_for_cover(0x1000, 0x3000, 0x1000, 0x3000));
-        assert!(!pn_mem_linger_evict_for_cover(0x0000, 0x1000, 0x1000, 0x3000));
-        assert!(pn_mem_linger_evict_for_cover(0x1000, 0x2000, 0x1000, 0x3000));
-        assert!(pn_mem_linger_evict_for_cover(0x0000, 0x2000, 0x1000, 0x3000));
-        assert!(pn_mem_linger_evict_for_cover(0x2000, 0x4000, 0x1000, 0x3000));
+        assert!(!pn_mem_linger_evict_for_cover(
+            0x1000, 0x3000, 0x1000, 0x3000
+        ));
+        assert!(!pn_mem_linger_evict_for_cover(
+            0x0000, 0x1000, 0x1000, 0x3000
+        ));
+        assert!(pn_mem_linger_evict_for_cover(
+            0x1000, 0x2000, 0x1000, 0x3000
+        ));
+        assert!(pn_mem_linger_evict_for_cover(
+            0x0000, 0x2000, 0x1000, 0x3000
+        ));
+        assert!(pn_mem_linger_evict_for_cover(
+            0x2000, 0x4000, 0x1000, 0x3000
+        ));
     }
 }

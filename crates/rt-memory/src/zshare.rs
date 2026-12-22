@@ -489,18 +489,33 @@ mod tests {
             let k2 = b"rg16-8192x8192";
             let k3 = b"r8-16384x16384-m5";
 
-            assert_eq!(pn_mem_zshare_add(t, k1.as_ptr(), k1.len() as u32, 100, 341 * MIB), 0);
+            assert_eq!(
+                pn_mem_zshare_add(t, k1.as_ptr(), k1.len() as u32, 100, 341 * MIB),
+                0
+            );
             let mut h = 0u64;
             for _ in 0..3 {
-                assert_eq!(pn_mem_zshare_ref(t, k1.as_ptr(), k1.len() as u32, &mut h), 0);
+                assert_eq!(
+                    pn_mem_zshare_ref(t, k1.as_ptr(), k1.len() as u32, &mut h),
+                    0
+                );
                 assert_eq!(h, 100);
             }
-            assert_eq!(pn_mem_zshare_add(t, k2.as_ptr(), k2.len() as u32, 101, 128 * MIB), 1);
-            assert_eq!(pn_mem_zshare_add(t, k3.as_ptr(), k3.len() as u32, 102, 340 * MIB), 2);
+            assert_eq!(
+                pn_mem_zshare_add(t, k2.as_ptr(), k2.len() as u32, 101, 128 * MIB),
+                1
+            );
+            assert_eq!(
+                pn_mem_zshare_add(t, k3.as_ptr(), k3.len() as u32, 102, 340 * MIB),
+                2
+            );
 
             let (mut im, mut al, mut by, mut sv, mut md, mut ow) = (0, 0, 0, 0, 0, 0);
             pn_mem_zshare_stats(t, &mut im, &mut al, &mut by, &mut sv, &mut md, &mut ow);
-            assert_eq!((im, al, by, sv, md, ow), (6, 3, 809 * MIB, 3 * 341 * MIB, 3, 0));
+            assert_eq!(
+                (im, al, by, sv, md, ow),
+                (6, 3, 809 * MIB, 3 * 341 * MIB, 3, 0)
+            );
 
             assert_eq!(pn_mem_zshare_unref(t, 100), 0);
             assert_eq!(pn_mem_zshare_unref(t, 100), 0);
@@ -510,12 +525,21 @@ mod tests {
             // Removing index 0 swaps index 2 (k3/102) into slot 0.
             assert_eq!(pn_mem_zshare_unref(t, 100), 1);
             assert_eq!(pn_mem_zshare_unref(t, 100), -1);
-            assert_eq!(pn_mem_zshare_ref(t, k1.as_ptr(), k1.len() as u32, &mut h), -1);
-            assert_eq!(pn_mem_zshare_ref(t, k3.as_ptr(), k3.len() as u32, &mut h), 0);
+            assert_eq!(
+                pn_mem_zshare_ref(t, k1.as_ptr(), k1.len() as u32, &mut h),
+                -1
+            );
+            assert_eq!(
+                pn_mem_zshare_ref(t, k3.as_ptr(), k3.len() as u32, &mut h),
+                0
+            );
             assert_eq!(h, 102);
             assert_eq!(pn_mem_zshare_unref(t, 102), 0);
 
-            assert_eq!(pn_mem_zshare_add(t, k1.as_ptr(), k1.len() as u32, 103, 341 * MIB), 2);
+            assert_eq!(
+                pn_mem_zshare_add(t, k1.as_ptr(), k1.len() as u32, 103, 341 * MIB),
+                2
+            );
             pn_mem_zshare_stats(t, &mut im, &mut al, &mut by, &mut sv, &mut md, &mut ow);
             assert_eq!((im, al, by, sv, md, ow), (3, 3, 809 * MIB, 0, 4, 2));
 
@@ -527,7 +551,15 @@ mod tests {
                         >= 0
                 );
             }
-            pn_mem_zshare_stats(t, &mut im, &mut al, core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut());
+            pn_mem_zshare_stats(
+                t,
+                &mut im,
+                &mut al,
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+            );
             assert_eq!((im, al), (1003, 1003));
             pn_mem_zshare_free(t);
         }

@@ -805,13 +805,11 @@ impl PnTexGw {
         let mut payload = Vec::new();
         if kind == GwKind::Update {
             match data {
-                Some(bytes) if bytes.len() as u64 == n => {
-                    if payload.try_reserve_exact(bytes.len()).is_ok() {
-                        payload.extend_from_slice(bytes);
-                    } else {
-                        kind = GwKind::Opaque;
-                        self.other_count.fetch_add(1, Ordering::Relaxed);
-                    }
+                Some(bytes)
+                    if bytes.len() as u64 == n
+                        && payload.try_reserve_exact(bytes.len()).is_ok() =>
+                {
+                    payload.extend_from_slice(bytes);
                 }
                 _ => {
                     kind = GwKind::Opaque;

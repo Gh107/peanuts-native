@@ -140,8 +140,7 @@ fn tier_limits(tier: PnRamTier, high_boost: bool) -> TierLimits {
 }
 
 fn is_urgent_cutoff(trim_level: i32, map_pressure_pct: u32) -> bool {
-    trim_level >= PN_MEM_LINGER_TRIM_CUTOFF
-        || map_pressure_pct >= PN_MEM_LINGER_MAP_PRESSURE_CUTOFF
+    trim_level >= PN_MEM_LINGER_TRIM_CUTOFF || map_pressure_pct >= PN_MEM_LINGER_MAP_PRESSURE_CUTOFF
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -419,7 +418,12 @@ impl SegLinger {
 
     /// Returns `(hits, misses, bytes, count)`.
     pub fn stats(&self) -> (u64, u64, u64, u32) {
-        (self.hits, self.misses, self.bytes, self.entries.len() as u32)
+        (
+            self.hits,
+            self.misses,
+            self.bytes,
+            self.entries.len() as u32,
+        )
     }
 
     /// Returns the current sliding-window churn state (`async_gb`, `high_boost`).
@@ -522,7 +526,10 @@ mod tests {
         }
 
         let placed = cfg(PnMemChoice::PlacedMap, PnRamTier::Mid);
-        assert!(l.on_release(0x2000, 0x2000 + MIB, 1_000, &placed, &mut ev).keep);
+        assert!(
+            l.on_release(0x2000, 0x2000 + MIB, 1_000, &placed, &mut ev)
+                .keep
+        );
         let mut off = placed;
         off.enabled = false;
         let d2 = l.on_release(0x3000, 0x3000 + MIB, 2_000, &off, &mut ev);
@@ -542,7 +549,13 @@ mod tests {
         let mut last = PnSegLingerDecision::default();
         for i in 0..20u64 {
             let lo = (i + 1) * 0x0100_0000;
-            last = l.on_release(lo, lo + MIB, 1_000_000_000 + i * 10_000_000, &placed, &mut ev);
+            last = l.on_release(
+                lo,
+                lo + MIB,
+                1_000_000_000 + i * 10_000_000,
+                &placed,
+                &mut ev,
+            );
         }
         assert!(last.async_gb);
 
@@ -551,13 +564,7 @@ mod tests {
             let c = cfg(strat, PnRamTier::High);
             for i in 0..24u64 {
                 let lo = 0x4000_0000 + (i + 1) * 0x0100_0000;
-                let d = l.on_release(
-                    lo,
-                    lo + MIB,
-                    1_200_000_000 + i * 10_000_000,
-                    &c,
-                    &mut ev,
-                );
+                let d = l.on_release(lo, lo + MIB, 1_200_000_000 + i * 10_000_000, &c, &mut ev);
                 assert!(!d.keep);
                 assert!(!d.async_gb);
             }
@@ -623,7 +630,10 @@ mod tests {
         // LowMem TTL is 3 s, Mid/High TTL is 5 s.
         let mut low = SegLinger::new();
         let cl = cfg(PnMemChoice::PlacedMap, PnRamTier::LowMem);
-        assert!(low.on_release(0x1000, 0x1000 + MIB, 1_000_000_000, &cl, &mut ev).keep);
+        assert!(
+            low.on_release(0x1000, 0x1000 + MIB, 1_000_000_000, &cl, &mut ev)
+                .keep
+        );
         assert_eq!(low.sweep(3_999_999_999, 0, 0, &mut ev), 0);
         assert_eq!(low.sweep(4_000_000_000, 0, 0, &mut ev), 1);
         assert_eq!(ev[0], 0x1000);
@@ -702,10 +712,22 @@ mod tests {
         let mut l = SegLinger::new();
         let mut ev = [0u64; 2];
         let c = cfg(PnMemChoice::PlacedMap, PnRamTier::LowMem);
-        assert!(l.on_release(0x1000_0000, 0x1000_0000 + 8 * MIB, 0, &c, &mut ev).keep);
-        assert!(l.on_release(0x2000_0000, 0x2000_0000 + 8 * MIB, 1, &c, &mut ev).keep);
-        assert!(l.on_release(0x3000_0000, 0x3000_0000 + 8 * MIB, 2, &c, &mut ev).keep);
-        assert!(l.on_release(0x4000_0000, 0x4000_0000 + 8 * MIB, 3, &c, &mut ev).keep);
+        assert!(
+            l.on_release(0x1000_0000, 0x1000_0000 + 8 * MIB, 0, &c, &mut ev)
+                .keep
+        );
+        assert!(
+            l.on_release(0x2000_0000, 0x2000_0000 + 8 * MIB, 1, &c, &mut ev)
+                .keep
+        );
+        assert!(
+            l.on_release(0x3000_0000, 0x3000_0000 + 8 * MIB, 2, &c, &mut ev)
+                .keep
+        );
+        assert!(
+            l.on_release(0x4000_0000, 0x4000_0000 + 8 * MIB, 3, &c, &mut ev)
+                .keep
+        );
 
         // Zero-capacity evict buffer refuses admission rather than dropping an unreported victim.
         let mut none = [];

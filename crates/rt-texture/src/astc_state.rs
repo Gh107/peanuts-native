@@ -133,7 +133,9 @@ pub fn bl_add(addr: u64) -> bool {
         ASTC_BL_FULL.store(true, Ordering::Release);
         return false;
     };
-    let became_full = g.get_or_insert_with(|| AstcBlacklist::new(ASTC_BL_CAP)).add(addr);
+    let became_full = g
+        .get_or_insert_with(|| AstcBlacklist::new(ASTC_BL_CAP))
+        .add(addr);
     if became_full {
         ASTC_BL_FULL.store(true, Ordering::Release);
     }
@@ -216,7 +218,15 @@ impl AstcTelemetry {
         format!(
             "BCn->ASTC summary: ok={ok} (vpool={vpool}, saved {saved_mib:.1} MiB), \
              skip(cap={} samples={} vpool={} alias={} fmt={} target={} flags={} bl={} init={})",
-            s(1), s(2), s(3), s(4), s(5), s(6), s(7), s(8), s(9)
+            s(1),
+            s(2),
+            s(3),
+            s(4),
+            s(5),
+            s(6),
+            s(7),
+            s(8),
+            s(9)
         )
     }
 
@@ -320,30 +330,57 @@ mod tests {
 
         // Guard conditions always clear to zero.
         assert_eq!(
-            astc_demote_plan(&PnAstcDemotePlanIn { gpu_owned: false, ..base }),
+            astc_demote_plan(&PnAstcDemotePlanIn {
+                gpu_owned: false,
+                ..base
+            }),
             PnAstcDemotePreserve::ClearZero
         );
         assert_eq!(
-            astc_demote_plan(&PnAstcDemotePlanIn { old_inited: false, ..base }),
+            astc_demote_plan(&PnAstcDemotePlanIn {
+                old_inited: false,
+                ..base
+            }),
             PnAstcDemotePreserve::ClearZero
         );
         assert_eq!(
-            astc_demote_plan(&PnAstcDemotePlanIn { has_cb: false, ..base }),
+            astc_demote_plan(&PnAstcDemotePlanIn {
+                has_cb: false,
+                ..base
+            }),
             PnAstcDemotePreserve::ClearZero
         );
         assert_eq!(
-            astc_demote_plan(&PnAstcDemotePlanIn { dst_kind: 3, ..base }),
+            astc_demote_plan(&PnAstcDemotePlanIn {
+                dst_kind: 3,
+                ..base
+            }),
             PnAstcDemotePreserve::ClearZero
         );
 
         // Missing any blit capability falls back to ComputeDecode when enabled.
         for missing in [
-            PnAstcDemotePlanIn { src_feats: FEAT_SAMPLED_IMAGE, ..base },
-            PnAstcDemotePlanIn { dst_feats: FEAT_STORAGE_IMAGE, ..base },
-            PnAstcDemotePlanIn { src_usage: 0, ..base },
-            PnAstcDemotePlanIn { dst_usage: USAGE_STORAGE, ..base },
+            PnAstcDemotePlanIn {
+                src_feats: FEAT_SAMPLED_IMAGE,
+                ..base
+            },
+            PnAstcDemotePlanIn {
+                dst_feats: FEAT_STORAGE_IMAGE,
+                ..base
+            },
+            PnAstcDemotePlanIn {
+                src_usage: 0,
+                ..base
+            },
+            PnAstcDemotePlanIn {
+                dst_usage: USAGE_STORAGE,
+                ..base
+            },
         ] {
-            assert_eq!(astc_demote_plan(&missing), PnAstcDemotePreserve::ComputeDecode);
+            assert_eq!(
+                astc_demote_plan(&missing),
+                PnAstcDemotePreserve::ComputeDecode
+            );
             assert_eq!(
                 astc_demote_plan(&PnAstcDemotePlanIn {
                     compute_fallback_ok: false,
@@ -354,11 +391,23 @@ mod tests {
         }
 
         // ComputeDecode requires sampled src, storage dst feature, and storage dst usage.
-        let no_blit = PnAstcDemotePlanIn { src_feats: FEAT_SAMPLED_IMAGE, ..base };
+        let no_blit = PnAstcDemotePlanIn {
+            src_feats: FEAT_SAMPLED_IMAGE,
+            ..base
+        };
         for bad in [
-            PnAstcDemotePlanIn { src_feats: 0, ..no_blit },
-            PnAstcDemotePlanIn { dst_feats: 0, ..no_blit },
-            PnAstcDemotePlanIn { dst_usage: USAGE_TRANSFER_DST, ..no_blit },
+            PnAstcDemotePlanIn {
+                src_feats: 0,
+                ..no_blit
+            },
+            PnAstcDemotePlanIn {
+                dst_feats: 0,
+                ..no_blit
+            },
+            PnAstcDemotePlanIn {
+                dst_usage: USAGE_TRANSFER_DST,
+                ..no_blit
+            },
         ] {
             assert_eq!(astc_demote_plan(&bad), PnAstcDemotePreserve::ClearZero);
         }

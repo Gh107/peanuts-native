@@ -373,7 +373,7 @@ fn newest_first_overlay_hides_older_opaque_copy_and_fill_byte_lane() {
         assert!(ok);
         let vb = val.to_ne_bytes();
         for (i, &b) in out.iter().enumerate() {
-            assert_eq!(b, vb[((i + 1) & 3) as usize]);
+            assert_eq!(b, vb[(i + 1) & 3]);
         }
 
         // Partial coverage leaves opaque exposed -> overlay returns false.

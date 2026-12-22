@@ -4,13 +4,13 @@
 //! writeback planning edge cases, and the per-address demote blacklist transition contract
 //! mirrored from `engine/gfx/vk_android/vka_tex.c`.
 
+use rt_texture::astc_state::{
+    FEAT_BLIT_DST, FEAT_BLIT_SRC, FEAT_SAMPLED_IMAGE, FEAT_STORAGE_IMAGE,
+};
 use rt_texture::format::{
     PN_TEX_ASTC_FLAGS, PN_TEX_ASTC_FORMAT, PN_TEX_ASTC_OK, PnBcnAstcReason, astc_compose_swizzle,
     astc_view_sign_mismatch, bcn_astc_eligible, bcn_astc_format_bpb, bcn_astc_reason,
     bcn_astc_skip_hist_reset, bcn_astc_skip_hist_summary,
-};
-use rt_texture::astc_state::{
-    FEAT_BLIT_DST, FEAT_BLIT_SRC, FEAT_SAMPLED_IMAGE, FEAT_STORAGE_IMAGE,
 };
 use rt_texture::{
     ASTC_BL_CAP, PN_TEX_ASTC_SKIP_BL, PnAstcDemotePlanIn, PnAstcDemotePreserve, PnB2tMirrorIn,
@@ -402,7 +402,9 @@ fn demote_blacklist_ffi_transitions_and_vka_tex_contract() {
     for i in 1..(ASTC_BL_CAP - 1) as u64 {
         assert!(!pn_tex_astc_bl_add(0x1000 + i * 0x100));
     }
-    assert!(pn_tex_astc_bl_add(0x1000 + (ASTC_BL_CAP - 1) as u64 * 0x100));
+    assert!(pn_tex_astc_bl_add(
+        0x1000 + (ASTC_BL_CAP - 1) as u64 * 0x100
+    ));
 
     // Once full, every address (even unseen or 0) reports blacklisted, and add() returns false.
     assert!(pn_tex_astc_bl_has(0));
@@ -429,7 +431,10 @@ fn demote_plan_and_telemetry_ffi_contract() {
             dst_kind: 0,
             compute_fallback_ok: false,
         };
-        assert_eq!(pn_tex_astc_demote_plan(&blit), PnAstcDemotePreserve::BlitImage);
+        assert_eq!(
+            pn_tex_astc_demote_plan(&blit),
+            PnAstcDemotePreserve::BlitImage
+        );
         let compute = PnAstcDemotePlanIn {
             src_feats: FEAT_SAMPLED_IMAGE,
             dst_feats: FEAT_STORAGE_IMAGE,

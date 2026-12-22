@@ -840,13 +840,19 @@ mod tests {
         assert!(ch);
         assert!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 64, 7) } < 0);
         let ma = unsafe { pn_rg_ub_memo_put(q.as_mut_ptr(), BASE, 64, 7) };
-        assert_eq!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 64, 7) }, ma);
+        assert_eq!(
+            unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 64, 7) },
+            ma
+        );
         assert!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 32, 7) } < 0);
         assert!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 64, 8) } < 0);
 
         assert!(unsafe { pn_rg_ub_defer(q.as_mut_ptr(), BASE + 200, 4, w4.as_ptr(), &mut ch) });
         assert!(ch);
-        assert_eq!(unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 64, 7) }, ma);
+        assert_eq!(
+            unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 64, 7) },
+            ma
+        );
         let mb = unsafe { pn_rg_ub_memo_put(q.as_mut_ptr(), BASE + 128, 64, 7) };
         assert_ne!(mb, ma);
         assert_eq!(
@@ -1156,7 +1162,9 @@ mod tests {
         // Keep touching the memo slot on every disjoint write well past PN_RG_UBL_N.
         for i in 0..(PN_RG_UBL_N * 2) {
             b[0] = (i as u8).wrapping_add(2);
-            assert!(unsafe { pn_rg_ub_defer(q.as_mut_ptr(), BASE + 0x1000, 4, b.as_ptr(), &mut ch) });
+            assert!(unsafe {
+                pn_rg_ub_defer(q.as_mut_ptr(), BASE + 0x1000, 4, b.as_ptr(), &mut ch)
+            });
             assert_eq!(
                 unsafe { pn_rg_ub_memo_find(q.as_mut_ptr(), BASE, 64, 11) },
                 slot

@@ -15,7 +15,9 @@ fn null_and_empty_return_zero() {
 
 #[test]
 fn deterministic_across_lengths_1_to_65() {
-    let buf: Vec<u8> = (0..65u8).map(|i| i.wrapping_mul(37).wrapping_add(13)).collect();
+    let buf: Vec<u8> = (0..65u8)
+        .map(|i| i.wrapping_mul(37).wrapping_add(13))
+        .collect();
     let mut seen_prev = 0u64;
     for len in 1..=65 {
         let h1 = edge_hash(&buf[..len]);
@@ -31,7 +33,9 @@ fn deterministic_across_lengths_1_to_65() {
 #[test]
 fn single_bit_flip_sensitivity_across_all_four_lanes_and_tails() {
     for &len in &[1usize, 7, 8, 15, 16, 24, 31, 32, 33, 40, 48, 63, 64, 65] {
-        let base: Vec<u8> = (0..len).map(|i| (i as u8).wrapping_mul(19) ^ 0xa5).collect();
+        let base: Vec<u8> = (0..len)
+            .map(|i| (i as u8).wrapping_mul(19) ^ 0xa5)
+            .collect();
         let h_base = pn_tex_edge_hash(base.as_ptr(), len);
         for byte_idx in 0..len {
             for bit in 0..8u8 {
@@ -66,7 +70,10 @@ fn all_zero_buffers_distinguish_lengths() {
     let mut prev = 0u64;
     for len in 1..=65 {
         let h = pn_tex_edge_hash(zeros.as_ptr(), len);
-        assert_ne!(h, 0, "non-empty zero buffer should not hash to 0 for len={len}");
+        assert_ne!(
+            h, 0,
+            "non-empty zero buffer should not hash to 0 for len={len}"
+        );
         assert_ne!(h, prev, "different zero lengths should differ at len={len}");
         prev = h;
     }

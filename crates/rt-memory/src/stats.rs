@@ -162,8 +162,10 @@ pub unsafe extern "C" fn pn_mem_format_release_hole(
 }
 
 const WHY_FIXED: &CStr = c"more than DM_VK_PLACE_JOIN_MB";
-const WHY_PRESS_128: &CStr = c"more than 128 MiB while memory is under pressure (DM_VK_PLACE_JOIN_MB)";
-const WHY_PRESS_256: &CStr = c"more than 256 MiB while memory is under pressure (DM_VK_PLACE_JOIN_MB)";
+const WHY_PRESS_128: &CStr =
+    c"more than 128 MiB while memory is under pressure (DM_VK_PLACE_JOIN_MB)";
+const WHY_PRESS_256: &CStr =
+    c"more than 256 MiB while memory is under pressure (DM_VK_PLACE_JOIN_MB)";
 const WHY_AUTO: &CStr =
     c"more than half the memory available past the texture cache's reserve (DM_VK_PLACE_JOIN_MB)";
 const RJOIN_MIXED: &CStr = c"placed and exported-alias parts mixed";

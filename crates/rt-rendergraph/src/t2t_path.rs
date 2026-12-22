@@ -366,19 +366,25 @@ mod tests {
 
         // Oversized copy clamped to smaller dst.
         assert!(unsafe {
-            pn_rg_t2t_clamp_extent(0, 0, 0, 0, 1920, 1080, 1920, 1080, 480, 270, &mut cw, &mut ch)
+            pn_rg_t2t_clamp_extent(
+                0, 0, 0, 0, 1920, 1080, 1920, 1080, 480, 270, &mut cw, &mut ch,
+            )
         });
         assert_eq!((cw, ch), (480, 270));
 
         // Partial clamping with offsets (src limits w and h).
         assert!(unsafe {
-            pn_rg_t2t_clamp_extent(100, 50, 200, 100, 500, 400, 400, 300, 600, 400, &mut cw, &mut ch)
+            pn_rg_t2t_clamp_extent(
+                100, 50, 200, 100, 500, 400, 400, 300, 600, 400, &mut cw, &mut ch,
+            )
         });
         assert_eq!((cw, ch), (300, 250));
 
         // Partial clamping where src limits width and dst limits height.
         assert!(unsafe {
-            pn_rg_t2t_clamp_extent(50, 10, 10, 80, 200, 200, 100, 300, 300, 120, &mut cw, &mut ch)
+            pn_rg_t2t_clamp_extent(
+                50, 10, 10, 80, 200, 200, 100, 300, 300, 120, &mut cw, &mut ch,
+            )
         });
         assert_eq!((cw, ch), (50, 40));
 

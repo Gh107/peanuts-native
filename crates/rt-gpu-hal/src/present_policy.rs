@@ -128,6 +128,7 @@ pub unsafe extern "C" fn pn_hal_fit_rect(
 mod tests {
     use super::*;
 
+    #[allow(clippy::too_many_arguments)]
     fn fit(
         ew: i32,
         eh: i32,

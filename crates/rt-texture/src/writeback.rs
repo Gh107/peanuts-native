@@ -704,6 +704,7 @@ pub struct PnLinearWbRun {
 /// Returns the number of runs written into `out` (`0..=out.len()`), or `-1` if the pool is
 /// invalid, row alignment/stride is bad, a segment ends mid-row, an offset is unaligned, or
 /// more than `out.len()` segments are needed.
+#[allow(clippy::too_many_arguments)]
 pub fn linear_wb_split(
     mem: u64,
     w: u32,
@@ -959,6 +960,8 @@ fn wbf_follow_visit_and_view_rules() {
 
     assert!(!pn_tex_wbf_view_writes(0));
     assert!(!pn_tex_wbf_view_writes(PN_TEX_VIEW_RO));
-    assert!(!pn_tex_wbf_view_writes(PN_TEX_VIEW_STORAGE | PN_TEX_VIEW_RO));
+    assert!(!pn_tex_wbf_view_writes(
+        PN_TEX_VIEW_STORAGE | PN_TEX_VIEW_RO
+    ));
     assert!(pn_tex_wbf_view_writes(PN_TEX_VIEW_STORAGE));
 }

@@ -81,8 +81,10 @@ impl PnTexOwnMap {
 /// Allocates a new opaque [`PnTexOwnMap`], returning null on allocation panic.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_tex_own_new() -> *mut PnTexOwnMap {
-    catch_unwind(AssertUnwindSafe(|| Box::into_raw(Box::new(PnTexOwnMap::new()))))
-        .unwrap_or(core::ptr::null_mut())
+    catch_unwind(AssertUnwindSafe(|| {
+        Box::into_raw(Box::new(PnTexOwnMap::new()))
+    }))
+    .unwrap_or(core::ptr::null_mut())
 }
 
 /// Frees a [`PnTexOwnMap`] returned by [`pn_tex_own_new`] (null-safe).
