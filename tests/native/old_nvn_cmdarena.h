@@ -36,4 +36,3 @@ static inline int nvn_cmdarena_lane_at(const nvn_cmdarena *a, const uint8_t *p) 
     return -1;
 }
 #endif
-

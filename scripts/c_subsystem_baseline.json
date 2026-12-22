@@ -31,7 +31,6 @@
       "ceiling": 141,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/nvn/nvn_fstep.h": 142,
     "engine/gfx/nvn/nvn_gpu.h": {
       "ceiling": 46,
       "exception": "upstream/dev intake ba5eb6f58a; deferred texture pool declarations"
@@ -94,7 +93,6 @@
     "engine/gfx/tests/t_dirty_race.c": 226,
     "engine/gfx/tests/t_dirty_retire_race.c": 60,
     "engine/gfx/tests/t_dirty_slots.c": 103,
-    "engine/gfx/tests/t_fstep.c": 322,
     "engine/gfx/tests/t_gfx_suspend.c": {
       "ceiling": 128,
       "exception": "upstream/dev intake ba5eb6f58a"
@@ -109,7 +107,6 @@
     "engine/gfx/tests/t_sparse_layout.c": 29,
     "engine/gfx/tests/t_tex_layout.c": 229,
     "engine/gfx/tests/t_thermal.c": 100,
-    "engine/gfx/tex/nvn_deswizzle.c": 141,
     "engine/gfx/tex/nvn_deswizzle.h": 35,
     "engine/gfx/tex/tests/t_tex.c": {
       "ceiling": 537,
