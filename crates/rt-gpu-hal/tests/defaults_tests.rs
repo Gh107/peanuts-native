@@ -23,8 +23,9 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
     let q = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
     let t = driver_id == VK_DRIVER_ID_MESA_TURNIP;
     let m = driver_id == VK_DRIVER_ID_ARM_PROPRIETARY;
-    // vka_auto.h vka_qcom_old
+    // vka_auto.h vka_qcom_old and Arm Mali r49p0+
     let old = q && (driver_version >> 22) == 512 && ((driver_version >> 12) & 0x3ff) < 800;
+    let mali_r49 = m && (driver_version >> 22) >= 49;
     PnBackendDefaults {
         version: PN_BACKEND_DEFAULTS_VERSION,
         qcom_old: old,
@@ -47,7 +48,7 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
         mesh_prepass_skip: q,                     // vka_draw.c mesh_cut (with !memu)
         d16_depth_split: t,                       // vka_draw.c
         oq_sysmem: t,                             // vka_oqsys.h mode 1
-        desc_lock: old,                           // vka_dev.c desc_lock_install
+        desc_lock: old || mali_r49,               // vka_dev.c desc_lock_install
         mesh_through_compute: q,                  // vka_dev.c mesh_qcom
         vin_dyn_off: old,                         // vka_dev.c DM_VK_VIN_DYN
         vin_scaled_cvt: q && old,                 // vka_dev.c DM_VK_VIN_SCALED_CVT
@@ -355,12 +356,17 @@ fn mali_r49_and_newer_caps_prewarm_threads_to_one() {
     assert!(mali_driver_at_least_r49(arm, 50 << 22));
     assert!(!mali_driver_at_least_r49(VK_DRIVER_ID_MESA_PANVK, 49 << 22));
     assert_eq!(hal(arm, VK_VENDOR_ARM, 48 << 22, false).prewarm_threads, 4);
+    assert!(!hal(arm, VK_VENDOR_ARM, 48 << 22, false).desc_lock);
     assert_eq!(hal(arm, VK_VENDOR_ARM, 49 << 22, false).prewarm_threads, 1);
+    assert!(hal(arm, VK_VENDOR_ARM, 49 << 22, false).desc_lock);
     assert_eq!(
         hal(arm, VK_VENDOR_ARM, (49 << 22) | (1 << 12), false).prewarm_threads,
         1
     );
+    assert!(hal(arm, VK_VENDOR_ARM, (49 << 22) | (1 << 12), false).desc_lock);
     assert_eq!(hal(arm, VK_VENDOR_ARM, 50 << 22, false).prewarm_threads, 1);
+    assert!(hal(arm, VK_VENDOR_ARM, 50 << 22, false).desc_lock);
+    assert!(!hal(VK_DRIVER_ID_MESA_PANVK, VK_VENDOR_ARM, 49 << 22, false).desc_lock);
 }
 
 #[test]

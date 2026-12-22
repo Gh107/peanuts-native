@@ -79,9 +79,20 @@ final class InGamePeanuts {
     static final class FpsCaps implements Power.Caps {
         private final Activity a;
         private final String id;
+        private final int startCap;
         private int now = -1, nowSaved;   // the limit set last, and the saved one then: Performance changing it makes the saved one count again
 
-        FpsCaps(Activity a, String id) { this.a = a; this.id = id; }
+        FpsCaps(Activity a, String id) {
+            this.a = a;
+            this.id = id;
+            GameActivity g = a instanceof GameActivity ? (GameActivity) a : null;
+            if (g != null && g.gameOwnedAtStart()) {
+                this.startCap = 0;
+            } else {
+                int v = Prefs.limited(id) ? Prefs.paceCap(a, id) : 0;
+                this.startCap = v == FrameRateCaps.GAME_OWNED ? 0 : v <= 0 ? 60 : v;
+            }
+        }
 
         private boolean limited() { return Prefs.limited(id); }
 
@@ -104,6 +115,9 @@ final class InGamePeanuts {
                 if (limited()) {   // the limit set last (a goal's step is not saved), else the saved one
                     int v = Prefs.paceCap(a, id);
                     if (now >= 0 && v == nowSaved) return now;
+                    GameActivity g = a instanceof GameActivity ? (GameActivity) a : null;
+                    if (g != null && g.gameOwnedAtStart()) return 0;
+                    if (g != null && g.fpsRestartRequired(v)) return now >= 0 ? now : startCap;
                     return v == FrameRateCaps.GAME_OWNED ? 0 : v <= 0 ? 60 : v;
                 }
                 if (Prefs.ownRate(a, id)) return 0;

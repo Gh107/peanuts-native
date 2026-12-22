@@ -18,7 +18,6 @@
 #include "../../include/pn_scheduler.h"
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
-
 static inline const struct PnEngineConfig *dev_rt_cfg_ensure(void) {
     const struct PnEngineConfig *cfg = vka_rt_cfg();
     if (!cfg) {
@@ -27,7 +26,6 @@ static inline const struct PnEngineConfig *dev_rt_cfg_ensure(void) {
     }
     return cfg;
 }
-
 static inline float dev_live_f32(PN_ATOMIC(uint32_t) *bits_field, float def) {
     uint32_t bits = atomic_load_explicit(bits_field, memory_order_acquire);
     float f = def;
@@ -35,7 +33,6 @@ static inline float dev_live_f32(PN_ATOMIC(uint32_t) *bits_field, float def) {
     return f;
 }
 #endif
-
 // One "[auto] KEY=value because driver_id=N (name)" line for each automatic default by driver this device takes (vka_auto.h), once per run at device creation; a switch
 // that is set (env.txt, the launcher, live control before this point) prints nothing: its value is the player's
 static void auto_log(const vka_auto_in *in, const char *name) {
@@ -47,7 +44,6 @@ static void auto_log(const vka_auto_in *in, const char *name) {
         LOG("%s", b);
     }
 }
-
 // One placed map of a 64 KiB host-visible allocation at an address reserved for it (vka_dev.c, unadvertised placed maps): 1 when the driver maps it exactly there and
 // the memory reads back what was written through it
 static int vka_placed_probe(void) {
@@ -74,22 +70,17 @@ static int vka_placed_probe(void) {
          ok ? ": used without the extension" : "");
     return ok;
 }
-
 vka_fns vk;
 vka_dev V = {.qmu = PTHREAD_MUTEX_INITIALIZER};
 static int g_state;   // 0 not tried, 1 up, -1 failed
 static int g_fault_on;   // VK_EXT_device_fault enabled (fault_report)
 static pthread_mutex_t g_init_mu = PTHREAD_MUTEX_INITIALIZER;
-
-
 uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid) {
     for (uint32_t i = 0; i < V.memp.memoryTypeCount; i++)
         if ((bits >> i & 1) && (V.memp.memoryTypes[i].propertyFlags & want) == want && !(V.memp.memoryTypes[i].propertyFlags & avoid)) return i;
     return UINT32_MAX;
 }
-
 static int has_ext(const VkExtensionProperties *e, uint32_t n, const char *name) { for (uint32_t i = 0; i < n; i++) if (!strcmp(e[i].extensionName, name)) return 1; return 0; }
-
 static uint32_t read_ram_total_mb(void) {
     FILE *f = fopen("/proc/meminfo", "r");
     if (!f) return 8192u;
@@ -174,7 +165,6 @@ static void fp_wrap_compiles(void) {
     if ((g_ccp = vk.vkCreateComputePipelines)) vk.vkCreateComputePipelines = fp_ccp;
 }
 
-
 // DM_VK_DESC_LOCK, descriptor writes one thread at a time on Qualcomm's driver before 512.800 (#888, #907, peanuts-docs/reference/rendering.md)
 // The encoder thread (vka_enc.c) makes the replay's vkCmdPushDescriptorSetKHR calls while the replay thread goes on with its own vkUpdateDescriptorSets (texture
 // pool, sets of layouts past maxPushDescriptors, the presenter's). Vulkan allows that: the two calls name different objects. 512.676.53 (AYN Thor) crashed in one
@@ -186,6 +176,7 @@ static void fp_wrap_compiles(void) {
 // before 512.800 (the HAL's qcom_old: vka_hal_defaults), off elsewhere; DM_VK_DESC_LOCK=0 / 1 (restart) turns it off or on with any driver
 static pthread_mutex_t g_desc_mu = PTHREAD_MUTEX_INITIALIZER;
 static PFN_vkUpdateDescriptorSets g_desc_upd; static PFN_vkCmdPushDescriptorSetKHR g_desc_push;
+static PFN_vkDestroyImageView g_desc_div;
 _Atomic uint64_t vka_desc_lock_calls, vka_desc_lock_waits;   // calls through the lock, and those that found it held (vka_draw.c's descriptors line)
 static inline void desc_lock(void) {
     atomic_fetch_add_explicit(&vka_desc_lock_calls, 1, memory_order_relaxed);
@@ -196,6 +187,11 @@ static void VKAPI_CALL desc_upd(VkDevice d, uint32_t nw, const VkWriteDescriptor
 }
 static void VKAPI_CALL desc_push(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayout l, uint32_t set, uint32_t n, const VkWriteDescriptorSet *w) {
     desc_lock(); g_desc_push(cb, bp, l, set, n, w); pthread_mutex_unlock(&g_desc_mu);
+}
+static void VKAPI_CALL desc_destroy_iv(VkDevice d, VkImageView iv, const VkAllocationCallbacks *a) {
+    desc_lock();
+    g_desc_div(d, iv, a);
+    pthread_mutex_unlock(&g_desc_mu);
 }
 int vka_desc_lock_on;
 // Before vka_enc_install, so the encoder's own entry for the push (R.vkCmdPushDescriptorSetKHR) is the locked one
@@ -212,10 +208,14 @@ static void desc_lock_install(const char *driver_name) {
     if (vka_desc_lock_on && vk.vkUpdateDescriptorSets && !g_desc_upd) {
         g_desc_upd = vk.vkUpdateDescriptorSets; vk.vkUpdateDescriptorSets = desc_upd;
         if (vk.vkCmdPushDescriptorSetKHR) { g_desc_push = vk.vkCmdPushDescriptorSetKHR; vk.vkCmdPushDescriptorSetKHR = desc_push; }
+        if (vk.vkDestroyImageView) {
+            g_desc_div = vk.vkDestroyImageView;
+            vk.vkDestroyImageView = desc_destroy_iv;
+        }
     }
     if (vka_hal_defaults()->desc_lock || set)
         VLOG("descriptor writes: %s (%s; driver %s, driver ID %d, version %s%s)", vka_desc_lock_on ? "one thread at a time" : "not serialized",
-             set ? (vka_desc_lock_on ? "DM_VK_DESC_LOCK=1" : "DM_VK_DESC_LOCK=0") : "Qualcomm's driver before 512.800", driver_name && *driver_name ? driver_name : "?", V.driver_id,
+             set ? (vka_desc_lock_on ? "DM_VK_DESC_LOCK=1" : "DM_VK_DESC_LOCK=0") : vka_hal_defaults()->qcom_old ? "Qualcomm's driver before 512.800" : "driver default", driver_name && *driver_name ? driver_name : "?", V.driver_id,
              V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY ? ver : "n/a", vka_hal_defaults()->qcom_old ? ", before 512.800" : "");
 }
 

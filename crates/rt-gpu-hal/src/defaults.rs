@@ -206,7 +206,9 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         mesh_prepass_skip: qcom,
         d16_depth_split: turnip,
         oq_sysmem: turnip,
-        desc_lock: old,
+        // Arm Mali r49p1+ crashes in vkUpdateDescriptorSets/vkCmdPushDescriptorSetKHR under
+        // concurrent descriptor/view activity.
+        desc_lock: old || mali_r49,
         mesh_through_compute: qcom,
         vin_dyn_off: old,
         vin_scaled_cvt: qcom && old,

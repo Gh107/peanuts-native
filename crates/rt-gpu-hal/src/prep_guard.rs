@@ -354,6 +354,8 @@ const PN_PREP_SHARD_MAX_PROGS: u32 = 512;
 const PN_PREP_SHARD_MAX_BYTES: u64 = 64 * 1024 * 1024;
 const PN_PREP_DEFAULT_MAX_RSS_DELTA_MB: u64 = 2560;
 const PN_PREP_SKIPPED_FLOOR_MB: u64 = 2560;
+/// Cap on the automatic 25% `total_ram_mb` stop floor so large-RAM devices keep preparing shaders.
+pub(crate) const PN_PREP_MAX_AUTO_FLOOR_MB: u64 = 1536;
 
 /// Inputs sampled during `pp_prepare()` for memory-budgeted throttling and recycling.
 #[repr(C)]
@@ -395,7 +397,7 @@ pub fn prep_budget_step(input: &PnPrepBudgetInput) -> PnPrepBudgetDecision {
         PN_PREP_DEFAULT_MAX_RSS_DELTA_MB
     };
     let mut stop_floor_mb = input.min_avail_mb.max(if input.total_ram_mb > 0 {
-        input.total_ram_mb / 4
+        (input.total_ram_mb / 4).min(PN_PREP_MAX_AUTO_FLOOR_MB)
     } else {
         0
     });
@@ -767,12 +769,12 @@ mod tests {
     #[test]
     fn budget_stop_floor_and_rss_below_baseline() {
         let stop = prep_budget_step(&PnPrepBudgetInput {
-            avail_mb: 1999,
+            avail_mb: 1500,
             total_ram_mb: 8192,
             min_avail_mb: 1024,
             ..Default::default()
         });
-        assert_eq!(stop.stop_floor_mb, 2048);
+        assert_eq!(stop.stop_floor_mb, 1536);
         assert_eq!(stop.target_threads, 0);
         assert_eq!(
             stop.actions,
@@ -781,6 +783,30 @@ mod tests {
                 | PN_PREP_ACT_PURGE_HEAP
                 | PN_PREP_ACT_DROP_MODS
         );
+
+        let ram_12gb = prep_budget_step(&PnPrepBudgetInput {
+            avail_mb: 2048,
+            total_ram_mb: 11272,
+            ..Default::default()
+        });
+        assert_eq!(ram_12gb.stop_floor_mb, 1536);
+        assert_eq!(ram_12gb.actions & PN_PREP_ACT_STOP, 0);
+
+        let ram_4gb = prep_budget_step(&PnPrepBudgetInput {
+            avail_mb: 1024,
+            total_ram_mb: 4096,
+            ..Default::default()
+        });
+        assert_eq!(ram_4gb.stop_floor_mb, 1024);
+
+        let explicit_floor = prep_budget_step(&PnPrepBudgetInput {
+            avail_mb: 2000,
+            total_ram_mb: 11272,
+            min_avail_mb: 2048,
+            ..Default::default()
+        });
+        assert_eq!(explicit_floor.stop_floor_mb, 2048);
+        assert_ne!(explicit_floor.actions & PN_PREP_ACT_STOP, 0);
 
         let below_base = prep_budget_step(&PnPrepBudgetInput {
             avail_mb: 8192,

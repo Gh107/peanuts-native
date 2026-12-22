@@ -6,13 +6,14 @@
 //! [`pn_hal_live_staging_burst_pct`], [`pn_hal_floor_top`]) and writes the `hal-adapt` log line when the advice
 //! changes.
 
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
 
 use crate::adaptive::{
-    PN_PSI_UNKNOWN, PnAdaptiveAdvice, PnAdaptiveSample, PnAdaptiveState, PnAdpfPlan, adapt_init,
-    adapt_step, adpf_plan,
+    PN_PSI_UNKNOWN, PnAdaptiveAdvice, PnAdaptiveSample, PnAdaptiveState, PnAdpfPlan, PnMemPressure,
+    adapt_init, adapt_step, adpf_plan,
 };
 
 static TRIM: AtomicU8 = AtomicU8::new(0);
@@ -64,13 +65,98 @@ struct Live {
     state: Option<PnAdaptiveState>,
     faults: Option<(u64, Instant)>,
     logged: Option<(u8, u8, bool, u32)>,
+    os_trim_normal_ticks: u8,
+    last_os_trim_gen: u32,
+    thermal_zones: Option<Vec<PathBuf>>,
 }
 
 static LIVE: Mutex<Live> = Mutex::new(Live {
     state: None,
     faults: None,
     logged: None,
+    os_trim_normal_ticks: 0,
+    last_os_trim_gen: 0,
+    thermal_zones: None,
 });
+
+const OS_TRIM_DECAY_TICKS: u8 = 3;
+const MAX_THERMAL_ZONES: usize = 8;
+
+fn tight_enter_mb(total_mb: u32) -> u32 {
+    let pct_8 = total_mb.saturating_mul(8) / 100;
+    let tight_min = if (6144..8192).contains(&total_mb) {
+        1280
+    } else {
+        768
+    };
+    pct_8.max(tight_min)
+}
+
+fn clear_os_trim_if_gen(expected_gen: u32) {
+    let mut cur = OS_TRIM_STATE.load(Ordering::Acquire);
+    loop {
+        let (level, _, generation) = unpack_os_trim(cur);
+        if generation != expected_gen || level == 0 {
+            break;
+        }
+        let next = pack_os_trim(0, false, generation);
+        match OS_TRIM_STATE.compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => break,
+            Err(actual) => cur = actual,
+        }
+    }
+}
+
+/// Returns whether a sysfs thermal zone `type` string names an SoC/CPU/GPU die sensor.
+pub fn is_soc_thermal_zone_type(zone_type: &str) -> bool {
+    let t = zone_type.trim().to_ascii_lowercase();
+    const EXCLUDE: &[&str] = &[
+        "battery", "bms", "chg", "skin", "pmic", "xo", "wifi", "modem", "ddr",
+        "ap_ntc", "ap_cam", "ap_usb", "ap_therm",
+    ];
+    if EXCLUDE.iter().any(|s| t.contains(s)) {
+        return false;
+    }
+    const PREFIXES: &[&str] = &[
+        "cpu", "soc", "tsens", "mtktscpu", "gpuss", "ap", "big", "little", "prime",
+    ];
+    PREFIXES.iter().any(|p| t.starts_with(p))
+}
+
+/// Parses a sysfs thermal zone `temp` value (millidegrees or whole degrees C) into tenths of C.
+/// Accepts only values in `100..=1250` (10.0 to 125.0 C).
+pub fn parse_thermal_temp_tenths(raw: &str) -> Option<i32> {
+    let val = raw.trim().parse::<i64>().ok()?;
+    let tenths = if val >= 1000 {
+        val / 100
+    } else if val > 0 {
+        val.checked_mul(10)?
+    } else {
+        return None;
+    };
+    (100..=1250).contains(&tenths).then_some(tenths as i32)
+}
+
+fn discover_soc_thermal_zones() -> Vec<PathBuf> {
+    let mut zones = Vec::new();
+    for i in 0..64 {
+        let dir = PathBuf::from(format!("/sys/class/thermal/thermal_zone{i}"));
+        let Ok(kind) = std::fs::read_to_string(dir.join("type")) else {
+            continue;
+        };
+        if !is_soc_thermal_zone_type(&kind) {
+            continue;
+        }
+        let temp_path = dir.join("temp");
+        if std::fs::read_to_string(&temp_path).is_ok() {
+            zones.push(temp_path);
+            if zones.len() >= MAX_THERMAL_ZONES {
+                break;
+            }
+        }
+    }
+    zones
+}
 
 /// `some` and `full` avg10 of a `/proc/pressure/*` file's text, in hundredths of a percent.
 pub fn parse_psi(text: &str) -> (u32, u32) {
@@ -185,6 +271,9 @@ pub extern "C" fn pn_hal_live_reset() {
             state: None,
             faults: None,
             logged: None,
+            os_trim_normal_ticks: 0,
+            last_os_trim_gen: 0,
+            thermal_zones: None,
         };
     }
     TRIM.store(0, Ordering::Relaxed);
@@ -231,8 +320,15 @@ pub unsafe extern "C" fn pn_hal_live_step(
         _ => 0,
     };
     l.faults = majflt.map(|n| (n, now));
+    let zones = l.thermal_zones.get_or_insert_with(discover_soc_thermal_zones);
+    let temp_c_tenths = zones
+        .iter()
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .filter_map(|s| parse_thermal_temp_tenths(&s))
+        .max()
+        .unwrap_or(0);
     let sample = PnAdaptiveSample {
-        temp_c_tenths: 0,
+        temp_c_tenths,
         android_thermal_status: thermal_status.clamp(0, 5) as u8,
         avail_ram_mb: avail_mb,
         total_ram_mb: total_mb,
@@ -244,6 +340,26 @@ pub unsafe extern "C" fn pn_hal_live_step(
     };
     let state = l.state.get_or_insert_with(|| adapt_init(base_flow_pct));
     let adv = adapt_step(state, &sample);
+    let tight_enter = tight_enter_mb(total_mb);
+    let (os_level, _, os_gen) = unpack_os_trim(OS_TRIM_STATE.load(Ordering::Acquire));
+    if os_level > 0 {
+        if os_gen != l.last_os_trim_gen
+            || adv.mem_pressure != PnMemPressure::Normal
+            || (avail_mb > 0 && avail_mb <= tight_enter)
+        {
+            l.os_trim_normal_ticks = 0;
+            l.last_os_trim_gen = os_gen;
+        } else {
+            l.os_trim_normal_ticks = l.os_trim_normal_ticks.saturating_add(1);
+            if l.os_trim_normal_ticks >= OS_TRIM_DECAY_TICKS {
+                clear_os_trim_if_gen(os_gen);
+                l.os_trim_normal_ticks = 0;
+            }
+        }
+    } else {
+        l.os_trim_normal_ticks = 0;
+        l.last_os_trim_gen = os_gen;
+    }
     TRIM.store(adv.cache_trim_level, Ordering::Relaxed);
     STAGING.store(adv.staging_burst_pct, Ordering::Relaxed);
     FLOOR_CAP.store(adv.gpu_floor_cap_pct, Ordering::Relaxed);

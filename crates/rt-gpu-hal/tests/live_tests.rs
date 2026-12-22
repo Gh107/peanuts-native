@@ -635,3 +635,118 @@ fn adpf_plan_scales_mali_inversely_and_keeps_adreno_unchanged() {
     );
     pn_hal_live_reset();
 }
+
+#[test]
+fn os_trim_decays_after_three_normal_ticks_and_respects_gen_and_pressure() {
+    let _g = LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    pn_hal_live_reset();
+    pn_hal_os_trim(0);
+
+    let step = |avail_mb: u32, total_mb: u32| {
+        let mut adv = std::mem::MaybeUninit::uninit();
+        // SAFETY: `adv` is writable.
+        assert!(unsafe { pn_hal_live_step(0, avail_mb, total_mb, 333, 333, 80, adv.as_mut_ptr()) });
+        // SAFETY: initialized by the call above.
+        unsafe { adv.assume_init() }
+    };
+
+    // Latch onTrimMemory(15); first tick sees the new generation and arms the decay counter.
+    pn_hal_os_trim(15);
+    let g1 = pn_hal_os_trim_gen();
+    assert_eq!(step(8000, 12000).mem_pressure, PnMemPressure::Normal);
+    assert_eq!(pn_hal_os_trim_level(), 15);
+    assert_eq!(pn_hal_live_cache_trim(), 2);
+
+    // Two normal ticks stay latched.
+    assert_eq!(step(8000, 12000).mem_pressure, PnMemPressure::Normal);
+    assert_eq!(pn_hal_os_trim_level(), 15);
+    assert_eq!(step(8000, 12000).mem_pressure, PnMemPressure::Normal);
+    assert_eq!(pn_hal_os_trim_level(), 15);
+
+    // A new onTrimMemory resets the decay count (generation changes).
+    pn_hal_os_trim(15);
+    let g2 = pn_hal_os_trim_gen();
+    assert_eq!(g2, g1.wrapping_add(1));
+    assert_eq!(step(8000, 12000).mem_pressure, PnMemPressure::Normal);
+    assert_eq!(pn_hal_os_trim_level(), 15);
+
+    // Two normal ticks stay latched, third clears level and urgent bit while keeping gen.
+    for _ in 0..2 {
+        assert_eq!(step(8000, 12000).mem_pressure, PnMemPressure::Normal);
+        assert_eq!(pn_hal_os_trim_level(), 15);
+    }
+    assert_eq!(step(8000, 12000).mem_pressure, PnMemPressure::Normal);
+    assert_eq!(pn_hal_os_trim_level(), 0);
+    assert_eq!(pn_hal_os_trim_gen(), g2);
+    assert!(!pn_hal_os_trim_take_urgent());
+    assert_eq!(pn_hal_live_cache_trim(), 0);
+    assert_eq!(pn_hal_live_staging_burst_pct(), 100);
+
+    // Low available RAM keeps onTrimMemory latched even if it does not enter Critical.
+    pn_hal_live_reset();
+    pn_hal_os_trim(15);
+    let g_low = pn_hal_os_trim_gen();
+    for _ in 0..5 {
+        // 900 MiB on 12000 MiB is below tight_enter (960 MiB).
+        let _ = step(900, 12000);
+        assert_eq!(pn_hal_os_trim_level(), 15);
+        assert_eq!(pn_hal_os_trim_gen(), g_low);
+    }
+
+    pn_hal_os_trim(0);
+    pn_hal_live_reset();
+}
+
+#[test]
+fn soc_thermal_zone_filter_and_temp_parsing() {
+    use rt_gpu_hal::live::{is_soc_thermal_zone_type, parse_thermal_temp_tenths};
+
+    for ok in [
+        "cpu-0-0",
+        "CPU0-thermal",
+        "soc-therm",
+        "tsens_tz_sensor0",
+        "mtktscpu",
+        "gpuss-0-usr",
+        "apss-0",
+        "big-core-0",
+        "little-0",
+        "prime-usr",
+    ] {
+        assert!(is_soc_thermal_zone_type(ok), "expected SoC zone: {ok}");
+    }
+    for skip in [
+        "battery",
+        "bms",
+        "cpu-chg-therm",
+        "skin-therm",
+        "pmic-die",
+        "xo-therm",
+        "wifi-temp",
+        "modem-pa",
+        "ddr-therm",
+        "ap_ntc",
+        "ap_cam",
+        "ap_usb",
+        "ap_therm",
+        "camera-0",
+        "",
+    ] {
+        assert!(!is_soc_thermal_zone_type(skip), "expected non-SoC zone: {skip}");
+    }
+
+    assert_eq!(parse_thermal_temp_tenths("45000\n"), Some(450));
+    assert_eq!(parse_thermal_temp_tenths("85500"), Some(855));
+    assert_eq!(parse_thermal_temp_tenths("10000"), Some(100));
+    assert_eq!(parse_thermal_temp_tenths("125000"), Some(1250));
+    assert_eq!(parse_thermal_temp_tenths("9999"), None);
+    assert_eq!(parse_thermal_temp_tenths("125100"), None);
+    assert_eq!(parse_thermal_temp_tenths("45"), Some(450));
+    assert_eq!(parse_thermal_temp_tenths("10"), Some(100));
+    assert_eq!(parse_thermal_temp_tenths("125"), Some(1250));
+    assert_eq!(parse_thermal_temp_tenths("9"), None);
+    assert_eq!(parse_thermal_temp_tenths("126"), None);
+    assert_eq!(parse_thermal_temp_tenths("0"), None);
+    assert_eq!(parse_thermal_temp_tenths("-20000"), None);
+    assert_eq!(parse_thermal_temp_tenths("invalid"), None);
+}
