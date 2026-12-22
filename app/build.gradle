@@ -188,7 +188,7 @@ def stampOf = { String game -> def f = new File(repo, "games/$game/vk_delta.tsv"
 def resolutionOf = { String game -> !tsvRows(game, 'window_fn').isEmpty() ? 'window' : tsvRows(game, 'graphics_scale').with { rs -> rs.isEmpty() ? '' : 'scale:' + rs.collect { c -> "${c[1].trim()}=${c[2].trim()}/${c[3].trim()}" }.join(',') } }
 // The RomFS checks (game.tsv romfs_check rows, as "<path>|<line>|<expected or main>", ';' between them: Profile.romfsChecks, RomfsCheck.java)
 def romfsChecksOf = { String game -> tsvRows(game, 'romfs_check').findAll { it.size() >= 4 }.collect { c -> [c[1].trim(), c[2].trim(), c[3].trim().replaceAll(/[\\"]/, ' ')].join('|') }.join(';') }
-// The profile's GPU timestamp mode (game.tsv gpu_timestamps: segment or submission; without a row the host's default, segment, engine/gfx/nvn/nvn_gpu_ts.h): Game settings › GPU timing names it as "Game default"
+// The profile's GPU timestamp mode (game.tsv gpu_timestamps: segment or submission; without a row the host's default, segment, crates/rt-scheduler/src/gpu_timestamps.rs): Game settings › GPU timing names it as "Game default"
 def gpuTsOf = { String game -> tsvRows(game, 'gpu_timestamps').with { rs -> rs.isEmpty() || rs[0].size() < 2 ? 'segment' : rs[0][1].trim() } }
 // The profile's default Game resolution (game.tsv android_window: one of Prefs.WINDOWS; empty without the key: the main screen's default)
 def windowOf = { String game -> tsvRows(game, 'android_window').with { rs -> rs.isEmpty() || rs[0].size() < 2 ? '' : rs[0][1].trim() } }

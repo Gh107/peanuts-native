@@ -1,6 +1,6 @@
-"""The profile key gpu_timestamps (games/README.md) and the host's default (engine/gfx/nvn/nvn_gpu_ts.h): timestamp reports per segment for every game, what the
+"""The profile key gpu_timestamps (games/README.md) and the host's default (crates/rt-scheduler/src/gpu_timestamps.rs): timestamp reports per segment for every game, what the
 console records. A row forces one mode: game.py writes DM_GAME_GPU_TS_SEGMENT 0 without the row (the host's default), 1 for segment and 2 for submission, and both
-replays (vka_exec.c) decide through nvn_gpu_ts_segment, with DM_NVN_GPU_TS winning for one run. The launcher's "Game default" names segment without a row."""
+replays (vka_exec.c) decide through pn_sched_gpu_ts_mode (its own tests check the rule), with DM_NVN_GPU_TS winning for one run. The launcher's "Game default" names segment without a row."""
 from pathlib import Path
 import os
 import re
@@ -55,19 +55,9 @@ class HostDefault(unittest.TestCase):
         for f in ('engine/gfx/vk_android/vka_exec.c',):
             src = (ROOT / f).read_text()
             self.assertIn('#include', src)
-            self.assertIn('nvn_gpu_ts_segment(vka_rt_str(PnConfigStrId_NvnGpuTs), DM_GAME_GPU_TS_SEGMENT', src, f)
+            self.assertIn('pn_sched_gpu_ts_mode(env, DM_GAME_GPU_TS_SEGMENT)', src, f)
+            self.assertIn('vka_rt_str(PnConfigStrId_NvnGpuTs)', src, f)
             self.assertNotIn('!strcmp(e, "segment") : DM_GAME_GPU_TS_SEGMENT', src, f)
-
-    def test_rule(self):   # the pure header compiled and run: no row, no switch = segment
-        h = ROOT / 'engine/gfx/nvn/nvn_gpu_ts.h'
-        with tempfile.TemporaryDirectory() as d:
-            c = Path(d, 't.c')
-            c.write_text(f'#include "{h}"\n#include <stdio.h>\nint main(void) {{ int f = -1, s = nvn_gpu_ts_segment(0, 0, &f); printf("%d %d %d %d %d\\n", s, f, '
-                         'nvn_gpu_ts_segment(0, 2, 0), nvn_gpu_ts_segment("submission", 1, 0), nvn_gpu_ts_segment("segment", 2, 0)); return 0; }\n')
-            cc = os.environ.get('CC', 'cc')
-            r = subprocess.run([cc, '-std=c11', '-o', str(Path(d, 't')), str(c)], capture_output=True, text=True)
-            if r.returncode: self.skipTest(f'no C compiler: {r.stderr[:200]}')
-            self.assertEqual(subprocess.run([str(Path(d, 't'))], capture_output=True, text=True).stdout.split(), ['1', '0', '0', '0', '1'])
 
     def test_launcher_default(self):
         self.assertIn("rs[0].size() < 2 ? 'segment'", (ROOT / 'app/build.gradle').read_text())

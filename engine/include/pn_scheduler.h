@@ -67,6 +67,13 @@
 #define PN_AUDIO_CONCEAL_MAX_CHANNELS 8
 
 /**
+ * The profile's `gpu_timestamps` (`DM_GAME_GPU_TS_SEGMENT`; any other value: not set).
+ */
+#define PN_GPU_TS_PROFILE_SEGMENT 1
+
+#define PN_GPU_TS_PROFILE_SUBMISSION 2
+
+/**
  * Sleep between looks while the watchdog is on (a new test period takes effect at once).
  */
 #define PN_WATCHDOG_FAST_SLICE_MS 50
@@ -330,6 +337,34 @@ typedef struct PnGpuFloorStats {
 } PnGpuFloorStats;
 
 /**
+ * How counter timestamps are reported.
+ */
+typedef struct PnGpuTsMode {
+    /**
+     * Per segment, else per submission.
+     */
+    bool segment;
+    /**
+     * What decided, for the log. Static.
+     */
+    const char *from;
+} PnGpuTsMode;
+
+/**
+ * Where one present lands and where the beat stands after it (ns, the caller's clock).
+ */
+typedef struct PnPresentPace {
+    /**
+     * The present's time: `now`, or later for an early one.
+     */
+    uint64_t slot;
+    /**
+     * The beat the next present counts from.
+     */
+    uint64_t beat;
+} PnPresentPace;
+
+/**
  * The watchdog's state between looks.
  */
 typedef struct PnWatchdog {
@@ -504,6 +539,41 @@ bool pn_sched_gpu_floor_trimmed_present_avg_ms(uint64_t *samples,
  * Applies an active FPS cap to a target frame period (ns), returning the longer period.
  */
 int64_t pn_sched_gpu_floor_clamp_period(int64_t period_ns, int32_t cap_fps);
+
+/**
+ * The run's mode. `env`: `DM_NVN_GPU_TS`, which wins (null or empty: not set; anything but `segment` is per submission);
+ * `profile`: the profile's value.
+ *
+ * # Safety
+ * `env` must be null or NUL-terminated.
+ */
+struct PnGpuTsMode pn_sched_gpu_ts_mode(const char *env,
+                                        uint32_t profile);
+
+/**
+ * Whether a value report (nvnCommandBufferReportValue) also records the GPU time at +8, as a counter report does:
+ * `DM_NVN_REPORT_VALUE_TS` is `1`. For a game that times its GPU work from +8 of two value reports; off by default, since one
+ * that packs value reports 4 bytes apart would have its next word overwritten.
+ *
+ * # Safety
+ * `env` must be null or NUL-terminated.
+ */
+bool pn_sched_report_value_ts(const char *env);
+
+/**
+ * Guest clock ns as NVN's counter ticks: 614.4 MHz (384 per 625 ns), not the CPU's 19.2 MHz system counter. Same epoch.
+ */
+uint64_t pn_sched_gpu_ticks_from_ns(uint64_t ns);
+
+/**
+ * NVN's counter ticks as guest clock ns.
+ */
+uint64_t pn_sched_gpu_ticks_to_ns(uint64_t ticks);
+
+/**
+ * [`present_pace`] for the C side.
+ */
+struct PnPresentPace pn_sched_present_pace(uint64_t beat, uint64_t now, uint64_t period);
 
 /**
  * # Safety

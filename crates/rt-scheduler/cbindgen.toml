@@ -38,6 +38,10 @@ include = [
     "PnGpuFloorDecision",
     "PnGpuFloorStats",
     "PnGpuFloorController",
+    "PN_GPU_TS_PROFILE_SEGMENT",
+    "PN_GPU_TS_PROFILE_SUBMISSION",
+    "PnGpuTsMode",
+    "PnPresentPace",
 ]
 
 [enum]

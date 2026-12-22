@@ -20,10 +20,8 @@
 #include "nvn_cmdarena.h"   // rooms for empty-pool command memory grants (#807)
 #include "../tex/nvn_deswizzle.h"
 #include "nvn_gpu.h"
-#include "nvn_pace.h"
 #include "nvn_fstep.h"
-#include "nvn_timestamp.h"
-#include "nvn_gpu_ts.h"   // nvn_report_value_ts (DM_NVN_REPORT_VALUE_TS)
+#include "../../include/pn_scheduler.h"   // the present pace, GPU timestamps
 #include "../../host/front.h"
 #include "nvn_dirty.h"
 #include "nvn_progkeys.h"   // program keys by serial

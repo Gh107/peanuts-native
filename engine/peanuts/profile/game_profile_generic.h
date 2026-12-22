@@ -63,7 +63,7 @@
 #define DM_GAME_RENDER_COND (g_profile.render_cond)
 #define DM_GAME_TEX_DIRTY_UPLOAD (g_profile.tex_dirty_upload)
 #define DM_GAME_TEX_SOFT (g_profile.tex_soft)
-#define DM_GAME_GPU_TS_SEGMENT (g_profile.gpu_ts_segment)   // game.tsv gpu_timestamps: 0 not set (the host's default, segment), 1 segment, 2 submission (engine/gfx/nvn/nvn_gpu_ts.h)
+#define DM_GAME_GPU_TS_SEGMENT (g_profile.gpu_ts_segment)   // game.tsv gpu_timestamps: 0 not set (the host's default, segment), 1 segment, 2 submission (crates/rt-scheduler/src/gpu_timestamps.rs)
 #define DM_GAME_VCONV_RANGE (g_profile.vconv_range)
 #define DM_GAME_ROMFS_SUBST (g_profile.romfs_subst)
 #define DM_GAME_NWINDOW_FN (g_profile.nwindow_fn)

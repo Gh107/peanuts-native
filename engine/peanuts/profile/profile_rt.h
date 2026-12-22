@@ -76,7 +76,7 @@ typedef struct {
     uint32_t render_cond;
     uint32_t tex_dirty_upload;
     uint32_t tex_soft;
-    uint32_t gpu_ts_segment;   // game.tsv gpu_timestamps: 0 not set (the host's default, segment), 1 segment, 2 submission (engine/gfx/nvn/nvn_gpu_ts.h)
+    uint32_t gpu_ts_segment;   // game.tsv gpu_timestamps: 0 not set (the host's default, segment), 1 segment, 2 submission (crates/rt-scheduler/src/gpu_timestamps.rs)
     uint32_t vconv_range;
     uint32_t nmod;
     char modules[DM_PROFILE_MODULES_CAP][32];

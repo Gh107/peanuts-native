@@ -22,7 +22,7 @@ LARGE_TABLES = ('shader_map.tsv', 'shader_pairs.tsv', 'pso_manifest.tsv')   # th
 # Memory keys almost every profile repeats (mem_stack in 214 of 218, app_pool in 200 when this was written): a profile states them only when it
 # differs (peanuts-docs/project/ARCHITECTURE.md P2). A profile that has the row keeps it.
 KEY_DEFAULTS = {'mem_stack': '0x10000000', 'app_pool': '0xCD500000'}
-GPU_TS_VALUE = {'': 0, 'segment': 1, 'submission': 2}   # gpu_timestamps as DM_GAME_GPU_TS_SEGMENT (engine/gfx/nvn/nvn_gpu_ts.h)
+GPU_TS_VALUE = {'': 0, 'segment': 1, 'submission': 2}   # gpu_timestamps as DM_GAME_GPU_TS_SEGMENT (crates/rt-scheduler/src/gpu_timestamps.rs)
 SPARSE_PLAIN_VALUE = {'': 0, 'on': 1, 'off': 2}   # PEANUTS: sparse_plain_all as DM_GAME_SPARSE_PLAIN_ALL (engine/gfx/vk_android/vka_sparse_plain.h sparse_plain_all_default)
 HOST_ON_VALUE = {'': 0, 'on': 1, 'off': 2}   # enc_thread, vconv_range as DM_GAME_ENC_THREAD, DM_GAME_VCONV_RANGE: 0 not set (the host's default, on), 1 on, 2 off (the old path)
 
@@ -334,7 +334,7 @@ def header(g):
     if vcr not in ('', 'on', 'off'): sys.exit(f'{g.id}: vconv_range must be on or off: {vcr}')
     mml = g.get('mem_map_limit', 'on')   # MapPhysicalMemory refused beyond the application pool, as on Horizon (hle_svc.c): on / off
     if mml not in ('on', 'off'): sys.exit(f'{g.id}: mem_map_limit must be on or off: {mml}')
-    gts = g.get('gpu_timestamps', '')   # counter timestamps (nvn_gpu_ts.h): unset = the host's default (segment), segment = the GPU start / end of the segment holding the report, submission = one time per submission
+    gts = g.get('gpu_timestamps', '')   # counter timestamps (rt-scheduler gpu_timestamps.rs): unset = the host's default (segment), segment = the GPU start / end of the segment holding the report, submission = one time per submission
     if gts not in ('', 'submission', 'segment'): sys.exit(f'{g.id}: gpu_timestamps must be submission or segment: {gts}')
     rsub = ' '.join(g.get('romfs_substitute', '').split())   # damaged RomFS files (a .zs that is not a zstd stream) served as another image file (hle_fs.c img_serve; DM_ROMFS_SUBST overrides): <path>=<substitute path> ...
     if any(w.count('=') != 1 or w.startswith(('=', '/')) or w.endswith('=') or '=/' in w for w in rsub.split()): sys.exit(f'{g.id}: romfs_substitute takes <path>=<substitute path> pairs, RomFS paths without a leading /: {rsub}')
@@ -546,7 +546,7 @@ def header(g):
          f'#define DM_GAME_RENDER_COND {int(rcd == "on")}',
          f'#define DM_GAME_TEX_DIRTY_UPLOAD {int(tdu == "on")}',
          f'#define DM_GAME_TEX_SOFT {int(tsf == "on")}',
-         f'#define DM_GAME_GPU_TS_SEGMENT {GPU_TS_VALUE[gts]}',   # nvn_gpu_ts.h: 0 not set (the host's default, segment), 1 segment, 2 submission
+         f'#define DM_GAME_GPU_TS_SEGMENT {GPU_TS_VALUE[gts]}',   # rt-scheduler gpu_timestamps.rs: 0 not set (the host's default, segment), 1 segment, 2 submission
          f'#define DM_GAME_VCONV_RANGE {HOST_ON_VALUE[vcr]}',   # nvn_mtl.m vc_on: 0 not set (the host's default, on), 1 on, 2 off
          f'#define DM_GAME_AVC_LOW_LATENCY {int(avl == "on")}',   # PEANUTS
          f'#define DM_GAME_AUDIO_CLOCK_OWN {int(auc == "own")}',   # PEANUTS

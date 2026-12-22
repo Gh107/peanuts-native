@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	nvn_gpu_ts_from_name			moved	crates/rt-scheduler/src/gpu_timestamps.rs::gpu_ts_mode	crates/rt-scheduler/src/gpu_timestamps.rs::the_switch_wins_over_the_profile_and_segment_is_the_default	The mode carries the name.
+function	nvn_gpu_ts_segment			moved	crates/rt-scheduler/src/gpu_timestamps.rs::pn_sched_gpu_ts_mode	crates/rt-scheduler/src/gpu_timestamps.rs::the_switch_wins_over_the_profile_and_segment_is_the_default	
+function	nvn_report_value_ts			moved	crates/rt-scheduler/src/gpu_timestamps.rs::pn_sched_report_value_ts	crates/rt-scheduler/src/gpu_timestamps.rs::value_reports_carry_a_time_with_1_only	

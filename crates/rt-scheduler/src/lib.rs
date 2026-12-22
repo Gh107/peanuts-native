@@ -5,7 +5,8 @@
 //
 // The decisions behind the runtime's threads and clocks. Mirrored from inline C: the audio
 // renderer's update and catch-up rule and its update boost (engine/host/hle_audren.c) and the stall
-// watchdog's look and episode rule (engine/gfx/vk_android/vka_dev.c). New, with no C counterpart
+// watchdog's look and episode rule (engine/gfx/vk_android/vka_dev.c). Moved from C: a present's slot
+// and what GPU timestamps hold. New, with no C counterpart
 // yet: the output's block queue depth (engine/host/hle_audio.c keeps a fixed one) and underrun
 // concealment (hle_audio.c zero-fills). The C side keeps the threads, locks, waits and calls, and
 // asks here: first as a shadow next to its own decisions, compared, then in their place.
@@ -13,6 +14,8 @@
 pub mod audio;
 pub mod conceal;
 pub mod gpu_floor;
+pub mod gpu_timestamps;
+pub mod present;
 pub mod watchdog;
 
 pub use audio::{
@@ -38,6 +41,12 @@ pub use gpu_floor::{
     pn_sched_gpu_floor_take_stats, pn_sched_gpu_floor_trimmed_present_avg_ms,
     trimmed_present_avg_ms,
 };
+pub use gpu_timestamps::{
+    PN_GPU_TS_PROFILE_SEGMENT, PN_GPU_TS_PROFILE_SUBMISSION, PnGpuTsMode,
+    pn_sched_gpu_ticks_from_ns, pn_sched_gpu_ticks_to_ns, pn_sched_gpu_ts_mode,
+    pn_sched_report_value_ts,
+};
+pub use present::{PnPresentPace, pn_sched_present_pace, present_pace};
 pub use watchdog::{
     PN_WATCHDOG_DEFAULT_PERIOD_MS, PN_WATCHDOG_FAST_SLICE_MS, PN_WATCHDOG_IDLE_SLICE_MS,
     PnWatchdog, PnWatchdogAction, PnWatchdogInput, pn_sched_watchdog_look,
