@@ -54,6 +54,7 @@ public final class GameHelp {
         m.put("Second screen", "Whether the companion shows on the second screen while the game runs.");
         // Saves
         m.put("Back up saves", "Copies the save into a backup you can bring back. The game and its save stay as they are.");
+        m.put("Export save as .zip", "Saves a copy of the save as one .zip, in a place you pick. Import save brings it back, on this device or another.");
         m.put("Restore saves", "Brings back a backup. The save you have now is backed up first.");
         m.put("Import save", "Takes a save from a .zip or a folder. The save you have now is backed up first.");
         m.put("Copy to another user", "Gives this save to another user of this device. Their save is backed up first.");
@@ -86,7 +87,7 @@ public final class GameHelp {
 
     /** Rows that do something (a backup, a build, a share), whose value line says what they do rather than how they are set: the second screen shows no "Now" for them */
     private static final java.util.Set<String> ACTIONS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "Back up saves", "Restore saves", "Import save", "Copy to another user", "Delete save data", "Prepare again", "Preparing",
+            "Back up saves", "Export save as .zip", "Restore saves", "Import save", "Copy to another user", "Delete save data", "Prepare again", "Preparing",
             "Export pack…", "Import pack…", "Install from file", "Folders", "Add to home screen", "Try again", "Share log…", "Share log", "Share build log"));
 
     /** Whether the row does something rather than hold a setting */

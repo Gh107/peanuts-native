@@ -24,21 +24,23 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * A game's Back up saves / Restore saves… / Import save… (its Manage sheet), over SaveStore. The save folder is the one the game's next start uses (Folders.save:
+ * A game's Back up saves / Export save as .zip / Restore saves… / Import save… (its Manage sheet), over SaveStore. The save folder is the one the game's next start uses (Folders.save:
  * the app's saves/&lt;id&gt;, the old default beside the game until it is copied in, or the picked one). Each refuses while a game runs (the :game process is
  * alive): the host may be writing the save. While one works, Play waits for it (busy). Nothing here deletes a backup.
  * <ul>
  * <li><b>Back up</b>: to &lt;Switch2&gt;/save-backups/&lt;id&gt;/ on shared storage when the app may write there (All files access), so backups outlive an uninstall.
  *     Otherwise, or when that folder is in app storage (a game copied into the app, a .nup used where it is), the verified backup is made in the app's own
  *     save-backups/&lt;id&gt; and exported as one .zip to a place the user picks (ACTION_CREATE_DOCUMENT), read back and checked (SaveZip).</li>
+ * <li><b>Export</b>: the save as one .zip to a place the user picks, whatever Back up does. The verified copy it is written from is made in app storage
+ *     (save-export/&lt;id&gt;) and removed afterwards: it is no backup, and Restore does not list it.</li>
  * <li><b>Restore</b> lists the backups the app can see: the shared folder's (with All files access) and the app's own; Import save… is offered there too.</li>
- * <li><b>Import</b> takes a .zip (from Back up saves, or a zip of a save folder) or a folder, both through the provider (ContentResolver streams, no /storage path),
+ * <li><b>Import</b> takes a .zip (from Export save as .zip or Back up saves, or a zip of a save folder) or a folder, both through the provider (ContentResolver streams, no /storage path),
  *     unpacked or copied into a staging folder in app storage (zip slip refused), then restored from as a backup is (SaveStore.restore: its manifest checked when
  *     it has one, the current save backed up first, the swap); the staging folder is removed afterwards.</li>
  * </ul>
  */
 final class SaveUi {
-    static final int PICK_IMPORT_ZIP = 30, PICK_IMPORT_DIR = 31, CREATE_EXPORT = 32;
+    static final int PICK_IMPORT_ZIP = 30, PICK_IMPORT_DIR = 31, CREATE_EXPORT = 32, CREATE_ZIP = 33;
     private static final Set<String> busy = new HashSet<>();
     private static Game pendingFor;
 
@@ -118,11 +120,7 @@ final class SaveUi {
         File save = UserSaves.save(a, g);   // the picked user's save
         if (!hasSave(save)) { a.error(UserSaves.noSave(a, g) + " yet: nothing to back up."); return; }   // UserSaves.noSave (upstream: g.name + " has no save")
         if (exports(a, g)) {   // the picker first: the backup is made when the user has said where its zip goes
-            pendingFor = g;
-            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
-                    .putExtra(Intent.EXTRA_TITLE, UserSaves.zipName(a, g, stamp()));   // the user's name in it (upstream: SaveZip.zipName(g.titleId, stamp()))
-            dev.peanuts.ui.Toasts.makeText(a, "Pick where the backup goes (a .zip)", Toast.LENGTH_LONG).show();
-            a.startActivityForResult(i, CREATE_EXPORT);
+            pickZip(a, g, "Pick where the backup goes (a .zip)", CREATE_EXPORT);
             return;
         }
         File to = backups(g);
@@ -132,6 +130,22 @@ final class SaveUi {
             Ui.explain(a, "Saves backed up", b.files + " files, " + SaveStore.size(b.bytes) + (b.device ? ", with the device save" : "") + ", checked file by file. "
                     + "The app never deletes a backup.", b.dir.getPath()).setPositiveButton("OK", null).show();
         });
+    }
+
+    /** Export save as .zip: always a zip to a place the user picks, also when Back up saves writes to the shared folder */
+    static void exportZip(MainActivity a, Game g) {
+        if (!ready(a, g, "export the save")) return;
+        if (!hasSave(UserSaves.save(a, g))) { a.error(UserSaves.noSave(a, g) + " yet: nothing to export."); return; }
+        pickZip(a, g, "Pick where the .zip goes", CREATE_ZIP);
+    }
+
+    /** The system picker for a new zip; documentResult writes it */
+    private static void pickZip(MainActivity a, Game g, String hint, int request) {
+        pendingFor = g;
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
+                .putExtra(Intent.EXTRA_TITLE, UserSaves.zipName(a, g, stamp()));   // the user's name in it (upstream: SaveZip.zipName(g.titleId, stamp()))
+        dev.peanuts.ui.Toasts.makeText(a, hint, Toast.LENGTH_LONG).show();
+        a.startActivityForResult(i, request);
     }
 
     // Delete save data (the game page's Saves tab). The save is backed up first, checked, where Back up saves puts its copies (or in app
@@ -180,35 +194,43 @@ final class SaveUi {
     }
 
 
-    /** The backup made in app storage, then written as a zip to the picked document, read back and checked */
-    private static void exportTo(MainActivity a, Game g, Uri doc) {
-        if (!ready(a, g, "back up")) return;
+    /** The backup made in app storage, then written as a zip to the picked document, read back and checked. keep: the backup stays (Back up saves), else it goes */
+    private static void exportTo(MainActivity a, Game g, Uri doc, boolean keep) {
+        if (!ready(a, g, keep ? "back up" : "export the save")) return;
         File save = UserSaves.save(a, g);   // the picked user's save
         ContentResolver cr = a.getContentResolver();
-        run(a, g, "Backing up " + UserSaves.saveOf(a, g, "save") + "…", () -> {   // whose
-            SaveStore.Backup b = (SaveStore.Backup) UserSaves.locked(a, g, save, () -> SaveStore.backup(save, appBackups(a, g), stamp()));   // the game's lock for another user's
-            try (OutputStream o = cr.openOutputStream(doc, "wt")) {
-                if (o == null) throw new IOException("the picked place gave nothing to write to");
-                SaveZip.write(b.dir, o);
-            }
-            String bad;
-            try (InputStream in = cr.openInputStream(doc)) {
-                if (in == null) throw new IOException("the zip cannot be read back");
-                bad = SaveZip.check(in, b.dir);
-            }
-            if (bad != null) throw new IOException("the zip does not match the backup (" + bad + ")");
-            return b;
+        File to = keep ? appBackups(a, g) : new File(AppStorage.root(a), "save-export/" + g.titleId);   // a folder for each game: busy keeps two exports of one apart
+        run(a, g, (keep ? "Backing up " : "Exporting ") + UserSaves.saveOf(a, g, "save") + "…", () -> {   // whose
+            if (keep) return writeZip(a, g, save, to, cr, doc);
+            SaveStore.deleteTree(to);   // a copy left there when the app was stopped during an export
+            try { return writeZip(a, g, save, to, cr, doc); } finally { SaveStore.deleteTree(to); }
         }, (r, err) -> {
             if (err != null) {
-                Ui.explain(a, "Backup not exported", "The zip could not be written or did not check out. The save was only read, never changed.", err + "\nZip: " + doc)
-                        .setPositiveButton("OK", null).show();
+                Ui.explain(a, keep ? "Backup not exported" : "Save not exported", "The zip could not be written or did not check out: do not rely on it. The save was only read, never changed.",
+                        err + "\nZip: " + doc).setPositiveButton("OK", null).show();
                 return;
             }
             SaveStore.Backup b = (SaveStore.Backup) r;
-            Ui.explain(a, "Saves backed up", b.files + " files, " + SaveStore.size(b.bytes) + (b.device ? ", with the device save" : "") + ", in the zip you picked, checked "
-                    + "file by file. Import save… brings it back. A copy stays in the app (Restore saves lists it).", "Zip: " + doc + "\nIn the app: " + b.dir)
+            Ui.explain(a, keep ? "Saves backed up" : "Save exported", b.files + " files, " + SaveStore.size(b.bytes) + (b.device ? ", with the device save" : "") + ", in the zip you picked, checked "
+                    + "file by file. Import save… brings it back." + (keep ? " A copy stays in the app (Restore saves lists it)." : ""), "Zip: " + doc + (keep ? "\nIn the app: " + b.dir : ""))
                     .setPositiveButton("OK", null).show();
         });
+    }
+
+    /** exportTo's work: the verified copy in to, its zip in doc, and the zip checked against the copy */
+    private static SaveStore.Backup writeZip(MainActivity a, Game g, File save, File to, ContentResolver cr, Uri doc) throws IOException {
+        SaveStore.Backup b = (SaveStore.Backup) UserSaves.locked(a, g, save, () -> SaveStore.backup(save, to, stamp()));   // the game's lock for another user's
+        try (OutputStream o = cr.openOutputStream(doc, "wt")) {
+            if (o == null) throw new IOException("the picked place gave nothing to write to");
+            SaveZip.write(b.dir, o);
+        }
+        String bad;
+        try (InputStream in = cr.openInputStream(doc)) {
+            if (in == null) throw new IOException("the zip cannot be read back");
+            bad = SaveZip.check(in, b.dir);
+        }
+        if (bad != null) throw new IOException("the zip does not match the backup (" + bad + ")");
+        return b;
     }
 
     /** Restore saves…: the backups the app can see (the shared folder's with All files access, the app's own), newest first, and Import save… */
@@ -237,7 +259,7 @@ final class SaveUi {
     static void importPick(MainActivity a, Game g) {
         if (!ready(a, g, "import")) return;
         new dev.peanuts.ui.Sheet(a).setTitle("Import " + UserSaves.saveOf(a, g, "save") + " from")   // whose
-                .setItems(new String[] {"A .zip (from Back up saves, or a zipped save folder)", "A save folder"}, (d, w) -> {
+                .setItems(new String[] {"A .zip (exported by the app, or a zipped save folder)", "A save folder"}, (d, w) -> {
                     pendingFor = g;
                     if (w == 0) {
                         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
@@ -250,13 +272,13 @@ final class SaveUi {
                 .setNegativeButton("Cancel", null).show();
     }
 
-    /** MainActivity.onActivityResult: the documents of Back up saves (export) and Import save… */
+    /** MainActivity.onActivityResult: the documents of Back up saves (export), Export save as .zip and Import save… */
     static boolean documentResult(MainActivity a, int request, Uri doc) {
-        if (request != PICK_IMPORT_ZIP && request != PICK_IMPORT_DIR && request != CREATE_EXPORT) return false;
+        if (request != PICK_IMPORT_ZIP && request != PICK_IMPORT_DIR && request != CREATE_EXPORT && request != CREATE_ZIP) return false;
         Game g = pendingFor;
         pendingFor = null;
         if (g == null) return true;
-        if (request == CREATE_EXPORT) exportTo(a, g, doc);
+        if (request == CREATE_EXPORT || request == CREATE_ZIP) exportTo(a, g, doc, request == CREATE_EXPORT);
         else stage(a, g, doc, request == PICK_IMPORT_DIR);
         return true;
     }

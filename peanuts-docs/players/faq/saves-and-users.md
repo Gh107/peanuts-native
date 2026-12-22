@@ -11,8 +11,10 @@ Saves are in the app's own storage, under `saves/<title ID>`. The game's page â€
 the rows for it:
 
 - **Back up saves** copies the save into a backup you can bring back. The row says where the backups go (next question).
+- **Export save as .zip** saves a copy of the save as one `.zip` in a place you pick, for another device or your own files. **Import save** takes
+  it back. The app keeps no copy of its own, so **Restore saves** does not list it.
 - **Restore saves** brings back a backup.
-- **Import save** takes a save from **A .zip (from Back up saves, or a zipped save folder)** or **A save folder**.
+- **Import save** takes a save from **A .zip (exported by the app, or a zipped save folder)** or **A save folder**.
 - **Copy to another user** gives the save to another user (see [below](#how-do-a-games-saves-work-with-several-users)).
 - **Delete save data** deletes the save, so the game starts from the beginning.
 
@@ -54,7 +56,7 @@ Beside each save the app keeps working files that a sync app should leave out: `
 ### Where do backups go, and do they stay when I uninstall the app?
 
 **Back up saves** says where under its name. When the app can write to its shared folder, the backups go there, a folder for each game, and
-they stay when the app is uninstalled. Otherwise **Back up saves** makes a `.zip` in a place you pick, which stays too. The save itself is in
+they stay when the app is uninstalled. Otherwise **Back up saves** makes a `.zip` in a place you pick, which stays too. **Export save as .zip** always does. The save itself is in
 the app's storage, which Android removes with the app: back it up before you uninstall, or keep every save in a
 [saves folder](#can-i-keep-every-games-save-in-one-folder-for-a-sync-app).
 

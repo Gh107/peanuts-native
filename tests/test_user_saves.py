@@ -53,7 +53,12 @@ class SaveUiTakesThePickedUser(unittest.TestCase):
             if 'SaveStore.backup' in line or 'SaveStore.restore' in line:
                 self.assertIn('UserSaves.locked(a, g, save, () -> SaveStore.', line)
         export = self.src[self.src.index('private static void exportTo'):self.src.index('static void restoreList')]
-        self.assertIn('UserSaves.locked(a, g, save, () -> SaveStore.backup(save, appBackups(a, g), stamp()))', export)
+        self.assertIn('UserSaves.locked(a, g, save, () -> SaveStore.backup(save, to, stamp()))', export)
+        # Back up saves keeps its copy with the app's backups; Export save as .zip makes its own elsewhere and removes it, also when the zip fails
+        self.assertIn('File to = keep ? appBackups(a, g) : new File(AppStorage.root(a), "save-export/" + g.titleId);', export)
+        self.assertIn('if (keep) return writeZip(a, g, save, to, cr, doc);', export)
+        self.assertIn('finally { SaveStore.deleteTree(to); }', export)
+        self.assertIn('exportTo(a, g, doc, request == CREATE_EXPORT);', self.src)
         delete = self.src[self.src.index('static void delete(MainActivity a, Game g)'):self.src.index('private static void wipe')]
         self.assertIn('UserSaves.locked(a, g, save, () -> {', delete)
 
@@ -86,7 +91,7 @@ class Hooks(unittest.TestCase):
         src = read('MainActivity.java')
         tab = src[src.index('void gameTab(LinearLayout content, Game g, boolean savesTab)'):]
         tab = tab[:tab.index('            return;\n        }')]
-        order = ['UserSaves.picker(this, content, g);', 'LinearLayout saves = Ui.add(content, Ui.listCard(this), 16);', '"Import save"',
+        order = ['UserSaves.picker(this, content, g);', 'LinearLayout saves = Ui.add(content, Ui.listCard(this), 16);', '"Export save as .zip"', '"Import save"',
                  'UserSaves.copyRow(this, saves, g);', '"Delete save data"', 'File save = UserSaves.save(this, g);', 'UserSaves.where(where, g);']
         at = [tab.index(s) for s in order]
         self.assertEqual(at, sorted(at), list(zip(order, at)))

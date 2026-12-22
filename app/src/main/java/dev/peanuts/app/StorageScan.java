@@ -23,7 +23,7 @@ import java.util.Set;
  *     no-backup folder). Nothing else in those folders is listed, whatever it is.</li>
  * <li>Saves are never listed or deleted: {@link #refuse} turns down any path that is a save root, lies inside one, holds one, or sits beside one with its name as a
  *     prefix (the save's working siblings: &lt;save&gt;.lock, _device, .restore, .pend1 …). The save roots are the fixed ones of {@link Roots} (saves/, save/,
- *     save-backups/, save-import/) and every save folder the caller adds (picked ones, the old defaults). It is checked when an item is listed and again right before it
+ *     save-backups/, save-import/, save-export/) and every save folder the caller adds (picked ones, the old defaults). It is checked when an item is listed and again right before it
  *     is deleted.</li>
  * <li>The pack of a listed game and the shader library it plays are not offered; {@link #gameData} lists them for one game when the player asks for exactly that.</li>
  * </ul>
@@ -75,7 +75,7 @@ final class StorageScan {
             this.ext = ext; this.files = files; this.cache = cache; this.noBackup = noBackup;
             for (File r : new File[] {ext, files}) {
                 if (r == null) continue;
-                for (String n : new String[] {"saves", "save", "save-backups", "save-import"}) saves.add(new File(r, n));
+                for (String n : new String[] {"saves", "save", "save-backups", "save-import", "save-export"}) saves.add(new File(r, n));
             }
         }
         /** A save folder elsewhere (picked in Folders, an older default): it, its insides and its siblings named after it are protected too */
