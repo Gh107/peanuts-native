@@ -53,6 +53,7 @@ public final class GameAreasJvmTest {
         eq("options/Game options/cartridge", GameAreas.place("Switch 2 Edition", null, "🎮"));
         eq("options/Game options/language", GameAreas.place("Game language", "Game options", "🌐"));
         eq("saves/Saves/save-up", GameAreas.place("Back up saves", null, "💾"));
+        eq("saves/Saves/pack-out", GameAreas.place("Export save as .zip", null, "📤"));
         eq("saves/Saves/users", GameAreas.place("Copy to another user", null, ""));
         eq("build/Prepare/prism", GameAreas.place("Prepare again", "Pack", "🔁"));   // upstream's Prepare rows in the Build area
         eq("build/Prepare/hourglass", GameAreas.place("Preparing", "Pack", "⏳"));

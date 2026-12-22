@@ -56,6 +56,7 @@ public final class StorageScanJvmTest {
         check(StorageScan.refuse(r, new File(ext, "save-backups/" + A)) != null, "a backup");
         check(StorageScan.refuse(r, new File(files, "save")) != null, "the legacy private save");
         check(StorageScan.refuse(r, new File(ext, "save-import/x")) != null, "a save being imported");
+        check(StorageScan.refuse(r, new File(ext, "save-export/x")) != null, "a save being exported");
         check(StorageScan.refuse(r, new File(ext, "saves/" + A + "_device")) != null, "the device save");
         check(StorageScan.refuse(r, new File(ext, "temp/" + D)) != null, "a folder holding a picked save");
         check(StorageScan.refuse(r, new File(ext, "custom")) != null, "the folder holding a picked save");
