@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	check_all			gone			replaced by the tests in crates/rt-texture/src/live_images.rs, the same cases in Rust
+function	main			gone			replaced by the tests in crates/rt-texture/src/live_images.rs, the same cases in Rust
+function	rnd			gone			replaced by the tests in crates/rt-texture/src/live_images.rs, the same cases in Rust

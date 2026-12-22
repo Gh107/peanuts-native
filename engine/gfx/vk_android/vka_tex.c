@@ -212,32 +212,30 @@ void vka_img_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect,
 
 // ---------- Images by serial ----------
 typedef struct view_ent { struct view_ent *next; VkImageView v; VkFormat f; VkImageViewType t; VkImageAspectFlags asp; uint32_t l0, nl, a0, na; VkComponentMapping swz; } view_ent;
-#define VKA_SMAP_IM vka_img
-#include "vka_smap.h"
-static vksm g_smap;   // (under g_tmu) texture serial -> image; the entry's im NULL = a texture that has no image (format refused)
-static vka_img **g_live; static int g_nlive, g_livecap; static uint64_t g_live_gen;   // g_live_gen: raised when an image joins or leaves g_live (vka_tex_prepare's sorted list)
-// Live images (2026-11-10): the list (g_live), each image's place in it and chains by storage address (vka_livemap.h). A new texture looked for an image of its storage and
+typedef const PnTexMapEnt smap_ent;
+static PnTexMap g_smap;   // (under g_tmu) texture serial -> image; the entry's im NULL = a texture that has no image (format refused)
+static PnTexLive g_lv; static uint64_t g_live_gen;   // g_live_gen: raised when an image joins or leaves g_live (vka_tex_prepare's sorted list)
+// Live images (2026-11-10): the list (g_live), each image's place in it and chains by storage address (rt-texture live_images.rs). A new texture looked for an image of its storage and
 // shape (vka_tex_get, same_shape) and for a GPU-written image over its storage (gpu_image_over) by walking every live image, and an image that went was looked for in the list
 // the same way: Mario Kart World's race starts make 750-1,100 textures in one frame beside 2,600 live images, 2-6 million image reads, in frames where the replay thread
 // spent 160-217 ms of its own CPU time (phone, Adreno 840 at a heat-capped 2.2 GHz; the walks' share was not measured: the [longframe] line's "new images" says it now)
-#define VKA_LIVE_T vka_img
-#include "vka_livemap.h"
-static vkl_index g_lvx;   // (under g_tmu)
-static void live_add(vka_img *im) { if (vkl_add(&g_live, &g_nlive, &g_livecap, &g_lvx, im)) g_live_gen++; }   // caller holds g_tmu
-static void live_del(vka_img *im) { if (vkl_del(g_live, &g_nlive, &g_lvx, im)) g_live_gen++; }                // caller holds g_tmu; nothing when im is not live
-static vka_img *live_first(const uint8_t *mem, int *k) { return vkl_first(g_live, g_nlive, &g_lvx, mem, k); }   // the live images whose storage starts at mem: the first, then live_next
-static vka_img *live_next(const vka_img *im, const uint8_t *mem, int *k) { return vkl_next(g_live, g_nlive, &g_lvx, im, mem, k); }
-static vksm g_cpuw;   // (under g_tmu) serials the CPU wrote before their image existed (a set: vksm with no images)
+#define g_live (g_lv.v)      // (under g_tmu)
+#define g_nlive (g_lv.n)
+static void live_add(vka_img *im) { if (pn_tex_live_add(&g_lv, im, im->mem)) g_live_gen++; }   // caller holds g_tmu
+static void live_del(vka_img *im) { if (pn_tex_live_del(&g_lv, im)) g_live_gen++; }                // caller holds g_tmu; nothing when im is not live
+static vka_img *live_first(const uint8_t *mem, int *k) { return pn_tex_live_first(&g_lv, mem, k); }   // the live images whose storage starts at mem: the first, then live_next
+static vka_img *live_next(const vka_img *im, const uint8_t *mem, int *k) { return pn_tex_live_next(&g_lv, im, mem, k); }
+static PnTexMap g_cpuw;   // (under g_tmu) serials the CPU wrote before their image existed (a set: a map with no images)
 static pthread_mutex_t g_tmu = PTHREAD_MUTEX_INITIALIZER;
 // Texture follow (pn_texture.h / rt-texture::texfollow): DM_VK_TEX_FOLLOW, GPU-written ranges, epoch and counters. g_tfcpuw: serials g_cpuw holds through the
 // follow rule's flush mark (their image follows with the rule's checks: vka_img.tf). All under g_tmu except the mode
-static vksm g_tfcpuw; static PnTexGwr *g_tfgw; static uint64_t g_tf_epoch, g_tf_n[PN_TF_N];
+static PnTexMap g_tfcpuw; static PnTexGwr *g_tfgw; static uint64_t g_tf_epoch, g_tf_n[PN_TF_N];
 static _Thread_local int g_tf_first, g_tf_empty, g_tf_rule, g_tf_rkey;   // storage_mode's answer for the texture it decided: tracked by the follow rule's first-use path / its storage all zero then /
                                                                          // tracked by the rule alone (pn_tex_tf_takes: vka_img.tf) / the profile key the rule stood in for is set (vka_img.tf_key)
 int nvn_tex_follow(void) { return pn_tex_tf_mode((int)TEX_LIVE_U32(tex_follow_mode, 1u)); }   // on for every game (0: the old path, the profile keys alone; hle_nvn.c reads it too: its weak default says 0 on the other hosts)
 // Mode 0's own paths (a key's or WriteTexels' CPU-write mark, a CPU write over a live image, WriteTexels ending its tracking) take a texture back from the rule: from then on it
 // is mode 0's, so the rule decides neither its uploads nor its write-back (pn_tex_tf_wb_tracked). Caller holds g_tmu
-static void tf_mark_mode0(uint64_t serial) { vksm_del(&g_tfcpuw, serial); }   // a mark in g_cpuw of mode 0's own: no longer the rule's alone
+static void tf_mark_mode0(uint64_t serial) { pn_tex_map_del(&g_tfcpuw, serial); }   // a mark in g_cpuw of mode 0's own: no longer the rule's alone
 static void tf_img_mode0(vka_img *im) { if (im->par) im = im->par; im->tf = 0; }   // tracked through mode 0's path from now on (vka_img.tf_key no longer needed)
 static void tf_img_untracked(vka_img *im) { im->tf = im->tf_key = 0; }   // no longer tracked, as in mode 0
 // PEANUTS: highest fence whose recording has begun, under g_tmu. An upload or region copy at prepare can use
@@ -312,18 +310,19 @@ void vka_tex_alias_stats(char *b, size_t n) {
 }
 // PEANUTS(upstream-candidate): a removed mapping invalidates the memo entries for its serial's bucket.
 // Image replacement and retirement still invalidate every bucket, since an image can have several serials.
-static vksm_epochs g_tmap_gen;
+static PnTexMapEpochs g_tmap_gen;
+static inline int map_stamp_valid(PnTexMapStamp s) { return s.value == atomic_load_explicit(&g_tmap_gen.n[s.bucket], memory_order_acquire); }   // (without the lock)
 static _Atomic uint32_t g_tgen, *g_tver, *g_sver;   // the recording thread's view memo: see unref_locked
 static _Atomic uint8_t *g_tisbuf;                   // per texture ID: registered as a buffer texture (vka_tex_id_is_buffer)
-static smap_ent *map_get(uint64_t s) { return vksm_get(&g_smap, s); }
-static void map_put(uint64_t s, vka_img *im) { vksm_put(&g_smap, s, im); }   // (no memory for a new key: the texture has no entry, so its next lookup makes its image again; the old image goes when its refs do)
+static smap_ent *map_get(uint64_t s) { return pn_tex_map_get(&g_smap, s); }
+static void map_put(uint64_t s, vka_img *im) { pn_tex_map_put(&g_smap, s, im); }   // (no memory for a new key: the texture has no entry, so its next lookup makes its image again; the old image goes when its refs do)
 static void map_del(uint64_t s) {   // PEANUTS(upstream-candidate)
-    vksm_del_scoped(&g_smap, g_tmap_gen, s);
+    pn_tex_map_del_stamped(&g_smap, &g_tmap_gen, s);
 }
-static void map_del_im(vka_img *im) { if (im && vksm_del_im(&g_smap, im)) atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release); }
+static void map_del_im(vka_img *im) { if (im && pn_tex_map_del_im(&g_smap, im)) atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release); }
 static int cpuw_take(uint64_t s, int add) {   // add: insert; else: remove and say whether it was there
-    if (add) { vksm_put(&g_cpuw, s, NULL); return 0; }
-    return vksm_del(&g_cpuw, s);
+    if (add) { pn_tex_map_put(&g_cpuw, s, NULL); return 0; }
+    return pn_tex_map_del(&g_cpuw, s);
 }
 
 static void img_destroy(void *arg) {
@@ -2686,7 +2685,7 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
             t_new = now_ns();
             linger_prune_locked();   // PEANUTS: lingering images past their frames go (linger_keep)
             vka_tex_prune_locked();
-            int cw = cpuw_take(t->serial, 0), tfcw = vksm_del(&g_tfcpuw, t->serial);   // (tfcw: the follow rule's flush mark put it in g_cpuw)
+            int cw = cpuw_take(t->serial, 0), tfcw = pn_tex_map_del(&g_tfcpuw, t->serial);   // (tfcw: the follow rule's flush mark put it in g_cpuw)
             mode = first_mode(t, &f, cw, tfcw);
             tf_new = mode == ST_TRACK && g_tf_rule;   // (the rule alone tracks it: pn_tex_tf_takes)
             soft = !base && soft_want(t, &f, mode);
@@ -3470,7 +3469,7 @@ void gpb_tex_release(tex_t *t) {
     if (pn_mem_if_census_len(g_ifam)) pn_mem_if_del(g_ifam, t->serial);   // image families: its description goes (its image keeps the allocation until it goes)
     smap_ent *e = map_get(t->serial); vka_img *im = e ? e->im : NULL;
     if (e) map_del(t->serial);
-    cpuw_take(t->serial, 0); vksm_del(&g_tfcpuw, t->serial);
+    cpuw_take(t->serial, 0); pn_tex_map_del(&g_tfcpuw, t->serial);
     if (im && !linger_keep(im, t)) unref_locked(im);   // PEANUTS: a GPU-drawn image lingers (linger_keep)
     pthread_mutex_unlock(&g_tmu);
 }
@@ -4015,7 +4014,7 @@ void gpb_tex_flushed(const tex_t *t) {
     if (why) {
         uint64_t k = g_tf_n[PN_TF_FLUSH_GPU]++;
         if (k < 8) VLOG("texture follow: serial %llu %ux%u format %#x flushed by the CPU, not uploaded: %s (%llu so far)", (unsigned long long)t->serial, t->d.width, t->d.height, t->d.format, why, (unsigned long long)k + 1);
-    } else if (!e) { cpuw_take(t->serial, 1); vksm_put(&g_tfcpuw, t->serial, NULL); g_tf_n[PN_TF_FLUSH_NEW]++; }
+    } else if (!e) { cpuw_take(t->serial, 1); pn_tex_map_put(&g_tfcpuw, t->serial, NULL); g_tf_n[PN_TF_FLUSH_NEW]++; }
     else if (im) {
         if (pn_tex_tf_flush_takes(top->track)) top->tf = 1;   // (an image mode 0 tracks already stays mode 0's: pn_tex_tf_flush_takes)
         if (top->tf && DM_GAME_TEX_FLUSH_UPLOAD) top->tf_key = 1;   // (mode 2: in place of tex_flush_upload's mark, which mode 0 tracks it with)
@@ -4776,7 +4775,7 @@ static int slot_put_locked(int b, int id, VkImageView v, uint64_t serial, int wh
 }
 // ---------- Per-draw lookups (vka_draw.c) ----------
 // A shader's binding names the shape it samples (dim: SPIR-V Dim, array, multisample, sampled type): the view is made in that shape when the image allows it, else none
-static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage, vka_img **imo, VkFormat force, VkFormat *actual, vksm_stamp *stamp, vka_draw_source *source);   // PEANUTS
+static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage, vka_img **imo, VkFormat force, VkFormat *actual, PnTexMapStamp *stamp, vka_draw_source *source);   // PEANUTS
 static VkImageView checked_view(VkImageView v) {
     MEM_SH(if (v && !pn_mem_sh_use((uint64_t)(uintptr_t)v, vka_retire_fence()) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime)) v = VK_NULL_HANDLE);
     return v;
@@ -4802,17 +4801,17 @@ int vka_tex_id_in_pass(int id) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
-typedef struct { int id; uint8_t dim; uint32_t ver, gen; vka_img *im; VkImageView v; VkFormat fmt; vksm_stamp stamp; } vmemo;   // PEANUTS: keep the view's resolved format with its handle
+typedef struct { int id; uint8_t dim; uint32_t ver, gen; vka_img *im; VkImageView v; VkFormat fmt; PnTexMapStamp stamp; } vmemo;   // PEANUTS: keep the view's resolved format with its handle
 static vmemo g_vm[8192];   // PEANUTS
 static inline vmemo *vm_slot(int id, uint8_t dim) { return &g_vm[(((unsigned)id * 2654435761u) ^ ((unsigned)dim * 40503u)) & 8191]; }   // PEANUTS
 static inline int vm_hit(const vmemo *m, int id, uint8_t dim) {
-    return m->id == id && m->dim == dim && g_tver && m->ver == atomic_load_explicit(&g_tver[id], memory_order_acquire) && m->gen == atomic_load_explicit(&g_tgen, memory_order_acquire) && vksm_stamp_valid(g_tmap_gen, m->stamp) && !in_fb(m->im);   // PEANUTS(upstream-candidate)
+    return m->id == id && m->dim == dim && g_tver && m->ver == atomic_load_explicit(&g_tver[id], memory_order_acquire) && m->gen == atomic_load_explicit(&g_tgen, memory_order_acquire) && map_stamp_valid(m->stamp) && !in_fb(m->im);   // PEANUTS(upstream-candidate)
 }
 int vka_tex_id_in_pass_rec(int id, uint8_t dim) {
     if (!g_nfb || id <= 0) return 0;
     if (id < (1 << 20) && TEX_LIVE_BOOL(tex_memo, 1)) {
         const vmemo *m = vm_slot(id, dim);
-        if (m->id == id && m->dim == dim && g_tver && m->ver == atomic_load_explicit(&g_tver[id], memory_order_acquire) && m->gen == atomic_load_explicit(&g_tgen, memory_order_acquire) && vksm_stamp_valid(g_tmap_gen, m->stamp) && m->im)   // PEANUTS(upstream-candidate)
+        if (m->id == id && m->dim == dim && g_tver && m->ver == atomic_load_explicit(&g_tver[id], memory_order_acquire) && m->gen == atomic_load_explicit(&g_tgen, memory_order_acquire) && map_stamp_valid(m->stamp) && m->im)   // PEANUTS(upstream-candidate)
             return in_fb(m->im) ? (m->im->f.kind >= 3 ? 2 : 1) : 0;
     }
     return vka_tex_id_in_pass(id);
@@ -4833,7 +4832,7 @@ VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int sto
         return m->v;
     }
     uint32_t gen = atomic_load_explicit(&g_tgen, memory_order_acquire), ver = g_tver ? atomic_load_explicit(&g_tver[id], memory_order_acquire) : 0;
-    vksm_stamp stamp = {0}; VkFormat fmt = VK_FORMAT_UNDEFINED; vka_img *im = NULL; VkImageView v = id_view(id, cb, dim, 0, &im, VK_FORMAT_UNDEFINED, &fmt, &stamp, NULL);   // PEANUTS(upstream-candidate)
+    PnTexMapStamp stamp = {0}; VkFormat fmt = VK_FORMAT_UNDEFINED; vka_img *im = NULL; VkImageView v = id_view(id, cb, dim, 0, &im, VK_FORMAT_UNDEFINED, &fmt, &stamp, NULL);   // PEANUTS(upstream-candidate)
     uint64_t fence = vka_retire_fence();
     MEM_SH(if (v && !pn_mem_sh_use((uint64_t)(uintptr_t)v, fence) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime)) { m->id = 0; return VK_NULL_HANDLE; });
     if (im) {
@@ -4857,7 +4856,7 @@ int vka_tex_id_pending_rec(int id, uint8_t dim) {   // 0 at once when the memo h
 }
 // PEANUTS begin: per-submission premake memo for DM_VK_TABLE_PREMAKE (vka_draw.c make_images). Once (id, dim) has been confirmed non-pending, slotted, and stamped
 // last_frame/last_fence in submission sub, subsequent draws in the same submission skip vka_tex_id_pending_rec / vka_tex_id_view_rec while its registration and image epochs hold
-typedef struct { uint64_t sub; int id; uint8_t dim; uint32_t ver, gen; vksm_stamp stamp; } pmemo;
+typedef struct { uint64_t sub; int id; uint8_t dim; uint32_t ver, gen; PnTexMapStamp stamp; } pmemo;
 static pmemo g_pm[4096];
 int vka_tex_id_premake_rec(int id, VkCommandBuffer cb, uint8_t dim, int dry, uint64_t sub) {
     if (id <= 0 || id >= (1 << 20) || !g_tver || !TEX_LIVE_BOOL(tex_memo, 1)) {
@@ -4867,7 +4866,7 @@ int vka_tex_id_premake_rec(int id, VkCommandBuffer cb, uint8_t dim, int dry, uin
     }
     uint32_t gen = atomic_load_explicit(&g_tgen, memory_order_acquire), ver = atomic_load_explicit(&g_tver[id], memory_order_acquire);
     pmemo *p = &g_pm[((unsigned)id * 7u + dim) & 4095];
-    if (p->sub == sub && p->id == id && p->dim == dim && p->ver == ver && p->gen == gen && vksm_stamp_valid(g_tmap_gen, p->stamp)) return 0;
+    if (p->sub == sub && p->id == id && p->dim == dim && p->ver == ver && p->gen == gen && map_stamp_valid(p->stamp)) return 0;
     vmemo *m = vm_slot(id, dim);
     if (vm_hit(m, id, dim)) {
         if (m->im) {
@@ -5251,13 +5250,13 @@ static void rewrite_pool_slots_now(vka_img *im) {
     if (nw) vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL);
     if (list != st) free(list);
 }
-static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage, vka_img **imo, VkFormat force, VkFormat *actual, vksm_stamp *stamp, vka_draw_source *source) {   // PEANUTS
+static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage, vka_img **imo, VkFormat force, VkFormat *actual, PnTexMapStamp *stamp, vka_draw_source *source) {   // PEANUTS
     int writes = pn_tex_wbf_view_writes(storage); storage &= PN_TEX_VIEW_STORAGE;   // (PN_TEX_VIEW_RO: a shader image the shader only reads)
     pthread_mutex_lock(&g_tmu);
     const treg_ent *te = treg_lookup(id);   // PEANUTS(upstream-candidate)
     if (id <= 0 || !te->t.serial) { pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
     treg_ent e = *te, e0 = e;
-    if (stamp) *stamp = vksm_stamp_of(g_tmap_gen, e.t.serial);   // PEANUTS(upstream-candidate): snapshot under the registry lock
+    if (stamp) *stamp = pn_tex_map_stamp(&g_tmap_gen, e.t.serial);   // PEANUTS(upstream-candidate): snapshot under the registry lock
     if (storage && TEX_LIVE_BOOL(img_upgrade, 1)) e.t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // bound to an image slot: image intent (img_storage_upgrade)
     pthread_mutex_unlock(&g_tmu);
     nvn_pool_use(1); g_first_sampled = !storage; vka_img *im = treg_dead(id, &e) ? NULL : (storage ? vka_tex_get_no_astc(&e.t, cb) : vka_tex_get(&e.t, cb)); g_first_sampled = 0; nvn_pool_use(0);
@@ -5520,7 +5519,7 @@ static VkSampler samp_id(int id, VkFormat fmt, int *pin) {
 }
 VkSampler vka_samp_id_rec(int id, VkFormat fmt) { return samp_id(id, fmt, NULL); }
 // PEANUTS: combined image+sampler descriptor memo for the recording thread (avoids separate buffer check, view lookup, frame/fence queries, and sampler lookup on cache hit)
-typedef struct { int tid, sid; uint8_t dim; uint32_t tver, sver, gen; vka_img *im; VkImageView v; VkSampler s; vksm_stamp stamp; } ismemo;
+typedef struct { int tid, sid; uint8_t dim; uint32_t tver, sver, gen; vka_img *im; VkImageView v; VkSampler s; PnTexMapStamp stamp; } ismemo;
 static ismemo g_ism[4096];
 int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint64_t frame, uint64_t fence, VkImageView *out_v, VkSampler *out_s) {
     if (tid <= 0 || tid >= (1 << 20) || sid < 0 || sid >= 4096 * 8) return 0;   // PEANUTS(upstream-candidate): 32,768 sampler IDs, every pool's span (bindless_init_once)
@@ -5531,7 +5530,7 @@ int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint
     uint32_t tver = use_memo ? atomic_load_explicit(&g_tver[tid], memory_order_acquire) : 0;
     uint32_t sver = (use_memo && sid) ? atomic_load_explicit(&g_sver[sid], memory_order_acquire) : 0;
     if (use_memo && m->tid == tid && m->sid == sid && m->dim == dim && m->tver == tver && m->sver == sver && m->gen == gen &&
-        vksm_stamp_valid(g_tmap_gen, m->stamp) && !in_fb(m->im)) { MEM_SH(if (!pn_mem_sh_use((uint64_t)(uintptr_t)m->v, fence) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime)) { m->tid = 0; return 0; });   // PEANUTS(upstream-candidate)
+        map_stamp_valid(m->stamp) && !in_fb(m->im)) { MEM_SH(if (!pn_mem_sh_use((uint64_t)(uintptr_t)m->v, fence) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime)) { m->tid = 0; return 0; });   // PEANUTS(upstream-candidate)
         if (m->im->last_frame != frame) m->im->last_frame = frame;
         if (m->im->last_fence != fence) m->im->last_fence = fence;
         *out_v = m->v; *out_s = m->s;
@@ -6031,7 +6030,7 @@ int vka_cap_sreg(int id, samp_par *p, int *n) {
 }
 int vka_cap_cpuw(uint64_t serial) {
     pthread_mutex_lock(&g_tmu);
-    int r = vksm_get(&g_cpuw, serial) != NULL;
+    int r = pn_tex_map_get(&g_cpuw, serial) != NULL;
     pthread_mutex_unlock(&g_tmu);
     return r;
 }

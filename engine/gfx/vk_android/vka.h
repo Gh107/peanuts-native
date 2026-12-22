@@ -13,6 +13,7 @@
 #include "../nvn/nvn_obj.h"
 #include "../nvn/nvn_progsnap.h"   // vka_dstate.pown: the queue's own copies of the programs it binds
 #include "../../host/dm.h"
+#include "../../include/pn_texture.h"   // PnTexImgLink
 #include "vka_fmtlist.h"
 #include "vka_soft.h"
 #include "vka_csalias.h"   // compute storage image alias copy
@@ -372,6 +373,7 @@ void vka_imem_trim(int drop_all_empty);   // free parked empty 64 MiB blocks (vk
 void vka_imem_stats(char *b, size_t n);
 uint64_t vka_imem_allocations(void);   // VkDeviceMemory objects the images hold (blocks + dedicated)
 typedef struct vka_img {
+    PnTexImgLink lk;         // the live list's and the serial map's bookkeeping (pn_texture.h), first in the struct; under g_tmu
     uint64_t serial; const uint8_t *mem; nvn_texdesc d; nvn_texlayout L;
     VkImage img; vka_imem m; vka_fmt f; VkImageUsageFlags usage; VkImageAspectFlags aspect;
     uint32_t w, h, depth, layers, levels, samples; uint64_t bytes;
@@ -427,9 +429,7 @@ typedef struct vka_img {
     uint32_t nsamp, novl; uint64_t ovl[4];
     // A soft texture's image (vka_soft.h, profile tex_soft): base 1, its finest level left out; soft_saved: the storage bytes that level takes (the stats' soft line)
     uint8_t soft, astc_transcode, retiring; uint64_t soft_saved;
-    // The texture cache's own bookkeeping (vka_tex.c "Live images"): its place in the live list + 1 (0: not in it), the next live image in its storage address's chain,
-    // and the video pool registrations count (dm_codec_video_epoch) at which it was last checked for lying in a video pool
-    int live_ix; struct vka_img *mnext; uint64_t vep;
+    uint64_t vep;            // the video pool registrations count (dm_codec_video_epoch) at which it was last checked for lying in a video pool
     // resolution scale (vka_resscale.inc): rsc: its VkImage is DM_RES_SCALE times the texture's size (w, h are the image's, d.width / d.height the texture's);
     // rs_no: it is not to be scaled (what it is, or its shape was denied): not asked again
     uint8_t rsc, rs_no;
@@ -441,14 +441,13 @@ typedef struct vka_img {
     // one); rb_rt: drawn into or cleared as a colour target, first in frame rb_frame; rb_redrawn: and again in a later frame; rb_srgb: the view it was last drawn
     // through (1 linear, 2 sRGB); rb_holds: how many of its holds are a readback's (they read no field of it unlocked: img_storage_upgrade does not count them)
     uint64_t rb_gen, rb_fence, rb_pgen, rb_pfence, rb_frame; uint8_t rb_rt, rb_redrawn, rb_pok, rb_srgb; uint16_t rb_holds;
-    uint32_t smap_n;   // its entries in the serial map (vka_smap.h vksm_del_im), under g_tmu
     uint64_t *sb_ph; uint32_t sb_np; uint8_t sb_ok; uint16_t cap_gen;   // DM_VK_REUP_SAME (vka_tex_upload.c same_skip): a hash per 4 KiB page of its storage as the image holds it (0 = not known), sb_np pages; sb_ok: the hashes stand
     uint32_t dg_n, dg_same; uint64_t dg_bytes, dg_hash;   // DM_VK_REUP_LOG (vka_tex_upload.c reup_note): re-uploads since the last line, those whose bytes matched the previous one, bytes, that hash
     uint64_t rec_fence;   // highest recording fence that actually used this image (fast-retire, vka_tex.c)
 } vka_img;
 // The image family and texel buffer switches (DM_VK_IMG_FAMILY, DM_VK_TBUF_STATIC) leave these as they were: the sizes and the offset below are
 // the ones before them on 64-bit Android (arm64-v8a). A change of either struct for another reason updates the numbers (848 with wr_last, wr_run and the re-upload fields)
-_Static_assert(sizeof(void *) != 8 || (sizeof(vka_imem) == 40 && sizeof(vka_img) == 856 && __builtin_offsetof(vka_img, gl_ahb) == 268), "vka_imem / vka_img layout");   // 856 with rec_fence
+_Static_assert(sizeof(void *) != 8 || (sizeof(vka_imem) == 40 && sizeof(vka_img) == 856 && __builtin_offsetof(vka_img, gl_ahb) == 292 && !__builtin_offsetof(vka_img, lk)), "vka_imem / vka_img layout");   // 856 with rec_fence
 // resolution scale (DM_RES_SCALE, restart only): vka_resscale.h the arithmetic, vka_resscale.inc (in vka_tex.c) the images and what the rest is for
 #include "vka_resscale.h"
 #include "vka_imgdecl.h"   // the formats its shader images declare (vka_shader.c, vka_draw.c)

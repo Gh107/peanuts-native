@@ -8,11 +8,26 @@ sys_includes = ["stddef.h", "stdint.h", "stdbool.h"]
 tab_width = 4
 style = "both"
 usize_is_size_t = true
+# As pn_engine_config.h defines it.
+after_includes = """
+#ifdef __cplusplus
+#include <atomic>
+#define PN_ATOMIC(T) std::atomic<T>
+#else
+#include <stdatomic.h>
+#define PN_ATOMIC(T) _Atomic(T)
+#endif
+"""
 
 [export]
-include = ["PnFormatPlan", "PnTexDecode", "PnUploadIn", "PnUploadPiece", "PnUploadPart", "PnAstcDispatchIn", "PnAstcDispatchPlan", "PnTexGw", "PnGwEntryView", "PnGwReadCb", "PnTexRwQueue", "PnRwValidateIn", "PnRwPushResult", "PnRwDrainItem", "PnTexWbQueue", "PnTiledWbKindIn", "PnTiledWbPlanIn", "PnTiledWbLevelIn", "PnTiledWbLevelPlan", "PnTiledWbGroupPlan", "PnTiledWbPlanOut", "PnB2tSkipReason", "PnB2tMirrorIn", "PnB2tMirrorPlan", "PnLinearWbRun", "PnLinearRunFn", "PnMirrorMipIn"]
+include = ["PnFormatPlan", "PnTexDecode", "PnUploadIn", "PnUploadPiece", "PnUploadPart", "PnAstcDispatchIn", "PnAstcDispatchPlan", "PnTexGw", "PnGwEntryView", "PnGwReadCb", "PnTexRwQueue", "PnRwValidateIn", "PnRwPushResult", "PnRwDrainItem", "PnTexWbQueue", "PnTiledWbKindIn", "PnTiledWbPlanIn", "PnTiledWbLevelIn", "PnTiledWbLevelPlan", "PnTiledWbGroupPlan", "PnTiledWbPlanOut", "PnB2tSkipReason", "PnB2tMirrorIn", "PnB2tMirrorPlan", "PnLinearWbRun", "PnLinearRunFn", "PnMirrorMipIn", "PnTexImgLink"]
 # The VkFormat and feature constants are vulkan_core.h's: C has them.
 exclude = ["FEAT_SAMPLED_IMAGE", "FEAT_DEPTH_STENCIL_ATTACHMENT", "FEAT_TRANSFER_DST", "MAX_PIECES", "BCN_MAX_BYTES", "PART_BYTES", "GW_BM_BITS", "GW_BM_WORDS", "GW_WIDE_MAX", "GW_WIDE_BYTES", "RW_SMALL", "RW_COALESCE_MIN", "RW_COALESCE_MAX"]
+
+[export.rename]
+"AtomicU32" = "PN_ATOMIC(uint32_t)"
+# The texture cache's image, vka.h's.
+"PnTexImg" = "vka_img"
 
 [enum]
 prefix_with_name = true

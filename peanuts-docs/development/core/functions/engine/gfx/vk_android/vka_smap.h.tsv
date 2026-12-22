@@ -1,0 +1,12 @@
+kind	name	function	commit	fate	where	test	why
+function	vksm_del			moved	crates/rt-texture/src/serial_map.rs::pn_tex_map_del	crates/rt-texture/src/serial_map.rs::random_operations_match_a_plain_map	
+function	vksm_del_ent			moved	crates/rt-texture/src/serial_map.rs::bury	crates/rt-texture/src/serial_map.rs::random_operations_match_a_plain_map	
+function	vksm_del_im			moved	crates/rt-texture/src/serial_map.rs::pn_tex_map_del_im	crates/rt-texture/src/serial_map.rs::random_operations_match_a_plain_map	
+function	vksm_del_scoped			moved	crates/rt-texture/src/serial_map.rs::pn_tex_map_del_stamped	crates/rt-texture/src/serial_map.rs::removing_a_serial_expires_its_stamps	
+function	vksm_epoch_bucket			moved	crates/rt-texture/src/serial_map.rs::bucket	crates/rt-texture/src/serial_map.rs::removing_a_serial_expires_its_stamps	
+function	vksm_get			moved	crates/rt-texture/src/serial_map.rs::pn_tex_map_get	crates/rt-texture/src/serial_map.rs::a_live_serial_behind_a_tombstone_is_stored_once	
+function	vksm_hslot			moved	crates/rt-texture/src/serial_map.rs::home	crates/rt-texture/src/serial_map.rs::a_live_serial_behind_a_tombstone_is_stored_once	
+function	vksm_put			moved	crates/rt-texture/src/serial_map.rs::pn_tex_map_put	crates/rt-texture/src/serial_map.rs::a_live_serial_behind_a_tombstone_is_stored_once	
+function	vksm_rebuild			moved	crates/rt-texture/src/serial_map.rs::rebuild	crates/rt-texture/src/serial_map.rs::short_lived_serials_do_not_grow_the_table	
+function	vksm_stamp_of			moved	crates/rt-texture/src/serial_map.rs::pn_tex_map_stamp	crates/rt-texture/src/serial_map.rs::removing_a_serial_expires_its_stamps	
+function	vksm_stamp_valid			gone			replaced by map_stamp_valid in vka_tex.c, the same inline load

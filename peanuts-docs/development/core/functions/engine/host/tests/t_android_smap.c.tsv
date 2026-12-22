@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	check_counts			gone			replaced by the tests in crates/rt-texture/src/serial_map.rs, the same cases in Rust
+function	count_key			gone			replaced by the tests in crates/rt-texture/src/serial_map.rs, the same cases in Rust
+function	main			gone			replaced by the tests in crates/rt-texture/src/serial_map.rs, the same cases in Rust
+function	rnd			gone			replaced by the tests in crates/rt-texture/src/serial_map.rs, the same cases in Rust

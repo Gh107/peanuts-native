@@ -15,6 +15,8 @@
 //!   and prepare-time texel-overlap tracker.
 //! - [`texfollow`]: texture-follow policy (`DM_VK_TEX_FOLLOW`) and GPU-written guest range set.
 //! - [`texown`]: texture-serial ownership map and image-retirement fence helper.
+//! - [`live_images`]: the texture cache's live images: the list and its chains by storage address.
+//! - [`serial_map`]: the texture cache's map from a texture's serial to its image, and its serial sets.
 //! - [`writeback`]: mip write-back and storage-mirror queue, follow policy, and planners.
 //! - [`ffi`]: the C ABI (`engine/include/pn_texture.h`), asked once per NVN format and once per
 //!   big texture upload.
@@ -28,8 +30,10 @@ pub mod ffi;
 pub mod format;
 pub mod gpu_writes;
 pub mod hot_tbuf;
+pub mod live_images;
 pub mod pool;
 pub mod region_writes;
+pub mod serial_map;
 pub mod texfollow;
 pub mod texown;
 pub mod upload;

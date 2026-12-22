@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+function	vkl_add			moved	crates/rt-texture/src/live_images.rs::pn_tex_live_add	crates/rt-texture/src/live_images.rs::random_adds_and_removals_match_a_plain_list	
+function	vkl_del			moved	crates/rt-texture/src/live_images.rs::pn_tex_live_del	crates/rt-texture/src/live_images.rs::random_adds_and_removals_match_a_plain_list	
+function	vkl_first			moved	crates/rt-texture/src/live_images.rs::pn_tex_live_first	crates/rt-texture/src/live_images.rs::without_a_table_every_live_image_is_offered	
+function	vkl_link			moved	crates/rt-texture/src/live_images.rs::chain	crates/rt-texture/src/live_images.rs::images_of_one_address_keep_the_order_they_came_in	
+function	vkl_next			moved	crates/rt-texture/src/live_images.rs::pn_tex_live_next	crates/rt-texture/src/live_images.rs::without_a_table_every_live_image_is_offered	
+function	vkl_slot			moved	crates/rt-texture/src/live_images.rs::head	crates/rt-texture/src/live_images.rs::random_adds_and_removals_match_a_plain_list	

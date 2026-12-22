@@ -6,6 +6,14 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#ifdef __cplusplus
+#include <atomic>
+#define PN_ATOMIC(T) std::atomic<T>
+#else
+#include <stdatomic.h>
+#define PN_ATOMIC(T) _Atomic(T)
+#endif
+
 
 /**
  * `VkImageUsageFlagBits` values matching the Vulkan 1.0+ specification.
@@ -79,6 +87,11 @@
  * Default maximum size (bytes) eligible for unprotected hash tracking when `DM_VK_TBUF_HOT=1`.
  */
 #define HOT_DEFAULT_MAX_BYTES ((8 * 1024) * 1024)
+
+/**
+ * Counters in [`PnTexMapEpochs`]: 1 KiB for the sequential texture serials.
+ */
+#define PN_TEX_MAP_EPOCHS 256
 
 /**
  * Cumulative decision counter indices matching `engine/gfx/nvn/nvn_obj.h` `NVN_TF_N`.
@@ -240,6 +253,11 @@ typedef struct PnTexGw PnTexGw;
  * The caller must serialize all access externally (under `g_tmu` in `vka_tex.c`).
  */
 typedef struct PnTexGwr PnTexGwr;
+
+/**
+ * An image of the texture cache: C's `vka_img`, which starts with a [`PnTexImgLink`].
+ */
+typedef struct vka_img vka_img;
 
 /**
  * Opaque map from texture serial to the owning guest object address.
@@ -768,6 +786,60 @@ typedef struct PnMirrorMipIn {
 } PnMirrorMipIn;
 
 /**
+ * The live images. All zero is the empty list.
+ */
+typedef struct PnTexLive {
+    struct vka_img **v;
+    int32_t n;
+    int32_t cap;
+    /**
+     * Chain heads: `heads_cap` of them, a power of two at least twice the live images. 0: no table, every lookup walks
+     * the list.
+     */
+    struct vka_img **heads;
+    size_t heads_cap;
+} PnTexLive;
+
+/**
+ * An entry. Serial 0: empty. A null image with a serial: a texture that has no image (its format was refused), or a set's
+ * member.
+ */
+typedef struct PnTexMapEnt {
+    uint64_t serial;
+    struct vka_img *im;
+} PnTexMapEnt;
+
+/**
+ * The table. All zero is the empty one. An image may have entries in one map only: it counts them.
+ */
+typedef struct PnTexMap {
+    struct PnTexMapEnt *e;
+    /**
+     * A power of two or 0. `live + tomb < cap` always, so a probe meets an empty slot.
+     */
+    size_t cap;
+    size_t live;
+    size_t tomb;
+} PnTexMap;
+
+/**
+ * Versions of single-serial removals, for the recording thread's descriptor memo. Serials that share a counter expire
+ * together, which is only conservative.
+ */
+typedef struct PnTexMapEpochs {
+    PN_ATOMIC(uint32_t) n[PN_TEX_MAP_EPOCHS];
+} PnTexMapEpochs;
+
+/**
+ * A serial's counter and its value when the serial was looked up under the lock. It holds while an acquire load of the
+ * counter gives the same value: C reads that inline, without the lock (`vka_tex.c` `map_stamp_valid`, several times a draw).
+ */
+typedef struct PnTexMapStamp {
+    uint32_t bucket;
+    uint32_t value;
+} PnTexMapStamp;
+
+/**
  * Callback returning the GPU-write epoch of `owner`, or `0` if `owner` does not count.
  */
 typedef uint64_t (*PnTexGwrEpochFn)(const void *owner, void *ctx);
@@ -777,6 +849,28 @@ typedef uint64_t (*PnTexGwrEpochFn)(const void *owner, void *ctx);
  * and `serial` (returns non-zero if still held, 0 otherwise).
  */
 typedef int32_t (*PnTexHoldsFn)(size_t obj, uint64_t serial);
+
+/**
+ * The cache's bookkeeping in an image, at its start; all zero in a new image. Written only by this crate.
+ */
+typedef struct PnTexImgLink {
+    /**
+     * The next image in its address's chain.
+     */
+    struct vka_img *next;
+    /**
+     * The storage address it is chained by, as given to [`pn_tex_live_add`]. Null: in no chain.
+     */
+    const uint8_t *mem;
+    /**
+     * Its place in the live list + 1; 0: not in it.
+     */
+    int32_t live_ix;
+    /**
+     * Its entries in the serial map ([`crate::serial_map`]).
+     */
+    uint32_t map_n;
+} PnTexImgLink;
 
 #ifdef __cplusplus
 extern "C" {
@@ -1645,6 +1739,109 @@ int32_t pn_tex_linear_wb_split(uint64_t mem,
  * `input` must be null or valid; `out_la0` and `out_nz` are null or valid writable pointers.
  */
 bool pn_tex_mirror_mip_ok(const struct PnMirrorMipIn *input, uint32_t *out_la0, uint32_t *out_nz);
+
+/**
+ * Adds `im`, whose storage starts at `mem` (null: none), to the list and to its address's chain. false: the list could
+ * not grow, `im` is not live.
+ *
+ * # Safety
+ * `live` must point to a [`PnTexLive`] no other thread uses meanwhile. `im` must start with a [`PnTexImgLink`], not be
+ * live, and stay valid until [`pn_tex_live_del`] takes it out.
+ */
+bool pn_tex_live_add(struct PnTexLive *live,
+                     struct vka_img *im,
+                     const uint8_t *mem);
+
+/**
+ * Takes `im` out of the list (the last one takes its place) and out of its chain. false: it was not live.
+ *
+ * # Safety
+ * As for [`pn_tex_live_add`], but `im` may be live or not.
+ */
+bool pn_tex_live_del(struct PnTexLive *live,
+                     struct vka_img *im);
+
+/**
+ * The first of the live images whose storage starts at `mem`, then [`pn_tex_live_next`]. `k`: the walk's place without a
+ * table, where every live image is offered and the caller compares the address.
+ *
+ * # Safety
+ * As for [`pn_tex_live_add`]; `k` must be writable.
+ */
+struct vka_img *pn_tex_live_first(const struct PnTexLive *live,
+                                  const uint8_t *mem,
+                                  int32_t *k);
+
+/**
+ * The one after `im` in the walk that [`pn_tex_live_first`] began, or null.
+ *
+ * # Safety
+ * As for [`pn_tex_live_first`], with the same `mem` and `k`; `im` must still be live.
+ */
+struct vka_img *pn_tex_live_next(const struct PnTexLive *live,
+                                 const struct vka_img *im,
+                                 const uint8_t *mem,
+                                 int32_t *k);
+
+/**
+ * The entry of `serial`, or null. It holds until the map's next change.
+ *
+ * # Safety
+ * `map` must point to a [`PnTexMap`] no other thread uses meanwhile.
+ */
+const struct PnTexMapEnt *pn_tex_map_get(struct PnTexMap *map, uint64_t serial);
+
+/**
+ * Maps `serial` to `im` (null: a texture without an image, or a set's member). false: the table could not take a new
+ * serial (no memory), it is not in it.
+ *
+ * # Safety
+ * As for [`pn_tex_map_get`]; `im` must be null or start with a [`crate::live_images::PnTexImgLink`] and stay valid while
+ * the map holds it.
+ */
+bool pn_tex_map_put(struct PnTexMap *map,
+                    uint64_t serial,
+                    struct vka_img *im);
+
+/**
+ * Takes `serial` out: whether it was there.
+ *
+ * # Safety
+ * As for [`pn_tex_map_get`].
+ */
+bool pn_tex_map_del(struct PnTexMap *map, uint64_t serial);
+
+/**
+ * [`pn_tex_map_del`], and the serial's stamps expire when it was there.
+ *
+ * # Safety
+ * As for [`pn_tex_map_get`]; `epochs` must be valid.
+ */
+void pn_tex_map_del_stamped(struct PnTexMap *map,
+                            const struct PnTexMapEpochs *epochs,
+                            uint64_t serial);
+
+/**
+ * Takes every entry of `im` out; how many.
+ *
+ * The image counts its entries, so one with none costs nothing and the scan ends at its last entry. Before, every image
+ * let go scanned the whole table under the caller's lock: Breath of the Wild streaming terrain textures (Thor, 2026-11-18,
+ * 30 s profile) spent 3.2 s of CPU here in nvnTextureFinalize on the game's threads while the replay thread waited 5.5 s
+ * for the lock (stalls of 50-140 ms).
+ *
+ * # Safety
+ * As for [`pn_tex_map_put`]; `im` must not be null.
+ */
+int32_t pn_tex_map_del_im(struct PnTexMap *map,
+                          struct vka_img *im);
+
+/**
+ * The stamp of `serial`, taken under the lock together with what the serial maps to.
+ *
+ * # Safety
+ * `epochs` must be valid.
+ */
+struct PnTexMapStamp pn_tex_map_stamp(const struct PnTexMapEpochs *epochs, uint64_t serial);
 
 /**
  * Clamps `DM_VK_TEX_FOLLOW` env value to `0` (off), `1` (on, keys in force), or `2` (keys ignored).
