@@ -143,15 +143,14 @@
     "engine/gfx/vk_android/fsr3/fsr3_shading_change_pyramid.h": 1902,
     "engine/gfx/vk_android/fsr3/fsr3_shading_change_pyramid_nowave.h": 1941,
     "engine/gfx/vk_android/gsr2/vka_gsr2_spv.h": 1590,
-    "engine/gfx/vk_android/lsfg/lsfg.h": 64,
+    "engine/gfx/vk_android/lsfg/lsfg.h": 49,
     "engine/gfx/vk_android/lsfg/lsfg_chain.c": 811,
     "engine/gfx/vk_android/lsfg/lsfg_dll.c": 251,
-    "engine/gfx/vk_android/lsfg/lsfg_pacer.c": 142,
     "engine/gfx/vk_android/vk_android.h": {
       "ceiling": 67,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/vk_android/vka.h": 960,
+    "engine/gfx/vk_android/vka.h": 959,
     "engine/gfx/vk_android/vka_abi_compat.h": 49,
     "engine/gfx/vk_android/vka_acqwait.h": 18,
     "engine/gfx/vk_android/vka_auto.h": 71,
@@ -163,7 +162,7 @@
     "engine/gfx/vk_android/vka_capture.h": 49,
     "engine/gfx/vk_android/vka_cmdhandle.h": 28,
     "engine/gfx/vk_android/vka_compwake.h": 16,
-    "engine/gfx/vk_android/vka_conformance.c": 2502,
+    "engine/gfx/vk_android/vka_conformance.c": 2501,
     "engine/gfx/vk_android/vka_csalias.h": 63,
     "engine/gfx/vk_android/vka_ctl.c": 599,
     "engine/gfx/vk_android/vka_ctlenv.h": {
@@ -204,10 +203,7 @@
       "ceiling": 85,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/vk_android/vka_fg_pace.h": {
-      "ceiling": 71,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
+    "engine/gfx/vk_android/vka_fg_pace.h": 19,
     "engine/gfx/vk_android/vka_fg_zerofg.c": {
       "ceiling": 103,
       "exception": "upstream/dev intake ba5eb6f58a"
@@ -218,7 +214,6 @@
     },
     "engine/gfx/vk_android/vka_fmtlist.h": 42,
     "engine/gfx/vk_android/vka_fpenv.h": 52,
-    "engine/gfx/vk_android/vka_fps.c": 61,
     "engine/gfx/vk_android/vka_framegen.c": {
       "ceiling": 548,
       "exception": "upstream/dev intake ba5eb6f58a"
@@ -539,10 +534,7 @@
       "ceiling": 108,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/tests/t_android_fgpace.c": {
-      "ceiling": 341,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
+    "engine/host/tests/t_android_fgpace.c": 338,
     "engine/host/tests/t_android_fileback.c": 125,
     "engine/host/tests/t_android_fmtlist.c": 55,
     "engine/host/tests/t_android_fpenv.c": 78,
@@ -723,7 +715,7 @@
       "ceiling": 269,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/tests/t_peanuts_frametime.c": 65,
+    "engine/host/tests/t_peanuts_frametime.c": 64,
     "engine/host/tests/t_peanuts_gpufloor.c": 24,
     "engine/host/tests/t_peanuts_graph.c": 150,
     "engine/host/tests/t_peanuts_hid_stubs.c": 5,
@@ -881,7 +873,6 @@
     "engine/peanuts/peanuts_audiovoice.c": 35,
     "engine/peanuts/peanuts_cheats.h": 20,
     "engine/peanuts/peanuts_cheats.inc": 442,
-    "engine/peanuts/peanuts_frametime.c": 64,
     "engine/peanuts/peanuts_frametime.h": 18,
     "engine/peanuts/peanuts_gpufloor.c": 98,
     "engine/peanuts/peanuts_graph.c": 179,
