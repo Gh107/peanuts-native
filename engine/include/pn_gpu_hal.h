@@ -65,6 +65,66 @@
 #define PN_HAL_NO_QUEUE UINT32_MAX
 
 /**
+ * `EGL_NONE`.
+ */
+#define PN_GLATTR_NONE 12344
+
+/**
+ * `EGL_RENDERABLE_TYPE`.
+ */
+#define PN_GLATTR_RENDERABLE_TYPE 12352
+
+/**
+ * `EGL_CONFORMANT`.
+ */
+#define PN_GLATTR_CONFORMANT 12354
+
+/**
+ * `EGL_OPENGL_BIT`.
+ */
+#define PN_GLATTR_OPENGL_BIT 8
+
+/**
+ * `EGL_OPENGL_ES3_BIT`.
+ */
+#define PN_GLATTR_OPENGL_ES3_BIT 64
+
+/**
+ * `EGL_OPENGL_API`.
+ */
+#define PN_GLATTR_OPENGL_API 12450
+
+/**
+ * `EGL_OPENGL_ES_API`.
+ */
+#define PN_GLATTR_OPENGL_ES_API 12448
+
+/**
+ * `EGL_CONTEXT_FLAGS_KHR`.
+ */
+#define PN_GLATTR_CONTEXT_FLAGS 12540
+
+/**
+ * `EGL_CONTEXT_OPENGL_PROFILE_MASK`.
+ */
+#define PN_GLATTR_CONTEXT_PROFILE_MASK 12541
+
+/**
+ * `EGL_CONTEXT_OPENGL_FORWARD_COMPATIBLE_BIT_KHR`.
+ */
+#define PN_GLATTR_FORWARD_COMPATIBLE_BIT 2
+
+/**
+ * Number of entries in [`WIDE_WRAPPED`].
+ */
+#define PN_GLATTR_WIDE_WRAPPED_COUNT 7
+
+/**
+ * Number of entries in [`WIDE_REFUSED`].
+ */
+#define PN_GLATTR_WIDE_REFUSED_COUNT 6
+
+/**
  * The startup pipeline prewarm (`vka_pso.c` `pw_start`).
  */
 #define PN_GUARD_PREWARM 0
@@ -1337,6 +1397,66 @@ bool pn_hal_list_complete(int32_t count_result,
  * `props` must be null or point to `n` readable `VkExtensionProperties`.
  */
 struct PnHalDevExts pn_hal_dev_exts(const void *props, uint32_t n);
+
+/**
+ * Map `EGL_OPENGL_API` to `EGL_OPENGL_ES_API`; pass every other API value through.
+ */
+uint32_t pn_hal_glattr_api(uint32_t api);
+
+/**
+ * Copy EGL config attributes from `in_attrs` (null: none) into `out_attrs`
+ * (`cap` ints, at least 1), replacing `EGL_OPENGL_BIT` with `EGL_OPENGL_ES3_BIT`
+ * in `EGL_RENDERABLE_TYPE` and `EGL_CONFORMANT`. Pairs that do not fit are
+ * omitted. Always terminates `out_attrs` with `PN_GLATTR_NONE` when non-null
+ * and `cap > 0`, and returns the number of pairs written.
+ *
+ * # Safety
+ * When non-null, `in_attrs` must point to a `PN_GLATTR_NONE`-terminated array
+ * of attribute key/value pairs. When non-null and `cap > 0`, `out_attrs` must
+ * point to at least `cap` writable `i32` elements.
+ */
+int32_t pn_hal_glattr_config_attrs(const int32_t *in_attrs, int32_t *out_attrs, int32_t cap);
+
+/**
+ * Copy EGL context attributes from `in_attrs` (null: none) into `out_attrs`
+ * (`cap` ints, at least 1), dropping `EGL_CONTEXT_OPENGL_PROFILE_MASK` and
+ * clearing `EGL_CONTEXT_OPENGL_FORWARD_COMPATIBLE_BIT_KHR` from
+ * `EGL_CONTEXT_FLAGS_KHR`. Always terminates `out_attrs` with `PN_GLATTR_NONE`
+ * when non-null and `cap > 0`, and returns the number of pairs written.
+ *
+ * # Safety
+ * When non-null, `in_attrs` must point to a `PN_GLATTR_NONE`-terminated array
+ * of attribute key/value pairs. When non-null and `cap > 0`, `out_attrs` must
+ * point to at least `cap` writable `i32` elements.
+ */
+int32_t pn_hal_glattr_context_attrs(const int32_t *in_attrs, int32_t *out_attrs, int32_t cap);
+
+/**
+ * Return `1` when `name` matches any of the `n` NUL-terminated strings in `list`,
+ * or `0` otherwise (including when `list` or `name` is null).
+ *
+ * # Safety
+ * When `list` is non-null, it must point to at least `n` readable pointers, each
+ * null or pointing to a valid NUL-terminated C string. When `name` is non-null,
+ * it must point to a valid NUL-terminated C string.
+ */
+int32_t pn_hal_glattr_name_in(const char *const *list, uintptr_t n, const char *name);
+
+/**
+ * Return `1` when `name` is in [`WIDE_WRAPPED`], or `0` otherwise.
+ *
+ * # Safety
+ * When non-null, `name` must point to a valid NUL-terminated C string.
+ */
+int32_t pn_hal_glattr_wide_is_wrapped(const char *name);
+
+/**
+ * Return `1` when `name` is in [`WIDE_REFUSED`], or `0` otherwise.
+ *
+ * # Safety
+ * When non-null, `name` must point to a valid NUL-terminated C string.
+ */
+int32_t pn_hal_glattr_wide_is_refused(const char *name);
 
 /**
  * The log line of this thread's last guard, budget or preparing-step call that returned true; valid until the

@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+function	vkg_api			moved	crates/rt-gpu-hal/src/glattr.rs::pn_hal_glattr_api	crates/rt-gpu-hal/tests/glattr_tests.rs::api_rewrites_desktop_gl_to_es_only	
+function	vkg_config_attrs			moved	crates/rt-gpu-hal/src/glattr.rs::pn_hal_glattr_config_attrs	crates/rt-gpu-hal/tests/glattr_tests.rs::config_attrs_rewrites_desktop_bits_and_preserves_others	
+function	vkg_context_attrs			moved	crates/rt-gpu-hal/src/glattr.rs::pn_hal_glattr_context_attrs	crates/rt-gpu-hal/tests/glattr_tests.rs::context_attrs_strips_profile_and_forward_compat_bit	
+function	vkg_name_in			moved	crates/rt-gpu-hal/src/glattr.rs::pn_hal_glattr_name_in	crates/rt-gpu-hal/tests/glattr_tests.rs::name_in_matches_exact_strings_and_handles_nulls	
+function	vkg_wide_is_refused			moved	crates/rt-gpu-hal/src/glattr.rs::pn_hal_glattr_wide_is_refused	crates/rt-gpu-hal/tests/glattr_tests.rs::wide_wrapped_and_refused_tables_match_expected_entries	
+function	vkg_wide_is_wrapped			moved	crates/rt-gpu-hal/src/glattr.rs::pn_hal_glattr_wide_is_wrapped	crates/rt-gpu-hal/tests/glattr_tests.rs::wide_wrapped_and_refused_tables_match_expected_entries	

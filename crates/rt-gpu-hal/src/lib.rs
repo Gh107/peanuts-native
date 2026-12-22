@@ -10,6 +10,7 @@ pub mod clear_readback;
 pub mod compat;
 pub mod defaults;
 pub mod device_facts;
+pub mod glattr;
 pub mod guard;
 pub mod hal;
 pub mod live;
@@ -74,6 +75,16 @@ pub use prep_guard::{
 };
 pub use device_facts::{
     pn_hal_dev_exts, pn_hal_list_complete, pn_hal_queue_family, PnHalDevExts, PN_HAL_NO_QUEUE,
+};
+pub use glattr::{
+    name_in as glattr_name_in, pn_hal_glattr_api, pn_hal_glattr_config_attrs,
+    pn_hal_glattr_context_attrs, pn_hal_glattr_name_in, pn_hal_glattr_wide_is_refused,
+    pn_hal_glattr_wide_is_wrapped, wide_is_refused as glattr_wide_is_refused,
+    wide_is_wrapped as glattr_wide_is_wrapped, PN_GLATTR_CONFORMANT, PN_GLATTR_CONTEXT_FLAGS,
+    PN_GLATTR_CONTEXT_PROFILE_MASK, PN_GLATTR_FORWARD_COMPATIBLE_BIT, PN_GLATTR_NONE,
+    PN_GLATTR_OPENGL_API, PN_GLATTR_OPENGL_BIT, PN_GLATTR_OPENGL_ES3_BIT, PN_GLATTR_OPENGL_ES_API,
+    PN_GLATTR_RENDERABLE_TYPE, PN_GLATTR_WIDE_REFUSED_COUNT, PN_GLATTR_WIDE_WRAPPED_COUNT,
+    WIDE_REFUSED as GLATTR_WIDE_REFUSED, WIDE_WRAPPED as GLATTR_WIDE_WRAPPED,
 };
 pub use live::{
     due_at, os_trim_snapshot, parse_majflt, parse_psi, pn_hal_floor_top, pn_hal_live_cache_trim,

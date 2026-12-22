@@ -14,7 +14,7 @@
 //   GL -> NVN (nvn_gl_sync_from_gl): an EGL fence at the game's glFenceSync; QueueWaitSync waits for it before NVN commands that read the image are recorded
 //   NVN -> GL (nvn_gl_sync_to_gl): a GLsync of this layer's own; glWaitSync / glClientWaitSync on it wait for the NVN fence on the CPU (gpb_wait)
 #include "vka.h"
-#include "vka_glattr.h"
+#include "../../include/pn_gpu_hal.h"
 #include "../nvn/nvn_gpu.h"
 #include "../../host/hle.h"
 #include <EGL/egl.h>
@@ -25,9 +25,9 @@
 #include <dlfcn.h>
 #include <string.h>
 
-_Static_assert(VKG_RENDERABLE_TYPE == EGL_RENDERABLE_TYPE && VKG_CONFORMANT == EGL_CONFORMANT && VKG_OPENGL_BIT == EGL_OPENGL_BIT && VKG_OPENGL_ES3_BIT == EGL_OPENGL_ES3_BIT && VKG_OPENGL_API == EGL_OPENGL_API &&
-               VKG_OPENGL_ES_API == EGL_OPENGL_ES_API && VKG_CONTEXT_FLAGS == EGL_CONTEXT_FLAGS_KHR && VKG_CONTEXT_PROFILE_MASK == EGL_CONTEXT_OPENGL_PROFILE_MASK &&
-               VKG_FORWARD_COMPATIBLE_BIT == EGL_CONTEXT_OPENGL_FORWARD_COMPATIBLE_BIT_KHR && VKG_NONE == EGL_NONE, "vka_glattr.h names EGL's values");
+_Static_assert(PN_GLATTR_RENDERABLE_TYPE == EGL_RENDERABLE_TYPE && PN_GLATTR_CONFORMANT == EGL_CONFORMANT && PN_GLATTR_OPENGL_BIT == EGL_OPENGL_BIT && PN_GLATTR_OPENGL_ES3_BIT == EGL_OPENGL_ES3_BIT && PN_GLATTR_OPENGL_API == EGL_OPENGL_API &&
+               PN_GLATTR_OPENGL_ES_API == EGL_OPENGL_ES_API && PN_GLATTR_CONTEXT_FLAGS == EGL_CONTEXT_FLAGS_KHR && PN_GLATTR_CONTEXT_PROFILE_MASK == EGL_CONTEXT_OPENGL_PROFILE_MASK &&
+               PN_GLATTR_FORWARD_COMPATIBLE_BIT == EGL_CONTEXT_OPENGL_FORWARD_COMPATIBLE_BIT_KHR && PN_GLATTR_NONE == EGL_NONE, "pn_gpu_hal.h names EGL's values");
 #define GLOG(...) LOG("[gl] " __VA_ARGS__)
 #define GRED(...) do { static _Atomic int once_; if (!atomic_exchange(&once_, 1)) LOG("[RED] [gl] " __VA_ARGS__); } while (0)
 
@@ -65,7 +65,7 @@ static void *sym(const char *name) {   // a system EGL / GL function: exported, 
 // A plain forward: the system's function with the game's arguments. Arguments narrower than 32 bits (GLboolean) are taken as uint32_t (hle.h) and passed on as they are: the callee reads the low byte
 #define FWD(ret, name, params, args) HOOK(name, ret, UNPAREN params) {                                     static ret (*fwd_) params; if (!fwd_ && !(fwd_ = (ret (*) params)sym(#name))) { GRED(#name ": not in the system's OpenGL ES"); return (ret)0; }         FP_IN; ret fwd_r_ = fwd_ args; FP_OUT; return fwd_r_; }
 #define FWDV(name, params, args) HOOK(name, void, UNPAREN params) {                                        static void (*fwd_) params; if (!fwd_ && !(fwd_ = (void (*) params)sym(#name))) { GRED(#name ": not in the system's OpenGL ES"); return; }         FP_IN; fwd_ args; FP_OUT; }
-// a hooked function with more than two stack-passed arguments (vka_glattr.h vkg_wide_wrapped). dm_bigstack_enter carries x0-x7 and the caller's first two stack
+// a hooked function with more than two stack-passed arguments (rt-gpu-hal glattr::WIDE_WRAPPED). dm_bigstack_enter carries x0-x7 and the caller's first two stack
 // slots; this stub, on the caller's stack, puts the address of the caller's stack-passed arguments (the caller's sp at the call) in the first of those slots, so the C function takes
 // x0-x7 and that address as a 9th argument and reads the rest from the caller's stack (AAPCS64: one 8-byte slot each, the value in the low bytes), which stays where it is while the
 // function runs on the big host stack. Off the guest block the entry jumps straight to the function with the stub's sp, where the same address is. 32 bytes: the address, a zero,
@@ -117,20 +117,20 @@ HOOK(eglGetError, EGLint, void) { REAL(eglGetError); return r_ ? r_() : EGL_NOT_
 // NVIDIA's driver takes the desktop GL API with ES shaders; the system's takes ES
 HOOK(eglBindAPI, EGLBoolean, uint32_t api) {
     REAL(eglBindAPI); if (!r_) return EGL_FALSE;
-    FP_IN; EGLBoolean ok = r_(vkg_api(api)); FP_OUT; return ok;
+    FP_IN; EGLBoolean ok = r_(pn_hal_glattr_api(api)); FP_OUT; return ok;
 }
-// The game's attributes with the renderable type's (and conformance's) desktop OpenGL bit replaced by the OpenGL ES 3 bit (vka_glattr.h)
+// The game's attributes with the renderable type's (and conformance's) desktop OpenGL bit replaced by the OpenGL ES 3 bit (pn_gpu_hal.h)
 HOOK(eglChooseConfig, EGLBoolean, EGLDisplay d, const EGLint *attr, EGLConfig *cfg, EGLint n, EGLint *num) {
     REAL(eglChooseConfig); if (!r_) return EGL_FALSE;
-    EGLint a[64]; int k = vkg_config_attrs(attr, a, 64);
+    EGLint a[64]; int k = pn_hal_glattr_config_attrs(attr, a, 64);
     FP_IN; EGLBoolean ok = r_(d, a, cfg, n, num); FP_OUT;
     if (!ok || (num && !*num)) GRED("eglChooseConfig: the system has no configuration for the game's attributes (%d of them)", k);
     return ok;
 }
-// The game's attributes without the desktop ones (the profile mask, the forward-compatible flag; vka_glattr.h); it asks for version 3
+// The game's attributes without the desktop ones (the profile mask, the forward-compatible flag; pn_gpu_hal.h); it asks for version 3
 HOOK(eglCreateContext, EGLContext, EGLDisplay d, EGLConfig cfg, EGLContext share, const EGLint *attr) {
     REAL(eglCreateContext); if (!r_) return EGL_NO_CONTEXT;
-    EGLint a[64]; vkg_context_attrs(attr, a, 64);
+    EGLint a[64]; pn_hal_glattr_context_attrs(attr, a, 64);
     FP_IN; EGLContext c = r_(d, cfg, share, a); FP_OUT;
     if (c == EGL_NO_CONTEXT) GRED("eglCreateContext failed (%#x)", h_eglGetError());
     return c;
@@ -449,7 +449,7 @@ HOOK(glCompressedTexImage2D, void, GLenum target, GLint level, GLenum fmt, GLsiz
     }
 }
 
-// the functions with more than two stack-passed arguments (vkg_wide_wrapped), each under its own name: an extension name the system lacks gets a null pointer
+// the functions with more than two stack-passed arguments (pn_hal_glattr_wide_is_wrapped), each under its own name: an extension name the system lacks gets a null pointer
 // (eglGetProcAddress). glTexSubImage3D writes the bound texture as glTexSubImage2D does (glBindTexture already gave the driver the shared texture's name); glCopyImageSubData
 // names its textures itself, so a texture shared with NVN is copied from / to the texture over the shared image, as glBindTexture does (a renderbuffer's name stays)
 #define WIDE_TEXSUB3D(name, fty, last_ty) WIDE(name, GLenum t, GLint l, GLint x, GLint y, GLint z, GLsizei w, GLsizei h, GLsizei d) {                              \
@@ -574,15 +574,15 @@ __asm__(".text\n.p2align 2\n" PLAT_ASM_SYM(vka_gl_fwd_entry) ":\n"
         "2:  ldr x19, [sp, #16]\n    ldp x29, x30, [sp, #32]\n    add sp, sp, #48\n    ret\n"
         ".p2align 3\n.globl " PLAT_ASM_SYM(vka_gl_fwd_stubs) "\n" PLAT_ASM_HIDDEN " " PLAT_ASM_SYM(vka_gl_fwd_stubs) "\n" PLAT_ASM_SYM(vka_gl_fwd_stubs) ":\n"
         ".set vka_gl_fwd_k, 0\n.rept 512\n    mov x9, #vka_gl_fwd_k\n    b " PLAT_ASM_SYM(vka_gl_fwd_entry) "\n.set vka_gl_fwd_k, vka_gl_fwd_k + 1\n.endr\n");
-// The OpenGL ES 3.2 functions and extensions with more than two stack-passed arguments, which the stub cannot carry (vka_glattr.h): the wrapped ones are served above, and reach
-// this only when the system lacks them; the others get a null pointer   // the table moved to vka_glattr.h, its wrapped names served by WIDE
-static int fwd_wide(const char *name) { return vkg_wide_is_refused(name); }
+// The OpenGL ES 3.2 functions and extensions with more than two stack-passed arguments, which the stub cannot carry (pn_gpu_hal.h): the wrapped ones are served above, and reach
+// this only when the system lacks them; the others get a null pointer   // the table moved to rt-gpu-hal, its wrapped names served by WIDE
+static int fwd_wide(const char *name) { return pn_hal_glattr_wide_is_refused(name); }
 static char g_fwd_name[NFWD][64]; static int g_nfwd;   // copies: a game may build the names it asks for in a buffer it reuses
 static void *fwd_of(const char *name) {   // caller holds g_mu
     if (strlen(name) >= sizeof *g_fwd_name) { LOG("[RED] [gl] eglGetProcAddress(%.60s...): name too long to forward: a null pointer", name); return NULL; }
     for (int i = 0; i < g_nfwd; i++) if (!strcmp(g_fwd_name[i], name)) return (void *)(vka_gl_fwd_stubs + 8 * i);
     vka_gl_fwd_fp = !vka_fp_guest();   // (before any stub is handed out)
-    if (vkg_wide_is_wrapped(name)) return NULL;   // a wrapped wide name the system lacks (eglGetProcAddress)
+    if (pn_hal_glattr_wide_is_wrapped(name)) return NULL;   // a wrapped wide name the system lacks (eglGetProcAddress)
     if (fwd_wide(name)) { LOG("[RED] [gl] eglGetProcAddress(%s): more than ten integer arguments, which the plain forward cannot carry: a null pointer", name); return NULL; }
     void *f = sym(name);
     if (!f) return NULL;
@@ -599,7 +599,7 @@ HOOK(eglGetProcAddress, void *, const char *name) {
     if (gl) for (unsigned long i = 0; sec && i < sz / sizeof *sec && !fn; i++) if (!strcmp(sec[i].name, name)) fn = sec[i].fn;
     pthread_mutex_lock(&g_mu);
     asked++;
-    if (fn && vkg_wide_is_wrapped(name)) { FP_IN; if (!sym(name)) fn = NULL; FP_OUT; }   // a wide wrapper serves only a name the system has (an extension's null pointer says it is absent)
+    if (fn && pn_hal_glattr_wide_is_wrapped(name)) { FP_IN; if (!sym(name)) fn = NULL; FP_OUT; }   // a wide wrapper serves only a name the system has (an extension's null pointer says it is absent)
     if (fn) wrapped++;
     else if (gl) { FP_IN; fn = fwd_of(name); FP_OUT; if (fn) plain++; else missing++; }
     if (asked % 128 == 0) GLOG("eglGetProcAddress: %d names asked: %d wrapped, %d forwarded as they are, %d the system's OpenGL ES lacks (null)", asked, wrapped, plain, missing);
