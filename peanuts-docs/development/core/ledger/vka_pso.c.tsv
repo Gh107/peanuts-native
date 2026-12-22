@@ -3,10 +3,10 @@ line	ref	note	disposition	proof	phase	function
 13	PEANUTS	PEANUTS: startup pipeline prewarm	open			
 14	PEANUTS	PEANUTS: Smoother next start (learning on): the pipelines a game's runs used (sw_*)	open			
 15	PEANUTS	PEANUTS: and the transform feedback capture pipelines they made (sw_tf_*)	open			
-19	note	DM_VK_DEPTH_ONLY_BLEND	open		intake	
-20	note	the preparing step leaves out a program a killed run ended in, and stops under a MemAvailable floor	open		intake	
+-	note	DM_VK_DEPTH_ONLY_BLEND	test	crates/rt-pso/src/zonly.rs::tests	intake	pn_pso_zonly_fixed
+-	note	the preparing step leaves out a program a killed run ended in, and stops under a MemAvailable floor	test	crates/rt-pso/src/pso_gate.rs::tests	intake	pn_pso_prep_low_mem
 21	note	pause detached vk-prewarm workers during pp_prepare so shader modules can be dropped safely	open		intake	
-22	note	the draws that are not skipped while their pipeline is made in the background (vka_gfx_pipeline_now, below)	open		intake	
+-	note	the draws that are not skipped while their pipeline is made in the background (vka_gfx_pipeline_now, below)	test	crates/rt-pso/src/pso_atlas.rs::tests	intake	pn_pso_sync_why
 23	note	the pixel-input cover pairs left out of the preparing step	open		intake	
 105	driver	The keys' hash, 8 bytes a step: the draw path hashes a pipeline key (about 1 KB) per draw, and FNV a byte at a time took 1 us of it on the Adreno 840 phone's cores	open			fnv
 167	note	the layout holds the pool's sets: made first (vka_tex_desc.c)	open		intake	layout_slow

@@ -1,3 +1,4 @@
 kind	name	function	commit	fate	where	test	why
 function	vkpg_absorb		1e2f4c104c	moved	crates/rt-gpu-hal/src/prep_guard.rs::absorb	crates/rt-gpu-hal/tests/prep_guard_tests.rs::absorb_adds_programs_a_killed_run_was_in	
 function	vkpg_has		1e2f4c104c	moved	crates/rt-gpu-hal/src/prep_guard.rs::pn_prep_skip	crates/rt-gpu-hal/tests/prep_guard_tests.rs::the_files_carry_over_to_the_next_start	
+function	vkpg_low_mem			moved	crates/rt-pso/src/pso_gate.rs::pn_pso_prep_low_mem	crates/rt-pso/src/pso_gate.rs::prep_low_mem_checks	The replay calls the Rust rule directly.

@@ -15,11 +15,7 @@
 #include "../../peanuts/peanuts_swtf.h"   // PEANUTS: and the transform feedback capture pipelines they made (sw_tf_*)
 #include "vka_memu_abi.h"
 #include "vka_pwlist.h"
-#include "vka_psogate.h"
-#include "vka_zonly.h"   // DM_VK_DEPTH_ONLY_BLEND
-#include "vka_psoguard.h"   // the preparing step leaves out a program a killed run ended in, and stops under a MemAvailable floor
 #include "vka_pwquiesce.h"  // pause detached vk-prewarm workers during pp_prepare so shader modules can be dropped safely
-#include "vka_psosync.h"   // the draws that are not skipped while their pipeline is made in the background (vka_gfx_pipeline_now, below)
 #include "vka_ppcover.h"   // the pixel-input cover pairs left out of the preparing step
 #include "vk_prewarm_seed.h"   // the profile's seed list (games/<id>/vk_prewarm.bin; games/game.py seed): dm_vk_prewarm_seed, dm_vk_prewarm_seed_len (0: none)
 #include "../nvn/nvn_gpu.h"
@@ -638,13 +634,13 @@ static int pstate_fill(pstate *P, vka_shader *const sh[VKA_NSTAGE], const vka_la
         for (int i = 0; i < k->ncolor && i < 8; i++) { m[i] = k->att[i].mask; written |= m[i]; }
         if (!written) {   // (the format query only for a pipeline that writes no colour, and only for the targets the rule could take)
             const dmsh_vk_entry *fe = sh[1]->e;   // the outputs it writes, of the float class only (vka_zonly_float_outs: the draw masks the others to 0)
-            uint32_t bl = 0, fo = fe->fout_mask & vka_zonly_float_outs(fe->fout_types, k->fs_variant == DMSH_VK_MOD_UINT_MIXED ? fe->uint_mask : 0, k->fs_variant == DMSH_VK_MOD_UINT);
+            uint32_t bl = 0, fo = fe->fout_mask & pn_pso_zonly_float_outs(fe->fout_types, k->fs_variant == DMSH_VK_MOD_UINT_MIXED ? fe->uint_mask : 0, k->fs_variant == DMSH_VK_MOD_UINT);
             for (int i = 0; i < k->ncolor && i < 8; i++) {
-                if (!k->cfmt[i] || !(fo >> i & 1) || !vka_zonly_fixed(k->cfmt[i])) continue;
+                if (!k->cfmt[i] || !(fo >> i & 1) || !pn_pso_zonly_fixed(k->cfmt[i])) continue;
                 VkFormatProperties fp = {0}; vk.vkGetPhysicalDeviceFormatProperties(V.pd, (VkFormat)k->cfmt[i], &fp);
                 if (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT) bl |= 1u << i;
             }
-            uint32_t w = vka_zonly_targets(k->ncolor, k->cfmt, m, fo, bl);
+            uint32_t w = pn_pso_zonly_targets(k->ncolor, k->cfmt, m, fo, bl);
             for (int i = 0; i < k->ncolor && i < 8; i++) if (w >> i & 1)
                 P->cb[i] = (VkPipelineColorBlendAttachmentState){VK_TRUE, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0xf};
             static _Atomic int nw, nn;
@@ -728,7 +724,7 @@ static void build_end(int i) {
     uint64_t vs = atomic_load(&g_build[i].vs), fs = atomic_load(&g_build[i].fs), age = now_ns() - atomic_load(&g_build[i].t0);
     const char *what = atomic_load(&g_build[i].what);
     atomic_store(&g_build[i].tid, 0);
-    int ms = VKPG_HEAVY_MS;
+    int ms = PN_PSO_GATE_HEAVY_MS;
     uint64_t k = vs ? vs : fs;
     if (k && ms > 0 && age >= (uint64_t)ms * 1000000ull && !heavy_has(k)) {
         heavy_add(k, 1);
@@ -1221,7 +1217,7 @@ static VkPipeline gpl_link(pstate *P, const vka_gkey *k, int mode) {   // mode
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("graphics pipeline link: %d; the whole pipeline is made instead", r); return VK_NULL_HANDLE; }
     return p;
 }
-static int pso_heavy_ms(void) { return VKPG_HEAVY_MS; }
+static int pso_heavy_ms(void) { return PN_PSO_GATE_HEAVY_MS; }
 static uint64_t pso_heavy_ns(void) { int ms = pso_heavy_ms(); return ms > 0 ? (uint64_t)ms * 1000000ull : 0; }
 // Whether a pipeline thread holds its next compile: while a build anywhere in the process (frame path, asynchronous, prewarm) has run for heavy_ns or more, or while
 // another build of the same pre-rasterization or compute shader (key) runs.
@@ -1243,13 +1239,13 @@ static int pw_heavy_hold(uint64_t key, uint64_t heavy_ns) {
 static uint64_t mem_avail_mb(void);
 int plat_maps_count(int *max);
 static pthread_mutex_t g_gate_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_gate_cv = PTHREAD_COND_INITIALIZER;
-static vkpg_state g_gate; static _Atomic int g_gate_slots = 1, g_gate_slots_logged, g_as_depth; static _Atomic uint64_t g_gate_t, g_gate_frame_wait_ns, g_gate_spec_wait_ns;   // the asynchronous queue's depth (defined with the queue, below), for opt_main
+static PnPsoGateState g_gate; static _Atomic int g_gate_slots = 1, g_gate_slots_logged, g_as_depth; static _Atomic uint64_t g_gate_t, g_gate_frame_wait_ns, g_gate_spec_wait_ns;   // the asynchronous queue's depth (defined with the queue, below), for opt_main
 // DM_VK_PSO_SLOTS's default: 1 on Turnip (driverID), 4 elsewhere (vka_psogate.h vkpg_cap_default)
 static int gate_cap(int *explicit_set) {
     int v = PSO_LIVE_GET(pso_slots, -1);
     int is_set = v >= 0 || vka_rt_auto_key_set("DM_VK_PSO_SLOTS");
     if (explicit_set) *explicit_set = is_set;
-    return v < 0 ? vkpg_cap_default(vka_hal_defaults()->pso_single_slot) : v;
+    return v < 0 ? pn_pso_gate_cap_default(vka_hal_defaults()->pso_single_slot) : v;
 }
 static int gate_slots(void) {
     uint64_t t = now_ns(), last = atomic_load(&g_gate_t);
@@ -1257,7 +1253,7 @@ static int gate_slots(void) {
         int mx = 0, maps = plat_maps_count(&mx);
         uint64_t av = mem_avail_mb();
         int explicit_slots = 0;
-        int cap = gate_cap(&explicit_slots), n = vkpg_slots(av, maps, mx, cap), was = atomic_exchange(&g_gate_slots, n);
+        int cap = gate_cap(&explicit_slots), n = pn_pso_gate_slots(av, maps, mx, cap), was = atomic_exchange(&g_gate_slots, n);
         if ((n != was || !last) && atomic_fetch_add(&g_gate_slots_logged, 1) < 32)
             VLOG("background pipeline compiles: %d at once (was %d): MemAvailable %llu MiB, memory maps %d of %d (DM_VK_PSO_SLOTS at most %d%s)", n, was, (unsigned long long)av, maps, mx,
                  cap, explicit_slots ? "" : vka_hal_defaults()->pso_single_slot ? ", 1 by default" : "");
@@ -1282,10 +1278,10 @@ static int gate_enter_ex(int frame, int heavy, const _Atomic int *abort) {
             pthread_mutex_unlock(&g_gate_mu);
             return -2;
         }
-        vkpg_state o = g_gate;   // the others: this thread's own wait left out
+        PnPsoGateState o = g_gate;   // the others: this thread's own wait left out
         if (waited) { if (frame) { if (heavy) o.frame_heavy_wait--; else o.frame_wait--; } else { if (heavy) o.spec_heavy_wait--; else o.spec_wait--; } }
         if (!frame && atomic_load(&g_as_depth) > 0 && !atomic_load(&g_pw_counting)) o.frame_wait++;
-        if (vkpg_may_enter(&o, slots, frame, heavy)) break;   // (with the lock held)
+        if (pn_pso_gate_may_enter(&o, slots, frame, heavy)) break;   // (with the lock held)
         if (!waited) { waited = 1; if (frame) { if (heavy) g_gate.frame_heavy_wait++; else g_gate.frame_wait++; } else { if (heavy) g_gate.spec_heavy_wait++; else g_gate.spec_wait++; } }
         struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 250000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
         pthread_cond_timedwait(&g_gate_cv, &g_gate_mu, &ts);   // (timed: memory freed elsewhere raises the slots without a gate_leave)
@@ -2096,7 +2092,7 @@ static void *as_main(void *a) {
         while (!g_as_head) pthread_cond_wait(&g_as_cv, &g_as_mu);
         // The oldest (the head) in its turn, else the cheapest (the first of least cost: arrival order among equals)
         as_job **pp = &g_as_head; int oldest = 1;
-        if (!vkpg_take_oldest(now_ns() - g_as_head->t0, VKPG_FAIR_NS, g_as_credit)) {
+        if (!pn_pso_gate_take_oldest(now_ns() - g_as_head->t0, ((uint64_t)PN_PSO_GATE_FAIR_MS * 1000000ull), g_as_credit)) {
             for (as_job **q = &g_as_head; *q; q = &(*q)->next) if ((*q)->cost < (*pp)->cost) pp = q;
             oldest = pp == &g_as_head;   // (the cheapest is the oldest: counted as an oldest pick)
         }
@@ -2121,7 +2117,7 @@ static void *as_main(void *a) {
         while (lat > cur && !atomic_compare_exchange_weak(&g_as_lat_max_ns, &cur, lat)) {}
         pthread_mutex_lock(&g_as_mu);
         if (oldest) { g_as_credit -= (int64_t)(t1 - t0); g_as_old_n++; g_as_lat_old_ns += lat; } else { g_as_credit += (int64_t)(t1 - t0); g_as_cheap_n++; g_as_lat_cheap_ns += lat; }
-        if (g_as_credit > (int64_t)VKPG_FAIR_NS) g_as_credit = (int64_t)VKPG_FAIR_NS;   // (cheap time saved up while nothing was old does not buy a run of oldest picks later)
+        if (g_as_credit > (int64_t)PN_PSO_GATE_FAIR_MS * 1000000) g_as_credit = (int64_t)PN_PSO_GATE_FAIR_MS * 1000000;   // (cheap time saved up while nothing was old does not buy a run of oldest picks later)
         pthread_mutex_unlock(&g_as_mu);
         atomic_fetch_add(&g_as_ns, t1 - t0); atomic_fetch_add(&g_as_made, 1);
         free(j);
@@ -2787,7 +2783,7 @@ static void pg_open(void) {
         if (v > 0) sf = (uint64_t)v;
     }
     atomic_store(&g_pg_skip_floor, sf);
-    uint64_t base_floor = (uint64_t)PSO_CFG_GET(pso_prep_min_avail_mb, (uint32_t)VKPG_MIN_AVAIL_MB);
+    uint64_t base_floor = (uint64_t)PSO_CFG_GET(pso_prep_min_avail_mb, (uint32_t)PN_PSO_PREP_MIN_AVAIL_MB);
     if (atomic_load(&g_pp_skipped) && base_floor < sf) base_floor = sf;
     uint64_t cur = atomic_load(&g_pg_floor);
     while (cur < base_floor && !atomic_compare_exchange_weak(&g_pg_floor, &cur, base_floor)) {}
@@ -2819,7 +2815,7 @@ static void *pp_main(void *a) {
         }
         uint64_t fl = atomic_load(&g_pg_floor);
         uint64_t av_now = mem_avail_mb();
-        int low_now = vkpg_low_mem(av_now, fl);
+        int low_now = pn_pso_prep_low_mem(av_now, fl);
         pthread_mutex_lock(&g_pp_claim_mu);
         uint32_t i = atomic_fetch_add(&g_pp_next, 1);
         if (i < g_pp_total && !atomic_load(&g_pp_skip) && !atomic_load(&g_pg_lowmem) && !atomic_load(&g_gpl_off) && low_now) {
@@ -3642,7 +3638,7 @@ VkPipeline vka_gfx_pipeline_now(vka_shader *const sh[VKA_NSTAGE], int why, long 
     if (j) { *pp = j->next; if (g_as_tail == &j->next) g_as_tail = pp; }
     pthread_mutex_unlock(&g_as_mu);
     if (j) { atomic_fetch_sub(&g_as_depth, 1); gfx_build(g, j->len, j->sh, &j->lay, &j->k, 0, 0, j->t0); free(j); }
-    else if (why == VKPS_BUDGET) {   // a thread is making it already: the frame's budget does not wait for that build, the draw stays skipped (still pending)
+    else if (why == PN_PSO_SYNC_BUDGET) {   // a thread is making it already: the frame's budget does not wait for that build, the draw stays skipped (still pending)
         atomic_fetch_add_explicit(&g_as_skips, 1, memory_order_relaxed);
         return VK_NULL_HANDLE;
     } else {
@@ -3656,14 +3652,14 @@ VkPipeline vka_gfx_pipeline_now(vka_shader *const sh[VKA_NSTAGE], int why, long 
     }
     uint64_t dns = now_ns() - t0;
     pthread_mutex_lock(&g_mu); int cached = g_probe_hit != hit0; pthread_mutex_unlock(&g_mu);
-    int ri = why == VKPS_SMALL ? 0 : why == VKPS_BUDGET ? 2 : 1;
+    int ri = why == PN_PSO_SYNC_SMALL ? 0 : why == PN_PSO_SYNC_BUDGET ? 2 : 1;
     uint64_t nth = atomic_fetch_add(&g_sp_n[ri], 1); atomic_fetch_add(&g_sp_ns, dns);
     if (cached) atomic_fetch_add(&g_sp_cached, 1);
     if (waited) atomic_fetch_add(&g_sp_waited, 1);
     VkPipeline p = __atomic_load_n(&g->p, __ATOMIC_ACQUIRE);
     g_last_pending = 0;   // made now (or refused): no longer a background thread's
     if (!nth) VLOG("asynchronous pipelines: a draw not skipped, its pipeline made on the frame path (%s; first of this kind): vertex %016llx pixel %016llx "
-                   "geometry %016llx, %lld vertices or indices, target %ux%u, %.1f ms%s%s%s", vkps_name(why), (unsigned long long)(sh[0] ? sh[0]->key : 0),
+                   "geometry %016llx, %lld vertices or indices, target %ux%u, %.1f ms%s%s%s", pn_pso_sync_reason_name(why), (unsigned long long)(sh[0] ? sh[0]->key : 0),
                    (unsigned long long)(sh[1] ? sh[1]->key : 0), (unsigned long long)(sh[2] ? sh[2]->key : 0), count, w, h, dns / 1e6, cached ? ", from the pipeline cache" : "",
                    waited ? ", waited for a background thread that had it" : "", p ? "" : ", refused");
     return p;

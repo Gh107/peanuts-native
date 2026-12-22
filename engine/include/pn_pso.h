@@ -50,6 +50,31 @@
 #define PN_PSO_PFB_EARLY 2
 
 /**
+ * Sync miss reason: draw renders into a small target (up to 64x64, or 128x128 layered).
+ */
+#define PN_PSO_SYNC_SMALL 1
+
+/**
+ * Sync miss reason: draw writes memory, disables rasterization, or hits a first-frame capture.
+ */
+#define PN_PSO_SYNC_WRITES 2
+
+/**
+ * Sync miss reason: compiled synchronously within the frame's miss budget.
+ */
+#define PN_PSO_SYNC_BUDGET 3
+
+/**
+ * Maximum side length (game pixels) for a single-layer small target.
+ */
+#define PN_PSO_SYNC_SMALL_PX 64
+
+/**
+ * Maximum side length (game pixels) for a layered small target (`layers > 1`).
+ */
+#define PN_PSO_SYNC_LAYERED_PX 128
+
+/**
  * Standard 64-bit FNV-1a offset basis.
  */
 #define FNV1A_64_OFFSET 14695981039346656037ull
@@ -78,6 +103,51 @@
  * Minimum `MemAvailable` percentage of total RAM required to continue startup prewarm.
  */
 #define PN_PSO_PREWARM_MIN_AVAIL_PCT 25
+
+/**
+ * A build lasting at least this many milliseconds records its shader in `.heavy`.
+ */
+#define PN_PSO_GATE_HEAVY_MS 1000
+
+/**
+ * Default maximum concurrent background pipeline compiles (`DM_VK_PSO_SLOTS`; 1 on Turnip).
+ */
+#define PN_PSO_GATE_CAP 4
+
+/**
+ * Upper bound accepted for `DM_VK_PSO_SLOTS`.
+ */
+#define PN_PSO_GATE_CAP_MAX 8
+
+/**
+ * `MemAvailable` floor (MiB) at or below which only one compile runs at a time.
+ */
+#define PN_PSO_GATE_MEM_FREE_MB 2048
+
+/**
+ * Additional `MemAvailable` (MiB) required per extra concurrent compile slot.
+ */
+#define PN_PSO_GATE_MEM_PER_MB 512
+
+/**
+ * Percentage of `vm.max_map_count` treated as the mapping headroom budget.
+ */
+#define PN_PSO_GATE_MAPS_BUDGET_PCT 75
+
+/**
+ * Mapping headroom required per extra concurrent compile slot.
+ */
+#define PN_PSO_GATE_MAPS_PER 10000
+
+/**
+ * Milliseconds the oldest queued compile waits before taking turns with the cheapest.
+ */
+#define PN_PSO_GATE_FAIR_MS 2000
+
+/**
+ * Default `MemAvailable` floor (MiB) for the preparing step (`0` disables the check).
+ */
+#define PN_PSO_PREP_MIN_AVAIL_MB 1024
 
 /**
  * Not a fold: the init's bit 3 (value 8) to lower `ClipDistance[0]` when the device lacks `shaderClipDistance`.
@@ -166,6 +236,18 @@ typedef struct PnPrewarmOrder {
     uint32_t hot_mesh;
     uint32_t hot_other;
 } PnPrewarmOrder;
+
+/**
+ * Gate counters held under the caller's mutex (excluding the asking thread).
+ */
+typedef struct PnPsoGateState {
+    int32_t busy;
+    int32_t heavy_busy;
+    int32_t frame_wait;
+    int32_t frame_heavy_wait;
+    int32_t spec_wait;
+    int32_t spec_heavy_wait;
+} PnPsoGateState;
 
 /**
  * Makes a shader module of `nw` words into `*out`; 0 when made (the replay's vkCreateShaderModule below its hooks).
@@ -706,7 +788,28 @@ int32_t pn_pso_precise_depth(const uint32_t *w,
                              size_t *out_nw);
 
 /**
- * C ABI entry for first-frame power-of-two square 2D non-linear level-0 colour atlas detection.
+ * Returns a static NUL-terminated label describing a `PN_PSO_SYNC_*` miss reason.
+ */
+const char *pn_pso_sync_reason_name(int32_t why);
+
+/**
+ * Returns `PN_PSO_SYNC_SMALL`, `PN_PSO_SYNC_WRITES`, or `0` for a graphics pipeline miss.
+ */
+int32_t pn_pso_sync_why(bool writes, uint32_t w, uint32_t h, uint32_t layers);
+
+/**
+ * Checks whether a frame-budgeted miss compile may run now, resetting `*bns` when `frame` changes.
+ *
+ * Returns `false` when `budget_ms == 0` or either pointer is null.
+ *
+ * # Safety
+ * `bf` and `bns` must be null or valid writable pointers to `u64`.
+ */
+bool pn_pso_sync_budget_take(uint64_t frame, uint64_t *bf, uint64_t *bns, uint32_t budget_ms);
+
+/**
+ * C ABI entry for first-frame power-of-two cubemap capture (`<= 512`, any mip level, even when
+ * `enabled == false`) and 2D non-linear level-0 colour atlas detection (`enabled == true`).
  */
 bool pn_pso_is_first_square_draw(bool enabled,
                                  uint64_t serial,
@@ -719,8 +822,8 @@ bool pn_pso_is_first_square_draw(bool enabled,
 
 /**
  * Decides whether a missing graphics pipeline is built synchronously on the frame path
- * (`VKPS_SMALL=1`, `VKPS_WRITES=2`, `VKPS_BUDGET=3`, or `0` to skip while background compiles),
- * writing the unscaled game-pixel target dimensions to `*out_w` / `*out_h`.
+ * (`PN_PSO_SYNC_SMALL=1`, `PN_PSO_SYNC_WRITES=2`, `PN_PSO_SYNC_BUDGET=3`, or `0` to skip while
+ * background compiles), writing the unscaled game-pixel target dimensions to `*out_w` / `*out_h`.
  *
  * # Safety
  * `out_w` and `out_h` may be null or valid writable pointers.
@@ -739,8 +842,8 @@ int32_t pn_pso_sync_miss_reason(bool writes,
                                 uint32_t *out_h);
 
 /**
- * Charges `elapsed_ns` against the current frame's `VKPS_BUDGET` miss allowance when
- * `why == VKPS_BUDGET`, returning `last_pending` for budget builds and `0` otherwise.
+ * Charges `elapsed_ns` against the current frame's `PN_PSO_SYNC_BUDGET` miss allowance when
+ * `why == PN_PSO_SYNC_BUDGET`, returning `last_pending` for budget builds and `0` otherwise.
  */
 int32_t pn_pso_sync_miss_finish(int32_t why, uint64_t elapsed_ns, int32_t last_pending);
 
@@ -814,6 +917,40 @@ struct PnPrewarmOrder pn_pso_prewarm_order(size_t *offsets,
                                            uint32_t mesh,
                                            uint32_t limit,
                                            bool only);
+
+/**
+ * Computes concurrent background compile slots allowed by `avail_mb` and mapping headroom.
+ *
+ * Always returns at least `1` and at most `cap.clamp(1, PN_PSO_GATE_CAP_MAX)`.
+ * `avail_mb == 0` disables the memory bound; `maps_max <= 0 || maps < 0` disables the map bound.
+ */
+int32_t pn_pso_gate_slots(uint64_t avail_mb, int64_t maps, int64_t maps_max, int32_t cap);
+
+/**
+ * Returns the default `DM_VK_PSO_SLOTS` cap: `1` on Turnip, `PN_PSO_GATE_CAP` elsewhere.
+ */
+int32_t pn_pso_gate_cap_default(bool turnip);
+
+/**
+ * Returns `true` when the oldest queued job has waited at least `fair_ns` and `credit >= 0`.
+ */
+bool pn_pso_gate_take_oldest(uint64_t oldest_wait_ns, uint64_t fair_ns, int64_t credit);
+
+/**
+ * Returns `true` when a compile thread may enter the gate now.
+ *
+ * Returns `false` if `s` is null. A known heavy compile runs alone; frame compiles take
+ * priority over speculative compiles; waiting heavy frame compiles drain the gate.
+ *
+ * # Safety
+ * `s` must be null or point to a valid readable `PnPsoGateState`.
+ */
+bool pn_pso_gate_may_enter(const struct PnPsoGateState *s, int32_t slots, bool frame, bool heavy);
+
+/**
+ * Returns `true` when `avail_mb` is known (non-zero) and strictly below `floor_mb` (non-zero).
+ */
+bool pn_pso_prep_low_mem(uint64_t avail_mb, uint64_t floor_mb);
 
 /**
  * C ABI of [`one_lane()`]. Returns a `malloc`'d module (release with `free`), or null when nothing changed. `err` says
@@ -1394,6 +1531,33 @@ int32_t pn_pso_vin_retype(const uint32_t *w,
                           size_t *out_nw,
                           char *err,
                           size_t errn);
+
+/**
+ * Returns `true` when `vk_format` is a supported unsigned normalized or sRGB colour format.
+ */
+bool pn_pso_zonly_fixed(uint32_t vk_format);
+
+/**
+ * Returns a bitmask of colour targets (bits `0..8`) whose pixel shader output is float-class.
+ *
+ * `fout_types` encodes 2 bits per target (`0` = float, `1` = sint, `2` = uint).
+ */
+uint32_t pn_pso_zonly_float_outs(uint32_t fout_types, uint32_t uint_mask, bool all_uint);
+
+/**
+ * Returns a bitmask of colour targets (bits `0..8`) to write via `ZERO, ONE` blend.
+ *
+ * Returns `0` when `ncolor <= 0`, either pointer is null, or any target has a non-zero write
+ * mask. Clamps `ncolor` to `8`.
+ *
+ * # Safety
+ * When `ncolor > 0`, `fmt` and `mask` must point to at least `min(ncolor, 8)` readable elements.
+ */
+uint32_t pn_pso_zonly_targets(int32_t ncolor,
+                              const uint32_t *fmt,
+                              const uint8_t *mask,
+                              uint32_t fout_mask,
+                              uint32_t blendable);
 
 #ifdef __cplusplus
 }  // extern "C"

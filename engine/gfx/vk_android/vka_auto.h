@@ -11,7 +11,6 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
-#include "vka_psogate.h"
 #include "../../include/pn_gpu_hal.h"
 
 // PEANUTS: the Qualcomm driver version as Qualcomm writes it (512.676.53), for the log. Whether a version is "before 512.800" is the HAL's (qcom_driver_before_512_800)
@@ -44,7 +43,7 @@ static inline int vka_auto_rules(const vka_auto_in *in, vka_auto_rule *o, int ma
     VKA_AUTO_ADD(!d->dyn_filter, "DM_VK_DYN_FILTER", 0, "Qualcomm", in->driver_id == 8 ? "driver version before 512.800" : NULL);   // vka_draw.c; PEANUTS(upstream-candidate)
     VKA_AUTO_ADD(d->depth_only_blend, "DM_VK_DEPTH_ONLY_BLEND", 1, "Qualcomm", "driver version before 512.800");        // vka_pso.c pstate_fill, vka_zonly.h (PEANUTS)
     VKA_AUTO_ADD(d->desc_lock, "DM_VK_DESC_LOCK", 1, "Qualcomm", "driver version before 512.800");                      // vka_dev.c desc_lock_install (PEANUTS)
-    VKA_AUTO_ADD(d->pso_single_slot, "DM_VK_PSO_SLOTS", vkpg_cap_default(1), "Turnip", NULL);                            // vka_pso.c gate_cap
+    VKA_AUTO_ADD(d->pso_single_slot, "DM_VK_PSO_SLOTS", 1, "Turnip", NULL);                            // vka_pso.c gate_cap
     VKA_AUTO_ADD(d->present_gate_wait_ms > 0, "DM_VK_PRESENT_GATE_WAIT", d->present_gate_wait_ms, "Turnip", NULL);      // vka_present.c
     VKA_AUTO_ADD(d->zshare_big_color, "DM_VK_ZSHARE_MAX_MB", 0, "Turnip", NULL);                                          // vka_tex.c, vka_zshare.h vkz_max
     VKA_AUTO_ADD(d->fsr3_wave, "DM_VK_FSR3_WAVE", 1, "Turnip", NULL);                                                     // vka_fsr3.c

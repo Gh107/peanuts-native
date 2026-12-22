@@ -90,7 +90,6 @@ static void fbl_pass_begin(void);   // PEANUTS: feedback loops (below, beside DY
 #include "game_profile.h"
 #include "vka_memu_abi.h"
 #include "vka_prepass.h"
-#include "vka_psosync.h"   // PEANUTS: which draws are not skipped while their pipeline is made in the background (draw_body)
 #include "vka_tbuf.h"   // PEANUTS: how a texel buffer is read: in place, through the CPU's copy or through a copy the GPU makes (tbuf_view)
 #include "../nvn/nvn_dirty.h"
 #include "../nvn/nvn_vprange.h"   // PEANUTS: static texel buffers (tbuf_static): the CPU's writes as the dirty tracker sees them

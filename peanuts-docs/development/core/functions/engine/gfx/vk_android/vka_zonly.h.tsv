@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_zonly_fixed			moved	crates/rt-pso/src/zonly.rs::pn_pso_zonly_fixed	crates/rt-pso/src/zonly.rs::fixed_point_table_matches_exact_set	The replay calls the Rust rule directly.
+function	vka_zonly_float_outs			moved	crates/rt-pso/src/zonly.rs::pn_pso_zonly_float_outs	crates/rt-pso/src/zonly.rs::float_outs_filters_non_float_and_uint_masks	The replay calls the Rust rule directly.
+function	vka_zonly_targets			moved	crates/rt-pso/src/zonly.rs::pn_pso_zonly_targets	crates/rt-pso/src/zonly.rs::targets_selection_and_safety	The replay calls the Rust rule directly.

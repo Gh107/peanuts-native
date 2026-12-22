@@ -1,8 +1,8 @@
-// The background pipeline compiles' gate (engine/gfx/vk_android/vka_psogate.h; vka_pso.c gate_enter / gate_leave): how many compiles memory and the memory maps allow at
+// The background pipeline compiles' gate (crates/rt-pso pso_gate.rs; vka_pso.c gate_enter / gate_leave): how many compiles memory and the memory maps allow at
 // once, the frame's compiles before the speculative ones (prewarm, optimizer), a known long compile alone, and a simulated market backlog (Ocarina of Time,
 // Castle Town, Turnip on the Adreno 840) under the gate against the one-at-a-time mutex it replaced
 #include <stdio.h>
-#include "../../gfx/vk_android/vka_psogate.h"
+#include "../../include/pn_pso.h"
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -11,7 +11,7 @@ static int fails;
 // would form; the gate decides), running jobs advance one tick. Returns the tick the last frame job finished
 typedef struct { int frame, heavy, cost, left, state; } job;   // state 0 waiting, 1 running, 2 done
 static int run(job *j, int n, int slots, int threads_frame, int threads_spec, int *max_busy, int *spec_before_frame) {
-    vkpg_state s = {0}; int t = 0, last_frame = 0; *max_busy = 0; *spec_before_frame = 0;
+    PnPsoGateState s = {0}; int t = 0, last_frame = 0; *max_busy = 0; *spec_before_frame = 0;
     for (int i = 0; i < n; i++) { j[i].left = j[i].cost; j[i].state = 0; }
     for (t = 0; t < 100000; t++) {
         // waiting counts: the oldest threads_frame frame jobs and threads_spec speculative jobs are what the threads hold
@@ -27,9 +27,9 @@ static int run(job *j, int n, int slots, int threads_frame, int threads_spec, in
             int mine = j[i].frame ? cf++ < threads_frame : cs++ < threads_spec;
             if (!mine) continue;
             // the asking thread is not counted among the waiters
-            vkpg_state o = s;
+            PnPsoGateState o = s;
             if (j[i].frame) { if (j[i].heavy) o.frame_heavy_wait--; else o.frame_wait--; } else { if (j[i].heavy) o.spec_heavy_wait--; else o.spec_wait--; }
-            if (vkpg_may_enter(&o, slots, j[i].frame, j[i].heavy)) {
+            if (pn_pso_gate_may_enter(&o, slots, j[i].frame, j[i].heavy)) {
                 if (!j[i].frame && o.frame_wait + o.frame_heavy_wait > 0) (*spec_before_frame)++;   // (a speculative start while a frame compile waited)
                 j[i].state = 1; s.busy++; s.heavy_busy += j[i].heavy;
                 if (j[i].frame) { if (j[i].heavy) s.frame_heavy_wait--; else s.frame_wait--; } else { if (j[i].heavy) s.spec_heavy_wait--; else s.spec_wait--; }
@@ -60,7 +60,7 @@ static int qrun(qjob *j, int n, int ordered, int fair, int *n_oldest) {
         }
         if (head < 0) { t++; continue; }
         int pick = head, old = 1;
-        if (ordered && !vkpg_take_oldest((uint64_t)(t - j[head].arrive), (uint64_t)fair, credit)) { pick = best; old = pick == head; }
+        if (ordered && !pn_pso_gate_take_oldest((uint64_t)(t - j[head].arrive), (uint64_t)fair, credit)) { pick = best; old = pick == head; }
         t += j[pick].cost; j[pick].done = t; left--;
         if (old) { credit -= j[pick].cost; (*n_oldest)++; } else credit += j[pick].cost;
         if (credit > fair) credit = fair;
@@ -75,9 +75,9 @@ static int qnth(const qjob *j, int n, int pct) {   // the tick by which pct % of
 
 int main(void) {
     // The default cap by driver
-    CHECK(vkpg_cap_default(1) == 1 && vkpg_cap_default(0) == VKPG_CAP, "one compile at a time on Turnip, the cap elsewhere");
-    CHECK(vkpg_slots(6430, 10616, 65530, vkpg_cap_default(1)) == 1, "Turnip with memory and maps to spare: still one");
-    CHECK(!vkpg_take_oldest(1999, 2000, 0) && vkpg_take_oldest(2000, 2000, 0) && !vkpg_take_oldest(5000, 2000, -1), "the oldest's turn: waited long enough and the cheap ones had their time");
+    CHECK(pn_pso_gate_cap_default(1) == 1 && pn_pso_gate_cap_default(0) == PN_PSO_GATE_CAP, "one compile at a time on Turnip, the cap elsewhere");
+    CHECK(pn_pso_gate_slots(6430, 10616, 65530, pn_pso_gate_cap_default(1)) == 1, "Turnip with memory and maps to spare: still one");
+    CHECK(!pn_pso_gate_take_oldest(1999, 2000, 0) && pn_pso_gate_take_oldest(2000, 2000, 0) && !pn_pso_gate_take_oldest(5000, 2000, -1), "the oldest's turn: waited long enough and the cheap ones had their time");
 
     // Ocarina of Time's Castle Town market on Turnip, cold (run2-tu, 2026-11-11), in ticks of 10 ms: 552 pipelines queued within a few seconds, 58 of their libraries slow
     // (pixel shaders of 99-130 KB, ~1.9 s each: 120 of the 125 s of library time), the ~210 others ~5 s in all; one compile at a time. In arrival order a slow one came
@@ -104,41 +104,41 @@ int main(void) {
     }
 
     // Slots by memory and maps
-    CHECK(vkpg_slots(0, -1, 0, 4) == 4, "nothing known: the cap");
-    CHECK(vkpg_slots(1700, -1, 0, 4) == 1, "the market's 1.7 GB available: one at a time");
-    CHECK(vkpg_slots(2048, -1, 0, 4) == 1, "at the free share: one");
-    CHECK(vkpg_slots(2048 + 512, -1, 0, 4) == 2, "512 MiB more: two");
-    CHECK(vkpg_slots(6430, -1, 0, 4) == 4, "a fresh start (6.4 GB): the cap");
-    CHECK(vkpg_slots(6430, -1, 0, 2) == 2, "DM_VK_PSO_SLOTS=2");
-    CHECK(vkpg_slots(6430, -1, 0, 0) == 1 && vkpg_slots(6430, -1, 0, -3) == 1, "a cap under 1: one");
-    CHECK(vkpg_slots(64000, -1, 0, 99) == VKPG_CAP_MAX, "the cap's own limit");
-    CHECK(vkpg_slots(6430, 10616, 65530, 4) == 4, "16 %% of the maps: room for the cap (got %d)", vkpg_slots(6430, 10616, 65530, 4));
-    CHECK(vkpg_slots(6430, 33600, 65530, 4) == 2, "the market's 33,600 of 65,530 maps: 15,500 to the budget, two (got %d)", vkpg_slots(6430, 33600, 65530, 4));
-    CHECK(vkpg_slots(6430, 49200, 65530, 4) == 1, "past the budget (75 %%): one");
-    CHECK(vkpg_slots(6430, 65530, 65530, 4) == 1, "at the limit: still one (the frame's pipelines must be made)");
-    for (long m = 0; m < 65530; m += 101) CHECK(vkpg_slots(6430, m + 101, 65530, 4) <= vkpg_slots(6430, m, 65530, 4), "never more as the maps climb (%ld)", m);
-    for (uint64_t a = 1; a < 8000; a += 37) CHECK(vkpg_slots(a + 37, -1, 0, 4) >= vkpg_slots(a, -1, 0, 4), "never fewer as memory frees (%llu)", (unsigned long long)a);
+    CHECK(pn_pso_gate_slots(0, -1, 0, 4) == 4, "nothing known: the cap");
+    CHECK(pn_pso_gate_slots(1700, -1, 0, 4) == 1, "the market's 1.7 GB available: one at a time");
+    CHECK(pn_pso_gate_slots(2048, -1, 0, 4) == 1, "at the free share: one");
+    CHECK(pn_pso_gate_slots(2048 + 512, -1, 0, 4) == 2, "512 MiB more: two");
+    CHECK(pn_pso_gate_slots(6430, -1, 0, 4) == 4, "a fresh start (6.4 GB): the cap");
+    CHECK(pn_pso_gate_slots(6430, -1, 0, 2) == 2, "DM_VK_PSO_SLOTS=2");
+    CHECK(pn_pso_gate_slots(6430, -1, 0, 0) == 1 && pn_pso_gate_slots(6430, -1, 0, -3) == 1, "a cap under 1: one");
+    CHECK(pn_pso_gate_slots(64000, -1, 0, 99) == PN_PSO_GATE_CAP_MAX, "the cap's own limit");
+    CHECK(pn_pso_gate_slots(6430, 10616, 65530, 4) == 4, "16 %% of the maps: room for the cap (got %d)", pn_pso_gate_slots(6430, 10616, 65530, 4));
+    CHECK(pn_pso_gate_slots(6430, 33600, 65530, 4) == 2, "the market's 33,600 of 65,530 maps: 15,500 to the budget, two (got %d)", pn_pso_gate_slots(6430, 33600, 65530, 4));
+    CHECK(pn_pso_gate_slots(6430, 49200, 65530, 4) == 1, "past the budget (75 %%): one");
+    CHECK(pn_pso_gate_slots(6430, 65530, 65530, 4) == 1, "at the limit: still one (the frame's pipelines must be made)");
+    for (long m = 0; m < 65530; m += 101) CHECK(pn_pso_gate_slots(6430, m + 101, 65530, 4) <= pn_pso_gate_slots(6430, m, 65530, 4), "never more as the maps climb (%ld)", m);
+    for (uint64_t a = 1; a < 8000; a += 37) CHECK(pn_pso_gate_slots(a + 37, -1, 0, 4) >= pn_pso_gate_slots(a, -1, 0, 4), "never fewer as memory frees (%llu)", (unsigned long long)a);
 
     // Admission
-    vkpg_state s = {0};
-    CHECK(vkpg_may_enter(&s, 1, 1, 0) && vkpg_may_enter(&s, 1, 0, 0), "an idle gate admits either kind");
+    PnPsoGateState s = {0};
+    CHECK(pn_pso_gate_may_enter(&s, 1, 1, 0) && pn_pso_gate_may_enter(&s, 1, 0, 0), "an idle gate admits either kind");
     s.busy = 1;
-    CHECK(!vkpg_may_enter(&s, 1, 1, 0), "one slot taken: the frame's waits");
-    CHECK(vkpg_may_enter(&s, 2, 1, 0) && vkpg_may_enter(&s, 2, 0, 0), "a second slot: either");
+    CHECK(!pn_pso_gate_may_enter(&s, 1, 1, 0), "one slot taken: the frame's waits");
+    CHECK(pn_pso_gate_may_enter(&s, 2, 1, 0) && pn_pso_gate_may_enter(&s, 2, 0, 0), "a second slot: either");
     s.frame_wait = 1;
-    CHECK(vkpg_may_enter(&s, 2, 1, 0) && !vkpg_may_enter(&s, 2, 0, 0), "a frame compile waiting: no speculative one starts, another frame one does");
-    s = (vkpg_state){.busy = 1, .heavy_busy = 1};
-    CHECK(!vkpg_may_enter(&s, 4, 1, 0) && !vkpg_may_enter(&s, 4, 1, 1), "a long one runs alone");
-    s = (vkpg_state){.busy = 1};
-    CHECK(!vkpg_may_enter(&s, 4, 1, 1), "a long one waits for the others to finish");
-    s = (vkpg_state){.busy = 0};
-    CHECK(vkpg_may_enter(&s, 4, 1, 1) && vkpg_may_enter(&s, 4, 0, 1), "and starts on an idle gate");
-    s = (vkpg_state){.busy = 1, .frame_heavy_wait = 1};
-    CHECK(!vkpg_may_enter(&s, 4, 1, 0) && !vkpg_may_enter(&s, 4, 0, 0), "the frame's long one waiting: the gate drains for it");
-    s = (vkpg_state){.busy = 1, .spec_heavy_wait = 1};
-    CHECK(vkpg_may_enter(&s, 4, 1, 0) && !vkpg_may_enter(&s, 4, 0, 0), "a speculative long one waiting: frame compiles go on, speculative ones drain");
-    s = (vkpg_state){.busy = 0, .frame_wait = 1};
-    CHECK(!vkpg_may_enter(&s, 4, 0, 1), "a speculative long one does not start while the frame's wait");
+    CHECK(pn_pso_gate_may_enter(&s, 2, 1, 0) && !pn_pso_gate_may_enter(&s, 2, 0, 0), "a frame compile waiting: no speculative one starts, another frame one does");
+    s = (PnPsoGateState){.busy = 1, .heavy_busy = 1};
+    CHECK(!pn_pso_gate_may_enter(&s, 4, 1, 0) && !pn_pso_gate_may_enter(&s, 4, 1, 1), "a long one runs alone");
+    s = (PnPsoGateState){.busy = 1};
+    CHECK(!pn_pso_gate_may_enter(&s, 4, 1, 1), "a long one waits for the others to finish");
+    s = (PnPsoGateState){.busy = 0};
+    CHECK(pn_pso_gate_may_enter(&s, 4, 1, 1) && pn_pso_gate_may_enter(&s, 4, 0, 1), "and starts on an idle gate");
+    s = (PnPsoGateState){.busy = 1, .frame_heavy_wait = 1};
+    CHECK(!pn_pso_gate_may_enter(&s, 4, 1, 0) && !pn_pso_gate_may_enter(&s, 4, 0, 0), "the frame's long one waiting: the gate drains for it");
+    s = (PnPsoGateState){.busy = 1, .spec_heavy_wait = 1};
+    CHECK(pn_pso_gate_may_enter(&s, 4, 1, 0) && !pn_pso_gate_may_enter(&s, 4, 0, 0), "a speculative long one waiting: frame compiles go on, speculative ones drain");
+    s = (PnPsoGateState){.busy = 0, .frame_wait = 1};
+    CHECK(!pn_pso_gate_may_enter(&s, 4, 0, 1), "a speculative long one does not start while the frame's wait");
 
     // The market: 2 asynchronous threads with 300 frame jobs (5 ticks each, some long), 4 prewarm threads with 700 speculative jobs, arriving at once.
     enum { NF = 300, NS = 700 };

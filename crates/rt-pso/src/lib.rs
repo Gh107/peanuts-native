@@ -29,6 +29,7 @@ pub mod pos_invariant;
 pub mod precise_depth;
 pub mod pso_atlas;
 pub mod pso_cache;
+pub mod pso_gate;
 pub mod quad_deriv;
 pub mod quad_shfl;
 pub mod relay_cache;
@@ -45,6 +46,7 @@ mod tf;
 pub mod vin_format;
 pub mod vin_retype;
 mod words;
+pub mod zonly;
 
 pub use clip_dist::{
     PN_PSO_CLIP_CAP, PN_PSO_CLIP_STANDALONE, PN_PSO_CLIP_STRUCT_MEMBER, clip_dist_scan,
@@ -77,8 +79,16 @@ pub use pool_fb::{
 pub use pos_invariant::{PnPsoCsmFn, pn_pso_pos_csm, pos_invariant};
 pub use precise_depth::{pn_pso_precise_depth, precise_depth};
 pub use pso_atlas::{
-    is_first_square_draw, pn_pso_is_first_square_draw, pn_pso_sync_miss_finish,
-    pn_pso_sync_miss_reason,
+    PN_PSO_SYNC_BUDGET, PN_PSO_SYNC_LAYERED_PX, PN_PSO_SYNC_SMALL, PN_PSO_SYNC_SMALL_PX,
+    PN_PSO_SYNC_WRITES, is_first_cubemap_draw, is_first_square_draw, pn_pso_is_first_square_draw,
+    pn_pso_sync_budget_take, pn_pso_sync_miss_finish, pn_pso_sync_miss_reason,
+    pn_pso_sync_reason_name, pn_pso_sync_why,
+};
+pub use pso_gate::{
+    PN_PSO_GATE_CAP, PN_PSO_GATE_CAP_MAX, PN_PSO_GATE_FAIR_MS, PN_PSO_GATE_HEAVY_MS,
+    PN_PSO_GATE_MAPS_BUDGET_PCT, PN_PSO_GATE_MAPS_PER, PN_PSO_GATE_MEM_FREE_MB,
+    PN_PSO_GATE_MEM_PER_MB, PN_PSO_PREP_MIN_AVAIL_MB, PnPsoGateState, pn_pso_gate_cap_default,
+    pn_pso_gate_may_enter, pn_pso_gate_slots, pn_pso_gate_take_oldest, pn_pso_prep_low_mem,
 };
 pub use pso_cache::{
     FNV1A_64_OFFSET, FNV1A_64_PRIME, PN_PSO_PREWARM_CAP_DEFAULT, PN_PSO_PREWARM_CAP_LOW_MEM,
@@ -124,6 +134,7 @@ pub use tbuf_atomic::{
 pub use tf::{PnTfLayout, xfb};
 pub use vin_format::{pn_pso_vin_format, vin_format};
 pub use vin_retype::{pn_pso_vin_retype, vin_retype};
+pub use zonly::{pn_pso_zonly_fixed, pn_pso_zonly_float_outs, pn_pso_zonly_targets};
 
 /// Bit offset for integer-to-float vertex input conversion masks (replaces `VKA_VIN_CVT`).
 pub const PN_PSO_VIN_CVT: u32 = 16;

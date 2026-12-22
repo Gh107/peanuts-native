@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	vkpg_slots			moved	crates/rt-pso/src/pso_gate.rs::pn_pso_gate_slots	crates/rt-pso/src/pso_gate.rs::cap_default_and_slots_bounds	The replay calls the Rust rule directly.
+function	vkpg_cap_default			moved	crates/rt-pso/src/pso_gate.rs::pn_pso_gate_cap_default	crates/rt-pso/src/pso_gate.rs::cap_default_and_slots_bounds	The replay calls the Rust rule directly.
+function	vkpg_take_oldest			moved	crates/rt-pso/src/pso_gate.rs::pn_pso_gate_take_oldest	crates/rt-pso/src/pso_gate.rs::take_oldest_fairness	The replay calls the Rust rule directly.
+function	vkpg_may_enter			moved	crates/rt-pso/src/pso_gate.rs::pn_pso_gate_may_enter	crates/rt-pso/src/pso_gate.rs::may_enter_admission_rules	The replay calls the Rust rule directly.

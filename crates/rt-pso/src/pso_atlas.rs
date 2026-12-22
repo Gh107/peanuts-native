@@ -10,22 +10,34 @@ use std::sync::{Mutex, OnceLock};
 const MAX_ATLAS_ENTRIES: usize = 8192;
 // Must match engine/gfx/nvn/include/nvn.h:
 //   NVN_TEXTURE_TARGET_2D = 0x1
+//   NVN_TEXTURE_TARGET_CUBEMAP = 0x8
+//   NVN_TEXTURE_TARGET_CUBEMAP_ARRAY = 0x9
 //   NVN_TEXTURE_FLAGS_LINEAR = 0x10 (1 << 4)
 //   NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET = 0x40 (1 << 6)
 const NVN_TEXTURE_TARGET_2D: u32 = 0x1;
+const NVN_TEXTURE_TARGET_CUBEMAP: u32 = 0x8;
+const NVN_TEXTURE_TARGET_CUBEMAP_ARRAY: u32 = 0x9;
 const NVN_TEXTURE_FLAGS_LINEAR_MASK: u32 = 0x10 | 0x40;
 const MIN_ATLAS_PX: u32 = 256;
+const MAX_CUBEMAP_SYNC_PX: u32 = 512;
 
-const VKPS_SMALL: i32 = 1;
-const VKPS_WRITES: i32 = 2;
-const VKPS_BUDGET: i32 = 3;
-const VKPS_SMALL_PX: u32 = 64;
-const VKPS_LAYERED_PX: u32 = 128;
+/// Sync miss reason: draw renders into a small target (up to 64x64, or 128x128 layered).
+pub const PN_PSO_SYNC_SMALL: i32 = 1;
+/// Sync miss reason: draw writes memory, disables rasterization, or hits a first-frame capture.
+pub const PN_PSO_SYNC_WRITES: i32 = 2;
+/// Sync miss reason: compiled synchronously within the frame's miss budget.
+pub const PN_PSO_SYNC_BUDGET: i32 = 3;
+/// Maximum side length (game pixels) for a single-layer small target.
+pub const PN_PSO_SYNC_SMALL_PX: u32 = 64;
+/// Maximum side length (game pixels) for a layered small target (`layers > 1`).
+pub const PN_PSO_SYNC_LAYERED_PX: u32 = 128;
 
 #[derive(Default)]
 struct AtlasState {
     map: HashMap<u64, u64>,
     order: VecDeque<u64>,
+    cube_map: HashMap<(u64, u32), u64>,
+    cube_order: VecDeque<(u64, u32)>,
     sync_hits: u64,
     budget_frame: u64,
     budget_ns: u64,
@@ -51,6 +63,26 @@ impl AtlasState {
         true
     }
 
+    fn is_first_cubemap(&mut self, serial: u64, level: u32, frame: u64, w: u32, h: u32) -> bool {
+        if serial == 0 || w == 0 || w != h || !w.is_power_of_two() || w > MAX_CUBEMAP_SYNC_PX {
+            return false;
+        }
+        let key = (serial, level);
+        let tag = frame.saturating_add(1);
+        if let Some(&first_tag) = self.cube_map.get(&key) {
+            return first_tag == tag;
+        }
+        while self.cube_map.len() >= MAX_ATLAS_ENTRIES {
+            let Some(oldest) = self.cube_order.pop_front() else {
+                break;
+            };
+            self.cube_map.remove(&oldest);
+        }
+        self.cube_map.insert(key, tag);
+        self.cube_order.push_back(key);
+        true
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn sync_miss_reason(
         &mut self,
@@ -63,16 +95,9 @@ impl AtlasState {
         frame: u64,
         budget_ms: u32,
     ) -> i32 {
-        let px = if layers > 1 {
-            VKPS_LAYERED_PX
-        } else {
-            VKPS_SMALL_PX
-        };
-        if w > 0 && h > 0 && w <= px && h <= px {
-            return VKPS_SMALL;
-        }
-        if writes {
-            return VKPS_WRITES;
+        let why = pn_pso_sync_why(writes, w, h, layers);
+        if why != 0 {
+            return why;
         }
         if first_square {
             self.sync_hits += 1;
@@ -82,7 +107,7 @@ impl AtlasState {
                     "[dm] [vk] pso first-square atlas sync build (DM_VK_PSO_FIRST_ATLAS): {k} ({w}x{h}, frame {frame})"
                 );
             }
-            return VKPS_WRITES;
+            return PN_PSO_SYNC_WRITES;
         }
         if warm && budget_ms > 0 {
             if frame != self.budget_frame {
@@ -90,7 +115,7 @@ impl AtlasState {
                 self.budget_ns = 0;
             }
             if self.budget_ns < u64::from(budget_ms).saturating_mul(1_000_000) {
-                return VKPS_BUDGET;
+                return PN_PSO_SYNC_BUDGET;
             }
         }
         0
@@ -117,7 +142,68 @@ pub fn is_first_square_draw(serial: u64, frame: u64, w: u32, h: u32) -> bool {
     st.is_first_square(serial, frame, w, h)
 }
 
-/// C ABI entry for first-frame power-of-two square 2D non-linear level-0 colour atlas detection.
+/// Returns `true` when `(serial, level)` is a power-of-two square cubemap capture (`<= 512`)
+/// and `frame` is the first frame that `(serial, level)` has been rendered to.
+pub fn is_first_cubemap_draw(serial: u64, level: u32, frame: u64, w: u32, h: u32) -> bool {
+    let mut st = atlas_state().lock().unwrap_or_else(|e| e.into_inner());
+    st.is_first_cubemap(serial, level, frame, w, h)
+}
+
+/// Returns a static NUL-terminated label describing a `PN_PSO_SYNC_*` miss reason.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_pso_sync_reason_name(why: i32) -> *const std::ffi::c_char {
+    match why {
+        PN_PSO_SYNC_SMALL => c"a small target".as_ptr(),
+        PN_PSO_SYNC_WRITES => c"it writes memory".as_ptr(),
+        PN_PSO_SYNC_BUDGET => c"within the frame's budget".as_ptr(),
+        _ => c"none".as_ptr(),
+    }
+}
+
+/// Returns `PN_PSO_SYNC_SMALL`, `PN_PSO_SYNC_WRITES`, or `0` for a graphics pipeline miss.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_pso_sync_why(writes: bool, w: u32, h: u32, layers: u32) -> i32 {
+    let px = if layers > 1 {
+        PN_PSO_SYNC_LAYERED_PX
+    } else {
+        PN_PSO_SYNC_SMALL_PX
+    };
+    if w > 0 && h > 0 && w <= px && h <= px {
+        return PN_PSO_SYNC_SMALL;
+    }
+    if writes {
+        return PN_PSO_SYNC_WRITES;
+    }
+    0
+}
+
+/// Checks whether a frame-budgeted miss compile may run now, resetting `*bns` when `frame` changes.
+///
+/// Returns `false` when `budget_ms == 0` or either pointer is null.
+///
+/// # Safety
+/// `bf` and `bns` must be null or valid writable pointers to `u64`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_pso_sync_budget_take(
+    frame: u64,
+    bf: *mut u64,
+    bns: *mut u64,
+    budget_ms: u32,
+) -> bool {
+    if budget_ms == 0 || bf.is_null() || bns.is_null() {
+        return false;
+    }
+    unsafe {
+        if frame != *bf {
+            *bf = frame;
+            *bns = 0;
+        }
+        *bns < u64::from(budget_ms).saturating_mul(1_000_000)
+    }
+}
+
+/// C ABI entry for first-frame power-of-two cubemap capture (`<= 512`, any mip level, even when
+/// `enabled == false`) and 2D non-linear level-0 colour atlas detection (`enabled == true`).
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn pn_pso_is_first_square_draw(
@@ -130,11 +216,16 @@ pub extern "C" fn pn_pso_is_first_square_draw(
     w: u32,
     h: u32,
 ) -> bool {
-    if !enabled
-        || level != 0
-        || target != NVN_TEXTURE_TARGET_2D
-        || (flags & NVN_TEXTURE_FLAGS_LINEAR_MASK) != 0
-    {
+    if (flags & NVN_TEXTURE_FLAGS_LINEAR_MASK) != 0 {
+        return false;
+    }
+    if target == NVN_TEXTURE_TARGET_CUBEMAP || target == NVN_TEXTURE_TARGET_CUBEMAP_ARRAY {
+        return catch_unwind(AssertUnwindSafe(|| {
+            is_first_cubemap_draw(serial, level, frame, w, h)
+        }))
+        .unwrap_or(false);
+    }
+    if !enabled || level != 0 || target != NVN_TEXTURE_TARGET_2D {
         return false;
     }
     catch_unwind(AssertUnwindSafe(|| {
@@ -144,8 +235,8 @@ pub extern "C" fn pn_pso_is_first_square_draw(
 }
 
 /// Decides whether a missing graphics pipeline is built synchronously on the frame path
-/// (`VKPS_SMALL=1`, `VKPS_WRITES=2`, `VKPS_BUDGET=3`, or `0` to skip while background compiles),
-/// writing the unscaled game-pixel target dimensions to `*out_w` / `*out_h`.
+/// (`PN_PSO_SYNC_SMALL=1`, `PN_PSO_SYNC_WRITES=2`, `PN_PSO_SYNC_BUDGET=3`, or `0` to skip while
+/// background compiles), writing the unscaled game-pixel target dimensions to `*out_w` / `*out_h`.
 ///
 /// # Safety
 /// `out_w` and `out_h` may be null or valid writable pointers.
@@ -186,11 +277,11 @@ pub unsafe extern "C" fn pn_pso_sync_miss_reason(
     .unwrap_or(0)
 }
 
-/// Charges `elapsed_ns` against the current frame's `VKPS_BUDGET` miss allowance when
-/// `why == VKPS_BUDGET`, returning `last_pending` for budget builds and `0` otherwise.
+/// Charges `elapsed_ns` against the current frame's `PN_PSO_SYNC_BUDGET` miss allowance when
+/// `why == PN_PSO_SYNC_BUDGET`, returning `last_pending` for budget builds and `0` otherwise.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_pso_sync_miss_finish(why: i32, elapsed_ns: u64, last_pending: i32) -> i32 {
-    if why != VKPS_BUDGET {
+    if why != PN_PSO_SYNC_BUDGET {
         return 0;
     }
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -268,35 +359,151 @@ mod tests {
                 pn_pso_sync_miss_reason(
                     false, 10, -1, 0, false, 64, 64, 1.0, 1, false, &mut w, &mut h
                 ),
-                VKPS_SMALL
+                PN_PSO_SYNC_SMALL
             );
             assert_eq!((w, h), (64, 64));
             assert_eq!(
                 pn_pso_sync_miss_reason(
                     false, 10, -1, 0, false, 128, 128, 1.0, 6, false, &mut w, &mut h
                 ),
-                VKPS_SMALL
+                PN_PSO_SYNC_SMALL
             );
             assert_eq!(
                 pn_pso_sync_miss_reason(
                     false, 10, -1, 0, true, 2048, 2048, 1.0, 1, false, &mut w, &mut h
                 ),
-                VKPS_WRITES
+                PN_PSO_SYNC_WRITES
             );
             assert_eq!(
                 pn_pso_sync_miss_reason(
                     false, 10, -1, 2, false, 1280, 720, 1.0, 1, true, &mut w, &mut h
                 ),
-                VKPS_BUDGET
+                PN_PSO_SYNC_BUDGET
             );
-            assert_eq!(pn_pso_sync_miss_finish(VKPS_BUDGET, 3_000_000, 1), 1);
-            assert_eq!(pn_pso_sync_miss_finish(VKPS_WRITES, 3_000_000, 1), 0);
+            assert_eq!(pn_pso_sync_miss_finish(PN_PSO_SYNC_BUDGET, 3_000_000, 1), 1);
+            assert_eq!(pn_pso_sync_miss_finish(PN_PSO_SYNC_WRITES, 3_000_000, 1), 0);
             assert_eq!(
                 pn_pso_sync_miss_reason(
                     false, 10, -1, 2, false, 1280, 720, 1.0, 1, true, &mut w, &mut h
                 ),
                 0
             );
+        }
+    }
+
+    #[test]
+    fn cubemap_first_frame_capture_and_isolation() {
+        // Cubemap (0x8) triggers unconditionally even when enabled == false.
+        assert!(pn_pso_is_first_square_draw(
+            false, 1101, 10, 0, 0x8, 0, 256, 256
+        ));
+        // Multiple faces in the same frame all return true.
+        for _ in 0..5 {
+            assert!(pn_pso_is_first_square_draw(
+                false, 1101, 10, 0, 0x8, 0, 256, 256
+            ));
+        }
+        // Later frame returns false.
+        assert!(!pn_pso_is_first_square_draw(
+            false, 1101, 11, 0, 0x8, 0, 256, 256
+        ));
+        // Mip level > 0 is tracked independently of level 0 and of 2D atlas with the same serial.
+        assert!(pn_pso_is_first_square_draw(
+            false, 1101, 11, 1, 0x8, 0, 128, 128
+        ));
+        assert!(pn_pso_is_first_square_draw(
+            false, 1101, 11, 2, 0x8, 0, 64, 64
+        ));
+        assert!(pn_pso_is_first_square_draw(
+            true, 1101, 11, 0, 0x1, 0, 256, 256
+        ));
+        // Cubemap array (0x9) also triggers with enabled == false.
+        assert!(pn_pso_is_first_square_draw(
+            false, 1102, 4, 0, 0x9, 0, 512, 512
+        ));
+        assert!(!pn_pso_is_first_square_draw(
+            false, 1102, 5, 0, 0x9, 0, 512, 512
+        ));
+        // Size > 512 px rejected.
+        assert!(!pn_pso_is_first_square_draw(
+            true, 1103, 1, 0, 0x8, 0, 1024, 1024
+        ));
+        // Non-PoT and non-square rejected.
+        assert!(!pn_pso_is_first_square_draw(
+            true, 1104, 1, 0, 0x8, 0, 300, 300
+        ));
+        assert!(!pn_pso_is_first_square_draw(
+            true, 1105, 1, 0, 0x8, 0, 256, 128
+        ));
+        // Linear flags rejected; sparse flag allowed.
+        assert!(!pn_pso_is_first_square_draw(
+            true, 1106, 1, 0, 0x8, 0x10, 256, 256
+        ));
+        assert!(!pn_pso_is_first_square_draw(
+            true, 1107, 1, 0, 0x9, 0x40, 256, 256
+        ));
+        assert!(pn_pso_is_first_square_draw(
+            false, 1108, 1, 0, 0x8, 0x20, 256, 256
+        ));
+        // Serial 0 and size 0 rejected.
+        assert!(!pn_pso_is_first_square_draw(false, 0, 1, 0, 0x8, 0, 256, 256));
+        assert!(!pn_pso_is_first_square_draw(false, 1109, 1, 0, 0x8, 0, 0, 0));
+    }
+
+    #[test]
+    fn cubemap_bounded_fifo_evicts_oldest() {
+        let mut st = AtlasState::default();
+        for i in 1..=(MAX_ATLAS_ENTRIES as u64 + 10) {
+            assert!(st.is_first_cubemap(i, 0, i, 256, 256));
+        }
+        assert_eq!(st.cube_map.len(), MAX_ATLAS_ENTRIES);
+        assert!(!st.is_first_cubemap(MAX_ATLAS_ENTRIES as u64 + 10, 0, 99_999, 256, 256));
+        assert!(!st.cube_map.contains_key(&(1, 0)));
+    }
+
+    #[test]
+    fn sync_why_name_and_budget_take() {
+        use std::ffi::CStr;
+
+        assert_eq!(pn_pso_sync_why(false, 1280, 720, 1), 0);
+        assert_eq!(pn_pso_sync_why(false, 64, 64, 1), PN_PSO_SYNC_SMALL);
+        assert_eq!(pn_pso_sync_why(false, 128, 128, 1), 0);
+        assert_eq!(pn_pso_sync_why(false, 128, 128, 6), PN_PSO_SYNC_SMALL);
+        assert_eq!(pn_pso_sync_why(false, 129, 128, 6), 0);
+        assert_eq!(pn_pso_sync_why(true, 1280, 720, 1), PN_PSO_SYNC_WRITES);
+        assert_eq!(pn_pso_sync_why(true, 16, 16, 1), PN_PSO_SYNC_SMALL);
+
+        unsafe {
+            assert_eq!(
+                CStr::from_ptr(pn_pso_sync_reason_name(PN_PSO_SYNC_SMALL)).to_str().unwrap(),
+                "a small target"
+            );
+            assert_eq!(
+                CStr::from_ptr(pn_pso_sync_reason_name(PN_PSO_SYNC_WRITES)).to_str().unwrap(),
+                "it writes memory"
+            );
+            assert_eq!(
+                CStr::from_ptr(pn_pso_sync_reason_name(PN_PSO_SYNC_BUDGET)).to_str().unwrap(),
+                "within the frame's budget"
+            );
+            assert_eq!(
+                CStr::from_ptr(pn_pso_sync_reason_name(0)).to_str().unwrap(),
+                "none"
+            );
+
+            assert!(!pn_pso_sync_budget_take(5, std::ptr::null_mut(), std::ptr::null_mut(), 4));
+            let (mut bf, mut bns) = (0u64, 0u64);
+            assert!(!pn_pso_sync_budget_take(5, &mut bf, std::ptr::null_mut(), 4));
+            assert!(!pn_pso_sync_budget_take(5, std::ptr::null_mut(), &mut bns, 4));
+            assert!(!pn_pso_sync_budget_take(5, &mut bf, &mut bns, 0));
+            assert!(pn_pso_sync_budget_take(5, &mut bf, &mut bns, 4));
+            assert_eq!((bf, bns), (5, 0));
+            bns = 3_999_999;
+            assert!(pn_pso_sync_budget_take(5, &mut bf, &mut bns, 4));
+            bns = 4_000_000;
+            assert!(!pn_pso_sync_budget_take(5, &mut bf, &mut bns, 4));
+            assert!(pn_pso_sync_budget_take(6, &mut bf, &mut bns, 4));
+            assert_eq!((bf, bns), (6, 0));
         }
     }
 }
