@@ -164,6 +164,7 @@ mod tests {
             assert_eq!(v, [2.0, 3.0, 250.0, 1.0, 2.0, 0.0]);
             assert_eq!(nxhost_fps(v.as_mut_ptr(), 6), 1);
             assert_eq!(v[5], 25.5);
+        }
         TIME.store(3_500_000_001, Relaxed);
         unsafe {
             assert_eq!(nxhost_fps(v.as_mut_ptr(), 6), 0);
