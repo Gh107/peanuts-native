@@ -25,6 +25,9 @@
 //!   translation with sink fallback.
 //! - [`gml_coalesce`]: guest-memory range coalescing with gap/size caps and single-tenant alias
 //!   flush skip policy.
+//! - [`tex_defer`]: bounded interval-coalescing queue for deferred texture-pool address ranges.
+//! - [`seg_linger`]: bounded placed-segment linger cache (`refs == 0` grace period) with churn
+//!   detection and adaptive async give-back hysteresis.
 //! - [`ffi`]: the C ABI (`engine/include/pn_memory.h`), called per resource lifetime event, per
 //!   prune and once at device setup.
 
@@ -37,8 +40,10 @@ pub mod gml_coalesce;
 pub mod guest;
 pub mod lifetime;
 pub mod pool_policy;
+pub mod seg_linger;
 pub mod shadow;
 pub mod strategy;
+pub mod tex_defer;
 pub mod texlimit;
 pub mod trim;
 pub mod vwin;
@@ -72,11 +77,16 @@ pub use pool_policy::{
     HIGH_MEM_FLOOR_MB, LOW_MEM_CEIL_MB, PnPoolKind, PnPoolPlan, PnPoolPolicyCfg, PnPoolState,
     PnRamTier, effective_part_min_bytes, low_mem_join_floor_mb,
 };
+pub use seg_linger::{
+    PN_MEM_LINGER_MAP_PRESSURE_CUTOFF, PN_MEM_LINGER_TRIM_CUTOFF, PnSegLingerCfg,
+    PnSegLingerDecision, SegLinger,
+};
 pub use shadow::{
     MemShadow, PN_MEM_SH_DROP_DEAD, PN_MEM_SH_DROP_PRESSURE, PN_MEM_SH_SHAPE_1D,
     PN_MEM_SH_SHAPE_3D, PN_MEM_SH_SHAPE_CUBE, PN_MEM_SH_SHAPE_RANGE, PnMemShadowStats,
 };
 pub use strategy::{PnMemChoice, PnMemProbe, ahb_fd_pick, ahb_probe_due, choose, fd_look};
+pub use tex_defer::{PN_MEM_TEX_DEFER_CAP, PnTexDeferRange, TexDefer};
 pub use texlimit::{PnEvictCand, PnPruneKept, PnTexLimitCfg, PnTexLimitIn};
 pub use vwin::{
     PN_MEM_VW_GRAN, PN_MEM_VW_MAX, PN_MEM_VW_MIRROR, PN_MEM_VW_MIRROR_CAP,

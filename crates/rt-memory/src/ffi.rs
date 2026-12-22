@@ -16,8 +16,10 @@ use crate::gml_coalesce::{self, PnAliasFlushIn, PnFlushDecision, PnGmlCoalesceCf
 use crate::guest::{self, Found, GuestMap, PnHoles, PnMemRange, ReleasePlan, Segment};
 use crate::lifetime::{Lifetimes, PnResHandle, ReleaseError};
 use crate::pool_policy::{self, PnPoolKind, PnPoolPlan, PnPoolPolicyCfg, PnPoolState, PnRamTier};
+use crate::seg_linger::{PnSegLingerCfg, PnSegLingerDecision, SegLinger};
 use crate::shadow::{MemShadow, PnMemShadowStats};
 use crate::strategy::{self, PnMemChoice, PnMemProbe};
+use crate::tex_defer::{PnTexDeferRange, TexDefer};
 use crate::texlimit::{self, PnEvictCand, PnPruneKept, PnTexLimitCfg, PnTexLimitIn, PsiState};
 use crate::trim::{self, Trim};
 use crate::vwin::{
@@ -2024,4 +2026,165 @@ pub unsafe extern "C" fn pn_mem_gml_decide_alias_flush(
     guard(PnFlushDecision::Flush, || {
         gml_coalesce::decide_alias_flush(inp)
     })
+}
+
+// ---------- deferred texture-pool address coalescing (tex_defer.rs) ----------
+
+static TEX_DEFER: Mutex<Option<TexDefer>> = Mutex::new(None);
+static TEX_DEFER_ANY: AtomicBool = AtomicBool::new(false);
+
+fn tex_defer_mut<R>(fallback: R, f: impl FnOnce(&mut TexDefer) -> R) -> R {
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut g = TEX_DEFER.lock().ok()?;
+        let q = g.get_or_insert_with(TexDefer::new);
+        let r = f(q);
+        TEX_DEFER_ANY.store(!q.is_empty(), Ordering::Release);
+        Some(r)
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(fallback)
+}
+
+/// Inserts `[lo, hi)` into the deferred texture-pool interval set, coalescing overlaps and
+/// touching neighbors. Returns `false` on capacity overflow (or lock failure).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_tex_defer_push(lo: u64, hi: u64) -> bool {
+    tex_defer_mut(false, |q| q.push(lo, hi))
+}
+
+/// Lock-free hint indicating whether any deferred texture-pool ranges may be queued.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_tex_defer_any() -> bool {
+    TEX_DEFER_ANY.load(Ordering::Acquire)
+}
+
+/// Drains up to `out_cap` queued deferred texture-pool ranges into `out`.
+/// Returns how many ranges were written (`0` when empty or on null `out` / zero `out_cap`).
+///
+/// # Safety
+/// `out` is null or points to at least `out_cap` writable [`PnTexDeferRange`] slots.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_tex_defer_drain(
+    out: *mut PnTexDeferRange,
+    out_cap: usize,
+) -> usize {
+    if out.is_null() || out_cap == 0 {
+        return 0;
+    }
+    tex_defer_mut(0, |q| {
+        // SAFETY: caller guarantees `out` has room for `out_cap` writable slots.
+        let slice = unsafe { core::slice::from_raw_parts_mut(out, out_cap) };
+        q.drain(slice)
+    })
+}
+
+/// Clears all queued deferred texture-pool ranges.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_tex_defer_clear() {
+    tex_defer_mut((), TexDefer::clear);
+}
+
+// ---------- placed-segment linger cache (seg_linger.rs) ----------
+
+static SEG_LINGER: Mutex<Option<SegLinger>> = Mutex::new(None);
+
+fn seg_linger_mut<R>(fallback: R, f: impl FnOnce(&mut SegLinger) -> R) -> R {
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut g = SEG_LINGER.lock().ok()?;
+        let l = g.get_or_insert_with(SegLinger::new);
+        Some(f(l))
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(fallback)
+}
+
+/// Records that placed segment `[lo, hi)` dropped `refs 1 -> 0` at `now_ns`.
+/// Strict leaf lock: never acquires host or Vulkan locks.
+///
+/// # Safety
+/// `cfg` is null or valid; `evict_lo_out` is null or points to `evict_cap` writable `u64` slots.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_linger_on_release(
+    lo: u64,
+    hi: u64,
+    now_ns: u64,
+    cfg: *const PnSegLingerCfg,
+    evict_lo_out: *mut u64,
+    evict_cap: usize,
+) -> PnSegLingerDecision {
+    // SAFETY: caller passes null or a valid config pointer.
+    let c = unsafe { cfg.as_ref() }.copied().unwrap_or_default();
+    seg_linger_mut(PnSegLingerDecision::default(), |l| {
+        // SAFETY: caller passes null/0 or a valid slice of `evict_cap` slots.
+        let out = if evict_lo_out.is_null() || evict_cap == 0 {
+            &mut [][..]
+        } else {
+            unsafe { core::slice::from_raw_parts_mut(evict_lo_out, evict_cap) }
+        };
+        l.on_release(lo, hi, now_ns, &c, out)
+    })
+}
+
+/// Claims a lingering segment whose reference count just transitioned `0 -> 1`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_linger_claim(lo: u64) -> bool {
+    seg_linger_mut(false, |l| l.claim(lo))
+}
+
+/// Removes all lingering entries overlapping `[lo, hi)`. Returns how many were removed.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_linger_remove_range(lo: u64, hi: u64) -> usize {
+    seg_linger_mut(0, |l| l.remove_range(lo, hi))
+}
+
+/// Sweeps expired lingering entries (or all entries under urgent trim / high map pressure).
+/// Returns how many victim start addresses were written into `evict_lo_out`.
+///
+/// # Safety
+/// `evict_lo_out` is null or points to `evict_cap` writable `u64` slots.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_linger_sweep(
+    now_ns: u64,
+    trim_level: i32,
+    map_pressure_pct: u32,
+    evict_lo_out: *mut u64,
+    evict_cap: usize,
+) -> usize {
+    if evict_lo_out.is_null() || evict_cap == 0 {
+        return 0;
+    }
+    seg_linger_mut(0, |l| {
+        // SAFETY: caller guarantees `evict_lo_out` holds `evict_cap` writable slots.
+        let out = unsafe { core::slice::from_raw_parts_mut(evict_lo_out, evict_cap) };
+        l.sweep(now_ns, trim_level, map_pressure_pct, out)
+    })
+}
+
+/// Writes current linger cache counters into any non-null output pointers.
+///
+/// # Safety
+/// Each pointer is null or valid writable storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_linger_stats(
+    hits: *mut u64,
+    misses: *mut u64,
+    bytes: *mut u64,
+    count: *mut u32,
+) {
+    let (h, m, b, c) = seg_linger_mut((0, 0, 0, 0), |l| l.stats());
+    // SAFETY: caller passes null or valid writable pointers.
+    if let Some(o) = unsafe { hits.as_mut() } {
+        *o = h;
+    }
+    if let Some(o) = unsafe { misses.as_mut() } {
+        *o = m;
+    }
+    if let Some(o) = unsafe { bytes.as_mut() } {
+        *o = b;
+    }
+    if let Some(o) = unsafe { count.as_mut() } {
+        *o = c;
+    }
 }

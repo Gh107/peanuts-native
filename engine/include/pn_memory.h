@@ -153,6 +153,16 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define HIGH_MEM_FLOOR_MB (10 * 1024)
 
 /**
+ * Trim level at or above which lingering is disabled and all entries are evicted.
+ */
+#define PN_MEM_LINGER_TRIM_CUTOFF 10
+
+/**
+ * Map-count percentage at or above which lingering is disabled and all entries are evicted.
+ */
+#define PN_MEM_LINGER_MAP_PRESSURE_CUTOFF 65
+
+/**
  * No view: its levels or layers are outside the image.
  */
 #define PN_MEM_SH_SHAPE_RANGE 0
@@ -181,6 +191,11 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
  * A GPU-written image the pressure prune evicted (`vka_tex_prune_locked`).
  */
 #define PN_MEM_SH_DROP_PRESSURE 1
+
+/**
+ * Default maximum number of coalesced ranges retained before reporting overflow.
+ */
+#define PN_MEM_TEX_DEFER_CAP 512
 
 /**
  * Trim levels.
@@ -927,6 +942,58 @@ typedef struct PnAliasFlushIn {
      */
     enum PnMemChoice strategy;
 } PnAliasFlushIn;
+
+/**
+ * One half-open deferred guest address range `[lo, hi)`.
+ */
+typedef struct PnTexDeferRange {
+    uint64_t lo;
+    uint64_t hi;
+} PnTexDeferRange;
+
+/**
+ * Decision returned by [`SegLinger::on_release`].
+ */
+typedef struct PnSegLingerDecision {
+    /**
+     * `true` when the released segment stays placed with `refs == 0`.
+     */
+    bool keep;
+    /**
+     * Number of victim start addresses written into `evict_lo_out`.
+     */
+    uint32_t evict_count;
+    /**
+     * `true` when overflow give-backs should be routed through the async give-back worker.
+     */
+    bool async_gb;
+} PnSegLingerDecision;
+
+/**
+ * Policy inputs supplied on segment release.
+ */
+typedef struct PnSegLingerCfg {
+    /**
+     * `PnMemChoice` discriminant (`ShadowBufferPool` bypasses lingering).
+     */
+    uint8_t strategy;
+    /**
+     * `PnRamTier` discriminant (`LowMem`, `Mid`, `High`).
+     */
+    uint8_t ram_tier;
+    /**
+     * Android OS trim level (`0` = none, `>= 10` = urgent cutoff).
+     */
+    int32_t trim_level;
+    /**
+     * Current `vm.max_map_count` usage percentage (`0..=100`, `>= 65` = cutoff).
+     */
+    uint32_t map_pressure_pct;
+    /**
+     * Master enable switch.
+     */
+    bool enabled;
+} PnSegLingerCfg;
 
 #ifdef __cplusplus
 extern "C" {
@@ -1945,6 +2012,76 @@ bool pn_mem_gml_strategy_supports_flush_skip(enum PnMemChoice strategy);
  * `input` is null or a valid pointer.
  */
 enum PnFlushDecision pn_mem_gml_decide_alias_flush(const struct PnAliasFlushIn *input);
+
+/**
+ * Inserts `[lo, hi)` into the deferred texture-pool interval set, coalescing overlaps and
+ * touching neighbors. Returns `false` on capacity overflow (or lock failure).
+ */
+bool pn_mem_tex_defer_push(uint64_t lo, uint64_t hi);
+
+/**
+ * Lock-free hint indicating whether any deferred texture-pool ranges may be queued.
+ */
+bool pn_mem_tex_defer_any(void);
+
+/**
+ * Drains up to `out_cap` queued deferred texture-pool ranges into `out`.
+ * Returns how many ranges were written (`0` when empty or on null `out` / zero `out_cap`).
+ *
+ * # Safety
+ * `out` is null or points to at least `out_cap` writable [`PnTexDeferRange`] slots.
+ */
+size_t pn_mem_tex_defer_drain(struct PnTexDeferRange *out, size_t out_cap);
+
+/**
+ * Clears all queued deferred texture-pool ranges.
+ */
+void pn_mem_tex_defer_clear(void);
+
+/**
+ * Records that placed segment `[lo, hi)` dropped `refs 1 -> 0` at `now_ns`.
+ * Strict leaf lock: never acquires host or Vulkan locks.
+ *
+ * # Safety
+ * `cfg` is null or valid; `evict_lo_out` is null or points to `evict_cap` writable `u64` slots.
+ */
+struct PnSegLingerDecision pn_mem_linger_on_release(uint64_t lo,
+                                                    uint64_t hi,
+                                                    uint64_t now_ns,
+                                                    const struct PnSegLingerCfg *cfg,
+                                                    uint64_t *evict_lo_out,
+                                                    size_t evict_cap);
+
+/**
+ * Claims a lingering segment whose reference count just transitioned `0 -> 1`.
+ */
+bool pn_mem_linger_claim(uint64_t lo);
+
+/**
+ * Removes all lingering entries overlapping `[lo, hi)`. Returns how many were removed.
+ */
+size_t pn_mem_linger_remove_range(uint64_t lo, uint64_t hi);
+
+/**
+ * Sweeps expired lingering entries (or all entries under urgent trim / high map pressure).
+ * Returns how many victim start addresses were written into `evict_lo_out`.
+ *
+ * # Safety
+ * `evict_lo_out` is null or points to `evict_cap` writable `u64` slots.
+ */
+size_t pn_mem_linger_sweep(uint64_t now_ns,
+                           int32_t trim_level,
+                           uint32_t map_pressure_pct,
+                           uint64_t *evict_lo_out,
+                           size_t evict_cap);
+
+/**
+ * Writes current linger cache counters into any non-null output pointers.
+ *
+ * # Safety
+ * Each pointer is null or valid writable storage.
+ */
+void pn_mem_linger_stats(uint64_t *hits, uint64_t *misses, uint64_t *bytes, uint32_t *count);
 
 /**
  * Whether proactive cold-texture pruning should run while below the reactive limit.

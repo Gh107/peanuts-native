@@ -88,7 +88,7 @@ static inline const char *mem_tmpdir_str(void) { return NULL; }
 static void fb_placed(uintptr_t lo, uintptr_t hi);           // File-backed pools (below): a placement took [lo, hi) from the file
 static void fb_gone(uintptr_t lo, uintptr_t hi, int back);   // a pool's range finalized (back 1: its pieces go back to anonymous memory) or released (0: dropped)
 typedef struct { uintptr_t lo, hi; VkDeviceMemory mem; VkBuffer buf; VkDeviceAddress bda; int refs, fd_alias;
-                 VkDeviceSize boff; uint8_t *shadow; } seg_t;   // fd_alias: 1 the exported alias, 2 the same over an AHardwareBuffer (no driver map to unmap); PEANUTS: boff, the offset of lo in buf: 0 in the table; a lookup's answer for a segment with holes is the part between two holes (lookup)
+                 VkDeviceSize boff; uint8_t *shadow; uint8_t drop_pages; } seg_t;   // fd_alias: 1 the exported alias, 2 the same over an AHardwareBuffer (no driver map to unmap); PEANUTS: boff, the offset of lo in buf: 0 in the table; a lookup's answer for a segment with holes is the part between two holes (lookup)
 static seg_t *g_sg; static int g_nsg, g_sgcap;   // sorted by lo, disjoint
 // Bumped (under g_rw for writing) whenever a segment comes or goes: the replay's per-thread lookup cache (vka_addr, vka_addr_run) holds while it stands
 static _Atomic uint64_t g_sg_gen = 1;
@@ -554,10 +554,19 @@ static int fd_alias_gpu_probe(void) {
 }
 int vka_fd_alias_gpu_ok(void) { return fd_alias_gpu_probe(); }
 // Place [lo, hi) (no segment overlaps it; caller holds g_pl). 1 = placed, 0 = failed with the range as it was; *grow = the size the driver wants when it is larger than the range
+__attribute__((weak)) int pn_hal_os_trim_level(void);
+static enum PnMemChoice mem_strategy_kind(void);
+static enum PnRamTier mem_ram_tier(void);
+static uint32_t mem_map_pressure_pct(void) { int n = atomic_load_explicit(&g_maps_n, memory_order_relaxed), mx = atomic_load_explicit(&g_maps_max, memory_order_relaxed); return n > 0 && mx > 0 ? (uint32_t)((int64_t)n * 100 / mx) : 0; }
+static struct PnSegLingerCfg mem_linger_cfg(void) { return (struct PnSegLingerCfg){(uint8_t)mem_strategy_kind(), (uint8_t)mem_ram_tier(), pn_hal_os_trim_level ? pn_hal_os_trim_level() : 0, mem_map_pressure_pct(), true}; }
+static void linger_sweep(int urgent);
+static void sg_ref_inc(int k) { pthread_rwlock_wrlock(&g_rw); if (!g_sg[k].refs) pn_mem_linger_claim(g_sg[k].lo); g_sg[k].refs++; pthread_rwlock_unlock(&g_rw); }
+static int linger_has_any(void) { uint32_t c = 0; pn_mem_linger_stats(NULL, NULL, NULL, &c); return c > 0; }
+static int linger_flush_unlock(int *flushed) { if (*flushed || !linger_has_any()) return 0; *flushed = 1; pthread_mutex_unlock(&g_pl); linger_sweep(1); pthread_mutex_lock(&g_pl); return 1; }
 // Where a placement's time goes (logged every 256 placements): buffer and allocation, the protections read, the copy, the maps, the prefault, the protections put back
 static uint64_t g_ph[6], g_ph_n;
 static __thread uint64_t t_place_bytes, t_pend_ns;   // this thread's bytes placed and time in pend_wait (gpb_pool_add's attribution: other threads place while it waits)
-static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
+static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, int can_retry) {
     VkDeviceSize n = hi - lo; seg_t s = {lo, hi, .refs = 1}; VkResult r; uint64_t p0 = mono_ns(), p1, p2, p3, p4, p5;
     if (vka_shadow_on()) {
         if (!vka_shadow_alloc(lo, hi, &s.buf, &s.mem, &s.bda, &s.shadow)) return 0;
@@ -576,6 +585,7 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     if (V.fd_alias) {
         fd_alias_gpu_probe();
         r = vka_fd_create(&vk, V.pd, V.dev, &V.memp, n, V.bda, V.fd_ahb, &exported);
+        if (r && can_retry) return -1;
         if (r) { VRED("pool memory %#lx+%#llx: exported allocation %d", (unsigned long)lo, (unsigned long long)n, r); return 0; }
         s.buf = exported.buf; s.mem = exported.mem; s.fd_alias = V.fd_ahb ? 2 : 1;
     } else {
@@ -589,8 +599,10 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
         VkMemoryAllocateFlagsInfo af = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
         VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = V.bda ? &af : NULL, .allocationSize = mr.size, .memoryTypeIndex = V.guest_type};
         if ((r = vk.vkAllocateMemory(V.dev, &ai, NULL, &s.mem))) {
+            vk.vkDestroyBuffer(V.dev, s.buf, NULL);
+            if (can_retry) return -1;
             if (n <= V.max_alloc || !V.max_alloc) VRED("pool memory %#lx+%#llx: vkAllocateMemory %d (%.2f GiB placed so far)", (unsigned long)lo, (unsigned long long)n, r, g_placed_bytes / 1073741824.0);
-            vk.vkDestroyBuffer(V.dev, s.buf, NULL); return 0;
+            return 0;
         }
         vk.vkBindBufferMemory(V.dev, s.buf, s.mem, 0);
     }
@@ -780,9 +792,14 @@ static void unplace(const seg_t *sp) {
         seg_free(&s, waited, fence);
         return;
     }
-    int defer = !s.fd_alias && defer_free_on() && __atomic_load_n(&g_resv, __ATOMIC_ACQUIRE) == 1 && !vka_hung();
+    int defer = !s.drop_pages && !s.fd_alias && defer_free_on() && __atomic_load_n(&g_resv, __ATOMIC_ACQUIRE) == 1 && !vka_hung();
     uint64_t fw0 = mono_ns();
     int waited = defer ? 0 : (vka_wait_done(fence, vka_hang_ns()) && !vka_hung());
+    if (s.drop_pages) {
+        swap_begin(s.lo, s.hi);
+        if (!s.fd_alias) { unmap_placed(s.mem); seg_free(&s, waited, fence); sw_hole_check(s.lo, n, waited, "giving back pool memory"); }
+        if (sw_mmap_fixed(s.lo, n) == MAP_FAILED) VRED_ONCE("giving back pool memory %#lx+%#zx: fixed map failed (errno %d)", (unsigned long)s.lo, n, errno);
+        swap_end_ok(0); swap_end(); if (s.fd_alias) seg_free(&s, waited, fence); return; }
     // PEANUTS begin: copy overlapping holes before nvn_dirty_hold (avoid g_rw under g_slot_mu), then hold the dirty tracker after vka_wait_done so unplace cannot snapshot or restore a stale PROT_READ (#1444)
     PnMemRange *h = NULL; int nh = 0;
     if (atomic_load(&g_nhole)) { pthread_rwlock_rdlock(&g_rw); nh = (int)pn_mem_holes_copy(g_hole, s.lo, s.hi, &h); pthread_rwlock_unlock(&g_rw); }
@@ -806,7 +823,7 @@ static void unplace(const seg_t *sp) {
 
     swap_begin(s.lo, s.hi);
     prot_readonly(pr, npr);
-    uint8_t *t = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    uint8_t *t = mmap(NULL, n, PROT_READ | PROT_WRITE, PLAT_GUEST_MAP, -1, 0);
     if (t != MAP_FAILED)
         for (int k = 0; k < npr; k++) {
             if (pr[k].prot < 0 || !(pr[k].prot & PROT_READ)) continue;
@@ -842,21 +859,28 @@ static void unplace(const seg_t *sp) {
         VRED_ONCE("giving back pool memory %#lx+%#zx: no anonymous pages with its bytes: they are lost", (unsigned long)s.lo, n);
         sw_mmap_fixed(s.lo, n);
     } else {
-        void *dst = sw_mmap_fixed(s.lo, n);
-        if (dst == MAP_FAILED) {
-            VRED_ONCE("giving back pool memory %#lx+%#zx: fixed map failed (errno %d)", (unsigned long)s.lo, n, errno);
-        } else if (nz_cnt) {   // copy only non-zero pages back into fresh anonymous memory
-            if (!nz || nz_cnt == npages) memcpy(dst, t, n);
-            else for (size_t w = 0; w < nbm; w++) {
-                uint64_t bits = nz[w];
-                while (bits) {
-                    int b = __builtin_ctzll(bits); bits &= bits - 1;
-                    size_t off = ((w << 6) + (size_t)b) << 12;
-                    memcpy((uint8_t *)dst + off, t + off, 4096);
+        void *dst = MAP_FAILED;
+#if defined(MREMAP_MAYMOVE) && defined(MREMAP_FIXED)
+        dst = mremap(t, n, n, MREMAP_MAYMOVE | MREMAP_FIXED, (void *)s.lo);
+#endif
+        if (dst == (void *)s.lo) plat_mem_name_guest((void *)s.lo, n);
+        else {
+            dst = sw_mmap_fixed(s.lo, n);
+            if (dst == MAP_FAILED) {
+                VRED_ONCE("giving back pool memory %#lx+%#zx: fixed map failed (errno %d)", (unsigned long)s.lo, n, errno);
+            } else if (nz_cnt) {   // copy only non-zero pages back into fresh anonymous memory
+                if (!nz || nz_cnt == npages) memcpy(dst, t, n);
+                else for (size_t w = 0; w < nbm; w++) {
+                    uint64_t bits = nz[w];
+                    while (bits) {
+                        int b = __builtin_ctzll(bits); bits &= bits - 1;
+                        size_t off = ((w << 6) + (size_t)b) << 12;
+                        memcpy((uint8_t *)dst + off, t + off, 4096);
+                    }
                 }
             }
+            munmap(t, n);
         }
-        munmap(t, n);
     }
     if (s.fd_alias) seg_free(&s, waited, fence);
     if (elsewhere) {
@@ -900,6 +924,13 @@ static void holes_gone(uintptr_t lo, uintptr_t hi) {
     holes_cut(lo, hi); pthread_mutex_unlock(&g_pl);
 }
 static void unplace_all(segvec *v) { for (int i = 0; i < v->n; i++) { unplace(&v->s[i]); holes_gone(v->s[i].lo, v->s[i].hi); pend_done(v->s[i].lo, v->s[i].hi); } free(v->s); *v = (segvec){0}; }   // holes_gone
+static void linger_sweep(int urgent) {
+    struct PnSegLingerCfg cfg = mem_linger_cfg(); uint64_t vic[64], now = mono_ns();
+    for (size_t nv = 64; nv == 64;) {
+        segvec v = {0}; pthread_mutex_lock(&g_pl); pthread_rwlock_wrlock(&g_rw);
+        nv = pn_mem_linger_sweep(now, urgent ? PN_MEM_LINGER_TRIM_CUTOFF : cfg.trim_level, cfg.map_pressure_pct, vic, 64);
+        for (size_t i = 0; i < nv; i++) { int k = sg_find((uintptr_t)vic[i]); if (k >= 0 && g_sg[k].lo == vic[i] && !g_sg[k].refs) detach(k, &v); }
+        pthread_rwlock_unlock(&g_rw); pthread_mutex_unlock(&g_pl); if (!v.n) break; unplace_all(&v); } }
 
 // The segments one pool holds references on (by start)
 typedef struct { uintptr_t *lo; int n, cap; } seglist;
@@ -926,12 +957,17 @@ static void sl_end(sl_work *w) {
     while (*p != w) p = &(*p)->next;
     *p = w->next;
 }
-static int place_ref(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, seglist *l) { if (!sl_room(l) || !place(lo, hi, grow)) return 0; sl_add(l, lo); return 1; }   // (room first: a placed segment is always listed)
+static int place_ref(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, seglist *l, int *flushed) {
+    if (!sl_room(l)) return 0;
+    int r = place(lo, hi, grow, !*flushed && linger_has_any());
+    if (r > 0) sl_add(l, lo);
+    return r < 0 && linger_flush_unlock(flushed) ? -1 : r;
+}
 // Make [lo, hi) GPU-visible: segments over what no segment covers yet, references on the ones that do, all listed in l. 0 = some part is not placed. Caller holds g_pl
 // (so the table changes under no one else here: it is read without g_rw, and written under it), except while pend_wait waits: then the step starts again at a.
 // A segment l lists already (a pool placed by parts holds its earlier parts there) takes no second reference
 static int cover(uintptr_t lo, uintptr_t hi, seglist *l) {
-    int ok = 1;
+    int ok = 1, flushed = 0;
     for (uintptr_t a = lo; a < hi;) {
         int k = sg_find(a);
         if (k >= 0 && a < g_sg[k].hi) {
@@ -944,35 +980,48 @@ static int cover(uintptr_t lo, uintptr_t hi, seglist *l) {
 
             if (!sl_has(l, g_sg[k].lo)) {
                 if (!sl_room(l)) ok = 0;   // (no reference taken: the pool does not hold this segment)
-                else { pthread_rwlock_wrlock(&g_rw); g_sg[k].refs++; pthread_rwlock_unlock(&g_rw); sl_add(l, g_sg[k].lo); }
+                else { sg_ref_inc(k); sl_add(l, g_sg[k].lo); }
             }
             a = g_sg[k].hi; continue;
         }
         uintptr_t e = k + 1 < g_nsg && g_sg[k + 1].lo < hi ? g_sg[k + 1].lo : hi;   // the gap up to the next segment
         VkDeviceSize grow = 0;
         if (pend_wait(a, e)) continue;
-        if (place_ref(a, e, &grow, l)) { a = e; continue; }
+        int pr = place_ref(a, e, &grow, l, &flushed);
+        if (pr) { if (pr > 0) a = e; continue; }
         if (grow) {   // the driver wants more than the gap: take the bytes after it too, when nothing placed is there
             uintptr_t g = a + ((grow + pg_align() - 1) & ~(VkDeviceSize)(pg_align() - 1));
-            if (k + 1 >= g_nsg || g_sg[k + 1].lo >= g) { if (pend_wait(a, g)) continue; if (place_ref(a, g, NULL, l)) { a = g; continue; } }
+            if (k + 1 >= g_nsg || g_sg[k + 1].lo >= g) {
+                if (pend_wait(a, g) || (pr = place_ref(a, g, NULL, l, &flushed)) < 0) continue;
+                if (pr > 0) { a = g; continue; }
+            }
             VRED("pool memory %#lx+%#lx: the driver wants %llu bytes, which would overlap placed memory: not placed", (unsigned long)a, (unsigned long)(e - a), (unsigned long long)grow);
             ok = 0; a = e; continue;
         }
         uintptr_t piece = V.max_alloc ? (uintptr_t)V.max_alloc & ~(pg_align() - 1) : 0;
         if (piece && e - a > piece) {   // larger than one allocation can be: pieces of maxMemoryAllocationSize (a lookup answers within one piece)
             VLOG("pool memory %#lx+%#lx is larger than one allocation: placed in pieces of %lu MiB", (unsigned long)a, (unsigned long)(e - a), (unsigned long)(piece >> 20));
-            for (uintptr_t b = a; b < e; b += piece) ok &= place_ref(b, b + piece < e ? b + piece : e, NULL, l);
+            for (uintptr_t b = a; b < e; b += piece) {
+                if ((pr = place_ref(b, b + piece < e ? b + piece : e, NULL, l, &flushed)) < 0) break;
+                ok &= pr > 0; }
+            if (pr < 0) continue;
             a = e; continue;
         }
         ok = 0; a = e;
     }
     return ok;
 }
-// Drop a pool's references; segments no pool needs any more are given back. Caller holds g_pl and g_rw for writing
-static void uncover(seglist *l, segvec *v) {
-    for (int j = 0; j < l->n; j++) { int k = sg_find(l->lo[j]); if (k >= 0 && g_sg[k].lo == l->lo[j] && --g_sg[k].refs <= 0) detach(k, v); }
-    free(l->lo); *l = (seglist){0};
-}
+// Drop a pool's references; segments no pool needs any more linger or are given back. Caller holds g_pl and g_rw for writing
+static void uncover(seglist *l, segvec *v, int *async_gb_out) {
+    struct PnSegLingerCfg cfg = mem_linger_cfg(); uint64_t vic[64], now = mono_ns();
+    for (int j = 0; j < l->n; j++) {
+        int k = sg_find(l->lo[j]); if (k < 0 || g_sg[k].lo != l->lo[j] || --g_sg[k].refs > 0) continue;
+        if (g_sg[k].shadow || (atomic_load_explicit(&g_nhole, memory_order_relaxed) && pn_mem_holes_over(g_hole, g_sg[k].lo, g_sg[k].hi))) { detach(k, v); continue; }
+        struct PnSegLingerDecision d = pn_mem_linger_on_release(g_sg[k].lo, g_sg[k].hi, now, &cfg, vic, 64);
+        if (d.async_gb && async_gb_out) *async_gb_out = 1;
+        if (!d.keep) detach(k, v);
+        for (uint32_t i = 0; i < d.evict_count; i++) { int vk = sg_find((uintptr_t)vic[i]); if (vk >= 0 && g_sg[vk].lo == vic[i] && !g_sg[vk].refs) detach(vk, v); } }
+    free(l->lo); *l = (seglist){0}; }
 
 // Without placed maps (an emulator's driver), host memory the GPU sees: one allocation of the guest type mapped wherever the driver maps it, entered as a segment at that address.
 // For the selftest only (a game's pools must sit at their own addresses); it stays for the process's life
@@ -1017,6 +1066,10 @@ int vka_mem_release(uintptr_t lo, uintptr_t hi) {
     if (!g_hole) g_hole = pn_mem_holes_new();   // (the one place holes are added: under g_pl and g_rw)
     int k = sg_find(lo); if (k < 0 || g_sg[k].hi <= lo) k++;
     while (k < g_nsg && g_sg[k].lo < hi) {
+        if (!g_sg[k].refs) {
+            int full = lo <= g_sg[k].lo && hi >= g_sg[k].hi; pn_mem_linger_remove_range(g_sg[k].lo, g_sg[k].hi);
+            if (!detach(k, &v)) k++; else if (full) v.s[v.n - 1].drop_pages = 1; continue;
+        }
         uint64_t clo, chi; int plan = pn_mem_holes_release(g_hole, g_sg[k].lo, g_sg[k].hi, lo, hi, release_part(), &clo, &chi);
         if (plan == PN_MEM_HOLE_NONE) { k++; continue; }
         if (plan == PN_MEM_HOLE_ADDED) {
@@ -1176,8 +1229,6 @@ static uint64_t gpu_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDevic
 static pthread_mutex_t g_vwmu = PTHREAD_MUTEX_INITIALIZER;   // the window table's calls, and the buffers they name
 static uint64_t vw_up(uint64_t n) { return (n + PN_MEM_VW_GRAN - 1) & ~(uint64_t)(PN_MEM_VW_GRAN - 1); }
 // The pieces of physical memory (each inside one segment) behind [lo, hi), by virtual address, to the window table (vwin.rs merges them and checks them against the granule)
-static enum PnMemChoice mem_strategy_kind(void);
-static enum PnRamTier mem_ram_tier(void);
 static void vw_pieces(uint64_t lo, uint64_t hi) {
     for (uint64_t pos = lo; pos < hi;) {
         uint64_t ph = 0, k = nvn_sparse_run(pos, hi - pos, &ph);
@@ -1563,79 +1614,23 @@ static struct PnPoolPolicyCfg mem_pool_policy_cfg(void) {
         .part_gran_bytes = part_gran(),
     };
 }
-enum { NTEX_DEFER = 512 };
-typedef struct { uint64_t lo, hi; } tex_defer_ent;
-// Leaf mutex guarding deferred texture-address ranges; never held across gpb_pool_need.
-static pthread_mutex_t g_defmu = PTHREAD_MUTEX_INITIALIZER;
-static tex_defer_ent g_def[NTEX_DEFER];
-static int g_ndef;
-static _Atomic int g_def_any;
+// Deferred texture-address coalescing queue lives in crates/rt-memory (tex_defer.rs).
 static void tex_defer_drain(void) {
-    tex_defer_ent local[NTEX_DEFER];
-    for (;;) {
-        pthread_mutex_lock(&g_defmu);
-        int n = g_ndef;
-        if (n > 0) {
-            memcpy(local, g_def, (size_t)n * sizeof *local);
-            g_ndef = 0;
-        }
-        atomic_store_explicit(&g_def_any, 0, memory_order_release);
-        pthread_mutex_unlock(&g_defmu);
-        if (!n) break;
-        for (int i = 0; i < n; i++) {
-            gpb_pool_need((const void *)(uintptr_t)local[i].lo, local[i].hi - local[i].lo, "a deferred texture's address (gmem_map active)");
-        }
-    }
-}
+    struct PnTexDeferRange local[PN_MEM_TEX_DEFER_CAP]; size_t n;
+    while ((n = pn_mem_tex_defer_drain(local, PN_MEM_TEX_DEFER_CAP)) > 0)
+        for (size_t i = 0; i < n; i++) gpb_pool_need((const void *)(uintptr_t)local[i].lo, local[i].hi - local[i].lo, "a deferred texture's address (gmem_map active)"); }
 void vka_mem_tex_pool_defer_note(uint64_t addr, uint64_t size) {
     if (!addr) return;
-    uint64_t lo = addr;
-    uint64_t len = size ? size : 1;
-    uint64_t hi = len > UINT64_MAX - lo ? UINT64_MAX : lo + len;
-    if (pn_mem_pool_gmem_active()) {
-        gpb_pool_need((const void *)(uintptr_t)lo, hi - lo, "a texture's address (gmem_map active)");
-        return;
-    }
-    const char *flush_why = NULL;
-    pthread_mutex_lock(&g_defmu);
-    if (pn_mem_pool_gmem_active()) {
-        flush_why = "a texture's address (gmem_map active)";
-    } else {
-        int hit = -1;
-        for (int i = 0; i < g_ndef; i++) {
-            if (g_def[i].lo <= hi && lo <= g_def[i].hi) {
-                if (g_def[i].lo < lo) lo = g_def[i].lo;
-                if (g_def[i].hi > hi) hi = g_def[i].hi;
-                if (hit < 0) {
-                    hit = i;
-                } else {
-                    g_def[i] = g_def[--g_ndef];
-                    i--;
-                }
-            }
-        }
-        if (hit >= 0) {
-            g_def[hit] = (tex_defer_ent){lo, hi};
-            atomic_store_explicit(&g_def_any, 1, memory_order_release);
-        } else if (g_ndef < NTEX_DEFER) {
-            g_def[g_ndef++] = (tex_defer_ent){lo, hi};
-            atomic_store_explicit(&g_def_any, 1, memory_order_release);
-        } else {
-            flush_why = "a deferred texture's address (overflow)";
-        }
-    }
-    pthread_mutex_unlock(&g_defmu);
-    if (flush_why) {
-        gpb_pool_need((const void *)(uintptr_t)lo, hi - lo, flush_why);
-    }
-}
+    uint64_t len = size ? size : 1, hi = len > UINT64_MAX - addr ? UINT64_MAX : addr + len; int active = pn_mem_pool_gmem_active();
+    if (active || !pn_mem_tex_defer_push(addr, hi)) { gpb_pool_need((const void *)(uintptr_t)addr, hi - addr, active ? "a texture's address (gmem_map active)" : "a deferred texture's address (overflow)"); return; }
+    if (pn_mem_pool_gmem_active()) tex_defer_drain(); }
 void vka_mem_set_gmem_active(int active) {
     if (active) {
         int first = pn_mem_pool_mark_gmem_active();
         if (first) {
             VLOG("pool policy: gmem_map became active; addressed texture-only pools may now materialize");
         }
-        if (first || atomic_load_explicit(&g_def_any, memory_order_acquire)) {
+        if (first || pn_mem_tex_defer_any()) {
             tex_defer_drain();
         }
     } else {
@@ -2008,8 +2003,10 @@ void gpb_pool_del(const void *mem) {
     pthread_mutex_lock(&g_pmu);
     sl_end(&work);
     pthread_mutex_unlock(&g_pmu);
-    pthread_rwlock_wrlock(&g_rw); uncover(&e.segs, &v);
-    int job = v.n && giveback_async() && pend_add((uintptr_t)mem, (uintptr_t)mem + e.size);   // (no memory to note the range: given back here)
+    int linger_async = 0;
+    pthread_rwlock_wrlock(&g_rw); uncover(&e.segs, &v, &linger_async);
+    int use_async = giveback_async() || (linger_async && MEM_CFG_I32(mem.giveback_async, -1) != 0);
+    int job = v.n && use_async && pend_add((uintptr_t)mem, (uintptr_t)mem + e.size);   // (no memory to note the range: given back here)
     pthread_rwlock_unlock(&g_rw); pthread_mutex_unlock(&g_pl);
     if (job && giveback_queue(&v, (uintptr_t)mem, (uintptr_t)mem + e.size)) {
         atomic_fetch_add(&g_give_ns, mono_ns() - t0);
@@ -2114,6 +2111,7 @@ static void join_finish(seg_t *sp, seg_t *old, int cnt) {
     }
     pthread_mutex_unlock(&g_pmu);
     s.refs = nrefs > 0 ? nrefs : 1;
+    pn_mem_linger_remove_range(lo, s.hi);
     pthread_rwlock_wrlock(&g_rw); sg_insert(&s); pthread_rwlock_unlock(&g_rw);   // (the placed bytes are the same)
     free(old);
 }
@@ -2188,7 +2186,7 @@ static int contiguous_segs_due(void) {
     pthread_rwlock_rdlock(&g_rw);
     int due = 0;
     for (int i = 0; i < g_nsg - 1; i++) {
-        if (g_sg[i].hi == g_sg[i + 1].lo && !g_sg[i].fd_alias && !g_sg[i + 1].fd_alias) { due = 1; break; }
+        if (g_sg[i].refs > 0 && g_sg[i + 1].refs > 0 && g_sg[i].hi == g_sg[i + 1].lo && !g_sg[i].fd_alias && !g_sg[i + 1].fd_alias) { due = 1; break; }
     }
     pthread_rwlock_unlock(&g_rw);
     return due;
@@ -2241,6 +2239,7 @@ void vka_mem_join_due(void) {
         pthread_mutex_lock(&g_pl);
         _Static_assert(sizeof(uintptr_t) == 8 && offsetof(seg_t, lo) == 0 && offsetof(seg_t, hi) == 8, "vkp_join reads a segment's bounds as two uint64_t");
         c = vkp_join(g_sg, sizeof *g_sg, g_nsg, q.a, q.e, &k0, &k1);
+        for (int k = k0; c > 1 && k <= k1; k++) if (!g_sg[k].refs) { c = 0; break; }
         // Combine adjacent private requests that share the middle segment so we allocate and copy once.
         int can_comb = c > 1
             && next.id == q.id
@@ -2310,6 +2309,7 @@ void vka_mem_join_due(void) {
             uintptr_t clo = 0, chi = 0;
             join_mem_t jm; uint64_t cap = join_cap_m(&jm);
             int plan = vkp_rjoin_plan(g_sg, sizeof *g_sg, offsetof(seg_t, fd_alias), g_nsg, rq.a, rq.e, cap, V.max_alloc, &k0, &k1);
+            for (int k = k0; plan > 0 && k <= k1; k++) if (!g_sg[k].refs) { plan = 0; break; }
             if (plan > 0) {
                 cnt = k1 - k0 + 1; clo = g_sg[k0].lo; chi = g_sg[k1].hi;
                 int all_shadow = 1;
@@ -2340,9 +2340,9 @@ void vka_mem_join_due(void) {
         for (int it = 0; it < 32 && g_nsg > 1; it++) {
             int k0 = -1, k1 = -1;
             for (int i = 0; i < g_nsg - 1; i++) {
-                if (g_sg[i].hi == g_sg[i + 1].lo && !g_sg[i].fd_alias && !g_sg[i + 1].fd_alias && !g_sg[i].shadow && !g_sg[i + 1].shadow) {
+                if (g_sg[i].refs > 0 && g_sg[i + 1].refs > 0 && g_sg[i].hi == g_sg[i + 1].lo && !g_sg[i].fd_alias && !g_sg[i + 1].fd_alias && !g_sg[i].shadow && !g_sg[i + 1].shadow) {
                     k0 = i; k1 = i + 1;
-                    while (k1 + 1 < g_nsg && g_sg[k1].hi == g_sg[k1 + 1].lo && !g_sg[k1 + 1].fd_alias
+                    while (k1 + 1 < g_nsg && g_sg[k1 + 1].refs > 0 && g_sg[k1].hi == g_sg[k1 + 1].lo && !g_sg[k1 + 1].fd_alias
                            && (g_sg[k1 + 1].hi - g_sg[k0].lo) <= join_cap()
                            && (!V.max_alloc || (g_sg[k1 + 1].hi - g_sg[k0].lo) <= V.max_alloc)
                            && (k1 + 1 - k0 < 32)) {
@@ -2491,7 +2491,6 @@ static void maps_hist_log(const mscan *m, int pct, int step, int hist_pct, uint6
     void vka_pso_builds_log(void); vka_pso_builds_log();   // the compiles running now (the driver's compiler is the suspect for the scudo secondary maps)
     armed = 0; last_step = step; last_ns = now;
 }
-__attribute__((weak)) int pn_hal_os_trim_level(void);
 static void fb_sweep_aged_holes(void);
 static void maps_tick(int *line_due) {
     static uint64_t last_compact_ns, last_line_ns; static int last_step = -1, nred_read, nred_cover;
@@ -2550,6 +2549,7 @@ static void maps_tick(int *line_due) {
         last_line_ns = now; last_step = step; *line_due = 0;
     }
     maps_hist_log(&m, pct, step, hist_pct, now);
+    linger_sweep(0);
     fb_sweep_aged_holes();
 }
 static void *maps_main(void *arg) {
