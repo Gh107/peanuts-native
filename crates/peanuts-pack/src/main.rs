@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
+mod inspect_cmd;
+
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -32,7 +34,9 @@ Usage:
   peanuts-pack inspect-uepak <pak_path> [--key <64_hex_chars>] [--list] [--json]
   peanuts-pack inspect-unityfs <bundle_path> [--list] [--json]
   peanuts-pack verify-feed <feed_json_path> <sig_hex> <pubkey_hex> [--installed <installed_json_path>] [--json]
-  peanuts-pack plan-overlay <input_path> [--pnk <pnk_path>] [--spec <spec_json_path>] [--json]"
+  peanuts-pack plan-overlay <input_path> [--pnk <pnk_path>] [--spec <spec_json_path>] [--json]
+  peanuts-pack inspect <runtime_toml|dir|pnk_path> [--json]
+  peanuts-pack audit-kits <kits_dir> [--json]"
 }
 
 struct ParsedArgs {
@@ -618,6 +622,8 @@ fn dispatch(subcommand: &str, rest: &[String]) -> Result<(String, String), PnkEr
         "inspect-unityfs" => run_inspect_unityfs(rest),
         "verify-feed" => run_verify_feed(rest),
         "plan-overlay" => run_plan_overlay(rest),
+        "inspect" => inspect_cmd::run_inspect(rest),
+        "audit-kits" => inspect_cmd::run_audit_kits(rest),
         other => Err(PnkError::new(
             "usage",
             format!("unknown subcommand {other:?}\n\n{}", usage()),
