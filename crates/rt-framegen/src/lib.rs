@@ -8,11 +8,22 @@
 mod fps;
 #[cfg(any(target_os = "android", feature = "native-replay", test))]
 pub use fps::{nxhost_fps, vka_fps_fg, vka_fps_note};
+pub mod backend;
 pub mod lossless_pe;
 pub mod pacer;
 pub mod readiness;
 pub mod slab;
 
+pub use backend::{
+    ask_name, backend_ask, backend_ask_bytes, backend_name, backend_order, backend_switch,
+    effective_api, pn_fg_backend_ask, pn_fg_backend_ask_name, pn_fg_backend_effective_api,
+    pn_fg_backend_name, pn_fg_backend_order, pn_fg_backend_state_when_off, pn_fg_backend_switch,
+    pn_fg_backend_zfg_context, pn_fg_backend_zfg_phase, pn_fg_backend_zfg_ring,
+    pn_fg_backend_zfg_sequence, state_when_off, zfg_context, zfg_phase, zfg_ring, zfg_sequence,
+    PN_FG_ASK_AUTO, PN_FG_ASK_LSFG, PN_FG_ASK_UNKNOWN, PN_FG_ASK_ZEROFG, PN_FG_BACKEND_LSFG,
+    PN_FG_BACKEND_ZEROFG, PN_FG_NBACKENDS, PN_FG_ZFG_CONTEXTS, PN_FG_ZFG_GENS,
+    PN_FG_ZFG_MAX_CONTEXTS, PN_FG_ZFG_SLOTS,
+};
 pub use lossless_pe::{
     extract_pe_shaders, pn_fg_extract_pe_shaders, pn_fg_free_lossless_modules,
     pn_fg_free_shader_archive, pn_fg_load_lossless_dll, pn_fg_pe_status_name,

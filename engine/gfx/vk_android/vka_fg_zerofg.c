@@ -30,7 +30,7 @@ static int zfg_load(char *why, int n) {
     VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &p11};
     vk.vkGetPhysicalDeviceProperties2(V.pd, &p2);
     uint32_t inst = VK_API_VERSION_1_0; if (vk.vkEnumerateInstanceVersion) vk.vkEnumerateInstanceVersion(&inst);
-    ZC.api = vka_fg_effective_api(inst, V.props.apiVersion);
+    ZC.api = pn_fg_backend_effective_api(inst, V.props.apiVersion);
     ZC.sync2 = f13.synchronization2; ZC.extfmt = f2.features.shaderStorageImageExtendedFormats; ZC.f16 = f12.shaderFloat16;
     ZC.sg_size = p11.subgroupSize; ZC.sg_stages = p11.subgroupSupportedStages; ZC.sg_ops = p11.subgroupSupportedOperations;
     ZC.sg_min = f13.subgroupSizeControl ? p13.minSubgroupSize : p11.subgroupSize; ZC.sg_max = f13.subgroupSizeControl ? p13.maxSubgroupSize : p11.subgroupSize;
@@ -70,20 +70,20 @@ static int zfg_build(VkExtent2D e, int flow, vka_img *const outs[LSFG_MAX_GENERA
     return 1;
 }
 
-static VkImage zfg_input(uint64_t count) { return Z.zin[vka_fg_zfg_ring(count)]->img; }
+static VkImage zfg_input(uint64_t count) { return Z.zin[pn_fg_backend_zfg_ring(count)]->img; }
 
 static size_t zfg_record(VkCommandBuffer cb, unsigned k, uint64_t count, int warm, size_t ng) {
     (void)warm;
     VkExtent2D e = Z.ext;
     vka_barrier(cb);   // the copy into the ring, before ZeroFG samples it
     // Frame c is in zin[c & 1] with sequence c + 1 (strictly increasing, never 0), so the pair (c - 1, c) continues the last one. Each phase has its own context: slot * 3 + g
-    unsigned rp = vka_fg_zfg_ring(count + 1), rc = vka_fg_zfg_ring(count);   // (count + 1) & 1 is (count - 1) & 1: the previous game frame
-    zfg_image prev = {Z.zin[rp]->img, Z.zin_view[rp], VK_IMAGE_LAYOUT_GENERAL, VK_FORMAT_R8G8B8A8_UNORM, e.width, e.height, Z.zin[0]->usage, vka_fg_zfg_sequence(count - 1)};
-    zfg_image cur = {Z.zin[rc]->img, Z.zin_view[rc], VK_IMAGE_LAYOUT_GENERAL, VK_FORMAT_R8G8B8A8_UNORM, e.width, e.height, Z.zin[0]->usage, vka_fg_zfg_sequence(count)};
+    unsigned rp = pn_fg_backend_zfg_ring(count + 1), rc = pn_fg_backend_zfg_ring(count);   // (count + 1) & 1 is (count - 1) & 1: the previous game frame
+    zfg_image prev = {Z.zin[rp]->img, Z.zin_view[rp], VK_IMAGE_LAYOUT_GENERAL, VK_FORMAT_R8G8B8A8_UNORM, e.width, e.height, Z.zin[0]->usage, pn_fg_backend_zfg_sequence(count - 1)};
+    zfg_image cur = {Z.zin[rc]->img, Z.zin_view[rc], VK_IMAGE_LAYOUT_GENERAL, VK_FORMAT_R8G8B8A8_UNORM, e.width, e.height, Z.zin[0]->usage, pn_fg_backend_zfg_sequence(count)};
     int bad = 0;
     for (size_t g = 0; g < ng; g++) {
         zfg_image out = {Z.out[g]->img, Z.out_view[g], VK_IMAGE_LAYOUT_GENERAL, VK_FORMAT_R8G8B8A8_UNORM, e.width, e.height, Z.out[g]->usage, 0};
-        int zr = zfg_interpolate(Z.zfg, cb, vka_fg_zfg_context(k, g), &prev, &cur, vka_fg_zfg_phase(g, ng), &out);
+        int zr = zfg_interpolate(Z.zfg, cb, pn_fg_backend_zfg_context(k, g), &prev, &cur, pn_fg_backend_zfg_phase(g, ng), &out);
         if (zr) { bad = zr; break; }
     }
     if (bad) { VRED_ONCE("frame generation: ZeroFG failed to record (status %d): not generating", bad); ng = 0; }

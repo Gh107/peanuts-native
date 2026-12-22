@@ -1,0 +1,12 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_fg_ask_name			moved	crates/rt-framegen/src/backend.rs::pn_fg_backend_ask_name	crates/rt-framegen/tests/backend_tests.rs::names_switch_and_state_when_off_match_contract	
+function	vka_fg_backend_ask			moved	crates/rt-framegen/src/backend.rs::pn_fg_backend_ask	crates/rt-framegen/tests/backend_tests.rs::backend_ask_parses_known_unknown_and_null_inputs	
+function	vka_fg_backend_name			moved	crates/rt-framegen/src/backend.rs::pn_fg_backend_name	crates/rt-framegen/tests/backend_tests.rs::names_switch_and_state_when_off_match_contract	
+function	vka_fg_backend_order			moved	crates/rt-framegen/src/backend.rs::pn_fg_backend_order	crates/rt-framegen/tests/backend_tests.rs::backend_order_honors_explicit_choice_and_auto_fallback	
+function	vka_fg_backend_switch			moved	crates/rt-framegen/src/backend.rs::pn_fg_backend_switch	crates/rt-framegen/tests/backend_tests.rs::names_switch_and_state_when_off_match_contract	
+function	vka_fg_effective_api			moved	crates/rt-framegen/src/backend.rs::pn_fg_backend_effective_api	crates/rt-framegen/tests/backend_tests.rs::zerofg_contexts_phases_ring_sequence_and_api_version	
+function	vka_fg_state_when_off			moved	crates/rt-framegen/src/backend.rs::pn_fg_backend_state_when_off	crates/rt-framegen/tests/backend_tests.rs::names_switch_and_state_when_off_match_contract	
+function	vka_fg_zfg_context			moved	crates/rt-framegen/src/backend.rs::pn_fg_backend_zfg_context	crates/rt-framegen/tests/backend_tests.rs::zerofg_contexts_phases_ring_sequence_and_api_version	
+function	vka_fg_zfg_phase			moved	crates/rt-framegen/src/backend.rs::pn_fg_backend_zfg_phase	crates/rt-framegen/tests/backend_tests.rs::zerofg_contexts_phases_ring_sequence_and_api_version	
+function	vka_fg_zfg_ring			moved	crates/rt-framegen/src/backend.rs::pn_fg_backend_zfg_ring	crates/rt-framegen/tests/backend_tests.rs::zerofg_contexts_phases_ring_sequence_and_api_version	
+function	vka_fg_zfg_sequence			moved	crates/rt-framegen/src/backend.rs::pn_fg_backend_zfg_sequence	crates/rt-framegen/tests/backend_tests.rs::zerofg_contexts_phases_ring_sequence_and_api_version	

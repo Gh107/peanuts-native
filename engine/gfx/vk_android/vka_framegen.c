@@ -107,9 +107,9 @@ static struct {
 // The generator: the one running ("lsfg", "zerofg"; "" before one loaded or when none could), for the launcher's overlay. A choice made in game
 // (nxhost_framegen_backend_set: "lsfg", "zerofg" or "auto") drops the running one at the next game frame and picks again, as DM_FG_BACKEND does at the start
 static _Atomic int g_backend = -1, g_live_ask = -1;
-const char *nxhost_framegen_backend(void) { int b = atomic_load(&g_backend); return b < 0 ? "" : vka_fg_backend_name(b); }
+const char *nxhost_framegen_backend(void) { int b = atomic_load(&g_backend); return b < 0 ? "" : pn_fg_backend_name(b); }
 void nxhost_framegen_backend_set(const char *name) {
-    int ask = vka_fg_backend_ask(name);
+    int ask = pn_fg_backend_ask(name);
     if (ask == VKA_FG_ASK_UNKNOWN) { VRED("frame generation: generator %s chosen in game is not lsfg, zerofg or auto: ignored", name ? name : "(null)"); return; }
     atomic_store(&g_live_ask, ask);
 }
@@ -215,12 +215,12 @@ static const vka_fg_backend *const BACKENDS[VKA_FG_NBACKENDS] = {[VKA_FG_LSFG] =
 static int load(void) {
     if (F.state) return F.state > 0;
     const char *e = pn_env_get("DM_FG_BACKEND");
-    int live = atomic_load(&g_live_ask), ask = vka_fg_backend_ask(e), built[VKA_FG_NBACKENDS], order[VKA_FG_NBACKENDS];
-    if (live >= 0) { ask = live; e = vka_fg_ask_name(live); }   // chosen in game since the start
+    int live = atomic_load(&g_live_ask), ask = pn_fg_backend_ask(e), built[VKA_FG_NBACKENDS], order[VKA_FG_NBACKENDS];
+    if (live >= 0) { ask = live; e = pn_fg_backend_ask_name(live); }   // chosen in game since the start
     F.ask = ask;
     for (int b = 0; b < VKA_FG_NBACKENDS; b++) built[b] = BACKENDS[b] != NULL;
     if (ask == VKA_FG_ASK_UNKNOWN) VRED("frame generation: DM_FG_BACKEND=%s is not lsfg, zerofg or auto: auto", e);
-    int n = vka_fg_backend_order(ask, built, order);
+    int n = pn_fg_backend_order(ask, built, order);
     if (!n) { unavailable("DM_FG_BACKEND=%s: not in this build", e); return 0; }
     char why[VKA_FG_NBACKENDS][200];
     for (int i = 0; i < n; i++) {
@@ -386,14 +386,14 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (flow > 100) flow = 100;
     int on = atomic_load(&g_on) > 0, mult = atomic_load(&g_mult), target = atomic_load(&g_target);
     int live = atomic_load(&g_live_ask);
-    if (F.state && vka_fg_backend_switch(live, F.ask)) {   // another generator chosen in game: drop this one (or its failure) and pick again
-        VLOG("frame generation: %s chosen in game (was %s)", vka_fg_ask_name(live), F.be ? F.be->name : "unavailable");
+    if (F.state && pn_fg_backend_switch(live, F.ask)) {   // another generator chosen in game: drop this one (or its failure) and pick again
+        VLOG("frame generation: %s chosen in game (was %s)", pn_fg_backend_ask_name(live), F.be ? F.be->name : "unavailable");
         teardown(); F.state = 0; F.be = NULL; atomic_store(&g_backend, -1);
     }
     if (!on) {
         if (F.built) { teardown(); VLOG("frame generation off"); }
         // Off forgets a failure (LSFG without its DLL, say): the overlay and the panel say off, and the next on tries the choice again
-        if (F.state < 0) { F.state = vka_fg_state_when_off(F.state); F.be = NULL; atomic_store(&g_backend, -1); }
+        if (F.state < 0) { F.state = pn_fg_backend_state_when_off(F.state); F.be = NULL; atomic_store(&g_backend, -1); }
         atomic_store(&g_state, 0); reason("%s", "off");
         vka_fps_fg(0, 1);
         return 0;

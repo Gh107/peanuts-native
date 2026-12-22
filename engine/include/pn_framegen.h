@@ -7,6 +7,28 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#define PN_FG_BACKEND_LSFG 0
+
+#define PN_FG_BACKEND_ZEROFG 1
+
+#define PN_FG_NBACKENDS 2
+
+#define PN_FG_ASK_AUTO 0
+
+#define PN_FG_ASK_LSFG 1
+
+#define PN_FG_ASK_ZEROFG 2
+
+#define PN_FG_ASK_UNKNOWN 3
+
+#define PN_FG_ZFG_SLOTS 2
+
+#define PN_FG_ZFG_GENS 3
+
+#define PN_FG_ZFG_CONTEXTS (PN_FG_ZFG_SLOTS * PN_FG_ZFG_GENS)
+
+#define PN_FG_ZFG_MAX_CONTEXTS 8
+
 #define PN_LSFG_SH_MIPMAPS 255
 
 #define PN_LSFG_SH_GENERATE 256
@@ -186,6 +208,70 @@ typedef struct PnSlabImageSpec {
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+/**
+ * Parses `DM_FG_BACKEND` (`"lsfg"`, `"zerofg"`, or `"auto"`; null/empty -> auto; else unknown).
+ *
+ * # Safety
+ * `env` must be null or point to a valid NUL-terminated C string.
+ */
+int32_t pn_fg_backend_ask(const char *env);
+
+/**
+ * Computes the ordered list of backends to try into `order[0..PN_FG_NBACKENDS]`.
+ *
+ * Returns how many backends were written (`0` if none are available or either pointer is null).
+ *
+ * # Safety
+ * When non-null, `built` must point to at least `PN_FG_NBACKENDS` readable `int32_t` values and
+ * `order` must point to at least `PN_FG_NBACKENDS` writable `int32_t` values.
+ */
+int32_t pn_fg_backend_order(int32_t ask, const int32_t *built, int32_t *order);
+
+/**
+ * Returns the NUL-terminated name for a backend id (`"lsfg"`, `"zerofg"`, or `"none"`).
+ */
+const char *pn_fg_backend_name(int32_t backend);
+
+/**
+ * Returns the NUL-terminated name for a backend request value (`"lsfg"`, `"zerofg"`, or `"auto"`).
+ */
+const char *pn_fg_backend_ask_name(int32_t ask);
+
+/**
+ * Computes the backend state once frame generation is turned off.
+ */
+int32_t pn_fg_backend_state_when_off(int32_t state);
+
+/**
+ * Returns `1` when a live backend choice differs from the current one and should reload, else `0`.
+ */
+int32_t pn_fg_backend_switch(int32_t live, int32_t cur);
+
+/**
+ * Returns the ZeroFG frame context index for `(slot, gen_idx)`.
+ */
+uint32_t pn_fg_backend_zfg_context(uint32_t slot, uintptr_t gen_idx);
+
+/**
+ * Returns the ZeroFG interpolation phase `(gen_idx + 1) / (gen_count + 1)`.
+ */
+float pn_fg_backend_zfg_phase(uintptr_t gen_idx, uintptr_t gen_count);
+
+/**
+ * Returns the ZeroFG ring image slot (`count & 1`) for game frame `count`.
+ */
+uint32_t pn_fg_backend_zfg_ring(uint64_t count);
+
+/**
+ * Returns the ZeroFG frame sequence (`count + 1`).
+ */
+uint64_t pn_fg_backend_zfg_sequence(uint64_t count);
+
+/**
+ * Returns the effective Vulkan API version for ZeroFG's 1.3 floor check.
+ */
+uint32_t pn_fg_backend_effective_api(uint32_t instance_version, uint32_t device_version);
 
 /**
  * Validates a `Lossless.dll` PE32/PE32+ image in memory.
