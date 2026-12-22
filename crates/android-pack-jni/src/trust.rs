@@ -23,79 +23,110 @@ use pnk_format::{
 pub struct TrustStore {
     root_keys: HashMap<String, [u8; 32]>,
     delegations: Vec<DelegationEntry>,
-    delegations_root: String,
+    delegations_signers: Vec<String>,
     revoked: HashSet<String>,
     pub delegations_serial: u64,
     pub revocations_serial: u64,
 }
 
+/// The lists [`TrustStore::update`] was given and did not take, with the reason.
+#[derive(Debug, Default)]
+pub struct Refused {
+    pub delegations: Option<PnkError>,
+    pub revocations: Option<PnkError>,
+}
+
+/// A revocation list's key IDs and serial, when it is signed by a root key not in `held_revoked` and its serial is not below `min`.
+fn read_revocations(
+    bytes: &[u8],
+    root_keys: &HashMap<String, [u8; 32]>,
+    held_revoked: &HashSet<String>,
+    min: u64,
+) -> Result<(HashSet<String>, u64), PnkError> {
+    let d = parse_and_verify_revocations(bytes, root_keys, held_revoked)?;
+    check_serial_not_rolled_back(d.serial, min, "revocations.toml")?;
+    let revoked = d.key_id_set();
+    // A list whose only signers it revokes cannot vouch for itself.
+    // Note: with a single bundled root key this blocks self-revocation; if a second root key is added later,
+    // tighten this check to require at least one unrevoked root signer.
+    if d.signed_by_root_key_ids
+        .iter()
+        .all(|id| revoked.contains(id))
+    {
+        return Err(PnkError::new(
+            "revoked",
+            "revocations.toml is signed only by root keys it revokes",
+        ));
+    }
+    Ok((revoked, d.serial))
+}
+
 impl TrustStore {
-    /// Verifies the documents against `root_keys_toml`. A document is refused (`rollback`) when its serial is below
-    /// the highest one the app accepted before; a missing document counts as serial 0.
-    pub fn load(
+    /// The trust after the app was given these documents, over `held`, the trust so far. Each list is judged on its own:
+    /// one signed by a root key, with a serial not below the highest accepted before, is taken; a refused or missing one
+    /// leaves what `held` has of it, and [`Refused`] says why. With nothing held, a refused revocation list, or a missing
+    /// one that was accepted before, is an error: which keys are revoked is then not known, and no key may be trusted.
+    pub fn update(
+        held: Option<&Self>,
         root_keys_toml: &[u8],
         delegations: Option<&[u8]>,
         revocations: Option<&[u8]>,
         min_delegations_serial: u64,
         min_revocations_serial: u64,
-    ) -> Result<Self, PnkError> {
+    ) -> Result<(Self, Refused), PnkError> {
         let root_keys = parse_root_keys_bytes(root_keys_toml)?;
-        let revocations = revocations
-            .map(|b| parse_and_verify_revocations(b, &root_keys, &HashSet::new()))
-            .transpose()?;
-        let revocations_serial = revocations.as_ref().map_or(0, |d| d.serial);
-        check_serial_not_rolled_back(
-            revocations_serial,
-            min_revocations_serial,
-            "revocations.toml",
-        )?;
-        let revoked = revocations
-            .as_ref()
-            .map(|d| d.key_id_set())
-            .unwrap_or_default();
-        // The list was checked against no revocations; a list whose only signers it revokes cannot vouch for itself.
-        // Note: with a single bundled root key this blocks self-revocation; if a second root key is added later,
-        // tighten this check to require at least one unrevoked root signer.
-        if let Some(d) = &revocations
-            && d.signed_by_root_key_ids
-                .iter()
-                .all(|id| revoked.contains(id))
-        {
-            return Err(PnkError::new(
-                "revoked",
-                "revocations.toml is signed only by root keys it revokes",
-            ));
+        let mut refused = Refused::default();
+
+        let min = min_revocations_serial.max(held.map_or(0, |h| h.revocations_serial));
+        let held_revoked = held.map(|h| h.revoked.clone()).unwrap_or_default();
+        let given = revocations.map(|b| read_revocations(b, &root_keys, &held_revoked, min));
+        let (revoked, revocations_serial) = match (given, held) {
+            (Some(Ok(new)), _) => new,
+            (Some(Err(e)), None) => return Err(e),
+            (None, None) => {
+                check_serial_not_rolled_back(0, min, "revocations.toml")?;
+                (held_revoked, 0)
+            }
+            (given, Some(h)) => {
+                refused.revocations = given.and_then(Result::err);
+                (held_revoked, h.revocations_serial)
+            }
+        };
+
+        let min = min_delegations_serial.max(held.map_or(0, |h| h.delegations_serial));
+        let given = delegations.map(|b| {
+            let d = parse_and_verify_delegations(b, &root_keys, &revoked)?;
+            check_serial_not_rolled_back(d.serial, min, "delegations.toml")?;
+            Ok(d)
+        });
+        let (mut delegations, delegations_signers, delegations_serial) = match given {
+            Some(Ok(d)) => (d.entries, d.signed_by_root_key_ids, d.serial),
+            given => {
+                refused.delegations = given.and_then(Result::err);
+                held.map(|h| {
+                    (
+                        h.delegations.clone(),
+                        h.delegations_signers.clone(),
+                        h.delegations_serial,
+                    )
+                })
+                .unwrap_or_default()
+            }
+        };
+        // A held list whose root keys are all revoked by now delegates nothing.
+        if delegations_signers.iter().all(|id| revoked.contains(id)) {
+            delegations.clear();
         }
 
-        let delegations = delegations
-            .map(|b| parse_and_verify_delegations(b, &root_keys, &revoked))
-            .transpose()?;
-        let delegations_serial = delegations.as_ref().map_or(0, |d| d.serial);
-        check_serial_not_rolled_back(
-            delegations_serial,
-            min_delegations_serial,
-            "delegations.toml",
-        )?;
-        let (delegations, delegations_root) = delegations
-            .map(|d| {
-                (
-                    d.entries,
-                    d.signed_by_root_key_ids
-                        .into_iter()
-                        .next()
-                        .unwrap_or_default(),
-                )
-            })
-            .unwrap_or_default();
-
-        Ok(Self {
+        let store = Self {
             root_keys,
             delegations,
-            delegations_root,
+            delegations_signers,
             revoked,
             delegations_serial,
             revocations_serial,
-        })
+        };
+        Ok((store, refused))
     }
 
     /// Root key IDs, sorted.
@@ -200,7 +231,11 @@ impl TrustStore {
             .delegations_for(&res.title_id, today)
             .find(|e| res.verified_key_ids.contains(&e.key_id));
         if let Some(e) = entry {
-            res.delegated_by_root = Some(self.delegations_root.clone());
+            res.delegated_by_root = self
+                .delegations_signers
+                .iter()
+                .find(|id| !self.revoked.contains(*id))
+                .cloned();
             res.delegation_role = Some(e.role.as_str().to_string());
         }
     }
@@ -217,9 +252,9 @@ fn bytes_to_hex(bytes: &[u8; 32]) -> String {
 
 static ACTIVE: RwLock<Option<TrustStore>> = RwLock::new(None);
 
-/// Installs the process-wide trust (`nativeSetTrust`). Without root keys trust is cleared (every kit tier 2).
-/// A refused update leaves the previously accepted store untouched so a bad remote refresh cannot downgrade trust;
-/// if no store was loaded yet, trust remains empty.
+/// Updates the process-wide trust (`nativeSetTrust`) by [`TrustStore::update`]. Without root keys trust is cleared (every
+/// kit tier 2). The answer names a list that was given and refused (`delegations_refused`, `revocations_refused`); the other
+/// one is taken all the same. An error leaves the trust as it was.
 pub fn set_trust(
     root_keys_toml: Option<&[u8]>,
     delegations: Option<&[u8]>,
@@ -227,31 +262,35 @@ pub fn set_trust(
     min_delegations_serial: u64,
     min_revocations_serial: u64,
 ) -> Result<String, PnkError> {
-    let loaded = root_keys_toml
-        .map(|r| {
-            TrustStore::load(
-                r,
+    let mut slot = ACTIVE.write().unwrap_or_else(PoisonError::into_inner);
+    let (store, refused) = match root_keys_toml {
+        Some(root) => {
+            let (store, refused) = TrustStore::update(
+                slot.as_ref(),
+                root,
                 delegations,
                 revocations,
                 min_delegations_serial,
                 min_revocations_serial,
-            )
-        })
-        .transpose();
-    let mut slot = ACTIVE.write().unwrap_or_else(PoisonError::into_inner);
-    match loaded {
-        Ok(store) => {
-            let json = serde_json::json!({
-                "ok": true,
-                "root_key_ids": store.as_ref().map(TrustStore::root_key_ids).unwrap_or_default(),
-                "delegations_serial": store.as_ref().map_or(0, |s| s.delegations_serial),
-                "revocations_serial": store.as_ref().map_or(0, |s| s.revocations_serial),
-            });
-            *slot = store;
-            Ok(json.to_string())
+            )?;
+            (Some(store), refused)
         }
-        Err(e) => Err(e),
+        None => (None, Refused::default()),
+    };
+    let mut json = serde_json::json!({
+        "ok": true,
+        "root_key_ids": store.as_ref().map(TrustStore::root_key_ids).unwrap_or_default(),
+        "delegations_serial": store.as_ref().map_or(0, |s| s.delegations_serial),
+        "revocations_serial": store.as_ref().map_or(0, |s| s.revocations_serial),
+    });
+    if let Some(e) = refused.delegations {
+        json["delegations_refused"] = e.message.into();
     }
+    if let Some(e) = refused.revocations {
+        json["revocations_refused"] = e.message.into();
+    }
+    *slot = store;
+    Ok(json.to_string())
 }
 
 /// Active hex-encoded Ed25519 public keys authorized to verify the global kit feed right now.
@@ -450,8 +489,30 @@ mod tests {
         pnk::load(kit, &store.policy_for(&title, TODAY)).map(|k| k.verification.tier)
     }
 
+    /// The trust from nothing held, a refused list as its error
+    fn load(
+        root: &[u8],
+        delegations: Option<&[u8]>,
+        revocations: Option<&[u8]>,
+        min_delegations: u64,
+        min_revocations: u64,
+    ) -> Result<TrustStore, PnkError> {
+        let (store, refused) = TrustStore::update(
+            None,
+            root,
+            delegations,
+            revocations,
+            min_delegations,
+            min_revocations,
+        )?;
+        refused
+            .delegations
+            .or(refused.revocations)
+            .map_or(Ok(store), Err)
+    }
+
     fn store(revoked: &[&[u8; 32]]) -> TrustStore {
-        TrustStore::load(
+        load(
             &root_keys_toml(),
             Some(&delegations(2)),
             Some(&revocations(1, revoked)),
@@ -549,7 +610,7 @@ mod tests {
 
     #[test]
     fn kit_cert_scope_and_root_come_from_the_bundled_root() {
-        let s = TrustStore::load(&root_keys_toml(), None, None, 0, 0).unwrap();
+        let s = load(&root_keys_toml(), None, None, 0, 0).unwrap();
         let signer = [0x77; 32];
         let cert = sign_kit_cert(
             &ROOT,
@@ -586,30 +647,24 @@ mod tests {
         let root = root_keys_toml();
         let d = delegations(2);
         let r = revocations(1, &[]);
-        let s = TrustStore::load(&root, Some(&d), Some(&r), 2, 1).unwrap();
+        let s = load(&root, Some(&d), Some(&r), 2, 1).unwrap();
         assert_eq!((s.delegations_serial, s.revocations_serial), (2, 1));
         assert_eq!(
-            TrustStore::load(&root, Some(&d), Some(&r), 3, 0)
-                .unwrap_err()
-                .code,
+            load(&root, Some(&d), Some(&r), 3, 0).unwrap_err().code,
             "rollback"
         );
         assert_eq!(
-            TrustStore::load(&root, Some(&d), Some(&r), 0, 2)
-                .unwrap_err()
-                .code,
+            load(&root, Some(&d), Some(&r), 0, 2).unwrap_err().code,
             "rollback"
         );
         assert_eq!(
-            TrustStore::load(&root, None, Some(&r), 1, 0)
-                .unwrap_err()
-                .code,
+            load(&root, Some(&d), None, 0, 1).unwrap_err().code,
             "rollback"
         );
 
         let self_revoking = revocations(3, &[&ROOT]);
         assert_eq!(
-            TrustStore::load(&root, None, Some(&self_revoking), 0, 0)
+            load(&root, None, Some(&self_revoking), 0, 0)
                 .unwrap_err()
                 .code,
             "revoked"
@@ -618,14 +673,130 @@ mod tests {
         let foreign =
             sign_signed_toml(&[0x99; 32], format_delegations_toml(5, &[]).as_bytes()).unwrap();
         assert_eq!(
-            TrustStore::load(&root, Some(&foreign), None, 0, 0)
-                .unwrap_err()
-                .code,
+            load(&root, Some(&foreign), None, 0, 0).unwrap_err().code,
             "signature"
         );
         let mut tampered = d.clone();
         tampered[30] ^= 1;
-        assert!(TrustStore::load(&root, Some(&tampered), None, 0, 0).is_err());
+        assert!(load(&root, Some(&tampered), None, 0, 0).is_err());
+    }
+
+    /// Every pair of what a sync can bring for the two lists, over a held trust with serial 2 of both.
+    #[test]
+    fn each_list_is_judged_on_its_own() {
+        const NAMES: [&str; 6] = [
+            "newer",
+            "older",
+            "bad signature",
+            "broken",
+            "absent",
+            "same",
+        ];
+        let foreign = |doc: String| Some(sign_signed_toml(&[0x99; 32], doc.as_bytes()).unwrap());
+        let broken = Some(b"not a list".to_vec());
+        let dels = [
+            Some(delegations(3)),
+            Some(delegations(1)),
+            foreign(format_delegations_toml(3, &[])),
+            broken.clone(),
+            None,
+            Some(delegations(2)),
+        ];
+        let revs = [
+            Some(revocations(3, &[&OFFICIAL])),
+            Some(revocations(1, &[])),
+            foreign(format_revocations_toml(3, &[])),
+            broken,
+            None,
+            Some(revocations(2, &[])),
+        ];
+        let root = root_keys_toml();
+        let held = load(
+            &root,
+            Some(&delegations(2)),
+            Some(&revocations(2, &[])),
+            0,
+            0,
+        )
+        .unwrap();
+        let official = bytes_to_hex(&pk(&OFFICIAL));
+        let feed =
+            r#"{"version":1,"channel":"stable","generated_at":"2026-12-20T12:00:00Z","kits":[]}"#;
+        let sig: String =
+            ed25519_dalek::Signer::sign(&SigningKey::from_bytes(&OFFICIAL), feed.as_bytes())
+                .to_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+
+        for (d, del) in dels.iter().enumerate() {
+            for (r, rev) in revs.iter().enumerate() {
+                let at = format!("delegations {}, revocations {}", NAMES[d], NAMES[r]);
+                let (s, refused) =
+                    TrustStore::update(Some(&held), &root, del.as_deref(), rev.as_deref(), 2, 2)
+                        .unwrap();
+                assert_eq!(s.delegations_serial, if d == 0 { 3 } else { 2 }, "{at}");
+                assert_eq!(s.revocations_serial, if r == 0 { 3 } else { 2 }, "{at}");
+                assert_eq!(s.delegations.len(), held.delegations.len(), "{at}");
+                assert_eq!(refused.delegations.is_some(), (1..4).contains(&d), "{at}");
+                assert_eq!(refused.revocations.is_some(), (1..4).contains(&r), "{at}");
+                // The feed is signed by the key the newer revocation list revokes.
+                let keys = s.feed_pubkeys_hex(TODAY);
+                assert_eq!(keys.contains(&official), r != 0, "{at}");
+                let answer = crate::feed::verify_and_filter_feed_with_keys(feed, &sig, &keys, "[]");
+                assert_eq!(
+                    answer.contains("\"signature_verified\":true"),
+                    r != 0,
+                    "{at}: {answer}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_known_revocation_list_nothing_is_trusted() {
+        let root = root_keys_toml();
+        let (d, r) = (delegations(2), revocations(2, &[&OFFICIAL]));
+        for rev in [None, Some(&b"broken"[..]), Some(&revocations(1, &[])[..])] {
+            assert!(TrustStore::update(None, &root, Some(&d), rev, 2, 2).is_err());
+        }
+        // The delegations alone may be missing or refused: the root keys and what is revoked still hold.
+        for del in [None, Some(&b"broken"[..]), Some(&delegations(1)[..])] {
+            let (s, refused) = TrustStore::update(None, &root, del, Some(&r), 2, 2).unwrap();
+            assert_eq!((s.delegations_serial, s.revocations_serial), (0, 2));
+            assert_eq!(s.feed_pubkeys_hex(TODAY).len(), 1);
+            assert_eq!(refused.delegations.is_some(), del.is_some());
+        }
+    }
+
+    #[test]
+    fn a_held_delegation_list_falls_with_its_root_key() {
+        const ROOT_2: [u8; 32] = [0x12; 32];
+        let mut root = root_keys_toml();
+        let k2 = pk(&ROOT_2);
+        root.extend(format!("{} = \"{}\"\n", key_id_hex(&k2), base64_std(&k2)).bytes());
+        let held = load(&root, Some(&delegations(2)), None, 0, 0).unwrap();
+        let entry = |seed: &[u8; 32]| RevocationEntry {
+            key_id: key_id_hex(&pk(seed)),
+            revoked_on: None,
+            reason: None,
+        };
+        let by_2 = |serial, seeds: &[&[u8; 32]]| {
+            let entries: Vec<_> = seeds.iter().map(|s| entry(s)).collect();
+            sign_signed_toml(
+                &ROOT_2,
+                format_revocations_toml(serial, &entries).as_bytes(),
+            )
+            .unwrap()
+        };
+        let (s, _) =
+            TrustStore::update(Some(&held), &root, None, Some(&by_2(1, &[&ROOT])), 0, 0).unwrap();
+        assert_eq!(s.feed_pubkeys_hex(TODAY), vec![bytes_to_hex(&k2)]);
+        // and the revoked root key can no longer sign a list that takes it back
+        let (s, refused) =
+            TrustStore::update(Some(&s), &root, None, Some(&revocations(9, &[])), 0, 0).unwrap();
+        assert_eq!(s.revocations_serial, 1);
+        assert_eq!(refused.revocations.unwrap().code, "revoked");
     }
 
     #[test]
@@ -637,7 +808,23 @@ mod tests {
                 .official_keys
                 .is_empty()
         );
-        assert!(set_trust(Some(&root_keys_toml()), Some(&delegations(2)), None, 3, 0).is_err());
+        let json = set_trust(
+            Some(&root_keys_toml()),
+            Some(&delegations(2)),
+            Some(&revocations(1, &[&MAINTAINER])),
+            3,
+            0,
+        )
+        .unwrap();
+        assert!(
+            json.contains("\"delegations_refused\":\"delegations.toml serial 2 is older"),
+            "{json}"
+        );
+        assert!(
+            json.contains("\"revocations_serial\":1") && !json.contains("revocations_refused"),
+            "{json}"
+        );
+        assert!(set_trust(Some(b"broken"), None, None, 0, 0).is_err());
         assert!(
             !policy_for_kit_bytes(&kit(TITLE, &OFFICIAL, None))
                 .official_keys
@@ -654,7 +841,7 @@ mod tests {
     #[test]
     fn the_bundled_root_key_file_loads() {
         let bundled = include_bytes!("../../../app/src/main/assets/pnk-trust/root_keys.toml");
-        let s = TrustStore::load(bundled, None, None, 0, 0).unwrap();
+        let s = load(bundled, None, None, 0, 0).unwrap();
         assert_eq!(s.root_key_ids(), vec!["4a264e92aec74b19".to_string()]);
     }
 

@@ -308,7 +308,7 @@
     "engine/host/android/av_android.h": 482,
     "engine/host/android/input_android.c": {
       "ceiling": 791,
-      "exception": "upstream/dev intake 98faea8224"
+      "exception": "upstream/dev intake 98faea8224; one log argument on its own line for check_c_density"
     },
     "engine/host/android/input_android.h": {
       "ceiling": 128,
@@ -541,7 +541,7 @@
     "engine/host/tests/t_android_soft.c": 62,
     "engine/host/tests/t_android_spanix.c": {
       "ceiling": 356,
-      "exception": "upstream/dev intake 98faea8224"
+      "exception": "upstream/dev intake 98faea8224; the counter's updates on their own lines for check_c_density"
     },
     "engine/host/tests/t_android_sparse_plain.c": 48,
     "engine/host/tests/t_android_spvpatch.c": 1297,

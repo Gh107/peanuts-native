@@ -5,6 +5,7 @@ package dev.peanuts.build;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.util.Log;
 
 import dev.peanuts.app.BuildConfig;
 import dev.peanuts.app.Prefs;
@@ -66,6 +67,7 @@ public final class PnkFeedClient {
     private static final int MAX_REDIRECTS = 5;
     private static final int MAX_RETRIES = 2;
     private static final long MAX_SIG_BYTES = 4096L;
+    private static final String TAG = "PnkFeed";
     private static final long MAX_TRUST_BYTES = 4L << 20;
 
     private PnkFeedClient() {}
@@ -185,6 +187,14 @@ public final class PnkFeedClient {
     }
 
     /** Internal HTTP status exception so optional fetches distinguish 404 from real failures. */
+    /** A response over the size its reader allows. */
+    static final class TooLargeException extends IOException {
+        private static final long serialVersionUID = 1L;
+        TooLargeException() {
+            super("Response exceeds size limit.");
+        }
+    }
+
     static final class HttpStatusException extends IOException {
         private static final long serialVersionUID = 1L;
         final int statusCode;
@@ -308,25 +318,21 @@ public final class PnkFeedClient {
         }
 
         PnkTrust.ensure(c);
-        // Optional trust list refreshes: only 404 is treated as absent; other failures are surfaced.
-        String trustNote = null;
-        byte[] remoteDel = null;
-        byte[] remoteRev = null;
-        try {
-            remoteDel = fetchOptional(base + FILE_DELEGATIONS, MAX_TRUST_BYTES, p);
-        } catch (IOException e) {
-            trustNote = "delegations.toml fetch failed: " + e.getMessage();
-        }
-        try {
-            remoteRev = fetchOptional(base + FILE_REVOCATIONS, MAX_TRUST_BYTES, p);
-        } catch (IOException e) {
-            trustNote = (trustNote == null ? "" : trustNote + "; ") + "revocations.toml fetch failed: " + e.getMessage();
-        }
-        if (remoteDel != null || remoteRev != null) {
-            String applyErr = PnkTrust.applyRemote(c, remoteDel, remoteRev);
-            if (applyErr != null) {
-                trustNote = (trustNote == null ? "" : trustNote + "; ") + applyErr;
-            }
+        // The trust lists first. One the server does not have (404) is fine, one it has must be taken: a refused list ends the sync before the feed is
+        // looked at, because it may revoke the key the feed is signed with. The other list is applied all the same (PnkTrust.applyRemote)
+        PnkTrust.TrustStatus held = PnkTrust.trustStatus(c);
+        List<String> notes = new ArrayList<>();
+        List<String> refused = new ArrayList<>();
+        byte[] remoteDel = fetchTrustList(base, FILE_DELEGATIONS, held.delegationsSerial, p, notes, refused);
+        byte[] remoteRev = fetchTrustList(base, FILE_REVOCATIONS, held.revocationsSerial, p, notes, refused);
+        String applyErr = PnkTrust.applyRemote(c, remoteDel, remoteRev);
+        if (applyErr != null) refused.add(applyErr);
+        String trustNote = notes.isEmpty() ? null : String.join("; ", notes);
+        if (!refused.isEmpty()) {
+            refused.addAll(notes);
+            String why = "Kit feed not used, a trust list was refused: " + String.join("; ", refused);
+            Log.w(TAG, why);
+            return storeError(c, why);
         }
 
         SharedPreferences prefs = Prefs.open(c, PREFS);
@@ -853,6 +859,22 @@ public final class PnkFeedClient {
                 message);
     }
 
+    /** One trust list, null when the server has none or it could not be read; the reasons go to notes, or to refused for a list that is there but too large. */
+    private static byte[] fetchTrustList(String base, String name, long heldSerial, Progress p, List<String> notes, List<String> refused) {
+        try {
+            byte[] list = fetchOptional(base + name, MAX_TRUST_BYTES, p);
+            if (list == null && heldSerial > 0L) Log.w(TAG, name + " is not on the server (404); serial " + heldSerial + " stays in use");
+            return list;
+        } catch (TooLargeException e) {
+            refused.add(name + ": " + e.getMessage());
+        } catch (IOException e) {
+            String note = name + " fetch failed: " + e.getMessage();
+            Log.w(TAG, note);
+            notes.add(note);
+        }
+        return null;
+    }
+
     private static byte[] fetchOptional(String url, long maxBytes, Progress progress) throws IOException {
         try {
             return fetchHttpsBytes(url, maxBytes, progress);
@@ -922,7 +944,7 @@ public final class PnkFeedClient {
 
     static byte[] readBoundedStream(InputStream in, long contentLen, long maxBytes, Progress progress) throws IOException {
         if (contentLen > maxBytes) {
-            throw new IOException("Response exceeds size limit.");
+            throw new TooLargeException();
         }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[16 * 1024];
@@ -932,7 +954,7 @@ public final class PnkFeedClient {
             if (progress != null && progress.stopped()) throw new IOException("Cancelled.");
             total += n;
             if (total > maxBytes) {
-                throw new IOException("Response exceeds size limit.");
+                throw new TooLargeException();
             }
             out.write(buf, 0, n);
             if (progress != null) progress.at(total, contentLen);

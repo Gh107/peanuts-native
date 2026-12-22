@@ -409,7 +409,7 @@ public final class PnkFeedClientJvmTest {
         check(savedEval.equals(Files.readString(new File(cacheDir, "feed.eval.json").toPath(), StandardCharsets.UTF_8)),
                 "feed.eval.json untouched on rollback");
 
-        // 6. PnkTrust.applyRemote: accepts valid update, refuses rollback, rolls back cache on commit failure, never latches failure.
+        // 6. PnkTrust.applyRemote: accepts valid update, refuses rollback, judges each list on its own, never latches failure.
         PnkTrust.resetForTest();
         byte[] rootToml = "[root_keys]\n4a264e92aec74b19 = \"dummy\"\n".getBytes(StandardCharsets.UTF_8);
         byte[] del1 = "serial = 1\n".getBytes(StandardCharsets.UTF_8);
@@ -425,15 +425,31 @@ public final class PnkFeedClientJvmTest {
         String err1 = PnkTrust.applyRemote(ctx, del1, null, rootToml, failOnce);
         check(err1 != null && err1.contains("temporary"), "transient failure surfaced");
 
+        // As the native verifier answers: "serial = N", each list on its own, a serial below the minimum or the held one refused
+        long[] heldSerials = {0L, 0L};
         PnkTrust.Verifier okVerifier = new PnkTrust.Verifier() {
             @Override public void load() {}
             @Override public String setTrust(byte[] r, byte[] d, byte[] v, long minD, long minV) {
-                long ds = d != null && new String(d, StandardCharsets.UTF_8).contains("serial = 2") ? 2L : 1L;
-                long rs = v != null ? 1L : 0L;
-                if (ds < minD || rs < minV) {
-                    return "{\"ok\":false,\"error\":\"rollback refused\"}";
+                byte[][] lists = {d, v};
+                long[] min = {minD, minV};
+                String[] names = {"delegations", "revocations"};
+                StringBuilder refusedLists = new StringBuilder();
+                boolean known = heldSerials[1] > 0L || minV == 0L;
+                for (int i = 1; i >= 0; i--) {
+                    if (lists[i] == null) continue;
+                    String text = new String(lists[i], StandardCharsets.UTF_8).trim();
+                    long serial = text.startsWith("serial = ") ? Long.parseLong(text.substring(9)) : -1L;
+                    if (serial >= Math.max(min[i], heldSerials[i])) {
+                        heldSerials[i] = serial;
+                        if (i == 1) known = true;
+                    } else {
+                        refusedLists.append(",\"").append(names[i]).append("_refused\":\"").append(serial < 0 ? "bad signature" : "rollback").append('"');
+                    }
+                    if (!known) return "{\"ok\":false,\"error\":\"no revocation list\"}";
                 }
-                return "{\"ok\":true,\"root_key_ids\":[\"4a264e92aec74b19\"],\"delegations_serial\":" + ds + ",\"revocations_serial\":" + rs + "}";
+                if (!known) return "{\"ok\":false,\"error\":\"no revocation list\"}";
+                return "{\"ok\":true,\"root_key_ids\":[\"4a264e92aec74b19\"],\"delegations_serial\":" + heldSerials[0]
+                        + ",\"revocations_serial\":" + heldSerials[1] + refusedLists + "}";
             }
         };
         check(PnkTrust.applyRemote(ctx, del2, rev1, rootToml, okVerifier) == null, "retry after failure succeeds");
@@ -441,6 +457,7 @@ public final class PnkFeedClientJvmTest {
         check(st.delegationsSerial == 2L && st.revocationsSerial == 1L && "4a264e92aec74b19".equals(st.rootKeyId),
                 "trust status updated");
         File delCache = new File(PnkTrust.cacheDir(ctx), "delegations.toml");
+        File revCache = new File(PnkTrust.cacheDir(ctx), "revocations.toml");
         check("serial = 2\n".equals(Files.readString(delCache.toPath(), StandardCharsets.UTF_8)), "del cache written");
 
         // Serial rollback refused and cache untouched.
@@ -449,20 +466,51 @@ public final class PnkFeedClientJvmTest {
         check("serial = 2\n".equals(Files.readString(delCache.toPath(), StandardCharsets.UTF_8)),
                 "del cache preserved on rollback");
 
-        // Commit failure rolls back newly written cache file cleanly.
+        // Each list on its own: a newer revocation list is applied and kept beside a refused delegation list of any kind, and the other way round.
+        byte[] junk = "junk\n".getBytes(StandardCharsets.UTF_8);
+        byte[] tooLarge = new byte[(4 << 20) + 1];
+        long rs = 1L;
+        for (byte[] badDel : new byte[][] {del1, junk, new byte[0], tooLarge}) {
+            byte[] newer = ("serial = " + ++rs + "\n").getBytes(StandardCharsets.UTF_8);
+            String why = PnkTrust.applyRemote(ctx, badDel, newer, rootToml, okVerifier);
+            check(why != null && why.contains("delegations.toml") && !why.contains("revocations.toml"), "only the delegation list is refused: " + why);
+            check(Arrays.equals(newer, Files.readAllBytes(revCache.toPath())) && PnkTrust.trustStatus(ctx).revocationsSerial == rs, "the newer revocation list is kept");
+            check("serial = 2\n".equals(Files.readString(delCache.toPath(), StandardCharsets.UTF_8)) && PnkTrust.trustStatus(ctx).delegationsSerial == 2L, "the held delegation list stays");
+        }
         byte[] del3 = "serial = 3\n".getBytes(StandardCharsets.UTF_8);
-        PnkTrust.Verifier del3Verifier = new PnkTrust.Verifier() {
-            @Override public void load() {}
-            @Override public String setTrust(byte[] r, byte[] d, byte[] v, long minD, long minV) {
-                return "{\"ok\":true,\"root_key_ids\":[\"4a264e92aec74b19\"],\"delegations_serial\":3,\"revocations_serial\":1}";
-            }
-        };
+        String revWhy = PnkTrust.applyRemote(ctx, del3, junk, rootToml, okVerifier);
+        check(revWhy != null && revWhy.contains("revocations.toml refused") && PnkTrust.trustStatus(ctx).delegationsSerial == 3L
+                && PnkTrust.trustStatus(ctx).revocationsSerial == rs, "a refused revocation list is said and takes nothing away: " + revWhy);
+        check(PnkTrust.applyRemote(ctx, null, null, rootToml, okVerifier) == null, "no list on the server is no refusal");
+
+        // A commit failure is said; the list stays cached (a revocation is never taken back), the prefs serial as it was.
+        byte[] rev9 = "serial = 9\n".getBytes(StandardCharsets.UTF_8);
         Prefs.failNextCommit = true;
-        String commitErr = PnkTrust.applyRemote(ctx, del3, null, rootToml, del3Verifier);
+        String commitErr = PnkTrust.applyRemote(ctx, null, rev9, rootToml, okVerifier);
         check(commitErr != null && commitErr.contains("persist"), "commit failure reported");
-        check("serial = 2\n".equals(Files.readString(delCache.toPath(), StandardCharsets.UTF_8)),
-                "del cache rolled back when prefs commit failed");
-        check(PnkTrust.trustStatus(ctx).delegationsSerial == 2L, "prefs serial unchanged on commit failure");
+        check(Arrays.equals(rev9, Files.readAllBytes(revCache.toPath())) && heldSerials[1] == 9L, "the revocation list stays applied and cached");
+        check(PnkTrust.trustStatus(ctx).revocationsSerial == rs, "prefs serial unchanged on commit failure");
+
+        // The start: of the cached and the APK's lists the higher serial of each, also when the cached revocation list is damaged or gone.
+        byte[][] none = {null, null};
+        Object[][] starts = {   // cached delegations, revocations; the APK's; serials in the prefs; serials in use (-1: no trust)
+                {del3, rev9, del2, rev1, 3L, 9L, 3L, 9L},
+                {del2, rev1, del3, rev9, 2L, 1L, 3L, 9L},
+                {del3, rev1, del2, rev9, 3L, 1L, 3L, 9L},
+                {del3, junk, del2, rev9, 3L, 1L, 3L, 9L},
+                {del3, null, null, rev9, 3L, 9L, 3L, 9L},
+                {junk, rev1, del2, null, 2L, 1L, 2L, 1L},
+                {del3, junk, del2, rev1, 3L, 9L, -1L, -1L},
+        };
+        for (Object[] c : starts) {
+            heldSerials[0] = heldSerials[1] = 0L;
+            String answer = PnkTrust.loadStored(okVerifier, rootToml, new byte[][] {(byte[]) c[0], (byte[]) c[1]},
+                    new byte[][] {(byte[]) c[2], (byte[]) c[3]}, (Long) c[4], (Long) c[5]);
+            check((Long) c[6] < 0 ? answer.contains("\"ok\":false") : answer.contains("\"ok\":true") && heldSerials[0] == (Long) c[6] && heldSerials[1] == (Long) c[7],
+                    "start with the higher serials: " + Arrays.toString(heldSerials) + " " + answer);
+        }
+        heldSerials[0] = heldSerials[1] = 0L;
+        check(PnkTrust.loadStored(okVerifier, rootToml, none, none, 0L, 0L).contains("\"ok\":true"), "the root key alone");
 
         // 7. fetchKitToStage: refuses NEEDS_NEWER_APP, rejects SHA-256 mismatch, cleans up, succeeds on match.
         File stageDir = root.resolve("stage").toFile();
@@ -863,6 +911,16 @@ class PnkFeedClientTests(unittest.TestCase):
             )
             self.assertEqual(java_res.returncode, 0, java_res.stdout + java_res.stderr)
             self.assertEqual(java_res.stdout.strip(), "ok")
+
+
+class SyncOrder(unittest.TestCase):
+    def test_a_refused_list_ends_the_sync_before_the_feed(self):
+        src = (ROOT / "app/src/main/java/dev/peanuts/build/PnkFeedClient.java").read_text(encoding="utf-8")
+        sync = src[src.index("private static FeedSnapshot syncFeedInternal("):]
+        stop = sync.index("return storeError(c, why);")
+        self.assertLess(sync.index("PnkTrust.applyRemote(c, remoteDel, remoteRev)"), sync.index("if (!refused.isEmpty()) {"))
+        self.assertLess(sync.index("if (!refused.isEmpty()) {"), stop)
+        self.assertLess(stop, sync.index("FILE_FEED_JSON"))
 
 
 if __name__ == "__main__":

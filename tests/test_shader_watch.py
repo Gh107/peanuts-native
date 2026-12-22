@@ -204,17 +204,17 @@ class OffMeansOff(unittest.TestCase):
         self.assertIn('!g_var[i].dead', body(t, 'void vka_tf_prep('))
 
     def test_one_block(self):
-        # the functions sit in one block, from its heading comment to its blank line
+        # the functions sit in one block, from its heading comment to that of what follows it (pw_explain's)
         a = self.s.index("// Smoother next start, learning on (the quick menu's Peanuts tab")
-        block = self.s[a:self.s.index('\n\n', a)]
+        block = self.s[a:self.s.index('\n// Why a pipeline the frame path made was not made ahead', a)]
         for f in ('static int sw_on(void) {', 'static void sw_save(void) {', 'static PnPrewarmOrder sw_order(', 'void vka_pso_watch_learn(int on) {'):
             self.assertIn(f, block)
         # the lines outside it that use them: the hooks, and no other line
         first = self.s[:a].count('\n')
         last = first + block.count('\n')
         uses = [l for n, l in enumerate(self.s.splitlines()) if not (first <= n <= last or l.lstrip().startswith('//'))
-                and re.search(r'\bsw_(on|load|save|path|order|step|used|run_add|wait_hot|tf_\w+)\(|g_sw_wait|g_sw_hot|g_sw_dirty|g_sw_tf|t_sw_h', l)]
-        self.assertEqual(len(uses), 45, 'a use of the sw_ functions added or gone outside their block; change the count with the hook')
+                and re.search(r'\bsw_(on|load|save|path|order|step|used|run_add|wait_hot|made|tf_\w+)\(|g_sw_wait|g_sw_hot|g_sw_dirty|g_sw_tf|t_sw_h', l)]
+        self.assertEqual(len(uses), 44, 'a use of the sw_ functions added or gone outside their block; change the count with the hook')
 
 
 class Voice(unittest.TestCase):

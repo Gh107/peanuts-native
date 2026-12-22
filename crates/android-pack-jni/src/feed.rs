@@ -32,7 +32,7 @@ pub fn verify_and_filter_feed_trusted(
     verify_and_filter_feed_with_keys(feed_json, sig_hex, &keys, installed_json)
 }
 
-fn verify_and_filter_feed_with_keys(
+pub(crate) fn verify_and_filter_feed_with_keys(
     feed_json: &str,
     sig_hex: &str,
     keys: &[String],
@@ -187,9 +187,16 @@ mod tests {
         )
         .unwrap();
 
-        let store =
-            trust::TrustStore::load(root_toml.as_bytes(), Some(&del_toml), Some(&rev_toml), 0, 0)
-                .unwrap();
+        let store = trust::TrustStore::update(
+            None,
+            root_toml.as_bytes(),
+            Some(&del_toml),
+            Some(&rev_toml),
+            0,
+            0,
+        )
+        .unwrap()
+        .0;
         let active_keys = store.feed_pubkeys_hex("2026-12-20");
 
         let feed = serde_json::json!({

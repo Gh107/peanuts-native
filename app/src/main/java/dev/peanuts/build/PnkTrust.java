@@ -17,11 +17,14 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * The app's `.pnk` trust: bundled root keys in `assets/pnk-trust/root_keys.toml` and root-signed
  * `delegations.toml` / `revocations.toml` (bundled or cached from remote refresh), handed to the native
  * verifier before kits or feeds are checked.
+ * Each list is judged on its own: a refused one takes nothing away and never holds back the other.
  * Rollback: highest accepted `serial` values for `delegations.toml` and `revocations.toml` (along with
  * the last update timestamp for diagnostics) are persisted in `SharedPreferences("pnk_trust")`, and older
  * documents are refused. Failures are never latched permanently so a later call can retry.
@@ -75,12 +78,30 @@ public final class PnkTrust {
         long minDelegations = Math.max(0L, p.getLong(KEY_DELEGATIONS_SERIAL, 0L));
         long minRevocations = Math.max(0L, p.getLong(KEY_REVOCATIONS_SERIAL, 0L));
         byte[] rootKeys = asset(c, "root_keys.toml");
-        byte[] delegations = firstPresent(readCached(c, "delegations.toml"), asset(c, "delegations.toml"));
-        byte[] revocations = firstPresent(readCached(c, "revocations.toml"), asset(c, "revocations.toml"));
-        String json = PnkNative.setTrust(rootKeys, delegations, revocations, minDelegations, minRevocations);
-        if (recordNativeResult(p, minDelegations, minRevocations, json, 0L)) {
+        byte[][] cached = {readCached(c, "delegations.toml"), readCached(c, "revocations.toml")};
+        byte[][] bundled = {asset(c, "delegations.toml"), asset(c, "revocations.toml")};
+        String json = loadStored(NATIVE_VERIFIER, rootKeys, cached, bundled, minDelegations, minRevocations);
+        if (recordNativeResult(p, minDelegations, minRevocations, json)) {
             done = true;
-            lastError = null;
+        }
+    }
+
+    /**
+     * Gives the verifier the cached lists and the APK's ({delegations, revocations} each); it keeps the higher serial of each list.
+     * The cached ones go again when they were refused at first: the APK's may bring the revocation list without which none is taken.
+     */
+    static String loadStored(Verifier verifier, byte[] rootKeys, byte[][] cached, byte[][] bundled, long minDelegations, long minRevocations) {
+        String first = verifier.setTrust(rootKeys, cached[0], cached[1], minDelegations, minRevocations);
+        if (bundled[0] == null && bundled[1] == null) return first;
+        String second = verifier.setTrust(rootKeys, bundled[0], bundled[1], minDelegations, minRevocations);
+        return isOk(first) ? second : verifier.setTrust(rootKeys, cached[0], cached[1], minDelegations, minRevocations);
+    }
+
+    private static boolean isOk(String json) {
+        try {
+            return new JSONObject(json).optBoolean("ok", false);
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -113,10 +134,10 @@ public final class PnkTrust {
     };
 
     /**
-     * Validates and atomically installs remotely fetched `delegations.toml` and/or `revocations.toml`.
-     * Enforces strict `serial` anti-rollback (since trust TOML documents carry monotonic serial numbers).
-     * Returns `null` on success, or an error message on refusal while leaving the existing active trust
-     * state and cache files intact.
+     * Takes remotely fetched `delegations.toml` and/or `revocations.toml` (null: not on the server), each on its own: a list
+     * signed by the root key with a serial not below the last accepted one is applied and cached, whatever became of the other.
+     * A refused list leaves what is held and cached of it. Returns `null` when every given list was taken, else what was
+     * refused or not kept and why; the caller then accepts no feed.
      */
     public static synchronized String applyRemote(Context c, byte[] delegationsToml, byte[] revocationsToml) {
         return applyRemote(
@@ -133,109 +154,78 @@ public final class PnkTrust {
             byte[] revocationsToml,
             byte[] rootKeys,
             Verifier verifier) {
-        if (delegationsToml == null && revocationsToml == null) {
-            return null;
-        }
-        if (delegationsToml != null && delegationsToml.length > MAX_CACHE_BYTES) {
-            return fail(c, "Remote delegations.toml exceeds 4 MiB limit.");
-        }
-        if (revocationsToml != null && revocationsToml.length > MAX_CACHE_BYTES) {
-            return fail(c, "Remote revocations.toml exceeds 4 MiB limit.");
+        List<String> errors = new ArrayList<>();
+        byte[] del = withinLimit(delegationsToml, "delegations.toml", errors);
+        byte[] rev = withinLimit(revocationsToml, "revocations.toml", errors);
+        if (del == null && rev == null) {
+            return errors.isEmpty() ? null : fail(c, String.join("; ", errors));
         }
         try {
             verifier.load();
         } catch (UnsatisfiedLinkError e) {
             return fail(c, "Native trust verifier is unavailable: " + e.getMessage());
         }
+        if (rootKeys == null || rootKeys.length == 0) {
+            return fail(c, "Bundled root_keys.toml is missing.");
+        }
 
         SharedPreferences p = Prefs.open(c, PREFS);
         long prevDelegations = Math.max(0L, p.getLong(KEY_DELEGATIONS_SERIAL, 0L));
         long prevRevocations = Math.max(0L, p.getLong(KEY_REVOCATIONS_SERIAL, 0L));
         long prevUpdatedMs = Math.max(0L, p.getLong(KEY_LAST_UPDATED_MS, 0L));
-        long nowMs = Math.max(System.currentTimeMillis(), prevUpdatedMs);
-
-        if (rootKeys == null || rootKeys.length == 0) {
-            return fail(c, "Bundled root_keys.toml is missing.");
-        }
-
-        byte[] prevCachedDel = readCached(c, "delegations.toml");
-        byte[] prevCachedRev = readCached(c, "revocations.toml");
-        byte[] candDelegations = delegationsToml != null
-                ? delegationsToml
-                : firstPresent(prevCachedDel, asset(c, "delegations.toml"));
-        byte[] candRevocations = revocationsToml != null
-                ? revocationsToml
-                : firstPresent(prevCachedRev, asset(c, "revocations.toml"));
 
         String json = verifier.setTrust(
                 rootKeys,
-                candDelegations,
-                candRevocations,
+                del != null ? del : firstPresent(readCached(c, "delegations.toml"), asset(c, "delegations.toml")),
+                rev != null ? rev : firstPresent(readCached(c, "revocations.toml"), asset(c, "revocations.toml")),
                 prevDelegations,
                 prevRevocations);
-        boolean wroteDel = false;
-        boolean wroteRev = false;
+        JSONObject o;
         try {
-            JSONObject o = new JSONObject(json);
-            if (!o.optBoolean("ok", false)) {
-                return fail(c, o.optString("error", "Remote trust update was refused."));
-            }
-            long newDel = o.optLong("delegations_serial", 0L);
-            long newRev = o.optLong("revocations_serial", 0L);
-            if (newDel < prevDelegations || newRev < prevRevocations) {
-                return fail(c, "Remote trust serial rollback refused.");
-            }
-
-            if (delegationsToml != null) {
-                PnkFeed.writeAtomic(cacheFile(c, "delegations.toml"), delegationsToml, "pnk-del-");
-                wroteDel = true;
-            }
-            if (revocationsToml != null) {
-                PnkFeed.writeAtomic(cacheFile(c, "revocations.toml"), revocationsToml, "pnk-rev-");
-                wroteRev = true;
-            }
-
-            String rootId = firstRootKeyId(o);
-            SharedPreferences.Editor ed = p.edit()
-                    .putLong(KEY_DELEGATIONS_SERIAL, Math.max(prevDelegations, newDel))
-                    .putLong(KEY_REVOCATIONS_SERIAL, Math.max(prevRevocations, newRev))
-                    .putLong(KEY_LAST_UPDATED_MS, nowMs)
-                    .putString(KEY_LAST_ERROR, "");
-            if (!rootId.isEmpty()) {
-                ed.putString(KEY_ROOT_KEY_ID, rootId);
-            }
-            if (!ed.commit()) {
-                throw new IOException("Failed to persist trust preferences.");
-            }
-            done = true;
-            lastError = null;
-            return null;
-        } catch (Exception e) {
-            // Roll back any cache file written during this failed attempt and restore previous native trust.
-            if (wroteDel) restoreCached(c, "delegations.toml", prevCachedDel);
-            if (wroteRev) restoreCached(c, "revocations.toml", prevCachedRev);
-            try {
-                verifier.setTrust(
-                        rootKeys,
-                        firstPresent(prevCachedDel, asset(c, "delegations.toml")),
-                        firstPresent(prevCachedRev, asset(c, "revocations.toml")),
-                        prevDelegations,
-                        prevRevocations);
-            } catch (RuntimeException ignored) {
-            }
-            return fail(c, "Failed to apply remote trust update: " + e.getMessage());
+            o = new JSONObject(json);
+        } catch (Exception e) {   // a null answer as well
+            return fail(c, "Unreadable answer to the trust update.");
         }
+        if (!o.optBoolean("ok", false)) {
+            errors.add(o.optString("error", "Remote trust update was refused."));
+            return fail(c, String.join("; ", errors));
+        }
+
+        // The verifier holds what it took from now on. A list that cannot be cached keeps its old serial in the prefs, so the next start still accepts the file it has
+        SharedPreferences.Editor ed = p.edit();
+        boolean tookRev = rev != null && take(c, o, "revocations", rev, errors);
+        boolean tookDel = del != null && take(c, o, "delegations", del, errors);
+        if (tookRev) ed.putLong(KEY_REVOCATIONS_SERIAL, Math.max(prevRevocations, o.optLong("revocations_serial", 0L)));
+        if (tookDel) ed.putLong(KEY_DELEGATIONS_SERIAL, Math.max(prevDelegations, o.optLong("delegations_serial", 0L)));
+        if (tookRev || tookDel) ed.putLong(KEY_LAST_UPDATED_MS, Math.max(System.currentTimeMillis(), prevUpdatedMs));
+        String rootId = firstRootKeyId(o);
+        if (!rootId.isEmpty()) ed.putString(KEY_ROOT_KEY_ID, rootId);
+        ed.putString(KEY_LAST_ERROR, "");
+        if (!ed.commit()) errors.add("Failed to persist trust preferences.");
+        if (!errors.isEmpty()) return fail(c, String.join("; ", errors));
+        lastError = null;
+        return null;
     }
 
-    private static void restoreCached(Context c, String name, byte[] previous) {
-        File f = cacheFile(c, name);
+    private static byte[] withinLimit(byte[] list, String name, List<String> errors) {
+        if (list == null || list.length <= MAX_CACHE_BYTES) return list;
+        errors.add("Remote " + name + " exceeds 4 MiB limit.");
+        return null;
+    }
+
+    /** Caches one given list the verifier took; false with the reason in errors when it was refused or could not be written. */
+    private static boolean take(Context c, JSONObject answer, String list, byte[] toml, List<String> errors) {
+        String refused = answer.optString(list + "_refused", "");
+        if (!refused.isEmpty()) {
+            errors.add("Remote " + list + ".toml refused: " + refused);
+            return false;
+        }
         try {
-            if (previous != null) {
-                PnkFeed.writeAtomic(f, previous, "pnk-restore-");
-            } else {
-                Files.deleteIfExists(f.toPath());
-            }
-        } catch (IOException ignored) {
+            PnkFeed.writeAtomic(cacheFile(c, list + ".toml"), toml, "pnk-trust-");
+            return true;
+        } catch (IOException e) {
+            errors.add("Failed to keep " + list + ".toml: " + e.getMessage());
+            return false;
         }
     }
 
@@ -248,8 +238,7 @@ public final class PnkTrust {
             SharedPreferences p,
             long minDelegations,
             long minRevocations,
-            String json,
-            long updatedMs) {
+            String json) {
         try {
             JSONObject o = new JSONObject(json);
             if (!o.optBoolean("ok", false)) {
@@ -259,19 +248,21 @@ public final class PnkTrust {
                 p.edit().putString(KEY_LAST_ERROR, err).commit();
                 return false;
             }
-            long newDel = Math.max(minDelegations, o.optLong("delegations_serial", 0L));
+            long haveDel = o.optLong("delegations_serial", 0L);
+            String note = haveDel < minDelegations
+                    ? "delegations.toml of serial " + minDelegations + " is missing or damaged: kits signed by its keys count as unsigned until it is downloaded again."
+                    : "";
+            lastError = note.isEmpty() ? null : note;
+            if (lastError != null) Log.w(TAG, note);
+            long newDel = Math.max(minDelegations, haveDel);
             long newRev = Math.max(minRevocations, o.optLong("revocations_serial", 0L));
-            long prevUpdated = Math.max(0L, p.getLong(KEY_LAST_UPDATED_MS, 0L));
             String rootId = firstRootKeyId(o);
             SharedPreferences.Editor ed = p.edit()
                     .putLong(KEY_DELEGATIONS_SERIAL, newDel)
                     .putLong(KEY_REVOCATIONS_SERIAL, newRev)
-                    .putString(KEY_LAST_ERROR, "");
+                    .putString(KEY_LAST_ERROR, note);
             if (!rootId.isEmpty()) {
                 ed.putString(KEY_ROOT_KEY_ID, rootId);
-            }
-            if (updatedMs > prevUpdated) {
-                ed.putLong(KEY_LAST_UPDATED_MS, updatedMs);
             }
             ed.commit();
             return true;

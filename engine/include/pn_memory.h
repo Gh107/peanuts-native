@@ -3181,7 +3181,7 @@ bool pn_mem_format_place_phases(uint64_t count,
                                 size_t cap);
 
 /**
- * Reads and caches `MemTotal` in MiB from `/proc/meminfo` (0 if unavailable).
+ * Reads and caches `MemTotal` in MiB from `/proc/meminfo` (0 if unavailable, then read again at the next call).
  */
 uint64_t pn_mem_total_mb_cached(void);
 
