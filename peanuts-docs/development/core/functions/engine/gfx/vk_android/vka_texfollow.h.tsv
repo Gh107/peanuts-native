@@ -1,0 +1,14 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_gwr_add			moved	crates/rt-texture/src/texfollow.rs::pn_tex_gwr_add	crates/rt-texture/src/texfollow.rs::gwr_overlap_move_drop_and_growth	
+function	vka_gwr_drop			moved	crates/rt-texture/src/texfollow.rs::pn_tex_gwr_drop	crates/rt-texture/src/texfollow.rs::gwr_overlap_move_drop_and_growth	
+function	vka_gwr_find			moved	crates/rt-texture/src/texfollow.rs::find	crates/rt-texture/src/texfollow.rs::gwr_overlap_move_drop_and_growth	
+function	vka_gwr_free			moved	crates/rt-texture/src/texfollow.rs::pn_tex_gwr_free	crates/rt-texture/src/texfollow.rs::gwr_null_empty_and_overflow_safety	
+function	vka_gwr_max			moved	crates/rt-texture/src/texfollow.rs::pn_tex_gwr_max	crates/rt-texture/src/texfollow.rs::gwr_null_empty_and_overflow_safety	
+function	vka_tf_first_shape			moved	crates/rt-texture/src/texfollow.rs::pn_tex_tf_first_shape	crates/rt-texture/src/texfollow.rs::mode_key_follow_and_first_shape	
+function	vka_tf_flush_takes			moved	crates/rt-texture/src/texfollow.rs::pn_tex_tf_flush_takes	crates/rt-texture/src/texfollow.rs::reupload_takes_and_wb_tracked	
+function	vka_tf_follow			moved	crates/rt-texture/src/texfollow.rs::pn_tex_tf_follow	crates/rt-texture/src/texfollow.rs::mode_key_follow_and_first_shape	
+function	vka_tf_key			moved	crates/rt-texture/src/texfollow.rs::pn_tex_tf_key	crates/rt-texture/src/texfollow.rs::mode_key_follow_and_first_shape	
+function	vka_tf_mode			moved	crates/rt-texture/src/texfollow.rs::pn_tex_tf_mode	crates/rt-texture/src/texfollow.rs::mode_key_follow_and_first_shape	
+function	vka_tf_reupload_ok			moved	crates/rt-texture/src/texfollow.rs::pn_tex_tf_reupload_ok	crates/rt-texture/src/texfollow.rs::reupload_takes_and_wb_tracked	
+function	vka_tf_takes			moved	crates/rt-texture/src/texfollow.rs::pn_tex_tf_takes	crates/rt-texture/src/texfollow.rs::reupload_takes_and_wb_tracked	
+function	vka_tf_wb_tracked			moved	crates/rt-texture/src/texfollow.rs::pn_tex_tf_wb_tracked	crates/rt-texture/src/texfollow.rs::reupload_takes_and_wb_tracked	

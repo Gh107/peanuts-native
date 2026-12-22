@@ -81,6 +81,29 @@
 #define HOT_DEFAULT_MAX_BYTES ((8 * 1024) * 1024)
 
 /**
+ * Cumulative decision counter indices matching `engine/gfx/nvn/nvn_obj.h` `NVN_TF_N`.
+ */
+#define PN_TF_FIRST_KEY 0
+
+#define PN_TF_FIRST 1
+
+#define PN_TF_FIRST_EMPTY 2
+
+#define PN_TF_FIRST_GPU 3
+
+#define PN_TF_FLUSH_NEW 4
+
+#define PN_TF_FLUSH_REDO 5
+
+#define PN_TF_FLUSH_GPU 6
+
+#define PN_TF_REUP 7
+
+#define PN_TF_SKIP_GPU 8
+
+#define PN_TF_N 9
+
+/**
  * Pairs the table holds.
  */
 #define PN_TEX_VL_CAP 512
@@ -210,6 +233,13 @@ typedef enum PnB2tSkipReason {
  * GPU-write ledger with lock-free atomic mirrors and caller-locked mutable state.
  */
 typedef struct PnTexGw PnTexGw;
+
+/**
+ * Opaque sorted range set tracking GPU-written guest address intervals `[lo, hi)` per owner.
+ *
+ * The caller must serialize all access externally (under `g_tmu` in `vka_tex.c`).
+ */
+typedef struct PnTexGwr PnTexGwr;
 
 /**
  * Opaque map from texture serial to the owning guest object address.
@@ -725,6 +755,11 @@ typedef struct PnMirrorMipIn {
     bool sp_all;
     bool astc_transcode;
 } PnMirrorMipIn;
+
+/**
+ * Callback returning the GPU-write epoch of `owner`, or `0` if `owner` does not count.
+ */
+typedef uint64_t (*PnTexGwrEpochFn)(const void *owner, void *ctx);
 
 /**
  * Fault-safe callback checking whether the guest object at `obj` still holds texture magic
@@ -1548,6 +1583,105 @@ int32_t pn_tex_linear_wb_split(uint64_t mem,
  * `input` must be null or valid; `out_la0` and `out_nz` are null or valid writable pointers.
  */
 bool pn_tex_mirror_mip_ok(const struct PnMirrorMipIn *input, uint32_t *out_la0, uint32_t *out_nz);
+
+/**
+ * Clamps `DM_VK_TEX_FOLLOW` env value to `0` (off), `1` (on, keys in force), or `2` (keys ignored).
+ */
+int32_t pn_tex_tf_mode(int32_t env);
+
+/**
+ * Returns `1` when a profile key's old path is in force (`profile_key != 0 && mode < 2`).
+ */
+int32_t pn_tex_tf_key(int32_t mode, int32_t profile_key);
+
+/**
+ * Returns `1` when the follow path runs for a key (`mode > 0 && !pn_tex_tf_key(mode, profile_key)`).
+ */
+int32_t pn_tex_tf_follow(int32_t mode,
+                         int32_t profile_key);
+
+/**
+ * Returns `1` if a texture matches the first-use shape `tex_dirty_upload` tracks.
+ */
+int32_t pn_tex_tf_first_shape(uint32_t texflags,
+                              uint32_t poolflags,
+                              int32_t has_pool,
+                              int32_t has_layout,
+                              int32_t sampled,
+                              int32_t copy_src);
+
+/**
+ * Returns `1` if a followed image may be re-uploaded after a CPU write (`gpu_over <= up`).
+ */
+int32_t pn_tex_tf_reupload_ok(uint64_t gpu_over, uint64_t up);
+
+/**
+ * Returns `1` when a first use belongs to the follow rule alone (not mode 0).
+ */
+int32_t pn_tex_tf_takes(int32_t tracked,
+                        int32_t base_tracked,
+                        int32_t rule_first,
+                        int32_t rule_mark);
+
+/**
+ * Returns `1` when a flush over a live image makes it a follower of the rule.
+ */
+int32_t pn_tex_tf_flush_takes(int32_t tracked);
+
+/**
+ * Returns `1` when block-linear write-back treats an image as tracked (matching mode 0).
+ */
+int32_t pn_tex_tf_wb_tracked(int32_t track, int32_t tf, int32_t tf_key);
+
+/**
+ * Allocates a new opaque [`PnTexGwr`], returning null on allocation panic.
+ */
+struct PnTexGwr *pn_tex_gwr_new(void);
+
+/**
+ * Frees a [`PnTexGwr`] returned by [`pn_tex_gwr_new`] (null-safe).
+ *
+ * # Safety
+ * `s` must be null or a live pointer returned by [`pn_tex_gwr_new`] not yet freed.
+ */
+void pn_tex_gwr_free(struct PnTexGwr *s);
+
+/**
+ * Inserts or moves `owner` to `[lo, hi)` (null-safe; returns `false` on empty range or null).
+ *
+ * # Safety
+ * `s` must be null or a valid pointer to [`PnTexGwr`] serialized externally.
+ */
+bool pn_tex_gwr_add(struct PnTexGwr *s, uint64_t lo, uint64_t hi, const void *owner);
+
+/**
+ * Removes `owner` from `s` (null-safe; returns `true` if present).
+ *
+ * # Safety
+ * `s` must be null or a valid pointer to [`PnTexGwr`] serialized externally.
+ */
+bool pn_tex_gwr_drop(struct PnTexGwr *s, const void *owner);
+
+/**
+ * Returns the number of active ranges in `s` (`0` when `s` is null).
+ *
+ * # Safety
+ * `s` must be null or a valid pointer to [`PnTexGwr`] serialized externally.
+ */
+size_t pn_tex_gwr_len(const struct PnTexGwr *s);
+
+/**
+ * Returns the newest epoch among owners overlapping `[lo, hi)` (null-safe; `0` if none count).
+ *
+ * # Safety
+ * `s` must be null or a valid pointer to [`PnTexGwr`] serialized externally; `ep`, if non-null,
+ * must be safe to call with any live owner pointer stored in `s` and `ctx`.
+ */
+uint64_t pn_tex_gwr_max(const struct PnTexGwr *s,
+                        uint64_t lo,
+                        uint64_t hi,
+                        PnTexGwrEpochFn ep,
+                        void *ctx);
 
 /**
  * Allocates a new opaque [`PnTexOwnMap`], returning null on allocation panic.
