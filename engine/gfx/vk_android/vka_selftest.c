@@ -3,6 +3,7 @@
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "../../include/pn_rendergraph.h"
+#include "../../include/pn_scheduler.h"
 #include "vk_android.h"
 #include "vka_selftest_spv.h"
 #include "../nvn/nvn_gpu.h"
@@ -15,6 +16,7 @@
 #include "../../include/pn_engine_config.h"
 
 void gpb_pso_line(char *out, size_t n);   // vka_pso.c
+uint64_t vka_latency_begin(uint64_t frame, uint64_t period, const uint64_t *tickets);   // vka_present.c
 static int wait_submission(void) {
     if (gpb_wait(gpb_sub_commit(), 2000000000ull)) return 1;
     gpb_finish();
@@ -209,9 +211,12 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
         }
         float a = (float)(f * 2 * M_PI / 360.0), u[8] = {cosf(a), sinf(a), 0, 0, 0.5f * 720 / 1280, 0.5f, 0, 0};   // a turn every 6 s, the aspect kept
         memcpy(ubo + 256 * (f & 3), u, sizeof u);
+        PnLatencyScene scene = PN_SCHED(pn_sched_latency_benchmark(f), ((PnLatencyScene){1, 1, 0}));   // one plain draw a frame unless DM_VK_LATENCY is on
+        if (PN_SCHED(pn_sched_latency_on(), 0)) { gpb_set_frame(f + 1); vka_latency_begin(f + 1, 16666667, NULL); }
         PnTestFrame frame = {.target = (uintptr_t)&t, .graphics = (uintptr_t)&gp, .compute = (uintptr_t)&cp,
             .vertices = (uintptr_t)vbuf, .uniform = (uintptr_t)ubo + 256 * (f & 3), .storage = (uintptr_t)sbuf,
-            .event = (uintptr_t)ev, .readback = (uintptr_t)rb, .frame = f};
+            .event = (uintptr_t)ev, .readback = (uintptr_t)rb, .frame = f,
+            .draws = scene.draws, .instances = scene.instances, .green = scene.green};
         if (!pn_rg_test_commands(cmd[f & 3], 0, frame, 0)) { bad++; break; }
         gpb_queue_activate(q);
         gpb_sub_begin(); gpb_exec(cmd[f & 3]); uint64_t fence = gpb_sub_commit();

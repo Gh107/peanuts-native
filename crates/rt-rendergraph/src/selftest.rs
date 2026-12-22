@@ -71,13 +71,20 @@ pub struct PnTestFrame {
     pub event: u64,
     pub readback: u64,
     pub frame: u32,
+    pub draws: u32,
+    pub instances: u32,
+    pub green: bool,
 }
 
 fn frame(c: &mut Commands, f: PnTestFrame) {
     let all = [0i32, 0, 65536, 65536];
     c.target(f.target, None);
     c.emit(OP_SCISSOR, all);
-    c.clear(hue(f.frame));
+    c.clear(if f.green {
+        [0., 1., 0., 1.]
+    } else {
+        hue(f.frame)
+    });
     c.emit(OP_SCISSOR, [64i32, 64, 128, 128]);
     c.clear([1.; 4]);
     c.emit(OP_SCISSOR, all);
@@ -138,21 +145,23 @@ fn frame(c: &mut Commands, f: PnTestFrame) {
     };
     vp.v[0] = [0., 0., 1280., 720., 0., 1.];
     c.emit(OP_VIEWPORTS, vp);
-    c.emit(
-        OP_DRAW,
-        PDraw {
-            prim: 4,
-            first: 0,
-            count: 3,
-            instances: 1,
-            base_instance: 0,
-            ind: 0,
-            mdi_cnt: 0,
-            mdi_i: 0,
-            mdi_n: 0,
-            mdi_stride: 0,
-        },
-    );
+    for _ in 0..f.draws.max(1) {
+        c.emit(
+            OP_DRAW,
+            PDraw {
+                prim: 4,
+                first: 0,
+                count: 3,
+                instances: f.instances.max(1) as i32,
+                base_instance: 0,
+                ind: 0,
+                mdi_cnt: 0,
+                mdi_i: 0,
+                mdi_n: 0,
+                mdi_stride: 0,
+            },
+        );
+    }
     if f.frame == 0 {
         c.emit(OP_SCISSOR, [72i32, 72, 24, 24]);
         c.mask(2);
@@ -386,6 +395,9 @@ fn device_streams_fit_and_decode() {
         // SAFETY: numeric frame parameters, no addresses dereferenced while recording.
         let mut f: PnTestFrame = unsafe { std::mem::zeroed() };
         f.frame = frame;
+        if frame == 1 {
+            f.draws = 64;
+        }
         if phase == 0 {
             self::frame(&mut c, f)
         } else {

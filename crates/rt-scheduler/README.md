@@ -19,7 +19,8 @@ thread's waits and the state between hooks. [latency_gpu.rs](src/latency_gpu.rs)
 
 The [latency controller](src/latency.rs) uses monotonic times from the NVN acquire and Vulkan present paths.
 It tracks real tickets separately from generated images. The controller supplies an absolute wake time,
-and the acquire thread sleeps after the existing texture wait.
+and the acquire thread sleeps after the existing texture wait. The [Android benchmark](../../peanuts-docs/development/android/TESTING.md#latency-benchmark)
+uses this same path with a synthetic input sample and a fixed workload.
 
 All-input prediction checks for the first pad, touch or motion read across players and predicts the combined time to the
 first draw from completed tickets. Player 1 prediction uses separate player-one poll and replay estimates. It reserves GPU time ahead of the expected display copy. A host frame cap supplies an
