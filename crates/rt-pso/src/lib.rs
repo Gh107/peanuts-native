@@ -26,6 +26,7 @@ mod operands;
 pub mod pipeline_keys;
 pub mod pool_fb;
 pub mod pos_invariant;
+pub mod ppcover;
 pub mod precise_depth;
 pub mod pso_atlas;
 pub mod pso_cache;
@@ -77,6 +78,10 @@ pub use pool_fb::{
     relay_vertex,
 };
 pub use pos_invariant::{PnPsoCsmFn, pn_pso_pos_csm, pos_invariant};
+pub use ppcover::{
+    PnPsoPpcoverEnt, pn_pso_ppcover_drop_cover, pn_pso_ppcover_key, pn_pso_ppcover_slot,
+    ppcover_drop_cover, ppcover_key, ppcover_slot,
+};
 pub use precise_depth::{pn_pso_precise_depth, precise_depth};
 pub use pso_atlas::{
     PN_PSO_SYNC_BUDGET, PN_PSO_SYNC_LAYERED_PX, PN_PSO_SYNC_SMALL, PN_PSO_SYNC_SMALL_PX,

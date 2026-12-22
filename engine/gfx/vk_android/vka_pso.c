@@ -16,7 +16,6 @@
 #include "vka_memu_abi.h"
 #include "vka_pwlist.h"
 #include "vka_pwquiesce.h"  // pause detached vk-prewarm workers during pp_prepare so shader modules can be dropped safely
-#include "vka_ppcover.h"   // the pixel-input cover pairs left out of the preparing step
 #include "vk_prewarm_seed.h"   // the profile's seed list (games/<id>/vk_prewarm.bin; games/game.py seed): dm_vk_prewarm_seed, dm_vk_prewarm_seed_len (0: none)
 #include "../nvn/nvn_gpu.h"
 #include <stdlib.h>
@@ -2367,7 +2366,7 @@ static void shard_discover(size_t *out_total_bytes) {
         g_pcl_shard_next = idx + 1;
     }
 }
-// the pixel-input cover pairs (vka_ppcover.h) are prepared by default: their vertex shaders' parts are reused by the real programs' background builds. Hyrule
+// the pixel-input cover pairs (crates/rt-pso/src/ppcover.rs) are prepared by default: their vertex shaders' parts are reused by the real programs' background builds. Hyrule
 // Warriors: Age of Calamity unseeded on the AYN Thor (2026-12-06): with them 22 misses, 681 draws skipped, longest wait 91 ms, ~7 ms a background build; without
 // them 115 misses, 42,240 draws skipped, longest wait 6.0 s, ~150 ms a build. Yoshi's Crafted World (seeded) lost nothing without them but gained 29 s of start.
 // DM_VK_PSO_PREP_COVER=0 leaves them out
@@ -2389,7 +2388,7 @@ static void pcl_open(void) {
     // the same 64-byte records with their samples and alpha to coverage): the real pixel shaders where the pairs hold only a cover. 12,465 programs over 55 profiles,
     // 7,510 of them in no pair table (2026-12-06). Appended to the program list, so they share its hash in the stamp
     size_t mn = 0; uint8_t *md = prep_full() ? pl_slurp(pso_str(PSO_STR_PROFILE_MANIFEST), &mn, PL_MAX_BYTES) : NULL; size_t nm = mn / sizeof(prec);
-    size_t ncps = 0, all_pairs = pn / 16; g_npairs = pd ? (PSO_CFG_GET(pso_prep_cover, true) ? all_pairs : vkpc_drop_cover(pd, all_pairs, &ncps)) : 0;   // PEANUTS: the pixel-input cover pairs left out
+    size_t ncps = 0, all_pairs = pn / 16; g_npairs = pd ? (PSO_CFG_GET(pso_prep_cover, true) ? all_pairs : pn_pso_ppcover_drop_cover(pd, all_pairs, &ncps)) : 0;   // PEANUTS: the pixel-input cover pairs left out
     if (nm) VLOG("shader parts: %zu programs of the profile's real-play manifest (DM_PROFILE_MANIFEST) added to the preparing step", nm);   // PEANUTS
     if (g_npairs < all_pairs) VLOG("shader parts: %zu of the profile's %zu pairs left out of the preparing step: vertex shaders paired only with %zu pixel-input cover shader(s) "
                                    "(vertex output padding, not programs the game draws; DM_VK_PSO_PREP_COVER=0)", all_pairs - g_npairs, all_pairs, ncps);

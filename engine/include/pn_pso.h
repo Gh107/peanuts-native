@@ -228,6 +228,15 @@ typedef struct PnPwCursor {
 typedef int32_t (*PnPsoCsmFn)(void*, const void*, const void*, void*);
 
 /**
+ * Open-addressing hash table entry tracking a shader key, occurrence count, and flag.
+ */
+typedef struct PnPsoPpcoverEnt {
+    uint64_t k;
+    uint32_t n;
+    uint32_t flag;
+} PnPsoPpcoverEnt;
+
+/**
  * Each worker range starts with the pipelines used in previous runs.
  */
 typedef struct PnPrewarmOrder {
@@ -771,6 +780,38 @@ int32_t pn_pso_pos_csm(PnPsoCsmFn next,
                        const void *ci,
                        const void *a,
                        void *m);
+
+/**
+ * C ABI of [`ppcover_key`].
+ *
+ * Returns `0` when `pd` is null, `half` is not `0` or `1`, or the byte offset overflows.
+ *
+ * # Safety
+ * When `pd` is non-null, it must point to at least `16 * row + 8 * half + 8` readable bytes.
+ */
+uint64_t pn_pso_ppcover_key(const uint8_t *pd, size_t row, int32_t half);
+
+/**
+ * C ABI of [`ppcover_slot`].
+ *
+ * Returns null when `t` is null, `cap` is zero or not a power of two, or the table is full.
+ *
+ * # Safety
+ * When `t` is non-null, it must point to `cap` writable, initialized `PnPsoPpcoverEnt` entries.
+ */
+struct PnPsoPpcoverEnt *pn_pso_ppcover_slot(struct PnPsoPpcoverEnt *t, size_t cap, uint64_t key);
+
+/**
+ * C ABI of [`ppcover_drop_cover`].
+ *
+ * Writes the number of detected cover pixel shaders to `*ncover` when non-null. Returns `rows`
+ * unchanged when `pd` is null, `rows < 64`, `rows * 16` overflows, or allocation fails.
+ *
+ * # Safety
+ * When `pd` is non-null, it must point to at least `16 * rows` readable and writable bytes.
+ * When `ncover` is non-null, it must point to a writable `usize`.
+ */
+size_t pn_pso_ppcover_drop_cover(uint8_t *pd, size_t rows, size_t *ncover);
 
 /**
  * C ABI of [`precise_depth`]. Returns 1 with the rewritten module in `out` and its length in `*out_nw`; 0 when
