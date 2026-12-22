@@ -161,7 +161,7 @@ MHR Zip 2 on Poco X7 Pro (`PanVK faux123 v2.0.0`) also reproduced the same stora
 
 - Log line: `storage buffer 0x4e09c00000 size 0xa00000 is bound with 4194304 bytes only` (`10 MiB` requested, only the first `4 MiB` run bound), followed by `VK_ERROR_DEVICE_LOST` (`-4`).
 - Root cause: The game's storage buffer spans multiple runs inside a sparse NVN virtual pool, while the driver lacks sparse buffer support over the guest memory type (or lacks `sparseBinding` entirely).
-- Status: **Not** fixed by `984e7e226a`. An automatic `4 MiB+` downward SSBO virtual-pool mirror fallback (copying read-only or spanned ranges into a contiguous mirror buffer) remains a tracked follow-up item.
+- Status: a mirror (one buffer that holds a copy of the whole range) landed on 2026-12-21 and 22 (`9bf8951ced`, `f548e8bd68`, `86a8bd50c9`), after `core-0.1.6`. Both PanVK builds still lost the device there on 2026-12-22, as expected without it. A run on this phone with the mirror is still missing.
 
 ## Verification status and unproven claims
 
@@ -169,9 +169,10 @@ MHR Zip 2 on Poco X7 Pro (`PanVK faux123 v2.0.0`) also reproduced the same stora
   - `rt-gpu-hal` unit tests pass, including `defaults_tests.rs` (`pso_single_slot` enabled on `TurnipAdreno` and `MaliStock`) and `ended_line_does_not_claim_out_of_memory`.
   - `vka_pso.c` passed Android NDK syntax checking at `3002/3002` lines in `984e7e226a` (`0` net line growth; `3018` lines at current HEAD).
   - `engine/include/pn_gpu_hal.h` remains byte-identical with `cbindgen`.
-- **Unproven on `r49p1` hardware:** None of the three fixes in `984e7e226a` have yet been re-run on the Poco X7 Pro (`Mali-G720 MC7`, `r49p1-03bet0`):
-  - `pso_single_slot = true` on `MaliStock` **should** prevent the concurrent `cmpbe_v2_compile_multiple_shaders` `SIGSEGV` during prewarm.
-  - Shared `PL_MAX_BYTES = 1024 MiB` + unlink-on-load **should** prevent saving unreadable `.parts` blobs and eliminate re-prep loops.
+- **Re-run on the Poco X7 Pro (`r49p1-03bet0`) with `core-0.1.6`, 2026-12-22:**
+  - `pso_single_slot = true` on `MaliStock` **does not stop the crash.** The game died five times in a row at the same address (`libGLES_mali.so+0x1f62680` below `cmpbe_v2_compile_multiple_shaders`), now on the background compile thread `vk-psoasync`, with `DM_VK_PSO_SLOTS=1` in effect. A race between compiles is therefore not the cause, or not the only one; one pipeline that crashes the compiler by itself is more likely. The preset stays on, because two compiles at once have not been shown to be safe either.
+  - The preparing step now finishes with PanVK (Mesa 27.0.0-devel), so the shared `PL_MAX_BYTES` cap and the removal of oversized files work there.
+- **Unproven on `r49p1` hardware:**
   - Updated `prep_guard` wording **should** stop masking native driver `SIGSEGV` crashes as false-positive `[oom-line]` OOM reports.
 
 ## Related documentation
