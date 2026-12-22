@@ -522,6 +522,10 @@ def nvn_dumps(d, label='/nvn_shdump'):
 def sched_word(code):   # PEANUTS: headerless Maxwell code starts with a scheduling word: three 21-bit control fields, so bit 63 is clear, and not all zero (glslc_shaders)
     return len(code) >= 8 and (w := struct.unpack_from('<Q', code)[0]) != 0 and not w >> 63
 
+def old_glslc(d, h):
+    """PEANUTS(upstream-candidate): the output at h comes from the GLSLC of SDK 1.6 (its version at +0x10 / +0x14: 17.10 in Nights of Azure 2's G2S containers, 17.12 in its main)"""
+    return struct.unpack_from('<2I', d, h + 0x10) in ((17, 10), (17, 12))
+
 def glslc_stage(ctl, code):
     """A GLSLC output's stage, from its code area's header (graphics: the SPH's stage bits), or compute when the code has no header and the control's thread group (+0x748) is filled"""
     if nvn2_ctl(ctl): return nvn2_stage(ctl, code)
@@ -601,10 +605,12 @@ def glslc_shaders(d, label, need=True, skip=(), sink=None, wide=False):   # PEAN
             # scheduling word, not CS_MAGIC), so, for EA BIG4 content only (glslc_shaders wide, set by ea_blob; no other game's map changes), a header control section that is longer than the rule's and starts with it also wins when the header's code starts with a
             # scheduling word (sched_word): the rule's code area then begins inside the control section. The game binds the header's code (key ad6448a83337e2ef; missing from
             # the map, every player and the crowd drew black). FIFA 18: 1 of 189 outputs
+            # PEANUTS(upstream-candidate): SDK 1.6's GLSLC (old_glslc; Nights of Azure 2) too: its compute control sections store a +0x20 that is short (by 0xc8 in HBAO.g1s), and where that is a
+            # multiple of 4 the rule above took the constants after it for headerless code: 8 of the game's 42 compute outputs (the other 34 give the same bytes both ways)
             sec = glslc_section(d, h, size)
             if sec and len(sec) == 1:
                 sc, sk = sec[0]
-                if (sk.startswith(CS_MAGIC) or wide and len(sc) > len(ctl) and sched_word(sk)) and sc.startswith(ctl) and not check(label, st, sc, sk): ctl, code = sc, sk   # PEANUTS: or, for EA BIG4 content only (wide), a longer control section followed by a scheduling word (sched_word)
+                if (sk.startswith(CS_MAGIC) or (wide or old_glslc(d, h)) and len(sc) > len(ctl) and sched_word(sk)) and sc.startswith(ctl) and not check(label, st, sc, sk): ctl, code = sc, sk   # PEANUTS: or, for EA BIG4 content only (wide), a longer control section followed by a scheduling word (sched_word)
         out.append((f'{label}#GLSLC@{h:#x}', st, ctl, code))
     if not out and need: red(f'{label}: no GLSLC output')
     return out
