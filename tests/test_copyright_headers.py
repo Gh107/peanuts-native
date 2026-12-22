@@ -49,6 +49,21 @@ class CopyrightHeaderGuardTests(unittest.TestCase):
         self.assertEqual(len(violations), 1)
         self.assertIn("not permitted", violations[0])
 
+    def test_non_maintainer_may_add_only_the_exact_header_and_only_in_crates(self) -> None:
+        header = "// Copyright (C) 2026 davdxpx"
+        for path, line, count in (
+            ("crates/rt-memory/src/example.rs", header, 0),
+            ("crates/rt-memory/tests/example.rs", header, 0),
+            ("crates/rt-memory/src/example.rs", header + " and RandomContributor", 1),
+            ("crates/rt-memory/src/example.rs", "// Copyright (C) 2026 RandomContributor", 1),
+            ("crates/rt-memory/src/example.rs", "// Copyright (C) 2026 igawa6", 1),
+            ("crates/rt-memory/build.py", "# Copyright (C) 2026 davdxpx", 1),
+            ("engine/gfx/example.rs", header, 1),
+        ):
+            diff = _make_diff(path, line)
+            violations = guard.scan_diff_text(diff, pr_author="RandomContributor")
+            self.assertEqual(len(violations), count, msg=f"{path}: {line}: {violations}")
+
     def test_non_maintainer_normal_code_without_copyright_passes(self) -> None:
         diff = _make_diff(
             "app/src/main/java/dev/peanuts/Example.java",

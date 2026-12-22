@@ -5,7 +5,8 @@
 """Enforce maintainer-only copyright headers in repository sources and PR diffs.
 
 Only project maintainers (davdxpx and igawa6) may hold or add Copyright headers
-in project source files. Third-party attributions belong in third_party/,
+in project source files; any author may add the exact header line crates/README.md
+asks for to a Rust file under crates/. Third-party attributions belong in third_party/,
 LICENSE, NOTICE, THIRD_PARTY_NOTICES*, and app/NOTICE.md.
 """
 
@@ -30,6 +31,8 @@ STRICT_MAINTAINER_LINE_RE = re.compile(
     r"(?:\d{4}(?:\s*[-,–]\s*\d{4})*\s+)?"
     r"(?:davdxpx(?:\s+(?:(?:and|&|,)\s+)?igawa6)?|igawa6(?:\s+(?:(?:and|&|,)\s+)?davdxpx)?)\s*\.?\s*(?:\*/)?\s*$"
 )
+# The line crates/README.md asks for at the top of every Rust file: the one copyright line any author may add, and only there
+CRATE_HEADER_RE = re.compile(r"// Copyright \(C\) \d{4} davdxpx")
 COMBINED_THREE_WAY_RE = re.compile(
     r"(?i)igawa6\s*,\s*davdxpx\s+and\s+peanuts\s+native\s+contributors"
 )
@@ -125,7 +128,12 @@ def validate_copyright_line(
 
     if pr_author is not None and pr_author.strip():
         author_norm = pr_author.strip().lower()
-        if author_norm not in ALLOWED_AUTHORS:
+        crate_header = (
+            rel_posix.startswith("crates/")
+            and rel_posix.endswith(".rs")
+            and CRATE_HEADER_RE.fullmatch(line)
+        )
+        if author_norm not in ALLOWED_AUTHORS and not crate_header:
             return (
                 f"{rel_posix}:{lineno}: PR author '{pr_author.strip()}' is not permitted "
                 f"to add or modify Copyright headers (maintainers only: davdxpx, igawa6): "
