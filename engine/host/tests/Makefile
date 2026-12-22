@@ -867,8 +867,8 @@ android-panel: $(B)/t_android_panel
 # frame generation backend choice (vka_fg_backend.h): DM_FG_BACKEND and the order backends are tried in, and ZeroFG's frame contexts, phases, ring and
 # sequences. Built with run; android-fgbackend builds and runs it
 run: $(B)/t_android_fgbackend
-$(B)/t_android_fgbackend: t_android_fgbackend.c $(VKA)/vka_fg_backend.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_fgbackend.c
+$(B)/t_android_fgbackend: t_android_fgbackend.c $(VKA)/vka_fg_backend.h ../../include/pn_framegen.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_fgbackend.c $(call RT_LINK,framegen)
 .PHONY: android-fgbackend
 android-fgbackend: $(B)/t_android_fgbackend
 	$(B)/t_android_fgbackend
@@ -991,9 +991,9 @@ $(B)/t_android_poolslot: t_android_poolslot.c $(VKA)/vka_poolslot.h | $(B)
 # mesh_prepass_cut's depth-image rule on the Android replay (engine/gfx/vk_android/vka_prepass.h): by the depth target's shape, a shadow image not cut
 $(B)/t_android_prepass: t_android_prepass.c $(VKA)/vka_prepass.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_prepass.c
-# Host-signalled timelines on the Android replay (engine/gfx/vk_android/vka_tlsig.h): queue order, the ring's bound, strictly increasing signals per timeline
-$(B)/t_android_tlsig: t_android_tlsig.c $(VKA)/vka_tlsig.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_tlsig.c
+# Host-signalled timelines on the Android replay (crates/rt-gpu-hal/src/tlsig.rs): queue order, the ring's bound, strictly increasing signals per timeline
+$(B)/t_android_tlsig: t_android_tlsig.c ../../include/pn_gpu_hal.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_tlsig.c $(call RT_LINK,gpu_hal)
 $(B)/t_android_compwake: t_android_compwake.c $(VKA)/vka_compwake.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_compwake.c -lpthread
 

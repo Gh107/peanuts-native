@@ -188,10 +188,7 @@
     },
     "engine/gfx/vk_android/vka_exec.c": 2527,
     "engine/gfx/vk_android/vka_fd_alias.h": 149,
-    "engine/gfx/vk_android/vka_fg_backend.h": {
-      "ceiling": 85,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
+    "engine/gfx/vk_android/vka_fg_backend.h": 27,
     "engine/gfx/vk_android/vka_fg_zerofg.c": {
       "ceiling": 103,
       "exception": "upstream/dev intake ba5eb6f58a"
@@ -307,7 +304,6 @@
     "engine/gfx/vk_android/vka_tex.c": 6187,
     "engine/gfx/vk_android/vka_tf.c": 314,
     "engine/gfx/vk_android/vka_tf.h": 23,
-    "engine/gfx/vk_android/vka_tlsig.h": 34,
     "engine/gfx/vk_android/vka_treg.h": {
       "ceiling": 32,
       "exception": "upstream/dev intake ba5eb6f58a"
