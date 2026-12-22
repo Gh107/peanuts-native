@@ -17,8 +17,11 @@ pub mod prep_guard;
 pub mod present_policy;
 
 pub use adaptive::{
-    adapt_init, adapt_step, pn_hal_adapt_init, pn_hal_adapt_step, PN_PSI_UNKNOWN, PnAdaptiveAdvice,
-    PnAdaptiveSample, PnAdaptiveState, PnMemPressure, PnThermalLevel,
+    adapt_init, adapt_step, adpf_format_fail, adpf_session_policy, pn_hal_adapt_init,
+    pn_hal_adapt_step, pn_hal_adpf_format_fail, pn_hal_adpf_session_policy, pn_hal_pace_cpu,
+    pn_hal_pace_gpu, pn_hal_thermal_scale, pn_hal_top3_busiest, thermal_scale, top3_busiest,
+    PN_PSI_UNKNOWN, PnAdaptiveAdvice, PnAdaptiveSample, PnAdaptiveState, PnHalAdpfPolicy,
+    PnHalThreadSample, PnMemPressure, PnThermalLevel,
 };
 pub use bcn::{
     bcn_format_info, decode_bc1_block, decode_bc2_block, decode_bc3_block, decode_bc4_snorm_block,

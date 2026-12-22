@@ -9,9 +9,12 @@
 // stretch and 94-98 ms after 2.6 s of idle GPU: its clock follows load). DM_VK_ADPF_GPU=0 (live) reports CPU time only
 #include "vka.h"
 #include "vka_hal.h"
+#include <android/api-level.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <sys/resource.h>
+#include <sys/system_properties.h>
 #include <time.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -53,6 +56,7 @@ static struct {
 } H;
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static APerformanceHintSession *g_s; static int g_state;   // 0 not tried, 1 usable, -1 not available / off
+static int g_create_fail;   // guarded by g_mu in session_update()
 enum { MAXT = 16 };
 static int32_t g_tid[MAXT]; static int g_nt, g_dirty;
 static int64_t g_target = 16666667;
@@ -83,6 +87,9 @@ static int avail(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread
 static void session_update(void) {   // g_mu held
     if (!g_dirty || !g_nt) return;
     g_dirty = 0;
+    PnHalAdpfPolicy pol = pn_hal_adpf_session_policy(g_create_fail, g_s != NULL, H.close != NULL, H.threads != NULL, g_target);
+    if (pol.skip_update) return;
+    g_target = pol.target_ns;
     if (g_s && H.threads && !H.threads(g_s, g_tid, (size_t)g_nt)) return;
     if (g_s && H.close) H.close(g_s);
     g_s = NULL; int pipe = 0;
@@ -95,9 +102,21 @@ static void session_update(void) {   // g_mu held
                  int r = H.create_cfg(H.get(), c, &g_s); if (r || !g_s) { static int n; if (n++ < 2) VLOG("ADPF graphics pipeline session of %d threads not made (%d): a plain one", g_nt, r); g_s = NULL; } else pipe = 1;
                  if (H.cfg_release) H.cfg_release(c); }
     }
+    errno = 0;
     if (!g_s) g_s = H.create(H.get(), g_tid, (size_t)g_nt, g_target);
-    if (!g_s) { static int n; if (n++ < 2) VRED("ADPF session of %d threads not made", g_nt); }
-    else VLOG("ADPF session%s: %d threads, target %.2f ms", pipe ? " (graphics pipeline)" : "", g_nt, g_target / 1e6);
+    int err = errno;
+    if (!g_s) {
+        g_create_fail++;
+        char soc[PROP_VALUE_MAX] = "", msg[384];
+        if (__system_property_get("ro.soc.model", soc) <= 0 || !soc[0]) {
+            if (__system_property_get("ro.board.platform", soc) <= 0) soc[0] = 0;
+        }
+        pn_hal_adpf_format_fail(msg, sizeof msg, android_get_device_api_level(), soc, g_tid, g_nt, g_target, err, err ? strerror(err) : NULL, H.threads != NULL, H.report2 != NULL, H.create_cfg != NULL, H.close != NULL);
+        VRED("%s", msg);
+    } else {
+        g_create_fail = 0;
+        VLOG("ADPF session%s: %d threads, target %.2f ms", pipe ? " (graphics pipeline)" : "", g_nt, g_target / 1e6);
+    }
 }
 // The calling thread takes part in frames: into the session (once)
 void vka_perf_thread(int nice) {
@@ -215,34 +234,18 @@ int dm_thermal_now(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); uint64_t t = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + 1, a = atomic_load_explicit(&at, memory_order_relaxed);
     if (!a || t - a >= 1000000000ull) {   // two threads may both read it at the turn of a second: harmless
         int s = th_status();
-        atomic_store_explicit(&cached, s < 0 ? -1 : s >= 4 ? 3 : s == 3 ? 2 : s >= 1 ? 1 : 0, memory_order_relaxed); atomic_store_explicit(&at, t, memory_order_relaxed);
+        atomic_store_explicit(&cached, (int)pn_hal_thermal_scale(s), memory_order_relaxed); atomic_store_explicit(&at, t, memory_order_relaxed);
     }
     return atomic_load_explicit(&cached, memory_order_relaxed);
 }
 static void pace_cpu(char *b, size_t n) {   // "now/cap" MHz of each cpufreq policy
-    size_t o = 0; b[0] = 0;
-    for (int k = 0; k < 16 && o < n; k++) {
-        char p[96]; unsigned long cur = 0, max = 0; FILE *f;
-        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpufreq/policy%d/scaling_cur_freq", k); if (!(f = fopen(p, "r"))) continue; if (fscanf(f, "%lu", &cur) != 1) cur = 0; fclose(f);
-        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpufreq/policy%d/scaling_max_freq", k); if ((f = fopen(p, "r"))) { if (fscanf(f, "%lu", &max) != 1) max = 0; fclose(f); }
-        int w = snprintf(b + o, n - o, "%s%lu/%lu", o ? " " : "", cur / 1000, max / 1000); if (w < 0) break; o += (size_t)w;
-    }
-    if (!b[0]) snprintf(b, n, "not readable");
+    pn_hal_pace_cpu(b, n);
 }
 // "now/cap" MHz of the GPU (KGSL: gpuclk and max_gpuclk in Hz, the cap lowered by thermal limits; else devfreq's cur_freq / max_freq), "not readable" where neither is.
 // With the CPU's it tells a frame held by a clock cap (Forgejo #224, #248, #264: CPU caps of 1.7-2.0 GHz on a Galaxy S25 with Qualcomm's driver while the GPU clock floor
 // asked for its highest clock) from one that is not
 static void pace_gpu(char *b, size_t n) {
-    static const char *const pp[2][2] = {{"/sys/class/kgsl/kgsl-3d0/gpuclk", "/sys/class/kgsl/kgsl-3d0/max_gpuclk"}, {"/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq", "/sys/class/kgsl/kgsl-3d0/devfreq/max_freq"}};
-    for (int k = 0; k < 2; k++) {
-        unsigned long cur = 0, max = 0; FILE *f;
-        if (!(f = fopen(pp[k][0], "re"))) continue;
-        int ok = fscanf(f, "%lu", &cur) == 1; fclose(f);
-        if (!ok || !cur) continue;
-        if ((f = fopen(pp[k][1], "re"))) { if (fscanf(f, "%lu", &max) != 1) max = 0; fclose(f); }
-        snprintf(b, n, "%lu/%lu", cur / 1000000, max / 1000000); return;
-    }
-    snprintf(b, n, "not readable");
+    pn_hal_pace_gpu(b, n);
 }
 // The second pace line: where the recording's time goes. Its parts a frame: the draws (the timed sample's mean per draw, vka_draw.c, times the draws), the texture work at each
 // submission's start (vka_tex_prepare), the rest of the start, the commit; the remainder is the walk of the other records (passes, clears, copies, barriers, state). The
@@ -357,7 +360,7 @@ void vka_pso_frame_waits(uint64_t *kept_ns, uint64_t *skips, uint64_t *fill_ns);
 // took it). The line is printed 8 frames later (gpb_gpu_extra), by when the answer is in; the presenting thread never scans /proc itself. Names are /proc's comm: the guest
 // threads carry "<handle> <guest name>" (hle_thread.c), the replay's "vk-…". A loading hitch whose own thread is idle then says who ran: the game's loader, a vk- thread, nobody
 enum { TS_MAX = 192, TS_RING = 16, TS_REQ = 16 };
-typedef struct { uint64_t t; int n; struct { int tid; uint64_t ns; } e[TS_MAX]; } tsnap;
+typedef struct { uint64_t t; int n; PnHalThreadSample e[TS_MAX]; } tsnap;
 static tsnap g_ts[TS_RING]; static unsigned g_tsn;
 static struct { uint64_t f, since; int state; char s[220]; } g_tsq[TS_REQ];   // state 1 = asked, 2 = answered (under g_tsmu)
 static pthread_mutex_t g_tsmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_tscv = PTHREAD_COND_INITIALIZER;
@@ -387,17 +390,13 @@ static int ts_read(tsnap *s) {
 }
 static int ts_period_ms(void) { static int v = -1; if (v < 0) { v = (int)PERF_CFG_U32(dev.longframe_threads_ms, 250u); if (v < 0) v = 0; } return v; }
 static void ts_busiest(const tsnap *base, const tsnap *now, char *out, size_t n) {   // "busiest threads over <ms>: '<name>' <ms>, …" between two readings
-    struct { int tid; uint64_t d; } top[3] = {{0}};
-    for (int i = 0; i < now->n; i++) {
-        uint64_t prev = 0; for (int j = 0; j < base->n; j++) if (base->e[j].tid == now->e[i].tid) { prev = base->e[j].ns; break; }   // a thread born since: all of its time
-        uint64_t d = now->e[i].ns > prev ? now->e[i].ns - prev : 0;
-        for (int k = 0; k < 3; k++) if (d > top[k].d) { for (int m = 2; m > k; m--) top[m] = top[m - 1]; top[k].tid = now->e[i].tid; top[k].d = d; break; }
-    }
+    int32_t tids[3]; uint64_t ds[3];
+    size_t m = pn_hal_top3_busiest(base->e, (size_t)base->n, now->e, (size_t)now->n, tids, ds);
     size_t o = (size_t)snprintf(out, n, "busiest threads over %.0f ms:", (now->t - base->t) / 1e6);
-    for (int k = 0; k < 3 && top[k].d && o < n; k++) {
-        char path[64], nm[32] = "?"; snprintf(path, sizeof path, "/proc/self/task/%d/comm", top[k].tid);
+    for (size_t k = 0; k < m && o < n; k++) {
+        char path[64], nm[32] = "?"; snprintf(path, sizeof path, "/proc/self/task/%d/comm", tids[k]);
         FILE *f = fopen(path, "re"); if (f) { if (fgets(nm, sizeof nm, f)) nm[strcspn(nm, "\n")] = 0; fclose(f); }
-        o += (size_t)snprintf(out + o, n - o, "%s '%s' %.0f", k ? "," : "", nm, top[k].d / 1e6);
+        o += (size_t)snprintf(out + o, n - o, "%s '%s' %.0f", k ? "," : "", nm, ds[k] / 1e6);
     }
 }
 static void *ts_main(void *a) {

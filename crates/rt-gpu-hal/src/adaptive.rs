@@ -2,6 +2,10 @@
 // Copyright (C) 2026 davdxpx
 // Dynamic thermal and memory-pressure adaptive controller with pure integer math and hysteresis.
 
+use std::ffi::{CStr, c_char};
+use std::fmt::Write;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PnThermalLevel {
@@ -447,4 +451,363 @@ pub unsafe extern "C" fn pn_hal_adapt_step(
     let advice = adapt_step(st, smp);
     unsafe { *out = advice };
     true
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PnHalAdpfPolicy {
+    pub target_ns: i64,
+    pub skip_update: bool,
+}
+
+const DEFAULT_ADPF_TARGET_NS: i64 = 16_666_667;
+const MAX_FORMAT_TIDS: usize = 64;
+
+/// Evaluates the ADPF session update policy: retry latch (`fail_count >= 2`),
+/// leak guard when a live session has neither `closeSession` nor `setThreads`,
+/// and clamping `target_ns <= 0` to 60 Hz (`16_666_667` ns).
+pub fn adpf_session_policy(
+    fail_count: i32,
+    has_session: bool,
+    has_close: bool,
+    has_threads: bool,
+    target_ns: i64,
+) -> PnHalAdpfPolicy {
+    let target_ns = if target_ns <= 0 {
+        DEFAULT_ADPF_TARGET_NS
+    } else {
+        target_ns
+    };
+    let skip_update = fail_count >= 2 || (has_session && !has_close && !has_threads);
+    PnHalAdpfPolicy {
+        target_ns,
+        skip_update,
+    }
+}
+
+/// C ABI of [`adpf_session_policy`].
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_adpf_session_policy(
+    fail_count: i32,
+    has_session: bool,
+    has_close: bool,
+    has_threads: bool,
+    target_ns: i64,
+) -> PnHalAdpfPolicy {
+    adpf_session_policy(fail_count, has_session, has_close, has_threads, target_ns)
+}
+
+/// Maps Android `AThermal_getCurrentThermalStatus` onto the iOS thermal scale
+/// (`-1` unavailable, `0` nominal, `1` fair, `2` serious, `3` critical).
+pub fn thermal_scale(status: i32) -> f64 {
+    if status < 0 {
+        -1.0
+    } else if status >= 4 {
+        3.0
+    } else if status == 3 {
+        2.0
+    } else if status >= 1 {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// C ABI of [`thermal_scale`].
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_thermal_scale(status: i32) -> f64 {
+    thermal_scale(status)
+}
+
+/// Formats an ADPF session creation failure diagnostic message.
+#[allow(clippy::too_many_arguments)]
+pub fn adpf_format_fail(
+    api: i32,
+    soc: &str,
+    tids: &[i32],
+    nt: i32,
+    target_ns: i64,
+    err: i32,
+    err_str: &str,
+    has_threads: bool,
+    has_report2: bool,
+    has_create_cfg: bool,
+    has_close: bool,
+) -> String {
+    let soc_clean = if soc.is_empty() { "unknown" } else { soc };
+    let err_clean = if err_str.is_empty() { "none" } else { err_str };
+    let mut msg = String::with_capacity(224);
+    let _ = write!(
+        msg,
+        "ADPF session of {nt} threads not made (api={api} soc={soc_clean} tids=["
+    );
+    let shown = tids.len().min(MAX_FORMAT_TIDS);
+    for (i, tid) in tids[..shown].iter().enumerate() {
+        if i > 0 {
+            msg.push(',');
+        }
+        let _ = write!(msg, "{tid}");
+    }
+    if tids.len() > MAX_FORMAT_TIDS {
+        msg.push_str(",...");
+    }
+    let target_ms = target_ns as f64 / 1e6;
+    let _ = write!(
+        msg,
+        "] target_ms={target_ms:.2} errno={err} ({err_clean}) sym=threads:{}/report2:{}/create_cfg:{}/close:{})",
+        u8::from(has_threads),
+        u8::from(has_report2),
+        u8::from(has_create_cfg),
+        u8::from(has_close),
+    );
+    msg
+}
+
+unsafe fn cstr_or_empty(ptr: *const c_char) -> String {
+    if ptr.is_null() {
+        return String::new();
+    }
+    // SAFETY: Non-null pointers are NUL-terminated per C ABI contract.
+    unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned()
+}
+
+unsafe fn copy_cstr_truncated(src: &str, out: *mut c_char, cap: usize) -> usize {
+    if out.is_null() || cap == 0 {
+        return 0;
+    }
+    let mut len = src.len().min(cap - 1);
+    while !src.is_char_boundary(len) {
+        len -= 1;
+    }
+    // SAFETY: `len + 1 <= cap`, `out` is writable for `cap` bytes, and `src` does not alias `out`.
+    unsafe {
+        std::ptr::copy_nonoverlapping(src.as_ptr(), out.cast::<u8>(), len);
+        *out.add(len) = 0;
+    }
+    len
+}
+
+/// Formats an ADPF session creation failure into `out` (null-safe, truncation-safe, always
+/// NUL-terminated when `cap > 0`, unwind-safe). Returns bytes written excluding the NUL byte.
+///
+/// # Safety
+/// `out` must be null or writable for `cap` bytes. `soc` and `err_str` must be null or
+/// NUL-terminated. When `tids` is non-null and `nt > 0`, `tids` must point to at least
+/// `min(nt, 64)` readable `i32` entries.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn pn_hal_adpf_format_fail(
+    out: *mut c_char,
+    cap: usize,
+    api: i32,
+    soc: *const c_char,
+    tids: *const i32,
+    nt: i32,
+    target_ns: i64,
+    err: i32,
+    err_str: *const c_char,
+    has_threads: bool,
+    has_report2: bool,
+    has_create_cfg: bool,
+    has_close: bool,
+) -> usize {
+    if out.is_null() || cap == 0 {
+        return 0;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let soc_s = unsafe { cstr_or_empty(soc) };
+        let err_s = unsafe { cstr_or_empty(err_str) };
+        let tid_slice = if tids.is_null() || nt <= 0 {
+            &[][..]
+        } else {
+            let count = (nt as usize).min(MAX_FORMAT_TIDS);
+            // SAFETY: Caller guarantees at least `min(nt, 64)` readable `i32` values.
+            unsafe { std::slice::from_raw_parts(tids, count) }
+        };
+        let msg = adpf_format_fail(
+            api,
+            &soc_s,
+            tid_slice,
+            nt,
+            target_ns,
+            err,
+            &err_s,
+            has_threads,
+            has_report2,
+            has_create_cfg,
+            has_close,
+        );
+        unsafe { copy_cstr_truncated(&msg, out, cap) }
+    }));
+    match res {
+        Ok(n) => n,
+        Err(_) => {
+            unsafe { *out = 0 };
+            0
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnHalThreadSample {
+    pub tid: i32,
+    pub ns: u64,
+}
+
+/// Selects up to 3 busiest threads between `base` and `now` by CPU delta (descending).
+pub fn top3_busiest(
+    base: &[PnHalThreadSample],
+    now: &[PnHalThreadSample],
+) -> ([PnHalThreadSample; 3], usize) {
+    let mut top = [PnHalThreadSample::default(); 3];
+    for cur in now {
+        let prev = base
+            .iter()
+            .find(|b| b.tid == cur.tid)
+            .map_or(0, |b| b.ns);
+        let d = cur.ns.saturating_sub(prev);
+        for k in 0..3 {
+            if d > top[k].ns {
+                for m in (k + 1..3).rev() {
+                    top[m] = top[m - 1];
+                }
+                top[k] = PnHalThreadSample { tid: cur.tid, ns: d };
+                break;
+            }
+        }
+    }
+    let count = top.iter().take_while(|e| e.ns > 0).count();
+    (top, count)
+}
+
+/// Selects up to 3 busiest threads between `base` and `now` snapshots and writes their thread IDs
+/// and CPU deltas (ns) into `out_tids` and `out_deltas_ns`. Returns the count written (`0..=3`).
+///
+/// # Safety
+/// When `base_n > 0` (`now_n > 0`), `base` (`now`) must point to that many readable
+/// `PnHalThreadSample` entries. Non-null `out_tids` and `out_deltas_ns` must each have room for
+/// at least 3 elements.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hal_top3_busiest(
+    base: *const PnHalThreadSample,
+    base_n: usize,
+    now: *const PnHalThreadSample,
+    now_n: usize,
+    out_tids: *mut i32,
+    out_deltas_ns: *mut u64,
+) -> usize {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if now.is_null() || now_n == 0 {
+            return 0;
+        }
+        let base_slice = if base.is_null() || base_n == 0 {
+            &[][..]
+        } else {
+            unsafe { std::slice::from_raw_parts(base, base_n) }
+        };
+        let now_slice = unsafe { std::slice::from_raw_parts(now, now_n) };
+        let (top, count) = top3_busiest(base_slice, now_slice);
+        for (k, entry) in top[..count].iter().enumerate() {
+            if !out_tids.is_null() {
+                unsafe { *out_tids.add(k) = entry.tid };
+            }
+            if !out_deltas_ns.is_null() {
+                unsafe { *out_deltas_ns.add(k) = entry.ns };
+            }
+        }
+        count
+    }));
+    res.unwrap_or(0)
+}
+
+fn parse_leading_u64(text: &str) -> Option<u64> {
+    let trimmed = text.trim_start();
+    let end = trimmed
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(trimmed.len());
+    if end == 0 {
+        None
+    } else {
+        trimmed[..end].parse::<u64>().ok()
+    }
+}
+
+fn read_sysfs_u64(path: &str) -> Option<u64> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| parse_leading_u64(&s))
+}
+
+/// Formats `"now/cap"` MHz of each readable cpufreq policy (`policy0..policy15`) into `out`.
+/// Writes `"not readable"` when none is available.
+///
+/// # Safety
+/// `out` must be null or writable for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hal_pace_cpu(out: *mut c_char, cap: usize) {
+    if out.is_null() || cap == 0 {
+        return;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let mut buf = String::new();
+        for k in 0..16 {
+            let cur_path = format!("/sys/devices/system/cpu/cpufreq/policy{k}/scaling_cur_freq");
+            let Ok(cur_text) = std::fs::read_to_string(&cur_path) else {
+                continue;
+            };
+            let cur = parse_leading_u64(&cur_text).unwrap_or(0);
+            let max_path = format!("/sys/devices/system/cpu/cpufreq/policy{k}/scaling_max_freq");
+            let max = read_sysfs_u64(&max_path).unwrap_or(0);
+            if !buf.is_empty() {
+                buf.push(' ');
+            }
+            let _ = write!(buf, "{}/{}", cur / 1000, max / 1000);
+        }
+        if buf.is_empty() {
+            buf.push_str("not readable");
+        }
+        unsafe { copy_cstr_truncated(&buf, out, cap) };
+    }));
+    if res.is_err() {
+        unsafe { *out = 0 };
+    }
+}
+
+/// Formats `"now/cap"` MHz of the GPU from KGSL or devfreq sysfs nodes into `out`.
+/// Writes `"not readable"` when neither is available.
+///
+/// # Safety
+/// `out` must be null or writable for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hal_pace_gpu(out: *mut c_char, cap: usize) {
+    if out.is_null() || cap == 0 {
+        return;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        const PAIRS: [(&str, &str); 2] = [
+            (
+                "/sys/class/kgsl/kgsl-3d0/gpuclk",
+                "/sys/class/kgsl/kgsl-3d0/max_gpuclk",
+            ),
+            (
+                "/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq",
+                "/sys/class/kgsl/kgsl-3d0/devfreq/max_freq",
+            ),
+        ];
+        let mut msg = "not readable".to_string();
+        for (cur_p, max_p) in PAIRS {
+            if let Some(cur) = read_sysfs_u64(cur_p)
+                && cur > 0
+            {
+                let max = read_sysfs_u64(max_p).unwrap_or(0);
+                msg = format!("{}/{}", cur / 1_000_000, max / 1_000_000);
+                break;
+            }
+        }
+        unsafe { copy_cstr_truncated(&msg, out, cap) };
+    }));
+    if res.is_err() {
+        unsafe { *out = 0 };
+    }
 }

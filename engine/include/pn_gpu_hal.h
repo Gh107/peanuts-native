@@ -441,6 +441,16 @@ typedef struct PnAdaptiveAdvice {
     bool pause_lsfg;
 } PnAdaptiveAdvice;
 
+typedef struct PnHalAdpfPolicy {
+    int64_t target_ns;
+    bool skip_update;
+} PnHalAdpfPolicy;
+
+typedef struct PnHalThreadSample {
+    int32_t tid;
+    uint64_t ns;
+} PnHalThreadSample;
+
 typedef struct PnBcnFormatInfo {
     PnBcnTargetFormat target_format;
     uint8_t bytes_per_pixel;
@@ -852,6 +862,77 @@ void pn_hal_adapt_init(struct PnAdaptiveState *state, uint32_t base_flow_pct);
 bool pn_hal_adapt_step(struct PnAdaptiveState *state,
                        const struct PnAdaptiveSample *sample,
                        struct PnAdaptiveAdvice *out);
+
+/**
+ * C ABI of [`adpf_session_policy`].
+ */
+struct PnHalAdpfPolicy pn_hal_adpf_session_policy(int32_t fail_count,
+                                                  bool has_session,
+                                                  bool has_close,
+                                                  bool has_threads,
+                                                  int64_t target_ns);
+
+/**
+ * C ABI of [`thermal_scale`].
+ */
+double pn_hal_thermal_scale(int32_t status);
+
+/**
+ * Formats an ADPF session creation failure into `out` (null-safe, truncation-safe, always
+ * NUL-terminated when `cap > 0`, unwind-safe). Returns bytes written excluding the NUL byte.
+ *
+ * # Safety
+ * `out` must be null or writable for `cap` bytes. `soc` and `err_str` must be null or
+ * NUL-terminated. When `tids` is non-null and `nt > 0`, `tids` must point to at least
+ * `min(nt, 64)` readable `i32` entries.
+ */
+uintptr_t pn_hal_adpf_format_fail(char *out,
+                                  uintptr_t cap,
+                                  int32_t api,
+                                  const char *soc,
+                                  const int32_t *tids,
+                                  int32_t nt,
+                                  int64_t target_ns,
+                                  int32_t err,
+                                  const char *err_str,
+                                  bool has_threads,
+                                  bool has_report2,
+                                  bool has_create_cfg,
+                                  bool has_close);
+
+/**
+ * Selects up to 3 busiest threads between `base` and `now` snapshots and writes their thread IDs
+ * and CPU deltas (ns) into `out_tids` and `out_deltas_ns`. Returns the count written (`0..=3`).
+ *
+ * # Safety
+ * When `base_n > 0` (`now_n > 0`), `base` (`now`) must point to that many readable
+ * `PnHalThreadSample` entries. Non-null `out_tids` and `out_deltas_ns` must each have room for
+ * at least 3 elements.
+ */
+uintptr_t pn_hal_top3_busiest(const struct PnHalThreadSample *base,
+                              uintptr_t base_n,
+                              const struct PnHalThreadSample *now,
+                              uintptr_t now_n,
+                              int32_t *out_tids,
+                              uint64_t *out_deltas_ns);
+
+/**
+ * Formats `"now/cap"` MHz of each readable cpufreq policy (`policy0..policy15`) into `out`.
+ * Writes `"not readable"` when none is available.
+ *
+ * # Safety
+ * `out` must be null or writable for `cap` bytes.
+ */
+void pn_hal_pace_cpu(char *out, uintptr_t cap);
+
+/**
+ * Formats `"now/cap"` MHz of the GPU from KGSL or devfreq sysfs nodes into `out`.
+ * Writes `"not readable"` when neither is available.
+ *
+ * # Safety
+ * `out` must be null or writable for `cap` bytes.
+ */
+void pn_hal_pace_gpu(char *out, uintptr_t cap);
 
 bool pn_bcn_is_nvn_format(int32_t nvn_format);
 
