@@ -164,15 +164,33 @@ public final class RustPackCutover {
     }
 
     /**
-     * Inspects a game's checked-in {@code shader_map.tsv} and returns a human-readable skip reason
-     * when it references container formats not yet handled by {@code crates/shader-split}
-     * (e.g. UE3 {@code #UE3@}, HAL {@code .cmp#}, {@code .arc#}, {@code #SNVN@}, {@code .cpk@},
-     * {@code .ttarch}, {@code .xnb}, or runtime-only/empty maps), or {@code null} if supported.
+     * Inspects a game's checked-in {@code shader_map.tsv} (and sibling {@code shader_files.tsv} when present)
+     * and returns a human-readable skip reason when it references container formats not yet handled by
+     * {@code crates/shader-split} (e.g. UE3 {@code #UE3@}, HAL {@code .cmp#}, {@code .arc#}, {@code #SNVN@},
+     * CRI {@code .cpk}, Monolith Soft {@code .wimdo}/{@code .wismt}/{@code .wismda}, {@code .ttarch},
+     * {@code .xnb}, or runtime-only/empty maps), or {@code null} if supported.
      */
     public static String unsupportedProfileSplitReason(File profileShaderMap) {
-        if (profileShaderMap == null || !profileShaderMap.isFile()) {
+        if (profileShaderMap == null) {
             return null;
         }
+        if (profileShaderMap.isFile()) {
+            String mapDeny = unsupportedShaderMapReason(profileShaderMap);
+            if (mapDeny != null) {
+                return mapDeny;
+            }
+        }
+        File parent = profileShaderMap.getParentFile();
+        if (parent != null) {
+            File shaderFiles = new File(parent, "shader_files.tsv");
+            if (shaderFiles.isFile()) {
+                return unsupportedShaderFilesReason(shaderFiles);
+            }
+        }
+        return null;
+    }
+
+    private static String unsupportedShaderMapReason(File profileShaderMap) {
         try (BufferedReader br = Files.newBufferedReader(profileShaderMap.toPath(), StandardCharsets.UTF_8)) {
             int srcIdx = -1;
             int dataRows = 0;
@@ -194,31 +212,9 @@ public final class RustPackCutover {
                 }
                 dataRows++;
                 if (srcIdx >= 0 && srcIdx < cols.length) {
-                    String src = cols[srcIdx].trim();
-                    String lower = src.toLowerCase(Locale.ROOT);
-                    if (src.contains("#UE3@")) {
-                        return "profile shader_map.tsv uses UE3/Oodle sources (#UE3@) not yet supported by Rust shader-split";
-                    }
-                    if (lower.contains(".cmp#")) {
-                        return "profile shader_map.tsv uses HAL .cmp sources not yet supported by Rust shader-split";
-                    }
-                    if (lower.contains(".arc#")) {
-                        return "profile shader_map.tsv uses .arc container sources not yet supported by Rust shader-split";
-                    }
-                    if (src.contains("#SNVN@")) {
-                        return "profile shader_map.tsv uses #SNVN@ sources not yet supported by Rust shader-split";
-                    }
-                    if (lower.contains(".cpk@")) {
-                        return "profile shader_map.tsv uses CRI .cpk sources not yet supported by Rust shader-split";
-                    }
-                    if (lower.contains(".ttarch")) {
-                        return "profile shader_map.tsv uses .ttarch sources not yet supported by Rust shader-split";
-                    }
-                    if (lower.contains(".xnb")) {
-                        return "profile shader_map.tsv uses .xnb sources not yet supported by Rust shader-split";
-                    }
-                    if ("runtime".equals(lower) || lower.startsWith("runtime:") || lower.startsWith("runtime ")) {
-                        return "profile shader_map.tsv has runtime-only shaders";
+                    String deny = unsupportedProfileSourceReason(cols[srcIdx].trim(), "shader_map.tsv", false);
+                    if (deny != null) {
+                        return deny;
                     }
                 }
                 if (dataRows >= 512) {
@@ -233,6 +229,101 @@ public final class RustPackCutover {
             return null;
         }
     }
+
+    private static String unsupportedShaderFilesReason(File shaderFiles) {
+        try (BufferedReader br = Files.newBufferedReader(shaderFiles.toPath(), StandardCharsets.UTF_8)) {
+            String raw;
+            while ((raw = br.readLine()) != null) {
+                String trimmed = raw.trim();
+                if (trimmed.isEmpty() || trimmed.charAt(0) == '#') {
+                    continue;
+                }
+                String deny = unsupportedProfileSourceReason(trimmed, "shader_files.tsv", true);
+                if (deny != null) {
+                    return deny;
+                }
+            }
+            return null;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static String unsupportedProfileSourceReason(
+            String src,
+            String origin,
+            boolean allowBareContainerExt) {
+        String lower = src.toLowerCase(Locale.ROOT);
+        if (src.contains("#UE3@")) {
+            return "profile " + origin + " uses UE3/Oodle sources (#UE3@) not yet supported by Rust shader-split";
+        }
+        if (lower.contains(".cmp#")) {
+            return "profile " + origin + " uses HAL .cmp sources not yet supported by Rust shader-split";
+        }
+        if (lower.contains(".arc#")) {
+            return "profile " + origin + " uses .arc container sources not yet supported by Rust shader-split";
+        }
+        if (src.contains("#SNVN@")) {
+            return "profile " + origin + " uses #SNVN@ sources not yet supported by Rust shader-split";
+        }
+        if (lower.contains(".cpk@")
+                || lower.contains(".cpk/")
+                || lower.contains(".cpk#")
+                || (allowBareContainerExt && lower.endsWith(".cpk"))) {
+            return "profile " + origin + " uses CRI .cpk sources not yet supported by Rust shader-split";
+        }
+        if (lower.contains("#pgso")) {
+            return "profile " + origin + " uses #PGSO shader objects not yet supported by Rust shader-split";
+        }
+        if (lower.contains("#needle@")) {
+            return "profile " + origin + " uses #NEEDLE@ sources not yet supported by Rust shader-split";
+        }
+        if (lower.contains("#hcps@")
+                || lower.contains("#slct@")
+                || lower.contains(".arh#")
+                || lower.contains(".arh@")
+                || (allowBareContainerExt && lower.endsWith(".arh"))
+                || lower.contains(".wimdo")
+                || lower.contains(".wishp")
+                || lower.contains(".wismda")
+                || lower.contains(".wismt")
+                || lower.contains(".wiefb")
+                || lower.contains(".wismhd")) {
+            return "profile " + origin + " uses Monolith Soft container/shader sources not yet supported by Rust shader-split";
+        }
+        for (String marker : UNSUPPORTED_PROFILE_MARKERS) {
+            if (lower.contains(marker)) {
+                return "profile " + origin + " uses " + marker + " sources not yet supported by Rust shader-split";
+            }
+        }
+        if (lower.contains(".ttarch")) {
+            return "profile " + origin + " uses .ttarch sources not yet supported by Rust shader-split";
+        }
+        if (lower.contains(".xnb")) {
+            return "profile " + origin + " uses .xnb sources not yet supported by Rust shader-split";
+        }
+        if (!allowBareContainerExt
+                && ("runtime".equals(lower) || lower.startsWith("runtime:") || lower.startsWith("runtime "))) {
+            return "profile " + origin + " has runtime-only shaders";
+        }
+        return null;
+    }
+
+    private static final String[] UNSUPPORTED_PROFILE_MARKERS = new String[] {
+            ".trpfs",
+            ".trpfd",
+            ".kpka",
+            ".pkz",
+            ".bdt",
+            ".ttdat",
+            ".mvgl",
+            ".p3a",
+            ".ycd",
+            ".big",
+            "#snowdrop",
+            "#phyre",
+            "#rfm"
+    };
 
     /**
      * Evaluates whether the `split` step is eligible to execute in Rust (`libpeanuts_pack.so`).

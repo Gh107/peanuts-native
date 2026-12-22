@@ -30,7 +30,7 @@ use shader_split::synth::{
 use shader_split::{
     extract_glslc, extract_spirv_modules, format_pso_pairs, format_shader_facts, format_shader_map,
     format_shader_pairs, package_record, parse_shader_map, scan_blob, scan_file_path,
-    scan_nup_subtree, scan_pfs0, scan_switch_romfs, scan_ue_pak, skey, write_outputs,
+    scan_nup_subtree, scan_pfs0, scan_reader, scan_switch_romfs, scan_ue_pak, skey, write_outputs,
     ShaderCollector, ShaderStage, SplitConfig, SplitError, DEFAULT_MAX_BLOB_BYTES, EMPTY_RECORD,
 };
 
@@ -779,4 +779,171 @@ fn streaming_unityfs_shaders_text_assets_and_serialized_files() {
     assert_eq!(c_nup.spirv_modules().len(), 1);
 
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn cpk_containers_fast_fail_below_blob_limit() {
+    let mut cri = b"CPK ".to_vec();
+    cri.extend_from_slice(&[0u8; 64]);
+    let mut c = ShaderCollector::new(SplitConfig::default());
+    let err = scan_reader(
+        Cursor::new(&cri),
+        cri.len() as u64,
+        "data/data000.cpk",
+        "/data/data000.cpk",
+        &mut c,
+        DEFAULT_MAX_BLOB_BYTES,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, SplitError::MalformedContainer { ref reason, .. } if reason.contains("CPK")),
+        "expected CPK fast-fail error, got {err:?}"
+    );
+
+    let mut d3 = 0xa1b2_c3d4u32.to_le_bytes().to_vec();
+    d3.extend_from_slice(&[0u8; 64]);
+    let mut c_d3 = ShaderCollector::new(SplitConfig::default());
+    let err_d3 = scan_reader(
+        Cursor::new(&d3),
+        d3.len() as u64,
+        "data/patch.cpk",
+        "/data/patch.cpk",
+        &mut c_d3,
+        DEFAULT_MAX_BLOB_BYTES,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err_d3, SplitError::MalformedContainer { ref reason, .. } if reason.contains("CPK")),
+        "expected D3CPK fast-fail error, got {err_d3:?}"
+    );
+
+    // Non-.cpk file sharing the generic 0xa1b2c3d4 prefix must not trigger the D3CPK error.
+    let mut c_other = ShaderCollector::new(SplitConfig::default());
+    scan_reader(
+        Cursor::new(&d3),
+        d3.len() as u64,
+        "data/other.bin",
+        "/data/other.bin",
+        &mut c_other,
+        DEFAULT_MAX_BLOB_BYTES,
+    )
+    .unwrap();
+}
+
+#[test]
+fn ue_inline_zlib_probing_is_gated_to_ue_blobs() {
+    let vs_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x9090_0001]);
+    let vs_ctl = build_nvn_ctl(vs_code.len() as u32, None, 0, 51);
+    let lslg = build_lslg_record(b"SV", &vs_ctl, &vs_code);
+    let z = compress_to_vec_zlib(&lslg, 6);
+    assert_eq!(z[0], 0x78);
+
+    // Blob has a zlib-compressed LSLG record (0x78 0x9c...) but no raw "LSLG" or UE package tag.
+    let mut blob = vec![0x11u8; 16];
+    blob.extend_from_slice(&(z.len() as u32).to_le_bytes());
+    blob.extend_from_slice(&z);
+    blob.extend_from_slice(&[0x22u8; 16]);
+
+    let mut c_non_ue = ShaderCollector::new(SplitConfig::default());
+    scan_blob(&blob, "/data/non_ue.bin", &mut c_non_ue).unwrap();
+    assert_eq!(
+        c_non_ue.unique_count(),
+        0,
+        "non-UE binary should not trigger UE inline zlib probing"
+    );
+
+    let mut c_uexp = ShaderCollector::new(SplitConfig::default());
+    scan_blob(&blob, "/Content/Materials/M_Gate.uexp", &mut c_uexp).unwrap();
+    assert_eq!(
+        c_uexp.unique_count(),
+        1,
+        ".uexp blob must still extract inline UE shaders"
+    );
+
+    // Generic label with UE package tag 0x9e2a83c1 (LE) still triggers inline extraction.
+    let mut tagged = 0x9e2a_83c1u32.to_le_bytes().to_vec();
+    tagged.extend_from_slice(&blob);
+    let mut c_tagged = ShaderCollector::new(SplitConfig::default());
+    scan_blob(&tagged, "/data/unnamed_ue_blob.bin", &mut c_tagged).unwrap();
+    assert_eq!(c_tagged.unique_count(), 1);
+}
+
+#[test]
+fn non_shader_media_extensions_skip_before_reading() {
+    use std::io::{Read, Seek, SeekFrom};
+
+    struct PanicOnRead;
+    impl Read for PanicOnRead {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            panic!("read() must not be called for skipped media extensions");
+        }
+    }
+    impl Seek for PanicOnRead {
+        fn seek(&mut self, _pos: SeekFrom) -> std::io::Result<u64> {
+            panic!("seek() must not be called for skipped media extensions");
+        }
+    }
+
+    let skipped = [
+        "audio/bank.pck",
+        "audio/bank.pcsmt",
+        "audio/bank.pcbeb",
+    ];
+    let mut c = ShaderCollector::new(SplitConfig::default());
+    for rel in skipped {
+        scan_reader(
+            PanicOnRead,
+            1024 * 1024,
+            rel,
+            &format!("/{rel}"),
+            &mut c,
+            DEFAULT_MAX_BLOB_BYTES,
+        )
+        .unwrap();
+    }
+    assert_eq!(c.unique_count(), 0);
+
+    // Monolith shader containers (.wismt/.wismda) must not be silently skipped.
+    let vs_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0xF0F0_0001]);
+    let vs_ctl = build_nvn_ctl(vs_code.len() as u32, None, 0, 61);
+    let glslc = build_glslc_single(&vs_ctl, &vs_code);
+    for rel in ["chr/model.wismt", "map/field.wismda"] {
+        let mut c_mono = ShaderCollector::new(SplitConfig::default());
+        scan_reader(
+            Cursor::new(&glslc),
+            glslc.len() as u64,
+            rel,
+            &format!("/{rel}"),
+            &mut c_mono,
+            DEFAULT_MAX_BLOB_BYTES,
+        )
+        .unwrap();
+        assert_eq!(c_mono.unique_count(), 1, "{rel} must not be silently dropped");
+    }
+
+    // Also verify NUP subtree scan skips Wwise extensions before reading/materializing.
+    let nup_img = build_nup(&[NupBuildPackage {
+        title_id: 0x0100_0000_0002_0000,
+        version: 0,
+        kind: NupPackageKind::Base,
+        flags: 0,
+        exefs: &[],
+        romfs: &[
+            ("audio/bank.pck", &glslc),
+            ("audio/bank.pcsmt", &glslc),
+            ("audio/bank.pcbeb", &glslc),
+        ],
+    }]);
+    let mut nup_reader = NupReader::open(Cursor::new(&nup_img)).unwrap();
+    let pkg = nup_reader.select_package("base").unwrap().clone();
+    let mut c_nup = ShaderCollector::new(SplitConfig::default());
+    scan_nup_subtree(
+        &mut nup_reader,
+        &pkg,
+        NupSubtree::Romfs,
+        &mut c_nup,
+        DEFAULT_MAX_BLOB_BYTES,
+    )
+    .unwrap();
+    assert_eq!(c_nup.unique_count(), 0);
 }

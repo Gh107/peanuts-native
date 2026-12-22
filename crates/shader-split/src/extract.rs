@@ -1861,7 +1861,7 @@ fn scan_blob_inner(
         }
     }
 
-    if !bnsh_found {
+    if !bnsh_found && is_ue_inline_candidate(data, label) {
         let ue_inline = extract_ue_inline_shaders(data, label, max_blob_bytes)?;
         if !ue_inline.is_empty() {
             out.extend(ue_inline)?;
@@ -1887,6 +1887,21 @@ fn scan_blob_inner(
     Ok(())
 }
 
+fn is_ue_inline_candidate(data: &[u8], label: &str) -> bool {
+    const UE_PACKAGE_TAG: [u8; 4] = 0x9e2a_83c1u32.to_le_bytes();
+    let lower = label.to_ascii_lowercase();
+    if lower.ends_with(".uexp")
+        || lower.ends_with(".uasset")
+        || lower.ends_with(".umap")
+        || lower.contains("globalshadercache")
+        || lower.contains(".pak/")
+        || lower.contains(".pak#")
+    {
+        return true;
+    }
+    data.windows(4).any(|w| w == UE_PACKAGE_TAG || w == b"LSLG")
+}
+
 fn is_known_non_shader_media_ext(rel: &str) -> bool {
     let lower = rel.to_ascii_lowercase();
     const EXTS: &[&str] = &[
@@ -1896,6 +1911,8 @@ fn is_known_non_shader_media_ext(rel: &str) -> bool {
         // Audio / soundbanks
         ".wav", ".ogg", ".opus", ".mp3", ".flac", ".bnk", ".wem",
         ".bfstm", ".bwav", ".bfsar", ".bfgrp", ".bfwav", ".awb", ".acb", ".sdat",
+        // Wwise soundbanks
+        ".pck", ".pcsmt", ".pcbeb",
     ];
     EXTS.iter().any(|ext| lower.ends_with(ext))
 }
@@ -1911,6 +1928,9 @@ pub fn scan_reader<R: Read + Seek>(
     out: &mut ShaderCollector,
     max_blob_bytes: usize,
 ) -> Result<(), SplitError> {
+    if total_size == 0 || is_known_non_shader_media_ext(rel) {
+        return Ok(());
+    }
     let reader = archives::bounded::BoundedReader::new(reader, 0, total_size)?;
     scan_stream(reader, total_size, rel, label, out, max_blob_bytes, |mut r, prefix| {
         r.seek(SeekFrom::Start(prefix.len() as u64))?;
@@ -1931,7 +1951,7 @@ fn scan_stream<R: Read + Seek>(
     max_blob_bytes: usize,
     into_bytes: impl FnOnce(R, &[u8]) -> Result<Vec<u8>, SplitError>,
 ) -> Result<(), SplitError> {
-    if total_size == 0 {
+    if total_size == 0 || is_known_non_shader_media_ext(rel) {
         return Ok(());
     }
     let mut head = [0u8; 16];
@@ -1979,10 +1999,17 @@ fn scan_stream<R: Read + Seek>(
         });
     }
 
+    if head_len >= 4
+        && (head[0..4] == *b"CPK "
+            || (rel_lower.ends_with(".cpk") && head[0..4] == 0xa1b2c3d4u32.to_le_bytes()))
+    {
+        return Err(bad(
+            rel,
+            "CRI/D3 CPK container is not yet supported by Rust shader-split",
+        ));
+    }
+
     if total_size > max_blob_bytes as u64 {
-        if is_known_non_shader_media_ext(rel) {
-            return Ok(());
-        }
         return Err(bad(
             rel,
             format!("file size {total_size} exceeds bounded scan limit {max_blob_bytes}"),
@@ -2092,7 +2119,7 @@ fn scan_directory_file_list(
         .collect();
     let mut paired_pkh: HashSet<usize> = HashSet::new();
     for (idx, (abs, rel)) in files.iter().enumerate() {
-        if paired_pkh.contains(&idx) {
+        if paired_pkh.contains(&idx) || is_known_non_shader_media_ext(rel) {
             continue;
         }
         if let Some(pkh_key) = saber::pkh_sibling_key(rel) {
@@ -2167,7 +2194,7 @@ pub fn scan_switch_romfs<R: Read + Seek>(
     let mut paired_pkh: HashSet<usize> = HashSet::new();
 
     for (idx, (rel, entry)) in entries.iter().enumerate() {
-        if paired_pkh.contains(&idx) {
+        if paired_pkh.contains(&idx) || is_known_non_shader_media_ext(rel) {
             continue;
         }
         let label = format!("/{rel}");
@@ -2285,7 +2312,7 @@ pub fn scan_nup_subtree_prefixed<R: Read + Seek>(
     let mut paired_pkh: HashSet<usize> = HashSet::new();
 
     for (idx, (rel, f)) in files.iter().enumerate() {
-        if paired_pkh.contains(&idx) {
+        if paired_pkh.contains(&idx) || is_known_non_shader_media_ext(rel) {
             continue;
         }
         let label = match label_prefix {
@@ -2350,9 +2377,6 @@ pub fn scan_nup_subtree_prefixed<R: Read + Seek>(
             }
             NupCodec::Zstd => {
                 if f.size > max_blob_bytes as u64 {
-                    if is_known_non_shader_media_ext(rel) {
-                        continue;
-                    }
                     return Err(bad(
                         rel,
                         format!(
