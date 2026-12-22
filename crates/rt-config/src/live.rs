@@ -164,6 +164,8 @@ pub struct PnLiveControls {
     pub push_delta: AtomicI32,
     /// `DM_VK_MESH_PREPASS_SKIP`: `-1` = auto (`!memu && Qcom`), `0` = off, `1` = on.
     pub mesh_prepass_skip: AtomicI32,
+    /// `DM_VK_DS_CLEAR_PASS`: a whole depth / stencil clear outside a pass, `-1` = auto (`Turnip`), `0` = image clear, `1` = in a pass of its own.
+    pub ds_clear_pass: AtomicI32,
     /// `DM_VK_OQ_SYSMEM`: occlusion query sysmem feedback mode (`0`, `1`, `2`).
     pub oq_sysmem: AtomicU32,
     /// `DM_VK_IMG_FLOAT`: compute integer storage image floatization (`0`, `1`, `2`; default `2`).
@@ -677,6 +679,7 @@ impl PnLiveControls {
             tbuf_log_lines: AtomicI32::new(0),
             push_delta: AtomicI32::new(-1),
             mesh_prepass_skip: AtomicI32::new(-1),
+            ds_clear_pass: AtomicI32::new(-1),
             oq_sysmem: AtomicU32::new(0),
             img_float: AtomicU32::new(2),
             xp_ts_mask: AtomicU32::new(0),
@@ -1334,6 +1337,9 @@ impl PnLiveControls {
             }
             "DM_VK_PUSH_DELTA" => {
                 self.push_delta.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+            }
+            "DM_VK_DS_CLEAR_PASS" => {
+                self.ds_clear_pass.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_TABLE_PREMAKE" => {
                 self.table_premake.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
@@ -2017,6 +2023,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_TEXU_ELEM",
     "DM_VK_CS_IMG_ALIAS",
     "DM_VK_PUSH_DELTA",
+    "DM_VK_DS_CLEAR_PASS",
     "DM_VK_TABLE_PREMAKE",
     "DM_VK_VEGETATION",
     "DM_VK_MESH_PREPASS_SKIP",

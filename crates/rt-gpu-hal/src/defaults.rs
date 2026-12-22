@@ -11,7 +11,7 @@ use crate::hal::{
 };
 
 /// Layout version of `PnBackendDefaults`; bump on any field change.
-pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 5;
+pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 6;
 
 /// What the defaults depend on besides the backend.
 #[repr(C)]
@@ -100,6 +100,9 @@ pub struct PnBackendDefaults {
     pub zshare_big_color: bool,
     /// `DM_VK_FSR3_WAVE`.
     pub fsr3_wave: bool,
+    /// `DM_VK_DS_CLEAR_PASS`: a whole depth / stencil clear outside a pass is made in a pass of
+    /// its own (Turnip's image clear can leave another value than the one asked for).
+    pub ds_clear_pass: bool,
     // Pipelines not made yet (vka_draw.c)
     /// `DM_VK_PSO_MISS_BUDGET_MS`: frame time in ms a frame may spend making the pipelines that
     /// background threads were to make (`DM_VK_PSO_ASYNC`) instead of skipping their draws.
@@ -210,6 +213,7 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         present_gate_wait_ms: if turnip { 30 } else { 0 },
         zshare_big_color: turnip,
         fsr3_wave: turnip,
+        ds_clear_pass: turnip,
         pso_miss_frame_budget_ms,
         classic_rp: false,
         robust_buffer_access: false,

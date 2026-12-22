@@ -1079,6 +1079,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(int32_t) mesh_prepass_skip;
     /**
+     * `DM_VK_DS_CLEAR_PASS`: a whole depth / stencil clear outside a pass, `-1` = auto (`Turnip`), `0` = image clear, `1` = in a pass of its own.
+     */
+    PN_ATOMIC(int32_t) ds_clear_pass;
+    /**
      * `DM_VK_OQ_SYSMEM`: occlusion query sysmem feedback mode (`0`, `1`, `2`).
      */
     PN_ATOMIC(uint32_t) oq_sysmem;
