@@ -24,7 +24,7 @@ use std::time::Instant;
 /// Classes of [`pn_vkb_overlap_read`], in the order of [`CLASSES`]: a uniform buffer.
 pub const PN_VKB_READ_UNIFORM: u32 = 0;
 /// A storage buffer; the replay names it through [`super::pn_vkb_diag_binding`].
-const STORAGE: u32 = 1;
+pub(super) const STORAGE: u32 = 1;
 /// A vertex stream.
 pub const PN_VKB_READ_VERTEX: u32 = 2;
 /// An index buffer.
@@ -330,6 +330,7 @@ impl Overlap {
             return;
         };
         s.committing = None;
+        s.tail.queued();
         s.sums.subs += 1;
         if let Some(sub) = s.sub(fence) {
             sub.queued = now;
@@ -405,7 +406,7 @@ impl State {
 
     fn read(&mut self, h: &PnVkbDiagHost, class: u32, addr: u64, len: u64) {
         self.pages.add(class, addr, len);
-        self.tail.read(addr, len);
+        self.tail.read(class, addr, len);
         self.place(h, addr);
     }
 
@@ -598,6 +599,16 @@ pub extern "C" fn pn_vkb_overlap_op(kind: u32) {
     });
 }
 
+/// The replay hands the frame's picture to the present.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_overlap_present() {
+    with(|_, d| {
+        if let Some(s) = &mut d.overlap.0 {
+            s.tail.present();
+        }
+    });
+}
+
 /// The replay runs a record with op `op` of a command list; a pass that has to end before it has ended.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_overlap_record(op: u32) {
@@ -700,6 +711,8 @@ pub unsafe extern "C" fn pn_vkb_overlap_effect(e: *const PnVkbEffect) {
             s.note(reason);
             if reason & (TIMESTAMP | REPORT) != 0 {
                 s.tail.report(h, e);
+            } else if reason == EVENT {
+                s.tail.signal();
             }
         }
     });
@@ -989,7 +1002,7 @@ mod tests {
         w.frame(12);
         o.begin(&h);
         let lines = w.log();
-        assert_eq!(lines.len(), 3);
+        assert_eq!(lines.len(), 6);
         assert_eq!(
             lines[0],
             "overlap up to frame 12, a frame over 2: 1.0 submissions, 0.5 with a barrier; 1.00 fences waited for (0.00 waits for an older one), done 6.00 ms after they are queued; the game waits 4.00 ms, 1.50 ms of it after the last barrier (1.50 ms if bounded storage reads were none); 50% of the fences with no barrier since the one before (50%); with a barrier (with only that one): events 0.50 (0.00), GPU writes 0.50 (0.00)"

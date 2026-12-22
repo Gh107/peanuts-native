@@ -206,13 +206,19 @@ fn a_run_of_the_replay() {
     pn_vkb_overlap_mark(PN_VKB_BARRIER_GMEM);
     assert!(pn_vkb_diag_commit(11), "its completion is timed");
     pn_vkb_overlap_queued(11);
+    pn_vkb_overlap_present();
     pn_vkb_diag_done(11);
     let start = pn_vkb_overlap_now();
     assert_eq!(pn_vkb_overlap_wait(11, start, 1), 1);
     FRAME.store(1, Relaxed);
     pn_vkb_diag_begin();
     let lines = logged();
-    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert_eq!(lines.len(), 6, "{lines:?}");
+    assert!(
+        lines[5].ends_with(": copy, event, pass 1, copy, end of submission, present copy"),
+        "{}",
+        lines[5]
+    );
     assert!(lines[0].contains(": 1.0 submissions, 1.0 with a barrier; 1.00 fences waited for"));
     assert!(lines[0].ends_with(
         ": events 1.00 (0.00), GPU writes 1.00 (0.00), storage reads, bounded 1.00 (0.00), global memory 1.00 (0.00), indirect 1.00 (0.00), texel buffers 1.00 (0.00)"

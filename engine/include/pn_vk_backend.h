@@ -2342,6 +2342,11 @@ void pn_vkb_overlap_write(uint64_t addr, uint64_t len);
 void pn_vkb_overlap_op(uint32_t kind);
 
 /**
+ * The replay hands the frame's picture to the present.
+ */
+void pn_vkb_overlap_present(void);
+
+/**
  * The replay runs a record with op `op` of a command list; a pass that has to end before it has ended.
  */
 void pn_vkb_overlap_record(uint32_t op);

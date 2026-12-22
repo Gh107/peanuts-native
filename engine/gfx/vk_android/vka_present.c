@@ -10,6 +10,7 @@
 #include "vka.h"
 #include "vka_hal.h"
 #include "../../include/pn_scheduler.h"   // the panel's refresh grid, the acquire and wait policy, the picture's rectangle
+#include "../../include/pn_vk_backend.h"
 #include <stdio.h>
 #include "vk_android.h"
 #include "../nvn/nvn_gpu.h"
@@ -1395,6 +1396,7 @@ void vka_present_fill(uint64_t tk, const tex_t *t, double period_s, const int cr
     vka_perf_frame(period_s);
     pthread_mutex_lock(&g_pmu);
     if (!g_thread_up || tk <= g_pq_fill) { pthread_mutex_unlock(&g_pmu); vka_tex_drop(pin); return; }   // vka_tex_drop(pin)
+    if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_present();
     pq_item *it = &g_pq[(tk - 1) % PQ];
     it->t = *t; it->period = period_s; it->has_crop = crop != NULL; if (crop) memcpy(it->crop, crop, sizeof it->crop);
     // The last submission handed to the queue, not the last fence reserved: a submission another thread is still recording (its fence taken at the top of gpb_sub_commit) would

@@ -59,7 +59,7 @@ class DiagnosticsOff(unittest.TestCase):
             'pn_vkb_overlap_read': ['vka_draw.c', 'vka_exec.c', 'vka_tbuf.c'], 'pn_vkb_overlap_args': ['vka_draw.c'], 'pn_vkb_overlap_write': ['vka_shadow.c'],
             'pn_vkb_overlap_mark': ['vka_draw.c', 'vka_exec.c'], 'pn_vkb_overlap_effect': ['vka_exec.c'], 'pn_vkb_overlap_queued': ['vka_exec.c'], 'pn_vkb_overlap_now': ['vka_exec.c'], 'pn_vkb_overlap_wait': ['vka_exec.c'],
             'pn_vkb_overlap_op': ['vka_draw.c', 'vka_exec.c'], 'pn_vkb_overlap_record': ['vka_exec.c'], 'pn_vkb_overlap_span': ['vka_gprof.c'],
-            'pn_vkb_overlap_stamp': ['vka_gprof.c'], 'pn_vkb_overlap_times': ['vka_gprof.c']})
+            'pn_vkb_overlap_present': ['vka_present.c'], 'pn_vkb_overlap_stamp': ['vka_gprof.c'], 'pn_vkb_overlap_times': ['vka_gprof.c']})
 
     def test_the_line_budget_of_the_render_target_log_is_asked_only_in_a_followed_pass(self):
         calls = [x.split('//')[0] for x in self.lines if re.search(r'\brtl_room\(\)', x.split('//')[0])]
