@@ -84,6 +84,13 @@ class CoreRtSyntaxCompileTests(unittest.TestCase):
 
 
 class CoreRtStructuralTests(unittest.TestCase):
+    def test_ub_hazard_checks_texel_buffers_under_every_rule_mask(self) -> None:
+        draw_c = (ROOT / "engine/gfx/vk_android/vka_draw.c").read_text(encoding="utf-8")
+        m = re.search(r"static int ub_hazard\(.*?\n\}", draw_c, re.DOTALL)
+        self.assertIsNotNone(m)
+        self.assertIn("if (texel && r[i].tid && tbuf_overlaps(&r[i]))", m.group(0))
+        self.assertNotIn("keep", m.group(0))
+
     def test_vka_rt_config_expansion_and_no_env(self) -> None:
         vka_h = (ROOT / "engine/gfx/vk_android/vka.h").read_text(encoding="utf-8")
         rt_c = (ROOT / "engine/gfx/vk_android/vka_rt_config.c").read_text(encoding="utf-8")

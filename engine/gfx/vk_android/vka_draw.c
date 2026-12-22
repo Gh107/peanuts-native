@@ -2892,8 +2892,8 @@ static int tbuf_overlaps(const vka_res *r) {
     if (vka_tex_id_tbuf_rec(r->tid, want, r->desc == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, &addr, &bytes, &f, &texel)) return ub_overlaps(addr, bytes);
     return vka_tex_id_buffer(r->tid, &addr, &elems, &nf) && ub_overlaps(addr, 16ull * elems);   // (the fallback view, vka_tbuf_view: at most 16 bytes an element)
 }
-// When inline updates are deferred in UB: a draw with raw global memory access, or whose storage, vertex, index or indirect buffer (or buffer texture, under rule B2) overlaps UB, or whose overlapping UBO has an uncompleted opaque GPU write, ends the pass first
-static int ub_hazard(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int mesh, const p_draw *dw, const p_draw_idx *di, uint32_t mdi_n, uint32_t mdi_st, int keep) {   // PEANUTS: bounded draw ranges
+// When inline updates are deferred in UB: a draw with raw global memory access, or whose storage, vertex, index or indirect buffer (or buffer texture) overlaps UB, or whose overlapping UBO has an uncompleted opaque GPU write, ends the pass first
+static int ub_hazard(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int mesh, const p_draw *dw, const p_draw_idx *di, uint32_t mdi_n, uint32_t mdi_st) {   // PEANUTS: bounded draw ranges
     for (int st = 0; st < VKA_NSTAGE; st++) {
         if (!sh[st] || (st == 1 && d->rast_discard)) continue;
         if (g_wk.n[st] < 0) return 1;
@@ -2906,7 +2906,7 @@ static int ub_hazard(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int 
         }
         for (int i = 0; i < g_wk.n[st]; i++) {
             int texel = r[i].desc == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER || r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
-            if (keep && texel && r[i].tid && tbuf_overlaps(&r[i]))   // (rule B2's queue lasts several passes)
+            if (texel && r[i].tid && tbuf_overlaps(&r[i]))   // (without rule B2 too: the updates of the open pass are not in guest memory yet)
                 return 1;
             if (r[i].what != VKA_R_BUF) continue;
             if (r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
@@ -3799,7 +3799,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (same_targets && R.bar_pending && bar_hazard(sh, d)) { g_bar_late++; vka_rp_end_why(PN_RG_END_BAR_HAZARD); same_targets = 0; if (!g_cb) { g_skipped++; return; } }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
     ubs_tick();   // PEANUTS: DM_VK_UB_STATS
     int ub_keep = UB.q.n && pn_rg_rule_on(DRAW_LIVE_I32(rg_rules, -1), PN_RG_RULE_B2_UB_KEEP);   // B2: updates deferred past a pass end meet a draw of another pass too
-    if ((same_targets || ub_keep) && UB.q.n && ub_hazard(d, sh, mesh, dw, di, mdi_n, mdi_st, ub_keep)) {   // PEANUTS: bounded draw ranges
+    if ((same_targets || ub_keep) && UB.q.n && ub_hazard(d, sh, mesh, dw, di, mdi_n, mdi_st)) {   // PEANUTS: bounded draw ranges
         if (R.on) vka_rp_end_why(same_targets ? PN_RG_END_UB_HAZARD : PN_RG_END_TARGETS);
         same_targets = 0;
         if (!g_cb) { g_skipped++; return; }
