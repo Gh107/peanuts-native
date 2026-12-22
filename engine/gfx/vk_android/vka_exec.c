@@ -724,7 +724,7 @@ static void parts_peek(unsigned k) {
         g_part_seen++;
     }
 }
-static uint64_t g_cur_fence;   // (below)
+static _Atomic uint64_t g_cur_fence;   // the fence of the submission being replayed, reserved before it (vka_worker.c); 0 = reserved at its commit
 static void chunk(void) {
     if (!g_cb) return;
     unsigned k = (g_slot_i - 1) % NSLOT;
@@ -748,11 +748,11 @@ static void chunk(void) {
     vka_shadow_sync_pre();
     vka_up_flush(); vka_up_throttle();   // the upload batch goes first: the part may use what it made (vka_dev.c "Upload batches")
     vka_tex_gw_part();   // PEANUTS(upstream-candidate): the part's GPU writes are on the queue from here (vka_tex.c gw_src_overwritten)
-    vka_shadow_mark_pending(g_cur_fence);
+    vka_shadow_mark_pending(atomic_load_explicit(&g_cur_fence, memory_order_acquire));
     // With the encoder the part's end, its submit and the next part's reset and begin are made on its thread, in order with the calls before: the replay thread goes on
     if (vka_enc_call(part_submit, &pe, sizeof pe)) { vka_enc_call(part_begin, &pb, sizeof pb); vka_enc_switch(next); }
     else { part_submit(&pe); part_begin(&pb); }
-    vka_qtrace(QT_PART, S.serial, g_cur_fence, 0, part, 0, 0, 0, NULL);
+    vka_qtrace(QT_PART, S.serial, atomic_load_explicit(&g_cur_fence, memory_order_acquire), 0, part, 0, 0, 0, NULL);
     g_cb = next; vka_gbar_cb(g_cb);
     vka_draw_cb_switch(g_cb); vka_gp_part(g_cb);
     g_chunk_d0 = g_stat_draws; g_n_chunks++;
@@ -839,8 +839,7 @@ static inline void chunk_check(void) {
         vka_rp_end_why(PN_RG_END_SPLIT_IN_PASS); chunk();
     }
 }
-static uint64_t g_cur_fence;   // the fence of the submission being replayed, reserved before it (vka_worker.c); 0 = reserved at its commit
-uint64_t vka_retire_fence(void) { return pn_rg_retire_at(g_cur_fence, vka_fence_last()); }   // (vka.h)
+uint64_t vka_retire_fence(void) { return pn_rg_retire_at(atomic_load_explicit(&g_cur_fence, memory_order_acquire), vka_fence_last()); }   // (vka.h)
 // Commits without a signal (vka_qsched.h qs_commit: a part cut at a wait, or a submission replayed while a lower fence is parked): their completion effects wait here, in
 // the order they were recorded, and go with the first signal that covers their fence, so they land only after their GPU work
 typedef struct { uint64_t fence; pop *ops; int n; } carry_t;
@@ -873,7 +872,7 @@ uint64_t vka_rp_sub_commit(uint64_t reserved) { uint64_t t0 = now_ns(), f = sub_
 // The worker's commit with qs_commit's timeline value (0: no signal: its effects wait for the commit that signals past its fence)
 uint64_t vka_rp_sub_commit_sig(uint64_t reserved, uint64_t signal) { uint64_t t0 = now_ns(), f = sub_commit(reserved, 1, signal); g_t_commit += now_ns() - t0; return f; }
 static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
-    uint64_t fence = reserved ? reserved : vka_fence_next(); g_cur_fence = 0;
+    uint64_t fence = reserved ? reserved : vka_fence_next(); atomic_store_explicit(&g_cur_fence, 0, memory_order_release);
     {   // (diagnostic) g_post and g_carry have no lock: one thread commits
         static _Atomic(void *) tp; void *me = __builtin_thread_pointer(), *was = NULL;
         if (!atomic_compare_exchange_strong(&tp, &was, me) && was != me) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 4) VRED("submission commit on another thread than the first (fence %llu, signal %llu)", (unsigned long long)fence, (unsigned long long)signal); atomic_store(&tp, me); }
@@ -2505,20 +2504,20 @@ void vka_rp_gate(uint64_t g, VkEvent ev) {
     }
 }
 void vka_rp_exec(const uint8_t *handle, uint64_t fence) {
-    if (fence) g_cur_fence = fence;
+    if (fence) atomic_store_explicit(&g_cur_fence, fence, memory_order_release);
     if (handle && vka_cmd_bad(handle)) { VRED_ONCE("replay: command handle %p names no record: not replayed", (const void *)handle); return; }   // inline replay (vka_cmdhandle.h)
     if (handle) { g_pk = NULL; g_nxret = 0; exec(handle, 0); }
 }
 // The worker's replay of one handle of a submission: 1 when it stopped at a wait that does not hold yet (out: where it goes on)
 int vka_rp_exec_pk(const uint8_t *handle, uint64_t fence, qs_cont *out) {
-    if (fence) g_cur_fence = fence;
+    if (fence) atomic_store_explicit(&g_cur_fence, fence, memory_order_release);
     if (!handle) return 0;
     g_pk = out; g_nxret = 0; int r = exec(handle, 0); g_pk = NULL; g_nxret = 0;
     return r;
 }
 // Goes on where a park stopped (c): the rest of the innermost list, then each caller's rest, outermost last
 int vka_rp_resume(const qs_cont *c, uint64_t fence, qs_cont *out) {
-    if (fence) g_cur_fence = fence;
+    if (fence) atomic_store_explicit(&g_cur_fence, fence, memory_order_release);
     qs_cont k = *c; int r = 0;
     g_pk = out; g_nxret = k.nret; memcpy(g_xret, k.ret, sizeof(g_xret[0]) * (size_t)k.nret);
     if (exec(k.p, k.nret)) r = 1;

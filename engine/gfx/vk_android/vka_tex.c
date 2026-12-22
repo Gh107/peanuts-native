@@ -353,7 +353,7 @@ static inline void im_unhold_locked(vka_img *im) {
     if (!im) return;
     if (im->holds > 0) im->holds--;
     if (!im->holds && im->zold) {
-        vka_after(vka_retire_fence(), img_destroy, im->zold);
+        vka_after(vto_retire_fence(vka_retire_fence(), vka_fence_last()), img_destroy, im->zold);
         im->zold = NULL;
     }
 }
@@ -382,7 +382,9 @@ static void unref_locked(vka_img *im) {
     if (im->linger) { for (int i = 0; i < g_nlinger; i++) if (g_linger[i] == im) { g_linger[i] = g_linger[--g_nlinger]; break; } im->linger = 0; }   // PEANUTS: (an evicted lingering image)
     map_del_im(im);
     relist_forget_locked(im);   // (its pending remakes: vka_relist.h)
-    uint64_t rec_f = atomic_load_explicit(&g_recorded_fence, memory_order_acquire);
+    uint64_t rec_f = vto_retire_fence(
+        atomic_load_explicit(&g_recorded_fence, memory_order_acquire),
+        vto_retire_fence(vka_retire_fence(), vka_fence_last()));
     uint64_t f = vto_retire_fence(im->last_fence, rec_f);
     MEM_SH(uint64_t rf = pn_mem_sh_release((uint64_t)(uintptr_t)im, rec_f, f); if (pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime) && rf > f) f = rf);   // PEANUTS: cover recorded uses not represented by the image's last draw
     if (im->tf_in) { vka_gwr_drop(&g_tfgw, im); im->tf_in = 0; }   // (texture follow: no longer GPU content over its storage)
@@ -1172,7 +1174,6 @@ void vka_tex_watch_dispatch(uint64_t key) {
     for (uint64_t i = g_nwd > 64 ? g_nwd - 64 : 0; i < g_nwd; i++) if (g_wd[i % WD_N].fence == f && g_wd[i % WD_N].key == key) return;
     g_wd[g_nwd % WD_N].fence = f; g_wd[g_nwd % WD_N].key = key; g_nwd++;
 }
-uint64_t vka_frame(void);
 // The GPU's view of the same bytes: copied out of the pool's buffer in this submission, compared with what the CPU reads once it is done
 typedef struct { vka_span s; const uint8_t *mem; uint64_t serial; } gv_t;
 static void gview_report(void *arg) {
@@ -1738,12 +1739,12 @@ static int img_rebase(vka_img *im, uint32_t base, VkCommandBuffer cb) {
     old->img = im->img; old->m = im->m; old->views = im->views; old->rs = im->rs; old->va = im->va;
     uint32_t ob = im->base, ol = im->levels; uint64_t obytes = im->bytes;
     g_img_bytes -= im->bytes;
-    im->img = n->img; im->m = n->m; im->views = NULL; MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)old, vka_fence_last() + 1)); im->usage = n->usage; im->cflags = n->cflags; im->nvf = n->nvf; memcpy(im->vf, n->vf, sizeof im->vf); im->w = n->w; im->h = n->h; im->levels = n->levels; im->base = n->base; im->bytes = n->bytes; im->fl = n->fl;
+    im->img = n->img; im->m = n->m; im->views = NULL; MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)old, vto_retire_fence(vka_retire_fence(), vka_fence_last()))); im->usage = n->usage; im->cflags = n->cflags; im->nvf = n->nvf; memcpy(im->vf, n->vf, sizeof im->vf); im->w = n->w; im->h = n->h; im->levels = n->levels; im->base = n->base; im->bytes = n->bytes; im->fl = n->fl;
     im->f = n->f; im->astc_transcode = n->astc_transcode;
     im->rs = n->rs; im->va = n->va; im->rs_tw = n->rs_tw; im->rs_th = n->rs_th; im->bfloor = n->bfloor; im->bneed = n->bneed; im->dcap = n->dcap;   // (old's address space, still counted, goes back
                                                                                                                            // at its img_destroy: a finer start is tried again once enough is free)
     free(n);
-    vka_after(vka_fence_last() + 1, img_destroy, old);
+    vka_after(vto_retire_fence(vka_retire_fence(), vka_fence_last()), img_destroy, old);
     atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release);   // PEANUTS: the old views go with old (img_destroy above): the recording memo must not hand them out again
     vka_img_barrier(cb, im->img, im->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     unsigned nid = redirty_ids(im);
@@ -1856,10 +1857,10 @@ static int img_own(vka_img *im, VkCommandBuffer cb) {   // caller holds g_tmu; 1
     if (ucb) vka_up_end();
     n->inited = 1;
     VkImage oi = im->img; vka_imem om = im->m; void *ov = im->views;
-    im->img = n->img; im->m = n->m; im->views = NULL; MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)n, vka_fence_last() + 1)); im->usage = n->usage; im->bytes = n->bytes; im->fl = n->fl;
+    im->img = n->img; im->m = n->m; im->views = NULL; MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)n, vto_retire_fence(vka_retire_fence(), vka_fence_last()))); im->usage = n->usage; im->bytes = n->bytes; im->fl = n->fl;
     n->img = oi; n->m = om; n->views = ov; n->bytes = 0;
     if (im->holds) { n->zold = im->zold; im->zold = n; }   // (a holder may read im->img unlocked: the old image stays until it lets go, vka_tex_drop)
-    else vka_after(vka_fence_last() + 1, img_destroy, n);   // (after the submission being recorded, which may hold commands that read it)
+    else vka_after(vto_retire_fence(vka_retire_fence(), vka_fence_last()), img_destroy, n);   // (after the submission being recorded, which may hold commands that read it)
     atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release);
     unsigned nid = redirty_ids(im);
     vka_imem_zowned();
@@ -2064,11 +2065,11 @@ static int soft_harden(vka_img *im, VkCommandBuffer cb, const char *why) {
         return 0; }
     if (im->gpu_owned) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 4) VRED("soft texture serial %llu: %s after the GPU wrote it: made whole from its storage, which does not hold those writes (open)", (unsigned long long)im->serial, why); }
     VkImage oi = im->img; vka_imem om = im->m; void *ov = im->views; uint64_t ob = im->bytes; uint32_t ow = im->w, oh = im->h;
-    im->img = n->img; im->m = n->m; im->views = NULL; MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)n, vka_fence_last() + 1)); im->usage = n->usage; im->bytes = n->bytes; im->w = n->w; im->h = n->h; im->levels = n->levels; im->base = 0;
+    im->img = n->img; im->m = n->m; im->views = NULL; MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)n, vto_retire_fence(vka_retire_fence(), vka_fence_last()))); im->usage = n->usage; im->bytes = n->bytes; im->w = n->w; im->h = n->h; im->levels = n->levels; im->base = 0;
     im->cflags = n->cflags; im->nvf = n->nvf; memcpy(im->vf, n->vf, sizeof im->vf); im->fl = n->fl; im->pool_fit = n->pool_fit;   // (the new image's format list, as img_storage_upgrade takes it)
     n->img = oi; n->m = om; n->views = ov; n->bytes = 0; g_img_bytes -= ob;
     if (im->holds) { n->zold = im->zold; im->zold = n; }   // (a holder may read im->img unlocked: the old image stays until it lets go, vka_tex_drop)
-    else vka_after(vka_fence_last() + 1, img_destroy, n);   // (after the submission being recorded, which may hold commands that read it)
+    else vka_after(vto_retire_fence(vka_retire_fence(), vka_fence_last()), img_destroy, n);   // (after the submission being recorded, which may hold commands that read it)
     im->soft = 0; g_soft_n--; g_soft_bytes -= im->soft_saved; g_soft_whole++;
     atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release);
     unsigned nid = redirty_ids(im);
@@ -2682,7 +2683,6 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
                 int k = 0; while (k < ns && !(seen[k].a == o->f.vk && seen[k].b == f.vk && seen[k].aw == o->d.width && seen[k].bw == t->d.width)) k++;
                 if (k < ns) continue;
                 if (ns < 64) { seen[ns].a = o->f.vk; seen[ns].b = f.vk; seen[ns].aw = o->d.width; seen[ns++].bw = t->d.width; }
-                uint64_t vka_frame(void);
                 VLOG("share miss: frame %llu mem %#llx: live image serial %llu VkFormat %d (bpb %u kind %d) target %d %ux%ux%u levels %u samples %u%s%s; new texture serial %llu VkFormat %d (bpb %u kind %d) target %d %ux%ux%u levels %u samples %u",
                      (unsigned long long)vka_frame(), (unsigned long long)t->mem, (unsigned long long)o->serial, o->f.vk, o->f.bpb, o->f.kind, o->d.target, o->d.width, o->d.height, o->d.depth, o->d.levels, o->d.samples,
                      o->gpu_owned ? " gpu-drawn" : "", img_pool_dead(o) ? " pool-dead" : "",
@@ -3057,7 +3057,7 @@ static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, 
     im->img = n->img;
     im->m = n->m;
     im->views = NULL;
-    MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)n, vka_fence_last() + 1));
+    MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)n, vto_retire_fence(vka_retire_fence(), vka_fence_last())));
     im->f = uf;
     im->usage = n->usage;
     im->cflags = n->cflags;
@@ -3093,7 +3093,7 @@ static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, 
         n->zold = im->zold;
         im->zold = n;
     } else {
-        vka_after(vka_retire_fence(), img_destroy, n);
+        vka_after(vto_retire_fence(vka_retire_fence(), vka_fence_last()), img_destroy, n);
     }
     if (old_img_out) *old_img_out = oi;
     if (old_vk_out) *old_vk_out = ovk;
@@ -3300,7 +3300,7 @@ static int upload_bcn_astc(vka_img *im, const tex_t *t, VkCommandBuffer *cbp, ui
                 }
                 int dr = vka_bcn_astc_dispatch(cb, d->format, src_s.buf, src_s.off, spiece,
                                                VK_NULL_HANDLE, 0, view, w, h, bx, 0, last_slice);
-                vka_after(vka_fence_last() + 1, astc_view_destroy, (void *)(uintptr_t)view);
+                vka_after(vto_retire_fence(vka_retire_fence(), vka_fence_last()), astc_view_destroy, (void *)(uintptr_t)view);
                 if (dr != 0) {
                     goto out;
                 }
@@ -4539,10 +4539,10 @@ static int img_swap_in(vka_img *im, vka_img *n, VkCommandBuffer cb) {
     vk.vkCmdCopyImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, n->img, VK_IMAGE_LAYOUT_GENERAL, nc, c);
     vka_barrier(cb);
     VkImage oi = im->img; vka_imem od = im->m; void *ov = im->views; uint64_t ob = im->bytes;
-    im->img = n->img; im->m = n->m; im->views = NULL; MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)n, vka_fence_last() + 1)); im->usage = n->usage; im->cflags = n->cflags; im->nvf = n->nvf; memcpy(im->vf, n->vf, sizeof im->vf); im->bytes = n->bytes; im->fl = n->fl;   // (the new image's list whole: its learned formats too, need among them)
+    im->img = n->img; im->m = n->m; im->views = NULL; MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)n, vto_retire_fence(vka_retire_fence(), vka_fence_last()))); im->usage = n->usage; im->cflags = n->cflags; im->nvf = n->nvf; memcpy(im->vf, n->vf, sizeof im->vf); im->bytes = n->bytes; im->fl = n->fl;   // (the new image's list whole: its learned formats too, need among them)
     n->img = oi; n->m = od; n->views = ov; n->bytes = ob; g_img_bytes -= ob;
     if (im->holds) { n->zold = im->zold; im->zold = n; }
-    else vka_after(vka_fence_last() + 1, img_destroy, n);
+    else vka_after(vto_retire_fence(vka_retire_fence(), vka_fence_last()), img_destroy, n);
     // Views made of the old image are gone with it: the recording memo (g_tgen) and the registered pool slots that name the image are made again
     atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release);
     int named = (int)redirty_ids(im);   // PEANUTS(upstream-candidate)
@@ -4773,7 +4773,7 @@ void vka_tex_slot_counts(uint64_t *writes, uint64_t *changes) { pthread_mutex_lo
 // Slot id of binding b will hold v: 1 = write it (another view than it holds, or not known yet), 0 = it holds v already. why: 1 a binding, 2 a submission's start
 static int slot_put_locked(int b, int id, VkImageView v, uint64_t serial, int why) {
     if (b < 0 || b > 2 || id <= 0 || !v) return v != VK_NULL_HANDLE;
-    const void *old = NULL; MEM_SH(if (v != g_null_view && !pn_mem_sh_use((uint64_t)(uintptr_t)v, vka_fence_last()) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime) && g_null_view) v = g_null_view);   // (a released image's view: the null view)
+    const void *old = NULL; MEM_SH(if (v != g_null_view && !pn_mem_sh_use((uint64_t)(uintptr_t)v, vka_retire_fence()) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime) && g_null_view) v = g_null_view);   // (a released image's view: the null view)
     if (!vkps_put(&g_sv[b], (uint32_t)id, (const void *)v, serial, &old)) return 0;
     if (old) vka_qtrace(QT_SLOT, (uint64_t)why, 0, (uint64_t)(uintptr_t)old, (uint32_t)b, (uint32_t)id, 0, 0, (const volatile void *)v);
     return 1;
@@ -4782,7 +4782,7 @@ static int slot_put_locked(int b, int id, VkImageView v, uint64_t serial, int wh
 // A shader's binding names the shape it samples (dim: SPIR-V Dim, array, multisample, sampled type): the view is made in that shape when the image allows it, else none
 static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage, vka_img **imo, VkFormat force, VkFormat *actual, vksm_stamp *stamp, vka_draw_source *source);   // PEANUTS
 static VkImageView checked_view(VkImageView v) {
-    MEM_SH(if (v && !pn_mem_sh_use((uint64_t)(uintptr_t)v, vka_fence_last()) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime)) v = VK_NULL_HANDLE);
+    MEM_SH(if (v && !pn_mem_sh_use((uint64_t)(uintptr_t)v, vka_retire_fence()) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime)) v = VK_NULL_HANDLE);
     return v;
 }
 VkImageView vka_tex_draw_source(int id, int sid, VkCommandBuffer cb, vka_draw_source *source) {
@@ -4826,7 +4826,7 @@ VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int sto
     if (storage || id <= 0 || id >= (1 << 20) || !TEX_LIVE_BOOL(tex_memo, 1)) { VkImageView v0 = id_view(id, cb, dim, storage, NULL, VK_FORMAT_UNDEFINED, actual, NULL, NULL); return checked_view(v0); }   // PEANUTS(upstream-candidate)
     vmemo *m = vm_slot(id, dim);
     if (vm_hit(m, id, dim)) {
-        uint64_t fence = vka_fence_last();
+        uint64_t fence = vka_retire_fence();
         MEM_SH(if (!pn_mem_sh_use((uint64_t)(uintptr_t)m->v, fence) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime)) { m->id = 0; return vka_tex_id_view_rec(id, cb, dim, storage, actual); });   // (a view of a released image: looked up again)
         if (m->im) {
             m->im->last_frame = vka_frame();
@@ -4838,7 +4838,7 @@ VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int sto
     }
     uint32_t gen = atomic_load_explicit(&g_tgen, memory_order_acquire), ver = g_tver ? atomic_load_explicit(&g_tver[id], memory_order_acquire) : 0;
     vksm_stamp stamp = {0}; VkFormat fmt = VK_FORMAT_UNDEFINED; vka_img *im = NULL; VkImageView v = id_view(id, cb, dim, 0, &im, VK_FORMAT_UNDEFINED, &fmt, &stamp, NULL);   // PEANUTS(upstream-candidate)
-    uint64_t fence = vka_fence_last();
+    uint64_t fence = vka_retire_fence();
     MEM_SH(if (v && !pn_mem_sh_use((uint64_t)(uintptr_t)v, fence) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime)) { m->id = 0; return VK_NULL_HANDLE; });
     if (im) {
         im->last_frame = vka_frame();
@@ -4876,7 +4876,7 @@ int vka_tex_id_premake_rec(int id, VkCommandBuffer cb, uint8_t dim, int dry, uin
     if (vm_hit(m, id, dim)) {
         if (m->im) {
             m->im->last_frame = vka_frame();
-            m->im->last_fence = vka_fence_last();
+            m->im->last_fence = vka_retire_fence();
             m->im->rec_fence = atomic_load_explicit(&g_recorded_fence, memory_order_acquire);
         }
         *p = (pmemo){sub, id, dim, ver, gen, m->stamp};
@@ -5194,7 +5194,7 @@ VkImageView vka_tex_alias_copy(int id, VkCommandBuffer cb, uint8_t dim, uint32_t
         }
         if (old.view || old.img) {
             csa_res *ev = malloc(sizeof *ev);
-            if (ev) { *ev = old; vka_after(vka_fence_last() + 1, csa_free, ev); }
+            if (ev) { *ev = old; vka_after(vto_retire_fence(vka_retire_fence(), vka_fence_last()), csa_free, ev); }
         }
         vka_img_barrier(cb, nw.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
         g_csa_k[slot] = want;

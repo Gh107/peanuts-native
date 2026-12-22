@@ -134,12 +134,12 @@ int rs_set_locked(vka_img *im, VkCommandBuffer cb, int up, int why, int self) {
     // one way found by reading: a region write's reference to an evicted image, whose memory this holder had taken; vka_tex.c rw_pend)
     n->refs = INT32_MAX / 2;
     VkImage oi = im->img; vka_imem om = im->m; void *ov = im->views; uint64_t ob = im->bytes; uint32_t ow = im->w, oh = im->h;
-    im->img = n->img; im->m = n->m; im->views = NULL; MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)n, vka_fence_last() + 1)); im->usage = n->usage; im->cflags = n->cflags; im->nvf = n->nvf; memcpy(im->vf, n->vf, sizeof im->vf); im->bytes = n->bytes; im->fl = n->fl;
+    im->img = n->img; im->m = n->m; im->views = NULL; MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)n, vto_retire_fence(vka_retire_fence(), vka_fence_last()))); im->usage = n->usage; im->cflags = n->cflags; im->nvf = n->nvf; memcpy(im->vf, n->vf, sizeof im->vf); im->bytes = n->bytes; im->fl = n->fl;
     im->w = n->w; im->h = n->h; im->pool_fit = n->pool_fit; im->rsc = (uint8_t)(up != 0);
     n->img = oi; n->m = om; n->views = ov; n->bytes = 0; n->w = ow; n->h = oh; g_img_bytes -= ob;
     if (om.z) vka_imem_zowned();   // (it left the zeroed memory it shared: the new image has its own)
     if (im->holds) { n->zold = im->zold; im->zold = n; }   // (a holder may have recorded commands that read the old image, or read im->img unlocked on the recording thread: it stays until they let go)
-    else vka_after(vka_fence_last() + 1, img_destroy, n);   // (after the submission being recorded, which holds the blit that reads it)
+    else vka_after(vto_retire_fence(vka_retire_fence(), vka_fence_last()), img_destroy, n);   // (after the submission being recorded, which holds the blit that reads it)
     if (locked) pthread_mutex_unlock(&vka_rs_mu);
     atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release);   // views of the old image are gone with it: the recording memo and the pool slots that name the image are made again
     redirty_ids(im);
