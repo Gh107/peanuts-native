@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Jump tables of `br x18` (`patch_nso.py` "Take the instruction table per function, find the windows and jump tables").
 //!
 //! A faithful port of the Python recognizers, on the same disassembler (Capstone 5): each one matches the instruction

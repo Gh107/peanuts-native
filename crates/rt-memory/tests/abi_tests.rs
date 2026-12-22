@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
 // The C ABI: null pointers answer safely, the lifetime table works through it, the strategy choice
 // follows the probes, and the checked-in header matches cbindgen.
 

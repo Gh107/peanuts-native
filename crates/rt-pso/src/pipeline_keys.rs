@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! NXVKPW lists use little-endian fields and 8-byte padded keys.
 //! The host accepts a complete prefix, while offline tools report truncation.
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! nvn-ir-gen [--check] [<repository root>]: writes the command IR's C header and Rust types from engine/gfx/nvn/ir/ops.toml.
 //! --check writes nothing and fails when a written file differs from what the schema gives.
 

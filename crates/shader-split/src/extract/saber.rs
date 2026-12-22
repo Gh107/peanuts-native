@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Saber `.sdc` shader caches, `PK`/`PKH\0` paired archives, and trueSKY `.nvn` extractors.
 
 use std::io::{Cursor, Read, Seek, SeekFrom};

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Resolve bindless compute images whose handles are at constant UBO byte offsets.
 use crate::{
     operands::instructions,

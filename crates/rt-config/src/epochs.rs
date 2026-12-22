@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Universal Epoch Gate registry and baseline window resolution across Vulkan, NVN, Host, and Packer.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};

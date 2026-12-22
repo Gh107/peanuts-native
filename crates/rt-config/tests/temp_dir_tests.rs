@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! `temp_dir`: a DM_TEMP folder the process cannot write to gives way to the app cache.
 
 use rt_config::temp_dir::resolve;

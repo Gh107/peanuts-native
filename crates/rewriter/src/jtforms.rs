@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! The `br x18` jump table forms of `patch_nso.py`, one function each, in the Python's own words and order of checks.
 //! Every Python `return None` is a `None` here; `insl` is the function's Capstone instruction table, `j` the index of the br.
 

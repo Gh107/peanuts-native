@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
 use rewriter::asm::decode_insn;
 use rewriter::{build_uncompressed_nso, load_module, lz4_block_decompress, parse_patches_tsv, rewrite_module, RewriteOptions, RewriteTarget};
 

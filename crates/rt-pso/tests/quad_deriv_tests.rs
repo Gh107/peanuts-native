@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! The quad-derivative rewrite, run: a small interpreter executes the rewritten module for the four pixels of a quad in step, so the
 //! test sees the value each corner reads and not only the instructions.
 

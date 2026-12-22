@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Generate the replay's operand layouts from Khronos spirv.core.grammar.json.
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
 // Image and view lifetime: what the Mali-G720 field crash needed (a view handed out after its image was
 // destroyed) cannot happen through the table, and nothing is destroyed before the last submission
 // that used it is done.

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //
 // Conformance judge: report model, scenarios.toml budgets and tracked rules,
 // known-failure TSV parsing, device state sidecars, verdicts and the repeat

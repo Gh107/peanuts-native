@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! PARC archive and SLLZ v1 stream extractors for GLSLC shader files.
 
 use std::collections::HashMap;

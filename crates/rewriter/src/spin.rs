@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Parallel ARM64 spin-wait detector and emitter (`patch_nso.py` + `rwspin.c`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};

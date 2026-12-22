@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Driver-agnostic GPU clock floor controller with smooth 60 Hz host-DCVS hysteresis.
 //!
 //! Keeps driver-specific transport capabilities behind [`PnGpuFloorBackend`] so

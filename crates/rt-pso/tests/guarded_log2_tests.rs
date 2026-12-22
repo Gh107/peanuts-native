@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 // guarded_log2: a log2 whose value only an exp2 inside a condition uses gets max(x, 0), once; one that something reads
 // whatever the condition says, one the guest clamps already and one no exp2 follows stay as they are.
 

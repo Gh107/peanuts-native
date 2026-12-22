@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Reads `engine/gfx/nvn/ir/ops.toml` (the command IR schema) and writes the C header and the Rust types from it.
 //! The layout of every payload is computed here with the C rules for the AArch64 ABI (a field at its alignment, the struct
 //! rounded up to its largest alignment) and written as asserts on both sides, so a compiler that disagrees stops the build.

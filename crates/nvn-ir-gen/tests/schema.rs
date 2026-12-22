@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
 use nvn_ir_gen::{Ir, SCHEMA_PATH, generate};
 use std::path::PathBuf;
 

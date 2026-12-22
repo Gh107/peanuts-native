@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! `pn_compat_load_kits`: the launcher's `DM_COMPAT_KITS` (the signed kits' fix tables, the game's kit first) into the fix table. Its own
 //! test binary: the fix table is one state per process.
 

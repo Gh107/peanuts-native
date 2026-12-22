@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! MonoGame `.zxnb` raw-DEFLATE XNB and `MGFX10` (`MGFX\x0a\x28`) shader extractors.
 
 use miniz_oxide::inflate::decompress_to_vec_with_limit;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Replace address-only Int64 values by the original pair of 32-bit words.
 use crate::{
     operands::{Ids, instructions},

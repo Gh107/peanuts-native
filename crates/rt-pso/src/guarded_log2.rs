@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! A `log2` that only a condition's `exp2` reads takes no negative operand, for Arm's driver.
 //!
 //! Guest shaders calculate `pow(x, p)` as `exp2(log2(x) * p)`, and the guest's compiler moves the `log2` in front of the

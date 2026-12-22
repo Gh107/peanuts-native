@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Warp shuffles inside a quad through fine derivatives, for a fragment stage without subgroup operations.
 //!
 //! The Adreno 650 reports subgroup operations in the compute stage only, on Qualcomm's driver and Turnip alike. The

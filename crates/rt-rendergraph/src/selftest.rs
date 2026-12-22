@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Device self-test command streams. Texture and program handles stay opaque.
 use rt_ir::*;
 use std::mem::MaybeUninit;

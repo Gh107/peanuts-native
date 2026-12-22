@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 #[path = "../examples/spv_operands.rs"]
 mod generator;
 #[path = "../src/layouts.rs"]

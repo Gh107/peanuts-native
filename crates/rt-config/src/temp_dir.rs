@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! The folder behind `DM_TEMP` (pipeline cache, prewarm list, guard, learned view formats, ...): the one the launcher
 //! names when the process can write there. A folder that exists but takes no file (one a previous installation of the
 //! app left with another owner) gives way to `$TMPDIR/pn-temp/<its last folder>`, the app's own cache, with one red

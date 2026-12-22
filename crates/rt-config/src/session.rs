@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Per-launch user/session context (`PnLaunchSession`) that stays outside `.pnk` game kits.
 
 use std::panic::catch_unwind;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 use shader_split::{
     ShaderCollector, ShaderStage, scan_blob, scan_reader,
     synth::{build_nvn_ctl, build_nvn_gfx_code},

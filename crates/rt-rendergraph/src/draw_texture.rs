@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! DrawTexture coverage and normalized source mapping, one axis at a time.
 
 #[repr(C)]

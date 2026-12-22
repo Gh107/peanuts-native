@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
 #![allow(clippy::missing_safety_doc)]
 
 #[cfg(any(

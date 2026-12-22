@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
 // The texture cache's limit and eviction policy, with the cases of the C test the rules had while
 // they were vka_texlimit.h (t_android_texlimit.c): the same inputs give the same answers, the simulated scenes keep their working set, and v0.3.1's limit (limit_031) stays
 // re-derived so "the fix changes the churn" remains an assertion.

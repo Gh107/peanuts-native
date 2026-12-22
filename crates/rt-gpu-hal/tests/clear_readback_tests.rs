@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 
 use rt_gpu_hal::{check_clear_readback, pn_gfx_clear_readback_check, rgba8_max_diff};
 

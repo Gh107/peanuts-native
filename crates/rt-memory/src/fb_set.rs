@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Conditional Frostbite reflection setting parser and live runtime applier (`DM_FB_SET`).
 //!
 //! Parses specs of the form `[<COND>?]<Class>.<Field>=<f|i|b|?>` (comma-separated),

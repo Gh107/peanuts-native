@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! `rt-config`: Single startup configuration boundary, atomic live controls, launch session,
 //! and Universal Epoch Gate resolution for Peanuts Native.
 

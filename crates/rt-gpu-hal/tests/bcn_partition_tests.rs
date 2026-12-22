@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! BC7 two-subset partitions, checked by decoding real mode 1 blocks.
 //! BC6H's two-region modes read the first 32 of the same table.
 

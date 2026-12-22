@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
 // Peanuts Native - Render Graph & Barrier Narrowing Runtime Crate
 // SPDX-License-Identifier: GPL-3.0-only
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! The x18 functions (`patch_nso.py` "Take the instruction table per function, find the windows and jump tables" and `analyse_fn`):
 //! exclusive windows, out-of-line retry blocks, `br x18` jump tables and tail calls, on Capstone's instruction table of each
 //! function, with the checks across functions done in the functions' order as the Python does them.

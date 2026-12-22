@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 
 /// Caller-provided warning sink. Library code only records warnings here; the
 /// CLI binary decides where and when to print them.

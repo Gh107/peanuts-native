@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 // Pixel comparison for the gfx.clear.readback conformance scenario: RGBA8
 // clear colours read back from an RGBA8 target, checked per channel.
 

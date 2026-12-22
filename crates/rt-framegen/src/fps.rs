@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Launcher overlay counters. The present thread (or serialized guest queues)
 //! owns the window. Only the published values are read by other threads.
 use std::io::Write;

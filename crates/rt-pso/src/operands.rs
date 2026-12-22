@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 use crate::layouts::{OPS, PARAMS};
 
 pub(crate) fn instructions(mut words: &[u32]) -> impl Iterator<Item = &[u32]> {

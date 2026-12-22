@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Single-disk ZIP32. Walk the central directory and read one member at a time.
 use super::{ShaderCollector, SplitError, bad, scan_blob_inner};
 use std::collections::BTreeMap;

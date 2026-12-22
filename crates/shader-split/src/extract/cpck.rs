@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! CPCK v10 shader caches. Other CPCK files can be unrelated lookup tables.
 use super::{
     ExtractedShader, GFX_MAGIC, ShaderCollector, ShaderStage, SplitError, bad, check_shader,

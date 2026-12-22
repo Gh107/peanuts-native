@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Pure-Rust pipeline helpers for synchronous miss classification and first-frame
 //! power-of-two square colour atlas detection (`DM_VK_PSO_FIRST_ATLAS`).
 

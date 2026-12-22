@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! The launcher sets the game's environment after the host started (`nxhost_env_changed` → `pn_rt_env_refresh`): a
 //! string table read before that follows the new values, DM_TEMP's writable folder included.
 

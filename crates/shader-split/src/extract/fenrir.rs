@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! HSPK/KSPP v4 shader packages and `NSGZ    ` gzip-wrapped BNSH blob extractors.
 
 use std::collections::HashSet;

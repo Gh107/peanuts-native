@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! MOD0 `.eh_frame_hdr` / FDE parser and parallel data-block detector (`nso_code.py`).
 
 use rayon::prelude::*;

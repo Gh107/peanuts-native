@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 
 use conformance::judge::{VerdictRow, desktop_passed, format_counts, format_host_row};
 use serde::Deserialize;

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
 // The texture cache's shadow: the events of a well-behaved cache count no difference, and each
 // kind of lifetime mistake is counted where it happens.
 

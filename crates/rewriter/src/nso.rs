@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! NSO0 / NRO0 loader, validator, pure-Rust LZ4 block decompressor, and synthetic NSO builder.
 
 use sha2::{Digest, Sha256};

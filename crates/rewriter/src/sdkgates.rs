@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Observation gates found by the SDK's own symbols in any build (`patch_nso.py` "Address regions" and StandardAllocator's gates):
 //! VammManager::AllocateAddressRegion's entry and its one store of the new region's address, VammManager::FreeAddressRegion's entry, and
 //! both StandardAllocator::Initialize overloads' entries. A module that defines none of them gets none.

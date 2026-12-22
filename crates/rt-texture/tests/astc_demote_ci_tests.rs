@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Wave 19C regression tests covering BC4/BC5 UNORM ASTC eligibility, SNORM exclusion,
 //! writeback planning edge cases, and the per-address demote blacklist transition contract
 //! mirrored from `engine/gfx/vk_android/vka_tex.c`.

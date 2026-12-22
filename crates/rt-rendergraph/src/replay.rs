@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Mesh look-ahead boundaries and replay counters, owned by the replay thread.
 use rt_ir::*;
 use std::fmt::Write;

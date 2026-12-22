@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Cross-checks `engine/gfx/nvn/nvn_capture.c` (`cap_rec_fields`) against the command IR schema
 //! (`engine/gfx/nvn/ir/ops.toml`) and generated `PTR_FIELDS` table in `crates/rt-ir/src/gen.rs`.
 //!

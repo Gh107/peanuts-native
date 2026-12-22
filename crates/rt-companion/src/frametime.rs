@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! One present-thread writer, concurrent graph readers. Publish each interval
 //! before its count. A reader racing a wrap may see a newer sample in that slot.
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};

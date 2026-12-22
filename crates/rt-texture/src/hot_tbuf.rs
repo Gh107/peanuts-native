@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Adaptive write-protection bypass for hot CPU-written texel buffers and linear textures.
 //!
 //! Dynamic buffers overwritten by the game CPU every frame trigger hundreds of

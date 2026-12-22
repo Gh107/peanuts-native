@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Typed Core Policy enums, subsystem configs, and immutable `PnEngineConfig` snapshot.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};

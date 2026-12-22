@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Single-boundary startup parsers (`std::env` + `runtime.toml`) inside `rt-config`.
 //!
 //! `crates/rt-config` is the ONLY runtime crate permitted to read environment variables.

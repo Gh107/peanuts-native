@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //
 // Value helpers for judgement reasons, scenario checks and diagnostics.
 
