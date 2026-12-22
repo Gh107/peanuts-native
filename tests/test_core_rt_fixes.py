@@ -381,7 +381,7 @@ class CoreRtStructuralTests(unittest.TestCase):
         self.assertIn("vka_hal_no_midpass_split()", exec_c)
         self.assertIn("pn_pso_dual_src_alloc", shader_c)
         self.assertIn("vka_shader_has_dual", shader_c)
-        self.assertIn("vka_shader_has_dual((vka_shader *)fs)", draw_c)
+        self.assertIn("return variant == PN_VKB_FS_DUAL && vka_shader_has_dual(fs);", draw_c)   # asked by crates/rt-vk-backend/src/key.rs
 
         compile_db = ROOT / "app/.cxx/RelWithDebInfo/1b411p47/arm64-v8a/compile_commands.json"
         if not compile_db.exists():
@@ -407,17 +407,10 @@ class CoreRtStructuralTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, f"{target} failed:\n{res.stderr}")
 
     def test_depth_compare_op_always_when_depth_test_disabled(self) -> None:
+        # the rule and its cases: crates/rt-vk-backend/src/dynamic.rs without_a_depth_test_the_comparison_always_holds
         draw_c = (ROOT / "engine/gfx/vk_android/vka_draw.c").read_text(encoding="utf-8")
-        m = re.search(
-            r"uint32_t dt_on = \(uint32_t\)\(hd && d->ds\.dt\);.*?DY_SET1\(dc,\s*dc_op,",
-            draw_c,
-            re.DOTALL,
-        )
-        self.assertIsNotNone(m, "dt_on / dc_op guard missing in vka_draw.c")
-        block = m.group(0)
-        self.assertIn("!dt_on && DRAW_LIVE_I32(depth_off_op, -1) != 0 ? (uint32_t)VK_COMPARE_OP_ALWAYS", block)   # DM_VK_DEPTH_OFF_OP=0: the game's op
-        self.assertIn("DY_SET1(dt, dt_on,", block)
-        self.assertIn("DY_SET1(dw, (uint32_t)(dt_on && d->ds.dw),", block)
+        self.assertEqual(len(re.findall(r"\bvkCmdSetDepthCompareOp\(", draw_c)), 1)
+        self.assertIn("if (m & PN_VKB_DYN_DEPTH_OP) vk.vkCmdSetDepthCompareOp(g_cb, DY.dc);", draw_c)
 
     def test_nvn_bind_program_host_arena_and_cb_enabled(self) -> None:
         rec_c = (ROOT / "engine/gfx/nvn/nvn_record.c").read_text(encoding="utf-8")

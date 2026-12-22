@@ -11,3 +11,6 @@ crate-type = ["rlib"]
 
 [dependencies]
 rt-config = { path = "../rt-config" }
+rt-gpu-hal = { path = "../rt-gpu-hal" }
+rt-ir = { path = "../rt-ir" }
+rt-rendergraph = { path = "../rt-rendergraph" }

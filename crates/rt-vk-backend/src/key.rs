@@ -1,0 +1,502 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! A draw's pipeline key: the state Vulkan cannot set dynamically here, from the NVN state, the pass and the pixel shader.
+//!
+//! The key's bytes are compared, hashed and stored in the prewarm list (`vka_gkey.h`), so a change of any value here makes
+//! other pipelines and leaves a device's list useless.
+
+use crate::diag;
+use crate::facts::*;
+use crate::state::{Blend, Color, PnVkbState, Polygon};
+use rt_rendergraph::draw_texture::pn_rg_topology_class;
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+
+/// The first part of `vka_gkey` (`vka_gkey.h`), written in place: what does not come from the vertex input.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnVkbKey {
+    pub cfmt: [u32; 8],
+    pub dfmt: u32,
+    pub sfmt: u32,
+    pub ncolor: u8,
+    pub samples: u8,
+    pub topo: u8,
+    pub poly_mode: u8,
+    pub depth_clamp: u8,
+    pub a2c: u8,
+    pub logic_en: u8,
+    pub logic_op: u8,
+    pub gl_depth: u8,
+    pub fs_variant: u8,
+    pub alpha_func: u8,
+    pub gs_fx: u8,
+    pub vin_u: u32,
+    pub vin_s: u32,
+    pub patch_cp: u8,
+    pub pad_tess: [u8; 3],
+    pub tex_u: [u64; 5],
+    pub tex_s: [u64; 5],
+    pub att: [PnVkbKeyBlend; 8],
+}
+
+/// One colour target's blend state and write mask in a [`PnVkbKey`], as `VkBlendFactor` and `VkBlendOp`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnVkbKeyBlend {
+    pub en: u8,
+    pub src: u8,
+    pub dst: u8,
+    pub op: u8,
+    pub srca: u8,
+    pub dsta: u8,
+    pub opa: u8,
+    pub mask: u8,
+}
+
+/// The pixel shader's module in [`PnVkbKey::fs_variant`]: the library's base module (`DMSH_VK_MOD_BASE`).
+pub const PN_VKB_FS_BASE: u8 = 0;
+/// Every colour output as an unsigned integer vector (`DMSH_VK_MOD_UINT`).
+pub const PN_VKB_FS_UINT: u8 = 1;
+/// The outputs of its `uint_mask` as unsigned integer vectors (`DMSH_VK_MOD_UINT_MIXED`).
+pub const PN_VKB_FS_UINT_MIXED: u8 = 2;
+/// Output 1 as the second blend source (`DMSH_VK_MOD_DUAL`).
+pub const PN_VKB_FS_DUAL: u8 = 3;
+/// The base module with float outputs retyped for integer targets (`VKA_FS_RETYPE`).
+pub const PN_VKB_FS_RETYPE: u8 = 4;
+
+/// `DMSH_VK_TYPE_*`: how a shader writes an output, and how a target takes it.
+const FLOAT: u32 = 0;
+const SINT: u32 = 1;
+const UINT: u32 = 2;
+
+const NVN_ZERO: u32 = 1;
+const NVN_ONE: u32 = 2;
+const NVN_SRC_ALPHA: u32 = 5;
+
+/// `NVN_LOGIC_OP_COPY`.
+const NVN_LOGIC_COPY: u32 = 3;
+
+const VK_ZERO: u8 = 0;
+const VK_ONE: u8 = 1;
+const VK_ADD: u8 = 0;
+
+/// An NVN blend function as `VkBlendFactor`. One NVN does not have is ONE.
+const fn blend_factor(func: usize) -> u8 {
+    match func {
+        1 => VK_ZERO,
+        3 | 4 => func as u8 - 1,               // source colour
+        5 | 6 => func as u8 + 1,               // source alpha
+        7 | 8 => func as u8 + 1,               // target alpha
+        9 | 10 => func as u8 - 5,              // target colour
+        11 => 14,                              // source alpha saturated
+        0x10..=0x13 => func as u8 - 0x10 + 15, // second source
+        0x61..=0x64 => func as u8 - 0x61 + 10, // constant
+        _ => VK_ONE,
+    }
+}
+
+/// [`blend_factor`] of every value the state's 7 bits hold: a draw looks up four for each target that blends.
+static BLEND_FACTORS: [u8; 128] = {
+    let mut factors = [0; 128];
+    let mut func = 0;
+    while func < factors.len() {
+        factors[func] = blend_factor(func);
+        func += 1;
+    }
+    factors
+};
+
+/// An NVN blend equation as `VkBlendOp`. One NVN does not have is ADD.
+fn blend_op(equation: u32) -> u8 {
+    match equation {
+        1..=5 => equation as u8 - 1,
+        _ => VK_ADD,
+    }
+}
+
+/// The blend function reads the pixel shader's second output.
+fn is_second_source(func: u32) -> bool {
+    func & !3 == 0x10
+}
+
+/// The blend function with a second source that is zero.
+fn without_second_source(func: u32) -> u32 {
+    match func {
+        0x10 | 0x12 => NVN_ZERO,
+        0x11 | 0x13 => NVN_ONE,
+        _ => func,
+    }
+}
+
+/// Factors and equations of a target.
+struct Mix {
+    /// Source and destination colour, source and destination alpha.
+    factors: [u32; 4],
+    equations: [u32; 2],
+}
+
+impl Mix {
+    /// A target's blend state, with an advanced blend mode as fixed-function factors where there are some: the Porter-Duff
+    /// modes with uncorrelated overlap (`nvn_mtl.m` `adv_blend`).
+    fn of(blend: Blend) -> Self {
+        const Z: u32 = NVN_ZERO;
+        const O: u32 = NVN_ONE;
+        const SA: u32 = NVN_SRC_ALPHA;
+        const ISA: u32 = 6;
+        const DA: u32 = 7;
+        const IDA: u32 = 8;
+        let asked = Mix {
+            factors: blend.factors(),
+            equations: blend.equations(),
+        };
+        let mode = blend.advanced();
+        if mode == 0 {
+            return asked;
+        }
+        let mut factors = match mode {
+            0x05 => [Z, Z, Z, Z],         // zero
+            0x06 => [O, Z, O, Z],         // source
+            0x07 => [Z, O, Z, O],         // destination
+            0x08 => [O, ISA, O, ISA],     // source over
+            0x09 => [IDA, O, IDA, O],     // destination over
+            0x0a => [DA, Z, DA, Z],       // source in
+            0x0b => [Z, SA, Z, SA],       // destination in
+            0x0c => [IDA, Z, IDA, Z],     // source out
+            0x0d => [Z, ISA, Z, ISA],     // destination out
+            0x0e => [DA, ISA, Z, O],      // source atop
+            0x0f => [IDA, SA, O, Z],      // destination atop
+            0x10 => [IDA, ISA, IDA, ISA], // xor
+            0x11..=0x13 => [O, O, O, O],  // plus, clamped, clamped alpha
+            _ => [0; 4],
+        };
+        let straight = blend.not_premultiplied();
+        if factors[0] == 0 || blend.overlap() != 0 || (straight && !matches!(factors[0], O | Z)) {
+            static SAID: AtomicI32 = AtomicI32::new(0);
+            diag::red_once(&SAID, || {
+                format!(
+                    "advanced blend mode {mode:#x} has no fixed-function equivalent: the state's blend functions are used"
+                )
+            });
+            return asked;
+        }
+        if straight && factors[0] == O {
+            factors[0] = SA;
+        }
+        Mix {
+            factors,
+            equations: [1, 1],
+        }
+    }
+
+    fn reads_second_source(&self) -> bool {
+        self.factors.iter().any(|func| is_second_source(*func))
+    }
+
+    fn key(&self, mask: u8) -> PnVkbKeyBlend {
+        let [src, dst, srca, dsta] = self.factors.map(|func| BLEND_FACTORS[func as usize & 127]);
+        let [op, opa] = self.equations.map(blend_op);
+        PnVkbKeyBlend {
+            en: 1,
+            src,
+            dst,
+            op,
+            srca,
+            dsta,
+            opa,
+            mask,
+        }
+    }
+}
+
+/// The colour targets of a pass, a bit each.
+#[derive(Default)]
+struct Targets {
+    all: u32,
+    uint: u32,
+    sint: u32,
+}
+
+/// The pixel shader.
+struct Pixel<'a> {
+    f: &'a PnVkbFacts,
+}
+
+impl Pixel<'_> {
+    fn has(&self, variant: u8, uint: u32, sint: u32) -> bool {
+        // SAFETY: the replay's callback, for the shader it gave.
+        self.f
+            .module
+            .is_some_and(|f| unsafe { f(self.f.shader, variant, uint, sint) })
+    }
+
+    fn output(&self, target: usize) -> u32 {
+        u32::from(self.f.fout_types) >> (2 * target) & 3
+    }
+
+    /// The module it runs as (`peanuts-docs/development/android/SHADERS.md` "Variants"). The alpha test is a specialization
+    /// constant of the base in every variant.
+    fn variant(&self, targets: &Targets, state: &PnVkbState) -> u8 {
+        if self.f.flags & PN_VKB_DRAW_FRAG_MOVED != 0 {
+            return PN_VKB_FS_BASE; // its moved inputs are in no other module, and it writes no colour
+        }
+        let written = u32::from(self.f.fout_mask);
+        let (uint, sint) = (targets.uint & written, targets.sint & written);
+        if uint != 0 {
+            if uint == targets.all & written && self.has(PN_VKB_FS_UINT, 0, 0) {
+                return PN_VKB_FS_UINT;
+            }
+            if uint == u32::from(self.f.uint_mask) && self.has(PN_VKB_FS_UINT_MIXED, 0, 0) {
+                return PN_VKB_FS_UINT_MIXED;
+            }
+        }
+        if Color(state.color).blends(0)
+            && self.f.flags & PN_VKB_DRAW_DUAL_SRC != 0
+            && Mix::of(Blend(state.blend[0])).reads_second_source()
+            && self.has(PN_VKB_FS_DUAL, 0, 0)
+        {
+            return PN_VKB_FS_DUAL;
+        }
+        // The library has an UINT module only for outputs made of integer bits or constants. Another float output into an
+        // integer target is the base module with it retyped as the integer vector of its bits, which is what the hardware
+        // writes. A module the rewrite refuses is not used: those targets are then not written. The UINT_MIXED and DUAL
+        // modules are kept as they are, and a float output there into another integer target stays unwritten (open)
+        let floats = bits(uint | sint).filter(|target| self.output(*target) == FLOAT);
+        let floats = floats.fold(0, |floats, target| floats | 1 << target);
+        if floats != 0 && self.has(PN_VKB_FS_RETYPE, uint & floats, sint & floats) {
+            return PN_VKB_FS_RETYPE;
+        }
+        PN_VKB_FS_BASE
+    }
+
+    /// How `variant` writes a target of `class`.
+    fn output_of(&self, variant: u8, target: usize, class: u32) -> u32 {
+        let mixed = self.f.uint_mask >> target & 1 != 0;
+        match (variant, self.output(target)) {
+            (PN_VKB_FS_UINT, _) => UINT,
+            (PN_VKB_FS_UINT_MIXED, _) if mixed => UINT,
+            (PN_VKB_FS_RETYPE, FLOAT) => class,
+            (_, output) => output,
+        }
+    }
+
+    /// The shader writes the target as the class it has. Vulkan leaves a mismatch undefined, so such a target is not
+    /// written: SINT targets have no library variant.
+    fn fits(&self, variant: u8, target: usize, class: u32) -> bool {
+        let output = self.output_of(variant, target, class);
+        if output != class {
+            static SAID: AtomicI32 = AtomicI32::new(0);
+            diag::red(&SAID, 4, || {
+                let name = |class| ["float", "sint", "uint"][(class as usize).min(2)];
+                format!(
+                    "fragment shader {:016x} writes a {} output to a {} target {target}: that target is not written",
+                    self.f.frag,
+                    name(output),
+                    name(class)
+                )
+            });
+        }
+        output == class
+    }
+}
+
+/// The bits set in `mask`, below 8.
+fn bits(mask: u32) -> impl Iterator<Item = usize> {
+    let mut left = mask as u8;
+    std::iter::from_fn(move || {
+        let at = (left != 0).then(|| left.trailing_zeros() as usize & 7);
+        left &= left.wrapping_sub(1);
+        at
+    })
+}
+
+/// Blending that means the source: ONE, ZERO with ADD.
+fn is_copy(k: &PnVkbKeyBlend) -> bool {
+    [k.src, k.dst, k.op, k.srca, k.dsta, k.opa]
+        == [VK_ONE, VK_ZERO, VK_ADD, VK_ONE, VK_ZERO, VK_ADD]
+}
+
+fn fill(k: &mut PnVkbKey, f: &PnVkbFacts, pass: &PnVkbPass, state: &PnVkbState) {
+    let has = |flag| f.flags & flag != 0;
+    let (poly, color) = (Polygon(state.poly), Color(state.color));
+    k.ncolor = pass.ncolor as u8;
+    k.samples = pass.samples as u8;
+    k.dfmt = pass.df;
+    k.sfmt = pass.sf;
+    k.topo = if has(PN_VKB_DRAW_MESH) {
+        0
+    } else {
+        pn_rg_topology_class(f.topology) as u8
+    };
+    k.patch_cp = if f.topology == VK_PATCH_LIST {
+        state.patch as u8
+    } else {
+        0
+    };
+    k.poly_mode = match poly.mode() {
+        NVN_POLYGON_LINE if has(PN_VKB_DRAW_FILL_LINES) => 1, // VK_POLYGON_MODE_LINE
+        NVN_POLYGON_POINT if has(PN_VKB_DRAW_FILL_LINES) => 2, // VK_POLYGON_MODE_POINT
+        _ => 0,
+    };
+    k.depth_clamp = u8::from(state.depth_clamp != 0 && has(PN_VKB_DRAW_DEPTH_CLAMP));
+    k.a2c = u8::from(state.ms[2] != 0);
+    if color.logic_op() != NVN_LOGIC_COPY && has(PN_VKB_DRAW_LOGIC_OP) {
+        k.logic_en = 1;
+        k.logic_op = color.logic_op() as u8;
+    }
+    k.gl_depth = u8::from(!has(PN_VKB_DRAW_DEPTH_ZERO));
+    k.gs_fx = u8::from(has(PN_VKB_DRAW_GS_CLAIM));
+    let mut targets = Targets::default();
+    let formats = pass.cf.iter().zip(&pass.ckind).zip(&mut k.cfmt);
+    for (i, ((format, kind), cfmt)) in formats.take(pass.ncolor as usize).enumerate() {
+        let used = u32::from(*format != 0) << i;
+        *cfmt = *format;
+        targets.all |= used;
+        targets.uint |= if *kind == 1 { used } else { 0 };
+        targets.sint |= if *kind == 2 { used } else { 0 };
+    }
+    // with the rasterizer off no pixel shader runs and nothing is written: the masks stay 0
+    if f.shader.is_null() {
+        return;
+    }
+    let pixel = Pixel { f };
+    let variant = pixel.variant(&targets, state);
+    k.fs_variant = variant;
+    if has(PN_VKB_DRAW_ALPHA_TEST) && color.alpha_func() != NVN_ALWAYS {
+        k.alpha_func = color.alpha_func() as u8;
+    }
+    let mut second_source_zero = false;
+    // a target the shader does not write stays as it was, as on Maxwell
+    for target in bits(targets.all & u32::from(f.fout_mask)) {
+        let class = match pass.ckind[target] {
+            1 => UINT,
+            2 => SINT,
+            _ => FLOAT,
+        };
+        if !pixel.fits(variant, target, class) {
+            continue;
+        }
+        let mask = (state.chmask >> (4 * target) & 0xf) as u8;
+        // and so do the components of an output it does not write
+        let plain = PnVkbKeyBlend {
+            mask: mask & f.fcomp[target],
+            ..Default::default()
+        };
+        k.att[target] = plain;
+        if color.blends(target as u32) && class == FLOAT {
+            let mut mix = Mix::of(Blend(state.blend[target]));
+            if variant != PN_VKB_FS_DUAL && mix.reads_second_source() {
+                second_source_zero = true;
+                mix.factors = mix.factors.map(without_second_source);
+            }
+            let blended = mix.key(mask);
+            // ONE, ZERO with ADD means the source, but on Adreno ZERO times a NaN in the target is NaN, so a NaN once in a
+            // target outlives every such copy over it (Ori and the Will of the Wisps' characters on Qualcomm's driver:
+            // magenta blocks). Drawn without blending the target takes the source, and the key is an unblended target's,
+            // so the pipelines are shared. DM_VK_BLEND_COPY=0 (live): blended as the game asks
+            // (peanuts-docs/reference/rendering.md, "A NaN kept in a target by ONE, ZERO blending")
+            let copies = f.live().is_none_or(|l| l.blend_copy.load(Relaxed));
+            if !(copies && is_copy(&blended)) {
+                k.att[target] = blended;
+            }
+        }
+    }
+    if second_source_zero {
+        static SAID: AtomicI32 = AtomicI32::new(0);
+        diag::red(&SAID, 16, || {
+            format!(
+                "fragment shader {:016x}: a SRC1 blend factor with no dual-source module (MOD_DUAL; add its key to the profile's dual_want.tsv) or no dualSrcBlend: the second source reads as zero",
+                f.frag
+            )
+        });
+    }
+}
+
+/// Fills a draw's key, zeroed but for `tex_u` and `tex_s`, up to its vertex input.
+///
+/// # Safety
+///
+/// `k` points to the key, `f` to the draw's facts with a valid pass and state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_key(k: *mut PnVkbKey, f: *const PnVkbFacts) {
+    // SAFETY: as documented.
+    unsafe {
+        let f = &*f;
+        fill(&mut *k, f, &*f.pass, &*f.state);
+    }
+}
+
+// What the C made of 300,000 draws is compared in tests/c_state.rs.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::c_void;
+
+    fn key(d: &mut Draw) -> PnVkbKey {
+        let mut k = PnVkbKey::default();
+        // SAFETY: valid pointers.
+        unsafe { pn_vkb_key(&mut k, &d.facts()) };
+        k
+    }
+
+    #[test]
+    fn every_blend_function_has_its_factor() {
+        let nvn = [
+            1, 2, 3, 4, 9, 10, 5, 6, 7, 8, 0x61, 0x62, 0x63, 0x64, 0xb, 0x10, 0x11, 0x12, 0x13,
+        ];
+        assert_eq!(
+            nvn.map(|func| BLEND_FACTORS[func]).as_slice(),
+            (0..19).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            [0, 12, 0x14, 0x60, 0x65, 0x7f].map(|func| BLEND_FACTORS[func]),
+            [1; 6]
+        );
+        assert_eq!([0, 1, 2, 3, 4, 5, 6].map(blend_op), [0, 0, 1, 2, 3, 4, 0]);
+    }
+
+    #[test]
+    fn a_target_blended_one_zero_is_a_copy_and_drawn_without_blending() {
+        let mut d = Draw::new();
+        let plain = key(&mut d);
+        d.state.color |= 1;
+        assert_eq!(key(&mut d), plain, "ONE, ZERO with ADD: the same pipeline");
+        d.live.blend_copy.store(false, Relaxed);
+        let asked = key(&mut d);
+        assert_eq!(
+            (asked.att[0].en, asked.att[0].src, asked.att[0].dst),
+            (1, 1, 0)
+        );
+        // SRC_ALPHA, ONE_MINUS_SRC_ALPHA is no copy
+        d.live.blend_copy.store(true, Relaxed);
+        d.state.blend[0] = 5 << 3 | 6 << 10 | 2 << 17 | 1 << 24 | 1 << 31 | 1 << 34;
+        let blended = key(&mut d);
+        assert_eq!(
+            (blended.att[0].en, blended.att[0].src, blended.att[0].dst),
+            (1, 6, 7)
+        );
+    }
+
+    #[test]
+    fn a_float_output_is_retyped_for_an_integer_target_or_not_written() {
+        unsafe extern "C" fn none(_: *mut c_void, _: u8, _: u32, _: u32) -> bool {
+            false
+        }
+        let mut d = Draw::new();
+        d.pass.ckind[0] = 2;
+        let k = key(&mut d);
+        assert_eq!((k.fs_variant, k.att[0].mask), (PN_VKB_FS_RETYPE, 0xf));
+        d.facts.module = Some(none);
+        let k = key(&mut d);
+        assert_eq!((k.fs_variant, k.att[0].mask), (PN_VKB_FS_BASE, 0));
+    }
+
+    #[test]
+    fn with_the_rasterizer_off_nothing_is_written() {
+        let mut d = Draw::new();
+        d.facts.shader = std::ptr::null_mut();
+        d.state.color |= 1;
+        let k = key(&mut d);
+        assert_eq!(k.att, [PnVkbKeyBlend::default(); 8]);
+        assert_eq!((k.cfmt[0], k.dfmt, k.ncolor), (37, 126, 1));
+    }
+}

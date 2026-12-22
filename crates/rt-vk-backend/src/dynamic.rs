@@ -1,0 +1,569 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! A draw's dynamic state: what Vulkan is told apart from the pipeline, and which of it the command buffer holds already.
+//!
+//! [`pn_vkb_dyn_draw`] makes all of it in one call and answers which parts to set; the replay makes those Vulkan calls, in
+//! the order of the `PN_VKB_DYN_*` bits, from the values in [`PnVkbDyn`].
+
+use crate::diag;
+use crate::facts::*;
+use crate::state::{DepthStencil, PnVkbState, Polygon};
+use rt_gpu_hal::pn_hal_depth_eq;
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+
+pub const PN_VKB_DYN_VIEWPORT: u32 = 1;
+pub const PN_VKB_DYN_SCISSOR: u32 = 2;
+pub const PN_VKB_DYN_CULL: u32 = 4;
+pub const PN_VKB_DYN_FRONT: u32 = 8;
+pub const PN_VKB_DYN_TOPOLOGY: u32 = 0x10;
+pub const PN_VKB_DYN_DEPTH_TEST: u32 = 0x20;
+pub const PN_VKB_DYN_DEPTH_WRITE: u32 = 0x40;
+pub const PN_VKB_DYN_DEPTH_OP: u32 = 0x80;
+pub const PN_VKB_DYN_DEPTH_BOUNDS: u32 = 0x100;
+pub const PN_VKB_DYN_STENCIL_TEST: u32 = 0x200;
+pub const PN_VKB_DYN_STENCIL_OP: u32 = 0x400;
+/// The compare masks, the write masks and the references.
+pub const PN_VKB_DYN_STENCIL_MASK: u32 = 0x800;
+pub const PN_VKB_DYN_BIAS_TEST: u32 = 0x1000;
+pub const PN_VKB_DYN_BIAS: u32 = 0x2000;
+pub const PN_VKB_DYN_DISCARD: u32 = 0x4000;
+pub const PN_VKB_DYN_BLEND: u32 = 0x8000;
+pub const PN_VKB_DYN_LINE_WIDTH: u32 = 0x10000;
+pub const PN_VKB_DYN_RESTART: u32 = 0x20000;
+pub const PN_VKB_DYN_FEEDBACK: u32 = 0x40000;
+/// The calls to make.
+pub const PN_VKB_DYN_CALLS: u32 = 0x7ffff;
+/// Nothing is inside the scissor: the draw ends here, with only the viewport set.
+pub const PN_VKB_DYN_NOTHING: u32 = 0x4000_0000;
+/// The draw samples the depth it writes: the pass is a depth feedback loop from here on (`R.dloop`).
+pub const PN_VKB_DYN_DEPTH_LOOP: u32 = 0x8000_0000;
+
+/// `VK_IMAGE_ASPECT_COLOR_BIT`, `VK_IMAGE_ASPECT_DEPTH_BIT`.
+const COLOR: u32 = 1;
+const DEPTH: u32 = 2;
+/// `VK_COMPARE_OP_ALWAYS`.
+const VK_ALWAYS: u32 = 7;
+/// No value of a state: the next draw sets it.
+const FORGOTTEN: u32 = !0;
+
+/// The dynamic state the command buffer holds: each draw sets only what changed (all of it is some 25 states a draw).
+///
+/// It is valid from the first draw of a submission until something else binds a graphics pipeline with static state (the
+/// masked stencil clear: `vka_dyn_invalidate`) or the submission ends. Every graphics pipeline of the draws has the same
+/// dynamic states (`vka_pso.c`), so binding one keeps them, except a mesh pipeline, which has no topology or primitive
+/// restart: they are forgotten after one.
+#[repr(C)]
+pub struct PnVkbDyn {
+    pub valid: i32,
+    /// The bound `VkPipeline`: the replay's own.
+    pub pipe: *mut c_void,
+    /// `VkViewport`.
+    pub vp: [f32; 6],
+    pub sc: PnVkbRect,
+    pub cull: u32,
+    pub ff: u32,
+    pub topo: u32,
+    pub dt: u32,
+    pub dw: u32,
+    pub dc: u32,
+    pub dbt: u32,
+    pub stt: u32,
+    pub dbe: u32,
+    pub rd: u32,
+    pub pr: u32,
+    /// The front face's stencil operations (fail, pass, depth fail) and comparison, then the back face's.
+    pub sop: [u32; 8],
+    /// Compare masks, write masks and references, the front face's first.
+    pub smask: [u32; 6],
+    /// The aspects announced as a feedback loop.
+    pub fbl: u32,
+    /// The depth bias: constant, clamp, slope.
+    pub db: [f32; 3],
+    pub bc: [f32; 4],
+    /// The pixel shaders that announced a feedback loop, each logged once.
+    pub loops: [u64; 16],
+    pub nloops: u32,
+}
+
+/// Takes a value the command buffer holds; its bit when Vulkan has to be told.
+fn set<T: PartialEq>(all: bool, held: &mut T, value: T, bit: u32) -> u32 {
+    if !all && *held == value {
+        return 0;
+    }
+    *held = value;
+    bit
+}
+
+/// [`set`] for floats, which are the same when their bits are: a NaN is, -0 and 0 are not.
+fn set_floats<const N: usize>(all: bool, held: &mut [f32; N], value: [f32; N], bit: u32) -> u32 {
+    if !all && held.map(f32::to_bits) == value.map(f32::to_bits) {
+        return 0;
+    }
+    *held = value;
+    bit
+}
+
+/// An NVN comparison as `VkCompareOp`; one NVN does not have always holds.
+fn compare_op(func: u32) -> u32 {
+    if (1..=8).contains(&func) {
+        func - 1
+    } else {
+        VK_ALWAYS
+    }
+}
+
+/// An NVN stencil operation as `VkStencilOp`; one NVN does not have keeps the value.
+fn stencil_op(op: u32) -> u32 {
+    if (1..=8).contains(&op) { op - 1 } else { 0 }
+}
+
+/// The viewport. The translator writes clip space for Metal (y up, origin upper left): Metal's viewport, flipped for a
+/// lower-left window origin as on Metal, then given a negative height, maps it as Metal does
+/// (`peanuts-docs/development/android/SHADERS.md` "Depth and Y").
+fn viewport(f: &PnVkbFacts, pass: &PnVkbPass, state: &PnVkbState) -> [f32; 6] {
+    let has = |flag| f.flags & flag != 0;
+    // without one it is the pass's own size
+    let [x, mut y, mut w, mut h] = if state.has_vp == 0 {
+        [0.0, 0.0, pass.full_w as f32, pass.full_h as f32]
+    } else if has(PN_VKB_DRAW_SCALED) {
+        state.vp[0].map(|v| v * f.scale)
+    } else {
+        state.vp[0]
+    };
+    if has(PN_VKB_DRAW_ORIGIN_LL) {
+        y += h;
+        h = -h;
+    }
+    match state.vp_sw[0] {
+        [0, 0, 0, 0] => {}
+        // y negated
+        [0, 1, 0, 0] => {
+            y += h;
+            h = -h;
+        }
+        [x, y, z, w] => {
+            static SAID: AtomicI32 = AtomicI32::new(0);
+            diag::red_once(&SAID, || {
+                format!(
+                    "viewport swizzle {x},{},{},{} not implemented (drawn unswizzled)",
+                    y ^ 2,
+                    z ^ 4,
+                    w ^ 6
+                )
+            });
+        }
+    }
+    // an empty one is a pixel wide or high
+    if w == 0.0 {
+        w = 1.0;
+    }
+    if h == 0.0 {
+        h = 1.0;
+    }
+    let [near, far] = state.dr.map(|v| v.clamp(0.0, 1.0));
+    [x, y + h, w, -h, near, far]
+}
+
+/// Adds what a draw can write, its viewport inside its scissor, to the rectangle of the pass.
+fn drawn(d: &mut PnVkbDrawn, geometry: bool, pass: &PnVkbPass, vp: &[f32; 6], sc: PnVkbRect) {
+    if d.bc_full != 0 {
+        return;
+    }
+    if geometry {
+        d.bc_full = 1;
+        return;
+    }
+    let side = |at: f32, len: f32, sc_at: i32, sc_len: u32, full: u32| {
+        let (low, high) = if len >= 0.0 {
+            (at, at + len)
+        } else {
+            (at + len, at)
+        };
+        let sc_at = i64::from(sc_at);
+        let low = (low.floor() as i64).max(sc_at).max(0);
+        let high = (high.ceil() as i64).min(sc_at + i64::from(sc_len));
+        (low, high.min(full.into()))
+    };
+    let (x0, x1) = side(vp[0], vp[2], sc.x, sc.width, pass.full_w);
+    let (y0, y1) = side(vp[1], vp[3], sc.y, sc.height, pass.full_h);
+    if x1 > x0 && y1 > y0 {
+        d.bc_x0 = d.bc_x0.min(x0 as u32);
+        d.bc_y0 = d.bc_y0.min(y0 as u32);
+        d.bc_x1 = d.bc_x1.max(x1 as u32);
+        d.bc_y1 = d.bc_y1.max(y1 as u32);
+    }
+}
+
+/// The depth comparison. With the depth test off, or without a depth target, it is ALWAYS: older Arm Mali Vulkan 1.3
+/// drivers (Mali-G57 r40p0) still evaluate the comparison with `depthTestEnable` off, and cull draws against z = 0.
+/// `DM_VK_DEPTH_OFF_OP=0`: the game's.
+fn depth_op(f: &PnVkbFacts, ds: DepthStencil, test: bool) -> u32 {
+    const NVN_EQUAL: u32 = 3;
+    let live = f.live();
+    if !test && live.is_none_or(|l| l.depth_off_op.load(Relaxed) != 0) {
+        return VK_ALWAYS;
+    }
+    if ds.depth_func() != NVN_EQUAL {
+        return compare_op(ds.depth_func());
+    }
+    // mesh_cut / DM_VK_DEPTH_EQ_RELAX
+    let relax = f.flags & PN_VKB_DRAW_EQ_RELAX != 0;
+    let switch = live.map_or(-1, |l| l.depth_eq_relax.load(Relaxed));
+    // SAFETY: null or the driver's defaults.
+    compare_op(unsafe {
+        pn_hal_depth_eq(ds.depth_write().into(), relax.into(), switch, f.defaults)
+    })
+}
+
+/// Whether primitives restart. In Vulkan they do in strips and fans only, at the index with all bits set.
+fn restarts(f: &PnVkbFacts, state: &PnVkbState) -> bool {
+    // line and triangle strips, triangle fans, line and triangle strips with adjacency
+    let strips = matches!(f.topology, 2 | 4 | 5 | 7 | 9);
+    let [on, index] = state.restart;
+    if f.index_type < 0 || on == 0 || !strips {
+        return false;
+    }
+    let last = match f.index_type {
+        0 => 0xff,
+        1 => 0xffff,
+        _ => u32::MAX,
+    };
+    if index != last {
+        static SAID: AtomicI32 = AtomicI32::new(0);
+        diag::red_once(&SAID, || {
+            format!(
+                "primitive restart index {index:#x} is not the all-ones index Vulkan restarts at"
+            )
+        });
+    }
+    true
+}
+
+impl PnVkbDyn {
+    /// The aspects a draw announces as an attachment feedback loop (`VK_EXT_attachment_feedback_loop_dynamic_state`), and
+    /// whether the pass is a depth feedback loop with it.
+    ///
+    /// A draw that samples a level its own pass draws into (decals reading the G-buffer they write, soft particles reading
+    /// the depth they test against while writing it) announces it: the colour aspect whenever a colour attachment is
+    /// sampled, depth only when the draw writes depth. A tiling driver (Turnip) then renders that pass in system memory,
+    /// where the reads see the pass's own writes, and flushes between overlapping primitives; in tile memory they read what
+    /// the image held before the pass (`TU_DEBUG=sysmem` did the same for every pass of every game). The depth aspect stays
+    /// in the loop for every depth-writing draw after one that sampled and wrote depth.
+    fn feedback(&mut self, f: &PnVkbFacts, pass: &PnVkbPass) -> (u32, bool) {
+        let writes_depth = if self.dw != 0 { DEPTH } else { 0 };
+        let own = f.sampled & (COLOR | writes_depth);
+        let seen = &self.loops[..self.nloops as usize];
+        if own != 0 && seen.len() < self.loops.len() && !seen.contains(&f.frag) {
+            self.loops[self.nloops as usize] = f.frag;
+            self.nloops += 1;
+            let what = ["colour", "depth", "colour and depth"][own as usize - 1];
+            diag::log(format!(
+                "feedback loop: fragment {:016x} samples its pass's own {what} attachment ({} x {}): the pass is announced as a feedback loop ({} shaders so far; a tiling driver renders it in system memory)",
+                f.frag, pass.area.width, pass.area.height, self.nloops
+            ));
+        }
+        let depth_loop = own & DEPTH != 0;
+        let kept = if depth_loop || f.flags & PN_VKB_DRAW_DEPTH_LOOP != 0 {
+            writes_depth
+        } else {
+            0
+        };
+        (own | kept | f.query, depth_loop)
+    }
+
+    /// Takes a draw's state; what to set, as `PN_VKB_DYN_*`.
+    fn draw(&mut self, f: &PnVkbFacts, pass: &PnVkbPass, state: &PnVkbState) -> u32 {
+        let has = |flag| f.flags & flag != 0;
+        let all = self.valid == 0 || !has(PN_VKB_DRAW_FILTER);
+        let (poly, ds) = (Polygon(state.poly), DepthStencil(state.ds));
+
+        let vp = viewport(f, pass, state);
+        let mut m = set_floats(all, &mut self.vp, vp, PN_VKB_DYN_VIEWPORT);
+        let mut sc = pass.area;
+        if has(PN_VKB_DRAW_SCISSOR) {
+            let [x0, y0, x1, y1] = f.scissor;
+            let (x1, y1) = (x1.min(sc.width.into()), y1.min(sc.height.into()));
+            if x1 <= x0 || y1 <= y0 {
+                return m | PN_VKB_DYN_NOTHING;
+            }
+            sc = PnVkbRect {
+                x: x0 as i32,
+                y: y0 as i32,
+                width: (x1 - x0) as u32,
+                height: (y1 - y0) as u32,
+            };
+        }
+        m |= set(all, &mut self.sc, sc, PN_VKB_DYN_SCISSOR);
+        // SAFETY: null, or the replay's record of the pass, which nothing else holds during the call.
+        if state.rast_discard == 0
+            && let Some(d) = unsafe { f.drawn.as_mut() }
+        {
+            drawn(d, has(PN_VKB_DRAW_GEOMETRY), pass, &vp, sc);
+        }
+
+        // VkCullModeFlags has NVN's values. The winding is nvn_mtl.m's: 0 is counter-clockwise in Vulkan
+        let front = u32::from((poly.front() != 0) == has(PN_VKB_DRAW_QUEUE_ORIGIN_LL));
+        m |= set(all, &mut self.cull, poly.cull(), PN_VKB_DYN_CULL);
+        m |= set(all, &mut self.ff, front, PN_VKB_DYN_FRONT);
+        if has(PN_VKB_DRAW_MESH) {
+            // not set for a mesh pipeline, whose bind may have left them undefined
+            self.topo = FORGOTTEN;
+            self.pr = FORGOTTEN;
+        } else {
+            let topology = f.topology as u32;
+            m |= set(all, &mut self.topo, topology, PN_VKB_DYN_TOPOLOGY);
+        }
+
+        let test = pass.df != 0 && ds.depth_test();
+        let write = test && ds.depth_write();
+        let stencil = pass.sf != 0 && ds.stencil_test();
+        m |= set(all, &mut self.dt, test.into(), PN_VKB_DYN_DEPTH_TEST);
+        m |= set(all, &mut self.dw, write.into(), PN_VKB_DYN_DEPTH_WRITE);
+        let op = depth_op(f, ds, test);
+        m |= set(all, &mut self.dc, op, PN_VKB_DYN_DEPTH_OP);
+        m |= set(all, &mut self.dbt, 0, PN_VKB_DYN_DEPTH_BOUNDS);
+        m |= set(all, &mut self.stt, stencil.into(), PN_VKB_DYN_STENCIL_TEST);
+        let [front, back] = ds.stencil_ops().map(|face| face.map(stencil_op));
+        let funcs = ds.stencil_funcs().map(compare_op);
+        let sop = [
+            front[0], front[2], front[1], funcs[0], back[0], back[2], back[1], funcs[1],
+        ];
+        m |= set(all, &mut self.sop, sop, PN_VKB_DYN_STENCIL_OP);
+        let ([v0, v1], [w0, w1], [r0, r1]) = (state.st_vmask, state.st_wmask, state.st_ref);
+        let masks = [v0, v1, w0, w1, r0, r1];
+        m |= set(all, &mut self.smask, masks, PN_VKB_DYN_STENCIL_MASK);
+
+        let offset = match poly.mode() {
+            NVN_POLYGON_POINT => 1,
+            NVN_POLYGON_LINE => 2,
+            _ => 4,
+        };
+        let bias = poly.offsets() & offset != 0;
+        m |= set(all, &mut self.dbe, bias.into(), PN_VKB_DYN_BIAS_TEST);
+        let [factor, units, clamp] = if bias { state.po } else { [0.0; 3] };
+        let clamp = if has(PN_VKB_DRAW_BIAS_CLAMP) {
+            clamp
+        } else {
+            0.0
+        };
+        let by = [units, clamp, factor];
+        m |= set_floats(all, &mut self.db, by, PN_VKB_DYN_BIAS);
+
+        let discard = u32::from(state.rast_discard != 0);
+        m |= set(all, &mut self.rd, discard, PN_VKB_DYN_DISCARD);
+        m |= set_floats(all, &mut self.bc, state.blend_color, PN_VKB_DYN_BLEND);
+        if self.valid == 0 {
+            m |= PN_VKB_DYN_LINE_WIDTH;
+        }
+        let restart = restarts(f, state);
+        if !has(PN_VKB_DRAW_MESH) {
+            m |= set(all, &mut self.pr, restart.into(), PN_VKB_DYN_RESTART);
+        }
+        if has(PN_VKB_DRAW_FEEDBACK) {
+            let (aspects, depth_loop) = self.feedback(f, pass);
+            m |= set(all, &mut self.fbl, aspects, PN_VKB_DYN_FEEDBACK);
+            if depth_loop {
+                m |= PN_VKB_DYN_DEPTH_LOOP;
+            }
+        }
+        self.valid = 1;
+        m
+    }
+}
+
+/// Takes a draw's state into what the command buffer holds; what to set now, as `PN_VKB_DYN_*`.
+///
+/// # Safety
+///
+/// `d` points to the dynamic state, which nothing else holds during the call, and `f` to the draw's facts with a valid
+/// pass and state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_dyn_draw(d: *mut PnVkbDyn, f: *const PnVkbFacts) -> u32 {
+    // SAFETY: as documented.
+    unsafe {
+        let f = &*f;
+        (*d).draw(f, &*f.pass, &*f.state)
+    }
+}
+
+/// A new pass begins: its first draw sets the depth and stencil state again.
+///
+/// Qualcomm's driver (512.676.53, Adreno 740) does not carry the depth / stencil dynamic state into a new render pass
+/// (`vkCmdBeginRendering`): a pass whose draws set none of it, because it equals what the pass before left, draws as if with
+/// other depth state (Pokémon: Let's Go's lab pass after its shadow pass, both depth test, write, LESS: every lit pixel 0),
+/// while Vulkan keeps dynamic state for the life of the command buffer and Turnip draws it right. Setting any one of them in
+/// the pass restores the whole frame. This costs some 7 calls a pass; `DM_VK_DS_PASS=0` (live) leaves it out.
+///
+/// # Safety
+///
+/// `d` is null or points to the dynamic state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_dyn_forget_depth(d: *mut PnVkbDyn) {
+    // SAFETY: as documented.
+    if let Some(d) = unsafe { d.as_mut() } {
+        [d.dt, d.dw, d.dc, d.dbt, d.stt] = [FORGOTTEN; 5];
+        d.sop = [FORGOTTEN; 8];
+        d.smask = [FORGOTTEN; 6];
+    }
+}
+
+// What the C made of 300,000 draws is compared in tests/c_state.rs.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn nothing_held() -> PnVkbDyn {
+        // SAFETY: zeros are a valid value.
+        unsafe { std::mem::zeroed() }
+    }
+
+    fn draw(held: &mut PnVkbDyn, d: &mut Draw) -> u32 {
+        // SAFETY: valid pointers.
+        unsafe { pn_vkb_dyn_draw(held, &d.facts()) }
+    }
+
+    #[test]
+    fn a_draw_sets_only_what_changed() {
+        let (mut held, mut d) = (nothing_held(), Draw::new());
+        let all = PN_VKB_DYN_CALLS & !PN_VKB_DYN_FEEDBACK;
+        assert_eq!(draw(&mut held, &mut d), all, "the first draw sets it all");
+        assert_eq!(draw(&mut held, &mut d), 0);
+        d.state.poly |= 2;
+        d.state.blend_color[3] = 0.5;
+        let changed = PN_VKB_DYN_CULL | PN_VKB_DYN_BLEND;
+        assert_eq!(draw(&mut held, &mut d), changed);
+        // without the filter (Mali's own driver) every draw sets all but the line width
+        d.facts.flags = 0;
+        assert_eq!(draw(&mut held, &mut d), all & !PN_VKB_DYN_LINE_WIDTH);
+    }
+
+    #[test]
+    fn a_new_pass_sets_the_depth_and_stencil_state_again() {
+        let (mut held, mut d) = (nothing_held(), Draw::new());
+        draw(&mut held, &mut d);
+        // SAFETY: a valid pointer, and null.
+        unsafe {
+            pn_vkb_dyn_forget_depth(&mut held);
+            pn_vkb_dyn_forget_depth(std::ptr::null_mut());
+        }
+        let depth_and_stencil = PN_VKB_DYN_DEPTH_TEST
+            | PN_VKB_DYN_DEPTH_WRITE
+            | PN_VKB_DYN_DEPTH_OP
+            | PN_VKB_DYN_DEPTH_BOUNDS
+            | PN_VKB_DYN_STENCIL_TEST
+            | PN_VKB_DYN_STENCIL_OP
+            | PN_VKB_DYN_STENCIL_MASK;
+        assert_eq!(draw(&mut held, &mut d), depth_and_stencil);
+    }
+
+    #[test]
+    fn without_a_depth_test_the_comparison_always_holds() {
+        let (mut held, mut d) = (nothing_held(), Draw::new());
+        d.state.ds |= 1; // LESS
+        draw(&mut held, &mut d);
+        assert_eq!((held.dt, held.dc), (1, 1));
+        d.pass.df = 0;
+        draw(&mut held, &mut d);
+        assert_eq!((held.dt, held.dc), (0, VK_ALWAYS), "no depth target");
+        d.pass.df = 126;
+        d.state.ds &= !1;
+        draw(&mut held, &mut d);
+        assert_eq!((held.dt, held.dc), (0, VK_ALWAYS), "the test off");
+        d.live.depth_off_op.store(0, Relaxed);
+        draw(&mut held, &mut d);
+        assert_eq!((held.dt, held.dc), (0, 1), "DM_VK_DEPTH_OFF_OP=0");
+    }
+
+    #[test]
+    fn a_scaled_pass_scales_the_games_viewport_and_not_the_passs_own() {
+        let mut d = Draw::new();
+        d.facts.flags |= PN_VKB_DRAW_SCALED;
+        d.facts.scale = 1.5;
+        let made = |d: &mut Draw| {
+            let mut held = nothing_held();
+            draw(&mut held, d);
+            held.vp
+        };
+        assert_eq!(made(&mut d), [0.0, 1080.0, 1920.0, -1080.0, 0.0, 1.0]);
+        d.state.has_vp = 1;
+        d.state.vp[0] = [10.0, 20.0, 640.0, 360.0];
+        assert_eq!(made(&mut d), [15.0, 570.0, 960.0, -540.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn only_strips_and_fans_restart() {
+        let mut d = Draw::new();
+        d.state.restart = [1, 0xffff];
+        for topology in 0..11 {
+            d.facts.topology = topology;
+            for (index_type, indexed) in [(-1, 0), (1, 1)] {
+                let mut held = nothing_held();
+                d.facts.index_type = index_type;
+                draw(&mut held, &mut d);
+                let strip = u32::from([2, 4, 5, 7, 9].contains(&topology));
+                assert_eq!(held.pr, strip & indexed, "topology {topology}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_drawn_box_is_the_viewports_inside_the_scissors() {
+        let (mut held, mut d) = (nothing_held(), Draw::new());
+        d.state.has_vp = 1;
+        d.state.vp[0] = [100.5, 50.0, 200.0, 100.0];
+        d.facts.flags |= PN_VKB_DRAW_SCISSOR;
+        d.facts.scissor = [120, 0, 5000, 5000];
+        draw(&mut held, &mut d);
+        let PnVkbDrawn {
+            bc_x0: x0,
+            bc_y0: y0,
+            bc_x1: x1,
+            bc_y1: y1,
+            ..
+        } = d.drawn;
+        assert_eq!([x0, y0, x1, y1], [120, 50, 301, 150]);
+        d.facts.scissor = [500, 500, 600, 600]; // outside the viewport
+        draw(&mut held, &mut d);
+        d.state.rast_discard = 1;
+        d.facts.flags |= PN_VKB_DRAW_GEOMETRY;
+        draw(&mut held, &mut d);
+        assert_eq!((d.drawn.bc_x1, d.drawn.bc_full), (301, 0));
+        d.state.rast_discard = 0;
+        draw(&mut held, &mut d);
+        assert_eq!(d.drawn.bc_full, 1, "a geometry shader may draw anywhere");
+    }
+
+    #[test]
+    fn an_empty_scissor_ends_the_draw_after_its_viewport() {
+        let (mut held, mut d) = (nothing_held(), Draw::new());
+        d.facts.flags |= PN_VKB_DRAW_SCISSOR;
+        d.facts.scissor = [10, 0, 10, 20];
+        let m = draw(&mut held, &mut d);
+        assert_eq!(m, PN_VKB_DYN_VIEWPORT | PN_VKB_DYN_NOTHING);
+        assert_eq!(held.valid, 0, "the next draw sets it all");
+    }
+
+    #[test]
+    fn a_draw_that_samples_its_own_targets_announces_a_feedback_loop() {
+        let (mut held, mut d) = (nothing_held(), Draw::new());
+        d.facts.flags |= PN_VKB_DRAW_FEEDBACK;
+        d.facts.sampled = COLOR | DEPTH;
+        assert_eq!(draw(&mut held, &mut d) & PN_VKB_DYN_DEPTH_LOOP, 0);
+        assert_eq!(held.fbl, COLOR, "depth it samples and does not write");
+        d.state.ds |= 3;
+        assert_ne!(draw(&mut held, &mut d) & PN_VKB_DYN_DEPTH_LOOP, 0);
+        assert_eq!(held.fbl, COLOR | DEPTH);
+        // the draws after it stay in the depth loop while they write depth
+        d.facts.sampled = 0;
+        draw(&mut held, &mut d);
+        assert_eq!(held.fbl, 0);
+        d.facts.flags |= PN_VKB_DRAW_DEPTH_LOOP;
+        draw(&mut held, &mut d);
+        assert_eq!(held.fbl, DEPTH);
+        d.state.ds &= !2;
+        draw(&mut held, &mut d);
+        assert_eq!(held.fbl, 0);
+        assert_eq!((held.nloops, held.loops[0]), (1, 0xf0), "logged once");
+    }
+}

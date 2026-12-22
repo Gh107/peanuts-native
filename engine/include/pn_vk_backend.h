@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "pn_engine_config.h"
+#include "pn_gpu_hal.h"
 
 /**
  * `DM_VK_SB_PEEK`: storage buffers of the listed shaders.
@@ -123,8 +124,185 @@
  */
 #define PN_VKB_WATCH_BYTES 64
 
+#define PN_VKB_DYN_VIEWPORT 1
+
+#define PN_VKB_DYN_SCISSOR 2
+
+#define PN_VKB_DYN_CULL 4
+
+#define PN_VKB_DYN_FRONT 8
+
+#define PN_VKB_DYN_TOPOLOGY 16
+
+#define PN_VKB_DYN_DEPTH_TEST 32
+
+#define PN_VKB_DYN_DEPTH_WRITE 64
+
+#define PN_VKB_DYN_DEPTH_OP 128
+
+#define PN_VKB_DYN_DEPTH_BOUNDS 256
+
+#define PN_VKB_DYN_STENCIL_TEST 512
+
+#define PN_VKB_DYN_STENCIL_OP 1024
+
 /**
- * What the diagnostics ask the replay for. Every callback may be null: the lines that need it then say so or stay away.
+ * The compare masks, the write masks and the references.
+ */
+#define PN_VKB_DYN_STENCIL_MASK 2048
+
+#define PN_VKB_DYN_BIAS_TEST 4096
+
+#define PN_VKB_DYN_BIAS 8192
+
+#define PN_VKB_DYN_DISCARD 16384
+
+#define PN_VKB_DYN_BLEND 32768
+
+#define PN_VKB_DYN_LINE_WIDTH 65536
+
+#define PN_VKB_DYN_RESTART 131072
+
+#define PN_VKB_DYN_FEEDBACK 262144
+
+/**
+ * The calls to make.
+ */
+#define PN_VKB_DYN_CALLS 524287
+
+/**
+ * Nothing is inside the scissor: the draw ends here, with only the viewport set.
+ */
+#define PN_VKB_DYN_NOTHING 1073741824
+
+/**
+ * The draw samples the depth it writes: the pass is a depth feedback loop from here on (`R.dloop`).
+ */
+#define PN_VKB_DYN_DEPTH_LOOP 2147483648
+
+/**
+ * A mesh draw: its pipeline has no input assembly.
+ */
+#define PN_VKB_DRAW_MESH 1
+
+/**
+ * Its geometry shader claims primitives (`vka_spv_gs_claim`).
+ */
+#define PN_VKB_DRAW_GS_CLAIM 2
+
+/**
+ * The pixel shader is the mesh prepass's with moved inputs (`prepass_draw`): only its base module.
+ */
+#define PN_VKB_DRAW_FRAG_MOVED 4
+
+/**
+ * The pixel shader has the alpha test's constant (`DMSH_VK_F_ALPHA_TEST`).
+ */
+#define PN_VKB_DRAW_ALPHA_TEST 8
+
+/**
+ * NVN's depth mode is near = 0.
+ */
+#define PN_VKB_DRAW_DEPTH_ZERO 16
+
+/**
+ * The device fills polygons as lines and points (`fillModeNonSolid`).
+ */
+#define PN_VKB_DRAW_FILL_LINES 32
+
+/**
+ * The device clamps depth.
+ */
+#define PN_VKB_DRAW_DEPTH_CLAMP 64
+
+/**
+ * The device has logic operations.
+ */
+#define PN_VKB_DRAW_LOGIC_OP 128
+
+/**
+ * The device blends with two sources.
+ */
+#define PN_VKB_DRAW_DUAL_SRC 256
+
+/**
+ * The device clamps the depth bias.
+ */
+#define PN_VKB_DRAW_BIAS_CLAMP 512
+
+/**
+ * The device takes a pass announced as an attachment feedback loop.
+ */
+#define PN_VKB_DRAW_FEEDBACK 1024
+
+/**
+ * State the command buffer holds is not set again (`DM_VK_DYN_FILTER`).
+ */
+#define PN_VKB_DRAW_FILTER 2048
+
+/**
+ * NVN's window origin is the lower left.
+ */
+#define PN_VKB_DRAW_ORIGIN_LL 4096
+
+/**
+ * The queue was made under the lower left origin.
+ */
+#define PN_VKB_DRAW_QUEUE_ORIGIN_LL 8192
+
+/**
+ * The pass's targets are scaled by [`PnVkbFacts::scale`] (`DM_RES_SCALE`).
+ */
+#define PN_VKB_DRAW_SCALED 16384
+
+/**
+ * [`PnVkbFacts::scissor`] holds.
+ */
+#define PN_VKB_DRAW_SCISSOR 32768
+
+/**
+ * It has a geometry shader, which may draw anywhere.
+ */
+#define PN_VKB_DRAW_GEOMETRY 65536
+
+/**
+ * An EQUAL depth test is made LEQUAL (`mesh_cut`).
+ */
+#define PN_VKB_DRAW_EQ_RELAX 131072
+
+/**
+ * An earlier draw of the pass sampled the depth it writes (`R.dloop`).
+ */
+#define PN_VKB_DRAW_DEPTH_LOOP 262144
+
+/**
+ * The pixel shader's module in [`PnVkbKey::fs_variant`]: the library's base module (`DMSH_VK_MOD_BASE`).
+ */
+#define PN_VKB_FS_BASE 0
+
+/**
+ * Every colour output as an unsigned integer vector (`DMSH_VK_MOD_UINT`).
+ */
+#define PN_VKB_FS_UINT 1
+
+/**
+ * The outputs of its `uint_mask` as unsigned integer vectors (`DMSH_VK_MOD_UINT_MIXED`).
+ */
+#define PN_VKB_FS_UINT_MIXED 2
+
+/**
+ * Output 1 as the second blend source (`DMSH_VK_MOD_DUAL`).
+ */
+#define PN_VKB_FS_DUAL 3
+
+/**
+ * The base module with float outputs retyped for integer targets (`VKA_FS_RETYPE`).
+ */
+#define PN_VKB_FS_RETYPE 4
+
+/**
+ * What the diagnostics ask the replay for, and where the whole crate's log lines go. Every callback may be null: the lines
+ * that need it then say so or stay away.
  */
 typedef struct PnVkbDiagHost {
     /**
@@ -147,6 +325,14 @@ typedef struct PnVkbDiagHost {
      * One log line.
      */
     void (*log)(const char *line);
+    /**
+     * One line about something the replay cannot do as the game asks.
+     */
+    void (*red)(const char *line);
+    /**
+     * How often each such line is repeated (`DM_VK_RED_REPEAT`).
+     */
+    int (*red_repeat)(void);
     /**
      * The placed segments by address, at most `max`; returns how many.
      */
@@ -405,6 +591,299 @@ typedef struct PnVkbWatchCopy {
     uint32_t offset;
 } PnVkbWatchCopy;
 
+/**
+ * `VkRect2D`.
+ */
+typedef struct PnVkbRect {
+    int32_t x;
+    int32_t y;
+    uint32_t width;
+    uint32_t height;
+} PnVkbRect;
+
+/**
+ * The dynamic state the command buffer holds: each draw sets only what changed (all of it is some 25 states a draw).
+ *
+ * It is valid from the first draw of a submission until something else binds a graphics pipeline with static state (the
+ * masked stencil clear: `vka_dyn_invalidate`) or the submission ends. Every graphics pipeline of the draws has the same
+ * dynamic states (`vka_pso.c`), so binding one keeps them, except a mesh pipeline, which has no topology or primitive
+ * restart: they are forgotten after one.
+ */
+typedef struct PnVkbDyn {
+    int32_t valid;
+    /**
+     * The bound `VkPipeline`: the replay's own.
+     */
+    void *pipe;
+    /**
+     * `VkViewport`.
+     */
+    float vp[6];
+    struct PnVkbRect sc;
+    uint32_t cull;
+    uint32_t ff;
+    uint32_t topo;
+    uint32_t dt;
+    uint32_t dw;
+    uint32_t dc;
+    uint32_t dbt;
+    uint32_t stt;
+    uint32_t dbe;
+    uint32_t rd;
+    uint32_t pr;
+    /**
+     * The front face's stencil operations (fail, pass, depth fail) and comparison, then the back face's.
+     */
+    uint32_t sop[8];
+    /**
+     * Compare masks, write masks and references, the front face's first.
+     */
+    uint32_t smask[6];
+    /**
+     * The aspects announced as a feedback loop.
+     */
+    uint32_t fbl;
+    /**
+     * The depth bias: constant, clamp, slope.
+     */
+    float db[3];
+    float bc[4];
+    /**
+     * The pixel shaders that announced a feedback loop, each logged once.
+     */
+    uint64_t loops[16];
+    uint32_t nloops;
+} PnVkbDyn;
+
+/**
+ * A buffer range in guest memory.
+ */
+typedef struct PnVkbRange {
+    uint64_t addr;
+    uint64_t size;
+} PnVkbRange;
+
+/**
+ * What is bound for the shaders, by stage: `vka_bstate` (`vka_bind.h`), read in place.
+ */
+typedef struct PnVkbBindings {
+    struct PnVkbRange ubo[8][16];
+    struct PnVkbRange ssbo[8][16];
+    uint64_t tex[8][256];
+    uint64_t samp[8][128];
+    uint64_t img[8][32];
+    uint8_t push[2][256];
+    int32_t tex_base;
+    int32_t samp_base;
+    int32_t tex_first;
+    int32_t samp_first;
+    uint32_t base_instance;
+    uint32_t dispatch[3];
+    uint32_t nvn2;
+    uint32_t samples;
+} PnVkbBindings;
+
+/**
+ * The state records' part of `vka_dstate` (`vka.h`), read and written in place. The packed words are NVN's state objects
+ * as `nvn_obj.h` lays them out ([`Blend`], [`Color`], [`Polygon`], [`DepthStencil`]).
+ */
+typedef struct PnVkbState {
+    struct PnVkbBindings b;
+    uint64_t blend[8];
+    uint32_t color;
+    uint32_t chmask;
+    uint8_t ms[10];
+    uint32_t poly;
+    uint64_t ds;
+    uint32_t attr[16];
+    int32_t nattr;
+    uint32_t stream[16][2];
+    int32_t nstream;
+    struct PnVkbRange vbuf[16];
+    uint32_t st_vmask[2];
+    uint32_t st_wmask[2];
+    uint32_t st_ref[2];
+    /**
+     * The polygon offset: factor, units, clamp.
+     */
+    float po[3];
+    float vp[16][4];
+    float dr[2];
+    int32_t has_vp;
+    int32_t depth_clamp;
+    uint8_t vp_sw[16][4];
+    float blend_color[4];
+    float alpha_ref;
+    /**
+     * Primitive restart: on, the index.
+     */
+    uint32_t restart[2];
+    int32_t rast_discard;
+    int32_t tf_on;
+    int32_t patch;
+    /**
+     * The transform feedback buffers: index, address, size.
+     */
+    uint64_t tf[4][3];
+    int32_t inited;
+    uint32_t bind_gen;
+    uint32_t ubo_dirty[8];
+    uint64_t s_vfmt;
+    uint64_t s_vbuf;
+    uint64_t s_ssbo[8];
+    uint64_t s_tex[8];
+    uint64_t s_push;
+} PnVkbState;
+
+/**
+ * The open pass: the replay's own record of it from its area to its stencil format (`vka_draw.c` `R`), read in place.
+ */
+typedef struct PnVkbPass {
+    struct PnVkbRect area;
+    uint32_t full_w;
+    uint32_t full_h;
+    uint32_t layers;
+    uint32_t samples;
+    int32_t area_cut;
+    uint32_t ncolor;
+    /**
+     * The colour targets' formats, 0 = none.
+     */
+    uint32_t cf[8];
+    /**
+     * How a shader writes them: 1 as UINT, 2 as SINT, else as float.
+     */
+    uint8_t ckind[8];
+    uint32_t df;
+    uint32_t sf;
+} PnVkbPass;
+
+/**
+ * The rectangle a pass's draws have written, in the replay's record of the pass (`R.bc_full` and the box after it),
+ * written in place.
+ */
+typedef struct PnVkbDrawn {
+    /**
+     * Not followed any more: all of it.
+     */
+    int32_t bc_full;
+    uint32_t bc_x0;
+    uint32_t bc_y0;
+    uint32_t bc_x1;
+    uint32_t bc_y1;
+} PnVkbDrawn;
+
+/**
+ * A draw. [`pn_vkb_key`](crate::key::pn_vkb_key) reads the part up to `module`, which is filled before it, and
+ * [`pn_vkb_dyn_draw`](crate::dynamic::pn_vkb_dyn_draw) what comes before `fcomp` and after `module`.
+ */
+typedef struct PnVkbFacts {
+    const struct PnVkbState *state;
+    const struct PnVkbPass *pass;
+    /**
+     * The switches that change while a game runs, null before they are read.
+     */
+    const PnLiveControls *live;
+    /**
+     * `PN_VKB_DRAW_*`.
+     */
+    uint32_t flags;
+    /**
+     * `VkPrimitiveTopology`.
+     */
+    int32_t topology;
+    /**
+     * The key of the bound pixel shader, 0 = none.
+     */
+    uint64_t frag;
+    /**
+     * The components of each output the pixel shader writes.
+     */
+    uint8_t fcomp[8];
+    /**
+     * The pixel shader that runs, null = none; handed to `module`.
+     */
+    void *shader;
+    /**
+     * The targets it writes, those of its UINT_MIXED module, and the type of each output (`dmsh_vk_entry`).
+     */
+    uint8_t fout_mask;
+    uint8_t uint_mask;
+    uint16_t fout_types;
+    /**
+     * Whether the pixel shader has a module (`PN_VKB_FS_*`); for the retyped one, with its outputs to UINT and to SINT
+     * targets.
+     */
+    bool (*module)(void *shader, uint8_t variant, uint32_t uint, uint32_t sint);
+    /**
+     * The driver's defaults, null before they are known.
+     */
+    const PnBackendDefaults *defaults;
+    /**
+     * Where the pass's drawn rectangle is kept, null = it is not followed.
+     */
+    struct PnVkbDrawn *drawn;
+    /**
+     * The scissor's edges in the pass's pixels: left, top, right, bottom.
+     */
+    int64_t scissor[4];
+    float scale;
+    /**
+     * The type of the indices (`NVNindexType`), -1 = not indexed.
+     */
+    int32_t index_type;
+    /**
+     * The aspects of the pass's own attachments it samples (`VkImageAspectFlags`).
+     */
+    uint32_t sampled;
+    /**
+     * The aspect it announces for the occlusion query it begins, 0 = none (`vka_oqsys.h`).
+     */
+    uint32_t query;
+} PnVkbFacts;
+
+/**
+ * One colour target's blend state and write mask in a [`PnVkbKey`], as `VkBlendFactor` and `VkBlendOp`.
+ */
+typedef struct PnVkbKeyBlend {
+    uint8_t en;
+    uint8_t src;
+    uint8_t dst;
+    uint8_t op;
+    uint8_t srca;
+    uint8_t dsta;
+    uint8_t opa;
+    uint8_t mask;
+} PnVkbKeyBlend;
+
+/**
+ * The first part of `vka_gkey` (`vka_gkey.h`), written in place: what does not come from the vertex input.
+ */
+typedef struct PnVkbKey {
+    uint32_t cfmt[8];
+    uint32_t dfmt;
+    uint32_t sfmt;
+    uint8_t ncolor;
+    uint8_t samples;
+    uint8_t topo;
+    uint8_t poly_mode;
+    uint8_t depth_clamp;
+    uint8_t a2c;
+    uint8_t logic_en;
+    uint8_t logic_op;
+    uint8_t gl_depth;
+    uint8_t fs_variant;
+    uint8_t alpha_func;
+    uint8_t gs_fx;
+    uint32_t vin_u;
+    uint32_t vin_s;
+    uint8_t patch_cp;
+    uint8_t pad_tess[3];
+    uint64_t tex_u[5];
+    uint64_t tex_s[5];
+    struct PnVkbKeyBlend att[8];
+} PnVkbKey;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -573,6 +1052,62 @@ bool pn_vkb_diag_watch_commit(uint64_t fence);
  * The submission with `fence` has completed: its steps are compared and logged.
  */
 void pn_vkb_diag_watch_done(uint64_t fence);
+
+/**
+ * Takes a draw's state into what the command buffer holds; what to set now, as `PN_VKB_DYN_*`.
+ *
+ * # Safety
+ *
+ * `d` points to the dynamic state, which nothing else holds during the call, and `f` to the draw's facts with a valid
+ * pass and state.
+ */
+uint32_t pn_vkb_dyn_draw(struct PnVkbDyn *d,
+                         const struct PnVkbFacts *f);
+
+/**
+ * A new pass begins: its first draw sets the depth and stencil state again.
+ *
+ * Qualcomm's driver (512.676.53, Adreno 740) does not carry the depth / stencil dynamic state into a new render pass
+ * (`vkCmdBeginRendering`): a pass whose draws set none of it, because it equals what the pass before left, draws as if with
+ * other depth state (Pokémon: Let's Go's lab pass after its shadow pass, both depth test, write, LESS: every lit pixel 0),
+ * while Vulkan keeps dynamic state for the life of the command buffer and Turnip draws it right. Setting any one of them in
+ * the pass restores the whole frame. This costs some 7 calls a pass; `DM_VK_DS_PASS=0` (live) leaves it out.
+ *
+ * # Safety
+ *
+ * `d` is null or points to the dynamic state.
+ */
+void pn_vkb_dyn_forget_depth(struct PnVkbDyn *d);
+
+/**
+ * Fills a draw's key, zeroed but for `tex_u` and `tex_s`, up to its vertex input.
+ *
+ * # Safety
+ *
+ * `k` points to the key, `f` to the draw's facts with a valid pass and state.
+ */
+void pn_vkb_key(struct PnVkbKey *k, const struct PnVkbFacts *f);
+
+/**
+ * NVN's defaults in a zeroed state, with new stamps.
+ *
+ * # Safety
+ *
+ * `d` is null or points to a zeroed state.
+ */
+void pn_vkb_state_defaults(struct PnVkbState *d);
+
+/**
+ * Takes a record of a list: 1 = a state record, taken; 0 = any other. `whole_attributes` is `DM_VK_VATTR_CLEAR`.
+ *
+ * # Safety
+ *
+ * `d` points to an initialised state and `a` to the payload of a record of `op`, 8-byte aligned.
+ */
+int pn_vkb_state_op(struct PnVkbState *d,
+                    uint32_t op,
+                    const void *a,
+                    bool whole_attributes);
 
 #ifdef __cplusplus
 }  // extern "C"

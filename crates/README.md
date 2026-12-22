@@ -24,7 +24,7 @@ a crate without a layer fails ([Crate layers](../peanuts-docs/development/core/R
 | runtime | [rt-scheduler](rt-scheduler/README.md) | Thread and clock decisions: audio update and catch-up, buffer depth, concealment, the stall watchdog |
 | runtime | [rt-framegen](rt-framegen/README.md) | Frame generation's readiness, image slab, pacer and the bounded `Lossless.dll` reader |
 | runtime | [rt-companion](rt-companion/README.md) | The host API an extension gets, the extension registry and the `anchors.toml` parser |
-| backend | [rt-vk-backend](rt-vk-backend/README.md) | The Vulkan output of the replay as it leaves C: today the draw path's diagnostics |
+| backend | [rt-vk-backend](rt-vk-backend/README.md) | The Vulkan output of the replay as it leaves C: today the NVN state, the pipeline key, the dynamic state and the draw path's diagnostics |
 | link | [rt-host](rt-host/README.md) | `librt_host.a`, the one static library a host binary links |
 | build | [archives](archives/README.md) | Streaming readers of the Switch's containers and compressions |
 | build | [shader-split](shader-split/README.md) | Finds, deduplicates and packages a game's shaders |

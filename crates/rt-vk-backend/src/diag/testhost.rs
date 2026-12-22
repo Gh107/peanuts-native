@@ -46,6 +46,8 @@ impl World {
             frame: Some(frame),
             read: Some(read),
             log: Some(log),
+            red: None,
+            red_repeat: None,
             chunks: Some(chunks),
             buffer_at: Some(buffer_at),
             watch_memory: Some(watch_memory),

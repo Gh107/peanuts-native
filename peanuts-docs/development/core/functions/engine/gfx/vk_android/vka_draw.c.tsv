@@ -40,3 +40,11 @@ function	ub_peek_note			moved	crates/rt-vk-backend/src/diag/peek.rs::uniform	cra
 branch	if (!DRAW_DBG(PN_DBG_SB_WATCH) || !DRAW_LIVE_BOOL(sb_watch, 0) || !(r->flags & DMSH_VK_BF_RW))	sb_watch_add		moved	crates/rt-vk-backend/src/diag/peek.rs::watch_add	crates/rt-vk-backend/src/diag/reference.rs::storage_peeks_the_watch_and_the_reach	
 branch	if (!mesh && DRAW_DBG(PN_DBG_SHADER_STATS) && DRAW_LIVE_BOOL(shader_stats, 0))	draw_body		moved	crates/rt-vk-backend/src/diag/draws.rs::draw	crates/rt-vk-backend/src/diag/reference.rs::shader_stats	
 branch	if (DRAW_DBG(PN_DBG_SHADER_STATS) && DRAW_LIVE_BOOL(shader_stats, 0) && g_ss_last >= 0)	draw_body		moved	crates/rt-vk-backend/src/diag/draws.rs::joined	crates/rt-vk-backend/src/diag/reference.rs::shader_stats	
+function	adv_blend			moved	crates/rt-vk-backend/src/key.rs::of	crates/rt-vk-backend/tests/c_state.rs::as_the_c_made_it	
+function	bfac			moved	crates/rt-vk-backend/src/key.rs::blend_factor	crates/rt-vk-backend/src/key.rs::every_blend_function_has_its_factor	
+function	bop			moved	crates/rt-vk-backend/src/key.rs::blend_op	crates/rt-vk-backend/src/key.rs::every_blend_function_has_its_factor	
+function	is_src1			moved	crates/rt-vk-backend/src/key.rs::is_second_source	crates/rt-vk-backend/tests/c_state.rs::as_the_c_made_it	
+function	vka_stamp			moved	crates/rt-vk-backend/src/state.rs::stamp	crates/rt-vk-backend/src/state.rs::only_a_record_that_changes_something_gives_a_new_stamp	
+function	vstate_put			moved	crates/rt-vk-backend/src/state.rs::replace_counted	crates/rt-vk-backend/tests/c_state.rs::as_the_c_made_it	
+function	zero_src1			moved	crates/rt-vk-backend/src/key.rs::without_second_source	crates/rt-vk-backend/tests/c_state.rs::as_the_c_made_it	
+branch	if (DRAW_LIVE_BOOL(blend_copy, 1) && k.att[i].src == VK_BLEND_FACTOR_ONE && k.att[i].dst == VK_BLEND_FACTOR_ZERO && k.att[i].op == VK_BLEND_OP_ADD && k.att[i].srca == VK_BLEND_FACTOR_ONE && k.att[i].dsta == VK_BLEND_FACTOR_ZERO && k.att[i].opa == VK_BLEND_OP_ADD)	draw_body		moved	crates/rt-vk-backend/src/key.rs::is_copy	crates/rt-vk-backend/src/key.rs::a_target_blended_one_zero_is_a_copy_and_drawn_without_blending	

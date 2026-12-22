@@ -1,0 +1,651 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! The NVN state a queue keeps between submissions, and the state records that change it.
+//!
+//! The state lives in the replay's `vka_dstate` (`vka.h`), whose first part is a [`PnVkbState`] read and written in place:
+//! no record and no draw copies it. A record that changes what a draw derives something from (the vertex formats, the
+//! vertex buffers, a stage's storage buffers or handles, the pushed constants) gives that part a new stamp, and one that
+//! repeats what is bound does not, so a draw can keep what it derived.
+//!
+//! Records are in the game's command memory, which it may overwrite after recording: every range and index is checked
+//! here again.
+
+use crate::diag;
+use rt_ir::*;
+use std::ffi::{c_int, c_void};
+use std::ops::Range;
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::Relaxed};
+
+/// NVN stages: 0 vertex, 1 fragment, 2 geometry, 3 tess control, 4 tess evaluation, 5 compute, 6 task, 7 mesh.
+const STAGES: usize = 8;
+
+/// A buffer range in guest memory.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnVkbRange {
+    pub addr: u64,
+    pub size: u64,
+}
+
+/// What is bound for the shaders, by stage: `vka_bstate` (`vka_bind.h`), read in place.
+#[repr(C)]
+#[derive(Clone)]
+pub struct PnVkbBindings {
+    pub ubo: [[PnVkbRange; 16]; 8],
+    pub ssbo: [[PnVkbRange; 16]; 8],
+    pub tex: [[u64; 256]; 8],
+    pub samp: [[u64; 128]; 8],
+    pub img: [[u64; 32]; 8],
+    pub push: [[u8; 256]; 2],
+    pub tex_base: i32,
+    pub samp_base: i32,
+    pub tex_first: i32,
+    pub samp_first: i32,
+    pub base_instance: u32,
+    pub dispatch: [u32; 3],
+    pub nvn2: u32,
+    pub samples: u32,
+}
+
+/// The state records' part of `vka_dstate` (`vka.h`), read and written in place. The packed words are NVN's state objects
+/// as `nvn_obj.h` lays them out ([`Blend`], [`Color`], [`Polygon`], [`DepthStencil`]).
+#[repr(C)]
+#[derive(Clone)]
+pub struct PnVkbState {
+    pub b: PnVkbBindings,
+    pub blend: [u64; 8],
+    pub color: u32,
+    pub chmask: u32,
+    pub ms: [u8; 10],
+    pub poly: u32,
+    pub ds: u64,
+    pub attr: [u32; 16],
+    pub nattr: i32,
+    pub stream: [[u32; 2]; 16],
+    pub nstream: i32,
+    pub vbuf: [PnVkbRange; 16],
+    pub st_vmask: [u32; 2],
+    pub st_wmask: [u32; 2],
+    pub st_ref: [u32; 2],
+    /// The polygon offset: factor, units, clamp.
+    pub po: [f32; 3],
+    pub vp: [[f32; 4]; 16],
+    pub dr: [f32; 2],
+    pub has_vp: i32,
+    pub depth_clamp: i32,
+    pub vp_sw: [[u8; 4]; 16],
+    pub blend_color: [f32; 4],
+    pub alpha_ref: f32,
+    /// Primitive restart: on, the index.
+    pub restart: [u32; 2],
+    pub rast_discard: i32,
+    pub tf_on: i32,
+    pub patch: i32,
+    /// The transform feedback buffers: index, address, size.
+    pub tf: [[u64; 3]; 4],
+    pub inited: i32,
+    pub bind_gen: u32,
+    pub ubo_dirty: [u32; 8],
+    pub s_vfmt: u64,
+    pub s_vbuf: u64,
+    pub s_ssbo: [u64; 8],
+    pub s_tex: [u64; 8],
+    pub s_push: u64,
+}
+
+fn bits(word: u64, at: u32, n: u32) -> u32 {
+    (word >> at) as u32 & ((1 << n) - 1)
+}
+
+/// `blend_st`: one target's blend state.
+#[derive(Clone, Copy)]
+pub(crate) struct Blend(pub u64);
+
+impl Blend {
+    pub fn target(self) -> usize {
+        bits(self.0, 0, 3) as usize
+    }
+    /// The factors: source and destination colour, source and destination alpha.
+    pub fn factors(self) -> [u32; 4] {
+        [3, 10, 17, 24].map(|at| bits(self.0, at, 7))
+    }
+    /// The equations: colour, alpha.
+    pub fn equations(self) -> [u32; 2] {
+        [bits(self.0, 31, 3), bits(self.0, 34, 3)]
+    }
+    /// The advanced blend mode, 0 = none.
+    pub fn advanced(self) -> u32 {
+        bits(self.0, 37, 6)
+    }
+    /// The advanced mode's source is not premultiplied.
+    pub fn not_premultiplied(self) -> bool {
+        bits(self.0, 43, 1) != 0
+    }
+    /// The advanced mode's overlap, 0 = uncorrelated.
+    pub fn overlap(self) -> u32 {
+        bits(self.0, 44, 2)
+    }
+}
+
+/// `color_st`: which targets blend, the logic operation, the alpha test.
+#[derive(Clone, Copy)]
+pub(crate) struct Color(pub u32);
+
+impl Color {
+    pub fn blends(self, target: u32) -> bool {
+        self.0 >> target & 1 != 0
+    }
+    pub fn logic_op(self) -> u32 {
+        self.0 >> 8 & 0xf
+    }
+    pub fn alpha_func(self) -> u32 {
+        self.0 >> 12 & 0xf
+    }
+}
+
+/// `poly_st`: culling, winding, fill mode and which modes are offset.
+#[derive(Clone, Copy)]
+pub(crate) struct Polygon(pub u32);
+
+impl Polygon {
+    pub fn cull(self) -> u32 {
+        self.0 & 3
+    }
+    pub fn front(self) -> u32 {
+        self.0 >> 2 & 1
+    }
+    pub fn mode(self) -> u32 {
+        self.0 >> 3 & 3
+    }
+    pub fn offsets(self) -> u32 {
+        self.0 >> 5 & 7
+    }
+}
+
+/// `ds_st`: the depth and stencil tests.
+#[derive(Clone, Copy)]
+pub(crate) struct DepthStencil(pub u64);
+
+impl DepthStencil {
+    pub fn depth_test(self) -> bool {
+        self.0 & 1 != 0
+    }
+    pub fn depth_write(self) -> bool {
+        self.0 & 2 != 0
+    }
+    pub fn depth_func(self) -> u32 {
+        bits(self.0, 2, 4)
+    }
+    pub fn stencil_test(self) -> bool {
+        self.0 & 0x40 != 0
+    }
+    /// The stencil functions: front, back.
+    pub fn stencil_funcs(self) -> [u32; 2] {
+        [bits(self.0, 7, 4), bits(self.0, 11, 4)]
+    }
+    /// The stencil operations of the front face, then of the back face: stencil fail, depth fail, pass.
+    pub fn stencil_ops(self) -> [[u32; 3]; 2] {
+        [[15, 19, 23], [27, 31, 35]].map(|face| face.map(|at| bits(self.0, at, 4)))
+    }
+}
+
+/// `NVN_BLEND_FUNC_ONE`, `NVN_BLEND_FUNC_ZERO` for colour and alpha, both equations ADD, in the place of target 0.
+const BLEND_DEFAULT: u64 = 2 << 3 | 1 << 10 | 2 << 17 | 1 << 24 | 1 << 31 | 1 << 34;
+/// `NVN_LOGIC_OP_COPY`, `NVN_ALPHA_FUNC_ALWAYS`, no target blends.
+const COLOR_DEFAULT: u32 = 3 << 8 | 8 << 12;
+/// No culling, `NVN_FRONT_FACE_CCW`, `NVN_POLYGON_MODE_FILL`, no offset.
+const POLY_DEFAULT: u32 = 1 << 2 | 2 << 3;
+/// No tests, depth written, `NVN_DEPTH_FUNC_LESS`, `NVN_STENCIL_FUNC_ALWAYS`, every operation `NVN_STENCIL_OP_KEEP`.
+const DS_DEFAULT: u64 =
+    1 << 1 | 2 << 2 | 8 << 7 | 8 << 11 | 1 << 15 | 1 << 19 | 1 << 23 | 1 << 27 | 1 << 31 | 1 << 35;
+
+/// A record names no pool bases (`BIND_TEX1_NOBASE`, `nvn_obj.h`): it ends after the handle.
+const TEX1_NOBASE: i32 = 0x100;
+
+/// A new stamp, never 0 and never given twice, whichever queue's state asks.
+fn stamp() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Relaxed) + 1
+}
+
+/// `first .. first + n` when it lies inside `max` slots.
+fn span(first: i32, n: i32, max: usize) -> Option<Range<usize>> {
+    let (first, n) = (usize::try_from(first).ok()?, usize::try_from(n).ok()?);
+    (first <= max && n <= max - first).then(|| first..first + n)
+}
+
+/// A stage and a slot below `slots`, as a record names them.
+fn slot(stage: i32, index: i32, slots: usize) -> Option<(usize, usize)> {
+    let (stage, index) = (usize::try_from(stage).ok()?, usize::try_from(index).ok()?);
+    (stage < STAGES && index < slots).then_some((stage, index))
+}
+
+/// Takes `new` over; true when something changed.
+fn replace<T: Copy + PartialEq>(old: &mut [T], new: &[T]) -> bool {
+    let changed = *old != *new;
+    if changed {
+        old.copy_from_slice(new);
+    }
+    changed
+}
+
+/// Takes over the slots at `at`, of which the first `count` are in use; true when a slot or the count changed.
+fn replace_counted<T: Copy + PartialEq>(
+    old: &mut [T; 16],
+    at: Range<usize>,
+    new: &[T],
+    count: &mut i32,
+) -> bool {
+    let end = at.end as i32;
+    let grown = end > *count;
+    *count = end.max(*count);
+    replace(&mut old[at], new) | grown
+}
+
+/// The handles of a stage at `first`, when they are inside its table of `N`; a new stamp when one changed.
+fn bind_handles<const N: usize>(
+    table: &mut [[u64; N]; STAGES],
+    stamps: &mut [u64; STAGES],
+    stage: i32,
+    first: i32,
+    handles: &[u64],
+) {
+    if let (Ok(stage), Some(at)) = (
+        usize::try_from(stage),
+        span(first, handles.len() as i32, N).filter(|at| !at.is_empty()),
+    ) && stage < STAGES
+        && replace(&mut table[stage][at], handles)
+    {
+        stamps[stage] = stamp();
+    }
+}
+
+impl PnVkbState {
+    /// NVN's defaults (`nvn_mtl.m` `state_reset`) in a zeroed state.
+    fn defaults(&mut self) {
+        self.inited = 1;
+        self.patch = 3;
+        self.blend = std::array::from_fn(|target| BLEND_DEFAULT | target as u64);
+        self.color = COLOR_DEFAULT;
+        self.chmask = !0;
+        self.poly = POLY_DEFAULT;
+        self.ds = DS_DEFAULT;
+        self.st_vmask = [0xff; 2];
+        self.st_wmask = [0xff; 2];
+        self.dr[1] = 1.0;
+        self.b.samples = 1;
+        self.s_vfmt = stamp();
+        self.s_vbuf = stamp();
+        self.s_push = stamp();
+        for stage in 0..STAGES {
+            self.s_ssbo[stage] = stamp();
+            self.s_tex[stage] = stamp();
+        }
+    }
+
+    fn uniform_buffer(&mut self, stage: i32, index: i32, range: PnVkbRange) {
+        if let Some((stage, index)) = slot(stage, index, 16) {
+            self.ubo_dirty[stage] |= 1 << index;
+            self.b.ubo[stage][index] = range;
+        }
+    }
+
+    fn vertex_buffers(&mut self, at: Range<usize>, ranges: &[PnVkbRange]) {
+        if replace(&mut self.vbuf[at], ranges) {
+            self.s_vbuf = stamp();
+        }
+    }
+
+    /// Attributes from `at.start`: with `whole` they are the whole attribute state, as in the Metal backend, and the
+    /// inputs past them read (0, 0, 0, 1); without, the attributes past them keep the earlier binds' formats and offsets.
+    fn vertex_attributes(&mut self, at: Range<usize>, attrs: &[u32], whole: bool) {
+        let changed = if whole {
+            let count = at.end as i32;
+            let mut all = [0; 16];
+            all[at].copy_from_slice(attrs);
+            let changed = self.nattr != count;
+            self.nattr = count;
+            replace(&mut self.attr, &all) | changed
+        } else {
+            replace_counted(&mut self.attr, at, attrs, &mut self.nattr)
+        };
+        if changed {
+            self.s_vfmt = stamp();
+        }
+    }
+
+    /// Takes one record. False: its op is no state record.
+    ///
+    /// # Safety
+    ///
+    /// `a` points to the payload of an `op` record, which holds as many items as it says when that is a valid count.
+    unsafe fn take(&mut self, op: u32, a: *const c_void, whole_attributes: bool) -> bool {
+        /// The first `n` items of a record's array, which ends with them. Records are 8-byte aligned.
+        unsafe fn items<'a, T, U>(array: *const T, n: usize) -> &'a [U] {
+            // SAFETY: the record holds them, and T is an array of plain data laid out as U.
+            unsafe { std::slice::from_raw_parts(array.cast(), n) }
+        }
+        // SAFETY: the payload types are those of the op, and only what the record holds is read: the arrays through their
+        // count, a state object by its kind, the bases of a handle when it has them.
+        unsafe {
+            match op {
+                // the replay has put these into the state: they name the host's pools and the shaders of a program
+                OP_SET_TEX_POOL | OP_SET_SAMP_POOL | OP_BIND_PROGRAM => {}
+                OP_BIND_STATE => {
+                    let a = a.cast::<PBindState>();
+                    let state = (&raw const (*a).bytes).cast::<u8>();
+                    match (*a).kind {
+                        0 => {
+                            let blend = state.cast::<u64>().read_unaligned();
+                            self.blend[Blend(blend).target()] = blend;
+                        }
+                        1 => self.color = state.cast::<u32>().read_unaligned(),
+                        2 => self.chmask = state.cast::<u32>().read_unaligned(),
+                        3 => self.ms = state.cast::<[u8; 10]>().read(),
+                        4 => self.poly = state.cast::<u32>().read_unaligned(),
+                        5 => self.ds = state.cast::<u64>().read_unaligned(),
+                        _ => {}
+                    }
+                }
+                OP_BIND_VATTR => {
+                    let a = a.cast::<PBindVattr>();
+                    if let Some(at) = span((*a).first, (*a).n, 16) {
+                        let attrs = items(&raw const (*a).st, at.len());
+                        self.vertex_attributes(at, attrs, whole_attributes);
+                    }
+                }
+                OP_BIND_VSTREAM => {
+                    let a = a.cast::<PBindVstream>();
+                    if let Some(at) = span((*a).first, (*a).n, 16) {
+                        let streams = items(&raw const (*a).st, at.len());
+                        if replace_counted(&mut self.stream, at, streams, &mut self.nstream) {
+                            self.s_vfmt = stamp();
+                        }
+                    }
+                }
+                OP_BIND_VBUF => {
+                    let a = a.cast::<PBindVbuf>();
+                    if let Some(at) = span((*a).first, (*a).n, 16) {
+                        let ranges = items(&raw const (*a).r, at.len());
+                        self.vertex_buffers(at, ranges);
+                    }
+                }
+                OP_BIND_VBUF1 => {
+                    let PBindVbuf1 { index, size, addr } = a.cast::<PBindVbuf1>().read();
+                    let size = u64::from(size);
+                    if let Some(at) = span(index as i32, 1, 16) {
+                        self.vertex_buffers(at, &[PnVkbRange { addr, size }]);
+                    }
+                }
+                OP_BIND_UBO => {
+                    let a = a.cast::<PBindBuf>().read();
+                    let (addr, size) = (a.addr, a.size);
+                    self.uniform_buffer(a.stage, a.index, PnVkbRange { addr, size });
+                }
+                OP_BIND_UBO_SMALL => {
+                    let a = a.cast::<PBindUboSmall>().read();
+                    let (addr, size) = (a.addr, u64::from(a.size));
+                    self.uniform_buffer(a.stage.into(), a.index.into(), PnVkbRange { addr, size });
+                }
+                OP_BIND_SSBO => {
+                    let a = a.cast::<PBindBuf>().read();
+                    let (addr, size) = (a.addr, a.size);
+                    if let Some((stage, index)) = slot(a.stage, a.index, 16)
+                        && self.b.ssbo[stage][index] != (PnVkbRange { addr, size })
+                    {
+                        self.b.ssbo[stage][index] = PnVkbRange { addr, size };
+                        self.s_ssbo[stage] = stamp();
+                    }
+                }
+                OP_BIND_TEX | OP_BIND_SAMP | OP_BIND_IMG => {
+                    let a = a.cast::<PBindHandles>();
+                    let (stage, first, n) = ((*a).stage, (*a).first, (*a).n);
+                    let table = if op == OP_BIND_SAMP { 128 } else { 32 };
+                    if !(0..=table).contains(&n) {
+                        if op == OP_BIND_TEX {
+                            static SAID: AtomicI32 = AtomicI32::new(0);
+                            diag::red_once(&SAID, || {
+                                format!(
+                                    "texture bind record with count {n}: overwritten after recording"
+                                )
+                            });
+                        }
+                        return true;
+                    }
+                    let handles = items(&raw const (*a).h, n as usize);
+                    let stamps = &mut self.s_tex;
+                    match op {
+                        OP_BIND_TEX => bind_handles(&mut self.b.tex, stamps, stage, first, handles),
+                        OP_BIND_SAMP => {
+                            bind_handles(&mut self.b.samp, stamps, stage, first, handles);
+                        }
+                        _ => bind_handles(&mut self.b.img, stamps, stage, first, handles),
+                    }
+                }
+                OP_BIND_TEX1 => {
+                    let a = a.cast::<PBindTex1>();
+                    let (stage, h) = ((*a).stage, (*a).h);
+                    let (textures, samplers) = if stage & TEX1_NOBASE != 0 {
+                        (0, 0)
+                    } else {
+                        ((*a).tbase, (*a).sbase)
+                    };
+                    let id = |id: u64, base: i32| match id {
+                        0 => 0,
+                        _ => id.wrapping_add_signed(base.into()),
+                    };
+                    let handle = id(h & 0xfffff, textures) | id(h >> 20 & 0xfff, samplers) << 20;
+                    let stage = stage & !TEX1_NOBASE;
+                    let stamps = &mut self.s_tex;
+                    bind_handles(&mut self.b.tex, stamps, stage, (*a).slot, &[handle]);
+                }
+                OP_STENCIL => {
+                    let a = a.cast::<PStencil>().read();
+                    for face in (0..2).filter(|face| a.face >> face & 1 != 0) {
+                        match a.which {
+                            0 => self.st_vmask[face] = a.value_mask as u32,
+                            1 => self.st_wmask[face] = a.mask as u32,
+                            _ => self.st_ref[face] = a.r#ref as u32,
+                        }
+                    }
+                }
+                OP_POLY_OFFSET => self.po = a.cast::<[f32; 3]>().read(),
+                OP_VIEWPORTS => {
+                    let a = a.cast::<PViewports>();
+                    if let Some(at) = span((*a).first, (*a).n, 16) {
+                        let rects: &[[f32; 6]] = items(&raw const (*a).v, at.len());
+                        for (old, [x, y, w, h, ..]) in self.vp[at].iter_mut().zip(rects) {
+                            *old = [*x, *y, *w, *h];
+                        }
+                        self.has_vp = 1;
+                    }
+                }
+                OP_DEPTH_RANGE => self.dr = a.cast::<[f32; 2]>().read(),
+                OP_DEPTH_CLAMP => self.depth_clamp = a.cast::<PDepthClamp>().read().on,
+                OP_VP_SWIZZLE => {
+                    let a = a.cast::<PVpSwizzle>();
+                    if let Some(at) = span((*a).first, (*a).n, 16) {
+                        let swizzles = items(&raw const (*a).sw, at.len());
+                        self.vp_sw[at].copy_from_slice(swizzles);
+                    }
+                }
+                OP_BLEND_COLOR => self.blend_color = a.cast::<PBlendColor>().read().rgba,
+                OP_ALPHA_REF => self.alpha_ref = a.cast::<PAlphaRef>().read().r#ref,
+                OP_PUSH_CONST => {
+                    let a = a.cast::<PPushConst>();
+                    let (compute, at) = ((*a).compute != 0, usize::from((*a).offset));
+                    let size = (*a).size as usize;
+                    if at + size <= self.b.push[0].len() {
+                        let bytes = items(&raw const (*a).data, size);
+                        let block = &mut self.b.push[usize::from(compute)];
+                        if replace(&mut block[at..at + size], bytes) && !compute {
+                            self.s_push = stamp();
+                        }
+                    }
+                }
+                OP_TF_BIND => {
+                    let index = a.cast::<PTfBind>().read().index;
+                    if let Some(old) = usize::try_from(index).ok().and_then(|i| self.tf.get_mut(i))
+                    {
+                        *old = a.cast::<[u64; 3]>().read();
+                    }
+                }
+                OP_TF_STATE => {
+                    self.tf_on = c_int::from(matches!((*a.cast::<PTfState>()).what, 0 | 3));
+                }
+                OP_PRIM_RESTART => self.restart = a.cast::<[u32; 2]>().read(),
+                OP_PATCH_SIZE => self.patch = a.cast::<PPatchSize>().read().size,
+                OP_RAST_DISCARD => self.rast_discard = a.cast::<PRastDiscard>().read().on,
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
+/// NVN's defaults in a zeroed state, with new stamps.
+///
+/// # Safety
+///
+/// `d` is null or points to a zeroed state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_state_defaults(d: *mut PnVkbState) {
+    // SAFETY: as documented; zeros are a valid state.
+    if let Some(d) = unsafe { d.as_mut() } {
+        d.defaults();
+    }
+}
+
+/// Takes a record of a list: 1 = a state record, taken; 0 = any other. `whole_attributes` is `DM_VK_VATTR_CLEAR`.
+///
+/// # Safety
+///
+/// `d` points to an initialised state and `a` to the payload of a record of `op`, 8-byte aligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_state_op(
+    d: *mut PnVkbState,
+    op: u32,
+    a: *const c_void,
+    whole_attributes: bool,
+) -> c_int {
+    // SAFETY: as documented.
+    let d = unsafe { &mut *d };
+    if op != OP_BIND_UBO && op != OP_BIND_UBO_SMALL {
+        d.bind_gen = d.bind_gen.wrapping_add(1);
+    }
+    // SAFETY: as documented.
+    c_int::from(unsafe { d.take(op, a, whole_attributes) })
+}
+
+#[cfg(test)]
+impl PnVkbState {
+    /// A queue's state before its first record.
+    pub(crate) fn fresh() -> Box<Self> {
+        let mut d = Box::<Self>::new_uninit();
+        // SAFETY: zeros are a valid state, and what the defaults start from.
+        let mut d = unsafe {
+            d.as_mut_ptr().write_bytes(0, 1);
+            d.assume_init()
+        };
+        d.defaults();
+        d
+    }
+}
+
+// What the C made of 200,000 records is compared in tests/c_state.rs.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn op<T>(d: &mut PnVkbState, op: u32, a: &T) -> c_int {
+        // SAFETY: a record's payload.
+        unsafe { pn_vkb_state_op(d, op, std::ptr::from_ref(a).cast(), true) }
+    }
+
+    #[test]
+    fn a_queue_starts_with_nvns_defaults() {
+        let d = PnVkbState::fresh();
+        assert_eq!(d.patch, 3, "a patch has 3 control points");
+        for (target, blend) in d.blend.map(Blend).into_iter().enumerate() {
+            assert_eq!(blend.target(), target);
+            assert_eq!(blend.factors(), [2, 1, 2, 1], "ONE, ZERO");
+            assert_eq!(blend.equations(), [1, 1], "ADD");
+            assert_eq!(blend.advanced(), 0);
+        }
+        let color = Color(d.color);
+        assert_eq!((color.logic_op(), color.alpha_func()), (3, 8));
+        assert!((0..8).all(|target| !color.blends(target)));
+        let poly = Polygon(d.poly);
+        assert_eq!((poly.cull(), poly.front(), poly.mode()), (0, 1, 2));
+        let ds = DepthStencil(d.ds);
+        assert!(!ds.depth_test() && ds.depth_write() && !ds.stencil_test());
+        assert_eq!((ds.depth_func(), ds.stencil_funcs()), (2, [8, 8]));
+        assert_eq!(ds.stencil_ops(), [[1; 3]; 2]);
+        assert_eq!((d.dr, d.chmask, d.b.samples), ([0.0, 1.0], !0, 1));
+    }
+
+    #[test]
+    fn only_a_record_that_changes_something_gives_a_new_stamp() {
+        let mut d = PnVkbState::fresh();
+        let mut a = PBindVbuf {
+            first: 2,
+            n: 1,
+            r: [[0; 2]; 16],
+        };
+        a.r[0] = [0x1000, 64];
+        let first = d.s_vbuf;
+        assert_eq!(op(&mut d, OP_BIND_VBUF, &a), 1);
+        let bound = d.s_vbuf;
+        assert!(bound > first);
+        op(&mut d, OP_BIND_VBUF, &a);
+        assert_eq!(d.s_vbuf, bound);
+        assert_eq!(d.bind_gen, 2, "every record counts but a uniform buffer's");
+        let uniform = PBindBuf {
+            stage: 1,
+            index: 3,
+            addr: 0x2000,
+            size: 16,
+        };
+        op(&mut d, OP_BIND_UBO, &uniform);
+        assert_eq!((d.bind_gen, d.ubo_dirty[1]), (2, 8));
+        assert_eq!(op(&mut d, OP_DRAW, &0u64), 0, "no state record");
+    }
+
+    #[test]
+    fn a_range_that_leaves_its_table_is_not_taken() {
+        let mut d = PnVkbState::fresh();
+        for (first, n) in [
+            (-1, 1),
+            (17, 0),
+            (16, 1),
+            (1, 16),
+            (0, -1),
+            (i32::MAX, i32::MAX),
+        ] {
+            let a = PViewports {
+                first,
+                n,
+                v: [[1.0; 6]; 16],
+            };
+            op(&mut d, OP_VIEWPORTS, &a);
+            assert_eq!(d.has_vp, 0, "{first} {n}");
+        }
+        let a = PBindHandles {
+            stage: 0,
+            first: i32::MAX,
+            n: 1,
+            defer: 0,
+            src: 0,
+            h: [7; 32],
+        };
+        op(&mut d, OP_BIND_TEX, &a);
+        let push = PPushConst {
+            compute: 0,
+            offset: 1,
+            size: u32::MAX,
+            data: [],
+        };
+        op(&mut d, OP_PUSH_CONST, &push);
+        assert!(d.b.tex.as_flattened().iter().all(|h| *h == 0));
+    }
+}

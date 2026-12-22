@@ -35,7 +35,7 @@ use rt_config::{
 };
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// `DM_VK_SB_PEEK`: storage buffers of the listed shaders.
@@ -116,7 +116,8 @@ const _: () = {
     assert!(std::mem::offset_of!(PnVkbRes, size) == 32);
 };
 
-/// What the diagnostics ask the replay for. Every callback may be null: the lines that need it then say so or stay away.
+/// What the diagnostics ask the replay for, and where the whole crate's log lines go. Every callback may be null: the lines
+/// that need it then say so or stay away.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct PnVkbDiagHost {
@@ -130,6 +131,10 @@ pub struct PnVkbDiagHost {
     pub read: Option<unsafe extern "C" fn(addr: u64, out: *mut c_void, len: usize) -> c_int>,
     /// One log line.
     pub log: Option<unsafe extern "C" fn(line: *const c_char)>,
+    /// One line about something the replay cannot do as the game asks.
+    pub red: Option<unsafe extern "C" fn(line: *const c_char)>,
+    /// How often each such line is repeated (`DM_VK_RED_REPEAT`).
+    pub red_repeat: Option<unsafe extern "C" fn() -> c_int>,
     /// The placed segments by address, at most `max`; returns how many.
     pub chunks: Option<
         unsafe extern "C" fn(lo: *mut u64, hi: *mut u64, bda: *mut u64, max: c_int) -> c_int,
@@ -288,6 +293,34 @@ fn with<T: Default>(f: impl FnOnce(&PnVkbDiagHost, &mut Diag) -> T) -> T {
         f(host, diag.get_or_insert_default())
     }))
     .unwrap_or_default()
+}
+
+/// One log line, from the parts of the draw path that are no diagnostics.
+pub(crate) fn log(line: String) {
+    if let Some(h) = HOST.get() {
+        h.log(line);
+    }
+}
+
+/// The first `times` calls with one `said` log what the replay cannot do.
+pub(crate) fn red(said: &AtomicI32, times: i32, line: impl FnOnce() -> String) {
+    if said.fetch_add(1, Relaxed) < times
+        && let Some(f) = HOST.get().and_then(|h| h.red)
+        && let Ok(line) = CString::new(line())
+    {
+        // SAFETY: a NUL-terminated text that outlives the call.
+        unsafe { f(line.as_ptr()) }
+    }
+}
+
+/// [`red`] for a line that is logged once, or as often as `DM_VK_RED_REPEAT` asks.
+pub(crate) fn red_once(said: &AtomicI32, line: impl FnOnce() -> String) {
+    // SAFETY: a plain query.
+    let times = HOST
+        .get()
+        .and_then(|h| h.red_repeat)
+        .map_or(1, |f| unsafe { f() });
+    red(said, times, line);
 }
 
 /// Hands over the replay's callbacks. The first call counts; null is ignored.
