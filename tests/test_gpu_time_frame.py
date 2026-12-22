@@ -19,7 +19,9 @@ class GpuTimeFrame(unittest.TestCase):
 
     def test_booked_to_the_job_frame(self):
         b = self.begin
-        self.assertIn('uint64_t gf = g_job_frame_set && VKA_ENV("DM_VK_GPU_TIME_JOB", 1) ? g_job_frame : g_frame;', b)
+        self.assertIn('int gpu_time_job = 1;', b)
+        self.assertIn('nxhost_env_str("DM_VK_GPU_TIME_JOB", gb, sizeof gb)) gpu_time_job = atoi(gb) != 0;', b)
+        self.assertIn('uint64_t gf = g_job_frame_set && gpu_time_job ? g_job_frame : g_frame;', b)
         self.assertIn('g_slot_frame[k] = gf;', b)
         self.assertIn('gpu_tag_begin(gf);', b)
         self.assertNotRegex(b, r'g_slot_frame\[k\] = g_frame;')

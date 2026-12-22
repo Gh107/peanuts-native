@@ -483,26 +483,29 @@ class CoreRtStructuralTests(unittest.TestCase):
         self.assertIn("aux_sub_reset(k);", m_sub.group(0))
         self.assertIn("vka_aux_desc_alloc(g_dcp_dsl)", exec_c)
 
-        # vka_tex.c: tiled_wb_pipeline, tiled_wb_record, vka_tex_b2t_mirror, img_written_core
+        # vka_tex.c: tiled_wb_pipeline, wb_bind_descs, tiled_wb_record, vka_tex_b2t_mirror, img_written_core
         m_twp = re.search(r"static int tiled_wb_pipeline\(void\) \{.*?\n\}", tex_c, re.DOTALL)
         self.assertIsNotNone(m_twp)
         self.assertIn("V.push_desc ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0", m_twp.group(0))
 
+        m_wbd = re.search(r"static int wb_bind_descs\(.*?\n\}", tex_c, re.DOTALL)
+        self.assertIsNotNone(m_wbd)
+        wbd = m_wbd.group(0)
+        self.assertIn("vka_aux_desc_alloc(g_tiled_wb_dsl)", wbd)
+        self.assertIn("vk.vkUpdateDescriptorSets(V.dev, 2, w, 0, NULL);", wbd)
+        self.assertIn("vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_layout, 0, 1, &dset, 0, NULL);", wbd)
+
         m_twr = re.search(r"static uint32_t tiled_wb_record\(VkCommandBuffer cb,.*?\n\}", tex_c, re.DOTALL)
         self.assertIsNotNone(m_twr)
         twr = m_twr.group(0)
-        self.assertIn("vka_aux_desc_alloc(g_tiled_wb_dsl)", twr)
-        self.assertIn("vk.vkUpdateDescriptorSets(V.dev, 2, writes, 0, NULL);", twr)
-        self.assertIn("vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_layout, 0, 1, &dset, 0, NULL);", twr)
+        self.assertIn("wb_bind_descs(cb, ", twr)
         self.assertIn("vka_dyn_invalidate();", twr)
 
         m_b2t = re.search(r"int vka_tex_b2t_mirror\(.*?\n\}", tex_c, re.DOTALL)
         self.assertIsNotNone(m_b2t)
         b2t = m_b2t.group(0)
         self.assertNotIn('B2T_SKIP("no push descriptors")', b2t)
-        self.assertIn("vka_aux_desc_alloc(g_tiled_wb_dsl)", b2t)
-        self.assertIn("vk.vkUpdateDescriptorSets(V.dev, 2, writes, 0, NULL);", b2t)
-        self.assertIn("vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_layout, 0, 1, &dset, 0, NULL);", b2t)
+        self.assertIn("wb_bind_descs(cb, ", b2t)
         self.assertIn("vka_dyn_invalidate();", b2t)
 
         m_iwc = re.search(r"static void img_written_core\(.*?\n\}", tex_c, re.DOTALL)
