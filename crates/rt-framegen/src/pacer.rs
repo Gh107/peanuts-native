@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // Closed-loop LSFG frame-generation pacer ported to Rust from
-// engine/gfx/vk_android/lsfg/lsfg_pacer.c and vka_fg_pace.h (Eden / lsfg-vk).
+// engine/gfx/vk_android/lsfg/lsfg_pacer.c and retired vka_fg_pace.h (Eden / lsfg-vk).
+
+use core::ffi::c_void;
 
 pub const PN_LSFG_MAX_GENERATIONS: usize = 3;
 
@@ -451,4 +453,159 @@ pub unsafe extern "C" fn pn_fg_pacer_step(
     // SAFETY: Caller guarantees `out` is writable and aligned.
     unsafe { *out = res };
     true
+}
+
+/// Runs a fence wait in bounded steps, stopping once `hung` reports a GPU hang.
+///
+/// Matches the contract formerly in `vka_fg_pace.h`:
+/// - Calls `wait(arg)` repeatedly while it returns `timeout` and `hung()` returns `0`.
+/// - Returns `-1` immediately when `wait` is `None`.
+/// - When `hung` is `None`, calls `wait(arg)` once and returns its result without retrying on
+///   `timeout`, avoiding an unbounded spin when hang state cannot be queried.
+///
+/// # Safety
+/// When non-null, `wait` and `hung` must be valid callable C function pointers safe to invoke
+/// (with `arg` passed to `wait`) for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_fg_wait_bounded(
+    wait: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
+    hung: Option<unsafe extern "C" fn() -> i32>,
+    arg: *mut c_void,
+    timeout: i32,
+) -> i32 {
+    let Some(wait_fn) = wait else {
+        return -1;
+    };
+    loop {
+        // SAFETY: Caller guarantees `wait_fn` is valid and accepts `arg`.
+        let r = unsafe { wait_fn(arg) };
+        if r != timeout {
+            return r;
+        }
+        let Some(hung_fn) = hung else {
+            return r;
+        };
+        // SAFETY: Caller guarantees `hung_fn` is valid.
+        if unsafe { hung_fn() } != 0 {
+            return r;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::cell::Cell;
+
+    const TIMEOUT: i32 = 2;
+
+    struct WaitState {
+        calls: i32,
+        fail_times: i32,
+        final_result: i32,
+    }
+
+    thread_local! {
+        static HUNG_CALLS: Cell<i32> = const { Cell::new(0) };
+        static HUNG_AFTER: Cell<i32> = const { Cell::new(-1) };
+    }
+
+    unsafe extern "C" fn fake_wait(arg: *mut c_void) -> i32 {
+        // SAFETY: Tests always pass a valid `*mut WaitState`.
+        let st = unsafe { &mut *(arg as *mut WaitState) };
+        st.calls += 1;
+        if st.fail_times >= 0 && st.calls <= st.fail_times {
+            TIMEOUT
+        } else {
+            st.final_result
+        }
+    }
+
+    unsafe extern "C" fn fake_hung() -> i32 {
+        let n = HUNG_CALLS.with(|c| {
+            let next = c.get() + 1;
+            c.set(next);
+            next
+        });
+        let after = HUNG_AFTER.with(Cell::get);
+        i32::from(after >= 0 && n >= after)
+    }
+
+    fn reset_hung(after: i32) {
+        HUNG_CALLS.with(|c| c.set(0));
+        HUNG_AFTER.with(|c| c.set(after));
+    }
+
+    #[test]
+    fn wait_bounded_immediate_success() {
+        reset_hung(-1);
+        let mut st = WaitState { calls: 0, fail_times: 0, final_result: 0 };
+        let r = unsafe {
+            pn_fg_wait_bounded(Some(fake_wait), Some(fake_hung), (&raw mut st).cast(), TIMEOUT)
+        };
+        assert_eq!(r, 0);
+        assert_eq!(st.calls, 1);
+        assert_eq!(HUNG_CALLS.with(Cell::get), 0);
+    }
+
+    #[test]
+    fn wait_bounded_retries_until_success() {
+        reset_hung(-1);
+        let mut st = WaitState { calls: 0, fail_times: 3, final_result: 0 };
+        let r = unsafe {
+            pn_fg_wait_bounded(Some(fake_wait), Some(fake_hung), (&raw mut st).cast(), TIMEOUT)
+        };
+        assert_eq!(r, 0);
+        assert_eq!(st.calls, 4);
+        assert_eq!(HUNG_CALLS.with(Cell::get), 3);
+    }
+
+    #[test]
+    fn wait_bounded_stops_on_hang() {
+        reset_hung(5);
+        let mut st = WaitState { calls: 0, fail_times: 100, final_result: 0 };
+        let r = unsafe {
+            pn_fg_wait_bounded(Some(fake_wait), Some(fake_hung), (&raw mut st).cast(), TIMEOUT)
+        };
+        assert_eq!(r, TIMEOUT);
+        assert_eq!(st.calls, 5);
+        assert_eq!(HUNG_CALLS.with(Cell::get), 5);
+    }
+
+    #[test]
+    fn wait_bounded_immediate_error() {
+        reset_hung(-1);
+        let mut st = WaitState { calls: 0, fail_times: 0, final_result: -4 };
+        let r = unsafe {
+            pn_fg_wait_bounded(Some(fake_wait), Some(fake_hung), (&raw mut st).cast(), TIMEOUT)
+        };
+        assert_eq!(r, -4);
+        assert_eq!(st.calls, 1);
+        assert_eq!(HUNG_CALLS.with(Cell::get), 0);
+    }
+
+    #[test]
+    fn wait_bounded_none_wait_returns_error() {
+        reset_hung(-1);
+        let r = unsafe { pn_fg_wait_bounded(None, Some(fake_hung), core::ptr::null_mut(), TIMEOUT) };
+        assert_eq!(r, -1);
+        assert_eq!(HUNG_CALLS.with(Cell::get), 0);
+    }
+
+    #[test]
+    fn wait_bounded_none_hung_does_not_spin() {
+        let mut st = WaitState { calls: 0, fail_times: 100, final_result: 0 };
+        let r = unsafe {
+            pn_fg_wait_bounded(Some(fake_wait), None, (&raw mut st).cast(), TIMEOUT)
+        };
+        assert_eq!(r, TIMEOUT);
+        assert_eq!(st.calls, 1);
+
+        let mut ok_st = WaitState { calls: 0, fail_times: 0, final_result: 0 };
+        let r_ok = unsafe {
+            pn_fg_wait_bounded(Some(fake_wait), None, (&raw mut ok_st).cast(), TIMEOUT)
+        };
+        assert_eq!(r_ok, 0);
+        assert_eq!(ok_st.calls, 1);
+    }
 }

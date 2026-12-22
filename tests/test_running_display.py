@@ -310,8 +310,14 @@ int main(void) {
 #include <assert.h>
 #include <stdatomic.h>
 #include <vulkan/vulkan_core.h>
-#include "vka_fg_pace.h"
+#include "pn_framegen.h"
 static struct { struct { void *held; VkFence fence; int submitted; } fr[1]; PnFgPacer pacer; } F;
+int32_t pn_fg_wait_bounded(int32_t (*wait)(void*), int32_t (*hung)(void), void *arg, int32_t timeout) {
+    if (!wait) return -1;
+    int32_t r;
+    while ((r = wait(arg)) == timeout && hung && !hung()) {}
+    return r;
+}
 static struct { VkDevice dev; } V;
 static int image, next, drops, waits, lost;
 static VkResult wait_result;
@@ -363,7 +369,7 @@ int main(void) {
             source, exe = Path(td) / 'requested.c', Path(td) / 'requested'
             source.write_text(harness)
             compiled = subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT / 'third_party/vulkan-headers/include'),
-                                       '-I', str(ROOT / 'engine/gfx/vk_android'), str(source), '-o', str(exe)], capture_output=True, text=True)
+                                       '-I', str(ROOT / 'engine/gfx/vk_android'), '-I', str(ROOT / 'engine/include'), str(source), '-o', str(exe)], capture_output=True, text=True)
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
             subprocess.run([str(exe)], check=True)
 

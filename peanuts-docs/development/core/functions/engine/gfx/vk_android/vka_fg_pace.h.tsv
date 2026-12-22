@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_fg_pace_step			moved	crates/rt-framegen/src/pacer.rs::pn_fg_pacer_step	crates/rt-framegen/tests/framegen_tests.rs::closed_loop_pacer_warmups_caps_and_backpressure	
+function	vka_fg_wait_bounded			moved	crates/rt-framegen/src/pacer.rs::pn_fg_wait_bounded	crates/rt-framegen/src/pacer.rs::wait_bounded_retries_until_success	

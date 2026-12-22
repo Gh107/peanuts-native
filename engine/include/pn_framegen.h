@@ -269,6 +269,24 @@ bool pn_fg_pacer_step(struct PnFgPacer *pacer,
                       struct PnFgPaceOutput *out);
 
 /**
+ * Runs a fence wait in bounded steps, stopping once `hung` reports a GPU hang.
+ *
+ * Matches the contract formerly in `vka_fg_pace.h`:
+ * - Calls `wait(arg)` repeatedly while it returns `timeout` and `hung()` returns `0`.
+ * - Returns `-1` immediately when `wait` is `None`.
+ * - When `hung` is `None`, calls `wait(arg)` once and returns its result without retrying on
+ *   `timeout`, avoiding an unbounded spin when hang state cannot be queried.
+ *
+ * # Safety
+ * When non-null, `wait` and `hung` must be valid callable C function pointers safe to invoke
+ * (with `arg` passed to `wait`) for the duration of this call.
+ */
+int32_t pn_fg_wait_bounded(int32_t (*wait)(void*),
+                           int32_t (*hung)(void),
+                           void *arg,
+                           int32_t timeout);
+
+/**
  * Evaluates LSFG GPU readiness without requiring `VK_EXT_robustness2` `nullDescriptor`.
  *
  * # Safety

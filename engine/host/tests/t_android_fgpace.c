@@ -1,11 +1,10 @@
-// frame-generation pacing loop (engine/gfx/vk_android/vka_fg_pace.h + rt-framegen):
-// closed-loop simulation of FIFO swapchain + VK_GOOGLE_display_timing desiredPresentTime backpressure. Verifies
-// recovery from temporary slowdowns across x2/x3/x4, target-FPS mode, and 60/90/120 Hz panels without breaking
-// genuinely GPU-bound, decoupled, or host-capped games.
+// frame-generation pacing loop (rt-framegen): closed-loop simulation of FIFO swapchain + VK_GOOGLE_display_timing
+// desiredPresentTime backpressure. Verifies recovery from temporary slowdowns across x2/x3/x4, target-FPS mode,
+// and 60/90/120 Hz panels without breaking genuinely GPU-bound, decoupled, or host-capped games.
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
-#include "../../gfx/vk_android/vka_fg_pace.h"
+#include "../../include/pn_framegen.h"
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -15,7 +14,6 @@ typedef struct {
     double now;
     double prev_fg_t;
     double prev_acq_s;
-    double prev_game_wait_s;
     double last_desired;
     double swap_free[4];   // when each swapchain image becomes free after SurfaceFlinger displays it
     int nimg;
@@ -30,7 +28,6 @@ static void sim_init(sim_t *s, int nimg, int decoupled) {
     s->pacer.min_base = 30.0f;
     s->nimg = nimg;
     s->now = 10.0;
-    for (int i = 0; i < nimg; i++) s->swap_free[i] = 0.0;
 }
 
 // Simulate one image going through present_one (vkAcquireNextImageKHR + VK_GOOGLE_display_timing desiredPresentTime).
@@ -64,38 +61,41 @@ static void sim_step(sim_t *s, int mult, int target, double period, double refre
     s->last_dt = s->pacer.frame_count > 0 ? (fg_t - s->prev_fg_t) : 0.0;
     s->prev_fg_t = fg_t;
     uint64_t rns = refresh_s > 0 ? (uint64_t)(refresh_s * 1e9 + 0.5) : 0;
-    PnFgPaceOutput o = vka_fg_pace_step(&s->pacer, 3, mult, target, period, rns,
-                                         fg_t, s->prev_acq_s, pq_gpu_wait);
-    s->last = o;
+    pn_fg_pacer_step(&s->pacer, &(PnFgPaceInput){3, mult, target, period, rns,
+                     fg_t, s->prev_acq_s, pq_gpu_wait}, &s->last);
 
     double acq = 0.0;
-    for (size_t g = 0; g < o.ng; g++) sim_present_one(s, o.hold_s, refresh_s, &acq);
-    sim_present_one(s, o.ng ? o.hold_s : period, refresh_s, &acq);
+    for (size_t g = 0; g < s->last.ng; g++) sim_present_one(s, s->last.hold_s, refresh_s, &acq);
+    sim_present_one(s, s->last.ng ? s->last.hold_s : period, refresh_s, &acq);
 
     s->prev_acq_s = acq;
-    s->prev_game_wait_s = pq_gpu_wait;
 }
 
 static void sim_run(sim_t *s, int frames, int mult, int target, double period, double refresh_s, double game_dt) {
     for (int i = 0; i < frames; i++) sim_step(s, mult, target, period, refresh_s, game_dt);
 }
 
-// the bounded fence wait (vka_fg_wait_bounded): returns at the first non-timeout result, and on a hang with the timeout
+// the bounded fence wait (pn_fg_wait_bounded): returns at the first non-timeout result, and on a hang with the timeout
 static int steps, hang_after, step_result;
 static int fake_wait(void *arg) { (void)arg; steps++; return step_result; }
 static int fake_hung(void) { return hang_after >= 0 && steps >= hang_after; }
 static void test_wait_bounded(void) {
     steps = 0; hang_after = -1; step_result = 0;
-    CHECK(vka_fg_wait_bounded(fake_wait, fake_hung, NULL, 2) == 0 && steps == 1, "bounded wait, signalled: steps=%d", steps);
+    CHECK(pn_fg_wait_bounded(fake_wait, fake_hung, NULL, 2) == 0 && steps == 1, "bounded wait, signalled: steps=%d", steps);
     steps = 0; hang_after = 5; step_result = 2;
-    CHECK(vka_fg_wait_bounded(fake_wait, fake_hung, NULL, 2) == 2 && steps == 5, "bounded wait, hang: steps=%d", steps);
+    CHECK(pn_fg_wait_bounded(fake_wait, fake_hung, NULL, 2) == 2 && steps == 5, "bounded wait, hang: steps=%d", steps);
     steps = 0; hang_after = -1; step_result = -4;
-    CHECK(vka_fg_wait_bounded(fake_wait, fake_hung, NULL, 2) == -4 && steps == 1, "bounded wait, device lost: steps=%d", steps);
+    CHECK(pn_fg_wait_bounded(fake_wait, fake_hung, NULL, 2) == -4 && steps == 1, "bounded wait, device lost: steps=%d", steps);
+    steps = 0; hang_after = -1; step_result = 0;
+    CHECK(pn_fg_wait_bounded(NULL, fake_hung, NULL, 2) == -1 && steps == 0, "bounded wait, null wait: steps=%d", steps);
+    steps = 0; hang_after = -1; step_result = 2;
+    CHECK(pn_fg_wait_bounded(fake_wait, NULL, NULL, 2) == 2 && steps == 1, "bounded wait, null hung: steps=%d", steps);
 }
 int main(void) {
     test_wait_bounded();
     const double R120 = 1.0 / 120.0, R90 = 1.0 / 90.0, R60 = 1.0 / 60.0;
     const double P60 = 1.0 / 60.0, P30 = 1.0 / 30.0;
+    PnFgPaceOutput po = {0};
 
     // 1. 60 fps game on 120 Hz, x2: temporary 30 fps slowdown (photo mode) must recover to 60 fps base / 120 fps output
     {
@@ -202,14 +202,14 @@ int main(void) {
         PnFgPacer p = {0};
         double t = 1.0;
         uint64_t r120_ns = (uint64_t)(R120 * 1e9 + 0.5);
-        for (int i = 0; i < 30; i++, t += 0.0310) vka_fg_pace_step(&p, 3, 2, 0, P60, r120_ns, t, 0, 0.030);
-        PnFgPaceOutput up = vka_fg_pace_step(&p, 3, 2, 0, P60, r120_ns, t, 0, 0.030);
-        CHECK(up.hold_s < 0.0160, "1.86 refreshes must not snap up to 2.0: hold=%.5f", up.hold_s);
+        for (int i = 0; i < 30; i++, t += 0.0310) pn_fg_pacer_step(&p, &(PnFgPaceInput){3, 2, 0, P60, r120_ns, t, 0, 0.030}, &po);
+        pn_fg_pacer_step(&p, &(PnFgPaceInput){3, 2, 0, P60, r120_ns, t, 0, 0.030}, &po);
+        CHECK(po.hold_s < 0.0160, "1.86 refreshes must not snap up to 2.0: hold=%.5f", po.hold_s);
 
         memset(&p, 0, sizeof p); t = 1.0;
-        for (int i = 0; i < 30; i++, t += 0.0340) vka_fg_pace_step(&p, 3, 2, 0, P30, r120_ns, t, 0, 0.033);
-        PnFgPaceOutput dn = vka_fg_pace_step(&p, 3, 2, 0, P30, r120_ns, t, 0, 0.033);
-        CHECK(fabs(dn.hold_s - 2.0 * R120) < 0.0001, "2.04 refreshes must snap down to 2.0: hold=%.5f", dn.hold_s);
+        for (int i = 0; i < 30; i++, t += 0.0340) pn_fg_pacer_step(&p, &(PnFgPaceInput){3, 2, 0, P30, r120_ns, t, 0, 0.033}, &po);
+        pn_fg_pacer_step(&p, &(PnFgPaceInput){3, 2, 0, P30, r120_ns, t, 0, 0.033}, &po);
+        CHECK(fabs(po.hold_s - 2.0 * R120) < 0.0001, "2.04 refreshes must snap down to 2.0: hold=%.5f", po.hold_s);
     }
 
     // 11. 4-image swapchain (typical Android SurfaceFlinger depth), 120 Hz x2 and x4: slowdown -> recovery
@@ -311,10 +311,10 @@ int main(void) {
         PnFgPacer p = {0};
         uint64_t r120_ns = (uint64_t)(R120 * 1e9 + 0.5);
         double t = 1.0;
-        for (int i = 0; i < 10; i++, t += P30) vka_fg_pace_step(&p, 3, 2, 0, P60, r120_ns, t, 0.0, P30);
+        for (int i = 0; i < 10; i++, t += P30) pn_fg_pacer_step(&p, &(PnFgPaceInput){3, 2, 0, P60, r120_ns, t, 0.0, P30}, &po);
         p.prev_ng = 0;
-        PnFgPaceOutput o = vka_fg_pace_step(&p, 3, 2, 0, P60, r120_ns, t + P30, 0.016, 0.0);
-        CHECK(!o.throttled, "prev_ng==0 must not mark throttled: throttled=%d", o.throttled);
+        pn_fg_pacer_step(&p, &(PnFgPaceInput){3, 2, 0, P60, r120_ns, t + P30, 0.016, 0.0}, &po);
+        CHECK(!po.throttled, "prev_ng==0 must not mark throttled: throttled=%d", po.throttled);
     }
 
     // 18. Drained-queue burst filter in target-FPS mode: 4 back-to-back presents (0.2 ms apart) must not skew smoothed_interval
@@ -322,11 +322,11 @@ int main(void) {
         PnFgPacer p = {0};
         uint64_t r120_ns = (uint64_t)(R120 * 1e9 + 0.5);
         double t = 1.0;
-        for (int i = 0; i < 120; i++, t += P30) vka_fg_pace_step(&p, 3, 2, 120, P30, r120_ns, t, 0.0, P30);
+        for (int i = 0; i < 120; i++, t += P30) pn_fg_pacer_step(&p, &(PnFgPaceInput){3, 2, 120, P30, r120_ns, t, 0.0, P30}, &po);
         float before = p.smoothed_interval;
         for (int i = 0; i < 4; i++) {
             t += 0.0002;
-            vka_fg_pace_step(&p, 3, 2, 120, P30, r120_ns, t, 0.0, 0.0);
+            pn_fg_pacer_step(&p, &(PnFgPaceInput){3, 2, 120, P30, r120_ns, t, 0.0, 0.0}, &po);
         }
         CHECK(fabsf(p.smoothed_interval - before) < 0.0001f,
               "drained-queue burst skewed smoothed_interval: before=%.5f after=%.5f", before, p.smoothed_interval);

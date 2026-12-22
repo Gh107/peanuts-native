@@ -17,12 +17,8 @@
 #include <math.h>
 #ifdef NX_LSFG
 #include "lsfg/lsfg.h"
-#include "vka_fg_pace.h"   // closed-loop pacing math
+#include "../../include/pn_framegen.h"   // closed-loop pacing and bounded wait
 #include "vka_fg_backend.h"   // what makes the generated frames: LSFG here
-#endif
-
-#if defined(PN_HAS_RT_FRAMEGEN) && PN_HAS_RT_FRAMEGEN
-#include "../../include/pn_framegen.h"
 #endif
 
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
@@ -453,8 +449,10 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     // DM_VK_FG_REFRESH_CAP=0: no cap (a driver whose display timing reports a refresh the panel does not run at)
     uint64_t rns = FG_LIVE_BOOL(fg_refresh_cap, 1) ? vka_refresh_ns() : 0;
     uint64_t count = F.pacer.frame_count;
-    // break FIFO/display_timing slowdown feedback loop in vka_fg_pace_step
-    PnFgPaceOutput po = vka_fg_pace_step(&F.pacer, LSFG_MAX_GENERATIONS, mult, target, period, rns, mono_s(), acq_s, game_wait_s);
+    // break FIFO/display_timing slowdown feedback loop in pn_fg_pacer_step
+    PnFgPaceInput pi = {LSFG_MAX_GENERATIONS, mult, target, period, rns, mono_s(), acq_s, game_wait_s};
+    PnFgPaceOutput po = {0};
+    pn_fg_pacer_step(&F.pacer, &pi, &po);
     int warm = po.warm, capped = po.capped;
     size_t ng = po.ng;
     { static int was_thr, nthr;
@@ -473,7 +471,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
         vk.vkAllocateCommandBuffers(V.dev, &ai, &F.fr[k].cb); vk.vkCreateFence(V.dev, &fi, NULL, &F.fr[k].fence);
     }
     if (F.fr[k].submitted) {
-        VkResult wait = (VkResult)vka_fg_wait_bounded(fence_step, vka_hung, &F.fr[k].fence, VK_TIMEOUT);   // 100 ms steps until a GPU hang (vka_fg_pace.h)
+        VkResult wait = (VkResult)pn_fg_wait_bounded(fence_step, vka_hung, &F.fr[k].fence, VK_TIMEOUT);   // 100 ms steps until a GPU hang (rt-framegen)
         if (wait != VK_SUCCESS) {
             if (wait == VK_ERROR_DEVICE_LOST) vka_device_lost("vkWaitForFences on a frame generation submission");
             // The old input can still be in use. Skip the new one and leave the fence and command buffer for a later wait.
