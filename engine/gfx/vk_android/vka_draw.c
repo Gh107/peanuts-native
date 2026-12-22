@@ -303,6 +303,7 @@ static struct {
     int first_square;                                    // first-frame draw into a power-of-two square offscreen colour atlas (pn_pso_is_first_square_draw)
     int bar_pending;                                     // a game barrier came inside the pass and was taken there (vka_rp_game_barrier): the draws after it are checked (bar_hazard)
     int rt_cont, dread, dloop;                           // SET_RT continued the pass; a draw of the pass sampled its depth attachment; a draw of the pass entered a depth feedback loop (V.fb_loop)   // PEANUTS: dloop
+    int clr_bar;                                         // begun with clears a game barrier came after (PC.bar): a draw that reads a target ends the pass first (att_read)
     int dwrote;                                          // PEANUTS: the pass wrote its depth / stencil attachment (a draw, a clear in it, a CLEAR load op): a draw sampling it ends the pass first (vka_dfeed_split)
     int oqsys;                                           // PEANUTS: a draw of the pass announced the feedback loop for an occlusion query (DM_VK_OQ_SYSMEM, vka_oqsys.h)
     struct { vka_img *im, *sh; uint32_t lv, l0, nl, bw, bh, mw, mh; VkBuffer zb; VkDeviceSize zo; uint8_t sw_bcn, nbpb; } bc[8]; int nbc;   // block-compressed targets drawn through their shadows (bcrt_attach), copied back at the pass end   // PEANUTS: zb is the staging buffer of a depth texture drawn through a colour view (zrt_attach); sw_bcn: software-decoded BCn target
@@ -403,8 +404,8 @@ int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data) {
 // Clears waiting for the pass of their targets (vka_rp_clear), in order: the next draw over the same targets opens its pass with them (loadOp CLEAR, or vkCmdClearAttachments),
 // anything else does them outside a pass first (pc_flush), as before
 enum { NPC = 16 };
-static struct { int n; p_set_rt rt; vka_pclear c[NPC]; } PC;
-static void pc_flush(void) { int n = PC.n; PC.n = 0; for (int i = 0; i < n; i++) vka_clear_outside(&PC.c[i]); }
+static struct { int n, bar; p_set_rt rt; vka_pclear c[NPC]; } PC;   // bar: a game barrier came after a clear in it (PN_RG_RULE_CLEAR_KEEP)
+static void pc_flush(void) { int n = PC.n; PC.n = PC.bar = 0; for (int i = 0; i < n; i++) vka_clear_outside(&PC.c[i]); }
 // The same targets: the same textures and the same views of them (field by field: the records' padding is not compared)
 static int view_same(const view_t *a, const view_t *b) {
     return a->set_levels == b->set_levels && a->set_layers == b->set_layers && a->set_format == b->set_format && (!a->set_levels || (a->base_level == b->base_level && a->nlevels == b->nlevels)) &&
@@ -582,7 +583,7 @@ void vka_rp_end_why(uint32_t why) {
         if (fb & PN_RG_FB_CLASSIC_MISS) __atomic_fetch_add(&g_end_fb[0], 1, __ATOMIC_RELAXED);
         if (fb & PN_RG_FB_AREA_CROP) __atomic_fetch_add(&g_end_fb[1], 1, __ATOMIC_RELAXED);
         if (vka_rg_n) vka_rg_end(c | fb);   // PEANUTS: DM_VK_RG_SHADOW: this submission is compared (vka_rg_facts.c); the bits are PnRgPassEnd.fallback_bits
-    }
+    } else if (PC.n && pn_rg_clear_keep(why, vka_vwin_any_dirty(), DRAW_LIVE_I32(rg_rules, -1))) { vka_rcg_close(); PC.bar = 1; return; }   // the clears go on waiting for their pass, the caller records the barrier before them
     rp_end();
 }
 void vka_rp_end(void) { vka_rp_end_why(PN_RG_END_UNKNOWN); }
@@ -1135,7 +1136,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
     }
 #endif
     for (int k = 0; k < nlate; k++) { VkClearAttachment c = {late[k]->asp, late[k]->ci >= 0 ? (uint32_t)late[k]->ci : 0, late[k]->in}; VkClearRect cr = {late[k]->rc, 0, layers}; vk.vkCmdClearAttachments(g_cb, 1, &c, 1, &cr); }
-    PC.n = 0;
+    R.clr_bar = PC.bar; PC.n = PC.bar = 0;
     return 1;
 }
 int vka_pass_keep(void) { return g_pass_keep; }
@@ -2408,7 +2409,7 @@ static void bc_sync_reads(vka_shader *const sh[VKA_NSTAGE], int keep_pass, const
     if (!vka_tex_bc_sync_any_pending()) return;
     int n = bc_sync_sampled_ids(sh, g_bc_sampled_ids);
     if (!vka_tex_bc_sync_reads_pending(g_bc_sampled_ids, n, R.cim, keep_pass && R.on ? R.nci : 0)) return;
-    if (R.on) vka_rp_end_why(PN_RG_END_BC_ALIAS);   // finish writes to an alias before copying it for this compressed read
+    if (R.on || PC.bar) vka_rp_end_why(PN_RG_END_BC_ALIAS);   // finish writes to an alias before copying it for this compressed read
     if (!g_cb) return;
     vka_tex_bc_sync_flush_reads(g_cb, g_bc_sampled_ids, n, NULL, 0, where);
 }
@@ -2454,26 +2455,20 @@ static int draw_reads_img(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d)
     }
     return 0;
 }
+// The draw may read an image the pass draws into: sampled, as a storage image or through the texture pool (any). depth: only whether it samples the depth / stencil attachment
+static int att_read(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d, int depth) {
+    for (int st = 0; st < VKA_NSTAGE; st++) {
+        if (!sh[st] || (st == 1 && d->rast_discard)) continue;
+        if (!depth && ((g_wk.pool[st] & VKA_POOL_READS) || g_wk.n[st] < 0)) return 1;   // PEANUTS: pool bit only
+        const vka_res *r = g_wk.r[st];
+        for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_TBUF || (!depth && r[i].what == VKA_R_IMG)) && r[i].tid && vka_tex_id_in_pass_rec(r[i].tid, r[i].dim) > depth) return 1;   // (2: depth / stencil)
+    }
+    return 0;
+}
 // After a game barrier taken inside the pass (vka_rp_game_barrier): this draw needs the pass ended first when it writes memory (earlier draws of the pass may read what it
 // overwrites), reads the texture pool directly (any texture, the pass's targets among them), or samples a texture whose image the pass draws into
-static int bar_hazard(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
-    if (draw_writes(sh, d)) return 1;
-    for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st] || (st == 1 && d->rast_discard)) continue;
-        if ((g_wk.pool[st] & VKA_POOL_READS) || g_wk.n[st] < 0) return 1;   // PEANUTS: pool bit only
-        const vka_res *r = g_wk.r[st];
-        for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_TBUF) && r[i].tid && vka_tex_id_in_pass_rec(r[i].tid, r[i].dim)) return 1;
-    }
-    return 0;
-}
-static int depth_sampled(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
-    for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st] || (st == 1 && d->rast_discard)) continue;
-        const vka_res *r = g_wk.r[st];
-        for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_TBUF) && r[i].tid && vka_tex_id_in_pass_rec(r[i].tid, r[i].dim) == 2) return 1;
-    }
-    return 0;
-}
+static int bar_hazard(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) { return draw_writes(sh, d) || att_read(sh, d, 0); }
+static int depth_sampled(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) { return att_read(sh, d, 1); }
 // PEANUTS begin: depth feedback loops kept in the pass (R.dloop, V.fb_loop)
 // Draw writes the active depth attachment (not stencil-only: only depth writes announce a depth feedback loop).
 static int depth_writes_d(const vka_dstate *d) {
@@ -3228,7 +3223,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     int images_pending = make_images(d, sh, 1);
     if (images_pending || vka_tex_bc_sync_any_pending()) {
         if (images_pending && make_sampled_images(sh, 1)) {   // (none without images_pending: make_images' test covers these bindings)
-            if (R.on) vka_rp_end_why(PN_RG_END_IMAGE_PREP);   // sampled images that need first-use work are prepared outside the pass
+            if (R.on || PC.bar) vka_rp_end_why(PN_RG_END_IMAGE_PREP);   // sampled images that need first-use work are prepared outside the pass
             if (!g_cb) { g_skipped++; return; }
             make_sampled_images(sh, 0);
         }
@@ -3246,7 +3241,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (vka_rs_on()) { rs_fetch_fix(sh, d); if (!g_cb) { g_skipped++; return; } }   // PEANUTS: DM_RES_SCALE: a shader that fetches by pixel sees its 2D textures at one scale
     // PEANUTS(upstream-candidate) begin: reuse the attachment comparison and depth scan if the pass stays open
     int same_targets = R.on && rt_same(rt, has_rt, &R.rt, R.has_rt);
-    if (same_targets && R.bar_pending && bar_hazard(sh, d)) { g_bar_late++; vka_rp_end_why(PN_RG_END_BAR_HAZARD); same_targets = 0; if (!g_cb) { g_skipped++; return; } }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
+    if (same_targets && ((R.bar_pending && bar_hazard(sh, d)) || (R.clr_bar && att_read(sh, d, 0)))) { g_bar_late++; vka_rp_end_why(PN_RG_END_BAR_HAZARD); same_targets = 0; if (!g_cb) { g_skipped++; return; } }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
     ubs_tick();   // PEANUTS: DM_VK_UB_STATS
     int ub_keep = UB.q.n && pn_rg_rule_on(DRAW_LIVE_I32(rg_rules, -1), PN_RG_RULE_B2_UB_KEEP);   // B2: updates deferred past a pass end meet a draw of another pass too
     if ((same_targets || ub_keep) && UB.q.n && ub_hazard(d, sh, mesh, dw, di, mdi_n, mdi_st)) {   // PEANUTS: bounded draw ranges
@@ -3301,6 +3296,11 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     }
     int l6 = 0;
     if (!rp_begin(rt, has_rt, sc, has_sc, d, sh, same_targets, &l6)) { g_skipped++; return; }   // PEANUTS(upstream-candidate): reuse the target comparison & colour store-op check
+    // begun with a clear a game barrier came after, and this first draw reads the target: the clear is stored first
+    if (R.clr_bar && !same_targets && att_read(sh, d, 0)) {
+        g_bar_late++; vka_rp_end_why(PN_RG_END_BAR_HAZARD);
+        if (!rp_begin(rt, has_rt, sc, has_sc, d, sh, 0, &l6)) { g_skipped++; return; }
+    }
     if ((R.df || R.sf) && !R.dread && depth_checked_pass != vka_n_rp && depth_sampled(sh, d)) {   // PEANUTS(upstream-candidate): a new pass needs its own scan
         PnRgDreadAct act = pn_rg_dloop_action(1, depth_writes_d(d), V.fb_loop, DRAW_LIVE_BOOL(dloop_keep, 0));   // PEANUTS: R.dloop / DM_VK_DLOOP_KEEP
         // PEANUTS begin: a pass just begun with a depth / stencil clear (its load op or a late clear) whose first draw samples that depth: the clear is ended first (vka_dfeed_split)

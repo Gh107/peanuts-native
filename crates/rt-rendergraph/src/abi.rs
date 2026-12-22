@@ -19,7 +19,7 @@ use crate::shadow::PnRgProgramFacts;
 use crate::vk_bits::*;
 
 pub const PN_RG_ABI_MAJOR: u32 = 1;
-pub const PN_RG_ABI_MINOR: u32 = 16;
+pub const PN_RG_ABI_MINOR: u32 = 17;
 
 /// Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
 /// (`pn_rg_plan_*`, ABI 1.2), B3 for the pass end's barrier (`pn_rg_plan_quiet`, ABI 1.4); with
@@ -86,6 +86,13 @@ pub const PN_RG_RULE_B3_TARGETS: u32 = 1 << 17;
 /// and defers their post-clear attachment barriers via rule B3. Off in default `-1`
 /// until dual-device ABBA proof.
 pub const PN_RG_RULE_B3_CLEAR_ONLY: u32 = 1 << 18;
+/// ABI 1.17: a game barrier with no pass open leaves the clears queued for the next pass
+/// waiting (`pn_rg_clear_keep`), and is itself recorded as before, so they still
+/// become that pass's load ops. Without it each is made outside a pass and the pass loads the
+/// image back. Anything else that flushed the queue (other targets, copies, dispatches, the
+/// submission's end) still does, and a draw that reads a target cleared this way ends the
+/// pass first. Off in default `-1` until measured on more GPUs.
+pub const PN_RG_RULE_CLEAR_KEEP: u32 = 1 << 19;
 /// The rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
 /// B1, B2, B3, L7 (`STORE_OP_NONE`), B3-early, B3-buffers, RT_SERIAL_KEEP, L8 dead store,
 /// and B3-targets.
@@ -1088,6 +1095,15 @@ pub extern "C" fn pn_rg_rules(rules: i32) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_rg_rule_on(rules: i32, bit: u32) -> bool {
     pn_rg_rules(rules) & bit != 0
+}
+
+/// ABI 1.17: rule CLEAR_KEEP (`DM_VK_RG_RULES`, as `pn_rg_rules` reads it): whether the clears
+/// queued for the next pass go on waiting for it when the replay asks for a pass end with cause
+/// `why` (`PN_RG_END_*`) and no pass is open. Only a game barrier leaves them. `window_copies`:
+/// copies of sparse windows are pending, which the end must record as before.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_rg_clear_keep(why: u32, window_copies: bool, rules: i32) -> bool {
+    why == PN_RG_END_BARRIER && !window_copies && pn_rg_rule_on(rules, PN_RG_RULE_CLEAR_KEEP)
 }
 
 /// ABI 1.3: the barrier at a pass's end (the replay's `rp_end`), from the colour output always,
@@ -2585,6 +2601,23 @@ mod tests {
         assert_eq!(PN_RG_RULE_B3_CLEAR_ONLY, 262144);
         assert_eq!(PN_RG_RULES_DEFAULT & PN_RG_RULE_B3_CLEAR_ONLY, 0);
         assert!(!pn_rg_rule_on(-1, PN_RG_RULE_B3_CLEAR_ONLY));
+        assert_eq!(PN_RG_RULE_CLEAR_KEEP, 524288);
+        let keep = (PN_RG_RULES_DEFAULT | PN_RG_RULE_CLEAR_KEEP) as i32;
+        assert!(pn_rg_clear_keep(PN_RG_END_BARRIER, false, keep));
+        assert!(!pn_rg_clear_keep(PN_RG_END_BARRIER, true, keep));
+        assert!(!pn_rg_clear_keep(PN_RG_END_BARRIER, false, -1));
+        for why in [
+            PN_RG_END_TARGETS,
+            PN_RG_END_IMAGE_PREP,
+            PN_RG_END_SUBMISSION,
+        ] {
+            assert!(!pn_rg_clear_keep(why, false, keep));
+        }
+        assert!(!pn_rg_rule_on(-1, PN_RG_RULE_CLEAR_KEEP));
+        assert!(pn_rg_rule_on(
+            (PN_RG_RULES_DEFAULT | PN_RG_RULE_CLEAR_KEEP) as i32,
+            PN_RG_RULE_CLEAR_KEEP
+        ));
         assert!(pn_rg_rule_on(
             (PN_RG_RULES_DEFAULT | PN_RG_RULE_B3_CLEAR_ONLY) as i32,
             PN_RG_RULE_B3_CLEAR_ONLY

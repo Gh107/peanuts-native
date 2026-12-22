@@ -536,6 +536,9 @@ pub struct SkeletonConfig {
     /// clear runs at the begin, after the clears that go outside the pass and before the late ones. (The replay folds only clears of
     /// a pass-sized attachment, and none after a partial one.)
     pub absorb_clears: bool,
+    /// `PN_RG_RULE_CLEAR_KEEP`: a barrier with no pass open leaves queued clears waiting for
+    /// theirs.
+    pub clear_keep: bool,
     /// Task 1.8: hoisted inline updates (`SkeletonPlan::hoists`) run before their pass, so a draw
     /// that reads them no longer ends it.
     pub hoist_updates: bool,
@@ -553,6 +556,7 @@ impl Default for SkeletonConfig {
             max_parts: 32,
             dup_slots: false,
             absorb_clears: false,
+            clear_keep: false,
             overwrite_candidates: false,
             hoist_updates: false,
         }
@@ -1100,6 +1104,9 @@ impl Planner<'_> {
     }
 
     fn barrier(&mut self) {
+        if self.cfg.clear_keep && self.open.is_none() && !self.queued.is_empty() {
+            return;
+        }
         let keep = self.cfg.bar_keep && self.open.as_ref().is_some_and(|o| !o.storage_writes);
         if !keep {
             self.end_and_flush(EndCause::Barrier);
@@ -1523,6 +1530,36 @@ mod tests {
         );
         assert_eq!(p.clears_outside, 1);
         assert_eq!(p.passes[0].load[0], Load::Load);
+    }
+
+    #[test]
+    fn clear_keep_folds_clears_across_a_barrier_outside_a_pass() {
+        let cfg = SkeletonConfig {
+            clear_keep: true,
+            ..turnip()
+        };
+        // BALL x PIT's scene: colour and depth cleared, a barrier, then the draws
+        let clears = [
+            set(1),
+            clear_color(0, full()),
+            clear_ds(true, true, full(), false),
+            PlanOp::Barrier,
+        ];
+        let p = plan(&[&clears[..], &[DRAW]].concat(), cfg);
+        assert_eq!((p.clears_outside, p.passes.len()), (0, 1));
+        assert_eq!(p.passes[0].load[0], Load::Clear);
+        assert_eq!(p.passes[0].load[SLOT_DEPTH], Load::Clear);
+        assert_eq!(p.passes[0].load[SLOT_STENCIL], Load::Clear);
+        // work after the barrier may read the image: the clears go out before it
+        let p = plan(&[&clears[..], &[PlanOp::Work, DRAW]].concat(), cfg);
+        assert_eq!(p.clears_outside, 2);
+        assert_eq!(p.passes[0].load[0], Load::Load);
+        // so does a draw on other targets, which may sample it
+        let p = plan(&[&clears[..], &[set(2), DRAW]].concat(), cfg);
+        assert_eq!(p.clears_outside, 2);
+        // a pass that is open ends or stays as without the rule
+        let ops = [set(1), DRAW, PlanOp::Barrier, DRAW];
+        assert_eq!(plan(&ops, cfg).passes, plan(&ops, turnip()).passes);
     }
 
     #[test]

@@ -9,7 +9,7 @@
 
 #define PN_RG_ABI_MAJOR 1
 
-#define PN_RG_ABI_MINOR 16
+#define PN_RG_ABI_MINOR 17
 
 /**
  * Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
@@ -120,6 +120,16 @@
  * until dual-device ABBA proof.
  */
 #define PN_RG_RULE_B3_CLEAR_ONLY (1 << 18)
+
+/**
+ * ABI 1.17: a game barrier with no pass open leaves the clears queued for the next pass
+ * waiting (`pn_rg_clear_keep`), and is itself recorded as before, so they still
+ * become that pass's load ops. Without it each is made outside a pass and the pass loads the
+ * image back. Anything else that flushed the queue (other targets, copies, dispatches, the
+ * submission's end) still does, and a draw that reads a target cleared this way ends the
+ * pass first. Off in default `-1` until measured on more GPUs.
+ */
+#define PN_RG_RULE_CLEAR_KEEP (1 << 19)
 
 /**
  * The rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
@@ -1358,6 +1368,14 @@ uint32_t pn_rg_rules(int32_t rules);
  * ABI 1.3: whether `DM_VK_RG_RULES` (`rules`, as `pn_rg_rules` reads it) applies rule `bit`.
  */
 bool pn_rg_rule_on(int32_t rules, uint32_t bit);
+
+/**
+ * ABI 1.17: rule CLEAR_KEEP (`DM_VK_RG_RULES`, as `pn_rg_rules` reads it): whether the clears
+ * queued for the next pass go on waiting for it when the replay asks for a pass end with cause
+ * `why` (`PN_RG_END_*`) and no pass is open. Only a game barrier leaves them. `window_copies`:
+ * copies of sparse windows are pending, which the end must record as before.
+ */
+bool pn_rg_clear_keep(uint32_t why, bool window_copies, int32_t rules);
 
 /**
  * ABI 1.3: the barrier at a pass's end (the replay's `rp_end`), from the colour output always,

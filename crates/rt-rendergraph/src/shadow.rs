@@ -22,9 +22,9 @@ use rt_ir::{PSetRt, Segments, SubmissionView};
 
 use crate::abi::{
     PN_RG_DS_DEPTH, PN_RG_DS_STENCIL, PN_RG_END_CAUSE_MASK, PN_RG_END_SUBMISSION,
-    PN_RG_FB_BAR_DEPTH, PN_RG_FB_BAR_SHADER, PN_RG_FB_DS_WROTE, PN_RG_RULE_L1_DISCARD,
-    PN_RG_RULE_L2_CLEAR, PN_RG_RULE_MARKS_ONLY, PN_RG_RULE_NO_COMPARE, PN_RG_RULE_RT_SERIAL_KEEP,
-    PnRenderGraph, ds_bits,
+    PN_RG_FB_BAR_DEPTH, PN_RG_FB_BAR_SHADER, PN_RG_FB_DS_WROTE, PN_RG_RULE_CLEAR_KEEP,
+    PN_RG_RULE_L1_DISCARD, PN_RG_RULE_L2_CLEAR, PN_RG_RULE_MARKS_ONLY, PN_RG_RULE_NO_COMPARE,
+    PN_RG_RULE_RT_SERIAL_KEEP, PnRenderGraph, ds_bits,
 };
 use crate::lower::{
     Bindings, COND_GPU, Facts, FsFacts, Lowered, MdiGpu, ProgramFacts, QueueState,
@@ -546,6 +546,8 @@ impl From<&PnRgShadowSwitches> for SkeletonConfig {
             // for a plan the replay applies
             dup_slots: false,
             absorb_clears: false,
+            // set from the rules in force (`PN_RG_RULE_CLEAR_KEEP`)
+            clear_keep: false,
             // L6 marks candidates and moves no pass end: counted in the summary
             overwrite_candidates: true,
             // hoisting changes what the replay records: candidates only
@@ -1019,6 +1021,7 @@ pub unsafe extern "C" fn pn_rg_shadow_submit(
             Some((Some(hooks), mut cfg, mdi, handles)) => {
                 // rule L2 changes only where queued clears go, never where passes end
                 cfg.absorb_clears = g.rules() & PN_RG_RULE_L2_CLEAR != 0;
+                cfg.clear_keep = g.rules() & PN_RG_RULE_CLEAR_KEEP != 0;
                 // would the HAL's split policy split as the replay's switches do?
                 let pol = SkeletonConfig::for_policy(&g.policy());
                 let same = (pol.chunk_draws, pol.chunk_pass_draws, pol.max_parts)
