@@ -525,12 +525,14 @@ class ReportEntryPointSeparationTests(unittest.TestCase):
                 "corpus": None,
                 "corpus-times": None,
                 "scenario-list": None,
+                "validate-report": "separate",
                 "validate": None,
             }
             testlab_cases = {
                 "compare": "mix",
                 "rejudge": "mix",
                 "matrix": "separate",
+                "validate-report": "separate",
                 "run": "run",
                 "doctor": None,
                 "coverage": None,
@@ -620,6 +622,17 @@ class ReportEntryPointSeparationTests(unittest.TestCase):
                         self.assertFalse(device_info["is_desktop"])
                         self.assertEqual(device_info["platform"], "android")
                         self.assertEqual(device_info["device_key"], "qualcommstock")
+                    elif command == "validate-report":
+                        result = testlab._judge_proc(
+                            ["validate-report", desktop, device]
+                        )
+                        self.assertIn(result.returncode, (0, 1), result.stderr)
+                        self.assertNotIn("platform mismatch", result.stderr)
+                        self.assertIn(
+                            "labels: desktop, vulkan_impl=software:llvmpipe",
+                            result.stdout,
+                        )
+                        self.assertIn("labels: device, headless", result.stdout)
                     else:
                         self.assertIsNone(case)
 
@@ -690,6 +703,21 @@ class ReportEntryPointSeparationTests(unittest.TestCase):
                             ),
                             (None, None, None),
                         )
+                    elif command == "validate-report":
+                        for path, expected in (
+                            (desktop, "labels: desktop, vulkan_impl=software:llvmpipe"),
+                            (device, "labels: device, headless"),
+                        ):
+                            stdout = io.StringIO()
+                            stderr = io.StringIO()
+                            with (
+                                contextlib.redirect_stdout(stdout),
+                                contextlib.redirect_stderr(stderr),
+                            ):
+                                rc = testlab.main(["validate-report", path])
+                            self.assertIn(rc, (0, 1), stderr.getvalue())
+                            self.assertNotIn("platform mismatch", stderr.getvalue())
+                            self.assertIn(expected, stdout.getvalue())
                     else:
                         self.assertIsNone(case)
 

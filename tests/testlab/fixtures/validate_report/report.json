@@ -1,0 +1,196 @@
+{
+  "format": "peanuts-conformance/2",
+  "platform": "android",
+  "arch": "aarch64",
+  "vulkan_impl": "native",
+  "app_version": "0.2.2.1",
+  "commit": "c0368e3d2",
+  "filter": "",
+  "repeat": 3,
+  "simulation": {
+    "bcn_fallback_active": true,
+    "force_bcn_fallback": false,
+    "force_no_null_desc": false,
+    "force_shadow": false
+  },
+  "device": {
+    "android_api": 37,
+    "battery_pct": 50,
+    "charging": false,
+    "driver_name": "PowerVR D-Series Vulkan Driver",
+    "driver_version": "0x6a5136",
+    "gpu_renderer": "PowerVR D-Series DXT-48-1536 MC1",
+    "large_memory_class_mb": -1,
+    "memory_class_mb": -1,
+    "memory_strategy": "ExportedAlias",
+    "model": "Synthetic Validation Phone",
+    "ram_available_start_mb": 2048,
+    "ram_total_mb": 11544,
+    "refresh_hz": 120.0,
+    "selected_backend": "PowerVr",
+    "soc": "Tensor G7",
+    "swap_total_mb": 4096,
+    "thermal_status_start": "unknown"
+  },
+  "results": [
+    {
+      "id": "hal.probe",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {}
+    },
+    {
+      "id": "hal.adaptive",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {}
+    },
+    {
+      "id": "mem.alias",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {
+        "pass1_ok": 1,
+        "pass2_ok": 1
+      }
+    },
+    {
+      "id": "mem.leak_10k",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {
+        "rss_delta_mb": 0.004,
+        "placed_delta_b": 0
+      }
+    },
+    {
+      "id": "tex.rgba_bcn",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {
+        "rgba8_ok": 1,
+        "bc1_max_diff": 0
+      }
+    },
+    {
+      "id": "tex.bcn_copy",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {
+        "bcn_copy_max_diff": 0
+      }
+    },
+    {
+      "id": "tex.rt_linger",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {
+        "bad_count": 0,
+        "rss_delta_mb": 0.5
+      }
+    },
+    {
+      "id": "rg.coalesce",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {
+        "rp_delta": 1,
+        "bar_kept_delta": 3,
+        "bar_keep_on": 1,
+        "pixel_ok": 1
+      }
+    },
+    {
+      "id": "perf.soak",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {
+        "timed_out": 0,
+        "slope_rss_mb": 0.1,
+        "rss_delta_mb": 0.7,
+        "fps_avg": 125.0,
+        "cpu_frame_ms": 4.0
+      }
+    },
+    {
+      "id": "fg.chain_smoke",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {
+        "rebuild_fail": 0,
+        "pcache_hits": 22,
+        "slabs": 4,
+        "dummy_ok": 1,
+        "slope_rss_mb": 0.1,
+        "rss_delta_mb": 0.5
+      }
+    },
+    {
+      "id": "gfx.clear.readback",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {
+        "readback_ok": 1,
+        "full_px_diff": 0,
+        "scissor_px_diff": 0
+      }
+    },
+    {
+      "id": "hal.watchdog",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {
+        "wd_named": 4,
+        "wd_max_age_ms": 100
+      }
+    }
+  ]
+}

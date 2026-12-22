@@ -11,6 +11,8 @@ Usage:
                      [--known-dir tests/conformance/known] [--json] [--single-run]
   testlab.py rejudge <report.json> ... [--scenarios ...] [--known-dir ...] [--json] [--single-run]
   testlab.py matrix <reports or dirs...> [--scenarios ...]
+  testlab.py validate-report <report.json|report.zip|dir> [--format text|tsv|md]
+                            [--scenarios ...] [--known-dir ...]
   testlab.py corpus run|job|judge ...   (frame corpus replays: scripts/testlab/corpus.py)
 
 Per scenario, the first matching verdict wins:
@@ -38,12 +40,19 @@ cannot be used as baselines.
 
 Exit codes: 0 no NEW-FAIL/NEW-SKIP/REGRESSION, 1 at least one (NEW-FAIL takes precedence over
 REGRESSION?), 2 input problem or REGRESSION?.
+
+validate-report exits 0 when every report is OK or ATTENTION-only, 1 when a report has a
+NEW-FAIL, NEW-SKIP or REGRESSION, and 2 for invalid input (bad JSON, zip, unsafe path or format).
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
+import os
 import sys
+from pathlib import Path
 
 from .device import cmd_run_device
 from .desktop import cmd_run_desktop
@@ -52,7 +61,8 @@ from .corpus import add_parser as add_corpus_parser, cmd_corpus
 from .coverage import cmd_coverage
 from .errors import EnvironmentProblem, InputError
 from .host import cmd_run_level
-from .judge_client import cmd_compare, cmd_rejudge
+from .ingest import cap_label, cap_reason, collect_reports, path_label
+from .judge_client import _judge_proc, cmd_compare, cmd_rejudge
 from .matrix import cmd_matrix
 from .paths import DEFAULT_KNOWN_DIR, DEFAULT_SCENARIOS
 
@@ -116,6 +126,27 @@ def build_parser() -> argparse.ArgumentParser:
     matrix.add_argument(
         "--scenarios",
         help=f"scenarios TOML (default: {DEFAULT_SCENARIOS})",
+    )
+
+    validate_report = sub.add_parser(
+        "validate-report", help="check a tester conformance report, zip or folder"
+    )
+    validate_report.add_argument(
+        "path", help="peanuts-conformance/2 report JSON, zip archive, or folder of them"
+    )
+    validate_report.add_argument(
+        "--format",
+        choices=("text", "tsv", "md"),
+        default="text",
+        help="print verdict blocks (text, default) or one validation-page row per report",
+    )
+    validate_report.add_argument(
+        "--scenarios",
+        help=f"scenarios TOML (default: {DEFAULT_SCENARIOS})",
+    )
+    validate_report.add_argument(
+        "--known-dir",
+        help=f"known failures directory (default: {DEFAULT_KNOWN_DIR})",
     )
 
     sub.add_parser("doctor", help="report available tools and devices")
@@ -193,6 +224,83 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _one_line(text: str) -> str:
+    return " ".join(str(text).split())
+
+
+_UTF8_ENV = {
+    "PYTHONIOENCODING": "utf-8",
+    "PYTHONUTF8": "1",
+    "LC_ALL": "C.UTF-8",
+    "LANG": "C.UTF-8",
+}
+
+
+def _force_utf8_output() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8")
+        except (ValueError, OSError, io.UnsupportedOperation):
+            pass
+
+
+@contextlib.contextmanager
+def _utf8_child_env():
+    previous = {key: os.environ.get(key) for key in _UTF8_ENV}
+    try:
+        os.environ.update(_UTF8_ENV)
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def cmd_validate_report(args: argparse.Namespace) -> int:
+    _force_utf8_output()
+    label = cap_label(_one_line(path_label(Path(args.path))))
+    inputs = None
+    failed: list[tuple[str, str]] = []
+    try:
+        inputs = collect_reports(args.path)
+    except InputError as exc:
+        failed.append((label, cap_reason(_one_line(str(exc)))))
+    try:
+        argv = ["validate-report", "--format", args.format]
+        if args.scenarios:
+            argv += ["--scenarios", args.scenarios]
+        if args.known_dir:
+            argv += ["--known-dir", args.known_dir]
+        paths: list[str] = []
+        if inputs is not None:
+            for report in inputs.reports:
+                argv += ["--label", report.label]
+            paths = [str(report.path) for report in inputs.reports]
+            for item in inputs.invalid:
+                failed.append((item.label, item.reason))
+        for item_label, reason in failed:
+            argv += ["--invalid-label", item_label, "--invalid-reason", reason]
+        argv.append("--")
+        argv += paths
+        with _utf8_child_env():
+            proc = _judge_proc(argv)
+    finally:
+        if inputs is not None:
+            inputs.close()
+    if proc.stdout:
+        sys.stdout.write(proc.stdout)
+        sys.stdout.flush()
+    if proc.stderr:
+        sys.stderr.write(proc.stderr)
+        sys.stderr.flush()
+    return proc.returncode
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -204,6 +312,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_doctor(args)
         if args.command == "matrix":
             return cmd_matrix(args)
+        if args.command == "validate-report":
+            return cmd_validate_report(args)
         if args.command == "coverage":
             return cmd_coverage(args)
         if args.command == "corpus":
