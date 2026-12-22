@@ -100,10 +100,7 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_spanix   # the address index over the pending GPU writes (vka_spanix.h)
 	$(B)/t_nvn_ftix   # the registered textures' address index (nvn_texture.c ft_flush)
 	$(B)/t_android_imgfam   # image families (vka_imgfam.h)
-	$(B)/t_nvn_dpool
 	$(B)/t_nvn_shpcache
-# #807, empty-pool command memory grants
-	$(B)/t_nvn_cmdarena
 # program keys by serial
 	$(B)/t_nvn_progkeys
 # A BindProgram record's own copy of the program and its keys (nvn_progsnap.h)
@@ -249,10 +246,7 @@ no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD)) fs-directory audio-device res
 	$(B)/t_android_spanix   # PEANUTS: the address index over the pending GPU writes (vka_spanix.h)
 	$(B)/t_nvn_ftix   # the registered textures' address index (hle_nvn.c ft_flush)
 	$(B)/t_android_imgfam   # image families (vka_imgfam.h)
-	$(B)/t_nvn_dpool
 	$(B)/t_nvn_shpcache
-# PEANUTS: #807, empty-pool command memory grants
-	$(B)/t_nvn_cmdarena
 # PEANUTS(upstream-candidate): program keys by serial
 	$(B)/t_nvn_progkeys
 # A BindProgram record's own copy of the program and its keys (nvn_progsnap.h)
@@ -642,7 +636,7 @@ $(B)/t_android_input: t_android_input.c ../android/input_map.c ../android/input_
 VKA = ../../gfx/vk_android
 $(B)/zstddeclib.o: ../../../third_party/zstd/zstddeclib.c | $(B)
 	$(CLANG) -O2 -w -c -o $@ $<
-$(B)/t_android_shlib: $(VKA)/vka_treg.h ../../gfx/nvn/nvn_dpool.h   # sparse descriptor pages.
+$(B)/t_android_shlib: $(VKA)/vka_treg.h ../../include/pn_memory.h   # sparse descriptor pages.
 $(B)/t_android_shlib: t_android_shlib.c $(RT_LIB) ../../include/pn_pso.h $(VKA)/vka_shlib.h $(VKA)/vka_bind.c $(VKA)/vka_bind.h $(VKA)/vka_abi_compat.h $(VKA)/vka_gml.h ../../gfx/nvn/dmsh_abi_vk.h ../../gfx/nvn/dmsh_abi.h ../../gfx/nvn/dmsh_chain_vk.h $(B)/zstddeclib.o | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_shlib.c $(VKA)/vka_bind.c $(B)/zstddeclib.o $(call RT_LINK,pso)
 # The image memory blocks' extent allocator (rt-memory/src/extents.rs, vka_imgmem.c)
@@ -684,18 +678,10 @@ run: $(B)/t_android_pwquiesce
 # The preparing step's pairs without the pixel-input cover pairs (rt-pso/src/ppcover.rs; vka_pso.c pcl_open)
 $(B)/t_android_ppcover: t_android_ppcover.c ../../include/pn_pso.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_ppcover.c $(call RT_LINK,pso)
-# The descriptor pools' ranges: a finalized pool's range is used again (nvn_dpool.h; nvn_dpool.c "Descriptor pools")
-$(B)/t_nvn_dpool: t_nvn_dpool.c ../../gfx/nvn/nvn_dpool.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -I.. -o $@ t_nvn_dpool.c
-run: $(B)/t_nvn_dpool
 # The shader-code pool lookup's remembered answers against a plain search (nvn_shpcache.h; nvn_shpool.c shp_find)
 $(B)/t_nvn_shpcache: t_nvn_shpcache.c ../../gfx/nvn/nvn_shpcache.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -I.. -o $@ t_nvn_shpcache.c
 run: $(B)/t_nvn_shpcache
-# empty-pool command memory grants share a chunk per command buffer, each after the last recording (nvn_cmdarena.h; nvn_cmdmem.c cmdarena_grant, #807)
-$(B)/t_nvn_cmdarena: t_nvn_cmdarena.c ../../gfx/nvn/nvn_cmdarena.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -I.. -o $@ t_nvn_cmdarena.c
-run: $(B)/t_nvn_cmdarena
 # a program's stage keys found by its serial, so a copy of the program object finds them (nvn_progkeys.h; nvn_program.c "Programs")
 $(B)/t_nvn_progkeys: t_nvn_progkeys.c ../../gfx/nvn/nvn_progkeys.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -I.. -o $@ t_nvn_progkeys.c

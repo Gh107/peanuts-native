@@ -1,0 +1,12 @@
+kind	name	function	commit	fate	where	test	why
+function	nvn_dpool_add			gone			replaced by crates/rt-memory/src/nvn_desc_pools.rs::pn_mem_dp_add with no storage (only the C test called it)
+function	nvn_dpool_add2			moved	crates/rt-memory/src/nvn_desc_pools.rs::pn_mem_dp_add	crates/rt-memory/src/nvn_desc_pools.rs::thousands_of_small_pools_leave_the_scenes_and_the_newest_alone	
+function	nvn_dpool_find			gone			dead: only the C test called it
+function	nvn_dpool_grow			moved	crates/rt-memory/src/nvn_desc_pools.rs::grow	crates/rt-memory/src/nvn_desc_pools.rs::large_pools_are_never_given_up_or_held_to_the_limit	
+function	nvn_dpool_id			moved	crates/rt-memory/src/nvn_desc_pools.rs::pn_mem_dp_id	crates/rt-memory/src/nvn_desc_pools.rs::an_id_without_a_range_is_skipped	gives the ID, the reason and the pool size class in one struct
+function	nvn_dpool_live			moved	crates/rt-memory/src/nvn_desc_pools.rs::pn_mem_dp_live	crates/rt-memory/src/nvn_desc_pools.rs::thousands_of_small_pools_leave_the_scenes_and_the_newest_alone	
+function	nvn_dpool_lru_small			moved	crates/rt-memory/src/nvn_desc_pools.rs::least_used_small	crates/rt-memory/src/nvn_desc_pools.rs::thousands_of_small_pools_leave_the_scenes_and_the_newest_alone	
+function	nvn_dpool_range_live			moved	crates/rt-memory/src/nvn_desc_pools.rs::shared	crates/rt-memory/src/nvn_desc_pools.rs::pools_over_the_same_storage_share_a_range	
+function	nvn_dpool_release			moved	crates/rt-memory/src/nvn_desc_pools.rs::pn_mem_dp_release	crates/rt-memory/src/nvn_desc_pools.rs::a_finalized_pools_range_is_used_again	
+function	nvn_dpool_slot			moved	crates/rt-memory/src/nvn_desc_pools.rs::pn_mem_dp_slot	crates/rt-memory/src/nvn_desc_pools.rs::a_captured_pool_keeps_its_base	
+function	nvn_dpool_touch			moved	crates/rt-memory/src/nvn_desc_pools.rs::pn_mem_dp_id	crates/rt-memory/src/nvn_desc_pools.rs::an_id_without_a_range_is_skipped	part of the ID lookup, its only caller

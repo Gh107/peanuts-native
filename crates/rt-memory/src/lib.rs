@@ -21,6 +21,8 @@
 //!   promoting chunked big pools.
 //! - [`bss_fileback`]: sparse module `.bss` unlinked flash file-backing guard and aged alias
 //!   hole-punch sweep tracker.
+//! - [`nvn_cmd_rooms`]: rooms for command memory grants from an empty pool (`nvn_cmdmem.c`).
+//! - [`nvn_desc_pools`]: the descriptor pools' ranges in the host's texture and sampler tables (`nvn_dpool.c`).
 //! - [`gmem_radix`]: 3-level (`9+9+9`) radix page table for 39-bit `gmem_map` guest-to-BDA
 //!   translation with sink fallback.
 //! - [`gml_coalesce`]: guest-memory range coalescing with gap/size caps and single-tenant alias
@@ -53,6 +55,8 @@ pub mod guest;
 pub mod imgfam;
 pub mod lifetime;
 pub mod mapbudget;
+pub mod nvn_cmd_rooms;
+pub mod nvn_desc_pools;
 pub mod pool_policy;
 pub mod sa_align;
 pub mod seg_linger;

@@ -54,7 +54,7 @@ static void cmd_new_segment(cmd_t *o, uint8_t *mem, size_t n) {
 // overlapping it; segments overflowing from a host segment keep the same range.
 // The segment pool grows on demand (SMBW opening course: many small command buffers each overflow once per frame, and the old fixed 64 segments × 1 MB ran out within 8 frames); abort only beyond HOSTSEG_CAP in total.
 // #807. A segment is HOSTSEG_SZ, except that a record larger than HOSTSEG_SZ gets a segment that holds it (hostseg_size). An empty pool with a length of at most
-// HOSTSEG_SMALL outside a recording takes no segment: it gets a room of HOSTSEG_SMALL in a shared chunk (cmdarena_grant, nvn_cmdarena.h), and the room's unused tail goes back
+// HOSTSEG_SMALL outside a recording takes no segment: it gets a room of HOSTSEG_SMALL in a shared chunk (cmdarena_grant, crates/rt-memory/src/nvn_cmd_rooms.rs), and the room's unused tail goes back
 // when the recording ends in it (Super Mario Odyssey hands out such a 512-byte grant before each display list once its heap is full; a 256 KB segment each reached the cap
 // entering the Wooded Kingdom, and a 4 KB segment each, all kept in g_hostseg, cost 504 MB in six minutes and a scan of 130,000 entries at every lend and every AddCommandMemory:
 // 60 fps down to 20 on the AYN Thor, GitHub issue #807). A free segment is taken again only for a request of its own size; the cap counts every segment's and chunk's bytes.
@@ -107,25 +107,24 @@ static uint8_t *hostseg_take(const cmd_t *o, size_t n) {
     if (t == 1 || t % 1024 == 0) LOG("[nvn] the game's command memory ran short, the host lends a segment of %zu KB (%u times so far, frame %llu, segment pool %d segments, %llu KB)", n >> 10, t, (unsigned long long)f, ns, (unsigned long long)(bytes >> 10));
     return m;
 }
-// #807, rooms for empty-pool grants (see above HOSTSEG_SZ; nvn_cmdarena.h). The chunks are not in g_hostseg and count toward HOSTSEG_CAP.
-// One arena per thread, of NVN_CMDARENA_LANES lanes: a room goes back only while it is the last one handed out in its lane. With one arena for all and no lanes, a third of
+// #807, rooms for empty-pool grants (see above HOSTSEG_SZ; crates/rt-memory/src/nvn_cmd_rooms.rs). The chunks are not in g_hostseg and count toward HOSTSEG_CAP.
+// One arena per thread, of PN_MEM_CMD_LANES lanes: a room goes back only while it is the last one handed out in its lane. With one arena for all and no lanes, a third of
 // Odyssey's rooms in the Wooded Kingdom were kept whole (240 MB in six minutes): its thread grants for a second display list before the first one ends. A room is
 // reserved whole at its grant, so a recording ended on another thread than its grant's only keeps its whole room. The counts in the log line: grants whose command buffer was initialized again since its last recording (no write
 // pointer: Odyssey's case, every grant), and rooms whose tail went back
-static __thread nvn_cmdarena t_cmdarena; static atomic_int g_cmdarena_on; static unsigned g_cmdarena_chunks, g_cmdarena_grants, g_cmdarena_fresh; static atomic_uint g_cmdarena_back;
+static __thread PnCmdRooms t_cmdarena; static atomic_int g_cmdarena_on; static unsigned g_cmdarena_chunks, g_cmdarena_grants, g_cmdarena_fresh; static atomic_uint g_cmdarena_back;
 static uint8_t *cmdarena_room(void) {   // NULL at the cap
-    int lane = nvn_cmdarena_lane_pick(&t_cmdarena);
-    uint8_t *p = nvn_cmdarena_take(&t_cmdarena, lane, HOSTSEG_SMALL), *m = NULL;
+    uint8_t *p = pn_mem_cmd_room(&t_cmdarena, HOSTSEG_SMALL), *m = NULL;
     if (p) return p;
     pthread_mutex_lock(&g_hostseg_mu);
     if (g_hostseg_bytes + HOSTSEG_SZ <= HOSTSEG_CAP && (m = malloc(HOSTSEG_SZ))) { g_hostseg_bytes += HOSTSEG_SZ; g_cmdarena_chunks++; }
     unsigned k = g_cmdarena_chunks; uint64_t bytes = g_hostseg_bytes;
     pthread_mutex_unlock(&g_hostseg_mu);
     if (!m) return NULL;
-    nvn_cmdarena_add(&t_cmdarena, lane, m, HOSTSEG_SZ); atomic_store_explicit(&g_cmdarena_on, 1, memory_order_relaxed);
+    atomic_store_explicit(&g_cmdarena_on, 1, memory_order_relaxed);
     if (k == 1 || k % 64 == 0) LOG("[nvn] the game's command memory ran short, the host lends rooms of %u KB from chunks of %u KB (%u grants so far, %u from a command buffer initialized again, %u rooms' tails given back; frame %llu, %u chunks, %llu KB lent in all)",
         HOSTSEG_SMALL >> 10, HOSTSEG_SZ >> 10, g_cmdarena_grants, g_cmdarena_fresh, atomic_load(&g_cmdarena_back), (unsigned long long)dm_nvn_frame_count(), k, (unsigned long long)(bytes >> 10));
-    return nvn_cmdarena_take(&t_cmdarena, lane, HOSTSEG_SMALL);
+    return pn_mem_cmd_room_in(&t_cmdarena, m, HOSTSEG_SZ, HOSTSEG_SMALL);
 }
 static void cmdarena_grant(cmd_t *o) {
     pthread_mutex_lock(&g_hostseg_mu); g_cmdarena_grants++; if (!o->cur) g_cmdarena_fresh++; pthread_mutex_unlock(&g_hostseg_mu);   // counts for the log line
@@ -136,15 +135,14 @@ static void cmdarena_grant(cmd_t *o) {
 // EndRecording: a recording that ended in the room handed out last gives the room's tail back, and its command buffer's segment ends at the END
 static void cmdarena_end(cmd_t *o) {
     if (!atomic_load_explicit(&g_cmdarena_on, memory_order_relaxed)) return;
-    if (nvn_cmdarena_end(&t_cmdarena, o->cur, o->end)) { o->end = o->cur; atomic_fetch_add_explicit(&g_cmdarena_back, 1, memory_order_relaxed);
+    if (pn_mem_cmd_room_end(&t_cmdarena, o->cur, o->end)) { o->end = o->cur; atomic_fetch_add_explicit(&g_cmdarena_back, 1, memory_order_relaxed);
         __atomic_store_n(&o->mem_size, (uint64_t)(o->begin ? o->used : 0), __ATOMIC_RELAXED); }   // the segment now ends here: GetCommandMemorySize stays used + free (free is 0)
 }
 // A recording's first record on a command buffer whose room was given back, with no grant since (the game recording another list without granting again, as the 4 KB
 // segment allowed): a new room right where the tail went back, if nothing took it meanwhile. 1: done
 static int cmdarena_reopen(cmd_t *o) {
     if (!atomic_load_explicit(&g_cmdarena_on, memory_order_relaxed) || o->recording != 2 || !o->cur || o->cur != o->end) return 0;
-    int lane = nvn_cmdarena_lane_at(&t_cmdarena, o->end);
-    uint8_t *p = lane >= 0 ? nvn_cmdarena_take(&t_cmdarena, lane, HOSTSEG_SMALL) : NULL;
+    uint8_t *p = pn_mem_cmd_room_reopen(&t_cmdarena, o->end, HOSTSEG_SMALL);
     if (p) cmd_new_segment(o, p, HOSTSEG_SMALL);
     return p != NULL;
 }

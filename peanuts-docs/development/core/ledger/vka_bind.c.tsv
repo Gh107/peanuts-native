@@ -1,6 +1,6 @@
 line	ref	note	disposition	proof	phase	function
 28	note	step (an array read by record, dmsh_abi_vk.h)	open		intake	
-29	note	a small pool's reserved IDs (below tex_first / samp_first) have no host entries: base + ID would land in the previous pool's range (nvn_dpool.h)	open		intake	samp_host
+-	note	a small pool's reserved IDs (below tex_first / samp_first) have no host entries: base + ID would land in the previous pool's range (nvn_dpool.h)	test	crates/rt-memory/src/nvn_desc_pools.rs::an_id_without_a_range_is_skipped	intake	samp_host
 34	note	Texture and sampler fields are pool-local. Add the queue's base only after extracting a field. The sampler half of a combined image sampler (skind, sreg, soff); element k of an array	open		intake	samp_of
 43	note	handle type 2, the word is the sampler ID (nvn_mtl.m sampu_id)	open		intake	samp_of
 64	note	a bit (vka_bind.h)	open		intake	vka_walk

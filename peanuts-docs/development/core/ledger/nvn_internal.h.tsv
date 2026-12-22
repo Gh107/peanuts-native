@@ -1,2 +1,2 @@
 line	ref	note	disposition	proof	phase	function
-20	#807	rooms for empty-pool command memory grants (#807)	open		intake	
+19	#807	pn_mem_dp_* (descriptor pools), pn_mem_cmd_* (rooms for empty-pool command memory grants, #807)	open		intake	
