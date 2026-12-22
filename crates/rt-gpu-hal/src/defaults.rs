@@ -11,7 +11,7 @@ use crate::hal::{
 };
 
 /// Layout version of `PnBackendDefaults`; bump on any field change.
-pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 8;
+pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 9;
 
 /// What the defaults depend on besides the backend.
 #[repr(C)]
@@ -129,6 +129,14 @@ pub struct PnBackendDefaults {
     pub chunk_draws_default: u32,
     /// `DM_VK_CHUNK_PASS`: draws per mid-pass split when unset (`0` = never split inside a pass).
     pub chunk_pass_default: u32,
+    /// `DM_VK_CHUNK_FIRST`: draws in a submission's first part when unset (`0` = every part `DM_VK_CHUNK`).
+    pub chunk_first_default: u32,
+}
+
+/// A live switch's value, or `default` while it is unset (negative).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_set_or(set: i32, default: u32) -> i32 {
+    if set >= 0 { set } else { i32::try_from(default).unwrap_or(i32::MAX) }
 }
 
 /// Qualcomm's own driver before 512.800: driver ID 8 and version 512.x with x below 800
@@ -243,6 +251,9 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         depth_eq_relax: false,
         chunk_draws_default,
         chunk_pass_default,
+        // The GPU starts on a frame's first passes while the rest is still recorded. Mali-G57, r40p0: Mario vs. Donkey Kong
+        // 37 -> 41.8 fps, Super Mario Bros. Wonder (held at 30) the same speed and GPU time. The other drivers: not measured.
+        chunk_first_default: if mali_stock { 24 } else { 0 },
     }
 }
 

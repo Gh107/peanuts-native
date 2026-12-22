@@ -237,7 +237,7 @@ pub struct PnLiveControls {
     /// `DM_VK_CHUNK_PASS`: draws per in-pass chunk split in `vka_exec.c` (`-1` = HAL default, `0` = off).
     pub chunk_pass_draws: AtomicI32,
     /// `DM_VK_CHUNK_FIRST`: draws in a submission's first part, doubling each part up to
-    /// `DM_VK_CHUNK` (rt-rendergraph `part_draws`; default `0` = off).
+    /// `DM_VK_CHUNK` (rt-rendergraph `part_draws`; `-1` = HAL default, `0` = off).
     pub chunk_first_draws: AtomicI32,
     /// `DM_VK_SYNCLOG`: remaining sync diagnostic wait events to log (default `0`).
     pub synclog: AtomicI32,
@@ -715,7 +715,7 @@ impl PnLiveControls {
             replay_nice: AtomicI32::new(-8),
             chunk_draws: AtomicI32::new(-1),
             chunk_pass_draws: AtomicI32::new(-1),
-            chunk_first_draws: AtomicI32::new(0),
+            chunk_first_draws: AtomicI32::new(-1),
             synclog: AtomicI32::new(0),
             mesh_emu_mb: AtomicU32::new(256),
             enc_batch: AtomicU32::new(4096),
@@ -1688,7 +1688,7 @@ impl PnLiveControls {
                 self.chunk_pass_draws.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_CHUNK_FIRST" => {
-                self.chunk_first_draws.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
+                self.chunk_first_draws.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_PARTLOG" => {
                 let on = v.and_then(parse_c_bool).unwrap_or(false);

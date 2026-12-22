@@ -43,7 +43,7 @@ pub use compat::{
 };
 pub use defaults::{
     backend_defaults, backend_from_u8, driver_profile, mali_driver_at_least_r49,
-    pn_hal_backend_defaults, pn_hal_depth_eq, pn_hal_driver_profile, pn_hal_driver_profile_note,
+    pn_hal_backend_defaults, pn_hal_depth_eq, pn_hal_driver_profile, pn_hal_driver_profile_note, pn_hal_set_or,
     qcom_driver_before_512_800, PnBackendDefaults, PnBackendDefaultsInput, PnDriverProfile,
     PN_BACKEND_DEFAULTS_VERSION,
 };

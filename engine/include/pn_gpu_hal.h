@@ -57,7 +57,7 @@
 /**
  * Layout version of `PnBackendDefaults`; bump on any field change.
  */
-#define PN_BACKEND_DEFAULTS_VERSION 8
+#define PN_BACKEND_DEFAULTS_VERSION 9
 
 /**
  * No queue family can run the replay.
@@ -766,6 +766,10 @@ typedef struct PnBackendDefaults {
      * `DM_VK_CHUNK_PASS`: draws per mid-pass split when unset (`0` = never split inside a pass).
      */
     uint32_t chunk_pass_default;
+    /**
+     * `DM_VK_CHUNK_FIRST`: draws in a submission's first part when unset (`0` = every part `DM_VK_CHUNK`).
+     */
+    uint32_t chunk_first_default;
 } PnBackendDefaults;
 
 /**
@@ -1418,6 +1422,11 @@ bool pn_compat_draw_skip(uint64_t key);
  */
 uintptr_t pn_compat_line(char *out,
                          uintptr_t n);
+
+/**
+ * A live switch's value, or `default` while it is unset (negative).
+ */
+int32_t pn_hal_set_or(int32_t set, uint32_t default_);
 
 /**
  * Resolves the NVN depth compare op for a draw whose state is `NVN_DEPTH_FUNC_EQUAL`.

@@ -51,7 +51,7 @@ The cutscenes are MP4 files (`Movie/*.mp4`, H.264 1080p and AAC stereo) played t
 
 The game steps its logic once per presented frame. On the Switch it always makes 60 fps, so a frame is 1/60 s. When frames take longer than 16.7 ms, its own controller (`main+0x438100` sets the interval) switches to present interval 2: 30 fps, and the game runs at half speed. On an Anbernic RG406V (Mali-G57) it switched dozens of times on the way into level 1-1 with only 5 to 6 ms of GPU work a frame, and stayed at 30 in the level.
 
-`present_interval display` presents each frame as soon as it is done, so a frame that takes 18 ms costs 7 % of the speed instead of half. On the RG406V (build `de7fd43a1e`, 2026-12-22) most light scenes hold 60.0 fps and level 1-1 went from 30 to 37 fps; with `DM_VK_CHUNK_FIRST=24` and `DM_RES_SCALE=0.75` as well it runs at 49 fps (GPU 13.8 instead of 17.2 ms). `DM_PRESENT_INTERVAL=game` restores the game's own interval.
+`present_interval display` presents each frame as soon as it is done, so a frame that takes 18 ms costs 7 % of the speed instead of half. On the RG406V (build `de7fd43a1e`, 2026-12-22) most light scenes hold 60.0 fps and level 1-1 went from 30 to 37 fps. A small first part of each submission (`DM_VK_CHUNK_FIRST`, 24 draws, since 2026-12-22 the default with Arm's own driver) makes that 41.8 fps, and `DM_RES_SCALE=0.75` on top 49 fps (GPU 13.8 instead of 17.2 ms). `DM_PRESENT_INTERVAL=game` restores the game's own interval.
 
 A build kit that makes the game step twice at interval 2 must not be combined with this: the game still asks for 2, and would then run too fast.
 

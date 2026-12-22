@@ -681,9 +681,9 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     // N's GPU work (Breath of the Wild) leaves it idle that long every frame; the GPU then also ran under the clock governor's step-up (81 % busy at 550-615 MHz). Breath of
     // the Wild's field on the Thor (Turnip): 47.2 -> 52.5 fps, head 3.4 -> 1.9 ms, GPU clock 615 -> 680 MHz; 64 for the in-pass split was worse (39 fps), 100 and 250 a
     // little worse than 150 (2026-11-21)
-    int cd_set = EXEC_LIVE_I32(chunk_draws, -1);
-    g_chunk_draws = cd_set >= 0 ? cd_set : (int)vka_hal_defaults()->chunk_draws_default;   // live: from the next submission (-1: HAL default)
-    g_chunk_first = EXEC_LIVE_I32(chunk_first_draws, 0);   // DM_VK_CHUNK_FIRST (live, 0 = off): a small first part, so the GPU starts on the first passes sooner (pn_rg_part_draws)
+    g_chunk_draws = pn_hal_set_or(EXEC_LIVE_I32(chunk_draws, -1), vka_hal_defaults()->chunk_draws_default);   // live: from the next submission (-1: HAL default)
+    // DM_VK_CHUNK_FIRST (live, -1: HAL default, 0: off): a small first part, so the GPU starts on the first passes sooner (pn_rg_part_draws)
+    g_chunk_first = pn_hal_set_or(EXEC_LIVE_I32(chunk_first_draws, -1), vka_hal_defaults()->chunk_first_default);
     g_nx = 0; g_chunk_d0 = g_stat_draws;
     g_t_begin += now_ns() - tb0;
 }
