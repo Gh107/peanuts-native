@@ -668,9 +668,9 @@ $(B)/t_android_texown: t_android_texown.c ../../include/pn_texture.h $(RT_LIB) |
 # which texture first used as a sample takes its content from its storage (pn_tex_sampled_content; vka_tex.c storage_sampled_content)
 $(B)/t_android_texcontent: t_android_texcontent.c ../../include/pn_texture.h $(RT_LIB) ../../gfx/nvn/include/nvn.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_texcontent.c $(call RT_LINK,texture)
-# Texture follow: the modes, the first-use shape, the GPU-written range set and the re-upload decision (vka_texfollow.h; vka_tex.c)
-$(B)/t_android_texfollow: t_android_texfollow.c $(VKA)/vka_texfollow.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_texfollow.c
+# Texture follow: the modes, the first-use shape, the GPU-written range set and the re-upload decision (pn_tex_* in rt-texture; vka_tex.c)
+$(B)/t_android_texfollow: t_android_texfollow.c ../../include/pn_texture.h $(RT_LIB) ../../gfx/nvn/include/nvn.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_texfollow.c $(call RT_LINK,texture)
 run: $(B)/t_android_texfollow
 # The memory maps budget: the dirty tracker's block size by share of vm.max_map_count, compaction's picks, the lines of /proc/self/maps (vka_mapbudget.h; vka_mem.c maps_tick)
 $(B)/t_android_mapbudget: t_android_mapbudget.c $(VKA)/vka_mapbudget.h | $(B)
@@ -749,8 +749,8 @@ $(B)/t_android_psogate: t_android_psogate.c ../../include/pn_pso.h $(RT_LIB) | $
 # Automatic defaults by driver: the rules and the "[auto]" log line (vka_auto.h; vka_dev.c auto_log)
 $(B)/t_android_auto: t_android_auto.c $(VKA)/vka_auto.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_auto.c
-$(B)/t_android_dgate: t_android_dgate.c $(VKA)/vka_dgate.h $(VKA)/vka_dgates.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_dgate.c
+$(B)/t_android_dgate: t_android_dgate.c ../../include/pn_engine_config.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_dgate.c $(call RT_LINK,config)
 $(B)/t_android_presentpin: t_android_presentpin.c $(VKA)/vka_presentpin.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_presentpin.c
 # the storage image formats a module declares, by set 0 binding (vka_imgdecl.h vkid_spv_scan)
@@ -848,10 +848,10 @@ $(B)/t_android_tf: t_android_tf.c $(RT_LIB) ../../include/pn_pso.h $(VKA)/vka_tf
 .PHONY: android-tf
 android-tf: $(B)/t_android_tf
 	$(B)/t_android_tf
-# frame-generation pacing loop (vka_fg_pace.h + rt-framegen): closed-loop FIFO + display-timing recovery from temporary slowdowns.
+# frame-generation pacing loop (rt-framegen pn_fg_pacer_step and pn_fg_wait_bounded): closed-loop FIFO + display-timing recovery from temporary slowdowns.
 # Built with run; android-fgpace builds and runs it
 run: $(B)/t_android_fgpace
-$(B)/t_android_fgpace: t_android_fgpace.c $(VKA)/vka_fg_pace.h ../../include/pn_framegen.h $(RT_LIB) | $(B)
+$(B)/t_android_fgpace: t_android_fgpace.c ../../include/pn_framegen.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_fgpace.c $(call RT_LINK,framegen)
 .PHONY: android-fgpace
 android-fgpace: $(B)/t_android_fgpace
