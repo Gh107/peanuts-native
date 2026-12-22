@@ -216,7 +216,7 @@ fn check(w: &[u32]) {
             56 => in_fn = false,
             248 => fn_state += 1,
             59 => assert!(
-                in_fn && fn_state == 1 || !in_fn,
+                !in_fn || fn_state == 1,
                 "a function variable at the start of the first block"
             ),
             8 | 317 => {}

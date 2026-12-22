@@ -186,11 +186,9 @@ fn validate_bound(words: &[u32]) {
     }
 }
 
-/// Build a valid compute shader using an R32ui (signed=false, fmt=33) or R32i (signed=true, fmt=24)
-/// storage texel buffer with OpImageTexelPointer feeding OpAtomicIAdd, OpAtomicUMax/SMax,
-/// and OpAtomicCompareExchange.
-#[allow(clippy::too_many_arguments)]
-fn build_atomic_tbuf_module(
+/// Knobs for [`build_atomic_tbuf_module`]; the defaults are the common R32ui SPIR-V 1.3 module.
+#[derive(Clone, Copy)]
+struct TbufSpec {
     version: u32,
     set: Option<u32>,
     binding: u32,
@@ -200,7 +198,39 @@ fn build_atomic_tbuf_module(
     sample_val: u32,
     include_rw: bool,
     preexisting_ext: bool,
-) -> Vec<u32> {
+}
+
+impl Default for TbufSpec {
+    fn default() -> Self {
+        Self {
+            version: SPV_1_3,
+            set: Some(0),
+            binding: 0,
+            signed: false,
+            dim: 5,
+            fmt: 33,
+            sample_val: 0,
+            include_rw: false,
+            preexisting_ext: false,
+        }
+    }
+}
+
+/// Build a valid compute shader using an R32ui (signed=false, fmt=33) or R32i (signed=true, fmt=24)
+/// storage texel buffer with OpImageTexelPointer feeding OpAtomicIAdd, OpAtomicUMax/SMax,
+/// and OpAtomicCompareExchange.
+fn build_atomic_tbuf_module(spec: &TbufSpec) -> Vec<u32> {
+    let TbufSpec {
+        version,
+        set,
+        binding,
+        signed,
+        dim,
+        fmt,
+        sample_val,
+        include_rw,
+        preexisting_ext,
+    } = *spec;
     let mut w = vec![SPV_MAGIC, version, 0, 64, 0];
     w.extend(ins(17, &[1])); // Shader
     w.extend(ins(17, &[47])); // ImageBuffer (Dim=5)
@@ -291,7 +321,7 @@ fn fast_path_skips_when_no_texel_pointer() {
 
 #[test]
 fn rewrites_r32ui_atomics_and_validates() {
-    let m = build_atomic_tbuf_module(SPV_1_3, Some(0), 5, false, 5, 33, 0, false, false);
+    let m = build_atomic_tbuf_module(&TbufSpec { binding: 5, ..Default::default() });
     validate_with_spirv_val(&m, "vulkan1.1", "r32ui_orig");
 
     let res = rewrite_tbuf_atomics(&m).expect("rewritten");
@@ -309,7 +339,7 @@ fn rewrites_r32ui_atomics_and_validates() {
 
 #[test]
 fn rewrites_r32i_atomics_and_validates() {
-    let m = build_atomic_tbuf_module(SPV_1_3, Some(0), 3, true, 5, 24, 0, false, false);
+    let m = build_atomic_tbuf_module(&TbufSpec { binding: 3, signed: true, fmt: 24, ..Default::default() });
     validate_with_spirv_val(&m, "vulkan1.1", "r32i_orig");
 
     let res = rewrite_tbuf_atomics(&m).expect("rewritten");
@@ -321,7 +351,7 @@ fn rewrites_r32i_atomics_and_validates() {
     validate_with_spirv_val(&res.words, "vulkan1.1", "r32i_rewritten");
 
     // Omitted DescriptorSet defaults to set 0 for eligibility.
-    let no_set = build_atomic_tbuf_module(SPV_1_3, None, 3, true, 5, 24, 0, false, false);
+    let no_set = build_atomic_tbuf_module(&TbufSpec { set: None, binding: 3, signed: true, fmt: 24, ..Default::default() });
     let res_no_set = rewrite_tbuf_atomics(&no_set).expect("rewritten default set 0");
     assert_eq!(res_no_set.rewritten_bindings, 1u64 << 3);
     assert_eq!(var_storage_class(&res_no_set.words, 20), Some(SC_STORAGE_BUFFER));
@@ -329,7 +359,7 @@ fn rewrites_r32i_atomics_and_validates() {
 
 #[test]
 fn rewrites_mixed_texel_pointer_read_and_write() {
-    let m = build_atomic_tbuf_module(SPV_1_3, Some(0), 2, false, 5, 33, 0, true, false);
+    let m = build_atomic_tbuf_module(&TbufSpec { binding: 2, include_rw: true, ..Default::default() });
     validate_with_spirv_val(&m, "vulkan1.1", "mixed_rw_orig");
 
     let res = rewrite_tbuf_atomics(&m).expect("rewritten");
@@ -348,17 +378,17 @@ fn rewrites_mixed_texel_pointer_read_and_write() {
 
 #[test]
 fn spirv_1_0_adds_extension_once_and_1_3_skips_it() {
-    let m10 = build_atomic_tbuf_module(SPV_1_0, Some(0), 0, false, 5, 33, 0, false, false);
+    let m10 = build_atomic_tbuf_module(&TbufSpec { version: SPV_1_0, ..Default::default() });
     let r10 = rewrite_tbuf_atomics(&m10).expect("rewritten 1.0");
     assert_eq!(count_extension(&r10.words, "SPV_KHR_storage_buffer_storage_class"), 1);
     validate_with_spirv_val(&r10.words, "vulkan1.0", "spv10_rewritten");
 
-    let m10_dup = build_atomic_tbuf_module(SPV_1_0, Some(0), 0, false, 5, 33, 0, false, true);
+    let m10_dup = build_atomic_tbuf_module(&TbufSpec { version: SPV_1_0, preexisting_ext: true, ..Default::default() });
     let r10_dup = rewrite_tbuf_atomics(&m10_dup).expect("rewritten 1.0 existing ext");
     assert_eq!(count_extension(&r10_dup.words, "SPV_KHR_storage_buffer_storage_class"), 1);
     validate_with_spirv_val(&r10_dup.words, "vulkan1.0", "spv10_dup_rewritten");
 
-    let m14 = build_atomic_tbuf_module(SPV_1_4, Some(0), 1, false, 5, 33, 0, false, false);
+    let m14 = build_atomic_tbuf_module(&TbufSpec { version: SPV_1_4, binding: 1, ..Default::default() });
     let r14 = rewrite_tbuf_atomics(&m14).expect("rewritten 1.4");
     assert_eq!(count_extension(&r14.words, "SPV_KHR_storage_buffer_storage_class"), 0);
     validate_with_spirv_val(&r14.words, "vulkan1.2", "spv14_rewritten");
@@ -367,27 +397,27 @@ fn spirv_1_0_adds_extension_once_and_1_3_skips_it() {
 #[test]
 fn ineligible_bindings_left_untouched() {
     // set=1
-    let s1 = build_atomic_tbuf_module(SPV_1_3, Some(1), 0, false, 5, 33, 0, false, false);
+    let s1 = build_atomic_tbuf_module(&TbufSpec { set: Some(1), ..Default::default() });
     assert!(rewrite_tbuf_atomics(&s1).is_none());
 
     // binding=64
-    let b64 = build_atomic_tbuf_module(SPV_1_3, Some(0), 64, false, 5, 33, 0, false, false);
+    let b64 = build_atomic_tbuf_module(&TbufSpec { binding: 64, ..Default::default() });
     assert!(rewrite_tbuf_atomics(&b64).is_none());
 
     // Dim=2D (1)
-    let dim2d = build_atomic_tbuf_module(SPV_1_3, Some(0), 0, false, 1, 33, 0, false, false);
+    let dim2d = build_atomic_tbuf_module(&TbufSpec { dim: 1, ..Default::default() });
     assert!(rewrite_tbuf_atomics(&dim2d).is_none());
 
     // Format=Rgba32f (1) mismatched with u32
-    let rgba32f = build_atomic_tbuf_module(SPV_1_3, Some(0), 0, false, 5, 1, 0, false, false);
+    let rgba32f = build_atomic_tbuf_module(&TbufSpec { fmt: 1, ..Default::default() });
     assert!(rewrite_tbuf_atomics(&rgba32f).is_none());
 
     // non-zero sample operand
-    let sample1 = build_atomic_tbuf_module(SPV_1_3, Some(0), 0, false, 5, 33, 1, false, false);
+    let sample1 = build_atomic_tbuf_module(&TbufSpec { sample_val: 1, ..Default::default() });
     assert!(rewrite_tbuf_atomics(&sample1).is_none());
 
     // OpImageQuerySize on the loaded image disqualifies the variable
-    let mut q = build_atomic_tbuf_module(SPV_1_3, Some(0), 0, false, 5, 33, 0, true, false);
+    let mut q = build_atomic_tbuf_module(&TbufSpec { include_rw: true, ..Default::default() });
     let end_pos = q.len() - 2; // before OpReturn + OpFunctionEnd
     let q_ins = ins(OP_IMAGE_QUERY_SIZE, &[5, 40, 31]);
     q.splice(end_pos..end_pos, q_ins);
@@ -460,7 +490,7 @@ fn ffi_roundtrip_and_invalid_args() {
         unsafe { pn_pso_tbuf_atomic_rewrite(core::ptr::null(), 0, &mut out_ptr, &mut out_len, &mut out_mask) },
         -1
     );
-    let m = build_atomic_tbuf_module(SPV_1_3, Some(0), 6, false, 5, 33, 0, false, false);
+    let m = build_atomic_tbuf_module(&TbufSpec { binding: 6, ..Default::default() });
     assert_eq!(
         unsafe { pn_pso_tbuf_atomic_rewrite(m.as_ptr(), m.len(), core::ptr::null_mut(), &mut out_len, &mut out_mask) },
         -1
@@ -499,7 +529,7 @@ fn ffi_roundtrip_and_invalid_args() {
 
 #[test]
 fn barriers_and_op_line_do_not_corrupt_image_write_result_type() {
-    let mut w = build_atomic_tbuf_module(SPV_1_3, Some(0), 2, false, 5, 33, 0, true, false);
+    let mut w = build_atomic_tbuf_module(&TbufSpec { binding: 2, include_rw: true, ..Default::default() });
     // Insert OpString + OpLine + OpMemoryBarrier + OpControlBarrier referencing id %36 (vec4 result)
     // and unrelated ids so the old blind res_ty[ins[2]] = ins[1] logic would have corrupted %36's type.
     let mut s = vec![40u32];
@@ -537,7 +567,7 @@ fn barriers_and_op_line_do_not_corrupt_image_write_result_type() {
 
 #[test]
 fn truncated_group_decorate_does_not_panic() {
-    let mut w = build_atomic_tbuf_module(SPV_1_3, Some(0), 1, false, 5, 33, 0, false, false);
+    let mut w = build_atomic_tbuf_module(&TbufSpec { binding: 1, ..Default::default() });
     let dec_pos = w.iter().position(|&x| (x & 0xffff) == OP_DECORATE).expect("decorate");
     // 1-word malformed OpGroupDecorate (74) and OpGroupMemberDecorate (75) must not panic.
     let mut bad = ins(74, &[]);
@@ -550,7 +580,7 @@ fn truncated_group_decorate_does_not_panic() {
 
 #[test]
 fn rewrites_r32i_with_read_and_write_using_signed_constants() {
-    let m = build_atomic_tbuf_module(SPV_1_3, Some(0), 7, true, 5, 24, 0, true, false);
+    let m = build_atomic_tbuf_module(&TbufSpec { binding: 7, signed: true, fmt: 24, include_rw: true, ..Default::default() });
     validate_with_spirv_val(&m, "vulkan1.1", "r32i_rw_orig");
 
     let res = rewrite_tbuf_atomics(&m).expect("rewritten r32i rw");
@@ -650,7 +680,7 @@ fn stage_binding_base_matches_dmsh_abi_vk() {
 #[test]
 fn rewrites_fs_and_gs_binding_windows_and_validates() {
     // FS window: 256..319
-    let fs_in = build_atomic_tbuf_module(SPV_1_3, Some(0), 256 + 11, false, 5, 33, 0, true, false);
+    let fs_in = build_atomic_tbuf_module(&TbufSpec { binding: 256 + 11, include_rw: true, ..Default::default() });
     let fs_res = rewrite_tbuf_atomics_base(&fs_in, stage_binding_base(4)).expect("fs rewritten");
     assert_eq!(fs_res.rewritten_bindings, 1u64 << 11);
     assert_eq!(count_op(&fs_res.words, OP_IMAGE_TEXEL_POINTER), 0);
@@ -659,18 +689,18 @@ fn rewrites_fs_and_gs_binding_windows_and_validates() {
     validate_with_spirv_val(&fs_res.words, "vulkan1.1", "fs_window_rewritten");
     // Out of FS window (binding 255 or 320) -> skipped
     assert!(rewrite_tbuf_atomics_base(
-        &build_atomic_tbuf_module(SPV_1_3, Some(0), 255, false, 5, 33, 0, false, false),
+        &build_atomic_tbuf_module(&TbufSpec { binding: 255, ..Default::default() }),
         256
     )
     .is_none());
     assert!(rewrite_tbuf_atomics_base(
-        &build_atomic_tbuf_module(SPV_1_3, Some(0), 320, false, 5, 33, 0, false, false),
+        &build_atomic_tbuf_module(&TbufSpec { binding: 320, ..Default::default() }),
         256
     )
     .is_none());
 
     // GS window: 192..255
-    let gs_in = build_atomic_tbuf_module(SPV_1_3, Some(0), 192 + 63, true, 5, 24, 0, false, false);
+    let gs_in = build_atomic_tbuf_module(&TbufSpec { binding: 192 + 63, signed: true, fmt: 24, ..Default::default() });
     let gs_res = rewrite_tbuf_atomics_base(&gs_in, stage_binding_base(3)).expect("gs rewritten");
     assert_eq!(gs_res.rewritten_bindings, 1u64 << 63);
     assert_eq!(count_op(&gs_res.words, OP_IMAGE_TEXEL_POINTER), 0);
@@ -693,7 +723,7 @@ fn stage_alloc_and_desc_ffi_behavior() {
     assert_eq!(out_mask, 0);
 
     // FS module with binding 261 (slot 5 in FS window 256..319).
-    let fs_mod = build_atomic_tbuf_module(SPV_1_3, Some(0), 261, false, 5, 33, 0, false, false);
+    let fs_mod = build_atomic_tbuf_module(&TbufSpec { binding: 261, ..Default::default() });
     // Wrong stage (GS = 3, window 192..255) -> null, zeroed outputs.
     let p_wrong = unsafe {
         pn_pso_tbuf_atomic_stage_alloc(fs_mod.as_ptr(), fs_mod.len(), 3, &mut out_nw, &mut out_mask)

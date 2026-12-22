@@ -704,6 +704,7 @@ pub struct PnLinearWbRun {
 /// Returns the number of runs written into `out` (`0..=out.len()`), or `-1` if the pool is
 /// invalid, row alignment/stride is bad, a segment ends mid-row, an offset is unaligned, or
 /// more than `out.len()` segments are needed.
+// Public signature re-exported from lib.rs and wrapped by pn_tex_linear_wb_split; grouping arguments would change the API.
 #[allow(clippy::too_many_arguments)]
 pub fn linear_wb_split(
     mem: u64,
