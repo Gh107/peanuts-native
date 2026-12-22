@@ -39,10 +39,15 @@ jobs:
         run: python -m pip install -r .github/requirements/lint.txt
       - name: The large tables
         run: if [ -f scripts/tables.py ]; then python scripts/tables.py get; fi
+      # Standalone importer uses the runner's stable rustc directly, without Cargo or Android targets.
+      - name: Select host Rust for importer and tool tests
+        run: |
+          rustup run stable rustc --version
+          echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
       # four at a time; a failing module needs its row (owner, kind, why) in tests/known_failures.tsv, which only shrinks
       - name: Tool tests
         run: python scripts/run_tool_tests.py -j 4
-      # PEANUTS: the importer's own C tests (ctest), ncz_test (.nsz / .xcz, issue #149) among them; they need cmake, a C compiler and zlib, which the runner has
+      # PEANUTS: the importer's own C tests (ctest), ncz_test (.nsz / .xcz, issue #149) among them; they need cmake, rustc, a C compiler and zlib, which the runner has
       - name: Importer tests (engine/peanuts/import, no game data)
         if: ${{ !cancelled() }}
         run: |

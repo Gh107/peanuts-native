@@ -14,28 +14,31 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 get_filename_component(NX_ZSTD ${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/zstd/zstddeclib.c ABSOLUTE)
 set_source_files_properties(${NX_ZSTD} PROPERTIES COMPILE_OPTIONS "-w" COMPILE_DEFINITIONS "ZSTDLIB_VISIBLE=;ZSTDERRORLIB_VISIBLE=")
 # The host gets this same module from librt_host. Standalone importers need only rustc.
-find_program(NX_RUSTC rustc HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" REQUIRED)
+find_program(NX_RUSTC rustc HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" "$ENV{USERPROFILE}/.cargo/bin" REQUIRED)
 set(LZ4_RS ${CMAKE_CURRENT_SOURCE_DIR}/../../../crates/rt-host/src/nx_lz4.rs)
+set(LZ4_RAW ${CMAKE_CURRENT_SOURCE_DIR}/../../../crates/archives/src/lz4_raw.rs)
+set(LZ4_OBJ ${CMAKE_CURRENT_BINARY_DIR}/nx_lz4.o)
 set(LZ4_LIB ${CMAKE_CURRENT_BINARY_DIR}/libnx_lz4.a)
+set(LZ4_WORKDIR ${CMAKE_CURRENT_BINARY_DIR})
 if(ANDROID)
   set(LZ4_TARGET --target aarch64-linux-android)
+  set(LZ4_WORKDIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../crates)
 elseif(MINGW)
   set(LZ4_TARGET --target x86_64-pc-windows-gnu)
 endif()
 add_custom_command(OUTPUT ${LZ4_LIB}
-  COMMAND ${NX_RUSTC} --edition 2024 --crate-type staticlib -C panic=abort -O ${LZ4_TARGET} ${LZ4_RS} -o ${LZ4_LIB}
-  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../../crates
-  DEPENDS ${LZ4_RS} ${CMAKE_CURRENT_SOURCE_DIR}/../../../crates/rust-toolchain.toml VERBATIM)
+  # Only our object crosses the ABI. The C toolchain selects the CRT (UCRT64 on MinGW).
+  COMMAND ${NX_RUSTC} --edition 2024 --crate-type lib --emit=obj -C panic=abort -O ${LZ4_TARGET} ${LZ4_RS} -o ${LZ4_OBJ}
+  COMMAND ${CMAKE_COMMAND} -E rm -f ${LZ4_LIB}
+  COMMAND ${CMAKE_AR} rcs ${LZ4_LIB} ${LZ4_OBJ}
+  BYPRODUCTS ${LZ4_OBJ}
+  WORKING_DIRECTORY ${LZ4_WORKDIR}
+  DEPENDS ${LZ4_RS} ${LZ4_RAW} ${CMAKE_CURRENT_SOURCE_DIR}/../../../crates/rust-toolchain.toml VERBATIM)
 add_custom_target(nx_lz4_build DEPENDS ${LZ4_LIB})
 add_library(nx_lz4 STATIC IMPORTED)
 set_target_properties(nx_lz4 PROPERTIES IMPORTED_LOCATION ${LZ4_LIB})
 add_dependencies(nx_lz4 nx_lz4_build)
 link_libraries(nx_lz4)
-if(MINGW)
-  link_libraries(ws2_32 userenv bcrypt ntdll)
-elseif(UNIX)
-  link_libraries(${CMAKE_DL_LIBS} m)
-endif()
 set(NXIMPORT_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/nx_crypto.c
     ${CMAKE_CURRENT_SOURCE_DIR}/nx_nca.c

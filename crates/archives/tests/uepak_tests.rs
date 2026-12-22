@@ -147,6 +147,16 @@ fn lz4_block_roundtrip_and_adversarial_bounds() {
         Err(ArchiveError::SizeLimitExceeded { format: "LZ4", .. })
     ));
 
+    // A truncated literal run reports the missing input, not an output size mismatch.
+    assert!(matches!(
+        decompress_lz4_block(&[0x30, b'X'], 3, 1024),
+        Err(ArchiveError::UnexpectedEof {
+            format: "LZ4",
+            expected: 4,
+            decoded: 2,
+        })
+    ));
+
     // Reject invalid offset 0
     assert!(matches!(
         decompress_lz4_block(&[0x10, b'X', 0x00, 0x00, 0x10, b'Y'], 6, 1024),

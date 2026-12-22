@@ -16,31 +16,8 @@ const MAX_OFFSET: usize = 65535;
 const HASH_BITS: usize = 12;
 const HASH_SIZE: usize = 1 << HASH_BITS;
 
-fn read_lz4_len(src: &[u8], ip: &mut usize, initial: usize) -> Result<usize, ArchiveError> {
-    let mut len = initial;
-    if initial == 15 {
-        loop {
-            if *ip >= src.len() {
-                return Err(ArchiveError::CorruptData {
-                    format: "LZ4",
-                    detail: "truncated LZ4 length varint".to_string(),
-                });
-            }
-            let b = src[*ip];
-            *ip += 1;
-            len = len
-                .checked_add(b as usize)
-                .ok_or_else(|| ArchiveError::IntegerOverflow {
-                    format: "LZ4",
-                    detail: "LZ4 sequence length overflow".to_string(),
-                })?;
-            if b != 255 {
-                break;
-            }
-        }
-    }
-    Ok(len)
-}
+#[path = "lz4_raw.rs"]
+mod lz4_raw;
 
 /// Decompresses a raw LZ4 block into `dst` (which is cleared first), verifying exact `uncompressed_size`.
 pub fn decompress_lz4_block_into(
@@ -74,99 +51,25 @@ pub fn decompress_lz4_block_into(
     }
 
     dst.clear();
-    if dst.capacity() < uncompressed_size {
-        dst.reserve(uncompressed_size - dst.capacity());
-    }
-
-    let mut ip = 0usize;
-    while ip < src.len() {
-        let token = src[ip];
-        ip += 1;
-
-        let lit_len = read_lz4_len(src, &mut ip, (token >> 4) as usize)?;
-        let lit_end = ip
-            .checked_add(lit_len)
-            .ok_or_else(|| ArchiveError::IntegerOverflow {
+    dst.reserve(uncompressed_size);
+    let decoded = lz4_raw::decode(src, &mut dst.spare_capacity_mut()[..uncompressed_size])
+        .map_err(|e| match e {
+            lz4_raw::Error::Truncated(missing) => ArchiveError::UnexpectedEof {
                 format: "LZ4",
-                detail: "literal end overflow".to_string(),
-            })?;
-        if lit_end > src.len() {
-            return Err(ArchiveError::UnexpectedEof {
-                format: "LZ4",
-                expected: lit_end as u64,
+                expected: (src.len() as u64).saturating_add(missing as u64),
                 decoded: src.len() as u64,
-            });
-        }
-        let next_out =
-            dst.len()
-                .checked_add(lit_len)
-                .ok_or_else(|| ArchiveError::IntegerOverflow {
-                    format: "LZ4",
-                    detail: "output offset overflow".to_string(),
-                })?;
-        if next_out > uncompressed_size {
-            return Err(ArchiveError::CorruptData {
+            },
+            lz4_raw::Error::Overflow => ArchiveError::IntegerOverflow {
                 format: "LZ4",
-                detail: format!(
-                    "literals ({next_out:#x}) exceed declared uncompressed size ({uncompressed_size:#x})"
-                ),
-            });
-        }
-        dst.extend_from_slice(&src[ip..lit_end]);
-        ip = lit_end;
-
-        if ip == src.len() {
-            break;
-        }
-
-        if ip + 2 > src.len() {
-            return Err(ArchiveError::CorruptData {
+                detail: "LZ4 sequence length overflow".into(),
+            },
+            lz4_raw::Error::Invalid(detail) => ArchiveError::CorruptData {
                 format: "LZ4",
-                detail: "truncated match offset".to_string(),
-            });
-        }
-        let offset = u16::from_le_bytes([src[ip], src[ip + 1]]) as usize;
-        ip += 2;
-        if offset == 0 || offset > dst.len() {
-            return Err(ArchiveError::CorruptData {
-                format: "LZ4",
-                detail: format!("invalid match offset {offset} at output {}", dst.len()),
-            });
-        }
-
-        let match_len = read_lz4_len(src, &mut ip, (token & 0x0F) as usize)?
-            .checked_add(MIN_MATCH)
-            .ok_or_else(|| ArchiveError::IntegerOverflow {
-                format: "LZ4",
-                detail: "match length overflow".to_string(),
-            })?;
-
-        let after_match =
-            dst.len()
-                .checked_add(match_len)
-                .ok_or_else(|| ArchiveError::IntegerOverflow {
-                    format: "LZ4",
-                    detail: "match output overflow".to_string(),
-                })?;
-        if after_match > uncompressed_size {
-            return Err(ArchiveError::CorruptData {
-                format: "LZ4",
-                detail: format!(
-                    "match ({after_match:#x}) exceeds declared uncompressed size ({uncompressed_size:#x})"
-                ),
-            });
-        }
-
-        let start = dst.len() - offset;
-        if offset >= match_len {
-            dst.extend_from_within(start..start + match_len);
-        } else {
-            for k in 0..match_len {
-                let b = dst[start + k];
-                dst.push(b);
-            }
-        }
-    }
+                detail: detail.into(),
+            },
+        })?;
+    // SAFETY: decode initializes the entire returned prefix within the reserved capacity.
+    unsafe { dst.set_len(decoded) };
 
     if dst.len() != uncompressed_size {
         return Err(ArchiveError::UnexpectedEof {

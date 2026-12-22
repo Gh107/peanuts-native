@@ -11,6 +11,7 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../engine/peanuts/import $
 That is all the native side needs: the target is `nximport` → `libnximport.so` (arm64, 16 KB page aligned, links only `log`), picked up by the
 APK like the other shared libraries in the module. The importer compiles `crates/rt-host/src/nx_lz4.rs` with Rust 1.85+ (edition 2024).
 Install the `aarch64-linux-android` target for Android or `x86_64-pc-windows-gnu` for MinGW. The host gets the same decoder from `librt_host.a`.
+The archive reader and importer share `crates/archives/src/lz4_raw.rs`. Standalone builds archive only the decoder object with the C toolchain so MinGW keeps its own CRT.
 
 ## app/host/CMakeLists.txt (the reader inside the host library, 2026-11-15)
 
