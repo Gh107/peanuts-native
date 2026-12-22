@@ -36,12 +36,10 @@
 #if defined(__BIONIC__) || defined(__GLIBC__)
 #include <malloc.h>
 #endif
-
 extern void vka_shader_pp_pin(vka_shader *s);
 extern void vka_shader_pp_unpin(vka_shader *s);
 extern void vka_shader_pp_allow_drop(int allow);
 extern void vka_shader_lib_advise_drop(void);
-
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 #define PSO_CFG_GET(field, def) ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? c_->pso.field : (def); })
@@ -50,7 +48,6 @@ extern void vka_shader_lib_advise_drop(void);
 #define PSO_CFG_GET(field, def) (def)
 #define PSO_LIVE_GET(field, def) (def)
 #endif
-
 enum {
     PSO_STR_TEMP,
     PSO_STR_HOME,
@@ -61,7 +58,6 @@ enum {
     PSO_STR_PROFILE_PROGRAMS,
     PSO_STR_PROFILE_MANIFEST,
 };
-
 static const char *pso_str(int which) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     switch (which) {
@@ -80,20 +76,17 @@ static const char *pso_str(int which) {
     return NULL;
 #endif
 }
-
 static int pso_prewarm_raw(int *explicit_set) {
     int is_set = pso_str(PSO_STR_PREWARM) != NULL || vka_rt_auto_key_set("DM_VK_PREWARM");
     if (explicit_set) *explicit_set = is_set;
     return PSO_CFG_GET(prewarm, -1);
 }
-
 static int pso_prewarm_threads(int *explicit_set) {
     int is_set = 0;
     int v = pso_prewarm_raw(&is_set);
     if (explicit_set) *explicit_set = is_set;
     return (int)pn_guard_prewarm_pick(v, is_set, vka_hal_defaults()->prewarm_threads);
 }
-
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 // Suspend (gpb_drain, the app going to the background): the prewarm and optimizer threads stop between pipelines until the game submits again (vka_pso_pause(0) at the next
 // submission), so a backgrounded app does not keep compiling on the CPU for minutes; the work done ahead also stops while the HAL's memory advice is critical (trim.rs)
@@ -3676,7 +3669,6 @@ VkPipeline vka_gfx_pipeline_now(vka_shader *const sh[VKA_NSTAGE], int why, long 
     return p;
 }
 
-
 // ---------- Compute pipelines ----------
 typedef struct { vka_shader *cs; VkPipelineLayout layout; uint64_t umask, smask, fmask, h4mask, h2mask; } ckey;   // masks: storage images retyped for integer textures (vka_shader_img_module)   // fmask / h4mask / h2mask (vka_spv_img_floatize)
 static kmap g_cs = {.klen = sizeof(ckey)};
@@ -3693,6 +3685,7 @@ static kmap g_cs = {.klen = sizeof(ckey)};
 // retyped compute variants (1.5-2.4 s each, asynchronous since DM_VK_CS_ASYNC_RETYPE) held it while the draws' graphics pipelines queued behind them, 88,553 draws skipped
 // and one waiting 16.6 s in its first battle without a seed (2026-11-21). The lane waits while the phone has less than DM_VK_CS_LANE mem=<MiB> (default 1024) available
 static as_job *g_cq_head; static pthread_mutex_t g_cq_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_cq_cv = PTHREAD_COND_INITIALIZER;
+static _Atomic uint32_t g_cq_act;
 static void *cq_main(void *a) {
     (void)a; pthread_setname_np(pthread_self(), "vk-cslane"); vka_fp_host("vk-cslane");
     setpriority(PRIO_PROCESS, 0, 10);
@@ -3704,10 +3697,17 @@ static void *cq_main(void *a) {
         as_job **pp = &g_cq_head; for (as_job **q = &g_cq_head; *q; q = &(*q)->next) if ((*q)->cost < (*pp)->cost) pp = q;   // the cheapest first
         as_job *j = *pp; *pp = j->next;
         pthread_mutex_unlock(&g_cq_mu);
-        uint64_t av; while (mem_mb && (av = mem_avail_mb()) && av < mem_mb) { usleep(100000); pause_point(0); }
+        uint64_t w0 = now_ns();
+        for (;;) {
+            uint32_t act = atomic_load(&g_cq_act);
+            uint32_t wu = pn_pso_cs_lane_wait_us(mem_mb, mem_avail_mb(), act, (now_ns() - w0) / 1000000ull);
+            if (!wu && atomic_compare_exchange_weak(&g_cq_act, &act, act + 1)) break;
+            if (wu) { usleep(wu); pause_point(0); }
+        }
         pthread_mutex_lock(&g_mu); j->g->tid = gettid(); pthread_mutex_unlock(&g_mu);
         uint64_t t0 = now_ns();
         cs_build(j->g, j->sh[5], &j->lay, j->um | j->sm | j->fm ? vka_shader_img_module(j->sh[5], j->um, j->sm, j->fm, j->h4, j->h2) : vka_shader_cs_module(j->sh[5]), j->um, j->sm, j->fm, j->h4, j->h2, 0, 1);   // fmask / h4mask / h2mask (vka_spv_img_floatize)
+        atomic_fetch_sub(&g_cq_act, 1);
         setpriority(PRIO_PROCESS, 0, 10);
         uint64_t t1 = now_ns(), lat = t1 - j->t0, cur = atomic_load(&g_as_lat_max_ns);
         while (lat > cur && !atomic_compare_exchange_weak(&g_as_lat_max_ns, &cur, lat)) {}

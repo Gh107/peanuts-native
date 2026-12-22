@@ -773,6 +773,14 @@ int32_t pn_pso_prewarm_prefetch_mode_for_ram(int32_t configured,
 bool pn_pso_prewarm_should_stop(uint64_t avail_mb, uint64_t total_ram_mb, uint64_t min_avail_mb);
 
 /**
+ * C ABI of [`cs_lane_wait_us`].
+ */
+uint32_t pn_pso_cs_lane_wait_us(uint32_t mem_mb,
+                                uint64_t avail_mb,
+                                uint32_t active_workers,
+                                uint64_t waited_ms);
+
+/**
  * Order offsets within the mesh and non-mesh ranges, preserving first use
  * within each group. Only the capped prefix is read by prewarm workers.
  * # Safety

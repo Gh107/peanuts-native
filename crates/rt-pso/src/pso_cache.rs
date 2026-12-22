@@ -91,6 +91,24 @@ pub fn prewarm_should_stop(avail_mb: u64, total_ram_mb: u64, min_avail_mb: u64) 
         && avail_mb.saturating_mul(100) < total_ram_mb.saturating_mul(PN_PSO_PREWARM_MIN_AVAIL_PCT)
 }
 
+/// Computes the sleep interval (microseconds) before a compute-lane worker acquires a build slot.
+///
+/// Proceeds immediately (`0`) when the threshold or reading is unset (`mem_mb == 0` or
+/// `avail_mb == 0`) or available memory meets `mem_mb`. When below `mem_mb`, waits `100_000` us
+/// while another worker is active (`active_workers > 0`). With no active worker, waits until
+/// `waited_ms` reaches `500` ms at `avail_mb >= 256` MiB or `2000` ms below `256` MiB, then
+/// proceeds so one worker can make forward progress instead of starving indefinitely.
+pub fn cs_lane_wait_us(mem_mb: u32, avail_mb: u64, active_workers: u32, waited_ms: u64) -> u32 {
+    if mem_mb == 0 || avail_mb == 0 || avail_mb >= u64::from(mem_mb) {
+        return 0;
+    }
+    if active_workers > 0 {
+        return 100_000;
+    }
+    let cap_ms = if avail_mb >= 256 { 500 } else { 2000 };
+    if waited_ms < cap_ms { 100_000 } else { 0 }
+}
+
 /// C ABI of [`blob_hash`]: returns `0` when `data` is null or `len == 0`.
 ///
 /// # Safety
@@ -177,6 +195,17 @@ pub extern "C" fn pn_pso_prewarm_should_stop(
     min_avail_mb: u64,
 ) -> bool {
     prewarm_should_stop(avail_mb, total_ram_mb, min_avail_mb)
+}
+
+/// C ABI of [`cs_lane_wait_us`].
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_pso_cs_lane_wait_us(
+    mem_mb: u32,
+    avail_mb: u64,
+    active_workers: u32,
+    waited_ms: u64,
+) -> u32 {
+    cs_lane_wait_us(mem_mb, avail_mb, active_workers, waited_ms)
 }
 
 /// Each worker range starts with the pipelines used in previous runs.
@@ -401,6 +430,29 @@ mod tests {
         assert!(!pn_pso_prewarm_should_stop(2000, 8000, 0));
         assert!(pn_pso_prewarm_should_stop(1023, 12288, 1024));
         assert!(!pn_pso_prewarm_should_stop(3072, 12288, 1024));
+    }
+
+    #[test]
+    fn cs_lane_wait_prevents_idle_starvation_while_gating_concurrency() {
+        assert_eq!(pn_pso_cs_lane_wait_us(0, 128, 2, 0), 0);
+        assert_eq!(pn_pso_cs_lane_wait_us(1024, 0, 2, 0), 0);
+        assert_eq!(pn_pso_cs_lane_wait_us(1024, 1024, 1, 0), 0);
+        assert_eq!(pn_pso_cs_lane_wait_us(1024, 1536, 3, 0), 0);
+
+        // Active worker below threshold always backs off regardless of wait time.
+        assert_eq!(pn_pso_cs_lane_wait_us(1024, 816, 1, 0), 100_000);
+        assert_eq!(pn_pso_cs_lane_wait_us(1024, 816, 2, 10_000), 100_000);
+        assert_eq!(pn_pso_cs_lane_wait_us(1024, 200, 1, 10_000), 100_000);
+
+        // Idle lane at >= 256 MiB releases one worker after 500 ms.
+        assert_eq!(pn_pso_cs_lane_wait_us(1024, 816, 0, 0), 100_000);
+        assert_eq!(pn_pso_cs_lane_wait_us(1024, 816, 0, 499), 100_000);
+        assert_eq!(pn_pso_cs_lane_wait_us(1024, 816, 0, 500), 0);
+
+        // Idle lane below 256 MiB waits up to 2000 ms before releasing one worker.
+        assert_eq!(pn_pso_cs_lane_wait_us(1024, 200, 0, 0), 100_000);
+        assert_eq!(pn_pso_cs_lane_wait_us(1024, 200, 0, 1999), 100_000);
+        assert_eq!(pn_pso_cs_lane_wait_us(1024, 200, 0, 2000), 0);
     }
 
     #[test]
