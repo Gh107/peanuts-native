@@ -22,7 +22,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
 uint64_t vka_memu_n_batches, vka_memu_n_draws, vka_memu_n_splits, vka_memu_n_skip;
 extern uint64_t vka_memu_n_cross, vka_memu_n_dropped, vka_memu_n_nbar;   // vka_memu_draw.inc
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -44,7 +43,8 @@ vka_memu_sh *vka_memu_of(vka_shader *s) {
     if (w && vka_memu_layout_of(w, nb / 4, &d->L, err, sizeof err)) {
         d->state = 1;
         // The storage buffers its stage binds and the emulation's two, within the device's limit for one compute stage (Hokkaido #642). And its workgroup
-        for (unsigned i = 0; i < s->e->bind_count; i++) if (s->b[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) d->nsb += s->b[i].count ? s->b[i].count : 1;
+        uint64_t tm = __atomic_load_n(&s->tbuf_ssbo_mask, __ATOMIC_ACQUIRE);
+        for (unsigned i = 0; i < s->e->bind_count; i++) if (pn_pso_tbuf_atomic_desc(s->b[i].desc, s->b[i].binding, s->e->stage, tm) == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) d->nsb += s->b[i].count ? s->b[i].count : 1;
         d->nsb += 2;
         if (d->nsb > V.props.limits.maxPerStageDescriptorStorageBuffers) { snprintf(err, sizeof err, "%u storage buffers with the arena and the records, the device's compute stage takes %u", d->nsb, V.props.limits.maxPerStageDescriptorStorageBuffers); d->state = -1; }
         if (d->L.threads > V.props.limits.maxComputeWorkGroupInvocations) { snprintf(err, sizeof err, "a workgroup of %u invocations", d->L.threads); d->state = -1; }
@@ -65,6 +65,7 @@ static vka_shader *derive(vka_shader *s, const dmsh_vk_entry *e, VkShaderModule 
     *v = *s; memset(v->mods, 0, sizeof v->mods); v->mods[DMSH_VK_MOD_BASE] = mod;
     v->vin = v->fout = NULL; v->img = NULL; v->tex = NULL; v->gslink = NULL; v->gs_claim = VK_NULL_HANDLE; v->inst_bind = 0; v->frz[0] = v->frz[1] = VK_NULL_HANDLE; v->frz_none = 1;
     v->memu_d = NULL; v->memu = kind; v->e = e; v->key = e->key; v->chash = 0;
+    v->tbuf_stage = s->e ? s->e->stage : 0;
     if (kind == 2) { v->b = NULL; v->c1_len = 0; }
     return v;
 }
@@ -113,7 +114,6 @@ vka_shader *vka_memu_by_key(uint64_t key) {
     }
     return NULL;
 }
-
 int vka_memu_vs_feeds(vka_shader *vs, vka_shader *fs) {
     if (!vs || vs->memu != 2 || !fs || !fs->e || fs->e->stage != DMSH_VK_STAGE_FS) return 1;
     vka_shader *ms = vka_shader_by_key(vs->key ^ VKA_MEMU_KEY_VS); vka_memu_sh *d = ms ? vka_memu_of(ms) : NULL;

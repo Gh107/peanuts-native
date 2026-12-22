@@ -2333,7 +2333,7 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
         uint32_t k = g_w.n;
         VkWriteDescriptorSet *w = &g_w.w[k]; VkDescriptorBufferInfo *bi = &g_w.bi[k]; VkDescriptorImageInfo *ii = &g_w.ii[k];
         g_w.ad[k] = r[i].what == VKA_R_BUF ? r[i].addr : 0; g_w.dim[k] = r[i].dim;
-        uint8_t desc = pn_pso_tbuf_atomic_desc(r[i].desc, r[i].binding, sh->e->stage, sh->tbuf_ssbo_mask);
+        uint8_t desc = pn_pso_tbuf_atomic_desc(r[i].desc, r[i].binding, sh->tbuf_stage ? sh->tbuf_stage : sh->e->stage, sh->tbuf_ssbo_mask);
         *w = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = r[i].binding, .dstArrayElement = r[i].elem, .descriptorCount = 1, .descriptorType = (VkDescriptorType)desc};
         int ok = 1;
         switch (desc) {
