@@ -1794,28 +1794,7 @@ static void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, 
          im ? (unsigned long long)im->serial : 0ULL, im ? (const void *)im->mem : NULL, im ? im->w : 0, im ? im->h : 0, im ? im->layers : 0, im ? im->levels : 0);
 }
 uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical);
-static int vwin_prep_all(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d, VkCommandBuffer cb, int *has_gm) {
-    int need = 0; if (has_gm) *has_gm = 0;
-    for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st] || (st == 1 && d && d->rast_discard)) continue;
-        for (int i = 0; i < g_wk.n[st]; i++) {
-            const vka_res *r = &g_wk.r[st][i];
-            if (r->what == VKA_R_GMEM_MAP) { if (has_gm) *has_gm = 1; if (vka_vwin_any_dirty()) { if (!cb) return 1; vka_vwin_flush_dirty(cb); } }
-            uint8_t desc = pn_pso_tbuf_atomic_desc(r->desc, r->binding, sh[st]->tbuf_stage ? sh[st]->tbuf_stage : sh[st]->e->stage, sh[st]->tbuf_ssbo_mask);
-            if (desc != VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) continue;
-            uint64_t addr = r->addr, sz = r->size; int rw = (r->flags & DMSH_VK_BF_RW) != 0;
-            if (r->what == VKA_R_TBUF || r->what == VKA_R_IMG) {
-                int tm = DRAW_LIVE_I32(tbuf_mode, 1); VkFormat f; uint32_t tx;
-                int want = r->dim & DMSH_VK_DIM_SINT ? 2 : r->dim & DMSH_VK_DIM_UINT ? 1 : 0;
-                if (!tm || tm == 2 || !r->tid || !vka_tex_id_tbuf_rec(r->tid, want, 1, &addr, &sz, &f, &tx)) continue;
-                rw = 1;
-            } else if (r->what != VKA_R_BUF) continue;
-            if (!addr || !sz) continue;
-            int ng = 0; vka_vwin_prep(cb, addr, sz, rw, &ng); need |= ng;
-        }
-    }
-    return need;
-}
+static int vwin_prep_all(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d, VkCommandBuffer cb, int *has_gm);
 static uint64_t sb_sparse_run(uint64_t addr, uint64_t want, int is_rw, uint64_t run, VkBuffer *b, VkDeviceSize *o) {
     uint64_t ph;
     if (!want || run >= want || nvn_sparse_run(addr, 1, &ph) <= 0) return run;
@@ -2480,6 +2459,28 @@ static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
     if (g_prof) g_ps[0] += cntvct() - t0_;
 }
 static int walk_has_rw_img(void) { return g_wk.has_rw_img; }   // PEANUTS(upstream-candidate)
+static int vwin_prep_all(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d, VkCommandBuffer cb, int *has_gm) {
+    int need = 0; if (has_gm) *has_gm = 0;
+    for (int st = 0; st < VKA_NSTAGE; st++) {
+        if (!sh[st] || (st == 1 && d && d->rast_discard)) continue;
+        for (int i = 0; i < g_wk.n[st]; i++) {
+            const vka_res *r = &g_wk.r[st][i];
+            if (r->what == VKA_R_GMEM_MAP) { if (has_gm) *has_gm = 1; if (vka_vwin_any_dirty()) { if (!cb) return 1; vka_vwin_flush_dirty(cb); } }
+            uint8_t desc = pn_pso_tbuf_atomic_desc(r->desc, r->binding, sh[st]->tbuf_stage ? sh[st]->tbuf_stage : sh[st]->e->stage, sh[st]->tbuf_ssbo_mask);
+            if (desc != VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) continue;
+            uint64_t addr = r->addr, sz = r->size; int rw = (r->flags & DMSH_VK_BF_RW) != 0;
+            if (r->what == VKA_R_TBUF || r->what == VKA_R_IMG) {
+                int tm = DRAW_LIVE_I32(tbuf_mode, 1); VkFormat f; uint32_t tx;
+                int want = r->dim & DMSH_VK_DIM_SINT ? 2 : r->dim & DMSH_VK_DIM_UINT ? 1 : 0;
+                if (!tm || tm == 2 || !r->tid || !vka_tex_id_tbuf_rec(r->tid, want, 1, &addr, &sz, &f, &tx)) continue;
+                rw = 1;
+            } else if (r->what != VKA_R_BUF) continue;
+            if (!addr || !sz) continue;
+            int ng = 0; vka_vwin_prep(cb, addr, sz, rw, &ng); need |= ng;
+        }
+    }
+    return need;
+}
 // PEANUTS begin: cross-format compute storage image alias copy
 static void cs_img_alias_prep(const vka_shader *cs) {
     g_csa_n = 0;
