@@ -113,7 +113,6 @@ list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_services.c)   # the host's sid
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_graph.c)   # the overlay graph's bars painted by the host on every game frame (Bridge.graphRect)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_audiosync.c)   # the audio renderer's output follows the game's pace (peanuts_audiosync.h)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_audiovoice.c)   # the game's voice play-state changes for the audio follower (peanuts_audiovoice.c)
-list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_gpufloor.c)   # the GPU clock floor on "highest only" KGSL kernels and an earlier first part (peanuts_gpufloor.c)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_amiibo.c)   # amiibo placed from the app, for a game the player turned it on for (PN_AMIIBO below: engine/host/loader.c asks it first)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_shaderwatch.c)   # Smoother next start: the prewarm list's counts for the Peanuts tab (Bridge.shaderWatch)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_local.c)   # Peanuts Local, the room up to the app and the host's kick (Bridge.localRoom / localKick; peanuts_local.h)

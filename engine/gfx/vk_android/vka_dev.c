@@ -2044,7 +2044,7 @@ static void floor_set_(int s, int tail, int again) {   // again: send it even if
 // completion, so the two always pair: before 2026-11-03 every completed submission with draws took one off, also those committed before a live switch to mode 2 or whose
 // end failed, and the floor could drop with a counted submission still on the GPU
 // DM_VK_GPU_FLOOR_AUTO's default is 1 on "highest only" kernels (8 Gen 2 / 8 Gen 3 with Turnip, g_kg_host), where the fixed floor is the highest clock in
-// every scene (the beat, engine/peanuts/peanuts_gpufloor.c) and phones ran warmer from 0.1.8 (#606); 0 elsewhere as before
+// every scene (the beat, rt-gpu-hal floor_beat.rs) and phones ran warmer from 0.1.8 (#606); 0 elsewhere as before
 static int floor_mode(void) {
     if (!V.perf_hint && !g_kg_n) return -1;
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
@@ -2095,18 +2095,18 @@ void vka_gpu_floor(void) {
     if (again) sent_f = f;
     floor_set_(s, 0, again);
     {
-        extern void peanuts_gpu_floor_beat(int, int) __attribute__((weak));
-        if (g_kg_host && !V.perf_hint && peanuts_gpu_floor_beat) {
+        if (g_kg_host && !V.perf_hint) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
             struct PnLiveControls *live = vka_rt_live();
             int beat_raw = live ? atomic_load_explicit(&live->gpu_floor_beat, memory_order_acquire) : -1;
             int beat_on = beat_raw >= 0 ? beat_raw : vka_rt_config_gpu_floor_beat_default();
-            int beat_ms = live ? (int)atomic_load_explicit(&live->gpu_floor_beat_ms, memory_order_acquire) : 8;
+            uint32_t beat_ms = live ? atomic_load_explicit(&live->gpu_floor_beat_ms, memory_order_acquire) : 8;
 #else
+            int beat_raw = -1;
             int beat_on = vka_rt_config_gpu_floor_beat_default();
-            int beat_ms = 8;
+            uint32_t beat_ms = 8;
 #endif
-            if (beat_on) peanuts_gpu_floor_beat(s, beat_ms);   // PEANUTS: the floor reaches the clock on "highest only" kernels (engine/peanuts/peanuts_gpufloor.c)
+            if (beat_on) pn_hal_gpu_floor_beat(s, beat_ms, beat_raw > 0);   // PEANUTS: the floor reaches the clock on "highest only" kernels (rt-gpu-hal floor_beat.rs)
         }
     }
 }

@@ -1468,6 +1468,15 @@ bool pn_hal_list_complete(int32_t count_result,
 struct PnHalDevExts pn_hal_dev_exts(const void *props, uint32_t n);
 
 /**
+ * One beat of the floor, at a replayed submission's start: `pct` is the floor's level (0: no floor), `ms` the shortest
+ * time between two beats, `enabled` whether `PN_GPU_FLOOR_BEAT` asks for it. The first call with a floor decides: not
+ * enabled, a refused set-up or four refused beats turn it off for the rest of the run.
+ */
+void pn_hal_gpu_floor_beat(int32_t pct,
+                           uint32_t ms,
+                           bool enabled);
+
+/**
  * Map `EGL_OPENGL_API` to `EGL_OPENGL_ES_API`; pass every other API value through.
  */
 uint32_t pn_hal_glattr_api(uint32_t api);

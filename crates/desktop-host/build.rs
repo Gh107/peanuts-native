@@ -454,7 +454,6 @@ mod native {
                 "nxhost_fps_limit_get",
                 "nxhost_peanuts_rt_state",
                 "peanuts_frame_polls",
-                "peanuts_gpu_floor_beat",
                 "peanuts_ovl_corner",
                 "peanuts_tick",
             ] {

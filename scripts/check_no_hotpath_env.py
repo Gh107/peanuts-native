@@ -59,7 +59,6 @@ MIGRATED_C_FILES: tuple[str, ...] = (
     "engine/peanuts/peanuts_cheats.h",
     "engine/peanuts/peanuts_cheats.inc",
     "engine/peanuts/peanuts_frametime.h",
-    "engine/peanuts/peanuts_gpufloor.c",
     "engine/peanuts/peanuts_graph.c",
     "engine/peanuts/peanuts_graph.h",
     "engine/peanuts/peanuts_jni.c",

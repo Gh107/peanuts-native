@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	main			gone			replaced by the unit tests of crates/rt-gpu-hal/src/floor_beat.rs
+function	nap_ms			gone			replaced by the unit tests of crates/rt-gpu-hal/src/floor_beat.rs

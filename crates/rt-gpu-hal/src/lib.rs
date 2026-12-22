@@ -10,6 +10,7 @@ pub mod clear_readback;
 pub mod compat;
 pub mod defaults;
 pub mod device_facts;
+pub mod floor_beat;
 pub mod glattr;
 pub mod guard;
 pub mod hal;
@@ -82,6 +83,7 @@ pub use prep_guard::{
 pub use device_facts::{
     pn_hal_dev_exts, pn_hal_list_complete, pn_hal_queue_family, PnHalDevExts, PN_HAL_NO_QUEUE,
 };
+pub use floor_beat::pn_hal_gpu_floor_beat;
 pub use glattr::{
     name_in as glattr_name_in, pn_hal_glattr_api, pn_hal_glattr_config_attrs,
     pn_hal_glattr_context_attrs, pn_hal_glattr_name_in, pn_hal_glattr_wide_is_refused,
