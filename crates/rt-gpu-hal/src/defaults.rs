@@ -185,9 +185,14 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         4
     };
     let pso_miss_frame_budget_ms = if old && prewarm_threads == 0 { 6 } else { 0 };
+    // Keep between-pass chunk submits at 150 on TBDR backends so CPU recording overlaps GPU work
+    // (disabling them on MaliStock serialized SMBW from 29.89 -> 25.55 fps on RG406V); keep
+    // mid-pass splitting (chunk_pass_default) off where TBDR breaks passes on flush.
     let (chunk_draws_default, chunk_pass_default) = match backend {
-        PnGpuBackend::MaliStock | PnGpuBackend::PowerVr => (0, 0),
-        PnGpuBackend::QualcommStock | PnGpuBackend::MaliPanVk => (150, 0),
+        PnGpuBackend::MaliStock
+        | PnGpuBackend::PowerVr
+        | PnGpuBackend::QualcommStock
+        | PnGpuBackend::MaliPanVk => (150, 0),
         _ => (150, 600),
     };
     PnBackendDefaults {

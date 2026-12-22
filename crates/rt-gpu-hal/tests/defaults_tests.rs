@@ -70,7 +70,7 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
                 || (((driver_version >> 22) & 0x3ff) == 26
                     && ((driver_version >> 12) & 0x3ff) < 99)),
         depth_eq_relax: false,
-        chunk_draws_default: if m || p { 0 } else { 150 },
+        chunk_draws_default: 150,
         chunk_pass_default: if m || p || q || pv { 0 } else { 600 },
         guarded_log2: m, // vka_shader.c prep_words
     }
@@ -514,10 +514,10 @@ fn chunk_defaults_and_qcom_img_decl_by_backend() {
     assert_eq!((q_842.chunk_draws_default, q_842.chunk_pass_default), (150, 0));
 
     let mali = hal(VK_DRIVER_ID_ARM_PROPRIETARY, VK_VENDOR_ARM, 49 << 22, false);
-    assert_eq!((mali.chunk_draws_default, mali.chunk_pass_default), (0, 0));
+    assert_eq!((mali.chunk_draws_default, mali.chunk_pass_default), (150, 0));
 
     let pvr = hal(VK_DRIVER_ID_IMAGINATION_PROPRIETARY, VK_VENDOR_IMG, 0, false);
-    assert_eq!((pvr.chunk_draws_default, pvr.chunk_pass_default), (0, 0));
+    assert_eq!((pvr.chunk_draws_default, pvr.chunk_pass_default), (150, 0));
 
     let panvk = hal(VK_DRIVER_ID_MESA_PANVK, VK_VENDOR_ARM, 0x0686_3063, false);
     assert_eq!((panvk.chunk_draws_default, panvk.chunk_pass_default), (150, 0));
