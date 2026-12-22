@@ -23,7 +23,7 @@ use std::ffi::{CStr, c_char};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// The GPU's big page: a pool's GPU address on hardware is aligned to it, and so are blocks of this size and more.
-pub const PN_MEM_SA_BIG_ALIGN: usize = 0x10000;
+const BIG_ALIGN: usize = 0x10000;
 /// NVN's pool storage alignment and size granularity.
 const PAGE: usize = 0x1000;
 /// Fallbacks, and failures, that are always logged.
@@ -97,7 +97,7 @@ impl Stats {
             pool_shape: self.pool_shape.load(Relaxed),
             fallback: self.fallback.load(Relaxed),
             refused: self.refused.load(Relaxed),
-            unused_max: n * (PN_MEM_SA_BIG_ALIGN - PAGE) as u64,
+            unused_max: n * (BIG_ALIGN - PAGE) as u64,
         }
     }
 }
@@ -140,6 +140,16 @@ fn atoi_nonzero(v: &[u8]) -> bool {
         .any(|&c| c != b'0')
 }
 
+/// The alignment to ask for: 64 KB for a block of 64 KB or more while on, else 0 (the SDK's own).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_sa_align_for(size: usize, on: bool) -> usize {
+    if on && size >= BIG_ALIGN {
+        BIG_ALIGN
+    } else {
+        0
+    }
+}
+
 /// Counts one aligned request. True when it is to be logged; `out` then holds the counts so far.
 ///
 /// # Safety
@@ -179,6 +189,15 @@ mod tests {
             (c.bytes, c.unused_max),
             (40 * 0x1_0800 + 20 * 0x1_0000, 60 * 0xf000)
         );
+    }
+
+    #[test]
+    fn blocks_of_64_kb_and_more_are_aligned() {
+        assert_eq!(pn_mem_sa_align_for(0xffff, true), 0);
+        assert_eq!(pn_mem_sa_align_for(0x1_0000, true), 0x1_0000);
+        assert_eq!(pn_mem_sa_align_for(0x100_0000, true), 0x1_0000);
+        assert_eq!(pn_mem_sa_align_for(0x1_0000, false), 0);
+        assert_eq!(pn_mem_sa_align_for(0, true), 0);
     }
 
     #[test]

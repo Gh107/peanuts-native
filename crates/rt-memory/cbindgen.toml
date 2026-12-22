@@ -69,7 +69,6 @@ include = [
     "PnFbWritePrepFn",
     "PnFbEnvGetFn",
     "PN_MEM_SWITCH_APP_POOL",
-    "PN_MEM_SA_BIG_ALIGN",
 ]
 
 [enum]

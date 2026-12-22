@@ -190,8 +190,8 @@ static void sa_init(void) {
 }
 HLE_FORCE("_ZN2nn3mem17StandardAllocator8AllocateEm", "blocks of 64 KB and more 64 KB aligned for every game (a memory pool's GPU address on hardware, rt-memory sa_align.rs; DM_ALLOC_BIG_ALIGN=0 off), smaller ones passed straight to the SDK", void *, h_mem_SAAllocate, void *self, size_t size) {
     pthread_once(&g_sa_once, sa_init);
-    if (!g_sa_big_align || size < PN_MEM_SA_BIG_ALIGN) return g_sa_alloc(self, size);
-    void *p = g_sa_alloc_al(self, size, PN_MEM_SA_BIG_ALIGN); PnSaResult res = PnSaResult_Aligned;
+    size_t align = pn_mem_sa_align_for(size, g_sa_big_align); if (!align) return g_sa_alloc(self, size);
+    void *p = g_sa_alloc_al(self, size, align); PnSaResult res = PnSaResult_Aligned;
     if (!p) { p = g_sa_alloc(self, size); res = p ? PnSaResult_Fallback : PnSaResult_Refused; }
     PnSaCounts c;
     if (pn_mem_sa_note(size, res, &c)) {

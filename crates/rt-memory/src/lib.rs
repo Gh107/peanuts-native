@@ -106,7 +106,7 @@ pub use pool_policy::{
     PnRamTier, effective_part_min_bytes, low_mem_join_floor_mb,
 };
 pub use sa_align::{
-    PN_MEM_SA_BIG_ALIGN, PnSaCounts, PnSaResult, pn_mem_sa_align_on, pn_mem_sa_note,
+    PnSaCounts, PnSaResult, pn_mem_sa_align_for, pn_mem_sa_align_on, pn_mem_sa_note,
 };
 pub use seg_linger::{
     PN_MEM_LINGER_MAP_PRESSURE_CUTOFF, PN_MEM_LINGER_TRIM_CUTOFF, PnSegLingerCfg,

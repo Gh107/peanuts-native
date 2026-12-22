@@ -281,11 +281,6 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define HIGH_MEM_FLOOR_MB (10 * 1024)
 
 /**
- * The GPU's big page: a pool's GPU address on hardware is aligned to it, and so are blocks of this size and more.
- */
-#define PN_MEM_SA_BIG_ALIGN 65536
-
-/**
  * Trim level at or above which lingering is disabled and all entries are evicted.
  */
 #define PN_MEM_LINGER_TRIM_CUTOFF 10
@@ -3166,6 +3161,11 @@ void pn_mem_dp_put(struct PnDescPools *pools,
 bool pn_mem_sa_align_on(const char *env,
                         bool profile_on,
                         const char **why);
+
+/**
+ * The alignment to ask for: 64 KB for a block of 64 KB or more while on, else 0 (the SDK's own).
+ */
+size_t pn_mem_sa_align_for(size_t size, bool on);
 
 /**
  * Counts one aligned request. True when it is to be logged; `out` then holds the counts so far.
