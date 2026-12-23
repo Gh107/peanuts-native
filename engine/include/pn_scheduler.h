@@ -159,6 +159,11 @@
 #define PN_WATCHDOG_DEFAULT_PERIOD_MS 1000
 
 /**
+ * The different yields of one loop that are remembered.
+ */
+#define PN_YIELD_SITES 4
+
+/**
  * The update's next step.
  */
 typedef enum PnAudioUpdateStep {
@@ -648,6 +653,14 @@ typedef struct PnWatchdogInput {
      */
     uint64_t last_present_ms;
 } PnWatchdogInput;
+
+/**
+ * The latest different yields of a thread's current run, the newest first. All zeroes is an empty one.
+ */
+typedef struct PnYieldSites {
+    uint64_t sig[PN_YIELD_SITES];
+    uint32_t n;
+} PnYieldSites;
 
 #ifdef __cplusplus
 extern "C" {
@@ -1219,6 +1232,15 @@ enum PnWatchdogAction pn_sched_watchdog_look(struct PnWatchdog *w,
                                              const struct PnWatchdogInput *input);
 
 uint32_t pn_sched_watchdog_slice_ms(bool on, bool test_period_set);
+
+/**
+ * [`PnYieldSites::moved`] for the C host.
+ *
+ * # Safety
+ *
+ * `run` must be null or point to a `PnYieldSites` that only the calling thread uses.
+ */
+bool pn_sched_yield_moved(struct PnYieldSites *run, bool same_run, uint64_t sig, uint32_t sites);
 
 #ifdef __cplusplus
 }  // extern "C"

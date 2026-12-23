@@ -23,6 +23,7 @@ pub mod panel;
 pub mod present;
 pub mod present_policy;
 pub mod watchdog;
+pub mod yield_sites;
 
 pub use audio::{
     PN_AUDIO_DEPTH_DEFAULT_MAX, PN_AUDIO_DEPTH_DEFAULT_MIN, PN_AUDIO_DEPTH_RAISE_AT,
@@ -82,3 +83,4 @@ pub use watchdog::{
     PnWatchdog, PnWatchdogAction, PnWatchdogInput, pn_sched_watchdog_look,
     pn_sched_watchdog_slice_ms, watchdog_slice_ms,
 };
+pub use yield_sites::{PN_YIELD_SITES, PnYieldSites, pn_sched_yield_moved};
