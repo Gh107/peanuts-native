@@ -3648,6 +3648,19 @@ def ungzip(d, label):
     return out
 
 
+# PEANUTS(upstream-candidate) begin: Dimps' EMZ
+EMZ = b'#EMZ'
+def emz(s, label='EMZ'):
+    """Dimps' compressed file (Dragon Ball Xenoverse 2: the 13 .emz files of data.cpk and data2.cpk, whose BNSH files the split did not see): '#EMZ', u32 CRC32 of the data, u32 its length,
+    u32 the stream's offset (0x10), then one raw deflate stream. The CRC32 is checked, so a file that only starts with the magic or is damaged is named, not scanned"""
+    if len(s) < 0x10: red(f'{label}: the EMZ header is cut off at {len(s):#x}')
+    crc, n, at = struct.unpack_from('<III', s, 4)
+    try: d = zlib.decompressobj(-15).decompress(s[at:], n + 1)   # n + 1: a stream longer than its header says stops here
+    except zlib.error as e: red(f'{label}: the EMZ stream does not decompress ({e})')
+    if len(d) != n or zlib.crc32(d) != crc: red(f'{label}: the EMZ stream does not hold the {n:#x} bytes its header names')
+    return d
+# PEANUTS end
+
 # PEANUTS begin: Yaz0 in C (engine/peanuts/pack_worker/nxyaz0.c) where this Python has the module: the phone's Python home (lib-dynload), the PC builder's .build/pymod
 try: import _nxyaz0
 except ImportError: _nxyaz0 = None
@@ -4056,6 +4069,11 @@ def scan_blob(d, label, out, depth=0, left=None):
             left[1] -= int.from_bytes(d[4:8], 'big')
             if left[1] < 0: red(f'{label}: the Yaz0 archive members expand to more than {NEST} times the file')
         d = yaz0(d, label)
+    elif d[:4] == EMZ:   # PEANUTS(upstream-candidate): charged as Yaz0 is
+        if left is not None:
+            left[1] -= int.from_bytes(d[8:12], 'little')
+            if left[1] < 0: red(f'{label}: the EMZ archive members expand to more than {NEST} times the file')
+        d = emz(d, label)
     if left is None: left = [NEST * len(d)] * 2   # the file itself: what its archives' members may add up to, and what their Yaz0 may expand to
     else:
         left[0] -= stored
@@ -4716,6 +4734,7 @@ def plain_blob(path, rel, head):
     if d[:4] == b'RYHP' or d[8:12] == GFX_MAGIC: return d, 'phyre'
     if head[:4] != ZSTD_MAGIC and head[4:8] in (ZSTD_MAGIC, LZ4_FRAME_MAGIC): d = unsized(d, '/' + rel)
     if d[:4] == b'Yaz0': d = yaz0(d, '/' + rel)
+    elif d[:4] == EMZ: d = emz(d, '/' + rel)   # PEANUTS(upstream-candidate)
     return d, None
 
 # ---- Direct scan (DM_SPLIT_DIRECT=1, with DM_SPLIT_TARGETED=1): the recorded containers of a file instead of the whole file ----
