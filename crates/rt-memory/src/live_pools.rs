@@ -104,12 +104,15 @@ pub extern "C" fn pn_mem_pool_note(pool: *const PnNvnMemoryPool) {
     live().add(pool.addr());
 }
 
-/// `nvnMemoryPoolFinalize`, before anything of the pool is released.
+/// `nvnMemoryPoolFinalize`, before anything of the pool is released: whether it was live. One finalized already has nothing left to
+/// release, and what lies at its start may be a new pool's.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_mem_pool_gone(pool: *const PnNvnMemoryPool) {
-    if live().pools.remove(&pool.addr()).is_some() {
+pub extern "C" fn pn_mem_pool_gone(pool: *const PnNvnMemoryPool) -> bool {
+    let was_live = live().pools.remove(&pool.addr()).is_some();
+    if was_live {
         GONE.fetch_add(1, Ordering::SeqCst);
     }
+    was_live
 }
 
 /// How often a live pool went, by a `Finalize` or a new `Initialize` at its address: while it is the same, every pool that was
@@ -186,8 +189,7 @@ mod tests {
         assert!(again > second && pn_mem_pool_gone_count() == start + 1);
         assert_eq!(ask(a), (again, 0x4, 0));
 
-        pn_mem_pool_gone(b);
-        pn_mem_pool_gone(b);
+        assert!(pn_mem_pool_gone(b) && !pn_mem_pool_gone(b));
         assert_eq!((ask(b), pn_mem_pool_gone_count()), ((0, 0, 0), start + 2));
 
         // The frame replayer's own pool keeps its fields.

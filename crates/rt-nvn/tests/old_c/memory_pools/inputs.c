@@ -1,7 +1,7 @@
 // The game: memory pools made, used, flushed and finalized in a random order that is the same in every run. The arguments: a seed, how many pool objects, KiB
 // between two pools' storage, how many of a hundred steps finalize one, DM_VK_PLACE_SHADER_POOLS, DM_VK_SHPOOL_LOG, DM_NVN_POOLS (- for unset)
 // The old C ends a pool by the range of its memory, today's by the pool: with a new pool over the memory of a live one they differ, so no two live pools share a byte here
-// (the crates' unit tests have that case)
+// (the crates' unit tests have that case). It releases a pool's memory at a second Finalize too: only live pools are finalized here
 enum { STEPS = 60000, LINE = 5000 };
 static uint64_t random_state;
 static uint64_t below(uint64_t n) {
@@ -9,6 +9,14 @@ static uint64_t below(uint64_t n) {
     return (random_state >> 11) % n;
 }
 static uint64_t seen[4]; static uint8_t live[OBJECTS];
+static void finalize(NVNmemoryPool *p) {
+    h_nvnMemoryPoolFinalize(p);
+#ifdef NEW
+    if (forgotten != (const pool_t *)p) die("a pool ended and its textures stay in the flush table");
+    uint64_t before = sum; forgotten = NULL; h_nvnMemoryPoolFinalize(p);
+    if (sum != before || forgotten) die("a second Finalize released something");
+#endif
+}
 
 int main(int argc, char **argv) {
     if (argc < 8) return 1;
@@ -30,12 +38,12 @@ int main(int argc, char **argv) {
             static const int flags[] = {0x22, 0x44, 0x40, 0x62, 0x14, 0x200, 0x21, 0x118};
             uint64_t off = below(12) ? 0 : 256 * below(apart / 256), size = below(20) ? 1 + below(apart - off) : apart - off; int f = flags[below(8)] | (below(2) ? NVN_MEMORY_POOL_FLAGS_SHADER_CODE : 0);
             if (f & 0x200) f = 0x200;
-            if (live[k]) h_nvnMemoryPoolFinalize(p);
+            if (live[k]) finalize(p);
             live[k] = 1;
             NVNmemoryPoolBuilder b; h_nvnMemoryPoolBuilderSetDefaults(&b); h_nvnMemoryPoolBuilderSetDevice(&b, NULL);
             h_nvnMemoryPoolBuilderSetStorage(&b, f & 0x200 || below(200) == 0 ? NULL : storage + k * apart + off, size); h_nvnMemoryPoolBuilderSetFlags(&b, f);
             num((uint64_t)h_nvnMemoryPoolInitialize(p, &b)); num(o->magic); num(o->flags); at(o->mem); num(o->size); num(o->vp != NULL);
-        } else if (what < 14 + finalized) { h_nvnMemoryPoolFinalize(p); live[k] = 0; num(o->magic); }
+        } else if (what < 14 + finalized) { if (live[k]) finalize(p); live[k] = 0; num(o->magic); }
         else if (what < 40) {
             unsigned flags = 9; int sparse = 9; num(nvn_pool_live(below(40) ? p : NULL, &flags, &sparse)); num(flags); num((uint64_t)sparse); num(nvn_pool_live(p, NULL, NULL)); num(nvn_pool_fin());
         } else if (what < 44) { uint64_t off = below(apart), len = below(5) ? below(0x8000) : 0; if (live[k] && o->mem && off + len <= o->size) h_nvnMemoryPoolFlushMappedRange(p, (ptrdiff_t)off, len); }

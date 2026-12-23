@@ -46,15 +46,14 @@ NVN_SHARED(nvnMemoryPoolInitialize, NVNboolean, NVNmemoryPool *p, const NVNmemor
 }
 NVN_SHARED(nvnMemoryPoolFinalize, void, NVNmemoryPool *p) {
     pool_t *o = (pool_t *)p;
-    const uint8_t *mem = o->mem;
-    uint64_t size = o->size;
-    uint32_t flags = o->flags;
-    pthread_rwlock_wrlock(&g_pl_use); pn_mem_pool_gone(o); pthread_rwlock_unlock(&g_pl_use);
+    pthread_rwlock_wrlock(&g_pl_use); bool live = pn_mem_pool_gone(o); pthread_rwlock_unlock(&g_pl_use);
+    if (!live && o->magic != MAGIC('P', 'O', 'O', 'L')) return;   // finalized already. (One the game moved to another address is not in the table, and still goes)
     pn_nvn_pool_removed(o); pn_nvn_shp_remove(o);
-    if (flags & 0x200) pn_mem_vp_release(o);
-    if (mem && !(flags & 0x200)) {   // A virtual pool's storage is borrowed from a physical pool; do not unregister it
-        nvn_dirty_remove_range(mem, size); gpb_pool_del(mem, size); pn_mem_flushed_drop(o); pn_nvn_ft_forget_pool(o);   // (a new pool may live over the memory already: what goes is this one's)
+    if (o->flags & 0x200) pn_mem_vp_release(o);   // A virtual pool's storage is borrowed from a physical pool; do not unregister it
+    else if (o->mem) {
+        nvn_dirty_remove_range(o->mem, o->size); gpb_pool_del(o->mem, o->size); pn_mem_flushed_drop(o);   // (a new pool may live over the memory already: what goes is this one's)
     }
+    pn_nvn_ft_forget_pool(o);   // (a virtual pool with one mapping has textures in the table too)
     gpb_alias_drop_pool(p); o->magic = 0;
 }
 NVN(nvnMemoryPoolFlushMappedRange, void, const NVNmemoryPool *p, ptrdiff_t off, size_t n) {   // see crates/rt-nvn/src/flushed_textures.rs and crates/rt-memory/src/flushed.rs

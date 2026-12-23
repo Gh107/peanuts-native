@@ -2895,9 +2895,10 @@ uint64_t pn_mem_pool_init(PnNvnMemoryPool *pool,
 void pn_mem_pool_note(const PnNvnMemoryPool *pool);
 
 /**
- * `nvnMemoryPoolFinalize`, before anything of the pool is released.
+ * `nvnMemoryPoolFinalize`, before anything of the pool is released: whether it was live. One finalized already has nothing left to
+ * release, and what lies at its start may be a new pool's.
  */
-void pn_mem_pool_gone(const PnNvnMemoryPool *pool);
+bool pn_mem_pool_gone(const PnNvnMemoryPool *pool);
 
 /**
  * How often a live pool went, by a `Finalize` or a new `Initialize` at its address: while it is the same, every pool that was
