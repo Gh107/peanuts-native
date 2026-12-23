@@ -2177,9 +2177,8 @@ static void tex_masks(vka_shader *const sh[VKA_NSTAGE], uint64_t tu[5], uint64_t
     }
 }
 // Writes set 0 from the walk (walk_all, just before) and binds it (and set 1 for shaders that read the pools). c0: where the compute stage's c0 went (an indirect dispatch copies its counts there)
-// The last push descriptor set per bind point, as the words that decide it (layout, each write's binding, type and count, each descriptor's info): a draw whose writes
-// are the same word for word skips its push. Pushed descriptors stay bound across draws and pipeline binds while the layout stays
-// the same (Vulkan's pipeline layout compatibility); a new command buffer or a set bound in their place forgets them (vka_dyn_invalidate, bind_sets)
+// The last set 0 per bind point, pushed or bound as a set, as the words that decide it (layout, each write's binding, type and count, each descriptor's info): a draw whose writes are the same skips its push, or its set's allocation,
+// update and bind. Set 0 stays bound across draws and pipeline binds while the layout stays the same (Vulkan's pipeline layout compatibility); a new command buffer or another pass's set bound in its place forgets it (vka_dyn_invalidate)
 static struct { uint64_t *w; size_t n, cap; } g_pd[2];
 static uint64_t g_pd_skip, g_pd_push, g_pd_skip_all, g_pd_push_all, g_pd_delta_w, g_pd_delta_all;
 // The replay statistics' line: driver segments bound again (DM_VK_DRV_MEMO) and pushes skipped since the last line
@@ -2272,11 +2271,12 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
                      if (ps == 0) vk.vkCmdPushDescriptorSetKHR(g_cb, bp, lay->layout, 0, g_w.n, g_w.w);
                      else if (ps == 2) vk.vkCmdPushDescriptorSetKHR(g_cb, bp, lay->layout, 0, g_dwn, g_dw); }
     else {
-        g_pd[bp == VK_PIPELINE_BIND_POINT_COMPUTE].n = 0;   // set 0 bound as a set: the last push is no longer what the draws see
-        VkDescriptorSet set = set_alloc(lay->set0); if (!set) return 0;
-        for (uint32_t i = 0; i < g_w.n; i++) g_w.w[i].dstSet = set;
         set_no_nulls();
-        vka_enc_update_bind_set(g_cb, bp, lay->layout, set, g_w.n, g_w.w);
+        if (push_same(bp, lay->layout) != 1) {   // 1: the set bound last holds these writes
+            VkDescriptorSet set = set_alloc(lay->set0); if (!set) return (g_pd[bp == VK_PIPELINE_BIND_POINT_COMPUTE].n = 0), 0;
+            for (uint32_t i = 0; i < g_w.n; i++) g_w.w[i].dstSet = set;
+            vka_enc_update_bind_set(g_cb, bp, lay->layout, set, g_w.n, g_w.w);
+        }
     }
     if (g_prof) g_ps[2] += cntvct() - t2_;
     if (any_pool) {   // set 1 the pool, and set 2 the pool reads' bitmap when reported (vka_tex.c "Texture pool reads")
