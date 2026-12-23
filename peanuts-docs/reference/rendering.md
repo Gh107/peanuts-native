@@ -411,6 +411,16 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
   - **Expected:** images close to the counts without eager slots (about 1,400 and 1.6 GiB in the house, about 2,000 and 2.2 GiB in the forest, flat) plus the lightmaps and other pool-only textures actually read. Turnip V39 (2026-11-10): 39,721 IDs in 3,601 readbacks. Qualcomm's driver read none while the bitmap was set 1 binding 3 ([Texture pool reads report nothing on Qualcomm's driver](#texture-pool-reads-report-nothing-on-qualcomms-driver-android)); pending the phone check with the bitmap in set 2 (open).
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../games/0400486024DEC000/README.md) (Forgejo issue #97 for the memory). Donkey Kong Bananza is unchanged by the first fix (about 100 evictions a run, as before).
 
+### Evicted images' pool slots kept their destroyed views (Android)
+
+- **Symptom:** (Android) while the image cache prunes, the kernel's GPU log fills with KGSL `GPU PAGE FAULT` lines, each with a `premature free` line. No red line in the game's log.
+- **Cause:** an evicted image's texture IDs are written again (`redirty_ids`, `write_tex`), and a slot without an image was meant to get the null view. That view was never made (`VK_NULL_HANDLE`), and the flush at the end of `vka_tex_prepare` leaves such a write out, because Qualcomm's driver crashes on a null view in `vkUpdateDescriptorSets`. So the slot kept naming the destroyed view, and a shader that read the ID through the pool read freed memory.
+- **Fix:** general: `write_tex` gives such a slot the replay's 1x1 zero placeholder of the registration's shape and numeric class (`pn_tex_pool_placeholder_dim`, `vka_placeholder_made`). The slot still counts as null, so a pool read of it makes the image again. Storage image slots and multisampled textures have no placeholder and stay as they were. The placeholders are now held for good (`vka_tex_ref`): no draw stamps them as used, so the prune could take them while their views were kept. The idea is Banana Native's (its pull request 843).
+- **Not needed here:** upstream also retires an evicted image after every reserved fence; `unref_locked` already does.
+- **Measured:** by Banana Native on an Odin 3 (Adreno 830), Ocarina of Time with `DM_VK_IMG_LIMIT_MB=512`: about 200 faults in 100 s before. Not run on a phone with this host.
+- **Check:** `cargo test -p rt-texture` (the shapes) and `packer/tests/test_vk_placeholder.py` (the hold). On the device: count the kernel log's page faults at `DM_VK_IMG_LIMIT_MB=512`.
+- **Found on:** Banana Native, Ocarina of Time.
+
 ### Texture pool reads report nothing on Qualcomm's driver (Android)
 
 - **Symptom:** on Qualcomm's driver every "texture pool reads:" line says `N readbacks (0 put off, ...), 0 IDs read in them, 0 slots made for a read`, and the modules line says they report (`... modules report the pool IDs they read ..., 0 refused`); image counts are the same with `DM_VK_POOL_FB=0`, and textures read only through the pool stay unmade (Ocarina of Time's black walls in Link's house). On Turnip the same build reads tens of thousands of IDs.

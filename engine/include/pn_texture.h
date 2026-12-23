@@ -3025,6 +3025,19 @@ uint8_t pn_tex_nearest_min(uint8_t min);
 
 int32_t pn_tex_target_view(int32_t target, uint32_t layers);
 
+/**
+ * The shape and numeric class (`DMSH_VK_DIM_*`) of the zero placeholder a texture pool slot takes while its texture has no
+ * image (evicted, or not made yet): `target` and `format` (NVN) are the registration's, `layers` its view's (0: the
+ * texture's own, `depth`). 0: none, the slot
+ * is left as it is: a storage image's (`storage`: shaders may write it, and the placeholders are shared) or a
+ * multisampled one's.
+ */
+uint8_t pn_tex_pool_placeholder_dim(bool storage,
+                                    int32_t target,
+                                    int32_t format,
+                                    uint32_t layers,
+                                    uint32_t depth);
+
 int32_t pn_tex_dimension_view(uint8_t dim);
 
 int32_t pn_tex_sampler_pin(bool mip, float min, float max, bool draw);
