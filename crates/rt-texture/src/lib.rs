@@ -7,7 +7,7 @@
 //! - [`layout`]: how a texture lies in the game's memory: its size, and where its levels start.
 //! - [`linear`]: linear textures in it: their rows, and `WriteTexels` into them.
 //! - [`bcn`]: the software BC1 to BC7 decoder, for the formats a driver cannot sample.
-//! - [`pool`]: whether vertex-pipeline modules report the textures they read through the pool.
+//! - [`pool`]: the texture pool shaders read by ID: the tables' lengths, what each slot holds, which IDs were read.
 //! - [`upload`]: the parallel texture upload's plan: whether the upload helper threads take a
 //!   texture, its pieces and the runs of block rows they deswizzle (and decode, for BCn).
 //! - [`viewlearn`]: the learned view formats: which other formats an image of a format and size

@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	main			gone			replaced by crates/rt-texture/tests/pool_tests.rs a_slot_is_written_only_when_its_view_changes

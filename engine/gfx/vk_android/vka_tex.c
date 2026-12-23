@@ -6,7 +6,6 @@
 // one object and a present through another meet. Every image stays in VK_IMAGE_LAYOUT_GENERAL after its first use: no layout tracking until the draw path needs it
 #if defined(__ANDROID__)
 #include "vka.h"
-#include "vka_poolslot.h"
 #include "vka_hal.h"
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
@@ -1506,7 +1505,7 @@ static void dirty(int **list, int *n, int *cap, uint8_t **flag, int nslots, int 
 static int *g_tdirty, g_ntd, g_tdcap; static uint8_t *g_tdflag;
 typedef struct { tex_t t; view_t v; uint8_t has_v, img; uint64_t pgen; } treg_ent;   // pgen: the texture's pool's Initialize serial at registration (nvn_pool_live)
 #include "vka_treg.h"   // PEANUTS(upstream-candidate)
-static int g_gpu_end;   // highest representable Vulkan pool slot registered, plus one
+static _Atomic int g_gpu_end;   // highest representable Vulkan pool slot registered, plus one
 // The image made again from texture level base (caller holds g_tmu): the old image, its memory and views go when the GPU is done with them, and the texture IDs that name it are written again at this submission (vka_tex_prepare); then everything is uploaded
 static uint64_t g_rebase;
 static unsigned redirty_ids(vka_img *im) {   // the texture IDs registered with im's texture, written again at this submission (caller holds g_tmu)
@@ -3910,21 +3909,36 @@ static int tex_compile(const void *info, bool in_frame, const int *stop, uint64_
     return r;
 }
 static void tex_background(const char *name) { vka_fp_host(name); setpriority(PRIO_PROCESS, 0, 10); }
-void vka_tex_init(void) {   // vka_dev.c, at the end of the device's setup
+static int tex_kept_memory(uint64_t n, uint64_t align, PnVkbKeptMemory *out) {
+    vka_span s;
+    if (!vka_static(n, align, &s)) return 0;
+    *out = (PnVkbKeptMemory){(uint64_t)(uintptr_t)s.buf, s.off, s.ptr};
+    return 1;
+}
+static int pool_read(int id, uint64_t frame, uint64_t fence);
+static void pool_slot_again(int id);
+_Static_assert(PN_VKB_STAGE_BINDINGS == DMSH_VK_STAGE_BINDINGS && PN_VKB_POOL_READS_SET == VKA_POOL_FB_SET && PN_VKB_POOL_READS_BINDING == VKA_POOL_FB_BINDING, "the sets of a pipeline layout");
+void vka_tex_init(void) {   // vka_dev.c, once every wrapper of a Vulkan function is in the table
     static const PnVkbTexHost host = {
         .log = tex_log, .red = tex_red, .red_repeat = tex_red_repeat, .frame = vka_frame, .after = vka_after, .retire_fence = vka_retire_fence, .barrier = (void (*)(void *, const char *, int))vka_barrier_at,
         .memory_type = vka_mem_type, .gpu_run = (uint64_t (*)(uint64_t, uint64_t, uint64_t *, uint64_t *))vka_gpu_addr_run, .segments = (const uint32_t *)&vka_seg_gen,
         .describe_memory = vka_mem_describe, .gpu_writes = vka_tex_gw_opaque, .bcn_fallback = tex_bcn_fallback, .buffer_texture = vka_tex_id_buffer,
         .hold_image = read_hold, .drop_image = read_drop, .read_image = read_image, .read_recorded = read_recorded, .queue_idle = vka_queue_idle, .submit_and_wait = read_submit,
         .compile = tex_compile, .background = tex_background, .descriptor_set = (uint64_t (*)(uint64_t))vka_aux_desc_alloc, .pipeline_changed = vka_dyn_invalidate,
-        .storage_written = vka_shadow_note_write,
+        .storage_written = vka_shadow_note_write, .kept_memory = tex_kept_memory, .pool_read = pool_read, .pool_slot_again = pool_slot_again,
     };
     const VkPhysicalDeviceLimits *l = &V.props.limits;
+    VkPhysicalDeviceVulkan12Properties p12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
+    VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &p12}; vk.vkGetPhysicalDeviceProperties2(V.pd, &p2);
+#define LIMIT(what) {p12.maxDescriptorSetUpdateAfterBind##what, p12.maxPerStageDescriptorUpdateAfterBind##what}
 #define FN(f) (PnVkbFn)vk.f
     const PnVkbTexDevice dev = {
         .device = V.dev, .physical = V.pd, .queue_family = V.qf, .live = vka_rt_live(), .max_samplers = l->maxSamplerAllocationCount, .max_aniso = l->maxSamplerAnisotropy,
         .max_lod_bias = l->maxSamplerLodBias, .max_image_1d = l->maxImageDimension1D, .max_image_2d = l->maxImageDimension2D, .max_texel_elements = l->maxTexelBufferElements,
         .texel_buffer_align = l->minTexelBufferOffsetAlignment, .minmax = V.minmax != 0, .storage_buffer_align = V.sb_align ? V.sb_align : 16, .astc_image = V.astc_block_texel != 0,
+        .update_after_bind = V.uab != 0, .pool_images = LIMIT(SampledImages), .pool_samplers = LIMIT(Samplers), .pool_storage_images = LIMIT(StorageImages), .pool_buffers = LIMIT(StorageBuffers),
+        .sampler_slots = TEX_CFG_U32(tex.samp_slots, 4096u * 8u), .max_sets = l->maxBoundDescriptorSets, .pool_reads = TEX_CFG_BOOL(tex.pool_fb, 1) != 0, .fragment_stores = V.fstores != 0,
+        .vertex_stores = V.vstores != 0,
         .fns = {
             .format_properties = FN(vkGetPhysicalDeviceFormatProperties), .create_sampler = FN(vkCreateSampler), .create_buffer_view = FN(vkCreateBufferView),
             .destroy_buffer_view = FN(vkDestroyBufferView), .create_image = FN(vkCreateImage), .destroy_image = FN(vkDestroyImage),
@@ -3940,10 +3954,13 @@ void vka_tex_init(void) {   // vka_dev.c, at the end of the device's setup
             .destroy_pipeline_layout = FN(vkDestroyPipelineLayout), .create_shader = FN(vkCreateShaderModule), .destroy_shader = FN(vkDestroyShaderModule),
             .destroy_pipeline = FN(vkDestroyPipeline), .update_sets = FN(vkUpdateDescriptorSets), .cmd_bind_pipeline = FN(vkCmdBindPipeline),
             .cmd_bind_sets = FN(vkCmdBindDescriptorSets), .cmd_push_constants = FN(vkCmdPushConstants), .cmd_dispatch = FN(vkCmdDispatch),
+            .create_descriptor_pool = FN(vkCreateDescriptorPool), .allocate_sets = FN(vkAllocateDescriptorSets), .cmd_copy_buffer = FN(vkCmdCopyBuffer), .cmd_fill_buffer = FN(vkCmdFillBuffer),
             .cmd_push_set = V.push_desc ? FN(vkCmdPushDescriptorSetKHR) : NULL,
         },
     };
 #undef FN
+#undef LIMIT
+    PN_MEM_SH_IF(1, pn_mem_sh_set_diag(TEX_LIVE_BOOL(mem_shadow, 0) != 0));
     if (!pn_vkb_tex_init(&host, &dev)) VRED("textures: a Vulkan function is missing: no formats, samplers, buffer textures or reads of images");
     g_sver = (const _Atomic uint32_t *)pn_vkb_samp_versions();
     vka_rs_init();
@@ -3952,170 +3969,24 @@ void vka_tex_init(void) {   // vka_dev.c, at the end of the device's setup
 // ---------- Descriptor tables ----------
 // One update-after-bind set: binding 0 the texture pool (sampled images, up to 2^20), 1 the sampler pool (up to 4096), 2 images (storage). A registration writes its slot at the next
 // submission. Nothing draws yet, so no command buffer holds the set while it is written
-static VkDescriptorSetLayout g_dsl; static VkDescriptorPool g_dpool; static VkDescriptorSet g_set;
-static uint32_t g_ntex_slots, g_nsamp_slots, g_nimg_slots;
 static VkImageView g_null_view;
 
 // ---------- Texture pool reads (DM_VK_POOL_FB) ----------
-// A shader whose texture handle the translator could not trace to a slot reads the pool (set 1 binding 0) at an ID the host never sees: agl / gsys lit materials read their lightmaps from handles in material records in a storage buffer. A pool slot names only an image already made (write_tex), and no draw binds those textures, so they were never made (Ocarina of Time's black walls in Link's house); making an image for every registered texture instead (DM_VK_EAGER_TEX=1) made 6,000 images, 3-4.5 GiB, and Android's low-memory killer closed the game (issue #97).
-// Here the GPU reports the IDs it reads: every module made carries pn_pso_pool_fb_alloc's code (vka_shader.c hook), which sets bit id of a 2^20-bit bitmap (set VKA_POOL_FB_SET binding VKA_POOL_FB_BINDING, a set of its own) before each pool read. Each submission with a draw or dispatch that reads the pool ends with the bitmap's first ceil(registered IDs / 8) bytes copied into a host-visible ring slot and then, behind a barrier, the bitmap cleared (vka_tex_pfb_commit); the next vka_tex_prepare after that submission's fence takes the slot (pfb_consume_locked).
-// An ID read whose slot holds the null view is written again at this submission with its image made (PFB_WANT: write_tex makes it, as a draw's first use would); an ID read whose slot names its image stamps that image used (last_frame, last_fence), so the image cache's LRU prune treats pool reads as uses. An image no longer read goes as any other; its slot gets the null view, and a later read makes it again (one frame of the null view). A texture first read through the pool reads 0 for the frame that reports it. Memory: the bitmap 128 KiB and the ring 8 x 128 KiB of host-visible memory, a byte per ID.
-// The bitmap has a set of its own, bound with the pool's set in one call: in the pool's set (as binding 3 after its 2^20 sampled images, 2^12 samplers and 2^16 storage images) Qualcomm's driver never wrote it (0x8034a02c: no bit in 3,602 readbacks; the probe pfbbisect: not written beside 2^20 sampled images, written beside 2^19 or fewer, and written in another set), while Turnip did.
-// DM_VK_POOL_FB (restart): 1 (default) on, 0 off (the pool's reads name only images made otherwise, as 0.2.2-0.2.7). Pixel modules get early depth tests. Needs fragmentStoresAndAtomics and update-after-bind storage buffers beyond set 0's (a vertex-pipeline module also vertexPipelineStoresAndAtomics, else it reports nothing). Idea and bitmap layout after Anka Native's texture-use feedback (MIT, copyright 2026 seedds and 2026 EddizEge), which needs a library built with it; here no library change
-enum { PFB_BYTES = 1 << 17, PFB_RING = 8, PFB_WANT = 1, PFB_NULL = 2, PFB_MADE = 4 };
-static _Atomic int g_pfb = -1;   // -1 not decided; 0 off; 1 on (the bitmap and the ring made)
-static vka_span g_pfb_map, g_pfb_ring;
-static VkDescriptorSetLayout g_pfb_dsl; static VkDescriptorPool g_pfb_dpool; static VkDescriptorSet g_pfb_set;   // the bitmap's set (made in bindless_init)
-static struct { uint64_t fence; uint32_t n; int busy; } g_pfb_r[PFB_RING];   // (under g_tmu)
-static _Atomic int g_pfb_any;   // the submission being recorded has a draw or dispatch that reads the pool
-static uint8_t *g_pfb_st;   // (under g_tmu) per texture ID: PFB_WANT, PFB_NULL (its slot was last written with the null view)
-static uint64_t g_pfb_nrb, g_pfb_skip, g_pfb_hits, g_pfb_wants, g_pfb_made, g_pfb_made_b, g_pfb_again, g_pfb_logged;   // (under g_tmu)
-static int pfb_avail(void) {
-    int v = atomic_load(&g_pfb);
-    if (v >= 0) return v;
-    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-    pthread_mutex_lock(&mu);
-    if ((v = atomic_load(&g_pfb)) >= 0) { pthread_mutex_unlock(&mu); return v; }
-    v = TEX_CFG_BOOL(tex.pool_fb, 1) && V.dev && V.uab;
-    if (v && !V.fstores) { VRED("texture pool reads: the device has no fragmentStoresAndAtomics: pool reads are not reported (a texture read only through the pool is not made)"); v = 0; }
-    if (v) {
-        VkPhysicalDeviceVulkan12Properties p12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
-        VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &p12}; vk.vkGetPhysicalDeviceProperties2(V.pd, &p2);
-        if (p12.maxPerStageDescriptorUpdateAfterBindStorageBuffers <= DMSH_VK_STAGE_BINDINGS || p12.maxDescriptorSetUpdateAfterBindStorageBuffers <= DMSH_VK_STAGE_BINDINGS) {
-            VRED("texture pool reads: %u / %u update-after-bind storage buffers a stage / a layout leave no room beside set 0's: pool reads are not reported",
-                 p12.maxPerStageDescriptorUpdateAfterBindStorageBuffers, p12.maxDescriptorSetUpdateAfterBindStorageBuffers); v = 0; }
-        else if (V.props.limits.maxBoundDescriptorSets <= VKA_POOL_FB_SET) { VRED("texture pool reads: %u descriptor sets a pipeline: no room for the bitmap's set; pool reads are not reported", V.props.limits.maxBoundDescriptorSets); v = 0; }
-    }
-    if (v) {
-        VkDeviceSize al = V.sb_align > 256 ? V.sb_align : 256;
-        uint8_t *st = calloc(1u << 20, 1);
-        if (!st || !vka_static(PFB_BYTES, al, &g_pfb_map) || !vka_static((VkDeviceSize)PFB_BYTES * PFB_RING, al, &g_pfb_ring)) { free(st); VRED("texture pool reads: no memory for the bitmap: not reported"); v = 0; }
-        else {
-            memset(g_pfb_map.ptr, 0, PFB_BYTES); memset(g_pfb_ring.ptr, 0, (size_t)PFB_BYTES * PFB_RING); g_pfb_st = st;
-            // The bitmap's set (set VKA_POOL_FB_SET of every pipeline layout), written once: made here, at device init, before any module or pipeline layout
-            VkDescriptorSetLayoutBinding fb = {VKA_POOL_FB_BINDING, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_ALL, NULL};
-            VkDescriptorSetLayoutCreateInfo fli = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &fb};
-            VkDescriptorPoolSize fps = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1};
-            VkDescriptorPoolCreateInfo fpi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1, .poolSizeCount = 1, .pPoolSizes = &fps};
-            VkDescriptorSetAllocateInfo fai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorSetCount = 1, .pSetLayouts = &g_pfb_dsl};
-            VkResult r;
-            if ((r = vk.vkCreateDescriptorSetLayout(V.dev, &fli, NULL, &g_pfb_dsl)) || (r = vk.vkCreateDescriptorPool(V.dev, &fpi, NULL, &g_pfb_dpool)) ||
-                ((fai.descriptorPool = g_pfb_dpool), (r = vk.vkAllocateDescriptorSets(V.dev, &fai, &g_pfb_set)))) {
-                VRED("texture pool reads: the bitmap's descriptor set: %d; pool reads are not reported", r); g_pfb_set = VK_NULL_HANDLE; v = 0;
-            } else {
-                VkDescriptorBufferInfo bi = {g_pfb_map.buf, g_pfb_map.off, PFB_BYTES};
-                VkWriteDescriptorSet w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_pfb_set, .dstBinding = VKA_POOL_FB_BINDING, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi};
-                vk.vkUpdateDescriptorSets(V.dev, 1, &w, 0, NULL);
-            }
-        }
-        if (v) VLOG("texture pool reads: the GPU reports the texture IDs shaders read through the pool (a bitmap in descriptor set %d); their images are made when read and kept while read (DM_VK_POOL_FB=0 off)", VKA_POOL_FB_SET);
-    }
-    atomic_store(&g_pfb, v);
-    pthread_mutex_unlock(&mu);
-    return v;
-}
-unsigned vka_tex_pfb_flags(void) {
-    if (!pfb_avail()) return 0;
-    return pn_tex_pool_fb_flags(V.vstores, PN_PSO_PFB_VTX_STORES, PN_PSO_PFB_EARLY);   // (vertex-pipeline modules report only with vertexPipelineStoresAndAtomics; DM_VK_FORCE_NO_VSTORES: as without)
-}
-void vka_tex_pfb_draw(void) { if (atomic_load_explicit(&g_pfb, memory_order_relaxed) > 0) atomic_store_explicit(&g_pfb_any, 1, memory_order_relaxed); }
-void vka_tex_pfb_commit(VkCommandBuffer cb, uint64_t fence) {
-    if (!cb || atomic_load(&g_pfb) <= 0 || !atomic_exchange(&g_pfb_any, 0)) return;
-    pthread_mutex_lock(&g_tmu);
-    uint32_t n = (uint32_t)(((uint64_t)g_gpu_end + 31) / 32 * 4), k = PFB_RING; if (n > PFB_BYTES) n = PFB_BYTES;   // PEANUTS(upstream-candidate)
-    for (uint32_t i = 0; i < PFB_RING && k == PFB_RING; i++) if (!g_pfb_r[i].busy) k = i;
-    if (!n || k == PFB_RING) { g_pfb_skip++; atomic_store(&g_pfb_any, 1); pthread_mutex_unlock(&g_tmu); return; }   // (every slot waiting: the bits stay for the next submission's copy)
-    g_pfb_r[k].fence = fence; g_pfb_r[k].n = n; g_pfb_r[k].busy = 1;
-    pthread_mutex_unlock(&g_tmu);
-    VkMemoryBarrier b0 = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT};
-    vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &b0, 0, NULL, 0, NULL);
-    VkBufferCopy c = {g_pfb_map.off, g_pfb_ring.off + (VkDeviceSize)k * PFB_BYTES, n}; vk.vkCmdCopyBuffer(cb, g_pfb_map.buf, g_pfb_ring.buf, 1, &c);
-    // The fill writes what the copy reads (a write-after-read hazard): without this barrier Vulkan lets the two transfers run in any order (a spec fix; Qualcomm's driver
-    // reading no IDs has another cause, peanuts-docs/reference/rendering.md "Texture pool reads report nothing on Qualcomm's driver")
-    VkMemoryBarrier bm = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
-    vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &bm, 0, NULL, 0, NULL);
-    vk.vkCmdFillBuffer(cb, g_pfb_map.buf, g_pfb_map.off, PFB_BYTES, 0);
-    VkMemoryBarrier b1 = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_HOST_READ_BIT};
-    vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &b1, 0, NULL, 0, NULL);
-}
-static void dirty(int **list, int *n, int *cap, uint8_t **flag, int nslots, int id);
-// Texture ID id was read through the pool (caller holds g_tmu)
-static void pfb_hit(int id, uint64_t frame, uint64_t fence) {
-    if (id <= 0 || (uint32_t)id >= g_ntex_slots) return;   // PEANUTS(upstream-candidate)
+// The tables, the bitmap the GPU reports the read IDs in and its way to the host: rt-vk-backend texture/pool.rs, rt-texture pool.rs
+void vka_tex_pfb_commit(VkCommandBuffer cb, uint64_t fence) { pn_vkb_pool_reads_commit(cb, fence, (uint32_t)atomic_load(&g_gpu_end)); }
+// Texture ID id was read through the pool (caller holds g_tmu: pn_vkb_pool_reads_take): 1 its image is stamped used, 0 it has none, -1 no texture (a storage image's ID is another table; a finalized pool's: null)
+static int pool_read(int id, uint64_t frame, uint64_t fence) {
     const treg_ent *e = treg_lookup(id);
-    if (!e->t.serial || e->img || (e->t.pool && e->pgen && nvn_pool_live(e->t.pool, NULL, NULL) != e->pgen)) return;   // (a storage image's ID is another table; a finalized pool's: null)
-    g_pfb_hits++;
+    if (!e->t.serial || e->img || (e->t.pool && e->pgen && nvn_pool_live(e->t.pool, NULL, NULL) != e->pgen)) return -1;
     smap_ent *se = map_get(e->t.serial); vka_img *im = se ? se->im : NULL;
-    if (im) { if (im->last_frame < frame) im->last_frame = frame; if (im->last_fence < fence) im->last_fence = fence; }
-    if (im && !(g_pfb_st[id] & PFB_NULL)) return;   // (its slot names its image)
-    if (!(g_pfb_st[id] & PFB_WANT)) { g_pfb_st[id] |= PFB_WANT; g_pfb_wants++; }
-    dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, id);
+    if (!im) return 0;
+    if (im->last_frame < frame) im->last_frame = frame;
+    if (im->last_fence < fence) im->last_fence = fence;
+    return 1;
 }
-static void pfb_consume_locked(void) {
-    if (atomic_load(&g_pfb) <= 0) return;
-    uint64_t done = vka_done(), frame = vka_frame(), fence = vka_fence_last();
-    for (int k = 0; k < PFB_RING; k++) {
-        if (!g_pfb_r[k].busy || g_pfb_r[k].fence > done) continue;
-        const uint32_t *wd = (const uint32_t *)(g_pfb_ring.ptr + (size_t)k * PFB_BYTES);
-        for (uint32_t i = 0, nw = g_pfb_r[k].n / 4; i < nw; i++)
-            for (uint32_t x = wd[i]; x; x &= x - 1) pfb_hit((int)(i * 32 + (uint32_t)__builtin_ctz(x)), frame, fence);
-        g_pfb_r[k].busy = 0; g_pfb_nrb++;
-    }
-    if (g_pfb_nrb >= g_pfb_logged + 1800 || (g_pfb_nrb && !g_pfb_logged)) {
-        g_pfb_logged = g_pfb_nrb;
-        VLOG("texture pool reads: %llu readbacks (%llu put off, every slot waiting), %llu IDs read in them, %llu slots made for a read (%llu images made, %.1f MiB, %llu of them for an ID made before: evicted and read again)",
-             (unsigned long long)g_pfb_nrb, (unsigned long long)g_pfb_skip, (unsigned long long)g_pfb_hits, (unsigned long long)g_pfb_wants, (unsigned long long)g_pfb_made, g_pfb_made_b / 1048576.0, (unsigned long long)g_pfb_again);
-    }
-}
-
-static void bindless_init_once(void);
-// PEANUTS: once, from any thread (was a flag read on the replay thread alone): vka_tex_bindless_ready below
-static void bindless_init(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, bindless_init_once); }
-static void bindless_init_once(void) {
-    PN_MEM_SH_IF(1, pn_mem_sh_set_diag(TEX_LIVE_BOOL(mem_shadow, 0) != 0));
-    if (!V.uab) { VRED("no update-after-bind descriptor indexing: the texture and sampler pools have no tables"); return; }
-    VkPhysicalDeviceVulkan12Properties p12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
-    VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &p12}; vk.vkGetPhysicalDeviceProperties2(V.pd, &p2);
-#define MIN(a, b) ((a) < (b) ? (a) : (b))
-    // Every pipeline layout holds this set beside set 0, whose combined image samplers and storage images count against the same limits: RESERVE of each is left to set 0
-    // (a stage's set-0 range is DMSH_VK_STAGE_BINDINGS bindings; 5 graphics stages)
-    enum { RESERVE = 5 * DMSH_VK_STAGE_BINDINGS };
-#define HEAD(lim) ((lim) > 2 * RESERVE ? (lim) - RESERVE : (lim) / 2)
-    g_ntex_slots = MIN(1u << 20, HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindSampledImages, p12.maxPerStageDescriptorUpdateAfterBindSampledImages)));
-    // PEANUTS(upstream-candidate): sampler descriptor table sized for every pool's span, not just one; general fix (Three Houses), not Peanuts-specific. DM_VK_SAMP_SLOTS is a comparison switch.
-    // 4096 was one pool's worth; a game whose command buffers bind more than one sampler pool gets each later pool its own base above the first (hle_nvn.c dpool_add), so the
-    // table has to hold every pool's span, not just one. 32768 covers the sampler registration arrays' own size (gpb_reg_samp, vka_tex.c: "id >= 4096 * 8"), still capped by
-    // the device's own reported limit through HEAD(MIN(...)) below (Fire Emblem: Three Houses: a 3,856-entry scene pool plus a 4,096-entry UI pool overflowed the old 4096 cap at ID 4352;
-    // Dark Souls Remastered: 12 sampler pools of 2,304 entries, IDs to 27,647, overflowed the 16,384 cap at pool 8, and every sampler above it sampled through the default clamp sampler)
-    g_nsamp_slots = MIN(TEX_CFG_U32(tex.samp_slots, 4096u * 8u), HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindSamplers, p12.maxPerStageDescriptorUpdateAfterBindSamplers)));   // PEANUTS(upstream-candidate) (DM_VK_SAMP_SLOTS=4096: the one-pool table, 16384: the table before Dark Souls Remastered, for comparison)
-    g_nimg_slots = MIN(1u << 16, HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindStorageImages, p12.maxPerStageDescriptorUpdateAfterBindStorageImages)));
-#undef HEAD
-#undef MIN
-    VkDescriptorSetLayoutBinding b[4] = {{0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, g_ntex_slots, VK_SHADER_STAGE_ALL, NULL}, {1, VK_DESCRIPTOR_TYPE_SAMPLER, g_nsamp_slots, VK_SHADER_STAGE_ALL, NULL},
-                                         {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_nimg_slots, VK_SHADER_STAGE_ALL, NULL}};
-    VkDescriptorBindingFlags bf = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT, bfs[4] = {bf, bf, bf, 0};
-    VkDescriptorPoolSize ps[4] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, g_ntex_slots}, {VK_DESCRIPTOR_TYPE_SAMPLER, g_nsamp_slots}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_nimg_slots}};
-    uint32_t nb = g_nimg_slots ? 3 : 2;
-    int pfb = pfb_avail();   // (the pool reads' bitmap has a set of its own, made with it: "Texture pool reads")
-    VkDescriptorSetLayoutBindingFlagsCreateInfo bfi = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO, .bindingCount = nb, .pBindingFlags = bfs};
-    VkDescriptorSetLayoutCreateInfo li = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .pNext = &bfi, .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT, .bindingCount = nb, .pBindings = b};
-    VkDescriptorPoolCreateInfo pi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT, .maxSets = 1, .poolSizeCount = nb, .pPoolSizes = ps};
-    VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorSetCount = 1, .pSetLayouts = &g_dsl};
-    VkResult r;
-    if ((r = vk.vkCreateDescriptorSetLayout(V.dev, &li, NULL, &g_dsl)) || (r = vk.vkCreateDescriptorPool(V.dev, &pi, NULL, &g_dpool)) || ((ai.descriptorPool = g_dpool), (r = vk.vkAllocateDescriptorSets(V.dev, &ai, &g_set)))) {
-        VRED("bindless set (%u textures, %u samplers, %u images): %d", g_ntex_slots, g_nsamp_slots, g_nimg_slots, r); g_set = VK_NULL_HANDLE; return; }
-    VLOG("bindless tables: %u textures, %u samplers, %u images (update after bind)%s", g_ntex_slots, g_nsamp_slots, g_nimg_slots, pfb ? "; the pool reads' bitmap in a set of its own" : "");
-}
-VkDescriptorSet vka_bindless_set(void) { return g_set; }
-uint32_t vka_bindless_tex_slots(void) { return g_set ? g_ntex_slots : 0; }   // PEANUTS: the sampled table's length (vka_shader.c tabpool clamps the IDs a module loads to it)
-VkDescriptorSetLayout vka_bindless_layout(void) { return g_dsl; }
-// PEANUTS: the tables made before the first pipeline layout (rt-vk-backend pipeline/layouts.rs). They were made at the first frame's textures (vka_tex_prepare), so a layout made
-// before the game's first frame (the startup prewarm, the preparing step) had set 0 alone: another layout than the same shaders' at a draw of a later run, and the
-// pipelines and shader parts compiled with it were never found in the driver's cache again (Super Mario Odyssey, 2026-11-20: 9 of 267 fetches in the run after the
-// one that prepared them)
-void vka_tex_bindless_ready(void) { if (V.dev) bindless_init(); }
-VkDescriptorSetLayout vka_pfb_layout(void) { return atomic_load(&g_pfb) > 0 ? g_pfb_dsl : VK_NULL_HANDLE; }
-VkDescriptorSet vka_pfb_set(void) { return atomic_load(&g_pfb) > 0 ? g_pfb_set : VK_NULL_HANDLE; }
+static void pool_slot_again(int id) { dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, id); }
+// The slots of the table an ID is in: the storage images' (img) or the sampled ones'
+static int pool_ids(int img) { return (int)pn_vkb_pool_slots(img ? 2 : 0); }
 
 static void dirty(int **list, int *n, int *cap, uint8_t **flag, int nslots, int id) {
     if (!*flag) *flag = calloc((size_t)nslots, 1);
@@ -4459,9 +4330,8 @@ static int treg_dead(int id, const treg_ent *e) {
 static void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDescriptorImageInfo *ii, uint64_t *serial) {   // caller holds g_tmu; it is let go while the image is made. serial: the image's (0: the null view)
     treg_ent ent = *treg_lookup(id), *e = &ent;   // PEANUTS(upstream-candidate)
     if (e->img && TEX_LIVE_BOOL(img_upgrade, 1)) e->t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // an image registration is image intent (nvn_mtl.m image_prepare), with or without the texture's IMAGE flag
-    // DM_VK_EAGER_TEX=1: the slot's image is made here (and uploaded) when it is not made yet. A texture a shader reads only through the pool (a bindless handle from a record in a storage buffer, as agl / gsys lit materials read their lightmaps) has no other first use, and a slot written while its image is not made stays the null view (reads 0) until something rewrites it (Ocarina of Time's lightmaps: black walls in Link's house). Default 0, only an image already made is named: making one for every registered texture made an image of every texture the game holds in its pools, kept while the pool lives (vka_tex_prune_locked), on top of the pools themselves: Ocarina of Time 6,000 images and 3.1-3.6 GiB of them in Link's house instead of 1,400 and 1.6 GiB, up to 4.5 GiB on a roam, and Android's low-memory killer closed it (peanuts-docs/reference/rendering.md "Textures read only through the pool were never made", issue #97). Open: make such a texture at its first read through the pool A slot the GPU read through the pool while it held the null view (PFB_WANT, "Texture pool reads") is made here as a first use: the image the read asked for
-    int want = g_pfb_st && (g_pfb_st[id] & PFB_WANT), eager = want || TEX_DBG_LIVE_BOOL(TEX_DBG_BIT_EAGER_TEX, eager_tex, 0);
-    if (want) g_pfb_st[id] &= (uint8_t)~PFB_WANT;
+    // DM_VK_EAGER_TEX=1: the slot's image is made here (and uploaded) when it is not made yet. A texture a shader reads only through the pool (a bindless handle from a record in a storage buffer, as agl / gsys lit materials read their lightmaps) has no other first use, and a slot written while its image is not made stays the null view (reads 0) until something rewrites it (Ocarina of Time's lightmaps: black walls in Link's house). Default 0, only an image already made is named: making one for every registered texture made an image of every texture the game holds in its pools, kept while the pool lives (vka_tex_prune_locked), on top of the pools themselves: Ocarina of Time 6,000 images and 3.1-3.6 GiB of them in Link's house instead of 1,400 and 1.6 GiB, up to 4.5 GiB on a roam, and Android's low-memory killer closed it (peanuts-docs/reference/rendering.md "Textures read only through the pool were never made", issue #97). Open: make such a texture at its first read through the pool A slot the GPU read through the pool while it held the null view (pn_vkb_pool_reads_wanted) is made here as a first use: the image the read asked for
+    int want = pn_vkb_pool_reads_wanted((uint32_t)id), eager = want || TEX_DBG_LIVE_BOOL(TEX_DBG_BIT_EAGER_TEX, eager_tex, 0);
     vka_img *im = NULL;
     if (eager) {
         pthread_mutex_unlock(&g_tmu);
@@ -4492,30 +4362,25 @@ static void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDes
     if (!view) view = g_null_view;
     *serial = view != g_null_view && im ? im->serial : 0;
     pthread_mutex_lock(&g_tmu);
-    if (g_pfb_st && !e->img) {   // (whether the slot holds the null view: a pool read of it asks for its image, pfb_hit)
-        if (view == g_null_view) g_pfb_st[id] |= PFB_NULL; else g_pfb_st[id] &= (uint8_t)~PFB_NULL;
-        if (want && im) { g_pfb_made++; g_pfb_made_b += im->bytes; if (g_pfb_st[id] & PFB_MADE) g_pfb_again++; g_pfb_st[id] |= PFB_MADE; }   // (again: an ID whose image a read made before, evicted since)
-    }
+    if (!e->img) pn_vkb_pool_reads_slot((uint32_t)id, view == g_null_view, want && im ? (int64_t)im->bytes : -1);   // (whether the slot holds the null view: a pool read of it asks for its image)
     im_unhold_locked(im);
     // PEANUTS: t_no_wr_stamp: the slot is written whenever it is made or dirtied again (redirty_ids after an eviction), not when a shader writes the image, so it counts no redraw
     if (im && e->img) { pthread_mutex_unlock(&g_tmu); t_no_wr_stamp = 1; vka_img_written(im); t_no_wr_stamp = 0; pthread_mutex_lock(&g_tmu); }   // an image registration: shaders write it (vka_tex_id_view)
     *ii = (VkDescriptorImageInfo){VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
-    *w = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = e->img ? 2 : 0, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
+    *w = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = vka_bindless_set(), .dstBinding = e->img ? 2 : 0, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
                                 .descriptorType = e->img ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = ii};
 }
 
 // ---------- What each slot of the pool tables holds ----------
 // Set 1 (binding 0 sampled, binding 2 image) is shared across in-flight command buffers, so each slot holds the texture's own view and is
-// rewritten only when it changes (tracked in g_sv under g_tmu). Per-binding views go into direct descriptors unless DM_VK_POOL_SLOT_BIND=1.
-static vkps g_sv[3];   // bindings 0 (sampled) and 2 (images) (vka_poolslot.h)
+// rewritten only when it changes (rt-texture pool.rs Slots). Per-binding views go into direct descriptors unless DM_VK_POOL_SLOT_BIND=1.
 static uint64_t g_slot_bindw;   // slots written with a binding's own view (DM_VK_POOL_SLOT_BIND=1)
-void vka_tex_slot_counts(uint64_t *writes, uint64_t *changes) { pthread_mutex_lock(&g_tmu); *writes = g_sv[0].writes + g_sv[2].writes; *changes = g_sv[0].changes + g_sv[2].changes; pthread_mutex_unlock(&g_tmu); }
 // Slot id of binding b will hold v: 1 = write it (another view than it holds, or not known yet), 0 = it holds v already. why: 1 a binding, 2 a submission's start
 static int slot_put_locked(int b, int id, VkImageView v, uint64_t serial, int why) {
     if (b < 0 || b > 2 || id <= 0 || !v) return v != VK_NULL_HANDLE;
-    const void *old = NULL; MEM_SH(if (v != g_null_view && !pn_mem_sh_use((uint64_t)(uintptr_t)v, vka_retire_fence()) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime) && g_null_view) v = g_null_view);   // (a released image's view: the null view)
-    if (!vkps_put(&g_sv[b], (uint32_t)id, (const void *)v, serial, &old)) return 0;
-    if (old) vka_qtrace(QT_SLOT, (uint64_t)why, 0, (uint64_t)(uintptr_t)old, (uint32_t)b, (uint32_t)id, 0, 0, (const volatile void *)v);
+    uint64_t old = 0; MEM_SH(if (v != g_null_view && !pn_mem_sh_use((uint64_t)(uintptr_t)v, vka_retire_fence()) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime) && g_null_view) v = g_null_view);   // (a released image's view: the null view)
+    if (!pn_vkb_pool_slot_put(b == 2, (uint32_t)id, (uint64_t)(uintptr_t)v, serial, &old)) return 0;
+    if (old) vka_qtrace(QT_SLOT, (uint64_t)why, 0, old, (uint32_t)b, (uint32_t)id, 0, 0, (const volatile void *)v);
     return 1;
 }
 // ---------- Per-draw lookups (vka_draw.c) ----------
@@ -4946,7 +4811,7 @@ VkImageView vka_tex_alias_copy(int id, VkCommandBuffer cb, uint8_t dim, uint32_t
 // PEANUTS end
 // PEANUTS(upstream-candidate): when img_storage_upgrade or img_own swaps im->img mid-submission (id_view / vka_tex_own), redirty_ids only queues the pool slots for the next submission's vka_tex_prepare. Any subsequent draw or dispatch in the current submission that reads im through the bindless pool (set 1) would still see the old VkImage and miss the writes just recorded to the new one (NBA 2K26's static arena cubemap bake writes its working 128x128x12 cubemap as a storage image and immediately reads it through set 1 in the same submission to populate the crowd probe cubemap). Update every registered pool slot of im in set 1 right away (caller holds an im->holds ref, not g_tmu).
 static void rewrite_pool_slots_now(vka_img *im) {
-    if (!g_set || !im) return;
+    if (!vka_bindless_set() || !im) return;
     struct { int id; treg_ent e; } st[64], *list = st; int n = 0, cap = 64;
     pthread_mutex_lock(&g_tmu);
     for (int i = 0; i < g_ntreg; i++) {
@@ -4968,18 +4833,18 @@ static void rewrite_pool_slots_now(vka_img *im) {
     enum { BATCH = 64 }; VkWriteDescriptorSet w[BATCH]; VkDescriptorImageInfo ii[BATCH]; int nw = 0;
     for (int k = 0; k < n; k++) {
         int id = list[k].id; const treg_ent *e = &list[k].e;
-        if (id >= (int)(e->img ? g_nimg_slots : g_ntex_slots)) continue;
+        if (id >= pool_ids(e->img)) continue;
         VkImageView sv = treg_dead(id, e) ? VK_NULL_HANDLE : view_of(e, im, -1, 0, VK_FORMAT_UNDEFINED, 0, NULL, NULL);
         if (!sv) continue;
         pthread_mutex_lock(&g_tmu);
         const treg_ent *cur = treg_lookup(id);
         int same = cur && cur->t.serial == e->t.serial && cur->img == e->img;
         int put = same && slot_put_locked(e->img ? 2 : 0, id, sv, im->serial, 1);
-        if (put && !e->img && g_pfb_st && sv != g_null_view) g_pfb_st[id] &= (uint8_t)~PFB_NULL;
+        if (put && !e->img) pn_vkb_pool_reads_slot((uint32_t)id, false, -1);
         pthread_mutex_unlock(&g_tmu);
         if (!put) continue;
         ii[nw] = (VkDescriptorImageInfo){VK_NULL_HANDLE, sv, VK_IMAGE_LAYOUT_GENERAL};
-        w[nw] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = e->img ? 2 : 0, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
+        w[nw] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = vka_bindless_set(), .dstBinding = e->img ? 2 : 0, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
                                        .descriptorType = e->img ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = &ii[nw]};
         if (++nw == BATCH) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL); nw = 0; }
     }
@@ -5062,17 +4927,17 @@ static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage,
     if (source && vw) source->image = im->img;
     // The pool table's slot: the texture's own view ("What each slot of the pool tables holds"), written only when it changes
     VkImageView sv = VK_NULL_HANDLE; int bind_view = !source && TEX_DBG_LIVE_BOOL(TEX_DBG_BIT_POOL_SLOT_BIND, pool_slot_bind, 0);
-    if (g_set && vw && !force && id > 0 && id < (int)(e0.img ? g_nimg_slots : g_ntex_slots)) sv = bind_view ? vw : treg_dead(id, &e0) ? VK_NULL_HANDLE : view_of(&e0, im, -1, 0, VK_FORMAT_UNDEFINED, 0, NULL, NULL);   // PEANUTS
+    if (vka_bindless_set() && vw && !force && id > 0 && id < pool_ids(e0.img)) sv = bind_view ? vw : treg_dead(id, &e0) ? VK_NULL_HANDLE : view_of(&e0, im, -1, 0, VK_FORMAT_UNDEFINED, 0, NULL, NULL);   // PEANUTS
     pthread_mutex_lock(&g_tmu);
     int put = sv && slot_put_locked(e0.img ? 2 : 0, id, sv, im->serial, 1);
-    if (put && !e0.img && g_pfb_st && sv != g_null_view) g_pfb_st[id] &= (uint8_t)~PFB_NULL;
+    if (put && !e0.img) pn_vkb_pool_reads_slot((uint32_t)id, false, -1);
     if (bind_view && sv) g_slot_bindw++;
     im->rec_fence = atomic_load_explicit(&g_recorded_fence, memory_order_acquire);
     im_unhold_locked(im);
     pthread_mutex_unlock(&g_tmu);
     if (put) {
         VkDescriptorImageInfo di = {VK_NULL_HANDLE, sv, VK_IMAGE_LAYOUT_GENERAL};
-        VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = e0.img ? 2 : 0, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
+        VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = vka_bindless_set(), .dstBinding = e0.img ? 2 : 0, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
                                    .descriptorType = e0.img ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = &di};
         vk.vkUpdateDescriptorSets(V.dev, 1, &wr, 0, NULL);
     }
@@ -5219,7 +5084,7 @@ int vka_tex_id_pending(int id) {
 typedef struct { int tid, sid; uint8_t dim; uint32_t tver, sver, gen; vka_img *im; VkImageView v; VkSampler s; PnTexMapStamp stamp; } ismemo;
 static ismemo g_ism[4096];
 int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint64_t frame, uint64_t fence, VkImageView *out_v, VkSampler *out_s) {
-    if (tid <= 0 || tid >= (1 << 20) || sid < 0 || sid >= 4096 * 8) return 0;   // PEANUTS(upstream-candidate): 32,768 sampler IDs, every pool's span (bindless_init_once)
+    if (tid <= 0 || tid >= (1 << 20) || sid < 0 || sid >= 4096 * 8) return 0;   // PEANUTS(upstream-candidate): 32,768 sampler IDs, every pool's span (rt-texture pool.rs table_sizes)
     if (g_tisbuf && atomic_load_explicit(&g_tisbuf[tid], memory_order_acquire)) return 0;
     int use_memo = g_tver && g_sver && TEX_LIVE_BOOL(tex_memo, 1);
     ismemo *m = &g_ism[(((unsigned)tid * 131u) ^ ((unsigned)sid * 17u) ^ (unsigned)dim) & 4095];
@@ -5444,12 +5309,12 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
         vka_imem_trim(level >= 15);
         vka_scratch_trim_urgent(level >= 15 ? 0 : (16ULL << 20));
     }
-    bindless_init();
+    pn_vkb_pool_ready();
     nvn_pool_use(1);   // the re-uploads below read guest storage: no pool is finalized (and unmapped) under them. Taken before g_tmu, as write_tex does
     pthread_mutex_lock(&g_tmu);
     uint64_t rec_prev = atomic_load_explicit(&g_recorded_fence, memory_order_acquire);
     atomic_store_explicit(&g_recorded_fence, pn_tex_retire_fence(rec_prev, fence), memory_order_release);   // PEANUTS: before draining writes or releasing the table lock; never move back on another queue
-    pfb_consume_locked();   // the texture IDs read through the pool in submissions done: their images stamped used, null slots written again with their images ("Texture pool reads")
+    pn_vkb_pool_reads_take(vka_done(), vka_frame(), vka_fence_last());   // the texture IDs read through the pool in submissions done: their images stamped used, null slots written again with their images ("Texture pool reads")
     g_prune_urgent = urgent;
     vka_tex_prune_locked();   // (the limit measured again every 60 frames; nothing to do under it)
     // PEANUTS: fallback for reads the draw/dispatch hook cannot see: a bindless texture-pool handle is read with
@@ -5662,21 +5527,21 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
     reup_print();   // PEANUTS: DM_VK_REUP_LOG
     { void nvn_dirty_fault_sites_tick(void); nvn_dirty_fault_sites_tick(); }   // PEANUTS: DM_DIRTY_FAULT_SITES (nvn_dirty.c)
     nvn_pool_use(0);   // (write_tex takes it again for each ID, after letting g_tmu go: never twice on one thread)
-    if (!g_set) { g_ntd = 0; if (g_tdflag) memset(g_tdflag, 0, 1 << 20); pn_vkb_samp_forget(); pthread_mutex_unlock(&g_tmu); return; }
+    if (!vka_bindless_set()) { g_ntd = 0; if (g_tdflag) memset(g_tdflag, 0, 1 << 20); pn_vkb_samp_forget(); pthread_mutex_unlock(&g_tmu); return; }
     enum { BATCH = 64 }; VkWriteDescriptorSet w[BATCH]; VkDescriptorImageInfo ii[BATCH]; int nw = 0;
     for (int k = 0; k < g_ntd; k++) {
         int id = g_tdirty[k]; g_tdflag[id] = 0;
-        if (id >= (int)(treg_lookup(id)->img ? g_nimg_slots : g_ntex_slots)) { VRED_ONCE("texture ID %d beyond the table", id); continue; }   // PEANUTS(upstream-candidate)
+        if (id >= pool_ids(treg_lookup(id)->img)) { VRED_ONCE("texture ID %d beyond the table", id); continue; }   // PEANUTS(upstream-candidate)
         uint64_t ser = 0; write_tex(id, cb, &w[nw], &ii[nw], &ser);
         if (w[nw].pImageInfo->imageView && slot_put_locked((int)w[nw].dstBinding, id, w[nw].pImageInfo->imageView, ser, 2)) nw++;   // (a slot that holds that view already: not written again)
         if (nw == BATCH) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL); nw = 0; }
     }
     g_ntd = 0;
     PnVkbSamplerSlot ss[BATCH];
-    for (uint32_t ns; (ns = pn_vkb_samp_take(g_nsamp_slots, ss, BATCH));) {
+    for (uint32_t ns; (ns = pn_vkb_samp_take(pn_vkb_pool_slots(1), ss, BATCH));) {
         for (uint32_t k = 0; k < ns; k++) {
             ii[nw] = (VkDescriptorImageInfo){(VkSampler)(uintptr_t)ss[k].sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
-            w[nw] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = 1, .dstArrayElement = ss[k].id, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER, .pImageInfo = &ii[nw]};
+            w[nw] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = vka_bindless_set(), .dstBinding = 1, .dstArrayElement = ss[k].id, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER, .pImageInfo = &ii[nw]};
             if (++nw == BATCH) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL); nw = 0; }
         }
     }

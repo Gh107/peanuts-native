@@ -132,12 +132,11 @@ ELSEWHERE int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *fo
 ELSEWHERE int vka_tex_id_is_buffer(int id) { return id > 0 && id < TEXTURES && textures[id].addr; }
 
 // Vulkan: each call is its number and its arguments; now and then one fails
-static struct { VkPhysicalDevice pd; VkDevice dev; VkPhysicalDeviceProperties props; int minmax, push_desc, astc_4x4, astc_block_texel; VkDeviceSize sb_align; uint32_t qf; VkQueue q; pthread_mutex_t qmu; } V = {
+static struct { VkPhysicalDevice pd; VkDevice dev; VkPhysicalDeviceProperties props; int minmax, push_desc, astc_4x4, astc_block_texel, uab, fstores, vstores; VkDeviceSize sb_align; uint32_t qf; VkQueue q; pthread_mutex_t qmu; } V = {
     (VkPhysicalDevice)0x10, (VkDevice)0x20, .qf = 3, .q = (VkQueue)0x50, .qmu = PTHREAD_MUTEX_INITIALIZER};
-static uint64_t ncalls, handles = 0x100, count[9];
+static uint64_t ncalls, handles = 0x100, count[10];
 static uint32_t fail_every;
 static int steady;   // every memory type will do
-static VkDescriptorSet g_set = (VkDescriptorSet)0x30;
 static VkResult made(uint64_t *out, VkResult failure) {
     if (fail_every && ++ncalls % fail_every == 0) return failure;
     *out = ++handles;
@@ -147,6 +146,11 @@ static void next_list(const void *next) {
     const VkImageFormatListCreateInfo *l = next;
     if (!l) { put(0); return; }
     put(l->sType);
+    if (l->sType == VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO) {
+        const VkDescriptorSetLayoutBindingFlagsCreateInfo *f = next;
+        for (uint32_t i = 0; i < f->bindingCount; i++) put(f->pBindingFlags[i]);
+        return;
+    }
     if (l->sType == VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO) { put(((const VkSamplerReductionModeCreateInfo *)next)->reductionMode); return; }
     for (uint32_t i = 0; i < l->viewFormatCount; i++) put(l->pViewFormats[i]);
 }
@@ -370,8 +374,52 @@ static void cmd_copy_buffer_to_image(VkCommandBuffer cb, VkBuffer b, VkImage i, 
     }
     count[5]++;
 }
+// The texture pool: its tables, and the memory the read IDs go through, which is the CPU's here
+typedef struct { VkBuffer buf; VkDeviceSize off; uint8_t *ptr; } vka_span;
+static VkPhysicalDeviceVulkan12Properties p12;   // the limits of a set that is updated after it is bound
+static void properties2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *p) {
+    void *next = ((VkPhysicalDeviceVulkan12Properties *)p->pNext)->pNext;
+    *(VkPhysicalDeviceVulkan12Properties *)p->pNext = p12;
+    ((VkPhysicalDeviceVulkan12Properties *)p->pNext)->pNext = next;
+}
+static vka_span kept[2];
+static int nkept, kept_fails;
+static int vka_static(VkDeviceSize n, VkDeviceSize align, vka_span *s) {
+    put(80);
+    put64(n); put64(align);
+    if (nkept == kept_fails - 1) return 0;
+    *s = (vka_span){(VkBuffer)(uintptr_t)(0xa000 + nkept), align * 3, malloc(n)};
+    memset(s->ptr, 0x55, n);
+    kept[nkept++] = *s;
+    return 1;
+}
+static VkResult create_descriptor_pool(VkDevice d, const VkDescriptorPoolCreateInfo *i, const VkAllocationCallbacks *a, VkDescriptorPool *o) {
+    put(81);
+    put(i->sType); next_list(i->pNext); put(i->flags); put(i->maxSets); put(i->poolSizeCount);
+    for (uint32_t k = 0; k < i->poolSizeCount; k++) { put(i->pPoolSizes[k].type); put(i->pPoolSizes[k].descriptorCount); }
+    return made((uint64_t *)o, VK_ERROR_OUT_OF_HOST_MEMORY);
+}
+static VkResult allocate_descriptor_sets(VkDevice d, const VkDescriptorSetAllocateInfo *i, VkDescriptorSet *o) {
+    put(82);
+    put(i->sType); next_list(i->pNext); put64((uintptr_t)i->descriptorPool); put(i->descriptorSetCount); put64((uintptr_t)*i->pSetLayouts);
+    return made((uint64_t *)o, VK_ERROR_OUT_OF_POOL_MEMORY);
+}
+static void cmd_copy_buffer(VkCommandBuffer cb, VkBuffer from, VkBuffer to, uint32_t n, const VkBufferCopy *c) {
+    put(83);
+    put64((uintptr_t)cb); put64((uintptr_t)from); put64((uintptr_t)to); put(n); put64(c->srcOffset); put64(c->dstOffset); put64(c->size);
+    memcpy(kept[1].ptr + (c->dstOffset - kept[1].off), kept[0].ptr + (c->srcOffset - kept[0].off), c->size);
+}
+static void cmd_fill_buffer(VkCommandBuffer cb, VkBuffer b, VkDeviceSize off, VkDeviceSize n, uint32_t v) {
+    put(84);
+    put64((uintptr_t)cb); put64((uintptr_t)b); put64(off); put64(n); put(v);
+    memset(kept[0].ptr + (off - kept[0].off), (int)v, n);
+}
 static void update_descriptor_sets(VkDevice d, uint32_t n, const VkWriteDescriptorSet *w, uint32_t nc, const VkCopyDescriptorSet *c) {
-    if (n && w->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) { bind_writes(n, w); return; }
+    if (n && w->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
+        bind_writes(n, w);
+        if (n == 1) for (int k = 0; k < 32; k++) put(bound.words[k]);   // the pool reads' bitmap: bound for good
+        return;
+    }
     put(24);
     put(n);
     for (; n--; w++) {
@@ -424,11 +472,16 @@ static const struct {
     PFN_vkCmdBindDescriptorSets vkCmdBindDescriptorSets;
     PFN_vkCmdPushConstants vkCmdPushConstants;
     PFN_vkCmdDispatch vkCmdDispatch;
+    PFN_vkGetPhysicalDeviceProperties2 vkGetPhysicalDeviceProperties2;
+    PFN_vkCreateDescriptorPool vkCreateDescriptorPool;
+    PFN_vkAllocateDescriptorSets vkAllocateDescriptorSets;
+    PFN_vkCmdCopyBuffer vkCmdCopyBuffer;
+    PFN_vkCmdFillBuffer vkCmdFillBuffer;
 } vk = {
     format_properties, create_sampler, create_buffer_view, destroy_buffer_view, create_image, destroy_image_, image_requirements, allocate_memory, free_memory, bind_image_memory,
     create_image_view, destroy_image_view, cmd_pipeline_barrier, cmd_copy_buffer_to_image, update_descriptor_sets, create_buffer, destroy_buffer, buffer_requirements,
     bind_buffer_memory, map_memory, create_command_pool, allocate_command_buffers, create_fence, reset_fences, reset_command_buffer, begin_command_buffer, end_command_buffer,
     cmd_blit_image, cmd_copy_image_to_buffer, queue_submit, wait_for_fences, create_set_layout, destroy_set_layout, create_pipeline_layout, destroy_pipeline_layout,
     create_shader_module, destroy_shader_module, create_compute_pipelines, destroy_pipeline, cmd_push_descriptor_set, cmd_bind_pipeline, cmd_bind_descriptor_sets, cmd_push_constants,
-    cmd_dispatch,
+    cmd_dispatch, properties2, create_descriptor_pool, allocate_descriptor_sets, cmd_copy_buffer, cmd_fill_buffer,
 };

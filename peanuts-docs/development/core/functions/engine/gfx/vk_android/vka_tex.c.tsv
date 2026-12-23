@@ -45,3 +45,8 @@ function	vl_load			moved	crates/rt-vk-backend/src/texture/view_formats.rs::Tex.k
 function	vl_pair_ok			moved	crates/rt-texture/src/viewlearn.rs::pair_ok	tests/test_vk_backend_c_state.py::test_textures	
 branch	if (!TEX_LIVE_BOOL(view_learn, 1))	vl_formats		moved	crates/rt-vk-backend/src/texture/view_formats.rs::Tex.learned	tests/test_vk_backend_c_state.py::test_textures	
 branch	if (!TEX_LIVE_BOOL(view_learn, 1) || !vl_pair_ok(a, b))	vl_learn		moved	crates/rt-vk-backend/src/texture/view_formats.rs::Tex.learned	tests/test_vk_backend_c_state.py::test_textures	
+function	bindless_init			moved	crates/rt-vk-backend/src/texture/pool.rs::pn_vkb_pool_ready	tests/test_vk_backend_c_state.py::test_textures	
+function	bindless_init_once			moved	crates/rt-vk-backend/src/texture/pool.rs::Tex.make_tables	tests/test_vk_backend_c_state.py::test_textures	
+function	pfb_avail			moved	crates/rt-vk-backend/src/texture/pool.rs::Tex.make_bitmap	tests/test_vk_backend_c_state.py::test_textures	
+function	pfb_consume_locked			moved	crates/rt-vk-backend/src/texture/pool.rs::pn_vkb_pool_reads_take	tests/test_vk_backend_c_state.py::test_textures	
+function	pfb_hit			moved	crates/rt-texture/src/pool.rs::note	tests/test_vk_backend_c_state.py::test_textures	

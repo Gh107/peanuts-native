@@ -15,6 +15,7 @@ struct vka_img {
     vka_img *par;
     uint32_t w, h;
     int track, tf, tf_key, astc_transcode;
+    uint64_t bytes, last_frame, last_fence;
 };
 static vka_img image;
 static int has_image, held;

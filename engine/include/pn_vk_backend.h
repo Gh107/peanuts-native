@@ -373,6 +373,18 @@
 #define PN_VKB_FS_RETYPE 4
 
 /**
+ * The bindings one stage has of the direct set (`DMSH_VK_STAGE_BINDINGS`), and those of the five graphics stages.
+ */
+#define PN_VKB_STAGE_BINDINGS 64
+
+/**
+ * The set of the pool reads' bitmap in every pipeline layout, and its binding there.
+ */
+#define PN_VKB_POOL_READS_SET 2
+
+#define PN_VKB_POOL_READS_BINDING 0
+
+/**
  * Maximum number of queued `(semaphore, value, fence)` entries in the ring.
  */
 #define PN_VKB_TLSIG_N 256
@@ -1328,6 +1340,15 @@ typedef struct PnVkbTexReadImage {
 } PnVkbTexReadImage;
 
 /**
+ * Memory the CPU writes and the GPU reads and writes, kept as long as the process.
+ */
+typedef struct PnVkbKeptMemory {
+    uint64_t buffer;
+    uint64_t offset;
+    uint8_t *ptr;
+} PnVkbKeptMemory;
+
+/**
  * What the textures ask the replay for. No callback may be null; each is callable from any thread.
  */
 typedef struct PnVkbTexHost {
@@ -1428,6 +1449,19 @@ typedef struct PnVkbTexHost {
      */
     void (*storage_written)(uint64_t addr, uint64_t len);
     /**
+     * Host-visible memory for good; 0 = there is none.
+     */
+    int (*kept_memory)(uint64_t bytes, uint64_t align, struct PnVkbKeptMemory *out);
+    /**
+     * A shader read the texture `id` through the pool. 1: it has an image, now marked used in `frame` and by `fence`; 0: it
+     * has none; -1: no sampled texture is registered there any more.
+     */
+    int (*pool_read)(int id, uint64_t frame, uint64_t fence);
+    /**
+     * Its slot is to be written again at this submission.
+     */
+    void (*pool_slot_again)(int id);
+    /**
      * Another pipeline was bound: the draws set all of their state again.
      */
     void (*pipeline_changed)(void);
@@ -1484,6 +1518,10 @@ typedef struct PnVkbTexFns {
     PnVkbFn cmd_bind_sets;
     PnVkbFn cmd_push_constants;
     PnVkbFn cmd_dispatch;
+    PnVkbFn create_descriptor_pool;
+    PnVkbFn allocate_sets;
+    PnVkbFn cmd_copy_buffer;
+    PnVkbFn cmd_fill_buffer;
     /**
      * Null: descriptors are not pushed on this device.
      */
@@ -1520,6 +1558,28 @@ typedef struct PnVkbTexDevice {
      * A shader can write the blocks of an ASTC image.
      */
     bool astc_image;
+    /**
+     * The pool's tables can be written after they are bound, and what they can hold.
+     */
+    bool update_after_bind;
+    PnPoolLimit pool_images;
+    PnPoolLimit pool_samplers;
+    PnPoolLimit pool_storage_images;
+    PnPoolLimit pool_buffers;
+    /**
+     * The most sampler slots wanted (`DM_VK_SAMP_SLOTS`).
+     */
+    uint32_t sampler_slots;
+    /**
+     * `maxBoundDescriptorSets`.
+     */
+    uint32_t max_sets;
+    /**
+     * `DM_VK_POOL_FB`, `fragmentStoresAndAtomics`, `vertexPipelineStoresAndAtomics`.
+     */
+    bool pool_reads;
+    bool fragment_stores;
+    bool vertex_stores;
     struct PnVkbTexFns fns;
 } PnVkbTexDevice;
 
@@ -2230,6 +2290,104 @@ uint32_t pn_vkb_tex_image_features(int32_t format);
  * `VkFormatFeatureFlags` of texel buffers in `format`.
  */
 uint32_t pn_vkb_tex_buffer_features(int32_t format);
+
+/**
+ * Makes the pool's set, once; any thread. Before the first pipeline layout: one made earlier would have the direct set
+ * alone, another layout than the same shaders' at a draw of a later run, and the pipelines compiled with it would never be
+ * found in the driver's cache again (Super Mario Odyssey: 9 of 267 fetches in the run after the one that prepared them).
+ */
+void pn_vkb_pool_ready(void);
+
+/**
+ * The pool's `VkDescriptorSet`, 0 = there is none.
+ */
+uint64_t pn_vkb_pool_set(void);
+
+/**
+ * Its `VkDescriptorSetLayout`.
+ */
+uint64_t pn_vkb_pool_layout(void);
+
+/**
+ * The length of the table at `binding`.
+ */
+uint32_t pn_vkb_pool_slots(uint32_t binding);
+
+/**
+ * Whether slot `id` of the table of sampled or storage (`storage`) images is to be written: it is to hold `view` of the
+ * image `serial` and holds another, which `old` takes (0: none known).
+ *
+ * # Safety
+ *
+ * `old` has room for one view.
+ */
+bool pn_vkb_pool_slot_put(bool storage,
+                          uint32_t id,
+                          uint64_t view,
+                          uint64_t serial,
+                          uint64_t *old);
+
+/**
+ * Slots written so far, and of them changes of a slot's view.
+ *
+ * # Safety
+ *
+ * Both have room for a number.
+ */
+void pn_vkb_pool_slot_counts(uint64_t *writes, uint64_t *changes);
+
+/**
+ * `PN_PSO_PFB_*` for every module made, 0 = pool reads are not reported. The first call decides it and makes the bitmap.
+ */
+uint32_t pn_vkb_pool_reads_flags(void);
+
+/**
+ * The `VkDescriptorSetLayout` of the bitmap's set, 0 = pool reads are not reported.
+ */
+uint64_t pn_vkb_pool_reads_layout(void);
+
+/**
+ * That set.
+ */
+uint64_t pn_vkb_pool_reads_set(void);
+
+/**
+ * The draw or dispatch being recorded reads the pool.
+ */
+void pn_vkb_pool_reads_draw(void);
+
+/**
+ * Records at the end of the submission `fence` the bitmap's copy to the host, for `ids` texture IDs, and its clearing, if
+ * anything in it read the pool.
+ *
+ * # Safety
+ *
+ * `cmd` is null or being recorded by this thread, outside a render pass.
+ */
+void pn_vkb_pool_reads_commit(void *cmd,
+                              uint64_t fence,
+                              uint32_t ids);
+
+/**
+ * Takes the IDs read in the submissions up to `done`: the images of those that have one are marked used in `frame` and by
+ * `fence`, the slots of the others are written again (`pool_read`, `pool_slot_again`).
+ */
+void pn_vkb_pool_reads_take(uint64_t done,
+                            uint64_t frame,
+                            uint64_t fence);
+
+/**
+ * Whether the image of `id` is to be made for a read, as its slot is written now.
+ */
+bool pn_vkb_pool_reads_wanted(uint32_t id);
+
+/**
+ * The slot of the sampled texture `id` holds the null view (`null`) or one of its image; `made`: the bytes of the image made
+ * for a read of it, -1 = none was.
+ */
+void pn_vkb_pool_reads_slot(uint32_t id,
+                            bool null,
+                            int64_t made);
 
 /**
  * Reads a region of a texture into `to`: rows of `row` bytes, slices of `slice`. What cannot be read is zeros. Any thread.

@@ -11,6 +11,7 @@ mod buffers;
 mod compute;
 mod first_use;
 mod formats;
+mod pool;
 mod read;
 mod samplers;
 mod tiled_wb;
@@ -21,6 +22,7 @@ pub use astc::*;
 pub use buffers::*;
 pub use first_use::*;
 pub use formats::*;
+pub use pool::*;
 pub use read::*;
 pub use samplers::*;
 pub use tiled_wb::*;
@@ -28,6 +30,7 @@ pub use view_formats::*;
 pub use vk::{PnVkbFn, PnVkbTexFns};
 
 use rt_config::PnLiveControls;
+use rt_texture::pool::PnPoolLimit;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -103,6 +106,14 @@ pub struct PnVkbTexHost {
     pub descriptor_set: unsafe extern "C" fn(layout: u64) -> u64,
     /// These bytes of guest memory are written by what is being recorded.
     pub storage_written: unsafe extern "C" fn(addr: u64, len: u64),
+    /// Host-visible memory for good; 0 = there is none.
+    pub kept_memory:
+        unsafe extern "C" fn(bytes: u64, align: u64, out: *mut PnVkbKeptMemory) -> c_int,
+    /// A shader read the texture `id` through the pool. 1: it has an image, now marked used in `frame` and by `fence`; 0: it
+    /// has none; -1: no sampled texture is registered there any more.
+    pub pool_read: unsafe extern "C" fn(id: c_int, frame: u64, fence: u64) -> c_int,
+    /// Its slot is to be written again at this submission.
+    pub pool_slot_again: unsafe extern "C" fn(id: c_int),
     /// Another pipeline was bound: the draws set all of their state again.
     pub pipeline_changed: unsafe extern "C" fn(),
 }
@@ -129,6 +140,20 @@ pub struct PnVkbTexDevice {
     pub minmax: bool,
     /// A shader can write the blocks of an ASTC image.
     pub astc_image: bool,
+    /// The pool's tables can be written after they are bound, and what they can hold.
+    pub update_after_bind: bool,
+    pub pool_images: PnPoolLimit,
+    pub pool_samplers: PnPoolLimit,
+    pub pool_storage_images: PnPoolLimit,
+    pub pool_buffers: PnPoolLimit,
+    /// The most sampler slots wanted (`DM_VK_SAMP_SLOTS`).
+    pub sampler_slots: u32,
+    /// `maxBoundDescriptorSets`.
+    pub max_sets: u32,
+    /// `DM_VK_POOL_FB`, `fragmentStoresAndAtomics`, `vertexPipelineStoresAndAtomics`.
+    pub pool_reads: bool,
+    pub fragment_stores: bool,
+    pub vertex_stores: bool,
     pub fns: PnVkbTexFns,
 }
 

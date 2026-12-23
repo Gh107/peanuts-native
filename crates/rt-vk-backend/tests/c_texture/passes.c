@@ -2,7 +2,6 @@
 // Copyright (C) 2026 davdxpx
 // What the textures' compute passes use of the replay (generate.py): BCn encoded as ASTC, levels packed into block-linear storage
 #include <sys/resource.h>
-typedef struct { VkBuffer buf; VkDeviceSize off; uint8_t *ptr; } vka_span;
 static VkPipelineCache vka_pso_cache(void) { return (VkPipelineCache)0x60; }
 static int vka_pso_compile_enter(int in_frame, const _Atomic int *stop) { return 0; }
 static void vka_pso_compile_leave(int tok) {}

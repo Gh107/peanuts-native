@@ -716,6 +716,7 @@ static int init_once(void) {
     vka_gbar_install();   // on top of the encoder: sees every work command the replay records (vka_gbar.c)
     const VkPhysicalDeviceLimits *lim = &V.props.limits;
     V.ub_align = lim->minUniformBufferOffsetAlignment ? lim->minUniformBufferOffsetAlignment : 256; V.sb_align = lim->minStorageBufferOffsetAlignment ? lim->minStorageBufferOffsetAlignment : 256;
+    vka_tex_init();   // the textures: every wrapper of a Vulkan function is in the table by now (vka_tex.c)
     vka_shader_open(f2.features.shaderInt64);   // over the FPCR wrapper: the module it makes is the rewritten one. Texture pool reads decided (and their buffers made) here, before any module is made, so no module's hook makes them under a caller's lock
     V.ub_range = lim->maxUniformBufferRange; V.sb_range = lim->maxStorageBufferRange; V.max_vin_bindings = lim->maxVertexInputBindings;
 
@@ -788,7 +789,6 @@ static int init_once(void) {
     vka_shadow_init();
     if (vka_hal_mem_strategy() != VKA_MEM_SHADOW && !V.placed && !V.fd_alias) VRED("no placed maps or exported guest memory alias: guest memory stays anonymous and the GPU sees no memory pool");
     if (!swap) VRED("no VK_KHR_swapchain: nothing is presented");
-    vka_tex_init();   // the textures: every wrapper of a Vulkan function is in the table by now (vka_tex.c)
     vka_present_init();
     return 1;
 }

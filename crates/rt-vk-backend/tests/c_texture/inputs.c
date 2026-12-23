@@ -299,6 +299,131 @@ static void passes(void) {
     row = (row + 3) & ~(size_t)3;
     put(vka_tex_b2t_mirror(cb, &image, &t, level, layer, &r, (VkBuffer)(uintptr_t)(below(40) ? 0x6000 + below(3) : 0), (VkDeviceSize)below(9999) * 4, row, row * ((h + bh - 1) / bh)));
 }
+// The pool's slots, and the IDs the GPU reads through them: a submission in ten reads some, one in three is seen done late
+static void pools(void) {
+    VkCommandBuffer cb = below(50) ? (VkCommandBuffer)0x40 : NULL;
+    int id = 1 + (int)below(below(3) ? 40 : REGISTERED - 1);
+    asked.live = below(9) != 0;
+    switch (below(8)) {
+    case 0:
+        memset(&registered[id], 0, sizeof registered[id]);
+        if (below(8)) registered[id] = (treg_ent){.t = {.serial = (uint64_t)id + 1, .pool = below(3) ? (void *)&sparse : NULL}, .img = below(8) == 0, .pgen = below(8) ? below(8) != 0 : 0};
+        pool_image[id] = (vka_img){.bytes = below(3) ? 0 : 1 + below(1 << 24), .last_frame = below(2) ? frame + 5 : 0};
+        if (atomic_load(&g_gpu_end) <= id) atomic_store(&g_gpu_end, id + 1);
+        break;
+    case 1:
+    case 2:
+        for (int n = nkept == 2 ? (int)below(9) : 0; n--;) {
+            uint32_t bit = below(40) ? below(below(2) ? 64 : REGISTERED) : below(1 << 20);
+            kept[0].ptr[bit / 8] |= (uint8_t)(1 << bit % 8);
+        }
+        if (below(5)) vka_tex_pfb_draw();
+        pool_fence++;
+        vka_tex_pfb_commit(cb, pool_fence);
+        break;
+    case 3:
+        pool_done = below(12) ? pool_fence - below(3) : 0;
+        frame += below(2);
+#ifdef NEW
+        pn_vkb_pool_reads_take(vka_done(), vka_frame(), vka_fence_last());
+#else
+        pfb_consume_locked();
+#endif
+        break;
+    case 4:   // a submission's start (write_tex)
+        for (int k = 0; k < g_ntd; k++) {
+            int i = g_tdirty[k];
+            vka_img *im = &pool_image[i];
+            g_tdflag[i] = 0;
+            put((uint32_t)i);
+#ifdef NEW
+            int want = pn_vkb_pool_reads_wanted((uint32_t)i);
+#else
+            int want = g_pfb_st && (g_pfb_st[i] & PFB_WANT);
+            if (want) g_pfb_st[i] &= (uint8_t)~PFB_WANT;
+#endif
+            put((uint32_t)want);
+            if (want && below(4)) im->bytes = 1 + below(1 << 22);
+            int has = im->bytes != 0, null = !has || below(9) == 0;
+#ifdef NEW
+            pn_vkb_pool_reads_slot((uint32_t)i, null, want && has ? (int64_t)im->bytes : -1);
+#else
+            if (g_pfb_st) {
+                if (null) g_pfb_st[i] |= PFB_NULL; else g_pfb_st[i] &= (uint8_t)~PFB_NULL;
+                if (want && has) { g_pfb_made++; g_pfb_made_b += im->bytes; if (g_pfb_st[i] & PFB_MADE) g_pfb_again++; g_pfb_st[i] |= PFB_MADE; }
+            }
+#endif
+        }
+        g_ntd = 0;
+        break;
+    case 5: pool_image[id].bytes = 0; break;   // evicted
+    case 6:   // a view for a slot
+    case 7: {
+        int storage = below(4) == 0;
+        uint64_t view = below(12) ? 0xb000 + below(3) : 0, serial = below(3);
+        uint32_t slot = below(60) ? (uint32_t)id : below(1 << 20);
+#ifdef NEW
+        uint64_t old = 0, writes, changes;
+        put(pn_vkb_pool_slot_put(storage, slot, view, serial, &old));
+        vka_tex_slot_counts(&writes, &changes);
+#else
+        static vkps slots[3];
+        const void *old = NULL;
+        put((uint32_t)vkps_put(&slots[storage ? 2 : 0], slot, (const void *)(uintptr_t)view, serial, &old));
+        uint64_t writes = slots[0].writes + slots[2].writes, changes = slots[0].changes + slots[2].changes;
+#endif
+        put64((uint64_t)old); put64(writes); put64(changes);
+    }
+    }
+    put64(pool_image[id].last_frame); put64(pool_image[id].last_fence);
+}
+// What a device leaves of the tables and the bitmap
+static void pool_device(uint32_t images, int uab, int fstores, int vstores, int reads) {
+    p12 = (VkPhysicalDeviceVulkan12Properties){VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES, .maxPerStageDescriptorUpdateAfterBindSamplers = 1 << 20,
+        .maxPerStageDescriptorUpdateAfterBindStorageBuffers = 1 << 20, .maxPerStageDescriptorUpdateAfterBindSampledImages = images, .maxPerStageDescriptorUpdateAfterBindStorageImages = 1 << 20,
+        .maxDescriptorSetUpdateAfterBindSamplers = 1 << 20, .maxDescriptorSetUpdateAfterBindStorageBuffers = 1 << 20, .maxDescriptorSetUpdateAfterBindSampledImages = 1 << 21,
+        .maxDescriptorSetUpdateAfterBindStorageImages = 1 << 20};
+    V.uab = uab, V.fstores = fstores, V.vstores = vstores, V.props.limits.maxBoundDescriptorSets = 8, asked.tex.pool_fb = reads, asked.tex.samp_slots = 32768;
+}
+static void pool_made(void) {
+    for (int k = 0; k < 2; k++) {
+        if (below(2)) put(vka_tex_pfb_flags());
+        vka_tex_bindless_ready();
+        put(vka_tex_pfb_flags());
+        put64((uintptr_t)vka_bindless_set()); put64((uintptr_t)vka_bindless_layout()); put(vka_bindless_tex_slots());
+        put64((uintptr_t)vka_pfb_set()); put64((uintptr_t)vka_pfb_layout());
+    }
+    for (int k = 0; k < nkept && nkept == 2; k++) for (int i = 0; i < 1 << (k ? 20 : 17); i += 4093) put(kept[k].ptr[i]);
+}
+// Both are made once in a process: one for each device they can meet
+static void pool_devices(void) {
+    uint64_t *said_by = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    for (int i = 0; i < 500; i++) {
+        fflush(stdout);
+        pid_t child = fork();
+        int status;
+        if (child) {
+            if (waitpid(child, &status, 0) != child || status) abort();
+            put64(said_by[0]); put64(said_by[1]);
+            continue;
+        }
+        seed = 0x9e3779b97f4a7c15 * (uint64_t)(i + 1);
+        static const uint32_t limits[] = {0, 1, 64, 65, 320, 640, 641, 1024, 4096, 1 << 16, 1 << 20, 1 << 23, UINT32_MAX};
+        pool_device(1 << 20, below(6) != 0, below(6) != 0, below(2), below(6) != 0);
+        for (uint32_t *l = &p12.maxPerStageDescriptorUpdateAfterBindSamplers; l <= &p12.maxDescriptorSetUpdateAfterBindInputAttachments; l++) *l = limits[below(3) ? 8 + below(5) : below(13)];
+        if (below(5) == 0) V.props.limits.maxBoundDescriptorSets = 1 + below(4);
+        if (below(3) == 0) asked.tex.samp_slots = 1 + below(40000);
+        if (below(3) == 0) fail_every = 1 + below(7);
+        if (below(6) == 0) kept_fails = 1 + below(2);
+        V.sb_align = 16u << below(6);
+        vka_tex_init();
+        pool_made();
+        said_by[0] = sum, said_by[1] = said;
+        _exit(0);
+    }
+    printf("500 devices' pool tables %016llx\n", (unsigned long long)sum);
+    sum = 0;
+}
 static void device(int round) {
     VkPhysicalDeviceLimits *l = &V.props.limits;
     l->maxSamplerAllocationCount = round % 5 == 4 ? 40 : 100000;
@@ -359,10 +484,15 @@ static void times(void) {
     TIME("BCn format", 5000000, CALL(vka_fmt_of)(0x42 + i % 8, &f); keep += f.vk);
     for (int i = 0; i < 40; i++) feats((VkFormat)(1 + i * 4));   // a game's
     TIME("image features", 5000000, keep += feats(VK_FORMAT_R8G8B8A8_UNORM));
+    pool_device(1 << 20, 1, 1, 1, 1);
+    vka_tex_init();
+    vka_tex_pfb_flags(), vka_tex_bindless_ready();
+    TIME("pool read by a draw", 5000000, CALL(vka_tex_pfb_draw)(); keep += (uintptr_t)CALL(vka_bindless_set)() + (uintptr_t)CALL(vka_pfb_set)());
     TIME("sampler registered", 200000, samp_par p = {.minf = (uint8_t)(i % 6)}; CALL(gpb_reg_samp)(1 + i % 256, &p));
 }
 int main(int argc, char **argv) {
     if (argc > 1) { times(); return 0; }
+    pool_devices();
     for (device_features = 0; device_features < 4; device_features++) {
         fflush(stdout);
         pid_t child = fork();
@@ -372,8 +502,10 @@ int main(int argc, char **argv) {
             continue;
         }
         const char *dir = run_folder();
+        pool_device(device_features == 2 ? 1500 : 1 << 21, 1, device_features != 3, device_features != 1, 1);
         for (int round = 0; round < 60; round++) if (round / 2 % 4 == (int)device_features) {
             device(round);
+            if (round < 8) pool_made();
             seed = 0x9e3779b97f4a7c15 * (uint64_t)(round + 1);
             for (int i = 0; i < 6000; i++) {
                 if (round % 2) samplers(); else buffers();
@@ -382,6 +514,7 @@ int main(int argc, char **argv) {
                 if (i % 2 == 0) first_use();
                 if (i % 4 == 2) passes();
                 if (i % 8 == 3) learned();
+                if (i % 2) pools();
             }
             run_pending();
             printf("%d calls %016llx lines %016llx: samplers %llu, buffer views %llu gone %llu, images %llu gone %llu, copies %llu, reads %llu of %llu from images, given back %016llx\n", round, (unsigned long long)sum, (unsigned long long)said,

@@ -6,7 +6,7 @@ static struct {
     int live, sparse, flushed, tracked, video, image_at, image_over, overlay, nvn2, follow, key_dirty, key_flush, sampled, copied, zero_log;
     unsigned pool_flags;
     uint32_t unmapped;   // pages of the storage, by bit
-    struct { int sparse_plain_track, sparse_plain_all, zerolog_limit; } tex;
+    struct { int sparse_plain_track, sparse_plain_all, zerolog_limit, pool_fb; uint32_t samp_slots; } tex;
 } asked;
 #define TEX_CFG_BOOL(f, def) (asked.f)
 #define TEX_CFG_I32(f, def) (asked.f)
@@ -25,7 +25,11 @@ static uint64_t dm_guest_unmapped(uintptr_t a, uint64_t n) {
 static void dm_guest_read_mapped(void *out, uintptr_t a, size_t n) {
     for (size_t i = 0; i < n; i++) ((uint8_t *)out)[i] = dm_guest_unmapped(a + i, 1) ? 0 : *(const uint8_t *)(a + i);
 }
-static int nvn_pool_live(const void *pool, unsigned *flags, int *is_sparse) { *flags = asked.live ? asked.pool_flags : 0; *is_sparse = asked.live && asked.sparse; return asked.live; }
+static int nvn_pool_live(const void *pool, unsigned *flags, int *is_sparse) {
+    if (flags) *flags = asked.live ? asked.pool_flags : 0;
+    if (is_sparse) *is_sparse = asked.live && asked.sparse;
+    return asked.live;
+}
 static int nvn_flushed(const void *p, uint64_t n) { return asked.flushed; }
 static const void *nvn_dirty_span(const void *p, size_t n) { return asked.tracked ? storage : NULL; }
 static int dm_codec_is_video_mem(const void *p, uint64_t n, uint32_t *stride) { return asked.video; }

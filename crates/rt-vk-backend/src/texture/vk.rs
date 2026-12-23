@@ -25,11 +25,20 @@ pub(super) const BUFFER_TRANSFER_DST: u32 = 2;
 pub(super) const POOL_RESET_COMMAND_BUFFER: u32 = 2;
 pub(super) const ONE_TIME_SUBMIT: u32 = 1;
 pub(super) const FEATURE_SAMPLED_LINEAR: u32 = 0x1000;
+pub(super) const DESCRIPTOR_SAMPLER: i32 = 0;
+pub(super) const DESCRIPTOR_SAMPLED_IMAGE: i32 = 2;
 pub(super) const DESCRIPTOR_STORAGE_IMAGE: i32 = 3;
 pub(super) const DESCRIPTOR_STORAGE_BUFFER: i32 = 7;
 /// `VK_SHADER_STAGE_COMPUTE_BIT`.
 pub(super) const STAGE_SHADER_COMPUTE: u32 = 0x20;
+/// `VK_SHADER_STAGE_ALL`.
+pub(super) const STAGE_SHADER_ALL: u32 = 0x7fff_ffff;
 pub(super) const SET_LAYOUT_PUSH: u32 = 1;
+pub(super) const SET_LAYOUT_UPDATE_AFTER_BIND_POOL: u32 = 2;
+pub(super) const POOL_UPDATE_AFTER_BIND: u32 = 2;
+pub(super) const BINDING_UPDATE_AFTER_BIND: u32 = 1;
+pub(super) const BINDING_UPDATE_UNUSED_WHILE_PENDING: u32 = 2;
+pub(super) const BINDING_PARTIALLY_BOUND: u32 = 4;
 pub(super) const BIND_COMPUTE: i32 = 1;
 pub(super) const FEATURE_UNIFORM_TEXEL_BUFFER: u32 = 0x8;
 pub(super) const FEATURE_STORAGE_TEXEL_BUFFER: u32 = 0x10;
@@ -222,6 +231,30 @@ info!(
     }
 );
 info!(
+    /// `VkDescriptorSetLayoutBindingFlagsCreateInfo`.
+    BindingFlagsInfo = 1_000_161_000 {
+        count: u32,
+        flags: *const u32,
+    }
+);
+info!(
+    /// `VkDescriptorPoolCreateInfo`.
+    DescriptorPoolInfo = 33 {
+        flags: u32,
+        sets: u32,
+        count: u32,
+        sizes: *const PoolSize,
+    }
+);
+info!(
+    /// `VkDescriptorSetAllocateInfo`.
+    SetInfo = 34 {
+        pool: u64,
+        count: u32,
+        layouts: *const u64,
+    }
+);
+info!(
     /// `VkPipelineLayoutCreateInfo`.
     PipelineLayoutInfo = 30 {
         flags: u32,
@@ -281,6 +314,21 @@ pub(super) struct SetLayoutBinding {
     pub count: u32,
     pub stages: u32,
     pub samplers: *const u64,
+}
+
+/// `VkDescriptorPoolSize`.
+#[repr(C)]
+pub(super) struct PoolSize {
+    pub kind: i32,
+    pub count: u32,
+}
+
+/// `VkBufferCopy`.
+#[repr(C)]
+pub(super) struct BufferCopy {
+    pub from: u64,
+    pub to: u64,
+    pub size: u64,
 }
 
 /// `VkPushConstantRange`.
@@ -431,6 +479,9 @@ const _: () = {
     assert!(size_of::<MemoryBarrier>() == 24);
     assert!(size_of::<ImageBlit>() == 80);
     assert!(size_of::<SetLayoutInfo>() == 32);
+    assert!(size_of::<BindingFlagsInfo>() == 32);
+    assert!(size_of::<DescriptorPoolInfo>() == 40);
+    assert!(size_of::<SetInfo>() == 40);
     assert!(size_of::<PipelineLayoutInfo>() == 48);
     assert!(size_of::<ShaderInfo>() == 40);
     assert!(size_of::<ShaderStage>() == 48);
@@ -489,6 +540,10 @@ pub struct PnVkbTexFns {
     pub cmd_bind_sets: PnVkbFn,
     pub cmd_push_constants: PnVkbFn,
     pub cmd_dispatch: PnVkbFn,
+    pub create_descriptor_pool: PnVkbFn,
+    pub allocate_sets: PnVkbFn,
+    pub cmd_copy_buffer: PnVkbFn,
+    pub cmd_fill_buffer: PnVkbFn,
     /// Null: descriptors are not pushed on this device.
     pub cmd_push_set: PnVkbFn,
 }
@@ -569,6 +624,10 @@ functions!(
     cmd_bind_sets: unsafe extern "C" fn(Handle, i32, u64, u32, u32, *const u64, u32, *const u32),
     cmd_push_constants: unsafe extern "C" fn(Handle, u64, u32, u32, u32, *const c_void),
     cmd_dispatch: unsafe extern "C" fn(Handle, u32, u32, u32),
+    create_descriptor_pool: Create<DescriptorPoolInfo>,
+    allocate_sets: unsafe extern "C" fn(Handle, *const SetInfo, *mut u64) -> i32,
+    cmd_copy_buffer: unsafe extern "C" fn(Handle, u64, u64, u32, *const BufferCopy),
+    cmd_fill_buffer: unsafe extern "C" fn(Handle, u64, u64, u64, u32),
 );
 
 impl Vk {

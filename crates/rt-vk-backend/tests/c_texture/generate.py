@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""Makes sums.txt: check sums of what the C of vka_tex.c and vka_tbuf.c made of the inputs of inputs.c (formats, sampler IDs, buffer textures, texels read back, first uses, compute passes, learned view formats): every
+"""Makes sums.txt: check sums of what the C of vka_tex.c and vka_tbuf.c made of the inputs of inputs.c (formats, sampler IDs, buffer textures, texels read back, first uses, compute passes, learned view formats, the pool's tables): every
 Vulkan call with its values and in its order, every answer and every log line.
 
 The C is cut out as it was in BASE, before this part moved to this crate, and built with the stand-ins of stubs.c. With --new the same inputs go
@@ -53,10 +53,15 @@ def program(new: bool) -> str:
             'static const _Atomic uint32_t *g_sver;\nstatic void vka_rs_init(void) {}\n',
             (HERE / 'reads.c').read_text(encoding='utf-8'),
             (HERE / 'passes.c').read_text(encoding='utf-8'),
+            first,
+            (HERE / 'pools.c').read_text(encoding='utf-8'),
+            between(header, '#define VKA_POOL_FB_SET 2', 'VkImageView vka_view('),
+            between(header, 'static inline VkDescriptorSet vka_bindless_set(', 'void vka_barrier_at('),
+            ''.join(line for line in header.splitlines(True) if line.startswith(('static inline void vka_tex_bindless_ready(', 'static inline void vka_tex_slot_counts('))),
             between(tex, '// ---------- Samplers and buffer textures', '// ---------- Descriptor tables'),
+            between(tex, '// ---------- Texture pool reads (DM_VK_POOL_FB) ----------', 'static void treg('),
             between(tex, '_Static_assert(sizeof(PnTexSampler)', 'void gpb_set_tex_pool_n('),
             between(tex, 'void gpb_read_texels(', '#endif'),
-            first,
             between(tex, 'static int tiled_wb_kind(', 'static void img_written_core('),
             between(tex, 'typedef struct { const tex_t *t; const uint8_t *c; } first_storage;', 'static uint64_t mem_hash('),
             between(tex, 'static PnTexFirst first_mode(', 'static void img_first_use('),
@@ -93,6 +98,11 @@ def program(new: bool) -> str:
             between(tex, 'static int storage_sampled_content(', 'static uint64_t mem_hash('),
             between(tex, 'static int first_mode(', 'static void img_first_use('),
             (HERE / 'passes.c').read_text(encoding='utf-8'),
+            (HERE / 'pools.c').read_text(encoding='utf-8'),
+            '#include "vka_poolslot.h"\n',
+            between(tex, 'static VkDescriptorSetLayout g_dsl;', 'typedef struct { samp_par p; VkSampler s; } samp_ent;'),
+            between(header, '#define VKA_POOL_FB_SET 2', 'VkDescriptorSetLayout vka_pfb_layout('),
+            between(tex, 'enum { PFB_BYTES = 1 << 17', 'static void dirty(int **list, int *n, int *cap, uint8_t **flag, int nslots, int id) {'),
             '#include "vka_block_linear_spv.h"\n',
             astc[astc.index('typedef struct {\n    uint32_t nvn_format, width'):astc.rindex('#endif\n#endif')],
             between(tex, 'static int tiled_wb_kind(', 'static void img_written_core('),
@@ -104,8 +114,8 @@ def program(new: bool) -> str:
         *parts,
         between(tex, 'int vka_cap_sreg(', 'int vka_cap_cpuw('),
         'static void write_slots(uint32_t g_nsamp_slots) {\n'
-        '    enum { BATCH = 64 }; VkWriteDescriptorSet w[BATCH]; VkDescriptorImageInfo ii[BATCH]; int nw = 0;\n', slots,
-        '    if (nw) vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL);\n}\n',
+        '#define pn_vkb_pool_slots(k) g_nsamp_slots\n    enum { BATCH = 64 }; VkWriteDescriptorSet w[BATCH]; VkDescriptorImageInfo ii[BATCH]; int nw = 0;\n', slots,
+        '    if (nw) vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL);\n#undef pn_vkb_pool_slots\n}\n',
         (HERE / 'inputs.c').read_text(encoding='utf-8'),
     ])
 

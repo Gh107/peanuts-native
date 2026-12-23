@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	vkps_free			gone			dead: only its test called it
+function	vkps_put			moved	crates/rt-texture/src/pool.rs::put	tests/test_vk_backend_c_state.py::test_textures	

@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// What the texture pool's tables and the IDs read through them use of the replay (generate.py): registrations and images by ID, and the GPU's side of the bitmap
+#include <sys/mman.h>
+#include "../../include/pn_pso.h"
+enum { REGISTERED = 2048 };
+typedef struct { tex_t t; view_t v; uint8_t has_v, img; uint64_t pgen; } treg_ent;
+typedef struct { vka_img *im; } smap_ent;
+static treg_ent registered[REGISTERED];
+static vka_img pool_image[REGISTERED];   // of the texture whose serial is its ID + 1; without bytes there is none
+static const treg_ent *treg_lookup(int id) {
+    static const treg_ent empty;
+    return id > 0 && id < REGISTERED ? &registered[id] : &empty;
+}
+static smap_ent *map_get(uint64_t serial) {
+    static smap_ent e;
+    e.im = &pool_image[serial - 1];
+    return e.im->bytes ? &e : NULL;
+}
+static int *g_tdirty, g_ntd, g_tdcap;
+static uint8_t *g_tdflag;
+static _Atomic int g_gpu_end;
+static uint64_t pool_fence = 1, pool_done;
+static uint64_t vka_done(void) { return pool_done; }
+static uint64_t vka_fence_last(void) { return pool_fence; }
+static void dirty(int **list, int *n, int *cap, uint8_t **flag, int nslots, int id);
+#define PN_MEM_SH_IF(on, ...)
+#define TEX_CFG_U32(f, def) (asked.f)

@@ -232,7 +232,7 @@ void vka_worker_cpu_wait_end(int was);      // ... and is no longer blocked (was
 uint64_t vka_worker_cpu_blocked(void);       // the highest fence CPU threads block on now (0: none)
 // The GPU-wait trace (vka_worker.c, DM_VK_QS_TRACE): the last events of the queue scheduler and the submissions, printed when a GPU hang is declared
 enum { QT_SUB = 1, QT_PARK, QT_PASS, QT_RELEASE, QT_GATE, QT_FORCE, QT_SIGNAL, QT_COMMIT, QT_PART, QT_LAND, QT_PRESENT, QT_CPU_WAIT, QT_SUBMIT_ERR, QT_SLOT };
-void vka_tex_slot_counts(uint64_t *writes, uint64_t *changes);   // vka_tex_desc.c: pool table slot writes, and of them changes of a slot's view
+static inline void vka_tex_slot_counts(uint64_t *writes, uint64_t *changes) { pn_vkb_pool_slot_counts(writes, changes); }   // vka_tex_desc.c: pool table slot writes, and of them changes of a slot's view
 void vka_qtrace(int kind, uint64_t q, uint64_t fence, uint64_t x, uint32_t a, uint32_t b, uint32_t c, uint32_t d, const volatile void *w);
 int vka_qtrace_on(void);
 void vka_qtrace_dump(void);
@@ -510,15 +510,15 @@ int vka_rp_is_open(void);                            // a render pass is open in
 void vka_tex_writeback(VkCommandBuffer cb);   // gpb_sub_commit, after the last pass
 // a buffer -> texture copy's bytes into the texture's block-linear storage, in queue order (vka_tex_sync.c; LEGO CITY UNDERCOVER's GPU defragmenter copies that storage); DM_VK_B2T_MIRROR
 int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, unsigned level, unsigned layer, const NVNcopyRegion *r, VkBuffer sbuf, VkDeviceSize soff, size_t row, size_t span);
-// Texture pool reads (vka_tex_desc.c, DM_VK_POOL_FB): the texture IDs shaders read through the pool, reported by the GPU, so their images are made and kept while read
+// Texture pool reads (rt-vk-backend texture/pool.rs, DM_VK_POOL_FB): the texture IDs shaders read through the pool, reported by the GPU, so their images are made and kept while read
 // The bitmap, a storage buffer of 2^20 bits, in a set of its own after the pool's: on Qualcomm's driver a storage buffer in the pool's set, after its 2^20 sampled images,
 // is never written (peanuts-docs/reference/rendering.md "Texture pool reads report nothing on Qualcomm's driver")
 #define VKA_POOL_FB_SET 2
 #define VKA_POOL_FB_BINDING 0
-VkDescriptorSetLayout vka_pfb_layout(void);   // the bitmap's set layout (set VKA_POOL_FB_SET of every pipeline layout), VK_NULL_HANDLE when pool reads are not reported
-VkDescriptorSet vka_pfb_set(void);            // the bitmap's set, bound with the pool's set (vka_draw.c sets_push)
-unsigned vka_tex_pfb_flags(void);              // 0: off; else the VKA_PFB_* flags of pn_pso_pool_fb_alloc for every module made (vka_shader.c's vkCreateShaderModule hook)
-void vka_tex_pfb_draw(void);                   // the draw or dispatch being recorded reads the pool (vka_draw.c): this submission copies the bitmap out
+static inline VkDescriptorSetLayout vka_pfb_layout(void) { return (VkDescriptorSetLayout)(uintptr_t)pn_vkb_pool_reads_layout(); }   // the bitmap's set layout (set VKA_POOL_FB_SET of every pipeline layout), VK_NULL_HANDLE when pool reads are not reported
+static inline VkDescriptorSet vka_pfb_set(void) { return (VkDescriptorSet)(uintptr_t)pn_vkb_pool_reads_set(); }            // the bitmap's set, bound with the pool's set (vka_draw.c sets_push)
+static inline unsigned vka_tex_pfb_flags(void) { return pn_vkb_pool_reads_flags(); }              // 0: off; else the VKA_PFB_* flags of pn_pso_pool_fb_alloc for every module made (vka_shader.c's vkCreateShaderModule hook)
+static inline void vka_tex_pfb_draw(void) { pn_vkb_pool_reads_draw(); }                   // the draw or dispatch being recorded reads the pool (vka_draw.c): this submission copies the bitmap out
 void vka_tex_pfb_commit(VkCommandBuffer cb, uint64_t fence);   // the submission's end (vka_exec.c): the bitmap copied to a host slot and cleared
 VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags aspect, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz);
 void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence);   // submission recording starts at this fence, including uploads not bound by a draw
@@ -526,9 +526,9 @@ int vka_tex_bc_sync_any_pending(void);   // any GPU-written uncompressed aliases
 int vka_tex_bc_sync_reads_pending(const int *ids, int n, vka_img *const *keep, int nkeep);   // sampled compressed textures with GPU-written uncompressed aliases waiting to be copied (keep: the open pass's colour targets, left queued)
 void vka_tex_bc_sync_flush_reads(VkCommandBuffer cb, const int *ids, int n, vka_img *const *keep, int nkeep, const char *where);   // copy pending aliases for these compressed reads
 void vka_tex_uploads(VkCommandBuffer cb);
-VkDescriptorSet vka_bindless_set(void);
-uint32_t vka_bindless_tex_slots(void);        // the pool's sampled-image table length, 0 without the pool set
-VkDescriptorSetLayout vka_bindless_layout(void);
+static inline VkDescriptorSet vka_bindless_set(void) { return (VkDescriptorSet)(uintptr_t)pn_vkb_pool_set(); }
+static inline uint32_t vka_bindless_tex_slots(void) { return pn_vkb_pool_set() ? pn_vkb_pool_slots(0) : 0; }        // the pool's sampled-image table length, 0 without the pool set
+static inline VkDescriptorSetLayout vka_bindless_layout(void) { return (VkDescriptorSetLayout)(uintptr_t)pn_vkb_pool_layout(); }
 void vka_barrier_at(VkCommandBuffer cb, const char *file, int line);   // a full memory barrier (the replay orders every transfer op after the previous one)
 void vka_barrier_stages_at(VkCommandBuffer cb, VkPipelineStageFlags src, VkAccessFlags src_acc, VkPipelineStageFlags dst, VkAccessFlags dst_acc, const char *file, int line);   // PEANUTS: stage-scoped memory barrier
 void vka_ub_trk_clear(VkCommandBuffer cb);   // PEANUTS: reset tracked GPU buffer reads on full barrier of the active command buffer
@@ -649,7 +649,7 @@ int vka_prog_shaders_peek(const prog_t *p, vka_progsh *out);   // PEANUTS: as vk
 void vka_pso_prefetch(const uint8_t md[6][8], unsigned n);   // PEANUTS: a program's shader parts made from now (vka_pso.c pf_main), from nvnProgramSetShaders
 int vka_shaders_by_keys(const uint8_t md[6][8], unsigned n, vka_shader *sh[VKA_NSTAGE]);   // PEANUTS: (vka_shader.c)
 void vka_pso_prefetch_line(char *out, size_t n);   // PEANUTS
-void vka_tex_bindless_ready(void);   // PEANUTS: (vka_tex.c) before a pipeline layout is made
+static inline void vka_tex_bindless_ready(void) { pn_vkb_pool_ready(); }   // PEANUTS: (vka_tex.c) before a pipeline layout is made
 size_t vka_shader_drop_modules(void);   // PEANUTS: (vka_shader.c) the end of the preparing step
 void vka_prog_put(uint64_t serial, const vka_progsh *ps);   // a program made by the host itself (the selftest), by serial
 vka_shader *vka_shader_make(const vka_shlib *L, uint64_t key);
