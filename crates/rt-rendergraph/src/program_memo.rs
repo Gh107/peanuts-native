@@ -4,9 +4,12 @@
 //! and the replay finds a program's facts anew each time: its shaders, their bindings one by one and
 //! two tables of other threads.
 //!
-//! Only a program the replay knew is kept. Its serial names its shaders for good (setting others
-//! gives it another serial), so of its facts only those read from a pixel shader's module can still
-//! change, which moves the stamp. A program that is not known yet is asked for again.
+//! Only a program the replay knew is kept. Its serial names its shaders as long as it lives (setting
+//! others gives it another serial), so of its facts only those read from a pixel shader's module can
+//! still change, which moves the stamp. A program that is not known yet is asked for again.
+//!
+//! A released program stays known here, although the replay may not find it any more and then leaves
+//! out its draws. Before rule L6 becomes a default, the memo has to forget a released serial.
 
 use crate::lower::ProgramFacts;
 
@@ -91,6 +94,11 @@ mod tests {
         assert_eq!(bind(7, 3, 0, true), (true, true), "other stages");
         assert_eq!(bind(8, 1, 0, true), (true, true), "another program");
         assert_eq!(bind(7, 1, 1, true), (true, true), "the stamp moved");
+        assert_eq!(
+            bind(8, 1, 1, false),
+            (true, false),
+            "released, then the stamp moved"
+        );
         assert_eq!(bind(0, 1, 1, true), (true, true));
         assert_eq!(bind(0, 1, 1, true), (true, true), "no serial");
     }

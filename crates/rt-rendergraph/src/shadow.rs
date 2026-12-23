@@ -114,7 +114,8 @@ pub struct PnRgProgramFacts {
     pub vertex: u64,
 }
 
-/// Callbacks into the replay, used only during `pn_rg_shadow_submit`. All but `program` are required.
+/// Callbacks into the replay, used only during `pn_rg_shadow_submit`. All but `program` and
+/// `captures` are required.
 /// A callback must not call a `pn_rg_*` function that takes a render graph.
 #[repr(C)]
 #[derive(Copy, Clone, Debug)]

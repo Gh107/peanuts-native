@@ -1,7 +1,7 @@
 // PEANUTS: the render graph's plan next to the replay (DM_VK_RG_SHADOW, live, default 0; DM_VK_RG_RULES, the rules it applies). At a submission's first run the
 // render graph (crates/rt-rendergraph) lowers its records for B3 and L7. L2 and comparison need the pass plan. The replay reports each pass end's record and cause
 // (vka_draw.c vka_rp_end_why), and at the final commit the two are compared per cause (pn_rg_shadow_*). Only the rules change what the replay records. The render
-// graph reads the replay through four callbacks, all lookups that make and load nothing: a command segment's bytes, a render-target record's attachments
+// graph reads the replay through five callbacks, all lookups that make and load nothing: a command segment's bytes, a render-target record's attachments
 // (vka_tex_rt_extent; a view format with no Vulkan format is logged once by vka_fmt_of, as the pass would) and a program bind's facts (vka_prog_shaders_peek,
 // vka_tf_noted). With both switches off the replay makes no call into the render graph and takes no lock for it: vka_rg_rec is one pointer test per record. The
 // replay thread alone calls in here (the render graph refuses other threads). A build without its library (PN_HAS_RT_RENDERGRAPH unset) plans nothing.
