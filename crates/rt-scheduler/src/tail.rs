@@ -558,7 +558,10 @@ mod tests {
         assert!(p.due(4, 4, 4));
         p.failed(4, Some(7));
         see(&mut p, 4, 12);
-        assert!(!p.due(4, 11, 11) && p.due(4, 12, 11), "it may have been one odd frame");
+        assert!(
+            !p.due(4, 11, 11) && p.due(4, 12, 11),
+            "it may have been one odd frame"
+        );
         p.failed(12, Some(7));
         see(&mut p, 12, 20);
         assert!(!p.due(4, 20, 20) && p.due(7, 20, 20), "behind it, soon");
