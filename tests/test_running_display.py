@@ -14,8 +14,10 @@ class RunningDisplay(unittest.TestCase):
         java = ROOT / 'app/src/main/java'
         lsfg = (java / 'dev/peanuts/app/Lsfg.java').read_text()
         push = lsfg[lsfg.index('    static void push(Context c, String titleId) {'):lsfg.rfind('\n}')]
+        flow_of = lsfg.index('    private static int flowOf(Context c, int choice)')
+        push = lsfg[flow_of:lsfg.index('\n', flow_of) + 1] + push   # which generator gets which motion resolution
         sources = {
-            'android/content/Context.java': 'package android.content; public class Context {public boolean enabled;}',
+            'android/content/Context.java': 'package android.content; public class Context {public boolean enabled; public int choice=1;}',
             'app/Activity.java': '''package android.app;
 public class Activity extends android.content.Context {
     public final android.view.Window window=new android.view.Window();
@@ -54,22 +56,22 @@ import dev.peanuts.display.RunningDisplayMode;
 import dev.peanuts.display.RunningDisplayPolicy;
 import dev.peanuts.display.RunningDisplayPolicy.Mode;
 class Native {
-    static Activity activity; static int calls;
+    static Activity activity; static int calls,flow; static String backend;
     static void frameGenSet(boolean on,int mult,int target,int flow) {
         if(on && activity!=null && activity.window.attrs.preferredDisplayModeId!=0)
             throw new AssertionError("native enable preceded request release");
-        calls++;
+        calls++; Native.flow=flow;
     }
-    static void frameGenBackendSet(String name) {}
+    static void frameGenBackendSet(String name) {backend=name;}
 }
-class FrameGenChoice {static String backend(int v){return "zerofg";}}
 class Lsfg {
     static boolean on(Context c,String titleId){return c.enabled;}
-    static int choice(Context c,String titleId){return 1;}
+    static int choice(Context c,String titleId){return c.choice;}
     static String sentBackend;
     static int multiplier(Context c){return 2;}
     static int target(Context c){return 0;}
     static int flow(Context c){return 50;}
+    static int flow4(Context c){return 0;}
 '''+push+'''
 }
 public class DisplayTest {
@@ -201,6 +203,12 @@ public class DisplayTest {
         Lsfg.push(activity,null); expect(activity.window.updates,updates+1); // no redundant layout
         Native.activity=null; Context context=new Context(); context.enabled=true; Lsfg.push(context,null);
         expect(Native.calls,4);
+        // each generator by its name, with its own motion resolution: LSFG 4's goes by its time (0) unless the player set one
+        int[] choices={FrameGenChoice.ZEROFG,FrameGenChoice.LSFG4,FrameGenChoice.LSFG}; String[] names={"zerofg","lsfg4","lsfg"}; int[] flows={50,0,50};
+        for(int i=0;i<choices.length;i++){
+            context.choice=choices[i]; Lsfg.push(context,null);
+            expect(Native.flow,flows[i]); if(!names[i].equals(Native.backend))throw new AssertionError(Native.backend+" != "+names[i]);
+        }
         // Play on the TV (#358): 60 Hz when the TV runs 30 or 50 Hz, at its own resolution when it has it, else the largest below; kept while paused
         Mode[] tvModes={new Mode(1,3840,2160,30),new Mode(2,1920,1080,60),new Mode(3,3840,2160,60),new Mode(4,1920,1080,50),new Mode(5,1280,720,60)};
         expect(RunningDisplayPolicy.tvMode(3840,2160,30,tvModes),3);
@@ -267,6 +275,7 @@ public class DisplayTest {
                 path.write_text(content)
                 paths.append(str(path))
             paths += [str(java / 'dev/peanuts/display' / name) for name in ('RunningDisplayMode.java', 'RunningDisplayPolicy.java')]
+            paths += [str(java / 'dev/peanuts/app' / name) for name in ('FrameGenChoice.java', 'LosslessDll.java')]
             subprocess.run(['javac', '-d', td, *paths], check=True)
             subprocess.run(['java', '-cp', td, 'dev.peanuts.app.DisplayTest'], check=True)
 
@@ -306,12 +315,29 @@ int main(void) {
         submit = src.index('\n', src.index('VkResult r = vk.vkQueueSubmit(V.q, 1, &si, F.fr[k].fence)'))
         hang = src.rindex('\n', 0, src.index('if (vka_hung()) { vka_tex_drop(im); F.fr[k].submitted = 0;'))
         hang = src[hang:src.index('\n', hang + 1)]   # the check after the CPU pre-wait, before the submit
+        def body(head):   # a function of the file as it is
+            return src[src.index(head):src.index('\n}', src.index(head)) + 3]
         self.run_c(r'''
 #include <assert.h>
 #include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
 #include <vulkan/vulkan_core.h>
 #include "pn_framegen.h"
-static struct { struct { void *held; VkFence fence; int submitted; } fr[1]; PnFgPacer pacer; } F;
+enum { NFG = 1, LSFG_MAX_GENERATIONS = 3 };
+static int freed, idles, told, views;
+static void backend_free(void) { assert(idles == freed + 1); freed++; }   // the GPU is done with it first
+static const struct { void (*free)(void); } backend = {backend_free};
+static struct {
+    int state, built, refused; const __typeof__(backend) *be; void *out[LSFG_MAX_GENERATIONS]; VkImageView out_view[LSFG_MAX_GENERATIONS];
+    struct { void *held; VkFence fence; int submitted; } fr[NFG]; PnFgPacer pacer; double out_period, longer_since;
+} F;
+static _Atomic int g_backend, g_state;
+static char g_reason[200];
+static void reason(const char *fmt, const char *a) { snprintf(g_reason, sizeof g_reason, fmt, a); }
+static void vka_fps_fg(int state, int mult) { assert(state == -1 && mult == 1); told++; }
+void pn_fg_pacer_init(PnFgPacer *p) { memset(p, 0, sizeof *p); }
+static int vka_queue_idle(void) { idles++; return 1; }
 int32_t pn_fg_wait_bounded(int32_t (*wait)(void*), int32_t (*hung)(void), void *arg, int32_t timeout) {
     if (!wait) return -1;
     int32_t r;
@@ -319,17 +345,24 @@ int32_t pn_fg_wait_bounded(int32_t (*wait)(void*), int32_t (*hung)(void), void *
     return r;
 }
 static struct { VkDevice dev; } V;
-static int image, next, drops, waits, lost;
+static int image, next, output, drops, waits, lost;
 static VkResult wait_result;
 static VkResult wait_fence(VkDevice dev, ...) { (void)dev; waits++; return wait_result; }
-static struct { VkResult (*vkWaitForFences)(VkDevice, ...); } vk = {wait_fence};
+static void destroy_view(VkDevice dev, VkImageView v, const void *a) { (void)dev; (void)a; assert(v); views--; }
+static struct { VkResult (*vkWaitForFences)(VkDevice, ...); void (*vkDestroyImageView)(VkDevice, VkImageView, const void *); } vk = {wait_fence, destroy_view};
 static int hung;
 static int vka_hung(void) { return hung; }
 static int fence_step(void *f) { return (int)vk.vkWaitForFences(V.dev, 1, (VkFence *)f, VK_TRUE, 100000000ull); }
 #define VRED(...) ((void)0)
 #define vka_device_lost(what) (lost++)
-static void vka_tex_drop(void *im) { assert(im == (wait_result ? &next : &image)); drops++; }
+static void vka_tex_drop(void *im) { if (im == &output) return; assert(im == (wait_result ? &next : &image)); drops++; }
+''' + body('static void unavailable(') + body('static void teardown(void) {') + r'''
+static void build(void) {   // what a game frame finds made, or makes again after a teardown
+    if (F.built) return;
+    F.built = 1; F.be = &backend; F.out[0] = &output; F.out_view[0] = (VkImageView)(uintptr_t)1; views++;
+}
 static int frame(void *im, VkResult r) {
+    build();
     int k = 0, count = F.pacer.frame_count, ng = 1;
     F.pacer.frame_count = count + 1;
     F.pacer.issued = F.pacer.warm_streak = 1;
@@ -360,6 +393,20 @@ int main(void) {
     assert(!hang_frame(&next) && drops == 7 && F.pacer.frame_count == c0 && !F.fr[0].submitted && !F.pacer.warm_streak && !F.pacer.issued && !F.pacer.prev_ng);
     hung = 0;
     assert(hang_frame(&next) && drops == 7 && F.pacer.frame_count == c0 + 1);
+
+    // Submissions the driver refuses: each gives everything back, to be made again at the next game frame, and the third in a row ends it
+    memset(&F, 0, sizeof F); wait_result = VK_SUCCESS; drops = views = 0; F.state = 1; g_backend = 2; g_state = 1;
+    const int before = freed;
+    for (int n = 1; n <= 2; n++) {
+        assert(!frame(&image, VK_ERROR_OUT_OF_DEVICE_MEMORY) && F.refused == n);
+        assert(freed == before + n && drops == n && !views && !F.built && !F.out[0] && !F.fr[0].held && !F.fr[0].submitted);
+        assert(F.state == 1 && !told);   // tried again
+    }
+    assert(frame(&image, VK_SUCCESS) && !F.refused && F.built && F.fr[0].held == &image);   // one taken in between: counted anew
+    for (int n = 1; n <= 2; n++) assert(!frame(&image, VK_ERROR_OUT_OF_HOST_MEMORY) && F.refused == n && F.state == 1 && !told);
+    assert(!frame(&image, VK_ERROR_OUT_OF_HOST_MEMORY));
+    assert(F.state == -1 && g_state == -1 && g_backend == -1 && told == 1 && !F.refused);   // load() asks no backend with this state
+    assert(strstr(g_reason, "three times in a row") && !F.built && !views && !F.fr[0].held);
     return 0;
 }
 ''')
