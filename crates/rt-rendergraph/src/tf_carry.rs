@@ -59,7 +59,8 @@ pub struct PnRgTfCopy {
 pub struct PnRgTfQueue {
     /// `DM_VK_TF_PASS`: 0 off, 1 on, 2 on and checked; set while nothing waits.
     pub mode: i32,
-    /// Storage buffers are bound past their declared size (`DM_VK_SB_UNBOUNDED`), and nobody says the sizes are right.
+    /// Storage buffers are bound past their declared size (`DM_VK_SB_UNBOUNDED`). The profile's
+    /// `tail_declared_sizes` does not count here: it speaks of the frame's tail, not of capturing shaders.
     pub past: bool,
     /// `copies` in use.
     pub n: u32,
@@ -502,7 +503,7 @@ mod tests {
         q.push(copy(1, 0x10_0000, 0x100));
         assert!(q.end(None));
         let near = 0x10_0000 - 0x100 - PN_RG_TF_PAST;
-        // trusted sizes: the declared range alone
+        // bound with the declared size: that range alone
         assert_eq!(q.check_storage(near + 1, 0x100, 1 << 27), (false, false));
         q.past = true;
         assert_eq!(q.check_storage(near + 1, 0x100, 1 << 27), (true, false));

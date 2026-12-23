@@ -470,7 +470,7 @@ thermal_cap_30fps = true
         assert_eq!(size_of::<AtomicBool>(), size_of::<bool>());
         assert_eq!(align_of::<AtomicBool>(), align_of::<bool>());
 
-        // 22 * 8 (176) + 155 * 4 (620) + 110 * 1 (110) = 906 bytes of fields; 912 with 8-byte alignment.
+        // 22 * 8 (176) + 156 * 4 (624) + 110 * 1 (110) = 910 bytes of fields; 912 with 8-byte alignment.
         assert_eq!(align_of::<PnLiveControls>(), 8);
         assert_eq!(size_of::<PnLiveControls>(), 912);
 

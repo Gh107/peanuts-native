@@ -253,7 +253,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     atomic_store_explicit(&g_ub_trk_cb, cb, memory_order_release);
     { const char *s = pn_env_get("DM_VK_UB_PREBAR_ELIDE"); pn_rg_ubtrk_set_mode(&g_ub_trk, !s ? 1 : atoi(s)); }
     ub_trk_reset_local();
-    pn_rg_tf_begin(&vka_tf_q, DRAW_LIVE_I32(tf_pass, 0), DRAW_CFG_GET(sb_unbounded, 1) && !DM_GAME_TAIL_DECLARED_SIZES && !DRAW_CFG_GET(tail_declared_sizes, 0));
+    pn_rg_tf_begin(&vka_tf_q, DRAW_LIVE_I32(tf_pass, 0), DRAW_CFG_GET(sb_unbounded, 1));
     rp_miss_reset();
     { void vka_mem_rec_thread(void); vka_mem_rec_thread(); }   // the address lookups' cache outside TLS for the recording thread (vka_mem.c)
     drv_memo_reset();   // the last submission's scratch spans go with its fence

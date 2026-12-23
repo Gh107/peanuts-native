@@ -160,11 +160,12 @@ impl PnVkbTf {
             matches!(r.what, RES_TEXEL_BUFFER | RES_GLOBAL_MAP | RES_GLOBAL_LOG)
                 || DESC_TEXEL.contains(&r.desc)
         };
-        if d.written {
-            return Some(PN_RG_TF_WHY_WRITTEN);
-        }
         if d.unknown || d.res.iter().any(unknown) {
             return Some(PN_RG_TF_WHY_UNKNOWN);
+        }
+        // (true for some of the unknown ones too, which are named above)
+        if d.written {
+            return Some(PN_RG_TF_WHY_WRITTEN);
         }
         let buffer = |r: &PnVkbRes| {
             let size = match (r.desc, q.storage_reads(r.size)) {
@@ -481,7 +482,7 @@ mod tests {
         let near = WAITS - 4 - PN_RG_TF_PAST + 1;
         assert_eq!(ask(near, true), Some(PN_RG_TF_WHY_OVERLAP));
         assert_eq!(ask(near - 1, true), None);
-        assert_eq!(ask(near, false), None, "the declared sizes are trusted");
+        assert_eq!(ask(near, false), None, "bound with the declared size");
     }
 
     #[test]
@@ -497,6 +498,11 @@ mod tests {
         for what in [RES_TEXEL_BUFFER, RES_GLOBAL_MAP, RES_GLOBAL_LOG] {
             assert_eq!(ask(|_, d| d.res.what = what), unknown);
         }
+        // the replay calls these written too: the line names the cause
+        assert_eq!(ask(|_, d| (d.walked, d.written) = (false, true)), unknown);
+        assert_eq!(ask(|_, d| (d.pool, d.written) = (true, true)), unknown);
+        let log = |d: &mut Draw| (d.res.what, d.written) = (RES_GLOBAL_LOG, true);
+        assert_eq!(ask(|_, d| log(d)), unknown);
         // a buffer texture bound as a texture
         assert_eq!(ask(|_, d| (d.res.what, d.res.desc) = (5, 4)), unknown);
         // a sampled image is no guest memory

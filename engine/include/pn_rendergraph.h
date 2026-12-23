@@ -1210,7 +1210,8 @@ typedef struct PnRgTfQueue {
      */
     int32_t mode;
     /**
-     * Storage buffers are bound past their declared size (`DM_VK_SB_UNBOUNDED`), and nobody says the sizes are right.
+     * Storage buffers are bound past their declared size (`DM_VK_SB_UNBOUNDED`). The profile's
+     * `tail_declared_sizes` does not count here: it speaks of the frame's tail, not of capturing shaders.
      */
     bool past;
     /**
