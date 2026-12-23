@@ -16,7 +16,8 @@ use crate::texture::{PnVkbTexHost, replay};
 use chain::{Chain, MAX_GENERATED, descriptor};
 use kernels::Kernels;
 use rt_framegen::dxbc::Binding;
-use rt_framegen::read_lsfg4;
+use rt_framegen::lsfg4::{AutoFlow, flow_for};
+use rt_framegen::{PnPeStatus, read_dll_file, read_lsfg4};
 use rt_texture::image::PnTexImg;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr::null;
@@ -158,7 +159,8 @@ impl Gpu {
         // SAFETY: a complete description that outlives the call; the module is needed for the compile alone.
         let r = unsafe {
             let what = std::ptr::from_ref(&info).cast();
-            let r = (self.host.compile)(what, true, &NEVER_STOPPED, &mut pipeline, &mut ns);
+            // through the gate of the background compiles, after those a draw waits for: no frame waits for these
+            let r = (self.host.compile)(what, false, &NEVER_STOPPED, &mut pipeline, &mut ns);
             (self.vk.destroy_shader)(self.device, module, null());
             r
         };
@@ -184,11 +186,14 @@ struct Lsfg4 {
     /// Loaded once and kept: switching back to LSFG 4 in a game reads and compiles nothing again.
     loaded: Option<(Gpu, &'static Kernels)>,
     chain: Option<Chain>,
+    /// The motion's resolution when the player leaves it to the time it takes, and the pictures it was chosen for.
+    auto: Option<(AutoFlow, [u32; 2])>,
 }
 
 static LSFG4: Mutex<Lsfg4> = Mutex::new(Lsfg4 {
     loaded: None,
     chain: None,
+    auto: None,
 });
 static DEVICE: Mutex<Option<Device>> = Mutex::new(None);
 
@@ -238,8 +243,9 @@ fn open() -> Result<(Gpu, &'static Kernels), String> {
     )?;
     let path = dll.to_string_lossy();
     let start = std::time::Instant::now();
-    let data = std::fs::read(&*path).map_err(|e| format!("{path}: {e}"))?;
-    let programs = read_lsfg4(&data).map_err(|s| format!("{path}: {}", s.text()))?;
+    let bad = |s: PnPeStatus| format!("{path}: {}", s.text());
+    let data = read_dll_file(std::path::Path::new(&*path)).map_err(bad)?;
+    let programs = read_lsfg4(&data).map_err(bad)?;
 
     // LINEAR everywhere; VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER (black, no alpha), CLAMP_TO_EDGE
     let mut samplers = [0; 2];
@@ -328,16 +334,15 @@ unsafe extern "C" fn build(
         let image = |n: usize| (*outputs[n]).img as u64;
         ([image(0), image(1), image(2)], *views.cast())
     };
-    // as `vka_framegen.c` has it, the automatic choice is no number of its own here
-    let flow = flow.clamp(25, 100) as u32;
-    match Chain::new(
-        &gpu,
-        kernels,
-        [size.width, size.height],
-        flow,
-        images,
-        views,
-    ) {
+    let size = [size.width, size.height];
+    let flow = flow_for(size, flow.clamp(25, 100) as u32);
+    if let Some((auto, of)) = &mut own.auto
+        && *of != size
+    {
+        auto.resized();
+        *of = size;
+    }
+    match Chain::new(&gpu, kernels, size, flow, images, views) {
         Ok(chain) => {
             own.chain = Some(chain);
             1
@@ -349,10 +354,33 @@ unsafe extern "C" fn build(
     }
 }
 
+/// The motion's resolution in percent when the player leaves it open: the highest whose measured time fits a third of the
+/// time between two game frames, `frame_s` (0: not known yet). Asked once per game frame.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_fg_auto_flow(frame_s: f64) -> u32 {
+    let mut own = lock(&LSFG4);
+    let measured = own.chain.as_mut().and_then(Chain::measured);
+    let (auto, _) = own.auto.get_or_insert_default();
+    let (Some(m), true) = (measured, frame_s > 0.0) else {
+        return auto.percent();
+    };
+    let changed = auto.measured(m, frame_s * 1e3);
+    let flow = auto.percent();
+    if changed && let Some((gpu, _)) = &own.loaded {
+        gpu.log(format!(
+            "frame generation: motion estimation now at {flow} % ({:.1} ms of the GPU's time so far, {:.1} ms between \
+             two game frames)",
+            m.pair_ms + m.each_ms * m.generated,
+            frame_s * 1e3
+        ));
+    }
+    flow
+}
+
 /// Runs `f` on the chain there is.
 fn with<R>(f: impl FnOnce(&Gpu, &Kernels, &mut Chain) -> R) -> Option<R> {
     let mut own = lock(&LSFG4);
-    let Lsfg4 { loaded, chain } = &mut *own;
+    let Lsfg4 { loaded, chain, .. } = &mut *own;
     let (gpu, kernels) = loaded.as_ref()?;
     Some(f(gpu, kernels, chain.as_mut()?))
 }

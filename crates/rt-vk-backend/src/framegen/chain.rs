@@ -9,7 +9,7 @@ use super::times::Times;
 use super::vk::*;
 pub use rt_framegen::PN_LSFG_MAX_GENERATIONS as MAX_GENERATED;
 use rt_framegen::dxbc::BindingKind;
-use rt_framegen::lsfg4::{Constants, Format, NOTHING, OUTPUT, Part, Pass, Plan, groups};
+use rt_framegen::lsfg4::{Constants, Format, Measured, NOTHING, OUTPUT, Part, Pass, Plan, groups};
 use std::ptr::null;
 
 /// The phases of all counts of generated frames: 1/2, 1/3, 2/3, 1/4, 2/4, 3/4.
@@ -32,7 +32,7 @@ struct Step {
 
 pub struct Chain {
     plan: Plan,
-    /// The plan's images, then one of zeros and one whose content is lost.
+    /// The plan's images, then one of zeros.
     pictures: Vec<Picture>,
     memory: Vec<u64>,
     constants: u64,
@@ -161,13 +161,12 @@ impl Chain {
 
     fn make_pictures(&mut self, gpu: &Gpu) -> Result<(), i32> {
         let (vk, device) = (&gpu.vk, gpu.device);
-        let one = |format| rt_framegen::lsfg4::Image {
-            size: [1, 1],
-            format,
-        };
         let mut wanted = self.plan.images.clone();
-        // what is read where a pass has nothing, and what is written there
-        wanted.extend([one(Format::Rgba8), one(Format::Rgba8)]);
+        // what is read where a pass has nothing
+        wanted.push(rt_framegen::lsfg4::Image {
+            size: [1, 1],
+            format: Format::Rgba8,
+        });
         let mut places = Vec::new();
         let (mut size, mut types) = (0u64, !0);
         for (n, i) in wanted.iter().enumerate() {
@@ -289,34 +288,34 @@ impl Chain {
             range: size_of::<Constants>() as u64,
         };
         let generated = [0, 0, 1, 0, 1, 2][at];
-        let images: Vec<ImageUse> = kernel
-            .bindings
-            .iter()
-            .map(|b| {
-                let register = b.register as usize;
-                let (ids, none) = match b.kind {
-                    BindingKind::Constants => return ImageUse::default(),
-                    BindingKind::Sampler => {
-                        return ImageUse {
-                            sampler: gpu.samplers[register.min(1)],
-                            ..Default::default()
-                        };
-                    }
-                    BindingKind::Texture => (&pass.reads, self.pictures.len() - 2),
-                    BindingKind::Image => (&pass.writes, self.pictures.len() - 1),
-                };
-                let view = match ids.get(register).copied().unwrap_or(NOTHING) {
-                    NOTHING => self.pictures[none].view,
-                    OUTPUT => self.views[generated],
-                    id => self.pictures[id as usize].view,
-                };
-                ImageUse {
-                    sampler: 0,
-                    view,
-                    layout: LAYOUT_GENERAL,
+        // the plan names an image for every binding a program writes to
+        const NOT_IN_THE_PLAN: i32 = -3;
+        let zeros = self.pictures.len() - 1;
+        let images = kernel.bindings.iter().map(|b| {
+            let register = b.register as usize;
+            let id = match b.kind {
+                BindingKind::Constants => return Ok(ImageUse::default()),
+                BindingKind::Sampler => {
+                    return Ok(ImageUse {
+                        sampler: gpu.samplers[register.min(1)],
+                        ..Default::default()
+                    });
                 }
+                BindingKind::Texture => pass.reads.get(register).copied().unwrap_or(NOTHING),
+                BindingKind::Image => *pass.writes.get(register).ok_or(NOT_IN_THE_PLAN)?,
+            };
+            let view = match id {
+                NOTHING => self.pictures[zeros].view,
+                OUTPUT => self.views[generated],
+                id => self.pictures[id as usize].view,
+            };
+            Ok(ImageUse {
+                sampler: 0,
+                view,
+                layout: LAYOUT_GENERAL,
             })
-            .collect();
+        });
+        let images: Vec<ImageUse> = images.collect::<Result<_, i32>>()?;
         let writes: Vec<WriteSet> = kernel
             .bindings
             .iter()
@@ -342,6 +341,11 @@ impl Chain {
             groups: groups(pass, kernel.group),
             set,
         })
+    }
+
+    /// What the GPU took since this was last asked, once there are enough frames to say it.
+    pub fn measured(&mut self) -> Option<Measured> {
+        self.times.latest.take()
     }
 
     /// The image game frame `count` is copied into, in the general layout.

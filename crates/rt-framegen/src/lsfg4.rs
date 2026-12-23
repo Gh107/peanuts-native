@@ -7,7 +7,7 @@
 //! level), a pair of frames is compared once ([`Plan::compare`]: motion and weights, from the coarsest level to the finest, in
 //! both directions), and each generated frame is one more pass ([`Plan::generate`]).
 
-/// What a pass has at a binding its program does not need here: reads are zero, writes are lost.
+/// What a pass reads where its program has a binding and there is nothing to read: zeros.
 pub const NOTHING: u32 = u32::MAX;
 /// The image a generated frame goes to.
 pub const OUTPUT: u32 = u32::MAX - 1;
@@ -142,10 +142,12 @@ impl Passes<'_> {
             program,
             reads: reads.concat(),
             writes: writes.to_vec(),
+            // an image for writes nobody needs is one texel large
             cover: writes
                 .iter()
-                .find_map(|&i| self.images.get(i as usize))
-                .map_or([0; 2], |i| i.size),
+                .map(|&i| self.images[i as usize].size)
+                .max()
+                .unwrap_or_default(),
             barrier: false,
             part,
         });
@@ -169,7 +171,7 @@ impl Passes<'_> {
             for &i in pass.reads.iter().filter(|&&i| i != NOTHING) {
                 read[i as usize] = read[i as usize].max(ready + 1);
             }
-            for &i in pass.writes.iter().filter(|&&i| i != NOTHING) {
+            for &i in &pass.writes {
                 written[i as usize] = ready + 1;
             }
             timed.push((ready, pass));
@@ -239,6 +241,12 @@ impl Plan {
             })
             .collect();
 
+        // a program writes to every one of its bindings, needed or not. Each pass has an image of its own for that: two
+        // passes beside each other must not write to the same one
+        let mut lost = || images.one([1, 1], Format::Rgba8);
+        let (lost_copy, lost_tail) = (lost(), lost());
+        let lost_smooth: Vec<[u32; 2]> = levels.iter().map(|_| [lost(), lost()]).collect();
+
         let images = images.0;
         let prepare = [0, 1].map(|bank| {
             let mut p = Passes {
@@ -246,11 +254,13 @@ impl Plan {
                 all: Vec::new(),
             };
             // it would write the frame once more, which is here already
-            let mut first = vec![NOTHING];
-            first.extend((0..FIRST_LEVELS).map(|n| levels.get(n).map_or(NOTHING, |l| l.picture)));
+            let mut first = vec![lost_copy];
+            first.extend((0..FIRST_LEVELS).map(|n| levels.get(n).map_or(lost_copy, |l| l.picture)));
             p.add(Part::Pyramid, PYRAMID, &[&[frames[bank]]], &first);
             if count > FIRST_LEVELS {
-                let rest: Vec<u32> = levels[FIRST_LEVELS..].iter().map(|l| l.picture).collect();
+                let rest = (FIRST_LEVELS..MAX_LEVELS)
+                    .map(|n| levels.get(n).map_or(lost_tail, |l| l.picture))
+                    .collect::<Vec<u32>>();
                 let from = levels[FIRST_LEVELS - 1].picture;
                 p.add(Part::Pyramid, PYRAMID_TAIL, &[&[from]], &rest);
                 // its threads run over the picture it reads
@@ -326,7 +336,8 @@ impl Plan {
                     p.add(Part::Motion, 423, &[a], c);
                     p.add(Part::Motion, 424, &[c], d);
                     p.add(Part::Motion, 425, &[d], c);
-                    p.add(Part::Motion, SMOOTH, &[c], a);
+                    let lost = lost_smooth[n][way];
+                    p.add(Part::Motion, SMOOTH, &[c], &[a[0], a[1], lost, lost]);
                     let to = l.weights.map(|w| w[way]);
                     p.add(Part::Motion, 426, &[a, &prior], &to);
                 }
@@ -388,4 +399,74 @@ pub fn groups(pass: &Pass, group: [u32; 3]) -> [u32; 2] {
         [group[0], group[1]]
     };
     [0, 1].map(|i| pass.cover[i].div_ceil(per[i]))
+}
+
+/// Which part of the time between two game frames the GPU may spend on the generated ones.
+const SHARE: f64 = 1.0 / 3.0;
+/// Over its share by this much before a step is taken back: times waver.
+const TOLERANCE: f64 = 1.15;
+const FLOWS: [u32; 4] = [25, 50, 75, 100];
+
+/// What the GPU took: milliseconds for a pair of frames and for each generated frame, and how many of these a pair has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Measured {
+    pub pair_ms: f64,
+    pub each_ms: f64,
+    pub generated: f64,
+}
+
+/// The motion's resolution chosen by what it costs on this device, in this game: the highest that fits its share.
+#[derive(Clone, Copy, Debug)]
+pub struct AutoFlow {
+    step: usize,
+    /// The lowest step that was found to take too long.
+    too_much: usize,
+}
+
+impl Default for AutoFlow {
+    fn default() -> Self {
+        Self {
+            step: 1,
+            too_much: FLOWS.len(),
+        }
+    }
+}
+
+impl AutoFlow {
+    pub fn percent(&self) -> u32 {
+        FLOWS[self.step]
+    }
+
+    /// The pictures have another size: what was too much may fit now.
+    pub fn resized(&mut self) {
+        self.too_much = FLOWS.len();
+    }
+
+    /// Takes a measurement made at [`Self::percent`], with `frame_ms` between two game frames. Whether the choice changed.
+    pub fn measured(&mut self, m: Measured, frame_ms: f64) -> bool {
+        let generated = m.each_ms * m.generated;
+        let share = frame_ms * SHARE;
+        if m.pair_ms + generated > share * TOLERANCE {
+            self.too_much = self.step;
+            let lower = self.step.saturating_sub(1);
+            return std::mem::replace(&mut self.step, lower) != lower;
+        }
+        let next = self.step + 1;
+        if next >= self.too_much {
+            return false;
+        }
+        // a pair costs a fixed part and one that grows with the area: all of it with the area is too high a guess
+        let wider = f64::from(FLOWS[next]) / f64::from(FLOWS[self.step]);
+        let fits = m.pair_ms * wider * wider + generated <= share;
+        if fits {
+            self.step = next;
+        }
+        fits
+    }
+}
+
+/// `flow_percent`, or as much more as pictures of `size` need for the smallest pyramid.
+pub fn flow_for(size: [u32; 2], flow_percent: u32) -> u32 {
+    let short = size[0].min(size[1]).max(1);
+    flow_percent.max((SMALLEST * 100).div_ceil(short)).min(100)
 }

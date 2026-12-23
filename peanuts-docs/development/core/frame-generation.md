@@ -178,7 +178,7 @@ Checked on 2026-12-23 with a player's own DLL on an RTX 3060: every program ran 
 
 ## LSFG 4 (`lsfg4.rs`, `crates/rt-vk-backend/src/framegen`)
 
-`DM_FG_BACKEND=lsfg4` picks it; nothing else does. It is one more backend of `vka_framegen.c` (`vka_fg_lsfg4`, a `vka_fg_backend` made in Rust): the copy of the game frame, the submission, the pacing and the present are the ones every backend has, so its frames are paced by `DM_VK_FG_GRID` like the others.
+`DM_FG_BACKEND=lsfg4` picks it, which is the launcher's choice **LSFG 4**; `auto` never does. The launcher offers of LSFG 4 and LSFG 3.1 what the player's `Lossless.dll` holds (`LosslessDll.java` looks at the resources' IDs). It is one more backend of `vka_framegen.c` (`vka_fg_lsfg4`, a `vka_fg_backend` made in Rust): the copy of the game frame, the submission, the pacing and the present are the ones every backend has, so its frames are paced by `DM_VK_FG_GRID` like the others.
 
 | When | Programs | What |
 |---|---|---|
@@ -194,9 +194,26 @@ Checked on 2026-12-23 with a player's own DLL on an RTX 3060: every program ran 
 - **Pipelines** do not depend on the size. They are made once, on a thread of their own through the replay's pipeline cache; until they are there no frame is generated and nothing waits.
 - **Nothing for nothing.** Eight game frames without a generated one (the panel has no refresh to spare, a pause), and the features are no longer made either. The next pair starts afresh, one generated frame later.
 - **What it needs:** filtered storage images of RGBA8, RG16F, R16F and R8, `shaderStorageImageWriteWithoutFormat`, 1024 threads in a compute group, 12 KiB of shared memory, 8 storage images. `shaderFloat16` is used where it is there. A device or a DLL without them is named in the status line; no other backend takes its place.
+- **Writes nobody needs** go to an image of one texel that each such pass has for itself. Synchronization validation found the first version, where they shared one.
+- **Motion resolution by measured time (`AutoFlow`).** With `DM_LSFG_FLOW=0` LSFG 4 starts at 50 %. After every 64 pairs it goes a step up (25, 50, 75, 100) when the time reckoned for it fits a third of the time between two game frames, and down when the measured one does not; a step that was too much is not tried again at that picture size. A pair costs a fixed part and one that grows with the area, which the measurements below bear out.
+- **`DM_LSFG_FP32`** has it compute with 32 bits, only to compare pictures.
 - **Times.** The GPU's timestamps go into one log line after 64 generated pairs and then now and then: `frame generation: LSFG 4 takes the GPU ... ms for a pair of frames (pyramid, features, motion, merge) and ... ms for each generated frame`.
 
-Measured on 2026-12-23 on an RTX 3060 with a player's own DLL and a made-up scene (a panning ground, two moving shapes, a still bar), 1280x720, 2x: 0.54 ms for the pair and 0.16 ms for the generated frame at 50 % flow. Against the true frames 35.7, 37.8, 38.9 and 39.5 dB at 25, 50, 75 and 100 % flow; showing the old frame again gives 30.1 dB. **Not measured on a phone yet**, and off for that reason.
+Measured on 2026-12-23 on an RTX 3060 with a player's own DLL and a made-up scene (a panning ground, two moving shapes, a still bar), 1280x720, 2x: 0.54 ms for the pair and 0.16 ms for the generated frame at 50 % flow. Against the true frames 35.7, 37.8, 38.9 and 39.5 dB at 25, 50, 75 and 100 % flow; showing the old frame again gives 30.1 dB. With Khronos' synchronization validation on (25, 50 and 100 % flow, 4x): no finding, and findings as soon as one of two barriers tried was left out on purpose.
+
+Measured on 2026-12-23 on an AYN Thor (Adreno 740), the same scene without a game, milliseconds for a pair of frames plus each generated frame:
+
+| Picture, flow | Qualcomm's driver | Turnip T30 |
+|---|---|---|
+| 1280x720, 25 % | 2.08 + 0.48 | 1.94 + 0.25 |
+| 1280x720, 50 % | 3.85 + 0.43 | 4.18 + 0.25 |
+| 1280x720, 75 % | 7.03 + 0.43 | 7.75 + 0.25 |
+| 1920x1080, 25 % | 2.98 + 0.97 | 3.16 + 0.56 |
+| 1920x1080, 50 % | 7.33 + 0.97 | 7.94 + 0.56 |
+| 1920x1080, 75 % | 14.43 + 0.97 | 15.73 + 0.56 |
+| 1280x720, 50 %, 32 bits | 4.11 + 0.43 | 41.02 + 0.25 |
+
+x4 at 1280x720 and 50 % costs the same pair and three generated frames. An RG406V (Mali-G57) cannot run it: the first program works in groups of 1024 threads, the GPU has 512. It is the only one of the 32 that needs more than 256. **Not measured in a game yet.**
 
 ## GPU readiness and 1x1 dummy `VkImageView` fallback
 

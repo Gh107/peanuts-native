@@ -3169,6 +3169,12 @@ bool pn_vkb_rc_find(uint64_t addr, struct PnVkbRcEntry *out);
 void pn_vkb_fg_device(const struct PnVkbFgDevice *device);
 
 /**
+ * The motion's resolution in percent when the player leaves it open: the highest whose measured time fits a third of the
+ * time between two game frames, `frame_s` (0: not known yet). Asked once per game frame.
+ */
+uint32_t pn_vkb_fg_auto_flow(double frame_s);
+
+/**
  * Takes the index buffer of an indexed draw, which the replay found at `at` of `buf`, `run` bytes of it (0 = not placed);
  * what the replay does now, as `PN_VKB_INDEX_*`.
  *

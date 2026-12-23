@@ -163,7 +163,7 @@ static void lsfg4_device(void) {
     const VkPhysicalDeviceLimits *l = &V.props.limits;
     pn_vkb_fg_device(&(PnVkbFgDevice){
         .get_proc = (PnVkbFn (*)(void *, const char *))vk.vkGetDeviceProcAddr, .dll = pn_env_get("DM_LSFG_DLL"),
-        .halves = has.shader_float16, .any_format_writes = has.storage_write_without_format,
+        .halves = has.shader_float16 && !pn_env_get("DM_LSFG_FP32"), .any_format_writes = has.storage_write_without_format,
         .group_threads = l->maxComputeWorkGroupInvocations, .shared_bytes = l->maxComputeSharedMemorySize,
         .storage_images = l->maxPerStageDescriptorStorageImages,
         .uniform_align = l->minUniformBufferOffsetAlignment, .timestamp_ns = l->timestampPeriod,
@@ -385,6 +385,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (vka_hung()) return 0;
     int raw_flow = atomic_load(&g_flow);
     int flow = raw_flow > 0 ? raw_flow : (int)vka_hal_live_lsfg_flow_pct();
+    if (raw_flow <= 0 && F.be == &vka_fg_lsfg4) flow = (int)pn_vkb_fg_auto_flow(F.pacer.smoothed_interval);   // by the time it takes
     if (flow < 25) flow = 25;
     if (flow > 100) flow = 100;
     int on = atomic_load(&g_on) > 0, mult = atomic_load(&g_mult), target = atomic_load(&g_target);

@@ -92,35 +92,43 @@ impl Kernels {
         Ok(kernels)
     }
 
-    /// As many programs with as many bindings as any has, ready.
+    /// Programs with the bindings `plan` uses, ready.
     #[cfg(test)]
-    pub fn pretend() -> Self {
-        let kinds = [
-            (BindingKind::Constants, 1),
-            (BindingKind::Sampler, 2),
-            (BindingKind::Texture, 13),
-            (BindingKind::Image, 8),
-        ];
-        let all = kinds
-            .iter()
-            .flat_map(|&(kind, n)| (0..n).map(move |r| (kind, r)));
-        let bindings: Vec<Binding> = (0..)
-            .zip(all)
-            .map(|(slot, (kind, register))| Binding {
+    pub fn pretend(plan: &rt_framegen::lsfg4::Plan) -> Self {
+        let lists = plan.prepare.iter().chain(&plan.compare).flatten();
+        let passes: Vec<_> = lists.chain(&plan.generate).collect();
+        let one = |id: u32| {
+            let writes = passes.iter().find(|p| p.program == id);
+            let kinds = [
+                (BindingKind::Constants, 1),
+                (BindingKind::Sampler, 2),
+                (BindingKind::Texture, 13),
+                (
+                    BindingKind::Image,
+                    writes.map_or(0, |p| p.writes.len() as u32),
+                ),
+            ];
+            let all = kinds
+                .iter()
+                .flat_map(|&(kind, n)| (0..n).map(move |r| (kind, r)));
+            let named = |(slot, (kind, register))| Binding {
                 slot,
                 kind,
                 register,
-            })
-            .collect();
-        let one = || Kernel {
-            bindings: bindings.clone(),
-            group: [8, 8, 1],
-            set_layout: 1,
-            layout: 1,
-            pipeline: AtomicU64::new(1),
+            };
+            Kernel {
+                bindings: (0..).zip(all).map(named).collect(),
+                group: [8, 8, 1],
+                set_layout: 1,
+                layout: 1,
+                pipeline: AtomicU64::new(1),
+            }
         };
         Self {
-            all: (0..PN_LSFG4_PROGRAMS).map(|_| one()).collect(),
+            all: (PN_LSFG4_FIRST..)
+                .take(PN_LSFG4_PROGRAMS)
+                .map(one)
+                .collect(),
             state: AtomicU8::new(READY),
         }
     }

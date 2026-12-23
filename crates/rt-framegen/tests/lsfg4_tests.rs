@@ -3,7 +3,9 @@
 //! The passes of LSFG 4 for many sizes: what runs side by side never touches the same image, and nothing is read that no
 //! pass has written.
 
-use rt_framegen::lsfg4::{Constants, Format, NOTHING, OUTPUT, Part, Pass, Plan, groups};
+use rt_framegen::lsfg4::{
+    AutoFlow, Constants, Format, Measured, NOTHING, OUTPUT, Part, Pass, Plan, flow_for, groups,
+};
 use std::collections::HashSet;
 
 const SIZES: [[u32; 2]; 5] = [
@@ -32,7 +34,8 @@ fn check(passes: &[Pass], ready: &mut HashSet<u32>) {
             assert!(!writes.contains(&i), "{p:?} reads {i} while it is written");
             reads.insert(i);
         }
-        for i in used(&p.writes) {
+        // one pass may name an image for what nobody needs more than once
+        for i in used(&p.writes).collect::<HashSet<_>>() {
             assert!(!reads.contains(&i), "{p:?} writes {i} while it is read");
             assert!(writes.insert(i), "{p:?} writes {i} beside another pass");
         }
@@ -48,21 +51,20 @@ fn passes_side_by_side_never_share_an_image() {
                 assert!(size[0].min(size[1]) * flow / 100 < 128);
                 continue;
             };
-            // the first frame in bank 0, then two pairs
+            // the first frame in bank 0, then four pairs as one stream: the banks change with every frame, and nothing but
+            // the passes' own barriers stands between two of them
             let mut ready = HashSet::from([plan.frames[0], plan.frames[1], plan.past]);
-            check(&plan.prepare[0], &mut ready);
-            for bank in [1, 0] {
-                check(&plan.prepare[bank], &mut ready);
-                check(&plan.compare[bank], &mut ready);
-                check(&[plan.generate[bank].clone()], &mut ready);
+            let mut stream = plan.prepare[0].clone();
+            for bank in [1, 0, 1, 0] {
+                stream.extend_from_slice(&plan.prepare[bank]);
+                stream.extend_from_slice(&plan.compare[bank]);
+                stream.push(plan.generate[bank].clone());
             }
+            check(&stream, &mut ready);
             for p in plan.prepare.iter().chain(&plan.compare).flatten() {
-                assert!(used(&p.writes).count() > 0 && p.cover[0] > 0);
-                assert!(
-                    used(&p.reads)
-                        .chain(used(&p.writes))
-                        .all(|i| (i as usize) < plan.images.len())
-                );
+                assert!(p.cover[0] > 0 && !p.writes.is_empty() && !p.writes.contains(&NOTHING));
+                let mut ids = used(&p.reads).chain(used(&p.writes));
+                assert!(ids.all(|i| (i as usize) < plan.images.len()));
             }
         }
     }
@@ -122,4 +124,46 @@ fn the_constant_block_is_the_programs() {
     let words: [u32; 8] = unsafe { std::mem::transmute(c) };
     let (scale, phase) = (2f32.to_bits(), 0.25f32.to_bits());
     assert_eq!(words, [0, 0, 0, 0, scale, phase, 0, 0]);
+}
+
+/// Plays `times` (a pair's milliseconds at 25, 50, 75 and 100 %) until the choice stays.
+fn settles(times: [f64; 4], each_ms: f64, generated: f64, frame_ms: f64) -> u32 {
+    let mut auto = AutoFlow::default();
+    for _ in 0..12 {
+        let pair_ms = times[auto.percent() as usize / 25 - 1];
+        let m = Measured {
+            pair_ms,
+            each_ms,
+            generated,
+        };
+        auto.measured(m, frame_ms);
+    }
+    let last = auto.percent();
+    // and it does stay
+    let m = Measured {
+        pair_ms: times[last as usize / 25 - 1],
+        each_ms,
+        generated,
+    };
+    assert!(!auto.measured(m, frame_ms));
+    last
+}
+
+#[test]
+fn the_motion_takes_what_fits_a_third_of_a_frame() {
+    // an AYN Thor (Adreno 740) on 2026-12-23, Turnip T30, at 1280x720 and 1920x1080; 100 % reckoned
+    let (hd, full) = ([1.94, 4.18, 7.75, 13.1], [3.16, 7.94, 15.73, 27.0]);
+    assert_eq!(settles(hd, 0.25, 1.0, 1000.0 / 30.0), 75);
+    assert_eq!(settles(hd, 0.25, 1.0, 1000.0 / 60.0), 50);
+    assert_eq!(settles(full, 0.56, 1.0, 1000.0 / 30.0), 50);
+    assert_eq!(settles(full, 0.56, 1.0, 1000.0 / 60.0), 25);
+    // a fast and a slow GPU
+    assert_eq!(settles(hd.map(|t| t / 8.0), 0.1, 3.0, 1000.0 / 30.0), 100);
+    assert_eq!(settles(hd.map(|t| t * 9.0), 2.0, 1.0, 1000.0 / 30.0), 25);
+
+    // small pictures: no less than the pyramid needs
+    assert_eq!(flow_for([1280, 720], 25), 25);
+    assert_eq!(flow_for([640, 360], 25), 36);
+    assert!(Plan::new([640, 360], flow_for([640, 360], 25)).is_some());
+    assert_eq!(flow_for([100, 60], 25), 100);
 }

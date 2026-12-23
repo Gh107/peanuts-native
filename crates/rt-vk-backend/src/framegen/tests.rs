@@ -244,8 +244,8 @@ fn gpu() -> Gpu {
 #[test]
 fn each_game_frame_records_what_it_needs_and_no_more() {
     let gpu = gpu();
-    let kernels = Kernels::pretend();
     let plan = Plan::new([1280, 720], 50).unwrap();
+    let kernels = Kernels::pretend(&plan);
     let (prepare, compare) = (plan.prepare[0].len() as u32, plan.compare[0].len() as u32);
     let (outputs, views) = ([1, 2, 3], [4, 5, 6]);
     assert_eq!(ALIVE.lock().unwrap().len(), 0);
@@ -253,7 +253,7 @@ fn each_game_frame_records_what_it_needs_and_no_more() {
     let mut chain = Chain::new(&gpu, &kernels, size, 50, outputs, views).unwrap();
     chain.begin(&gpu, std::ptr::null_mut());
     chain.begin(&gpu, std::ptr::null_mut());
-    let images = plan.images.len() as u32 + 2;
+    let images = plan.images.len() as u32 + 1;
     assert_eq!(std::mem::take(&mut *CALLS.lock().unwrap()).clears, images);
 
     let mut frame = |count: u64, wanted: usize| {

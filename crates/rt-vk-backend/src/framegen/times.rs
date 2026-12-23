@@ -4,7 +4,7 @@
 //! and then.
 
 use super::vk::*;
-use rt_framegen::lsfg4::Part;
+use rt_framegen::lsfg4::{Measured, Part};
 use std::ptr::null;
 
 /// The first, then one after each part and each generated frame.
@@ -22,6 +22,10 @@ pub struct Times {
     /// Milliseconds by part for each frame.
     seen: Vec<[f64; 5]>,
     lines: usize,
+    /// Generated frames in the last pair that was measured.
+    generated: usize,
+    /// What the last [`FRAMES`] took, for whoever chooses by it.
+    pub latest: Option<Measured>,
 }
 
 impl Times {
@@ -73,7 +77,8 @@ impl Times {
                     ms[*part as usize] += t[1].saturating_sub(t[0]) as f64 * self.ns / 1e6;
                 }
                 // of the generated frames, one
-                ms[4] /= parts.iter().filter(|p| **p == Part::Generate).count() as f64;
+                self.generated = parts.iter().filter(|p| **p == Part::Generate).count();
+                ms[4] /= self.generated as f64;
                 self.seen.push(ms);
             }
         }
@@ -105,9 +110,6 @@ impl Times {
         }
         self.lines += 1;
         let seen = std::mem::take(&mut self.seen);
-        if self.lines % LINES_APART != 1 {
-            return None;
-        }
         let median = |of: &dyn Fn(&[f64; 5]) -> f64| {
             let mut all: Vec<f64> = seen.iter().map(of).collect();
             all.sort_by(f64::total_cmp);
@@ -115,11 +117,18 @@ impl Times {
         };
         let [pyramid, features, motion, merge, generate] =
             [0, 1, 2, 3, 4].map(|p| median(&|m| m[p]));
-        Some(format!(
-            "frame generation: LSFG 4 takes the GPU {:.2} ms for a pair of frames (pyramid {pyramid:.2}, features \
-             {features:.2}, motion {motion:.2}, merge {merge:.2}) and {generate:.2} ms for each generated frame (medians of \
-             {FRAMES})",
-            median(&|m| m[..4].iter().sum()),
-        ))
+        let pair = median(&|m| m[..4].iter().sum());
+        self.latest = Some(Measured {
+            pair_ms: pair,
+            each_ms: generate,
+            generated: self.generated as f64,
+        });
+        (self.lines % LINES_APART == 1).then(|| {
+            format!(
+                "frame generation: LSFG 4 takes the GPU {pair:.2} ms for a pair of frames (pyramid {pyramid:.2}, \
+                 features {features:.2}, motion {motion:.2}, merge {merge:.2}) and {generate:.2} ms for each generated \
+                 frame (medians of {FRAMES})"
+            )
+        })
     }
 }
