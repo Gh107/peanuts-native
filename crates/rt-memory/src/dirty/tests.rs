@@ -7,7 +7,7 @@ use super::*;
 use std::cell::{Cell, RefCell};
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Once, mpsc};
+use std::sync::{Mutex, MutexGuard, Once, PoisonError, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -158,15 +158,32 @@ impl Memory {
     }
 }
 
+/// The range of the pool that starts there. Where pools share a page, [`find`] gives the one whose slot comes first, and which slot
+/// a pool gets depends on the pools other tests have ended.
+fn range_of(pool: *const c_void) -> &'static Range {
+    find_range(|r| r.live.load(SeqCst) && r.pool.load(Relaxed) == pool.addr()).unwrap()
+}
+
 impl Drop for Memory {
     fn drop(&mut self) {
         pn_mem_dirty_remove(self.at.cast(), self.pages * page());
+        // The next test's memory may be at the same place.
+        let (at, end) = (self.page(0).addr(), self.page(self.pages).addr());
+        let left = find_range(|r| r.live.load(SeqCst) && r.base() < end && at < r.end());
+        assert!(thread::panicking() || left.is_none(), "a pool is left");
         // SAFETY: nobody uses it any more.
         unsafe { libc::munmap(self.at.cast(), self.pages * page()) };
     }
 }
 
+/// The failures are counted for the process: whoever makes some, or reads the count twice, does it alone.
+fn failures() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn failing<T>(how: Fail, protection: c_int, run: impl FnOnce() -> T) -> T {
+    let _alone = failures();
     FAIL.set((how, protection));
     let made = run();
     FAIL.set((Fail::Nothing, 0));
@@ -345,6 +362,7 @@ fn pools_that_share_a_page_are_released_and_ended_apart() {
     assert!(!pn_mem_dirty_span(a, size - 1024).is_null());
     assert!(pn_mem_dirty_span(b, texture).is_null());
     assert!(written(pn_mem_dirty_now()), "not tracked");
+    pn_mem_dirty_remove(a, size - 1024);
 }
 
 #[test]
@@ -389,7 +407,7 @@ fn a_page_released_while_its_pool_ends_is_not_handed_over() {
     let size = half + page();
     pn_mem_dirty_add(first, half);
     pn_mem_dirty_add(other, size);
-    let ranges = [(first, half), (other, size)].map(|(at, n)| find(at.addr(), n).unwrap());
+    let ranges = [first, other].map(|pool| range_of(pool));
     pn_mem_dirty_protect(other, size);
     assert_eq!(ranges.map(|r| r.state(0)), [NONE, PROTECTED]);
     // Another thread's release made the page writable, and has not come to this range yet.
@@ -435,15 +453,14 @@ fn an_old_pools_end_leaves_the_new_one_over_its_memory() {
         let m = Memory::new(8);
         let of = |pages: usize| (m.at.cast::<c_void>(), pages * page());
         pn_mem_dirty_add(of(old).0, of(old).1);
-        let before = m.protect(0, 2);
+        let (before, old_range) = (m.protect(0, 2), m.range());
         pn_mem_dirty_add(of(new).0, of(new).1);
-        // Tracked by the old pool's range, as that is found first.
+        // Tracked by the range that is found first: the old pool's, unless a slot before it came free just now.
+        let by_old = ptr::eq(m.range(), old_range);
         let during = m.protect(0, 4);
         pn_mem_dirty_remove(of(old).0, of(old).1);
-        assert!(
-            m.since(0, 2, before) && m.since(0, 4, during),
-            "uploaded once more"
-        );
+        assert!(m.since(0, 2, before), "uploaded once more");
+        assert!(!by_old || m.since(0, 4, during), "uploaded once more");
         let range = m.range();
         assert_eq!(
             range.end() - range.base(),
@@ -544,6 +561,7 @@ fn the_report_names_a_pages_state_and_cuts_at_the_buffers_end() {
             .unwrap()
             .to_owned()
     };
+    let _no_more = failures();
     let whole = text(700);
     assert!(
         whole.contains("(live, ") && whole.contains("3 pages: 2 protected, 1 writable, 0 busy")
