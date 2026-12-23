@@ -3,56 +3,7 @@
 //! Rewrite sampled-image arrays indexed via UBO handle tables to read through the texture pool
 //! (`vka_spv_table_pool` in `engine/gfx/vk_android/vka_spvpatch.c`).
 
-
-
-const OP_EXTENSION: u32 = 10;
-const OP_EXT_INST_IMPORT: u32 = 11;
-const OP_EXT_INST: u32 = 12;
-const OP_ENTRY_POINT: u32 = 15;
-const OP_CAPABILITY: u32 = 17;
-const OP_TYPE_INT: u32 = 21;
-const OP_TYPE_FLOAT: u32 = 22;
-const OP_TYPE_VECTOR: u32 = 23;
-const OP_TYPE_SAMPLER: u32 = 26;
-const OP_TYPE_SAMPLED_IMAGE: u32 = 27;
-const OP_TYPE_ARRAY: u32 = 28;
-const OP_TYPE_RUNTIME_ARRAY: u32 = 29;
-const OP_TYPE_STRUCT: u32 = 30;
-const OP_TYPE_POINTER: u32 = 32;
-const OP_CONSTANT: u32 = 43;
-const OP_FUNCTION: u32 = 54;
-const OP_VARIABLE: u32 = 59;
-const OP_LOAD: u32 = 61;
-const OP_STORE: u32 = 62;
-const OP_ACCESS_CHAIN: u32 = 65;
-const OP_DECORATE: u32 = 71;
-const OP_MEMBER_DECORATE: u32 = 72;
-const OP_DECORATION_GROUP: u32 = 73;
-const OP_GROUP_DECORATE: u32 = 74;
-const OP_GROUP_MEMBER_DECORATE: u32 = 75;
-const OP_SAMPLED_IMAGE: u32 = 86;
-const OP_BITCAST: u32 = 124;
-const OP_IADD: u32 = 128;
-const OP_SHIFT_RIGHT_LOGICAL: u32 = 194;
-const OP_SHIFT_LEFT_LOGICAL: u32 = 196;
-const OP_BITWISE_AND: u32 = 199;
-const OP_LOOP_MERGE: u32 = 246;
-const OP_SELECTION_MERGE: u32 = 247;
-const OP_BRANCH_CONDITIONAL: u32 = 250;
-const OP_SWITCH: u32 = 251;
-const OP_DECORATE_ID: u32 = 332;
-const OP_DECORATE_STRING: u32 = 5632;
-const OP_MEMBER_DECORATE_STRING: u32 = 5633;
-
-const GLSL_UMIN: u32 = 38;
-const CAP_SHADER_NON_UNIFORM: u32 = 5301;
-const CAP_RUNTIME_DESCRIPTOR_ARRAY: u32 = 5302;
-const CAP_SAMPLED_IMAGE_ARRAY_NON_UNIFORM: u32 = 5307;
-const DEC_BINDING: u32 = 33;
-const DEC_DESCRIPTOR_SET: u32 = 34;
-const DEC_NON_UNIFORM: u32 = 5300;
-const SC_UNIFORM_CONSTANT: u32 = 0;
-const SC_UNIFORM: u32 = 2;
+use crate::spv::*;
 
 const TP_MAX: usize = 16;
 

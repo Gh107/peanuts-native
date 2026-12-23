@@ -5,10 +5,8 @@
 //! result is the same wherever the driver interpolates right.
 
 use crate::operands::instructions;
+use crate::spv::*;
 
-const OP_FUNCTION: u32 = 54;
-const OP_VARIABLE: u32 = 59;
-const OP_DECORATE: u32 = 71;
 const LOCATION: u32 = 30;
 const CENTROID: u32 = 16;
 const INPUT: u32 = 1;

@@ -13,61 +13,13 @@
 //! capabilities and dead built-in declarations are removed when no unrewritten
 //! subgroup operations or built-ins remain.
 
-
-
-const SPV_MAGIC: u32 = 0x0723_0203;
-
-const OP_NAME: u32 = 5;
-const OP_ENTRY_POINT: u32 = 15;
-const OP_CAPABILITY: u32 = 17;
-const OP_TYPE_BOOL: u32 = 20;
-const OP_TYPE_INT: u32 = 21;
-const OP_TYPE_VECTOR: u32 = 23;
-const OP_CONSTANT_TRUE: u32 = 41;
-const OP_CONSTANT: u32 = 43;
-const OP_CONSTANT_COMPOSITE: u32 = 44;
-const OP_FUNCTION: u32 = 54;
-const OP_VARIABLE: u32 = 59;
-const OP_LOAD: u32 = 61;
-const OP_ACCESS_CHAIN: u32 = 65;
-const OP_IN_BOUNDS_ACCESS_CHAIN: u32 = 66;
-const OP_DECORATE: u32 = 71;
-const OP_COMPOSITE_CONSTRUCT: u32 = 80;
-const OP_COPY_OBJECT: u32 = 83;
-const OP_SELECT: u32 = 169;
-const OP_DECORATE_ID: u32 = 332;
-const OP_GNU_ELECT: u32 = 333;
-const OP_GNU_ALL: u32 = 334;
-const OP_GNU_ANY: u32 = 335;
-const OP_GNU_ALL_EQUAL: u32 = 336;
-const OP_GNU_BROADCAST: u32 = 337;
-const OP_GNU_BROADCAST_FIRST: u32 = 338;
-const OP_GNU_BALLOT: u32 = 339;
-const OP_GNU_SHUFFLE: u32 = 345;
-const OP_GNU_SHUFFLE_XOR: u32 = 346;
-const OP_GNU_SHUFFLE_UP: u32 = 347;
-const OP_GNU_SHUFFLE_DOWN: u32 = 348;
-const OP_DECORATE_STRING: u32 = 5632;
-
-const CAP_GROUP_NON_UNIFORM: u32 = 61;
-const CAP_GROUP_NON_UNIFORM_QUAD: u32 = 68;
-
-const DEC_BUILTIN: u32 = 11;
-const BI_SUBGROUP_SIZE: u32 = 36;
-const BI_SUBGROUP_MAX_SIZE: u32 = 37;
-const BI_SUBGROUP_ID: u32 = 40;
-const BI_SUBGROUP_LOCAL_INVOCATION_ID: u32 = 41;
-const BI_EQ: u32 = 4416;
-const BI_GE: u32 = 4417;
-const BI_GT: u32 = 4418;
-const BI_LE: u32 = 4419;
-const BI_LT: u32 = 4420;
+use crate::spv::*;
 
 /// 1 = value 0 (id, lt, gt), 2 = value 1 (size, eq, le, ge), 0 = not a rewritten subgroup built-in.
 fn bi_kind(b: u32) -> u8 {
     match b {
-        BI_SUBGROUP_LOCAL_INVOCATION_ID | BI_LT | BI_GT => 1,
-        BI_SUBGROUP_SIZE | BI_EQ | BI_LE | BI_GE => 2,
+        BI_SUBGROUP_LOCAL_INVOCATION_ID | BI_SUBGROUP_LT_MASK | BI_GT => 1,
+        BI_SUBGROUP_SIZE | BI_SUBGROUP_EQ_MASK | BI_LE | BI_GE => 2,
         _ => 0,
     }
 }
@@ -104,7 +56,7 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
             let k = bi_kind(w[i + 3]);
             if k != 0 {
                 // Bit 2 marks a vec4 mask built-in.
-                bi[w[i + 1] as usize] = k | if w[i + 3] >= BI_EQ { 4 } else { 0 };
+                bi[w[i + 1] as usize] = k | if w[i + 3] >= BI_SUBGROUP_EQ_MASK { 4 } else { 0 };
             } else if (BI_SUBGROUP_MAX_SIZE..=BI_SUBGROUP_ID).contains(&w[i + 3]) {
                 keep_sg = true;
             }

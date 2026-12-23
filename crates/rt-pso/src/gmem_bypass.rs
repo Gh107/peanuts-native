@@ -3,21 +3,7 @@
 //! Bypass bogus non-c0 uniform-buffer bounds checks before `GMEM_MAP` fallback
 //! (`vka_spv_gmem_bypass` in `engine/gfx/vk_android/vka_spvpatch.c`).
 
-const OP_ENTRY_POINT: u32 = 15;
-const OP_TYPE_BOOL: u32 = 20;
-const OP_CONSTANT_FALSE: u32 = 42;
-const OP_FUNCTION: u32 = 54;
-const OP_FUNCTION_END: u32 = 56;
-const OP_FUNCTION_CALL: u32 = 57;
-const OP_VARIABLE: u32 = 59;
-const OP_ACCESS_CHAIN: u32 = 65;
-const OP_IN_BOUNDS_ACCESS_CHAIN: u32 = 66;
-const OP_DECORATE: u32 = 71;
-const OP_LABEL: u32 = 248;
-const OP_BRANCH_CONDITIONAL: u32 = 250;
-
-const DEC_BINDING: u32 = 33;
-const DEC_DESC_SET: u32 = 34;
+use crate::spv::*;
 
 /// Rewrite conditional branches inside non-entry helper functions that call a `GMEM_MAP` helper,
 /// forcing checks that inspect a `cbuf_mask` variable and branch to an `sbuf_ubo_mask` hit block
@@ -72,7 +58,7 @@ pub fn gmem_bypass(
         } else if op == OP_DECORATE && len >= 4 && ins[1] < bound {
             if ins[2] == DEC_BINDING {
                 bind_of[ins[1] as usize] = ins[3];
-            } else if ins[2] == DEC_DESC_SET {
+            } else if ins[2] == DEC_DESCRIPTOR_SET {
                 set_of[ins[1] as usize] = ins[3];
             }
         } else if op == OP_TYPE_BOOL && len == 2 {

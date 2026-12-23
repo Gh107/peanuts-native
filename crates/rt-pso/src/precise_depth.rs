@@ -8,23 +8,8 @@
 //! selects and phis; each FAdd, FSub, FMul, FDiv and GLSL Fma in it without NoContraction gets one, inserted before
 //! the FragDepth BuiltIn decoration, in the order found.
 
-const OP_EXT_INST_IMPORT: u32 = 11;
-const OP_EXT_INST: u32 = 12;
-const OP_FUNCTION: u32 = 54;
-const OP_STORE: u32 = 62;
-const OP_DECORATE: u32 = 71;
-const OP_COPY_OBJECT: u32 = 83;
-const OP_F_NEGATE: u32 = 127;
-const OP_F_ADD: u32 = 129;
-const OP_F_SUB: u32 = 131;
-const OP_F_MUL: u32 = 133;
-const OP_F_DIV: u32 = 136;
-const OP_SELECT: u32 = 169;
-const OP_PHI: u32 = 245;
-const DEC_BUILTIN: u32 = 11;
-const DEC_NO_CONTRACTION: u32 = 42;
-const BI_FRAG_DEPTH: u32 = 22;
-const GLSL_FMA: u32 = 50;
+use crate::spv::*;
+
 /// The C rewrite leaves a module with a larger id bound alone.
 const MAX_BOUND: u32 = 0x3f_ffff;
 
@@ -99,7 +84,7 @@ pub fn precise_depth(w: &[u32]) -> Option<Vec<u32>> {
             queue.push(w[i + 2]);
         }
         let (first, stride, arithmetic) = match op {
-            OP_F_ADD | OP_F_SUB | OP_F_MUL | OP_F_DIV if len == 5 => (3, 1, true),
+            OP_F_ADD | OP_F_SUB | OP_FMUL | OP_F_DIV if len == 5 => (3, 1, true),
             OP_EXT_INST if len == 8 && glsl != 0 && w[i + 3] == glsl && w[i + 4] == GLSL_FMA => {
                 (5, 1, true)
             }

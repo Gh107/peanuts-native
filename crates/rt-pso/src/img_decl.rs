@@ -11,6 +11,7 @@
 //! Allies' ground decals blended into G-buffer texels read that way and stored black
 //! (games/01007E3006DDA000/README.md).
 
+use crate::spv::*;
 use crate::{operands::instructions, words::table};
 
 /// The most images one shader's [`PnPsoImgDecl`] holds.
@@ -18,12 +19,6 @@ pub const PN_PSO_IMG_DECL_MAX: usize = 16;
 
 const SPIRV_MAGIC: u32 = 0x0723_0203;
 const MAX_BOUND: u32 = 1 << 22;
-const OP_TYPE_IMAGE: u32 = 25;
-const OP_TYPE_POINTER: u32 = 32;
-const OP_VARIABLE: u32 = 59;
-const OP_DECORATE: u32 = 71;
-const DEC_BINDING: u32 = 33;
-const DEC_DESCRIPTOR_SET: u32 = 34;
 /// OpTypeImage's Sampled operand of a storage image.
 const SAMPLED_STORAGE: u32 = 2;
 

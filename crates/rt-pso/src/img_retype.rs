@@ -10,54 +10,7 @@
 //! int image types and inserts `OpBitcast` around texel reads and writes so the
 //! raw 32-bit register bits pass through unchanged.
 
-
-
-const SPV_MAGIC: u32 = 0x0723_0203;
-
-const OP_UNDEF: u32 = 1;
-const OP_NAME: u32 = 5;
-const OP_MEMBER_NAME: u32 = 6;
-const OP_EXT_INST: u32 = 12;
-const OP_ENTRY_POINT: u32 = 15;
-const OP_TYPE_INT: u32 = 21;
-const OP_TYPE_FLOAT: u32 = 22;
-const OP_TYPE_VECTOR: u32 = 23;
-const OP_TYPE_IMAGE: u32 = 25;
-const OP_TYPE_SAMPLED_IMAGE: u32 = 27;
-const OP_TYPE_POINTER: u32 = 32;
-const OP_CONSTANT: u32 = 43;
-const OP_CONSTANT_COMPOSITE: u32 = 44;
-const OP_CONSTANT_NULL: u32 = 46;
-const OP_FUNCTION: u32 = 54;
-const OP_VARIABLE: u32 = 59;
-const OP_LOAD: u32 = 61;
-const OP_STORE: u32 = 62;
-const OP_DECORATE: u32 = 71;
-const OP_MEMBER_DECORATE: u32 = 72;
-const OP_COPY_OBJECT: u32 = 83;
-const OP_SAMPLED_IMAGE: u32 = 86;
-const OP_IMAGE_SAMPLE_IMPLICIT_LOD: u32 = 87;
-const OP_IMAGE_SAMPLE_EXPLICIT_LOD: u32 = 88;
-const OP_IMAGE_SAMPLE_PROJ_IMPLICIT_LOD: u32 = 91;
-const OP_IMAGE_SAMPLE_PROJ_EXPLICIT_LOD: u32 = 92;
-const OP_IMAGE_FETCH: u32 = 95;
-const OP_IMAGE_GATHER: u32 = 96;
-const OP_IMAGE_READ: u32 = 98;
-const OP_IMAGE_WRITE: u32 = 99;
-const OP_IMAGE: u32 = 100;
-const OP_IMAGE_QUERY_SIZE_LOD: u32 = 103;
-const OP_IMAGE_QUERY_SIZE: u32 = 104;
-const OP_IMAGE_QUERY_LOD: u32 = 105;
-const OP_IMAGE_QUERY_LEVELS: u32 = 106;
-const OP_IMAGE_QUERY_SAMPLES: u32 = 107;
-const OP_BITCAST: u32 = 124;
-const OP_DECORATE_ID: u32 = 332;
-const OP_DECORATE_STRING: u32 = 5632;
-const OP_MEMBER_DECORATE_STRING: u32 = 5633;
-
-const DEC_BINDING: u32 = 33;
-const DEC_DESCRIPTOR_SET: u32 = 34;
-const SC_UNIFORM_CONSTANT: u32 = 0;
+use crate::spv::*;
 
 const MAX_IMG: usize = 16;
 const MAX_V: usize = 64;

@@ -4,7 +4,7 @@
 //! `OpCapability` instructions right after the header, read until the first other or malformed instruction. Like the C
 //! function it does not check the magic number.
 
-const OP_CAPABILITY: u32 = 17;
+use crate::spv::*;
 
 /// True when one of the module's leading `OpCapability` instructions names `cap`.
 pub fn has_cap(w: &[u32], cap: u32) -> bool {

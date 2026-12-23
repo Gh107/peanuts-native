@@ -3,52 +3,7 @@
 //! Retype integer storage images bound to float textures (`vka_spv_img_floatize` in
 //! `engine/gfx/vk_android/vka_spvpatch.c`).
 
-
-
-const OP_NAME: u32 = 5;
-const OP_MEMBER_NAME: u32 = 6;
-const OP_EXT_INST_IMPORT: u32 = 11;
-const OP_EXT_INST: u32 = 12;
-const OP_ENTRY_POINT: u32 = 15;
-const OP_CAPABILITY: u32 = 17;
-const OP_TYPE_INT: u32 = 21;
-const OP_TYPE_FLOAT: u32 = 22;
-const OP_TYPE_VECTOR: u32 = 23;
-const OP_TYPE_IMAGE: u32 = 25;
-const OP_TYPE_POINTER: u32 = 32;
-const OP_FUNCTION: u32 = 54;
-const OP_VARIABLE: u32 = 59;
-const OP_LOAD: u32 = 61;
-const OP_STORE: u32 = 62;
-const OP_DECORATE: u32 = 71;
-const OP_MEMBER_DECORATE: u32 = 72;
-const OP_VECTOR_SHUFFLE: u32 = 79;
-const OP_COMPOSITE_CONSTRUCT: u32 = 80;
-const OP_COMPOSITE_EXTRACT: u32 = 81;
-const OP_COPY_OBJECT: u32 = 83;
-const OP_IMAGE_READ: u32 = 98;
-const OP_IMAGE_WRITE: u32 = 99;
-const OP_IMAGE_QUERY_SIZE_LOD: u32 = 103;
-const OP_IMAGE_QUERY_SIZE: u32 = 104;
-const OP_BITCAST: u32 = 124;
-const OP_DECORATE_ID: u32 = 332;
-const OP_DECORATE_STRING: u32 = 5632;
-const OP_MEMBER_DECORATE_STRING: u32 = 5633;
-
-const SC_UNIFORM_CONSTANT: u32 = 0;
-const DEC_BINDING: u32 = 33;
-const DEC_DESCRIPTOR_SET: u32 = 34;
-
-const CAP_READ_NO_FMT: u32 = 55;
-const CAP_WRITE_NO_FMT: u32 = 56;
-const GLSL_PACK_HALF_2X16: u32 = 58;
-const GLSL_UNPACK_HALF_2X16: u32 = 62;
-
-const FMT_UNKNOWN: u32 = 0;
-const FMT_R32I: u32 = 24;
-const FMT_RG32I: u32 = 25;
-const FMT_R32UI: u32 = 33;
-const FMT_RG32UI: u32 = 35;
+use crate::spv::*;
 
 const MAX_IMG: usize = 16;
 const MAX_V: usize = 16;

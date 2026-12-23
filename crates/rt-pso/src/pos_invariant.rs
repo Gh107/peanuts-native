@@ -10,13 +10,8 @@
 //! member, gets `Invariant` next to that decoration; an input one (a later stage's `gl_in`) gets it too, which
 //! changes nothing there (GLSL's rule for invariant inputs).
 
+use crate::spv::*;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-const OP_DECORATE: u32 = 71;
-const OP_MEMBER_DECORATE: u32 = 72;
-const DEC_BUILTIN: u32 = 11;
-const DEC_INVARIANT: u32 = 18;
-const BI_POSITION: u32 = 0;
 
 static MADE: AtomicU64 = AtomicU64::new(0);
 

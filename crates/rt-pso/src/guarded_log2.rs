@@ -11,23 +11,9 @@
 //! Only a `log2` whose value, through multiplies, reaches nothing but conditional blocks and an `exp2` in one of them is
 //! rewritten. Any other keeps its NaN: a guest may use it (`min(NaN, 1)` is 1, `min(0, 1)` is 0).
 
+use crate::spv::*;
 use std::collections::{HashMap, HashSet};
 
-const OP_EXT_INST_IMPORT: u32 = 11;
-const OP_EXT_INST: u32 = 12;
-const OP_TYPE_FLOAT: u32 = 22;
-const OP_CONSTANT: u32 = 43;
-const OP_FUNCTION: u32 = 54;
-const OP_FMUL: u32 = 133;
-const OP_LOOP_MERGE: u32 = 246;
-const OP_SELECTION_MERGE: u32 = 247;
-const OP_LABEL: u32 = 248;
-const OP_BRANCH: u32 = 249;
-const OP_BRANCH_CONDITIONAL: u32 = 250;
-const OP_SWITCH: u32 = 251;
-const GLSL_EXP2: u32 = 29;
-const GLSL_LOG2: u32 = 30;
-const GLSL_NMAX: u32 = 80;
 /// The Vulkan limit on a module's id bound.
 const MAX_BOUND: u32 = 0x3f_ffff;
 

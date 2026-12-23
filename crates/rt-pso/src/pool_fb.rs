@@ -18,88 +18,14 @@
 //! The words are walked as the C function walks them, so any input, malformed included, gives the same words, the
 //! same counts and the same refusal text.
 
+use crate::spv::*;
+
 /// The device has vertexPipelineStoresAndAtomics: vertex, tessellation and geometry modules may take the code
 /// (`VKA_PFB_VTX_STORES`).
 pub const PN_PSO_PFB_VTX_STORES: u32 = 1;
 /// A pixel shader whose tests give the same result early gets EarlyFragmentTests (`VKA_PFB_EARLY`).
 pub const PN_PSO_PFB_EARLY: u32 = 2;
 
-const OP_UNDEF: u32 = 1;
-const OP_LINE: u32 = 8;
-const OP_ENTRY_POINT: u32 = 15;
-const OP_EXECUTION_MODE: u32 = 16;
-const OP_TYPE_BOOL: u32 = 20;
-const OP_TYPE_INT: u32 = 21;
-const OP_TYPE_FLOAT: u32 = 22;
-const OP_TYPE_VECTOR: u32 = 23;
-const OP_TYPE_MATRIX: u32 = 24;
-const OP_TYPE_ARRAY: u32 = 28;
-const OP_TYPE_RUNTIME_ARRAY: u32 = 29;
-const OP_TYPE_STRUCT: u32 = 30;
-const OP_TYPE_POINTER: u32 = 32;
-const OP_TYPE_FORWARD_POINTER: u32 = 39;
-const OP_CONSTANT: u32 = 43;
-const OP_CONSTANT_NULL: u32 = 46;
-const OP_SPEC_CONSTANT: u32 = 50;
-const OP_SPEC_CONSTANT_OP: u32 = 52;
-const OP_FUNCTION: u32 = 54;
-const OP_FUNCTION_END: u32 = 56;
-const OP_VARIABLE: u32 = 59;
-const OP_LOAD: u32 = 61;
-const OP_STORE: u32 = 62;
-const OP_COPY_MEMORY: u32 = 63;
-const OP_COPY_MEMORY_SIZED: u32 = 64;
-const OP_ACCESS_CHAIN: u32 = 65;
-const OP_IN_BOUNDS_ACCESS_CHAIN: u32 = 66;
-const OP_COMPOSITE_EXTRACT: u32 = 81;
-const OP_DECORATE: u32 = 71;
-const OP_MEMBER_DECORATE: u32 = 72;
-const OP_IMAGE_WRITE: u32 = 99;
-const OP_BITCAST: u32 = 124;
-const OP_I_ADD: u32 = 128;
-const OP_I_SUB: u32 = 130;
-const OP_SELECT: u32 = 169;
-const OP_I_EQUAL: u32 = 170;
-const OP_I_NOT_EQUAL: u32 = 171;
-const OP_SHIFT_RIGHT_LOGICAL: u32 = 194;
-const OP_SHIFT_LEFT_LOGICAL: u32 = 196;
-const OP_BITWISE_AND: u32 = 199;
-const OP_ATOMIC_STORE: u32 = 228;
-const OP_ATOMIC_OR: u32 = 241;
-const OP_PHI: u32 = 245;
-const OP_LOOP_MERGE: u32 = 246;
-const OP_SELECTION_MERGE: u32 = 247;
-const OP_LABEL: u32 = 248;
-const OP_BRANCH: u32 = 249;
-const OP_BRANCH_CONDITIONAL: u32 = 250;
-const OP_SWITCH: u32 = 251;
-const OP_KILL: u32 = 252;
-const OP_NO_LINE: u32 = 317;
-const OP_TERMINATE_INVOCATION: u32 = 4416;
-const OP_DEMOTE: u32 = 5380;
-const DEC_SPEC_ID: u32 = 1;
-const DEC_BLOCK: u32 = 2;
-const DEC_BUFFER_BLOCK: u32 = 3;
-const DEC_ARRAY_STRIDE: u32 = 6;
-const DEC_BUILTIN: u32 = 11;
-const DEC_FLAT: u32 = 14;
-const DEC_LOCATION: u32 = 30;
-const DEC_BINDING: u32 = 33;
-const DEC_DESCRIPTOR_SET: u32 = 34;
-const DEC_OFFSET: u32 = 35;
-const SC_INPUT: u32 = 1;
-const SC_UNIFORM: u32 = 2;
-const SC_OUTPUT: u32 = 3;
-const SC_IMAGE: u32 = 11;
-const SC_STORAGE_BUFFER: u32 = 12;
-const SC_PHYSICAL_STORAGE_BUFFER: u32 = 5349;
-const EM_EARLY_FRAGMENT_TESTS: u32 = 9;
-const EM_DEPTH_REPLACING: u32 = 12;
-const BI_SAMPLE_MASK: u32 = 20;
-const BI_FRAG_DEPTH: u32 = 22;
-const BI_STENCIL_REF: u32 = 5014;
-const MODEL_VERTEX: u32 = 0;
-const MODEL_FRAGMENT: u32 = 4;
 const OOM: &str = "out of memory";
 
 /// Where the pool and the bitmap are, and what the device and pipeline allow.
@@ -307,7 +233,10 @@ fn pass(
         }
         if first_fn < nw {
             // a function's body
-            if matches!(op, OP_KILL | OP_TERMINATE_INVOCATION | OP_DEMOTE) {
+            if matches!(
+                op,
+                OP_KILL | OP_TERMINATE_INVOCATION | OP_DEMOTE_TO_HELPER_INVOCATION
+            ) {
                 kill += 1;
             }
             if op == OP_IMAGE_WRITE {
@@ -1236,7 +1165,7 @@ pub fn relay_vertex(
                         m,
                         iu,
                         c[4],
-                        (5 << 16) | OP_I_ADD,
+                        (5 << 16) | OP_IADD,
                         t_u32,
                         v,
                         m,

@@ -5,12 +5,7 @@
 //! Index decoration, moves to Location 0, Index 1. The words are walked as the C function walks them, so a module
 //! is refused with the same text.
 
-const OP_FUNCTION: u32 = 54;
-const OP_VARIABLE: u32 = 59;
-const OP_DECORATE: u32 = 71;
-const DEC_LOCATION: u32 = 30;
-const DEC_INDEX: u32 = 32;
-const SC_OUTPUT: u32 = 3;
+use crate::spv::*;
 
 /// The rewritten module (4 words longer than `w`), or why it was refused.
 pub fn dual_src(w: &[u32]) -> Result<Vec<u32>, String> {

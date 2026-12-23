@@ -4,11 +4,7 @@
 //! `engine/gfx/vk_android/vka_spvpatch.c`): a `BuiltIn NumSubgroups` or `BuiltIn SubgroupId` decoration before the first
 //! function. Walked as the C function walks it.
 
-const OP_FUNCTION: u32 = 54;
-const OP_DECORATE: u32 = 71;
-const DEC_BUILTIN: u32 = 11;
-const BI_NUM_SUBGROUPS: u32 = 38;
-const BI_SUBGROUP_ID: u32 = 40;
+use crate::spv::*;
 
 /// True when the module reads `NumSubgroups` or `SubgroupId`; false otherwise and for words that are not a module.
 pub fn subgroup_rows(w: &[u32]) -> bool {

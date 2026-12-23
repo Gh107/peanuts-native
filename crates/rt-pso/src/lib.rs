@@ -57,6 +57,7 @@ pub mod set_layout;
 mod shader_library;
 pub mod shard_idx;
 pub mod spec_freeze;
+mod spv;
 pub mod stamp;
 pub mod subgroup_rows;
 pub mod subgroup_single;

@@ -7,30 +7,8 @@
 //! locations in bits 16-31 of the masks. Any other use of such a variable or chain refuses the module. The words are
 //! walked as the C function walks them, and a module it refuses is refused with the same text.
 
-use crate::words::{OP_SWITCH, switch_words};
-
-const OP_NAME: u32 = 5;
-const OP_MEMBER_NAME: u32 = 6;
-const OP_ENTRY_POINT: u32 = 15;
-const OP_TYPE_INT: u32 = 21;
-const OP_TYPE_FLOAT: u32 = 22;
-const OP_TYPE_VECTOR: u32 = 23;
-const OP_TYPE_POINTER: u32 = 32;
-const OP_FUNCTION: u32 = 54;
-const OP_VARIABLE: u32 = 59;
-const OP_LOAD: u32 = 61;
-const OP_ACCESS_CHAIN: u32 = 65;
-const OP_IN_BOUNDS_ACCESS_CHAIN: u32 = 66;
-const OP_DECORATE: u32 = 71;
-const OP_MEMBER_DECORATE: u32 = 72;
-const OP_CONVERT_S_TO_F: u32 = 111;
-const OP_CONVERT_U_TO_F: u32 = 112;
-const OP_BITCAST: u32 = 124;
-const OP_DECORATE_ID: u32 = 332;
-const OP_DECORATE_STRING: u32 = 5632;
-const OP_MEMBER_DECORATE_STRING: u32 = 5633;
-const DEC_LOCATION: u32 = 30;
-const SC_INPUT: u32 = 1;
+use crate::spv::*;
+use crate::words::switch_words;
 
 /// `printf("%#x")`: `0x` before a nonzero value, a bare 0.
 fn alt_hex(v: u32) -> String {

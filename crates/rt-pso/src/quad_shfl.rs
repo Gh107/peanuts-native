@@ -3,24 +3,7 @@
 //! Rewrite in-quad warp shuffles to quad swaps and broadcasts (`vka_spv_quad_shfl` in
 //! `engine/gfx/vk_android/vka_spvpatch.c`).
 
-
-
-const OP_CAPABILITY: u32 = 17;
-const OP_TYPE_INT: u32 = 21;
-const OP_TYPE_POINTER: u32 = 32;
-const OP_CONSTANT: u32 = 43;
-const OP_FUNCTION: u32 = 54;
-const OP_FUNCTION_PARAMETER: u32 = 55;
-const OP_FUNCTION_END: u32 = 56;
-const OP_FUNCTION_CALL: u32 = 57;
-const OP_STORE: u32 = 62;
-const OP_BITWISE_XOR: u32 = 198;
-const OP_BITWISE_AND: u32 = 199;
-const OP_GNU_ELECT: u32 = 333;
-const OP_GNU_SHUFFLE: u32 = 345;
-const OP_GNU_QUAD_BROADCAST: u32 = 365;
-const OP_GNU_QUAD_SWAP: u32 = 366;
-const CAP_GROUP_NON_UNIFORM_QUAD: u32 = 68;
+use crate::spv::*;
 
 /// Returns `0..=2` for a BFLY quad swap direction, `4..=7` for an IDX quad broadcast lane, or `-1`.
 fn qx_quad_op(kind: u8, b: u32, c: u32) -> i32 {

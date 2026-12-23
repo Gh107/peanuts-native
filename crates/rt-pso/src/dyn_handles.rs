@@ -18,6 +18,7 @@
 //! texture (0x20-0x11f), separate texture or separate sampler table (0x168-0x967), at a handle word (offset a multiple of
 //! 8). Anything else is not proven: the shader stays refused.
 
+use crate::spv::*;
 use std::collections::{HashMap, HashSet};
 
 /// Conditions kept per path (more are dropped: fewer paths left out, never a wrong one).
@@ -27,15 +28,6 @@ const BUDGET: u64 = 4_000_000;
 /// Nesting of the value walk.
 const DEPTH: u32 = 400;
 
-const OP_FUNCTION_END: u32 = 56;
-const OP_VARIABLE: u32 = 59;
-const OP_LOAD: u32 = 61;
-const OP_STORE: u32 = 62;
-const OP_ACCESS_CHAIN: u32 = 65;
-const OP_IN_BOUNDS_ACCESS_CHAIN: u32 = 66;
-const OP_DECORATE: u32 = 71;
-const OP_LOGICAL_NOT: u32 = 168;
-const OP_LABEL: u32 = 248;
 /// Storage classes of a register.
 const PRIVATE: u32 = 6;
 const FUNCTION: u32 = 7;

@@ -18,46 +18,7 @@
 //! A source outside the quad reads its corner in this quad. Fine derivatives are undefined where the quad diverges.
 //! The other subgroup operations are left to [`crate::subgroup_single()`].
 
-const OP_ENTRY_POINT: u32 = 15;
-const OP_CAPABILITY: u32 = 17;
-const OP_TYPE_BOOL: u32 = 20;
-const OP_TYPE_INT: u32 = 21;
-const OP_TYPE_FLOAT: u32 = 22;
-const OP_TYPE_VECTOR: u32 = 23;
-const OP_TYPE_POINTER: u32 = 32;
-const OP_CONSTANT: u32 = 43;
-const OP_FUNCTION: u32 = 54;
-const OP_FUNCTION_PARAMETER: u32 = 55;
-const OP_FUNCTION_CALL: u32 = 57;
-const OP_VARIABLE: u32 = 59;
-const OP_LOAD: u32 = 61;
-const OP_DECORATE: u32 = 71;
-const OP_COMPOSITE_EXTRACT: u32 = 81;
-const OP_COPY_OBJECT: u32 = 83;
-const OP_CONVERT_F_TO_U: u32 = 109;
-const OP_CONVERT_U_TO_F: u32 = 112;
-const OP_BITCAST: u32 = 124;
-const OP_F_ADD: u32 = 129;
-const OP_F_MUL: u32 = 133;
-const OP_SELECT: u32 = 169;
-const OP_I_EQUAL: u32 = 170;
-const OP_I_NOT_EQUAL: u32 = 171;
-const OP_SHIFT_RIGHT_LOGICAL: u32 = 194;
-const OP_SHIFT_LEFT_LOGICAL: u32 = 196;
-const OP_BITWISE_OR: u32 = 197;
-const OP_BITWISE_XOR: u32 = 198;
-const OP_BITWISE_AND: u32 = 199;
-const OP_NOT: u32 = 200;
-const OP_DPDX_FINE: u32 = 210;
-const OP_DPDY_FINE: u32 = 211;
-const OP_GNU_SHUFFLE: u32 = 345;
-const OP_GNU_SHUFFLE_XOR: u32 = 346;
-
-const CAP_DERIVATIVE_CONTROL: u32 = 51;
-const DEC_BUILTIN: u32 = 11;
-const BI_FRAG_COORD: u32 = 15;
-const BI_SUBGROUP_LOCAL_INVOCATION_ID: u32 = 41;
-const SC_INPUT: u32 = 1;
+use crate::spv::*;
 
 /// A 32-bit scalar type (`None`: any other type).
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -152,11 +113,11 @@ fn moved(o: &mut Out, k: &Ids, me: u32, diff: [u32; 2], bits: u32) -> [u32; 2] {
     ];
     let [lo, hi] = halves.map(|h| {
         let ddx = o.val(OP_DPDX_FINE, f, &[h]);
-        let step = o.val(OP_F_MUL, f, &[ddx, sx]);
+        let step = o.val(OP_FMUL, f, &[ddx, sx]);
         let there = o.val(OP_F_ADD, f, &[h, step]);
         let row = o.val(OP_SELECT, f, &[in_x, there, h]);
         let ddy = o.val(OP_DPDY_FINE, f, &[row]);
-        let step = o.val(OP_F_MUL, f, &[ddy, sy]);
+        let step = o.val(OP_FMUL, f, &[ddy, sy]);
         let there = o.val(OP_F_ADD, f, &[row, step]);
         let v = o.val(OP_SELECT, f, &[in_y, there, row]);
         o.val(OP_CONVERT_F_TO_U, u, &[v])

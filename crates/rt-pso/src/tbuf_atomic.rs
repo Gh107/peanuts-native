@@ -4,82 +4,11 @@
 //! (along with paired `OpImageRead`/`OpImageWrite` accesses) to `StorageBuffer`
 //! runtime-array accesses so proprietary ARM Mali drivers do not wrap coordinates at 16 bits.
 
+use crate::spv::*;
 use crate::operands::{Ids, instructions};
 use crate::words::table;
 
-const SPV_MAGIC: u32 = 0x0723_0203;
-const SPV_VERSION_1_3: u32 = 0x0001_0300;
 const EXT_STORAGE_BUFFER_CLASS: &str = "SPV_KHR_storage_buffer_storage_class";
-
-const OP_UNDEF: u32 = 1;
-const OP_NAME: u32 = 5;
-const OP_MEMBER_NAME: u32 = 6;
-const OP_EXTENSION: u32 = 10;
-const OP_EXT_INST_IMPORT: u32 = 11;
-const OP_MEMORY_MODEL: u32 = 14;
-const OP_ENTRY_POINT: u32 = 15;
-const OP_EXECUTION_MODE: u32 = 16;
-const OP_CAPABILITY: u32 = 17;
-const OP_TYPE_INT: u32 = 21;
-const OP_TYPE_VECTOR: u32 = 23;
-const OP_TYPE_IMAGE: u32 = 25;
-const OP_TYPE_ARRAY: u32 = 28;
-const OP_TYPE_RUNTIME_ARRAY: u32 = 29;
-const OP_TYPE_STRUCT: u32 = 30;
-const OP_TYPE_POINTER: u32 = 32;
-const OP_CONSTANT: u32 = 43;
-const OP_CONSTANT_COMPOSITE: u32 = 44;
-const OP_CONSTANT_NULL: u32 = 46;
-const OP_SPEC_CONSTANT: u32 = 50;
-const OP_SPEC_CONSTANT_COMPOSITE: u32 = 51;
-const OP_FUNCTION: u32 = 54;
-const OP_VARIABLE: u32 = 59;
-const OP_LOAD: u32 = 61;
-const OP_STORE: u32 = 62;
-const OP_ACCESS_CHAIN: u32 = 65;
-const OP_IMAGE_TEXEL_POINTER: u32 = 60;
-const OP_DECORATE: u32 = 71;
-const OP_MEMBER_DECORATE: u32 = 72;
-const OP_GROUP_DECORATE: u32 = 74;
-const OP_GROUP_MEMBER_DECORATE: u32 = 75;
-const OP_COMPOSITE_CONSTRUCT: u32 = 80;
-const OP_COMPOSITE_EXTRACT: u32 = 81;
-const OP_IMAGE_READ: u32 = 98;
-const OP_IMAGE_WRITE: u32 = 99;
-const OP_ATOMIC_LOAD: u32 = 227;
-const OP_ATOMIC_STORE: u32 = 228;
-const OP_ATOMIC_EXCHANGE: u32 = 229;
-const OP_ATOMIC_COMPARE_EXCHANGE: u32 = 230;
-const OP_ATOMIC_COMPARE_EXCHANGE_WEAK: u32 = 231;
-const OP_ATOMIC_I_INCREMENT: u32 = 232;
-const OP_ATOMIC_I_DECREMENT: u32 = 233;
-const OP_ATOMIC_I_ADD: u32 = 234;
-const OP_ATOMIC_I_SUB: u32 = 235;
-const OP_ATOMIC_S_MIN: u32 = 236;
-const OP_ATOMIC_U_MIN: u32 = 237;
-const OP_ATOMIC_S_MAX: u32 = 238;
-const OP_ATOMIC_U_MAX: u32 = 239;
-const OP_ATOMIC_AND: u32 = 240;
-const OP_ATOMIC_OR: u32 = 241;
-const OP_ATOMIC_XOR: u32 = 242;
-const OP_DECORATE_ID: u32 = 332;
-const OP_EXECUTION_MODE_ID: u32 = 331;
-const OP_DECORATE_STRING: u32 = 5632;
-const OP_MEMBER_DECORATE_STRING: u32 = 5633;
-
-const SC_UNIFORM_CONSTANT: u32 = 0;
-const SC_IMAGE: u32 = 11;
-const SC_STORAGE_BUFFER: u32 = 12;
-
-const DIM_BUFFER: u32 = 5;
-const IMG_FMT_R32I: u32 = 24;
-const IMG_FMT_R32UI: u32 = 33;
-
-const DEC_BLOCK: u32 = 2;
-const DEC_ARRAY_STRIDE: u32 = 6;
-const DEC_BINDING: u32 = 33;
-const DEC_DESCRIPTOR_SET: u32 = 34;
-const DEC_OFFSET: u32 = 35;
 
 /// Result of rewriting eligible storage texel buffer variables to `StorageBuffer`.
 #[derive(Debug, PartialEq, Eq)]
@@ -341,13 +270,13 @@ pub fn rewrite_tbuf_atomics_base(words: &[u32], base_binding: u32) -> Option<Tbu
                     && (sampled_ty as usize) < b
                     && int_width[sampled_ty as usize] == 32
                 {
-                    let ok = (fmt == IMG_FMT_R32UI && !int_signed[sampled_ty as usize])
-                        || (fmt == IMG_FMT_R32I && int_signed[sampled_ty as usize]);
+                    let ok = (fmt == FMT_R32UI && !int_signed[sampled_ty as usize])
+                        || (fmt == FMT_R32I && int_signed[sampled_ty as usize]);
                     if ok {
                         img_info[ins[1] as usize] = ImageTypeInfo {
                             valid: true,
                             elem_ty: sampled_ty,
-                            is_signed: fmt == IMG_FMT_R32I,
+                            is_signed: fmt == FMT_R32I,
                         };
                     }
                 }

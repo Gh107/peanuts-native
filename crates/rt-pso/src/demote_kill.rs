@@ -14,41 +14,10 @@
 //! `OpExtension "SPV_EXT_demote_to_helper_invocation"` is declared alongside
 //! `OpCapability DemoteToHelperInvocation` (5379).
 
+use crate::spv::*;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const SPV_MAGIC: u32 = 0x0723_0203;
-const SPV_VERSION_1_6: u32 = 0x0001_0600;
-
-const OP_EXTENSION: u32 = 10;
-const OP_ENTRY_POINT: u32 = 15;
-const OP_CAPABILITY: u32 = 17;
-const OP_TYPE_VOID: u32 = 19;
-const OP_FUNCTION: u32 = 54;
-const OP_FUNCTION_END: u32 = 56;
-
-const OP_IMAGE_SAMPLE_IMPLICIT_LOD: u32 = 87;
-const OP_IMAGE_SAMPLE_DREF_IMPLICIT_LOD: u32 = 89;
-const OP_IMAGE_SAMPLE_PROJ_IMPLICIT_LOD: u32 = 91;
-const OP_IMAGE_SAMPLE_PROJ_DREF_IMPLICIT_LOD: u32 = 93;
-const OP_IMAGE_QUERY_LOD: u32 = 104;
-const OP_DPDX: u32 = 207;
-const OP_DPDY: u32 = 208;
-const OP_FWIDTH: u32 = 209;
-const OP_DPDX_FINE: u32 = 210;
-const OP_DPDY_FINE: u32 = 211;
-const OP_FWIDTH_FINE: u32 = 212;
-const OP_DPDX_COARSE: u32 = 213;
-const OP_DPDY_COARSE: u32 = 214;
-const OP_FWIDTH_COARSE: u32 = 215;
-
-const OP_KILL: u32 = 252;
-const OP_RETURN: u32 = 253;
-const OP_DEMOTE_TO_HELPER_INVOCATION: u32 = 5380;
-
-const MODEL_FRAGMENT: u32 = 4;
-/// Numeric value shared by `DemoteToHelperInvocation` (SPIR-V 1.6) and `DemoteToHelperInvocationEXT`.
-const CAP_DEMOTE_TO_HELPER_INVOCATION: u32 = 5379;
 const EXT_DEMOTE_NAME: &[u8] = b"SPV_EXT_demote_to_helper_invocation";
 
 static MADE: AtomicU64 = AtomicU64::new(0);
@@ -61,7 +30,7 @@ fn is_implicit_derivative(op: u32) -> bool {
             | OP_IMAGE_SAMPLE_DREF_IMPLICIT_LOD
             | OP_IMAGE_SAMPLE_PROJ_IMPLICIT_LOD
             | OP_IMAGE_SAMPLE_PROJ_DREF_IMPLICIT_LOD
-            | OP_IMAGE_QUERY_LOD
+            | OP_IMAGE_QUERY_SIZE
             | OP_DPDX
             | OP_DPDY
             | OP_FWIDTH
@@ -416,7 +385,7 @@ mod tests {
             OP_IMAGE_SAMPLE_DREF_IMPLICIT_LOD,
             OP_IMAGE_SAMPLE_PROJ_IMPLICIT_LOD,
             OP_IMAGE_SAMPLE_PROJ_DREF_IMPLICIT_LOD,
-            OP_IMAGE_QUERY_LOD,
+            OP_IMAGE_QUERY_SIZE,
             OP_DPDX,
             OP_DPDY,
             OP_FWIDTH,

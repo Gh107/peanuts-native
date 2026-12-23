@@ -3,32 +3,7 @@
 //! Remap a fragment shader's user Input locations (`vka_spv_input_remap` in
 //! `engine/gfx/vk_android/vka_spvpatch.c`).
 
-
-
-const OP_ENTRY_POINT: u32 = 15;
-const OP_TYPE_FLOAT: u32 = 22;
-const OP_TYPE_VECTOR: u32 = 23;
-const OP_TYPE_POINTER: u32 = 32;
-const OP_CONSTANT: u32 = 43;
-const OP_CONSTANT_COMPOSITE: u32 = 44;
-const OP_FUNCTION_CALL: u32 = 57;
-const OP_VARIABLE: u32 = 59;
-const OP_STORE: u32 = 62;
-const OP_COPY_MEMORY: u32 = 63;
-const OP_ACCESS_CHAIN: u32 = 65;
-const OP_IN_BOUNDS_ACCESS_CHAIN: u32 = 66;
-const OP_PTR_ACCESS_CHAIN: u32 = 67;
-const OP_DECORATE: u32 = 71;
-const OP_COPY_OBJECT: u32 = 83;
-const OP_SELECT: u32 = 169;
-const OP_PHI: u32 = 245;
-const OP_DECORATE_ID: u32 = 332;
-const OP_DECORATE_STRING: u32 = 5632;
-
-const DEC_BUILT_IN: u32 = 11;
-const DEC_LOCATION: u32 = 30;
-const SC_INPUT: u32 = 1;
-const SC_PRIVATE: u32 = 6;
+use crate::spv::*;
 
 const KIND_BUILTIN: u8 = 2;
 const KIND_CONST: u8 = 4;
@@ -99,7 +74,7 @@ pub fn input_remap(w: &[u32], map: u64) -> Result<Option<(Vec<u32>, u32, u32)>, 
         if op == OP_DECORATE && len >= 4 && ins[1] < bound {
             if ins[2] == DEC_LOCATION {
                 loc[ins[1] as usize] = ins[3];
-            } else if ins[2] == DEC_BUILT_IN {
+            } else if ins[2] == DEC_BUILTIN {
                 kind[ins[1] as usize] |= KIND_BUILTIN;
             }
         } else if op == OP_TYPE_FLOAT && len >= 3 && ins[2] == 32 && t_f32 == 0 {

@@ -23,6 +23,7 @@
 //!
 //! All state is behind one lock; the rewrites and the callbacks run outside it.
 
+use crate::spv::*;
 use core::ffi::{CStr, c_char, c_void};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -48,18 +49,11 @@ const STAGE_FRAGMENT: u32 = 0x10;
 /// Tessellation control and evaluation, geometry, task and mesh: a pipeline with one of them gets no relay.
 const STAGES_NO_RELAY: u32 = 0x2 | 0x4 | 0x8 | 0x40 | 0x80;
 
-const MODEL_VERTEX: u32 = 0;
-const MODEL_FRAGMENT: u32 = 4;
-const OP_ENTRY_POINT: u32 = 15;
-const OP_FUNCTION: u32 = 54;
-const OP_DECORATE: u32 = 71;
-const DEC_SPEC_ID: u32 = 1;
 /// Modules, and their words, kept for the fold (the alpha test's pixel modules; with [`FOLD_ALL`] twice as many,
 /// every module with a SpecId); past either, a module is not kept (its pipelines keep the specialization) and the log
 /// says so once.
 const ALPHA_MAX_ENTRIES: usize = 8192;
 const ALPHA_MAX_WORDS: usize = (64 << 20) / 4;
-const MODEL_COMPUTE: u32 = 5;
 /// `fold` bits of [`pn_pso_relay_init`]: the alpha test's function (`DM_VK_ALPHA_FREEZE`), every stage's
 /// specialization (`DM_VK_SPEC_FOLD`).
 const FOLD_ALPHA: i32 = 1;

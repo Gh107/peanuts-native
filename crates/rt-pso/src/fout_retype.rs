@@ -10,31 +10,7 @@
 //! to integer and each load bit-casts back to float so the bit pattern reaches
 //! the attachment unchanged.
 
-const SPV_MAGIC: u32 = 0x0723_0203;
-
-const OP_NAME: u32 = 5;
-const OP_MEMBER_NAME: u32 = 6;
-const OP_EXT_INST: u32 = 12;
-const OP_ENTRY_POINT: u32 = 15;
-const OP_TYPE_INT: u32 = 21;
-const OP_TYPE_FLOAT: u32 = 22;
-const OP_TYPE_VECTOR: u32 = 23;
-const OP_TYPE_POINTER: u32 = 32;
-const OP_FUNCTION: u32 = 54;
-const OP_VARIABLE: u32 = 59;
-const OP_LOAD: u32 = 61;
-const OP_STORE: u32 = 62;
-const OP_ACCESS_CHAIN: u32 = 65;
-const OP_IN_BOUNDS_ACCESS_CHAIN: u32 = 66;
-const OP_DECORATE: u32 = 71;
-const OP_MEMBER_DECORATE: u32 = 72;
-const OP_BITCAST: u32 = 124;
-const OP_DECORATE_ID: u32 = 332;
-const OP_DECORATE_STRING: u32 = 5632;
-const OP_MEMBER_DECORATE_STRING: u32 = 5633;
-
-const DEC_LOCATION: u32 = 30;
-const SC_OUTPUT: u32 = 3;
+use crate::spv::*;
 
 /// `printf("%#x")`: `0x` before a nonzero value, a bare `0`.
 fn alt_hex(v: u32) -> String {

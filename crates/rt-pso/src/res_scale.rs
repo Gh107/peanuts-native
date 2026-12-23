@@ -4,6 +4,7 @@
 //! `crates/rt-texture/src/res_scale.rs`. Both were `vka_resscale.h`.
 
 use crate::operands::instructions;
+use crate::spv::*;
 use crate::words::table;
 
 pub const PN_PSO_RS_FETCH_MAX: usize = 24;
@@ -67,27 +68,6 @@ pub const PN_PSO_RS_PIXEL: u32 = 4;
 
 /// The support buffer's member `render_scale`.
 const RENDER_SCALE_MEMBER: u32 = 5;
-
-const OP_TYPE_IMAGE: u32 = 25;
-const OP_TYPE_SAMPLED_IMAGE: u32 = 27;
-const OP_TYPE_ARRAY: u32 = 28;
-const OP_TYPE_RUNTIME_ARRAY: u32 = 29;
-const OP_TYPE_POINTER: u32 = 32;
-const OP_CONSTANT: u32 = 43;
-const OP_VARIABLE: u32 = 59;
-const OP_LOAD: u32 = 61;
-const OP_ACCESS_CHAIN: u32 = 65;
-const OP_IN_BOUNDS_ACCESS_CHAIN: u32 = 66;
-const OP_DECORATE: u32 = 71;
-const OP_COPY_OBJECT: u32 = 83;
-const OP_SAMPLED_IMAGE: u32 = 86;
-const OP_IMAGE_FETCH: u32 = 95;
-const OP_IMAGE_READ: u32 = 98;
-const OP_IMAGE: u32 = 100;
-const OP_IMAGE_QUERY_SIZE_LOD: u32 = 103;
-const OP_IMAGE_QUERY_SIZE: u32 = 104;
-const DEC_BINDING: u32 = 33;
-const DEC_DESCRIPTOR_SET: u32 = 34;
 
 /// What the scan knows of an ID.
 #[derive(Clone, Copy, Default)]

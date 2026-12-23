@@ -6,29 +6,10 @@
 //! the planner's C bridge reads it per bind.
 //! A shader never scanned is unknown, which the planner takes conservatively.
 
+use crate::spv::*;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-
-const OP_TYPE_IMAGE: u32 = 25;
-const OP_TYPE_SAMPLED_IMAGE: u32 = 27;
-const OP_TYPE_ARRAY: u32 = 28;
-const OP_TYPE_RUNTIME_ARRAY: u32 = 29;
-const OP_TYPE_STRUCT: u32 = 30;
-const OP_TYPE_POINTER: u32 = 32;
-const OP_VARIABLE: u32 = 59;
-const OP_DECORATE: u32 = 71;
-const OP_KILL: u32 = 252;
-const OP_TERMINATE_INVOCATION: u32 = 4416;
-const OP_DEMOTE_TO_HELPER_INVOCATION: u32 = 5380;
-const DEC_BUILTIN: u32 = 11;
-const BI_SAMPLE_MASK: u32 = 20;
-const BI_FRAG_DEPTH: u32 = 22;
-const SC_UNIFORM_CONSTANT: u32 = 0;
-const SC_UNIFORM: u32 = 2;
-const SC_OUTPUT: u32 = 3;
-const SC_STORAGE_BUFFER: u32 = 12;
-const SC_PHYSICAL_STORAGE_BUFFER: u32 = 5349;
 
 /// Bit of [`PnPsoFsFacts::unbounded_reads`]: a buffer of no fixed size (a storage buffer ending in a runtime array,
 /// or memory by device address).

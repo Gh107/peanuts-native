@@ -18,58 +18,7 @@
 //!   interface, and emits `if (%clip_in < 0.0) OpKill` at the start of the entry function (right
 //!   after the entry block's leading `Function` `OpVariable` instructions).
 
-
-const SPV_MAGIC: u32 = 0x0723_0203;
-const OP_CAPABILITY: u32 = 17;
-const OP_ENTRY_POINT: u32 = 15;
-const OP_TYPE_BOOL: u32 = 20;
-const OP_TYPE_INT: u32 = 21;
-const OP_TYPE_FLOAT: u32 = 22;
-const OP_TYPE_VECTOR: u32 = 23;
-const OP_TYPE_MATRIX: u32 = 24;
-const OP_TYPE_ARRAY: u32 = 28;
-const OP_TYPE_RUNTIME_ARRAY: u32 = 29;
-const OP_TYPE_STRUCT: u32 = 30;
-const OP_TYPE_POINTER: u32 = 32;
-const OP_CONSTANT: u32 = 43;
-const OP_FUNCTION: u32 = 54;
-const OP_FUNCTION_END: u32 = 56;
-const OP_VARIABLE: u32 = 59;
-const OP_LOAD: u32 = 61;
-const OP_STORE: u32 = 62;
-const OP_ACCESS_CHAIN: u32 = 65;
-const OP_IN_BOUNDS_ACCESS_CHAIN: u32 = 66;
-const OP_DECORATE: u32 = 71;
-const OP_MEMBER_DECORATE: u32 = 72;
-const OP_COPY_OBJECT: u32 = 83;
-const OP_F_ORD_LESS_THAN: u32 = 184;
-const OP_SELECTION_MERGE: u32 = 247;
-const OP_LABEL: u32 = 248;
-const OP_BRANCH_CONDITIONAL: u32 = 250;
-const OP_KILL: u32 = 252;
-const OP_RETURN: u32 = 253;
-
-const CAP_CLIP_DISTANCE: u32 = 32;
-const SC_INPUT: u32 = 1;
-const SC_OUTPUT: u32 = 3;
-const SC_PRIVATE: u32 = 6;
-const SC_FUNCTION: u32 = 7;
-const DEC_RELAXED_PRECISION: u32 = 0;
-const DEC_BUILTIN: u32 = 11;
-const DEC_NOPERSPECTIVE: u32 = 13;
-const DEC_FLAT: u32 = 14;
-const DEC_PATCH: u32 = 15;
-const DEC_CENTROID: u32 = 16;
-const DEC_SAMPLE: u32 = 17;
-const DEC_INVARIANT: u32 = 18;
-const DEC_STREAM: u32 = 29;
-const DEC_LOCATION: u32 = 30;
-const DEC_COMPONENT: u32 = 31;
-const DEC_INDEX: u32 = 32;
-const DEC_OFFSET: u32 = 35;
-const DEC_XFB_BUFFER: u32 = 36;
-const DEC_XFB_STRIDE: u32 = 37;
-const BUILTIN_CLIP_DISTANCE: u32 = 3;
+use crate::spv::*;
 
 fn is_forbidden_private_deco(deco: u32) -> bool {
     matches!(
@@ -146,12 +95,12 @@ pub fn clip_dist_scan(w: &[u32]) -> u32 {
                 flags |= PN_PSO_CLIP_CAP;
             }
             OP_DECORATE
-                if len >= 4 && w[i + 2] == DEC_BUILTIN && w[i + 3] == BUILTIN_CLIP_DISTANCE =>
+                if len >= 4 && w[i + 2] == DEC_BUILTIN && w[i + 3] == BI_CLIP_DISTANCE =>
             {
                 flags |= PN_PSO_CLIP_STANDALONE;
             }
             OP_MEMBER_DECORATE
-                if len >= 5 && w[i + 3] == DEC_BUILTIN && w[i + 4] == BUILTIN_CLIP_DISTANCE =>
+                if len >= 5 && w[i + 3] == DEC_BUILTIN && w[i + 4] == BI_CLIP_DISTANCE =>
             {
                 flags |= PN_PSO_CLIP_STRUCT_MEMBER;
             }
@@ -471,12 +420,12 @@ fn scan_facts(w: &[u32]) -> Result<ModuleFacts, &'static str> {
                 }
             }
             OP_DECORATE
-                if len >= 4 && w[i + 2] == DEC_BUILTIN && w[i + 3] == BUILTIN_CLIP_DISTANCE =>
+                if len >= 4 && w[i + 2] == DEC_BUILTIN && w[i + 3] == BI_CLIP_DISTANCE =>
             {
                 f.standalone_clip.push(w[i + 1]);
             }
             OP_MEMBER_DECORATE
-                if len >= 5 && w[i + 3] == DEC_BUILTIN && w[i + 4] == BUILTIN_CLIP_DISTANCE =>
+                if len >= 5 && w[i + 3] == DEC_BUILTIN && w[i + 4] == BI_CLIP_DISTANCE =>
             {
                 f.struct_clip.push((w[i + 1], w[i + 2]));
             }
@@ -763,7 +712,7 @@ pub fn lower_clip_dist_vertex(w: &[u32], out_loc: u32) -> Result<Option<Vec<u32>
                     continue;
                 }
                 if op == OP_DECORATE && len >= 3 && w[i + 1] == clip_var {
-                    if len >= 4 && w[i + 2] == DEC_BUILTIN && w[i + 3] == BUILTIN_CLIP_DISTANCE {
+                    if len >= 4 && w[i + 2] == DEC_BUILTIN && w[i + 3] == BI_CLIP_DISTANCE {
                         out.extend_from_slice(&ins(
                             OP_DECORATE,
                             &[out_clip_var, DEC_LOCATION, out_loc],
@@ -855,7 +804,7 @@ pub fn lower_clip_dist_vertex(w: &[u32], out_loc: u32) -> Result<Option<Vec<u32>
             if op == OP_DECORATE
                 && len >= 4
                 && w[i + 2] == DEC_BUILTIN
-                && w[i + 3] == BUILTIN_CLIP_DISTANCE
+                && w[i + 3] == BI_CLIP_DISTANCE
             {
                 out.extend_from_slice(&ins(OP_DECORATE, &[w[i + 1], DEC_LOCATION, out_loc]));
                 i += len;
@@ -985,7 +934,7 @@ pub fn lower_clip_dist_vertex(w: &[u32], out_loc: u32) -> Result<Option<Vec<u32>
             && w[i + 1] == struct_ty
             && w[i + 2] == member_idx
             && w[i + 3] == DEC_BUILTIN
-            && w[i + 4] == BUILTIN_CLIP_DISTANCE
+            && w[i + 4] == BI_CLIP_DISTANCE
         {
             i += len;
             continue;

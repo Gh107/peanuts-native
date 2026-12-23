@@ -8,20 +8,8 @@
 //! same module with its specialization constants made plain constants reads its lanes right: the asked SpecId takes
 //! the given value (a bool one: nonzero is true), the others keep their defaults, and the SpecId decorations go.
 
-const OP_CONSTANT_TRUE: u32 = 41;
-const OP_CONSTANT_FALSE: u32 = 42;
-const OP_CONSTANT: u32 = 43;
-const OP_SPEC_CONSTANT_TRUE: u32 = 48;
-const OP_SPEC_CONSTANT_FALSE: u32 = 49;
-const OP_SPEC_CONSTANT: u32 = 50;
-const OP_SPEC_CONSTANT_COMPOSITE: u32 = 51;
-const OP_SPEC_CONSTANT_OP: u32 = 52;
-const OP_DECORATE: u32 = 71;
-const DEC_SPEC_ID: u32 = 1;
-const DEC_BUILTIN: u32 = 11;
-const BI_SUBGROUP_LOCAL_INVOCATION_ID: u32 = 41;
-const BI_SUBGROUP_EQ_MASK: u32 = 4416;
-const BI_SUBGROUP_LT_MASK: u32 = 4420;
+use crate::spv::*;
+
 /// The C rewrite keeps at most this many SpecId decorations and leaves a module with more alone.
 const MAX_SPEC: usize = 16;
 

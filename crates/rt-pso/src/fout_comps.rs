@@ -6,22 +6,7 @@
 //! a variable index, a copy, a call) all of them; a component the variable does not have is never written. A module
 //! with a Component decoration is not read (outputs split by Component): the caller then masks nothing more.
 
-const OP_NAME: u32 = 5;
-const OP_ENTRY_POINT: u32 = 15;
-const OP_TYPE_INT: u32 = 21;
-const OP_TYPE_FLOAT: u32 = 22;
-const OP_TYPE_VECTOR: u32 = 23;
-const OP_TYPE_POINTER: u32 = 32;
-const OP_CONSTANT: u32 = 43;
-const OP_VARIABLE: u32 = 59;
-const OP_LOAD: u32 = 61;
-const OP_ACCESS_CHAIN: u32 = 65;
-const OP_IN_BOUNDS_ACCESS_CHAIN: u32 = 66;
-const OP_DECORATE: u32 = 71;
-const DEC_LOCATION: u32 = 30;
-const DEC_COMPONENT: u32 = 31;
-const SC_OUTPUT: u32 = 3;
-
+use crate::spv::*;
 use crate::words::table;
 
 /// Bit c of `comp[loc]` (loc < 8): component c of the output at that location can be written. `None` when the
