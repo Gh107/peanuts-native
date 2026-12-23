@@ -30,3 +30,5 @@ function	buf_feats			moved	crates/rt-vk-backend/src/texture/formats.rs::Tex.buff
 function	fmt_feats			gone			replaced by Tex::image_features: the plan asks for them in Rust
 function	fmt_of_slow			moved	crates/rt-vk-backend/src/texture/formats.rs::Tex.plan	crates/rt-texture/tests/format_tests.rs::tables_answer_what_the_c_tables_answered	
 function	tex_features			gone			replaced by Tex::image_features: the samplers ask for them in Rust
+function	rt_buf			moved	crates/rt-vk-backend/src/texture/read.rs::Reader.make_buffer	crates/rt-texture/src/read_texels.rs::the_region_in_blocks	
+function	rt_gpu			moved	crates/rt-vk-backend/src/texture/read.rs::Reader.copy	crates/rt-texture/src/read_texels.rs::the_region_in_blocks	

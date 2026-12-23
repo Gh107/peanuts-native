@@ -10,7 +10,7 @@ class PinnedLevel(unittest.TestCase):
         source = (VK / 'vka_tex.c').read_text()
         view = source[source.index('static VkImageView view_of('):source.index('int tgt = v && v->set_target')]
         self.assertIn('pn_tex_feedback_levels(&l0, &nl, g_fb_lv[i], pin)', view)
-        self.assertIn('fb_pin_of(t_view_sid)', view)
+        self.assertIn('pn_vkb_samp_pin(t_view_sid)', view)
         self.assertIn('vka_tex_id_view_samp_rec(tid, storage ? 0 : r[i].sid,', (VK / 'vka_draw.c').read_text())
 
 

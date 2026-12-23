@@ -14,6 +14,7 @@
 //!   takes in its format list, learned from the views the game asks for, kept across runs.
 //! - [`gpu_writes`]: pending GPU writes into guest memory: ledger, chunk bloom filter, 4-KiB
 //!   span index, newest-first overlay, content reconstruction, and done-write draining.
+//! - [`read_texels`]: `nvnTextureReadTexels`: the region in blocks, and its texels from the storage.
 //! - [`region_writes`]: pending `WriteTexels` region-write queue, alignment validator, coalescer,
 //!   and prepare-time texel-overlap tracker.
 //! - [`texfollow`]: texture-follow policy (`DM_VK_TEX_FOLLOW`) and GPU-written guest range set.
@@ -43,6 +44,7 @@ pub mod layout;
 pub mod linear;
 pub mod live_images;
 pub mod pool;
+pub mod read_texels;
 pub mod region_writes;
 pub mod relist;
 pub mod sampler;

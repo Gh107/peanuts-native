@@ -245,7 +245,7 @@
     },
     "engine/gfx/vk_android/vka_replay.c": 575,
     "engine/gfx/vk_android/vka_resscale.h": 124,
-    "engine/gfx/vk_android/vka_resscale.inc": 202,
+    "engine/gfx/vk_android/vka_resscale.inc": 183,
     "engine/gfx/vk_android/vka_rg_facts.c": {
       "ceiling": 181,
       "exception": "L8 dead-store pass-query wrapper (pn_rg_plan_dead_store) forwarding rt-rendergraph decisions to vka_draw.c"

@@ -181,22 +181,3 @@ void vka_rs_stats(char *b, size_t n, double frames) {
                         (unsigned)atomic_load(&vka_rs_sh[0]), (unsigned)atomic_load(&vka_rs_sh[1]), (unsigned)atomic_load(&vka_rs_sh[2]));
     p = *s;
 }
-// A 1x scratch image for a texel read of a scaled image (rt_gpu): transfer use only, kept and grown; under g_rtmu, whose holder waits for its copy before returning
-static struct { VkImage img; VkDeviceMemory dm; VkFormat f; uint32_t w, h; } g_rs_rt;
-VkImage rs_rt_scratch(VkFormat f, uint32_t w, uint32_t h) {
-    if (g_rs_rt.img && g_rs_rt.f == f && g_rs_rt.w >= w && g_rs_rt.h >= h) return g_rs_rt.img;
-    if (g_rs_rt.img) { vk.vkDestroyImage(V.dev, g_rs_rt.img, NULL); vk.vkFreeMemory(V.dev, g_rs_rt.dm, NULL); g_rs_rt.img = VK_NULL_HANDLE; g_rs_rt.dm = VK_NULL_HANDLE; }
-    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = f, .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1,
-        .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
-    VkImage img = VK_NULL_HANDLE; VkDeviceMemory dm = VK_NULL_HANDLE;
-    VkResult r = vk.vkCreateImage(V.dev, &ci, NULL, &img);
-    VkMemoryRequirements mr = {0}; if (!r) vk.vkGetImageMemoryRequirements(V.dev, img, &mr);
-    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = vka_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0)};
-    if (!r && ai.memoryTypeIndex == UINT32_MAX) r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
-    if (!r) r = vk.vkAllocateMemory(V.dev, &ai, NULL, &dm);
-    if (!r) r = vk.vkBindImageMemory(V.dev, img, dm, 0);
-    if (r) { VRED_ONCE("res scale: no 1x scratch image %ux%u of VkFormat %d for a texel read (%d): the read falls back to the texture's storage", w, h, f, r);
-             if (img) vk.vkDestroyImage(V.dev, img, NULL); if (dm) vk.vkFreeMemory(V.dev, dm, NULL); return VK_NULL_HANDLE; }
-    g_rs_rt.img = img; g_rs_rt.dm = dm; g_rs_rt.f = f; g_rs_rt.w = w; g_rs_rt.h = h;
-    return img;
-}

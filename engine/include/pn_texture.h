@@ -1136,6 +1136,46 @@ typedef struct PnTexSampler {
     float border[4];
 } PnTexSampler;
 
+/**
+ * A texture and the region of it the game reads.
+ */
+typedef struct PnTexRead {
+    uint64_t serial;
+    /**
+     * The storage, null = none; its bytes and a layer's.
+     */
+    const uint8_t *mem;
+    uint64_t size;
+    uint64_t layer_size;
+    /**
+     * The sparse pool the storage is in, null = none, and what copies from one, unmapped pages as zeros.
+     */
+    const void *sparse_pool;
+    uint64_t (*sparse_copy)(const void*, void *dst, uint64_t addr, uint64_t len);
+    int32_t target;
+    int32_t format;
+    int32_t flags;
+    uint32_t width;
+    uint32_t height;
+    uint32_t depth;
+    uint32_t layers;
+    uint32_t level;
+    uint32_t layer;
+    /**
+     * The region (`NVNcopyRegion`): its corner and its size, in texels.
+     */
+    int32_t at[3];
+    int32_t extent[3];
+    /**
+     * Bytes from one row of a linear texture to the next, `UINT64_MAX` = packed.
+     */
+    uint64_t linear_pitch;
+    /**
+     * Where the level is in a layer of block-linear storage.
+     */
+    struct PnTiledLevel tiled;
+} PnTexRead;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus

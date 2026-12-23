@@ -20,7 +20,7 @@ class RawViewGate(unittest.TestCase):
         self.assertIn('ubwc_rawview: true,', (REPO / 'crates/rt-config/src/vulkan.rs').read_text(encoding='utf-8'))
         self.assertIn('return TEX_CFG_BOOL(dev.ubwc_rawview, 1);', tex)
         self.assertIn('pn_tex_class_twin(v, cls, rawview_on())', tex)
-        self.assertIn('if (nfl > 1 && f->kind <= 2 && rawview_on())', tex, 'the uncompressed images')
+        self.assertIn('nfl > 1 && f->kind <= 2 && rawview_on())', tex, 'the uncompressed images')
         dev = (VK / 'vka_dev.c').read_text(encoding='utf-8')
         self.assertIn('int x_icc = want_icc && has_ext(', dev, 'the device extension: on unless DM_VK_UBWC_RAWVIEW=0')
         self.assertIn('int want_icc = cfg ? (cfg->dev.ubwc_rawview ? 1 : 0) : 1;', dev)

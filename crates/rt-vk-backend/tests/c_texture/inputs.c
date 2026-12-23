@@ -116,6 +116,58 @@ static void buffers(void) {
     }
     }
 }
+// One texture and a read of it. checked: its Vulkan calls count too, unless a copy was begun and not waited for: the C submitted such a one without waiting
+static void read_one(int checked) {
+    static const int targets[] = {1, 1, 1, 1, 2, 2, 4, 8, 9, 0, 3}, fmts[] = {0x25, 0x25, 0x01, 0x0D, 0x29, 0x2E, 0x42, 0x44, 0x4D, 0x79, 0x7D, 0x19, 0, 0xFF};
+    tex_t t = {.serial = below(1000), .d = {.target = targets[below(11)], .format = fmts[below(14)], .width = 1 + below(70), .height = 1 + below(70), .depth = 1, .levels = 1 + below(4)}};
+    if (t.d.target == 2) t.d.depth = 1 + below(12);
+    if (t.d.target == 4 || t.d.target == 9) t.d.depth = checked ? 6 : 70;
+    if (t.d.target == 3) t.d.height = 4;
+    if (below(5) == 0) t.d.flags = below(2) ? NVN_TEXTURE_FLAGS_LINEAR : NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET, t.d.stride = below(3) ? 0 : below(3) * 512;
+    if (below(6) == 0) t.d.pkg_block_h = 1 + below(5);
+    uint32_t order = below(4) == 0;
+#ifdef NEW
+    t.L.is_switch2 = order;
+#else
+    nvn_gob_switch2 = (int)order;
+#endif
+    nvn_tex_layout(&t.d, &t.L);
+    t.mem = below(12) ? malloc(t.L.size + 1) : NULL;
+    for (uint64_t i = 0; t.mem && i < t.L.size; i++) t.mem[i] = (uint8_t)(rnd() >> 7);
+    if (below(9) == 0) t.pool = &sparse;
+    int bw = 1, bh = 1, bpb = nvn_fmt_bpb(t.d.format, &bw, &bh), is3d = t.d.target == 2, is1d = t.d.target == 0 || t.d.target == 3;
+    unsigned level = below(3) ? 0 : below(5), layer = is3d ? 0 : below(3) ? 0 : below(7);
+    uint32_t w = t.d.width >> level ? t.d.width >> level : 1, h = is1d ? 1 : t.d.height >> level ? t.d.height >> level : 1, nz = is3d ? t.d.depth >> level ? t.d.depth >> level : 1 : t.L.layers;
+    NVNcopyRegion r = {.width = 1 + (int)below(w), .height = (int)below(h + 1)};
+    if (below(3)) r.xoffset = (int)below(w) / bw * bw, r.yoffset = (int)below(h) / bh * bh, r.width = (int)w - r.xoffset, r.height = (int)h - r.yoffset;
+    else r.xoffset = (int)below(w - r.width + 1), r.yoffset = (int)below(h - (r.height ? r.height : 1) + 1);
+    r.zoffset = nz > layer && below(2) ? (int)below(nz - layer) : 0;
+    r.depth = nz > layer + (uint32_t)r.zoffset ? (int)below(nz - layer - (uint32_t)r.zoffset + 1) : 1;
+    if (!checked) r.zoffset = 0, layer = 0, r.depth = (int)nz;
+    if (below(14) == 0) *(int *[]){&r.xoffset, &r.yoffset, &r.zoffset, &r.width, &r.height, &r.depth}[below(6)] = (int)below(90) - 10;
+    if (is1d && r.height > 1) r.height = 1;   // (rows past the one a 1D level has were whatever the C's malloc gave)
+    if (is1d && r.yoffset > 0) r.yoffset = 0;
+    has_image = below(4) != 0;
+    image = (vka_img){.img = (VkImage)(uintptr_t)(0x7000 + below(9)), .d = t.d, .samples = below(20) ? 1 : 4, .gpu_owned = below(5) != 0, .levels = t.d.levels, .layers = checked || below(2) ? t.L.layers : 1,
+                      .aspect = below(20) ? VK_IMAGE_ASPECT_COLOR_BIT : VK_IMAGE_ASPECT_DEPTH_BIT, .base = below(12) == 0, .rsc = below(4) ? 0 : 1 + (below(6) == 0)};
+    image.f.vk = 37 + below(60), image.f.bpb = below(15) ? bpb : 4, image.f.bw = bw, image.f.bh = bh;
+    int rh = r.height > 0 ? r.height : 1, rd = r.depth > 0 ? r.depth : 1;
+    size_t wb = r.width > 0 && bpb ? (size_t)((r.width + bw - 1) / bw) * (size_t)bpb : 1, hb = (size_t)(rh + bh - 1) / (size_t)bh, row = wb + (below(3) ? 0 : below(40)), slice = row * hb + (below(3) ? 0 : below(99));
+    size_t n = slice * (size_t)(rd - 1) + row * (hb - 1) + wb;
+    uint8_t *out = malloc(n);
+    memset(out, 0x5A, n);
+    uint64_t calls = sum;
+    begun = waited = 0;
+    gpb_read_texels(&t, level, layer, &r, out, row, slice);
+    if (!checked || (begun && !waited)) sum = calls;
+    for (size_t i = 0; i < n; i++) put(out[i]);
+    put(held);
+    count[6] += waited;
+    count[7]++;
+    nreads++;
+    free(out);
+    free(t.mem);
+}
 static void device(int round) {
     VkPhysicalDeviceLimits *l = &V.props.limits;
     l->maxSamplerAllocationCount = round % 5 == 4 ? 40 : 100000;
@@ -190,11 +242,17 @@ int main(int argc, char **argv) {
             for (int i = 0; i < 6000; i++) {
                 if (round % 2) samplers(); else buffers();
                 if (i % 8 == 0) formats();
+                if (i % 16 == 1) read_one(1);
             }
             run_pending();
-            printf("%d calls %016llx lines %016llx: samplers %llu, buffer views %llu gone %llu, images %llu gone %llu, copies %llu\n", round, (unsigned long long)sum, (unsigned long long)said,
-                   (unsigned long long)count[0], (unsigned long long)count[1], (unsigned long long)count[2], (unsigned long long)count[3], (unsigned long long)count[4], (unsigned long long)count[5]);
+            printf("%d calls %016llx lines %016llx: samplers %llu, buffer views %llu gone %llu, images %llu gone %llu, copies %llu, reads %llu of %llu from images, given back %016llx\n", round, (unsigned long long)sum, (unsigned long long)said,
+                   (unsigned long long)count[0], (unsigned long long)count[1], (unsigned long long)count[2], (unsigned long long)count[3], (unsigned long long)count[4], (unsigned long long)count[5],
+                   (unsigned long long)count[6], (unsigned long long)count[7], (unsigned long long)gone);
         }
+        // more slices or layers than the image has or one copy takes: only what is read counts, and nothing fails (the Rust makes fewer objects on the way)
+        steady = 1, fail_every = 0;
+        for (int i = 0; i < 400; i++) read_one(0);
+        printf("many slices %016llx\n", (unsigned long long)sum);
         return 0;
     }
     return 0;

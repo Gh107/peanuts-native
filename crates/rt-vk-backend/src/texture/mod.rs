@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! The textures' Vulkan objects: samplers ([`samplers`]) and buffer textures ([`buffers`]), and what the device makes of a
-//! format ([`formats`]).
+//! format ([`formats`]); and what the game reads back from a texture ([`read`]).
 //!
 //! What to make, and what is kept of it, `rt-texture` decides; here it is made, recorded and given back. The replay hands
 //! over the device once ([`pn_vkb_tex_init`]).
 
 mod buffers;
 mod formats;
+mod read;
 mod samplers;
 mod vk;
 
 pub use buffers::*;
 pub use formats::*;
+pub use read::*;
 pub use samplers::*;
 pub use vk::{PnVkbFn, PnVkbTexFns};
 
@@ -64,6 +66,19 @@ pub struct PnVkbTexHost {
         elems: *mut u32,
         nvn_format: *mut c_int,
     ) -> c_int,
+    /// The image of the texture `serial` and its level `level` in it, kept alive until `drop_image`; null = it has none.
+    pub hold_image:
+        unsafe extern "C" fn(serial: u64, level: u32, out: *mut PnVkbTexReadImage) -> *mut c_void,
+    pub drop_image: unsafe extern "C" fn(image: *mut c_void),
+    /// The `VkImage` of a held image, the same until `read_recorded`. 0; or 1 when it is a scaled one, with `rect` (x, y,
+    /// width, height of the texture's level 0) in its pixels; -1 when nothing of that lies in it.
+    pub read_image:
+        unsafe extern "C" fn(image: *mut c_void, rect: *mut i32, handle: *mut u64) -> c_int,
+    pub read_recorded: unsafe extern "C" fn(),
+    /// Waits for everything submitted; 0 = it did not end.
+    pub queue_idle: unsafe extern "C" fn() -> c_int,
+    /// Submits `cmd` and waits for its `fence`; 0 = it was not done.
+    pub submit_and_wait: unsafe extern "C" fn(cmd: *mut c_void, fence: u64) -> c_int,
 }
 
 /// The device, once it is set up.
@@ -72,6 +87,8 @@ pub struct PnVkbTexHost {
 pub struct PnVkbTexDevice {
     pub device: *mut c_void,
     pub physical: *mut c_void,
+    /// The queue family everything is submitted to.
+    pub queue_family: u32,
     /// The switches that change while a game runs; they live as long as the process.
     pub live: *const PnLiveControls,
     pub max_samplers: u32,

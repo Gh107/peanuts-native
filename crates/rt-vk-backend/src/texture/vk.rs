@@ -17,12 +17,28 @@ pub(super) const LAYOUT_GENERAL: i32 = 1;
 pub(super) const ASPECT_COLOR: u32 = 1;
 pub(super) const OUT_OF_DEVICE_MEMORY: i32 = -2;
 pub(super) const MEMORY_DEVICE_LOCAL: u32 = 1;
+pub(super) const MEMORY_HOST_VISIBLE: u32 = 2;
+pub(super) const MEMORY_HOST_COHERENT: u32 = 4;
+pub(super) const MEMORY_HOST_CACHED: u32 = 8;
+pub(super) const WHOLE_SIZE: u64 = !0;
+pub(super) const BUFFER_TRANSFER_DST: u32 = 2;
+pub(super) const POOL_RESET_COMMAND_BUFFER: u32 = 2;
+pub(super) const ONE_TIME_SUBMIT: u32 = 1;
+pub(super) const FEATURE_SAMPLED_LINEAR: u32 = 0x1000;
 pub(super) const FEATURE_UNIFORM_TEXEL_BUFFER: u32 = 0x8;
 pub(super) const FEATURE_STORAGE_TEXEL_BUFFER: u32 = 0x10;
 pub(super) const STAGE_TOP_OF_PIPE: u32 = 1;
 pub(super) const STAGE_TRANSFER: u32 = 0x1000;
+pub(super) const STAGE_HOST: u32 = 0x4000;
+pub(super) const STAGE_ALL: u32 = 0x1_0000;
+pub(super) const ACCESS_TRANSFER_READ: u32 = 0x800;
 pub(super) const ACCESS_TRANSFER_WRITE: u32 = 0x1000;
+pub(super) const ACCESS_HOST_READ: u32 = 0x2000;
+pub(super) const ACCESS_MEMORY_WRITE: u32 = 0x1_0000;
+/// Every read and every write.
+pub(super) const ACCESS_MEMORY: u32 = 0x1_8000;
 pub(super) const IMAGE_MUTABLE_FORMAT: u32 = 8;
+pub(super) const USAGE_TRANSFER_SRC: u32 = 1;
 pub(super) const USAGE_TRANSFER_DST: u32 = 2;
 pub(super) const USAGE_SAMPLED: u32 = 4;
 const QUEUE_FAMILY_IGNORED: u32 = !0;
@@ -139,6 +155,53 @@ info!(
     }
 );
 
+info!(
+    /// `VkBufferCreateInfo`.
+    BufferInfo = 12 {
+        flags: u32,
+        size: u64,
+        usage: u32,
+        sharing: i32,
+        families: u32,
+        family: *const u32,
+    }
+);
+info!(
+    /// `VkCommandPoolCreateInfo`.
+    CommandPoolInfo = 39 {
+        flags: u32,
+        family: u32,
+    }
+);
+info!(
+    /// `VkCommandBufferAllocateInfo`, of primary ones.
+    CommandBufferInfo = 40 {
+        pool: u64,
+        level: i32,
+        count: u32,
+    }
+);
+info!(
+    /// `VkFenceCreateInfo`.
+    FenceInfo = 8 {
+        flags: u32,
+    }
+);
+info!(
+    /// `VkCommandBufferBeginInfo`.
+    BeginInfo = 42 {
+        flags: u32,
+        inherited: *const c_void,
+    }
+);
+info!(
+    /// `VkMemoryBarrier`.
+    MemoryBarrier = 46 {
+        src_access: u32,
+        dst_access: u32,
+    }
+);
+
 impl ImageBarrier {
     /// A layout change of the whole colour image within one queue family.
     pub fn layout(image: u64, from: i32, to: i32, access: u32) -> Self {
@@ -175,6 +238,41 @@ impl Range {
         layer: 0,
         layers: 1,
     };
+    /// Every level and layer of a colour image.
+    pub const WHOLE: Range = Range {
+        levels: !0,
+        layers: !0,
+        ..Range::FIRST
+    };
+}
+
+/// `VkImageSubresourceLayers`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(super) struct Layers {
+    pub aspect: u32,
+    pub level: u32,
+    pub layer: u32,
+    pub layers: u32,
+}
+
+impl Layers {
+    /// The one level and layer of a plain colour image.
+    pub const FIRST: Layers = Layers {
+        aspect: ASPECT_COLOR,
+        level: 0,
+        layer: 0,
+        layers: 1,
+    };
+}
+
+/// `VkImageBlit`: each box is its two corners.
+#[repr(C)]
+pub(super) struct ImageBlit {
+    pub from: Layers,
+    pub from_box: [[i32; 3]; 2],
+    pub to: Layers,
+    pub to_box: [[i32; 3]; 2],
 }
 
 /// `VkBufferImageCopy`.
@@ -220,6 +318,13 @@ const _: () = {
     assert!(size_of::<ImageViewInfo>() == 80);
     assert!(size_of::<ImageBarrier>() == 72);
     assert!(size_of::<BufferImageCopy>() == 56);
+    assert!(size_of::<BufferInfo>() == 56);
+    assert!(size_of::<CommandPoolInfo>() == 24);
+    assert!(size_of::<CommandBufferInfo>() == 32);
+    assert!(size_of::<FenceInfo>() == 24);
+    assert!(size_of::<BeginInfo>() == 32);
+    assert!(size_of::<MemoryBarrier>() == 24);
+    assert!(size_of::<ImageBlit>() == 80);
 };
 
 type Alloc = *const c_void;
@@ -246,6 +351,20 @@ pub struct PnVkbTexFns {
     pub destroy_image_view: PnVkbFn,
     pub cmd_pipeline_barrier: PnVkbFn,
     pub cmd_copy_buffer_to_image: PnVkbFn,
+    pub create_buffer: PnVkbFn,
+    pub destroy_buffer: PnVkbFn,
+    pub buffer_requirements: PnVkbFn,
+    pub bind_buffer_memory: PnVkbFn,
+    pub map_memory: PnVkbFn,
+    pub create_command_pool: PnVkbFn,
+    pub allocate_command_buffers: PnVkbFn,
+    pub create_fence: PnVkbFn,
+    pub reset_fences: PnVkbFn,
+    pub reset_command_buffer: PnVkbFn,
+    pub begin_command_buffer: PnVkbFn,
+    pub end_command_buffer: PnVkbFn,
+    pub cmd_blit_image: PnVkbFn,
+    pub cmd_copy_image_to_buffer: PnVkbFn,
 }
 
 macro_rules! functions {
@@ -298,6 +417,20 @@ functions!(
         *const ImageBarrier,
     ),
     cmd_copy_buffer_to_image: unsafe extern "C" fn(Handle, u64, u64, i32, u32, *const BufferImageCopy),
+    create_buffer: Create<BufferInfo>,
+    destroy_buffer: Destroy,
+    buffer_requirements: unsafe extern "C" fn(Handle, u64, *mut MemoryRequirements),
+    bind_buffer_memory: unsafe extern "C" fn(Handle, u64, u64, u64) -> i32,
+    map_memory: unsafe extern "C" fn(Handle, u64, u64, u64, u32, *mut *mut c_void) -> i32,
+    create_command_pool: Create<CommandPoolInfo>,
+    allocate_command_buffers: unsafe extern "C" fn(Handle, *const CommandBufferInfo, *mut Handle) -> i32,
+    create_fence: Create<FenceInfo>,
+    reset_fences: unsafe extern "C" fn(Handle, u32, *const u64) -> i32,
+    reset_command_buffer: unsafe extern "C" fn(Handle, u32) -> i32,
+    begin_command_buffer: unsafe extern "C" fn(Handle, *const BeginInfo) -> i32,
+    end_command_buffer: unsafe extern "C" fn(Handle) -> i32,
+    cmd_blit_image: unsafe extern "C" fn(Handle, u64, i32, u64, i32, u32, *const ImageBlit, i32),
+    cmd_copy_image_to_buffer: unsafe extern "C" fn(Handle, u64, i32, u64, u32, *const BufferImageCopy),
 );
 
 impl Vk {

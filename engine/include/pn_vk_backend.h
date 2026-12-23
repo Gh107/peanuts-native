@@ -1305,6 +1305,29 @@ typedef struct PnVkbLayoutDevice {
 } PnVkbLayoutDevice;
 
 /**
+ * A texture's image a region is read from, held until it is given back.
+ */
+typedef struct PnVkbTexReadImage {
+    /**
+     * `VkFormat`.
+     */
+    int32_t format;
+    /**
+     * The texture's level in the image, and the image's layers.
+     */
+    uint32_t level;
+    uint32_t layers;
+    /**
+     * The GPU wrote it: the storage does not have its content.
+     */
+    bool gpu_written;
+    /**
+     * It holds the level in the texture's own bytes: one sample, colour, not a substituted format.
+     */
+    bool same_bytes;
+} PnVkbTexReadImage;
+
+/**
  * What the textures ask the replay for. No callback may be null; each is callable from any thread.
  */
 typedef struct PnVkbTexHost {
@@ -1364,6 +1387,25 @@ typedef struct PnVkbTexHost {
      * The buffer texture registered as `id`: where its elements are, how many and their `NVNformat`; 0 = there is none.
      */
     int (*buffer_texture)(int id, uint64_t *addr, uint32_t *elems, int *nvn_format);
+    /**
+     * The image of the texture `serial` and its level `level` in it, kept alive until `drop_image`; null = it has none.
+     */
+    void *(*hold_image)(uint64_t serial, uint32_t level, struct PnVkbTexReadImage *out);
+    void (*drop_image)(void *image);
+    /**
+     * The `VkImage` of a held image, the same until `read_recorded`. 0; or 1 when it is a scaled one, with `rect` (x, y,
+     * width, height of the texture's level 0) in its pixels; -1 when nothing of that lies in it.
+     */
+    int (*read_image)(void *image, int32_t *rect, uint64_t *handle);
+    void (*read_recorded)(void);
+    /**
+     * Waits for everything submitted; 0 = it did not end.
+     */
+    int (*queue_idle)(void);
+    /**
+     * Submits `cmd` and waits for its `fence`; 0 = it was not done.
+     */
+    int (*submit_and_wait)(void *cmd, uint64_t fence);
 } PnVkbTexHost;
 
 /**
@@ -1391,6 +1433,20 @@ typedef struct PnVkbTexFns {
     PnVkbFn destroy_image_view;
     PnVkbFn cmd_pipeline_barrier;
     PnVkbFn cmd_copy_buffer_to_image;
+    PnVkbFn create_buffer;
+    PnVkbFn destroy_buffer;
+    PnVkbFn buffer_requirements;
+    PnVkbFn bind_buffer_memory;
+    PnVkbFn map_memory;
+    PnVkbFn create_command_pool;
+    PnVkbFn allocate_command_buffers;
+    PnVkbFn create_fence;
+    PnVkbFn reset_fences;
+    PnVkbFn reset_command_buffer;
+    PnVkbFn begin_command_buffer;
+    PnVkbFn end_command_buffer;
+    PnVkbFn cmd_blit_image;
+    PnVkbFn cmd_copy_image_to_buffer;
 } PnVkbTexFns;
 
 /**
@@ -1399,6 +1455,10 @@ typedef struct PnVkbTexFns {
 typedef struct PnVkbTexDevice {
     void *device;
     void *physical;
+    /**
+     * The queue family everything is submitted to.
+     */
+    uint32_t queue_family;
     /**
      * The switches that change while a game runs; they live as long as the process.
      */
@@ -1993,6 +2053,18 @@ uint32_t pn_vkb_tex_image_features(int32_t format);
  * `VkFormatFeatureFlags` of texel buffers in `format`.
  */
 uint32_t pn_vkb_tex_buffer_features(int32_t format);
+
+/**
+ * Reads a region of a texture into `to`: rows of `row` bytes, slices of `slice`. What cannot be read is zeros. Any thread.
+ *
+ * # Safety
+ *
+ * `r` is a texture whose storage is what it says; `to` has room for the region.
+ */
+void pn_vkb_tex_read(const PnTexRead *r,
+                     uint8_t *to,
+                     size_t row,
+                     size_t slice);
 
 /**
  * The game registered sampler `id` (with its pool's base) with these parameters. Any thread.

@@ -274,7 +274,6 @@ line	ref	note	disposition	proof	phase	function
 5984	PEANUTS	PEANUTS: DM_DIRTY_FAULT_SITES (nvn_dirty.c)	open			vka_tex_prepare
 5919	PEANUTS	PEANUTS(upstream-candidate)	open			vka_tex_prepare
 6012	PEANUTS	PEANUTS(upstream-candidate)	open			vka_cap_treg
-6097	PEANUTS	PEANUTS begin: a scaled image (vka_resscale.inc: one level, one layer) is read through a 1x scratch image: the region blitted to the texture's size, then copied as before. Its size, scale and handle are read under vka_rs_mu, which a change of scale on the recording thread only tries to take	open			rt_gpu
 -	PEANUTS	PEANUTS(upstream-candidate): 32,768 sampler IDs, every pool's span (bindless_init_once)	obsolete	upstream #3446 renamed mtl_reg_samp to gpb_reg_samp		gpb_reg_samp
 -	PEANUTS	PEANUTS: invalidate both variants	obsolete	upstream #3446 renamed mtl_reg_samp to gpb_reg_samp		gpb_reg_samp
 -	PEANUTS	PEANUTS: DM_VK_SAMP_LOG=1 (diagnostic, live): every sampler registration (ID with its pool's base, NVN wrap modes, filters, lod range), to tell a slot the game registers again from one it never changes	obsolete	upstream #3446 renamed mtl_reg_samp to gpb_reg_samp		gpb_reg_samp
@@ -377,5 +376,6 @@ line	ref	note	disposition	proof	phase	function
 -	PEANUTS	PEANUTS	obsolete	label without a text		vka_samp_peek
 -	PEANUTS	PEANUTS: DM_VK_IMG_DUMP=<w>x<h>[,<VkFormat number>] (live, with a ctl `screenshot`): level 0 of every live image of that size (and format) is copied to a host buffer outside a render pass (vka_tex_dump_record, on the present's command buffer, as the screenshot's copy) and written by vka_tex_dump_done as imgdump-<serial>-<w>x<h>-vk<format>.bin beside the screenshot: the raw blocks (compressed formats) or texels, rows top to bottom, no padding. At most 24 images and 64 MiB	obsolete	the note before it went; tracked open by the current row		
 -	PEANUTS	PEANUTS(upstream-candidate): the 32,768 sampler dirty flags	test	crates/rt-texture/src/sampler.rs a_registration_is_found_once_and_again_after_the_next (PN_TEX_SAMPLER_IDS)		vka_tex_prepare
--	PEANUTS	PEANUTS	obsolete	label without a text		
 -	PEANUTS	PEANUTS: texel buffer use of a format (cached)	test	crates/rt-vk-backend/tests/c_texture (the C before the move and the Rust make the same calls and lines)		buf_feats
+-	PEANUTS	PEANUTS	obsolete	label without a text		
+-	PEANUTS	PEANUTS begin: a scaled image (vka_resscale.inc: one level, one layer) is read through a 1x scratch image: the region blitted to the texture's size, then copied as before. Its size, scale and handle are read under vka_rs_mu, which a change of scale on the recording thread only tries to take	test	crates/rt-vk-backend/tests/c_texture (the C before the move and the Rust make the same calls and lines): a quarter of the images are scaled		rt_gpu
