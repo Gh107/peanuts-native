@@ -1,3 +1,4 @@
 kind	name	function	commit	fate	where	test	why
 function	device_ok		ba5eb6f58a	gone			replaced by device_miss and vka_fg_backend in ZeroFG intake
 function	raw_unorm_twin			moved	crates/rt-texture/src/format.rs::raw_unorm_twin	crates/rt-texture/tests/format_tests.rs::twins_and_texel_bytes_answer_what_the_c_functions_answered	
+function	fg_lsfg_dll_path			gone			replaced by the loading thread of rt-vk-backend framegen, which gets the path with the device (pn_vkb_fg_device).

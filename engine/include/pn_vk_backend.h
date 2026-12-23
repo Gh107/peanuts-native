@@ -3171,12 +3171,10 @@ bool pn_vkb_rc_find(uint64_t addr, struct PnVkbRcEntry *out);
 void pn_vkb_fg_device(const struct PnVkbFgDevice *device);
 
 /**
- * The motion's resolution in percent when the player leaves it open: the highest whose measured time fits a third of the
- * game's own frame and does not slow the game down. Seconds between two game frames without generated ones and with them
- * (0: not known yet). Asked once per game frame.
+ * The motion's resolution in percent when the player leaves it open: the highest whose measured time fits a quarter of
+ * the time between two game frames and does not slow the game down. `now_s`: seconds between two game frames.
  */
-uint32_t pn_vkb_fg_auto_flow(double own_s,
-                             double now_s);
+uint32_t pn_vkb_fg_auto_flow(double now_s);
 
 /**
  * Starts to load LSFG 3.1 from the DLL [`super::pn_vkb_fg_device`] named. 0: there is none, `why` says so.

@@ -384,15 +384,6 @@ const char *pn_fg_pe_status_name(PnPeStatus status);
 void pn_fg_pacer_init(struct PnFgPacer *pacer);
 
 /**
- * Seconds the game itself takes for a frame, 0 = not known yet. What it took while no frame was generated, unless it has
- * become faster since: the time measured beside generated frames holds their own cost.
- *
- * # Safety
- * `pacer` is null or points to an initialized `PnFgPacer`.
- */
-double pn_fg_pacer_own_interval(const struct PnFgPacer *pacer);
-
-/**
  * Resets runtime state of a `PnFgPacer` while preserving caller configuration (`decoupled`, `min_base`).
  *
  * # Safety

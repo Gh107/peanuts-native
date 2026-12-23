@@ -423,25 +423,6 @@ pub unsafe extern "C" fn pn_fg_pacer_init(pacer: *mut PnFgPacer) {
     }
 }
 
-/// Seconds the game itself takes for a frame, 0 = not known yet. What it took while no frame was generated, unless it has
-/// become faster since: the time measured beside generated frames holds their own cost.
-///
-/// # Safety
-/// `pacer` is null or points to an initialized `PnFgPacer`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_fg_pacer_own_interval(pacer: *const PnFgPacer) -> f64 {
-    // SAFETY: per contract.
-    let Some(p) = (unsafe { pacer.as_ref() }) else {
-        return 0.0;
-    };
-    let now = f64::from(p.smoothed_interval);
-    if p.unloaded_base_rate > 0.0 {
-        now.min(1.0 / f64::from(p.unloaded_base_rate))
-    } else {
-        now
-    }
-}
-
 /// Resets runtime state of a `PnFgPacer` while preserving caller configuration (`decoupled`, `min_base`).
 ///
 /// # Safety

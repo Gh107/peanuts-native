@@ -96,7 +96,7 @@ final class Lsfg {
     /** Motion estimation resolution, % of the picture: 50 by default (at 1280x720 on an Adreno 740, 3x at the game's own 33 fps where 100 % was not worth one
      *  generated frame). The old Auto (0) was the full size: read as 100 */
     static int flow(Context c) { int v = prefs(c).getInt("lsfg_flow", 50); return v <= 0 ? 100 : v; }
-    /** The same for LSFG 4: 0 (the default) leaves it to the host, which takes the highest whose GPU time fits a third of the game's frame */
+    /** The same for LSFG 4: 0 (the default) leaves it to the host, which takes the highest whose GPU time fits a quarter of the game's frame */
     static int flow4(Context c) { return prefs(c).getInt("lsfg4_flow", 0); }
     private static int flowOf(Context c, int choice) { return choice == FrameGenChoice.LSFG4 ? flow4(c) : flow(c); }
 

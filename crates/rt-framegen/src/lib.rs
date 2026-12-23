@@ -41,7 +41,7 @@ pub use lossless_pe::{
     PN_LSFG_NATIVE_FP16_OFFSET, PN_LSFG_NMODULES, PN_LSFG_SH_GENERATE, PN_LSFG_SH_MIPMAPS,
 };
 pub use pacer::{
-    pn_fg_pacer_init, pn_fg_pacer_own_interval, pn_fg_pacer_reset, pn_fg_pacer_step, pn_fg_wait_bounded, PnFgPaceInput,
+    pn_fg_pacer_init, pn_fg_pacer_reset, pn_fg_pacer_step, pn_fg_wait_bounded, PnFgPaceInput,
     PnFgPaceOutput, PnFgPacer, PN_LSFG_MAX_GENERATIONS,
 };
 pub use readiness::{

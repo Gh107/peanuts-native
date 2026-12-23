@@ -126,40 +126,44 @@ fn the_constant_block_is_the_programs() {
     assert_eq!(words, [0, 0, 0, 0, scale, phase, 0, 0]);
 }
 
-/// Plays `times` (a pair's milliseconds at 25, 50, 75 and 100 %) until the choice stays.
-fn settles(times: [f64; 4], each_ms: f64, generated: f64, frame_ms: f64) -> u32 {
-    let mut auto = AutoFlow::default();
-    for _ in 0..12 {
-        let pair_ms = times[auto.percent() as usize / 25 - 1];
-        let m = Measured {
-            pair_ms,
-            each_ms,
-            generated,
-        };
-        auto.measured(m, frame_ms, frame_ms);
+fn at(pair_ms: f64) -> Measured {
+    Measured {
+        pair_ms,
+        each_ms: 0.25,
+        generated: 1.0,
     }
-    let last = auto.percent();
-    // and it does stay
-    let m = Measured {
-        pair_ms: times[last as usize / 25 - 1],
+}
+
+/// Plays `times` (a pair's milliseconds at 25, 35, 50, 75 and 100 %) until the choice stays.
+fn settles(times: [f64; 5], each_ms: f64, generated: f64, frame_ms: f64) -> u32 {
+    let mut auto = AutoFlow::default();
+    let step = |percent| [25, 35, 50, 75, 100].iter().position(|p| *p == percent);
+    let measure = |auto: &AutoFlow| Measured {
+        pair_ms: times[step(auto.percent()).unwrap()],
         each_ms,
         generated,
     };
-    assert!(!auto.measured(m, frame_ms, frame_ms));
-    last
+    for _ in 0..12 {
+        auto.measured(measure(&auto), frame_ms);
+    }
+    assert!(!auto.measured(measure(&auto), frame_ms), "and it does stay");
+    auto.percent()
 }
 
 #[test]
-fn the_motion_takes_what_fits_a_third_of_a_frame() {
-    // an AYN Thor (Adreno 740) on 2026-12-23, Turnip T30, at 1280x720 and 1920x1080; 100 % reckoned
-    let (hd, full) = ([1.94, 4.18, 7.75, 13.1], [3.16, 7.94, 15.73, 27.0]);
-    assert_eq!(settles(hd, 0.25, 1.0, 1000.0 / 30.0), 75);
-    assert_eq!(settles(hd, 0.25, 1.0, 1000.0 / 60.0), 50);
-    assert_eq!(settles(full, 0.56, 1.0, 1000.0 / 30.0), 50);
-    assert_eq!(settles(full, 0.56, 1.0, 1000.0 / 60.0), 25);
+fn the_motion_takes_what_fits_a_quarter_of_a_frame() {
+    // an AYN Thor (Adreno 740) on 2026-12-23, Turnip T30, 1920x1080: in Mario Kart 8 at 25 and 50 %, 35 % between them,
+    // the others reckoned; 1280x720 as without a game, a quarter more for the lower clock in one
+    let full = [4.6, 6.3, 9.8, 19.0, 33.0];
+    let hd = [1.94, 2.65, 4.18, 7.75, 13.1].map(|t| t * 1.3);
+    let (thirty, sixty) = (1000.0 / 30.0, 1000.0 / 60.0);
+    assert_eq!(settles(full, 0.85, 1.0, thirty), 35);
+    assert_eq!(settles(full, 0.85, 1.0, sixty), 25);
+    assert_eq!(settles(hd, 0.35, 1.0, thirty), 50);
+    assert_eq!(settles(hd, 0.35, 1.0, sixty), 35);
     // a fast and a slow GPU
-    assert_eq!(settles(hd.map(|t| t / 8.0), 0.1, 3.0, 1000.0 / 30.0), 100);
-    assert_eq!(settles(hd.map(|t| t * 9.0), 2.0, 1.0, 1000.0 / 30.0), 25);
+    assert_eq!(settles(hd.map(|t| t / 8.0), 0.1, 3.0, thirty), 100);
+    assert_eq!(settles(hd.map(|t| t * 9.0), 2.0, 1.0, thirty), 25);
 
     // small pictures: no less than the pyramid needs
     assert_eq!(flow_for([1280, 720], 25), 25);
@@ -170,18 +174,13 @@ fn the_motion_takes_what_fits_a_third_of_a_frame() {
 
 #[test]
 fn a_step_that_was_too_much_is_tried_again_later_and_later() {
-    let at = |pair_ms| Measured {
-        pair_ms,
-        each_ms: 0.25,
-        generated: 1.0,
-    };
     let frame = 1000.0 / 30.0; // 64 of them take 2.1 s
     let mut auto = AutoFlow::default();
     let mut tries = Vec::new();
     for n in 0..300 {
-        // 75 % looks cheap from below and is not
-        let m = at(if auto.percent() == 50 { 4.0 } else { 20.0 });
-        if auto.measured(m, frame, frame) && auto.percent() == 75 {
+        // 50 % looks cheap from below and is not
+        let m = at(if auto.percent() == 35 { 3.0 } else { 20.0 });
+        if auto.measured(m, frame) && auto.percent() == 50 {
             tries.push(n);
         }
     }
@@ -190,12 +189,28 @@ fn a_step_that_was_too_much_is_tried_again_later_and_later() {
     for (wait, seconds) in waits.iter().zip([30, 60, 120, 240, 240]) {
         assert!((seconds..seconds + 7).contains(wait), "{waits:?}");
     }
+}
 
-    // a game that fills the GPU: cheap or not, it is slower with it
+#[test]
+fn a_step_that_slows_the_game_is_taken_back_and_a_slower_game_is_not_mistaken_for_it() {
+    let (load, race) = (15.0, 1000.0 / 30.0);
+    // a game that fills its GPU: cheap or not, it is slower with the next step
     let mut auto = AutoFlow::default();
-    assert!(auto.measured(at(4.0), frame, frame * 1.25));
+    assert!(auto.measured(at(1.0), race));
+    assert_eq!(auto.percent(), 50);
+    assert!(auto.measured(at(1.5), race * 1.1));
+    assert_eq!(auto.percent(), 35);
+    assert!(!auto.measured(at(1.0), race), "not again so soon");
+
+    // Mario Kart 8 loads at more than 60 frames a second and is held to 30 then: the choice goes by the frames there are
+    let mut auto = AutoFlow::default();
+    let full = |auto: &AutoFlow| at(if auto.percent() == 25 { 4.6 } else { 6.3 });
+    assert!(auto.measured(full(&auto), load));
     assert_eq!(auto.percent(), 25);
-    assert!(!auto.measured(at(2.0), frame, frame * 1.2));
+    for _ in 0..40 {
+        auto.measured(full(&auto), race);
+    }
+    assert_eq!(auto.percent(), 35);
 }
 
 #[test]

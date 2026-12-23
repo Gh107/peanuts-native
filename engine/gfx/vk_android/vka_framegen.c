@@ -29,12 +29,10 @@
     ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? atomic_load_explicit(&l_->field, memory_order_relaxed) : (def); })
 #define FG_LIVE_U32(field, def) \
     ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? atomic_load_explicit(&l_->field, memory_order_relaxed) : (def); })
-static inline const char *fg_lsfg_dll_path(void) { return vka_rt_str(PnConfigStrId_LsfgDll); }
 #else
 #define FG_LIVE_BOOL(field, def) (def)
 #define FG_LIVE_I32(field, def) (def)
 #define FG_LIVE_U32(field, def) (def)
-static inline const char *fg_lsfg_dll_path(void) { return NULL; }
 #endif
 
 static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 0, g_state, g_force_no_null_desc = -1;   // g_state: 0 off, 1 generating, 2 on and not generating, 3 getting ready, -1 unavailable; g_flow: 0 = auto (HAL recommended)
@@ -374,7 +372,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (vka_hung()) return 0;
     int raw_flow = atomic_load(&g_flow);
     int flow = raw_flow > 0 ? raw_flow : (int)vka_hal_live_lsfg_flow_pct();
-    if (raw_flow <= 0 && F.be == &vka_fg_lsfg4) flow = (int)pn_vkb_fg_auto_flow(pn_fg_pacer_own_interval(&F.pacer), F.pacer.smoothed_interval);   // by the time it takes
+    if (raw_flow <= 0 && F.be == &vka_fg_lsfg4) flow = (int)pn_vkb_fg_auto_flow(F.pacer.smoothed_interval);   // by the time it takes
     if (flow < 25) flow = 25;
     if (flow > 100) flow = 100;
     int on = atomic_load(&g_on) > 0, mult = atomic_load(&g_mult), target = atomic_load(&g_target);
