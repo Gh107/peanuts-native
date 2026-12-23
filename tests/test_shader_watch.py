@@ -1,8 +1,7 @@
 """Smoother next start (the quick menu's Peanuts tab, dev.peanuts.shaders.ShaderWatch): its backend dev.peanuts.shaders.HostWatch, the host's numbers
-(engine/gfx/vk_android/vka_pso.c vka_pso_watch, engine/peanuts/peanuts_shaderwatch.c) and learning on (vka_pso.c sw_*, engine/peanuts/peanuts_swhot.h): what the runs of a
-game used, kept per game and driver, made first and before the game starts at the next start; the transform feedback capture pipelines too (vka_pso.c sw_tf_*,
-engine/peanuts/peanuts_swtf.h, engine/gfx/vk_android/vka_tf.c vka_tf_learned). The JVM part is skipped without a JDK, the host tests without make, clang or cargo."""
-import re
+(engine/gfx/vk_android/vka_pso.c vka_pso_watch, engine/peanuts/peanuts_shaderwatch.c) and learning on (crates/rt-pso/src/prewarm, whose tests and
+crates/rt-vk-backend/tests/c_pipeline check what is kept, in which files and in which order): what the runs of a game used, made first and before the game starts at the
+next start; the transform feedback capture pipelines too (engine/gfx/vk_android/vka_tf.c vka_tf_learned). The JVM part is skipped without a JDK."""
 import shutil
 import subprocess
 import tempfile
@@ -19,11 +18,8 @@ GAME = JAVA / 'dev/peanuts/app/GameActivity.java'
 JVM_TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/shaders/HostCountsJvmTest.java'
 PSO = REPO / 'engine/gfx/vk_android/vka_pso.c'
 JNI = REPO / 'engine/peanuts/peanuts_shaderwatch.c'
-HOT = REPO / 'engine/peanuts/peanuts_swhot.h'
-SWTF = REPO / 'engine/peanuts/peanuts_swtf.h'
+PREWARM = REPO / 'crates/rt-pso/src/prewarm'
 TF = REPO / 'engine/gfx/vk_android/vka_tf.c'
-C_TEST = REPO / 'engine/host/tests/t_peanuts_swhot.c'
-C_TEST_TF = REPO / 'engine/host/tests/t_peanuts_swtf.c'
 CMAKE = REPO / 'app/host/CMakeLists.txt'
 
 
@@ -100,19 +96,15 @@ class OffMeansOff(unittest.TestCase):
         self.assertIn('self.pso.shaderwatch = parse_c_bool', parse)
 
     def test_every_step_asks_the_switch(self):
-        for head in ('static void sw_load(void)', 'static void sw_save(void)', 'static PnPrewarmOrder sw_order('):
-            b = body(self.s, head)
-            first = b.split('\n')[1] if '\n' in b else b   # the first statement (a one-line body is its own)
-            self.assertIn('sw_on()', first, head + ' must return first when learning is off')
-        learn = body(self.s, 'void vka_pso_watch_learn(int on)')
-        self.assertLess(learn.index('sw_load_now()'), learn.index('atomic_store(&g_sw_on, on ? 1 : 0);'))   # the runs before's file first: no save merges without it
-        self.assertIn('if (!on) atomic_store(&g_sw_dirty, 0);', learn)
-        self.assertIn('if (h && sw_on()) sw_run_add(h, 0);', body(self.s, 'static void sw_used(gval *g)'))
-        self.assertIn('if (sw_on()) sw_run_add(h, 1);', body(self.s, 'static void pw_note('))
-        self.assertIn('t_sw_h = !bad && sw_on() ? vka_pw_hash(&r, kb) : 0;', self.s)
+        rust = read(PREWARM / 'mod.rs')
+        self.assertIn('if learning() {\n            STATE.read_used();', rust)
+        self.assertIn('if hash != 0 && learning() {', rust)
+        self.assertIn('self.list_path().filter(|_| learning())', body(rust, 'fn save_used('))
+        self.assertIn('!learning()', body(rust, 'fn made_capture('))
+        learn = body(rust, 'fn learn(&self, on: bool)')
+        self.assertLess(learn.index('self.read_used()'), learn.index('LEARNING.store('))   # the runs before's file first: no save merges without it
         start = body(self.s, 'static void pw_start(int wait)')
-        self.assertIn('sw_on() && g_sw_oldn', start)          # a driver that does not prewarm makes nothing without it
-        self.assertIn('if (sw_on()) g_pw_limit = g_pw_load_n;', start)
+        self.assertIn('sw_on() && known.used', start)          # a driver that does not prewarm makes nothing without it
         launch = body(self.s, 'void vka_pso_prepare_launch(void)')
         self.assertIn('int sw = sw_on();', launch)
         self.assertIn('(seed || sw)', launch)
@@ -123,11 +115,6 @@ class OffMeansOff(unittest.TestCase):
         self.assertIn('nt <= 0 && !prewarm_set && sw_on()', start)   # prewarm_set: DM_VK_PREWARM set explicitly (pso_prewarm_raw)
         self.assertIn('(!prewarm_set || prewarm_raw > 0)', body(self.s, 'void vka_pso_prepare_launch(void)'))
 
-    def test_a_new_driver_starts_from_the_last_ones_file(self):
-        load = body(self.s, 'static void sw_load_now(void)')
-        self.assertIn('if (!d && pn_pso_learned_other(g_pw_path, g_sw_path, ', load)   # only when this driver has none of its own (crates/rt-pso learned.rs tests which)
-        self.assertIn('pl_slurp(tf_path, ', load)   # and the capture pipelines of the same driver
-
     def test_old_pipelines_leave_the_game_its_memory(self):
         main = body(self.s, 'static void *pw_main(')
         self.assertIn('if (g_sw_only && pn_pso_prewarm_spares(g_sw_order, i, avail, mem_mb)) {', main)   # crates/rt-pso pso_cache.rs tests when
@@ -136,10 +123,8 @@ class OffMeansOff(unittest.TestCase):
         # the lookups test one field of an entry they hold already; the record's hash is made by the prewarm thread, never by a draw
         g = body(self.s, 'static gval *gfx_obtain(const gkey_full *fk')
         self.assertIn('if (!prewarm && g->swh) sw_used(g);', g)
-        self.assertNotIn('vka_pw_hash', g)
         c = body(self.s, 'static VkPipeline cs_obtain(vka_shader *cs')
         self.assertIn('if (!prewarm && g->swh) sw_used(g);', c)
-        self.assertNotIn('vka_pw_hash', c)
 
     def test_the_switch_has_its_row(self):
         # peanuts-docs/reference/env_switches.tsv: the fork's switch, kept while vka_pso.c reads it (env_switches.py fork_rows); env-only until the Peanuts tab is open
@@ -163,63 +148,27 @@ class OffMeansOff(unittest.TestCase):
         self.assertIn('if (atomic_load(&g_pw_counting)) atomic_fetch_add(&g_pw_processed, 1);', body(self.s, 'static void sw_step(uint32_t *cur)'))
         self.assertIn('atomic_store(&g_pw_counting, 0); atomic_store(&g_sw_wait, 0);', body(self.s, 'static void sw_wait_hot(void)'))
 
-    def test_bounded(self):
-        h = read(HOT)
-        self.assertIn('#define PN_SW_MAX 4096', h)
-        self.assertIn('#define PN_SW_AGE_MAX 24', h)
-        self.assertIn('if (cap > PN_SW_MAX) cap = PN_SW_MAX;', body(self.s, 'static void sw_save(void)'))
-        self.assertIn('if (h.n > PN_SW_MAX) return', h)
-        tf = read(SWTF)
-        self.assertIn('#define PN_SWTF_MAX 64', tf)
-        self.assertIn('if (h.n > PN_SWTF_MAX) return', tf)
-        self.assertIn('n = pn_swtf_keep(g_sw_tfr, g_sw_tfrn, g_sw_tfl, g_sw_tfln, keep, kn, e, PN_SWTF_MAX);', self.s)
-
-    def test_per_driver_file(self):
-        p = body(self.s, 'static void sw_path(void)')
-        self.assertIn('vka_driver_tag()', p)
-        self.assertIn('"%s.%s.hot", g_pw_path, tag ? tag : "system"', p)
-
     def test_capture_pipelines_only_when_learning(self):
-        # the list never takes a capture variant's pipeline: with learning off pw_note returns at it as before, with learning on sw_tf_note keeps it
-        self.assertIn('if (!i && kind == VKA_PW_GFX && vka_tf_is_variant(sh[0])) { sw_tf_note(sh, kb, klen); return; }', body(self.s, 'static void pw_note('))
-        note = body(self.s, 'static void sw_tf_note(vka_shader *const sh[5], const void *kb, uint32_t klen)')
-        self.assertIn('if (!sw_on()', note.splitlines()[1])
-        self.assertIn('if (!pn_swtf_ok(&e)) return;', note)
+        self.assertIn('pn_prewarm_made((uint8_t)kind, key, kb, klen, capture ? &l : NULL);', body(self.s, 'static void pw_note('))
         start = body(self.s, 'static void pw_start(int wait)')
-        self.assertIn('g_sw_tf_n = sw_on() && V.xfb ? (uint32_t)g_sw_tfln : 0;', start)
+        self.assertIn('g_sw_tf_n = sw_on() && V.xfb ? known.captures : 0;', start)
         self.assertIn('g_sw_hot_n = g_sw_order.hot_mesh + g_sw_order.hot_other + g_sw_tf_n;', start)   # made first and waited for, as the runs' other pipelines
         self.assertIn('if (g_sw_tf_n && !atomic_load(&g_pp_skip))', body(self.s, 'static void *pw_main(void *a)'))
-        self.assertIn('else sw_tf_save(', body(self.s, 'static void sw_save(void)'))   # written only after the .hot file, with the entries it keeps
-        self.assertIn('"%s.%s.tf", g_pw_path, tag ? tag : "system"', body(self.s, 'static void sw_path(void)'))
 
     def test_a_capture_made_ahead_is_checked_at_its_first_draw(self):
         t = read(TF)
         self.assertIn('if (g_var[i].learned && !g_var[i].checked && !learned_holds(i)) continue;', body(t, 'static vka_shader *variant('))
-        self.assertIn('int ok = pn_swtf_holds(st, &lay, &g_var[i].L);', body(t, 'static int learned_holds(int i)'))   # t_peanuts_swtf.c: layouts that differ
-        self.assertIn('return st == 1 && run && made && !memcmp(run, made, sizeof *made); }', read(SWTF))
+        self.assertIn('int ok = st == 1 && !memcmp(&lay, &g_var[i].L, sizeof lay);', body(t, 'static int learned_holds(int i)'))
         self.assertIn('if (ok) g_var[i].checked = 1; else g_var[i].dead = 1;', body(t, 'static int learned_holds(int i)'))
         learned = body(t, 'vka_shader *vka_tf_learned(vka_shader *s, const vka_tf_layout *lay)')
         self.assertIn('if (!V.xfb || !s || !s->e) return NULL;', learned.splitlines()[1])
         self.assertEqual(t.count('.learned = 1;'), 1)   # only vka_tf_learned makes one
         self.assertIn('!g_var[i].dead', body(t, 'uint32_t *vka_tf_words('))
 
-    def test_one_block(self):
-        # the functions sit in one block, from its heading comment to that of what follows it (pw_explain's)
-        a = self.s.index("// Smoother next start, learning on (the quick menu's Peanuts tab")
-        block = self.s[a:self.s.index('\n// Why a pipeline the frame path made was not made ahead', a)]
-        for f in ('static int sw_on(void) {', 'static void sw_save(void) {', 'static PnPrewarmOrder sw_order(', 'void vka_pso_watch_learn(int on) {'):
-            self.assertIn(f, block)
-        # the lines outside it that use them: the hooks, and no other line
-        first = self.s[:a].count('\n')
-        last = first + block.count('\n')
-        uses = [l for n, l in enumerate(self.s.splitlines()) if not (first <= n <= last or l.lstrip().startswith('//'))
-                and re.search(r'\bsw_(on|load|save|path|order|step|used|run_add|wait_hot|made|tf_\w+)\(|g_sw_wait|g_sw_hot|g_sw_dirty|g_sw_tf|t_sw_h', l)]
-        self.assertEqual(len(uses), 44, 'a use of the sw_ functions added or gone outside their block; change the count with the hook')
-
 
 class Voice(unittest.TestCase):
     def test_no_em_dash(self):
-        for p in (WATCH, COUNTS, JNI, HOT, SWTF, C_TEST, C_TEST_TF, JVM_TEST):
+        for p in (WATCH, COUNTS, JNI, JVM_TEST, *PREWARM.glob('*.rs')):
             self.assertNotIn('—', read(p), p.name)
 
 
@@ -232,12 +181,6 @@ class Jvm(unittest.TestCase):
             r = subprocess.run(['java', '-cp', d, 'dev.peanuts.shaders.HostCountsJvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('ok', r.stdout)
-
-
-@unittest.skipUnless(shutil.which('make') and shutil.which('clang') and shutil.which('cargo'), 'host test tools unavailable')
-class C(unittest.TestCase):
-    def test_swhot(self):
-        subprocess.run(['make', '-C', str(REPO / 'engine/host/tests'), 'peanuts-swhot', 'peanuts-swtf'], check=True)
 
 
 if __name__ == '__main__':

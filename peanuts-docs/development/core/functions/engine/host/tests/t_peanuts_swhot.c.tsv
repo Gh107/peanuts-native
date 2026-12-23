@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	file			gone			replaced by the tests of crates/rt-pso/src/prewarm
+function	has_ent			gone			replaced by the tests of crates/rt-pso/src/prewarm
+function	main			gone			replaced by the tests of crates/rt-pso/src/prewarm

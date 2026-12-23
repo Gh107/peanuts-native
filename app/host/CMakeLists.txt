@@ -210,7 +210,7 @@ function(nxhost_add tgt game)
     COMMAND ${Python3_EXECUTABLE} ${ROOT}/games/game.py header ${game} ${GAME_H}
     DEPENDS ${ROOT}/games/${game}/game.tsv ${ROOT}/games/game.py
     COMMENT "game profile ${game}")
-  # The profile's prewarm seed list (vk_prewarm.bin, when it has one) as bytes for the Vulkan replay (vka_pso.c pw_load; engine/gfx/vk_android/vka_pwlist.h). A target that runs at
+  # The profile's prewarm seed list (vk_prewarm.bin, when it has one) as bytes for the Vulkan replay (crates/rt-pso/src/prewarm). A target that runs at
   # every build (a seed file added after CMake configured would not be seen by a DEPENDS list); game.py writes the header only when it changes
   set(SEED_H ${GEN}/${game}/vk_prewarm_seed.h)
   add_custom_target(${tgt}_seed COMMAND ${Python3_EXECUTABLE} ${ROOT}/games/game.py seed ${game} ${SEED_H} BYPRODUCTS ${SEED_H} COMMENT "prewarm seed ${game}")

@@ -85,14 +85,14 @@ pub unsafe extern "C" fn pn_pso_shard_index(suffix: *const c_char, limit: u32) -
     if index < limit { index as i32 } else { -1 }
 }
 
-// pwrec followed by its eight-byte aligned graphics key. The C caller
-// checks the offsets and header size against the live ABI.
+// A record (prewarm/record.rs) with its eight-byte aligned key.
 fn record(input: &[u8]) -> Option<(&[u8], &[u8])> {
     let len = u32::from_le_bytes(input.get(4..8)?.try_into().ok()?) as usize;
     input.split_at_checked(48usize.checked_add(len.checked_add(7)? & !7)?)
 }
 
-fn retain_newest(
+/// Copies the newest usable records of a prewarm list in their order, 0: all; the bytes and records written.
+pub(crate) fn retain_newest(
     mut input: &[u8],
     out: &mut [std::mem::MaybeUninit<u8>],
     keep: u32,
@@ -125,37 +125,6 @@ fn retain_newest(
         written += r.len();
     }
     Some((written, count))
-}
-
-/// Copy the newest usable records in original order. A zero keep means unlimited.
-/// # Safety
-/// input and out are disjoint buffers of len bytes (input may be null for
-/// zero length). written and count point to separate writable outputs.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_prewarm_save(
-    input: *const u8,
-    len: usize,
-    keep: u32,
-    out: *mut u8,
-    written: *mut usize,
-    count: *mut u32,
-) -> bool {
-    // SAFETY: caller owns the buffers under the list lock. Output from malloc
-    // is uninitialized, so only write whole records into it.
-    unsafe {
-        let src = if len == 0 {
-            &[]
-        } else {
-            std::slice::from_raw_parts(input, len)
-        };
-        let dst = std::slice::from_raw_parts_mut(out.cast::<std::mem::MaybeUninit<u8>>(), len);
-        let Some((bytes, n)) = retain_newest(src, dst, keep) else {
-            return false;
-        };
-        *written = bytes;
-        *count = n;
-    }
-    true
 }
 
 /// `data` as the whole of the file at `path`, by way of `<path>.tmp`: on disk before it takes the old one's place, so a
@@ -319,21 +288,14 @@ mod tests {
             (1, data[160..224].to_vec(), 1),
             (2, data[104..224].to_vec(), 2),
         ] {
-            let mut out = vec![0u8; data.len()];
-            let (mut bytes, mut count) = (0, 0);
-            // SAFETY: separate equally sized buffers and writable outputs.
-            assert!(unsafe {
-                pn_pso_prewarm_save(
-                    data.as_ptr(),
-                    data.len(),
-                    keep,
-                    out.as_mut_ptr(),
-                    &mut bytes,
-                    &mut count,
-                )
-            });
-            assert_eq!(count, n);
-            assert_eq!(out[..bytes], expected);
+            let mut out = vec![std::mem::MaybeUninit::new(0u8); data.len()];
+            assert_eq!(
+                retain_newest(&data, &mut out, keep),
+                Some((expected.len(), n))
+            );
+            // SAFETY: every byte is initialized.
+            let out: Vec<u8> = out.iter().map(|b| unsafe { b.assume_init() }).collect();
+            assert_eq!(out[..expected.len()], expected);
         }
         let mut out = vec![std::mem::MaybeUninit::uninit(); data.len()];
         assert_eq!(retain_newest(&[], &mut out, 0), Some((0, 0)));

@@ -13,6 +13,7 @@ use crate::facts::*;
 use crate::state::{PnVkbRange, PnVkbState};
 use crate::vin_format::vin_format;
 use rt_pso::PN_PSO_VIN_CVT;
+pub use rt_pso::prewarm::record::{PnVkbKeyAttribute, PnVkbKeyBinding, PnVkbKeyVertex};
 use std::ffi::c_void;
 use std::sync::atomic::AtomicI32;
 
@@ -64,47 +65,6 @@ pub struct PnVkbAttribute {
     pub binding: u32,
     pub format: u32,
     pub offset: u32,
-}
-
-/// The vertex input in a `vka_gkey`, behind its [`PnVkbKey`](crate::key::PnVkbKey): only without vertex input dynamic
-/// state, and stored in the prewarm list as these bytes.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PnVkbKeyVertex {
-    pub vin_static: u32,
-    /// By location.
-    pub va: [PnVkbKeyAttribute; 32],
-    /// By slot.
-    pub vb: [PnVkbKeyBinding; 33],
-}
-
-impl Default for PnVkbKeyVertex {
-    fn default() -> Self {
-        PnVkbKeyVertex {
-            vin_static: 0,
-            va: Default::default(),
-            vb: [Default::default(); 33],
-        }
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PnVkbKeyAttribute {
-    pub fmt: u32,
-    pub offset: u32,
-    pub binding: u8,
-    pub used: u8,
-    pub pad: [u8; 2],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PnVkbKeyBinding {
-    pub stride: u32,
-    pub divisor: u32,
-    pub used: u8,
-    pub pad: [u8; 3],
 }
 
 /// Consecutive slots to bind in one call.

@@ -4,7 +4,7 @@
 
 /// Also stored verbatim in PNSWTF01. Unused slots must be zero for byte comparisons.
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnTfLayout {
     pub stride: [u16; 4],
     pub n: [u8; 4],
@@ -13,7 +13,7 @@ pub struct PnTfLayout {
 }
 
 impl PnTfLayout {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         self.stride != [0; 4]
             && (0..4).all(|b| {
                 let n = self.n[b] as usize;
@@ -93,17 +93,6 @@ pub unsafe extern "C" fn pn_pso_tf_layout_read(
     }
 }
 
-/// # Safety
-/// layout points to a readable capture layout.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_tf_layout_valid(layout: *const PnTfLayout) -> bool {
-    if layout.is_null() {
-        return false;
-    }
-    // SAFETY: per contract.
-    unsafe { (*layout).valid() }
-}
-
 struct Output {
     var: u32,
     ty: u32,
@@ -150,7 +139,9 @@ pub fn xfb(w: &[u32], layout: &PnTfLayout, max_loc: u32) -> Result<Vec<u32>, Str
                 return Err("an interface block with member locations".into());
             }
             (22, [id, 32, ..]) if *id != 0 => ty[1] = *id,
-            (23, [id, t, c, ..]) if *id != 0 && ty[1] != 0 && *t == ty[1] && (2..=4).contains(c) => {
+            (23, [id, t, c, ..])
+                if *id != 0 && ty[1] != 0 && *t == ty[1] && (2..=4).contains(c) =>
+            {
                 ty[*c as usize] = *id
             }
             (32, [id, 3, t, ..]) if ty[4] != 0 && *t == ty[4] && *id < bound => {

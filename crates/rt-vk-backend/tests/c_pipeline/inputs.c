@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The devices, switches and draws the harness makes pipelines for (generate.py). Every configuration runs twice in processes of its own, the
-// second time over the files the first one left; the last ones are short and play three
-// times, with the files or the shader library changed in between. Nothing here is asynchronous: what several threads do has no one order to compare.
+// The devices, switches and draws the harness makes pipelines for (generate.py). Every configuration runs in processes of its own, again over the
+// files the run before left: the first ones twice, the next ones three times, shorter, with the files or the shader library changed in between,
+// and the last ones with the pipelines of the lists made ahead and what the runs before used (Smoother next start), some of it damaged or of
+// another driver. Nothing here is asynchronous: what several threads do has no one order to compare.
 static int keep_pct = 50;
 static uint64_t by_stage[8][1024];
 static uint32_t nstage[8];
@@ -15,7 +16,7 @@ static void pipeline_device(uint32_t at) {
     vk.vkCreateDescriptorSetLayout = make_set_layout; vk.vkCreatePipelineLayout = make_layout; vk.vkDestroyPipelineLayout = drop_layout;
     vk.vkCreatePipelineCache = make_cache; vk.vkDestroyPipelineCache = drop_cache; vk.vkGetPipelineCacheData = cache_data; vk.vkMergePipelineCaches = merge_caches;
     vk.vkCreateGraphicsPipelines = make_graphics; vk.vkCreateComputePipelines = make_compute; vk.vkDestroyPipeline = drop_pipeline;
-    vk.vkGetPhysicalDeviceFormatProperties = format_properties;
+    vk.vkGetPhysicalDeviceFormatProperties = format_properties; vk.vkGetPhysicalDeviceProperties2 = device_properties;
     classic = one_in(4);
     defaults.push_desc_force_off = one_in(4); defaults.push_desc_profile_off = one_in(4); defaults.depth_only_blend = below(2); defaults.terrain_normal_centroid = below(2);
     defaults.prewarm_threads = 0; defaults.cs_warm = 0;
@@ -70,7 +71,8 @@ static void said_layout(const char *what, int ok, const vka_layout *l) {
     said("%s %d: %llu, set %llu, push %d, %u descriptors", what, ok, (unsigned long long)(uintptr_t)l->layout, (unsigned long long)(uintptr_t)l->set0, l->push, l->ndesc);
 }
 static void said_files(const char *dir) {
-    static const char *const names[] = {"own.bin", "own.bin.lib", "own.bin.keys", "vk_pipelines.bin", "vk_pipelines.bin.lib", "vk_pipelines-fp0.bin.tmp", "vk_pipelines-fp0.bin.lib.tmp", "vk_pipelines-fp0.bin", "vk_pipelines-fp0.bin.lib", "vk_pipelines-turnip-fp0.bin", "vk_pipelines-turnip-fp0.bin.lib", "vk_pipelines.keys"};
+    static const char *const names[] = {"own.bin", "own.bin.lib", "own.bin.keys", "vk_pipelines.bin", "vk_pipelines.bin.lib", "vk_pipelines-fp0.bin.tmp", "vk_pipelines-fp0.bin.lib.tmp", "vk_pipelines-fp0.bin", "vk_pipelines-fp0.bin.lib", "vk_pipelines-turnip-fp0.bin", "vk_pipelines-turnip-fp0.bin.lib", "vk_pipelines.keys", "vk_pipelines.keys.system.hot", "vk_pipelines.keys.system.tf",
+        "vk_pipelines.keys.turnip.hot", "vk_pipelines.keys.turnip.tf"};
     for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
         char path[256];
         snprintf(path, sizeof path, "%s/%s", dir, names[i]);
@@ -108,11 +110,79 @@ static void changed_since(uint32_t at, int run, const char *dir) {
     default: break;
     }
 }
+// What a run makes ahead and what it learns
+static struct { int threads, learning, mesh_first, other_input, seeded; uint32_t keep; } plan;
+static void damaged(const char *file) {
+    uint8_t all[4096];
+    FILE *f = fopen(file, "r+b");
+    if (!f) return;
+    size_t n = fread(all, 1, sizeof all, f);
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    switch (below(7)) {
+    case 0: fclose(f); truncate(file, size - (long)below(60)); return;
+    case 1: fclose(f); truncate(file, below(30)); return;
+    case 2: if (n > 20) { fseek(f, 16, SEEK_SET); fputc(all[16] ^ 1, f); } break;   // another layout
+    case 3: fputs("BAD", f); fseek(f, 0, SEEK_SET); fputs("NO", f); break;
+    case 4: if (n > 24 + 90) { fseek(f, 24 + 48 + 40, SEEK_SET); fputc(200, f); } break;   // a first record of 200 colours
+    case 5: if (n > 25) { fseek(f, 24, SEEK_SET); fputc(3, f); } break;   // of an unknown kind
+    default: if (n > 13) { fseek(f, 12, SEEK_SET); fputc(all[12] + 1, f); } break;   // a record more than there are
+    }
+    fclose(f);
+}
+static void planned(uint32_t at, int run, const char *dir) {
+    rng = (at * 8 + (uint32_t)run) * 0x9E3779B97F4A7C15 + 7;
+    static const char *const names[] = {"vk_pipelines.keys", "vk_pipelines.keys.system.hot", "vk_pipelines.keys.system.tf", "vk_pipelines.keys.turnip.hot"};
+    char file[128];
+    cache_grows = cache_refuses = 0; str_cache = NULL; keep_pct = 50; str_lib = run && one_in(6) ? "half.lib" : "0.lib";
+    plan.threads = (int)below(4); plan.learning = !one_in(4); plan.other_input = run && one_in(8); plan.keep = one_in(4) ? 1 + below(8) : 16384; plan.mesh_first = below(2);
+    static const char *const digits[] = {"0", "1", "2", "3"};
+    str_prewarm = digits[plan.threads];
+    if (run == 2 && one_in(3)) { str_prewarm = NULL; plan.threads = -1; }   // this driver's default: only what the runs before used
+    plan.seeded = run && one_in(3);
+    dm_vk_prewarm_seed = NULL; dm_vk_prewarm_seed_len = 0;
+    if (plan.seeded) {   // the last run's list comes with the profile
+        snprintf(file, sizeof file, "%s/%s", dir, names[0]);
+        FILE *f = fopen(file, "rb");
+        static uint8_t seed[1 << 20];
+        if (f) { dm_vk_prewarm_seed_len = fread(seed, 1, sizeof seed, f); dm_vk_prewarm_seed = seed; fclose(f); }
+        if (one_in(5) && dm_vk_prewarm_seed_len > 17) seed[16] ^= 1;
+        if (one_in(2)) unlink(file);
+        else if (dm_vk_prewarm_seed_len > 200) truncate(file, (long)(dm_vk_prewarm_seed_len / 2));
+    }
+    if (run && one_in(3)) { snprintf(file, sizeof file, "%s/%s", dir, names[below(4)]); damaged(file); }
+    if (run && one_in(6)) chmod(dir, 0500);
+}
+static vka_shader *capturing(vka_shader *s) {   // a vertex shader's capture variant for a layout of its own
+    vka_tf_layout l = {0};
+    l.stride[0] = 16; l.n[0] = 1; l.loc[0][0] = 0; l.comp[0][0] = 4;
+    vka_shader *v = s ? vka_tf_learned(s, &l) : NULL;
+    return v ? v : s;
+}
+static void watched(void) {
+    int out[5];
+    vka_pso_watch(out);
+    said("watched %d %d %d %d %d, progress %lld", out[0], out[1], out[2], out[3], out[4], (long long)nxhost_prewarm_progress());
+}
 static void draws(uint32_t at, const char *dir, int asked_) {
     rng = at * 0x9E3779B97F4A7C15 + 1;
     sum = 0xcbf29ce484222325;
     str_temp = dir;
-    device(at); switches(); pipeline_device(at); cfg.pso.pcache_keep_pct = keep_pct; opened();
+    device(at); switches(); pipeline_device(at); cfg.pso.pcache_keep_pct = keep_pct;
+    if (at >= 210) {
+        str_tag = plan.mesh_first && at % 7 == 0 ? "turnip" : NULL; V.xfb = below(2); classic = 0; guest_fp = 0;
+        cfg.pso.pcache_disabled = false; cfg.pso.prewarm = plan.threads; cfg.pso.shaderwatch = plan.learning; cfg.pso.prewarm_seed = !one_in(5);
+        if (one_in(4)) cfg.pso.prewarm_max = 6;
+        defaults.prewarm_startup = below(2);
+        if (plan.other_input) V.vin_dyn = !V.vin_dyn;
+        has_live = 1; live.prewarm_keep = plan.keep;
+    }
+    opened();
+    if (at >= 210) {
+        watched();
+        if (!one_in(4)) vka_pso_prepare_launch();
+        watched();
+    }
     struct { vka_shader *sh[VKA_NSTAGE]; vka_gkey k; } drawn[32];
     int n = 0;
     for (int i = 0; i < asked_; i++) {
@@ -140,14 +210,21 @@ static void draws(uint32_t at, const char *dir, int asked_) {
             state_of_a_draw(sh, &k);
             memcpy(drawn[n % 32].sh, sh, sizeof sh); drawn[n++ % 32].k = k;
         }
+        if (at >= 210) {
+            if (V.xfb && !sh[7] && one_in(4)) sh[0] = capturing(sh[0]);
+            if (i % 7 == 6) watched();
+            if (i == 9 && one_in(3)) { vka_pso_watch_learn(one_in(3) ? 0 : 1); watched(); }
+        }
         int ok = vka_layout_of(sh, 0, &l);
         said_layout("layout", ok, &l);
         if (!ok) continue;
         said("drawn with %llu, pending %d", (unsigned long long)(uintptr_t)vka_gfx_pipeline(sh, &l, &k), vka_pso_last_pending());
         if (i == 40) vka_pso_save(1);
     }
+    run_threads();
     vka_pso_save(1);
     said_files(dir);
+    if (at >= 210) watched();
     char line[4096] = "";
     gpb_pso_line(line, sizeof line);
     said("%s", line);
@@ -171,7 +248,8 @@ int main(int argc, char **argv) {
         snprintf(dir, sizeof dir, "files-%u", at);
         mkdir(dir, 0777);
         for (int run = 0; run < (at < 120 ? 2 : 3); run++) {
-            if (at >= 120) changed_since(at, run, dir);
+            if (at >= 210) planned(at, run, dir);
+            else if (at >= 120) changed_since(at, run, dir);
             fflush(stdout);
             pid_t child = fork();
             if (!child) {

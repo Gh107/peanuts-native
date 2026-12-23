@@ -6,6 +6,8 @@ Every module of a game's shader has its words from one chain (`src/module`): the
 
 The libraries a run plays (`src/played.rs`: this version's, another one this host reads the same, those of the mods) are chosen once and stay open; a shader this device cannot run is refused there, one with dynamic texture handles unless `src/dyn_handles.rs` proves where they come from.
 
+What the next start makes ahead (`src/prewarm`): the list of the pipelines a game's runs made (`list.rs`, its records and the pipeline key they hold in `record.rs`) and, with Smoother next start on, those they used, transform feedback captures among them (`used.rs`).
+
 What set 0 of a pipeline layout holds comes from its shaders' records (`src/set_layout.rs`). `src/grown.rs` is the map for what draws look up: it only grows and is read without a lock.
 
 | | |
@@ -13,8 +15,8 @@ What set 0 of a pipeline layout holds comes from its shaders' records (`src/set_
 | Layer | `runtime` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_pso.h` (cbindgen, checked by `tests/header.rs`) |
-| Takes the place of | the rewrites of `engine/gfx/vk_android/vka_spvpatch.c`, one at a time; how `vka_shader.c` put them together (`src/module`), chose the shader libraries and refused what the device cannot run (`played.rs`); `vka_dynsrc.h` (`dyn_handles.rs`); the pool feedback's early/late twin table of `vka_shader.c` |
-| Switches | `DM_VK_POOL_RELAY` (1: a vertex stage's pool reads relayed through the pixel stage on a device without vertex-pipeline stores); `DM_VK_ALPHA_FREEZE` (0: the alpha test's function stays a specialization constant; default 1: folded into the pixel module per pipeline, relay cache); `DM_VK_SPEC_FOLD` (1: every stage's specialization folded in; default 0); `DM_VK_POS_INVARIANT` (1: position outputs decorated `Invariant` in every module the hook makes; default 0). `DM_VK_SHLIB`, `DM_VK_SHLIB_MODS`, `DM_VK_TEX_DYN` (`played.rs`). In `src/module`: `DM_VK_SUBGROUP_PIN`, `DM_VK_SUBGROUP_GS`, `DM_VK_SHUFFLE_LDS` (`subgroups.rs`), `DM_VK_ONE_LANE`, `DM_VK_ONE_LANE_BASE`, `DM_VK_QUAD_DERIV`, `DM_VK_QUAD_SHFL`, `DM_VK_GUARDED_LOG2`, `DM_VK_GS_FILL`, `DM_VK_GMEM_BYPASS` (`chain.rs`), `DM_VK_TABLE_POOL` (`tables.rs`), `DM_VK_CS_IMG_UBO` (`images.rs`) |
+| Takes the place of | the rewrites of `engine/gfx/vk_android/vka_spvpatch.c`, one at a time; how `vka_shader.c` put them together (`src/module`), chose the shader libraries and refused what the device cannot run (`played.rs`); `vka_dynsrc.h` (`dyn_handles.rs`); the prewarm list of `vka_pso.c`, `vka_pwlist.h`, `peanuts_swhot.h` and `peanuts_swtf.h` (`prewarm`); the pool feedback's early/late twin table of `vka_shader.c` |
+| Switches | `DM_VK_POOL_RELAY` (1: a vertex stage's pool reads relayed through the pixel stage on a device without vertex-pipeline stores); `DM_VK_ALPHA_FREEZE` (0: the alpha test's function stays a specialization constant; default 1: folded into the pixel module per pipeline, relay cache); `DM_VK_SPEC_FOLD` (1: every stage's specialization folded in; default 0); `DM_VK_POS_INVARIANT` (1: position outputs decorated `Invariant` in every module the hook makes; default 0). `DM_VK_SHLIB`, `DM_VK_SHLIB_MODS`, `DM_VK_TEX_DYN` (`played.rs`); `DM_VK_PREWARM_SEED`, `DM_VK_PREWARM_KEEP`, `DM_VK_PREWARM_WHY`, `PN_SHADERWATCH` (`prewarm`). In `src/module`: `DM_VK_SUBGROUP_PIN`, `DM_VK_SUBGROUP_GS`, `DM_VK_SHUFFLE_LDS` (`subgroups.rs`), `DM_VK_ONE_LANE`, `DM_VK_ONE_LANE_BASE`, `DM_VK_QUAD_DERIV`, `DM_VK_QUAD_SHFL`, `DM_VK_GUARDED_LOG2`, `DM_VK_GS_FILL`, `DM_VK_GMEM_BYPASS` (`chain.rs`), `DM_VK_TABLE_POOL` (`tables.rs`), `DM_VK_CS_IMG_UBO` (`images.rs`) |
 | More | [SHADERS.md](../../peanuts-docs/development/android/SHADERS.md) |
 
 ## Tests

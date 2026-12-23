@@ -27,9 +27,12 @@ def pipelines(tree: Path, tmp: Path) -> str:
     ours, theirs = ({m[1] for m in STATIC.finditer((tree / VKA / name).read_text(encoding='utf-8'))} for name in ('vka_shader.c', 'vka_pso.c'))
     both = sorted(ours & theirs - {'if'})
     parts = (SHADERS / 'stubs.c', tmp / 'vk/vka_shader.c', SHADERS / 'inputs.c', HERE / 'stubs.c')
-    return '#define PIPELINES 1\n' + ''.join(f'#include "{p}"\n' for p in parts) + ''.join(f'#define {n} pso_{n}\n' for n in both) \
-        + f'#include "{tmp / "vk/vka_pso.c"}"\n' + ''.join(f'#undef {n}\n' for n in both) + f'#include "{HERE / "inputs.c"}"\n'
+    # Its threads run where it waits for them or sleeps, one after another (stubs.c)
+    threads = {'pthread_create(t, a, f, p)': 'later(t, f, p, #f)', 'pthread_join(t, r)': 'run_threads()', 'pthread_detach(t)': '0', 'usleep(us)': 'run_threads()'}
+    names = {**{n: f'pso_{n}' for n in both}, **threads}
+    return '#define PIPELINES 1\n' + ''.join(f'#include "{p}"\n' for p in parts) + ''.join(f'#define {n} {o}\n' for n, o in names.items()) \
+        + f'#include "{tmp / "vk/vka_pso.c"}"\n' + ''.join(f'#undef {n.split("(")[0]}\n' for n in names) + f'#include "{HERE / "inputs.c"}"\n'
 
 
 if __name__ == '__main__':
-    raise SystemExit(main(__doc__, HERE, sources=pipelines, configurations=120 + 90))
+    raise SystemExit(main(__doc__, HERE, sources=pipelines, configurations=120 + 90 + 120))

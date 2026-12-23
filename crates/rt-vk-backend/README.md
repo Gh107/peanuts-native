@@ -5,9 +5,9 @@ The Vulkan output of the replay, part by part as it leaves `engine/gfx/vk_androi
 - the NVN state a queue keeps and the state records that change it (`state`), read and written in place in the replay's `vka_dstate`;
 - a draw's pipeline key (`key`), its vertex input and vertex buffers (`vertex`), its dynamic state (`dynamic`) and its index buffer (`index`), from that state, the open pass and what the replay hands over once per draw (`facts`). A draw makes two calls for them, an indexed one three: `pn_vkb_key` makes the key and describes the vertex input, `pn_vkb_dyn_draw` takes the vertex buffers and the dynamic state and answers which of them the command buffer does not hold yet, `pn_vkb_index_draw` does so for the index buffer. Where a guest address is for the GPU only the replay knows: it is asked for a stream (`PnVkbVertexHost::place`) when its address, its size or the maps changed, and hands over what it found for the index buffer;
 - the draw path's diagnostics (`diag`): what the `DM_VK_*` switches for finding a wrong draw log, what they count, and the state only they use. The replay asks once per submission which are on and calls none of them for a draw, a descriptor or a pass while none is;
+- the queue of timeline values the host signals where the GPU's own signals are slow (`tlsig`): the ring in queue order and the check that a timeline's values only grow;
 - the shader modules (`pipeline`): the module functions of the replay's table (`driver.rs`: pool reads reported, early kills made demotes, 64-bit addresses lowered) and each shader's modules, made once per recipe of `rt-pso` (`modules.rs`);
 - the pipeline layouts (`pipeline/layouts.rs`), one per different set 0, found by a draw's shaders without a lock;
-- the queue of timeline values the host signals where the GPU's own signals are slow (`tlsig`): the ring in queue order and the check that a timeline's values only grow.
 - the driver's pipeline cache (`pipeline/cache.rs`): its file, the stamp beside it, and the saves on a thread of their own.
 
 The replay still records every Vulkan command itself.
@@ -46,7 +46,7 @@ cargo test --manifest-path crates/Cargo.toml -p rt-vk-backend --locked
 
 `tests/modules.rs` has six threads ask for the same modules at once: one of each survives, every other one is destroyed once. What each module holds is `crates/rt-pso/tests/c_shader`.
 
-`tests/c_pipeline/sums.txt` holds check sums of what the whole `vka_pso.c` did over `vka_shader.c` and the libraries of that harness, on 210 devices and sets of switches, each played again over the files of the run before, some damaged or with another shader library: every layout and pipeline with all it is made from, every answer, log line and file, in order. Its `generate.py` takes the same options (`tests/test_vk_backend_c_pipeline.py` runs `--new` on Linux). Nothing in it is asynchronous: what several threads do has no one order to compare.
+`tests/c_pipeline/sums.txt` holds check sums of what the whole `vka_pso.c` did over `vka_shader.c` and the libraries of that harness, on 330 devices and sets of switches, each played again over the files of the run before, some damaged, of another driver or with another shader library, the last ones with what the runs before made and used made ahead: every layout and pipeline with all it is made from, every answer, log line and file, in order. Its `generate.py` takes the same options (`tests/test_vk_backend_c_pipeline.py` runs `--new` on Linux). The threads of `vka_pso.c` run one after another where it waits for them: what several do at once has no one order to compare.
 
 `tests/cache.rs` has four threads ask for saves of the pipeline cache while it grows: one save at a time, every file whole.
 

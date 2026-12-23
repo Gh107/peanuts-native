@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	ctl_buf			gone			replaced by the tests of crates/rt-pso/src/prewarm
+function	ent			gone			replaced by the tests of crates/rt-pso/src/prewarm
+function	file			gone			replaced by the tests of crates/rt-pso/src/prewarm
+function	main			gone			replaced by the tests of crates/rt-pso/src/prewarm
+function	run_layout			gone			replaced by the tests of crates/rt-pso/src/prewarm

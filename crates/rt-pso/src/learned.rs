@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Smoother next start: the pipelines a game's earlier runs used, as the `.hot` file beside the
-//! prewarm list keeps them (`engine/peanuts/peanuts_swhot.h`), and the file a driver the game has
+//! prewarm list keeps them ([`crate::prewarm::used`]), and the file a driver the game has
 //! not run on yet starts from.
 
-use std::ffi::{CStr, c_char};
 use std::path::Path;
 
-/// One entry of the `.hot` file (`pn_sw_ent`).
+/// One entry of the `.hot` file ([`crate::prewarm::used`]).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PnLearnedPipeline {
@@ -38,8 +37,9 @@ pub(crate) fn runs_since(hashes: &[u64], learned: &[PnLearnedPipeline]) -> Optio
     Some(runs)
 }
 
-/// The newest `<list>.<driver>.hot` beside `list` that is not `own`.
-fn other_driver(list: &str, own: &str) -> Option<String> {
+/// The newest `<list>.<driver>.hot` beside `list` that is not `own`: a driver this game has not run on yet has none, and
+/// its pipeline cache is empty too, so another driver's says what the game uses.
+pub(crate) fn other_driver(list: &str, own: &str) -> Option<String> {
     let (dir, base) = list.rsplit_once('/')?;
     let newest = std::fs::read_dir(Path::new(if dir.is_empty() { "/" } else { dir }))
         .ok()?
@@ -61,47 +61,9 @@ fn other_driver(list: &str, own: &str) -> Option<String> {
     Some(newest.1)
 }
 
-/// A driver this game has not run on yet has no `.hot` file, and its pipeline cache is empty too:
-/// the newest one of another driver beside the list says what the game uses. Writes its path to
-/// `hot` and the path of its transform feedback file to `tf`; false when there is none or a path
-/// does not fit. Records of the other vertex input form are dropped by the prewarm.
-///
-/// # Safety
-/// `list` and `own` are NUL-terminated strings; `hot` and `tf` each hold `cap` writable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_learned_other(
-    list: *const c_char,
-    own: *const c_char,
-    hot: *mut c_char,
-    tf: *mut c_char,
-    cap: usize,
-) -> bool {
-    if list.is_null() || own.is_null() || hot.is_null() || tf.is_null() {
-        return false;
-    }
-    // SAFETY: both are NUL-terminated per contract.
-    let (list, own) = unsafe { (CStr::from_ptr(list), CStr::from_ptr(own)) };
-    let (Ok(list), Ok(own)) = (list.to_str(), own.to_str()) else {
-        return false;
-    };
-    let Some(path) = other_driver(list, own).filter(|p| p.len() < cap) else {
-        return false;
-    };
-    let tf_path = format!("{}.tf", path.strip_suffix(".hot").unwrap_or(&path));
-    for (text, out) in [(&path, hot), (&tf_path, tf)] {
-        // SAFETY: the longer path and its NUL fit in cap bytes, and out holds cap.
-        unsafe {
-            std::ptr::copy_nonoverlapping(text.as_ptr().cast(), out, text.len());
-            *out.add(text.len()) = 0;
-        }
-    }
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::CString;
     use std::time::{Duration, SystemTime};
 
     #[test]
@@ -126,25 +88,6 @@ mod tests {
         assert_eq!(runs_since(&[1, 2], &[]), Some(vec![0, 0]));
     }
 
-    fn other(list: &str, own: &str, cap: usize) -> Option<(String, String)> {
-        let (l, o) = (CString::new(list).unwrap(), CString::new(own).unwrap());
-        let (mut hot, mut tf) = (vec![1 as c_char; cap], vec![1 as c_char; cap]);
-        // SAFETY: NUL-terminated inputs and cap bytes for each output.
-        unsafe {
-            pn_pso_learned_other(
-                l.as_ptr(),
-                o.as_ptr(),
-                hot.as_mut_ptr(),
-                tf.as_mut_ptr(),
-                cap,
-            )
-            .then(|| {
-                let s = |p: &[c_char]| CStr::from_ptr(p.as_ptr()).to_str().unwrap().to_owned();
-                (s(&hot), s(&tf))
-            })
-        }
-    }
-
     #[test]
     fn a_new_driver_starts_from_the_newest_list_of_another() {
         let dir = std::env::temp_dir().join(format!("pn-learned-{}", std::process::id()));
@@ -153,7 +96,7 @@ mod tests {
         let dir = dir.to_str().unwrap().replace('\\', "/");
         let list = format!("{dir}/vk.keys");
         let own = format!("{list}.new.hot");
-        assert_eq!(other(&list, &own, 1200), None);
+        assert_eq!(other_driver(&list, &own), None);
         let t0 = SystemTime::now() - Duration::from_secs(100);
         for (name, at) in [
             ("vk.keys.system.hot", 1),
@@ -170,12 +113,9 @@ mod tests {
             f.set_modified(t0 + Duration::from_secs(at)).unwrap();
         }
         let want = format!("{list}.t30.hot");
-        let got = other(&list, &own, 1200);
-        assert_eq!(got, Some((want.clone(), format!("{list}.t30.tf"))));
-        assert_eq!(other(&list, &own, want.len() + 1), got);
-        assert_eq!(other(&list, &own, want.len()), None);
-        assert_eq!(other("vk.keys", &own, 1200), None);
-        assert_eq!(other(&format!("{dir}/none/vk.keys"), &own, 1200), None);
+        assert_eq!(other_driver(&list, &own), Some(want));
+        assert_eq!(other_driver("vk.keys", &own), None);
+        assert_eq!(other_driver(&format!("{dir}/none/vk.keys"), &own), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

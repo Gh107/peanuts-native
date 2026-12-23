@@ -1,0 +1,8 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_pw_fnv			moved	crates/rt-pso/src/prewarm/record.rs::hash	tests/test_vk_backend_c_pipeline.py::CPipeline.test_todays_c_makes_the_old_sums	
+function	vka_pw_hash			moved	crates/rt-pso/src/prewarm/record.rs::hash	crates/rt-pso/src/prewarm/record.rs::the_identity_is_the_kind_the_shaders_and_the_state	
+function	vka_pw_header			moved	crates/rt-pso/src/prewarm/record.rs::open	crates/rt-pso/src/prewarm/list.rs::a_list_comes_back_from_its_file	
+function	vka_pw_layout			moved	crates/rt-pso/src/prewarm/record.rs::layout	crates/rt-pso/src/prewarm/record.rs::the_profiles_lists_are_of_this_layout	
+function	vka_pw_next			moved	crates/rt-pso/src/prewarm/record.rs::records	crates/rt-pso/src/prewarm/list.rs::a_list_comes_back_from_its_file	
+function	vka_pw_rec_ok			moved	crates/rt-pso/src/prewarm/record.rs::usable	crates/rt-pso/src/prewarm/record.rs::what_a_file_may_hold	
+function	vka_pw_size			moved	crates/rt-pso/src/prewarm/record.rs::read	crates/rt-pso/src/prewarm/list.rs::a_list_comes_back_from_its_file	

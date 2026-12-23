@@ -823,37 +823,6 @@ typedef struct PnVkbShader {
     uint8_t fcomp[8];
 } PnVkbShader;
 
-typedef struct PnVkbKeyAttribute {
-    uint32_t fmt;
-    uint32_t offset;
-    uint8_t binding;
-    uint8_t used;
-    uint8_t pad[2];
-} PnVkbKeyAttribute;
-
-typedef struct PnVkbKeyBinding {
-    uint32_t stride;
-    uint32_t divisor;
-    uint8_t used;
-    uint8_t pad[3];
-} PnVkbKeyBinding;
-
-/**
- * The vertex input in a `vka_gkey`, behind its [`PnVkbKey`](crate::key::PnVkbKey): only without vertex input dynamic
- * state, and stored in the prewarm list as these bytes.
- */
-typedef struct PnVkbKeyVertex {
-    uint32_t vin_static;
-    /**
-     * By location.
-     */
-    struct PnVkbKeyAttribute va[32];
-    /**
-     * By slot.
-     */
-    struct PnVkbKeyBinding vb[33];
-} PnVkbKeyVertex;
-
 /**
  * The state of the maps guest addresses are looked up in: an address keeps its place while both are the same
  * (`vka_gmem_gen_t`).
@@ -933,7 +902,7 @@ typedef struct PnVkbVertex {
     const struct PnVkbShader *vertex;
     uint64_t s_vfmt;
     uint32_t retyped[2];
-    struct PnVkbKeyVertex key;
+    PnVkbKeyVertex key;
     /**
      * The buffers were bound for this description, `s_vbuf` and `places`.
      */
@@ -1187,48 +1156,6 @@ typedef struct PnVkbIndex {
      */
     uint64_t bytes;
 } PnVkbIndex;
-
-/**
- * One colour target's blend state and write mask in a [`PnVkbKey`], as `VkBlendFactor` and `VkBlendOp`.
- */
-typedef struct PnVkbKeyBlend {
-    uint8_t en;
-    uint8_t src;
-    uint8_t dst;
-    uint8_t op;
-    uint8_t srca;
-    uint8_t dsta;
-    uint8_t opa;
-    uint8_t mask;
-} PnVkbKeyBlend;
-
-/**
- * The first part of `vka_gkey` (`vka_gkey.h`), written in place: what does not come from the vertex input.
- */
-typedef struct PnVkbKey {
-    uint32_t cfmt[8];
-    uint32_t dfmt;
-    uint32_t sfmt;
-    uint8_t ncolor;
-    uint8_t samples;
-    uint8_t topo;
-    uint8_t poly_mode;
-    uint8_t depth_clamp;
-    uint8_t a2c;
-    uint8_t logic_en;
-    uint8_t logic_op;
-    uint8_t gl_depth;
-    uint8_t fs_variant;
-    uint8_t alpha_func;
-    uint8_t gs_fx;
-    uint32_t vin_u;
-    uint32_t vin_s;
-    uint8_t patch_cp;
-    uint8_t pad_tess[3];
-    uint64_t tex_u[5];
-    uint64_t tex_s[5];
-    struct PnVkbKeyBlend att[8];
-} PnVkbKey;
 
 /**
  * The device, the switches and the replay's own part of a save.
@@ -1666,7 +1593,7 @@ uint32_t pn_vkb_index_bind(struct PnVkbIndex *i,
  * `k` points to the key, `v` to the vertex input, which nothing else holds during the call, and `f` to the draw's facts
  * with a valid pass, state and vertex host.
  */
-void pn_vkb_key(struct PnVkbKey *k,
+void pn_vkb_key(PnVkbKey *k,
                 struct PnVkbVertex *v,
                 const struct PnVkbFacts *f);
 

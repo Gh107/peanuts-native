@@ -1,2 +1,7 @@
 kind	name	function	commit	fate	where	test	why
-function	pn_sw_order			moved	crates/rt-pso/src/pso_cache.rs::pn_pso_prewarm_order	crates/rt-pso/src/pso_cache.rs::prewarm_preserves_first_use_and_counts_only_retained_hot_records
+function	pn_sw_order			moved	crates/rt-pso/src/pso_cache.rs::pn_pso_prewarm_order	crates/rt-pso/src/pso_cache.rs::prewarm_preserves_first_use_and_counts_only_retained_hot_records	
+function	pn_pw_set_insert			moved	crates/rt-pso/src/prewarm/hashes.rs::add	crates/rt-pso/src/prewarm/hashes.rs::once_each_and_found_after_growing	
+function	pn_sw_merge			moved	crates/rt-pso/src/prewarm/used.rs::merged	crates/rt-pso/src/prewarm/used.rs::a_save_ages_what_the_run_did_not_use	
+function	pn_sw_parse			moved	crates/rt-pso/src/prewarm/used.rs::used	crates/rt-pso/src/prewarm/used.rs::a_file_of_used_pipelines	
+function	pn_sw_set_add			moved	crates/rt-pso/src/prewarm/hashes.rs::add	crates/rt-pso/src/prewarm/hashes.rs::once_each_and_found_after_growing	
+function	pn_sw_set_has			moved	crates/rt-pso/src/prewarm/hashes.rs::has	crates/rt-pso/src/prewarm/hashes.rs::once_each_and_found_after_growing	

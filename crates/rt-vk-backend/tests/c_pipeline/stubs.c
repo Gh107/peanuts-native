@@ -37,6 +37,31 @@ VkRenderPass vka_rp_compat(const VkFormat *cf, uint32_t n, VkFormat df, VkFormat
     return (VkRenderPass)(uintptr_t)pass;
 }
 
+// Threads of vka_pso.c: kept until it waits or sleeps, then run one after another. The saving thread only waits for work, which nothing here gives it
+static struct { void *(*f)(void *); void *p; } threads[8];
+static int nthreads;
+static int later(pthread_t *t, void *(*f)(void *), void *p, const char *name) {
+    *t = 0;
+    if (strcmp(name, "saver_main")) { threads[nthreads].f = f; threads[nthreads++].p = p; }
+    return 0;
+}
+static int run_threads(void) {
+    static int running;
+    if (running) return 0;
+    running = 1;
+    for (int i = 0; i < nthreads; i++) threads[i].f(threads[i].p);
+    nthreads = running = 0;
+    return 0;
+}
+static void VKAPI_CALL device_properties(VkPhysicalDevice d, VkPhysicalDeviceProperties2 *p) {
+    (void)d;
+    p->properties = V.props;
+    for (VkBaseOutStructure *s = p->pNext; s; s = s->pNext) if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_PROPERTIES_EXT) {
+        VkPhysicalDeviceTransformFeedbackPropertiesEXT *t = (void *)s;
+        t->maxTransformFeedbackBuffers = 4; t->maxTransformFeedbackBufferDataStride = 512; t->maxTransformFeedbackBufferSize = 1u << 30;
+    }
+}
+
 static uint64_t of(const void *p, size_t n) {   // a check sum on its own
     uint64_t was = sum;
     sum = 0xcbf29ce484222325;

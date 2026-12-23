@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prewarm lists of the Vulkan replay (engine/gfx/vk_android/vka_pwlist.h): the pipeline keys a run made, which the next start makes ahead on background threads.
+"""Prewarm lists of the Vulkan replay (crates/rt-pso/src/prewarm/record.rs): the pipeline keys a run made, which the next start makes ahead on background threads.
 
 A profile's seed list, games/<id>/vk_prewarm.bin, is compiled into the Android host (games/game.py seed) and gives a first start the keys of our own runs, so the
 pipelines of the game's first scenes are made while it plays its logos and menus instead of all at once at its first 3D frame. It is made from the <cache>.keys files
@@ -11,7 +11,7 @@ Usage:
   vk_prewarm.py merge -o <out> <list>...            the records of every list, each once, in the order of the first list, then the keys the next ones add
   vk_prewarm.py seed <id> <list>...                 merge into the profile's games/<id>/vk_prewarm.bin (replaced), then show it
 A list of another key layout than the first is refused (exit 1): every list must come from the same host build. After a change to vka_gkey (vka_gkey.h) the profiles'
-seeds no longer load (the host logs a [RED] line; engine/host/tests t_android_pwlist fails): make them again from runs of the new host.
+seeds no longer load (the host logs a [RED] line; rt-pso's test the_profiles_lists_are_of_this_layout fails): make them again from runs of the new host.
 """
 import struct
 import sys

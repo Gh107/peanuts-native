@@ -32,6 +32,7 @@ pub mod pool_fb;
 pub mod pos_invariant;
 pub mod ppcover;
 pub mod precise_depth;
+pub mod prewarm;
 pub mod pso_atlas;
 pub mod pso_cache;
 pub mod pso_gate;

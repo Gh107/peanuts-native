@@ -1,6 +1,6 @@
-// What a graphics pipeline is made from beyond its shaders and layout (vka_pso.c), free of Vulkan so the prewarm list's unit test (engine/host/tests/t_android_pwlist.c)
-// can read it: zero-filled, then compared bytewise. Formats and enums are VkFormat / Vk* values. The prewarm list (vka_pwlist.h) stores keys as these bytes, with a
-// fingerprint of this layout (vka_pw_layout): a change here makes older lists, the profiles' shipped seed lists among them, unreadable (t_android_pwlist checks them)
+// What a graphics pipeline is made from beyond its shaders and layout (vka_pso.c): zero-filled, then compared bytewise. Formats and enums are VkFormat / Vk* values. The
+// prewarm list stores keys as these bytes, with a fingerprint of their layout (crates/rt-pso/src/prewarm/record.rs Key, layout): a change here is one there too, and makes
+// older lists, the profiles' shipped seed lists among them, unreadable (its tests check them)
 #ifndef VKA_GKEY_H
 #define VKA_GKEY_H
 #include <stdint.h>

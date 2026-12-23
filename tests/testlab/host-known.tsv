@@ -9,7 +9,6 @@ peanuts_tests	tests/test_mod_play_gate.py	WiringTest.test_home_play_does_not_sta
 peanuts_tests	tests/test_nsp_direct_java.py	NspDirectJvmTest.test_jvm cannot read RomFS from nsp: native reader unavailable	-
 peanuts_tests	tests/test_packservice_rust_cutover.py	ModuleNotFoundError: No module named 'tests' when run as a script (passes under python -m unittest)	-
 peanuts_tests	tests/test_page_place.py	Hooks.test_advanced_back and test_back_from_game_returns_to_library_place ValueError substring not found	-
-peanuts_tests	tests/test_pipeline_cache_save.py	self-compiled C harness expects removed PSO_LIVE_GET and prewarm_keep symbols	-
 peanuts_tests	tests/test_play_mode.py	Wiring.test_the_launcher_renews_the_token ValueError substring not found	-
 peanuts_tests	tests/test_program_build_missing.py	ProgramBuildMissing expects the old Ondevice$Panel.programDue call	-
 peanuts_tests	tests/test_pr_ready.py	four source-pattern assertions no longer match pr_ready output	-

@@ -1,4 +1,4 @@
-"""packer/vk_prewarm.py: prewarm lists (engine/gfx/vk_android/vka_pwlist.h) merged into a profile's seed, each record once in first-seen order, lists of another key
+"""packer/vk_prewarm.py: prewarm lists (crates/rt-pso/src/prewarm/record.rs) merged into a profile's seed, each record once in first-seen order, lists of another key
 layout refused; and games/game.py seed, which compiles a profile's seed into the Android host's vk_prewarm_seed.h byte for byte."""
 import re
 # omit the unused struct import.
@@ -29,14 +29,13 @@ def lst(recs, layout=LAYOUT, gsz=GSZ, magic=vk_prewarm.MAGIC2):
 
 class Formats(unittest.TestCase):
     def test_c_sizes(self):
-        """The record and header as vka_pwlist.h lays them out (pwrec 48 bytes, pwhdr2 24)"""
+        """The record and header as prewarm/record.rs lays them out (48 and 24 bytes)"""
         self.assertEqual(vk_prewarm.REC.size, 48)
         self.assertEqual(vk_prewarm.HDR2.size, 24)
-        h = (REPO / 'engine/gfx/vk_android/vka_pwlist.h').read_text()
-        self.assertIn('typedef struct { uint8_t kind, bad, inst[2]; uint32_t klen; uint64_t key[5]; } pwrec;', h)
-        self.assertIn('typedef struct { char magic[8]; uint32_t gkey_size, n, layout, pad; } pwhdr2;', h)
-        kinds = dict((int(v), k) for k, v in re.findall(r'VKA_PW_(GFX|CS|MESH) = (\d)', h))
-        self.assertEqual(kinds, {0: 'GFX', 1: 'CS', 2: 'MESH'})
+        h = (REPO / 'crates/rt-pso/src/prewarm/record.rs').read_text(encoding='utf-8')
+        self.assertIn('size_of::<Record>() == 48 && offset_of!(Record, len) == 4', h)
+        kinds = dict((int(v), k) for k, v in re.findall(r'PN_PREWARM_(GRAPHICS|COMPUTE|MESH): u8 = (\d)', h))
+        self.assertEqual(kinds, {0: 'GRAPHICS', 1: 'COMPUTE', 2: 'MESH'})
 
     def test_merge_order_and_dedupe(self):
         a, b, c, m = rec(0, [1, 2], 152, 7), rec(1, [3]), rec(0, [4, 5], 152, 9), rec(2, [6, 7, 8], 152, 1)
@@ -104,7 +103,7 @@ class SeedHeader(unittest.TestCase):
             p = g.dir / game.SEED
             if p.is_file():
                 self.assertEqual(bytes(vals[:n]), p.read_bytes(), g.id)
-                vk_prewarm.parse(p.read_bytes(), str(p))   # readable (the C test t_android_pwlist checks its key layout against the host's)
+                vk_prewarm.parse(p.read_bytes(), str(p))   # readable (a test of record.rs checks its key layout against the host's)
             else:
                 self.assertEqual(n, 0, g.id)
 

@@ -9,50 +9,9 @@ use crate::diag;
 use crate::facts::*;
 use crate::state::{Blend, Color, PnVkbState, Polygon};
 use crate::vertex::{PnVkbKeyVertex, PnVkbVertex};
+pub use rt_pso::prewarm::record::{PnVkbKey, PnVkbKeyBlend};
 use rt_rendergraph::draw_texture::pn_rg_topology_class;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
-
-/// The first part of `vka_gkey` (`vka_gkey.h`), written in place: what does not come from the vertex input.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PnVkbKey {
-    pub cfmt: [u32; 8],
-    pub dfmt: u32,
-    pub sfmt: u32,
-    pub ncolor: u8,
-    pub samples: u8,
-    pub topo: u8,
-    pub poly_mode: u8,
-    pub depth_clamp: u8,
-    pub a2c: u8,
-    pub logic_en: u8,
-    pub logic_op: u8,
-    pub gl_depth: u8,
-    pub fs_variant: u8,
-    pub alpha_func: u8,
-    pub gs_fx: u8,
-    pub vin_u: u32,
-    pub vin_s: u32,
-    pub patch_cp: u8,
-    pub pad_tess: [u8; 3],
-    pub tex_u: [u64; 5],
-    pub tex_s: [u64; 5],
-    pub att: [PnVkbKeyBlend; 8],
-}
-
-/// One colour target's blend state and write mask in a [`PnVkbKey`], as `VkBlendFactor` and `VkBlendOp`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PnVkbKeyBlend {
-    pub en: u8,
-    pub src: u8,
-    pub dst: u8,
-    pub op: u8,
-    pub srca: u8,
-    pub dsta: u8,
-    pub opa: u8,
-    pub mask: u8,
-}
 
 /// The pixel shader's module in [`PnVkbKey::fs_variant`]: the library's base module (`DMSH_VK_MOD_BASE`).
 pub const PN_VKB_FS_BASE: u8 = 0;

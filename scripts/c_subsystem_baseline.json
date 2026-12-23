@@ -232,8 +232,7 @@
     "engine/gfx/vk_android/vka_present_rot.h": 132,
     "engine/gfx/vk_android/vka_present_sgsr.h": 844,
     "engine/gfx/vk_android/vka_presentpin.h": 9,
-    "engine/gfx/vk_android/vka_pso.c": 3619,
-    "engine/gfx/vk_android/vka_pwlist.h": 75,
+    "engine/gfx/vk_android/vka_pso.c": 3294,
     "engine/gfx/vk_android/vka_pwquiesce.h": 92,
     "engine/gfx/vk_android/vka_qsched.h": 331,
     "engine/gfx/vk_android/vka_rcgpu.c": 84,
@@ -266,7 +265,7 @@
     "engine/gfx/vk_android/vka_tbuf.c": 214,
     "engine/gfx/vk_android/vka_tbuf.h": 156,
     "engine/gfx/vk_android/vka_tex.c": 6186,
-    "engine/gfx/vk_android/vka_tf.c": 314,
+    "engine/gfx/vk_android/vka_tf.c": 313,
     "engine/gfx/vk_android/vka_tf.h": 23,
     "engine/gfx/vk_android/vka_treg.h": {
       "ceiling": 32,
@@ -494,7 +493,6 @@
     "engine/host/tests/t_android_psogate.c": 162,
     "engine/host/tests/t_android_psoguard.c": 17,
     "engine/host/tests/t_android_psosync.c": 61,
-    "engine/host/tests/t_android_pwlist.c": 108,
     "engine/host/tests/t_android_pwquiesce.c": 178,
     "engine/host/tests/t_android_qsched.c": 434,
     "engine/host/tests/t_android_raw32.c": 22,
@@ -647,8 +645,6 @@
       "ceiling": 329,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/tests/t_peanuts_swhot.c": 85,
-    "engine/host/tests/t_peanuts_swtf.c": 149,
     "engine/host/tests/t_peanuts_syncstress.c": {
       "ceiling": 630,
       "exception": "upstream/dev intake ba5eb6f58a"
@@ -798,8 +794,6 @@
       "ceiling": 47,
       "exception": "upstream/dev intake 98faea8224"
     },
-    "engine/peanuts/peanuts_swhot.h": 77,
-    "engine/peanuts/peanuts_swtf.h": 89,
     "engine/peanuts/profile/game_profile_generic.h": {
       "ceiling": 96,
       "exception": "upstream/dev intake ba5eb6f58a"

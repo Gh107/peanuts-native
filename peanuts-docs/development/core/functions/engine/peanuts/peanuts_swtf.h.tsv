@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+function	pn_swtf_add			moved	crates/rt-pso/src/prewarm/mod.rs::made_capture	tests/test_vk_backend_c_pipeline.py::CPipeline.test_todays_c_makes_the_old_sums	
+function	pn_swtf_hash			moved	crates/rt-pso/src/prewarm/used.rs::hash	crates/rt-pso/src/prewarm/used.rs::what_a_capture_pipeline_may_be	
+function	pn_swtf_holds			gone			replaced by the comparison in learned_holds (vka_tf.c), its one caller
+function	pn_swtf_keep			moved	crates/rt-pso/src/prewarm/used.rs::kept_captures	crates/rt-pso/src/prewarm/used.rs::captures_age_out_with_their_hashes	
+function	pn_swtf_ok			moved	crates/rt-pso/src/prewarm/used.rs::usable	crates/rt-pso/src/prewarm/used.rs::what_a_capture_pipeline_may_be	
+function	pn_swtf_parse			moved	crates/rt-pso/src/prewarm/used.rs::captures	crates/rt-pso/src/prewarm/used.rs::a_file_of_capture_pipelines	

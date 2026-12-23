@@ -108,6 +108,16 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_PSO_PFB_EARLY 2
 
 /**
+ * What a record makes: a vertex pipeline (keys: vertex, fragment, geometry, tess control, tess evaluation), a compute
+ * pipeline (its shader), a mesh pipeline (mesh, fragment, task or 0).
+ */
+#define PN_PREWARM_GRAPHICS 0
+
+#define PN_PREWARM_COMPUTE 1
+
+#define PN_PREWARM_MESH 2
+
+/**
  * Sync miss reason: draw renders into a small target (up to 64x64, or 128x128 layered).
  */
 #define PN_PSO_SYNC_SMALL 1
@@ -441,12 +451,6 @@ typedef struct PnModuleMade {
     char why[256];
 } PnModuleMade;
 
-typedef struct PnPwCursor {
-    size_t offset;
-    uint32_t remaining;
-    uint32_t key_size;
-} PnPwCursor;
-
 /**
  * Where the libraries are and what they must be made with (engine/gfx/nvn/dmsh_chain.h, dmsh_chain_vk.h,
  * vka_abi_compat.h).
@@ -487,6 +491,45 @@ typedef struct PnPsoPpcoverEnt {
 } PnPsoPpcoverEnt;
 
 /**
+ * The list's file and what belongs to it.
+ */
+typedef struct PnPrewarmHost {
+    /**
+     * The list, "": this run keeps none. The custom driver's name, null: the system's.
+     */
+    const char *list;
+    const char *driver;
+    /**
+     * The profile's own list, which a first start makes ahead, and whether it is used (`DM_VK_PREWARM_SEED`).
+     */
+    const uint8_t *seed;
+    size_t seed_len;
+    bool use_seed;
+    /**
+     * The shader library played.
+     */
+    uint64_t library;
+    /**
+     * The device has no vertex input dynamic state; mesh draws go through compute.
+     */
+    bool static_input;
+    bool mesh_compute;
+    /**
+     * How often a line is said that is said once (`DM_VK_RED_REPEAT`).
+     */
+    uint32_t repeat;
+} PnPrewarmHost;
+
+/**
+ * What there is to make ahead: the list's records, those the runs before used, and their capture pipelines.
+ */
+typedef struct PnPrewarmKnown {
+    uint32_t records;
+    uint32_t used;
+    uint32_t captures;
+} PnPrewarmKnown;
+
+/**
  * Each worker range starts with the pipelines used in previous runs, the last run's first.
  */
 typedef struct PnPrewarmOrder {
@@ -505,7 +548,51 @@ typedef struct PnPrewarmOrder {
 } PnPrewarmOrder;
 
 /**
- * One entry of the `.hot` file (`pn_sw_ent`).
+ * A record of the list for the thread that makes it.
+ */
+typedef struct PnPrewarmRecord {
+    /**
+     * `PN_PREWARM_*`, and whether it can be made at all.
+     */
+    uint8_t kind;
+    bool usable;
+    uint32_t len;
+    uint64_t shaders[5];
+    /**
+     * What [`pn_prewarm_used`] is told at the pipeline's first use, 0 with learning off.
+     */
+    uint64_t hash;
+    /**
+     * `len` bytes of the key, or a compute pipeline's masks.
+     */
+    const uint8_t *key;
+} PnPrewarmRecord;
+
+/**
+ * Also stored verbatim in PNSWTF01. Unused slots must be zero for byte comparisons.
+ */
+typedef struct PnTfLayout {
+    uint16_t stride[4];
+    uint8_t n[4];
+    uint8_t loc[4][32];
+    uint8_t comp[4][32];
+} PnTfLayout;
+
+/**
+ * A capture pipeline the runs before made: its shaders, whole key and capture layout.
+ */
+typedef struct PnPrewarmCapture {
+    uint64_t shaders[5];
+    uint64_t hash;
+    /**
+     * A `vka_gkey`.
+     */
+    const void *key;
+    const struct PnTfLayout *layout;
+} PnPrewarmCapture;
+
+/**
+ * One entry of the `.hot` file ([`crate::prewarm::used`]).
  */
 typedef struct PnLearnedPipeline {
     /**
@@ -559,16 +646,6 @@ typedef struct PnPsoStageInfo {
     const char *p_name;
     const void *p_spec;
 } PnPsoStageInfo;
-
-/**
- * Also stored verbatim in PNSWTF01. Unused slots must be zero for byte comparisons.
- */
-typedef struct PnTfLayout {
-    uint16_t stride[4];
-    uint8_t n[4];
-    uint8_t loc[4][32];
-    uint8_t comp[4][32];
-} PnTfLayout;
 
 typedef struct PnGmemBindings {
     uint64_t cbuf;
@@ -627,6 +704,82 @@ typedef struct PnLayoutShader {
     bool claims;
 } PnLayoutShader;
 
+/**
+ * One colour target's blend state and write mask in a [`PnVkbKey`], as `VkBlendFactor` and `VkBlendOp`.
+ */
+typedef struct PnVkbKeyBlend {
+    uint8_t en;
+    uint8_t src;
+    uint8_t dst;
+    uint8_t op;
+    uint8_t srca;
+    uint8_t dsta;
+    uint8_t opa;
+    uint8_t mask;
+} PnVkbKeyBlend;
+
+/**
+ * The first part of `vka_gkey` (engine/gfx/vk_android/vka_gkey.h), written in place at a draw: what does not come from the
+ * vertex input.
+ */
+typedef struct PnVkbKey {
+    uint32_t cfmt[8];
+    uint32_t dfmt;
+    uint32_t sfmt;
+    uint8_t ncolor;
+    uint8_t samples;
+    uint8_t topo;
+    uint8_t poly_mode;
+    uint8_t depth_clamp;
+    uint8_t a2c;
+    uint8_t logic_en;
+    uint8_t logic_op;
+    uint8_t gl_depth;
+    uint8_t fs_variant;
+    uint8_t alpha_func;
+    uint8_t gs_fx;
+    uint32_t vin_u;
+    uint32_t vin_s;
+    uint8_t patch_cp;
+    uint8_t pad_tess[3];
+    uint64_t tex_u[5];
+    uint64_t tex_s[5];
+    struct PnVkbKeyBlend att[8];
+} PnVkbKey;
+
+typedef struct PnVkbKeyAttribute {
+    uint32_t fmt;
+    uint32_t offset;
+    uint8_t binding;
+    uint8_t used;
+    uint8_t pad[2];
+} PnVkbKeyAttribute;
+
+typedef struct PnVkbKeyBinding {
+    uint32_t stride;
+    uint32_t divisor;
+    uint8_t used;
+    uint8_t pad[3];
+} PnVkbKeyBinding;
+
+/**
+ * The vertex input in a `vka_gkey`, behind its [`PnVkbKey`]: only without vertex input dynamic
+ * state, and stored in the prewarm list as these bytes.
+ */
+typedef struct PnVkbKeyVertex {
+    uint32_t vin_static;
+    /**
+     * By location.
+     */
+    struct PnVkbKeyAttribute va[32];
+    /**
+     * By slot.
+     */
+    struct PnVkbKeyBinding vb[33];
+} PnVkbKeyVertex;
+
+
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -673,19 +826,6 @@ size_t pn_pso_cache_file_bytes(const char *path,
  * suffix is a NUL-terminated byte string.
  */
 int32_t pn_pso_shard_index(const char *suffix, uint32_t limit);
-
-/**
- * Copy the newest usable records in original order. A zero keep means unlimited.
- * # Safety
- * input and out are disjoint buffers of len bytes (input may be null for
- * zero length). written and count point to separate writable outputs.
- */
-bool pn_pso_prewarm_save(const uint8_t *input,
-                         size_t len,
-                         uint32_t keep,
-                         uint8_t *out,
-                         size_t *written,
-                         uint32_t *count);
 
 /**
  * [`write_whole`] of `len` bytes; null: nothing is written.
@@ -957,17 +1097,6 @@ uint32_t *pn_pso_input_remap_alloc(const uint32_t *w,
                                    size_t errn);
 
 /**
- * A driver this game has not run on yet has no `.hot` file, and its pipeline cache is empty too:
- * the newest one of another driver beside the list says what the game uses. Writes its path to
- * `hot` and the path of its transform feedback file to `tf`; false when there is none or a path
- * does not fit. Records of the other vertex input form are dropped by the prewarm.
- *
- * # Safety
- * `list` and `own` are NUL-terminated strings; `hot` and `tf` each hold `cap` writable bytes.
- */
-bool pn_pso_learned_other(const char *list, const char *own, char *hot, char *tf, size_t cap);
-
-/**
  * Hands over the device (once, before any module is made; later calls change nothing).
  *
  * # Safety
@@ -1026,24 +1155,6 @@ uint32_t *pn_module_words(const struct PnModuleShader *shader,
                           const uint32_t *raw,
                           size_t raw_words,
                           struct PnModuleMade *out);
-
-/**
- * Return VKA_PW_OK, SHORT, FORMAT or LAYOUT as defined in vka_pwlist.h.
- * # Safety
- * data must cover len readable bytes and out must be writable and disjoint.
- */
-int32_t pn_pw_open(const uint8_t *data,
-                   size_t len,
-                   uint32_t key_size,
-                   uint32_t layout,
-                   struct PnPwCursor *out);
-
-/**
- * # Safety
- * Null inputs return null. Otherwise data must cover len readable bytes
- * and cursor must be an exclusive initialized cursor disjoint from data.
- */
-const uint8_t *pn_pw_next(const uint8_t *data, size_t len, struct PnPwCursor *cursor);
 
 /**
  * Chooses and opens the libraries at the first call; false: there is none to play, for the whole run (said in the log).
@@ -1259,6 +1370,133 @@ int32_t pn_pso_precise_depth(const uint32_t *w,
                              uint32_t *out,
                              size_t out_cap,
                              size_t *out_nw);
+
+/**
+ * Whether Smoother next start learns; `on` is the switch's value at the first call (`PN_SHADERWATCH`).
+ */
+bool pn_prewarm_learning(bool on);
+
+/**
+ * [`pn_prewarm_learning`] turned while the game runs.
+ */
+void pn_prewarm_learn(bool on);
+
+/**
+ * Reads the list, the profile's and, with learning on, what the runs before used. Once.
+ *
+ * # Safety
+ * `host` is readable, its strings null or terminated, `seed` null or `seed_len` bytes.
+ */
+void pn_prewarm_open(const struct PnPrewarmHost *host);
+
+/**
+ * The list is read and its prewarm planned: [`pn_prewarm_watch`] has numbers from now.
+ */
+void pn_prewarm_ready(void);
+
+struct PnPrewarmKnown pn_prewarm_known(void);
+
+/**
+ * Orders the records to make ahead, at most `most`: mesh pipelines first, and in each part those the runs before used,
+ * the last run's first. `only`: no others. Once.
+ */
+struct PnPrewarmOrder pn_prewarm_plan(uint32_t most,
+                                      bool only);
+
+/**
+ * The record at place `i` of the plan.
+ *
+ * # Safety
+ * `out` is writable. What it points to lives as long as the process.
+ */
+bool pn_prewarm_record(uint32_t i, struct PnPrewarmRecord *out);
+
+/**
+ * The record at place `i` cannot be made any more: dropped at the next save.
+ */
+void pn_prewarm_broken(uint32_t i);
+
+/**
+ * Capture pipeline `i` of the runs before.
+ *
+ * # Safety
+ * `out` is writable. What it points to lives as long as the process.
+ */
+bool pn_prewarm_capture(uint32_t i, struct PnPrewarmCapture *out);
+
+/**
+ * A pipeline made while the game ran, by its `kind`, shaders and `len` key bytes: into the list unless it is there.
+ * `capture`: it is one of its vertex shader's transform feedback variant with that layout, which the list never takes.
+ *
+ * # Safety
+ * `shaders` holds five keys, `key` `len` bytes, `capture` is null or readable.
+ */
+void pn_prewarm_made(uint8_t kind,
+                     const uint64_t *shaders,
+                     const uint8_t *key,
+                     uint32_t len,
+                     const struct PnTfLayout *capture);
+
+/**
+ * The first use of a pipeline made ahead from the record of `hash` ([`PnPrewarmRecord::hash`], or a capture's).
+ */
+void pn_prewarm_used(uint64_t hash);
+
+/**
+ * Whether what the run used waits for a save.
+ */
+bool pn_prewarm_due(void);
+
+/**
+ * Writes the list, its newest `keep` records (0: all), and what the runs used, as far as they changed. The records
+ * written, 0: the list did not change, -1: it could not be written.
+ */
+int32_t pn_prewarm_save(uint32_t keep,
+                        uint64_t library);
+
+/**
+ * Says why a pipeline that took `ms` was not made ahead, for the first `most` of them (`DM_VK_PREWARM_WHY`).
+ *
+ * # Safety
+ * As [`pn_prewarm_made`]; `path` is terminated.
+ */
+void pn_prewarm_explain(uint8_t kind,
+                        const uint64_t *shaders,
+                        const uint8_t *key,
+                        uint32_t len,
+                        double ms,
+                        bool linked,
+                        const char *path,
+                        int32_t most);
+
+/**
+ * The numbers of the Peanuts tab (dev.peanuts.shaders.HostWatch):
+ *
+ * - `out[0]` 1 this run keeps a list, 0 it keeps none, -1 it is not read yet;
+ * - `out[1]` the pipelines made while the game ran, which the next start makes first; with learning off those new to the
+ *   list;
+ * - `out[2]` what the next start makes ahead on this driver, at most `most`; `ahead`: it makes the list (else, unless
+ *   that was `set`, what the runs used);
+ * - `out[3]` the list's records, every driver's;
+ * - `out[4]` those of the runs before this start made ahead: `made`.
+ *
+ * # Safety
+ * `out` has room for five.
+ */
+void pn_prewarm_watch(bool ahead,
+                      bool set,
+                      uint32_t most,
+                      uint32_t made,
+                      int32_t *out);
+
+/**
+ * The depth mode a list's graphics pipelines were made in, by majority: 1 near is 0, 0 near is -w, -1 it says nothing.
+ *
+ * # Safety
+ * `data` is null or `len` readable bytes.
+ */
+int32_t pn_prewarm_depth_zero(const uint8_t *data,
+                              size_t len);
 
 /**
  * Returns a static NUL-terminated label describing a `PN_PSO_SYNC_*` miss reason.
@@ -2012,12 +2250,6 @@ int32_t pn_pso_tbuf_atomic_rewrite(const uint32_t *words,
  * ctl is null or readable for n bytes. out is writable and disjoint from ctl.
  */
 int32_t pn_pso_tf_layout_read(const uint8_t *ctl, size_t n, struct PnTfLayout *out);
-
-/**
- * # Safety
- * layout points to a readable capture layout.
- */
-bool pn_pso_tf_layout_valid(const struct PnTfLayout *layout);
 
 /**
  * C ABI of [`vin_retype`]. Returns 1 with the rewritten module in `out` and its length in `*out_nw`; 0 when
