@@ -1,5 +1,5 @@
 line	ref	note	disposition	proof	phase	function
-34	note	TextureBuilderSetGLTextureName: the texture is an OpenGL texture's image (nvn_internal.h "GL interop"); 0 = none	open		intake	
+-	note	TextureBuilderSetGLTextureName: the texture is an OpenGL texture's image (nvn_internal.h "GL interop"); 0 = none	test	tests/test_nvn_old_c.py::NvnOldC.test_textures	intake	
 56	#521	NVNsampler layout for agl, #521 (0.1.8)	open		intake	
 69	note	origin_ll, the device origin when the window was initialized (nvn_present.c nvnWindowInitialize)	open		intake	
 -	note	the last SetCopyRowStride / SetCopyImageStride recorded (0: none, tightly packed), for the bytes a buffer ↔ texture copy names (nvn_record.c copy_span)	obsolete	moved with the field to crates/rt-ir/src/objects.rs PnNvnCommandBuffer (copy_row, copy_img)	intake	

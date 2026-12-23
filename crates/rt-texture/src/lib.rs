@@ -70,6 +70,7 @@ pub mod upload;
 pub mod view_formats;
 pub mod viewlearn;
 pub mod views;
+pub mod write_texels;
 pub mod writeback;
 
 pub use astc_state::{

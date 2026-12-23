@@ -53,6 +53,19 @@ impl PnTiledLevel {
         u64::from(y >> (3 + self.th)) * u64::from(self.gobs) * self.block()
             + u64::from((y >> 3) & ((1 << self.th) - 1)) * 512
     }
+
+    /// Where byte `x` of row `y` in slice `z` is, from the start of the level.
+    pub(crate) fn offset(&self, x: u32, y: u32, z: u32) -> u64 {
+        if self.th > 15 || self.td > 15 {
+            return 0;
+        }
+        let o = gob_order(self.is_switch2 != 0);
+        self.slice(z)
+            + self.band(y)
+            + u64::from(x / 64) * self.block()
+            + (o.x[(x as usize >> 4) & 3] + o.y[y as usize & 7]) as u64
+            + u64::from(x & 15)
+    }
 }
 
 /// Where byte `x` of row `y` in slice `z` is, from the start of the level.
@@ -62,16 +75,7 @@ impl PnTiledLevel {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nvn_bl_offset(l: *const PnTiledLevel, x: u32, y: u32, z: u32) -> u64 {
     // SAFETY: the caller passes a level.
-    let l = unsafe { &*l };
-    if l.th > 15 || l.td > 15 {
-        return 0;
-    }
-    let o = gob_order(l.is_switch2 != 0);
-    l.slice(z)
-        + l.band(y)
-        + u64::from(x / 64) * l.block()
-        + (o.x[(x as usize >> 4) & 3] + o.y[y as usize & 7]) as u64
-        + u64::from(x & 15)
+    unsafe { &*l }.offset(x, y, z)
 }
 
 /// Copy only the requested rows in each slice. Small levels favor a row walk;

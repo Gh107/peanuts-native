@@ -241,12 +241,38 @@ typedef struct PnNvnEvent {
     int64_t off;
 } PnNvnEvent;
 
+/**
+ * `NVNtextureBuilder`.
+ */
+typedef struct PnNvnTextureBuilder {
+    void *dev;
+    struct PnNvnTexDesc d;
+    struct PnNvnMemoryPool *pool;
+    int64_t off;
+    uint8_t has_layout;
+    uint8_t layout[8];
+    /**
+     * `SetPackagedTextureData`: copied into the storage at Initialize (13 Sentinels).
+     */
+    const void *pkg_data;
+    /**
+     * As the texture's.
+     */
+    uint8_t modes;
+    uint16_t swz;
+    /**
+     * `SetGLTextureName`: the texture is an OpenGL texture's image (`nvn_internal.h`, "GL interop"); 0: none.
+     */
+    uint32_t gl_name;
+} PnNvnTextureBuilder;
+
 #endif  /* PN_NVN_OBJECTS_H */
 
 #ifndef __cplusplus
 _Static_assert(sizeof(PnNvnShaderData) == 16 && offsetof(PnNvnShaderData, control) == 8, "PnNvnShaderData");
 _Static_assert(sizeof(PnNvnMemoryPool) == 40 && offsetof(PnNvnMemoryPool, vmode) == 32, "PnNvnMemoryPool");
 _Static_assert(sizeof(PnNvnMappingRequest) == 0x28, "PnNvnMappingRequest");
+_Static_assert(sizeof(PnNvnTextureBuilder) == 96 && offsetof(PnNvnTextureBuilder, gl_name) == 92, "PnNvnTextureBuilder");
 _Static_assert(sizeof(PnNvnEvent) == 32 && offsetof(PnNvnEvent, val) == 8, "PnNvnEvent");
 _Static_assert(sizeof(PnNvnTexDesc) == 40 && offsetof(PnNvnTexDesc, pkg_block_h) == 36, "PnNvnTexDesc");
 _Static_assert(sizeof(PnNvnTexLayout) == 40 && offsetof(PnNvnTexLayout, tileD) == 32, "PnNvnTexLayout");

@@ -105,7 +105,7 @@ pub static mut nvn_real: [*const c_void; PN_NVN_NAMES] = [std::ptr::null(); PN_N
 pub static mut nvn_prof_ticks: [u64; PN_NVN_NAMES] = [0; PN_NVN_NAMES];
 
 /// Functions with no effect the CPU or the replay could see, for which the host has nothing to do.
-const EMPTY: [&CStr; 22] = [
+const EMPTY: [&CStr; 26] = [
     c"nvnCommandBufferSetDepthBounds",
     c"nvnCommandBufferSetShaderScratchMemory",
     c"nvnCommandBufferPushDebugGroupDynamic",
@@ -122,7 +122,12 @@ const EMPTY: [&CStr; 22] = [
     c"nvnCommandBufferSetShadingRatePaletteMode",
     c"nvnCommandBufferShadingRateImagePalette",
     c"nvnWindowFinalize",
+    // Memory is one, and the tracker sees the writes.
+    c"nvnTextureFlushTexels",
+    c"nvnTextureInvalidateTexels",
     // Only for NVN's debugging tools.
+    c"nvnTextureSetDebugLabel",
+    c"nvnSamplerSetDebugLabel",
     c"nvnWindowSetDebugLabel",
     c"nvnTexturePoolSetDebugLabel",
     c"nvnSamplerPoolSetDebugLabel",

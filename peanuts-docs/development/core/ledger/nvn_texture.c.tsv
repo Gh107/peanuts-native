@@ -1,6 +1,6 @@
 line	ref	note	disposition	proof	phase	function
 231	#521	NVNsampler layout for agl, #521 (0.1.8)	open		intake	NVN(nvnSamplerInitialize)
-316	#164	tapionallanaire, PR #164	open		intake	
-374	#403	bounded WriteTexels dirty prep, #403 (0.1.8)	open		intake	write_region_bl
-478	#403	bounded WriteTexels dirty prep, #403 (0.1.8)	open		intake	nvn_tex_mirror_b2t
-485	#403	bounded WriteTexels dirty prep, #403 (0.1.8)	open		intake	nvn_tex_mirror_t2t
+-	#164	tapionallanaire, PR #164	test	tests/test_nvn_old_c.py::NvnOldC.test_textures	intake	
+-	#403	bounded WriteTexels dirty prep, #403 (0.1.8)	test	tests/test_nvn_old_c.py::NvnOldC.test_write_texels	intake	write_region_bl
+-	#403	bounded WriteTexels dirty prep, #403 (0.1.8)	test	tests/test_nvn_old_c.py::NvnOldC.test_write_texels	intake	nvn_tex_mirror_b2t
+-	#403	bounded WriteTexels dirty prep, #403 (0.1.8)	test	tests/test_nvn_old_c.py::NvnOldC.test_write_texels	intake	nvn_tex_mirror_t2t

@@ -76,6 +76,23 @@ def tex_layout(read, new: bool) -> str:
     return re.sub(r'(?m)^#include .*\n', '', read(f'{NVN}/nvn_tex.c'))
 
 
+def write_texels(read, new: bool) -> str:
+    text = read(f'{NVN}/nvn_texture.c')
+    if new:
+        return between(text, 'static PnTexStored stored(', 'NVN(nvnTextureWriteTexels, void,') + between(text, 'int nvn_tex_mirror_t2t(', "// The movie decoder's")
+    level = re.sub(r'(?m)^#(include|pragma) .*\n', '', read('engine/gfx/tex/nvn_deswizzle.h'))
+    return ''.join([tex_layout(read, new), level, between(text, 'static int write_region_bl(', 'NVN(nvnTextureWriteTexels, void,'), between(text, 'int nvn_tex_mirror_t2t(', "// The movie decoder's")])
+
+
+def textures(read, new: bool) -> str:
+    if new:
+        return ''
+    text = read(f'{NVN}/nvn_texture.c')
+    parts = [('#define TB(b)', "// The texture's attributes are the GL texture's"), ('NVN(nvnTextureBuilderGetGLTextureName,', '#define TX(t)'), ('NVN(nvnTextureGetFlags,', '// The GPU address of the texture'),
+             ('static size_t zcull_size(', '// CPU texture read (NVN ReadTexels)'), ('#define SB(b)', 'NVN(nvnSamplerInitialize,'), ('NVN(nvnSamplerFinalize,', '// ---------- Native images')]
+    return tex_layout(read, new) + ''.join(between(text, a, b) for a, b in parts)
+
+
 def flushed_textures(read, new: bool) -> str:
     return between(read(f'{NVN}/nvn_texture.c'), '// Textures the CPU fills in place', '__attribute__((weak)) int dm_codec_is_video_mem')
 
@@ -115,6 +132,8 @@ SETS = {
     'record': (record, ['1 300000 0 0', '2 300000 1 1 DM_NVN_REPORT_VALUE_TS=1 DM_NVN_CMDSTAT=1', '3 300000 1 0 DM_VK_B2T_MIRROR=0', '4 300000 0 1 DM_NVN_CMDSTAT=1 DM_NVN_CBLOG=1',
                           '5 300000 1 0 DM_NVN_REPORT_VALUE_TS=0 DM_VK_B2T_MIRROR=1']),
     'tex_layout': (tex_layout, ['-', '0']),
+    'write_texels': (write_texels, ['1 0', '2 0', '3 1', '4 0', '5 1']),
+    'textures': (textures, ['1', '2', '3']),
     'flushed_textures': (flushed_textures, ['1 60 4096 0 1', '2 3000 65536 0 1', '3 3000 65536 1 0', '4 800 2048 1 2', '5 4000 1000000 1 1', '6 10 64 0 0']),
     'present': (present, ['1 3000 - 0 1 0 -', '2 3000 DM_SLOWFRAME=1 30 1 0 -', '3 2000 DM_NVN_TSV_CALLS=1;DM_NVN_PROF=1 0 1 0 TSV', '4 2500 DM_SLOWFRAME=1;DM_FPS_HOLD=on 0 1 1 TSV',
                           '5 2000 DM_NVN_FRAMES=0;DM_LONGFRAME=0;DM_SLOWFRAME=1;DM_NVN_TSV_CALLS=0 0 0 1 TSV', '6 1200 DM_DETCLOCK=16666667;DM_DETCLOCK_PACE=1;DM_MARK_DRAWS=1000 0 1 0 -',
@@ -134,7 +153,7 @@ def generate(name: str, lib: str | None) -> str:
         tree = ROOT
         if not new:
             tree = Path(tmp) / 'old'
-            tar = subprocess.run(['git', 'archive', BASE, NVN, 'engine/include', PLAT], cwd=ROOT, capture_output=True, check=True).stdout
+            tar = subprocess.run(['git', 'archive', BASE, NVN, 'engine/gfx/tex', 'engine/include', PLAT], cwd=ROOT, capture_output=True, check=True).stdout
             with tarfile.open(fileobj=io.BytesIO(tar)) as t:
                 t.extractall(tree, filter='data')
         stubs = (here / 'stubs.c').read_text(encoding='utf-8')

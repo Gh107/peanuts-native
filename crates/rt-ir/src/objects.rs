@@ -174,6 +174,43 @@ pub struct PnNvnProgramCopy {
     pub ok: u8,
 }
 
+/// `NVNtextureBuilder`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PnNvnTextureBuilder {
+    pub dev: *mut c_void,
+    pub d: PnNvnTexDesc,
+    pub pool: *mut PnNvnMemoryPool,
+    pub off: i64,
+    pub has_layout: u8,
+    pub layout: [u8; 8],
+    /// `SetPackagedTextureData`: copied into the storage at Initialize (13 Sentinels).
+    pub pkg_data: *const c_void,
+    /// As the texture's.
+    pub modes: u8,
+    pub swz: u16,
+    /// `SetGLTextureName`: the texture is an OpenGL texture's image (`nvn_internal.h`, "GL interop"); 0: none.
+    pub gl_name: u32,
+}
+
+/// `NVNtextureView`. The newer SDKs give it 16 bytes (NVN 55: Super Mario Bros. Wonder keeps one in a stack slot of 16,
+/// main+0x5796c; a record of 28 wrote over the saved fp and lr, and the function returned to 0x100000000). The C side reads it
+/// with the bit fields of `nvn_obj.h` `view_t`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnNvnTextureView {
+    /// What the game set, [`Self::LEVELS`] to [`Self::DEPTH_STENCIL`], and from [`Self::MODE_SHIFT`] on the depth-stencil mode.
+    pub set: u8,
+    pub target: u8,
+    pub base_level: u8,
+    pub levels: u8,
+    pub format: u16,
+    pub min_layer: u16,
+    pub layers: u16,
+    pub swizzle: [u8; 4],
+    pub reserved: u16,
+}
+
 /// `NVNevent`: a word in a memory pool, which commands write and wait for.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -182,6 +219,16 @@ pub struct PnNvnEvent {
     pub val: *mut u32,
     pub pool: *const PnNvnMemoryPool,
     pub off: i64,
+}
+
+impl PnNvnTextureView {
+    pub const LEVELS: u8 = 1;
+    pub const LAYERS: u8 = 1 << 1;
+    pub const FORMAT: u8 = 1 << 2;
+    pub const TARGET: u8 = 1 << 3;
+    pub const SWIZZLE: u8 = 1 << 4;
+    pub const DEPTH_STENCIL: u8 = 1 << 5;
+    pub const MODE_SHIFT: u32 = 6;
 }
 
 impl PnNvnMemoryPool {
@@ -210,6 +257,8 @@ const _: () = {
     // A frame capture holds the objects' bytes (`nvn_capture.h`).
     assert!(size_of::<PnNvnMemoryPool>() == 40 && offset_of!(PnNvnMemoryPool, vmode) == 32);
     assert!(size_of::<PnNvnMappingRequest>() == 0x28);
+    assert!(size_of::<PnNvnTextureView>() == 16 && offset_of!(PnNvnTextureView, swizzle) == 10);
+    assert!(size_of::<PnNvnTextureBuilder>() == 96);
     assert!(size_of::<PnNvnEvent>() == 32 && offset_of!(PnNvnEvent, val) == 8);
     assert!(size_of::<PnNvnTexDesc>() == 40 && size_of::<PnNvnTexLayout>() == 40);
     assert!(size_of::<PnNvnTexture>() == 0x80 && offset_of!(PnNvnTexture, L) == 48);

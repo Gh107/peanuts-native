@@ -1,6 +1,6 @@
 # engine/gfx/tex: block-linear deswizzling
 
-The part of the graphics layer that unpacks the Switch's "block-linear" texture layout into an ordinary row-by-row layout. The Vulkan replay calls it when it uploads a texture whose content comes from guest memory (`../vk_android/vka_tex.c`: packaged textures, `WriteTexels`, CPU writes the dirty tracker saw), and the interface layer when the game writes or copies texels on the CPU (`../nvn/nvn_texture.c`).
+The part of the graphics layer that unpacks the Switch's "block-linear" texture layout into an ordinary row-by-row layout. The Vulkan replay calls it when it uploads a texture whose content comes from guest memory (`../vk_android/vka_tex.c`: packaged textures, `WriteTexels`, CPU writes the dirty tracker saw), and the interface layer when the game writes or copies texels on the CPU (`crates/rt-texture/src/write_texels.rs`).
 
 Block linear is how the Tegra X1 GPU stores textures: the data is not one row after another, but interleaved in small blocks of 64 bytes × 8 rows (GOBs), and several GOBs are then stacked into larger blocks according to a "block height" and a "block depth". The game's packaged texture files are in exactly this layout, and Vulkan's optimal tiling is not, so it must be undone before the copy into the Vulkan image. Games built for the Switch 2 order the 16-byte pieces inside a GOB differently (`nvn_texlayout`'s `is_switch2`, set by the NVN layer where a texture is made).
 

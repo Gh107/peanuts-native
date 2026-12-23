@@ -60,7 +60,7 @@ impl<const AT: u32, const LEN: u32> Field<AT, LEN> {
 }
 
 /// Writes an answer where the game wants one.
-fn answer<T>(to: Option<&mut T>, value: T) {
+pub(crate) fn answer<T>(to: Option<&mut T>, value: T) {
     if let Some(to) = to {
         *to = value;
     }

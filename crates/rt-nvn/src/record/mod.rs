@@ -38,7 +38,7 @@ pub use sync::*;
 pub use targets::*;
 
 use crate::shader_pools::live_count;
-use crate::state_objects;
+use crate::{samplers, state_objects, textures};
 use rt_ir::objects::PnNvnCommandBuffer;
 use rt_ir::{OP_END, Payload};
 use std::ffi::{c_char, c_int, c_void};
@@ -76,7 +76,7 @@ macro_rules! log_first {
 pub(crate) use log_first;
 
 /// The implementations of this crate.
-pub(crate) static TABLES: [&[PnNvnImpl]; 8] = [
+pub(crate) static TABLES: [&[PnNvnImpl]; 10] = [
     binds::TABLE,
     draws::TABLE,
     lists::TABLE,
@@ -85,6 +85,8 @@ pub(crate) static TABLES: [&[PnNvnImpl]; 8] = [
     sync::TABLE,
     targets::TABLE,
     state_objects::TABLE,
+    samplers::TABLE,
+    textures::TABLE,
 ];
 
 /// What a switch says, asked when a command first needs it.

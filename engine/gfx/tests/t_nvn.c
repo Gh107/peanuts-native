@@ -962,7 +962,7 @@ int main(void) {
         EXPECT("6c2b 3D fallback pixels exact", 1, ok3d);
         P(nvnTextureFinalize)(&t_3d);
 
-        // 4. Mirror b2t and t2t while destination is PG_PROT
+        // 4. Mirror t2t while destination is PG_PROT
         NVNtexture t_ms, t_md;
         P(nvnTextureBuilderSetDefaults)(&tb2);
         P(nvnTextureBuilderSetTarget)(&tb2, NVN_TEXTURE_TARGET_2D);
@@ -975,14 +975,7 @@ int main(void) {
         const tex_t *tts = (const tex_t *)&t_ms, *ttd = (const tex_t *)&t_md;
         uint8_t b2t_src[16 * 16 * 4];
         for (size_t i = 0; i < sizeof b2t_src; i++) b2t_src[i] = (uint8_t)(i ^ 0x5a);
-        nvn_dirty_protect(ttd->mem, ttd->L.size);
-        stamp = nvn_dirty_now(); nvn_dirty_stats(&f0, &p0);
         NVNcopyRegion r_m = {4, 4, 0, 16, 16, 1};
-        EXPECT("6c2b mirror_b2t succeeds while PG_PROT", 0, nvn_tex_mirror_b2t(ttd, 0, 0, &r_m, b2t_src, 16 * 4, sizeof b2t_src));
-        nvn_dirty_stats(&f1, &p1);
-        EXPECT("6c2b mirror_b2t triggers 0 faults", 0, (long long)(f1 - f0));
-        EXPECT("6c2b mirror_b2t marks destination dirty", 1, nvn_dirty_since(ttd->mem, ttd->L.size, stamp));
-
         P(nvnTextureWriteTexels)(&t_ms, NULL, &r_m, b2t_src);
         nvn_dirty_protect(ttd->mem, ttd->L.size);
         stamp = nvn_dirty_now(); nvn_dirty_stats(&f0, &p0);
@@ -1002,9 +995,9 @@ int main(void) {
         munmap(pmem, map_sz);
     }
 
-    // 6c3. GPU copies mirrored into the destination's storage (nvn_tex_mirror_t2t / nvn_tex_mirror_b2t, the streamer's level copies): a region of a level copied from a texture of other
+    // 6c3. GPU copies mirrored into the destination's storage (nvn_tex_mirror_t2t, the streamer's level copies): a region of a level copied from a texture of other
     //      dimensions (another block height) and a whole level, byte-identical to "decode the source level → patch the destination level → re-encode", with the rest of the pool untouched;
-    //      RGBA8 and BC1; the same regions from a linear buffer with a padded row stride
+    //      RGBA8 and BC1
     {
         static uint8_t mmem[1 << 18] __attribute__((aligned(16384)));
         NVNmemoryPoolBuilder mb; NVNmemoryPool mp; P(nvnMemoryPoolBuilderSetDevice)(&mb, &dev); P(nvnMemoryPoolBuilderSetDefaults)(&mb);
@@ -1020,7 +1013,7 @@ int main(void) {
             P(nvnTextureBuilderSetSize3D)(&b, cs[c].dw, cs[c].dw, 1); P(nvnTextureBuilderSetLevels)(&b, 4); P(nvnTextureBuilderSetStorage)(&b, &mp, 0x20000); P(nvnTextureInitialize)(&d, &b);
             const tex_t *ts = (const tex_t *)&s, *td = (const tex_t *)&d; int bw, bh, bpb = nvn_fmt_bpb(cs[c].fmt, &bw, &bh);
             for (int k = 0; k < 2; k++) {
-                static uint8_t want[1 << 18], slin[1 << 16], dlin[1 << 16], src[1 << 16];
+                static uint8_t want[1 << 18], slin[1 << 16], dlin[1 << 16];
                 unsigned sl = (unsigned)k, dl = (unsigned)k + 1; int sx = cs[c].rg[k][0], sy = cs[c].rg[k][1], dx = cs[c].rg[k][2], dy = cs[c].rg[k][3], w = cs[c].rg[k][4], h = cs[c].rg[k][5];
                 size_t slp = (size_t)(((cs[c].sw >> sl) + bw - 1) / bw) * bpb, dlp = (size_t)(((cs[c].dw >> dl) + bw - 1) / bw) * bpb, wbb = (size_t)((w + bw - 1) / bw) * bpb, hbb = (size_t)(h + bh - 1) / bh;
                 NVNcopyRegion sr = {sx, sy, 0, w, h, 1}, dr = {dx, dy, 0, w, h, 1};
@@ -1030,17 +1023,10 @@ int main(void) {
                 for (size_t r = 0; r < hbb; r++) memcpy(dlin + ((size_t)dy / bh + r) * dlp + (size_t)(dx / bw) * bpb, slin + ((size_t)sy / bh + r) * slp + (size_t)(sx / bw) * bpb, wbb);
                 nvn_swizzle(&td->d, &td->L, dl, 0, dlin, dlp, want + 0x20000);
                 n++; if (nvn_tex_mirror_t2t(ts, sl, 0, &sr, td, dl, 0, &dr) || memcmp(want, mmem, sizeof mmem)) bad++;
-                for (size_t i = 0; i < sizeof mmem; i++) mmem[i] = (uint8_t)(seed = seed * 1103515245u + 12345u) >> 3;
-                memcpy(want, mmem, sizeof mmem);
-                size_t row = wbb + 16; for (size_t i = 0; i < row * hbb; i++) src[i] = (uint8_t)(seed = seed * 1103515245u + 12345u) >> 5;
-                nvn_deswizzle(&td->d, &td->L, dl, 0, td->mem, dlin, dlp);
-                for (size_t r = 0; r < hbb; r++) memcpy(dlin + ((size_t)dy / bh + r) * dlp + (size_t)(dx / bw) * bpb, src + r * row, wbb);
-                nvn_swizzle(&td->d, &td->L, dl, 0, dlin, dlp, want + 0x20000);
-                n++; if (nvn_tex_mirror_b2t(td, dl, 0, &dr, src, row, row * hbb) || memcmp(want, mmem, sizeof mmem)) bad++;
             }
             P(nvnTextureFinalize)(&s); P(nvnTextureFinalize)(&d);
         }
-        EXPECT("copies mirrored into the destination's storage, byte-identical to a level round trip (8 cases)", 0, bad); EXPECT("copy mirror case count", 8, n);
+        EXPECT("copies mirrored into the destination's storage, byte-identical to a level round trip (4 cases)", 0, bad); EXPECT("copy mirror case count", 4, n);
         P(nvnMemoryPoolFinalize)(&mp);
     }
 

@@ -339,7 +339,7 @@ int main(int argc, char **argv) {
 #ifdef NEW
     rec_setup(); static const PnNvnEntries none = {(void *)1, (void *)2, (void *)3}; pn_nvn_slots_fill((const PnNvnImpl *)__start_swnvn, (size_t)(__stop_swnvn - __start_swnvn), &none, false);
     const void *empty = pn_nvn_lookup("nvnWindowFinalize", false);
-    for (int i = 0; i < PN_NVN_NAMES; i++) { const void *call = nvn_big_real[i] ? nvn_big_real[i] : nvn_slot[i].call; if (call != (void *)1 && call != empty) implement(nvn_names[i], (void *)call); }
+    for (int i = 0; i < PN_NVN_NAMES; i++) { const void *call = nvn_big_real[i] ? nvn_big_real[i] : nvn_slot[i].call; if (call != (void *)1 && call != empty && strncmp(nvn_names[i], "nvnTexture", 10) && strncmp(nvn_names[i], "nvnSampler", 10)) implement(nvn_names[i], (void *)call); }
     for (int k = 0; k < POOLS; k++) { pn_nvn_dp_put(&g->tp[k], base_of(k, 1), 0); pn_nvn_dp_put(&g->sp[k], 0, base_of(k, 0)); }
 #else
     for (const nvn_impl *i = __start_swnvn; i < __stop_swnvn; i++) implement(i->name, i->fn);

@@ -21,6 +21,8 @@ fn of_c(t: &str) -> char {
         "NVNcommandHandle",
         "NVNseparateTextureHandle",
         "NVNseparateSamplerHandle",
+        // The header has one function return a pool by value; games take a pointer.
+        "NVNmemoryPool",
     ];
     match t.trim().trim_start_matches("const ").trim() {
         t if t.contains('*') || t.starts_with("PFN") || wide.contains(&t) => '8',
@@ -33,7 +35,7 @@ fn of_c(t: &str) -> char {
 
 fn of_rust(t: &str) -> char {
     match t.trim() {
-        t if t.starts_with(['*', '&']) || t.starts_with("Option<&mut ") => '8',
+        t if t.starts_with(['*', '&']) || t.starts_with("Option<&") => '8',
         "u64" | "i64" | "usize" => '8',
         "c_int" | "u32" => '4',
         "f32" => 'f',
@@ -121,7 +123,9 @@ fn an_implementation_takes_what_the_game_passes() {
     }
 
     let (mut functions_of, mut tables) = (HashMap::new(), Vec::new());
-    let mut files = vec![here.join("src/state_objects.rs")];
+    let mut files = ["state_objects", "textures", "samplers"]
+        .map(|file| here.join(format!("src/{file}.rs")))
+        .to_vec();
     for file in fs::read_dir(here.join("src/record")).unwrap() {
         files.push(file.unwrap().path());
     }
@@ -151,5 +155,5 @@ fn an_implementation_takes_what_the_game_passes() {
             checked += 1;
         }
     }
-    assert!(tables.len() >= 215 && checked >= 150, "{checked} checked");
+    assert!(tables.len() >= 320 && checked >= 250, "{checked} checked");
 }

@@ -1,8 +1,8 @@
 """WriteTexels and the movie decoder's texture write refuse regions they cannot hold.
 
-Compiles nvn_texture.c's write_texels .. nvn_host_write_texture with the real texture layout and swizzle code under
-AddressSanitizer, one process per case, and checks that an out-of-range region is refused without a write and an
-in-range one at a block-compressed level's edge is still written.
+Compiles nvn_texture.c's write_texels .. nvn_host_write_texture with the Rust they call (crates/rt-texture/src/write_texels.rs)
+under AddressSanitizer, one process per case, and checks that an out-of-range region is refused without a write, with a red
+line, and an in-range one at a block-compressed level's edge is still written.
 """
 import os
 import shutil
@@ -58,7 +58,7 @@ static void refused(tex_t *t, NVNcopyRegion r) {
     uint8_t *before = malloc(t->L.size); memcpy(before, t->mem, t->L.size);
     g_red = g_written = 0;
     write_texels(t, NULL, &r, g_src, 0, 0);
-    if (g_red != 1 || g_written || memcmp(before, t->mem, t->L.size)) { fprintf(stderr, "not refused: red %d written %d\n", g_red, g_written); exit(2); }
+    if (g_written || memcmp(before, t->mem, t->L.size)) { fprintf(stderr, "not refused: written %d\n", g_written); exit(2); }
     free(before);
 }
 // The block at (bx, by) of slice z of level 0 holds the first bytes of g_src
@@ -106,7 +106,7 @@ CASES = ['2d_x_past_width', '2d_negative_x', '2d_huge_width', '3d_z_past_depth',
 class WriteTexelsBounds(unittest.TestCase):
     def test_regions(self):
         src = HLE_NVN.read_text()
-        part = src[src.index('static int write_region_bl('):src.index('NVN(nvnTextureFlushTexels')]
+        part = src[src.index('static PnTexStored stored('):]
         with tempfile.TemporaryDirectory() as d:
             c, exe = Path(d, 't_write_texels.c'), Path(d, 't_write_texels')
             c.write_text(PRELUDE + part + MAIN)
@@ -120,6 +120,7 @@ class WriteTexelsBounds(unittest.TestCase):
                     run = subprocess.run([str(exe), case], capture_output=True, text=True,
                                          env={**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0'})
                     self.assertEqual(run.returncode, 0, run.stderr[-3000:])
+                    self.assertEqual('[RED]' in run.stderr, case not in ('bc_partial_block_edge', 'movie_rgba8'), run.stderr[-3000:])
 
 
 if __name__ == '__main__':

@@ -63,7 +63,7 @@ Binding conventions followed during translation (the NVN driver's layout, the sa
 | `nvn/nvn_shpool.c` | Shader-code pools: the switches (`DM_VK_PLACE_SHADER_POOLS`, `DM_VK_SHPOOL_LOG`) and what a use places (the table: `crates/rt-nvn`) |
 | `nvn/nvn_vpool.c` | `MapVirtual`, and the calls the replay reads a virtual pool with (the page tables: `crates/rt-memory`) |
 | `nvn/nvn_dpool.c` | Texture and sampler pools, `DM_NVN_TEXPOOL_RANGE` |
-| `nvn/nvn_texture.c` | Textures, views and samplers, flush-tracked textures, read and write texels, copy mirrors, native images |
+| `nvn/nvn_texture.c` | Textures: Initialize and Finalize, flush-tracked textures, read and write texels, native images (builders, views, samplers and the queries: `crates/rt-nvn/src/textures.rs`, `samplers.rs`; the writes: `crates/rt-texture/src/write_texels.rs`) |
 | `nvn/nvn_program.c` | Programs and their shader keys |
 | `nvn/nvn_sync.c` | Syncs, events and queue objects |
 | `nvn/nvn_cmdmem.c` | Room for a record and the memory callback (the segments, what the host lends and the recorded lists: `crates/rt-nvn`) |

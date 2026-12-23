@@ -25,14 +25,7 @@ typedef PnNvnMemoryPool pool_t; FITS(pool_t, NVNmemoryPool);
 typedef struct { const pool_t *pool; int64_t off; int32_t n; } dpool_t;                       // Texture / sampler descriptor pool
 FITS(dpool_t, NVNtexturePool); FITS(dpool_t, NVNsamplerPool);
 
-typedef struct {
-    NVNdevice *dev; nvn_texdesc d; pool_t *pool; int64_t off;
-    uint8_t has_layout, layout[8];
-    const void *pkg_data;                // TextureBuilderSetPackagedTextureData: copied into the storage at TextureInitialize (13 Sentinels)
-    uint8_t modes; uint16_t swz;         // as tex_t's (PN_NVN_TEX_*): TextureBuilderSetSwizzle,
-                                         // TextureBuilderSetDepthStencilMode STENCIL
-    uint32_t gl_name;                    // TextureBuilderSetGLTextureName: the texture is an OpenGL texture's image (nvn_internal.h "GL interop"); 0 = none
-} tex_builder_t;                                                                             FITS(tex_builder_t, NVNtextureBuilder);
+typedef PnNvnTextureBuilder tex_builder_t; FITS(tex_builder_t, NVNtextureBuilder);
 typedef PnNvnTexture tex_t; FITS(tex_t, NVNtexture);
 _Static_assert(sizeof(tex_t) <= 0x80, "tex_t exceeds the newer SDKs' NVNtexture (0x80)");
 // The newer SDK's (NVN 55, SMBW) NVNtextureView is only 16 bytes: the game keeps it in a 16-byte stack slot (main +0x5796c), and the former 28-byte record wrote out of bounds over the saved fp / lr,
@@ -165,7 +158,6 @@ void nvn_ft_stats(uint64_t *registered, uint64_t *marks);
 void nvn_tex_follow_counts(uint64_t *c);
 void vka_tex_follow_line(unsigned long long frame);
 void vka_swbcn_line(unsigned long long frame);   // software-decoded BCn copies and block-linear write-backs per summary window (Android vka_exec.c)
-int nvn_tex_mirror_b2t(const tex_t *t, unsigned level, unsigned layer0, const NVNcopyRegion *r, const uint8_t *src, size_t row, size_t img);
 int nvn_tex_mirror_t2t(const tex_t *s, unsigned sl, unsigned ss, const NVNcopyRegion *sr, const tex_t *d, unsigned dl, unsigned ds, const NVNcopyRegion *dr);
 // A program's per-stage shader key (nvn_program.c): the first 8 bytes of sha256(first 0x880 bytes of the control section (its own length when shorter) + code area). Computed at SetShaders (NVN lets the caller free the control section once it returns, and Unity does);
 // a stage whose code area was not yet in any memory pool then is computed the first time it is asked for. Returns 0 = no such stage. The keys: crates/rt-nvn/src/programs.rs

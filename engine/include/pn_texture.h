@@ -366,6 +366,24 @@ typedef uint8_t PnTexRelistState;
 #endif // __cplusplus
 
 /**
+ * What a write did.
+ */
+typedef enum PnTexWritten {
+    /**
+     * Nothing, and a log line says why (an empty region of a linear texture needs none).
+     */
+    PnTexWritten_Nothing,
+    /**
+     * The region's bytes and no others.
+     */
+    PnTexWritten_Region,
+    /**
+     * The storage may differ anywhere.
+     */
+    PnTexWritten_Storage,
+} PnTexWritten;
+
+/**
  * What a new image holds at first.
  */
 enum PnTexContent
@@ -1556,6 +1574,25 @@ typedef struct PnPruneKept {
  * and `serial` (returns non-zero if still held, 0 otherwise).
  */
 typedef int32_t (*PnTexHoldsFn)(size_t obj, uint64_t serial);
+
+/**
+ * A texture's storage and a region of one of its levels.
+ */
+typedef struct PnTexStored {
+    PnNvnTexDesc d;
+    PnNvnTexLayout l;
+    /**
+     * Null: none.
+     */
+    uint8_t *mem;
+    uint32_t level;
+    uint32_t layer;
+    /**
+     * The region (`NVNcopyRegion`): its corner and its size, in texels.
+     */
+    int32_t at[3];
+    int32_t extent[3];
+} PnTexStored;
 
 /**
  * How many of a kind of descriptor a set that is updated after it is bound holds, and one stage of it.
@@ -3283,6 +3320,35 @@ int32_t pn_tex_cube_range(int32_t set,
                           uint32_t faces,
                           uint32_t *base,
                           uint32_t *layers);
+
+/**
+ * Writes a region from rows `*row` and slices `*slice` bytes apart (0: tightly packed); both take what was used.
+ *
+ * # Safety
+ * `to` must be a texture's storage and its description, `from` must have the region's texels, and `row` and `slice` be writable.
+ */
+enum PnTexWritten pn_tex_write_texels(const struct PnTexStored *to,
+                                      const uint8_t *from,
+                                      size_t *row,
+                                      size_t *slice,
+                                      void (*prepare)(void *at, size_t n));
+
+/**
+ * A copy from a texture to another that the GPU made, made in the destination's storage as well. False: it cannot be (3D, a
+ * format mismatch, a region out of range), and the GPU's copy alone stands until the next upload.
+ *
+ * The hardware's copy writes the storage. Where the host uploads a texture from there (a packaged layout, written by the CPU, or
+ * waiting for a flush), an upload later has to carry the copied texels. Yoshi's Crafted World's streamer makes a texture again
+ * with more levels, copies the resident ones from the old texture on the GPU (Unreal's `RHIAsyncReallocateTexture2D`), and
+ * writes the new, finer ones from the CPU. The copied levels held what the pool had there before, and the Yoshis' felt sampled
+ * speckles from the moment a level streamed in.
+ *
+ * # Safety
+ * `from` and `to` must be textures' storage and their descriptions.
+ */
+bool pn_tex_mirror_copy(const struct PnTexStored *from,
+                        const struct PnTexStored *to,
+                        void (*prepare)(void *at, size_t n));
 
 /**
  * NVN2 tracks coherent storage even when empty. On NVN1 only nonzero data
