@@ -66,17 +66,6 @@ double vka_env_slow(vka_envc *c, const char *key, double def) {
     return v;
 }
 
-double vka_env_opt_slow(vka_envc *c, const char *key, const char *opt, double def) {   // as vka_env_slow, for one option of the value
-    uint32_t g = atomic_load(&vka_env_gen);
-    char b[1024]; double v = def;
-    if (str_get(key, b, sizeof b)) { const char *o = vka_opt_find(b, opt); if (o && *o && *o != ',') v = strtod(o, NULL); }
-    uint32_t cur = atomic_load_explicit(&c->gen, memory_order_relaxed);
-    if (cur != UINT32_MAX && (int32_t)(g - cur) > 0 && atomic_compare_exchange_strong_explicit(&c->gen, &cur, UINT32_MAX, memory_order_acquire, memory_order_relaxed)) {
-        atomic_store_explicit(&c->v, v, memory_order_relaxed); atomic_store_explicit(&c->gen, g, memory_order_release);
-    }
-    return v;
-}
-
 // Switches read once (at start, or when a device object is made): a live change is logged as taking effect at the next start
 static const char *const g_restart[] = {"DM_RES_SCALE", "DM_RES_SCALE_POT", /* PEANUTS: the resolution scale (vka_resscale.inc) */ "DM_VK_VALIDATE", "DM_VK_DRIVER", "DM_VK_HOOKDIR", "DM_VK_PLACED", "DM_VK_PREFAULT", "DM_VK_PCACHE", "DM_VK_GUEST_FPCR", "DM_VK_COMPILE_TRACE", /* PEANUTS: compile wrappers are installed at device creation */ "DM_VK_SHLIB", "DM_VK_SHLIB_CHECK", "DM_VK_GS_CLAIM", "DM_VK_GS_FILL", "DM_VK_QUAD_SHFL", "DM_VK_QUAD_DERIV", "DM_VK_GUARDED_LOG2", /* PEANUTS */ "DM_VK_ADAPT", "DM_VK_POOL_RELAY", "DM_COMPAT", "DM_COMPAT_SKIP", "DM_VK_FB_LOOP", /* PEANUTS: the device extensions (vka_dev.c) */ "DM_VK_SUBGROUP_PIN", "DM_VK_GPL", "DM_VK_MESH", "DM_VK_SUBGROUP_GS", "DM_VK_SHUFFLE_LDS", "DM_VK_ONE_LANE", "DM_VK_ONE_LANE_BASE", "DM_VK_ADPF", "DM_VK_ADPF_PIPELINE", "DM_VK_NANSCAN",
                                         "DM_VK_NANSCAN_STEP", "DM_VK_NANSCAN_DRAWS", "DM_VK_NANSCAN_SERIAL", "DM_VK_NANSCAN_FS", "DM_VK_WORKER",

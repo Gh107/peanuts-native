@@ -1,2 +1,3 @@
 kind	name	function	commit	fate	where	test	why
 function	ovr_find		ba5eb6f58a	gone			replaced by vka_ctlenv_find_locked in vka_ctlenv.h
+function	vka_env_opt_slow			gone			dead: no switch is read through VKA_ENV_OPT any more, rt-config reads the options of a value (crates/rt-config/src/parse.rs).

@@ -100,20 +100,6 @@ static inline const char *vka_env_str_c(vka_ctlenv_strc *c, const char *key) {
 // Log window shared by DM_VK_SB_PEEK/UB_PEEK/TEX_PEEK/RANGE_WATCH/ZLOG and report counters (from DM_VK_LOG_FROM, at most DM_VK_LOG_LINES).
 #define VKA_LOG_FROM() ((uint64_t)VKA_ENV("DM_VK_LOG_FROM", 0))
 #define VKA_LOG_LINES(def) VKA_ENV("DM_VK_LOG_LINES", def)
-// One option of a switch whose value is "<first>[,name=<number>...]" (the first token is what VKA_ENV reads): VKA_ENV_OPT(<switch>, "name", def) is the number after name= (def when the
-// option is absent or empty), cached per call site like VKA_ENV (refreshed when a live control line changes a switch)
-// The text after "opt=" in s, at a token start (the start or after a comma), or NULL
-static inline const char *vka_opt_find(const char *s, const char *opt) {
-    size_t ol = strlen(opt);
-    for (const char *p = s; p; p = (p = strchr(p, ',')) ? p + 1 : NULL) if (!strncmp(p, opt, ol) && p[ol] == '=') return p + ol + 1;
-    return NULL;
-}
-double vka_env_opt_slow(vka_envc *c, const char *key, const char *opt, double def);   // vka_ctl.c
-static inline double vka_env_opt_c(vka_envc *c, const char *key, const char *opt, double def) {
-    return atomic_load_explicit(&c->gen, memory_order_acquire) == atomic_load_explicit(&vka_env_gen, memory_order_relaxed) ? atomic_load_explicit(&c->v, memory_order_relaxed)
-                                                                                                                         : vka_env_opt_slow(c, key, opt, def);
-}
-#define VKA_ENV_OPT(key, opt, def) ({ static vka_envc c_; vka_env_opt_c(&c_, key, opt, def); })
 void vka_floor_span(uint64_t frame, uint64_t ns);   // vka_exec.c: a submission of frame ended ns after the frame began (the adaptive floor)
 void vka_floor_stats(char *b, size_t n);
 void vka_floor_commit(int counted);   // DM_VK_GPU_FLOOR_AUTO=2: a submission counted by vka_floor_tail_add handed to the queue / done
@@ -452,7 +438,6 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence);   // submission record
 int vka_tex_bc_sync_any_pending(void);   // any GPU-written uncompressed aliases waiting for a compressed read
 int vka_tex_bc_sync_reads_pending(const int *ids, int n, vka_img *const *keep, int nkeep);   // sampled compressed textures with GPU-written uncompressed aliases waiting to be copied (keep: the open pass's colour targets, left queued)
 void vka_tex_bc_sync_flush_reads(VkCommandBuffer cb, const int *ids, int n, vka_img *const *keep, int nkeep, const char *where);   // copy pending aliases for these compressed reads
-void vka_tex_uploads(VkCommandBuffer cb);
 static inline VkDescriptorSet vka_bindless_set(void) { return (VkDescriptorSet)(uintptr_t)pn_vkb_pool_set(); }
 static inline uint32_t vka_bindless_tex_slots(void) { return pn_vkb_pool_set() ? pn_vkb_pool_slots(0) : 0; }        // the pool's sampled-image table length, 0 without the pool set
 static inline VkDescriptorSetLayout vka_bindless_layout(void) { return (VkDescriptorSetLayout)(uintptr_t)pn_vkb_pool_layout(); }

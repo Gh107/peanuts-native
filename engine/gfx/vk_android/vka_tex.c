@@ -2437,7 +2437,6 @@ static int upload_mt(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *
     *nbytes = bytes;
     return 1;
 }
-static int img_own(vka_img *im, VkCommandBuffer cb);
 static void upload(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // (callers hold g_tmu)
     im->sb_ok = 0;   // PEANUTS: DM_VK_REUP_SAME: the image's content is this upload's now (same_note sets the hashes again after a tracked one)
     // PEANUTS: the storage's texels are the texture's size: a scaled image is made 1x first (vka_resscale.inc); when that cannot be done now, the upload is left out
@@ -3488,7 +3487,6 @@ static void tex_log(const char *line) { VLOG("%s", line); }
 static void tex_red(const char *line) { VRED("%s", line); }
 static int tex_red_repeat(void) { return vka_red_repeat(); }
 static int tex_bcn_fallback(int nf) { return vka_hal_bcn_needs_fallback(nf) || ((vka_hal_quirks() & PN_QUIRK_NO_NATIVE_BCN) && !vka_hal_bcn_native()); }
-void vka_mem_describe(uint64_t addr, char *out, size_t n);
 static void *read_hold(uint64_t serial, uint32_t level, PnVkbTexReadImage *o) {
     vka_img *im = vka_ok() ? vka_tex_acquire(serial) : NULL;
     if (!im) return NULL;

@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_env_opt_c			gone			dead: no switch is read through VKA_ENV_OPT any more, rt-config reads the options of a value (crates/rt-config/src/parse.rs).
+function	vka_opt_find			gone			dead: no switch is read through VKA_ENV_OPT any more, rt-config reads the options of a value (crates/rt-config/src/parse.rs).
