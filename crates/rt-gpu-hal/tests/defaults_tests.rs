@@ -57,7 +57,7 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
         scaled_formats_missing: q && old,         // vka_auto.h DM_VK_VIN_SCALED_CVT rule (probed on Qualcomm >= 512.800)
         turnip_debug_env: t,                      // vka_dev.c TU_DEBUG / IR3_SHADER_DEBUG
         skip_timeline_probe: driver_id == VK_DRIVER_ID_MESA_RADV, // vka_dev.c timelines
-        compile_lock: m && (driver_version >> 22) == 49, // vka_dev.c (new with compile_lock.rs)
+        compile_lock: m && (driver_version >> 22) == 49, // rt-vk-backend pipeline/compile.rs
         present_gate_wait_ms: if t { 30 } else { 0 }, // vka_present.c
         zshare_big_color: t,                      // vka_tex.c vkz_max
         fsr3_wave: t,                             // vka_fsr3.c

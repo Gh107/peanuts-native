@@ -50,7 +50,7 @@ pub struct PnBackendDefaults {
     pub quad_shfl: bool,
     /// `DM_VK_IMG_DECL`: views of the formats a shader's images declare.
     pub img_decl: bool,
-    // Pipelines (vka_pso.c, vka_psogate.h)
+    // Pipelines (vka_pso.c, rt-pso pso_gate.rs)
     /// `DM_VK_PREWARM`: number of prewarm threads when the switch is unset.
     pub prewarm_threads: u32,
     /// The first start waits for the prewarm list even without a set switch.

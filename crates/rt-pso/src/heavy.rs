@@ -3,7 +3,7 @@
 //! Shaders (pre-rasterization or compute keys) whose build took a second (`PN_PSO_GATE_HEAVY_MS`) or more on this
 //! driver, kept beside its pipeline cache (`<cache file>.heavy`, a hex key a line, appended as they are found). Turnip
 //! compiles some of them again every run, cache hit or not (Ocarina of Time: vertex b1f06157308e3b22 8.6-18 s in each of
-//! four runs), and prewarm threads that start them in the same second all pass the age check of `pw_heavy_hold`: three
+//! four runs), and prewarm threads that start them in the same second all pass the age check of `builds.rs`: three
 //! at once took 58,619 maps of 65,530. A known one is held from its start.
 
 use std::ffi::{CStr, c_char, c_int};

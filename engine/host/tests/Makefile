@@ -658,7 +658,7 @@ run: $(B)/t_android_depth_resolve
 $(B)/t_android_cmdhandle: t_android_cmdhandle.c $(VKA)/vka_cmdhandle.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_cmdhandle.c
 run: $(B)/t_android_cmdhandle
-# The background pipeline compiles' gate: slots by MemAvailable and the maps' headroom, the frame's compiles before prewarm's and the optimizer's (vka_psogate.h; vka_pso.c gate_enter)
+# The background pipeline compiles' gate: slots by MemAvailable and the maps' headroom, the frame's compiles before prewarm's and the optimizer's (rt-pso pso_gate.rs, rt-vk-backend pipeline/gate.rs)
 # A tracked texture the GPU wrote follows the CPU's writes again once its copy-back into the storage has run (rt-texture/src/writeback.rs; vka_tex_sync.c, the prepare's scan)
 $(B)/t_android_wbfollow: t_android_wbfollow.c ../../include/pn_texture.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_wbfollow.c $(call RT_LINK,texture)

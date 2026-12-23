@@ -610,6 +610,7 @@ pub fn open(base: &str, stamp: u64, driver: String, lock: fn(&File) -> bool) {
         *g = Some(f);
     }
     PAGE.store(p, Ordering::Release);
+    show_state(); // (the run may have ended meanwhile)
 }
 
 /// Puts `what` into a free slot of the page: this thread is in the driver with it.
@@ -720,14 +721,17 @@ pub fn made(what: &Compile) {
 }
 
 /// Whether the driver's code has to be looked for again ([`look_again`]): the first compile is done, for which it may
-/// have loaded its compiler.
+/// have loaded its compiler. Stays so until it was.
 pub fn look_due() -> bool {
-    LOOK_AGAIN.swap(false, Ordering::Relaxed)
+    LOOK_AGAIN.load(Ordering::Relaxed)
 }
 
 /// Looks for the driver's code again. Reads this process's mappings, which takes milliseconds: not for a thread a frame
 /// waits for.
 pub fn look_again() {
+    if !LOOK_AGAIN.swap(false, Ordering::Relaxed) {
+        return;
+    }
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
     let code = driver_code(&maps, DRIVER_ENTRY.load(Ordering::Relaxed));
     if code.len() > 1 {
@@ -761,27 +765,40 @@ pub extern "C" fn pn_compile_crashed(sig: c_int, pc: u64, lr: u64) {
     os::sync(page);
 }
 
-fn set_state(s: u64) {
-    STATE.store(s, Ordering::Release);
-    if let Some(p) = page() {
-        p.0[W_STATE].store(s, Ordering::Release);
-        os::sync(p);
+/// Puts [`STATE`] into the page. Whoever changes it does this after: the last to write looks once more, so the page ends
+/// with the last change. An end there stays one at every moment, as a kill may follow at once.
+fn show_state() {
+    let Some(p) = page() else { return };
+    let shown = &p.0[W_STATE];
+    loop {
+        let was = shown.load(Ordering::SeqCst);
+        let now = STATE.load(Ordering::SeqCst);
+        if was == now || was == ENDED {
+            break;
+        }
+        let _ = shown.compare_exchange(was, now, Ordering::SeqCst, Ordering::SeqCst);
     }
+    os::sync(p);
 }
 
-/// The run ends by itself or on the player's word (nxlaunch.c): what is in flight is no death.
+/// The run ends by itself or on the player's word (nxlaunch.c): what is in flight is no death. Only atomics.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_compile_ended() {
-    set_state(ENDED);
+    STATE.store(ENDED, Ordering::SeqCst);
+    show_state();
 }
 
 /// The app went to the background or came back (`vka_pso_pause`, called at every submission): the system may end it
 /// there, which is no death of a compile either. After [`pn_compile_ended`] nothing changes any more.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_compile_hold(on: bool) {
-    let state = STATE.load(Ordering::Relaxed);
-    if state != ENDED && (state == HELD) != on {
-        set_state(if on { HELD } else { RUNNING });
+    let (from, to) = if on { (RUNNING, HELD) } else { (HELD, RUNNING) };
+    if STATE.load(Ordering::Relaxed) == from
+        && STATE
+            .compare_exchange(from, to, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    {
+        show_state();
     }
 }
 
@@ -793,7 +810,11 @@ pub fn on() -> bool {
 /// The tests' new process.
 #[doc(hidden)]
 pub fn new_process() {
-    set_state(RUNNING);
+    STATE.store(RUNNING, Ordering::SeqCst);
+    if let Some(p) = page() {
+        p.0[W_STATE].store(RUNNING, Ordering::SeqCst);
+        os::sync(p);
+    }
 }
 
 #[cfg(test)]

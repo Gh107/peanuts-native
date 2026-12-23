@@ -925,7 +925,7 @@ fn stages_pick_inner(st: &mut [PnPsoStageInfo], a2c: i32, alpha_func: i32, fold:
     1
 }
 
-/// C ABI: pixel module `early` has the twin `late` without EarlyFragmentTests; `kind` as [`crate::PoolFbOut::early`]
+/// Pixel module `early` has the twin `late` without EarlyFragmentTests; `kind` as [`crate::PoolFbOut::early`]
 /// (1 right for every pipeline without alpha to coverage, 2 only with the alpha test off too). Null handles are
 /// ignored; a second twin for the same module replaces the first.
 pub fn pn_pso_twin_add(early: u64, late: u64, kind: i32) {
@@ -951,7 +951,7 @@ pub extern "C" fn pn_pso_twin_pick(m: u64, a2c: i32, alpha_func: i32) -> u64 {
     catch_unwind(|| state().twin_pick(m, a2c, alpha_func)).unwrap_or(m)
 }
 
-/// C ABI: module `m` is being destroyed: its late twin (0 when none), forgotten here, for the caller to destroy.
+/// Module `m` is being destroyed: its late twin (0 when none), forgotten here, for the caller to destroy.
 pub fn pn_pso_twin_take(m: u64) -> u64 {
     if m == 0 {
         return 0;
@@ -967,7 +967,7 @@ pub fn pn_pso_twin_take(m: u64) -> u64 {
     .unwrap_or(0)
 }
 
-/// C ABI, once when the hook is installed: relay `on` (else nothing is kept and no relay is made; twins work either
+/// Once when the hook is installed: relay `on` (else nothing is kept and no relay is made; twins work either
 /// way), the pool feedback flags ([`crate::PN_PSO_PFB_EARLY`]) the relay pixel modules are made with, the Locations
 /// the vertex outputs and pixel inputs allow, the callbacks that make and destroy modules, and `fold` (bit 0
 /// `DM_VK_ALPHA_FREEZE`: alpha-tested pipelines take pixel modules with the function folded in; bit 1
@@ -1007,7 +1007,7 @@ pub fn pn_pso_relay_init(
     });
 }
 
-/// C ABI around the driver's vkCreateShaderModule: returns its result `r` unchanged and, with `r` 0 and module `*m`
+/// Around the driver's vkCreateShaderModule: returns its result `r` unchanged and, with `r` 0 and module `*m`
 /// made, keeps the words of `ci` (as they came in, before the pool feedback rewrite): with relay on, for a relay, as a
 /// vertex module when `err` (the pool feedback's refusal, NUL-terminated, may be null or empty) says it is a
 /// vertex-pipeline stage on a device without vertex stores and the module has a Vertex entry point, as a pixel module
@@ -1175,7 +1175,7 @@ pub unsafe extern "C" fn pn_pso_stages_pick(
     catch_unwind(AssertUnwindSafe(|| stages_pick(st, a2c, alpha_func))).unwrap_or(-1)
 }
 
-/// C ABI: module `m` is being destroyed: its kept words are forgotten and every relay module and folded module made
+/// Module `m` is being destroyed: its kept words are forgotten and every relay module and folded module made
 /// from it is destroyed through the callback given to [`pn_pso_relay_init`].
 pub fn pn_pso_relay_forget(m: u64) {
     if m == 0 {

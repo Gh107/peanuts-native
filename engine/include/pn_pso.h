@@ -996,7 +996,7 @@ void pn_compile_crashed(int sig,
                         uint64_t lr);
 
 /**
- * The run ends by itself or on the player's word (nxlaunch.c): what is in flight is no death.
+ * The run ends by itself or on the player's word (nxlaunch.c): what is in flight is no death. Only atomics.
  */
 void pn_compile_ended(void);
 

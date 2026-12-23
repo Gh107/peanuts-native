@@ -551,7 +551,7 @@ impl Cache {
     }
 }
 
-/// Has the saving thread run `work`, one at a time; nothing without that thread.
+/// Has the saving thread run `work`, one at a time; nothing while there is no such thread.
 pub(super) fn soon(work: fn()) {
     if let Some(c) = CACHE.get().filter(|c| c.threaded.load(Relaxed)) {
         lock(&c.wanted).work = Some(work);

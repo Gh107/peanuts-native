@@ -1,6 +1,6 @@
 """A stop by the player ends the game process with a kill that skips every cleanup. Each such stop goes through
-ExitWatch.stopped(), which tells the host (Native.stopping, nxlaunch.c, libnxhost.map's pn_guard_stop) before the kill,
-so the prewarm guard (crates/rt-gpu-hal guard.rs, DM_VK_ADAPT) does not take the stop for a driver's crash."""
+ExitWatch.stopped(), which tells the host (Native.stopping, nxlaunch.c, libnxhost.map's pn_compile_ended and pn_guard_stop) before the kill,
+so the compile guard (crates/rt-pso compile_guard.rs) and the prewarm guard (crates/rt-gpu-hal guard.rs, DM_VK_ADAPT) do not take the stop for a driver's crash."""
 import re
 import unittest
 from pathlib import Path
@@ -10,6 +10,9 @@ JAVA = REPO / 'app/src/main/java/dev/peanuts'
 KILL = 'killProcess(android.os.Process.myPid())'
 # The player's stops in the game process: the in-game menu, the side panel, the mods restart, the end notice, the adb control.
 STOPS = ['app/InGamePanel.java', 'app/SidePanel.java', 'app/ModsPanel.java', 'app/GameActivity.java', 'ctl/GameLink.java']
+
+# What the stop calls in the host, the one without a lock first
+HOST = (('pn_compile_ended', 'crates/rt-pso/src/compile_guard.rs'), ('pn_guard_stop', 'crates/rt-gpu-hal/src/guard.rs'))
 
 
 class StopPathsTest(unittest.TestCase):
@@ -29,12 +32,20 @@ class StopPathsTest(unittest.TestCase):
         self.assertLess(body.index('Native.stopping()'), body.index('append('), 'ExitWatch.stopped() calls Native.stopping() first')
         self.assertIn('static native void stopping();', (JAVA / 'app/Native.java').read_text(encoding='utf-8'))
         c = (REPO / 'app/src/main/cpp/nxlaunch.c').read_text(encoding='utf-8')
-        self.assertIn('#pragma weak pn_guard_stop', c)
-        self.assertRegex(c, r'Java_dev_peanuts_app_Native_stopping\(JNIEnv \*env, jclass cls\) \{[^}]*if \(pn_guard_stop\) pn_guard_stop\(\);')
+        stopping = c[c.index('Java_dev_peanuts_app_Native_stopping(JNIEnv *env, jclass cls) {'):]
+        stopping = stopping[:stopping.index('}')]
         m = (REPO / 'app/host/libnxhost.map').read_text(encoding='utf-8')
-        self.assertRegex(m[:m.index('local:')], r'\n\s+pn_guard_stop;', 'exported: under global, not local')
-        self.assertRegex((REPO / 'crates/rt-gpu-hal/src/guard.rs').read_text(encoding='utf-8'),
-                         r'#\[unsafe\(no_mangle\)\]\s+pub extern "C" fn pn_guard_stop\(\)')
+        for name, source in HOST:
+            self.assertIn(f'#pragma weak {name}', c)
+            self.assertIn(f'if ({name}) {name}();', stopping)
+            self.assertRegex(m[:m.index('local:')], rf'\n\s+{name};', 'exported: under global, not local')
+            self.assertRegex((REPO / source).read_text(encoding='utf-8'), rf'#\[unsafe\(no_mangle\)\]\s+pub extern "C" fn {name}\(\)')
+        self.assertLess(stopping.index('pn_compile_ended();'), stopping.index('pn_guard_stop();'), 'the one without a lock first')
+
+    def test_a_host_that_returns_ends_its_compiles_before_the_exit(self):
+        c = (REPO / 'app/src/main/cpp/nxlaunch.c').read_text(encoding='utf-8')
+        body = c[c.index('int rc = nxhost_main('):]
+        self.assertLess(body.index('if (pn_compile_ended) pn_compile_ended();'), body.index('_exit(rc);'))
 
     def test_a_shader_capture_boot_leaves_the_guard_off(self):
         # the build's process ends it from outside (RuntimeShaders.endGame), past ExitWatch

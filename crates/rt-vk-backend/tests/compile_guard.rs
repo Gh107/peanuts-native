@@ -256,6 +256,20 @@ fn a_kill_in_the_background_is_no_death() {
 }
 
 #[test]
+fn an_end_stays_one_whatever_the_app_does_meanwhile() {
+    let r = Run::new("end");
+    for _ in 0..200 {
+        std::thread::scope(|s| {
+            s.spawn(|| (0..20).for_each(|i| pn_compile_hold(i % 2 == 0)));
+            s.spawn(|| pn_compile_ended());
+        });
+        clear(0); // (hosts without the mapping write the page at a change)
+        assert_eq!(words(&r.file("inflight"))[2], 2);
+        new_process();
+    }
+}
+
+#[test]
 fn another_driver_library_or_switch_forgets_the_list() {
     let mut r = Run::new("driver");
     let crash = |r: &Run| {

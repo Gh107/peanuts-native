@@ -444,8 +444,8 @@ void pn_guard_stop(void);
 // The player ends the game (ExitWatch.stopped): the kill that follows skips every cleanup, so the prewarm guard (crates/rt-gpu-hal guard.rs) lifts its mark first
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_stopping(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
+    if (pn_compile_ended) pn_compile_ended();   // first: only atomics, the next takes a lock and writes a file
     if (pn_guard_stop) pn_guard_stop();
-    if (pn_compile_ended) pn_compile_ended();
 }
 // PEANUTS begin: a Nextendo game token renewed during the run (engine/peanuts/net/pn_account.c nxhost_nextendo_token; Android's host only). Never logged here
 #pragma weak nxhost_nextendo_token
