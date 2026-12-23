@@ -2,6 +2,7 @@
 // Copyright (C) 2026 davdxpx
 // LSFG readiness evaluation refactored from engine/gfx/vk_android/vka_framegen.c (igawa6).
 
+use crate::dll::{PN_LSFG31_GROUP_THREADS, PN_LSFG31_SHARED_BYTES};
 use core::ffi::c_char;
 
 #[repr(u8)]
@@ -13,6 +14,8 @@ pub enum PnLsfgReadiness {
     MissingStorageFormat = 3,
     MissingLinearFilter = 4,
     DisabledBuild = 5,
+    /// Too few threads in a compute group, or too little shared memory.
+    SmallGroups = 6,
 }
 
 #[repr(C)]
@@ -31,6 +34,9 @@ pub struct PnLsfgReadinessInput {
     pub has_null_descriptor: bool,
     pub force_no_null_desc: bool,
     pub panel_max_hz: u32,
+    /// `maxComputeWorkGroupInvocations`, `maxComputeSharedMemorySize`.
+    pub group_threads: u32,
+    pub shared_bytes: u32,
 }
 
 impl Default for PnLsfgReadinessInput {
@@ -49,6 +55,8 @@ impl Default for PnLsfgReadinessInput {
             has_null_descriptor: true,
             force_no_null_desc: false,
             panel_max_hz: 120,
+            group_threads: PN_LSFG31_GROUP_THREADS,
+            shared_bytes: PN_LSFG31_SHARED_BYTES,
         }
     }
 }
@@ -78,6 +86,9 @@ pub fn evaluate_readiness(input: &PnLsfgReadinessInput) -> PnLsfgReadinessReport
     } else if !input.linear_filter_r8 || !input.linear_filter_rgba8 || !input.linear_filter_rgba16f
     {
         PnLsfgReadiness::MissingLinearFilter
+    } else if input.group_threads < PN_LSFG31_GROUP_THREADS || input.shared_bytes < PN_LSFG31_SHARED_BYTES
+    {
+        PnLsfgReadiness::SmallGroups
     } else if !input.has_null_descriptor || input.force_no_null_desc {
         PnLsfgReadiness::ReadyDummyDescFallback
     } else {
@@ -128,6 +139,7 @@ pub extern "C" fn pn_fg_readiness_name(status: PnLsfgReadiness) -> *const c_char
         PnLsfgReadiness::MissingStorageFormat => b"MissingStorageFormat\0",
         PnLsfgReadiness::MissingLinearFilter => b"MissingLinearFilter\0",
         PnLsfgReadiness::DisabledBuild => b"DisabledBuild\0",
+        PnLsfgReadiness::SmallGroups => b"SmallGroups\0",
     };
     s.as_ptr().cast()
 }

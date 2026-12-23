@@ -46,6 +46,8 @@ const MAX_DEPTH: usize = 32;
 /// Image operands: `Lod`, and `Lod | ConstOffset`.
 const LOD: u32 = 2;
 const LOD_AND_OFFSET: u32 = 2 | 8;
+/// The capability `ImageQuery`.
+const IMAGE_QUERY: u32 = 50;
 
 /// What a register's component holds.
 #[derive(Clone, Copy, PartialEq)]
@@ -187,6 +189,14 @@ impl Translation {
         };
         if i.operands.len() != count {
             return no("a number of operands", i.operands.len() as u32);
+        }
+        // only the immediate buffer is read at a place that a register holds
+        let by_register = |o: &Operand| {
+            let [first, second] = o.index.map(|i| i.plus.is_some());
+            (first && o.kind != Kind::ImmediateBuffer) || second
+        };
+        if let Some(o) = i.operands.iter().find(|o| by_register(o)) {
+            return no("a register's number from another register", o.kind as u32);
         }
         match i.op {
             0 => self.floats(i, |t, of, v| t.m.emit(op::F_ADD, of, v)),
@@ -401,9 +411,7 @@ impl Translation {
         };
         let register = o.index[0].base;
         match self.bound.get(&(kind, register)) {
-            Some(r) if o.index[0].plus.is_none() => {
-                Ok(self.m.emit(op::LOAD, r.value, &[r.variable]))
-            }
+            Some(r) => Ok(self.m.emit(op::LOAD, r.value, &[r.variable])),
             _ => no("a resource that is not declared", register),
         }
     }
@@ -502,7 +510,7 @@ impl Translation {
                 let (buffer, row) = (o.index[0].base, o.index[1]);
                 let bound = self.bound.get(&(BindingKind::Constants, buffer));
                 let rows = self.rows.get(&buffer).copied().unwrap_or(0);
-                let (Some(r), None, true) = (bound, row.plus, row.base < rows) else {
+                let (Some(r), true) = (bound, row.base < rows) else {
                     return no("a constant outside its buffer", row.base);
                 };
                 let variable = r.variable;
@@ -677,7 +685,7 @@ impl Translation {
 
     fn set(&mut self, to: &Operand, lanes: &[u8], value: impl Fn(usize) -> Value) -> Done<()> {
         let register = to.index[0].base;
-        if to.kind != Kind::Temp || to.index[0].plus.is_some() || register >= self.temps {
+        if to.kind != Kind::Temp || register >= self.temps {
             return no("a place to write to", to.kind as u32);
         }
         for (n, &lane) in lanes.iter().enumerate() {
@@ -907,7 +915,6 @@ impl Translation {
     fn size(&mut self, i: &Instruction) -> Done<()> {
         const FLOAT: u32 = 0;
         const UINT: u32 = 2;
-        const IMAGE_QUERY: u32 = 50;
         let form = i.control & 3;
         if form != FLOAT && form != UINT {
             return no("a form of a texture's size", form);
@@ -964,8 +971,27 @@ impl Translation {
         let at = self.read(&i.operands[1], &[0, 1], Type::U32)?;
         let lod = self.read(&i.operands[1], &[3], Type::U32)?;
         let image = self.resource(from)?;
+        // outside the texture Direct3D reads zeros and Vulkan anything: the read is held inside, and its result dropped
+        self.m.capability(IMAGE_QUERY);
+        let (u, u2) = (self.m.vector(Type::U32, 1), self.m.vector(Type::U32, 2));
+        let (b, b2) = (self.m.vector(Type::Bool, 1), self.m.vector(Type::Bool, 2));
+        let levels = self.m.emit(op::IMAGE_QUERY_LEVELS, u, &[image]);
+        let level_there = self.m.emit(op::U_LESS, b, &[lod, levels]);
+        let zero = self.m.number(0);
+        let lod = self.m.emit(op::SELECT, u, &[level_there, lod, zero]);
+        let size = self.m.emit(op::IMAGE_QUERY_SIZE_LOD, u2, &[image, lod]);
+        let each = self.m.emit(op::U_LESS, b2, &[at, size]);
+        let texel_there = self.m.emit(op::ALL, b, &[each]);
+        let there = self.m.emit(op::LOGICAL_AND, b, &[level_there, texel_there]);
+        let corner = self.m.values(Type::U32, &[0, 0]);
+        let both = self.m.emit(op::COMPOSITE_CONSTRUCT, b2, &[there, there]);
+        let at = self.m.emit(op::SELECT, u2, &[both, at, corner]);
         let f4 = self.m.vector(Type::F32, 4);
-        let id = self.m.emit(op::IMAGE_FETCH, f4, &[image, at, LOD, lod]);
+        let texel = self.m.emit(op::IMAGE_FETCH, f4, &[image, at, LOD, lod]);
+        let b4 = self.m.vector(Type::Bool, 4);
+        let all = self.m.emit(op::COMPOSITE_CONSTRUCT, b4, &[there; 4]);
+        let zeros = self.m.values(Type::F32, &[0; 4]);
+        let id = self.m.emit(op::SELECT, f4, &[all, texel, zeros]);
         self.write_texel(i, from, id)
     }
 

@@ -43,6 +43,13 @@
 
 #define PN_LSFG4_PROGRAMS 32
 
+/**
+ * What LSFG 3.1 asks of the device's compute groups: threads, and bytes of shared memory.
+ */
+#define PN_LSFG31_GROUP_THREADS 1024
+
+#define PN_LSFG31_SHARED_BYTES 12288
+
 #define PN_LSFG_SH_MIPMAPS 255
 
 #define PN_LSFG_SH_GENERATE 256
@@ -72,6 +79,10 @@ enum PnPeStatus
      * The programs of LSFG 4 are there, but not the ones this build knows.
      */
     PnPeStatus_OtherLsfg4 = 7,
+    /**
+     * The programs of LSFG 3.1 are there, but not the ones this build knows.
+     */
+    PnPeStatus_OtherLsfg31 = 8,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -92,6 +103,10 @@ enum PnLsfgReadiness
     PnLsfgReadiness_MissingStorageFormat = 3,
     PnLsfgReadiness_MissingLinearFilter = 4,
     PnLsfgReadiness_DisabledBuild = 5,
+    /**
+     * Too few threads in a compute group, or too little shared memory.
+     */
+    PnLsfgReadiness_SmallGroups = 6,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -186,6 +201,11 @@ typedef struct PnLsfgReadinessInput {
     bool has_null_descriptor;
     bool force_no_null_desc;
     uint32_t panel_max_hz;
+    /**
+     * `maxComputeWorkGroupInvocations`, `maxComputeSharedMemorySize`.
+     */
+    uint32_t group_threads;
+    uint32_t shared_bytes;
 } PnLsfgReadinessInput;
 
 typedef struct PnLsfgReadinessReport {

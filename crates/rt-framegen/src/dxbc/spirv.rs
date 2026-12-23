@@ -59,6 +59,9 @@ pub(super) mod op {
     pub const F_DIV: u32 = 136;
     pub const U_MOD: u32 = 137;
     pub const DOT: u32 = 148;
+    pub const ALL: u32 = 155;
+    pub const LOGICAL_AND: u32 = 167;
+    pub const U_LESS: u32 = 176;
     pub const SELECT: u32 = 169;
     pub const I_EQUAL: u32 = 170;
     pub const I_NOT_EQUAL: u32 = 171;

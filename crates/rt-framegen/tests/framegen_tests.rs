@@ -267,6 +267,16 @@ fn readiness_allows_missing_null_descriptor_with_dummy_fallback() {
 
     let name = unsafe { CStr::from_ptr(pn_fg_readiness_name(PnLsfgReadiness::ReadyDummyDescFallback)) };
     assert_eq!(name.to_str().unwrap(), "ReadyDummyDescFallback");
+
+    // the largest groups of LSFG 3.1's programs
+    let mut small = PnLsfgReadinessInput {
+        group_threads: 512,
+        ..PnLsfgReadinessInput::default()
+    };
+    assert_eq!(evaluate_readiness(&small).status, PnLsfgReadiness::SmallGroups);
+    assert!(!evaluate_readiness(&small).can_run);
+    small.group_threads = 1024;
+    assert!(evaluate_readiness(&small).can_run);
 }
 
 #[test]

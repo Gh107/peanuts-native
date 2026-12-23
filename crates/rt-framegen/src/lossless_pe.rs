@@ -3,11 +3,13 @@
 // Copyright (C) 2026 davdxpx
 // Ported from engine/gfx/vk_android/lsfg/lsfg_dll.c (Eden / lsfg-vk).
 
-use crate::dll::{inspect_dll, lsfg31, resource, Lsfg31};
+use crate::dll::{inspect_dll, lsfg31, lsfg31_misfit, resource, Lsfg31};
 use crate::dxbc;
 use core::ffi::{c_char, CStr};
+use std::ffi::CString;
 use std::io::Read;
 use std::path::Path;
+use std::sync::OnceLock;
 
 pub const PN_LSFG_SH_MIPMAPS: u32 = 255;
 pub const PN_LSFG_SH_GENERATE: u32 = 256;
@@ -50,6 +52,8 @@ pub enum PnPeStatus {
     OnlyLsfg31 = 6,
     /// The programs of LSFG 4 are there, but not the ones this build knows.
     OtherLsfg4 = 7,
+    /// The programs of LSFG 3.1 are there, but not the ones this build knows.
+    OtherLsfg31 = 8,
 }
 
 impl PnPeStatus {
@@ -348,9 +352,26 @@ pub(crate) fn collect_rcdata(data: &[u8]) -> Result<Vec<(u32, &[u8])>, PnPeStatu
 
 pub fn validate_pe_bytes(data: &[u8]) -> PnPeStatus {
     match inspect_dll(data) {
-        Ok(found) if found.lsfg31 == Lsfg31::None => PnPeStatus::MissingShaders,
-        Ok(_) => PnPeStatus::Ok,
+        Ok(found) => match found.lsfg31 {
+            Lsfg31::None => PnPeStatus::MissingShaders,
+            Lsfg31::OtherVersion => PnPeStatus::OtherLsfg31,
+            Lsfg31::Spirv | Lsfg31::Dxbc => PnPeStatus::Ok,
+        },
         Err(st) => st,
+    }
+}
+
+/// Why the first program that could not be taken over was not, for [`pn_fg_pe_status_name`].
+static REASON: OnceLock<CString> = OnceLock::new();
+
+/// The chain's layouts are fixed: a program that binds anything else is refused here, not met by the driver.
+fn translated31(id: u32, bytes: &[u8]) -> Result<Vec<u32>, String> {
+    let program = dxbc::tokens(bytes).ok_or("damaged")?;
+    // the chain needs `shaderFloat16` for the branch's own programs already
+    let s = dxbc::translate(&program, true).map_err(|e| e.to_string())?;
+    match lsfg31_misfit(id, &s) {
+        None => Ok(s.words),
+        Some(why) => Err(why),
     }
 }
 
@@ -360,6 +381,7 @@ pub fn extract_pe_shaders(data: &[u8]) -> Result<Vec<(u32, Vec<u32>)>, PnPeStatu
     let resources = collect_rcdata(data)?;
     let native = match lsfg31(&resources) {
         Lsfg31::None => return Err(PnPeStatus::MissingShaders),
+        Lsfg31::OtherVersion => return Err(PnPeStatus::OtherLsfg31),
         found => found == Lsfg31::Spirv,
     };
     let mut modules = Vec::with_capacity(PN_LSFG_NMODULES);
@@ -374,11 +396,12 @@ pub fn extract_pe_shaders(data: &[u8]) -> Result<Vec<(u32, Vec<u32>)>, PnPeStatu
             renumber_spirv_bindings(&mut words);
             words
         } else {
-            // the chain needs `shaderFloat16` for the branch's own programs already
-            let program = dxbc::tokens(bytes).ok_or(PnPeStatus::TranslationFailed)?;
-            dxbc::translate(&program, true)
-                .map_err(|_| PnPeStatus::TranslationFailed)?
-                .words
+            translated31(id, bytes).map_err(|why| {
+                let line = format!("program {id} of LSFG 3.1: {why}");
+                // the first reason stays: the status says it
+                let _ = REASON.set(CString::new(line).unwrap_or_default());
+                PnPeStatus::TranslationFailed
+            })?
         };
         modules.push((id, words));
     }
@@ -570,12 +593,18 @@ pub extern "C" fn pn_fg_pe_status_name(status: PnPeStatus) -> *const c_char {
         PnPeStatus::MissingShaders => {
             b"the DLL lacks the frame generation shaders (another Lossless Scaling version?)\0"
         }
-        PnPeStatus::TranslationFailed => b"a shader could not be taken over\0",
+        PnPeStatus::TranslationFailed => match REASON.get() {
+            Some(why) => return why.as_ptr(),
+            None => b"a shader could not be taken over\0",
+        },
         PnPeStatus::OnlyLsfg31 => {
             b"the DLL holds LSFG 3.1 but not LSFG 4 (wrong Steam branch: select Lossless Scaling's default branch and update it)\0"
         }
         PnPeStatus::OtherLsfg4 => {
             b"the DLL holds a version of LSFG 4 this build does not know yet\0"
+        }
+        PnPeStatus::OtherLsfg31 => {
+            b"the DLL holds a version of LSFG 3.1 this build does not know yet\0"
         }
     };
     s.as_ptr().cast()

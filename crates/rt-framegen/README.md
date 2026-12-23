@@ -1,6 +1,6 @@
 # rt-framegen
 
-Frame generation's decisions: whether the device is ready for it, the plan of its aliased image slab, the closed-loop pacer, a bounded reader of the `Lossless.dll` the player supplies (PE headers and resources, never executed), its Direct3D programs as SPIR-V (`dxbc`), and the passes of LSFG 4 (`lsfg4`).
+Frame generation's decisions: whether the device is ready for it, the plan of its aliased image slab, the closed-loop pacer, a bounded reader of the `Lossless.dll` the player supplies (PE headers and resources, never executed), its Direct3D programs as SPIR-V (`dxbc`), and the passes of LSFG 4 (`lsfg4`). What each of its programs reads and writes follows [LSFG4-VK](https://github.com/AreChen/LSFG4-VK) by AreChen, GPL-3.0-only ([NOTICE](../../app/NOTICE.md)).
 
 | | |
 |---|---|

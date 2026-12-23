@@ -6,7 +6,7 @@
 use rt_framegen::dxbc::{is_compute, tokens};
 use rt_framegen::{
     DllContents, Lsfg4, Lsfg31, PN_LSFG_NATIVE_FP16_OFFSET, PN_LSFG4_FIRST, PN_LSFG4_PROGRAMS,
-    PnPeStatus, inspect_dll, read_lsfg4, required_shader_ids,
+    PnPeStatus, extract_pe_shaders, inspect_dll, read_lsfg4, required_shader_ids,
 };
 
 fn words(w: &[u32]) -> Vec<u8> {
@@ -100,8 +100,14 @@ fn each_branch_of_lossless_scaling_is_told_apart() {
     let found = inspect_dll(&dll(&both)).unwrap();
     assert_eq!(
         (found.lsfg31, found.lsfg4),
-        (Lsfg31::Dxbc, Lsfg4::OtherVersion)
+        (Lsfg31::OtherVersion, Lsfg4::OtherVersion)
     );
+    assert_eq!(
+        extract_pe_shaders(&dll(&both)),
+        Err(PnPeStatus::OtherLsfg31)
+    );
+    let only31 = inspect_dll(&dll(&set31(0, &empty_program()))).unwrap();
+    assert!(only31.summary().contains("a version of LSFG 3.1"));
     assert_eq!(read_lsfg4(&dll(&both)), Err(PnPeStatus::OtherLsfg4));
 
     let mut short = set4();
@@ -161,7 +167,11 @@ fn a_damaged_dll_is_read_or_refused() {
         for _ in 0..=random(3) {
             bad[random(tables)] = random(256) as u8;
         }
-        let _ = (inspect_dll(&bad), read_lsfg4(&bad));
+        let _ = (
+            inspect_dll(&bad),
+            read_lsfg4(&bad),
+            extract_pe_shaders(&bad),
+        );
         let _ = inspect_dll(&whole[..random(whole.len())]);
     }
 }
@@ -178,4 +188,35 @@ fn the_players_own_dll() {
     if found.lsfg4 == Lsfg4::Known {
         assert_eq!(read_lsfg4(&data).unwrap().len(), PN_LSFG4_PROGRAMS);
     }
+}
+
+#[test]
+fn a_program_that_binds_something_else_does_not_fit_the_chain() {
+    use rt_framegen::dll::lsfg31_misfit;
+    use rt_framegen::dxbc::{Binding, BindingKind::*, ComputeShader};
+    let shader = |kinds: &[(rt_framegen::dxbc::BindingKind, u32)]| ComputeShader {
+        words: Vec::new(),
+        bindings: (0..)
+            .zip(kinds)
+            .map(|(slot, &(kind, register))| Binding {
+                slot,
+                kind,
+                register,
+            })
+            .collect(),
+        group: [8, 8, 1],
+        shared: 0,
+    };
+    // 290: one sampler, one texture, one image
+    let fits = shader(&[(Sampler, 0), (Texture, 0), (Image, 0)]);
+    assert_eq!(lsfg31_misfit(290, &fits), None);
+    let two = shader(&[(Sampler, 0), (Texture, 0), (Image, 0), (Image, 1)]);
+    assert!(lsfg31_misfit(290, &two).unwrap().contains("bindings"));
+    let gap = shader(&[(Sampler, 0), (Texture, 1), (Image, 0)]);
+    assert!(lsfg31_misfit(290, &gap).unwrap().contains("register 1"));
+    let large = ComputeShader {
+        group: [64, 64, 1],
+        ..fits
+    };
+    assert!(lsfg31_misfit(290, &large).unwrap().contains("4096 threads"));
 }

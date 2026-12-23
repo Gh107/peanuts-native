@@ -4,7 +4,7 @@
 //! copy of Lossless Scaling. `SPIRV_VAL=<path>` has the validator look at each module.
 
 use rt_framegen::dxbc::{BindingKind, ComputeShader, tokens, translate};
-use rt_framegen::{PN_LSFG4_FIRST, extract_pe_shaders, read_lsfg4};
+use rt_framegen::{PN_LSFG4_FIRST, PnPeStatus, extract_pe_shaders, read_lsfg4};
 use std::process::Command;
 
 const HALF: u32 = 1;
@@ -300,6 +300,48 @@ fn branching() -> Vec<u32> {
     p.store(2)
 }
 
+/// A texel fetched, and a row of an immediate buffer chosen by a register.
+fn looking_up() -> Vec<u32> {
+    let mut p = Program::new(2);
+    p.0.extend([53 | 3 << 11, 2 + 8]);
+    p.0.extend((0..8u32).map(|n| (n as f32).to_bits()));
+    let row = [0x0090_900a, 0x0010_000a, 0]; // icb[r0.x].x
+    p.op(45, &[&to(0, 15, 0), &THREAD, &[0x0010_7e46, 0]])
+        .op(54, &[&to(1, 15, 0), &row]);
+    p.store(1)
+}
+
+#[test]
+fn a_fetch_stays_inside_the_texture_and_registers_are_named_plainly() {
+    let ops = opcodes(&translate(&looking_up(), false).unwrap());
+    let (fetch, u_less, select) = (95, 176, 169);
+    // the level, the place; the level, the place and the texel chosen by them
+    assert_eq!([fetch, u_less, select].map(|o| count(&ops, o)), [1, 2, 3]);
+
+    // r[r0.x], cb0[r0.x], g[r0.x]: nobody here needs them, so they are no guess
+    let by_register = |token: u32| vec![token, 0x0010_000a, 0];
+    let shared = [vec![0x0091_f012], vec![0x0010_000a, 0]].concat();
+    for (op, operands) in [
+        (54, vec![to(1, 1, 0), by_register(0x0090_000a)]),
+        (54, vec![to(1, 1, 0), vec![0x00a0_800a, 0x0010_000a, 0, 0]]),
+        (
+            168,
+            vec![
+                shared,
+                from(0, [0; 4], 0),
+                whole([0; 4]),
+                from(0, [0; 4], 0),
+            ],
+        ),
+    ] {
+        let mut p = Program::new(2);
+        let operands: Vec<&[u32]> = operands.iter().map(Vec::as_slice).collect();
+        p.op(op, &operands);
+        let e = translate(&p.store(1), false).unwrap_err();
+        assert!(e.what.contains("from another register"), "{op}: {e}");
+    }
+}
+
 #[test]
 fn random_damage_is_refused_or_gives_a_whole_module() {
     // xorshift, the same every time
@@ -311,7 +353,7 @@ fn random_damage_is_refused_or_gives_a_whole_module() {
         (state % below as u64) as usize
     };
     let mut translated = 0;
-    for whole in [weighed(), branching()] {
+    for whole in [weighed(), branching(), looking_up()] {
         assert!(translate(&whole, true).is_ok());
         let bytes: Vec<u8> = whole.iter().flat_map(|w| w.to_le_bytes()).collect();
         for _ in 0..20_000 {
@@ -360,4 +402,14 @@ fn the_programs_of_the_players_own_dll() {
     for (id, words) in extract_pe_shaders(&data).unwrap() {
         validate(id, &words);
     }
+    // one bit of a program changed: neither LSFG runs what nobody has looked at
+    let first = |p: &[u8]| data.windows(p.len()).position(|w| w == p).unwrap();
+    let mut bad = data.clone();
+    bad[first(read_lsfg4(&data).unwrap()[9]) + 200] ^= 1;
+    assert_eq!(read_lsfg4(&bad), Err(PnPeStatus::OtherLsfg4));
+    // program 290 is the one of 5020 bytes
+    let of290 = |w: &[u8]| w.starts_with(b"DXBC") && w[24..28] == 5020u32.to_le_bytes();
+    let mut bad = data.clone();
+    bad[data.windows(28).position(of290).unwrap() + 200] ^= 1;
+    assert_eq!(extract_pe_shaders(&bad), Err(PnPeStatus::OtherLsfg31));
 }
