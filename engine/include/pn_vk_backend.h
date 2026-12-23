@@ -3067,11 +3067,10 @@ void pn_vkb_diag_watch_done(uint64_t fence);
 
 /**
  * The variables for the driver `library` (its file name), as a list; empty unless it is PanVK and `hints`
- * (`DM_VK_PANVK_HINTS`) is on. For the log, `note` (`cap` bytes) then gets what they set and what the environment has
- * already and keeps: the caller sets them after this.
+ * (`DM_VK_PANVK_HINTS`) is on. `note` (`cap` bytes) then gets a line about them for the log.
  *
  * # Safety
- * `library` must be a NUL-terminated string and `note` writable for `cap` bytes; no other thread changes the environment.
+ * `library` must be a NUL-terminated string and `note` writable for `cap` bytes.
  */
 const struct PnVkbEnv *pn_vkb_driver_env(const char *library,
                                          bool hints,

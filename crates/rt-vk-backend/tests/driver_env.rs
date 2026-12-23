@@ -27,8 +27,6 @@ fn keys(library: &CStr, hints: bool) -> (Vec<String>, String) {
 
 #[test]
 fn only_panvk_gets_its_variables_and_only_when_asked() {
-    // SAFETY: the one test of this program.
-    unsafe { std::env::set_var("PANVK_PUSH_SKIP", "3") };
     let (set, note) = keys(c"libvulkan_panfrost.so", true);
     assert_eq!(set.len(), rt_gpu_hal::panvk_hints::PANVK_HINTS.len());
     // none that drops synchronisation
@@ -40,8 +38,8 @@ fn only_panvk_gets_its_variables_and_only_when_asked() {
         note.starts_with("PanVK hints: PANVK_") && note.contains("=1, PANVK_"),
         "{note}"
     );
-    assert!(note.ends_with(" (kept: PANVK_PUSH_SKIP)"), "{note}");
-    assert!(!note.contains("PANVK_PUSH_SKIP="), "{note}");
+    // whole, not cut off
+    assert!(note.ends_with(" (one already set stays)"), "{note}");
     let none = (Vec::new(), String::new());
     assert_eq!(keys(c"libvulkan_panfrost.so", false), none);
     assert_eq!(keys(c"vulkan.ad07xx.so", true), none);

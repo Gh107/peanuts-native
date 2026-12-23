@@ -36,11 +36,10 @@ static PANVK: [PnVkbEnv; COUNT + 1] = {
 };
 
 /// The variables for the driver `library` (its file name), as a list; empty unless it is PanVK and `hints`
-/// (`DM_VK_PANVK_HINTS`) is on. For the log, `note` (`cap` bytes) then gets what they set and what the environment has
-/// already and keeps: the caller sets them after this.
+/// (`DM_VK_PANVK_HINTS`) is on. `note` (`cap` bytes) then gets a line about them for the log.
 ///
 /// # Safety
-/// `library` must be a NUL-terminated string and `note` writable for `cap` bytes; no other thread changes the environment.
+/// `library` must be a NUL-terminated string and `note` writable for `cap` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_driver_env(
     library: *const c_char,
@@ -52,7 +51,7 @@ pub unsafe extern "C" fn pn_vkb_driver_env(
     if !hints || !is_panvk(&unsafe { CStr::from_ptr(library) }.to_string_lossy()) {
         return PANVK[COUNT..].as_ptr();
     }
-    let line = panvk_note(|key| std::env::var_os(key).is_some());
+    let line = panvk_note();
     if cap != 0 {
         let n = line.len().min(cap - 1);
         // SAFETY: `cap` bytes per contract.
@@ -64,19 +63,7 @@ pub unsafe extern "C" fn pn_vkb_driver_env(
     PANVK.as_ptr()
 }
 
-fn panvk_note(kept: impl Fn(&str) -> bool) -> String {
-    let (mut set, mut have) = (Vec::new(), Vec::new());
-    for (key, value) in PANVK_HINTS {
-        let (key, value) = (key.to_string_lossy(), value.to_string_lossy());
-        if kept(&key) {
-            have.push(key.into_owned());
-        } else {
-            set.push(format!("{key}={value}"));
-        }
-    }
-    let list = |names: Vec<String>| match names.len() {
-        0 => "none".to_owned(),
-        _ => names.join(", "),
-    };
-    format!("PanVK hints: {} (kept: {})", list(set), list(have))
+fn panvk_note() -> String {
+    let set = PANVK_HINTS.map(|(k, v)| format!("{}={}", k.to_string_lossy(), v.to_string_lossy()));
+    format!("PanVK hints: {} (one already set stays)", set.join(", "))
 }
