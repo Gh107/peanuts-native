@@ -131,7 +131,7 @@ This eliminates vendor divergence in resource lifetime management and guarantees
 |---|---|---|
 | `strategy.rs` | Chooses `PlacedMap`, `ExportedAlias`, or `ShadowBufferPool` from startup probe outcomes | `strategy::choose(p)` with safe fallback to `ShadowBufferPool` |
 | `shadow.rs` | Tracks generational image/view handles, use fences, retire fences, and stale-view rejections | `Lifetimes`, `DM_VK_MEM_SHADOW`, `DM_VK_MEM_LIFETIME` |
-| `texlimit.rs` | Computes texture-cache budget limits and eviction order (`pn_mem_tl_*`) | Cooperates with `vka_hal_tex_cache_budget_mb()` and HAL memory advice (`84b5688318`) |
+| `texlimit.rs` | Computes texture-cache budget limits and eviction order (`pn_tex_tl_*`) | Cooperates with `vka_hal_tex_cache_budget_mb()` and HAL memory advice (`84b5688318`) |
 | `guest.rs` | Tracks holes in placed guest memory segments (`pn_mem_holes_*`) | Prevents raw copies from reading outside placed guest VA ranges |
 
 When the HAL raises memory pressure advice (commit `84b5688318`), `texlimit` shrinks the image cache target and holds speculative ahead-of-time work while `Lifetimes` guarantees that evicted images wait for their newest recorded submission fence before `vkDestroyImageView` and `vkDestroyImage` execute. That prevents memory-saver trimming from introducing use-after-free crashes even under severe RAM pressure.
@@ -184,7 +184,7 @@ Live gameplay is unaffected because only the offline frame replayer hydrates ima
 
 ## Verification status and unproven claims
 
-- **Host unit tests (`crates/rt-memory`):** Verify strategy selection fallbacks, generational slot reuse after release, monotonic retire-fence clamping, `texlimit` eviction ordering, guest hole tracking, and `cbindgen` parity against `engine/include/pn_memory.h`.
+- **Host unit tests (`crates/rt-memory`):** Verify strategy selection fallbacks, generational slot reuse after release, monotonic retire-fence clamping, guest hole tracking, and `cbindgen` parity against `engine/include/pn_memory.h`.
 - **Host unit tests (`crates/rt-gpu-hal`):** Verify `mem_lifetime: true` across every `PnGpuBackend` profile (`TurnipAdreno`, `QualcommStock`, `MaliStock`, `MaliPanVk`, `XclipseRadv`, `GenericFallback`).
 - **Proven on RG406V (`Mali-G57 MC4`, `r40p0`):** `ExportedAlias` verified across conformance (`9/9` / `12/12`) and live ABBA gameplay (`MvDK` replay CPU `4.05 -> 2.05 ms`, `-50%` replay CPU, `-35 MiB` RSS). `mem_lifetime` verified with `0` differences across `1,438,928` texture uses under a `48 MiB` cache cap.
 - **Unproven on `r49p1` / Mali-G720:** The `EA SPORTS FC 27` `vkUpdateDescriptorSets` crash on Poco X7 Pro (`Mali-G720 MC7`, `r49p1-03bet0`) **should** be prevented by `mem_lifetime = true`, pending a live re-run on `r49p1` hardware. Likewise, `ExportedAlias` on `r49p1` remains contingent on resolving the `-8` export allocation failure seen in early conformance logs.
@@ -193,7 +193,7 @@ Live gameplay is unaffected because only the offline frame replayer hydrates ima
 
 - `crates/rt-memory/src/strategy.rs`: Guest-memory strategy decision (`PnMemChoice`).
 - `crates/rt-memory/src/shadow.rs`: Generation-checked `Lifetimes` table and telemetry counters.
-- `crates/rt-memory/src/texlimit.rs`: Texture-cache limit and eviction ordering (`pn_mem_tl_*`).
+- `crates/rt-texture/src/texlimit.rs`: Texture-cache limit and eviction ordering (`pn_tex_tl_*`).
 - `crates/rt-gpu-hal/src/hal.rs`: Default `mem_lifetime: true` across every `PnGpuBackend` profile.
 - `engine/include/pn_memory.h`: Deterministic `cbindgen` C99 ABI header.
 

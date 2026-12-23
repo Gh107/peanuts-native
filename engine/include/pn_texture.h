@@ -154,6 +154,49 @@
 #define PN_TF_N 9
 
 /**
+ * An image used in the current or the previous frame stays.
+ */
+#define PN_TEX_TL_KEEP_FRAMES 2
+
+/**
+ * An image used in this frame or the `PN_TEX_TL_WS_FRAMES` before it is the scene's working set.
+ */
+#define PN_TEX_TL_WS_FRAMES 8
+
+/**
+ * A GPU-written image goes only after this many unused frames, and only under hard pressure.
+ */
+#define PN_TEX_TL_GPU_FRAMES 120
+
+/**
+ * The limit is never under this.
+ */
+#define PN_TEX_TL_FLOOR 536870912
+
+#define PN_TEX_TL_PSI_HOLD 10.0
+
+#define PN_TEX_TL_PSI_EASE 3.0
+
+#define PN_TEX_TL_PSI_SHRINK 25.0
+
+/**
+ * Trim levels.
+ */
+#define PN_TEX_TRIM_NONE 0
+
+#define PN_TEX_TRIM_TIGHT 1
+
+#define PN_TEX_TRIM_CRITICAL 2
+
+/**
+ * Minimum image cache caps kept under trim so small boot-time caches do not collapse
+ * while 400 to 540 MiB caches still shrink under real memory pressure.
+ */
+#define PN_TEX_TRIM_FLOOR_TIGHT (192 << 20)
+
+#define PN_TEX_TRIM_FLOOR_CRIT (128 << 20)
+
+/**
  * Pairs the table holds.
  */
 #define PN_TEX_VL_CAP 512
@@ -1060,6 +1103,110 @@ typedef struct PnTexWhole {
  * Callback returning the GPU-write epoch of `owner`, or `0` if `owner` does not count.
  */
 typedef uint64_t (*PnTexGwrEpochFn)(const void *owner, void *ctx);
+
+/**
+ * One image the prune may look at, as the replay knows it. The flags are C `bool` (0 or 1 only).
+ */
+typedef struct PnEvictCand {
+    uint64_t last_frame;
+    uint64_t last_fence;
+    uint64_t bytes;
+    /**
+     * Held from outside the recording thread, region writes or a redo upload pending.
+     */
+    bool holds;
+    bool gpu_owned;
+    /**
+     * A playing video's image.
+     */
+    bool video;
+    /**
+     * A level child's parent (its children see its image).
+     */
+    bool has_kids;
+    /**
+     * Named by a live texture pool slot this frame (`DM_VK_EAGER_TEX=1` only).
+     */
+    bool pool_keep;
+    /**
+     * The pressure door for this GPU-written image (`gpu_allow`).
+     */
+    bool gpu_allow;
+} PnEvictCand;
+
+/**
+ * The switches: `DM_VK_IMG_RESERVE_MB` (`mb`), `DM_VK_IMG_PSI` (`psi`, 0 or 1) and its marks.
+ */
+typedef struct PnTexLimitCfg {
+    int32_t mb;
+    int32_t psi;
+    double hold;
+    double ease;
+    double shrink;
+} PnTexLimitCfg;
+
+/**
+ * The trim in force: its level and the image bytes it shrinks from.
+ */
+typedef struct PnTexTrim {
+    uint32_t level;
+    uint64_t base;
+} PnTexTrim;
+
+/**
+ * What the cache carries from one update of its limit to the next; zeros at first. The caller's, under its lock.
+ */
+typedef struct PnTexLimitState {
+    /**
+     * The system stalls on memory ([`psi_update`]: hysteresis, so a spike does not flap the limit).
+     */
+    bool pressed;
+    /**
+     * The trim level the last line about the limit was logged at.
+     */
+    uint32_t logged_level;
+    struct PnTexTrim trim;
+} PnTexLimitState;
+
+/**
+ * What the limit is measured from (0 = not known, `psi_some10 < 0` = not known).
+ */
+typedef struct PnTexLimitIn {
+    uint64_t mem_total;
+    uint64_t mem_avail;
+    uint64_t heap_size;
+    uint64_t heap_budget;
+    uint64_t heap_usage;
+    uint64_t img_bytes;
+    uint64_t ws_bytes;
+    double psi_some10;
+    uint64_t hal_cap_bytes;
+    /**
+     * The HAL's `cache_trim_level` (0, 1, 2; [`PnTexTrim`]), applied by `pn_tex_tl_limit`.
+     */
+    uint32_t trim_level;
+    /**
+     * Bytes reserved by active framebuffers/swapchain allocations subtracted from `mem_avail`.
+     */
+    uint64_t fb_bytes;
+} PnTexLimitIn;
+
+/**
+ * What the prune keeps of the GPU-written images it looked at (the ctl stats and the memory log).
+ */
+typedef struct PnPruneKept {
+    /**
+     * GPU-written images that are no candidate (kept whatever the limit), and their bytes.
+     */
+    uint64_t gpu_kept_n;
+    uint64_t gpu_kept_bytes;
+    /**
+     * Of those, the ones the pressure door would take but the drawn-once guard keeps
+     * (`DM_VK_IMG_GPU_ONCE`); counted only while the policy is pressed past its shrink mark.
+     */
+    uint64_t once_n;
+    uint64_t once_bytes;
+} PnPruneKept;
 
 /**
  * Fault-safe callback checking whether the guest object at `obj` still holds texture magic
@@ -2494,6 +2641,167 @@ uint64_t pn_tex_gwr_max(const struct PnTexGwr *s,
                         uint64_t hi,
                         PnTexGwrEpochFn ep,
                         void *ctx);
+
+/**
+ * Whether proactive cold-texture pruning should run while below the reactive limit.
+ * Returns `1` iff `pinned == 0 && limit_bytes > 0 && (has_mem_budget == 0 || total_bytes > 75% of limit_bytes)`.
+ */
+int32_t pn_tex_tl_cold_due(uint64_t total_bytes,
+                           uint64_t limit_bytes,
+                           int32_t has_mem_budget,
+                           int32_t pinned);
+
+/**
+ * Picks up to `max_pick` cold, uploadable, evictable candidates unused for at least `cold_frames`
+ * frames, ordered oldest `last_frame` first (deterministic tie-break by index).
+ * Writes selected indices to `out_order` and returns the count written.
+ *
+ * # Safety
+ * When `n > 0`, `cands` must be valid for reads of `n` elements.
+ * When `max_pick > 0`, `out_order` must be valid for writes of `max_pick` elements.
+ */
+uint32_t pn_tex_tl_cold_plan(const struct PnEvictCand *cands,
+                             uint32_t n,
+                             uint64_t cur_frame,
+                             uint64_t cold_frames,
+                             uint32_t max_pick,
+                             uint32_t *out_order);
+
+/**
+ * The switches made safe (`cfg_check`). A null `cfg` gives the defaults.
+ *
+ * # Safety
+ * `cfg` is null or a valid pointer.
+ */
+struct PnTexLimitCfg pn_tex_tl_cfg_check(const struct PnTexLimitCfg *cfg);
+
+/**
+ * The limit in bytes ([`limit`]) under the trim level `input` brings, which `state` keeps; the floor on a null pointer or a
+ * panic.
+ *
+ * # Safety
+ * The pointers are null or valid, `state` the caller's alone.
+ */
+uint64_t pn_tex_tl_limit(struct PnTexLimitState *state,
+                         const struct PnTexLimitIn *input,
+                         const struct PnTexLimitCfg *cfg,
+                         bool pressed);
+
+/**
+ * The prune's target (`target`); `limit` on a null pointer or a panic.
+ *
+ * # Safety
+ * `cfg` is null or a valid pointer.
+ */
+uint64_t pn_tex_tl_target(uint64_t limit,
+                          uint64_t ws_bytes,
+                          const struct PnTexLimitCfg *cfg,
+                          bool pressed);
+
+/**
+ * One step of the pressure hysteresis ([`psi_update`]); returns `state.pressed`. `false` on a null pointer.
+ *
+ * # Safety
+ * The pointers are null or valid, `state` the caller's alone.
+ */
+bool pn_tex_tl_psi_update(struct PnTexLimitState *state,
+                          const struct PnTexLimitCfg *cfg,
+                          double psi,
+                          uint64_t mem_total,
+                          uint64_t mem_avail);
+
+/**
+ * The prune's plan (`prune_plan`): at most `out_cap` candidate indices into
+ * `cands[..n]`, in the order to take them, to `out`; returns how many (pass `out_cap >= n`). What it
+ * keeps of the GPU-written images goes to `*kept`. 0 and nothing kept on a null pointer or a panic.
+ *
+ * # Safety
+ * `cands` holds `n` candidates, `out` `out_cap` slots (either may be null with its count 0);
+ * `cfg` and `kept` are null or valid.
+ */
+size_t pn_tex_tl_prune_plan(const struct PnEvictCand *cands,
+                            size_t n,
+                            uint64_t cur_frame,
+                            uint64_t done_fence,
+                            const struct PnTexLimitCfg *cfg,
+                            bool pinned,
+                            bool shrink,
+                            uint32_t *out,
+                            size_t out_cap,
+                            struct PnPruneKept *kept);
+
+/**
+ * `reserve`; a null `cfg` takes the defaults.
+ *
+ * # Safety
+ * `cfg` is null or valid.
+ */
+uint64_t pn_tex_tl_reserve(uint64_t mem_total, const struct PnTexLimitCfg *cfg, bool pressed);
+
+/**
+ * `skip_ws`; `false` on a null `cfg`.
+ *
+ * # Safety
+ * `cfg` is null or valid.
+ */
+bool pn_tex_tl_skip_ws(const struct PnTexLimitCfg *cfg,
+                       bool pinned,
+                       uint64_t cur_frame,
+                       uint64_t last_frame);
+
+/**
+ * Whether taking `evict_bytes` out would leave less than the cache keeps, at `state`'s trim level; `true` (keep the image) on
+ * a null pointer.
+ *
+ * # Safety
+ * The pointers are null or valid.
+ */
+bool pn_tex_tl_guard_ws(const struct PnTexLimitState *state,
+                        const struct PnTexLimitCfg *cfg,
+                        bool pinned,
+                        uint64_t total_bytes,
+                        uint64_t evict_bytes,
+                        uint64_t ws_bytes);
+
+/**
+ * Whether the limit update that went from `old` to `limit` logs its line: the first, a change of 512 MiB or more, or a trim
+ * level other than the one last logged.
+ *
+ * # Safety
+ * `state` is null or valid, and the caller's alone.
+ */
+bool pn_tex_tl_log_due(struct PnTexLimitState *state,
+                       uint64_t old,
+                       uint64_t limit);
+
+bool pn_tex_tl_prune_due(uint64_t total, uint64_t limit, uint64_t target, bool more);
+
+bool pn_tex_tl_budget_spent(uint64_t budget_ns, uint32_t k, uint64_t spent_ns);
+
+/**
+ * 0 live, 1 orphaned, 2 superseded (`dead_kind`).
+ */
+uint32_t pn_tex_tl_dead_kind(uint64_t cur_frame,
+                             uint64_t last_frame,
+                             bool gpu_owned,
+                             bool busy,
+                             bool fence_pending,
+                             bool newer_used,
+                             bool owner_gone);
+
+/**
+ * A GPU write in `frame` into `*last` / `*run` (`gpu_wrote`); nothing on a null pointer.
+ *
+ * # Safety
+ * `last` and `run` are null or valid.
+ */
+void pn_tex_tl_gpu_wrote(uint64_t *last, uint32_t *run, uint64_t frame);
+
+bool pn_tex_tl_gpu_allow(bool shrink,
+                         bool guard,
+                         uint64_t last_frame,
+                         uint64_t wr_last,
+                         uint32_t wr_run);
 
 /**
  * Allocates a new opaque [`PnTexOwnMap`], returning null on allocation panic.

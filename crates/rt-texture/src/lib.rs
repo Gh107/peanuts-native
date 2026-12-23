@@ -18,6 +18,7 @@
 //! - [`region_writes`]: pending `WriteTexels` region-write queue, alignment validator, coalescer,
 //!   and prepare-time texel-overlap tracker.
 //! - [`texfollow`]: texture-follow policy (`DM_VK_TEX_FOLLOW`) and GPU-written guest range set.
+//! - [`texlimit`]: the texture cache's limit and which images it may evict, in which order.
 //! - [`texown`]: texture-serial ownership map and image-retirement fence helper.
 //! - [`live_images`]: the texture cache's live images: the list and its chains by storage address.
 //! - [`sampler`]: what an NVN sampler is in Vulkan's terms, and the sampler IDs the game registered.
@@ -52,6 +53,7 @@ pub mod serial_map;
 pub mod soft;
 pub mod tbuf;
 pub mod texfollow;
+pub mod texlimit;
 pub mod texown;
 pub mod upload;
 pub mod view_formats;

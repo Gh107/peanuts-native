@@ -22,37 +22,14 @@ after_includes = """
 static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int hal_default) { return live >= 0 ? live != 0 : hal_default != 0; }"""
 
 [export]
-# texlimit's own constants stay Rust-only: C has them prefixed (PN_MEM_*, PN_MEM_TL_*). (PnResHandle::NULL is left out in
-# lifetime.rs: a compound literal is not C++, and a zero-initialised PnResHandle is the null handle in C.)
+# (PnResHandle::NULL is left out in lifetime.rs: a compound literal is not C++, and a zero-initialised PnResHandle is the
+# null handle in C.)
 exclude = [
-    "MIB",
-    "KEEP_FRAMES",
-    "WS_FRAMES",
-    "GPU_FRAMES",
-    "FLOOR",
-    "CLASS_12GB",
-    "PSI_HOLD",
-    "PSI_EASE",
-    "PSI_SHRINK",
-    "PSI_STEP",
-    "REDRAW_FRAMES",
-    "REDRAW_RUN",
     "DROP_SOON_FRAMES",
 ]
 include = [
     "PN_MEM_ABI_VERSION",
     "PN_MEM_MIB",
-    "PN_MEM_TL_KEEP_FRAMES",
-    "PN_MEM_TL_WS_FRAMES",
-    "PN_MEM_TL_GPU_FRAMES",
-    "PN_MEM_TL_FLOOR",
-    "PN_MEM_TL_PSI_HOLD",
-    "PN_MEM_TL_PSI_EASE",
-    "PN_MEM_TL_PSI_SHRINK",
-    "PnTexLimitCfg",
-    "PnTexLimitIn",
-    "PnEvictCand",
-    "PnPruneKept",
     "PnResHandle",
     "PnLtRelease",
     "PnMemProbe",

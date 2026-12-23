@@ -66,20 +66,6 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 
 #define PN_MEM_MIB 1048576
 
-#define PN_MEM_TL_KEEP_FRAMES 2
-
-#define PN_MEM_TL_WS_FRAMES 8
-
-#define PN_MEM_TL_GPU_FRAMES 120
-
-#define PN_MEM_TL_FLOOR 536870912
-
-#define PN_MEM_TL_PSI_HOLD 10.0
-
-#define PN_MEM_TL_PSI_EASE 3.0
-
-#define PN_MEM_TL_PSI_SHRINK 25.0
-
 /**
  * `pn_mem_holes_release`'s answers (`VKH_NONE`, `VKH_HOLE`, `VKH_GO`).
  */
@@ -320,21 +306,9 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define PN_MEM_TEX_DEFER_CAP 512
 
 /**
- * Trim levels.
+ * The trim level at which work done ahead waits.
  */
-#define PN_MEM_TRIM_NONE 0
-
-#define PN_MEM_TRIM_TIGHT 1
-
 #define PN_MEM_TRIM_CRITICAL 2
-
-/**
- * Minimum image cache caps kept under trim so small boot-time caches do not collapse
- * while 400 to 540 MiB caches still shrink under real memory pressure.
- */
-#define PN_MEM_TRIM_FLOOR_TIGHT (192 << 20)
-
-#define PN_MEM_TRIM_FLOOR_CRIT (128 << 20)
 
 /**
  * The sparse binding granule the windows use (the pools are 2 MiB aligned).
@@ -738,87 +712,6 @@ typedef int32_t (*PnFbMemReadFn)(uint64_t addr, void *out, size_t len);
  * Pre-write guest-memory hook (`dm_guest_write_prepare`).
  */
 typedef void (*PnFbWritePrepFn)(void *addr, size_t len);
-
-/**
- * The switches: `DM_VK_IMG_RESERVE_MB` (`mb`), `DM_VK_IMG_PSI` (`psi`, 0 or 1) and its marks.
- */
-typedef struct PnTexLimitCfg {
-    int32_t mb;
-    int32_t psi;
-    double hold;
-    double ease;
-    double shrink;
-} PnTexLimitCfg;
-
-/**
- * What the limit is measured from (0 = not known, `psi_some10 < 0` = not known).
- */
-typedef struct PnTexLimitIn {
-    uint64_t mem_total;
-    uint64_t mem_avail;
-    uint64_t heap_size;
-    uint64_t heap_budget;
-    uint64_t heap_usage;
-    uint64_t img_bytes;
-    uint64_t ws_bytes;
-    double psi_some10;
-    uint64_t hal_cap_bytes;
-    /**
-     * The HAL's `cache_trim_level` (0, 1, 2; `trim.rs`), applied by `pn_mem_tl_limit`.
-     */
-    uint32_t trim_level;
-    /**
-     * Bytes reserved by active framebuffers/swapchain allocations subtracted from `mem_avail`.
-     */
-    uint64_t fb_bytes;
-} PnTexLimitIn;
-
-/**
- * One image the prune may look at, as the replay knows it. The flags are C `bool` (0 or 1 only).
- */
-typedef struct PnEvictCand {
-    uint64_t last_frame;
-    uint64_t last_fence;
-    uint64_t bytes;
-    /**
-     * Held from outside the recording thread, region writes or a redo upload pending.
-     */
-    bool holds;
-    bool gpu_owned;
-    /**
-     * A playing video's image.
-     */
-    bool video;
-    /**
-     * A level child's parent (its children see its image).
-     */
-    bool has_kids;
-    /**
-     * Named by a live texture pool slot this frame (`DM_VK_EAGER_TEX=1` only).
-     */
-    bool pool_keep;
-    /**
-     * The pressure door for this GPU-written image (`gpu_allow`).
-     */
-    bool gpu_allow;
-} PnEvictCand;
-
-/**
- * What the prune keeps of the GPU-written images it looked at (the ctl stats and the memory log).
- */
-typedef struct PnPruneKept {
-    /**
-     * GPU-written images that are no candidate (kept whatever the limit), and their bytes.
-     */
-    uint64_t gpu_kept_n;
-    uint64_t gpu_kept_bytes;
-    /**
-     * Of those, the ones the pressure door would take but the drawn-once guard keeps
-     * (`DM_VK_IMG_GPU_ONCE`); counted only while the policy is pressed past its shrink mark.
-     */
-    uint64_t once_n;
-    uint64_t once_bytes;
-} PnPruneKept;
 
 /**
  * A resource's slot and generation. Generation 0 is the null handle.
@@ -1585,106 +1478,6 @@ void pn_mem_fd_log(int32_t seconds);
 uint32_t pn_mem_abi_version(void);
 
 /**
- * The switches made safe (`texlimit::cfg_check`). A null `cfg` gives the defaults.
- *
- * # Safety
- * `cfg` is null or a valid pointer.
- */
-struct PnTexLimitCfg pn_mem_tl_cfg_check(const struct PnTexLimitCfg *cfg);
-
-/**
- * The limit in bytes (`texlimit::limit`); the floor on a null pointer or a panic.
- *
- * # Safety
- * `input` and `cfg` are null or valid pointers.
- */
-uint64_t pn_mem_tl_limit(const struct PnTexLimitIn *input,
-                         const struct PnTexLimitCfg *cfg,
-                         bool pressed);
-
-/**
- * The prune's target (`texlimit::target`); `limit` on a null pointer or a panic.
- *
- * # Safety
- * `cfg` is null or a valid pointer.
- */
-uint64_t pn_mem_tl_target(uint64_t limit,
-                          uint64_t ws_bytes,
-                          const struct PnTexLimitCfg *cfg,
-                          bool pressed);
-
-/**
- * One step of the pressure hysteresis on `*pressed` (`texlimit::psi_update`); returns the new
- * state. `pressed` is a C `bool`. A null pointer leaves it and
- * answers `false`.
- *
- * # Safety
- * `pressed` and `cfg` are null or valid pointers.
- */
-bool pn_mem_tl_psi_update(bool *pressed,
-                          const struct PnTexLimitCfg *cfg,
-                          double psi,
-                          uint64_t mem_total,
-                          uint64_t mem_avail);
-
-/**
- * The prune's plan (`texlimit::prune_plan`): at most `out_cap` candidate indices into
- * `cands[..n]`, in the order to take them, to `out`; returns how many (pass `out_cap >= n`). What it
- * keeps of the GPU-written images goes to `*kept`. 0 and nothing kept on a null pointer or a panic.
- *
- * # Safety
- * `cands` holds `n` candidates, `out` `out_cap` slots (either may be null with its count 0);
- * `cfg` and `kept` are null or valid.
- */
-size_t pn_mem_tl_prune_plan(const struct PnEvictCand *cands,
-                            size_t n,
-                            uint64_t cur_frame,
-                            uint64_t done_fence,
-                            const struct PnTexLimitCfg *cfg,
-                            bool pinned,
-                            bool shrink,
-                            uint32_t *out,
-                            size_t out_cap,
-                            struct PnPruneKept *kept);
-
-/**
- * `texlimit::reserve`; a null `cfg` takes the defaults.
- *
- * # Safety
- * `cfg` is null or valid.
- */
-uint64_t pn_mem_tl_reserve(uint64_t mem_total, const struct PnTexLimitCfg *cfg, bool pressed);
-
-/**
- * `texlimit::skip_ws`; `false` on a null `cfg`.
- *
- * # Safety
- * `cfg` is null or valid.
- */
-bool pn_mem_tl_skip_ws(const struct PnTexLimitCfg *cfg,
-                       bool pinned,
-                       uint64_t cur_frame,
-                       uint64_t last_frame);
-
-/**
- * `texlimit::guard_ws`; `true` (keep the image) on a null `cfg`.
- *
- * # Safety
- * `cfg` is null or valid.
- */
-bool pn_mem_tl_guard_ws(const struct PnTexLimitCfg *cfg,
-                        bool pinned,
-                        uint64_t total_bytes,
-                        uint64_t evict_bytes,
-                        uint64_t ws_bytes);
-
-/**
- * Whether the limit update that went from `old` to `limit` logs its line: the first, a change
- * of 512 MiB or more, or a trim level other than the one last logged.
- */
-bool pn_mem_tl_log_due(uint64_t old, uint64_t limit);
-
-/**
  * `trim::inflight_cap`: the staging bytes the upload batches may hold in flight.
  */
 double pn_mem_up_cap(double cap_mb, uint32_t burst_pct);
@@ -1700,52 +1493,6 @@ void pn_mem_bg_pause(bool on);
  * `trim_level`, the HAL's live `cache_trim_level` (`pn_hal_live_cache_trim`).
  */
 bool pn_mem_bg_hold(bool ahead, uint32_t trim_level);
-
-bool pn_mem_tl_prune_due(uint64_t total, uint64_t limit, uint64_t target, bool more);
-
-bool pn_mem_tl_budget_spent(uint64_t budget_ns, uint32_t k, uint64_t spent_ns);
-
-bool pn_mem_tl_evictable(uint64_t cur_frame,
-                         uint64_t last_frame,
-                         bool holds,
-                         bool gpu_owned,
-                         bool video_playing,
-                         bool fence_pending,
-                         bool allow_gpu);
-
-/**
- * 0 live, 1 orphaned, 2 superseded (`texlimit::dead_kind`).
- */
-uint32_t pn_mem_tl_dead_kind(uint64_t cur_frame,
-                             uint64_t last_frame,
-                             bool gpu_owned,
-                             bool busy,
-                             bool fence_pending,
-                             bool newer_used,
-                             bool owner_gone);
-
-/**
- * A GPU write in `frame` into `*last` / `*run` (`texlimit::gpu_wrote`); nothing on a null pointer.
- *
- * # Safety
- * `last` and `run` are null or valid.
- */
-void pn_mem_tl_gpu_wrote(uint64_t *last, uint32_t *run, uint64_t frame);
-
-bool pn_mem_tl_gpu_allow(bool shrink,
-                         bool guard,
-                         uint64_t last_frame,
-                         uint64_t wr_last,
-                         uint32_t wr_run);
-
-/**
- * `/proc/pressure/memory`'s avg10 for `key` (`texlimit::psi_field`), -1 when not known or on a
- * null pointer or text that is not UTF-8.
- *
- * # Safety
- * `text` and `key` are null or NUL-terminated strings.
- */
-double pn_mem_tl_psi_field(const char *text, const char *key);
 
 struct PnLifetimes *pn_mem_lt_new(void);
 
@@ -3530,31 +3277,6 @@ int64_t pn_mem_proc_write_bytes(void);
 void pn_mem_maps_line_of(uint64_t addr,
                          char *out,
                          size_t cap);
-
-/**
- * Whether proactive cold-texture pruning should run while below the reactive limit.
- * Returns `1` iff `pinned == 0 && limit_bytes > 0 && (has_mem_budget == 0 || total_bytes > 75% of limit_bytes)`.
- */
-int32_t pn_mem_tl_cold_due(uint64_t total_bytes,
-                           uint64_t limit_bytes,
-                           int32_t has_mem_budget,
-                           int32_t pinned);
-
-/**
- * Picks up to `max_pick` cold, uploadable, evictable candidates unused for at least `cold_frames`
- * frames, ordered oldest `last_frame` first (deterministic tie-break by index).
- * Writes selected indices to `out_order` and returns the count written.
- *
- * # Safety
- * When `n > 0`, `cands` must be valid for reads of `n` elements.
- * When `max_pick > 0`, `out_order` must be valid for writes of `max_pick` elements.
- */
-uint32_t pn_mem_tl_cold_plan(const struct PnEvictCand *cands,
-                             uint32_t n,
-                             uint64_t cur_frame,
-                             uint64_t cold_frames,
-                             uint32_t max_pick,
-                             uint32_t *out_order);
 
 /**
  * `nvnMemoryPoolInitialize` of a virtual pool: its own address range, which becomes its storage. One larger than `app_pool`,

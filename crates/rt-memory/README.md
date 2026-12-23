@@ -1,6 +1,6 @@
 # rt-memory
 
-Guest memory and resource lifetime for the Vulkan replay: the placed guest segments and the holes in them, images and views reached only through generation-checked handles and destroyed after the last submission that used them, the texture cache's limit and eviction order, and the memory strategy (placed maps, exported alias, AHardwareBuffer alias, shadow buffers) from the startup probes.
+Guest memory and resource lifetime for the Vulkan replay: the placed guest segments and the holes in them, images and views reached only through generation-checked handles and destroyed after the last submission that used them, and the memory strategy (placed maps, exported alias, AHardwareBuffer alias, shadow buffers) from the startup probes.
 
 | | |
 |---|---|
@@ -22,5 +22,3 @@ Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-
 ## Credits
 
 Designed and built by @davdxpx.
-
-The texture cache's limit and pressure rules are based on igawa6's original C implementation in `vka_texlimit.h`.

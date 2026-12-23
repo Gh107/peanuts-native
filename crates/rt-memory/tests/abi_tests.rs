@@ -13,38 +13,6 @@ use rt_memory::*;
 #[test]
 fn null_pointers_answer_safely() {
     unsafe {
-        assert_eq!(
-            pn_mem_tl_limit(core::ptr::null(), core::ptr::null(), false),
-            PN_MEM_TL_FLOOR
-        );
-        assert_eq!(pn_mem_tl_target(1000, 0, core::ptr::null(), false), 1000);
-        assert!(!pn_mem_tl_psi_update(
-            core::ptr::null_mut(),
-            core::ptr::null(),
-            50.0,
-            0,
-            0
-        ));
-        let c = PnTexLimitCfg::default();
-        assert_eq!(
-            pn_mem_tl_prune_plan(
-                core::ptr::null(),
-                3,
-                10,
-                0,
-                &c,
-                false,
-                false,
-                core::ptr::null_mut(),
-                0,
-                core::ptr::null_mut()
-            ),
-            0
-        );
-        assert_eq!(
-            pn_mem_tl_cfg_check(core::ptr::null()),
-            PnTexLimitCfg::default()
-        );
         let lt = core::ptr::null_mut();
         assert!(pn_mem_lt_create(lt, 1, PnResHandle::NULL).is_null());
         assert_eq!(
@@ -90,35 +58,6 @@ fn lifetime_table_through_the_abi() {
         assert_eq!(got, vec![0x2000, 0x1000]);
         pn_mem_lt_free(lt);
     }
-}
-
-#[test]
-fn prune_plan_through_the_abi_respects_out_cap() {
-    let c = PnTexLimitCfg::default();
-    let cands: Vec<PnEvictCand> = (0..5)
-        .map(|i| PnEvictCand {
-            last_frame: 50 - i,
-            bytes: 1,
-            ..Default::default()
-        })
-        .collect();
-    let mut out = [u32::MAX; 3];
-    let n = unsafe {
-        pn_mem_tl_prune_plan(
-            cands.as_ptr(),
-            cands.len(),
-            100,
-            0,
-            &c,
-            false,
-            false,
-            out.as_mut_ptr(),
-            out.len(),
-            core::ptr::null_mut(),
-        )
-    };
-    assert_eq!(n, 3);
-    assert_eq!(out, [4, 3, 2], "oldest first");
 }
 
 #[test]
@@ -300,120 +239,6 @@ fn checked_in_header_matches_cbindgen() {
         checked_in, generated,
         "pn_memory.h is stale: regenerate it with cbindgen from crates/rt-memory"
     );
-}
-
-#[test]
-fn the_rules_one_by_one_through_the_abi() {
-    use rt_memory::texlimit;
-    let c = PnTexLimitCfg::default();
-    unsafe {
-        assert_eq!(
-            pn_mem_tl_reserve(11 << 30, &c, true),
-            texlimit::reserve(11 << 30, &c, true)
-        );
-        assert_eq!(
-            pn_mem_tl_reserve(11 << 30, core::ptr::null(), false),
-            texlimit::reserve(11 << 30, &c, false)
-        );
-        assert!(
-            pn_mem_tl_skip_ws(&c, false, 100, 95)
-                && !pn_mem_tl_skip_ws(core::ptr::null(), false, 100, 95)
-        );
-        assert!(
-            pn_mem_tl_guard_ws(&c, false, 600 << 20, 128 << 20, 0)
-                && pn_mem_tl_guard_ws(core::ptr::null(), false, 0, 0, 0)
-        );
-        let (mut wl, mut run) = (0u64, 0u32);
-        pn_mem_tl_gpu_wrote(&mut wl, &mut run, 10);
-        pn_mem_tl_gpu_wrote(core::ptr::null_mut(), &mut run, 11);
-        assert_eq!((wl, run), (10, 1));
-        let text = c"some avg10=2.50 avg60=1.00\n";
-        assert!((pn_mem_tl_psi_field(text.as_ptr(), c"some avg10=".as_ptr()) - 2.5).abs() < 1e-9);
-        assert_eq!(pn_mem_tl_psi_field(core::ptr::null(), c"x".as_ptr()), -1.0);
-        assert_eq!(
-            pn_mem_tl_psi_field(text.as_ptr(), c"".as_ptr()),
-            -1.0,
-            "an empty key is not looked for"
-        );
-    }
-    assert!(pn_mem_tl_prune_due(2, 1, 0, false) && pn_mem_tl_budget_spent(5, 8, 5));
-    assert!(pn_mem_tl_evictable(
-        100, 98, false, false, false, false, false
-    ));
-    assert_eq!(
-        pn_mem_tl_dead_kind(1000, 1, true, false, false, true, false),
-        2
-    );
-    assert!(pn_mem_tl_gpu_allow(true, false, 300, 10, 1));
-    assert_eq!(
-        (
-            PN_MEM_MIB,
-            PN_MEM_TL_KEEP_FRAMES,
-            PN_MEM_TL_WS_FRAMES,
-            PN_MEM_TL_GPU_FRAMES,
-            PN_MEM_TL_FLOOR
-        ),
-        (
-            texlimit::MIB,
-            texlimit::KEEP_FRAMES,
-            texlimit::WS_FRAMES,
-            texlimit::GPU_FRAMES,
-            texlimit::FLOOR
-        )
-    );
-    assert_eq!(
-        (PN_MEM_TL_PSI_HOLD, PN_MEM_TL_PSI_EASE, PN_MEM_TL_PSI_SHRINK),
-        (texlimit::PSI_HOLD, texlimit::PSI_EASE, texlimit::PSI_SHRINK)
-    );
-}
-
-#[test]
-fn prune_plan_through_the_abi() {
-    let c = PnTexLimitCfg::default();
-    let cands: Vec<PnEvictCand> = (0..4)
-        .map(|i| PnEvictCand {
-            last_frame: 50 - i,
-            bytes: 1,
-            gpu_owned: i == 3,
-            ..Default::default()
-        })
-        .collect();
-    let mut out = [u32::MAX; 4];
-    let mut kept = PnPruneKept {
-        gpu_kept_n: 9,
-        ..Default::default()
-    };
-    let n = unsafe {
-        pn_mem_tl_prune_plan(
-            cands.as_ptr(),
-            cands.len(),
-            100,
-            0,
-            &c,
-            false,
-            false,
-            out.as_mut_ptr(),
-            out.len(),
-            &mut kept,
-        )
-    };
-    assert_eq!((n, &out[..n]), (3, &[2u32, 1, 0][..]));
-    assert_eq!((kept.gpu_kept_n, kept.gpu_kept_bytes), (1, 1));
-    let n = unsafe {
-        pn_mem_tl_prune_plan(
-            core::ptr::null(),
-            2,
-            100,
-            0,
-            &c,
-            false,
-            false,
-            out.as_mut_ptr(),
-            4,
-            &mut kept,
-        )
-    };
-    assert_eq!((n, kept), (0, PnPruneKept::default()));
 }
 
 #[test]

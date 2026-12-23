@@ -1,6 +1,6 @@
 kind	name	function	commit	fate	where	test	why
 function	fmt_ent_of		fa304891fb	moved	crates/rt-texture/src/format.rs::nvn_vk	crates/rt-texture/tests/format_tests.rs::tables_answer_what_the_c_tables_answered	
-function	prune_cmp		ecd7ce2d1e	moved	crates/rt-memory/src/texlimit.rs::prune_plan	crates/rt-memory/tests/texlimit_tests.rs::evict_order_filters_and_sorts_like_the_prune_loop	
+function	prune_cmp		ecd7ce2d1e	moved	crates/rt-texture/src/texlimit.rs::prune_plan	crates/rt-texture/tests/texlimit_tests.rs::evict_order_filters_and_sorts_like_the_prune_loop	
 function	raw_unorm_twin		fa304891fb	moved	crates/rt-texture/src/format.rs::raw_unorm_twin	crates/rt-texture/tests/format_tests.rs::twins_and_texel_bytes_answer_what_the_c_functions_answered	
 function	srgb_twin		fa304891fb	moved	crates/rt-texture/src/format.rs::srgb_twin	crates/rt-texture/tests/format_tests.rs::twins_and_texel_bytes_answer_what_the_c_functions_answered	
 branch	if (pn_mem_sh_tick(TEX_LIVE_BOOL(mem_shadow, 0)))	img_limit_update	7073f8c98b	gone			replaced by the same tick on with DM_VK_MEM_LIFETIME too: if (pn_mem_sh_tick(TEX_LIVE_BOOL(mem_shadow, 0) || pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime))) in img_limit_update

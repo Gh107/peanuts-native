@@ -6,15 +6,13 @@
 //!   the GPU (`vka_mem.c` lookup, `vka_addr`).
 //! - [`lifetime`]: images and views reached only through generation-checked handles, destroyed
 //!   only after the last submission that used them is done.
-//! - [`texlimit`]: the texture cache's limit and which images it may evict, in which order.
 //! - [`strategy`]: placed maps, the exported alias, the AHardwareBuffer alias or shadow buffers,
 //!   from the startup probes.
 //! - [`shadow`]: follows the C texture cache (`DM_VK_MEM_SHADOW`) and counts where the rules
 //!   here would have decided otherwise.
 //! - [`vwin`]: windows over an NVN virtual pool (one sparse buffer, or a mirror copy where
 //!   sparse buffers cannot take the guest memory), as `vka_mem.c` `vka_vwin_run` uses them.
-//! - [`trim`]: the HAL's memory advice (`cache_trim_level`) applied to the image cache and the
-//!   background pipeline work.
+//! - [`trim`]: the HAL's memory advice (`cache_trim_level`) applied to the background pipeline work and the uploads.
 //! - [`pool_policy`]: deferred pool materialization, zero-slack sizing under low RAM, and
 //!   `gmem_active` gating for addressed texture-only pools.
 //! - [`bounds`]: Tier-1 leaf-locked buffer bounds table to narrow unknown-length lookups without
@@ -69,7 +67,6 @@ pub mod shadow;
 pub mod stats;
 pub mod strategy;
 pub mod tex_defer;
-pub mod texlimit;
 pub mod trim;
 #[cfg(unix)]
 pub mod virtual_pools;
@@ -126,7 +123,6 @@ pub use shadow::{
 pub use stats::*;
 pub use strategy::{PnMemChoice, PnMemProbe, ahb_fd_pick, ahb_probe_due, choose, fd_look};
 pub use tex_defer::{PN_MEM_TEX_DEFER_CAP, PnTexDeferRange, TexDefer};
-pub use texlimit::{PnEvictCand, PnPruneKept, PnTexLimitCfg, PnTexLimitIn};
 pub use vwin::{
     PN_MEM_VW_GRAN, PN_MEM_VW_MAX, PN_MEM_VW_MIRROR, PN_MEM_VW_MIRROR_CAP,
     PN_MEM_VW_MIRROR_CAP_LOW, PN_MEM_VW_MIRROR_CAP_MID, PN_MEM_VW_PIECES, PN_MEM_VW_RW_WIN_CAP,

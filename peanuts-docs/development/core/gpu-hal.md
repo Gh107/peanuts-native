@@ -1,6 +1,6 @@
 # Multi-GPU Hardware Abstraction Layer (`crates/rt-gpu-hal`)
 
-`crates/rt-gpu-hal` isolates GPU vendor classification, Vulkan capability probing, guest memory-aliasing strategy selection, driver quirk flags, per-format block-compression routing, RAM-tier cache budgets, live thermal and memory adaptation, and software BC1 to BC7 texture decoding behind [engine/include/pn_gpu_hal.h](../../../engine/include/pn_gpu_hal.h). The C replay layer bridges into this crate through `engine/gfx/vk_android/vka_hal.c`, `vka_dev.c`, `vka_shadow.c`, `vka_bcn_fallback.c`, `vka_tex.c`, `rt-memory texlimit.rs`, and `vka_perf.c`.
+`crates/rt-gpu-hal` isolates GPU vendor classification, Vulkan capability probing, guest memory-aliasing strategy selection, driver quirk flags, per-format block-compression routing, RAM-tier cache budgets, live thermal and memory adaptation, and software BC1 to BC7 texture decoding behind [engine/include/pn_gpu_hal.h](../../../engine/include/pn_gpu_hal.h). The C replay layer bridges into this crate through `engine/gfx/vk_android/vka_hal.c`, `vka_dev.c`, `vka_shadow.c`, `vka_bcn_fallback.c`, `vka_tex.c`, `rt-texture texlimit.rs`, and `vka_perf.c`.
 
 ```text
   Vulkan Physical Device + /proc/meminfo
@@ -23,7 +23,7 @@
            |                        |                        |
            v                        v                        v
   Memory Aliasing           Texture Pipeline          Runtime & Thermal
-  - PlacedMap               - Hardware BCn bits       - rt-memory texlimit.rs cap
+  - PlacedMap               - Hardware BCn bits       - rt-texture texlimit.rs cap
   - ExportedAlias           - rt-texture BCn decode   - pn_hal_adapt_step
   - ShadowBufferPool          for missing formats       (5s vka_perf.c tick)
     (vka_shadow.c +
@@ -298,7 +298,7 @@ This hybrid routing enables Samsung Galaxy S24 FE SPAL (`bcn_mask = 0x07`) to sa
 
 ## Adaptive-HAL RAM tiering, cache ceilings, and thermal control
 
-`crates/rt-gpu-hal` manages both startup resource budgets and dynamic runtime adaptation across `hal.rs` and `adaptive.rs`; the texture cache's limit rules that use them are `crates/rt-memory/src/texlimit.rs`.
+`crates/rt-gpu-hal` manages both startup resource budgets and dynamic runtime adaptation across `hal.rs` and `adaptive.rs`; the texture cache's limit rules that use them are `crates/rt-texture/src/texlimit.rs`.
 
 ### Startup device tier and `MemAvailable` clamp
 
@@ -310,7 +310,7 @@ This hybrid routing enables Samsung Galaxy S24 FE SPAL (`bcn_mask = 0x07`) to sa
 | `MidRange` (`1`) | `4097` to `8192` MiB | `LowMem` if `avail < 1536` MiB | `512` MiB (`256` clamped) | `64` MiB (`32` clamped) | `2` (`1` clamped) | `1536` MiB (`768` clamped) |
 | `HighEnd` (`2`) | `> 8192` MiB | `MidRange` if `avail < 2560` MiB; `LowMem` if `avail < 1536` MiB | `1024` MiB (clamped down) | `96` MiB (clamped down) | `4` (clamped down) | `3072` MiB (clamped down) |
 
-### Image cache ceiling and PSI eviction (`rt-memory texlimit.rs` + `pn_hal_tex_cache_cap_mb`)
+### Image cache ceiling and PSI eviction (`rt-texture texlimit.rs` + `pn_hal_tex_cache_cap_mb`)
 
 During texture cache pruning in `vka_tex.c`, `vka_hal_tex_cache_cap_bytes(in.mem_avail, pressed)` calls `pn_hal_tex_cache_cap_mb` and populates `PnTexLimitIn.hal_cap_bytes` (unless manually overridden by `DM_VK_IMG_LIMIT_MB`):
 
@@ -318,7 +318,7 @@ During texture cache pruning in `vka_tex.c`, `vka_hal_tex_cache_cap_bytes(in.mem
 - `MidRange`: `768` MiB ceiling in normal state (or `tex_cache_budget_mb` if larger), dropping to `512` MiB when `pressed` or `mem_avail < 1024` MiB.
 - `HighEnd`: uncapped (`0`) in normal state (deferring to `VK_EXT_memory_budget` and `texlimit::limit`), dropping to `1024` MiB when `pressed` or `mem_avail < 1536` MiB.
 
-Inside `texlimit::limit()` (`rt-memory texlimit.rs`), `hal_cap_bytes` integrates cleanly with Linux PSI pressure (`texlimit::PSI_HOLD = 10.0%`, `texlimit::PSI_EASE = 3.0%`, `texlimit::PSI_SHRINK = 25.0%`, `texlimit::PSI_STEP = 8`) and always protects `texlimit::FLOOR` (`512` MiB) and `in->ws_bytes` (the active `texlimit::WS_FRAMES = 8` working set). GPU-owned textures stay protected until `texlimit::GPU_FRAMES = 120` unused frames and are only evicted under shrink pressure if `texlimit::gpu_redrawn` (`texlimit::REDRAW_FRAMES = 4`, `texlimit::REDRAW_RUN = 3`) confirms the game redraws them rather than baking them once at load time.
+Inside `texlimit::limit()` (`rt-texture texlimit.rs`), `hal_cap_bytes` integrates cleanly with Linux PSI pressure (`texlimit::PN_TEX_TL_PSI_HOLD = 10.0%`, `texlimit::PN_TEX_TL_PSI_EASE = 3.0%`, `texlimit::PN_TEX_TL_PSI_SHRINK = 25.0%`, `texlimit::PSI_STEP = 8`) and always protects `texlimit::PN_TEX_TL_FLOOR` (`512` MiB) and `in->ws_bytes` (the active `texlimit::PN_TEX_TL_WS_FRAMES = 8` working set). GPU-owned textures stay protected until `texlimit::PN_TEX_TL_GPU_FRAMES = 120` unused frames and are only evicted under shrink pressure if `texlimit::gpu_redrawn` (`texlimit::REDRAW_FRAMES = 4`, `texlimit::REDRAW_RUN = 3`) confirms the game redraws them rather than baking them once at load time.
 
 ### Live 5-second thermal and memory-pressure controller (`adaptive.rs`)
 

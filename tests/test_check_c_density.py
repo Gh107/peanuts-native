@@ -44,7 +44,7 @@ class CheckCDensityTest(unittest.TestCase):
 
     def test_a_line_that_grew(self) -> None:
         old = "    ok = a && b;"
-        new = "    ok = a && b && (TEX_LIVE_BOOL(mem_shadow, 0) || TEX_LIVE_BOOL(mem_lifetime, 0)) && pn_mem_tl_prune_due(total, limit, target, more) && !busy;"
+        new = "    ok = a && b && (TEX_LIVE_BOOL(mem_shadow, 0) || TEX_LIVE_BOOL(mem_lifetime, 0)) && pn_tex_tl_prune_due(total, limit, target, more) && !busy;"
         self.assertEqual(ccd.problems(diff([old], [new])), [f"engine/gfx/vk_android/vka_x.c:10: grew from 12 to {len(ccd.code(new).strip())} characters of code"])
 
     def test_pairs_by_place_and_line_numbers(self) -> None:
