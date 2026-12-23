@@ -96,13 +96,9 @@ extern _Atomic uint64_t g_sync_ns;                       // nvn_sync.c: time in 
 void pc_log(uint64_t present);                           // nvn_pool.c: the pool census (DM_NVN_POOLS)
 void ft_flush(const uint8_t *a, uint64_t n);             // nvn_texture.c: flush-tracked textures, see nvn_flushed
 void cs_dump(void);                                      // nvn_cmdmem.c: DM_NVN_CMDSTAT, once a frame
-#define OP_RESERVE 16
-extern int g_cs_on;                                      // nvn_cmdmem.c: DM_NVN_CMDSTAT (-1 until read)
-void cs_op(uint32_t op, uint32_t size);                  // nvn_cmdmem.c
-uint8_t *cmd_alloc_keep(cmd_t *o, uint32_t size, uint32_t keep);   // nvn_cmdmem.c
-// per recorded command: inline, as when the layer was one file
-static inline void put_hdr(uint8_t *p, uint32_t op, uint32_t size) { op_hdr h = {op, size}; memcpy(p, &h, sizeof h); if (op && g_cs_on) cs_op(op, size); }
-static inline uint8_t *cmd_alloc(cmd_t *o, uint32_t size) { return cmd_alloc_keep(o, size, OP_RESERVE); }
+int cs_on(void);                                         // nvn_cmdmem.c: whether they are counted
+void cmd_room(cmd_t *o, uint32_t need);                  // nvn_cmdmem.c: room for a record
+void rec_setup(void (*implement)(const char *name, void *fn));   // nvn_record.c: the implementations of crates/rt-nvn, and what they ask the host
 // nvn_shpool.c: shader-code pools (DM_VK_PLACE_SHADER_POOLS, DM_VK_SHPOOL_LOG)
 void shp_add(const pool_t *o, uint64_t gen);
 int shp_skip(int k, uint64_t a, uint64_t n);

@@ -14,6 +14,8 @@
 //! - [`memory_pools`]: the census of the memory pools and their alignment, for the log (`nvn_pool.c`).
 //! - [`programs`]: a stage's shader key, the keys kept by a program's serial, and the copy of a program a bind names
 //!   (`nvn_program.c`).
+//! - [`record`]: what a command buffer records, command by command (`nvn_record.c`).
+//! - [`state_objects`]: blend, colour, depth-stencil state and the others, packed in the game's memory (`nvn_record.c`).
 //! - [`shader_pools`]: which uses of a shader-code pool the GPU needs its memory for (`nvn_shpool.c`).
 //!
 //! The two NVN generations share all of it. What sets them apart is described in `generation`, one file each.
@@ -33,4 +35,6 @@ pub mod frame_stats;
 mod generation;
 pub mod memory_pools;
 pub mod programs;
+pub mod record;
 pub mod shader_pools;
+mod state_objects;

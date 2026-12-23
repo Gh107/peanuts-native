@@ -1,10 +1,19 @@
 kind	name	function	commit	fate	where	test	why
 function	align8			moved	crates/rt-nvn/src/cmd_memory.rs::switch	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
 function	cmd_new_segment			moved	crates/rt-nvn/src/cmd_memory.rs::switch	crates/rt-nvn/src/cmd_memory.rs::a_list_goes_on_in_a_host_segment_until_its_guest_bytes_are_given_out	
-function	cmdarena_end			moved	crates/rt-nvn/src/cmd_memory.rs::pn_nvn_cmd_end	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	cmdarena_end			moved	crates/rt-nvn/src/cmd_memory.rs::ended	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
 function	cmdarena_grant			moved	crates/rt-nvn/src/cmd_memory.rs::lend_room	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
 function	cmdarena_reopen			moved	crates/rt-nvn/src/cmd_memory.rs::pn_nvn_cmd_lend	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
 function	cmdarena_room			moved	crates/rt-nvn/src/cmd_memory.rs::lend_room	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
 function	hostseg_release			moved	crates/rt-nvn/src/cmd_memory.rs::release	crates/rt-nvn/src/cmd_memory.rs::a_list_goes_on_in_a_host_segment_until_its_guest_bytes_are_given_out	
 function	hostseg_size			moved	crates/rt-nvn/src/cmd_memory.rs::segment_size	crates/rt-nvn/src/cmd_memory.rs::a_segment_holds_a_record_larger_than_itself	
 function	hostseg_take			moved	crates/rt-nvn/src/cmd_memory.rs::segment	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	NVN(nvnCommandBufferBeginRecording)			moved	crates/rt-nvn/src/record/lists.rs::begin_recording	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferCallCommands)			moved	crates/rt-nvn/src/record/lists.rs::call_commands	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferCopyCommands)			moved	crates/rt-nvn/src/record/lists.rs::copy_commands	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferEndRecording)			moved	crates/rt-nvn/src/record/lists.rs::end_recording	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferIsRecording)			moved	crates/rt-nvn/src/record/lists.rs::is_recording	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	cmd_alloc_keep			moved	crates/rt-nvn/src/record/mod.rs::bytes	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	cmd_call_lists			moved	crates/rt-nvn/src/record/lists.rs::call_commands	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	cmd_copy_list			moved	crates/rt-nvn/src/record/lists.rs::copy_commands	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	cs_op			moved	crates/rt-nvn/src/record/mod.rs::counted	tests/test_nvn_old_c.py::NvnOldC.test_record	

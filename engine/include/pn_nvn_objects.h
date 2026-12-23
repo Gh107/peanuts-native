@@ -231,12 +231,23 @@ typedef struct PnNvnProgramCopy {
     uint8_t ok;
 } PnNvnProgramCopy;
 
+/**
+ * `NVNevent`: a word in a memory pool, which commands write and wait for.
+ */
+typedef struct PnNvnEvent {
+    uint32_t magic;
+    uint32_t *val;
+    const struct PnNvnMemoryPool *pool;
+    int64_t off;
+} PnNvnEvent;
+
 #endif  /* PN_NVN_OBJECTS_H */
 
 #ifndef __cplusplus
 _Static_assert(sizeof(PnNvnShaderData) == 16 && offsetof(PnNvnShaderData, control) == 8, "PnNvnShaderData");
 _Static_assert(sizeof(PnNvnMemoryPool) == 40 && offsetof(PnNvnMemoryPool, vmode) == 32, "PnNvnMemoryPool");
 _Static_assert(sizeof(PnNvnMappingRequest) == 0x28, "PnNvnMappingRequest");
+_Static_assert(sizeof(PnNvnEvent) == 32 && offsetof(PnNvnEvent, val) == 8, "PnNvnEvent");
 _Static_assert(sizeof(PnNvnTexDesc) == 40 && offsetof(PnNvnTexDesc, pkg_block_h) == 36, "PnNvnTexDesc");
 _Static_assert(sizeof(PnNvnTexLayout) == 40 && offsetof(PnNvnTexLayout, tileD) == 32, "PnNvnTexLayout");
 _Static_assert(sizeof(PnNvnTexture) == 0x80 && offsetof(PnNvnTexture, L) == 48 && offsetof(PnNvnTexture, serial) == 120, "PnNvnTexture");

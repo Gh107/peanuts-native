@@ -30,22 +30,23 @@ uint64_t nvn_unimpl_c(nvn_slot_t *slot, uint64_t x0, uint64_t x1, uint64_t x2) {
 int g_log;
 static unsigned g_nsem;                          // Number of semantic implementations (filled by nvn_init_slots)
 
+static void implement(const char *name, void *fn) {   // (a misspelled name reports a failure and aborts at startup)
+    unsigned i = 0;
+    while (i < NVN_NFUNC && strcmp(nvn_names[i], name)) i++;
+    if (i == NVN_NFUNC) die("NVN implementation %s is not in main's name table", name);
+    // two files defining one name both link (each entry is static): the one the linker placed later would win
+    if (nvn_slot[i].fn != (void *)nvn_unimpl_entry) die("NVN implementation %s is defined twice", name);
+    nvn_slot[i].fn = fn;
+    g_nsem++;
+}
 static void nvn_init_slots(void) {
     static int done; if (done) return; done = 1;
     g_log = pn_env_get("DM_NVN_LOG") != NULL;
     unsigned long sz;
     const nvn_impl *im = (const nvn_impl *)plat_table("swnvn", &sz);
-    unsigned nim = im ? (unsigned)(sz / sizeof *im) : 0, hit = 0;
     for (unsigned i = 0; i < NVN_NFUNC; i++) nvn_slot[i].fn = (void *)nvn_unimpl_entry;
-    for (unsigned k = 0; k < nim; k++) {
-        unsigned i = 0;
-        while (i < NVN_NFUNC && strcmp(nvn_names[i], im[k].name)) i++;
-        if (i == NVN_NFUNC) die("NVN implementation %s is not in main's name table", im[k].name);
-        // two files defining one name both link (each entry is static): the one the linker placed later would win
-        if (nvn_slot[i].fn != (void *)nvn_unimpl_entry) die("NVN implementation %s is defined twice", im[k].name);
-        nvn_slot[i].fn = im[k].fn; hit++;
-    }
-    g_nsem = hit;
+    for (size_t k = 0; im && k < sz / sizeof *im; k++) implement(im[k].name, im[k].fn);
+    rec_setup(implement);
 }
 
 void *nvn_lookup(const char *name) {
@@ -81,16 +82,11 @@ static const char *const g_nops[] = {
     "nvnWindowFinalize",
 };
 __attribute__((constructor)) static void nvn_nops_register(void) {
-    // Empty implementations overwrite the unimplemented stubs after the slot table is initialized; a misspelled name (not in main's name table) reports a failure and aborts at startup
+    // Empty implementations overwrite the unimplemented stubs after the slot table is initialized
     nvn_init_slots();
-    for (unsigned k = 0; k < sizeof g_nops / sizeof *g_nops; k++) {
-        unsigned i = 0;
-        while (i < NVN_NFUNC && strcmp(nvn_names[i], g_nops[k])) i++;
-        if (i == NVN_NFUNC) die("NVN empty implementation %s is not in main's name table", g_nops[k]);
-        if (nvn_slot[i].fn != (void *)nvn_unimpl_entry) die("NVN %s has an implementation and is also listed as an empty implementation", g_nops[k]);
-        nvn_slot[i].fn = (void *)nvn_nop;
-    }
     unsigned nnop = sizeof g_nops / sizeof *g_nops;
+    for (unsigned k = 0; k < nnop; k++) implement(g_nops[k], (void *)nvn_nop);
+    g_nsem -= nnop;
     // Implemented functions other than command recording (nvnCommandBuffer*, tens of thousands per frame, where the host only appends records) run on the big host stack: submit / present / object creation do Vulkan work, and a game thread's stack may be too small (see nvn_entry.S nvn_big_entry)
     unsigned nbig = 0;
     for (unsigned i = 0; i < NVN_NFUNC; i++)

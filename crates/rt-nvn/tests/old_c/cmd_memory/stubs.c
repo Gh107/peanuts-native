@@ -9,7 +9,7 @@
 #include <ucontext.h>
 #include "nvn_obj.h"
 #ifdef NEW
-#include "pn_nvn.h"
+#include "rust_calls.h"
 #else
 #include "old_nvn_cmdarena.h"
 typedef nvn_cmdarena PnCmdRooms;
@@ -46,11 +46,23 @@ static int ue4_20;
 #define dm_ue_malloc_ue4_20() ue4_20
 static uint64_t dm_guest_unmapped(uintptr_t a, size_t n) { return a < GUEST + GUEST_SIZE && a + n > GUEST + GUEST_SIZE - 0x1000; }   // the guest's last page
 static void dm_guest_write_prepare(const void *p, size_t n) { num(1); at(p); num(n); }
+#ifdef NEW
+int cs_on(void);
+void cmd_room(cmd_t *o, uint32_t need);
+#define h_nvnCommandBufferBeginRecording RUST(nvnCommandBufferBeginRecording)
+#define h_nvnCommandBufferEndRecording RUST(nvnCommandBufferEndRecording)
+#define h_nvnCommandBufferIsRecording RUST(nvnCommandBufferIsRecording)
+#define h_nvnCommandBufferCopyCommands RUST(nvnCommandBufferCopyCommands)
+#define h_nvnCommandBufferCallCommands RUST(nvnCommandBufferCallCommands)
+#define h_nvnCommandBufferUpdateUniformBuffer RUST(nvnCommandBufferUpdateUniformBuffer)
+#else
 extern int g_cs_on;
 void cs_op(uint32_t op, uint32_t size);
 uint8_t *cmd_alloc_keep(cmd_t *o, uint32_t size, uint32_t keep);
+#define shp_bind(...) ((void)0)
 static inline void put_hdr(uint8_t *p, uint32_t op, uint32_t size) { op_hdr h = {op, size}; memcpy(p, &h, sizeof h); if (op && g_cs_on) cs_op(op, size); }   // both as nvn_internal.h has them
 static inline uint8_t *cmd_alloc(cmd_t *o, uint32_t size) { return cmd_alloc_keep(o, size, OP_RESERVE); }
+#endif
 
 // A game's callback that branches to 0: the fault hook gets the state the signal would have
 typedef struct { const char *name; uint8_t *base; } module_t;

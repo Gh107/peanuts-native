@@ -18,7 +18,7 @@
     "engine/gfx/nvn/include/nvn.h": 1757,
     "engine/gfx/nvn/ir/nvn_ir_gen.h": 293,
     "engine/gfx/nvn/nvn_capture.h": 97,
-    "engine/gfx/nvn/nvn_cmdmem.c": 130,
+    "engine/gfx/nvn/nvn_cmdmem.c": 89,
     "engine/gfx/nvn/nvn_count.h": 3,
     "engine/gfx/nvn/nvn_device.c": {
       "ceiling": 84,
@@ -35,7 +35,7 @@
       "exception": "upstream/dev intake ba5eb6f58a; deferred texture pool declarations"
     },
     "engine/gfx/nvn/nvn_hmap.h": 78,
-    "engine/gfx/nvn/nvn_internal.h": 114,
+    "engine/gfx/nvn/nvn_internal.h": 110,
     "engine/gfx/nvn/nvn_obj.h": 180,
     "engine/gfx/nvn/nvn_pool.c": {
       "ceiling": 132,
@@ -51,18 +51,12 @@
     },
     "engine/gfx/nvn/nvn_progsnap.h": 32,
     "engine/gfx/nvn/nvn_protos.h": 745,
-    "engine/gfx/nvn/nvn_record.c": {
-      "ceiling": 671,
-      "exception": "PR #65 DrawTexture and UBO rounding via Rust"
-    },
+    "engine/gfx/nvn/nvn_record.c": 56,
     "engine/gfx/nvn/nvn_shpool.c": {
       "ceiling": 25,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/nvn/nvn_slots.c": {
-      "ceiling": 113,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
+    "engine/gfx/nvn/nvn_slots.c": 109,
     "engine/gfx/nvn/nvn_sync.c": {
       "ceiling": 139,
       "exception": "upstream/dev intake ba5eb6f58a"
@@ -127,7 +121,7 @@
     "engine/gfx/vk_android/vka_bcn_fallback.c": 51,
     "engine/gfx/vk_android/vka_bind.c": 261,
     "engine/gfx/vk_android/vka_bind.h": 92,
-    "engine/gfx/vk_android/vka_capture.c": 741,
+    "engine/gfx/vk_android/vka_capture.c": 738,
     "engine/gfx/vk_android/vka_capture.h": 48,
     "engine/gfx/vk_android/vka_cmdhandle.h": 28,
     "engine/gfx/vk_android/vka_compwake.h": 16,

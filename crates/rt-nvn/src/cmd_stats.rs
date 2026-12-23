@@ -95,8 +95,7 @@ pub extern "C" fn pn_nvn_cs_setup(on: bool) {
 }
 
 /// A record's type is known.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_nvn_cs_op(op: u32, size: u32) {
+pub(crate) fn op(op: u32, size: u32) {
     if let Some(mut c) = counts()
         && let Some(of) = c.ops.get_mut(op as usize)
     {
@@ -106,8 +105,7 @@ pub extern "C" fn pn_nvn_cs_op(op: u32, size: u32) {
 }
 
 /// A record takes `size` bytes.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_nvn_cs_record(size: u32) {
+pub(crate) fn record(size: u32) {
     if let Some(mut c) = counts() {
         c.records += 1;
         c.bytes += u64::from(size);

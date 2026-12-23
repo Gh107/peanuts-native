@@ -38,6 +38,9 @@ static void hash_list(uint64_t handle) {   // the records of a list, across its 
         s += h.size;
     }
 }
+#ifdef NEW
+static int counted(PnNvnRecSwitch which) { return which == PnNvnRecSwitch_Counted && cs_on(); }
+#endif
 static void finish(void) {
     printf("ended at step %llu, sum %016llx\n", (unsigned long long)steps, (unsigned long long)sum);
     printf("callbacks %llu, lists read %llu, records %llu, copies %llu, grants from an empty pool %llu; lent %llu KB\n", (unsigned long long)seen[0], (unsigned long long)seen[1], (unsigned long long)seen[2],
@@ -52,6 +55,9 @@ int main(int argc, char **argv) {
     uint8_t *memory = mmap((void *)GUEST, GUEST_SIZE, PROT_READ | PROT_WRITE, flags, -1, 0); game = mmap((void *)GAME, sizeof *game, PROT_READ | PROT_WRITE, flags, -1, 0);
     if (memory != (void *)GUEST || game != (void *)GAME || count > MOST || mmap((void *)LENT, 2ull << 30, PROT_READ | PROT_WRITE, flags, -1, 0) != (void *)LENT) return 1;
     *(pool_t *)&game->pool = (pool_t){.magic = MAGIC('P', 'O', 'O', 'L'), .mem = memory, .size = GUEST_SIZE}; *(pool_t *)&game->empty = (pool_t){.magic = MAGIC('P', 'O', 'O', 'L')};
+#ifdef NEW
+    static const PnNvnRecHost host = {RUST_NONE, .room = cmd_room, .unmapped = dm_guest_unmapped, .switch_ = counted}; pn_nvn_rec_setup(&host);
+#endif
     for (unsigned i = 0; i < count; i++) h_nvnCommandBufferInitialize(&game->commands[i], NULL);
     for (steps = 1; steps <= total; steps++) {
         NVNcommandBuffer *c = &game->commands[below(count)]; cmd_t *o = CB(c); unsigned what = (unsigned)below(100);
@@ -69,9 +75,9 @@ int main(int argc, char **argv) {
         else if (what < 46) h_nvnCommandBufferAddControlMemory(c, NULL, 1 + below(4096));
         else if (what < 49) { frame += 1 + (below(20) == 0 ? 300 : 0); cs_dump(); }
         else if (o->recording) for (int i = 1 + (int)below(12); i > 0; i--) {
-            uint32_t size = below(400) == 0 ? (uint32_t)below(300000) + 8 : 8 + (uint32_t)below(largest), op = 2 + (uint32_t)below(OP_COUNT_ - 2); uint8_t *p = cmd_alloc(o, size); size = (size + 7) & ~7u;
-            put_hdr(p, op, size); for (uint32_t j = 8; j < size; j += 8) { uint64_t w = steps * 0x9e3779b97f4a7c15ull + j; memcpy(p + j, &w, 8); }
-            at(p); seen[2]++;
+            uint32_t size = below(400) == 0 ? (uint32_t)below(300000) + 8 : 8 + (uint32_t)below(largest); static uint64_t data[300000 / 8 + 2];
+            for (uint32_t k = 0; k <= size / 8; k++) data[k] = steps * 0x9e3779b97f4a7c15ull + k;
+            h_nvnCommandBufferUpdateUniformBuffer(c, 0x7000000000ull, 0, (ptrdiff_t)size, size & ~7u, data); seen[2]++;
         }
         state(o); num(h_nvnCommandBufferGetCommandMemoryUsed(c)); num(h_nvnCommandBufferGetCommandMemoryFree(c)); num(h_nvnCommandBufferGetCommandMemorySize(c)); num((uint64_t)h_nvnCommandBufferIsRecording(c));
         num(h_nvnCommandBufferGetControlMemorySize(c) + h_nvnCommandBufferGetControlMemoryFree(c) + h_nvnCommandBufferGetControlMemoryUsed(c));

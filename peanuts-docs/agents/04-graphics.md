@@ -1,6 +1,6 @@
 # 04 — Graphics: NVN on Metal for a new title
 
-The graphics layer records NVN commands into its own command format (`engine/gfx/nvn/nvn_record.c`) and replays them as Metal 4 at submit time (`nvn_mtl.m`). Shaders are never translated at run time: the original Maxwell shader binaries are translated offline (Ryujinx's translator → SPIR-V → spirv-cross → metallib) and looked up by key. See `engine/gfx/README.md` for the full pipeline; this page lists what changes per title.
+The graphics layer records NVN commands into its own command format (`crates/rt-nvn/src/record/`) and replays them as Metal 4 at submit time (`nvn_mtl.m`). Shaders are never translated at run time: the original Maxwell shader binaries are translated offline (Ryujinx's translator → SPIR-V → spirv-cross → metallib) and looked up by key. See `engine/gfx/README.md` for the full pipeline; this page lists what changes per title.
 
 This page describes nxnative's Metal path. Banana Native replays the same recorded commands on Vulkan (`engine/gfx/vk_android`) and loads the same translator's output as SPIR-V instead of metallibs: the shader keys, containers and binding census below hold for both; the Vulkan side (library, descriptor ABI, what the replay does) is in [peanuts-docs/development/android/SHADERS.md](../development/android/SHADERS.md). The shader chain is one unified pipeline (`DMSH_VK_CHAIN` covers `DMSH_CHAIN`), so never edit `dmsh_*` or `vk_android_*` without following [CONTRIBUTING.md](../../CONTRIBUTING.md#the-shader-chain-is-one-thing-not-two).
 

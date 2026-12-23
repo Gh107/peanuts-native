@@ -2040,7 +2040,7 @@ done:
     vka_barrier(g_cb);
 }
 
-// NVN2's DLSS (OP_DLSS, nvn_record.c "NVN2's DLSS"): the network has no Vulkan counterpart, so the replay writes the output texture itself, so the game's post chain reads a
+// NVN2's DLSS (OP_DLSS, crates/rt-nvn/src/record/nvn2.rs): the network has no Vulkan counterpart, so the replay writes the output texture itself, so the game's post chain reads a
 // picture (Fire Emblem Fortune's Weave's 3D was black with the evaluation dropped). DM_VK_DLSS (live) picks how: 4 = FSR 3.1 (vka_fsr3.c), 3 = Snapdragon GSR2 3-pass (the default), 2 = FSR 1 with
 // the jitter taken out, both in vka_dlss.c; 1 = a bilinear blit of the input subrectangle to the output size (also what 2 and 3 fall back to); 0 leaves the output unwritten (A/B).
 // The colour's and the output's sRGB-ness is the textures' (NVN formats), not their images': the replay stores an sRGB texture as its UNORM twin, and one image may be shared
@@ -2318,9 +2318,9 @@ static void memu_scan(const uint8_t *p) {
     memu_walk(p, MEMU_MESH);
     vka_memu_batch(MEMU_END, NULL, NULL, NULL, 0, 0);
 }
-int nvn_mesh_recorded(void);   // nvn_record.c
+bool pn_nvn_rec_meshes(void);   // crates/rt-nvn/src/record/nvn2.rs
 static void memu_before_draw(const uint8_t *p, const p_draw *d) {
-    if (!pn_rg_mesh_look_ahead(vka_memu_on(), nvn_mesh_recorded(), EXEC_CFG_BOOL(exec.mesh_scan_always, 0))) return;   // rt-rendergraph
+    if (!pn_rg_mesh_look_ahead(vka_memu_on(), pn_nvn_rec_meshes(), EXEC_CFG_BOOL(exec.mesh_scan_always, 0))) return;   // rt-rendergraph
     if (g_memu_sub != g_n_sub) { g_memu_sub = g_n_sub; g_memu_cover = 0; }
     int mesh = d && d->prim == NVN_PRIM_MESH;
     if (!vka_rp_on()) { if (!g_memu_cover || (mesh && !vka_memu_has(p))) memu_scan(p); }
@@ -2335,7 +2335,7 @@ int vka_wait_pass(uint32_t op, const void *a, const uint8_t *rec);   // vka_work
 void vka_event_replayed(volatile uint32_t *w, uint32_t mode, uint32_t v);
 static qs_cont *g_pk;
 // A later record of an indirect-count multi-draw that its first record makes whole (vka_draw.c vka_mdi_gpu): nothing of its own to record
-static int mdi_rest(uint32_t op, const void *a, uint32_t size) {   // (a multi-draw's record is always whole: nvn_record.c rec_draw; a plain draw's stops before ind)
+static int mdi_rest(uint32_t op, const void *a, uint32_t size) {   // (a multi-draw's record is always whole: rt-nvn record/draws.rs; a plain draw's stops before ind)
     if (op == OP_DRAW) { if (size - 8 < sizeof(p_draw)) return 0; const p_draw *d = a; return d->mdi_cnt && d->mdi_i > 0 && vka_mdi_gpu(0, d->prim, d->mdi_n, d->mdi_stride); }   // bounded draw ranges
     if (op == OP_DRAW_IDX) { if (size - 8 < sizeof(p_draw_idx)) return 0; const p_draw_idx *d = a; return d->mdi_cnt && d->mdi_i > 0 && vka_mdi_gpu(1, d->prim, d->mdi_n, d->mdi_stride); }
     return 0;

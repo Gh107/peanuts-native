@@ -39,7 +39,7 @@ def whole(text: str) -> str:
 
 def programs(read, new: bool) -> str:
     plat = '' if new else between(read(PLAT), 'struct plat_ptrmap {', '// ---- Guest thread slots') + between(read(PLAT), 'typedef struct { uint32_t h[8];', 'static void msort(')
-    return plat + whole(read(f'{NVN}/nvn_program.c')) + between(read(f'{NVN}/nvn_record.c'), 'NVN(nvnCommandBufferBindProgram,', 'static void bind_state(')
+    return plat + whole(read(f'{NVN}/nvn_program.c')) + ('' if new else between(read(f'{NVN}/nvn_record.c'), 'NVN(nvnCommandBufferBindProgram,', 'static void bind_state('))
 
 
 def desc_pools(read, new: bool) -> str:
@@ -57,7 +57,17 @@ def virtual_pools(read, new: bool) -> str:
 
 
 def cmd_memory(read, new: bool) -> str:
-    return re.sub(r'(?m)^__attribute__\(\(weak\)\) .*\n', '', whole(read(f'{NVN}/nvn_cmdmem.c')))
+    update = '' if new else between(read(f'{NVN}/nvn_record.c'), 'NVN(nvnCommandBufferUpdateUniformBuffer,', '// ---------- Render commands')
+    return re.sub(r'(?m)^__attribute__\(\(weak\)\) .*\n', '', whole(read(f'{NVN}/nvn_cmdmem.c'))) + update
+
+
+def record(read, new: bool) -> str:
+    internal, plain = read(f'{NVN}/nvn_internal.h'), r'(?m)^(#include .*|__attribute__\(\(weak\)\) .*)\n'
+    shared = between(internal, '#define NVN(name, ret, ...)', '#define OLOG') + between(internal, 'int cs_on(void);' if new else '#define OP_RESERVE', '#endif')
+    if not new:
+        shared = re.sub(r'(?m)^extern _Atomic int g_shp_n;\n', '', shared) + tex_layout(read, new) + '#include "nvn_vprange.h"\n'
+    return ''.join([shared, *(re.sub(plain, '', read(f'{NVN}/{file}')) for file in ('nvn_cmdmem.c', 'nvn_record.c')),
+                    '#define MESHES pn_nvn_rec_meshes\n#define WAITS pn_nvn_rec_waits\n' if new else '#define MESHES nvn_mesh_recorded\n#define WAITS nvn_recorded_cmd_sync\n'])
 
 
 def tex_layout(read, new: bool) -> str:
@@ -102,6 +112,8 @@ SETS = {
     'virtual_pools': (virtual_pools, ['1 2 20 2', '2 12 24 2', '3 40 24 2', '4 40 10 8', '5 160 28 1', '6 6 28 0']),
     'cmd_memory': (cmd_memory, ['1 4 40000 200 2 - - 0', '2 24 40000 400 2 1 1 0', '3 24 40000 200 0 - - 0', '4 64 40000 2000 1 1 - 0', '5 12 40000 600 2 1 1 1',
                                 '6 64 400000 200 0 - - 0']),
+    'record': (record, ['1 300000 0 0', '2 300000 1 1 DM_NVN_REPORT_VALUE_TS=1 DM_NVN_CMDSTAT=1', '3 300000 1 0 DM_VK_B2T_MIRROR=0', '4 300000 0 1 DM_NVN_CMDSTAT=1 DM_NVN_CBLOG=1',
+                          '5 300000 1 0 DM_NVN_REPORT_VALUE_TS=0 DM_VK_B2T_MIRROR=1']),
     'tex_layout': (tex_layout, ['-', '0']),
     'flushed_textures': (flushed_textures, ['1 60 4096 0 1', '2 3000 65536 0 1', '3 3000 65536 1 0', '4 800 2048 1 2', '5 4000 1000000 1 1', '6 10 64 0 0']),
     'present': (present, ['1 3000 - 0 1 0 -', '2 3000 DM_SLOWFRAME=1 30 1 0 -', '3 2000 DM_NVN_TSV_CALLS=1;DM_NVN_PROF=1 0 1 0 TSV', '4 2500 DM_SLOWFRAME=1;DM_FPS_HOLD=on 0 1 1 TSV',

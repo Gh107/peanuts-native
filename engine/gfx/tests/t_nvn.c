@@ -308,7 +308,7 @@ int main(void) {
     EXPECT("command memory callback at least twice (multi-segment)", 1, g_cb_calls >= 2);
     EXPECT("event value still 0 before submit", 0, P(nvnEventGetValue)(&ev));
 
-    EXPECT("signals alone need no submit-time sync scan", 0, nvn_recorded_cmd_sync());
+    EXPECT("signals alone need no submit-time sync scan", 0, pn_nvn_rec_waits());
 
     NVNqueueBuilder qb; NVNqueue q; static uint8_t qmem[1 << 19];
     P(nvnQueueBuilderSetDevice)(&qb, &dev); P(nvnQueueBuilderSetDefaults)(&qb);
@@ -332,7 +332,7 @@ int main(void) {
         else if (i == 1) P(nvnCommandBufferWaitSync)(&cb, &sf);
         else P(nvnCommandBufferWaitEvent)(&cb, &ev, NVN_EVENT_WAIT_MODE_EQUAL, 12);
         P(nvnCommandBufferEndRecording)(&cb);
-        EXPECT(scan_cases[i], 1, nvn_recorded_cmd_sync());
+        EXPECT(scan_cases[i], 1, pn_nvn_rec_waits());
     }
     int ub_ok = 1;
     for (int k = 0; k < 20; k++) for (int i = 0; i < 16; i++) { uint32_t w; memcpy(&w, ub + k * 64 + i * 4, 4); ub_ok &= w == (uint32_t)(k * 100 + i); }

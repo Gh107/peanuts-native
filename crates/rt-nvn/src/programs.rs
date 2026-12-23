@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Programs: a stage's shader key, the keys `nvnProgramSetShaders` made, and the copy of a program a `BindProgram` record
-//! names (`engine/gfx/nvn/nvn_program.c`, `nvn_record.c`).
+//! names (`engine/gfx/nvn/nvn_program.c`).
 //!
 //! **Keys.** They are kept by the program's serial, which `SetShaders` gives and a copy of the `NVNprogram` carries, not by
 //! the object's address: a game may copy its program objects after `SetShaders` and draw with the copies (Ori and the Will

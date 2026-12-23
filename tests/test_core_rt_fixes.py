@@ -398,20 +398,15 @@ class CoreRtStructuralTests(unittest.TestCase):
         self.assertIn("if (m & PN_VKB_DYN_DEPTH_OP) vk.vkCmdSetDepthCompareOp(g_cb, DY.dc);", draw_c)
 
     def test_nvn_bind_program_host_arena_and_cb_enabled(self) -> None:
-        rec_c = (ROOT / "engine/gfx/nvn/nvn_record.c").read_text(encoding="utf-8")
+        binds = (ROOT / "crates/rt-nvn/src/record/binds.rs").read_text(encoding="utf-8")
         cmd_c = (ROOT / "engine/gfx/nvn/nvn_cmdmem.c").read_text(encoding="utf-8")
         obj_h = (ROOT / "engine/include/pn_nvn_objects.h").read_text(encoding="utf-8")
 
         self.assertIn("uint8_t cb_disabled;", obj_h)
 
-        bind_block = re.search(
-            r"NVN\(nvnCommandBufferBindProgram,.*?\n\}",
-            rec_c,
-            re.DOTALL,
-        )
-        self.assertIsNotNone(bind_block, "nvnCommandBufferBindProgram missing in nvn_record.c")
-        self.assertIn("pn_nvn_prog_bind(g)", bind_block.group(0))   # the host's copy: crates/rt-nvn/src/programs.rs
-        self.assertIn("REC(c, OP_BIND_PROGRAM, p_bind_program)", bind_block.group(0))
+        # the record names the host's copy (crates/rt-nvn/src/programs.rs)
+        bind = binds[binds.index('extern "C" fn bind_program('):]
+        self.assertIn("pn_nvn_prog_bind(program)", bind[: bind.index("\n}\n")])
         self.assertIn("o->cb_disabled", cmd_c)
         self.assertIn(
             "NVN_NOPROTO(nvnCommandBufferSetCommandMemoryCallbackEnabled, void, NVNcommandBuffer *c, uint32_t on) { CB(c)->cb_disabled = !B(on); }",

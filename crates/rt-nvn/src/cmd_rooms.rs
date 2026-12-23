@@ -21,34 +21,42 @@ use std::ptr;
 /// A grant made while another room is still open takes its room in another lane, so both can give their tails back (Odyssey
 /// grants for a second display list before the first one ends, on the same thread, for about a third of its lists). With
 /// every lane's room open, the lane granted longest ago is used again: its open room is kept whole.
-pub const PN_NVN_CMD_LANES: usize = 4;
+const LANES: usize = 4;
 
 /// One lane's chunk.
-#[repr(C)]
 #[derive(Clone, Copy)]
-pub struct PnNvnCmdLane {
+struct Lane {
     /// `cur..end`: the chunk's free bytes. Null: no chunk yet.
-    pub cur: *mut u8,
-    pub end: *mut u8,
+    cur: *mut u8,
+    end: *mut u8,
     /// The open room's start. Null: none.
-    pub room: *mut u8,
+    room: *mut u8,
     /// The arena's `seq` at the lane's last grant.
-    pub seq: u64,
+    seq: u64,
 }
 
-/// One thread's lanes. All zero is the empty arena.
-#[repr(C)]
-pub struct PnNvnCmdRooms {
-    pub lanes: [PnNvnCmdLane; PN_NVN_CMD_LANES],
-    pub seq: u64,
+/// One thread's lanes.
+pub(crate) struct Rooms {
+    lanes: [Lane; LANES],
+    seq: u64,
 }
 
-impl PnNvnCmdRooms {
+impl Rooms {
+    pub(crate) const NONE: Self = Self {
+        lanes: [Lane {
+            cur: ptr::null_mut(),
+            end: ptr::null_mut(),
+            room: ptr::null_mut(),
+            seq: 0,
+        }; LANES],
+        seq: 0,
+    };
+
     /// The lane for the next grant: the first with no open room, else the one granted longest ago.
     fn next_lane(&self) -> usize {
         let free = self.lanes.iter().position(|l| l.room.is_null());
         free.unwrap_or_else(|| {
-            let lanes = 0..PN_NVN_CMD_LANES;
+            let lanes = 0..LANES;
             lanes.min_by_key(|&i| self.lanes[i].seq).unwrap_or(0)
         })
     }
@@ -77,7 +85,7 @@ impl PnNvnCmdRooms {
     /// The same from a new chunk of `len` bytes. What was left of the lane's old chunk is dropped.
     pub(crate) fn room_in(&mut self, chunk: *mut u8, len: usize, size: usize) -> *mut u8 {
         let lane = self.next_lane();
-        self.lanes[lane] = PnNvnCmdLane {
+        self.lanes[lane] = Lane {
             cur: chunk,
             end: chunk.wrapping_add(len),
             room: ptr::null_mut(),
@@ -134,7 +142,7 @@ mod tests {
 
     /// The arena driven the way `cmd_memory` drives it.
     struct Host {
-        rooms: PnNvnCmdRooms,
+        rooms: Rooms,
         chunks: Vec<Vec<u64>>,
         back: usize,
     }
@@ -142,8 +150,7 @@ mod tests {
     impl Host {
         fn new() -> Self {
             Self {
-                // SAFETY: null pointers and zeros, as the C side's thread-local starts.
-                rooms: unsafe { std::mem::zeroed() },
+                rooms: Rooms::NONE,
                 chunks: Vec::new(),
                 back: 0,
             }
@@ -248,7 +255,7 @@ mod tests {
                 .collect();
             assert!(lists.into_iter().all(intact));
         }
-        assert!(host.chunks.len() <= 1600 * ROOM / CHUNK + PN_NVN_CMD_LANES);
+        assert!(host.chunks.len() <= 1600 * ROOM / CHUNK + LANES);
     }
 
     #[test]
@@ -264,7 +271,7 @@ mod tests {
         }
         assert!(lists.into_iter().all(intact));
         assert_eq!(host.back, 4000);
-        assert!(host.chunks.len() <= 4000 * 400 / CHUNK + 2 * PN_NVN_CMD_LANES);
+        assert!(host.chunks.len() <= 4000 * 400 / CHUNK + 2 * LANES);
     }
 
     #[test]

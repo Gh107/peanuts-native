@@ -44,12 +44,13 @@
 //! thread grants for a second display list before the first one ends. A recording ended on another thread than its grant's
 //! only keeps its whole room.
 
-use crate::cmd_rooms::PnNvnCmdRooms;
+use crate::cmd_rooms::Rooms;
 use crate::cmd_stats as stats;
 use rt_config::log::{Hex, log};
 use rt_ir::objects::{PnNvnCommandBuffer, PnNvnMemoryPool};
 use rt_ir::{OP_COUNT, OP_END, OP_JUMP};
 use std::alloc::{Layout, alloc};
+use std::cell::RefCell;
 use std::ptr;
 use std::sync::atomic::{
     AtomicBool, AtomicU32, AtomicU64,
@@ -231,7 +232,7 @@ unsafe fn switch(o: &mut PnNvnCommandBuffer, start: *mut u8, size: usize) {
         if o.end > o.cur {
             stats::dropped((o.end.addr() - o.cur.addr()) as u64);
         }
-        stats::pn_nvn_cs_op(OP_JUMP, JUMP);
+        stats::op(OP_JUMP, JUMP);
         // SAFETY: the caller's contract.
         unsafe {
             let jump = o.cur.cast::<u32>();
@@ -277,16 +278,21 @@ unsafe fn lend(o: &mut PnNvnCommandBuffer, need: usize, frame: u64, reuse_old: b
     true
 }
 
+thread_local! {
+    /// The rooms this thread hands out.
+    static HERE: RefCell<Rooms> = const { RefCell::new(Rooms::NONE) };
+}
+
 /// Goes on in a room for a grant from an empty pool. `false` at the cap.
 ///
 /// # Safety
 /// As for [`switch`].
-unsafe fn lend_room(o: &mut PnNvnCommandBuffer, rooms: &mut PnNvnCmdRooms, frame: u64) -> bool {
+unsafe fn lend_room(o: &mut PnNvnCommandBuffer, frame: u64) -> bool {
     let mut l = lent();
     l.grants += 1;
     l.fresh += u32::from(o.cur.is_null());
     drop(l);
-    let mut room = rooms.room(ROOM);
+    let mut room = HERE.with_borrow_mut(|rooms| rooms.room(ROOM));
     if room.is_null() {
         let mut l = lent();
         let chunk = l.memory(SEGMENT);
@@ -306,7 +312,7 @@ unsafe fn lend_room(o: &mut PnNvnCommandBuffer, rooms: &mut PnNvnCmdRooms, frame
                 bytes >> 10
             ));
         }
-        room = rooms.room_in(chunk, SEGMENT, ROOM);
+        room = HERE.with_borrow_mut(|rooms| rooms.room_in(chunk, SEGMENT, ROOM));
     }
     // SAFETY: the caller's contract; the room is the command buffer's alone.
     unsafe { switch(o, room, ROOM) };
@@ -322,12 +328,11 @@ fn due(count: &AtomicU64, first: u64, every: u64) -> Option<u64> {
 /// `nvnCommandBufferAddCommandMemory`. `log_calls` is `DM_NVN_CBLOG`. `false`: the host has lent all it may.
 ///
 /// # Safety
-/// `o` must point to an initialized command buffer whose recording is in memory it was given, `rooms` to the calling thread's
-/// rooms, zeroed at first, and `pool` to a memory pool or be null.
+/// `o` must point to an initialized command buffer whose recording is in memory it was given, and `pool` to a memory pool or be
+/// null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_cmd_add(
     o: *mut PnNvnCommandBuffer,
-    rooms: *mut PnNvnCmdRooms,
     pool: *const PnNvnMemoryPool,
     offset: i64,
     size: usize,
@@ -336,7 +341,7 @@ pub unsafe extern "C" fn pn_nvn_cmd_add(
     log_calls: bool,
 ) -> bool {
     // SAFETY: the caller's contract.
-    let (o, rooms, given) = unsafe { (&mut *o, &mut *rooms, pool.as_ref()) };
+    let (o, given) = unsafe { (&mut *o, pool.as_ref()) };
     let given = match given {
         Some(given) if size >= 64 => given,
         _ => {
@@ -345,7 +350,7 @@ pub unsafe extern "C" fn pn_nvn_cmd_add(
             // SAFETY: the caller's contract.
             return unsafe {
                 if room {
-                    lend_room(o, rooms, frame)
+                    lend_room(o, frame)
                 } else {
                     lend(o, 0, frame, reuse_old)
                 }
@@ -415,17 +420,16 @@ pub unsafe extern "C" fn pn_nvn_cmd_asks(o: *const PnNvnCommandBuffer, need: u32
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_cmd_lend(
     o: *mut PnNvnCommandBuffer,
-    rooms: *mut PnNvnCmdRooms,
     need: u32,
     frame: u64,
     reuse_old: bool,
 ) -> bool {
     // SAFETY: the caller's contract.
-    let (o, rooms) = unsafe { (&mut *o, &mut *rooms) };
+    let o = unsafe { &mut *o };
     let need = need as usize;
     let gave_back = o.recording == 2 && !o.cur.is_null() && ptr::eq(o.cur, o.end);
     if need <= ROOM && gave_back && ROOMS.load(Relaxed) {
-        let room = rooms.reopen(o.end, ROOM);
+        let room = HERE.with_borrow_mut(|rooms| rooms.reopen(o.end, ROOM));
         if !room.is_null() {
             // SAFETY: the caller's contract; the room is the command buffer's alone.
             unsafe { switch(o, room, ROOM) };
@@ -445,17 +449,11 @@ pub unsafe extern "C" fn pn_nvn_cmd_lend(
 
 /// `nvnCommandBufferEndRecording`, after the END: a recording that ended in the room handed out last gives the room's tail
 /// back, and its command buffer's segment ends there.
-///
-/// # Safety
-/// As for [`pn_nvn_cmd_add`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_nvn_cmd_end(o: *mut PnNvnCommandBuffer, rooms: *mut PnNvnCmdRooms) {
+pub(crate) fn ended(o: &mut PnNvnCommandBuffer) {
     if !ROOMS.load(Relaxed) {
         return;
     }
-    // SAFETY: the caller's contract.
-    let (o, rooms) = unsafe { (&mut *o, &mut *rooms) };
-    if rooms.end(o.cur, o.end) {
+    if HERE.with_borrow_mut(|rooms| rooms.end(o.cur, o.end)) {
         o.end = o.cur;
         BACK.fetch_add(1, Relaxed);
         // `GetCommandMemorySize` stays used + free, and nothing is free.
@@ -468,12 +466,17 @@ pub unsafe extern "C" fn pn_nvn_cmd_end(o: *mut PnNvnCommandBuffer, rooms: *mut 
 /// It copies, as in NVN: the game may record over the source's command memory as soon as the copy is made. A CALL into it,
 /// read a frame later by the replay, found other records there (Unicorn Overlord: a record size of pixel data, then a jump
 /// into unmapped memory). The source's records are copied up to its END, across its JUMPs.
-#[repr(C)]
-pub struct PnNvnCmdSource {
+pub(crate) struct Source {
     /// The next record; the caller moves it past the one it copied.
     pub at: *const u8,
-    /// Records and JUMPs so far; 0 at first.
-    pub seen: u32,
+    /// Records and JUMPs so far.
+    seen: u32,
+}
+
+impl Source {
+    pub(crate) fn new(at: *const u8) -> Self {
+        Self { at, seen: 0 }
+    }
 }
 
 /// The largest record the host records: a uniform update of the NVN limit (64 KiB) and its header. A larger size is stale
@@ -486,15 +489,12 @@ const MOST_RECORDS: u32 = 1 << 22;
 /// guest has not mapped some of `n` bytes at an address.
 ///
 /// # Safety
-/// `from` must point to a source; `unmapped` must be right about its records' memory.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_nvn_cmd_next(
-    from: *mut PnNvnCmdSource,
+/// `unmapped` must be right about the source's records' memory.
+pub(crate) unsafe fn next_record(
+    from: &mut Source,
     unmapped: unsafe extern "C" fn(at: usize, n: usize) -> u64,
 ) -> u32 {
     // SAFETY: the caller's contract.
-    let from = unsafe { &mut *from };
-    // SAFETY: as above.
     let unmapped = |at: *const u8, n: u32| unsafe { unmapped(at.addr(), n as usize) } != 0;
     while !from.at.is_null() && from.seen < MOST_RECORDS {
         let (at, n) = (from.at, from.seen);
@@ -550,11 +550,6 @@ mod tests {
         unsafe { std::mem::zeroed() }
     }
 
-    fn rooms() -> PnNvnCmdRooms {
-        // SAFETY: null pointers and zeros, as the C side's thread-local starts.
-        unsafe { std::mem::zeroed() }
-    }
-
     fn pool(memory: &mut [u64]) -> PnNvnMemoryPool {
         PnNvnMemoryPool {
             magic: PnNvnMemoryPool::MAGIC,
@@ -586,17 +581,17 @@ mod tests {
         let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
         let mut memory = vec![0u64; 64];
         let game = pool(&mut memory);
-        let (mut o, mut r) = (command_buffer(), rooms());
+        let mut o = command_buffer();
         // SAFETY: the objects and the memory are this test's.
-        let add = |o: &mut PnNvnCommandBuffer, r: &mut PnNvnCmdRooms, at, n| unsafe {
-            pn_nvn_cmd_add(o, r, &game, at, n, 1, false, false)
+        let add = |o: &mut PnNvnCommandBuffer, at, n| unsafe {
+            pn_nvn_cmd_add(o, &game, at, n, 1, false, false)
         };
-        assert!(add(&mut o, &mut r, 0, 64));
+        assert!(add(&mut o, 0, 64));
         assert_eq!((o.cur, o.mem_size), (game.mem, 64));
         o.recording = 2;
         record(&mut o, 5, 32);
         // SAFETY: as above.
-        assert!(unsafe { pn_nvn_cmd_lend(&mut o, &mut r, 80, 1, false) });
+        assert!(unsafe { pn_nvn_cmd_lend(&mut o, 80, 1, false) });
         let segment = o.cur;
         assert_eq!((o.used, o.mem_size), (48, 48 + SEGMENT as u64));
         record(&mut o, 6, 64);
@@ -605,14 +600,11 @@ mod tests {
         extern "C" fn all_mapped(_: usize, _: usize) -> u64 {
             0
         }
-        let mut from = PnNvnCmdSource {
-            at: o.begin,
-            seen: 0,
-        };
+        let mut from = Source::new(o.begin);
         let mut sizes = Vec::new();
         loop {
             // SAFETY: the list above.
-            let size = unsafe { pn_nvn_cmd_next(&mut from, all_mapped) };
+            let size = unsafe { next_record(&mut from, all_mapped) };
             if size == 0 {
                 break;
             }
@@ -628,8 +620,8 @@ mod tests {
                 .any(|s| ptr::eq(s.start, segment) && s.busy)
         };
         let mut other = command_buffer();
-        assert!(add(&mut other, &mut r, 128, 64) && busy());
-        assert!(add(&mut other, &mut r, 0, 64) && !busy());
+        assert!(add(&mut other, 128, 64) && busy());
+        assert!(add(&mut other, 0, 64) && !busy());
     }
 
     /// Borderlands 3: a recording starts in one block and goes on in a distant grant before it overflows. A grant between the
@@ -639,18 +631,18 @@ mod tests {
         let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
         let mut memory = vec![0u64; 1024];
         let game = pool(&mut memory);
-        let (mut a, mut b, mut r) = (command_buffer(), command_buffer(), rooms());
+        let (mut a, mut b) = (command_buffer(), command_buffer());
         // SAFETY: the objects and the memory are this test's.
-        let add = |o: &mut PnNvnCommandBuffer, r: &mut PnNvnCmdRooms, at| unsafe {
-            pn_nvn_cmd_add(o, r, &game, at, 512, 1, false, false)
+        let add = |o: &mut PnNvnCommandBuffer, at| unsafe {
+            pn_nvn_cmd_add(o, &game, at, 512, 1, false, false)
         };
-        assert!(add(&mut a, &mut r, 0));
+        assert!(add(&mut a, 0));
         a.recording = 2;
         record(&mut a, 5, 16);
-        assert!(add(&mut a, &mut r, 4096));
+        assert!(add(&mut a, 4096));
         record(&mut a, 5, 16);
         // SAFETY: as above.
-        assert!(unsafe { pn_nvn_cmd_lend(&mut a, &mut r, 512, 1, false) });
+        assert!(unsafe { pn_nvn_cmd_lend(&mut a, 512, 1, false) });
         let tail = a.cur;
         let busy = || {
             lent()
@@ -658,8 +650,8 @@ mod tests {
                 .iter()
                 .any(|s| ptr::eq(s.start, tail) && s.busy)
         };
-        assert!(add(&mut b, &mut r, 2048) && busy());
-        assert!(add(&mut b, &mut r, 4096) && !busy());
+        assert!(add(&mut b, 2048) && busy());
+        assert!(add(&mut b, 4096) && !busy());
     }
 
     #[test]

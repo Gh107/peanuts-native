@@ -12,4 +12,5 @@ crate-type = ["rlib"]
 [dependencies]
 rt-config = { path = "../rt-config" }
 rt-ir = { path = "../rt-ir" }
+rt-texture = { path = "../rt-texture" }
 sha2.workspace = true

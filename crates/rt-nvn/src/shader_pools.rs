@@ -123,7 +123,7 @@ pub struct PnNvnShpAnswer {
 #[unsafe(no_mangle)]
 pub static mut pn_nvn_shp_live: i32 = 0;
 
-fn live_count() -> &'static AtomicI32 {
+pub(crate) fn live_count() -> &'static AtomicI32 {
     // SAFETY: it is aligned, and both sides only access it as an atomic.
     unsafe { AtomicI32::from_ptr(&raw mut pn_nvn_shp_live) }
 }

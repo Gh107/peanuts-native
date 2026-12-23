@@ -141,7 +141,7 @@ pub struct PnNvnCommandBuffer {
     /// Bytes of the last control memory block of the game; the host records no control commands.
     pub ctl_size: usize,
     /// The last `SetCopyRowStride` and `SetCopyImageStride` recorded, for the bytes a copy between a buffer and a texture
-    /// names (`nvn_record.c` `copy_span`); 0: tightly packed.
+    /// names (`rt-nvn` `record` `copy_span`); 0: tightly packed.
     pub copy_row: i64,
     pub copy_img: i64,
     /// `GetCommandMemorySize`: `used` and the free bytes as of the last segment switch, then the same until the next one, as
@@ -174,11 +174,23 @@ pub struct PnNvnProgramCopy {
     pub ok: u8,
 }
 
+/// `NVNevent`: a word in a memory pool, which commands write and wait for.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PnNvnEvent {
+    pub magic: u32,
+    pub val: *mut u32,
+    pub pool: *const PnNvnMemoryPool,
+    pub off: i64,
+}
+
 impl PnNvnMemoryPool {
     pub const MAGIC: u32 = magic(*b"POOL");
 }
 
 impl PnNvnTexture {
+    /// An initialized one.
+    pub const MAGIC: u32 = magic(*b"TEX\0");
     /// `SetSwizzle` was called.
     pub const SWIZZLED: u8 = 1;
     /// It reads the stencil of its depth-stencil storage, as a stencil-mode view does.
@@ -198,6 +210,7 @@ const _: () = {
     // A frame capture holds the objects' bytes (`nvn_capture.h`).
     assert!(size_of::<PnNvnMemoryPool>() == 40 && offset_of!(PnNvnMemoryPool, vmode) == 32);
     assert!(size_of::<PnNvnMappingRequest>() == 0x28);
+    assert!(size_of::<PnNvnEvent>() == 32 && offset_of!(PnNvnEvent, val) == 8);
     assert!(size_of::<PnNvnTexDesc>() == 40 && size_of::<PnNvnTexLayout>() == 40);
     assert!(size_of::<PnNvnTexture>() == 0x80 && offset_of!(PnNvnTexture, L) == 48);
     // The game writes to 0x10 itself.

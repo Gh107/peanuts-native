@@ -28,8 +28,8 @@ int gpb_addr(uint64_t addr, uint64_t len, void **buf, uint64_t *off);   // 1 on 
 
 // One submit: begin -> several operations -> commit (returns the fence value at which this submit completes)
 void gpb_prepare(void);                                // the first submission's prepare step (prewarm, pipeline prebuild): no GPU work, called outside the graphics gate
-void nvn_note_recorded_cmd_sync(void);                // recorded by the title or decoded from a capture
-int nvn_recorded_cmd_sync(void);                      // an NVN list has recorded a fence or wait; the Vulkan submitter needs the dependency scan
+void pn_nvn_rec_note_waits(void);                     // crates/rt-nvn/src/record/sync.rs: a fence or wait recorded by the title or decoded from a capture
+_Bool pn_nvn_rec_waits(void);                         // an NVN list has recorded one; the Vulkan submitter needs the dependency scan
 void gpb_sub_begin(void);
 void gpb_queue_activate(uint64_t serial);              // submit lock held: restore this queue's persistent GPU state
 void gpb_queue_forget(uint64_t serial);                // finalize: discard its state, including guest object pointers

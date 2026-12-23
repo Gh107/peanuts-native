@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	cmd_alloc			moved	crates/rt-nvn/src/record/mod.rs::bytes	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	put_hdr			moved	crates/rt-nvn/src/record/mod.rs::start	tests/test_nvn_old_c.py::NvnOldC.test_record	

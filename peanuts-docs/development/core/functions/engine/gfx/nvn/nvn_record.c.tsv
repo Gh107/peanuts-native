@@ -1,0 +1,231 @@
+kind	name	function	commit	fate	where	test	why
+function	NVN(nvnBlendStateGetAdvancedMode)			moved	crates/rt-nvn/src/state_objects.rs::get_advanced_mode	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnBlendStateGetAdvancedOverlap)			moved	crates/rt-nvn/src/state_objects.rs::get_advanced_overlap	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnBlendStateGetAdvancedPremultipliedSrc)			moved	crates/rt-nvn/src/state_objects.rs::get_advanced_premultiplied_src	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnBlendStateGetBlendEquation)			moved	crates/rt-nvn/src/state_objects.rs::get_equation	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnBlendStateGetBlendFunc)			moved	crates/rt-nvn/src/state_objects.rs::get_func	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnBlendStateGetBlendTarget)			moved	crates/rt-nvn/src/state_objects.rs::get_target	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnBlendStateSetAdvancedMode)			moved	crates/rt-nvn/src/state_objects.rs::set_advanced_mode	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnBlendStateSetAdvancedOverlap)			moved	crates/rt-nvn/src/state_objects.rs::set_advanced_overlap	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnBlendStateSetAdvancedPremultipliedSrc)			moved	crates/rt-nvn/src/state_objects.rs::set_advanced_premultiplied_src	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnBlendStateSetBlendEquation)			moved	crates/rt-nvn/src/state_objects.rs::set_equation	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnBlendStateSetBlendFunc)			moved	crates/rt-nvn/src/state_objects.rs::set_func	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnBlendStateSetBlendTarget)			moved	crates/rt-nvn/src/state_objects.rs::set_target	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnBlendStateSetDefaults)			moved	crates/rt-nvn/src/state_objects.rs::set_defaults	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnChannelMaskStateGetChannelMask)			moved	crates/rt-nvn/src/state_objects.rs::get	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnChannelMaskStateSetChannelMask)			moved	crates/rt-nvn/src/state_objects.rs::set	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnChannelMaskStateSetDefaults)			moved	crates/rt-nvn/src/state_objects.rs::set_defaults	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnColorStateGetAlphaTest)			moved	crates/rt-nvn/src/state_objects.rs::get_alpha_test	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnColorStateGetBlendEnable)			moved	crates/rt-nvn/src/state_objects.rs::get_blend_enable	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnColorStateGetLogicOp)			moved	crates/rt-nvn/src/state_objects.rs::get_logic_op	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnColorStateSetAlphaTest)			moved	crates/rt-nvn/src/state_objects.rs::set_alpha_test	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnColorStateSetBlendEnable)			moved	crates/rt-nvn/src/state_objects.rs::set_blend_enable	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnColorStateSetDefaults)			moved	crates/rt-nvn/src/state_objects.rs::set_defaults	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnColorStateSetLogicOp)			moved	crates/rt-nvn/src/state_objects.rs::set_logic_op	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBarrier)			moved	crates/rt-nvn/src/record/settings.rs::barrier	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBeginTransformFeedback)			moved	crates/rt-nvn/src/record/draws.rs::begin_transform_feedback	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindBlendState)			moved	crates/rt-nvn/src/record/binds.rs::bind_blend_state	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindChannelMaskState)			moved	crates/rt-nvn/src/record/binds.rs::bind_channel_mask_state	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindColorState)			moved	crates/rt-nvn/src/record/binds.rs::bind_color_state	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindDepthStencilState)			moved	crates/rt-nvn/src/record/binds.rs::bind_depth_stencil_state	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindImage)			moved	crates/rt-nvn/src/record/binds.rs::bind_image	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindImages)			moved	crates/rt-nvn/src/record/binds.rs::bind_images	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindMultisampleState)			moved	crates/rt-nvn/src/record/binds.rs::bind_multisample_state	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindPolygonState)			moved	crates/rt-nvn/src/record/binds.rs::bind_polygon_state	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindProgram)			moved	crates/rt-nvn/src/record/binds.rs::bind_program	tests/test_nvn_old_c.py::NvnOldC.test_programs	
+function	NVN(nvnCommandBufferBindSeparateSampler)			moved	crates/rt-nvn/src/record/binds.rs::bind_separate_sampler	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindSeparateSamplers)			moved	crates/rt-nvn/src/record/binds.rs::bind_separate_samplers	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindSeparateTexture)			moved	crates/rt-nvn/src/record/binds.rs::bind_separate_texture	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindSeparateTextures)			moved	crates/rt-nvn/src/record/binds.rs::bind_separate_textures	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindStorageBuffer)			moved	crates/rt-nvn/src/record/binds.rs::bind_storage_buffer	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindStorageBuffers)			moved	crates/rt-nvn/src/record/binds.rs::bind_storage_buffers	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindTexture)			moved	crates/rt-nvn/src/record/binds.rs::bind_texture	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindTextures)			moved	crates/rt-nvn/src/record/binds.rs::bind_textures	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindTransformFeedbackBuffer)			moved	crates/rt-nvn/src/record/draws.rs::bind_transform_feedback_buffer	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindTransformFeedbackBuffers)			moved	crates/rt-nvn/src/record/draws.rs::bind_transform_feedback_buffers	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindUniformBuffer)			moved	crates/rt-nvn/src/record/binds.rs::bind_uniform_buffer	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindUniformBuffers)			moved	crates/rt-nvn/src/record/binds.rs::bind_uniform_buffers	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindVertexAttribState)			moved	crates/rt-nvn/src/record/binds.rs::bind_vertex_attrib_state	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindVertexBuffer)			moved	crates/rt-nvn/src/record/binds.rs::bind_vertex_buffer	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindVertexBuffers)			moved	crates/rt-nvn/src/record/binds.rs::bind_vertex_buffers	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferBindVertexStreamState)			moved	crates/rt-nvn/src/record/binds.rs::bind_vertex_stream_state	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferClearBuffer)			moved	crates/rt-nvn/src/record/targets.rs::clear_buffer	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferClearColor)			moved	crates/rt-nvn/src/record/targets.rs::clear_color	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferClearColori)			moved	crates/rt-nvn/src/record/targets.rs::clear_color_int	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferClearColorui)			moved	crates/rt-nvn/src/record/targets.rs::clear_color_uint	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferClearDepthStencil)			moved	crates/rt-nvn/src/record/targets.rs::clear_depth_stencil	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferCopyBufferToBuffer)			moved	crates/rt-nvn/src/record/targets.rs::copy_buffer_to_buffer	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferDiscardColor)			moved	crates/rt-nvn/src/record/targets.rs::discard_color	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferDiscardDepthStencil)			moved	crates/rt-nvn/src/record/targets.rs::discard_depth_stencil	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferDrawArrays)			moved	crates/rt-nvn/src/record/draws.rs::draw_arrays	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferDrawArraysIndirect)			moved	crates/rt-nvn/src/record/draws.rs::draw_arrays_indirect	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferDrawArraysInstanced)			moved	crates/rt-nvn/src/record/draws.rs::draw_arrays_instanced	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferDrawElements)			moved	crates/rt-nvn/src/record/draws.rs::draw_elements	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferDrawElementsBaseVertex)			moved	crates/rt-nvn/src/record/draws.rs::draw_elements_base_vertex	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferDrawElementsIndirect)			moved	crates/rt-nvn/src/record/draws.rs::draw_elements_indirect	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferDrawElementsInstanced)			moved	crates/rt-nvn/src/record/draws.rs::draw_elements_instanced	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferDrawTexture)			moved	crates/rt-nvn/src/record/targets.rs::draw_texture	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferDrawTransformFeedback)			moved	crates/rt-nvn/src/record/draws.rs::draw_transform_feedback	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferEndTransformFeedback)			moved	crates/rt-nvn/src/record/draws.rs::end_transform_feedback	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferFenceSync)			moved	crates/rt-nvn/src/record/sync.rs::fence_sync	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferMultiDrawArraysIndirectCount)			moved	crates/rt-nvn/src/record/draws.rs::multi_draw_arrays_indirect_count	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferMultiDrawElementsIndirectCount)			moved	crates/rt-nvn/src/record/draws.rs::multi_draw_elements_indirect_count	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferPauseTransformFeedback)			moved	crates/rt-nvn/src/record/draws.rs::pause_transform_feedback	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferReportCounter)			moved	crates/rt-nvn/src/record/sync.rs::report_counter	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferReportValue)			moved	crates/rt-nvn/src/record/sync.rs::report_value	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferResetCounter)			moved	crates/rt-nvn/src/record/sync.rs::reset_counter	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferResolveDepthBuffer)			moved	crates/rt-nvn/src/record/settings.rs::resolve_depth_buffer	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferRestoreZCullData)			moved	crates/rt-nvn/src/record/settings.rs::zcull_data	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferResumeTransformFeedback)			moved	crates/rt-nvn/src/record/draws.rs::resume_transform_feedback	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSaveZCullData)			moved	crates/rt-nvn/src/record/settings.rs::zcull_data	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetAlphaRef)			moved	crates/rt-nvn/src/record/settings.rs::set_alpha_ref	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetBlendColor)			moved	crates/rt-nvn/src/record/settings.rs::set_blend_color	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetConservativeRasterEnable)			moved	crates/rt-nvn/src/record/settings.rs::set_conservative_raster_enable	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetCopyImageStride)			moved	crates/rt-nvn/src/record/targets.rs::set_copy_image_stride	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetCopyRowStride)			moved	crates/rt-nvn/src/record/targets.rs::set_copy_row_stride	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetDepthClamp)			moved	crates/rt-nvn/src/record/settings.rs::set_depth_clamp	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetDepthRange)			moved	crates/rt-nvn/src/record/settings.rs::set_depth_range	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetDepthRanges)			moved	crates/rt-nvn/src/record/settings.rs::set_depth_ranges	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetLineWidth)			moved	crates/rt-nvn/src/record/settings.rs::set_line_width	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetPatchSize)			moved	crates/rt-nvn/src/record/settings.rs::set_patch_size	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetPointSize)			moved	crates/rt-nvn/src/record/settings.rs::set_point_size	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetPolygonOffsetClamp)			moved	crates/rt-nvn/src/record/settings.rs::set_polygon_offset_clamp	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetPrimitiveRestart)			moved	crates/rt-nvn/src/record/settings.rs::set_primitive_restart	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetRasterizerDiscard)			moved	crates/rt-nvn/src/record/settings.rs::set_rasterizer_discard	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetRenderEnable)			moved	crates/rt-nvn/src/record/settings.rs::set_render_enable	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetRenderEnableConditional)			moved	crates/rt-nvn/src/record/settings.rs::set_render_enable_conditional	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetSampleMask)			moved	crates/rt-nvn/src/record/settings.rs::set_sample_mask	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetSamplerPool)			moved	crates/rt-nvn/src/record/settings.rs::set_sampler_pool	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetScissor)			moved	crates/rt-nvn/src/record/settings.rs::set_scissor	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetScissors)			moved	crates/rt-nvn/src/record/settings.rs::set_scissors	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetStencilMask)			moved	crates/rt-nvn/src/record/settings.rs::set_stencil_mask	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetStencilRef)			moved	crates/rt-nvn/src/record/settings.rs::set_stencil_ref	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetStencilValueMask)			moved	crates/rt-nvn/src/record/settings.rs::set_stencil_value_mask	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetTexturePool)			moved	crates/rt-nvn/src/record/settings.rs::set_texture_pool	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetTiledCacheAction)			moved	crates/rt-nvn/src/record/settings.rs::set_tiled_cache_action	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetTiledCacheTileSize)			moved	crates/rt-nvn/src/record/settings.rs::set_tiled_cache_tile_size	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetViewport)			moved	crates/rt-nvn/src/record/settings.rs::set_viewport	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetViewportSwizzles)			moved	crates/rt-nvn/src/record/settings.rs::set_viewport_swizzles	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetViewports)			moved	crates/rt-nvn/src/record/settings.rs::set_viewports	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSignalEvent)			moved	crates/rt-nvn/src/record/sync.rs::signal_event	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferUpdateUniformBuffer)			moved	crates/rt-nvn/src/record/targets.rs::update_uniform_buffer	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferWaitEvent)			moved	crates/rt-nvn/src/record/sync.rs::wait_event	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferWaitSync)			moved	crates/rt-nvn/src/record/sync.rs::wait_sync	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnDepthStencilStateGetDepthFunc)			moved	crates/rt-nvn/src/state_objects.rs::get_depth_func	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnDepthStencilStateGetDepthTestEnable)			moved	crates/rt-nvn/src/state_objects.rs::get_depth_test	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnDepthStencilStateGetDepthWriteEnable)			moved	crates/rt-nvn/src/state_objects.rs::get_depth_write	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnDepthStencilStateGetStencilFunc)			moved	crates/rt-nvn/src/state_objects.rs::get_stencil_func	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnDepthStencilStateGetStencilOp)			moved	crates/rt-nvn/src/state_objects.rs::get_stencil_op	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnDepthStencilStateGetStencilTestEnable)			moved	crates/rt-nvn/src/state_objects.rs::get_stencil_test	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnDepthStencilStateSetDefaults)			moved	crates/rt-nvn/src/state_objects.rs::set_defaults	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnDepthStencilStateSetDepthFunc)			moved	crates/rt-nvn/src/state_objects.rs::set_depth_func	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnDepthStencilStateSetDepthTestEnable)			moved	crates/rt-nvn/src/state_objects.rs::set_depth_test	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnDepthStencilStateSetDepthWriteEnable)			moved	crates/rt-nvn/src/state_objects.rs::set_depth_write	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnDepthStencilStateSetStencilFunc)			moved	crates/rt-nvn/src/state_objects.rs::set_stencil_func	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnDepthStencilStateSetStencilOp)			moved	crates/rt-nvn/src/state_objects.rs::set_stencil_op	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnDepthStencilStateSetStencilTestEnable)			moved	crates/rt-nvn/src/state_objects.rs::set_stencil_test	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnMultisampleStateGetAlphaToCoverageDither)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::get_alpha_to_coverage_dither, which a macro makes
+function	NVN(nvnMultisampleStateGetAlphaToCoverageEnable)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::get_alpha_to_coverage, which a macro makes
+function	NVN(nvnMultisampleStateGetCoverageModulationMode)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::get_coverage_modulation, which a macro makes
+function	NVN(nvnMultisampleStateGetCoverageToColorEnable)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::get_coverage_to_color, which a macro makes
+function	NVN(nvnMultisampleStateGetCoverageToColorOutput)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::get_coverage_to_color_output, which a macro makes
+function	NVN(nvnMultisampleStateGetMultisampleEnable)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::get_enable, which a macro makes
+function	NVN(nvnMultisampleStateGetRasterSamples)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::get_raster_samples, which a macro makes
+function	NVN(nvnMultisampleStateGetSampleLocationsEnable)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::get_sample_locations, which a macro makes
+function	NVN(nvnMultisampleStateGetSampleLocationsGridEnable)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::get_sample_locations_grid, which a macro makes
+function	NVN(nvnMultisampleStateGetSamples)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::get_samples, which a macro makes
+function	NVN(nvnMultisampleStateSetAlphaToCoverageDither)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::set_alpha_to_coverage_dither, which a macro makes
+function	NVN(nvnMultisampleStateSetAlphaToCoverageEnable)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::set_alpha_to_coverage, which a macro makes
+function	NVN(nvnMultisampleStateSetCoverageModulationMode)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::set_coverage_modulation, which a macro makes
+function	NVN(nvnMultisampleStateSetCoverageToColorEnable)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::set_coverage_to_color, which a macro makes
+function	NVN(nvnMultisampleStateSetCoverageToColorOutput)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::set_coverage_to_color_output, which a macro makes
+function	NVN(nvnMultisampleStateSetDefaults)			moved	crates/rt-nvn/src/state_objects.rs::set_defaults	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnMultisampleStateSetMultisampleEnable)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::set_enable, which a macro makes
+function	NVN(nvnMultisampleStateSetRasterSamples)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::set_raster_samples, which a macro makes
+function	NVN(nvnMultisampleStateSetSampleLocations)			moved	crates/rt-nvn/src/state_objects.rs::set_locations	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnMultisampleStateSetSampleLocationsEnable)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::set_sample_locations, which a macro makes
+function	NVN(nvnMultisampleStateSetSampleLocationsGridEnable)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::set_sample_locations_grid, which a macro makes
+function	NVN(nvnMultisampleStateSetSamples)			gone			replaced by crates/rt-nvn/src/state_objects.rs multisample::set_samples, which a macro makes
+function	NVN(nvnPolygonStateGetCullFace)			moved	crates/rt-nvn/src/state_objects.rs::get_cull_face	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnPolygonStateGetFrontFace)			moved	crates/rt-nvn/src/state_objects.rs::get_front_face	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnPolygonStateGetPolygonMode)			moved	crates/rt-nvn/src/state_objects.rs::get_mode	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnPolygonStateGetPolygonOffsetEnables)			moved	crates/rt-nvn/src/state_objects.rs::get_offset_enables	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnPolygonStateSetCullFace)			moved	crates/rt-nvn/src/state_objects.rs::set_cull_face	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnPolygonStateSetDefaults)			moved	crates/rt-nvn/src/state_objects.rs::set_defaults	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnPolygonStateSetFrontFace)			moved	crates/rt-nvn/src/state_objects.rs::set_front_face	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnPolygonStateSetPolygonMode)			moved	crates/rt-nvn/src/state_objects.rs::set_mode	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnPolygonStateSetPolygonOffsetEnables)			moved	crates/rt-nvn/src/state_objects.rs::set_offset_enables	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnVertexAttribStateGetFormat)			moved	crates/rt-nvn/src/state_objects.rs::get_format	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnVertexAttribStateGetStreamIndex)			moved	crates/rt-nvn/src/state_objects.rs::get_stream	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnVertexAttribStateSetDefaults)			moved	crates/rt-nvn/src/state_objects.rs::set_defaults	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnVertexAttribStateSetFormat)			moved	crates/rt-nvn/src/state_objects.rs::set_format	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnVertexAttribStateSetStreamIndex)			moved	crates/rt-nvn/src/state_objects.rs::set_stream	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnVertexStreamStateGetDivisor)			moved	crates/rt-nvn/src/state_objects.rs::get_divisor	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnVertexStreamStateGetStride)			moved	crates/rt-nvn/src/state_objects.rs::get_stride	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnVertexStreamStateSetDefaults)			moved	crates/rt-nvn/src/state_objects.rs::set_defaults	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnVertexStreamStateSetDivisor)			moved	crates/rt-nvn/src/state_objects.rs::set_divisor	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnVertexStreamStateSetStride)			moved	crates/rt-nvn/src/state_objects.rs::set_stride	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnCommandBufferBindTexturesDeferred)			moved	crates/rt-nvn/src/record/binds.rs::bind_textures_deferred	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnCommandBufferDrawMeshTasks)			moved	crates/rt-nvn/src/record/nvn2.rs::draw_mesh_tasks	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnCommandBufferDrawMeshTasksIndirect)			moved	crates/rt-nvn/src/record/nvn2.rs::draw_mesh_tasks_indirect	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnCommandBufferPushComputeConstants)			moved	crates/rt-nvn/src/record/nvn2.rs::push_compute_constants	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnCommandBufferPushGraphicsConstants)			moved	crates/rt-nvn/src/record/nvn2.rs::push_graphics_constants	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnCommandBufferSetColorReductionEnable)			moved	crates/rt-nvn/src/record/nvn2.rs::compression_enable	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnCommandBufferSetColorReductionThresholds)			moved	crates/rt-nvn/src/record/nvn2.rs::compression_thresholds	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnCommandBufferSetComputeOverlapMode)			moved	crates/rt-nvn/src/record/nvn2.rs::set_compute_overlap_mode	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnCommandBufferSetGeometryProcessingMode)			moved	crates/rt-nvn/src/record/nvn2.rs::set_geometry_processing_mode	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnCommandBufferSetRecordingMode)			moved	crates/rt-nvn/src/record/nvn2.rs::set_recording_mode	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnCommandBufferSetStencilCullCriteria)			moved	crates/rt-nvn/src/record/nvn2.rs::set_stencil_cull_criteria	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnCommandBufferSetZCullZF32CompressionEnable)			moved	crates/rt-nvn/src/record/nvn2.rs::compression_enable	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssNetworkBuilderGetOptimalSettings)			moved	crates/rt-nvn/src/record/nvn2.rs::builder_get_optimal_settings	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssNetworkBuilderGetStorageSize)			moved	crates/rt-nvn/src/record/nvn2.rs::builder_get_storage_size	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssNetworkBuilderSetDefaults)			moved	crates/rt-nvn/src/record/nvn2.rs::builder_set_defaults	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssNetworkBuilderSetDevice)			moved	crates/rt-nvn/src/record/nvn2.rs::builder_set_device	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssNetworkBuilderSetFlags)			moved	crates/rt-nvn/src/record/nvn2.rs::builder_set_flags	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssNetworkBuilderSetMaxEvaluationEntries)			moved	crates/rt-nvn/src/record/nvn2.rs::builder_set_max_evaluation_entries	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssNetworkBuilderSetMethod)			moved	crates/rt-nvn/src/record/nvn2.rs::builder_set_method	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssNetworkBuilderSetOutputResolution)			moved	crates/rt-nvn/src/record/nvn2.rs::builder_set_output_resolution	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssNetworkBuilderSetPreset)			moved	crates/rt-nvn/src/record/nvn2.rs::builder_set_preset	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssNetworkBuilderSetStorage)			moved	crates/rt-nvn/src/record/nvn2.rs::builder_set_storage	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssNetworkBuilderSetTextureIDs)			moved	crates/rt-nvn/src/record/nvn2.rs::builder_set_texture_ids	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssNetworkFinalize)			moved	crates/rt-nvn/src/record/nvn2.rs::network_finalize	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssNetworkInitialize)			moved	crates/rt-nvn/src/record/nvn2.rs::network_initialize	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssNetworkResize)			moved	crates/rt-nvn/src/record/nvn2.rs::network_resize	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetBiasCurrentColorMask)			moved	crates/rt-nvn/src/record/nvn2.rs::set_texture	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetBiasCurrentColorSubrectangleBase)			moved	crates/rt-nvn/src/record/nvn2.rs::set_base	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetDefaults)			moved	crates/rt-nvn/src/record/nvn2.rs::parameters_set_defaults	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetDepth)			moved	crates/rt-nvn/src/record/nvn2.rs::set_texture	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetDepthSubrectangleBase)			moved	crates/rt-nvn/src/record/nvn2.rs::set_base	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetEvaluationIndex)			moved	crates/rt-nvn/src/record/nvn2.rs::set_evaluation_index	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetExposureTexture)			moved	crates/rt-nvn/src/record/nvn2.rs::set_texture	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetHistoryReset)			moved	crates/rt-nvn/src/record/nvn2.rs::set_history_reset	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetInputColor)			moved	crates/rt-nvn/src/record/nvn2.rs::set_texture	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetInputColorSubrectangleBase)			moved	crates/rt-nvn/src/record/nvn2.rs::set_base	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetInputSubrectangleSize)			moved	crates/rt-nvn/src/record/nvn2.rs::set_input_size	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetJitterOffset)			moved	crates/rt-nvn/src/record/nvn2.rs::set_jitter	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetMotionVectorScale)			moved	crates/rt-nvn/src/record/nvn2.rs::set_motion_scale	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetMotionVectorSubrectangleBase)			moved	crates/rt-nvn/src/record/nvn2.rs::set_base	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetMotionVectors)			moved	crates/rt-nvn/src/record/nvn2.rs::set_texture	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetOutputColor)			moved	crates/rt-nvn/src/record/nvn2.rs::set_texture	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetOutputSubrectangleBase)			moved	crates/rt-nvn/src/record/nvn2.rs::set_base	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnDlssParametersSetPreExposure)			moved	crates/rt-nvn/src/record/nvn2.rs::set_pre_exposure	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	b2t_need			moved	crates/rt-nvn/src/record/targets.rs::place_mirrored	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	bind_handles			moved	crates/rt-nvn/src/record/binds.rs::bind_handles	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	bind_state			moved	crates/rt-nvn/src/record/binds.rs::bind_state	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	copy_span			moved	crates/rt-nvn/src/record/targets.rs::copy_span	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	copy_view			moved	crates/rt-nvn/src/record/targets.rs::set_view	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	dlss_ceil_div			moved	crates/rt-nvn/src/record/nvn2.rs::builder_get_optimal_settings	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	dlss_factor			moved	crates/rt-nvn/src/record/nvn2.rs::factor	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	dlss_set_tex			moved	crates/rt-nvn/src/record/nvn2.rs::set_texture	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	nvn_mesh_recorded			moved	crates/rt-nvn/src/record/nvn2.rs::pn_nvn_rec_meshes	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	nvn_note_recorded_cmd_sync			moved	crates/rt-nvn/src/record/sync.rs::pn_nvn_rec_note_waits	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	nvn_recorded_cmd_sync			moved	crates/rt-nvn/src/record/sync.rs::pn_nvn_rec_waits	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	push_const			moved	crates/rt-nvn/src/record/nvn2.rs::push_constants	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	rec			moved	crates/rt-nvn/src/record/mod.rs::record	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	rec_downsample			moved	crates/rt-nvn/src/record/targets.rs::pn_nvn_rec_downsample	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	rec_draw			moved	crates/rt-nvn/src/record/draws.rs::draw	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	rec_draw_idx			moved	crates/rt-nvn/src/record/draws.rs::draw_indexed	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	ssbo_slot_check			moved	crates/rt-nvn/src/record/binds.rs::bind_storage_buffer	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	tex_snap			moved	crates/rt-nvn/src/record/targets.rs::copied	tests/test_nvn_old_c.py::NvnOldC.test_record	
+branch	if (DM_GAME_RENDER_COND)	NVN(nvnCommandBufferSetRenderEnable)		moved	crates/rt-nvn/src/record/settings.rs::set_render_enable	tests/test_nvn_old_c.py::NvnOldC.test_record	
+branch	if (DM_GAME_RENDER_COND)	NVN(nvnCommandBufferSetRenderEnableConditional)		moved	crates/rt-nvn/src/record/settings.rs::set_render_enable_conditional	tests/test_nvn_old_c.py::NvnOldC.test_record	

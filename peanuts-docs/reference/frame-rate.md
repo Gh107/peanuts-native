@@ -141,7 +141,7 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 
 - **Symptom:** a game's dynamic resolution never lowers the resolution though the GPU is the bottleneck; its own debug output reads 0 ms of GPU time.
 - **Cause:** the game times its GPU work with two `nvnCommandBufferReportValue` reports 16 bytes apart and subtracts the 64-bit words at +8, which on hardware hold the GPU time of the report. The host wrote only the 32-bit value at +0, so both words read the same.
-- **Fix:** `DM_NVN_REPORT_VALUE_TS=1` (off by default, for a game option): a value report also records a timestamp counter report at the same address, then the value over its first 4 bytes (`engine/gfx/nvn/nvn_record.c`, `crates/rt-scheduler/src/gpu_timestamps.rs`). Off by default because a game that packs value reports 4 bytes apart would have the next word overwritten.
+- **Fix:** `DM_NVN_REPORT_VALUE_TS=1` (off by default, for a game option): a value report also records a timestamp counter report at the same address, then the value over its first 4 bytes (`crates/rt-nvn/src/record/sync.rs` `report_value`, `crates/rt-scheduler/src/gpu_timestamps.rs`). Off by default because a game that packs value reports 4 bytes apart would have the next word overwritten.
 - **Found on:** DOOM Eternal (`0100B1A00D8CE000`, 1.15): with the switch it reads 31 to 33 ms in heavy gameplay on an Adreno 740 and drops to its 0.49 resolution floor.
 
 ### Raw NVN timestamp units

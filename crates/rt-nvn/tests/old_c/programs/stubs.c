@@ -21,7 +21,7 @@ static uint64_t section_at(const void *p) { const uint8_t *b = p; return !p ? 20
 static int area_of(uint64_t a) { return a == (uintptr_t)big ? AREAS : a >= (uintptr_t)areas && a < (uintptr_t)(areas + AREAS) ? (int)((a - (uintptr_t)areas) / AREA) : -1; }
 static uint64_t data_at(uint64_t a) { return a ? (uint64_t)(int64_t)area_of(a) : 4000; }
 
-static void LOG(const char *format, ...) { char line[300]; va_list args; va_start(args, format); vsnprintf(line, sizeof line, format, args); va_end(args); mix(line, strlen(line)); }
+#define LOG(fmt, ...) fprintf(stderr, "[dm] " fmt "\n", ##__VA_ARGS__)   // as dm.h: the Rust part writes its lines there itself
 #define ONCE_LOG(...) do { static int once_; if (!once_++) LOG("[nvn] " __VA_ARGS__); } while (0)
 #define OLOG(...) ((void)0)
 #define NVN(name, ret, ...) static ret h_##name(__VA_ARGS__)
@@ -42,6 +42,15 @@ int gpb_addr(uint64_t a, uint64_t n, void **buf, uint64_t *off) { (void)buf; (vo
 int nvn_shader_code_readable(uint64_t a, uint64_t n) { int i = area_of(a); num(7); num(n); return i >= 0 && shader_pool[i]; }
 
 // a command buffer of one record
+#ifdef NEW
+#include "rust_calls.h"
+static int none_on(PnNvnRecSwitch which) { (void)which; return 0; }
+static void h_nvnCommandBufferBindProgram(NVNcommandBuffer *none, const NVNprogram *p, int stages) {
+    static const PnNvnRecHost host = {RUST_NONE, .switch_ = none_on}; pn_nvn_rec_setup(&host);   // (the first one counts)
+    cmd_t c = {.recording = 1, .cur = (uint8_t *)record, .end = (uint8_t *)(record + 64)}; memset(record, 0xaa, sizeof record);
+    RUST(nvnCommandBufferBindProgram)((NVNcommandBuffer *)&c, p, stages); op_hdr h; memcpy(&h, record, sizeof h); num(h.op); num(h.size - 8);
+}
+#endif
 #define SNAP_OFF(T) ((sizeof(T) + 7) & ~(size_t)7)
 #define REC(c, OP, T) ((T *)rec((c), (OP), sizeof(T)))
 static void *rec(NVNcommandBuffer *c, uint32_t op, size_t payload) { (void)c; num(op); num(payload); memset(record, 0, sizeof record); return record + 1; }

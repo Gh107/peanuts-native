@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // What the game's GPU timestamps hold: their unit, and which time a report records (engine/gfx/vk_android/vka_exec.c
-// `seg_ts`, engine/gfx/nvn/nvn_record.c).
+// `seg_ts`, rt-nvn record/sync.rs).
 //
 // On hardware a counter report (nvnCommandBufferReportCounter, TIMESTAMP / TIMESTAMP_TOP) is written when the GPU reaches it,
 // so two reports of one submission bracket the GPU work between them. Per segment, each report gets the GPU time of its

@@ -13,7 +13,7 @@ static __thread PnNvnShpAnswer t_shp[PN_NVN_SHP_ANSWERS];
 int nvn_shader_code_readable(uint64_t a, uint64_t n) { return pn_nvn_shp_holds(t_shp, a, n) && !dm_guest_unmapped((uintptr_t)a, n); }   // (the host reads program code there on the CPU: keys_hash, vka_shader.c shdump)
 int shp_skip(int k, uint64_t a, uint64_t n) { return pn_nvn_shp_use(t_shp, k, a, n, NULL) == PnNvnShpUse_Address; }   // a program-address use: nothing is placed for it
 int shp_data(int k, uint64_t a, uint64_t n) { return pn_nvn_shp_use(t_shp, k, a, n, NULL) == PnNvnShpUse_Data; }   // a data use the caller places for
-// A command recorded with an address (nvn_record.c): with the table on, a data use in a shader-code pool is placed
+// A command recorded with an address (crates/rt-nvn/src/record/): with the table on, a data use in a shader-code pool is placed
 void shp_bind_slow(int k, uint64_t a, uint64_t n) {
     PnNvnShpRange r;
     if (pn_nvn_shp_use(t_shp, k, a, n, &r) == PnNvnShpUse_Data) gpb_pool_need((const void *)(uintptr_t)r.at, r.size, "a command naming an address in a shader-code pool");
