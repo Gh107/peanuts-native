@@ -7,12 +7,16 @@
 //! level), a pair of frames is compared once ([`Plan::compare`]: motion and weights, from the coarsest level to the finest, in
 //! both directions), and each generated frame is one more pass ([`Plan::generate`]).
 
+use crate::dxbc::ComputeShader;
+use crate::pyramid_spv::{PYRAMID_GROUP, PYRAMID_SHARED, PYRAMID_SPV};
+
 /// What a pass reads where its program has a binding and there is nothing to read: zeros.
 pub const NOTHING: u32 = u32::MAX;
 /// The image a generated frame goes to.
 pub const OUTPUT: u32 = u32::MAX - 1;
 
-const PYRAMID: u32 = 401;
+/// The first program, the only one with groups of more than 256 threads: it has 1024.
+pub const PYRAMID: u32 = 401;
 const PYRAMID_TAIL: u32 = 402;
 const MERGE: u32 = 403;
 const GENERATE: u32 = 404;
@@ -489,4 +493,15 @@ impl AutoFlow {
 pub fn flow_for(size: [u32; 2], flow_percent: u32) -> u32 {
     let short = size[0].min(size[1]).max(1);
     flow_percent.max((SMALLEST * 100).div_ceil(short)).min(100)
+}
+
+/// The first program for a GPU whose groups hold fewer threads than the original's: `shaders/pyramid.comp`, adapted from
+/// LSFG4-VK, with the original's bindings and, on the same GPU, its picture bit for bit.
+pub fn with_small_groups(original: ComputeShader) -> ComputeShader {
+    ComputeShader {
+        words: PYRAMID_SPV.to_vec(),
+        group: PYRAMID_GROUP,
+        shared: PYRAMID_SHARED,
+        ..original
+    }
 }

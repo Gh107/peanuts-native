@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// The first program of LSFG 4 for a GPU whose compute groups hold fewer than the 1024 threads of the original: a pyramid
+// of a game frame, each level the mean of four texels of the one before.
+//
+// Adapted from src/pyramid.comp of LSFG4-VK by AreChen (https://github.com/AreChen/LSFG4-VK, commit f77fa3d,
+// GPL-3.0-only): the group of 16 x 16 threads, each with 4 x 4 texels of the finest level before the first barrier, and
+// the four rounds after it are that file's. Changed on 2026-12-23: the original program's own bindings and order of
+// adding up, no copy of the frame, no bounds check, colours without alpha, no extension.
+//
+//   glslc --target-env=vulkan1.1 -O -mfmt=num pyramid.comp -o -      (the words in src/pyramid_spv.rs)
+#version 450
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(set = 0, binding = 0, std140) uniform Constants {
+    uvec2 origin;
+    uint alpha, hdr;      // 0: the frame is what the screen shows
+    float inverse_scale;  // the frame's texels per texel of the finest level
+} c;
+layout(set = 0, binding = 1) uniform sampler edge;
+layout(set = 0, binding = 2) uniform texture2D frame;
+// binding 3 is the original's copy of the frame, which nobody reads
+layout(set = 0, binding = 4) uniform writeonly image2D level0;
+layout(set = 0, binding = 5) uniform writeonly image2D level1;
+layout(set = 0, binding = 6) uniform writeonly image2D level2;
+layout(set = 0, binding = 7) uniform writeonly image2D level3;
+layout(set = 0, binding = 8) uniform writeonly image2D level4;
+layout(set = 0, binding = 9) uniform writeonly image2D level5;
+layout(set = 0, binding = 10) uniform writeonly image2D level6;
+
+const uint SIDE = 16u;
+shared vec3 means[SIDE * SIDE];
+
+vec3 picture(ivec2 at, vec2 size) {
+    vec2 uv = (vec2(at) + 0.5) * c.inverse_scale / size;
+    vec3 v = textureLod(sampler2D(frame, edge), uv, 0.0).rgb;
+    imageStore(level0, at, vec4(v, 0.0));
+    return v;
+}
+
+// the mean of this thread's texel and the three `apart` threads further on
+vec3 mean(uvec2 at, uint apart) {
+    uint i = at.y * SIDE + at.x;
+    return 0.25 * (means[i] + means[i + apart] + means[i + apart * SIDE] + means[i + apart * SIDE + apart]);
+}
+
+void main() {
+    vec2 size = vec2(textureSize(sampler2D(frame, edge), 0));
+    ivec2 thread = ivec2(gl_GlobalInvocationID.xy);
+    uvec2 own = gl_LocalInvocationID.xy;
+    uint slot = own.y * SIDE + own.x;
+
+    vec3 sum = vec3(0.0);
+    for (int n = 0; n < 4; n++) {
+        ivec2 half_at = thread * 2 + ivec2(n & 1, n >> 1);
+        ivec2 at = half_at * 2;
+        // added up in the original's order: means of 8-bit texels often lie on the edge between two of them
+        vec3 v = picture(at, size) + picture(at + ivec2(1, 0), size);
+        v = 0.25 * (v + picture(at + ivec2(1, 1), size) + picture(at + ivec2(0, 1), size));
+        imageStore(level1, half_at, vec4(v, 0.0));
+        sum += v;
+    }
+    means[slot] = 0.25 * sum;
+    imageStore(level2, thread, vec4(means[slot], 0.0));
+
+    for (uint level = 3u; level <= 6u; level++) {
+        barrier();
+        uint apart = 1u << (level - 3u);
+        if (any(notEqual(own % (2u * apart), uvec2(0u)))) continue;
+        vec3 v = mean(own, apart);
+        means[slot] = v;
+        ivec2 at = thread >> int(level - 2u);
+        if (level == 3u) imageStore(level3, at, vec4(v, 0.0));
+        if (level == 4u) imageStore(level4, at, vec4(v, 0.0));
+        if (level == 5u) imageStore(level5, at, vec4(v, 0.0));
+        if (level == 6u) imageStore(level6, at, vec4(v, 0.0));
+    }
+}

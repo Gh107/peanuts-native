@@ -197,3 +197,40 @@ fn a_step_that_was_too_much_is_tried_again_later_and_later() {
     assert_eq!(auto.percent(), 25);
     assert!(!auto.measured(at(2.0), frame, frame * 1.2));
 }
+
+#[test]
+fn the_small_first_programs_words_are_its_sources() {
+    use sha2::{Digest, Sha256};
+    let source = include_str!("../shaders/pyramid.comp").replace('\r', "");
+    let hash: String = Sha256::digest(source.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        hash,
+        rt_framegen::pyramid_spv::PYRAMID_SOURCE,
+        "shaders/pyramid.comp changed: make the words in src/pyramid_spv.rs again (its header says how)"
+    );
+}
+
+#[test]
+fn the_small_first_program_binds_what_the_original_does() {
+    use rt_framegen::pyramid_spv::{PYRAMID_GROUP, PYRAMID_SPV};
+    let (mut bindings, mut group) = (Vec::new(), None);
+    let mut at = 5;
+    while at < PYRAMID_SPV.len() {
+        let (op, length) = (PYRAMID_SPV[at] & 0xffff, (PYRAMID_SPV[at] >> 16) as usize);
+        let words = &PYRAMID_SPV[at + 1..at + length];
+        match (op, words) {
+            (71, [_, 33, slot]) => bindings.push(*slot),
+            (71, [_, 34, set]) => assert_eq!(*set, 0),
+            (16, [_, 17, x, y, z]) => group = Some([*x, *y, *z]),
+            _ => {}
+        }
+        at += length;
+    }
+    // constants, sampler, texture and eight images, less the copy of the frame nobody reads
+    bindings.sort_unstable();
+    assert_eq!(bindings, [0, 1, 2, 4, 5, 6, 7, 8, 9, 10]);
+    assert_eq!(group, Some(PYRAMID_GROUP));
+}

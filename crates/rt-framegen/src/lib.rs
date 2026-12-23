@@ -15,6 +15,8 @@ pub mod lossless_pe;
 /// cbindgen:ignore
 pub mod lsfg4;
 pub mod pacer;
+/// cbindgen:ignore
+pub mod pyramid_spv;
 pub mod readiness;
 pub mod slab;
 

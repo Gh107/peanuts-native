@@ -6,6 +6,7 @@
 use super::vk::*;
 use super::{Gpu, PnVkbFgDevice};
 use rt_framegen::dxbc::{Binding, BindingKind, ComputeShader, tokens, translate};
+use rt_framegen::lsfg4::{PYRAMID, with_small_groups};
 use rt_framegen::{PN_LSFG4_FIRST, PN_LSFG4_PROGRAMS};
 use std::ptr::null;
 
@@ -28,8 +29,12 @@ pub fn translated(
     for (id, program) in (PN_LSFG4_FIRST..).zip(programs) {
         let bad = |e: String| format!("program {id} of LSFG 4: {e}");
         let words = tokens(program).ok_or_else(|| bad("damaged".into()))?;
-        let s = translate(&words, dev.halves).map_err(|e| bad(e.to_string()))?;
-        let threads = s.group.iter().fold(1, |n: u32, &g| n.saturating_mul(g));
+        let count = |s: &ComputeShader| s.group.iter().fold(1, |n: u32, &g| n.saturating_mul(g));
+        let mut s = translate(&words, dev.halves).map_err(|e| bad(e.to_string()))?;
+        if id == PYRAMID && count(&s) > dev.group_threads {
+            s = with_small_groups(s);
+        }
+        let threads = count(&s);
         let images = s.bindings.iter().filter(|b| b.kind == BindingKind::Image);
         for (what, needs, has) in [
             ("threads in a compute group", threads, dev.group_threads),
