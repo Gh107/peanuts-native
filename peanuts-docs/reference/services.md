@@ -83,8 +83,15 @@ Most service calls can be found before they crash, before the first boot or the 
 
 - **Symptom:** `nn::diag` abort with Result `0xe15` (`sm`, not registered) under `nn::friends::GetPlayHistoryRegistrationKey`, right after `[RED] sf: the game connects to service friend:u itself, which the host does not serve`, within a second of the first frames.
 - **Cause:** the overload without the `Uid` (`EPNS0_26PlayHistoryRegistrationKeyEb`), which the host did not take over: the SDK's `friends::detail::ipc::Initialize` opened `friend:u` itself.
-- **Fix:** `hle_friends.c` takes it over like the overload with a `Uid`, for the user the game starts with (`DM_USER`, else the first): a local key while a co-op node exists, else a failure, as the other friends calls that need the service do ([Account, friends, play data and Nintendo Account calls](#account-friends-play-data-and-nintendo-account-calls)).
+- **Fix:** `hle_friends.c` takes it over like the overload with a `Uid`, for the user the game starts with (`DM_USER`, else the first), and makes the same local key ([a failing key ends the game at start](#friendsgetplayhistoryregistrationkey-fails-without-a-co-op-node)).
 - **Found on:** Hotline Miami and Hotline Miami 2: Wrong Number, programs 1 and 2 of Hotline Miami Collection (SDK 12.3.3; both start and play past it).
+
+### `friends::GetPlayHistoryRegistrationKey` fails without a co-op node
+
+- **Symptom:** the game closes by itself within half a second of its start, with no crash and no `[RED]` line: `game asks to show an error (ErrorResultVariant)`, then `nnMain returned`, right after `>>> nnMain`.
+- **Cause:** the host made the play history key only while a co-op node exists (`DM_COOP`) and returned a failure otherwise. A console's friends service makes the key from local data, with no network, so a game may take a failure as fatal: this one asks for the key right after `account::GetUserId`, shows the error applet and leaves `nnMain` (`main+0x32364`).
+- **Fix:** `hle_friends.c` makes the local key with or without a node, in both overloads; the invalid `Uid` is still refused. `AddPlayHistory` still fails without a node.
+- **Found on:** Umamusume: Pretty Derby - Party Dash 1.0.5 (0100F9301B30C000, SDK 17.5.6): with the fix it boots and plays.
 
 ### SDK 6's `account::OpenPreselectedUser` returns a Result
 
