@@ -31,8 +31,10 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
+use std::hash::BuildHasherDefault;
 
 use crate::lifetime::{Fence, Lifetimes, PnResHandle};
+use crate::live_pools::AddressHasher;
 
 /// No view: its levels or layers are outside the image.
 pub const PN_MEM_SH_SHAPE_RANGE: u32 = 0;
@@ -96,20 +98,23 @@ struct Released {
 /// again is a new view anyway).
 const GONE_CAP: usize = 1 << 16;
 
+/// Keyed by an address or a Vulkan handle: looked up for each texture of each draw.
+type ByHandle<V> = HashMap<u64, V, BuildHasherDefault<AddressHasher>>;
+
 /// The shadow's state. One per process behind the C ABI; tests make their own.
 #[derive(Debug)]
 pub struct MemShadow {
     lt: Lifetimes<u64>,
-    images: HashMap<u64, PnResHandle>,
+    images: ByHandle<PnResHandle>,
     /// View key -> its handle and its image's key.
-    views: HashMap<u64, (PnResHandle, u64)>,
-    image_views: HashMap<u64, Vec<u64>>,
-    released: HashMap<u64, Released>,
+    views: ByHandle<(PnResHandle, u64)>,
+    image_views: ByHandle<Vec<u64>>,
+    released: ByHandle<Released>,
     /// View key -> its released image's key, the cache's retire fence and whether it is destroyed.
-    stale: HashMap<u64, (u64, Fence, bool)>,
+    stale: ByHandle<(u64, Fence, bool)>,
     gone: VecDeque<u64>,
     /// Guest storage address -> frame and why its GPU-written image was evicted.
-    dropped: HashMap<u64, (u64, u32)>,
+    dropped: ByHandle<(u64, u32)>,
     dropped_order: VecDeque<(u64, u64)>,
     /// Whether diagnostic archive (`dropped`, `dropped_order`) and diagnostic counters
     /// (`shape_misses`, `shape_of_released`, `gpu_dropped`, `gpu_remade`, `gpu_remade_soon`) are
@@ -123,13 +128,13 @@ impl Default for MemShadow {
     fn default() -> Self {
         Self {
             lt: Lifetimes::new(),
-            images: HashMap::new(),
-            views: HashMap::new(),
-            image_views: HashMap::new(),
-            released: HashMap::new(),
-            stale: HashMap::new(),
+            images: ByHandle::default(),
+            views: ByHandle::default(),
+            image_views: ByHandle::default(),
+            released: ByHandle::default(),
+            stale: ByHandle::default(),
             gone: VecDeque::new(),
-            dropped: HashMap::new(),
+            dropped: ByHandle::default(),
             dropped_order: VecDeque::new(),
             diag: true,
             ticks: 0,

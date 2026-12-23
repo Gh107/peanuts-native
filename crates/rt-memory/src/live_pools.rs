@@ -32,13 +32,15 @@ impl Hasher for AddressHasher {
     }
 
     fn write(&mut self, _: &[u8]) {
-        unreachable!("an address is a usize")
+        unreachable!("an address is a usize, a Vulkan handle a u64")
     }
 
     fn write_usize(&mut self, address: usize) {
-        self.0 = (address as u64)
-            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            .rotate_left(32);
+        self.write_u64(address as u64);
+    }
+
+    fn write_u64(&mut self, handle: u64) {
+        self.0 = handle.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(32);
     }
 }
 
