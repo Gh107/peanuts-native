@@ -37,13 +37,17 @@ typedef struct { int sType; const VkPresentTimesInfoGOOGLE *pNext; unsigned wait
     const int *pWaitSemaphores; unsigned swapchainCount; const int *pSwapchains; const uint32_t *pImageIndices; } VkPresentInfoKHR;
 static struct { int q, qmu, display_timing; } V = {1, 1, 1};
 static struct { int fence; } g_fr[1];
-static int g_sdone[1], g_swap, g_fg_on;
+static int g_sdone[1], g_swap, g_swap_mailbox, g_fg_on, g_fg_n, fg_grid_on;
+#define PRES_LIVE_BOOL(field, def) (field##_on)
+static int present_grid_on(void) { return 1; }
+static int present_trace_on(void) { return 0; }
 static uint64_t g_refresh_ns = 8437500, g_last_desired;
 static PnPanel g_panel;
 static PnPanelGrid g_grid;
+static PnMeterLead g_lead;
 static _Atomic uint32_t g_grid_timed, g_grid_late, g_grid_presents;
 static _Atomic uint64_t g_presentation_deadline; // PEANUTS: current display metadata
-static uint64_t test_now, queue_delay, wait_delay, deadline;
+static uint64_t test_now, queue_delay, wait_delay, deadline, metered; static uint32_t ticket = 7; static double hold;
 static int submit_error, hung, submitted, presented, unlocked;
 int nxhost_fps_limit_get(void);
 static uint64_t now_ns(void) { return test_now; }
@@ -59,7 +63,7 @@ static VkResult submit(int q, int n, const void *si, int fence) {
 static VkResult present(int q, const VkPresentInfoKHR *pi) {
     (void)q; assert(submitted && !unlocked && pi->pNext);
     const VkPresentTimeGOOGLE *pt = pi->pNext->pTimes;
-    assert(pt->presentID == 7); deadline = pt->desiredPresentTime;
+    assert(pt->presentID == ticket); deadline = pt->desiredPresentTime;
     assert(deadline >= test_now); presented++; return 0;
 }
 static uint64_t test_near(uint64_t anchor, uint64_t r, uint64_t t) {
@@ -87,11 +91,20 @@ uint64_t pn_sched_panel_grid_next_deadline(PnPanelGrid *g, uint64_t anchor, uint
     g->last = t;
     return t;
 }
+/* the rule itself: crates/rt-scheduler/tests/meter_tests.rs. Here: which images are given to it, and with what hold */
+uint64_t pn_sched_panel_meter_next(PnPanelGrid *g, uint64_t anchor, uint64_t r, uint64_t period_ns, uint64_t now, uint64_t deadline_ns, int32_t *late) {
+    (void)anchor; *late = 0; metered = period_ns; assert(now == test_now);
+    return g->last = now + deadline_ns + r;
+}
+/* the learned lead: crates/rt-scheduler/tests/meter_lead_tests.rs. Here: frame generation's images are planned with it and noted with their desired time */
+static uint64_t noted;
+uint64_t pn_sched_meter_lead(PnMeterLead *l, uint64_t reported, uint64_t r) { (void)r; return l->lead = reported; }
+void pn_sched_meter_queued(PnMeterLead *l, uint64_t desired) { (void)l; noted = desired; }
 static struct { VkResult (*vkQueueSubmit)(int, int, const void *, int);
     VkResult (*vkQueuePresentKHR)(int, const VkPresentInfoKHR *); } vk = {submit, present};
 typedef struct { double period, hold; uint64_t ticket; } item;
 static void exercise(void) {
-    item value = {1. / 120, 0, 7}; const item *it = &value;
+    item value = {1. / 120, hold, ticket}; const item *it = &value;
     uint32_t idx = 0; unsigned k = 0; int si = 0; VkResult r;
 '''
         body = early + '\n    test_now += wait_delay;\n' + tail + '\n    (void)pr;\n}\n'
@@ -122,6 +135,18 @@ int main(void) {
     // PEANUTS: the API timestamp is still future, but Android's 11.333 ms queue deadline has elapsed for the old target.
     reset(); g_presentation_deadline = 11333333; test_now = 1000000000 + 27000000; exercise();
     assert(g_grid_late == 1 && g_grid.last >= test_now + g_presentation_deadline);
+    // DM_VK_FG_GRID: a generated image (ticket 0) and the game frame after it both take the panel's grid, with frame generation's own hold
+    g_fg_on = g_fg_n = fg_grid_on = 1; hold = 1. / 60;
+    for (ticket = 0; ticket <= 7; ticket += 7) {
+        reset(); metered = noted = 0; exercise();
+        assert(metered / 1000 == 16666 && noted == deadline && deadline == test_now + g_presentation_deadline + g_refresh_ns - g_refresh_ns / 2 && !g_last_desired);
+        assert(g_grid_timed == (ticket != 0) && g_grid_presents == (ticket != 0));
+    }
+    // A game frame without generated images is held to the frame limit (30), as without frame generation
+    ticket = 7; g_fg_n = 0; hold = 1. / 120; reset(); metered = 0; exercise(); assert(metered == 33333333);
+    // Switched off, or with frame generation off, the rule is not asked
+    g_fg_n = 1; fg_grid_on = 0; reset(); metered = noted = 0; g_last_desired = test_now + 20000000; hold = 1. / 60; exercise(); assert(!metered && g_last_desired > test_now + 36000000);
+    g_fg_on = 0; fg_grid_on = 1; hold = 0; reset(); exercise(); assert(!metered && !noted && g_grid_timed == 1);
     g_presentation_deadline = 0;
     reset(); submit_error = -1; exercise();
     assert(submitted == 1 && !presented && unlocked == 1 && !g_grid_presents);

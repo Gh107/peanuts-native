@@ -74,6 +74,11 @@
 #define PN_GPU_TS_PROFILE_SUBMISSION 2
 
 /**
+ * Images whose present times are waited for.
+ */
+#define PN_METER_PENDING 16
+
+/**
  * Maximum tracked present interval in 60 Hz vsync units (`1..=6`; `0` = other).
  */
 #define PN_PACE_MAX_ITV 6
@@ -478,6 +483,49 @@ typedef struct PnGpuTsMode {
 } PnGpuTsMode;
 
 /**
+ * An image queued with a desired present time.
+ */
+typedef struct PnMeterImage {
+    uint64_t desired;
+    /**
+     * The lead it was planned with.
+     */
+    uint64_t lead;
+} PnMeterImage;
+
+/**
+ * The learned lead. All zero is a valid start.
+ */
+typedef struct PnMeterLead {
+    /**
+     * The lead in use, `0` before the first image.
+     */
+    uint64_t lead;
+    /**
+     * The display's figure and the refresh it was learned for: another one starts over.
+     */
+    uint64_t reported;
+    uint64_t refresh;
+    /**
+     * Images on time in a row, and how many the next step down takes.
+     */
+    uint32_t good;
+    uint32_t run;
+    /**
+     * Images in a row shown two refreshes or more late.
+     */
+    uint32_t behind;
+    /**
+     * Pauses so far, the present time before which none follows, and the images on time since.
+     */
+    uint32_t pauses;
+    uint64_t pause_after;
+    uint32_t steady;
+    struct PnMeterImage pending[PN_METER_PENDING];
+    uint32_t count;
+} PnMeterLead;
+
+/**
  * Per-window accumulator for frame present intervals and GPU timing samples.
  */
 typedef struct PnPace {
@@ -592,6 +640,20 @@ typedef struct PnPanelGrid {
      * Most recently assigned desired present timestamp on the grid.
      */
     uint64_t last;
+    /**
+     * Where that image was due before it was put on the grid. With a hold that is no whole
+     * number of refreshes the difference carries over to the next image.
+     */
+    uint64_t ideal;
+    /**
+     * Frame generation: images of the same game frame queued before this one. The caller sets it
+     * to `0` at each game frame, [`pn_sched_panel_meter_next`] counts.
+     */
+    uint32_t before;
+    /**
+     * Frame generation: images in a row that were due a refresh or more later than needed.
+     */
+    uint32_t ahead;
 } PnPanelGrid;
 
 /**
@@ -885,6 +947,37 @@ uint64_t pn_sched_gpu_ticks_from_ns(uint64_t ns);
 uint64_t pn_sched_gpu_ticks_to_ns(uint64_t ticks);
 
 /**
+ * The lead to plan the next image with: between half a refresh and `reported`, the display's own
+ * figure, which it starts from. `0` (no figure, or `DM_VK_PRESENT_DEADLINE=0`) is returned as it is.
+ *
+ * # Safety
+ * `l` must be null or point to a valid, writable [`PnMeterLead`].
+ */
+uint64_t pn_sched_meter_lead(struct PnMeterLead *l,
+                             uint64_t reported,
+                             uint64_t r);
+
+/**
+ * Note an image about to be queued with the desired present time `desired`.
+ *
+ * # Safety
+ * `l` must be null or point to a valid, writable [`PnMeterLead`].
+ */
+void pn_sched_meter_queued(struct PnMeterLead *l, uint64_t desired);
+
+/**
+ * Take the actual present time of the image queued with `desired`. Present times come in the
+ * order of the images, so one queued before it without a present time was dropped.
+ *
+ * Returns how long, in ns, the caller pauses before it queues the next image, to end a display at
+ * half its rate; `0` almost always.
+ *
+ * # Safety
+ * `l` must be null or point to a valid, writable [`PnMeterLead`].
+ */
+uint64_t pn_sched_meter_shown(struct PnMeterLead *l, uint64_t desired, uint64_t actual);
+
+/**
  * Convert a present period (seconds) to a 60 Hz vsync interval (`1..=PN_PACE_MAX_ITV`),
  * or `0` when out of range or NaN.
  */
@@ -1087,6 +1180,37 @@ uint64_t pn_sched_panel_grid_next_deadline(struct PnPanelGrid *g,
                                            uint64_t now,
                                            uint64_t deadline_ns,
                                            int32_t *late);
+
+/**
+ * The refresh the next image is meant for while frame generation runs (`DM_VK_FG_GRID`).
+ *
+ * Generated images and the game frame after them reach the queue back to back, so each one
+ * gets a refresh of its own, `period_ns` after the image before it. A hold within 0.15 refresh
+ * of a whole number is that many measured refreshes; any other hold (50 to 100 fps on a 120 Hz
+ * panel) keeps its average over several images.
+ *
+ * A game that catches up after a stall leaves the chain later than needed, and every image after
+ * it would be shown that much later. Two refreshes too late, or one for `METER_AHEAD_IMAGES`
+ * images in a row, pulls it back: by a shorter hold where one fits, else the game frame takes the
+ * refresh of the generated image right before it (`g->before` is not `0`) and replaces that image.
+ * In no other case do two images get the same refresh.
+ *
+ * Sets `*late` (when non-null) to `1` if the chain missed its deadline or ran more than eight
+ * holds ahead and restarted at the first refresh the compositor can still reach. Returns `0`
+ * and clears the chain without a measured refresh (`anchor` or `r` is `0`), without a period,
+ * or when `g` is null.
+ *
+ * # Safety
+ * `g` must be null or point to a valid, writable [`PnPanelGrid`].
+ * `late` must be null or point to a valid, writable `i32`.
+ */
+uint64_t pn_sched_panel_meter_next(struct PnPanelGrid *g,
+                                   uint64_t anchor,
+                                   uint64_t r,
+                                   uint64_t period_ns,
+                                   uint64_t now,
+                                   uint64_t deadline_ns,
+                                   int32_t *late);
 
 /**
  * Advance the desired-present-time chain using the half-refresh fallback lead

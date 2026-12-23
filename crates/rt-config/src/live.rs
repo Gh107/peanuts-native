@@ -390,6 +390,8 @@ pub struct PnLiveControls {
     pub present_frame_rate: AtomicBool,
     /// `DM_VK_PRESENT_GRID`: align desired present timestamps to panel refresh grid (default `true`).
     pub present_grid: AtomicBool,
+    /// `DM_VK_FG_GRID`: generated frames and the game frames between them each get their own refresh of the measured panel grid (default `false`).
+    pub fg_grid: AtomicBool,
     /// `DM_VK_ACQ_CPU_WAIT`: the present thread waits on the CPU until the acquired swapchain image is free, before its copy goes to the queue (default `false`).
     pub acq_cpu_wait: AtomicBool,
     /// `DM_VK_PRESENT_TRACE`: log display timing feedback per present (default `false`).
@@ -773,6 +775,7 @@ impl PnLiveControls {
             lsfg_gen_prewait: AtomicBool::new(true),
             present_frame_rate: AtomicBool::new(true),
             present_grid: AtomicBool::new(true),
+            fg_grid: AtomicBool::new(false),
             acq_cpu_wait: AtomicBool::new(false),
             present_trace: AtomicBool::new(false),
             present_by_storage: AtomicBool::new(true),
@@ -1105,6 +1108,9 @@ impl PnLiveControls {
             }
             "DM_VK_PRESENT_PREWAIT" => {
                 self.present_prewait.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+            }
+            "DM_VK_FG_GRID" => {
+                self.fg_grid.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_ACQ_CPU_WAIT" => {
                 self.acq_cpu_wait.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
@@ -1957,6 +1963,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_FRAME_RATE_HOLD",
     "DM_VK_PRESENT_GATE_WAIT",
     "DM_VK_PRESENT_GRID",
+    "DM_VK_FG_GRID",
     "DM_VK_PRESENT_PREWAIT",
     "DM_VK_ACQ_CPU_WAIT",
     "DM_VK_PRESENT_TRACE",

@@ -930,6 +930,7 @@ static uint64_t g_pq_in, g_pq_read, g_pq_done, g_pq_fill;   // tickets: reserved
 // the panel's refresh grid from the actual present times (pn_scheduler.h). g_panel and g_grid belong to the present thread; the game's thread, the frame
 // limiter and the vsync event read the period through g_panel_ns (vka_panel_tick below), and the statistics line reads the counters: atomics, no lock
 static PnPanel g_panel; static PnPanelGrid g_grid;
+static PnMeterLead g_lead;   // how long before a refresh frame generation's images must be queued, learned (present thread)
 static _Atomic uint64_t g_panel_ns, g_panel_seed;
 static _Atomic uint32_t g_grid_timed, g_grid_late, g_grid_presents;
 static void pres_note(uint64_t n, double t) { if (!n) return; g_pres[n % PRING].n = n; g_pres[n % PRING].t = t; }
@@ -946,6 +947,9 @@ static void timing_poll(void) {
     // every actual present time (generated frames too) also feeds the estimate of the panel's refresh period and phase (pn_scheduler.h). When the estimate is
     // dropped (readings off the grid: the panel changed its mode on its own) the driver's refresh period is read again, as after a window frame rate change
     pn_sched_panel_seed(&g_panel, g_refresh_ns);
+    struct timespec pause = {0, 0};   // ends a display at half its rate (pn_sched_meter_shown)
+    for (uint32_t i = 0; i < n; i++) pause.tv_nsec += (long)pn_sched_meter_shown(&g_lead, pt[i].desiredPresentTime, pt[i].actualPresentTime);
+    if (pause.tv_nsec) nanosleep(&pause, NULL);
     for (uint32_t i = 0; i < n; i++) if (pn_sched_panel_sample(&g_panel, pt[i].actualPresentTime) && !g_refresh_n) g_refresh_n = 1;
     atomic_store_explicit(&g_panel_ns, g_panel.period, memory_order_relaxed); atomic_store_explicit(&g_panel_seed, g_panel.seed, memory_order_relaxed);
 }
@@ -995,6 +999,7 @@ static void frame_rate(double period) {
     g_fps_set = fps; g_refresh_n = 1;   // the panel may switch within a few frames
 }
 void vka_present_rates(int *fps, double *hz) { if (fps) *fps = g_fps_set; if (hz) *hz = g_refresh_ns ? 1e9 / (double)g_refresh_ns : 0; }   // the pace line (vka_perf.c)
+static int g_fg_n;    // generated images shown before the current game frame (present thread)
 static int g_fg_on;   // frame generation on (present thread): its generated frames follow the panel's refresh (vka_framegen.c), so the refresh is read on while it runs
 static void refresh_poll(void) {
     if (!V.display_timing || !vk.vkGetRefreshCycleDurationGOOGLE) return;
@@ -1258,10 +1263,13 @@ static int present_one(const pq_item *it) {
         // as in vka_fg_frame: a game on the host's 120 Hz tick held to 60 fps declares 8.3 ms, went out untimed and landed 1 and 3 refreshes apart. The lines below
         // remain for frame generation, for periods that are no whole number of refreshes, and until the grid is measured
         uint64_t grid = 0;
-        if (!g_fg_on && it->ticket && g_panel.period && present_grid_on()) {
+        // DM_VK_FG_GRID (live, default 0): with frame generation every image, generated or not, gets a refresh of its own on that grid (pn_sched_panel_meter_next). On the chain
+        // below a late pair starts at "now": the generated image is due before the first refresh the compositor can reach, and the game frame right behind it replaces it
+        int meter = g_fg_on && PRES_LIVE_BOOL(fg_grid, 0);
+        if ((meter || (!g_fg_on && it->ticket)) && g_panel.period && present_grid_on()) {
             int nxhost_fps_limit_get(void) __attribute__((weak));
             int lim = &nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0, late = 0; uint64_t per = period;
-            if (lim > 0 && per < 1000000000ull / (uint64_t)lim) per = 1000000000ull / (uint64_t)lim;
+            if (!(meter && g_fg_n) && lim > 0 && per < 1000000000ull / (uint64_t)lim) per = 1000000000ull / (uint64_t)lim;
             // PEANUTS(upstream-candidate): honor the compositor queue deadline, not merely a future desired-present timestamp.
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
             int dl_on = live ? (atomic_load_explicit(&live->present_deadline, memory_order_acquire) ? 1 : 0) : 1;
@@ -1269,8 +1277,9 @@ static int present_one(const pq_item *it) {
             int dl_on = 1;
 #endif
             uint64_t lead = dl_on ? atomic_load_explicit(&g_presentation_deadline, memory_order_relaxed) : 0;
-            grid = pn_sched_panel_grid_next_deadline(&g_grid, g_panel.last, g_panel.period, per, now_ns(), lead, &late);
-            if (grid) { want = grid - g_panel.period / 2; g_last_desired = 0; atomic_fetch_add_explicit(&g_grid_timed, 1, memory_order_relaxed); if (late) atomic_fetch_add_explicit(&g_grid_late, 1, memory_order_relaxed); }
+            if (meter) lead = pn_sched_meter_lead(&g_lead, lead, g_panel.period);
+            grid = (meter ? pn_sched_panel_meter_next : pn_sched_panel_grid_next_deadline)(&g_grid, g_panel.last, g_panel.period, per, now_ns(), lead, &late);
+            if (grid) { want = grid - g_panel.period / 2; g_last_desired = 0; atomic_fetch_add_explicit(&g_grid_timed, it->ticket != 0, memory_order_relaxed); if (late) atomic_fetch_add_explicit(&g_grid_late, 1, memory_order_relaxed); }
         } else g_grid.last = 0;
         if (it->ticket) atomic_fetch_add_explicit(&g_grid_presents, 1, memory_order_relaxed);
         if (grid) { }   // timed above
@@ -1280,6 +1289,7 @@ static int present_one(const pq_item *it) {
             if (want < now) want = now;
             g_last_desired = want; want -= g_refresh_ns / 2;
         } else g_last_desired = 0;
+        if (meter && grid) pn_sched_meter_queued(&g_lead, want);
         VkPresentTimeGOOGLE pt = {(uint32_t)it->ticket, want};
         VkPresentTimesInfoGOOGLE ptv = {VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, .swapchainCount = 1, .pTimes = &pt};
         VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .pNext = (V.display_timing && !g_swap_mailbox) ? &ptv : NULL, .waitSemaphoreCount = 1, .pWaitSemaphores = &g_sdone[idx], .swapchainCount = 1, .pSwapchains = &g_swap, .pImageIndices = &idx};
@@ -1288,7 +1298,7 @@ static int present_one(const pq_item *it) {
         if (trace) VLOG("present trace queue id=%u at=%llu want=%llu grid=%llu panel=%llu period=%llu submit=%llu lead=%llu",
                         pt.presentID, (unsigned long long)now_ns(), (unsigned long long)want, (unsigned long long)grid,
                         (unsigned long long)g_panel.period, (unsigned long long)period, (unsigned long long)(th1 - th0),
-                        (unsigned long long)atomic_load_explicit(&g_presentation_deadline, memory_order_relaxed));
+                        (unsigned long long)(meter ? g_lead.lead : atomic_load_explicit(&g_presentation_deadline, memory_order_relaxed)));
         pr = vk.vkQueuePresentKHR(V.q, &pi);
         if (trace) VLOG("present trace return id=%u at=%llu result=%d", pt.presentID, (unsigned long long)now_ns(), pr);
     }
@@ -1329,6 +1339,7 @@ static void *present_main(void *arg) {
         if (vka_rs_on()) pthread_mutex_unlock(&vka_rs_mu);
         double game_period = it.period;
         g_fg_on = out_period > 0;
+        g_fg_n = ng;
         if (out_period > 0) it.period = out_period;
         g_fg_acq_ns = 0; g_fg_gpu_ns = fg_wait_ns;   // frame generation's wait for this frame's fence is game wait too
         // DM_LSFG_GEN_PREWAIT (live, default 1): a generated frame's copy carries the game frame's fence, so present_one gives it the CPU pre-wait (DM_VK_PRESENT_PREWAIT)
@@ -1340,6 +1351,7 @@ static void *present_main(void *arg) {
 #else
         int gen_pw = ng ? 1 : 0;   // PEANUTS
 #endif
+        g_grid.before = 0;   // a new game frame: pn_sched_panel_meter_next counts its images
         for (int g = 0; g < ng; g++) { pq_item gi = it; gi.src = gen[g]; gi.has_crop = 0; gi.ticket = 0; gi.fence = gen_pw ? it.fence : 0; gi.hold = hold; vka_fps_note(present_one(&gi), 1); }   // PEANUTS: gi.fence (DM_LSFG_GEN_PREWAIT)
         it.hold = ng ? hold : game_period;
         int shown = present_one(&it);
