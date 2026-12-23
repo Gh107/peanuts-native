@@ -187,6 +187,7 @@ Switches whose unset value depends on the driver read a typed field of `PnBacken
 | `chunk_pass_default` | `DM_VK_CHUNK_PASS` | 150 on `QualcommStock` (`PN_QCOM_CHUNK_PASS_DRAWS`), 0 there on the Adreno 810; 0 on `MaliStock`, `MaliPanVk` and `PowerVr`; 600 elsewhere |
 | `compile_lock` | (`DM_VK_PSO_SLOTS` of 2 or more turns it off) | on with Arm's proprietary driver of the r49 line only |
 | `guarded_log2` | `DM_VK_GUARDED_LOG2` | on with Arm's proprietary driver only |
+| `precise_pos` | `DM_VK_PRECISE_POS` | on with Arm's proprietary driver only |
 | `push_delta` | `DM_VK_PUSH_DELTA` | on `TurnipAdreno` and `QualcommStock` |
 | `prewarm_threads`, `prewarm_startup`, `dyn_filter` | `DM_VK_PREWARM`, `DM_VK_DYN_FILTER` | 4 threads / on; 0 / off on Qualcomm's driver before 512.800 |
 | `depth_only_blend`, `desc_lock`, `vin_dyn_off`, `push_desc_profile_off`, `vin_scaled_cvt` | `DM_VK_DEPTH_ONLY_BLEND`, `DM_VK_DESC_LOCK`, `DM_VK_VIN_DYN`, `DM_VK_PUSH_DESC`, `DM_VK_VIN_SCALED_CVT` | on Qualcomm's driver before 512.800 only |

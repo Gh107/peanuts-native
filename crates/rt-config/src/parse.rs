@@ -1060,6 +1060,11 @@ impl PnEngineConfig {
         {
             self.shader.msaa_down = i.clamp(0, 2);
         }
+        if let Some(v) = get_nonempty("DM_VK_PRECISE_POS")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.shader.precise_pos = i32::from(i != 0);
+        }
         if let Some(v) = get_nonempty("DM_VK_QUAD_DERIV")
             && let Some(i) = parse_c_i32(&v)
             && i >= 0

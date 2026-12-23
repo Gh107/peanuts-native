@@ -322,6 +322,20 @@ fn each_rewrite_follows_its_switch_and_the_drivers_default() {
     );
 }
 
+/// Vertex arithmetic that no compiler fuses; a pixel shader keeps its own (the words are a pixel shader's: the stage decides).
+#[test]
+fn vertex_arithmetic_is_not_fused_on_arms_driver() {
+    let sums = SPV_REMAP_FRAG.to_vec();
+    let lib = image(VS, 0, Vec::new(), sums.clone(), &[BASE]);
+    assert_eq!(base_words(&lib, |_| ()), sums);
+    let arm = |h: &mut Host| h.defaults.precise_pos = true;
+    assert_eq!(base_words(&lib, arm), crate::precise_pos(&sums).unwrap().0);
+    let off = |h: &mut Host| (h.defaults.precise_pos, h.cfg.precise_pos) = (true, 0);
+    assert_eq!(base_words(&lib, off), sums);
+    let lib = image(FS, 0, Vec::new(), sums.clone(), &[BASE]);
+    assert_eq!(base_words(&lib, arm), sums);
+}
+
 #[test]
 fn the_records_decide_what_is_read_otherwise() {
     let bound = |kind, binding, reg| Bind {

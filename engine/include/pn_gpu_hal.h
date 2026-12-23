@@ -668,6 +668,11 @@ typedef struct PnBackendDefaults {
      * where both meet (Mali-G57, r40p0, a program of plain Vulkan calls). `DM_VK_GS_FIXED_TOPOLOGY`.
      */
     bool fixed_topology_gs;
+    /**
+     * `DM_VK_PRECISE_POS`: a vertex, tessellation or geometry shader's multiplies and adds round each, as the guest's do
+     * (Arm's driver fuses them differently in two programs that draw the same geometry, and an `EQUAL` depth test fails).
+     */
+    bool precise_pos;
 } PnBackendDefaults;
 
 /**

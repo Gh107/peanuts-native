@@ -43,6 +43,7 @@ pub mod pool_fb;
 pub mod pos_invariant;
 pub mod ppcover;
 pub mod precise_depth;
+pub mod precise_pos;
 pub mod prep_guard;
 pub mod prewarm;
 pub mod programs;
@@ -108,6 +109,7 @@ pub use ppcover::{
     PnPsoPpcoverEnt, ppcover_drop_cover, ppcover_key, ppcover_slot,
 };
 pub use precise_depth::precise_depth;
+pub use precise_pos::precise_pos;
 pub use pso_atlas::{
     PN_PSO_SYNC_BUDGET, PN_PSO_SYNC_LAYERED_PX, PN_PSO_SYNC_SMALL, PN_PSO_SYNC_SMALL_PX,
     PN_PSO_SYNC_WRITES, is_first_cubemap_draw, is_first_square_draw, pn_pso_is_first_square_draw,

@@ -66,6 +66,7 @@ pub(super) struct Said {
     quads_refused: Few,
     quads: Few,
     log2: Few,
+    precise: Few,
     bypassed: Few,
     bypass_refused: Few,
     flat: Few,
@@ -330,6 +331,20 @@ impl Maker {
             if self.said.log2.within(8) {
                 h.log(&format!(
                     "pixel shader {:016x}: {n} log2 that only a condition uses kept from a negative operand (DM_VK_GUARDED_LOG2)",
+                    sh.key
+                ));
+            }
+        }
+        // DM_VK_PRECISE_POS (precise_pos.rs has the why): Arm's driver left parts of Super Mario Odyssey's ground undrawn
+        if matches!(stage, VS | TCS | TES | GS)
+            && on(h.cfg.precise_pos, h.defaults.precise_pos)
+            && let Ok(Some((o, n))) = step(|| Ok(precise_pos(&w)))
+        {
+            w = o;
+            if self.said.precise.within(8) {
+                h.log(&format!(
+                    "{} shader {:016x}: {n} floating-point operations kept from being fused (DM_VK_PRECISE_POS)",
+                    STAGES[usize::from(stage)],
                     sh.key
                 ));
             }
