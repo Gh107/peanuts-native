@@ -60,18 +60,28 @@ impl<K: Hash + Eq, V> Grown<K, V> {
         }
     }
 
-    fn chain(&self, key: &K) -> &AtomicPtr<Node<K, V>> {
+    fn chain(&self, key: &impl Hash) -> &AtomicPtr<Node<K, V>> {
         let mut h = Steps(0xcbf2_9ce4_8422_2325);
         key.hash(&mut h);
         &self.heads[h.finish() as usize & (self.heads.len() - 1)]
     }
 
     pub fn get(&self, key: &K) -> Option<&'static V> {
-        let mut at: *const Node<K, V> = self.chain(key).load(Acquire);
+        self.find(key, |k| k == key).map(|(_, v)| v)
+    }
+
+    /// The entry whose key `is` it, with the key: for one that would have to be put together first. `parts` hash as the
+    /// key does.
+    pub fn find(
+        &self,
+        parts: &impl Hash,
+        is: impl Fn(&K) -> bool,
+    ) -> Option<(&'static K, &'static V)> {
+        let mut at: *const Node<K, V> = self.chain(parts).load(Acquire);
         // SAFETY: null or a published node, which is never freed.
         while let Some(n) = unsafe { at.as_ref::<'static>() } {
-            if n.key == *key {
-                return Some(&n.value);
+            if is(&n.key) {
+                return Some((&n.key, &n.value));
             }
             at = n.next;
         }

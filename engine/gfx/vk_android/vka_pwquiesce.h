@@ -13,7 +13,7 @@ typedef struct {
     pthread_mutex_t mu;
     pthread_cond_t cv;
     int paused;    // 1 while pp_prepare() wants detached pw_main workers parked
-    int in_build;  // pw_main workers currently inside sw_tf_make / cs_obtain / gfx_obtain
+    int in_build;  // pw_main workers currently inside sw_tf_make / cs_ahead / gfx_ahead
 } vka_pwq;
 
 #define VKA_PWQ_INIT { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0 }

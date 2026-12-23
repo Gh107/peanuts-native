@@ -1,7 +1,6 @@
 // which draws are not skipped while their pipeline is made in the background (crates/rt-pso pn_pso_sync_why; vka_draw.c draw_body): a draw
 // into a small target (a layered one up to 128 a side), a draw that writes memory, the size limits' edges, and that every other draw stays skipped
 #include <stdio.h>
-#include <string.h>
 #include "../../include/pn_pso.h"
 typedef struct { int writes; uint32_t w, h, layers; } vkps_draw;
 static int fails;
@@ -47,7 +46,6 @@ int main(void) {
     d = layered(256, 256, 6); d.writes = 1; CHECK(pn_pso_sync_why(d.writes != 0, d.w, d.h, d.layers) == PN_PSO_SYNC_WRITES, "writes memory, a large cube");
     d = draw(16, 16, 1); CHECK(pn_pso_sync_why(d.writes != 0, d.w, d.h, d.layers) == PN_PSO_SYNC_SMALL, "both apply: the small target is the reason");
     CHECK(PN_PSO_SYNC_SMALL != 0 && PN_PSO_SYNC_WRITES != 0 && PN_PSO_SYNC_SMALL != PN_PSO_SYNC_WRITES, "the reasons are apart and not 0");
-    CHECK(strcmp(pn_pso_sync_reason_name(PN_PSO_SYNC_SMALL), pn_pso_sync_reason_name(PN_PSO_SYNC_WRITES)) && strcmp(pn_pso_sync_reason_name(0), pn_pso_sync_reason_name(PN_PSO_SYNC_SMALL)) && strcmp(pn_pso_sync_reason_name(0), pn_pso_sync_reason_name(PN_PSO_SYNC_WRITES)), "the reasons' names differ");
     // PEANUTS: the frame's budget (DM_VK_PSO_MISS_BUDGET_MS): off at 0, spent per frame, restarted on the next frame
     uint64_t bf = 0, bns = 0;
     CHECK(!pn_pso_sync_budget_take(5, &bf, &bns, 0), "budget 0: never");
@@ -55,7 +53,6 @@ int main(void) {
     bns = 3999999; CHECK(pn_pso_sync_budget_take(5, &bf, &bns, 4), "under the budget: taken");
     bns = 4000000; CHECK(!pn_pso_sync_budget_take(5, &bf, &bns, 4), "budget spent: skipped");
     CHECK(pn_pso_sync_budget_take(6, &bf, &bns, 4) && bns == 0, "next frame: the budget again");
-    CHECK(strcmp(pn_pso_sync_reason_name(PN_PSO_SYNC_BUDGET), pn_pso_sync_reason_name(0)) && PN_PSO_SYNC_BUDGET != PN_PSO_SYNC_SMALL && PN_PSO_SYNC_BUDGET != PN_PSO_SYNC_WRITES, "the budget reason is its own");
     printf(fails ? "t_android_psosync: %d FAILED\n" : "t_android_psosync: ok\n", fails);
     return fails != 0;
 }

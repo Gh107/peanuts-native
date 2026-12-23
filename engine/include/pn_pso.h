@@ -713,18 +713,6 @@ typedef struct PnPrewarmCapture {
     const struct PnTfLayout *layout;
 } PnPrewarmCapture;
 
-/**
- * Gate counters held under the caller's mutex (excluding the asking thread).
- */
-typedef struct PnPsoGateState {
-    int32_t busy;
-    int32_t heavy_busy;
-    int32_t frame_wait;
-    int32_t frame_heavy_wait;
-    int32_t spec_wait;
-    int32_t spec_heavy_wait;
-} PnPsoGateState;
-
 typedef struct PnStampEntry {
     uint64_t key;
     uint64_t hash;
@@ -1670,30 +1658,6 @@ bool pn_pso_prewarm_spares(struct PnPrewarmOrder order,
                            uint32_t i,
                            uint64_t avail_mb,
                            uint64_t min_avail_mb);
-
-/**
- * Computes concurrent background compile slots allowed by `avail_mb` and mapping headroom.
- *
- * Always returns at least `1` and at most `cap.clamp(1, PN_PSO_GATE_CAP_MAX)`.
- * `avail_mb == 0` disables the memory bound; `maps_max <= 0 || maps < 0` disables the map bound.
- */
-int32_t pn_pso_gate_slots(uint64_t avail_mb, int64_t maps, int64_t maps_max, int32_t cap);
-
-/**
- * Returns the default `DM_VK_PSO_SLOTS` cap: `1` on Turnip, `PN_PSO_GATE_CAP` elsewhere.
- */
-int32_t pn_pso_gate_cap_default(bool turnip);
-
-/**
- * Returns `true` when a compile thread may enter the gate now.
- *
- * Returns `false` if `s` is null. A known heavy compile runs alone; frame compiles take
- * priority over speculative compiles; waiting heavy frame compiles drain the gate.
- *
- * # Safety
- * `s` must be null or point to a valid readable `PnPsoGateState`.
- */
-bool pn_pso_gate_may_enter(const struct PnPsoGateState *s, int32_t slots, bool frame, bool heavy);
 
 /**
  * Returns `true` when `avail_mb` is known (non-zero) and strictly below `floor_mb` (non-zero).

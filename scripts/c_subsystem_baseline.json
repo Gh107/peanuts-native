@@ -472,7 +472,6 @@
     "engine/host/tests/t_android_ppcover.c": 42,
     "engine/host/tests/t_android_prepass.c": 50,
     "engine/host/tests/t_android_presentpin.c": 33,
-    "engine/host/tests/t_android_psogate.c": 162,
     "engine/host/tests/t_android_psoguard.c": 17,
     "engine/host/tests/t_android_psosync.c": 61,
     "engine/host/tests/t_android_pwquiesce.c": 178,

@@ -37,16 +37,52 @@ impl GraphicsKey {
         &state.bytes()[..n]
     }
 
-    pub fn is(&self, shaders: &[usize; 8], layout: u64, state: &Key) -> bool {
-        self.shaders == *shaders
-            && self.layout == layout
-            && Self::state_bytes(&self.state) == Self::state_bytes(state)
+    fn parts(&self) -> GraphicsParts<'_> {
+        GraphicsParts {
+            shaders: &self.shaders,
+            layout: self.layout,
+            state: &self.state,
+        }
+    }
+}
+
+/// The same, where it is: a draw's key is about 1 KB, and nearly every draw finds its pipeline.
+#[derive(Clone, Copy, Debug)]
+pub struct GraphicsParts<'a> {
+    pub shaders: &'a [usize; 8],
+    pub layout: u64,
+    pub state: &'a Key,
+}
+
+impl GraphicsParts<'_> {
+    pub fn is(&self, key: &GraphicsKey) -> bool {
+        *self.shaders == key.shaders
+            && self.layout == key.layout
+            && GraphicsKey::state_bytes(self.state) == GraphicsKey::state_bytes(&key.state)
+    }
+
+    pub fn key(&self) -> GraphicsKey {
+        GraphicsKey {
+            shaders: *self.shaders,
+            layout: self.layout,
+            state: *self.state,
+        }
+    }
+}
+
+impl Hash for GraphicsParts<'_> {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        for s in self.shaders {
+            h.write_usize(*s);
+        }
+        h.write_u64(self.layout);
+        h.write(GraphicsKey::state_bytes(self.state));
     }
 }
 
 impl PartialEq for GraphicsKey {
     fn eq(&self, other: &Self) -> bool {
-        self.is(&other.shaders, other.layout, &other.state)
+        self.parts().is(other)
     }
 }
 
@@ -54,11 +90,7 @@ impl Eq for GraphicsKey {}
 
 impl Hash for GraphicsKey {
     fn hash<H: Hasher>(&self, h: &mut H) {
-        for s in self.shaders {
-            h.write_usize(s);
-        }
-        h.write_u64(self.layout);
-        h.write(Self::state_bytes(&self.state));
+        self.parts().hash(h);
     }
 }
 
@@ -119,10 +151,13 @@ impl Entry {
         STATES[usize::from(self.state.load(Acquire))]
     }
 
-    /// The pipeline, as it is now; 0: none yet, or none.
+    /// The pipeline, as it is now; 0: none yet, or none. One published between the two looks is not there yet: a draw either
+    /// has its pipeline or is skipped, never both.
     pub fn now(&self) -> (State, u64) {
-        let state = self.state();
-        (state, self.pipeline.load(Acquire))
+        match self.state() {
+            State::Making => (State::Making, 0),
+            state => (state, self.pipeline.load(Acquire)),
+        }
     }
 
     pub fn making(&self) -> bool {
@@ -272,7 +307,13 @@ mod tests {
             }
         });
         assert_eq!(made.into_inner(), 50);
+        let k = key(|k| k.state.topo = 3);
+        table.get_or(k, |_| Entry::new(None, 0));
+        let (found, _) = table.find(&k.parts(), |o| k.parts().is(o)).unwrap();
+        assert_eq!(found, &k);
         let e = Entry::new(Some(9), 1);
+        e.pipeline.store(5, Release);
+        assert_eq!(e.now(), (State::Making, 0), "between the two stores");
         assert!(e.making() && e.ahead);
         assert_eq!([e.first_use(), e.first_use()], [9, 0]);
         e.publish(State::LeftOut, 0);

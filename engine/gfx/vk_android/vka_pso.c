@@ -657,8 +657,8 @@ static void *pw_main(void *a) {
     // with the game's first 3D scene loaded the phone had 1.1-1.9 GB left; four threads then ran it out (Turnip run t-tur1c: MemAvailable 0.38 GB, mprotect failing with
     // ENOMEM, a crash at 83 s). The first thread goes on as the frame path would make the same pipelines one at a time anyway
     uint32_t mem_mb = PSO_CFG_GET(prewarm_mem_mb, 2048u);
-    // Each build goes through the gate (gate_enter: the frame's compiles first, as many at once as memory allows, a known long one alone) and holds while another build
-    // of the same shader runs (gate_hold)
+    // Each build goes through the gate (pn_vkb_gate_enter: the frame's compiles first, as many at once as memory allows, a known long one alone) and holds while another build
+    // of the same shader runs (pn_vkb_gate_hold)
     uint32_t sw_cur = UINT32_MAX;   // PEANUTS: the record in hand, for sw_step (Smoother next start)
     for (;; sw_step(&sw_cur)) {   // PEANUTS: report each processed key while the start waits for them (sw_step, g_pw_counting)
         pause_point(!atomic_load(&g_pw_counting));
@@ -709,10 +709,10 @@ static void *pw_main(void *a) {
         vka_layout lay;
         if (!bad && !vka_layout_of(sh, r.kind == PN_PREWARM_COMPUTE, &lay)) bad = 1;
         int tok = -1;
-        if (!bad) {   // through the gate after the frame's compiles (gate_enter), then held while another build of this shader runs (gate_hold)
+        if (!bad) {   // through the gate after the frame's compiles, then held while another build of this shader runs
             const vka_shader *pre = r.kind == PN_PREWARM_COMPUTE ? sh[5] : r.kind == PN_PREWARM_MESH ? sh[7] : sh[0];
             uint64_t key = pre ? pre->key : 0;
-            while (pn_vkb_missing() > 0 && !atomic_load(&g_pw_counting)) { usleep(2000); pause_point(!atomic_load(&g_pw_counting)); }   // PEANUTS: while the game runs, not while a draw waits for its pipeline (as pf_main, opt_main)
+            while (pn_vkb_missing() > 0 && !atomic_load(&g_pw_counting)) { usleep(2000); pause_point(!atomic_load(&g_pw_counting)); }   // PEANUTS: while the game runs, not while a draw waits for its pipeline (as pf_main, vk-psopt)
             tok = pn_vkb_gate_enter(false, gate_heavy(pre, r.kind == PN_PREWARM_COMPUTE ? NULL : sh[1]), NULL);
             atomic_fetch_add(&g_pw_heavywait_ns, pn_vkb_gate_hold(tok, key));
         }
@@ -735,7 +735,7 @@ static void *pw_main(void *a) {
         }
         pn_vkb_gate_leave(tok);
         if (made) atomic_fetch_add(&g_pw_made, 1); else if (!bad) atomic_fetch_add(&g_pw_had, 1);
-        setpriority(PRIO_PROCESS, 0, 10);   // back under the game's threads if a waiting frame path raised it (busy_wait)
+        setpriority(PRIO_PROCESS, 0, 10);   // back under the game's threads if a waiting frame path raised it (rt-vk-backend pipeline/threads.rs)
     }
     if (atomic_fetch_add(&g_pw_done, 1) + 1 == (uint32_t)g_pw_threads) {
         if (pn_guard_leave(PN_GUARD_PREWARM)) VLOG("%s", pn_guard_line());
@@ -803,7 +803,7 @@ int vka_pso_waiting(void) { int d = pn_vkb_missing(); return d + (atomic_load_ex
 // its bindings give, so every compute shader of the game's library can be made before the game first dispatches it, with no recording: a first dispatch otherwise made
 // it on the frame path (45-105 ms each on Adreno by nx2androidX's count, Ocarina of Time's 3d0d6d61bb9076e7 3.1 s) or, asynchronous, skipped the dispatch until it was
 // there. The prewarm list covers only what earlier runs met (none on a first run of a title without a seed). One thread at nice 10 through the gate after the frame's
-// compiles (gate_enter 0), cheapest first (as_cost), after the startup prewarm and the list's threads are done; shaders in the .heavy list (long on this driver before) and
+// compiles, cheapest first (pn_vkb_shader_cost), after the startup prewarm and the list's threads are done; shaders in the .heavy list (long on this driver before) and
 // retyped variants (integer images: their masks are known at the dispatch only; the prewarm list's klen 16 records hold those) are left out. A library with more than
 // DM_VK_CS_WARM max=<n> (default 256) compute shaders is left alone: nx2androidX's Monster Hunter Rise (4096 or more) ran a phone out of GPU memory. DM_VK_CS_WARM: 1 on
 // Turnip, 0 elsewhere (measured on Turnip only; on Qualcomm's driver before 512.800 a pipeline also holds ~6 MB outside the process); 0 / 1 to choose
@@ -833,7 +833,7 @@ static void *cw_main(void *a) {
         uint64_t av; while (mem_mb && (av = vka_hal_mem_avail_mb()) && av < mem_mb / 2) { usleep(250000); pause_point(1); }   // (half the prewarm's threshold: one thread)
         vka_shader *s7[VKA_NSTAGE] = {0}; s7[5] = it[i].sh; vka_layout lay;
         if (!vka_layout_of(s7, 1, &lay)) { bad++; continue; }
-        while (pn_vkb_missing() > 0) { usleep(2000); pause_point(1); }   // PEANUTS: not while a draw or dispatch waits for its pipeline (as pf_main, opt_main)
+        while (pn_vkb_missing() > 0) { usleep(2000); pause_point(1); }   // PEANUTS: not while a draw or dispatch waits for its pipeline (as pf_main, vk-psopt)
         int tok = pn_vkb_gate_enter(false, false, NULL); pn_vkb_gate_hold(tok, it[i].sh->key);
         static const uint64_t none[5]; uint64_t tb = now_ns(); int mk = cs_ahead(it[i].sh, &lay, none, 0);
         pn_vkb_gate_leave(tok);
@@ -842,7 +842,7 @@ static void *cw_main(void *a) {
         // Calamity's library has 241 compute shaders, and the warm-up took 17 s of the one background slot on Turnip, builds of 1.2-2.6 s among them, of shaders
         // the game dispatches retyped (a variant of its own) or not at all; Super Mario Odyssey's 41 take 51-103 ms each (2026-11-21)
         if (mk && stop_ms && now_ns() - tb > stop_ms * 1000000ull) { stopped = m - i - 1; break; }
-        setpriority(PRIO_PROCESS, 0, 10);   // (a waiting frame path may have raised it: busy_wait)
+        setpriority(PRIO_PROCESS, 0, 10);   // (a waiting frame path may have raised it)
     }
     VLOG("compute warm-up: %d of the library's %d compute shaders made ahead in %.1f s (%d already there, %d left out as long on this driver, %d not made, %d left after a "
          "build past DM_VK_CS_WARM stop=%llu)", made, n, (now_ns() - t0) / 1e9, had, heavy, bad, stopped, (unsigned long long)stop_ms);
@@ -2053,7 +2053,7 @@ void vka_pso_prefetch(const uint8_t md[6][8], unsigned n) {
     lrec r; memset(&r, 0, sizeof r); memcpy(r.p.md, md, sizeof r.p.md); r.p.n = (uint8_t)n; r.p.samples = 1;
     pf_push(&r, 1);
 }
-// A draw whose shader parts the cache lacked (gfx_obtain): its program with the state its parts are keyed by goes into the learned list, so the next start prepares
+// A draw whose shader parts the cache lacked (parts_missing): its program with the state its parts are keyed by goes into the learned list, so the next start prepares
 // it (the vertex shader retyped for a mesh's integer vertex formats, retyped textures, patch control points, an alpha test, depth clamp, more samples). Not the kinds no record holds
 // (outputs retyped by the targets' formats, a geometry claim)
 static void pf_learn_draw(vka_shader *const sh[VKA_NSTAGE], const vka_gkey *k) {

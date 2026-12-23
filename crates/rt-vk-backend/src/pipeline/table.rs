@@ -23,7 +23,7 @@ use rt_pso::pipeline_table::*;
 use rt_pso::prewarm;
 use rt_pso::prewarm::record::*;
 use rt_pso::{PN_PSO_SYNC_BUDGET, PN_PSO_SYNC_SMALL, pn_pso_sync_reason_name};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::ffi::{CStr, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::LazyLock;
@@ -39,7 +39,7 @@ const LEFT_OUT: c_int = 2;
 
 thread_local! {
     /// The frame path's last draw: draws in a row often share their pipeline.
-    static LAST: RefCell<Option<(GraphicsKey, &'static Entry)>> = const { RefCell::new(None) };
+    static LAST: Cell<Option<(&'static GraphicsKey, &'static Entry)>> = const { Cell::new(None) };
     static PENDING: Cell<c_int> = const { Cell::new(0) };
 }
 
@@ -326,39 +326,33 @@ pub unsafe extern "C" fn pn_vkb_draw_pipeline(
     // SAFETY: per contract.
     let (sh, layout, key) = unsafe { (shaders(sh), &*layout, &*key.cast::<Key>()) };
     let at = addresses(&sh);
-    LAST.with_borrow_mut(|last| {
-        if let Some((k, e)) = last
-            && k.is(&at, layout.layout, key)
-        {
-            return used(e);
+    let parts = GraphicsParts {
+        shaders: &at,
+        layout: layout.layout,
+        state: key,
+    };
+    if let Some((k, e)) = LAST.get()
+        && parts.is(k)
+    {
+        return used(e);
+    }
+    let find = || DRAWS.find(&parts, |k| parts.is(k));
+    match find().filter(|(_, e)| !e.making()) {
+        Some((_, e)) => prewarm::used(e.first_use()),
+        None => {
+            let new = || {
+                Box::new(Draw {
+                    shaders: sh,
+                    layout: *layout,
+                    key: *key,
+                })
+            };
+            let Some(host) = host() else { return 0 };
+            _ = catch_unwind(AssertUnwindSafe(|| draw(host, parts.key(), new, None)));
         }
-        let k = GraphicsKey {
-            shaders: at,
-            layout: layout.layout,
-            state: *key,
-        };
-        let e = match DRAWS.get(&k) {
-            Some(e) if !e.making() => {
-                prewarm::used(e.first_use());
-                e
-            }
-            _ => {
-                let new = || {
-                    Box::new(Draw {
-                        shaders: sh,
-                        layout: *layout,
-                        key: *key,
-                    })
-                };
-                let Some(host) = host() else { return 0 };
-                let e = catch_unwind(AssertUnwindSafe(|| draw(host, k, new, None).0));
-                let Ok(e) = e else { return 0 };
-                e
-            }
-        };
-        *last = Some((k, e));
-        used(e)
-    })
+    }
+    LAST.set(find());
+    LAST.get().map_or(0, |(_, e)| used(e))
 }
 
 /// Whether the frame path's last lookup without a pipeline has one coming: 1 a background thread makes it; 2 a dispatch's
@@ -386,7 +380,7 @@ pub unsafe extern "C" fn pn_vkb_draw_pipeline_now(
 ) -> u64 {
     // SAFETY: per contract.
     let sh = unsafe { shaders(sh) };
-    let entry = LAST.with_borrow(|last| last.as_ref().map(|(_, e)| *e));
+    let entry = LAST.get().map(|(_, e)| e);
     let (Some(e), Some(host)) = (entry, host()) else {
         return 0;
     };

@@ -2,8 +2,8 @@
 // Copyright (C) 2026 davdxpx
 //! Background pipeline compile gate and preparing-step memory guard.
 //!
-//! Pure arithmetic and admission rules used by `engine/gfx/vk_android/vka_pso.c`
-//! (`gate_enter` / `gate_leave`, `as_main`, and `pp_prepare`).
+//! Pure arithmetic and admission rules: the gate is rt-vk-backend's `pipeline/gate.rs`, the queue `pipeline_queue.rs`,
+//! the preparing step `pp_prepare` in `engine/gfx/vk_android/vka_pso.c`.
 
 /// A build lasting at least this many milliseconds records its shader in `.heavy`.
 pub const PN_PSO_GATE_HEAVY_MS: u32 = 1000;
@@ -40,8 +40,7 @@ pub struct PnPsoGateState {
 ///
 /// Always returns at least `1` and at most `cap.clamp(1, PN_PSO_GATE_CAP_MAX)`.
 /// `avail_mb == 0` disables the memory bound; `maps_max <= 0 || maps < 0` disables the map bound.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_gate_slots(avail_mb: u64, maps: i64, maps_max: i64, cap: i32) -> i32 {
+pub fn pn_pso_gate_slots(avail_mb: u64, maps: i64, maps_max: i64, cap: i32) -> i32 {
     let mut n = cap.clamp(1, PN_PSO_GATE_CAP_MAX);
     if avail_mb != 0 {
         let m = if avail_mb <= PN_PSO_GATE_MEM_FREE_MB {
@@ -71,8 +70,7 @@ pub extern "C" fn pn_pso_gate_slots(avail_mb: u64, maps: i64, maps_max: i64, cap
 }
 
 /// Returns the default `DM_VK_PSO_SLOTS` cap: `1` on Turnip, `PN_PSO_GATE_CAP` elsewhere.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_gate_cap_default(turnip: bool) -> i32 {
+pub fn pn_pso_gate_cap_default(turnip: bool) -> i32 {
     if turnip { 1 } else { PN_PSO_GATE_CAP }
 }
 
@@ -88,8 +86,7 @@ pub fn pn_pso_gate_take_oldest(oldest_wait_ns: u64, fair_ns: u64, credit: i64) -
 ///
 /// # Safety
 /// `s` must be null or point to a valid readable `PnPsoGateState`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_gate_may_enter(
+pub unsafe fn pn_pso_gate_may_enter(
     s: *const PnPsoGateState,
     slots: i32,
     frame: bool,

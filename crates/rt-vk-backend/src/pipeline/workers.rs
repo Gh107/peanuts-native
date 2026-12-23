@@ -592,3 +592,65 @@ pub unsafe extern "C" fn pn_vkb_async_line(out: *mut c_char, n: usize) {
     // SAFETY: per contract.
     unsafe { put(&line, out, n) };
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rt_pso::grown::Grown;
+    use rt_pso::pipeline_table::{ComputeKey, State, entry};
+
+    /// A thread that panics with a job in hand, in each of the places it can be: what it held is given back, those who wait
+    /// go on, and the thread takes the next job.
+    #[test]
+    fn a_panic_leaves_nothing_behind() {
+        let table = Grown::new(4);
+        let claim = |shader| {
+            let key = ComputeKey {
+                shader,
+                layout: 1,
+                retyped: [0; 5],
+            };
+            entry(&table, key, || Entry::new(None, 0))
+        };
+        let work: [fn(Job<Wanted>); 4] = [
+            |_| panic!("before the gate"),
+            |_| {
+                let _pass = Pass(-1);
+                let _active = Active;
+                panic!("in the driver");
+            },
+            |job| {
+                let Wanted { job, what, .. } = job.what;
+                drop(what);
+                let _held = job;
+                panic!("before it is published");
+            },
+            |job| job.what.job.publish(State::Made, 7),
+        ];
+        std::thread::scope(|s| {
+            for (i, work) in work.into_iter().enumerate() {
+                let (e, job) = claim(i);
+                let d = Draw {
+                    shaders: [None; 8],
+                    layout: PnVkbLayout::default(),
+                    key: Key::of(&[]),
+                };
+                ACTIVE.fetch_add(1, SeqCst);
+                let job = queued(0, 0, job.unwrap(), What::Draw(Box::new(d)));
+                assert_eq!(waiting_draws(), 1);
+                let waiter = s.spawn(|| {
+                    e.wait();
+                    e.now()
+                });
+                one(|| work(job));
+                let ended = waiter.join().unwrap();
+                assert_eq!(ended, [(State::Refused, 0), (State::Made, 7)][i / 3]);
+                assert_eq!(waiting_draws(), 0);
+                if i != 1 {
+                    ACTIVE.fetch_sub(1, SeqCst);
+                }
+                assert_eq!(ACTIVE.load(SeqCst), 0);
+            }
+        });
+    }
+}

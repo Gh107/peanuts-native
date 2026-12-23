@@ -94,7 +94,7 @@ fn tell_wait(since: Instant) {
     let n = WAITS.fetch_add(1, Ordering::Relaxed) + 1;
     if n == 10u64.pow(n.ilog10()) {
         say(&format!(
-            "[vk] compile lock: {n} call{} into the driver's compiler waited for another thread's so far, {:.1} ms in all",
+            "[vk] compile lock: {n} call{} into the driver (a compile, or a pipeline cache's) waited for another thread's so far, {:.1} ms in all",
             if n == 1 { "" } else { "s" },
             all as f64 / 1e6
         ));
