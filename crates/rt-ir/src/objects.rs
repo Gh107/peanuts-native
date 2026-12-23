@@ -84,6 +84,29 @@ pub struct PnNvnTexLayout {
     pub tileD: u32,
 }
 
+/// `NVNtexture`. Newer SDKs (NVN 55, Super Mario Bros. Wonder) give it 0x80 bytes (allocated from main+0x978c3c, initialized at
+/// 0x978cd4); the former 0x88 wrote past the object's end and corrupted the adjacent heap block's free list.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+#[allow(non_snake_case)] // the C names
+pub struct PnNvnTexture {
+    pub magic: u32,
+    pub d: PnNvnTexDesc,
+    /// Whether it was built with a packaged layout, which `layout` has.
+    pub has_layout: u8,
+    /// [`Self::SWIZZLED`], [`Self::STENCIL`].
+    pub modes: u8,
+    /// `SetSwizzle`: r | g << 3 | b << 6 | a << 9, by NVN's channels (0 zero, 1 one, 2 R, 3 G, 4 B, 5 A).
+    pub swz: u16,
+    pub L: PnNvnTexLayout,
+    pub mem: *mut u8,
+    pub pool: *mut PnNvnMemoryPool,
+    pub off: i64,
+    pub layout: [u8; 8],
+    /// Of its `Initialize`: the replay finds the image by it (the game may copy the object by value).
+    pub serial: u64,
+}
+
 /// `NVNcommandBuffer`: where its commands are written. They go into the command memory the game gives
 /// (`nvnCommandBufferAddCommandMemory`); when that runs out, the game is asked for more.
 #[repr(C)]
@@ -153,6 +176,13 @@ impl PnNvnMemoryPool {
     pub const MAGIC: u32 = magic(*b"POOL");
 }
 
+impl PnNvnTexture {
+    /// `SetSwizzle` was called.
+    pub const SWIZZLED: u8 = 1;
+    /// It reads the stencil of its depth-stencil storage, as a stencil-mode view does.
+    pub const STENCIL: u8 = 2;
+}
+
 impl PnNvnProgram {
     /// An initialized program object.
     pub const MAGIC: u32 = magic(*b"PROG");
@@ -167,6 +197,7 @@ const _: () = {
     assert!(size_of::<PnNvnMemoryPool>() == 40 && offset_of!(PnNvnMemoryPool, vmode) == 32);
     assert!(size_of::<PnNvnMappingRequest>() == 0x28);
     assert!(size_of::<PnNvnTexDesc>() == 40 && size_of::<PnNvnTexLayout>() == 40);
+    assert!(size_of::<PnNvnTexture>() == 0x80 && offset_of!(PnNvnTexture, L) == 48);
     // The game writes to 0x10 itself.
     assert!(
         size_of::<PnNvnCommandBuffer>() == 120 && offset_of!(PnNvnCommandBuffer, nvn_flag10) == 16

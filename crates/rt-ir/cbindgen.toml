@@ -17,11 +17,12 @@ _Static_assert(sizeof(PnNvnMemoryPool) == 40 && offsetof(PnNvnMemoryPool, vmode)
 _Static_assert(sizeof(PnNvnMappingRequest) == 0x28, "PnNvnMappingRequest");
 _Static_assert(sizeof(PnNvnTexDesc) == 40 && offsetof(PnNvnTexDesc, pkg_block_h) == 36, "PnNvnTexDesc");
 _Static_assert(sizeof(PnNvnTexLayout) == 40 && offsetof(PnNvnTexLayout, tileD) == 32, "PnNvnTexLayout");
+_Static_assert(sizeof(PnNvnTexture) == 0x80 && offsetof(PnNvnTexture, L) == 48 && offsetof(PnNvnTexture, serial) == 120, "PnNvnTexture");
 _Static_assert(sizeof(PnNvnCommandBuffer) == 120 && offsetof(PnNvnCommandBuffer, nvn_flag10) == 16, "PnNvnCommandBuffer");
 _Static_assert(sizeof(PnNvnProgram) == 112 && offsetof(PnNvnProgram, sd) == 8 && offsetof(PnNvnProgram, serial) == 104, "PnNvnProgram");
 _Static_assert(sizeof(PnNvnProgramCopy) == 168 && offsetof(PnNvnProgramCopy, key) == 112 && offsetof(PnNvnProgramCopy, ok) == 160, "PnNvnProgramCopy");
 #endif"""
 
 [export]
-include = ["PnNvnTexDesc", "PnNvnTexLayout", "PnNvnCommandBuffer", "PnNvnMemoryPool", "PnNvnMappingRequest", "PnNvnShaderData", "PnNvnProgram", "PnNvnProgramCopy"]
+include = ["PnNvnTexDesc", "PnNvnTexLayout", "PnNvnTexture", "PnNvnCommandBuffer", "PnNvnMemoryPool", "PnNvnMappingRequest", "PnNvnShaderData", "PnNvnProgram", "PnNvnProgramCopy"]
 item_types = ["structs"]

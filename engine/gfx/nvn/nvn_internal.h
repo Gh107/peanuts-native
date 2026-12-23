@@ -15,7 +15,7 @@
 #include "nvn_protos.h"
 #include "nvn_count.h"
 #include "nvn_tex.h"
-#include "../../include/pn_nvn.h"   // pn_nvn_dp_* (descriptor pools), pn_nvn_cmd_* (rooms for empty-pool command memory grants, #807), pn_nvn_fi_* (registered textures by address), pn_nvn_prog_* (program keys by serial)
+#include "../../include/pn_nvn.h"   // pn_nvn_dp_* (descriptor pools), pn_nvn_cmd_* (rooms for empty-pool command memory grants, #807), pn_nvn_ft_* (textures the CPU fills in place), pn_nvn_prog_* (program keys by serial)
 #include "../tex/nvn_deswizzle.h"
 #include "nvn_gpu.h"
 #include "../../include/pn_scheduler.h"   // the present pace, the frame step, GPU timestamps
@@ -95,7 +95,6 @@ extern pthread_mutex_t g_sub_mu;                         // nvn_present.c: one s
 extern _Atomic uint64_t g_sync_ns;                       // nvn_sync.c: time in SyncWait this frame
 void pc_log(uint64_t present);                           // nvn_pool.c: the pool census (DM_NVN_POOLS)
 void ft_flush(const uint8_t *a, uint64_t n);             // nvn_texture.c: flush-tracked textures, see nvn_flushed
-void ft_del_range(const void *base, size_t size);   // nvn_texture.c: drop tracked textures in a finalized pool
 void cs_dump(void);                                      // nvn_cmdmem.c: DM_NVN_CMDSTAT, once a frame
 #define OP_RESERVE 16
 extern int g_cs_on;                                      // nvn_cmdmem.c: DM_NVN_CMDSTAT (-1 until read)

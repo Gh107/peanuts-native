@@ -53,7 +53,7 @@ NVN_SHARED(nvnMemoryPoolFinalize, void, NVNmemoryPool *p) {
     pn_nvn_pool_removed(o); pn_nvn_shp_remove(o);
     if (flags & 0x200) pn_mem_vp_release(o);
     if (mem && !(flags & 0x200)) {   // A virtual pool's storage is borrowed from a physical pool; do not unregister it
-        nvn_dirty_remove_range(mem); gpb_pool_del(mem); pn_mem_flushed_drop((uint64_t)(uintptr_t)mem, size); ft_del_range(mem, (size_t)size);
+        nvn_dirty_remove_range(mem); gpb_pool_del(mem); pn_mem_flushed_drop((uint64_t)(uintptr_t)mem, size); pn_nvn_ft_forget_range((uint64_t)(uintptr_t)mem, size);
     }
     gpb_alias_drop_pool(p); o->magic = 0;
 }

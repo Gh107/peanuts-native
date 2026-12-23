@@ -49,6 +49,7 @@ static void vpool_release(pool_t *o) { num(13); at(o); o->vp = NULL; }
 
 #ifdef NEW
 static int shp_data(int k, uint64_t a, uint64_t n);
+#define pn_nvn_ft_forget_range(at, n) ft_del_range((const void *)(uintptr_t)(at), n)
 #define pn_mem_vp_reserve(o, app_pool) do { uint8_t *range = vpool_reserve(o); if (range) (o)->mem = range; } while (0)
 #define pn_mem_vp_release(o) do { if ((o)->vp) vpool_release(o); } while (0)
 #define USED_BY_TEXTURE(p, off, n) pn_nvn_pool_used(p, PnNvnPoolUse_Texture, off, n)

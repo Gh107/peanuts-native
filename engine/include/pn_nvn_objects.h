@@ -53,6 +53,65 @@ typedef struct PnNvnTexLayout {
 } PnNvnTexLayout;
 
 /**
+ * `NVNmemoryPool`.
+ */
+typedef struct PnNvnMemoryPool {
+    uint32_t magic;
+    uint32_t flags;
+    /**
+     * The storage. A virtual pool's is an address range of its own, or a physical pool's.
+     */
+    uint8_t *mem;
+    uint64_t size;
+    /**
+     * A virtual pool with an address range of its own: where it starts (`rt-memory` `virtual_pools`); null for any other.
+     */
+    void *vp;
+    /**
+     * A virtual pool: 0 not mapped yet, 1 an alias of one physical pool, 2 sparse.
+     */
+    int32_t vmode;
+} PnNvnMemoryPool;
+
+/**
+ * `NVNtexture`. Newer SDKs (NVN 55, Super Mario Bros. Wonder) give it 0x80 bytes (allocated from main+0x978c3c, initialized at
+ * 0x978cd4); the former 0x88 wrote past the object's end and corrupted the adjacent heap block's free list.
+ */
+typedef struct PnNvnTexture {
+    uint32_t magic;
+    struct PnNvnTexDesc d;
+    /**
+     * Whether it was built with a packaged layout, which `layout` has.
+     */
+    uint8_t has_layout;
+    /**
+     * [`Self::SWIZZLED`], [`Self::STENCIL`].
+     */
+    uint8_t modes;
+    /**
+     * `SetSwizzle`: r | g << 3 | b << 6 | a << 9, by NVN's channels (0 zero, 1 one, 2 R, 3 G, 4 B, 5 A).
+     */
+    uint16_t swz;
+    struct PnNvnTexLayout L;
+    uint8_t *mem;
+    struct PnNvnMemoryPool *pool;
+    int64_t off;
+    uint8_t layout[8];
+    /**
+     * Of its `Initialize`: the replay finds the image by it (the game may copy the object by value).
+     */
+    uint64_t serial;
+} PnNvnTexture;
+/**
+ * `SetSwizzle` was called.
+ */
+#define PnNvnTexture_SWIZZLED 1
+/**
+ * It reads the stencil of its depth-stencil storage, as a stencil-mode view does.
+ */
+#define PnNvnTexture_STENCIL 2
+
+/**
  * `NVNcommandBuffer`: where its commands are written. They go into the command memory the game gives
  * (`nvnCommandBufferAddCommandMemory`); when that runs out, the game is asked for more.
  */
@@ -119,27 +178,6 @@ typedef struct PnNvnCommandBuffer {
 } PnNvnCommandBuffer;
 
 /**
- * `NVNmemoryPool`.
- */
-typedef struct PnNvnMemoryPool {
-    uint32_t magic;
-    uint32_t flags;
-    /**
-     * The storage. A virtual pool's is an address range of its own, or a physical pool's.
-     */
-    uint8_t *mem;
-    uint64_t size;
-    /**
-     * A virtual pool with an address range of its own: where it starts (`rt-memory` `virtual_pools`); null for any other.
-     */
-    void *vp;
-    /**
-     * A virtual pool: 0 not mapped yet, 1 an alias of one physical pool, 2 sparse.
-     */
-    int32_t vmode;
-} PnNvnMemoryPool;
-
-/**
  * `NVNmappingRequest`: maps `size` bytes of a physical pool, from `poff`, into a virtual pool at `voff`.
  */
 typedef struct PnNvnMappingRequest {
@@ -197,6 +235,7 @@ _Static_assert(sizeof(PnNvnMemoryPool) == 40 && offsetof(PnNvnMemoryPool, vmode)
 _Static_assert(sizeof(PnNvnMappingRequest) == 0x28, "PnNvnMappingRequest");
 _Static_assert(sizeof(PnNvnTexDesc) == 40 && offsetof(PnNvnTexDesc, pkg_block_h) == 36, "PnNvnTexDesc");
 _Static_assert(sizeof(PnNvnTexLayout) == 40 && offsetof(PnNvnTexLayout, tileD) == 32, "PnNvnTexLayout");
+_Static_assert(sizeof(PnNvnTexture) == 0x80 && offsetof(PnNvnTexture, L) == 48 && offsetof(PnNvnTexture, serial) == 120, "PnNvnTexture");
 _Static_assert(sizeof(PnNvnCommandBuffer) == 120 && offsetof(PnNvnCommandBuffer, nvn_flag10) == 16, "PnNvnCommandBuffer");
 _Static_assert(sizeof(PnNvnProgram) == 112 && offsetof(PnNvnProgram, sd) == 8 && offsetof(PnNvnProgram, serial) == 104, "PnNvnProgram");
 _Static_assert(sizeof(PnNvnProgramCopy) == 168 && offsetof(PnNvnProgramCopy, key) == 112 && offsetof(PnNvnProgramCopy, ok) == 160, "PnNvnProgramCopy");

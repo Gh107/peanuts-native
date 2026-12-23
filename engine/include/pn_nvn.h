@@ -21,6 +21,13 @@
 #define PN_NVN_DP_TEX_IDS (16 << 20)
 
 /**
+ * `PnNvnTexture::modes`, for C.
+ */
+#define PN_NVN_TEX_SWIZZLED 1
+
+#define PN_NVN_TEX_STENCIL 2
+
+/**
  * The magics of an initialized program object and of a record's copy, for C.
  */
 #define PN_NVN_PROG_MAGIC 1196380752
@@ -93,11 +100,6 @@ typedef enum PnNvnShpUse {
      */
     PnNvnShpUse_Data,
 } PnNvnShpUse;
-
-/**
- * The index over the registered textures.
- */
-typedef struct PnNvnFlushIndex PnNvnFlushIndex;
 
 /**
  * One lane's chunk.
@@ -339,37 +341,45 @@ struct PnNvnVersion pn_nvn_api(int32_t sdk,
 struct PnNvnVersion pn_nvn_gpu_code(struct PnNvnVersion own);
 
 /**
- * An empty index. It lives as long as the process.
- */
-struct PnNvnFlushIndex *pn_nvn_fi_new(void);
-
-/**
- * The texture appended to the caller's list lies in `size` bytes at `mem`.
+ * A texture is initialized: registered, if the CPU may fill it in place.
  *
  * # Safety
- * `index` must come from [`pn_nvn_fi_new`], with no other thread using it meanwhile.
+ * `t` must point to a texture object, whose pool is null or an initialized one.
  */
-void pn_nvn_fi_add(struct PnNvnFlushIndex *index, uint64_t mem, uint64_t size);
+void pn_nvn_ft_add(const PnNvnTexture *t);
 
 /**
- * The texture at position `i` leaves: the last one takes its place, in the caller's list too.
- *
- * # Safety
- * As for [`pn_nvn_fi_add`].
+ * A texture is finalized.
  */
-void pn_nvn_fi_remove(struct PnNvnFlushIndex *index, size_t i);
+void pn_nvn_ft_forget(uint64_t serial);
 
 /**
- * The positions of the textures that overlap `[a, b)` and their number, highest first: a caller that removes them in this
- * order moves only entries it has looked at. They stay valid until the next lookup.
+ * A pool is finalized: the textures with storage in its `size` bytes at `at` leave.
+ */
+void pn_nvn_ft_forget_range(uint64_t at, uint64_t size);
+
+/**
+ * Whether the texture is registered: its storage holds whatever the CPU has written.
+ */
+bool pn_nvn_ft_has(uint64_t serial);
+
+/**
+ * The CPU flushed `size` bytes at `at`: `mark` is called with each registered texture there, which leaves the table.
  *
  * # Safety
- * As for [`pn_nvn_fi_add`]; `index` may be null (nothing registered yet). `n` must be writable.
+ * `mark` must not come back into this table.
  */
-const uint32_t *pn_nvn_fi_find(struct PnNvnFlushIndex *index,
-                               uint64_t a,
-                               uint64_t b,
-                               size_t *n);
+void pn_nvn_ft_flush(uint64_t at,
+                     uint64_t size,
+                     void (*mark)(const PnNvnTexture *t));
+
+/**
+ * The textures registered now, and the flushes that marked one so far.
+ *
+ * # Safety
+ * Both must be writable.
+ */
+void pn_nvn_ft_stats(uint64_t *registered, uint64_t *marks);
 
 /**
  * `DM_NVN_POOLS`: whether the census is kept. Before the first pool.

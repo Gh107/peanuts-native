@@ -36,6 +36,9 @@ class NvnOldC(unittest.TestCase):
     def test_tex_layout(self):
         self.old_sums('tex_layout')
 
+    def test_flushed_textures(self):
+        self.old_sums('flushed_textures')
+
     def test_device_info(self):
         self.old_sums('device_info')
 

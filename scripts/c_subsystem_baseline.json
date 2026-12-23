@@ -36,8 +36,8 @@
       "exception": "upstream/dev intake ba5eb6f58a; deferred texture pool declarations"
     },
     "engine/gfx/nvn/nvn_hmap.h": 78,
-    "engine/gfx/nvn/nvn_internal.h": 115,
-    "engine/gfx/nvn/nvn_obj.h": 186,
+    "engine/gfx/nvn/nvn_internal.h": 114,
+    "engine/gfx/nvn/nvn_obj.h": 180,
     "engine/gfx/nvn/nvn_pool.c": {
       "ceiling": 133,
       "exception": "upstream/dev intake ba5eb6f58a; weak stubs and bounded non-virtual buffer bounds hooks"
@@ -73,7 +73,7 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/nvn/nvn_texture.c": {
-      "ceiling": 581,
+      "ceiling": 515,
       "exception": "upstream/dev intake ba5eb6f58a; defer addressed non-linear texture pools while gmem_map inactive"
     },
     "engine/gfx/nvn/nvn_vpool.c": {

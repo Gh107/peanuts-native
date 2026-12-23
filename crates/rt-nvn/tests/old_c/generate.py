@@ -64,6 +64,10 @@ def tex_layout(read, new: bool) -> str:
     return '' if new else re.sub(r'(?m)^#include .*\n', '', read(f'{NVN}/nvn_tex.c'))
 
 
+def flushed_textures(read, new: bool) -> str:
+    return between(read(f'{NVN}/nvn_texture.c'), '// Textures the CPU fills in place', '__attribute__((weak)) int dm_codec_is_video_mem')
+
+
 def device_info(read, new: bool) -> str:
     return re.sub(r'(?m)^__attribute__\(\(weak\)\) int dm_.*\n', '', whole(read(f'{NVN}/nvn_device.c')))
 
@@ -79,6 +83,7 @@ SETS = {
     'cmd_memory': (cmd_memory, ['1 4 40000 200 2 - - 0', '2 24 40000 400 2 1 1 0', '3 24 40000 200 0 - - 0', '4 64 40000 2000 1 1 - 0', '5 12 40000 600 2 1 1 1',
                                 '6 64 400000 200 0 - - 0']),
     'tex_layout': (tex_layout, ['-', '0']),
+    'flushed_textures': (flushed_textures, ['1 60 4096 0 1', '2 3000 65536 0 1', '3 3000 65536 1 0', '4 800 2048 1 2', '5 4000 1000000 1 1', '6 10 64 0 0']),
     'device_info': (device_info, ['']),
 }
 

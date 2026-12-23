@@ -556,9 +556,9 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 
 - **Symptom:** in a CPU profile, the game's job threads spend most of their samples in `ft_flush` (under `nvnMemoryPoolFlushMappedRange`) or waiting on `g_ft_mu`.
 - **Cause:** a flush of a mapped range marks the registered textures it covers (`nvn_texture.c`, the texture follow rule and `tex_flush_upload`), and `ft_flush` tested every registered texture under `g_ft_mu` on each flush. A game with thousands of textures that flushes from several threads serialized them on that scan.
-- **Fix:** an address index over the registered textures (`g_ftix`, `crates/rt-nvn/src/flush_index.rs`: 64 KiB cells, textures over 16 MiB in a list every lookup returns), kept in step by `ft_add` and `ft_remove` (the swap-remove of `ft_del`, `ft_del_range` and `ft_flush`); a flush tests only the candidates, highest position first. The same textures are marked and dropped. Every game that registers textures.
+- **Fix:** an address index over the registered textures (`crates/rt-nvn/src/flushed_textures.rs`: 64 KiB cells, textures over 16 MiB in a list every lookup returns), kept in step with the list of them; a flush tests only the candidates, highest position first. The same textures are marked and dropped. Every game that registers textures.
 - **Found on:** DOOM Eternal (`0100B1A00D8CE000`), about 13,000 registered textures, on an Adreno 840 phone, in a build with the same scan. No frame has been measured with this change yet.
-- **Check:** `cargo test --manifest-path crates/Cargo.toml -p rt-nvn flush_index` runs random adds, removals and flushes and compares each flush with a test of every registered texture.
+- **Check:** `cargo test --manifest-path crates/Cargo.toml -p rt-nvn flushed_textures` runs random adds, removals and flushes and compares each flush with a test of every registered texture.
 
 ### Main guest thread keeps inherited default QoS
 
