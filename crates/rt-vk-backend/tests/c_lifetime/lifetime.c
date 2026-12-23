@@ -32,6 +32,7 @@ static void log_line(const char *format, ...) {
     va_start(a, format);
     vsnprintf(text, sizeof text, format, a);
     va_end(a);
+    if (!strncmp(text, "memory lifetime table", 21)) return;   // (rt-memory's own, whose words change with it)
     for (char *s = text; *s; s++) {
         if (!strncmp(s, "0x", 2)) strtoull(s, &s, 16);   // (an address)
         put((uint8_t)*s);
