@@ -37,6 +37,7 @@ public final class PlayerWords {
     }
 
     private static final Pattern HZ = Pattern.compile("^on, the display runs at (\\d+) Hz");
+    private static final Pattern GETTING_READY = Pattern.compile("getting ready, (\\d+) of (\\d+) shaders");
 
     /**
      * Frame generation's "Now:" line from the host's status (Native.frameGenStatus: "<state> <reason>", vka_framegen.c), in player words. null when the reason
@@ -56,8 +57,12 @@ public final class PlayerWords {
         if (zf > 0) { String z = frameGen("-1 " + why.substring(zf + "; zerofg: ".length())); return z != null ? z : "Now: could not start. Share log has the details."; }
         if (why.startsWith("DM_FG_BACKEND=") && why.endsWith("not in this build")) return "Now: not in this version of the app.";   // the generator chosen is not in this build
         if (why.startsWith("no Lossless.dll")) return "Now: needs your Lossless.dll. Pick it in Settings › Graphics › Frame generation.";
+        Matcher made = GETTING_READY.matcher(why);
+        if (made.matches()) return "Now: getting ready, " + made.group(1) + " of " + made.group(2) + " done. The game goes on meanwhile.";
+        if (why.startsWith("the driver could not make") || why.startsWith("LSFG 4 could not be loaded")) return "Now: could not start. Share log has the details.";
         if (why.contains("wrong Steam branch")) return "Now: your Lossless.dll has no LSFG 4. In Steam, switch Lossless Scaling to its default branch, update it and pick the file again.";
         if (why.contains("a version of LSFG 4 this build does not know")) return "Now: this app does not know your version of LSFG 4 yet. LSFG 3.1 or ZeroFG may still work.";
+        if (why.contains("a version of LSFG 3.1 this build does not know")) return "Now: this app does not know your version of LSFG 3.1. LSFG 4 or ZeroFG may still work.";
         if (why.startsWith("the GPU lacks")) return "Now: this phone's GPU cannot run it.";
         if (why.startsWith("the frame generation chain could not be made")) return "Now: could not start. Share log has the details.";
         if (code.equals("-2") || why.startsWith("not in this build") || why.startsWith("not in this host")) return "Now: not in this version of the app.";
