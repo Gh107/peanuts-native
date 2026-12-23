@@ -2432,6 +2432,11 @@ typedef struct PnDrawConfig {
      */
     bool sb_unbounded;
     /**
+     * `policies.gpu.tail_declared_sizes` of a kit's `runtime.toml` (default `false`): the frame's tail copies storage buffers by
+     * their declared size, as `game.tsv`'s `tail_declared_sizes on` does for a game of the APK's.
+     */
+    bool tail_declared_sizes;
+    /**
      * `DM_VK_UB_PEEK` `reread=` option: re-read uniform buffers on completion (default `true`).
      */
     bool ub_peek_reread;

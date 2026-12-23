@@ -1320,6 +1320,9 @@ impl PnEngineConfig {
         self.display.movie_nv12_colorspace = profile.display_defaults.movie_nv12_colorspace;
 
         let gpu = &profile.policies.gpu;
+        // pnk-profile keeps the keys it has no field for
+        self.draw.tail_declared_sizes =
+            gpu.extra.get("tail_declared_sizes").and_then(|v| v.as_bool()).unwrap_or(false);
         self.gpu.tex_residency = match gpu.tex_residency.as_str() {
             "standard" => PnTexResidencyPolicy::Standard,
             "preserve_gpu_once" => PnTexResidencyPolicy::PreserveGpuOnce,

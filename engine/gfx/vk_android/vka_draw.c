@@ -1454,7 +1454,7 @@ static int ssbo_desc(uint64_t addr, uint64_t size, int is_rw, VkDescriptorBuffer
     if (want && run && run < want && nvn_sparse_run(addr, 1, &ph) <= 0) vka_mem_buf_join(addr, want);
     if (!run) { UNPLACED(UNP_STORAGE, addr); VRED_ONCE("storage buffer at %#llx is not in placed guest RAM: it is not bound", (unsigned long long)addr); return 0; }   // PEANUTS: counted
     if (run > V.sb_range) run = V.sb_range;
-    if (!tail_bind(is_rw ? PN_VKB_READ_STORAGE_RW : PN_VKB_READ_STORAGE, addr, &run, DM_GAME_TAIL_DECLARED_SIZES ? want : 0, V.sb_align, &b, &o))
+    if (!tail_bind(is_rw ? PN_VKB_READ_STORAGE_RW : PN_VKB_READ_STORAGE, addr, &run, DM_GAME_TAIL_DECLARED_SIZES || DRAW_CFG_GET(tail_declared_sizes, 0) ? want : 0, V.sb_align, &b, &o))
         pn_rg_ubtrk_add(&g_ub_trk, addr, run);   // (DM_NVN_OVERLAP_STATS: pn_vkb_diag_binding has the declared size)
     *bi = (VkDescriptorBufferInfo){b, o, run}; return 1;
 }

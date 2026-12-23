@@ -502,6 +502,9 @@ pub struct PnDrawConfig {
     pub zlog: bool,
     /// `DM_VK_SB_UNBOUNDED`: bind storage buffers up to full placed run (default `true`).
     pub sb_unbounded: bool,
+    /// `policies.gpu.tail_declared_sizes` of a kit's `runtime.toml` (default `false`): the frame's tail copies storage buffers by
+    /// their declared size, as `game.tsv`'s `tail_declared_sizes on` does for a game of the APK's.
+    pub tail_declared_sizes: bool,
     /// `DM_VK_UB_PEEK` `reread=` option: re-read uniform buffers on completion (default `true`).
     pub ub_peek_reread: bool,
     /// `DM_VK_MESH_LOG`: log unique (task, mesh, pixel) shader triples once (default `false`).
@@ -544,6 +547,7 @@ impl Default for PnDrawConfig {
             draw_skip_nkeys: 0,
             zlog: false,
             sb_unbounded: true,
+            tail_declared_sizes: false,
             ub_peek_reread: true,
             mesh_log: false,
             disp_obj_all: false,
