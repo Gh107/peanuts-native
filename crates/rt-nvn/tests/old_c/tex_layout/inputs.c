@@ -5,7 +5,7 @@ static uint64_t below(uint64_t n) {
     random_state ^= random_state << 13; random_state ^= random_state >> 7; random_state ^= random_state << 17;
     return (random_state >> 11) % n;
 }
-static uint64_t textures, tiled, parents, found, wrote;
+static uint64_t textures, tiled, parents, found;
 
 static void ask(const nvn_texdesc *d) {
     nvn_texlayout l; memset(&l, 0, sizeof l); nvn_tex_layout(d, &l);
@@ -25,19 +25,6 @@ static void ask_level(nvn_texdesc p) {
     c.levels = 1 + (unsigned)below(p.levels); uint64_t off = nvn_tex_level_offset(&p, k);
     switch (below(9)) { case 0: off += 512; break; case 1: c.width++; break; case 2: c.format = 0x25; break; case 3: c.flags ^= 0x10; break; case 4: off = 0; break; case 5: c.pkg_block_h = 1 + (int)below(6); break; default: break; }
     int is = nvn_tex_level_of(&p, &c, off, &got); num((uint64_t)is); num(got); found += (uint64_t)is;
-}
-static uint8_t storage[1 << 16], pixels[1 << 16];
-static void prepare(void *at, size_t n) { num((uint64_t)((uint8_t *)at - storage)); num(n); }
-static void write_linear(void) {
-    static const int formats[] = {0x25, 0x01, 0x0d, 0x2e, 0x42, 0x22, 0}; static const int flags[] = {0x10, 0x40, 0x50, 0x12, 0};
-    nvn_texdesc d = {.target = below(10) ? 1 : 2, .format = formats[below(7)], .flags = flags[below(5)], .width = 1 + (uint32_t)below(70), .height = 1 + (uint32_t)below(40), .depth = 1, .levels = 1};
-    if (below(3) == 0) d.stride = (uint32_t)below(1200);
-    nvn_texlayout l; memset(&l, 0, sizeof l); nvn_tex_layout(&d, &l); if (l.size > sizeof storage) return;
-    if (below(20) == 0) l.size /= 2;
-    int x = (int)below(20) - (below(20) == 0), y = (int)below(12), w = (int)below(40), h = (int)below(20) - (below(30) == 0), z = below(30) == 0, depth = (int)below(3); size_t row = below(2) ? below(700) : 0, stride = 5, from = 5;
-    unsigned level = below(30) == 0, layer = below(30) == 0;
-    int said = nvn_tex_write_linear(&d, &l, level, layer, x, y, z, w, h, depth, row, storage, pixels + below(64), &stride, &from, below(4) ? prepare : NULL);
-    num((uint64_t)said); num(stride); num(from); wrote += said == 1;
 }
 
 int main(int argc, char **argv) {
@@ -63,9 +50,7 @@ int main(int argc, char **argv) {
         nvn_texdesc p = {.target = below(9) ? 1 : 4, .format = below(2) ? 0x33 : 0x42, .flags = 0xc, .samples = 1, .width = 16 << below(8), .height = 16 << below(8), .depth = 1, .levels = 1 + (uint32_t)below(8)}; ask_level(p);
     }
     printf("random %016llx\n", (unsigned long long)sum);
-    for (size_t i = 0; i < sizeof pixels; i++) pixels[i] = (uint8_t)(i * 37 + 13);
-    for (int i = 0; i < 60000; i++) { write_linear(); if (i % 200 == 0) for (size_t j = 0; j < sizeof storage; j += 8) { uint64_t v; memcpy(&v, storage + j, 8); num(v); } }
-    printf("%llu textures, %llu tiled levels, %llu parents, %llu found over levels, %llu regions written, sum %016llx\n", (unsigned long long)textures, (unsigned long long)tiled, (unsigned long long)parents,
-           (unsigned long long)found, (unsigned long long)wrote, (unsigned long long)sum);
+    printf("%llu textures, %llu tiled levels, %llu parents, %llu found over levels, sum %016llx\n", (unsigned long long)textures, (unsigned long long)tiled, (unsigned long long)parents,
+           (unsigned long long)found, (unsigned long long)sum);
     return 0;
 }

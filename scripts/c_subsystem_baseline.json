@@ -65,7 +65,7 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/nvn/nvn_texture.c": {
-      "ceiling": 187,
+      "ceiling": 186,
       "exception": "upstream/dev intake ba5eb6f58a; defer addressed non-linear texture pools while gmem_map inactive"
     },
     "engine/gfx/nvn/nvn_vpool.c": {

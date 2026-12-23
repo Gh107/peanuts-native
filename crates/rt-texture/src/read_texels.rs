@@ -7,7 +7,7 @@
 use crate::deswizzle::pn_tex_move_tiled;
 use crate::format::nvn_block;
 use crate::layout::{mip, target, tiled_level};
-use crate::linear::{linear, stride};
+use crate::linear::{is_linear, stride};
 use core::ffi::c_void;
 use core::ptr::{copy_nonoverlapping, write_bytes};
 use rt_ir::objects::{PnNvnTexDesc, PnNvnTexLayout};
@@ -139,7 +139,7 @@ impl PnTexRead {
         }
         // SAFETY: as documented.
         unsafe {
-            if linear(&self.d) {
+            if is_linear(&self.d) {
                 self.read_linear(p, mem, out)
             } else {
                 self.read_tiled(p, mem, out)

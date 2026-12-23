@@ -8,14 +8,15 @@ use rt_ir::objects::{PnNvnTexDesc, PnNvnTexLayout};
 use std::ffi::{c_int, c_void};
 use std::ptr;
 
-pub(crate) fn linear(d: &PnNvnTexDesc) -> bool {
+/// Whether its rows lie one after another in the storage.
+pub fn is_linear(d: &PnNvnTexDesc) -> bool {
     d.flags & (LINEAR | LINEAR_RENDER_TARGET) != 0
 }
 
 pub(crate) fn stride(d: &PnNvnTexDesc, l: &PnNvnTexLayout, fallback: usize) -> usize {
     if d.stride != 0 {
         d.stride as usize
-    } else if d.height != 0 && linear(d) {
+    } else if d.height != 0 && is_linear(d) {
         (l.layer_size / u64::from(d.height)) as usize
     } else {
         fallback
@@ -38,22 +39,20 @@ pub unsafe extern "C" fn pn_tex_linear_stride(
 }
 
 /// What became of a region to write.
-#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PnTexLinearWrite {
+pub enum LinearWrite {
     /// The region is empty.
-    Empty = 0,
-    Written = 1,
+    Empty,
+    Written,
     /// Not a region of a linear 2D texture with one texel per block.
-    BadRegion = -1,
+    BadRegion,
     /// The rows of the storage or of the source are too short for it, or it ends past the storage.
-    BadStride = -2,
+    BadStride,
 }
 
 /// A region in texels.
-#[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct PnTexRegion {
+pub struct Region {
     pub level: u32,
     pub layer: u32,
     pub x: c_int,
@@ -65,9 +64,8 @@ pub struct PnTexRegion {
 }
 
 /// The rows of both sides: bytes from one to the next.
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PnTexStrides {
+pub struct Strides {
     pub storage: usize,
     pub source: usize,
 }
@@ -77,10 +75,10 @@ pub struct PnTexStrides {
 fn place(
     d: &PnNvnTexDesc,
     l: &PnNvnTexLayout,
-    r: &PnTexRegion,
-    strides: &mut PnTexStrides,
-) -> Result<(usize, usize), PnTexLinearWrite> {
-    use PnTexLinearWrite::{BadRegion, BadStride, Empty};
+    r: &Region,
+    strides: &mut Strides,
+) -> Result<(usize, usize), LinearWrite> {
+    use LinearWrite::{BadRegion, BadStride, Empty};
     let (texel, bw, bh) = nvn_block(d.format);
     let texel = usize::from(texel);
     let one = d.target == target::D2 && r.level == 0 && r.layer == 0 && r.z == 0 && r.depth <= 1;
@@ -95,7 +93,7 @@ fn place(
     ) else {
         return Err(BadRegion);
     };
-    if texel == 0 || (bw, bh) != (1, 1) || !linear(d) || !one || r.depth < 0 {
+    if texel == 0 || (bw, bh) != (1, 1) || !is_linear(d) || !one || r.depth < 0 {
         return Err(BadRegion);
     }
     if width == 0 || height == 0 {
@@ -115,24 +113,19 @@ fn place(
 }
 
 /// Copies a region's texels from `from`, whose rows are `strides.source` bytes apart (0: tightly packed), into a linear
-/// texture's storage. `prepare`, which may be null, is called with the bytes about to be written. `strides` takes both once
-/// the region is one.
+/// texture's storage. `prepare` is called with the bytes about to be written. `strides` takes both once the region is one.
 ///
 /// # Safety
-/// `d` and `l` must point to a description and its layout, `storage` to `l.size` writable bytes, `from` to the region's rows,
-/// and `strides` must be writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_write_linear(
-    d: *const PnNvnTexDesc,
-    l: *const PnNvnTexLayout,
-    region: PnTexRegion,
+/// `l` must be `d`'s layout, `storage` must point to `l.size` writable bytes and `from` to the region's rows.
+pub unsafe fn write_linear(
+    d: &PnNvnTexDesc,
+    l: &PnNvnTexLayout,
+    region: Region,
     storage: *mut u8,
     from: *const u8,
-    strides: *mut PnTexStrides,
-    prepare: Option<unsafe extern "C" fn(at: *mut c_void, n: usize)>,
-) -> PnTexLinearWrite {
-    // SAFETY: the caller's contract.
-    let (d, l, strides) = unsafe { (&*d, &*l, &mut *strides) };
+    strides: &mut Strides,
+    prepare: unsafe extern "C" fn(at: *mut c_void, n: usize),
+) -> LinearWrite {
     let (start, row) = match place(d, l, &region, strides) {
         Ok(at) => at,
         Err(done) => return done,
@@ -141,9 +134,7 @@ pub unsafe extern "C" fn pn_tex_write_linear(
     // SAFETY: the caller's contract; `place` keeps the region inside the storage.
     unsafe {
         let to = storage.add(start);
-        if let Some(prepare) = prepare {
-            prepare(to.cast(), (rows - 1) * strides.storage + row);
-        }
+        prepare(to.cast(), (rows - 1) * strides.storage + row);
         for y in 0..rows {
             ptr::copy_nonoverlapping(
                 from.add(y * strides.source),
@@ -152,5 +143,5 @@ pub unsafe extern "C" fn pn_tex_write_linear(
             );
         }
     }
-    PnTexLinearWrite::Written
+    LinearWrite::Written
 }

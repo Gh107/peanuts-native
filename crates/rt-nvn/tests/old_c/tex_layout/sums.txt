@@ -2,11 +2,11 @@
 every kind ed70fc1f9663adbd
 every height fc0ee478204ed83a
 random fe38707dc2ef2582
-440760 textures, 138229 tiled levels, 20905 parents, 58098 found over levels, 5471 regions written, sum ad810240d39df579
+440760 textures, 138229 tiled levels, 20905 parents, 58098 found over levels, sum fe38707dc2ef2582
 log: 0 lines, e3b0c44298fc1c14
 ---- 0
 every kind 9782afb60fb33a53
 every height 98116a655468c288
 random 2310d304640ba99e
-440760 textures, 136974 tiled levels, 20905 parents, 58098 found over levels, 5471 regions written, sum 55aba3c096ac9125
+440760 textures, 136974 tiled levels, 20905 parents, 58098 found over levels, sum 2310d304640ba99e
 log: 0 lines, e3b0c44298fc1c14

@@ -283,25 +283,6 @@ typedef enum PnB2tSkipReason {
 } PnB2tSkipReason;
 
 /**
- * What became of a region to write.
- */
-typedef enum PnTexLinearWrite {
-    /**
-     * The region is empty.
-     */
-    PnTexLinearWrite_Empty = 0,
-    PnTexLinearWrite_Written = 1,
-    /**
-     * Not a region of a linear 2D texture with one texel per block.
-     */
-    PnTexLinearWrite_BadRegion = -1,
-    /**
-     * The rows of the storage or of the source are too short for it, or it ends past the storage.
-     */
-    PnTexLinearWrite_BadStride = -2,
-} PnTexLinearWrite;
-
-/**
  * How the texels reach the image.
  */
 enum PnTexDecode
@@ -922,28 +903,6 @@ typedef struct PnMirrorMipIn {
     bool sp_all;
     bool astc_transcode;
 } PnMirrorMipIn;
-
-/**
- * A region in texels.
- */
-typedef struct PnTexRegion {
-    uint32_t level;
-    uint32_t layer;
-    int x;
-    int y;
-    int z;
-    int width;
-    int height;
-    int depth;
-} PnTexRegion;
-
-/**
- * The rows of both sides: bytes from one to the next.
- */
-typedef struct PnTexStrides {
-    size_t storage;
-    size_t source;
-} PnTexStrides;
 
 /**
  * The cache's bookkeeping in an image, at its start; all zero in a new image. Written only by this crate.
@@ -2616,23 +2575,6 @@ int pn_tex_sparse_tiles(const PnNvnTexDesc *d,
 size_t pn_tex_linear_stride(const PnNvnTexDesc *d,
                             const PnNvnTexLayout *l,
                             size_t fallback);
-
-/**
- * Copies a region's texels from `from`, whose rows are `strides.source` bytes apart (0: tightly packed), into a linear
- * texture's storage. `prepare`, which may be null, is called with the bytes about to be written. `strides` takes both once
- * the region is one.
- *
- * # Safety
- * `d` and `l` must point to a description and its layout, `storage` to `l.size` writable bytes, `from` to the region's rows,
- * and `strides` must be writable.
- */
-enum PnTexLinearWrite pn_tex_write_linear(const PnNvnTexDesc *d,
-                                          const PnNvnTexLayout *l,
-                                          struct PnTexRegion region,
-                                          uint8_t *storage,
-                                          const uint8_t *from,
-                                          struct PnTexStrides *strides,
-                                          void (*prepare)(void *at, size_t n));
 
 /**
  * Adds `im`, whose storage starts at `mem` (null: none), to the list and to its address's chain. false: the list could

@@ -13,10 +13,11 @@
 use crate::deswizzle::pn_tex_move_tiled;
 use crate::format::nvn_block;
 use crate::layout::{mip, target, tiled_level};
-use crate::linear::{PnTexLinearWrite, PnTexRegion, PnTexStrides, linear, pn_tex_write_linear};
+use crate::linear::{LinearWrite, Region, Strides, is_linear, write_linear};
 use rt_config::log::{Hex, log};
 use rt_ir::objects::{PnNvnTexDesc, PnNvnTexLayout};
 use std::ffi::c_void;
+use std::mem::MaybeUninit;
 use std::ptr::copy_nonoverlapping;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -61,6 +62,11 @@ pub enum PnTexWritten {
     Region,
     /// The storage may differ anywhere.
     Storage,
+}
+
+/// Room for a decoded level. It is not filled: levels are large, and the decoding or the region writes what is read again.
+fn uninit(n: usize) -> Box<[MaybeUninit<u8>]> {
+    Box::new_uninit_slice(n)
 }
 
 /// Bytes of a block, and its texels across and down.
@@ -203,10 +209,11 @@ impl PnTexStored {
         let ([x, y, z], [w, h, _]) = (self.at, self.extent);
         let (pitch, level_rows) = block.size(level[0] as i32, level[1] as i32);
         let ((left, top), (bytes, rows)) = (block.place(x, y), block.size(w, h));
-        let mut linear = vec![0u8; pitch * level_rows * level[2] as usize];
+        let mut linear = uninit(pitch * level_rows * level[2] as usize);
         // SAFETY: the storage.
         unsafe { prepare(self.mem.cast(), self.l.size as usize) };
-        // Every texel is written: the old ones need no decoding (movies write whole frames).
+        // Every texel is written: the old ones need no decoding (movies write whole frames). Either way each byte that is encoded
+        // was written into `linear` first.
         let all = !is_3d && x == 0 && y == 0 && (w as u32, h as u32) == (level[0], level[1]);
         let slices = self.slices();
         for at in 0..slices {
@@ -215,7 +222,7 @@ impl PnTexStored {
             // SAFETY: a level of the storage, and room for its rows; the region is inside it.
             unsafe {
                 let mut code = |decode| {
-                    let to = linear.as_mut_ptr();
+                    let to = linear.as_mut_ptr().cast();
                     pn_tex_move_tiled(tiled, self.mem, to, pitch, decode, 0, u32::MAX) == 0
                 };
                 if (!is_3d || at == 0) && !all && !code(true) {
@@ -230,10 +237,10 @@ impl PnTexStored {
                 for y in 0..rows {
                     let to = &mut linear[first + (top + y) * pitch + left..][..bytes];
                     let from = from.add(at as usize * slice + y * row);
-                    copy_nonoverlapping(from, to.as_mut_ptr(), bytes);
+                    copy_nonoverlapping(from, to.as_mut_ptr().cast(), bytes);
                 }
                 if !is_3d || at == slices - 1 {
-                    let to = linear.as_mut_ptr();
+                    let to = linear.as_mut_ptr().cast();
                     pn_tex_move_tiled(tiled, self.mem, to, pitch, false, 0, u32::MAX);
                 }
             }
@@ -252,12 +259,12 @@ impl PnTexStored {
         row: usize,
         prepare: Prepare,
     ) -> PnTexWritten {
-        let mut strides = PnTexStrides {
+        let mut strides = Strides {
             storage: 0,
             source: row,
         };
         let ([x, y, z], [width, height, _]) = (self.at, self.extent);
-        let region = PnTexRegion {
+        let region = Region {
             level: self.level,
             layer: self.layer,
             x,
@@ -269,32 +276,32 @@ impl PnTexStored {
         };
         // SAFETY: the caller's contract.
         let done = unsafe {
-            pn_tex_write_linear(
+            write_linear(
                 &self.d,
                 &self.l,
                 region,
                 self.mem,
                 from,
                 &mut strides,
-                Some(prepare),
+                prepare,
             )
         };
         let wide = |texels: i32| (texels as usize).wrapping_mul(block.bytes);
         match done {
-            PnTexLinearWrite::BadRegion => once!(
+            LinearWrite::BadRegion => once!(
                 "[nvn] [RED] WriteTexels: invalid region for linear texture format {} target {}",
                 Hex(u64::from(self.d.format as u32)),
                 self.d.target
             ),
-            PnTexLinearWrite::BadStride => once!(
+            LinearWrite::BadStride => once!(
                 "[nvn] [RED] WriteTexels: invalid linear texture stride (source {}, storage {}, write {} at {})",
                 strides.source,
                 strides.storage,
                 wide(width),
                 wide(x)
             ),
-            PnTexLinearWrite::Empty => {}
-            PnTexLinearWrite::Written => {
+            LinearWrite::Empty => {}
+            LinearWrite::Written => {
                 if self.d.flags & VIDEO != 0 {
                     once!(
                         "[nvn] WriteTexels: wrote a linear video texture ({}x{}, stride {})",
@@ -333,7 +340,7 @@ pub unsafe extern "C" fn pn_tex_write_texels(
         once!("[nvn] [RED] WriteTexels: unknown format {format}");
         return PnTexWritten::Nothing;
     };
-    if linear(&t.d) {
+    if is_linear(&t.d) {
         // SAFETY: the caller's contract.
         return unsafe { t.write_linear(block, from, *row, prepare) };
     }
@@ -415,12 +422,16 @@ pub unsafe extern "C" fn pn_tex_mirror_copy(
     if left + bytes > pitch || top + rows > level_rows {
         return false;
     }
-    let mut linear = vec![0u8; pitch * level_rows];
+    let mut linear = uninit(pitch * level_rows);
     (0..s.slices()).all(|at| {
         let tiled = tiled_level(&s.d, &s.l, s.level, s.layer_of(at));
+        // Past the last row (a 1D texture with a height) nothing is decoded.
+        if top + rows > tiled.rows as usize {
+            return false;
+        }
         // SAFETY: a level of the source's storage, room for its rows, and the region is inside it.
         unsafe {
-            let decoded = linear.as_mut_ptr();
+            let decoded = linear.as_mut_ptr().cast::<u8>();
             pn_tex_move_tiled(tiled, s.mem, decoded, pitch, true, 0, u32::MAX) == 0
                 && t.write_layer(
                     block,
@@ -431,4 +442,46 @@ pub unsafe extern "C" fn pn_tex_mirror_copy(
                 )
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::layout;
+
+    extern "C" fn prepare(_: *mut c_void, _: usize) {}
+
+    #[test]
+    fn a_copy_takes_only_rows_that_are_decoded() {
+        let stored = |target, mem: &mut Vec<u8>| {
+            let d = PnNvnTexDesc {
+                target,
+                format: 0x25,
+                width: 16,
+                height: 4,
+                depth: 1,
+                levels: 1,
+                ..Default::default()
+            };
+            let l = layout(&d, false);
+            mem.resize(l.size as usize, 7);
+            PnTexStored {
+                d,
+                l,
+                mem: mem.as_mut_ptr(),
+                level: 0,
+                layer: 0,
+                at: [0; 3],
+                extent: [16, 1, 1],
+            }
+        };
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        // A 1D texture with a height: its storage has one row.
+        let (mut from, to) = (stored(target::D1, &mut a), stored(target::D2, &mut b));
+        // SAFETY: both have their storage.
+        assert!(unsafe { pn_tex_mirror_copy(&from, &to, prepare) });
+        from.at[1] = 1;
+        // SAFETY: as above.
+        assert!(!unsafe { pn_tex_mirror_copy(&from, &to, prepare) });
+    }
 }

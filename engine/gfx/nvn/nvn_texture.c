@@ -69,7 +69,6 @@ NVN(nvnTextureInitialize, NVNboolean, NVNtexture *t, const NVNtextureBuilder *b)
     return 1;
 }
 NVN(nvnTextureFinalize, void, NVNtexture *t) { pn_nvn_ft_forget(TX(t)->serial); nvn_gl_tex_release(TX(t)->serial); gpb_tex_release(TX(t)); TX(t)->magic = 0; }   // nvn_gl_tex_release (GL interop)
-// The queries below are used by Engage (Unity) at startup: it calls MemoryPoolMap on "the pool the texture / buffer lives in", and with a stub returning 0 it dereferenced a null pool and crashed
 // The GPU address of the texture's storage (DRAGON QUEST XI S, Unreal Engine 4.18, asks for it at start): pool address + offset, the same address space as nvnMemoryPoolGetBufferAddress
 NVN(nvnTextureGetTextureAddress, NVNtextureAddress, const NVNtexture *t) {
     const tex_t *o = CTX(t);

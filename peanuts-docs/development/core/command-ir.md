@@ -23,8 +23,8 @@ Every NVN command-buffer call the host records becomes one record in guest comma
 | Value | The record is | Ops |
 |---|---|---|
 | `fixed` | header + payload, rounded up to 8 | most |
-| `snap` | header + payload rounded up to 8, then a `tex_t` snapshot per texture the record names (`hle_nvn.c REC_SNAP`) | `SET_RT`, `COPY_B2T`, `COPY_T2B`, `COPY_T2T`, `CLEAR_TEX`, `DLSS` |
-| `count:<field>` | header + payload up to `<field>`, then `n` elements of it (`RECN`) | `BIND_VATTR`, `BIND_VSTREAM`, `BIND_VBUF`, `BIND_TEX`, `BIND_SAMP`, `BIND_IMG`, `PUSH_CONST` |
+| `snap` | header + payload rounded up to 8, then a `tex_t` snapshot per texture the record names (`copied` in `crates/rt-nvn/src/record/targets.rs`) | `SET_RT`, `COPY_B2T`, `COPY_T2B`, `COPY_T2T`, `CLEAR_TEX`, `DLSS` |
+| `count:<field>` | header + payload up to `<field>`, then `n` elements of it (`crates/rt-nvn/src/record/binds.rs`) | `BIND_VATTR`, `BIND_VSTREAM`, `BIND_VBUF`, `BIND_TEX`, `BIND_SAMP`, `BIND_IMG`, `PUSH_CONST` |
 | `prefix:<field>` | stops before `<field>` when the rest would be zero; readers zero the rest | `DRAW`, `DRAW_IDX` (before `ind`), `BIND_TEX1` (before `tbase`) |
 | `bytes:<field>` | header + payload up to `<field>`, then the data's bytes | `UPDATE_UB`, `BIND_STATE` |
 

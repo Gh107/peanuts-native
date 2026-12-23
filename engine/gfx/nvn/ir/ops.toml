@@ -359,8 +359,8 @@ fields = ["on: int32_t"]
 # ---------- Ops ----------
 # id: stable, never reused. payload: the struct after the header ("" = none). record: how long the record is
 #   fixed           8 + the payload, rounded up to 8
-#   snap            the payload rounded up to 8, then tex_t snapshots of the textures it names (hle_nvn.c REC_SNAP)
-#   count:<field>   the payload up to <field>, then n elements of that array (hle_nvn.c RECN)
+#   snap            the payload rounded up to 8, then tex_t snapshots of the textures it names (`copied` in crates/rt-nvn/src/record/targets.rs)
+#   count:<field>   the payload up to <field>, then n elements of that array (crates/rt-nvn/src/record/binds.rs)
 #   prefix:<field>  the payload up to <field> when the rest would be zero, else the whole payload (readers zero the rest)
 #   bytes:<field>   the payload up to <field>, then a byte count of data
 # effects: cpu_visible (the CPU may see what it does), gpu_wait (the GPU waits for something), rt_change (the render targets change), reads / writes (GPU memory or images),

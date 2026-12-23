@@ -9,9 +9,7 @@ use rt_texture::layout::{
     layout, level_offset, pn_tex_layout, pn_tex_level_gobs, pn_tex_level_of, pn_tex_parent_offset,
     pn_tex_sparse_tiles, tiled_level,
 };
-use rt_texture::linear::{
-    PnTexLinearWrite, PnTexRegion, PnTexStrides, pn_tex_linear_stride, pn_tex_write_linear,
-};
+use rt_texture::linear::{LinearWrite, Region, Strides, pn_tex_linear_stride, write_linear};
 use std::cell::RefCell;
 use std::ffi::c_void;
 
@@ -224,7 +222,7 @@ extern "C" fn prepare(at: *mut c_void, n: usize) {
 /// Writes a region into storage full of 0xA5: the result, both strides, what was prepared (from the storage's start), and
 /// the bytes of the storage that changed with what they are now.
 struct Wrote {
-    done: PnTexLinearWrite,
+    done: LinearWrite,
     strides: (usize, usize),
     prepared: Vec<(usize, usize)>,
     changed: Vec<(usize, u8)>,
@@ -243,7 +241,7 @@ fn write(
         .collect();
     let [x, y, width, height] = at;
     let (level, layer, z) = more;
-    let region = PnTexRegion {
+    let region = Region {
         level,
         layer,
         x,
@@ -253,17 +251,17 @@ fn write(
         height,
         depth: 1,
     };
-    let mut strides = PnTexStrides { storage: 0, source };
+    let mut strides = Strides { storage: 0, source };
     // SAFETY: the storage holds the texture and `from` the region's rows.
     let done = unsafe {
-        pn_tex_write_linear(
+        write_linear(
             d,
             l,
             region,
             storage.as_mut_ptr(),
             from.as_ptr(),
             &mut strides,
-            Some(prepare),
+            prepare,
         )
     };
     let start = storage.as_ptr().addr();
@@ -308,11 +306,7 @@ fn a_linear_write_touches_only_its_texels() {
     );
     assert_eq!(
         (w.done, w.strides, w.prepared),
-        (
-            PnTexLinearWrite::Written,
-            (7680, 7680),
-            vec![(0, 7680 * 1080)]
-        )
+        (LinearWrite::Written, (7680, 7680), vec![(0, 7680 * 1080)])
     );
     assert_eq!(w.changed, rows(0, 7680, 1080, 7680, 7680));
     // The layout's own 32-byte rows with a padded source, a render target's 128-byte ones, and the game's stride before both.
@@ -324,10 +318,7 @@ fn a_linear_write_touches_only_its_texels() {
         let w = write(&d, &layout(&d, false), at, (0, 0, 0), source);
         let start = at[1] as usize * stride + at[0] as usize * 4;
         let (n, from) = (at[3] as usize, source.max(8));
-        assert_eq!(
-            (w.done, w.strides),
-            (PnTexLinearWrite::Written, (stride, from))
-        );
+        assert_eq!((w.done, w.strides), (LinearWrite::Written, (stride, from)));
         assert_eq!(w.prepared, [(start, (n - 1) * stride + 8)]);
         assert_eq!(w.changed, rows(start, stride, n, 8, from));
     }
@@ -346,7 +337,7 @@ fn a_linear_write_that_does_not_fit_writes_nothing() {
         unsafe { pn_tex_linear_stride(&short, &layout(&short, false), 20) },
         16
     );
-    use PnTexLinearWrite::{BadRegion, BadStride, Empty};
+    use LinearWrite::{BadRegion, BadStride, Empty};
     for (what, d, l, at, more, source, done) in [
         (
             "the storage's rows are short",

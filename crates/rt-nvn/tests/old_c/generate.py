@@ -174,7 +174,8 @@ def generate(name: str, lib: str | None) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp) / name
         build(name, lib, exe, tmp)
-        env = {**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0'}   # what the crate keeps lives as long as the process
+        # what the crate keeps lives as long as the process; and memory nobody wrote holds other bytes today than in the old C, so it shows
+        env = {**os.environ, 'ASAN_OPTIONS': f'detect_leaks=0:max_malloc_fill_size={1 << 30}:malloc_fill_byte={0x5a if new else 0xbe}'}
         out = ''
         started = []
         for i, args in enumerate(runs):

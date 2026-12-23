@@ -14,10 +14,10 @@ static tex_t texture(int plain, uint64_t at) {
         tex_t t = {.magic = 1, .d = {.target = targets[below(plain ? 3 : 8)], .format = formats[below(9)], .flags = flags[below(6)], .width = sizes[below(17)], .height = sizes[below(17)], .depth = 1, .levels = 1 + (uint32_t)below(6)}};
         if (t.d.target == 2) { t.d.depth = 1 + (uint32_t)below(12); t.d.width = 1 + t.d.width / 4; t.d.height = 1 + t.d.height / 4; } else if (t.d.target > 2) t.d.depth = t.d.target == 8 ? 6 : 1 + (uint32_t)below(5);
         if (t.d.target == 0 || t.d.target == 3) t.d.height = 1;
-        if (!plain && below(8) == 0) { t.d.flags = linear[below(3)]; t.d.levels = 1; t.d.target = 1; t.d.depth = 1; if (below(2)) t.d.stride = 32 * (uint32_t)below(40); }
+        int rows = !plain && below(3) == 0; if (rows) { t.d.flags = linear[below(3)]; t.d.levels = 1; t.d.target = 1; t.d.depth = 1; if (below(2)) t.d.stride = 32 * (uint32_t)below(40); }
         if (!plain && below(60) == 0) t.d.samples = 4;
         if (!plain && below(80) == 0) t.d.format = 0;
-        LAYOUT(&t.d, &t.L); if (t.L.size > STORAGE / 2) continue;
+        LAYOUT(&t.d, &t.L); if (t.L.size > STORAGE / 2) continue; if (rows && below(20) == 0) t.L.size /= 2;
         t.mem = plain || below(200) ? storage + at : NULL; return t;
     }
 }

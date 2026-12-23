@@ -18,7 +18,7 @@ function	nvn_tex_level_tiles			moved	crates/rt-texture/src/layout.rs::pn_tex_lev
 function	nvn_tex_linear_stride			moved	crates/rt-texture/src/linear.rs::stride	crates/rt-texture/tests/layout_tests.rs::a_linear_write_touches_only_its_texels	
 function	nvn_tex_parent_off			moved	crates/rt-texture/src/layout.rs::pn_tex_parent_offset	crates/rt-texture/tests/layout_tests.rs::a_texture_over_a_level_of_another_is_found	
 function	nvn_tex_sparse_tiles			moved	crates/rt-texture/src/layout.rs::pn_tex_sparse_tiles	crates/rt-texture/tests/layout_tests.rs::a_sparse_texture_is_as_large_as_the_games_data	
-function	nvn_tex_write_linear			moved	crates/rt-texture/src/linear.rs::pn_tex_write_linear	crates/rt-texture/tests/layout_tests.rs::a_linear_write_touches_only_its_texels	
+function	nvn_tex_write_linear			moved	crates/rt-texture/src/linear.rs::write_linear	crates/rt-texture/tests/layout_tests.rs::a_linear_write_touches_only_its_texels	
 function	pick_tile			moved	crates/rt-texture/src/layout.rs::automatic	crates/rt-texture/tests/layout_tests.rs::storage_is_the_drivers	
 function	pkg_tile_w			moved	crates/rt-texture/src/layout.rs::new	crates/rt-texture/tests/layout_tests.rs::storage_is_the_drivers	
 function	samples_xy			moved	crates/rt-texture/src/layout.rs::new	tests/test_nvn_old_c.py::NvnOldC.test_tex_layout	

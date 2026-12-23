@@ -1,5 +1,5 @@
 // A command handle the game submits (nvnQueueSubmitCommands), or a JUMP / CALL target in the records, that cannot be a record. Every handle the host makes is a record
-// pointer: nvnCommandBufferEndRecording returns the recording's first record (nvn_cmdmem.c), records are 8-byte aligned (cmd_alloc_keep), and they lie in the game's command memory or
+// pointer: nvnCommandBufferEndRecording returns the recording's first record (nvn_cmdmem.c), records are 8-byte aligned (crates/rt-nvn/src/record/), and they lie in the game's command memory or
 // in a segment the host lent (malloc). A value in the zero page, one that is not 8-byte aligned, or one in memory the guest has not mapped (dm_guest_unmapped) is none, and the
 // replay's first read of its header faults: Assassin's Creed Revelations on Qualcomm's driver once submitted a handle of value 1, and the host stopped with SIGSEGV at address 0x1
 // in fence_syncs (vka_worker.c). Such a handle is left out of the submission with a red line; a list stops at such a target. This does not prove the other values are records: an
