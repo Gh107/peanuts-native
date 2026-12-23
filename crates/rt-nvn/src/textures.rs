@@ -464,6 +464,25 @@ mod view {
         }
     }
 
+    /// Whether two views set the same, each to the same value; what a view does not set does not count. By its name: no caller
+    /// seen shows what it expects.
+    pub unsafe extern "C" fn compare(a: &View, b: &View) -> u8 {
+        let same = |what, equal| a.set & what == 0 || equal;
+        (a.set == b.set
+            && same(
+                View::LEVELS,
+                (a.base_level, a.levels) == (b.base_level, b.levels),
+            )
+            && same(
+                View::LAYERS,
+                (a.min_layer, a.layers) == (b.min_layer, b.layers),
+            )
+            && same(View::FORMAT, a.format == b.format)
+            && same(View::TARGET, a.target == b.target)
+            && same(View::SWIZZLE, a.swizzle == b.swizzle))
+        .into()
+    }
+
     fn has(v: &View, what: u8) -> u8 {
         (v.set & what != 0).into()
     }
@@ -592,4 +611,37 @@ pub(crate) static TABLE: &[PnNvnImpl] = implementations! {
     c"nvnTextureViewGetTarget" => view::target,
     c"nvnTextureViewGetDepthStencilMode" => view::depth_stencil_mode,
     c"nvnTextureViewGetSwizzle" => view::swizzle,
+    c"nvnTextureViewCompare" => view::compare,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn views_compare_by_what_they_set() {
+        // SAFETY: views of our own.
+        unsafe {
+            let same = |a: &View, b: &View| view::compare(a, b) == 1 && view::compare(b, a) == 1;
+            let (none, mut a) = (View::default(), View::default());
+            assert!(same(&none, &a));
+            a.format = 0x25; // not set: does not count
+            assert!(same(&none, &a));
+            let set: [fn(&mut View, c_int); 6] = [
+                |v, n| view::set_levels(v, n, 1),
+                |v, n| view::set_layers(v, 0, n),
+                |v, n| view::set_format(v, n),
+                |v, n| view::set_target(v, n),
+                |v, n| view::set_depth_stencil_mode(v, n),
+                |v, n| view::set_swizzle(v, n, 3, 4, 5),
+            ];
+            for set in set {
+                let [mut a, mut b, mut other] = [View::default(); 3];
+                set(&mut a, 1);
+                set(&mut b, 1);
+                set(&mut other, 0);
+                assert!(same(&a, &b) && !same(&a, &other) && !same(&a, &none));
+            }
+        }
+    }
+}
