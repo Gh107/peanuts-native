@@ -11,6 +11,8 @@ const IMG_A: u64 = 0x1000;
 const IMG_B: u64 = 0x2000;
 const VIEW_1: u64 = 0xa1;
 const VIEW_2: u64 = 0xa2;
+/// The tests of the C ABI share the process's one table: one at a time.
+static PROCESS_TABLE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
 fn a_well_behaved_cache_counts_nothing() {
@@ -112,6 +114,7 @@ fn unknown_images_and_views_are_not_differences() {
 
 #[test]
 fn the_process_shadow_through_the_abi() {
+    let _one = PROCESS_TABLE.lock().unwrap();
     pn_mem_sh_reset();
     pn_mem_sh_view(VIEW_1, IMG_A);
     assert!(pn_mem_sh_use(VIEW_1, 3));
@@ -376,6 +379,7 @@ fn live_only_mode_skips_diag_history_but_enforces_retire_fence() {
     assert_eq!(d.stats.stale_uses, 1);
 
     // Verify FFI setter toggles live-only mode without disabling stale-view rejection.
+    let _one = PROCESS_TABLE.lock().unwrap();
     pn_mem_sh_reset();
     pn_mem_sh_set_diag(false);
     pn_mem_sh_view(VIEW_1, IMG_A);
