@@ -38,7 +38,7 @@ pub struct ComputeShader {
     pub shared: u32,
 }
 
-const MAX_TEMPS: u32 = 4096;
+const MAX_TEMPS: u32 = 256;
 const MAX_CONSTANTS: u32 = 4096;
 const MAX_REGISTER: u32 = 127;
 const MAX_SHARED: u32 = 32768;
@@ -284,7 +284,8 @@ impl Translation {
         };
         let Some(o) = i.operands.first() else {
             match i.op {
-                104 => self.temps = word(0)?.min(MAX_TEMPS),
+                104 if word(0)? > MAX_TEMPS => return no("a number of temp registers", word(0)?),
+                104 => self.temps = word(0)?,
                 155 => self.group = [word(0)?, word(1)?, word(2)?],
                 _ => {} // the global flags: what the program may use of the device, none of which matters here
             }

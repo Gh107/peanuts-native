@@ -6,6 +6,7 @@
 use crate::dll::{inspect_dll, lsfg31, resource, Lsfg31};
 use crate::dxbc;
 use core::ffi::{c_char, CStr};
+use std::io::Read;
 use std::path::Path;
 
 pub const PN_LSFG_SH_MIPMAPS: u32 = 255;
@@ -339,6 +340,8 @@ pub(crate) fn collect_rcdata(data: &[u8]) -> Result<Vec<(u32, &[u8])>, PnPeStatu
                 break;
             }
         }
+        // a DLL has one directory for each type: more of them would only be read again and again
+        break;
     }
     Ok(resources)
 }
@@ -382,6 +385,26 @@ pub fn extract_pe_shaders(data: &[u8]) -> Result<Vec<(u32, Vec<u32>)>, PnPeStatu
     Ok(modules)
 }
 
+/// Lossless.dll has 6 MiB: a file ten times that is another one, and is not read.
+const MAX_DLL_BYTES: u64 = 64 << 20;
+
+/// The bytes of the DLL at `path`.
+pub fn read_dll_file(path: &Path) -> Result<Vec<u8>, PnPeStatus> {
+    let failed = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::NotFound => PnPeStatus::NotInstalled,
+        _ => PnPeStatus::Unreadable,
+    };
+    let file = std::fs::File::open(path).map_err(failed)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_DLL_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_DLL_BYTES {
+        return Err(PnPeStatus::Unreadable);
+    }
+    Ok(bytes)
+}
+
 fn read_dll_path(path: *const c_char) -> Result<Vec<u8>, PnPeStatus> {
     if path.is_null() {
         return Err(PnPeStatus::NotInstalled);
@@ -403,17 +426,7 @@ fn read_dll_path(path: *const c_char) -> Result<Vec<u8>, PnPeStatus> {
         };
         Path::new(s)
     };
-    let bytes = std::fs::read(p).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            PnPeStatus::NotInstalled
-        } else {
-            PnPeStatus::Unreadable
-        }
-    })?;
-    if bytes.is_empty() {
-        return Err(PnPeStatus::Unreadable);
-    }
-    Ok(bytes)
+    read_dll_file(p)
 }
 
 unsafe fn extract_into_archive(slice: &[u8], out_archive: *mut PnLsfgShaderArchive) -> PnPeStatus {

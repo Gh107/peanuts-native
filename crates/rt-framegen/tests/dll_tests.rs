@@ -143,6 +143,30 @@ fn a_damaged_program_is_refused_wherever_it_ends() {
 }
 
 #[test]
+fn a_damaged_dll_is_read_or_refused() {
+    let mut all = set31(0, &empty_program());
+    all.extend(set4());
+    let whole = dll(&all);
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut random = move |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % below as u64) as usize
+    };
+    // the headers and the directories, where every byte is an offset, a count or an ID
+    let tables = whole.len() - all.len() * empty_program().len();
+    for _ in 0..5_000 {
+        let mut bad = whole.clone();
+        for _ in 0..=random(3) {
+            bad[random(tables)] = random(256) as u8;
+        }
+        let _ = (inspect_dll(&bad), read_lsfg4(&bad));
+        let _ = inspect_dll(&whole[..random(whole.len())]);
+    }
+}
+
+#[test]
 fn the_players_own_dll() {
     let Some(path) = std::env::var_os("PN_LOSSLESS_DLL") else {
         eprintln!("PN_LOSSLESS_DLL is not set: only the files built here were read");

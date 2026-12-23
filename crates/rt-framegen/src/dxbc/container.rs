@@ -7,6 +7,8 @@ const SHEX: u32 = u32::from_le_bytes(*b"SHEX");
 /// Magic, a checksum of 16 bytes, the version, the whole size, the number of chunks.
 const HEADER: usize = 32;
 const MAX_CHUNKS: usize = 64;
+/// The largest program used here has about 14,400 words. The translation's work and its output grow with this number.
+const MAX_WORDS: usize = 1 << 16;
 /// The version token of a compute shader of model 5.0.
 const COMPUTE_5_0: u32 = 0x0005_0050;
 
@@ -33,7 +35,7 @@ pub fn tokens(data: &[u8]) -> Option<Vec<u32>> {
         let start = at.checked_add(8)?;
         let body = data.get(start..start.checked_add(size)?)?;
         let words = word(body, 4)? as usize;
-        if word(body, 0)? != COMPUTE_5_0 || words < 2 || words > size / 4 {
+        if word(body, 0)? != COMPUTE_5_0 || !(2..=MAX_WORDS.min(size / 4)).contains(&words) {
             return None;
         }
         return (0..words).map(|i| word(body, 4 * i)).collect();

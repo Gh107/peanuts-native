@@ -280,6 +280,69 @@ fn what_it_does_not_know_is_refused_with_the_place() {
     }
 }
 
+/// A program with an `if`, shared memory and whole numbers.
+fn branching() -> Vec<u32> {
+    let mut p = Program::new(4);
+    let (g0, g0_read) = ([0x0011_f012, 0], [0x0011_f006, 0]);
+    let x = |n| from(n, [0; 4], 0);
+    p.raw(160, &[0x0011_f000, 0, 8, 32]);
+    p.op(86, &[&to(0, 15, 0), &THREAD])
+        .op(28, &[&to(1, 15, 0), &from(0, XYZW, NEGATE)])
+        .op(168, &[&g0, &x(1), &whole([4; 4]), &x(0)])
+        .op(31 | 1 << 18, &[&x(1)])
+        .op(167, &[&to(2, 1, 0), &x(1), &whole([4; 4]), &g0_read])
+        .op(18, &[])
+        .op(
+            140,
+            &[&to(2, 2, 0), &whole([2; 4]), &whole([3; 4]), &x(1), &x(0)],
+        )
+        .op(21, &[]);
+    p.store(2)
+}
+
+#[test]
+fn random_damage_is_refused_or_gives_a_whole_module() {
+    // xorshift, the same every time
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = move |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % below as u64) as usize
+    };
+    let mut translated = 0;
+    for whole in [weighed(), branching()] {
+        assert!(translate(&whole, true).is_ok());
+        let bytes: Vec<u8> = whole.iter().flat_map(|w| w.to_le_bytes()).collect();
+        for _ in 0..20_000 {
+            let mut bad = bytes.clone();
+            for _ in 0..=random(3) {
+                let at = random(bad.len());
+                bad[at] = random(256) as u8;
+            }
+            if random(8) == 0 {
+                bad.truncate(random(bad.len()) & !3);
+            }
+            let words: Vec<u32> = bad
+                .chunks_exact(4)
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                .collect();
+            if let Ok(s) = translate(&words, true) {
+                translated += 1;
+                assert!(s.words.len() < 40_000 && s.shared <= 32768);
+                let mut at = 5;
+                while at < s.words.len() {
+                    let length = (s.words[at] >> 16) as usize;
+                    assert!(length > 0);
+                    at += length;
+                }
+                assert_eq!(at, s.words.len());
+            }
+        }
+    }
+    assert!(translated > 100, "the damage always hit the same place");
+}
+
 #[test]
 fn the_programs_of_the_players_own_dll() {
     let Some(path) = std::env::var_os("PN_LOSSLESS_DLL") else {

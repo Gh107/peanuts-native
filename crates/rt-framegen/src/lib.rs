@@ -35,7 +35,7 @@ pub use lossless_pe::{
     extract_pe_shaders, pn_fg_extract_pe_shaders, pn_fg_free_lossless_modules,
     pn_fg_free_shader_archive, pn_fg_load_lossless_dll, pn_fg_pe_status_name,
     pn_fg_validate_lossless_dll, pn_fg_validate_pe_bytes, renumber_spirv_bindings,
-    required_shader_ids, validate_pe_bytes, PnLsfgShaderArchive, PnLsfgShaderModule, PnPeStatus,
+    read_dll_file, required_shader_ids, validate_pe_bytes, PnLsfgShaderArchive, PnLsfgShaderModule, PnPeStatus,
     PN_LSFG_NATIVE_FP16_OFFSET, PN_LSFG_NMODULES, PN_LSFG_SH_GENERATE, PN_LSFG_SH_MIPMAPS,
 };
 pub use pacer::{
