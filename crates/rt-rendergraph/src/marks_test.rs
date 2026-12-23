@@ -389,3 +389,135 @@ fn gathering_less_answers_the_same() {
         }
     }
 }
+
+/// Of each rule set, a line per 100 submissions: a digest of every answer.
+///
+/// `marks_sums.txt` was made with this test and the crate as it was at 5ac51f0818, before
+/// `lower::Gather` and `program_memo` (there without `PnRgShadowHooks::program`, which it did not
+/// have): it is not to be made again with today's crate because the two differ.
+#[test]
+fn random_submissions_are_answered_as_before_the_crate_gathered_less() {
+    let mut sums = String::new();
+    for rules in [
+        PN_RG_RULES_DEFAULT,
+        PN_RG_RULES_DEFAULT & !PN_RG_RULE_B3_TARGETS,
+        PN_RG_RULES_DEFAULT | PN_RG_RULE_L6_OVERWRITE,
+        PN_RG_RULES_DEFAULT | PN_RG_RULE_L2_CLEAR | PN_RG_RULE_CLEAR_KEEP,
+    ] {
+        let mut r = Rand(0x2545_F491_4F6C_DD1D);
+        let marks = PN_RG_RULE_NO_COMPARE | PN_RG_RULE_MARKS_ONLY;
+        let (compared, applied) = (graph(rules), graph(rules | marks));
+        let mut sum = 0xcbf2_9ce4_8422_2325u64;
+        let mut add = |text: String| {
+            for b in text.bytes() {
+                sum = (sum ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+            }
+            sum
+        };
+        for sub in 1..=500u64 {
+            let queue = r.n(2);
+            let (segs, n, conds) = submission(&mut r);
+            STAMP.set(1 + sub / 7);
+            submit(compared, queue, sub, &segs, true);
+            submit(applied, queue, sub, &segs, true);
+            for at in 0..=n {
+                let l6 = rules & PN_RG_RULE_L6_OVERWRITE != 0;
+                for rg in [compared, applied] {
+                    let mut a = answers(rg, sub, at);
+                    if !l6 {
+                        a.truncate(a.rfind("} ").unwrap()); // (no candidates without the rule)
+                    }
+                    let mut pass = PnRgPlanPass::default();
+                    // SAFETY: valid arguments.
+                    let found = unsafe { pn_rg_plan_pass_at(rg, sub, at, &mut pass) };
+                    add(format!("{a} {found} {pass:?}"));
+                }
+                if r.n(12) == 0 {
+                    let cause = r.n(24) as u32;
+                    // SAFETY: a live graph.
+                    unsafe { pn_rg_shadow_end(compared, sub, at, cause) };
+                }
+            }
+            for _ in 0..conds {
+                let outcome = r.n(4) as u32;
+                for rg in [compared, applied] {
+                    // SAFETY: as above.
+                    unsafe { pn_rg_shadow_cond(rg, sub, outcome) };
+                }
+            }
+            let mut stats = PnRgShadowStats::default();
+            // SAFETY: as above.
+            unsafe {
+                pn_rg_shadow_done(compared, sub);
+                pn_rg_shadow_done(applied, sub);
+                pn_rg_shadow_stats(compared, &mut stats);
+            }
+            let sum = add(format!("{stats:?}"));
+            if sub % 100 == 0 {
+                sums += &format!("{rules:x} {sub} {sum:016x}\n");
+            }
+        }
+        // SAFETY: from `pn_rg_create`.
+        unsafe {
+            pn_rg_destroy(compared);
+            pn_rg_destroy(applied);
+        }
+    }
+    let before = include_str!("marks_sums.txt").replace('\r', "");
+    assert_eq!(sums, before, "left: today's crate");
+}
+
+/// A graph made while the game runs takes nothing for quiet that its replay may have bound before.
+#[test]
+fn a_graph_made_late_waits_for_the_programs() {
+    let quiet = 0x1_13f0; // (reads and writes nothing)
+    let bound = |stages| {
+        let mut p: PBindProgram = zero();
+        (p.prog, p.stages) = (quiet, stages);
+        of(OP_BIND_PROGRAM, p)
+    };
+    let targets = || {
+        let mut p: PSetRt = zero();
+        (p.n, p.color[0]) = (1, 1);
+        of(OP_SET_RT, p)
+    };
+    let draw = |prim| {
+        let mut p: PDraw = zero();
+        (p.prim, p.count, p.instances) = (prim, 3, 1);
+        of(OP_DRAW, p)
+    };
+    let marks = PN_RG_RULES_DEFAULT | PN_RG_RULE_NO_COMPARE | PN_RG_RULE_MARKS_ONLY;
+    let (first, late) = (graph(marks), graph(marks | PN_RG_RULE_QUEUES_UNSEEN));
+    let ask = |sub: u64, records: Vec<Vec<u64>>, at| {
+        let list = [records.concat(), words(OP_END, &[])].concat();
+        let segs = Segments::from([(0x1000, list)]);
+        [first, late].map(|rg| {
+            submit(rg, 1, sub, &segs, true);
+            // SAFETY: a live graph.
+            unsafe { pn_rg_plan_quiet(rg, sub, at) }
+        })
+    };
+    STAMP.set(1);
+    assert_eq!(ask(1, vec![targets(), draw(4)], 1), [true, false]);
+    // the vertex and the pixel stage alone, then the others
+    assert_eq!(
+        ask(2, vec![targets(), bound(0x3), draw(4)], 2),
+        [true, false]
+    );
+    assert_eq!(
+        ask(3, vec![targets(), bound(0x1c), draw(4)], 2),
+        [true, true]
+    );
+    assert_eq!(ask(4, vec![targets(), draw(4)], 1), [true, true]);
+    // a mesh draw runs stages of its own
+    assert_eq!(ask(5, vec![targets(), draw(0x100)], 1), [true, false]);
+    assert_eq!(
+        ask(6, vec![targets(), bound(0xc0), draw(0x100)], 2),
+        [true, true]
+    );
+    // SAFETY: from `pn_rg_create`.
+    unsafe {
+        pn_rg_destroy(first);
+        pn_rg_destroy(late);
+    }
+}
