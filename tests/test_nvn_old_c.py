@@ -42,6 +42,9 @@ class NvnOldC(unittest.TestCase):
     def test_present(self):
         self.old_sums('present')
 
+    def test_dirty(self):
+        self.old_sums('dirty')
+
     def test_device_info(self):
         self.old_sums('device_info')
 

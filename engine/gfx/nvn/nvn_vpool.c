@@ -16,7 +16,7 @@ uint64_t nvn_sparse_gen(void) { return pn_mem_vp_generation(); }
 uint64_t nvn_sparse_run(uint64_t a, uint64_t n, uint64_t *physical) { return pn_mem_vp_run(a, n, physical); }
 int nvn_sparse_runs(uint64_t *vlo, uint64_t *vhi, uint64_t *plo, int max) { return pn_mem_vp_runs(vlo, vhi, plo, max); }
 uint64_t nvn_sparse_copy(const void *pool, void *dst, uint64_t a, uint64_t n) { return pn_mem_vp_copy(pool, dst, a, n); }
-int nvn_sparse_since(const void *pool, uint64_t a, uint64_t n, uint64_t gen, uint64_t stamp) { return pn_mem_vp_since(pool, a, n, gen, stamp, nvn_dirty_since); }
-void nvn_sparse_protect(const void *pool, uint64_t a, uint64_t n) { pn_mem_vp_protect(pool, a, n, nvn_dirty_protect); }
+int nvn_sparse_since(const void *pool, uint64_t a, uint64_t n, uint64_t gen, uint64_t stamp) { return pn_mem_vp_since(pool, a, n, gen, stamp); }
+void nvn_sparse_protect(const void *pool, uint64_t a, uint64_t n) { pn_mem_vp_protect(pool, a, n); }
 int nvn_sparse_mapped(const void *pool, uint64_t a, uint64_t n) { return pn_mem_vp_mapped(pool, a, n); }
 int nvn_sparse_any(const void *pool, uint64_t a, uint64_t n) { return pn_mem_vp_any(pool, a, n); }

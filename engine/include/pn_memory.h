@@ -676,6 +676,34 @@ typedef struct PnMapLimit {
 } PnMapLimit;
 
 /**
+ * How the tracker works, from the switches.
+ */
+typedef struct PnMemDirtySetup {
+    /**
+     * `DM_DIRTY_BLOCK_KB`: the blocks protections change in, a power of 2 above the page size; others: by the page.
+     */
+    size_t block_kb;
+    /**
+     * `DM_DIRTY_BLOCK_AT`: the blocks start when this many separate regions have been protected for the first time; 0: at once.
+     * Regions, not pages: a large texture is many pages and one split, and Donkey Kong Bananza passes 16,384 pages at its title
+     * with 4,000 textures. A game that never gets there stays by the page, with no extra upload.
+     */
+    uint64_t block_at;
+    /**
+     * `DM_DIRTY_FAULT_RUN_KB`: what a fault releases at most each way beside its page.
+     */
+    size_t fault_run_kb;
+    /**
+     * `DM_DIRTY_FAULT_SITES`.
+     */
+    bool fault_sites;
+    /**
+     * `DM_DIRTY_CHUNK`: whether checks skip a range or a chunk by its bound. The answers are the same; it is there to be measured.
+     */
+    int (*skip_chunks)(void);
+} PnMemDirtySetup;
+
+/**
  * Relocated `main` module geometry passed from `engine/host/hle_fpslock.c`.
  */
 typedef struct PnFbMainImage {
@@ -1327,16 +1355,6 @@ typedef struct PnSaCounts {
     uint64_t unused_max;
 } PnSaCounts;
 
-/**
- * Whether the CPU wrote a range after a stamp (`nvn_dirty_since`).
- */
-typedef int (*PnMemVpWrittenFn)(const void*, size_t, uint64_t);
-
-/**
- * Protects a range, to see the CPU's next write to it (`nvn_dirty_protect`).
- */
-typedef void (*PnMemVpProtectFn)(const void*, size_t);
-
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -1367,6 +1385,176 @@ uint64_t pn_mem_map_limit_lift(uint64_t reported,
                                uint64_t margin,
                                uint64_t app_pool,
                                uint64_t limit_pool);
+
+/**
+ * Before the first pool.
+ *
+ * # Safety
+ * `setup` must point to it.
+ */
+void pn_mem_dirty_start(const struct PnMemDirtySetup *setup);
+
+/**
+ * A pool begins.
+ */
+void pn_mem_dirty_add(const void *pool, size_t size);
+
+/**
+ * A pool ends: its pages are writable again, as the game may use the memory for anything.
+ */
+void pn_mem_dirty_remove(const void *pool);
+
+/**
+ * A write fault, for the signal handler: whether the write can run again. `pc` is the instruction and `lr` its return address (0:
+ * not known), for `DM_DIRTY_FAULT_SITES`.
+ */
+bool pn_mem_dirty_fault(const void *at,
+                        uint64_t pc,
+                        uint64_t lr);
+
+/**
+ * Before the host writes `[at, at + len)`: its pages are released.
+ */
+void pn_mem_dirty_before_write(void *at, size_t len);
+
+/**
+ * Protects the pages of `[at, at + len)`.
+ */
+void pn_mem_dirty_protect(const void *at, size_t len);
+
+/**
+ * Releases the whole blocks inside `[at, at + len)`, the storage of a texture that is gone: the allocator's next use does not fault
+ * there, nor release a live neighbour's pages with its run.
+ */
+void pn_mem_dirty_unprotect_unused(const void *at,
+                                   size_t len);
+
+/**
+ * Releases every page of `[at, at + len)` and protects nothing more until [`pn_mem_dirty_unhold`].
+ *
+ * For a swap of the pages under the tracker (the replay places a pool whose textures are already tracked, `vka_mem.c`): it reads
+ * the protections, copies the pages and puts the protections back on the new ones, so a page protected or released meanwhile
+ * would end with the wrong one for its state. With none of the range protected, faults and host writes change nothing there.
+ * The holder must not wait for a thread that protects.
+ */
+void pn_mem_dirty_hold(const void *at,
+                       size_t len);
+
+/**
+ * After [`pn_mem_dirty_hold`], by the same thread.
+ */
+void pn_mem_dirty_unhold(void);
+
+/**
+ * Releases every page of every pool, so that the system can join the maps that `mprotect` split.
+ */
+void pn_mem_dirty_release_all(void);
+
+/**
+ * Protections change in blocks of at least this many bytes from now on (a power of 2), whatever `DM_DIRTY_BLOCK_AT` says; the size in
+ * force (0: by the page).
+ *
+ * Blocks only grow. A coarser block's ends are ends of the finer ones too, so new splits only fall there. Pages that are protected
+ * stay so until the next change of their block takes all of it.
+ */
+size_t pn_mem_dirty_block_at_least(size_t bytes);
+
+/**
+ * The size of the blocks protections change in; 0: by the page.
+ */
+size_t pn_mem_dirty_block_bytes(void);
+
+/**
+ * The clock: an upload's stamp, taken before it protects and reads.
+ */
+uint64_t pn_mem_dirty_now(void);
+
+/**
+ * The tracked range that holds `[at, at + len)`, to be kept by a caller that asks often; null: none.
+ */
+const void *pn_mem_dirty_span(const void *at,
+                              size_t len);
+
+/**
+ * Whether `[at, at + len)` was written after `stamp`, or is not tracked: rather one upload too many than old content.
+ */
+int pn_mem_dirty_since(const void *at,
+                       size_t len,
+                       uint64_t stamp);
+
+/**
+ * As [`pn_mem_dirty_since`], through a range the caller kept.
+ *
+ * # Safety
+ * `span` must be null or from [`pn_mem_dirty_span`].
+ */
+int pn_mem_dirty_since_span(const void *span, const void *at, size_t len, uint64_t stamp);
+
+/**
+ * The part of `[at, at + len)` written after `stamp`, by pages, as offsets from `at`; 0: none. Memory that is not tracked: all of it.
+ *
+ * # Safety
+ * As for [`pn_mem_dirty_since_span`]; `lo` and `hi` must be writable.
+ */
+int pn_mem_dirty_bounds_since(const void *span,
+                              const void *at,
+                              size_t len,
+                              uint64_t stamp,
+                              size_t *lo,
+                              size_t *hi);
+
+/**
+ * The pages released by the game's write faults, and before the host's writes.
+ *
+ * # Safety
+ * The pointers must be writable.
+ */
+void pn_mem_dirty_stats(uint64_t *faults, uint64_t *prepared);
+
+/**
+ * This module's `mprotect` calls, their pages and their time.
+ *
+ * # Safety
+ * The pointers must be writable.
+ */
+void pn_mem_dirty_mp_stats(uint64_t *calls, uint64_t *pages, uint64_t *ns);
+
+/**
+ * How many of them failed, and the last one's `errno`.
+ *
+ * # Safety
+ * The pointers must be writable.
+ */
+void pn_mem_dirty_mp_fail(uint64_t *fails, int *error);
+
+/**
+ * For the crash report, about a write fault nobody claimed: every range that covers the address, ended ones too, with the page's
+ * state. A read-only page that no live range has as protected is a protection nobody owns.
+ */
+void pn_mem_dirty_explain(void *at);
+
+/**
+ * `DM_DIRTY_FAULT_SITES`: every `ms` milliseconds the 12 places with the most write faults, so that a game that writes the same bytes
+ * each frame can be traced to the routine. `name` writes an address as module and offset.
+ *
+ * # Safety
+ * `name` must write a C string of at most the bytes it is given.
+ */
+void pn_mem_dirty_fault_sites(uint64_t ms,
+                              void (*name)(uint64_t at, char *to, size_t n));
+
+/**
+ * The range a texture kept, the range now, and the states and generations of its pages, as text (`DM_VK_NANSCAN`).
+ *
+ * # Safety
+ * `span` must be null or from `pn_mem_dirty_span`, `to` must take `n` bytes.
+ */
+void pn_mem_dirty_debug(const void *span,
+                        const void *at,
+                        size_t len,
+                        uint64_t stamp,
+                        char *to,
+                        size_t n);
 
 /**
  * Allocates a new free-extent list covering `[0, units)`.
@@ -3370,16 +3558,12 @@ bool pn_mem_vp_since(const PnNvnMemoryPool *object,
                      uint64_t a,
                      uint64_t n,
                      uint64_t generation,
-                     uint64_t stamp,
-                     PnMemVpWrittenFn written);
+                     uint64_t stamp);
 
 /**
  * Protects the physical pages behind `[a, a + n)`, before an upload, as for any texture.
  */
-void pn_mem_vp_protect(const PnNvnMemoryPool *object,
-                       uint64_t a,
-                       uint64_t n,
-                       PnMemVpProtectFn protect);
+void pn_mem_vp_protect(const PnNvnMemoryPool *object, uint64_t a, uint64_t n);
 
 /**
  * Whether every page of `[a, a + n)` has memory behind it.

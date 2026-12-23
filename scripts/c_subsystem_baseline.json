@@ -25,8 +25,8 @@
       "ceiling": 84,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/nvn/nvn_dirty.c": 533,
-    "engine/gfx/nvn/nvn_dirty.h": 27,
+    "engine/gfx/nvn/nvn_dirty.c": 63,
+    "engine/gfx/nvn/nvn_dirty.h": 26,
     "engine/gfx/nvn/nvn_dpool.c": {
       "ceiling": 51,
       "exception": "upstream/dev intake ba5eb6f58a"
@@ -85,11 +85,6 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/tests/t_capture.c": 183,
-    "engine/gfx/tests/t_dirty_maps.c": 113,
-    "engine/gfx/tests/t_dirty_mpfail.c": 106,
-    "engine/gfx/tests/t_dirty_race.c": 226,
-    "engine/gfx/tests/t_dirty_retire_race.c": 60,
-    "engine/gfx/tests/t_dirty_slots.c": 103,
     "engine/gfx/tests/t_gfx_suspend.c": {
       "ceiling": 128,
       "exception": "upstream/dev intake ba5eb6f58a"

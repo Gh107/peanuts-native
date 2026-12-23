@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	count_state			moved	crates/rt-memory/src/dirty/tests.rs::states	crates/rt-memory/src/dirty/tests.rs::pages_whose_release_failed_stay_protected	
+function	main			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	module_of			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	t_mprotect			moved	crates/rt-memory/src/dirty/tests.rs::mprotect	crates/rt-memory/src/dirty/tests.rs::pages_whose_release_failed_stay_protected	
+function	writable			moved	crates/rt-memory/src/dirty/tests.rs::writable	crates/rt-memory/src/dirty/tests.rs::pages_whose_release_failed_stay_protected	

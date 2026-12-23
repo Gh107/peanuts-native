@@ -35,6 +35,7 @@
 //! texture ID of a finalized pool, and its page table's pointer was the game's new bytes, 0xdb6db6db6db0ff06: SIGSEGV). A
 //! finalized pool's range reads as unmapped (zeros), or as the pages of a newer pool reserved at the same address.
 
+use crate::dirty;
 use rt_config::log::{Hex, log};
 use rt_ir::objects::{PnNvnMappingRequest, PnNvnMemoryPool};
 use std::ffi::{c_int, c_void};
@@ -636,11 +637,6 @@ pub unsafe extern "C" fn pn_mem_vp_copy(
     missing
 }
 
-/// Whether the CPU wrote a range after a stamp (`nvn_dirty_since`).
-pub type PnMemVpWrittenFn = extern "C" fn(*const c_void, usize, u64) -> c_int;
-/// Protects a range, to see the CPU's next write to it (`nvn_dirty_protect`).
-pub type PnMemVpProtectFn = extern "C" fn(*const c_void, usize);
-
 /// Whether the content of `[a, a + n)` may have changed since an upload: a page mapped after `generation`, or a physical page
 /// behind it written after `stamp`.
 #[unsafe(no_mangle)]
@@ -650,10 +646,8 @@ pub extern "C" fn pn_mem_vp_since(
     n: u64,
     generation: u64,
     stamp: u64,
-    written: PnMemVpWrittenFn,
 ) -> bool {
-    let written =
-        |at: u64, n: u64| written(ptr::without_provenance(at as usize), n as usize, stamp) != 0;
+    let written = |at: u64, n: u64| dirty::since(at as usize, n as usize, stamp);
     let pools = pools();
     pools
         .at(object.addr(), a)
@@ -662,14 +656,9 @@ pub extern "C" fn pn_mem_vp_since(
 
 /// Protects the physical pages behind `[a, a + n)`, before an upload, as for any texture.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_mem_vp_protect(
-    object: *const PnNvnMemoryPool,
-    a: u64,
-    n: u64,
-    protect: PnMemVpProtectFn,
-) {
+pub extern "C" fn pn_mem_vp_protect(object: *const PnNvnMemoryPool, a: u64, n: u64) {
     let protect = |at: u64, n: u64| {
-        protect(ptr::without_provenance(at as usize), n as usize);
+        dirty::protect(at as usize, n as usize);
         false
     };
     if let Some(p) = pools().at(object.addr(), a) {

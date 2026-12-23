@@ -195,7 +195,7 @@ The game may also write into an NVN object directly, without an NVN call, throug
 ### Memory-pool tracking table grows in blocks
 
 - **Cause:** the memory-pool tracking table had a fixed 4,096 slots; a pool past the end would have its textures re-uploaded at every use.
-- **Fix:** it grows in blocks of 1,024 (`nvn_dirty.c`, up to 262,144).
+- **Fix:** it grows in blocks of 1,024 (`crates/rt-memory/src/dirty/fault.rs`, up to 262,144).
 - **Found on:** [The Legend of Zelda: Breath of the Wild](../../games/01007EF00011E000/README.md): the phone reached 4,006 pools (found while fixing GitHub issue #9: [Deferred-release drain without an autorelease pool](memory.md#deferred-release-drain-without-an-autorelease-pool)).
 
 ### Finalizing a copy of a texture object (Vulkan replay)
@@ -526,13 +526,13 @@ Games read this count as a position in their own command memory and size their h
 - **Symptom:** multi-second black-screen stall (6–8 s on load, plus a 3–11 s secondary freeze with hundreds of thousands of `re-uploads` on reload / Game Over → Continue) when a game initializes or clears a large texture one 1×1 texel at a time via `nvnTextureWriteTexels`.
 - **Cause:** three compounding costs when a game issues hundreds of thousands of 1×1 `WriteTexels` calls to a single texture in one frame (Metroid Dread initializes its 1024×512 RGBA8, 2 MiB / 512-page minimap mask with 524,288 1×1 calls through `main+0x160e80`):
   1. `write_texels()` (`engine/gfx/nvn/nvn_texture.c`) called `dm_guest_write_prepare()` across the entire mip level (`hi - lo`, 512 pages) on every 1×1 write, even though `write_region_bl()` touches only 4 bytes on one page.
-  2. `release_pages()` (`engine/gfx/nvn/nvn_dirty.c`) looped every page and executed an unconditional sequentially-consistent `atomic_compare_exchange_strong` even when the page was already `PG_NONE` (~268.4 million CAS operations on the main thread).
+  2. `release_pages()` (`nvn_dirty.c`, now `Range::release` in `crates/rt-memory/src/dirty/fault.rs`) looped every page and executed an unconditional sequentially-consistent `atomic_compare_exchange_strong` even when the page was already `PG_NONE` (~268.4 million CAS operations on the main thread).
   3. On reload (once the texture already has a live `vka_img`), `gpb_tex_write_region()` (`engine/gfx/vk_android/vka_tex_sync.c`) allocated and queued all 524,288 1×1 `tex_region_write_t` entries and `vka_tex_prepare()` drained them as 524,288 separate staging + `vkCmdCopyBufferToImage` copies.
 - **Fix:** three general changes across the host and Vulkan replay:
   1. `write_region_bl()` (`engine/gfx/nvn/nvn_texture.c`) calls `dm_guest_write_prepare()` only for the exact written byte span (a single-GOB 16-byte run fast path for 1×1/single-row writes, and the tight `[off_lo, off_hi)` block-linear bounding span for larger regions), leaving the whole-level prepare intact only on the `-1` fallback path.
   2. `release_pages()` (`nvn_dirty.c`) loads `r->state[i]` and attempts the CAS only on `PG_PROT` pages. (A per-range count of protected pages, `range_t.nprot`, that let `release_pages()` and `prep_write()` skip a range outright was part of this change and is gone: with it LEGO MARVEL Super Heroes drew its streets as noise, [below](#textures-drawn-as-noise-after-a-skip-on-a-count-of-protected-pages).) <!-- #729 -->
   3. `gpb_tex_write_region()` (`engine/gfx/vk_android/vka_tex_sync.c`) returns early if the owning image is already `cpu_dirty`, and once `im->rw_pend` exceeds a size-scaled threshold (`clamp(im->L.size >> 14, 64, 2048)`: 128 for a 2 MiB texture, up to 2,048 for an 85 MiB atlas), cancels queued region writes for the image and its parent while releasing their `im->refs` (`rw_cancel_locked(im, drop_refs=1)`) and schedules a single whole-image re-upload via `redo_add_locked()`. `g_redo` holds non-owning `vka_img *` pointers cleaned up via `redo_forget_locked(im)` in `unref_locked(im)` (preventing stale `cpu_dirty` if a shared serial finalizes), and `vka_tex_prune_locked()` accounts for `im->cpu_dirty` alongside `im->holds + im->rw_pend`.
-- **Check:** `t_nvn` (`6c2b`, 26 checks across 1024×512 1×1 writes under `PG_PROT`, multi-block, 2D array, 3D fallback, and mirror paths), `t_dirty_race` / `t_dirty_mpfail` (page states after protect and release, and concurrent protect/release stress), `t_android_imglife`, and `packer/tests/test_vka_write_region.py` (ASan + UBSan). <!-- #729 -->
+- **Check:** `t_nvn` (`6c2b`, 26 checks across 1024×512 1×1 writes under `PG_PROT`, multi-block, 2D array, 3D fallback, and mirror paths), `cargo test --manifest-path crates/Cargo.toml -p rt-memory dirty` (page states after protect and release, and concurrent protect/release stress), `t_android_imglife`, and `packer/tests/test_vka_write_region.py` (ASan + UBSan). <!-- #729 -->
 - **Found on:** [Metroid Dread](../../games/010093801237C000/README.md).
 
 ### Band-granular re-uploads of a tracked texture
@@ -684,7 +684,7 @@ Games read this count as a position in their own command memory and size their h
 - **Cause:** the dirty-page tracker registers each memory pool rounded to 16 KB host pages, but NVN pools are only 4 KB aligned, so neighbouring pools share their first / last host page and one address can lie in several registered ranges. Taking the first range that contains an address judged textures in the second pool untracked (always dirty), released only one range on a write fault, and could unregister the neighbour when a pool was destroyed.
 - **Fix:** `nvn_dirty.c` now uses the range that holds the whole span, releases every range covering a faulting page, and removes a range by the pool's exact start.
 - **Found on:** the source names no game.
-- **Check:** `t_dirty_slots` covers it.
+- **Check:** `cargo test --manifest-path crates/Cargo.toml -p rt-memory dirty` (`pools_that_share_a_page_are_released_and_ended_apart`).
 
 ### Writes beside a packaged texture in a shared host page
 
@@ -698,7 +698,7 @@ Games read this count as a position in their own command memory and size their h
 
 - **Symptom:** about one run in four stalled early (around the opening movie or the title), with no log output, not even the time-limit report.
 - **Cause:** two candidates. First, the stalls happened before the real thread pause for IL2CPP's GC ([Pausing threads and reading their context for garbage collectors](threads.md#pausing-threads-and-reading-their-context-for-garbage-collectors)): without the pause the collector ran while other threads kept changing the heap. Second, fixed later: a race in the dirty-page tracker (`nvn_dirty.c`, ported from d2r-mobile) could leave a page read-only while marked writable, so a game thread writing it spun forever in the fault handler; Engage's movie decoder writes frames into texture storage from a host thread while the replay thread protects pages.
-- **Fix:** the thread pause for the GC, and the tracker race fixed; `tests/t_dirty_race.c` reproduces the race.
+- **Fix:** the thread pause for the GC, and the tracker race fixed; `crates/rt-memory/src/dirty/tests.rs` reproduces the race.
 - **Found on:** [Fire Emblem Engage](../../games/0100A6301214E000/README.md): probably fixed; since the pause, 12 runs (eight of them 200 s runs through the movie and title, four of 330 to 850 s) have not stalled once, where one in four used to.
 - **Note:** if a stall comes back, sample the process when its log stops growing (`sample <pid> 3`) to see where every thread waits. The crash handler writes one line with `write()` and exits if the stderr lock stays taken for 1 s, so a stall that holds that lock shows up as such.
 
@@ -708,16 +708,16 @@ Games read this count as a position in their own command memory and size their h
 - **Cause:** a protect skipped a page another thread was unprotecting, leaving it writable with a generation already covered by the upload stamp. Taking the stamp after protecting, or setting the cached last-check generation after the upload, could also cover a fault whose bytes arrived after the read. Separately, an unprotect advanced the global clock before publishing the page generation: a checker could cache a clean result in between and never scan again once the page became writable. Both the page-fault path and batched host pre-write path had that publication window.
 - **Fix:** take the stamp before protecting and reading, and start the last-check generation at that stamp. Finish any pending protection run before waiting for a BUSY page, then retry that page. Both unprotect paths use `stamp_page` to publish the page generation and advance the global clock once more afterward, invalidating checks that ran before publication. These are general tracker and cache rules, with no game-specific gate.
 - **Found on:** [Tears of the Kingdom](../../games/0100F2C0115B6000/README.md), reported in MacNativeGames commit `a166602` and ported through [PR #197](https://github.com/seedds/nxnative/pull/197). The missing-letter symptom has not been reproduced in nxnative; the tracker failures are reproduced locally by the regression tests.
-- **Check:** `t_dirty_race` covers the BUSY-page retry, stamp ordering, and a check between clock allocation and generation publication in both unprotect paths. The publication cases fail on main; the batched case also fails with the original PR applied.
+- **Check:** `cargo test --manifest-path crates/Cargo.toml -p rt-memory dirty` covers the BUSY-page retry, stamp ordering, and a check between clock allocation and generation publication in both unprotect paths. The publication cases fail on main; the batched case also fails with the original PR applied.
 
 <!-- #729 -->
 ### Textures drawn as noise after a skip on a count of protected pages
 
 - **Symptom:** on Android, cutscenes draw right but play draws every lit surface as high-contrast noise in one colour cast, green, red, blue or pink, different from run to run; the HUD is right, 60 fps, no `[RED]` line. Every driver tried (Turnip 27.0.0-R2 on an Adreno 740, two Turnip builds on an Adreno 825), from 0.1.8 on.
 - **Cause (open):** the count of protected pages per range that 0.1.8's bounded `WriteTexels` prep added ([above](#high-frequency-small-writetexels-storms-bounded-dirty-prep-and-region-write-coalescing): `range_t.nprot`, with `release_pages()` returning and `prep_write()` passing over a range whose count was 0). Bisected on the Thor with LEGO MARVEL Super Heroes' street in Sand Central: 0.1.8 broken in 4 runs, 0.1.8 with only that file's part of the change reverted normal in 3 (also with the count kept and the skip removed). The rest of the change (the span `write_region_bl` prepares, the region-write coalescing in `vka_tex.c`) is not involved: reverted alone, play stayed broken. How the skip breaks it is not known: a diagnostic build that counted every skip which would have passed over a `PG_PROT` or `PG_BUSY` page, every decrement below zero and every slot reset with a non-zero count saw none in a run through to play.
-- **Fix:** the count and both skips are removed (`engine/gfx/nvn/nvn_dirty.c`); `release_pages()` still passes over `PG_NONE` pages without a CAS. This undoes a part whose fault is not found, so it is a workaround until the cause is known.
+- **Fix:** the count and both skips are removed (`crates/rt-memory/src/dirty/fault.rs`); `release_pages()` still passes over `PG_NONE` pages without a CAS. This undoes a part whose fault is not found, so it is a workaround until the cause is known.
 - **Found on:** [LEGO MARVEL Super Heroes](../../games/01006F600FFC8000/README.md) (issue #618).
-- **Check:** `t_dirty_race` / `t_dirty_mpfail` count `PG_PROT` pages where they read the count.
+- **Check:** `cargo test --manifest-path crates/Cargo.toml -p rt-memory dirty` reads the page states.
 
 ### A retired pool remains read-only
 
@@ -725,7 +725,7 @@ Games read this count as a position in their own command memory and size their h
 - **Cause:** `nvn_dirty_protect` found a live range without holding the slot mutex. Pool retirement could restore its pages to writable and mark the range dead before protect changed the page state to BUSY. Protect then set the retired storage read-only, with no live range left to release it. In the same window a new pool could reuse the slot, and protect would then compute its pages from the new pool's base and state array.
 - **Fix:** hold the pool-slot mutex across protect's lookup, page-state transitions and final `mprotect`. Pool creation and retirement already hold that mutex. The page-fault and host pre-write paths still take no slot mutex, so they can finish a BUSY transition while protect waits.
 - **Found on:** code review of the shared tracker, from a fork's compatibility commit `587d5206` ported through [PR #686](https://github.com/seedds/nxnative/pull/686). No game is known to hit it: a game normally finalizes a pool only after the GPU is done with it.
-- **Check:** `t_dirty_retire_race` retires the pool between protect's lookup and its first page-state exchange, then reads 16 bytes into the pool with `read()`. Without the fix, retirement completes first and the read fails with `EFAULT`; with it, retirement waits for protection, unregisters the pool and the read returns 16. `t_dirty_race` and `t_dirty_slots` cover page-state publication and shared / reused pool slots.
+- **Check:** `crates/rt-memory/src/dirty/tests.rs` retires the pool between protect's lookup and its first page-state exchange, then reads 16 bytes into the pool with `read()`. Without the fix, retirement completes first and the read fails with `EFAULT`; with it, retirement waits for protection, unregisters the pool and the read returns 16. `t_dirty_race` and `t_dirty_slots` cover page-state publication and shared / reused pool slots.
 
 ## NVN entry points
 

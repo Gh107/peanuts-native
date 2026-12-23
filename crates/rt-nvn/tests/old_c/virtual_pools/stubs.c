@@ -1,4 +1,5 @@
-// The stand-ins nvn_vpool.c is built with. The address ranges it reserves lie at the same addresses in every run: the log names them
+// The stand-ins nvn_vpool.c is built with. The address ranges it reserves lie at the same addresses in every run: the log names them. The dirty tracker is the real one of the side
+// link: -Wl,--wrap=mprotect
 #include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -23,7 +24,7 @@ static uint8_t taken[SLOTS];
 static uint64_t sum = 0xcbf29ce484222325ull;
 static void num(uint64_t v) { for (int i = 0; i < 8; i++) sum = (sum ^ (v >> 8 * i & 0xff)) * 0x100000001b3ull; }
 static void at(const void *p) { num((uint64_t)(uintptr_t)p); }
-static void die(const char *why) { puts(why); exit(1); }
+static void die(const char *why, ...) { puts(why); exit(1); }
 static uint64_t below(uint64_t n);
 typedef struct { const void *phys; int64_t poff, voff; uint64_t size; int32_t storage_class, reserved; } request_t; _Static_assert(sizeof(request_t) == 0x28, "NVNmappingRequest");
 // A range with no access is one of the slots, free ones used again; nothing is ever mapped there. One in fifty fails
@@ -43,8 +44,7 @@ int munmap(void *addr, size_t len) {
 #define NVN(name, ret, ...) static ret h_##name(__VA_ARGS__)
 enum { SHK_MAP = 3 };
 static void shp_bind(int k, uint64_t a, uint64_t n) { num(3); num((uint64_t)k); num(a); num(n); }
-int nvn_dirty_since(const void *p, size_t n, uint64_t stamp) { num(4); at(p); num(n); num(stamp); return ((uintptr_t)p >> 12) % 37 == stamp % 37 ? 2 : 0; }
-void nvn_dirty_protect(const void *p, size_t n) { num(5); at(p); num(n); }
+#include "tracker.h"
 static void used(const void *pool, int64_t off, uint64_t n) { num(6); at(pool); num((uint64_t)off); num(n); }
 
 #ifdef NEW

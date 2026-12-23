@@ -128,10 +128,10 @@ static void cv_img_free(vpx_image_t *im) { if (!im) return; free(im->user_priv);
 // The pool's memory is the game's, under the GPU replay's write tracking (nvn_dirty.c, Android): its pages are read-only after each upload of the texture made over it, and a write
 // faults once per page. A 2560x1440 picture took about 2,500 faults and 16-17 ms a frame on the releasing thread (Fire Emblem Fortune's Weave, Pad 3: 8.3 million faults in one
 // 110 s movie). With hold (frame-parallel dav1d's pictures) the pages are released (and stamped written) in one go first, as a host read into guest memory does
-__attribute__((weak)) void nvn_dirty_hold(const void *addr, size_t len);
-__attribute__((weak)) void nvn_dirty_unhold(void);
-#define CV_HOLD_PAGES(a, n) do { if (&nvn_dirty_hold) nvn_dirty_hold((a), (n)); } while (0)
-#define CV_UNHOLD_PAGES() do { if (&nvn_dirty_unhold) nvn_dirty_unhold(); } while (0)
+__attribute__((weak)) void pn_mem_dirty_hold(const void *addr, size_t len);
+__attribute__((weak)) void pn_mem_dirty_unhold(void);
+#define CV_HOLD_PAGES(a, n) do { if (&pn_mem_dirty_hold) pn_mem_dirty_hold((a), (n)); } while (0)
+#define CV_UNHOLD_PAGES() do { if (&pn_mem_dirty_unhold) pn_mem_dirty_unhold(); } while (0)
 static void pool_native_write(cv_pool *p, uint32_t i, const vpx_image_t *im, int hold) {
     if (!p->mem || (i + 1) * native_size(p->w, p->h) > p->size) return;
     uint8_t *dst = p->mem + i * native_size(p->w, p->h);

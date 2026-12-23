@@ -1,0 +1,16 @@
+kind	name	function	commit	fate	where	test	why
+function	busy_protect			moved	crates/rt-memory/src/dirty/tests.rs::a_protection_waits_for_a_release_in_progress	crates/rt-memory/src/dirty/tests.rs::a_protection_waits_for_a_release_in_progress	
+function	concurrent_stress			moved	crates/rt-memory/src/dirty/tests.rs::threads_that_protect_write_and_prepare_lose_no_write	crates/rt-memory/src/dirty/tests.rs::threads_that_protect_write_and_prepare_lose_no_write	
+function	generation_publish			moved	crates/rt-memory/src/dirty/tests.rs::a_release_moves_the_clock_again_after_the_generation	crates/rt-memory/src/dirty/tests.rs::a_release_moves_the_clock_again_after_the_generation	
+function	main			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	module_of			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	prot_pages			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	prot_states			moved	crates/rt-memory/src/dirty/tests.rs::a_write_is_seen_and_ends_the_protection_of_its_page	crates/rt-memory/src/dirty/tests.rs::a_write_is_seen_and_ends_the_protection_of_its_page	
+function	stamp_order			moved	crates/rt-memory/src/dirty/tests.rs::a_stamp_taken_after_the_protection_misses_a_write_during_the_upload	crates/rt-memory/src/dirty/tests.rs::a_stamp_taken_after_the_protection_misses_a_write_during_the_upload	
+function	stress_prep			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	stress_protect			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	stress_write			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	t_before_store			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	t_mprotect			moved	crates/rt-memory/src/dirty/tests.rs::mprotect	crates/rt-memory/src/dirty/tests.rs::pages_whose_release_failed_stay_protected	
+function	thread_b			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	thread_c			gone			replaced by crates/rt-memory/src/dirty/tests.rs

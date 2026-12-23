@@ -53,7 +53,7 @@ def memory_pools(read, new: bool) -> str:
 
 
 def virtual_pools(read, new: bool) -> str:
-    return whole(read(f'{NVN}/nvn_vpool.c'))
+    return dirty(read, new) + whole(read(f'{NVN}/nvn_vpool.c'))
 
 
 def cmd_memory(read, new: bool) -> str:
@@ -80,6 +80,10 @@ def present(read, new: bool) -> str:
     return re.sub(r'(?m)^__attribute__\(\(weak\)\) \w+ (dm_brightness_now|dm_guest_wait_take|dm_fs_time|dm_movie_playing|dm_fps_(target|target_gen|lock_engine|lock_floor|limit_step))\(.*\n', '', whole(read(f'{NVN}/nvn_present.c')))
 
 
+def dirty(read, new: bool) -> str:
+    return re.sub(r'(?m)^(#include "\.\./\.\./.*|__attribute__\(\(weak\)\) int vka_dirty_chunk_skip.*)\n', '', read(f'{NVN}/nvn_dirty.c'))
+
+
 def device_info(read, new: bool) -> str:
     return re.sub(r'(?m)^__attribute__\(\(weak\)\) int dm_.*\n', '', whole(read(f'{NVN}/nvn_device.c')))
 
@@ -100,6 +104,8 @@ SETS = {
                           '5 2000 DM_NVN_FRAMES=0;DM_LONGFRAME=0;DM_SLOWFRAME=1;DM_NVN_TSV_CALLS=0 0 0 1 TSV', '6 1200 DM_DETCLOCK=16666667;DM_DETCLOCK_PACE=1;DM_MARK_DRAWS=1000 0 1 0 -',
                           '7 1200 DM_TEST_PRESENT_LAG=7,9;400,30,3;DM_PRESENT_INTERVAL=display;DM_THERMAL_CAP=1 60 1 1 -', '8 20000 DM_THERMAL_CAP=1;DM_LONGFRAME=0 0 1 1 -',
                           '9 6000 DM_FPS_HOLD=off;DM_PRESENT_HZ=0;DM_LONGFRAME=0 0 1 1 -', '10 6000 DM_PRESENT_INTERVAL=display;DM_LONGFRAME=0 0 1 0 -']),
+    'dirty': (dirty, ['1 200000 40 2048 0 DM_DIRTY_BLOCK_AT=1000000;DM_DIRTY_FAULT_RUN_KB=0', '2 200000 200 8192 0 DM_DIRTY_BLOCK_AT=300;DM_DIRTY_FAULT_RUN_KB=128', '3 200000 40 2048 60 DM_DIRTY_BLOCK_AT=20000',
+                      '4 100000 12 512 200 DM_DIRTY_BLOCK_AT=0;DM_DIRTY_FAULT_RUN_KB=16', '5 60000 5000 60000 5 -', '6 100000 3 64 30 DM_DIRTY_BLOCK_KB=48;DM_DIRTY_FAULT_RUN_KB=8']),
     'device_info': (device_info, ['']),
 }
 
@@ -122,7 +128,7 @@ def generate(name: str, lib: str | None) -> str:
         src, exe = Path(os.environ.get('KEEP') or tmp) / f'{name}.c', Path(tmp) / name
         src.write_text(text, encoding='utf-8')
         subprocess.run([os.environ.get('CC', 'cc'), '-w', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined',
-                        *(f'-I{i}' for i in (tree / NVN, tree / NVN / 'include', tree / 'engine/include', here)), str(src), *([lib] if lib else []), *re.findall(r'(?m)^// link: (.*)$', text),
+                        *(f'-I{i}' for i in (tree / NVN, tree / NVN / 'include', tree / 'engine/include', here, HERE)), str(src), *([lib] if lib else []), *re.findall(r'(?m)^// link: (.*)$', text),
                         '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
         env = {**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0'}   # what the crate keeps lives as long as the process
         out = ''
@@ -134,6 +140,7 @@ def generate(name: str, lib: str | None) -> str:
             code = run.wait()
             made, log = (f.seek(0) or f.read() for f in files)
             log = log.replace(b'(nil)', b'0x0')   # a null pointer as Android's libc prints it
+            log = re.sub(rb'(?<=process mappings )\d+|(?<=range now )0x[1-9a-f]\w*|(?<=kept range )0x[1-9a-f]\w*', b'N', log)
             log = re.sub(rb'(?<=cb=)0x[1-9a-f][0-9a-f]*', b'the callback', log)
             if code:
                 raise SystemExit(f'{name} {args}: exit {code}\n{log[-3000:].decode("utf-8", "replace")}')

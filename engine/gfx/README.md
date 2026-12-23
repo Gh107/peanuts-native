@@ -73,7 +73,7 @@ Binding conventions followed during translation (the NVN driver's layout, the sa
 | `nvn/nvn_obj.h` | Host-side object layouts and the command record format, shared by both layers |
 | `nvn/nvn_entry.S`, `nvn/nvn_thunks.S` | Entries for the unimplemented stub and the timing wrapper, per-function thunks |
 | `nvn/nvn_tex.h` | The C names for the texture storage of `crates/rt-texture` (`layout.rs`, `linear.rs`): size, alignment and level offsets |
-| `nvn/nvn_dirty.c`, `nvn/nvn_dirty.h` | Tracks dirty pages of game memory with write protection, to decide whether texture contents have changed and need re-uploading |
+| `nvn/nvn_dirty.c`, `nvn/nvn_dirty.h` | Dirty pages of game memory by write protection, to decide whether a texture's contents have changed: the switches, the host's hooks and the C names of `crates/rt-memory/src/dirty/` |
 | `nvn/nvn_capture.c`, `nvn/nvn_capture.h` | The frame capture file format and record relocation, shared by the capture (`vk_android/vka_capture.c`) and the replayer on the phone (`vk_android/vka_replay.c`) |
 | `nvn/nvn_hmap.h` | Hash table |
 | `nvn/dmsh_abi.h`, `nvn/dmsh_abi_vk.h`, `nvn/dmsh_chain.h`, `nvn/dmsh_chain_vk.h` | The shader library ABI and the chain versions (see above) |
@@ -106,7 +106,7 @@ The tests in `engine/gfx/tests` compile the production code in directly; on Linu
 | Test | What it checks |
 |---|---|
 | `t_hmap` | Hash table |
-| `t_nvn`, `t_capture`, `t_dirty_*`, `t_gfx_suspend`, `t_thermal`, `t_host_stubs`, `t_present_rescue_focus` | Kept as sources, not run (see `NOT_RUN`) |
+| `t_nvn`, `t_capture`, `t_gfx_suspend`, `t_thermal`, `t_host_stubs`, `t_present_rescue_focus` | Kept as sources, not run (see `NOT_RUN`) |
 
 ## Common run-time switches
 

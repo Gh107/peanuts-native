@@ -1,0 +1,473 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! With real pages and a real fault handler. The tests share the tracker, as the process's threads do; each has pools of its own.
+
+use super::fault::{Site, note_site};
+use super::*;
+use std::cell::{Cell, RefCell};
+use std::ptr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Once, mpsc};
+use std::thread;
+use std::time::Duration;
+
+const RW: c_int = PROT_READ | PROT_WRITE;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Fail {
+    Nothing,
+    /// Fails without an effect.
+    Whole,
+    /// Changes the first page, then fails, as Linux may.
+    Partly,
+}
+
+type Before = Box<dyn FnOnce()>;
+
+thread_local! {
+    /// Which protection fails, and how.
+    static FAIL: Cell<(Fail, c_int)> = const { Cell::new((Fail::Nothing, 0)) };
+    /// Runs before this thread's next `mprotect` to read-only.
+    static BEFORE: RefCell<Option<Before>> = const { RefCell::new(None) };
+}
+
+/// The tracker's `mprotect` in these tests.
+pub(super) unsafe fn mprotect(at: *mut c_void, len: usize, protection: c_int) -> c_int {
+    let (fail, of) = FAIL.get();
+    if protection == PROT_READ
+        && let Some(before) = BEFORE.take()
+    {
+        before();
+    }
+    // SAFETY: the caller's contract.
+    unsafe {
+        if fail == Fail::Nothing || protection != of {
+            return libc::mprotect(at, len, protection);
+        }
+        if fail == Fail::Partly && len > page() {
+            libc::mprotect(at, page(), protection);
+        }
+        *libc::__errno_location() = libc::ENOMEM;
+    }
+    -1
+}
+
+fn page() -> usize {
+    // SAFETY: a question.
+    unsafe { libc::sysconf(libc::_SC_PAGESIZE) as usize }
+}
+
+extern "C" fn skip_chunks() -> c_int {
+    // Every other check, so that both ways are used.
+    static N: AtomicUsize = AtomicUsize::new(0);
+    (N.fetch_add(1, Ordering::Relaxed) % 2) as c_int
+}
+
+extern "C" fn on_segv(_: c_int, info: *mut libc::siginfo_t, _: *mut c_void) {
+    // SAFETY: the kernel's.
+    let at = unsafe { (*info).si_addr() };
+    if !pn_mem_dirty_fault(at, 0, 0) {
+        // SAFETY: the write faults again, and the process ends.
+        unsafe { libc::signal(libc::SIGSEGV, libc::SIG_DFL) };
+    }
+}
+
+fn start() {
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| {
+        let setup = PnMemDirtySetup {
+            block_kb: 64,
+            block_at: u64::MAX,
+            fault_run_kb: 0,
+            fault_sites: false,
+            skip_chunks,
+        };
+        // SAFETY: a handler for the process.
+        unsafe {
+            pn_mem_dirty_start(&setup);
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = on_segv as *const () as usize;
+            action.sa_flags = libc::SA_SIGINFO;
+            libc::sigaction(libc::SIGSEGV, &action, ptr::null_mut());
+        }
+    });
+}
+
+/// Memory of whole pages, and a pool over a part of it.
+struct Memory {
+    at: *mut u8,
+    pages: usize,
+}
+
+impl Memory {
+    fn new(pages: usize) -> Self {
+        start();
+        let flags = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS;
+        // SAFETY: new memory.
+        let at = unsafe { libc::mmap(ptr::null_mut(), pages * page(), RW, flags, -1, 0) };
+        assert_ne!(at, libc::MAP_FAILED);
+        Self {
+            at: at.cast(),
+            pages,
+        }
+    }
+
+    fn pool(pages: usize) -> Self {
+        let memory = Self::new(pages);
+        pn_mem_dirty_add(memory.at.cast(), pages * page());
+        memory
+    }
+
+    fn page(&self, i: usize) -> *mut c_void {
+        self.at.wrapping_add(i * page()).cast()
+    }
+
+    fn protect(&self, first: usize, pages: usize) -> u64 {
+        let stamp = pn_mem_dirty_now();
+        pn_mem_dirty_protect(self.page(first), pages * page());
+        stamp
+    }
+
+    /// As the game: through the fault handler where the page is protected.
+    fn write(&self, i: usize) {
+        // SAFETY: this memory's.
+        unsafe { self.page(i).cast::<u8>().write_volatile(1) };
+    }
+
+    fn since(&self, first: usize, pages: usize, stamp: u64) -> bool {
+        pn_mem_dirty_since(self.page(first), pages * page(), stamp) != 0
+    }
+
+    fn range(&self) -> &'static Range {
+        find(self.at.addr(), page()).unwrap()
+    }
+
+    fn states(&self) -> Vec<u8> {
+        (0..self.pages).map(|i| self.range().state(i)).collect()
+    }
+
+    /// Whether the kernel can write the page: a system call fails there instead of faulting.
+    fn writable(&self, i: usize) -> bool {
+        // SAFETY: a byte of this memory, from a file of zeros.
+        unsafe {
+            let zero = libc::open(c"/dev/zero".as_ptr(), libc::O_RDONLY);
+            let read = libc::read(zero, self.page(i), 1);
+            libc::close(zero);
+            read == 1
+        }
+    }
+}
+
+impl Drop for Memory {
+    fn drop(&mut self) {
+        pn_mem_dirty_remove(self.at.cast());
+        // SAFETY: nobody uses it any more.
+        unsafe { libc::munmap(self.at.cast(), self.pages * page()) };
+    }
+}
+
+fn failing<T>(how: Fail, protection: c_int, run: impl FnOnce() -> T) -> T {
+    FAIL.set((how, protection));
+    let made = run();
+    FAIL.set((Fail::Nothing, 0));
+    made
+}
+
+#[test]
+fn a_write_is_seen_and_ends_the_protection_of_its_page() {
+    let m = Memory::pool(4);
+    let stamp = m.protect(0, 4);
+    assert!(!m.since(0, 4, stamp));
+    m.write(2);
+    assert_eq!(m.states(), [PROTECTED, PROTECTED, NONE, PROTECTED]);
+    assert_eq!(
+        [0, 1, 2, 3].map(|i| m.since(i, 1, stamp)),
+        [false, false, true, false]
+    );
+    assert!(!m.since(0, 4, pn_mem_dirty_now()));
+    // SAFETY: room for both.
+    unsafe {
+        let (mut lo, mut hi) = (0, 0);
+        let at = m.page(0).wrapping_byte_add(8);
+        let len = 4 * page() - 8;
+        let found = pn_mem_dirty_bounds_since(ptr::null(), at, len, stamp, &mut lo, &mut hi);
+        assert_eq!((found, lo, hi), (1, 2 * page() - 8, 3 * page() - 8));
+    }
+}
+
+#[test]
+fn a_stamp_taken_after_the_protection_misses_a_write_during_the_upload() {
+    let m = Memory::pool(1);
+    let before = m.protect(0, 1);
+    m.write(0);
+    let after = pn_mem_dirty_now();
+    m.write(0); // no fault: the page is writable
+    assert_eq!(
+        [before, after].map(|stamp| m.since(0, 1, stamp)),
+        [true, false]
+    );
+}
+
+#[test]
+fn a_host_write_waits_for_a_protection_in_progress() {
+    let m = Memory::pool(2);
+    let at = m.page(0).addr();
+    let (ready, done) = (mpsc::channel(), mpsc::channel());
+    let writer = thread::spawn(move || {
+        ready.1.recv().unwrap();
+        pn_mem_dirty_before_write(ptr::without_provenance_mut(at), 16);
+        let _ = done.0.send(());
+    });
+    let go = ready.0;
+    // The state says busy and the `mprotect` has not landed: the writer comes in, and must still wait after 50 ms.
+    BEFORE.set(Some(Box::new(move || {
+        go.send(()).unwrap();
+        assert!(done.1.recv_timeout(Duration::from_millis(50)).is_err());
+    })));
+    let stamp = m.protect(0, 2);
+    writer.join().unwrap();
+    assert_eq!(m.states(), [NONE, PROTECTED]);
+    assert!(m.writable(0) && !m.writable(1));
+    assert!(m.since(0, 1, stamp));
+}
+
+#[test]
+fn a_protection_waits_for_a_release_in_progress() {
+    let m = Memory::pool(1);
+    m.protect(0, 1);
+    let range = m.range();
+    range.take(0, PROTECTED).unwrap();
+    // SAFETY: what a release does before the generation and the state.
+    unsafe { libc::mprotect(m.page(0), page(), RW) };
+    range.set_written(0, CLOCK.fetch_add(1, SeqCst) + 1);
+    let other = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(50));
+        range.set_state(0, NONE);
+    });
+    let stamp = m.protect(0, 1);
+    other.join().unwrap();
+    assert_eq!(m.states(), [PROTECTED]);
+    assert!(!m.since(0, 1, stamp));
+    m.write(0);
+    assert!(m.since(0, 1, stamp));
+}
+
+#[test]
+fn a_pool_does_not_end_while_it_is_being_protected() {
+    let m = Memory::pool(1);
+    let at = m.page(0).addr();
+    let (go, ready) = mpsc::channel();
+    let end = thread::spawn(move || {
+        ready.recv().unwrap();
+        pn_mem_dirty_remove(ptr::without_provenance(at));
+    });
+    BEFORE.set(Some(Box::new(move || {
+        go.send(()).unwrap();
+        thread::sleep(Duration::from_millis(50));
+    })));
+    m.protect(0, 1);
+    end.join().unwrap();
+    assert!(m.writable(0));
+    assert!(pn_mem_dirty_span(m.page(0), 1).is_null());
+}
+
+#[test]
+fn a_release_moves_the_clock_again_after_the_generation() {
+    let m = Memory::pool(1);
+    m.protect(0, 1);
+    let before = CLOCK.load(SeqCst);
+    m.range().stamp(0);
+    let written = m.range().pages().written[0].load(SeqCst);
+    assert!(written > before && pn_mem_dirty_now() > written);
+}
+
+#[test]
+fn pages_whose_protection_failed_count_as_written_until_one_succeeds() {
+    let m = Memory::pool(4);
+    for how in [Fail::Whole, Fail::Partly] {
+        let stamp = failing(how, PROT_READ, || m.protect(0, 4));
+        assert_eq!(m.states(), [NONE; 4]);
+        assert!((0..4).all(|i| m.writable(i)));
+        assert!(m.since(0, 4, stamp) && m.since(3, 1, pn_mem_dirty_now()));
+        let stamp = m.protect(0, 4);
+        assert_eq!(m.states(), [PROTECTED; 4]);
+        assert!(m.since(0, 4, stamp), "one more upload");
+        let stamp = pn_mem_dirty_now();
+        assert!(!m.since(0, 4, stamp));
+        m.write(1);
+        assert!(m.since(0, 4, stamp));
+        pn_mem_dirty_before_write(m.page(0), 4 * page());
+    }
+}
+
+#[test]
+fn pages_whose_release_failed_stay_protected() {
+    let m = Memory::pool(4);
+    let stamp = m.protect(0, 4);
+    let release = |i| pn_mem_dirty_before_write(m.page(i), 16);
+    failing(Fail::Whole, RW, || release(1));
+    assert_eq!(m.states(), [PROTECTED; 4]);
+    assert!(!m.writable(1) && !m.since(0, 4, stamp));
+    failing(Fail::Whole, RW, || {
+        assert!(
+            !pn_mem_dirty_fault(m.page(1), 0, 0),
+            "not claimed: no endless fault"
+        );
+    });
+    release(1);
+    assert!(m.writable(1) && m.since(1, 1, stamp));
+    assert_eq!(m.states(), [PROTECTED, NONE, PROTECTED, PROTECTED]);
+}
+
+#[test]
+fn pools_that_share_a_page_are_released_and_ended_apart() {
+    let m = Memory::new(3);
+    let size = page();
+    // The first pool ends inside page 0, the second one begins there.
+    let (a, b) = (m.page(0), m.page(1).wrapping_byte_sub(1024));
+    pn_mem_dirty_add(a, size - 1024);
+    pn_mem_dirty_add(b, 2 * size);
+    let texture = size + 512;
+    let protect = || {
+        let stamp = pn_mem_dirty_now();
+        pn_mem_dirty_protect(b, texture);
+        stamp
+    };
+    let written = |stamp| pn_mem_dirty_since(b, texture, stamp) != 0;
+    let stamp = protect();
+    assert!(!written(stamp));
+    m.write(0); // the first pool's part
+    assert!(written(stamp));
+    let stamp = protect();
+    pn_mem_dirty_before_write(a, 32);
+    assert!(written(stamp));
+    pn_mem_dirty_remove(b);
+    assert!(!pn_mem_dirty_span(a, size - 1024).is_null());
+    assert!(pn_mem_dirty_span(b, texture).is_null());
+    assert!(written(pn_mem_dirty_now()), "not tracked");
+}
+
+#[test]
+fn a_pool_over_an_earlier_ones_memory_counts_older_stamps_as_written() {
+    let m = Memory::pool(200);
+    let span = pn_mem_dirty_span(m.page(0), 200 * page());
+    let old = m.protect(0, 200);
+    m.write(150);
+    pn_mem_dirty_remove(m.page(0));
+    pn_mem_dirty_add(m.page(0), 200 * page());
+    let new = m.protect(0, 200);
+    // SAFETY: from `pn_mem_dirty_span`.
+    let since =
+        |stamp| unsafe { pn_mem_dirty_since_span(span, m.page(0), 200 * page(), stamp) != 0 };
+    assert_eq!([old, new].map(since), [true, false]);
+    m.write(199);
+    assert!(since(new));
+}
+
+#[test]
+fn many_pools_are_tracked_at_once() {
+    let pools: Vec<_> = (0..3000).map(|_| Memory::pool(1)).collect();
+    let last = pools.last().unwrap();
+    let stamp = last.protect(0, 1);
+    assert!(!last.since(0, 1, stamp));
+    last.write(0);
+    assert!(last.since(0, 1, stamp));
+}
+
+#[test]
+fn unused_storage_is_released_but_not_its_neighbours() {
+    let m = Memory::pool(8);
+    m.protect(1, 4);
+    let at = m.page(2).wrapping_byte_sub(100);
+    pn_mem_dirty_unprotect_unused(at, 2 * page() + 200);
+    let mut states = [NONE; 8];
+    (states[1], states[4]) = (PROTECTED, PROTECTED);
+    assert_eq!(m.states(), states);
+}
+
+#[test]
+fn nothing_is_protected_while_the_tracker_is_held() {
+    let m = Memory::pool(2);
+    m.protect(0, 2);
+    pn_mem_dirty_hold(m.page(0), 2 * page());
+    assert_eq!(m.states(), [NONE; 2]);
+    let at = m.page(0).addr();
+    let other = thread::spawn(move || {
+        pn_mem_dirty_protect(ptr::without_provenance(at), page());
+    });
+    thread::sleep(Duration::from_millis(30));
+    assert_eq!(m.states(), [NONE; 2]);
+    pn_mem_dirty_unhold();
+    other.join().unwrap();
+    assert_eq!(m.states(), [PROTECTED, NONE]);
+}
+
+#[test]
+fn threads_that_protect_write_and_prepare_lose_no_write() {
+    const ROUNDS: usize = 3000;
+    let m = Memory::pool(4);
+    let stamp = pn_mem_dirty_now();
+    let at = m.at.expose_provenance();
+    let page_at = move |i: usize| at + (i % 4) * page();
+    let run =
+        |of: fn(usize, usize)| thread::spawn(move || (0..ROUNDS).for_each(|i| of(i, page_at(i))));
+    let threads = [
+        run(|_, at| pn_mem_dirty_protect(ptr::without_provenance(at), page())),
+        // A read-only page that is noted as writable would send this write back here forever.
+        // SAFETY: the pool's memory, which outlives the threads.
+        run(|_, at| unsafe { ptr::with_exposed_provenance_mut::<u8>(at).write_volatile(1) }),
+        run(|i, at| pn_mem_dirty_before_write(ptr::without_provenance_mut(at), 1 + i % 64)),
+    ];
+    threads.into_iter().for_each(|t| t.join().unwrap());
+    pn_mem_dirty_before_write(m.page(0), 4 * page());
+    assert_eq!(m.states(), [NONE; 4]);
+    assert!((0..4).all(|i| m.writable(i)));
+    assert!(m.since(0, 4, stamp));
+}
+
+#[test]
+fn the_report_names_a_pages_state_and_cuts_at_the_buffers_end() {
+    let m = Memory::pool(3);
+    let stamp = m.protect(0, 2);
+    let span = pn_mem_dirty_span(m.page(0), page());
+    let text = |n: usize| {
+        let mut to = vec![1u8; n];
+        // SAFETY: room for `n` bytes.
+        unsafe {
+            pn_mem_dirty_debug(
+                span,
+                m.page(0),
+                3 * page(),
+                stamp,
+                to.as_mut_ptr().cast(),
+                n,
+            );
+        }
+        CStr::from_bytes_until_nul(&to)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+    let whole = text(700);
+    assert!(
+        whole.contains("(live, ") && whole.contains("3 pages: 2 protected, 1 writable, 0 busy")
+    );
+    assert_eq!(text(40), whole[..39]);
+}
+
+#[test]
+fn a_fault_site_counts_its_faults_and_pages() {
+    let (pc, lr) = (0x7100_1234_5678, 0x7100_0000_1000);
+    note_site(pc, lr, 3);
+    note_site(pc, lr, 1);
+    let of = |s: &Site| {
+        (
+            s.lr.load(Relaxed),
+            s.faults.load(Relaxed),
+            s.pages.load(Relaxed),
+        )
+    };
+    let site = fault::SITES.iter().find(|s| s.pc.load(Relaxed) == pc);
+    assert_eq!(site.map(of), Some((lr, 2, 4)));
+}

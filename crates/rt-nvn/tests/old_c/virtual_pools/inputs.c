@@ -20,6 +20,8 @@ int main(int argc, char **argv) {
     for (uint64_t i = 0; i < (PHYSICAL + 1) * physical_size; i += 8) *(uint64_t *)(storage + i) = i * 0x9e3779b97f4a7c15ull;
     for (int i = 0; i < PHYSICAL; i++)   // three of them not at a page's start, one with no storage
         *(pool_t *)&game->physical[i] = (pool_t){.magic = MAGIC('P', 'O', 'O', 'L'), .flags = 0x42, .mem = i == 15 ? NULL : storage + (uint64_t)i * physical_size + (i == 3 ? 0x800 : 0), .size = physical_size};
+    for (int i = 0; i < PHYSICAL - 1; i++) nvn_dirty_add_range(((pool_t *)&game->physical[i])->mem, physical_size);
+    static uint64_t stamps[8];
     static uint64_t base[MOST], size[MOST]; static uint8_t alive[MOST], copy[0x40000];   // base, size: where the pool was, still asked for once it is gone
     for (int i = 1; i <= STEPS; i++) {
         unsigned k = (unsigned)below(count), what = (unsigned)below(100); NVNmemoryPool *p = &game->pools[k]; pool_t *o = (pool_t *)p;
@@ -50,9 +52,9 @@ int main(int argc, char **argv) {
             uint64_t len = n % sizeof copy, miss = nvn_sparse_copy(who, copy, a, len); num(miss); seen[3] += len - miss;
             uint64_t h = 0; for (uint64_t j = 0; j < len; j++) h = (h ^ copy[j]) * 0x100000001b3ull;
             num(h);
-        } else if (what < 76) { uint64_t stamp = below(37); int r = nvn_sparse_since(who, a, n, below(8) ? gen - below(400) : ~0ull, stamp); num(r != 0); seen[4] += r != 0; }
+        } else if (what < 76) { uint64_t stamp = stamps[below(8)]; int r = nvn_sparse_since(who, a, n, below(8) ? gen - below(400) : ~0ull, stamp); num(r != 0); seen[4] += r != 0; }
         else if (what < 84) { int r = nvn_sparse_mapped(who, a, n); num((uint64_t)r); seen[5] += (uint64_t)r; num((uint64_t)nvn_sparse_any(who, a, n)); }
-        else if (what < 90) nvn_sparse_protect(who, a, n);
+        else if (what < 90) { stamps[below(8)] = nvn_dirty_now(); nvn_sparse_protect(who, a, n); if (below(2)) prepare(storage + below(PHYSICAL * physical_size), below(0x4000)); }
         else { num((uint64_t)nvn_host_readable(below(2) ? a : a - below(0x4000), n)); num((uint64_t)nvn_host_readable(base[k] + size[k] + below(0x2000), n)); }
         num(nvn_sparse_gen()); num((uint64_t)nvn_sparse_has());
         if (i % LINE == 0) printf("%d %016llx\n", i, (unsigned long long)sum);

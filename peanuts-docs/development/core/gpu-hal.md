@@ -232,7 +232,7 @@ Each `sh_slab_t` partitions `[lo, hi)` into fixed `256 KiB` chunks (`SH_CHUNK_PA
 | `hot_streak` / `clean_streak` | Consecutive dirty-submission and clean-check counters driving hysteresis |
 | `hot` / `prot_ok` | Mode bit (`0` = write-protected COLD chunk; `1` = unprotected HOT chunk) |
 
-To avoid scanning tens of megabytes of guest RAM on every GPU submission, `vka_shadow.c` integrates page-level write-protect dirty tracking from `engine/gfx/nvn/nvn_dirty.c`:
+To avoid scanning tens of megabytes of guest RAM on every GPU submission, `vka_shadow.c` integrates page-level write-protect dirty tracking from `crates/rt-memory/src/dirty/`, by its names in `engine/gfx/nvn/nvn_dirty.h`:
 
 ```text
   sh_slab_t [lo .. hi)

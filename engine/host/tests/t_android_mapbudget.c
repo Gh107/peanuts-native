@@ -1,5 +1,5 @@
 // Memory maps budget policy and /proc/self/maps parsing (crates/rt-memory/src/mapbudget.rs; vka_mem.c maps_tick).
-// The tracker under the policy over a long session is engine/gfx/tests/t_dirty_maps.c
+// The tracker under the policy over a long session is crates/rt-memory/tests/dirty_blocks_tests.rs
 #include <stdio.h>
 #include <string.h>
 #include "../../include/pn_memory.h"

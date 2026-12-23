@@ -1,0 +1,39 @@
+kind	name	function	commit	fate	where	test	why
+function	block_bounds			moved	crates/rt-memory/src/dirty/fault.rs::blocks	crates/rt-memory/tests/dirty_blocks_tests.rs::blocks_bound_the_splits_and_no_write_is_missed	
+function	busy_wait			moved	crates/rt-memory/src/dirty/fault.rs::wait	crates/rt-memory/src/dirty/tests.rs::a_protection_waits_for_a_release_in_progress	
+function	explain			moved	crates/rt-memory/src/dirty/report.rs::pn_mem_dirty_explain	tests/test_nvn_old_c.py::NvnOldC.test_dirty	
+function	fault_run			moved	crates/rt-memory/src/dirty/fault.rs::run_around	tests/test_nvn_old_c.py::NvnOldC.test_dirty	
+function	find_span			moved	crates/rt-memory/src/dirty/mod.rs::find	crates/rt-memory/src/dirty/tests.rs::pools_that_share_a_page_are_released_and_ended_apart	
+function	first_written			moved	crates/rt-memory/src/dirty/mod.rs::written	tests/test_nvn_old_c.py::NvnOldC.test_dirty	
+function	fs_name			gone			replaced by name_address in nvn_dirty.c
+function	fs_note			moved	crates/rt-memory/src/dirty/fault.rs::note_site	crates/rt-memory/src/dirty/tests.rs::a_fault_site_counts_its_faults_and_pages	
+function	live_at			gone			replaced by for_each_live in crates/rt-memory/src/dirty/fault.rs
+function	mp			moved	crates/rt-memory/src/dirty/fault.rs::change	crates/rt-memory/src/dirty/tests.rs::pages_whose_release_failed_stay_protected	
+function	nvn_dirty_block_at_least			moved	crates/rt-memory/src/dirty/mod.rs::pn_mem_dirty_block_at_least	crates/rt-memory/tests/dirty_blocks_tests.rs::blocks_bound_the_splits_and_no_write_is_missed	
+function	nvn_dirty_block_bytes			moved	crates/rt-memory/src/dirty/mod.rs::pn_mem_dirty_block_bytes	crates/rt-memory/tests/dirty_blocks_tests.rs::blocks_bound_the_splits_and_no_write_is_missed	
+function	nvn_dirty_bounds_since			moved	crates/rt-memory/src/dirty/mod.rs::pn_mem_dirty_bounds_since	crates/rt-memory/src/dirty/tests.rs::a_write_is_seen_and_ends_the_protection_of_its_page	
+function	nvn_dirty_debug			moved	crates/rt-memory/src/dirty/report.rs::pn_mem_dirty_debug	crates/rt-memory/src/dirty/tests.rs::the_report_names_a_pages_state_and_cuts_at_the_buffers_end	
+function	nvn_dirty_hold			moved	crates/rt-memory/src/dirty/mod.rs::pn_mem_dirty_hold	crates/rt-memory/src/dirty/tests.rs::nothing_is_protected_while_the_tracker_is_held	
+function	nvn_dirty_mp_fail			moved	crates/rt-memory/src/dirty/mod.rs::pn_mem_dirty_mp_fail	tests/test_nvn_old_c.py::NvnOldC.test_dirty	
+function	nvn_dirty_mp_stats			moved	crates/rt-memory/src/dirty/mod.rs::pn_mem_dirty_mp_stats	tests/test_nvn_old_c.py::NvnOldC.test_dirty	
+function	nvn_dirty_now			moved	crates/rt-memory/src/dirty/mod.rs::pn_mem_dirty_now	tests/test_nvn_old_c.py::NvnOldC.test_dirty	
+function	nvn_dirty_protect			moved	crates/rt-memory/src/dirty/mod.rs::protect	crates/rt-memory/src/dirty/tests.rs::pages_whose_protection_failed_count_as_written_until_one_succeeds	
+function	nvn_dirty_release_all			moved	crates/rt-memory/src/dirty/mod.rs::pn_mem_dirty_release_all	tests/test_nvn_old_c.py::NvnOldC.test_dirty	
+function	nvn_dirty_remove_range			moved	crates/rt-memory/src/dirty/mod.rs::pn_mem_dirty_remove	crates/rt-memory/src/dirty/tests.rs::a_pool_does_not_end_while_it_is_being_protected	
+function	nvn_dirty_since			moved	crates/rt-memory/src/dirty/mod.rs::pn_mem_dirty_since	tests/test_nvn_old_c.py::NvnOldC.test_dirty	
+function	nvn_dirty_since_span			moved	crates/rt-memory/src/dirty/mod.rs::pn_mem_dirty_since_span	crates/rt-memory/src/dirty/tests.rs::a_pool_over_an_earlier_ones_memory_counts_older_stamps_as_written	
+function	nvn_dirty_slot_stats			gone			dead: no caller
+function	nvn_dirty_span			moved	crates/rt-memory/src/dirty/mod.rs::pn_mem_dirty_span	tests/test_nvn_old_c.py::NvnOldC.test_dirty	
+function	nvn_dirty_stat			gone			dead: no caller
+function	nvn_dirty_stats			moved	crates/rt-memory/src/dirty/mod.rs::pn_mem_dirty_stats	tests/test_nvn_old_c.py::NvnOldC.test_dirty	
+function	nvn_dirty_tracked			gone			dead: only tests called it, and nvn_dirty_span answers the same
+function	nvn_dirty_unhold			moved	crates/rt-memory/src/dirty/mod.rs::pn_mem_dirty_unhold	crates/rt-memory/src/dirty/tests.rs::nothing_is_protected_while_the_tracker_is_held	
+function	nvn_dirty_unprotect_unused			moved	crates/rt-memory/src/dirty/mod.rs::pn_mem_dirty_unprotect_unused	crates/rt-memory/src/dirty/tests.rs::unused_storage_is_released_but_not_its_neighbours	
+function	prep_write			moved	crates/rt-memory/src/dirty/fault.rs::before_host_write	crates/rt-memory/src/dirty/tests.rs::a_host_write_waits_for_a_protection_in_progress	
+function	raise_bounds			moved	crates/rt-memory/src/dirty/fault.rs::set_written	tests/test_nvn_old_c.py::NvnOldC.test_dirty	
+function	raise_to			gone			replaced by AtomicU64::fetch_max
+function	release_page			moved	crates/rt-memory/src/dirty/fault.rs::release_page	tests/test_nvn_old_c.py::NvnOldC.test_dirty	
+function	release_pages			moved	crates/rt-memory/src/dirty/fault.rs::release	tests/test_nvn_old_c.py::NvnOldC.test_dirty	
+function	rg			moved	crates/rt-memory/src/dirty/fault.rs::find_range	crates/rt-memory/src/dirty/tests.rs::many_pools_are_tracked_at_once	
+function	stamp_page			moved	crates/rt-memory/src/dirty/fault.rs::stamp	crates/rt-memory/src/dirty/tests.rs::a_release_moves_the_clock_again_after_the_generation	
+function	unprotect_page			moved	crates/rt-memory/src/dirty/fault.rs::make_writable	crates/rt-memory/src/dirty/tests.rs::pages_whose_release_failed_stay_protected	

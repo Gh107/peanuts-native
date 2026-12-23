@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	main			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	module_of			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	retire			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	t_before_cas			gone			replaced by crates/rt-memory/src/dirty/tests.rs

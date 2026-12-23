@@ -864,7 +864,7 @@ int main(void) {
         P(nvnTextureBuilderSetStorage)(&tb2, &pp2, 0);
         P(nvnTextureInitialize)(&t2, &tb2);
         const tex_t *tt2 = (const tex_t *)&t2;
-        EXPECT("6c2b 1024x512 RGBA8 texture is tracked", 1, nvn_dirty_tracked(tt2->mem, tt2->L.size));
+        EXPECT("6c2b 1024x512 RGBA8 texture is tracked", 1, nvn_dirty_span(tt2->mem, tt2->L.size) != NULL);
         nvn_dirty_protect(tt2->mem, tt2->L.size);
         uint64_t stamp = nvn_dirty_now(), f0, p0, f1, p1, f2, p2, f3, p3;
         nvn_dirty_stats(&f0, &p0);

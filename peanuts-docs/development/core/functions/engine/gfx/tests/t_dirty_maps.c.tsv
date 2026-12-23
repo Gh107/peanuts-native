@@ -1,0 +1,9 @@
+kind	name	function	commit	fate	where	test	why
+function	cut			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	main			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	maps			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	module_of			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	next			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	play			moved	crates/rt-memory/tests/dirty_blocks_tests.rs::blocks_bound_the_splits_and_no_write_is_missed	crates/rt-memory/tests/dirty_blocks_tests.rs::blocks_bound_the_splits_and_no_write_is_missed	
+function	run			gone			replaced by crates/rt-memory/src/dirty/tests.rs
+function	t_mprotect			moved	crates/rt-memory/src/dirty/tests.rs::mprotect	crates/rt-memory/src/dirty/tests.rs::pages_whose_release_failed_stay_protected	
