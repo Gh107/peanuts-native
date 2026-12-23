@@ -22,7 +22,7 @@
 use super::driver::{log, red};
 use super::programs;
 use super::shaders;
-use rt_pso::cache_files::{cache_file_bytes, pn_pso_cache_matches, write_paced, write_whole};
+use rt_pso::cache_files::{cache_file_bytes, holds, pn_pso_cache_matches, write_paced, write_whole};
 use rt_pso::module::host::Few;
 use rt_pso::played::pn_played_content;
 use rt_pso::prewarm::{pn_prewarm_due, pn_prewarm_save};
@@ -137,11 +137,21 @@ struct Cache {
 struct Saves {
     /// The shaders the file was read with that this library has the same, and the stale estimate.
     kept: Stamp,
-    /// The last cache written: its hash (0: none) and length.
+    /// The last cache written, or found in the file: its hash (0: none) and length.
     hash: u64,
     len: usize,
     /// How long the paced write of the save that runs took.
     took: Duration,
+    /// The cache started from the file, and nothing was written since: the first save compares the two.
+    as_read: bool,
+}
+
+/// What a save came to.
+struct Saved {
+    bytes: usize,
+    rested: Duration,
+    /// The file held them already and was not written.
+    same: bool,
 }
 
 // SAFETY: the host's handles and functions are for any thread, the stamp's entries are owned.
@@ -333,11 +343,11 @@ impl Cache {
             // SAFETY: the host's function.
             let library = self.host.library.map_or(0, |f| unsafe { f() });
             self.library.store(library, Relaxed);
-            if !data.is_empty()
-                && library != 0
-                && !self.carried(data.len(), library, &mut saves.kept)
-            {
-                data.clear();
+            if !data.is_empty() && library != 0 {
+                saves.as_read = self.carried(data.len(), library, &mut saves.kept);
+                if !saves.as_read {
+                    data.clear();
+                }
             }
         }
         let mut made = self.create(&data);
@@ -345,6 +355,7 @@ impl Cache {
             data.clear();
             made = self.create(&data);
             saves.kept = Stamp::default(); // it started empty after all
+            saves.as_read = false;
         }
         let (n, h) = (data.len(), &self.host);
         match made {
@@ -430,7 +441,7 @@ impl Cache {
     }
 
     /// The cache and its stamp to their files: the bytes written, and how long it rested (`paced`: see [`write_paced`]).
-    fn write(&self, saves: &mut Saves, made: u64, paced: bool) -> Option<(usize, Duration)> {
+    fn write(&self, saves: &mut Saves, made: u64, paced: bool) -> Option<Saved> {
         static UNSAVED: Few = Few::new();
         static UNWRITTEN: Few = Few::new();
         let path = &self.path;
@@ -446,6 +457,18 @@ impl Cache {
             }
         };
         let (save, hash) = should_save_blob(saves.hash, saves.len, &data);
+        // The first save of a start whose pipelines were all in the file leaves it as it is. Compared here and not at the
+        // start, which would wait for it; one that has grown is not even read. Its stamp may still name an older library
+        if std::mem::take(&mut saves.as_read) && save && holds(path, &data) {
+            self.saved_made.store(made, Relaxed);
+            (saves.hash, saves.len) = (hash, data.len());
+            self.write_stamp(&saves.kept);
+            return Some(Saved {
+                bytes: data.len(),
+                rested: Duration::ZERO,
+                same: true,
+            });
+        }
         if !save {
             self.saved_made.store(made, Relaxed);
             return None;
@@ -467,16 +490,24 @@ impl Cache {
         self.saved_made.store(made, Relaxed);
         self.bytes.store(data.len(), Relaxed);
         (saves.hash, saves.len) = (hash, data.len());
-        // Its stamp after it: the shaders it was read with that this library keeps, and those this run made. Written whole
-        // or not at all; one that cannot be written is removed, and the next run starts empty
-        let stamp = format!("{path}.lib");
+        self.write_stamp(&saves.kept);
+        Some(Saved {
+            bytes: data.len(),
+            rested,
+            same: false,
+        })
+    }
+
+    /// The file's stamp, after it: the shaders it was read with that this library keeps, and those this run made. Written
+    /// whole or not at all; one that cannot be written is removed, and the next run starts empty.
+    fn write_stamp(&self, kept: &Stamp) {
+        let stamp = format!("{}.lib", self.path);
         if !self
-            .stamp(&saves.kept)
-            .is_some_and(|text| write_whole(&stamp, &text))
+            .stamp(kept)
+            .is_some_and(|text| holds(&stamp, &text) || write_whole(&stamp, &text))
         {
             _ = std::fs::remove_file(stamp);
         }
-        Some((data.len(), rested))
     }
 
     fn stamp(&self, kept: &Stamp) -> Option<Vec<u8>> {
@@ -504,13 +535,18 @@ impl Cache {
         let keep = self.host.list_keep.map_or(16384, |f| unsafe { f() });
         let keys = pn_prewarm_save(keep, self.library.load(Relaxed));
         programs::save(all);
-        let rested = written.map_or(0, |(_, rested)| rested.as_nanos() as u64);
+        let rested = written.as_ref().map_or(0, |s| s.rested.as_nanos() as u64);
         let spent = (self.now() - t).saturating_sub(rested);
         self.spent.fetch_add(spent, Relaxed);
         if written.is_some() || keys > 0 {
             log(&format!(
-                "pipeline cache: {} bytes written to {} ({made} pipelines made this run), prewarm list {keys} keys, {:.0} ms and {:.0} ms of rests (on the saver thread)",
-                written.map_or(0, |(n, _)| n),
+                "pipeline cache: {} bytes {} {} ({made} pipelines made this run), prewarm list {keys} keys, {:.0} ms and {:.0} ms of rests (on the saver thread)",
+                written.as_ref().map_or(0, |s| s.bytes),
+                if written.is_some_and(|s| s.same) {
+                    "the same as in"
+                } else {
+                    "written to"
+                },
                 if self.path.is_empty() {
                     "(none)"
                 } else {

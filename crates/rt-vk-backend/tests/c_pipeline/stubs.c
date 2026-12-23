@@ -264,6 +264,19 @@ static void VKAPI_CALL drop_layout(VkDevice d, VkPipelineLayout l, const VkAlloc
 // A pipeline cache: the sums of the pipelines made with it, after the header of its device
 typedef struct { uint8_t head[32]; uint32_t n; uint64_t made[4096]; } cache;
 static int cache_grows, cache_refuses;   // how often a cache has grown while it is read; 1 none is made with data, 2 none at all, 3 none takes what another one holds
+// Today's first save leaves a file that holds the driver's cache already (rt-vk-backend/tests/cache_warm.rs); the old C wrote it. So that both write it, and fail to in the same
+// folders, the file gets a tail as soon as it is read, and loses it at the end if nothing was written
+enum { TAIL = 4096 };
+static off_t tailed;
+static void tail(int on) {
+#ifdef NEW
+    const char *path = pn_vkb_cache_path();
+    struct stat s;
+    if (stat(path, &s)) return;
+    if (on) { tailed = s.st_size; truncate(path, tailed + TAIL); }
+    else if (tailed && s.st_size == tailed + TAIL) truncate(path, tailed);
+#endif
+}
 static VkResult VKAPI_CALL make_cache(VkDevice d, const VkPipelineCacheCreateInfo *ci, const VkAllocationCallbacks *a, VkPipelineCache *out) {
     ALONE;
     (void)d; (void)a;
@@ -273,6 +286,7 @@ static VkResult VKAPI_CALL make_cache(VkDevice d, const VkPipelineCacheCreateInf
     memcpy(c->head, head, sizeof head); memcpy(c->head + 16, V.props.pipelineCacheUUID, 16);
     if (ci->initialDataSize > 32) { c->n = (uint32_t)((ci->initialDataSize - 32) / 8); memcpy(c->made, (const uint8_t *)ci->pInitialData + 32, c->n * 8); }
     *out = (VkPipelineCache)c;
+    if (ci->initialDataSize) tail(1);
     said("cache of %zu bytes %016llx, flags %#x", ci->initialDataSize, (unsigned long long)of(ci->pInitialData, ci->initialDataSize), ci->flags);
     return VK_SUCCESS;
 }
