@@ -761,7 +761,6 @@ static void unplace(const seg_t *sp) {
         return;
     }
     int defer = !s.drop_pages && !s.fd_alias && defer_free_on() && __atomic_load_n(&g_resv, __ATOMIC_ACQUIRE) == 1 && !vka_hung();
-    uint64_t fw0 = mono_ns();
     int waited = defer ? 0 : (vka_wait_done(fence, vka_hang_ns()) && !vka_hung());
     if (s.drop_pages) {
         swap_begin(s.lo, s.hi);
