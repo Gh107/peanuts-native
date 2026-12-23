@@ -9,7 +9,7 @@
 
 #define PN_RG_ABI_MAJOR 1
 
-#define PN_RG_ABI_MINOR 17
+#define PN_RG_ABI_MINOR 18
 
 /**
  * Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
@@ -432,6 +432,41 @@
  * via bit-plane pass when present).
  */
 #define PN_RG_T2T_DS_DEPTH_DRAW 5
+
+/**
+ * Copies that can wait, a control buffer's included.
+ */
+#define PN_RG_TF_COPIES 2048
+
+/**
+ * Why a pass that was kept open ended after all ([`PnRgTfQueue::why`]): a draw that is no capture under discard.
+ */
+#define PN_RG_TF_WHY_DRAW 0
+
+/**
+ * An inline update of a range a copy waits for.
+ */
+#define PN_RG_TF_WHY_UPDATE 1
+
+/**
+ * A capture that reads or writes a range a copy waits for.
+ */
+#define PN_RG_TF_WHY_OVERLAP 2
+
+/**
+ * A capture whose shader reads memory at addresses the replay does not know.
+ */
+#define PN_RG_TF_WHY_UNKNOWN 3
+
+/**
+ * Any other record: a clear, a copy, a dispatch, a report, a wait.
+ */
+#define PN_RG_TF_WHY_RECORD 4
+
+/**
+ * The number of reasons.
+ */
+#define PN_RG_TF_WHYS 5
 
 #define PN_RG_UB_MAX 256
 
@@ -1033,6 +1068,10 @@ typedef struct PnRgShadowSwitches {
      * `DM_VK_CHUNK_FIRST` (0: off), see [`crate::plan::part_draws`].
      */
     uint32_t chunk_first_draws;
+    /**
+     * `DM_VK_TF_PASS`: a pass may go on past a transform feedback end ([`crate::tf_carry`]). The plan still ends it there.
+     */
+    bool tf_pass;
 } PnRgShadowSwitches;
 
 /**
@@ -1141,6 +1180,70 @@ typedef struct PnRgUbRange {
     uint64_t lo;
     uint64_t hi;
 } PnRgUbRange;
+
+/**
+ * One copy of `len` bytes from a `VkBuffer` at `off` to guest memory at `dst`.
+ */
+typedef struct PnRgTfCopy {
+    uint64_t src;
+    uint64_t off;
+    uint64_t dst;
+    uint64_t len;
+} PnRgTfCopy;
+
+/**
+ * The copies that wait for the pass's end. All zero is empty.
+ */
+typedef struct PnRgTfQueue {
+    /**
+     * `DM_VK_TF_PASS`: 0 off, 1 on, 2 on and checked. The replay sets it while nothing waits.
+     */
+    int32_t mode;
+    /**
+     * `copies` in use.
+     */
+    uint32_t n;
+    /**
+     * Of them, those whose End or Pause has passed; not 0: the pass was kept open past one.
+     */
+    uint32_t ended;
+    /**
+     * `spans` in use.
+     */
+    uint32_t nspans;
+    /**
+     * An End was passed and no capture came since: the next one saves a pass.
+     */
+    bool owed;
+    uint64_t captures;
+    uint64_t ends;
+    /**
+     * Passes not ended and begun again, and the bytes their targets did not load and store.
+     */
+    uint64_t saved;
+    uint64_t saved_bytes;
+    /**
+     * Passes that ended with copies kept past an End.
+     */
+    uint64_t runs;
+    /**
+     * By `PN_RG_TF_WHY_*`; the rest of `runs` ended as any pass does.
+     */
+    uint64_t why[PN_RG_TF_WHYS];
+    /**
+     * Reads of a range whose copy still waited (mode 2): the order is broken.
+     */
+    uint64_t broken;
+    /**
+     * The frame of the last line.
+     */
+    uint64_t line_frame;
+    /**
+     * The ranges of the copies that `ended` counts, in order of address; none overlaps another.
+     */
+    struct PnRgUbRange spans[PN_RG_TF_COPIES];
+    struct PnRgTfCopy copies[PN_RG_TF_COPIES];
+} PnRgTfQueue;
 
 /**
  * One shadow memo slot tracking a reconstructed uniform buffer range `[addr, addr + size)`.
@@ -2205,6 +2308,77 @@ bool pn_rg_t2t_clamp_extent(int32_t sx,
                             uint32_t dh,
                             uint32_t *out_w,
                             uint32_t *out_h);
+
+/**
+ * Whether one more capture's copies fit; else the pass has to end first.
+ *
+ * # Safety
+ * `q` is a valid queue.
+ */
+bool pn_rg_tf_room(const struct PnRgTfQueue *q);
+
+/**
+ * Queues the copy of what a draw captured into one buffer.
+ *
+ * # Safety
+ * `q` is a valid queue no other call uses meanwhile.
+ */
+void pn_rg_tf_push(struct PnRgTfQueue *q, uint64_t src, uint64_t off, uint64_t dst, uint64_t len);
+
+/**
+ * A draw captured, its copies are queued. `pass_bytes`: what one more pass over the targets would have loaded and stored.
+ *
+ * # Safety
+ * As [`pn_rg_tf_push`].
+ */
+void pn_rg_tf_captured(struct PnRgTfQueue *q,
+                       uint64_t pass_bytes);
+
+/**
+ * An End or Pause after a capture; `control`: the copy into its control buffer, null = none. True: the pass goes on and all
+ * copies wait. False: the caller ends the pass and writes the control buffer itself.
+ *
+ * # Safety
+ * As [`pn_rg_tf_push`]; `control` is null or valid.
+ */
+bool pn_rg_tf_end(struct PnRgTfQueue *q,
+                  const struct PnRgTfCopy *control);
+
+/**
+ * With copies kept past an End: whether the pass can go on over this record. `capture`: transform feedback is on, under
+ * rasterizer discard.
+ *
+ * # Safety
+ * As [`pn_rg_tf_push`]; `payload` holds the record's payload.
+ */
+bool pn_rg_tf_keeps(struct PnRgTfQueue *q,
+                    uint32_t op,
+                    const void *payload,
+                    bool capture);
+
+/**
+ * `DM_VK_TF_PASS=2`: a draw binds this range. True when its copy still waits: the order is broken.
+ *
+ * # Safety
+ * As [`pn_rg_tf_push`].
+ */
+bool pn_rg_tf_check(struct PnRgTfQueue *q, uint64_t addr, uint64_t size);
+
+/**
+ * The copies were made: none waits.
+ *
+ * # Safety
+ * As [`pn_rg_tf_push`].
+ */
+void pn_rg_tf_reset(struct PnRgTfQueue *q);
+
+/**
+ * Writes the statistics' line when one is due.
+ *
+ * # Safety
+ * As [`pn_rg_tf_push`]; `out` holds `cap` bytes.
+ */
+bool pn_rg_tf_line(struct PnRgTfQueue *q, uint64_t frame, char *out, size_t cap);
 
 /**
  * Invalidate all shadow memo slots by advancing the epoch.

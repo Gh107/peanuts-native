@@ -422,6 +422,9 @@ pub struct Lowered {
     pub uncertain: u32,
     /// Why it is uncertain: `UNCERTAIN_*` bits.
     pub uncertain_why: u32,
+    /// `DM_VK_TF_PASS`: a pass may go on past a transform feedback end ([`crate::tf_carry`]). The captures after it touch no
+    /// attachment, so only rule B3, which asks what every draw of the pass reads, looks past the end then.
+    pub tf_pass: bool,
     /// Render conditions from memory met in this submission, in record order; the replay reports
     /// how it decided each (`resolve`).
     pub conds: u32,
@@ -683,7 +686,7 @@ impl Lowered {
     /// ends nothing here. A draw before the queue's targets are known (only before the walk's
     /// first `OP_SET_RT`, so before every known one) does everything.
     pub(crate) fn ds_marks(&self) -> Vec<(u32, u8)> {
-        self.per_key(|m| m.key, |m| m.uses, DS_ALL, false)
+        self.per_key(|m| m.key, |m| m.uses, DS_ALL, false, false)
     }
 
     /// Rule B3 with `PN_RG_RULE_B3_TARGETS` (`SkeletonPlan::quiet_on_targets`): per draw and
@@ -695,7 +698,8 @@ impl Lowered {
     /// is loud, and a loud draw with `targets == None` conservatively marks earlier draws in the
     /// same stretch loud too (since pointer fallback in `pn_rg_tex_same` could match any target).
     pub(crate) fn quiet_marks(&self) -> Vec<(u32, bool)> {
-        self.per_key(|m| m.targets, |m| u8::from(m.loud), 1, true)
+        let loud = |m: &DsMark| u8::from(m.loud);
+        self.per_key(|m| m.targets, loud, 1, true, self.tf_pass)
             .into_iter()
             .map(|(op, loud)| (op, loud != 0))
             .collect()
@@ -704,13 +708,15 @@ impl Lowered {
     /// Per draw and clear still in the ops (one a render condition skipped is none), the OR of
     /// `val` over it and every later one with the same `key` up to the next work op or transform
     /// feedback end; `unknown` for one without a key. When `taint_unknown` is true, a later mark
-    /// with `key == None` also ORs its `val` into every earlier mark in the stretch.
+    /// with `key == None` also ORs its `val` into every earlier mark in the stretch. `past_tf`: a
+    /// transform feedback end ends no stretch.
     fn per_key(
         &self,
         key: impl Fn(&DsMark) -> Option<u64>,
         val: impl Fn(&DsMark) -> u8,
         unknown: u8,
         taint_unknown: bool,
+        past_tf: bool,
     ) -> Vec<(u32, u8)> {
         let mut out = Vec::with_capacity(self.ds.len());
         let mut marks = self.ds.iter().rev().peekable();
@@ -719,6 +725,7 @@ impl Lowered {
         let mut unknown_val = 0u8;
         for (i, op) in self.ops.iter().enumerate().rev() {
             match op {
+                PlanOp::TfEnd if past_tf => {}
                 PlanOp::Work | PlanOp::TfEnd => {
                     seen.clear();
                     unknown_val = 0;
@@ -757,7 +764,12 @@ impl Lowered {
     /// (work and transform feedback ends), in op order.
     pub(crate) fn quiet_breaks(&self) -> Vec<(u32, bool)> {
         let stops = self.ops.iter().enumerate().filter_map(|(i, op)| {
-            matches!(op, PlanOp::Work | PlanOp::TfEnd).then_some((i as u32, false))
+            let ends = match op {
+                PlanOp::Work => true,
+                PlanOp::TfEnd => !self.tf_pass,
+                _ => false,
+            };
+            ends.then_some((i as u32, false))
         });
         let mut b: Vec<(u32, bool)> = self.loud.iter().map(|&i| (i, true)).chain(stops).collect();
         b.sort_unstable();
@@ -3474,7 +3486,7 @@ mod tests {
         let segs: HashMap<u64, &[u8]> = HashMap::from([(0x1000u64, seg.as_slice())]);
         let handles = [0x1000u64];
         let mut q = QueueState::default();
-        let lowered = lower(
+        let mut lowered = lower(
             SubmissionView::new(&handles, &segs).ops(),
             &mut QuietTfMock,
             &mut q,
@@ -3488,6 +3500,14 @@ mod tests {
         assert!(p.quiet_on_targets(8), "TfEnd at op 12 resets seen");
         assert!(p.quiet_on_targets(11), "TfEnd at op 12 resets seen");
         assert!(!p.quiet_on_targets(15));
+        assert!(p.quiet_at(11));
+        // DM_VK_TF_PASS: the pass of op 11 may go on up to op 15, which is loud
+        lowered.tf_pass = true;
+        let p = lowered.plan(turnip());
+        assert!(p.quiet_on_targets(1), "work still ends every pass");
+        assert!(!p.quiet_on_targets(8) && !p.quiet_on_targets(11));
+        assert!(!p.quiet_at(11));
+        assert_eq!(p.ds_marks, pf.ds_marks, "captures touch no attachment");
     }
 
     #[test]

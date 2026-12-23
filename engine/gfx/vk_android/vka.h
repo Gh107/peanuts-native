@@ -640,6 +640,11 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a);   // 1 = a state re
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot);    // the slot's per-draw descriptor sets are free again (its last fence is done)
 void vka_rp_end(void);   // a pass end whose cause is not named yet (PN_RG_END_UNKNOWN)
 void vka_rp_end_why(uint32_t why);   // a pass end with its cause, PN_RG_END_* (pn_rendergraph.h): see vka_draw.c
+uint64_t vka_rp_bytes(void);   // what one more pass over the last pass's targets would load and store
+// Transform feedback captures that share a pass (vka_tf.c)
+extern PnRgTfQueue vka_tf_q;   // the copies that wait for the pass's end; .ended: the pass was kept open past an End (DM_VK_TF_PASS)
+int vka_tf_blocked(const vka_dstate *d, const vka_res *r, int n, int pool, const p_draw_idx *di);   // this capture reads or writes a range whose copy waits, or may: the pass ends first
+void vka_tf_check(uint64_t addr, uint64_t size);   // DM_VK_TF_PASS=2: a draw binds this range
 void vka_rp_end_stats(char *b, size_t n, uint64_t *ends);   // the pass ends since the last call, by cause (one caller: vka_perf.c's statistics)
 int vka_rp_split_ok(const p_set_rt *rt, int has_rt);
 void vka_draw_cb_switch(VkCommandBuffer cb);
@@ -663,7 +668,6 @@ int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data);   // OP_UPDATE_
 void vka_ub_flush(void);   // PEANUTS: flush deferred inline uniform updates when no pass is open
 void vka_ub_flush_before(uint32_t op, const void *a);   // the same before GPU work outside a pass (record op, payload a), but rule B2 keeps them for a draw
 int vka_rp_open_for(const p_set_rt *rt, int has_rt);   // a pass is open over these targets
-int vka_rp_on(void);                                 // a pass is open
 int vka_mesh_on(void);                               // VK_EXT_mesh_shader is on (and its draws are not drawn through compute)
 int vka_cpu_read(uint64_t addr, void *out, size_t n);   // guest bytes as the CPU sees them now (1 = read)
 int vka_mdi_gpu(int indexed, int prim, uint32_t n, uint32_t stride);   // 1 = this indirect-count draw can issue all n records as one native multi-draw   // bounded draw ranges

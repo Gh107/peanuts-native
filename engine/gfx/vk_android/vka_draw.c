@@ -138,7 +138,6 @@ static int draws_on(void) {
 int vka_draw_texture_on(void) {
     return g_force_draws || (DRAW_LIVE_BOOL(draw_texture, 0) && draws_on());
 }
-
 // ---------- State ----------
 // What the state records do to it, and its defaults: crates/rt-vk-backend (state.rs), which reads and writes a vka_dstate in place up to its program bindings
 #define STATE_AT(f) (offsetof(PnVkbState, f) == offsetof(vka_dstate, f))
@@ -205,7 +204,6 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
     }
     return pn_vkb_state_op((PnVkbState *)d, op, a, g_vattr_clear != 0);
 }
-
 // ---------- Static buffers: zeros, a write sink, the support buffer, the default vertex attribute ----------
 static vka_span g_zero, g_sink, g_support, g_vdef;
 // What a vertex shader input that no enabled attribute feeds reads: (0, 0, 0, 1), as Maxwell gives an unfetched generic attribute (peanuts-docs/reference/rendering.md,
@@ -222,7 +220,6 @@ static int statics(void) {
     g_vtx_host = (PnVkbVertexHost){V.max_vin_bindings, g_zero.buf, g_zero.off, g_vdef.buf, g_vdef.off, vtx_place};
     return ok;
 }
-
 // ---------- Descriptor sets that do not fit a push (per submission slot) ----------
 enum { NSLOT = 8, MAXPOOLS = 64 };
 static VkDescriptorPool g_dp[NSLOT][MAXPOOLS]; static int g_ndp[NSLOT], g_cur_dp[NSLOT];
@@ -245,6 +242,7 @@ uint32_t g_diag;   // the diagnostics that are on (PN_VKB_DIAG_*), from each sub
 static void ovl_read(uint32_t cls, uint64_t addr, uint64_t size) { if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_read(cls, addr, size); }   // DM_NVN_OVERLAP_STATS, DM_NVN_TAIL_RELEASE
 static void ub_trk_add(uint32_t cls, uint64_t addr, uint64_t size) {   // cls: PN_VKB_READ_*
     pn_rg_ubtrk_add(&g_ub_trk, addr, size);
+    if (vka_tf_q.ended && vka_tf_q.mode >= 2) vka_tf_check(addr, size);
     ovl_read(cls, addr, size);
 }
 static void diag_begin(void);
@@ -256,6 +254,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     atomic_store_explicit(&g_ub_trk_cb, cb, memory_order_release);
     { const char *s = pn_env_get("DM_VK_UB_PREBAR_ELIDE"); pn_rg_ubtrk_set_mode(&g_ub_trk, !s ? 1 : atoi(s)); }
     ub_trk_reset_local();
+    vka_tf_q.mode = DRAW_LIVE_I32(tf_pass, 0);
     rp_miss_reset();
     { void vka_mem_rec_thread(void); vka_mem_rec_thread(); }   // the address lookups' cache outside TLS for the recording thread (vka_mem.c)
     drv_memo_reset();   // the last submission's scratch spans go with its fence
@@ -581,7 +580,6 @@ void vka_rp_zstats(char *b, size_t n) {
 void vka_rp_note_ts(void) { if (R.on && R.df) g_zs.nts++; if (g_zlog_pass && zlog_room()) VLOG("zlog timestamp inside pass %llu", (unsigned long long)vka_n_rp); }
 // Game barriers (OP_BARRIER) that came with a pass open: taken inside it (DM_VK_BAR_KEEP), ended it at once, ended it later at a draw that needed it (bar_hazard)
 static uint64_t g_bar_in, g_bar_kept, g_bar_late;
-int vka_rp_on(void) { return R.on; }
 // Why passes ended (PN_RG_END_*, the causes the pass planner compares against: render-graph spec "Pass end causes"): each caller of vka_rp_end_why names its
 // cause; vka_rp_end() is an end nobody has named yet (PN_RG_END_UNKNOWN). Counted only when a pass was open. Written on the recording thread, read by the
 // statistics (vka_rp_end_stats), hence relaxed atomics.
@@ -604,7 +602,10 @@ void vka_rp_end(void) { vka_rp_end_why(PN_RG_END_UNKNOWN); }
 // The attachments of the passes begun, per kind (colour, depth, stencil): load ops (load, clear, dont_care), store ops (store, dont_care), and the bytes loaded and
 // stored: render area x layers x samples x the format's bytes (a depth-stencil image's count with its depth, its stencil with none). Recording thread, as the ends.
 static uint64_t g_att[3][5], g_att_b[3][2];
+static uint64_t g_pass_b;   // vka_rp_bytes
+uint64_t vka_rp_bytes(void) { return g_pass_b; }
 static void att_count(const VkRenderingAttachmentInfo *ca, int n, const VkRenderingAttachmentInfo *dp, const VkRenderingAttachmentInfo *sp, vka_img *const *im, uint64_t px) {
+    g_pass_b = 0;
     for (int i = -2; i < n; i++) {   // -2 the depth, -1 the stencil attachment (kinds 1 and 2), then the colours (kind 0)
         const VkRenderingAttachmentInfo *a = i == -2 ? dp : i == -1 ? sp : ca[i].imageView ? &ca[i] : NULL;
         const vka_img *m = im[i < 0 ? 8 : i];
@@ -614,6 +615,7 @@ static void att_count(const VkRenderingAttachmentInfo *ca, int n, const VkRender
         int st = a->storeOp == VK_ATTACHMENT_STORE_OP_STORE;
         uint64_t b = k == 2 && dp ? 0 : px * m->f.bpb / ((uint64_t)(m->f.bw ? m->f.bw : 1) * (m->f.bh ? m->f.bh : 1));
         pn_rg_count_attachment(&g_att[k][0], &g_att_b[k][0], (uint32_t)lo, st != 0, b);
+        if (st) g_pass_b += 2 * b;
     }
 }
 void vka_rp_end_stats(char *b, size_t n, uint64_t *ends) {
@@ -623,6 +625,7 @@ _Static_assert(PN_RG_STAGE_COMPUTE_SHADER == VK_PIPELINE_STAGE_COMPUTE_SHADER_BI
 static void rp_end(void) {
     int draw_end = g_ub_draw_end;
     g_ub_draw_end = 0;
+    if (vka_tf_q.ended) draw_end = 0;   // the updates older than a capture that waits go first
     vka_rcg_close();   // PEANUTS: DM_VK_RC_GPU: a conditional rendering begun in the pass ends in it, before the pending clears (which no render condition covers)
     if (PC.n) pc_flush();
     if (!R.on) return;
@@ -664,7 +667,6 @@ static void rp_end(void) {
     if (g_cb && vka_nan_on()) vka_nan_pass(g_cb, R.cim, R.clv, R.cl0, R.nci);
 }
 static void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl);   // DM_VK_TEX_PEEK
-static void rt_range(const vka_img *im, const view_t *v, int has_v, uint32_t *lv, uint32_t *l0, uint32_t *nl);
 // Block-compressed textures as render targets. A GPU block encoder (agl's BC4 encoder; Ocarina of Time fills a 64x64x64 BC4 volume one depth plane a pass) draws into
 // a BC texture through a view in an uncompressed format of the block's size (RGBA16UI for BC4's 8-byte blocks), one texel per 4x4 block: on the Switch the view's texels are
 // the texture's blocks. Vulkan attaches no compressed image, so such a pass draws into an uncompressed shadow of blocks x blocks in the view's format (a texture of the
@@ -717,7 +719,7 @@ static VkImageView bcrt_attach(const p_set_rt *rt, int i, vka_img *im, const vka
         if (!(im->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) return VK_NULL_HANDLE;
     }
     if (!DRAW_LIVE_BOOL(bc_rt, 1) || !(rt->has_cview[i] && rt->cview[i].set_format) || (!bc_fmt(&im->f) && !sw_bcn) || f->kind >= 3 || bc_fmt(f) || f->bpb != nbpb) return VK_NULL_HANDLE;
-    uint32_t lv, l0, nl; rt_range(im, &rt->cview[i], rt->has_cview[i], &lv, &l0, &nl);
+    uint32_t lv, l0, nl; vka_img_rt_range(im, &rt->cview[i], rt->has_cview[i], &lv, &l0, &nl);
     if (lv >= im->levels || !nl || R.nbc == 8) return VK_NULL_HANDLE;
     uint32_t mw = im->w >> lv ? im->w >> lv : 1, mh = im->h >> lv ? im->h >> lv : 1;
     // PEANUTS(upstream-candidate): a tail mip smaller than one block (2x2, 1x1, ...) still occupies exactly one whole block in a BC texture's real storage, on the Switch as on desktop GPUs -- a compressed mip chain is always padded up to block granularity, never truncated. Rounding up here (instead of refusing the level outright) lets the BC render-target shadow path cover a game's full mip chain, down to 1x1, matching that padding; general fix, not Peanuts-specific (MK8D's attract-mode race replay regenerates such a chain and went almost entirely black for ~20s with the old all-or-nothing check: issue #6).
@@ -752,7 +754,7 @@ static uint64_t g_zrt_n;   // passes drawn through a shadow (logged at milestone
 static VkImageView zrt_attach(const p_set_rt *rt, int i, vka_img *im, const vka_fmt *f, uint32_t *w, uint32_t *h, uint32_t *nlo, vka_img **shp) {
     if (!(rt->has_cview[i] && rt->cview[i].set_format) || !(im->f.vk == VK_FORMAT_D16_UNORM || im->f.vk == VK_FORMAT_D32_SFLOAT) || f->kind >= 3 || bc_fmt(f) ||
         f->bpb != im->f.bpb || im->samples != 1 || im->d.target == NVN_TEXTURE_TARGET_3D || R.nbc == 8) return VK_NULL_HANDLE;
-    uint32_t lv, l0, nl; rt_range(im, &rt->cview[i], rt->has_cview[i], &lv, &l0, &nl);
+    uint32_t lv, l0, nl; vka_img_rt_range(im, &rt->cview[i], rt->has_cview[i], &lv, &l0, &nl);
     if (lv >= im->levels || !nl) return VK_NULL_HANDLE;
     uint32_t mw = im->w >> lv ? im->w >> lv : 1, mh = im->h >> lv ? im->h >> lv : 1;
     int fmt = rt->cview[i].format, k = 0;
@@ -852,7 +854,6 @@ static void bcrt_flush(void) {   // the shadows' blocks into their textures (aft
     R.nbc = 0;
     if (g_cb) vka_barrier(g_cb);
 }
-static void rt_range(const vka_img *im, const view_t *v, int has_v, uint32_t *lv, uint32_t *l0, uint32_t *nl) { vka_img_rt_range(im, v, has_v, lv, l0, nl); }
 // Whether a draw's scissor fits inside a narrowed renderArea (R.area_cut): a draw outside it ends the pass so the next one opens over its own area
 static p_set_rt g_miss_rt; static int g_miss_n;   // draws that did not fit a narrowed area, over the same targets: from the 2nd, those targets keep the full area for the rest of the submission (each of the ink map's ~600 occlusion queries has its own scissor, so narrowing again would end the pass for every one); a miss on another 16M-pixel target replaces the record
 static void rp_miss_reset(void) { g_miss_n = 0; }   // a new submission starts the count again (a later pass on those targets may narrow once more)
@@ -905,9 +906,6 @@ static uint8_t draw_rast_colors(vka_shader *const sh[VKA_NSTAGE], const vka_dsta
 }
 static uint8_t draw_img_alias_colors(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d, vka_img *const catt[8], int n);   // (below, after g_wk)
 static int walk_has_rw_img(void);   // (below, after g_wk)
-static int rp_keeps_color_store(uint8_t rmask, uint8_t img_mask) {
-    return pn_rg_keeps_color_store(R.c_load, R.c_dc, rmask, img_mask);
-}
 // PEANUTS(upstream-candidate) end
 // Opens the pass over the bound targets: 0 = it cannot (no target can be an attachment), logged
 static int depth_sampled(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d);
@@ -921,7 +919,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         if (fits) {
             if (!R.c_dc && !rw_img) return 1;
             rmask = draw_rast_colors(sh, d);
-            if (rp_keeps_color_store(rmask, rw_img ? draw_img_alias_colors(sh, d, R.catt, (int)R.ncolor) : 0)) return 1;
+            if (pn_rg_keeps_color_store(R.c_load, R.c_dc, rmask, rw_img ? draw_img_alias_colors(sh, d, R.catt, (int)R.ncolor) : 0)) return 1;
         }
         g_ub_draw_end = !d->tf_on;   // (with transform feedback on, its captures are copied at the pass end: the older updates go first)
         vka_rp_end_why(!same_targets ? PN_RG_END_TARGETS : !fits ? PN_RG_END_AREA : PN_RG_END_COLOR_STORE);
@@ -967,7 +965,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
             }
             VRED_ONCE("colour target %d (format %#x) cannot be a Vulkan colour attachment: not drawn into", i, t->d.format); rt_peek("refused colour", i, t, im, 0, 0, 0); continue; }
         if (im->depth > 1 && !(im->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) continue;   // its slices are drawn into through 2D-array views (img_create)
-        uint32_t lv, l0, nl; rt_range(im, &rt->cview[i], rt->has_cview[i], &lv, &l0, &nl);
+        uint32_t lv, l0, nl; vka_img_rt_range(im, &rt->cview[i], rt->has_cview[i], &lv, &l0, &nl);
         if (lv >= im->levels || !nl) continue;
         if (samples && im->samples != samples) { VRED_ONCE("colour targets of different sample counts"); continue; }
         vka_tex_own(im, g_cb);   // (a zero-shared image gets memory of its own before it is drawn into: no pass is open here)
@@ -988,7 +986,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
     if (has_rt && rt->depth) {
         vka_img *im = vka_tex_get(rt->depth, g_cb);
         if (im && im->f.kind >= 3 && (im->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) && (!samples || im->samples == samples)) {
-            uint32_t lv, l0, nl; rt_range(im, &rt->dview, rt->has_dview, &lv, &l0, &nl);
+            uint32_t lv, l0, nl; vka_img_rt_range(im, &rt->dview, rt->has_dview, &lv, &l0, &nl);
             if (lv < im->levels && nl) vka_tex_own(im, g_cb);
             VkImageView v = lv < im->levels && nl ? vka_view(im, im->f.vk, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, im->aspect, lv, 1, l0, nl, NULL) : VK_NULL_HANDLE;
             if (v) {
@@ -3189,6 +3187,8 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     // PEANUTS end
     if (vka_rs_on()) { rs_fetch_fix(sh, d); if (!g_cb) { g_skipped++; return; } }   // PEANUTS: DM_RES_SCALE: a shader that fetches by pixel sees its 2D textures at one scale
     // PEANUTS(upstream-candidate) begin: reuse the attachment comparison and depth scan if the pass stays open
+    if (vka_tf_q.ended && vka_tf_blocked(d, g_wk.r[0], g_wk.n[0], g_wk.pool[0], di)) vka_rp_end_why(PN_RG_END_TF);   // DM_VK_TF_PASS
+    if (!g_cb) { g_skipped++; return; }
     int same_targets = R.on && rt_same(rt, has_rt, &R.rt, R.has_rt);
     if (same_targets && ((R.bar_pending && bar_hazard(sh, d)) || (R.clr_bar && att_read(sh, d, 0)))) { g_bar_late++; vka_rp_end_why(PN_RG_END_BAR_HAZARD); same_targets = 0; if (!g_cb) { g_skipped++; return; } }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
     if (DRAW_LIVE_I32(ub_stats_ms, 0) > 0) pn_vkb_ub_stats(&g_ubs, &g_ubs_ov_calls, &g_ubs_ov_scan);   // PEANUTS: DM_VK_UB_STATS

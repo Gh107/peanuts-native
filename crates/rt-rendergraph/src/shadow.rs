@@ -146,6 +146,8 @@ pub struct PnRgShadowSwitches {
     pub mdi_max_draws: u32,
     /// `DM_VK_CHUNK_FIRST` (0: off), see [`crate::plan::part_draws`].
     pub chunk_first_draws: u32,
+    /// `DM_VK_TF_PASS`: a pass may go on past a transform feedback end ([`crate::tf_carry`]). The plan still ends it there.
+    pub tf_pass: bool,
 }
 
 /// Counters, per cause code (index = `PN_RG_END_*`).
@@ -260,6 +262,8 @@ pub(crate) struct ShadowState {
     l2_clear: bool,
     /// `PN_RG_RULE_RT_SERIAL_KEEP` is among the rules: identify targets by non-zero serial.
     serial_keep: bool,
+    /// [`PnRgShadowSwitches::tf_pass`] of the submission.
+    tf_pass: bool,
 }
 
 /// Inline updates of compared submissions (task 1.8, not part of the C ABI).
@@ -662,7 +666,8 @@ impl ShadowState {
         let segs = HookSegments(hooks);
         let view = SubmissionView::new(handles, &segs);
         match lower(view.ops(), &mut HookFacts(hooks, mdi, self.serial_keep), q) {
-            Ok(lowered) => {
+            Ok(mut lowered) => {
+                lowered.tf_pass = self.tf_pass;
                 let ops = u32::try_from(lowered.ops.len()).unwrap_or(u32::MAX);
                 let uncertain = lowered.uncertain_why;
                 let has_clear = lowered
@@ -993,7 +998,9 @@ pub unsafe extern "C" fn pn_rg_shadow_submit(
     let args_ok = ok_ptr(hooks.cast(), align_of::<PnRgShadowHooks>())
         && ok_ptr(switches.cast(), align_of::<PnRgShadowSwitches>())
         && (n == 0 || ok_ptr(handles.cast(), align_of::<u64>()));
-    // SAFETY: when `args_ok`, the pointers are non-null and aligned; validity per the contract.
+    // SAFETY: when `args_ok`, the pointer is non-null and aligned; validity per the contract.
+    let tf_pass = args_ok && unsafe { (*switches).tf_pass };
+    // SAFETY: as above.
     let parsed = args_ok.then(|| unsafe {
         (
             Hooks::from_raw(&*hooks),
@@ -1016,6 +1023,7 @@ pub unsafe extern "C" fn pn_rg_shadow_submit(
             && g.rules() & PN_RG_RULE_L1_DISCARD == 0;
         g.shadow.l2_clear = g.rules() & PN_RG_RULE_L2_CLEAR != 0;
         g.shadow.serial_keep = g.rules() & PN_RG_RULE_RT_SERIAL_KEEP != 0;
+        g.shadow.tf_pass = tf_pass;
         g.shadow.start(sub);
         match parsed {
             Some((Some(hooks), mut cfg, mdi, handles)) => {
@@ -1517,6 +1525,7 @@ mod tests {
             mdi_kinds: 3,
             mdi_max_draws: 1024,
             chunk_first_draws: 0,
+            tf_pass: false,
         }
     }
 
@@ -2418,7 +2427,7 @@ mod tests {
         assert_eq!(size_of::<PnRgAttachment>(), 40);
         assert_eq!(size_of::<PnRgTargets>(), 376);
         assert_eq!(size_of::<PnRgProgramFacts>(), 24);
-        assert_eq!(size_of::<PnRgShadowSwitches>(), 28);
+        assert_eq!(size_of::<PnRgShadowSwitches>(), 32);
         assert_eq!(size_of::<PnRgShadowStats>(), 7 * 8 + 6 * 32 * 8);
     }
 

@@ -97,7 +97,7 @@ static OQ_PREV: Mutex<[u64; 9]> = Mutex::new([0; 9]);
 static DRV_MEMO_PREV: Mutex<[u64; 8]> = Mutex::new([0; 8]);
 static TBUF_PREV: Mutex<[u64; 6]> = Mutex::new([0; 6]);
 
-unsafe fn write_cstr(text: &str, out: *mut c_char, cap: usize) {
+pub(crate) unsafe fn write_cstr(text: &str, out: *mut c_char, cap: usize) {
     if out.is_null() || cap == 0 {
         return;
     }

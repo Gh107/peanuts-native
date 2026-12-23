@@ -19,7 +19,7 @@ use crate::shadow::PnRgProgramFacts;
 use crate::vk_bits::*;
 
 pub const PN_RG_ABI_MAJOR: u32 = 1;
-pub const PN_RG_ABI_MINOR: u32 = 17;
+pub const PN_RG_ABI_MINOR: u32 = 18;
 
 /// Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
 /// (`pn_rg_plan_*`, ABI 1.2), B3 for the pass end's barrier (`pn_rg_plan_quiet`, ABI 1.4); with
@@ -2367,6 +2367,7 @@ mod tests {
             mdi_kinds: 0,
             mdi_max_draws: 0,
             chunk_first_draws: 0,
+            tf_pass: false,
         };
         let handles = [0x1000u64];
 

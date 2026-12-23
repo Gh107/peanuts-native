@@ -69,3 +69,6 @@ function	vin_bind_kept			moved	crates/rt-vk-backend/src/vertex.rs::bind	crates/r
 function	vin_build			moved	crates/rt-vk-backend/src/vertex.rs::attributes	crates/rt-vk-backend/tests/c_state.rs::as_the_c_made_it	
 function	vin_build_kept			moved	crates/rt-vk-backend/src/vertex.rs::describe	crates/rt-vk-backend/tests/c_state.rs::as_the_c_made_it	
 function	vin_format			moved	crates/rt-vk-backend/src/vin_format.rs::vin_format	crates/rt-vk-backend/src/vin_format.rs::exhaustive_all_1536_combinations_match_c_table	
+function	rp_keeps_color_store			gone			replaced by a direct call of pn_rg_keeps_color_store, which it only passed on
+function	rt_range			gone			replaced by vka_img_rt_range, which it only passed on
+function	vka_rp_on			gone			replaced by vka_rp_is_open, the same test
