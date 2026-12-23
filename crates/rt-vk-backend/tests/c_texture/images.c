@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // What making a texture's image uses of the replay (generate.py): the live images, the memory they are bound to, sparse residency's address space, a page table
+#ifndef NEW
 #include "vka_resscale.h"
+#endif
 static PnTexLive g_lv;
 #define g_live g_lv.v
 #define g_nlive g_lv.n

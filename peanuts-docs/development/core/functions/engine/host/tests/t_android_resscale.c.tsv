@@ -1,0 +1,14 @@
+kind	name	function	commit	fate	where	test	why
+function	SCAN(const uint32_t *w)			gone			replaced by the tests in crates/rt-pso/src/res_scale.rs, the same cases in Rust
+function	base			gone			replaced by the tests in crates/rt-pso/src/res_scale.rs, the same cases in Rust
+function	fetch			gone			replaced by the tests in crates/rt-pso/src/res_scale.rs, the same cases in Rust
+function	main			gone			replaced by the tests in crates/rt-pso/src/res_scale.rs and crates/rt-texture/src/res_scale.rs, the same cases in Rust
+function	op			gone			replaced by the tests in crates/rt-pso/src/res_scale.rs, the same cases in Rust
+function	t_deny			gone			replaced by the tests in crates/rt-texture/src/res_scale.rs, the same cases in Rust
+function	t_dim			gone			replaced by the tests in crates/rt-texture/src/res_scale.rs, the same cases in Rust
+function	t_fetch_bindings			gone			replaced by the tests in crates/rt-pso/src/res_scale.rs, the same cases in Rust
+function	t_parse			gone			replaced by the tests in crates/rt-texture/src/res_scale.rs, the same cases in Rust
+function	t_px			gone			replaced by the tests in crates/rt-texture/src/res_scale.rs, the same cases in Rust
+function	t_region			gone			replaced by the tests in crates/rt-texture/src/res_scale.rs, the same cases in Rust
+function	t_scan			gone			replaced by the tests in crates/rt-pso/src/res_scale.rs, the same cases in Rust
+function	t_tile			gone			replaced by the tests in crates/rt-texture/src/res_scale.rs, the same cases in Rust

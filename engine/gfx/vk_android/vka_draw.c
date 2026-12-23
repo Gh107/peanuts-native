@@ -892,7 +892,7 @@ int vka_rp_rs(const p_set_rt *rt, int has_rt) {
 // A scissor's edges in a pass's pixels (rsc: the pass is over scaled targets): the game's own, clamped at 0 on the low side as before, or scaled with both edges rounded down
 static inline void rs_sc(const p_scissor *sc, int rsc, int64_t *x0, int64_t *y0, int64_t *x1, int64_t *y1) {
     *x0 = sc->x < 0 ? 0 : sc->x; *y0 = sc->y < 0 ? 0 : sc->y; *x1 = (int64_t)sc->x + sc->w; *y1 = (int64_t)sc->y + sc->h;
-    if (rsc) { vkrs_span(x0, x1, vka_rs_q); vkrs_span(y0, y1, vka_rs_q); }
+    if (rsc) { pn_tex_rs_span(x0, x1, vka_rs_q); pn_tex_rs_span(y0, y1, vka_rs_q); }
 }
 // PEANUTS end
 // PEANUTS(upstream-candidate) begin: colour attachments written only by shader image stores must keep DONT_CARE store on TBDRs (avoid stale tile overwrite)
@@ -2325,7 +2325,7 @@ static void rs_fetch_fix(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) 
             for (int i = 0; i < n; i++) {
                 if (r[i].what != VKA_R_TEX || !r[i].tid || (r[i].dim & (DMSH_VK_DIM_MASK | DMSH_VK_DIM_ARRAY | DMSH_VK_DIM_MS)) != 1) continue;   // (SPIR-V Dim 2D)
                 if ((i && r[i - 1].binding == r[i].binding) || (i + 1 < n && r[i + 1].binding == r[i].binding)) continue;                       // an array of textures: read without the helper
-                if (!vkrs_fb_has(&s->rs_fb, r[i].binding)) continue;                                                                                // only sampled by normalized coordinates: right at any scale (#703)
+                if (!pn_pso_rs_fetches(&s->rs_fb, r[i].binding)) continue;                                                                                // only sampled by normalized coordinates: right at any scale (#703)
                 vka_img *im = vka_tex_id_img(r[i].tid, g_cb); if (!im) continue;
                 if (pass && im->rsc) { vka_rs_st.ctx_key = s->key; if (!vka_tex_rs_down(im, g_cb, RS_WHY_FETCH_MIX)) vka_rs_st.skip++; vka_rs_st.ctx_key = 0; }
                 if (im->rsc) { ns++; if (w && (w != im->w || h != im->h)) same = 0; w = im->w; h = im->h; } else nu++;

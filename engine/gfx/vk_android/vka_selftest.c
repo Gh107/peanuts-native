@@ -124,7 +124,7 @@ static int draw_texture_regressions(uint8_t *cmd, uint8_t *mem, uint8_t *rb) {
     int ok = submit_texture(cmd, 1, &t, vka_rs_on() ? &scaled : NULL, rb);
     if (vka_rs_on()) {
         vka_img *im = ok ? vka_tex_acquire(scaled.serial) : NULL;
-        ok = im && im->gpu_owned && im->w == vkrs_dim(129, vka_rs_q) && im->h == vkrs_dim(32, vka_rs_q);
+        ok = im && im->gpu_owned && im->w == pn_tex_rs_dim(129, vka_rs_q) && im->h == pn_tex_rs_dim(32, vka_rs_q);
         vka_tex_drop(im);
         if (ok) ok = submit_texture(cmd, 2, &t, &scaled, rb);
         gpb_tex_release(&scaled);

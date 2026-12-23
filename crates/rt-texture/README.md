@@ -7,7 +7,7 @@ Textures for the Vulkan replay: one format plan per NVN format and device (the V
 | Layer | `runtime` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_texture.h` (cbindgen) |
-| Takes the place of | the format table and choice, the blocks, bands and runs an upload is split into, the serial map, the live images list and the sampler table, what an image is made as, its format list and its remakes, the levels of a sparse texture it holds, the soft textures' rules, and the cache's limit and eviction rules in `engine/gfx/vk_android/vka_tex.c` and its former `vka_texlimit.h`, and `engine/gfx/nvn/nvn_tex.c` (`nvn_tex.h` has its names for C) |
+| Takes the place of | the format table and choice, the blocks, bands and runs an upload is split into, the serial map, the live images list and the sampler table, what an image is made as, its format list and its remakes, the levels of a sparse texture it holds, the soft textures' rules, the resolution scale's factor, sizes, rectangles and shapes kept at 1x (`res_scale.rs`, once in `vka_resscale.h`), and the cache's limit and eviction rules in `engine/gfx/vk_android/vka_tex.c` and its former `vka_texlimit.h`, and `engine/gfx/nvn/nvn_tex.c` (`nvn_tex.h` has its names for C) |
 | Switches | `DM_VK_UPLOAD_MT_BCN` (on by default when full native BCn is unavailable), `DM_SPARSE3D_STD` (`layout.rs`, read by `rt-config`) |
 
 ## Tests

@@ -1036,7 +1036,7 @@ static int scissored(const vka_img *im, uint32_t lv, VkRect2D *rc) {   // 1 = th
     *rc = (VkRect2D){{0, 0}, {w, h}};
     if (!S.has_sc) return 0;
     int64_t x0 = S.sc.x > 0 ? S.sc.x : 0, y0 = S.sc.y > 0 ? S.sc.y : 0, x1 = (int64_t)S.sc.x + S.sc.w, y1 = (int64_t)S.sc.y + S.sc.h;
-    if (im->rsc) { vkrs_span(&x0, &x1, vka_rs_q); vkrs_span(&y0, &y1, vka_rs_q); }   // the scissor in a scaled target's pixels (DM_RES_SCALE), as the draws' is (vka_draw.c rs_sc)
+    if (im->rsc) { pn_tex_rs_span(&x0, &x1, vka_rs_q); pn_tex_rs_span(&y0, &y1, vka_rs_q); }   // the scissor in a scaled target's pixels (DM_RES_SCALE), as the draws' is (vka_draw.c rs_sc)
     if (x1 > w) x1 = w; if (y1 > h) y1 = h;
     if (x1 <= x0 || y1 <= y0) { rc->extent = (VkExtent2D){0, 0}; return 1; }
     *rc = (VkRect2D){{(int32_t)x0, (int32_t)y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}};
@@ -1702,7 +1702,7 @@ static VkRect2D draw_texture_scissor(const vka_img *im, uint32_t lv) {
     VkRect2D rc;
     if (!im->rsc || !S.has_sc) { scissored(im, lv, &rc); return rc; }
     int32_t x = S.sc.x, y = S.sc.y, w = S.sc.w, h = S.sc.h;
-    if (!vkrs_region(&x, &w, im->d.width, vka_rs_q) || !vkrs_region(&y, &h, im->d.height, vka_rs_q)) return (VkRect2D){0};
+    if (!pn_tex_rs_region(&x, &w, im->d.width, vka_rs_q) || !pn_tex_rs_region(&y, &h, im->d.height, vka_rs_q)) return (VkRect2D){0};
     return (VkRect2D){{x, y}, {(uint32_t)w, (uint32_t)h}};
 }
 

@@ -138,7 +138,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_pend_race
 	$(B)/t_android_placediag
 	$(B)/t_android_psosync
-	$(B)/t_android_resscale
 	$(B)/t_android_tbuf
 	$(B)/t_android_tf
 	$(B)/t_android_warmnote
@@ -732,14 +731,6 @@ $(B)/t_android_placediag: t_android_placediag.c $(VKA)/vka_placediag.h $(VKA)/vk
 .PHONY: android-placediag
 android-placediag: $(B)/t_android_placediag
 	$(B)/t_android_placediag
-# the resolution scale's arithmetic (vka_resscale.h; vka_tex.c vka_resscale.inc, DM_RES_SCALE): the factor, image sizes, rectangles, the table of
-# shapes kept at 1x and the scan of a module for the translator's scale code. Built with run; android-resscale builds and runs it
-run: $(B)/t_android_resscale
-$(B)/t_android_resscale: t_android_resscale.c $(VKA)/vka_resscale.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_resscale.c
-.PHONY: android-resscale
-android-resscale: $(B)/t_android_resscale
-	$(B)/t_android_resscale
 # transform feedback on the Vulkan replay, the part with no Vulkan (rt-pso): the capture layout of a control section and the module rewrite,
 # validated by spirv-val when it is on the PATH; DM_VK_SPV_DIR=<.spv folder> adds those modules. Built with run; android-tf builds and runs it
 run: $(B)/t_android_tf

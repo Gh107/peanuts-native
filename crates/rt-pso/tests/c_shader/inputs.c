@@ -43,7 +43,7 @@ static void device(uint32_t at) {
     vk.vkAllocateMemory = allocate; vk.vkBindBufferMemory = bind_memory; vk.vkMapMemory = map;
     pool_slots = one_in(5) ? 0 : 1u << (10 + below(11)); pool_flags = one_in(4) ? 0 : below(4);
     quirks = one_in(3) ? PN_QUIRK_MALI_TEXEL_ATOMIC_WRAP : 0;
-    vka_rs_q = one_in(4) ? 6 : VKRS_ONE;
+    vka_rs_q = one_in(4) ? 6 : 4;
 }
 static int switched(void) { return (int)below(3) - 1; }   // -1 the default, 0 off, 1 on
 static void switches(void) {

@@ -1,0 +1,11 @@
+kind	name	function	commit	fate	where	test	why
+function	vkrs_bytes			moved	crates/rt-texture/src/res_scale.rs::pn_tex_rs_bytes	crates/rt-texture/src/res_scale.rs::image_sides_and_bytes	
+function	vkrs_deny_add			moved	crates/rt-texture/src/res_scale.rs::pn_tex_rs_deny	crates/rt-texture/src/res_scale.rs::a_denied_shape_stays_denied	
+function	vkrs_deny_find			moved	crates/rt-texture/src/res_scale.rs::pn_tex_rs_denied	crates/rt-texture/src/res_scale.rs::a_denied_shape_stays_denied	gives yes or no, not the index
+function	vkrs_dim			moved	crates/rt-texture/src/res_scale.rs::pn_tex_rs_dim	crates/rt-texture/src/res_scale.rs::image_sides_and_bytes	
+function	vkrs_fb_has			moved	crates/rt-pso/src/res_scale.rs::pn_pso_rs_fetches	crates/rt-pso/src/res_scale.rs::the_textures_read_by_pixel_are_named	
+function	vkrs_parse			moved	crates/rt-texture/src/res_scale.rs::pn_tex_rs_parse	crates/rt-texture/src/res_scale.rs::the_factor_is_one_of_those_offered	
+function	vkrs_px			moved	crates/rt-texture/src/res_scale.rs::px	crates/rt-texture/src/res_scale.rs::edges_round_toward_minus_infinity	
+function	vkrs_region			moved	crates/rt-texture/src/res_scale.rs::pn_tex_rs_region	crates/rt-texture/src/res_scale.rs::a_region_of_the_texture_is_inside_the_image	
+function	vkrs_span			moved	crates/rt-texture/src/res_scale.rs::pn_tex_rs_span	crates/rt-texture/src/res_scale.rs::touching_spans_still_touch	
+function	vkrs_spv_scan			moved	crates/rt-pso/src/res_scale.rs::pn_pso_rs_scan	crates/rt-pso/src/res_scale.rs::a_malformed_module_is_read_as_far_as_it_goes	

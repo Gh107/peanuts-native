@@ -251,14 +251,14 @@ int vka_shader_fout_retyped(vka_shader *s, uint32_t umask, uint32_t smask) {
 static unsigned rs_scan(vka_shader *s, const uint32_t *w, size_t nb) {
     uint32_t bind = UINT32_MAX;
     for (uint32_t k = 0; k < s->e->bind_count; k++) if (s->b[k].kind == DMSH_VK_KIND_SUPPORT && s->b[k].set == DMSH_VK_SET_DRAW) bind = s->b[k].binding;
-    unsigned fl = vkrs_spv_scan(w, nb / 4, bind, &s->rs_fb);
+    unsigned fl = pn_pso_rs_scan(w, nb / 4, bind, &s->rs_fb);
     return fl;
 }
 static void rs_note(vka_shader *s, unsigned fl) {
-    s->rs_fetch = (fl & VKRS_SPV_TEX) != 0;
+    s->rs_fetch = (fl & PN_PSO_RS_HELPER) != 0;
     atomic_fetch_add(&vka_rs_sh[0], 1);
-    if (fl & VKRS_SPV_TEX) atomic_fetch_add(&vka_rs_sh[1], 1);
-    if ((fl & VKRS_SPV_PIXEL) && !(fl & VKRS_SPV_TEX) && atomic_fetch_add(&vka_rs_sh[2], 1) < 16)
+    if (fl & PN_PSO_RS_HELPER) atomic_fetch_add(&vka_rs_sh[1], 1);
+    if ((fl & PN_PSO_RS_PIXEL) && !(fl & PN_PSO_RS_HELPER) && atomic_fetch_add(&vka_rs_sh[2], 1) < 16)
         VLOG("res scale: %s shader %016llx fetches from or sizes an image by pixel with no scale helper (a texture array, a pool read or a shape the translator does not scale): a scaled image it reads that way is read at the texture's coordinates",
              stage_name(s->e->stage), (unsigned long long)s->key);
 }

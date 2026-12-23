@@ -225,7 +225,6 @@
       "exception": "enable VK_KHR_portability_subset when offered by the driver"
     },
     "engine/gfx/vk_android/vka_replay.c": 575,
-    "engine/gfx/vk_android/vka_resscale.h": 124,
     "engine/gfx/vk_android/vka_resscale.inc": 157,
     "engine/gfx/vk_android/vka_rg_facts.c": {
       "ceiling": 181,
@@ -473,7 +472,6 @@
     "engine/host/tests/t_android_raw32.c": 22,
     "engine/host/tests/t_android_rcgpu.c": 52,
     "engine/host/tests/t_android_rcgpu_vk.c": 173,
-    "engine/host/tests/t_android_resscale.c": 195,
     "engine/host/tests/t_android_retire.c": {
       "ceiling": 17,
       "exception": "upstream/dev intake ba5eb6f58a"

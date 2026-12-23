@@ -2496,9 +2496,9 @@ typedef struct PnVkbNewImage {
      */
     const PnMemIfCensus *families;
     /**
-     * What a side of a render target scaled by `DM_RES_SCALE` is; null: made at the texture's size.
+     * The factor of a render target scaled by `DM_RES_SCALE`, in quarters; 0: made at the texture's size.
      */
-    uint32_t (*scaled)(uint32_t side);
+    uint32_t scale;
     /**
      * Its content is zeros and then the GPU's: it may share zeroed memory.
      */

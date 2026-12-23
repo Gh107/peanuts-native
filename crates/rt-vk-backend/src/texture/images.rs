@@ -26,6 +26,7 @@ use rt_texture::image::{PN_TEX_LISTED, PnTexImg, PnTexMemory, vks_img};
 use rt_texture::layout::{flag, target, tiled_levels};
 use rt_texture::live_images::{PnTexLive, pn_tex_live_first, pn_tex_live_next};
 use rt_texture::new_image::{Size, Views, as_astc, aspect, astc_usage, buffer_rows, usage};
+use rt_texture::res_scale::pn_tex_rs_dim;
 use rt_texture::sparse::{bytes_from, dense_floor, filled, pn_tex_sparse_drawn, wants_residency};
 use rt_texture::views::pn_tex_class_twin;
 use std::ffi::{c_int, c_void};
@@ -53,8 +54,8 @@ pub struct PnVkbNewImage {
     pub live: *const PnTexLive,
     /// The live descriptions image families are found by.
     pub families: *const PnMemIfCensus,
-    /// What a side of a render target scaled by `DM_RES_SCALE` is; null: made at the texture's size.
-    pub scaled: Option<unsafe extern "C" fn(side: u32) -> u32>,
+    /// The factor of a render target scaled by `DM_RES_SCALE`, in quarters; 0: made at the texture's size.
+    pub scale: u32,
     /// Its content is zeros and then the GPU's: it may share zeroed memory.
     pub zeroed: bool,
     /// BCn blocks may be encoded as ASTC for it, and are for this device (`DM_VK_BCN_ASTC`).
@@ -391,9 +392,8 @@ impl Tex {
             plan.flags |= CREATE_ALIAS;
         }
         // After the format list, which is learned by the texture's own size.
-        if let Some(scaled) = a.scaled {
-            // SAFETY: a plain rule.
-            (im.w, im.h) = unsafe { (scaled(im.w), scaled(im.h)) };
+        if a.scale != 0 {
+            (im.w, im.h) = (pn_tex_rs_dim(im.w, a.scale), pn_tex_rs_dim(im.h, a.scale));
             im.rsc = 1;
         }
         let family = (!zeroed && !residency && !buffer)
@@ -548,7 +548,7 @@ impl Tex {
         let large = !im.vpool.is_null() && t.L.size > ASTC_SPARSE_MAX;
         if im.is_video != 0
             || !flat
-            || a.scaled.is_some()
+            || a.scale != 0
             || !a.may_astc
             || is_compressed(f)
             || !is_bcn(d.format)
@@ -804,7 +804,7 @@ impl Tex {
         let most = self.live_f32(|l| &l.zshare_max_mb_bits, -1.0) as i64;
         let shown = flag::LINEAR | flag::LINEAR_RENDER_TARGET | flag::DISPLAY;
         self.live_bool(|l| &l.zshare, true)
-            && a.scaled.is_none()
+            && a.scale == 0
             && pn_mem_zshare_candidate(
                 t.L.size,
                 ZEROED_MIN,
@@ -840,7 +840,7 @@ impl Tex {
         // SAFETY: the cache's census, under its lock, or null.
         let any = || unsafe { pn_mem_if_census_len(a.families) } != 0;
         if a.no_aliasing
-            || a.scaled.is_some()
+            || a.scale != 0
             || im.is_video != 0
             || im.f.kind > 2
             || !self.dev.compression_control

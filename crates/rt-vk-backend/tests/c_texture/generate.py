@@ -47,7 +47,7 @@ def program(new: bool) -> str:
     ])
     def swaps(scale: str) -> list[str]:
         """The places that give an image another VkImage"""
-        why = between(scale, 'static vkrs_deny g_rs_deny;', 'static int rs_blit_ok(')
+        why = between(scale, 'static PnTexRsDeny g_rs_deny;' if new else 'static vkrs_deny g_rs_deny;', 'static int rs_blit_ok(')
         return [
             between(header, 'enum { RS_WHY_PASS_MIX', 'extern vka_rs_stat vka_rs_st;'), '' if new else '#include "vka_soft.h"\n', (HERE / 'swaps.c').read_text(encoding='utf-8'),
             between(tex, 'void vka_img_barrier(', '}') + '}\n' if new else '',

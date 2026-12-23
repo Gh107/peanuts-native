@@ -47,9 +47,9 @@ line	ref	note	disposition	proof	phase	function
 523	note	the same through sampler ID sid (0: not known), whose pinned level a view of the pass's own target follows (vka_tex.c fb_view_levels); actual as above	open		intake	
 537	note	direct combined sampler for this view; UNDEFINED = separate sampler; NULL = not registered	open		intake	
 539	note	combined image+sampler descriptor memo for recording thread	open		intake	
-559	#703	the 2D textures it fetches from or sizes by pixel (vkrs_spv_scan, #703): the ones rs_fetch_fix brings to one scale	open		intake	
+559	#703	the 2D textures it fetches from or sizes by pixel (pn_pso_rs_scan, #703): the ones rs_fetch_fix brings to one scale	open		intake	
 550	note	its set 0 shader images that declare a format (rt-pso/src/img_decl.rs): viewed in that format (vka_draw.c)	open		intake	
-562	PEANUTS	PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: vka_resscale.h vkrs_spv_scan), read only while DM_RES_SCALE is on	open			
+562	PEANUTS	PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: pn_pso_rs_scan), read only while DM_RES_SCALE is on	open			
 570	PEANUTS	PEANUTS: as vka_prog_shaders for a program resolved before, made nothing; 0 = not resolved yet	open			
 571	PEANUTS	PEANUTS: a program's shader parts made from now (vka_pso.c pf_main), from nvnProgramSetShaders	open			
 572	PEANUTS	PEANUTS: (vka_shader.c)	open			
@@ -204,3 +204,5 @@ line	ref	note	disposition	proof	phase	function
 -	note	resolution scale (DM_RES_SCALE, restart only): vka_resscale.h the arithmetic, vka_resscale.inc (in vka_tex.c) the images and what the rest is for	obsolete	reworded; tracked open in this ledger		
 -	note	the formats its shader images declare (vka_shader.c, vka_draw.c)	obsolete	comment on the deleted header's #include; the table is crates/rt-pso/src/img_decl.rs	intake	
 -	note	its set 0 shader images that declare a format (vka_imgdecl.h): viewed in that format (vka_draw.c)	obsolete	comment reworded; tracked open by the current row	intake	
+-	#703	the 2D textures it fetches from or sizes by pixel (vkrs_spv_scan, #703): the ones rs_fetch_fix brings to one scale	obsolete	comment reworded; tracked open by the current row	intake	
+-	PEANUTS	PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: vka_resscale.h vkrs_spv_scan), read only while DM_RES_SCALE is on	obsolete	comment reworded; tracked open by the current row		

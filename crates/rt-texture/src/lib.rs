@@ -30,6 +30,7 @@
 //! - [`serial_map`]: the texture cache's map from a texture's serial to its image, and its serial sets.
 //! - [`view_formats`]: an image's format list: the formats its views may take besides its own.
 //! - [`relist`]: images remade with a view format their list lacks, once per format.
+//! - [`res_scale`]: the resolution scale: a scaled image's size, rectangles in its pixels, the shapes kept at 1x.
 //! - [`soft`]: images that start at a finer texture level than 0: soft textures and sparse ones.
 //! - [`writeback`]: mip write-back and storage-mirror queue, follow policy, and planners.
 //! - [`ffi`]: the C ABI (`engine/include/pn_texture.h`), asked once per NVN format.
@@ -57,6 +58,7 @@ pub mod pool;
 pub mod read_texels;
 pub mod region_writes;
 pub mod relist;
+pub mod res_scale;
 pub mod sampler;
 pub mod serial_map;
 pub mod soft;

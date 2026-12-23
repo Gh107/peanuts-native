@@ -1,6 +1,6 @@
 // new file. Resolution scale (DM_RES_SCALE=0.5 | 0.75 | 1.25 | 1.5 | 2, read once at the device's start): the game's render targets are made larger or
 // smaller than the game asked for, for every game, without the game knowing. Part of vka_tex.c (included there: it works on the texture cache's own tables under its
-// lock); the arithmetic is vka_resscale.h, the hooks are in vka_draw.c (the pass, viewport, scissor, the shaders' support buffer), vka_exec.c (clears, copies) and
+// lock); the arithmetic is rt-texture/src/res_scale.rs, the hooks are in vka_draw.c (the pass, viewport, scissor, the shaders' support buffer), vka_exec.c (clears, copies) and
 // vka_present.c (the crop).
 //
 // What it rests on: an image here is never the texture's storage (vka_tex.c: its own device memory, content copied in or drawn), so its size can differ from the
@@ -32,11 +32,11 @@
 #else
 #define RS_ENV_STR(id) ((const char *)NULL)
 #endif
-uint32_t vka_rs_q = VKRS_ONE;
+uint32_t vka_rs_q = PN_TEX_RS_ONE;
 vka_rs_stat vka_rs_st;
 _Atomic uint32_t vka_rs_sh[3];
 pthread_mutex_t vka_rs_mu = PTHREAD_MUTEX_INITIALIZER;
-static vkrs_deny g_rs_deny;   // (under g_tmu)
+static PnTexRsDeny g_rs_deny;   // (under g_tmu)
 static const char *const g_rs_why[RS_WHY_N] = {"its pass has a target that cannot be scaled", "a buffer is copied into it", "it is copied into a buffer", "a shader writes it as an image",
                                                "a copy with an unscaled image that a blit cannot convert", "a multisample resolve into it", "a shader fetches from it by pixel beside unscaled textures",
                                                "an upscaler stand-in reads or writes it", "its storage is uploaded into it"};
@@ -55,12 +55,12 @@ static void vka_rs_init(void) {
         k += (size_t)snprintf(b + k, sizeof b - k, "%s%s %s", i ? ", " : "", df[i].n, !at ? "no attachment" : s && d ? "blit" : s ? "blit source only" : d ? "blit destination only" : "no blit");
     }
     VLOG("res scale: depth and stencil formats of this device: %s (a scaled depth target keeps its content across a change of scale only with a blit)", b);
-    const char *e = RS_ENV_STR(ResScale); uint32_t q = vkrs_parse(e);
-    if (e && *e && q == VKRS_ONE && strtod(e, NULL) != 1.0) VRED("res scale: DM_RES_SCALE=%s is not one of 0.5, 0.75, 1, 1.25, 1.5, 2: off", e);
-    if (q == VKRS_ONE) return;
+    const char *e = RS_ENV_STR(ResScale); uint32_t q = pn_tex_rs_parse(e);
+    if (e && *e && q == PN_TEX_RS_ONE && strtod(e, NULL) != 1.0) VRED("res scale: DM_RES_SCALE=%s is not one of 0.5, 0.75, 1, 1.25, 1.5, 2: off", e);
+    if (q == PN_TEX_RS_ONE) return;
     vka_rs_q = q;
     VLOG("res scale: x%.2f (DM_RES_SCALE=%s): render targets are made at %u/4 of the size the game asks for (a 1920x1080 target: %ux%u), from their first use as a target; restart only",
-         q / 4.0, e, q, vkrs_dim(1920, q), vkrs_dim(1080, q));
+         q / 4.0, e, q, pn_tex_rs_dim(1920, q), pn_tex_rs_dim(1080, q));
 }
 // im may be scaled: what it is and how it is filled, and its shape is not denied. Caller holds g_tmu
 static int rs_can_locked(vka_img *im) {
@@ -72,9 +72,9 @@ static int rs_can_locked(vka_img *im) {
     else if (d->target != NVN_TEXTURE_TARGET_2D || im->layers != 1 || im->levels != 1 || im->samples != 1 || im->depth != 1 || compressed(&im->f)) no = 1;   // #734
     else if (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_VIDEO_DECODE)) no = 1;
     else if (!pot && d->width == d->height && !(d->width & (d->width - 1))) no = 1;                      // a power-of-two square
-    else if (vkrs_dim((uint32_t)d->width, vka_rs_q) > lim || vkrs_dim((uint32_t)d->height, vka_rs_q) > lim) no = 1;
+    else if (pn_tex_rs_dim((uint32_t)d->width, vka_rs_q) > lim || pn_tex_rs_dim((uint32_t)d->height, vka_rs_q) > lim) no = 1;
     else if (im->f.kind <= 2 && !rs_blit_ok(im->f.vk)) no = 1;                                           // a colour format without blits: no scaled copy into or out of it (an integer one blits nearest, #703)   // #734
-    else if (vkrs_deny_find(&g_rs_deny, (uint32_t)d->width, (uint32_t)d->height, (uint32_t)im->f.vk, (uint32_t)d->flags) >= 0) no = 1;
+    else if (pn_tex_rs_denied(&g_rs_deny, (uint32_t)d->width, (uint32_t)d->height, (uint32_t)im->f.vk, (uint32_t)d->flags)) no = 1;
     if (!no && (im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) no = 1;   // (remade with storage use since: a shader writes it in the texture's pixels; every swap keeps the use, so it is not asked again either)
     if (no) { im->rs_no = 1; return 0; }   // (none of these changes for an image; a shape denied later is found at the next question)
     return 1;
@@ -96,9 +96,9 @@ int rs_set_locked(vka_img *im, VkCommandBuffer cb, int up, int why, int self) {
     if (!cb) return 0;
     if (up && !rs_can_locked(im)) return 0;
     uint64_t now = im->m.z ? im->m.size : im->bytes;
-    if (up && g_img_lim && vkrs_bytes(now, vka_rs_q) > g_img_lim / 4) {   // one image of a quarter of all the cache may hold: not worth what it would push out
+    if (up && g_img_lim && pn_tex_rs_bytes(now, vka_rs_q) > g_img_lim / 4) {   // one image of a quarter of all the cache may hold: not worth what it would push out
         if (vka_rs_st.up_no_mem++ < 16) VLOG("res scale: texture serial %llu %ux%u format %#x stays at 1x: scaled it would take %.0f MiB of the image cache's %llu MiB", (unsigned long long)im->serial,
-                                             im->d.width, im->d.height, im->d.format, vkrs_bytes(now, vka_rs_q) / 1048576.0, (unsigned long long)(g_img_lim >> 20));
+                                             im->d.width, im->d.height, im->d.format, pn_tex_rs_bytes(now, vka_rs_q) / 1048576.0, (unsigned long long)(g_img_lim >> 20));
         im->rs_no = 1; return 0;
     }
     int locked = 0;
@@ -117,8 +117,8 @@ int rs_set_locked(vka_img *im, VkCommandBuffer cb, int up, int why, int self) {
     if (im->m.z) vka_imem_zowned();   // (it leaves the zeroed memory it shared: the new image has its own)
     img_take(im, n);
     if (locked) pthread_mutex_unlock(&vka_rs_mu);
-    if (!up) { int r = vkrs_deny_add(&g_rs_deny, (uint32_t)im->d.width, (uint32_t)im->d.height, (uint32_t)im->f.vk, (uint32_t)im->d.flags, (uint8_t)why); im->rs_no = 1;
-               if (r < 0 && !vka_rs_st.deny_full++) VRED("res scale: the table of shapes kept at 1x is full (%d): further shapes may change scale again and again", VKRS_DENY_MAX); }
+    if (!up) { int r = pn_tex_rs_deny(&g_rs_deny, (uint32_t)im->d.width, (uint32_t)im->d.height, (uint32_t)im->f.vk, (uint32_t)im->d.flags, (uint8_t)why); im->rs_no = 1;
+               if (r < 0 && !vka_rs_st.deny_full++) VRED("res scale: the table of shapes kept at 1x is full (%d): further shapes may change scale again and again", PN_TEX_RS_DENY_MAX); }
     rs_event(im, up, why, ow, oh, content);
     return 1;
 }

@@ -395,9 +395,8 @@ static uint32_t sparse_base(const void *pool, const uint8_t *mem, const nvn_texd
 // PEANUTS: DM_VK_UBWC_RAWVIEW (default 1, every game; found on Xenoblade Chronicles: Definitive Edition): raw uint views of packed 4-byte formats (class_twin) and uncompressed
 // images that hold one (images.rs). 0: both as before. Read once with the device (restart)
 static int rawview_on(void) { return TEX_CFG_BOOL(dev.ubwc_rawview, 1); }
-static uint32_t rs_side(uint32_t v) { return vkrs_dim(v, vka_rs_q); }
 static vka_img *img_create(const tex_t *t, const vka_fmt *f, uint32_t base) {   // the image of texture t from level base. Caller holds g_tmu
-    const PnVkbNewImage a = {.t = t, .f = f, .base = base, .live = &g_lv, .families = g_ifam, .scaled = g_rswant ? rs_side : NULL, .zeroed = g_zwant != 0, .may_astc = !g_astc_no_img,
+    const PnVkbNewImage a = {.t = t, .f = f, .base = base, .live = &g_lv, .families = g_ifam, .scale = g_rswant ? vka_rs_q : 0, .zeroed = g_zwant != 0, .may_astc = !g_astc_no_img,
                              .bcn_as_astc = bcn_astc_on() != 0, .no_aliasing = vka_hal_no_image_aliasing() != 0, .zeroed_big_color = vka_hal_defaults()->zshare_big_color,
                              .guest_type = V.guest_type, .cache_bytes = g_img_bytes, .cache_images = g_nlive};
     PnVkbNewImageBytes n;

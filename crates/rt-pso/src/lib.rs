@@ -48,6 +48,7 @@ pub mod quad_deriv;
 pub mod quad_shfl;
 pub mod relay_cache;
 pub mod replay;
+pub mod res_scale;
 pub mod set_layout;
 mod shader_library;
 pub mod shard_idx;

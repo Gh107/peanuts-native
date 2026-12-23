@@ -100,6 +100,13 @@
 #define PN_TEX_RELIST_N 16
 
 /**
+ * The factor's unit: quarters.
+ */
+#define PN_TEX_RS_ONE 4
+
+#define PN_TEX_RS_DENY_MAX 256
+
+/**
  * Sampler IDs: every pool's span (Three Houses binds two pools, Dark Souls Remastered 12 of 2,304 samplers).
  */
 #define PN_TEX_SAMPLER_IDS (4096 * 8)
@@ -1192,6 +1199,25 @@ typedef struct PnTexRelist {
      */
     uint64_t aged;
 } PnTexRelist;
+
+typedef struct PnTexRsShape {
+    uint32_t w;
+    uint32_t h;
+    uint32_t fmt;
+    uint32_t flags;
+    uint8_t why;
+} PnTexRsShape;
+
+/**
+ * Shapes that are not scaled again: a texture of this size, format and flags was scaled and then used in a way a scaled
+ * image does not take (`vka_resscale.inc` `rs_set_locked`'s reasons), so the next image of that shape is made at 1x and
+ * nothing changes scale back and forth. For the run. A full table denies nothing new (the images then keep changing when
+ * the use comes again, each change logged). All zero is empty.
+ */
+typedef struct PnTexRsDeny {
+    uint32_t n;
+    struct PnTexRsShape e[PN_TEX_RS_DENY_MAX];
+} PnTexRsDeny;
 
 /**
  * An entry. Serial 0: empty. A null image with a serial: a texture that has no image (its format was refused), or a set's
@@ -2498,6 +2524,75 @@ void pn_tex_relist_forget(struct PnTexRelist *t, const void *im);
  */
 void pn_tex_relist_age(struct PnTexRelist *t,
                        uint64_t now);
+
+/**
+ * `DM_RES_SCALE`'s value as quarters: one of the factors offered, else 1x (an unknown value changes nothing rather than
+ * guessing).
+ *
+ * # Safety
+ * `s` must be null or a NUL-terminated string.
+ */
+uint32_t pn_tex_rs_parse(const char *s);
+
+/**
+ * An image side of a texture side `v`: rounded down, at least 1.
+ */
+uint32_t pn_tex_rs_dim(uint32_t v, uint32_t q);
+
+/**
+ * The span `*x0..*x1` of texture pixels made image pixels: both edges rounded down, at least one pixel of a span that was
+ * not empty.
+ *
+ * # Safety
+ * `x0` and `x1` must be valid for reads and writes.
+ */
+void pn_tex_rs_span(int64_t *x0,
+                    int64_t *x1,
+                    uint32_t q);
+
+/**
+ * An offset and a size inside a texture side of `side` pixels made image pixels, cut to the texture: 1, or 0 with both as
+ * they were when nothing of it is inside.
+ *
+ * # Safety
+ * `off` and `len` must be valid for reads and writes.
+ */
+int pn_tex_rs_region(int32_t *off,
+                     int32_t *len,
+                     uint32_t side,
+                     uint32_t q);
+
+/**
+ * The bytes a scaled image takes for one that takes `bytes` at 1x (an estimate before it is made: the memory limit's
+ * question).
+ */
+uint64_t pn_tex_rs_bytes(uint64_t bytes,
+                         uint32_t q);
+
+/**
+ * Whether the shape is kept at 1x.
+ *
+ * # Safety
+ * `t` must point to a table nobody writes meanwhile.
+ */
+bool pn_tex_rs_denied(const struct PnTexRsDeny *t,
+                      uint32_t w,
+                      uint32_t h,
+                      uint32_t fmt,
+                      uint32_t flags);
+
+/**
+ * Keeps the shape at 1x: 1 = added, 0 = there already (its first reason stays), -1 = full.
+ *
+ * # Safety
+ * `t` must point to a table nobody else uses meanwhile.
+ */
+int pn_tex_rs_deny(struct PnTexRsDeny *t,
+                   uint32_t w,
+                   uint32_t h,
+                   uint32_t fmt,
+                   uint32_t flags,
+                   uint8_t why);
 
 /**
  * The entry of `serial`, or null. It holds until the map's next change.

@@ -326,6 +326,26 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
  */
 #define PN_PSO_INIT_DEMOTE_KILL 16
 
+#define PN_PSO_RS_FETCH_MAX 24
+
+/**
+ * The module divides `gl_FragCoord` by `render_scale[0]`.
+ */
+#define PN_PSO_RS_FRAG_COORD 1
+
+/**
+ * It reads `render_scale[1 + i]` (the helpers of a fetch by integer coordinates from, or a size query of, a plain 2D
+ * texture).
+ */
+#define PN_PSO_RS_HELPER 2
+
+/**
+ * It has a fetch, an image read or a size query of an image that is no buffer or 1D texture (with
+ * [`PN_PSO_RS_HELPER`] unset: none of them goes through a helper, which is how the translator leaves texture arrays, pool
+ * reads and other shapes).
+ */
+#define PN_PSO_RS_PIXEL 4
+
 /**
  * Binary format version for `<parts>.sidx` sidecar files.
  */
@@ -688,6 +708,21 @@ typedef struct PnTfLayout {
     uint8_t loc[4][32];
     uint8_t comp[4][32];
 } PnTfLayout;
+
+/**
+ * The set 0 bindings of the plain 2D textures a module fetches from or sizes by pixel, the ones whose scale the helpers
+ * read. A texture it only samples by normalized coordinates reads right at any scale (#703: Digimon Story Time
+ * Stranger's lighting pass samples a 512x512 asset beside its scaled G-buffer).
+ */
+typedef struct PnPsoRsFetch {
+    uint16_t b[PN_PSO_RS_FETCH_MAX];
+    uint8_t n;
+    /**
+     * Such a fetch or query whose image comes from no variable with a binding, or more bindings than `b` holds: every 2D
+     * texture of the stage counts.
+     */
+    uint8_t all;
+} PnPsoRsFetch;
 
 typedef struct PnStampEntry {
     uint64_t key;
@@ -1704,6 +1739,26 @@ uint32_t *pn_pso_xfb_alloc(const uint32_t *w,
                            size_t *out_nw,
                            char *err,
                            size_t errn);
+
+/**
+ * Whether the module fetches from or sizes by pixel the texture at `binding`.
+ *
+ * # Safety
+ * `f` must be valid for reads.
+ */
+bool pn_pso_rs_fetches(const struct PnPsoRsFetch *f, uint32_t binding);
+
+/**
+ * What a module does with the resolution scale: `PN_PSO_RS_*` bits, 0 for words that are no module, a null `w` or a panic.
+ * `support`: the support buffer's binding in set 0 (`UINT32_MAX`: the module has none). `fetch` (may be null): the 2D textures it fetches from or sizes.
+ *
+ * # Safety
+ * `w` must be null or point to `nw` readable words, `fetch` null or valid for reads and writes.
+ */
+uint32_t pn_pso_rs_scan(const uint32_t *w,
+                        size_t nw,
+                        uint32_t support,
+                        struct PnPsoRsFetch *fetch);
 
 /**
  * # Safety
