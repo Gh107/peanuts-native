@@ -61,6 +61,37 @@ impl GraphicsParts<'_> {
             && GraphicsKey::state_bytes(self.state) == GraphicsKey::state_bytes(&key.state)
     }
 
+    /// Its place among `places` (a power of two) for a short memory of the last ones: from what tells draws of one frame
+    /// apart, not from the whole key.
+    pub fn place(&self, places: usize) -> usize {
+        const STEP: u64 = 0x9e37_79b9_7f4a_7c15;
+        let k = self.state;
+        let formats = u64::from(k.state.cfmt[0]) << 32 | u64::from(k.state.dfmt);
+        let state = [
+            k.state.ncolor,
+            k.state.samples,
+            k.state.topo,
+            k.state.poly_mode,
+            k.state.depth_clamp,
+            k.state.a2c,
+            k.state.fs_variant,
+            k.state.alpha_func,
+        ];
+        let blend = k.state.att[0];
+        let blend = [
+            blend.en, blend.src, blend.dst, blend.op, blend.srca, blend.dsta, blend.opa, blend.mask,
+        ];
+        let shaders = self.shaders[0] as u64 ^ (self.shaders[1] as u64).rotate_left(20);
+        [
+            shaders ^ self.layout.rotate_left(40),
+            formats ^ u64::from_le_bytes(state),
+            u64::from_le_bytes(blend),
+        ]
+        .into_iter()
+        .fold(0, |h: u64, w| (h ^ w).wrapping_mul(STEP).rotate_left(32)) as usize
+            & (places - 1)
+    }
+
     pub fn key(&self) -> GraphicsKey {
         GraphicsKey {
             shaders: *self.shaders,
@@ -271,6 +302,29 @@ mod tests {
                 ..key(|_| ())
             }
         );
+    }
+
+    #[test]
+    fn draws_that_differ_have_places_of_their_own() {
+        let place = |k: GraphicsKey| k.parts().place(1024);
+        let first = place(key(|_| ()));
+        assert_eq!(
+            first,
+            place(key(|k| k.vertex.vin_static = 1)),
+            "a rare change"
+        );
+        let mut all = vec![first];
+        for i in 1..=8 {
+            all.push(place(key(|k| k.state.cfmt[0] = i)));
+            all.push(place(key(|k| k.state.att[0].src = i as u8)));
+            let mut other = key(|_| ());
+            other.shaders[1] += 1088 * i as usize;
+            all.push(place(other));
+        }
+        assert!(all.iter().all(|p| *p < 1024));
+        all.sort_unstable();
+        all.dedup();
+        assert!(all.len() >= 23, "{} of 25", all.len());
     }
 
     #[test]
