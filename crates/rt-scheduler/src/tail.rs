@@ -78,7 +78,10 @@ const PRICE: u64 = 1024;
 /// Bytes copied before the time they took counts.
 const SAMPLE: u64 = 256 << 10;
 
-/// The same by the `bytes` that were copied so far in `ns`: four times what copying it takes, so that a tail is not chosen for a
+/// Bytes a submission has to copy for its time to count: of a few, all of it is the way there and says nothing of a KiB.
+pub const SAMPLE_FROM: u64 = 16 << 10;
+
+/// The same by the `bytes` that were copied so far in `ns`, by submissions with [`SAMPLE_FROM`] or more: four times what copying it takes, so that a tail is not chosen for a
 /// gain that is in doubt. Where the game's memory is not cached for the CPU it is some ten times [`PRICE`].
 pub fn price(bytes: u64, ns: u64) -> u64 {
     if bytes < SAMPLE {

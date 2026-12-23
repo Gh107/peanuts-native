@@ -711,6 +711,10 @@ typedef struct PnVkbDiagHost {
      * The queue of inline updates that are not copied yet.
      */
     PnRgUbQueue *(*updates)(void);
+    /**
+     * Guest memory as it is, on any thread: [`Self::read`] puts the updates of what is being recorded over it. 0 = not readable.
+     */
+    int (*read_plain)(uint64_t addr, uint64_t len, void *out);
 } PnVkbDiagHost;
 
 /**

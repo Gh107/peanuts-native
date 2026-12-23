@@ -209,6 +209,8 @@ pub struct PnVkbDiagHost {
     pub tail_wait: Option<unsafe extern "C" fn(fence: u64)>,
     /// The queue of inline updates that are not copied yet.
     pub updates: Option<unsafe extern "C" fn() -> *mut PnRgUbQueue>,
+    /// Guest memory as it is, on any thread: [`Self::read`] puts the updates of what is being recorded over it. 0 = not readable.
+    pub read_plain: Option<unsafe extern "C" fn(addr: u64, len: u64, out: *mut c_void) -> c_int>,
 }
 
 impl PnVkbDiagHost {
@@ -257,6 +259,13 @@ impl PnVkbDiagHost {
         // SAFETY: as `read`.
         self.read
             .is_some_and(|f| unsafe { f(addr, out.as_mut_ptr().cast(), out.len()) != 0 })
+    }
+
+    pub(crate) fn read_plain(&self, addr: u64, out: &mut [u8]) -> bool {
+        let len = out.len() as u64;
+        // SAFETY: as `read`.
+        self.read_plain
+            .is_some_and(|f| unsafe { f(addr, len, out.as_mut_ptr().cast()) != 0 })
     }
 
     fn log(&self, line: String) {

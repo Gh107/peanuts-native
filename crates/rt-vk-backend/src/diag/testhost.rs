@@ -64,6 +64,7 @@ impl World {
             live: Some(live),
             frame: Some(frame),
             read: Some(read),
+            read_plain: Some(read_plain),
             log: Some(log),
             red: None,
             red_repeat: None,
@@ -234,6 +235,11 @@ unsafe extern "C" fn live() -> *mut PnLiveControls {
 
 unsafe extern "C" fn frame() -> u64 {
     STATE.with(|s| s.borrow().frame)
+}
+
+unsafe extern "C" fn read_plain(addr: u64, len: u64, out: *mut c_void) -> c_int {
+    // SAFETY: as `read`.
+    unsafe { read(addr, out, len as usize) }
 }
 
 unsafe extern "C" fn read(addr: u64, out: *mut c_void, len: usize) -> c_int {

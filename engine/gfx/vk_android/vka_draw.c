@@ -1304,7 +1304,7 @@ static void diag_begin(void) {
         .texture_image = diag_texture_image, .texstats_room = vka_texstats_room, .texstats_new = vka_texstats_table_new, .texstats_desc_new = vka_texstats_desc_new,
         .segment_word = diag_segment_word,
         .sub_frame = vka_sub_frame, .shadow_on = vka_shadow_on, .sparse_run = nvn_sparse_run, .pool_at = pn_mem_pool_at,
-        .done = vka_done, .tail_never = vka_tail_never, .tail_copy = vka_tail_copy, .released = vka_released, .tail_wait = vka_tail_wait, .updates = tail_updates,
+        .done = vka_done, .tail_never = vka_tail_never, .tail_copy = vka_tail_copy, .released = vka_released, .tail_wait = vka_tail_wait, .updates = tail_updates, .read_plain = vka_cpu_read_gpu,
     };
     static int init;
     if (!init) pn_vkb_diag_init(&host);
