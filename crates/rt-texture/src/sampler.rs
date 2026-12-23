@@ -6,7 +6,7 @@
 //! The table makes no Vulkan call: whoever asks for a sampler hands in what makes one. Not thread-safe but for
 //! [`versions`], which the recording thread reads without the owner's lock.
 
-use crate::views::{pn_tex_filter_feature, pn_tex_nearest_min, pn_tex_sampler_pin};
+use crate::views::{lod_range, pn_tex_filter_feature, pn_tex_nearest_min, pn_tex_sampler_pin};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Sampler IDs: every pool's span (Three Houses binds two pools, Dark Souls Remastered 12 of 2,304 samplers).
@@ -145,6 +145,7 @@ pub fn plan(s: &PnTexSampler, l: &SamplerLimits) -> SamplerPlan {
         1 | 2 => (0, Some(NoReduction::Device)),
         _ => (0, Some(NoReduction::Mode)),
     };
+    let (min_lod, max_lod) = lod_range(s.lod_min, s.lod_max);
     SamplerPlan {
         mag: (s.mag == 1).into(),
         min: matches!(s.min, 1 | 3 | 5).into(),
@@ -157,13 +158,11 @@ pub fn plan(s: &PnTexSampler, l: &SamplerLimits) -> SamplerPlan {
             f @ 1..=8 => i32::from(f) - 1,
             _ => 0, // never
         },
-        min_lod: s.lod_min,
+        min_lod,
         max_lod: if s.has_mips() {
-            s.lod_max
-        } else if s.lod_min < 0.25 {
-            0.25
+            max_lod
         } else {
-            s.lod_min
+            min_lod.max(0.25)
         },
         border,
         reduction,
@@ -393,6 +392,27 @@ mod tests {
             ..linear()
         };
         assert_eq!(plan(&odd, &LIMITS).refused, Some(NoReduction::Mode));
+    }
+
+    #[test]
+    fn the_minimum_lod_wins_over_a_maximum_below_it() {
+        let lod = |min, lod_min, lod_max| {
+            let s = PnTexSampler {
+                min,
+                lod_min,
+                lod_max,
+                ..linear()
+            };
+            let p = plan(&s, &LIMITS);
+            (p.min_lod, p.max_lod)
+        };
+        assert_eq!(lod(5, 1.0, 4.0), (1.0, 4.0));
+        assert_eq!(lod(5, 4.0, 1.0), (4.0, 4.0));
+        assert_eq!(lod(5, -2.0, -3.0), (-2.0, -2.0));
+        assert_eq!(lod(5, f32::NAN, 3.0), (0.0, 3.0));
+        assert_eq!(lod(5, 2.0, f32::NAN), (2.0, 2.0));
+        assert_eq!(lod(1, f32::NAN, f32::NAN), (0.0, 0.25));
+        assert_eq!(lod(1, 0.5, 0.0), (0.5, 0.5));
     }
 
     #[test]
