@@ -1957,7 +1957,8 @@ void vka_tex_writeback(VkCommandBuffer cb) {
                 uint32_t lost = lvls & ~done;
                 if (done) any = 0;
                 uint64_t k = pn_tex_wb_lost(&vka_swbcn_n[VKA_WB_LEVELS_LOST], lost);
-                if (k) VRED("block-linear texture serial %llu %ux%u format %#x: rendered mips %#x not written back into its storage (%llu levels so far): the CPU reads what it held",
+                if (k)
+                    VRED("block-linear texture serial %llu %ux%u format %#x: rendered mips %#x not written back into its storage (%llu levels so far): the CPU reads what it held",
                          (unsigned long long)im->serial, im->w, im->h, im->d.format, lost, (unsigned long long)k);
                 pn_vkb_tex_unref(im);
                 continue;

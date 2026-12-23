@@ -721,7 +721,6 @@
     "engine/peanuts/net/pn_trust.h": 20,
     "engine/peanuts/net/tests/pn_trust_test.c": 38,
     "engine/peanuts/pack_worker/nxaes.c": 94,
-    "engine/peanuts/pack_worker/nxyaz0.c": 83,
     "engine/peanuts/pack_worker/pack_worker.c": 97,
     "engine/peanuts/peanuts.c": {
       "ceiling": 1195,
