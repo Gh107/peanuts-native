@@ -28,19 +28,50 @@ enum Mode {
     On,
 }
 
+/// A frame's work in ms: the CPU's share, how unevenly the GPU's wanders and how often it takes
+/// much longer.
+#[derive(Clone, Copy, Debug)]
+struct Work {
+    cpu: u64,
+    wander: f64,
+    slow: f64,
+    seed: u64,
+    seconds: u64,
+}
+
+const fn even(cpu: u64) -> Work {
+    Work {
+        cpu,
+        wander: 0.0,
+        slow: 0.0,
+        seed: 1,
+        seconds: 40,
+    }
+}
+
 struct Run {
     /// Present to screen, ms: before the hitch, after it, at the end.
     good: f64,
     after: f64,
     end: f64,
+    /// The mean over the whole run.
+    mean: f64,
     holds: Vec<u64>,
     /// Pictures shown for longer than a period, after the hitch's own.
     repeats: usize,
     notes: Vec<String>,
 }
 
-fn play(clock: Clock, refresh: u64, period: u64, cpu: u64, mode: Mode, hitches: &[u64]) -> Run {
+fn play(clock: Clock, refresh: u64, period: u64, work: Work, mode: Mode, hitches: &[u64]) -> Run {
     const TEXTURES: usize = 3;
+    let cpu = work.cpu * MS;
+    let mut seed = work.seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let mut random = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
     let start = 1000 * MS;
     let mut p = Pacer::default();
     let mut grid = PnPanelGrid::default();
@@ -54,7 +85,7 @@ fn play(clock: Clock, refresh: u64, period: u64, cpu: u64, mode: Mode, hitches: 
     let (mut holds, mut repeats, mut notes) = (vec![], 0, vec![]);
     let (mut last_shown, mut hitch) = (0, hitches.iter().map(|s| start + s * 1000 * MS).peekable());
     for ticket in 1u64.. {
-        if t > start + 40_000 * MS {
+        if t > start + work.seconds * 1000 * MS {
             break;
         }
         if clock == Clock::Vsync {
@@ -120,7 +151,10 @@ fn play(clock: Clock, refresh: u64, period: u64, cpu: u64, mode: Mode, hitches: 
         beat = pace.beat;
         avail[i] = pace.slot + period;
 
-        gpu = gpu.max(began + cpu / 2) + 4 * MS;
+        let scene = (((t - start) / MS) as f64 / 2500.0).sin() + 1.0;
+        let slow = if random() < work.slow { 1.0 } else { 0.0 };
+        let more = work.wander * (scene / 2.0 + random() / 2.0 + slow);
+        gpu = gpu.max(began + cpu / 2) + 4 * MS + (more * MS as f64) as u64;
         let queued = gpu.max(t) + MS / 2;
         let mut late = 0;
         // SAFETY: both point to live values.
@@ -156,6 +190,7 @@ fn play(clock: Clock, refresh: u64, period: u64, cpu: u64, mode: Mode, hitches: 
         good: mid(4_000, 6_000),
         after: mid(7_000, 8_000),
         end: mid(35_000, 39_000),
+        mean: waits.iter().map(|w| w.1).sum::<f64>() / waits.len() as f64,
         holds,
         repeats,
         notes,
@@ -163,11 +198,11 @@ fn play(clock: Clock, refresh: u64, period: u64, cpu: u64, mode: Mode, hitches: 
 }
 
 /// Every display and game rate, light and heavy frames, where the hitch left the queue deeper.
-fn deep(mut check: impl FnMut(Clock, u64, u64, u64)) {
+fn deep(mut check: impl FnMut(Clock, u64, u64, Work)) {
     let mut found = 0;
     for clock in [Clock::Limit, Clock::Vsync] {
         for (refresh, period) in [(HZ60, HZ60), (HZ120, HZ60), (HZ60, 2 * HZ60)] {
-            for cpu in [4 * MS, 11 * MS] {
+            for cpu in [even(4), even(11)] {
                 let off = play(clock, refresh, period, cpu, Mode::Off, &[6]);
                 assert!(off.holds.is_empty() && off.notes.is_empty());
                 if off.after - off.good >= refresh as f64 / MS as f64 * 0.9 {
@@ -186,10 +221,10 @@ fn deep(mut check: impl FnMut(Clock, u64, u64, u64)) {
 fn a_hold_empties_the_queue_for_good() {
     deep(|clock, refresh, period, cpu| {
         let on = play(clock, refresh, period, cpu, Mode::On, &[6]);
-        let what = format!("{clock:?} {refresh} {period} {cpu}: {:?}", on.notes);
+        let what = format!("{clock:?} {refresh} {period} {cpu:?}: {:?}", on.notes);
         assert!(on.end < on.good + 1.0, "{what}");
         assert!(on.repeats <= on.holds.len(), "{what}");
-        assert!(on.holds[0] >= 8_000, "two seconds of it first: {what}");
+        assert!(on.holds[0] >= 10_000, "four seconds of it first: {what}");
         assert!(on.holds.windows(2).all(|h| h[1] - h[0] >= 10_000), "{what}");
         assert_eq!(on.notes.len(), on.holds.len());
         assert!(on.notes.iter().all(|n| !n.contains("no gain")), "{what}");
@@ -209,7 +244,7 @@ fn a_sleep_alone_is_caught_up_and_given_up() {
 #[test]
 fn steady_play_is_left_alone() {
     for clock in [Clock::Limit, Clock::Vsync] {
-        for cpu in [4 * MS, 11 * MS] {
+        for cpu in [even(4), even(11)] {
             assert!(play(clock, HZ60, HZ60, cpu, Mode::On, &[]).holds.is_empty());
         }
     }
@@ -233,33 +268,33 @@ fn only_a_queue_that_stays_deep_is_held() {
         (d, t)
     };
     let (mut d, t) = begin();
-    let t = show(&mut d, t, 1500, 44, HZ60);
+    let t = show(&mut d, t, 3500, 44, HZ60);
     assert_eq!(d.hold(t, HZ60), 0, "too short");
     let t = show(&mut d, t, 1200, 44, HZ60);
     assert_eq!(d.hold(t, HZ60), HZ60);
     assert_eq!(d.hold(t, HZ60), 0, "a single time");
 
     let (mut d, t) = begin();
-    let t = show(&mut d, t, 4000, 35, HZ60);
+    let t = show(&mut d, t, 6000, 35, HZ60);
     assert_eq!(d.hold(t, HZ60), 0, "less than a refresh");
 
     let (mut d, t) = begin();
-    let t = show(&mut d, t, 1600, 44, HZ60);
-    let t = show(&mut d, t + 900 * MS, 1500, 44, HZ60);
+    let t = show(&mut d, t, 3000, 44, HZ60);
+    let t = show(&mut d, t + 900 * MS, 3000, 44, HZ60);
     assert_eq!(d.hold(t, HZ60), 0, "a loading screen between");
 
     let (mut d, t) = begin();
-    let t = show(&mut d, t, 4000, 44, HZ60);
+    let t = show(&mut d, t, 6000, 44, HZ60);
     d.interrupt();
     assert_eq!(d.hold(t, HZ60), 0, "frame generation came on");
 
     let (mut d, t) = begin();
-    let t = show(&mut d, t, 4000, 44, 0);
+    let t = show(&mut d, t, 6000, 44, 0);
     assert_eq!(d.hold(t, HZ60), 0, "no measured refresh");
 
     // another refresh rate has a lowest of its own
     let (mut d, t) = begin();
-    let t = show(&mut d, t, 4000, 44, HZ120);
+    let t = show(&mut d, t, 6000, 44, HZ120);
     assert_eq!(d.hold(t, HZ60), 0);
 }
 
@@ -269,8 +304,8 @@ fn slower_frames_that_need_the_time_keep_it() {
     let mut t = show(&mut d, 1000 * MS, 3000, 12, HZ60);
     for n in 0..600 {
         t += HZ60;
-        // one frame in five is only just ready
-        d.shown(t - if n % 5 == 0 { 13 } else { 32 } * MS, t, HZ60);
+        // one frame in a hundred is only just ready
+        d.shown(t - if n % 100 == 0 { 13 } else { 32 } * MS, t, HZ60);
     }
     assert_eq!(d.hold(t, HZ60), 0);
 }
@@ -327,5 +362,53 @@ fn the_vsync_event_and_the_acquire_pacer_move_once_with_a_hold() {
             text.starts_with("present queue: one frame held for 16.7 ms"),
             "{text}"
         );
+    }
+}
+
+/// Scenes that get lighter and heavier, a slow frame now and then, a hitch every 30 seconds.
+/// Returns the holds, those without a gain, and the mean wait and the long pictures of all runs
+/// without and with the option.
+fn uneven(clock: Clock, refresh: u64, period: u64) -> (usize, usize, [f64; 2], [usize; 2]) {
+    let hitches: Vec<u64> = (1..8).map(|n| n * 30).collect();
+    let (mut holds, mut wasted, mut wait, mut long) = (0, 0, [0.0; 2], [0; 2]);
+    for cpu in [4, 7, 10] {
+        for wander in [2.0, 4.0, 6.0] {
+            for seed in 1..=6 {
+                let work = Work {
+                    cpu,
+                    wander,
+                    slow: 0.01,
+                    seed,
+                    seconds: 240,
+                };
+                for (i, mode) in [Mode::Off, Mode::On].into_iter().enumerate() {
+                    let r = play(clock, refresh, period, work, mode, &hitches);
+                    holds += r.holds.len();
+                    wasted += r.notes.iter().filter(|n| n.contains("no gain")).count();
+                    wait[i] += r.mean / 54.0;
+                    long[i] += r.repeats;
+                }
+            }
+        }
+    }
+    (holds, wasted, wait, long)
+}
+
+#[test]
+fn uneven_play_wastes_few_holds() {
+    for clock in [Clock::Limit, Clock::Vsync] {
+        for (refresh, period) in [(HZ60, HZ60), (HZ120, HZ60), (HZ60, 2 * HZ60)] {
+            let (holds, wasted, wait, long) = uneven(clock, refresh, period);
+            let what = format!(
+                "{clock:?} {refresh} {period}: {holds} holds, {wasted} wasted, {wait:?}, {long:?}"
+            );
+            assert!(wasted * 10 <= holds, "{what}");
+            assert!(wait[1] < wait[0], "{what}");
+            assert!(long[1] <= long[0] + holds, "{what}");
+            // where nothing else empties it
+            if clock == Clock::Vsync {
+                assert!(wait[1] < wait[0] - 4.0, "{what}");
+            }
+        }
     }
 }

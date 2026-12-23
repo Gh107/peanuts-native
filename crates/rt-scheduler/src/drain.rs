@@ -3,8 +3,8 @@
 //! `DM_VK_PRESENT_DRAIN`: takes a frame that waits for nothing out of the display's queue, once.
 //!
 //! After a hitch the display runs a refresh or more behind the game. The game then delivers one
-//! frame for each refresh, so nothing ever takes the extra wait out again. When the time from
-//! present to screen has stayed a refresh above its own lowest for two seconds, the game's next
+//! frame for each refresh, so nothing ever takes the extra wait out again. When even
+//! the frames that wait least have had a refresh to spare for four seconds, the game's next
 //! frame starts one refresh later, a single time.
 //!
 //! A sleep alone would not last: the host's clocks (the acquire pacer, the frame limiter, the
@@ -17,8 +17,9 @@ const MS: u64 = 1_000_000;
 const WINDOW_NS: u64 = 500 * MS;
 /// Fewer frames than this in a window say nothing.
 const FEW: usize = 8;
-/// Windows in a row that must be too deep: two seconds.
-const STAY: u32 = 4;
+/// Windows in a row that must be too deep: four seconds. A scene that is light for less than that
+/// soon needs the time again.
+const STAY: u32 = 8;
 /// Between two holds.
 const REST_NS: u64 = 10_000 * MS;
 /// After a hold, the frames that were queued before it.
@@ -32,18 +33,21 @@ const TRIES: u32 = 3;
 #[derive(Default)]
 pub struct Drain {
     refresh: u64,
-    /// The lowest depth of any window at this refresh rate.
+    /// The shortest wait of any frame at this refresh rate: about what the display needs.
     lowest: Option<u64>,
     /// The open window: when it began, the last display time, the waits.
     began: u64,
     last: u64,
     waits: Vec<u64>,
-    /// The last window's depth, and how many in a row were too deep.
+    /// The last window's depth (nearly every frame waits this long) and its shortest wait, and
+    /// how many windows in a row were too deep.
     depth: u64,
+    least: u64,
     deep: u32,
-    /// The last hold, the depth before it, and whether its result is still open.
+    /// The last hold, the depth and the shortest wait before it, and whether its result is still open.
     held: u64,
     before: u64,
+    spared: u64,
     open: bool,
     failed: u32,
     note: Option<String>,
@@ -84,17 +88,18 @@ impl Drain {
             self.deep = 0;
             return;
         }
-        // Nearly every frame waits at least this long. The median would call a queue too deep
-        // whose slower frames need the time.
         waits.sort_unstable();
         self.depth = waits[waits.len() / 10];
-        let lowest = self.lowest.map_or(self.depth, |l| l.min(self.depth));
+        self.least = waits[0];
+        let lowest = self.lowest.map_or(self.least, |l| l.min(self.least));
         self.lowest = Some(lowest);
         if std::mem::take(&mut self.open) {
             self.judge();
         }
-        // Whole refreshes come on top, but a present's own time wanders a little.
-        self.deep = if self.depth - lowest >= self.refresh / 8 * 7 {
+        // Every frame must have a whole refresh to spare: a single one that comes too late after
+        // the hold puts the wait back for all that follow. No more than that, since a hitch can
+        // leave the queue deeper by exactly one.
+        self.deep = if self.least - lowest >= self.refresh {
             self.deep + 1
         } else {
             0
@@ -111,10 +116,12 @@ impl Drain {
             n => format!(", no gain ({n} of {TRIES})"),
         };
         self.note = Some(format!(
-            "present queue: one frame held for {:.1} ms, present to screen {:.1} -> {:.1} ms{end}",
+            "present queue: one frame held for {:.1} ms, present to screen {:.1} -> {:.1} ms, the shortest wait was {:.1} ms and the lowest so far {:.1}{end}",
             ms(self.refresh),
             ms(self.before),
-            ms(self.depth)
+            ms(self.depth),
+            ms(self.spared),
+            ms(self.lowest.unwrap_or(0))
         ));
     }
 
@@ -130,6 +137,7 @@ impl Drain {
         }
         self.held = now;
         self.before = self.depth;
+        self.spared = self.least;
         self.open = true;
         self.deep = 0;
         self.waits.clear();
