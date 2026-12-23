@@ -9,11 +9,11 @@ use std::ptr::null;
 use std::sync::{Mutex, MutexGuard};
 
 use rt_pso::compile_guard::{
-    Compile, Entry, PN_COMPILE_CAREFUL, PN_COMPILE_COMPUTE, PN_COMPILE_HITS, PN_COMPILE_LIST_MAX,
-    PN_COMPILE_OPTIMIZED, PN_COMPILE_PIPELINE, PN_COMPILE_SLOTS, PN_COMPILE_WORDS, PnCompileDriver,
-    app_build, careful, careful_made, claim, clear, driver_code, judge, list_bytes, merge,
-    module_at, new_process, open, pn_compile_crashed, pn_compile_ended, pn_compile_hold,
-    pn_compile_open, read_list, set_driver,
+    Compile, Entry, PN_COMPILE_CAREFUL, PN_COMPILE_CAREFUL_COMPUTE, PN_COMPILE_COMPUTE,
+    PN_COMPILE_HITS, PN_COMPILE_LIST_MAX, PN_COMPILE_OPTIMIZED, PN_COMPILE_PIPELINE,
+    PN_COMPILE_SLOTS, PN_COMPILE_WORDS, PnCompileDriver, app_build, careful, careful_made, claim,
+    clear, driver_code, judge, list_bytes, merge, module_at, new_process, open, pn_compile_crashed,
+    pn_compile_ended, pn_compile_hold, pn_compile_open, read_list, set_driver,
 };
 use rt_vk_backend::pipeline::compile::{self, PN_COMPILE_LEFT_OUT, PN_COMPILE_OFF};
 
@@ -312,26 +312,38 @@ fn careful_pipelines_are_given_up_after_two_when_none_was_made() {
         pn_compile_crashed(SEGV, IN_DRIVER, 0);
         r.start(true);
     };
+    let careful = || careful(PN_COMPILE_CAREFUL);
+    let dispatches = || rt_pso::compile_guard::careful(PN_COMPILE_CAREFUL_COMPUTE);
     crash(&r, PN_COMPILE_PIPELINE, 1);
     crash(&r, PN_COMPILE_CAREFUL, 1);
+    crash(&r, PN_COMPILE_CAREFUL_COMPUTE, 1);
     assert!(careful(), "another may be made");
     crash(&r, PN_COMPILE_CAREFUL, 2);
     leave(enter_kind(PN_COMPILE_CAREFUL, 3, 0), true);
     assert!(!careful(), "refused is not made");
     r.start(true);
     assert!(!careful(), "at the next start too");
+    assert!(dispatches(), "one compute pipeline was left out, not two");
+    careful_made(PN_COMPILE_CAREFUL_COMPUTE);
+    r.start(true);
+    crash(&r, PN_COMPILE_CAREFUL_COMPUTE, 2);
+    assert!(dispatches(), "one of them was made");
+    assert!(!careful(), "which says nothing about the draws'");
     r.driver = 50;
     r.start(true);
     assert!(careful(), "another driver");
 
     crash(&r, PN_COMPILE_PIPELINE, 1);
     leave(enter_kind(PN_COMPILE_CAREFUL, 1, 0), true);
-    careful_made();
+    careful_made(PN_COMPILE_CAREFUL);
     r.start(true);
     for vs in 2..5 {
         crash(&r, PN_COMPILE_CAREFUL, vs);
         assert!(careful(), "one was made");
     }
+    crash(&r, PN_COMPILE_CAREFUL_COMPUTE, 1);
+    crash(&r, PN_COMPILE_CAREFUL_COMPUTE, 2);
+    assert!(careful() && !dispatches(), "each kind by itself");
 }
 
 #[test]
@@ -341,19 +353,26 @@ fn a_full_list_drops_its_oldest() {
     for k in 0..PN_COMPILE_LIST_MAX as u64 {
         merge(&mut list, &[(c(k), PN_COMPILE_HITS)]);
     }
+    let has = |list: &[Entry], k| list.iter().any(|e| e.what == c(k));
     merge(&mut list, &[(c(0), 1)]); // hit again: the newest now
-    merge(&mut list, &[(c(1000), 1)]);
-    let has = |k| list.iter().any(|e: &Entry| e.what == c(k));
-    assert!(list.len() == PN_COMPILE_LIST_MAX && has(0) && !has(1) && has(2) && has(1000));
+    merge(&mut list, &[(c(9000), 1)]);
+    assert!(list.len() == PN_COMPILE_LIST_MAX && has(&list, 9000));
+    assert!(has(&list, 0) && !has(&list, 1) && has(&list, 2));
+    let made = 1 << 62;
     assert_eq!(
-        read_list(&list_bytes(&list, true, 5), 5),
-        (list.clone(), true),
+        read_list(&list_bytes(&list, made, 5), 5),
+        (list.clone(), made),
         "the file holds a full list"
     );
     assert_eq!(
         list[PN_COMPILE_LIST_MAX - 2].hits,
         PN_COMPILE_HITS,
         "no more hits than it takes"
+    );
+    merge(&mut list, &[(c(9001), PN_COMPILE_HITS)]);
+    assert!(
+        !has(&list, 9000) && has(&list, 2) && has(&list, 9001),
+        "a suspect goes before one that is left out"
     );
 }
 
@@ -384,7 +403,7 @@ fn damaged_and_short_files_hold_nothing_false() {
             (Compile::of(0, &[2], &[]), PN_COMPILE_HITS),
         ],
     );
-    let b = list_bytes(&list, false, 5);
+    let b = list_bytes(&list, 0, 5);
     let read = |b: &[u8], stamp| read_list(b, stamp).0;
     assert_eq!(
         read(&b[..b.len() - 9], 5),

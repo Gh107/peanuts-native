@@ -51,9 +51,11 @@ const KINDS: [&str; 6] = [
 ];
 /// Compiles recorded at once; the engine has fewer threads that compile.
 pub const PN_COMPILE_SLOTS: usize = 32;
-/// Pipelines left out or suspected at most, the oldest out first.
-pub const PN_COMPILE_LIST_MAX: usize = 256;
-/// Careful pipelines left out after which no more are tried, unless one was made on this driver: each costs a start.
+/// Pipelines left out or suspected at most ([`merge`]). One that is left out took a start that crashed, and one forgotten
+/// takes it again: this many starts is more than anybody makes, so the crashes come to an end.
+pub const PN_COMPILE_LIST_MAX: usize = 4096;
+/// Careful pipelines of a kind left out after which no more of it are tried, unless one was made on this driver: each
+/// costs a start.
 const CAREFUL_TRIES: usize = 2;
 /// Hits at which a pipeline is left out: what a crash in the driver's code on its own thread gives at once.
 pub const PN_COMPILE_HITS: u32 = 2;
@@ -63,8 +65,15 @@ const STAGES: usize = 5;
 /// "PNPSOCG1". Raise the digit when a pass that edits modules at draw time changes what it makes: the lists of the
 /// pipelines the driver refused before are then dropped, as with a new library.
 const MAGIC: u64 = 0x3147_434f_5350_4e50;
-/// Set in a list's first word: a careful pipeline was made.
-const CAREFUL_MADE: u64 = 1 << 63;
+/// Set in a list's first word: a careful pipeline of this kind was made.
+const fn careful_bit(kind: u32) -> u64 {
+    match kind {
+        PN_COMPILE_CAREFUL => 1 << 63,
+        PN_COMPILE_CAREFUL_COMPUTE => 1 << 62,
+        _ => 0,
+    }
+}
+const CAREFUL_MADE: u64 = careful_bit(PN_COMPILE_CAREFUL) | careful_bit(PN_COMPILE_CAREFUL_COMPUTE);
 /// The page: magic, stamp, state, crash (signal and thread), the crash's place, whether compiles overlapped where they
 /// must not, 2 free; then the slots.
 pub const PN_COMPILE_WORDS: usize = 512;
@@ -211,7 +220,8 @@ pub fn judge(page: &[u64], stamp: u64) -> Vec<(Compile, u32)> {
     open.into_iter().map(|(c, _)| (c, 1)).collect()
 }
 
-/// Adds what [`judge`] found; a pipeline hit again becomes the newest.
+/// Adds what [`judge`] found; a pipeline hit again becomes the newest. From a full list the oldest that is only suspected
+/// goes, but for those just found, and one that is left out when there is none.
 pub fn merge(list: &mut Vec<Entry>, found: &[(Compile, u32)]) {
     for (what, hits) in found {
         let before = list
@@ -224,14 +234,19 @@ pub fn merge(list: &mut Vec<Entry>, found: &[(Compile, u32)]) {
             told: false,
         });
     }
-    list.drain(..list.len().saturating_sub(PN_COMPILE_LIST_MAX));
+    while list.len() > PN_COMPILE_LIST_MAX {
+        let before = &list[..list.len().saturating_sub(found.len())];
+        let suspect = before.iter().position(|e| e.hits < PN_COMPILE_HITS);
+        list.remove(suspect.unwrap_or(0));
+    }
 }
 
-/// A `.skip` file's entries, whole and undamaged ones only, and whether a careful pipeline was made; none for another stamp.
-pub fn read_list(b: &[u8], stamp: u64) -> (Vec<Entry>, bool) {
+/// A `.skip` file's entries, whole and undamaged ones only, and the kinds of careful pipelines made ([`careful_bit`]);
+/// none for another stamp.
+pub fn read_list(b: &[u8], stamp: u64) -> (Vec<Entry>, u64) {
     let w: Vec<u64> = words(b).take(2 + PN_COMPILE_LIST_MAX * SLOT).collect();
     if w.len() < 2 || w[0] & !CAREFUL_MADE != MAGIC || w[1] != stamp {
-        return (Vec::new(), false);
+        return (Vec::new(), 0);
     }
     let entries = w[2..].chunks_exact(SLOT).filter_map(Compile::unpack);
     let entries = entries.map(|(what, hits)| Entry {
@@ -239,16 +254,11 @@ pub fn read_list(b: &[u8], stamp: u64) -> (Vec<Entry>, bool) {
         hits: hits.min(PN_COMPILE_HITS),
         told: false,
     });
-    (entries.collect(), w[0] != MAGIC)
+    (entries.collect(), w[0] & CAREFUL_MADE)
 }
 
-pub fn list_bytes(list: &[Entry], careful_made: bool, stamp: u64) -> Vec<u8> {
-    let first = if careful_made {
-        MAGIC | CAREFUL_MADE
-    } else {
-        MAGIC
-    };
-    let mut w = vec![first, stamp];
+pub fn list_bytes(list: &[Entry], careful_made: u64, stamp: u64) -> Vec<u8> {
+    let mut w = vec![MAGIC | careful_made, stamp];
     w.extend(list.iter().flat_map(|e| e.what.pack(e.hits)));
     bytes(&w)
 }
@@ -348,19 +358,19 @@ static DRIVER_ENTRY: AtomicU64 = AtomicU64::new(0);
 static LOOK_AGAIN: AtomicBool = AtomicBool::new(false);
 static LIST: Mutex<Live> = Mutex::new(Live {
     list: Vec::new(),
-    careful_made: false,
+    careful_made: 0,
     path: String::new(),
     stamp: 0,
     driver: String::new(),
 });
 /// Whether the list has entries: a compile with none looks no further.
 static LISTED: AtomicBool = AtomicBool::new(false);
-/// The driver crashes in the careful pipelines too ([`careful`]).
-static HOPELESS: AtomicBool = AtomicBool::new(false);
+/// The kinds of careful pipelines the driver crashes in too ([`careful_bit`], [`careful`]).
+static HOPELESS: AtomicU64 = AtomicU64::new(0);
 
 struct Live {
     list: Vec<Entry>,
-    careful_made: bool,
+    careful_made: u64,
     path: String,
     stamp: u64,
     driver: String,
@@ -368,11 +378,14 @@ struct Live {
 
 impl Live {
     fn show(&self) {
-        let out = self.list.iter().filter(|e| {
-            matches!(e.what.kind, PN_COMPILE_CAREFUL | PN_COMPILE_CAREFUL_COMPUTE)
-                && e.hits >= PN_COMPILE_HITS
-        });
-        let hopeless = !self.careful_made && out.count() >= CAREFUL_TRIES;
+        let out = |kind| {
+            let left = |e: &&Entry| e.what.kind == kind && e.hits >= PN_COMPILE_HITS;
+            self.list.iter().filter(left).count()
+        };
+        let hopeless = [PN_COMPILE_CAREFUL, PN_COMPILE_CAREFUL_COMPUTE]
+            .into_iter()
+            .filter(|k| self.careful_made & careful_bit(*k) == 0 && out(*k) >= CAREFUL_TRIES)
+            .fold(0, |all, k| all | careful_bit(k));
         HOPELESS.store(hopeless, Ordering::Release);
         LISTED.store(!self.list.is_empty(), Ordering::Release);
     }
@@ -614,10 +627,13 @@ pub fn open(base: &str, stamp: u64, driver: String, lock: fn(&File) -> bool) {
             live.path
         ));
     }
-    if !careful() {
-        say(&format!(
-            "[RED] vk: compile guard: the driver crashes in careful pipelines too ({CAREFUL_TRIES} left out, none made): no more are tried"
-        ));
+    for kind in [PN_COMPILE_CAREFUL, PN_COMPILE_CAREFUL_COMPUTE] {
+        if !careful(kind) {
+            say(&format!(
+                "[RED] vk: compile guard: the driver crashes in the {}s too ({CAREFUL_TRIES} left out, none made): no more are tried",
+                KINDS[kind as usize]
+            ));
+        }
     }
     // The whole page is written before it is mapped: a store into a hole of the file is a SIGBUS on a full disk.
     let mut clean = [0u64; PN_COMPILE_WORDS];
@@ -738,19 +754,23 @@ pub fn left_out(what: &Compile, again: bool) -> bool {
             "[RED] vk: {} left out: earlier runs ended while the driver compiled it ({driver}); {}. To try again: Settings > Storage > \
              Game temporary files, or one run with DM_VK_PSO_PREP_GUARD=0",
             what.name(),
-            if again {
-                "it is made without optimization and with its constants set (DM_VK_PSO_CAREFUL=0: skipped)"
-            } else {
-                "its draws or dispatches are skipped"
+            match what.kind {
+                PN_COMPILE_OPTIMIZED =>
+                    "its draws use the one linked from parts, unless the driver refuses the link",
+                PN_COMPILE_PARTS => "they are made when a draw needs them, not ahead",
+                _ if again =>
+                    "it is made without optimization and with its constants set (DM_VK_PSO_CAREFUL=0: skipped)",
+                _ => "its draws or dispatches are skipped",
             }
         ));
     }
     true
 }
 
-/// Whether careful pipelines are worth a try on this driver ([`CAREFUL_TRIES`]).
-pub fn careful() -> bool {
-    !HOPELESS.load(Ordering::Acquire)
+/// Whether careful pipelines of `kind` ([`PN_COMPILE_CAREFUL`], [`PN_COMPILE_CAREFUL_COMPUTE`]) are worth a try on this
+/// driver ([`CAREFUL_TRIES`]): one compiler may take the one and crash in the other.
+pub fn careful(kind: u32) -> bool {
+    HOPELESS.load(Ordering::Acquire) & careful_bit(kind) == 0
 }
 
 /// The driver made or refused `what`: a suspect is one no more.
@@ -765,10 +785,11 @@ pub fn made(what: &Compile) {
     }
 }
 
-/// The driver made a careful pipeline: they are worth a try from now on.
-pub fn careful_made() {
+/// The driver made a careful pipeline of `kind`: they are worth a try from now on.
+pub fn careful_made(kind: u32) {
     let Ok(mut live) = LIST.lock() else { return };
-    if !std::mem::replace(&mut live.careful_made, true) {
+    let all = live.careful_made | careful_bit(kind);
+    if std::mem::replace(&mut live.careful_made, all) != all {
         live.save();
     }
 }

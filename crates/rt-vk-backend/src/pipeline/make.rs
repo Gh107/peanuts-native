@@ -306,9 +306,9 @@ impl Host {
         self.c.parts && !PARTS.off.load(SeqCst)
     }
 
-    /// Added to the kind of a pipeline that is made in a careful version when it is left out (`DM_VK_PSO_CAREFUL`).
-    fn again(&self) -> u32 {
-        if compile_guard::careful() && self.cfg().is_none_or(|c| c.pso.pso_careful) {
+    /// Added to the kind of a pipeline that is made in a `careful` version when it is left out (`DM_VK_PSO_CAREFUL`).
+    fn again(&self, careful: u32) -> u32 {
+        if compile_guard::careful(careful) && self.cfg().is_none_or(|c| c.pso.pso_careful) {
             PN_COMPILE_AGAIN
         } else {
             0
@@ -624,7 +624,7 @@ fn frame_try(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key) -> Made 
     }
     // (a driver may compile before it answers a cache-only try)
     let mut token = enter(
-        PN_COMPILE_PIPELINE | PN_COMPILE_NOWAIT | host.again(),
+        PN_COMPILE_PIPELINE | PN_COMPILE_NOWAIT | host.again(PN_COMPILE_CAREFUL),
         &sh,
         key,
     );
@@ -673,7 +673,11 @@ fn background_try(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key) -> 
     if !host.links() || sh[MESH].is_some() || !host.links_now() {
         return out;
     }
-    let mut token = enter(PN_COMPILE_PIPELINE | host.again(), &sh, key);
+    let mut token = enter(
+        PN_COMPILE_PIPELINE | host.again(PN_COMPILE_CAREFUL),
+        &sh,
+        key,
+    );
     if token.answer() == PN_COMPILE_LEFT_OUT {
         return out;
     }
@@ -689,7 +693,7 @@ fn background_try(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key) -> 
 fn careful(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask, out: &mut Made) {
     static SAID: Few = Few::new();
     out.left_out = true;
-    if host.again() == 0 {
+    if host.again(PN_COMPILE_CAREFUL) == 0 {
         return;
     }
     let mut token = enter(PN_COMPILE_CAREFUL, &sh, key);
@@ -708,7 +712,7 @@ fn careful(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask, 
         token.leave(true);
     }
     if out.pipeline != 0 {
-        compile_guard::careful_made();
+        compile_guard::careful_made(PN_COMPILE_CAREFUL);
     }
 }
 
@@ -718,19 +722,19 @@ fn made(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask) -> 
     let prewarm = ask == Ask::Prewarm;
     let mesh = sh[MESH].is_some();
     let kind = compile::kind(prewarm, host.links(), mesh);
-    let again = |kind| {
-        if kind == PN_COMPILE_PIPELINE {
-            host.again()
-        } else {
-            0
-        }
+    let again = host.again(PN_COMPILE_CAREFUL);
+    // (only the whole one has a careful version in its place)
+    let or = if kind == PN_COMPILE_PIPELINE {
+        again
+    } else {
+        0
     };
-    let mut token = enter(kind | again(kind), &sh, key);
+    let mut token = enter(kind | or, &sh, key);
     let mut linked_only = ask == Ask::Background;
     if token.answer() == PN_COMPILE_LEFT_OUT && kind != PN_COMPILE_PIPELINE {
         // only the whole one crashes the driver: linked from parts, as in the background
         linked_only = true;
-        token = enter(PN_COMPILE_PIPELINE | host.again(), &sh, key);
+        token = enter(PN_COMPILE_PIPELINE | again, &sh, key);
     }
     if token.answer() == PN_COMPILE_LEFT_OUT {
         careful(host, sh, layout, key, ask, &mut out);
@@ -739,6 +743,7 @@ fn made(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask) -> 
     if let Some(mut d) = Description::new(host, sh, layout, key, false) {
         // (a mesh pipeline is made whole: the parts here are cut for vertex input pipelines)
         let links = host.links() && !mesh;
+        let mut asked = links && (linked_only || !prewarm);
         if linked_only && links {
             let since = host.now();
             out.pipeline = PARTS.link(host, &d, How::Make);
@@ -765,11 +770,16 @@ fn made(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask) -> 
                 }
             }
         }
-        if out.pipeline == 0 && !whole(host, &mut d, ask, &mut out) && host.again() != 0 {
-            careful(host, sh, layout, key, ask, &mut out);
+        if out.pipeline == 0 {
+            if whole(host, &mut d, ask, &mut out) {
+                asked = true;
+            } else if again != 0 {
+                careful(host, sh, layout, key, ask, &mut out);
+            }
         }
+        // (a driver that was not asked did not come back from it: a suspect stays one)
+        token.leave(asked);
     }
-    token.leave(true);
     out
 }
 
@@ -819,9 +829,10 @@ fn compute(
     let state: Vec<u8> = masks.iter().flat_map(|m| m.to_ne_bytes()).collect();
     let nowait = if only_try { PN_COMPILE_NOWAIT } else { 0 };
     let mut since = host.now();
-    let mut token = Entered::new(PN_COMPILE_COMPUTE | nowait | host.again(), &[key], &state);
+    let again = host.again(PN_COMPILE_CAREFUL_COMPUTE);
+    let mut token = Entered::new(PN_COMPILE_COMPUTE | nowait | again, &[key], &state);
     let mut info = info;
-    if token.answer() == PN_COMPILE_LEFT_OUT && host.again() != 0 {
+    if token.answer() == PN_COMPILE_LEFT_OUT && again != 0 {
         token = Entered::new(PN_COMPILE_CAREFUL_COMPUTE, &[key], &state);
         info.flags |= UNOPTIMIZED;
         if only_try && token.answer() != PN_COMPILE_LEFT_OUT {
@@ -857,7 +868,7 @@ fn compute(
         super::gate::built(build);
         made
     };
-    token.leave(true);
+    token.leave(!too_large && module != 0); // (else the driver was not asked: a suspect stays one)
     let ns = host.now() - since;
     let frame = ask == Ask::Frame;
     {
@@ -881,7 +892,7 @@ fn compute(
         Ok(p) => {
             out.pipeline = p;
             if info.flags & UNOPTIMIZED != 0 {
-                compile_guard::careful_made();
+                compile_guard::careful_made(PN_COMPILE_CAREFUL_COMPUTE);
             }
             let ms = ns as f64 / 1e6;
             if ms > 50.0 && SLOW.within(200) {
@@ -975,9 +986,9 @@ pub unsafe extern "C" fn pn_vkb_prepare_parts(
             return false;
         }
         let d = Description::new(host, sh, layout, key, false);
-        let made = d.is_some_and(|d| PARTS.link(host, &d, How::Prepare) != 0);
-        token.leave(true);
-        made
+        let made = d.map(|d| PARTS.link(host, &d, How::Prepare) != 0);
+        token.leave(made.is_some());
+        made == Some(true)
     }))
     .unwrap_or(false)
 }
@@ -1026,4 +1037,84 @@ pub extern "C" fn pn_vkb_pipelines_made() -> *const u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_pipelines_note() {
     MADE.fetch_add(1, Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::describe::{COMPUTE, VERTEX};
+    use super::*;
+    use crate::facts::PnVkbShader;
+    use rt_pso::compile_guard::{Compile, PN_COMPILE_HITS, claim, hung, left_out, open, thread};
+    use rt_pso::module::library::Entry;
+
+    /// A pipeline whose shaders have no module is not asked of the driver, so one that was in flight when a run ended
+    /// stays a suspect: the next such end leaves it out.
+    #[test]
+    fn a_suspect_the_driver_was_not_asked_for_stays_one() {
+        const { assert!(PN_COMPILE_HITS == 2) };
+        let dir = std::env::temp_dir().join(format!("pn-make-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = dir.join("pc.bin").to_str().unwrap().to_owned();
+        open(&base, 1, String::new(), |_| true);
+
+        // SAFETY: null pointers and no functions: nothing here reaches the driver.
+        let host = Host {
+            c: unsafe { std::mem::zeroed() },
+        };
+        let (key, layout) = (Key::of(&[]), PnVkbLayout::default());
+        let shader = |key, stage: usize| {
+            let e = Entry {
+                key,
+                stage: stage as u8,
+                // SAFETY: numbers alone.
+                ..unsafe { std::mem::zeroed() }
+            };
+            let shader = PnVkbShader {
+                key,
+                entry: Box::leak(Box::new(e)) as *const Entry as *const _,
+                // SAFETY: numbers, and null pointers, which stand for none.
+                ..unsafe { std::mem::zeroed() }
+            };
+            let of = PnVkbPipelineShader {
+                shader,
+                modules: null(),
+                atomics: AtomicU64::new(0),
+                claims: 0,
+            };
+            &*Box::leak(Box::new(of))
+        };
+        let (vs, cs) = (shader(0x51, VERTEX), shader(0x52, COMPUTE));
+        let mut sh: Shaders = [None; 8];
+        sh[VERTEX] = Some(vs);
+
+        let draw = Compile::of(
+            PN_COMPILE_PIPELINE,
+            &sh.map(key_of),
+            GraphicsKey::state_bytes(&key),
+        );
+        let dispatch_of = Compile::of(PN_COMPILE_COMPUTE, &[0x52], &[0; 40]);
+        let hit = |what| {
+            claim(what).unwrap();
+            hung(thread());
+        };
+        for (what, ask) in [
+            (
+                &draw,
+                &(|| graphics(&host, Ask::Frame, sh, &layout, &key)) as &dyn Fn() -> Made,
+            ),
+            (&dispatch_of, &|| {
+                dispatch(&host, Ask::Frame, cs, 1, 0, &[0; 5])
+            }),
+        ] {
+            hit(what);
+            let made = ask();
+            assert!(made.pipeline == 0 && !made.left_out);
+            assert!(!left_out(what, false), "suspected once");
+            hit(what);
+            assert!(left_out(what, false), "the first time still counted");
+            assert!(ask().left_out || host.again(PN_COMPILE_CAREFUL) != 0);
+        }
+        open(&base, 2, String::new(), |_| true); // (the process's next test finds an empty list)
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -56,9 +56,10 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_COMPILE_SLOTS 32
 
 /**
- * Pipelines left out or suspected at most, the oldest out first.
+ * Pipelines left out or suspected at most ([`merge`]). One that is left out took a start that crashed, and one forgotten
+ * takes it again: this many starts is more than anybody makes, so the crashes come to an end.
  */
-#define PN_COMPILE_LIST_MAX 256
+#define PN_COMPILE_LIST_MAX 4096
 
 /**
  * Hits at which a pipeline is left out: what a crash in the driver's code on its own thread gives at once.
