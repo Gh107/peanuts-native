@@ -214,7 +214,7 @@
     "engine/gfx/vk_android/vka_present_sgsr.h": 844,
     "engine/gfx/vk_android/vka_presentpin.h": 9,
     "engine/gfx/vk_android/vka_pso.c": 1835,
-    "engine/gfx/vk_android/vka_qsched.h": 331,
+    "engine/gfx/vk_android/vka_qsched.h": 271,
     "engine/gfx/vk_android/vka_rcgpu.c": 84,
     "engine/gfx/vk_android/vka_rcgpu.h": 57,
     "engine/gfx/vk_android/vka_readback.h": 114,

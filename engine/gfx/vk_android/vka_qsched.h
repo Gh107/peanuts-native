@@ -8,7 +8,7 @@
 // waits). Otherwise the submission is cut at the wait (the part before it goes to the GPU); the rest and that queue's later submissions wait in its list. Once the producer has been replayed, the parked queue goes on, after it on the one
 // in-order Vulkan queue, so the GPU runs them in the producer-consumer order.
 // - Event waits use the SDK's predicates: EQUAL is exact equality, GEQUAL_WRAP is (uint32_t)(current - target) < 0x80000000. The value they see is the word as the replay
-//   leaves it: a signal replayed but not completed yet counts with the value it writes (WRITE) or adds (ADD) (qs_ev), so a wait on a queued signal goes on at once (upstream
+//   leaves it: a signal replayed but not completed yet counts with the value it writes (WRITE) or adds (ADD), so a wait on a queued signal goes on at once (upstream
 //   04419bc2); otherwise the word in memory (a completed signal, nvnEventSignal on the CPU, or a plain store through mapped pool memory, polled every millisecond while parked).
 // - A sync wait looks at what the sync held when its submission was submitted (qs_wsnap): never fenced, the wait passes at once (DRAGON BALL Sparking! ZERO waits on a sync
 //   before its own queue fences it, upstream 9b69d27d); fenced, it goes on once that fence's submission has been handed to the queue whole.
@@ -31,8 +31,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../../include/pn_scheduler.h"   // the fences and the event words (crates/rt-scheduler/src/queue_waits.rs)
 
-enum { QS_NRET = 17, QS_NQ = 16, QS_NMARK = 256, QS_NDEF = 64, QS_NEV0 = 256, QS_DEFER_MAX = 32, QS_BACKLOG_MAX = 256, QS_NGW = 32, QS_GATE_LEARN = 2 };
+enum { QS_NRET = 17, QS_NQ = 16, QS_DEFER_MAX = 32, QS_BACKLOG_MAX = 256, QS_NGW = 32, QS_GATE_LEARN = 2 };
 enum { QS_WHY_PRESENT, QS_WHY_FORGET, QS_WHY_CPU_WAIT, QS_WHY_SLOTS, QS_WHY_BACKLOG, QS_WHY_TIMEOUT, QS_WHY_PROG, QS_NWHY };
 static const char *const qs_why_name[QS_NWHY] = {"present", "queue finalized", "CPU wait", "command buffers", "backlog", "park time", "program finalized"};
 
@@ -54,15 +55,12 @@ typedef struct qs_sub {
     uint32_t rg_seq; int rg_on, tf_mode;                                                          // PEANUTS: DM_VK_RG_SHADOW: compared with the render graph's plan, its records replayed so far (vka_rg_facts.c)
 } qs_sub;
 typedef struct { uint64_t serial; qs_sub *head, *tail; int n; } qs_queue;   // head: parked at its wait; the rest wait behind it
-typedef struct { volatile uint32_t *word; uint32_t value; uint64_t fence, frame; } qs_ev;   // an event word as the replay leaves it, until fence completes (frame: the game's frame of the submission that replayed the signal)
 typedef struct { const volatile uint32_t *word; int cpu; } qs_gw;                     // an event word's releases by memory in a row (QS_GATE_LEARN: a CPU event)
 
 typedef struct qs {
     qs_queue q[QS_NQ]; int nq;
-    uint64_t lo, sig;                         // every fence <= lo handed to the queue whole; the highest fence signalled
-    uint64_t mark[QS_NMARK]; int nmark;       // fences above lo handed whole
-    uint64_t def[QS_NDEF]; int ndef;          // fences of the commits no signal covers yet (one per commit)
-    qs_ev *ev; uint32_t evcap, nev, evpeak;   // the words a replayed signal is in flight for: open addressing by word, no deletions (stale entries go at a rebuild); evpeak: the most in flight at a commit (qs_commit)
+    PnQueueFences fences;                     // the fences handed to the queue, the commits no signal covers yet
+    PnQueueEvents events;                     // the words a replayed signal is in flight for
     qs_gw gw[QS_NGW]; int ngw, ngw_next;
     int force; uint64_t seq;
     qs_sub *cur;                              // the submission being replayed (qs_wait_* and qs_event_replayed refer to it)
@@ -87,85 +85,33 @@ typedef struct qs {
 static inline int qs_pred(uint32_t cur, uint32_t mode, uint32_t target) { return mode == 0 ? cur == target : (uint32_t)(cur - target) < 0x80000000u; }   // NVNeventWaitMode
 
 // ---------- Fences ----------
-static inline int qs_whole(const qs *sc, uint64_t f) {   // fence f's submission has been handed to the queue whole
-    if (f <= sc->lo) return 1;
-    for (int i = 0; i < sc->nmark; i++) if (sc->mark[i] == f) return 1;
-    return 0;
-}
 // A commit of fence f (final: its submission's last part; otherwise the part before a wait): the timeline value its submit signals, 0 = none yet
-static inline void qs_ev_peak(qs *sc);
 static inline uint64_t qs_commit(qs *sc, uint64_t f, int final) {
-    qs_ev_peak(sc);
-    if (final && f > sc->lo && !qs_whole(sc, f)) {
-        if (sc->nmark < QS_NMARK) sc->mark[sc->nmark++] = f;
-        for (int moved = 1; moved;) { moved = 0; for (int i = 0; i < sc->nmark; i++) if (sc->mark[i] == sc->lo + 1) { sc->lo++; sc->mark[i] = sc->mark[--sc->nmark]; moved = 1; break; } }
-    }
-    if (final && sc->lo >= f && sc->lo > sc->sig) {
-        sc->sig = sc->lo;
-        int k = 0; for (int i = 0; i < sc->ndef; i++) if (sc->def[i] > sc->sig) sc->def[k++] = sc->def[i];
-        sc->ndef = k;
-        return sc->sig;
-    }
-    if (sc->ndef < QS_NDEF) sc->def[sc->ndef++] = f;
-    return 0;
+    pn_sched_queue_events_peak(&sc->events, sc->done(sc->ctx));
+    return pn_sched_queue_fence_commit(&sc->fences, f, final != 0);
 }
 static inline uint64_t qs_park_min(const qs *sc) {   // the lowest fence a park holds back (UINT64_MAX: none)
-    uint64_t m = UINT64_MAX;
+    uint64_t m = pn_sched_queue_fence_lowest_deferred(&sc->fences);
     for (int i = 0; i < sc->nq; i++) for (const qs_sub *s = sc->q[i].head; s; s = s->next) if (s->fence && s->fence < m) m = s->fence;
-    for (int i = 0; i < sc->ndef; i++) if (sc->def[i] < m) m = sc->def[i];
     return m;
 }
 static inline int qs_parked(const qs *sc) { for (int i = 0; i < sc->nq; i++) if (sc->q[i].head) return 1; return 0; }
 
 // ---------- Events ----------
-// Every word a replayed signal is in flight for is kept until its fence completes. Before 2026-11-10 the table held 256 words and a signal past that was not recorded: a
-// wait on its word then saw the word in memory (the last time's value) and could pass before its producer had run. Each replayed signal also searched the whole table
-// twice and pruned it (O(n) a signal, n up to 256). Mario Kart World 1.8.0 ReportValues to many words a frame, and its frames pass work between queues 1 and 6 six times
-static inline uint32_t qs_ev_slot(const volatile uint32_t *w, uint32_t cap) { uint64_t x = ((uint64_t)(uintptr_t)w >> 2) * 0x9e3779b97f4a7c15ull; return (uint32_t)(x >> 40) & (cap - 1); }
-static inline qs_ev *qs_ev_find(qs *sc, const volatile uint32_t *w) {
-    if (!sc->evcap) return NULL;
-    for (uint32_t i = qs_ev_slot(w, sc->evcap);; i = (i + 1) & (sc->evcap - 1)) { if (sc->ev[i].word == w) return &sc->ev[i]; if (!sc->ev[i].word) return NULL; }
-}
-// The table again with only the words still in flight, in at least cap slots (grown so they fill a quarter at most): 0 = no memory (the old table stays)
-static inline int qs_ev_rebuild(qs *sc, uint32_t cap) {
-    uint64_t d = sc->done(sc->ctx); uint32_t live = 0;
-    for (uint32_t i = 0; i < sc->evcap; i++) if (sc->ev[i].word && sc->ev[i].fence > d) live++;
-    if (live > sc->evpeak) sc->evpeak = live;
-    if (cap < QS_NEV0) cap = QS_NEV0;
-    while ((uint64_t)(live + 1) * 4 > cap) cap *= 2;
-    qs_ev *n = calloc(cap, sizeof *n); if (!n) return 0;
-    for (uint32_t i = 0; i < sc->evcap; i++) {
-        qs_ev *e = &sc->ev[i]; if (!e->word || e->fence <= d) continue;
-        uint32_t k = qs_ev_slot(e->word, cap); while (n[k].word) k = (k + 1) & (cap - 1);
-        n[k] = *e;
-    }
-    free(sc->ev); sc->ev = n; sc->evcap = cap; sc->nev = live;
-    return 1;
-}
-static inline void qs_ev_prune(qs *sc) { if (sc->evcap) qs_ev_rebuild(sc, sc->evcap); }
-static inline void qs_ev_free(qs *sc) { free(sc->ev); sc->ev = NULL; sc->evcap = sc->nev = 0; }
+// The value a replayed signal gives its word, until its fence completes. Rust keeps the table and never reads the game's memory: a word with no signal in flight is read here
+static inline const PnQueueEvent *qs_ev_find(const qs *sc, const volatile uint32_t *w) { return pn_sched_queue_event_find(&sc->events, (uintptr_t)w); }
 static inline uint32_t qs_ev_value(qs *sc, const volatile uint32_t *w) {
-    qs_ev *e = qs_ev_find(sc, w);
+    const PnQueueEvent *e = qs_ev_find(sc, w);
     if (e && e->fence > sc->done(sc->ctx)) return e->value;
     return *w;
 }
-static inline int qs_ev_inflight(qs *sc, const volatile uint32_t *w) { qs_ev *e = qs_ev_find(sc, w); return e && e->fence > sc->done(sc->ctx); }   // the replay's view is a queued signal
 // Who released the park s was held at on its event word: the replay's own signal (the worker replayed a signal to the word while s was parked, tracked in s->wsig) or a
 // store from outside (the CPU). A replayed signal that has completed with its value still in memory is the GPU's write; one that memory has since overwritten is not
 static inline int qs_release_by_memory(qs *sc, const qs_sub *s) {
     if (!s->wsig) return 1;
-    qs_ev *e = qs_ev_find(sc, s->word);
+    const PnQueueEvent *e = qs_ev_find(sc, s->word);
     return e && e->fence <= sc->done(sc->ctx) && *s->word != e->value;
 }
-// The words a replayed signal is in flight for now (a walk of the table). Until 2026-11-10 the peak was taken only at a rebuild, which comes at half full (128 words): Mario
-// Kart World's frames use 4 words (two pairs, alternate frames), the table never filled, and the stats line read "at most 0" in every run. Now sampled at every commit
-static inline uint32_t qs_ev_live(qs *sc) {
-    if (!sc->evcap) return 0;
-    uint64_t d = sc->done(sc->ctx); uint32_t n = 0;
-    for (uint32_t i = 0; i < sc->evcap; i++) if (sc->ev[i].word && sc->ev[i].fence > d) n++;
-    return n;
-}
-static inline void qs_ev_peak(qs *sc) { if (sc->nev > sc->evpeak) { uint32_t n = qs_ev_live(sc); if (n > sc->evpeak) sc->evpeak = n; } }
 // Gate learning: a release by memory counts for the word, a release after the replay signalled the word during the park sets it back, unless memory was overwritten after that signal landed (the producer is GPU work the replay orders)
 static inline qs_gw *qs_gw_find(qs *sc, const volatile uint32_t *w, int add) {
     for (int i = 0; i < sc->ngw; i++) if (sc->gw[i].word == w) return &sc->gw[i];
@@ -183,14 +129,8 @@ static inline int qs_gw_cpu(qs *sc, const volatile uint32_t *w) { qs_gw *g = qs_
 static inline void qs_event_replayed(qs *sc, volatile uint32_t *w, uint32_t mode, uint32_t v) {
     if (!sc->cur || !sc->cur->fence) return;
     for (int i = 0; i < sc->nq; i++) { qs_sub *h = sc->q[i].head; if (h && h->wkind == 1 && h->word == w) h->wsig = 1; }   // a parked wait on this word sees the replay's signal
-    uint32_t base = qs_ev_value(sc, w);
-    qs_ev *e = qs_ev_find(sc, w);
-    if (!e) {
-        if ((sc->nev + 1) * 2 > sc->evcap && !qs_ev_rebuild(sc, sc->evcap)) return;   // (half full: rebuilt without the completed words, grown when they are many)
-        uint32_t k = qs_ev_slot(w, sc->evcap); while (sc->ev[k].word) k = (k + 1) & (sc->evcap - 1);
-        e = &sc->ev[k]; e->word = w; sc->nev++;
-    }
-    e->value = mode == 1 ? base + v : v; e->fence = sc->cur->fence; e->frame = sc->cur->frame;
+    PnQueueEvent e = {.word = (uintptr_t)w, .fence = sc->cur->fence, .frame = sc->cur->frame, .value = mode == 1 ? qs_ev_value(sc, w) + v : v};
+    pn_sched_queue_event_signal(&sc->events, e, sc->done(sc->ctx));
 }
 
 // ---------- Waits (asked by the replay at a WAIT record of sc->cur) ----------
@@ -204,7 +144,7 @@ static inline int qs_wait_event(qs *sc, volatile uint32_t *w, uint32_t mode, uin
     s->aword = w; s->amode = mode; s->avalue = value;
     if (qs_pred(qs_ev_value(sc, w), mode, value)) {
         if (!again) {   // held at once: by whom (the stats line; DM_VK_QS_TRACE)
-            qs_ev *e = qs_ev_find(sc, w); int queued = e && e->fence > sc->done(sc->ctx);
+            const PnQueueEvent *e = qs_ev_find(sc, w); int queued = e && e->fence > sc->done(sc->ctx);
             int src = queued ? (e->frame < s->frame ? 2 : 1) : 3;
             if (src == 1) sc->n_pass_queued++; else if (src == 2) sc->n_pass_old++; else sc->n_pass_mem++;
             if (sc->note) { sc->pass_word = w; sc->pass_mode = mode; sc->pass_value = value; sc->pass_src = src; sc->note(sc->ctx, 3, s); }
@@ -222,7 +162,7 @@ static inline int qs_wait_event(qs *sc, volatile uint32_t *w, uint32_t mode, uin
 }
 static inline int qs_fence_wait(qs *sc, uint64_t f) {
     qs_sub *s = sc->cur;
-    if (!s || sc->force || !f || (s->fence && f >= s->fence) || qs_whole(sc, f)) return 1;
+    if (!s || sc->force || !f || (s->fence && f >= s->fence) || pn_sched_queue_fence_whole(&sc->fences, f)) return 1;
     s->wkind = 2; s->wfence = f; s->t_park = sc->now(sc->ctx);
     return 0;
 }
@@ -236,7 +176,7 @@ static inline int qs_wait_sync(qs *sc, const uint8_t *rec) {
 }
 static inline int qs_released(qs *sc, const qs_sub *s) {   // the wait s is parked at holds now
     if (s->wkind == 1) return qs_pred(qs_ev_value(sc, s->word), s->mode, s->value);
-    if (s->wkind == 2) return qs_whole(sc, s->wfence);
+    if (s->wkind == 2) return pn_sched_queue_fence_whole(&sc->fences, s->wfence);
     return 1;
 }
 
@@ -251,7 +191,7 @@ static inline void qs_free(qs_sub *s) { free((void *)s->h); free(s->ws); free(s)
 static inline void qs_force_all(qs *sc, int why);
 // Room for one more commit: QS_DEFER_MAX unsignalled commits release everything first (their completion effects wait for a covering signal: vka_exec.c carries at most
 // NCARRY). Asked before a submission is taken off its queue's list, so the release keeps each queue's order
-static inline int qs_room(qs *sc) { if (sc->force || sc->ndef < QS_DEFER_MAX) return 1; qs_force_all(sc, QS_WHY_SLOTS); return 0; }
+static inline int qs_room(qs *sc) { if (sc->force || sc->fences.ndeferred < QS_DEFER_MAX) return 1; qs_force_all(sc, QS_WHY_SLOTS); return 0; }
 // Replays s (nothing of its queue is parked ahead of it): 1 when it parked and became its queue's head
 static inline int qs_run_one(qs *sc, qs_queue *q, qs_sub *s) {
     sc->cur = s; s->wkind = 0;
