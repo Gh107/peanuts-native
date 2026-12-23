@@ -343,7 +343,10 @@
     "engine/host/hle_oodle.c": 214,
     "engine/host/hle_os.c": 206,
     "engine/host/hle_ro.c": 159,
-    "engine/host/hle_sdk16.c": 552,
+    "engine/host/hle_sdk16.c": {
+      "ceiling": 553,
+      "exception": "DM_VK_PRESENT_DRAIN: the vsync event asks rt-scheduler how far its next tick moves"
+    },
     "engine/host/hle_sdkinit.c": 15,
     "engine/host/hle_sf.c": 221,
     "engine/host/hle_svc.c": 1047,

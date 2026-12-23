@@ -621,6 +621,7 @@ fn the_pacing_options_are_a_bit_each_and_off_by_default() {
         ("DM_VK_PRESENT_QUEUE_LIMIT", 1),
         ("DM_VK_PRESENT_EARLY", 2),
         ("DM_VK_INPUT_PREDICT", 4),
+        ("DM_VK_PRESENT_DRAIN", 8),
     ] {
         for (value, want) in [("1", bit), ("0", 0), ("", 0)] {
             let mut cfg = PnEngineConfig::cool_baseline();

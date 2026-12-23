@@ -2,6 +2,7 @@
 // On the real device all of these go through Horizon system services (IPC); the host gives values directly or makes them "unavailable".
 #include "hle.h"
 #include "../include/pn_rt_env.h"
+#include "../include/pn_scheduler.h"   // DM_VK_PRESENT_DRAIN
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -411,7 +412,7 @@ static void *vsync_thread(void *arg) {
         // DM_VK_PACE_PANEL: without DM_VSYNC_HZ the event ticks in the panel's measured refreshes like the acquire pacer (vka_present.c), so a game that
         // waits for both does not see them drift against each other (0.28 % apart on a 59.83 Hz panel: one tick every six seconds)
         { uint64_t vka_panel_tick(uint64_t) __attribute__((weak)); if (!e && &vka_panel_tick) period = vka_panel_tick((uint64_t)(1e9 / hz)); }
-        next += period; if (now_ns() > next + 4 * period) next = now_ns() + period;   // do not try to catch up when far behind
+        next += period + PN_SCHED(pn_sched_latency_slip(&seen), 0); if (now_ns() > next + 4 * period) next = now_ns() + period;   // do not try to catch up when far behind
     }
     free(v); return NULL;
 }
