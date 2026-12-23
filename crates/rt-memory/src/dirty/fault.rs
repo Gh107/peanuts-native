@@ -47,8 +47,8 @@ pub(super) struct Pages {
     pub ever: &'static [AtomicBool],
     /// The clock at its last write; 0: none was seen.
     pub written: &'static [AtomicU64],
-    /// By chunk: the latest of `written`, or more. Raised by every stamp before it is published and never lowered, so a check whose
-    /// stamp is at or past it can skip the chunk.
+    /// By chunk: the latest of `written`, or more. Raised with every stamp, before the page counts as writable, and never lowered, so
+    /// a check whose stamp is at or past it can skip the chunk.
     pub latest: &'static [AtomicU64],
 }
 
@@ -329,7 +329,8 @@ impl Range {
             .map(|_| ())
     }
 
-    /// Sets a page's generation, after what bounds it.
+    /// Sets a page's generation, then what bounds it. A check between the two may miss it, so the clock moves once more afterwards
+    /// ([`Range::stamp`]): what that check noted does not hold.
     pub fn set_written(&self, page: usize, clock: u64) {
         let pages = self.pages();
         if let Some(written) = pages.written.get(page) {
@@ -415,27 +416,20 @@ impl Range {
         }
     }
 
-    /// Makes a page writable that should be: see [`on_write_fault`].
-    fn open_again(&self, page: usize) -> bool {
-        match self.take(page, NONE) {
-            Ok(()) => {
-                let done = self.make_writable(page..page + 1);
-                self.set_state(page, NONE);
-                done
-            }
-            Err(BUSY) => self.wait(page),
-            // Protected meanwhile: the write faults again.
-            Err(_) => true,
-        }
-    }
-
     /// Releases the pages `first..=last`, with one `mprotect` for each run of protected ones: a write over a whole texture used to
     /// make a system call per page, about 275 a frame in Link's Awakening. A page another thread is changing is handled alone,
     /// after the run so far is done, so that this thread waits with no busy page of its own.
     ///
     /// There is no way out early by a count of the range's protected pages: with one (#618) LEGO MARVEL Super Heroes drew its streets
     /// as noise in every run, without it in none, and why is open (`peanuts-docs/reference/nvn-objects.md`).
+    ///
+    /// The range may end and begin again as another pool's while a fault is in here, and `last` be of neither: it is cut at the pages
+    /// there are.
     pub fn release(&self, first: usize, last: usize, count: Option<&AtomicU64>) {
+        let Some(most) = self.pages().state.len().checked_sub(1) else {
+            return;
+        };
+        let last = last.min(most);
         let mut run = None;
         for page in first..=last.wrapping_add(1) {
             let mut state = if page <= last { self.state(page) } else { NONE };
@@ -495,12 +489,11 @@ impl Range {
 ///
 /// Every range that shares the page is released: with one left protected, later writes would not fault and be missed there.
 ///
-/// A page that is writable by every range's state and faulted all the same was either released by another thread just now, or it is
-/// a protection without an owner: at the process's limit of maps the release at a pool's end fails, and the pool is gone. Until
-/// 2026-12-23 a live pool that shared the page claimed the fault, and the write ran into it forever. Now the page is made
-/// writable; where that fails too, the fault goes to the crash report.
+/// A page that is writable by every range's state and faulted all the same was released by another thread just now: the write runs
+/// again. Where a range has it protected and cannot release it (at the process's limit of maps), no other range's state may claim
+/// the fault, or the write would run into it forever: it goes to the crash report.
 pub(super) fn on_write_fault(at: usize, pc: u64, lr: u64) -> bool {
-    let (mut released, mut refused, mut open) = (false, false, None);
+    let (mut released, mut refused, mut open) = (false, false, false);
     for_each_live(|range| {
         if at < range.base() || at >= range.end() {
             return;
@@ -522,10 +515,10 @@ pub(super) fn on_write_fault(at: usize, pc: u64, lr: u64) -> bool {
         } else if protected {
             released = true;
         } else {
-            open = Some((range, page));
+            open = true;
         }
     });
-    released || (!refused && open.is_some_and(|(range, page)| range.open_again(page)))
+    released || (open && !refused)
 }
 
 /// Before the host writes `[at, at + len)`: a system call that writes into a protected page fails instead of faulting.

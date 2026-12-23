@@ -248,7 +248,7 @@ The game may also write into an NVN object directly, without an NVN call, throug
 
 - **Symptom:** the game stops for good in a write to pool memory, one thread at full load and no crash report, after the process reached its limit of memory maps (`vm.max_map_count`).
 - **Cause:** at the limit `mprotect` fails, so a pool's end left pages read-only that no range of the dirty tracker held any more. A live pool that shares such a page (pools are aligned to 4 KB, host pages may have 16) and had seen a write there claimed the fault as released already, and the write ran into it again, forever.
-- **Fix:** `on_write_fault` (`crates/rt-memory/src/dirty/fault.rs`) makes a page writable that every range has as writable and that faulted all the same. Where that fails, the fault goes to the crash report.
+- **Fix:** at a pool's end the pages that could not be made writable go to the live ranges that share them, as protected (`hand_over`, `crates/rt-memory/src/dirty/mod.rs`): the next write is released there as any other. A page a range cannot release is claimed by no other range (`on_write_fault`): the fault goes to the crash report.
 - **Found on:** the comparison of the tracker with the old C, with `mprotect` calls made to fail; not seen in a game.
 - **Check:** `cargo test --manifest-path crates/Cargo.toml -p rt-memory a_protection_a_pool_left_behind`. Not run on a phone.
 
@@ -741,7 +741,7 @@ Games read this count as a position in their own command memory and size their h
 - **Cause:** `nvn_dirty_protect` found a live range without holding the slot mutex. Pool retirement could restore its pages to writable and mark the range dead before protect changed the page state to BUSY. Protect then set the retired storage read-only, with no live range left to release it. In the same window a new pool could reuse the slot, and protect would then compute its pages from the new pool's base and state array.
 - **Fix:** hold the pool-slot mutex across protect's lookup, page-state transitions and final `mprotect`. Pool creation and retirement already hold that mutex. The page-fault and host pre-write paths still take no slot mutex, so they can finish a BUSY transition while protect waits.
 - **Found on:** code review of the shared tracker, from a fork's compatibility commit `587d5206` ported through [PR #686](https://github.com/seedds/nxnative/pull/686). No game is known to hit it: a game normally finalizes a pool only after the GPU is done with it.
-- **Check:** `crates/rt-memory/src/dirty/tests.rs` retires the pool between protect's lookup and its first page-state exchange, then reads 16 bytes into the pool with `read()`. Without the fix, retirement completes first and the read fails with `EFAULT`; with it, retirement waits for protection, unregisters the pool and the read returns 16. `t_dirty_race` and `t_dirty_slots` cover page-state publication and shared / reused pool slots.
+- **Check:** `crates/rt-memory/src/dirty/tests.rs` retires the pool between protect's lookup and its first page-state exchange, then reads 16 bytes into the pool with `read()`. Without the fix, retirement completes first and the read fails with `EFAULT`; with it, retirement waits for protection, unregisters the pool and the read returns 16. The same file covers page-state publication and shared / reused pool slots.
 
 ## NVN entry points
 

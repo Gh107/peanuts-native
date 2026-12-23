@@ -116,8 +116,8 @@ impl Drop for Held {
 }
 
 /// `n` zeros that stay as long as the process. The allocator hands out large ones without touching them.
-fn zeros<T: Copy + Default>(n: usize) -> *const T {
-    vec![T::default(); n].leak().as_ptr()
+fn zeros<T: Copy + Default>(n: usize) -> *mut T {
+    vec![T::default(); n].leak().as_mut_ptr()
 }
 
 impl Pages {
@@ -320,6 +320,43 @@ impl Range {
     }
 }
 
+impl Range {
+    /// The pages of this pool, which ends, that could not be made writable: each live range that shares one has it as protected
+    /// from now on, so its next write is released there. A range that had seen a write to the page would claim that fault as dealt
+    /// with already, and the write would run into it forever. The lock must be held.
+    fn hand_over(&self) {
+        let size = 1usize << PAGE_SHIFT.load(Relaxed);
+        for page in 0..self.page_of(self.end()) {
+            // Held as busy: a fault of another thread that has passed the other ranges waits here.
+            if self.state(page) == NONE || !self.take_from(page, PROTECTED) {
+                continue;
+            }
+            let at = self.address(page);
+            for_each_live(|other| {
+                let shared = !std::ptr::eq(other, self) && other.holds(at, size);
+                let page = other.page_of(at);
+                if shared && other.take_from(page, NONE) {
+                    // Sets no more than the state, unless another range's release has made the page writable just now.
+                    other.protect_run(page, page + 1, &mut Failed::default());
+                }
+            });
+            self.stamp(page);
+            self.set_state(page, NONE);
+        }
+    }
+
+    /// As [`Range::take`], after waiting for a thread that has the page busy.
+    fn take_from(&self, page: usize, from: u8) -> bool {
+        loop {
+            match self.take(page, from) {
+                Ok(()) => return true,
+                Err(BUSY) if self.wait(page) => {}
+                Err(_) => return false,
+            }
+        }
+    }
+}
+
 impl Regions {
     /// One more region: whether the blocks start with it.
     fn first_protected(&mut self) -> bool {
@@ -457,7 +494,11 @@ pub extern "C" fn pn_mem_dirty_remove(pool: *const c_void, size: usize) {
         }
     });
     let Some(ended) = ended else { return };
+    let failed = CALLS.failed.load(SeqCst);
     fault::before_host_write(ended.base(), ended.end() - ended.base());
+    if CALLS.failed.load(SeqCst) != failed {
+        ended.hand_over();
+    }
     ended.live.store(false, Release);
     for_each_live(|r| {
         let own = r.pool.load(Relaxed);

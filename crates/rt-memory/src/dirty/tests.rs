@@ -361,7 +361,8 @@ fn a_protection_a_pool_left_behind_does_not_hang_the_next_write() {
         pn_mem_dirty_add(other, size);
         pn_mem_dirty_protect(other, size);
         failing(Fail::Whole, RW, || pn_mem_dirty_remove(other, size));
-        assert!(!m.writable(0) && find(first.addr(), half).unwrap().state(0) == NONE);
+        // It has the page as protected from now on, so the next write is released as any other.
+        assert!(!m.writable(0) && find(first.addr(), half).unwrap().state(0) == PROTECTED);
     };
     leave();
     let stamp = pn_mem_dirty_now();
@@ -378,6 +379,37 @@ fn a_protection_a_pool_left_behind_does_not_hang_the_next_write() {
     assert!(m.writable(0));
     pn_mem_dirty_remove(other, size);
     pn_mem_dirty_remove(first, half);
+}
+
+#[test]
+fn a_page_released_while_its_pool_ends_is_not_handed_over() {
+    let m = Memory::new(2);
+    let half = page() / 2;
+    let (first, other) = (m.page(0), m.page(0).wrapping_byte_add(half));
+    let size = half + page();
+    pn_mem_dirty_add(first, half);
+    pn_mem_dirty_add(other, size);
+    let ranges = [(first, half), (other, size)].map(|(at, n)| find(at.addr(), n).unwrap());
+    pn_mem_dirty_protect(other, size);
+    assert_eq!(ranges.map(|r| r.state(0)), [NONE, PROTECTED]);
+    // Another thread's release made the page writable, and has not come to this range yet.
+    // SAFETY: this memory's.
+    unsafe { libc::mprotect(m.page(0), page(), RW) };
+    failing(Fail::Whole, PROT_READ, || ranges[1].hand_over());
+    assert_eq!(ranges.map(|r| r.state(0)), [NONE; 2]);
+    assert!(m.writable(0));
+    pn_mem_dirty_remove(other, size);
+    pn_mem_dirty_remove(first, half);
+}
+
+#[test]
+fn a_release_ends_at_the_last_page_there_is() {
+    let m = Memory::pool(4);
+    m.protect(0, 4);
+    // What a fault computes from the start of one pool and the end of another in the same slot.
+    m.range().release(1, usize::MAX >> 12, None);
+    assert_eq!(m.states(), [PROTECTED, NONE, NONE, NONE]);
+    Range::default().release(0, usize::MAX >> 12, None);
 }
 
 #[test]
