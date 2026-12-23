@@ -82,7 +82,7 @@ impl Room {
 }
 
 impl Tex {
-    fn scratch(&self, bytes: usize, align: u64) -> Option<PnVkbKeptMemory> {
+    pub(super) fn scratch(&self, bytes: usize, align: u64) -> Option<PnVkbKeptMemory> {
         let mut out = PnVkbKeptMemory {
             buffer: 0,
             offset: 0,
@@ -106,7 +106,13 @@ impl Tex {
     }
 
     /// Records copies from `buffer` into the image.
-    fn copy_in(&self, cmd: Handle, buffer: u64, im: &PnTexImg, regions: &[BufferImageCopy]) {
+    pub(super) fn copy_in(
+        &self,
+        cmd: Handle,
+        buffer: u64,
+        im: &PnTexImg,
+        regions: &[BufferImageCopy],
+    ) {
         // SAFETY: the command buffer being recorded; the regions lie in the buffer and in the image, which is in the general
         // layout.
         unsafe {

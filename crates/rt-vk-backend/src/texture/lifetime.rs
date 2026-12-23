@@ -135,7 +135,7 @@ impl Tex {
     }
 
     /// Lets go of a reference to `im`; with the last one it goes, and with a level child its reference on its parent.
-    unsafe fn unref(&self, c: *mut PnTexCache, mut im: *mut PnTexImg) {
+    pub(super) unsafe fn unref(&self, c: *mut PnTexCache, mut im: *mut PnTexImg) {
         loop {
             // SAFETY: as the methods say; it is there until the fence below.
             let image = unsafe { &mut *im };

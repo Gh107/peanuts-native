@@ -82,7 +82,7 @@ typedef struct vka_img {
 } vka_img;
 static pthread_mutex_t g_tmu = PTHREAD_MUTEX_INITIALIZER;
 static vka_img *g_live[64]; static int g_nlive;
-static int img_pool_dead(vka_img *im) { return im->pool_dead; }
+static int pn_vkb_tex_pool_gone(vka_img *im) { return im->pool_dead; }
 static void pn_vkb_tex_unhold(vka_img *im) { if (im->holds > 0) im->holds--; }
 static void pn_vkb_tex_unref(vka_img *im) { im->refs--; }
 static uint64_t g_frame, g_fence_last, g_fence_queued, g_now; static int g_ok = 1, g_hung, g_barriers;

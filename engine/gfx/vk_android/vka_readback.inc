@@ -195,7 +195,7 @@ static vka_img *rb_pick(rb_slot *s, VkImage *img, int *scaled, int *later) {
     for (int i = 0; i < g_nlive; i++) {
         vka_img *o = g_live[i]; uint64_t a = (uint64_t)(uintptr_t)o->mem;
         if (rq->addr ? a != rq->addr : ((uint32_t)o->d.width != rq->width || (uint32_t)o->d.height != rq->height)) continue;
-        if (!a || !o->img || o->linger || img_pool_dead(o)) continue;   // no storage to name it by, or no texture of the game's names it any more
+        if (!a || !o->img || o->linger || pn_vkb_tex_pool_gone(o)) continue;   // no storage to name it by, or no texture of the game's names it any more
         if (n == VKA_RB_MAX_CAND) { over = 1; break; }
         uint64_t gen; settled[n] = (uint8_t)rb_settled_locked(o, q, &gen);
         // Its format class: of the view the game last drew it through when it is a colour target (textures of an sRGB and a linear format over one storage share

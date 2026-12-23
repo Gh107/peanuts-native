@@ -1,5 +1,5 @@
-// whether 2D_ARRAY / SPARSE plain-pool mip copies are mirrored (whether those textures are tracked: crates/rt-texture src/content.rs; vka_tex.c first_mode,
-// mirror_mip_storage, vka_tex_mirror_mip), free of Vulkan so the host unit test (engine/host/tests/t_android_sparse_plain.c) can check it.
+// Whether 2D_ARRAY and SPARSE plain-pool textures are tracked and their mip copies mirrored, as the profile says: vka_tex.c first_mode and vka_tex_mirror_mip hand it to
+// crates/rt-texture src/content.rs and crates/rt-vk-backend src/texture/cpu_writes.rs. Free of Vulkan so engine/host/tests/t_android_sparse_plain.c can check it.
 #ifndef VKA_SPARSE_PLAIN_H
 #define VKA_SPARSE_PLAIN_H
 
@@ -9,17 +9,5 @@ enum { VKA_SPARSE_PLAIN_UNSET = 0, VKA_SPARSE_PLAIN_ON = 1, VKA_SPARSE_PLAIN_OFF
 // The default DM_VK_SPARSE_PLAIN_ALL falls back to (a set DM_VK_SPARSE_PLAIN_ALL=0 / 1 wins over it): on unless the profile says off.
 static inline int sparse_plain_all_default(unsigned profile) {
     return profile != VKA_SPARSE_PLAIN_OFF ? 1 : 0;
-}
-
-// Whether a texture target may have its CopyTextureToTexture mip copy mirrored into guest storage (mirror_mip_storage).
-// all_on == 0: 2D textures only. all_on != 0 (the default): 2D_ARRAY textures as well (per layer).
-static inline int sparse_plain_mirror_target(int is_2d, int is_2d_array, int all_on) {
-    return is_2d || (all_on && is_2d_array) ? 1 : 0;
-}
-
-// Whether an empty SPARSE plain-pool destination qualifies for mip-copy mirroring without tex_flush_upload (vka_tex_mirror_mip).
-// all_on == 0: off (requires registration or prior storage tracking, as before 0.1.11). all_on != 0 (the default): enabled while track_on is set.
-static inline int sparse_plain_mirror_dst(int sparse, int track_on, int all_on) {
-    return all_on && sparse && track_on ? 1 : 0;
 }
 #endif

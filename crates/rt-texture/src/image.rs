@@ -255,6 +255,14 @@ pub struct PnTexImg {
 }
 
 impl PnTexImg {
+    /// The samples of a pixel as the game sees them.
+    pub fn game_samples(&self) -> u32 {
+        match self.d.samples {
+            n @ 2.. => n as u32,
+            _ => self.samples,
+        }
+    }
+
     /// Takes the `VkImage` of `n`, an image just made for the same texture, with all that is so of a `VkImage`: its memory, how
     /// it was created, its size and levels, and what it was measured to be. `n` gets this one's, to be destroyed with it, and
     /// counts no bytes any more; what this one counted is returned.

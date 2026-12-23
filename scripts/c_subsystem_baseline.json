@@ -240,8 +240,8 @@
     "engine/gfx/vk_android/vka_shlib.h": 38,
     "engine/gfx/vk_android/vka_skipwarn.h": 46,
     "engine/gfx/vk_android/vka_sparse.c": 337,
-    "engine/gfx/vk_android/vka_sparse_plain.h": 25,
-    "engine/gfx/vk_android/vka_tex.c": 4014,
+    "engine/gfx/vk_android/vka_sparse_plain.h": 13,
+    "engine/gfx/vk_android/vka_tex.c": 3644,
     "engine/gfx/vk_android/vka_tf.c": 313,
     "engine/gfx/vk_android/vka_tf.h": 23,
     "engine/gfx/vk_android/vka_treg.h": {
@@ -471,7 +471,7 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/tests/t_android_skipwarn.c": 67,
-    "engine/host/tests/t_android_sparse_plain.c": 36,
+    "engine/host/tests/t_android_sparse_plain.c": 18,
     "engine/host/tests/t_android_t2tpath.c": 40,
     "engine/host/tests/t_android_texcontent.c": 47,
     "engine/host/tests/t_android_texfollow.c": 134,

@@ -18,7 +18,13 @@ static struct {
 #define DM_GAME_TEX_DIRTY_UPLOAD (asked.key_dirty)
 #define DM_GAME_TEX_FLUSH_UPLOAD (asked.key_flush)
 #define DM_GAME_SPARSE_PLAIN_ALL 0
+#ifdef NEW
+#define g_tf_n pn_vkb_tex_cache.follow_counts
+#define pn_vkb_tex_gpu_at(mem) (asked.image_at != 0)
+#define pn_vkb_tex_gpu_over(mem, n) (asked.image_over != 0)
+#else
 static uint64_t g_tf_n[PN_TF_N];
+#endif
 static uint8_t storage[4 * 4096] __attribute__((aligned(4096)));
 static uint64_t dm_guest_unmapped(uintptr_t a, uint64_t n) {
     uint64_t k = 0;

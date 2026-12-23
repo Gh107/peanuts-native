@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Region-write queue, alignment validator, coalescer, and prepare-time texel-overlap tracker
-//! for `WriteTexels` (`gpb_tex_write_region` and `vka_tex_prepare` in `vka_tex.c`).
+//! for `WriteTexels` (`rt-vk-backend` `texture/cpu_writes.rs`).
 //!
 //! Ownership & locking: [`PnTexRwQueue`] stores mutable state inside `UnsafeCell<RwInner>`.
-//! The caller mutates it exclusively under its own lock (`g_tmu` in `vka_tex.c`), so no
+//! The caller mutates it exclusively under its own lock (the texture cache's), so no
 //! internal mutex is used and lock-order inversions cannot occur.
 
+use crate::image::PnTexImg;
+use crate::upload::is_decoded;
 use core::cell::UnsafeCell;
 use std::collections::{HashMap, HashSet};
 
@@ -21,7 +23,6 @@ pub const RW_COALESCE_MIN: u32 = 64;
 pub const RW_COALESCE_MAX: u32 = 2048;
 
 /// Inputs for validating and queuing a `WriteTexels` region write.
-#[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PnRwValidateIn {
     pub storage_size: u64,
@@ -53,12 +54,53 @@ pub struct PnRwValidateIn {
     pub is_bcn_decoded: bool,
 }
 
-/// Result of `pn_tex_rw_push`.
+impl PnRwValidateIn {
+    /// `WriteTexels` into the texture of `im`: the level and the first layer, the region's corner and size in texels, and the
+    /// bytes from one row and one slice of its source to the next (0 = tightly packed).
+    pub fn new(
+        im: &PnTexImg,
+        [level, layer0]: [u32; 2],
+        [x, y, zoffset]: [i32; 3],
+        [w, h, depth]: [i32; 3],
+        [src_row, src_img]: [usize; 2],
+    ) -> Self {
+        PnRwValidateIn {
+            storage_size: im.L.size,
+            src_row,
+            src_img,
+            level,
+            layer0,
+            im_w: im.w,
+            im_h: im.h,
+            im_levels: im.levels,
+            im_layers: im.layers,
+            x,
+            y,
+            zoffset,
+            w,
+            h,
+            depth,
+            im_rw_pend: im.rw_pend,
+            fmt_kind: im.f.kind,
+            bw: im.f.bw,
+            bh: im.f.bh,
+            bpb: im.f.bpb,
+            is_zshare: im.m.z != 0,
+            is_video: im.is_video != 0,
+            is_child: !im.par.is_null(),
+            has_base: im.base != 0,
+            is_rsc: im.rsc != 0,
+            astc_transcode: im.astc_transcode != 0,
+            is_bcn_decoded: is_decoded(&im.d, &im.f),
+        }
+    }
+}
+
+/// Result of [`PnTexRwQueue::push`].
 ///
 /// When `fallback_whole` is true, the queue has already cancelled all pending entries
 /// for `owner_key` and (when distinct) `im_key`, and reports the exact counts so the
 /// caller can zero `rw_pend` and release the corresponding references.
-#[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PnRwPushResult {
     pub enqueued: u32,
@@ -69,10 +111,9 @@ pub struct PnRwPushResult {
     pub zero_size: bool,
 }
 
-/// One queued region write yielded by `pn_tex_rw_drain_next`.
+/// One queued region write yielded by [`PnTexRwQueue::drain_next`].
 ///
-/// `data_ptr` remains valid until `pn_tex_rw_drain_end` is called.
-#[repr(C)]
+/// `data_ptr` remains valid until [`PnTexRwQueue::drain_end`] is called.
 #[derive(Debug, Clone, Copy)]
 pub struct PnRwDrainItem {
     pub idx: usize,
@@ -361,7 +402,7 @@ impl RwInner {
 
 /// Queue of pending `WriteTexels` region writes plus prepare-time texel-overlap tracker.
 ///
-/// The caller must serialize all access externally (under `g_tmu` in `vka_tex.c`).
+/// The caller must serialize all access externally (under the texture cache's lock).
 pub struct PnTexRwQueue {
     inner: UnsafeCell<RwInner>,
 }

@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Unit and FFI tests for region_writes (WriteTexels queue, validator, coalescer, overlap tracker).
+// Unit tests for region_writes (WriteTexels queue, validator, coalescer, overlap tracker).
 
-use rt_texture::{
-    PnRwDrainItem, PnRwPushResult, PnRwValidateIn, PnTexRwQueue, RW_SMALL, coalesce_limit,
-    pn_tex_rw_cancel, pn_tex_rw_coalesce_limit, pn_tex_rw_drain_barrier, pn_tex_rw_drain_begin,
-    pn_tex_rw_drain_end, pn_tex_rw_drain_next, pn_tex_rw_drain_note_copied, pn_tex_rw_free,
-    pn_tex_rw_has_pending, pn_tex_rw_len, pn_tex_rw_new, pn_tex_rw_push,
-};
+use rt_texture::{PnRwPushResult, PnRwValidateIn, PnTexRwQueue, RW_SMALL, coalesce_limit};
 
 fn base_in(w: i32, h: i32) -> PnRwValidateIn {
     PnRwValidateIn {
@@ -106,8 +101,6 @@ fn coalesce_limit_clamps_64_to_2048() {
     assert_eq!(coalesce_limit(32 << 20), 2048);
     assert_eq!(coalesce_limit(85 << 20), 2048);
     assert_eq!(coalesce_limit(u64::MAX), 2048);
-    assert_eq!(pn_tex_rw_coalesce_limit(2 << 20), 128);
-    assert_eq!(pn_tex_rw_coalesce_limit(100 << 20), 2048);
 }
 
 #[test]
@@ -818,52 +811,4 @@ fn push_and_cancel_are_noops_while_draining_and_pending_counts_stay_in_sync() {
     assert_eq!(r.enqueued, 5);
     assert_eq!(unsafe { q.cancel(700) }, 5);
     assert_eq!(unsafe { q.len() }, 0);
-}
-
-#[test]
-fn ffi_abi_and_null_safety() {
-    let null = core::ptr::null_mut::<PnTexRwQueue>();
-    let null_c = core::ptr::null::<PnTexRwQueue>();
-    unsafe {
-        pn_tex_rw_free(null);
-        assert_eq!(pn_tex_rw_len(null_c), 0);
-        assert_eq!(pn_tex_rw_cancel(null, 1), 0);
-        assert!(!pn_tex_rw_has_pending(null_c, 1, 0, 0, false));
-        pn_tex_rw_drain_begin(null);
-        let mut item = PnRwDrainItem::default();
-        assert!(!pn_tex_rw_drain_next(null, &mut item));
-        pn_tex_rw_drain_note_copied(null, 0);
-        pn_tex_rw_drain_barrier(null);
-        pn_tex_rw_drain_end(null);
-
-        let r = pn_tex_rw_push(null, 1, 1, core::ptr::null(), core::ptr::null(), 0);
-        assert_eq!(r, PnRwPushResult::default());
-    }
-
-    let q = pn_tex_rw_new();
-    assert!(!q.is_null());
-    let src = [9u8; 4];
-    let inp = base_in(1, 1);
-    unsafe {
-        assert_eq!(
-            pn_tex_rw_push(q, 5, 5, core::ptr::null(), src.as_ptr(), src.len()),
-            PnRwPushResult::default()
-        );
-        let r = pn_tex_rw_push(q, 5, 5, &inp, src.as_ptr(), src.len());
-        assert_eq!(r.enqueued, 1);
-        assert_eq!(pn_tex_rw_len(q), 1);
-        assert!(pn_tex_rw_has_pending(q, 5, 0, 0, false));
-        pn_tex_rw_drain_begin(q);
-        assert!(!pn_tex_rw_drain_next(q, core::ptr::null_mut()));
-        let mut it = PnRwDrainItem::default();
-        assert!(pn_tex_rw_drain_next(q, &mut it));
-        assert_eq!(it.im_key, 5);
-        assert_eq!(it.data_len, 4);
-        assert!(!it.overlaps_prev);
-        pn_tex_rw_drain_note_copied(q, it.idx);
-        assert!(!pn_tex_rw_drain_next(q, &mut it));
-        pn_tex_rw_drain_end(q);
-        assert_eq!(pn_tex_rw_len(q), 0);
-        pn_tex_rw_free(q);
-    }
 }

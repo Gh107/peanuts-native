@@ -55,7 +55,7 @@ class Replay(unittest.TestCase):
         self.assertEqual(src.count('tex_sparse_plain_all_on()'), 2)
         self.assertIn('.sparse_plain_track = TEX_CFG_BOOL(tex.sparse_plain_track, 1), .sparse_plain_all = tex_sparse_plain_all_on(),', src)
         mirror = src[re.search(r'(?m)^\w.*\bvka_tex_mirror_mip\(.*\{', src).start():]
-        self.assertIn('int sp_all = tex_sparse_plain_all_on();', mirror[:mirror.index('\n}\n')])
+        self.assertIn('int all = tex_sparse_plain_all_on();', mirror[:mirror.index('\n}\n')])
 
     def test_enum_matches_game_py(self):
         h = (ROOT / 'engine/gfx/vk_android/vka_sparse_plain.h').read_text(encoding='utf-8')

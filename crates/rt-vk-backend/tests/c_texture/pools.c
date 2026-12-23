@@ -8,6 +8,9 @@ typedef struct { tex_t t; view_t v; uint8_t has_v, img; uint64_t pgen; } treg_en
 typedef struct { vka_img *im; } smap_ent;
 static treg_ent registered[REGISTERED];
 static vka_img pool_image[REGISTERED];   // of the texture whose serial is its ID + 1; without bytes there is none
+#ifdef NEW
+static int treg_dead(int id, const treg_ent *e) { return 0; }
+#endif
 static const treg_ent *treg_lookup(int id) {
     static const treg_ent empty;
     return id > 0 && id < REGISTERED ? &registered[id] : &empty;

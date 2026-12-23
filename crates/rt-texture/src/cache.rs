@@ -6,16 +6,18 @@
 //!
 //! Not thread-safe: the caller holds the cache's lock, but for the atomics.
 
+use crate::alias_copies::{PN_TEX_ALIAS_COPIES, PnTexAliasCopy};
 use crate::image::PnTexImg;
 use crate::live_images::{PnTexLive, pn_tex_live_del};
 use crate::region_writes::PnTexRwQueue;
 use crate::relist::{PnTexRelist, pn_tex_relist_forget};
 use crate::serial_map::{PnTexMap, PnTexMapEpochs, pn_tex_map_del_im};
-use crate::texfollow::{PnTexGwr, pn_tex_gwr_drop};
+use crate::texfollow::{PN_TF_N, PnTexGwr, pn_tex_gwr_drop};
 use crate::texlimit::PnTexBudget;
 use crate::texown::PnTexOwnMap;
 use crate::writeback::PnTexWbQueue;
-use crate::{pn_tex_hot_remove, pn_tex_rw_cancel, pn_tex_wb_queue_cancel};
+use crate::{pn_tex_hot_remove, pn_tex_wb_queue_cancel};
+use std::alloc::{Layout, alloc, realloc};
 use std::ops::Range;
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed, Ordering::Release};
 
@@ -24,32 +26,6 @@ pub const PN_TEX_LINGERING: usize = 32;
 const LINGER_FRAMES: u64 = 2;
 /// Large images watched for others over their storage.
 pub const PN_TEX_LARGE: usize = 64;
-/// Images that wait for a copy into their block-compressed alias, and the parts of one told apart.
-pub const PN_TEX_ALIAS_COPIES: usize = 64;
-pub const PN_TEX_ALIAS_RECTS: usize = 8;
-
-/// A part of an image that a copy into its alias is due for.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct PnTexAliasRect {
-    pub lv: u32,
-    pub l0: u32,
-    pub nl: u32,
-    pub x: u32,
-    pub y: u32,
-    pub w: u32,
-    pub h: u32,
-}
-
-/// An image that waits for a copy into its alias, with a reference to it; null = taken back. `full`: all of it.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct PnTexAliasCopy {
-    pub im: *mut PnTexImg,
-    pub full: u8,
-    pub nrect: u8,
-    pub r: [PnTexAliasRect; PN_TEX_ALIAS_RECTS],
-}
 
 /// The cache. All zero is the empty one.
 #[repr(C)]
@@ -89,6 +65,9 @@ pub struct PnTexCache {
     pub soft_bytes: u64,
     /// The storage GPU-written images lie over, null = none yet.
     pub followed: *mut PnTexGwr,
+    /// Raised at each GPU write into an image, and how often texture follow decided what (`PN_TF_*`).
+    pub follow_epoch: u64,
+    pub follow_counts: [u64; PN_TF_N],
     /// Images whose storage is to be read again, null = gone meanwhile.
     pub redo: *mut *mut PnTexImg,
     pub n_redo: i32,
@@ -168,6 +147,77 @@ impl PnTexCache {
         }
     }
 
+    /// The storage of `im`, no level child, holds a write: the next submission reads it again, unless the GPU's content wins.
+    /// The list names images, not serials: one that a newer texture of the same storage took over is not found by the serial it
+    /// was made for once the game finalized that, and no write of the CPU's reached it again.
+    ///
+    /// # Safety
+    /// As the methods say.
+    pub unsafe fn read_again(&mut self, im: *mut PnTexImg) {
+        // SAFETY: a valid image.
+        let image = unsafe { &mut *im };
+        if image.gpu_owned != 0 || image.cpu_dirty != 0 {
+            return;
+        }
+        if self.n_redo == self.redo_cap {
+            let cap = if self.redo_cap != 0 {
+                self.redo_cap * 2
+            } else {
+                64
+            };
+            let layout = |n: i32| Layout::array::<*mut PnTexImg>(n as usize);
+            let (Ok(old), Ok(new)) = (layout(self.redo_cap), layout(cap)) else {
+                return;
+            };
+            // SAFETY: a size that is not 0; the list is null or was made here for `redo_cap` places.
+            let list = unsafe {
+                if self.redo.is_null() {
+                    alloc(new)
+                } else {
+                    realloc(self.redo.cast(), old, new.size())
+                }
+            };
+            if list.is_null() {
+                return;
+            }
+            (self.redo, self.redo_cap) = (list.cast(), cap);
+        }
+        image.cpu_dirty = 1;
+        // SAFETY: the list has room for `redo_cap`.
+        unsafe { *self.redo.add(self.n_redo as usize) = im };
+        self.n_redo += 1;
+    }
+
+    /// The queue of the region writes.
+    pub fn regions<'a>(&mut self) -> &'a PnTexRwQueue {
+        if self.region_writes.is_null() {
+            self.region_writes = Box::into_raw(Box::default());
+        }
+        // SAFETY: made above, and never freed.
+        unsafe { &*self.region_writes }
+    }
+
+    /// The GPU writes `im`. `follows`: texture follow is on, and asks for the storage such images lie over.
+    ///
+    /// # Safety
+    /// As the methods say.
+    pub unsafe fn gpu_wrote(&mut self, im: *mut PnTexImg, follows: bool) {
+        // SAFETY: a valid image.
+        let image = unsafe { &mut *im };
+        self.follow_epoch += 1;
+        image.tf_gpu = self.follow_epoch;
+        if image.tf_in != 0 || image.mem.is_null() || image.L.size == 0 || !follows {
+            return;
+        }
+        if self.followed.is_null() {
+            self.followed = Box::into_raw(Box::default());
+        }
+        let at = image.mem.addr() as u64;
+        // SAFETY: made above, or before.
+        let ranges = unsafe { &mut *self.followed };
+        image.tf_in = ranges.add(at, at + image.L.size, im.cast()).into();
+    }
+
     unsafe fn redo_forget(&mut self, im: *mut PnTexImg) {
         if self.n_redo != 0 {
             // SAFETY: the list holds `n_redo` entries.
@@ -194,7 +244,7 @@ impl PnTexCache {
                 (*im).tiled_wb_levels = 0;
             }
             if (*im).rw_pend != 0 {
-                pn_tex_rw_cancel(self.region_writes, im.addr() as u64);
+                self.regions().cancel(im.addr() as u64);
                 (*im).rw_pend = 0;
             }
         }
@@ -323,6 +373,38 @@ mod tests {
         let mut sparse = image(0x1_0000, 0x5000);
         sparse.vpool = std::ptr::without_provenance(1);
         assert_eq!(pages(&c, &sparse), None);
+    }
+
+    #[test]
+    fn a_storage_is_read_again_once() {
+        let mut c = PnTexCache::new();
+        let mut images: Vec<_> = (0..200).map(|_| image(0x1000, 16)).collect();
+        images[7].gpu_owned = 1;
+        for _ in 0..2 {
+            for im in &mut images {
+                // SAFETY: valid images.
+                unsafe { c.read_again(&mut **im) };
+            }
+        }
+        assert_eq!(c.n_redo, 199, "the GPU's stays as it is");
+        let last: *mut _ = &mut *images[199];
+        // SAFETY: the list holds `n_redo` images.
+        assert_eq!(unsafe { *c.redo.add(198) }, last);
+    }
+
+    #[test]
+    fn the_gpus_storage_is_known_while_the_rule_is_on() {
+        let mut c = PnTexCache::new();
+        let mut images: Vec<_> = (0..3).map(|i| image(0x1000 * (i + 1), 0x100)).collect();
+        images[2].mem = std::ptr::null();
+        for (i, im) in images.iter_mut().enumerate() {
+            // SAFETY: valid images.
+            unsafe { c.gpu_wrote(&mut **im, i != 1) };
+            assert_eq!(im.tf_gpu, i as u64 + 1);
+            assert_eq!(im.tf_in != 0, i == 0);
+        }
+        // SAFETY: made by the first write.
+        assert_eq!(unsafe { (*c.followed).len() }, 1);
     }
 
     #[test]

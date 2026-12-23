@@ -1,3 +1,4 @@
 kind	name	function	commit	fate	where	test	why
 function	im_unhold_locked			gone			replaced by the stand-in pn_vkb_tex_unhold
 function	unref_locked			gone			replaced by the stand-in pn_vkb_tex_unref
+function	img_pool_dead			moved	crates/rt-vk-backend/src/texture/follow.rs::pool_gone	tests/test_vk_backend_c_state.py::test_writes_into_textures	

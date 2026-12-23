@@ -1,6 +1,6 @@
 // unit test for engine/gfx/vk_android/vka_sparse_plain.h (profile sparse_plain_all, DM_VK_SPARSE_PLAIN_ALL):
-// all_on=0 (sparse_plain_all off, DM_VK_SPARSE_PLAIN_ALL=0) keeps 2D-only mip mirroring, as before 0.1.11; all_on=1, the default for every game since 0.1.11
-// (a profile without the key), extends it to 2D_ARRAY / SPARSE plain-pool destinations. Which textures are tracked: crates/rt-texture src/content.rs.
+// what it turns on for every game since 0.1.11, and off, is tested where it is decided: crates/rt-texture src/content.rs (which textures are tracked), src/writeback.rs
+// mirror_mip_ok (2D_ARRAY mip copies) and crates/rt-vk-backend tests/c_writes (SPARSE plain-pool destinations).
 #include <stdio.h>
 #include "../../gfx/vk_android/vka_sparse_plain.h"
 
@@ -13,24 +13,6 @@ int main(void) {
     CHECK(sparse_plain_all_default(VKA_SPARSE_PLAIN_ON) == 1, "sparse_plain_all on must stay on");
     CHECK(sparse_plain_all_default(VKA_SPARSE_PLAIN_OFF) == 0, "sparse_plain_all off must turn it off for its game");
     CHECK(VKA_SPARSE_PLAIN_UNSET == 0 && VKA_SPARSE_PLAIN_ON == 1 && VKA_SPARSE_PLAIN_OFF == 2, "the values must match game.py's SPARSE_PLAIN_VALUE");
-    // a profile without the key: a 2D_ARRAY mip copy mirrored, a SPARSE plain destination qualifies
-    CHECK(sparse_plain_mirror_target(0, 1, sparse_plain_all_default(VKA_SPARSE_PLAIN_UNSET)) == 1, "2D_ARRAY mip copy must be mirrorable by default");
-    CHECK(sparse_plain_mirror_dst(1, 1, sparse_plain_all_default(VKA_SPARSE_PLAIN_UNSET)) == 1, "SPARSE plain destination must qualify by default");
-    // sparse_plain_all off: the paths before 0.1.11
-    CHECK(sparse_plain_mirror_target(0, 1, sparse_plain_all_default(VKA_SPARSE_PLAIN_OFF)) == 0, "sparse_plain_all off must keep 2D-only mirroring");
-
-    // sparse_plain_mirror_target(is_2d, is_2d_array, all_on)
-    CHECK(sparse_plain_mirror_target(1, 0, 0) == 1, "2D texture must be mirrorable with sparse_plain_all off");
-    CHECK(sparse_plain_mirror_target(0, 1, 0) == 0, "2D_ARRAY texture must not be mirrored with sparse_plain_all off");
-    CHECK(sparse_plain_mirror_target(0, 1, 1) == 1, "2D_ARRAY texture must be mirrorable with sparse_plain_all on");
-    CHECK(sparse_plain_mirror_target(0, 0, 1) == 0, "other targets (3D/CUBE) must not be mirrored even with sparse_plain_all on");
-
-    // sparse_plain_mirror_dst(sparse, track_on, all_on)
-    CHECK(sparse_plain_mirror_dst(1, 1, 0) == 0, "SPARSE plain destination must not bypass registration with sparse_plain_all off");
-    CHECK(sparse_plain_mirror_dst(1, 1, 1) == 1, "SPARSE plain destination must qualify with sparse_plain_all on");
-    CHECK(sparse_plain_mirror_dst(0, 1, 1) == 0, "non-SPARSE destination must not qualify through sparse_plain_mirror_dst");
-    CHECK(sparse_plain_mirror_dst(1, 0, 1) == 0, "DM_VK_SPARSE_PLAIN_TRACK=0 must disable SPARSE plain destination mirroring");
-
     printf("%s: %s\n", __FILE__, fails ? "FAILED" : "ok");
     return fails != 0;
 }

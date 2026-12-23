@@ -1,2 +1,4 @@
 kind	name	function	commit	fate	where	test	why
 function	sparse_plain_track_format			moved	crates/rt-texture/src/content.rs::sparse_plain	crates/rt-texture/src/content.rs::sparse_textures_in_plain_pools	
+function	sparse_plain_mirror_dst			moved	crates/rt-vk-backend/src/texture/cpu_writes.rs::mirror_mip	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	sparse_plain_mirror_target			moved	crates/rt-texture/src/writeback.rs::mirror_mip_ok	tests/test_vk_backend_c_state.py::test_writes_into_textures	

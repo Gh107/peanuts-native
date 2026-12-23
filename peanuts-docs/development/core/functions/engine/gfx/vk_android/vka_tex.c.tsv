@@ -116,3 +116,28 @@ function	vka_tex_prune_locked			moved	crates/rt-vk-backend/src/texture/limit.rs:
 function	ws_kept			moved	crates/rt-texture/src/census.rs::kept	tests/test_vk_backend_c_state.py::test_image_lifetimes	
 branch	if (pn_mem_sh_tick(TEX_LIVE_BOOL(mem_shadow, 0) || pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime)))	img_limit_update		moved	crates/rt-vk-backend/src/texture/limit.rs::shadow_line	tests/test_vk_backend_c_state.py::test_image_lifetimes	
 branch	else if (color_level >= 0 && color_level < 32 && TEX_LIVE_BOOL(tiled_wb, 1) && tiled_wb_kind(im))	img_written_core		gone			replaced by the same branch with TEX_LIVE_I32(tiled_wb, 1): DM_VK_TILED_WB has a third value
+function	bc_alias_astc_check_locked			moved	crates/rt-vk-backend/src/texture/aliases.rs::uncompress_alias	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	bc_alias_match			moved	crates/rt-texture/src/alias_copies.rs::is_alias	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	bc_sync_flush_locked			moved	crates/rt-vk-backend/src/texture/aliases.rs::copy_aliases	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	bc_sync_kept_locked			moved	crates/rt-vk-backend/src/texture/aliases.rs::is_target	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	bc_sync_queue_locked			moved	crates/rt-vk-backend/src/texture/aliases.rs::alias_due	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	bc_sync_queue_rect_locked			moved	crates/rt-vk-backend/src/texture/aliases.rs::alias_due	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	bc_sync_src_matches_read_locked			moved	crates/rt-vk-backend/src/texture/aliases.rs::alias_is_read	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	bc_sync_src_matches_reads_locked			moved	crates/rt-vk-backend/src/texture/aliases.rs::alias_is_read	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	cpuw_take			moved	crates/rt-vk-backend/src/texture/cpu_writes.rs::written_early	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	gpu_image_over			moved	crates/rt-vk-backend/src/texture/follow.rs::gpu_at	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	img_pool_dead			moved	crates/rt-vk-backend/src/texture/follow.rs::pool_gone	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	mirror_mip_storage			moved	crates/rt-vk-backend/src/texture/cpu_writes.rs::mirrors	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	redo_add_locked			moved	crates/rt-texture/src/cache.rs::read_again	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	rw_cancel_locked			moved	crates/rt-vk-backend/src/texture/cpu_writes.rs::cancel_regions	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	rw_fallback_whole_locked			moved	crates/rt-vk-backend/src/texture/cpu_writes.rs::read_whole	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	rw_get			moved	crates/rt-texture/src/cache.rs::regions	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	rw_init_once			moved	crates/rt-texture/src/cache.rs::regions	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	tf_epoch_cb			moved	crates/rt-vk-backend/src/texture/follow.rs::gpu_over	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	tf_gpu_over			moved	crates/rt-vk-backend/src/texture/follow.rs::gpu_over	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	tf_gpu_wrote_locked			moved	crates/rt-vk-backend/src/texture/follow.rs::follow_gpu_wrote	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	tf_img_mode0			moved	crates/rt-vk-backend/src/texture/cpu_writes.rs::cpu_written	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	tf_img_untracked			moved	crates/rt-vk-backend/src/texture/cpu_writes.rs::write_region	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	tf_mark_mode0			moved	crates/rt-vk-backend/src/texture/cpu_writes.rs::written_early	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	tf_skip_locked			moved	crates/rt-vk-backend/src/texture/follow.rs::follow_ends	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+branch	if (top->tf && DM_GAME_TEX_FLUSH_UPLOAD)	gpb_tex_flushed		moved	crates/rt-vk-backend/src/texture/cpu_writes.rs::flushed	tests/test_vk_backend_c_state.py::test_writes_into_textures	

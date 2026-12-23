@@ -237,7 +237,8 @@ static vka_img *live_first(const uint8_t *mem, int *k), *live_next(const vka_img
 #define img_evict_locked pn_vkb_tex_evict
 #define linger_take pn_vkb_tex_linger_take
 #define linger_prune_locked pn_vkb_tex_linger_prune
-#define cancel_region_writes(im) rw_cancel_locked(im)
+#define cancel_region_writes(im) do {} while (0)   // (none wait here: tests/c_writes)
+#define redo_add_locked pn_vkb_tex_read_again
 #define prune_now(urgent) pn_vkb_tex_prune(urgent)
 static int mem_lifetime(void) { return profile.mem_lifetime; }
 static void log_said(const char *line) { log_line("%s", line); }

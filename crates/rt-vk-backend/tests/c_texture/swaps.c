@@ -8,6 +8,8 @@
 #define g_img_lim g_tc.budget.limit
 #define g_soft_bytes g_tc.soft_bytes
 #define img_destroy pn_vkb_tex_image_destroy
+#define pn_vkb_tex_read_again redo_add_locked
+#define pn_vkb_tex_pool_gone img_pool_dead
 #else
 static _Atomic uint32_t g_tgen;
 static uint64_t g_soft_n, g_soft_bytes, g_img_lim;

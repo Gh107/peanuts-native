@@ -2390,6 +2390,30 @@ typedef struct PnVkbUploadHost {
 } PnVkbUploadHost;
 
 /**
+ * What a write into a texture's storage asks the replay for.
+ */
+typedef struct PnVkbWriteHost {
+    /**
+     * Whether a sampled texture is registered as `id` whose storage starts at `mem` and whose pool is still there; its
+     * serial.
+     */
+    int (*registered)(int id, const void *mem, uint64_t *serial);
+    /**
+     * Makes an image whose BCn blocks are encoded as ASTC an uncompressed one, with its content in `cmd` when the GPU wrote
+     * it; whether it is one now.
+     */
+    int (*uncompress)(vka_img *im, void *cmd);
+    /**
+     * How many pages of these bytes the game has not mapped.
+     */
+    uint64_t (*unmapped)(size_t addr, size_t len);
+    /**
+     * The pages of `len` bytes at `addr` are about to be written.
+     */
+    void (*prepare)(void *addr, size_t len);
+} PnVkbWriteHost;
+
+/**
  * What an image's end asks the replay for.
  */
 typedef struct PnVkbLifetimeHost {
@@ -2587,6 +2611,7 @@ typedef struct PnVkbTexHost {
     void (*pipeline_changed)(void);
     struct PnVkbImageHost images;
     struct PnVkbUploadHost upload;
+    struct PnVkbWriteHost writes;
     struct PnVkbLifetimeHost lifetime;
     struct PnVkbLimitHost limit;
 } PnVkbTexHost;
@@ -2759,6 +2784,56 @@ typedef struct PnVkbAstcDispatch {
      */
     bool barrier;
 } PnVkbAstcDispatch;
+
+/**
+ * `WriteTexels` wrote a region of a texture, and no other bytes of its storage.
+ */
+typedef struct PnVkbRegionWrite {
+    uint64_t serial;
+    uint32_t level;
+    uint32_t layer;
+    /**
+     * The region's corner and size, in texels, and its texels: bytes from one row and one slice to the next, 0 = none
+     * between them.
+     */
+    int32_t at[3];
+    int32_t extent[3];
+    const uint8_t *texels;
+    size_t row;
+    size_t image;
+} PnVkbRegionWrite;
+
+/**
+ * What [`pn_vkb_tex_region_writes`] recorded.
+ */
+typedef struct PnVkbRegionCopies {
+    uint32_t regions;
+    uint64_t bytes;
+} PnVkbRegionCopies;
+
+/**
+ * A level the game copied from one texture into another on the GPU.
+ */
+typedef struct PnVkbMipCopy {
+    PnTexStored from;
+    PnTexStored to;
+    const void *from_pool;
+    const void *to_pool;
+    /**
+     * The game's flushes of the destination are looked for.
+     */
+    bool to_registered;
+    /**
+     * Layers and sparse textures of plain pools, too (`DM_VK_SPARSE_PLAIN_ALL`: Unreal's landscape height maps), and the latter follow their storage
+     * (`DM_VK_SPARSE_PLAIN_TRACK`).
+     */
+    bool all_layers;
+    bool sparse_follows;
+    /**
+     * What the GPU is yet to write into guest memory.
+     */
+    PnTexGw *gpu_writes;
+} PnVkbMipCopy;
 
 /**
  * What the rules ask about a texture's storage: each with the `storage` given beside it, and at most once.
@@ -4438,6 +4513,50 @@ bool pn_vkb_tex_init(const struct PnVkbTexHost *host,
                      const struct PnVkbTexDevice *dev);
 
 /**
+ * The GPU wrote `im`, an uncompressed image: `part` of it, null = all. A copy into its block-compressed aliases is due.
+ *
+ * # Safety
+ * `im` is a valid image, `part` null or a part of it; the caller holds the cache's lock.
+ */
+void pn_vkb_tex_alias_due(vka_img *im,
+                          const PnTexAliasRect *part);
+
+/**
+ * `im` is new: what the GPU wrote before into the uncompressed images over its storage goes into it, when it is their
+ * block-compressed alias.
+ *
+ * # Safety
+ * `im` is a valid image; the caller holds the cache's lock.
+ */
+void pn_vkb_tex_alias_made(vka_img *im);
+
+/**
+ * Whether one of the `n` sampled textures `ids` is a block-compressed alias of an image that waits for its copy. The images
+ * of the `n_targets` colour targets of the open pass do not count.
+ *
+ * # Safety
+ * `ids` and `targets` point to that many; the caller holds the cache's lock and no pool goes meanwhile.
+ */
+bool pn_vkb_tex_alias_waits(const int *ids,
+                            int n,
+                            vka_img *const *targets,
+                            int n_targets);
+
+/**
+ * Records into `cmd` the copies into block-compressed aliases that wait: those the `n` textures `ids` read, but for the
+ * colour targets; or all of them, with no `ids`. `site`: who asks, for the log.
+ *
+ * # Safety
+ * As for [`pn_vkb_tex_alias_waits`]; `cmd` is null or being recorded outside a render pass; `site` is a text.
+ */
+void pn_vkb_tex_alias_copy(void *cmd,
+                           const int *ids,
+                           int n,
+                           vka_img *const *targets,
+                           int n_targets,
+                           const char *site);
+
+/**
  * Whether BCn textures can be encoded on the GPU: makes the pipeline this device uses if none is made yet. Any thread.
  */
 bool pn_vkb_astc_ready(void);
@@ -4552,6 +4671,63 @@ void pn_vkb_tex_keep_demoted(const vka_img *im,
                              const char *why);
 
 /**
+ * The storage of `im`, or of the image whose levels it is, holds a write that the image is to take in: the next submission
+ * uploads it, unless the GPU wrote the image.
+ *
+ * # Safety
+ * `im` is null or a valid image; the caller holds the cache's lock.
+ */
+void pn_vkb_tex_read_again(vka_img *im);
+
+/**
+ * The CPU wrote the storage of the texture `serial`.
+ *
+ * # Safety
+ * The caller holds the cache's lock.
+ */
+void pn_vkb_tex_cpu_written(uint64_t serial);
+
+/**
+ * The game flushed the CPU's writes to the storage of `t`, and texture follow is on. As [`pn_vkb_tex_cpu_written`], but a
+ * texture whose image is the GPU's, or over whose storage a GPU-written image lies, stays as it is: the flush published
+ * bytes beside its content. `key`: the profile's `tex_flush_upload` is set, and the rule stands in for it.
+ *
+ * # Safety
+ * `t` points to a texture; the caller holds the cache's lock.
+ */
+void pn_vkb_tex_flushed(const PnNvnTexture *t,
+                        bool key);
+
+/**
+ * `WriteTexels` wrote a region: it waits for the next submission, which copies it into the image alone, or uploads all of
+ * the storage when the image cannot take it or too many wait.
+ *
+ * # Safety
+ * `w` points to a write whose texels can be read; the caller holds the cache's lock.
+ */
+void pn_vkb_tex_write_region(const struct PnVkbRegionWrite *w);
+
+/**
+ * Records the region writes that wait into `cmd`. `uploaded`: whole images were uploaded in it just before.
+ *
+ * # Safety
+ * `cmd` is being recorded, outside a render pass; the caller holds the cache's lock and no pool goes meanwhile.
+ */
+struct PnVkbRegionCopies pn_vkb_tex_region_writes(void *cmd,
+                                                  bool uploaded);
+
+/**
+ * The GPU copied a level of `from` into `to`: into the storage of `to` as well, when both follow theirs. False: it is not
+ * there, and the content of `to` is the GPU's alone.
+ *
+ * # Safety
+ * `m` says what was copied, between these valid images; the caller holds the cache's lock and no pool goes meanwhile.
+ */
+bool pn_vkb_tex_mirror_mip(const struct PnVkbMipCopy *m,
+                           vka_img *from,
+                           vka_img *to);
+
+/**
  * What the image of `u` holds at first. `counts`: texture follow's counters (`PN_TF_N` of them).
  *
  * # Safety
@@ -4563,6 +4739,47 @@ PnTexFirst pn_vkb_tex_first_use(const PnTexFirstUse *u,
                                 const struct PnVkbTexStorage *of,
                                 void *storage,
                                 uint64_t *counts);
+
+/**
+ * Whether the pool `im` was made in was finalized: its storage is not to be read again.
+ *
+ * # Safety
+ * `im` is a valid image. The caller holds the cache's lock, and keeps the pools from here until it has read the storage.
+ */
+bool pn_vkb_tex_pool_gone(vka_img *im);
+
+/**
+ * Whether an image the GPU wrote starts at `mem`.
+ *
+ * # Safety
+ * The caller holds the cache's lock.
+ */
+bool pn_vkb_tex_gpu_at(const uint8_t *mem);
+
+/**
+ * Whether an image the GPU wrote lies over the `n` bytes at `mem`.
+ *
+ * # Safety
+ * The caller holds the cache's lock.
+ */
+bool pn_vkb_tex_gpu_over(const uint8_t *mem, uint64_t n);
+
+/**
+ * The GPU writes `im`: its storage's range is one of the GPU's from now on.
+ *
+ * # Safety
+ * `im` is a valid image; the caller holds the cache's lock.
+ */
+void pn_vkb_tex_follow_gpu_wrote(vka_img *im);
+
+/**
+ * The CPU wrote the storage of `im`, which follows it by the rule. True: it is not uploaded, for the GPU wrote over the
+ * storage since, and follows no more.
+ *
+ * # Safety
+ * As for [`pn_vkb_tex_follow_gpu_wrote`].
+ */
+bool pn_vkb_tex_follow_ends(vka_img *im);
 
 /**
  * What `NVNformat` `nvn` is on this device into `out`; 0 = nothing (logged once per format). Any thread.

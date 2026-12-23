@@ -12,9 +12,9 @@ use rt_texture::{
     PnB2tMirrorIn, PnB2tMirrorPlan, PnB2tSkipReason, PnLinearWbRun, PnMirrorMipIn,
     PnTiledWbGroupPlan, PnTiledWbKindIn, PnTiledWbLevelIn, PnTiledWbLevelPlan, PnTiledWbPlanIn,
     PnTiledWbPlanOut, img_wb_kind, linear_wb_split, mirror_mip_ok, plan_b2t_mirror, plan_tiled_wb,
-    pn_tex_b2t_mirror_plan, pn_tex_img_wb_kind, pn_tex_linear_wb_split, pn_tex_mirror_mip_ok,
-    pn_tex_tiled_wb_kind, pn_tex_tiled_wb_plan, pn_tex_wb_free, pn_tex_wb_new,
-    pn_tex_wb_queue_cancel, pn_tex_wb_queue_drain, pn_tex_wb_queue_push, tiled_wb_kind,
+    pn_tex_b2t_mirror_plan, pn_tex_img_wb_kind, pn_tex_linear_wb_split, pn_tex_tiled_wb_kind,
+    pn_tex_tiled_wb_plan, pn_tex_wb_free, pn_tex_wb_new, pn_tex_wb_queue_cancel,
+    pn_tex_wb_queue_drain, pn_tex_wb_queue_push, tiled_wb_kind,
 };
 
 #[test]
@@ -905,10 +905,6 @@ fn ffi_null_safety() {
             ),
             -1
         );
-
-        let mut la0 = 99u32;
-        let mut nz = 99u32;
-        assert!(!pn_tex_mirror_mip_ok(core::ptr::null(), &mut la0, &mut nz));
     }
 }
 
