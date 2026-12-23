@@ -8,8 +8,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 JAVA = REPO / 'app/src/main/java/dev/peanuts'
 KILL = 'killProcess(android.os.Process.myPid())'
-# The player's stops in the game process: the in-game menu, the side panel, the mods restart, the end notice, the adb control.
-STOPS = ['app/InGamePanel.java', 'app/SidePanel.java', 'app/ModsPanel.java', 'app/GameActivity.java', 'ctl/GameLink.java']
+# The player's stops in the game process: the in-game menu, the mods restart, the end notice, the adb control.
+STOPS = ['app/InGamePanel.java', 'app/ModsPanel.java', 'app/GameActivity.java', 'ctl/GameLink.java']
 
 # What the stop calls in the host, the one without a lock first
 HOST = (('pn_compile_ended', 'crates/rt-pso/src/compile_guard.rs'), ('pn_guard_stop', 'crates/rt-gpu-hal/src/guard.rs'))

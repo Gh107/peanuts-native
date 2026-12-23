@@ -416,13 +416,14 @@ class CtlTest(unittest.TestCase):
         self.assertEqual(self.set('display', 'zoom', own=True), 'bad bad_value')
 
     def test_play_driver_notice_wiring(self):
-        """-e driver_notice accept skips the driver notices for one start: Ctl.play sets it only around its own Up.launch (a later start, after the shader update,
-        sees them), MainActivity.start reads it once before both notices, and nothing else in the launcher sets it"""
+        """-e driver_notice accept skips the driver notices for one start: Ctl.watchPlay sets it only around a step of that play (Up.launch, or the rest of it
+        after a shader job: deferPlay), MainActivity.start reads it once before both notices, and nothing else in the launcher sets it"""
         ctl = (CTL / 'Ctl.java').read_text(encoding='utf-8')
         main = (REPO / 'app/src/main/java/dev/peanuts/app/MainActivity.java').read_text(encoding='utf-8')
-        body = ctl[ctl.index('private static void play('):]; body = body[:body.index('\n    }')]
-        self.assertIn('driverNotice = "accept".equalsIgnoreCase(r.str("driver_notice"));', body)
-        on, call, off = body.index('driverNotice = "accept"'), body.index('Up.launch(a, g.raw)'), body.index('driverNotice = false;')
+        self.assertIn('watchPlay(new Pending(r, res), () -> Up.launch(a, g.raw));', ctl)
+        body = ctl[ctl.index('private static void watchPlay('):]; body = body[:body.index('\n    }')]
+        self.assertIn('driverNotice = "accept".equalsIgnoreCase(p.r.str("driver_notice"));', body)
+        on, call, off = body.index('driverNotice = "accept"'), body.index('step.run()'), body.index('driverNotice = false;')
         self.assertLess(on, call); self.assertLess(call, off)
         self.assertIn('} finally {\n            driverNotice = false;', body, 'cleared also when the launch throws')
         start = main[main.index('    private void start(Game g) {'):]; start = start[:start.index('\n    }')]
