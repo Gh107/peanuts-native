@@ -37,7 +37,7 @@ typedef struct { int sType; const VkPresentTimesInfoGOOGLE *pNext; unsigned wait
     const int *pWaitSemaphores; unsigned swapchainCount; const int *pSwapchains; const uint32_t *pImageIndices; } VkPresentInfoKHR;
 static struct { int q, qmu, display_timing; } V = {1, 1, 1};
 static struct { int fence; } g_fr[1];
-static int g_sdone[1], g_swap, g_swap_mailbox, g_fg_on, g_fg_n, fg_grid_on;
+static int g_sdone[1], g_swap, g_swap_mailbox, g_fg_on, g_fg_n, fg_grid_on, present_deadline_on = 1;
 #define PRES_LIVE_BOOL(field, def) (field##_on)
 static int present_grid_on(void) { return 1; }
 static int present_trace_on(void) { return 0; }
@@ -99,7 +99,7 @@ uint64_t pn_sched_panel_meter_next(PnPanelGrid *g, uint64_t anchor, uint64_t r, 
 /* the learned lead: crates/rt-scheduler/tests/meter_lead_tests.rs. Here: frame generation's images are planned with it and noted with their desired time */
 static uint64_t noted;
 uint64_t pn_sched_meter_lead(PnMeterLead *l, uint64_t reported, uint64_t r) { (void)r; return l->lead = reported; }
-void pn_sched_meter_queued(PnMeterLead *l, uint64_t desired) { (void)l; noted = desired; }
+void pn_sched_meter_queued(PnMeterLead *l, uint64_t desired, uint64_t now) { (void)l; assert(now == test_now); noted = desired; }
 static struct { VkResult (*vkQueueSubmit)(int, int, const void *, int);
     VkResult (*vkQueuePresentKHR)(int, const VkPresentInfoKHR *); } vk = {submit, present};
 typedef struct { double period, hold; uint64_t ticket; } item;

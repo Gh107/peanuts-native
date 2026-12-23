@@ -496,6 +496,10 @@ typedef struct PnMeterImage {
      * The lead it was planned with.
      */
     uint64_t lead;
+    /**
+     * When it was queued.
+     */
+    uint64_t queued;
 } PnMeterImage;
 
 /**
@@ -517,7 +521,16 @@ typedef struct PnMeterLead {
     uint32_t good;
     uint32_t run;
     /**
-     * Images in a row shown two refreshes or more late.
+     * The first and the last image of the GPU's present spike, by their desired times.
+     */
+    uint64_t spike_from;
+    uint64_t spike_last;
+    /**
+     * The newest actual present time.
+     */
+    uint64_t shown;
+    /**
+     * Images in a row shown as by a display at half its rate.
      */
     uint32_t behind;
     /**
@@ -659,6 +672,10 @@ typedef struct PnPanelGrid {
      * Frame generation: images in a row that were due a refresh or more later than needed.
      */
     uint32_t ahead;
+    /**
+     * Frame generation: the chain started over at an image of this game frame.
+     */
+    bool restarted;
 } PnPanelGrid;
 
 /**
@@ -971,16 +988,18 @@ uint64_t pn_sched_meter_lead(struct PnMeterLead *l,
                              uint64_t r);
 
 /**
- * Note an image about to be queued with the desired present time `desired`.
+ * Note an image about to be queued at `now` with the desired present time `desired`.
  *
  * # Safety
  * `l` must be null or point to a valid, writable [`PnMeterLead`].
  */
-void pn_sched_meter_queued(struct PnMeterLead *l, uint64_t desired);
+void pn_sched_meter_queued(struct PnMeterLead *l, uint64_t desired, uint64_t now);
 
 /**
- * Take the actual present time of the image queued with `desired`. Present times come in the
- * order of the images, so one queued before it without a present time was dropped.
+ * Take the actual present time of the image queued with `desired`, with the driver's
+ * `earliestPresentTime` and `presentMargin` (negative as two's complement). Present times come in
+ * the order of the images, so one queued before it without a present time was dropped. An `actual`
+ * of `0` is a time Android could not tell and says nothing.
  *
  * Returns how long, in ns, the caller pauses before it queues the next image, to end a display at
  * half its rate; `0` almost always.
@@ -988,7 +1007,11 @@ void pn_sched_meter_queued(struct PnMeterLead *l, uint64_t desired);
  * # Safety
  * `l` must be null or point to a valid, writable [`PnMeterLead`].
  */
-uint64_t pn_sched_meter_shown(struct PnMeterLead *l, uint64_t desired, uint64_t actual);
+uint64_t pn_sched_meter_shown(struct PnMeterLead *l,
+                              uint64_t desired,
+                              uint64_t actual,
+                              uint64_t earliest,
+                              uint64_t margin);
 
 /**
  * Convert a present period (seconds) to a 60 Hz vsync interval (`1..=PN_PACE_MAX_ITV`),
@@ -1209,7 +1232,8 @@ uint64_t pn_sched_panel_grid_next_deadline(struct PnPanelGrid *g,
  * In no other case do two images get the same refresh.
  *
  * Sets `*late` (when non-null) to `1` if the chain missed its deadline or ran more than eight
- * holds ahead and restarted at the first refresh the compositor can still reach. Returns `0`
+ * holds ahead and restarted at the first refresh the compositor can still reach, once per game
+ * frame however many of its images did: the caller counts game frames. Returns `0`
  * and clears the chain without a measured refresh (`anchor` or `r` is `0`), without a period,
  * or when `g` is null.
  *
