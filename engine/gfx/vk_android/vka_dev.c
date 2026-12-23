@@ -95,7 +95,6 @@ static uint32_t read_ram_total_mb(void) {
     uint64_t kb = pn_hal_memory_sample(false).total >> 10;
     return kb ? (uint32_t)((kb + 512) >> 10) : 8192u;
 }
-
 static void *completion_main(void *arg);
 static void tl_host_init(void);   // "Host-signalled timelines" below
 static VkSemaphore g_cuts;   // the timeline the parts in front of a frame's tail signal (vka_submit_part)
