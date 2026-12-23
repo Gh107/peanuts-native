@@ -2,12 +2,15 @@
 # Copyright (C) 2026 davdxpx
 """The shader libraries the harness plays (generate.py): the repository's own test modules, each under several keys with other flags, binding
 records and variants, so that every rewrite of the replay meets modules it changes, leaves alone and refuses."""
+import os
 import re
 import struct
 import zlib
 from pathlib import Path
+from random import Random
+from types import SimpleNamespace
 
-ARRAYS = ('engine/host/tests/t_android_spvpatch.c', 'engine/host/tests/t_android_dynsrc.c', 'engine/host/tests/memu/memu_fixtures.h',
+ARRAYS = ('engine/host/tests/t_android_spvpatch.c', 'crates/rt-pso/tests/dyn_handles_tests.rs', 'engine/host/tests/memu/memu_fixtures.h',
           'engine/gfx/vk_android/vka_selftest_spv.h')
 MODELS = {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 5267: 6, 5268: 7, 5364: 6, 5365: 7}   # ExecutionModel -> DMSH_VK_STAGE_*
 CBUF, DRVCB, SBUF, SBUF_UBO, UBO_PTR, TEX, TBUF, IMG, SAMP, SAMP_TEX, SAMP_ID = 1, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13
@@ -20,7 +23,7 @@ def modules(root: Path) -> list[tuple[str, list[int]]]:
     out = []
     for path in ARRAYS:
         text = re.sub(r'//[^\n]*', '', (root / path).read_text(encoding='utf-8'))
-        for name, body in re.findall(r'static const uint32_t (\w+)\[\d*\] = \{([^{}]*)\};', text):
+        for name, body in re.findall(r'const (?:uint32_t )?(\w+)(?:\[\d*\]|: \[u32; \d+\]) = [{[]([^{}\[\]]*)[}\]];', text):
             words = [int(w, 0) for w in re.findall(r'0x[0-9a-fA-F]+|\b\d+\b', body)]
             if words and words[0] == 0x07230203:
                 out.append((name, words))
@@ -56,6 +59,137 @@ def small() -> list[tuple[str, list[int]]]:
                  (248, 7), (252,), (248, 9), (207, 4, 10, 8), (62, 20, 10), (253,), (56,))
     return [('GS_WRITES', writes(())), ('GS_WRITES_TWICE', writes(((16, 1, 0, 2),))), ('CS_TEXEL_ATOMICS', texels), ('MESH_LANE_CONSTANTS', lanes), ('FS_DUAL', outputs(())),
             ('FS_DUAL_INDEXED', outputs(((71, 21, 32, 1),))), ('FS_EARLY_KILL', kill)]
+
+
+def handle_program(r: Random) -> list[int]:
+    """Handles of c2 (and a few that are not) reach an array of textures through moves, selects, phis and registers: half of them in blocks
+    with any branches, half in nested conditions and loops, whose few conditions decide which stores a read can meet"""
+    main, c2, other, textures, samplers, std, integer, boolean, void, function, pointer = range(1, 12)
+    registers, numbers = (12, 13, 14), {n: 20 + i for i, n in enumerate((0, 1, 2, 3, 4, 7, 17, 18, 24, 30, 150, 0xfffff, 31))}
+    labels = [60 + i for i in range(r.randint(1, 9))]
+    ids = iter(range(100, 100000))
+    values, conditions, code = [numbers[31]], [boolean], []
+
+    def value(op: int, *operands: int) -> int:
+        code.append((op, integer, v := next(ids), *operands))
+        values.append(v)
+        return v
+
+    def any_value() -> int:
+        return r.choice(values[-6:])
+
+    def instruction() -> None:
+        kind = r.choices(range(11), (30, 2, 18, 6, 4, 9, 4, 11, 13, 11, 4))[0]
+        if kind == 0:
+            row = numbers[r.choice((2, 7, 17, 24, 30))] if r.random() < 0.97 else r.choice((numbers[18], numbers[150], numbers[1], any_value()))
+            code.append((r.choice((65, 66)), pointer, at := next(ids), c2, numbers[0 if r.random() < 0.99 else 1], row, numbers[r.choice((0, 2) if r.random() < 0.97 else (1, 3, 4))]))
+            value(61, at)
+        elif kind == 1:
+            code.append((65, pointer, at := next(ids), other, numbers[0], numbers[2], numbers[0]))
+            value(61, at)
+        elif kind == 2: value(r.choice((197, 198, 199, 194, 195, 196, 128) if r.random() < 0.98 else (130, 132)), any_value(), any_value())
+        elif kind == 3: value(r.choice((124, 113, 114, 83)), any_value())
+        elif kind == 4: value(r.choice((201, 202)), any_value(), numbers[0], numbers[7])
+        elif kind == 5:
+            code.append((r.choice((170, 171, 177, 186)), boolean, c := next(ids), any_value(), any_value()))
+            conditions.append(c)
+        elif kind == 6:
+            code.append((168, boolean, c := next(ids), r.choice(conditions)))
+            conditions.append(c)
+        elif kind == 7: value(169, r.choice(conditions), any_value(), any_value())
+        elif kind == 8: code.append((62, r.choice(registers), any_value()))
+        elif kind == 9: value(61, r.choice(registers))
+        else: value(12, std, r.choice((38, 39, 41, 42) if r.random() < 0.95 else (8, 37)), any_value(), numbers[31])
+
+    def condition() -> int:
+        if len(conditions) < 3 or r.random() < 0.15:
+            code.append((170, boolean, c := next(ids), numbers[1], numbers[2]))
+            conditions.append(c)
+        if r.random() < 0.25:
+            code.append((168, boolean, c := next(ids), r.choice(conditions[1:])))
+            conditions.append(c)
+        return r.choice(conditions[1:])
+
+    def handle(good: bool) -> int:
+        code.append((65, pointer, at := next(ids), c2 if good else other, numbers[0], numbers[24], numbers[0]))
+        return value(61, at)
+
+    def read() -> None:
+        v = value(61, registers[0])
+        if r.random() < 0.3: v = value(169, condition(), v, handle(r.random() < 0.7))
+        code.append((65, pointer, next(ids), textures, v))
+
+    def nested(depth: int) -> None:
+        for _ in range(r.randint(1, 3)):
+            kind = r.random()
+            if kind < 0.3: code.append((62, registers[0], handle(r.random() < 0.6)))
+            elif kind < 0.4: read()
+            elif depth and kind < 0.85:
+                c, yes, no, after = condition(), next(ids), next(ids), next(ids)
+                both = r.random() < 0.5
+                code.append((250, c, yes, no if both else after))
+                sides = []
+                for label in (yes, no)[:1 + both]:
+                    code.append((248, label))
+                    nested(depth - 1)
+                    sides += [handle(r.random() < 0.7), [x[1] for x in code if x[0] == 248][-1]]   # (the block the side ends in)
+                    code.append((249, after))
+                code.append((248, after))
+                if both and r.random() < 0.3:
+                    v = value(245, *sides)
+                    code.append((62, registers[0], v))
+            elif depth:
+                head, after = next(ids), next(ids)
+                code.extend(((249, head), (248, head)))
+                nested(depth - 1)
+                code.extend(((250, condition(), *r.sample((head, after), 2)), (248, after)))
+
+    if r.random() < 0.5:
+        code += [(248, labels[0]), *((59, pointer, v, 7) for v in registers), (62, registers[0], numbers[0])]
+        nested(3)
+        c, yes, after = condition(), next(ids), next(ids)
+        code += [(250, c, yes, after), (248, yes)]
+        read()
+        code += [(249, after), (248, after), (253,)]
+        labels = []
+    for at, label in enumerate(labels):
+        code.append((248, label))
+        if not at: code += [(59, pointer, v, 7) for v in registers]
+        elif r.random() < 0.3: value(245, *(x for _ in range(r.randint(1, 3)) for x in (any_value(), r.choice(labels[:at + 1]))))
+        for _ in range(r.randint(0, 6)): instruction()
+        if at == len(labels) - 1 or r.random() < 0.2:
+            code.append((65, pointer, next(ids), textures if r.random() < 0.9 else samplers, any_value()))
+        later = labels[at + 1:] or [label]
+        if r.random() < 0.15: later = labels
+        way = r.random()
+        if at == len(labels) - 1 and way < 0.8 or way < 0.05: code.append((253,))
+        elif way < 0.5: code.append((249, later[0]))
+        elif way < 0.95: code += [(247, r.choice(later), 0), (250, r.choice(conditions), r.choice(later), r.choice(later))]
+        else: code.append((251, any_value(), r.choice(later), 0, r.choice(later), 1, r.choice(later)))
+    places = [x for v, b in ((c2, 13), (other, 12), (textures, 5), (samplers, 6)) for x in ((71, v, 34, 0), (71, v, 33, b))]
+    return spirv(next(ids), (17, 1), (11, std, 0x4c534c47, 0x6474732e, 0x3035342e, 0), (14, 0, 1), (15, 0, main, MAIN, 0), *places, (19, void), (33, function, void),
+                 (21, integer, 32, 0), (20, boolean), (32, pointer, 7, integer), *((43, integer, v, n) for n, v in numbers.items()), (59, pointer, c2, 2), (59, pointer, other, 2),
+                 (59, pointer, textures, 0), (59, pointer, samplers, 0), (54, void, main, 0, function), *code, (56,))
+
+
+def handle_modules(root: Path) -> list[tuple[str, list[int], object]]:
+    """Modules with arrays of dynamic texture handles: made ones, and the repository's with a few operands exchanged"""
+    r, out = Random(1), []
+    binds = [(5, 4, 32, 5), (6, 0, 32, 0), (12, 6, 1, 0), (13, 6, 1, 0)]
+    for i in range(2400):
+        takes = [b for b in binds if b[0] == 5 or r.random() < 0.95]
+        out.append((f'DS_MADE{i}', handle_program(r), SimpleNamespace(stage=0, caps=set(), local=(1, 1, 1), outs=[], ins=[], binds=takes)))
+    for name, words in modules(root):
+        if not name.startswith('DS_'): continue
+        body = [at for at in range(5, len(words)) if words[at] == 5 << 16 | 54][0]
+        for i in range(60):
+            other, at = list(words), body
+            while at < len(words):
+                n = words[at] >> 16
+                if n > 1 and r.random() < 0.06: other[at + r.randrange(1, n)] = r.randrange(1, words[3])
+                at += n
+            out.append((f'{name}_{i}', other, Module(words)))
+    return out
 
 
 class Module:
@@ -130,7 +264,7 @@ def records(name: str, m: Module, take: int) -> list[bytes]:
 
 
 def library(root: Path, chain: bytes, vk_chain: bytes, game: bytes, abi: bytes, part: int = 0) -> bytes:
-    """part 0: the game's; 1: a mod's, whose keys the game's lacks (and a few it has)"""
+    """part 0: the game's; 1: a mod's, whose keys the game's lacks (and a few it has); 2: the handle modules"""
     entries, binds, mods, blob = [], [], [], bytearray()
 
     def module(data: bytes, variant: int, codec: int = 0, size: int | None = None) -> None:
@@ -162,7 +296,9 @@ def library(root: Path, chain: bytes, vk_chain: bytes, game: bytes, abi: bytes, 
         entries.append((key, struct.pack('<QQBBHIIHH3HBBIIIIII', key, 0, m.stage, len(mods) - first, flags, first, first_bind, len(binds) - first_bind, types,
                                          *(min(x, 0xffff) for x in m.local), outs, outs & 0x55 if take == 2 else 0, 0, at, len(c1), ins, 0, 0)))
 
-    for at, (name, words) in enumerate(modules(root)):
+    for name, words, m in handle_modules(root) if part == 2 else ():
+        entry(name, words, m, 0)
+    for at, (name, words) in enumerate(modules(root) if part < 2 else ()):
         m = Module(words)
         for take in range(10):
             if (part == 1) == (take == 9 or at % 7 == 3) or (part == 1 and take == 0):
@@ -179,3 +315,36 @@ def library(root: Path, chain: bytes, vk_chain: bytes, game: bytes, abi: bytes, 
         out += b''.join(r[1] if isinstance(r, tuple) else r for r in rows)
         out += bytes(-len(out) % 16)
     return bytes(out + blob)
+
+
+def changed(lib: bytes, **fields: bytes) -> bytes:
+    """lib with other fields in its header"""
+    out = bytearray(lib)
+    for name, value in fields.items():
+        at, size = {'chain': (8, 16), 'vk_chain': (24, 16), 'game': (40, 16), 'align': (114, 2), 'abi': (116, 12)}[name]
+        out[at:at + size] = value.ljust(size, b'\0')
+    return bytes(out)
+
+
+def packs(to: Path, lib: bytes, vk_chain: str) -> None:
+    """Pack folders whose shaders are this version's, another's, or none the replay can read (the scenes of inputs.c)"""
+    other, none = {'vk_chain': b'older'}, {'vk_chain': b'older', 'abi': b''}
+    near, far, unknown = ({**other, 'abi': a} for a in (b'3d4e8bb1e1e8', b'674db0a4ff79', b'0123456789ab'))
+    for pack, versions in {
+        'own': {vk_chain: ({}, 1)},
+        'same': {'a': (other, 100), 'b': ({**other, 'chain': b'another'}, 300), 'c': (other, 200), 'd': ({'game': b'OTHER'}, 900)},
+        'compatible': {'a': (near, 100), 'b': (far, 200), 'c': (none, 900)},
+        'both': {'a': (far, 900), 'b': (other, 100)},
+        'unnamed': {vk_chain: ({'game': b'OTHER'}, 900), 'a': (none, 100), 'b': (none, 200)},
+        'unknown': {'a': (unknown, 100)},
+        'cut': {vk_chain: (None, 900), 'a': (other, 100)},
+        'empty': {},
+    }.items():
+        shaders = to / pack / 'shaders'
+        (shaders / 'v-nothing').mkdir(parents=True)
+        (shaders / 'notes').mkdir()
+        for version, (fields, time) in versions.items():
+            file = shaders / f'v-{version}' / 'dmsh_vk.lib'
+            file.parent.mkdir()
+            file.write_bytes(lib[:100] if fields is None else changed(lib, **fields))
+            os.utime(file, (time, time))

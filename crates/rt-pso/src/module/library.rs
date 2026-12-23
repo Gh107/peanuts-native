@@ -7,11 +7,24 @@ use crate::shader_library::{View, pn_shlib_decode, pn_shlib_module};
 use std::ffi::{CStr, c_char};
 
 /// DMSH_VK_STAGE_*
+pub const TCS: u8 = 1;
+pub const TES: u8 = 2;
 pub const GS: u8 = 3;
 pub const FS: u8 = 4;
 pub const CS: u8 = 5;
 pub const TS: u8 = 6;
 pub const MS: u8 = 7;
+/// Their names in the log.
+pub const STAGES: [&str; 8] = [
+    "vertex",
+    "tess control",
+    "tess evaluation",
+    "geometry",
+    "fragment",
+    "compute",
+    "task",
+    "mesh",
+];
 /// Bindings a stage has in set 0 (DMSH_VK_STAGE_BINDINGS).
 pub const STAGE_BINDINGS: u32 = 64;
 pub const SET_DRAW: u8 = 0;
@@ -27,6 +40,9 @@ pub const SHUFFLE_LDS: i32 = 4;
 pub const CENTROID_INPUT: i32 = 5;
 
 /// DMSH_VK_F_*
+pub const F_NV_PASSTHROUGH: u16 = 16;
+pub const F_NV_VIEWPORT: u16 = 32;
+pub const F_INTERLOCK: u16 = 64;
 pub const F_SUBGROUP: u16 = 4;
 pub const F_MESH_PRIM: u16 = 8192;
 
@@ -40,7 +56,10 @@ pub const SAMP_TEX: u8 = 12;
 pub const SAMP_ID: u8 = 13;
 pub const TEX_UBO: u8 = 14;
 pub const SAMP_UBO: u8 = 15;
+pub const TEX_DYN: u8 = 23;
+pub const SAMP_DYN: u8 = 24;
 pub const IMG_UBO: u8 = 25;
+pub const UNKNOWN: u8 = 255;
 
 /// DMSH_VK_BF_*
 pub const RW: u8 = 1;

@@ -57,3 +57,10 @@ function	sh_pin_slot			moved	crates/rt-pso/src/module/kept.rs::hold	crates/rt-ps
 function	vka_shader_addr64_hook			moved	crates/rt-vk-backend/src/pipeline/driver.rs::pn_vkb_modules_install	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
 function	vka_shader_pfb_hook			moved	crates/rt-vk-backend/src/pipeline/driver.rs::pn_vkb_modules_install	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
 function	vka_shader_relay_init			moved	crates/rt-vk-backend/src/pipeline/driver.rs::pn_vkb_modules_install	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	dyn_refusal			moved	crates/rt-pso/src/played.rs::handles	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	mod_libs_load			moved	crates/rt-pso/src/played.rs::mods	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	refusal			moved	crates/rt-pso/src/played.rs::refusal	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+branch	if (!vka_shlib_open(L, p, DMSH_CHAIN, DMSH_VK_CHAIN, DM_GAME_ID, DMSH_VK_ABI, err, sizeof err))	mod_libs_load		moved	crates/rt-pso/src/played.rs::mods	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+branch	if (SHADER_CFG_GET(shlib_check, false))	lib_load		gone			replaced by the same check in lib_load (vka_shader.c), once the library is open and no lock is held
+branch	if (mode < 3 && vka_shlib_open(&g_lib, best, DMSH_CHAIN, DMSH_VK_CHAIN, DM_GAME_ID, DMSH_VK_ABI, err, sizeof err))	lib_load		moved	crates/rt-pso/src/played.rs::choose	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+branch	else if (mode == 3 && vka_shlib_open(&g_lib, best, NULL, NULL, DM_GAME_ID, NULL, err, sizeof err))	lib_load		moved	crates/rt-pso/src/played.rs::choose	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	

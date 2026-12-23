@@ -11,7 +11,7 @@ static uint32_t below(uint32_t n) { return rnd() % n; }
 static int one_in(uint32_t n) { return !below(n); }
 static uint32_t some(uint32_t bits) { return rnd() & rnd() & bits; }
 
-static vka_shlib game, mods;   // the harness' own views of the libraries, to walk their keys
+static vka_shlib game, mods, reads;   // the harness' own views of the libraries, to walk their keys
 static uint64_t key_of(const vka_shlib *L) { return L->ent[below(L->h->entry_count)].key; }
 static uint64_t any_key(void) { return key_of(one_in(6) ? &mods : &game); }
 
@@ -128,10 +128,7 @@ static void programs(uint32_t serial) {
     said("by keys %d", vka_shaders_by_keys(md, p.nstage, sh));
     if (one_in(3)) gpb_prog_release(&p);
 }
-static void play(uint32_t at) {
-    rng = at * 0x9E3779B97F4A7C15 + 1;
-    sum = 0xcbf29ce484222325;
-    device(at); switches();
+static void opened(void) {
     int has_int64 = (int)below(2);
 #ifdef NEW
     vka_shader_open(has_int64);
@@ -139,12 +136,47 @@ static void play(uint32_t at) {
     vka_shader_addr64_hook(has_int64); vka_shader_pfb_hook(); vka_shader_relay_init();
 #endif
     said("library %016llx differs %u, %d compute shaders", (unsigned long long)vka_shader_lib_id(), vka_shader_lib_differs(), vka_shader_lib_stage_keys(DMSH_VK_STAGE_CS, NULL, 0));
+}
+static void has(uint64_t key) {
+    said("has %016llx: %d, %016llx, form %d", (unsigned long long)key, vka_shader_lib_has(key), (unsigned long long)vka_shader_content(key), vka_shader_memu_key(key));
+}
+// Where the library comes from: the pack folder, DM_VK_SHLIB, DM_VK_SHLIB_MODS, the device's storage buffer alignment
+#define EIGHT "1.lib:1.lib:1.lib:1.lib:1.lib:1.lib:1.lib:1.lib"
+static const struct { const char *pack, *file, *mods; uint32_t align; } scenes[] = {
+    {"packs/own", NULL, NULL, 64}, {"packs/own", "", "", 16}, {"packs/own", NULL, "no.lib::other.lib:aligned.lib:1.lib", 32}, {"packs/own", NULL, EIGHT ":0.lib:0.lib", 64},
+    {"packs/own", NULL, "1.lib", 48}, {"packs/same", NULL, "1.lib", 64}, {"packs/compatible", NULL, "1.lib", 64}, {"packs/both", NULL, NULL, 64}, {"packs/unnamed", NULL, "1.lib", 64},
+    {"packs/unknown", NULL, NULL, 64}, {"packs/cut", NULL, NULL, 64}, {"packs/empty", NULL, "1.lib", 64}, {"packs/none", NULL, NULL, 64}, {"", NULL, NULL, 64}, {NULL, NULL, NULL, 64},
+    {"packs/own", "no.lib", NULL, 64}, {"packs/own", "other.lib", "1.lib", 64}, {"packs/own", "packs/both/shaders/v-a/dmsh_vk.lib", NULL, 64},
+};
+static void play_pack(uint32_t at) {
+    rng = at * 0x9E3779B97F4A7C15 + 1;
+    sum = 0xcbf29ce484222325;
+    device(at); switches();
+    uint32_t scene = at % (sizeof scenes / sizeof scenes[0]);
+    pack = scenes[scene].pack; str_lib = scenes[scene].file; str_mods = scenes[scene].mods; V.sb_align = scenes[scene].align;
+    if (!one_in(8)) cfg.shader.tex_dyn = -1;
+    said("path before %s", vka_shader_lib_path());
+    opened();
+    if (vka_shader_lib_id()) said("path %s", vka_shader_lib_path());
+    for (int i = 0; i < 150; i++) {
+        uint64_t key = one_in(9) ? any_key() : key_of(&reads);
+        has(key);
+        vka_shader *s = vka_shader_by_key(key);
+        if (s) state(s);
+        if (i == 70) vka_shader_lib_advise_drop();
+    }
+    said("handles %u %u", vka_shader_dyn_count(1), vka_shader_dyn_count(0));
+}
+static void play(uint32_t at) {
+    rng = at * 0x9E3779B97F4A7C15 + 1;
+    sum = 0xcbf29ce484222325;
+    device(at); switches(); opened();
     for (int i = 0; i < 9; i++) said("pin %d: %u", i, vka_shader_sg_pin(i));
     vka_shader *made[96];
     int n = 0;
     for (int i = 0; i < 96; i++) {
         uint64_t key = one_in(40) ? rnd() : any_key();
-        said("has %016llx: %d, %016llx, form %d", (unsigned long long)key, vka_shader_lib_has(key), (unsigned long long)vka_shader_content(key), vka_shader_memu_key(key));
+        has(key);
         vka_shader *s = vka_shader_by_key(key);
         if (!s) continue;
         state(s);
@@ -168,20 +200,21 @@ static void play(uint32_t at) {
     said("counts %u %u, formats %u, handles %u %u, scale %u %u %u", floats, refused, vka_shader_imgdecl_count(), vka_shader_dyn_count(1), vka_shader_dyn_count(0), vka_rs_sh[0], vka_rs_sh[1], vka_rs_sh[2]);
 }
 
-// inputs LIBRARY MOD_LIBRARY FIRST LAST: a line per configuration, or with TRACE its events
+// inputs LIBRARY MOD_LIBRARY HANDLES FIRST LAST: a line per configuration, or with TRACE its events
 int main(int argc, char **argv) {
     char err[256];
-    if (argc != 5 || !vka_shlib_open(&game, argv[1], NULL, NULL, NULL, NULL, err, sizeof err)
-        || !vka_shlib_open(&mods, argv[2], NULL, NULL, NULL, NULL, err, sizeof err)) { fprintf(stderr, "no library: %s\n", argc == 5 ? err : ""); return 2; }
+    if (argc != 6 || !vka_shlib_open(&game, argv[1], NULL, NULL, NULL, NULL, err, sizeof err)
+        || !vka_shlib_open(&mods, argv[2], NULL, NULL, NULL, NULL, err, sizeof err) || !vka_shlib_open(&reads, argv[3], NULL, NULL, NULL, NULL, err, sizeof err)) { fprintf(stderr, "no library: %s\n", argc == 6 ? err : ""); return 2; }
     str_lib = argv[1];
     snprintf(g_profile.id, sizeof g_profile.id, "%s", "HARNESS");
     trace = getenv("TRACE") != NULL;
-    for (uint32_t at = (uint32_t)atoi(argv[3]); at < (uint32_t)atoi(argv[4]); at++) {
+    for (uint32_t at = (uint32_t)atoi(argv[4]); at < (uint32_t)atoi(argv[5]); at++) {
         fflush(stdout);
         pid_t child = fork();
         if (!child) {
             str_mods = at % 3 ? argv[2] : NULL;
-            play(at);
+            if (at < 210) play(at);
+            else play_pack(at);
             printf("%u %lu %016llx\n", at, events, (unsigned long long)sum);
             fflush(stdout);
             _exit(0);

@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	expect			gone			replaced by crates/rt-pso/tests/dyn_handles_tests.rs
+function	main			gone			replaced by crates/rt-pso/tests/dyn_handles_tests.rs

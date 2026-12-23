@@ -140,7 +140,7 @@ typedef struct {
     int demote;      // shaderDemoteToHelperInvocation (Vulkan 1.3): early OpKill lowering (vka_shader.c)
     int vin_scaled_cvt;   // integers read as float (NVN *_UI2F / *_I2F) fetched as integers and converted in the vertex shader, not through USCALED / SSCALED (DM_VK_VIN_SCALED_CVT)
     int vstores, fstores;   // vertexPipelineStoresAndAtomics, fragmentStoresAndAtomics: texture-use feedback of the pool (vka_tex_desc.c "Texture pool reads") writes from those stages
-    // NVN2 task and mesh programs (VK_EXT_mesh_shader: mesh = meshShader, task = taskShader too; DM_VK_MESH=0 leaves it off): their shaders are refused without it (vka_shader.c refusal)
+    // NVN2 task and mesh programs (VK_EXT_mesh_shader: mesh = meshShader, task = taskShader too; DM_VK_MESH=0 leaves it off): their shaders are refused without it (rt-pso/src/played.rs)
     // and their draws skipped. mesh_inv / task_inv: the largest workgroup (maxMeshWorkGroupInvocations / maxTaskWorkGroupInvocations); mesh_out_v / mesh_out_p: the most vertices /
     // primitives a mesh workgroup may output; task_payload: maxTaskPayloadSize; task_groups / mesh_groups: maxTaskWorkGroupCount[0] / maxMeshWorkGroupCount[0] (a draw's count)
     int mesh, task; uint32_t mesh_inv, task_inv, mesh_out_v, mesh_out_p, task_payload, task_groups, mesh_groups;
@@ -685,7 +685,7 @@ unsigned vka_shader_lib_differs(void);   // what the loaded library's modules do
 int vka_shader_lib_has(uint64_t key);       // key is an entry of the game's library
 int vka_shader_lib_stage_keys(int stage, uint64_t *out, int max);   // the library's keys of one stage (count; -1 no library)
 unsigned vka_shader_imgdecl_count(void);   // shaders made so far that declare a shader image's format (vka_shader.c; the ctl stats line)
-unsigned vka_shader_dyn_count(int proven);   // shaders with dynamic texture handle arrays made so far: 1 proven to read them from c2's tables, 0 not (vka_shader.c; the ctl stats line)
+unsigned vka_shader_dyn_count(int proven);   // shaders with dynamic texture handle arrays made so far: 1 proven to read them from c2's tables, 0 not (rt-pso/src/played.rs; the ctl stats line)
 unsigned vka_draw_imgdecl_fallbacks(void);   // shader image bindings whose declared-format view could not be made and took the texture's own (vka_draw.c; the ctl stats line)
 void vka_shader_imgfloat_counts(unsigned *made, unsigned *refused);   // compute modules whose integer storage images were made float images, and refusals (vka_shader.c; the ctl stats line)
 int vka_shader_memu_key(uint64_t key);      // key is no library entry but a task / mesh shader's compute form or vertex shader (vka_memu.h VKA_MEMU_KEY_*: a run through compute)

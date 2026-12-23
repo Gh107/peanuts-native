@@ -26,8 +26,7 @@ checks; code with no tests yet: C code gets a C unit test in its own `tests/` fo
   `if __name__ == '__main__': unittest.main()`, or CI runs none of its tests. Every failure here fails the pull request.
 - **`packer/tests/` is held against the merge-base**: `scripts/pr_checks.sh` fails a pull request only on a failure its base does
   not have (the ten that read the large tables also run on their own, in `.github/workflows/peanuts.yml`). Of the C tests, CI runs the importer's, the CTGP library's through `tests/test_ctgp_cups_local.py`, and some host tests that
-  Python tests here build and run (`test_address_space.py` runs `t_guest_layout.c`, `test_tex_dyn_slots.py` runs
-  `t_android_dynsrc.c`, and others); run the others yourself and say so in the pull request.
+  Python tests here build and run (`test_address_space.py` runs `t_guest_layout.c`, and others); run the others yourself and say so in the pull request.
 - **A test that reads a game's large tables** calls `tables.need()`, which skips it when the store lacks them, and fails it
   with `PN_TABLES_REQUIRED=1`, as CI sets it. Run `python3 scripts/tables.py get` first
   ([tables.md](../peanuts-docs/development/tables.md#tests)).

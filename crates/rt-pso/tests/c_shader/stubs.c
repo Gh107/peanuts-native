@@ -85,7 +85,8 @@ uint32_t vka_bindless_tex_slots(void) { return pool_ready ? pool_slots : 0; }
 unsigned vka_tex_pfb_flags(void) { return pool_flags; }
 uint32_t vka_rs_q = VKRS_ONE;
 _Atomic uint32_t vka_rs_sh[3];
-const char *dm_module_dir(void) { return "/nowhere"; }
+static const char *pack = "/nowhere";
+const char *dm_module_dir(void) { return pack; }
 uint64_t now_ns(void) { static uint64_t t; return t += 1000; }
 vka_shader *vka_memu_by_key(uint64_t key) { (void)key; return NULL; }
 int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out) { (void)sh; (void)compute; memset(out, 0, sizeof *out); return 1; }

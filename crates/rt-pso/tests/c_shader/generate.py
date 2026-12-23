@@ -13,7 +13,6 @@ history, cargo, and gcc or clang on x86_64 Linux (CC names another one).
   --trace N               print the events of configuration N instead"""
 import argparse
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -21,13 +20,14 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from library import library
+from library import changed, library, packs
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 BASE = '2c71c53df2'
 VKA = 'engine/gfx/vk_android'
-CONFIGURATIONS = 210
+CONFIGURATIONS = 210 + 72   # inputs.c: devices and switches, then pack folders
+CHAIN, VK_CHAIN, GAME, ABI = 'chain', 'vk-chain', 'HARNESS', 'harness-abi1'   # a new version of the chains changes no sum
 DEFINES = ('__ANDROID__=1', '_GNU_SOURCE', 'DM_NUP_ZSTD', 'PN_HAS_RT_CONFIG=1', 'PN_HAS_RT_GPU_HAL=1', 'PN_HAS_RT_MEMORY=1', 'PN_HAS_RT_SCHEDULER=1')
 INCLUDES = ('crates/desktop-host/include', 'engine/peanuts/profile', 'engine/include', 'engine/gfx/nvn/include', 'third_party/vulkan-headers/include',
             'engine/host', VKA, 'engine/gfx/nvn')
@@ -41,25 +41,28 @@ def unpacked(to: Path) -> Path:
     return to
 
 
-def text_of(header: str, name: str) -> bytes:
-    return re.search(rf'#define {name} "([^"]*)"', header).group(1).encode()
-
-
 def run(tree: Path, lib: Path, tmp: Path, trace: int | None, new: bool = False) -> str:
     shutil.copy(tree / 'engine/peanuts/profile/game_profile_generic.h', tmp / 'game_profile.h')
+    (tmp / 'nvn').mkdir()
+    (tmp / 'nvn/dmsh_chain.h').write_text(f'#undef DMSH_CHAIN\n#define DMSH_CHAIN "{CHAIN}"\n')
+    (tmp / 'nvn/dmsh_chain_vk.h').write_text(f'#undef DMSH_VK_CHAIN\n#undef DMSH_VK_ABI\n#define DMSH_VK_CHAIN "{VK_CHAIN}"\n#define DMSH_VK_ABI "{ABI}"\n')
+    (tmp / 'vk').mkdir()
+    shutil.copy(tree / VKA / 'vka_shader.c', tmp / 'vk')   # (beside those headers)
     source, exe = tmp / 'shader.c', tmp / 'shader'
-    source.write_text('#define NEW 1\n' * new + ''.join(f'#include "{p}"\n' for p in (HERE / 'stubs.c', tree / VKA / 'vka_shader.c', HERE / 'inputs.c')), encoding='utf-8')
+    source.write_text('#define NEW 1\n' * new + ''.join(f'#include "{p}"\n' for p in (HERE / 'stubs.c', tmp / 'vk/vka_shader.c', HERE / 'inputs.c')), encoding='utf-8')
     subprocess.run([os.environ.get('CC', 'cc'), '-w', '-O1', '-g', '-std=gnu11', '-funsigned-char', '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections',
                     '-include', 'stdbool.h', '-include', str(tree / 'crates/desktop-host/include/desktop_compat.h'), f'-I{tmp}',
                     *(f'-D{d}' for d in DEFINES), *(f'-I{tree / i}' for i in INCLUDES), str(source), str(tree / VKA / 'vka_memu_spv.c'), str(tree / VKA / 'vka_bind.c'),
                     str(tree / VKA / 'vka_tf.c'), str(lib), '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
-    chains = (tree / 'engine/gfx/nvn/dmsh_chain.h').read_text(encoding='utf-8') + (tree / 'engine/gfx/nvn/dmsh_chain_vk.h').read_text(encoding='utf-8')
-    names = text_of(chains, 'DMSH_CHAIN'), text_of(chains, 'DMSH_VK_CHAIN'), b'HARNESS', text_of(chains, 'DMSH_VK_ABI')
-    for part in (0, 1):
-        (tmp / f'{part}.lib').write_bytes(library(ROOT, *names, part))
+    for part in (0, 1, 2):
+        (tmp / f'{part}.lib').write_bytes(library(ROOT, *(n.encode() for n in (CHAIN, VK_CHAIN, GAME, ABI)), part))
+    handles = (tmp / '2.lib').read_bytes()
+    packs(tmp / 'packs', handles, VK_CHAIN)
+    (tmp / 'other.lib').write_bytes(changed(handles, game=b'OTHER'))
+    (tmp / 'aligned.lib').write_bytes(changed(handles, align=b'\x10'))
 
     def some(first: int, last: int) -> str:
-        return subprocess.run([str(exe), '0.lib', '1.lib', str(first), str(last)], cwd=tmp, stdout=subprocess.PIPE, check=True).stdout.decode('utf-8')
+        return subprocess.run([str(exe), '0.lib', '1.lib', '2.lib', str(first), str(last)], cwd=tmp, stdout=subprocess.PIPE, check=True).stdout.decode('utf-8')
     if trace is not None:
         os.environ['TRACE'] = '1'
         return some(trace, trace + 1)

@@ -8,23 +8,12 @@
 use super::driver::{create, destroy, log, red};
 use rt_pso::module::host::{Few, doubled};
 use rt_pso::module::kept::{Held, Kept};
-use rt_pso::module::library::{BASE, CENTROID_INPUT, DUAL, FS, Shader, UINT_MIXED};
+use rt_pso::module::library::{BASE, CENTROID_INPUT, DUAL, FS, STAGES, Shader, UINT_MIXED};
 use rt_pso::module::*;
 use std::ffi::{c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-
-const STAGES: [&str; 8] = [
-    "vertex",
-    "tess control",
-    "tess evaluation",
-    "geometry",
-    "fragment",
-    "compute",
-    "task",
-    "mesh",
-];
 
 /// How often each line was said.
 #[derive(Default)]

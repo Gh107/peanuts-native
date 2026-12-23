@@ -30,9 +30,16 @@ pub struct PnModuleHost {
     pub shared_memory: u32,
     /// Quad operations in subgroups.
     pub subgroup_quad: bool,
-    /// Mesh shaders, and whether mesh draws go through compute instead.
+    pub geometry: bool,
+    pub tessellation: bool,
+    /// Task and mesh shaders, and whether mesh draws go through compute instead.
+    pub task: bool,
     pub mesh: bool,
     pub mesh_compute: bool,
+    /// Invocations of a compute, a task and a mesh workgroup.
+    pub compute_invocations: u32,
+    pub task_invocations: u32,
+    pub mesh_invocations: u32,
     /// `PN_QUIRK_MALI_TEXEL_ATOMIC_WRAP`
     pub texel_atomics: bool,
     /// The startup configuration (null: every switch at its default) and the driver's defaults.

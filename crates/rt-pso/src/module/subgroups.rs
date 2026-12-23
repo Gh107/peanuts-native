@@ -18,20 +18,11 @@
 //! the reasons).
 
 use super::host::Host;
+use super::library::STAGES;
 
 /// `VkShaderStageFlagBits` by DMSH_VK_STAGE_*.
 pub(crate) const STAGE_BIT: [u32; 8] = [0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40, 0x80];
 const GEOMETRY: u32 = 0x8;
-const NAMES: [&str; 8] = [
-    "vertex",
-    "tess control",
-    "tess evaluation",
-    "geometry",
-    "fragment",
-    "compute",
-    "task",
-    "mesh",
-];
 /// Shared memory the library's shuffle modules may take (DMSH_VK_SHARED_MAX).
 const SHARED_MAX: u32 = 32768;
 
@@ -82,7 +73,7 @@ impl Stages {
         let stages = c.subgroup_stages & if geometry { !0 } else { !GEOMETRY };
         let mut plan = Self::default();
         let (mut line, mut wrong) = (String::new(), false);
-        for (i, (bit, name)) in STAGE_BIT.iter().zip(NAMES).enumerate() {
+        for (i, (bit, name)) in STAGE_BIT.iter().zip(STAGES).enumerate() {
             if i >= 6 && !c.mesh {
                 continue;
             }

@@ -1,14 +1,56 @@
-// The proof that a shader's dynamic texture array indices come only from c2's handle tables (engine/gfx/vk_android/vka_dynsrc.h vkds_prove), on small vertex modules
-// assembled with spirv-as (valid for Vulkan 1.0): each reads buffer texture array binding 5 at the texture ID of a handle (low 20 bits, capped at 31, as Ryujinx's
-// fallback arrays are read); c2 is binding 13, a game uniform buffer binding 12. DM_VK_SPV_DIR=<folder of .spv modules> also runs the proof on each (binding 5, c2 13)
-// and prints the verdicts, which checks only that it does not fail on them
-#include "../../gfx/vk_android/vka_dynsrc.h"
-#include <dirent.h>
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! Where a shader's dynamic texture handles come from ([`rt_pso::dyn_handles`]), on small modules of the shapes the
+//! translator makes: c2 is the uniform block at binding 13, the array of buffer textures is at binding 5.
+//! (tests/c_shader/library.py reads the modules too.)
+use rt_pso::dyn_handles::{Proof, prove};
 
-// The modules: C2 a separate texture word ORed with a sampler word; UBO the handle from the game buffer; IMG a word of c2's image table; DYN c2 at a computed
-// element; REG a register that holds c2's word on the path where the read runs and float bits on the other (Unreal's particle vertex factories); REGNOGUARD the same
-// register read with no condition
-static const uint32_t DS_C2[282] = {
+fn proof(words: &[u32]) -> Proof {
+    prove(words, Some(13), &[5]).expect("a module")
+}
+
+fn refused(words: &[u32], why: &str) -> Vec<u32> {
+    let p = proof(words);
+    assert_eq!(p.sites, 1);
+    let said = p.refused.expect("not proven");
+    assert!(said.contains(why), "{said}");
+    p.offsets
+}
+
+/// c2's texture and sampler words.
+#[test]
+fn handles_of_c2() {
+    let p = proof(&DS_C2);
+    assert_eq!((p.refused, p.sites, p.offsets[0]), (None, 1, 0x180));
+}
+
+/// A handle from the game's uniform buffer, a word of c2's image table, c2 at a computed offset.
+#[test]
+fn other_handles() {
+    refused(&DS_UBO, "not a c2 word");
+    assert_eq!(refused(&DS_IMG, "outside its handle tables")[0], 0x120);
+    refused(&DS_DYN, "computed offset");
+}
+
+/// A register with other bits where the read does not run, and the same register read unconditionally.
+#[test]
+fn registers_path_by_path() {
+    let p = proof(&DS_REG);
+    assert_eq!((p.refused, p.sites, p.offsets[0]), (None, 1, 0x180));
+    refused(&DS_REGNOGUARD, "not a c2 word");
+}
+
+#[test]
+fn no_module_no_table_no_array() {
+    assert!(prove(&DS_C2[..4], Some(13), &[5]).is_err());
+    assert!(prove(&DS_C2[..DS_C2.len() - 3], Some(13), &[5]).is_err());
+    assert!(prove(&DS_C2, None, &[5]).unwrap().refused.is_some());
+    let p = prove(&DS_UBO, Some(13), &[6]).unwrap();
+    assert_eq!((p.refused, p.sites), (None, 0));
+}
+
+#[rustfmt::skip]
+const DS_C2: [u32; 282] = [
     0x07230203, 0x00010000, 0x00070000, 0x00000035, 0x00000000, 0x00020011, 0x00000001, 0x00020011, 0x0000002e, 0x0006000b, 0x00000001, 0x4c534c47,
     0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001, 0x0006000f, 0x00000000, 0x00000002, 0x6e69616d, 0x00000000, 0x00000003,
     0x00040047, 0x00000003, 0x0000001e, 0x00000000, 0x00040047, 0x00000004, 0x00000006, 0x00000010, 0x00050048, 0x00000005, 0x00000000, 0x00000023,
@@ -33,8 +75,9 @@ static const uint32_t DS_C2[282] = {
     0x00000026, 0x0000002e, 0x00000020, 0x0004007c, 0x0000000c, 0x00000030, 0x0000002f, 0x00050041, 0x00000017, 0x00000031, 0x00000008, 0x00000030,
     0x0004003d, 0x00000013, 0x00000032, 0x00000031, 0x0005005f, 0x0000000f, 0x00000033, 0x00000032, 0x0000001a, 0x0003003e, 0x00000003, 0x00000033,
     0x000200f9, 0x00000034, 0x000200f8, 0x00000034, 0x000100fd, 0x00010038,
-};
-static const uint32_t DS_UBO[266] = {
+];
+#[rustfmt::skip]
+const DS_UBO: [u32; 266] = [
     0x07230203, 0x00010000, 0x00070000, 0x00000032, 0x00000000, 0x00020011, 0x00000001, 0x00020011, 0x0000002e, 0x0006000b, 0x00000001, 0x4c534c47,
     0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001, 0x0006000f, 0x00000000, 0x00000002, 0x6e69616d, 0x00000000, 0x00000003,
     0x00040047, 0x00000003, 0x0000001e, 0x00000000, 0x00040047, 0x00000004, 0x00000006, 0x00000010, 0x00050048, 0x00000005, 0x00000000, 0x00000023,
@@ -58,8 +101,9 @@ static const uint32_t DS_UBO[266] = {
     0x0000000c, 0x0000002d, 0x0000002c, 0x00050041, 0x00000017, 0x0000002e, 0x00000008, 0x0000002d, 0x0004003d, 0x00000013, 0x0000002f, 0x0000002e,
     0x0005005f, 0x0000000f, 0x00000030, 0x0000002f, 0x0000001a, 0x0003003e, 0x00000003, 0x00000030, 0x000200f9, 0x00000031, 0x000200f8, 0x00000031,
     0x000100fd, 0x00010038,
-};
-static const uint32_t DS_IMG[266] = {
+];
+#[rustfmt::skip]
+const DS_IMG: [u32; 266] = [
     0x07230203, 0x00010000, 0x00070000, 0x00000032, 0x00000000, 0x00020011, 0x00000001, 0x00020011, 0x0000002e, 0x0006000b, 0x00000001, 0x4c534c47,
     0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001, 0x0006000f, 0x00000000, 0x00000002, 0x6e69616d, 0x00000000, 0x00000003,
     0x00040047, 0x00000003, 0x0000001e, 0x00000000, 0x00040047, 0x00000004, 0x00000006, 0x00000010, 0x00050048, 0x00000005, 0x00000000, 0x00000023,
@@ -83,8 +127,9 @@ static const uint32_t DS_IMG[266] = {
     0x0000000c, 0x0000002d, 0x0000002c, 0x00050041, 0x00000017, 0x0000002e, 0x00000008, 0x0000002d, 0x0004003d, 0x00000013, 0x0000002f, 0x0000002e,
     0x0005005f, 0x0000000f, 0x00000030, 0x0000002f, 0x0000001a, 0x0003003e, 0x00000003, 0x00000030, 0x000200f9, 0x00000031, 0x000200f8, 0x00000031,
     0x000100fd, 0x00010038,
-};
-static const uint32_t DS_DYN[282] = {
+];
+#[rustfmt::skip]
+const DS_DYN: [u32; 282] = [
     0x07230203, 0x00010000, 0x00070000, 0x00000035, 0x00000000, 0x00020011, 0x00000001, 0x00020011, 0x0000002e, 0x0006000b, 0x00000001, 0x4c534c47,
     0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001, 0x0006000f, 0x00000000, 0x00000002, 0x6e69616d, 0x00000000, 0x00000003,
     0x00040047, 0x00000003, 0x0000001e, 0x00000000, 0x00040047, 0x00000004, 0x00000006, 0x00000010, 0x00050048, 0x00000005, 0x00000000, 0x00000023,
@@ -109,8 +154,9 @@ static const uint32_t DS_DYN[282] = {
     0x00000026, 0x0000002e, 0x00000020, 0x0004007c, 0x0000000c, 0x00000030, 0x0000002f, 0x00050041, 0x00000017, 0x00000031, 0x00000008, 0x00000030,
     0x0004003d, 0x00000013, 0x00000032, 0x00000031, 0x0005005f, 0x0000000f, 0x00000033, 0x00000032, 0x0000001a, 0x0003003e, 0x00000003, 0x00000033,
     0x000200f9, 0x00000034, 0x000200f8, 0x00000034, 0x000100fd, 0x00010038,
-};
-static const uint32_t DS_REG[322] = {
+];
+#[rustfmt::skip]
+const DS_REG: [u32; 322] = [
     0x07230203, 0x00010000, 0x00070000, 0x0000003b, 0x00000000, 0x00020011, 0x00000001, 0x00020011, 0x0000002e, 0x0006000b, 0x00000001, 0x4c534c47,
     0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001, 0x0006000f, 0x00000000, 0x00000002, 0x6e69616d, 0x00000000, 0x00000003,
     0x00040047, 0x00000003, 0x0000001e, 0x00000000, 0x00040047, 0x00000004, 0x00000006, 0x00000010, 0x00050048, 0x00000005, 0x00000000, 0x00000023,
@@ -138,8 +184,9 @@ static const uint32_t DS_REG[322] = {
     0x0007000c, 0x0000000d, 0x00000036, 0x00000001, 0x00000026, 0x00000035, 0x00000020, 0x0004007c, 0x0000000c, 0x00000037, 0x00000036, 0x00050041,
     0x00000017, 0x00000038, 0x00000008, 0x00000037, 0x0004003d, 0x00000013, 0x00000039, 0x00000038, 0x0005005f, 0x0000000f, 0x0000003a, 0x00000039,
     0x0000001a, 0x0003003e, 0x00000003, 0x0000003a, 0x000200f9, 0x00000032, 0x000200f8, 0x00000032, 0x000100fd, 0x00010038,
-};
-static const uint32_t DS_REGNOGUARD[317] = {
+];
+#[rustfmt::skip]
+const DS_REGNOGUARD: [u32; 317] = [
     0x07230203, 0x00010000, 0x00070000, 0x0000003b, 0x00000000, 0x00020011, 0x00000001, 0x00020011, 0x0000002e, 0x0006000b, 0x00000001, 0x4c534c47,
     0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001, 0x0006000f, 0x00000000, 0x00000002, 0x6e69616d, 0x00000000, 0x00000003,
     0x00040047, 0x00000003, 0x0000001e, 0x00000000, 0x00040047, 0x00000004, 0x00000006, 0x00000010, 0x00050048, 0x00000005, 0x00000000, 0x00000023,
@@ -167,44 +214,4 @@ static const uint32_t DS_REGNOGUARD[317] = {
     0x00000034, 0x00000020, 0x0004007c, 0x0000000c, 0x00000036, 0x00000035, 0x00050041, 0x00000017, 0x00000037, 0x00000008, 0x00000036, 0x0004003d,
     0x00000013, 0x00000038, 0x00000037, 0x0005005f, 0x0000000f, 0x00000039, 0x00000038, 0x0000001a, 0x0003003e, 0x00000003, 0x00000039, 0x000200f9,
     0x0000003a, 0x000200f8, 0x0000003a, 0x000100fd, 0x00010038,
-};
-
-static int fails;
-static void expect(const char *name, const uint32_t *w, size_t nw, int want, uint32_t want_off, const char *want_why) {
-    uint32_t dyn[1] = {5}, offs[16]; int sites = 0, no = 0; char why[200];
-    int r = vkds_prove(w, nw, 13, dyn, 1, &sites, offs, &no, why, sizeof why);
-    int ok = r == want && sites == 1 && (!want_off || (no >= 1 && offs[0] == want_off)) && (!want_why || strstr(why, want_why));
-    printf("%s %s: %d (%d reads, %d offsets%s%s)\n", ok ? "ok" : "FAIL", name, r, sites, no, why[0] ? ": " : "", why);
-    fails += !ok;
-}
-
-int main(void) {
-    expect("c2 texture and sampler words", DS_C2, sizeof DS_C2 / 4, 1, 0x180, NULL);
-    expect("a handle from the game's uniform buffer", DS_UBO, sizeof DS_UBO / 4, 0, 0, "not a c2 word");
-    expect("a word of c2's image table", DS_IMG, sizeof DS_IMG / 4, 0, 0x120, "outside its handle tables");
-    expect("c2 at a computed offset", DS_DYN, sizeof DS_DYN / 4, 0, 0, "computed offset");
-    expect("a register with other bits where the read does not run", DS_REG, sizeof DS_REG / 4, 1, 0x180, NULL);
-    expect("the same register read unconditionally", DS_REGNOGUARD, sizeof DS_REGNOGUARD / 4, 0, 0, "not a c2 word");
-    {   uint32_t dyn[1] = {5}; int sites; char why[80];   // not a module; no c2 binding
-        int r = vkds_prove(DS_C2, 4, 13, dyn, 1, &sites, NULL, NULL, why, sizeof why);
-        printf("%s too short: %d\n", r == -1 ? "ok" : "FAIL", r); fails += r != -1;
-        r = vkds_prove(DS_C2, sizeof DS_C2 / 4, -1, dyn, 1, &sites, NULL, NULL, why, sizeof why);
-        printf("%s no c2 binding: %d (%s)\n", r == 0 ? "ok" : "FAIL", r, why); fails += r != 0;
-        uint32_t other[1] = {6}; r = vkds_prove(DS_UBO, sizeof DS_UBO / 4, 13, other, 1, &sites, NULL, NULL, why, sizeof why);
-        printf("%s no read of the arrays: %d, %d reads\n", r == 1 && sites == 0 ? "ok" : "FAIL", r, sites); fails += !(r == 1 && sites == 0); }
-    const char *dir = getenv("DM_VK_SPV_DIR");
-    DIR *dp = dir ? opendir(dir) : NULL;
-    for (struct dirent *de; dp && (de = readdir(dp));) {
-        size_t l = strlen(de->d_name); if (l < 5 || strcmp(de->d_name + l - 4, ".spv")) continue;
-        char p[4096]; snprintf(p, sizeof p, "%s/%s", dir, de->d_name);
-        FILE *f = fopen(p, "rb"); if (!f) continue;
-        fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-        uint32_t *w = (uint32_t *)malloc((size_t)n + 4); size_t got = w ? fread(w, 1, (size_t)n, f) : 0; fclose(f);
-        if (w && got == (size_t)n) { uint32_t dyn[2] = {5, 6}; int sites; char why[200]; int r = vkds_prove(w, (size_t)n / 4, 13, dyn, 2, &sites, NULL, NULL, why, sizeof why);
-            printf("%s: %d (%d reads) %s\n", de->d_name, r, sites, why); }
-        free(w);
-    }
-    if (dp) closedir(dp);
-    printf(fails ? "t_android_dynsrc: %d FAILED\n" : "t_android_dynsrc: all passed\n", fails);
-    return fails != 0;
-}
+];

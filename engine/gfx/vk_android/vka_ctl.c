@@ -422,7 +422,7 @@ static void stats_line(uint64_t f) {
     { char ab[400]; vka_tex_alias_stats(ab, sizeof ab); VLOG("ctl: %s", ab); }
     { char cb[700]; vka_tex_cache_stats(cb, sizeof cb); VLOG("ctl: %s", cb); }
     VLOG("ctl: shader images in their declared format: %u shaders, %u bindings in their own format instead", vka_shader_imgdecl_count(), vka_draw_imgdecl_fallbacks());   // the exact total (vka_shader.c)
-    VLOG("ctl: dynamic texture handles: %u shaders proven to read them from c2's tables (loaded), %u not proven (refused)", vka_shader_dyn_count(1), vka_shader_dyn_count(0));   // vka_shader.c dyn_refusal
+    VLOG("ctl: dynamic texture handles: %u shaders proven to read them from c2's tables (loaded), %u not proven (refused)", vka_shader_dyn_count(1), vka_shader_dyn_count(0));   // rt-pso/src/played.rs
     { unsigned fm, fr; vka_shader_imgfloat_counts(&fm, &fr); VLOG("ctl: integer storage images read as float images: %u compute modules made, %u refused (DM_VK_IMG_FLOAT)", fm, fr); }
     { char im[600]; vka_imem_stats(im, sizeof im); VLOG("ctl: %s", im); }
     { char bs[1000]; vka_tex_big_stats(bs, sizeof bs); if (bs[0]) VLOG("ctl: %s", bs); }

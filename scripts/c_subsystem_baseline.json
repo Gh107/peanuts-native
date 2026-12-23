@@ -157,7 +157,6 @@
       "platform_exception": "x86_64 desktop replay (testlab level 2): cntvct() and tick_us() without the ARM64 counter"
     },
     "engine/gfx/vk_android/vka_driver.c": 120,
-    "engine/gfx/vk_android/vka_dynsrc.h": 346,
     "engine/gfx/vk_android/vka_enc.c": {
       "ceiling": 581,
       "exception": "upstream/dev intake ba5eb6f58a",
@@ -258,7 +257,7 @@
       "exception": "PR #65 DrawTexture and UBO rounding via Rust; closing #endif for __ANDROID__"
     },
     "engine/gfx/vk_android/vka_selftest_spv.h": 444,
-    "engine/gfx/vk_android/vka_shader.c": 726,
+    "engine/gfx/vk_android/vka_shader.c": 582,
     "engine/gfx/vk_android/vka_shadow.c": 990,
     "engine/gfx/vk_android/vka_shlib.h": 41,
     "engine/gfx/vk_android/vka_skipwarn.h": 46,
@@ -452,7 +451,6 @@
     "engine/host/tests/t_android_cubeview.c": 38,
     "engine/host/tests/t_android_depth_resolve.c": 27,
     "engine/host/tests/t_android_dgate.c": 27,
-    "engine/host/tests/t_android_dynsrc.c": 210,
     "engine/host/tests/t_android_fgbackend.c": {
       "ceiling": 108,
       "exception": "upstream/dev intake ba5eb6f58a"

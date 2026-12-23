@@ -1,0 +1,18 @@
+kind	name	function	commit	fate	where	test	why
+function	vkds_a			moved	crates/rt-pso/src/dyn_handles.rs::arg	crates/rt-pso/tests/dyn_handles_tests.rs::handles_of_c2	
+function	vkds_add			moved	crates/rt-pso/src/dyn_handles.rs::with	crates/rt-pso/tests/dyn_handles_tests.rs::registers_path_by_path	
+function	vkds_canon			moved	crates/rt-pso/src/dyn_handles.rs::fact	crates/rt-pso/tests/dyn_handles_tests.rs::registers_path_by_path	
+function	vkds_cval			moved	crates/rt-pso/src/dyn_handles.rs::constant	crates/rt-pso/tests/dyn_handles_tests.rs::other_handles	
+function	vkds_edge_fact			moved	crates/rt-pso/src/dyn_handles.rs::edge_fact	crates/rt-pso/tests/dyn_handles_tests.rs::registers_path_by_path	
+function	vkds_eq			gone			replaced by the comparison Facts derives
+function	vkds_fhash			moved	crates/rt-pso/src/dyn_handles.rs::hash	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	vkds_free			gone			replaced by the owned tables of Walk
+function	vkds_has			moved	crates/rt-pso/src/dyn_handles.rs::has	crates/rt-pso/tests/dyn_handles_tests.rs::registers_path_by_path	
+function	vkds_meet			moved	crates/rt-pso/src/dyn_handles.rs::meet	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	vkds_memo_slot			gone			replaced by a HashMap of the standard library
+function	vkds_no			moved	crates/rt-pso/src/dyn_handles.rs::no	crates/rt-pso/tests/dyn_handles_tests.rs::other_handles	
+function	vkds_op			moved	crates/rt-pso/src/dyn_handles.rs::op	crates/rt-pso/tests/dyn_handles_tests.rs::handles_of_c2	
+function	vkds_prove			moved	crates/rt-pso/src/dyn_handles.rs::prove	crates/rt-pso/tests/dyn_handles_tests.rs::handles_of_c2	
+function	vkds_reach			moved	crates/rt-pso/src/dyn_handles.rs::reaching	crates/rt-pso/tests/dyn_handles_tests.rs::registers_path_by_path	
+function	vkds_src			moved	crates/rt-pso/src/dyn_handles.rs::source	crates/rt-pso/tests/dyn_handles_tests.rs::handles_of_c2	
+function	vkds_wc			moved	crates/rt-pso/src/dyn_handles.rs::args	crates/rt-pso/tests/dyn_handles_tests.rs::handles_of_c2	

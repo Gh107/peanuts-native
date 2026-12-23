@@ -59,6 +59,11 @@ impl Maker {
             said: Said::default(),
         }
     }
+
+    /// The words of a module record of `lib`.
+    pub fn decoded(&self, lib: &View, m: &library::Record) -> Result<Vec<u32>, String> {
+        library::decode(lib, m, self.decoder)
+    }
 }
 
 /// One rewrite; a panic in it is a refusal.
@@ -67,7 +72,7 @@ fn step<T>(f: impl FnOnce() -> Result<Option<T>, String>) -> Result<Option<T>, S
 }
 
 /// `%#x`
-fn hex(v: u64) -> String {
+pub(crate) fn hex(v: u64) -> String {
     if v == 0 {
         "0".into()
     } else {
