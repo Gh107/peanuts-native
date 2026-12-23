@@ -15,7 +15,7 @@
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 #define RG_LIVE_ON() ({ struct PnLiveControls *l_ = vka_rt_live(); l_ && atomic_load_explicit(&l_->rg_shadow, memory_order_relaxed); })
-// DM_VK_RG_RULES: the rules applied, of those with an apply side in the plan (L2, B3 and its early/target answers, L7, RT_SERIAL_KEEP, L8); -1, the default (pn_rg_rules)
+// DM_VK_RG_RULES: the rules applied, of those with an apply side in the plan (L2, B3 and its early/target answers, L7, RT_SERIAL_KEEP, L8, CLEAR_KEEP); -1, the default (pn_rg_rules)
 #define RG_RULES() ({ struct PnLiveControls *l_ = vka_rt_live(); int32_t r_ = l_ ? atomic_load_explicit(&l_->rg_rules, memory_order_relaxed) : -1; pn_rg_rules(r_) & PN_RG_RULES_APPLIED; })
 #else
 #define RG_LIVE_ON() 0

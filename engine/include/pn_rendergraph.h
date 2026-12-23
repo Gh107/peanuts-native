@@ -142,7 +142,7 @@
  * The rules the replay has apply paths for (`vka_rg_facts.c`); opt-in rules such as L6 stay off
  * in `PN_RG_RULES_DEFAULT` until explicitly requested via `DM_VK_RG_RULES`.
  */
-#define PN_RG_RULES_APPLIED ((((((((PN_RG_RULE_L2_CLEAR | PN_RG_RULE_L6_OVERWRITE) | PN_RG_RULE_B3_END_NARROW) | PN_RG_RULE_L7_DS_NONE) | PN_RG_RULE_B3_EARLY) | PN_RG_RULE_B3_BUFFERS) | PN_RG_RULE_RT_SERIAL_KEEP) | PN_RG_RULE_L8_DEAD_STORE) | PN_RG_RULE_B3_TARGETS)
+#define PN_RG_RULES_APPLIED (((((((((PN_RG_RULE_L2_CLEAR | PN_RG_RULE_L6_OVERWRITE) | PN_RG_RULE_B3_END_NARROW) | PN_RG_RULE_L7_DS_NONE) | PN_RG_RULE_B3_EARLY) | PN_RG_RULE_B3_BUFFERS) | PN_RG_RULE_RT_SERIAL_KEEP) | PN_RG_RULE_L8_DEAD_STORE) | PN_RG_RULE_B3_TARGETS) | PN_RG_RULE_CLEAR_KEEP)
 
 /**
  * What a shader's bindings use (`pn_rg_shader_use`): it writes memory (the replay's

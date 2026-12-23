@@ -17,9 +17,10 @@ use rt_rendergraph::shadow::{
     pn_rg_shadow_done, pn_rg_shadow_submit, pn_rg_shadow_summary,
 };
 use rt_rendergraph::{
-    PN_RG_RULE_L6_OVERWRITE, PN_RG_RULE_MARKS_ONLY, PN_RG_RULE_NO_COMPARE, PN_RG_RULES_APPLIED,
-    PN_RG_RULES_DEFAULT, PnRenderGraph, PnRgConfig, PnRgPassOps, PnRgStatsV1, pn_rg_abi_version,
-    pn_rg_create, pn_rg_destroy, pn_rg_l6_bind, pn_rg_l6_complete, pn_rg_pass_ops, pn_rg_stats,
+    PN_RG_RULE_CLEAR_KEEP, PN_RG_RULE_L6_OVERWRITE, PN_RG_RULE_MARKS_ONLY, PN_RG_RULE_NO_COMPARE,
+    PN_RG_RULES_APPLIED, PN_RG_RULES_DEFAULT, PnRenderGraph, PnRgConfig, PnRgPassOps, PnRgStatsV1,
+    pn_rg_abi_version, pn_rg_create, pn_rg_destroy, pn_rg_l6_bind, pn_rg_l6_complete,
+    pn_rg_pass_ops, pn_rg_stats,
 };
 
 const W: u32 = 1280;
@@ -205,6 +206,8 @@ fn l6_defaults_and_applied_mask() {
     assert_eq!(PN_RG_RULES_DEFAULT, 0x36f80);
     assert_eq!(PN_RG_RULES_DEFAULT & PN_RG_RULE_L6_OVERWRITE, 0);
     assert_ne!(PN_RG_RULES_APPLIED & PN_RG_RULE_L6_OVERWRITE, 0);
+    assert_eq!(PN_RG_RULES_DEFAULT & PN_RG_RULE_CLEAR_KEEP, 0);
+    assert_ne!(PN_RG_RULES_APPLIED & PN_RG_RULE_CLEAR_KEEP, 0);
     assert_eq!(PN_RG_RULES_DEFAULT | PN_RG_RULE_L6_OVERWRITE, 225184);
 }
 
