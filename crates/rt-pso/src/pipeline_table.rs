@@ -9,6 +9,8 @@
 //!        -> Made | Refused      Refused: no pipeline, its draws are skipped
 //!        -> LeftOut             not asked of the driver, which crashed on it before
 //! ```
+//!
+//! Who makes one holds its [`Claim`].
 
 use crate::grown::Grown;
 use crate::prewarm::record::{DYNAMIC_KEY, KEY, Key};
@@ -127,8 +129,12 @@ impl Entry {
         self.state() == State::Making
     }
 
-    /// It is done: whoever waits for it goes on.
-    pub fn publish(&self, state: State, pipeline: u64) {
+    /// The optimized one takes the linked one's place.
+    pub fn replace(&self, pipeline: u64) {
+        self.publish(State::Made, pipeline);
+    }
+
+    fn publish(&self, state: State, pipeline: u64) {
         let _held = CHANGED.0.lock().unwrap_or_else(PoisonError::into_inner);
         self.pipeline.store(pipeline, Release);
         self.state.store(state as u8, Release);
@@ -158,21 +164,45 @@ impl Entry {
     }
 }
 
-/// The entry of `key`, and whether this call made it: the caller then has to publish it.
+/// The job of making the pipeline of an entry: one per entry, handed from thread to thread. Lost before its end, as when its
+/// thread panics, the entry has no pipeline and nobody waits for it any more.
+#[derive(Debug)]
+pub struct Claim(&'static Entry);
+
+impl Claim {
+    pub fn entry(&self) -> &'static Entry {
+        self.0
+    }
+
+    /// It is done: whoever waits for it goes on.
+    pub fn publish(self, state: State, pipeline: u64) {
+        self.0.publish(state, pipeline);
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        if self.0.making() {
+            self.0.publish(State::Refused, 0);
+        }
+    }
+}
+
+/// The entry of `key`; for the call that made it with the job.
 pub fn entry<K: Hash + Eq>(
     table: &Grown<K, Entry>,
     key: K,
     new: impl FnOnce() -> Entry,
-) -> (&'static Entry, bool) {
+) -> (&'static Entry, Option<Claim>) {
     if let Some(e) = table.get(&key) {
-        return (e, false);
+        return (e, None);
     }
     let mut mine = false;
     let e = table.get_or(key, |_| {
         mine = true;
         new()
     });
-    (e, mine)
+    (e, mine.then(|| Claim(e)))
 }
 
 #[cfg(test)]
@@ -222,14 +252,21 @@ mod tests {
                             ..key(|_| ())
                         };
                         let (e, mine) = entry(table, k, || Entry::new(None, me));
-                        if mine {
+                        if let Some(job) = mine {
                             made.fetch_add(1, SeqCst);
                             std::thread::yield_now();
-                            e.publish(State::Linked, layout + 100);
+                            if layout % 7 != 3 {
+                                job.publish(State::Linked, layout + 100);
+                            } // (else lost)
                         } else {
                             e.wait();
                         }
-                        assert_eq!(e.now().1, layout + 100);
+                        let (state, pipeline) = e.now();
+                        if layout % 7 == 3 {
+                            assert_eq!((state, pipeline), (State::Refused, 0));
+                        } else {
+                            assert_eq!((state, pipeline), (State::Linked, layout + 100));
+                        }
                     }
                 });
             }

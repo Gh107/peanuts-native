@@ -11,24 +11,12 @@ static uint32_t below(uint32_t n) { return rnd() % n; }
 static int one_in(uint32_t n) { return !below(n); }
 static uint32_t some(uint32_t bits) { return rnd() & rnd() & bits; }
 
-#ifdef NEW   // what only rt-vk-backend's pipelines ask for now (pipeline/describe.rs), asked as they do
-static uint32_t vka_shader_sg_pin(int stage) { return pn_module_subgroup_pin(stage); }
-static int vka_shader_centroid_loc(uint64_t key) { return pn_module_centroid(key); }
+#ifdef NEW   // what only rt-vk-backend's pipelines ask for now (pipeline/describe.rs), asked as they do; the linked and the compute modules, the pins and the centroid are c_pipeline's alone
 static VkShaderModule vka_shader_gs_module(vka_shader *s) { return s->gs_fx > 0 ? kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_CLAIMED, .claim = true}) : VK_NULL_HANDLE; }
 static VkShaderModule vka_shader_spec_module(vka_shader *s, int gl) { return kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_FOLDED, .gl = gl != 0}); }
 static VkShaderModule vka_shader_vin_module(vka_shader *s, uint32_t u, uint32_t i) { return kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_INPUTS, .u = u, .s = i}); }
-static VkShaderModule vka_shader_cs_module(vka_shader *s) {
-    PnModuleShader sh = words_of(s);
-    return (VkShaderModule)pn_vkb_module_compute(&sh, s->modules);
-}
 static VkShaderModule vka_shader_img_module(vka_shader *s, uint64_t u, uint64_t i, uint64_t f, uint64_t h4, uint64_t h2) {
     return kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_IMAGES, .u = u, .s = i, .f = f, .h4 = h4, .h2 = h2});
-}
-static VkShaderModule vka_shader_gs_link_module(vka_shader *gs, vka_shader *vs, vka_shader *fs, int claim) {
-    if (!gs || !vs || !fs) return VK_NULL_HANDLE;
-    PnModuleShader g = words_of(gs), v = words_of(vs), f = words_of(fs);
-    PnModuleRecipe r = {.kind = PN_MODULE_LINKED, .claim = claim != 0, .vs = vs->key, .fs = fs->key};
-    return (VkShaderModule)pn_vkb_module(&g, gs->modules, &r, &v, &f);
 }
 #endif
 
@@ -93,10 +81,10 @@ static void state(const vka_shader *s) {   // what the draw path reads of a shad
          s->gs_fx, (unsigned long long)s->tbuf_ssbo_mask, (unsigned long long)s->c1_len, (unsigned long long)s->c1.off, (unsigned long long)s->chash, s->idecl_views, s->rs_fetch,
          (unsigned long long)all);
 }
-static void asked(vka_shader *s, vka_shader *const made[], int n) {
+static void asked(vka_shader *s) {
     int stage = s->e->stage;
     for (int v = -1; v <= VKA_MOD_CENTROID_INPUT + 1; v++) if (v == 0 || !one_in(3)) shown("variant", vka_shader_module(s, v));
-    said("dual %d, centroid %d, range %d", vka_shader_has_dual(s), vka_shader_centroid_loc(s->key), vka_shader_tex_range(s));
+    said("dual %d, range %d", vka_shader_has_dual(s), vka_shader_tex_range(s));
     for (int i = 0; i < 2; i++) shown("folded", vka_shader_spec_module(s, one_in(2)));
     for (int i = 0; i < 3; i++) {
         if (stage == DMSH_VK_STAGE_VS) shown("inputs", vka_shader_vin_module(s, some(0x7), some(0xf)));
@@ -109,14 +97,10 @@ static void asked(vka_shader *s, vka_shader *const made[], int n) {
             if (r) { said("remapped to %016llx", (unsigned long long)r->key); shown("remapped", vka_shader_module(r, DMSH_VK_MOD_BASE)); }
         }
         if (stage == DMSH_VK_STAGE_CS) {
-            shown("compute", vka_shader_cs_module(s));
             uint64_t u = some(0x3ff), t = some(0x3ff) & ~u, f = some(0x3ff) & ~u & ~t;
             shown("images", vka_shader_img_module(s, u, t, f, f & some(0x3ff), f & some(0x3ff)));
         }
-        if (stage == DMSH_VK_STAGE_GS) {
-            shown("claimed", vka_shader_gs_module(s));
-            shown("linked", vka_shader_gs_link_module(s, made[below((uint32_t)n)], made[below((uint32_t)n)], one_in(2)));
-        }
+        if (stage == DMSH_VK_STAGE_GS) shown("claimed", vka_shader_gs_module(s));
         vka_texmod_key k = {(int)below(4), 0, 0, 0, 0, switched(), some(0x7), 0};
         if (one_in(2)) k.variant = 0;
         k.tex_s = some(0x7) & ~k.tex_u;
@@ -192,7 +176,6 @@ static void play(uint32_t at) {
     rng = at * 0x9E3779B97F4A7C15 + 1;
     sum = 0xcbf29ce484222325;
     device(at); switches(); opened();
-    for (int i = 0; i < 9; i++) said("pin %d: %u", i, vka_shader_sg_pin(i));
     vka_shader *made[96];
     int n = 0;
     for (int i = 0; i < 96; i++) {
@@ -202,7 +185,7 @@ static void play(uint32_t at) {
         if (!s) continue;
         state(s);
         made[n++] = s;
-        asked(s, made, n);
+        asked(s);
         if (i % 24 == 23) {
             vka_shader *held = made[below((uint32_t)n)];
             vka_shader_pp_allow_drop(one_in(2));

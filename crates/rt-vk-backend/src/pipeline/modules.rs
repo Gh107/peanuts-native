@@ -337,18 +337,16 @@ pub unsafe extern "C" fn pn_vkb_modules_free(kept: *mut c_void) {
 }
 
 /// The `VkShaderModule` of a shader by `recipe`, made at the first call; 0: the pipeline takes the module without it,
-/// or it cannot be made (said in the log). `vs` and `fs`: the pair of a `PN_MODULE_LINKED` one, else null.
+/// or it cannot be made (said in the log). A `PN_MODULE_LINKED` one is not made here: it takes a pair of shaders.
 ///
 /// # Safety
-/// The shaders are null or readable and as [`PnModuleShader`] says, `kept` as in [`pn_vkb_modules_free`], `recipe`
+/// `shader` is null or readable and as [`PnModuleShader`] says, `kept` as in [`pn_vkb_modules_free`], `recipe`
 /// readable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_module(
     shader: *const PnModuleShader,
     kept: *const c_void,
     recipe: *const PnModuleRecipe,
-    vs: *const PnModuleShader,
-    fs: *const PnModuleShader,
 ) -> u64 {
     // SAFETY: per contract.
     unsafe {
@@ -356,27 +354,7 @@ pub unsafe extern "C" fn pn_vkb_module(
         if let Some(m) = kept.cast::<Kept>().as_ref().and_then(|k| k.find(&*recipe)) {
             return m;
         }
-        let read = |s: *const PnModuleShader| s.as_ref().and_then(|s| s.read());
-        let (vs, fs) = (read(vs), read(fs));
-        with(shader, kept, |o| {
-            module(o, *recipe, vs.as_ref().zip(fs.as_ref()))
-        })
-    }
-}
-
-/// The `VkShaderModule` a compute pipeline of `shader` is made from.
-///
-/// # Safety
-/// As [`pn_vkb_module`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_module_compute(
-    shader: *const PnModuleShader,
-    kept: *const c_void,
-) -> u64 {
-    // SAFETY: per contract.
-    unsafe {
-        let known = kept.cast::<Kept>().as_ref().and_then(Kept::compute);
-        known.unwrap_or_else(|| with(shader, kept, compute))
+        with(shader, kept, |o| module(o, *recipe, None))
     }
 }
 

@@ -88,6 +88,7 @@ pub enum Part {
 }
 
 impl Part {
+    /// cbindgen:ignore
     pub const ALL: [Self; 5] = [
         Self::Input,
         Self::Vertex,

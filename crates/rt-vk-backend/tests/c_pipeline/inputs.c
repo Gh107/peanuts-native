@@ -111,8 +111,11 @@ static void said_files(const char *dir) {
         static uint8_t all[1 << 22];
         size_t n = fread(all, 1, sizeof all, f);
         fclose(f);
-        // The one wanted difference: a pipeline suspected once, whose parts the driver refused and which was then made whole, stayed a suspect with the old C
-        if (at_ == 523 && run_ > 1 && strstr(names[i], ".skip")) continue;   // (which one it is changes with the library: with the old rule in Rust none differs)
+#ifndef NEW
+        // The one wanted difference: a pipeline suspected once, whose parts the driver refused and which was then made whole, stayed a suspect with the old C.
+        // Set 513 has one (another library makes it another set): from its second run on the list is to be empty
+        if (at_ == 513 && run_ && strstr(names[i], ".skip")) { if (n != 80) abort(); n = 16; }
+#endif
         size_t from = strstr(names[i], ".skip") ? 16 : 0;   // (after its stamp, which names the build)
         said("file %s: %zu bytes %016llx", names[i], n, (unsigned long long)of(all + from, n > from ? n - from : 0));
     }

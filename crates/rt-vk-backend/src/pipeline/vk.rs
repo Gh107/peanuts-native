@@ -142,31 +142,30 @@ pub struct FormatFeatures {
     pub buffer: u32,
 }
 
-pub const STAGE_INFO: u32 = 18;
-pub const STAGE_PIXEL: u32 = 0x10;
-pub const STAGE_COMPUTE: u32 = 0x20;
-pub const LOWER_LEFT: u32 = 1;
+pub(super) const STAGE_INFO: u32 = 18;
+pub(super) const STAGE_PIXEL: u32 = 0x10;
+pub(super) const STAGE_COMPUTE: u32 = 0x20;
+pub(super) const LOWER_LEFT: u32 = 1;
 
 /// `VkPipelineCreateFlagBits`
-pub const DISPATCH_BASE: u32 = 0x10;
-pub const CACHE_ONLY: u32 = 0x100;
-pub const IS_PART: u32 = 0x800;
-pub const RETAIN_LINK_INFO: u32 = 0x0080_0000;
+pub(super) const DISPATCH_BASE: u32 = 0x10;
+pub(super) const CACHE_ONLY: u32 = 0x100;
+pub(super) const IS_PART: u32 = 0x800;
+pub(super) const RETAIN_LINK_INFO: u32 = 0x0080_0000;
 
 /// `VkGraphicsPipelineLibraryFlagBitsEXT`
-pub const PART_INPUT: u32 = 1;
-pub const PART_VERTEX: u32 = 2;
-pub const PART_PIXEL: u32 = 4;
-pub const PART_OUTPUT: u32 = 8;
+pub(super) const PART_INPUT: u32 = 1;
+pub(super) const PART_VERTEX: u32 = 2;
+pub(super) const PART_PIXEL: u32 = 4;
+pub(super) const PART_OUTPUT: u32 = 8;
 
-pub const FED_VALID: u32 = 1;
-pub const FED_CACHE_HIT: u32 = 2;
-pub const CAN_BLEND: u32 = 0x100;
-pub const INDEPENDENT_SETS: u32 = 2;
+pub(super) const FED_VALID: u32 = 1;
+pub(super) const FED_CACHE_HIT: u32 = 2;
+pub(super) const CAN_BLEND: u32 = 0x100;
+pub(super) const INDEPENDENT_SETS: u32 = 2;
 
-pub const ERROR_INITIALIZATION_FAILED: i32 = -3;
-pub const ERROR_FEATURE_NOT_PRESENT: i32 = -8;
-pub const ERROR_UNKNOWN: i32 = -13;
+pub(super) const ERROR_INITIALIZATION_FAILED: i32 = -3;
+pub(super) const ERROR_FEATURE_NOT_PRESENT: i32 = -8;
 
 pub type CreateGraphics =
     unsafe extern "C" fn(*mut c_void, u64, u32, *const Graphics, *const c_void, *mut u64) -> i32;

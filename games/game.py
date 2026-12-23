@@ -479,7 +479,7 @@ def header(g):
         if len(r) != 1 or not re.fullmatch(r'[0-9a-f]{16}', r[0]): sys.exit(f'{g.id}: subgroup_one_lane takes one shader key of 16 lowercase hex digits: {r}')
         sol.append(f'0x{r[0]}ull')
     if len(sol) > 16: sys.exit(f'{g.id}: subgroup_one_lane: at most 16 keys')
-    # Pixel shader inputs interpolated at the centroid on Turnip in single-sample passes (vka_pso.c pstate_fill, vka_shader.c centroid_input): key, location per row
+    # Pixel shader inputs interpolated at the centroid on Turnip in single-sample passes (rt-vk-backend pipeline/describe.rs): key, location per row
     cin = []
     for r in g.values('centroid_input'):
         if len(r) != 2 or not re.fullmatch(r'[0-9a-f]{16}', r[0]) or not re.fullmatch(r'[0-9]|[1-2][0-9]|3[01]', r[1]):

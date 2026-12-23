@@ -270,7 +270,7 @@ pub unsafe extern "C" fn pn_compile_lock_install(
     );
 }
 
-/// `DM_VK_PSO_SLOTS` as the player set it, below 0 unset (`vka_pso.c` `gate_cap`, live).
+/// `DM_VK_PSO_SLOTS` as the player set it, below 0 unset (live: the gate looks, `gate.rs`).
 pub fn pn_compile_lock_slots(set: c_int) {
     PARALLEL.store(set >= 2, Ordering::Relaxed);
 }

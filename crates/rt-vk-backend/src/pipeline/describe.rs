@@ -23,13 +23,13 @@ use std::ptr::{from_ref, null};
 use std::sync::atomic::{AtomicU64, Ordering::Acquire};
 
 /// The replay's stages (`VKA_NSTAGE`).
-pub const VERTEX: usize = 0;
-pub const PIXEL: usize = 1;
-pub const GEOMETRY: usize = 2;
-pub const CONTROL: usize = 3;
-pub const EVALUATION: usize = 4;
-pub const TASK: usize = 6;
-pub const MESH: usize = 7;
+pub(super) const VERTEX: usize = 0;
+pub(super) const PIXEL: usize = 1;
+pub(super) const GEOMETRY: usize = 2;
+pub(super) const CONTROL: usize = 3;
+pub(super) const EVALUATION: usize = 4;
+pub(super) const TASK: usize = 6;
+pub(super) const MESH: usize = 7;
 
 /// `DMSH_VK_F_GL_DEPTH`, `DMSH_VK_F_ALPHA_TEST`; the constants they stand for (`DMSH_VK_SPEC_*`).
 const F_GL_DEPTH: u16 = 1024;
@@ -46,12 +46,12 @@ pub struct PnVkbPipelineShader {
     /// Of [`pn_vkb_modules_new`](super::modules::pn_vkb_modules_new).
     pub modules: *const c_void,
     /// The bindings its module's texel atomics were moved out of; changed atomically.
-    pub atomics: u64,
+    pub atomics: AtomicU64,
     /// Above 0: a geometry shader whose memory writes are made under a claim.
     pub claims: i32,
 }
 
-// SAFETY: addresses of what lives as long as the process; `atomics` is only changed atomically.
+// SAFETY: addresses of what lives as long as the process.
 unsafe impl Sync for PnVkbPipelineShader {}
 
 impl PnVkbPipelineShader {
@@ -71,7 +71,7 @@ impl PnVkbPipelineShader {
                 lib: self.shader.lib,
                 entry: self.shader.entry.cast(),
                 key: self.shader.key,
-                atomics: AtomicU64::from_ptr((&raw const self.atomics).cast_mut()).load(Acquire),
+                atomics: self.atomics.load(Acquire),
             };
             let kept = self.modules.cast::<Kept>().as_ref()?;
             let shader = shader.read()?;

@@ -109,23 +109,24 @@ fn note_dispatch(host: &Host, d: &Dispatch) {
 }
 
 /// A linked one's optimized twin is queued.
-pub fn publish(host: &'static Host, e: &'static Entry, d: Box<Draw>, made: &Made) {
+pub fn publish(host: &'static Host, job: Claim, d: Box<Draw>, made: &Made) {
+    let e = job.entry();
     let state = match made {
         Made { linked: true, .. } => State::Linked,
         Made { pipeline: 0, .. } => State::Refused,
         _ => State::Made,
     };
-    e.publish(state, made.pipeline);
+    job.publish(state, made.pipeline);
     if made.linked {
         workers::queue_twin(host, e, d);
     }
 }
 
 /// Makes the pipeline of a new entry, by any means.
-pub fn build(host: &'static Host, e: &'static Entry, d: Box<Draw>, ask: Ask, since: u64) {
+pub fn build(host: &'static Host, job: Claim, d: Box<Draw>, ask: Ask, since: u64) {
     let made = make::graphics(host, ask, d.shaders, &d.layout, &d.key);
     if made.left_out {
-        e.publish(State::LeftOut, 0);
+        job.publish(State::LeftOut, 0);
         return;
     }
     if made.slow {
@@ -136,7 +137,7 @@ pub fn build(host: &'static Host, e: &'static Entry, d: Box<Draw>, ask: Ask, sin
         Ask::Background => note_draw(host, &d, since, made.linked, " in the background"),
         _ => note_draw(host, &d, since, made.linked, " on the frame path"),
     }
-    publish(host, e, d, &made);
+    publish(host, job, d, &made);
 }
 
 /// The entry of a draw, and whether it is new. `ahead`: asked by the prewarm for the record of that hash.
@@ -149,8 +150,8 @@ fn draw(
     let mesh = key.shaders[MESH] != 0;
     let later = ahead.is_none() && !mesh && workers::threads(host) > 0;
     let maker = || ahead.map_or(0, |_| thread());
-    let (e, mine) = entry(&DRAWS, key, || Entry::new(ahead, maker()));
-    if !mine {
+    let (e, job) = entry(&DRAWS, key, || Entry::new(ahead, maker()));
+    let Some(job) = job else {
         if ahead.is_none() {
             prewarm::used(e.first_use());
             if e.making() && !later {
@@ -158,7 +159,7 @@ fn draw(
             }
         }
         return (e, false);
-    }
+    };
     let since = host.now();
     let d = d();
     if !later {
@@ -167,7 +168,7 @@ fn draw(
         } else {
             Ask::Frame
         };
-        build(host, e, d, ask, since);
+        build(host, job, d, ask, since);
         return (e, true);
     }
     let made = make::graphics(host, Ask::FrameTry, d.shaders, &d.layout, &d.key);
@@ -179,9 +180,9 @@ fn draw(
     }
     if made.pipeline != 0 {
         note_draw(host, &d, since, made.linked, " on the frame path");
-        publish(host, e, d, &made);
+        publish(host, job, d, &made);
     } else {
-        workers::queue_draw(host, e, d, since);
+        workers::queue_draw(job, d, since);
     }
     (e, true)
 }
@@ -201,16 +202,16 @@ fn used(e: &Entry) -> u64 {
 }
 
 /// Makes the pipeline of a new entry.
-pub fn build_dispatch(host: &Host, e: &Entry, d: &Dispatch, module: u64, ask: Ask) {
+pub fn build_dispatch(host: &Host, job: Claim, d: &Dispatch, module: u64, ask: Ask) {
     let made = make::dispatch(host, ask, d.shader, d.layout.layout, module, &d.retyped);
     if made.left_out {
-        e.publish(State::LeftOut, 0);
+        job.publish(State::LeftOut, 0);
         if ask == Ask::Frame {
             PENDING.set(LEFT_OUT);
         }
         return;
     }
-    publish_dispatch(e, &made);
+    publish_dispatch(job, &made);
     // (noted before the save, so that the save after a long one has its key; one too large stays out of the list, and a
     // refused one with retyped images)
     let kept = !made.too_large && (made.pipeline != 0 || !d.is_retyped());
@@ -222,13 +223,13 @@ pub fn build_dispatch(host: &Host, e: &Entry, d: &Dispatch, module: u64, ask: As
     }
 }
 
-fn publish_dispatch(e: &Entry, made: &Made) {
+fn publish_dispatch(job: Claim, made: &Made) {
     let state = if made.pipeline == 0 {
         State::Refused
     } else {
         State::Made
     };
-    e.publish(state, made.pipeline);
+    job.publish(state, made.pipeline);
 }
 
 /// The pipeline of a dispatch, and whether it is new. `frame`: one of the frame's, whose pipeline a background thread may
@@ -259,8 +260,8 @@ fn dispatch(host: &'static Host, d: Dispatch, frame: bool, ahead: Option<u64>) -
         layout: d.layout.layout,
         retyped: d.retyped,
     };
-    let (e, mine) = entry(&DISPATCHES, key, || Entry::new(ahead, maker()));
-    if !mine {
+    let (e, job) = entry(&DISPATCHES, key, || Entry::new(ahead, maker()));
+    let Some(job) = job else {
         if ahead.is_some() {
             return (0, false);
         }
@@ -278,26 +279,26 @@ fn dispatch(host: &'static Host, d: Dispatch, frame: bool, ahead: Option<u64>) -
             PENDING.set(LEFT_OUT);
         }
         return (pipeline, false);
-    }
+    };
     if !later {
         let ask = if ahead.is_some() {
             Ask::Prewarm
         } else {
             Ask::Frame
         };
-        build_dispatch(host, e, &d, module, ask);
+        build_dispatch(host, job, &d, module, ask);
         return (e.now().1, true);
     }
     let layout = d.layout.layout;
     let made = make::dispatch(host, Ask::FrameTry, d.shader, layout, module, &d.retyped);
     if made.left_out {
-        e.publish(State::LeftOut, 0);
+        job.publish(State::LeftOut, 0);
         PENDING.set(LEFT_OUT);
     } else if made.pipeline != 0 {
-        publish_dispatch(e, &made);
+        publish_dispatch(job, &made);
         note_dispatch(host, &d);
     } else {
-        workers::queue_dispatch(host, e, d);
+        workers::queue_dispatch(host, job, d);
         PENDING.set(BEING_MADE);
         SKIPPED.fetch_add(1, Relaxed);
     }
@@ -404,8 +405,10 @@ pub unsafe extern "C" fn pn_vkb_draw_pipeline_now(
     let hits = STATS.lock().cache_hits;
     let since = host.now();
     let mut waited = false;
-    if let Some((d, missing)) = workers::take_back(e) {
-        _ = catch_unwind(AssertUnwindSafe(|| build(host, e, d, Ask::Frame, missing)));
+    if let Some((job, d, missing)) = workers::take_back(e) {
+        _ = catch_unwind(AssertUnwindSafe(|| {
+            build(host, job, d, Ask::Frame, missing)
+        }));
     } else if budget {
         SKIPPED.fetch_add(1, Relaxed);
         return 0;

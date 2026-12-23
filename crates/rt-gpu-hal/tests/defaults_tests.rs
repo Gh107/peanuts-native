@@ -50,8 +50,8 @@ fn today(
         prewarm_threads: if old { 0 } else { 4 }, // vka_pso.c pso_prewarm_threads
         prewarm_startup: !old,                    // vka_pso.c startup wait
         push_desc_profile_off: old,               // rt-vk-backend pipeline/layouts.rs
-        depth_only_blend: old,                    // vka_pso.c pstate_fill
-        pso_single_slot: t || m || q,             // vka_pso.c gate_cap (Turnip + MaliStock + QualcommStock)
+        depth_only_blend: old,                    // rt-vk-backend pipeline/describe.rs
+        pso_single_slot: t || m || q,             // rt-vk-backend pipeline/gate.rs (Turnip + MaliStock + QualcommStock)
         cs_warm: t,                               // vka_pso.c cw_start
         terrain_normal_centroid: t, // vka_pso.c (PR #164)
         dyn_filter: !old && !m,                   // vka_draw.c (off on MaliStock)

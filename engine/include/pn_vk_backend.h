@@ -521,67 +521,6 @@ extern uint32_t g_diag;
 #define PN_COMPILE_NOWAIT 256
 
 /**
- * The replay's stages (`VKA_NSTAGE`).
- */
-#define VERTEX 0
-
-#define PIXEL 1
-
-#define GEOMETRY 2
-
-#define CONTROL 3
-
-#define EVALUATION 4
-
-#define TASK 6
-
-#define MESH 7
-
-#define STAGE_INFO 18
-
-#define STAGE_PIXEL 16
-
-#define STAGE_COMPUTE 32
-
-#define LOWER_LEFT 1
-
-/**
- * `VkPipelineCreateFlagBits`
- */
-#define DISPATCH_BASE 16
-
-#define CACHE_ONLY 256
-
-#define IS_PART 2048
-
-#define RETAIN_LINK_INFO 8388608
-
-/**
- * `VkGraphicsPipelineLibraryFlagBitsEXT`
- */
-#define PART_INPUT 1
-
-#define PART_VERTEX 2
-
-#define PART_PIXEL 4
-
-#define PART_OUTPUT 8
-
-#define FED_VALID 1
-
-#define FED_CACHE_HIT 2
-
-#define CAN_BLEND 256
-
-#define INDEPENDENT_SETS 2
-
-#define ERROR_INITIALIZATION_FAILED -3
-
-#define ERROR_FEATURE_NOT_PRESENT -8
-
-#define ERROR_UNKNOWN -13
-
-/**
  * [`PnVkbDiagHost::tail_never`]: the host signals the timelines, so a cut in a submission cannot be seen.
  */
 #define PN_VKB_TAIL_TIMELINE (1 << 18)
@@ -1835,7 +1774,7 @@ typedef struct PnVkbPipelineShader {
     /**
      * The bindings its module's texel atomics were moved out of; changed atomically.
      */
-    uint64_t atomics;
+    PN_ATOMIC(uint64_t) atomics;
     /**
      * Above 0: a geometry shader whose memory writes are made under a claim.
      */
@@ -3381,25 +3320,15 @@ void pn_vkb_modules_free(void *kept);
 
 /**
  * The `VkShaderModule` of a shader by `recipe`, made at the first call; 0: the pipeline takes the module without it,
- * or it cannot be made (said in the log). `vs` and `fs`: the pair of a `PN_MODULE_LINKED` one, else null.
+ * or it cannot be made (said in the log). A `PN_MODULE_LINKED` one is not made here: it takes a pair of shaders.
  *
  * # Safety
- * The shaders are null or readable and as [`PnModuleShader`] says, `kept` as in [`pn_vkb_modules_free`], `recipe`
+ * `shader` is null or readable and as [`PnModuleShader`] says, `kept` as in [`pn_vkb_modules_free`], `recipe`
  * readable.
  */
 uint64_t pn_vkb_module(const PnModuleShader *shader,
                        const void *kept,
-                       const PnModuleRecipe *recipe,
-                       const PnModuleShader *vs,
-                       const PnModuleShader *fs);
-
-/**
- * The `VkShaderModule` a compute pipeline of `shader` is made from.
- *
- * # Safety
- * As [`pn_vkb_module`].
- */
-uint64_t pn_vkb_module_compute(const PnModuleShader *shader, const void *kept);
+                       const PnModuleRecipe *recipe);
 
 /**
  * Makes a module of `n` words outside any shader's; 0 and the driver's `VkResult` in `result` when it refused them.

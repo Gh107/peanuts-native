@@ -223,6 +223,7 @@ static int in_cache(cache *c, uint64_t what, int add) {
 
 static void put_next(const void *next) {   // the structures chained to a create info, those that say something
     for (const VkBaseInStructure *s = next; s; s = s->pNext) {
+        if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO) continue;   // (asked for, not made from: a cache-only try goes without)
         put64(s->sType);
         if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO) {
             const VkPipelineRenderingCreateInfo *r = (const void *)s;

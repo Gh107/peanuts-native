@@ -22,10 +22,11 @@ use rt_pso::compile_guard::thread;
 use rt_pso::cs_lane_wait_us;
 use rt_pso::heavy::pn_heavy_has;
 use rt_pso::pipeline_queue::*;
-use rt_pso::pipeline_table::{Entry, State};
+use rt_pso::pipeline_table::{Claim, Entry};
 use rt_pso::prewarm::record::Key;
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_int};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::null;
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -85,8 +86,42 @@ enum What {
 
 /// A pipeline draws are skipped for.
 struct Wanted {
-    entry: &'static Entry,
+    job: Claim,
     what: What,
+    counted: Counted,
+}
+
+/// One of the pipelines draws and dispatches are skipped for, until it is dropped: with a thread that panics too.
+struct Counted;
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        WAITING.fetch_sub(1, SeqCst);
+    }
+}
+
+/// A slot of the gate, given back when dropped.
+struct Pass(c_int);
+
+impl Pass {
+    /// `frame`: a draw waits for what is made. `key`: its shader, `long`: known to compile long.
+    fn wait(frame: bool, long: bool, key: u64) -> Self {
+        // SAFETY: nothing to give up for.
+        let pass = Self(unsafe { pn_vkb_gate_enter(frame, long, null()) });
+        pn_vkb_gate_hold(pass.0, key);
+        pass
+    }
+}
+
+impl Drop for Pass {
+    fn drop(&mut self) {
+        pn_vkb_gate_leave(self.0);
+    }
+}
+
+/// `work` of a thread that goes on whatever becomes of it.
+fn one(work: impl FnOnce()) {
+    _ = catch_unwind(AssertUnwindSafe(work));
 }
 
 /// A queue and those who wait for something in it.
@@ -216,40 +251,43 @@ pub fn threads(host: &'static Host) -> usize {
     })
 }
 
-fn queued(cost: u64, since: u64, entry: &'static Entry, what: What) -> Job<Wanted> {
+fn queued(cost: u64, since: u64, job: Claim, what: What) -> Job<Wanted> {
     let deep = WAITING.fetch_add(1, SeqCst) + 1;
     let mut c = counts();
     c.deepest = c.deepest.max(deep);
     c.queued += 1;
     Job {
-        what: Wanted { entry, what },
+        what: Wanted {
+            job,
+            what,
+            counted: Counted,
+        },
         since,
         cost,
     }
 }
 
 /// A draw's pipeline, missing since `since`.
-pub fn queue_draw(_: &Host, entry: &'static Entry, d: Box<Draw>, since: u64) {
+pub fn queue_draw(job: Claim, d: Box<Draw>, since: u64) {
     let cost = d.shaders.iter().flatten().map(|s| s.cost()).sum();
-    let job = queued(cost, since, entry, What::Draw(d));
+    let job = queued(cost, since, job, What::Draw(d));
     MISSING.put(|q| q.push(job));
 }
 
 /// A dispatch's: to the lane, or without one to the draws'.
-pub fn queue_dispatch(host: &'static Host, entry: &'static Entry, d: Dispatch) {
+pub fn queue_dispatch(host: &'static Host, job: Claim, d: Dispatch) {
     let since = host.now();
-    let job = queued(d.shader.cost(), since, entry, What::Dispatch(d));
+    let job = queued(d.shader.cost(), since, job, What::Dispatch(d));
     let to = if lane(host) { &LANE } else { &MISSING };
     to.put(|q| q.push(job));
 }
 
 /// Takes back a draw's pipeline no thread has yet, with the time it is missing since.
-pub fn take_back(entry: &'static Entry) -> Option<(Box<Draw>, u64)> {
-    let mine = |w: &Wanted| std::ptr::eq(w.entry, entry) && matches!(w.what, What::Draw(_));
-    let job = MISSING.lock().take_back(mine)?;
-    WAITING.fetch_sub(1, SeqCst);
-    match job.what.what {
-        What::Draw(d) => Some((d, job.since)),
+pub fn take_back(entry: &'static Entry) -> Option<(Claim, Box<Draw>, u64)> {
+    let mine = |w: &Wanted| std::ptr::eq(w.job.entry(), entry) && matches!(w.what, What::Draw(_));
+    let Job { what, since, .. } = MISSING.lock().take_back(mine)?;
+    match what.what {
+        What::Draw(d) => Some((what.job, d, since)),
         What::Dispatch(_) => None,
     }
 }
@@ -272,49 +310,50 @@ fn make_missing(host: &'static Host) {
                 q.take(host.now())
             }
         });
-        let Wanted { entry, what } = job.what;
-        // (a draw that is not skipped may wait for this build and raise this thread)
-        entry.taken_by(thread());
-        let (key, long) = match &what {
-            What::Draw(d) => d.counts_as(),
-            What::Dispatch(d) => (d.shader.key(), pn_heavy_has(d.shader.key())),
-        };
-        let what = match what {
-            What::Draw(d) => {
-                let made = make::graphics(host, Ask::BackgroundTry, d.shaders, &d.layout, &d.key);
-                if made.pipeline != 0 {
-                    let place = " in the background, from its parts";
-                    note_draw(host, &d, job.since, true, place);
-                    publish(host, entry, d, &made);
-                    WAITING.fetch_sub(1, SeqCst);
-                    let mut c = counts();
-                    c.made += 1;
-                    c.fetched += 1;
-                    continue;
-                }
-                What::Draw(d)
-            }
-            dispatch => dispatch,
-        };
-        // SAFETY: nothing to give up for.
-        let token = unsafe { pn_vkb_gate_enter(true, long, null()) };
-        pn_vkb_gate_hold(token, key);
-        let since = host.now();
-        match what {
-            What::Draw(d) => build(host, entry, d, Ask::Background, job.since),
-            What::Dispatch(d) => {
-                let module = d.shader.compute_module(d.retyped);
-                build_dispatch(host, entry, &d, module, Ask::Background);
-            }
-        }
-        WAITING.fetch_sub(1, SeqCst);
-        pn_vkb_gate_leave(token);
+        one(|| missing(host, job, oldest));
         stay_back();
-        let now = host.now();
-        let (took, waited) = (now - since, now - job.since);
-        MISSING.lock().made(oldest, took, waited);
-        done(took, waited);
     }
+}
+
+fn missing(host: &'static Host, wanted: Job<Wanted>, oldest: bool) {
+    let missing_since = wanted.since;
+    let Wanted { job, what, counted } = wanted.what;
+    // (a draw that is not skipped may wait for this build and raise this thread)
+    job.entry().taken_by(thread());
+    let (key, long) = match &what {
+        What::Draw(d) => d.counts_as(),
+        What::Dispatch(d) => (d.shader.key(), pn_heavy_has(d.shader.key())),
+    };
+    let what = match what {
+        What::Draw(d) => {
+            let made = make::graphics(host, Ask::BackgroundTry, d.shaders, &d.layout, &d.key);
+            if made.pipeline != 0 {
+                let place = " in the background, from its parts";
+                note_draw(host, &d, missing_since, true, place);
+                publish(host, job, d, &made);
+                let mut c = counts();
+                c.made += 1;
+                c.fetched += 1;
+                return;
+            }
+            What::Draw(d)
+        }
+        dispatch => dispatch,
+    };
+    let pass = Pass::wait(true, long, key);
+    let since = host.now();
+    match what {
+        What::Draw(d) => build(host, job, d, Ask::Background, missing_since),
+        What::Dispatch(d) => {
+            let module = d.shader.compute_module(d.retyped);
+            build_dispatch(host, job, &d, module, Ask::Background);
+        }
+    }
+    drop((counted, pass));
+    let now = host.now();
+    let (took, waited) = (now - since, now - missing_since);
+    MISSING.lock().made(oldest, took, waited);
+    done(took, waited);
 }
 
 /// Whether dispatches have threads of their own, started at the first one.
@@ -342,11 +381,23 @@ fn lane(host: &'static Host) -> bool {
 }
 
 fn make_dispatches(host: &'static Host) {
-    static ACTIVE: AtomicU32 = AtomicU32::new(0);
     let least_mb = host.cfg().map_or(1024, |c| c.pso.cs_lane_mem_mb);
     loop {
         host.pause(false);
         let job = LANE.take(Queue::take_cheapest);
+        one(|| make_dispatch(host, job, least_mb));
+        stay_back();
+    }
+}
+
+/// One of the lane's threads that compiles, until it is dropped.
+struct Active;
+
+static ACTIVE: AtomicU32 = AtomicU32::new(0);
+
+impl Active {
+    /// Waits for the memory.
+    fn wait(host: &Host, least_mb: u32) -> Self {
         let since = host.now();
         loop {
             let active = ACTIVE.load(SeqCst);
@@ -355,7 +406,7 @@ fn make_dispatches(host: &'static Host) {
                 0 => {
                     let mine = ACTIVE.compare_exchange(active, active + 1, SeqCst, SeqCst);
                     if mine.is_ok() {
-                        break;
+                        return Self;
                     }
                 }
                 us => {
@@ -364,18 +415,28 @@ fn make_dispatches(host: &'static Host) {
                 }
             }
         }
-        job.what.entry.taken_by(thread());
-        let since = host.now();
-        if let What::Dispatch(d) = &job.what.what {
-            let module = d.shader.compute_module(d.retyped);
-            build_dispatch(host, job.what.entry, d, module, Ask::Background);
-        }
-        ACTIVE.fetch_sub(1, SeqCst);
-        stay_back();
-        let now = host.now();
-        done(now - since, now - job.since);
-        WAITING.fetch_sub(1, SeqCst);
     }
+}
+
+impl Drop for Active {
+    fn drop(&mut self) {
+        ACTIVE.fetch_sub(1, SeqCst);
+    }
+}
+
+fn make_dispatch(host: &Host, wanted: Job<Wanted>, least_mb: u32) {
+    let active = Active::wait(host, least_mb);
+    let Wanted { job, what, counted } = wanted.what;
+    job.entry().taken_by(thread());
+    let since = host.now();
+    if let What::Dispatch(d) = &what {
+        let module = d.shader.compute_module(d.retyped);
+        build_dispatch(host, job, d, module, Ask::Background);
+    }
+    drop(active);
+    let now = host.now();
+    done(now - since, now - wanted.since);
+    drop(counted);
 }
 
 /// The optimized twin of a linked pipeline, which takes its place. `DM_VK_GPL_OPT=0`: the linked ones stay.
@@ -401,21 +462,23 @@ fn make_twins(host: &'static Host) {
     loop {
         host.pause(true);
         let (entry, d) = TWINS.take(VecDeque::pop_front);
-        let (key, long) = d.counts_as();
-        while waiting_draws() > 0 {
-            sleep(Duration::from_millis(2)); // (Turnip compiles one at a time)
-            host.pause(true);
-        }
-        // SAFETY: nothing to give up for.
-        let token = unsafe { pn_vkb_gate_enter(false, long, null()) };
-        pn_vkb_gate_hold(token, key);
-        let made = make::graphics(host, Ask::Twin, d.shaders, &d.layout, &d.key);
-        pn_vkb_gate_leave(token);
-        if made.pipeline != 0 {
-            entry.publish(State::Made, made.pipeline); // (else the linked one stays)
-            TWINS_MADE.fetch_add(1, Relaxed);
-        }
+        one(|| make_twin(host, entry, &d));
         TWINS_WAITING.fetch_sub(1, SeqCst);
+    }
+}
+
+fn make_twin(host: &Host, entry: &Entry, d: &Draw) {
+    let (key, long) = d.counts_as();
+    while waiting_draws() > 0 {
+        sleep(Duration::from_millis(2)); // (Turnip compiles one at a time)
+        host.pause(true);
+    }
+    let pass = Pass::wait(false, long, key);
+    let made = make::graphics(host, Ask::Twin, d.shaders, &d.layout, &d.key);
+    drop(pass);
+    if made.pipeline != 0 {
+        entry.replace(made.pipeline); // (else the linked one stays)
+        TWINS_MADE.fetch_add(1, Relaxed);
     }
 }
 

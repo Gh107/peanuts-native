@@ -88,7 +88,7 @@ static VkShaderModule words_module(uint32_t *w, PnModuleMade *o) {   // w is tak
 // A shader's module by a recipe, made at its first use (crates/rt-vk-backend/src/pipeline/modules.rs); VK_NULL_HANDLE: the module without it is the one, or it cannot be made (logged)
 static VkShaderModule kept_module(const vka_shader *s, PnModuleRecipe r) {
     PnModuleShader sh = words_of(s);
-    return (VkShaderModule)pn_vkb_module(&sh, s->modules, &r, NULL, NULL);
+    return (VkShaderModule)pn_vkb_module(&sh, s->modules, &r);
 }
 const char *vka_shader_lib_path(void) { return pn_played_path(); }
 unsigned vka_shader_lib_differs(void) {

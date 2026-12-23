@@ -22,7 +22,7 @@ flowchart TD
     C -->|"PN_PREP_ACT_STOP"| D["Skip step and keep prior shards"]
     C -->|"Active"| E["Pause and quiesce prewarm workers"]
     E --> F["Open empty bounded g_pcl_active shard"]
-    F --> G["Worker pp_main(): pin shaders around pstate_fill + gpl_link(GPL_SHADERS)"]
+    F --> G["Worker pp_main(): pin shaders around pn_vkb_prepare_parts"]
     G --> H["Unpin: drop mods + derived lists when pins == 0 and drop allowed"]
     H --> I["Supervisor every 16 programs or >= 1 s: pn_prep_budget_step()"]
     I --> J["FLUSH_SHARD: atomic .sNNNN.bin + .done, destroy old cache, purge"]

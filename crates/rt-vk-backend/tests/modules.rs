@@ -171,7 +171,7 @@ fn one_module_of_each_recipe_survives() {
                                 let i = (i + t * round) % recipes.len();
                                 let (shader, kept) =
                                     (address as *const PnModuleShader, kept as *const c_void);
-                                got[i] = pn_vkb_module(shader, kept, &recipes[i], null(), null());
+                                got[i] = pn_vkb_module(shader, kept, &recipes[i]);
                             }
                             got
                         })
@@ -191,7 +191,7 @@ fn one_module_of_each_recipe_survives() {
             assert_eq!(pn_vkb_modules_drop(&(kept as *const c_void), 1), 4);
             assert!(live().is_empty());
             assert_ne!(
-                pn_vkb_module(&shader, kept as *const c_void, &recipes[0], null(), null()),
+                pn_vkb_module(&shader, kept as *const c_void, &recipes[0]),
                 0
             );
             pn_vkb_modules_free(kept as *mut c_void);

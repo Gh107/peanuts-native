@@ -17,8 +17,10 @@ pub struct Job<T> {
 }
 
 /// What a shader known to compile long adds to a cost: after every unknown one.
+/// cbindgen:ignore
 pub const LONG: u64 = 64 << 20;
 /// The cost of a shader whose module's size is not known.
+/// cbindgen:ignore
 pub const UNKNOWN: u64 = 65536;
 
 /// How many were taken for one reason, and how long they had waited until they were made.

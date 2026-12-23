@@ -12,6 +12,7 @@ use std::ffi::{CStr, c_char};
 use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
 
 /// Builds listed at once; one more is simply not listed.
+/// cbindgen:ignore
 pub const MOST: usize = 16;
 const CLAIMED: u32 = u32::MAX;
 const LONG_NS: u64 = PN_PSO_GATE_HEAVY_MS as u64 * 1_000_000;

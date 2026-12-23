@@ -168,8 +168,7 @@ pub unsafe extern "C" fn pn_module_open(host: *const PnModuleHost) {
 }
 
 /// The subgroup size pipelines of a stage (`DMSH_VK_STAGE_*`) pin for a shader with subgroup operations, 0: none.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_module_subgroup_pin(stage: c_int) -> u32 {
+pub fn pn_module_subgroup_pin(stage: c_int) -> u32 {
     let pin = MAKER.get().map_or([0; 8], |m| m.stages().pin);
     usize::try_from(stage)
         .ok()
@@ -178,8 +177,7 @@ pub extern "C" fn pn_module_subgroup_pin(stage: c_int) -> u32 {
 }
 
 /// The profile's `centroid_input` location of a pixel shader, -1: none.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_module_centroid(key: u64) -> c_int {
+pub fn pn_module_centroid(key: u64) -> c_int {
     MAKER
         .get()
         .and_then(|m| m.centroid(key))

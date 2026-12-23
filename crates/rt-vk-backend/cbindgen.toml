@@ -18,3 +18,5 @@ usize_is_size_t = true
 # as in pn_texture.h
 "PnTexImg" = "vka_img"
 "PnTexMemory" = "vka_imem"
+# as in pn_engine_config.h
+"AtomicU64" = "PN_ATOMIC(uint64_t)"

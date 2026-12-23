@@ -16,11 +16,6 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_PSO_VIN_CVT 16
 
 /**
- * Builds listed at once; one more is simply not listed.
- */
-#define MOST 16
-
-/**
  * Scan bit: module declares `OpCapability ClipDistance`.
  */
 #define PN_PSO_CLIP_CAP (1 << 0)
@@ -140,16 +135,6 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
  * The words a task or mesh shader's compute form is made from.
  */
 #define PN_MODULE_COMPUTE_FORM 10
-
-/**
- * What a shader known to compile long adds to a cost: after every unknown one.
- */
-#define LONG (64 << 20)
-
-/**
- * The cost of a shader whose module's size is not known.
- */
-#define UNKNOWN 65536
 
 /**
  * The device has vertexPipelineStoresAndAtomics: vertex, tessellation and geometry modules may take the code
@@ -344,31 +329,6 @@ typedef enum PnStampDecision {
     VKA_PCK_STALE,
     VKA_PCK_OFF,
 } PnStampDecision;
-
-/**
- * The parts of a pipeline (`VK_EXT_graphics_pipeline_library`).
- */
-enum Part
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : uint8_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-    Input = 0,
-    Vertex = PN_PSO_PART_VERTEX,
-    Pixel = PN_PSO_PART_PIXEL,
-    Output = 3,
-    /**
-     * Pre-rasterization and the pixel shader in one, for a driver that refuses the first alone.
-     */
-    Shaders = 4,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum Part Part;
-#else
-typedef uint8_t Part;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
 
 typedef struct PnAddr64 {
     size_t nwords;
@@ -890,8 +850,6 @@ typedef struct PnVkbKeyVertex {
     struct PnVkbKeyBinding vb[33];
 } PnVkbKeyVertex;
 
-#define Part_ALL { Input, Vertex, Pixel, Output, Shaders, }
-
 
 
 #ifdef __cplusplus
@@ -1233,16 +1191,6 @@ uint32_t *pn_pso_input_remap_alloc(const uint32_t *w,
  * `host` is readable, what it points to is as [`PnModuleHost`] says, and its functions may be called from any thread.
  */
 void pn_module_open(const struct PnModuleHost *host);
-
-/**
- * The subgroup size pipelines of a stage (`DMSH_VK_STAGE_*`) pin for a shader with subgroup operations, 0: none.
- */
-uint32_t pn_module_subgroup_pin(int stage);
-
-/**
- * The profile's `centroid_input` location of a pixel shader, -1: none.
- */
-int pn_module_centroid(uint64_t key);
 
 /**
  * The library module (`DMSH_VK_MOD_*`) a compute pipeline of `shader` is made from. `one_lane` (may be null): whether

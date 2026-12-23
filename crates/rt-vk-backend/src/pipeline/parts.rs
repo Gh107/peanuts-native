@@ -102,6 +102,25 @@ fn build_name(part: Part) -> &'static CStr {
     }
 }
 
+/// The job of making a part the map has as busy. Lost before its end, as when its thread panics, the next one that asks
+/// makes the part.
+struct Claim<'a> {
+    parts: &'a Parts,
+    key: &'a PartKey,
+    end: Slot,
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        let end = std::mem::replace(&mut self.end, Slot::Free);
+        // (gone if an adaptation emptied the map while it was made: then not kept, as it was made without it)
+        if let Some(slot) = self.parts.lock().get_mut(self.key) {
+            *slot = end;
+        }
+        self.parts.done.notify_all();
+    }
+}
+
 impl Parts {
     fn lock(&self) -> MutexGuard<'_, HashMap<PartKey, Slot>> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
@@ -176,6 +195,11 @@ impl Parts {
             kept = self.done.wait(kept).unwrap_or_else(PoisonError::into_inner);
         }
         drop(kept);
+        let mut claim = Claim {
+            parts: self,
+            key: &key,
+            end: Slot::Free,
+        };
         let fetch = how == How::Fetch;
         if fetch {
             info.flags |= CACHE_ONLY;
@@ -194,18 +218,12 @@ impl Parts {
         if part == Part::Vertex && made.is_ok() {
             self.vertex_made.store(true, Relaxed);
         }
-        {
-            let mut kept = self.lock();
-            // (gone if an adaptation emptied the map while it was made: then not kept, as it was made without it)
-            if let Some(slot) = kept.get_mut(&key) {
-                *slot = match p {
-                    0 if fetch => Slot::Free,
-                    0 => Slot::Refused,
-                    p => Slot::Made(p),
-                };
-            }
-            self.done.notify_all();
-        }
+        claim.end = match p {
+            0 if fetch => Slot::Free,
+            0 => Slot::Refused,
+            p => Slot::Made(p),
+        };
+        drop(claim);
         let mut s = STATS.lock();
         s.parts[part as usize] += u64::from(made.is_ok());
         if fetch {
@@ -754,5 +772,23 @@ mod tests {
         assert_eq!(ask(How::Fetch), Ok(Some(1)));
         assert_eq!(parts.compiled.load(SeqCst), 1);
         assert!(parts.any_compiled());
+    }
+
+    #[test]
+    fn a_part_whose_thread_ends_is_made_by_the_next_one() {
+        let (parts, key) = (Parts::default(), PartKey::Pixel(PixelPart::default()));
+        parts.lock().insert(key.clone(), Slot::Busy);
+        thread::scope(|s| {
+            let lost = s.spawn(|| {
+                let _job = Claim {
+                    parts: &parts,
+                    key: &key,
+                    end: Slot::Free,
+                };
+                panic!("its thread ends");
+            });
+            assert!(lost.join().is_err());
+        });
+        assert!(matches!(parts.lock()[&key], Slot::Free));
     }
 }
