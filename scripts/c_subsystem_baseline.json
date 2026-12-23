@@ -30,7 +30,7 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/nvn/nvn_gpu.h": {
-      "ceiling": 46,
+      "ceiling": 45,
       "exception": "upstream/dev intake ba5eb6f58a; deferred texture pool declarations"
     },
     "engine/gfx/nvn/nvn_hmap.h": 78,

@@ -146,26 +146,34 @@ SETS = {
 }
 
 
+CHECKED = ('-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined')
+
+
+def build(name: str, lib: str | None, exe: Path, tmp: str, inputs='inputs.c', flags=CHECKED) -> None:
+    """The set's program: with the old C, or with today's and lib"""
+    part, here, new, tree = SETS[name][0], HERE / name, lib is not None, ROOT
+    if not new:
+        tree = Path(tmp) / 'old'
+        tar = subprocess.run(['git', 'archive', BASE, NVN, 'engine/gfx/tex', 'engine/include', PLAT], cwd=ROOT, capture_output=True, check=True).stdout
+        with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+            t.extractall(tree, filter='data')
+    stubs = (here / 'stubs.c').read_text(encoding='utf-8')
+    if not new and 'OLD_RULES\n' in stubs:
+        stubs = stubs.replace('OLD_RULES\n', earlier('45065ac86e', 'nvn_fstep.h') + earlier('6b44744891', 'nvn_pace.h'))
+    text = ''.join(['#define NEW 1\n' if new else '', stubs,
+                    part(lambda path: (tree / path).read_text(encoding='utf-8'), new), (here / inputs).read_text(encoding='utf-8')])
+    src = Path(os.environ.get('KEEP') or tmp) / f'{name}.c'
+    src.write_text(text, encoding='utf-8')
+    subprocess.run([os.environ.get('CC', 'cc'), '-w', *flags,
+                    *(f'-I{i}' for i in (tree / NVN, tree / NVN / 'include', tree / 'engine/include', here, HERE)), str(src), *([lib] if lib else []), *re.findall(r'(?m)^// link: (.*)$', text),
+                    '-o', str(exe), '-lm', '-pthread', '-ldl'], check=True)
+
+
 def generate(name: str, lib: str | None) -> str:
-    part, runs = SETS[name]
-    here, new = HERE / name, lib is not None
+    runs, new = SETS[name][1], lib is not None
     with tempfile.TemporaryDirectory() as tmp:
-        tree = ROOT
-        if not new:
-            tree = Path(tmp) / 'old'
-            tar = subprocess.run(['git', 'archive', BASE, NVN, 'engine/gfx/tex', 'engine/include', PLAT], cwd=ROOT, capture_output=True, check=True).stdout
-            with tarfile.open(fileobj=io.BytesIO(tar)) as t:
-                t.extractall(tree, filter='data')
-        stubs = (here / 'stubs.c').read_text(encoding='utf-8')
-        if not new and 'OLD_RULES\n' in stubs:
-            stubs = stubs.replace('OLD_RULES\n', earlier('45065ac86e', 'nvn_fstep.h') + earlier('6b44744891', 'nvn_pace.h'))
-        text = ''.join(['#define NEW 1\n' if new else '', stubs,
-                        part(lambda path: (tree / path).read_text(encoding='utf-8'), new), (here / 'inputs.c').read_text(encoding='utf-8')])
-        src, exe = Path(os.environ.get('KEEP') or tmp) / f'{name}.c', Path(tmp) / name
-        src.write_text(text, encoding='utf-8')
-        subprocess.run([os.environ.get('CC', 'cc'), '-w', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined',
-                        *(f'-I{i}' for i in (tree / NVN, tree / NVN / 'include', tree / 'engine/include', here, HERE)), str(src), *([lib] if lib else []), *re.findall(r'(?m)^// link: (.*)$', text),
-                        '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
+        exe = Path(tmp) / name
+        build(name, lib, exe, tmp)
         env = {**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0'}   # what the crate keeps lives as long as the process
         out = ''
         started = []

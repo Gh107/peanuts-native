@@ -1,5 +1,5 @@
 line	ref	note	disposition	proof	phase	function
-18	#807	pn_nvn_dp_* (descriptor pools), pn_nvn_cmd_* (rooms for empty-pool command memory grants, #807), pn_nvn_ft_* (textures the CPU fills in place), pn_nvn_prog_* (program keys by serial)	open		intake	
+-	#807	pn_nvn_dp_* (descriptor pools), pn_nvn_cmd_* (rooms for empty-pool command memory grants, #807), pn_nvn_ft_* (textures the CPU fills in place), pn_nvn_prog_* (program keys by serial)	test	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	intake	
 -	#807	rooms for empty-pool command memory grants (#807)	obsolete	comment reworded; tracked open by the current row	intake	
 -	#807	pn_mem_dp_* (descriptor pools), pn_mem_cmd_* (rooms for empty-pool command memory grants, #807)	obsolete	comment reworded; tracked open by the current row	intake	
 -	#807	pn_nvn_dp_* (descriptor pools), pn_nvn_cmd_* (rooms for empty-pool command memory grants, #807), pn_nvn_fi_* (registered textures by address), pn_nvn_prog_* (program keys by serial)	obsolete	comment reworded; tracked open by the current row	intake	

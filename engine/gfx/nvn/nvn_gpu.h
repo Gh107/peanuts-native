@@ -4,6 +4,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
+#include "../../include/pn_nvn.h"
 
 void gpb_set_depth_zero(int on);          // NVN depth mode: 1 = near is 0 (D3D / Vulkan), 0 = near is -w (GL, NVN's default); picks the shaders' depth convention in the pipeline key (vka_draw.c gl_depth)
 void gpb_set_origin_lower_left(int on);   // NVN window origin: 1 = lower left (GL, NVN's default), 0 = upper left (D3D / Vulkan); lower left flips the viewport (vka_draw.c)
@@ -28,8 +29,6 @@ int gpb_addr(uint64_t addr, uint64_t len, void **buf, uint64_t *off);   // 1 on 
 
 // One submit: begin -> several operations -> commit (returns the fence value at which this submit completes)
 void gpb_prepare(void);                                // the first submission's prepare step (prewarm, pipeline prebuild): no GPU work, called outside the graphics gate
-void pn_nvn_rec_note_waits(void);                     // crates/rt-nvn/src/record/sync.rs: a fence or wait recorded by the title or decoded from a capture
-_Bool pn_nvn_rec_waits(void);                         // an NVN list has recorded one; the Vulkan submitter needs the dependency scan
 void gpb_sub_begin(void);
 void gpb_queue_activate(uint64_t serial);              // submit lock held: restore this queue's persistent GPU state
 void gpb_queue_forget(uint64_t serial);                // finalize: discard its state, including guest object pointers

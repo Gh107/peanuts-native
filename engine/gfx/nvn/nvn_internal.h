@@ -14,7 +14,6 @@
 #include "../../host/hle.h"
 #include "nvn_protos.h"
 #include "nvn_tex.h"
-#include "../../include/pn_nvn.h"   // pn_nvn_dp_* (descriptor pools), pn_nvn_cmd_* (rooms for empty-pool command memory grants, #807), pn_nvn_ft_* (textures the CPU fills in place), pn_nvn_prog_* (program keys by serial)
 #include "../tex/nvn_deswizzle.h"
 #include "nvn_gpu.h"
 #include "../../include/pn_scheduler.h"   // the present pace, the frame step, GPU timestamps
@@ -46,6 +45,7 @@ typedef struct { const char *name; void *fn; } nvn_impl;
 #define B(x) ((x) & 0xff)
 
 #include "nvn_obj.h"
+_Static_assert(PN_NVN_PUSH_BLOCK == DMSH_PUSH_SIZE && PN_NVN_SEPARATE_TEXTURES == DMSH_SEPTEX_SLOT0, "crates/rt-nvn records with dmsh_abi.h's numbers");
 #include "../../include/pn_rt_env.h"
 #include "nvn_progsnap.h"   // a BindProgram record's copy of the program
 #include "nvn_capture.h"   // DM_NVN_CAPTURE hooks
@@ -85,7 +85,7 @@ NVNboolean h_nvnMemoryPoolInitialize(NVNmemoryPool *p, const NVNmemoryPoolBuilde
 void h_nvnMemoryPoolFinalize(NVNmemoryPool *p);
 extern int g_log;                                        // nvn_slots.c: DM_NVN_LOG (OLOG)
 int nvn_counting(void);                                  // nvn_slots.c: whether the counting thunks are in use
-void *nvn_lookup(const char *name);                      // nvn_slots.c: an NVN name's thunk
+void *nvn_lookup(const char *name);                      // nvn_slots.c: what a game gets for an NVN name: the function, or its slot's thunk
 extern pthread_mutex_t g_sub_mu;                         // nvn_present.c: one submission at a time
 extern _Atomic uint64_t g_sync_ns;                       // nvn_sync.c: time in SyncWait this frame
 void pc_log(uint64_t present);                           // nvn_pool.c: the pool census (DM_NVN_POOLS)

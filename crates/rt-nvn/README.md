@@ -28,7 +28,9 @@ The tables have locks of their own, except `cmd_rooms`, which are each thread's;
 cargo test --manifest-path crates/Cargo.toml -p rt-nvn --locked
 ```
 
-`tests/old_c` holds the crate and the C that calls it to the C before each move: one folder per part (`programs`, `desc_pools`, `memory_pools`, `virtual_pools`, `cmd_memory`, `tex_layout`, `flushed_textures`, `present`, `dirty`, `capture`, `device_info`) with the game's calls and the check sums of what the old C answered, called and logged. `python3 crates/rt-nvn/tests/old_c/generate.py --check` makes them again from the old C, and `--new target/debug/librt_host.a` from today's with the Rust it calls (`tests/test_nvn_old_c.py` runs that one on Linux).
+`tests/old_c` holds the crate and the C that calls it to the C before each move: one folder per part (`programs`, `desc_pools`, `memory_pools`, `virtual_pools`, `cmd_memory`, `record`, `tex_layout`, `write_texels`, `textures`, `flushed_textures`, `present`, `dirty`, `capture`, `device_info`) with the game's calls and the check sums of what the old C answered, called and logged. `python3 crates/rt-nvn/tests/old_c/generate.py --check` makes them again from the old C, and `--new target/debug/librt_host.a` from today's with the Rust it calls (`tests/test_nvn_old_c.py` runs that one on Linux).
+
+`tests/old_c/times.py target/release/librt_host.a` measures what recording a command costs, in ns, in the old C and today; its help says how to do that on a phone.
 
 Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-D warnings`, the whole workspace's tests, the layer and header checks).
 

@@ -129,12 +129,12 @@ jobs:
             -PnxPackEngine=fake \
             -PnxLabel="Peanuts Conformance" \
             -PnxVersion="$NX_VERSION"
-      - name: What the dirty tracker runs in the fault signal, in the built library
+      - name: The fault signal's code and the NVN thunks, in the built library
         run: |
           PN_NXHOST="$(find "$PWD/app/build/intermediates/cxx" -path '*/obj/arm64-v8a/libnxhost.so' | head -n 1)"
           test -n "$PN_NXHOST"
           export PN_NXHOST
-          python3 -m unittest -v tests.test_dirty_fault_path.DirtyFaultPath.test_only_what_a_signal_handler_may_call_in_the_library
+          python3 -m unittest -v tests.test_dirty_fault_path.DirtyFaultPath.test_only_what_a_signal_handler_may_call_in_the_library tests.test_nvn_thunks
       - name: Verify Conformance APK structure and badging
         run: |
           python3 scripts/check-apk-holes.py app/out/peanuts-native-conformance.apk

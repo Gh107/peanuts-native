@@ -37,6 +37,17 @@
 
 #define PN_NVN_PROG_COPY_MAGIC 1397183056
 
+/**
+ * Separate textures are in a table of their own on the hardware (c2 0x168 + 8 slot, apart from `BindTexture`'s), so they take the
+ * slots from here on (`DMSH_SEPTEX_SLOT0`).
+ */
+#define PN_NVN_SEPARATE_TEXTURES 128
+
+/**
+ * The bytes of a push constant block (`DMSH_PUSH_SIZE`).
+ */
+#define PN_NVN_PUSH_BLOCK 256
+
 #define PN_NVN_SHP_KINDS 15
 
 /**

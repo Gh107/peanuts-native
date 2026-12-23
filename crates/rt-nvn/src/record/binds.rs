@@ -19,7 +19,7 @@ const HANDLES: c_int = 32;
 const STORAGE_SLOTS: c_int = 16;
 /// Separate textures are in a table of their own on the hardware (c2 0x168 + 8 slot, apart from `BindTexture`'s), so they take the
 /// slots from here on (`DMSH_SEPTEX_SLOT0`).
-const SEPARATE_TEXTURES: c_int = 128;
+pub const PN_NVN_SEPARATE_TEXTURES: c_int = 128;
 /// In [`PBindTex1::stage`]: the record ends after the handle, without the pools' bases (`BIND_TEX1_NOBASE`).
 const NO_BASES: c_int = 0x100;
 
@@ -355,7 +355,7 @@ unsafe extern "C" fn bind_separate_textures(
     n: c_int,
     handles: *const u64,
 ) {
-    let first = SEPARATE_TEXTURES.wrapping_add(first);
+    let first = PN_NVN_SEPARATE_TEXTURES.wrapping_add(first);
     // SAFETY: the game gives `n`.
     unsafe { bind_handles(c, OP_BIND_TEX, stage, first, n, handles, 0) }
 }

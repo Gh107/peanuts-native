@@ -53,7 +53,7 @@ unsafe extern "C" fn draw_mesh_tasks_indirect(c: &mut PnNvnCommandBuffer, ind: u
 }
 
 /// The bytes of a push constant block (`DMSH_PUSH_SIZE`).
-const PUSH_BLOCK: u64 = 0x100;
+pub const PN_NVN_PUSH_BLOCK: u64 = 0x100;
 
 /// The bytes form a constant block of the graphics stages or of compute, which their shaders read as c[24] (`DMSH_PUSH_BANK`; NVN2
 /// compute's own c0 layout starts with them, which the translator maps there). Donkey Kong Bananza's upscaler pushes
@@ -75,10 +75,10 @@ unsafe fn push_constants(
             Hex(word)
         );
     }
-    if offset.wrapping_add(size) > PUSH_BLOCK || size > PUSH_BLOCK || data.is_null() {
+    if offset.wrapping_add(size) > PN_NVN_PUSH_BLOCK || size > PN_NVN_PUSH_BLOCK || data.is_null() {
         log_first!(
             8,
-            "[RED] push constants at {} + {}: beyond the host's {PUSH_BLOCK:#x}-byte block, dropped",
+            "[RED] push constants at {} + {}: beyond the host's {PN_NVN_PUSH_BLOCK:#x}-byte block, dropped",
             Hex(offset),
             Hex(size)
         );

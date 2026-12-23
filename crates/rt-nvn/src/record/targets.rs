@@ -70,28 +70,28 @@ pub(super) unsafe fn copied(
     }
 }
 
-/// The first 4 with the call and the start of the object, to tell what the game passed.
+/// The first 4 with the call and the start of the object, to tell what the game passed. Unity's games come here often, so
+/// nothing is looked up for a line that is not written.
 #[cold]
 #[inline(never)]
 unsafe fn invalid(t: *const PnNvnTexture, k: usize, caller: u64) {
-    let mut site = [0u8; 128];
-    // SAFETY: room for the text; the object can be read.
-    let q = unsafe {
-        (host().call_site)(caller, site.as_mut_ptr().cast(), site.len());
-        t.cast::<[u64; 6]>().read_unaligned()
-    };
-    let site = CStr::from_bytes_until_nul(&site).unwrap_or_default();
     log_first!(
         4,
-        "[RED] texture object invalid while recording (uninitialized or already finalized): {t:p} index {k}, call site {}, object start {:x} {:x} {:x} {:x} {:x} {:x}; read again at submit",
-        site.to_string_lossy(),
-        q[0],
-        q[1],
-        q[2],
-        q[3],
-        q[4],
-        q[5]
+        "[RED] texture object invalid while recording (uninitialized or already finalized): {t:p} index {k}, call site {}, object start {}; read again at submit",
+        call_site(caller),
+        // SAFETY: the object can be read.
+        unsafe { t.cast::<[u64; 6]>().read_unaligned() }
+            .map(|q| format!("{q:x}"))
+            .join(" ")
     );
+}
+
+fn call_site(caller: u64) -> String {
+    let mut site = [0u8; 128];
+    // SAFETY: room for the text.
+    unsafe { (host().call_site)(caller, site.as_mut_ptr().cast(), site.len()) };
+    let site = CStr::from_bytes_until_nul(&site).unwrap_or_default();
+    site.to_string_lossy().into_owned()
 }
 
 /// A view, if the game gave one.
