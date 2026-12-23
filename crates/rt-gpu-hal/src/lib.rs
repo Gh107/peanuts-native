@@ -13,6 +13,7 @@ pub mod glattr;
 pub mod guard;
 pub mod hal;
 pub mod live;
+pub mod panvk_hints;
 pub mod present_queue;
 pub mod push_storage;
 

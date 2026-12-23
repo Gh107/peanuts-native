@@ -44,16 +44,6 @@ static void set_tag(const char *s) {
     g_tag[n] = 0;
 }
 
-// Opened once per process: the readiness check (vka_readiness.c) may open it before the replay's vka_init does, and both get the same library (adrenotools would
-// otherwise load the custom driver into a second namespace)
-static void *driver_open(void);
-void *vka_driver_open(void) {
-    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static int tried; static void *lib;
-    pthread_mutex_lock(&mu);
-    if (!tried) { tried = 1; lib = driver_open(); }
-    pthread_mutex_unlock(&mu);
-    return lib;
-}
 // Adreno 740: the texture unit's UBWC flag hint (TPL1_DBG_ECO_CNTL1.TP_UBWC_FLAG_HINT) is one register for every driver on the GPU, and it has to match the system
 // driver's: Qualcomm's v6xx drivers leave it off, v7xx ones set it. Mesa's default for the 740 is off (most 740 phones shipped v6xx), so Turnip next to a v7xx
 // system driver flips it under SurfaceFlinger, and what the system then composites from compressed buffers comes out garbled: the picture flickers while Android
@@ -107,6 +97,7 @@ static void *driver_open(void) {
         snprintf(hook, sizeof hook, "%.*s/", (int)(sl - di.dli_fname), di.dli_fname);
     }
     if (!strncmp(name, "vulkan.ad0", 10)) ubwc_hint();   // Turnip (Mesa's Adreno driver): before the driver reads FD_DEV_FEATURES at its first device
+    for (const PnVkbEnv *e = pn_vkb_driver_env(name, VKA_ENV("DM_VK_PANVK_HINTS", 0)); e->key; e++) setenv(e->key, e->value, 0);   // (rt-gpu-hal panvk_hints.rs; one the environment has stays)
     void *at = dlopen("libnxadreno.so", RTLD_NOW | RTLD_LOCAL);
     open_libvulkan_fn open_vk = at ? (open_libvulkan_fn)dlsym(at, "adrenotools_open_libvulkan") : NULL;
     if (!open_vk) { VRED("DM_VK_DRIVER: libnxadreno.so not loaded (%s): the system driver is used", dlerror()); return NULL; }
@@ -116,5 +107,14 @@ static void *driver_open(void) {
     char b[128]; snprintf(b, sizeof b, "%.*s", (int)(dir + strlen(dir) - 1 - base), base);
     set_tag(b[0] ? b : name);
     VLOG("custom GPU driver: %s%s (hooks in %s), pipeline cache vk_pipelines-%s" VKA_PCACHE_GEN ".bin", dir, name, hook, g_tag);
+    return lib;
+}
+// Opened once per process: the readiness check (vka_readiness.c) may open it before the replay's vka_init does, and both get the same library (adrenotools would
+// otherwise load the custom driver into a second namespace)
+void *vka_driver_open(void) {
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static int tried; static void *lib;
+    pthread_mutex_lock(&mu);
+    if (!tried) { tried = 1; lib = driver_open(); }
+    pthread_mutex_unlock(&mu);
     return lib;
 }

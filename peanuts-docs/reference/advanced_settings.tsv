@@ -514,6 +514,7 @@ DM_VK_OVERLAY	developer	Graphics			text			both
 DM_VK_PACE_LOG	developer	Diagnostics			text			both						
 DM_VK_PACE_PANEL	developer	Performance			text			both						
 DM_VK_PACE_PROF	developer	Diagnostics			text			both						
+DM_VK_PANVK_HINTS	developer	Graphics			text			both						
 DM_VK_PARTLOG	developer	Diagnostics			text			both						
 DM_VK_PASS_CLEARS	developer	Graphics			text			both						
 DM_VK_PASS_KEEP	developer	Graphics			text			both						

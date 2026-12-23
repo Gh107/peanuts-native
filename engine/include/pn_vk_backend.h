@@ -1069,6 +1069,14 @@ typedef struct PnVkbWatchCopy {
 } PnVkbWatchCopy;
 
 /**
+ * A variable to set where the environment has none of that name. A null `key` ends a list.
+ */
+typedef struct PnVkbEnv {
+    const char *key;
+    const char *value;
+} PnVkbEnv;
+
+/**
  * `VkRect2D`.
  */
 typedef struct PnVkbRect {
@@ -3056,6 +3064,16 @@ bool pn_vkb_diag_watch_commit(uint64_t fence);
  * The submission with `fence` has completed: its steps are compared and logged.
  */
 void pn_vkb_diag_watch_done(uint64_t fence);
+
+/**
+ * The variables for the driver `library` (its file name), as a list; empty unless it is PanVK and `hints`
+ * (`DM_VK_PANVK_HINTS`) is on.
+ *
+ * # Safety
+ * `library` must be a NUL-terminated string.
+ */
+const struct PnVkbEnv *pn_vkb_driver_env(const char *library,
+                                         bool hints);
 
 /**
  * Takes a draw's vertex buffers and state into what the command buffer holds; what to set now, as `PN_VKB_DYN_*`.
