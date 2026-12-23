@@ -3,33 +3,44 @@
 // Which queue frame generation presents on, and that no driver's refusal of it keeps a game from starting.
 
 use rt_gpu_hal::device_facts::PN_HAL_NO_QUEUE;
-use rt_gpu_hal::present_queue::{pick, pn_hal_create_device, pn_hal_present_queue};
+use rt_gpu_hal::present_queue::{offered, pick, pn_hal_create_device, pn_hal_present_queue};
+use rt_gpu_hal::{VK_DRIVER_ID_MESA_TURNIP, VK_DRIVER_ID_QUALCOMM_PROPRIETARY};
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 
+const QUALCOMM: i32 = VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
+const TURNIP: i32 = VK_DRIVER_ID_MESA_TURNIP;
+
 #[test]
 fn a_second_queue_of_the_replays_family_or_one_that_runs_no_commands() {
+    let pick =
+        |families: &[(u32, u32)], replay, driver| pick(offered(families, replay), replay, driver);
     // the Adreno 740 (AYN Thor): Qualcomm's driver, Turnip T30, and Turnip without sparse binding
-    assert_eq!(pick(&[(0x9B, 3), (0x8, 1)], 0), Some((0, 1)));
-    assert_eq!(pick(&[(0xF, 1), (0x8, 1)], 0), Some((1, 0)));
-    assert_eq!(pick(&[(0x7, 1)], 0), None);
+    assert_eq!(pick(&[(0x9B, 3), (0x8, 1)], 0, QUALCOMM), Some((0, 1)));
+    assert_eq!(pick(&[(0xF, 1), (0x8, 1)], 0, TURNIP), Some((1, 0)));
+    assert_eq!(pick(&[(0x7, 1)], 0, TURNIP), None);
+    // a second queue Mesa pretends is never taken, not even when there is no other
+    assert_eq!(pick(&[(0xF, 2), (0x8, 1)], 0, TURNIP), Some((1, 0)));
+    assert_eq!(pick(&[(0x7, 2)], 0, TURNIP), None);
     // transfer or compute runs commands, and a family with nothing is none
-    assert_eq!(pick(&[(0xF, 1), (0xC, 1), (0xE, 4), (0, 1)], 0), None);
-    assert_eq!(pick(&[(0x4, 2), (0x7, 1), (0x8, 1)], 1), Some((2, 0)));
-    assert_eq!(pick(&[], PN_HAL_NO_QUEUE), None);
+    let others = [(0xF, 1), (0xC, 1), (0xE, 4), (0, 1)];
+    assert_eq!(pick(&others, 0, QUALCOMM), None);
+    let last = [(0x4, 2), (0x7, 1), (0x8, 1)];
+    assert_eq!(pick(&last, 1, QUALCOMM), Some((2, 0)));
+    assert_eq!(pick(&[], PN_HAL_NO_QUEUE, QUALCOMM), None);
 
-    // VkQueueFamilyProperties: queueFlags, queueCount, then 16 bytes the pick does not read
-    let props = [[0xFu32, 1, 9, 9, 9, 9], [0x8, 1, 9, 9, 9, 9]];
-    let ask = |props: *const c_void, n| {
-        let (mut family, mut index) = (7, 7);
+    // VkQueueFamilyProperties: queueFlags, queueCount, then 16 bytes that are not read
+    let props = [[0xFu32, 3, 9, 9, 9, 9], [0x8, 1, 9, 9, 9, 9]];
+    let read = |props: *const c_void, n| {
+        let (mut family, mut own) = (7, 7);
         // SAFETY: `n` structures of 24 bytes, or null.
-        unsafe { pn_hal_present_queue(props, n, 0, &raw mut family, &raw mut index) };
-        (family, index)
+        unsafe { pn_hal_present_queue(props, n, 0, &raw mut family, &raw mut own) };
+        (family, own)
     };
-    assert_eq!(ask(props.as_ptr().cast(), 2), (1, 0));
-    assert_eq!(ask(props.as_ptr().cast(), 1), (PN_HAL_NO_QUEUE, 0));
-    assert_eq!(ask(null(), 2), (PN_HAL_NO_QUEUE, 0));
+    assert_eq!(read(props.as_ptr().cast(), 2), (1, 3));
+    assert_eq!(read(props.as_ptr().cast(), 1), (PN_HAL_NO_QUEUE, 3));
+    assert_eq!(read(null(), 2), (PN_HAL_NO_QUEUE, 0));
 }
 
 /// The C structures, by their fields' names in vulkan_core.h.
@@ -99,12 +110,16 @@ unsafe extern "C" fn create(
     r
 }
 
-/// The result, the family left, the refusal, and what the driver was asked for.
+/// The result, the queue there is to present on, the refusal, and what the driver was asked for.
+type Made = (i32, Option<(u32, u32)>, i32, Vec<Queues>);
+
+/// `sparse`, `own`: what [`offered`] read of the device.
 fn make(
-    (family, index): (u32, u32),
+    (sparse, own): (u32, u32),
+    driver: i32,
     (ask, driver_default): (i32, bool),
     answers: &[i32],
-) -> (i32, u32, i32, Vec<Queues>) {
+) -> Made {
     ANSWERS.set(answers.to_vec());
     let info = DeviceInfo {
         s_type: 3,
@@ -118,8 +133,8 @@ fn make(
         pp_enabled_extension_names: 33 as *const c_void,
         p_enabled_features: null(),
     };
-    let (mut family, mut refused, mut device) = (family, 7, null_mut());
-    // SAFETY: the structure above and three locals.
+    let (mut family, mut index, mut refused, mut device) = (sparse, own, 7, null_mut());
+    // SAFETY: the structure above and four locals.
     let r = unsafe {
         pn_hal_create_device(
             create,
@@ -127,7 +142,8 @@ fn make(
             (&raw const info).cast(),
             0,
             &raw mut family,
-            index,
+            &raw mut index,
+            driver,
             ask,
             driver_default,
             &raw mut refused,
@@ -136,37 +152,40 @@ fn make(
     };
     assert_eq!(device as usize == 44, r == 0);
     assert!(ANSWERS.take().is_empty(), "asked as often as expected");
-    (r, family, refused, ASKED.take())
+    let queue = (family != PN_HAL_NO_QUEUE).then_some((family, index));
+    (r, queue, refused, ASKED.take())
 }
+
+const NONE: u32 = PN_HAL_NO_QUEUE;
 
 #[test]
 fn the_switch_decides_over_the_drivers_default() {
-    let (none, one) = (PN_HAL_NO_QUEUE, vec![vec![(0, 1)]]);
+    let one = vec![vec![(0, 1)]];
     let turnip = vec![vec![(0, 1), (1, 1)]];
-    assert_eq!(make((1, 0), (-1, true), &[0]), (0, 1, 0, turnip.clone()));
-    assert_eq!(make((1, 0), (1, false), &[0]), (0, 1, 0, turnip));
-    assert_eq!(make((1, 0), (-1, false), &[0]), (0, none, 0, one.clone()));
-    assert_eq!(make((1, 0), (0, true), &[0]), (0, none, 0, one.clone()));
-    assert_eq!(make((none, 0), (1, true), &[0]), (0, none, 0, one));
-    // two queues of one family are one structure
-    assert_eq!(
-        make((0, 1), (1, false), &[0]),
-        (0, 0, 0, vec![vec![(0, 2)]])
-    );
+    let on = (0, Some((1, 0)), 0, turnip);
+    let off = (0, None, 0, one);
+    assert_eq!(make((1, 1), TURNIP, (-1, true), &[0]), on);
+    assert_eq!(make((1, 1), TURNIP, (1, false), &[0]), on);
+    assert_eq!(make((1, 1), TURNIP, (-1, false), &[0]), off);
+    assert_eq!(make((1, 1), TURNIP, (0, true), &[0]), off);
+    assert_eq!(make((NONE, 1), TURNIP, (1, true), &[0]), off);
+    // Qualcomm's three queues: off until asked for, then two queues of one family in one structure
+    assert_eq!(make((1, 3), QUALCOMM, (-1, false), &[0]), off);
+    let both = (0, Some((0, 1)), 0, vec![vec![(0, 2)]]);
+    assert_eq!(make((1, 3), QUALCOMM, (1, false), &[0]), both);
+    // the one Mesa pretends
+    assert_eq!(make((1, 2), TURNIP, (-1, true), &[0]), on);
+    assert_eq!(make((NONE, 2), TURNIP, (-1, true), &[0]), off);
 }
 
 #[test]
 fn a_driver_that_refuses_the_second_queue_still_makes_the_device() {
-    let none = PN_HAL_NO_QUEUE;
     let asked = vec![vec![(0, 1), (1, 1)], vec![(0, 1)]];
-    assert_eq!(
-        make((1, 0), (-1, true), &[-3, 0]),
-        (0, none, -3, asked.clone())
-    );
+    let made = make((1, 1), TURNIP, (-1, true), &[-3, 0]);
+    assert_eq!(made, (0, None, -3, asked.clone()));
     // and one that cannot make it at all says so
-    assert_eq!(make((1, 0), (-1, true), &[-3, -4]), (-4, none, -3, asked));
-    assert_eq!(
-        make((1, 0), (0, true), &[-4]),
-        (-4, none, 0, vec![vec![(0, 1)]])
-    );
+    let made = make((1, 1), TURNIP, (-1, true), &[-3, -4]);
+    assert_eq!(made, (-4, None, -3, asked));
+    let made = make((1, 1), TURNIP, (0, true), &[-4]);
+    assert_eq!(made, (-4, None, 0, vec![vec![(0, 1)]]));
 }

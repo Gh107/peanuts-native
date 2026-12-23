@@ -551,7 +551,7 @@ static int init_once(void) {
     V.placed = placed && fmp.memoryMapPlaced; V.placed_range = placed && fmp.memoryMapRangePlaced; V.unmap_reserve = placed && fmp.memoryUnmapReserve;
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f2, .enabledExtensionCount = ndext, .ppEnabledExtensionNames = dext};
     void vka_kgsl_before(int has_ext), vka_kgsl_after(int has_hint); vka_kgsl_before(x_ph);   // the kernel contexts the device's queue gets (the KGSL floor below)
-    r = pn_hal_create_device((PnHalCreateDevice)vk.vkCreateDevice, V.pd, &dci, V.qf, &V.pqf, V.pqi, DEV_LIVE(present_queue, -1), vka_hal_defaults()->present_queue, &V.pq_refused, (void **)&V.dev);
+    r = pn_hal_create_device((PnHalCreateDevice)vk.vkCreateDevice, V.pd, &dci, V.qf, &V.pqf, &V.pqi, (int)pdr0.driverID, DEV_LIVE(present_queue, -1), vka_hal_defaults()->present_queue, &V.pq_refused, (void **)&V.dev);
     if (r) { VRED("vkCreateDevice %d", r); return 0; }
 #define D(f) vk.f = (PFN_##f)vk.vkGetDeviceProcAddr(V.dev, #f);
     VKA_DEVICE_FNS(D)

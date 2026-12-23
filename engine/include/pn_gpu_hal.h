@@ -1355,36 +1355,39 @@ struct PnAdpfPlan pn_hal_adpf_plan(int64_t shortest_period_ns,
                                    bool has_gpu_report);
 
 /**
- * C ABI of [`pick`] over a `VkQueueFamilyProperties` array. The family goes to `family`, [`PN_HAL_NO_QUEUE`] for none
- * (also for null), its queue's index to `index`.
+ * C ABI of [`offered`] over a `VkQueueFamilyProperties` array: the family without commands goes to `family`,
+ * [`PN_HAL_NO_QUEUE`] for none (also for null), the number of the replay's queues to `own`. Both are for
+ * [`pn_hal_create_device`].
  *
  * # Safety
- * `props` must be null or point to `n` readable `VkQueueFamilyProperties`; `family` and `index` must be writable.
+ * `props` must be null or point to `n` readable `VkQueueFamilyProperties`; `family` and `own` must be writable.
  */
 void pn_hal_present_queue(const void *props,
                           uint32_t n,
                           uint32_t replay,
                           uint32_t *family,
-                          uint32_t *index);
+                          uint32_t *own);
 
 /**
  * Makes the device: `info` is a `VkDeviceCreateInfo` whose queues are filled in here, the replay's (queue 0 of family
- * `replay`) and the one to present on (`family`, `index`: [`pn_hal_present_queue`]).
+ * `replay`) and the one to present on. `family` and `index` come with what [`pn_hal_present_queue`] read and leave as
+ * the queue the device has for it ([`pick`]), `family` as [`PN_HAL_NO_QUEUE`] when it has none.
  *
  * The second one only when `DM_VK_PRESENT_QUEUE` is set (`ask` 1) or left to the driver's default (`ask` negative). No
  * game may fail to start for it: a driver that refuses it makes the device without, and `refused` gets its error.
- * `family` is [`PN_HAL_NO_QUEUE`] afterwards when there is no such queue. Returns the driver's result.
+ * Returns the driver's result.
  *
  * # Safety
  * `create` must be the instance's `vkCreateDevice` for `gpu`, `info` a valid `VkDeviceCreateInfo` but for its queues;
- * `family`, `refused` and `device` must be writable, `family` readable.
+ * `family` and `index` must be readable and writable, `refused` and `device` writable.
  */
 int32_t pn_hal_create_device(PnHalCreateDevice create,
                              void *gpu,
                              const void *info,
                              uint32_t replay,
                              uint32_t *family,
-                             uint32_t index,
+                             uint32_t *index,
+                             int32_t driver_id,
                              int32_t ask,
                              bool driver_default,
                              int32_t *refused,
