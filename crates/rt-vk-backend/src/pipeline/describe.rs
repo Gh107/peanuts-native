@@ -1,0 +1,546 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! A graphics pipeline's create info, whole: the whole pipeline and every part it can be linked from take theirs from it
+//! ([`super::parts`]). What it holds is decided in `rt_pso::description` and by the draw's key.
+
+use super::driver::{log, red};
+use super::layouts::PnVkbLayout;
+use super::make::Host;
+use super::modules::{Owner, module};
+use super::vk::{self, *};
+use crate::facts::PnVkbShader;
+use rt_pso::description::{dynamic_states, retyped_outputs, unwritten_targets};
+use rt_pso::module::host::Few;
+use rt_pso::module::kept::Kept;
+use rt_pso::module::library::{BASE, CENTROID_INPUT, Entry, F_SUBGROUP, UINT_MIXED};
+use rt_pso::module::*;
+use rt_pso::pn_pso_stages_pick;
+use rt_pso::prewarm::record::Key;
+use std::ffi::c_void;
+use std::ptr::{from_ref, null};
+use std::sync::atomic::{AtomicU64, Ordering::Acquire};
+
+/// The replay's stages (`VKA_NSTAGE`).
+pub const VERTEX: usize = 0;
+pub const PIXEL: usize = 1;
+pub const GEOMETRY: usize = 2;
+pub const CONTROL: usize = 3;
+pub const EVALUATION: usize = 4;
+pub const TASK: usize = 6;
+pub const MESH: usize = 7;
+
+/// `DMSH_VK_F_GL_DEPTH`, `DMSH_VK_F_ALPHA_TEST`; the constants they stand for (`DMSH_VK_SPEC_*`).
+const F_GL_DEPTH: u16 = 1024;
+const F_ALPHA_TEST: u16 = 2048;
+const SPEC_GL_DEPTH: u32 = 0;
+const SPEC_ALPHA_FUNC: u32 = 1;
+/// `VKA_FS_RETYPE`
+const RETYPED: i32 = 4;
+
+/// The first part of the replay's `vka_shader` (`vka.h`), read in place.
+#[repr(C)]
+pub struct PnVkbPipelineShader {
+    pub shader: PnVkbShader,
+    /// Of [`pn_vkb_modules_new`](super::modules::pn_vkb_modules_new).
+    pub modules: *const c_void,
+    /// The bindings its module's texel atomics were moved out of; changed atomically.
+    pub atomics: u64,
+    /// Above 0: a geometry shader whose memory writes are made under a claim.
+    pub claims: i32,
+}
+
+impl PnVkbPipelineShader {
+    pub fn key(&self) -> u64 {
+        self.shader.key
+    }
+
+    pub fn entry(&self) -> &Entry {
+        // SAFETY: a shader has its library entry as long as it lives.
+        unsafe { &*self.shader.entry.cast() }
+    }
+
+    fn owner(&self) -> Option<Owner<'_>> {
+        // SAFETY: the replay's shader, its library and its modules live as long as the process.
+        unsafe {
+            let shader = PnModuleShader {
+                lib: self.shader.lib,
+                entry: self.shader.entry.cast(),
+                key: self.shader.key,
+                atomics: AtomicU64::from_ptr((&raw const self.atomics).cast_mut()).load(Acquire),
+            };
+            let kept = self.modules.cast::<Kept>().as_ref()?;
+            let shader = shader.read()?;
+            Some(Owner { shader, kept })
+        }
+    }
+
+    /// Its module by `r`; 0: none, or it cannot be made (said in the log).
+    fn module(&self, r: PnModuleRecipe) -> u64 {
+        self.owner().map_or(0, |o| module(&o, r, None))
+    }
+
+    fn library(&self, variant: i32) -> u64 {
+        self.module(PnModuleRecipe {
+            variant,
+            ..Default::default()
+        })
+    }
+
+    fn claimed(&self) -> u64 {
+        if self.claims <= 0 {
+            return 0;
+        }
+        self.module(PnModuleRecipe {
+            kind: PN_MODULE_CLAIMED,
+            claim: true,
+            ..Default::default()
+        })
+    }
+
+    /// The range of bindings it has in set 0: a task shader takes the tessellation control one, a mesh shader the vertex
+    /// one.
+    fn range(&self) -> usize {
+        match self.entry().stage {
+            library::TS => library::TCS.into(),
+            library::MS | library::CS => 0,
+            st => st.into(),
+        }
+    }
+
+    /// The subgroup size its pipelines pin (its module is built for the library's), 0: none.
+    pub fn pin(&self) -> u32 {
+        let e = self.entry();
+        if e.flags & F_SUBGROUP == 0 {
+            return 0;
+        }
+        pn_module_subgroup_pin(e.stage.into())
+    }
+}
+
+/// A pipeline's shaders by the replay's stages.
+pub type Shaders<'a> = [Option<&'a PnVkbPipelineShader>; 8];
+
+/// The shader whose compile counts as the pipeline's: the vertex shader, or a mesh pipeline's mesh shader.
+pub fn first<'a>(sh: &Shaders<'a>) -> Option<&'a PnVkbPipelineShader> {
+    sh[MESH].or(sh[VERTEX])
+}
+
+pub fn key_of(s: Option<&PnVkbPipelineShader>) -> u64 {
+    s.map_or(0, PnVkbPipelineShader::key)
+}
+
+/// The create info and all it points to, in place: made in its box and never moved out of it.
+pub struct Description<'a> {
+    pub shaders: Shaders<'a>,
+    pub key: &'a Key,
+    pub mesh: bool,
+    pub tessellated: bool,
+    /// The layout's own set, for the probe's layout.
+    pub set0: u64,
+    pub info: Graphics,
+    pub stages: [Stage; 5],
+    pins: [PinnedSize; 5],
+    gl: u32,
+    pub alpha: u32,
+    entries: [Constant; 2],
+    constants: [Constants; 2],
+    bindings: [VertexBinding; 33],
+    attributes: [VertexAttribute; 32],
+    divisors: [VertexDivisor; 33],
+    divisor_state: VertexDivisors,
+    pub input: VertexInput,
+    pub assembly: InputAssembly,
+    pub tessellation: Tessellation,
+    origin: DomainOrigin,
+    pub viewport: Viewport,
+    pub rasterization: Rasterization,
+    pub multisample: Multisample,
+    pub depth_stencil: DepthStencil,
+    pub targets: [BlendTarget; 8],
+    pub blend: ColorBlend,
+    pub states: Vec<u32>,
+    dynamic: Dynamic,
+    pub rendering: Rendering,
+}
+
+const NO_CONSTANT: Constants = Constants {
+    count: 0,
+    entries: null(),
+    size: 0,
+    data: null(),
+};
+
+impl<'a> Description<'a> {
+    /// `None`: a stage's module is missing (said by [`module`]).
+    pub fn new(
+        host: &Host,
+        shaders: Shaders<'a>,
+        layout: &PnVkbLayout,
+        key: &'a Key,
+    ) -> Option<Box<Self>> {
+        let mesh = shaders[MESH].is_some();
+        let k = &key.state;
+        let constant = |id| Constant {
+            id,
+            offset: 0,
+            size: 4,
+        };
+        let mut d = Box::new(Self {
+            shaders,
+            key,
+            mesh,
+            tessellated: !mesh && (shaders[CONTROL].is_some() || shaders[EVALUATION].is_some()),
+            set0: layout.set0,
+            info: Graphics::default(),
+            stages: [vk::stage(0, 0); 5],
+            pins: [PinnedSize::default(); 5],
+            gl: 1,
+            alpha: k.alpha_func.into(),
+            entries: [constant(SPEC_GL_DEPTH), constant(SPEC_ALPHA_FUNC)],
+            constants: [NO_CONSTANT; 2],
+            bindings: [Default::default(); 33],
+            attributes: Default::default(),
+            divisors: [Default::default(); 33],
+            divisor_state: VertexDivisors::default(),
+            input: VertexInput::default(),
+            assembly: InputAssembly {
+                topology: k.topo.into(),
+                ..Default::default()
+            },
+            // the game's patch size (OP_PATCH_SIZE)
+            tessellation: Tessellation {
+                points: if k.patch_cp != 0 {
+                    k.patch_cp.into()
+                } else {
+                    3
+                },
+                ..Default::default()
+            },
+            // the translated domain shaders take OpenGL's tessellation coordinates (Ryujinx's Vulkan backend draws them
+            // with a lower-left domain origin): with Vulkan's default, upper-left, the vertex order the module declares
+            // (the control section's, vk_android_build.py tess_modes_set) comes out reversed
+            origin: DomainOrigin {
+                origin: LOWER_LEFT,
+                ..Default::default()
+            },
+            viewport: Viewport {
+                viewport_count: 1,
+                scissor_count: 1,
+                ..Default::default()
+            },
+            rasterization: Rasterization {
+                depth_clamp: (k.depth_clamp != 0 && host.c.depth_clamp).into(),
+                polygon: k.poly_mode.into(),
+                line_width: 1.0,
+                ..Default::default()
+            },
+            multisample: Multisample {
+                samples: k.samples.max(1).into(),
+                alpha_to_coverage: k.a2c.into(),
+                ..Default::default()
+            },
+            depth_stencil: DepthStencil {
+                max_bounds: 1.0,
+                ..Default::default()
+            },
+            targets: [[0; 8]; 8],
+            blend: ColorBlend {
+                logic: k.logic_en.into(),
+                logic_op: k.logic_op.into(),
+                count: k.ncolor.into(),
+                ..Default::default()
+            },
+            states: dynamic_states(mesh, key.vertex.vin_static == 0, host.c.feedback_loop),
+            dynamic: Dynamic::default(),
+            rendering: Rendering {
+                color_count: k.ncolor.into(),
+                depth: k.dfmt,
+                stencil: k.sfmt,
+                ..Default::default()
+            },
+        });
+        for i in 0..2 {
+            d.constants[i] = Constants {
+                count: 1,
+                entries: &raw const d.entries[i],
+                size: 4,
+                data: [&raw const d.gl, &raw const d.alpha][i].cast(),
+            };
+        }
+        let n = d.fill_stages(host)?;
+        d.fill_input();
+        d.fill_targets(host);
+        d.dynamic.count = d.states.len() as u32;
+        d.dynamic.states = d.states.as_ptr();
+        d.rendering.colors = key.state.cfmt.as_ptr();
+        d.tessellation.next = from_ref(&d.origin).cast();
+        d.blend.targets = d.targets.as_ptr();
+        d.info = Graphics {
+            next: from_ref(&d.rendering).cast(),
+            stage_count: n,
+            stages: d.stages.as_ptr(),
+            input: if mesh { null() } else { &raw const d.input },
+            assembly: if mesh { null() } else { &raw const d.assembly },
+            tessellation: if d.tessellated {
+                &raw const d.tessellation
+            } else {
+                null()
+            },
+            viewport: &raw const d.viewport,
+            rasterization: &raw const d.rasterization,
+            multisample: &raw const d.multisample,
+            depth_stencil: &raw const d.depth_stencil,
+            blend: &raw const d.blend,
+            dynamic: &raw const d.dynamic,
+            layout: layout.layout,
+            ..Default::default()
+        };
+        if let Some(pass) = host.classic_pass(key) {
+            (d.info.next, d.info.pass) = (null(), pass);
+        }
+        Some(d)
+    }
+
+    /// Vertex, tessellation control and evaluation, geometry, pixel shader, or task, mesh and pixel shader; the GL depth
+    /// constant goes to the last one before the pixel shader. Returns how many there are.
+    fn fill_stages(&mut self, host: &Host) -> Option<u32> {
+        static KEPT: Few = Few::new();
+        let (sh, k) = (self.shaders, &self.key.state);
+        let order: &[usize] = if self.mesh {
+            &[TASK, MESH, PIXEL]
+        } else {
+            &[VERTEX, CONTROL, EVALUATION, GEOMETRY, PIXEL]
+        };
+        let before = &order[..order.len() - 1];
+        let last = before.iter().rfind(|o| sh[**o].is_some());
+        let variant = i32::from(k.fs_variant);
+        let mut n = 0;
+        for at in order {
+            let Some(s) = sh[*at] else { continue };
+            let (e, pixel) = (s.entry(), *at == PIXEL);
+            let gl = k.gl_depth != 0 && Some(at) == last && e.flags & F_GL_DEPTH != 0;
+            let retyped = pixel && variant == RETYPED;
+            let (out_u, out_s) = if retyped {
+                retyped_outputs(e, k)
+            } else {
+                (0, 0)
+            };
+            let claimed = *at == GEOMETRY && k.gs_fx != 0;
+            let mut m = if *at == VERTEX && k.vin_u | k.vin_s != 0 {
+                s.module(PnModuleRecipe {
+                    kind: PN_MODULE_INPUTS,
+                    u: k.vin_u.into(),
+                    s: k.vin_s.into(),
+                    ..Default::default()
+                })
+            } else if claimed {
+                s.claimed()
+            } else if out_u | out_s != 0 {
+                s.module(PnModuleRecipe {
+                    kind: PN_MODULE_OUTPUTS,
+                    u: out_u.into(),
+                    s: out_s.into(),
+                    ..Default::default()
+                })
+            } else if !pixel || retyped {
+                s.library(BASE)
+            } else if variant == UINT_MIXED
+                && k.samples <= 1
+                && host.defaults().is_some_and(|d| d.terrain_normal_centroid)
+                && pn_module_centroid(s.key()) >= 0
+            {
+                // the profile's centroid_input on Turnip, single-sample only (where the centroid is the pixel's centre,
+                // so a driver that interpolates right draws the same)
+                s.library(CENTROID_INPUT)
+            } else {
+                s.library(variant)
+            };
+            if m == 0 && claimed {
+                m = s.library(BASE); // no module with the claim (said): the shader as it is
+            }
+            if m != 0
+                && *at == GEOMETRY
+                && let (Some(vs), Some(fs)) = (sh[VERTEX], sh[PIXEL])
+            {
+                // the pixel shader's inputs it does not write, added; none: the module above
+                let r = PnModuleRecipe {
+                    kind: PN_MODULE_LINKED,
+                    claim: claimed && m == s.claimed(),
+                    vs: vs.key(),
+                    fs: fs.key(),
+                    ..Default::default()
+                };
+                let made = s.owner().map_or(0, |o| {
+                    let pair = vs.owner().zip(fs.owner());
+                    module(&o, r, pair.as_ref().map(|(v, f)| (&v.shader, &f.shader)))
+                });
+                if made != 0 {
+                    m = made;
+                }
+            }
+            if m == 0 {
+                return None;
+            }
+            // A task or mesh module that reads its subgroup lanes, with its constants folded in instead
+            let folded = if *at >= TASK {
+                s.module(PnModuleRecipe {
+                    kind: PN_MODULE_FOLDED,
+                    gl: gl.into(),
+                    ..Default::default()
+                })
+            } else {
+                0
+            };
+            if folded != 0 {
+                m = folded;
+            }
+            // Float textures and images bound to integer texture views; not with the geometry claim
+            let range = s.range();
+            if range < 5 && k.tex_u[range] | k.tex_s[range] != 0 {
+                let vertex = |v: u32| if *at == VERTEX { v } else { 0 };
+                let made = if claimed {
+                    0
+                } else {
+                    s.module(PnModuleRecipe {
+                        kind: PN_MODULE_TEXTURES,
+                        variant: if pixel && !retyped { variant } else { BASE },
+                        vin_u: vertex(k.vin_u),
+                        vin_s: vertex(k.vin_s),
+                        fout_u: out_u,
+                        fout_s: out_s,
+                        gl: if folded != 0 { gl.into() } else { -1 },
+                        u: k.tex_u[range],
+                        s: k.tex_s[range],
+                        ..Default::default()
+                    })
+                };
+                if made != 0 {
+                    m = made;
+                } else if KEPT.within(host.c.repeat) {
+                    red(&format!(
+                        "{:016x}: a stage module with its textures retyped was not made: its integer texture views are read as floats",
+                        s.key()
+                    ));
+                }
+            }
+            let mut stage = vk::stage(1 << e.stage, m);
+            if folded == 0 {
+                if gl {
+                    stage.p_spec = from_ref(&self.constants[0]).cast();
+                } else if pixel && self.alpha != 0 && e.flags & F_ALPHA_TEST != 0 {
+                    stage.p_spec = from_ref(&self.constants[1]).cast();
+                }
+            }
+            let size = s.pin();
+            if size != 0 {
+                self.pins[n].size = size;
+                stage.p_next = from_ref(&self.pins[n]).cast();
+            }
+            self.stages[n] = stage;
+            n += 1;
+        }
+        // A pixel module that reports its pool reads was given early depth tests where they give the late ones' result;
+        // alpha to coverage, or its alpha test on, takes the twin without them (driver.rs)
+        let n = n as u32;
+        // SAFETY: that many stages of ours.
+        unsafe {
+            pn_pso_stages_pick(
+                self.stages.as_mut_ptr(),
+                n,
+                k.a2c.into(),
+                k.alpha_func.into(),
+            )
+        };
+        Some(n)
+    }
+
+    /// The vertex input, on a device where it is part of the pipeline.
+    fn fill_input(&mut self) {
+        let v = &self.key.vertex;
+        let (mut bindings, mut attributes, mut divisors) = (0, 0, 0);
+        if v.vin_static != 0 {
+            for (i, a) in v.va.iter().enumerate().filter(|(_, a)| a.used != 0) {
+                self.attributes[attributes] = VertexAttribute {
+                    location: i as u32,
+                    binding: a.binding.into(),
+                    format: a.fmt,
+                    offset: a.offset,
+                };
+                attributes += 1;
+            }
+            for (i, b) in v.vb.iter().enumerate().filter(|(_, b)| b.used != 0) {
+                self.bindings[bindings] = VertexBinding {
+                    binding: i as u32,
+                    stride: b.stride,
+                    per_instance: (b.divisor != 0).into(),
+                };
+                bindings += 1;
+                if b.divisor > 1 {
+                    self.divisors[divisors] = VertexDivisor {
+                        binding: i as u32,
+                        divisor: b.divisor,
+                    };
+                    divisors += 1;
+                }
+            }
+        }
+        self.divisor_state.count = divisors as u32;
+        self.divisor_state.divisors = self.divisors.as_ptr();
+        self.input = VertexInput {
+            next: if divisors != 0 {
+                from_ref(&self.divisor_state).cast()
+            } else {
+                null()
+            },
+            binding_count: bindings as u32,
+            bindings: self.bindings.as_ptr(),
+            attribute_count: attributes as u32,
+            attributes: self.attributes.as_ptr(),
+            ..Default::default()
+        };
+    }
+
+    fn fill_targets(&mut self, host: &Host) {
+        const THROUGH_BLEND: BlendTarget = [1, 0, 1, 0, 0, 1, 0, 0xf];
+        static WRITTEN: Few = Few::new();
+        static AS_ASKED: Few = Few::new();
+        let k = &self.key.state;
+        for (to, a) in self.targets.iter_mut().zip(&k.att).take(k.ncolor.into()) {
+            *to = [a.en, a.src, a.dst, a.op, a.srca, a.dsta, a.opa, a.mask].map(u32::from);
+        }
+        // DM_VK_DEPTH_ONLY_BLEND; not with a logic op, which would replace what is there
+        let set = host.cfg().map_or(-1, |c| c.pso.depth_only_blend);
+        let on = if set < 0 {
+            host.defaults().is_some_and(|d| d.depth_only_blend)
+        } else {
+            set != 0
+        };
+        let Some(fs) = self.shaders[PIXEL].filter(|_| on && k.logic_en == 0) else {
+            return;
+        };
+        let Some(targets) = unwritten_targets(fs.entry(), k, |f| host.blends(f)) else {
+            return;
+        };
+        for (i, to) in self.targets.iter_mut().enumerate() {
+            if targets >> i & 1 != 0 {
+                *to = THROUGH_BLEND;
+            }
+        }
+        let key = fs.key();
+        if targets != 0 {
+            if WRITTEN.within(4) {
+                log(&format!(
+                    "depth-only blend: pixel shader {key:016x} writes no colour: targets {targets:#x} written through blend ZERO, ONE (DM_VK_DEPTH_ONLY_BLEND)"
+                ));
+            }
+        } else if AS_ASKED.within(4) {
+            log(&format!(
+                "depth-only blend: pixel shader {key:016x} writes no colour and has no fixed-point target it writes: drawn as asked"
+            ));
+        }
+    }
+
+    pub fn stages(&self) -> &[Stage] {
+        &self.stages[..self.info.stage_count as usize]
+    }
+}

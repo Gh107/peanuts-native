@@ -15,7 +15,7 @@
 //! the cache's saves or a claimed library entry in hand; between taking the turn and giving it back there is only the
 //! driver's function and the crash guard's slot (a few atomics), never another lock of the engine; only a thread that
 //! was let in beside a hang takes the guard's list, whose holders never come here. The turn is not held from
-//! [`pn_compile_enter`] on: a build may wait there for a part that another thread is compiling.
+//! [`enter`] on: a build may wait there for a part that another thread is compiling.
 //!
 //! A cache-only try that may be put off ([`PN_COMPILE_NOWAIT`]) does not wait: it is answered as a miss, and the pipeline
 //! is queued.
@@ -27,16 +27,16 @@ use std::cell::RefCell;
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
-/// [`pn_compile_enter`]: compile without a record (the guard is off or every slot is taken).
+/// [`enter`]: compile without a record (the guard is off or every slot is taken).
 pub const PN_COMPILE_OFF: c_int = -1;
-/// [`pn_compile_enter`]: do not compile.
+/// [`enter`]: do not compile.
 pub const PN_COMPILE_LEFT_OUT: c_int = -2;
-/// [`pn_compile_enter`] with [`PN_COMPILE_NOWAIT`]: another compile holds the driver (`turn.rs`), so queue the
+/// [`enter`] with [`PN_COMPILE_NOWAIT`]: another compile holds the driver (`turn.rs`), so queue the
 /// pipeline; a cache-only try made all the same is answered as a miss.
 pub const PN_COMPILE_BUSY: c_int = -3;
 /// Added to the kind: the caller can queue the pipeline instead of waiting for another thread's compile.
 pub const PN_COMPILE_NOWAIT: u32 = 0x100;
-/// [`pn_compile_enter`]'s token: the compile is recorded around each driver call until [`pn_compile_leave`].
+/// [`enter`]'s token: the compile is recorded around each driver call until [`leave`].
 const NOTED: c_int = 0;
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);
@@ -261,44 +261,16 @@ pub extern "C" fn pn_compile_busy() -> bool {
     busy()
 }
 
-/// This thread is about to compile the `n` shaders at `shaders` (each a pointer to the shader's library key, null for a
-/// stage the pipeline lacks) with the pipeline state of `len` bytes at `state`. Returns the token for
-/// [`pn_compile_leave`], [`PN_COMPILE_OFF`], or [`PN_COMPILE_LEFT_OUT`]: the caller goes on without the pipeline, as it
-/// does without one the driver refused. The first refusal of each is one `[RED]` line. `kind` may carry
-/// [`PN_COMPILE_NOWAIT`], which adds the answer [`PN_COMPILE_BUSY`].
-///
-/// # Safety
-/// `shaders` must hold `n` pointers, each null or to a readable `uint64_t`, and `state` `len` readable bytes (either may
-/// be null with a count of 0).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_compile_enter(
-    kind: u32,
-    shaders: *const *const u64,
-    n: u32,
-    state: *const c_void,
-    len: usize,
-) -> c_int {
+/// This thread is about to compile the shaders of these library keys (0 for a stage the pipeline lacks) with that
+/// pipeline state. Returns the token for [`leave`], [`PN_COMPILE_OFF`], or [`PN_COMPILE_LEFT_OUT`]: the caller goes on
+/// without the pipeline, as it does without one the driver refused. The first refusal of each is one `[RED]` line. `kind`
+/// may carry [`PN_COMPILE_NOWAIT`], which adds the answer [`PN_COMPILE_BUSY`].
+pub fn enter(kind: u32, shaders: &[u64], state: &[u8]) -> c_int {
     let (nowait, kind) = (kind & PN_COMPILE_NOWAIT != 0, kind & !PN_COMPILE_NOWAIT);
     if !(compile_guard::on() || active()) || kind > PN_COMPILE_COMPUTE {
         return PN_COMPILE_OFF;
     }
-    let mut keys = [0u64; 16];
-    let n = if shaders.is_null() {
-        0
-    } else {
-        (n as usize).min(keys.len())
-    };
-    for (i, k) in keys.iter_mut().enumerate().take(n) {
-        // SAFETY: `n` pointers, each null or readable, per contract.
-        *k = unsafe { (*shaders.add(i)).as_ref() }.copied().unwrap_or(0);
-    }
-    // SAFETY: `len` readable bytes per contract.
-    let state = if state.is_null() {
-        &[]
-    } else {
-        unsafe { std::slice::from_raw_parts(state.cast::<u8>(), len) }
-    };
-    let what = Compile::of(kind, &keys[..n], state);
+    let what = Compile::of(kind, shaders, state);
     if compile_guard::left_out(&what) {
         return PN_COMPILE_LEFT_OUT;
     }
@@ -310,8 +282,7 @@ pub unsafe extern "C" fn pn_compile_enter(
 /// How a pipeline is made whole ahead of its draws (the prewarm). With pipeline libraries (`libraries`) that is the same
 /// compile as the optimized twin a draw's linked pipeline gets later, so a crash in it leaves out the twin alone; a mesh
 /// pipeline is never linked.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_compile_kind(prewarm: bool, libraries: bool, mesh: bool) -> u32 {
+pub fn kind(prewarm: bool, libraries: bool, mesh: bool) -> u32 {
     if prewarm && libraries && !mesh {
         PN_COMPILE_OPTIMIZED
     } else {
@@ -321,8 +292,7 @@ pub extern "C" fn pn_compile_kind(prewarm: bool, libraries: bool, mesh: bool) ->
 
 /// The driver returned from the compile `token` stands for, the last one this thread entered. `done`: it compiled (made
 /// or refused), so a suspect is one no more; not after a cache-only try that missed, whose compile is still to come.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_compile_leave(token: c_int, done: bool) {
+pub fn leave(token: c_int, done: bool) {
     if token != NOTED && token != PN_COMPILE_BUSY {
         return;
     }

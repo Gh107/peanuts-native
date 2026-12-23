@@ -3,7 +3,7 @@
 // The guard of the pipelines made outside the preparing step: every way a run can end, and its files. A death is a new
 // open: the page is in the file at every moment, as the mapping's is on the phone.
 
-use std::ffi::{CString, c_int, c_void};
+use std::ffi::{CString, c_int};
 use std::path::{Path, PathBuf};
 use std::ptr::null;
 use std::sync::{Mutex, MutexGuard};
@@ -14,9 +14,7 @@ use rt_pso::compile_guard::{
     clear, driver_code, judge, list_bytes, merge, module_at, new_process, open, pn_compile_crashed,
     pn_compile_ended, pn_compile_hold, pn_compile_open, read_list, set_driver,
 };
-use rt_vk_backend::pipeline::compile::{
-    PN_COMPILE_LEFT_OUT, PN_COMPILE_OFF, pn_compile_enter, pn_compile_kind, pn_compile_leave,
-};
+use rt_vk_backend::pipeline::compile::{self, PN_COMPILE_LEFT_OUT, PN_COMPILE_OFF};
 
 const SEGV: c_int = 11;
 const ALARM: c_int = 14;
@@ -52,7 +50,7 @@ impl Run {
 
     /// A new start: the run before ended here, however the test left it.
     fn start(&self, on: bool) {
-        pn_compile_leave(0, false); // (a new process has no compile under way on this thread)
+        compile::leave(0, false); // (a new process has no compile under way on this thread)
         let uuid = [3u8; 16];
         let d = PnCompileDriver {
             name: c"GPU".as_ptr(),
@@ -83,15 +81,12 @@ impl Drop for Run {
 /// Asks the guard for a pipeline and, unless it is left out, goes into the driver with it (as the table's entry does):
 /// the slot, or the guard's answer.
 fn enter_kind(kind: u32, vs: u64, state: u32) -> c_int {
-    let fs = vs + 1;
-    let sh: [*const u64; 3] = [&vs, null(), &fs];
-    // SAFETY: three pointers, null or valid, and four bytes.
-    let t =
-        unsafe { pn_compile_enter(kind, sh.as_ptr(), 3, (&raw const state).cast::<c_void>(), 4) };
+    let (sh, state) = ([vs, 0, vs + 1], state.to_ne_bytes());
+    let t = compile::enter(kind, &sh, &state);
     if t < 0 {
         return t;
     }
-    let what = Compile::of(kind, &[vs, 0, fs], &state.to_ne_bytes());
+    let what = Compile::of(kind, &sh, &state);
     claim(&what).map_or(PN_COMPILE_OFF, |i| i as c_int)
 }
 
@@ -100,7 +95,7 @@ fn leave(slot: c_int, done: bool) {
     if let Ok(i) = usize::try_from(slot) {
         clear(i);
     }
-    pn_compile_leave(0, done);
+    compile::leave(0, done);
 }
 
 /// An address in the driver's code, and one in the engine's.
@@ -233,7 +228,7 @@ fn a_pipeline_made_whole_after_a_failed_link_is_no_suspect() {
     let suspects = || words(&r.file("skip")).len().saturating_sub(2) / 8;
     let _killed = both();
     r.start(true);
-    pn_compile_leave(0, false); // (both compiles of the run before, as a new process has none)
+    compile::leave(0, false); // (both compiles of the run before, as a new process has none)
     assert_eq!(suspects(), 2);
     let (linked, whole) = both();
     leave(whole, true);
@@ -491,8 +486,8 @@ fn another_build_of_the_app_is_another_stamp() {
 #[test]
 fn a_crash_of_the_prewarms_whole_build_keeps_the_linked_pipeline() {
     let r = Run::new("prewarm");
-    let ahead = pn_compile_kind(true, true, false);
-    let draw = pn_compile_kind(false, true, false);
+    let ahead = compile::kind(true, true, false);
+    let draw = compile::kind(false, true, false);
     assert!(enter_kind(ahead, 1, 0) >= 0);
     pn_compile_crashed(SEGV, IN_DRIVER, 0);
     r.start(true);
@@ -506,8 +501,8 @@ fn a_crash_of_the_prewarms_whole_build_keeps_the_linked_pipeline() {
     assert!(t >= 0, "linked from its parts");
     leave(t, true);
     // without libraries, and for a mesh pipeline, the whole one is all there is
-    assert_eq!(pn_compile_kind(true, false, false), PN_COMPILE_PIPELINE);
-    assert_eq!(pn_compile_kind(true, true, true), PN_COMPILE_PIPELINE);
+    assert_eq!(compile::kind(true, false, false), PN_COMPILE_PIPELINE);
+    assert_eq!(compile::kind(true, true, true), PN_COMPILE_PIPELINE);
 }
 
 #[test]

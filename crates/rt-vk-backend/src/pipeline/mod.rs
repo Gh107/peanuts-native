@@ -4,7 +4,11 @@
 
 pub mod cache;
 pub mod compile;
+pub mod describe;
 pub mod driver;
 pub mod gate;
 pub mod layouts;
+pub mod make;
 pub mod modules;
+pub mod parts;
+pub mod vk;

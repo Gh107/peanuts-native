@@ -56,7 +56,7 @@ pub struct PnVkbKeyBlend {
 /// The vertex input in a `vka_gkey`, behind its [`PnVkbKey`]: only without vertex input dynamic
 /// state, and stored in the prewarm list as these bytes.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PnVkbKeyVertex {
     pub vin_static: u32,
     /// By location.
@@ -76,7 +76,7 @@ impl Default for PnVkbKeyVertex {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PnVkbKeyAttribute {
     pub fmt: u32,
     pub offset: u32,
@@ -86,7 +86,7 @@ pub struct PnVkbKeyAttribute {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PnVkbKeyBinding {
     pub stride: u32,
     pub divisor: u32,

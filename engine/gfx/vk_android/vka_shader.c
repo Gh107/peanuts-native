@@ -90,8 +90,6 @@ static VkShaderModule kept_module(const vka_shader *s, PnModuleRecipe r) {
     PnModuleShader sh = words_of(s);
     return (VkShaderModule)pn_vkb_module(&sh, s->modules, &r, NULL, NULL);
 }
-uint32_t vka_shader_sg_pin(int stage) { return pn_module_subgroup_pin(stage); }
-int vka_shader_centroid_loc(uint64_t key) { return pn_module_centroid(key); }
 VkShaderModule vka_shader_cs_module(vka_shader *s) {
     PnModuleShader sh = words_of(s);
     return (VkShaderModule)pn_vkb_module_compute(&sh, s->modules);
@@ -230,27 +228,7 @@ int vka_shader_has_dual(vka_shader *s) {
     if (vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_DUAL)) return 1;
     return vka_shader_module(s, DMSH_VK_MOD_DUAL) != VK_NULL_HANDLE;
 }
-// A geometry shader that writes memory, with those writes made by one run per primitive
-VkShaderModule vka_shader_gs_module(vka_shader *s) {
-    return s->gs_fx > 0 ? kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_CLAIMED, .claim = true}) : VK_NULL_HANDLE;
-}
-// A task or mesh shader's base module with its specialization constants folded; VK_NULL_HANDLE: the module needs none, its pipelines take the base module and VkSpecializationInfo
-VkShaderModule vka_shader_spec_module(vka_shader *s, int gl) {
-    return kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_FOLDED, .gl = gl != 0});
-}
-// A geometry shader's module for one vertex / pixel pair: outputs added for the pixel inputs it does not write. VK_NULL_HANDLE: nothing to add, or not made (logged): the
-// caller's module as before
-VkShaderModule vka_shader_gs_link_module(vka_shader *gs, vka_shader *vs, vka_shader *fs, int claim) {
-    if (!gs || !vs || !fs) return VK_NULL_HANDLE;
-    PnModuleShader g = words_of(gs), v = words_of(vs), f = words_of(fs);
-    PnModuleRecipe r = {.kind = PN_MODULE_LINKED, .claim = claim != 0, .vs = vs->key, .fs = fs->key};
-    return (VkShaderModule)pn_vkb_module(&g, gs->modules, &r, &v, &f);
-}
-// The base vertex module with the inputs of umask / smask retyped; the base module itself where that is refused
-VkShaderModule vka_shader_vin_module(vka_shader *s, uint32_t umask, uint32_t smask) {
-    return kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_INPUTS, .u = umask, .s = smask});
-}
-// The base pixel module with the float outputs of umask / smask retyped for integer attachments, as the vertex ones
+// The base pixel module with the float outputs of umask / smask retyped for integer attachments; the base module itself where that is refused
 VkShaderModule vka_shader_fout_module(vka_shader *s, uint32_t umask, uint32_t smask) {
     return kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_OUTPUTS, .u = umask, .s = smask});
 }

@@ -66,22 +66,18 @@ static int vka_shaders_by_keys(const uint8_t md[6][8], unsigned n, vka_shader *s
 static int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *lay) {
     (void)sh; (void)compute; lay->dummy = 1; return 1;
 }
-static int pstate_fill(pstate *P, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k) {
-    (void)sh; (void)lay;
-    P->k = *k;
-    g_last_gkey = *k;
-    g_pstate_calls++;
-    return 1;
-}
 static int g_pins = 0, g_unpins = 0;   // the launch step's hold on a program's shaders while it compiles them
 static void vka_shader_pp_pin(vka_shader *s) { assert(s && g_pins == g_unpins); g_pins++; }
 static void vka_shader_pp_unpin(vka_shader *s) { assert(s); g_unpins++; }
-// the crash guard around the driver's compile (crates/rt-pso compile_guard.rs): off here, each entry left once
-enum { PN_COMPILE_OFF = -1, PN_COMPILE_LEFT_OUT = -2, PN_COMPILE_PARTS = 2 };
-static int g_guarded = 0;
-static int guard_gfx(uint32_t kind, vka_shader *const sh[VKA_NSTAGE], const vka_gkey *k) { (void)sh; (void)k; assert(kind == PN_COMPILE_PARTS && !g_guarded); g_guarded = 1; return PN_COMPILE_OFF; }
-static void pn_compile_leave(int token, int done) { (void)done; assert(token == PN_COMPILE_OFF); g_guarded = 0; }
-static void *gpl_link(pstate *P, const vka_gkey *k, int mode) { (void)P; (void)k; (void)mode; return (void *)(uintptr_t)1; }
+typedef struct PnVkbPipelineShader PnVkbPipelineShader;
+typedef struct PnVkbLayout PnVkbLayout;
+static bool pn_vkb_prepare_parts(bool guarded, const PnVkbPipelineShader *const *sh, const PnVkbLayout *lay, const void *k) {
+    (void)sh; (void)lay;
+    assert(guarded == (g_pins == g_unpins));   // (the launch step has its own guard)
+    g_last_gkey = *(const vka_gkey *)k;
+    g_pstate_calls++;
+    return true;
+}
 
 PREC_HASH
 LREC_HASH

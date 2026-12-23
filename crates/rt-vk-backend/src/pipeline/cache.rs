@@ -551,6 +551,11 @@ impl Cache {
     }
 }
 
+/// The driver's cache, 0: pipelines are built without.
+pub(super) fn handle() -> u64 {
+    CACHE.get().map_or(0, |c| c.handle.load(Relaxed))
+}
+
 /// Has the saving thread run `work`, one at a time; nothing while there is no such thread.
 pub(super) fn soon(work: fn()) {
     if let Some(c) = CACHE.get().filter(|c| c.threaded.load(Relaxed)) {

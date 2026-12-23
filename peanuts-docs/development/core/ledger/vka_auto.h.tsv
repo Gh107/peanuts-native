@@ -4,7 +4,8 @@ line	ref	note	disposition	proof	phase	function
 30	PEANUTS	the profile's push_desc_qcom_old off (DM_GAME_PUSH_DESC_QCOM_OLD_OFF); PEANUTS	open			
 41	driver	vka_dev.c mesh_qcom	open			vka_auto_rules
 44	PEANUTS	vka_draw.c; PEANUTS(upstream-candidate)	open			vka_auto_rules
-45	PEANUTS	vka_pso.c pstate_fill, vka_zonly.h (PEANUTS)	open			vka_auto_rules
+45	PEANUTS	rt-vk-backend pipeline/describe.rs, vka_zonly.h (PEANUTS)	open			vka_auto_rules
+-	PEANUTS	vka_pso.c pstate_fill, vka_zonly.h (PEANUTS)	obsolete	comment reworded; tracked open by the current row		vka_auto_rules
 46	PEANUTS	vka_dev.c desc_lock_install (PEANUTS)	open			vka_auto_rules
 53	PEANUTS	rt-pso module/chain.rs quad shuffles (PEANUTS)	open			vka_auto_rules
 -	PEANUTS	vka_shader.c quad shuffles (PEANUTS)	obsolete	comment reworded; tracked open by the current row		vka_auto_rules

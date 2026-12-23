@@ -17,8 +17,8 @@ use rt_pso::compile_guard::{
 use rt_pso::prep_guard::{pn_prep_gone, pn_prep_open, pn_prep_skip, pn_prep_slot};
 use rt_pso::turn::OneAtATime;
 use rt_vk_backend::pipeline::compile::{
-    PN_COMPILE_BUSY, PN_COMPILE_LEFT_OUT, PN_COMPILE_NOWAIT, pn_compile_busy, pn_compile_enter,
-    pn_compile_leave, pn_compile_lock_install, pn_compile_lock_slots,
+    self, PN_COMPILE_BUSY, PN_COMPILE_LEFT_OUT, PN_COMPILE_NOWAIT, pn_compile_busy,
+    pn_compile_lock_install, pn_compile_lock_slots,
 };
 
 type Create =
@@ -130,9 +130,7 @@ fn make(f: Create, cache_only: bool) -> (c_int, u64) {
 }
 
 fn enter(kind: u32, key: u64) -> c_int {
-    let sh = [&raw const key];
-    // SAFETY: one pointer to a key, no state.
-    unsafe { pn_compile_enter(kind, sh.as_ptr(), 1, null(), 0) }
+    compile::enter(kind, &[key], &[])
 }
 
 fn alone() -> MutexGuard<'static, ()> {
@@ -171,7 +169,7 @@ fn storm(t: Table, threads: u64, rounds: u64) {
                         1000 * me + i,
                     );
                     let (r, _) = make(f, nowait);
-                    pn_compile_leave(token, r == 0);
+                    compile::leave(token, r == 0);
                     make(t.graphics, false); // the engine's own pipeline, with no record
                     // SAFETY: the driver above reads none of these.
                     unsafe {
@@ -259,14 +257,14 @@ fn a_try_that_can_be_put_off_does_not_wait() {
             (COMPILE_REQUIRED, 0),
             "a miss, at once"
         );
-        pn_compile_leave(token, false);
+        compile::leave(token, false);
         assert_eq!(CALLS.load(SeqCst), 1, "the driver was not asked");
         STAY.store(false, SeqCst);
     });
     let token = enter(PN_COMPILE_COMPUTE | PN_COMPILE_NOWAIT, 5);
     assert!(token >= 0);
     assert_eq!(make(t.compute, true), (0, 7), "free: the driver answers");
-    pn_compile_leave(token, true);
+    compile::leave(token, true);
 }
 
 #[test]
@@ -277,7 +275,7 @@ fn only_the_compile_inside_is_suspected() {
     let compile = move |key| {
         let token = enter(PN_COMPILE_PIPELINE, key);
         make(t.graphics, false);
-        pn_compile_leave(token, true);
+        compile::leave(token, true);
     };
     STAY.store(true, SeqCst);
     let inside = std::thread::spawn(move || compile(77));
@@ -295,7 +293,7 @@ fn only_the_compile_inside_is_suspected() {
     assert_eq!(enter(PN_COMPILE_PIPELINE, 77), PN_COMPILE_LEFT_OUT);
     let token = enter(PN_COMPILE_PIPELINE, 78);
     assert!(token >= 0, "it only waited");
-    pn_compile_leave(token, false);
+    compile::leave(token, false);
 }
 
 #[test]
@@ -414,7 +412,7 @@ fn the_record_is_around_the_driver_call_alone() {
     assert_eq!(recorded(), 0, "the engine's own part: modules, state");
     make(t.graphics, false);
     assert_eq!((RECORDED.load(SeqCst), recorded()), (1, 0));
-    pn_compile_leave(token, true);
+    compile::leave(token, true);
     make(t.graphics, false);
     assert_eq!(RECORDED.load(SeqCst), 1);
     // and nothing waits

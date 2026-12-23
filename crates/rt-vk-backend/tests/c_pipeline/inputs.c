@@ -4,7 +4,7 @@
 // files the run before left: the first ones twice, the next ones three times, shorter, with the files or the shader library changed in between,
 // and the last ones with the pipelines of the lists made ahead and what the runs before used (Smoother next start), some of it damaged or of
 // another driver. The ones after those link their pipelines from parts (VK_EXT_graphics_pipeline_library), some on the asynchronous threads, over a driver that ends
-// the process on some shaders, so that the runs after leave those out. The threads run one after another where the replay waits (stubs.c): what they do at once has
+// the process on some shaders, so that the runs after leave those out; the last ones draw the same shaders again with one thing of the state changed. The threads run one after another where the replay waits (stubs.c): what they do at once has
 // no one order to compare.
 static int keep_pct = 50;
 static uint64_t by_stage[8][1024];
@@ -67,6 +67,32 @@ static void state_of_a_draw(vka_shader *const sh[VKA_NSTAGE], vka_gkey *k) {
     if (k->vin_static) {
         for (int i = 0; i < 32; i++) if (one_in(6)) { k->va[i].used = 1; k->va[i].fmt = formats[below(11)]; k->va[i].offset = 4 * below(32); k->va[i].binding = below(33); }
         for (int i = 0; i < 33; i++) if (one_in(6)) { k->vb[i].used = 1; k->vb[i].stride = 4 * below(64); k->vb[i].divisor = below(4); }
+    }
+}
+// The same shaders with one thing of the state changed: what of it a pipeline and each of its parts is told apart by
+static void changed_by_one(vka_shader *const sh[VKA_NSTAGE], vka_gkey *k) {
+    vka_gkey other;
+    state_of_a_draw(sh, &other);
+    int n = k->ncolor;
+    switch (below(20)) {
+    case 0: case 1: case 2: k->patch_cp = other.patch_cp; break;   // (0 without tessellation)
+    case 3: k->samples = other.samples; break;
+    case 4: k->a2c = !k->a2c; break;
+    case 5: k->depth_clamp = !k->depth_clamp; break;
+    case 6: k->poly_mode = below(3); break;
+    case 7: k->topo = other.topo; break;
+    case 8: k->gl_depth = !k->gl_depth; break;
+    case 9: k->fs_variant = other.fs_variant; break;
+    case 10: k->alpha_func = below(9); break;
+    case 11: memcpy(k->cfmt, other.cfmt, (size_t)n * sizeof *k->cfmt); break;
+    case 12: k->dfmt = other.dfmt; k->sfmt = other.sfmt; break;
+    case 13: k->logic_en = !k->logic_en; break;
+    case 14: k->logic_op = other.logic_op; break;
+    case 15: for (int i = 0; i < n; i++) k->att[i].mask = k->att[i].mask ? 0 : 15; break;   // drawn for its depth alone, or not any more
+    case 16: k->vin_u = other.vin_u; k->vin_s = other.vin_s; break;
+    case 17: memcpy(k->tex_u, other.tex_u, sizeof k->tex_u); memcpy(k->tex_s, other.tex_s, sizeof k->tex_s); break;
+    case 18: memcpy(k->va, other.va, sizeof k->va); memcpy(k->vb, other.vb, sizeof k->vb); break;   // (zero with dynamic vertex input)
+    default: if (n) k->att[below((uint32_t)n)] = other.ncolor ? other.att[0] : k->att[0]; break;
     }
 }
 static void said_layout(const char *what, int ok, const vka_layout *l) {
@@ -227,8 +253,9 @@ static void draws(uint32_t at, const char *dir, int asked_) {
             continue;
         }
         vka_gkey k;
-        if (n && one_in(4)) { int j = (int)below((uint32_t)(n < 32 ? n : 32)); memcpy(sh, drawn[j].sh, sizeof sh); k = drawn[j].k;
-            if (at >= 330 && k.ncolor && one_in(2)) k.att[0].mask ^= 1 + below(15);   // the same shaders for another output
+        if (n && (at < 450 ? one_in(4) : !one_in(3))) { int j = (int)below((uint32_t)(n < 32 ? n : 32)); memcpy(sh, drawn[j].sh, sizeof sh); k = drawn[j].k;
+            if (at >= 450) changed_by_one(sh, &k);
+            else if (at >= 330 && k.ncolor && one_in(2)) k.att[0].mask ^= 1 + below(15);   // the same shaders for another output
         }
         else {
             if (!shaders_of_a_draw(sh)) continue;

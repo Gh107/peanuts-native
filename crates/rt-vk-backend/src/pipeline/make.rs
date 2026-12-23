@@ -1,0 +1,959 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! The one place that has the driver make a game's pipelines, for whoever asks ([`PnVkbAsk`]): from the cache alone,
+//! linked from parts, or whole and optimized. Around every way the crash guard and the one-at-a-time lock
+//! ([`super::compile`]), the list of builds ([`rt_pso::builds`]) and the counts. Who gets the result and whether a draw
+//! waits is the caller's.
+
+use super::cache;
+use super::compile::{
+    self, PN_COMPILE_BUSY, PN_COMPILE_LEFT_OUT, PN_COMPILE_NOWAIT, PN_COMPILE_OFF,
+};
+use super::describe::*;
+use super::driver::{log, red};
+use super::layouts::PnVkbLayout;
+use super::parts::{How, PARTS, stage_name};
+use super::vk::{self, *};
+use rt_config::{PnEngineConfig, PnLiveControls};
+use rt_gpu_hal::PnBackendDefaults;
+use rt_pso::builds;
+use rt_pso::compile_guard::{PN_COMPILE_COMPUTE, PN_COMPILE_PARTS, PN_COMPILE_PIPELINE};
+use rt_pso::description::Part;
+use rt_pso::module::host::Few;
+use rt_pso::module::library::Bind;
+use rt_pso::prewarm::record::{DYNAMIC_KEY, Key};
+use std::ffi::{CStr, c_char, c_void};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::ptr::{from_ref, null};
+use std::sync::atomic::{AtomicU64, Ordering::*};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+
+/// The device, its functions and the replay's own part. What is a pointer to a pointer is the entry of the replay's
+/// function table, read at each call: a wrapper may go over it while the game runs.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PnVkbPipelineHost {
+    /// `VkDevice`, `VkPhysicalDevice`
+    pub device: *mut c_void,
+    pub physical: *mut c_void,
+    pub create_graphics: *const *mut c_void,
+    pub create_compute: *const *mut c_void,
+    pub destroy: *const *mut c_void,
+    pub create_layout: *const *mut c_void,
+    pub destroy_layout: *const *mut c_void,
+    pub format_properties: *const *mut c_void,
+    /// `VK_EXT_graphics_pipeline_library`; a cache-only try can be asked for.
+    pub parts: bool,
+    pub cache_control: bool,
+    pub depth_clamp: bool,
+    pub feedback_loop: bool,
+    /// `maxComputeSharedMemorySize`
+    pub shared_memory: u32,
+    /// How often a line is said that is said once (`DM_VK_RED_REPEAT`).
+    pub repeat: u32,
+    /// The switches, null before they are read, and the driver's defaults.
+    pub cfg: Option<unsafe extern "C" fn() -> *const PnEngineConfig>,
+    pub live: Option<unsafe extern "C" fn() -> *const PnLiveControls>,
+    pub defaults: Option<unsafe extern "C" fn() -> *const PnBackendDefaults>,
+    pub now: Option<unsafe extern "C" fn() -> u64>,
+    /// The render pass of these formats with classic render passes (`DM_VK_CLASSIC_RP`); false: dynamic rendering.
+    pub classic_pass: Option<
+        unsafe extern "C" fn(
+            colors: *const u32,
+            count: u32,
+            depth: u32,
+            stencil: u32,
+            samples: u32,
+            pass: *mut u64,
+        ) -> bool,
+    >,
+    /// The texture pool's set layouts (0: none), after a pipeline's own.
+    pub pool_layouts: Option<unsafe extern "C" fn(pool: *mut u64, report: *mut u64)>,
+    /// Makes a compiled part (`VkGraphicsPipelineCreateInfo`) from the caches the replay keeps for them; `cache` -1: from
+    /// none, 0: the pipelines' own, 1: the parts'. `what`: what the list of builds calls it, null: not listed.
+    pub make_part: Option<
+        unsafe extern "C" fn(
+            cache: i32,
+            part: u8,
+            vertex: u64,
+            pixel: u64,
+            now: bool,
+            what: *const c_char,
+            info: *const c_void,
+            out: *mut u64,
+        ) -> i32,
+    >,
+}
+
+// SAFETY: addresses of the replay's function table and of functions, both for the process and any thread.
+unsafe impl Send for PnVkbPipelineHost {}
+// SAFETY: as above.
+unsafe impl Sync for PnVkbPipelineHost {}
+
+pub struct Host {
+    pub c: PnVkbPipelineHost,
+}
+
+static HOST: OnceLock<Host> = OnceLock::new();
+
+fn result(r: i32, h: u64) -> Result<u64, i32> {
+    if r == 0 { Ok(h) } else { Err(r) }
+}
+
+impl Host {
+    /// # Safety
+    /// `F` is the type of the function at `entry`.
+    unsafe fn call<F: Copy>(entry: *const *mut c_void) -> F {
+        const { assert!(size_of::<F>() == size_of::<*mut c_void>()) };
+        // SAFETY: an entry of the function table, per contract.
+        unsafe { std::mem::transmute_copy(&*entry) }
+    }
+
+    pub fn now(&self) -> u64 {
+        // SAFETY: the host's function.
+        self.c.now.map_or(0, |f| unsafe { f() })
+    }
+
+    pub fn cfg(&self) -> Option<&PnEngineConfig> {
+        // SAFETY: the host's function; null or for the process.
+        unsafe { self.c.cfg?().as_ref() }
+    }
+
+    pub fn live(&self) -> Option<&PnLiveControls> {
+        // SAFETY: as above.
+        unsafe { self.c.live?().as_ref() }
+    }
+
+    pub fn defaults(&self) -> Option<&PnBackendDefaults> {
+        // SAFETY: as above.
+        unsafe { self.c.defaults?().as_ref() }
+    }
+
+    pub fn classic_pass(&self, key: &Key) -> Option<u64> {
+        let (k, mut pass) = (&key.state, 0);
+        let (n, samples) = (k.ncolor.into(), k.samples.into());
+        // SAFETY: the host's function, eight formats, a writable handle.
+        let classic = self
+            .c
+            .classic_pass
+            .is_some_and(|f| unsafe { f(k.cfmt.as_ptr(), n, k.dfmt, k.sfmt, samples, &mut pass) });
+        classic.then_some(pass)
+    }
+
+    /// Whether an image of `format` can be blended into.
+    pub fn blends(&self, format: u32) -> bool {
+        let mut features = FormatFeatures::default();
+        // SAFETY: the device's function.
+        unsafe {
+            Self::call::<FormatProperties>(self.c.format_properties)(
+                self.c.physical,
+                format,
+                &mut features,
+            )
+        };
+        features.optimal & CAN_BLEND != 0
+    }
+
+    pub fn graphics(&self, cache: u64, info: &Graphics) -> Result<u64, i32> {
+        let mut p = 0;
+        // SAFETY: the device's function, a create info whose pointers live through the call.
+        let r = unsafe {
+            Self::call::<CreateGraphics>(self.c.create_graphics)(
+                self.c.device,
+                cache,
+                1,
+                info,
+                null(),
+                &mut p,
+            )
+        };
+        result(r, p)
+    }
+
+    fn compute(&self, cache: u64, info: &Compute) -> Result<u64, i32> {
+        let mut p = 0;
+        // SAFETY: as above.
+        let r = unsafe {
+            Self::call::<CreateCompute>(self.c.create_compute)(
+                self.c.device,
+                cache,
+                1,
+                info,
+                null(),
+                &mut p,
+            )
+        };
+        result(r, p)
+    }
+
+    pub fn destroy(&self, p: u64) {
+        // SAFETY: the device's function, a pipeline nothing uses.
+        unsafe { Self::call::<vk::Destroy>(self.c.destroy)(self.c.device, p, null()) };
+    }
+
+    /// `VkPipelineLayout` of `set0` and the texture pool's sets, each of which may come from another part.
+    pub fn independent_layout(&self, set0: u64) -> Option<u64> {
+        let mut sets = [set0, 0, 0];
+        let [_, pool, report] = &mut sets;
+        // SAFETY: the host's function, two writable handles.
+        unsafe { self.c.pool_layouts?(pool, report) };
+        let info = LayoutInfo {
+            flags: INDEPENDENT_SETS,
+            set_count: match sets {
+                [_, 0, _] => 1,
+                [_, _, 0] => 2,
+                _ => 3,
+            },
+            sets: sets.as_ptr(),
+            ..Default::default()
+        };
+        if set0 == 0 {
+            return None;
+        }
+        let mut layout = 0;
+        // SAFETY: the device's function.
+        let r = unsafe {
+            Self::call::<CreateLayout>(self.c.create_layout)(
+                self.c.device,
+                &info,
+                null(),
+                &mut layout,
+            )
+        };
+        (r == 0).then_some(layout)
+    }
+
+    pub fn destroy_layout(&self, layout: u64) {
+        // SAFETY: the device's function, a layout nothing uses.
+        unsafe { Self::call::<vk::Destroy>(self.c.destroy_layout)(self.c.device, layout, null()) };
+    }
+
+    /// See [`PnVkbPipelineHost::make_part`].
+    pub fn make_part(
+        &self,
+        cache: i32,
+        part: Part,
+        (vertex, pixel): (u64, u64),
+        now: bool,
+        what: Option<&'static CStr>,
+        info: &Graphics,
+    ) -> Result<u64, i32> {
+        let Some(f) = self.c.make_part else {
+            return Err(ERROR_INITIALIZATION_FAILED);
+        };
+        let what = what.map_or(null(), CStr::as_ptr);
+        let mut p = 0;
+        // SAFETY: the host's function, a create info whose pointers live through the call.
+        let r = unsafe {
+            f(
+                cache,
+                part as u8,
+                vertex,
+                pixel,
+                now,
+                what,
+                from_ref(info).cast(),
+                &mut p,
+            )
+        };
+        result(r, p)
+    }
+
+    /// Whether pipelines are linked from parts.
+    fn links(&self) -> bool {
+        self.c.parts && !PARTS.off.load(SeqCst)
+    }
+
+    fn links_now(&self) -> bool {
+        static NOW: OnceLock<bool> = OnceLock::new();
+        *NOW.get_or_init(|| self.cfg().is_none_or(|c| c.pso.pso_link_now))
+    }
+}
+
+/// What was made and how long it took, for the replay's log lines. Times in ns.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PnVkbPipelineCounts {
+    pub graphics: u64,
+    pub compute: u64,
+    pub failed: u64,
+    /// Compute programs that take more shared memory than the device has: not made.
+    pub too_large: u64,
+    /// Made on the frame path, and the time spent there; `create_ns`: on any thread.
+    pub frame: u64,
+    pub frame_ns: u64,
+    pub create_ns: u64,
+    /// The tries that ask the driver's cache alone.
+    pub cache_hits: u64,
+    pub cache_misses: u64,
+    pub cache_miss_ns: u64,
+    /// Parts made, by `Part`.
+    pub parts: [u64; 5],
+    pub parts_ns: u64,
+    pub linked: u64,
+    pub link_ns: u64,
+    /// Parts fetched for the frame path, and those the cache lacked.
+    pub fetched: u64,
+    pub missed: u64,
+    pub missed_vertex: u64,
+    pub missed_pixel: u64,
+    pub fetched_ns: u64,
+    pub fetched_max_ns: u64,
+    /// The frame path's own links.
+    pub frame_links: u64,
+    pub frame_link_ns: u64,
+    pub frame_link_max_ns: u64,
+    /// Descriptions made for a cache-only try.
+    pub described: u64,
+    pub described_ns: u64,
+    pub described_max_ns: u64,
+}
+
+pub struct Stats(Mutex<PnVkbPipelineCounts>);
+
+pub static STATS: Stats = Stats(Mutex::new(PnVkbPipelineCounts {
+    graphics: 0,
+    compute: 0,
+    failed: 0,
+    too_large: 0,
+    frame: 0,
+    frame_ns: 0,
+    create_ns: 0,
+    cache_hits: 0,
+    cache_misses: 0,
+    cache_miss_ns: 0,
+    parts: [0; 5],
+    parts_ns: 0,
+    linked: 0,
+    link_ns: 0,
+    fetched: 0,
+    missed: 0,
+    missed_vertex: 0,
+    missed_pixel: 0,
+    fetched_ns: 0,
+    fetched_max_ns: 0,
+    frame_links: 0,
+    frame_link_ns: 0,
+    frame_link_max_ns: 0,
+    described: 0,
+    described_ns: 0,
+    described_max_ns: 0,
+}));
+/// Pipelines the driver's cache may have grown by: something to save.
+static MADE: AtomicU64 = AtomicU64::new(0);
+
+impl Stats {
+    pub fn lock(&self) -> MutexGuard<'_, PnVkbPipelineCounts> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A cache-only try on the frame path.
+    fn tried(&self, hit: bool, ns: u64, graphics: bool) {
+        let mut s = self.lock();
+        s.frame_ns += ns;
+        if hit {
+            if graphics {
+                s.graphics += 1;
+            } else {
+                s.compute += 1;
+            }
+            MADE.fetch_add(1, Relaxed);
+            s.frame += 1;
+            s.cache_hits += 1;
+            s.create_ns += ns;
+        } else {
+            s.cache_misses += 1;
+            s.cache_miss_ns += ns;
+        }
+    }
+}
+
+/// Who asks for a pipeline.
+/// cbindgen:prefix-with-name
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PnVkbAsk {
+    /// The frame path, which waits for it.
+    Frame,
+    /// The frame path, which goes on without it: only if the cache has it or it can be linked without a compile.
+    FrameTry,
+    /// A background thread for a draw that is skipped until then.
+    Background,
+    /// The same before it has a slot: only linked without a compile.
+    BackgroundTry,
+    /// A prewarm thread.
+    Prewarm,
+    /// The optimizer: the optimized twin of a linked one.
+    Twin,
+}
+
+/// What came of it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PnVkbPipelineMade {
+    /// 0: none.
+    pub pipeline: u64,
+    /// Linked from parts: its optimized twin is still to be made.
+    pub linked: bool,
+    /// Not asked of the driver: it crashed on it before.
+    pub left_out: bool,
+    /// A compute program too large for the device.
+    pub too_large: bool,
+    /// It took so long that the cache is to be saved soon.
+    pub slow: bool,
+    /// A part the caches lack kept it from being linked now.
+    pub part_missing: bool,
+}
+
+/// A frame waited over a second for it.
+const SLOW_NS: u64 = 1_000_000_000;
+
+impl PnVkbAsk {
+    fn place(self) -> &'static str {
+        match self {
+            Self::Prewarm => " (prewarm)",
+            Self::Background => " in the background (asynchronous)",
+            Self::Twin => " in the background",
+            _ => "",
+        }
+    }
+}
+
+/// `sh` by [`compile::enter`]'s order, and the part of the key a pipeline is told apart by.
+fn enter(kind: u32, sh: &Shaders, key: &Key) -> i32 {
+    let n = if key.vertex.vin_static != 0 {
+        size_of::<Key>()
+    } else {
+        DYNAMIC_KEY
+    };
+    compile::enter(kind, &sh.map(key_of), &key.bytes()[..n])
+}
+
+/// The whole, optimized pipeline, with creation feedback for the line of a slow one: whether the cache had it and each
+/// stage's share.
+fn whole(host: &Host, d: &mut Description, ask: PnVkbAsk, out: &mut PnVkbPipelineMade) {
+    static REFUSED: Few = Few::new();
+    static MESH_SAID: Few = Few::new();
+    static SLOW: Few = Few::new();
+    let sh = d.shaders;
+    // the same compile as a linked one's twin, whoever asks (a link that failed too)
+    let token = if host.c.parts && !d.mesh {
+        enter(rt_pso::compile_guard::PN_COMPILE_OPTIMIZED, &sh, d.key)
+    } else {
+        PN_COMPILE_OFF
+    };
+    if token == PN_COMPILE_LEFT_OUT {
+        return; // (a linked pipeline stays)
+    }
+    let (mut all, mut each) = (Fed::default(), [Fed::default(); 5]);
+    let feedback = Feedback {
+        next: d.info.next,
+        all: &mut all,
+        count: d.info.stage_count,
+        stages: each.as_mut_ptr(),
+        ..Default::default()
+    };
+    let info = Graphics {
+        next: from_ref(&feedback).cast(),
+        ..d.info
+    };
+    let (pre, fs) = (key_of(first(&sh)), key_of(sh[PIXEL]));
+    let since = host.now();
+    let build = builds::begin(c"whole graphics pipeline", [pre, fs]);
+    let made = host.graphics(cache::handle(), &info);
+    super::gate::built(build);
+    compile::leave(token, true);
+    let ns = host.now() - since;
+    let frame = ask.place().is_empty();
+    {
+        let mut s = STATS.lock();
+        if made.is_err() {
+            s.failed += 1;
+        } else {
+            s.graphics += 1;
+            MADE.fetch_add(1, Relaxed);
+            s.frame += u64::from(frame);
+        }
+        s.create_ns += ns;
+        if frame {
+            s.frame_ns += ns; // made in the background or ahead: not the frame's time
+        }
+    }
+    let ms = ns as f64 / 1e6;
+    let (kind, place) = (if d.mesh { "mesh" } else { "vertex" }, ask.place());
+    let p = match made {
+        Ok(p) => p,
+        Err(r) => {
+            // every stage named: a geometry or tessellation shader in it is as likely to be the one the driver's compiler
+            // refused
+            if REFUSED.within(16) {
+                let between = [
+                    (CONTROL, "tess control"),
+                    (EVALUATION, "tess evaluation"),
+                    (GEOMETRY, "geometry"),
+                ];
+                let between: String = between
+                    .iter()
+                    .filter_map(|(at, name)| sh[*at].filter(|_| !d.mesh).map(|s| (name, s.key())))
+                    .map(|(name, key)| format!(" {name} {key:016x}"))
+                    .collect();
+                red(&format!(
+                    "graphics pipeline ({kind} {pre:016x}{between} fragment {fs:016x}, {} colour targets, topology {}): {r}; its draws are skipped",
+                    d.rendering.color_count,
+                    if d.mesh { 0 } else { d.assembly.topology }
+                ));
+            }
+            return;
+        }
+    };
+    out.pipeline = p;
+    out.slow = frame && ns > SLOW_NS;
+    if d.mesh {
+        if MESH_SAID.within(32) {
+            log(&format!(
+                "mesh pipeline: task {:016x} mesh {pre:016x} fragment {fs:016x}, {ms:.1} ms{place}",
+                key_of(sh[TASK])
+            ));
+        }
+    } else if ms > 50.0 && SLOW.within(200) {
+        let had = |f: &Fed| f.flags & FED_CACHE_HIT != 0;
+        let valid = |f: &Fed| f.flags & FED_VALID != 0;
+        let stages: Vec<String> = d
+            .stages()
+            .iter()
+            .zip(&each)
+            .map(|(s, f)| {
+                let ms = if valid(f) { f.ns as f64 / 1e6 } else { -1.0 };
+                let cached = if had(f) { " (cached)" } else { "" };
+                format!("{} {ms:.0} ms{cached}", stage_name(s.stage))
+            })
+            .collect();
+        log(&format!(
+            "graphics pipeline ({kind} {pre:016x} fragment {fs:016x}) took {ms:.0} ms{place} (pipeline cache {}; {})",
+            match (valid(&all), had(&all)) {
+                (false, _) => "?",
+                (_, true) => "hit",
+                _ => "miss",
+            },
+            stages.join(", ")
+        ));
+    }
+}
+
+/// The whole pipeline from the driver's cache alone, 0: it is not there (a miss that took long: the driver compiled before
+/// it answered).
+fn cached(host: &Host, d: &Description) -> u64 {
+    let info = Graphics {
+        flags: d.info.flags | CACHE_ONLY,
+        ..d.info
+    };
+    let since = host.now();
+    let build = builds::begin(c"graphics pipeline (cache probe)", [0, 0]);
+    let p = host.graphics(cache::handle(), &info).unwrap_or(0);
+    super::gate::built(build);
+    STATS.tried(p != 0, host.now() - since, true);
+    p
+}
+
+/// Linked without a compile, or not at all.
+fn fetched(host: &Host, d: &Description) -> u64 {
+    PARTS.link(host, d, How::Fetch)
+}
+
+/// The frame path, which skips the draw if this finds nothing: the whole pipeline from the driver's cache, else linked
+/// from parts that are there or in the cache (compiled by the preparing step, the prefetch or an earlier run). The link
+/// itself takes 0.02 ms.
+fn frame_try(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key) -> PnVkbPipelineMade {
+    let mut out = PnVkbPipelineMade::default();
+    if !host.links() {
+        return out;
+    }
+    // (a driver may compile before it answers a cache-only try)
+    let mut token = enter(PN_COMPILE_PIPELINE | PN_COMPILE_NOWAIT, &sh, key);
+    let since = host.now();
+    let d = match token {
+        PN_COMPILE_LEFT_OUT | PN_COMPILE_BUSY => None, // (queued as any miss)
+        _ => {
+            let d = Description::new(host, sh, layout, key);
+            let ns = host.now() - since;
+            let mut s = STATS.lock();
+            s.described += 1;
+            s.described_ns += ns;
+            s.described_max_ns = s.described_max_ns.max(ns);
+            d
+        }
+    };
+    if let Some(d) = d {
+        out.pipeline = cached(host, &d);
+        if out.pipeline == 0 && host.links() && !d.mesh && host.links_now() {
+            let since = host.now();
+            let p = fetched(host, &d);
+            compile::leave(token, p != 0);
+            token = PN_COMPILE_OFF;
+            let ns = host.now() - since;
+            let mut s = STATS.lock();
+            s.frame_ns += ns;
+            s.frame_link_ns += ns;
+            s.frame_link_max_ns = s.frame_link_max_ns.max(ns);
+            if p != 0 {
+                s.graphics += 1;
+                s.frame += 1;
+                s.create_ns += ns;
+                s.frame_links += 1;
+            }
+            out.part_missing = p == 0;
+            (out.pipeline, out.linked) = (p, p != 0);
+        }
+    }
+    // (a miss compiled nothing: a suspect stays one)
+    compile::leave(token, out.pipeline != 0);
+    out
+}
+
+/// A background job before it waits for its slot: its parts may have come while it was queued.
+fn background_try(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key) -> PnVkbPipelineMade {
+    let mut out = PnVkbPipelineMade::default();
+    if !host.links() || sh[MESH].is_some() || !host.links_now() {
+        return out;
+    }
+    let token = enter(PN_COMPILE_PIPELINE, &sh, key);
+    if token == PN_COMPILE_LEFT_OUT {
+        return out;
+    }
+    let d = Description::new(host, sh, layout, key);
+    out.pipeline = d.map_or(0, |d| fetched(host, &d));
+    out.linked = out.pipeline != 0;
+    compile::leave(token, out.linked);
+    STATS.lock().graphics += u64::from(out.linked);
+    out
+}
+
+/// The pipeline by any means.
+fn made(
+    host: &Host,
+    sh: Shaders,
+    layout: &PnVkbLayout,
+    key: &Key,
+    ask: PnVkbAsk,
+) -> PnVkbPipelineMade {
+    let mut out = PnVkbPipelineMade::default();
+    let prewarm = ask == PnVkbAsk::Prewarm;
+    let mesh = sh[MESH].is_some();
+    let kind = compile::kind(prewarm, host.links(), mesh);
+    let mut token = enter(kind, &sh, key);
+    let mut linked_only = ask == PnVkbAsk::Background;
+    if token == PN_COMPILE_LEFT_OUT && kind != PN_COMPILE_PIPELINE {
+        // only the whole one crashes the driver: linked from parts, as in the background
+        linked_only = true;
+        token = enter(PN_COMPILE_PIPELINE, &sh, key);
+    }
+    if token == PN_COMPILE_LEFT_OUT {
+        out.left_out = true;
+        return out;
+    }
+    if let Some(mut d) = Description::new(host, sh, layout, key) {
+        // (a mesh pipeline is made whole: the parts here are cut for vertex input pipelines)
+        if linked_only && host.links() && !mesh {
+            let since = host.now();
+            out.pipeline = PARTS.link(host, &d, How::Make);
+            if out.pipeline != 0 {
+                let mut s = STATS.lock();
+                s.graphics += 1;
+                s.create_ns += host.now() - since;
+            }
+            out.linked = out.pipeline != 0;
+        } else if !prewarm && !linked_only && host.links() && !mesh {
+            // The cache may hold the optimized one of an earlier run: then it is made at once, else linked from parts
+            out.pipeline = cached(host, &d);
+            if out.pipeline == 0 {
+                let since = host.now();
+                out.pipeline = PARTS.link(host, &d, How::MakeNow);
+                out.linked = out.pipeline != 0;
+                let ns = host.now() - since;
+                let mut s = STATS.lock();
+                s.frame_ns += ns; // the refused parts' time is the frame's too
+                if out.linked {
+                    s.graphics += 1;
+                    s.frame += 1;
+                    s.create_ns += ns;
+                }
+            }
+        }
+        if out.pipeline == 0 {
+            whole(host, &mut d, ask, &mut out);
+        }
+    }
+    compile::leave(token, true);
+    out
+}
+
+/// `DMSH_VK_KIND_SHARED_SPILL`: shared memory in a buffer, dispatched in parts with a base workgroup.
+const SHARED_SPILL: u8 = 22;
+
+/// The compute pipeline of `cs` made from `module`, which is the one for images retyped by `masks`.
+fn compute(
+    host: &Host,
+    cs: &PnVkbPipelineShader,
+    layout: u64,
+    module: u64,
+    masks: &[u64; 5],
+    ask: PnVkbAsk,
+) -> PnVkbPipelineMade {
+    static TOO_LARGE: Few = Few::new();
+    static REFUSED: Few = Few::new();
+    static SLOW: Few = Few::new();
+    let mut out = PnVkbPipelineMade::default();
+    let (e, key) = (cs.entry(), cs.key());
+    let most = host.c.shared_memory;
+    let too_large = most != 0 && e.shared > most;
+    let only_try = ask == PnVkbAsk::FrameTry;
+    if only_try && (!host.c.cache_control || too_large) {
+        return out;
+    }
+    let binds = match e.bind_count {
+        0 => &[][..],
+        // SAFETY: the shader's binding records.
+        n => unsafe { std::slice::from_raw_parts(cs.shader.binds.cast::<Bind>(), n.into()) },
+    };
+    let spills = binds.iter().any(|b| b.kind == SHARED_SPILL);
+    let pin = PinnedSize {
+        size: cs.pin(),
+        ..Default::default()
+    };
+    let mut stage = vk::stage(STAGE_COMPUTE, module);
+    if pin.size != 0 {
+        stage.p_next = from_ref(&pin).cast();
+    }
+    let info = Compute {
+        flags: if spills { DISPATCH_BASE } else { 0 } | if only_try { CACHE_ONLY } else { 0 },
+        stage,
+        layout,
+        ..Compute::default()
+    };
+    let state: Vec<u8> = masks.iter().flat_map(|m| m.to_ne_bytes()).collect();
+    let nowait = if only_try { PN_COMPILE_NOWAIT } else { 0 };
+    let mut since = host.now();
+    let token = compile::enter(PN_COMPILE_COMPUTE | nowait, &[key], &state);
+    if token == PN_COMPILE_LEFT_OUT {
+        out.left_out = true;
+        return out;
+    }
+    if only_try {
+        let build = builds::begin(c"compute pipeline (cache probe)", [0, 0]);
+        out.pipeline = host.compute(cache::handle(), &info).unwrap_or(0);
+        super::gate::built(build);
+        compile::leave(token, out.pipeline != 0);
+        STATS.tried(out.pipeline != 0, host.now() - since, false);
+        return out;
+    }
+    since = host.now();
+    let made = if too_large {
+        if TOO_LARGE.within(16) {
+            red(&format!(
+                "compute program {key:016x} takes {} bytes of shared memory, the device at most {most}: not made, its dispatches are skipped (the first 16 are logged; the count is in the pipeline line)",
+                e.shared
+            ));
+        }
+        Err(ERROR_FEATURE_NOT_PRESENT)
+    } else if module == 0 {
+        Err(ERROR_INITIALIZATION_FAILED)
+    } else {
+        let build = builds::begin(c"compute pipeline", [key, 0]);
+        let made = host.compute(cache::handle(), &info);
+        super::gate::built(build);
+        made
+    };
+    compile::leave(token, true);
+    let ns = host.now() - since;
+    let frame = ask == PnVkbAsk::Frame;
+    {
+        let mut s = STATS.lock();
+        if too_large {
+            s.too_large += 1;
+        } else if made.is_err() {
+            s.failed += 1;
+        } else {
+            s.compute += 1;
+            MADE.fetch_add(1, Relaxed);
+            s.frame += u64::from(frame);
+        }
+        s.create_ns += ns;
+        if frame {
+            s.frame_ns += ns;
+        }
+    }
+    out.too_large = too_large;
+    match made {
+        Ok(p) => {
+            out.pipeline = p;
+            let ms = ns as f64 / 1e6;
+            if ms > 50.0 && SLOW.within(200) {
+                log(&format!(
+                    "compute pipeline {key:016x} took {ms:.0} ms{}",
+                    ask.place()
+                ));
+            }
+            out.slow = ask != PnVkbAsk::Prewarm && ns > SLOW_NS;
+        }
+        Err(r) if !too_large && REFUSED.within(16) => red(&format!(
+            "compute pipeline {key:016x}: {r}; its dispatches are skipped"
+        )),
+        Err(_) => {}
+    }
+    out
+}
+
+/// Hands over the device, once, before any pipeline is made; later calls change nothing.
+///
+/// # Safety
+/// `host` is readable and as [`PnVkbPipelineHost`] says, its functions callable from any thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_pipelines_open(host: *const PnVkbPipelineHost) {
+    // SAFETY: per contract.
+    HOST.get_or_init(|| Host {
+        c: unsafe { *host },
+    });
+}
+
+/// # Safety
+/// `sh` points to `VKA_NSTAGE` pointers, null or to shaders that live as long as the process.
+unsafe fn shaders<'a>(sh: *const *const PnVkbPipelineShader) -> Shaders<'a> {
+    // SAFETY: per contract.
+    unsafe { (*sh.cast::<[*const PnVkbPipelineShader; 8]>()).map(|s| s.as_ref()) }
+}
+
+/// Makes the graphics pipeline of the `VKA_NSTAGE` shaders at `sh` with that layout and `vka_gkey`.
+///
+/// # Safety
+/// `sh` points to that many pointers, each null or a shader that lives as long as the process (`vka_shader`); the others
+/// are readable, `out` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_make_graphics(
+    ask: PnVkbAsk,
+    sh: *const *const PnVkbPipelineShader,
+    layout: *const PnVkbLayout,
+    key: *const c_void,
+    out: *mut PnVkbPipelineMade,
+) {
+    // SAFETY: per contract.
+    let (sh, layout, key) = unsafe { (shaders(sh), &*layout, &*key.cast::<Key>()) };
+    let r = HOST.get().and_then(|host| {
+        catch_unwind(AssertUnwindSafe(|| match ask {
+            PnVkbAsk::FrameTry => frame_try(host, sh, layout, key),
+            PnVkbAsk::BackgroundTry => background_try(host, sh, layout, key),
+            PnVkbAsk::Twin => {
+                let mut out = PnVkbPipelineMade::default();
+                if let Some(mut d) = Description::new(host, sh, layout, key) {
+                    whole(host, &mut d, ask, &mut out);
+                }
+                out
+            }
+            _ => made(host, sh, layout, key, ask),
+        }))
+        .ok()
+    });
+    // SAFETY: per contract.
+    unsafe { *out = r.unwrap_or_default() };
+}
+
+/// Compiles the shader parts of such a pipeline into the driver's cache; false: not made. `guarded`: it runs outside the
+/// preparing step, whose guard is `pn_prep_slot`.
+///
+/// # Safety
+/// As [`pn_vkb_make_graphics`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_prepare_parts(
+    guarded: bool,
+    sh: *const *const PnVkbPipelineShader,
+    layout: *const PnVkbLayout,
+    key: *const c_void,
+) -> bool {
+    // SAFETY: per contract.
+    let (sh, layout, key) = unsafe { (shaders(sh), &*layout, &*key.cast::<Key>()) };
+    let Some(host) = HOST.get() else { return false };
+    catch_unwind(AssertUnwindSafe(|| {
+        let token = if guarded {
+            enter(PN_COMPILE_PARTS, &sh, key)
+        } else {
+            PN_COMPILE_OFF
+        };
+        if token == PN_COMPILE_LEFT_OUT {
+            return false;
+        }
+        let d = Description::new(host, sh, layout, key);
+        let made = d.is_some_and(|d| PARTS.link(host, &d, How::Prepare) != 0);
+        compile::leave(token, true);
+        made
+    }))
+    .unwrap_or(false)
+}
+
+/// Makes a compute pipeline from `module`, the shader's own or the one with its images retyped by the five `masks` (uint,
+/// sint, float, raw RGBA16F, raw RG16F).
+///
+/// # Safety
+/// `cs` is a shader that lives as long as the process, `masks` holds five, `out` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_make_compute(
+    ask: PnVkbAsk,
+    cs: *const PnVkbPipelineShader,
+    layout: u64,
+    module: u64,
+    masks: *const u64,
+    out: *mut PnVkbPipelineMade,
+) {
+    // SAFETY: per contract.
+    let (cs, masks) = unsafe { (&*cs, &*masks.cast::<[u64; 5]>()) };
+    let r = HOST.get().and_then(|host| {
+        catch_unwind(AssertUnwindSafe(|| {
+            compute(host, cs, layout, module, masks, ask)
+        }))
+        .ok()
+    });
+    // SAFETY: per contract.
+    unsafe { *out = r.unwrap_or_default() };
+}
+
+/// # Safety
+/// `out` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_pipeline_counts(out: *mut PnVkbPipelineCounts) {
+    // SAFETY: per contract.
+    unsafe { *out = *STATS.lock() };
+}
+
+/// Whether pipelines are linked from parts now.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_links() -> bool {
+    HOST.get().is_some_and(Host::links)
+}
+
+/// The driver refused the parts: off for this run.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_parts_off() -> bool {
+    PARTS.off.load(SeqCst)
+}
+
+/// Whether parts with shaders in them are kept: their modules may not go.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_parts_kept() -> bool {
+    PARTS.any_compiled()
+}
+
+/// Compiled parts made so far, `more` counted in: what their cache was changed by otherwise.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_parts_compiled(more: u64) -> u64 {
+    PARTS.compiled.fetch_add(more, SeqCst) + more
+}
+
+/// Pipelines made so far, a counter only ever changed atomically (`PnVkbCacheHost.made`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_pipelines_made() -> *const u64 {
+    MADE.as_ptr()
+}
+
+/// The replay made one of its own with the driver's cache.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_pipelines_note() {
+    MADE.fetch_add(1, Relaxed);
+}

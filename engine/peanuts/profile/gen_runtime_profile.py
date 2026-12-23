@@ -441,7 +441,7 @@ FIELD_NOTES = {
     'depth_mode': 'game.tsv depth_mode: 0 not set, 1 gl (near = -w), 2 zero (near = 0) (vka_pso.c pcl_open, the first launch\'s shader parts)',
     'mem_fileback': 'game.tsv mem_fileback on (vka_mem.c fb_kinds)',
     'pool_giveback_async': 'game.tsv pool_giveback async (vka_mem.c giveback_async)',
-    'ncentroid_input': 'game.tsv centroid_input rows times two: the words of centroid_input (vka_shader.c vka_shader_centroid_loc)',
+    'ncentroid_input': 'game.tsv centroid_input rows times two: the words of centroid_input (pn_module_centroid)',
     'nd16_pass_end': 'game.tsv d16_pass_end rows (vka_draw.c d16_pass_end)',
     'centroid_input': 'game.tsv centroid_input: pixel shader key, input location, two words a row (vka_shader.c centroid_input)',
     'd16_pass_end': 'game.tsv d16_pass_end: pixel shader keys (vka_draw.c d16_pass_end)',

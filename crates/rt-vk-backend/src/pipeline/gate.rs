@@ -282,7 +282,12 @@ pub unsafe extern "C" fn pn_vkb_build_begin(what: *const c_char, vs: u64, fs: u6
 /// It is made. A shader whose pipeline took long is remembered beside the pipeline cache's file.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_build_end(token: c_int) {
-    let Some((b, key)) = builds::end(usize::try_from(token).ok()) else {
+    built(usize::try_from(token).ok());
+}
+
+/// [`pn_vkb_build_end`] for a token of [`builds::begin`].
+pub(super) fn built(token: Option<usize>) {
+    let Some((b, key)) = builds::end(token) else {
         return;
     };
     let path = pn_vkb_cache_path();

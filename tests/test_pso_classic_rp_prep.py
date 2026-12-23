@@ -37,7 +37,7 @@ static int g_vlog_count = 0;
 static char g_last_vlog[512];
 
 static int vka_classic_rp(void) { return g_classic_rp; }
-static int gpl_on(void) { return g_gpl; }
+static bool pn_vkb_links(void) { return g_gpl; }
 static int vka_init(void) { return g_vka_init_ok; }
 static int vka_env_val = 1;
 // pp_prepare reads its switches through rt-config (PSO_CFG_GET): DM_VK_PSO_PREP comes from vka_env_val, the others keep their defaults
@@ -243,7 +243,7 @@ class ClassicRpPrepTests(unittest.TestCase):
         pp_prepare = source[p_pp:source.index(guard, p_pp) + len(guard)] + '}\n'
         self.assertNotIn('\n}\n', pp_prepare[:-2])
         p_ln = source.index('static void ln_miss_note(')
-        ln_miss_note = source[p_ln:source.index('static gval *gfx_obtain(', p_ln)]
+        ln_miss_note = source[p_ln:source.index('// A pipeline a draw got:', p_ln)]
 
         pf_main = source[source.index('static void *pf_main('):source.index('// From the game\'s threads')]
         self.assertIn('!vka_classic_rp()', pf_main)

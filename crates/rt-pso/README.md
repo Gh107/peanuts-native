@@ -8,6 +8,8 @@ The libraries a run plays (`src/played.rs`: this version's, another one this hos
 
 What the next start makes ahead (`src/prewarm`): the list of the pipelines a game's runs made (`list.rs`, its records and the pipeline key they hold in `record.rs`) and, with Smoother next start on, those they used, transform feedback captures among them (`used.rs`).
 
+What a graphics pipeline is made from, as far as it is a decision (`src/description.rs`): the outputs retyped for integer targets, the targets of a pipeline without colour writes, the dynamic states, and by what the parts a pipeline is linked from are told apart.
+
 What a driver's compiler cannot take is remembered here: the pipelines and programs a run ended in (`compile_guard.rs`, `prep_guard.rs`), the shaders whose compile takes long (`heavy.rs`), the pipelines being made now (`builds.rs`) and, for a driver that must not have two threads in its compiler, whose turn it is (`turn.rs`).
 
 What set 0 of a pipeline layout holds comes from its shaders' records (`src/set_layout.rs`). `src/grown.rs` is the map for what draws look up: it only grows and is read without a lock.

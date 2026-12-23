@@ -11,6 +11,20 @@ static uint32_t below(uint32_t n) { return rnd() % n; }
 static int one_in(uint32_t n) { return !below(n); }
 static uint32_t some(uint32_t bits) { return rnd() & rnd() & bits; }
 
+#ifdef NEW   // what only rt-vk-backend's pipelines ask for now (pipeline/describe.rs), asked as they do
+static uint32_t vka_shader_sg_pin(int stage) { return pn_module_subgroup_pin(stage); }
+static int vka_shader_centroid_loc(uint64_t key) { return pn_module_centroid(key); }
+static VkShaderModule vka_shader_gs_module(vka_shader *s) { return s->gs_fx > 0 ? kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_CLAIMED, .claim = true}) : VK_NULL_HANDLE; }
+static VkShaderModule vka_shader_spec_module(vka_shader *s, int gl) { return kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_FOLDED, .gl = gl != 0}); }
+static VkShaderModule vka_shader_vin_module(vka_shader *s, uint32_t u, uint32_t i) { return kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_INPUTS, .u = u, .s = i}); }
+static VkShaderModule vka_shader_gs_link_module(vka_shader *gs, vka_shader *vs, vka_shader *fs, int claim) {
+    if (!gs || !vs || !fs) return VK_NULL_HANDLE;
+    PnModuleShader g = words_of(gs), v = words_of(vs), f = words_of(fs);
+    PnModuleRecipe r = {.kind = PN_MODULE_LINKED, .claim = claim != 0, .vs = vs->key, .fs = fs->key};
+    return (VkShaderModule)pn_vkb_module(&g, gs->modules, &r, &v, &f);
+}
+#endif
+
 static vka_shlib game, mods, reads;   // the harness' own views of the libraries, to walk their keys
 static uint64_t key_of(const vka_shlib *L) { return L->ent[below(L->h->entry_count)].key; }
 static uint64_t any_key(void) { return key_of(one_in(6) ? &mods : &game); }

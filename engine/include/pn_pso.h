@@ -69,6 +69,13 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_COMPILE_WORDS 512
 
 /**
+ * [`Part::Vertex`], [`Part::Pixel`]
+ */
+#define PN_PSO_PART_VERTEX 1
+
+#define PN_PSO_PART_PIXEL 2
+
+/**
  * Bit of [`PnPsoFsFacts::unbounded_reads`]: a buffer of no fixed size (a storage buffer ending in a runtime array,
  * or memory by device address).
  */
@@ -327,6 +334,31 @@ typedef enum PnStampDecision {
     VKA_PCK_STALE,
     VKA_PCK_OFF,
 } PnStampDecision;
+
+/**
+ * The parts of a pipeline (`VK_EXT_graphics_pipeline_library`).
+ */
+enum Part
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    Input = 0,
+    Vertex = PN_PSO_PART_VERTEX,
+    Pixel = PN_PSO_PART_PIXEL,
+    Output = 3,
+    /**
+     * Pre-rasterization and the pixel shader in one, for a driver that refuses the first alone.
+     */
+    Shaders = 4,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum Part Part;
+#else
+typedef uint8_t Part;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
 
 typedef struct PnAddr64 {
     size_t nwords;
@@ -866,6 +898,8 @@ typedef struct PnVkbKeyVertex {
      */
     struct PnVkbKeyBinding vb[33];
 } PnVkbKeyVertex;
+
+#define Part_ALL { Input, Vertex, Pixel, Output, Shaders, }
 
 
 

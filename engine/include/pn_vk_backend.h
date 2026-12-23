@@ -500,17 +500,17 @@ extern uint32_t g_diag;
 #define PN_VKB_FS_RETYPE 4
 
 /**
- * [`pn_compile_enter`]: compile without a record (the guard is off or every slot is taken).
+ * [`enter`]: compile without a record (the guard is off or every slot is taken).
  */
 #define PN_COMPILE_OFF -1
 
 /**
- * [`pn_compile_enter`]: do not compile.
+ * [`enter`]: do not compile.
  */
 #define PN_COMPILE_LEFT_OUT -2
 
 /**
- * [`pn_compile_enter`] with [`PN_COMPILE_NOWAIT`]: another compile holds the driver (`turn.rs`), so queue the
+ * [`enter`] with [`PN_COMPILE_NOWAIT`]: another compile holds the driver (`turn.rs`), so queue the
  * pipeline; a cache-only try made all the same is answered as a miss.
  */
 #define PN_COMPILE_BUSY -3
@@ -519,6 +519,67 @@ extern uint32_t g_diag;
  * Added to the kind: the caller can queue the pipeline instead of waiting for another thread's compile.
  */
 #define PN_COMPILE_NOWAIT 256
+
+/**
+ * The replay's stages (`VKA_NSTAGE`).
+ */
+#define VERTEX 0
+
+#define PIXEL 1
+
+#define GEOMETRY 2
+
+#define CONTROL 3
+
+#define EVALUATION 4
+
+#define TASK 6
+
+#define MESH 7
+
+#define STAGE_INFO 18
+
+#define STAGE_PIXEL 16
+
+#define STAGE_COMPUTE 32
+
+#define LOWER_LEFT 1
+
+/**
+ * `VkPipelineCreateFlagBits`
+ */
+#define DISPATCH_BASE 16
+
+#define CACHE_ONLY 256
+
+#define IS_PART 2048
+
+#define RETAIN_LINK_INFO 8388608
+
+/**
+ * `VkGraphicsPipelineLibraryFlagBitsEXT`
+ */
+#define PART_INPUT 1
+
+#define PART_VERTEX 2
+
+#define PART_PIXEL 4
+
+#define PART_OUTPUT 8
+
+#define FED_VALID 1
+
+#define FED_CACHE_HIT 2
+
+#define CAN_BLEND 256
+
+#define INDEPENDENT_SETS 2
+
+#define ERROR_INITIALIZATION_FAILED -3
+
+#define ERROR_FEATURE_NOT_PRESENT -8
+
+#define ERROR_UNKNOWN -13
 
 /**
  * [`PnVkbDiagHost::tail_never`]: the host signals the timelines, so a cut in a submission cannot be seen.
@@ -581,6 +642,47 @@ extern uint32_t g_diag;
  * Maximum number of distinct timeline semaphores tracked for monotonicity.
  */
 #define PN_VKB_TLSIG_SEMS 4
+
+/**
+ * Who asks for a pipeline.
+ */
+enum PnVkbAsk
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    /**
+     * The frame path, which waits for it.
+     */
+    PnVkbAsk_Frame,
+    /**
+     * The frame path, which goes on without it: only if the cache has it or it can be linked without a compile.
+     */
+    PnVkbAsk_FrameTry,
+    /**
+     * A background thread for a draw that is skipped until then.
+     */
+    PnVkbAsk_Background,
+    /**
+     * The same before it has a slot: only linked without a compile.
+     */
+    PnVkbAsk_BackgroundTry,
+    /**
+     * A prewarm thread.
+     */
+    PnVkbAsk_Prewarm,
+    /**
+     * The optimizer: the optimized twin of a linked one.
+     */
+    PnVkbAsk_Twin,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnVkbAsk PnVkbAsk;
+#else
+typedef uint8_t PnVkbAsk;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
 
 /**
  * A piece of the replay's scratch memory: the `VkBuffer` and where in it.
@@ -1762,6 +1864,173 @@ typedef struct PnVkbLayoutDevice {
      */
     uint32_t repeat;
 } PnVkbLayoutDevice;
+
+/**
+ * The device, its functions and the replay's own part. What is a pointer to a pointer is the entry of the replay's
+ * function table, read at each call: a wrapper may go over it while the game runs.
+ */
+typedef struct PnVkbPipelineHost {
+    /**
+     * `VkDevice`, `VkPhysicalDevice`
+     */
+    void *device;
+    void *physical;
+    void *const *create_graphics;
+    void *const *create_compute;
+    void *const *destroy;
+    void *const *create_layout;
+    void *const *destroy_layout;
+    void *const *format_properties;
+    /**
+     * `VK_EXT_graphics_pipeline_library`; a cache-only try can be asked for.
+     */
+    bool parts;
+    bool cache_control;
+    bool depth_clamp;
+    bool feedback_loop;
+    /**
+     * `maxComputeSharedMemorySize`
+     */
+    uint32_t shared_memory;
+    /**
+     * How often a line is said that is said once (`DM_VK_RED_REPEAT`).
+     */
+    uint32_t repeat;
+    /**
+     * The switches, null before they are read, and the driver's defaults.
+     */
+    const PnEngineConfig *(*cfg)(void);
+    const PnLiveControls *(*live)(void);
+    const PnBackendDefaults *(*defaults)(void);
+    uint64_t (*now)(void);
+    /**
+     * The render pass of these formats with classic render passes (`DM_VK_CLASSIC_RP`); false: dynamic rendering.
+     */
+    bool (*classic_pass)(const uint32_t *colors,
+                         uint32_t count,
+                         uint32_t depth,
+                         uint32_t stencil,
+                         uint32_t samples,
+                         uint64_t *pass);
+    /**
+     * The texture pool's set layouts (0: none), after a pipeline's own.
+     */
+    void (*pool_layouts)(uint64_t *pool, uint64_t *report);
+    /**
+     * Makes a compiled part (`VkGraphicsPipelineCreateInfo`) from the caches the replay keeps for them; `cache` -1: from
+     * none, 0: the pipelines' own, 1: the parts'. `what`: what the list of builds calls it, null: not listed.
+     */
+    int32_t (*make_part)(int32_t cache,
+                         uint8_t part,
+                         uint64_t vertex,
+                         uint64_t pixel,
+                         bool now,
+                         const char *what,
+                         const void *info,
+                         uint64_t *out);
+} PnVkbPipelineHost;
+
+/**
+ * The first part of the replay's `vka_shader` (`vka.h`), read in place.
+ */
+typedef struct PnVkbPipelineShader {
+    struct PnVkbShader shader;
+    /**
+     * Of [`pn_vkb_modules_new`](super::modules::pn_vkb_modules_new).
+     */
+    const void *modules;
+    /**
+     * The bindings its module's texel atomics were moved out of; changed atomically.
+     */
+    uint64_t atomics;
+    /**
+     * Above 0: a geometry shader whose memory writes are made under a claim.
+     */
+    int32_t claims;
+} PnVkbPipelineShader;
+
+/**
+ * What came of it.
+ */
+typedef struct PnVkbPipelineMade {
+    /**
+     * 0: none.
+     */
+    uint64_t pipeline;
+    /**
+     * Linked from parts: its optimized twin is still to be made.
+     */
+    bool linked;
+    /**
+     * Not asked of the driver: it crashed on it before.
+     */
+    bool left_out;
+    /**
+     * A compute program too large for the device.
+     */
+    bool too_large;
+    /**
+     * It took so long that the cache is to be saved soon.
+     */
+    bool slow;
+    /**
+     * A part the caches lack kept it from being linked now.
+     */
+    bool part_missing;
+} PnVkbPipelineMade;
+
+/**
+ * What was made and how long it took, for the replay's log lines. Times in ns.
+ */
+typedef struct PnVkbPipelineCounts {
+    uint64_t graphics;
+    uint64_t compute;
+    uint64_t failed;
+    /**
+     * Compute programs that take more shared memory than the device has: not made.
+     */
+    uint64_t too_large;
+    /**
+     * Made on the frame path, and the time spent there; `create_ns`: on any thread.
+     */
+    uint64_t frame;
+    uint64_t frame_ns;
+    uint64_t create_ns;
+    /**
+     * The tries that ask the driver's cache alone.
+     */
+    uint64_t cache_hits;
+    uint64_t cache_misses;
+    uint64_t cache_miss_ns;
+    /**
+     * Parts made, by `Part`.
+     */
+    uint64_t parts[5];
+    uint64_t parts_ns;
+    uint64_t linked;
+    uint64_t link_ns;
+    /**
+     * Parts fetched for the frame path, and those the cache lacked.
+     */
+    uint64_t fetched;
+    uint64_t missed;
+    uint64_t missed_vertex;
+    uint64_t missed_pixel;
+    uint64_t fetched_ns;
+    uint64_t fetched_max_ns;
+    /**
+     * The frame path's own links.
+     */
+    uint64_t frame_links;
+    uint64_t frame_link_ns;
+    uint64_t frame_link_max_ns;
+    /**
+     * Descriptions made for a cache-only try.
+     */
+    uint64_t described;
+    uint64_t described_ns;
+    uint64_t described_max_ns;
+} PnVkbPipelineCounts;
 
 /**
  * What the CPU can do in the game's memory for the GPU. Each store is announced to whoever follows the game's writes.
@@ -2991,39 +3260,6 @@ void pn_compile_lock_slots(int set);
 bool pn_compile_busy(void);
 
 /**
- * This thread is about to compile the `n` shaders at `shaders` (each a pointer to the shader's library key, null for a
- * stage the pipeline lacks) with the pipeline state of `len` bytes at `state`. Returns the token for
- * [`pn_compile_leave`], [`PN_COMPILE_OFF`], or [`PN_COMPILE_LEFT_OUT`]: the caller goes on without the pipeline, as it
- * does without one the driver refused. The first refusal of each is one `[RED]` line. `kind` may carry
- * [`PN_COMPILE_NOWAIT`], which adds the answer [`PN_COMPILE_BUSY`].
- *
- * # Safety
- * `shaders` must hold `n` pointers, each null or to a readable `uint64_t`, and `state` `len` readable bytes (either may
- * be null with a count of 0).
- */
-int pn_compile_enter(uint32_t kind,
-                     const uint64_t *const *shaders,
-                     uint32_t n,
-                     const void *state,
-                     size_t len);
-
-/**
- * How a pipeline is made whole ahead of its draws (the prewarm). With pipeline libraries (`libraries`) that is the same
- * compile as the optimized twin a draw's linked pipeline gets later, so a crash in it leaves out the twin alone; a mesh
- * pipeline is never linked.
- */
-uint32_t pn_compile_kind(bool prewarm,
-                         bool libraries,
-                         bool mesh);
-
-/**
- * The driver returned from the compile `token` stands for, the last one this thread entered. `done`: it compiled (made
- * or refused), so a suspect is one no more; not after a cache-only try that missed, whose compile is still to come.
- */
-void pn_compile_leave(int token,
-                      bool done);
-
-/**
  * Puts the module functions of this file into the replay's table, over the ones there. Once, before any module is made
  * and after [`rt_pso::module::pn_module_open`], whose log it uses.
  *
@@ -3131,6 +3367,89 @@ void pn_vkb_layout_make(const void *const *shaders,
  * Different layouts made so far.
  */
 uint64_t pn_vkb_layouts(void);
+
+/**
+ * Hands over the device, once, before any pipeline is made; later calls change nothing.
+ *
+ * # Safety
+ * `host` is readable and as [`PnVkbPipelineHost`] says, its functions callable from any thread.
+ */
+void pn_vkb_pipelines_open(const struct PnVkbPipelineHost *host);
+
+/**
+ * Makes the graphics pipeline of the `VKA_NSTAGE` shaders at `sh` with that layout and `vka_gkey`.
+ *
+ * # Safety
+ * `sh` points to that many pointers, each null or a shader that lives as long as the process (`vka_shader`); the others
+ * are readable, `out` is writable.
+ */
+void pn_vkb_make_graphics(PnVkbAsk ask,
+                          const struct PnVkbPipelineShader *const *sh,
+                          const struct PnVkbLayout *layout,
+                          const void *key,
+                          struct PnVkbPipelineMade *out);
+
+/**
+ * Compiles the shader parts of such a pipeline into the driver's cache; false: not made. `guarded`: it runs outside the
+ * preparing step, whose guard is `pn_prep_slot`.
+ *
+ * # Safety
+ * As [`pn_vkb_make_graphics`].
+ */
+bool pn_vkb_prepare_parts(bool guarded,
+                          const struct PnVkbPipelineShader *const *sh,
+                          const struct PnVkbLayout *layout,
+                          const void *key);
+
+/**
+ * Makes a compute pipeline from `module`, the shader's own or the one with its images retyped by the five `masks` (uint,
+ * sint, float, raw RGBA16F, raw RG16F).
+ *
+ * # Safety
+ * `cs` is a shader that lives as long as the process, `masks` holds five, `out` is writable.
+ */
+void pn_vkb_make_compute(PnVkbAsk ask,
+                         const struct PnVkbPipelineShader *cs,
+                         uint64_t layout,
+                         uint64_t module,
+                         const uint64_t *masks,
+                         struct PnVkbPipelineMade *out);
+
+/**
+ * # Safety
+ * `out` is writable.
+ */
+void pn_vkb_pipeline_counts(struct PnVkbPipelineCounts *out);
+
+/**
+ * Whether pipelines are linked from parts now.
+ */
+bool pn_vkb_links(void);
+
+/**
+ * The driver refused the parts: off for this run.
+ */
+bool pn_vkb_parts_off(void);
+
+/**
+ * Whether parts with shaders in them are kept: their modules may not go.
+ */
+bool pn_vkb_parts_kept(void);
+
+/**
+ * Compiled parts made so far, `more` counted in: what their cache was changed by otherwise.
+ */
+uint64_t pn_vkb_parts_compiled(uint64_t more);
+
+/**
+ * Pipelines made so far, a counter only ever changed atomically (`PnVkbCacheHost.made`).
+ */
+const uint64_t *pn_vkb_pipelines_made(void);
+
+/**
+ * The replay made one of its own with the driver's cache.
+ */
+void pn_vkb_pipelines_note(void);
 
 /**
  * A shader's modules, its base module `base` (0: made when it is asked for) among them. They live as long as the shader.
