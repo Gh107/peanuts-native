@@ -42,17 +42,18 @@ class Wiring(unittest.TestCase):
 
     def test_quick_menu_writes_only_what_moved_and_the_page_has_a_reset(self):
         t = VIEW.read_text(encoding='utf-8')
-        self.assertIn('save(opacityMoved, sizeMoved)', t)
+        self.assertIn('void opacityPct(int v) { opacity = v / 100f; invalidate(); save(true, false); }', t)
+        self.assertIn('void sizePct(int v) { scale = v / 100f; relayout(); save(false, true); }', t)
         # in a game the quick menu's rows are the game's own ("<key>@<title ID>"); the page in Settings has them for every game
         self.assertIn('if (opacityMoved) e.putFloat(ControllerSettings.gameKey("opacity", titleId), opacity);', t)
         self.assertIn('if (sizeMoved) e.putFloat(ControllerSettings.gameKey("scale", titleId), scale);', t)
-        self.assertIn('prefs().edit().putInt(ControllerSettings.gameKey("mode", titleId), id - 4000).commit();', t)
-        self.assertIn('boolean opacityMoved = b == os, sizeMoved = b == ss;', t)
+        self.assertIn('prefs().edit().putInt(ControllerSettings.gameKey("mode", titleId), m).commit();', t)
         refresh = t.split('void refreshPrefs()')[1].split('private boolean w2l')[0]
         self.assertIn('layoutRead', refresh)   # the layout pref changed on the page: read again
         self.assertIn('scale != scaleBefore || fit != fitBefore', refresh)   # layout() (which lets go of held fingers) only when something layout-relevant changed
         self.assertIn('invalidate();', refresh)
-        self.assertIn('refreshPrefs();', t.split('void controlRows')[1])   # the rows read the page's changes first
+        side = (VIEW.parent / 'SidePanel.java').read_text(encoding='utf-8')
+        self.assertLess(side.index('t.refreshPrefs();'), side.index('t.opacityPct()'))   # the rows read the page's changes first
         page = (VIEW.parent / 'TouchPage.java').read_text(encoding='utf-8')
         self.assertIn('"Reset the controls"', page)
         self.assertIn('this::resetSettings', page)
@@ -212,7 +213,7 @@ class Wiring(unittest.TestCase):
         # the picture's place is no part of this view: Arrange screens moves it, from the in-game Picture rows and Settings › Screens, and a layout's Reset leaves it
         self.assertNotIn('"Left", "Centre", "Right"', t)
         self.assertEqual(t.count('savePicture();'), 2)   # Arrange screens' Done, the Picture rows' Top / Centre / Bottom
-        self.assertIn('dev.peanuts.companion.ArrangeScreens.open((Activity) getContext());', t)
+        self.assertIn('dev.peanuts.companion.ArrangeScreens.open(act)', (VIEW.parent / 'SidePanel.java').read_text(encoding='utf-8'))
         self.assertNotIn('savePicture()', t.split('private void resetLayout()')[1].split('\n    }')[0])
         self.assertIn('TouchEditor.arrange(this)', (VIEW.parent / 'MainActivity.java').read_text(encoding='utf-8'))
         self.assertIn('else if (k == T_COLORS) colorsDialog();', t)
@@ -302,7 +303,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('float[] f = new float[(nHost + Long.bitCount(timedBits)) * 6];', t)
         self.assertIn('available = kept == f.length / 6;', t)
         self.assertIn('controls.onHome = () -> InGamePanel.toggle(this, false);', game)
-        self.assertIn('controls.onCapture = () -> GameCapture.take(this, surface, controls.pictureRect(),', game)
+        self.assertIn('GameCapture.take(this, gameSurface, controls.pictureRect(),', game)
         cap = (VIEW.parent / 'GameCapture.java').read_text(encoding='utf-8')
         self.assertIn('Environment.DIRECTORY_PICTURES + "/Peanuts"', cap)
         self.assertIn('PixelCopy.request(surface, src, bmp,', cap)   # src: the picture in the surface buffer's pixels

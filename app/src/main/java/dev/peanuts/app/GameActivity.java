@@ -152,15 +152,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         tagBlock = new Overlay.Block(0, tagPic);
         fpsBlock = new Overlay.Block(1, overlayText(Gravity.TOP | Gravity.END, 0.85f));
         stats = new Overlay(this);
-        panel = new SidePanel(this, new SidePanel.Rows() {
-            @Override public void controls(LinearLayout box) { controls.controlRows(GameActivity.this, box); }
-            @Override public void position(LinearLayout box) { controls.positionRows(GameActivity.this, box); }
-        });
+        panel = new SidePanel(this, () -> controls);
         root.addView(panel, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         controls.openSettings = panel::open;
         controls.onHome = () -> InGamePanel.toggle(this, false);   // the on-screen Home: the game menu, as a controller's Home opens it
-        controls.onCapture = () -> GameCapture.take(this, surface, controls.pictureRect(),
-                "Peanuts " + titleId() + " " + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(new java.util.Date()));
+        controls.onCapture = () -> capture(null);
         combo = new PadPanel.Combo(Prefs.panelPad(this));   // Settings › Controller: in-game panel
         panel.padButtons(PadPanel.confirmBack(Prefs.padMap(this, id), 0));   // the game's own A and B, as the host maps them from this start (0, Xbox button label swap removed)
         panel.padKeysOf = device -> InGamePanel.keys(this, device);   // each controller's own A and B (its own map from the Controllers page over the game's)
@@ -533,6 +529,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (testSave == null && chosen != null && !dir.isDirectory()) throw new IOException(GameFile.saveGoneText(dir.getName()));
         // The save's lock first (kept while the game runs), then a restore (Restore saves…) or swap stopped part way is finished (SaveStore's journal, the host's
         // rules); one that cannot be finished stops the start: never a half save
+        String back = SaveBack.apply(this, dir);   // the Save timeline's way back to an earlier save, asked for just before this start
+        if (back != null) dev.peanuts.ui.Toasts.makeText(this, back, Toast.LENGTH_LONG).show();
         holdLock(dir);
         try {
             if (SaveStore.recoverLocked(dir)) saveNote = "a save restore or swap that was stopped was finished first";
@@ -680,6 +678,20 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     boolean fpsRestartRequired(int selected) {
         Profile p = Profile.of(titleId());
         return p != null ? p.fpsRestart(fpsModeAtStart, onScreen(selected)) : (selected == FrameRateCaps.GAME_OWNED) != gameOwnedAtStart;
+    }
+    /** The limit that holds a limited game's pick while it runs, as a stored value; null when only the next start takes it. Game owned is the next start's: until then the
+     *  game is held at the rate it picks itself, not at the limit from before */
+    Integer heldNow(int pick) {
+        if (gameOwnedAtStart) return null;
+        int v = pick == FrameRateCaps.GAME_OWNED ? FrameRateCaps.ownRate(Profile.of(titleId())) : pick;
+        return fpsRestartRequired(v) ? null : v;
+    }
+    void holdNow(int pick) {
+        Integer v = heldNow(pick);
+        if (v == null) return;
+        Native.fpsLimitSet(limitRate(v));   // at most the display's highest rate
+        Profile p = Profile.of(titleId());
+        if (p != null && p.usesFpsModeTarget()) Native.fpsCapSet(p.fpsModeTarget(onScreen(v)));   // the native engine mode with the live cap
     }
     private String settingsEnv(String id, Pack pack, List<String> env) {   // pass the pack build for FPSLocker selection
         // Game resolution: the game's own setting, else the main screen's: the window size the host gives the game (window_fn), or the graphics scale and operation
@@ -882,13 +894,16 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         String gpu = GameLaunchPolicy.formatGpuSummary(Readiness.gpu(f), f.get("ram_gib"));
         // The notice is short (what is missing, by name); Details has each item's sentence, the GPU and Copy report
         if (!fails.isEmpty()) {
-            if (dev.peanuts.build.ShaderCapture.active(this)) { fail(readinessLine); return; }   // PEANUTS: report preparation failure to Build, no Play prompt
             List<String> failTitles = new ArrayList<>(fails.size());
-            boolean placed = false;
-            for (Readiness.Check c : fails) {
-                failTitles.add(c.title);
-                placed |= "ext.VK_KHR_map_memory2".equals(c.fact) || "ext.VK_EXT_map_memory_placed".equals(c.fact) || "feature.memoryMapPlaced".equals(c.fact);
+            for (Readiness.Check c : fails) failTitles.add(c.title);
+            if (dev.peanuts.build.ShaderCapture.active(this)) {   // report preparation failure to Build, no Play prompt
+                boolean otherDriver = !Readiness.failed(fails, "android.sdk") && (Readiness.customDriversFit(f) || dev.peanuts.ui.MaliDriver.arm(f));
+                fail(dev.peanuts.build.ShaderCapture.notReady("Missing: " + String.join(", ", failTitles), otherDriver, readinessLine));
+                return;
             }
+            // Without placed memory maps the GPU sees none of the game's memory: draws are off (vka_draw.c), so the result is certain, not "may"
+            boolean placed = false;
+            for (Readiness.Check c : fails) placed |= "ext.VK_KHR_map_memory2".equals(c.fact) || "ext.VK_EXT_map_memory_placed".equals(c.fact) || "feature.memoryMapPlaced".equals(c.fact);
             GpuDriver.Info drv = GpuDriver.selected(this, id, driverFallbackId());
             String driverLabel = drv == null ? null : drv.label();
             boolean custom = Readiness.customDriversFit(f);   // the custom drivers are Adreno drivers: no help on another GPU (its reported vendor ID)
@@ -988,7 +1003,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             env.addAll(Cheats.env(true, true, folder));
             cheatsMerged = true;   // the mods' cheats are in this folder: no second DM_CHEATS line (start)
             cheatList = Cheats.panel(true, true, l);
-            cheatNote = "[nxlaunch] cheats: " + cheatList.size() + " cheats for build " + build + (shipped == null ? " (imported only: the pack has no profile cheat file)" : "") + ", " + Prefs.cheatsOn(this, id).size() + " on";
+            cheatNote = "[nxlaunch] cheats: " + cheatList.size() + " cheats for build " + build + (shipped == null ? " (imported only: the pack has no profile cheat file)" : "") + ", " + Prefs.cheatsOn(this, id).size() + " on" + ModCheats.masters(l);   // and the master codes, which the count leaves out
         } catch (IOException e) { unknownNotes.add("[nxlaunch] Cheats: not set up (" + e.getMessage() + "); this start runs without cheats"); }
     }
 
@@ -1245,6 +1260,15 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         runStretch = stretch; runPictureSize = sz;
         controls.setPicture(stretch, sz);
     }
+
+    /** A picture of the game alone into Pictures/Peanuts (the on-screen Capture, the in-game menu's Peanuts tab); told (or null): whether it was saved, on the UI thread */
+    void capture(java.util.function.Consumer<Boolean> told) {
+        GameCapture.take(this, gameSurface, controls.pictureRect(),
+                "Peanuts " + titleId() + " " + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(new java.util.Date()), told);
+    }
+
+    /** The game's picture as it shows now, small, for the in-game menu's dialogs (dev.peanuts.ingame.Pop.picture); null when it cannot be read */
+    void look(int side, java.util.function.Consumer<android.graphics.Bitmap> to) { GameCapture.look(gameSurface, controls.pictureRect(), side, to); }
 
     /**
      * The in-game panel's Rumble: kept for this game (the same setting as Game settings › Rumble) and applied at once. Off mutes the listener (the host's listener is
@@ -1594,8 +1618,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         order.start(now);   // best first: an external controller is player 1 before a phone's own gamepad-like device (PadOrder)
         usbPads = new UsbPad(this, ui, new UsbPad.Host() {   // after the order: a USB controller connected now joins as one plugged in during the game
             @Override public void connected(PadOrder.Pad p) { if (order != null) order.connected(p); }
-            @Override public void key(KeyEvent e) { dispatchKeyEvent(e); }
-            @Override public void motion(MotionEvent e) { dispatchGenericMotionEvent(e); }
+            @Override public void key(KeyEvent e) { if (dev.peanuts.ingame.Pop.showing()) dev.peanuts.ingame.Pop.feed(e); else dispatchKeyEvent(e); }
+            @Override public void motion(MotionEvent e) { if (dev.peanuts.ingame.Pop.showing()) dev.peanuts.ingame.Pop.feed(e); else dispatchGenericMotionEvent(e); }
             @Override public void gone(int id) { onInputDeviceRemoved(id); }
         });
         usbPads.start();
@@ -1681,11 +1705,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 Prefs.fpsCap(act, titleId(), v);
                 noteCapPick(v);
                 if (!Prefs.limited(titleId())) { Native.fpsCapSet(v); return; }
-                if (v != FrameRateCaps.GAME_OWNED && !gameOwnedAtStart() && !fpsRestartRequired(v)) {
-                    Native.fpsLimitSet(limitRate(v));   // at most the display's highest rate
-                    Profile p = Profile.of(titleId());
-                    if (p != null && p.usesFpsModeTarget()) Native.fpsCapSet(p.fpsModeTarget(onScreen(v)));
-                }
+                holdNow(v);
             }
             @Override public int capRunning() {   // SidePanel.refresh's restart test: a pick that needs a restart leaves the start's cap running
                 int v = cap();
@@ -1859,7 +1879,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (usbPads != null) usbPads.focus(hasFocus);
+        if (usbPads != null) usbPads.focus(resumedNow && (hasFocus || dev.peanuts.ingame.Pop.showing()));   // the menu's own dialogs take its buttons too (Pop.feed)
         if (hasFocus && controls != null) controls.refreshPrefs();   // back from Settings (on-screen controller page): its changes
         if (hasFocus) immersive();   // the bars come back after a dialog, the keyboard or the notification shade
         else { combo.reset(); if (controls != null) controls.releaseTimed(); }   // a dialog or the background: the combination's keys may come up elsewhere
@@ -1899,6 +1919,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         resumedNow = true;   // also before the start: start() can come after the first onResume (the readiness check), and hostSetup() then starts the sensors
         if (!started) return;
         if (mLastTrimLevel >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) trimMemorySafe(0);
+        if (usbPads != null) usbPads.focus(hasWindowFocus() || dev.peanuts.ingame.Pop.showing());
         Native.lifecycle(3);
         rotationWatch.resume();   // told again, then every turn while resumed (#811: a half turn between the landscape sides changes no configuration)
         for (int id : pads) padSetup(id);   // the Controllers page may have changed a controller's setup while this screen was away
@@ -1927,6 +1948,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     @Override protected void onPause() {
         runningDisplayMode.clear(this);   // a background activity keeps no display request
         resumedNow = false;
+        if (usbPads != null) usbPads.focus(false);   // another app is in front, also when a dialog had the focus
         rotationWatch.pause();   // #811
         if (controls != null) controls.releaseTimed();
         if (started) { Native.motionStop(); if (padMotion != null) padMotion.pause(); Native.lifecycle(0); }
@@ -2033,6 +2055,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (prewarmCover != null && gamepad(e.getSource())) return super.dispatchKeyEvent(e);   // Preparing shaders: the pad moves over its buttons; nothing goes to the game or the panel under it
         if (dev.peanuts.ui.StartCover.takesPad() && gamepad(e.getSource())) return super.dispatchKeyEvent(e);   // the start screen's failure card: the pad moves over Share log and Close
         if (panel == null) return super.dispatchKeyEvent(e);   // no host for this game (onCreate): only the message is shown
+        e = InGamePanel.minusKey(this, e, prewarmCover != null || paused || !input || dev.peanuts.ui.StartCover.takesPad());   // a controller without a Select button has its − on Back (#2983)
         // A controller opens and closes the in-game panel (PadPanel.Combo: Home, or − and + held; Settings › Controller: in-game panel); while it is open the pad moves
         // through it and the game gets no pad keys. A key the panel took a press of stays the panel's until it comes up
         int k = e.getKeyCode();

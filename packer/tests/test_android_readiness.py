@@ -53,8 +53,9 @@ def probe_facts():
 class Tables(unittest.TestCase):
     def test_host_needs(self):   # Readiness.HOST names only reported facts: a misspelt extension would fail every phone
         facts = probe_facts()
-        host = re.findall(r'new Req\(true, "([^"]+)"', (SRC / 'Readiness.java').read_text(encoding='utf-8'))
+        host = re.findall(r'new Req\((?:true|false), "([^"]+)"', (SRC / 'Readiness.java').read_text(encoding='utf-8'))
         self.assertGreater(len(host), 5)
+        self.assertIn('feature.textureCompressionBC', host)
         for f in host: self.assertIn(f, facts, f'Readiness.HOST: {f} is no fact the host or the launcher reports')
         if FIXTURE.is_file():   # and the tested phone, which runs the games, reports every one of them
             have = dict(l.split('=', 1) for l in FIXTURE.read_text(encoding='utf-8').splitlines() if '=' in l)

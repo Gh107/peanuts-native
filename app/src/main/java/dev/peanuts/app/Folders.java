@@ -164,6 +164,18 @@ public final class Folders {
         return Prefs.migratedFrom(a, titleId) == null && SaveMigrate.needed(old, app) ? old : app;
     }
 
+    /** Why this game's save folder overlaps its game or pack files, null when it does not: shown as a warning on the launcher, never blocks Play */
+    static String saveOverlap(Context a, Game g) {
+        if (g == null) return null;
+        File save = save(a, g);
+        if (save == null) return null;
+        File gameFile = g.gameDir != null && !g.gameDir.isEmpty() ? new File(g.gameDir) : null;
+        File packFile = g.packDir != null && !g.packDir.isEmpty() ? new File(g.packDir) : null;
+        String why = SavesFolder.gameOverlap(save, gameFile);
+        if (why == null) why = SavesFolder.gameOverlap(save, packFile);
+        return why;
+    }
+
     /** The default save folder's state in words: in app storage (and copied there from where), or still beside the game until the next start copies it */
     static String saveState(Context a, Game g, File save) {
         File app = AppStorage.save(a, g.titleId);
@@ -214,7 +226,8 @@ public final class Folders {
                     dialog(a, g);
                 });
         boolean savePicked = Prefs.folder(a, saveKey) != null;
-        row(a, box, "Save folder", save.getPath() + (savePicked ? " (picked)" : saveState(a, g, save)),
+        String overlap = saveOverlap(a, g);
+        row(a, box, "Save folder", save.getPath() + (savePicked ? " (picked)" : saveState(a, g, save)) + (overlap != null ? "\n" + overlap : ""),
                 "Pick…", v -> { d[0].dismiss(); a.pickFolder(PICK_SAVE, "Pick the folder for " + g.name + "'s save"); },
                 savePicked ? "Default" : null, v -> { d[0].dismiss(); Prefs.folder(a, saveKey, null); dialog(a, g); });
         box.note("These are kept when the app is updated. Picking a folder never moves, copies or deletes anything without asking.");
@@ -286,10 +299,23 @@ public final class Folders {
     private static void savePicked(MainActivity a, File dir) {
         Game g = current;
         if (g == null) return;
+        File gameFile = g.gameDir != null && !g.gameDir.isEmpty() ? new File(g.gameDir) : null;
+        File packFile = g.packDir != null && !g.packDir.isEmpty() ? new File(g.packDir) : null;
+        String why = SavesFolder.gameOverlap(dir, gameFile);
+        if (why == null) why = SavesFolder.gameOverlap(dir, packFile);
+        if (why == null && SavesFolder.holdsGameFiles(dir))
+            why = "This folder holds game files. Pick a separate folder for " + g.name + "'s save so game files are not copied when the save is mounted.";
+        if (why != null) {
+            Ui.explain(a, "Not a save folder", why, dir.getPath()).setPositiveButton("OK", (x, w) -> dialog(a, g)).show();
+            return;
+        }
         String key = "save_" + g.titleId;
         File old = save(a, g);
         if (old != null && old.getAbsolutePath().equals(dir.getAbsolutePath())) { dialog(a, g); return; }
-        if (isEmpty(dir) && old != null && !isEmpty(old)) {
+        boolean oldSafe = old != null && !SavesFolder.holdsGameFiles(old)
+                && SavesFolder.gameOverlap(old, gameFile) == null
+                && SavesFolder.gameOverlap(old, packFile) == null;
+        if (isEmpty(dir) && oldSafe && !isEmpty(old)) {
             new dev.peanuts.ui.Sheet(a).setTitle("Copy the save?")
                     .setMessage("The folder you picked is empty. Your current save is in " + old + ".\n\nCopy it into " + dir + "? The current folder stays as it is: nothing is deleted.")
                     .setPositiveButton("Copy and use", (x, w) -> new Thread(() -> {

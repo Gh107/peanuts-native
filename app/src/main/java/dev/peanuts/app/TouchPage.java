@@ -42,7 +42,7 @@ import dev.peanuts.ui.PUi;
  * editor's Snap to grid and Grid size. Share: Export and Import of the layout for all games (a .pnc file, or a RetroArch overlay). Show: Auto / On / Off and
  * the show / hide button. Look: Size, Opacity, Fit to screen, Spacing and offset (for landscape and portrait), Colors (TouchColors) and Skin (TouchSkins). Feel: Vibrate on
  * press, the sticks. Every row is kept at once in the touch_controls prefs, for every game (commit: a game's process reads them); the defaults are
- * ControllerSettings'. The in-game quick menu keeps Show, Opacity, Size and Edit layout (TouchControls.controlRows).
+ * ControllerSettings'. The in-game quick menu keeps Show, Opacity, Size and Edit layout (SidePanel.controls).
  */
 public final class TouchPage extends Activity {
     private static final int SLIDER_STEP = 5;

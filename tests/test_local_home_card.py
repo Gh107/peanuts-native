@@ -43,7 +43,7 @@ class Wiring(unittest.TestCase):
 
     def test_a_touch_button_without_a_key(self):
         p = read(UI / 'BottomPanel.java')
-        self.assertIn('getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);', p, 'why it has no key: the controller stays on top')
+        self.assertIn('getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |', p, 'why it has no key: the controller stays on top')
         self.assertIn('cardTogether = keyButton(c, null, dev.peanuts.local.LocalText.PLAY_TOGETHER,', p)
         self.assertNotIn('cardTogether', body(p, 'private void applyKeys()'), 'never a key glyph')
         bind = body(p, 'private void bindCard(BottomScreen.Card k)')

@@ -563,6 +563,16 @@ class Launcher(unittest.TestCase):
         self.assertEqual(vk_android_win.expand_args(['--target', 'vulkan', 'pkg', 'out', '@' + str(f)]),
                          ['--target', 'vulkan', 'pkg', 'out', '00000000000000aa', '00000000000000bb'])
 
+    def test_same_map_rows(self):
+        want, have = self.tmp / 'profile.tsv', self.tmp / 'split.tsv'
+        want.write_bytes(b'# older header\npackage\tindex\na.bin\t0\nb.bin\t1\n')
+        have.write_bytes(b'package\tindex\r\n# new wording\r\na.bin\t0\r\nb.bin\t1')
+        self.assertEqual(self.java('same', want, have), 'true')
+        for rows in (b'a.bin\t0', b'b.bin\t1\na.bin\t0', b'a.bin\t0\nb.bin\t2', b'a.bin\t0\n\nb.bin\t1'):
+            have.write_bytes(b'package\tindex\n' + rows + b'\n')
+            self.assertEqual(self.java('same', want, have), 'false')
+            self.assertEqual(self.java('same', have, want), 'false')
+
     def test_absent_optional(self):
         """A split that lacks only keys of the profile's shader_optional.tsv is the profile's (PackService splitMatchesProfile), and the shaders step leaves those out;
         a missing key that is not optional, a key the profile lacks, or no shader_optional.tsv is not"""

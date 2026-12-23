@@ -114,7 +114,7 @@ class Hooks(unittest.TestCase):
 
     def test_stop_writes_before_the_kill(self):
         # a Stop that kills the :game process runs no onDestroy: without PlayTime.stopped first, Last run is never stamped
-        for name, act in (('InGamePanel', 'a'), ('SidePanel', 'act'), ('ModsPanel', 'a')):
+        for name, act in (('InGamePanel', 'a'), ('ModsPanel', 'a')):
             src = (JAVA / f'dev/peanuts/app/{name}.java').read_text(encoding='utf-8')
             hook = f'dev.peanuts.launch.PlayTime.stopped({act});'
             self.assertIn(hook, src, name)

@@ -419,10 +419,16 @@ public final class KitsJvmTest {
                 + "note\t" + ID + "\t-\t1.10.0\tcolour\tA later kind.\nnote\t" + ID + "\t-\t1.10.0\tfixed\n"
                 + "version\t" + ID + "\t-\t1.9.0\t2026-12-01\t0.1.10\nnote\t" + ID + "\t-\t1.9.0\tshaders\tNew shader list.\n"
                 + "version\t" + ID + "\t-\t1.11.0\t2026-12-03\t0.1.10\nversion\t" + ID + "\t-\tx\t2026-11-30\t0.1.10\nlater\t" + ID + "\t-\t1.0.0\tx\ty\n";
-        check(Kits.parseHistory("# something else\n") == null && Kits.parseHistory(null) == null, "not a history");
+        check(Kits.parseHistory("# something else\n") == null && Kits.parseHistory(null) == null && Kits.parseHistory("\n") == null, "not a history");
         check(Kits.history(c, ID).isEmpty(), "no history yet");
         Context.bakedHistory = baked.getBytes(StandardCharsets.UTF_8);
         check(Kits.history(c, ID).size() == 1 && Kits.history(c, ID).get(0).app.equals("0.1.10"), "the APK's history");
+        // After an app update the history downloaded by the old APK can still be on disk.
+        Files.write(new File(Kits.dir(c), Kits.HISTORY).toPath(), Context.bakedHistory);
+        Context.bakedHistory = hist.getBytes(StandardCharsets.UTF_8);
+        check(Kits.history(c, ID).get(0).version.equals("1.10.0"), "the older download must not hide a new kit in the APK");
+        check(Kits.history(c, OTHER).size() == 1, "the older download has no entry for this game");
+        Context.bakedHistory = baked.getBytes(StandardCharsets.UTF_8);
         Files.write(new File(Kits.dir(c), Kits.HISTORY).toPath(), hist.getBytes(StandardCharsets.UTF_8));
         java.util.List<KitNotes.Version> h = Kits.history(c, ID);
         check(h.size() == 3 && h.get(0).version.equals("1.10.0") && h.get(1).version.equals("1.9.0") && h.get(2).version.equals("1.0.0"), "the fetched history, newest first, a version without notes left out");
@@ -431,6 +437,7 @@ public final class KitsJvmTest {
         check(Kits.history(c, OTHER).size() == 1 && Kits.history(c, OTHER).get(0).notes.get(0).authors.isEmpty(), "each game its own versions");
         // known issues: rows with no version, which an app before them leaves out of the versions
         check(Kits.known(c, ID).isEmpty(), "no known issue");
+        Context.bakedHistory = hist.getBytes(StandardCharsets.UTF_8); // Same kit version, corrections in the download.
         Files.write(new File(Kits.dir(c), Kits.HISTORY).toPath(), ("# build kit history\tformat 1\nknown\t" + ID + "\t-\t-\tThe sky flickers at dusk.\tigawa6\t12\nknown\t" + OTHER + "\t-\t-\tOther.\n"
                 + "known\t" + ID + "\t-\t1.0.0\tWith a version.\nknown\t" + ID + "\t-\t-\t\n" + hist.substring(hist.indexOf('\n') + 1)).getBytes(StandardCharsets.UTF_8));
         java.util.List<KitNotes.Note> k = Kits.known(c, ID);

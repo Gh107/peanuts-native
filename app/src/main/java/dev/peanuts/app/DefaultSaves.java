@@ -179,12 +179,16 @@ public final class DefaultSaves {
     }
 
     /** Whether a picked folder looks like one game's save rather than the folder that holds them (a title ID, or a device or user save of one) */
-    public static String refuse(String path) {
-        String n = new File(path).getName();
-        if (SavesFolder.idOf(n) != null || n.endsWith(SaveStore.DEVICE_SUFFIX) || n.contains(SaveStore.USER_SUFFIX))
-            return "That looks like one game's save folder. Pick the folder that should hold every game's save (an empty folder such as \"Switch saves\"): "
-                    + "each game gets a folder of its own inside it.";
-        return null;
+    public static String refuse(String path) { return SavesFolder.refuse(path, null, null, null); }
+
+    /** Whether a picked folder cannot be the saves folder: one game's save, overlapping a games/builds/add-ons folder, or holding game files */
+    public static String refuse(Context c, String path) {
+        return SavesFolder.refuse(path, dev.peanuts.PeanutsPrefs.gameDirs(c), dev.peanuts.PeanutsPrefs.buildDirs(c), dev.peanuts.PeanutsPrefs.addonDirs(c));
+    }
+
+    /** Whether a picked games/builds/add-ons folder overlaps with the configured saves folder */
+    public static String refuseLibraryDir(Context c, String path, String kind) {
+        return SavesFolder.refuseLibraryDir(path, kind, dev.peanuts.PeanutsPrefs.saveDir(c));
     }
 
     /** The games whose default save the change concerns, by title ID with their names: the added games, the profiles' names for the others, and every
@@ -233,7 +237,7 @@ public final class DefaultSaves {
                 java.util.function.Consumer<Boolean> fin = ok -> { if (ok) commit(a, from, to, r.ids); after.accept(ok); };
                 boolean ok = r.stop == null;
                 if (gone(a)) { fin.accept(false); return; }
-                summary(a, to, r).setPositiveButton("OK", null)
+                summary(a, from, to, r).setPositiveButton("OK", null)
                         .setOnDismissListener(x -> { if (ok && !r.differ.isEmpty()) ask(a, from, to, new ArrayList<>(r.differ), new ArrayList<>(), fin); else fin.accept(ok); }).show();
             });
         }, "nx-save-folder").start();
@@ -331,7 +335,7 @@ public final class DefaultSaves {
     }
 
     private static final class Result {
-        final List<String> copied = new ArrayList<>(), same = new ArrayList<>();
+        final List<String> copied = new ArrayList<>(), same = new ArrayList<>(), overlapped = new ArrayList<>();
         final List<Differ> differ = new ArrayList<>();
         final java.util.Set<String> ids = new java.util.LinkedHashSet<>();   // the games the change concerns (commit)
         String stop;   // why nothing was changed: the old folder is out of reach, a game runs, or a copy failed
@@ -364,6 +368,7 @@ public final class DefaultSaves {
         for (Map.Entry<String, String> e : ids.entrySet()) {
             File src = placeFor(a, from, e.getKey()), dst = targetFor(a, to, e.getKey());
             if (SaveStore.same(src, dst) || !SavesFolder.holds(src)) continue;   // nothing to copy
+            if (SavesFolder.holdsGameFiles(src)) { r.overlapped.add(label(e)); continue; }   // game or pack files in the save folder: never copy them, name the game in the summary
             if (SavesFolder.holds(dst)) {   // never over a save here: compared part by part, and a part that differs is asked about (ask)
                 try {
                     compare(e, src, dst, r);
@@ -431,7 +436,7 @@ public final class DefaultSaves {
         else r.same.add(label(e));
     }
 
-    private static AlertDialog.Builder summary(Activity a, String to, Result r) {
+    private static AlertDialog.Builder summary(Activity a, String from, String to, Result r) {
         StringBuilder s = new StringBuilder();
         if (r.stop != null) s.append(r.stop);
         else {
@@ -440,6 +445,8 @@ public final class DefaultSaves {
                     .append(asks ? ", once you have chosen which save plays for the games below." : ".");
             if (!r.copied.isEmpty()) s.append("\n\nCopied: ").append(String.join(", ", r.copied)).append(". The old copies stay where they were: nothing was deleted.");
             if (!r.same.isEmpty()) s.append("\n\nAlready there, the same save: ").append(String.join(", ", r.same)).append('.');
+            if (!r.overlapped.isEmpty()) s.append("\n\nNot copied (folder also holds game files): ").append(String.join(", ", r.overlapped))
+                    .append(". Their saves stayed in ").append(where(from)).append(" so game files were not copied; copy them manually or pick a separate save folder for each game.");
             if (!r.differ.isEmpty()) {
                 List<String> n = new ArrayList<>();
                 for (Differ d : r.differ) n.add(d.label);

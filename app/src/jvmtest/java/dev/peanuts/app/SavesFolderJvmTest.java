@@ -30,6 +30,7 @@ public final class SavesFolderJvmTest {
             migration(t, saves, root);
             outOfReach(t, appRoot, root);
             copies(saves, root);
+            overlaps(t, root);
         } finally {
             SaveStore.deleteTree(t);
         }
@@ -133,6 +134,63 @@ public final class SavesFolderJvmTest {
         write(new File(src2, "a.bin"), "a", when);
         SavesFolder.copyPart(src2, empty);
         check(read(new File(empty, "a.bin")).equals("a") && !new File(empty, "sub").exists(), "empty folders in the way are taken, a save is not");
+    }
+
+    /** A saves folder must not overlap a games/builds/add-ons folder or hold game dumps */
+    private static void overlaps(File t, File cleanRoot) throws IOException {
+        File roms = new File(t, "ROMS/switch"), gameDir = new File(roms, "01007EF00011E000"), nup = new File(gameDir, "BotW.nup"), pack = new File(gameDir, "pack");
+        write(nup, "nup", 1_700_000_000_000L);
+        write(new File(pack, "pack.tsv"), "id\t01007EF00011E000\n", 1_700_000_000_000L);
+        check(SavesFolder.refuse(cleanRoot.getPath(), java.util.Collections.singletonList(roms.getPath()), null, null) == null,
+                "a separate saves folder is allowed");
+        check(SavesFolder.refuse(new File(roms, "saves").getPath(), java.util.Collections.singletonList(roms.getPath()), null, null) == null,
+                "a clean saves subfolder inside games is allowed");
+        String same = SavesFolder.refuse(roms.getPath(), java.util.Collections.singletonList(roms.getPath()), null, null);
+        check(same != null && same.contains("games folder"), "same folder as games refused: " + same);
+        String parent = SavesFolder.refuse(roms.getParentFile().getPath(), java.util.Collections.singletonList(roms.getPath()), null, null);
+        check(parent != null && parent.contains("games folder"), "parent of games folder refused: " + parent);
+        String dumps = SavesFolder.refuse(roms.getPath(), null, null, null);
+        check(dumps != null && dumps.contains("game files"), "folder holding <TITLE ID>/*.nup refused even without gameDirs: " + dumps);
+        String packRefuse = SavesFolder.refuse(pack.getPath(), null, null, null);
+        check(packRefuse != null && packRefuse.contains("game files"), "pack folder refused: " + packRefuse);
+        String ov = SavesFolder.gameOverlap(gameDir, nup);
+        check(ov != null && ov.contains("overlaps with the game files"), "save dir holding game .nup refused at launch: " + ov);
+        String packOv = SavesFolder.gameOverlap(gameDir, pack);
+        check(packOv != null && packOv.contains("overlaps with the game files"), "save dir holding pack/ refused at launch: " + packOv);
+        check(SavesFolder.gameOverlap(SavesFolder.folderIn(cleanRoot, "01007EF00011E000"), nup) == null, "separate save dir allowed at launch");
+
+        // Direct-NSP, modded build pack, <TITLE ID>-work, and extracted dump layouts are detected too
+        File directRoot = new File(t, "direct-root"), directTitle = new File(directRoot, "01005A20190A6000");
+        write(new File(directTitle, "direct/nsp-direct.tsv"), "format\t1\n", 1_700_000_000_000L);
+        check(SavesFolder.holdsGameFiles(directRoot), "root holding <TITLE ID>/direct/nsp-direct.tsv detected");
+        check(SavesFolder.holdsGameFiles(directTitle), "title dir holding direct/nsp-direct.tsv detected");
+        check(SavesFolder.holdsGameFiles(new File(directTitle, "direct")), "direct/ holding nsp-direct.tsv detected");
+
+        File modRoot = new File(t, "mod-root"), modTitle = new File(modRoot, "01007EF00011E000");
+        write(new File(modTitle, "mod-deadbeef/pack/pack.tsv"), "id\t01007EF00011E000\n", 1_700_000_000_000L);
+        check(SavesFolder.holdsGameFiles(modRoot), "root holding <TITLE ID>/mod-*/pack/pack.tsv detected");
+        check(SavesFolder.holdsGameFiles(modTitle), "title dir holding mod-*/pack/pack.tsv detected");
+
+        File workRoot = new File(t, "work-root"), workTitle = new File(workRoot, "01006BE029808000");
+        if (!new File(workTitle, "01006BE029808000-work").mkdirs()) throw new IOException("mkdir work");
+        check(SavesFolder.holdsGameFiles(workRoot), "root holding <TITLE ID>/<TITLE ID>-work detected");
+        check(SavesFolder.holdsGameFiles(workTitle), "title dir holding <TITLE ID>-work detected");
+
+        File dumpRoot = new File(t, "dump-root"), dumpTitle = new File(dumpRoot, "0100152000022000");
+        write(new File(dumpTitle, "base/exefs/main"), "nso", 1_700_000_000_000L);
+        check(SavesFolder.holdsGameFiles(dumpRoot), "root holding <TITLE ID>/base/exefs/main detected");
+        check(SavesFolder.holdsGameFiles(dumpTitle), "title dir holding base/exefs/main detected");
+
+        // Clean save folder with normal Switch save files is not falsely flagged
+        check(!SavesFolder.holdsGameFiles(cleanRoot), "clean saves root is not flagged");
+
+        // Reverse order: adding a games/builds/add-ons folder equal to or inside an existing saves folder is refused
+        String libSame = SavesFolder.refuseLibraryDir(cleanRoot.getPath(), "games", cleanRoot.getPath());
+        check(libSame != null && libSame.contains("overlaps with your saves folder"), "games dir equal to saves dir refused: " + libSame);
+        String libChild = SavesFolder.refuseLibraryDir(new File(cleanRoot, "roms").getPath(), "builds", cleanRoot.getPath());
+        check(libChild != null && libChild.contains("overlaps with your saves folder"), "builds dir inside saves dir refused: " + libChild);
+        check(SavesFolder.refuseLibraryDir(roms.getPath(), "games", cleanRoot.getPath()) == null, "separate games dir allowed");
+        check(SavesFolder.refuseLibraryDir(roms.getPath(), "games", new File(roms, "saves").getPath()) == null, "parent games dir with clean saves subfolder allowed");
     }
 
     private static void write(File f, String s, long time) throws IOException {

@@ -279,7 +279,7 @@ public final class Pack {
         if (lib != null) {
             // Current only with the stamp of this APK's profile inputs, as pack_android.py's library_current asks: a library built from other shader tables
             // loads but lacks or misplaces shaders, and the pack step would refuse to take it
-            if ("unknown".equals(inputs)) return null;
+            if (inputs.isEmpty() || "unknown".equals(inputs)) return null;
             Map<String, String> st = new LinkedHashMap<>();
             try {
                 for (String l : Files.readAllLines(new File(lib.getParentFile(), "inputs.tsv").toPath(), StandardCharsets.UTF_8)) {

@@ -58,7 +58,8 @@ the game first. **Keep playing** goes back to the game.
 
 The game menu opens with the phone's Back or a swipe in from the left edge, or on a controller with Home or by holding − and + for half a
 second. On the AYN Thor, Android has the controller's Home: its Back opens the game menu instead. Held, Home (on
-the Thor: Back) opens the quick menu with the settings that change while you play; a swipe in from the right edge opens it too. Every way to
+the Thor: Back) opens the quick menu with the settings that change while you play; a swipe in from the right edge opens it too. On a
+controller without a Select button, such as a Logitech F310, Back is the game's − and does not open a menu. Every way to
 open and close both menus, and what is in them, is on [The in-game menus](../Side-Panel-In-Game.md).
 
 Games take the device's own buttons and sticks, a connected controller, and the on-screen touch controls. The [Controls](#controls) questions

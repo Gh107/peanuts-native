@@ -19,6 +19,21 @@ import java.util.List;
 public final class FolderKinds {
     private FolderKinds() {}
 
+    private static FolderKind.Hooks libraryHooks(String key, String label) {
+        return new FolderKind.Hooks() {
+            @Override public void added(Activity a, String path, Runnable done) {
+                String why = dev.peanuts.app.DefaultSaves.refuseLibraryDir(a, path, label);
+                if (why != null) {
+                    FolderKind k = of(key);
+                    if (k != null) k.save(a, FolderList.remove(k.list(a), path));
+                    PUi.explain(a, "Overlaps with saves folder", why, path).setPositiveButton("OK", null).setOnDismissListener(x -> done.run()).show();
+                    return;
+                }
+                done.run();
+            }
+        };
+    }
+
     public static final FolderKind GAMES = new FolderKind("games", "Game folder", "Games", "folder-games",
             "NSP, NSZ, XCI, XCZ, .nup files and dump folders",
             "The app shows every game inside on Home.",
@@ -26,7 +41,7 @@ public final class FolderKinds {
             new FolderKind.Store() {
                 @Override public List<String> read(android.content.Context c) { return PeanutsPrefs.gameDirs(c); }
                 @Override public void write(android.content.Context c, List<String> dirs) { PeanutsPrefs.gameDirs(c, dirs); }
-            }, null);
+            }, libraryHooks("games", "games"));
 
     public static final FolderKind ADDONS = new FolderKind("addons", "Update and DLC folder", "Updates and DLC", "addons",
             "Matched to their games by title ID",
@@ -35,7 +50,7 @@ public final class FolderKinds {
             new FolderKind.Store() {
                 @Override public List<String> read(android.content.Context c) { return PeanutsPrefs.addonDirs(c); }
                 @Override public void write(android.content.Context c, List<String> dirs) { PeanutsPrefs.addonDirs(c, dirs); }
-            }, null);
+            }, libraryHooks("addons", "add-ons"));
 
     public static final FolderKind BUILDS = new FolderKind("builds", "Build folder", "Builds", "folder-build",
             "Where new builds go, one folder for each game",
@@ -44,7 +59,7 @@ public final class FolderKinds {
             new FolderKind.Store() {
                 @Override public List<String> read(android.content.Context c) { return PeanutsPrefs.buildDirs(c); }
                 @Override public void write(android.content.Context c, List<String> dirs) { PeanutsPrefs.buildDirs(c, dirs); }
-            }, null);
+            }, libraryHooks("builds", "builds"));
 
     /** The saves folder before the store's last write: what Pick another replaced (null: the app's storage), for the copy that follows (SAVES' added) */
     private static String savesBefore;
@@ -74,7 +89,7 @@ public final class FolderKinds {
             new FolderKind.Hooks() {
                 @Override public void added(Activity a, String path, Runnable done) {
                     String before = savesBefore;
-                    String why = dev.peanuts.app.DefaultSaves.refuse(path);
+                    String why = dev.peanuts.app.DefaultSaves.refuse(a, path);
                     if (why != null) {
                         PeanutsPrefs.saveDir(a, before);
                         PUi.explain(a, "Not a saves folder", why, path).setPositiveButton("OK", null).setOnDismissListener(x -> done.run()).show();

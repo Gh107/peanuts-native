@@ -1,5 +1,5 @@
 """The in-game overlay's label / value table (Hud, HudSettings, FrameStats, HistogramSpan in app/src/main/java/dev/peanuts/overlay; the hooks in
-Overlay.java, MainActivity.java, SidePanel.java, GameActivity.java): the hooks are there, the settings' label table mirrors Overlay.ITEMS, the preferences file is
+Overlay.java, MainActivity.java, SidePanel.java, GameActivity.java): the hooks are there, the preferences file is
 Prefs', the maths run on a JVM, and the Android classes compile against android.jar. The JVM parts are skipped without a JDK, the compile check without android.jar."""
 import os
 import re
@@ -34,20 +34,17 @@ def jar():
 class Wiring(unittest.TestCase):
     def test_hooks(self):
         o = (NX / 'Overlay.java').read_text()
-        self.assertIn('{"graph", "Frame time graph and 1% low"},', o)
-        self.assertIn('{"driver", "GPU driver"},', o)
         self.assertIn('&& !dev.peanuts.overlay.Hud.extra(ctx)) return null;', o)
         self.assertIn("boolean classic = dev.peanuts.overlay.Hud.classic(ctx);", o)
         self.assertIn("if (bat || !classic) readBattery();", o)
         self.assertIn('return dev.peanuts.overlay.Hud.table(ctx, s, rate, fresh, level, mainCap(), batTemp, batLevel, charging, rss, memTotal, memAvail, memLow);', o)
-        for f, ctx in (('MainActivity.java', 'this'), ('SidePanel.java', 'act')):
-            t = (NX / f).read_text()
-            self.assertRegex(t, r'Overlay\.rows\(%s, box, null\);\n\s*dev\.peanuts\.overlay\.HudSettings\.rows\(%s, box\);' % (ctx, ctx), f)
-        sp = (NX / 'SidePanel.java').read_text()
+        self.assertRegex((NX / 'MainActivity.java').read_text(), r'Overlay\.rows\(this, box, null\);\n\s*dev\.peanuts\.overlay\.HudSettings\.rows\(this, box\);')
+        sp = (NX / 'SidePanel.java').read_text(encoding='utf-8')
+        self.assertIn('dev.peanuts.overlay.HudSettings.level(act, i);', sp)   # the in-game menu: the overlay as one slider
         self.assertRegex(sp, r'dev\.peanuts\.ui\.PanelPolish\.apply\(box\);')
         g = (NX / 'GameActivity.java').read_text()
         self.assertRegex(g, r'dev\.peanuts\.overlay\.Hud\.driver\(.*\);')
-        for f, n in (('Overlay.java', 10), ('MainActivity.java', 1), ('SidePanel.java', 1), ('GameActivity.java', 3)):   # the hooks in upstream's files, and no other line
+        for f, n in (('Overlay.java', 11), ('MainActivity.java', 3), ('GameActivity.java', 3)):   # the hooks in upstream's files, and no other line
             self.assertEqual(sum('dev.peanuts.overlay.Hud' in l for l in (NX / f).read_text().splitlines()), n, f + ': a hook added or gone; change the count with the hook')
         b = (PEA / 'Bridge.java').read_text()
         self.assertIn('public static native int frameTimes(float[] out);', b)
@@ -86,12 +83,20 @@ class Wiring(unittest.TestCase):
         self.assertIn('corner == 6', (REPO / 'engine' / 'peanuts' / 'peanuts_graph.c').read_text())
 
     def test_pill_tag_keeps_the_table_tag(self):
-        # #538 landing: the pill hides the build tag without writing overlay_tag=false for the table (a false set for the pill is taken back)
+        # #538 landing: the pill hides the build tag without writing overlay_tag=false for the table
         s = (OV / 'HudSettings.java').read_text()
-        self.assertIn('if (pill && !on) p.edit().remove("overlay_tag").commit();', s)
-        self.assertIn('if ("tag".equals(l[0])) tagBox(p, b, want, pill); else b.setChecked(want);', s)
-        self.assertIn('v -> { p.edit().putString(Hud.STYLE, v).apply(); syncTag(c, p, box); sync[0].run(); }', s)   # the pill hides the throttle switch (#1201)
-        self.assertNotIn('((CheckBox) v).setChecked(Hud.tagOn(c))', s)
+        self.assertIn('if (pill && "tag".equals(k) && !"full".equals(preset)) e.remove("overlay_tag");', s)
+
+    def test_custom_has_every_line(self):
+        # Settings' sheet and the in-game menu offer the same switches: every line the style can show, written by the player's tap only
+        s = (OV / 'HudSettings.java').read_text()
+        self.assertIn('String[][][] all = {PILL_LINES, TABLE_LINES, CLASSIC_LINES};', s)
+        self.assertIn('b.setOnClickListener(v -> { line(c, key, b.isChecked()); sync[0].run(); });', s)
+        items = set(re.findall(r'"(\w+)"', re.search(r'String\[\] ITEMS = \{(.*?)\};', s)[1]))
+        self.assertEqual(len(items), 11)
+        own = set(re.findall(r'"(\w+)", "\w+"', re.search(r'PARENT = java\.util\.Map\.of\((.*?)\);', s)[1]))
+        lines = set(re.findall(r'\{"([a-z]+)", "[^"]*", "[a-z-]+"\}', s[s.index('PILL_LINES = '):s.index('lines(Context c)')]))
+        self.assertEqual(lines, items | own)   # no switch without a line, no line without a switch
 
     def test_pill(self):
         h = (OV / 'Hud.java').read_text()
@@ -123,10 +128,10 @@ class Wiring(unittest.TestCase):
         self.assertIn('PILL_MINIMAL = {"fps"}', s)
         self.assertIn('PILL_NORMAL = {"fps", "soc"}', s)   # the pill in the in-game menu's look (#1201)
         self.assertIn('PILL_FULL = {"fps", "graph", "low", "soc", "battery", "power", "memory"}', s)
-        self.assertIn('new String[] {"Pill", "Table", "Classic"}, new String[] {"pill", "table", "classic"}, () -> Hud.style(p)', s)
+        self.assertIn('STYLES = {"pill", "table", "classic"}, STYLE_NAMES = {"Pill", "Table", "Classic"}', s)
         self.assertIn('new String[] {"t", "b"}, () -> Hud.corner(p).substring(0, 1)', s)
         self.assertIn('new String[] {"l", "c", "r"}, () -> Hud.corner(p).substring(1)', s)
-        labels = set(re.findall(r'\{"(\w+)", "[^"]*"\}', s[s.index('LABELS = {'):s.index('};', s.index('LABELS = {'))]))
+        labels = set(re.findall(r'"(\w+)"', re.search(r'String\[\] ITEMS = \{(.*?)\};', s)[1]))
         for name in ('PILL_MINIMAL', 'PILL_NORMAL', 'PILL_FULL'):
             block = s[s.index(name + ' = {'):]
             self.assertLessEqual(set(re.findall(r'"(\w+)"', block[:block.index('}')])), labels | {'low'}, name)
@@ -154,12 +159,10 @@ class Wiring(unittest.TestCase):
         s = (OV / 'HudSettings.java').read_text()
         self.assertIn('TABLE_MINIMAL = {"fps", "graph"}', s)
         self.assertIn('TABLE_NORMAL = {"fps", "graph", "low", "frame", "soc", "power", "battery"}', s)
-        self.assertIn('noDot = !"classic".equals(Hud.style(p))', s)
         self.assertNotIn('noPower', s)
         self.assertIn('float w = has.test("power") ? power(c, charging) : Float.NaN;', h)
         self.assertIn('Prefs.overlayItem(ctx, "power") && classic', (NX / 'Overlay.java').read_text())
-        self.assertIn('{"power", "Power draw (W)"}', s.split('LABELS = {')[1].split('};')[0].splitlines()[11])   # LABELS[10]
-        labels = set(re.findall(r'\{"(\w+)", "[^"]*"\}', s[s.index('LABELS = {'):s.index('};', s.index('LABELS = {'))]))
+        labels = set(re.findall(r'"(\w+)"', re.search(r'String\[\] ITEMS = \{(.*?)\};', s)[1]))
         for name in ('TABLE_MINIMAL', 'TABLE_NORMAL', 'TABLE_FULL', 'NORMAL'):
             block = s[s.index('    static final String[] ' + name + ' = {'):]
             self.assertLessEqual(set(re.findall(r'"(\w+)"', block[:block.index('}')])), labels | {'low', 'frame'}, name)
@@ -173,18 +176,6 @@ class Wiring(unittest.TestCase):
         t = (REPO / 'peanuts-docs/development/hooks.md').read_text() + (REPO / 'peanuts-docs/project/status-log.md').read_text()
         for w in ('Hud.extra', 'Hud.table', 'HudSettings.rows', 'Hud.driver', 'SidePanel.java', 'Bridge.frameTimes', 'peanuts_ovl_block', 'peanuts_graph.c', 'peanuts_ovl_corner'):
             self.assertIn(w, t)
-
-    def test_label_table_matches_items(self):
-        o = (NX / 'Overlay.java').read_text()
-        block = o[o.index('ITEMS = {'):]
-        block = block[:block.index('};')]
-        items = re.findall(r'\{"(\w+)", "([^"]*)"\}', block)
-        h = (OV / 'HudSettings.java').read_text()
-        block = h[h.index('LABELS = {'):]
-        block = block[:block.index('};')]
-        labels = re.findall(r'\{"(\w+)", "([^"]*)"\}', block)
-        self.assertEqual(sorted(items), sorted(labels))
-        self.assertEqual(len(items), 11)
 
     def test_prefs_file_name(self):
         p = (NX / 'Prefs.java').read_text()

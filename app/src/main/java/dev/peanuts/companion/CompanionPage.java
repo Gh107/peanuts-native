@@ -71,7 +71,10 @@ final class CompanionPage {
         // NOT_FOCUSABLE as Eden Duo's AuxPresentation does: a focusable second window takes the input focus when touched, and the game on the main
         // display then loses the controller (seen on the AYN Thor: after a tap on Screen-2 the game ignored its buttons). Touches still arrive.
         if (window != null) {   // beside the game it is the game's window, which keeps its own
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+            // ALT_FOCUSABLE_IM with it, as on every window the app puts on a second screen: a keyboard the system shows on this screen goes over the page. Android puts a
+            // keyboard right above the topmost window that can be its target; NOT_FOCUSABLE alone rules this one out, so the keyboard came up over the app
+            // behind it and under the page, where no key could be pressed (#958). It takes no key focus either way
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
             // Settings › Screens › Match main screen brightness, off by default (#1666): on, Screen-2 follows the system brightness (as Eden Duo's)
             // instead of sitting at full while the main screen dims; off, the window sets none, so the panel keeps the brightness Android gives it
             if (dev.peanuts.PeanutsPrefs.companionBrightness(getContext())) {

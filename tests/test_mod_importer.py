@@ -466,11 +466,37 @@ public final class ModImporterTest {
 
     # ---- a mod made for a 32-bit version, and mod ports ----
     @staticmethod
-    def npdm(bits64):
+    def npdm(bits64, program=None):
         b = bytearray(0x80)
         b[0:4] = b'META'
         b[0xC] = 0x01 if bits64 else 0x04   # flags: bit 0 = 64-bit instructions
+        if program:   # with its ACI0, which names the program
+            b[0x70:0x74] = len(b).to_bytes(4, 'little')
+            b += b'ACI0' + bytes(12) + int(program, 16).to_bytes(8, 'little') + bytes(0x28)
         return bytes(b)
+
+    def test_an_npdm_of_another_program_under_this_games_folder_installs(self):
+        # a console runs it: Atmosphere writes the program's own ID over the npdm's (#1940)
+        other = self.npdm(True, '01006A800016E000')
+        for i, base in enumerate((f'atmosphere/contents/{self.title}', f'Mod-1-0/atmosphere/contents/{self.title}', f'contents/{self.title.lower()}',
+                                  f'mods/contents/{self.title}/The Mod', self.title)):
+            with self.subTest(base):
+                shutil.rmtree(self.staging, ignore_errors=True)
+                self.write(f'{base}/exefs/main.npdm', other)
+                self.write(f'{base}/exefs/subsdk9')
+                self.write(f'{base}/romfs/a.bin')
+                out = self.run_import(f'Mod {i}')
+                self.assertTrue(out.startswith('ok: ') and out.endswith(' code'), out)
+
+    def test_an_npdm_of_another_program_without_a_title_id_folder_is_refused(self):
+        for base in ('', 'Some Mod/'):
+            with self.subTest(base):
+                shutil.rmtree(self.staging, ignore_errors=True)
+                self.write(f'{base}exefs/main.npdm', self.npdm(True, '01006A800016E000'))
+                self.write(f'{base}exefs/subsdk9')
+                out = self.run_import()
+                self.assertTrue(out.startswith('error: ') and '01006A800016E000' in out, out)
+                self.assertFalse(self.mod_dir('My Mod').exists())
 
     def test_a_32bit_code_mod_is_refused_with_its_reason(self):
         tid = self.title

@@ -32,7 +32,7 @@
 # unfinished: the launcher refuses it, the next run rewrites it). Libraries of other versions in the pack's shaders/ are kept.
 # --code-only rewrites the modules and stops (pack.tsv, game.tsv and the shaders untouched); --keep-code packs without rewriting (the phone's two steps).
 # Usage: pack_android.py <game folder | .nup file> [--version N] [--out DIR] [-j N] [--shader-cache DIR] [--shader-pkg DIR] [--shader-python PY] [-J N] [--no-shaders] [--code-only | --keep-code] [--in-process]   (exit 1 on error)
-import argparse, errno, hashlib, os, runpy, shutil, signal, struct, subprocess, sys, tempfile, time   # struct (cross_module), tempfile (shader selection); errno (copy_time, #495)
+import argparse, errno, hashlib, os, re, runpy, shutil, signal, struct, subprocess, sys, tempfile, time   # struct (cross_module), tempfile (shader selection); errno (copy_time, #495)
 from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'scripts')); sys.path.insert(0, str(REPO / 'games'))
@@ -825,6 +825,22 @@ def _rewrite_worker_once(cmd, script, args, env, log, progress, mode):   # pn_re
             except OSError: pass
 
 
+TRACE_END = re.compile(r'[A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt|\.error)(?::\s.*)?$')   # a traceback's last line: "KeyError: 'x'"
+
+
+def rewrite_stopped(m, rc, log, variant=''):
+    """The error for a module whose rewrite ended with exit code rc: the reason from the rewriter's log on the first line, since that is all the app's card keeps
+    of it (PackService's Tail: the last [RED] line; GitHub #2737 had only "exit code 1 on main:"), then the log's end. The reason is a traceback's last line, else the
+    last [RED] line, else the text the tool ended with. Below 0 a signal ended it, whatever its log says"""
+    lines = log.read_text(encoding='utf-8', errors='replace').splitlines()
+    why = ''
+    if rc > 0:
+        trace = max((i for i, l in enumerate(lines) if l.startswith('Traceback (most recent call last):')), default=len(lines))
+        why = next((l for l in reversed(lines[trace:]) if TRACE_END.match(l)), '') or next((l[6:] for l in reversed(lines) if l.startswith('[RED] ')), '') \
+            or next((l for l in reversed(lines) if l.strip() and not l.startswith('progress ')), '')
+    return Error(f'patch_nso.py ended with exit code {rc} on {m}{variant}:' + (f' {why.strip()}' if why else '') + '\n' + '\n'.join(lines[-20:]))
+
+
 def staging(out, m):   # where a module is rewritten before it goes into the pack (inside it: same file system, so the swap is renames)
     return out / f'.rewrite-{m}'
 
@@ -918,9 +934,7 @@ def rewrite(py, srcs, out, jobs, g, in_process=False, xmod=None):
             width = 1000 * size[m] // total
             rc = pn_rewrite_worker(REPO / 'packer/patch_nso.py', [str(files[m]), staging(out, m), m, '--target', 'android', *xargs(m)], {'DM_GAME': g.id}, out / f'rewrite_{m}.log', (base, width))   # on the fast cores (issue #120)
             if rc is None: rc = run_in_process(REPO / 'packer/patch_nso.py', [str(files[m]), staging(out, m), m, '--target', 'android', *xargs(m)], {'DM_GAME': g.id, 'DM_REWRITE_J': '1'}, out / f'rewrite_{m}.log', (base, width))   # xargs; pn_rewrite_worker
-            if rc:
-                tail = (out / f'rewrite_{m}.log').read_text(errors='replace').splitlines()[-20:]
-                raise Error(f'patch_nso.py exit code {rc} on {m}:\n' + '\n'.join(tail))
+            if rc: raise rewrite_stopped(m, rc, out / f'rewrite_{m}.log')
             swap_in(out, m, key)
             base += width
             print(f'  {m}: done ({time.monotonic() - t0:.1f} s)', flush=True)
@@ -944,9 +958,7 @@ def rewrite(py, srcs, out, jobs, g, in_process=False, xmod=None):
                 p, log = procs[m]
                 if p.poll() is None: continue
                 log.close(); del procs[m]
-                if p.returncode:
-                    tail = (out / f'rewrite_{m}.log').read_text(errors='replace').splitlines()[-20:]
-                    raise Error(f'patch_nso.py exit code {p.returncode} on {m}:\n' + '\n'.join(tail))
+                if p.returncode: raise rewrite_stopped(m, p.returncode, out / f'rewrite_{m}.log')
                 swap_in(out, m, todo[m][1])
                 print(f'  {m}: done', flush=True)
             if procs: time.sleep(0.2)
@@ -992,9 +1004,7 @@ def rewrite_variants(py, srcs, out, g, in_process=False, modded=(), xmod=None): 
                 # 60 fps speed fix imported as a mod beside its built-in variant). That build has no variant of its own; the pack is made all the same
                 print(f'  variant {v}: not made, a mod changes {m} (patch_nso.py exit code {rc}: {" / ".join(log.read_text(errors="replace").splitlines()[-2:])})', flush=True)
                 shutil.rmtree(vout, ignore_errors=True); break
-            if rc:
-                tail = log.read_text(errors='replace').splitlines()[-20:]
-                raise Error(f'patch_nso.py exit code {rc} on {m} (variant {v}):\n' + '\n'.join(tail))
+            if rc: raise rewrite_stopped(m, rc, log, f' (variant {v})')
             swap_in(vout, m, key)
             print(f'  {m} ({v}): done ({time.monotonic() - t0:.1f} s)', flush=True)
 

@@ -47,6 +47,96 @@ final class SavesFolder {
     static File folderIn(File root, String id) { return new File(root, id.toUpperCase(Locale.ROOT)); }
 
     /**
+     * Why a picked folder cannot be the saves folder, null when it can: it looks like one game's save folder, it overlaps with a games, builds or add-ons
+     * folder, or it already holds game files (a &lt;TITLE ID&gt; folder with a .nup or pack/ would be copied in full when the game mounts its save).
+     */
+    static String refuse(String path, Iterable<String> gameDirs, Iterable<String> buildDirs, Iterable<String> addonDirs) {
+        if (path == null || path.isEmpty()) return null;
+        File f = new File(path);
+        String n = f.getName();
+        if (idOf(n) != null || n.endsWith(SaveStore.DEVICE_SUFFIX) || n.contains(SaveStore.USER_SUFFIX))
+            return "That looks like one game's save folder. Pick the folder that should hold every game's save (an empty folder such as \"Switch saves\"): "
+                    + "each game gets a folder of its own inside it.";
+        String overlap = overlapReason(f, gameDirs, "games");
+        if (overlap != null) return overlap;
+        overlap = overlapReason(f, buildDirs, "builds");
+        if (overlap != null) return overlap;
+        overlap = overlapReason(f, addonDirs, "add-ons");
+        if (overlap != null) return overlap;
+        if (holdsGameFiles(f))
+            return "This folder holds game files. Pick a separate folder for your saves (such as \"Switch saves\"): "
+                    + "each game's save lives in a folder named after its title ID, and sharing a folder with games or builds would copy the game files when a save is mounted.";
+        return null;
+    }
+
+    /**
+     * Why a picked games, builds or add-ons folder cannot be added while a saves folder is set, null when it can: it is the saves folder itself or inside it,
+     * so game or build files would sit inside the saves folder and be copied when a save is mounted.
+     */
+    static String refuseLibraryDir(String path, String kind, String saveDir) {
+        if (path == null || path.isEmpty() || saveDir == null || saveDir.isEmpty()) return null;
+        if (SaveStore.inside(new File(path), new File(saveDir)))
+            return "This " + kind + " folder overlaps with your saves folder (" + saveDir + "). Pick a separate folder, or change Settings › Library › Saves folder first.";
+        return null;
+    }
+
+    /** Why a game's save folder overlaps with the game's own file or folder (which would be copied on every save mount). */
+    static String gameOverlap(File saveDir, File game) {
+        if (saveDir == null || game == null) return null;
+        if (SaveStore.inside(game, saveDir) || SaveStore.inside(saveDir, game))
+            return "The save folder " + saveDir + " overlaps with the game files (" + game + "), so the game files are copied when the save is mounted. "
+                    + "Pick a separate folder in Settings › Library › Saves folder, or in this game's Folders › Save folder.";
+        return null;
+    }
+
+    private static String overlapReason(File saveRoot, Iterable<String> dirs, String kind) {
+        if (dirs == null) return null;
+        for (String d : dirs) {
+            if (d == null || d.isEmpty()) continue;
+            File other = new File(d);
+            // Same folder as games/builds/add-ons, or a parent of it: <saveRoot>/<TITLE ID> can collide with a game folder.
+            // A clean dedicated subfolder inside a games folder (e.g. ROMS/switch/saves) does not collide and is allowed unless it holds game files.
+            if (SaveStore.inside(other, saveRoot))
+                return "This folder overlaps with your " + kind + " folder (" + d + "). Pick a separate folder for your saves (such as \"Switch saves\"): "
+                        + "each game's save lives in a folder named after its title ID, and sharing a folder with games or builds would copy the game files when a save is mounted.";
+        }
+        return null;
+    }
+
+    static boolean holdsGameFiles(File dir) {
+        if (dir == null) return false;
+        if (holdsTitleFiles(dir)) return true;
+        File[] list = dir.listFiles();
+        if (list == null) return false;
+        for (File entry : list) {
+            if (entry.isDirectory() && idOf(entry.getName()) != null && holdsTitleFiles(entry)) return true;
+        }
+        return false;
+    }
+
+    private static boolean holdsTitleFiles(File dir) {
+        if (new File(dir, "pack.tsv").isFile() || new File(dir, "pack/pack.tsv").isFile()
+                || new File(dir, "nsp-direct.tsv").isFile() || new File(dir, "direct/nsp-direct.tsv").isFile()
+                || new File(dir, "base/exefs/main").isFile()) return true;
+        File[] list = dir.listFiles();
+        if (list == null) return false;
+        for (File entry : list) {
+            if (entry.isFile() && isGameFile(entry.getName())) return true;
+            if (entry.isDirectory()) {
+                String n = entry.getName();
+                if (n.endsWith("-work") && n.length() == 21 && idOf(n.substring(0, 16)) != null) return true;
+                if (n.startsWith("mod-") && new File(entry, "pack/pack.tsv").isFile()) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isGameFile(String name) {
+        String l = name.toLowerCase(Locale.ROOT);
+        return l.endsWith(".nsp") || l.endsWith(".xci") || l.endsWith(".nsz") || l.endsWith(".xcz") || l.endsWith(".nup");
+    }
+
+    /**
      * Why the saves folder cannot be used now, null when it can (or none is set): the app lacks All files access for a folder outside its own storage, or the
      * folder is gone (an SD card that is out, a folder renamed or moved). One sentence for a game's start, the launcher's card, Turn off and Pick another
      */

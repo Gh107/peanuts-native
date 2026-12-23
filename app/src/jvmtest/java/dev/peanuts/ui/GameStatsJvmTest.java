@@ -79,6 +79,9 @@ public final class GameStatsJvmTest {
         check(Math.abs(GameStats.onPace(pace, 5, 4, 33.3f) - 0.5f) < 1e-6, "on pace: the newest 4, two on pace");
         check(Math.abs(GameStats.onPace(pace, 5, 100, 33.3f) - 0.6f) < 1e-6, "on pace: fewer frames than asked");
         check(Float.isNaN(GameStats.onPace(pace, 0, 4, 33.3f)) && Float.isNaN(GameStats.onPace(pace, 5, 4, Float.NaN)), "on pace: nothing");
+        check(GameStats.throttle(0, Float.NaN, Float.NaN) == -1, "nominal status alone cannot confirm cooling");
+        check(GameStats.throttle(0, 0.6f, Float.NaN) == GameStats.COOL, "nominal status with headroom");
+        check(GameStats.throttle(2, Float.NaN, Float.NaN) == GameStats.THROTTLING, "reported throttling remains usable");
         check(GameStats.cause(0, 50, 0.99f) == GameStats.COOL, "cause: cool");
         check(GameStats.cause(1, 50, 0.99f) == GameStats.WARM, "cause: warm");
         check(GameStats.cause(2, 99, 0.5f) == GameStats.THROTTLING, "cause: throttling comes first");

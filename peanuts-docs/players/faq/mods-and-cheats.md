@@ -24,6 +24,11 @@ A mod for one of the game's DLC keeps its files in a folder named after the DLC'
 `010055D009F78000`, its second DLC is `010055D009F79002`). The app installs those files for that DLC, and the mod's row says
 **DLC 2 files**, with the DLC's number. They are read when the game opens that DLC, never in place of the game's own files.
 
+A mod for a DLC that is not packed that way installs as files of the game. To send its files to the DLC, tap **Apply files to**
+under the mod and pick the DLC, shown with its title ID. The row is there for mods of files alone, when the game has DLC. It says
+**The game** until you change it, and a change applies from the game's next start. If the row says **not installed**, the game no
+longer has that DLC, and the mod does nothing until you add the DLC again or pick another place.
+
 A mod whose zip has other folders beside `atmosphere/`, such as Cobalt's `engage/` for Fire Emblem Engage, keeps them as files of
 the game's SD card, and its row says **SD card files**. A zip with nothing but such folders installs the same way: Cobalt's mods,
 made to be extracted to the card's root (`engage/mods/<name>/`). The game sees these files only when its code opens the SD card,
@@ -230,7 +235,7 @@ names the build of the game it is for:
 - Cheats for another version: **These cheats are for another version**. **Keep them anyway** keeps them for when the game is that
   version.
 - Cheats for another game, or a file that names no build: nothing is added, and the message says why.
-- A zip or a folder with `romfs` or `exefs` folders is a mod: it is added as a mod, see
+- A zip or a folder with `romfs` or `exefs` folders, or with files but no cheats, is a mod: it is added as a mod, see
   [How do I add or remove a mod?](#how-do-i-add-or-remove-a-mod)
 
 Each cheat has a switch. A switch works at once in a running game and is kept for the next start. Cheated values are stored when

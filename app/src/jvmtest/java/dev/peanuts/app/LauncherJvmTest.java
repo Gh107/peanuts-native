@@ -147,6 +147,9 @@ public final class LauncherJvmTest {
                 && !Profile.parse("04007EF01F8AE000\tF\t0\tx\t\t\t\t\t\t\t\t\t\t\t\t1\t").get(0).dlss, "dlss column");
         check(Profile.versionName(0).equals("the base game") && Profile.versionName(458752).equals("update 458752"), "versionName");
         check(Profile.of("040074A01BF12000") != null && Profile.of("0100000000010000") == null, "Profile.of over BuildConfig.NX_PROFILES");
+        // Settings › Graphics offers the Dynamic resolution default only while a game here has drs_ctl rows (GitHub #3484): the stub table has none
+        check(!Profile.anyDrs(), "no game with drs_ctl rows: no Dynamic resolution default");
+        check(Profile.parse("040074A01BF12000\tD\t0\tx" + "\t".repeat(11) + "1").get(0).drs, "the drs_ctl column");
         check(Profile.missing("0100000000010000", "Mario").startsWith("This app version does not include Mario.") && Profile.missing("040074A01BF12000", null) == null, "Profile.missing");   // build text in the player's words (0.1.8)
         // C4, a game a build kit adds: op_mode handheld (column 47) and code (48) are columns, and only a game the APK's table lacks counts as added
         // (ScreenMode reads the handheld column for those only; the APK's games keep NX_PEANUTS_HANDHELD)

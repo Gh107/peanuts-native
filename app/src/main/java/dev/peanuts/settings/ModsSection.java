@@ -73,6 +73,7 @@ public final class ModsSection {
     private final String titleId, gameName;
     private final File game, pack, home;   // the dump folder or .nup, its pack (null: not built), and the game's folder the mods are in (ModRuntime.home, as GameActivity finds it)
     private final LinearLayout body;
+    private List<Integer> addOns;   // the game's add-ons a mod's files can be applied to (loadAddOns); null until they are read
     /** Run when a mod was installed or deleted (Mods & Cheats builds its page again: its Mods count); null: nothing to tell */
     public static Runnable listChanged;
     private boolean ownInstall = true;   // its own "Install mod…" button: off on Mods & Cheats, whose Add installs a mod (dev.peanuts.mods.CheatImportUi)
@@ -100,6 +101,7 @@ public final class ModsSection {
         s.checkKits();
         s.autoBuild();   // renders; and a build with mods that is due (the game was built again, the app started again while one waited) starts
         s.offerConvert();
+        s.loadAddOns();
         return box;
     }
 
@@ -253,6 +255,17 @@ public final class ModsSection {
         }
     }
 
+    /** The add-ons the game has, for the mods' "Apply files to" rows: read from the dumps once per section, off the UI thread */
+    private void loadAddOns() {
+        if (home == null || game == null) return;
+        new Thread(() -> {
+            List<Integer> l;
+            try { l = dev.peanuts.app.GameFilesBridge.addOns(game, pack); }
+            catch (IOException | RuntimeException e) { android.util.Log.w("peanuts", "mods: " + titleId + ": the game's add-ons: " + e); return; }
+            MAIN.post(() -> { addOns = l; if (current == this) render(); });
+        }, "peanuts-mod-addons").start();
+    }
+
     private static void renderCurrent() { if (current != null) current.render(); }
 
     // ---- A code mod's build starts by itself: a mod that needs a build gets it when it is installed or switched, without a tap on the button ----
@@ -335,6 +348,7 @@ public final class ModsSection {
         for (ModStore.Mod m : mods) {
             boolean raw = dev.peanuts.ui.ModKitUi.convertible(a, titleId, m) != null;   // added as it is, made for another version of the game
             body.addView(modRow(m, !importing, raw ? null : m.misplaced() ? "Not read" : !m.hasCode() ? "Next start" : built && m.enabled ? "Built" : "Needs a build"), SectionUi.lp(0, 0));
+            if (m.hasRomfs() && !m.hasCode() && (addOns != null && !addOns.isEmpty() || m.filesAddOn() > 0)) body.addView(addOnRow(m, !importing), SectionUi.lp(0, 0));
             View kit = dev.peanuts.ui.ModKitUi.row(a, (value, tap) -> icon(ui.setting("", "Mod kit", value, tap), "kit"), titleId, m, !importing, new dev.peanuts.ui.ModKitUi.Actions() {   // its mod kit, and What's new
                 @Override public void change(dev.peanuts.build.ModKits.Kit k) { changeKit(m, k); }
                 @Override public void convert(dev.peanuts.build.ModKits.Mod of) { askConvert(m, of, null); }
@@ -392,6 +406,45 @@ public final class ModsSection {
         return row;
     }
 
+    /** Under a files mod of a game with add-ons: what its files are applied to, the game (as without a choice) or one of its add-ons */
+    private View addOnRow(ModStore.Mod m, boolean enabled) {
+        View row = icon(ui.setting("🧩", "Apply files to", m.filesAddOn() == 0 ? "The game" : addOnName(m.filesAddOn()), v -> addOnSheet(m)), "mods");
+        if (!enabled) setEnabledDeep(row, false);
+        return row;
+    }
+
+    /** "DLC 2 (010055D009F79002)", ", not installed" when the game does not have it: the mod's files go nowhere then */
+    private String addOnName(int index) {
+        return "DLC " + index + " (" + ModStore.addOnTitleId(titleId, index) + ")" + (addOns == null || addOns.contains(index) ? "" : ", not installed");
+    }
+
+    private void addOnSheet(ModStore.Mod m) {
+        List<Integer> to = addOns == null ? new ArrayList<>() : new ArrayList<>(addOns);
+        if (m.filesAddOn() > 0 && !to.contains(m.filesAddOn())) to.add(m.filesAddOn());   // chosen before, and its dump is gone: still shown as the choice
+        to.add(0, 0);
+        String[] labels = new String[to.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = to.get(i) == 0 ? "The game (" + titleId.toUpperCase(java.util.Locale.ROOT) + ")" : addOnName(to.get(i));
+        new dev.peanuts.ui.Sheet(a).setTitle("Apply files to").setSingleChoiceItems(labels, to.indexOf(m.filesAddOn()), (d, w) -> {
+            dev.peanuts.ui.Feel.picked(d);
+            d.dismiss();
+            if (to.get(w) != m.filesAddOn()) setAddOn(m, to.get(w));
+        }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void setAddOn(ModStore.Mod m, int index) {
+        new Thread(() -> {
+            String err = null;
+            try { ModStore.setAddOn(ModRuntime.modsRoot(home), titleId, m.dir.getName(), index); } catch (IOException e) { err = e.getMessage(); }
+            final String ferr = err;
+            MAIN.post(() -> {
+                if (ferr != null) dev.peanuts.ui.Feel.refused(a);
+                dev.peanuts.ui.Toasts.makeText(a, ferr != null ? "Could not change " + m.name + ": " + ferr
+                        : m.name + " applies to " + (index == 0 ? "the game" : "DLC " + index) + " from the game's next start.", ferr != null ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
+                renderCurrent();   // from disk: the row shows what was saved
+            });
+        }, "peanuts-mod-addon").start();
+    }
+
     /** A row's emoji tile with the Peanuts icon instead (Icons.tile; the emoji stays where the build has no icons) */
     private static View icon(View row, String name) {
         if (row instanceof LinearLayout && ((LinearLayout) row).getChildAt(0) instanceof TextView) dev.peanuts.ui.Icons.tile((TextView) ((LinearLayout) row).getChildAt(0), name);
@@ -407,8 +460,10 @@ public final class ModsSection {
     private static CharSequence what(ModStore.Mod m) {
         if (m.misplaced()) return "Added where the game cannot read it. Delete it and add the mod's download again";   // added as SD card files by an earlier app (ModStore.Mod.misplaced)
         List<String> parts = new ArrayList<>();
-        if (m.hasRomfs()) parts.add("Files");
-        for (int i : m.addOns()) parts.add("DLC " + i + " files");   // #633: they change that add-on's files, not the game's
+        if (m.hasRomfs() && m.filesAddOn() == 0) parts.add("Files");
+        java.util.TreeSet<Integer> dlc = new java.util.TreeSet<>(m.addOns());   // #633: they change that add-on's files, not the game's
+        if (m.hasRomfs() && m.filesAddOn() > 0) dlc.add(m.filesAddOn());
+        for (int i : dlc) parts.add("DLC " + i + " files");
         if (m.hasSdcard()) parts.add("SD card files");   // read by the mod's code from the SD card (Cobalt's engage/mods)
         if (m.hasCheats()) parts.add("Cheats");
         if (m.hasCode()) parts.add("Code: needs a build with mods");

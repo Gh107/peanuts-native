@@ -175,9 +175,16 @@ class Wiring(unittest.TestCase):
         self.assertIn('{"engine", "dmsh_chain", "dmsh_vk_chain", "xlate_source"}', ap)   # the keys onlyVkChainDiffers knows
         self.assertIn('{"engine", "dmsh_chain", "xlate_source"}', read(UP))
 
+    def test_play_waits_only_for_bound_shader_jobs(self):
+        for ui in (UI, UI.with_name('ModShadersUi.java')):
+            u = read(ui)
+            hook = u.index('if (play) resume[0] = dev.peanuts.ctl.Ctl.deferPlay(then);')
+            self.assertLess(u.index('return false;', u.index('if (!bound)')), hook)
+            self.assertLess(hook, u.index('wait.show();'))
+            self.assertIn('resume[0].run();', u)
+
     def test_fallbacks_go_on_as_before(self):
         u = read(UI)
-        self.assertIn('then.run();', u)
         self.assertIn('WAIT_MS', u)
         self.assertIn('onServiceDisconnected', u)
 

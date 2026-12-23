@@ -61,7 +61,15 @@ public final class Hud {
     @SuppressWarnings("deprecation")
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS, Context.MODE_MULTI_PROCESS); }
 
-    private static boolean item(Context c, String key) { return prefs(c).getBoolean("overlay_" + key, true); }
+    /** A line's switch. A line that had none of its own follows the one it came with until Custom sets it (HudSettings.PARENT: 1% low the graph's, the frame time the frame rate's) */
+    static boolean item(Context c, String key) {
+        SharedPreferences p = prefs(c);
+        String with = HudSettings.PARENT.get(key);
+        return p.getBoolean("overlay_" + key, with == null || p.getBoolean("overlay_" + with, true));
+    }
+
+    /** Whether Overlay.tick has to read what one of these lines shows */
+    public static boolean wants(Context c, String... keys) { for (String k : keys) if (item(c, k)) return true; return false; }
 
     /**
      * The build tag's switch (GameActivity: the top-left block): the player's when they set it, else off under the pill (a new player sees the pill alone; the
@@ -89,7 +97,7 @@ public final class Hud {
     static String preset(SharedPreferences p) { return p.getString(PRESET, "pill".equals(style(p)) ? "normal" : HudSettings.DEFAULT_PRESET); }
 
     /** Whether an item of the table that Overlay.tick has no switch of its own for is on (the early return) */
-    public static boolean extra(Context c) { return item(c, "graph") || item(c, "driver") || item(c, "power"); }
+    public static boolean extra(Context c) { return wants(c, "graph", "driver", "power", "low", "frame", "gamemem", "ram"); }
 
     /** The short driver name the DRV row shows, null before GameActivity set it (the second screen's stats page, dev.peanuts.ui.StatsView) */
     public static String driverName() { return driver; }
@@ -130,7 +138,7 @@ public final class Hud {
         if ("pill".equals(style)) return fit(c, pill(c, p, rate, fresh, level, batTemp, batLevel, charging, memTotal, memAvail, memLow), Math.round(scale * PILL_BASE));
         // the preset's rows (HudSettings.tableItems); Custom: the item switches, 1% low with the graph and the frame time with the fps as before
         java.util.Set<String> on = HudSettings.tableItems(preset(p));
-        java.util.function.Predicate<String> has = k -> on != null ? on.contains(k) : item(c, "low".equals(k) ? "graph" : "frame".equals(k) ? "fps" : k);
+        java.util.function.Predicate<String> has = k -> on != null ? HudSettings.in(on, k) : item(c, k);
         boolean fps = has.test("fps"), graph = has.test("graph"), low1 = has.test("low"), ft = has.test("frame") && fresh;
         // the frame-time window: the histogram, 1% low and the frame time's colour all take their target from its median
         int n = graph || low1 || ft || (fps && fresh) ? readFrames() : 0;
@@ -149,7 +157,7 @@ public final class Hud {
             rows.add(h);
         }
         String gen = generator;
-        if (fps && gen != null && (rate[3] == 1 || rate[3] == 2)) rows.add(row(0, "FG", gen, -1, 0));   // the generator under the frame rate (Overlay.tick sets it)
+        if (has.test("fg") && gen != null && (rate[3] == 1 || rate[3] == 2)) rows.add(row(0, "FG", gen, -1, 0));   // the generator under the frame rate (Overlay.tick sets it)
         float low = n >= 10 ? FrameStats.onePercentLowFps(frames, n) : Float.NaN;
         if (low1 && !Float.isNaN(low)) rows.add(row(0, "1% low", fmt("%.0f", low), -1, FrameStats.lowLevel(low, target)));
         if (ft) rows.add(row(0, "Frame", fmt("%.1f ms", rate[2]), -1, pace));
@@ -169,9 +177,9 @@ public final class Hud {
         }
         String battery = FrameStats.batteryText(has.test("battery"), batTemp, batLevel);
         if (!battery.isEmpty()) rows.add(row(1, "Battery", battery, IconSpan.BATTERY, FrameStats.batteryLevel(batTemp)));
-        if (has.test("memory")) {
-            // Game: the app's own resident memory; RAM: the phone's used / total (" low" when it runs short)
-            if (rss >= 0) rows.add(row(1, "Game", fmt("%.1f GB", rss / GIB), IconSpan.GAME, 0));
+        // Game: the app's own resident memory; RAM: the phone's used / total (" low" when it runs short)
+        if (has.test("gamemem") && rss >= 0) rows.add(row(1, "Game", fmt("%.1f GB", rss / GIB), IconSpan.GAME, 0));
+        if (has.test("ram")) {
             if (memTotal > 0) rows.add(row(1, "RAM", fmt("%.1f / %.1f GB", (memTotal - memAvail) / GIB, memTotal / GIB) + (memLow ? " low" : ""), IconSpan.RAM,
                     FrameStats.ramLevel(memTotal - memAvail, memTotal, memLow)));
         }
@@ -402,9 +410,9 @@ public final class Hud {
     private static CharSequence pill(Context c, SharedPreferences p, float[] rate, boolean fresh, int level, float batTemp, int batLevel, boolean charging,
                                      long memTotal, long memAvail, boolean memLow) {
         java.util.Set<String> on = HudSettings.pillItems(preset(p));
-        java.util.function.Predicate<String> has = k -> on != null ? on.contains(k) : item(c, k);
-        boolean fps = has.test("fps"), graph = has.test("graph"), low1 = on != null ? on.contains("low") : graph;   // 1%L: Full's (a word few players know), Custom's with the graph
-        int n = graph || (fps && fresh) ? readFrames() : 0;
+        java.util.function.Predicate<String> has = k -> on != null ? HudSettings.in(on, k) : item(c, k);
+        boolean fps = has.test("fps"), graph = has.test("graph"), low1 = has.test("low");   // 1%L: Full's (a word few players know), Custom's own switch
+        int n = graph || low1 || (fps && fresh) ? readFrames() : 0;
         float target = n >= 10 ? FrameStats.median(frames, n) : Float.NaN;
         // the frames' group: the fps number first, the graph, 1% low
         SpannableStringBuilder s = new SpannableStringBuilder();
@@ -427,9 +435,11 @@ public final class Hud {
             s.setSpan(new HistogramSpan(PILL_BARS, true), hs, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             s.setSpan(new RelativeSizeSpan(GRAPH_SIZE), hs, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             bars = true;
+        }
+        if (low1 && n >= 10) {
             float low = FrameStats.onePercentLowFps(frames, n);
-            if (low1 && !Float.isNaN(low)) {
-                s.append('\u2002');
+            if (!Float.isNaN(low)) {
+                if (s.length() > 0) s.append('\u2002');
                 put(s, "1% low", GREY, SECONDARY_SIZE, false);
                 put(s, String.format(Locale.ROOT, "%.0f", low), secondary(FrameStats.lowLevel(low, target)), SECONDARY_SIZE, false);
             }
@@ -447,10 +457,13 @@ public final class Hud {
             icon(d, IconSpan.BATTERY, lv);
             float w = has.test("power") ? power(c, charging) : Float.NaN;
             put(d, battery + FrameStats.powerText(w, charging), secondary(lv), SECONDARY_SIZE, false);
+        } else if (on == null && has.test("power")) {   // Custom: the power without the battery
+            float w = power(c, charging);
+            if (!Float.isNaN(w)) { icon(d, IconSpan.POWER, 0); put(d, (charging ? "+" : "") + fmt("%.1f W", w), SECONDARY, SECONDARY_SIZE, false); }
         }
         if (memTotal > 0) {
             int lv = FrameStats.ramLevel(memTotal - memAvail, memTotal, memLow);
-            if (has.test("memory") || lv > 0) {
+            if (has.test("ram") || lv > 0) {
                 icon(d, IconSpan.RAM, lv);
                 put(d, String.format(Locale.ROOT, "%.1f GB", (memTotal - memAvail) / GIB) + (memLow ? " low" : ""), secondary(lv), SECONDARY_SIZE, false);
             }

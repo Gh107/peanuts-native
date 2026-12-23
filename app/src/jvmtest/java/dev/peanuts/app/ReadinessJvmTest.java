@@ -53,7 +53,7 @@ public final class ReadinessJvmTest {
         // A phone with everything: every check passes
         String all = "vk.instance=1.4.0\nvk.api=1.4.295\nqueue.graphicsCompute=1\nfeature.timelineSemaphore=1\nfeature.dynamicRendering=1\next.VK_KHR_swapchain=1\n"
                 + "ext.VK_KHR_map_memory2=1\next.VK_EXT_map_memory_placed=1\nfeature.memoryMapPlaced=1\nfeature.descriptorBindingSampledImageUpdateAfterBind=1\n"
-                + "feature.descriptorBindingPartiallyBound=1\nfeature.runtimeDescriptorArray=1\nlimit.maxComputeSharedMemorySize=49152\nsparse.format.bc6h=1\n"
+                + "feature.descriptorBindingPartiallyBound=1\nfeature.runtimeDescriptorArray=1\nfeature.textureCompressionBC=1\nlimit.maxComputeSharedMemorySize=49152\nsparse.format.bc6h=1\n"
                 + "gpu.name=Test GPU\ndriver.name=Test driver\ndriver.info=v1 = one\ndriver.id=8\ndriver.version=0x1\ndriver.custom=\n";
         Map<String, String> f = Readiness.merge(all, 14.66, 36);
         check(f.get("driver.info").equals("v1 = one") && f.get("ram_gib").equals("14.7") && f.get("android.sdk").equals("36"), "facts: the first '=' splits; the launcher's own");
@@ -100,6 +100,11 @@ public final class ReadinessJvmTest {
         check(Readiness.any(shadowOffFails, Readiness.Status.FAIL) && find(shadowOffFails, "Placed memory maps").status == Readiness.Status.FAIL, "memory.shadowPool=0 still fails");
         // PEANUTS end
         check(Readiness.summary("0123456789ABCDEF", f, l).startsWith("[readiness] 0123456789ABCDEF: PASS; Test GPU, Vulkan 1.4.295; driver Test driver (v1 = one), driver ID 8"), "summary " + Readiness.summary("0123456789ABCDEF", f, l));
+
+        // A GPU without BC formats (PowerVR BXM-8-256: #3330, #3365): the game starts, and the check says what is missing, whatever the game's own rows are
+        l = Readiness.evaluate(Readiness.merge(all.replace("textureCompressionBC=1", "textureCompressionBC=0"), 14.66, 36), rows);
+        check(!Readiness.any(l, Readiness.Status.FAIL) && find(l, "BC textures").status == Readiness.Status.WARNING && Readiness.summary("X", f, l).contains(": WARN;")
+                && Readiness.summary("X", f, l).endsWith("missing (degraded): BC textures"), "no BC formats: " + l);
 
         // Missing: a required row fails, a degraded one warns, a degraded row of a failed fact is left out, a host need fails once per title
         f = Readiness.merge(all.replace("limit.maxComputeSharedMemorySize=49152", "limit.maxComputeSharedMemorySize=32768").replace("sparse.format.bc6h=1", "sparse.format.bc6h=0")

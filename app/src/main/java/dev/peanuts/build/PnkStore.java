@@ -834,6 +834,7 @@ public final class PnkStore {
             // Deterministic layer order: shaders (base then overlay), seeds, profile (checked game.tsv/patches.tsv last).
             for (File shaderDir : shaderDirs) {
                 copyNamed(kit, shaderDir, tmp, SHADER_TABLES);
+                joinShaderMap(shaderDir, tmp);
             }
             copyNamed(kit, new File(kit, "seeds"), tmp, SEEDS);
             copyModule(kit, new File(kit, "profile"), tmp, true);
@@ -1008,6 +1009,7 @@ public final class PnkStore {
             Arrays.fill(row, "");
             row[0] = kit.titleId;
             row[2] = "0";
+            row[3] = "unknown";   // .pnk packs check freshness via pnk.tsv (PnkStore.changedSince); multi-set kits have no single fixed inputs digest
             applyKitToRow(row, kitDir(pnkRoot, kit.titleId), kit, false);
             row[CODE_COLUMN] = "";   // a kit carries no code (no patches.py): Kits.overlay's rule for the games a build kit adds
             String line = String.join("\t", row);
@@ -1025,6 +1027,9 @@ public final class PnkStore {
         if (!builds.isEmpty() || !superseding) {
             row[4] = builds;
         }
+        if (!superseding || new File(kitRoot, "shaders").isDirectory()) {
+            row[3] = "unknown";   // a .pnk kit carrying shader tables validates freshness via pnk.tsv (PnkStore.changedSince), not an APK-baked inputs digest
+        }
         Map<String, List<String[]>> rows = parseGameTsvTableRows(firstReadableInside(kitRoot, new File(kitRoot, "profile/game.tsv")));
         String status = firstColVal(rows, "status");
         if (status != null && !status.isEmpty()) {
@@ -1033,7 +1038,7 @@ public final class PnkStore {
             row[6] = "playable".equalsIgnoreCase(kit.compatStatus) ? "playable" : "bring-up";
         }
         // Safe metadata columns matching app/build.gradle nxProfiles wire formats verbatim.
-        // Complex derived columns (scenes, presets, recommend, preset_from, aspect_untested, fps_rates, options)
+        // Complex derived columns (scenes, presets, preset_from, aspect_untested, fps_rates)
         // preserve the existing APK column value on supersede rather than risking corruption.
         String gpuTs = firstColVal(rows, "gpu_timestamps");
         if ("segment".equals(gpuTs) || "submission".equals(gpuTs)) row[11] = gpuTs;
@@ -1096,7 +1101,16 @@ public final class PnkStore {
             if (fpsLock != null) row[54] = fpsLock;
             String drsFloor = formatDrsFloor(rows.get("drs_floor"));
             if (drsFloor != null) row[55] = drsFloor;
+            // a switch sets the game's environment and may write code words, which no unsigned kit may (CODE_KEYS: game_env, option_patch)
+            String options = formatOptions(rows.get("option"), rows.get("option_patch"));
+            if (options != null) {
+                row[20] = options;
+                row[44] = formatOptionGroups(rows.get("option_group"));
+            }
         }
+        // after the columns above: a recommend row counts only for a setting the game offers
+        String recommend = formatRecommend(rows.get("recommend"), row);
+        if (recommend != null) row[24] = recommend;
     }
 
     private static Map<String, List<String[]>> parseGameTsvTableRows(File gameTsv) {
@@ -1188,6 +1202,156 @@ public final class PnkStore {
             out.add(c[1] + "=" + c[2] + "/" + c[3]);
         }
         return out.isEmpty() ? null : "scale:" + String.join(",", out);
+    }
+
+    private static final Pattern REC_COND = Pattern.compile(
+            "([A-Za-z0-9_.]+)(?:&(0[xX][0-9a-fA-F]+|[0-9]+))?(\\x21=|>=|<=|=|>|<)([0-9A-Za-z_.]+)");
+    private static final Set<String> REC_FACTS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "gpu.vendor", "gpu.device", "driver.id", "driver.version", "vk.api")));
+    private static final Set<String> REC_ON_OFF = Collections.unmodifiableSet(new HashSet<>(Arrays.asList("on", "off")));
+    private static final Set<String> REC_UPSCALERS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "nearest", "bilinear", "fsr1", "native", "sgsr1")));
+    private static final Set<String> REC_DLSS_UPSCALERS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "gsr2", "fsr1", "bilinear", "fsr3")));
+    private static final Set<String> REC_LIMITED_CAPS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "60", "45", "40", "30", "20")));
+    private static final Set<String> REC_UNLIMITED_CAPS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "own", "60", "30", "20", "15")));
+    private static final Set<String> REC_DRS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "off", "80", "70", "60", "50", "40", "30")));
+
+    private static boolean recFactAllowed(String fact) {
+        if (REC_FACTS.contains(fact)) return true;
+        return (fact.startsWith("feature.") && fact.length() > 8)
+                || (fact.startsWith("ext.") && fact.length() > 4)
+                || (fact.startsWith("limit.") && fact.length() > 6);
+    }
+
+    private static boolean recMatchValid(String match) {
+        if ("any".equals(match)) return true;
+        String[] conds = match.split(",", -1);
+        if (conds.length == 0) return false;
+        for (String cond : conds) {
+            Matcher m = REC_COND.matcher(cond);
+            if (!m.matches() || !recFactAllowed(m.group(1))) return false;
+        }
+        return true;
+    }
+
+    private static Set<String> firstPipeTokens(String col) {
+        if (col == null || col.isEmpty()) return Collections.emptySet();
+        Set<String> ids = new HashSet<>();
+        for (String item : col.split(";")) {
+            if (item.isEmpty()) continue;
+            int bar = item.indexOf('|');
+            String id = bar >= 0 ? item.substring(0, bar) : item;
+            if (!id.isEmpty()) ids.add(id);
+        }
+        return ids;
+    }
+
+    private static boolean recSettingValid(String k, String v, int setSize, String[] row, Set<String> presets, Set<String> options) {
+        if ("pso_async".equals(k)) return REC_ON_OFF.contains(v);
+        if ("driver".equals(k)) {
+            return setSize == 1 && ("system".equals(v) || v.matches("[1-9][0-9]*"));
+        }
+        if ("upscaler".equals(k)) {
+            boolean dlss = "1".equals(row[16]);
+            return (dlss ? REC_DLSS_UPSCALERS : REC_UPSCALERS).contains(v);
+        }
+        if ("hold60".equals(k)) return "1".equals(row[18]) && REC_ON_OFF.contains(v);
+        if ("fps_cap".equals(k)) {
+            boolean limited = "1".equals(row[13]) || !row[15].isEmpty() || "1".equals(row[17]);
+            return (limited ? REC_LIMITED_CAPS : REC_UNLIMITED_CAPS).contains(v);
+        }
+        if ("drs".equals(k)) return "1".equals(row[14]) && REC_DRS.contains(v);
+        if ("vegetation".equals(k)) return "1".equals(row[19]) && REC_ON_OFF.contains(v);
+        if ("skip_layers".equals(k)) return !row[23].isEmpty() && REC_ON_OFF.contains(v);
+        if ("res_preset".equals(k)) return presets.contains(v);
+        if (k.startsWith("option.")) {
+            return options.contains(k.substring(7)) && REC_ON_OFF.contains(v);
+        }
+        return false;
+    }
+
+    private static String formatRecommend(List<String[]> list, String[] row) {
+        if (list == null || list.isEmpty()) return null;
+        Set<String> presets = firstPipeTokens(row[22]);
+        Set<String> options = firstPipeTokens(row[20]);
+        List<String> out = new ArrayList<>();
+        for (String[] c : list) {
+            if (c.length < 2) continue;
+            List<String> words = new ArrayList<>();
+            for (int i = 1; i < c.length; i++) {
+                String trimmed = c[i].trim();
+                if (trimmed.isEmpty()) continue;
+                for (String w : trimmed.split("\\s+")) {
+                    if (!w.isEmpty()) words.add(w);
+                }
+            }
+            if (words.size() < 2) continue;
+            String match = words.get(0);
+            if (!recMatchValid(match)) continue;
+            List<String> set = words.subList(1, words.size());
+            boolean rowOk = true;
+            for (String kv : set) {
+                int eq = kv.indexOf('=');
+                if (eq <= 0 || eq == kv.length() - 1) { rowOk = false; break; }
+                String k = kv.substring(0, eq);
+                String v = kv.substring(eq + 1);
+                if (!recSettingValid(k, v, set.size(), row, presets, options)) { rowOk = false; break; }
+            }
+            if (rowOk) out.add(match + "|" + String.join(" ", set));
+        }
+        return out.isEmpty() ? null : String.join(";", out);
+    }
+
+    private static String optionText(String s) {
+        return s.replaceAll("[\\t\\n\\\\\"]", " ").replaceAll("[;|]", ",").trim();
+    }
+
+    /** game.tsv option rows with their option_patch words, as app/build.gradle optionsOf writes them (Profile.parseOptions); a row games/game.py refuses is left out. */
+    private static String formatOptions(List<String[]> list, List<String[]> patchRows) {
+        if (list == null) return null;
+        List<String> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (String[] c : list) {
+            if (c.length < 4 || !c[1].matches("[A-Za-z_][A-Za-z0-9_]*") || c[2].isEmpty() || c[3].isEmpty()) continue;
+            String mode = "restart", implies = "", needs = "", group = "";
+            boolean ok = true;
+            for (int i = 4; i < c.length; i++) {
+                for (String tok : c[i].split("\\s+")) {
+                    if (tok.isEmpty()) continue;
+                    if ("restart".equals(tok) || "live".equals(tok)) mode = tok;
+                    else if (tok.matches("implies=[A-Za-z_][A-Za-z0-9_]*")) implies = tok.substring(8);
+                    else if (tok.matches("needs=[A-Za-z0-9_]+")) needs = tok.substring(6);
+                    else if (tok.matches("group=[a-z0-9_]+")) group = tok.substring(6);
+                    else ok = false;
+                }
+            }
+            List<String> patches = new ArrayList<>();
+            if (patchRows != null) for (String[] p : patchRows) {
+                if (p.length < 2 || !p[1].equals(c[1])) continue;
+                if (p.length != 6 || !p[2].matches("[0-9a-f]{32}") || !p[3].matches("0x[0-9a-f]+") || !p[4].matches("[0-9a-f]{8}")
+                        || !p[5].matches("[0-9a-f]{8}") || "live".equals(mode)) { ok = false; break; }
+                patches.add(p[2] + ",m" + p[3] + "," + p[4] + "," + p[5]);
+            }
+            if (!ok || !seen.add(c[1])) continue;
+            out.add(String.join("|", c[1], optionText(c[2]), optionText(c[3]), mode, implies, needs, String.join("~", patches))
+                    + (group.isEmpty() ? "" : "|group=" + group));
+        }
+        return out.isEmpty() ? null : String.join(";", out);
+    }
+
+    /** game.tsv option_group rows, as app/build.gradle optionGroupsOf writes them (Profile.parseOptionGroups). */
+    private static String formatOptionGroups(List<String[]> list) {
+        if (list == null) return "";
+        List<String> out = new ArrayList<>();
+        for (String[] c : list) {
+            if (c.length != 4 || !c[1].matches("[a-z0-9_]+") || c[2].isEmpty() || c[3].isEmpty()) continue;
+            out.add(c[1] + "|" + optionText(c[2]) + "|" + optionText(c[3]));
+        }
+        return String.join(";", out);
     }
 
     private static String formatSkipLayers(List<String[]> list) {
@@ -1490,6 +1654,25 @@ public final class PnkStore {
         String name = rel.substring(rel.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
         if ((name.equals("game.tsv") || name.equals("patches.tsv")) && !(profile && rel.equals(name)))
             throw new IOException("The .pnk kit holds " + name + " outside its profile (" + rel + ")");
+    }
+
+    /** A map larger than one kit entry can be split into numbered files in the same shader set.
+     * Derive the count from the directory, so a missing part (even the last) cannot leave a partial map. */
+    private static void joinShaderMap(File shaderDir, File tmp) throws IOException {
+        if (!shaderDir.isDirectory()) return;
+        String[] parts = shaderDir.list((dir, name) -> name.startsWith("shader_map.part") && name.endsWith(".tsv"));
+        if (parts == null) throw new IOException("Cannot list shader set: " + shaderDir.getName());
+        if (parts.length == 0) return;
+        if (new File(shaderDir, "shader_map.tsv").exists())
+            throw new IOException("Shader set contains both shader_map.tsv and its parts");
+        try (OutputStream out = Files.newOutputStream(confinedChild(tmp, "shader_map.tsv").toPath())) {
+            for (int i = 1; i <= parts.length; i++) {
+                String name = "shader_map.part" + i + "-of-" + parts.length + ".tsv";
+                File part = confinedChild(shaderDir, name);
+                if (!isReadableInside(shaderDir, part)) throw new IOException("Missing or empty shader map part: " + name);
+                Files.copy(part.toPath(), out);
+            }
+        }
     }
 
     /** The files of a kit folder whose names are in `names`, at its top, into the game's folder; game.tsv or patches.tsv anywhere in it is refused */

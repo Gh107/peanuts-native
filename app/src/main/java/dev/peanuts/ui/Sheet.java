@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.res.TypedArray;
 import android.database.Cursor;
+import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -13,6 +14,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.AbsListView;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListAdapter;
 import android.widget.ListView;
@@ -31,7 +33,8 @@ import java.util.function.IntConsumer;
  * up to three buttons) and keeps every behaviour of it; this builder lays it out by fixed rules and makes it work with a controller.
  * <ul>
  * <li>One edge: the title, the text, the rows, a list's items and the buttons' words all start {@link #SIDE} in from the panel's edge.</li>
- * <li>The title at the top ({@link #TOP}), 20 sp, the theme's text colour, {@link #TITLE_GAP} above what follows.</li>
+ * <li>The title at the top ({@link #TOP}), 20 sp, the theme's text colour, {@link #TITLE_GAP} above what follows. Its icon stands before it ({@link #icon}): the one
+ *     its row has in Settings, or one the dialog names. {@link #closes} puts a close button at the end of that line, for a dialog without a buttons' row.</li>
  * <li>The message and the dialog's own view are one column that scrolls (a short screen, the folded phone, landscape). A {@link Body} spaces its parts: a
  *     group of controls {@link #GROUP} from the next, a control {@link #LABEL} under its heading, a helper text {@link #NOTE} under what it explains.</li>
  * <li>The blocks a dialog is built from: {@link #tabs} (a segmented choice), {@link #slider} (its name with the value beside it, the track, the words under
@@ -53,7 +56,11 @@ public class Sheet extends AlertDialog.Builder {
     private CharSequence title, message;
     private View view, content;
     private TextView[] laid;   // the title and the message as laid out, once create() ran
-    private boolean list, buttons;
+    private boolean list, buttons, closes;
+    private Drawable icon;
+    private View foot;   // stays under what scrolls (foot)
+    private View head;   // the title's line: the title alone, or with its icon and the close button
+    private AlertDialog made;
     private DialogInterface.OnKeyListener keys;
 
     public Sheet(Context c) { super(c); }
@@ -61,6 +68,21 @@ public class Sheet extends AlertDialog.Builder {
     public Sheet(Context c, int theme) { super(c, theme); }
 
     // ---- What the builder keeps for its own layout
+
+    /** The icon before the title (pi_<name>, in the theme's colours); without one a dialog named after a row of Settings takes that row's */
+    public Sheet icon(String name) { return icon(Icons.get(getContext(), name, Icons.Ink.NORMAL)); }
+    public Sheet icon(Drawable d) { icon = d; return this; }
+    /** A close button at the end of the title's line (a touch; a controller has B) */
+    public Sheet closes() { closes = true; return this; }
+
+    /** What scrolls in the dialog made last, null for none */
+    public ScrollView scrolling() {
+        View v = content instanceof LinearLayout && foot != null ? ((LinearLayout) content).getChildAt(0) : content;
+        return v instanceof ScrollView ? (ScrollView) v : null;
+    }
+
+    /** A line that stays in sight under the scrolling content (the in-game dialogs' buttons) */
+    public Sheet foot(View v) { foot = v; return this; }
 
     @Override public Sheet setTitle(CharSequence t) { title = t; return this; }
     @Override public Sheet setTitle(int res) { return setTitle(getContext().getText(res)); }
@@ -102,7 +124,7 @@ public class Sheet extends AlertDialog.Builder {
         boolean hasTitle = title != null && title.length() > 0;
         if (laid == null) {   // once: a builder made into a dialog again keeps the same views
             laid = new TextView[2];
-            if (hasTitle) super.setCustomTitle(laid[0] = titleView(c, title, list));
+            if (hasTitle) super.setCustomTitle(head = titleLine(c, laid[0] = titleView(c, title, list)));
             boolean scrolls = view instanceof ScrollView || view instanceof AbsListView;   // a view that scrolls itself is not put in a second scroll
             if (message != null && (list || scrolls)) super.setMessage(message);   // with a list Android shows the message alone, as it always did
             else if (message != null || view != null) {
@@ -111,10 +133,20 @@ public class Sheet extends AlertDialog.Builder {
                 if (view != null && view != body) body.group(view);
                 view = body;
             }
-            if (view != null) super.setView(content = scrolls ? padded(view, hasTitle) : scroll(c, (Body) view, hasTitle));
+            if (view != null) {
+                content = scrolls ? padded(view, hasTitle) : scroll(c, (Body) view, hasTitle);
+                if (foot != null) {
+                    LinearLayout all = new LinearLayout(c);
+                    all.setOrientation(LinearLayout.VERTICAL);
+                    all.addView(content, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));   // it gives way, the foot does not
+                    all.addView(foot, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    content = all;
+                }
+                super.setView(content);
+            }
         }
-        for (View v : new View[] {laid[0], content}) if (v != null && v.getParent() instanceof ViewGroup) ((ViewGroup) v.getParent()).removeView(v);
-        AlertDialog d = super.create();
+        for (View v : new View[] {head, content}) if (v != null && v.getParent() instanceof ViewGroup) ((ViewGroup) v.getParent()).removeView(v);
+        AlertDialog d = made = super.create();
         if (hasTitle) d.setTitle(title);   // the window's title, for TalkBack; Android's own title view stays hidden under the custom one
         PARTS.put(d, laid);
         d.create();
@@ -173,6 +205,48 @@ public class Sheet extends AlertDialog.Builder {
         return t;
     }
 
+    /** The title's line: its icon, the title and the close button. A title without either is the line itself */
+    private View titleLine(Context c, TextView t) {
+        if (icon == null) icon = Icons.get(c, rowIcon(title), Icons.Ink.NORMAL);
+        if (icon == null && !closes) return t;
+        LinearLayout row = PUi.row(c);
+        row.setPadding(t.getPaddingLeft(), t.getPaddingTop(), dp(c, closes ? 12 : SIDE), t.getPaddingBottom());
+        t.setPadding(0, 0, 0, 0);
+        if (icon != null) {
+            ImageView i = new ImageView(c);
+            i.setImageDrawable(icon);
+            i.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(dp(c, 24), dp(c, 24));
+            il.rightMargin = dp(c, 12);
+            row.addView(i, il);
+        }
+        row.addView(t, PUi.weight());
+        if (closes) {
+            ImageView x = new ImageView(c);
+            Drawable d = c.getDrawable(R.drawable.ic_close);
+            if (d != null) { d = d.mutate(); d.setTint(attr(c, android.R.attr.textColorSecondary)); x.setImageDrawable(d); }
+            x.setScaleType(ImageView.ScaleType.CENTER);
+            x.setContentDescription("Close");
+            x.setOnClickListener(v -> { if (made != null) made.cancel(); });
+            x.setFocusable(false);
+            LinearLayout.LayoutParams xl = new LinearLayout.LayoutParams(dp(c, 44), dp(c, 44));
+            xl.topMargin = xl.bottomMargin = -dp(c, 8);   // a full touch target in a line of the title's height
+            row.addView(x, xl);
+        }
+        return row;
+    }
+
+    /** The icon of the row in Settings this title names ("CRT filter", "Dynamic resolution: 40% to 100%"), null for none */
+    static String rowIcon(CharSequence title) {
+        String s = String.valueOf(title);
+        for (String end : new String[] {null, ": "}) {   // the name alone, or before its value
+            int i = end == null ? s.length() : s.indexOf(end);
+            String icon = i < 0 ? null : SettingsSections.place(s.substring(0, i), null).icon;
+            if (icon != null) return icon;
+        }
+        return null;
+    }
+
     /** The column in a scroll: the panel's side edge on both sides, room under it for the buttons (or the panel's bottom when there are none) */
     private ScrollView scroll(Context c, Body body, boolean hasTitle) {
         ScrollView sv = new ScrollView(c);
@@ -221,6 +295,7 @@ public class Sheet extends AlertDialog.Builder {
             super(c);
             setOrientation(VERTICAL);
             setClipChildren(false);   // a slider's thumb reaches into the panel's side room
+            setClipToPadding(false);  // and a row's press and its focus frame
         }
 
         /** A group (a text, the tabs, a slider, a list of rows), {@link #GROUP} under the one before */

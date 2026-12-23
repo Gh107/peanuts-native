@@ -747,12 +747,13 @@ int nx_nca_open_store(NxNca *n, const NxContainer *c, const NxEntry *e, NxStore 
     n->content_type = n->hdr[0x205]; n->title_id = u64(n->hdr + 0x210);
     int kg = n->hdr[0x206]; if (n->hdr[0x220] > kg) kg = n->hdr[0x220]; if (kg) kg--; n->key_gen = kg;
     int kaek = n->hdr[0x207];
-    static const uint8_t zero16[16];
-    n->has_rights = memcmp(n->hdr + 0x230, zero16, 16) != 0;
+    static const uint8_t zeros[0x58];
+    n->has_rights = memcmp(n->hdr + 0x230, zeros, 16) != 0;
     if (kg >= 32 || kaek > 2) { snprintf(n->key_why, sizeof n->key_why, "key generation %d / key area index %d out of range", kg, kaek); }
     else if (n->has_rights) {
         uint8_t tk[16];
-        if (!find_titlekey(c, n->hdr + 0x230, tk)) snprintf(n->key_why, sizeof n->key_why, "no ticket for its rights id (not in the file, nor in title.keys)");
+        if (!find_titlekey(c, n->hdr + 0x230, tk)) snprintf(n->key_why, sizeof n->key_why, "%s", c && c->personal
+                ? "no ticket it can be read with: the file's is personalized (its title key is wrapped for one console)" : "no ticket for its rights id (not in the file, nor in title.keys)");
         else if (!nx_keys.has_titlekek[kg]) snprintf(n->key_why, sizeof n->key_why, "prod.keys has no titlekek_%02x", kg);
         else { NxAes k; nx_aes_init(&k, nx_keys.titlekek[kg]); nx_aes_decrypt_block(&k, tk, tk); nx_aes_init(&n->key, tk); memcpy(n->key_raw, tk, 16); n->key_ok = 1; }
     } else {
@@ -765,12 +766,11 @@ int nx_nca_open_store(NxNca *n, const NxContainer *c, const NxEntry *e, NxStore 
         S->present = 1; S->off = ms * 0x200; S->size = (me - ms) * 0x200;
         S->fs_type = fh[2]; S->hash_type = fh[3]; S->crypt_type = fh[4];
         for (int j = 0; j < 8; j++) S->ctr[j] = fh[0x140 + 7 - j];
-        static const uint8_t zero48[0x58];
-        if (memcmp(fh + 0x148, zero48, 0x30) && sparse_load(n, i, fh)) { nx_nca_close(n); return -1; }   // a sparse section (sparse_load; was "not supported")
+        if (memcmp(fh + 0x148, zeros, 0x30) && sparse_load(n, i, fh)) { nx_nca_close(n); return -1; }   // a sparse section (sparse_load; was "not supported")
         // A section lies inside its NCA (media units of 0x200: no sum here can wrap). A sparse section's range is virtual, larger than the NCA: its table and
         // data are checked where they are read (sparse_load, sparse_read)
         if (me < ms || (!S->sparse && me * 0x200 > n->size)) { nx_err("%s: section %d (%#llx..%#llx) lies outside the NCA (%#llx bytes)", n->id, i, (unsigned long long)(ms * 0x200), (unsigned long long)(me * 0x200), (unsigned long long)n->size); nx_nca_close(n); return -1; }
-        if (memcmp(fh + 0x178, zero48, 0x28)) {   // CompressionInfo: the table is read on the first read of the section (comp_load)
+        if (memcmp(fh + 0x178, zeros, 0x28)) {   // CompressionInfo: the table is read on the first read of the section (comp_load)
             if (memcmp(fh + 0x188, "BKTR", 4) || u32(fh + 0x18C) != 1) { nx_err("%s: section %d: bad compression table header", n->id, i); nx_nca_close(n); return -1; }
             S->compressed = 1;
         }

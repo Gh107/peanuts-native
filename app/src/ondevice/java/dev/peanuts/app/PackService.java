@@ -1830,7 +1830,7 @@ public final class PackService extends Service {
             File want = new File(PackNative.repo(), "games/" + j.titleId() + "/shader_map.tsv");
             if (!want.isFile()) return true;
             File have = new File(split, "shader_map.tsv");
-            if (tableRows(Files.readAllBytes(want.toPath())).equals(tableRows(Files.readAllBytes(have.toPath())))) return true;
+            if (ShaderLibs.sameMapRows(want, have)) return true;
             if (ShaderLibs.absentOptional(want.getParentFile(), have, j.version()) != null) return true;
             return dev.peanuts.build.RuntimeShaderMap.missingRuntime(want, have) != null;
         } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
@@ -1865,14 +1865,7 @@ public final class PackService extends Service {
         return ShaderLibs.selection(new File(PackNative.repo(), "games/" + j.titleId()));
     }
 
-    /**
-     * null when the split found the shaders the app's profile lists (its shader_map.tsv byte for byte, as a Mac split of the same dump does), else what to do.
-     * vk_android_build.py builds the keys of the profile's map from the split's package: another map means a dump with other shaders (modified, or incomplete).
-     */
-    private static java.util.List<String> tableRows(byte[] b) {   // PEANUTS: a table's rows without its comment lines
-        return PackJobPlanner.tableRows(b);
-    }
-
+    /** null when the split found the shaders the profile lists, else what to do. The library uses the profile's rows to read the split's package. */
     private String splitMatchesProfile(Job j, File split) {
         if (engine.simulated()) return null;
         File have = new File(split, "shader_map.tsv");
@@ -1891,9 +1884,9 @@ public final class PackService extends Service {
                 Log.i(TAG, "split: .pnk kit for " + j.titleId() + " declares no shader sets; skipping shader_map comparison");
                 return null;
             }
-            if (tableRows(Files.readAllBytes(want.toPath())).equals(tableRows(Files.readAllBytes(have.toPath())))) return null;   // PEANUTS: without the comment lines (shader_split.py tables_data, upstream's since Banana Native v0.3.22; table_rows before: the header prose changed with the tool's wording on 2026-10-28, and 86 profiles carry the older prose)
-            if (ShaderLibs.absentOptional(want.getParentFile(), have, j.version()) != null) return null;   // a registered build that lacks only the profile's optional shaders (the shaders step leaves them out); PEANUTS: j.version(): or only what another listed version of the game has, checked before any message below
-            if (dev.peanuts.build.RuntimeShaderMap.missingRuntime(want, have) != null) return null;   // PEANUTS: boot-generated shaders are completed by Build, not missing DLC
+            if (ShaderLibs.sameMapRows(want, have)) return null;
+            if (ShaderLibs.absentOptional(want.getParentFile(), have, j.version()) != null) return null;   // a registered build that lacks only the profile's optional shaders (the shaders step leaves them out); j.version(): or only what another listed version of the game has, checked before any message below
+            if (dev.peanuts.build.RuntimeShaderMap.missingRuntime(want, have) != null) return null;   // boot-generated shaders are completed by Build, not missing DLC
         } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
             // the app's own list is missing (work() refuses a game this APK does not include, so this is an app built without the profile's tables) or the split's
             String why = "cannot compare the dump's shaders with the app's list: " + e.getMessage();
@@ -2045,7 +2038,8 @@ public final class PackService extends Service {
 
     /**
      * the stop when the last split left files out (its "unreadable:" lines, splitSkipped), said for why they were not read: the phone ran out of memory, the
-     * rewrite beside the split failed (so the game's own decoder had no modules: every compressed file goes, and the split can end with no shader at all), the
+     * rewrite beside the split failed (so the game's own decoder had no modules: every compressed file goes, and the split can end with no shader at all),
+     * compressed blocks are empty in the game file, the
      * game's decoder could not unpack them, else a file that may be damaged. Null when the split left nothing out. Sets failure. Used by emptySplit too: a split
      * that read nothing because its files could not be read is not a dump without shaders
      */
@@ -2055,9 +2049,11 @@ public final class PackService extends Service {
         List<String> skipped = splitSkipped(splitLog);
         String plural = skipped.size() <= 1 ? "" : String.format(Locale.getDefault(), "%,d", skipped.size());
         PackJobPlanner.SplitUnreadSummary summary = PackJobPlanner.analyzeSplitUnread(
-                skipped, j.name(), PrepareText.RETRY_SHARE, splitLog, new File(new File(j.dir(), "logs"), "rewrite.log"), plural);
+                skipped, j.name(), PrepareText.RETRY_SHARE, PrepareText.DAMAGED, splitLog, new File(new File(j.dir(), "logs"), "rewrite.log"), plural);
         if (summary == null) return null;
-        failure = new PrepareText.Failure(summary.cardMessage, summary.cardDetail, summary.noRetry ? PrepareText.FIX_NONE : PrepareText.FIX_RETRY);
+        failure = summary.emptyParts > 0
+                ? PrepareText.blocksEmpty(Job.STEP_TEXT[java.util.Arrays.asList(Job.STEPS).indexOf("split")], summary.firstEmpty, summary.emptyParts, summary.cardDetail)
+                : new PrepareText.Failure(summary.cardMessage, summary.cardDetail, summary.noRetry ? PrepareText.FIX_NONE : PrepareText.FIX_RETRY);
         return summary.returnMessage;
     }
 

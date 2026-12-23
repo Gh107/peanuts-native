@@ -1622,8 +1622,6 @@ public final class GameSheet {
     void picked(int request, File f) {
         if (title == null || title.base != null && title.base.plainNsp) return;
         if (request == REQ_UPDATE) {
-            PeanutsPrefs.chosenUpdate(a, titleId, f.getPath());
-            PeanutsPrefs.takeUpdate(a, titleId, FileChoice.ANY);   // its version, once it is read
             LibraryScanner.Source hit = null;
             for (LibraryScanner.Source u : title.updates) if (u.file.equals(f)) hit = u;
             if (hit == null) {
@@ -1631,23 +1629,34 @@ public final class GameSheet {
                 probing = f;
                 new Thread(() -> {
                     LibraryScanner.Source h = null;
-                    for (LibraryScanner.Source s : new LibraryScanner(a).probe(f)) if (s.kind == LibraryScanner.UPDATE) h = s;
+                    List<String> updatesOf = new ArrayList<>();
+                    for (LibraryScanner.Source s : new LibraryScanner(a).probe(f)) if (s.kind == LibraryScanner.UPDATE) { updatesOf.add(s.appId); if (s.appId.equalsIgnoreCase(titleId)) h = s; }
+                    String wrong = FileChoice.otherGames(f.getName(), name, titleId, updatesOf);   // another title's update (#2816): not taken, and the choice before it stays
                     LibraryScanner.Source found = h != null ? h : new LibraryScanner.Source(f, LibraryScanner.UPDATE, titleId, titleId, 0, "", "");
                     a.runOnUiThread(() -> {
+                        if (wrong != null) {
+                            if (!f.equals(probing)) return;   // another file was picked meanwhile
+                            probing = null;
+                            choiceChanged();
+                            if (a.isFinishing() || a.isDestroyed()) return;
+                            Haptics.play(a.getWindow().getDecorView(), Haptics.Word.REJECT);
+                            new Sheet(a).setTitle("Update").setMessage(wrong).setPositiveButton("OK", null).show();
+                            return;
+                        }
                         LibraryScanner.Source known = null;   // the same file picked twice while it was read: one entry
                         for (LibraryScanner.Source u : title.updates) if (u.file.equals(f)) known = u;
                         if (known == null) { title.updates.add(found); title.updates.sort((x, y) -> Long.compare(y.version, x.version)); }
                         if (!f.equals(probing)) return;   // another file was picked meanwhile
                         probing = null;
                         chosenUpdate = known != null ? known : found;
-                        if (chosenUpdate.version > 0) PeanutsPrefs.takeUpdate(a, titleId, chosenUpdate.version);
+                        takePicked(f, chosenUpdate.version);
                         choiceChanged();   // the area again, when it still shows
                     });
                 }, "peanuts-probe").start();
             } else {
                 probing = null;
                 chosenUpdate = hit;
-                if (hit.version > 0) PeanutsPrefs.takeUpdate(a, titleId, hit.version);
+                takePicked(f, hit.version);
                 choiceChanged();
                 return;
             }
@@ -1660,6 +1669,12 @@ public final class GameSheet {
             saveDlc();
         }
         refresh();
+    }
+
+    /** The update file the player picked, kept as this game's choice: the file and the version read from it (0, not read: whichever update it holds) */
+    private void takePicked(File f, long version) {
+        PeanutsPrefs.chosenUpdate(a, titleId, f.getPath());
+        PeanutsPrefs.takeUpdate(a, titleId, version > 0 ? version : FileChoice.ANY);
     }
 
     /** The game's files on a page of a game without a build (Files): Import pack and the home screen shortcut */

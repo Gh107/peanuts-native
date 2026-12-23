@@ -55,6 +55,22 @@ public final class Look {
         try { return c.getResources().getDrawable(d, t).mutate(); } catch (Resources.NotFoundException e) { return null; }
     }
 
+    private static Resources.Theme line;
+
+    /** The line icon named (gauge, resolution, ...: pi_<name>) in the menus' own colours, at its own 24 dp; null when this build has none */
+    public static Drawable line(Context c, String name) {
+        int d = name == null ? 0 : id(c, "pi_" + name.replace('-', '_'), "drawable");
+        if (d == 0) return null;
+        if (line == null) {
+            int s = id(c, "PeanutsIconMenu", "style");
+            if (s == 0) return null;
+            line = c.getResources().newTheme();
+            line.setTo(c.getTheme());
+            line.applyStyle(s, true);
+        }
+        try { return c.getResources().getDrawable(d, line).mutate(); } catch (Resources.NotFoundException e) { return null; }
+    }
+
     public static int dp(Context c, float v) { return Math.round(v * c.getResources().getDisplayMetrics().density); }
 
     public static GradientDrawable round(int fill, float radiusPx) {
@@ -62,6 +78,13 @@ public final class Look {
         d.setColor(fill);
         d.setCornerRadius(radiusPx);
         return d;
+    }
+
+    /** Rows that go under an edge fade out there instead of being cut, and no grey bar comes and goes beside them */
+    public static void soft(android.view.View scroll) {
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setVerticalFadingEdgeEnabled(true);
+        scroll.setFadingEdgeLength(dp(scroll.getContext(), 24));
     }
 
     /** The controller's focus: the panel's own frame (SidePanel.focusMoved), a yellow ring with a light yellow tint, here with the row's corners */
@@ -78,6 +101,17 @@ public final class Look {
     /** The bottom screen's menu: up from the bottom edge, back down */
     public static final int UP_MS = 280, DOWN_MS = 220;
     public static final Interpolator OUT = new PathInterpolator(0.2f, 0f, 0f, 1f), IN = new PathInterpolator(0.3f, 0f, 1f, 1f);
+
+    /** A knob or a thumb that goes to its new place: a little past it and back */
+    public static final Interpolator SPRING = new PathInterpolator(0.2f, 1.35f, 0.4f, 1f);
+
+    /** A touch mode listener that stays with v from window to window, as {@link #focusListener} */
+    static void touchListener(android.view.View v, android.view.ViewTreeObserver.OnTouchModeChangeListener l) {
+        v.addOnAttachStateChangeListener(new android.view.View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(android.view.View x) { x.getViewTreeObserver().addOnTouchModeChangeListener(l); }
+            @Override public void onViewDetachedFromWindow(android.view.View x) { x.getViewTreeObserver().removeOnTouchModeChangeListener(l); }
+        });
+    }
 
     /**
      * A global focus listener that stays with v from window to window. One added while v has no window is kept by the first window it joins only: the bottom

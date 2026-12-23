@@ -275,13 +275,13 @@ int main(int argc, char **argv) {
         // Personalized DLC refused
         const char *in_pers[2] = { plain.base, dlc_pers.path };
         CHECK(nximport_extract_exefs(out_bad, in_pers, 2, tid, NULL, NULL) != 0 && strstr(nximport_last_error(), "personalized"), "personalized ticket refused (%s)", nximport_last_error());
+        { char nup[700]; snprintf(nup, sizeof nup, "%s/pers.nup", dir);   // the .nup import names the file and says so too, not that the ticket is missing
+          CHECK(nximport_write_nup(nup, in_pers, 2, tid, NULL, NULL) && strstr(nximport_last_error(), dlc_pers.path) && strstr(nximport_last_error(), "personalized"), "and by the .nup import (%s)", nximport_last_error()); }
         // AES-XTS DLC refused
         const char *in_xts[2] = { plain.base, dlc_xts.path };
         CHECK(nximport_extract_exefs(out_bad, in_xts, 2, tid, NULL, NULL) != 0 && strstr(nximport_last_error(), "AES-XTS"), "AES-XTS refused (%s)", nximport_last_error());
-        // Update without base refused
         const char *in_upd[1] = { plain.upd };
         CHECK(nximport_extract_exefs(out_bad, in_upd, 1, tid, NULL, NULL) != 0 && strstr(nximport_last_error(), "base"), "update without base refused (%s)", nximport_last_error());
-        // Pipe in path refused
         const char *in_pipe[1] = { "bad|name.nsp" };
         CHECK(nximport_extract_exefs(out_bad, in_pipe, 1, tid, NULL, NULL) != 0 && strstr(nximport_last_error(), "'|'"), "pipe in path refused (%s)", nximport_last_error());
     }

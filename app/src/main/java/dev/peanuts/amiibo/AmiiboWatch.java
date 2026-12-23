@@ -236,6 +236,9 @@ public final class AmiiboWatch {
 
     // ---- keys ----
 
+    /** The card or the show is up and has the controller */
+    public static boolean up() { return show != null || card != null && !card.leaving(); }
+
     /** InGamePanel.backKey and menuKey: the card's A, B, left and right, and any button that skips the show; true when taken (the release with its press) */
     public static boolean key(KeyEvent e) {
         int k = e.getKeyCode();

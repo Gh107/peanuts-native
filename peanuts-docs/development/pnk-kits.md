@@ -43,6 +43,7 @@ Instead of growing flat environment-variable tables inside `game.tsv`, kits expr
 
 - Structured sections: `[engine]` (`family`, `preset`), `[memory]` (pool sizes and address space bits), `[pacing]` (`fps_limit`, `fps_target`, `fps_modes`, present interval), `[display_defaults]`, `[policies.*]` (`gpu`, `nvn`, `host`, `power`), `[driver_rules]`, `[options]`, `[metadata]`, and optional `[legacy_env]` debt entries.
 - `pnk-profile` provides lossless conversion from existing `games/<title ID>/game.tsv` files into `RuntimeProfile`, and compiles any `runtime.toml` into the CRC-32 verified `profile.bin` binary (`PNKPROF\x01`) consumed directly by the host.
+- The launcher reads the kit's `game.tsv` too (`PnkStore.overlayIndex`), so a game that exists only as a kit has its recommended settings (`recommend`). Its own switches (`option`, `option_group`, `option_patch`) count only in a signed kit, for they set the game's environment and may write code words. The 3D scene and Resolution presets (`scene_scale`, `scene_arg`, `res_preset`) of a kit are not read yet.
 - Changes limited to `profile/runtime.toml` (with `impact = "play"`) trigger a fast `play_only` update that recompiles `profile.bin` on device without rebuilding rewritten code or shader caches. Updating `code_sha256` or code/shader modules escalates the diff to `rebuild_shaders` or `rebuild_code`.
 
 ## Typed patch operations (`patch-ops/1`) and anchors

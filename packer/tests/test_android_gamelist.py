@@ -15,6 +15,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / 'app/src/main/java/dev/peanuts/app'
 TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/app/GameListJvmTest.java'
+SKIP_TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/app/UntestedVersionSkipJvmTest.java'
 FIX_TID = '0100000000AB0000'
 FIX2 = '0100000000AC0000'   # a game whose supported build is its base, display version 1.8.0 (as Mario Kart World)
 FIX3 = '0100000000AD0000'   # a game with a romfs_check row, as Donkey Kong Bananza's
@@ -43,8 +44,8 @@ class GameListJvm(unittest.TestCase):
         cls.tmp = Path(tempfile.mkdtemp(prefix='gamelist_'))
         (cls.tmp / 'stub').mkdir()
         (cls.tmp / 'stub/BuildConfig.java').write_text(STUB)
-        srcs = [SRC / f'{n}.java' for n in ('BuildCheck', 'DumpLayout', 'RomfsCheck', 'GameList', 'Frontend', 'Nup', 'Nsp', 'Zstd', 'Pack', 'Profile', 'ShaderLibs')]
-        r = subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-d', str(cls.tmp / 'classes'), *map(str, srcs), str(TEST), str(cls.tmp / 'stub/BuildConfig.java')],
+        srcs = [SRC / f'{n}.java' for n in ('BuildCheck', 'DumpLayout', 'RomfsCheck', 'GameList', 'Frontend', 'Nup', 'Nsp', 'Zstd', 'Pack', 'Profile', 'ShaderLibs', 'UntestedVersionSkip')]
+        r = subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-d', str(cls.tmp / 'classes'), *map(str, srcs), str(TEST), str(SKIP_TEST), str(cls.tmp / 'stub/BuildConfig.java')],
                            capture_output=True, text=True)
         assert r.returncode == 0, r.stdout + r.stderr
 
@@ -55,12 +56,20 @@ class GameListJvm(unittest.TestCase):
     def java(self, *args):
         return subprocess.run(['java', '-cp', str(self.tmp / 'classes'), 'dev.peanuts.app.GameListJvmTest', *map(str, args)], capture_output=True, text=True)
 
+    def skip_java(self):
+        return subprocess.run(['java', '-cp', str(self.tmp / 'classes'), 'dev.peanuts.app.UntestedVersionSkipJvmTest'], capture_output=True, text=True)
+
     def test_list_and_build_check(self):
         run = self.tmp / 'run'
         run.mkdir()
         r = self.java(REPO, run, sys.executable)
         self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
         self.assertRegex(r.stdout, r'^ok \d+')
+
+    def test_untested_version_skip(self):
+        r = self.skip_java()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.strip(), 'ok 4')
 
     @unittest.skipUnless(os.environ.get('NX_TEST_DKB_NUP') and Path(os.environ.get('NX_TEST_DKB_NUP', '')).is_file(), 'NX_TEST_DKB_NUP: no real .nup')
     def test_real_dkb_nup(self):

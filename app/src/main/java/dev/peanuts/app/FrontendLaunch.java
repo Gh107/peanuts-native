@@ -103,7 +103,7 @@ public final class FrontendLaunch extends Activity {
 
     /**
      * The game's card when it can start now: its card (or a new one, saved, when its pack is found), a game this APK has, no save backup or restore working, a pack
-     * that reads, is of this title and of this game build (PackCheck.blocking), has a RomFS for it and this version's shader library. null: Home asks (launch)
+     * that reads, is of this title and of this game build (PackCheck.blocking), has a RomFS for it and a playable shader library (this version's, or an older compatible one via Pack.playableLibrary). null: Home asks (launch)
      */
     private Game ready(File game, String id) {
         if (Profile.missing(id, "This game") != null) return null;
@@ -120,7 +120,7 @@ public final class FrontendLaunch extends Activity {
         } catch (IOException e) {
             return null;
         }
-        if (PackCheck.blocking(this, p, game) != null || Pack.libraryProblem(packDir, id) != null) return null;
+        if (PackCheck.blocking(this, p, game) != null || (Pack.libraryProblem(packDir, id) != null && Pack.playableLibrary(packDir, id) == null)) return null;
         if (card != null) return card;
         Game g = new Game(id, p.name.isEmpty() ? id : p.name, game.getPath(), packDir.getPath());
         return Game.put(this, g);

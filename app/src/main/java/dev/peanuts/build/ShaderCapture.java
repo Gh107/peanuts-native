@@ -88,5 +88,16 @@ public final class ShaderCapture {
         catch (IOException e) { android.util.Log.w("peanuts.build", "capture error: " + e); }
     }
 
+    private static final String NOT_READY = "This phone is not ready for the game, so its graphics setup cannot finish. ";
+
+    /** {@link #failure}'s reason on a phone that fails the readiness check, in a player's words: missing "Missing: a, b", otherDriver whether the app has other
+     *  GPU drivers for this GPU; line, the check's line for the log */
+    public static String notReady(String missing, boolean otherDriver, String line) {
+        return NOT_READY + missing + "." + (otherDriver ? " Another GPU driver may have it: pick one in Settings › GPU driver, then tap Retry." : "") + "\n" + line;
+    }
+
+    /** What the build says for the reason the game's side wrote: the card shows the first line, Details the rest */
+    static String failed(String why) { return why.startsWith(NOT_READY) ? why : "Finishing graphics setup stopped. " + Prepare.RETRY_SHARE + "\n" + why; }
+
     static File error(File dir) { return new File(dir, "capture-error.txt"); }
 }

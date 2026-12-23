@@ -123,7 +123,7 @@ final class BuildSteps {
             case BuildListener.OUT_OF_SPACE: return "Stopped: not enough space";
             case BuildListener.ADDON_MISSING: return "Stopped: its shaders need the DLC";
             case BuildListener.FILE_MISSING: return "Stopped: a game file is gone";
-            case BuildListener.FILE_DAMAGED: return "Stopped: a game file is damaged";
+            case BuildListener.FILE_DAMAGED: return "Stopped: a game file cannot be read";
             case BuildListener.WRONG_VERSION: return "Stopped: untested game version";
             case BuildListener.INVALID_DUMP: return "Stopped: the game files cannot be used";
             case BuildListener.VERSION_UNPLAYABLE: return "Stopped: it needs another game version";   // a guest Vulkan game's other version (#2184)

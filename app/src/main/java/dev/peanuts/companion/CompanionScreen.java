@@ -87,7 +87,7 @@ public final class CompanionScreen extends Activity {
             if (started && panel.isShowing()) run(true);
             return;
         }
-        p.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);   // as the page: a tap here never takes the controller from the game
+        p.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);   // as the page: a tap here never takes the controller from the game, and a keyboard goes over it
         View black = new View(this);
         black.setBackgroundColor(Color.BLACK);
         black.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);

@@ -70,6 +70,15 @@ public final class FileChoiceJvmTest {
         BuildRequest r = new BuildRequest("0100152000022000", "Game", one, one, Arrays.asList(one, new File("dlc.nsp"), one), null, null);
         check(r.inputs().equals(Arrays.asList(one, new File("dlc.nsp"))), "each file once, the base first: " + r.inputs());
 
+        // a file picked as the update that holds another title's only (#2816: the update of another region's game)
+        String mine = "0100152000022000", theirs = "0100152000032000";
+        String other = FileChoice.otherGames("Update [JP].nsp", "Game", mine, Arrays.asList(theirs));
+        check(other != null && other.startsWith("Update [JP].nsp is an update for another title (" + theirs + "), not for Game (" + mine + "), so it was not taken."), "named: " + other);
+        check(FileChoice.otherGames("u.nsp", "Game", mine, Arrays.asList(theirs, mine.toLowerCase())) == null, "one of several is this game's");
+        check(FileChoice.otherGames("u.nsp", "Game", "010015200002A000", Arrays.asList("010015200002a000")) == null, "whatever the case");
+        check(FileChoice.otherGames("u.nsp", "Game", mine, Collections.<String>emptyList()) == null, "nothing read from it: the import says");
+        check(FileChoice.otherGames("u.nsp", "Game", mine, Arrays.asList(theirs, theirs, "0100152000042000")).contains("(" + theirs + ", 0100152000042000)"), "each once");
+
         // a dump folder as the base skips the import, which alone takes in separate files: they are left out, and the build says so (#2494)
         try {
             File dir = java.nio.file.Files.createTempDirectory("leftout").toFile(), dump = new File(dir, "Game"), direct = new File(dir, "direct");

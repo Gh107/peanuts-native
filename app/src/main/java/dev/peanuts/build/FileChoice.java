@@ -35,6 +35,19 @@ public final class FileChoice {
     /** Whether this DLC goes in */
     public boolean dlc(String titleId) { return titleId == null || !without.contains(titleId.toUpperCase(Locale.ROOT)); }
 
+    /**
+     * Why the file picked as a game's update cannot be it, in a player's words: it holds updates, and none of them is this game's (GitHub issue #2816: one region's
+     * update for the game of another region, whose title ID differs). updatesOf: the games (application title IDs) its updates are for, as read from it. Null when
+     * one is this game's, and when none was read (no keys yet, a file the probe could not read): the import then says what is wrong
+     */
+    public static String otherGames(String file, String game, String titleId, Collection<String> updatesOf) {
+        TreeSet<String> other = new TreeSet<>();
+        for (String id : updatesOf) if (id.equalsIgnoreCase(titleId)) return null; else other.add(id.toUpperCase(Locale.ROOT));
+        if (other.isEmpty()) return null;
+        return file + " is an update for another title (" + String.join(", ", other) + "), not for " + game + " (" + titleId + "), so it was not taken. The same game can have"
+                + " another title ID in another region or edition, and each needs its own update.";
+    }
+
     /** "all", or "<update>:<title ID>,<title ID>": the queue's file */
     @Override public String toString() { return all() ? "all" : update + ":" + String.join(",", without); }
 

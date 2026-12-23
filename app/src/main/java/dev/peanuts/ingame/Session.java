@@ -277,6 +277,29 @@ public final class Session {
         }
     }
 
+    static synchronized String game() { return name; }
+
+    /** The averages of this game's session before this one, {fps, watts (-1 not known), the SoC's peak (-1)}, from its report; read off the UI thread, told on it, nothing without one of two minutes or more */
+    static void last(java.util.function.Consumer<float[]> told) {
+        String id, mine;
+        Context c;
+        synchronized (Session.class) { id = titleId; mine = base; c = app; }
+        if (c == null) return;
+        long began = System.currentTimeMillis() - playedMs();
+        new Thread(() -> {
+            File[] l = dir(c).listFiles(f -> f.getName().startsWith(id + "-") && f.getName().endsWith(".json") && (mine == null || !f.getName().startsWith(mine)) && f.lastModified() < began);
+            if (l == null || l.length == 0) return;
+            Arrays.sort(l, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+            for (File f : l) try {
+                org.json.JSONObject j = new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+                float fps = (float) j.optDouble("fps_avg", -1);
+                if (j.optLong("played_s") < 120 || fps <= 0) continue;
+                new Handler(android.os.Looper.getMainLooper()).post(() -> told.accept(new float[] {fps, (float) j.optDouble("watts_avg", -1), j.optInt("soc_peak", -1)}));
+                return;
+            } catch (IOException | org.json.JSONException e) { /* a report cut short: the one before it */ }
+        }, "peanuts-last-session").start();
+    }
+
     /** The newest KEEP_REPORTS session files stay (latest.* always) */
     private static void prune(File d) {
         File[] l = d.listFiles(f -> f.isFile() && f.getName().matches("[0-9A-Fa-f]{16}-\\d{8}-\\d{4}\\.(txt|json)"));

@@ -189,7 +189,7 @@ class CompanionsWithoutASecondScreen(unittest.TestCase):
         # the runtime does not tick while the game is suspended (rt_thread): over a paused game the page would stand still
         dlg = read('dev/peanuts/companion/CompanionDialog.java')
         self.assertNotRegex(dlg, r'pause\(|lifecycle\(')
-        self.assertIn('clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)', dlg)
+        self.assertIn('clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)', dlg)
         self.assertIn('KeyEvent.KEYCODE_BUTTON_B', dlg)
         ctrl = read('dev/peanuts/companion/CompanionDisplayController.java')
         for where in ('public void away() {', 'public void stop() {'):

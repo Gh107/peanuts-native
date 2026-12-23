@@ -62,7 +62,14 @@ public final class CheatImport {
         public final List<Hit> forGame = new ArrayList<>(), otherVersion = new ArrayList<>(), otherGame = new ArrayList<>();
         public final List<String> noBuild = new ArrayList<>();   // cheat files that name no build (their paths)
         public boolean mod;                                       // romfs or exefs folders in it: a mod
+        public boolean files;                                     // files in it that are no text (a zip's or folder's junk aside)
         public String name;                                       // the source's name
+
+        /**
+         * A zip or folder with files but no cheat file of any kind: nothing of it is for the cheats, so it goes to the mod import, which takes the layouts this
+         * reader does not know (an SD card's folders for a mod with code) and says what is missing for the others (loose game files: a folder named romfs)
+         */
+        public boolean noCheatsButFiles() { return files && forGame.isEmpty() && otherVersion.isEmpty() && otherGame.isEmpty() && noBuild.isEmpty(); }
 
         public int cheats() { int n = 0; for (Hit h : forGame) n += h.parsed.switchable(); return n; }
         /** The game's cheats that are Not supported (listed, never switched) */
@@ -123,6 +130,12 @@ public final class CheatImport {
         return false;
     }
 
+    /** Whether a path is a file that is no text: not a folder, a .txt, or what a zip tool or a file manager puts beside the files (__MACOSX/, dotfiles) */
+    static boolean otherFile(String path) {
+        String p = norm(path), low = p.toLowerCase(Locale.ROOT);
+        return !p.isEmpty() && !p.endsWith("/") && !low.endsWith(".txt") && !low.startsWith("__macosx/") && !p.substring(p.lastIndexOf('/') + 1).startsWith(".");
+    }
+
     /** The source's name from the pick's name (its zip's or folder's, a file's without .txt); a build ID, or nothing: the credit's site ("cheatslips"), else "Cheats" */
     static String name(String hint, List<Hit> hits) {
         String n = hint == null ? "" : new File(norm(hint)).getName().replaceFirst("(?i)\\.(zip|txt)$", "").trim();
@@ -141,6 +154,7 @@ public final class CheatImport {
     public static Found read(List<In> files, List<String> paths, String titleId, Set<String> builds, String nameHint) {
         Found f = new Found();
         for (String p : paths) if (modPath(p)) { f.mod = true; break; }
+        for (String p : paths) if (otherFile(p)) { f.files = true; break; }
         List<String> taken = new ArrayList<>();   // the game's files' texts: one zip with the same file in two layouts adds it once
         for (In in : files) {
             if (in.data.length > MAX_FILE) continue;

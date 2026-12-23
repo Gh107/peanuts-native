@@ -48,6 +48,11 @@ final class FrameRateCaps {
         int[] caps = paceCaps(p);
         return contains(caps, 0) ? 0 : contains(caps, 30) ? 30 : GAME_OWNED;
     }
+    /** The rate a limited game picks itself (a stored value): its profile's limit, else 60 */
+    static int ownRate(Profile p) {
+        int v = normalize(p == null ? 0 : p.fpsLimit, paceMax(p));
+        return p != null && !p.fpsModes.isEmpty() ? p.fpsMode(v) : v;
+    }
     /** The highest frame limit the profile allows: fps_limit_max for a limited game that is not paced, else 60 */
     static int paceMax(Profile p) { return p != null && !p.decoupled && (p.fpsLimit > 0 || p.optInPresentRate()) ? p.fpsLimitMax : 60; }
     /** The frame limits the profile allows (stored values: 0 = 60 fps, GAME_OWNED), whatever the display */

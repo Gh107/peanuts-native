@@ -15,27 +15,14 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * the overlay's preset, style, position, size and bottom-stats choices under Overlay.rows, drawn as the picture's rows are (segmented choices, a size slider). A preset ticks the item switches that Overlay.rows already put
- * in the same box (found by their text), so upstream's own listeners write the preferences and the sheet shows it.
+ * The overlay's style, preset, lines, place, size and bottom-stats choice: what the in-game menu's rows and dialogs (dev.peanuts.ingame.OverlayLook) and Settings'
+ * Overlay sheet (rows) read and set.
  */
 public final class HudSettings {
     private HudSettings() {}
 
-    /** Mirrors Overlay.ITEMS (key, label); a test compares them */
-    static final String[][] LABELS = {
-            {"fps", "Frame rate and frame time"},
-            {"throttle", "Throttle dot (green / yellow / red)"},
-            {"gpu", "GPU load, clock and time a frame"},
-            {"cpu", "CPU clock caps"},
-            {"battery", "Battery temperature and level"},
-            {"soc", "SoC temperature (hottest CPU / GPU zone)"},
-            {"graph", "Frame time graph and 1% low"},
-            {"driver", "GPU driver"},
-            {"tag", "Build tag"},
-            {"memory", "Memory: the game's and the phone's"},
-            {"power", "Power draw (W)"},
-    };
-    private static final String MASTER = "Show the overlay over the game";
+    /** Every item a preset sets (Prefs.overlayItem); all on by default */
+    static final String[] ITEMS = {"fps", "throttle", "gpu", "cpu", "battery", "soc", "graph", "driver", "tag", "memory", "power"};
 
     /** The preset the row names before the player picked one: every item is on until then (Prefs.overlayItem and Hud.item default to true), which is Full */
     static final String DEFAULT_PRESET = "full";
@@ -85,34 +72,125 @@ public final class HudSettings {
         switch (preset) {
             case "minimal": return new HashSet<>(Arrays.asList(MINIMAL));
             case "normal": return new HashSet<>(Arrays.asList(NORMAL));
-            case "full": { Set<String> all = new HashSet<>(); for (String[] l : LABELS) all.add(l[0]); return all; }
+            case "full": return new HashSet<>(Arrays.asList(ITEMS));
             default: return null;
         }
     }
 
+    // ---- The in-game menu's rows (dev.peanuts.app.SidePanel): the overlay as one slider, and its look
+
+    /** The slider's places: the overlay off, a preset, or the player's own lines */
+    public static final String[] LEVELS = {"Off", "Minimal", "Normal", "Full", "Custom"};
+    private static final String[] PRESETS = {"minimal", "normal", "full", "custom"};
+    public static final int CUSTOM = 4;
+    private static final String OWN = "overlay_own";   // and overlay_own_<line>: Custom's lines while a preset is on
+
+    public static int level(Context c) {
+        SharedPreferences p = prefs(c);
+        return p.getBoolean("overlay", true) ? 1 + Math.max(0, Arrays.asList(PRESETS).indexOf(Hud.preset(p))) : 0;
+    }
+
+    /** Off keeps the preset; a preset turns its lines on and the others off. Custom brings back the lines the player had there, the first time those of the preset before */
+    public static void level(Context c, int i) {
+        SharedPreferences p = prefs(c);
+        SharedPreferences.Editor e = p.edit().putBoolean("overlay", i > 0);
+        if (i > 0) {
+            String preset = PRESETS[i - 1];
+            e.putString(Hud.PRESET, preset);
+            boolean was = "custom".equals(Hud.preset(p)), custom = "custom".equals(preset);
+            if (was != custom && (was || p.getBoolean(OWN, false))) {   // the slider passes the presets on its way: the player's own lines are put aside, and back
+                if (was) e.putBoolean(OWN, true);
+                for (Set<String> keys : java.util.List.of(new HashSet<>(Arrays.asList(ITEMS)), PARENT.keySet())) for (String k : keys) {
+                    String from = (was ? "overlay_" : OWN + "_") + k, to = (was ? OWN + "_" : "overlay_") + k;
+                    if (p.contains(from)) e.putBoolean(to, p.getBoolean(from, true)); else e.remove(to);
+                }
+            }
+            Set<String> on = items(preset);
+            boolean pill = "pill".equals(Hud.style(p));
+            if (on != null) for (String k : ITEMS) {
+                if (pill && "tag".equals(k) && !"full".equals(preset)) e.remove("overlay_tag");   // unset is off under the pill and stays on for the table
+                else e.putBoolean("overlay_" + k, on.contains(k));
+            }
+            if (on != null) {   // Custom starts from the lines the preset shows
+                for (String k : PARENT.keySet()) e.putBoolean("overlay_" + k, in(pill && "low".equals(k) ? pillItems(preset) : tableItems(preset), k));
+                e.putBoolean("overlay_driver", tableItems(preset).contains("driver"));
+            }
+        }
+        e.commit();
+    }
+
+    /** The lines with a switch of their own only in Custom, and the older switch each follows until the player sets it (Hud.item) */
+    static final java.util.Map<String, String> PARENT = java.util.Map.of("low", "graph", "frame", "fps", "fg", "fps", "gamemem", "memory", "ram", "memory");
+
+    /** Whether a preset's lines hold k: the generator comes with its frame rate, both memory lines with "memory"; 1% low and the frame time it names itself */
+    static boolean in(Set<String> on, String k) { return on.contains(k) || on.contains("fg".equals(k) ? "fps" : "gamemem".equals(k) || "ram".equals(k) ? "memory" : k); }
+
+    /** Every line each style can show, in its order: key, name, icon (pi_<name>) */
+    private static final String[][] PILL_LINES = {{"fps", "Frame rate", "gauge"}, {"graph", "Frame time graph", "pie"}, {"low", "1% low", "aim"}, {"soc", "Temperature", "temp"}, {"battery", "Battery", "battery"},
+            {"power", "Power", "usb"}, {"ram", "Memory in use", "memory"}, {"tag", "Build tag", "info"}};
+    private static final String[][] TABLE_LINES = {{"fps", "Frame rate", "gauge"}, {"graph", "Frame time graph", "pie"}, {"fg", "Frame generation", "frame-gen"}, {"low", "1% low", "aim"}, {"frame", "Frame time", "timing"},
+            {"gpu", "GPU load and clock", "gpu"}, {"cpu", "CPU clock", "cpu"}, {"soc", "Temperature", "temp"}, {"power", "Power", "usb"}, {"battery", "Battery", "battery"}, {"gamemem", "Memory of the game", "game"},
+            {"ram", "Memory in use", "memory"}, {"driver", "GPU driver", "driver"}, {"tag", "Build tag", "info"}};
+    private static final String[][] CLASSIC_LINES = {{"throttle", "Heat dot", "temp"}, {"fps", "Frame rate and frame time", "gauge"}, {"gpu", "GPU load and clock", "gpu"}, {"cpu", "CPU clocks", "cpu"},
+            {"soc", "Temperature", "temp"}, {"battery", "Battery", "battery"}, {"power", "Power, beside the battery", "usb"}, {"memory", "Memory", "memory"}, {"tag", "Build tag", "info"}};
+
+    /** The lines Custom chooses from in the style that is on */
+    public static String[][] lines(Context c) { int s = style(c); return s == 0 ? PILL_LINES : s == 1 ? TABLE_LINES : CLASSIC_LINES; }
+    /** How many are on, "9 of 14" */
+    public static String count(Context c) { int on = 0; for (String[] l : lines(c)) if (line(c, l[0])) on++; return on + " of " + lines(c).length; }
+    public static boolean line(Context c, String key) { return "tag".equals(key) ? Hud.tagOn(c) : Hud.item(c, key); }
+    public static void line(Context c, String key, boolean on) {
+        SharedPreferences.Editor e = prefs(c).edit();
+        for (java.util.Map.Entry<String, String> f : PARENT.entrySet()) if (f.getValue().equals(key)) e.putBoolean("overlay_" + f.getKey(), line(c, f.getKey()));   // a line that followed this one stays as it is
+        e.putBoolean("overlay_" + key, on).commit();
+    }
+
+    public static final String[] STYLES = {"pill", "table", "classic"}, STYLE_NAMES = {"Pill", "Table", "Classic"};
+    public static int style(Context c) { return Math.max(0, Arrays.asList(STYLES).indexOf(Hud.style(prefs(c)))); }
+    public static void style(Context c, int i) { prefs(c).edit().putString(Hud.STYLE, STYLES[i]).commit(); }
+    /** The place: 0..5, the top row's left, centre and right, then the bottom row's */
+    private static final String[] SPOTS = {"tl", "tc", "tr", "bl", "bc", "br"};
+    public static final String[] SPOT_NAMES = {"Top left", "Top centre", "Top right", "Bottom left", "Bottom centre", "Bottom right"};
+    public static int spot(Context c) { return Math.max(0, Arrays.asList(SPOTS).indexOf(Hud.corner(prefs(c)))); }
+    public static void spot(Context c, int i) { prefs(c).edit().putString(Hud.CORNER, SPOTS[i]).commit(); }
+    public static int sizeStep(Context c) { int v = prefs(c).getInt(Hud.SCALE, 100), at = 1; for (int i = 0; i < SIZES.length; i++) if (SIZES[i] == v) at = i; return at; }
+    public static void sizeStep(Context c, int i) { prefs(c).edit().putInt(Hud.SCALE, SIZES[i]).commit(); }
+    public static String[] sizeNames() { String[] n = new String[SIZES.length]; for (int i = 0; i < n.length; i++) n[i] = SIZES[i] + "%"; return n; }
+    /** Hidden while the bottom screen shows the stats page */
+    public static boolean hidesForStats(Context c) { return prefs(c).getBoolean(Hud.HIDE_FOR_STATS, true); }
+    public static void hidesForStats(Context c, boolean on) { prefs(c).edit().putBoolean(Hud.HIDE_FOR_STATS, on).commit(); }
+
     @SuppressWarnings("deprecation")
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences(Hud.PREFS, Context.MODE_MULTI_PROCESS); }
 
+    /** Settings' sheet under Overlay.rows' master switch, the box's first view: the style, the preset with Custom's lines, the place and the size */
     public static void rows(Context c, LinearLayout box) {
         SharedPreferences p = prefs(c);
+        CheckBox master = (CheckBox) box.getChildAt(0);
         final Runnable[] sync = new Runnable[1];
-        // the item switches Overlay.rows put after the master switch move under Preset, where Custom shows them
-        java.util.List<View> itemBoxes = new java.util.ArrayList<>();
-        for (int i = 0; i < box.getChildCount(); i++) {
-            View v = box.getChildAt(i);
-            if (v instanceof CheckBox && !String.valueOf(((CheckBox) v).getText()).startsWith(MASTER)) itemBoxes.add(v);
-        }
-        for (View v : itemBoxes) box.removeView(v);
-        // Style before Preset: a preset's items depend on the style (pillItems)
-        choice(c, box, "Style", new String[] {"Pill", "Table", "Classic"}, new String[] {"pill", "table", "classic"}, () -> Hud.style(p),
-                v -> { p.edit().putString(Hud.STYLE, v).apply(); syncTag(c, p, box); sync[0].run(); }, ID + 10);   // syncTag may flip Build tag: recount
-        choice(c, box, "Preset", new String[] {"Minimal", "Normal", "Full", "Custom"}, new String[] {"minimal", "normal", "full", "custom"}, () -> Hud.preset(p),
-                v -> { p.edit().putString(Hud.PRESET, v).apply(); apply(p, box, v, "pill".equals(Hud.style(p))); sync[0].run(); }, ID);
-        // Custom: one "Items  9 of 10" row; a tap opens the item switches under it (closed on each panel build)
+        // Style before Preset: a preset's lines, and Custom's switches, depend on the style
+        choice(c, box, "Style", STYLE_NAMES, STYLES, () -> Hud.style(p), v -> { p.edit().putString(Hud.STYLE, v).commit(); sync[0].run(); }, ID + 10);
+        choice(c, box, "Preset", new String[] {"Minimal", "Normal", "Full", "Custom"}, PRESETS, () -> Hud.preset(p),
+                v -> { level(c, 1 + Arrays.asList(PRESETS).indexOf(v)); master.setChecked(true); sync[0].run(); }, ID);
+        // Custom: one "Items  9 of 14" row; a tap opens the switches of the style that is on (closed on each build). All three styles' switches are in the box from the start,
+        // as the sheet styles them when it shows; a tap writes, so a line that follows another (PARENT) stays unset until the player sets it
         TextView[] count = new TextView[1];
         boolean[] open = {false};
         View itemsRow = itemsRow(c, box, count, () -> { open[0] = !open[0]; sync[0].run(); });
-        for (View v : itemBoxes) { box.addView(v); v.setOnClickListener(x -> sync[0].run()); }
+        String[][][] all = {PILL_LINES, TABLE_LINES, CLASSIC_LINES};
+        CheckBox[][] boxes = new CheckBox[all.length][];
+        for (int s = 0; s < all.length; s++) {
+            boxes[s] = new CheckBox[all[s].length];
+            for (int i = 0; i < all[s].length; i++) {
+                String key = all[s][i][0];
+                CheckBox b = boxes[s][i] = new CheckBox(c);
+                b.setText(all[s][i][1]);
+                b.setOnClickListener(v -> { line(c, key, b.isChecked()); sync[0].run(); });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                lp.leftMargin = Math.round(24 * c.getResources().getDisplayMetrics().density);
+                box.addView(b, lp);
+            }
+        }
         // Position: the corner code is its row (t / b) and its column (l / c / r), two short tracks like the picture's Top / Centre / Bottom
         choice(c, box, "Position", new String[] {"Top", "Bottom"}, new String[] {"t", "b"}, () -> Hud.corner(p).substring(0, 1),
                 v -> p.edit().putString(Hud.CORNER, v + Hud.corner(p).charAt(1)).apply(), ID + 20);
@@ -121,22 +199,19 @@ public final class HudSettings {
         size(c, box, p);
         choice(c, box, "With bottom stats", new String[] {"Hide", "Show"}, new String[] {"hide", "show"}, () -> p.getBoolean(Hud.HIDE_FOR_STATS, true) ? "hide" : "show",
                 v -> p.edit().putBoolean(Hud.HIDE_FOR_STATS, v.equals("hide")).apply(), ID + 40);
-        // the item switches stay in the box (their listeners write the preferences) but are shown only for Custom
-        // and the throttle dot only under classic, as the pill and the table have no dot (Hud.pill, Hud.table)
         sync[0] = () -> {
-            boolean custom = "custom".equals(Hud.preset(p)), noDot = !"classic".equals(Hud.style(p));
-            int on = 0, shown = 0;
-            for (View v : itemBoxes) {
-                String text = String.valueOf(((CheckBox) v).getText());
-                boolean dot = noDot && LABELS[1][1].equals(text);
-                v.setVisibility(custom && open[0] && !dot ? View.VISIBLE : View.GONE);
-                if (!dot) { shown++; if (((CheckBox) v).isChecked()) on++; }
+            boolean custom = "custom".equals(Hud.preset(p));
+            int style = style(c), on = 0;
+            for (int s = 0; s < all.length; s++) for (int i = 0; i < all[s].length; i++) {
+                boolean set = line(c, all[s][i][0]);
+                boxes[s][i].setChecked(set);
+                boxes[s][i].setVisibility(custom && open[0] && s == style ? View.VISIBLE : View.GONE);
+                if (s == style && set) on++;
             }
             itemsRow.setVisibility(custom ? View.VISIBLE : View.GONE);
-            count[0].setText(on + " of " + shown + (open[0] ? " \u25BE" : " \u25B8"));
+            count[0].setText(on + " of " + all[style].length + (open[0] ? " \u25BE" : " \u25B8"));
         };
         sync[0].run();
-        syncTag(c, p, box);
     }
 
     /** The overlay's sizes, a slider like the picture's Size: its label "Size 125 %" reads as name and value in the side panel (PanelPolish.valued) */
@@ -149,30 +224,14 @@ public final class HudSettings {
         int cur = p.getInt(Hud.SCALE, 100), at = 1;
         for (int i = 0; i < SIZES.length; i++) if (SIZES[i] == cur) at = i;
         bar.setProgress(at);
-        label.setText("Size " + SIZES[at] + " %");
+        label.setText("Size " + SIZES[at] + "%");
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int v, boolean user) { label.setText("Size " + SIZES[v] + " %"); p.edit().putInt(Hud.SCALE, SIZES[v]).apply(); }
+            @Override public void onProgressChanged(SeekBar s, int v, boolean user) { label.setText("Size " + SIZES[v] + "%"); p.edit().putInt(Hud.SCALE, SIZES[v]).apply(); }
             @Override public void onStartTrackingTouch(SeekBar s) {}
             @Override public void onStopTrackingTouch(SeekBar s) {}
         });
         box.addView(label);
         box.addView(bar);
-    }
-
-    /** The Build tag box shows what the game does (Hud.tagOn): unset, it is off under the pill though Overlay.rows ticked it from Prefs.overlayItem's default */
-    private static void syncTag(Context c, SharedPreferences p, LinearLayout box) {
-        for (int i = 0; i < box.getChildCount(); i++) {
-            View v = box.getChildAt(i);
-            if (v instanceof CheckBox && "Build tag".equals(String.valueOf(((CheckBox) v).getText()))) tagBox(p, (CheckBox) v, Hud.tagOn(c), "pill".equals(Hud.style(p)));
-        }
-    }
-
-    /** #538 landing: sets the Build tag box without making the pill's hidden tag the table's too. The box's listener writes overlay_tag; a false written
-     *  only because the pill hides the tag is taken back (unset reads off under the pill and on under the table and classic), so a player who tries the pill and
-     *  goes back keeps the tag. A player's own tap still writes what they chose. */
-    private static void tagBox(SharedPreferences p, CheckBox b, boolean on, boolean pill) {
-        if (b.isChecked() != on) b.setChecked(on);
-        if (pill && !on) p.edit().remove("overlay_tag").commit();
     }
 
     private interface Pick { void on(String value); }
@@ -183,10 +242,7 @@ public final class HudSettings {
         float dp = c.getResources().getDisplayMetrics().density;
         int textColor = 0xFFFFFFFF;
         float textPx = 14 * dp;
-        for (int i = 0; i < box.getChildCount(); i++) {
-            View v = box.getChildAt(i);
-            if (v instanceof CheckBox && String.valueOf(((CheckBox) v).getText()).startsWith(MASTER)) { textColor = ((CheckBox) v).getCurrentTextColor(); textPx = ((CheckBox) v).getTextSize(); break; }
-        }
+        if (box.getChildAt(0) instanceof CheckBox) { CheckBox m = (CheckBox) box.getChildAt(0); textColor = m.getCurrentTextColor(); textPx = m.getTextSize(); }
         LinearLayout row = new LinearLayout(c);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -207,7 +263,7 @@ public final class HudSettings {
         return row;
     }
 
-    /** The radio buttons' ids: fixed, as TouchControls.positionRows' (the panel is built again on each open; generateViewId would climb into other rows' ids) */
+    /** The radio buttons' ids: fixed (the sheet is built again on each open; generateViewId would climb into other rows' ids) */
     private static final int ID = 7600;
 
     /**
@@ -232,23 +288,5 @@ public final class HudSettings {
         g.check(id + at);
         g.setOnCheckedChangeListener((gr, checked) -> { int i = checked - id; if (i >= 0 && i < values.length) pick.on(values[i]); });
         box.addView(g);
-    }
-
-    /** Sets the master switch on and each item's switch in the box to the preset (the boxes' own listeners write the preferences) */
-    private static void apply(SharedPreferences p, LinearLayout box, String preset, boolean pill) {
-        Set<String> on = items(preset);
-        if (on == null) return;
-        for (int i = 0; i < box.getChildCount(); i++) {
-            View v = box.getChildAt(i);
-            if (!(v instanceof CheckBox)) continue;
-            CheckBox b = (CheckBox) v;
-            String text = String.valueOf(b.getText());
-            if (text.startsWith(MASTER)) { b.setChecked(true); continue; }
-            // under the pill, only Full turns the build tag on (Hud.tagOn: off by default there)
-            for (String[] l : LABELS) if (l[1].equals(text)) {
-                boolean want = on.contains(l[0]) && !(pill && "tag".equals(l[0]) && !"full".equals(preset));
-                if ("tag".equals(l[0])) tagBox(p, b, want, pill); else b.setChecked(want);
-            }
-        }
     }
 }

@@ -65,6 +65,14 @@ public final class Companions {
         }
     }
 
+    /** The version of packageName installed in root, for a build that could not load the list of companions (why, fetch's exception): it goes on with that one.
+     *  Throws why when the companion is not installed, so there is nothing to go on with (#2812) */
+    public static String installedOr(File root, String packageName, IOException why) throws IOException {
+        String have = installedVersion(root, packageName);
+        if (have == null) throw why;
+        return have;
+    }
+
     /** The package folders in root that hold a companion (package.json), by name */
     public static List<String> installed(File root) {
         List<String> out = new ArrayList<>();

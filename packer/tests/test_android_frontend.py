@@ -48,5 +48,21 @@ class FrontendManifest(unittest.TestCase):
         self.assertIn('android:appCategory="game"', app.group(0))
 
 
+
+class FrontendPlayableShaders(unittest.TestCase):
+    """#2695: a frontend launch with playable older shaders starts directly instead of falling back to Home"""
+
+    def test_frontend_launch_accepts_playable_older_shaders(self):
+        src = (SRC / 'FrontendLaunch.java').read_text(encoding='utf-8')
+        ready = src[src.index('private Game ready('):src.index('private void byTitleId(')]
+        self.assertIn(
+            'if (PackCheck.blocking(this, p, game) != null || (Pack.libraryProblem(packDir, id) != null && Pack.playableLibrary(packDir, id) == null)) return null;',
+            ready,
+        )
+        # Modded variant packs keep the strict current-shader check (#514)
+        play = src[src.index('private void play('):src.index('private void home(')]
+        self.assertIn('Pack.libraryProblem(mp, g.titleId) != null', play)
+
+
 if __name__ == '__main__':
     unittest.main()

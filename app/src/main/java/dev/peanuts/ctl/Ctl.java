@@ -638,12 +638,11 @@ public final class Ctl {
 
     private static Request.Bad refusal(String[] d) { return new Request.Bad("refused", (d[0].isEmpty() ? "" : d[0] + ": ") + d[1]); }
 
-    private static boolean driverNotice;   // only while play's Up.launch runs (main thread), for a play with -e driver_notice accept
-    private static boolean controlPlay;   // only while play's Up.launch runs (main thread), so automated runs skip advisory launch prompts
+    private static boolean driverNotice;   // only while a step of play runs (watchPlay, main thread), for a play with -e driver_notice accept
+    private static boolean controlPlay;   // only while a step of play runs (watchPlay, main thread), so automated runs skip advisory launch prompts
 
     /** Whether the start under way is a control command's Play with -e driver_notice accept: MainActivity.start then skips the driver notices (Turnip recommended,
-     *  a known bad driver build), so a test can run a game on the system driver on purpose. Only a start Play makes at once: one that waits for the shader update
-     *  (Then the game starts) shows them, as a player's Play always does. */
+     *  a known bad driver build), so a test can run a game on the system driver on purpose. It counts for the rest of that Play too when a shader job came first ({@link #deferPlay}). */
     public static boolean driverNoticeAccepted() { return driverNotice; }
 
     /** Whether the start under way is a control command's Play (Ctl.play): MainActivity then skips advisory launch prompts such as the low-memory RAM saver offer. */
@@ -664,18 +663,50 @@ public final class Ctl {
         } else {
             dev.peanuts.local.LocalStart.clear(a);
         }
+        watchPlay(new Pending(r, res), () -> Up.launch(a, g.raw));
+    }
+
+    private interface LaunchStep { void run() throws ReflectiveOperationException; }
+
+    // Only set on the main thread while running this command's launch step. Between steps the callback owns the result.
+    private static Pending playing;
+
+    /** Once a shader job has bound, leave its progress dialog alone and watch the rest of this same Play when it resumes. */
+    public static Runnable deferPlay(Runnable then) {
+        Pending p = playing;
+        if (p == null) return then;
+        playing = null;
+        dialog = null;
+        return () -> {
+            try {
+                watchPlay(p, then::run);
+            } catch (Request.Bad e) {
+                p.res.fail(e.code, e.getMessage());
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                p.res.fail("internal", "upstream changed, or the app refused: " + e);
+            }
+            done(p.res);
+        };
+    }
+
+    private static void watchPlay(Pending p, LaunchStep step) throws Request.Bad, ReflectiveOperationException {
         launched = null;
+        playing = p;
         watch();
         String[] d;
-        driverNotice = "accept".equalsIgnoreCase(r.str("driver_notice"));
+        boolean deferred;
+        driverNotice = "accept".equalsIgnoreCase(p.r.str("driver_notice"));
         controlPlay = true;
-        try {
-            Up.launch(a, g.raw);
-        } finally {
+        try { step.run(); } finally {
             driverNotice = false;
             controlPlay = false;
+            deferred = playing == null;
+            playing = null;
             d = watched();
         }
+        if (deferred) return;
+        String id = p.r.titleId(true);
+        Result res = p.res;
         Launch l = launched;
         if (l != null && l.titleId.equalsIgnoreCase(id)) {
             res.ok("The game was started.").put("title_id", l.titleId).put("game", l.game).put("pack", l.pack).put("mods_pack", dev.peanuts.build.ModdedBuild.isVariantPack(new File(l.pack)));

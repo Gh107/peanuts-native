@@ -23,6 +23,7 @@ public final class CompressedTest {
             case "pct": System.out.println(Compressed.percent(a[1], Long.parseLong(a[2]), Long.parseLong(a[3]), Long.parseLong(a[4]), Long.parseLong(a[5]), Integer.parseInt(a[6]))); break;
             case "fail": { String f = Compressed.failure(a[1], a[2], a[3].equals("1")); System.out.println(f == null ? "null" : f); break; }
             case "keys": { String f = Compressed.keys(a[1], a[2], a[3].equals("1")); System.out.println(f == null ? "null" : f); break; }
+            case "update": { String f = Compressed.notItsUpdate(a[1], a[2], a[3].equals("1")); System.out.println(f == null ? "null" : f); break; }
             case "unpack": System.out.println("[" + SpaceEstimate.unpackSentence(Long.parseLong(a[1])) + "]"); break;
             default: throw new IllegalArgumentException(a[0]);
         }
@@ -157,6 +158,38 @@ class Logic(unittest.TestCase):
         for words in (damaged, keys):   # UI-RULES: no separator glyphs, no dashes, no exclamation marks
             self.assertFalse(re.search(r'[·•—–!]| - ', words), words)
 
+    def test_no_ticket_in_a_players_words(self):   # #1662, #2559, #2682: the file has no ticket for its data; the card said "Tap Retry", which never helps
+        words = (' has no ticket in it, so Kart was not imported. Nothing was changed. The app needs the ticket to read the game\'s data, and it was left out when the'
+                 ' file was made. Dump that file again from your console with its ticket, then build the game again.')
+        why = 'no ticket for its rights id (not in the file, nor in title.keys)'
+        for msg, f in ((f'914582c40401b660.nca in /storage/emulated/0/ROMs/switch/Kart [0100] (1G+1U).nsp: {why}', 'Kart [0100] (1G+1U).nsp'),   # nximport.c, job_nca
+                       (f'Kart™ [0100][v327680][UPD].nsp: the update program NCA cannot be decrypted: {why}', 'Kart™ [0100][v327680][UPD].nsp'),   # nx_direct.c
+                       (f'914582c40401b660.nca: {why}', 'A game file')):
+            self.assertEqual(self.java('fail', msg, 'Kart', 1), f + words)
+            self.assertEqual(self.java('keys', msg, 'Kart', 1), 'null', 'the keys are fine')
+        personal = (' has a ticket that works only on the console it was made for, so Kart was not imported. Dump that file again from your console with a common'
+                    ' ticket, then build the game again.')
+        for msg in ('Kart.nsp: the base program NCA\'s ticket is personalized (its title key is wrapped for one console), which cannot be read',
+                    'ab.nca in /sd/Kart.nsp: no ticket it can be read with: the file\'s is personalized (its title key is wrapped for one console)'):
+            self.assertEqual(self.java('fail', msg, 'Kart', 0), 'Kart.nsp' + personal)
+        self.assertTrue(self.java('keys', 'ab.nca in /sd/roms/Kart.nsp: prod.keys has no titlekek_12', 'Kart', 1).startswith('Kart.nsp needs a key'), 'the file, not its path')
+        for w in (words, personal):   # UI-RULES: no separator glyphs, no dashes, no exclamation marks
+            self.assertFalse(re.search(r'[·•—–!]| - ', w), w)
+        for rel, msg in (('nx_nca.c', why), ('nx_nca.c', 'no ticket it can be read with: the file\'s is personalized'), ('nx_direct.c', "NCA's ticket is personalized"),
+                         ('nximport.c', '"%s in %s: %s", nm, c->path, n->key_why')):
+            self.assertIn(msg, (REPO / 'engine/peanuts/import' / rel).read_text(encoding='utf-8'), 'the importer says it in these words')
+
+    def test_another_titles_update_in_a_players_words(self):   # the picked update is not this game's (nximport.c, issue #2816)
+        said = self.java('update', "the update v262144 that was picked is not in the game's files", 'DRAGON QUEST XI S', 1)
+        self.assertTrue(said.startswith('The update picked for DRAGON QUEST XI S is not an update of this game, so DRAGON QUEST XI S was not imported. Nothing was changed.'), said)
+        self.assertIn("pick this game's own update, or No update, then build again.", said)
+        self.assertNotIn('Retry', said, 'the same file stops the same way')
+        self.assertNotIn('Nothing was changed', self.java('update', "the update v1 that was picked is not in the game's files", '', 0))
+        for msg in ("nothing for 01006C300E9F0000 in the inputs (no base, update or add-on with that application id)", 'Game.nsp: abc.nca lies outside its file (1 + 2 > 2): the file is cut off'):
+            self.assertEqual(self.java('update', msg, 'Kart', 1), 'null', msg)
+        for check in ('fail', 'keys'):
+            self.assertEqual(self.java(check, "the update v262144 that was picked is not in the game's files", 'Kart', 1), 'null', 'no other card takes it first')
+
     def test_unpack_sentence(self):
         self.assertEqual(self.java('unpack', 0), '[]')
         self.assertEqual(self.java('unpack', 15 * GB), '[ About 15.0 GB of it only while the compressed game is unpacked.]')
@@ -184,7 +217,14 @@ class Wiring(unittest.TestCase):
         self.assertIn('Compressed.percent(step, done, total, unpackBytes + checkBytes, nupBytes, 1001)', svc)
         self.assertIn('BuildListener.FILE_DAMAGED', svc)
         self.assertIn('String missingKey = Compressed.keys(why, name, !deleted);', svc)
+        self.assertIn('String otherUpdate = Compressed.notItsUpdate(why, name, !deleted);', svc)
+        self.assertLess(svc.index('Compressed.notItsUpdate('), svc.index('throw new IOException("The import stopped."'), 'before the card that only says Retry')
+        c = (REPO / 'engine/peanuts/import/nximport.c').read_text(encoding='utf-8')
+        self.assertIn('that was picked is not in the game\'s files"', c, "the importer's words that notItsUpdate looks for")
         self.assertIn('deleteUnpacked(tmp);', svc)
+        direct = svc[svc.index('private File runDirectExtract('):svc.index('throw new IOException("Direct NSP/XCI setup failed: ')]   # the direct extract asks the same
+        self.assertIn('Compressed.failure(why, name, true)', direct)
+        self.assertIn('Compressed.keys(why, name, true)', direct)
         lib = self.read('ui/Library.java')
         self.assertIn('case BuildListener.FILE_DAMAGED:', lib)
         native = self.read('importer/Native.java')

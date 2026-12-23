@@ -7,7 +7,6 @@ import android.graphics.BitmapFactory;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Log;
 import android.view.Display;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -40,9 +39,9 @@ public final class GameScreen extends Presentation {
 
     private GameScreen(Activity game, Display d) { super(game, d, R.style.Theme_Peanuts); }
 
-    /** Opens it on d, or switches it to mode */
-    public static void open(Activity game, Display d, String titleId, String gameName, int m) {
-        if (d == null || game.isFinishing() || game.isDestroyed()) return;
+    /** Opens it on d, or switches it to mode → why Android gave it no window there, null when it has one (or the game is going) */
+    public static RuntimeException open(Activity game, Display d, String titleId, String gameName, int m) {
+        if (d == null || game.isFinishing() || game.isDestroyed()) return null;
         name = gameName == null ? "" : gameName;
         if (!iconOf.equals(titleId)) { iconOf = titleId; icon = null; }   // another game in this process
         if (shown != null && shown.getDisplay() != null && shown.getDisplay().getDisplayId() != d.getDisplayId()) close();
@@ -50,11 +49,12 @@ public final class GameScreen extends Presentation {
         if (shown == null) {
             Motion.refresh(game);
             try { shown = new GameScreen(game, d); shown.show(); }
-            catch (RuntimeException e) { Log.w("peanuts", "game screen not shown on display " + d.getDisplayId() + ": " + e); shown = null; return; }
+            catch (RuntimeException e) { shown = null; return e; }
             BackgroundFlow.field(game.getDisplay(), d);
             if (icon == null) loadIcon(game, titleId);
         }
         shown.apply();
+        return null;
     }
 
     public static int mode() { return shown != null ? mode : -1; }
@@ -113,7 +113,7 @@ public final class GameScreen extends Presentation {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         Themes.apply(getContext());   // the chosen theme: a presentation's context starts from the display's, not the game's
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);   // the game keeps the controller
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);   // the game keeps the controller; a keyboard goes over this window (CompanionPage)
         getWindow().setDecorFitsSystemWindows(false);
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(PUi.col(getContext(), R.color.pn_bg)));
         boolean menuHere = dev.peanuts.ingame.BottomMenu.on(getContext());   // a swipe up from the bottom edge opens the in-game menu here (BottomMenu.edgeRoot)

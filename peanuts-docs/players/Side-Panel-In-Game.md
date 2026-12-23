@@ -17,6 +17,7 @@ You can have one menu instead (see [Layout](#layout)).
 | A controller's Home pressed, or - and + held for half a second | the game menu | either menu |
 | A controller's Home held (half a second) | the quick menu | |
 | On the AYN Thor, the controller's Back (its Home goes to Android): pressed, held | the game menu, the quick menu | either menu |
+| The Back of a controller without a Select button (a Logitech F310) | nothing: it is the game's - | either menu |
 | The phone's Back (button or edge swipe) | the game menu | one step back |
 | Swipe in from the left edge | the game menu | |
 | Swipe in from the right edge | the quick menu | |
@@ -26,6 +27,8 @@ You can have one menu instead (see [Layout](#layout)).
 | A tap beside a menu | | yes |
 
 Settings > Controls > **Controller: in-game panel** decides whether Home and - + open anything. With a controller: the D-pad or left stick moves the focus, A presses, B goes back (from the quick menu to the game menu when that opened it, else to the game). In the quick menu, up and down on the rail switch the tab, right goes into the tab's rows and left comes back to the rail. A yellow frame marks the focused row.
+
+A row with an arrow opens a dialog in the middle of the screen. Its focus starts on what is chosen now.
 
 While Preparing shaders shows, during a shader preparation and while the game's controller screen asks for controllers, Back does what it did before: the controller screen and a preparation are cancelled, and Preparing shaders keeps its own Close.
 
@@ -43,29 +46,33 @@ While Preparing shaders shows, during a shader preparation and while the game's 
 
 ### Peanuts
 The peanut at the top of the rail: what only Peanuts does, for the running game.
-- **This session**: how long you have played, the frame rate and its 1% low, the power in watts, the battery and the time left, the SoC's temperature, and the peanuts you have cracked.
+- **Where you left off**: when you come back to a game after an hour or more, its last picture, when and how long you played, and your own note. Press the note to change it. Without one, **Write a note for next time** is under **Right now**.
+- **This session**: how long you have played, the frame rate and its 1% low, the power in watts, the battery and the time left, and the SoC's temperature. After two minutes it also says how the frame rate compares with your last session of this game.
+- **Right now**: one line that says what holds the game back at the moment (heat, the GPU, the processor or short stutters) and what helps. **Fix** leads to Performance.
+- **Take a picture**: the game alone, without the menu, into Pictures > Peanuts.
 - **Battery target**: **Battery**, **Balanced** or **Max** sets the frame rate cap (as Performance does, and kept for the next start); **Play for** (30 minutes to 5 hours) moves the cap a step down or up every 30 seconds so the battery lasts that long. A game that changes its frame rate only at its next start says so.
 - **Bottom screen** (while the bottom screen shows Peanuts' own page): **Stats**, **Cover** or **Off** (black), for this game, at once.
-- **Save guard** (beta, off): a backup each time the game saves, beside your own backups, so **Restore saves** on the game's page brings one back. The newest 10 of its backups are kept; yours are never touched.
-- **Smoother next start**: **Learn shaders while playing** for this game, on unless you turn it off here or for all games in Settings > Graphics; under it this session's stutters, how many shaders were ready before the start and how many were new ([Settings: Performance](Settings-Performance.md#learn-shaders-while-playing)).
-- **Session report**: the frame rate over the session, the averages, the driver and the settings; **Export** (a file) and **Share** (text). Testers also get it with adb ([the session report](../development/SESSION-REPORT.md)).
+- **Save timeline** (off): keeps a copy each time the game saves, with the game's picture of that moment. **Go back to a save** shows them. Pick one and press **Go back to this save** twice: the game closes and starts again from it. These are the saves the game wrote, so you start at that save point, not at the exact moment of the picture. Your save of now is kept first and is in the timeline too. The newest 10 copies stay; **Keep for good** keeps one longer. **Restore saves** on the game's page has the same copies.
+- **Smoother next start**: **Learn shaders while playing** for this game, on unless you turn it off here or for all games in Settings > Graphics; under it how many shaders were ready before the start and how many were new ([Settings: Performance](Settings-Performance.md#learn-shaders-while-playing)).
+- **Session report**: the frame rate over the whole session as a line, with a mark at a clear dip, then the average, the 1% low, the stutters, the power, the energy used and the highest temperature, and under them your last session, the driver, the settings and what [Learn shaders while playing](Settings-Performance.md#learn-shaders-while-playing) has learned. **Session card** makes one picture of it to share or save; **Hide my device** leaves your device's name out. **Export** (a ZIP with this run's log and the report) and **Share text** are for a report. Testers also get it with adb ([the session report](../development/SESSION-REPORT.md)).
 
 The live lines refresh once a second while the tab shows.
 
 ### Performance
-- **Frame rate cap**: the same choices as on the game page ([Settings: Performance](Settings-Performance.md#frame-rate-cap)), applied now. A game's frame limit list is 60, 45, 40, 30, 20 fps; other games: The game's own, 60, 30, 20, 15 fps.
-- **Full game speed at low frame rates** (games whose speed follows their frame rate) and **Hold 60 fps: never drop to 30, no frame holds**.
-- **Upscaler** (and **FSR sharpness**): for a game whose upscaler the app replaces; applies from the next frame. Hidden for a game with Resolution presets unless Settings > Developer > Tester settings is on.
-- **Dynamic resolution**: a slider from Off to 30 %.
-- **Frame generation**: the generator (**Off**, **ZeroFG**, **LSFG 4**, **LSFG 3.1**), target, multiplier and, for both LSFGs, motion estimation resolution ([Settings: Performance](Settings-Performance.md#frame-generation)). A new generator takes over from the next frame. The generator is kept for this game (the same as the game page's Frame generation); the other choices count for every game.
-- The game's own **live** switches, if its profile has any.
-
-The live lines on this tab (the frame rate now) refresh twice a second while it shows.
+At the top: the frame rate now, the last frames' times as a line, the power and the temperature.
+- **Limit**: the same choices as on the game page ([Settings: Performance](Settings-Performance.md#frame-rate-cap)) as one slider, applied now. A rate this game or this screen does not take is grey.
+- **Let the game decide** puts the point on the rate the game picks itself. Move the point to set your own limit again. For some games this counts from the next start; until then the game is held at the rate it picks itself, and a line says so.
+- **Full speed below 60 fps** (games whose speed follows their frame rate) and **Hold 60 fps**.
+- **Console mode**, **Resolution**: the same choices as on the game page. For some games the window changes at once and the 3D picture at the next start; a line says which.
+- **Upscaler** and, for FSR 1, **Sharpness**: for a game whose upscaler the app replaces; applies from the next frame. Hidden for a game with Resolution presets unless Settings > Developer > Tester settings is on.
+- **Dynamic resolution**: a slider from 30% to Off.
+- **Frame generation**: the method (**Off**, **ZeroFG**, **LSFG 4**, **LSFG 3.1**), the target, the frames shown and, for both LSFGs, the motion detail ([Settings: Performance](Settings-Performance.md#frame-generation)). A new method takes over from the next frame. It is kept for this game (the same as the game page's Frame generation); the other choices count for every game.
+- **This game**: the game's own switches, if its profile has any. Those that need a restart say **From the next start**.
 
 ### Display
-- **Resolution**: the same choice as on the game page. For some games the window changes at once and the 3D picture at the next start; a line says which.
-- **Picture**: **Fit** or **Stretch**, **Size** 50 to 100 % in 5 % steps (the picture shrinks with its shape kept and black around it), and **Position (this screen)**: Top, Centre, Bottom, or **Arrange screens** to drag it anywhere in the black bars.
-- **Overlay**: the master switch and one switch per item.
+- **Performance overlay**: a slider from Off over Minimal, Normal and Full to Custom, where **Lines** has a switch for every line the chosen style can show: in the table also the 1% low, the frame time, the frame generation and the two memory lines each by itself. **Style and position** has the look, the place on the screen and the size.
+- **Shape** (**Fit**, **Stretch** and, for some games, **Fill**), **Size** 50 to 100% in 5% steps (the picture shrinks with its shape kept and black around it), and **Position**: Top, Centre, Bottom, or **Arrange screens** to drag it anywhere in the black bars.
+- **Screen filter**: scanlines, CRT, dot matrix and more, each shown on the game's own picture of that moment. The filter you pick shows on the game at once.
 
 ### Cheats
 Only for a game with cheats and with Game settings > Cheats on: one switch per cheat, grouped by section, live. **X All off** in the tab's header turns them all off. See [Cheats](faq/mods-and-cheats.md#how-do-i-use-cheats).
@@ -79,23 +86,22 @@ Settings > App > **Mods tab** (and a game's own Mods & Cheats page) can hide the
 Only while the game runs in a [Peanuts Local](../multiplayer/local/README.md) room: everyone in the room, the host first and marked **Host**, your own row marked **This device**. The host also sees the room code and **Remove** on every other row (it asks first; the player sees **Removed by the host.** and can join again).
 
 ### Controls
-- **Controllers > Player 1** (while a gamepad is connected).
-- **On-screen controls**: Auto / On / Off, opacity, size, **Edit layout**, and the log over the game. Auto / On / Off, opacity and size are kept for this game only; the game's page, **Game > Controls > On-screen controller**, has its other settings. The settings for every game (vibration, the show / hide button, Fit to screen, spacing and offset, the grid) are on **Settings > Controls > On-screen controller**.
-- **Rumble (the game's vibration)**.
-- **Motion sensitivity**: a slider, Slower to Faster.
-- **Next start**: the game's own switches that need a restart. Button mapping is in the game menu.
+- **Player 1** (while a gamepad is connected).
+- **Button mapping**: your controller drawn beside the Switch buttons. Pick a Switch button, then press the button that should do it; the two swap places. A wait ends by itself after 8 seconds. It counts from the next start.
+- **Rumble** and **Motion sensitivity**.
+- **On-screen controls**: Auto / On / Off, opacity, size, **Edit layout**, and **Log over the game**. Auto / On / Off, opacity and size are kept for this game only; the game's page, **Game > Controls > On-screen controller**, has its other settings. The settings for every game (vibration, the show / hide button, Fit to screen, spacing and offset, the grid) are on **Settings > Controls > On-screen controller**.
 
 See [Settings: Controls](Settings-Controls.md).
 
 ### Menu settings
 The gear at the bottom of the rail.
-- **Menu**: **Size** and **Text size**, each Small / Normal / Large, for every game, applied at once; **Vibrate on each step** (on) and **Menu sounds** (off).
-- **This game**: **Pause when the game comes back from the background** (on by default): coming back from another app shows the game paused until a tap.
-- **Layout**: see below.
+- **This menu**: **Size** and **Text**, each Small / Normal / Large, for every game, applied at once, and **Opens as** (see [Layout](#layout)).
+- **Feel**: **Vibrate on each step** (on), **Menu sounds** (off) and **Reduced motion**, the same setting as Settings > App > **Motion**.
+- **This game**: **Start paused** (on by default): coming back from another app shows the game paused until a tap.
 
 ## Layout
 
-The app asks once which layout you want (twice if you pick **Later** the first time); **Menu settings > Layout** changes it later.
+The app asks once which layout you want (twice if you pick **Later** the first time); **Menu settings > Opens as** changes it later.
 
 - **Two menus** (the default): the game menu at the left and the quick menu at the right, as above.
 - **One menu at the right**: one menu over the game whose rail starts with **Game** (the game menu's rows) above the quick menu's tabs. Home, Back and - + open it on Game, held on the tab shown last; L and R step over Game and the tabs; B closes it. The left edge is left to the game.
@@ -108,4 +114,4 @@ The app asks once which layout you want (twice if you pick **Later** the first t
 
 ## Sources
 
-`InGamePanel.java`, `InGamePeanuts.java`, `SaveGuard.java`, `dev/peanuts/ingame/` (`GameMenu`, `Rail`, `GameRows`, `BottomScreen`, `BottomMenu`, `PeanutsTab`, `Session`, `Power`), `SidePanel.java`, `PadPanel.java`, `TouchControls.java`, `PanelLook.java`, `Overlay.java`, `Lsfg.java`, `GameUpscaler.java`.
+`InGamePanel.java`, `InGamePeanuts.java`, `SaveGuard.java`, `SaveBack.java`, `dev/peanuts/ingame/` (`GameMenu`, `Rail`, `GameRows`, `BottomScreen`, `BottomMenu`, `PeanutsTab`, `SaveTimeline`, `SessionCard`, `FpsLine`, `Session`, `Power`, `Cards`, `Row`, `Bars`, `Pop`, `FilterPick`, `OverlayLook`), `SidePanel.java`, `PadPanel.java`, `TouchControls.java`, `PanelLook.java`, `PadMapUi.java`, `HudSettings.java`, `Lsfg.java`, `GameUpscaler.java`.

@@ -42,6 +42,11 @@ public final class DeviceStatsJvmTest {
         check(Math.abs(d.cpuCap() - 1824000f / 2803200f) < 1e-6, "capped");
         put(root, "sys/class/kgsl/kgsl-3d0/gpu_busy_percentage", "garbage\n");
         check(d.gpuBusy() == -1, "GPU busy unreadable");
+        put(root, "sys/class/kgsl/kgsl-3d0/gpuclk", "295000000\n");
+        put(root, "sys/class/kgsl/kgsl-3d0/max_gpuclk", "348000000\n");
+        check(d.gpuMhz() == 295 && d.gpuMaxMhz() == 348, "running clock and kernel ceiling are separate");
+        put(root, "sys/class/kgsl/kgsl-3d0/max_gpuclk", "garbage\n");
+        check(d.gpuMhz() == 295 && d.gpuMaxMhz() == -1, "unreadable ceiling leaves the running clock available");
         put(root, "sys/class/kgsl/kgsl-3d0/gpuclk", "0\n");
         check(d.gpuMhz() == -1, "GPU clock zero returns -1");
         new File(root, "sys/class/kgsl/kgsl-3d0/gpu_busy_percentage").delete();

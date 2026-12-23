@@ -41,6 +41,7 @@ public final class PanelPolish {
     }
 
     private static void walk(View v, float dp, float sp) {
+        if ("pn_cards".equals(v.getTag())) return;   // dev.peanuts.ingame.Cards.TAG: rows with a look of their own
         // The panel's yellow frame (SidePanel.focusMoved) alone shows the focus: no grey veil of the system's over a row, a choice or a switch
         if (v.isFocusable()) v.setDefaultFocusHighlightEnabled(false);
         if ((v instanceof CompoundButton || v instanceof android.widget.SeekBar) && v.getBackground() instanceof android.graphics.drawable.RippleDrawable) {

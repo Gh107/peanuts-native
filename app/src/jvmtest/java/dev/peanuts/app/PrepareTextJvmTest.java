@@ -208,6 +208,23 @@ public final class PrepareTextJvmTest {
         check(f.text.contains("Android closed it") && !f.text.contains("memory") && f.id.equals(PrepareText.ID_KILLED), "killed: Android closed it, no claim of why: " + f.text);
         f = PrepareText.toolStopped(step, 1, "[RED] RuntimeError: the worker (pid 31200) ended with exit code -9 instead of answering (EOFError('Ran out of input')) (split_pool.py:95)", log);
         check(f.text.contains("Android closed it") && !f.text.contains("memory") && f.id.equals(PrepareText.ID_KILLED), "worker sigkill: Android closed it: " + f.text);
+        // a module's rewrite that stopped: the rewriter's reason follows its exit code on the same line (pack_android.py rewrite_stopped, GitHub #2737)
+        String rw = "Rewriting the game code", on = "[RED] patch_nso.py ended with exit code 1 on main: ";
+        f = PrepareText.toolStopped(rw, 1, on + "KeyError: 4096", log);
+        plain(f.text, "a rewrite that stopped on an exception");
+        check(f.id.equals(PrepareText.ID_TOOL_BUG) && f.fix.equals(PrepareText.FIX_UPDATE) && f.text.contains("(KeyError)") && f.detail.contains("on main: KeyError: 4096\nLog: "), "the rewriter's exception: " + f.text + " / " + f.detail);
+        check(PrepareText.toolStopped(rw, 1, on.replace(":", " (variant 60fps):") + "OSError: [Errno 5] Input/output error", log).id.equals(PrepareText.ID_READ), "a read error in a variant's rewrite");
+        check(PrepareText.toolStopped(rw, 1, on + "MemoryError", log).id.equals(PrepareText.ID_MEMORY), "the rewriter's memory");
+        check(PrepareText.toolStopped(rw, 1, on + "RuntimeError: subst fail 1234 ldr x0, [x1]", log).id.equals(PrepareText.ID_EXCEPTION), "another exception of the rewriter");
+        check(PrepareText.toolStopped(rw, 1, "[RED] patch_nso.py ended with exit code -9 on main:", log).id.equals(PrepareText.ID_KILLED), "a rewriter the system ended");
+        check(PrepareText.toolStopped(rw, 1, on + "subsdk0: the build with this mod is refused", log).id.equals(PrepareText.ID_STOPPED), "the rewriter's own words");
+        // a finished split whose container has compressed blocks without data (shader_split.py empty_block, GitHub #2706): the damaged file's card, no Retry
+        f = PrepareText.blocksEmpty(step, "/Game/Paks/pakchunk10-Switch.utoc#Game/a.uasset", 1390, "Not read: x\n" + log);
+        plain(f.text, "a file with empty blocks");
+        check(f.id.equals(PrepareText.ID_DAMAGED) && f.fix.equals(PrepareText.FIX_NONE) && f.cause.equals(PrepareText.CAUSE_DAMAGED)
+                && f.text.equals(step + " stopped. A game file is damaged: Game › Paks › pakchunk10-Switch.utoc (1,390 of its parts have no data). Copy or dump the game again, then import it again."),
+                "empty blocks: " + f.text);
+        check(PrepareText.blocksEmpty(step, "/a.bin", 1, "").text.contains("a.bin (1 of its parts has no data)"), "one");
         check(PrepareText.failureSummary(step, "Legacy error", "").equals("Legacy error"), "old job without separate details");
         check(PrepareText.failureSummary(step, "", "").equals(step + " stopped. " + PrepareText.RETRY_SHARE), "empty failure");
         // a game file whose index points outside it (shader_split.py damaged(), GitHub issue #561): no Retry, its cause for the build, the file in the player's words

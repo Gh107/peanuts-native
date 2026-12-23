@@ -119,10 +119,10 @@ public final class GameStats {
     /**
      * The throttle state as Overlay's dot reads it: 2 (throttling) at thermal status MODERATE or worse, thermal headroom 1.0 or more, or the main CPU cluster
      * capped below 65 % of its top clock; 1 (warm) at status LIGHT, headroom 0.85 or more, or a cap below 85 %; 0 (cool) otherwise; -1 when nothing reads.
-     * thermal -1, headroom NaN and cap NaN are no reading.
+     * A nominal thermal status alone cannot confirm cooling on Android devices that do not report headroom.
      */
     public static int throttle(int thermal, float headroom, float cap) {
-        if (thermal < 0 && Float.isNaN(headroom) && Float.isNaN(cap)) return -1;
+        if (thermal <= 0 && Float.isNaN(headroom) && Float.isNaN(cap)) return -1;
         if (thermal >= 2 || headroom >= 1.0f || cap < 0.65f) return 2;
         if (thermal >= 1 || headroom >= 0.85f || cap < 0.85f) return 1;
         return 0;

@@ -65,7 +65,7 @@ public final class ModImporter {
     /**
      * Same, for a built game: gameBuilds is its pack's module → build ID rows ({@code dev.peanuts.build.ModdedBuild.buildIds}); a mod whose IPS patches
      * are all named for other builds is refused ({@link #buildIdProblem}). null or empty: nothing to compare with, no check. With or without them, a mod
-     * whose exefs/main.npdm is another game's is refused ({@link #npdmTitleId}).
+     * whose exefs/main.npdm is another game's is refused, unless it lies in this game's title ID folder ({@link #npdmTitleId}).
      */
     public static Result importFrom(File staging, File modsRoot, String titleId, String displayName, Map<String, String> gameBuilds, Progress progress) {
         return importFrom(staging, modsRoot, titleId, displayName, gameBuilds, null, null, progress);
@@ -97,7 +97,7 @@ public final class ModImporter {
                 return Result.fail("No romfs, exefs or cheats folder for the game is in it. Its folders (" + String.join(", ", names) + ") would be SD card files, which only a mod "
                         + "with code reads, and this game has no such mod. If they are the game's own files, put them in a folder named romfs and add that folder. Not installed.");
             }
-            String npdmId = layout.exefs == null ? null : npdmTitleId(new File(layout.exefs, "main.npdm"));
+            String npdmId = layout.exefs == null || layout.byTitleId ? null : npdmTitleId(new File(layout.exefs, "main.npdm"));
             if (npdmId != null && !npdmId.equalsIgnoreCase(titleId)) return Result.fail("This mod is for another game: its exefs/main.npdm is for title ID "
                     + npdmId + ", not this game (" + titleId.toUpperCase(Locale.ROOT) + "). Not installed.");
             ModPort port = ModPort.find(ports, layout.root);
@@ -180,6 +180,7 @@ public final class ModImporter {
         File romfs, exefs, exefsPatches, cheats;
         File root;   // the folder that holds romfs/ and exefs/, which a ModPort's paths are relative to (null: patches only)
         String suggestedName;
+        boolean byTitleId;   // the mod's files lie in a folder with this game's title ID: that names its game, whatever its main.npdm says (npdmTitleId)
         String mismatchedTitleId;   // set only for the Atmosphère case when contents/<TID> doesn't match the game
         final java.util.TreeMap<Integer, File> addOns = new java.util.TreeMap<>();   // add-on index → the romfs folder made for that add-on (#633)
         List<File> sdcard = new ArrayList<>();   // the folders of an SD card's root beside atmosphere/ (Cobalt's engage/): the mod's SD card files
@@ -254,6 +255,7 @@ public final class ModImporter {
                 if (match != null || !l.addOns.isEmpty()) {
                     if (match != null) {
                         l.root = match;
+                        l.byTitleId = true;
                         l.romfs = new File(match, "romfs");
                         l.exefs = new File(match, "exefs");
                         l.cheats = new File(match, "cheats");
@@ -295,6 +297,7 @@ public final class ModImporter {
                 Layout l = new Layout();
                 File m = named[0];
                 l.root = m;
+                l.byTitleId = true;
                 l.romfs = new File(m, "romfs"); l.exefs = new File(m, "exefs"); l.cheats = new File(m, "cheats"); l.exefsPatches = new File(m, "exefs_patches");
                 l.suggestedName = m.getName();
                 l.addOns.putAll(ad.addOns);
@@ -327,6 +330,7 @@ public final class ModImporter {
             }
             if (nCandidates == 1) {
                 l.root = candidate;
+                l.byTitleId = candidate.getName().equalsIgnoreCase(titleId);
                 l.romfs = new File(candidate, "romfs");
                 l.exefs = new File(candidate, "exefs");
                 l.cheats = new File(candidate, "cheats");
@@ -343,8 +347,9 @@ public final class ModImporter {
 
     /**
      * The game a mod's exefs/main.npdm is for: the program ID in its ACI0 (the META header's u32 at 0x70 is where the ACI0 starts, its u64 at +0x10 the ID,
-     * both little endian), 16 hex digits in upper case. A console's loader refuses an npdm of another program, so a mod that ships one names its game with
-     * it, also in the bare and "load" layouts, which have no title ID folder. null: no such file, or not an npdm (then there is nothing to tell from it).
+     * both little endian), 16 hex digits in upper case. Asked only where no title ID folder names the game (the bare and "load" layouts): under one, a console
+     * runs the mod whatever ID its npdm has. Atmosphère writes the program's own over it (stratosphere/loader/source/ldr_meta.cpp, "Patch meta"), and mods ship the npdm
+     * of the tool or game they were made from (#1940). null: no such file, or not an npdm (then there is nothing to tell from it).
      */
     private static String npdmTitleId(File npdm) {
         if (!npdm.isFile() || npdm.length() > (1 << 20)) return null;

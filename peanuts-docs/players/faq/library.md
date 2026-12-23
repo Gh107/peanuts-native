@@ -258,6 +258,8 @@ anyway?**), names the versions this app builds, and then builds without the vers
 - The first build is slower, because it looks at every shader.
 - Your game files and saves do not change.
 
+When you choose Play anyway for an untested game version, the warning has a **Don't show for this game version again** checkbox. It suppresses the warning for that version only; a game update with a different version or build ID asks again.
+
 It is a try, not a supported path. If it fails, use a supported update and build again. When you report a problem with a game
 built this way, say so. **Build all** leaves such a game out: its page asks first.
 

@@ -93,11 +93,16 @@ final class Lsfg {
     }
     static int multiplier(Context c) { return prefs(c).getInt("lsfg_mult", 2); }
     static int target(Context c) { return prefs(c).getInt("lsfg_target", 0); }
+    /** The options count for every game (the in-game menu's rows and rows()) */
+    static void multiplier(Context c, int v) { prefs(c).edit().putInt("lsfg_mult", v).commit(); }
+    static void target(Context c, int v) { prefs(c).edit().putInt("lsfg_target", v).commit(); }
+    static void flow(Context c, int v) { prefs(c).edit().putInt("lsfg_flow", v).commit(); }
     /** Motion estimation resolution, % of the picture: 50 by default (at 1280x720 on an Adreno 740, 3x at the game's own 33 fps where 100 % was not worth one
      *  generated frame). The old Auto (0) was the full size: read as 100 */
     static int flow(Context c) { int v = prefs(c).getInt("lsfg_flow", 50); return v <= 0 ? 100 : v; }
     /** The same for LSFG 4: 0 (the default) leaves it to the host, which takes the highest whose GPU time fits a fifth of the game's frame */
     static int flow4(Context c) { return prefs(c).getInt("lsfg4_flow", 0); }
+    static void flow4(Context c, int v) { prefs(c).edit().putInt("lsfg4_flow", v).commit(); }
     private static int flowOf(Context c, int choice) { return choice == FrameGenChoice.LSFG4 ? flow4(c) : flow(c); }
 
     /** Where the DLL in use came from (for the main screen and the log) */
@@ -220,7 +225,7 @@ final class Lsfg {
             lsfgOnly.setVisibility(v == FrameGenChoice.LSFG ? View.VISIBLE : View.GONE);
             lsfg4Only.setVisibility(v == FrameGenChoice.LSFG4 ? View.VISIBLE : View.GONE);
         };
-        if (withChoice) {   // a list as the Upscaler's (GameUpscaler.rows), applied at once
+        if (withChoice) {   // a list as the Upscaler's in Settings, applied at once
             int[] o = offered(c, choice(c, titleId));
             RadioGroup g = new RadioGroup(c);
             for (int i = 0; i < o.length; i++) { RadioButton b = new RadioButton(c); b.setText(FrameGenChoice.label(o[i])); b.setId(3400 + i); g.addView(b); if (o[i] == choice(c, titleId)) b.setChecked(true); }
@@ -233,19 +238,19 @@ final class Lsfg {
         st.setTextSize(12);
         box.addView(st);
         TextView l2 = new TextView(c); l2.setText("Target frame rate"); opts.addView(l2);
-        opts.addView(radios(c, TARGETS, target(c), new String[]{"Fixed", "60", "90", "120"}, v -> { prefs(c).edit().putInt("lsfg_target", v).commit(); vis.run(); apply.run(); }));
+        opts.addView(radios(c, TARGETS, target(c), new String[]{"Fixed", "60", "90", "120"}, v -> { target(c, v); vis.run(); apply.run(); }));
         TextView l1 = new TextView(c); l1.setText("Frames per game frame"); fixed.addView(l1);
-        fixed.addView(radios(c, MULTS, multiplier(c), new String[]{"2x", "3x", "4x"}, v -> { prefs(c).edit().putInt("lsfg_mult", v).commit(); apply.run(); }));
+        fixed.addView(radios(c, MULTS, multiplier(c), new String[]{"2x", "3x", "4x"}, v -> { multiplier(c, v); apply.run(); }));
         opts.addView(fixed);
         TextView l3 = new TextView(c); l3.setText("Motion estimation resolution (lower is faster)"); lsfgOnly.addView(l3);
-        lsfgOnly.addView(radios(c, FLOWS, flow(c), new String[]{"25%", "50%", "75%", "100%"}, v -> { prefs(c).edit().putInt("lsfg_flow", v).commit(); apply.run(); }));
+        lsfgOnly.addView(radios(c, FLOWS, flow(c), new String[]{"25%", "50%", "75%", "100%"}, v -> { flow(c, v); apply.run(); }));
         TextView mode = new TextView(c);   // Eden ports only the performance shader set (lossless_dll.h PerformanceShader); the quality set would need its own chain
         mode.setText(dev.peanuts.smooth.DevView.panel(c, "Mode: performance (the only shader set Eden's LSFG uses)"));   // Developer view off: player words
         mode.setTextSize(12);
         lsfgOnly.addView(mode);
         opts.addView(lsfgOnly);
         TextView l4 = new TextView(c); l4.setText("Motion estimation resolution (Auto takes what your GPU has time for)"); lsfg4Only.addView(l4);
-        lsfg4Only.addView(radios(c, FLOWS4, flow4(c), new String[]{"Auto", "25%", "50%", "75%", "100%"}, v -> { prefs(c).edit().putInt("lsfg4_flow", v).commit(); apply.run(); }));
+        lsfg4Only.addView(radios(c, FLOWS4, flow4(c), new String[]{"Auto", "25%", "50%", "75%", "100%"}, v -> { flow4(c, v); apply.run(); }));
         opts.addView(lsfg4Only);
         box.addView(opts);
         vis.run();

@@ -98,7 +98,22 @@ public final class TrackESplitJvmTest {
         if (ev == null || ev.kind != PackJobPlanner.LogEvent.Kind.PROGRESS || ev.first != 3 || ev.second != 10 || !"rewriting".equals(ev.text)) {
             throw new AssertionError("parseLogLine mismatch");
         }
+
+        // Parts without data are the game file's fault, before the decoder's words; a rewrite that failed still comes first
+        String hole = "/a.utoc#p1: the game file is damaged: a compressed block of 40 bytes has no data", dec = "/b: the game's own decoder failed";
+        PackJobPlanner.SplitUnreadSummary sum = unread(List.of(dec, hole, hole));
+        if (sum.emptyParts != 2 || !"/a.utoc#p1".equals(sum.firstEmpty) || !sum.returnMessage.startsWith("the game file is damaged: 2 of the parts")) {
+            throw new AssertionError("empty parts: " + sum.emptyParts + " " + sum.firstEmpty + " " + sum.returnMessage);
+        }
+        sum = unread(List.of(dec));
+        if (sum.emptyParts != 0 || !sum.noRetry || sum.cardMessage == null) throw new AssertionError("a refused format is no damaged file");
+        sum = unread(List.of(hole, "/c: the rewrite beside the split failed"));
+        if (sum.emptyParts != 0 || sum.noRetry) throw new AssertionError("the failed rewrite comes first");
         System.out.println("ok track_e_split");
+    }
+
+    private static PackJobPlanner.SplitUnreadSummary unread(List<String> skipped) {
+        return PackJobPlanner.analyzeSplitUnread(skipped, "Game", "RETRY", ": the game file is damaged: ", new File("split.log"), new File("rewrite.log"), "");
     }
 }
 """

@@ -54,6 +54,20 @@ class Wiring(unittest.TestCase):
         self.assertIn('append(r.take.all() ? "" : " " + r.take)', q)
         self.assertIn('r.take = s.take;', read(UI / 'Library.java'), 'the request from the page, Build all, Resume, Try anyway and the control interface')
 
+    def test_a_picked_update_of_another_title(self):
+        """GitHub issue #2816: another region's update was taken as the game's choice, and the build stopped at the importer"""
+        g = read(UI / 'GameSheet.java')
+        picked = g[g.index('    void picked(int request, File f) {'):g.index('    private void takePicked(')]
+        self.assertNotIn('PeanutsPrefs.', picked[:picked.index('} else if (request == REQ_DLC)')], 'nothing is kept before the file is read: the choice before it stays')
+        refuse = picked[picked.index('if (wrong != null) {'):picked.index('LibraryScanner.Source known = null;')]
+        self.assertIn('FileChoice.otherGames(f.getName(), name, titleId, updatesOf)', picked)
+        self.assertIn('setMessage(wrong)', refuse)
+        self.assertIn('return;', refuse.rstrip().rstrip('}').rstrip())
+        self.assertNotIn('takePicked', refuse)
+        self.assertEqual(picked.count('takePicked(f, '), 2, 'a file the scan knows, and one read now')
+        keep = g[g.index('    private void takePicked('):]
+        self.assertIn('PeanutsPrefs.takeUpdate(a, titleId, version > 0 ? version : FileChoice.ANY);', keep[:600])
+
     def test_the_build_area(self):
         g = read(UI / 'GameSheet.java')
         for words in ('"No update" + "\\nThe base game, "', '"Pick a file…"', '"DLC that goes in"', '"Add a file…"', '"Left out by you"', '"Imports the game files again first"'):

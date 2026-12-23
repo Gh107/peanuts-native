@@ -24,6 +24,7 @@ final class InGamePeanuts {
     /** InGamePanel.attach (each time the game's screen is made): measuring starts, the goal and Save guard go on where they were left on */
     static void attach(Activity a) {
         String id = titleId(a);
+        remember(a, id);
         Session.start(a, id, a.getIntent().getStringExtra("name"), dev.peanuts.companion.Companion.startedAt());
         Session.settings(() -> settings(a, id));
         caps = new FpsCaps(a, id);
@@ -40,6 +41,25 @@ final class InGamePeanuts {
         });
     }
 
+    private static String leftId;
+    private static PeanutsTab.LastTime left;
+
+    /** What this game's last session left, read before this one writes over it: the time and length (PlayTime) and the last picture (EditorBackdrop's frame) */
+    private static void remember(Activity a, String id) {
+        if (id.equals(leftId)) return;   // the screen made anew
+        leftId = id;
+        left = null;
+        String list = a.getIntent().getStringExtra("peanuts_list_id");
+        dev.peanuts.launch.PlayLedger.Entry e = dev.peanuts.launch.PlayTime.of(a, list != null && !list.isEmpty() ? list : id);
+        if (e == null || e.last <= 0 || System.currentTimeMillis() - e.last < 3600_000L) return;   // played a moment ago: nothing to remember
+        java.io.File f = new java.io.File(EditorBackdrop.dir(a), id.toUpperCase(java.util.Locale.ROOT) + ".jpg");
+        android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+        o.inSampleSize = 2;
+        left = new PeanutsTab.LastTime(e.last, e.lastRun, EditorBackdrop.titleId(id) && f.isFile() ? android.graphics.BitmapFactory.decodeFile(f.getPath(), o) : null);
+    }
+
+    private static android.content.SharedPreferences prefs(Activity a) { return a.getSharedPreferences("peanuts_panel", android.content.Context.MODE_PRIVATE); }
+
     private static String titleId(Activity a) { return String.valueOf(a.getIntent().getStringExtra("title_id")); }
 
     /** ModsPanel.build: the Peanuts tab's rows into box (true when the tab shown is the Peanuts tab) */
@@ -54,6 +74,26 @@ final class InGamePeanuts {
             @Override public long guardLast() { return SaveGuard.lastAt(); }
             @Override public void guardListen(Runnable r) { SaveGuard.listen(r); }
             @Override public String guardNote() { return SaveGuard.problem(); }
+            @Override public PeanutsTab.LastTime lastTime() { return id.equals(leftId) ? left : null; }
+            @Override public String note() { return prefs(a).getString("note_" + id, ""); }
+            @Override public void note(String s) { if (s.isEmpty()) prefs(a).edit().remove("note_" + id).apply(); else prefs(a).edit().putString("note_" + id, s).apply(); }
+            @Override public void saves(java.util.function.Consumer<java.util.List<dev.peanuts.ingame.SaveTimeline.Save>> to) {
+                new Thread(() -> { java.util.List<dev.peanuts.ingame.SaveTimeline.Save> l = SaveBack.list(a, id); a.runOnUiThread(() -> to.accept(l)); }, "peanuts-saves").start();
+            }
+            @Override public void keepSave(String name, boolean on) { SaveBack.keep(a, id, name, on); }
+            @Override public String goBack(String name) { return SaveBack.go(a, name); }
+            @Override public void picture(int side, java.util.function.Consumer<android.graphics.Bitmap> to) { if (a instanceof GameActivity) ((GameActivity) a).look(side, b -> { if (b != null) to.accept(b); }); }
+            @Override public void cover(java.util.function.Consumer<android.graphics.Bitmap> to) {
+                java.io.File f = new java.io.File(dev.peanuts.PeanutsPrefs.iconsDir(a), id + ".png");
+                new Thread(() -> { android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeFile(f.getPath()); if (b != null) a.runOnUiThread(() -> to.accept(b)); }, "peanuts-card-cover").start();
+            }
+            @Override public void savePicture(android.graphics.Bitmap b, String name, java.util.function.Consumer<Boolean> done) { GameCapture.keep(a, b, name, done); }
+            @Override public void go(String tab) { InGamePanel.go(a, tab); }
+            @Override public void capture(java.util.function.Consumer<Boolean> done) { if (a instanceof GameActivity) ((GameActivity) a).capture(done); else done.accept(false); }
+            @Override public float text() { return PanelLook.textScale(Prefs.panelText(a)); }
+            @Override public int rowPx() { return PanelLook.rowPx(Prefs.panelSize(a), a.getResources().getDisplayMetrics().density); }
+            @Override public int width() { return SidePanel.rowsWidth(a, box); }
+            @Override public void help(String line) { InGamePanel.help(a, line); }
         });
         return true;
     }
@@ -62,12 +102,12 @@ final class InGamePeanuts {
     private static String settings(Activity a, String id) {
         StringBuilder s = new StringBuilder();
         int cap = caps == null ? -1 : caps.current();
-        if (cap == 0) s.append("the game's own frame rate"); else if (cap > 0) s.append(cap).append(" fps cap");
+        if (cap == 0) s.append("the game's own frame rate"); else if (cap > 0) s.append(cap).append(" fps limit");
         int p = Power.profile(a), g = Power.goal();
         if (p >= 0) s.append(s.length() > 0 ? ", " : "").append(Power.NAMES[p]);
         if (g > 0) s.append(s.length() > 0 ? ", " : "").append("play for ").append(dev.peanuts.ui.GameStats.duration(g));
         if (ShaderWatch.on(a, id)) s.append(s.length() > 0 ? ", " : "").append("learning shaders");
-        if (SaveGuard.on(a, id)) s.append(s.length() > 0 ? ", " : "").append("save guard");
+        if (SaveGuard.on(a, id)) s.append(s.length() > 0 ? ", " : "").append("save timeline");
         return s.toString();
     }
 
@@ -108,6 +148,17 @@ final class InGamePeanuts {
             int[] r = new int[out.size()]; int i = 0;
             for (int v : out) r[i++] = v;
             return r;
+        }
+
+        @Override public int running() {
+            int v = current();
+            if (v <= 0) return v;
+            try {
+                String[] f = Native.fpsCapStatus().split(" ");
+                int held = limited() && f.length > 3 ? Integer.parseInt(f[3]) : 0;
+                int screen = FrameRateCaps.onScreen(v, Prefs.displayMaxHz(a));
+                return held > 0 ? held : screen > 0 ? screen : 60;
+            } catch (RuntimeException | UnsatisfiedLinkError e) { return v; }
         }
 
         @Override public int current() {

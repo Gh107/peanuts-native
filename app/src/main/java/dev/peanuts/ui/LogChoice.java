@@ -162,7 +162,7 @@ public final class LogChoice {
             case "wrong_version": return "Stopped at an untested game version";
             case "addon_missing": return "Stopped because it needs the DLC";
             case "file_missing": return "Failed because a game file is missing";
-            case "file_damaged": return "Failed because a game file is damaged";
+            case "file_damaged": return "Failed because a game file cannot be read";
             case "invalid_dump": return "Failed because the game files cannot be used";
             default: return at == null ? "Failed" : "Failed while " + at;
         }

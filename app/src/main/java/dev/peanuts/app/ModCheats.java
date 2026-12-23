@@ -127,7 +127,7 @@ final class ModCheats {
     }
 
     /**
-     * Before a start: the merged file and its toggles in folder; the merged file's entries, null when there is no cheat at all. on is the player's toggles and is
+     * Before a start: the merged file and its toggles in folder; the merged file's entries, null when there is neither a cheat nor a master code. on is the player's toggles and is
      * added to: the cheats a mod's own .enabled names, the first time they enter the list, and an earlier import's renamed keys (the caller keeps on when it grew)
      */
     static List<Cheats.Entry> install(File shipped, File folder, String build, Set<String> on, List<File> modCheatDirs, List<String> notes) throws IOException {
@@ -139,7 +139,7 @@ final class ModCheats {
         if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("cannot create " + folder);
         File[] old = folder.listFiles((d, n) -> n.endsWith(".txt") || n.endsWith(".enabled"));
         if (old != null) for (File f : old) if (!f.delete()) throw new IOException("cannot remove " + f);
-        if (m.cheats == 0) return null;
+        if (m.cheats == 0 && m.masters == 0) return null;   // a file of master codes alone ({Name}) is a cheat file too: the host runs them, with nothing to toggle (#2813)
         List<Cheats.Entry> list = Cheats.parse(m.text);
         // The mods' own toggles, once: a key the list has that was never offered before and that its mod turns on
         File seenFile = new File(folder, SEEN);
@@ -153,6 +153,13 @@ final class ModCheats {
         write(new File(folder, build + ".txt"), m.text);
         write(new File(folder, build + ".enabled"), Cheats.enabledFile(list, on));
         return list;
+    }
+
+    /** For the start's log line: the master codes of the list, which the panel does not show (they run whatever is toggled): ", 2 master codes", "" for none */
+    static String masters(List<Cheats.Entry> list) {
+        int n = 0;
+        for (Cheats.Entry e : list) if (e.master && !e.label) n++;
+        return n == 0 ? "" : ", " + n + " master code" + (n == 1 ? "" : "s");
     }
 
     private static void write(File f, String text) throws IOException {

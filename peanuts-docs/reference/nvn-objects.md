@@ -222,6 +222,14 @@ The game may also write into an NVN object directly, without an NVN call, throug
 - **Check:** `make -C engine/host/tests GAME=<id> run` (`t_nvn_progsnap`: a bind recorded, the program finalized and its memory filled as the game's heap did; the record still names serial, stages and keys as bound, and the bindings a finalize drops).
 - **Found on:** Assassin's Creed Brotherhood (`0100670014482001`, program 1 of Assassin's Creed: The Ezio Collection, build `2B59D6C677258A2A`; no profile in this repository yet): two crashes, after 10 and 3 minutes of play, Turnip T30; with the fix, 15.5 minutes of play with no crash.
 
+### A BindProgram record's program copy filled a fixed command buffer (`PSO CommandMemory OOM Event`)
+
+- **Symptom:** the game ends before its title screen, a few seconds after the first memory pools: `Assertion failed: [File:…\NVNRHI\Private\NVNPipeline.cpp] [Line: 21] PSO CommandMemory OOM Event`, then `Break#1 reason=0 Result=0`, with the backtrace from the game through `libnxhost.so` back into the game's command memory callback. The launcher says "not-supported: host error, Android exit_self status 42". Plenty of memory is free.
+- **Cause:** a game sizes its command memory for what NVN writes. Unreal Engine 4.18 builds its pipelines in a command buffer with one fixed block, and that buffer's memory callback asserts instead of adding memory. Since [the record kept its own copy of the program](#replaying-a-program-the-game-finalized-after-binding-it-vulkan-replay) a BindProgram record took 192 bytes of that block for 24, the block ran out, and `cmd_alloc_keep` called the callback as NVN would.
+- **Fix:** every game (`crates/rt-nvn/src/programs.rs`, `pn_nvn_prog_bind`). The copy is the host's: one per program serial, found again at the next bind of that serial (a new one when the keys came after the first bind or the object changed), in chunks that are never moved. The record names it and is 16 bytes of payload again. The replay still reads only the copy, so a program finalized after its bind replays as before. The copies are not freed (a record may be replayed long after its program's finalize); from 64 MiB of them on, a record carries its own copy again (`pn_nvn_prog_copy`).
+- **Check:** `cargo test -p rt-nvn` (`programs.rs`: an unchanged program finds its copy again, later keys or changed stages make a new one, and copies stay in place over several chunks); `make -C engine/host/tests GAME=<id> run` (`t_nvn_progsnap`: the record is 24 bytes, and a pipeline fits a 512-byte command buffer).
+- **Found on:** [DRAGON QUEST XI S](../../games/01006C300E9F0000/README.md) (1.0.4, build `1719AABFA5EAE42B`) on 0.2.2.1, every start, on Turnip and on Qualcomm's driver (#3283); with the fix a player's phone (motorola edge 50 pro, Turnip Gen8 V39) reaches the game again.
+
 ### Dead texture serials kept in a ghost table
 
 - **Symptom:** the serial table grows by about 10 entries a frame (276,000 after 25,000 frames).

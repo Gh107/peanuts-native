@@ -310,12 +310,18 @@ public final class Kits {
      * is left out, the others stay
      */
     static Map<String, List<KitNotes.Version>> parseHistory(String text) {
-        if (text == null) return null;
+        return parseHistory(text, null);
+    }
+
+    private static Map<String, List<KitNotes.Version>> parseHistory(String text, String titleId) {
+        if (text == null || text.startsWith("\n")) return null;
         String[] lines = text.split("\n");
         List<String> head = Arrays.asList(lines[0].split("\t"));
         if (!head.contains("# build kit history") || !head.contains("format 1")) return null;
         Map<String, List<KitNotes.Version>> out = new HashMap<>();
+        String field = titleId == null ? null : "\t" + titleId + "\t";
         for (String l : lines) {
+            if (field != null && !l.contains(field)) continue;
             String[] c = l.split("\t", -1);
             if (c.length < 6 || !c[1].matches("[0-9A-F]{16}") || !KitNotes.VERSION.matcher(c[3]).matches()) continue;
             List<KitNotes.Version> game = out.computeIfAbsent(c[1], x -> new java.util.ArrayList<>());
@@ -330,16 +336,16 @@ public final class Kits {
         return out;
     }
 
-    /** The game's versions, newest first: those the releases' history has (fetched), else the APK's; empty when neither has the game */
+    /** The game's versions, newest first: from the newer history for this game; empty when neither has the game */
     public static List<KitNotes.Version> history(Context c, String titleId) {
-        Map<String, List<KitNotes.Version>> all = parseHistory(historyText(c));
+        Map<String, List<KitNotes.Version>> all = parseHistory(historyText(c, titleId), titleId);
         List<KitNotes.Version> out = all == null ? null : all.get(titleId);
         return out == null ? new java.util.ArrayList<>() : out;
     }
 
     /** The game's known issues, from the same history; empty when it has none */
     public static List<KitNotes.Note> known(Context c, String titleId) {
-        String text = historyText(c);
+        String text = historyText(c, titleId);
         List<KitNotes.Note> out = new java.util.ArrayList<>();
         if (text != null) for (String l : text.split("\n")) {
             KitNotes.Note n = l.startsWith(KitNotes.KNOWN + "\t") ? KitNotes.known(l.split("\t", -1)) : null;
@@ -348,16 +354,25 @@ public final class Kits {
         return out;
     }
 
-    /** The history's text: the releases' (fetched) when it is one, else the APK's; null when neither is */
-    private static String historyText(Context c) {
+    /** A download can predate an app update. Use the newer history for this game, keeping downloaded corrections on a tie. */
+    private static String historyText(Context c, String titleId) {
+        String fetched = null, baked = null;
         File f = new File(dir(c), HISTORY);
         if (f.isFile()) {
-            try {
-                String t = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
-                if (parseHistory(t) != null) return t;
-            } catch (IOException e) { /* the APK's */ }
+            try { fetched = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8); }
+            catch (IOException e) { /* the APK's */ }
         }
-        try (InputStream in = c.getAssets().open(BAKED_HISTORY)) { String t = text(in); return parseHistory(t) != null ? t : null; } catch (IOException e) { return null; }
+        try (InputStream in = c.getAssets().open(BAKED_HISTORY)) { baked = text(in); }
+        catch (IOException e) { /* no history in the APK */ }
+        Map<String, List<KitNotes.Version>> remote = parseHistory(fetched, titleId);
+        Map<String, List<KitNotes.Version>> apk = parseHistory(baked, titleId);
+        if (remote == null) return apk == null ? null : baked;
+        if (apk == null) return fetched;
+        return KitNotes.compare(latest(apk.get(titleId)), latest(remote.get(titleId))) > 0 ? baked : fetched;
+    }
+
+    private static String latest(List<KitNotes.Version> versions) {
+        return versions == null || versions.isEmpty() ? "" : versions.get(0).version;
     }
 
     /** The version of the kit a pack was built with (its kit record), "" when it keeps none or the kit was a kit file that is not checked */

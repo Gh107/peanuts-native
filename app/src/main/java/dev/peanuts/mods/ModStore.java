@@ -17,13 +17,14 @@ import java.util.Set;
  * DESIGN-MODS.md's "Mods" section, the shared contract between the per-game Mods UI (play-time: romfs overlay + cheats, this package) and the build-time
  * code-mod pipeline (IPS/exefs, under {@code dev/peanuts/build/} and {@code engine/peanuts/}). A mod lives at
  * {@code <game home>/mods/<modName>/} (ModRuntime.modsRoot: the folder is the game's own, so it has no title ID level), with any of {@code romfs/}, {@code exefs/}, {@code exefs_patches/**}, {@code cheats/*.txt} and a
- * {@code mod.json} describing it: {@code {"name":..., "version":..., "enabled":bool, "order":int, "kind":"files"|"code"}}. "files": only romfs and/or
+ * {@code mod.json} describing it: {@code {"name":..., "version":..., "enabled":bool, "order":int, "kind":"files"|"code"}}, and {@code "add_on":int} when the
+ * player chose one of the game's add-ons for its romfs ({@link Mod#filesAddOn}). "files": only romfs and/or
  * cheats, applies at play time on the normal build (no rebuild). "code": the mod also ships exefs or exefs_patches, which needs a modded build
  * (dev.peanuts.build.ModBuild) — and all of a "code" mod, its files and cheats too, applies only to a start that plays that build ({@link #contributing}).
  * <p>
  * This class is plain Java (no {@code android.*}, no {@code org.json}) so it can be exercised by a JVM-only test the same way
  * {@code dev.peanuts.build.RuntimeShaderMap} is ({@code tests/test_mod_store.py}): javac it alone, run a small driver against a real temp
- * directory. The hand-rolled JSON in {@link #readJson}/{@link #writeJson} covers exactly the five flat fields {@code mod.json} ever has — never a
+ * directory. The hand-rolled JSON in {@link #readJson}/{@link #writeJson} covers exactly the flat fields {@code mod.json} ever has, never a
  * general-purpose parser, and never used for anything else in this package.
  */
 public final class ModStore {
@@ -40,6 +41,7 @@ public final class ModStore {
         public boolean enabled;
         public int order;           // lower = applied/checked first = wins first (DM_ROMFS_OVERLAY's first-match-wins order)
         public String kind;         // KIND_FILES or KIND_CODE
+        int addOn;                  // the add-on index the player chose for its romfs; 0 (no key in mod.json): the game itself
         int savedOrder;             // order as its mod.json has it
         boolean unread;             // set by list(): files the game never reads where they are (misplaced)
 
@@ -71,6 +73,9 @@ public final class ModStore {
             out.sort(null);
             return out;
         }
+        /** The add-on index the mod's romfs/ is read for in place of the game's own files ({@link #setAddOn}), or 0: the game's. A code mod's files belong to its
+         *  code, which reads them from the game's rom: always 0 */
+        public int filesAddOn() { return hasCode() ? 0 : addOn; }
         // a mod's SD card files (what its zip has beside atmosphere/: Cobalt's engage/...), seen by the game under the SD card's mount (DM_SDCARD_OVERLAY)
         public File sdcard() { return new File(dir, "sdcard"); }
         public boolean hasSdcard() { return nonEmpty(sdcard()); }
@@ -144,7 +149,7 @@ public final class ModStore {
         // game's own files, over its RomFS (#2569); SD card files only a mod's code reads, with no such mod for the game (#2602)
         boolean reader = false;
         for (Mod m : out) reader |= m.hasCode() || m.hasNros();
-        for (Mod m : out) m.unread = addOnIndex(m.dir.getName(), titleId) > 0 && m.hasRomfs()
+        for (Mod m : out) m.unread = addOnIndex(m.dir.getName(), titleId) > 0 && m.hasRomfs() && m.filesAddOn() == 0
                 || !reader && m.hasSdcard() && !m.hasRomfs() && !m.hasCheats() && m.addOns().isEmpty();
         return out;
     }
@@ -155,6 +160,12 @@ public final class ModStore {
         if (name == null || titleId == null || !name.matches("[0-9A-Fa-f]{16}") || !titleId.matches("[0-9A-Fa-f]{16}")) return 0;
         long v = Long.parseUnsignedLong(name, 16), base = Long.parseUnsignedLong(titleId, 16);
         return (v & ~0xFFFL) == (base & ~0xFFFL) + 0x1000 ? (int) (v & 0xFFF) : 0;
+    }
+
+    /** The title ID of titleId's add-on index, as {@link #addOnIndex} reads it back; null when titleId is not one */
+    public static String addOnTitleId(String titleId, int index) {
+        if (titleId == null || !titleId.matches("[0-9A-Fa-f]{16}")) return null;
+        return String.format(Locale.ROOT, "%016X", (Long.parseUnsignedLong(titleId, 16) & ~0xFFFL) + 0x1000 + index);
     }
 
     /** One mod's manifest; null when its folder has none or it fails to parse (skipped, not a crash) */
@@ -191,7 +202,7 @@ public final class ModStore {
         saveOrder(mods);
     }
 
-    /** A mod that was just added takes an older install's place: that one's folder goes, its place in the order and its switch are the new one's, and the new one has the
+    /** A mod that was just added takes an older install's place: that one's folder goes, its place in the order, its switch and its add-on are the new one's, and the new one has the
      *  name it would have had alone. Off the UI thread (the old one's files can be GBs). Its folder's name in the end */
     public static String takePlace(File modsRoot, String titleId, String newFolder, String oldFolder, String name, DeleteProgress progress) throws IOException {
         Mod old = read(new File(gameDir(modsRoot, titleId), oldFolder));
@@ -201,7 +212,7 @@ public final class ModStore {
         Mod m = read(dir);
         if (m == null) throw new IOException("the mod's folder has no manifest");
         m.name = dir.getName();
-        if (old != null) m.enabled = old.enabled;
+        if (old != null) { m.enabled = old.enabled; m.addOn = old.addOn; }
         save(m);
         if (old != null) {
             List<Mod> l = list(modsRoot, titleId);
@@ -217,6 +228,13 @@ public final class ModStore {
     public static void setEnabled(File modsRoot, String titleId, String modFolderName, boolean enabled) throws IOException {
         List<Mod> mods = list(modsRoot, titleId);
         for (Mod m : mods) if (m.dir.getName().equals(modFolderName)) { m.enabled = enabled; save(m); saveOrder(mods); return; }
+    }
+
+    /** Which of the game's add-ons a mod's romfs/ is for, by folder name, and persists it; 0: the game's own files, as without a choice */
+    public static void setAddOn(File modsRoot, String titleId, String modFolderName, int index) throws IOException {
+        if (index < 0 || index > 0xFFF) throw new IOException("no add-on " + index);
+        List<Mod> mods = list(modsRoot, titleId);
+        for (Mod m : mods) if (m.dir.getName().equals(modFolderName)) { m.addOn = index; save(m); saveOrder(mods); return; }
     }
 
     /** Deletes a mod's whole folder (the confirm dialog is the UI's job, not this method's) */
@@ -314,17 +332,20 @@ public final class ModStore {
     }
 
     /** The enabled mods' romfs directories, in priority order (first wins — {@code DM_ROMFS_OVERLAY}'s own order), for every enabled mod that actually
-     *  ships a romfs (the caller gives the mods of this start, {@link #contributing}: a code mod only with its build) */
+     *  ships a romfs for the game itself, not for an add-on (the caller gives the mods of this start, {@link #contributing}: a code mod only with its build) */
     public static List<File> enabledRomfsDirs(List<Mod> mods) {
         List<File> out = new ArrayList<>();
-        for (Mod m : mods) if (m.enabled && m.hasRomfs()) out.add(m.romfs());
+        for (Mod m : mods) if (m.enabled && m.hasRomfs() && m.filesAddOn() == 0) out.add(m.romfs());
         return out;
     }
 
     /** The enabled mods' files for each add-on, by its index, each list in priority order as {@link #enabledRomfsDirs}' (DM_AOC_OVERLAY_&lt;index&gt;) */
     public static java.util.SortedMap<Integer, List<File>> enabledAddOnRomfsDirs(List<Mod> mods) {
         java.util.SortedMap<Integer, List<File>> out = new java.util.TreeMap<>();
-        for (Mod m : mods) if (m.enabled) for (int i : m.addOns()) out.computeIfAbsent(i, k -> new ArrayList<>()).add(m.addOnRomfs(i));
+        for (Mod m : mods) if (m.enabled) {
+            for (int i : m.addOns()) out.computeIfAbsent(i, k -> new ArrayList<>()).add(m.addOnRomfs(i));
+            if (m.filesAddOn() > 0 && m.hasRomfs()) out.computeIfAbsent(m.filesAddOn(), k -> new ArrayList<>()).add(m.romfs());   // the player's choice (setAddOn)
+        }
         return out;
     }
 
@@ -417,7 +438,7 @@ public final class ModStore {
         return s.isEmpty() ? "Mod" : s;
     }
 
-    // ---- mod.json: five flat fields, hand-rolled so this class stays javac-able with no classpath beyond the JDK ----
+    // ---- mod.json: flat fields, hand-rolled so this class stays javac-able with no classpath beyond the JDK ----
 
     private static void readJson(File f, Mod out) throws IOException {
         String text = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
@@ -428,6 +449,9 @@ public final class ModStore {
         String ord = jsonRaw(text, "order");
         try { out.order = ord == null ? 0 : Integer.parseInt(ord.trim()); } catch (NumberFormatException e) { out.order = 0; }
         out.kind = jsonString(text, "kind");
+        String on = jsonRaw(text, "add_on");
+        try { out.addOn = on == null ? 0 : Integer.parseInt(on.trim()); } catch (NumberFormatException e) { out.addOn = 0; }
+        if (out.addOn < 0 || out.addOn > 0xFFF) out.addOn = 0;
     }
 
     private static void writeJson(File f, Mod m) throws IOException {
@@ -439,7 +463,9 @@ public final class ModStore {
         b.append("  \"version\": ").append(jsonQuote(m.version == null ? "" : m.version)).append(",\n");
         b.append("  \"enabled\": ").append(m.enabled ? "true" : "false").append(",\n");
         b.append("  \"order\": ").append(m.order).append(",\n");
-        b.append("  \"kind\": ").append(jsonQuote(m.kind == null ? KIND_FILES : m.kind)).append("\n");
+        b.append("  \"kind\": ").append(jsonQuote(m.kind == null ? KIND_FILES : m.kind));
+        if (m.addOn > 0) b.append(",\n  \"add_on\": ").append(m.addOn);
+        b.append("\n");
         b.append("}\n");
         File tmp = new File(f.getPath() + ".tmp");
         Files.write(tmp.toPath(), b.toString().getBytes(StandardCharsets.UTF_8));

@@ -492,6 +492,8 @@ public final class Profile {
 
     /** Whether any game of this APK has Game resolution (Settings shows its default only then) */
     static boolean anyResolution() { for (Profile p : all()) if (p.hasResolution()) return true; return false; }
+    /** Whether any game here lets the host steer its dynamic resolution (drs): without one, Settings has no default to offer (GitHub #3484) */
+    static boolean anyDrs() { for (Profile p : all()) if (p.drs) return true; return false; }
 
     Profile(String titleId, String name, int shaderTotal, String shaderInputs, String builds, String reqs, String status) {
         this.reqs = reqs;

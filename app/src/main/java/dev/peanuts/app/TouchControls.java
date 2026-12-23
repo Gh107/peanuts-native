@@ -16,11 +16,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.inputmethod.EditorInfo;
-import android.widget.CheckBox;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
-import android.widget.SeekBar;
 import android.widget.TextView;
 
 import java.util.ArrayList;
@@ -1089,31 +1085,6 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         invalidate();
     }
 
-    /** The picture's position on this screen (the in-game panel's Picture rows): Top / Centre / Bottom of the free space, or anywhere in it (Arrange screens) */
-    void positionRows(Context ctx, LinearLayout box) {
-        TextView t = new TextView(ctx);
-        t.setText("Position (this screen)");
-        android.widget.RadioGroup rg = new android.widget.RadioGroup(ctx);
-        rg.setOrientation(LinearLayout.HORIZONTAL);
-        String[] names = {"Top", "Centre", "Bottom"};
-        float[] at = {0, 0.5f, 1};
-        for (int i = 0; i < 3; i++) {
-            android.widget.RadioButton b = new android.widget.RadioButton(ctx);
-            b.setText(names[i]); b.setId(4100 + i);   // fixed: the panel is built again on each open and each look change (generateViewId would climb into the other rows' ids)
-            rg.addView(b);
-            if (Math.abs(placeY - at[i]) < 0.01f) b.setChecked(true);
-            float y = at[i];
-            b.setOnCheckedChangeListener((v, on) -> { if (on) setPicturePosition(y); });
-        }
-        android.widget.Button move = new android.widget.Button(ctx);
-        move.setText("Arrange screens");
-        move.setOnClickListener(v -> {
-            if (onEditStart != null) onEditStart.run();   // closes the panel
-            dev.peanuts.companion.ArrangeScreens.open((Activity) getContext());
-        });
-        box.addView(t); box.addView(rg); box.addView(move);
-    }
-
     // ---- The editor's touches ----
     private boolean editTouch(MotionEvent e) {
         if (trying) {   // Try: the controls play as in a game; of the editor only the top bar's buttons work
@@ -1733,58 +1704,18 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     }
 
     // ---- Settings: opacity, size and the haptic tick, kept in the app's preferences ----
-    /** What a long press on the show / hide button opens: GameActivity's in-game panel (SidePanel), which holds these rows (controlRows) */
+    /** What a long press on the show / hide button opens: GameActivity's in-game panel (SidePanel), which has Show, Opacity, Size and Edit layout */
     Runnable openSettings;
     private void settings() { if (openSettings != null) openSettings.run(); }
 
-    /**
-     * The on-screen controls' rows of the in-game panel: Auto / On / Off, opacity, size, the layout editor and the log over the game; each applies at once (kept for
-     * every game). The rest is on Settings' On-screen controller page (TouchPage)
-     */
-    void controlRows(Context ctx, LinearLayout box) {
-        refreshPrefs();   // the rows show what the page may have changed since the game started
-        RadioGroup mg = new RadioGroup(ctx);
-        mg.setOrientation(RadioGroup.HORIZONTAL);
-        for (int i = 0; i < MODE_NAMES.length; i++) { RadioButton b = new RadioButton(ctx); b.setId(4000 + i); b.setText(MODE_NAMES[i]); mg.addView(b); }
-        mg.check(4000 + mode);
-        mg.setOnCheckedChangeListener((g, id) -> { prefs().edit().putInt(ControllerSettings.gameKey("mode", titleId), id - 4000).commit(); setMode(id - 4000); });
-        if (titleId != null) {   // in a game the rows are this game's own; the page in Settings has them for every game
-            TextView hint = new TextView(ctx);
-            hint.setText("For this game. Settings › Controls › On-screen controller sets them for every game.");
-            box.addView(hint);
-        }
-        box.addView(mg);
-        TextView ol = new TextView(ctx), sl = new TextView(ctx);
-        SeekBar os = new SeekBar(ctx), ss = new SeekBar(ctx);
-        CheckBox lb = new CheckBox(ctx);
-        os.setMax(90); os.setProgress(Math.round(opacity * 100) - 10);   // 10..100 %
-        ss.setMax(ControllerSettings.SIZE_HI - ControllerSettings.SIZE_LO); ss.setProgress(Math.round(scale * 100) - ControllerSettings.SIZE_LO);
-        os.setKeyProgressIncrement(5); ss.setKeyProgressIncrement(5);   // the D-pad's left / right: 5 % a press
-        lb.setText("Show the log over the game"); lb.setChecked(showLog(ctx));
-        Runnable labels = () -> { ol.setText("Opacity " + (os.getProgress() + 10) + " %"); sl.setText("Size " + (ss.getProgress() + ControllerSettings.SIZE_LO) + " %"); };
-        labels.run();
-        SeekBar.OnSeekBarChangeListener live = new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar b, int v, boolean user) {
-                labels.run();
-                boolean opacityMoved = b == os, sizeMoved = b == ss;   // the slider the finger is on; the other value may have been changed on the page meanwhile
-                if (opacityMoved) opacity = (os.getProgress() + 10) / 100f;
-                if (sizeMoved) { scale = (ss.getProgress() + ControllerSettings.SIZE_LO) / 100f; layout(getWidth(), getHeight()); }
-                invalidate();
-                save(opacityMoved, sizeMoved);
-            }
-            @Override public void onStartTrackingTouch(SeekBar b) {}
-            @Override public void onStopTrackingTouch(SeekBar b) {}
-        };
-        os.setOnSeekBarChangeListener(live);
-        ss.setOnSeekBarChangeListener(live);
-        lb.setOnCheckedChangeListener((b, v) -> prefs().edit().putBoolean("log", v).commit());
-        box.addView(ol); box.addView(os); box.addView(sl); box.addView(ss);
-        android.widget.Button ed = new android.widget.Button(ctx);   // the layout editor (runs onEditStart); the picture's position is in the panel's Picture rows (positionRows)
-        ed.setText("Edit layout");
-        ed.setOnClickListener(v -> startEditLayout());
-        box.addView(ed);
-        box.addView(lb);
-    }
+    // The in-game menu's On-screen controls (SidePanel): in a game each is this game's own, the page in Settings has them for every game. Applied at once
+    int mode() { return mode; }
+    void pickMode(int m) { prefs().edit().putInt(ControllerSettings.gameKey("mode", titleId), m).commit(); setMode(m); }
+    int opacityPct() { return Math.round(opacity * 100); }
+    void opacityPct(int v) { opacity = v / 100f; invalidate(); save(true, false); }
+    int sizePct() { return Math.round(scale * 100); }
+    void sizePct(int v) { scale = v / 100f; relayout(); save(false, true); }
+    static void showLog(Context c, boolean on) { Prefs.open(c, "touch_controls").edit().putBoolean("log", on).commit(); }
 
     /** Whether GameActivity keeps the newest log lines over the picture once the game draws (off by default; the settings dialog's last box) */
     static boolean showLog(Context c) { return Prefs.open(c, "touch_controls").getBoolean("log", false); }

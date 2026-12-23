@@ -25,7 +25,7 @@ public final class Prefs {
     static long peanutsPopped(Context c) { return of(c).getLong("bananas_popped", 0); }
     static long addBananaPopped(Context c) { long n = peanutsPopped(c) + 1; of(c).edit().putLong("bananas_popped", n).commit(); return n; }
 
-    /** One item of the overlay (Overlay.ITEMS); all on by default, shown only while the overlay is on */
+    /** One item of the overlay (HudSettings.ITEMS); all on by default, shown only while the overlay is on */
     static boolean overlayItem(Context c, String key) { return of(c).getBoolean("overlay_" + key, true); }
     static void overlayItem(Context c, String key, boolean on) { of(c).edit().putBoolean("overlay_" + key, on).commit(); }
 

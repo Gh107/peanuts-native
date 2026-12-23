@@ -70,11 +70,19 @@ public final class Compressed {
         // #1524: a file that does not begin as a dump does (nx_nca.c: no PFS0, XCI or NCA header, "<path>: not an NSP, XCI or NCA"): the same file
         // stops the same way at every Retry, and the card said only "Tap Retry". The importer names the file by its path; the card by its name
         if (m.contains(": not an nsp, xci or nca")) {
-            String f = fileIn(message, "A game file");
-            return f.substring(Math.max(f.lastIndexOf('/'), f.lastIndexOf('\\')) + 1) + " is not a game dump the app can read, so " + game + " was not imported." + same
+            return fileIn(message, "A game file") + " is not a game dump the app can read, so " + game + " was not imported." + same
                     + " It does not begin as an NSP, XCI or NCA file does: it may be another kind of file with a game's name, or a download that has not finished."
                     + " Copy the file from your own dump again, then build the game again.";
         }
+        // #1662, #2559, #2682: an NCA with a rights id whose ticket the file does not have (nx_nca.c, nx_direct.c): the same file stops the same way at
+        // every Retry, and only a dump with its ticket helps. A personalized one is the console's own, which no other device can use
+        if (m.contains("personalized"))
+            return fileIn(message, "A game file") + " has a ticket that works only on the console it was made for, so " + game + " was not imported." + same
+                    + " Dump that file again from your console with a common ticket, then build the game again.";
+        if (m.contains("no ticket for its rights id"))
+            return fileIn(message, "A game file") + " has no ticket in it, so " + game + " was not imported." + same
+                    + " The app needs the ticket to read the game's data, and it was left out when the file was made. Dump that file again from your console with its"
+                    + " ticket, then build the game again.";
         boolean compressed = m.contains(".ncz") || m.contains(".nsz") || m.contains(".xcz") || m.contains("compressed");
         // an uncompressed game file whose bytes do not match the checksums its own hash layers hold ("<file>: the update v<n> is damaged: <why>", issue #561):
         // the same file stops the same way at every Retry
@@ -124,14 +132,27 @@ public final class Compressed {
                 + " then tap Retry.";
     }
 
+    /**
+     * The importer's "the update v262144 that was picked is not in the game's files" in a player's words, or null when it is another message (GitHub issue #2816).
+     * No Retry mends it: the picked file holds another title's update (another region's), or was replaced since it was picked
+     */
+    public static String notItsUpdate(String message, String name, boolean unchanged) {
+        if (message == null || !message.contains("that was picked is not in the game's files")) return null;
+        String game = name == null || name.isEmpty() ? "the game" : name;
+        return "The update picked for " + game + " is not an update of this game, so " + game + " was not imported." + (unchanged ? " Nothing was changed." : "")
+                + " Its file may hold the update of another region or edition, which has another title ID, or it was replaced since. On the game's page, tap Update and pick"
+                + " this game's own update, or No update, then build again.";
+    }
+
     /** The file an importer message names first (its messages start "<file name>: " or "<file name> is"), else "The compressed game file" */
     static String fileIn(String message) { return fileIn(message, "The compressed game file"); }
 
-    /** The same, with another name for a file it cannot name */
+    /** The same, with another name for a file it cannot name. "<nca> in <path>: ..." (nximport.c) names the file by its path: its own name is taken */
     static String fileIn(String message, String otherwise) {
         int c = message.indexOf(": "), s = message.indexOf(" is ");
         int end = c < 0 ? s : s < 0 ? c : Math.min(c, s);
         String f = end > 0 ? message.substring(0, end).trim() : "";
+        f = f.substring(Math.max(f.lastIndexOf('/'), f.lastIndexOf('\\')) + 1);
         String l = f.toLowerCase(Locale.ROOT);
         return l.endsWith(".nsz") || l.endsWith(".xcz") || l.endsWith(".nsp") || l.endsWith(".xci") ? f : otherwise;
     }

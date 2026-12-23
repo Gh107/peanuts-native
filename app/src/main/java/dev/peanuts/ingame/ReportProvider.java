@@ -13,13 +13,13 @@ import java.io.File;
 import java.io.FileNotFoundException;
 
 /**
- * The session reports (Session: the app's external files, reports/*.txt and *.json), read-only, for the share sheet of the Peanuts tab's Session report:
+ * The session reports (Session: the app's external files, reports/*.txt and *.json, and the session card's picture), read-only, for the share sheet of the Peanuts tab's Session report:
  * content://<application ID>.reports/<file name>.
  */
 public final class ReportProvider extends ContentProvider {
     public static Uri uri(Context c, File f) { return Uri.parse("content://" + c.getPackageName() + ".reports/" + Uri.encode(f.getName())); }
 
-    private static boolean valid(String n) { return n != null && !n.contains("/") && !n.startsWith(".") && (n.endsWith(".txt") || n.endsWith(".json")); }
+    private static boolean valid(String n) { return n != null && !n.contains("/") && !n.startsWith(".") && (n.endsWith(".txt") || n.endsWith(".json") || n.endsWith(".png")); }
 
     private File file(Uri uri) throws FileNotFoundException {
         String n = uri.getLastPathSegment();
@@ -46,7 +46,7 @@ public final class ReportProvider extends ContentProvider {
 
     @Override public String getType(Uri uri) {
         String n = uri.getLastPathSegment();
-        return !valid(n) ? null : n.endsWith(".json") ? "application/json" : "text/plain";
+        return !valid(n) ? null : n.endsWith(".json") ? "application/json" : n.endsWith(".png") ? "image/png" : "text/plain";
     }
 
     @Override public Uri insert(Uri uri, ContentValues v) { throw new UnsupportedOperationException(); }

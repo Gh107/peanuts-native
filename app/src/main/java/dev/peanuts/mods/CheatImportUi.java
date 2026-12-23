@@ -26,7 +26,7 @@ import dev.peanuts.ui.Sheet;
 /**
  * Mods &amp; Cheats › Add (SPEC-mod-menu.md, Package B 2): a file (.zip or .txt) or a folder from this device, read off the UI thread
  * (CheatImport), then one dialog in the app's AlertDialog look: the cheats for the game's version ("Add cheats"), or why not (another version, another game, no
- * build named, nothing found). A pick with romfs or exefs folders is a mod: it goes to the mod import (ModsSection) on the page's Mods tab. Nothing is downloaded.
+ * build named, nothing found). A pick with romfs or exefs folders, or with files and no cheats at all, is a mod: it goes to the mod import (ModsSection) on the page's Mods tab. Nothing is downloaded.
  * The pickers' results come back through MainActivity.onActivityResult → dev.peanuts.ui.LibrarySettings.result → {@link #result}.
  */
 public final class CheatImportUi {
@@ -121,6 +121,7 @@ public final class CheatImportUi {
         String build = CheatsBridge.builds(g.titleId, g.packDir).stream().findFirst().orElse(null);
         String version = build == null ? null : CheatsBridge.version(g.titleId, build);
         String yours = version != null ? version : "your version";
+        if (!CheatSources.FROM_FILE.equals(from) && f.noCheatsButFiles()) f.mod = true;   // the mod import says what it can take ("No cheats in it" did not, #3373)
         String kind = folder ? "folder" : CheatSources.FROM_ZIP.equals(from) ? "zip" : "file";
         if (f.mod) {   // romfs or exefs: the mod import, which takes a mod's cheats along
             if (!CheatsPage.showMods() || !dev.peanuts.settings.ModsSection.installPicked(a, u, display, folder)) dev.peanuts.ui.Toasts.makeText(a, "Open the game's Mods & Cheats again to install the mod.", Toast.LENGTH_LONG).show();

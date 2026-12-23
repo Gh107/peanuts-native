@@ -44,11 +44,23 @@ class Wiring(unittest.TestCase):
         self.assertIn('SaveStore.backupRunning(save, to,', g, 'the running game\'s save without the recovery, as the game menu copies it')
         self.assertNotIn('backupLocked', g)
         self.assertIn('b.name.endsWith(SUFFIX)', g, 'only guard backups are pruned')
+        self.assertIn('!kept.contains(b.name)', g, 'a save kept for good is never pruned')
         self.assertIn('if (act != a) return;', g, 'an old screen going does not stop a newer screen\'s watch')
         self.assertIn('if (free >= 0 && free < need) {', g, 'never fills the storage the game saves to')
         ga = read(LAUNCHER / 'GameActivity.java')
         lock, guard = ga.index('save = saveDir(files, game, saveId);'), ga.index('SaveGuard.start(this);')
         self.assertLess(lock, guard, 'the save is watched once its start has locked it (at attach it is not locked yet)')
+
+    def test_back_to_a_save(self):
+        b, ga = read(LAUNCHER / 'SaveBack.java'), read(LAUNCHER / 'GameActivity.java')
+        apply = b.split('static String apply(')[1]
+        self.assertLess(apply.index('if (!f.delete()) return null;'), apply.index('SaveStore.restore('), 'a request counts once: it is gone before the save changes')
+        self.assertLess(apply.index('age > FRESH_MS'), apply.index('SaveStore.restore('), 'an old request changes nothing')
+        self.assertIn('!SaveStore.same(new File(r[1]), save)', apply, "only the save it was made for: never another user's")
+        self.assertIn('InGamePanel.backingUp || SaveStore.pending(save)', b, 'not while the game writes its save')
+        d = ga.split('private File saveDir(')[1]
+        self.assertLess(d.index('SaveBack.apply(this, dir)'), d.index('holdLock(dir);'), 'before the game has its save')
+        self.assertIn('not at the exact moment', read(INGAME / 'SaveTimeline.java'), 'the dialog says what it is not')
 
     def test_bottom_screen_off(self):
         s = read(PEA / 'ui/GameScreen.java')
@@ -76,7 +88,7 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('until that tab is open', read(REPO / 'peanuts-docs/reference/env_switches.tsv'))
 
     def test_texts(self):
-        for f in (TAB, INGAME / 'Power.java', LAUNCHER / 'InGamePeanuts.java'):
+        for f in (TAB, INGAME / 'Power.java', INGAME / 'SaveTimeline.java', INGAME / 'SessionCard.java', LAUNCHER / 'SaveBack.java', LAUNCHER / 'InGamePeanuts.java'):
             for s in re.findall(r'"((?:[^"\\]|\\.)*)"', read(f)):
                 for bad in ('\u2014', '\u2013', '\u00b7', ' \u2022 ', '...', '\u2026', '!'):
                     self.assertNotIn(bad, s, f'{f.name}: "{s}" (UI-RULES.md)')

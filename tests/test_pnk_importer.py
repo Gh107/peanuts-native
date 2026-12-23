@@ -636,6 +636,7 @@ public final class PnkImporterJvmTest {
         String[] betaCols = rows[2].split("\t", -1);
         check(betaCols.length == 57, "expected 57 columns, got " + betaCols.length);
         check(idB.equals(betaCols[0]) && "Beta Game".equals(betaCols[1]) && "0".equals(betaCols[2]), "Beta cols 0..2");
+        check("unknown".equals(betaCols[3]), "Beta shaderInputs unknown (not empty): " + betaCols[3]);
         check("bring-up".equals(betaCols[6]), "Beta status bring-up");
         check(betaCols[48].isEmpty(), "CODE_COLUMN 48 empty");
 
@@ -646,6 +647,7 @@ public final class PnkImporterJvmTest {
         String[] alphaCols = alphaRows[1].split("\t", -1);
         check(alphaCols.length == 57, "Alpha 57 cols");
         check("Alpha Game  Test".equals(alphaCols[1]), "sanitized name without tabs/newlines: " + alphaCols[1]);
+        check("unknown".equals(alphaCols[3]), "Alpha shaderInputs unknown (not empty): " + alphaCols[3]);
         check("playable".equals(alphaCols[6]), "Alpha status playable");
         check(alphaCols[48].isEmpty(), "Alpha CODE_COLUMN 48 empty");
 
@@ -1071,6 +1073,32 @@ public final class PnkImporterJvmTest {
         check("single_map\n".equals(Files.readString(new File(destSingle, "shader_map.tsv").toPath(), StandardCharsets.UTF_8)),
                 "Context 4-arg placeForPack copies shaders/base/shader_map.tsv");
 
+        // A map larger than one kit entry is placed as one file. A bad update leaves that file alone.
+        File singleSet = new File(kdSingle, "shaders/base");
+        File placedMap = new File(destSingle, "shader_map.tsv");
+        Files.delete(new File(singleSet, "shader_map.tsv").toPath());
+        writeFile(singleSet, "shader_map.part2-of-2.tsv", "second\n");
+        writeFile(singleSet, "shader_map.part1-of-2.tsv", "first\r\n");
+        PnkStore.placeForPack(pnkRoot, repo, idSingle);
+        String joined = "first\r\nsecond\n";
+        check(joined.equals(Files.readString(placedMap.toPath())), "join map parts in order without changing line endings");
+        writeFile(singleSet, "shader_map.tsv", "extra\n");
+        try {
+            PnkStore.placeForPack(pnkRoot, repo, idSingle);
+            throw new AssertionError("accepted both a whole and a split map");
+        } catch (IOException expected) {
+            check(expected.getMessage().contains("both shader_map"), "reject ambiguous map");
+        }
+        Files.delete(new File(singleSet, "shader_map.tsv").toPath());
+        Files.delete(new File(singleSet, "shader_map.part2-of-2.tsv").toPath());
+        try {
+            PnkStore.placeForPack(pnkRoot, repo, idSingle);
+            throw new AssertionError("accepted a missing final part");
+        } catch (IOException expected) {
+            check(expected.getMessage().contains("Missing or empty shader map part"), "reject incomplete map");
+        }
+        check(joined.equals(Files.readString(placedMap.toPath())), "a failed placement keeps the previous map");
+
         // 15b. Multi-version kit: 1.0.0 ("base"), 1.1.0 ("base+v110"), 200 ("standalone:v200").
         String idMulti = "0100222200002000";
         File kdMulti = PnkStore.kitDir(pnkRoot, idMulti);
@@ -1382,6 +1410,15 @@ class PnkImporterTests(unittest.TestCase):
         rust = (ROOT / "crates/rt-config/src/epochs.rs").read_text(encoding="utf-8")
         have = tuple(int(re.search(rf"pub const {n}: u32 = (\d+);", rust).group(1)) for n in ("PN_EPOCH_FLOOR", "PN_EPOCH_CURRENT"))
         self.assertEqual(have, env_switches.window(), "move PN_EPOCH_FLOOR / PN_EPOCH_CURRENT with the default gates")
+
+    def test_nx_pack_tools_packages_baseline_epoch_tables(self):
+        """nxPackTools must package env_switches.tsv and env_gates_retired.tsv so on-device --own-profile builds accept kits with baseline >= 1"""
+        gradle = (ROOT / "app/build.gradle").read_text(encoding="utf-8")
+        m = re.search(r"tasks\.register\('nxPackTools',\s*Zip\)\s*\{(.+?)\n\s*\}", gradle, re.DOTALL)
+        self.assertIsNotNone(m, "nxPackTools task not found in app/build.gradle")
+        block = m.group(1)
+        self.assertIn("peanuts-docs/reference/env_switches.tsv", block)
+        self.assertIn("peanuts-docs/reference/env_gates_retired.tsv", block)
 
     @unittest.skipUnless(
         shutil.which("javac") and shutil.which("java") and shutil.which("cargo"),

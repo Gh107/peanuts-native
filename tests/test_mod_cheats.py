@@ -30,6 +30,7 @@ public final class ModCheatsTest {
         System.out.println(sb);
         System.out.println(String.join("|", on));
         System.out.println(String.join("|", notes));
+        System.out.println("masters" + ModCheats.masters(l));
     }
 }
 '''
@@ -128,6 +129,31 @@ class ModCheats(unittest.TestCase):
         m = self.mod(d, 'm', f'{BUILD}.txt', '[Only]\n04000000 00000010 00000001\n')
         self.assertEqual(self.run_install(None, d / 'cheats', ['Only (m)'], [m]), 'Only (m)|')
         self.assertEqual((d / 'cheats' / f'{BUILD}.enabled').read_text(encoding='utf-8'), 'Only (m)\n')
+
+    def test_master_codes_alone_are_a_cheat_file(self):
+        """GitHub issue #2813: a file that holds only {Name} codes was "no cheat file for build", and the host never got it"""
+        code = '{60 FPS}\n04000000 00000010 00000001\n'
+        for name, shipped, mods in (('shipped', True, False), ('modmaster', False, True)):
+            d = self.case('master-' + name)
+            f = d / f'{BUILD}.txt'; f.write_text(code, encoding='utf-8')
+            dirs = [self.mod(d, 'm', f'{BUILD}.txt', code)] if mods else []
+            keys, on, notes = self.run_install(f if shipped else None, d / 'cheats', [], dirs, full=True)
+            self.assertEqual((keys, on, notes), ([''], [], []), 'nothing to toggle, so the panel lists nothing')
+            merged = (d / 'cheats' / f'{BUILD}.txt').read_text(encoding='utf-8')
+            self.assertRegex(merged, r'(?m)^\{60 FPS[^}]*\}\n04000000 00000010 00000001$', 'and the host gets the codes')
+            self.assertEqual((d / 'cheats' / f'{BUILD}.enabled').read_text(encoding='utf-8'), '')
+        # a name without a code is neither
+        d = self.case('master-empty')
+        f = d / f'{BUILD}.txt'; f.write_text('{Credits}\n', encoding='utf-8')
+        self.assertEqual(self.run_install(f, d / 'cheats', [], []), 'none')
+
+    def test_the_log_line_counts_the_master_codes(self):
+        d = self.case('master-log')
+        f = d / f'{BUILD}.txt'; f.write_text('{One}\n04000000 00000010 00000001\n{Two}\n04000000 00000020 00000001\n[A]\n04000000 00000030 00000001\n', encoding='utf-8')
+        r = subprocess.run(['java', '-cp', str(self.out), 'dev.peanuts.app.ModCheatsTest', str(f), str(d / 'cheats'), BUILD, ''], capture_output=True, text=True, check=True)
+        self.assertEqual(r.stdout.split('\n')[0], 'A|')
+        self.assertEqual(r.stdout.split('\n')[3], 'masters, 2 master codes')
+        self.assertIn('+ ModCheats.masters(l);', (PKG / 'GameActivity.java').read_text(encoding='utf-8'))
 
     def test_without_mods_it_is_upstreams_install(self):
         d = self.case('plain')

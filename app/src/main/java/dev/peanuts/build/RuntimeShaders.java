@@ -110,6 +110,7 @@ final class RuntimeShaders {
         try {
             p.on(0, "Finishing graphics setup");
             Intent i = ShaderCapture.intent(c, titleId, game, pack, dir, save, captureKeys(c, titleId));
+            long began = System.currentTimeMillis();
             try {
                 c.startActivity(i);
             } catch (RuntimeException e) {
@@ -123,6 +124,10 @@ final class RuntimeShaders {
                 boolean alive = gameAlive();
                 seen |= alive;
                 if (have >= need) { p.on(100, "Finishing graphics setup"); break; }
+                // The game's side said why it cannot start, or its process was over before this look (#3400: 0.85 s after its start): neither is a start that
+                // is still to come, and waiting for one lost the reason
+                if (ShaderCapture.error(dir).isFile()) break;
+                if (!seen) seen = ended(began);
                 long t = SystemClock.elapsedRealtime() - t0;
                 if (seen && !alive) { Log.w(TAG, "capture: the game ended with " + have + " of " + need); break; }
                 if (!seen && t > START_MS) throw new IOException("Finishing graphics setup could not start the game. " + Prepare.RETRY_SHARE);
@@ -133,7 +138,7 @@ final class RuntimeShaders {
             endGame();   // also on cancellation, a start failure or timeout
         }
         File error = ShaderCapture.error(dir);
-        if (error.isFile()) throw new IOException("Finishing graphics setup stopped. " + Prepare.RETRY_SHARE + "\n" + new String(Files.readAllBytes(error.toPath()), StandardCharsets.UTF_8));
+        if (error.isFile()) throw new IOException(ShaderCapture.failed(new String(Files.readAllBytes(error.toPath()), StandardCharsets.UTF_8)));
         return captured(dir) >= need;
     }
 
@@ -160,6 +165,20 @@ final class RuntimeShaders {
         } catch (JSONException e) {
             throw new IOException("Finishing graphics setup could not go on with the build. " + Prepare.RETRY_SHARE + "\njob.json cannot be reset: " + e.getMessage());
         }
+    }
+
+    /** Whether a ":game" process has ended since the wall-clock time from, by Android's own records; its end goes to the log */
+    private boolean ended(long from) {
+        try {
+            ActivityManager am = c.getSystemService(ActivityManager.class);
+            if (am != null) for (android.app.ApplicationExitInfo e : am.getHistoricalProcessExitReasons(c.getPackageName(), 0, 16)) {
+                if (e.getTimestamp() < from) break;   // Android returns the newest end first
+                if (!(c.getPackageName() + ":game").equals(e.getProcessName())) continue;
+                Log.w(TAG, "capture: the game's process ended at once (" + BuildLogBundle.reason(e.getReason()) + ", status " + e.getStatus() + ")");
+                return true;
+            }
+        } catch (RuntimeException e) { Log.w(TAG, "capture: Android's record of the game's end: " + e); }
+        return false;
     }
 
     private boolean gameAlive() {

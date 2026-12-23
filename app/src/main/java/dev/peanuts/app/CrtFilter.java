@@ -1,9 +1,6 @@
 package dev.peanuts.app;
 
 import android.content.Context;
-import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 
 import java.io.File;
 import java.io.FileWriter;
@@ -48,20 +45,5 @@ final class CrtFilter {
         try (FileWriter w = new FileWriter(new File(ext, "ctl.txt"), true)) {
             w.write("env " + line(c, titleId) + "\n");
         } catch (IOException e) { Native.note("[RED] CRT filter: the setting could not be sent to the game (" + e.getMessage() + "); it applies at the next start"); }
-    }
-
-    /** The in-game panel's rows (Display tab, under its "CRT filter" heading): one choice, applied at once and kept for this game */
-    static void rows(Context c, LinearLayout box, String titleId) {
-        RadioGroup g = new RadioGroup(c);
-        for (int i = 0; i < MODES.length; i++) { RadioButton b = new RadioButton(c); b.setText(MODES[i]); b.setId(3400 + i); g.addView(b); if (i == mode(c, titleId)) b.setChecked(true); }
-        g.setOnCheckedChangeListener((gr, id) -> mode(c, titleId, id - 3400));
-        box.addView(g);
-        if (dev.peanuts.companion.CompanionCrt.supported()) {   // the bottom screen's companion page, live (dev.peanuts.companion.CompanionPage follows it)
-            android.widget.CheckBox b = new android.widget.CheckBox(c);
-            b.setText("Also on the bottom screen (the companion)");
-            b.setChecked(bottom(c));
-            b.setOnCheckedChangeListener((v, on) -> bottom(c, on));
-            box.addView(b);
-        }
     }
 }

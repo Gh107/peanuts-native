@@ -32,7 +32,7 @@ public interface BuildListener {
     /** Prepare stopped because shaders come from files the import does not have and no add-on content (DLC) was imported ({@link AutoRelax}): the card offers
      *  "Import again with DLC" (or where to set the DLC folder) and "Try anyway"; nothing is relaxed for the player here */
     String ADDON_MISSING = "addon_missing";
-    /** A compressed game file (.nsz, .xcz) that does not check out: damaged, cut off, not the player's keys, or compressed with settings the importer cannot
+    /** A game file the importer cannot read, whatever the Retry: damaged, cut off, no dump, without its ticket, or compressed with settings the importer cannot
      *  read ({@link Compressed#failure}, whose words say what to do): the card opens the sheet, with nothing added to the message */
     String FILE_DAMAGED = "file_damaged";
     /** the game plays only from another version than the one built (a guest Vulkan game: PrepareText.CAUSE_GUEST_VULKAN, #2184), so a Retry stops the

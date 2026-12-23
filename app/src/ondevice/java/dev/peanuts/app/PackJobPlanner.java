@@ -70,12 +70,21 @@ final class PackJobPlanner {
         final String cardDetail;
         final boolean noRetry;
         final String returnMessage;
+        /** Parts of the game file without data, and the first one's file: the card is PrepareText.blocksEmpty's then (cardMessage null). */
+        final int emptyParts;
+        final String firstEmpty;
 
         SplitUnreadSummary(String cardMessage, String cardDetail, boolean noRetry, String returnMessage) {
+            this(cardMessage, cardDetail, noRetry, returnMessage, 0, null);
+        }
+
+        SplitUnreadSummary(String cardMessage, String cardDetail, boolean noRetry, String returnMessage, int emptyParts, String firstEmpty) {
             this.cardMessage = cardMessage;
             this.cardDetail = cardDetail;
             this.noRetry = noRetry;
             this.returnMessage = returnMessage;
+            this.emptyParts = emptyParts;
+            this.firstEmpty = firstEmpty;
         }
     }
 
@@ -321,15 +330,6 @@ final class PackJobPlanner {
 
     // ---- Table parsing, log parsing, progress formatting, and summary helpers ----
 
-    /** Extracts non-comment TSV rows from UTF-8 file bytes. */
-    static List<String> tableRows(byte[] tsvBytes) {
-        List<String> out = new ArrayList<>();
-        for (String l : new String(tsvBytes, StandardCharsets.UTF_8).split("\n")) {
-            if (!l.startsWith("#")) out.add(l);
-        }
-        return out;
-    }
-
     /** Parses `unreadable: <file>: <reason>` lines after the last `== ` header in {@code log}. */
     static List<String> splitSkipped(File log, Consumer<String> onWarn) {
         List<String> out = new ArrayList<>();
@@ -452,6 +452,7 @@ final class PackJobPlanner {
             List<String> skipped,
             String jobName,
             String retryShare,
+            String damagedMark,
             File splitLog,
             File rewriteLog,
             String pluralCountFormatted) {
@@ -475,6 +476,18 @@ final class PackJobPlanner {
                     false,
                     "the rewrite beside the split failed, so the game's own decoder could not unpack " + skipped.size() + (skipped.size() == 1 ? " file" : " files") + " of " + jobName
                             + " (" + rw + "): see rewrite.log, not the dump's fault");
+        }
+        // compressed blocks that are empty in the game file: the file, not the format (GitHub #2706)
+        List<String> empty = new ArrayList<>();
+        for (String w : skipped) if (w.contains(damagedMark)) empty.add(w);
+        if (!empty.isEmpty()) {
+            return new SplitUnreadSummary(
+                    null,
+                    "Not read: " + String.join("\n", skipped) + "\n" + logLine,
+                    true,
+                    "the game file is damaged: " + empty.size() + " of the parts the split read have no data (first: " + empty.get(0) + "). Copy or dump the game again, then import it again",
+                    empty.size(),
+                    empty.get(0).substring(0, empty.get(0).indexOf(damagedMark)));
         }
         String dec = null;
         for (String w : skipped) if (w.contains("own decoder") || w.contains("host failed on a")) { dec = w; break; }

@@ -109,7 +109,7 @@ public final class BottomPanel extends Presentation {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         Themes.apply(getContext());   // the chosen theme: a presentation's context starts from the display's, not the activity's
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);   // the controller stays on top
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);   // the controller stays on top; a keyboard goes over this window (CompanionPage)
         getWindow().setDecorFitsSystemWindows(false);                            // no black band for system bars
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(PUi.col(getContext(), R.color.pn_bg)));
         Context c = getContext();

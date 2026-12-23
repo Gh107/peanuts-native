@@ -35,26 +35,36 @@ final class GameCapture {
         return src.intersect(0, 0, frame.width(), frame.height()) && src.width() > 0 && src.height() > 0 ? src : null;
     }
 
-    static void take(Activity a, SurfaceView surface, Rect picture, String name) {
+    static void take(Activity a, SurfaceView surface, Rect picture, String name, java.util.function.Consumer<Boolean> told) {
         Rect src = busy ? null : source(surface, picture);
-        if (src == null) return;
+        if (src == null) { if (told != null) told.accept(false); return; }
         busy = true;
         Bitmap bmp = Bitmap.createBitmap(src.width(), src.height(), Bitmap.Config.ARGB_8888);
         Handler ui = new Handler(Looper.getMainLooper());
         try {
             PixelCopy.request(surface, src, bmp, result -> {
-                if (result != PixelCopy.SUCCESS) { busy = false; bmp.recycle(); Native.note("capture: PixelCopy failed (" + result + ")"); done(a, false); return; }
+                if (result != PixelCopy.SUCCESS) { busy = false; bmp.recycle(); Native.note("capture: PixelCopy failed (" + result + ")"); done(a, false, told); return; }
                 new Thread(() -> {   // the PNG off the main thread
                     boolean ok = save(a, bmp, name);
                     bmp.recycle();
-                    ui.post(() -> { busy = false; done(a, ok); });
+                    ui.post(() -> { busy = false; done(a, ok, told); });
                 }, "capture").start();
             }, ui);
         } catch (IllegalArgumentException e) {   // the surface went away between the check and the copy
             busy = false; bmp.recycle();
             Native.note("capture: not taken: " + e);
-            done(a, false);
+            done(a, false, told);
         }
+    }
+
+    /** The game's picture as it is now, at most side pixels on its longest side, to a callback on the UI thread; null when it cannot be copied */
+    static void look(SurfaceView surface, Rect picture, int side, java.util.function.Consumer<Bitmap> to) {
+        Rect src = source(surface, picture);
+        if (src == null) { to.accept(null); return; }
+        float k = Math.min(1f, side / (float) Math.max(src.width(), src.height()));
+        Bitmap bmp = Bitmap.createBitmap(Math.max(1, Math.round(src.width() * k)), Math.max(1, Math.round(src.height() * k)), Bitmap.Config.ARGB_8888);
+        try { PixelCopy.request(surface, src, bmp, result -> to.accept(result == PixelCopy.SUCCESS ? bmp : null), new Handler(Looper.getMainLooper())); }
+        catch (IllegalArgumentException e) { to.accept(null); }   // the surface went away between the check and the copy
     }
 
     /** The game's picture as it is now, at most EditorBackdrop.MAX_SIDE on its longest side, kept as the game's frame for the layout editor; nothing when it
@@ -73,6 +83,11 @@ final class GameCapture {
         } catch (IllegalArgumentException e) {   // the surface went away between the check and the copy
             bmp.recycle();
         }
+    }
+
+    /** b into Pictures/Peanuts, off the UI thread; told on it */
+    static void keep(Activity a, Bitmap b, String name, java.util.function.Consumer<Boolean> told) {
+        new Thread(() -> { boolean ok = save(a, b, name); a.runOnUiThread(() -> told.accept(ok)); }, "capture").start();
     }
 
     private static boolean save(Activity a, Bitmap bmp, String name) {
@@ -100,7 +115,8 @@ final class GameCapture {
         }
     }
 
-    private static void done(Activity a, boolean ok) {
+    private static void done(Activity a, boolean ok, java.util.function.Consumer<Boolean> told) {
+        if (told != null) { told.accept(ok); return; }   // the menu's row says it
         dev.peanuts.ui.Toasts.makeText(a, ok ? "Picture saved" : "The picture was not saved. Try again.", Toast.LENGTH_SHORT).show();   // the theme's note, as every screen
     }
 }

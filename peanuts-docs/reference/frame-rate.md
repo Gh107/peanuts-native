@@ -37,6 +37,13 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Resolved: movies interrupted thermal recovery, and acquire/present callers raced.** The cap getter short-circuited thermal sampling while a movie or a 30 fps target applied. A serious interval during a movie could leave an earlier calm timer intact and release the cap too soon; cooling during a movie instead added another 30 s hold after playback. Thermal sampling now runs independently of those caps, with a mutex protecting the sample, cached result and recovery timer across acquire/present threads.
 - **Check:** `cargo test --manifest-path crates/Cargo.toml -p rt-scheduler heat_` drives the cap with a controlled clock and thermal source: serious/critical, recovery interrupted by heat, cooling and heating during movies or a 30 fps target, one-second sampling, and disabled/inactive caps. No new device gameplay run or on-device recovery observation is claimed.
 
+### Stats say Cool when Android supplies no thermal headroom
+
+- **Symptom:** the stats page says Cool when the device reports thermal status 0 and no headroom, even during a session with reduced GPU clocks.
+- **Cause:** some Android devices report nominal status without valid thermal telemetry. The stats page classified that pair of readings as Cool. Its GPU tile only showed the current clock, which rises and falls with demand.
+- **Fix:** require a valid headroom reading before showing Cool from nominal status alone. Show the current GPU clock and kernel ceiling together when both are readable. The ceiling can also reflect a performance mode. Android's thermal API still controls the profile's opt-in thermal frame cap and must report severe or above for it to engage.
+- **Found on:** AYN Thor, Android 13, in [#3225](https://github.com/igawa6/peanuts-native/issues/3225). Applies to every game on Android.
+
 ### Movies hold 30 fps under the frame step
 
 - **Symptom:** in a game the host steps at 60 fps (`FRAME_STEP`), a prerendered movie plays at twice its speed, its sound falls behind, and the frame counter shows 60 during it. The log has `[movie]` lines with pictures 33 ms apart (`time 0 / 33000 / 67000 µs`) and no `frame step cap 60 → 30` at the movie.

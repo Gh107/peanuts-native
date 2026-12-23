@@ -985,6 +985,10 @@ public final class BuildService extends Service {
                     throw new CompressedDumpFallback(why);
                 }
                 if (BuildWatch.full(why)) throw new BuildListener.Failure("Not enough free space to extract " + name + "'s code. Free up some space, then tap Retry.\n" + why, BuildListener.OUT_OF_SPACE);
+                // the file or the keys are what stopped it: the .nup import's cards (a stopped extract leaves what was there before)
+                String unread = Compressed.failure(why, name, true), needsKey = unread == null ? Compressed.keys(why, name, true) : null;
+                if (unread != null) throw new BuildListener.Failure(unread, BuildListener.FILE_DAMAGED);
+                if (needsKey != null) throw new BuildListener.Failure(needsKey, BuildListener.OTHER);
                 throw new IOException("Direct NSP/XCI setup failed: " + why);
             }
             if (r.update != null) {
@@ -1120,6 +1124,8 @@ public final class BuildService extends Service {
                 if (damaged != null) throw new BuildListener.Failure(damaged + (deleted ? kept : ""), BuildListener.FILE_DAMAGED);
                 String missingKey = Compressed.keys(why, name, !deleted);
                 if (missingKey != null) throw new BuildListener.Failure(missingKey + (deleted ? kept : ""), BuildListener.OTHER);
+                String otherUpdate = Compressed.notItsUpdate(why, name, !deleted);
+                if (otherUpdate != null) throw new BuildListener.Failure(otherUpdate + (deleted ? kept : ""), BuildListener.OTHER);
                 throw new IOException("The import stopped." + (again ? kept : "") + " " + Prepare.RETRY_SHARE);
             }
             // A pack made from the file this import replaces (Import again, or inputs newer than the .nup) was made from other game files: marked before the
@@ -1279,7 +1285,17 @@ public final class BuildService extends Service {
         File root = companionRoot(pack, dumpWork(r, pack));
         log("companion " + r.companionPackage + " for " + r.titleId + " into " + root);
         progress("companion", percent.at(BuildPercent.COMPANION, 0, SystemClock.elapsedRealtime()), "Looking up the dual-screen companion");
-        Companions.Item item = Companions.find(Companions.fetch(), r.titleId);
+        List<Companions.Item> catalog;
+        try { catalog = Companions.fetch(); }
+        catch (IOException e) {
+            if (cancelled) throw e;
+            // #2812: no list (no internet, GitHub busy), but the companion is installed: the build is whole, only a newer version was not looked for
+            String there = Companions.installedOr(root, r.companionPackage, e);
+            log("companion: " + Companions.label(r.companionPackage, there) + " installed already; not checked for a newer version: " + String.valueOf(e.getMessage()).replace('\n', ' '));
+            progress("companion", percent.finish(BuildPercent.COMPANION, SystemClock.elapsedRealtime()), name + "'s dual-screen companion is installed already, version " + there + " (not checked for a newer one)");
+            return;
+        }
+        Companions.Item item = Companions.find(catalog, r.titleId);
         if (item == null) throw new BuildListener.Failure("No dual-screen companion is available for " + name + " now. The game is ready to play without one.", BuildListener.OTHER);
         String have = Companions.installedVersion(root, item.packageName);
         if (have != null && Companions.compareVersions(have, item.version) >= 0) { log("companion: " + Companions.label(item.packageName, have) + " installed already"); progress("companion", percent.finish(BuildPercent.COMPANION, SystemClock.elapsedRealtime()), name + "'s dual-screen companion is installed already, version " + have); return; }

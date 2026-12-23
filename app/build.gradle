@@ -803,6 +803,7 @@ if (nxPackEngine == 'native') {
             include 'scripts/pack_android.py', 'scripts/pack_dump.py', 'scripts/dump_layout.py', 'scripts/nsp_extract.py', 'scripts/nup_meta.py', 'scripts/log_digest.py', 'scripts/packer_env.py', 'packer/*.py', 'games/*.py', 'engine/gfx/nvn/*.h'
             include 'engine/peanuts/profile/mod_memory.tsv'   // a modded variant's memory numbers, read by gen_runtime_profile.py
             include 'engine/peanuts/profile/gen_runtime_profile.py'   // a build with a code mod that adds a module writes its own profile.bin with it (pack_android.py --modules); without the file every such build stopped at "Rewriting the game's code"
+            include 'peanuts-docs/reference/env_switches.tsv', 'peanuts-docs/reference/env_gates_retired.tsv'   // default-gate epoch tables read by gen_runtime_profile.py for --own-profile (.pnk kits with baseline >= 1)
             include 'engine/peanuts/nsp_romfs.py'   // direct NSP/XCI RomFS reader for romfs.py (NSP Direct Stage 2)
             include 'engine/peanuts/reuse/*.py', 'engine/peanuts/reuse/equiv.tsv'   // the shaders step's wrapper that keeps the older library's unchanged shaders (shader_reuse.py, issue #120)
             include 'engine/peanuts/mods/*.py'   // the shaders a files mod brings (mod_shaders.py, dev.peanuts.mods.ModShaders)

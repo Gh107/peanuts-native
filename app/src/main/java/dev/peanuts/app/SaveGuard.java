@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.stream.Stream;
 
 /**
- * Save guard (beta; the quick menu's Peanuts tab): a backup each time the game saves, for a game whose own saving is not stable yet. The host writes a save
+ * Save guard (the quick menu's Peanuts tab, Save timeline): a backup each time the game saves, for a game whose own saving is not stable yet. The host writes a save
  * only at the game's Commit, by a swap journalled beside the save (SaveStore.pending: the .pend markers and the set file, named after the save), so a change
  * in the save's parent folder to a name that starts with the save's is a save. QUIET_MS after the last such change (and at least MIN_GAP_MS after the last
  * guard backup, for a game that saves every few seconds) the save is copied as the game menu's Back up the save copies it (SaveStore.backupRunning, under this
@@ -42,6 +42,8 @@ final class SaveGuard {
     private static String problem;
     private static Activity act;
     private static Runnable changed;
+    private static android.graphics.Bitmap shot;   // the game when it saved, for the Save timeline (SaveBack)
+    private static long shotAt;
 
     static boolean on(Context c, String titleId) { return c.getSharedPreferences("peanuts_panel", Context.MODE_PRIVATE).getBoolean("guard_" + titleId, false); }
 
@@ -86,6 +88,10 @@ final class SaveGuard {
     /** The game wrote its save: a backup once it has been quiet for QUIET_MS, and not sooner than MIN_GAP_MS after the last one */
     private static void saved() {
         if (watch == null) return;
+        if (SystemClock.elapsedRealtime() - shotAt > 1000 && act instanceof GameActivity) {   // one save is several changes in the folder
+            shotAt = SystemClock.elapsedRealtime();
+            ((GameActivity) act).look(SaveBack.PICTURE_SIDE, b -> { if (b != null) shot = b; });
+        }
         UI.removeCallbacks(BACKUP);
         long wait = lastAt == 0 ? QUIET_MS : Math.max(QUIET_MS, lastAt + MIN_GAP_MS - SystemClock.elapsedRealtime());
         UI.postDelayed(BACKUP, wait);
@@ -98,6 +104,9 @@ final class SaveGuard {
         if (InGamePanel.backingUp) { UI.postDelayed(SaveGuard.BACKUP, QUIET_MS); return; }   // the game menu's backup runs: after it
         InGamePanel.backingUp = true;
         File to = SaveUi.target(a, InGamePanel.game(a));
+        String id = String.valueOf(a.getIntent().getStringExtra("title_id"));
+        android.graphics.Bitmap picture = shot;
+        shot = null;
         new Thread(() -> {
             SaveStore.Backup b = null;
             String err = null, why = null;
@@ -117,7 +126,8 @@ final class SaveGuard {
                 if (b == null) why = err != null && err.contains("changed while") ? "the game kept saving while it was copied. It is tried again at its next save." : "the save was only read, never changed.";
             }
             if (b != null) {
-                prune(to);
+                SaveBack.picture(a, id, b.name, picture);
+                for (String gone : prune(to, SaveBack.kept(a, id))) SaveBack.forget(a, id, gone);
                 Native.note("save guard: the game saved, backed up (" + b.files + " files, " + b.bytes + " bytes)");
             } else {
                 Native.note("[RED] [peanuts] save guard: " + err);
@@ -152,14 +162,17 @@ final class SaveGuard {
         return -1;
     }
 
-    /** The newest KEEP guard backups stay; older guard backups go (the player's own backups never) */
-    static void prune(File dir) {
+    /** The newest KEEP guard backups stay; older guard backups go, their names returned (the player's own backups and those kept for good never) */
+    static List<String> prune(File dir, java.util.Set<String> kept) {
+        List<String> gone = new ArrayList<>();
         List<SaveStore.Backup> guard = new ArrayList<>();
-        for (SaveStore.Backup b : SaveStore.list(dir)) if (b.name.endsWith(SUFFIX)) guard.add(b);   // newest first
+        for (SaveStore.Backup b : SaveStore.list(dir)) if (b.name.endsWith(SUFFIX) && !kept.contains(b.name)) guard.add(b);   // newest first
         for (int i = KEEP; i < guard.size(); i++) {
             File d = guard.get(i).dir;
             SaveStore.deleteTree(d);
             new File(d.getParentFile(), d.getName() + SaveStore.MANIFEST).delete();
+            gone.add(d.getName());
         }
+        return gone;
     }
 }

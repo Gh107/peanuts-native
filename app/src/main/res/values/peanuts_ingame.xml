@@ -20,6 +20,34 @@
         <item name="pnSolidBase">#FFE8EAED</item>
         <item name="pnSolidAccent">#FFFFD54F</item>
     </style>
+    <!-- The line icons (drawable/pi_*.xml) in the in-game menus and their dialogs: the panel's text colour with banana yellow, whatever the app's theme is -->
+    <style name="PeanutsIconMenu">
+        <item name="pnIconInk">#FFE8EAED</item>
+        <item name="pnIconKernel">#FFFFD54F</item>
+    </style>
+    <!-- A dialog over the game (dev.peanuts.ingame.Pop): the menu's grey with round corners, in the middle of the screen -->
+    <style name="Theme.Peanuts.Dialog.Game" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#FFFFD54F</item>
+        <item name="android:colorControlActivated">#FFFFD54F</item>
+        <item name="android:colorBackground">#FF2D2E31</item>
+        <item name="android:textColor">#FFE8EAED</item>
+        <item name="android:textColorPrimary">#FFE8EAED</item>
+        <item name="android:textColorSecondary">#FFB0B3B8</item>
+        <item name="android:textColorAlertDialogListItem">#FFE8EAED</item>
+        <item name="android:windowBackground">@drawable/pn_dialog_game</item>
+        <item name="android:backgroundDimAmount">0.62</item>
+        <item name="android:buttonBarButtonStyle">@style/PeanutsGameDialogButton</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+    <style name="PeanutsGameDialogButton" parent="android:Widget.Material.Button.Borderless.Colored">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+    <style name="PeanutsPop">
+        <item name="android:windowEnterAnimation">@anim/peanuts_pop_in</item>
+        <item name="android:windowExitAnimation">@anim/peanuts_pop_out</item>
+    </style>
     <!-- The game page's Cheats row (upstream's strings.xml): the cheats are the quick menu's Cheats tab now (InGamePanel) -->
     <string name="cheats_on">Cheat list in the quick menu (Cheats tab). Cheated values are stored when the game saves</string>
 </resources>

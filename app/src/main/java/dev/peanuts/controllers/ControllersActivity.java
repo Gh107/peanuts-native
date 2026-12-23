@@ -107,6 +107,7 @@ public final class ControllersActivity extends Activity implements InputManager.
     private long settleUntil;
     private final Map<Integer, Long> downAt = new HashMap<>();
     private long quitDown;
+    private final BackAsMinus minus = new BackAsMinus();
     private final Set<Integer> pageDown = new HashSet<>();   // keys that went down on the page: only their release acts (not one held over from the set-up); in Test every button, the keys held
     private TextView testLine;     // Test every button: what was pressed last
     private TextView statusText;
@@ -1271,9 +1272,11 @@ public final class ControllersActivity extends Activity implements InputManager.
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         InputDevice d = active();
         boolean mine = d != null && e.getDeviceId() == d.getId();
+        KeyEvent pad = mine ? minus.key(e, true) : e;   // a controller without a Select button has its − on Back (#2983)
+        if (mine) for (PadView v : views) v.key(pad);
+        if (mode == TEST || mode == WIZARD || mode == DONE || mode == BUTTONS && capture != null) e = pad;   // a button is asked for; else its Back goes back
         int code = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN, first = down && e.getRepeatCount() == 0;
-        if (mine) for (PadView v : views) v.key(e);
         if (mode == TEST) {   // every press of the shown controller only lights up; + and − held together leave
             if (!mine) return code == KeyEvent.KEYCODE_BACK ? super.dispatchKeyEvent(e) : true;   // the system's Back (a gesture) still leaves
             if ((e.getFlags() & KeyEvent.FLAG_FALLBACK) != 0) return true;

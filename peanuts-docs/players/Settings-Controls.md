@@ -144,7 +144,7 @@ Settings, **Screens**, **Arrange screens**. Where the game sits on a screen of a
 - **What to expect:** which side is which depends on the device: if the game is upside down for your setup, pick the other fixed side. A foldable's inner screen and an external display keep their own orientation whatever the choice.
 
 ## Controller: in-game panel
-- **What it does:** how a controller opens the in-game menus: **Home, or hold - and + (half a second)** (default), **Home button only**, **Hold - and + only (half a second)**, or **Off**. Home pressed (or - and + held) opens the game menu, Home held the quick menu ([The in-game menus](Side-Panel-In-Game.md)). On the AYN Thor, whose Home goes to Android, the controller's Back does the same. In the menus the D-pad or left stick moves the focus, A presses, B goes back.
+- **What it does:** how a controller opens the in-game menus: **Home, or hold - and + (half a second)** (default), **Home button only**, **Hold - and + only (half a second)**, or **Off**. Home pressed (or - and + held) opens the game menu, Home held the quick menu ([The in-game menus](Side-Panel-In-Game.md)). On the AYN Thor, whose Home goes to Android, the controller's Back does the same. On a controller without a Select button (a Logitech F310) Back is the game's -, so Home, or - and + held, opens the menus there. In the menus the D-pad or left stick moves the focus, A presses, B goes back.
 - **What to expect:** while a menu is open no controller input reaches the game, and every button the game holds is released when it opens. <!-- in-game menus -->
 
 ## Quick menu button

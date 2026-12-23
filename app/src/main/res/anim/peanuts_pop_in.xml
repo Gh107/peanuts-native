@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A dialog over the game comes in: up a little, growing past its size and back -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:duration="240">
+    <alpha android:fromAlpha="0" android:toAlpha="1" android:duration="140" />
+    <scale android:fromXScale="0.92" android:toXScale="1" android:fromYScale="0.92" android:toYScale="1" android:pivotX="50%" android:pivotY="50%"
+        android:interpolator="@anim/peanuts_pop_ease" />
+    <translate android:fromYDelta="3%" android:toYDelta="0" android:interpolator="@android:interpolator/fast_out_slow_in" />
+</set>

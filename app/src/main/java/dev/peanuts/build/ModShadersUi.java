@@ -76,6 +76,7 @@ public final class ModShadersUi {
                     try { if (service[0] != null) service[0].send(Message.obtain(null, 8)); } catch (RemoteException e) { /* the packer is gone: its answer ends the wait */ }   // PackService.MSG_MOD_SHADERS_STOP
                 }).create();
 
+        Runnable[] resume = {then};
         ServiceConnection[] conn = new ServiceConnection[1];
         // the end, once: the dialog goes, the binding goes, the caller goes on
         java.util.function.BiConsumer<Integer, String> end = (code, line) -> {
@@ -88,7 +89,7 @@ public final class ModShadersUi {
             else Log.w(TAG, "mod shaders: " + titleId + ": not translated (" + (code == ModShaders.BUSY ? "the packer is busy" : code == ModShaders.STOPPED ? "stopped" : "error, code " + code)
                     + "): " + line + "; the game goes on without them (log " + log + ")");
             if (code != ModShaders.DONE && code != ModShaders.BUSY && code != ModShaders.STOPPED) failed.addAll(ask);
-            if (then != null) then.run();
+            if (resume[0] != null) resume[0].run();
         };
         Messenger reply = new Messenger(new Handler(Looper.getMainLooper(), m -> {
             if (m.what != 7) return false;   // PackService.MSG_MOD_SHADERS_DONE
@@ -118,6 +119,7 @@ public final class ModShadersUi {
             return false;
         }
         running = true;
+        if (play) resume[0] = dev.peanuts.ctl.Ctl.deferPlay(then);
         wait.show();
         long t0 = System.currentTimeMillis();
         Runnable poll = new Runnable() {

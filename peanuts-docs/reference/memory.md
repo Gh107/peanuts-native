@@ -444,6 +444,14 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Check:** `packer/tests/test_split_stream.py`. Pokopia's split of update 655360 from a `.nup` on the Mac, J=1: before 109 s, peak footprint 15.49 GB (max RSS 7.49 GB); after, a full package 69 s, 6.41 GB (byte-identical tables and package); with `DM_SPLIT_SELECTED=1` 72 s, 0.91 GB footprint (max RSS 2.80 GB, mostly the files' mapped pages), identical tables, 8,161 records byte-identical to the full package's and 123,265 empty ones (a 206 MB package instead of 4.3 GB).
 - **Found on:** [Pokémon Pokopia](../../games/0400A3A01EE4C000/README.md#android) (GitHub issues #33, #39, #68 and two discussions).
 
+### Comparing large shader maps runs out of Java heap (Android)
+
+- **Symptom:** Prepare finishes the split and the pack process stops before translation. Android reports `OutOfMemoryError` in `String.split` from `PackService.tableRows`.
+- **Cause:** `splitMatchesProfile` kept both maps as lists of strings, plus the bytes and text being split. Two maps of 104,058,780 bytes each exhausted the 512 MiB Java heap.
+- **Fix:** `ShaderLibs.sameMapRows` reads one row from each map at a time. It skips comment lines and checks every other row in order, as `shader_split.py` does in `tables_data`. A difference still goes through the checks for optional and runtime shaders.
+- **Check:** `packer/tests/test_android_shader_delta.py` covers comments, line endings, changed and missing rows and row order. The same two maps matched with a 32 MiB heap on the JVM.
+- **Found on:** Overcooked! All You Can Eat 1.0.12 on AYN Thor, [#2637](https://github.com/igawa6/peanuts-native/issues/2637).
+
 ### A null-pool buffer from a game heap that ran out
 
 - **Symptom:** a null-pool buffer even with virtual pools working ([Virtual memory pools mapped onto one physical pool](nvn-objects.md#virtual-memory-pools-mapped-onto-one-physical-pool)).

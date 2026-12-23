@@ -1748,6 +1748,14 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 - **Fix:** 0x97 → `VK_FORMAT_A1R5G5B5_UNORM_PACK16` (a core format; the texel size table already has 2 bytes for 0x95-0x98). BGR5 (0x96) and A1BGR5 (0x98) stay unmapped until a game uses them.
 - **Found on:** [NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS](../../games/01005A20190A6000/README.md) (1.70): one 512x512 BGR5A1 texture, the diffuse of Sage of the Six Paths Naruto's costume, read by fragment `c33de2d38178c8b4` (`nuccMaterial_nx.nsh`), whose alpha test (`diffuse.a * colour.a <= threshold` → discard) removed the body in fights; at the character select the costume was flat black.
 
+### Most textures are missing or black on a GPU without BC formats (Android)
+
+- **Symptom:** the game runs, with black or missing pictures and models, on a phone the readiness check calls ready. The log has `[RED] vk: NVN format 0x42 has no Vulkan format on this device (VkFormat 133)`, and the same for 0x44, 0x46, 0x48, 0x49, 0x4b and 0x4d (VkFormat 133 to 145), then `it reads as unbound` for each texture.
+- **Cause:** those are the BC formats (here BC1, BC3, BC4, BC5 and BC7), and this GPU's driver reports `textureCompressionBC` off. The app of that report sampled such textures as they are and never decoded them, and no row of the readiness check asked for the feature: the profiles that did were removed.
+- **Fix:** the host asks for each BC format by itself and decodes a texture in one the GPU lacks on the CPU when it is uploaded (`crates/rt-texture/src/bcn.rs`, [Per-format `bcn_native_mask` probing](../development/core/gpu-hal.md#per-format-bcn_native_mask-probing-and-the-software-decoder)). The readiness check asks for the feature whatever the game (`Readiness.HOST`, degraded: the game starts), so the report and the log's `[readiness]` line say WARN and name it.
+- **Check:** `packer/tests/test_android_readiness.py`, `cargo test -p rt-texture`. Not run on a PowerVR phone.
+- **Found on:** a PowerVR BXM-8-256 (driver 25.1), GitHub issues #3330 (INAZUMA ELEVEN: Victory Road) and #3365 (Breath of the Wild), app 0.2.2.1. Applies to every game with BC textures.
+
 ### Effects in 32x32 cells on Qualcomm's driver: a draw that writes no colour gets wrong pixel shader inputs
 
 - **Symptom:** on Qualcomm's own Vulkan driver only, effects (smoke, dust, the flash of a big jutsu) show 32x32 cells: grey squares and square holes on a grid that moves with nothing in the scene; with Turnip the same effects are whole. A dump of the half-size depth the effects test against (`DM_VK_IMG_DUMP`) shows 16x16 blocks, many of them one value each. Skipping the pixel shader that writes that depth (`DM_VK_SKIP_FS`) removes the cells.

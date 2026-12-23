@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Peanuts icon, written by scripts/icons.py. Change it there and run the script, not here. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M9.2 6.1 17.9 9.3A1.8 1.8 0 0 1 19 11.6L17.3 16.2A1.8 1.8 0 0 1 15 17.3L6.3 14.1A1.8 1.8 0 0 1 5.2 11.800L6.900 7.200A1.8 1.8 0 0 1 9.2 6.100Z" android:strokeColor="?attr/pnIconInk" android:strokeWidth="1.75"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+    <path android:pathData="M10.3 11.7a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0Z" android:fillColor="?attr/pnIconKernel"/>
+    <path android:pathData="M2.800 7.500A10 10 0 0 1 5.600 3.900M21.200 16A10 10 0 0 1 18.400 19.600" android:strokeColor="?attr/pnIconInk" android:strokeWidth="1.75"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+</vector>

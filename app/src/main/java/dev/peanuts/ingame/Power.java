@@ -22,6 +22,8 @@ public final class Power {
     public interface Caps {
         int[] live();
         int current();
+        /** The rate the game is held to now, 0 its own: a chosen 120 is 60 on a 60 Hz screen, 45 is 30 in a game that takes whole frames only */
+        int running();
         void set(int fps, boolean keep);
     }
 
@@ -94,6 +96,9 @@ public final class Power {
         if (v >= 0) caps.set(v, false);
     }
 
+    /** The frame rate cap in effect: 0 the game's own rate, -1 unknown */
+    static int cap() { return caps == null ? -1 : caps.running(); }
+
     /** One line for the tab: the power now, the time left, and the cap Peanuts holds */
     public static String line(Context c) {
         float w = Session.watts();
@@ -109,7 +114,7 @@ public final class Power {
             if (l <= 0) s.append(s.length() > 0 ? " " : "").append("The time to play for is over; the cap stays at ").append(at).append('.');
             else s.append(s.length() > 0 ? " " : "").append("To last another ").append(dev.peanuts.ui.GameStats.duration((int) Math.ceil(l / 60_000.0))).append(", Peanuts holds ").append(at).append('.');
         } else if (cur >= 0) {
-            s.append(s.length() > 0 ? " " : "").append("Frame rate cap: ").append(at).append('.');
+            s.append(s.length() > 0 ? " " : "").append("Frame rate limit: ").append(at).append('.');
         }
         return s.toString();
     }

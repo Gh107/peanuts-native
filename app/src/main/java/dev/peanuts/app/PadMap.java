@@ -105,12 +105,18 @@ final class PadMap {
         return own ? s : "As in Settings: " + (s.equals("Default") ? "no buttons moved" : s);
     }
 
+    /** How many buttons a spec moves from the default */
+    static int moved(String spec) { return parse(spec, 0).moved(defaults(0)); }
+    int moved(PadMap d) {
+        int changed = 0;
+        for (int i = 0; i < SOURCES.length; i++) if (target[i] != d.target[i]) changed++;
+        return changed;
+    }
+
     /** A spec as the settings row shows it */
     static String summary(String spec) {
         if (spec == null || spec.isEmpty()) return "Default";
-        PadMap m = parse(spec, 0), d = defaults(0);
-        int changed = 0;
-        for (int i = 0; i < SOURCES.length; i++) if (m.target[i] != d.target[i]) changed++;
+        int changed = moved(spec);
         return changed == 0 ? "Custom (as the default)" : "Custom (" + changed + " button" + (changed == 1 ? "" : "s") + " moved)";
     }
 }

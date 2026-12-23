@@ -89,6 +89,7 @@ public final class ShaderUpgradeUi {
         box.group(bar);
         AlertDialog wait = PUi.sheet(a, "Updating shaders", box).setCancelable(false).create();
 
+        Runnable[] resume = {then};
         ServiceConnection[] conn = new ServiceConnection[1];
         // the end, once: the dialog goes, the binding goes, the game's launch goes on
         java.util.function.BiConsumer<Integer, String[]> end = (code, r) -> {
@@ -107,7 +108,7 @@ public final class ShaderUpgradeUi {
             } else if (code != ShaderUpgrade.UPGRADED && code != ShaderUpgrade.BUSY) {
                 for (File l : ask) failed.add(ShaderUpgrade.refusedKey(l, current));
             }
-            then.run();
+            resume[0].run();
         };
         Messenger reply = new Messenger(new Handler(Looper.getMainLooper(), m -> {
             if (m.what != 5) return false;   // PackService.MSG_UPGRADE_DONE
@@ -138,6 +139,7 @@ public final class ShaderUpgradeUi {
             return false;
         }
         running = true;
+        if (play) resume[0] = dev.peanuts.ctl.Ctl.deferPlay(then);
         wait.show();
         long t0 = System.currentTimeMillis();
         Runnable poll = new Runnable() {
