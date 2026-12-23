@@ -232,6 +232,14 @@ impl PnVkbDiagHost {
         self.live.and_then(|f| unsafe { f().as_ref() })
     }
 
+    /// `DM_NVN_TAIL_RELEASE`; where nothing sets it, what the game's profile says.
+    pub(crate) fn tail_release(&self) -> i32 {
+        match self.live().map_or(-1, |l| l.nvn_tail_release.load(Relaxed)) {
+            ..0 => self.cfg().is_some_and(|c| c.draw.tail_release).into(),
+            set => set,
+        }
+    }
+
     pub(crate) fn frame(&self) -> u64 {
         // SAFETY: a plain query.
         self.frame.map_or(0, |f| unsafe { f() })
@@ -326,16 +334,12 @@ impl PnVkbDiagHost {
             .iter()
             .filter(|(flag, _)| flags & flag != 0)
             .fold(0, |mask, (_, bit)| mask | bit);
-        let checked = self
-            .live()
-            .is_some_and(|l| l.nvn_tail_release.load(Relaxed) == 2);
-        let live = |f: fn(&PnLiveControls) -> &AtomicI32, bit| {
-            let on = self.live().is_some_and(|l| f(l).load(Relaxed) > 0);
-            if on { bit } else { 0 }
-        };
-        mask | live(|l| &l.nvn_overlap_stats, PN_VKB_DIAG_OVERLAP)
-            | live(|l| &l.nvn_tail_release, PN_VKB_DIAG_TAIL)
-            | if checked { PN_VKB_DIAG_LOOKUPS } else { 0 }
+        let overlap = self.live().map_or(0, |l| l.nvn_overlap_stats.load(Relaxed));
+        let tail = self.tail_release();
+        let bit = |on, bit| if on { bit } else { 0 };
+        mask | bit(overlap > 0, PN_VKB_DIAG_OVERLAP)
+            | bit(tail > 0, PN_VKB_DIAG_TAIL)
+            | bit(tail == 2, PN_VKB_DIAG_LOOKUPS)
     }
 }
 
@@ -554,6 +558,23 @@ mod tests {
             11,
             "no bit twice"
         );
+    }
+
+    #[test]
+    fn the_games_tail_release_gives_way_to_the_switch() {
+        let w = World::new();
+        let env = |v| w.live().apply_kv("DM_NVN_TAIL_RELEASE", v);
+        assert_eq!(w.host().tail_release(), 0);
+        w.cfg(|c| c.draw.tail_release = true);
+        assert_eq!(w.host().mask(), PN_VKB_DIAG_TAIL);
+        for (set, want) in [("0", 0), ("off", 0), ("2", 2), ("3", 3), ("", 1)] {
+            env(Some(set));
+            assert_eq!(w.host().tail_release(), want, "{set}");
+        }
+        env(Some("0"));
+        assert_eq!(w.host().mask(), 0);
+        env(None);
+        assert_eq!(w.host().tail_release(), 1, "cleared: the game's again");
     }
 
     #[test]

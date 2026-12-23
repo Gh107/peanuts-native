@@ -112,8 +112,8 @@ building tree's: a kit fix built on a 0.2.3 tree that holds nothing new still sa
   such a kit from an app that cannot read it.
 - A `profile.bin` of another schema for a game the APK has is played with the APK's own instead (`GenericProfile.plays`); for a game a kit adds, the APK has
   none, which `min_app` covers. A pack whose own `profile.bin` has another schema (a mod build's) does not start: the host says that the schema does not
-  match, until the game is built again with this app. In 0.3.0 the field of `sb_gw`, which nothing read, became `tail_declared_sizes`, so this holds for every
-  such pack an older app built.
+  match, until the game is built again with this app. In 0.3.0 the field of `sb_gw`, which nothing read, became `tail_declared_sizes`, and that of
+  `present_snap` became `tail_release`, so this holds for every such pack an older app built.
 
 ## The versions
 

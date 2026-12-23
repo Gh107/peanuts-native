@@ -33,7 +33,7 @@ int main(void) {
     printf("fps_limit=%d\n", (int)DM_GAME_FPS_LIMIT);
     printf("ue_texture_pool=%d\n", (int)DM_GAME_UE_TEXTURE_POOL);
     printf("ue_fps_cvar=%s\n", DM_GAME_UE_FPS_CVAR);
-    printf("present_snap=%d\n", (int)DM_GAME_PRESENT_SNAP);
+    printf("tail_release=%d\n", (int)DM_GAME_TAIL_RELEASE);
     printf("pso_mtl4=%d\n", (int)DM_GAME_PSO_MTL4);
     printf("enc_thread=%d\n", (int)DM_GAME_ENC_THREAD);
     printf("pad_layout=%d\n", (int)DM_GAME_PAD_LAYOUT);

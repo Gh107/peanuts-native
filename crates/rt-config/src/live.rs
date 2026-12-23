@@ -349,7 +349,8 @@ pub struct PnLiveControls {
     pub readback_log: AtomicI32,
     /// `DM_NVN_OVERLAP_STATS`: frames between two reports of what an early `nvnSyncWait` could save (`<= 0` = off, default `0`).
     pub nvn_overlap_stats: AtomicI32,
-    /// `DM_NVN_TAIL_RELEASE`: `nvnSyncWait` returns at the frame's tail (`0` = off, `1` = on, `2` = on and checked, default `0`).
+    /// `DM_NVN_TAIL_RELEASE`: `nvnSyncWait` returns at the frame's tail (`-1` = not set, as the game's profile says
+    /// (`PnDrawConfig::tail_release`), `0` = off, `1` = on, `2` = on and checked, `3` = on with poison, default `-1`).
     pub nvn_tail_release: AtomicI32,
 
     // ---- Boolean atomic controls (104 fields: 17 quick-menu + 87 Vulkan live controls) ----
@@ -776,7 +777,7 @@ impl PnLiveControls {
             pso_miss_budget_ms: AtomicI32::new(-1),
             readback_log: AtomicI32::new(0),
             nvn_overlap_stats: AtomicI32::new(0),
-            nvn_tail_release: AtomicI32::new(0),
+            nvn_tail_release: AtomicI32::new(-1),
 
             lsfg_gen_prewait: AtomicBool::new(true),
             present_frame_rate: AtomicBool::new(true),
@@ -1564,7 +1565,7 @@ impl PnLiveControls {
                 self.nvn_overlap_stats.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
             }
             "DM_NVN_TAIL_RELEASE" => {
-                self.nvn_tail_release.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
+                self.nvn_tail_release.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_GAR_MEMO" => {
                 self.gar_memo.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);

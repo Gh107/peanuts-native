@@ -4,7 +4,7 @@ vka_tbuf_sb_tb), for every game. It was the profile key sb_gw first: Hyrule Warr
 lit draws of the same submission, hung the GPU entering the save menu at 60 fps) and Fire Emblem: Three Houses (#281); no profile sets it now. The key stays
 readable (`on` only) and changes nothing; its field in profile.bin went to tail_declared_sizes. DM_VK_SB_GW=0 (env.txt, Extra environment) turns it off for a diagnostic run.
 
-Checked here: game.py's values, that no macro is left of it, tail_declared_sizes in game.py and in the runtime profile (gen_runtime_profile.py), and the stage_writes
+Checked here: game.py's values, that no macro is left of it, tail_declared_sizes and tail_release in game.py and in the runtime profile (gen_runtime_profile.py), and the stage_writes
 line cut from vka_draw.c and compiled with vka_tbuf.h over sizes, profile values and DM_VK_SB_GW set, unset and empty."""
 from pathlib import Path
 import os
@@ -26,7 +26,7 @@ TSV = ('title_id\t' + ID + '\nname\tTest\nprogram_id\t' + ID + '\nmodules\tmain\
 
 
 def header(rows=None, title=ID):
-    """(exit code, output, the lines of the two keys' macros) of game.py header: a synthetic profile with these rows, or a real one (rows None)"""
+    """(exit code, output, the lines of the keys' macros) of game.py header: a synthetic profile with these rows, or a real one (rows None)"""
     with tempfile.TemporaryDirectory() as d:
         env = dict(os.environ)
         if rows is not None:
@@ -35,19 +35,23 @@ def header(rows=None, title=ID):
             env['DM_GAMES_DIR'] = d
         out = Path(d, 'game.h')
         r = subprocess.run([sys.executable, str(GAME), 'header', title, str(out)], env=env, capture_output=True, text=True)
-        lines = [ln for ln in out.read_text().splitlines() if re.search('DM_GAME_(SB_GW|TAIL_DECLARED_SIZES)', ln)] if out.exists() else []
+        lines = [ln for ln in out.read_text().splitlines() if re.search('DM_GAME_(SB_GW|TAIL_DECLARED_SIZES|TAIL_RELEASE)', ln)] if out.exists() else []
     return r.returncode, (r.stderr + r.stdout).strip(), lines
+
+
+def macros(sizes=0, release=0): return [f'#define DM_GAME_TAIL_DECLARED_SIZES {sizes}', f'#define DM_GAME_TAIL_RELEASE {release}']
 
 
 class GameKey(unittest.TestCase):
     def test_unset_is_off(self):
-        self.assertEqual(header('')[::2], (0, ['#define DM_GAME_TAIL_DECLARED_SIZES 0']))
+        self.assertEqual(header('')[::2], (0, macros()))
 
     def test_values(self):   # sb_gw `on` still builds, and nothing is left of it
-        self.assertEqual(header('sb_gw\ton\n')[::2], (0, ['#define DM_GAME_TAIL_DECLARED_SIZES 0']))
-        self.assertEqual(header('tail_declared_sizes\ton\n')[::2], (0, ['#define DM_GAME_TAIL_DECLARED_SIZES 1']))
-        self.assertEqual(header('tail_declared_sizes\toff\n')[::2], (0, ['#define DM_GAME_TAIL_DECLARED_SIZES 0']))
-        self.assertNotEqual(header('tail_declared_sizes\t1\n')[0], 0)
+        self.assertEqual(header('sb_gw\ton\n')[::2], (0, macros()))
+        for key, on in (('tail_declared_sizes', macros(sizes=1)), ('tail_release', macros(release=1))):
+            self.assertEqual(header(f'{key}\ton\n')[::2], (0, on))
+            self.assertEqual(header(f'{key}\toff\n')[::2], (0, macros()))
+            self.assertNotEqual(header(f'{key}\t1\n')[0], 0)
 
     def test_rejected(self):   # `off` included: it would read as an opt-out that the replay does not have
         for v in ('off', '0', '1', 'yes', 'ON'):
@@ -61,16 +65,16 @@ class GameKey(unittest.TestCase):
         for t in titles:
             rc, out, lines = header(None, t)
             self.assertEqual(rc, 0, f'{t}: {out}')
-            self.assertEqual(lines, ['#define DM_GAME_TAIL_DECLARED_SIZES 0'], t)
+            self.assertEqual(lines, macros(), t)
 
 
 READ = r'''
 #include "profile_rt.h"
 #include <stdio.h>
-int main(int argc, char **argv) {   // the field at its offset in the host's own struct, from a profile.bin the generator wrote
+int main(int argc, char **argv) {   // the fields at their offsets in the host's own struct, from a profile.bin the generator wrote
     static unsigned char b[sizeof(dm_game_profile_t)]; FILE *f = fopen(argv[1], "rb");
     if (!f || fread(b, 1, sizeof b, f) != sizeof b) return 2;
-    printf("%u\n", ((const dm_game_profile_t *)b)->tail_declared_sizes); return 0;
+    const dm_game_profile_t *p = (const dm_game_profile_t *)b; printf("%u %u\n", p->tail_declared_sizes, p->tail_release); return 0;
 }
 '''
 
@@ -81,13 +85,13 @@ class RuntimeProfile(unittest.TestCase):   # the generic host's profile.bin carr
         with tempfile.TemporaryDirectory() as d:
             c = Path(d, 'read.c'); c.write_text(READ)
             subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-I', str(GEN.parent), '-o', str(Path(d, 'read')), str(c)], check=True)
-            Path(d, 'games', ID).mkdir(parents=True); (Path(d, 'games', ID) / 'game.tsv').write_text(TSV + 'tail_declared_sizes\ton\n')
+            Path(d, 'games', ID).mkdir(parents=True); (Path(d, 'games', ID) / 'game.tsv').write_text(TSV + 'tail_declared_sizes\ton\ntail_release\ton\n')
             env = dict(os.environ, DM_GAMES_DIR=str(Path(d, 'games')))
-            for title, want in ((ID, 1), ('01007EF00011E000', 0)):   # (a synthetic profile that sets the key; Breath of the Wild: no row)
+            for title, want in ((ID, '1 1'), ('01007EF00011E000', '0 0')):   # (a synthetic profile that sets the keys; Breath of the Wild: no row)
                 out = Path(d, title + '.bin')
                 subprocess.run([sys.executable, str(GEN), 'profile', title, str(out)], check=True, capture_output=True, env=env)
                 got = subprocess.run([str(Path(d, 'read')), str(out)], check=True, capture_output=True, text=True).stdout
-                self.assertEqual(int(got), want, title)
+                self.assertEqual(got.strip(), want, title)
 
 
 PROG = r'''

@@ -37,7 +37,7 @@ int main(int argc, char **argv) {
     printf("fps_limit=%d\n", (int)p->fps_limit);
     printf("ue_texture_pool=%d\n", (int)p->ue_texture_pool);
     printf("ue_fps_cvar=%s\n", p->ue_fps_cvar);
-    printf("present_snap=%d\n", (int)p->present_snap);
+    printf("tail_release=%d\n", (int)p->tail_release);
     printf("pso_mtl4=%d\n", (int)p->pso_mtl4);
     printf("enc_thread=%d\n", (int)p->enc_thread);
     printf("pad_layout=%d\n", (int)p->pad_layout);

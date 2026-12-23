@@ -64,7 +64,7 @@ typedef struct {
     uint32_t fps_limit;
     uint32_t ue_texture_pool;
     char ue_fps_cvar[32];
-    uint32_t present_snap;
+    uint32_t tail_release;   // game.tsv tail_release on: DM_NVN_TAIL_RELEASE is 1 where nothing sets it (vka_rt_config.c)
     uint32_t pso_mtl4;
     uint32_t enc_thread;
     uint32_t pad_layout;

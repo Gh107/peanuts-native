@@ -12,7 +12,7 @@ The screen before the game starts shows the settings the game supports. A settin
 
 ## Tested defaults
 
-Each game comes with the settings it was tested with: its profile in this repository says, for example, that Breath of the Wild runs with Frame buffering and Metal 4 pipelines on, because that combination held a steady 60 fps on an iPhone 17 Pro Max. Those are the defaults the settings screen shows the first time.
+Each game comes with the settings it was tested with, in its profile in this repository. Those are the defaults the settings screen shows the first time. On the iPhone, Breath of the Wild ran with Frame buffering and Metal 4 pipelines on, because that combination held a steady 60 fps on an iPhone 17 Pro Max. The iOS app is gone (2026-12-09): the profile still has the two keys, `present_snap` and `pso_mtl4`, but nothing reads `present_snap` or `DM_PRESENT_SNAP` now.
 
 When you change a setting and tap **Play**, the app keeps your choice, also when a later build of the app ships other defaults. A setting you leave at its default is not stored: it follows the defaults of the build you have, so a newer build's tested settings reach you without doing anything. **Reset to tested defaults** at the bottom sets every setting back to its default, and **Play** then forgets your choices, so the game's defaults apply again. For testing, a line in `Documents/env.txt` overrides any setting ([Settings in a file](#settings-in-a-file)).
 
@@ -81,6 +81,8 @@ A controller's vibration weaker than this stays off, and the rest is spread over
 These settings change how the app hands frames to the screen and how it prepares the GPU's work. The game's tested defaults are a good start; change them when a game stutters, runs hot, or you want less latency.
 
 ### Frame buffering
+
+This was a setting of the iOS app, and is gone with it (2026-12-09).
 
 Each finished frame is copied into a buffer of two images that the screen shows from, so the game can start its next frame at once instead of waiting for the screen to give its image back.
 
@@ -212,7 +214,7 @@ Connect a TV or monitor by cable, or start Screen Mirroring to an Apple TV or Ai
 
 ## Settings in a file
 
-A line like `DM_PRESENT_SNAP=0` in `Documents/env.txt` (in the Files app, under the app's name) sets a setting from the file: the settings screen shows it greyed out, and the file wins over your choice and the game's default. Fully close and reopen the app after editing the file. The variables:
+A line like `DM_FPS_TARGET=30` in `Documents/env.txt` (in the Files app, under the app's name) sets a setting from the file: the settings screen shows it greyed out, and the file wins over your choice and the game's default. Fully close and reopen the app after editing the file. The variables:
 
 | Setting | Variable | Values |
 |---|---|---|
@@ -228,7 +230,7 @@ A line like `DM_PRESENT_SNAP=0` in `Documents/env.txt` (in the Files app, under 
 | Rumble strength | `DM_RUMBLE_GAIN` | `0` to `3` |
 | Rumble cutoff | `DM_RUMBLE_MIN` | `0` to `0.9` |
 | Upscaling | `DM_PRESENT_UPSCALE` | `off`, `metalfx` |
-| Frame buffering | `DM_PRESENT_SNAP` | `1`, `0` |
+| Frame buffering (the iOS app's, gone: nothing reads it) | `DM_PRESENT_SNAP` | `1`, `0` |
 | Metal 4 pipelines | `DM_PSO_MTL4` | `1`, `0` |
 | Pipeline prebuild | `DM_PSO_PREBUILD` | `1`, `0` |
 | Encode thread | `DM_NVN_ENC_THREAD` | `1`, `0` |

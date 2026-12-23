@@ -1321,8 +1321,9 @@ impl PnEngineConfig {
 
         let gpu = &profile.policies.gpu;
         // pnk-profile keeps the keys it has no field for
-        self.draw.tail_declared_sizes =
-            gpu.extra.get("tail_declared_sizes").and_then(|v| v.as_bool()).unwrap_or(false);
+        let extra = |key: &str| gpu.extra.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
+        self.draw.tail_declared_sizes = extra("tail_declared_sizes");
+        self.draw.tail_release = extra("tail_release");
         self.gpu.tex_residency = match gpu.tex_residency.as_str() {
             "standard" => PnTexResidencyPolicy::Standard,
             "preserve_gpu_once" => PnTexResidencyPolicy::PreserveGpuOnce,

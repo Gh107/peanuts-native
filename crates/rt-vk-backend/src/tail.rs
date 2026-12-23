@@ -565,7 +565,7 @@ impl Recorder {
         self.looks.clear();
         (self.cutting, self.missed, self.could_hold) = (false, false, false);
         self.updated.clear();
-        let switch = h.live().map_or(0, |l| l.nvn_tail_release.load(Relaxed));
+        let switch = h.tail_release();
         (self.check, self.poison) = (switch == 2, switch == 3);
         self.pool_seen = false;
         self.op = PN_VKB_OP_PASS;

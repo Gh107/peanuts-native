@@ -51,7 +51,7 @@
 #define DM_GAME_FPS_LIMIT (g_profile.fps_limit)
 #define DM_GAME_UE_TEXTURE_POOL (g_profile.ue_texture_pool)
 #define DM_GAME_UE_FPS_CVAR (g_profile.ue_fps_cvar)
-#define DM_GAME_PRESENT_SNAP (g_profile.present_snap)
+#define DM_GAME_TAIL_RELEASE (g_profile.tail_release)   // game.tsv tail_release on: DM_NVN_TAIL_RELEASE is 1 where nothing sets it (vka_rt_config.c)
 #define DM_GAME_PSO_MTL4 (g_profile.pso_mtl4)
 #define DM_GAME_ENC_THREAD (g_profile.enc_thread)
 #define DM_GAME_PAD_LAYOUT (g_profile.pad_layout)

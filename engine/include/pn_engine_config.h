@@ -1442,7 +1442,8 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(int32_t) nvn_overlap_stats;
     /**
-     * `DM_NVN_TAIL_RELEASE`: `nvnSyncWait` returns at the frame's tail (`0` = off, `1` = on, `2` = on and checked, default `0`).
+     * `DM_NVN_TAIL_RELEASE`: `nvnSyncWait` returns at the frame's tail (`-1` = not set, as the game's profile says
+     * (`PnDrawConfig::tail_release`), `0` = off, `1` = on, `2` = on and checked, `3` = on with poison, default `-1`).
      */
     PN_ATOMIC(int32_t) nvn_tail_release;
     /**
@@ -2432,10 +2433,17 @@ typedef struct PnDrawConfig {
      */
     bool sb_unbounded;
     /**
-     * `policies.gpu.tail_declared_sizes` of a kit's `runtime.toml` (default `false`): the frame's tail copies storage buffers by
-     * their declared size, as `game.tsv`'s `tail_declared_sizes on` does for a game of the APK's.
+     * `policies.gpu.tail_declared_sizes` of a kit's `runtime.toml`, once the host reads that file; nothing in the app does yet
+     * (default `false`): the frame's tail copies storage buffers by their declared size, as `game.tsv`'s
+     * `tail_declared_sizes on` does through the game's profile.
      */
     bool tail_declared_sizes;
+    /**
+     * `DM_NVN_TAIL_RELEASE` where nothing sets it (default `false`): `game.tsv`'s `tail_release on`, from the game's profile
+     * (`vka_rt_config.c`), or `policies.gpu.tail_release` of a kit's `runtime.toml` once the host reads that file; nothing in
+     * the app does yet.
+     */
+    bool tail_release;
     /**
      * `DM_VK_UB_PEEK` `reread=` option: re-read uniform buffers on completion (default `true`).
      */

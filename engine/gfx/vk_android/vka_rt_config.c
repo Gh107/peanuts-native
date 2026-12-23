@@ -25,8 +25,7 @@ void vka_rt_config_init(uint32_t baseline, uint64_t holds_mask) {
              pn_epoch_current(),
              (unsigned)g_pn_cfg.power.gpu_floor,
              pn_engine_config_is_zero_idle_cost(&g_pn_cfg) ? 1 : 0,
-             g_pn_cfg.gpu.chunk_draws,
-             g_pn_cfg.gpu.chunk_pass_draws,
+             g_pn_cfg.gpu.chunk_draws, g_pn_cfg.gpu.chunk_pass_draws,
              (unsigned long long)g_pn_cfg.debug.flags);
     }
     pthread_mutex_unlock(&g_rt_mu);
@@ -46,6 +45,7 @@ void vka_rt_config_compat(uint32_t vendor, uint32_t device, uint32_t driver_id, 
     pn_compat_facts(vendor, device, driver_id, driver_version, tag, DM_GAME_PROGRAM_ID);
     if (pn_compat_apply_switches(pn_rt_env_get, compat_set))
         g_pn_cfg = pn_engine_config_from_env(g_pn_cfg.baseline_epoch, g_pn_cfg.epoch_holds_mask);
+    g_pn_cfg.draw.tail_release |= DM_GAME_TAIL_RELEASE;   // the profile is loaded by now; DM_NVN_TAIL_RELEASE, the player's or a row's, wins (rt-vk-backend diag tail_release)
     pthread_mutex_unlock(&g_rt_mu);
     char line[512];
     while (pn_compat_line(line, sizeof line))

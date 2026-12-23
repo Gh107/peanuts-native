@@ -188,6 +188,8 @@ SWITCH_BINDING = [
      'why': "the replay's default for every game (DM_VK_SB_GW, default 1), so the key changes nothing and the profiles that set it drop it"}),
     ('tail_declared_sizes', 'on', {'what': "storage buffers of the frame's tail copied by their declared size", 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
      'why': "with DM_NVN_TAIL_RELEASE a tail that reads a storage buffer waits for the whole frame, because some games' shaders read past the declared size; a bound taken from the shader itself would need no key"}),
+    ('tail_release', 'on', {'what': "the game goes on while the GPU still draws the end of its frame", 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
+     'why': "DM_NVN_TAIL_RELEASE is off by default until its pictures are compared in more games; once it is every game's default, no key is needed"}),
     ('tbuf_copy', 'off', {'what': 'aligned read-only texel buffers viewed in place instead of copied per submission', 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
      'why': "Hogwarts Legacy binds over 1,600 static UE4 skinning texel buffers a frame; copying them every submission burns 4-5 ms of replay CPU and bloats scratch memory, while other titles still need per-submission copies for CPU-refilled particle buffers. The replay now tells them apart for every game (DM_VK_TBUF_STATIC, a buffer left alone for 8 submissions viewed in place, default 1 since 0.1.11): an `off` row is no longer needed for static buffers and still views every aligned buffer in place"}),
     ('tex_soft', '', {'what': 'large block-compressed textures kept without their finest level', 'now': 'game', 'goal': 'game', 'purpose': 'memory',

@@ -248,7 +248,7 @@ def header(g):
     if not utp.isdigit(): sys.exit(f"{g.id}: ue_texture_pool must be megabytes (0 = the game's own pool): {utp}")
     ufc = g.get('ue_fps_cvar', 't.MaxFPS')   # the Unreal console variable the host writes fps_target into (hle_fpslock.c; found by name by the rewriter, ue_cvar.py NAMES): a game's own frame limit its settings apply to t.MaxFPS
     if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_.]{0,30}', ufc): sys.exit(f'{g.id}: ue_fps_cvar must be a console variable name: {ufc}')
-    ps = g.get('present_snap', 'off')   # present snapshots by default (nvn_mtl.m mtl_snap_on; DM_PRESENT_SNAP and the iOS launcher's Frame buffering override it): on / off
+    ps = g.get('present_snap', 'off')   # present snapshots by default, on the Metal hosts that are gone: read so that profiles that set it build, and it changes nothing: on / off
     if ps not in ('on', 'off'): sys.exit(f'{g.id}: present_snap must be on or off: {ps}')
     p4 = g.get('pso_mtl4', 'off')   # render pipelines through MTL4Compiler on iOS by default, with the pipeline archive and hybrid pipelines (on by default on the Mac; DM_PSO_MTL4 overrides): on / off
     if p4 not in ('on', 'off'): sys.exit(f'{g.id}: pso_mtl4 must be on or off: {p4}')
@@ -326,6 +326,8 @@ def header(g):
     # Android, DM_NVN_TAIL_RELEASE: the shaders of the frame's tail read no storage buffer past its declared size (and 4 KiB), so a copy of that much may stand in (vka_draw.c ssbo_desc)
     tds = g.get('tail_declared_sizes', 'off')
     if tds not in ('on', 'off'): sys.exit(f'{g.id}: tail_declared_sizes must be on or off: {tds}')
+    tre = g.get('tail_release', 'off')   # Android: the game starts with DM_NVN_TAIL_RELEASE=1 (vka_rt_config.c); the switch itself wins, 0 included
+    if tre not in ('on', 'off'): sys.exit(f'{g.id}: tail_release must be on or off: {tre}')
     dsb_rows = g.values('depth_split_after')
     if len(dsb_rows) > 1: sys.exit(f'{g.id}: depth_split_after: one row (one pixel shader key) per game')
     dsb = dsb_rows[0] if dsb_rows else None
@@ -538,7 +540,6 @@ def header(g):
          f'#define DM_GAME_FPS_LIMIT {int(fl)}',
          f'#define DM_GAME_UE_TEXTURE_POOL {int(utp)}',
          f'#define DM_GAME_UE_FPS_CVAR {q(ufc)}',
-         f'#define DM_GAME_PRESENT_SNAP {int(ps == "on")}',
          f'#define DM_GAME_PSO_MTL4 {int(p4 == "on")}',
          f'#define DM_GAME_ENC_THREAD {HOST_ON_VALUE[et]}',   # nvn_rec.h: 0 not set (the host's default, on), 1 on, 2 off
          f'#define DM_GAME_PAD_LAYOUT {("simple", "full", "touch").index(pl)}',
@@ -565,6 +566,7 @@ def header(g):
          f'#define DM_GAME_POOL_GIVEBACK_ASYNC {int(pgb == "async")}',
          f'#define DM_GAME_DEPTH_SPLIT_AFTER {dsb_key:#x}',
          f'#define DM_GAME_TAIL_DECLARED_SIZES {int(tds == "on")}',
+         f'#define DM_GAME_TAIL_RELEASE {int(tre == "on")}',
          f'#define DM_GAME_TBUF_COPY_OFF {int(tbc == "off")}',   # PEANUTS: tbuf_copy (0 = copy read-only texel buffers <= 1 MiB, as before; 1 = view in place where aligned)
          f'#define DM_GAME_ROMFS_SUBST {q(rsub)}',
          f'#define DM_GAME_WINDOW_FN {{{", ".join(wfn) or "{\"\", 0, 0, 0, 0}"}}}', f'#define DM_GAME_NWINDOW_FN {len(wfn)}',
