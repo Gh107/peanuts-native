@@ -46,7 +46,7 @@ static void roundtrip(const char *tag, int target, int fmt, uint32_t w, uint32_t
         CHECK(!deswizzle(&d, l, y, st, out, rb), "%s decode failed", tag);
         if (memcmp(out, ref[y][l], n)) { ok = 0; printf("  ✗ %s layer %u level %u round trip differs\n", tag, y, l); }
         // The same level decoded in three parts of block rows (nvn_deswizzle_rows: the Vulkan replay's parallel uploads)
-        CHECK(nvn_deswizzle_block_rows(&d, (nvn_texlayout[]){layout_of(&d)}, l) == (int)rows, "%s level %u: %d block rows, expected %u", tag, l, nvn_deswizzle_block_rows(&d, (nvn_texlayout[]){layout_of(&d)}, l), rows);
+        CHECK(level_of(&d, l, 0).rows == rows, "%s level %u: %u block rows, expected %u", tag, l, level_of(&d, l, 0).rows, rows);
         memset(out, 0x5A, n);
         for (uint32_t p = 0; p < 3; p++) CHECK(!nvn_deswizzle_rows(&d, (nvn_texlayout[]){layout_of(&d)}, l, y, st, out, rb, rows * p / 3, rows * (p + 1) / 3), "%s part decode failed", tag);
         if (memcmp(out, ref[y][l], n)) { ok = 0; printf("  ✗ %s layer %u level %u decoded in parts differs\n", tag, y, l); }
@@ -86,11 +86,11 @@ static void differential(const nvn_texdesc *d, unsigned level, unsigned layer) {
     free(storage); free(expected); free(linear); free(out);
 }
 
-// Bands (nvn_deswizzle_bands): each band deswizzled from a storage that holds only that band's bytes equals the same rows of the whole level (the Vulkan replay's sparse uploads)
+// Bands, a row of GOB blocks each (rt-texture upload.rs Bands): each band deswizzled from a storage that holds only that band's bytes equals the same rows of the whole level (the Vulkan replay's sparse uploads)
 static unsigned bands_check(const nvn_texdesc *d, unsigned level, unsigned layer) {
-    uint32_t brows; uint64_t bbytes;
     PnTiledLevel g = level_of(d, level, layer);
-    if (!g.bpb || nvn_deswizzle_bands(d, (nvn_texlayout[]){layout_of(d)}, level, &brows, &bbytes)) return 0;
+    uint32_t brows = 8u << g.th; uint64_t bbytes = nvn_tiled_level_bytes(g.gobs, brows, g.th);
+    if (!g.bpb) return 0;
     nvn_texlayout L; nvn_tex_layout(d, 0, &L);
     size_t pitch = g.row_bytes, nlin = pitch * g.rows, nst = L.size;
     uint8_t *st = malloc(nst), *only = malloc(nst), *full = malloc(nlin), *part = malloc(nlin);
@@ -114,8 +114,6 @@ static void bands_shapes(void) {
     unsigned n = 0;
     for (unsigned i = 0; i < sizeof ds / sizeof *ds; i++) { nvn_texlayout L; nvn_tex_layout(&ds[i], 0, &L);
         for (unsigned l = 0; l < ds[i].levels; l++) n += bands_check(&ds[i], l, L.layers - 1); }
-    nvn_texdesc d3 = {2, 0x25, 0, 0, 64, 64, 8, 2, 0, 0}; uint32_t br; uint64_t bb;
-    CHECK(nvn_deswizzle_bands(&d3, (nvn_texlayout[]){layout_of(&d3)}, 0, &br, &bb) == -1, "N a 3D texture has bands");
     printf("  N %u bands: each read from its own bytes only\n", n);
 }
 // Tiles (the Vulkan replay's sparse residency images, vk_android/vka_sparse.c): in each tiled level of a sparse texture, 64 KB tile (tx, ty) of tw x th texels (nvn_tex_sparse_tiles)
@@ -124,9 +122,9 @@ static unsigned tiles_check(const nvn_texdesc *d, unsigned layer) {
     uint32_t tw, th, td; int ntl = nvn_tex_sparse_tiles(d, &tw, &th, &td); unsigned n = 0;
     uint32_t bw = d->format == 0x8E ? 8 : (d->format >= 0x41 && d->format <= 0x50) ? 4 : 1, bh = bw;
     for (int l = 0; l < ntl; l++) {
-        uint32_t brows; uint64_t bbytes;
         PnTiledLevel g = level_of(d, (unsigned)l, layer);
-        if (!g.bpb || nvn_deswizzle_bands(d, (nvn_texlayout[]){layout_of(d)}, (unsigned)l, &brows, &bbytes)) { CHECK(0, "T format %#x level %d: no geometry", d->format, l); continue; }
+        uint32_t brows = 8u << g.th; uint64_t bbytes = nvn_tiled_level_bytes(g.gobs, brows, g.th);
+        if (!g.bpb) { CHECK(0, "T format %#x level %d: no geometry", d->format, l); continue; }
         uint32_t w = mipd(d->width, (unsigned)l), ntx = (w + tw - 1) / tw;
         CHECK(brows * bh == th && bbytes == (uint64_t)ntx * 0x10000, "T format %#x %ux%u level %d: bands of %u block rows / %llu bytes, tiles %ux%u x%u", d->format, d->width, d->height, l, brows,
               (unsigned long long)bbytes, tw, th, ntx);

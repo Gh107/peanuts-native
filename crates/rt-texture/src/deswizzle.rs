@@ -41,6 +41,12 @@ pub struct PnTiledLevel {
 }
 
 impl PnTiledLevel {
+    /// A band, one row of GOB blocks: its rows and its bytes, which are one range of the storage. None: not a level the
+    /// copies take.
+    pub fn bands(&self) -> Option<(u32, u64)> {
+        (self.bpb != 0 && self.th <= 15)
+            .then(|| (8 << self.th, u64::from(self.gobs) * (512 << self.th)))
+    }
     fn block(&self) -> u64 {
         512 << (self.th + self.td)
     }
@@ -186,25 +192,6 @@ pub extern "C" fn nvn_tiled_level_bytes(gobs: u32, rows: u32, th: u32) -> u64 {
         return 0;
     }
     u64::from(gobs) * u64::from(rows.div_ceil(8 << th)) * (512 << th)
-}
-
-/// # Safety
-/// Both outputs must be writable and disjoint.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_tiled_bands(
-    l: PnTiledLevel,
-    rows: *mut u32,
-    bytes: *mut u64,
-) -> i32 {
-    if l.bpb == 0 || l.th > 15 || rows.is_null() || bytes.is_null() {
-        return -1;
-    }
-    // SAFETY: outputs checked above and writable by the caller.
-    unsafe {
-        *rows = 8 << l.th;
-        *bytes = u64::from(l.gobs) * (512 << l.th);
-    }
-    0
 }
 
 #[cfg(test)]

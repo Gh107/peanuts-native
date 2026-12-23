@@ -1620,12 +1620,6 @@ int32_t pn_tex_move_tiled(struct PnTiledLevel l,
 uint64_t nvn_tiled_level_bytes(uint32_t gobs, uint32_t rows, uint32_t th);
 
 /**
- * # Safety
- * Both outputs must be writable and disjoint.
- */
-int32_t pn_tex_tiled_bands(struct PnTiledLevel l, uint32_t *rows, uint64_t *bytes);
-
-/**
  * C ABI wrapper for [`edge_hash`].
  *
  * Returns `0` when `ptr` is null or `len == 0` (matching the empty-edge check

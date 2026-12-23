@@ -16,7 +16,9 @@ use rt_memory::virtual_pools::{pn_mem_vp_any, pn_mem_vp_copy, pn_mem_vp_since};
 use rt_texture::image::PnTexImg;
 use rt_texture::layout::{target, tiled_level};
 use rt_texture::sparse::level_range;
-use rt_texture::upload::{Bands, LevelShape, Rows, is_astc, is_decoded, zero_astc_blocks};
+use rt_texture::upload::{
+    Bands, LevelShape, Rows, fill_zero_texels, is_astc, is_decoded, zero_astc_blocks,
+};
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
@@ -251,13 +253,7 @@ impl Tex {
         };
         if state == ZERO {
             // SAFETY: scratch of `size` bytes.
-            let texels = unsafe {
-                s.ptr.write_bytes(0, size);
-                std::slice::from_raw_parts_mut(s.ptr, size)
-            };
-            if astc {
-                zero_astc_blocks(texels);
-            }
+            fill_zero_texels(unsafe { std::slice::from_raw_parts_mut(s.ptr, size) }, astc);
             tally.zeroed += size;
         } else {
             self.gather(part, [k, end], s.ptr, rooms, tally)?;
@@ -435,9 +431,10 @@ impl Tex {
         }
         // SAFETY: the memory just mapped, which nobody else has.
         unsafe {
-            map.cast::<u8>().write_bytes(0, 2 * ZEROS);
-            let blocks = map.cast::<u8>().add(ZEROS);
-            zero_astc_blocks(std::slice::from_raw_parts_mut(blocks, ZEROS));
+            let all = std::slice::from_raw_parts_mut(map.cast::<u8>(), 2 * ZEROS);
+            let (zeros, blocks) = all.split_at_mut(ZEROS);
+            fill_zero_texels(zeros, false);
+            fill_zero_texels(blocks, true);
             (self.vk.unmap_memory)(self.device(), memory);
         }
         Some(buffer)

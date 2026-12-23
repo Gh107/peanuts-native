@@ -5,7 +5,7 @@
 //! goes to the upload helper threads, its pieces (a level of a layer each, with its scratch size and copy shape) and the runs
 //! of block rows the helpers deswizzle, and decode for a BCn texture the GPU cannot sample.
 
-use crate::deswizzle::{PnTiledLevel, pn_tex_move_tiled, pn_tex_tiled_bands};
+use crate::deswizzle::{PnTiledLevel, pn_tex_move_tiled};
 use crate::format::{PnFormatPlan, nvn_block, vk};
 use crate::image::PnTexImg;
 use crate::layout::flag::{LINEAR, LINEAR_RENDER_TARGET};
@@ -26,9 +26,21 @@ pub const ASTC_ZERO: [u8; 16] = [
 /// The all-zero blocks of unmapped pages as blocks of zero texels.
 pub fn zero_astc_blocks(blocks: &mut [u8]) {
     for block in blocks.chunks_exact_mut(16) {
-        if block.iter().all(|&b| b == 0) {
+        let is_zero = |b: &[u8; 16]| u128::from_ne_bytes(*b) == 0;
+        if block.first_chunk().is_some_and(is_zero) {
             block.copy_from_slice(&ASTC_ZERO);
         }
+    }
+}
+
+/// Zero texels, in blocks of ASTC or in any other format. Only written, never read: the memory may not be cached.
+pub fn fill_zero_texels(blocks: &mut [u8], astc: bool) {
+    if astc {
+        for block in blocks.chunks_exact_mut(16) {
+            block.copy_from_slice(&ASTC_ZERO);
+        }
+    } else {
+        blocks.fill(0);
     }
 }
 
@@ -118,18 +130,14 @@ pub struct Bands {
 impl Bands {
     /// Of texture level `level`, whose storage has `stored` blocks. A volume's is one band.
     pub fn new(d: &PnNvnTexDesc, l: &PnNvnTexLayout, level: u32, stored: &Blocks) -> Self {
-        let (mut rows, mut bytes) = (stored.down, 0);
-        let mut n = 1;
-        if d.target != target::D3 && block_rows(d, l, level) == Some(stored.down) {
-            // SAFETY: room for both answers.
-            let r =
-                unsafe { pn_tex_tiled_bands(tiled_level(d, l, level, 0), &mut rows, &mut bytes) };
-            if r == 0 {
-                n = stored.down.div_ceil(rows);
-            } else {
-                (rows, bytes) = (stored.down, 0);
-            }
-        }
+        let of = tiled_level(d, l, level, 0);
+        let split = (d.target != target::D3 && of.rows == stored.down).then(|| of.bands());
+        let (rows, bytes) = split.flatten().unwrap_or((stored.down, 0));
+        let n = if bytes == 0 {
+            1
+        } else {
+            stored.down.div_ceil(rows)
+        };
         Bands {
             rows,
             bytes,
@@ -542,6 +550,22 @@ mod tests {
     }
 
     #[test]
+    fn zero_texels_of_astc_are_no_error_blocks() {
+        let mut blocks = [0u8; 48];
+        blocks[20] = 7;
+        zero_astc_blocks(&mut blocks);
+        assert_eq!(
+            (&blocks[..16], &blocks[32..]),
+            (&ASTC_ZERO[..], &ASTC_ZERO[..])
+        );
+        assert_eq!((blocks[16], blocks[20]), (0, 7));
+        fill_zero_texels(&mut blocks, true);
+        assert_eq!(blocks[16..32], ASTC_ZERO);
+        fill_zero_texels(&mut blocks, false);
+        assert_eq!(blocks, [0; 48]);
+    }
+
+    #[test]
     fn written_bytes_are_whole_rows() {
         let (d, im) = image(0x25, LINEAR, TEXELS);
         let row = 4096 * 4;
@@ -566,5 +590,13 @@ mod tests {
         assert_eq!(bands.run(&states, 30), 32);
         assert_eq!(bands.range(31, im.L.size), (62 << 20, 2 << 20));
         assert_eq!(bands.block_rows(30, 32), (3840, 4096));
+        // a volume is not split
+        let volume = PnNvnTexDesc {
+            target: target::D3,
+            depth: 8,
+            ..d
+        };
+        let bands = Bands::new(&volume, &layout(&volume, false), 0, &shape.stored);
+        assert_eq!((bands.n, bands.rows, bands.bytes), (1, 4096, 0));
     }
 }

@@ -10,7 +10,7 @@ NVN format numbers become Vulkan formats in the replay (`fmt_ent_of` in `../vk_a
 
 | File | Contents |
 |---|---|
-| `nvn_deswizzle.h`, `crates/rt-texture/src/deswizzle.rs` | `nvn_deswizzle()`: deswizzles one level and one layer from block linear to linear; `nvn_deswizzle_rows()`: the same for a range of block rows, so several threads can decode one level in parts; `nvn_deswizzle_bands()`: a level's bands of GOB rows, so a sparse texture's mapped bands are uploaded alone; `nvn_swizzle()`: the reverse; `nvn_bl_offset()`: the block-linear address of a single point. Rust with NVN layout queries in C |
+| `nvn_deswizzle.h`, `crates/rt-texture/src/deswizzle.rs` | `nvn_deswizzle()`: deswizzles one level and one layer from block linear to linear; `nvn_deswizzle_rows()`: the same for a range of block rows, so several threads can decode one level in parts; `PnTiledLevel::bands()`: a level's bands of GOB rows, so a sparse texture's mapped bands are uploaded alone; `nvn_swizzle()`: the reverse; `nvn_bl_offset()`: the block-linear address of a single point. Rust with NVN layout queries in C |
 | `tests/` | Unit tests |
 
 The offsets of each level and layer within the storage, and the block height and block depth actually used by each level, are all taken from `crates/rt-texture/src/layout.rs` (`nvn_tex_layout`, `nvn_tex_level_offset`, `nvn_tex_level_tiles`); this directory only does addressing and moving within a level. Packaged parameters override the automatic block dimensions: [Packaged texture block dimensions and linear storage rows](../../../peanuts-docs/reference/nvn-objects.md#packaged-texture-block-dimensions-and-linear-storage-rows).
