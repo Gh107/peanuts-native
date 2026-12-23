@@ -363,9 +363,20 @@ pub extern "C" fn pn_vkb_builds_log() {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    /// A slot of the process's gate, without a device.
+    pub fn taken() -> c_int {
+        let r = GATE.enter((true, false), roomy, || false, || false, || {});
+        assert!(r.is_some() && busy() == 1);
+        0
+    }
+
+    pub fn busy() -> i32 {
+        GATE.lock().busy
+    }
 
     fn roomy() -> PnVkbGateNow {
         PnVkbGateNow {

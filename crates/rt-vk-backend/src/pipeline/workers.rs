@@ -595,6 +595,7 @@ pub unsafe extern "C" fn pn_vkb_async_line(out: *mut c_char, n: usize) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::gate;
     use super::*;
     use rt_pso::grown::Grown;
     use rt_pso::pipeline_table::{ComputeKey, State, entry};
@@ -615,7 +616,7 @@ mod tests {
         let work: [fn(Job<Wanted>); 4] = [
             |_| panic!("before the gate"),
             |_| {
-                let _pass = Pass(-1);
+                let _pass = Pass(gate::tests::taken());
                 let _active = Active;
                 panic!("in the driver");
             },
@@ -649,7 +650,7 @@ mod tests {
                 if i != 1 {
                     ACTIVE.fetch_sub(1, SeqCst);
                 }
-                assert_eq!(ACTIVE.load(SeqCst), 0);
+                assert_eq!((ACTIVE.load(SeqCst), gate::tests::busy()), (0, 0));
             }
         });
     }
