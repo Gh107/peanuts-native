@@ -326,12 +326,12 @@ mod tests {
     #[test]
     fn a_clean_tail_may_be_released_and_every_doubt_waits() {
         assert_eq!(decide(&good()), 0);
-        for bit in 0..WHY.len() {
+        for (bit, why) in WHY.iter().enumerate() {
             let r = Recorded {
                 tail: 1 << bit,
                 ..good()
             };
-            assert_eq!(decide(&r), 1 << bit, "in the tail: {}", WHY[bit]);
+            assert_eq!(decide(&r), 1 << bit, "in the tail: {why}");
         }
         for why in [REPORT, GATE, VIRTUAL, SHADOW, TIMELINE, HOOK, MESH] {
             let r = Recorded {

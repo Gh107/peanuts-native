@@ -15,12 +15,12 @@
 
 use crate::diag::{
     PN_VKB_BARRIER_GATE, PN_VKB_BARRIER_GMEM, PN_VKB_BARRIER_MESH, PN_VKB_DIAG_TAIL,
-    PN_VKB_OP_CAPTURE, PN_VKB_OP_PASS, PN_VKB_OP_UPDATE, PN_VKB_OP_WRITEBACK, PN_VKB_READ_COPY,
-    PN_VKB_READ_INDIRECT, PN_VKB_READ_STORAGE, PN_VKB_READ_STORAGE_RW, PN_VKB_READ_TEXEL,
-    PN_VKB_READ_TEXEL_RW, PN_VKB_READ_UNIFORM, PN_VKB_READ_VERTEX, PnVkbDiagHost, PnVkbEffect,
+    PN_VKB_OP_CAPTURE, PN_VKB_OP_PASS, PN_VKB_OP_UPDATE, PN_VKB_READ_COPY, PN_VKB_READ_INDIRECT,
+    PN_VKB_READ_STORAGE, PN_VKB_READ_STORAGE_RW, PN_VKB_READ_TEXEL, PN_VKB_READ_TEXEL_RW,
+    PN_VKB_READ_UNIFORM, PN_VKB_READ_VERTEX, PnVkbDiagHost, PnVkbEffect,
 };
 use crate::vertex::PnVkbSpan;
-use rt_memory::tail::{Held, RangeMap};
+use rt_memory::tail::{Held, RangeMap, Writes};
 use rt_rendergraph::{
     PN_RG_END_AREA, PN_RG_END_BAR_HAZARD, PN_RG_END_BARRIER, PN_RG_END_CAUSE_MASK, PN_RG_END_CLEAR,
     PN_RG_END_COLOR_STORE, PN_RG_END_DEPTH, PN_RG_END_SUBMISSION, PN_RG_END_TARGETS,
@@ -105,8 +105,8 @@ struct Recorder {
     /// What spoils the submission, noted anywhere in it.
     anywhere: u32,
     cut: Option<Cut>,
-    /// The last submission whose shaders may have written anywhere.
-    by_address: u64,
+    /// What the GPU has yet to write that a copy could not hold ([`PnVkbDiagHost::tail_copy`] knows the inline updates).
+    writes: Writes,
     /// The types of its timestamp reports.
     reports: Vec<u32>,
     unbounded: bool,
@@ -227,6 +227,7 @@ impl Recorder {
             0
         };
         self.frame = frame;
+        self.writes.forget(h.done());
         self.steps.clear();
         self.read.clear();
         self.copies.clear();
@@ -286,6 +287,9 @@ impl Recorder {
 
     fn write(&mut self, h: &PnVkbDiagHost, addr: u64, len: u64) {
         self.clear_of_held(h, addr, len);
+        if self.op != PN_VKB_OP_UPDATE {
+            self.writes.add(addr, len);
+        }
         if self.op == PN_VKB_OP_CAPTURE {
             self.spoil(rules::CAPTURE);
         } else if self.op != PN_VKB_OP_UPDATE || self.cut.is_some() {
@@ -306,6 +310,7 @@ impl Recorder {
             && align <= ALIGN
             && self.held.overlaps(addr, len)
             && h.released() < self.held.fence()
+            && !self.writes.overlap(addr, len, h.done())
         {
             // the replay knows the bytes the CPU will store: a copy with them, instead of a wait
             let copy = h.tail_copy(addr, len, ALIGN);
@@ -315,6 +320,7 @@ impl Recorder {
         }
         self.clear_of_held(h, addr, len);
         if class == PN_VKB_READ_STORAGE_RW {
+            self.writes.add(addr, len);
             self.spoil(rules::WRITE);
             return None;
         }
@@ -331,7 +337,7 @@ impl Recorder {
         if copy.is_some() {
             return copy;
         }
-        let made = if self.by_address > h.done() {
+        let made = if self.writes.overlap(addr, len, h.done()) {
             Err(rules::NOT_DONE)
         } else if align > ALIGN {
             Err(rules::NO_COPY)
@@ -367,6 +373,9 @@ impl Recorder {
             _ => return,
         };
         self.clear_of_held(h, addr, len);
+        if why & rules::WRITE != 0 {
+            self.writes.add(addr, len);
+        }
         self.spoil(why);
     }
 
@@ -380,6 +389,7 @@ impl Recorder {
     fn mark(&mut self, h: &PnVkbDiagHost, barriers: u32) {
         if barriers & (PN_VKB_BARRIER_GMEM | PN_VKB_BARRIER_MESH) != 0 {
             self.clear_of_held(h, 0, u64::MAX);
+            self.writes.add_anywhere();
         }
         for (bit, why) in [
             (PN_VKB_BARRIER_GMEM, rules::GLOBAL_MEMORY),
@@ -420,9 +430,7 @@ impl Recorder {
     /// The submission gets its fence; `signal` is the value its end signals (0: none), and the fence the game waits for.
     /// Returns what the completion thread has to know of it, and whether to release it.
     fn commit(&mut self, h: &PnVkbDiagHost, s: &mut Shared, c: &Commit) -> (Option<Pending>, bool) {
-        if self.anywhere & rules::GLOBAL_MEMORY != 0 {
-            self.by_address = c.fence;
-        }
+        self.writes.commit(c.fence);
         let tail = self.steps.tail();
         let plan = &mut self.plans[self.place];
         plan.observe(tail);
@@ -928,7 +936,10 @@ pub extern "C" fn pn_vkb_tail_settled(ns: u64) {
 mod tests {
     use super::*;
     use crate::diag::testhost::World;
-    use crate::diag::{PN_VKB_READ_INDEX, PN_VKB_READ_UNIFORM_COPY, PN_VKB_TIMESTAMP};
+    use crate::diag::{
+        PN_VKB_OP_WRITEBACK, PN_VKB_READ_INDEX, PN_VKB_READ_UNIFORM_COPY, PN_VKB_READ_VERTEX,
+        PN_VKB_TIMESTAMP,
+    };
     use std::cell::RefCell;
 
     /// A replay whose storage buffers are bound with the size the game gave.
@@ -1124,22 +1135,51 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_never_reads_past_shaders_that_write_anywhere() {
-        let (w, h, mut r) = cut_frame();
-        commit(&mut r, &h, 4);
-        r.begin(&h);
-        r.mark(&h, PN_VKB_BARRIER_GMEM);
-        commit(&mut r, &h, 5);
-        assert_eq!(r.by_address, 5);
-        r.begin(&h);
-        r.cut(1);
-        w.done(4);
-        assert_eq!(uniform(&mut r, &h, 0, 16), None);
-        assert_eq!(why(&r), rules::NOT_DONE);
-        r.begin(&h);
-        r.cut(1);
-        w.done(5);
-        assert!(uniform(&mut r, &h, 0, 16).is_some());
+    fn a_copy_never_reads_what_the_gpu_has_yet_to_write() {
+        type Case = (u64, fn(&PnVkbDiagHost, &mut Recorder));
+        // where each is in the way: the writes, and 0x100 for those that may go anywhere
+        let cases: [Case; 6] = [
+            (0x100, |h, r| r.mark(h, PN_VKB_BARRIER_GMEM)),
+            (0x100, |h, r| r.mark(h, PN_VKB_BARRIER_MESH)),
+            (0x6010, |h, r| {
+                r.op(Some(PN_VKB_OP_WRITEBACK));
+                r.write(h, 0x6000, 64);
+            }),
+            (0x6010, |h, r| {
+                r.op(Some(PN_VKB_OP_CAPTURE));
+                r.write(h, 0x6000, 64);
+            }),
+            (0x6010, |h, r| r.read(h, PN_VKB_READ_TEXEL_RW, 0x6000, 64)),
+            (0x6010, |h, r| {
+                r.bind(h, PN_VKB_READ_STORAGE_RW, 0x6000, 64, 4);
+            }),
+        ];
+        for (at, write) in cases {
+            let (w, h, mut r) = cut_frame();
+            commit(&mut r, &h, 4);
+            w.done(4);
+            // before the cut of the same submission
+            r.begin(&h);
+            write(&h, &mut r);
+            r.cut(1);
+            assert_eq!(uniform(&mut r, &h, at, 16), None);
+            assert_eq!(why(&r), rules::NOT_DONE);
+            commit(&mut r, &h, 5);
+            // and in the next one until it is done
+            r.begin(&h);
+            r.cut(2);
+            assert_eq!(uniform(&mut r, &h, at, 16), None);
+            commit(&mut r, &h, 6);
+            w.done(5);
+            r.begin(&h);
+            r.cut(3);
+            assert!(uniform(&mut r, &h, at, 16).is_some());
+        }
+        let (_w, h, mut r) = cut_frame();
+        assert!(
+            uniform(&mut r, &h, 0x8000, 64).is_some(),
+            "an inline update's bytes are known"
+        );
     }
 
     #[test]

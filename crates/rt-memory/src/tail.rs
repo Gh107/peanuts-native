@@ -119,6 +119,63 @@ impl Held {
     }
 }
 
+/// Writes kept by their ranges; one more counts as a write anywhere.
+const WRITES: usize = 1024;
+/// The fence of the submission that is being recorded.
+const OPEN: u64 = u64::MAX;
+
+/// What submissions the GPU has not done yet write, whose bytes the CPU does not know.
+#[derive(Default)]
+pub struct Writes {
+    /// Fence, start and end.
+    ranges: Vec<(u64, u64, u64)>,
+    /// The last submission that may write anywhere; 0 = none.
+    anywhere: u64,
+}
+
+impl Writes {
+    pub fn add(&mut self, addr: u64, len: u64) {
+        let write = (OPEN, addr, addr.saturating_add(len));
+        if len == 0 || self.ranges.last() == Some(&write) {
+            return;
+        }
+        if self.ranges.len() == WRITES {
+            self.add_anywhere();
+        } else {
+            self.ranges.push(write);
+        }
+    }
+
+    pub fn add_anywhere(&mut self) {
+        self.anywhere = OPEN;
+    }
+
+    /// The submission being recorded gets its fence.
+    pub fn commit(&mut self, fence: u64) {
+        for (f, ..) in self.ranges.iter_mut().rev() {
+            if *f != OPEN {
+                break;
+            }
+            *f = fence;
+        }
+        if self.anywhere == OPEN {
+            self.anywhere = fence;
+        }
+    }
+
+    /// Forgets the writes of the submissions up to `done`.
+    pub fn forget(&mut self, done: u64) {
+        self.ranges.retain(|(fence, ..)| *fence > done);
+    }
+
+    /// Whether a write that is not done may touch the range.
+    pub fn overlap(&self, addr: u64, len: u64, done: u64) -> bool {
+        let end = addr.saturating_add(len);
+        let hit = |(fence, lo, hi): &(u64, u64, u64)| *fence > done && addr < *hi && *lo < end;
+        self.anywhere > done || self.ranges.iter().any(hit)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,5 +225,40 @@ mod tests {
         assert_eq!(h.fence(), 7);
         h.clear();
         assert!(h.is_empty() && !h.overlaps(0x1000, 16));
+    }
+
+    #[test]
+    fn a_write_is_in_the_way_until_its_submission_is_done() {
+        let mut w = Writes::default();
+        assert!(!w.overlap(0, u64::MAX, 0));
+        w.add(0x1000, 16);
+        w.add(0x1000, 16);
+        w.add(0x4000, 0);
+        assert_eq!(w.ranges.len(), 1);
+        assert!(
+            w.overlap(0x100F, 1, 9) && !w.overlap(0x1010, 1, 9),
+            "not committed"
+        );
+        w.commit(10);
+        w.add(0x2000, 16);
+        w.commit(11);
+        assert!(w.overlap(0x1000, 1, 9) && !w.overlap(0x1000, 1, 10));
+        assert!(w.overlap(0x2000, 1, 10) && !w.overlap(0x2000, 1, 11));
+        w.forget(10);
+        assert_eq!(w.ranges.len(), 1);
+        w.add_anywhere();
+        assert!(w.overlap(0x9000, 1, 11));
+        w.commit(12);
+        assert!(w.overlap(0x9000, 1, 11) && !w.overlap(0x9000, 1, 12));
+    }
+
+    #[test]
+    fn too_many_writes_are_a_write_anywhere() {
+        let mut w = Writes::default();
+        for i in 0..=WRITES as u64 {
+            assert!(!w.overlap(1, 1, 0));
+            w.add(0x1000 + i * 16, 16);
+        }
+        assert!(w.overlap(1, 1, 0));
     }
 }

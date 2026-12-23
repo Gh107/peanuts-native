@@ -2538,11 +2538,12 @@ uint64_t pn_vkb_overlap_now(void);
 
 /**
  * A thread of the game has waited for `fence` since `start`; `done`: 1 = the fence is done, 0 = the wait's time ran out.
- * Returns `done`.
+ * `early`: such a wait may end at the frame's tail ([`crate::tail`]). Returns `done`.
  */
 int pn_vkb_overlap_wait(uint64_t fence,
                         uint64_t start,
-                        int done);
+                        int done,
+                        bool early);
 
 /**
  * Counts a shadow of `bytes`.

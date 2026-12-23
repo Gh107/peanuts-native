@@ -953,7 +953,7 @@ static int synclog(void) { static int last; int v = EXEC_DBG(PN_DBG_SYNCLOG) ? E
 static int sync_wait(uint64_t fence, uint64_t timeout_ns, int (*wait)(uint64_t, uint64_t)) {   // a wait of the game's, on its thread
     if (!(__atomic_load_n(&g_diag, __ATOMIC_RELAXED) & PN_VKB_DIAG_ACCESS)) return wait(fence, timeout_ns);
     uint64_t t0 = pn_vkb_overlap_now();
-    return pn_vkb_overlap_wait(fence, t0, wait(fence, timeout_ns));
+    return pn_vkb_overlap_wait(fence, t0, wait(fence, timeout_ns), wait == vka_wait_released);
 }
 int gpb_wait(uint64_t fence, uint64_t timeout_ns) {
     if (timeout_ns && vka_done() < fence && synclog()) {

@@ -209,7 +209,7 @@ fn a_run_of_the_replay() {
     pn_vkb_overlap_present();
     pn_vkb_diag_done(11);
     let start = pn_vkb_overlap_now();
-    assert_eq!(pn_vkb_overlap_wait(11, start, 1), 1);
+    assert_eq!(pn_vkb_overlap_wait(11, start, 1, true), 1);
     FRAME.store(1, Relaxed);
     pn_vkb_diag_begin();
     let lines = logged();

@@ -56,7 +56,7 @@ class TestWatchdog(unittest.TestCase):
         self.assertEqual(self.dev.count("    wd_wrap();\n"), 1)
 
     def test_guest_and_queue_waits_are_stamped(self) -> None:
-        wait = _func(self.dev, "int vka_wait_done(uint64_t fence, uint64_t timeout_ns) {")
+        wait = _func(self.dev, "static int wait_mark(const uint64_t *mark, uint64_t fence, uint64_t timeout_ns) {")   # of vka_wait_done and vka_wait_released
         self.assertLess(wait.index("vka_wd_enter(VKA_WD_GUEST_WAIT)"), wait.index("pthread_cond_timedwait"))
         self.assertGreater(wait.index("vka_wd_leave(wd)"), wait.index("pthread_cond_timedwait"))
         worker = (VKA / "vka_worker.c").read_text(encoding="utf-8")

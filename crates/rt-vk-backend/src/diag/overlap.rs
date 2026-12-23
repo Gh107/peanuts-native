@@ -762,12 +762,13 @@ pub extern "C" fn pn_vkb_overlap_now() -> u64 {
 }
 
 /// A thread of the game has waited for `fence` since `start`; `done`: 1 = the fence is done, 0 = the wait's time ran out.
-/// Returns `done`.
+/// `early`: such a wait may end at the frame's tail ([`crate::tail`]). Returns `done`.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_overlap_wait(fence: u64, start: u64, done: c_int) -> c_int {
+pub extern "C" fn pn_vkb_overlap_wait(fence: u64, start: u64, done: c_int, early: bool) -> c_int {
     let now = now();
     let blocked = now.saturating_sub(start);
-    if blocked > BLOCKED
+    if early
+        && blocked > BLOCKED
         && let Some(h) = super::host()
     {
         crate::tail::waited(h.frame());
