@@ -336,8 +336,9 @@ pub unsafe extern "C" fn pn_vkb_draw_pipeline(
     {
         return used(e);
     }
-    let find = || DRAWS.find(&parts, |k| parts.is(k));
-    match find().filter(|(_, e)| !e.making()) {
+    let find = || DRAWS.find(&parts, |k| parts.is(k)); // hashes about 1 KB
+    let mut found = find();
+    match found.filter(|(_, e)| !e.making()) {
         Some((_, e)) => prewarm::used(e.first_use()),
         None => {
             let new = || {
@@ -349,10 +350,13 @@ pub unsafe extern "C" fn pn_vkb_draw_pipeline(
             };
             let Some(host) = host() else { return 0 };
             _ = catch_unwind(AssertUnwindSafe(|| draw(host, parts.key(), new, None)));
+            if found.is_none() {
+                found = find();
+            }
         }
     }
-    LAST.set(find());
-    LAST.get().map_or(0, |(_, e)| used(e))
+    LAST.set(found);
+    found.map_or(0, |(_, e)| used(e))
 }
 
 /// Whether the frame path's last lookup without a pipeline has one coming: 1 a background thread makes it; 2 a dispatch's
