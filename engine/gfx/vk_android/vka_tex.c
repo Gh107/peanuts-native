@@ -2302,17 +2302,16 @@ static void wb_cancel_locked(vka_img *im) {
     im->tiled_wb_levels = 0;
 }
 static int tiled_wb_kind(const vka_img *im) {
-    unsigned pf;
     int sparse;
-    int pgen_ok = im->pgen && nvn_pool_live(im->pool, &pf, &sparse) == im->pgen;
-    if (!pgen_ok) return 0;
     uint32_t ns = IM_GAME_SAMPLES(im);
     PnTiledWbKindIn in = {
         im->track != 0, im->tf != 0, im->tf_key != 0, im->mem != NULL, ns, im->layers,
         im->d.target, im->w, im->h, im->d.width, im->d.height,
         im->f.kind, im->f.bw, im->f.bh, im->f.bpb,
         vka_bcn_is_nvn(im->d.format) != 0, im->d.flags,
-        pgen_ok != 0, sparse != 0, pf};
+        im->pgen != 0, 0, 0};
+    if (!pn_tex_tiled_wb_kind(&in) || nvn_pool_live(im->pool, &in.pool_flags, &sparse) != im->pgen) return 0;   // (the pool, behind a lock, only for an image that could)
+    in.pool_sparse = sparse != 0;
     return pn_tex_tiled_wb_kind(&in);
 }
 
