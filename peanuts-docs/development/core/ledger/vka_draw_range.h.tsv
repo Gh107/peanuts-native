@@ -1,4 +1,4 @@
 line	ref	note	disposition	proof	phase	function
-1	note	byte ranges consumed by Vulkan draw input, independent of device state.	obsolete	header moved to crates/rt-rendergraph/src/helpers.rs (pn_rg_index_span, pn_rg_arg_span, pn_rg_expanded_count)	intake	vkdi_index_span
-5	note	A direct draw starts at index 0 of this binding. For an indirect draw both firstIndex and indexCount are GPU inputs: bind every complete mapped index.	obsolete	header moved to crates/rt-rendergraph/src/helpers.rs (pn_rg_index_span, pn_rg_arg_span, pn_rg_expanded_count)		vkdi_index_span
+1	note	byte ranges consumed by Vulkan draw input, independent of device state.	obsolete	header moved to crates/rt-rendergraph/src/helpers.rs (pn_rg_arg_span, pn_rg_expanded_count) and crates/rt-vk-backend/src/index.rs	intake	vkdi_index_span
+5	note	A direct draw starts at index 0 of this binding. For an indirect draw both firstIndex and indexCount are GPU inputs: bind every complete mapped index.	obsolete	header moved to crates/rt-rendergraph/src/helpers.rs (pn_rg_arg_span, pn_rg_expanded_count) and crates/rt-vk-backend/src/index.rs		vkdi_index_span
 -	PEANUTS	PEANUTS: byte ranges consumed by Vulkan draw input, independent of device state.	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		vkdi_index_span

@@ -66,4 +66,4 @@ function	vin_bind			moved	crates/rt-vk-backend/src/vertex.rs::bind	crates/rt-vk-
 function	vin_bind_kept			moved	crates/rt-vk-backend/src/vertex.rs::bind	crates/rt-vk-backend/tests/c_state.rs::as_the_c_made_it	
 function	vin_build			moved	crates/rt-vk-backend/src/vertex.rs::attributes	crates/rt-vk-backend/tests/c_state.rs::as_the_c_made_it	
 function	vin_build_kept			moved	crates/rt-vk-backend/src/vertex.rs::describe	crates/rt-vk-backend/tests/c_state.rs::as_the_c_made_it	
-function	vin_format			moved	crates/rt-pso/src/vin_format.rs::vin_format	crates/rt-pso/tests/vin_format_tests.rs::exhaustive_all_1536_combinations_match_c_table	
+function	vin_format			moved	crates/rt-vk-backend/src/vin_format.rs::vin_format	crates/rt-vk-backend/src/vin_format.rs::exhaustive_all_1536_combinations_match_c_table	

@@ -89,13 +89,7 @@ fn lookup(addr: u64, len: u64) -> Option<(usize, u64, u64)> {
 }
 
 /// The replay's `vtx_place`.
-unsafe extern "C" fn place(
-    what: u32,
-    addr: u64,
-    size: u64,
-    buf: *mut *mut c_void,
-    at: *mut u64,
-) -> u64 {
+unsafe extern "C" fn place(addr: u64, size: u64, buf: *mut *mut c_void, at: *mut u64) -> u64 {
     if let Some((i, offset, run)) = lookup(addr, size) {
         // SAFETY: the caller's two variables.
         unsafe {
@@ -104,14 +98,12 @@ unsafe extern "C" fn place(
         }
         return run;
     }
-    if what == PN_VKB_PLACE_STREAM {
-        say(b'U', format!("2 {addr:x}").as_bytes());
-        let line = format!(
-            "vertex stream at {} is not in placed guest RAM: it reads zeros",
-            hex(addr)
-        );
-        UNPLACED_SAID.with(|said| say_once(said, &line));
-    }
+    say(b'U', format!("2 {addr:x}").as_bytes());
+    let line = format!(
+        "vertex stream at {} is not in placed guest RAM: it reads zeros",
+        hex(addr)
+    );
+    UNPLACED_SAID.with(|said| say_once(said, &line));
     0
 }
 
@@ -455,7 +447,7 @@ fn records(sums: &mut Sums) {
     }
 }
 
-unsafe extern "C" fn module(_: *mut c_void, variant: u8, uint: u32, sint: u32) -> bool {
+unsafe extern "C" fn module(_: *const PnVkbShader, variant: u8, uint: u32, sint: u32) -> bool {
     if variant == 4 {
         put(uint);
         put(sint);
@@ -514,10 +506,13 @@ struct Buffers {
     flags: u32,
     /// The inputs each vertex shader reads, and their types.
     shaders: [(u32, u64); 4],
+    vertex: Box<[PnVkbShader; 4]>,
+    entries: Box<[PnVkbEntry; 4]>,
     shader: usize,
     pipe: usize,
     index_type: i32,
     index_addr: u64,
+    index_u8: bool,
     index_count: u32,
     indirect: bool,
     scratch: u32,
@@ -546,10 +541,14 @@ impl Buffers {
             },
             flags: 0,
             shaders: [(0, 0); 4],
+            // SAFETY: zeros are a valid value.
+            vertex: unsafe { std::mem::zeroed::<[PnVkbShader; 4]>() }.into(),
+            entries: Default::default(),
             shader: 0,
             pipe: 0,
             index_type: 0,
             index_addr: 0,
+            index_u8: true,
             index_count: 0,
             indirect: false,
             scratch: 0,
@@ -629,20 +628,10 @@ impl Buffers {
     }
 
     fn draw_indices(&mut self, f: &PnVkbFacts, restart: bool) {
-        // SAFETY: valid pointers.
-        let how = unsafe { pn_vkb_index_draw(&mut self.index, f) };
-        let (addr, count) = (f.index_addr, f.index_count);
-        let mut bytes = self.index.bytes;
+        let (addr, count) = (self.index_addr, f.index_count);
         let red = |line: &str| say(b'R', line.as_bytes());
-        if how == PN_VKB_INDEX_UNPLACED {
-            say(b'U', format!("0 {addr:x}").as_bytes());
-            red(&format!(
-                "index buffer at {} has no aligned, fully placed index range: skipped",
-                hex(addr)
-            ));
-            return;
-        }
-        if how == PN_VKB_INDEX_WIDEN {
+        let bytes;
+        if f.index_type == 0 && !self.index_u8 {
             if self.indirect {
                 red("an indirect draw of 8-bit indices on a device without them: skipped");
                 return;
@@ -669,7 +658,22 @@ impl Buffers {
             }
             self.bind_own(at, bytes, 0);
         } else {
+            let size = u64::from(count) << f.index_type;
+            let found = lookup(addr, if self.indirect { !0 } else { size });
+            let (i, at, run) = found.unwrap_or_default();
+            let buf = std::ptr::without_provenance_mut(0x100 + i);
+            // SAFETY: valid pointers.
+            let how = unsafe { pn_vkb_index_draw(&mut self.index, f, run, buf, at) };
+            if how == PN_VKB_INDEX_UNPLACED {
+                say(b'U', format!("0 {addr:x}").as_bytes());
+                red(&format!(
+                    "index buffer at {} has no aligned, fully placed index range: skipped",
+                    hex(addr)
+                ));
+                return;
+            }
             self.index_calls(how);
+            bytes = self.index.bytes;
         }
         if addr != 0 && bytes != 0 {
             reads(addr, bytes);
@@ -718,7 +722,7 @@ impl Buffers {
                 self.set(PN_VKB_DRAW_VERTEX_CONVERT, below(2) != 0);
             }
             26 => {
-                self.set(PN_VKB_DRAW_INDEX_U8, below(2) != 0);
+                self.index_u8 = below(2) != 0;
                 self.set(PN_VKB_DRAW_INDEX_RANGE, below(2) != 0);
             }
             27 => self.host.max_bindings = [8, 16, 17, 20, 32, 33, 64, 4096][index(8)],
@@ -1056,9 +1060,8 @@ impl Inputs {
     fn draw(&mut self) {
         let query = self.query();
         let buffers = &mut self.buffers;
-        let discard = self.state.rast_discard != 0;
-        let runs = self.bound && !discard;
-        let scissor = self.scissor.filter(|_| !discard).map(|[x, y, w, h]| {
+        let scissor = self.scissor.filter(|_| self.state.rast_discard == 0);
+        let scissor = scissor.map(|[x, y, w, h]| {
             let edges = [x.max(0), y.max(0), x + w, y + h].map(i64::from);
             if self.scaled {
                 edges.map(|e| 2 * e)
@@ -1071,7 +1074,7 @@ impl Inputs {
             (self.mesh, PN_VKB_DRAW_MESH),
             (self.claim, PN_VKB_DRAW_GS_CLAIM),
             (self.moved, PN_VKB_DRAW_FRAG_MOVED),
-            (runs && self.alpha_test, PN_VKB_DRAW_ALPHA_TEST),
+            (self.followed, PN_VKB_DRAW_FOLLOWED),
             (self.scaled, PN_VKB_DRAW_SCALED),
             (scissor.is_some(), PN_VKB_DRAW_SCISSOR),
             (self.geometry, PN_VKB_DRAW_GEOMETRY),
@@ -1080,54 +1083,59 @@ impl Inputs {
             (buffers.indirect, PN_VKB_DRAW_INDIRECT),
         ];
         let flags = flags.into_iter().filter(|(on, _)| *on);
-        let mut shader = 0u8;
         let indexed = !self.mesh && self.index_type >= 0;
         let index_type = if buffers.on {
             buffers.index_type
         } else {
             self.index_type
         };
-        let (vin_mask, vin_types) = buffers.shaders[buffers.shader];
-        let vertex_key = 0x1000 + buffers.shader;
+        let shader = |key, entry| PnVkbShader {
+            key,
+            entry,
+            binds: std::ptr::null(),
+            lib: std::ptr::null(),
+            fcomp: self.fcomp,
+        };
+        let entry = PnVkbEntry {
+            flags: if self.alpha_test {
+                PN_VKB_ENTRY_ALPHA_TEST
+            } else {
+                0
+            },
+            fout_mask: self.fout_mask,
+            uint_mask: self.uint_mask,
+            fout_types: self.fout_types,
+            ..Default::default()
+        };
+        let pixel = shader(self.frag, &entry);
+        // (each at an address of its own, which says which it is)
+        for (i, (mask, types)) in buffers.shaders.iter().enumerate() {
+            buffers.entries[i].vin_mask = *mask;
+            buffers.entries[i].vin_types = *types;
+            buffers.vertex[i] = shader(0x1000 + i as u64, &buffers.entries[i]);
+        }
         let f = PnVkbFacts {
-            state: &*self.state,
             pass: &self.pass,
             live: &self.live,
+            defaults: &self.defaults,
+            vertex_host: &buffers.host,
+            module: Some(module),
+            drawn: &mut self.drawn,
+            state: &*self.state,
+            vertex: &buffers.vertex[buffers.shader],
+            pixel: if self.bound { &pixel } else { std::ptr::null() },
             flags: flags.fold(
                 self.caps | self.origins | buffers.flags,
                 |flags, (_, flag)| flags | flag,
             ),
             topology: self.topology,
-            frag: if self.bound { self.frag } else { 0 },
-            vertex_host: &buffers.host,
-            vertex: std::ptr::without_provenance(vertex_key),
-            vertex_key: vertex_key as u64,
-            vin_types,
-            vin_mask,
             index_type: if indexed { index_type } else { -1 },
-            index_addr: buffers.index_addr,
             index_count: buffers.index_count,
-            fcomp: self.fcomp,
-            shader: if runs {
-                (&raw mut shader).cast()
-            } else {
-                std::ptr::null_mut()
-            },
-            fout_mask: self.fout_mask,
-            uint_mask: self.uint_mask,
-            fout_types: self.fout_types,
-            module: Some(module),
-            defaults: &self.defaults,
-            drawn: if self.followed {
-                &mut self.drawn
-            } else {
-                std::ptr::null_mut()
-            },
-            scissor: scissor.unwrap_or_default(),
-            scale: self.scale,
+            places: PLACES.get(),
             sampled: self.sampled,
             query,
-            places: PLACES.get(),
+            scale: self.scale,
+            scissor: scissor.unwrap_or_default(),
         };
         let mut k = WholeKey::default();
         // SAFETY: valid pointers, the key's to a whole one.
@@ -1156,7 +1164,7 @@ impl Inputs {
             let nothing = NOTHING.replace(NOTHING.get() + 1);
             let line = format!(
                 "rt log draw {nothing}: fragment {:016x} not drawn: empty scissor {x},{y} {w}x{h}",
-                f.frag
+                if self.bound { self.frag } else { 0 }
             );
             say(b'L', line.as_bytes());
         } else {
@@ -1312,7 +1320,6 @@ fn vertices(sums: &mut Sums, what: &str, vertex_dynamic: bool, before: Inputs) -
     buffers = Buffers {
         on: true,
         flags: PN_VKB_DRAW_DIVISOR
-            | PN_VKB_DRAW_INDEX_U8
             | PN_VKB_DRAW_INDEX_RANGE
             | PN_VKB_DRAW_VERTEX_KEEP
             | PN_VKB_DRAW_BUFFER_FILTER,
@@ -1320,6 +1327,7 @@ fn vertices(sums: &mut Sums, what: &str, vertex_dynamic: bool, before: Inputs) -
         pipe: 1,
         index_type: 0,
         index_addr: 0,
+        index_u8: true,
         index_count: 3,
         indirect: false,
         ..buffers
@@ -1357,7 +1365,7 @@ fn vertices(sums: &mut Sums, what: &str, vertex_dynamic: bool, before: Inputs) -
         }
         let b = &mut inputs.buffers;
         let count = b.index_count;
-        if b.index_type == 0 && b.flags & PN_VKB_DRAW_INDEX_U8 == 0 && !b.indirect {
+        if b.index_type == 0 && !b.index_u8 && !b.indirect {
             b.index_count = 1 + (count & 0x3ff);
         }
         inputs.draw();

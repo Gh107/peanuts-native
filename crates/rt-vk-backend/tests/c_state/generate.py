@@ -44,8 +44,8 @@ def program(new: bool) -> str:
         dynamic = between(draw, '// The dynamic state the command buffer holds', '// The index buffer the command buffer holds')
         vertex = between(draw, '// The vertex input the last draw described', '// The guest indices of an indexed draw')
         index = between(draw, '// The index buffer the command buffer holds', 'static void fbl_pass_begin(')
-        caps = between(draw, '    g_draw_caps = (', '    g_vattr_clear = ')
-        key = between(draw, '    const vka_shader *fs = d->rast_discard ? NULL : sh[1];\n    PnVkbFacts', '    PT(4);')
+        caps = between(draw, '    g_draw_caps = (', '    g_vattr_clear = ') + '    facts_begin();\n'
+        key = between(draw, '    const vka_shader *fs = d->rast_discard ? NULL : sh[1];\n    DF.state', '    PT(4);')
         body = between(draw, '    // Vertex buffers, viewport, scissor, rasterizer, depth and stencil', "    if (g_rtl_pass && rtl_room()) {   // DM_VK_RT_LOG: the draw's state")
     else:
         state = between(draw, 'void vka_dstate_reset(vka_dstate *d) {', '// ---------- Static buffers: zeros')
@@ -61,7 +61,7 @@ def program(new: bool) -> str:
         body = '    if (!mesh) {\n        vin_bind_kept(d);\n' + streams + '    }\n' + between(draw, '    // Viewport and scissor. The translator writes', "    if (g_rtl_pass && rtl_room()) {   // DM_VK_RT_LOG: the draw's state")
     # the indexed draw's buffer; in BASE between the parts of the instanced runs, which are gone
     if new:
-        draw_index = between(draw, '        uint32_t how = pn_vkb_index_draw(', '        if (ind) { VkBuffer b, cb;')
+        draw_index = between(draw, '        VkDeviceSize ibytes;   // PEANUTS', '        if (ind) { VkBuffer b, cb;')
     else:
         draw_index = between(draw, '        VkBuffer ib; VkDeviceSize io; VkIndexType it', '        } else if (ijoin) {') + '        } else {\n' \
             + between(draw, '            uint64_t run = vka_gpu_addr_run(di->ibuf, ind', '        if (ind) { VkBuffer b, cb;')

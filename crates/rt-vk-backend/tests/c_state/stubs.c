@@ -96,7 +96,7 @@ uint32_t pn_rg_bindprog_mask(uint32_t stages, bool prog, bool known, bool has_vs
 // Shaders, programs, pools and guest memory
 typedef struct vka_img vka_img;
 typedef struct { struct { uint32_t ssbo_align; } h; } vka_shlib;
-typedef struct vka_shader { uint64_t key; const dmsh_vk_entry *e; const vka_shlib *lib; uint8_t fcomp[8]; } vka_shader;
+typedef struct vka_shader { uint64_t key; const dmsh_vk_entry *e; const void *b; const vka_shlib *lib; uint8_t fcomp[8]; } vka_shader;
 typedef struct { vka_shader *sh[VKA_NSTAGE]; unsigned bad; } vka_progsh;
 #define VKA_BAD_MISSING (1u << VKA_NSTAGE)
 static int g_vattr_clear;

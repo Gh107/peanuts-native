@@ -96,7 +96,7 @@ In commits `0e2244f5ca` and `1adbcdc5f5`, five pure logic headers from `engine/g
 |---|---:|---|---|
 | `engine/gfx/vk_android/vka_bindprog.h` | `20` | `crates/rt-rendergraph/src/helpers.rs` | `pn_rg_bindprog_mask` |
 | `engine/gfx/vk_android/vka_dloop.h` | `29` | `crates/rt-rendergraph/src/helpers.rs` | `pn_rg_dloop_action`, `pn_rg_dfeed_split` |
-| `engine/gfx/vk_android/vka_draw_range.h` | `21` | `crates/rt-rendergraph/src/helpers.rs` | `pn_rg_index_span`, `pn_rg_arg_span`, `pn_rg_expanded_count` |
+| `engine/gfx/vk_android/vka_draw_range.h` | `21` | `crates/rt-rendergraph/src/helpers.rs`; the index span `crates/rt-vk-backend/src/index.rs` | `pn_rg_arg_span`, `pn_rg_expanded_count` |
 | `engine/gfx/vk_android/vka_imgstore.h` | `14` | `crates/rt-rendergraph/src/helpers.rs` | `pn_rg_keeps_color_store` |
 | `engine/gfx/vk_android/vka_ub_defer.h` | `179` | `crates/rt-rendergraph/src/ub_defer.rs` | `pn_rg_ub_memo_*`, `pn_rg_ub_reset`, `pn_rg_ub_touched_since`, `pn_rg_ub_free`, `pn_rg_ub_overlaps`, `pn_rg_ub_apply`, `pn_rg_ub_defer` |
 
@@ -118,7 +118,7 @@ Total deleted across the 11 C/H files: `263 + 450 = 713` C lines (`-713 C-LOC`).
 #### `crates/rt-rendergraph/src/helpers.rs`
 
 - **`pn_rg_dloop_action` / `pn_rg_dfeed_split`:** Decides whether a depth-sampling draw marks `R.dread`, keeps the open pass alive via a feedback loop, or splits the pass (`DM_VK_DEPTH_FEEDBACK_SPLIT`).
-- **`pn_rg_index_span` / `pn_rg_arg_span` / `pn_rg_expanded_count`:** Computes overflow-safe byte spans for direct/indirect index buffers, strided indirect draw arguments, and host-expanded quads or line loops.
+- **`pn_rg_arg_span` / `pn_rg_expanded_count`:** Computes overflow-safe byte spans for strided indirect draw arguments, and host-expanded quads or line loops.
 - **`pn_rg_keeps_color_store`:** Determines whether a draw keeps color attachment `storeOp` values compatible with an open render pass.
 - **`pn_rg_bindprog_mask`:** Returns the exact graphics stage bits replaced by a `BindProgram` record (`PN_RG_BINDPROG_COMPUTE = 0x20` never masks graphics stages).
 

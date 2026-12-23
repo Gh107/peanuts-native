@@ -40,21 +40,6 @@ pub extern "C" fn pn_rg_dfeed_split(ds: bool, dwrote: bool, act: PnRgDreadAct, o
     on && ds && dwrote && act != PnRgDreadAct::Keep
 }
 
-/// Byte span of an index buffer binding (`vka_draw_range.h`).
-/// Direct draws need all `count * width` bytes; indirect draws bind every complete mapped index.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_rg_index_span(mapped: u64, width: u32, count: u32, indirect: bool) -> u64 {
-    if width == 0 {
-        return 0;
-    }
-    if indirect {
-        mapped & !((width as u64) - 1)
-    } else {
-        let bytes = (count as u64).saturating_mul(width as u64);
-        if bytes <= mapped { bytes } else { 0 }
-    }
-}
-
 /// Byte span covered by `n` indirect draw argument records separated by `stride` bytes.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_rg_arg_span(n: u32, stride: u32, record_bytes: u32) -> u64 {
@@ -204,18 +189,6 @@ mod tests {
 
     #[test]
     fn draw_range_bounds() {
-        assert_eq!(pn_rg_index_span(6, 2, 3, false), 6);
-        assert_eq!(pn_rg_index_span(5, 2, 3, false), 0);
-        assert_eq!(pn_rg_index_span(4096, 4, 0x4000_0001, false), 0);
-        assert_eq!(
-            pn_rg_index_span(0x1_0000_0004, 4, 0x4000_0001, false),
-            0x1_0000_0004
-        );
-        assert_eq!(pn_rg_index_span(65541, 4, 0, true), 65540);
-        assert_eq!(pn_rg_index_span(9, 2, u32::MAX, true), 8);
-        assert_eq!(pn_rg_index_span(7, 1, 0, true), 7);
-        assert_eq!(pn_rg_index_span(3, 4, 1, true), 0);
-
         assert_eq!(pn_rg_arg_span(1, 64, 20), 20);
         assert_eq!(pn_rg_arg_span(3, 64, 20), 148);
         assert_eq!(pn_rg_arg_span(65536, 65537, 16), 0x1_0000_000f);

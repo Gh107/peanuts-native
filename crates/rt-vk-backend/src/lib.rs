@@ -17,3 +17,4 @@ pub mod key;
 pub mod state;
 pub mod tlsig;
 pub mod vertex;
+mod vin_format;

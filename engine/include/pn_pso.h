@@ -1640,19 +1640,6 @@ int32_t pn_pso_tf_layout_read(const uint8_t *ctl, size_t n, struct PnTfLayout *o
 bool pn_pso_tf_layout_valid(const struct PnTfLayout *layout);
 
 /**
- * C ABI of [`vin_format`]: returns the numeric `VkFormat` value (`0` = `VK_FORMAT_UNDEFINED`).
- *
- * # Safety
- * `changed`, `retype`, and `cvt` must each be null or point to a writable `i32`.
- */
-uint32_t pn_pso_vin_format(int32_t fmt,
-                           int32_t want,
-                           bool vin_scaled_cvt,
-                           int32_t *changed,
-                           int32_t *retype,
-                           int32_t *cvt);
-
-/**
  * C ABI of [`vin_retype`]. Returns 1 with the rewritten module in `out` and its length in `*out_nw`; 0 when
  * refused, with the reason in `err` (`errn` bytes, NUL-terminated and cut to fit, as `snprintf`); -2 when `out` is
  * null or `out_cap` too small, with the length needed in `*out_nw`; -1 on a null `w` or `out_nw`, or a panic.

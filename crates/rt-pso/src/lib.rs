@@ -44,7 +44,6 @@ pub mod subgroup_single;
 pub mod table_pool;
 pub mod tbuf_atomic;
 mod tf;
-pub mod vin_format;
 pub mod vin_retype;
 mod words;
 pub mod zonly;
@@ -136,7 +135,6 @@ pub use tbuf_atomic::{
     stage_binding_base,
 };
 pub use tf::{PnTfLayout, xfb};
-pub use vin_format::{pn_pso_vin_format, vin_format};
 pub use vin_retype::{pn_pso_vin_retype, vin_retype};
 pub use zonly::{pn_pso_vk_int_class, pn_pso_zonly_fixed, pn_pso_zonly_float_outs, pn_pso_zonly_targets};
 

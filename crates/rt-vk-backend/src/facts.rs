@@ -17,8 +17,8 @@ pub const PN_VKB_DRAW_MESH: u32 = 1;
 pub const PN_VKB_DRAW_GS_CLAIM: u32 = 2;
 /// The pixel shader is the mesh prepass's with moved inputs (`prepass_draw`): only its base module.
 pub const PN_VKB_DRAW_FRAG_MOVED: u32 = 4;
-/// The pixel shader has the alpha test's constant (`DMSH_VK_F_ALPHA_TEST`).
-pub const PN_VKB_DRAW_ALPHA_TEST: u32 = 8;
+/// The pass's drawn rectangle is followed ([`PnVkbFacts::drawn`]).
+pub const PN_VKB_DRAW_FOLLOWED: u32 = 8;
 /// NVN's depth mode is near = 0.
 pub const PN_VKB_DRAW_DEPTH_ZERO: u32 = 0x10;
 /// The device fills polygons as lines and points (`fillModeNonSolid`).
@@ -59,8 +59,6 @@ pub const PN_VKB_DRAW_VERTEX_CONVERT: u32 = 0x20_0000;
 pub const PN_VKB_DRAW_VERTEX_KEEP: u32 = 0x40_0000;
 /// Buffers the command buffer holds are not bound again (`DM_VK_VB_FILTER`).
 pub const PN_VKB_DRAW_BUFFER_FILTER: u32 = 0x80_0000;
-/// The device draws with 8-bit indices.
-pub const PN_VKB_DRAW_INDEX_U8: u32 = 0x100_0000;
 /// The device takes the size of an index buffer (`vkCmdBindIndexBuffer2KHR`).
 pub const PN_VKB_DRAW_INDEX_RANGE: u32 = 0x200_0000;
 /// Its arguments are the GPU's: how many indices it reads is not known.
@@ -126,11 +124,6 @@ pub struct PnVkbPlaces {
     pub sparse: u64,
 }
 
-/// What a guest address is looked up for: a vertex stream, which reads zeros when it is not placed.
-pub const PN_VKB_PLACE_STREAM: u32 = 0;
-/// An index buffer, without which nothing is drawn.
-pub const PN_VKB_PLACE_INDEX: u32 = 1;
-
 /// The device's part of the vertex input: the same for every draw.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -143,79 +136,119 @@ pub struct PnVkbVertexHost {
     /// The 16 bytes an input reads that no attribute feeds: (0, 0, 0, 1).
     pub unfed: *mut c_void,
     pub unfed_at: u64,
-    /// Where `size` bytes at a guest address are for the GPU: how many of them follow each other there, 0 = not placed. It
-    /// may place them, and it logs and counts a stream that is not.
+    /// Where the `size` bytes of a stream at a guest address are for the GPU: how many of them follow each other there, 0 =
+    /// not placed, which it logs and counts. It may place them.
     pub place: Option<
-        unsafe extern "C" fn(
-            what: u32,
-            addr: u64,
-            size: u64,
-            buf: *mut *mut c_void,
-            at: *mut u64,
-        ) -> u64,
+        unsafe extern "C" fn(addr: u64, size: u64, buf: *mut *mut c_void, at: *mut u64) -> u64,
     >,
 }
 
-/// A draw. [`pn_vkb_key`](crate::key::pn_vkb_key) reads the part up to `module`, which is filled before it, and
-/// [`pn_vkb_dyn_draw`](crate::dynamic::pn_vkb_dyn_draw) what comes before `fcomp` and after `module`. The guest addresses
-/// and sizes of the vertex streams are in `state` (`vbuf`).
+/// A shader's record in the shader library (`dmsh_vk_entry`, `dmsh_abi_vk.h`), read in place.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PnVkbEntry {
+    pub key: u64,
+    /// The type of each vertex input, two bits a location (`DMSH_VK_TYPE_*`).
+    pub vin_types: u64,
+    pub stage: u8,
+    pub mod_count: u8,
+    /// `DMSH_VK_F_*`.
+    pub flags: u16,
+    pub module: u32,
+    pub bind: u32,
+    pub bind_count: u16,
+    /// The type of each output of a pixel shader, two bits each.
+    pub fout_types: u16,
+    pub local: [u16; 3],
+    /// The targets a pixel shader writes, and those its UINT_MIXED module writes as unsigned integers.
+    pub fout_mask: u8,
+    pub uint_mask: u8,
+    pub shared: u32,
+    pub c1_off: u32,
+    pub c1_len: u32,
+    /// The vertex inputs read, a bit for each location.
+    pub vin_mask: u32,
+}
+
+/// `DMSH_VK_F_ALPHA_TEST`: the pixel shader has the alpha test's constant.
+pub const PN_VKB_ENTRY_ALPHA_TEST: u16 = 2048;
+
+/// The first part of the replay's `vka_shader` (`vka.h`), read in place. Its address says which shader it is.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PnVkbShader {
+    pub key: u64,
+    pub entry: *const PnVkbEntry,
+    pub binds: *const c_void,
+    pub lib: *const c_void,
+    /// The components of each output a pixel shader writes.
+    pub fcomp: [u8; 8],
+}
+
+/// A draw, one for the process: the replay writes each field where it learns it, and nothing here is cleared or copied
+/// between draws. The guest addresses and sizes of the vertex streams are in `state` (`vbuf`).
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PnVkbFacts {
-    pub state: *const PnVkbState,
+    // From here to `drawn`: once per submission.
     pub pass: *const PnVkbPass,
     /// The switches that change while a game runs, null before they are read.
     pub live: *const PnLiveControls,
-    /// `PN_VKB_DRAW_*`.
-    pub flags: u32,
-    /// `VkPrimitiveTopology`.
-    pub topology: i32,
-    /// The key of the bound pixel shader, 0 = none.
-    pub frag: u64,
+    /// The driver's defaults, null before they are known.
+    pub defaults: *const PnBackendDefaults,
     pub vertex_host: *const PnVkbVertexHost,
-    /// The vertex shader (`vka_shader`): only compared.
-    pub vertex: *const c_void,
-    pub vertex_key: u64,
-    /// The inputs it reads, a bit for each location, and their types, two bits each (`DMSH_VK_TYPE_*`).
-    pub vin_types: u64,
-    pub vin_mask: u32,
-    /// The type of the indices (`NVNindexType`), -1 = not indexed.
-    pub index_type: i32,
-    pub index_addr: u64,
-    pub index_count: u32,
-    /// The components of each output the pixel shader writes.
-    pub fcomp: [u8; 8],
-    /// The pixel shader that runs, null = none; handed to `module`.
-    pub shader: *mut c_void,
-    /// The targets it writes, those of its UINT_MIXED module, and the type of each output (`dmsh_vk_entry`).
-    pub fout_mask: u8,
-    pub uint_mask: u8,
-    pub fout_types: u16,
     /// Whether the pixel shader has a module (`PN_VKB_FS_*`); for the retyped one, with its outputs to UINT and to SINT
     /// targets.
     pub module: Option<
-        unsafe extern "C" fn(shader: *mut c_void, variant: u8, uint: u32, sint: u32) -> bool,
+        unsafe extern "C" fn(shader: *const PnVkbShader, variant: u8, uint: u32, sint: u32) -> bool,
     >,
-    /// The driver's defaults, null before they are known.
-    pub defaults: *const PnBackendDefaults,
-    /// Where the pass's drawn rectangle is kept, null = it is not followed.
+    /// Where the pass's drawn rectangle is kept.
     pub drawn: *mut PnVkbDrawn,
-    /// The scissor's edges in the pass's pixels: left, top, right, bottom.
-    pub scissor: [i64; 4],
-    pub scale: f32,
+
+    // From here to `index_count`: before pn_vkb_key.
+    pub state: *const PnVkbState,
+    /// The vertex shader; not read for a mesh draw.
+    pub vertex: *const PnVkbShader,
+    /// The bound pixel shader, null = none. With the rasterizer off (`rast_discard`) it does not run.
+    pub pixel: *const PnVkbShader,
+    /// `PN_VKB_DRAW_*`; more are added before pn_vkb_dyn_draw.
+    pub flags: u32,
+    /// `VkPrimitiveTopology`.
+    pub topology: i32,
+    /// The type of the indices (`NVNindexType`), -1 = not indexed.
+    pub index_type: i32,
+    /// Only of an indexed draw.
+    pub index_count: u32,
+
+    // From here on: before pn_vkb_dyn_draw.
+    /// As the maps are now, read before any stream of this draw is looked up: a lookup that places memory changes them, and
+    /// what was found under the older state is looked up again.
+    pub places: PnVkbPlaces,
     /// The aspects of the pass's own attachments it samples (`VkImageAspectFlags`).
     pub sampled: u32,
     /// The aspect it announces for the occlusion query it begins, 0 = none (`vka_oqsys.h`).
     pub query: u32,
-    /// As the maps are now, read before any stream of this draw is looked up: a lookup that places memory changes them, and
-    /// what was found under the older state is looked up again.
-    pub places: PnVkbPlaces,
+    /// Only with [`PN_VKB_DRAW_SCALED`].
+    pub scale: f32,
+    /// The scissor's edges in the pass's pixels: left, top, right, bottom. Only with [`PN_VKB_DRAW_SCISSOR`].
+    pub scissor: [i64; 4],
 }
 
 impl PnVkbFacts {
     pub(crate) fn live(&self) -> Option<&PnLiveControls> {
         // SAFETY: null or the process's controls, which are atomics.
         unsafe { self.live.as_ref() }
+    }
+
+    /// The bound pixel shader.
+    pub(crate) fn pixel(&self) -> Option<&PnVkbShader> {
+        // SAFETY: null or a shader of the replay, which outlives the draw.
+        unsafe { self.pixel.as_ref() }
+    }
+
+    /// The key of the bound pixel shader, 0 = none.
+    pub(crate) fn pixel_key(&self) -> u64 {
+        self.pixel().map_or(0, |shader| shader.key)
     }
 }
 
@@ -228,18 +261,24 @@ pub(crate) struct Draw {
     pub live: PnLiveControls,
     pub drawn: PnVkbDrawn,
     pub vertex_host: PnVkbVertexHost,
+    pub vs: PnVkbShader,
+    pub vs_entry: PnVkbEntry,
+    pub fs: PnVkbShader,
+    pub fs_entry: PnVkbEntry,
     pub facts: PnVkbFacts,
 }
 
 #[cfg(test)]
+use std::ptr::{null, null_mut};
+
+#[cfg(test)]
 impl Draw {
     pub fn new() -> Self {
-        unsafe extern "C" fn module(_: *mut c_void, _: u8, _: u32, _: u32) -> bool {
+        unsafe extern "C" fn module(_: *const PnVkbShader, _: u8, _: u32, _: u32) -> bool {
             true
         }
         // guest memory from 0x1000 to 0x9000, at its own addresses in one buffer
         unsafe extern "C" fn place(
-            _: u32,
             addr: u64,
             size: u64,
             buf: *mut *mut c_void,
@@ -255,6 +294,13 @@ impl Draw {
             }
             size.min(0x9000 - addr)
         }
+        let shader = |key| PnVkbShader {
+            key,
+            entry: null(),
+            binds: null(),
+            lib: null(),
+            fcomp: [0xf; 8],
+        };
         let mut cf = [0; 8];
         cf[0] = 37;
         Draw {
@@ -287,41 +333,43 @@ impl Draw {
                 unfed_at: 64,
                 place: Some(place),
             },
-            facts: PnVkbFacts {
-                state: std::ptr::null(),
-                pass: std::ptr::null(),
-                live: std::ptr::null(),
-                flags: PN_VKB_DRAW_FILTER,
-                topology: 3,
-                frag: 0xf0,
-                vertex_host: std::ptr::null(),
-                vertex: std::ptr::dangling(),
-                vertex_key: 0x50,
-                vin_types: 0,
-                vin_mask: 0,
-                index_type: -1,
-                index_addr: 0,
-                index_count: 0,
-                fcomp: [0xf; 8],
-                shader: std::ptr::dangling_mut(),
+            vs: shader(0x50),
+            fs: shader(0xf0),
+            vs_entry: PnVkbEntry::default(),
+            fs_entry: PnVkbEntry {
                 fout_mask: 1,
-                uint_mask: 0,
-                fout_types: 0,
+                ..Default::default()
+            },
+            facts: PnVkbFacts {
+                pass: null(),
+                live: null(),
+                defaults: null(),
+                vertex_host: null(),
                 module: Some(module),
-                defaults: std::ptr::null(),
-                drawn: std::ptr::null_mut(),
-                scissor: [0; 4],
-                scale: 1.0,
+                drawn: null_mut(),
+                state: null(),
+                vertex: null(),
+                pixel: null(),
+                flags: PN_VKB_DRAW_FILTER | PN_VKB_DRAW_FOLLOWED,
+                topology: 3,
+                index_type: -1,
+                index_count: 0,
+                places: PnVkbPlaces::default(),
                 sampled: 0,
                 query: 0,
-                places: PnVkbPlaces::default(),
+                scale: 1.0,
+                scissor: [0; 4],
             },
         }
     }
 
     pub fn facts(&mut self) -> PnVkbFacts {
+        self.vs.entry = &self.vs_entry;
+        self.fs.entry = &self.fs_entry;
         PnVkbFacts {
             state: &*self.state,
+            vertex: &self.vs,
+            pixel: &self.fs,
             pass: &self.pass,
             live: &self.live,
             drawn: &mut self.drawn,

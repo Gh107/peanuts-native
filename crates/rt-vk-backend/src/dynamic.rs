@@ -52,6 +52,9 @@ const DEPTH: u32 = 2;
 const VK_ALWAYS: u32 = 7;
 /// No value of a state: the next draw sets it.
 const FORGOTTEN: u32 = !0;
+/// The stencil functions and operations in [`DepthStencil`].
+const STENCIL_BITS: u64 = 0x7f_ffff_ff80;
+const FORGOTTEN_STENCIL: u64 = !0;
 
 /// The dynamic state the command buffer holds: each draw sets only what changed (all of it is some 25 states a draw).
 ///
@@ -80,6 +83,8 @@ pub struct PnVkbDyn {
     pub pr: u32,
     /// The front face's stencil operations (fail, pass, depth fail) and comparison, then the back face's.
     pub sop: [u32; 8],
+    /// The bits of the state's word `sop` is from, [`FORGOTTEN_STENCIL`] = none.
+    stencil: u64,
     /// Compare masks, write masks and references, the front face's first.
     pub smask: [u32; 6],
     /// The aspects announced as a feedback loop.
@@ -103,7 +108,12 @@ fn set<T: PartialEq>(all: bool, held: &mut T, value: T, bit: u32) -> u32 {
 
 /// [`set`] for floats, which are the same when their bits are: a NaN is, -0 and 0 are not.
 fn set_floats<const N: usize>(all: bool, held: &mut [f32; N], value: [f32; N], bit: u32) -> u32 {
-    if !all && held.map(f32::to_bits) == value.map(f32::to_bits) {
+    // word by word: compared as one, the value would be read back from the stack before its parts have arrived there
+    let mut differs = 0;
+    for i in 0..N {
+        differs |= held[i].to_bits() ^ value[i].to_bits();
+    }
+    if !all && differs == 0 {
         return 0;
     }
     *held = value;
@@ -150,7 +160,7 @@ fn viewport(f: &PnVkbFacts, pass: &PnVkbPass, state: &PnVkbState) -> [f32; 6] {
         }
         [x, y, z, w] => {
             static SAID: AtomicI32 = AtomicI32::new(0);
-            diag::red_once(&SAID, || {
+            diag::red_once(&SAID, move || {
                 format!(
                     "viewport swizzle {x},{},{},{} not implemented (drawn unswizzled)",
                     y ^ 2,
@@ -178,6 +188,10 @@ fn drawn(d: &mut PnVkbDrawn, geometry: bool, pass: &PnVkbPass, vp: &[f32; 6], sc
     }
     if geometry {
         d.bc_full = 1;
+        return;
+    }
+    // the whole pass is in it already, as after any draw over a full-screen viewport
+    if d.bc_x0 == 0 && d.bc_y0 == 0 && d.bc_x1 >= pass.full_w && d.bc_y1 >= pass.full_h {
         return;
     }
     let side = |at: f32, len: f32, sc_at: i32, sc_len: u32, full: u32| {
@@ -237,7 +251,7 @@ fn restarts(f: &PnVkbFacts, state: &PnVkbState) -> bool {
     };
     if index != last {
         static SAID: AtomicI32 = AtomicI32::new(0);
-        diag::red_once(&SAID, || {
+        diag::red_once(&SAID, move || {
             format!(
                 "primitive restart index {index:#x} is not the all-ones index Vulkan restarts at"
             )
@@ -260,14 +274,17 @@ impl PnVkbDyn {
         let writes_depth = if self.dw != 0 { DEPTH } else { 0 };
         let own = f.sampled & (COLOR | writes_depth);
         let seen = &self.loops[..self.nloops as usize];
-        if own != 0 && seen.len() < self.loops.len() && !seen.contains(&f.frag) {
-            self.loops[self.nloops as usize] = f.frag;
+        if own != 0 && seen.len() < self.loops.len() && !seen.contains(&f.pixel_key()) {
+            self.loops[self.nloops as usize] = f.pixel_key();
             self.nloops += 1;
             let what = ["colour", "depth", "colour and depth"][own as usize - 1];
-            diag::log(format!(
-                "feedback loop: fragment {:016x} samples its pass's own {what} attachment ({} x {}): the pass is announced as a feedback loop ({} shaders so far; a tiling driver renders it in system memory)",
-                f.frag, pass.area.width, pass.area.height, self.nloops
-            ));
+            let (key, area, n) = (f.pixel_key(), pass.area, self.nloops);
+            diag::log(move || {
+                format!(
+                    "feedback loop: fragment {:016x} samples its pass's own {what} attachment ({} x {}): the pass is announced as a feedback loop ({} shaders so far; a tiling driver renders it in system memory)",
+                    key, area.width, area.height, n
+                )
+            });
         }
         let depth_loop = own & DEPTH != 0;
         let kept = if depth_loop || f.flags & PN_VKB_DRAW_DEPTH_LOOP != 0 {
@@ -301,10 +318,9 @@ impl PnVkbDyn {
             };
         }
         m |= set(all, &mut self.sc, sc, PN_VKB_DYN_SCISSOR);
-        // SAFETY: null, or the replay's record of the pass, which nothing else holds during the call.
-        if state.rast_discard == 0
-            && let Some(d) = unsafe { f.drawn.as_mut() }
-        {
+        if state.rast_discard == 0 && has(PN_VKB_DRAW_FOLLOWED) {
+            // SAFETY: the replay's record of the pass, which nothing else holds during the call.
+            let d = unsafe { &mut *f.drawn };
             drawn(d, has(PN_VKB_DRAW_GEOMETRY), pass, &vp, sc);
         }
 
@@ -330,12 +346,16 @@ impl PnVkbDyn {
         m |= set(all, &mut self.dc, op, PN_VKB_DYN_DEPTH_OP);
         m |= set(all, &mut self.dbt, 0, PN_VKB_DYN_DEPTH_BOUNDS);
         m |= set(all, &mut self.stt, stencil.into(), PN_VKB_DYN_STENCIL_TEST);
-        let [front, back] = ds.stencil_ops().map(|face| face.map(stencil_op));
-        let funcs = ds.stencil_funcs().map(compare_op);
-        let sop = [
-            front[0], front[2], front[1], funcs[0], back[0], back[2], back[1], funcs[1],
-        ];
-        m |= set(all, &mut self.sop, sop, PN_VKB_DYN_STENCIL_OP);
+        // eleven fields, which seldom change
+        if all || self.stencil != ds.0 & STENCIL_BITS {
+            self.stencil = ds.0 & STENCIL_BITS;
+            let [front, back] = ds.stencil_ops().map(|face| face.map(stencil_op));
+            let funcs = ds.stencil_funcs().map(compare_op);
+            let sop = [
+                front[0], front[2], front[1], funcs[0], back[0], back[2], back[1], funcs[1],
+            ];
+            m |= set(all, &mut self.sop, sop, PN_VKB_DYN_STENCIL_OP);
+        }
         let ([v0, v1], [w0, w1], [r0, r1]) = (state.st_vmask, state.st_wmask, state.st_ref);
         let masks = [v0, v1, w0, w1, r0, r1];
         m |= set(all, &mut self.smask, masks, PN_VKB_DYN_STENCIL_MASK);
@@ -419,6 +439,7 @@ pub unsafe extern "C" fn pn_vkb_dyn_forget_depth(d: *mut PnVkbDyn) {
     if let Some(d) = unsafe { d.as_mut() } {
         [d.dt, d.dw, d.dc, d.dbt, d.stt] = [FORGOTTEN; 5];
         d.sop = [FORGOTTEN; 8];
+        d.stencil = FORGOTTEN_STENCIL;
         d.smask = [FORGOTTEN; 6];
     }
 }

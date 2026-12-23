@@ -296,13 +296,20 @@ fn with<T: Default>(f: impl FnOnce(&PnVkbDiagHost, &mut Diag) -> T) -> T {
 }
 
 /// One log line, from the parts of the draw path that are no diagnostics.
-pub(crate) fn log(line: String) {
+///
+/// This and the two below are kept out of the draw's code, and their lines are given what they print by value: a reference
+/// would keep it in memory for a draw that logs nothing.
+#[cold]
+#[inline(never)]
+pub(crate) fn log(line: impl FnOnce() -> String) {
     if let Some(h) = HOST.get() {
-        h.log(line);
+        h.log(line());
     }
 }
 
 /// The first `times` calls with one `said` log what the replay cannot do.
+#[cold]
+#[inline(never)]
 pub(crate) fn red(said: &AtomicI32, times: i32, line: impl FnOnce() -> String) {
     if said.fetch_add(1, Relaxed) < times
         && let Some(f) = HOST.get().and_then(|h| h.red)
@@ -314,6 +321,8 @@ pub(crate) fn red(said: &AtomicI32, times: i32, line: impl FnOnce() -> String) {
 }
 
 /// [`red`] for a line that is logged once, or as often as `DM_VK_RED_REPEAT` asks.
+#[cold]
+#[inline(never)]
 pub(crate) fn red_once(said: &AtomicI32, line: impl FnOnce() -> String) {
     // SAFETY: a plain query.
     let times = HOST

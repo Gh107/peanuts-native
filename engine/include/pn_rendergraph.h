@@ -1723,12 +1723,6 @@ PnRgDreadAct pn_rg_dloop_action(bool ds, bool dw_d, bool fb_loop, bool dloop_kee
 bool pn_rg_dfeed_split(bool ds, bool dwrote, PnRgDreadAct act, bool on);
 
 /**
- * Byte span of an index buffer binding (`vka_draw_range.h`).
- * Direct draws need all `count * width` bytes; indirect draws bind every complete mapped index.
- */
-uint64_t pn_rg_index_span(uint64_t mapped, uint32_t width, uint32_t count, bool indirect);
-
-/**
  * Byte span covered by `n` indirect draw argument records separated by `stride` bytes.
  */
 uint64_t pn_rg_arg_span(uint32_t n, uint32_t stride, uint32_t record_bytes);

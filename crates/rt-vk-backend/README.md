@@ -3,11 +3,25 @@
 The Vulkan output of the replay, part by part as it leaves `engine/gfx/vk_android/vka_draw.c`. It holds:
 
 - the NVN state a queue keeps and the state records that change it (`state`), read and written in place in the replay's `vka_dstate`;
-- a draw's pipeline key (`key`), its vertex input and vertex buffers (`vertex`), its dynamic state (`dynamic`) and its index buffer (`index`), from that state, the open pass and what the replay hands over once per draw (`facts`). A draw makes two calls for them, an indexed one three: `pn_vkb_key` makes the key and describes the vertex input, `pn_vkb_dyn_draw` takes the vertex buffers and the dynamic state and answers which of them the command buffer does not hold yet, `pn_vkb_index_draw` does so for the index buffer. Where a guest address is for the GPU they ask the replay (`PnVkbVertexHost::place`), once for a stream until its address, its size or the maps change;
+- a draw's pipeline key (`key`), its vertex input and vertex buffers (`vertex`), its dynamic state (`dynamic`) and its index buffer (`index`), from that state, the open pass and what the replay hands over once per draw (`facts`). A draw makes two calls for them, an indexed one three: `pn_vkb_key` makes the key and describes the vertex input, `pn_vkb_dyn_draw` takes the vertex buffers and the dynamic state and answers which of them the command buffer does not hold yet, `pn_vkb_index_draw` does so for the index buffer. Where a guest address is for the GPU only the replay knows: it is asked for a stream (`PnVkbVertexHost::place`) when its address, its size or the maps changed, and hands over what it found for the index buffer;
 - the draw path's diagnostics (`diag`): what the `DM_VK_*` switches for finding a wrong draw log, what they count, and the state only they use. The replay asks once per submission which are on and calls none of them for a draw, a descriptor or a pass while none is;
 - the queue of timeline values the host signals where the GPU's own signals are slow (`tlsig`): the ring in queue order and the check that a timeline's values only grow.
 
 The replay still records every Vulkan command itself.
+
+## How a draw's facts travel
+
+There is one `PnVkbFacts` (`facts.rs`), the replay's `DF`. Every part of a draw reads it, nothing copies it, and no field is cleared between draws: a field that only some draws have says which flag it goes with.
+
+| Filled | By | What |
+|---|---|---|
+| once per submission | `facts_begin` (`vka_draw_sub_begin`) | where the open pass, its drawn rectangle, the switches, the driver's defaults and the vertex input's device part are, and the callback for a pixel shader's modules. `g_draw_caps` holds the flags of the device and the submission, the start of each draw's `flags` |
+| once per draw, before `pn_vkb_key` | `draw_body` | the state, the vertex and the pixel shader (pointers), the draw's flags, its topology and its indices |
+| once per draw, before `pn_vkb_dyn_draw` | `draw_body` | what is known only after the pipeline and the descriptors: the state of the address maps, the pass's own attachments it samples, the query it begins, the scissor and the scale, and the flags of these |
+
+What the replay already holds is read where it is: the queue's state (`vka_dstate`), the pass (`R`), a shader (`vka_shader`, its library entry). `vka_draw.c` asserts that the layouts agree. What Rust derives goes into state it keeps (`PnVkbVertex`, `PnVkbIndex`, `PnVkbDyn`), with what it was made from, and the replay makes the Vulkan calls from there.
+
+A new part of a draw reads these fields. If it needs a fact that is not there, the fact becomes a field, written at the one place where the replay learns it, or a pointer when the replay keeps it anyway. A value only a rare case needs is not written for every draw: it is read through the pointer, or asked for by a callback.
 
 | | |
 |---|---|

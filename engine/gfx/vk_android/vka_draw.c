@@ -212,7 +212,7 @@ static vka_span g_zero, g_sink, g_support, g_vdef;
 // "Vertex inputs no attribute feeds"). The same 16 bytes for every input type: the translator declares each input a float vec4 and bitcasts, so an integer input
 // sees the bits of 1.0f as it would through a float declaration
 static const uint32_t g_vdef_words[4] = {0, 0, 0, 0x3f800000u};
-static uint64_t vtx_place(uint32_t what, uint64_t addr, uint64_t size, void **buf, uint64_t *at);
+static uint64_t vtx_place(uint64_t addr, uint64_t size, void **buf, uint64_t *at);
 static PnVkbVertexHost g_vtx_host;
 static int statics(void) {
     static int ok = -1; if (ok >= 0) return ok;
@@ -244,6 +244,7 @@ static void ub_trk_add(uint64_t addr, uint64_t size) { pn_rg_ubtrk_add(&g_ub_trk
 static uint32_t g_draw_caps;   // the PN_VKB_DRAW_* that are the device's or the submission's
 static uint32_t g_diag;   // the diagnostics that are on (PN_VKB_DIAG_*), from each submission's begin; 0 = none: nothing is called for a draw, a descriptor or a pass
 static void diag_begin(void);
+static void facts_begin(void);
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_cb = cb; g_slot = slot % NSLOT; vka_dyn_invalidate();
     diag_begin();
@@ -260,9 +261,10 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_pass_keep = DRAW_LIVE_BOOL(pass_keep, 1);   // live: from this submission; PEANUTS(upstream-candidate): the HAL's dyn_filter
     g_draw_caps = (g_dyn_filter ? PN_VKB_DRAW_FILTER : 0) | (V.fill_lines ? PN_VKB_DRAW_FILL_LINES : 0) | (V.depth_clamp ? PN_VKB_DRAW_DEPTH_CLAMP : 0) | (V.logic_op ? PN_VKB_DRAW_LOGIC_OP : 0)
                   | (V.dual_src ? PN_VKB_DRAW_DUAL_SRC : 0) | (V.depth_bias_clamp ? PN_VKB_DRAW_BIAS_CLAMP : 0) | (V.fb_loop ? PN_VKB_DRAW_FEEDBACK : 0)
-                  | (V.vin_dyn ? PN_VKB_DRAW_VERTEX_DYNAMIC : 0) | (V.divisor ? PN_VKB_DRAW_DIVISOR : 0) | (V.vin_scaled_cvt ? PN_VKB_DRAW_VERTEX_CONVERT : 0) | (V.idx8 ? PN_VKB_DRAW_INDEX_U8 : 0)
+                  | (V.vin_dyn ? PN_VKB_DRAW_VERTEX_DYNAMIC : 0) | (V.divisor ? PN_VKB_DRAW_DIVISOR : 0) | (V.vin_scaled_cvt ? PN_VKB_DRAW_VERTEX_CONVERT : 0)
                   | (vk.vkCmdBindIndexBuffer2KHR ? PN_VKB_DRAW_INDEX_RANGE : 0) | (DRAW_LIVE_BOOL(vin_skip, 1) ? PN_VKB_DRAW_VERTEX_KEEP : 0) | (DRAW_LIVE_BOOL(vb_filter, 1) ? PN_VKB_DRAW_BUFFER_FILTER : 0);
     g_vattr_clear = DRAW_LIVE_BOOL(vattr_clear, 1);
+    facts_begin();
     for (int i = 0; i < g_ndp[g_slot]; i++) vk.vkResetDescriptorPool(V.dev, g_dp[g_slot][i], 0);   // the slot's last submission is done (gpb_sub_begin waited for it)
     g_cur_dp[g_slot] = 0;
     vka_pso_save(0);
@@ -2570,11 +2572,9 @@ static int resolve(const prog_t *p, int st, vka_shader **out, unsigned *bad) {
 }
 // The vertex input the last draw described and what the command buffer holds of it (crates/rt-vk-backend, vertex.rs)
 static PnVkbVertex VX;
-static uint64_t vtx_place(uint32_t what, uint64_t addr, uint64_t size, void **buf, uint64_t *at) {   // (PnVkbVertexHost.place)
-    VkBuffer b = VK_NULL_HANDLE;
-    uint64_t run = vka_gpu_addr_run(addr, size, &b, at);
-    *buf = b;
-    if (!run && what == PN_VKB_PLACE_STREAM) {
+static uint64_t vtx_place(uint64_t addr, uint64_t size, void **buf, uint64_t *at) {   // (PnVkbVertexHost.place)
+    uint64_t run = vka_gpu_addr_run(addr, size, (VkBuffer *)buf, at);
+    if (!run) {
         UNPLACED(UNP_VERTEX, addr);
         VRED_ONCE("vertex stream at %#llx is not in placed guest RAM: it reads zeros", (unsigned long long)addr);
     }
@@ -2658,19 +2658,40 @@ _Static_assert(PN_VKB_FS_UINT == DMSH_VK_MOD_UINT && PN_VKB_FS_UINT_MIXED == DMS
 #undef KEY_VTX_AT
 #undef BIND_AT
 #undef ATTR_AT
-static bool frag_module(void *shader, uint8_t variant, uint32_t uint, uint32_t sint) {   // (PnVkbFacts.module)
-    vka_shader *fs = shader;
+#define SHADER_AT(f, g) (offsetof(PnVkbShader, f) == offsetof(vka_shader, g))
+#define ENTRY_AT(f) (offsetof(PnVkbEntry, f) == offsetof(dmsh_vk_entry, f))
+_Static_assert(SHADER_AT(key, key) && SHADER_AT(entry, e) && SHADER_AT(fcomp, fcomp), "PnVkbShader is the first part of a vka_shader");
+_Static_assert(ENTRY_AT(vin_types) && ENTRY_AT(flags) && ENTRY_AT(fout_types) && ENTRY_AT(fout_mask) && ENTRY_AT(uint_mask) && ENTRY_AT(vin_mask) && PN_VKB_ENTRY_ALPHA_TEST == DMSH_VK_F_ALPHA_TEST,
+               "PnVkbEntry is a dmsh_vk_entry");
+#undef SHADER_AT
+#undef ENTRY_AT
+static bool frag_module(const PnVkbShader *shader, uint8_t variant, uint32_t uint, uint32_t sint) {   // (PnVkbFacts.module)
+    vka_shader *fs = (vka_shader *)shader;
     if (variant == PN_VKB_FS_RETYPE) return vka_shader_fout_retyped(fs, uint, sint);
     if (vka_shlib_module(fs->lib, fs->e, variant)) return true;
     return variant == PN_VKB_FS_DUAL && vka_shader_has_dual(fs);
 }
+// The draw's facts (crates/rt-vk-backend, facts.rs): this part once per submission
+static PnVkbFacts DF;
+static void facts_begin(void) {
+    DF.pass = (const PnVkbPass *)&R.area;
+    DF.live = vka_rt_live();
+    DF.defaults = vka_hal_defaults();
+    DF.vertex_host = &g_vtx_host;
+    DF.module = frag_module;
+    DF.drawn = (PnVkbDrawn *)&R.bc_full;
+}
 // The index buffer the command buffer holds (crates/rt-vk-backend, index.rs), and the Vulkan call for a new one
 static PnVkbIndex IB;
 static void ib_set(uint32_t how) {
-    if (how == PN_VKB_INDEX_BIND) vk.vkCmdBindIndexBuffer(g_cb, IB.buf, IB.at, (VkIndexType)IB.ty);
-    else if (how == PN_VKB_INDEX_BIND_RANGE) vk.vkCmdBindIndexBuffer2KHR(g_cb, IB.buf, IB.at, IB.size, (VkIndexType)IB.ty);
+    if (how == PN_VKB_INDEX_BIND)
+        vk.vkCmdBindIndexBuffer(g_cb, IB.buf, IB.at, (VkIndexType)IB.ty);
+    else if (how == PN_VKB_INDEX_BIND_RANGE)
+        vk.vkCmdBindIndexBuffer2KHR(g_cb, IB.buf, IB.at, IB.size, (VkIndexType)IB.ty);
 }
-static void ib_bind(VkBuffer b, VkDeviceSize o, VkDeviceSize size, VkIndexType t) { ib_set(pn_vkb_index_bind(&IB, b, o, size, t, g_draw_caps)); }
+static void ib_bind(VkBuffer b, VkDeviceSize o, VkDeviceSize size, VkIndexType t) {
+    ib_set(pn_vkb_index_bind(&IB, b, o, size, t, g_draw_caps));
+}
 static void fbl_pass_begin(void) { DY.fbl = ~0u; }   // PEANUTS: feedback loops: emitted again at the pass's first draw
 static void ds_forget(void) {
     pn_vkb_dyn_forget_depth(&DY);
@@ -3240,27 +3261,16 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (g_fs_sub) { int rg = vka_shader_tex_range(g_fs_sub);   // a texture retype starts from the library's module, not the moved inputs: not drawn (the colour draw then tests LEQUAL)
                     if (rg >= 0 && rg < 5 && (k.tex_u[rg] | k.tex_s[rg])) { VRED_ONCE("mesh_prepass_cut: the prepass's pixel shader %016llx reads integer textures: its depth not drawn", (unsigned long long)g_fs_sub->key); return; } }
     const vka_shader *fs = d->rast_discard ? NULL : sh[1];
-    PnVkbFacts facts = {
-        .state = (const PnVkbState *)d, .pass = (const PnVkbPass *)&R.area, .live = vka_rt_live(), .topology = topo, .frag = sh[1] ? sh[1]->key : 0, .shader = (void *)fs, .module = frag_module,
-        .vertex_host = &g_vtx_host, .index_type = di ? (int32_t)di->itype : -1, .index_addr = di ? di->ibuf : 0, .index_count = di ? (uint32_t)di->count : 0,
-        .flags = g_draw_caps | (mesh ? PN_VKB_DRAW_MESH : 0) | (g_claim_words ? PN_VKB_DRAW_GS_CLAIM : 0) | (g_fs_sub ? PN_VKB_DRAW_FRAG_MOVED : 0) | (vka_depth_zero() ? PN_VKB_DRAW_DEPTH_ZERO : 0)
-                 | (ind ? PN_VKB_DRAW_INDIRECT : 0),
-    };
-    if (!mesh) {
-        facts.vertex = sh[0];
-        facts.vertex_key = sh[0]->key;
-        facts.vin_mask = sh[0]->e->vin_mask;
-        facts.vin_types = sh[0]->e->vin_types;
-    }
-    if (fs) {
-        memcpy(facts.fcomp, fs->fcomp, sizeof facts.fcomp);
-        facts.fout_mask = fs->e->fout_mask;
-        facts.uint_mask = fs->e->uint_mask;
-        facts.fout_types = fs->e->fout_types;
-        if (fs->e->flags & DMSH_VK_F_ALPHA_TEST) facts.flags |= PN_VKB_DRAW_ALPHA_TEST;
-    }
+    DF.state = (const PnVkbState *)d;
+    DF.vertex = (const PnVkbShader *)sh[0];
+    DF.pixel = (const PnVkbShader *)sh[1];
+    DF.flags = g_draw_caps | (mesh ? PN_VKB_DRAW_MESH : 0) | (g_claim_words ? PN_VKB_DRAW_GS_CLAIM : 0) | (g_fs_sub ? PN_VKB_DRAW_FRAG_MOVED : 0) | (vka_depth_zero() ? PN_VKB_DRAW_DEPTH_ZERO : 0)
+               | (ind ? PN_VKB_DRAW_INDIRECT : 0);
+    DF.topology = topo;
+    DF.index_type = di ? (int32_t)di->itype : -1;
+    if (di) DF.index_count = (uint32_t)di->count;
     PT(3);
-    pn_vkb_key((PnVkbKey *)&k, &VX, &facts);   // PEANUTS: buffer-texture classes resolved before make_images (k and tex_masks moved above)
+    pn_vkb_key((PnVkbKey *)&k, &VX, &DF);   // PEANUTS: buffer-texture classes resolved before make_images (k and tex_masks moved above)
     PT(4);
     VkPipeline p = vka_gfx_pipeline(sh, &lay, &k);
     int warm = !p && vka_pso_last_pending();   // PEANUTS: being made in the background, not refused (g_skip_warm)
@@ -3291,38 +3301,38 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
 
     // Vertex buffers, viewport, scissor, rasterizer, depth and stencil
     vka_gmem_gen_t gen = vka_gmem_gen();   // PEANUTS: segment + sparse pair gen
-    facts.places = (PnVkbPlaces){gen.seg, gen.sparse};
-    facts.defaults = vka_hal_defaults();
-    facts.drawn = R.nci ? (PnVkbDrawn *)&R.bc_full : NULL;   // (the part of its targets the pass has written: BC alias sync at vka_rp_end)
-    facts.scale = R.rsf;
-    facts.sampled = fbl_seen;
-    facts.flags |= (vka_origin_ll() ? PN_VKB_DRAW_ORIGIN_LL : 0) | (vka_queue_origin_ll() ? PN_VKB_DRAW_QUEUE_ORIGIN_LL : 0) | (R.rsc ? PN_VKB_DRAW_SCALED : 0)
+    DF.places = (PnVkbPlaces){gen.seg, gen.sparse};
+    DF.scale = R.rsf;
+    DF.sampled = fbl_seen;
+    DF.query = 0;
+    DF.flags |= (R.nci ? PN_VKB_DRAW_FOLLOWED : 0)   // (the part of its targets the pass has written: BC alias sync at vka_rp_end)
+                | (vka_origin_ll() ? PN_VKB_DRAW_ORIGIN_LL : 0) | (vka_queue_origin_ll() ? PN_VKB_DRAW_QUEUE_ORIGIN_LL : 0) | (R.rsc ? PN_VKB_DRAW_SCALED : 0)
                    | (sh[2] ? PN_VKB_DRAW_GEOMETRY : 0) | (eq_relax ? PN_VKB_DRAW_EQ_RELAX : 0) | (R.dloop ? PN_VKB_DRAW_DEPTH_LOOP : 0);
     // PEANUTS begin: in the pass's pixels (DM_RES_SCALE)
     if (has_sc && !d->rast_discard) {
-        rs_sc(sc, R.rsc, &facts.scissor[0], &facts.scissor[1], &facts.scissor[2], &facts.scissor[3]);
-        facts.flags |= PN_VKB_DRAW_SCISSOR;
+        rs_sc(sc, R.rsc, &DF.scissor[0], &DF.scissor[1], &DF.scissor[2], &DF.scissor[3]);
+        DF.flags |= PN_VKB_DRAW_SCISSOR;
     }
     // PEANUTS end
     // PEANUTS begin: DM_VK_OQ_SYSMEM (vka_oqsys.h): the pass where an occlusion query begins is announced once, on the draw that begins it
     int oqm = V.fb_loop && !R.oqsys ? (int)DRAW_LIVE_U32(oq_sysmem, 0u) : 0;
     if (oqm) {
         int hc = 0; for (uint32_t i = 0; i < R.ncolor && i < 8; i++) if (R.cf[i] != VK_FORMAT_UNDEFINED) hc = 1;
-        facts.query = vka_oq_sysmem_aspect(oqm, vka_hal_defaults()->oq_sysmem, 1, vka_oq_will_begin(), R.oqsys, hc, R.df != VK_FORMAT_UNDEFINED);
+        DF.query = vka_oq_sysmem_aspect(oqm, vka_hal_defaults()->oq_sysmem, 1, vka_oq_will_begin(), R.oqsys, hc, R.df != VK_FORMAT_UNDEFINED);
     }
     // PEANUTS end
-    uint32_t dyn = pn_vkb_dyn_draw(&DY, &VX, &facts);
+    uint32_t dyn = pn_vkb_dyn_draw(&DY, &VX, &DF);
     if (!mesh) {
         vtx_set(dyn);
         for (uint32_t st = 0; st < 16; st++) if ((VX.used >> st & 1) && d->vbuf[st].address && d->vbuf[st].size) ub_trk_add(d->vbuf[st].address, d->vbuf[st].size);
     }
     if (dyn & PN_VKB_DYN_CALLS) dyn_set(dyn);
     if (dyn & PN_VKB_DYN_NOTHING) {   // an empty scissor: nothing drawn
-        if (g_rtl_pass && rtl_room()) VLOG("rt log draw %u: fragment %016llx not drawn: empty scissor %d,%d %dx%d", g_rtl_d++, (unsigned long long)facts.frag, sc->x, sc->y, sc->w, sc->h);
+        if (g_rtl_pass && rtl_room()) VLOG("rt log draw %u: fragment %016llx not drawn: empty scissor %d,%d %dx%d", g_rtl_d++, sh[1] ? (unsigned long long)sh[1]->key : 0ull, sc->x, sc->y, sc->w, sc->h);
         return;
     }
     if (dyn & PN_VKB_DYN_DEPTH_LOOP) R.dloop = 1;
-    if (facts.query) {
+    if (DF.query) {
         R.oqsys = 1;
         vka_oq_sysmem_note();
     }
@@ -3417,10 +3427,8 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             if (tfc) vka_tf_end(g_cb);
         }
     } else {
-        uint32_t how = pn_vkb_index_draw(&IB, &facts);
-        VkDeviceSize ibytes = IB.bytes;   // PEANUTS: bounded draw ranges
-        if (how == PN_VKB_INDEX_UNPLACED) SKIPU(UNP_INDEX, di->ibuf, "index buffer at %#llx has no aligned, fully placed index range: skipped", (unsigned long long)di->ibuf);
-        if (how == PN_VKB_INDEX_WIDEN) {   // 8-bit indices on a device without them: widened on the CPU
+        VkDeviceSize ibytes;   // PEANUTS: bounded draw ranges
+        if (di->itype == NVN_INDEX_TYPE_UNSIGNED_BYTE && !V.idx8) {   // 8-bit indices on a device without them: widened on the CPU
             if (ind) SKIPD(VKS_FEATURE, "an indirect draw of 8-bit indices on a device without them: skipped");
             uint32_t *src = read_indices(di->ibuf, 0, (uint32_t)di->count); vka_span s;
             if (!src || !vka_scratch(2 * (VkDeviceSize)di->count + 4, 4, &s)) { free(src); SKIP("8-bit indices at %#llx not readable: skipped", (unsigned long long)di->ibuf); }
@@ -3430,7 +3438,13 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             if (DY.pr) VRED_ONCE("primitive restart with widened 8-bit indices");
             ib_bind(s.buf, s.off, ibytes, VK_INDEX_TYPE_UINT16);
         } else {
+            VkBuffer ib = VK_NULL_HANDLE;
+            VkDeviceSize io = 0;
+            uint64_t run = vka_gpu_addr_run(di->ibuf, ind ? UINT64_MAX : (uint64_t)(uint32_t)di->count << di->itype, &ib, &io);   // PEANUTS: bounded index range
+            uint32_t how = pn_vkb_index_draw(&IB, &DF, run, ib, io);
+            if (how == PN_VKB_INDEX_UNPLACED) SKIPU(UNP_INDEX, di->ibuf, "index buffer at %#llx has no aligned, fully placed index range: skipped", (unsigned long long)di->ibuf);
             ib_set(how);
+            ibytes = IB.bytes;
         }
         if (di->ibuf && ibytes) ub_trk_add(di->ibuf, ibytes);
         if (ind) { VkBuffer b, cb; VkDeviceSize o, co;

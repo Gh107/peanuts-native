@@ -55,7 +55,7 @@ static inline int vka_auto_rules(const vka_auto_in *in, vka_auto_rule *o, int ma
     VKA_AUTO_ADD(d->one_lane_profile && in->prof_one_lane, "DM_VK_ONE_LANE", 1, "Qualcomm", "the profile's subgroup_one_lane");   // vka_shader.c one_lane_env
     VKA_AUTO_ADD(d->gs_fill, "DM_VK_GS_FILL", 1, "Qualcomm", NULL);                                                       // vka_shader.c gs_fill
     VKA_AUTO_ADD(!d->img_decl, "DM_VK_IMG_DECL", 0, "Qualcomm", "driver version before 512.800");                         // vka_shader.c, vka_imgdecl.h (PEANUTS)
-    VKA_AUTO_ADD(d->vin_scaled_cvt || in->scaled_missing > 0, "DM_VK_VIN_SCALED_CVT", 1, "Qualcomm", in->scaled_missing > 0 ? "scaled vertex formats missing VERTEX_BUFFER" : "driver version before 512.800");   // vka_dev.c, vka_draw.c vin_format (PEANUTS)
+    VKA_AUTO_ADD(d->vin_scaled_cvt || in->scaled_missing > 0, "DM_VK_VIN_SCALED_CVT", 1, "Qualcomm", in->scaled_missing > 0 ? "scaled vertex formats missing VERTEX_BUFFER" : "driver version before 512.800");   // vka_dev.c, rt-vk-backend vin_format.rs (PEANUTS)
     VKA_AUTO_ADD(!d->subgroup_pin, "DM_VK_SUBGROUP_PIN", 0, "Qualcomm", "driver version before 512.800");                 // vka_shader.c sg_plan (PEANUTS)
     VKA_AUTO_ADD(d->mesh_prepass_skip && !in->memu && in->prof_prepass_cut, "DM_VK_MESH_PREPASS_SKIP", 1, "Qualcomm", "the profile's mesh_prepass_cut, mesh shaders on");   // vka_draw.c mesh_cut
     VKA_AUTO_ADD(d->push_desc_profile_off && in->prof_push_desc_off, "DM_VK_PUSH_DESC", 0, "Qualcomm", "driver version before 512.800, the profile's push_desc_qcom_old off");   // vka_pso.c layout_slow; PEANUTS

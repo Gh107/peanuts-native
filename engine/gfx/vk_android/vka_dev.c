@@ -698,7 +698,7 @@ static int init_once(void) {
     // USCALED / SSCALED vertex formats on Qualcomm's own driver. Eden and yuzu never give them to that driver (vulkan_device.cpp must_emulate_scaled_formats:
     // "Qualcomm drivers require scaled vertex format emulation"; Turnip takes them): they fetch the integer format and convert in the shader. The Elder Scrolls V: Skyrim's
     // Scaleform menus and HUD lost every shape but their text on 512.676 (Adreno 740) while Turnip drew them. DM_VK_VIN_SCALED_CVT (restart): 1 converts in the vertex
-    // shader (vka_draw.c vin_format, vka_spvpatch.c VKA_VIN_CVT), 0 uses the scaled formats; unset: 1 on Qualcomm's driver. The line below records what the driver reports
+    // shader (rt-vk-backend vin_format.rs, rt-pso vin_retype.rs), 0 uses the scaled formats; unset: 1 on Qualcomm's driver. The line below records what the driver reports
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     int vsc = cfg ? cfg->dev.vin_scaled_cvt : -1;
 #else

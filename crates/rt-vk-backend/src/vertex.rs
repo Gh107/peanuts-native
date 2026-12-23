@@ -11,8 +11,8 @@ use crate::diag;
 use crate::dynamic::{PN_VKB_DYN_VERTEX_BUFFERS, PN_VKB_DYN_VERTEX_INPUT};
 use crate::facts::*;
 use crate::state::{PnVkbRange, PnVkbState};
+use crate::vin_format::vin_format;
 use rt_pso::PN_PSO_VIN_CVT;
-use rt_pso::vin_format::vin_format;
 use std::ffi::c_void;
 use std::sync::atomic::AtomicI32;
 
@@ -174,7 +174,7 @@ pub struct PnVkbVertex {
     unfed: bool,
     unfed_slot: u32,
     /// What the description was made from, and its part of the key.
-    vertex: *const c_void,
+    vertex: *const PnVkbShader,
     s_vfmt: u64,
     retyped: [u32; 2],
     pub(crate) key: PnVkbKeyVertex,
@@ -250,6 +250,8 @@ impl PnVkbVertex {
     /// An attribute for each input the vertex shader reads (its location is the NVN attribute's index), from its stream. An
     /// input no attribute feeds reads (0, 0, 0, 1) through a binding with stride 0.
     fn attributes(&mut self, f: &PnVkbFacts, state: &PnVkbState, host: &PnVkbVertexHost) {
+        // SAFETY: the draw's vertex shader and its entry, which outlive the draw.
+        let (shader, entry) = unsafe { (&*f.vertex, &*(*f.vertex).entry) };
         self.nattributes = 0;
         self.used = 0;
         self.unfed = false;
@@ -261,12 +263,12 @@ impl PnVkbVertex {
             _ => 15,
         };
         let count = usize::try_from(state.nattr).unwrap_or(0);
-        for location in bits(f.vin_mask) {
-            let want = (f.vin_types >> (2 * location) & 3) as i32;
+        for location in bits(entry.vin_mask) {
+            let want = (entry.vin_types >> (2 * location) & 3) as i32;
             let attr = state.attr.iter().take(count).nth(location as usize);
             // `va_st`: the format in 8 bits, the offset in 19, the stream in 5
             let attr = attr.copied().unwrap_or(0);
-            let made = self.attribute(f, location, attr, want);
+            let made = self.attribute(f, shader.key, location, attr, want);
             let made = made.unwrap_or_else(|| {
                 self.unfed = true;
                 let format = match want {
@@ -294,6 +296,7 @@ impl PnVkbVertex {
     fn attribute(
         &mut self,
         f: &PnVkbFacts,
+        shader: u64,
         location: u32,
         attr: u32,
         want: i32,
@@ -303,16 +306,17 @@ impl PnVkbVertex {
             return None;
         }
         let convert = f.flags & PN_VKB_DRAW_VERTEX_CONVERT != 0;
-        let (format, changed, retype, converted) = vin_format(nvn.into(), want, convert, true);
+        let (format, changed, retype, converted) = vin_format(nvn.into(), want, convert);
         // attributes feed the locations 0 to 15 only: the upper half is free for the converted ones
         let mut locations = 1 << location;
         if converted != 0 {
             locations |= 1 << (location + PN_PSO_VIN_CVT);
             if first_time(&mut self.converted_said, nvn) {
-                diag::log(format!(
-                    "vertex attribute format {nvn:#x} (integers read as floats) at location {location} of vertex shader {:016x}: fetched as VkFormat {format} and converted in the shader (DM_VK_VIN_SCALED_CVT)",
-                    f.vertex_key
-                ));
+                diag::log(move || {
+                    format!(
+                        "vertex attribute format {nvn:#x} (integers read as floats) at location {location} of vertex shader {shader:016x}: fetched as VkFormat {format} and converted in the shader (DM_VK_VIN_SCALED_CVT)"
+                    )
+                });
             }
         }
         match retype {
@@ -322,7 +326,7 @@ impl PnVkbVertex {
         }
         if format == 0 {
             static SAID: AtomicI32 = AtomicI32::new(0);
-            diag::red(&SAID, 4, || {
+            diag::red(&SAID, 4, move || {
                 format!(
                     "vertex attribute format {nvn:#x} is not mapped: the input reads (0, 0, 0, 1)"
                 )
@@ -335,7 +339,7 @@ impl PnVkbVertex {
                 SINT => "sint",
                 _ => "uint",
             };
-            diag::red(&ALWAYS, i32::MAX, || {
+            diag::red(&ALWAYS, i32::MAX, move || {
                 format!(
                     "vertex attribute format {nvn:#x} feeds a {class} input: bound as VkFormat {format} of that class (values may differ from Maxwell's fetch)"
                 )
@@ -374,7 +378,7 @@ impl PnVkbVertex {
             }
             if divisor > 1 && f.flags & PN_VKB_DRAW_DIVISOR == 0 {
                 static SAID: AtomicI32 = AtomicI32::new(0);
-                diag::red_once(&SAID, || {
+                diag::red_once(&SAID, move || {
                     format!(
                         "instance divisor {divisor} and no vertexAttributeInstanceRateDivisor: drawn with divisor 1"
                     )
@@ -517,8 +521,7 @@ impl PnVkbVertex {
         let mut span = NO_SPAN;
         if let Some(place) = host.place {
             // SAFETY: the replay's callback, for two variables of ours.
-            span.size =
-                unsafe { place(PN_VKB_PLACE_STREAM, addr, size, &mut span.buf, &mut span.at) };
+            span.size = unsafe { place(addr, size, &mut span.buf, &mut span.at) };
         }
         *kept = PnVkbStreamPlace {
             addr: if span.size == size { addr } else { 0 }, // (no stream looked up has the address 0)
@@ -575,7 +578,7 @@ mod tests {
     fn two_streams() -> Draw {
         let mut d = Draw::new();
         d.facts.flags = DYNAMIC;
-        d.facts.vin_mask = 3;
+        d.vs_entry.vin_mask = 3;
         d.state.nattr = 2;
         d.state.attr[..2].copy_from_slice(&[attr(0, 0), attr(1, 16)]);
         d.state.stream[..2].copy_from_slice(&[[32, 0], [64, 0]]);
@@ -621,13 +624,7 @@ mod tests {
         // a segment or a virtual pool mapped or unmapped: looked up again, and bound where the place is another
         d.facts.places.sparse += 1;
         assert_eq!(draw(&mut v, &mut d), 0);
-        unsafe extern "C" fn moved(
-            _: u32,
-            addr: u64,
-            n: u64,
-            _: *mut *mut c_void,
-            at: *mut u64,
-        ) -> u64 {
+        unsafe extern "C" fn moved(addr: u64, n: u64, _: *mut *mut c_void, at: *mut u64) -> u64 {
             // SAFETY: the caller's variable.
             unsafe { *at = addr };
             n
@@ -672,8 +669,8 @@ mod tests {
     #[test]
     fn an_input_no_attribute_feeds_reads_the_default() {
         let (mut v, mut d) = (PnVkbVertex::default(), two_streams());
-        d.facts.vin_mask |= 1 << 7 | 1 << 14; // disabled, and past the state's attributes
-        d.facts.vin_types = (UINT as u64) << 28;
+        d.vs_entry.vin_mask |= 1 << 7 | 1 << 14; // disabled, and past the state's attributes
+        d.vs_entry.vin_types = (UINT as u64) << 28;
         d.state.nattr = 9;
         draw(&mut v, &mut d);
         let made = v.attributes[..4].iter();
@@ -694,8 +691,8 @@ mod tests {
         assert_eq!(slots(&v)[2], (31, d.vertex_host.unfed_at, 16));
         assert_eq!(v.bufs[2], d.vertex_host.unfed);
         // every input fed: no such binding
-        d.facts.vin_mask = 3;
-        d.facts.vertex = std::ptr::null();
+        d.vs_entry.vin_mask = 3;
+        v.vertex = std::ptr::null(); // another shader
         draw(&mut v, &mut d);
         assert_eq!((v.nbindings, v.nattributes), (2, 2));
     }
@@ -715,7 +712,7 @@ mod tests {
         assert_eq!(retyped(&mut v, &mut d), [1 | 1 << 16, 2 | 2 << 16], "kept");
         // without the conversion the scaled formats do it
         d.facts.flags = DYNAMIC;
-        d.facts.vertex = std::ptr::null();
+        v.vertex = std::ptr::null(); // another shader
         assert_eq!(retyped(&mut v, &mut d), [0, 0]);
         assert_eq!([0, 1].map(|i| v.attributes[i].format), [18, 19]);
     }
