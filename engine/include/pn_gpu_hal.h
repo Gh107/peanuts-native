@@ -57,7 +57,7 @@
 /**
  * Layout version of `PnBackendDefaults` and `PnBackendDefaultsInput`; bump on any field change.
  */
-#define PN_BACKEND_DEFAULTS_VERSION 11
+#define PN_BACKEND_DEFAULTS_VERSION 12
 
 /**
  * `DM_VK_CHUNK_PASS` on Qualcomm's own driver when unset (`chunk_pass_default`): an open pass is split and submitted

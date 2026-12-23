@@ -52,7 +52,6 @@ static inline uint64_t exec_log_from(void) {
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-
 // a render condition the GPU decides (DM_VK_RC_GPU, Render conditions below): flags (VKA_RCF_*), the memory sides' device addresses a / b, the known sides' values
 // ka / kb; its predicate word off, made in submission sub (0: not yet)
 typedef struct { int on; uint32_t flags, off; uint64_t a, b, ka, kb, sub; } rcg_q;
@@ -207,7 +206,6 @@ static void post(pop o) {
     g_post[g_npost++] = o;
     if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_effect(&o);
 }
-
 // Samples-passed queries cannot span passes. Close before clears, reports, resets and pass ends.
 // post_run accumulates segments and recycles the ring in fence order. Missing results and skipped
 // draws count as visible, conditionally suppressed draws do not. See rendering.md, Samples-passed reports.
@@ -1078,6 +1076,8 @@ void vka_clear_outside(const vka_pclear *c) {
     } else {
         if (!ds_image) did_pass = clear_rect(im, im->f.vk, c->asp, c->lv, c->l0, c->nl, c->rc, &val, ds_pass == 2);
         if (ds_image || (!did_pass && c->whole)) { VkImageSubresourceRange rg = {c->asp, c->lv, 1, c->l0, c->nl}; vk.vkCmdClearDepthStencilImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &val.depthStencil, 1, &rg); }
+        static _Atomic int nd; if (c->whole && atomic_fetch_add(&nd, 1) < 4) VLOG("whole depth / stencil clear outside a pass: serial %llu VkFormat %d %ux%u depth %g stencil %u, DM_VK_DS_CLEAR_PASS %d",
+            (unsigned long long)im->serial, im->f.vk, im->w, im->h, val.depthStencil.depth, val.depthStencil.stencil, ds_pass);
     }
     int whole = c->ci >= 0 ? (c->whole && c->fmt == im->f.vk && !(im->d.target == NVN_TEXTURE_TARGET_3D && (c->l0 || c->nl < vka_img_slices(im, c->lv)))) : (!did_pass && c->whole);
     if (whole) vka_barrier_stages(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,   // scope clear-outside barrier to transfer or attachment writes

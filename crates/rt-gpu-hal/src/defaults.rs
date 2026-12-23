@@ -11,7 +11,7 @@ use crate::hal::{
 };
 
 /// Layout version of `PnBackendDefaults` and `PnBackendDefaultsInput`; bump on any field change.
-pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 11;
+pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 12;
 
 /// `DM_VK_CHUNK_PASS` on Qualcomm's own driver when unset (`chunk_pass_default`): an open pass is split and submitted
 /// after this many draws. None on the Adreno 810.
