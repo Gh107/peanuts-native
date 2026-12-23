@@ -91,15 +91,15 @@ def shown(cmd):
     return subprocess.list2cmdline(cmd) if WINDOWS else shlex.join(cmd)
 
 
-def run(cmd, dry, what, capture=False):
+def run(cmd, dry, what, capture=False, cwd=None):
     """Runs cmd on this console (or captures its stdout). Prints the command first; a dry run stops there. Returns (exit code, captured text)."""
     print(('[dry run] ' if dry else '') + '+ ' + shown(cmd), flush=True)
     if dry: return 0, ''
     try:
         if capture:
-            r = subprocess.run(cmd, stdout=subprocess.PIPE, env=ENV)
+            r = subprocess.run(cmd, stdout=subprocess.PIPE, env=ENV, cwd=cwd)
             return r.returncode, r.stdout.decode('utf-8', 'replace')
-        return subprocess.call(cmd, env=ENV), ''
+        return subprocess.call(cmd, env=ENV, cwd=cwd), ''
     except OSError as e:
         die(f'{what}: cannot run {cmd[0]}: {e}')
 
@@ -315,15 +315,15 @@ def build_nxaes():
 
 
 def build_nxyaz0():
-    """Optional Rust library for the Linux split. Rebuild on either source change."""
+    """Optional Rust library for the Linux split, built from crates/, whose rust-toolchain.toml names the Rust. Rebuilt when a source or that file changes."""
     if not LINUX: return None, 'the native Yaz0 decoder is built on Linux only'
     out = PYMOD_BUILD / '_nxyaz0_rs.so'
-    if not stale(out, [NXYAZ0_SRC, REPO / 'crates/archives/src/yaz0/decode.rs']): return PYMOD_BUILD, ''
+    if not stale(out, [NXYAZ0_SRC, REPO / 'crates/archives/src/yaz0/decode.rs', REPO / 'crates/rust-toolchain.toml']): return PYMOD_BUILD, ''
     rustc = shutil.which(os.environ.get('RUSTC') or 'rustc')
     if not rustc: return None, 'the native Yaz0 decoder needs rustc'
     PYMOD_BUILD.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix('.tmp.so')
-    rc, _ = run([rustc, '--edition=2021', '--crate-type=cdylib', '-O', f'--remap-path-prefix={REPO}{os.sep}=', '-o', str(tmp), str(NXYAZ0_SRC)], False, 'the Yaz0 build')
+    rc, _ = run([rustc, '--edition=2021', '--crate-type=cdylib', '-O', f'--remap-path-prefix={REPO}{os.sep}=', '-o', str(tmp), str(NXYAZ0_SRC)], False, 'the Yaz0 build', cwd=REPO / 'crates')
     if rc or not tmp.is_file():
         tmp.unlink(missing_ok=True)
         return None, f'the Yaz0 build failed (exit code {rc})'

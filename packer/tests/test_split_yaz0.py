@@ -2,7 +2,6 @@
 """Compare the Rust shader split decoder to the Python fallback on synthetic streams."""
 import atexit
 import functools
-import importlib.machinery
 import os
 import random
 import shutil
@@ -23,7 +22,7 @@ def nxyaz0():
     if not shutil.which('rustc'): raise unittest.SkipTest('rustc unavailable')
     tmp = tempfile.mkdtemp()
     atexit.register(shutil.rmtree, tmp, True)
-    subprocess.run(['rustc', '--edition=2021', '--crate-type=cdylib', '-O', '-o', os.path.join(tmp, '_nxyaz0_rs' + importlib.machinery.EXTENSION_SUFFIXES[0]),
+    subprocess.run(['rustc', '--edition=2021', '--crate-type=cdylib', '-O', '-o', os.path.join(tmp, '_nxyaz0_rs.so'),
                     str(REPO / 'crates/archives/src/yaz0/worker.rs')], check=True)
     with mock.patch.object(sys, 'path', [tmp, *sys.path]):
         return ss._load_yaz0()

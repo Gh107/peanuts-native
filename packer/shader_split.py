@@ -3636,12 +3636,11 @@ def ungzip(d, label):
 
 def _load_yaz0():
     """Find the Rust library in lib-dynload or the PC builder's PYTHONPATH."""
-    import importlib.util
-    spec = importlib.util.find_spec('_nxyaz0_rs')
-    if not spec or not spec.origin: return None
+    lib = next((f for d in sys.path if os.path.isfile(f := os.path.abspath(os.path.join(d, '_nxyaz0_rs.so')))), None)
+    if not lib: return None
     try:
         import ctypes
-        decode = ctypes.CDLL(spec.origin).pn_yaz0_decode
+        decode = ctypes.CDLL(lib).pn_yaz0_decode
     except (ImportError, OSError, AttributeError):
         return None
     decode.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t]
