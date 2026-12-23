@@ -8,7 +8,8 @@
 //! compared: the setting changes every few seconds, in random order, and each stretch is compared
 //! only with the one beside it. The C side passes tickets and `CLOCK_MONOTONIC` times.
 
-use crate::pacing::{EARLY, PREDICT, Pacer, QUEUE_LIMIT};
+use crate::drain;
+use crate::pacing::{DRAIN, EARLY, PREDICT, Pacer, QUEUE_LIMIT};
 use std::collections::VecDeque;
 use std::ffi::c_char;
 use std::fmt::Write;
@@ -221,11 +222,12 @@ impl Latency {
         }
     }
 
-    /// The pacing options of the coming frame: the player's own, but for the compared ones.
+    /// The pacing options of the coming frame: the player's own, but for the compared ones. No
+    /// hold falls into a comparison: what it brings stays for the stretches after it.
     pub fn options(&self, own: u32) -> u32 {
         match self.compared {
             Some(c) if self.done.is_none() => {
-                own & !c.options | if self.side() == 1 { c.options } else { 0 }
+                own & !(c.options | DRAIN) | if self.side() == 1 { c.options } else { 0 }
             }
             _ => own,
         }
@@ -659,18 +661,36 @@ pub extern "C" fn pn_sched_latency_acquired(
     std::thread::sleep(Duration::from_nanos(sleep));
     if let Some(p) = pacer().as_mut() {
         p.acted = true;
-        p.pacer
+        let slip = p
+            .pacer
             .started(sleep, now + began.elapsed().as_nanos() as u64);
+        if slip != 0 {
+            drain::slip(slip);
+        }
     }
 }
 
 /// The frame limiter would wait from `now` until `wake` (0: not at all), its next deadline is
-/// `next`. Returns until when to wait before the present; `pn_sched_latency_handed` has the rest.
+/// `next`, moved here after a hold. Returns until when to wait before the present;
+/// `pn_sched_latency_handed` has the rest.
+///
+/// # Safety
+/// `next` points to a writable `u64`.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_sched_latency_limit(now: u64, next: u64, period: u64, wake: u64) -> u64 {
+pub unsafe extern "C" fn pn_sched_latency_limit(
+    now: u64,
+    next: *mut u64,
+    period: u64,
+    mut wake: u64,
+) -> u64 {
     let mut p = pacer();
     let Some(p) = p.as_mut() else { return wake };
-    let lead = p.pacer.limit(now, next, period, wake, p.options);
+    // SAFETY: the caller's contract.
+    let next = unsafe { &mut *next };
+    if let Some(moved) = p.pacer.slipped(now, period) {
+        (*next, wake) = moved;
+    }
+    let lead = p.pacer.limit(now, *next, period, wake, p.options);
     if lead == 0 {
         return wake;
     }
@@ -743,11 +763,11 @@ pub extern "C" fn pn_sched_latency_queued(ticket: u64, submitted: u64, now: u64)
     }
 }
 
-/// The driver's display time for a present.
+/// The driver's display time for a present. `refresh`: the panel's measured period, 0 = not known.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_sched_latency_shown(id: u32, at: u64) {
+pub extern "C" fn pn_sched_latency_shown(id: u32, at: u64, refresh: u64) {
     if let Some(p) = pacer().as_mut() {
-        p.pacer.shown(id, at);
+        p.pacer.shown(id, at, refresh);
     }
     if let Some(l) = state().as_mut() {
         l.shown(id, at);
@@ -764,8 +784,12 @@ pub unsafe extern "C" fn pn_sched_latency_report(
     text: *mut c_char,
     size: usize,
 ) -> bool {
-    let Some(line) = state().as_mut().and_then(|l| l.report(ticket)) else {
-        return false;
+    let note = pacer().as_mut().and_then(|p| p.pacer.drain.note());
+    let line = state().as_mut().and_then(|l| l.report(ticket));
+    let line = match (line, note) {
+        (Some(line), Some(note)) => line + "; " + &note,
+        (Some(line), None) | (None, Some(line)) => line,
+        (None, None) => return false,
     };
     if text.is_null() || size == 0 {
         return false;

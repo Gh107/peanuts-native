@@ -16,6 +16,7 @@
 
 pub mod audio;
 pub mod conceal;
+pub mod drain;
 pub mod frame_rate;
 pub mod frame_step;
 pub mod gpu_floor;

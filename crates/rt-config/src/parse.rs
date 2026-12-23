@@ -599,6 +599,7 @@ impl PnEngineConfig {
             (1, "DM_VK_PRESENT_QUEUE_LIMIT"),
             (2, "DM_VK_PRESENT_EARLY"),
             (4, "DM_VK_INPUT_PREDICT"),
+            (8, "DM_VK_PRESENT_DRAIN"),
         ] {
             if get_nonempty(key)
                 .and_then(|v| parse_c_bool(&v))

@@ -98,7 +98,7 @@ fn play(game: Game, options: u32, seed: u64) -> Result {
                 Event::Recorded(t, f) => p.recorded(t, f),
                 Event::Done(f) => p.done(f, at),
                 Event::Copied(t, s, r) => p.copied(t, s, r),
-                Event::Shown(t, s) => p.shown(t, s),
+                Event::Shown(t, s) => p.shown(t, s, 0),
             }
         }
     }

@@ -536,6 +536,7 @@ DM_VK_POS_INVARIANT	developer	Graphics			text			both
 DM_VK_PREFAULT	developer	Diagnostics			text			both						
 DM_VK_PRESENT_BY_STORAGE	developer	Graphics			text			both						
 DM_VK_PRESENT_DEADLINE	developer	Performance			text			both						
+DM_VK_PRESENT_DRAIN	developer	Performance			text			both						
 DM_VK_PRESENT_EARLY	advanced	Performance	Early frame handoff	controls feel late with a frame rate cap (a finished frame does not wait for the cap)	toggle	Off=0;On=1	Off	both	Not measured on every game: a very uneven one can show a few more late frames. Restart the game after a change.				input lag;latency	
 DM_VK_PRESENT_GATE_WAIT	developer	Performance			text		30 ms with Turnip, 0 (off) with other drivers	both						
 DM_VK_PRESENT_GRID	developer	Performance			text			both						

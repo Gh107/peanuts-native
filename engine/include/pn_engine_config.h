@@ -2250,7 +2250,7 @@ typedef struct PnPresentConfig {
      */
     uint32_t latency;
     /**
-     * The options of rt-scheduler's `pacing`, a bit each: `DM_VK_PRESENT_QUEUE_LIMIT` 1, `DM_VK_PRESENT_EARLY` 2, `DM_VK_INPUT_PREDICT` 4 (default `0`: off).
+     * The options of rt-scheduler's `pacing`, a bit each: `DM_VK_PRESENT_QUEUE_LIMIT` 1, `DM_VK_PRESENT_EARLY` 2, `DM_VK_INPUT_PREDICT` 4, `DM_VK_PRESENT_DRAIN` 8 (default `0`: off).
      */
     uint32_t pacing;
 } PnPresentConfig;

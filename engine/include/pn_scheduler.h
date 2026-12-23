@@ -99,6 +99,8 @@
 
 #define PREDICT 4
 
+#define DRAIN 8
+
 /**
  * Minimum believable refresh period in nanoseconds (5 ms, 200 Hz).
  */
@@ -1098,6 +1100,14 @@ void pn_sched_audio_conceal_fill(struct PnAudioConceal *c,
                                  uint32_t ch);
 
 /**
+ * How far the vsync event's next tick moves, mostly 0. `seen`: the caller's own, 0 at its start.
+ *
+ * # Safety
+ * `seen` is null or points to a writable `u64`.
+ */
+uint64_t pn_sched_latency_slip(uint64_t *seen);
+
+/**
  * The frame limit this main can hold at full speed, 0 = none. A game that makes a frame every vsync and whose profile names
  * a clock for its updates (`fps_step_elapsed`) counts frames as it shipped. In a main without that clock, one of a version the
  * profile has no rows for or one prepared before it had them, a limit under 60 would slow the game down by as much, so 60
@@ -1318,9 +1328,13 @@ void pn_sched_latency_acquired(uint64_t now,
 
 /**
  * The frame limiter would wait from `now` until `wake` (0: not at all), its next deadline is
- * `next`. Returns until when to wait before the present; `pn_sched_latency_handed` has the rest.
+ * `next`, moved here after a hold. Returns until when to wait before the present;
+ * `pn_sched_latency_handed` has the rest.
+ *
+ * # Safety
+ * `next` points to a writable `u64`.
  */
-uint64_t pn_sched_latency_limit(uint64_t now, uint64_t next, uint64_t period, uint64_t wake);
+uint64_t pn_sched_latency_limit(uint64_t now, uint64_t *next, uint64_t period, uint64_t wake);
 
 /**
  * The game's present was handed over: until when its thread still waits, 0 = not at all.
@@ -1359,9 +1373,9 @@ bool pn_sched_latency_wait(uint64_t ticket, bool usable);
 void pn_sched_latency_queued(uint64_t ticket, uint64_t submitted, uint64_t now);
 
 /**
- * The driver's display time for a present.
+ * The driver's display time for a present. `refresh`: the panel's measured period, 0 = not known.
  */
-void pn_sched_latency_shown(uint32_t id, uint64_t at);
+void pn_sched_latency_shown(uint32_t id, uint64_t at, uint64_t refresh);
 
 /**
  * The present thread is through with `ticket`. True: `text` holds a line to log.
@@ -1690,7 +1704,7 @@ void pn_sched_picture_uv(const float *unit,
                          float *out);
 
 /**
- * [`present_pace`] for the C side.
+ * [`present_pace`] for the C side. The beat moves with a frame that was held (`drain`).
  */
 struct PnPresentPace pn_sched_present_pace(uint64_t beat, uint64_t now, uint64_t period);
 

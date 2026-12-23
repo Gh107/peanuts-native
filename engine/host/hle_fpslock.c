@@ -7,7 +7,7 @@
 // copy then the render thread's. The games' configs set the limit to 30 and the interval to 2 (their notes name the .ini files)
 #include "hle.h"
 #include "../include/pn_rt_env.h"
-#include "../include/pn_scheduler.h"   // DM_VK_PRESENT_EARLY
+#include "../include/pn_scheduler.h"   // DM_VK_PRESENT_EARLY, DM_VK_PRESENT_DRAIN
 #if defined(PN_HAS_RT_MEMORY) && PN_HAS_RT_MEMORY
 #include "../include/pn_memory.h"
 #endif
@@ -651,7 +651,7 @@ static void fps_limit_wait(void) {
     // DM_VK_PACE_PANEL: a limit that is the panel's rate or a whole division of it ticks in the panel's measured refreshes (60 on a 59.83 Hz panel: 16.71 ms)
     { uint64_t vka_panel_tick(uint64_t) __attribute__((weak)); if (!fixed && &vka_panel_tick) period = vka_panel_tick(period); }
     uint64_t wake = fps_pace_next(&next, now, period);   // fps_pace.h
-    if (!fixed && PN_SCHED(pn_sched_latency_on(), 0)) wake = PN_SCHED(pn_sched_latency_limit(now, next, period, wake), wake);
+    if (!fixed && PN_SCHED(pn_sched_latency_on(), 0)) wake = PN_SCHED(pn_sched_latency_limit(now, &next, period, wake), wake);
     if (wake) plat_wait_until(wake);   // fps_pace.h (#887)
 }
 

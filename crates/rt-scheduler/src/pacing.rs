@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! When the game's next frame starts, so that it reads input later and waits less in queues.
-//! Three options, each off by default. None changes the game's clock, fences or frame order.
+//! Four options, each off by default. None changes the game's clock, fences or frame order.
 //!
 //! - `DM_VK_PRESENT_QUEUE_LIMIT`: a frame starts only once the present thread took the last one.
 //! - `DM_VK_PRESENT_EARLY`: up to a quarter of the frame limit's wait comes after the present
 //!   instead of before it. The next frame still starts at the same time.
 //! - `DM_VK_INPUT_PREDICT`: spare time at the end of a frame is slept away before the game's
 //!   first input read instead, as far as the last frames say the display copy is still met.
+//! - `DM_VK_PRESENT_DRAIN`: a frame starts one refresh later, once, after the display's queue has
+//!   stayed too deep ([`crate::drain`]).
 //!
-//! The fourth way to less latency, no CPU wait before the copy, is `DM_VK_PRESENT_PREWAIT=0`.
+//! Another way to less latency, no CPU wait before the copy, is `DM_VK_PRESENT_PREWAIT=0`.
+
+use crate::drain::Drain;
 
 pub const QUEUE_LIMIT: u32 = 1;
 pub const EARLY: u32 = 2;
 pub const PREDICT: u32 = 4;
+pub const DRAIN: u32 = 8;
 
 const RING: usize = 64;
 /// Less than this is not worth a sleep.
@@ -74,6 +79,8 @@ struct Frame {
     copy: u64,
     returned: u64,
     missed: bool,
+    /// `DM_VK_PRESENT_DRAIN` was on.
+    drain: bool,
 }
 
 /// How late a start still leaves the first draw its GPU time before the display copy.
@@ -203,6 +210,10 @@ pub struct Pacer {
     missed: bool,
     room: Room,
     spare: Spare,
+    pub drain: Drain,
+    /// The hold that began, then what the frame limiter still has to move by.
+    holding: u64,
+    slip: u64,
 }
 
 impl Default for Pacer {
@@ -218,6 +229,9 @@ impl Default for Pacer {
             missed: false,
             room: Room::default(),
             spare: Spare::default(),
+            drain: Drain::default(),
+            holding: 0,
+            slip: 0,
         }
     }
 }
@@ -253,6 +267,16 @@ impl Pacer {
         self.next.start = now;
         self.next.period = period;
         self.next.missed = self.missed;
+        self.next.drain = options & DRAIN != 0;
+        if !self.next.drain {
+            self.drain.interrupt();
+        } else if paced(period) {
+            self.holding = self.drain.hold(now, period);
+            if self.holding != 0 {
+                self.restart();
+                return self.holding;
+            }
+        }
         // Input that was read already would only get older.
         if options & PREDICT == 0
             || self.next.input != 0
@@ -287,17 +311,36 @@ impl Pacer {
         self.spare = Spare::default();
     }
 
-    /// The sleep that began at the frame's start ended.
-    pub fn started(&mut self, asked: u64, now: u64) {
+    /// The sleep that began at the frame's start ended. Returns how far the host's clocks move.
+    pub fn started(&mut self, asked: u64, now: u64) -> u64 {
+        self.slip = std::mem::take(&mut self.holding);
+        if self.slip != 0 {
+            self.next.start = now;
+            self.missed = true; // prediction starts over
+            return self.slip;
+        }
         self.next.wait = now.saturating_sub(self.next.start);
         self.next.start = now;
         self.missed |= self.next.wait > asked + guard(self.next.period);
+        0
     }
 
     pub fn input(&mut self, now: u64) {
         if self.next.input == 0 {
             self.next.input = now;
         }
+    }
+
+    /// The frame limiter's turn in a frame that was held: its schedule moves by the hold, or it
+    /// would let the game catch up. Returns the next deadline and until when to wait, 0 = not at all.
+    pub fn slipped(&mut self, now: u64, period: u64) -> Option<(u64, u64)> {
+        let slip = std::mem::take(&mut self.slip);
+        let last = self.at(self.presented).limit;
+        let due = last.next + slip;
+        if slip == 0 || last.period != period || due > now + period || due + period / 2 < now {
+            return None;
+        }
+        Some((due + period, if due > now { due } else { 0 }))
     }
 
     /// The frame limiter would wait until `wake`. Returns how much of that comes after the present.
@@ -338,6 +381,7 @@ impl Pacer {
 
     pub fn present(&mut self, ticket: u64, now: u64) {
         self.presented = ticket;
+        self.slip = 0;
         self.ring[ticket as usize % RING] = Frame {
             ticket,
             presented: now,
@@ -380,7 +424,12 @@ impl Pacer {
         }
     }
 
-    pub fn shown(&mut self, id: u32, at: u64) {
+    /// The display showed `id`. `refresh`: the panel's measured period, 0 = not known.
+    pub fn shown(&mut self, id: u32, at: u64, refresh: u64) {
+        let f = self.at(u64::from(id));
+        if f.drain {
+            self.drain.shown(f.returned, at, refresh);
+        }
         let (last, before) = self.shown;
         if id <= last {
             return;
