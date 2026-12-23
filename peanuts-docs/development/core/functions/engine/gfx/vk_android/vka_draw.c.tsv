@@ -61,3 +61,9 @@ function	inst_variant			gone			dead: the instanced runs (DM_VK_INSTANCE) were re
 function	inst_variant_make			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
 function	vka_draw_run_break			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
 function	vka_inst_variant			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
+function	vb_set			moved	crates/rt-vk-backend/src/vertex.rs::take	crates/rt-vk-backend/tests/c_state.rs::as_the_c_made_it	
+function	vin_bind			moved	crates/rt-vk-backend/src/vertex.rs::bind	crates/rt-vk-backend/tests/c_state.rs::as_the_c_made_it	
+function	vin_bind_kept			moved	crates/rt-vk-backend/src/vertex.rs::bind	crates/rt-vk-backend/tests/c_state.rs::as_the_c_made_it	
+function	vin_build			moved	crates/rt-vk-backend/src/vertex.rs::attributes	crates/rt-vk-backend/tests/c_state.rs::as_the_c_made_it	
+function	vin_build_kept			moved	crates/rt-vk-backend/src/vertex.rs::describe	crates/rt-vk-backend/tests/c_state.rs::as_the_c_made_it	
+function	vin_format			moved	crates/rt-pso/src/vin_format.rs::vin_format	crates/rt-pso/tests/vin_format_tests.rs::exhaustive_all_1536_combinations_match_c_table	

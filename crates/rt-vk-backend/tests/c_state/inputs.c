@@ -111,7 +111,7 @@ static void records(void) {
 }
 
 // ---------- Pipeline keys and dynamic state
-static struct { int bound, moved, mesh, geometry, index_type, eq_relax, has_sc; uint32_t sampled; VkPrimitiveTopology topology; p_scissor sc; dmsh_vk_entry e; vka_shader fs, other; } in;
+static struct { int bound, moved, mesh, geometry, index_type, eq_relax, has_sc; uint32_t sampled; VkPrimitiveTopology topology; p_scissor sc; dmsh_vk_entry e, ve[4]; vka_shader fs, other, vs[4]; uint32_t vertex; p_draw_idx di; uint64_t ind; uintptr_t pipe; } in;
 static uint64_t blend_state(uint32_t target) {
     static const uint8_t funcs[25] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0x10, 0x11, 0x12, 0x13, 0x61, 0x62, 0x63, 0x64, 0, 12, 0x14, 0x60, 0x65, 0x7f};
     uint64_t s = target;
@@ -234,12 +234,13 @@ static void draws(const char *what, int n, int hooks) {
         }
         in.fs.e = &in.e, in.fs.lib = &lib;
         g_fs_sub = in.moved ? &in.fs : NULL;
+        in.other.e = &in.ve[0];   // (reads no vertex input)
         vka_shader *sh[VKA_NSTAGE] = {&in.other, in.bound ? &in.fs : NULL, in.geometry ? &in.other : NULL};
         p_draw dw = {.count = 3};
         p_draw_idx di = {.itype = in.index_type, .count = 3};
         int indexed = !in.mesh && in.index_type >= 0;
         take_caps();
-        draw(&d, sh, in.mesh, in.topology, in.eq_relax, in.sampled, &in.sc, in.has_sc, indexed ? NULL : &dw, indexed ? &di : NULL);
+        draw(&d, sh, in.mesh, in.topology, in.eq_relax, in.sampled, &in.sc, in.has_sc, indexed ? NULL : &dw, indexed ? &di : NULL, 0, VK_NULL_HANDLE);
         put_bytes(&R.bc_full, 20);
         put((uint32_t)R.dloop);
         put((uint32_t)R.oqsys);
@@ -247,6 +248,130 @@ static void draws(const char *what, int n, int hooks) {
         put((uint32_t)DY.valid);
         report(what, i);
     }
+}
+
+// ---------- Vertex input, vertex and index buffers, among the changes above
+static uint64_t next_stamp = (uint64_t)1 << 40;
+static uint64_t guest_addr(void) {   // in or near a segment, or none
+    static const uint64_t near[8] = {0, 0, 1, 2, 4, 6, 0x40, 0x100};
+    uint32_t s = below(5);
+    uint64_t a = s < 4 ? segs[s].lo : below(2) ? 0 : 0xffffff0000000000;
+    a += near[below(8)];
+    if (!below(3)) a += below(0x5000);
+    return a;
+}
+static uint64_t guest_size(void) {
+    uint32_t k = below(8);
+    return k == 0 ? 0 : k == 1 ? 0xffffffffffffffff : k == 2 ? rnd() : below(0x3000);
+}
+static uint32_t attribute(void) {
+    static const uint8_t packed[4] = {0x3d, 0x69, 0x3f, 0x9a};
+    uint32_t k = below(8);
+    uint32_t w = k < 3 ? 1 + below(0x30) : k < 5 ? 0x51 + below(0x18) : k == 5 ? packed[below(4)] : k == 6 ? 0 : below(256);
+    w |= (below(4) ? below(64) : rnd() & 0x7ffff) << 8;
+    return w | (below(2) ? below(4) : below(32)) << 27;
+}
+static void remap(uint32_t i) {   // segments 0 and 1 follow each other when both are long
+    segs[i].lo = 0x100000 + 0x2000 * (uint64_t)i;
+    segs[i].len = below(3) ? 0x2000 : below(0x2000) + 1;
+    segs[i].at = below(3) ? 0x1000 * below(4) : below(64);
+    segs[i].placed = below(6) != 0;
+    segs[i].lazy = below(4) == 0;
+}
+static void change_vertex(void) {
+    uint32_t what = below(40), i, w;
+    int stamped = below(16) != 0;   // (the records always do: without, what is kept has to be the same old one)
+    switch (what) {
+    case 0: case 1: case 2: case 3: i = below(16); w = attribute(); memcpy(&d.attr[i], &w, 4); if (stamped) d.s_vfmt = ++next_stamp; break;
+    case 4: d.nattr = (int)below(18); if (stamped) d.s_vfmt = ++next_stamp; break;
+    case 5: case 6: case 7:
+        i = below(16);
+        d.stream[i].stride = word();
+        d.stream[i].divisor = below(2) ? 0 : word();
+        if (stamped) d.s_vfmt = ++next_stamp;
+        break;
+    case 8: case 9: case 10: case 11: case 12: case 13:
+        i = below(16);
+        d.vbuf[i].address = guest_addr();
+        d.vbuf[i].size = guest_size();
+        if (stamped) d.s_vbuf = ++next_stamp;
+        break;
+    case 14: for (i = 0; i < 16; i++) d.vbuf[i].address = guest_addr(), d.vbuf[i].size = guest_size(); d.s_vbuf = ++next_stamp; break;
+    case 15: for (i = 0; i < 16; i++) w = attribute(), memcpy(&d.attr[i], &w, 4); d.s_vfmt = ++next_stamp; break;
+    case 16: case 17: remap(below(4)); if (below(2)) gen_seg++; else gen_sparse++; break;
+    case 18: remap(below(4)); break;   // (without a word: what is kept is stale)
+    case 19: if (below(2)) gen_seg++; else gen_sparse++; break;
+    case 20: case 21: case 22: in.vertex = below(4); break;
+    case 23: case 24:
+        i = below(4);
+        w = below(3);
+        in.ve[i].vin_mask = w == 0 ? rnd() : w == 1 ? rnd() & 0xffff : rnd() & 0xf;
+        in.ve[i].vin_types = below(3) ? 0 : rnd();
+        in.ve[i].vin_types *= 0x100000001;
+        break;
+    case 25: V.divisor = (int)below(2); V.vin_scaled_cvt = (int)below(2); break;
+    case 26: V.idx8 = (int)below(2); vk.vkCmdBindIndexBuffer2KHR = below(2) ? bind_index_range : NULL; break;
+    case 27: { static const uint32_t max[8] = {8, 16, 17, 20, 32, 33, 64, 4096}; V.max_vin_bindings = max[below(8)]; break; }
+    case 28: live.vin_skip = below(4) != 0; live.vb_filter = below(4) != 0; break;
+    case 29: case 30: vka_dyn_invalidate(); break;
+    case 31: case 32: in.pipe = 1 + below(3); break;
+    case 33: case 34: in.di.ibuf = guest_addr(); break;
+    case 35: case 36: w = below(4); in.di.count = (int32_t)(w == 0 ? word() : 1 + below(0x900)); break;
+    case 37: in.di.itype = (int)below(3); break;
+    case 38: in.ind = below(3) == 0 ? 0x5000 : 0; break;
+    case 39: in.index_type = in.index_type < 0 ? 0 : -1; break;
+    }
+}
+static void vertices(const char *what, int dynamic) {
+#ifdef NEW
+    #define COUNTS {VX.description_kept, VX.described, VX.bound_kept, VX.bound}
+#else
+    #define COUNTS {g_vin_kept, g_vin_built, g_vb_kept, g_vb_bound}
+#endif
+    begin(4 + dynamic);
+    guest = 1;
+    memset(&in, 0, sizeof in);
+    memset(&R, 0, sizeof R);
+    memset(&V, 0, sizeof V);
+    memset(&live, 0, sizeof live);
+    memset(&defaults, 0, sizeof defaults);
+    modules = 0, depth_zero = origin_ll = queue_origin_ll = query_begins = 0, g_claim_words = 0;
+    vka_dyn_invalidate();
+    vka_dstate_reset(&d);
+    live.blend_copy = 1, live.depth_eq_relax = live.depth_off_op = -1, live.vin_skip = 1, live.vb_filter = 1;
+    g_dyn_filter = 1;
+    vk.vkCmdBindIndexBuffer2KHR = bind_index_range;
+    V.vin_dyn = dynamic, V.divisor = 1, V.idx8 = 1, V.max_vin_bindings = 32;
+    in.bound = 1, in.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, in.index_type = 0, in.di.count = 3, in.pipe = 1;
+    R.ncolor = 1, R.cf[0] = VK_COLOR_FORMAT, R.samples = 1, R.rsf = 1, R.full_w = R.area.extent.width = 1920, R.full_h = R.area.extent.height = 1080;
+    for (uint32_t i = 0; i < 4; i++) remap(i), in.ve[i].vin_mask = 0xff >> i;
+    static const vka_shlib lib;
+    const uint64_t was[4] = COUNTS;
+    for (int i = 0; i < 100000; i++) {
+        for (uint32_t k = below(4); k; k--) change_vertex();
+        if (!below(6)) change();
+        in.fs.e = &in.e, in.fs.lib = &lib;
+        for (uint32_t k = 0; k < 4; k++) in.vs[k].e = &in.ve[k], in.vs[k].key = 0x1000 + k;
+        g_fs_sub = in.moved ? &in.fs : NULL;
+        vka_shader *sh[VKA_NSTAGE] = {&in.vs[in.vertex], in.bound ? &in.fs : NULL, in.geometry ? &in.other : NULL};
+        p_draw dw = {.count = 3};
+        p_draw_idx di = in.di;
+        if (di.itype == 0 && !V.idx8 && !in.ind) di.count = 1 + (di.count & 0x3ff);   // (widened on the CPU, into the scratch memory)
+#ifdef NEW
+        g_vtx_host = (PnVkbVertexHost){V.max_vin_bindings, g_zero.buf, g_zero.off, g_vdef.buf, g_vdef.off, vtx_place};
+#endif
+        int indexed = !in.mesh && in.index_type >= 0;
+        take_caps();
+        draw(&d, sh, in.mesh, in.topology, in.eq_relax, in.sampled, &in.sc, in.has_sc, indexed ? NULL : &dw, indexed ? &di : NULL, in.ind, (VkPipeline)in.pipe);
+        if (!below(16)) {   // indices of the replay's own: quads, a mesh draw through compute
+            uint32_t at = below(3), n = below(4);
+            ib_bind((VkBuffer)0x202, 256 * at, n ? 24 * n : VK_WHOLE_SIZE, VK_INDEX_TYPE_UINT32);
+        }
+        const uint64_t now[4] = COUNTS;
+        for (int k = 0; k < 4; k++) put((uint32_t)(now[k] - was[k]));
+        report(what, i);
+    }
+    guest = 0;
 }
 
 // ---------- What stays in C: programs, pools, handles read from guest memory
@@ -308,6 +433,8 @@ int main(void) {
 #endif
     records();
     draws("draws", 300000, 0);
+    vertices("vertex", 1);
+    vertices("static", 0);
     draws("hooks", 100000, 1);
     programs();
     return 0;

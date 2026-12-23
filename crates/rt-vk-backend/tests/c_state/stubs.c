@@ -84,6 +84,10 @@ static int32_t pn_rg_topology_class(int32_t t) { return t == 0 || t == 10 ? t : 
 #endif
 uint32_t pn_rg_bindprog_mask(uint32_t stages, bool prog, bool known, bool has_vs, bool has_mesh);
 #ifndef NEW
+static uint64_t pn_rg_index_span(uint64_t mapped, unsigned width, uint32_t count, int indirect) {
+    uint64_t bytes = (uint64_t)count * width;
+    return indirect ? mapped & ~(uint64_t)(width - 1) : bytes <= mapped ? bytes : 0;
+}
 uint32_t pn_rg_bindprog_mask(uint32_t stages, bool prog, bool known, bool has_vs, bool has_mesh) {
     return stages & ~0x20u & ~(uint32_t)(prog && known && !has_vs && !has_mesh);
 }
@@ -124,7 +128,7 @@ static int prog_ps(const prog_t *p, vka_progsh *ps) {   // by the program's seri
     ps->bad = (unsigned)(p->serial >> 12) & 0x1ff;
     return 1;
 }
-static struct { int fill_lines, depth_clamp, logic_op, dual_src, depth_bias_clamp, fb_loop; } V;
+static struct { int fill_lines, depth_clamp, logic_op, dual_src, depth_bias_clamp, fb_loop, vin_dyn, divisor, vin_scaled_cvt, idx8; uint32_t max_vin_bindings; } V;
 static uint32_t modules;   // the pixel shader's, by variant
 static int module_shader;
 static const dmsh_vk_module *vka_shlib_module(const vka_shlib *l, const dmsh_vk_entry *e, int variant) {
@@ -154,6 +158,52 @@ static void rs_sc(const p_scissor *sc, int rsc, int64_t *x0, int64_t *y0, int64_
     *x0 = sc->x < 0 ? 0 : sc->x, *y0 = sc->y < 0 ? 0 : sc->y, *x1 = (int64_t)sc->x + sc->w, *y1 = (int64_t)sc->y + sc->h;
     if (rsc) *x0 *= 2, *y0 *= 2, *x1 *= 2, *y1 *= 2;
 }
+// Guest memory as the GPU sees it: four segments, each somewhere in a buffer of its own. A lazy one is placed when it is first looked up. The lookups are
+// summed with the log lines: they are in order among themselves, not among the Vulkan calls
+static int guest;   // the draws have vertices and indices
+static struct { uint64_t lo, len, at; int placed, lazy; } segs[4];
+static uint64_t gen_seg, gen_sparse;
+static uint64_t vka_gpu_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
+    line('A', "%llx %llx", (unsigned long long)addr, (unsigned long long)len);
+    for (int i = 0; i < 4; i++) if (segs[i].placed && addr >= segs[i].lo && addr - segs[i].lo < segs[i].len) {
+        uint64_t rest = segs[i].lo + segs[i].len - addr;
+        *buf = (VkBuffer)(uintptr_t)(0x100 + i);
+        *off = addr - segs[i].lo + segs[i].at;
+        if (segs[i].lazy) segs[i].lazy = 0, gen_seg++;
+        return rest < len ? rest : len;
+    }
+    return 0;
+}
+typedef struct { VkBuffer buf; uint8_t *ptr; VkDeviceSize off; } vka_span;
+static vka_span g_zero = {(VkBuffer)0x200, NULL, 256}, g_vdef = {(VkBuffer)0x201, NULL, 64};
+static const uint32_t g_vdef_words[4];
+static uint32_t scratch_n;
+static int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
+    static uint8_t bytes[4096];
+    line('S', "%llx %llx", (unsigned long long)n, (unsigned long long)align);
+    *out = (vka_span){(VkBuffer)0x202, bytes, 256 * scratch_n++};
+    return scratch_n % 8 != 0;
+}
+static uint32_t *read_indices(uint64_t addr, int itype, uint32_t count) {
+    line('I', "%llx %d %x", (unsigned long long)addr, itype, count);
+    return addr % 8 ? calloc(count + 1, 4) : NULL;
+}
+static void ub_trk_add(uint64_t addr, uint64_t size) { put(0x55), put_bytes(&addr, 8), put_bytes(&size, 8); }
+enum { UNP_INDEX, UNP_INDIRECT, UNP_VERTEX };
+#define UNPLACED(k, a) line('U', "%d %llx", k, (unsigned long long)(a))
+#define SKIP(...) do { VRED(__VA_ARGS__); return; } while (0)
+#define SKIPD(c, ...) SKIP(__VA_ARGS__)
+#define SKIPU(k, a, ...) do { UNPLACED(k, a); SKIP(__VA_ARGS__); } while (0)
+#define PT(i)
+static struct { size_t n; } g_pd[2];
+#ifdef NEW
+static PnVkbVertexHost g_vtx_host;
+#else
+#define PN_PSO_VIN_CVT 16
+static int g_vin_skip, g_vb_filter;
+static void inst_reset(void) {}
+#endif
+
 // A mod library's hook
 static void (*vka_vertex_hook)(uint64_t, uint64_t, uint32_t, uint64_t, int, int32_t, int32_t, int32_t, float, float);
 static struct { int on; float fx, fy, kx, ky; } vka_vp_adjust;
@@ -188,7 +238,19 @@ static void set_blend(VkCommandBuffer cb, const float c[4]) { put(__LINE__); for
 static void set_line_width(VkCommandBuffer cb, float w) { put(__LINE__); put_float(w); }
 CALL1(set_restart, VkBool32)
 CALL1(set_feedback, VkImageAspectFlags)
-static const struct {
+static void set_vertex_input(VkCommandBuffer cb, uint32_t nb, const VkVertexInputBindingDescription2EXT *b, uint32_t na, const VkVertexInputAttributeDescription2EXT *a) {
+    put(22), put(nb), put(na);
+    for (uint32_t i = 0; i < nb; i++) put(b[i].sType), put(b[i].pNext != NULL), put(b[i].binding), put(b[i].stride), put(b[i].inputRate), put(b[i].divisor);
+    for (uint32_t i = 0; i < na; i++) put(a[i].sType), put(a[i].pNext != NULL), put(a[i].location), put(a[i].binding), put(a[i].format), put(a[i].offset);
+}
+static void bind_vertex(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkBuffer *b, const VkDeviceSize *o, const VkDeviceSize *s, const VkDeviceSize *strides) {
+    put(23), put(first), put(n), put(strides != NULL);
+    for (uint32_t i = 0; i < n; i++) put_bytes(&b[i], 8), put_bytes(&o[i], 8), put_bytes(&s[i], 8);
+}
+static void bind_index(VkCommandBuffer cb, VkBuffer b, VkDeviceSize o, VkIndexType t) { put(24), put_bytes(&b, 8), put_bytes(&o, 8), put(t); }
+static void bind_index_range(VkCommandBuffer cb, VkBuffer b, VkDeviceSize o, VkDeviceSize s, VkIndexType t) { put(25), put_bytes(&b, 8), put_bytes(&o, 8), put_bytes(&s, 8), put(t); }
+static void bind_pipeline(VkCommandBuffer cb, VkPipelineBindPoint point, VkPipeline p) { if (guest) put(26), put_bytes(&p, 8); }
+static struct {
     PFN_vkCmdSetViewport vkCmdSetViewport;
     PFN_vkCmdSetScissor vkCmdSetScissor;
     PFN_vkCmdSetCullMode vkCmdSetCullMode;
@@ -210,8 +272,14 @@ static const struct {
     PFN_vkCmdSetLineWidth vkCmdSetLineWidth;
     PFN_vkCmdSetPrimitiveRestartEnable vkCmdSetPrimitiveRestartEnable;
     PFN_vkCmdSetAttachmentFeedbackLoopEnableEXT vkCmdSetAttachmentFeedbackLoopEnableEXT;
+    PFN_vkCmdSetVertexInputEXT vkCmdSetVertexInputEXT;
+    PFN_vkCmdBindVertexBuffers2 vkCmdBindVertexBuffers2;
+    PFN_vkCmdBindIndexBuffer vkCmdBindIndexBuffer;
+    PFN_vkCmdBindPipeline vkCmdBindPipeline;
+    PFN_vkCmdBindIndexBuffer2KHR vkCmdBindIndexBuffer2KHR;   // (null where the device has it not)
 } vk = {
     set_viewport, set_scissor, set_cull, set_front, set_topology, set_depth_test, set_depth_write, set_depth_op, set_depth_bounds, set_stencil_test, set_stencil_op,
     set_stencil_compare, set_stencil_write, set_stencil_reference, set_bias_test, set_bias, set_discard, set_blend, set_line_width, set_restart, set_feedback,
+    set_vertex_input, bind_vertex, bind_index, bind_pipeline,
 };
-static void sum_key(const vka_gkey *k) { put_bytes(k, offsetof(vka_gkey, vin_static)); }
+static void sum_key(const vka_gkey *k) { put_bytes(k, guest ? sizeof *k : offsetof(vka_gkey, vin_static)); }

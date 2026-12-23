@@ -3,7 +3,7 @@
 The Vulkan output of the replay, part by part as it leaves `engine/gfx/vk_android/vka_draw.c`. It holds:
 
 - the NVN state a queue keeps and the state records that change it (`state`), read and written in place in the replay's `vka_dstate`;
-- a draw's pipeline key (`key`) and its dynamic state (`dynamic`), from that state, the open pass and what the replay hands over (`facts`): one call each per draw. The second answers which of the dynamic state the command buffer does not hold yet;
+- a draw's pipeline key (`key`), its vertex input and vertex buffers (`vertex`), its dynamic state (`dynamic`) and its index buffer (`index`), from that state, the open pass and what the replay hands over once per draw (`facts`). A draw makes two calls for them, an indexed one three: `pn_vkb_key` makes the key and describes the vertex input, `pn_vkb_dyn_draw` takes the vertex buffers and the dynamic state and answers which of them the command buffer does not hold yet, `pn_vkb_index_draw` does so for the index buffer. Where a guest address is for the GPU they ask the replay (`PnVkbVertexHost::place`), once for a stream until its address, its size or the maps change;
 - the draw path's diagnostics (`diag`): what the `DM_VK_*` switches for finding a wrong draw log, what they count, and the state only they use. The replay asks once per submission which are on and calls none of them for a draw, a descriptor or a pass while none is;
 - the queue of timeline values the host signals where the GPU's own signals are slow (`tlsig`): the ring in queue order and the check that a timeline's values only grow.
 
@@ -14,8 +14,8 @@ The replay still records every Vulkan command itself.
 | Layer | `backend` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_vk_backend.h` (cbindgen, checked by `tests/header.rs`) |
-| Takes the place of | the state records, the pipeline key, the dynamic state and the diagnostics in `engine/gfx/vk_android/vka_draw.c`, and `vka_tlsig.h` |
-| Switches | `DM_VK_VATTR_CLEAR` (`state.rs`), `DM_VK_BLEND_COPY` (`key.rs`), `DM_VK_DYN_FILTER`, `DM_VK_DS_PASS`, `DM_VK_DEPTH_OFF_OP`, `DM_VK_DEPTH_EQ_RELAX` (`dynamic.rs`), `DM_VK_SB_PEEK`, `DM_VK_UB_PEEK`, `DM_VK_SB_WATCH`, `DM_VK_PEEK_DUMP`, `DM_VK_GMEM_REACH` (`diag/peek.rs`), `DM_VK_TEX_PEEK`, `DM_VK_TEX_STATS_TABLE` (`diag/textures.rs`), `DM_VK_RANGE_WATCH` (`diag/watch.rs`), `DM_VK_SHADER_STATS`, `DM_VK_BISECT`, the draw lines of `DM_VK_RT_LOG` and `DM_VK_ZLOG` (`diag/draws.rs`), `DM_VK_DISP_OBJ` and the dispatch census (`diag/dispatch.rs`). `DM_VK_SKIP_FS` (`diag/draws.rs`) is a player's option as well: Hidden layers off (the Speedhack) sets it to the profile's `skip_layers`, so its check takes no lock |
+| Takes the place of | the state records, the pipeline key, the vertex input, the vertex and index buffers, the dynamic state and the diagnostics in `engine/gfx/vk_android/vka_draw.c`, and `vka_tlsig.h` |
+| Switches | `DM_VK_VATTR_CLEAR` (`state.rs`), `DM_VK_BLEND_COPY` (`key.rs`), `DM_VK_VIN_SKIP`, `DM_VK_VB_FILTER` (`vertex.rs`; the second also `index.rs`), `DM_VK_DYN_FILTER`, `DM_VK_DS_PASS`, `DM_VK_DEPTH_OFF_OP`, `DM_VK_DEPTH_EQ_RELAX` (`dynamic.rs`), `DM_VK_SB_PEEK`, `DM_VK_UB_PEEK`, `DM_VK_SB_WATCH`, `DM_VK_PEEK_DUMP`, `DM_VK_GMEM_REACH` (`diag/peek.rs`), `DM_VK_TEX_PEEK`, `DM_VK_TEX_STATS_TABLE` (`diag/textures.rs`), `DM_VK_RANGE_WATCH` (`diag/watch.rs`), `DM_VK_SHADER_STATS`, `DM_VK_BISECT`, the draw lines of `DM_VK_RT_LOG` and `DM_VK_ZLOG` (`diag/draws.rs`), `DM_VK_DISP_OBJ` and the dispatch census (`diag/dispatch.rs`). `DM_VK_SKIP_FS` (`diag/draws.rs`) is a player's option as well: Hidden layers off (the Speedhack) sets it to the profile's `skip_layers`, so its check takes no lock |
 
 ## Tests
 
@@ -25,7 +25,7 @@ cargo test --manifest-path crates/Cargo.toml -p rt-vk-backend --locked
 
 `tests/c_lines/lines.txt` holds the lines the C functions printed for the inputs of `src/diag/reference.rs`; the Rust code has to print the same. `python3 crates/rt-vk-backend/tests/c_lines/generate.py --check` makes them again from the C of the commit before the move (Linux, gcc or clang).
 
-`tests/c_state/sums.txt` holds check sums of what the C made of 200,000 state records and 300,000 draws: every field of the state, the bytes of each key, each dynamic state call with its values and in its order, and each log line. `tests/c_state.rs` repeats the inputs and has to make the same sums. `python3 crates/rt-vk-backend/tests/c_state/generate.py --check` makes them again from the C before the move, and `--new target/debug/librt_host.a` from today's `vka_draw.c` with the Rust it calls (`tests/test_vk_backend_c_state.py` runs that one on Linux).
+`tests/c_state/sums.txt` holds check sums of what the C made of 200,000 state records and 500,000 draws, 200,000 of them with vertex streams and indices in, across and outside placed memory that moves: every field of the state, the bytes of each key, each Vulkan call with its values and in its order, each lookup of a guest address, and each log line. `tests/c_state.rs` repeats the inputs and has to make the same sums. `python3 crates/rt-vk-backend/tests/c_state/generate.py --check` makes them again from the C before the move, and `--new target/debug/librt_host.a` from today's `vka_draw.c` with the Rust it calls (`tests/test_vk_backend_c_state.py` runs that one on Linux).
 
 Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-D warnings`, the whole workspace's tests, the layer and header checks).
 

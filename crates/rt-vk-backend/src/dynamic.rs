@@ -2,12 +2,14 @@
 // Copyright (C) 2026 davdxpx
 //! A draw's dynamic state: what Vulkan is told apart from the pipeline, and which of it the command buffer holds already.
 //!
-//! [`pn_vkb_dyn_draw`] makes all of it in one call and answers which parts to set; the replay makes those Vulkan calls, in
-//! the order of the `PN_VKB_DYN_*` bits, from the values in [`PnVkbDyn`].
+//! [`pn_vkb_dyn_draw`] makes all of it in one call, with the vertex buffers, and answers which parts to set; the replay makes
+//! those Vulkan calls from the values in [`PnVkbVertex`] and [`PnVkbDyn`]: the vertex input, the vertex buffers, then the
+//! rest in the order of the `PN_VKB_DYN_*` bits.
 
 use crate::diag;
 use crate::facts::*;
 use crate::state::{DepthStencil, PnVkbState, Polygon};
+use crate::vertex::PnVkbVertex;
 use rt_gpu_hal::pn_hal_depth_eq;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
@@ -32,9 +34,13 @@ pub const PN_VKB_DYN_BLEND: u32 = 0x8000;
 pub const PN_VKB_DYN_LINE_WIDTH: u32 = 0x10000;
 pub const PN_VKB_DYN_RESTART: u32 = 0x20000;
 pub const PN_VKB_DYN_FEEDBACK: u32 = 0x40000;
-/// The calls to make.
+/// The calls to make from [`PnVkbDyn`].
 pub const PN_VKB_DYN_CALLS: u32 = 0x7ffff;
-/// Nothing is inside the scissor: the draw ends here, with only the viewport set.
+/// The vertex input: [`PnVkbVertex::bindings`] and [`PnVkbVertex::attributes`].
+pub const PN_VKB_DYN_VERTEX_INPUT: u32 = 0x1000_0000;
+/// The vertex buffers: a call for each of [`PnVkbVertex::runs`].
+pub const PN_VKB_DYN_VERTEX_BUFFERS: u32 = 0x2000_0000;
+/// Nothing is inside the scissor: the draw ends here, with only the vertex buffers bound and the viewport set.
 pub const PN_VKB_DYN_NOTHING: u32 = 0x4000_0000;
 /// The draw samples the depth it writes: the pass is a depth feedback loop from here on (`R.dloop`).
 pub const PN_VKB_DYN_DEPTH_LOOP: u32 = 0x8000_0000;
@@ -372,18 +378,27 @@ impl PnVkbDyn {
     }
 }
 
-/// Takes a draw's state into what the command buffer holds; what to set now, as `PN_VKB_DYN_*`.
+/// Takes a draw's vertex buffers and state into what the command buffer holds; what to set now, as `PN_VKB_DYN_*`.
 ///
 /// # Safety
 ///
-/// `d` points to the dynamic state, which nothing else holds during the call, and `f` to the draw's facts with a valid
-/// pass and state.
+/// `d` points to the dynamic state and `v` to the vertex input [`pn_vkb_key`](crate::key::pn_vkb_key) described for this
+/// draw, which nothing else holds during the call, and `f` to the draw's facts with a valid pass, state and vertex host.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_dyn_draw(d: *mut PnVkbDyn, f: *const PnVkbFacts) -> u32 {
+pub unsafe extern "C" fn pn_vkb_dyn_draw(
+    d: *mut PnVkbDyn,
+    v: *mut PnVkbVertex,
+    f: *const PnVkbFacts,
+) -> u32 {
     // SAFETY: as documented.
     unsafe {
         let f = &*f;
-        (*d).draw(f, &*f.pass, &*f.state)
+        let vertex = if f.flags & PN_VKB_DRAW_MESH == 0 {
+            (*v).bind(f, &*f.state, &*f.vertex_host)
+        } else {
+            0
+        };
+        vertex | (*d).draw(f, &*f.pass, &*f.state)
     }
 }
 
@@ -420,7 +435,7 @@ mod tests {
 
     fn draw(held: &mut PnVkbDyn, d: &mut Draw) -> u32 {
         // SAFETY: valid pointers.
-        unsafe { pn_vkb_dyn_draw(held, &d.facts()) }
+        unsafe { pn_vkb_dyn_draw(held, &mut PnVkbVertex::default(), &d.facts()) }
     }
 
     #[test]

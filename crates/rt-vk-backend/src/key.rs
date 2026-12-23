@@ -8,6 +8,7 @@
 use crate::diag;
 use crate::facts::*;
 use crate::state::{Blend, Color, PnVkbState, Polygon};
+use crate::vertex::{PnVkbKeyVertex, PnVkbVertex};
 use rt_rendergraph::draw_texture::pn_rg_topology_class;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
@@ -411,17 +412,29 @@ fn fill(k: &mut PnVkbKey, f: &PnVkbFacts, pass: &PnVkbPass, state: &PnVkbState) 
     }
 }
 
-/// Fills a draw's key, zeroed but for `tex_u` and `tex_s`, up to its vertex input.
+/// Fills a draw's key, zeroed but for `tex_u` and `tex_s`, and describes its vertex input in `v`, unless it is a mesh draw.
+///
+/// Without [`PN_VKB_DRAW_VERTEX_DYNAMIC`] the vertex input is part of the key: `k` is then the first part of a whole
+/// `vka_gkey`, and the [`PnVkbKeyVertex`] behind it is written too.
 ///
 /// # Safety
 ///
-/// `k` points to the key, `f` to the draw's facts with a valid pass and state.
+/// `k` points to the key, `v` to the vertex input, which nothing else holds during the call, and `f` to the draw's facts
+/// with a valid pass, state and vertex host.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_key(k: *mut PnVkbKey, f: *const PnVkbFacts) {
+pub unsafe extern "C" fn pn_vkb_key(k: *mut PnVkbKey, v: *mut PnVkbVertex, f: *const PnVkbFacts) {
     // SAFETY: as documented.
     unsafe {
         let f = &*f;
         fill(&mut *k, f, &*f.pass, &*f.state);
+        if f.flags & PN_VKB_DRAW_MESH != 0 {
+            return;
+        }
+        let v = &mut *v;
+        [(*k).vin_u, (*k).vin_s] = v.describe(f, &*f.state, &*f.vertex_host);
+        if f.flags & PN_VKB_DRAW_VERTEX_DYNAMIC == 0 {
+            *k.add(1).cast::<PnVkbKeyVertex>() = v.key;
+        }
     }
 }
 
@@ -433,8 +446,9 @@ mod tests {
 
     fn key(d: &mut Draw) -> PnVkbKey {
         let mut k = PnVkbKey::default();
-        // SAFETY: valid pointers.
-        unsafe { pn_vkb_key(&mut k, &d.facts()) };
+        d.facts.flags |= PN_VKB_DRAW_VERTEX_DYNAMIC;
+        // SAFETY: valid pointers, and no vertex input in the key.
+        unsafe { pn_vkb_key(&mut k, &mut PnVkbVertex::default(), &d.facts()) };
         k
     }
 

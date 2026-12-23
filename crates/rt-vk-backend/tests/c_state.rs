@@ -3,7 +3,8 @@
 //! A queue's state, the pipeline keys and the dynamic state against what the C of `vka_draw.c` made of the same inputs
 //! before they moved here: `c_state/sums.txt`, made by `c_state/generate.py` from `c_state/inputs.c`, which this file
 //! repeats word by word. The sums hold every field of the state and its stamps, the bytes of each key, which modules of the
-//! pixel shader were asked for, each Vulkan call with its values and its place in the order, and each log line.
+//! pixel shader were asked for, each Vulkan call with its values and its place in the order, each lookup of a guest address
+//! and each log line.
 
 use rt_config::PnLiveControls;
 use rt_gpu_hal::PnBackendDefaults;
@@ -11,8 +12,10 @@ use rt_ir::*;
 use rt_vk_backend::diag::{PnVkbDiagHost, pn_vkb_diag_init};
 use rt_vk_backend::dynamic::*;
 use rt_vk_backend::facts::*;
+use rt_vk_backend::index::*;
 use rt_vk_backend::key::{PnVkbKey, pn_vkb_key};
 use rt_vk_backend::state::*;
+use rt_vk_backend::vertex::*;
 use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::sync::atomic::Ordering::Relaxed;
@@ -25,6 +28,99 @@ thread_local! {
     static SAID: Cell<u64> = const { Cell::new(0) };
     static SEED: Cell<u64> = const { Cell::new(1) };
     static MODULES: Cell<u32> = const { Cell::new(0) };
+    static SEGMENTS: Cell<[Segment; 4]> = const { Cell::new([Segment::NONE; 4]) };
+    static PLACES: Cell<PnVkbPlaces> = const { Cell::new(PnVkbPlaces { segments: 0, sparse: 0 }) };
+    static UNPLACED_SAID: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Guest memory at `addr`, placed at `at` of a buffer of its own; a lazy one when it is first looked up.
+#[derive(Clone, Copy)]
+struct Segment {
+    addr: u64,
+    len: u64,
+    at: u64,
+    placed: bool,
+    lazy: bool,
+}
+
+impl Segment {
+    const NONE: Segment = Segment {
+        addr: 0,
+        len: 0,
+        at: 0,
+        placed: false,
+        lazy: false,
+    };
+}
+
+/// An address as `%#llx` prints it.
+fn hex(addr: u64) -> String {
+    if addr == 0 {
+        "0".into()
+    } else {
+        format!("{addr:#x}")
+    }
+}
+
+/// The first three times.
+fn say_once(said: &Cell<u32>, line: &str) {
+    if said.replace(said.get() + 1) < 3 {
+        say(b'R', line.as_bytes());
+    }
+}
+
+fn lookup(addr: u64, len: u64) -> Option<(usize, u64, u64)> {
+    say(b'A', format!("{addr:x} {len:x}").as_bytes());
+    let mut segments = SEGMENTS.get();
+    let holds = |s: &Segment| s.placed && addr >= s.addr && addr - s.addr < s.len;
+    let i = segments.iter().position(holds)?;
+    let s = &mut segments[i];
+    let found = (i, addr - s.addr + s.at, len.min(s.addr + s.len - addr));
+    if s.lazy {
+        s.lazy = false;
+        let places = PLACES.get();
+        PLACES.set(PnVkbPlaces {
+            segments: places.segments + 1,
+            ..places
+        });
+    }
+    SEGMENTS.set(segments);
+    Some(found)
+}
+
+/// The replay's `vtx_place`.
+unsafe extern "C" fn place(
+    what: u32,
+    addr: u64,
+    size: u64,
+    buf: *mut *mut c_void,
+    at: *mut u64,
+) -> u64 {
+    if let Some((i, offset, run)) = lookup(addr, size) {
+        // SAFETY: the caller's two variables.
+        unsafe {
+            *buf = std::ptr::without_provenance_mut(0x100 + i);
+            *at = offset;
+        }
+        return run;
+    }
+    if what == PN_VKB_PLACE_STREAM {
+        say(b'U', format!("2 {addr:x}").as_bytes());
+        let line = format!(
+            "vertex stream at {} is not in placed guest RAM: it reads zeros",
+            hex(addr)
+        );
+        UNPLACED_SAID.with(|said| say_once(said, &line));
+    }
+    0
+}
+
+/// A `vka_gkey`.
+#[repr(C)]
+#[derive(Default)]
+struct WholeKey {
+    key: PnVkbKey,
+    vertex: PnVkbKeyVertex,
 }
 
 fn put(w: u32) {
@@ -404,6 +500,332 @@ struct Inputs {
     query_begins: bool,
     queries: u32,
     filter: bool,
+    buffers: Buffers,
+}
+
+/// The vertex input and the buffers of a draw.
+struct Buffers {
+    /// The draws have them.
+    on: bool,
+    input: Box<PnVkbVertex>,
+    index: PnVkbIndex,
+    host: PnVkbVertexHost,
+    /// `PN_VKB_DRAW_*` of the device and the switches.
+    flags: u32,
+    /// The inputs each vertex shader reads, and their types.
+    shaders: [(u32, u64); 4],
+    shader: usize,
+    pipe: usize,
+    index_type: i32,
+    index_addr: u64,
+    index_count: u32,
+    indirect: bool,
+    scratch: u32,
+    widened_said: Cell<u32>,
+    stamp: u64,
+}
+
+fn put_u64(v: u64) {
+    put_plain(&v);
+}
+
+impl Buffers {
+    fn new() -> Self {
+        Buffers {
+            on: false,
+            input: Default::default(),
+            // SAFETY: zeros are a valid value.
+            index: unsafe { std::mem::zeroed() },
+            host: PnVkbVertexHost {
+                max_bindings: 0,
+                zeros: std::ptr::without_provenance_mut(0x200),
+                zeros_at: 256,
+                unfed: std::ptr::without_provenance_mut(0x201),
+                unfed_at: 64,
+                place: Some(place),
+            },
+            flags: 0,
+            shaders: [(0, 0); 4],
+            shader: 0,
+            pipe: 0,
+            index_type: 0,
+            index_addr: 0,
+            index_count: 0,
+            indirect: false,
+            scratch: 0,
+            widened_said: Cell::new(0),
+            stamp: 1 << 40,
+        }
+    }
+
+    fn set(&mut self, flag: u32, on: bool) {
+        self.flags = self.flags & !flag | if on { flag } else { 0 };
+    }
+
+    fn stamp(&mut self) -> u64 {
+        self.stamp += 1;
+        self.stamp
+    }
+
+    /// The Vulkan calls the replay makes of `m`, then its note of what the GPU reads.
+    fn vertex_calls(&self, m: u32, state: &PnVkbState) {
+        let v = &*self.input;
+        if m & PN_VKB_DYN_VERTEX_INPUT != 0 {
+            put(22);
+            put(v.nbindings);
+            put(v.nattributes);
+            for b in &v.bindings[..v.nbindings as usize] {
+                let next = u32::from(!b.next.is_null());
+                put_plain(&[b.s_type as u32, next, b.binding, b.stride, b.rate as u32]);
+                put(b.divisor);
+            }
+            for a in &v.attributes[..v.nattributes as usize] {
+                let next = u32::from(!a.next.is_null());
+                put_plain(&[a.s_type as u32, next, a.location, a.binding, a.format]);
+                put(a.offset);
+            }
+        }
+        if m & PN_VKB_DYN_VERTEX_BUFFERS != 0 {
+            let mut n = 0;
+            for run in &v.runs[..v.nruns as usize] {
+                put_plain(&[23, run.first, run.count, 0]);
+                for i in n..n + run.count as usize {
+                    put_plain(&[v.bufs[i].addr() as u64, v.offsets[i], v.sizes[i]]);
+                }
+                n += run.count as usize;
+            }
+        }
+        for (stream, range) in state.vbuf.iter().enumerate() {
+            if v.used >> stream & 1 != 0 && range.addr != 0 && range.size != 0 {
+                reads(range.addr, range.size);
+            }
+        }
+    }
+
+    fn index_calls(&self, how: u32) {
+        let i = &self.index;
+        let (buf, ty) = (i.buf.addr() as u64, i.ty as u32);
+        match how {
+            PN_VKB_INDEX_BIND => {
+                put(24);
+                put_plain(&[buf, i.at]);
+                put(ty);
+            }
+            PN_VKB_INDEX_BIND_RANGE => {
+                put(25);
+                put_plain(&[buf, i.at, i.size]);
+                put(ty);
+            }
+            _ => {}
+        }
+    }
+
+    /// An index buffer of the replay's own, in its scratch memory.
+    fn bind_own(&mut self, at: u64, size: u64, ty: i32) {
+        let buf = std::ptr::without_provenance_mut(0x202);
+        // SAFETY: a valid pointer.
+        let how = unsafe { pn_vkb_index_bind(&mut self.index, buf, at, size, ty, self.flags) };
+        self.index_calls(how);
+    }
+
+    fn draw_indices(&mut self, f: &PnVkbFacts, restart: bool) {
+        // SAFETY: valid pointers.
+        let how = unsafe { pn_vkb_index_draw(&mut self.index, f) };
+        let (addr, count) = (f.index_addr, f.index_count);
+        let mut bytes = self.index.bytes;
+        let red = |line: &str| say(b'R', line.as_bytes());
+        if how == PN_VKB_INDEX_UNPLACED {
+            say(b'U', format!("0 {addr:x}").as_bytes());
+            red(&format!(
+                "index buffer at {} has no aligned, fully placed index range: skipped",
+                hex(addr)
+            ));
+            return;
+        }
+        if how == PN_VKB_INDEX_WIDEN {
+            if self.indirect {
+                red("an indirect draw of 8-bit indices on a device without them: skipped");
+                return;
+            }
+            say(b'I', format!("{addr:x} 0 {count:x}").as_bytes());
+            let mut read = addr % 8 != 0;
+            let at = 256 * u64::from(self.scratch);
+            bytes = 2 * u64::from(count);
+            if read {
+                say(b'S', format!("{:x} 4", bytes + 4).as_bytes());
+                self.scratch += 1;
+                read = self.scratch % 8 != 0;
+            }
+            if !read {
+                red(&format!(
+                    "8-bit indices at {} not readable: skipped",
+                    hex(addr)
+                ));
+                return;
+            }
+            if restart {
+                let line = "primitive restart with widened 8-bit indices";
+                say_once(&self.widened_said, line);
+            }
+            self.bind_own(at, bytes, 0);
+        } else {
+            self.index_calls(how);
+        }
+        if addr != 0 && bytes != 0 {
+            reads(addr, bytes);
+        }
+    }
+
+    fn change(&mut self, d: &mut PnVkbState) {
+        let what = below(40);
+        let stamped = below(16) != 0;
+        match what {
+            0..=3 => {
+                let i = index(16);
+                d.attr[i] = attribute();
+            }
+            4 => d.nattr = below(18) as i32,
+            5..=7 => {
+                let i = index(16);
+                d.stream[i][0] = word();
+                d.stream[i][1] = if below(2) != 0 { 0 } else { word() };
+            }
+            8..=13 => {
+                let i = index(16);
+                d.vbuf[i] = guest_range();
+            }
+            14 => d.vbuf.fill_with(guest_range),
+            15 => d.attr.fill_with(attribute),
+            16 | 17 => {
+                remap(index(4));
+                remapped();
+            }
+            18 => remap(index(4)),
+            19 => remapped(),
+            20..=22 => self.shader = index(4),
+            23 | 24 => {
+                let i = index(4);
+                let mask = match below(3) {
+                    0 => rnd(),
+                    1 => rnd() & 0xffff,
+                    _ => rnd() & 0xf,
+                };
+                let types = if below(3) != 0 { 0 } else { rnd() };
+                self.shaders[i] = (mask, u64::from(types) * 0x1_0000_0001);
+            }
+            25 => {
+                self.set(PN_VKB_DRAW_DIVISOR, below(2) != 0);
+                self.set(PN_VKB_DRAW_VERTEX_CONVERT, below(2) != 0);
+            }
+            26 => {
+                self.set(PN_VKB_DRAW_INDEX_U8, below(2) != 0);
+                self.set(PN_VKB_DRAW_INDEX_RANGE, below(2) != 0);
+            }
+            27 => self.host.max_bindings = [8, 16, 17, 20, 32, 33, 64, 4096][index(8)],
+            28 => {
+                self.set(PN_VKB_DRAW_VERTEX_KEEP, below(4) != 0);
+                self.set(PN_VKB_DRAW_BUFFER_FILTER, below(4) != 0);
+            }
+            31 | 32 => self.pipe = 1 + index(3),
+            33 | 34 => self.index_addr = guest_addr(),
+            35 | 36 => {
+                self.index_count = if below(4) == 0 {
+                    word()
+                } else {
+                    1 + below(0x900)
+                };
+            }
+            37 => self.index_type = below(3) as i32,
+            38 => self.indirect = below(3) == 0,
+            _ => {}
+        }
+        match what {
+            0..=7 if stamped => d.s_vfmt = self.stamp(),
+            15 => d.s_vfmt = self.stamp(),
+            8..=13 if stamped => d.s_vbuf = self.stamp(),
+            14 => d.s_vbuf = self.stamp(),
+            _ => {}
+        }
+    }
+}
+
+/// The replay notes a range the GPU reads.
+fn reads(addr: u64, size: u64) {
+    put(0x55);
+    put_u64(addr);
+    put_u64(size);
+}
+
+/// An address in or near a segment, or in none.
+fn guest_addr() -> u64 {
+    let mut a = match index(5) {
+        4 if below(2) != 0 => 0,
+        4 => 0xffff_ff00_0000_0000,
+        s => SEGMENTS.get()[s].addr,
+    };
+    a += [0, 0, 1, 2, 4, 6, 0x40, 0x100][index(8)];
+    if below(3) == 0 {
+        a += u64::from(below(0x5000));
+    }
+    a
+}
+
+fn guest_range() -> PnVkbRange {
+    let addr = guest_addr();
+    let size = match below(8) {
+        0 => 0,
+        1 => u64::MAX,
+        2 => rnd().into(),
+        _ => below(0x3000).into(),
+    };
+    PnVkbRange { addr, size }
+}
+
+fn attribute() -> u32 {
+    let format = match below(8) {
+        0..=2 => 1 + below(0x30),
+        3 | 4 => 0x51 + below(0x18),
+        5 => [0x3d, 0x69, 0x3f, 0x9a][index(4)],
+        6 => 0,
+        _ => below(256),
+    };
+    let offset = if below(4) != 0 {
+        below(64)
+    } else {
+        rnd() & 0x7ffff
+    };
+    let stream = if below(2) != 0 { below(4) } else { below(32) };
+    format | offset << 8 | stream << 27
+}
+
+fn remap(i: usize) {
+    let mut segments = SEGMENTS.get();
+    segments[i] = Segment {
+        addr: 0x10_0000 + 0x2000 * i as u64,
+        len: if below(3) != 0 {
+            0x2000
+        } else {
+            u64::from(below(0x2000)) + 1
+        },
+        at: u64::from(if below(3) != 0 {
+            0x1000 * below(4)
+        } else {
+            below(64)
+        }),
+        placed: below(6) != 0,
+        lazy: below(4) == 0,
+    };
+    SEGMENTS.set(segments);
+}
+
+fn remapped() {
+    let mut places = PLACES.get();
+    if below(2) != 0 {
+        places.segments += 1;
+    } else {
+        places.sparse += 1;
+    }
+    PLACES.set(places);
 }
 
 fn blend_state(target: usize) -> u64 {
@@ -632,6 +1054,8 @@ impl Inputs {
     }
 
     fn draw(&mut self) {
+        let query = self.query();
+        let buffers = &mut self.buffers;
         let discard = self.state.rast_discard != 0;
         let runs = self.bound && !discard;
         let scissor = self.scissor.filter(|_| !discard).map(|[x, y, w, h]| {
@@ -653,16 +1077,36 @@ impl Inputs {
             (self.geometry, PN_VKB_DRAW_GEOMETRY),
             (self.eq_relax, PN_VKB_DRAW_EQ_RELAX),
             (self.depth_loop, PN_VKB_DRAW_DEPTH_LOOP),
+            (buffers.indirect, PN_VKB_DRAW_INDIRECT),
         ];
         let flags = flags.into_iter().filter(|(on, _)| *on);
         let mut shader = 0u8;
+        let indexed = !self.mesh && self.index_type >= 0;
+        let index_type = if buffers.on {
+            buffers.index_type
+        } else {
+            self.index_type
+        };
+        let (vin_mask, vin_types) = buffers.shaders[buffers.shader];
+        let vertex_key = 0x1000 + buffers.shader;
         let f = PnVkbFacts {
             state: &*self.state,
             pass: &self.pass,
             live: &self.live,
-            flags: flags.fold(self.caps | self.origins, |flags, (_, flag)| flags | flag),
+            flags: flags.fold(
+                self.caps | self.origins | buffers.flags,
+                |flags, (_, flag)| flags | flag,
+            ),
             topology: self.topology,
             frag: if self.bound { self.frag } else { 0 },
+            vertex_host: &buffers.host,
+            vertex: std::ptr::without_provenance(vertex_key),
+            vertex_key: vertex_key as u64,
+            vin_types,
+            vin_mask,
+            index_type: if indexed { index_type } else { -1 },
+            index_addr: buffers.index_addr,
+            index_count: buffers.index_count,
             fcomp: self.fcomp,
             shader: if runs {
                 (&raw mut shader).cast()
@@ -681,18 +1125,32 @@ impl Inputs {
             },
             scissor: scissor.unwrap_or_default(),
             scale: self.scale,
-            index_type: if self.mesh { -1 } else { self.index_type },
             sampled: self.sampled,
-            query: self.query(),
+            query,
+            places: PLACES.get(),
         };
-        let mut k = PnVkbKey::default();
+        let mut k = WholeKey::default();
+        // SAFETY: valid pointers, the key's to a whole one.
+        unsafe { pn_vkb_key((&raw mut k).cast(), &mut *buffers.input, &f) };
+        put_plain(&k.key);
+        if buffers.on {
+            put_plain(&k.vertex);
+        }
+        let pipe = std::ptr::without_provenance_mut(buffers.pipe);
+        if self.dynamic.valid == 0 || !self.filter || self.dynamic.pipe != pipe {
+            if buffers.on {
+                put(26);
+                put_u64(buffers.pipe as u64);
+            }
+            self.dynamic.pipe = pipe;
+            buffers.input.stale = 1;
+        }
         // SAFETY: valid pointers.
-        let m = unsafe {
-            pn_vkb_key(&mut k, &f);
-            put_plain(&k);
-            pn_vkb_dyn_draw(&mut self.dynamic, &f)
-        };
-        self.calls(m);
+        let m = unsafe { pn_vkb_dyn_draw(&mut self.dynamic, &mut *buffers.input, &f) };
+        if !self.mesh {
+            buffers.vertex_calls(m, &self.state);
+        }
+        calls(&self.dynamic, m);
         if m & PN_VKB_DYN_NOTHING != 0 {
             let [x, y, w, h] = self.scissor.unwrap();
             let nothing = NOTHING.replace(NOTHING.get() + 1);
@@ -707,56 +1165,61 @@ impl Inputs {
                 self.query_said = true;
                 self.queries += 1;
             }
+            if buffers.on && indexed {
+                buffers.draw_indices(&f, self.dynamic.pr != 0);
+            }
         }
+    }
+
+    fn put_draw(&self) {
         put_plain(&self.drawn);
         put(self.depth_loop.into());
         put(self.query_said.into());
         put(self.queries);
         put(self.dynamic.valid as u32);
     }
+}
 
-    /// The Vulkan calls the replay makes of `m`: each call's number and its arguments.
-    fn calls(&self, m: u32) {
-        let d = &self.dynamic;
-        let floats = |call: u32, values: &[f32]| {
-            put(call);
-            values.iter().copied().for_each(put_float);
-        };
-        let words = |values: &[u32]| values.iter().copied().for_each(put);
-        for bit in (0..19).map(|i| 1 << i).filter(|bit| m & bit != 0) {
-            match bit {
-                PN_VKB_DYN_VIEWPORT => floats(1, &d.vp),
-                PN_VKB_DYN_SCISSOR => {
-                    put(2);
-                    put_plain(&d.sc);
-                }
-                PN_VKB_DYN_CULL => words(&[3, d.cull]),
-                PN_VKB_DYN_FRONT => words(&[4, d.ff]),
-                PN_VKB_DYN_TOPOLOGY => words(&[5, d.topo]),
-                PN_VKB_DYN_DEPTH_TEST => words(&[6, d.dt]),
-                PN_VKB_DYN_DEPTH_WRITE => words(&[7, d.dw]),
-                PN_VKB_DYN_DEPTH_OP => words(&[8, d.dc]),
-                PN_VKB_DYN_DEPTH_BOUNDS => words(&[9, d.dbt]),
-                PN_VKB_DYN_STENCIL_TEST => words(&[10, d.stt]),
-                PN_VKB_DYN_STENCIL_OP => {
-                    words(&[11, 1]);
-                    words(&d.sop[..4]);
-                    words(&[11, 2]);
-                    words(&d.sop[4..]);
-                }
-                PN_VKB_DYN_STENCIL_MASK => {
-                    for (i, mask) in d.smask.into_iter().enumerate() {
-                        words(&[12 + i as u32 / 2, 1 + i as u32 % 2, mask]);
-                    }
-                }
-                PN_VKB_DYN_BIAS_TEST => words(&[15, d.dbe]),
-                PN_VKB_DYN_BIAS => floats(16, &d.db),
-                PN_VKB_DYN_DISCARD => words(&[17, d.rd]),
-                PN_VKB_DYN_BLEND => floats(18, &d.bc),
-                PN_VKB_DYN_LINE_WIDTH => floats(19, &[1.0]),
-                PN_VKB_DYN_RESTART => words(&[20, d.pr]),
-                _ => words(&[21, d.fbl]),
+/// The Vulkan calls the replay makes of `m`: each call's number and its arguments.
+fn calls(d: &PnVkbDyn, m: u32) {
+    let floats = |call: u32, values: &[f32]| {
+        put(call);
+        values.iter().copied().for_each(put_float);
+    };
+    let words = |values: &[u32]| values.iter().copied().for_each(put);
+    for bit in (0..19).map(|i| 1 << i).filter(|bit| m & bit != 0) {
+        match bit {
+            PN_VKB_DYN_VIEWPORT => floats(1, &d.vp),
+            PN_VKB_DYN_SCISSOR => {
+                put(2);
+                put_plain(&d.sc);
             }
+            PN_VKB_DYN_CULL => words(&[3, d.cull]),
+            PN_VKB_DYN_FRONT => words(&[4, d.ff]),
+            PN_VKB_DYN_TOPOLOGY => words(&[5, d.topo]),
+            PN_VKB_DYN_DEPTH_TEST => words(&[6, d.dt]),
+            PN_VKB_DYN_DEPTH_WRITE => words(&[7, d.dw]),
+            PN_VKB_DYN_DEPTH_OP => words(&[8, d.dc]),
+            PN_VKB_DYN_DEPTH_BOUNDS => words(&[9, d.dbt]),
+            PN_VKB_DYN_STENCIL_TEST => words(&[10, d.stt]),
+            PN_VKB_DYN_STENCIL_OP => {
+                words(&[11, 1]);
+                words(&d.sop[..4]);
+                words(&[11, 2]);
+                words(&d.sop[4..]);
+            }
+            PN_VKB_DYN_STENCIL_MASK => {
+                for (i, mask) in d.smask.into_iter().enumerate() {
+                    words(&[12 + i as u32 / 2, 1 + i as u32 % 2, mask]);
+                }
+            }
+            PN_VKB_DYN_BIAS_TEST => words(&[15, d.dbe]),
+            PN_VKB_DYN_BIAS => floats(16, &d.db),
+            PN_VKB_DYN_DISCARD => words(&[17, d.rd]),
+            PN_VKB_DYN_BLEND => floats(18, &d.bc),
+            PN_VKB_DYN_LINE_WIDTH => floats(19, &[1.0]),
+            PN_VKB_DYN_RESTART => words(&[20, d.pr]),
+            _ => words(&[21, d.fbl]),
         }
     }
 }
@@ -766,16 +1229,15 @@ thread_local! {
     static NOTHING: Cell<u32> = const { Cell::new(0) };
 }
 
-fn draws(sums: &mut Sums) {
-    Sums::begin(2);
+/// The first draw's inputs, with what the command buffer holds.
+fn inputs(dynamic: PnVkbDyn, buffers: Buffers) -> Inputs {
     let live = PnLiveControls::default();
     live.blend_copy.store(true, Relaxed);
     live.oq_sysmem.store(0, Relaxed);
     let mut cf = [0; 8];
     cf[0] = COLOR_FORMAT;
-    // SAFETY: zeros are a valid value of both.
-    let (defaults, dynamic) = unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
-    let mut inputs = Inputs {
+    MODULES.set(0);
+    Inputs {
         state: state(),
         pass: PnVkbPass {
             area: PnVkbRect {
@@ -792,7 +1254,8 @@ fn draws(sums: &mut Sums) {
         },
         drawn: PnVkbDrawn::default(),
         live,
-        defaults,
+        // SAFETY: zeros are a valid value.
+        defaults: unsafe { std::mem::zeroed() },
         dynamic,
         bound: true,
         moved: false,
@@ -820,14 +1283,96 @@ fn draws(sums: &mut Sums) {
         query_begins: false,
         queries: 0,
         filter: true,
-    };
+        buffers,
+    }
+}
+
+fn draws(sums: &mut Sums) -> Inputs {
+    Sums::begin(2);
+    // SAFETY: zeros are a valid value.
+    let mut inputs = inputs(unsafe { std::mem::zeroed() }, Buffers::new());
     for i in 0..300_000 {
         for _ in 0..below(5) {
             inputs.change();
         }
         inputs.draw();
+        inputs.put_draw();
         sums.check("draws", i);
     }
+    inputs
+}
+
+/// Draws with vertices and indices, after `before`.
+fn vertices(sums: &mut Sums, what: &str, vertex_dynamic: bool, before: Inputs) -> Inputs {
+    Sums::begin(4 + u64::from(vertex_dynamic));
+    let (mut dynamic, mut buffers) = (before.dynamic, before.buffers);
+    dynamic.valid = 0;
+    buffers.input.valid = 0;
+    buffers.index.valid = 0;
+    buffers = Buffers {
+        on: true,
+        flags: PN_VKB_DRAW_DIVISOR
+            | PN_VKB_DRAW_INDEX_U8
+            | PN_VKB_DRAW_INDEX_RANGE
+            | PN_VKB_DRAW_VERTEX_KEEP
+            | PN_VKB_DRAW_BUFFER_FILTER,
+        shader: 0,
+        pipe: 1,
+        index_type: 0,
+        index_addr: 0,
+        index_count: 3,
+        indirect: false,
+        ..buffers
+    };
+    buffers.set(PN_VKB_DRAW_VERTEX_DYNAMIC, vertex_dynamic);
+    buffers.host.max_bindings = 32;
+    (0..4).for_each(remap);
+    buffers.shaders = [0xff, 0x7f, 0x3f, 0x1f].map(|mask| (mask, 0));
+    let mut inputs = inputs(dynamic, buffers);
+    inputs.index_type = 0;
+    let counts = |inputs: &Inputs| {
+        let v = &inputs.buffers.input;
+        [v.description_kept, v.described, v.bound_kept, v.bound]
+    };
+    let was = counts(&inputs);
+    for i in 0..100_000 {
+        for _ in 0..below(4) {
+            // (three of the changes are to what the command buffer holds and to the draw: they need the same number again)
+            let at = SEED.get();
+            let what = below(40);
+            SEED.set(at);
+            inputs.buffers.change(&mut inputs.state);
+            match what {
+                29 | 30 => {
+                    inputs.dynamic.valid = 0;
+                    inputs.buffers.input.valid = 0;
+                    inputs.buffers.index.valid = 0;
+                }
+                39 => inputs.index_type = if inputs.index_type < 0 { 0 } else { -1 },
+                _ => {}
+            }
+        }
+        if below(6) == 0 {
+            inputs.change();
+        }
+        let b = &mut inputs.buffers;
+        let count = b.index_count;
+        if b.index_type == 0 && b.flags & PN_VKB_DRAW_INDEX_U8 == 0 && !b.indirect {
+            b.index_count = 1 + (count & 0x3ff);
+        }
+        inputs.draw();
+        inputs.buffers.index_count = count;
+        if below(16) == 0 {
+            let (at, n) = (below(3), below(4));
+            let size = if n != 0 { 24 * u64::from(n) } else { !0 };
+            inputs.buffers.bind_own(256 * u64::from(at), size, 1);
+        }
+        for (now, was) in counts(&inputs).into_iter().zip(was) {
+            put((now - was) as u32);
+        }
+        sums.check(what, i);
+    }
+    inputs
 }
 
 // One test: the host is set once per process, and the stamps start with it.
@@ -845,5 +1390,7 @@ fn as_the_c_made_it() {
         lines: include_str!("c_state/sums.txt").lines(),
     };
     records(&mut sums);
-    draws(&mut sums);
+    let inputs = draws(&mut sums);
+    let inputs = vertices(&mut sums, "vertex", true, inputs);
+    vertices(&mut sums, "static", false, inputs);
 }
