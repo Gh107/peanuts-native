@@ -144,7 +144,7 @@ class OffMeansOff(unittest.TestCase):
         self.assertLess(step.index('if self.only {'), step.index('} else if !first {\n            self.wait_for_memory(host);'))
 
     def test_the_start_counts_only_what_it_waits_for(self):
-        self.assertIn('if startup::counting() {\n            startup::pn_vkb_start_step();', body(self.threads, 'fn counted('))
+        self.assertIn('if startup::counting() {\n            startup::pn_vkb_start_step();', body(self.threads, "impl Drop for Taken<'_>"))
         wait = body(self.threads, 'pub extern "C" fn pn_vkb_ahead_wait(')
         self.assertLess(wait.index('startup::counted();'), wait.index('WAITS_FOR_USED.store(false, SeqCst);'))
 

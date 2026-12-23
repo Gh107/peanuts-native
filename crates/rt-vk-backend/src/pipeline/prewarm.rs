@@ -177,6 +177,25 @@ impl Drop for Running {
     }
 }
 
+/// A record or capture a thread took: it counts as done when this is dropped, with a build that panics too, or the
+/// game's start would wait for it until the whole list is made.
+struct Taken<'a> {
+    run: &'a Run,
+    /// The runs before used it.
+    used: bool,
+}
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        if self.used {
+            add(&self.run.used_done);
+        }
+        if startup::counting() {
+            startup::pn_vkb_start_step();
+        }
+    }
+}
+
 /// What becomes of a record.
 enum Make {
     It(Box<Shaders<'static>>),
@@ -222,32 +241,28 @@ impl Run {
                 let Some(_building) = BUILDS.enter() else {
                     return false;
                 };
+                let _taken = self.taken(true);
                 self.capture(host, i);
-                add(&self.used_done);
-                return self.counted();
+                return true;
             }
         }
         let i = self.place(first);
         if i >= self.order.count || BUILDS.skipped() {
             return false;
         }
+        let taken = self.taken(self.order.learned(i));
         // what only older runs used holds memory the game may need: made only with memory to spare
         if self.only && self.order.spares(i, available, least) {
             add(&self.spared);
         } else if !self.record(host, i) {
+            std::mem::forget(taken); // (nothing was)
             return false;
         }
-        if self.order.learned(i) {
-            add(&self.used_done);
-        }
-        self.counted()
+        true
     }
 
-    fn counted(&self) -> bool {
-        if startup::counting() {
-            startup::pn_vkb_start_step();
-        }
-        true
+    fn taken(&self, used: bool) -> Taken<'_> {
+        Taken { run: self, used }
     }
 
     /// The first thread makes the mesh pipelines, then what the others make.
@@ -719,6 +734,21 @@ mod tests {
         assert!(!run.waits(1500, true), "Play anyway: nobody makes the rest");
         run.next.store(3, SeqCst);
         assert!(!run.waits(1500, false), "nothing is left");
+    }
+
+    #[test]
+    fn a_record_whose_build_panics_is_done() {
+        let run = run();
+        for used in [true, false, true] {
+            let build = || {
+                let _taken = run.taken(used);
+                panic!("in the driver");
+            };
+            one(build);
+        }
+        assert_eq!(run.used_done.load(SeqCst), 2);
+        std::mem::forget(run.taken(true));
+        assert_eq!(run.used_done.load(SeqCst), 2, "none was left to take");
     }
 
     #[test]
