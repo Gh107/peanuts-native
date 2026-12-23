@@ -202,7 +202,7 @@ static void fault_explain(void *addr) {
 }
 // Reads [lo, hi) protections page by page from /proc/self/maps via a block-generation snapshot (DM_VK_MAPS=1,cache=0 disables caching).
 // Swaps update pages through sw_* syscalls and invalidate only when the end state may differ (swap_end_ok); hits are spot-checked against procfs.
-typedef struct { uintptr_t lo, hi; int prot; } prun;
+typedef struct PnMemProtRun prun;
 enum { MAXRUN = 64, MAXRUN_ = MAXRUN, PBLK_SHIFT = 18 };
 static _Atomic uint64_t g_pgen = 1;
 static _Atomic(_Atomic uint64_t *) g_pblk; static uintptr_t g_pg_lo, g_pg_hi;   // the guest block's generation per 256 KiB block (allocated at the first read)
@@ -225,7 +225,10 @@ static long sw_mprotect(uintptr_t a, size_t n, int prot) { long r = syscall(__NR
 // Anonymous pages over [a, a + n) of the guest block with the block's flags and name (plat_guestmap.h): they merge with their neighbours. Without MAP_NORESERVE the map had
 // VM_ACCOUNT and no VM_NORESERVE, so every give-back left a mapping of its own for the process's life
 static void *sw_mmap_fixed(uintptr_t a, size_t n) { long r = syscall(__NR_mmap, a, n, PROT_READ | PROT_WRITE, PLAT_GUEST_MAP | MAP_FIXED, -1, 0); if (r == -1 || r != (long)a) { g_sw_fail = 1; return MAP_FAILED; } plat_mem_name_guest((void *)r, n); return (void *)r; }
-static int prot_runs_text(uintptr_t lo, uintptr_t hi, prun *out, int max);
+static uint64_t g_maps_lines;   // lines of /proc/self/maps read (placement phases, below)
+static int prot_runs_text(uintptr_t lo, uintptr_t hi, prun *out, int max) {
+    return (int)pn_mem_prot_runs(lo, hi, out, (size_t)max, &g_maps_lines);
+}
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
 #endif
@@ -242,7 +245,6 @@ static int prot_runs_text(uintptr_t lo, uintptr_t hi, prun *out, int max);
 // - not freed (place's failure path, the remap experiment): the range may still hold the old pages or the driver's map; all of it mapped (msync answers ENOMEM for any
 //   unmapped page) is taken as that, a part unmapped is [RED].
 // The fixed map then replaces what is there (the guest's range), but not silently. (The window itself stays open, see unplace)
-static int maps_line(FILE *f, char *ln, int n, int *err);
 static void maps_line_of(uintptr_t a, char *out, int n) {
     pn_mem_maps_line_of((uint64_t)a, out, (size_t)n);
 }
@@ -303,8 +305,6 @@ void *mremap(void *a, size_t n, size_t nn, int fl, ...) {
     prot_mark((uintptr_t)r, nn); return (void *)r;
 }
 #endif
-static int prot_runs_text(uintptr_t lo, uintptr_t hi, prun *out, int max);
-static uint64_t g_maps_lines;   // lines of /proc/self/maps read (placement phases, below)
 static struct { prun *r; int n, cap; uint64_t gen; int ok, off; } g_snap;   // under g_snapmu
 static pthread_mutex_t g_snapmu = PTHREAD_MUTEX_INITIALIZER;
 // One line of /proc/self/maps into ln (a line longer than ln: its start, the rest skipped); 0 at the end or on an error (*err)
@@ -325,15 +325,13 @@ static int snap_read(void) {   // the guest block's runs from the text; caller h
     atomic_fetch_add(&g_snap_reads, 1);
     uint64_t g0 = atomic_load_explicit(&g_pgen, memory_order_acquire);
     FILE *f = fopen("/proc/self/maps", "re"); if (!f) { atomic_fetch_add(&g_snap_reads, 1); return 0; }
-    char ln[512]; int err = 0, ok = 1; g_snap.n = 0;
+    char ln[512]; prun m; int err = 0, ok = 1; g_snap.n = 0;
     while (maps_line(f, ln, sizeof ln, &err)) {
-        unsigned long a, b; char pm[8];
-        if (sscanf(ln, "%lx-%lx %7s", &a, &b, pm) != 3 || b <= g_pg_lo) continue;
-        if (a >= g_pg_hi) break;
-        int p = (pm[0] == 'r' ? PROT_READ : 0) | (pm[1] == 'w' ? PROT_WRITE : 0) | (pm[2] == 'x' ? PROT_EXEC : 0);
-        if (g_snap.n && g_snap.r[g_snap.n - 1].prot == p && g_snap.r[g_snap.n - 1].hi == a) { g_snap.r[g_snap.n - 1].hi = b; continue; }
+        if (!pn_mem_prot_line(ln, &m) || m.hi <= g_pg_lo) continue;
+        if (m.lo >= g_pg_hi) break;
+        if (g_snap.n && g_snap.r[g_snap.n - 1].prot == m.prot && g_snap.r[g_snap.n - 1].hi == m.lo) { g_snap.r[g_snap.n - 1].hi = m.hi; continue; }
         if (g_snap.n == g_snap.cap) { int nc = g_snap.cap ? 2 * g_snap.cap : 4096; prun *nr = realloc(g_snap.r, (size_t)nc * sizeof *nr); if (!nr) { ok = 0; break; } g_snap.r = nr; g_snap.cap = nc; }
-        g_snap.r[g_snap.n++] = (prun){a, b, p};
+        g_snap.r[g_snap.n++] = m;
     }
     fclose(f);
     atomic_fetch_add(&g_snap_reads, 1);
@@ -401,25 +399,6 @@ static int prot_runs(uintptr_t lo, uintptr_t hi, prun *out, int max) {
     if (nuse == 64 || !(nuse & 4095)) VLOG("placed memory: protections from the snapshot, %llu reads of the text for %llu answers (%llu hits)", (unsigned long long)nread, (unsigned long long)nuse, (unsigned long long)nhit);
     pthread_mutex_unlock(&g_snapmu);
     return n;
-}
-static int prot_runs_text(uintptr_t lo, uintptr_t hi, prun *out, int max) {
-    FILE *f = fopen("/proc/self/maps", "re"); if (!f) return 0;
-    char ln[512]; int n = 0, err = 0; uintptr_t at = lo;
-    while (at < hi && maps_line(f, ln, sizeof ln, &err)) {
-        g_maps_lines++;
-        unsigned long a, b; char pm[8];
-        if (sscanf(ln, "%lx-%lx %7s", &a, &b, pm) != 3 || b <= at) continue;
-        if (a >= hi) break;
-        if (a > at) { if (n == max) break; out[n++] = (prun){at, a, -1}; at = a; }
-        int p = (pm[0] == 'r' ? PROT_READ : 0) | (pm[1] == 'w' ? PROT_WRITE : 0) | (pm[2] == 'x' ? PROT_EXEC : 0);
-        uintptr_t e = b < hi ? b : hi;
-        if (n && out[n - 1].prot == p && out[n - 1].hi == at) out[n - 1].hi = e; else { if (n == max) break; out[n++] = (prun){at, e, p}; }
-        at = e;
-    }
-    fclose(f);
-    if (err) return 0;
-    if (at < hi && n < max) out[n++] = (prun){at, hi, -1};
-    return at >= hi || (n && out[n - 1].hi == hi) ? n : 0;
 }
 // The swap's protection changes (sw_mprotect: unmarked, failures noted). A swap maps its whole range read-write, so it leaves the range as a snapshot has it only when every
 // run was mapped (no -1 run, which the new map fills) and the runs were read at all (prot_known)
@@ -905,6 +884,7 @@ static void linger_sweep(int urgent) {
     struct PnSegLingerCfg cfg = mem_linger_cfg(); uint64_t vic[64], now = mono_ns();
     for (size_t nv = 64; nv == 64;) {
         segvec v = {0}; pthread_mutex_lock(&g_pl); pthread_rwlock_wrlock(&g_rw);
+        atomic_fetch_add(&g_sg_gen, 1);   // before the entries go: who finds none lingering looks the segment up anew, and waits for g_rw
         nv = pn_mem_linger_sweep(now, urgent ? PN_MEM_LINGER_TRIM_CUTOFF : cfg.trim_level, cfg.map_pressure_pct, vic, 64);
         for (size_t i = 0; i < nv; i++) { int k = sg_find((uintptr_t)vic[i]); if (k >= 0 && g_sg[k].lo == vic[i] && !g_sg[k].refs) detach(k, &v); }
         pthread_rwlock_unlock(&g_rw); pthread_mutex_unlock(&g_pl); if (!v.n) break; unplace_all(&v); } }
@@ -1842,6 +1822,10 @@ static void join_placed(const pool_ent *p, uintptr_t a, uintptr_t e, const char 
 static void pool_need(const void *addr, uint64_t len, const char *why, int join);
 void gpb_pool_need(const void *addr, uint64_t len, const char *why) { pool_need(addr, len, why, 1); }
 void gpb_pool_place(const void *addr, uint64_t len, const char *why) { pool_need(addr, len, why, 0); }
+// Not on the replay thread: taking the memory can wait for the submission that thread is recording. It asks again before each use
+static bool lingers(uintptr_t a, uintptr_t e) {
+    return __builtin_thread_pointer() != atomic_load_explicit(&g_rlc_tp, memory_order_relaxed) && pn_mem_linger_over(a, e);
+}
 static void pool_need(const void *addr, uint64_t len, const char *why, int join) {
     if (!atomic_load_explicit(&g_nlazy, memory_order_relaxed)) return;
     uintptr_t a = (uintptr_t)addr, e = a + (len ? len : 1);
@@ -1851,7 +1835,7 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
         if (pn_mem_bounds_narrow((uint64_t)a, len, 0, &bh) && bh.lo <= (uint64_t)a && bh.hi > (uint64_t)a && (uintptr_t)bh.hi < e)
             e = (uintptr_t)bh.hi;   // strict leaf lock: narrow unknown or oversized ranges without widening
     }
-    if (vka_addr(a, e - a, NULL, NULL, NULL)) return;   // placed already (the common case: one lookup, cached per thread)
+    if (!lingers(a, e) && vka_addr(a, e - a, NULL, NULL, NULL)) return;   // placed already (the common case: one lookup, cached per thread); a segment that only lingers is no pool's, so the pool made over it takes it below
     PnPoolAsk *ng = &t_neg[(uint64_t)(a >> 12) * 0x9E3779B97F4A7C15ull >> 54];   // (54: the top 10 bits, NNEG slots)
     uint64_t gen = atomic_load_explicit(&g_lzgen, memory_order_acquire);
     PnPoolAsk ask = {gen, a, e, join};
@@ -1965,6 +1949,20 @@ static int giveback_queue(segvec *v, uintptr_t lo, uintptr_t hi) {   // 1 = queu
     pthread_cond_signal(&g_gbcv); pthread_mutex_unlock(&g_gbmu);
     return 1;
 }
+// The segments only a leaving pool holds go to a pool over them not (wholly) placed yet: it was told "placed already". Caller holds g_pl and g_pmu. (Not to one being placed: its list is detached)
+static void hand_over(const seglist *l) {
+    for (int j = 0; j < l->n; j++) {
+        int k = sg_find(l->lo[j]);
+        if (k < 0 || g_sg[k].lo != l->lo[j] || g_sg[k].refs > 1) continue;
+        if (atomic_load(&g_nhole) && pn_mem_holes_over(g_hole, g_sg[k].lo, g_sg[k].hi)) continue;   // given back and placed anew: the GPU does not see the hole
+        for (int i = 0; i < g_npool; i++) {
+            pool_ent *p = &g_pool[i];
+            if (p->lazy != 1 || p->mem >= g_sg[k].hi || g_sg[k].lo >= p->mem + p->size) continue;
+            if (sl_add(&p->segs, g_sg[k].lo)) sg_ref_inc(k);
+            break;
+        }
+    }
+}
 void gpb_pool_del(const void *mem) {
     pool_ent e = {0};
     sl_work work = {0};
@@ -1989,9 +1987,12 @@ void gpb_pool_del(const void *mem) {
     pthread_mutex_lock(&g_pl); atomic_fetch_add_explicit(&g_pg.gb_pl_ns, mono_ns() - t0, memory_order_relaxed);
     pthread_mutex_lock(&g_pmu);
     sl_end(&work);
+    hand_over(&e.segs);
     pthread_mutex_unlock(&g_pmu);
     int linger_async = 0;
-    pthread_rwlock_wrlock(&g_rw); uncover(&e.segs, &v, &linger_async);
+    pthread_rwlock_wrlock(&g_rw);
+    atomic_fetch_add(&g_sg_gen, 1);   // (as in linger_sweep)
+    uncover(&e.segs, &v, &linger_async);
     int use_async = mem_linger_allowed() && (giveback_async() || (linger_async && MEM_CFG_I32(mem.giveback_async, -1) != 0));
     int job = v.n && use_async && pend_add((uintptr_t)mem, (uintptr_t)mem + e.size);   // (no memory to note the range: given back here)
     pthread_rwlock_unlock(&g_rw); pthread_mutex_unlock(&g_pl);

@@ -1234,6 +1234,18 @@ typedef struct PnTexDeferRange {
 } PnTexDeferRange;
 
 /**
+ * Pages in a row with the same protection.
+ */
+typedef struct PnMemProtRun {
+    uint64_t lo;
+    uint64_t hi;
+    /**
+     * `PROT_*`, or -1: not mapped.
+     */
+    int32_t prot;
+} PnMemProtRun;
+
+/**
  * Decision returned by [`SegLinger::on_release`].
  */
 typedef struct PnSegLingerDecision {
@@ -2650,6 +2662,27 @@ size_t pn_mem_tex_defer_drain(struct PnTexDeferRange *out, size_t out_cap);
 void pn_mem_tex_defer_clear(void);
 
 /**
+ * The protections of `[lo, hi)` as `/proc/self/maps` has them, in order and without a gap, into `out`; how many runs, or 0
+ * when the text could not be read or there are more than `max`. `lines` counts the lines read.
+ *
+ * # Safety
+ * `out` points to `max` runs and `lines` to a counter.
+ */
+size_t pn_mem_prot_runs(uint64_t lo,
+                        uint64_t hi,
+                        struct PnMemProtRun *out,
+                        size_t max,
+                        uint64_t *lines);
+
+/**
+ * One line of `/proc/self/maps` as a run into `out`; false: it is not such a line.
+ *
+ * # Safety
+ * `text` is NUL-terminated, `out` is valid.
+ */
+bool pn_mem_prot_line(const char *text, struct PnMemProtRun *out);
+
+/**
  * Records that placed segment `[lo, hi)` dropped `refs 1 -> 0` at `now_ns`.
  * Strict leaf lock: never acquires host or Vulkan locks.
  *
@@ -2667,6 +2700,13 @@ struct PnSegLingerDecision pn_mem_linger_on_release(uint64_t lo,
  * Claims a lingering segment whose reference count just transitioned `0 -> 1`.
  */
 bool pn_mem_linger_claim(uint64_t lo);
+
+/**
+ * Whether a lingering segment overlaps `[lo, hi)`: it is placed, but no pool holds it, so a pool made over it since must
+ * take it before the GPU is given an address there.
+ */
+bool pn_mem_linger_over(uint64_t lo,
+                        uint64_t hi);
 
 /**
  * Returns `true` when a lingering (`refs == 0`) segment `[seg_lo, seg_hi)` overlaps

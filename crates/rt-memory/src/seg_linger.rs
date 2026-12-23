@@ -354,6 +354,11 @@ impl SegLinger {
         }
     }
 
+    /// Whether a lingering segment overlaps `[lo, hi)`.
+    pub fn over(&self, lo: u64, hi: u64) -> bool {
+        self.entries.iter().any(|e| e.lo < hi && lo < e.hi)
+    }
+
     /// Removes all lingering entries overlapping `[lo, hi)` and returns how many were removed.
     pub fn remove_range(&mut self, lo: u64, hi: u64) -> usize {
         if hi <= lo || self.entries.is_empty() {
@@ -506,6 +511,20 @@ mod tests {
         assert!(l.claim(0x1000));
         assert!(!l.claim(0x1000));
         assert_eq!(l.stats(), (1, 1, 0, 0));
+    }
+
+    #[test]
+    fn over_is_true_until_the_segment_is_claimed_or_gone() {
+        let mut l = SegLinger::new();
+        let c = cfg(PnMemChoice::PlacedMap, PnRamTier::Mid);
+        assert!(l.on_release(0x1000, 0x3000, 0, &c, &mut [0; 8]).keep);
+        assert!(l.over(0x2000, 0x2001) && l.over(0, 0x1001));
+        assert!(!l.over(0, 0x1000) && !l.over(0x3000, 0x4000));
+        assert!(l.claim(0x1000));
+        assert!(!l.over(0x1000, 0x3000));
+        assert!(l.on_release(0x1000, 0x3000, 0, &c, &mut [0; 8]).keep);
+        assert_eq!(l.sweep(10 * SEC_NS, 0, 0, &mut [0; 8]), 1);
+        assert!(!l.over(0x1000, 0x3000));
     }
 
     #[test]

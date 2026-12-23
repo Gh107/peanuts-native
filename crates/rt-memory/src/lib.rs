@@ -56,6 +56,7 @@ pub mod lifetime;
 pub mod mapbudget;
 pub mod pool_parts;
 pub mod pool_policy;
+pub mod prot_runs;
 pub mod sa_align;
 pub mod seg_linger;
 pub mod shadow;

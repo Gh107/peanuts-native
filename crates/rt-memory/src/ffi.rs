@@ -6,7 +6,7 @@
 
 use core::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock};
 
 use crate::bounds::{self, BoundsTable, PnBoundHit};
@@ -18,6 +18,7 @@ use crate::guest::{
 };
 use crate::lifetime::{Lifetimes, PnResHandle, ReleaseError};
 use crate::pool_policy::{self, PnPoolKind, PnPoolPlan, PnPoolPolicyCfg, PnPoolState, PnRamTier};
+use crate::prot_runs::{self, PnMemProtRun};
 use crate::seg_linger::{self, PnSegLingerCfg, PnSegLingerDecision, SegLinger};
 use crate::shadow::{MemShadow, PnMemShadowStats};
 use crate::strategy::{self, PnMemChoice, PnMemProbe};
@@ -2304,15 +2305,63 @@ pub extern "C" fn pn_mem_tex_defer_clear() {
     tex_defer_mut((), TexDefer::clear);
 }
 
+/// The protections of `[lo, hi)` as `/proc/self/maps` has them, in order and without a gap, into `out`; how many runs, or 0
+/// when the text could not be read or there are more than `max`. `lines` counts the lines read.
+///
+/// # Safety
+/// `out` points to `max` runs and `lines` to a counter.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_prot_runs(
+    lo: u64,
+    hi: u64,
+    out: *mut PnMemProtRun,
+    max: usize,
+    lines: *mut u64,
+) -> usize {
+    // SAFETY: as documented.
+    let (out, total) = unsafe {
+        (
+            core::slice::from_raw_parts_mut(out, max),
+            AtomicU64::from_ptr(lines),
+        )
+    };
+    let Ok(f) = std::fs::File::open("/proc/self/maps") else {
+        return 0;
+    };
+    let mut read = 0;
+    let n = prot_runs::prot_runs(std::io::BufReader::new(f), lo, hi, out, &mut read);
+    total.fetch_add(read, Ordering::Relaxed);
+    n
+}
+
+/// One line of `/proc/self/maps` as a run into `out`; false: it is not such a line.
+///
+/// # Safety
+/// `text` is NUL-terminated, `out` is valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_prot_line(text: *const c_char, out: *mut PnMemProtRun) -> bool {
+    // SAFETY: as documented.
+    let run = prot_runs::line(unsafe { core::ffi::CStr::from_ptr(text) }.to_bytes());
+    if let Some(r) = run {
+        // SAFETY: as documented.
+        unsafe { *out = r };
+    }
+    run.is_some()
+}
+
 // ---------- placed-segment linger cache (seg_linger.rs) ----------
 
 static SEG_LINGER: Mutex<Option<SegLinger>> = Mutex::new(None);
+/// How many segments linger, so that a lookup takes no lock while none does.
+static LINGERING: AtomicU32 = AtomicU32::new(0);
 
 fn seg_linger_mut<R>(fallback: R, f: impl FnOnce(&mut SegLinger) -> R) -> R {
     catch_unwind(AssertUnwindSafe(|| {
         let mut g = SEG_LINGER.lock().ok()?;
         let l = g.get_or_insert_with(SegLinger::new);
-        Some(f(l))
+        let r = f(l);
+        LINGERING.store(l.stats().3, Ordering::Release);
+        Some(r)
     }))
     .ok()
     .flatten()
@@ -2350,6 +2399,13 @@ pub unsafe extern "C" fn pn_mem_linger_on_release(
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_linger_claim(lo: u64) -> bool {
     seg_linger_mut(false, |l| l.claim(lo))
+}
+
+/// Whether a lingering segment overlaps `[lo, hi)`: it is placed, but no pool holds it, so a pool made over it since must
+/// take it before the GPU is given an address there.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_linger_over(lo: u64, hi: u64) -> bool {
+    LINGERING.load(Ordering::Acquire) != 0 && seg_linger_mut(true, |l| l.over(lo, hi))
 }
 
 /// Returns `true` when a lingering (`refs == 0`) segment `[seg_lo, seg_hi)` overlaps
