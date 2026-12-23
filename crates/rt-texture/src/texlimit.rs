@@ -12,15 +12,20 @@
 //! takes an image used in the current or the previous frame, one that is held, or one whose last
 //! submission is not done.
 //!
-//! The HAL's memory advice (`cache_trim_level` of rt-gpu-hal's adaptive controller: 0 normal, 1 tight, 2 critical) shrinks
-//! the cache further ([`PnTexTrim`]): at level 1 its limit is half the most images it held since the device left normal memory,
-//! at level 2 a quarter. The base is the most images since the step out of level 0, not the images at each update: a limit
-//! of half the images *now* would halve them again at every update until nothing is left, and the images at the step alone
-//! may be a loading screen's few. Under a trim level the limit and what the prune keeps are never under the working set (the
-//! images the last frames used, [`keep_ws`]; with `DM_VK_IMG_PSI=0` the working set is not kept, as before), but may be
-//! under the floor: a game whose images are under it (Hogwarts Legacy on a 7.4 GB Adreno 810 phone: 400 to 540 MiB, with
-//! lmkd ending it at 1.7 GB RSS) would otherwise never shrink. Back at level 0 the trim is gone and the cache's own rules
-//! decide again.
+//! The HAL's memory advice (`cache_trim_level` of rt-gpu-hal's adaptive controller and Android's `onTrimMemory`: 0 normal,
+//! 1 tight, 2 critical) shrinks the cache further ([`PnTexTrim`]), but only by what is missing until the advice ends
+//! ([`PnTexLimitIn::relief`]), and at most to half the images it held since the device left normal memory, at level 2 to a
+//! quarter. The base is the most images since the step out of level 0, not the images at each update: a limit of half the
+//! images *now* would halve them again at every update until nothing is left, and the images at the step alone may be a
+//! loading screen's few. Under a trim level the limit and what the prune keeps are never under the working set (the images
+//! the last frames used, [`keep_ws`]; with `DM_VK_IMG_PSI=0` the working set is not kept, as before), but may be under the
+//! floor: a game whose images are under it (Hogwarts Legacy on a 7.4 GB Adreno 810 phone: 400 to 540 MiB, with lmkd ending
+//! it at 1.7 GB RSS) would otherwise never shrink. Back at level 0 the trim is gone and the cache's own rules decide again.
+//!
+//! What pressure and advice ask for is given back in steps, an eighth of what is not the working set at each update
+//! ([`PnTexLimitState::limit`]). Until 2026-12-23 it went at once: on a Mali-G925 with 3.8 GB available the advice took the
+//! limit from 5,183 to 202 MiB, 356 images went in one frame, and the driver crashed eight seconds later. What the
+//! device's memory budget and a cap it always has say holds at once.
 
 use std::sync::atomic::AtomicBool;
 
@@ -38,8 +43,11 @@ pub const CLASS_12GB: u64 = 12 * 1024 * MIB;
 pub const PN_TEX_TL_PSI_HOLD: f64 = 10.0;
 pub const PN_TEX_TL_PSI_EASE: f64 = 3.0;
 pub const PN_TEX_TL_PSI_SHRINK: f64 = 25.0;
-/// Under pressure the cache gives back at most an eighth of what is not the working set per update.
+/// Under pressure the cache gives back at most an eighth of what is not the working set per update, at trim level 2 a quarter.
 pub const PSI_STEP: u64 = 8;
+const CRITICAL_STEP: u64 = 4;
+/// A step at least, so that it gets there.
+const STEP_MIN: u64 = 32 * MIB;
 /// The most frames between two GPU writes of one run, and between the last write and the last use,
 /// of an image the game redraws.
 pub const REDRAW_FRAMES: u64 = 4;
@@ -89,8 +97,8 @@ pub struct PnTexTrim {
 
 impl PnTexTrim {
     /// The advice at a limit update with `img_bytes` of images and a working set of `ws_bytes`:
-    /// the cap on the cache's limit, or none at level 0 and while the cache holds no images yet
-    /// (a cap of 0 would read as no limit). Levels above 2 count as 2.
+    /// the least it may bring the cache's limit to, or none at level 0 and while the cache holds no
+    /// images yet (a limit of 0 would read as none). Levels above 2 count as 2.
     pub fn update(&mut self, level: u32, img_bytes: u64, ws_bytes: u64) -> Option<u64> {
         let level = level.min(PN_TEX_TRIM_CRITICAL);
         if level == PN_TEX_TRIM_NONE {
@@ -129,18 +137,50 @@ impl PnTexTrim {
 pub struct PnTexLimitState {
     /// The system stalls on memory ([`psi_update`]: hysteresis, so a spike does not flap the limit).
     pub pressed: bool,
+    /// The limit is still above what pressure or advice ask for: measured again soon.
+    pub falling: bool,
     /// The trim level the last line about the limit was logged at.
     pub logged_level: u32,
     pub trim: PnTexTrim,
 }
 
 impl PnTexLimitState {
-    /// The limit in bytes ([`limit`]) under the trim level `i` brings.
+    /// The limit in bytes: [`limit`] and what the trim level `i` brings asks for, or a step towards it.
     pub fn limit(&mut self, i: &PnTexLimitIn, c: &PnTexLimitCfg, pressed: bool) -> u64 {
-        let lim = limit(i, c, pressed);
-        self.trim
-            .update(i.trim_level, i.img_bytes, i.ws_bytes)
-            .map_or(lim, |cap| lim.min(cap))
+        let least = self.trim.update(i.trim_level, i.img_bytes, i.ws_bytes);
+        let trimmed = least.map_or(u64::MAX, |least| match (i.mem_avail, i.relief) {
+            // not known what is missing
+            (0, _) | (_, 0) => least,
+            (free, relief) => sub(i.img_bytes.saturating_add(free), relief).max(least),
+        });
+        let asked = limit(i, c, pressed).min(trimmed);
+        let calm = PnTexLimitIn {
+            hal_cap_bytes: i.hal_cap_calm,
+            ..*i
+        };
+        let holds = limit(&calm, c, false).max(asked);
+        let part = if self.trim.level == PN_TEX_TRIM_CRITICAL {
+            CRITICAL_STEP
+        } else {
+            PSI_STEP
+        };
+        let step = (sub(i.img_bytes, i.ws_bytes) / part).max(STEP_MIN);
+        let limit = asked.max(sub(i.img_bytes, step)).min(holds);
+        self.falling = limit > asked;
+        limit
+    }
+
+    /// What a prune brings the images to ([`target`]): without a margin while the limit falls in steps.
+    pub fn target(&self, limit: u64, ws_bytes: u64, c: &PnTexLimitCfg) -> u64 {
+        if self.falling {
+            return ws_bytes.max(limit);
+        }
+        target(limit, ws_bytes, c, self.pressed)
+    }
+
+    /// Frames until the limit is measured again.
+    pub fn every(&self) -> u64 {
+        if self.pressed || self.falling { 15 } else { 60 }
     }
 
     /// Whether the measurement that went from `old` to `limit` logs its line: the first, a change of 512 MiB or more, or a
@@ -208,8 +248,12 @@ pub struct PnTexLimitIn {
     pub img_bytes: u64,
     pub ws_bytes: u64,
     pub psi_some10: f64,
+    /// The most the HAL gives this device's images now, and with memory to spare (0 = no matter).
     pub hal_cap_bytes: u64,
-    /// The HAL's `cache_trim_level` (0, 1, 2; [`PnTexTrim`]), applied by `pn_tex_tl_limit`.
+    pub hal_cap_calm: u64,
+    /// The `mem_avail` at which the HAL's memory advice ends.
+    pub relief: u64,
+    /// The HAL's `cache_trim_level` (0, 1, 2; [`PnTexTrim`]), applied by [`PnTexLimitState::limit`].
     pub trim_level: u32,
     /// Bytes reserved by active framebuffers/swapchain allocations subtracted from `mem_avail`.
     pub fb_bytes: u64,

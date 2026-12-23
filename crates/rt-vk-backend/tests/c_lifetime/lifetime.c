@@ -137,7 +137,7 @@ static uint8_t trim_now;
 static uint8_t trim_advice(void) { return trim_now; }
 #define pn_hal_live_cache_trim trim_advice
 static uint32_t budget_mb = 768;
-static uint64_t vka_hal_tex_cache_cap_bytes(uint64_t available, int pressed) { return budget_mb == 768 ? 0 : (uint64_t)(pressed || available < 1536ull << 20 ? 1024 : budget_mb) << 20; }
+static uint64_t vka_hal_tex_cache_cap_bytes(uint64_t available, int pressed) { return budget_mb == 768 ? 0 : (uint64_t)(slots_only && (pressed || available < 1536ull << 20) ? 1024 : budget_mb) << 20; }
 static uint32_t vka_hal_tex_cache_budget_mb(void) { return budget_mb; }
 static uint32_t vka_hal_mem_avail_mb(void) { return (uint32_t)(memory_now.available >> 20); }
 static uint64_t vka_fileback_bytes(void) { return 30 << 20; }
@@ -443,9 +443,10 @@ static void step(int i) {
     } else if (what < 92) {   // the limit, and what is said of it
         static const uint32_t resets[] = {0, 0, 0, 1, 700};
         uint32_t which = below(12);
-        if (which < 3) memory_now.available = (uint64_t)below(which ? 6000 : 1200) << 20;
+        // (pressure and advice take the limit down in steps now, when more goes than one of them: with the slots only)
+        if (which < 3) memory_now.available = (uint64_t)(slots_only ? below(which ? 6000 : 1200) : 1536 + below(6000)) << 20;
         if (which == 3) memory_now.some = below(400) / 10.0 - 1, memory_now.full = memory_now.some / 3;
-        if (which == 4) trim_now = below(3) ? 0 : (uint8_t)below(3);
+        if (which == 4) trim_now = below(3) || !slots_only ? 0 : (uint8_t)below(3);
         if (which == 5) heap_budget = (uint64_t)(400 + below(6000)) << 20, zeroed_bytes = below(1 << 28), movie = below(4) == 0;
         if (which == 6) atomic_store(&live.prune_ms, below(3) ? 0 : 1 + below(3)), atomic_store(&live.img_limit_mb, below(6) ? 0 : 300 + below(1500));
         if (which == 7) frame += resets[below(5)];

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! How much the images may take, and which go: `rt_texture::texlimit`'s rules with what the device, the system and the
-//! images say now. The limit is measured every 60 frames, and every 15 under memory pressure.
+//! images say now. The limit is measured every 60 frames, and every 15 under memory pressure or while it falls.
 //!
 //! The caller of everything here holds the cache's lock, unless it says otherwise.
 
@@ -9,6 +9,7 @@ use super::lifetime::{cache, lock_free_pressed};
 use super::{Tex, tex};
 use crate::diag::cfmt::Hex;
 use rt_config::epochs::PnEpochGateId;
+use rt_gpu_hal::adaptive::mem_thresholds_mb;
 use rt_gpu_hal::live::PnMemorySample;
 use rt_memory::shadow::{PN_MEM_SH_DROP_DEAD, PN_MEM_SH_DROP_PRESSURE};
 use rt_memory::{pn_mem_sh_gpu_dropped, pn_mem_sh_line, pn_mem_sh_tick};
@@ -123,8 +124,7 @@ impl Tex {
         let pin = self.live().map_or(0, |l| l.img_limit_mb.load(Relaxed));
         let pin = u64::from(pin.min(i32::MAX as u32)) << 20;
         b.pinned = pin != 0;
-        let every = if b.state.pressed { 15 } else { 60 };
-        if !urgent && b.limit != 0 && frame < b.measured + every {
+        if !urgent && b.limit != 0 && frame < b.measured + b.state.every() {
             return;
         }
         b.measured = frame;
@@ -158,7 +158,12 @@ impl Tex {
             }
             pressed = psi_update(&mut b.state, cfg, i.psi_some10, i.mem_total, i.mem_avail);
             // SAFETY: as above.
-            i.hal_cap_bytes = unsafe { (host.cap)(i.mem_avail, pressed.into()) };
+            unsafe {
+                i.hal_cap_bytes = (host.cap)(i.mem_avail, pressed.into());
+                i.hal_cap_calm = (host.cap)(u64::MAX, 0);
+            }
+            let (tight, _, margin) = mem_thresholds_mb((i.mem_total >> 20) as u32);
+            i.relief = u64::from(tight + margin) << 20;
             b.state.limit(&i, cfg, pressed)
         };
         self.shadow_line();
@@ -443,7 +448,7 @@ impl Tex {
             unsafe { ((*b).limit, (*b).ws, (*b).state, (*b).pinned, (*b).shrink) };
         // SAFETY: as above.
         let mut total = unsafe { self.image_bytes(c) + (*c).retiring.load(Relaxed) };
-        let to = target(limit, ws, &cfg, state.pressed);
+        let to = state.target(limit, ws, &cfg);
         // DM_VK_PRUNE_MS: the most time a frame gives to evictions, 0 (the default) = all at once. A prune takes the cache from its
         // limit down a sixteenth, about 900 images in Mario Kart World at a 2300 MiB limit, and that took 0.8 to 1.2 s in one frame on
         // Turnip (Adreno 740; each race lap met one). With a budget the evictions go on in the next frames until the target is reached.

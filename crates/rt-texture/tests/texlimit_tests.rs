@@ -1134,6 +1134,162 @@ fn under_a_trim_the_prune_keeps_the_working_set_not_the_floor() {
     assert_eq!(t.keep(100 * MIB, PN_TEX_TL_FLOOR), 100 * MIB);
 }
 
+/// A device whose images are all the memory that comes and goes: what the limit takes them to, measurement by measurement.
+struct Phone {
+    state: PnTexLimitState,
+    i: PnTexLimitIn,
+    pressed: bool,
+}
+
+impl Phone {
+    fn new(total: u64, free: u64, images: u64, used: u64) -> Self {
+        let i = PnTexLimitIn {
+            mem_total: total * MIB,
+            mem_avail: free * MIB,
+            img_bytes: images * MIB,
+            ws_bytes: used * MIB,
+            psi_some10: -1.0,
+            ..Default::default()
+        };
+        Phone {
+            state: PnTexLimitState::default(),
+            i,
+            pressed: false,
+        }
+    }
+
+    /// The images in MiB after each measurement until the limit falls no further.
+    fn settle(&mut self) -> Vec<u64> {
+        let cfg = PnTexLimitCfg::default();
+        let mut images = Vec::new();
+        for _ in 0..200 {
+            let limit = self.state.limit(&self.i, &cfg, self.pressed);
+            let gone = self.i.img_bytes.saturating_sub(limit);
+            self.i.img_bytes -= gone;
+            self.i.mem_avail += gone;
+            images.push(self.i.img_bytes / MIB);
+            if !self.state.falling {
+                return images;
+            }
+            assert_eq!(self.state.every(), 15);
+        }
+        panic!("it falls for good: {images:?}");
+    }
+}
+
+/// No measurement takes more than a `part`th of what is not the working set, or 32 MiB, and they end in time.
+fn in_steps(from: u64, used: u64, images: &[u64], part: u64) {
+    let mut had = from;
+    for &now in images {
+        let step = ((had - used) / part).max(32);
+        assert!(had - now <= step + 1, "{had} to {now} of {images:?}");
+        had = now;
+    }
+}
+
+#[test]
+fn advice_with_memory_to_spare_evicts_nothing() {
+    // Pokemon Legends: Arceus on a Mali-G925 with 11 GB: the advice was given with 3,782 MiB available, and 404 MiB of images
+    // went to 202 in one frame. It ends at 1,320 (rt-gpu-hal: 8 % and 4 % of the RAM).
+    for level in [PN_TEX_TRIM_TIGHT, PN_TEX_TRIM_CRITICAL] {
+        let mut phone = Phone::new(11000, 3782, 404, 30);
+        (phone.i.trim_level, phone.i.relief) = (level, 1320 * MIB);
+        let limit = phone
+            .state
+            .limit(&phone.i, &PnTexLimitCfg::default(), false);
+        assert_eq!(
+            limit / MIB,
+            404 + 3782 - 1320,
+            "room for what is there above it"
+        );
+        assert!(!phone.state.falling && phone.state.every() == 60);
+        assert_eq!(phone.settle(), [404]);
+    }
+}
+
+#[test]
+fn advice_takes_what_is_missing_in_steps() {
+    // 420 MiB are missing, and the images have them
+    let mut phone = Phone::new(11000, 900, 2800, 600);
+    (phone.i.trim_level, phone.i.relief) = (PN_TEX_TRIM_TIGHT, 1320 * MIB);
+    let images = phone.settle();
+    in_steps(2800, 600, &images, PSI_STEP);
+    assert_eq!(
+        (images.len(), images.last()),
+        (2, Some(&2380)),
+        "no more than that"
+    );
+    assert_eq!(phone.i.mem_avail, 1320 * MIB);
+
+    // Hogwarts Legacy on a phone of 7.4 GB: more is missing than the images have, half of them stay
+    let mut phone = Phone::new(7391, 700, 540, 100);
+    (phone.i.trim_level, phone.i.relief) = (PN_TEX_TRIM_TIGHT, 1575 * MIB);
+    let images = phone.settle();
+    in_steps(540, 100, &images, PSI_STEP);
+    assert_eq!(images.last(), Some(&270));
+    assert!(
+        (4..=8).contains(&images.len()),
+        "one to two seconds: {images:?}"
+    );
+
+    // at the critical level in larger steps and further, but never the working set
+    let mut phone = Phone::new(7391, 400, 1200, 350);
+    (phone.i.trim_level, phone.i.relief) = (PN_TEX_TRIM_CRITICAL, 1575 * MIB);
+    let images = phone.settle();
+    in_steps(1200, 350, &images, 4);
+    assert_eq!(images.last(), Some(&350));
+    assert!(images.len() < 12, "{images:?}");
+}
+
+#[test]
+fn the_hals_cap_for_little_memory_takes_the_limit_down_in_steps() {
+    // under 1,536 MiB available a large device's images are to take 1,024
+    let mut phone = Phone::new(16000, 1500, 4000, 900);
+    phone.i.hal_cap_bytes = 1024 * MIB;
+    let images = phone.settle();
+    in_steps(4000, 900, &images, PSI_STEP);
+    assert_eq!(images.last(), Some(&1024));
+}
+
+#[test]
+fn what_the_device_says_holds_at_once() {
+    let cfg = PnTexLimitCfg::default();
+    let mut phone = Phone::new(11000, 300, 3000, 500);
+    (phone.i.trim_level, phone.i.relief) = (PN_TEX_TRIM_TIGHT, 1320 * MIB);
+    assert_eq!(
+        phone.state.limit(&phone.i, &cfg, false) / MIB,
+        2687,
+        "a step"
+    );
+    phone.i.heap_budget = 1600 * MIB;
+    phone.i.heap_usage = 3000 * MIB;
+    assert_eq!(
+        phone.state.limit(&phone.i, &cfg, false) / MIB,
+        1500,
+        "the driver's budget"
+    );
+    let mut phone = Phone::new(11000, 3000, 2000, 500);
+    (phone.i.hal_cap_bytes, phone.i.hal_cap_calm) = (768 * MIB, 768 * MIB);
+    assert_eq!(
+        phone.state.limit(&phone.i, &cfg, false),
+        768 * MIB,
+        "a cap the device always has"
+    );
+    assert!(!phone.state.falling);
+}
+
+#[test]
+fn a_falling_limit_has_no_margin() {
+    let cfg = PnTexLimitCfg::default();
+    let mut s = PnTexLimitState::default();
+    assert_eq!(s.target(1600, 100, &cfg), 1500);
+    s.falling = true;
+    assert_eq!(
+        (s.target(1600, 100, &cfg), s.target(1600, 1700, &cfg)),
+        (1600, 1700)
+    );
+}
+
 #[test]
 fn the_trim_in_a_limit() {
     let cfg = PnTexLimitCfg::default();
@@ -1165,7 +1321,12 @@ fn the_trim_in_a_limit() {
         "normal: the prune keeps the floor"
     );
     i.trim_level = PN_TEX_TRIM_TIGHT;
-    assert_eq!(s.limit(&i, &cfg, false), 240 * MIB, "half the images");
+    let step = (480 - 100) * MIB / PSI_STEP;
+    assert_eq!(
+        s.limit(&i, &cfg, false),
+        480 * MIB - step,
+        "towards half the images, when it is not known what is missing"
+    );
     assert!(s.log_due(768 * MIB, 240 * MIB), "a new trim level logs");
     assert!(!s.log_due(240 * MIB, 240 * MIB));
     assert!(
@@ -1186,7 +1347,7 @@ fn the_trim_in_a_limit() {
         s.trim.keep(100 * MIB, keep_bytes(100 * MIB))
     ));
     i.trim_level = PN_TEX_TRIM_CRITICAL;
-    i.img_bytes = 250 * MIB;
+    i.img_bytes = 150 * MIB;
     assert_eq!(
         s.limit(&i, &cfg, false),
         PN_TEX_TRIM_FLOOR_CRIT,

@@ -162,7 +162,8 @@ fn update_thermal(state: &mut PnAdaptiveState, sample: &PnAdaptiveSample) {
     }
 }
 
-pub(crate) fn mem_thresholds_mb(total_ram_mb: u32) -> (u32, u32, u32) {
+/// MemAvailable in MiB that enters Tight and Critical, and how far above that each ends.
+pub fn mem_thresholds_mb(total_ram_mb: u32) -> (u32, u32, u32) {
     let pct_8 = (total_ram_mb.saturating_mul(8)) / 100;
     let pct_4 = (total_ram_mb.saturating_mul(4)) / 100;
     let small = (SMALL_RAM_FROM_MB..SMALL_RAM_BELOW_MB).contains(&total_ram_mb);

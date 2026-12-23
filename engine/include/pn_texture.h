@@ -1594,6 +1594,10 @@ typedef struct PnTexLimitState {
      */
     bool pressed;
     /**
+     * The limit is still above what pressure or advice ask for: measured again soon.
+     */
+    bool falling;
+    /**
      * The trim level the last line about the limit was logged at.
      */
     uint32_t logged_level;
