@@ -99,12 +99,6 @@ impl Tex {
                     s.ptr
                 };
                 if by_rows {
-                    let row = match (decoded, im.d.stride, d.stride) {
-                        (false, ..) => row,
-                        (true, 0, 0) => stored.pitch,
-                        (true, 0, game) => game as usize,
-                        (true, own, _) => own as usize,
-                    };
                     // SAFETY: the storage has the rows, and `to` room for them.
                     unsafe { copy_rows(t.mem, row, to, stored.pitch, 0..stored.down) };
                 } else {
