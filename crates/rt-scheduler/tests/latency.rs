@@ -93,7 +93,7 @@ fn play(mode: u32, seed: u64, minutes: u64, p: Play) -> Run {
         ticket += 1;
         draws += (load * r.between(0.95, 1.05)) as u64;
         let at = now + 2 * MS;
-        l.present(ticket, draws, 60, at);
+        l.present(ticket, draws, 60, false, at);
         let waits = l.wait(ticket, p.usable);
         run.left_out += u32::from(!waits);
         if run.order.last() != Some(&waits) {
@@ -182,7 +182,7 @@ fn a_wait_that_is_not_there_is_said_to_be() {
     );
     let r = run.result().unwrap();
     assert!(
-        r.starts_with("no result: the wait was not there to leave out"),
+        r.starts_with("no result: the option had nothing to do"),
         "{r}"
     );
     assert_eq!(run.left_out, 0);
@@ -278,7 +278,7 @@ fn a_press_is_timed_from_its_arrival_to_the_frame_that_read_it() {
         // a stick at rest that trembles is no input; player 2's press is not read
         l.pad(0, t & 1, [100 * (t & 1) as i32, 0, 0, 0], now + 5 * MS);
         l.pad(1, t & 1, [0; 4], now + MS);
-        l.present(t, t * 100, 0, now + 10 * MS);
+        l.present(t, t * 100, 0, false, now + 10 * MS);
         l.shown(t as u32, now + 30 * MS);
         lines.extend(l.report(t));
     }
@@ -303,7 +303,7 @@ fn a_stick_move_starts_the_clock_and_the_on_screen_controls_are_player_ones() {
             let now = 1_000 * MS + t * 20 * MS;
             l.pad(source, 0, if t & 1 == 0 { at } else { [0; 4] }, now);
             l.poll(1, now + 2 * MS);
-            l.present(t, t * 100, 0, now + 10 * MS);
+            l.present(t, t * 100, 0, false, now + 10 * MS);
             l.shown(t as u32, now + 30 * MS);
             lines.extend(l.report(t));
         }
@@ -315,8 +315,29 @@ fn a_stick_move_starts_the_clock_and_the_on_screen_controls_are_player_ones() {
 fn a_time_from_before_the_last_change_is_taken() {
     // the game reads the clock before it takes the lock: another thread may have been first
     let mut l = Latency::new(2, 1);
-    l.present(1, 100, 60, 1_000 * MS);
-    l.present(2, 200, 30, 1_020 * MS);
-    l.present(3, 300, 30, 1_019 * MS);
+    l.present(1, 100, 60, false, 1_000 * MS);
+    l.present(2, 200, 30, false, 1_020 * MS);
+    l.present(3, 300, 30, false, 1_019 * MS);
     assert!(l.wait(3, false));
+}
+
+#[test]
+fn an_option_is_on_in_its_own_stretches_only() {
+    for (mode, bits) in [(2, 0), (3, 1), (4, 2), (5, 4), (6, 7)] {
+        let mut l = Latency::new(mode, 7);
+        let mut seen = [false; 2];
+        for t in 1..20_000u64 {
+            let now = t * 16 * MS;
+            l.present(t, t * 100, 0, true, now);
+            let options = l.options(0);
+            assert!(options == 0 || options == bits);
+            seen[usize::from(options == bits)] = true;
+            // only the wait's own comparisons leave it out
+            assert!(l.wait(t, true) || mode == 2 || mode == 6);
+            // the player's other options stay
+            assert_eq!(l.options(7) & !bits, 7 & !bits);
+        }
+        assert!(seen[1] && (seen[0] || bits == 0), "{mode}");
+    }
+    assert_eq!(Latency::new(1, 7).options(5), 5);
 }

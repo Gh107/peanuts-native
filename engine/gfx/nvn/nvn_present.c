@@ -105,7 +105,6 @@ static void sleep_until_ns(uint64_t dl);
 __attribute__((weak)) void dm_thread_native_wait(int entering);   // hle_thread.c; absent in the graphics unit tests, which have no game threads
 static uint64_t present_period(const win_t *o);
 static const PnRateHost g_rate_host;
-static int present_itv(const win_t *o);
 __attribute__((weak)) uint32_t dm_guest_work_qos(unsigned *count) { if (count) *count = 0; return PLAT_QOS_UNSPECIFIED; }
 __attribute__((weak)) void dm_yield_top(char *out, size_t n) { if (n) snprintf(out, n, "-"); }   // hle_thread.c: the threads that yielded most since the last call; none in graphics unit tests
 static uint64_t g_frame;
@@ -333,6 +332,7 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
     } else g_pres_tk = 0;
     gfx_leave();
     atomic_fetch_add(&g_nvn_ns, now_ns() - t0);
+    sleep_until_ns(PN_SCHED(pn_sched_latency_handed(), 0));   // DM_VK_PRESENT_EARLY: the rest of the frame limiter's wait
     uint64_t f = g_frame, ps, dr; gpb_stats(&ps, &dr);
     {   // DM_MARK_DRAWS=<n> (test timing): logs once the first frame with n draws or more, in seconds from process start and on the wall clock, so the time from launch to a scene
         // (a level's first 3D frame: Donkey Kong Bananza's title has 63 draws, its loading screen 6-9, the first level 5,500 and more) reads off the log. The count is the replay's,

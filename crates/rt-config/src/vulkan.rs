@@ -323,8 +323,10 @@ pub struct PnPresentConfig {
     pub tl_no_prewait: bool,
     /// `DM_VK_MAILBOX`: opt-in `VK_PRESENT_MODE_MAILBOX_KHR` swapchain mode when supported (default `false`).
     pub mailbox: bool,
-    /// `DM_VK_LATENCY`: `1` measures input to screen times, `2` also compares the present with and without its CPU wait (default `0`: off).
+    /// `DM_VK_LATENCY`: `1` measures input to screen times, `2` to `6` also compare a way to less of it (default `0`: off).
     pub latency: u32,
+    /// The options of rt-scheduler's `pacing`, a bit each: `DM_VK_PRESENT_QUEUE_LIMIT` 1, `DM_VK_PRESENT_EARLY` 2, `DM_VK_INPUT_PREDICT` 4 (default `0`: off).
+    pub pacing: u32,
 }
 
 impl Default for PnPresentConfig {
@@ -338,6 +340,7 @@ impl Default for PnPresentConfig {
             tl_no_prewait: false,
             mailbox: false,
             latency: 0,
+            pacing: 0,
         }
     }
 }

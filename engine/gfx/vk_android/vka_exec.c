@@ -369,7 +369,6 @@ static void oq_stats(char *b, size_t n, double frames) {
     pn_rg_format_oq_stats(c, g_oq, OQ.precise != 0, g_oqs_fly, OQ_N, frames, b, n);
     g_oqs_fly = 0;
 }
-uint64_t guest_ns(void);
 // Segment timestamps work back from fence completion by the GPU interval to the last report.
 // With gpu_timestamps off every report in the submission gets the completion time.
 enum { SEGQ = 128 };   // queries per submission slot
@@ -717,6 +716,7 @@ static void chunk(void) {
     uint32_t part = g_slot_parts[k]; int ts = g_slot_ts[k] && part < NCHUNK + 1;
     part_arg pe = {g_cb, ts ? k * QPS + 2 * (part - 1) + 1 : UINT32_MAX, gate_take(), 0}, pb = {next, ts ? k * QPS + 2 * part : UINT32_MAX, 0, 0};
     if (ts) g_slot_parts[k] = part + 1;
+    if (PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_draw(g_stat_draws, now_ns()), (void)0);
     if (EXEC_DBG(PN_DBG_PARTLOG) && EXEC_LIVE_BOOL(partlog, 0)) { char zb[400]; vka_rp_zstats(zb, sizeof zb);
         VLOG("part %u of the submission of frame %llu ended at %.3f s: %llu draws%s", part, (unsigned long long)g_frame, now_ns() / 1e9, (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
     vka_gbar_settle(g_cb);   // a game barrier left pending (vka_gbar.c), in this part: it covers the parts after it
@@ -911,6 +911,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     g_t_cm_sub += now_ns() - tc1;
     g_hrec[fence % NHREC].sub_ns = now_ns();
     if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_queued(fence);
+    if (PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_draw(g_stat_draws, now_ns()), (void)0);
     g_slot[(g_slot_i - 1) % NSLOT].fence = fence;
     if (vka_nan_on() || vka_texstats_on()) vka_nan_commit(fence);
     vka_scratch_retire(fence);
@@ -962,7 +963,6 @@ int gpb_wait(uint64_t fence, uint64_t timeout_ns) {
 }
 int gpb_wait_acq(uint64_t fence, uint64_t timeout_ns) { return sync_wait(fence, timeout_ns, vka_wait_done); }
 void gpb_finish(void) { vka_wait_done(vka_fence_last(), UINT64_MAX); }
-void gpb_present_flush(void);
 void vka_pso_pause(int on);
 void gpb_drain(void) { vka_pso_pause(1); vka_pso_save(1); gpb_present_flush(); gpb_finish(); if (vka_ok()) vka_queue_idle(); }
 

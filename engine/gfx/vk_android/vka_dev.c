@@ -1577,6 +1577,7 @@ static void *completion_main(void *arg) {
         }
         if (vka_hung()) v = sub;   // every fence submitted so far is taken as done: its CPU-side effects run, the guest's waits return
         if (v > sub) v = sub;
+        if (v > done && PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_done(v, now_ns()), (void)0);
         for (uint64_t f = done + 1; f <= v; f++) {
             post_rec *p = &g_post[f % POST_RING];
             if (p->fence == f) {

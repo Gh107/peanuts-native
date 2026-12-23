@@ -204,7 +204,10 @@
     "engine/gfx/vk_android/vka_oqsys.h": 23,
     "engine/gfx/vk_android/vka_ovl.h": 31,
     "engine/gfx/vk_android/vka_perf.c": 473,
-    "engine/gfx/vk_android/vka_present.c": 1481,
+    "engine/gfx/vk_android/vka_present.c": {
+      "ceiling": 1495,
+      "exception": "input latency options (DM_VK_PRESENT_QUEUE_LIMIT and others): what they ask rt-scheduler before a present"
+    },
     "engine/gfx/vk_android/vka_present_crt.h": 399,
     "engine/gfx/vk_android/vka_present_fsr.h": 1238,
     "engine/gfx/vk_android/vka_present_rot.h": 132,
