@@ -3279,9 +3279,13 @@ int32_t pn_mem_pool_heir(struct PnPoolTable pools,
                          bool told);
 
 /**
- * `[lo, hi)` is not placed, or not all of it: it is asked for again later.
+ * `[lo, hi)` of the pool with the number `pool` (0: not known) is not placed, or not all of it: it is asked for again later.
  */
-void pn_mem_late_push(uint64_t lo, uint64_t hi, bool join, enum PnLateWhy why);
+void pn_mem_late_push(uint64_t lo,
+                      uint64_t hi,
+                      bool join,
+                      enum PnLateWhy why,
+                      uint64_t pool);
 
 /**
  * Whether an ask waits for a give-back.

@@ -17,7 +17,8 @@ use std::sync::{Mutex, MutexGuard};
 /// there asks again. The others are all kept, as the game may ask only once: one for each pool, or for each piece of one that is
 /// placed by parts.
 const MOST: usize = 64;
-/// Asks repeated at one submission.
+/// Asks repeated at one submission. The other pieces of a pool that has just found no memory are passed over and do not count:
+/// a pool of 3 GiB has 192.
 const ROUND: usize = 16;
 /// The longest an ask that finds no memory is left alone, in submissions, as a power of two.
 const PATIENCE: u32 = 10;
@@ -41,6 +42,10 @@ struct Ask {
     hi: u64,
     join: bool,
     give_back: bool,
+    /// The pool's number; 0: not known.
+    pool: u64,
+    /// The round it was put off in.
+    round: u32,
 }
 
 struct LateAsks {
@@ -48,6 +53,9 @@ struct LateAsks {
     /// Rounds in a row that found no memory, and the submissions left until the next one.
     failed: u32,
     wait: u32,
+    round: u32,
+    /// The pools that found no memory since the round began.
+    without: Vec<u64>,
 }
 
 impl LateAsks {
@@ -56,61 +64,78 @@ impl LateAsks {
             asks: Vec::new(),
             failed: 0,
             wait: 0,
+            round: 0,
+            without: Vec::new(),
         }
     }
 
-    fn push(&mut self, lo: u64, hi: u64, join: bool, why: PnLateWhy) {
+    fn push(&mut self, lo: u64, hi: u64, join: bool, why: PnLateWhy, pool: u64) {
         let give_back = why == PnLateWhy::GiveBack;
-        // Those of one round lengthen the wait once.
-        if why == PnLateWhy::NoMemory && self.wait == 0 {
-            self.failed = (self.failed + 1).min(PATIENCE);
-            self.wait = (1 << self.failed) - 1;
+        if why == PnLateWhy::NoMemory {
+            self.without.push(pool);
+            // Those of one round lengthen the wait once.
+            if self.wait == 0 {
+                self.failed = (self.failed + 1).min(PATIENCE);
+                self.wait = (1 << self.failed) - 1;
+            }
         }
-        if let Some(old) = self.asks.iter_mut().find(|a| (a.lo, a.hi) == (lo, hi)) {
-            (old.join, old.give_back) = (old.join | join, give_back);
-            return;
-        }
-        if give_back && self.asks.iter().filter(|a| a.give_back).count() == MOST {
-            let oldest = self.asks.iter().position(|a| a.give_back);
-            oldest.map(|i| self.asks.remove(i));
-        }
-        self.asks.push(Ask {
+        let mut ask = Ask {
             lo,
             hi,
             join,
             give_back,
-        });
+            pool,
+            round: self.round,
+        };
+        if let Some(old) = self.asks.iter_mut().find(|a| (a.lo, a.hi) == (lo, hi)) {
+            ask.join |= old.join;
+            *old = ask;
+            return;
+        }
+        // An ask of the other kind may have become one of these: there may be more than `MOST`.
+        while give_back && self.asks.iter().filter(|a| a.give_back).count() >= MOST {
+            let oldest = self.asks.iter().position(|a| a.give_back);
+            oldest.map(|i| self.asks.remove(i));
+        }
+        self.asks.push(ask);
     }
 
     fn blocked(&self) -> bool {
         self.asks.iter().any(|a| a.give_back)
     }
 
-    /// A submission begins: the asks to repeat now, the oldest first.
-    fn due(&mut self) -> Vec<Ask> {
+    /// A submission begins. Whether all asks are due, or only those that wait for a give-back.
+    fn begin(&mut self) -> bool {
         let all = self.wait == 0;
         self.wait = self.wait.saturating_sub(1);
-        let mut due = Vec::new();
-        self.asks.retain(|&ask| {
-            let now = (all || ask.give_back) && due.len() < ROUND;
-            if now {
-                due.push(ask);
-            }
-            !now
-        });
-        due
+        self.round = self.round.wrapping_add(1);
+        self.without.clear();
+        all
+    }
+
+    /// The next ask to repeat in this round, the oldest first.
+    fn next(&mut self, all: bool) -> Option<Ask> {
+        let due = |a: &Ask| {
+            let without = !a.give_back && a.pool != 0 && self.without.contains(&a.pool);
+            (all || a.give_back) && a.round != self.round && !without
+        };
+        let i = self.asks.iter().position(due)?;
+        Some(self.asks.remove(i))
     }
 }
 
 /// Repeats what is due. The wait begins anew once a round of all asks found memory, or none is left.
 fn round(asks: &Mutex<LateAsks>, mut ask: impl FnMut(Ask)) {
     let Ok(mut held) = asks.lock() else { return };
-    let all = held.wait == 0;
-    let due = held.due();
-    changed(&held);
-    drop(held);
-    due.into_iter().for_each(&mut ask);
-    let Ok(mut held) = asks.lock() else { return };
+    let all = held.begin();
+    for _ in 0..ROUND {
+        let Some(next) = held.next(all) else { break };
+        changed(&held);
+        drop(held);
+        ask(next);
+        let Ok(again) = asks.lock() else { return };
+        held = again;
+    }
     if all && held.wait == 0 || held.asks.is_empty() {
         (held.failed, held.wait) = (0, 0);
     }
@@ -126,12 +151,12 @@ fn changed(asks: &MutexGuard<LateAsks>) {
     BLOCKED.store(asks.blocked(), Ordering::Release);
 }
 
-/// `[lo, hi)` is not placed, or not all of it: it is asked for again later.
+/// `[lo, hi)` of the pool with the number `pool` (0: not known) is not placed, or not all of it: it is asked for again later.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_mem_late_push(lo: u64, hi: u64, join: bool, why: PnLateWhy) {
+pub extern "C" fn pn_mem_late_push(lo: u64, hi: u64, join: bool, why: PnLateWhy, pool: u64) {
     static SAID: Mutex<u32> = Mutex::new(0);
     let Ok(mut asks) = ASKS.lock() else { return };
-    asks.push(lo, hi, join, why);
+    asks.push(lo, hi, join, why, pool);
     changed(&asks);
     drop(asks);
     let Ok(mut said) = SAID.lock() else { return };
@@ -185,19 +210,22 @@ mod tests {
     use super::*;
 
     fn push(asks: &mut LateAsks, lo: u64, why: PnLateWhy) {
-        asks.push(lo, lo + 0x1000, false, why);
+        // Each a pool of its own.
+        asks.push(lo, lo + 0x1000, false, why, 1 + (lo >> 12));
     }
 
     #[test]
     fn what_waits_for_a_give_back_is_due_at_every_submission() {
         let mut asks = LateAsks::new();
-        assert!(asks.due().is_empty());
+        assert!(asks.begin() && asks.next(true).is_none());
         for lo in [0x3000, 0x1000, 0x2000] {
             push(&mut asks, lo, GiveBack);
         }
-        asks.push(0x3000, 0x4000, true, GiveBack);
-        assert!(asks.blocked());
-        let due = asks.due();
+        asks.push(0x3000, 0x4000, true, GiveBack, 0);
+        assert!(asks.blocked() && asks.next(true).is_none());
+        asks.wait = 5;
+        let all = asks.begin();
+        let due: Vec<Ask> = std::iter::from_fn(|| asks.next(all)).collect();
         assert_eq!((due.len(), due[0].lo, due[0].join), (3, 0x3000, true));
         assert!(!asks.blocked());
     }
@@ -218,6 +246,44 @@ mod tests {
             (200 - MOST as u64) << 12,
             "the oldest have gone"
         );
+        // Those that found no memory may meet a give-back later: the next one brings the number down again.
+        for i in 0..10 {
+            push(&mut asks, i << 12, GiveBack);
+        }
+        push(&mut asks, 200 << 12, GiveBack);
+        assert_eq!(asks.asks.iter().filter(|a| a.give_back).count(), MOST);
+    }
+
+    #[test]
+    fn a_large_pool_without_memory_takes_one_place_of_a_round() {
+        let asks = Mutex::new(LateAsks::new());
+        for i in 0..192 {
+            let mut asks = asks.lock().unwrap();
+            asks.push(i << 24, (i + 1) << 24, false, PoolWaits, 7);
+        }
+        push(&mut asks.lock().unwrap(), 1 << 40, PoolWaits);
+        let mut asked = Vec::new();
+        round(&asks, |a| {
+            asked.push(a.lo);
+            if a.pool == 7 {
+                let mut asks = asks.lock().unwrap();
+                asks.push(a.lo, a.hi, a.join, NoMemory, a.pool);
+            }
+        });
+        assert_eq!(asked, [0, 1 << 40]);
+        let held = asks.lock().unwrap();
+        assert_eq!((held.asks.len(), held.failed), (192, 1));
+        drop(held);
+        // Once there is memory its pieces are placed 16 at a time.
+        let placed: Vec<usize> = (0..14)
+            .map(|_| {
+                let mut n = 0;
+                round(&asks, |_| n += 1);
+                n
+            })
+            .collect();
+        assert_eq!(placed.iter().sum::<usize>(), 192);
+        assert_eq!(placed.iter().max(), Some(&ROUND));
     }
 
     /// The asks that `rounds` rounds repeat, by round; those that `fails` are put off again.

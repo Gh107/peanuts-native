@@ -1852,14 +1852,14 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
             if (parts_placed(&g_pool[i], a, e)) { if (!cp.id && g_pool[i].lazy == 1) cp = g_pool[i]; continue; }
             if (g_pool[i].waits && (!t_round || g_pool[i].waits == t_round)) {   // once in a round; (one that is placed whole is asked for already)
                 uint64_t lo = g_pool[i].mem, hi = lo + g_pool[i].size;
-                if (!g_pool[i].part || pn_mem_pool_part(lo, hi - lo, a, e, part_gran(), &lo, &hi)) pn_mem_late_push(lo, hi, join, PnLateWhy_PoolWaits);
+                if (!g_pool[i].part || pn_mem_pool_part(lo, hi - lo, a, e, part_gran(), &lo, &hi)) pn_mem_late_push(lo, hi, join, PnLateWhy_PoolWaits, g_pool[i].id);
                 continue;
             }
             if (g_pool[i].lazy == 2) busy = 1; else { k = i; break; }
         }
         if (k < 0 && busy && on_replay_thread() && pn_mem_pend_busy(0, UINT64_MAX)) {   // (who places there may wait for a give-back, and that for the GPU: pend_wait)
             *ng = ask; pthread_mutex_unlock(&g_pmu);
-            pn_mem_late_push(a, e, join, PnLateWhy_GiveBack);
+            pn_mem_late_push(a, e, join, PnLateWhy_GiveBack, 0);
             return;
         }
         if (k < 0 && busy) { pthread_cond_wait(&g_lzcv, &g_pmu); pthread_mutex_unlock(&g_pmu); continue; }
@@ -1900,7 +1900,7 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
         pthread_cond_broadcast(&g_lzcv);
         static int nlog; int first = nlog++ < 8 || (whole && pe.pbytes);
         pthread_mutex_unlock(&g_pmu);
-        if (!placed) pn_mem_late_push(plo, phi, join, t_late);
+        if (!placed) pn_mem_late_push(plo, phi, join, t_late, pe.id);
         if (placed || t_late == PnLateWhy_NoMemory)
             mem_log(pn_mem_format_pool_need(placed != 0, whole != 0, first != 0, pe.mem, pe.size, pe.pbytes, nparts, plo, phi, mine, a, e - a, why, (mono_ns() - t0) / 1e6, t_msg, sizeof t_msg), t_msg);
         if (span)
