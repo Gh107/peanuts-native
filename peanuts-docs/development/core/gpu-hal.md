@@ -193,7 +193,7 @@ Switches whose unset value depends on the driver read a typed field of `PnBacken
 | `skip_timeline_probe` | `DM_VK_TL_HOST` probe | Mesa RADV driver ID |
 | `pso_miss_frame_budget_ms` | `DM_VK_PSO_MISS_BUDGET_MS` (live) | 6 on Qualcomm's driver before 512.800 when `prewarm_threads` is 0, 0 elsewhere: with `DM_VK_PSO_ASYNC` a miss's draws are skipped until a background thread made its pipeline; above 0, a frame takes such pipelines that are still queued back and makes them on the frame path until it spent that many ms (`vka_psosync.h` `vkps_budget_take`); a build a thread has started is not waited for |
 | `classic_rp` | `DM_VK_CLASSIC_RP` default (a game's `render_pass = classic_rp` policy turns it on; only the switch turns it off) | off on every backend until measured |
-| `robust_buffer_access` | `DM_VK_ROBUST_BUFFER` | off on every backend until measured |
+| `robust_buffer_access` | `DM_VK_ROBUST_BUFFER` | on `MaliStock` only; the others are not measured |
 
 No code outside `vka_dev.c` and the HAL tests the driver: `vka_readiness.c` (which probes before device setup) takes its backend and memory strategy from `vka_hal_backend_name_of` and `vka_hal_mem_strategy_name_of`, and the conformance report its Vulkan implementation from `vka_hal_vulkan_impl` (`scripts/check_driver_branches.py`, baseline empty). `vka_auto.h` builds the `[auto]` log lines from the same fields.
 

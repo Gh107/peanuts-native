@@ -449,7 +449,7 @@ static int init_once(void) {
     VkPhysicalDeviceVulkan11Features f11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .pNext = &f12};
     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f11};
     vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
-    {   // robustBufferAccess (a read past a buffer returns zero): DM_VK_ROBUST_BUFFER, unset the HAL's per-backend default (off everywhere until measured)
+    {   // robustBufferAccess (a read past a buffer returns zero): DM_VK_ROBUST_BUFFER, unset the HAL's per-backend default (on Arm's Mali driver only)
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
         int rb = cfg ? cfg->dev.robust_buffer : -1;
 #else

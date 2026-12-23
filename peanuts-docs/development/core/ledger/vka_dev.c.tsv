@@ -22,6 +22,7 @@ line	ref	note	disposition	proof	phase	function
 421	PEANUTS	PEANUTS: feedback loops (vka_draw.c)	open			init_once
 422	PEANUTS	PEANUTS: raw views without UBWC (vka_tex.c)	open			init_once
 423	PEANUTS	PEANUTS: DM_VK_RC_GPU (vka_exec.c)	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		init_once
+453	driver	robustBufferAccess (a read past a buffer returns zero): DM_VK_ROBUST_BUFFER, unset the HAL's per-backend default (on Arm's Mali driver only)	open			init_once
 468	driver	Probe each BC1-BC7 format directly: drivers like Exynos 2400 Xclipse 940 SPAL report textureCompressionBC=false because BC4-BC7 are unsupported even though BC1-BC3 are native.	open			init_once
 530	PEANUTS	PEANUTS: transform feedback (vka_tf.c): captures of stream 0 only	open			init_once
 531	PEANUTS	PEANUTS: feedback loops (vka_draw.c)	open			init_once

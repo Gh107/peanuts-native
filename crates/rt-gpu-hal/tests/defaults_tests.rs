@@ -74,7 +74,7 @@ fn today(
         ds_clear_pass: if t { 1 } else if q && !old { 2 } else { 0 }, // vka_exec.c vka_clear_outside
         pso_miss_frame_budget_ms: if old { 6 } else { 0 }, // vka_draw.c: 6 ms on old Qualcomm stock with prewarm off
         classic_rp: false,           // vka_draw.c vka_classic_rp: dynamic rendering unless set
-        robust_buffer_access: false, // vka_dev.c: robustBufferAccess off
+        robust_buffer_access: m,     // vka_dev.c: robustBufferAccess on MaliStock only
         push_desc_force_off: driver_id == VK_DRIVER_ID_MESA_PANVK
             && driver_version != 0
             && (((driver_version >> 22) & 0x3ff) < 26

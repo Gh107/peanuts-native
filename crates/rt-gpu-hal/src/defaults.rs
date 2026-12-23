@@ -274,7 +274,9 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         guarded_log2: input.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY,
         pso_miss_frame_budget_ms,
         classic_rp: false,
-        robust_buffer_access: false,
+        // Arm's driver loses the device where a shader reads past a buffer: Mali-G615, r44p1, Super Mario Odyssey's opening,
+        // 4 of 4 runs without it, 0 of 2 with it. Speed: Super Mario Bros. Wonder on a Mali-G57, r40p0, the same.
+        robust_buffer_access: mali_stock,
         push_desc_force_off: panvk_push_desc_broken(input.driver_id, input.driver_version),
         depth_eq_relax: false,
         chunk_draws_default,
