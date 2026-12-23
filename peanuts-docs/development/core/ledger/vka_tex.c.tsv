@@ -396,12 +396,12 @@ line	ref	note	disposition	proof	phase	function
 -	PEANUTS	PEANUTS: lingering images past their frames go (linger_keep)	obsolete	reworded; tracked open in this ledger		
 -	PEANUTS	The CPU wrote the texture's storage: uploaded at its first use, or again at the next submission unless the GPU has written it since (then the GPU's content wins) PEANUTS(upstream-candidate): the queue holds the images, not their serials. im->serial is the serial of the texture an image was made for; once the game finalized that texture (gpb_tex_release: map_del) an image taken over by a newer texture of the same storage was not found by it, its entry was skipped with cpu_dirty left set, and redo_add_locked refused it from then on: no CPU write reached it again. An entry is no reference: pn_vkb_tex_unref takes an image out (redo_forget_locked) before it is freed, on every path (release, eviction, a finalized pool), and cpu_dirty says whether an image is in the queue at all	obsolete	reworded; tracked open in this ledger		
 -	PEANUTS	PEANUTS(upstream-candidate): (NULL: freed while queued, redo_forget_locked)	obsolete	reworded; tracked open in this ledger		
--	PEANUTS	PEANUTS(upstream-candidate)	obsolete	label without a text		
--	PEANUTS	PEANUTS(upstream-candidate)	obsolete	label without a text		
 -	PEANUTS	PEANUTS(upstream-candidate)	obsolete	upstream #3446 renamed mtl_tex_write_region to gpb_tex_write_region		gpb_tex_write_region
 -	PEANUTS	PEANUTS(upstream-candidate)	obsolete	upstream #3446 renamed mtl_tex_write_region to gpb_tex_write_region		gpb_tex_write_region
 -	PEANUTS	PEANUTS	test	crates/rt-texture/src/views.rs::storage_views	intake	linger_keep
 -	PEANUTS	PEANUTS	test	crates/rt-texture/src/views.rs::storage_views	intake	linger_keep
 -	PEANUTS	PEANUTS	test	crates/rt-texture/src/views.rs::storage_views	intake	linger_keep
 -	PEANUTS	PEANUTS: a shader image declared in format decl (vka_imgdecl.h), viewed in decl when it has the texel size of the format the texture is viewed in (the shader reads the texel's bits as decl, as the console's raw loads do); unbound otherwise, as Vulkan leaves a view in another format undefined there	obsolete	comment reworded; tracked open by the current row	intake	vka_tex_id_view_decl
+-	PEANUTS	PEANUTS(upstream-candidate)	obsolete	label without a text		
+-	PEANUTS	PEANUTS(upstream-candidate)	obsolete	label without a text		
 -	PEANUTS	PEANUTS	obsolete	label without a text		

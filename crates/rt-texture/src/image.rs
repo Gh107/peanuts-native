@@ -203,7 +203,7 @@ pub struct PnTexImg {
     pub pdead: i32,
     /// A sparse texture's dense image whose finer levels `DM_VK_SPARSE_RES` `dense_mb=` left out.
     pub dcap: u8,
-    /// The zero-shared image it left while a holder had it: destroyed once `holds` is 0.
+    /// What has the `VkImage` it left while a holder had it ([`PnTexImg::take_over`]): destroyed once `holds` is 0.
     pub zold: *mut PnTexImg,
     /// Large images: the draws that bound it for sampling, and other textures found over its storage, the first by serial.
     pub nsamp: u32,

@@ -310,6 +310,45 @@ static void swap_image(void) {
     if (exact != 1) im->cflags = im->nvf = im->pool_fit = 0;
     if (im->zold && below(2)) { vka_after(1, img_destroy, im->zold); im->zold = NULL; }
 }
+#ifdef NEW
+// What the C before did otherwise, so that no sum has it: another first level while somebody holds the image, which went under its holder, and an encoded image with neither storage
+// nor a pool, which was encoded again. With DM_VK_MEM_SHADOW on, which has to agree
+static void new_image(void);
+static void since_the_sums(void) {
+    VkCommandBuffer cb = (VkCommandBuffer)0x40;
+    uint32_t held = 0, bare = 0;
+    atomic_store(&live.mem_shadow, 1), atomic_store(&live.view_learn, 0);   // (what is learned goes into the run's file)
+    uint64_t differences = pn_mem_sh_stats(NULL);
+    for (int i = 0; i < 100000 && (held < 50 || bare < 5); i++) {
+        pn_tex_astc_bl_reset();
+        new_image();
+        asked.live = asked.sparse = 1, asked.video = 0, address_space = 1ull << 40, pool_done = retire_fence > pool_fence ? retire_fence : pool_fence;
+        run_pending();
+        vka_img *im = made_here[below(48)];
+        if (!im || im->is_video || im->zold || im->d.target == 10) continue;
+        if (im->astc_transcode && !im->mem) {
+            if (!astc_demote_locked(im, cb, "nothing to know it by", 1, 0, 0, NULL, NULL, NULL, NULL)) continue;
+            if (im->astc_transcode) abort();
+            bare++;
+        } else if (im->vpool && !im->rsc && !im->astc_transcode && !im->m.z) {
+            static uintptr_t viewed = 0x6660000;
+            VkImage was = im->img;
+            im->holds = 1, im->views = one_view((VkImageView)++viewed);
+            pn_mem_sh_view(viewed, (uintptr_t)im);
+            int made = img_rebase(im, below(im->base + im->levels), cb);
+            uint64_t destroyed = count[4];
+            run_pending();
+            if (made ? !im->zold || im->zold->img != was || im->img == was : im->zold || im->img != was) abort();
+            if (count[4] != destroyed) abort();
+            pn_vkb_tex_unhold(im);
+            run_pending();
+            if (im->zold || count[4] != destroyed + (uint64_t)made) abort();
+            held += (uint32_t)made;
+        }
+    }
+    if (held < 50 || bare < 5 || pn_mem_sh_stats(NULL) != differences) { fprintf(stderr, "%u held, %u without storage, %llu differences\n", held, bare, (unsigned long long)(pn_mem_sh_stats(NULL) - differences)); abort(); }
+}
+#endif
 static void gone_image(vka_img *im) {
     pn_tex_live_del(&g_lv, im);
     if (im->zold) img_destroy(im->zold);
@@ -859,6 +898,9 @@ int main(int argc, char **argv) {
         printf("many slices %016llx\n", (unsigned long long)sum);
         gone = 0;
 #ifdef NEW
+        fflush(stdout);
+        if (!(child = fork())) { since_the_sums(); _exit(0); }
+        if (waitpid(child, &status, 0) != child || status) return 1;
         pn_vkb_astc_destroy();
 #else
         vka_bcn_astc_destroy();

@@ -1935,7 +1935,7 @@ static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, 
     t.d = im->d;
     t.d.flags |= extra_flags;
     t.L = im->L;
-    vka_img *n = img_create(&t, &uf, im->base);
+    vka_img *n = bl_addr ? img_create(&t, &uf, im->base) : img_create_no_astc(&t, &uf, im->base);   // (without storage or a pool the list above has nothing to know it by)
     if (!n) {
         VRED("astc transcode: serial %llu demote image create failed (%s)", (unsigned long long)im->serial, why ? why : "unknown");
         return 0;

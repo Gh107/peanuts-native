@@ -21,7 +21,7 @@
 // follows. A holder outside the recording thread (the present, frame generation, a texel read) reads the image's size and handle together under vka_rs_mu, which the
 // change only tries to take: when it cannot, the change is not made this time and its caller leaves its work out once (counted as busy / skipped).
 //
-// Lifetimes, checked against the three swaps the cache already had (img_own, soft_harden, img_storage_upgrade): the new vka_img from img_create is in no table (the
+// Lifetimes, as in every place that gives an image another VkImage (img_take): the new vka_img from img_create is in no table (the
 // serial map and the live list take an image only in vka_tex_get), so after the swap it is only the holder of the old VkImage, its memory and its views, destroyed
 // once: by the callback queued for the submission after the last one reserved, or, while im is held, from im->zold when the last holder lets go (pn_vkb_tex_unhold) or
 // im itself goes (pn_vkb_tex_image_destroy). im keeps its identity: its references, holds, map entries, place in the live list and lingering are untouched. Nothing is evicted

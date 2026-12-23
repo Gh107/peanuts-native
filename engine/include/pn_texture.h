@@ -1174,7 +1174,7 @@ typedef struct vka_img {
      */
     uint8_t dcap;
     /**
-     * The zero-shared image it left while a holder had it: destroyed once `holds` is 0.
+     * What has the `VkImage` it left while a holder had it ([`PnTexImg::take_over`]): destroyed once `holds` is 0.
      */
     struct vka_img *zold;
     /**
