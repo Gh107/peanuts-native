@@ -1157,15 +1157,19 @@ void pn_nvn_rec_downsample(PnNvnCommandBuffer *c,
  *
  * `DM_NVN_RECORD_TWIN=3` is as 2, and reads the game's memory in each of [`WAYS`] by turns, a frame each.
  *
- * `bad` is whether an address cannot be a record's (`vka_cmdhandle.h`), `mode` is `DM_NVN_RECORD_TWIN`, `memory_flags` are the
- * property flags of the GPU's memory that the game sees, and `frame` is the game's.
+ * `bad` is whether an address cannot be a record's (`vka_cmdhandle.h`), `mode` is `DM_NVN_RECORD_TWIN` and `frame` is the game's.
+ * `memory_types` are the device's, `memory_type` is the one of the GPU's memory that the game sees (none: no such one), and
+ * `shadow` is whether the game's memory is the host's own after all (the shadow strategy).
  *
  * # Safety
  * `handles` must have `n` of the game's command handles, whose lists nobody changes until [`pn_nvn_twin_end`].
+ * `memory_types` must be 32 `VkMemoryType`.
  */
 struct PnNvnTwins *pn_nvn_twin_begin(int (*bad)(const void *record),
                                      int mode,
-                                     uint32_t memory_flags,
+                                     const void *memory_types,
+                                     uint32_t memory_type,
+                                     int shadow,
                                      uint64_t frame,
                                      const uint8_t **handles,
                                      int n);

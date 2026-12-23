@@ -444,20 +444,31 @@ mod lines {
 ///
 /// `DM_NVN_RECORD_TWIN=3` is as 2, and reads the game's memory in each of [`WAYS`] by turns, a frame each.
 ///
-/// `bad` is whether an address cannot be a record's (`vka_cmdhandle.h`), `mode` is `DM_NVN_RECORD_TWIN`, `memory_flags` are the
-/// property flags of the GPU's memory that the game sees, and `frame` is the game's.
+/// `bad` is whether an address cannot be a record's (`vka_cmdhandle.h`), `mode` is `DM_NVN_RECORD_TWIN` and `frame` is the game's.
+/// `memory_types` are the device's, `memory_type` is the one of the GPU's memory that the game sees (none: no such one), and
+/// `shadow` is whether the game's memory is the host's own after all (the shadow strategy).
 ///
 /// # Safety
 /// `handles` must have `n` of the game's command handles, whose lists nobody changes until [`pn_nvn_twin_end`].
+/// `memory_types` must be 32 `VkMemoryType`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_twin_begin(
     bad: unsafe extern "C" fn(record: *const c_void) -> c_int,
     mode: c_int,
-    memory_flags: u32,
+    memory_types: *const c_void,
+    memory_type: u32,
+    shadow: c_int,
     frame: u64,
     handles: *mut *const u8,
     n: c_int,
 ) -> *mut PnNvnTwins {
+    // Memory that is not known counts as cached, as there is no reason to copy it.
+    let memory_flags = if shadow != 0 || memory_type >= 32 {
+        HOST_CACHED
+    } else {
+        // SAFETY: the caller's contract: the flags and the heap of each.
+        unsafe { (*memory_types.cast::<[u32; 2]>().add(memory_type as usize))[0] }
+    };
     let on = mode > 0 || (mode < 0 && memory_flags & HOST_CACHED == 0);
     if !on || n <= 0 {
         return std::ptr::null_mut();
@@ -872,6 +883,12 @@ mod tests {
     }
 
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    /// The flags and the heap: not cached, cached.
+    const TYPES: [[u32; 2]; 32] = {
+        let mut types = [[0; 2]; 32];
+        (types[0][0], types[1][0]) = (7, 0xf);
+        types
+    };
 
     fn differing() -> u64 {
         STATE.lock().unwrap().as_ref().map_or(0, |s| s.sums.differ)
@@ -889,7 +906,16 @@ mod tests {
             let given = handles.clone();
             // SAFETY: the handles are lists of the test's.
             let twins = unsafe {
-                pn_nvn_twin_begin(bad, 2, 7, 0, handles.as_mut_ptr(), handles.len() as c_int)
+                pn_nvn_twin_begin(
+                    bad,
+                    2,
+                    TYPES.as_ptr().cast(),
+                    0,
+                    0,
+                    0,
+                    handles.as_mut_ptr(),
+                    handles.len() as c_int,
+                )
             };
             for (copy, &handle) in handles.iter().zip(&given) {
                 assert_ne!(*copy, handle);
@@ -927,28 +953,43 @@ mod tests {
         let mut list = [record(OP_BARRIER, &[1]), record(OP_END, &[])].concat();
         let at = list.as_mut_ptr();
         let given = at.cast_const().cast::<u8>();
-        let begin = |mode, flags| {
+        let begin = |mode, memory_type, shadow| {
             let mut handles = [given, std::ptr::without_provenance(1)];
             // SAFETY: the list, and a handle that is none.
-            let twins = unsafe { pn_nvn_twin_begin(bad, mode, flags, 0, handles.as_mut_ptr(), 2) };
+            let twins = unsafe {
+                pn_nvn_twin_begin(
+                    bad,
+                    mode,
+                    TYPES.as_ptr().cast(),
+                    memory_type,
+                    shadow,
+                    0,
+                    handles.as_mut_ptr(),
+                    2,
+                )
+            };
             assert_eq!(handles[1].addr(), 1);
             assert_eq!(twins.is_null(), handles[0] == given);
             twins
         };
-        for (mode, flags, on) in [
-            (0, 7, false),
-            (-1, 0xf, false),
-            (-1, 7, true),
-            (1, 0xf, true),
-            (2, 0xf, true),
+        const UNCACHED: u32 = 0;
+        const CACHED: u32 = 1;
+        for (mode, memory_type, shadow, on) in [
+            (0, UNCACHED, 0, false),
+            (-1, CACHED, 0, false),
+            (-1, UNCACHED, 0, true),
+            (-1, UNCACHED, 1, false),
+            (-1, u32::MAX, 0, false),
+            (1, CACHED, 0, true),
+            (2, u32::MAX, 1, true),
         ] {
-            let twins = begin(mode, flags);
-            assert_eq!(!twins.is_null(), on, "{mode} {flags}");
+            let twins = begin(mode, memory_type, shadow);
+            assert_eq!(!twins.is_null(), on, "{mode} {memory_type} {shadow}");
             // SAFETY: from the begin.
             unsafe { pn_nvn_twin_end(twins) };
         }
         for mode in [1, 2] {
-            let (before, twins) = (differing(), begin(mode, 7));
+            let (before, twins) = (differing(), begin(mode, UNCACHED, 0));
             // SAFETY: the list's second word; from the begin.
             unsafe {
                 at.add(1).write(7 + mode as u64);
