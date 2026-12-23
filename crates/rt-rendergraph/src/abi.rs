@@ -428,7 +428,7 @@ pub struct PnRenderGraph {
 
 pub(crate) struct Inner {
     tracker: HazardTracker,
-    config: PnRgConfig,
+    pub(crate) config: PnRgConfig,
     poisoned: bool,
     signature: u64,
     active_sub: Option<u64>,
@@ -2371,6 +2371,7 @@ mod tests {
             targets: Some(tgts),
             bind: Some(bnd),
             program: None,
+            captures: None,
         };
         let sw = PnRgShadowSwitches {
             chunk_draws: 150,

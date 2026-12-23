@@ -66,12 +66,19 @@ thread_local! {
     /// The stamp `program` gives, and the binds asked for.
     static STAMP: Cell<u64> = const { Cell::new(1) };
     static ASKED: Cell<u32> = const { Cell::new(0) };
+    /// What `captures` says of every vertex shader.
+    static CAPTURES: Cell<bool> = const { Cell::new(true) };
 }
 
 unsafe extern "C" fn program(_: *mut c_void, p: u64, stamp: *mut u64) -> u64 {
     // SAFETY: the hook contract.
     unsafe { *stamp = STAMP.get() };
     if p & 1 != 0 { 0 } else { p }
+}
+
+unsafe extern "C" fn captures(_: *mut c_void, vertex: u64) -> bool {
+    assert_eq!(vertex, 0x5e_0000);
+    CAPTURES.get()
 }
 
 /// A program's facts are the bits of its address, and of the stamp.
@@ -93,6 +100,7 @@ unsafe extern "C" fn bind(_: *mut c_void, p: u64, stages: u32, out: *mut PnRgPro
             img_read_free: bit(9) || bit(10),
             writing_stages: u32::from(p & 0xf000 == 0) << 1,
             tf_capture: p & 0xf_0000 == 0,
+            vertex: 0x5e_0000,
             facts_known: !bit(11) || bit(12),
             fs_outputs: 0xf,
             fs_full_outputs: 0xf,
@@ -296,6 +304,7 @@ fn submit(rg: *mut PnRenderGraph, queue: u64, sub: u64, segs: &Segments, serials
         targets: Some(targets),
         bind: Some(bind),
         program: serials.then_some(program as _),
+        captures: Some(captures),
     };
     let s = PnRgShadowSwitches {
         chunk_draws: 150,
@@ -520,4 +529,50 @@ fn a_graph_made_late_waits_for_the_programs() {
         pn_rg_destroy(first);
         pn_rg_destroy(late);
     }
+}
+
+/// Whether a program captures is asked at the draw: it may change while the program stays bound.
+#[test]
+fn a_capture_is_asked_for_at_the_draw() {
+    let bound = {
+        let mut p: PBindProgram = zero();
+        (p.prog, p.stages) = (0x13f0, 0x1f); // (one that may capture)
+        of(OP_BIND_PROGRAM, p)
+    };
+    let targets = {
+        let mut p: PSetRt = zero();
+        (p.n, p.color[0]) = (1, 1);
+        of(OP_SET_RT, p)
+    };
+    let draw = || {
+        let mut p: PDraw = zero();
+        (p.prim, p.count, p.instances) = (4, 3, 1);
+        of(OP_DRAW, p)
+    };
+    let feedback = |what| words(OP_TF_STATE, &[what, 0, 0, 0]);
+    let end = || words(OP_END, &[]);
+    let first = [
+        targets,
+        bound,
+        feedback(0),
+        draw(),
+        feedback(1),
+        draw(),
+        end(),
+    ]
+    .concat();
+    let later = [feedback(0), draw(), feedback(1), draw(), end()].concat();
+    let rg = graph(PN_RG_RULES_DEFAULT);
+    STAMP.set(1);
+    let passes = |sub, list: &[u64], captures| {
+        CAPTURES.set(captures);
+        submit(rg, 1, sub, &Segments::from([(0x1000, list.to_vec())]), true);
+        // SAFETY: a live graph.
+        unsafe { pn_rg_plan_pass_count(rg, sub) }
+    };
+    assert_eq!(passes(1, &first, false), 1);
+    assert_eq!(passes(2, &later, true), 2);
+    assert_eq!(passes(4, &later, false), 1);
+    // SAFETY: from `pn_rg_create`.
+    unsafe { pn_rg_destroy(rg) };
 }

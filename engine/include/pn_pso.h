@@ -897,14 +897,8 @@ void pn_compile_ended(void);
 void pn_compile_hold(bool on);
 
 /**
- * C ABI: a program was resolved or released, or whether its vertex shader captures (`vka_tf.c`)
- * may have changed. Called after the change, or with the lock held that a reader of it takes.
- */
-void pn_pso_facts_changed(void);
-
-/**
- * C ABI: a count that moves with every such change: a program's facts read after it was hold as
- * long as it stays.
+ * C ABI: a count that moves with every change of the facts kept, before a reader can see it: facts
+ * read after the count hold as long as it stays.
  */
 uint64_t pn_pso_facts_stamp(void);
 

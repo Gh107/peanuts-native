@@ -29,9 +29,7 @@ uint32_t vka_rg_at;
 #if defined(PN_HAS_RT_RENDERGRAPH) && PN_HAS_RT_RENDERGRAPH
 _Static_assert(sizeof(const uint8_t *) == sizeof(uint64_t), "command handles are handed over as 64-bit values");
 _Static_assert(offsetof(view_t, base_level) == 2 && offsetof(view_t, format) == 4 && offsetof(view_t, min_layer) == 6 && offsetof(view_t, nlayers) == 8, "the render graph reads a view as 16-bit words");
-static PnRenderGraph *g_rg;
-static int g_rg_was_on, g_rg_refused, g_ran, g_cmp;   // g_ran: a submission was begun before, which a graph made now has not seen; g_cmp: made to compare (DM_VK_RG_SHADOW); else it gathers what its rules read, and pass ends are not reported
-static uint32_t g_rules;   // the rules the render graph was made with
+static PnRgReplayGraph g_rep;   // the render graph, the rules it was made with and whether it compares (rt-rendergraph replay_graph.rs)
 static uint64_t g_sub;     // the submission being replayed, while vka_rg_n is set
 static uint64_t g_ndone;   // compared submissions, for the summary line
 
@@ -77,6 +75,8 @@ static void targets_cb(void *ctx, const void *rec, PnRgTargets *out) {
         if (i == n && kind >= 3) { out->depth_aspect = kind == 3 || kind == 5; out->stencil_aspect = kind == 4 || kind == 5; }
     }
 }
+// Whether library vertex shader `vertex` captures when feedback is on, as far as it is known now
+static bool tf_cb(void *ctx, uint64_t vertex) { (void)ctx; return vka_tf_noted((const vka_shader *)(uintptr_t)vertex); }
 // A program's serial (0: it has none), and the count its facts hold for: the render graph asks bind_cb again when it moved
 static uint64_t prog_cb(void *ctx, uint64_t prog, uint64_t *stamp) { (void)ctx; *stamp = pn_pso_facts_stamp(); return prog ? ((const prog_t *)(uintptr_t)prog)->serial : 0; }
 // A BindProgram for NVN stages: the stages it binds as vka_draw.c vka_state_op does, and the program's facts when its shaders were resolved before
@@ -99,30 +99,25 @@ static uint32_t bind_cb(void *ctx, uint64_t prog, uint32_t stages, PnRgProgramFa
         const vka_shader *s = ps.sh[st];
         uint32_t use = s ? pn_rg_shader_use((const uint8_t *)s->b, offsetof(dmsh_vk_bind, kind), offsetof(dmsh_vk_bind, flags), sizeof *s->b, s->e->bind_count) : 0;
         if (s && ((st == 2 && s->gs_fx > 0) || (use & PN_RG_USE_WRITES))) out->writing_stages |= 1u << st;
-        if (st != 1 && (pn_rg_use_loud(use, g_rules) || (out->writing_stages >> st & 1))) out->pre_frag_quiet = false;
+        if (st != 1 && (pn_rg_use_loud(use, g_rep.rules) || (out->writing_stages >> st & 1))) out->pre_frag_quiet = false;
         if (use & (PN_RG_USE_READS | PN_RG_USE_WRITES)) no_img_read = false;
     }
     if (fs && (!out->facts_known || (out->unbounded_reads & 2))) no_img_read = false;
     out->img_read_free = no_img_read;
-    out->tf_capture = ps.sh[0] && !ps.sh[2] && !ps.sh[3] && !ps.sh[4] && vka_tf_noted(ps.sh[0]);
+    out->tf_capture = ps.sh[0] && !ps.sh[2] && !ps.sh[3] && !ps.sh[4];
+    out->vertex = (uint64_t)(uintptr_t)ps.sh[0];
     return m;
 }
 
 // ---------- The replay's side ----------
 int vka_rg_begin(uint64_t queue, uint64_t sub, const uint64_t *h, uint32_t n, void *twins) {
-    uint32_t rules = RG_RULES(); int cmp = RG_LIVE_ON(), on = cmp || rules, was = g_rg_was_on, ran = g_ran;   // (a rule applied plans as the comparison does)
-    g_rg_was_on = on; g_ran = 1;
-    if (!on || g_rg_refused) return 0;
-    if (g_rg && (!was || rules != g_rules || cmp != g_cmp)) { pn_rg_destroy(g_rg); g_rg = NULL; }   // on again: what it knew of the queues before the gap is stale; other rules, or the comparison switched: made again
-    if (!g_rg) {
-        PnRgConfig c = {.abi_version = (uint32_t)PN_RG_ABI_MAJOR << 16 | PN_RG_ABI_MINOR, .rule_mask = rules | (ran ? PN_RG_RULE_QUEUES_UNSEEN : 0u) | (cmp ? 0u : (PN_RG_RULE_NO_COMPARE | PN_RG_RULE_MARKS_ONLY)), .policy = {.split_inside_pass = !vka_hal_no_midpass_split() && vka_hal_defaults()->chunk_pass_default}};   // B3 and L7 read the marks. L2 and shadow comparison still need the passes.
-        g_rules = rules; g_cmp = cmp;
-        if (!(g_rg = pn_rg_create(&c))) { g_rg_refused = 1; VRED("render graph comparison: the render graph refused this build's header (ABI %u.%u): off", PN_RG_ABI_MAJOR, PN_RG_ABI_MINOR); return 0; }
-    }
+    bool split = !vka_hal_no_midpass_split() && vka_hal_defaults()->chunk_pass_default;
+    int r = pn_rg_replay_graph(&g_rep, (uint32_t)PN_RG_ABI_MAJOR << 16 | PN_RG_ABI_MINOR, RG_RULES(), RG_LIVE_ON(), split);
+    if (r < 0) VRED("render graph comparison: the render graph refused this build's header (ABI %u.%u): off", PN_RG_ABI_MAJOR, PN_RG_ABI_MINOR);
     PnRgShadowSwitches sw;
-    if (!vka_rg_switches(&sw)) return 0;   // (no command buffer: the replay opens no pass in this submission)
-    PnRgShadowHooks k = {.ctx = twins, .segment = seg_cb, .targets = targets_cb, .bind = bind_cb, .program = prog_cb};
-    pn_rg_shadow_submit(g_rg, queue, sub, h, n, &k, &sw);   // (one it could not plan is counted failed there; its ends and done are absorbed)
+    if (r <= 0 || !vka_rg_switches(&sw)) return 0;   // (no command buffer: the replay opens no pass in this submission)
+    PnRgShadowHooks k = {.ctx = twins, .segment = seg_cb, .targets = targets_cb, .bind = bind_cb, .program = prog_cb, .captures = tf_cb};
+    pn_rg_shadow_submit(g_rep.graph, queue, sub, h, n, &k, &sw);   // (one it could not plan is counted failed there; its ends and done are absorbed)
     return 1;
 }
 void vka_rg_enter(uint64_t sub, uint32_t *count) { g_sub = sub; vka_rg_n = count; }
@@ -131,27 +126,27 @@ void vka_rg_leave(int parked) {
     if (!vka_rg_n) return;
     vka_rg_n = NULL;
     if (parked) return;
-    pn_rg_shadow_done(g_rg, g_sub);
+    pn_rg_shadow_done(g_rep.graph, g_sub);
     if (++g_ndone == 500 || !(g_ndone % 2000)) vka_rg_log_summary();
 }
-void vka_rg_log_summary(void) { char b[1024]; if (g_rg && RG_LIVE_ON() && pn_rg_shadow_summary(g_rg, b, sizeof b)) VLOG("render graph comparison: %s", b); }   // also at a replay's end (vka_replay.c)
-void vka_rg_end(uint32_t bits) { if (vka_rg_n && g_cmp) pn_rg_shadow_end(g_rg, g_sub, vka_rg_at, bits); }
-void vka_rg_cond(uint32_t outcome) { if (vka_rg_n) pn_rg_shadow_cond(g_rg, g_sub, outcome); }
-int vka_rg_quiet(void) { return vka_rg_n && (g_rules & PN_RG_RULE_B3_END_NARROW) && pn_rg_plan_quiet(g_rg, g_sub, vka_rg_at); }   // PEANUTS: rule B3, a pass begun at the record replayed may overlap the passes before it (vka_gbar.c); not seen: vertex, index or indirect reads of memory a render target also holds
+void vka_rg_log_summary(void) { char b[1024]; if (g_rep.graph && RG_LIVE_ON() && pn_rg_shadow_summary(g_rep.graph, b, sizeof b)) VLOG("render graph comparison: %s", b); }   // also at a replay's end (vka_replay.c)
+void vka_rg_end(uint32_t bits) { if (vka_rg_n && g_rep.compares) pn_rg_shadow_end(g_rep.graph, g_sub, vka_rg_at, bits); }
+void vka_rg_cond(uint32_t outcome) { if (vka_rg_n) pn_rg_shadow_cond(g_rep.graph, g_sub, outcome); }
+int vka_rg_quiet(void) { return vka_rg_n && (g_rep.rules & PN_RG_RULE_B3_END_NARROW) && pn_rg_plan_quiet(g_rep.graph, g_sub, vka_rg_at); }   // PEANUTS: rule B3, a pass begun at the record replayed may overlap the passes before it (vka_gbar.c); not seen: vertex, index or indirect reads of memory a render target also holds
 // L2: the queued clears to fold into the pass beginning at the record being replayed (bit k: c[k]), -1: the replay decides (pn_rg_plan_fold)
 int vka_rg_fold(const vka_pclear *c, int n, uint32_t w, uint32_t h) {
     PnRgQueuedClear q[16];
-    if (!vka_rg_n || !g_rules || n > 16) return -1;
+    if (!vka_rg_n || !g_rep.rules || n > 16) return -1;
     for (int k = 0; k < n; k++) q[k] = (PnRgQueuedClear){(uint64_t)(uintptr_t)c[k].im, c[k].rc.offset.x, c[k].rc.offset.y, c[k].rc.extent.width, c[k].rc.extent.height};
-    return pn_rg_plan_fold(g_rg, g_sub, vka_rg_at, q, (uint32_t)n, w, h);
+    return pn_rg_plan_fold(g_rep.graph, g_sub, vka_rg_at, q, (uint32_t)n, w, h);
 }
 void vka_rg_pass_ops(VkRenderingAttachmentInfo *ca, int n, VkRenderingAttachmentInfo *d,
     VkRenderingAttachmentInfo *s, uint32_t kept, uint32_t w, uint32_t h, uint32_t smp, uint32_t elig, int *l6) {
     if (l6) *l6 = 0;
     if (!vka_rg_n) return;
-    bool rdy = (g_rules & PN_RG_RULE_L6_OVERWRITE) && elig && vka_oq_l6(3, 0);
+    bool rdy = (g_rep.rules & PN_RG_RULE_L6_OVERWRITE) && elig && vka_oq_l6(3, 0);
     PnRgPassOps o = {0};
-    pn_rg_pass_ops(g_rg, g_sub, vka_rg_at, (d ? PN_RG_DS_DEPTH : 0u) | (s ? PN_RG_DS_STENCIL : 0u), kept, w, h, smp, rdy ? elig : 0u, rdy && vka_oq_l6(2, 0), &o);
+    pn_rg_pass_ops(g_rep.graph, g_sub, vka_rg_at, (d ? PN_RG_DS_DEPTH : 0u) | (s ? PN_RG_DS_STENCIL : 0u), kept, w, h, smp, rdy ? elig : 0u, rdy && vka_oq_l6(2, 0), &o);
     if (d && (o.ds_none & PN_RG_DS_DEPTH)) d->storeOp = VK_ATTACHMENT_STORE_OP_NONE;
     if (s && (o.ds_none & PN_RG_DS_STENCIL)) s->storeOp = VK_ATTACHMENT_STORE_OP_NONE;
     for (int i = 0; i < n && i < 8 && ca; i++) {
@@ -164,7 +159,7 @@ void vka_rg_pass_ops(VkRenderingAttachmentInfo *ca, int n, VkRenderingAttachment
     if (s && s->imageView && s->storeOp == VK_ATTACHMENT_STORE_OP_STORE && (o.l8_ds_dc & PN_RG_DS_STENCIL)) s->storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     if (l6) *l6 = o.l6_action;
 }
-void vka_rg_flush_wait(VkCommandBuffer cb) { PnRgBarrier b; if (vka_rg_n && g_rg && cb && !pn_rg_cb_switch(g_rg, PN_RG_CB_FLUSH_WAIT, &b) && b.emit) vka_barrier_stages(cb, b.src_stage, b.src_access, b.dst_stage, b.dst_access); }   // (the tracker is not fed in the comparison: no barrier until passes are planned)
+void vka_rg_flush_wait(VkCommandBuffer cb) { PnRgBarrier b; if (vka_rg_n && g_rep.graph && cb && !pn_rg_cb_switch(g_rep.graph, PN_RG_CB_FLUSH_WAIT, &b) && b.emit) vka_barrier_stages(cb, b.src_stage, b.src_access, b.dst_stage, b.dst_access); }   // (the tracker is not fed in the comparison: no barrier until passes are planned)
 #else
 int vka_rg_begin(uint64_t queue, uint64_t sub, const uint64_t *h, uint32_t n, void *twins __attribute__((unused))) { (void)queue; (void)sub; (void)h; (void)n; return 0; }
 void vka_rg_enter(uint64_t sub, uint32_t *count) { (void)sub; (void)count; }

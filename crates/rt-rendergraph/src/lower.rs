@@ -51,11 +51,12 @@ pub struct ProgramFacts {
     /// NVN stage bits whose shader writes memory: storage or atomic access, and a geometry shader
     /// with transform feedback output (the replay's `draw_writes`).
     pub writing_stages: u32,
-    /// The vertex shader has a transform feedback layout, so its draws capture while transform
-    /// feedback is on. The replay's side may fold in what it can tell at bind time (buffers
-    /// bound with a size); refusals at draw time (full buffers, device limits, staging, mesh
+    /// Its draws capture while transform feedback is on if its vertex shader does
+    /// ([`Facts::captures`]). Refusals at draw time (full buffers, device limits, staging, mesh
     /// draws) stay runtime and show as mismatches.
     pub tf_capture: bool,
+    /// The replay's vertex shader, for [`Facts::captures`].
+    pub vertex: u64,
     /// The replay could tell the facts without side effects (its shaders were resolved before);
     /// a draw with an unknown program makes the comparison uncertain.
     pub known: bool,
@@ -99,6 +100,11 @@ pub trait Facts {
     /// as one native multi-draw (`vka_mdi_gpu`); its later records then record nothing.
     fn mdi_gpu(&self, _indexed: bool, _prim: i32, _n: u32, _stride: u32) -> bool {
         false
+    }
+    /// Whether the vertex shader ([`ProgramFacts::vertex`]) captures, as far as the replay can tell
+    /// now: asked at a draw, as that may change while the program stays bound.
+    fn captures(&self, _vertex: u64) -> bool {
+        true
     }
     /// Whether `PN_RG_RULE_RT_SERIAL_KEEP` is enabled for render-target identity comparisons.
     fn serial_keep(&self) -> bool {
@@ -1755,9 +1761,9 @@ fn lower_one(
                     OP_CLEAR_COLOR => clear_color(q, &r.read::<PClearColor>()),
                     OP_CLEAR_DS => clear_ds(q, &r.read::<PClearDs>()),
                     _ => {
-                        let vertex = q.programs[0];
-                        if q.tf_active && vertex.is_some_and(|p| p.tf_capture) {
-                            q.tf_captured = true;
+                        if q.tf_active && !q.tf_captured {
+                            q.tf_captured = q.programs[0]
+                                .is_some_and(|p| p.tf_capture && facts.captures(p.vertex));
                         }
                         let (d, di) = if r.op == OP_DRAW {
                             (Some(r.read::<PDraw>()), None)
@@ -2017,6 +2023,7 @@ mod tests {
                 key: prog,
                 writing_stages,
                 tf_capture: prog == TF_PROG,
+                vertex: 0,
                 known: prog != UNKNOWN_PROG,
                 pre_frag_quiet: prog == QUIET_PROG,
                 img_read_free: false,

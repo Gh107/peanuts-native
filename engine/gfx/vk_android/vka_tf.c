@@ -44,7 +44,6 @@ void nvn_tf_ctl_note(const uint8_t key[8], const void *control) {   // nvn_progr
     if (i == g_nlay && g_nlay < 16384) {
         if (g_nlay == g_clay) { int c = g_clay ? 2 * g_clay : 64; lay_ent *n = realloc(g_lay, (size_t)c * sizeof *n); if (n) { g_lay = n; g_clay = c; } }
         if (g_nlay < g_clay) g_lay[g_nlay++] = e;
-        pn_pso_facts_changed();
     }
     pthread_mutex_unlock(&g_mu);
 }
@@ -94,7 +93,7 @@ static int learned_holds(int i) {
     for (int j = 0; j < g_nlay; j++) if (g_lay[j].key == g_var[i].s->key) { st = g_lay[j].st; lay = g_lay[j].L; break; }
     int ok = st == 1 && !memcmp(&lay, &g_var[i].L, sizeof lay);   // the same byte for byte: an output's Location, components or order, a stride, another buffer all count
     if (ok) g_var[i].checked = 1; else g_var[i].dead = 1;
-    pn_pso_facts_changed(); pthread_mutex_unlock(&g_mu);
+    pthread_mutex_unlock(&g_mu);
     if (ok) VLOG("transform feedback: vertex shader %016llx draws with the capture variant Smoother next start made ahead", (unsigned long long)g_var[i].s->key);
     else VRED("transform feedback: vertex shader %016llx's capture variant made ahead has another layout than this run's program notes (or none): made again", (unsigned long long)g_var[i].s->key);
     return ok;
@@ -123,7 +122,7 @@ static vka_shader *variant(vka_shader *s, const vka_tf_layout **L) {
     for (int i = nv; i < k; i++) if (g_var[i].s == s) g_var[i].dead = 1;
     if (k == NVAR) { pthread_mutex_unlock(&g_mu); vka_shader_free(v); VRED_ONCE("transform feedback: more than %d capturing vertex shaders: the rest are not captured", NVAR); return NULL; }
     g_var[k].s = s; g_var[k].v = v; g_var[k].L = lay; g_var[k].learned = g_var[k].checked = g_var[k].dead = 0; atomic_store(&g_nvar, k + 1);
-    pn_pso_facts_changed(); pthread_mutex_unlock(&g_mu);
+    pthread_mutex_unlock(&g_mu);
     *L = &g_var[k].L;
     return v;
 }
@@ -166,7 +165,7 @@ vka_shader *vka_tf_learned(vka_shader *s, const vka_tf_layout *lay) {
     nv = atomic_load(&g_nvar);
     for (int i = 0; i < nv && !known; i++) if (g_var[i].s == s && !g_var[i].dead) { known = 1; r = g_var[i].v && !memcmp(&g_var[i].L, lay, sizeof *lay) ? g_var[i].v : NULL; }
     if (!known && nv < NVAR) { g_var[nv].s = s; g_var[nv].v = v; g_var[nv].L = *lay; g_var[nv].learned = 1; g_var[nv].checked = g_var[nv].dead = 0; atomic_store(&g_nvar, nv + 1); r = v; v = NULL; }
-    pn_pso_facts_changed(); pthread_mutex_unlock(&g_mu);
+    pthread_mutex_unlock(&g_mu);
     free(v);
     return r;
 }

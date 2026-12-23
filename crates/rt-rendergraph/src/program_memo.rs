@@ -2,7 +2,11 @@
 // Copyright (C) 2026 davdxpx
 //! What the replay said of the programs bound lately. A frame binds the same programs over and over,
 //! and the replay finds a program's facts anew each time: its shaders, their bindings one by one and
-//! three tables of other threads.
+//! two tables of other threads.
+//!
+//! Only a program the replay knew is kept. Its serial names its shaders for good (setting others
+//! gives it another serial), so of its facts only those read from a pixel shader's module can still
+//! change, which moves the stamp. A program that is not known yet is asked for again.
 
 use crate::lower::ProgramFacts;
 
@@ -45,6 +49,9 @@ impl ProgramMemo {
         }
         if (slot.serial, slot.stages, slot.stamp) != (serial, stages, stamp) {
             let (mask, facts) = ask();
+            if !facts.is_some_and(|f| f.known) {
+                return (mask, facts);
+            }
             *slot = Slot {
                 serial,
                 stamp,
@@ -54,5 +61,37 @@ impl ProgramMemo {
             };
         }
         (slot.mask, slot.facts)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_is_asked_for_until_it_is_known_and_again_when_the_stamp_moves() {
+        let mut memo = ProgramMemo::default();
+        let mut asked = 0;
+        let mut bind = |serial, stages, stamp, known| {
+            let before = asked;
+            let (mask, facts) = memo.bind(serial, stages, stamp, || {
+                asked += 1;
+                let facts = ProgramFacts {
+                    known,
+                    ..Default::default()
+                };
+                (stages, Some(facts))
+            });
+            assert_eq!(mask, stages);
+            (asked > before, facts.unwrap().known)
+        };
+        assert_eq!(bind(7, 1, 0, false), (true, false));
+        assert_eq!(bind(7, 1, 0, true), (true, true), "not known before");
+        assert_eq!(bind(7, 1, 0, false), (false, true));
+        assert_eq!(bind(7, 3, 0, true), (true, true), "other stages");
+        assert_eq!(bind(8, 1, 0, true), (true, true), "another program");
+        assert_eq!(bind(7, 1, 1, true), (true, true), "the stamp moved");
+        assert_eq!(bind(0, 1, 1, true), (true, true));
+        assert_eq!(bind(0, 1, 1, true), (true, true), "no serial");
     }
 }

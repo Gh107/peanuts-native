@@ -125,19 +125,11 @@ fn cache() -> &'static Mutex<Cache> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Counts what may change the facts of a program for the render graph: a module's facts kept here,
-/// and what C reports with [`pn_pso_facts_changed`].
+/// The changes of the facts kept here.
 static CHANGES: AtomicU64 = AtomicU64::new(0);
 
-/// C ABI: a program was resolved or released, or whether its vertex shader captures (`vka_tf.c`)
-/// may have changed. Called after the change, or with the lock held that a reader of it takes.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_facts_changed() {
-    CHANGES.fetch_add(1, Ordering::Release);
-}
-
-/// C ABI: a count that moves with every such change: a program's facts read after it was hold as
-/// long as it stays.
+/// C ABI: a count that moves with every change of the facts kept, before a reader can see it: facts
+/// read after the count hold as long as it stays.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_pso_facts_stamp() -> u64 {
     CHANGES.load(Ordering::Acquire)
@@ -179,7 +171,7 @@ pub unsafe fn pn_pso_facts_note(key: u64, w: *const u32, nw: usize) {
             Some(f) => _ = c.insert(key, (h, f)),
             None => _ = c.remove(&key), // the module in use is not one: unknown, not the old one's facts
         }
-        pn_pso_facts_changed();
+        CHANGES.fetch_add(1, Ordering::Release); // (the cache is still locked)
     });
 }
 

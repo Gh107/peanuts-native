@@ -898,6 +898,10 @@ typedef struct PnRgProgramFacts {
      * (rule L8 dead-store analysis). false (conservative) when not told.
      */
     bool img_read_free;
+    /**
+     * ABI 1.19: the replay's vertex shader, for `PnRgShadowHooks::captures`.
+     */
+    uint64_t vertex;
 } PnRgProgramFacts;
 
 /**
@@ -1021,6 +1025,34 @@ typedef struct PnReplayStats {
 } PnReplayStats;
 
 /**
+ * The replay's render graph, from zeroes. C reads the first three fields and writes none.
+ */
+typedef struct PnRgReplayGraph {
+    /**
+     * Null while there is none.
+     */
+    struct PnRenderGraph *graph;
+    /**
+     * The rules it was made with that the replay applies (`PN_RG_RULE_*`).
+     */
+    uint32_t rules;
+    /**
+     * It was made to compare (`DM_VK_RG_SHADOW`), so it is told the replay's pass ends; else it
+     * gathers only what its rules read.
+     */
+    bool compares;
+    /**
+     * The submission before had a graph.
+     */
+    bool on;
+    /**
+     * A submission was begun before, which a graph made now has not seen.
+     */
+    bool ran;
+    bool refused;
+} PnRgReplayGraph;
+
+/**
  * One attachment as the replay resolves it (`present` false: no attachment in this slot).
  */
 typedef struct PnRgAttachment {
@@ -1082,10 +1114,15 @@ typedef struct PnRgShadowHooks {
     uint32_t (*bind)(void*, uint64_t, uint32_t, struct PnRgProgramFacts*);
     /**
      * ABI 1.19: a program's serial, which no other program ever has (0: none), and a stamp: while
-     * it stays, `bind` would say the same of that serial for the same stages again, so it is not
-     * asked. Null: `bind` is asked every time.
+     * it stays, `bind` would say the same of that serial for the same stages again, once it knew
+     * the program, so it is not asked. Null: `bind` is asked every time.
      */
     uint64_t (*program)(void*, uint64_t, uint64_t*);
+    /**
+     * ABI 1.19: whether a program with `tf_capture` captures now, by its `vertex`: asked at draws
+     * while transform feedback is on. Null: it does.
+     */
+    bool (*captures)(void*, uint64_t);
 } PnRgShadowHooks;
 
 /**
@@ -1973,6 +2010,21 @@ uint64_t pn_rg_retire_at(uint64_t current, uint64_t last);
  * No mesh draw can be ahead before the guest has recorded one.
  */
 int32_t pn_rg_mesh_look_ahead(int32_t enabled, int32_t recorded, int32_t always);
+
+/**
+ * ABI 1.19: the graph for the submission the replay begins, in `r`: 1, or 0 for none (no rules and
+ * no comparison, or it was refused before), or -1 when it is refused now: this library is not of
+ * the version `abi_version`. `split_inside_pass`: the HAL's policy.
+ *
+ * # Safety
+ * `r` null or the replay's own, zeroed before the first call and changed by this one alone; on the
+ * replay thread.
+ */
+int32_t pn_rg_replay_graph(struct PnRgReplayGraph *r,
+                           uint32_t abi_version,
+                           uint32_t rules,
+                           bool compare,
+                           bool split_inside_pass);
 
 /**
  * Lowers and plans submission `sub` (a key unique while it is open, such as its fence) for `queue`

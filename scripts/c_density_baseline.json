@@ -17,12 +17,6 @@
    "code": "e144dab15f827bea",
    "commit": "16d6b022e2",
    "why": "1 more statement(s) or condition(s) than the line it was (1 -> 2)"
-  },
-  {
-   "path": "engine/gfx/vk_android/vka_rg_facts.c",
-   "code": "cd096b0079f0eeab",
-   "commit": "142133112d",
-   "why": "1 more statement(s) or condition(s) than the line it was (1 -> 2)"
   }
  ]
 }

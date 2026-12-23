@@ -110,6 +110,8 @@ pub struct PnRgProgramFacts {
     /// ABI 1.11: no bound shader stage (including fragment) reads images/textures or writes memory
     /// (rule L8 dead-store analysis). false (conservative) when not told.
     pub img_read_free: bool,
+    /// ABI 1.19: the replay's vertex shader, for `PnRgShadowHooks::captures`.
+    pub vertex: u64,
 }
 
 /// Callbacks into the replay, used only during `pn_rg_shadow_submit`. All but `program` are required.
@@ -127,9 +129,12 @@ pub struct PnRgShadowHooks {
     /// A program bind for NVN `stages`: returns the stages it really binds and fills the facts.
     pub bind: Option<unsafe extern "C" fn(*mut c_void, u64, u32, *mut PnRgProgramFacts) -> u32>,
     /// ABI 1.19: a program's serial, which no other program ever has (0: none), and a stamp: while
-    /// it stays, `bind` would say the same of that serial for the same stages again, so it is not
-    /// asked. Null: `bind` is asked every time.
+    /// it stays, `bind` would say the same of that serial for the same stages again, once it knew
+    /// the program, so it is not asked. Null: `bind` is asked every time.
     pub program: Option<unsafe extern "C" fn(*mut c_void, u64, *mut u64) -> u64>,
+    /// ABI 1.19: whether a program with `tf_capture` captures now, by its `vertex`: asked at draws
+    /// while transform feedback is on. Null: it does.
+    pub captures: Option<unsafe extern "C" fn(*mut c_void, u64) -> bool>,
 }
 
 /// The replay's switches for this submission, as it reads them (live values).
@@ -386,6 +391,7 @@ struct Hooks {
     targets: unsafe extern "C" fn(*mut c_void, *const c_void, *mut PnRgTargets),
     bind: unsafe extern "C" fn(*mut c_void, u64, u32, *mut PnRgProgramFacts) -> u32,
     program: Option<unsafe extern "C" fn(*mut c_void, u64, *mut u64) -> u64>,
+    captures: Option<unsafe extern "C" fn(*mut c_void, u64) -> bool>,
 }
 
 impl Hooks {
@@ -396,6 +402,7 @@ impl Hooks {
             targets: h.targets?,
             bind: h.bind?,
             program: h.program,
+            captures: h.captures,
         })
     }
 }
@@ -409,6 +416,11 @@ impl Facts for HookFacts<'_> {
 
     fn mdi_gpu(&self, indexed: bool, prim: i32, n: u32, stride: u32) -> bool {
         self.1.issues(indexed, prim, n, stride)
+    }
+
+    fn captures(&self, vertex: u64) -> bool {
+        // SAFETY: the hook contract.
+        (self.0.captures).is_none_or(|f| unsafe { f(self.0.ctx, vertex) })
     }
 
     fn targets(&mut self, rt: &PSetRt) -> RtSet {
@@ -451,6 +463,7 @@ impl Hooks {
             key: out.key,
             writing_stages: out.writing_stages,
             tf_capture: out.tf_capture,
+            vertex: out.vertex,
             known: out.known,
             pre_frag_quiet: out.pre_frag_quiet,
             img_read_free: out.img_read_free,
@@ -1646,6 +1659,7 @@ mod tests {
             targets: Some(targets_cb),
             bind: Some(bind_cb),
             program: None,
+            captures: None,
         }
     }
 
@@ -2323,6 +2337,7 @@ mod tests {
             targets: Some(aliased_targets_cb),
             bind: Some(bind_cb),
             program: None,
+            captures: None,
         };
         let s = switches();
         let handles = [0x1000u64];
@@ -2609,7 +2624,7 @@ mod tests {
     fn layouts_are_stable() {
         assert_eq!(size_of::<PnRgAttachment>(), 40);
         assert_eq!(size_of::<PnRgTargets>(), 376);
-        assert_eq!(size_of::<PnRgProgramFacts>(), 24);
+        assert_eq!(size_of::<PnRgProgramFacts>(), 32);
         assert_eq!(size_of::<PnRgShadowSwitches>(), 32);
         assert_eq!(size_of::<PnRgShadowStats>(), 7 * 8 + 6 * 32 * 8);
     }
@@ -2877,6 +2892,7 @@ mod tests {
             targets: Some(targets_cb),
             bind: Some(tf_bind_cb),
             program: None,
+            captures: None,
         };
         let sw = switches();
         assert_eq!(
@@ -3054,6 +3070,7 @@ mod tests {
                     targets: Some(l8_targets_cb),
                     bind: Some(l8_bind_cb),
                     program: None,
+                    captures: None,
                 };
                 let mut s = switches();
                 s.chunk_pass_draws = chunk_pass;
@@ -3305,6 +3322,7 @@ mod tests {
                 targets: Some(l8_targets_cb),
                 bind: Some(l8_bind_cb),
                 program: None,
+                captures: None,
             };
             let s = switches();
             let handles = [0x1000u64];

@@ -3,3 +3,4 @@ function	view_hash		142133112d	moved	crates/rt-rendergraph/src/shadow.rs::view_i
 function	sh_writes		9545852ce3	moved	crates/rt-rendergraph/src/abi.rs::pn_rg_shader_use	crates/rt-rendergraph/src/abi.rs::a_shaders_bindings_tell_whether_it_reads_or_writes	
 function	vka_rg_dead_store			gone			replaced by unified vka_rg_pass_ops calling pn_rg_pass_ops in crates/rt-rendergraph/src/abi.rs
 function	vka_rg_ds			gone			replaced by unified vka_rg_pass_ops calling pn_rg_pass_ops in crates/rt-rendergraph/src/abi.rs
+branch	if (g_rg && RG_LIVE_ON() && pn_rg_shadow_summary(g_rg, b, sizeof b))	vka_rg_log_summary		gone			replaced by the same condition on g_rep.graph (crates/rt-rendergraph/src/replay_graph.rs) in vka_rg_log_summary
