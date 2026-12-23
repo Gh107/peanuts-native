@@ -10,6 +10,8 @@
 //! - [`programs`]: a stage's shader key, the keys kept by a program's serial, and the copy of a program a bind names
 //!   (`nvn_program.c`).
 //!
+//! The two NVN generations share all of it. What sets them apart is described in `generation`, one file each.
+//!
 //! What an NVN object looks like in the game's memory is described once, in `rt_ir::objects`.
 //!
 //! The C side reaches this crate through `engine/include/pn_nvn.h`.
@@ -18,5 +20,6 @@ pub mod cmd_rooms;
 pub mod desc_pools;
 pub mod device_info;
 pub mod flush_index;
+mod generation;
 mod log;
 pub mod programs;

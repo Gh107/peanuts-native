@@ -48,8 +48,7 @@ NVN(nvnProgramSetShaders, NVNboolean, NVNprogram *p, int n, const NVNshaderData 
                 dm_backtrace((uint64_t)__builtin_frame_address(0));
             }
         }
-        if (dump && sd[i].control) { void *c = calloc(1, 0x880); uint32_t nctl, ncode; pn_nvn_ctl_lens(sd[i].control, &nctl, &ncode);
-            if (c) { memcpy(c, sd[i].control, nctl == PN_NVN_CTL2_KEY ? 0xd8 : 0x880); o->sd[i].control = c; } }
+        if (dump && sd[i].control) { void *c = calloc(1, 0x880); if (c) { memcpy(c, sd[i].control, pn_nvn_ctl_size(sd[i].control)); o->sd[i].control = c; } }
     }
     pn_nvn_prog_set(o, true, (const uint8_t (*)[8])key, ok);
     OLOG("ProgramSetShaders %p n=%d data0=%#llx", (void *)p, n, n ? (unsigned long long)sd[0].data : 0ull);

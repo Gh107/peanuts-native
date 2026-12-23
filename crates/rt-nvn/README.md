@@ -8,7 +8,7 @@ The NVN front end, part by part as it leaves `engine/gfx/nvn`: what a game's NVN
 - the registered textures by address, for a flush of CPU-written memory (`flush_index`);
 - a stage's shader key, the keys kept by a program's serial, and the copy of a program a bind names (`programs`).
 
-The programs' and the descriptor pools' tables have locks of their own; the caller holds the others'. What an NVN object looks like in the game's memory is described once, in [rt-ir](../rt-ir/README.md) (`objects`).
+The programs' and the descriptor pools' tables have locks of their own; the caller holds the others'. The two NVN generations share all of it; what sets them apart (the device items and versions, how a shader control section is read) is described in `src/generation`, one file each, and comes in as values. What an NVN object looks like in the game's memory is described once, in [rt-ir](../rt-ir/README.md) (`objects`).
 
 | | |
 |---|---|

@@ -3,63 +3,8 @@
 //! What `nvnDeviceGetInteger` answers (`engine/gfx/nvn/nvn_device.c`): one rule for every game, from what the game's own sdk
 //! module states (its SDK version, its build spec, NVN2's constants).
 
+use crate::generation::{Device, Generation, RUN_TIME};
 use crate::log::log;
-
-/// An item NVN2 reads from the device's own GPU description at run time.
-const RT: i32 = -1;
-
-/// Measured on Tegra X1 (nnheaders `nvn_DeviceConstantsNX.h`, obtained by calling `nvnDeviceGetInteger` item by item on
-/// SMO). 0x5F, the separate sampler bindings, is not in that table: 4096 as the sampler pool limit, unverified.
-#[rustfmt::skip]
-const NVN: [i32; 0x60] = [
-    /* 0x00 */ 55, 15, 14, 65536, 256, 8, 16, 4,
-    /* 0x08 */ 16, 32, 16, 4, 4, 4, 16, 32,
-    /* 0x10 */ 32, 256, 256, 4, 8, 512, 256, 2,
-    /* 0x18 */ 256, 4096, 131072, 16, 1536, 1024, 64, 1536,
-    /* 0x20 */ 65535, 65535, 65535, 8, 1048576, 4096, 16, 4096,
-    /* 0x28 */ 1, 1, 1, 262144, 15, 2048, 1, 1,
-    /* 0x30 */ 14, 5, 1, 8, 8, 4, 32, 128,
-    /* 0x38 */ 32, 128, 65536, 1, 4, 16384, 134217728, 2048,
-    /* 0x40 */ 16384, 16384, 1, 1, 1, 1, 5, 1,
-    /* 0x48 */ 1, 1, 1, 1, 1, 16, 1024, 32,
-    /* 0x50 */ 4096, 65536, 65536, 256, 16384, 262144, 4096, 1,
-    /* 0x58 */ 4, 2, 0, 4096, 16384, 4096, 128, 4096,
-];
-
-/// The Switch 2's: NVN2 compiled into the game's own sdk answers from constants (Donkey Kong Bananza, sdk 20.5.19: the
-/// switch at sdk+0x5d9960 and its table lookup sdk+0x5c0a20, read statically; this table has the newest seen, SDK
-/// 21.4.4's). API 231.39 at 0 / 1 and GPU code 201.0-201.20 at 0x2E-0x31 (0xc9 = the version of its shaders' control
-/// sections).
-///
-/// Ampere differs from the X1 in: 32 vertex bindings and attributes (the host keeps 16, all its tables hold: 0x06, 0x0E),
-/// 1,024 compute threads, an unbounded dispatch width, 16 texture levels, 16 KB scratch granularity, 2 KB shader code
-/// padding, 32 separate sampler bindings, and items up to 0xA9. [`RT`] items (scratch scale factors, L2 size, layers,
-/// texture sizes, linear stride alignment, pool page size, ...) cannot be known from the binary.
-#[rustfmt::skip]
-const NVN2: [i32; 0xAA] = [
-    /* 0x00 */ 231, 39, 14, 65536, 256, 8, 16, 4,
-    /* 0x08 */ 16, 32, 16, 4, 4, 4, 16, 32,
-    /* 0x10 */ 32, 256, 256, 4, 8, 512, 256, RT,
-    /* 0x18 */ RT, 4096, 16384, 16, 1024, 1024, 64, 1024,
-    /* 0x20 */ 2147483647, 65535, 65535, 8, 1048576, 4096, 16, 4096,
-    /* 0x28 */ 1, 1, 1, RT, 16, RT, 201, 201,
-    /* 0x30 */ 20, 0, 1, 8, 8, 4, 32, RT,
-    /* 0x38 */ RT, 128, RT, 1, 4, RT, RT, RT,
-    /* 0x40 */ RT, RT, 1, 1, 1, 1, 5, 1,
-    /* 0x48 */ 1, 1, 1, 1, 1, 16, 2048, 32,
-    /* 0x50 */ 4096, 65536, 65536, 256, 16384, 262144, 4096, 1,
-    /* 0x58 */ 4, 2, 0, 4096, 16384, 4096, 128, 32,
-    /* 0x60 */ 65535, 1, RT, 256, 16, 65535, 65535, 256,
-    /* 0x68 */ 1, 16, 16, 16, 1, 1, 1, 256,
-    /* 0x70 */ 0, 16, 8, 16, 32, 31, 536870912, 16777216,
-    /* 0x78 */ 16777216, 1073741824, 32, 1, 64, RT, 1, 2147483647,
-    /* 0x80 */ 32, 32, 4194303, 512, 256, 32, 16383, RT,
-    /* 0x88 */ 8, 0, 0, 4, 256, 16, 0, 1,
-    /* 0x90 */ 31, 0, 64, 1, 58368, 24576, 0, 256,
-    /* 0x98 */ 262144, RT, RT, 0, 201, 14, 201, 20,
-    /* 0xa0 */ 163840, 8, 4, 256, 256, 4, 65536, 201,
-    /* 0xa8 */ 5, 1,
-];
 
 /// The newest GPU code the shader translation takes. The items describe the code the host can translate, not the linked
 /// SDK's driver: precompiled shaders can come from a newer compiler. ASTRAL CHAIN links SDK 6.4 but its `hwfillcolor.vso`
@@ -100,68 +45,72 @@ pub struct PnNvnDeviceAnswer {
     pub from: PnNvnDeviceFrom,
 }
 
-/// The answer to `nvnDeviceGetInteger`; `nvn2`: the sdk was built for the Switch 2.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_nvn_device_info(item: u32, nvn2: bool) -> PnNvnDeviceAnswer {
-    use PnNvnDeviceFrom::*;
-    let answer = |value, from| PnNvnDeviceAnswer { value, from };
-    let i = item as usize;
-    if i <= 1 {
-        return answer(0, Api);
-    }
-    if nvn2 && let Some(&value) = NVN2.get(i) {
-        if value != RT {
-            return answer(value, Sdk);
+impl Device {
+    fn answer(&self, item: u32) -> Option<PnNvnDeviceAnswer> {
+        let answer = |value, from| Some(PnNvnDeviceAnswer { value, from });
+        if item <= 1 {
+            return answer(0, PnNvnDeviceFrom::Api);
         }
-        // Below the X1 table's end its value stands in.
-        if i >= NVN.len() {
+        if self.gpu_code.contains(&item) {
+            return answer(0, PnNvnDeviceFrom::GpuCode);
+        }
+        match self.items.get(item as usize) {
+            Some(&RUN_TIME) => self.stand_in?.answer(item),
+            Some(&value) => answer(value, self.from),
+            None => {
+                let (_, value) = self.later.filter(|&(later, _)| later == item)?;
+                answer(value, PnNvnDeviceFrom::Table)
+            }
+        }
+    }
+}
+
+/// The answer to `nvnDeviceGetInteger`; `second`: the sdk was built for the Switch 2.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_nvn_device_info(item: u32, second: bool) -> PnNvnDeviceAnswer {
+    let device = &Generation::of_console(second).device;
+    device.answer(item).unwrap_or_else(|| {
+        if device.items.get(item as usize) == Some(&RUN_TIME) {
             log(format_args!(
                 "[RED] nvnDeviceGetInteger item {item:#x}: NVN2 reads it from the GPU at run time, not known here; returning 0"
             ));
-            return answer(0, Unknown);
-        }
-    }
-    match (item, NVN.get(i)) {
-        // SDK 19. FINAL FANTASY TACTICS - The Ivalice Chronicles reads it before every program it loads and passes it as
-        // the alignment of its copies of the shader's control section and code (main+0x49800; its allocator raises
-        // anything below 8 to 8). Not measured on hardware: 256, the alignment of shader code in a memory pool; the host
-        // reads shaders by key, so any value works.
-        (0x67, _) => answer(256, Table),
-        (0x2E | 0x30, _) => answer(0, GpuCode),
-        (_, Some(&value)) => answer(value, Table),
-        (_, None) => {
+        } else {
             log(format_args!(
                 "[RED] nvnDeviceGetInteger unknown item {item:#x}, returning 0"
             ));
-            answer(0, Unknown)
         }
-    }
+        PnNvnDeviceAnswer {
+            value: 0,
+            from: PnNvnDeviceFrom::Unknown,
+        }
+    })
 }
 
 /// The NVN API version the game's own driver would report. It follows the SDK: games check it and create no device on a
 /// mismatch, which leaves a null device pointer that crashes in nnMain right after.
 ///
-/// - SDK 10 and older are API 53 (Super Mario 3D World 10.4, Age of Calamity 9.6, Link's Awakening 8, Odyssey 7.3, Three
-///   Houses 6.5): Super Mario 3D World + Bowser's Fury requires major == 53 and minor >= 313 (main+0x711c88).
-/// - SDK 11 and later take 55.15: SMBW (SDK 16) requires major == 55 and minor >= 15 (main 0x5a7b48).
-/// - The Switch 2's NVN2 is API 231, and its minor moves with the SDK: `nvn2_minor` is the game's sdk's own answer, -1
-///   when it has none. Donkey Kong Bananza (SDK 20.5.19) requires major == 231 and minor >= 30 (main+0x5c61a4), Splatoon
-///   Raiders (SDK 21.4.4) minor >= 39 (main+0x31b86b0).
-///
-/// `sdk`: the SDK's major version, 0 when not known.
+/// `sdk`: the SDK's major version, 0 when not known. `own_minor`: the game's sdk's own constant for the minor version, -1
+/// when it has none.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_nvn_api(sdk: i32, nvn2: bool, nvn2_minor: i32) -> PnNvnVersion {
-    let (major, minor) = match (nvn2, nvn2_minor) {
-        (true, ..0) => (NVN2[0], NVN2[1]),
-        (true, minor) => (NVN2[0], minor),
-        (false, _) if (1..=10).contains(&sdk) => (53, 313),
-        (false, _) => (NVN[0], NVN[1]),
+pub extern "C" fn pn_nvn_api(sdk: i32, second: bool, own_minor: i32) -> PnNvnVersion {
+    let device = &Generation::of_console(second).device;
+    let mut api = PnNvnVersion {
+        major: device.items[0],
+        minor: device.items[1],
     };
-    let console = if nvn2 { ", Switch 2" } else { "" };
+    if let Some((sdks, old)) = &device.old_api
+        && sdks.contains(&sdk)
+    {
+        api = *old;
+    }
+    if own_minor >= 0 {
+        api.minor = own_minor;
+    }
     log(format_args!(
-        "[nvn] device API {major}.{minor} (SDK {sdk}{console})"
+        "[nvn] device API {}.{} (SDK {sdk}{})",
+        api.major, api.minor, device.name
     ));
-    PnNvnVersion { major, minor }
+    api
 }
 
 /// The newest GPU code the device takes: at least the version of the game's own run-time GLSLC (`own`, 0.0 without one;
@@ -175,13 +124,12 @@ pub extern "C" fn pn_nvn_gpu_code(own: PnNvnVersion) -> PnNvnVersion {
 mod tests {
     use super::*;
 
-    fn value(item: u32, nvn2: bool) -> i32 {
-        pn_nvn_device_info(item, nvn2).value
+    fn value(item: u32, second: bool) -> i32 {
+        pn_nvn_device_info(item, second).value
     }
 
     #[test]
     fn the_switch_2_answers_from_its_own_table() {
-        assert_eq!((NVN2[0], NVN2[1]), (231, 39));
         // GPU code 201.0 to 201.20.
         assert_eq!(
             [0x2E, 0x2F, 0x30, 0x31].map(|i| value(i, true)),
@@ -195,7 +143,9 @@ mod tests {
 
     #[test]
     fn an_item_read_at_run_time_takes_the_x1s_value_where_it_has_one() {
-        assert_eq!(NVN2[0x3A], RT, "the memory pool page size");
+        // The memory pool page size.
+        let second = &Generation::of_console(true).device;
+        assert_eq!(second.items[0x3A], RUN_TIME);
         assert_eq!(
             pn_nvn_device_info(0x3A, true),
             pn_nvn_device_info(0x3A, false)
@@ -216,8 +166,8 @@ mod tests {
 
     #[test]
     fn the_api_version_follows_the_sdk() {
-        let api = |sdk, nvn2, minor| {
-            let v = pn_nvn_api(sdk, nvn2, minor);
+        let api = |sdk, second, minor| {
+            let v = pn_nvn_api(sdk, second, minor);
             (v.major, v.minor)
         };
         assert_eq!([0, 11, 16].map(|sdk| api(sdk, false, -1)), [(55, 15); 3]);

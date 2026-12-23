@@ -17,6 +17,7 @@
 //! later, and binds of an unchanged program share one. The copy is not in the record: its 168 bytes overflowed the 512-byte
 //! command buffers of Unreal Engine 4.18.
 
+use crate::generation::{Generation, Section};
 use rt_ir::objects::{PnNvnProgram, PnNvnProgramCopy, PnNvnShaderData};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -327,9 +328,7 @@ pub unsafe extern "C" fn pn_nvn_prog_copy(p: *const PnNvnProgram, copy: *mut PnN
     }
 }
 
-/// NVN2's control section: the bytes in the key, through the shader's own hash at +0x20 and the code lengths.
-pub const PN_NVN_CTL2_KEY: u32 = 0x48;
-/// The most bytes of a control section in the key.
+/// The most bytes of a control section in a key.
 const CTL_KEY: usize = 0x880;
 
 /// # Safety
@@ -339,30 +338,42 @@ unsafe fn word(control: *const u8, at: usize) -> u32 {
     unsafe { control.add(at).cast::<u32>().read_unaligned() }
 }
 
-/// A control section's bytes in the shader key, and its code area's length.
+/// How a control section is read, its bytes in the shader key, and its code area's length.
 ///
-/// NVN: +0x704 is the code area's length; +0x20 holds the section's own length. Sections of at least 0x880 bytes (all of
-/// Mario's, Engage's, Dread's and 13 Sentinels') use the first 0x880; SDK 10's 3D World has 0x850-byte ones followed by
-/// other data, so only their own length is used (`shader_split.py` `ctl_len`). NVN2 (Switch 2, version 0xc9 at +4): the
-/// code area's length is at +0x44, and the key takes [`PN_NVN_CTL2_KEY`] bytes.
+/// # Safety
+/// `control` must point to a control section.
+unsafe fn read_section(control: *const c_void) -> (&'static Section, u32, u32) {
+    let c = control.cast::<u8>();
+    // SAFETY: the caller's contract: a section holds what its generation reads of it.
+    unsafe {
+        let s = &Generation::of_section([word(c, 0), word(c, 4)]).section;
+        let own = s
+            .own_length
+            .as_ref()
+            .map(|(at, short)| (word(c, *at), short));
+        let key = own.filter(|(own, short)| short.contains(own));
+        (s, key.map_or(s.key, |(own, _)| own), word(c, s.code_length))
+    }
+}
+
+/// A control section's bytes in the shader key, and its code area's length.
 ///
 /// # Safety
 /// `control` must point to a control section; `nctl` and `ncode` must be writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_ctl_lens(control: *const c_void, nctl: *mut u32, ncode: *mut u32) {
-    let c = control.cast::<u8>();
-    // SAFETY: a control section holds at least 0x48 bytes on NVN2, 0x708 on NVN.
-    let lens = unsafe {
-        if word(c, 0) == 0x9876_1234 && word(c, 4) == 0xc9 {
-            (PN_NVN_CTL2_KEY, word(c, 0x44))
-        } else {
-            let own = word(c, 0x20);
-            let whole = !(0x760..CTL_KEY as u32).contains(&own);
-            (if whole { CTL_KEY as u32 } else { own }, word(c, 0x704))
-        }
-    };
     // SAFETY: the caller's contract.
-    unsafe { (*nctl, *ncode) = lens };
+    unsafe { (_, *nctl, *ncode) = read_section(control) };
+}
+
+/// The bytes of a control section a dump keeps.
+///
+/// # Safety
+/// `control` must point to a control section.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_nvn_ctl_size(control: *const c_void) -> u32 {
+    // SAFETY: the caller's contract.
+    unsafe { read_section(control) }.0.whole
 }
 
 /// The bytes of a stage's code area in its key; 0: the stage has none.
@@ -376,9 +387,8 @@ pub unsafe extern "C" fn pn_nvn_stage_code(sd: *const PnNvnShaderData) -> u32 {
     if sd.control.is_null() || sd.data == 0 {
         return 0;
     }
-    let (mut nctl, mut ncode) = (0, 0);
     // SAFETY: as above.
-    unsafe { pn_nvn_ctl_lens(sd.control, &mut nctl, &mut ncode) };
+    let (_, _, ncode) = unsafe { read_section(sd.control) };
     if ncode < 1 << 24 { ncode } else { 0 }
 }
 
@@ -386,9 +396,8 @@ pub unsafe extern "C" fn pn_nvn_stage_code(sd: *const PnNvnShaderData) -> u32 {
 /// of its code area ([`pn_nvn_stage_code`]).
 ///
 /// `skip_len` bytes of the section from `skip_off` are hashed as zeros (profile key `shader_key_skip`, `shader_split.py`
-/// `key_ctl`): Batman: Arkham Knight's engine hands a program the section of an earlier shader that differs only in GLSLC's
-/// compile information, so the bytes there name another shader. In an NVN2 section the word at +0x30 is, instead: Donkey
-/// Kong Bananza's BNSH files hold the section's length there (0xd8, 0xd0 in effects), agl's BAHS 0, also in memory.
+/// `key_ctl`), unless the section's generation names bytes of its own: Batman: Arkham Knight's engine hands a program the
+/// section of an earlier shader that differs only in GLSLC's compile information, so the bytes there name another shader.
 ///
 /// # Safety
 /// `sd` must point to a stage with a readable control section and `ncode` readable bytes of code; `key` must have room for
@@ -403,22 +412,15 @@ pub unsafe extern "C" fn pn_nvn_stage_key(
 ) {
     // SAFETY: the caller's contract.
     let sd = unsafe { *sd };
-    let (mut nctl, mut _ncode) = (0, 0);
-    let mut section = [0; CTL_KEY];
     // SAFETY: as above.
-    let section = unsafe {
-        pn_nvn_ctl_lens(sd.control, &mut nctl, &mut _ncode);
-        let section = &mut section[..nctl as usize];
-        ptr::copy_nonoverlapping(sd.control.cast(), section.as_mut_ptr(), section.len());
-        section
-    };
-    if nctl == PN_NVN_CTL2_KEY {
-        section[0x30..0x34].fill(0);
-    } else if let Some(skip) = skip_off
-        .checked_add(skip_len)
-        .and_then(|end| section.get_mut(skip_off..end))
-    {
-        skip.fill(0);
+    let (read, nctl, _) = unsafe { read_section(sd.control) };
+    let section = &mut [0; CTL_KEY][..nctl as usize];
+    // SAFETY: as above, and the section is readable for what goes into the key.
+    unsafe { ptr::copy_nonoverlapping(sd.control.cast(), section.as_mut_ptr(), section.len()) };
+    let zeros = read.zeros.clone();
+    let zeros = zeros.or_else(|| Some(skip_off..skip_off.checked_add(skip_len)?));
+    if let Some(zeros) = zeros.and_then(|zeros| section.get_mut(zeros)) {
+        zeros.fill(0);
     }
     let mut hash = Sha256::new_with_prefix(section);
     if ncode != 0 {
@@ -556,7 +558,7 @@ mod tests {
         section[0x20 / 4] = 0x880;
         assert_eq!(lens(&section), (0x880, 0x300));
         (section[0], section[1]) = (0x9876_1234, 0xc9);
-        assert_eq!(lens(&section), (PN_NVN_CTL2_KEY, 0x500));
+        assert_eq!(lens(&section), (0x48, 0x500));
         section[1] = 0xc8;
         assert_eq!(lens(&section), (0x880, 0x300));
     }

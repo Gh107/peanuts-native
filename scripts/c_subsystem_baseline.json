@@ -47,7 +47,7 @@
       "exception": "upstream/dev intake ba5eb6f58a; PR 45 unpacking and safety checks"
     },
     "engine/gfx/nvn/nvn_program.c": {
-      "ceiling": 85,
+      "ceiling": 84,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/nvn/nvn_progsnap.h": 32,

@@ -21,11 +21,6 @@
 #define PN_NVN_DP_TEX_IDS (16 << 20)
 
 /**
- * NVN2's control section: the bytes in the key, through the shader's own hash at +0x20 and the code lengths.
- */
-#define PN_NVN_CTL2_KEY 72
-
-/**
  * Where a device item's value comes from.
  */
 typedef enum PnNvnDeviceFrom {
@@ -189,26 +184,20 @@ void pn_nvn_dp_put(const void *pool,
                    int32_t samp_base);
 
 /**
- * The answer to `nvnDeviceGetInteger`; `nvn2`: the sdk was built for the Switch 2.
+ * The answer to `nvnDeviceGetInteger`; `second`: the sdk was built for the Switch 2.
  */
-struct PnNvnDeviceAnswer pn_nvn_device_info(uint32_t item, bool nvn2);
+struct PnNvnDeviceAnswer pn_nvn_device_info(uint32_t item, bool second);
 
 /**
  * The NVN API version the game's own driver would report. It follows the SDK: games check it and create no device on a
  * mismatch, which leaves a null device pointer that crashes in nnMain right after.
  *
- * - SDK 10 and older are API 53 (Super Mario 3D World 10.4, Age of Calamity 9.6, Link's Awakening 8, Odyssey 7.3, Three
- *   Houses 6.5): Super Mario 3D World + Bowser's Fury requires major == 53 and minor >= 313 (main+0x711c88).
- * - SDK 11 and later take 55.15: SMBW (SDK 16) requires major == 55 and minor >= 15 (main 0x5a7b48).
- * - The Switch 2's NVN2 is API 231, and its minor moves with the SDK: `nvn2_minor` is the game's sdk's own answer, -1
- *   when it has none. Donkey Kong Bananza (SDK 20.5.19) requires major == 231 and minor >= 30 (main+0x5c61a4), Splatoon
- *   Raiders (SDK 21.4.4) minor >= 39 (main+0x31b86b0).
- *
- * `sdk`: the SDK's major version, 0 when not known.
+ * `sdk`: the SDK's major version, 0 when not known. `own_minor`: the game's sdk's own constant for the minor version, -1
+ * when it has none.
  */
 struct PnNvnVersion pn_nvn_api(int32_t sdk,
-                               bool nvn2,
-                               int32_t nvn2_minor);
+                               bool second,
+                               int32_t own_minor);
 
 /**
  * The newest GPU code the device takes: at least the version of the game's own run-time GLSLC (`own`, 0.0 without one;
@@ -324,17 +313,18 @@ void pn_nvn_prog_copy(const PnNvnProgram *p, PnNvnProgramCopy *copy);
 /**
  * A control section's bytes in the shader key, and its code area's length.
  *
- * NVN: +0x704 is the code area's length; +0x20 holds the section's own length. Sections of at least 0x880 bytes (all of
- * Mario's, Engage's, Dread's and 13 Sentinels') use the first 0x880; SDK 10's 3D World has 0x850-byte ones followed by
- * other data, so only their own length is used (`shader_split.py` `ctl_len`). NVN2 (Switch 2, version 0xc9 at +4): the
- * code area's length is at +0x44, and the key takes [`PN_NVN_CTL2_KEY`] bytes.
- *
  * # Safety
  * `control` must point to a control section; `nctl` and `ncode` must be writable.
  */
-void pn_nvn_ctl_lens(const void *control,
-                     uint32_t *nctl,
-                     uint32_t *ncode);
+void pn_nvn_ctl_lens(const void *control, uint32_t *nctl, uint32_t *ncode);
+
+/**
+ * The bytes of a control section a dump keeps.
+ *
+ * # Safety
+ * `control` must point to a control section.
+ */
+uint32_t pn_nvn_ctl_size(const void *control);
 
 /**
  * The bytes of a stage's code area in its key; 0: the stage has none.
@@ -349,9 +339,8 @@ uint32_t pn_nvn_stage_code(const PnNvnShaderData *sd);
  * of its code area ([`pn_nvn_stage_code`]).
  *
  * `skip_len` bytes of the section from `skip_off` are hashed as zeros (profile key `shader_key_skip`, `shader_split.py`
- * `key_ctl`): Batman: Arkham Knight's engine hands a program the section of an earlier shader that differs only in GLSLC's
- * compile information, so the bytes there name another shader. In an NVN2 section the word at +0x30 is, instead: Donkey
- * Kong Bananza's BNSH files hold the section's length there (0xd8, 0xd0 in effects), agl's BAHS 0, also in memory.
+ * `key_ctl`), unless the section's generation names bytes of its own: Batman: Arkham Knight's engine hands a program the
+ * section of an earlier shader that differs only in GLSLC's compile information, so the bytes there name another shader.
  *
  * # Safety
  * `sd` must point to a stage with a readable control section and `ncode` readable bytes of code; `key` must have room for
