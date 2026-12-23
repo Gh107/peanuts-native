@@ -31,6 +31,7 @@ CLASSES = ('player', 'path', 'switch', 'diagnostic', 'test')
 CODE = ('.c', '.m', '.h', '.inc', '.swift', '.py', '.sh', '.S', '.cpp', '.rs')   # PEANUTS: .cpp, the companion runtime's sources (engine/peanuts/rt: DM_RT_VALUES); .rs: rt-config (RT_CONFIG)
 NAME = r'(?:DM|DMSH_VK)_[A-Z0-9_]*[A-Z0-9]'   # the host's and tools' DM_* switches, and the Android shader build's DMSH_VK_* (vk_android_build.py)
 RT_CONFIG = 'crates/rt-config/src'   # the Rust runtime config, the one crate that reads switches (its key tables and match arms name them)
+IMPORT_RS = ['crates/archives/src/aes_raw.rs', 'crates/rt-host/src/nx_sha256.rs']   # the importer's Rust that reads its own test switches (NX_AES_PORTABLE)
 READ = r'(?:getenv\(|pn_env_get\(|environ(?:\.get\(|\[))\s*["\'](' + NAME + r')["\']'   # a literal name in getenv(…), pn_env_get(…) (the host's start-up reader), os.environ.get(…) or os.environ[…]
 
 
@@ -113,16 +114,16 @@ def vendored_reads(reads):
 # PEANUTS begin: the fork's switches with a prefix of their own (NX_DEBUG, NXIMPORT_THREADS, PN_BUILD_ID)
 def fork_rows():
     """The table's rows whose name has another prefix than NAME's, for the table's end, sorted: each is kept while a tracked source still reads its name with
-    getenv (a row for a switch nothing reads any more loses its place, like any other), and a PN_* switch a source reads gets a new row without a meaning"""
+    getenv, or env_on in the importer's Rust (a row for a switch nothing reads any more loses its place, like any other), and a PN_* switch a source reads gets a new row without a meaning"""
     have = {}
     if TABLE.exists():
         for l in TABLE.read_text(encoding='utf-8').split('\n'):
             if len(l.split('\t')) == 3 and re.fullmatch(r'[A-Z][A-Z0-9_]*', l.split('\t')[0]) and not l.startswith(('DM_', 'DMSH_VK_')): have[l.split('\t')[0]] = l
     read = {}
-    for p in tracked():
+    for p in tracked() + IMPORT_RS:
         if p.endswith(CODE) and (REPO / p).is_file():
             text = (REPO / p).read_text(encoding='utf-8', errors='replace')
-            for n in re.findall(r'(?:getenv|env_int|pn_env_get)\(\s*"([A-Z][A-Z0-9_]*)"', text): read.setdefault(n, set()).add(p)
+            for n in re.findall(r'(?:getenv|env_int|pn_env_get|env_on)\(\s*c?"([A-Z][A-Z0-9_]*)"', text): read.setdefault(n, set()).add(p)
             if p.startswith(RT_CONFIG + '/'):
                 for n in re.findall(r'"([A-Z][A-Z0-9_]*)"', text): read.setdefault(n, set()).add(p)
     for n in read:

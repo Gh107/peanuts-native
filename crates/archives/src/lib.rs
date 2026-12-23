@@ -6,6 +6,7 @@
 // Python/C build and import pipeline (davdxpx, igawa6).
 
 pub mod aes256;
+mod aes_raw;
 pub mod bounded;
 pub mod cityhash;
 pub mod error;

@@ -1,4 +1,4 @@
-// nx_selftest.h — the self-tests of the importer's AES (nx_crypto.c) and LZ4 (nx_lz4.rs) routines, in a header so the same checks run from
+// nx_selftest.h — the self-tests of the importer's AES (nx_aes.rs) and LZ4 (nx_lz4.rs) routines, in a header so the same checks run from
 // tests/crypto_test.c and tests/lz4_test.c on a PC and from any tool built for a device, where the ARMv8 path can only be run on the hardware.
 //   nx_selftest_crypto(rounds): known answers (FIPS-197 C.1, SP 800-38A F.1.1/F.1.2 ECB and F.5.1/F.5.2 CTR, IEEE 1619 XTS vector 1) under the hardware
 //     cipher and under the portable one; then the hardware cipher against the portable one, byte for byte and counter for counter: CTR over every length

@@ -1,6 +1,6 @@
-// AES-128 (ECB block, CTR, XTS with Nintendo's big-endian sector tweak) and SHA-256 for libnximport. Own implementation (FIPS-197 / FIPS 180-4),
-// with AES-NI / SHA-NI (x86-64) and ARMv8 Crypto Extensions (aarch64: AES, SHA2) paths picked at run time when the CPU has them, else the portable ones.
-// Every function is thread-safe once the first call (any of them, single-threaded) has run the CPU detection; the hashes are self-tested against known answers.
+// AES-128 (ECB block, CTR, XTS with Nintendo's big-endian sector tweak) and SHA-256 for libnximport, in Rust: crates/rt-host/src/nx_aes.rs (over
+// crates/archives/src/aes_raw.rs) and nx_sha256.rs. AES-NI / SHA-NI (x86-64) and the ARMv8 Crypto Extensions (aarch64) are picked at run time when the CPU
+// has them, else portable code; the hardware hash is tested against a known answer first. Every function may be called from any thread.
 #ifndef NX_CRYPTO_H
 #define NX_CRYPTO_H
 #include <stddef.h>
@@ -26,7 +26,7 @@ void nx_sha256(const void *p, size_t n, uint8_t out[32]);
 
 const char *nx_aes_backend(void);   // "aesni", "armv8" or "portable", for messages
 #ifdef NX_TEST_HOOKS
-// For the tests only (defined for the test programs in CMakeLists.txt; not thread-safe): the portable cipher in place of the hardware one (on != 0), or the
+// For the tests only (declared for the test programs in CMakeLists.txt; not while another thread uses the cipher): the portable cipher in place of the hardware one (on != 0), or the
 // detected one again (0). A key must be set up again with nx_aes_init after a switch (its decryption keys differ between the two).
 void nx_aes_test_portable(int on);
 #endif

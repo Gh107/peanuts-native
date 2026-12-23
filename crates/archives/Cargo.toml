@@ -8,11 +8,13 @@ authors = ["davdxpx"]
 description = "Streaming, bounded-memory Nintendo Switch archive and compression readers (Yaz0, PFS0, RomFS, NUP, SARC)"
 
 [dependencies]
-aes.workspace = true
-ctr.workspace = true
 miniz_oxide.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]   # RustCrypto's AES, the reference aes_raw.rs is tested against
+aes.workspace = true
+ctr.workspace = true
 
 [build-dependencies]
 cc = "1"

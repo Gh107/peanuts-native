@@ -1,0 +1,38 @@
+kind	name	function	commit	fate	where	test	why
+function	add_round_key			moved	crates/archives/src/aes_raw.rs::add_round_key	crates/archives/src/aes_raw.rs::portable_cipher_fips197_c1	
+function	ctr_inc			gone			replaced by u128 addition in Aes::ctr
+function	gmul			gone			replaced by xtime4 in inv_mix, four bytes at once
+function	inv_mix_columns			moved	crates/archives/src/aes_raw.rs::inv_mix	crates/archives/src/aes_raw.rs::portable_cipher_fips197_c1	
+function	inv_sub_shift			moved	crates/archives/src/aes_raw.rs::sub_shift	crates/archives/src/aes_raw.rs::portable_cipher_fips197_c1	
+function	mix_columns			moved	crates/archives/src/aes_raw.rs::mix	crates/archives/src/aes_raw.rs::portable_cipher_fips197_c1	
+function	ni_ctr			moved	crates/archives/src/aes_raw.rs::ctr	crates/archives/src/nx/crypto.rs::same_as_rustcrypto	The x86-64 path; the test runs the path of the machine it is on.
+function	ni_decrypt			moved	crates/archives/src/aes_raw.rs::decrypt	crates/archives/src/nx/crypto.rs::same_as_rustcrypto	The x86-64 path; the test runs the path of the machine it is on.
+function	ni_encrypt			moved	crates/archives/src/aes_raw.rs::encrypt	crates/archives/src/nx/crypto.rs::same_as_rustcrypto	The x86-64 path; the test runs the path of the machine it is on.
+function	ni_imc			moved	crates/archives/src/aes_raw.rs::inv_mix	crates/archives/src/nx/crypto.rs::same_as_rustcrypto	The x86-64 path; the test runs the path of the machine it is on.
+function	nx_aes_backend			moved	crates/rt-host/src/nx_aes.rs::nx_aes_backend	crates/rt-host/src/nx_aes.rs::c_functions_known_answers	
+function	nx_aes_ctr			moved	crates/rt-host/src/nx_aes.rs::nx_aes_ctr	crates/rt-host/src/nx_aes.rs::c_functions_known_answers	
+function	nx_aes_decrypt_block			moved	crates/rt-host/src/nx_aes.rs::nx_aes_decrypt_block	crates/rt-host/src/nx_aes.rs::c_functions_known_answers	
+function	nx_aes_ecb_decrypt			moved	crates/rt-host/src/nx_aes.rs::nx_aes_ecb_decrypt	crates/rt-host/src/nx_aes.rs::c_functions_known_answers	
+function	nx_aes_encrypt_block			moved	crates/rt-host/src/nx_aes.rs::nx_aes_encrypt_block	crates/rt-host/src/nx_aes.rs::c_functions_known_answers	
+function	nx_aes_init			moved	crates/rt-host/src/nx_aes.rs::nx_aes_init	crates/rt-host/src/nx_aes.rs::c_functions_known_answers	
+function	nx_aes_test_portable			moved	crates/rt-host/src/nx_aes.rs::nx_aes_test_portable	crates/rt-host/src/nx_aes.rs::c_functions_known_answers	
+function	nx_aes_xts_decrypt			moved	crates/rt-host/src/nx_aes.rs::nx_aes_xts_decrypt	crates/rt-host/src/nx_aes.rs::c_functions_known_answers	
+function	nx_sha256			moved	crates/rt-host/src/nx_sha256.rs::nx_sha256	crates/rt-host/src/nx_sha256.rs::fips180_4_examples	
+function	nx_sha256_final			moved	crates/rt-host/src/nx_sha256.rs::nx_sha256_final	crates/rt-host/src/nx_sha256.rs::pieces_give_the_whole	
+function	nx_sha256_init			moved	crates/rt-host/src/nx_sha256.rs::nx_sha256_init	crates/rt-host/src/nx_sha256.rs::pieces_give_the_whole	
+function	nx_sha256_update			moved	crates/rt-host/src/nx_sha256.rs::nx_sha256_update	crates/rt-host/src/nx_sha256.rs::pieces_give_the_whole	
+function	p_decrypt			moved	crates/archives/src/aes_raw.rs::decrypt_portable	crates/archives/src/aes_raw.rs::portable_cipher_fips197_c1	
+function	p_encrypt			moved	crates/archives/src/aes_raw.rs::encrypt_portable	crates/archives/src/aes_raw.rs::portable_cipher_fips197_c1	
+function	sha_blocks			moved	crates/rt-host/src/nx_sha256.rs::blocks	crates/rt-host/src/nx_sha256.rs::fips180_4_examples	
+function	sha_blocks_ni			moved	crates/rt-host/src/nx_sha256.rs::blocks	crates/rt-host/src/nx_sha256.rs::cpu_and_portable_agree	The x86-64 path; the test runs the path of the machine it is on.
+function	sha_blocks_portable			moved	crates/rt-host/src/nx_sha256.rs::blocks_portable	crates/rt-host/src/nx_sha256.rs::cpu_and_portable_agree	
+function	sha_blocks_v8			moved	crates/rt-host/src/nx_sha256.rs::blocks	crates/rt-host/src/nx_sha256.rs::cpu_and_portable_agree	The arm64 path; the test runs the path of the machine it is on.
+function	sha_selftest			moved	crates/rt-host/src/nx_sha256.rs::hw_known_answer	crates/rt-host/src/nx_sha256.rs::cpu_and_portable_agree	
+function	sub_shift			moved	crates/archives/src/aes_raw.rs::sub_shift	crates/archives/src/aes_raw.rs::portable_cipher_fips197_c1	
+function	tables_build			moved	crates/archives/src/aes_raw.rs::detect	crates/rt-host/src/nx_aes.rs::c_functions_known_answers	
+function	tables_init			moved	crates/archives/src/aes_raw.rs::hardware	crates/rt-host/src/nx_aes.rs::c_functions_known_answers	
+function	v8_ctr			moved	crates/archives/src/aes_raw.rs::ctr	crates/archives/src/nx/crypto.rs::same_as_rustcrypto	The arm64 path; the test runs the path of the machine it is on.
+function	v8_decrypt			moved	crates/archives/src/aes_raw.rs::decrypt	crates/archives/src/nx/crypto.rs::same_as_rustcrypto	The arm64 path; the test runs the path of the machine it is on.
+function	v8_encrypt			moved	crates/archives/src/aes_raw.rs::encrypt	crates/archives/src/nx/crypto.rs::same_as_rustcrypto	The arm64 path; the test runs the path of the machine it is on.
+function	v8_imc			moved	crates/archives/src/aes_raw.rs::inv_mix	crates/archives/src/nx/crypto.rs::same_as_rustcrypto	The arm64 path; the test runs the path of the machine it is on.
+function	xtime			moved	crates/archives/src/aes_raw.rs::xtime4	crates/archives/src/aes_raw.rs::portable_cipher_fips197_c1	

@@ -1,4 +1,4 @@
-// crypto_test — nx_crypto.c's AES: known answers, and the hardware cipher (AES-NI, ARMv8) against the portable one (tests/nx_selftest.h has the list).
+// crypto_test — nx_crypto.h's AES (aes_raw.rs): known answers, and the hardware cipher (AES-NI, ARMv8) against the portable one (tests/nx_selftest.h has the list).
 // No keys and no game needed.
 //   crypto_test [rounds = 300]      rounds: how many random CTR cases of up to 4 MB
 // Exit status 0 when every check passed. Worth running once under -fsanitize=address,undefined: every buffer is allocated at its exact size.

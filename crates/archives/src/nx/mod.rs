@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 //
 // Nintendo Switch dumps (NSP, XCI, NCA) read in place: every layer reads the bytes it is asked for from the layer below (ReadAt), decrypting as it
-// reads, and nothing is copied whole first. Layout and rules ported from Peanuts Native's engine/peanuts/import (nx_nca.c, nx_direct.c, nx_crypto.c),
+// reads, and nothing is copied whole first. Layout and rules ported from Peanuts Native's engine/peanuts/import (nx_nca.c, nx_direct.c),
 // whose RomFS reader this replaces for the shader split (peanuts-docs/reference/packing.md, the direct-mode entry).
 
 pub mod container;

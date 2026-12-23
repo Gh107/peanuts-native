@@ -2,7 +2,7 @@
 // game). A base game with a plain or compressed RomFS, an update that patches it (BKTR relocation and subsection tables, a compression table over the patched
 // bytes), an add-on with a title key and its ticket (common or personalized), and the broken ones the reader must refuse. Every byte of every file is kept in
 // memory beside the dumps, so the test compares what it reads with what was written, not with another reader.
-// Written from the importer's own notes on the formats (nx_nca.c) and switchbrew's NCA / PFS0 / HFS0 / RomFS / CNMT / ticket pages; the cipher is nx_crypto.c's.
+// Written from the importer's own notes on the formats (nx_nca.c) and switchbrew's NCA / PFS0 / HFS0 / RomFS / CNMT / ticket pages; the cipher is nx_crypto.h's.
 #ifndef NSP_FIXTURE_H
 #define NSP_FIXTURE_H
 #include <stdint.h>

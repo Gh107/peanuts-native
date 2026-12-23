@@ -2,29 +2,26 @@
 // Copyright (C) 2026 davdxpx
 //
 // AES-128 modes of Nintendo Switch content: ECB (key areas, title keys), CTR (NCA sections, a counter made from the section's template and the byte
-// offset) and XTS (NCA headers, sectors of 0x200 with the sector number big-endian as the tweak, unlike IEEE 1619's little-endian), as nx_crypto.c.
+// offset) and XTS (NCA headers, sectors of 0x200 with the sector number big-endian as the tweak, unlike IEEE 1619's little-endian). The cipher is
+// aes_raw.rs, which the importer's C uses too.
 
-use aes::Aes128;
-use aes::cipher::{
-    BlockDecrypt, BlockEncrypt, InnerIvInit, KeyInit, StreamCipher, StreamCipherCoreWrapper,
-};
+use crate::aes_raw::Aes;
 
 const AES_BLOCK_SIZE: usize = 16;
 
-/// An expanded AES-128 key (RustCrypto `aes`: the CPU's AES instructions where it has them, else a constant-time software cipher). No Debug: keys
-/// never reach a log
+/// An expanded AES-128 key. No Debug: keys never reach a log
 #[derive(Clone)]
-pub struct Aes128Key(Aes128);
+pub struct Aes128Key(Aes);
 
 impl Aes128Key {
     pub fn new(key: &[u8; 16]) -> Self {
-        Self(Aes128::new(key.into()))
+        Self(Aes::new(key))
     }
     pub fn encrypt_block_in_place(&self, block: &mut [u8; 16]) {
-        self.0.encrypt_block(block.into())
+        *block = self.0.encrypt_block(*block)
     }
     pub fn decrypt_block_in_place(&self, block: &mut [u8; 16]) {
-        self.0.decrypt_block(block.into())
+        *block = self.0.decrypt_block(*block)
     }
 }
 
@@ -44,10 +41,10 @@ pub fn ctr_for(tmpl: &[u8; 16], off: u64) -> [u8; 16] {
 }
 
 /// CTR in place from counter `ctr`, which must belong to the first byte of `data` at a block boundary; the counter counts up big-endian over all 16 bytes
-pub fn ctr_apply(key: &Aes128Key, ctr: [u8; 16], data: &mut [u8]) {
-    let core =
-        ctr::CtrCore::<Aes128, ctr::flavors::Ctr128BE>::inner_iv_init(key.0.clone(), &ctr.into());
-    StreamCipherCoreWrapper::from_core(core).apply_keystream(data);
+pub fn ctr_apply(key: &Aes128Key, mut ctr: [u8; 16], data: &mut [u8]) {
+    let p = data.as_mut_ptr();
+    // SAFETY: in place over the slice's own bytes
+    unsafe { key.0.ctr(&mut ctr, p, p, data.len()) }
 }
 
 /// XTS decryption in place of whole sectors of `sector_size` bytes, the first being sector number `sector` (Nintendo: the tweak is the sector number
@@ -76,35 +73,16 @@ pub fn xts_encrypt(
 fn xts(
     k1: &Aes128Key,
     k2: &Aes128Key,
-    mut sector: u64,
+    sector: u64,
     sector_size: usize,
     data: &mut [u8],
     encrypt: bool,
 ) {
-    for s in data.chunks_exact_mut(sector_size) {
-        let mut t = [0u8; 16];
-        t[8..].copy_from_slice(&sector.to_be_bytes());
-        k2.encrypt_block_in_place(&mut t);
-        for b in s.chunks_exact_mut(AES_BLOCK_SIZE) {
-            let b: &mut [u8; 16] = b.try_into().unwrap();
-            for i in 0..16 {
-                b[i] ^= t[i];
-            }
-            if encrypt {
-                k1.encrypt_block_in_place(b);
-            } else {
-                k1.decrypt_block_in_place(b);
-            }
-            for i in 0..16 {
-                b[i] ^= t[i];
-            }
-            let carry = t[15] >> 7; // t *= alpha in GF(2^128), byte 0 least significant
-            for i in (1..16).rev() {
-                t[i] = (t[i] << 1) | (t[i - 1] >> 7);
-            }
-            t[0] = (t[0] << 1) ^ if carry != 0 { 0x87 } else { 0 };
-        }
-        sector += 1;
+    assert!(sector_size != 0 && sector_size % AES_BLOCK_SIZE == 0);
+    let p = data.as_mut_ptr();
+    // SAFETY: in place over the slice's own bytes, in sectors of whole blocks
+    unsafe {
+        k1.0.xts(&k2.0, sector, sector_size, p, p, data.len(), encrypt);
     }
 }
 
@@ -133,6 +111,68 @@ mod tests {
         assert_eq!(b.to_vec(), hex("69c4e0d86a7b0430d8cdb78070b4c55a"));
         k.decrypt_block_in_place(&mut b);
         assert_eq!(b.to_vec(), hex("00112233445566778899aabbccddeeff"));
+    }
+
+    /// Every mode against RustCrypto's `aes` and `ctr`, another implementation: lengths with a partial block, any address, counters that wrap
+    #[test]
+    fn same_as_rustcrypto() {
+        use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyIvInit, StreamCipher};
+        let mut seed = 1u64;
+        let mut byte = || {
+            seed = seed.wrapping_mul(0x5851f42d4c957f2d).wrapping_add(1);
+            (seed >> 56) as u8
+        };
+        let (mut partial, mut carried, mut wrapped) = (0, 0, 0);
+        for round in 0..3000usize {
+            let raw: [u8; 16] = std::array::from_fn(|_| byte());
+            let key = Aes128Key::new(&raw);
+            let their = <aes::Aes128 as aes::cipher::KeyInit>::new(&raw.into());
+            let len = round * 7 % 700;
+            let at = round % 16;
+            let data: Vec<u8> = (0..at + len).map(|_| byte()).collect();
+
+            let mut c: [u8; 16] = std::array::from_fn(|_| byte());
+            if round % 3 != 0 {
+                // the low half, or all of it, a few blocks before its end
+                c[if round % 3 == 1 { 8 } else { 0 }..15].fill(0xff);
+                c[15] = 0xff - byte() % 20;
+            }
+            let (mut ours, mut want) = (data.clone(), data.clone());
+            ctr_apply(&key, c, &mut ours[at..]);
+            ctr::Ctr128BE::<aes::Aes128>::new(&raw.into(), &c.into())
+                .apply_keystream(&mut want[at..]);
+            assert_eq!(ours, want, "ctr of {len} bytes from {}", h(&c));
+            partial += usize::from(len % 16 != 0);
+            if len.div_ceil(16) > 0xff - usize::from(c[15]) {
+                carried += usize::from(round % 3 == 1);
+                wrapped += usize::from(round % 3 == 2);
+            }
+
+            // the pointers of the C interface: not in place, and the counter left at the next block
+            let (mut out, mut next) = (vec![0u8; len], c);
+            // SAFETY: two buffers of len bytes
+            unsafe {
+                key.0
+                    .ctr(&mut next, data[at..].as_ptr(), out.as_mut_ptr(), len)
+            };
+            assert_eq!(out, want[at..]);
+            let end = u128::from_be_bytes(c).wrapping_add(len.div_ceil(16) as u128);
+            assert_eq!(u128::from_be_bytes(next), end);
+
+            let (mut ours, mut want) = (data.clone(), data.clone());
+            ecb_decrypt(&key, &mut ours[at..]);
+            for b in want[at..].chunks_exact_mut(16) {
+                their.decrypt_block(b.into());
+            }
+            assert_eq!(ours, want);
+
+            let mut b: [u8; 16] = std::array::from_fn(|_| byte());
+            let mut want = b;
+            key.encrypt_block_in_place(&mut b);
+            their.encrypt_block((&mut want).into());
+            assert_eq!(b, want);
+        }
+        assert!(partial > 2000 && carried > 500 && wrapped > 500);
     }
 
     #[test]

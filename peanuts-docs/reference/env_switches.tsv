@@ -712,10 +712,10 @@ NXIMPORT_THREADS	switch	`=<n>` worker threads the importer's pipeline uses (`eng
 NXIMPORT_TMPDIR	path	The folder where the importer unpacks a solid NCZ before reading it (`engine/peanuts/import/nximport.c`); the folder stays, its files go at the end; unset: a hidden folder beside the `.nup`, removed at the end
 NXPACK_PYHOME	path	The Python home the pack worker runs (`engine/peanuts/pack_worker/pack_worker.c`); unset: the one its own path lies in (`<home>/bin/nxpack_worker`)
 NXPACK_YIELD_CPUS	switch	`<first>-<last>` the cores the pack worker moves itself to, at the lowest priority, while a game of the app runs (`engine/peanuts/pack_worker/pack_worker.c`); default `0-2`
-NX_AES_PORTABLE	test	`1` makes the importer use its portable AES code instead of the CPU's AES instructions (`engine/peanuts/import/nx_crypto.c`), for tests
+NX_AES_PORTABLE	test	`1` makes the importer use its portable AES code instead of the CPU's AES instructions (`crates/archives/src/aes_raw.rs`), for tests
 NX_DEBUG	diagnostic	`=1` (the importer, `engine/peanuts/import/nx_nca.c` `nx_err`) also prints every importer error to stderr as it is set, even ones a caller goes on from (`nximport: <message>`); unset: errors are reachable only through `nximport_last_error()`
 NX_EXIT_RECORD	path	The file the game process's native crash handler writes `state=native` to (`app/src/main/cpp/nxlaunch.c`); the launcher sets it (`ExitWatch`) and reads the file after the run
-NX_SHA_PORTABLE	test	`1` makes the importer use its portable SHA-256 code instead of the CPU's SHA instructions (`engine/peanuts/import/nx_crypto.c`), for tests
+NX_SHA_PORTABLE	test	`1` makes the importer use its portable SHA-256 code instead of the CPU's SHA instructions (`crates/rt-host/src/nx_sha256.rs`), for tests
 PN_AMIIBO	switch	`1` (read at the start; the launcher sets it for a game the player turned amiibo on for, `dev.peanuts.amiibo.AmiiboSwitch`) the game's nfc and nfp calls go to Peanuts' amiibo stand (`engine/peanuts/peanuts_amiibo.c`) instead of `hle_sdk16.c`'s
 PN_AUDIO_FOLLOW	switch	`0` / `1` / `2` (read at the start, default 1) how far the audio renderer's output follows the game's pace (`engine/peanuts/peanuts_audiosync.c`): 0 off, 1 within 1 %, 2 in full
 PN_BUILD_ID	path	`=<64 hex digits>` the running build's whole NSO build id for the companion runtime (`GameEnv.ensureBuildId`, from upstream's `DumpLayout.find`); a native module (Echoes of Wisdom's) that lists whole build ids needs it, since the host itself only knows a build by its first 8 bytes

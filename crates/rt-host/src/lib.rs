@@ -21,4 +21,6 @@ pub use rt_scheduler;
 pub use rt_texture;
 pub use rt_vk_backend;
 
+mod nx_aes;
 mod nx_lz4;
+mod nx_sha256;

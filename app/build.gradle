@@ -637,9 +637,7 @@ def nxRustAndroid = tasks.register('nxRustAndroid') {
         // the C the crates build with cc-rs (capstone-sys: the rewriter's disassembler) needs the NDK's compiler for the target too
         pb.environment().put('CC_aarch64_linux_android', cc.absolutePath)
         pb.environment().put('AR_aarch64_linux_android', ar.absolutePath)
-        // aes_armv8: the aes crate (archives, in nx-romfs and peanuts-pack) uses the CPU's AES instructions only with this flag; without it a direct NSP or XCI is decrypted in software,
-        // about 5x slower (crates/archives bench_direct)
-        pb.environment().put('CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS', '-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384 --cfg aes_armv8')
+        pb.environment().put('CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS', '-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384')
         def p = pb.redirectErrorStream(true).start()
         def outText = p.inputStream.text
         if (p.waitFor() != 0) throw new GradleException("nxRustAndroid failed:\n$outText")

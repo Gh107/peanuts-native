@@ -9,15 +9,17 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../engine/peanuts/import $
 ```
 
 That is all the native side needs: the target is `nximport` → `libnximport.so` (arm64, 16 KB page aligned, links only `log`), picked up by the
-APK like the other shared libraries in the module. The importer compiles `crates/rt-host/src/nx_lz4.rs` with Rust 1.85+ (edition 2024).
-Install the `aarch64-linux-android` target for Android or `x86_64-pc-windows-gnu` for MinGW. The host gets the same decoder from `librt_host.a`.
-The archive reader and importer share `crates/archives/src/lz4_raw.rs`. Standalone builds archive only the decoder object with the C toolchain so MinGW keeps its own CRT.
+APK like the other shared libraries in the module. The importer compiles its Rust (LZ4 blocks, AES, SHA-256) from
+`crates/rt-host/src/importer.rs` with a bare rustc, 1.85+ (edition 2024). Install the `aarch64-linux-android` target for Android or `x86_64-pc-windows-gnu`
+for MinGW. The host gets the same modules from `librt_host.a`. The archive reader and importer share `crates/archives/src/lz4_raw.rs` and `aes_raw.rs`.
+Standalone builds archive only the one object with the C toolchain so MinGW keeps its own CRT. So these modules use only `core` and must hold no code that can
+panic: either is an undefined symbol at link time. Crates (`aes`, `sha2`) are out of reach there; a cargo static library would bring `std` and, on Windows, a second CRT.
 
 ## app/host/CMakeLists.txt (the reader inside the host library, 2026-11-15)
 
 The host reads a game's RomFS straight from its dumps at run time (`DM_ROMFS=nsp:...`, `engine/peanuts/peanuts_nsp.c`, `peanuts-docs/development/NSP-DIRECT.md`). For that
-`nx_nca.c` and `nx_crypto.c` are also compiled into `libnxhost.so` (the `NSP_C` list, with `DM_NSP_DIRECT` in the
-host's definitions). Nothing of `nximport.c` (the `.nup` writer), `nx_zip.c` or the JNI goes there, and `libnximport.so` is unchanged. The host's copy is hidden
+`nx_nca.c` is also compiled into `libnxhost.so` (the `NSP_C` list, with `DM_NSP_DIRECT` in the
+host's definitions), and its AES, SHA-256 and LZ4 come from `librt_host.a`. Nothing of `nximport.c` (the `.nup` writer), `nx_zip.c` or the JNI goes there, and `libnximport.so` is unchanged. The host's copy is hidden
 by its version script, so the two libraries do not meet. What the run-time reader uses of the internals: `nximport_keys`, `nx_container_open_rt` (by descriptor,
 no read-ahead hint), `nx_container_titles`, `nx_nca_open`, `nx_nca_set_base`, `nx_sec_share` (the shared, locked cache of decoded LZ4 entries),
 `nx_romfs_tree`, `nx_pfs0_tree`, `nx_sec_read_tc`. A new source file the reader needs must be added to `NSP_C` as well as to `NXIMPORT_SOURCES`.
