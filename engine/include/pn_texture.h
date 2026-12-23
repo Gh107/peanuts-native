@@ -51,6 +51,12 @@
 #define PN_TEX_LINGERING 32
 
 /**
+ * More of them for the frame that used them alone: a game that ends all its targets in the middle of a frame still draws
+ * with them. Room for so many in all, while they are under so many bytes together.
+ */
+#define PN_TEX_LINGERING_NOW 256
+
+/**
  * Large images watched for others over their storage.
  */
 #define PN_TEX_LARGE 64
@@ -1459,7 +1465,7 @@ typedef struct PnTexCache {
     /**
      * Images the GPU drew, kept past their last texture object.
      */
-    struct vka_img *lingering[PN_TEX_LINGERING];
+    struct vka_img *lingering[PN_TEX_LINGERING_NOW];
     int32_t n_lingering;
     struct vka_img *large[PN_TEX_LARGE];
     int32_t n_large;

@@ -486,7 +486,7 @@ pub unsafe extern "C" fn pn_vkb_tex_end(
         ) != 0
         {
             t.linger_prune(c);
-            if let Some(oldest) = (*c).linger_room() {
+            if let Some(oldest) = (*c).linger_room(frame) {
                 t.unref(c, oldest);
             }
             (*c).linger(im, frame);
