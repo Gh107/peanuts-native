@@ -16,6 +16,7 @@ use crate::texture::{PnVkbTexHost, replay};
 use chain::{Chain, MAX_GENERATED, descriptor};
 use kernels::Kernels;
 use rt_framegen::dxbc::Binding;
+use rt_framegen::read_lsfg4;
 use rt_texture::image::PnTexImg;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr::null;
@@ -228,7 +229,7 @@ fn open() -> Result<(Gpu, &'static Kernels), String> {
         unsafe { (vk.format_properties)(dev.physical, format, &mut p) }
         if p.optimal & NEEDS != NEEDS {
             return Err(format!(
-                "the GPU has no filtered storage images of {name} (LSFG 4)"
+                "the GPU lacks filtered storage images of {name} (LSFG 4)"
             ));
         }
     }
@@ -236,7 +237,9 @@ fn open() -> Result<(Gpu, &'static Kernels), String> {
         "no Lossless.dll (the launcher looks in Documents/Emulation/bios, Switch2 and the app's files; or pick it there)",
     )?;
     let path = dll.to_string_lossy();
+    let start = std::time::Instant::now();
     let data = std::fs::read(&*path).map_err(|e| format!("{path}: {e}"))?;
+    let programs = read_lsfg4(&data).map_err(|s| format!("{path}: {}", s.text()))?;
 
     // LINEAR everywhere; VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER (black, no alpha), CLAMP_TO_EDGE
     let mut samplers = [0; 2];
@@ -261,8 +264,7 @@ fn open() -> Result<(Gpu, &'static Kernels), String> {
         uniform_align: own.uniform_align,
         timestamp_ns: own.timestamp_ns,
     };
-    let start = std::time::Instant::now();
-    let kernels = Kernels::new(gpu, &own, &data).map_err(|e| format!("{path}: {e}"))?;
+    let kernels = Kernels::new(gpu, &own, &programs)?;
     gpu.log(format!(
         "frame generation: LSFG 4 from {path}, {} bits, read and translated in {:.0} ms; the driver makes its pipelines now",
         if own.halves { 16 } else { 32 },

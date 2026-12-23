@@ -5,7 +5,7 @@
 
 use super::{Gpu, PnVkbFgDevice};
 use rt_framegen::dxbc::{Binding, BindingKind, tokens, translate};
-use rt_framegen::{PN_LSFG4_FIRST, PN_LSFG4_PROGRAMS, read_lsfg4};
+use rt_framegen::{PN_LSFG4_FIRST, PN_LSFG4_PROGRAMS};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 const MAKING: u8 = 0;
@@ -45,10 +45,12 @@ impl Kernels {
         self.state.load(Ordering::Acquire) == FAILED
     }
 
-    /// Reads and translates the programs in `dll` and starts to make their pipelines; or why this DLL or this device
-    /// cannot do it.
-    pub fn new(gpu: Gpu, dev: &PnVkbFgDevice, dll: &[u8]) -> Result<&'static Kernels, String> {
-        let programs = read_lsfg4(dll).map_err(|s| s.text().to_string())?;
+    /// Translates `programs`, those of LSFG 4, and starts to make their pipelines; or why this device cannot do it.
+    pub fn new(
+        gpu: Gpu,
+        dev: &PnVkbFgDevice,
+        programs: &[&[u8]],
+    ) -> Result<&'static Kernels, String> {
         let mut all = Vec::with_capacity(PN_LSFG4_PROGRAMS);
         let mut code = Vec::with_capacity(PN_LSFG4_PROGRAMS);
         for (id, program) in (PN_LSFG4_FIRST..).zip(programs) {
@@ -63,7 +65,9 @@ impl Kernels {
                 ("storage images", images.count() as u32, dev.storage_images),
             ] {
                 if needs > has {
-                    return Err(format!("LSFG 4 needs {needs} {what}, the GPU has {has}"));
+                    return Err(format!(
+                        "the GPU lacks {what} (LSFG 4 needs {needs}, it has {has})"
+                    ));
                 }
             }
             let layouts = gpu.layouts(&s.bindings);
