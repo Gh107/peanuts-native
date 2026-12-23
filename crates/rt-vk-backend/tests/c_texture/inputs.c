@@ -364,10 +364,22 @@ static void padded_blocks(void) {
     if (memcmp(a, b, W * H * 4)) { fprintf(stderr, "linear blocks without a stride are decoded from other rows than with the layout's\n"); abort(); }
     free(a), free(b);
 }
+// A linear volume: its layout has room for the first slice alone, the others are zeros and not what an earlier upload left
+static void volume_slices(void) {
+    enum { W = 16, H = 8, D = 3 };
+    uint8_t mem[W * H * 4];
+    memset(mem, 0x33, sizeof mem);
+    nvn_texdesc d = {.target = NVN_TEXTURE_TARGET_3D, .format = NVN_FORMAT_RGBA8, .flags = NVN_TEXTURE_FLAGS_LINEAR, .width = W, .height = H, .depth = D, .levels = 1};
+    vka_fmt f = {.vk = VK_FORMAT_R8G8B8A8_UNORM, .view = VK_FORMAT_R8G8B8A8_UNORM, .bpb = 4, .bw = 1, .bh = 1};
+    uint8_t *got = uploaded(&d, mem, f);
+    for (size_t i = 0; i < W * H * 4 * D; i++) if (got[i] != (i < sizeof mem ? 0x33 : 0)) { fprintf(stderr, "byte %zu of a linear volume is %#x\n", i, got[i]); abort(); }
+    free(got);
+}
 static void since_the_sums(void) {
     cpu_write_back();
     VkCommandBuffer cb = (VkCommandBuffer)0x40;
     padded_blocks();
+    volume_slices();
     uint32_t held = 0, bare = 0;
     atomic_store(&live.mem_shadow, 1), atomic_store(&live.view_learn, 0);   // (what is learned goes into the run's file)
     uint64_t differences = pn_mem_sh_stats(NULL);
@@ -526,7 +538,7 @@ static void upload(void) {
     uint32_t kind = below(9);
     if (kind == 0 && t.d.target != 10) {
         t.d.flags = below(2) ? NVN_TEXTURE_FLAGS_LINEAR : NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET;
-        if (below(3) || t.d.target == 2) t.d.levels = 1, t.d.target = 1, t.d.depth = 1;   // (of a linear volume only the first slice is filled, the others hold anything)
+        if (below(3) || t.d.target == 2) t.d.levels = 1, t.d.target = 1, t.d.depth = 1;   // (of a linear volume the C filled only the first slice, the others held anything: volume_slices)
     }
     int in_pages = kind > 4 && t.d.target != 10;
     if (in_pages && below(3)) t.d.flags |= NVN_TEXTURE_FLAGS_SPARSE;

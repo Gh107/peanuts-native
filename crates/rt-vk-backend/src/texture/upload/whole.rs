@@ -99,8 +99,13 @@ impl Tex {
                     s.ptr
                 };
                 if by_rows {
-                    // SAFETY: the storage has the rows, and `to` room for them.
-                    unsafe { copy_rows(t.mem, row, to, stored.pitch, 0..stored.down) };
+                    // the layout has room for one slice of a linear volume: the others are zeros
+                    let slice = stored.pitch * stored.down as usize;
+                    // SAFETY: the storage has the rows, and `to` room for `z` slices of them.
+                    unsafe {
+                        copy_rows(t.mem, row, to, stored.pitch, 0..stored.down);
+                        to.add(slice).write_bytes(0, slice * (shape.z as usize - 1));
+                    }
                 } else {
                     let all = Rows {
                         level: tiled_level(d, &t.L, level + im.base, layer),
