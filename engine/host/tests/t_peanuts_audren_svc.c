@@ -1,6 +1,7 @@
 // the audio renderer service of an SDK with no renderer of its own (hle_audren_svc.c, with hle_sf.c), without a guest:
 //   - the mixer: a PCM16 voice through two submixes (mix 2 -> mix 1 -> the final mix 0) to the device sink: the submixes are added deepest first, so the voice
 //     reaches the output through both volume matrices; a voice whose channel count is absurd (0x80000000) plays silence and does not divide by zero;
+//   - an update's effects: one in use answers 3, one switched off 4 (the SDK lets the game remove it), a free slot 0, and the voices' and sinks' sections around them keep their places;
 //   - a renderer opened on a plain session lives on the host session it moves to the client (sf_session_slot), answers there, and closes with it (its thread joined).
 // make GAME=<id> peanuts-audren-svc (x86 Linux, built as if for Android arm64 like the other peanuts tests)
 #include "../hle.h"
@@ -34,6 +35,18 @@ static void mix_set(rmix *m, int32_t id, int32_t dest, uint32_t nbuf, uint32_t o
     memset(m, 0, sizeof *m); m->use = 1; m->id = id; m->dest = dest; m->nbuf = nbuf; m->off = off; m->vol = vol;
 }
 
+// One update with a voice, effects and a sink: fills the output, returns the service's result
+static Result update_effects(ren_t *r, const uint8_t (*eff)[IN_EFFECT], unsigned ne, uint8_t *ob, size_t osz) {
+    static uint8_t ib[0x40 + IN_VOICE + 8 * IN_EFFECT + IN_SINK];
+    memset(ib, 0, sizeof ib); memset(ob, 0xee, osz);
+    uint32_t h[16] = {0}; h[3] = IN_VOICE; h[5] = ne * IN_EFFECT; h[7] = IN_SINK; memcpy(ib, h, sizeof h);
+    memcpy(ib + 0x40 + IN_VOICE, eff, ne * IN_EFFECT);
+    sf_req q; memset(&q, 0, sizeof q);
+    q.na = q.nb = 1; q.a[0].addr = (uint64_t)(uintptr_t)ib; q.a[0].size = 0x40 + IN_VOICE + ne * IN_EFFECT + IN_SINK;
+    q.b[0].addr = (uint64_t)(uintptr_t)ob; q.b[0].size = osz;
+    return request_update(r, &q);
+}
+
 int main(void) {
     // ---- the mixer, on a renderer set up by hand ----
     ren_t *r = ren_new(0, 9, 1);
@@ -61,6 +74,24 @@ int main(void) {
     s->nch = 0x80000000u;
     n = render_frame(r, out);
     CHECK(n == 240, "a voice with channel count 0x80000000 renders a frame");
+    // ---- the effects' states in an update's output ----
+    pthread_mutex_init(&r->mu, NULL);
+    uint8_t eff[4][IN_EFFECT], ob[0x40 + 0x10 + 4 * 0x10 + 0x20 + OUT_PERF + OUT_BEHAVIOR];
+    const uint8_t *oe = ob + 0x40 + 0x10;                    // after the header and the one voice
+    memset(eff, 0, sizeof eff);
+    eff[0][0] = 2; eff[0][1] = 1; eff[0][2] = 1;             // an aux just added
+    eff[1][0] = 2; eff[1][2] = 1;                            // an aux in use
+    eff[2][0] = 5;                                           // a reverb switched off
+    atomic_store(&r->started, 1);
+    CHECK(update_effects(r, eff, 4, ob, sizeof ob) == RES_OK, "an update with effects");
+    CHECK(oe[0] == 3 && oe[0x10] == 3, "a new effect and one in use answer 3");
+    CHECK(oe[0x20] == 4, "an effect switched off answers 4: the game may remove it");
+    CHECK(oe[0x30] == 0, "a free slot answers 0");
+    CHECK(ob[0x40] == 0 && oe[0x40] == 0 && oe[1] == 0 && oe[0x21] == 0, "nothing but the state byte is written");
+    eff[1][2] = 0;                                           // SetAuxEnabled(false)
+    CHECK(update_effects(r, eff, 4, ob, sizeof ob) == RES_OK && oe[0x10] == 4, "an effect answers 4 in the update after it is switched off");
+    atomic_store(&r->started, 0);
+    pthread_mutex_destroy(&r->mu);
     free(r->v); free(r->res); r->v = NULL; r->res = NULL; r->used = 0;
 
     // ---- a renderer opened on a plain session: it lives on the session it moves to the client ----

@@ -20,16 +20,17 @@
 //   mix 0x930 (a copy of the SDK's MixInfo): +0 volume, +4 rate, +8 buffer count, +0xc in use, +0x10 id (the final mix 0), +0x24 24 × 24 volumes (source buffer × 0x60 + destination ×
 //     4), +0x924 destination mix id; there is no buffer offset in it: a mix's first buffer is the sum of the buffer counts of the mixes before it (the final mix first);
 //   sink 0x140 (SinkInfo::StoreInParameter, sdk+0x15d4f8): +0 type (1 device), +1 in use, +0x20 name, +0x120 input count (at most 6), +0x124 input buffer indices of the final mix;
-//   effect 0xc0 (the game uses none; ignored).
+//   effect 0xc0 (EffectManager::UpdateEffectsInParameter, SDK 1.6.0 sdk+0x15c4a0, a copy of the SDK's EffectInfo): +0 type (0 a free slot), +1 new, +2 enabled. Not mixed, but its state is answered.
 // Output header +4 behavior (0xb0), +8 memory pools (0x10 each: +0 state), +0xc voices (0x10 each: u64 played samples, u32 wave buffers consumed, u32 drops), +0x14 effects (0x10
-// each), +0x1c sinks (0x20 each), +0x20 performance (0x10), +0x3c total, which must equal the client's output buffer (sdk+0x161b30); the sections follow in the order memory pools,
+// each: u8 state), +0x1c sinks (0x20 each), +0x20 performance (0x10), +0x3c total, which must equal the client's output buffer (sdk+0x161b30); the sections follow in the order memory pools,
 // voices, effects, sinks, performance, behavior (MemoryPoolManager / VoiceInfoManager / EffectManager / SinkManager / PerformanceBufferManager / BehaviorManager UpdateOutStatus).
-// A memory pool asked to attach (4) is attached (5), one asked to detach (2) detached (3).
+// A memory pool asked to attach (4) is attached (5), one asked to detach (2) detached (3). An effect in use is 3, one switched off 4: the SDK's Is…Removable (all five types) say yes only for an
+// effect that is switched off with state 1 (never sent) or 4, and a game waits for that before it releases the effect's voices (effect_state).
 // Rendering (render_frame): the voices' PCM16 or DSP-ADPCM wave buffers are decoded and resampled (linear, voice rate / renderer rate × pitch), run through the voice's two biquad filters, scaled by the voice volume and each
 // channel resource's destination volumes, added into the destination mix's buffers; the submixes are added into their destinations through their volume matrices, and the sink's
 // input buffers of the final mix are downmixed to stereo (L = FL + 0.707 FC + 0.707 BL, R = FR + 0.707 FC + 0.707 BR, no LFE) and clamped to PCM16. The voices' played samples and
 // consumed wave buffers come from this rendering, so the game's GetReleasedWaveBuffer and played sample counts move as on a console; a stopped voice gives back all its buffers.
-// Open: effects, splitters and the performance buffer are ignored; a renderer rate other than 48000 is only
+// Open: effects are not mixed, splitters and the performance buffer are ignored; a renderer rate other than 48000 is only
 // linearly resampled per block (peanuts-docs/reference/audio.md "An SDK with no renderer of its own")
 #include "hle.h"
 #include <math.h>
@@ -353,6 +354,10 @@ static void voice_update(ren_t *r, int i, const uint8_t *vin, uint8_t *out) {
     memcpy(out, &s->played, 8); memcpy(out + 8, &s->consumed, 4); memset(out + 12, 0, 4);
 }
 
+static uint8_t effect_state(const uint8_t *e, int started) {   // an effect's state in the output: 0 a free slot, 3 in use, 4 off (it may be removed)
+    if (!e[0]) return 0;
+    return e[1] || (e[2] && started) ? 3 : 4;   // a new effect is in use until an update no longer says new
+}
 static Result request_update(ren_t *r, sf_req *q) {
     sf_buf in = q->na ? q->a[0] : q->x[0], out = q->nb ? q->b[0] : q->c[0];
     if (!in.addr || in.size < 0x40 || !out.addr || out.size < 0x40) { LOG("[RED] audren: RequestUpdate without its buffers (in %#llx+%#llx, out %#llx+%#llx; A %d B %d X %d C %d)",
@@ -360,7 +365,7 @@ static Result request_update(ren_t *r, sf_req *q) {
     const uint8_t *ib = (const uint8_t *)(uintptr_t)in.addr; uint8_t *ob = (uint8_t *)(uintptr_t)out.addr;
     uint32_t h[16]; memcpy(h, ib, sizeof h);
     uint32_t beh = h[1], pools = h[2], voices = h[3], vres = h[4], effects = h[5], mixes = h[6], sinks = h[7], perf = h[8], split = h[9];
-    size_t o_pool = 0x40 + beh, o_vres = o_pool + pools, o_voice = o_vres + vres, o_mix = o_voice + voices + effects + split, o_sink = o_mix + mixes,
+    size_t o_pool = 0x40 + beh, o_vres = o_pool + pools, o_voice = o_vres + vres, o_eff = o_voice + voices, o_mix = o_eff + effects + split, o_sink = o_mix + mixes,
            o_end = o_sink + sinks + perf;
     if (o_end > in.size) { LOG("[RED] audren: RequestUpdate input of %#llx bytes says %#zx", (unsigned long long)in.size, o_end); return RES_FAIL; }
     unsigned np = pools / IN_POOL, nvo = voices / IN_VOICE, ne = effects / IN_EFFECT, ns = sinks / IN_SINK, nres = vres / IN_VRES, nmx = mixes / IN_MIX;
@@ -383,6 +388,7 @@ static Result request_update(ren_t *r, sf_req *q) {
     }
     for (unsigned k = 0; k < nvo; k++, o += 0x10)
         if ((int)k < r->nv) voice_update(r, (int)k, ib + o_voice + k * IN_VOICE, o);
+    for (unsigned k = 0; k < ne; k++, o += 0x10) o[0] = effect_state(ib + o_eff + k * IN_EFFECT, atomic_load(&r->started));
     r->nmix = nmx > MIX_MAX ? MIX_MAX : (int)nmx;
     uint32_t off = 0;
     for (int k = 0; k < r->nmix; k++) {   // a mix's first buffer is the running sum of the buffer counts of the in-use mixes before it
@@ -403,7 +409,7 @@ static Result request_update(ren_t *r, sf_req *q) {
     if (!r->logged++) LOG("audren: first RequestUpdate: revision %.4s, %u memory pools, %u voices, %u channel resources, %u effects, %u mixes, %u sinks (%d inputs: %d %d %d %d %d %d); output %#zx of %#llx bytes; %llu frames since the start",
         (const char *)ib, np, nvo, nres, ne, nmx, ns, r->sink_n, r->sink_in[0], r->sink_in[1], r->sink_in[2], r->sink_in[3], r->sink_in[4], r->sink_in[5], total, (unsigned long long)out.size,
         (unsigned long long)atomic_load(&r->frames));
-    return RES_OK;   // effects, sinks, performance and behavior (no errors) stay zero
+    return RES_OK;   // sinks, performance and behavior (no errors) stay zero
 }
 
 static void put32(sf_req *q, uint32_t v) { memcpy(q->out, &v, 4); q->nout = 4; }
