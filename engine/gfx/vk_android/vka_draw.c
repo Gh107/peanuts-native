@@ -3515,7 +3515,7 @@ static VkPipeline img_retype(vka_shader *cs, const vka_layout *lay, VkPipeline p
     if (imf)
         for (int i = 0; i < g_wk.n[5]; i++) {
             if (r[i].what != VKA_R_IMG || r[i].desc != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE || r[i].binding >= 64 || r[i].elem || !r[i].tid || !(r[i].dim & (DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT))) continue;
-            if (vka_tex_id_class_rec(r[i].tid) != 0) continue;   // (an integer texture: the declared class is its own)
+            if (vka_tex_id_class_rec(r[i].tid) & ~VKA_CLASS_ONE) continue;   // (an integer texture: the declared class is its own)
             VkFormat tf; int tb = vka_tex_id_texel(r[i].tid, &tf); uint64_t bit = 1ull << r[i].binding;
             int k = imf == 1 ? (tf == VK_FORMAT_R16G16B16A16_SFLOAT ? PN_PSO_IMG_FLOAT_H4 : tf == VK_FORMAT_R16G16_SFLOAT ? PN_PSO_IMG_FLOAT_H2 : PN_PSO_IMG_FLOAT_CAST)
                              : pn_pso_img_float_rule(pn_pso_img_decl_find(&cs->idecl, r[i].binding), (uint32_t)tf, tb, cs->idecl_views);
