@@ -59,6 +59,8 @@ pub struct PnPanelGrid {
     pub before: u32,
     /// Frame generation: images in a row that were due a refresh or more later than needed.
     pub ahead: u32,
+    /// Frame generation: the chain started over at an image of this game frame.
+    pub restarted: bool,
 }
 
 /// Images in a row that may be due one refresh later than needed before the chain is pulled back:
@@ -441,7 +443,8 @@ pub unsafe extern "C" fn pn_sched_panel_grid_next_deadline(
 /// In no other case do two images get the same refresh.
 ///
 /// Sets `*late` (when non-null) to `1` if the chain missed its deadline or ran more than eight
-/// holds ahead and restarted at the first refresh the compositor can still reach. Returns `0`
+/// holds ahead and restarted at the first refresh the compositor can still reach, once per game
+/// frame however many of its images did: the caller counts game frames. Returns `0`
 /// and clears the chain without a measured refresh (`anchor` or `r` is `0`), without a period,
 /// or when `g` is null.
 ///
@@ -471,6 +474,9 @@ pub unsafe extern "C" fn pn_sched_panel_meter_next(
         *grid = PnPanelGrid::default();
         return 0;
     }
+    if grid.before == 0 {
+        grid.restarted = false;
+    }
     let whole = u64::from(hold_impl(period_ns, r));
     let step = if whole != 0 {
         whole.saturating_mul(r)
@@ -487,8 +493,9 @@ pub unsafe extern "C" fn pn_sched_panel_meter_next(
     if t < first || t > first.saturating_add(step.saturating_mul(8)) {
         if !late.is_null() {
             // SAFETY: caller guarantees `late` is valid and writable when non-null.
-            unsafe { *late = i32::from(grid.last != 0) };
+            unsafe { *late = i32::from(grid.last != 0 && !grid.restarted) };
         }
+        grid.restarted |= grid.last != 0;
         t = first;
         ideal = first;
     }

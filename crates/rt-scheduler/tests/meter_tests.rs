@@ -264,3 +264,20 @@ fn a_chain_far_ahead_restarts_and_bad_input_clears_it() {
         );
     }
 }
+
+#[test]
+fn a_chain_that_starts_over_counts_once_per_game_frame() {
+    let (r, mut g) = (8_325_000, PnPanelGrid::default());
+    assert!(!meter(&mut g, r, r, ANCHOR + 1, 0).1);
+    // Every image of the next two game frames reaches the queue too late for its refresh
+    for frame in 1..3 {
+        g.before = 0;
+        let late = [0, 1, 2].map(|i| meter(&mut g, r, r, ANCHOR + (frame * 30 + i * 5) * r, 0).1);
+        assert_eq!(late, [true, false, false]);
+    }
+    // Only the second image of this one does
+    g.before = 0;
+    let now = g.last;
+    assert!(!meter(&mut g, r, r, now, 0).1);
+    assert!(meter(&mut g, r, r, now + 5 * r, 0).1);
+}

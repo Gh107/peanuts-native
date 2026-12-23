@@ -11,6 +11,10 @@
 //! state began with a loading stall: every image was shown five refreshes late, one every second
 //! refresh, so a 60 fps game stayed at 30 fps. An empty queue did not end it (pauses of about 65 ms
 //! left it as it was); two stalls of about 200 ms did.
+//!
+//! A slow GPU makes images late too, and neither the lead nor a pause helps against that. Android's
+//! `earliestPresentTime` less `presentMargin` is when an image could first have been shown: the end of
+//! its GPU work and the compositor's own time. From the queueing to there is the lead it needed.
 
 /// Images whose present times are waited for.
 pub const PN_METER_PENDING: usize = 16;
@@ -24,9 +28,15 @@ const RUN_FIRST: u32 = 120;
 const RUN_MAX: u32 = RUN_FIRST << 7;
 /// A present time that never came for an image this old says nothing (a new swapchain).
 const STALE_NS: u64 = 500_000_000;
+/// A late image that needed more than the display's figure is a spike of the GPU's work: for this
+/// long, late images say nothing about the lead, those that waited behind it neither. A GPU that
+/// stays slow needs all the lead there is, so later ones count, until none came for `SPIKE_GAP_NS`.
+const SPIKE_NS: u64 = 100_000_000;
+const SPIKE_GAP_NS: u64 = 1_000_000_000;
 
-/// Images in a row shown two refreshes or more late that mean a display at half its rate, not a
-/// missed deadline: about a second at the 60 images a second it then shows.
+/// Images in a row that mean a display at half its rate, not a missed deadline: shown more than two
+/// refreshes late, two refreshes after the image before, and ready for the refresh in between.
+/// About a second at the 60 images a second it then shows.
 const HALF_IMAGES: u32 = 60;
 /// The pause that ends it, and the least time to the next one, which doubles with each. It is a
 /// visible hitch: after `PAUSES_MAX` of them without `PAUSE_WORKED` images on time none follows.
@@ -42,6 +52,8 @@ pub struct PnMeterImage {
     pub desired: u64,
     /// The lead it was planned with.
     pub lead: u64,
+    /// When it was queued.
+    pub queued: u64,
 }
 
 /// The learned lead. All zero is a valid start.
@@ -56,7 +68,12 @@ pub struct PnMeterLead {
     /// Images on time in a row, and how many the next step down takes.
     pub good: u32,
     pub run: u32,
-    /// Images in a row shown two refreshes or more late.
+    /// The first and the last image of the GPU's present spike, by their desired times.
+    pub spike_from: u64,
+    pub spike_last: u64,
+    /// The newest actual present time.
+    pub shown: u64,
+    /// Images in a row shown as by a display at half its rate.
     pub behind: u32,
     /// Pauses so far, the present time before which none follows, and the images on time since.
     pub pauses: u32,
@@ -67,6 +84,18 @@ pub struct PnMeterLead {
 }
 
 impl PnMeterLead {
+    /// Whether a late or dropped image is one of a spike of the GPU's work. `ready` is when it could
+    /// first have been shown, `None` when the driver did not tell.
+    fn spike(&mut self, image: PnMeterImage, ready: Option<u64>) -> bool {
+        if ready.is_some_and(|t| t.saturating_sub(image.queued) > self.reported) {
+            if image.desired.saturating_sub(self.spike_last) > SPIKE_GAP_NS {
+                self.spike_from = image.desired;
+            }
+            self.spike_last = image.desired;
+        }
+        self.spike_from != 0 && image.desired.saturating_sub(self.spike_from) < SPIKE_NS
+    }
+
     fn verdict(&mut self, image: PnMeterImage, on_time: bool) {
         if on_time {
             self.good = self.good.saturating_add(1);
@@ -114,12 +143,12 @@ pub unsafe extern "C" fn pn_sched_meter_lead(l: *mut PnMeterLead, reported: u64,
     l.lead
 }
 
-/// Note an image about to be queued with the desired present time `desired`.
+/// Note an image about to be queued at `now` with the desired present time `desired`.
 ///
 /// # Safety
 /// `l` must be null or point to a valid, writable [`PnMeterLead`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_sched_meter_queued(l: *mut PnMeterLead, desired: u64) {
+pub unsafe extern "C" fn pn_sched_meter_queued(l: *mut PnMeterLead, desired: u64, now: u64) {
     // SAFETY: caller guarantees `l` is valid and writable when non-null.
     let Some(l) = (unsafe { l.as_mut() }) else {
         return;
@@ -132,12 +161,15 @@ pub unsafe extern "C" fn pn_sched_meter_queued(l: *mut PnMeterLead, desired: u64
     l.pending[n] = PnMeterImage {
         desired,
         lead: l.lead,
+        queued: now,
     };
     l.count = n as u32 + 1;
 }
 
-/// Take the actual present time of the image queued with `desired`. Present times come in the
-/// order of the images, so one queued before it without a present time was dropped.
+/// Take the actual present time of the image queued with `desired`, with the driver's
+/// `earliestPresentTime` and `presentMargin` (negative as two's complement). Present times come in
+/// the order of the images, so one queued before it without a present time was dropped. An `actual`
+/// of `0` is a time Android could not tell and says nothing.
 ///
 /// Returns how long, in ns, the caller pauses before it queues the next image, to end a display at
 /// half its rate; `0` almost always.
@@ -149,12 +181,25 @@ pub unsafe extern "C" fn pn_sched_meter_shown(
     l: *mut PnMeterLead,
     desired: u64,
     actual: u64,
+    earliest: u64,
+    margin: u64,
 ) -> u64 {
     // SAFETY: caller guarantees `l` is valid and writable when non-null.
     let Some(l) = (unsafe { l.as_mut() }) else {
         return 0;
     };
     let n = (l.count as usize).min(PN_METER_PENDING);
+    if actual == 0 {
+        if let Some(i) = l.pending[..n].iter().position(|i| i.desired == desired) {
+            l.pending.copy_within(i + 1..n, i);
+            l.count = n as u32 - 1;
+        }
+        return 0;
+    }
+    let ready = (earliest != 0 && (earliest != actual || margin != 0))
+        .then(|| earliest.wrapping_sub(margin));
+    let apart = actual.saturating_sub(l.shown);
+    l.shown = actual;
     let done = l.pending[..n]
         .iter()
         .take_while(|i| i.desired <= desired)
@@ -168,10 +213,12 @@ pub unsafe extern "C" fn pn_sched_meter_shown(
     for image in &pending[..done] {
         if image.desired == desired {
             known = true;
-            if !behind {
-                l.verdict(*image, late <= l.refresh);
+            let on_time = late <= l.refresh;
+            if !behind && (on_time || !l.spike(*image, ready)) {
+                l.verdict(*image, on_time);
             }
-        } else if !behind && desired - image.desired < STALE_NS {
+        } else if !behind && desired - image.desired < STALE_NS && !l.spike(*image, ready) {
+            // The GPU works in order: a dropped image was ready no later than the one shown next
             l.verdict(*image, false);
         }
     }
@@ -189,6 +236,13 @@ pub unsafe extern "C" fn pn_sched_meter_shown(
         return 0;
     }
     l.steady = 0;
+    // A GPU that holds the images back also shows them late, but each one as soon as it is ready
+    let skipped = apart.abs_diff(l.refresh.saturating_mul(2)) <= l.refresh / 2
+        && ready.is_some_and(|t| t.saturating_add(l.refresh) <= actual);
+    if !skipped {
+        l.behind = 0;
+        return 0;
+    }
     l.behind = l.behind.saturating_add(1);
     if l.behind < HALF_IMAGES || actual < l.pause_after || l.pauses >= PAUSES_MAX {
         return 0;
