@@ -3,6 +3,7 @@
 // What vka_pso.c uses of the replay beyond rt-pso/tests/c_shader/stubs.c (generate.py): a driver that notes every layout and pipeline with all
 // it is made from, refuses some, and keeps what it made in its pipeline caches.
 #include "vka_tf.h"
+#include <setjmp.h>
 #include <sys/stat.h>
 
 static struct PnLiveControls live;
@@ -42,20 +43,32 @@ VkRenderPass vka_rp_compat(const VkFormat *cf, uint32_t n, VkFormat df, VkFormat
     return (VkRenderPass)(uintptr_t)pass;
 }
 
-// Threads of vka_pso.c: kept until it waits or sleeps, then run one after another. The saving thread only waits for work, which nothing here gives it
-static struct { void *(*f)(void *); void *p; } threads[8];
+// Threads of vka_pso.c: kept until it waits or sleeps, then run one after another, each until it has nothing left to do; a thread that sleeps lets the others run meanwhile.
+// The saving thread only waits for work, which nothing here gives it
+static struct { void *(*f)(void *); void *p; int active; } threads[16];
 static int nthreads;
+static jmp_buf *idle;   // where the thread that runs now stops, NULL in the main thread
 static int later(pthread_t *t, void *(*f)(void *), void *p, const char *name) {
     *t = 0;
-    if (strcmp(name, "saver_main")) { threads[nthreads].f = f; threads[nthreads++].p = p; }
+    if (strcmp(name, "saver_main")) { threads[nthreads].active = 0; threads[nthreads].f = f; threads[nthreads++].p = p; }
     return 0;
 }
 static int run_threads(void) {
-    static int running;
-    if (running) return 0;
-    running = 1;
-    for (int i = 0; i < nthreads; i++) threads[i].f(threads[i].p);
-    nthreads = running = 0;
+    jmp_buf *volatile outer = idle;
+    for (volatile int i = 0; i < nthreads; i++) {
+        jmp_buf here;
+        if (threads[i].active || !threads[i].f) continue;
+        threads[i].active = 1; idle = &here;
+        if (!setjmp(here)) { threads[i].f(threads[i].p); threads[i].f = NULL; }   // it is done
+        threads[i].active = 0; idle = outer;
+    }
+    return 0;
+}
+static int waits(pthread_mutex_t *m, const char *what) {
+    pthread_mutex_unlock(m);
+    if (idle && strcmp(what, "&g_busy_cv") && strcmp(what, "&g_lib_cv")) longjmp(*idle, 1);   // for work: it begins again when there is some
+    run_threads();
+    pthread_mutex_lock(m);
     return 0;
 }
 static void VKAPI_CALL device_properties(VkPhysicalDevice d, VkPhysicalDeviceProperties2 *p) {
@@ -155,7 +168,11 @@ static void put_next(const void *next) {   // the structures chained to a create
             const VkPipelineVertexInputDivisorStateCreateInfo *v = (const void *)s;
             put(v->pVertexBindingDivisors, v->vertexBindingDivisorCount * sizeof *v->pVertexBindingDivisors);
         } else if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_DOMAIN_ORIGIN_STATE_CREATE_INFO) put64(((const VkPipelineTessellationDomainOriginStateCreateInfo *)s)->domainOrigin);
-        else if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO) put64(((const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo *)s)->requiredSubgroupSize);
+        else if (s->sType == VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT) put64(((const VkGraphicsPipelineLibraryCreateInfoEXT *)s)->flags);
+        else if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR) {
+            const VkPipelineLibraryCreateInfoKHR *l = (const void *)s;
+            put(l->pLibraries, l->libraryCount * sizeof *l->pLibraries);
+        } else if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO) put64(((const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo *)s)->requiredSubgroupSize);
     }
 }
 static void put_stage(const VkPipelineShaderStageCreateInfo *s) {
@@ -192,6 +209,25 @@ static uint64_t graphics_sum(const VkGraphicsPipelineCreateInfo *g) {
     sum = was;
     return what;
 }
+static int deadly, refuses_pre;   // the driver ends the process on some shaders; it refuses every pre-rasterization library, or 2: every one with dynamic rendering's structure
+static uint32_t at_, run_;
+static void meets(const VkPipelineShaderStageCreateInfo *s, uint32_t n, VkFlags flags) {
+    if (!deadly || (flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT)) return;
+    for (uint32_t i = 0; i < n; i++) if (module_words[(uintptr_t)s[i].module % 4096] % 23 == 5) {
+        said("the driver ends the process in module %llu", (unsigned long long)(uintptr_t)s[i].module);
+        printf("%u.%d %lu %016llx\n", at_, run_, events, (unsigned long long)sum);
+        fflush(stdout);
+        _exit(0);
+    }
+}
+static int refused_part(const VkGraphicsPipelineCreateInfo *ci) {
+    int pre = 0, rendering = 0;
+    for (const VkBaseInStructure *s = ci->pNext; s; s = s->pNext) {
+        if (s->sType == VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT) pre = ((const VkGraphicsPipelineLibraryCreateInfoEXT *)s)->flags == VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT;
+        if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO) rendering = 1;
+    }
+    return pre && (refuses_pre == 1 || (refuses_pre == 2 && rendering));
+}
 static VkResult made(const char *kind, uint64_t what, VkPipelineCache pc, VkFlags flags, const void *next, VkPipeline *out) {
     uint64_t h = 0;
     int only = (flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0, had = in_cache((cache *)pc, what, !only);
@@ -206,10 +242,13 @@ static VkResult made(const char *kind, uint64_t what, VkPipelineCache pc, VkFlag
 }
 static VkResult VKAPI_CALL make_graphics(VkDevice d, VkPipelineCache pc, uint32_t n, const VkGraphicsPipelineCreateInfo *ci, const VkAllocationCallbacks *a, VkPipeline *out) {
     (void)d; (void)n; (void)a;
+    meets(ci->pStages, ci->stageCount, ci->flags);
+    if (refused_part(ci)) { *out = VK_NULL_HANDLE; said("graphics part %016llx flags %#x refused", (unsigned long long)graphics_sum(ci), ci->flags); return VK_ERROR_UNKNOWN; }
     return made("graphics", graphics_sum(ci), pc, ci->flags, ci->pNext, out);
 }
 static VkResult VKAPI_CALL make_compute(VkDevice d, VkPipelineCache pc, uint32_t n, const VkComputePipelineCreateInfo *ci, const VkAllocationCallbacks *a, VkPipeline *out) {
     (void)d; (void)n; (void)a;
+    meets(&ci->stage, 1, ci->flags);
     uint64_t was = sum;
     sum = 0xcbf29ce484222325;
     put_next(ci->pNext); put_stage(&ci->stage); put64((uint64_t)(uintptr_t)ci->layout);

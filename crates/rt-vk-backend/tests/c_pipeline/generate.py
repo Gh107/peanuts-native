@@ -28,11 +28,11 @@ def pipelines(tree: Path, tmp: Path) -> str:
     both = sorted(ours & theirs - {'if'})
     parts = (SHADERS / 'stubs.c', tmp / 'vk/vka_shader.c', SHADERS / 'inputs.c', HERE / 'stubs.c')
     # Its threads run where it waits for them or sleeps, one after another (stubs.c)
-    threads = {'pthread_create(t, a, f, p)': 'later(t, f, p, #f)', 'pthread_join(t, r)': 'run_threads()', 'pthread_detach(t)': '0', 'usleep(us)': 'run_threads()'}
+    threads = {'pthread_create(t, a, f, p)': 'later(t, f, p, #f)', 'pthread_join(t, r)': 'run_threads()', 'pthread_detach(t)': '0', 'pthread_cond_wait(c, m)': 'waits(m, #c)', 'usleep(us)': 'run_threads()'}
     names = {**{n: f'pso_{n}' for n in both}, **threads}
     return '#define PIPELINES 1\n' + ''.join(f'#include "{p}"\n' for p in parts) + ''.join(f'#define {n} {o}\n' for n, o in names.items()) \
         + f'#include "{tmp / "vk/vka_pso.c"}"\n' + ''.join(f'#undef {n.split("(")[0]}\n' for n in names) + f'#include "{HERE / "inputs.c"}"\n'
 
 
 if __name__ == '__main__':
-    raise SystemExit(main(__doc__, HERE, sources=pipelines, configurations=120 + 90 + 120))
+    raise SystemExit(main(__doc__, HERE, sources=pipelines, configurations=120 + 90 + 120 + 120))

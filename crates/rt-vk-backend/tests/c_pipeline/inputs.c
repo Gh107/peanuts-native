@@ -3,7 +3,9 @@
 // The devices, switches and draws the harness makes pipelines for (generate.py). Every configuration runs in processes of its own, again over the
 // files the run before left: the first ones twice, the next ones three times, shorter, with the files or the shader library changed in between,
 // and the last ones with the pipelines of the lists made ahead and what the runs before used (Smoother next start), some of it damaged or of
-// another driver. Nothing here is asynchronous: what several threads do has no one order to compare.
+// another driver. The ones after those link their pipelines from parts (VK_EXT_graphics_pipeline_library), some on the asynchronous threads, over a driver that ends
+// the process on some shaders, so that the runs after leave those out. The threads run one after another where the replay waits (stubs.c): what they do at once has
+// no one order to compare.
 static int keep_pct = 50;
 static uint64_t by_stage[8][1024];
 static uint32_t nstage[8];
@@ -72,7 +74,8 @@ static void said_layout(const char *what, int ok, const vka_layout *l) {
 }
 static void said_files(const char *dir) {
     static const char *const names[] = {"own.bin", "own.bin.lib", "own.bin.keys", "vk_pipelines.bin", "vk_pipelines.bin.lib", "vk_pipelines-fp0.bin.tmp", "vk_pipelines-fp0.bin.lib.tmp", "vk_pipelines-fp0.bin", "vk_pipelines-fp0.bin.lib", "vk_pipelines-turnip-fp0.bin", "vk_pipelines-turnip-fp0.bin.lib", "vk_pipelines.keys", "vk_pipelines.keys.system.hot", "vk_pipelines.keys.system.tf",
-        "vk_pipelines.keys.turnip.hot", "vk_pipelines.keys.turnip.tf"};
+        "vk_pipelines.keys.turnip.hot", "vk_pipelines.keys.turnip.tf", "vk_pipelines-fp0.bin.parts", "vk_pipelines-fp0.bin.parts.done", "vk_pipelines-fp0.bin.parts.delta",
+        "vk_pipelines.keys.programs2"};
     for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
         char path[256];
         snprintf(path, sizeof path, "%s/%s", dir, names[i]);
@@ -159,6 +162,18 @@ static vka_shader *capturing(vka_shader *s) {   // a vertex shader's capture var
     vka_shader *v = s ? vka_tf_learned(s, &l) : NULL;
     return v ? v : s;
 }
+// Pipelines linked from parts
+static void linking(uint32_t at) {
+    str_tag = NULL; V.gpl = V.cache_ctl = 1; V.xfb = 0; classic = one_in(4); guest_fp = 0; tick = 0;   // (no time passes: how often the clock is read is no event)
+    cfg.pso.pcache_disabled = false; cfg.pso.pso_async = (int)below(3); cfg.pso.cs_lane = (int)below(3); cfg.pso.pso_link_now = !one_in(4); cfg.pso.pso_prep_guard = !one_in(6);
+    str_prewarm = at % 3 ? "0" : "1"; cfg.pso.prewarm = at % 3 ? 0 : 1; cfg.pso.prewarm_seed = true;
+    has_live = 1;
+    live.gpl_opt = !one_in(5); live.gpl_probe = below(2); live.gpl_giveup = (int)below(5); live.pso_slots = switched() * 2; live.cs_async = !one_in(4); live.cs_async_retype = below(2);
+    live.pso_prefetch_mode = 0; live.prewarm_keep = 16384;
+    deadly = at % 4 == 1; refuses_pre = at % 5 == 2 ? 1 + (int)below(2) : 0;
+    pn_compile_lock_install(below(2), (void **)&vk.vkCreateGraphicsPipelines, (void **)&vk.vkCreateComputePipelines, (void **)&vk.vkCreatePipelineCache, (void **)&vk.vkGetPipelineCacheData,
+                            (void **)&vk.vkMergePipelineCaches);
+}
 static void watched(void) {
     int out[5];
     vka_pso_watch(out);
@@ -169,7 +184,8 @@ static void draws(uint32_t at, const char *dir, int asked_) {
     sum = 0xcbf29ce484222325;
     str_temp = dir;
     device(at); switches(); pipeline_device(at); cfg.pso.pcache_keep_pct = keep_pct;
-    if (at >= 210) {
+    if (at >= 330) linking(at);
+    else if (at >= 210) {
         str_tag = plan.mesh_first && at % 7 == 0 ? "turnip" : NULL; V.xfb = below(2); classic = 0; guest_fp = 0;
         cfg.pso.pcache_disabled = false; cfg.pso.prewarm = plan.threads; cfg.pso.shaderwatch = plan.learning; cfg.pso.prewarm_seed = !one_in(5);
         if (one_in(4)) cfg.pso.prewarm_max = 6;
@@ -177,7 +193,7 @@ static void draws(uint32_t at, const char *dir, int asked_) {
         if (plan.other_input) V.vin_dyn = !V.vin_dyn;
         has_live = 1; live.prewarm_keep = plan.keep;
     }
-    if (at >= 210 && at % 2) {   // the quick menu asks before the configuration is there: it must not decide the switches
+    if (at >= 210 && at < 330 && at % 2) {   // the quick menu asks before the configuration is there: it must not decide the switches
         has_cfg = 0;
         watched();
         if (at % 3 == 0) vka_pso_watch_learn(at % 4 == 1);
@@ -203,6 +219,7 @@ static void draws(uint32_t at, const char *dir, int asked_) {
             int ok = vka_layout_of(sh, 1, &l);
             said_layout("compute layout", ok, &l);
             if (!ok) continue;
+            if (at >= 330) said("dispatched first %llu, pending %d", (unsigned long long)(uintptr_t)vka_cs_pipeline_frame(c, &l), vka_pso_last_pending());
             said("compute %llu", (unsigned long long)(uintptr_t)vka_cs_pipeline(c, &l));
             uint64_t u = some(0x3ff), s = some(0x3ff) & ~u, f = some(0x3ff) & ~u & ~s;
             said("retyped %llu", (unsigned long long)(uintptr_t)vka_cs_pipeline_img(c, &l, u, s, f, f & some(0x3ff), 0));
@@ -210,13 +227,15 @@ static void draws(uint32_t at, const char *dir, int asked_) {
             continue;
         }
         vka_gkey k;
-        if (n && one_in(4)) { int j = (int)below((uint32_t)(n < 32 ? n : 32)); memcpy(sh, drawn[j].sh, sizeof sh); k = drawn[j].k; }
+        if (n && one_in(4)) { int j = (int)below((uint32_t)(n < 32 ? n : 32)); memcpy(sh, drawn[j].sh, sizeof sh); k = drawn[j].k;
+            if (at >= 330 && k.ncolor && one_in(2)) k.att[0].mask ^= 1 + below(15);   // the same shaders for another output
+        }
         else {
             if (!shaders_of_a_draw(sh)) continue;
             state_of_a_draw(sh, &k);
             memcpy(drawn[n % 32].sh, sh, sizeof sh); drawn[n++ % 32].k = k;
         }
-        if (at >= 210) {
+        if (at >= 210 && at < 330) {
             if (V.xfb && !sh[7] && one_in(4)) sh[0] = capturing(sh[0]);
             if (i % 7 == 6) watched();
             if (i == 9 && one_in(3)) { vka_pso_watch_learn(one_in(3) ? 0 : 1); watched(); }
@@ -225,6 +244,12 @@ static void draws(uint32_t at, const char *dir, int asked_) {
         said_layout("layout", ok, &l);
         if (!ok) continue;
         said("drawn with %llu, pending %d", (unsigned long long)(uintptr_t)vka_gfx_pipeline(sh, &l, &k), vka_pso_last_pending());
+        if (at >= 330 && vka_pso_last_pending() == 1 && one_in(3)) {
+            static const int whys[] = {PN_PSO_SYNC_SMALL, PN_PSO_SYNC_BUDGET, PN_PSO_SYNC_WRITES};
+            VkPipeline now = vka_gfx_pipeline_now(sh, whys[below(3)], 3, 64, 64);
+            said("not skipped: %llu, pending %d", (unsigned long long)(uintptr_t)now, vka_pso_last_pending());
+        }
+        if (at >= 330 && one_in(4)) run_threads();
         if (i == 40) vka_pso_save(1);
     }
     run_threads();
@@ -253,13 +278,15 @@ int main(int argc, char **argv) {
         char dir[64];
         snprintf(dir, sizeof dir, "files-%u", at);
         mkdir(dir, 0777);
-        for (int run = 0; run < (at < 120 ? 2 : 3); run++) {
-            if (at >= 210) planned(at, run, dir);
+        for (int run = 0; run < (at < 120 ? 2 : at < 330 ? 3 : 6); run++) {
+            at_ = at; run_ = (uint32_t)run;
+            if (at >= 330) { str_cache = NULL; keep_pct = 50; cache_grows = cache_refuses = 0; str_lib = argv[1]; dm_vk_prewarm_seed_len = 0; }
+            else if (at >= 210) planned(at, run, dir);
             else if (at >= 120) changed_since(at, run, dir);
             fflush(stdout);
             pid_t child = fork();
             if (!child) {
-                draws(at, dir, at < 120 ? 80 : 24);
+                draws(at, dir, at < 120 ? 80 : at < 330 ? 24 : 40);
                 printf("%u.%d %lu %016llx\n", at, run, events, (unsigned long long)sum);
                 fflush(stdout);
                 _exit(0);
