@@ -248,7 +248,7 @@ Key eviction invariants enforced in `rt-texture texlimit.rs`:
 ### Device tier & `texlimit::limit` decision flow
 
 ```text
-  vka_tex.c : vka_tex_prune_locked()
+  vka_tex.c : pn_vkb_tex_prune()
        |
        +-- if DM_VK_IMG_LIMIT_MB > 0  --> pinned limit, PSI pressure disabled
        |

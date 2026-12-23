@@ -64,7 +64,7 @@ Not every Mali or non-Adreno device passes the `AHardwareBuffer` alias probe:
 
 ### The dangling `VkImageView` crash class
 
-During long gameplay sessions under strict texture-cache budgets (`512 MiB` to `768 MiB`), `img_dead_sweep_locked` evicts superseded or orphaned GPU images while descriptor sets and command buffers may still hold references. Without strict fence-aware lifetime tracking:
+During long gameplay sessions under strict texture-cache budgets (`512 MiB` to `768 MiB`), `sweep_dead` evicts superseded or orphaned GPU images while descriptor sets and command buffers may still hold references. Without strict fence-aware lifetime tracking:
 
 1. An image is marked dead and its `VkImage` / `VkImageView` handles are destroyed or recycled early.
 2. A queued draw or `vkUpdateDescriptorSets` call dereferences the stale view handle.

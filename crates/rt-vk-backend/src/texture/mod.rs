@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! The textures' Vulkan objects: samplers ([`samplers`]) and buffer textures ([`buffers`]), and what the device makes of a
-//! format ([`formats`]); the images ([`images`]) what a new one holds at first ([`first_use`]) their content from the game's memory ([`upload`]) or an earlier image ([`contents`]), and how long they live ([`lifetime`]); the textures' own compute passes ([`compute`]): BCn encoded as ASTC ([`astc`]) and levels packed into block-linear storage ([`tiled_wb`]); and what the game reads back from a texture ([`read`]).
+//! format ([`formats`]); the images ([`images`]) what a new one holds at first ([`first_use`]) their content from the game's memory ([`upload`]) or an earlier image ([`contents`]), how long they live ([`lifetime`]) and how much they may take ([`limit`]); the textures' own compute passes ([`compute`]): BCn encoded as ASTC ([`astc`]) and levels packed into block-linear storage ([`tiled_wb`]); and what the game reads back from a texture ([`read`]).
 //!
 //! What to make, and what is kept of it, `rt-texture` decides; here it is made, recorded and given back. The replay hands
 //! over the device once ([`pn_vkb_tex_init`]).
@@ -14,6 +14,7 @@ mod first_use;
 mod formats;
 mod images;
 mod lifetime;
+mod limit;
 mod pool;
 mod read;
 mod rest;
@@ -30,6 +31,7 @@ pub use first_use::*;
 pub use formats::*;
 pub use images::*;
 pub use lifetime::*;
+pub use limit::*;
 pub(crate) use pool::tail_begins;
 pub use pool::*;
 pub use read::*;
@@ -128,6 +130,7 @@ pub struct PnVkbTexHost {
     pub images: PnVkbImageHost,
     pub upload: PnVkbUploadHost,
     pub lifetime: PnVkbLifetimeHost,
+    pub limit: PnVkbLimitHost,
 }
 
 /// The device, once it is set up.
@@ -154,8 +157,9 @@ pub struct PnVkbTexDevice {
     pub astc_image: bool,
     /// ASTC 4x4 images can be sampled.
     pub astc: bool,
-    /// `VK_EXT_image_compression_control`.
+    /// `VK_EXT_image_compression_control`, `VK_EXT_memory_budget`.
     pub compression_control: bool,
+    pub memory_budget: bool,
     /// Images whose views read raw bits go without lossless compression (`DM_VK_UBWC_RAWVIEW`); images of several sizes at
     /// one address share an allocation (`DM_VK_IMG_FAMILY`).
     pub raw_views: bool,

@@ -2224,6 +2224,52 @@ typedef struct PnVkbLifetimeHost {
 } PnVkbLifetimeHost;
 
 /**
+ * What the limit asks the replay for. None may be null but `file_backed`.
+ */
+typedef struct PnVkbLimitHost {
+    /**
+     * `CLOCK_MONOTONIC`, in nanoseconds.
+     */
+    uint64_t (*now)(void);
+    /**
+     * The system's memory, with its pressure when asked for.
+     */
+    PnMemorySample (*memory)(bool pressure);
+    /**
+     * The heap images are allocated from: its size, and its budget and use when the driver says them, else 0.
+     */
+    void (*image_heap)(uint64_t *size, uint64_t *budget, uint64_t *used);
+    /**
+     * The HAL's advice to shrink the caches, 0 to 2; the most this device's images should take with so much memory
+     * available, 0 = no matter; its budget for them, and the available memory it measured, both in MiB.
+     */
+    uint8_t (*trim)(void);
+    uint64_t (*cap)(uint64_t available, int pressed);
+    uint32_t (*budget_mb)(void);
+    uint32_t (*available_mb)(void);
+    /**
+     * The zeroed memory images share, and the families' allocations.
+     */
+    uint64_t (*shared_bytes)(void);
+    /**
+     * Bytes that frame buffers and swapchain images hold, null = not counted (`DM_VK_IMG_FB_AVAIL=0`).
+     */
+    uint64_t (*file_backed)(void);
+    /**
+     * A movie is playing.
+     */
+    int (*movie)(void);
+    /**
+     * `DM_VK_EAGER_TEX=1`: marks the images registered in the texture pool with this frame (`pool_frame`); how many.
+     */
+    int (*mark_registered)(uint64_t frame);
+    /**
+     * The default of a rule that newer games have.
+     */
+    int (*gate)(PnEpochGateId gate);
+} PnVkbLimitHost;
+
+/**
  * What the textures ask the replay for. No callback may be null; each is callable from any thread.
  */
 typedef struct PnVkbTexHost {
@@ -2340,6 +2386,7 @@ typedef struct PnVkbTexHost {
     struct PnVkbImageHost images;
     struct PnVkbUploadHost upload;
     struct PnVkbLifetimeHost lifetime;
+    struct PnVkbLimitHost limit;
 } PnVkbTexHost;
 
 /**
@@ -2439,9 +2486,10 @@ typedef struct PnVkbTexDevice {
      */
     bool astc;
     /**
-     * `VK_EXT_image_compression_control`.
+     * `VK_EXT_image_compression_control`, `VK_EXT_memory_budget`.
      */
     bool compression_control;
+    bool memory_budget;
     /**
      * Images whose views read raw bits go without lossless compression (`DM_VK_UBWC_RAWVIEW`); images of several sizes at
      * one address share an allocation (`DM_VK_IMG_FAMILY`).
@@ -4152,6 +4200,60 @@ bool pn_vkb_tex_end(uint64_t serial,
                     bool stored,
                     bool linger,
                     bool fresh);
+
+/**
+ * Images go when they are dead or the cache is over its limit. `urgent`: the system asks for memory, the limit is measured now.
+ *
+ * # Safety
+ * The caller holds the cache's lock.
+ */
+void pn_vkb_tex_prune(bool urgent);
+
+/**
+ * The images' bytes; `n`: how many there are, `written`: the bytes of those the GPU wrote (render targets, copy and storage
+ * destinations). The rest was filled from storage that stays in its memory pool: those bytes are held twice.
+ *
+ * # Safety
+ * The caller holds the cache's lock; `n` and `written` are null or have room for their answer.
+ */
+uint64_t pn_vkb_tex_bytes(int *n,
+                          uint64_t *written);
+
+/**
+ * The cache's limit, what it goes by and what it has cost, for the statistics.
+ *
+ * # Safety
+ * The caller holds the cache's lock; `out` has room for `size` bytes, here and below.
+ */
+void pn_vkb_tex_limit_line(char *out, size_t size);
+
+/**
+ * [`rt_texture::census::alias_line`].
+ *
+ * # Safety
+ * As [`pn_vkb_tex_limit_line`].
+ */
+void pn_vkb_tex_alias_line(char *out, size_t size);
+
+/**
+ * Logs where the images' memory goes ([`rt_texture::census`]).
+ *
+ * # Safety
+ * The caller holds the cache's lock.
+ */
+void pn_vkb_tex_census(void);
+
+/**
+ * The memory a pool may count on when it is joined with another: what is available, what the cache leaves of it to the game and
+ * the system, and whether memory is under pressure, now or when the limit was last measured. Any thread, without the lock. It reads
+ * `/proc`, so the caller keeps the answer a while.
+ *
+ * # Safety
+ * Each has room for its answer.
+ */
+void pn_vkb_tex_join_memory(uint64_t *available,
+                            uint64_t *reserved,
+                            int *pressed);
 
 /**
  * Makes the pool's set, once; any thread. Before the first pipeline layout: one made earlier would have the direct set

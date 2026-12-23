@@ -96,9 +96,9 @@ int rs_set_locked(vka_img *im, VkCommandBuffer cb, int up, int why, int self) {
     if (!cb) return 0;
     if (up && !rs_can_locked(im)) return 0;
     uint64_t now = im->m.z ? im->m.size : im->bytes;
-    if (up && g_img_lim && pn_tex_rs_bytes(now, vka_rs_q) > g_img_lim / 4) {   // one image of a quarter of all the cache may hold: not worth what it would push out
+    if (up && g_tc.budget.limit && pn_tex_rs_bytes(now, vka_rs_q) > g_tc.budget.limit / 4) {   // one image of a quarter of all the cache may hold: not worth what it would push out
         if (vka_rs_st.up_no_mem++ < 16) VLOG("res scale: texture serial %llu %ux%u format %#x stays at 1x: scaled it would take %.0f MiB of the image cache's %llu MiB", (unsigned long long)im->serial,
-                                             im->d.width, im->d.height, im->d.format, pn_tex_rs_bytes(now, vka_rs_q) / 1048576.0, (unsigned long long)(g_img_lim >> 20));
+                                             im->d.width, im->d.height, im->d.format, pn_tex_rs_bytes(now, vka_rs_q) / 1048576.0, (unsigned long long)(g_tc.budget.limit >> 20));
         im->rs_no = 1; return 0;
     }
     int locked = 0;

@@ -47,14 +47,20 @@ unsafe extern "C" {
     fn free(p: *mut c_void);
 }
 
-fn cache() -> *mut PnTexCache {
+pub(super) fn cache() -> *mut PnTexCache {
     &raw mut pn_vkb_tex_cache
+}
+
+/// Whether the limit was last measured under memory pressure; without the lock.
+pub(super) fn lock_free_pressed() -> bool {
+    // SAFETY: an atomic, read where it is.
+    unsafe { (*cache()).budget.pressed.load(Relaxed) }
 }
 
 /// Every method here needs valid images and the cache's lock.
 impl Tex {
     /// Whether rt-memory watches the images' lives (`DM_VK_MEM_SHADOW`), and whether it has a say in them.
-    fn watched(&self) -> (bool, bool) {
+    pub(super) fn watched(&self) -> (bool, bool) {
         let live = self.live();
         let decides = match live.map_or(-1, |l| l.mem_lifetime.load(Relaxed)) {
             // SAFETY: a plain query.
@@ -168,7 +174,7 @@ impl Tex {
     }
 
     /// Lets go of `im` whatever refers to it. A texture that had it gets another one when it is used again.
-    unsafe fn give_up(&self, c: *mut PnTexCache, im: *mut PnTexImg) {
+    pub(super) unsafe fn give_up(&self, c: *mut PnTexCache, im: *mut PnTexImg) {
         // SAFETY: as the methods say.
         unsafe {
             (*c).cancel(im);
@@ -317,7 +323,7 @@ pub unsafe extern "C" fn pn_vkb_tex_drop_pool(pool: *const c_void) {
     unsafe {
         let c = cache();
         let (mut i, mut n, mut bytes) = (0, 0, 0);
-        while let Some(im) = (*c).live_at(i) {
+        while let Some(&im) = (*c).live().get(i) {
             if (*im).pool != pool || (*im).holds != 0 || (*im).nkids != 0 {
                 i += 1;
                 continue;

@@ -4,14 +4,15 @@
 """How long textures' images live: what the C of vka_tex.c did with the inputs of lifetime.c (sums.txt: every image destroyed, when and with what, and
 the cache's state after each step), and whether a slot of the texture pool ever names a view that is gone (slots).
 
-The C is cut out as it was in BASE, before this part moved to this crate. It calls Rust that is still there: LIB is today's librt_host.a for both.
+The C is cut out as it was in BASE, before this part moved to this crate. BASE_LIB is librt_host.a of the last commit whose rt-texture has the eviction rules as C functions
+(pn_tex_tl_prune_plan); LIB is today's.
 Needs gcc or clang on x86_64 Linux (CC names another one), and git with BASE in its history but for --new and --slots.
 
-  generate.py LIB            write sums.txt
-  generate.py --check LIB    exit 1 if sums.txt is not what the C of BASE makes
+  generate.py BASE_LIB            write sums.txt
+  generate.py --check BASE_LIB    exit 1 if sums.txt is not what the C of BASE makes
   generate.py --new LIB      exit 1 if today's C with today's Rust makes something else
   generate.py --slots LIB    exit 1 if a slot names a view that is gone when a submission begins
-  generate.py --slots --old LIB   the same for the C of BASE, which left some"""
+  generate.py --slots --old BASE_LIB   the same for the C of BASE, which left some"""
 import os
 import runpy
 import subprocess
@@ -50,10 +51,16 @@ def program(new: bool) -> str:
         between(tex, 'typedef PnTexAliasRect bc_rect;' if new else 'typedef struct { uint32_t lv, l0, nl, x, y, w, h; } bc_rect;', 'static int treg_dead('),
         'static int treg_dead(int id, const treg_ent *e);\n', *own,
         '' if new else between(tex, 'static void wb_cancel_locked(vka_img *im);', 'static void img_evict_locked('), *evict,
+        *([between(tex, 'uint64_t vka_tex_mem(', '// PEANUTS(upstream-candidate): a removed mapping'), between(tex, 'void vka_tex_kind_log(', '// The image of a soft texture made again'),
+           between(tex, '// The texture cache\'s limit and what is evicted', '#include "vka_resscale.inc"'), between(tex, 'static void limit_heap(', '}'), '}\n',
+           between(tex, 'static int limit_mark_registered(uint64_t frame) {', '}'), '}\n'] if new else
+          ['static uint64_t g_img_made_n, g_img_made_b, g_img_evict_n, g_img_evict_b;\n', between(tex, 'uint64_t vka_tex_mem(', '// The images\' bytes by where'),
+           between(tex, 'void vka_tex_alias_stats(', '// PEANUTS(upstream-candidate): a removed mapping'), between(tex, 'static int g_psi_shrink;', 'static _Thread_local int t_no_wr_stamp;'),
+           between(tex, 'static uint64_t g_gpu_ev_n', '// The image of a soft texture made again'), between(tex, 'static uint64_t g_img_lim,', '#include "vka_resscale.inc"')]),
         between(tex, 'vka_img *vka_tex_acquire(', '// PEANUTS(upstream-candidate) begin: the present'),
         between(tex, 'int vka_tex_live_refs(', '// (an image made by its holder'), between(tex, 'void vka_tex_drop(', '// PEANUTS: report the format actually bound'),
         '' if new else between(tex, 'static PnTexOwnMap *g_tex_own;', 'static int32_t tex_obj_holds('), between(tex, 'static int32_t tex_obj_holds(', '}'), '}\n', linger,
-        between(tex, 'void gpb_tex_init(', '// PEANUTS begin: dead GPU-written images'),
+        between(tex, 'void gpb_tex_init(', '// Write-back queue and planners live in'),
         '' if new else 'static PnTexWbQueue *g_wb;\n', between(tex, 'static pthread_once_t g_wb_once', 'static void rb_written_locked('), between(tex, 'static void wb_queue_locked(', 'static int tiled_wb_kind('),
         '' if new else between(tex, 'static vka_img **g_redo;', 'static void redo_add_locked('), between(tex, 'static void redo_add_locked(vka_img *im) {', 'static void rw_fallback_whole_locked('),
         '' if new else 'static PnTexRwQueue *g_rw;\n', between(tex, 'static pthread_once_t g_rw_once', '// Unreal grows a texture'),
@@ -71,11 +78,16 @@ def program(new: bool) -> str:
 
 def run(lib: str, new: bool, *args: str) -> tuple[int, str]:
     with tempfile.TemporaryDirectory() as tmp:
-        src, exe = Path(tmp) / 'lifetime.c', Path(tmp) / 'lifetime'
+        src, exe, root = Path(tmp) / 'lifetime.c', Path(tmp) / 'lifetime', ROOT
+        if not new:   # the headers as BASE has them, too
+            root = Path(tmp) / 'base'
+            root.mkdir()
+            tar = subprocess.run(['git', 'archive', BASE, 'engine/include', 'engine/gfx', 'third_party/vulkan-headers/include'], cwd=ROOT, capture_output=True, check=True).stdout
+            subprocess.run(['tar', '-x', '-C', str(root)], input=tar, check=True)
         src.write_text(program(new), encoding='utf-8')
         if keep := os.environ.get('KEEP'):
             Path(keep).write_text(program(new), encoding='utf-8')
-        subprocess.run([os.environ.get('CC', 'cc'), '-w', '-g', '-O1', '-fsanitize=address,undefined', '-fno-strict-aliasing', *(f'-I{ROOT / i}' for i in INCLUDES), str(src), lib,
+        subprocess.run([os.environ.get('CC', 'cc'), '-w', '-g', '-O1', '-fsanitize=address,undefined', '-fno-strict-aliasing', *(f'-I{root / i}' for i in INCLUDES), str(src), lib,
                         '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
         # what is kept by the process on purpose is no leak
         r = subprocess.run([str(exe), *args], stdout=subprocess.PIPE, env={**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0'})

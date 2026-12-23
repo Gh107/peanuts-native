@@ -101,3 +101,17 @@ function	relist_forget_locked			moved	crates/rt-texture/src/cache.rs::forget	tes
 function	unref_locked			moved	crates/rt-vk-backend/src/texture/lifetime.rs::unref	tests/test_vk_backend_c_state.py::test_image_lifetimes	
 function	wb_cancel_locked			moved	crates/rt-texture/src/cache.rs::cancel	tests/test_vk_backend_c_state.py::test_image_lifetimes	
 branch	if (pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime) && rf > f)	unref_locked		moved	crates/rt-vk-backend/src/texture/lifetime.rs::unref	tests/test_vk_backend_c_state.py::test_image_lifetimes	
+function	gpu_allow			moved	crates/rt-texture/src/census.rs::pressure_takes	tests/test_vk_backend_c_state.py::test_image_lifetimes	
+function	gpu_once_guard			moved	crates/rt-vk-backend/src/texture/limit.rs::keeps_once	tests/test_vk_backend_c_state.py::test_image_lifetimes	
+function	img_cfg			moved	crates/rt-vk-backend/src/texture/limit.rs::limit_cfg	tests/test_vk_backend_c_state.py::test_image_lifetimes	
+function	img_dead_sweep_locked			moved	crates/rt-vk-backend/src/texture/limit.rs::sweep_dead	tests/test_vk_backend_c_state.py::test_image_lifetimes	
+function	img_diag			moved	crates/rt-vk-backend/src/texture/limit.rs::tell	tests/test_vk_backend_c_state.py::test_image_lifetimes	
+function	img_fb_avail_on			gone			replaced by one read of DM_VK_IMG_FB_AVAIL in vka_tex_init, which decides whether the limit is told what frame buffers hold
+function	img_keep_reason			moved	crates/rt-texture/src/census.rs::kept	tests/test_vk_backend_c_state.py::test_image_lifetimes	
+function	img_kind			moved	crates/rt-texture/src/census.rs::holds	tests/test_vk_backend_c_state.py::test_image_lifetimes	
+function	img_limit_update			moved	crates/rt-vk-backend/src/texture/limit.rs::measure	tests/test_vk_backend_c_state.py::test_image_lifetimes	
+function	img_memory			moved	crates/rt-vk-backend/src/texture/limit.rs::measure	tests/test_vk_backend_c_state.py::test_image_lifetimes	
+function	img_ws_bytes			moved	crates/rt-vk-backend/src/texture/limit.rs::measure	tests/test_vk_backend_c_state.py::test_image_lifetimes	
+function	vka_tex_prune_locked			moved	crates/rt-vk-backend/src/texture/limit.rs::prune	tests/test_vk_backend_c_state.py::test_image_lifetimes	
+function	ws_kept			moved	crates/rt-texture/src/census.rs::kept	tests/test_vk_backend_c_state.py::test_image_lifetimes	
+branch	if (pn_mem_sh_tick(TEX_LIVE_BOOL(mem_shadow, 0) || pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime)))	img_limit_update		moved	crates/rt-vk-backend/src/texture/limit.rs::shadow_line	tests/test_vk_backend_c_state.py::test_image_lifetimes	

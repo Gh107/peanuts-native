@@ -139,7 +139,8 @@ ELSEWHERE int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *fo
 ELSEWHERE int vka_tex_id_is_buffer(int id) { return id > 0 && id < TEXTURES && textures[id].addr; }
 
 // Vulkan: each call is its number and its arguments; now and then one fails
-static struct { VkPhysicalDevice pd; VkDevice dev; VkPhysicalDeviceProperties props; int minmax, push_desc, astc_4x4, astc_block_texel, uab, fstores, vstores, comp_ctl; VkDeviceSize sb_align; uint32_t qf, guest_type; VkQueue q; pthread_mutex_t qmu; } V = {
+static struct { VkPhysicalDevice pd; VkDevice dev; VkPhysicalDeviceProperties props; int minmax, push_desc, astc_4x4, astc_block_texel, uab, fstores, vstores, comp_ctl; VkDeviceSize sb_align; uint32_t qf, guest_type; VkQueue q; pthread_mutex_t qmu;
+    VkInstance inst; int mem_budget; uint32_t local_type; VkPhysicalDeviceMemoryProperties memp; } V = {
     (VkPhysicalDevice)0x10, (VkDevice)0x20, .qf = 3, .q = (VkQueue)0x50, .qmu = PTHREAD_MUTEX_INITIALIZER};
 static uint64_t ncalls, handles = 0x100, count[10];
 static uint32_t fail_every;
@@ -549,6 +550,7 @@ static const struct {
     PFN_vkCmdCopyImage vkCmdCopyImage;
     PFN_vkCmdClearColorImage vkCmdClearColorImage;
     PFN_vkCmdClearDepthStencilImage vkCmdClearDepthStencilImage;
+    PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr;
 } vk = {
     format_properties, create_sampler, create_buffer_view, destroy_buffer_view, create_image, destroy_image_, image_requirements, allocate_memory, free_memory, bind_image_memory,
     create_image_view, destroy_image_view, cmd_pipeline_barrier, cmd_copy_buffer_to_image, update_descriptor_sets, create_buffer, destroy_buffer, buffer_requirements,

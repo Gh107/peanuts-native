@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // Limit and pressure rules based on igawa6's C implementation (vka_texlimit.h); the superseded-image rule on bryan-era24's dead-image sweep (vka_tex.c).
-//! The texture cache's size and eviction policy, the rules `vka_tex.c` (`img_limit_update`,
-//! `vka_tex_prune_locked`, `img_dead_sweep_locked`) calls through `pn_tex_tl_*`. They were the C
-//! header `vka_texlimit.h` until it was replaced by this port with the same answers. How much memory there is and how hard
-//! the system stalls on it comes in as values ([`PnTexLimitIn`]).
+//! The texture cache's size and eviction policy: the rules `rt-vk-backend` `texture/limit.rs` goes by. How much memory there
+//! is and how hard the system stalls on it comes in as values ([`PnTexLimitIn`]).
 //!
 //! The limit is the most image memory the device can hold without pushing the game or the system
 //! out of RAM: the images' own bytes plus what the process could still allocate (the smaller of
@@ -24,7 +22,7 @@
 //! lmkd ending it at 1.7 GB RSS) would otherwise never shrink. Back at level 0 the trim is gone and the cache's own rules
 //! decide again.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::AtomicBool;
 
 pub const MIB: u64 = 1 << 20;
 /// An image used in the current or the previous frame stays.
@@ -134,6 +132,68 @@ pub struct PnTexLimitState {
     /// The trim level the last line about the limit was logged at.
     pub logged_level: u32,
     pub trim: PnTexTrim,
+}
+
+impl PnTexLimitState {
+    /// The limit in bytes ([`limit`]) under the trim level `i` brings.
+    pub fn limit(&mut self, i: &PnTexLimitIn, c: &PnTexLimitCfg, pressed: bool) -> u64 {
+        let lim = limit(i, c, pressed);
+        self.trim
+            .update(i.trim_level, i.img_bytes, i.ws_bytes)
+            .map_or(lim, |cap| lim.min(cap))
+    }
+
+    /// Whether the measurement that went from `old` to `limit` logs its line: the first, a change of 512 MiB or more, or a
+    /// trim level other than the one last logged.
+    pub fn log_due(&mut self, old: u64, limit: u64) -> bool {
+        let level = self.trim.level;
+        let changed = std::mem::replace(&mut self.logged_level, level) != level;
+        old == 0 || old.abs_diff(limit) >= 512 * MIB || changed
+    }
+}
+
+/// The cache's limit as it was last measured, and what it has cost since the start. All zero before the first measurement.
+#[repr(C)]
+#[derive(Debug, Default)]
+pub struct PnTexBudget {
+    /// In bytes, 0 = not measured yet, and the working set it was measured with.
+    pub limit: u64,
+    pub ws: u64,
+    /// The frame of the measurement.
+    pub measured: u64,
+    pub state: PnTexLimitState,
+    /// `state.pressed`, read without the lock.
+    pub pressed: AtomicBool,
+    /// The pressure rule gives memory back: GPU-written images may go, too.
+    pub shrink: bool,
+    /// `DM_VK_IMG_LIMIT_MB` replaces the rule, its working set and its guard.
+    pub pinned: bool,
+    /// The last prune ran out of its frame's time: it goes on. Also as the last one that evicted something ended.
+    pub more: bool,
+    pub cut: bool,
+    /// Images made and evicted, GPU-written ones evicted, and those drawn once that the last pressed prune kept: how many
+    /// and their bytes. An eviction that a scene undoes by asking for the same texture again is the cost the limit weighs.
+    pub made_n: u64,
+    pub made_bytes: u64,
+    pub gone_n: u64,
+    pub gone_bytes: u64,
+    pub gpu_gone_n: u64,
+    pub gpu_gone_bytes: u64,
+    pub once_n: u64,
+    pub once_bytes: u64,
+    /// The frame that had nothing to evict, and none unused for long.
+    pub dry: u64,
+    pub cold_dry: u64,
+    /// The time the prunes of a frame took, in nanoseconds.
+    pub spent_frame: u64,
+    pub spent_ns: u64,
+    /// When dead images are looked for again, by the frame.
+    pub sweep_at: u64,
+    /// The bytes the line about a cache over its limit named last.
+    pub over_said: u64,
+    /// `DM_VK_MEMLOG` `img=`: when the next line is due, and the first four counts at the last one.
+    pub tell_at: u64,
+    pub told: [u64; 4],
 }
 
 /// What the limit is measured from (0 = not known, `psi_some10 < 0` = not known).
@@ -507,7 +567,7 @@ pub struct PnPruneKept {
     pub once_bytes: u64,
 }
 
-/// The prune's plan (`vka_tex.c vka_tex_prune_locked`): the images that may be evicted now, in the
+/// The prune's plan: the images that may be evicted now, in the
 /// order they are taken (uploadable before GPU-written, least recently used first), as indices
 /// into `cands` in `out`, and what it keeps of the GPU-written ones. An image a live pool slot
 /// names, a level parent and one of the working set are left out before anything is counted.
@@ -579,308 +639,25 @@ pub fn evict_order(
     prune_plan(cands, cur_frame, done_fence, c, pinned, false, out);
 }
 
-/// Whether proactive cold-texture pruning should run while below the reactive limit.
-/// Returns `1` iff `pinned == 0 && limit_bytes > 0 && (has_mem_budget == 0 || total_bytes > 75% of limit_bytes)`.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_tex_tl_cold_due(
-    total_bytes: u64,
-    limit_bytes: u64,
-    has_mem_budget: i32,
-    pinned: i32,
-) -> i32 {
-    if pinned != 0 || limit_bytes == 0 {
-        return 0;
-    }
-    if has_mem_budget == 0 {
-        return 1;
-    }
-    let threshold = ((u128::from(limit_bytes) * 3) / 4) as u64;
-    i32::from(total_bytes > threshold)
+/// Whether images unused for long go although the cache is under its limit: always when the driver does not say its memory
+/// budget, else from three quarters of the limit on.
+pub fn cold_due(total: u64, limit: u64, knows_budget: bool, pinned: bool) -> bool {
+    !pinned && limit != 0 && (!knows_budget || total > (u128::from(limit) * 3 / 4) as u64)
 }
 
-/// Picks up to `max_pick` cold, uploadable, evictable candidates unused for at least `cold_frames`
-/// frames, ordered oldest `last_frame` first (deterministic tie-break by index).
-/// Writes selected indices to `out_order` and returns the count written.
-///
-/// # Safety
-/// When `n > 0`, `cands` must be valid for reads of `n` elements.
-/// When `max_pick > 0`, `out_order` must be valid for writes of `max_pick` elements.
-#[unsafe(no_mangle)]
-#[allow(clippy::not_unsafe_ptr_arg_deref)]
-pub extern "C" fn pn_tex_tl_cold_plan(
-    cands: *const PnEvictCand,
-    n: u32,
-    cur_frame: u64,
-    cold_frames: u64,
-    max_pick: u32,
-    out_order: *mut u32,
-) -> u32 {
-    if cands.is_null() || out_order.is_null() || n == 0 || max_pick == 0 {
-        return 0;
-    }
-    // SAFETY: caller guarantees `cands` holds `n` readable elements.
-    let slice = unsafe { core::slice::from_raw_parts(cands, n as usize) };
-    let mut picks: Vec<u32> = Vec::new();
-    for (i, e) in slice.iter().enumerate() {
-        if e.gpu_owned || e.holds || e.video || e.has_kids || e.pool_keep {
-            continue;
-        }
-        if e.last_frame == 0 || e.last_frame > cur_frame {
-            continue;
-        }
-        if cur_frame - e.last_frame < cold_frames || keep_ws(cur_frame, e.last_frame) {
-            continue;
-        }
-        picks.push(i as u32);
-    }
-    picks.sort_by(|&a, &b| {
-        slice[a as usize]
-            .last_frame
-            .cmp(&slice[b as usize].last_frame)
-            .then_with(|| a.cmp(&b))
-    });
-    let count = picks.len().min(max_pick as usize);
-    if count > 0 {
-        // SAFETY: caller guarantees `out_order` holds `max_pick >= count` writable elements.
-        unsafe {
-            core::slice::from_raw_parts_mut(out_order, count).copy_from_slice(&picks[..count]);
-        }
-    }
-    count as u32
-}
-
-// ---------- the C ABI: each is a few comparisons but for the plan, and takes no lock ----------
-
-fn guard<R>(fallback: R, f: impl FnOnce() -> R) -> R {
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
-}
-
-/// The switches made safe (`cfg_check`). A null `cfg` gives the defaults.
-///
-/// # Safety
-/// `cfg` is null or a valid pointer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_tl_cfg_check(cfg: *const PnTexLimitCfg) -> PnTexLimitCfg {
-    // SAFETY: the caller passes null or a valid pointer.
-    let c = unsafe { cfg.as_ref() }.copied().unwrap_or_default();
-    guard(PnTexLimitCfg::default(), || cfg_check(c))
-}
-
-/// The limit in bytes ([`limit`]) under the trim level `input` brings, which `state` keeps; the floor on a null pointer or a
-/// panic.
-///
-/// # Safety
-/// The pointers are null or valid, `state` the caller's alone.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_tl_limit(
-    state: *mut PnTexLimitState,
-    input: *const PnTexLimitIn,
-    cfg: *const PnTexLimitCfg,
-    pressed: bool,
-) -> u64 {
-    // SAFETY: the caller passes null or valid pointers.
-    let (Some(s), Some(i), Some(c)) = (unsafe { (state.as_mut(), input.as_ref(), cfg.as_ref()) })
-    else {
-        return PN_TEX_TL_FLOOR;
+/// The uploadable images that were not used for `cold_frames`, the longest unused first, as indices into `cands` in `out`.
+pub fn cold_plan(cands: &[PnEvictCand], cur_frame: u64, cold_frames: u64, out: &mut Vec<u32>) {
+    let cold = |e: &PnEvictCand| {
+        let kept = e.gpu_owned || e.holds || e.video || e.has_kids || e.pool_keep;
+        !kept
+            && e.last_frame != 0
+            && e.last_frame <= cur_frame
+            && cur_frame - e.last_frame >= cold_frames
+            && !keep_ws(cur_frame, e.last_frame)
     };
-    guard(PN_TEX_TL_FLOOR, || {
-        let lim = limit(i, c, pressed);
-        s.trim
-            .update(i.trim_level, i.img_bytes, i.ws_bytes)
-            .map_or(lim, |cap| lim.min(cap))
-    })
-}
-
-/// The prune's target (`target`); `limit` on a null pointer or a panic.
-///
-/// # Safety
-/// `cfg` is null or a valid pointer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_tl_target(
-    limit: u64,
-    ws_bytes: u64,
-    cfg: *const PnTexLimitCfg,
-    pressed: bool,
-) -> u64 {
-    // SAFETY: the caller passes null or a valid pointer.
-    let Some(c) = (unsafe { cfg.as_ref() }) else {
-        return limit;
-    };
-    guard(limit, || target(limit, ws_bytes, c, pressed))
-}
-
-/// One step of the pressure hysteresis ([`psi_update`]); returns `state.pressed`. `false` on a null pointer.
-///
-/// # Safety
-/// The pointers are null or valid, `state` the caller's alone.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_tl_psi_update(
-    state: *mut PnTexLimitState,
-    cfg: *const PnTexLimitCfg,
-    psi: f64,
-    mem_total: u64,
-    mem_avail: u64,
-) -> bool {
-    // SAFETY: the caller passes null or valid pointers.
-    match unsafe { (state.as_mut(), cfg.as_ref()) } {
-        (Some(s), Some(c)) => psi_update(s, c, psi, mem_total, mem_avail),
-        _ => false,
-    }
-}
-
-/// The prune's plan (`prune_plan`): at most `out_cap` candidate indices into
-/// `cands[..n]`, in the order to take them, to `out`; returns how many (pass `out_cap >= n`). What it
-/// keeps of the GPU-written images goes to `*kept`. 0 and nothing kept on a null pointer or a panic.
-///
-/// # Safety
-/// `cands` holds `n` candidates, `out` `out_cap` slots (either may be null with its count 0);
-/// `cfg` and `kept` are null or valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_tl_prune_plan(
-    cands: *const PnEvictCand,
-    n: usize,
-    cur_frame: u64,
-    done_fence: u64,
-    cfg: *const PnTexLimitCfg,
-    pinned: bool,
-    shrink: bool,
-    out: *mut u32,
-    out_cap: usize,
-    kept: *mut PnPruneKept,
-) -> usize {
-    // SAFETY: the caller passes null or valid pointers.
-    if let Some(k) = unsafe { kept.as_mut() } {
-        *k = PnPruneKept::default();
-    }
-    let Some(c) = (unsafe { cfg.as_ref() }) else {
-        return 0;
-    };
-    if (n > 0 && cands.is_null()) || (out_cap > 0 && out.is_null()) {
-        return 0;
-    }
-    guard(0, || {
-        // SAFETY: `cands` holds `n` candidates (checked non-null when n > 0).
-        let cands = if n == 0 {
-            &[][..]
-        } else {
-            unsafe { core::slice::from_raw_parts(cands, n) }
-        };
-        let mut order = Vec::new();
-        let plan = prune_plan(cands, cur_frame, done_fence, c, pinned, shrink, &mut order);
-        // SAFETY: the caller passes null or a valid pointer.
-        if let Some(k) = unsafe { kept.as_mut() } {
-            *k = plan;
-        }
-        let k = order.len().min(out_cap);
-        if k > 0 {
-            // SAFETY: `out` has room for `out_cap` >= k values (checked non-null when out_cap > 0).
-            unsafe { core::slice::from_raw_parts_mut(out, k) }.copy_from_slice(&order[..k]);
-        }
-        k
-    })
-}
-
-/// `reserve`; a null `cfg` takes the defaults.
-///
-/// # Safety
-/// `cfg` is null or valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_tl_reserve(
-    mem_total: u64,
-    cfg: *const PnTexLimitCfg,
-    pressed: bool,
-) -> u64 {
-    // SAFETY: the caller passes null or a valid pointer.
-    let c = unsafe { cfg.as_ref() }.copied().unwrap_or_default();
-    reserve(mem_total, &c, pressed)
-}
-
-/// `skip_ws`; `false` on a null `cfg`.
-///
-/// # Safety
-/// `cfg` is null or valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_tl_skip_ws(
-    cfg: *const PnTexLimitCfg,
-    pinned: bool,
-    cur_frame: u64,
-    last_frame: u64,
-) -> bool {
-    // SAFETY: the caller passes null or a valid pointer.
-    unsafe { cfg.as_ref() }.is_some_and(|c| skip_ws(c, pinned, cur_frame, last_frame))
-}
-
-/// Whether taking `evict_bytes` out would leave less than the cache keeps, at `state`'s trim level; `true` (keep the image) on
-/// a null pointer.
-///
-/// # Safety
-/// The pointers are null or valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_tl_guard_ws(
-    state: *const PnTexLimitState,
-    cfg: *const PnTexLimitCfg,
-    pinned: bool,
-    total_bytes: u64,
-    evict_bytes: u64,
-    ws_bytes: u64,
-) -> bool {
-    // SAFETY: the caller passes null or valid pointers.
-    let (Some(s), Some(c)) = (unsafe { (state.as_ref(), cfg.as_ref()) }) else {
-        return true;
-    };
-    let keep = s.trim.keep(ws_bytes, keep_bytes(ws_bytes));
-    guard_keep(c, pinned, total_bytes, evict_bytes, keep)
-}
-
-/// Whether the limit update that went from `old` to `limit` logs its line: the first, a change of 512 MiB or more, or a trim
-/// level other than the one last logged.
-///
-/// # Safety
-/// `state` is null or valid, and the caller's alone.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_tl_log_due(
-    state: *mut PnTexLimitState,
-    old: u64,
-    limit: u64,
-) -> bool {
-    // SAFETY: the caller passes null or a valid pointer.
-    let changed = unsafe { state.as_mut() }.is_some_and(|s| {
-        let level = s.trim.level;
-        std::mem::replace(&mut s.logged_level, level) != level
-    });
-    old == 0 || old.abs_diff(limit) >= 512 * MIB || changed
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_tex_tl_prune_due(total: u64, limit: u64, target: u64, more: bool) -> bool {
-    prune_due(total, limit, target, more)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_tex_tl_budget_spent(budget_ns: u64, k: u32, spent_ns: u64) -> bool {
-    budget_spent(budget_ns, k, spent_ns)
-}
-
-/// 0 live, 1 orphaned, 2 superseded (`dead_kind`).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_tex_tl_dead_kind(
-    cur_frame: u64,
-    last_frame: u64,
-    gpu_owned: bool,
-    busy: bool,
-    fence_pending: bool,
-    newer_used: bool,
-    owner_gone: bool,
-) -> u32 {
-    dead_kind(
-        cur_frame,
-        last_frame,
-        gpu_owned,
-        busy,
-        fence_pending,
-        newer_used,
-        owner_gone,
-    )
+    out.clear();
+    out.extend((0u32..).zip(cands).filter(|(_, e)| cold(e)).map(|(i, _)| i));
+    out.sort_by_key(|&i| cands[i as usize].last_frame);
 }
 
 /// A GPU write in `frame` into `*last` / `*run` (`gpu_wrote`); nothing on a null pointer.
@@ -893,15 +670,4 @@ pub unsafe extern "C" fn pn_tex_tl_gpu_wrote(last: *mut u64, run: *mut u32, fram
     if let (Some(l), Some(r)) = (unsafe { last.as_mut() }, unsafe { run.as_mut() }) {
         gpu_wrote(l, r, frame);
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_tex_tl_gpu_allow(
-    shrink: bool,
-    guard: bool,
-    last_frame: u64,
-    wr_last: u64,
-    wr_run: u32,
-) -> bool {
-    gpu_allow(shrink, guard, last_frame, wr_last, wr_run)
 }

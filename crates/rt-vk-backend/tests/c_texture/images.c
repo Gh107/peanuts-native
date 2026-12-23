@@ -8,11 +8,12 @@
 #define g_tc pn_vkb_tex_cache
 #define g_lv g_tc.live
 #define g_img_bytes g_tc.bytes
+#define g_img_made_n g_tc.budget.made_n
+#define g_img_made_b g_tc.budget.made_bytes
 #else
 static PnTexLive g_lv;
-static uint64_t g_img_bytes;
+static uint64_t g_img_bytes, g_img_made_n, g_img_made_b;
 #endif
-static uint64_t g_img_made_n, g_img_made_b;
 #define g_live g_lv.v
 #define g_nlive g_lv.n
 static vka_img *live_first(const uint8_t *mem, int *k) { return pn_tex_live_first(&g_lv, mem, k); }

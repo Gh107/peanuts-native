@@ -532,12 +532,13 @@ class CoreRtStructuralTests(unittest.TestCase):
         self.assertIsNotNone(m_b)
         self.assertIn("return g_hal_info.tex_cache_budget_mb;", m_b.group(0))
 
-        m_sweep = re.search(r"static void img_dead_sweep_locked\(uint64_t cur_frame, int urgent\) \{.*?\n\}", tex_c, re.DOTALL)
+        limit_rs = (ROOT / "crates/rt-vk-backend/src/texture/limit.rs").read_text(encoding="utf-8")
+        m_sweep = re.search(r"unsafe fn sweep_dead\(.*?\n    \}", limit_rs, re.DOTALL)
         self.assertIsNotNone(m_sweep)
         sweep = m_sweep.group(0)
-        self.assertIn("uint64_t budget_b = (uint64_t)vka_hal_tex_cache_budget_mb() << 20;", sweep)
-        self.assertIn("if (budget_b > 0u && (cap_b == 0u || budget_b < cap_b)) cap_b = budget_b;", sweep)
-        self.assertIn("DM_VK_IMG_DEAD=%d", sweep)
+        self.assertIn("(host.budget_mb)()", sweep)
+        self.assertIn("(cap, budget) => cap.min(budget)", sweep)
+        self.assertIn("DM_VK_IMG_DEAD={}", sweep)
 
         m_disc = re.search(r'HLE_FORCE\("_ZN2nn3hid14DisconnectNpadERKj".*?\n\}', hid_c, re.DOTALL)
         self.assertIsNotNone(m_disc)

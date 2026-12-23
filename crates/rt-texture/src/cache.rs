@@ -12,6 +12,7 @@ use crate::region_writes::PnTexRwQueue;
 use crate::relist::{PnTexRelist, pn_tex_relist_forget};
 use crate::serial_map::{PnTexMap, PnTexMapEpochs, pn_tex_map_del_im};
 use crate::texfollow::{PnTexGwr, pn_tex_gwr_drop};
+use crate::texlimit::PnTexBudget;
 use crate::texown::PnTexOwnMap;
 use crate::writeback::PnTexWbQueue;
 use crate::{pn_tex_hot_remove, pn_tex_rw_cancel, pn_tex_wb_queue_cancel};
@@ -69,6 +70,7 @@ pub struct PnTexCache {
     /// The images' bytes, and those of images that wait for the GPU to be destroyed.
     pub bytes: u64,
     pub retiring: AtomicU64,
+    pub budget: PnTexBudget,
     /// The highest fence whose recording has begun. An upload or a copy uses an image without a draw's stamp on it, even one
     /// that drops its last reference: neither it nor its views may go before that command buffer is done.
     pub recorded: AtomicU64,
@@ -106,17 +108,13 @@ impl PnTexCache {
         unsafe { std::mem::MaybeUninit::zeroed().assume_init() }
     }
 
-    fn live(&self) -> &[*mut PnTexImg] {
+    /// The live images.
+    pub fn live(&self) -> &[*mut PnTexImg] {
         if self.live.n == 0 {
             return &[];
         }
         // SAFETY: the list holds `n` images.
         unsafe { std::slice::from_raw_parts(self.live.v, self.live.n as usize) }
-    }
-
-    /// The `i`th live image.
-    pub fn live_at(&self, i: usize) -> Option<*mut PnTexImg> {
-        self.live().get(i).copied()
     }
 
     /// The views of before are no longer to be handed out by the recording thread's memo.

@@ -1,0 +1,825 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! How much the images may take, and which go: `rt_texture::texlimit`'s rules with what the device, the system and the
+//! images say now. The limit is measured every 60 frames, and every 15 under memory pressure.
+//!
+//! The caller of everything here holds the cache's lock, unless it says otherwise.
+
+use super::lifetime::{cache, lock_free_pressed};
+use super::{Tex, tex};
+use crate::diag::cfmt::Hex;
+use rt_config::epochs::PnEpochGateId;
+use rt_gpu_hal::live::PnMemorySample;
+use rt_memory::shadow::{PN_MEM_SH_DROP_DEAD, PN_MEM_SH_DROP_PRESSURE};
+use rt_memory::{pn_mem_sh_gpu_dropped, pn_mem_sh_line, pn_mem_sh_tick};
+use rt_texture::cache::PnTexCache;
+use rt_texture::census::{Now, alias_line, census, pressure_takes};
+use rt_texture::image::PnTexImg;
+use rt_texture::live_images::{pn_tex_live_first, pn_tex_live_next};
+use rt_texture::pn_tex_own_get;
+use rt_texture::texlimit::*;
+use std::ffi::{c_char, c_int};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{Mutex, PoisonError};
+
+/// Frames between two looks at the dead images.
+const SWEEP_FRAMES: u64 = 60;
+/// Frames an image is unused before it goes although the cache is under its limit, and the time a frame gives to that.
+const COLD_FRAMES: u64 = 600;
+const COLD_NS: u64 = 2_000_000;
+/// `PnLiveControls::debug_flags`: `DM_VK_MEMLOG` `img=` and `DM_VK_EAGER_TEX` are in force.
+const DEBUG_EAGER: u64 = 1 << 41;
+const DEBUG_MEMLOG: u64 = 1 << 43;
+
+/// What the limit asks the replay for. None may be null but `file_backed`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PnVkbLimitHost {
+    /// `CLOCK_MONOTONIC`, in nanoseconds.
+    pub now: unsafe extern "C" fn() -> u64,
+    /// The system's memory, with its pressure when asked for.
+    pub memory: unsafe extern "C" fn(pressure: bool) -> PnMemorySample,
+    /// The heap images are allocated from: its size, and its budget and use when the driver says them, else 0.
+    pub image_heap: unsafe extern "C" fn(size: *mut u64, budget: *mut u64, used: *mut u64),
+    /// The HAL's advice to shrink the caches, 0 to 2; the most this device's images should take with so much memory
+    /// available, 0 = no matter; its budget for them, and the available memory it measured, both in MiB.
+    pub trim: unsafe extern "C" fn() -> u8,
+    pub cap: unsafe extern "C" fn(available: u64, pressed: c_int) -> u64,
+    pub budget_mb: unsafe extern "C" fn() -> u32,
+    pub available_mb: unsafe extern "C" fn() -> u32,
+    /// The zeroed memory images share, and the families' allocations.
+    pub shared_bytes: unsafe extern "C" fn() -> u64,
+    /// Bytes that frame buffers and swapchain images hold, null = not counted (`DM_VK_IMG_FB_AVAIL=0`).
+    pub file_backed: Option<unsafe extern "C" fn() -> u64>,
+    /// A movie is playing.
+    pub movie: unsafe extern "C" fn() -> c_int,
+    /// `DM_VK_EAGER_TEX=1`: marks the images registered in the texture pool with this frame (`pool_frame`); how many.
+    pub mark_registered: unsafe extern "C" fn(frame: u64) -> c_int,
+    /// The default of a rule that newer games have.
+    pub gate: unsafe extern "C" fn(gate: PnEpochGateId) -> c_int,
+}
+
+/// The first `times` calls.
+fn some(said: &AtomicU32, times: u32) -> bool {
+    said.fetch_add(1, Relaxed) < times
+}
+
+/// The plan's input and its order, kept from one prune to the next.
+struct Plan {
+    images: Vec<PnEvictCand>,
+    order: Vec<u32>,
+}
+
+static PLAN: Mutex<Plan> = Mutex::new(Plan {
+    images: Vec::new(),
+    order: Vec::new(),
+});
+
+/// Every method that takes the cache needs its lock.
+impl Tex {
+    /// The switches: `DM_VK_IMG_RESERVE_MB` picks the RAM reserve's rule, `DM_VK_IMG_PSI` the pressure policy and the marks of
+    /// its thresholds.
+    fn limit_cfg(&self) -> PnTexLimitCfg {
+        let Some(live) = self.live() else {
+            return PnTexLimitCfg::default();
+        };
+        let mark = |bits: &AtomicU32| f64::from(f32::from_bits(bits.load(Relaxed)));
+        cfg_check(PnTexLimitCfg {
+            mb: live.img_reserve_mb.load(Relaxed) as i32,
+            psi: live.img_psi_enabled.load(Relaxed).into(),
+            hold: mark(&live.img_psi_hold_bits),
+            ease: mark(&live.img_psi_ease_bits),
+            shrink: mark(&live.img_psi_shrink_bits),
+        })
+    }
+
+    /// A live switch that is on (1), off (0) or the default of `gate` (-1).
+    fn gated(&self, switch: i32, gate: PnEpochGateId) -> bool {
+        match switch {
+            // SAFETY: a plain query.
+            ..0 => unsafe { (self.host.limit.gate)(gate) != 0 },
+            on => on != 0,
+        }
+    }
+
+    /// `DM_VK_IMG_GPU_ONCE`: under memory pressure only a GPU-written image that the game draws again may go; off: any that is
+    /// unused long enough.
+    fn keeps_once(&self) -> bool {
+        let switch = self.live().map_or(-1, |l| l.img_gpu_once.load(Relaxed));
+        self.gated(switch, PnEpochGateId::VkImgGpuOnce)
+    }
+
+    /// The images' memory now.
+    unsafe fn image_bytes(&self, c: *const PnTexCache) -> u64 {
+        // SAFETY: the cache, and a plain query.
+        unsafe { (*c).bytes + (self.host.limit.shared_bytes)() }
+    }
+
+    /// Measures the limit, when it is time or `urgent`.
+    unsafe fn measure(&self, c: *mut PnTexCache, cfg: &PnTexLimitCfg, frame: u64, urgent: bool) {
+        let host = &self.host.limit;
+        // SAFETY: the cache, here to the end.
+        let (b, retiring) = unsafe { (&mut (*c).budget, (*c).retiring.load(Relaxed)) };
+        let pin = self.live().map_or(0, |l| l.img_limit_mb.load(Relaxed));
+        let pin = u64::from(pin.min(i32::MAX as u32)) << 20;
+        b.pinned = pin != 0;
+        let every = if b.state.pressed { 15 } else { 60 };
+        if !urgent && b.limit != 0 && frame < b.measured + every {
+            return;
+        }
+        b.measured = frame;
+        // SAFETY: plain queries, with room for their answers.
+        let mut i = unsafe {
+            PnTexLimitIn {
+                img_bytes: self.image_bytes(c) + retiring,
+                psi_some10: -1.0,
+                trim_level: (host.trim)().into(),
+                fb_bytes: host.file_backed.map_or(0, |f| f()),
+                ..Default::default()
+            }
+        };
+        let was = b.state.pressed && !b.pinned;
+        let (mut stalled, mut pressed) = (-1.0, false);
+        let limit = if b.pinned {
+            // the pinned limit replaces the rule: pressure is not measured, and must not stay
+            b.state.pressed = false;
+            pin
+        } else {
+            // SAFETY: as above.
+            unsafe {
+                let m = (host.memory)(cfg.psi != 0);
+                (i.mem_total, i.mem_avail, i.psi_some10) = (m.total, m.available, m.some);
+                stalled = m.full;
+                (host.image_heap)(&mut i.heap_size, &mut i.heap_budget, &mut i.heap_usage);
+                let used = |im: &&*mut PnTexImg| keep_ws(frame, (***im).last_frame);
+                if frame != 0 {
+                    i.ws_bytes = (*c).live().iter().filter(used).map(|&im| (*im).bytes).sum();
+                }
+            }
+            pressed = psi_update(&mut b.state, cfg, i.psi_some10, i.mem_total, i.mem_avail);
+            // SAFETY: as above.
+            i.hal_cap_bytes = unsafe { (host.cap)(i.mem_avail, pressed.into()) };
+            b.state.limit(&i, cfg, pressed)
+        };
+        self.shadow_line();
+        // where the pressure rule gives memory back, GPU-written images may go
+        b.shrink = !b.pinned && cfg.psi == 1 && pressed && i.psi_some10 >= cfg.shrink;
+        b.pressed.store(pressed, Relaxed);
+        let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
+        let kept_free = mib(reserve(i.mem_total, cfg, pressed));
+        static PRESSED: AtomicU32 = AtomicU32::new(0);
+        if pressed != was && some(&PRESSED, 32) {
+            self.log(format!(
+                "image cache: memory pressure {:.1} % (some avg10): {}, limit {} MiB, images {:.0} MiB (working set {:.0} MiB, MemAvailable {:.0} MiB, reserve {kept_free:.0} MiB)",
+                i.psi_some10.max(0.0),
+                match pressed {
+                    true if i.psi_some10 >= cfg.shrink => "shrinking",
+                    true => "holding",
+                    false => "eased, the RAM rule again",
+                },
+                limit >> 20,
+                mib(i.img_bytes),
+                mib(i.ws_bytes),
+                mib(i.mem_avail)
+            ));
+        }
+        let old = std::mem::replace(&mut b.limit, limit);
+        b.ws = i.ws_bytes;
+        static LIMITS: AtomicU32 = AtomicU32::new(0);
+        if b.state.log_due(old, limit) && some(&LIMITS, 16) {
+            self.log(if b.pinned {
+                format!(
+                    "image cache limit {} MiB (DM_VK_IMG_LIMIT_MB; images {:.0} MiB)",
+                    limit >> 20,
+                    mib(i.img_bytes)
+                )
+            } else {
+                format!(
+                    "image cache limit {} MiB: images {:.0} MiB, MemTotal {:.0} MiB, MemAvailable {:.0} MiB (reserve {kept_free:.0}), image heap {:.0} MiB, budget {:.0} MiB, usage {:.0} MiB{} (hal_cap {:.0} MiB, trim level {})",
+                    limit >> 20,
+                    mib(i.img_bytes),
+                    mib(i.mem_total),
+                    mib(i.mem_avail),
+                    mib(i.heap_size),
+                    mib(i.heap_budget),
+                    mib(i.heap_usage),
+                    if self.dev.memory_budget { "" } else { " (no VK_EXT_memory_budget)" },
+                    mib(i.hal_cap_bytes),
+                    i.trim_level
+                )
+            });
+        }
+        self.tell(b, &i, cfg, pressed, stalled);
+    }
+
+    /// `rt-memory`'s counts of the images' lives, every 30 measurements.
+    fn shadow_line(&self) {
+        if !pn_mem_sh_tick(self.watched().0) {
+            return;
+        }
+        let mut line = [0u8; 1024];
+        // SAFETY: room for the line, which ends in a zero.
+        let differences = unsafe { pn_mem_sh_line(line.as_mut_ptr().cast(), line.len()) };
+        let text = String::from_utf8_lossy(line.split(|&b| b == 0).next().unwrap_or(&[]));
+        if differences != 0 {
+            self.say_red(&text);
+        } else {
+            self.log(text.into_owned());
+        }
+    }
+
+    /// `DM_VK_MEMLOG` `img=<seconds>`: what the limit goes by, and what it has cost since the last line.
+    fn tell(
+        &self,
+        b: &mut PnTexBudget,
+        i: &PnTexLimitIn,
+        c: &PnTexLimitCfg,
+        pressed: bool,
+        stalled: f64,
+    ) {
+        let Some(live) = self.live() else {
+            return;
+        };
+        let every = f64::from(f32::from_bits(live.memlog_img_s_bits.load(Relaxed)));
+        if live.debug_flags.load(Relaxed) & DEBUG_MEMLOG == 0 || every <= 0.0 {
+            return;
+        }
+        // SAFETY: a plain query.
+        let now = unsafe { (self.host.limit.now)() };
+        if now < b.tell_at {
+            return;
+        }
+        b.tell_at = now + (every * 1e9) as u64;
+        let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
+        let [made_n, made, gone_n, gone] = b.told;
+        self.log(format!(
+            "image cache pressure: limit {:.0} MiB, images {:.0} MiB (working set {:.0} MiB in {PN_TEX_TL_WS_FRAMES} frames), MemAvailable {:.0} MiB of {:.0} MiB (reserve {:.0}), PSI some avg10 {:.1} % / full {:.1} %; {}; since the last line made {} images ({:.0} MiB), evicted {} ({:.0} MiB); GPU-written: evicted {} ({:.0} MiB) since start, drawn once and kept at the last pressed prune {} ({:.0} MiB)",
+            mib(b.limit),
+            mib(i.img_bytes),
+            mib(i.ws_bytes),
+            mib(i.mem_avail),
+            mib(i.mem_total),
+            mib(reserve(i.mem_total, c, pressed)),
+            i.psi_some10.max(0.0),
+            stalled.max(0.0),
+            if c.psi == 0 {
+                "pressure term off (DM_VK_IMG_PSI=0)"
+            } else if pressed {
+                "under memory pressure: an eighth of RAM reserved, what is not the working set given back from the shrink mark"
+            } else {
+                "no memory pressure: the RAM rule"
+            },
+            b.made_n - made_n,
+            mib(b.made_bytes - made),
+            b.gone_n - gone_n,
+            mib(b.gone_bytes - gone),
+            b.gpu_gone_n,
+            mib(b.gpu_gone_bytes),
+            b.once_n,
+            mib(b.once_bytes)
+        ));
+        b.told = [b.made_n, b.made_bytes, b.gone_n, b.gone_bytes];
+    }
+
+    /// Images that go before the limit asks for it: GPU-written ones whose storage another image took over, or whose texture is
+    /// gone. A GPU-written image is no candidate of the prune, and a texture finds one again only by its storage and shape. Unity
+    /// draws its targets at a new size over the same memory (1530x861, 1361x766, ...), so every size made an image, and the old ones
+    /// stayed until the GPU ran out of memory (issue #1499). `DM_VK_IMG_DEAD=0`: only counted.
+    unsafe fn sweep_dead(&self, c: *mut PnTexCache, frame: u64, urgent: bool) {
+        let host = &self.host.limit;
+        // SAFETY: the cache, here to the end.
+        let b = unsafe { &raw mut (*c).budget };
+        // SAFETY: as above.
+        unsafe {
+            if !urgent && frame < (*b).sweep_at {
+                return;
+            }
+            (*b).sweep_at = frame + SWEEP_FRAMES;
+        }
+        let switch = self.live().map_or(-1, |l| l.img_dead.load(Relaxed));
+        let mut on = self.gated(switch, PnEpochGateId::VkImgDead);
+        let mut short = false;
+        if switch < 0 && !on {
+            // SAFETY: the cache, and plain queries.
+            unsafe {
+                let available = (host.available_mb)();
+                let pressed = (*b).state.pressed || (1..1536).contains(&available);
+                let cap = (host.cap)(u64::from(available) << 20, pressed.into());
+                let budget = u64::from((host.budget_mb)()) << 20;
+                let cap = match (cap, budget) {
+                    (0, most) | (most, 0) => most,
+                    (cap, budget) => cap.min(budget),
+                };
+                short = pressed || cap > 0 && self.image_bytes(c) > cap;
+            }
+            on = short;
+        }
+        // SAFETY: a plain query.
+        let done = unsafe { (self.host.lifetime.done)() };
+        let mut dead = Vec::new();
+        let mut found = [(0u32, 0u64); 2];
+        // SAFETY: the live images.
+        for &at in unsafe { (*c).live() } {
+            // SAFETY: as above.
+            let im = unsafe { &*at };
+            let busy = im.holds != 0
+                || im.nkids != 0
+                || im.linger != 0
+                || im.is_video != 0
+                || im.rw_pend != 0
+                || im.cpu_dirty != 0
+                || !im.par.is_null();
+            let waits = im.last_fence != 0 && done < im.last_fence;
+            let rest =
+                im.last_frame != 0 && frame.saturating_sub(im.last_frame) >= PN_TEX_TL_GPU_FRAMES;
+            if im.gpu_owned == 0 || busy || waits || !rest {
+                continue;
+            }
+            // SAFETY: as above, and the cache's own tables.
+            let (newer, gone) = unsafe {
+                let newer = self.newer_over(c, at);
+                (newer, !newer && self.texture_gone(c, im.serial))
+            };
+            let kind = dead_kind(frame, im.last_frame, true, busy, waits, newer, gone);
+            if kind != 0 {
+                let (n, bytes) = &mut found[kind as usize - 1];
+                *n += 1;
+                *bytes += im.bytes;
+                dead.push(at);
+            }
+        }
+        if dead.is_empty() {
+            return;
+        }
+        // SAFETY: images found just now that nobody uses; evicting one leaves the others.
+        let after = unsafe {
+            let before = self.image_bytes(c);
+            if on {
+                for &im in &dead {
+                    self.evict_written(c, im, frame, PN_MEM_SH_DROP_DEAD);
+                }
+                (*b).gone_n += dead.len() as u64;
+                (*b).gone_bytes += before.saturating_sub(self.image_bytes(c));
+            }
+            self.image_bytes(c)
+        };
+        static SAID: AtomicU32 = AtomicU32::new(0);
+        if some(&SAID, 64) {
+            let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
+            let [(orphans, orphaned), (olds, superseded)] = found;
+            self.log(format!(
+                "dead GPU-written images: {olds} superseded ({:.1} MiB), {orphans} orphaned ({:.1} MiB){}; {} live, {:.0} MiB of images (DM_VK_IMG_DEAD={})",
+                mib(superseded),
+                mib(orphaned),
+                match (short, on) {
+                    (true, _) => ", evicted (mem pressure)",
+                    (_, true) => ", evicted",
+                    _ => ", kept",
+                },
+                // SAFETY: as above.
+                unsafe { (*c).live().len() },
+                mib(after),
+                i32::from(on)
+            ));
+        }
+    }
+
+    /// Whether another image over the storage of `im` was used after it.
+    unsafe fn newer_over(&self, c: *mut PnTexCache, im: *mut PnTexImg) -> bool {
+        // SAFETY: the live images.
+        unsafe {
+            let (mem, mut place) = ((*im).mem, 0);
+            if mem.is_null() {
+                return false;
+            }
+            let live = &raw const (*c).live;
+            let mut other = pn_tex_live_first(live, mem, &mut place);
+            while !other.is_null() {
+                if other != im && (*other).last_frame > (*im).last_frame {
+                    return true;
+                }
+                other = pn_tex_live_next(live, other, mem, &mut place);
+            }
+        }
+        false
+    }
+
+    /// Whether the texture object `serial` was initialized in holds another now, or nothing.
+    unsafe fn texture_gone(&self, c: *const PnTexCache, serial: u64) -> bool {
+        // SAFETY: the cache's own table; the query takes any address.
+        unsafe {
+            let object = pn_tex_own_get((*c).owners, serial);
+            object != 0 && (self.host.lifetime.is_texture).is_some_and(|is| is(object, serial) == 0)
+        }
+    }
+
+    /// Evicts a GPU-written image, whose content is lost; rt-memory's shadow counts why.
+    unsafe fn evict_written(&self, c: *mut PnTexCache, im: *mut PnTexImg, frame: u64, why: u32) {
+        // SAFETY: an image nobody holds.
+        unsafe {
+            if !(*im).mem.is_null() && self.watched().0 {
+                pn_mem_sh_gpu_dropped((*im).mem.addr() as u64, frame, why);
+            }
+            self.give_up(c, im);
+        }
+    }
+
+    /// Brings the images under their limit: least recently used first, uploadable before GPU-written ones.
+    unsafe fn prune(&self, c: *mut PnTexCache, urgent: bool) {
+        let host = &self.host.limit;
+        let frame = self.frame();
+        if frame == 0 {
+            return;
+        }
+        // SAFETY: the cache, here to the end. Dead targets go whatever the cache's size.
+        unsafe { self.sweep_dead(c, frame, urgent) };
+        let cfg = self.limit_cfg();
+        // SAFETY: as above.
+        unsafe { self.measure(c, &cfg, frame, urgent) };
+        // SAFETY: as above.
+        let b = unsafe { &raw mut (*c).budget };
+        // SAFETY: as above.
+        let (limit, ws, state, pinned, shrink) =
+            unsafe { ((*b).limit, (*b).ws, (*b).state, (*b).pinned, (*b).shrink) };
+        // SAFETY: as above.
+        let mut total = unsafe { self.image_bytes(c) + (*c).retiring.load(Relaxed) };
+        let to = target(limit, ws, &cfg, state.pressed);
+        // DM_VK_PRUNE_MS: the most time a frame gives to evictions, 0 (the default) = all at once. A prune takes the cache from its
+        // limit down a sixteenth, about 900 images in Mario Kart World at a 2300 MiB limit, and that took 0.8 to 1.2 s in one frame on
+        // Turnip (Adreno 740; each race lap met one). With a budget the evictions go on in the next frames until the target is reached.
+        let set = u64::from(self.live().map_or(0, |l| l.prune_ms.load(Relaxed))) * 1_000_000;
+        let mut time = set;
+        let mut cold = false;
+        // SAFETY: as above, and plain queries.
+        let started = unsafe {
+            (*b).more &= set != 0;
+            if !prune_due(total, limit, to, (*b).more) {
+                (*b).more = false;
+                if !cold_due(total, limit, self.dev.memory_budget, pinned) || (*b).cold_dry == frame
+                {
+                    return;
+                }
+                cold = true;
+                time = if set != 0 { set.min(COLD_NS) } else { COLD_NS };
+            }
+            // dry: this frame had nothing to evict, and a miss after it finds nothing new
+            if !cold && !urgent && (*b).dry == frame {
+                return;
+            }
+            if time == 0 {
+                0
+            } else {
+                if (*b).spent_frame != frame {
+                    ((*b).spent_frame, (*b).spent_ns) = (frame, 0);
+                }
+                if (*b).spent_ns >= time {
+                    return;
+                }
+                (host.now)()
+            }
+        };
+        // SAFETY: as above.
+        let before = unsafe { (*b).spent_ns };
+        // SAFETY: a plain query.
+        let spent = || before + (unsafe { (host.now)() } - started);
+        // SAFETY: plain queries.
+        let (done, movie) = unsafe { ((self.host.lifetime.done)(), (host.movie)() != 0) };
+        // A texture shaders read only through the pool is never bound by a draw, so its last frame does not move: evicting it had its
+        // slot made again at the next submission, thousands of images a second (Turnip under 1 fps, a crash in Qualcomm's driver).
+        // Only with DM_VK_EAGER_TEX=1: without it no image is made for a slot alone.
+        let eager = self.live().is_some_and(|l| {
+            l.debug_flags.load(Relaxed) & DEBUG_EAGER != 0 && l.eager_tex.load(Relaxed)
+        });
+        // SAFETY: a callback that only writes the images' `pool_frame`.
+        let registered = if eager {
+            unsafe { (host.mark_registered)(frame) }
+        } else {
+            0
+        };
+        let once = self.keeps_once();
+        let mut plan = PLAN.lock().unwrap_or_else(PoisonError::into_inner);
+        let Plan { images, order } = &mut *plan;
+        images.clear();
+        // SAFETY: the live images.
+        images.extend(unsafe { (*c).live() }.iter().map(|&im| {
+            // SAFETY: as above.
+            let im = unsafe { &*im };
+            let busy = im.last_fence != 0 && done < im.last_fence;
+            PnEvictCand {
+                last_frame: im.last_frame,
+                last_fence: im.last_fence,
+                bytes: im.bytes,
+                // region writes or a whole upload queued for it need the image, too
+                holds: im.holds != 0 || im.rw_pend != 0 || im.cpu_dirty != 0 || cold && busy,
+                gpu_owned: im.gpu_owned != 0,
+                video: im.is_video != 0 && movie,
+                has_kids: im.nkids != 0,
+                pool_keep: eager && im.pool_frame == frame,
+                gpu_allow: im.gpu_owned != 0 && pressure_takes(im, shrink, once),
+            }
+        }));
+        let kept = if cold {
+            cold_plan(images, frame, COLD_FRAMES, order);
+            PnPruneKept::default()
+        } else {
+            prune_plan(images, frame, done, &cfg, pinned, shrink, order)
+        };
+        // SAFETY: indices into the live images, whose list an eviction changes.
+        let picks: Vec<_> = order
+            .iter()
+            .map(|&k| unsafe { (*c).live()[k as usize] })
+            .collect();
+        drop(plan);
+        if !cold && shrink {
+            // SAFETY: the cache.
+            unsafe { ((*b).once_n, (*b).once_bytes) = (kept.once_n, kept.once_bytes) };
+            static SAID: AtomicU32 = AtomicU32::new(0);
+            if kept.once_n != 0 && some(&SAID, 8) {
+                self.log(format!(
+                    "image cache: under memory pressure, {} GPU-written images the game drew once ({:.1} MiB) kept: made again they would come back empty (DM_VK_IMG_GPU_ONCE)",
+                    kept.once_n,
+                    kept.once_bytes as f64 / 1_048_576.0
+                ));
+            }
+        }
+        // An eviction is whole images, so one can cross what the target respects: it stays when less would be left than the policy
+        // keeps. A zero-shared image counts nothing of its own here: its bytes are the shared allocation's.
+        let keep = state.trim.keep(ws, keep_bytes(ws));
+        let (mut gone, mut freed, mut age, mut cut) = (0u64, 0, 0, false);
+        for (k, &im) in picks.iter().enumerate() {
+            if !cold && total <= to {
+                break;
+            }
+            if time != 0 && budget_spent(time, k as u32, spent()) {
+                cut = true;
+                break;
+            }
+            // SAFETY: a live image: evicting one leaves the others.
+            let (image, before) = unsafe { (&*im, self.image_bytes(c)) };
+            if !cold && guard_keep(&cfg, pinned, total, image.bytes, keep) {
+                continue;
+            }
+            let (written, last) = (image.gpu_owned != 0, image.last_frame);
+            static LOST: AtomicU32 = AtomicU32::new(0);
+            if written && some(&LOST, 8) {
+                // only under hard pressure: the image comes back empty
+                self.say_red(&format!(
+                    "image cache: GPU-written image serial {} {}x{} format {} evicted under memory pressure: it is made again empty when the game uses it",
+                    image.serial,
+                    image.w,
+                    image.h,
+                    Hex(u64::from(image.d.format as u32))
+                ));
+            }
+            // SAFETY: as above.
+            let bytes = unsafe {
+                if written {
+                    self.evict_written(c, im, frame, PN_MEM_SH_DROP_PRESSURE);
+                } else {
+                    self.give_up(c, im);
+                }
+                let bytes = before.saturating_sub(self.image_bytes(c));
+                (*b).gpu_gone_n += u64::from(written);
+                (*b).gpu_gone_bytes += if written { bytes } else { 0 };
+                bytes
+            };
+            gone += 1;
+            freed += bytes;
+            total = total.saturating_sub(bytes);
+            age = frame - last;
+        }
+        // SAFETY: the cache.
+        let quiet = unsafe {
+            if time != 0 {
+                (*b).spent_ns = spent();
+                if !cold {
+                    (*b).more = cut;
+                }
+            }
+            if cold && gone == 0 && !cut {
+                (*b).cold_dry = frame;
+            }
+            (*b).gone_n += gone;
+            (*b).gone_bytes += freed;
+            // a prune spread over frames is one line, its first
+            gone != 0 && std::mem::replace(&mut (*b).cut, cut)
+        };
+        let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
+        static PRUNES: AtomicU32 = AtomicU32::new(0);
+        if gone != 0 && !quiet && some(&PRUNES, 128) {
+            self.log(format!(
+                "image cache pruned{}: evicted {gone} images unused for {age}+ frames ({:.1} MiB freed, {} live remaining, {:.1} MiB, limit {:.0} MiB){}",
+                if cold { " (cold)" } else { "" },
+                mib(freed),
+                // SAFETY: the cache.
+                unsafe { (*c).live().len() },
+                mib(total),
+                mib(limit),
+                if cut {
+                    "; the frame's budget is spent, the rest in the next frames (DM_VK_PRUNE_MS)"
+                } else {
+                    ""
+                }
+            ));
+        }
+        if cold || total <= limit || cut {
+            return;
+        }
+        // What is left is in use: kept over the limit, said when the excess first appears and each time it grows by 256 MiB.
+        static OVER: AtomicU32 = AtomicU32::new(0);
+        // SAFETY: the cache.
+        let grown = unsafe {
+            (*b).dry = frame;
+            total >= (*b).over_said + 256 * MIB
+        };
+        if grown && some(&OVER, 8) {
+            // SAFETY: as above.
+            unsafe { (*b).over_said = total };
+            self.log(format!(
+                "image cache over its limit: {:.0} MiB of images, limit {:.0} MiB; the rest was used in the last {PN_TEX_TL_KEEP_FRAMES} frames, is held, is named by a texture pool slot ({registered} images) or is GPU-written ({} images, {:.0} MiB: its content cannot be uploaded again), so it stays",
+                mib(total),
+                mib(limit),
+                kept.gpu_kept_n,
+                mib(kept.gpu_kept_bytes)
+            ));
+        }
+    }
+
+    unsafe fn images<'a>(&self, c: *const PnTexCache) -> impl Iterator<Item = &'a PnTexImg> {
+        // SAFETY: the live images, while the caller holds the lock.
+        unsafe { (*c).live().iter().map(|&im| &*im) }
+    }
+
+    unsafe fn stats_line(&self, c: *const PnTexCache) -> String {
+        let cfg = self.limit_cfg();
+        // SAFETY: the cache, and plain queries.
+        let (b, m, bytes, n) = unsafe {
+            let m = (self.host.limit.memory)(cfg.psi != 0);
+            (&(*c).budget, m, self.image_bytes(c), (*c).live().len())
+        };
+        let pressed = b.state.pressed;
+        let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
+        format!(
+            "texture cache: limit {:.0} MiB, images {:.0} MiB in {n} (working set {:.0} MiB), MemAvailable {:.0} of {:.0} MiB (reserve {:.0}, {}), PSI some avg10 {:.1} % / full {:.1} % ({}); made {} images ({:.0} MiB), evicted {} ({:.0} MiB); GPU-written evicted {} ({:.0} MiB), drawn once kept {} ({:.0} MiB)",
+            mib(b.limit),
+            mib(bytes),
+            mib(b.ws),
+            mib(m.available),
+            mib(m.total),
+            mib(reserve(m.total, &cfg, pressed)),
+            if cfg.mb > 0 {
+                "DM_VK_IMG_RESERVE_MB"
+            } else if cfg.psi == 0 {
+                "an eighth: no pressure term"
+            } else if pressed {
+                "an eighth: under pressure"
+            } else {
+                "a 32nd: no pressure"
+            },
+            m.some.max(0.0),
+            m.full.max(0.0),
+            if cfg.psi == 0 {
+                "pressure term off"
+            } else if pressed {
+                "pressed"
+            } else {
+                "the RAM rule"
+            },
+            b.made_n,
+            mib(b.made_bytes),
+            b.gone_n,
+            mib(b.gone_bytes),
+            b.gpu_gone_n,
+            mib(b.gpu_gone_bytes),
+            b.once_n,
+            mib(b.once_bytes)
+        )
+    }
+}
+
+/// `line` as a C text of at most `size` bytes.
+unsafe fn write_line(line: &str, out: *mut c_char, size: usize) {
+    if size == 0 {
+        return;
+    }
+    let n = line.len().min(size - 1);
+    // SAFETY: the caller has `size` bytes there.
+    unsafe {
+        std::ptr::copy_nonoverlapping(line.as_ptr().cast(), out, n);
+        *out.add(n) = 0;
+    }
+}
+
+/// Images go when they are dead or the cache is over its limit. `urgent`: the system asks for memory, the limit is measured now.
+///
+/// # Safety
+/// The caller holds the cache's lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_prune(urgent: bool) {
+    if let Some(t) = tex() {
+        // SAFETY: the caller's contract.
+        unsafe { t.prune(cache(), urgent) };
+    }
+}
+
+/// The images' bytes; `n`: how many there are, `written`: the bytes of those the GPU wrote (render targets, copy and storage
+/// destinations). The rest was filled from storage that stays in its memory pool: those bytes are held twice.
+///
+/// # Safety
+/// The caller holds the cache's lock; `n` and `written` are null or have room for their answer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_bytes(n: *mut c_int, written: *mut u64) -> u64 {
+    let Some(t) = tex() else {
+        return 0;
+    };
+    let c = cache();
+    // SAFETY: the caller's contract.
+    unsafe {
+        if let Some(n) = n.as_mut() {
+            *n = (*c).live().len() as c_int;
+        }
+        if let Some(written) = written.as_mut() {
+            *written = t
+                .images(c)
+                .filter(|im| im.gpu_owned != 0)
+                .map(|im| im.bytes)
+                .sum();
+        }
+        t.image_bytes(c)
+    }
+}
+
+/// The cache's limit, what it goes by and what it has cost, for the statistics.
+///
+/// # Safety
+/// The caller holds the cache's lock; `out` has room for `size` bytes, here and below.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_limit_line(out: *mut c_char, size: usize) {
+    // SAFETY: the caller's contract.
+    let line = tex().map_or(String::new(), |t| unsafe { t.stats_line(cache()) });
+    // SAFETY: as above.
+    unsafe { write_line(&line, out, size) };
+}
+
+/// [`rt_texture::census::alias_line`].
+///
+/// # Safety
+/// As [`pn_vkb_tex_limit_line`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_alias_line(out: *mut c_char, size: usize) {
+    // SAFETY: the caller's contract.
+    let line = tex().map_or(String::new(), |t| unsafe { alias_line(t.images(cache())) });
+    // SAFETY: as above.
+    unsafe { write_line(&line, out, size) };
+}
+
+/// Logs where the images' memory goes ([`rt_texture::census`]).
+///
+/// # Safety
+/// The caller holds the cache's lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_census() {
+    let Some(t) = tex() else {
+        return;
+    };
+    let c = cache();
+    let cfg = t.limit_cfg();
+    // SAFETY: the caller's contract.
+    let lines = unsafe {
+        let now = Now {
+            frame: t.frame(),
+            done: (t.host.lifetime.done)(),
+            cfg: &cfg,
+            pinned: (*c).budget.pinned,
+            shrink: (*c).budget.shrink,
+            once: t.keeps_once(),
+        };
+        census(t.images(c), &now)
+    };
+    lines.into_iter().for_each(|line| t.log(line));
+}
+
+/// The memory a pool may count on when it is joined with another: what is available, what the cache leaves of it to the game and
+/// the system, and whether memory is under pressure, now or when the limit was last measured. Any thread, without the lock. It reads
+/// `/proc`, so the caller keeps the answer a while.
+///
+/// # Safety
+/// Each has room for its answer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_join_memory(
+    available: *mut u64,
+    reserved: *mut u64,
+    pressed: *mut c_int,
+) {
+    let (mut free, mut keep, mut stalls) = (0, 0, false);
+    if let Some(t) = tex() {
+        let cfg = t.limit_cfg();
+        // SAFETY: a plain query.
+        let m = unsafe { (t.host.limit.memory)(cfg.psi != 0) };
+        stalls = cfg.psi != 0 && (m.some >= 0.0 && m.some >= cfg.hold || lock_free_pressed());
+        free = m.available;
+        keep = reserve(m.total, &cfg, stalls);
+    }
+    // SAFETY: as documented.
+    unsafe { (*available, *reserved, *pressed) = (free, keep, stalls.into()) };
+}

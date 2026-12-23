@@ -903,33 +903,33 @@ fn prune_plan_counts_the_gpu_written_images_it_keeps() {
 #[test]
 fn cold_due_respects_pin_budget_watermark_and_overflow() {
     // Pinned or zero limit never runs proactive cold pruning.
-    assert_eq!(pn_tex_tl_cold_due(1000, 1000, 0, 1), 0);
-    assert_eq!(pn_tex_tl_cold_due(1000, 1000, 1, 1), 0);
-    assert_eq!(pn_tex_tl_cold_due(1000, 0, 0, 0), 0);
-    assert_eq!(pn_tex_tl_cold_due(1000, 0, 1, 0), 0);
+    assert!(!cold_due(1000, 1000, false, true));
+    assert!(!cold_due(1000, 1000, true, true));
+    assert!(!cold_due(1000, 0, false, false));
+    assert!(!cold_due(1000, 0, true, false));
 
     // Without VK_EXT_memory_budget, cold pruning is always due when unpinned and limit > 0.
-    assert_eq!(pn_tex_tl_cold_due(0, 1024, 0, 0), 1);
-    assert_eq!(pn_tex_tl_cold_due(100, 1024, 0, 0), 1);
+    assert!(cold_due(0, 1024, false, false));
+    assert!(cold_due(100, 1024, false, false));
 
     // With VK_EXT_memory_budget, cold pruning triggers strictly above 75% of limit_bytes.
-    assert_eq!(pn_tex_tl_cold_due(750, 1000, 1, 0), 0);
-    assert_eq!(pn_tex_tl_cold_due(751, 1000, 1, 0), 1);
-    assert_eq!(pn_tex_tl_cold_due(768, 1024, 1, 0), 0);
-    assert_eq!(pn_tex_tl_cold_due(769, 1024, 1, 0), 1);
+    assert!(!cold_due(750, 1000, true, false));
+    assert!(cold_due(751, 1000, true, false));
+    assert!(!cold_due(768, 1024, true, false));
+    assert!(cold_due(769, 1024, true, false));
 
     // Fractional rounding (u128 exact math: 102 * 3 / 4 = 76).
-    assert_eq!(pn_tex_tl_cold_due(76, 102, 1, 0), 0);
-    assert_eq!(pn_tex_tl_cold_due(77, 102, 1, 0), 1);
+    assert!(!cold_due(76, 102, true, false));
+    assert!(cold_due(77, 102, true, false));
 
     // Overflow safety at u64::MAX.
     let thr = ((u128::from(u64::MAX) * 3) / 4) as u64;
-    assert_eq!(pn_tex_tl_cold_due(thr, u64::MAX, 1, 0), 0);
-    assert_eq!(pn_tex_tl_cold_due(thr + 1, u64::MAX, 1, 0), 1);
+    assert!(!cold_due(thr, u64::MAX, true, false));
+    assert!(cold_due(thr + 1, u64::MAX, true, false));
 }
 
 #[test]
-fn cold_plan_filters_orders_and_caps_safely() {
+fn cold_plan_filters_and_orders() {
     let base = PnEvictCand {
         last_frame: 100,
         bytes: MIB,
@@ -1002,50 +1002,11 @@ fn cold_plan_filters_orders_and_caps_safely() {
             ..base
         },
     ];
-    let mut out = [u32::MAX; 12];
-
-    // Null and zero-length safety.
-    assert_eq!(
-        pn_tex_tl_cold_plan(core::ptr::null(), 5, 1000, 600, 5, out.as_mut_ptr()),
-        0
-    );
-    assert_eq!(
-        pn_tex_tl_cold_plan(cands.as_ptr(), 5, 1000, 600, 5, core::ptr::null_mut()),
-        0
-    );
-    assert_eq!(
-        pn_tex_tl_cold_plan(cands.as_ptr(), 0, 1000, 600, 5, out.as_mut_ptr()),
-        0
-    );
-    assert_eq!(
-        pn_tex_tl_cold_plan(cands.as_ptr(), 5, 1000, 600, 0, out.as_mut_ptr()),
-        0
-    );
-
-    // Full pick: oldest first with index tie-break.
-    let n = pn_tex_tl_cold_plan(
-        cands.as_ptr(),
-        cands.len() as u32,
-        1000,
-        600,
-        12,
-        out.as_mut_ptr(),
-    );
-    assert_eq!(n, 4);
-    assert_eq!(&out[..n as usize], &[10, 11, 0, 7]);
-
-    // max_pick cap leaves trailing slots untouched.
-    out.fill(u32::MAX);
-    let n_cap = pn_tex_tl_cold_plan(
-        cands.as_ptr(),
-        cands.len() as u32,
-        1000,
-        600,
-        2,
-        out.as_mut_ptr(),
-    );
-    assert_eq!(n_cap, 2);
-    assert_eq!(&out[..3], &[10, 11, u32::MAX]);
+    let mut out = vec![7];
+    cold_plan(&cands, 1000, 600, &mut out);
+    assert_eq!(out, [10, 11, 0, 7], "oldest first, then by place");
+    cold_plan(&[], 1000, 600, &mut out);
+    assert!(out.is_empty());
 
     // cold_frames = 0 still protects the working set (PN_TEX_TL_WS_FRAMES = 8).
     let ws = [
@@ -1058,9 +1019,8 @@ fn cold_plan_filters_orders_and_caps_safely() {
             ..base
         }, // age 9: picked
     ];
-    let n_ws = pn_tex_tl_cold_plan(ws.as_ptr(), 2, 1000, 0, 2, out.as_mut_ptr());
-    assert_eq!(n_ws, 1);
-    assert_eq!(out[0], 1);
+    cold_plan(&ws, 1000, 0, &mut out);
+    assert_eq!(out, [1]);
 }
 
 #[test]
@@ -1175,7 +1135,7 @@ fn under_a_trim_the_prune_keeps_the_working_set_not_the_floor() {
 }
 
 #[test]
-fn the_trim_through_the_abi() {
+fn the_trim_in_a_limit() {
     let cfg = PnTexLimitCfg::default();
     let mut s = PnTexLimitState::default();
     let mut i = PnTexLimitIn {
@@ -1187,218 +1147,61 @@ fn the_trim_through_the_abi() {
         hal_cap_bytes: 768 * MIB,
         ..Default::default()
     };
-    unsafe {
-        assert_eq!(
-            pn_tex_tl_limit(&mut s, &i, &cfg, false),
-            768 * MIB,
-            "the HAL's cap, as on that phone"
-        );
-        assert!(
-            pn_tex_tl_log_due(&mut s, 0, 768 * MIB),
-            "the first update logs"
-        );
-        assert!(!pn_tex_tl_log_due(&mut s, 768 * MIB, 700 * MIB));
-        assert!(
-            pn_tex_tl_guard_ws(&s, &cfg, false, 480 * MIB, 64 * MIB, 100 * MIB),
-            "normal: the prune keeps the floor"
-        );
-        i.trim_level = PN_TEX_TRIM_TIGHT;
-        assert_eq!(
-            pn_tex_tl_limit(&mut s, &i, &cfg, false),
-            240 * MIB,
-            "half the images"
-        );
-        assert!(
-            pn_tex_tl_log_due(&mut s, 768 * MIB, 240 * MIB),
-            "a new trim level logs"
-        );
-        assert!(!pn_tex_tl_log_due(&mut s, 240 * MIB, 240 * MIB));
-        assert!(
-            !pn_tex_tl_guard_ws(&s, &cfg, false, 480 * MIB, 64 * MIB, 100 * MIB),
-            "tight: below the floor, down to the working set"
-        );
-        assert!(pn_tex_tl_guard_ws(
-            &s,
+    assert_eq!(
+        s.limit(&i, &cfg, false),
+        768 * MIB,
+        "the HAL's cap, as on that phone"
+    );
+    assert!(s.log_due(0, 768 * MIB), "the first update logs");
+    assert!(!s.log_due(768 * MIB, 700 * MIB));
+    assert!(
+        guard_keep(
             &cfg,
             false,
-            150 * MIB,
+            480 * MIB,
             64 * MIB,
-            100 * MIB
-        ));
-        i.trim_level = PN_TEX_TRIM_CRITICAL;
-        i.img_bytes = 250 * MIB;
-        assert_eq!(
-            pn_tex_tl_limit(&mut s, &i, &cfg, false),
-            PN_TEX_TRIM_FLOOR_CRIT,
-            "a quarter of the base (120 MiB) is clamped to the critical floor"
-        );
-        i.trim_level = PN_TEX_TRIM_NONE;
-        assert_eq!(pn_tex_tl_limit(&mut s, &i, &cfg, false), 768 * MIB);
-        assert!(
-            pn_tex_tl_guard_ws(&s, &cfg, false, 480 * MIB, 64 * MIB, 100 * MIB),
-            "normal again: the floor is kept again"
-        );
-    }
-}
-
-#[test]
-fn prune_plan_through_the_abi_respects_out_cap() {
-    let c = PnTexLimitCfg::default();
-    let cands: Vec<PnEvictCand> = (0..5)
-        .map(|i| PnEvictCand {
-            last_frame: 50 - i,
-            bytes: 1,
-            ..Default::default()
-        })
-        .collect();
-    let mut out = [u32::MAX; 3];
-    let n = unsafe {
-        pn_tex_tl_prune_plan(
-            cands.as_ptr(),
-            cands.len(),
-            100,
-            0,
-            &c,
-            false,
-            false,
-            out.as_mut_ptr(),
-            out.len(),
-            core::ptr::null_mut(),
-        )
-    };
-    assert_eq!(n, 3);
-    assert_eq!(out, [4, 3, 2], "oldest first");
-}
-
-#[test]
-fn the_rules_one_by_one_through_the_abi() {
-    let c = PnTexLimitCfg::default();
-    let s = PnTexLimitState::default();
-    unsafe {
-        assert_eq!(
-            pn_tex_tl_reserve(11 << 30, &c, true),
-            reserve(11 << 30, &c, true)
-        );
-        assert_eq!(
-            pn_tex_tl_reserve(11 << 30, core::ptr::null(), false),
-            reserve(11 << 30, &c, false)
-        );
-        assert!(
-            pn_tex_tl_skip_ws(&c, false, 100, 95)
-                && !pn_tex_tl_skip_ws(core::ptr::null(), false, 100, 95)
-        );
-        assert!(
-            pn_tex_tl_guard_ws(&s, &c, false, 600 << 20, 128 << 20, 0)
-                && pn_tex_tl_guard_ws(&s, core::ptr::null(), false, 0, 0, 0)
-        );
-        let (mut wl, mut run) = (0u64, 0u32);
-        pn_tex_tl_gpu_wrote(&mut wl, &mut run, 10);
-        pn_tex_tl_gpu_wrote(core::ptr::null_mut(), &mut run, 11);
-        assert_eq!((wl, run), (10, 1));
-    }
-    assert!(pn_tex_tl_prune_due(2, 1, 0, false) && pn_tex_tl_budget_spent(5, 8, 5));
-    assert_eq!(
-        pn_tex_tl_dead_kind(1000, 1, true, false, false, true, false),
-        2
+            s.trim.keep(100 * MIB, keep_bytes(100 * MIB))
+        ),
+        "normal: the prune keeps the floor"
     );
-    assert!(pn_tex_tl_gpu_allow(true, false, 300, 10, 1));
-}
-
-#[test]
-fn prune_plan_through_the_abi() {
-    let c = PnTexLimitCfg::default();
-    let cands: Vec<PnEvictCand> = (0..4)
-        .map(|i| PnEvictCand {
-            last_frame: 50 - i,
-            bytes: 1,
-            gpu_owned: i == 3,
-            ..Default::default()
-        })
-        .collect();
-    let mut out = [u32::MAX; 4];
-    let mut kept = PnPruneKept {
-        gpu_kept_n: 9,
-        ..Default::default()
-    };
-    let n = unsafe {
-        pn_tex_tl_prune_plan(
-            cands.as_ptr(),
-            cands.len(),
-            100,
-            0,
-            &c,
+    i.trim_level = PN_TEX_TRIM_TIGHT;
+    assert_eq!(s.limit(&i, &cfg, false), 240 * MIB, "half the images");
+    assert!(s.log_due(768 * MIB, 240 * MIB), "a new trim level logs");
+    assert!(!s.log_due(240 * MIB, 240 * MIB));
+    assert!(
+        !guard_keep(
+            &cfg,
             false,
+            480 * MIB,
+            64 * MIB,
+            s.trim.keep(100 * MIB, keep_bytes(100 * MIB))
+        ),
+        "tight: below the floor, down to the working set"
+    );
+    assert!(guard_keep(
+        &cfg,
+        false,
+        150 * MIB,
+        64 * MIB,
+        s.trim.keep(100 * MIB, keep_bytes(100 * MIB))
+    ));
+    i.trim_level = PN_TEX_TRIM_CRITICAL;
+    i.img_bytes = 250 * MIB;
+    assert_eq!(
+        s.limit(&i, &cfg, false),
+        PN_TEX_TRIM_FLOOR_CRIT,
+        "a quarter of the base (120 MiB) is clamped to the critical floor"
+    );
+    i.trim_level = PN_TEX_TRIM_NONE;
+    assert_eq!(s.limit(&i, &cfg, false), 768 * MIB);
+    assert!(
+        guard_keep(
+            &cfg,
             false,
-            out.as_mut_ptr(),
-            out.len(),
-            &mut kept,
-        )
-    };
-    assert_eq!((n, &out[..n]), (3, &[2u32, 1, 0][..]));
-    assert_eq!((kept.gpu_kept_n, kept.gpu_kept_bytes), (1, 1));
-    let n = unsafe {
-        pn_tex_tl_prune_plan(
-            core::ptr::null(),
-            2,
-            100,
-            0,
-            &c,
-            false,
-            false,
-            out.as_mut_ptr(),
-            4,
-            &mut kept,
-        )
-    };
-    assert_eq!((n, kept), (0, PnPruneKept::default()));
-}
-
-#[test]
-fn null_pointers_answer_safely() {
-    unsafe {
-        assert_eq!(
-            pn_tex_tl_limit(
-                core::ptr::null_mut(),
-                core::ptr::null(),
-                core::ptr::null(),
-                false
-            ),
-            PN_TEX_TL_FLOOR
-        );
-        assert_eq!(pn_tex_tl_target(1000, 0, core::ptr::null(), false), 1000);
-        assert!(!pn_tex_tl_psi_update(
-            core::ptr::null_mut(),
-            core::ptr::null(),
-            50.0,
-            0,
-            0
-        ));
-        let c = PnTexLimitCfg::default();
-        assert_eq!(
-            pn_tex_tl_prune_plan(
-                core::ptr::null(),
-                3,
-                10,
-                0,
-                &c,
-                false,
-                false,
-                core::ptr::null_mut(),
-                0,
-                core::ptr::null_mut()
-            ),
-            0
-        );
-        assert_eq!(
-            pn_tex_tl_cfg_check(core::ptr::null()),
-            PnTexLimitCfg::default()
-        );
-        let (mut s, c) = (PnTexLimitState::default(), PnTexLimitCfg::default());
-        assert_eq!(
-            pn_tex_tl_limit(&mut s, core::ptr::null(), &c, false),
-            PN_TEX_TL_FLOOR
-        );
-        assert!(!pn_tex_tl_log_due(core::ptr::null_mut(), 1, 1));
-        assert!(pn_tex_tl_guard_ws(core::ptr::null(), &c, false, 0, 0, 0));
-    }
+            480 * MIB,
+            64 * MIB,
+            s.trim.keep(100 * MIB, keep_bytes(100 * MIB))
+        ),
+        "normal again: the floor is kept again"
+    );
 }

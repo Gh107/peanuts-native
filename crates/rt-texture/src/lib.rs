@@ -45,6 +45,7 @@ pub mod bcn;
 /// cbindgen:ignore
 pub mod block_linear_spv;
 pub mod cache;
+pub mod census;
 pub mod content;
 pub mod deswizzle;
 pub mod edge_hash;

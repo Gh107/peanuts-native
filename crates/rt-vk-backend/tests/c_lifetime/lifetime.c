@@ -2,6 +2,7 @@
 // Copyright (C) 2026 davdxpx
 // The replay around the texture cache's image lifetimes, small enough to run without one, and what happens in it (generate.py)
 #define _GNU_SOURCE
+#define PN_HAS_RT_MEMORY 1
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -16,6 +17,7 @@
 #include "nvn_obj.h"
 #include "nvn_dirty.h"
 #include "pn_engine_config.h"
+#include "pn_gpu_hal.h"
 #include "pn_memory.h"
 #include "pn_texture.h"
 #include "pn_vk_backend.h"
@@ -43,14 +45,20 @@ static void log_line(const char *format, ...) {
 static struct PnLiveControls live;
 static const struct { int mem_lifetime; } profile;
 static const typeof(profile) *vka_hal_get(void) { return &profile; }
-#define TEX_LIVE_BOOL(f, def) (def)
+#define TEX_LIVE_BOOL(f, def) ((int)atomic_load(&live.f))
 #define TEX_LIVE_I32(f, def) atomic_load(&live.f)
-#define TEX_DBG_LIVE_BOOL(bit, f, def) (def)
+#define TEX_LIVE_U32(f, def) atomic_load(&live.f)
+#define TEX_LIVE_F32(f, def) (((union { uint32_t w; float f; }){atomic_load(&live.f)}).f)
+#define TEX_DBG_BIT_EAGER_TEX (UINT64_C(1) << 41)
+#define TEX_DBG_BIT_MEMLOG_IMG (UINT64_C(1) << 43)
+#define TEX_DBG_ON(bit) ((atomic_load(&live.debug_flags) & (bit)) != 0)
+#define TEX_DBG_LIVE_BOOL(bit, f, def) (TEX_DBG_ON(bit) && atomic_load(&live.f))
 static int fresh_rule = 1, linger_rule = 1;
 #define TEX_CFG_BOOL(f, def) linger_rule
 #define TEX_CFG_I32(f, def) fresh_rule
 #define PN_HAS_RT_CONFIG 1
-static int tex_epoch_default(int gate) { return 1; }
+static int gates = 1;
+static int tex_epoch_default(uint32_t gate) { return gates; }
 #define MEM_SH(...) do { if (atomic_load(&live.mem_shadow) || pn_mem_switch_on(atomic_load(&live.mem_lifetime), profile.mem_lifetime)) { __VA_ARGS__; } } while (0)
 
 // The fences: `last` is the newest reserved, `done` what the GPU finished
@@ -120,8 +128,35 @@ static VkResult format_properties(VkPhysicalDevice p, VkFormat f, VkImageType t,
     *o = (VkImageFormatProperties){{16384, 16384, 2048}, 15, 2048, f == VK_FORMAT_R8G8B8A8_UNORM ? 5 : 1, 1u << 31};
     return VK_SUCCESS;
 }
-static const struct { VkDevice dev; } V = {(VkDevice)0x20};
-static const struct { PFN_vkDestroyImageView vkDestroyImageView; PFN_vkDestroyImage vkDestroyImage; PFN_vkUpdateDescriptorSets vkUpdateDescriptorSets; } vk = {destroy_view, destroy_image, update_sets};
+
+// The system's and the device's memory, which come and go
+static PnMemorySample memory_now = {11ull << 30, 4ull << 30, 0, 0};
+static PnMemorySample memory_sample(bool pressure) { PnMemorySample m = memory_now; if (!pressure) m.some = m.full = -1; return m; }
+#define pn_hal_memory_sample memory_sample
+static uint8_t trim_now;
+static uint8_t trim_advice(void) { return trim_now; }
+#define pn_hal_live_cache_trim trim_advice
+static uint32_t budget_mb = 768;
+static uint64_t vka_hal_tex_cache_cap_bytes(uint64_t available, int pressed) { return budget_mb == 768 ? 0 : (uint64_t)(pressed || available < 1536ull << 20 ? 1024 : budget_mb) << 20; }
+static uint32_t vka_hal_tex_cache_budget_mb(void) { return budget_mb; }
+static uint32_t vka_hal_mem_avail_mb(void) { return (uint32_t)(memory_now.available >> 20); }
+static uint64_t vka_fileback_bytes(void) { return 30 << 20; }
+static int img_fb_avail_on(void) { return 1; }
+static int movie;
+static int dm_movie_playing(void) { return movie; }
+static uint64_t clock_ns;
+static uint64_t now_ns(void) { return clock_ns += 90000; }
+static uint64_t heap_budget = 6ull << 30;
+static void memory_properties(VkPhysicalDevice d, VkPhysicalDeviceMemoryProperties2 *p) {
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT *b = p->pNext;
+    b->heapBudget[1] = heap_budget, b->heapUsage[1] = heap_budget / 3;
+}
+static PFN_vkVoidFunction instance_function(VkInstance i, const char *name) { return (PFN_vkVoidFunction)memory_properties; }
+static struct { VkDevice dev; VkPhysicalDevice pd; VkInstance inst; int mem_budget; uint32_t local_type; VkPhysicalDeviceMemoryProperties memp; } V = {(VkDevice)0x20, .local_type = 1,
+    .memp = {.memoryTypeCount = 2, .memoryTypes = {{.heapIndex = 0}, {.heapIndex = 1}}, .memoryHeapCount = 2, .memoryHeaps = {{.size = 1 << 20}, {.size = 12ull << 30}}}};
+static const struct { PFN_vkDestroyImageView vkDestroyImageView; PFN_vkDestroyImage vkDestroyImage; PFN_vkUpdateDescriptorSets vkUpdateDescriptorSets; PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr; }
+    vk = {destroy_view, destroy_image, update_sets, instance_function};
+static void astc_log_summary_buf(const char *pfx, const char *line) {}
 
 // What images are bound to
 static uint64_t zeroed_bytes = 12345;
@@ -165,7 +200,7 @@ VkImageView vka_placeholder_made(uint8_t dim) {
 }
 #define vka_tex_get(t, cb) made_for(t)
 #define vka_tex_get_no_astc(t, cb) made_for(t)
-enum { ST_ZERO = PnTexContent_Zero };
+enum { ST_ZERO = PnTexContent_Zero, ST_FILL = PnTexContent_Fill, ST_TRACK = PnTexContent_Track, ST_SPARSE = PnTexContent_Sparse };
 static void rewrite_pool_slots_now(vka_img *im);
 #define img_own(im, cb) 0
 #define img_storage_upgrade(im, cb, need) 0
@@ -173,6 +208,7 @@ static void rewrite_pool_slots_now(vka_img *im);
 static VkImageView view_of_image(vka_img *im, uint64_t serial, int id_img);
 #define view_of(e, im, vt, storage, ovr, strict, actual, source) view_of_image(im, (e)->t.serial, (e)->img)
 #define rb_created_locked(im)
+static vka_img *live_first(const uint8_t *mem, int *k), *live_next(const vka_img *im, const uint8_t *mem, int *k);
 
 // ---- INPUTS
 #ifdef NEW
@@ -201,6 +237,7 @@ static VkImageView view_of_image(vka_img *im, uint64_t serial, int id_img);
 #define linger_take pn_vkb_tex_linger_take
 #define linger_prune_locked pn_vkb_tex_linger_prune
 #define cancel_region_writes(im) rw_cancel_locked(im)
+#define prune_now(urgent) pn_vkb_tex_prune(urgent)
 static int mem_lifetime(void) { return profile.mem_lifetime; }
 static void log_said(const char *line) { log_line("%s", line); }
 static uint32_t memory_type(uint32_t types, uint32_t want, uint32_t avoid) { return 0; }
@@ -208,12 +245,14 @@ static int bind_own(uint64_t image, uint32_t kind, const void *needs, vka_imem *
 static void unused(void) { abort(); }
 static void setup(void) {
     PnVkbTexHost host;
-    PnVkbTexDevice dev = {.device = V.dev, .live = &live};
+    PnVkbTexDevice dev = {.device = V.dev, .live = &live, .memory_budget = V.mem_budget != 0};
     for (void (**f)(void) = (void *)&host; f < (void (**)(void))(&host + 1); f++) *f = unused;
     for (PnVkbFn *f = (void *)&dev.fns; f < (PnVkbFn *)(&dev.fns + 1); f++) *f = unused;
     host.log = host.red = log_said, host.frame = vka_frame, host.after = (void *)vka_after, host.retire_fence = vka_retire_fence, host.memory_type = memory_type;
     host.images.fence_last = vka_fence_last, host.images.sparse_give = vks_va_give, host.images.bind_own = bind_own;
     host.lifetime = (PnVkbLifetimeHost){vka_done, vka_imem_free, vks_free, mem_lifetime, tex_obj_holds};
+    host.limit = (PnVkbLimitHost){now_ns, memory_sample, limit_heap, trim_advice, vka_hal_tex_cache_cap_bytes, vka_hal_tex_cache_budget_mb, vka_hal_mem_avail_mb, vka_imem_zbytes, vka_fileback_bytes,
+                                  dm_movie_playing, limit_mark_registered, (int (*)(enum PnEpochGateId))tex_epoch_default};
     dev.fns.destroy_image_view = (PnVkbFn)destroy_view, dev.fns.destroy_image = (PnVkbFn)destroy_image, dev.fns.create_image = (PnVkbFn)create_image, dev.fns.create_image_view = (PnVkbFn)create_view;
     dev.fns.image_requirements = (PnVkbFn)image_requirements, dev.fns.cmd_pipeline_barrier = (PnVkbFn)barrier, dev.fns.cmd_clear_color_image = (PnVkbFn)clear;
     dev.fns.image_format_properties = (PnVkbFn)format_properties;
@@ -221,12 +260,17 @@ static void setup(void) {
 }
 #else
 #define cancel_region_writes(im) rw_cancel_locked(im, 1)
+#define prune_now(urgent) do { g_prune_urgent = (urgent); vka_tex_prune_locked(); } while (0)
 static void setup(void) {}
 #endif
 static int skips(void) { return 1; }
 static void kind_of_slot(int storage, int id, uint8_t **had) {
     const treg_ent *e = treg_lookup(id);
     *had = &has_zeros[storage][e->t.d.target & 15][e->t.d.format & 63][e->t.d.depth >= 6];   // (a cube with all its faces)
+}
+static void prune(bool urgent) {
+    for (int k = 0; k < g_nbc_sync; k++) if (g_bc_sync[k].im) g_bc_sync[k].im->last_frame = frame;   // (the C before freed one whose copy into its alias waited, and then read it)
+    prune_now(urgent);
 }
 
 enum { TEXTURES = 120, HOLDERS = 12 };
@@ -237,7 +281,7 @@ static uint32_t kinds[16];
 static vka_img *new_image(const tex_t *t) {
     vka_img *im = calloc(1, sizeof *im);
     im->serial = t->serial, im->mem = t->mem, im->d = t->d, im->L = t->L, im->refs = 1, im->pool = t->pool, im->pgen = nvn_pool_live(t->pool, NULL, NULL);
-    im->img = (VkImage)(uintptr_t)++image_handles, im->m = (vka_imem){.dm = (VkDeviceMemory)(uintptr_t)++image_handles, .size = 1 + below(1 << 20)};
+    im->img = (VkImage)(uintptr_t)++image_handles, im->m = (vka_imem){.dm = (VkDeviceMemory)(uintptr_t)++image_handles, .size = 1 + below(below(4) ? 1 << 20 : 1 << 28)};
     im->bytes = below(8) ? im->m.size : 0, im->last_frame = frame, im->last_fence = last, im->mode = below(3), im->gpu_owned = below(2);
     if (below(6) == 0) im->rs = (vks_img *)(uintptr_t)++image_handles, im->va = 1 + below(999);
     if (below(3) == 0) im->snap = malloc(8);
@@ -262,6 +306,7 @@ static vka_img *made_for(const tex_t *t) {
         }
         if (!im) {
             linger_prune_locked();
+            prune(false);
             im = new_image(t);
             if (im->mem && (im->track = below(2))) nvn_dirty_protect(im->mem, im->L.size);
             if (below(5) == 0) im->soft = 1, im->soft_saved = 100 + below(100), g_soft_n++, g_soft_bytes += im->soft_saved;
@@ -373,9 +418,9 @@ static void step(int i) {
         for (int k = 0; k < g_nredo; k++) if (g_redo[k]) g_redo[k]->cpu_dirty = 0, put(g_redo[k]->serial);
         g_nredo = 0;
         pthread_mutex_unlock(&g_tmu);
-    } else if (what < 90 && slots_only) {   // the pool's registrations, and a draw that binds one
+    } else if (what < 90) {   // the pool's registrations, and a draw that binds one
         int id = 1 + (int)below(IDS - 1);
-        if (below(2)) treg(id, x->serial && below(9) ? x : NULL, NULL, below(4) == 0);
+        if (below(2) || !slots_only) treg(id, x->serial && below(9) ? x : NULL, NULL, below(4) == 0);
         else {
             treg_ent e = *treg_lookup(id);
             if (e.t.serial && !treg_dead(id, &e)) {
@@ -395,10 +440,28 @@ static void step(int i) {
                 if (written) pool_write(1, &w, NULL);
             }
         }
+    } else if (what < 92) {   // the limit, and what is said of it
+        static const uint32_t resets[] = {0, 0, 0, 1, 700};
+        uint32_t which = below(12);
+        if (which < 3) memory_now.available = (uint64_t)below(which ? 6000 : 1200) << 20;
+        if (which == 3) memory_now.some = below(400) / 10.0 - 1, memory_now.full = memory_now.some / 3;
+        if (which == 4) trim_now = below(3) ? 0 : (uint8_t)below(3);
+        if (which == 5) heap_budget = (uint64_t)(400 + below(6000)) << 20, zeroed_bytes = below(1 << 28), movie = below(4) == 0;
+        if (which == 6) atomic_store(&live.prune_ms, below(3) ? 0 : 1 + below(3)), atomic_store(&live.img_limit_mb, below(6) ? 0 : 300 + below(1500));
+        if (which == 7) frame += resets[below(5)];
+        char line[1024];
+        if (which == 8) vka_tex_cache_stats(line, sizeof line), log_line("%s", line), vka_tex_alias_stats(line, sizeof line), log_line("%s", line);
+        if (which == 9) vka_tex_kind_log();
+        uint64_t a, b; int n;
+        if (which == 10) { put(vka_tex_mem(&n, &a)); put(n); put(a); vka_tex_join_mem(&a, &b, &n); put(a); put(b); put(n); }
+        if (im && which == 11) { im->is_video = below(2), im->pool_fit = below(2), im->wr_last = frame, im->wr_run = below(5), im->from_mem = below(2); }
     } else {   // a submission ends and the next begins
-        frame += below(3) == 0;
+        frame += below(3) ? 1 : below(40);
         last++;
         atomic_store(&g_recorded_fence, last);
+        pthread_mutex_lock(&g_tmu);
+        prune(below(30) == 0);
+        pthread_mutex_unlock(&g_tmu);
         if (slots_only) {
             no_image = below(3) == 0, no_view = below(3) == 0;
             submission_start((VkCommandBuffer)0x40);
@@ -416,6 +479,12 @@ static void step(int i) {
     }
 }
 static void state(void) {
+#ifdef NEW
+    const PnTexBudget *b = &g_tc.budget;
+    put(b->limit); put(b->ws); put(b->state.pressed); put(b->shrink); put(b->gone_n); put(b->gone_bytes); put(b->gpu_gone_n); put(b->gpu_gone_bytes); put(b->once_n); put(b->once_bytes);
+#else
+    put(g_img_lim); put(g_img_ws); put(g_psi.pressed); put(g_psi_shrink); put(g_img_evict_n); put(g_img_evict_b); put(g_gpu_ev_n); put(g_gpu_ev_b); put((uint64_t)g_gpu_once_n); put(g_gpu_once_b);
+#endif
     put(g_img_bytes); put(atomic_load(&g_retiring_bytes)); put(g_soft_n); put(g_soft_bytes); put(g_nlive); put(g_nlinger); put(g_nbig); put(g_nredo); put(atomic_load(&g_nbc_sync));
     put(atomic_load(&g_rl_npend)); put(g_live_gen); put(atomic_load(&g_tgen)); put(g_lrz_prev ? g_lrz_prev->serial : 0); put(pn_tex_gwr_len(g_tfgw)); put(pn_mem_if_census_len(g_ifam)); put((uint64_t)nwaits);
     for (int i = 0; i < g_nlive; i++) {
@@ -431,12 +500,18 @@ int main(int argc, char **argv) {
     static PnMemDirtySetup dirty_setup = {.skip_chunks = skips};
     pn_mem_dirty_start(&dirty_setup);
     pn_mem_dirty_add(space, SPACE);
-    setup();
-    atomic_store(&live.mem_lifetime, -1);
+    atomic_store(&live.mem_lifetime, -1), atomic_store(&live.img_upgrade, 1);
+    float marks[] = {10, 3, 25};
+    memcpy(&live.img_psi_hold_bits, &marks[0], 4), memcpy(&live.img_psi_ease_bits, &marks[1], 4), memcpy(&live.img_psi_shrink_bits, &marks[2], 4);
     for (int round = 0; round < 24; round++) {
         seed = 0x9e3779b97f4a7c15 * (uint64_t)(round + 1);
         linger_rule = round % 4 != 3, fresh_rule = round % 3 - 1;
         atomic_store(&live.mem_shadow, round % 5 == 4), atomic_store(&live.mem_lifetime, round % 5 == 3 ? 1 : -1);
+        atomic_store(&live.img_psi_enabled, round % 6 != 5), atomic_store(&live.img_reserve_mb, round % 7 == 6 ? 900 : 0), atomic_store(&live.img_gpu_once, round % 4 - 1 & 3 ? -1 : 0);
+        atomic_store(&live.img_dead, round % 3 - 1), atomic_store(&live.eager_tex, slots_only ? 0 : round % 8 == 7), gates = round % 5 != 2, budget_mb = round % 4 < 2 ? 768 : 2048 + 64 * (uint32_t)round;
+        atomic_store(&live.debug_flags, round % 2 ? TEX_DBG_BIT_MEMLOG_IMG | TEX_DBG_BIT_EAGER_TEX : 0), atomic_store(&live.memlog_img_s_bits, ((union { float f; uint32_t w; }){0.01f}).w);
+        V.mem_budget = round % 3 != 0;
+        setup();
         for (int i = 0; i < 6000; i++) {
             step(round * 6000 + i);
             state();

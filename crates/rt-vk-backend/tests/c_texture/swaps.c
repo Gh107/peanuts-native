@@ -5,11 +5,12 @@
 #ifdef NEW
 #define g_tgen g_tc.views
 #define g_soft_n g_tc.soft_n
+#define g_img_lim g_tc.budget.limit
 #define g_soft_bytes g_tc.soft_bytes
 #define img_destroy pn_vkb_tex_image_destroy
 #else
 static _Atomic uint32_t g_tgen;
-static uint64_t g_soft_n, g_soft_bytes;
+static uint64_t g_soft_n, g_soft_bytes, g_img_lim;
 #endif
 static int pass_open;
 static int vka_rp_is_open(void) { return pass_open; }
@@ -22,7 +23,7 @@ static void redo_add_locked(vka_img *im) { notes += 10000; }
 static int img_pool_dead(vka_img *im) { return im->serial % 11 == 3; }
 static void upload_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb) { put(109); put64((uintptr_t)im->img); put(t->d.flags); }
 static void upload_fill(vka_img *im, const tex_t *t, VkCommandBuffer cb) { put(110); put64((uintptr_t)im->img); put(t->d.flags); }
-static uint64_t g_soft_whole, g_rebase, g_zown, g_img_lim;
+static uint64_t g_soft_whole, g_rebase, g_zown;
 #ifdef NEW
 static PnTexWhole g_soft_hard;
 #else
