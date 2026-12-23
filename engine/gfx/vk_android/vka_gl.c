@@ -369,7 +369,7 @@ uint64_t nvn_gl_sync_to_gl(uint64_t fence, uint32_t fenced) {
     if (!s) GRED("SyncCreateGLSync: 64 of its GL syncs are alive (the game deletes none?): no more");
     return (uint64_t)(uintptr_t)s;
 }
-static int ns_wait(const nsync_t *s, uint64_t timeout_ns) { return s->fenced == 2 ? gpb_wait_acq(s->fence, timeout_ns) : gpb_wait(s->fence, timeout_ns); }
+static int ns_wait(const nsync_t *s, uint64_t timeout_ns) { return gpb_wait_acq(s->fence, timeout_ns); }   // (never at the frame's tail, as gpb_wait: GL may draw into what it still reads)
 
 // ---------- GL ----------
 HOOK(glGetError, GLenum, void) {

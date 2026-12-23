@@ -547,7 +547,7 @@ pub(super) fn begin(mask: u32) {
 /// The GPU will read `len` bytes at `addr` in place (`PN_VKB_READ_*`).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_overlap_read(class: u32, addr: u64, len: u64) {
-    crate::tail::read(class);
+    crate::tail::read(class, addr, len);
     if !ON.load(Relaxed) {
         return;
     }
@@ -592,7 +592,7 @@ fn args_len(draws: u32, stride: u32) -> u64 {
 /// The GPU will write `len` bytes of guest memory at `addr`, or up to as many.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_overlap_write(addr: u64, len: u64) {
-    crate::tail::write();
+    crate::tail::write(addr, len);
     if !ON.load(Relaxed) {
         return;
     }

@@ -150,7 +150,7 @@ _Static_assert(STATE_AT(blend) && STATE_AT(color) && STATE_AT(chmask) && STATE_A
                && STATE_AT(b.tex_first) && STATE_AT(b.samp_first) && STATE_AT(b.base_instance) && STATE_AT(b.dispatch) && STATE_AT(b.nvn2) && STATE_AT(b.samples)
                && sizeof(PnVkbState) == offsetof(vka_dstate, bst), "PnVkbState is a vka_dstate up to its programs");
 #undef STATE_AT
-void vka_dstate_reset(vka_dstate *d) {
+static void vka_dstate_reset(vka_dstate *d) {
     memset(d, 0, sizeof *d);
     pn_vkb_state_defaults((PnVkbState *)d);
 }
@@ -1297,7 +1297,8 @@ static int diag_segment_word(const void *state, int bank, int word, uint32_t *ou
 }
 int vka_mod_off(uint64_t addr, const char **name, uint64_t *off);   // vka_mem.c
 uint64_t now_ns(void), vka_sub_frame(void), nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical), pn_mem_pool_at(uint64_t a, uint64_t *lo, uint32_t *fl);
-uint32_t vka_tail_never(void); int vka_tail_copy(uint64_t addr, uint64_t len, uint64_t align, PnVkbCopy *out);   // vka_dev.c
+uint32_t vka_tail_never(void); int vka_tail_copy(uint64_t addr, uint64_t len, uint64_t align, PnVkbCopy *out); void vka_tail_wait(uint64_t fence);   // vka_dev.c
+static PnRgUbQueue *tail_updates(void) { return &UB.q; }
 static void diag_begin(void) {
     static const PnVkbDiagHost host = {
         .cfg = vka_rt_cfg, .live = vka_rt_live, .frame = vka_frame, .read = vka_cpu_read, .log = diag_log, .red = diag_red, .red_repeat = diag_red_repeat, .chunks = vka_mem_chunks, .buffer_at = diag_buffer_at,
@@ -1305,7 +1306,7 @@ static void diag_begin(void) {
         .texture_image = diag_texture_image, .texstats_room = vka_texstats_room, .texstats_new = vka_texstats_table_new, .texstats_desc_new = vka_texstats_desc_new,
         .segment_word = diag_segment_word,
         .sub_frame = vka_sub_frame, .shadow_on = vka_shadow_on, .sparse_run = nvn_sparse_run, .pool_at = pn_mem_pool_at,
-        .done = vka_done, .tail_never = vka_tail_never, .tail_copy = vka_tail_copy,
+        .done = vka_done, .tail_never = vka_tail_never, .tail_copy = vka_tail_copy, .released = vka_released, .tail_wait = vka_tail_wait, .updates = tail_updates,
     };
     static int init;
     if (!init) pn_vkb_diag_init(&host);

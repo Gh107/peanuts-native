@@ -4,8 +4,11 @@
 //!
 //! A commit without a timeline signal keeps its effects here, in the order they were recorded. They go with the first
 //! signal that covers its fence, so they land only after their GPU work.
+//!
+//! Render conditions the CPU decides look up the last report to an address here ([`pn_vkb_rc_find`]).
 
 use crate::diag::PnVkbEffect;
+use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Commits that may wait for a signal; the queue scheduler keeps it to fewer (`vka_qsched.h` `QS_DEFER_MAX`).
@@ -91,6 +94,52 @@ pub unsafe extern "C" fn pn_vkb_carry_take(signal: u64, out: *mut PnVkbEffect) {
     }
 }
 
+/// The last report recorded to an address: its submission by number, and what it writes (`RCK_*` in `vka_exec.c`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnVkbRcEntry {
+    pub sub: u64,
+    pub kind: u32,
+}
+
+/// Addresses kept at most: a condition on a report at one past them reads memory.
+const REPORTS: usize = 1 << 20;
+
+static REPORTED: Mutex<Option<HashMap<u64, PnVkbRcEntry>>> = Mutex::new(None);
+
+fn reported<T>(f: impl FnOnce(&mut HashMap<u64, PnVkbRcEntry>) -> T) -> T {
+    let mut map = REPORTED.lock().unwrap_or_else(PoisonError::into_inner);
+    f(map.get_or_insert_default())
+}
+
+/// A report to `addr` is recorded in submission `sub`. False: too many addresses, it is not followed.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_rc_note(addr: u64, sub: u64, kind: u32) -> bool {
+    addr == 0
+        || reported(|map| {
+            let room = map.len() < REPORTS || map.contains_key(&addr);
+            if room {
+                map.insert(addr, PnVkbRcEntry { sub, kind });
+            }
+            room
+        })
+}
+
+/// The last report to `addr`; false: none is known.
+///
+/// # Safety
+///
+/// `out` is valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_rc_find(addr: u64, out: *mut PnVkbRcEntry) -> bool {
+    let found = reported(|map| map.get(&addr).copied());
+    if let Some(e) = found {
+        // SAFETY: as documented.
+        unsafe { *out = e };
+    }
+    found.is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,5 +174,19 @@ mod tests {
         }
         assert!(!keep(&mut k, 99, &effects(&[0])));
         assert_eq!(due(&k, 99), COMMITS);
+    }
+
+    #[test]
+    fn the_last_report_to_an_address_decides_a_condition() {
+        let find = |addr| {
+            let mut e = PnVkbRcEntry::default();
+            // SAFETY: a result of its own.
+            unsafe { pn_vkb_rc_find(addr, &mut e) }.then_some((e.sub, e.kind))
+        };
+        assert!(pn_vkb_rc_note(0, 1, 1));
+        assert_eq!((find(0), find(0x10)), (None, None));
+        assert!(pn_vkb_rc_note(0x10, 1, 1) && pn_vkb_rc_note(0x20, 1, 2));
+        assert!(pn_vkb_rc_note(0x10, 2, 3));
+        assert_eq!((find(0x10), find(0x20)), (Some((2, 3)), Some((1, 2))));
     }
 }

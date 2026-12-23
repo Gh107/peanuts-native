@@ -10,6 +10,7 @@
 #include "pn_gpu_hal.h"
 #include "pn_memory.h"
 #include "pn_pso.h"
+#include "pn_rendergraph.h"
 #include "pn_texture.h"
 
 /* The diagnostics that are on (PN_VKB_DIAG_*), from each submission's begin (vka_draw.c); 0 = none, and nothing here is called. */
@@ -530,6 +531,16 @@ extern uint32_t g_diag;
 #define PN_VKB_TAIL_HOOK (1 << 19)
 
 /**
+ * [`PnVkbEffect::kind`]: a submission whose tail is known here, by the fence in `addr`.
+ */
+#define PN_VKB_EFFECT_TAIL 9
+
+/**
+ * [`PnVkbEffect::kind`]: nothing is left to do.
+ */
+#define PN_VKB_EFFECT_DONE 10
+
+/**
  * The bindings one stage has of the direct set (`DMSH_VK_STAGE_BINDINGS`), and those of the five graphics stages.
  */
 #define PN_VKB_STAGE_BINDINGS 64
@@ -668,6 +679,18 @@ typedef struct PnVkbDiagHost {
      * Copies guest memory, as the GPU would find it, into scratch memory; 0 = none left, or a write that is not done is in the way.
      */
     int (*tail_copy)(uint64_t addr, uint64_t len, uint64_t align, struct PnVkbCopy *out);
+    /**
+     * The last submission whose fence the game sees as done: that of [`Self::done`], or one whose tail still runs.
+     */
+    uint64_t (*released)(void);
+    /**
+     * Waits for a submission to be released.
+     */
+    void (*tail_wait)(uint64_t fence);
+    /**
+     * The queue of inline updates that are not copied yet.
+     */
+    PnRgUbQueue *(*updates)(void);
 } PnVkbDiagHost;
 
 /**
@@ -865,6 +888,21 @@ typedef struct PnVkbTsLog {
      */
     bool segments;
 } PnVkbTsLog;
+
+/**
+ * The GPU time of a submission's parts, in ticks.
+ */
+typedef struct PnVkbPartTimes {
+    /**
+     * All parts, without the gaps between them.
+     */
+    uint64_t busy;
+    /**
+     * The longest part, and which it is.
+     */
+    uint64_t longest;
+    uint32_t which;
+} PnVkbPartTimes;
 
 /**
  * The time of the timed draws, in ticks: by phase, by step of writing their bindings, and how many draws.
@@ -1479,6 +1517,14 @@ typedef struct PnVkbDepthStats {
 } PnVkbDepthStats;
 
 /**
+ * The last report recorded to an address: its submission by number, and what it writes (`RCK_*` in `vka_exec.c`).
+ */
+typedef struct PnVkbRcEntry {
+    uint64_t sub;
+    uint32_t kind;
+} PnVkbRcEntry;
+
+/**
  * The index buffer the command buffer holds: bound again only when it changes (`DM_VK_VB_FILTER`), forgotten with the
  * dynamic state (`vka_dyn_invalidate`).
  */
@@ -1682,6 +1728,25 @@ typedef struct PnVkbLayoutDevice {
      */
     uint32_t repeat;
 } PnVkbLayoutDevice;
+
+/**
+ * What the CPU can do in the game's memory for the GPU. Each store is announced to whoever follows the game's writes.
+ */
+typedef struct PnVkbGuest {
+    void (*store)(uint64_t addr, const void *bytes, size_t len);
+    /**
+     * Stores an event's effect (kind 1).
+     */
+    void (*event)(const struct PnVkbEffect *e);
+    /**
+     * Stores a timestamp report of this time, in the game's ticks.
+     */
+    void (*report)(uint64_t addr, uint64_t ticks);
+    /**
+     * The GPU time of the report with a query and its slot's use ([`PnVkbEffect::v`], [`PnVkbEffect::q0`]); 0 = none yet.
+     */
+    uint64_t (*ticks)(uint32_t query, uint32_t usage);
+} PnVkbGuest;
 
 /**
  * A texture's image a region is read from, held until it is given back.
@@ -2511,6 +2576,17 @@ void pn_vkb_ub_stats(struct PnVkbUbStats *s,
 void pn_vkb_ts_log(const struct PnVkbTsLog *t);
 
 /**
+ * Sums the `parts` of a submission from the times at each one's top and bottom, in order. A part counts from its top, or
+ * from the bottom of the one before when its top came while that one still ran.
+ *
+ * # Safety
+ *
+ * `t` holds two values a part.
+ */
+struct PnVkbPartTimes pn_vkb_part_times(const uint64_t *t,
+                                        uint32_t parts);
+
+/**
  * The pace line's view of the draw path: the timed draws `t`, and in `now` how often each shortcut was taken or not so far
  * (`was`: at the line before, set to `now`). Returns a draw's mean time in us, 0 when none was timed.
  *
@@ -2677,6 +2753,22 @@ size_t pn_vkb_carry_due(uint64_t signal);
  * `out` has room for as many as [`pn_vkb_carry_due`] just said.
  */
 void pn_vkb_carry_take(uint64_t signal, struct PnVkbEffect *out);
+
+/**
+ * A report to `addr` is recorded in submission `sub`. False: too many addresses, it is not followed.
+ */
+bool pn_vkb_rc_note(uint64_t addr,
+                    uint64_t sub,
+                    uint32_t kind);
+
+/**
+ * The last report to `addr`; false: none is known.
+ *
+ * # Safety
+ *
+ * `out` is valid.
+ */
+bool pn_vkb_rc_find(uint64_t addr, struct PnVkbRcEntry *out);
 
 /**
  * Takes the index buffer of an indexed draw, which the replay found at `at` of `buf`, `run` bytes of it (0 = not placed);
@@ -3086,9 +3178,56 @@ bool pn_vkb_tail_bind(uint32_t class_,
                       struct PnVkbCopy *out);
 
 /**
- * The submission is recorded and gets its fence.
+ * The submission is recorded and gets its `fence`; `signal` is the timeline value its end signals, 0 = none. `carried`: its
+ * effects hold those of earlier commits.
+ *
+ * Returns whether an effect [`PN_VKB_EFFECT_TAIL`] with `signal` has to go with it. In `cut`: the value on the cuts'
+ * timeline at which to call [`pn_vkb_tail_release`], 0 = its fence waits for its end; then the inline updates are still in
+ * their queue, and the GPU has to copy them.
+ *
+ * # Safety
+ *
+ * `cut` is valid.
  */
-void pn_vkb_tail_commit(uint64_t fence);
+bool pn_vkb_tail_commit(uint64_t fence,
+                        uint64_t signal,
+                        bool carried,
+                        uint64_t *cut);
+
+/**
+ * The GPU has reached the cut of the submission with these effects. True: the CPU's part of it is done, its reports hold
+ * times as of `now` ns, and the game may go on. Reports are measured in ticks of `tick_ns`.
+ *
+ * # Safety
+ *
+ * `effects` holds `count` of them, and `guest` is valid.
+ */
+bool pn_vkb_tail_release(const struct PnVkbEffect *effects,
+                         size_t count,
+                         const struct PnVkbGuest *guest,
+                         uint64_t now,
+                         double tick_ns);
+
+/**
+ * The submission with these effects has ended at `now` ns, and they are about to run. `ticks` holds the times of its
+ * reports that have one. What was done at the cut becomes [`PN_VKB_EFFECT_DONE`].
+ *
+ * # Safety
+ *
+ * `effects` holds `count` of them, `ticks` as many as `known`, and `guest` is valid.
+ */
+void pn_vkb_tail_end(struct PnVkbEffect *effects,
+                     size_t count,
+                     const struct PnVkbGuest *guest,
+                     const uint64_t *ticks,
+                     size_t known,
+                     uint64_t now,
+                     double tick_ns);
+
+/**
+ * The replay waited `ns` for the end of a released submission, whose tail still used what it had to change.
+ */
+void pn_vkb_tail_settled(uint64_t ns);
 
 /**
  * Hands over the replay's callbacks and its device, before anything here is asked for a Vulkan object. false = a function

@@ -32,7 +32,9 @@ void pn_mem_vw_invalidate_gathered(void);
     ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (int)atomic_load_explicit(&l_->field, memory_order_relaxed) : (int)(def); })
 #define EXEC_LIVE_U32(field, def) \
     ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (uint32_t)atomic_load_explicit(&l_->field, memory_order_relaxed) : (uint32_t)(def); })
+#define EXEC_STR(id) vka_rt_str(id)
 #else
+#define EXEC_STR(id) (NULL)
 #define EXEC_DBG(mask) (0)
 #define EXEC_CFG_BOOL(field, def) ((int)(def))
 #define EXEC_CFG_I32(field, def) ((int)(def))
@@ -77,31 +79,9 @@ static double ms_now(void) { return (now_ns() % 1000000000000ull) / 1e6; }
 // In flight, timestamps read zero and counted samples are unknown. Unknown conditions keep drawing.
 // See peanuts-docs/reference/rendering.md, Conditional rendering and queries.
 enum { RCK_TS = 1, RCK_CONST = 2, RCK_OQ = 3 };   // a timestamp report; a counter written as a constant; a counted samples-passed report
-typedef struct { uint64_t addr, sub; uint32_t kind; } rc_ent;
-enum { RCM_MAX = 1u << 20 };   // addresses kept at most (24 MB): a condition on a report at an address past it reads memory
-static rc_ent *g_rcm; static uint32_t g_rcm_cap, g_rcm_n;
 static uint64_t g_n_sub;   // (the submission count, below)
 static int g_rc_rec;       // a submission (number g_n_sub) is being recorded: gpb_sub_begin to its commit
 static struct { uint64_t sub, fence; } g_rc_subf[64];   // the fences of the latest submissions by number (sub_commit)
-static rc_ent *rcm_find(uint64_t a) {
-    if (!g_rcm_cap || !a) return NULL;
-    for (uint32_t i = (uint32_t)(a >> 4) & (g_rcm_cap - 1);; i = (i + 1) & (g_rcm_cap - 1)) { if (g_rcm[i].addr == a) return &g_rcm[i]; if (!g_rcm[i].addr) return NULL; }
-}
-static void rc_note(uint64_t a, uint32_t kind) {   // a report recorded at a
-    if (!a) return;
-    rc_ent *e = rcm_find(a);
-    if (!e) {
-        if ((g_rcm_n + 1) * 2 > g_rcm_cap) {
-            uint32_t nc = g_rcm_cap ? g_rcm_cap * 2 : 4096; rc_ent *t = nc <= 2 * RCM_MAX ? calloc(nc, sizeof *t) : NULL;
-            if (!t) { VRED_ONCE("render conditions: the report table cannot grow past %u addresses: conditions on reports at new addresses read memory", g_rcm_n); return; }
-            for (uint32_t k = 0; k < g_rcm_cap; k++) if (g_rcm[k].addr) { uint32_t i = (uint32_t)(g_rcm[k].addr >> 4) & (nc - 1); while (t[i].addr) i = (i + 1) & (nc - 1); t[i] = g_rcm[k]; }
-            free(g_rcm); g_rcm = t; g_rcm_cap = nc;
-        }
-        uint32_t i = (uint32_t)(a >> 4) & (g_rcm_cap - 1); while (g_rcm[i].addr) i = (i + 1) & (g_rcm_cap - 1);
-        e = &g_rcm[i]; e->addr = a; g_rcm_n++;
-    }
-    e->sub = g_n_sub; e->kind = kind;
-}
 static int rc_sub_done(uint64_t s) {   // submission s has completed (its reports are in memory)
     if (g_rc_rec && s == g_n_sub) return 0;
     unsigned k = s % 64;
@@ -338,6 +318,17 @@ static void guest_store(uint64_t addr, const void *bytes, size_t n) {   // a sto
     dm_guest_write_prepare((void *)(uintptr_t)addr, n);
     memcpy((void *)(uintptr_t)addr, bytes, n);
 }
+static void report_store(uint64_t addr, uint64_t ticks) {   // a timestamp report: the time, or 0 for its counter under render_cond (as on the GPU, nvn_mtl.m rc_value)
+    uint64_t rec[2] = {DM_GAME_RENDER_COND ? 0 : ticks, ticks};
+    guest_store(addr, rec, sizeof rec);
+}
+static void event_store(const pop *o) {
+    volatile uint32_t *v = (volatile uint32_t *)(uintptr_t)o->addr;
+    dm_guest_write_prepare((void *)v, sizeof *v);
+    if (o->mode == NVN_EVENT_SIGNAL_MODE_ADD) *v += o->v;
+    else *v = o->v;
+    vka_qtrace(QT_LAND, 0, vka_done(), 0, o->mode, o->v, *v, 0, v);
+}
 static void oq_done(const pop *o, uint64_t ticks) {   // post_run, after the fence of the submission that recorded o
     pthread_mutex_lock(&g_oq_mu);
     if (o->kind == 8) {
@@ -400,11 +391,7 @@ static uint64_t g_sh[NSLOT][SHN][SEGQ]; static _Atomic uint32_t g_sh_use[NSLOT][
 static void sh_save(unsigned slot);
 static int seg_ts(void) {
     if (g_seg < 0) {
-        const char *env = NULL;
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-        env = vka_rt_str(PnConfigStrId_NvnGpuTs);
-#endif
-        PnGpuTsMode m = pn_sched_gpu_ts_mode(env, DM_GAME_GPU_TS_SEGMENT); g_seg = m.segment;
+        PnGpuTsMode m = pn_sched_gpu_ts_mode(EXEC_STR(PnConfigStrId_NvnGpuTs), DM_GAME_GPU_TS_SEGMENT); g_seg = m.segment;
         VLOG("counter timestamps: %s (%s; DM_NVN_GPU_TS=segment / submission)", g_seg ? "GPU time of their place in the submission" : "one time for the whole submission", m.from);
     }
     return g_seg;
@@ -417,14 +404,23 @@ static uint64_t sh_get(uint32_t qi, uint32_t use, PFN_vkGetQueryPoolResults get)
         return t; }
     return 0;
 }
+static uint64_t post_ns(void) {   // the guest's clock, which its reports are in
+    uint64_t g = guest_ns(); if (g) return g;
+    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+}
+// DM_NVN_TAIL_RELEASE (rt-vk-backend tail.rs): the GPU has reached the cut of a submission (vka_dev.c completion_main): its events, its reports and the tail's updates are
+// stored, and the game may go on. 0: its fence waits for its end
+static uint64_t tail_ticks(uint32_t q, uint32_t use) { return sh_get(q - 1, use, g_sq_get); }
+static const PnVkbGuest tail_guest = {.store = guest_store, .event = event_store, .report = report_store, .ticks = tail_ticks};
+int vka_post_release(void *ops, int n) { return pn_vkb_tail_release(ops, (size_t)n, &tail_guest, post_ns(), g_sq_ns); }
 static void post_run(void *ops_, int n) {   // the completion thread, in submission order, before the fence reads as done
     pop *ops = ops_;
-    for (int i = 0; i < n; i++) if (ops[i].kind < 1 || ops[i].kind > 8) {   // (diagnostic: an op array that is not one, see vka_dev.c's checks of the post records)
+    for (int i = 0; i < n; i++) if (ops[i].kind < 1 || ops[i].kind > PN_VKB_EFFECT_DONE) {   // (diagnostic: an op array that is not one, see vka_dev.c's checks of the post records)
         static _Atomic int k; if (atomic_fetch_add(&k, 1) < 8) VRED("completion effects: op %d of %d has kind %d (address %#llx): not an op array (freed or overwritten); its effects are dropped (not freed)",
                                                                    i, n, ops[i].kind, (unsigned long long)ops[i].addr);
         return;
     }
-    uint64_t g = guest_ns(); if (!g) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); g = (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
+    uint64_t g = post_ns();
     uint64_t ticks = pn_sched_gpu_ticks_from_ns(g);
     uint64_t gq[SEGQ], tmax = 0; int nq = 0;   // segment timestamps: each report's GPU time, the latest of them
     for (int i = 0; i < n && g_sqp; i++) if (ops[i].kind == 2 && ops[i].v) {
@@ -436,7 +432,9 @@ static void post_run(void *ops_, int n) {   // the completion thread, in submiss
         VLOG("sync done: %d reports written at %.2f ms (the submission's GPU work done)", n, ms_now()); break; }
     PnVkbTsLog tl = {.effects = ops, .count = (size_t)n, .times = gq, .time_count = (size_t)nq, .latest = tmax, .ns_per_tick = g_sq_ns, .done_ns = g, .per_slot = SEGQ, .segments = g_sqp != VK_NULL_HANDLE};
     pn_vkb_ts_log(&tl);   // DM_VK_TS_LOG
+    pn_vkb_tail_end(ops, (size_t)n, &tail_guest, gq, (size_t)nq, g, g_sq_ns);
     for (int i = 0, q = 0; i < n; i++) {
+        if (ops[i].kind == PN_VKB_EFFECT_DONE) continue;   // (at the cut)
         if (ops[i].kind == 4) { atomic_store(&g_rc_done, ops[i].addr); continue; }   // DM_VK_RC_LOG: this submission's reports up to here are written
         if (ops[i].kind == 7) { vka_shadow_sync_post(ops[i].addr); continue; }
         if (ops[i].kind == 5 || ops[i].kind == 6 || ops[i].kind == 8) { oq_done(&ops[i], ticks); continue; }   // a counted samples-passed report, queries given back (Occlusion queries)
@@ -447,18 +445,12 @@ static void post_run(void *ops_, int n) {   // the completion thread, in submiss
             continue;
         }
         if (ops[i].kind == 2 && ops[i].v) {   // a segment timestamp: the completion time less the GPU time from this report to the last
-            uint64_t back = (uint64_t)((double)(tmax - gq[q++]) * g_sq_ns); uint64_t tk = pn_sched_gpu_ticks_from_ns(g > back ? g - back : 0), tt = ops[i].type;
-            uint64_t rec[2] = {DM_GAME_RENDER_COND ? 0 : tk, tk}; (void)tt;
-            guest_store(ops[i].addr, rec, sizeof rec);
+            uint64_t back = (uint64_t)((double)(tmax - gq[q++]) * g_sq_ns);
+            report_store(ops[i].addr, pn_sched_gpu_ticks_from_ns(g > back ? g - back : 0));
             continue;
         }
         // every guest store below is announced first, as oq_done's is: unannounced, it faulted on a write-protected page and released the run of pages around it
-        if (ops[i].kind == 1) {
-            volatile uint32_t *v = (volatile uint32_t *)(uintptr_t)ops[i].addr;
-            dm_guest_write_prepare((void *)v, sizeof *v);
-            if (ops[i].mode == NVN_EVENT_SIGNAL_MODE_ADD) *v += ops[i].v;
-            else *v = ops[i].v;
-                                vka_qtrace(QT_LAND, 0, vka_done(), 0, ops[i].mode, ops[i].v, *v, 0, v); }
+        if (ops[i].kind == 1) event_store(&ops[i]);
         else {
             // A timestamp report's counter: the time, or 0 under render_cond (as on the GPU, nvn_mtl.m rc_value). Samples passed not counted (oq_report: DM_VK_OCCLUSION=0, no query
             // pool, no reset before it, no GPU): 1, so occlusion culling keeps everything visible
@@ -505,13 +497,12 @@ static void gpu_slot_done(unsigned slot) {   // the slot's fence is done: its tw
     if (atomic_load(&g_gpu[k].frame) != f) return;
     if (ok && t[2 * np - 1] > t[0]) {
         // Busy: each part from its top (or the previous part's bottom, when the part's top was written while the previous part still ran) to its bottom
-        uint64_t busy = 0, prev = 0, pmax = 0; uint32_t imax = 0;
-        for (uint32_t i = 0; i < np; i++) { uint64_t a = t[2 * i] > prev ? t[2 * i] : prev, b = t[2 * i + 1]; if (b > a) { busy += b - a; if (b - a > pmax) { pmax = b - a; imax = i; } } if (b > prev) prev = b; }
+        PnVkbPartTimes p = pn_vkb_part_times(t, np);
         // A part's GPU time is what a driver's long-command watchdog sees (the kernel ends a submission that runs too long and the device is lost): the longest ones logged
-        double pms = pmax * g_ts_ns / 1e6; static double logged = 200;
-        if (pms >= logged) { logged = pms * 1.25; VLOG("GPU time: a part ran %.1f ms (part %u of %u of a submission of frame %llu; the longest so far)", pms, imax + 1, np, (unsigned long long)f); }
+        double pms = p.longest * g_ts_ns / 1e6; static double logged = 200;
+        if (pms >= logged) { logged = pms * 1.25; VLOG("GPU time: a part ran %.1f ms (part %u of %u of a submission of frame %llu; the longest so far)", pms, p.which + 1, np, (unsigned long long)f); }
         uint64_t s0 = (uint64_t)(t[0] * g_ts_ns), s1 = (uint64_t)(t[2 * np - 1] * g_ts_ns);
-        atomic_fetch_add(&g_gpu[k].ns, (uint64_t)(busy * g_ts_ns)); atomic_fetch_add(&g_gpu[k].span, s1 - s0);
+        atomic_fetch_add(&g_gpu[k].ns, (uint64_t)(p.busy * g_ts_ns)); atomic_fetch_add(&g_gpu[k].span, s1 - s0);
         if (s0 < atomic_load(&g_gpu[k].t0)) atomic_store(&g_gpu[k].t0, s0);
         if (s1 > atomic_load(&g_gpu[k].t1)) atomic_store(&g_gpu[k].t1, s1);
     }
@@ -854,6 +845,11 @@ static pop *carry_take(uint64_t fence, uint64_t signal, pop *ops, int *n) {
     if (own) memcpy(all + due, ops, own * sizeof *all);
     free(ops); *n = (int)(due + own); return all;
 }
+static pop *effect_add(pop *ops, int *n, pop o) {
+    pop *np = realloc(ops, (size_t)(*n + 1) * sizeof *np);
+    if (!np) return ops;
+    np[(*n)++] = o; return np;
+}
 static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal);
 uint64_t vka_rp_sub_commit(uint64_t reserved) { uint64_t t0 = now_ns(), f = sub_commit(reserved, 0, 0); g_t_commit += now_ns() - t0; return f; }
 // The worker's commit with qs_commit's timeline value (0: no signal: its effects wait for the commit that signals past its fence)
@@ -871,11 +867,13 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     if (g_cb && g_stat_draws > g_sub_draws0) { int vka_floor_tail_add(void); tail = vka_floor_tail_add(); post((pop){3, 0, (uint32_t)tail, 0, g_job_frame_set ? g_job_frame : g_frame}); }   // the frame's span at the end of this submission with draws (post_run)
     if (g_cb) { vka_rp_end_why(PN_RG_END_SUBMISSION); oq_flush(); }   // close pass and post submission-end query flush before snapshotting g_post
     pop *ops = g_npost ? malloc((size_t)g_npost * sizeof *ops) : NULL; if (ops) memcpy(ops, g_post, (size_t)g_npost * sizeof *ops);
-    int n = g_npost; g_npost = 0;
+    int n = g_npost, own = n; g_npost = 0;
     ops = carry_take(fence, signal, ops, &n);
     if (!g_cb) { vka_shadow_discard(); if (signal) vka_fence_cpu(signal, ops, n, post_run); else free(ops); return fence; }
     vka_vwin_flush_dirty(g_cb);
-    vka_ub_flush();   // PEANUTS: flush outside-pass deferred inline uniform updates before submission end
+    int tailed = g_diag & PN_VKB_DIAG_TAIL;   // DM_NVN_TAIL_RELEASE (rt-vk-backend tail.rs)
+    if (!tailed || !pn_vkb_tail_live() || vka_tex_writeback_due())
+        vka_ub_flush();   // PEANUTS: flush outside-pass deferred inline uniform updates before submission end
     if (EXEC_DBG(PN_DBG_PARTLOG) && EXEC_LIVE_BOOL(partlog, 0) && g_nx) { char zb[400]; vka_rp_zstats(zb, sizeof zb); VLOG("last part of the submission of frame %llu: %llu draws%s", (unsigned long long)g_frame, (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
     vka_disp_settle(g_cb);   // the submission's last dispatches before the steps below and the next submission's (vka_draw.c "Dispatch order")
     vka_gbar_settle(g_cb);   // a pass end left pending or owed (vka_gbar.c, rule B3): recorded before the submission ends, for the next one's commands
@@ -883,6 +881,9 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_op(PN_VKB_OP_WRITEBACK);
     vka_tex_writeback(g_cb);   // GPU texture writes made visible in guest storage before the host barrier
     vka_tex_pfb_commit(g_cb, fence);   // the texture IDs its shaders read through the pool: copied out for the host (the barrier below) and cleared
+    uint64_t cut = 0;   // the game's fence goes there, and the tail's updates are the CPU's to store; 0: they are copied now
+    if (tailed) tailed = pn_vkb_tail_commit(fence, signal, n != own, &cut);
+    vka_ub_flush();
     pn_mem_vw_invalidate_gathered();
     host_barrier(g_cb);
     uint64_t tc0 = now_ns();
@@ -899,12 +900,9 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
 #endif
     g_rec_ns += now_ns() - g_sub_t0;
     g_hrec[fence % NHREC] = (typeof(g_hrec[0])){fence, g_frame, S.serial, g_stat_draws - g_sub_draws0, g_stat_ops - g_sub_ops0, g_stat_skipped - g_sub_skip0, now_ns() - g_sub_t0, 0};
-    if (g_diag & PN_VKB_DIAG_TAIL) pn_vkb_tail_commit(fence);
     vka_tex_gw_commit(fence);
-    if (vka_shadow_commit(fence) && signal) {
-        pop *np = realloc(ops, (size_t)(n + 1) * sizeof *np);
-        if (np) { ops = np; ops[n++] = (pop){7, .addr = fence}; }
-    }
+    if (vka_shadow_commit(fence) && signal) ops = effect_add(ops, &n, (pop){7, .addr = fence});
+    if (tailed) ops = effect_add(ops, &n, (pop){PN_VKB_EFFECT_TAIL, .addr = signal});
     vka_shadow_sync_pre();
     vka_floor_commit(tail);
     tc0 = now_ns();
@@ -941,7 +939,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
         }
         if (sr) { vka_fence_cpu(signal, ops, n, post_run); g_cb = VK_NULL_HANDLE; return fence; }
     }
-    if (signal) vka_fence_post(signal, ops, n, post_run);
+    if (signal) vka_fence_post(signal, ops, n, post_run, cut);
     if (atomic_load_explicit(&g_synclog, memory_order_relaxed) > 0)
         VLOG("sync sub: frame %llu fence %llu: %llu draws, %d parts, recorded %.2f-%.2f ms, queued", (unsigned long long)g_frame, (unsigned long long)fence,
              (unsigned long long)(g_stat_draws - g_sub_draws0), g_nx + 1, (g_sub_t0 % 1000000000000ull) / 1e6, ms_now());
@@ -952,21 +950,21 @@ uint64_t gpb_last_fence(void) { return vka_fence_last(); }
 // DM_VK_SYNCLOG=n (live): the next n of the game's blocking waits (the fence against the last reserved and the last queued, when the wait began and ended), and each
 // submission's recording and queueing times (vka_rp_sub_commit), on one clock (ms): where a frame's wait goes. The count starts again when the value changes
 static int synclog(void) { static int last; int v = EXEC_DBG(PN_DBG_SYNCLOG) ? EXEC_LIVE_I32(synclog, 0) : 0; if (v != last) { last = v; atomic_store(&g_synclog, v); } return atomic_load(&g_synclog) > 0; }
-static int sync_wait(uint64_t fence, uint64_t timeout_ns) {   // a wait of the game's, on its thread
-    if (!(__atomic_load_n(&g_diag, __ATOMIC_RELAXED) & PN_VKB_DIAG_ACCESS)) return vka_wait_done(fence, timeout_ns);
+static int sync_wait(uint64_t fence, uint64_t timeout_ns, int (*wait)(uint64_t, uint64_t)) {   // a wait of the game's, on its thread
+    if (!(__atomic_load_n(&g_diag, __ATOMIC_RELAXED) & PN_VKB_DIAG_ACCESS)) return wait(fence, timeout_ns);
     uint64_t t0 = pn_vkb_overlap_now();
-    return pn_vkb_overlap_wait(fence, t0, vka_wait_done(fence, timeout_ns));
+    return pn_vkb_overlap_wait(fence, t0, wait(fence, timeout_ns));
 }
 int gpb_wait(uint64_t fence, uint64_t timeout_ns) {
     if (timeout_ns && vka_done() < fence && synclog()) {
-        double t0 = ms_now(); int r = sync_wait(fence, timeout_ns);
+        double t0 = ms_now(); int r = sync_wait(fence, timeout_ns, vka_wait_released);
         if (atomic_fetch_sub(&g_synclog, 1) > 0) VLOG("sync wait: frame %llu fence %llu (last reserved %llu, queued %llu, done %s): %.2f-%.2f ms, %.2f ms", (unsigned long long)g_frame, (unsigned long long)fence,
                                                 (unsigned long long)vka_fence_last(), (unsigned long long)vka_fence_queued(), r ? "yes" : "timeout", t0, ms_now(), ms_now() - t0);
         return r;
     }
-    return sync_wait(fence, timeout_ns);
+    return sync_wait(fence, timeout_ns, vka_wait_released);
 }
-int gpb_wait_acq(uint64_t fence, uint64_t timeout_ns) { return sync_wait(fence, timeout_ns); }
+int gpb_wait_acq(uint64_t fence, uint64_t timeout_ns) { return sync_wait(fence, timeout_ns, vka_wait_done); }
 void gpb_finish(void) { vka_wait_done(vka_fence_last(), UINT64_MAX); }
 void gpb_present_flush(void);
 void vka_pso_pause(int on);
@@ -2106,7 +2104,8 @@ static void dlss_eval(const p_dlss *o) {
 }
 
 static int rc_known(uint64_t a, uint64_t *v) {   // a counter at a: 1 = known (*v), 0 = unknown (the condition draws; Render conditions, above)
-    const rc_ent *e = rcm_find(a);
+    PnVkbRcEntry ent;
+    const PnVkbRcEntry *e = pn_vkb_rc_find(a, &ent) ? &ent : NULL;
     if (e && (e->kind == RCK_TS || !EXEC_LIVE_BOOL(rc_query_mem, 0))) {   // DM_VK_RC_QUERY_MEM=1: other counters' records read from memory, as before a9f7d1ac (A/B only)
         if (e->kind == RCK_CONST) return 0;
         if (!rc_sub_done(e->sub)) { if (e->kind != RCK_TS) return 0; *v = 0; return 1; }
@@ -2121,7 +2120,8 @@ _Static_assert((int)NSLOT == (int)VKA_RCG_SLOTS, "the predicate buffer has one r
 static int rcg_on(void) { static int on = -1; if (on < 0) on = EXEC_CFG_BOOL(dev.rc_gpu, 0) && vka_rcg_ready(); return on; }
 static vka_rcs rc_side(uint64_t a, uint64_t *bda) {   // as rc_known; *bda: a memory side's device address (0: the GPU cannot read it)
     vka_rcs r = {VKA_RCS_UNKNOWN, 0}; *bda = 0;
-    const rc_ent *e = rcm_find(a); int tracked = e && (e->kind == RCK_TS || !EXEC_LIVE_BOOL(rc_query_mem, 0));
+    PnVkbRcEntry ent;
+    const PnVkbRcEntry *e = pn_vkb_rc_find(a, &ent) ? &ent : NULL; int tracked = e && (e->kind == RCK_TS || !EXEC_LIVE_BOOL(rc_query_mem, 0));
     if (tracked) {
         if (e->kind == RCK_CONST) return r;
         if (!rc_sub_done(e->sub)) { if (e->kind != RCK_TS) return r; r.kind = VKA_RCS_KNOWN; return r; }
@@ -2160,7 +2160,8 @@ void vka_rcg_close(void) { if (g_rcg_open) { vka_rcg_cmd(g_cb, 0, 1); g_rcg_open
 static struct { int on, skip; uint32_t nd, nc, nx; uint64_t k[3]; char clr[200]; size_t cl; } g_rcb;
 static void rcl_side(char *b, size_t n, uint64_t a) {
     uint64_t v = 0; int mem = vka_addr(a, 8, NULL, NULL, NULL) != 0; if (mem) memcpy(&v, (const void *)(uintptr_t)a, 8);
-    const rc_ent *e = rcm_find(a); PnVkbRcReport last;
+    PnVkbRcEntry ent; PnVkbRcReport last;
+    const PnVkbRcEntry *e = pn_vkb_rc_find(a, &ent) ? &ent : NULL;
     bool seen = pn_vkb_rc_last(a, &last);
     pn_rg_format_rcl_side(a, v, mem, seen, last.type, last.sub, g_n_sub, atomic_load(&g_rc_done), e ? e->kind : 0, e && !rc_sub_done(e->sub), b, n);
 }
@@ -2419,7 +2420,8 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             int counted = t == NVN_COUNTER_TYPE_SAMPLES_PASSED && oq_report(ad, (uint32_t)t);   // (Occlusion queries: its record is written by oq_done)
             if (q) g_slot_nq[g_sq_base / SEGQ] = g_sq_n;
             if (!counted) post((pop){2, 0, q, (uint32_t)t, ad, q ? atomic_load(&g_slot_use[g_sq_base / SEGQ]) : 0});
-            if (DM_GAME_RENDER_COND) rc_note(ad, t == NVN_COUNTER_TYPE_TIMESTAMP || t == NVN_COUNTER_TYPE_TIMESTAMP_TOP ? RCK_TS : counted ? RCK_OQ : RCK_CONST);
+            if (DM_GAME_RENDER_COND && !pn_vkb_rc_note(ad, g_n_sub, t == NVN_COUNTER_TYPE_TIMESTAMP || t == NVN_COUNTER_TYPE_TIMESTAMP_TOP ? RCK_TS : counted ? RCK_OQ : RCK_CONST))
+                VRED_ONCE("render conditions: the report table is full: conditions on reports at new addresses read memory");
             if (atomic_load_explicit(&g_synclog, memory_order_relaxed) > 0) VLOG("sync report: frame %llu type %llu at draw %llu of the submission, part %d, recording at %.2f ms", (unsigned long long)g_frame,
                                                                            (unsigned long long)t, (unsigned long long)(g_stat_draws - g_sub_draws0), g_nx + 1, ms_now());
             break; }

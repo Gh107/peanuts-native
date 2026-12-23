@@ -2384,6 +2384,14 @@ void pn_tex_wb_free(struct PnTexWbQueue *q);
 bool pn_tex_wb_queue_push(struct PnTexWbQueue *q, uint64_t im_key);
 
 /**
+ * Whether no image waits for its write-back. Needs no lock.
+ *
+ * # Safety
+ * `q` must be null or a valid queue.
+ */
+bool pn_tex_wb_queue_empty(const struct PnTexWbQueue *q);
+
+/**
  * Cancels `im_key` in place, preserving the order of all other entries (caller holds `g_tmu`).
  *
  * # Safety

@@ -126,7 +126,7 @@ static void qt_init(void) {
     if (n > 65536u) n = 65536u;
     if (n > 0u && (g_qt = calloc((size_t)n, sizeof *g_qt))) g_qtn = n;
 }
-int vka_qtrace_on(void) { pthread_once(&g_qt_once, qt_init); return g_qtn > 0; }
+static int vka_qtrace_on(void) { pthread_once(&g_qt_once, qt_init); return g_qtn > 0; }
 void vka_qtrace(int kind, uint64_t q, uint64_t fence, uint64_t x, uint32_t a, uint32_t b, uint32_t c, uint32_t d, const volatile void *w) {
     if (!vka_qtrace_on()) return;
     uint64_t t = wns();

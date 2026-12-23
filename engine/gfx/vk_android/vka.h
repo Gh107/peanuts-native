@@ -224,10 +224,13 @@ uint64_t vka_present_inline(const tex_t *t, double period_s, const int crop[4]);
 uint64_t vka_hang_ns(void);                         // how long a fence may make no progress before it is a hang (DM_VK_HANG_S, default 6 s)
 int vka_hung(void);
 int vka_queue_idle(void);                           // vkQueueWaitIdle bounded by the hang time (0 = not idle: hung or timed out)                                 // 1 = a GPU hang was declared (vka_dev.c): nothing more is submitted, waits return at once
-void vka_fence_post(uint64_t fence, void *ops, int n, void (*run)(void *ops, int n));   // effects run by the completion thread when fence completes
+void vka_fence_post(uint64_t fence, void *ops, int n, void (*run)(void *ops, int n), uint64_t cut);   // effects run by the completion thread when fence completes; cut: its cut's value, 0 = none
 uint64_t vka_done(void);
 void vka_fence_cpu(uint64_t fence, void *ops, int n, void (*run)(void *ops, int n));   // no GPU behind it (no device, a failed submit): the effects run now and fence is done
 int vka_wait_done(uint64_t fence, uint64_t timeout_ns);
+int vka_wait_released(uint64_t fence, uint64_t timeout_ns);   // for the game's own waits: also done at the frame's tail (DM_NVN_TAIL_RELEASE)
+uint64_t vka_released(void);                // the fence they are done up to; not before vka_done()
+void vka_tail_settle(void);                 // waits for the end of a released submission
 int vka_worker_cpu_wait(uint64_t fence);    // vka_worker.c: a CPU thread is about to block on fence (parked queues and gates that hold it back go on once the worker is stuck)
 void vka_worker_cpu_wait_end(int was);      // ... and is no longer blocked (was: what vka_worker_cpu_wait returned)
 uint64_t vka_worker_cpu_blocked(void);       // the highest fence CPU threads block on now (0: none)
@@ -235,7 +238,6 @@ uint64_t vka_worker_cpu_blocked(void);       // the highest fence CPU threads bl
 enum { QT_SUB = 1, QT_PARK, QT_PASS, QT_RELEASE, QT_GATE, QT_FORCE, QT_SIGNAL, QT_COMMIT, QT_PART, QT_LAND, QT_PRESENT, QT_CPU_WAIT, QT_SUBMIT_ERR, QT_SLOT };
 static inline void vka_tex_slot_counts(uint64_t *writes, uint64_t *changes) { pn_vkb_pool_slot_counts(writes, changes); }   // vka_tex.c: pool table slot writes, and of them changes of a slot's view
 void vka_qtrace(int kind, uint64_t q, uint64_t fence, uint64_t x, uint32_t a, uint32_t b, uint32_t c, uint32_t d, const volatile void *w);
-int vka_qtrace_on(void);
 void vka_qtrace_dump(void);
 void vka_after(uint64_t fence, void (*fn)(void *), void *arg);   // deferred destruction: fn(arg) once fence is done
 void vka_after_drain(void);                                      // drain ready g_after entries outside g_fmu (vka_dev.c)
@@ -283,7 +285,6 @@ VkDescriptorSet vka_aux_desc_alloc(VkDescriptorSetLayout dsl);   // per-slot des
 // One "memory" line each time the replay's own memory (placed pools, images, scratch) has taken DM_VK_MEMLOG MiB more (allocations counted, frees not) (default 512, 0: none; the option img=<s> is the image cache pressure line, vka_tex.c) since the last one: where the memory
 // went in a game that the system stops before its first frame (Mario Kart World 1.8.0 on a 16 GB phone). Values read without the owners' locks (a log line, called under them)
 void vka_mem_grew(uint64_t bytes);
-uint64_t vka_scratch_bytes(uint32_t *blocks);
 uint64_t vka_mem_placed_nolock(void);
 uint64_t vka_tex_mem_nolock(int *n);
 
@@ -430,6 +431,7 @@ void vka_tex_soft_stats(char *b, size_t n);          // soft textures now: how m
 void vka_tex_big_stats(char *b, size_t n);           // the largest images the GPU has not written, with what sampled them and what lies over their storage (DM_VK_BIGIMG_MB)
 void vka_tex_kind_log(void);                          // log lines: the live images by content and by why the cache keeps them, and the largest (the ctl stats)
 int vka_rp_is_open(void);                            // a render pass is open in the replay's command buffer (vka_draw.c)
+bool vka_tex_writeback_due(void);
 void vka_tex_writeback(VkCommandBuffer cb);   // gpb_sub_commit, after the last pass
 // a buffer -> texture copy's bytes into the texture's block-linear storage, in queue order (vka_tex_sync.c; LEGO CITY UNDERCOVER's GPU defragmenter copies that storage); DM_VK_B2T_MIRROR
 int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, unsigned level, unsigned layer, const NVNcopyRegion *r, VkBuffer sbuf, VkDeviceSize soff, size_t row, size_t span);
@@ -653,7 +655,6 @@ typedef struct {
     const prog_t *bst[VKA_NSTAGE], *cprog;   // the program bound per graphics stage (NVN stage bits; [5] unused, [6] / [7] NVN2's task and mesh bits), the compute program
     prog_snap_t pown[VKA_NSTAGE + 2];   // the copies bst / cprog name: a BindProgram record's copy lives in the game's command memory (nvn_progsnap.h nvn_prog_own)
 } vka_dstate;
-void vka_dstate_reset(vka_dstate *d);
 void vka_dstate_moved(vka_dstate *to, const vka_dstate *from);   // after a struct copy: the bindings name the copy's own program copies (vka_dstate.c)
 int vka_classic_rp(void);   // DM_VK_CLASSIC_RP: the game's passes as VkRenderPasses with imageless framebuffers (vka_draw.c)
 VkRenderPass vka_rp_compat(const VkFormat *cf, uint32_t n, VkFormat df, VkFormat sf, uint32_t samples);   // a render pass pipelines of those targets are made against
@@ -726,7 +727,6 @@ void vka_gbar_settle(VkCommandBuffer cb);   // before it ends: what is pending, 
 int vka_gbar_game(VkCommandBuffer cb, uint32_t bits);   // a game barrier outside a draw pass: 1 = taken, 0 = record the full barrier
 void vka_gbar_stats(char *b, size_t n, double frames);
 void vka_gbar_pass_end(VkCommandBuffer cb, uint32_t src, uint32_t src_acc, uint32_t dst, uint32_t dst_acc, int rules);   // rp_end: a pass's end barrier, or rule B3 leaves it pending
-void vka_gbar_clear_only(int on);
 void vka_gbar_try_clear_only(VkCommandBuffer cb, const vka_img *im);
 void vka_gbar_pass_end_imgs(VkCommandBuffer cb, uint32_t src, uint32_t src_acc, uint32_t dst, uint32_t dst_acc, int rules, vka_img *const *ims, int n);
 void vka_gbar_clear_end(VkCommandBuffer cb, uint32_t src, uint32_t src_acc, uint32_t dst, uint32_t dst_acc, const vka_img *im);

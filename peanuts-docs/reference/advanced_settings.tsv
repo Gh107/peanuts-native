@@ -191,6 +191,7 @@ DM_NVN_REPORT_VALUE_TS	developer	Graphics			text			both
 DM_NVN_SHDUMP	developer	Diagnostics			text			both						
 DM_NVN_SHDUMP_DIR	developer	Diagnostics			text			both						
 DM_NVN_SHOT	developer	Diagnostics			text			both						
+DM_NVN_TAIL_RELEASE	developer	Diagnostics			text			both						
 DM_NVN_TEXINFO	developer	Diagnostics			text			both						
 DM_NVN_TEXPOOL_RANGE	developer	Memory			text			both						
 DM_NVN_TSV	developer	Diagnostics			text			both						

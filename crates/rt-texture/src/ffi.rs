@@ -1312,6 +1312,16 @@ pub unsafe extern "C" fn pn_tex_wb_queue_push(q: *mut PnTexWbQueue, im_key: u64)
     catch_unwind(AssertUnwindSafe(|| unsafe { queue.push(im_key) })).unwrap_or(false)
 }
 
+/// Whether no image waits for its write-back. Needs no lock.
+///
+/// # Safety
+/// `q` must be null or a valid queue.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_wb_queue_empty(q: *const PnTexWbQueue) -> bool {
+    // SAFETY: as documented.
+    unsafe { q.as_ref() }.is_none_or(PnTexWbQueue::is_empty)
+}
+
 /// Cancels `im_key` in place, preserving the order of all other entries (caller holds `g_tmu`).
 ///
 /// # Safety

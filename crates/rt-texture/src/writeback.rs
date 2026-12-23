@@ -8,6 +8,7 @@
 
 use core::cell::UnsafeCell;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 // Must match engine/gfx/nvn/include/nvn.h:
 const NVN_TEXTURE_TARGET_2D: u32 = 0x1;
@@ -74,6 +75,8 @@ struct WbInner {
 /// The caller must serialize all access externally (under `g_tmu` in `vka_tex.c`).
 pub struct PnTexWbQueue {
     inner: UnsafeCell<WbInner>,
+    /// How many wait, for [`Self::is_empty`], which takes no lock.
+    waiting: AtomicUsize,
 }
 
 impl Default for PnTexWbQueue {
@@ -87,6 +90,7 @@ impl PnTexWbQueue {
     pub fn new() -> Self {
         Self {
             inner: UnsafeCell::new(WbInner::default()),
+            waiting: AtomicUsize::new(0),
         }
     }
 
@@ -108,7 +112,13 @@ impl PnTexWbQueue {
         }
         inner.items.push(im_key);
         inner.pending.insert(im_key);
+        self.waiting.store(inner.pending.len(), Ordering::Release);
         true
+    }
+
+    /// Whether no image waits; needs no lock.
+    pub fn is_empty(&self) -> bool {
+        self.waiting.load(Ordering::Acquire) == 0
     }
 
     /// Cancels `im_key` in place (sets its slot to 0) so other queued entries stay in
@@ -125,6 +135,7 @@ impl PnTexWbQueue {
         if !inner.pending.remove(&im_key) {
             return false;
         }
+        self.waiting.store(inner.pending.len(), Ordering::Release);
         for slot in &mut inner.items {
             if *slot == im_key {
                 *slot = 0;
@@ -163,6 +174,7 @@ impl PnTexWbQueue {
         } else if consumed > 0 {
             inner.items.drain(..consumed);
         }
+        self.waiting.store(inner.pending.len(), Ordering::Release);
         written
     }
 }

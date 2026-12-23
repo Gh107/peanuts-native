@@ -690,14 +690,14 @@ static uint8_t *gw_content(const uint8_t *mem, uint64_t n, uint64_t *seen, size_
     PnTexGw *g = gw_get();
     *out_len = 0;
     if (!mem || !n) { *seen = pn_tex_gw_seq(g); return NULL; }
-    return pn_tex_gw_content_locked(g, (uint64_t)(uintptr_t)mem, n, vka_done(), gw_base_read_cb, gw_copy_read_cb, NULL, seen, out_len);
+    return pn_tex_gw_content_locked(g, (uint64_t)(uintptr_t)mem, n, vka_released(), gw_base_read_cb, gw_copy_read_cb, NULL, seen, out_len);
 }
 int vka_tex_gw_overlay(uint64_t addr, uint64_t n, void *out) {
     PnTexGw *g = gw_get();
     if (!n || !pn_tex_gw_may_hit(g, addr, n)) return 1;
     pthread_mutex_lock(&g_tmu);
     size_t scanned = 0;
-    int ok = pn_tex_gw_overlay_locked(g, addr, n, vka_done(), (uint8_t *)out, gw_copy_read_cb, NULL, &scanned) ? 1 : 0;
+    int ok = pn_tex_gw_overlay_locked(g, addr, n, vka_released(), (uint8_t *)out, gw_copy_read_cb, NULL, &scanned) ? 1 : 0;
     { extern uint64_t g_ubs_ov_calls, g_ubs_ov_scan; g_ubs_ov_calls++; g_ubs_ov_scan += (uint64_t)scanned; }   // PEANUTS: DM_VK_UB_STATS (vka_draw.c)
     pthread_mutex_unlock(&g_tmu);
     return ok;
@@ -3169,6 +3169,7 @@ static uint64_t wb_linear_run_cb(void *ctx, uint64_t addr, uint64_t need, uint64
     *oo = o;
     return g;
 }
+bool vka_tex_writeback_due(void) { return !pn_tex_wb_queue_empty(wb_get()); }
 void vka_tex_writeback(VkCommandBuffer cb) {
     pthread_mutex_lock(&g_tmu);
     int any = 0;
@@ -4005,6 +4006,7 @@ static int slot_put_locked(int b, int id, VkImageView v, uint64_t serial, int wh
     if (b < 0 || b > 2 || id <= 0 || !v) return v != VK_NULL_HANDLE;
     uint64_t old = 0; MEM_SH(if (v != g_null_view && !pn_mem_sh_use((uint64_t)(uintptr_t)v, vka_retire_fence()) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime) && g_null_view) v = g_null_view);   // (a released image's view: the null view)
     if (!pn_vkb_pool_slot_put(b == 2, (uint32_t)id, (uint64_t)(uintptr_t)v, serial, &old)) return 0;
+    vka_tail_settle();   // (a released tail reads the slot as it is until it is done)
     if (old) vka_qtrace(QT_SLOT, (uint64_t)why, 0, old, (uint32_t)b, (uint32_t)id, 0, 0, (const volatile void *)v);
     return 1;
 }
@@ -4922,14 +4924,12 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
         vka_after_drain();
     }
     int urgent = 0;
+    int32_t level = 0;
 #if defined(PN_HAS_RT_GPU_HAL) && PN_HAS_RT_GPU_HAL
     urgent = pn_hal_os_trim_take_urgent() ? 1 : 0;
+    if (urgent) level = pn_hal_os_trim_level();
 #endif
     if (urgent) {
-        int32_t level = 0;
-#if defined(PN_HAS_RT_GPU_HAL) && PN_HAS_RT_GPU_HAL
-        level = pn_hal_os_trim_level();
-#endif
         vka_after_drain();
         vka_imem_trim(level >= 15);
         vka_scratch_trim_urgent(level >= 15 ? 0 : (16ULL << 20));
@@ -5162,6 +5162,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
         if (nw == BATCH) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL); nw = 0; }
     }
     g_ntd = 0;
+    vka_tail_settle();
     PnVkbSamplerSlot ss[BATCH];
     for (uint32_t ns; (ns = pn_vkb_samp_take(pn_vkb_pool_slots(1), ss, BATCH));) {
         for (uint32_t k = 0; k < ns; k++) {

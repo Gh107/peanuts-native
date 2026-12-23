@@ -40,6 +40,7 @@ use rt_config::{
     PN_DBG_RANGE_WATCH, PN_DBG_SB_PEEK, PN_DBG_SB_WATCH, PN_DBG_SHADER_STATS, PN_DBG_SKIP_FS,
     PN_DBG_TEX_PEEK, PN_DBG_UB_PEEK, PnEngineConfig, PnLiveControls,
 };
+use rt_rendergraph::PnRgUbQueue;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
@@ -200,6 +201,12 @@ pub struct PnVkbDiagHost {
     /// Copies guest memory, as the GPU would find it, into scratch memory; 0 = none left, or a write that is not done is in the way.
     pub tail_copy:
         Option<unsafe extern "C" fn(addr: u64, len: u64, align: u64, out: *mut PnVkbCopy) -> c_int>,
+    /// The last submission whose fence the game sees as done: that of [`Self::done`], or one whose tail still runs.
+    pub released: Option<unsafe extern "C" fn() -> u64>,
+    /// Waits for a submission to be released.
+    pub tail_wait: Option<unsafe extern "C" fn(fence: u64)>,
+    /// The queue of inline updates that are not copied yet.
+    pub updates: Option<unsafe extern "C" fn() -> *mut PnRgUbQueue>,
 }
 
 impl PnVkbDiagHost {

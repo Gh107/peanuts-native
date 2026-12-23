@@ -257,6 +257,40 @@ pub struct PnVkbDrawTimes {
     pub tot: u64,
 }
 
+/// The GPU time of a submission's parts, in ticks.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnVkbPartTimes {
+    /// All parts, without the gaps between them.
+    pub busy: u64,
+    /// The longest part, and which it is.
+    pub longest: u64,
+    pub which: u32,
+}
+
+/// Sums the `parts` of a submission from the times at each one's top and bottom, in order. A part counts from its top, or
+/// from the bottom of the one before when its top came while that one still ran.
+///
+/// # Safety
+///
+/// `t` holds two values a part.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_part_times(t: *const u64, parts: u32) -> PnVkbPartTimes {
+    // SAFETY: as documented.
+    let t = unsafe { std::slice::from_raw_parts(t.cast::<[u64; 2]>(), parts as usize) };
+    let mut sum = PnVkbPartTimes::default();
+    let mut before = 0;
+    for (i, [top, bottom]) in (0..).zip(t) {
+        let time = bottom.saturating_sub(before.max(*top));
+        sum.busy += time;
+        if time > sum.longest {
+            (sum.longest, sum.which) = (time, i);
+        }
+        before = before.max(*bottom);
+    }
+    sum
+}
+
 /// The pace line's view of the draw path: the timed draws `t`, and in `now` how often each shortcut was taken or not so far
 /// (`was`: at the line before, set to `now`). Returns a draw's mean time in us, 0 when none was timed.
 ///
@@ -550,6 +584,21 @@ mod tests {
             assert_eq!(b[0], 0);
             pn_vkb_draw_profile(&p, std::ptr::null_mut(), 8);
         }
+    }
+
+    #[test]
+    fn parts_are_summed_without_their_gaps_and_overlaps() {
+        let times: [[u64; 2]; 4] = [[10, 20], [15, 50], [60, 65], [40, 64]];
+        // SAFETY: two values a part.
+        let sum = |n| unsafe { pn_vkb_part_times(times.as_ptr().cast(), n) };
+        let expected = PnVkbPartTimes {
+            busy: 10 + 30 + 5,
+            longest: 30,
+            which: 1,
+        };
+        assert_eq!(sum(4), expected);
+        assert_eq!((sum(1).busy, sum(1).which), (10, 0));
+        assert_eq!(sum(0), PnVkbPartTimes::default());
     }
 
     #[test]

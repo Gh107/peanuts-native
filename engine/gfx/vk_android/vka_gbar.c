@@ -94,7 +94,7 @@ void vka_gbar_cb(VkCommandBuffer cb) {
     atomic_store_explicit(&g_tcb, cb, memory_order_relaxed);
 }
 // Mark the next pass begin on g_tcb as clear-only (one-shot; gbar.rs Cmd::ClearOnly).
-void vka_gbar_clear_only(int on) {
+static void vka_gbar_clear_only(int on) {
     atomic_store_explicit(&g_clear_only, on ? 1 : 0, memory_order_relaxed);
 }
 static PnRgGbarTarget gbar_target(const vka_img *im) {

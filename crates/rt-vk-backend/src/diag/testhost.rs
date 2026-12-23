@@ -5,6 +5,7 @@
 use super::PnVkbDiagHost;
 use crate::tail::PnVkbCopy;
 use rt_config::{PnEngineConfig, PnLiveControls, pn_engine_config_default};
+use rt_rendergraph::{PnRgUbQueue, pn_rg_ub_defer};
 use std::cell::RefCell;
 use std::ffi::{CStr, c_char, c_int, c_void};
 
@@ -29,6 +30,10 @@ struct State {
     copies: Vec<(u64, u64)>,
     copied: u64,
     no_copies: bool,
+    released: u64,
+    /// The fences waited for.
+    waits: Vec<u64>,
+    updates: Option<Box<PnRgUbQueue>>,
 }
 
 thread_local! {
@@ -79,6 +84,9 @@ impl World {
             done: Some(done),
             tail_never: Some(tail_never),
             tail_copy: Some(tail_copy),
+            released: Some(released),
+            tail_wait: Some(tail_wait),
+            updates: Some(updates),
         }
     }
 
@@ -141,6 +149,41 @@ impl World {
     /// The last submission the GPU has done.
     pub fn done(&self, fence: u64) {
         STATE.with(|s| s.borrow_mut().done = fence);
+    }
+
+    /// The last submission whose tail runs on without the game.
+    pub fn released(&self, fence: u64) {
+        STATE.with(|s| s.borrow_mut().released = fence);
+    }
+
+    /// The fences waited for since the last call.
+    pub fn waits(&self) -> Vec<u64> {
+        STATE.with(|s| std::mem::take(&mut s.borrow_mut().waits))
+    }
+
+    /// Defers inline updates.
+    pub fn updates(&self, all: &[(u64, &[u8])]) {
+        // SAFETY: an empty queue is all zeros.
+        let mut q: Box<PnRgUbQueue> = unsafe { Box::new_zeroed().assume_init() };
+        for (addr, bytes) in all {
+            let mut changed = false;
+            // SAFETY: a queue of its own and the bytes given.
+            let took = unsafe {
+                pn_rg_ub_defer(
+                    &mut *q,
+                    *addr,
+                    bytes.len() as u64,
+                    bytes.as_ptr(),
+                    &mut changed,
+                )
+            };
+            assert!(took);
+        }
+        STATE.with(|s| s.borrow_mut().updates = Some(q));
+    }
+
+    pub fn waiting_updates(&self) -> usize {
+        STATE.with(|s| s.borrow().updates.as_ref().map_or(0, |q| q.n as usize))
     }
 
     pub fn never(&self, why: u32) {
@@ -349,5 +392,20 @@ unsafe extern "C" fn tail_copy(addr: u64, len: u64, align: u64, out: *mut PnVkbC
             }
         };
         1
+    })
+}
+
+unsafe extern "C" fn released() -> u64 {
+    STATE.with(|s| s.borrow().released.max(s.borrow().done))
+}
+
+unsafe extern "C" fn tail_wait(fence: u64) {
+    STATE.with(|s| s.borrow_mut().waits.push(fence));
+}
+
+unsafe extern "C" fn updates() -> *mut PnRgUbQueue {
+    STATE.with(|s| match &mut s.borrow_mut().updates {
+        Some(q) => &raw mut **q,
+        None => std::ptr::null_mut(),
     })
 }
