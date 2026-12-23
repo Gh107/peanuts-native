@@ -2097,6 +2097,18 @@ size_t pn_rg_append_rcl_clear_note(char *buf,
 const uint32_t *pn_rg_t2t_stencil_spv(size_t *out_len);
 
 /**
+ * The load ops of a clear-only pass over a depth / stencil image: CLEAR for an aspect in `aspects` when the clear is made
+ * by the load op (`by_load`, a whole level only), LOAD for one that keeps its content or is cleared inside the pass.
+ *
+ * # Safety
+ * `depth` and `stencil` must each point to a writable `VkAttachmentLoadOp` when non-null.
+ */
+void pn_rg_clear_load_ops(bool by_load,
+                          uint32_t aspects,
+                          uint32_t *depth,
+                          uint32_t *stencil);
+
+/**
  * Convert four float clear color components into Vulkan clear-color words (4 x `u32`).
  *
  * `kind`: 1 = unsigned int, 2 = signed int, otherwise float (with sRGB encoding on RGB when

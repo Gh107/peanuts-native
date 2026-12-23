@@ -41,6 +41,7 @@ line	ref	note	disposition	proof	phase	function
 1051	note	the scissor in a scaled target's pixels (DM_RES_SCALE), as the draws' is (vka_draw.c rs_sc)	open		intake	scissored
 1057	note	Clears of the bound targets go into the render pass over them (vka_rp_clear): the title's 63 draws took 59 passes when each clear and rebinding ended the pass. Outside a pass otherwise (vka_clear_outside); DM_VK_PASS_CLEARS=0 keeps them all outside	open	plan: test - rt-rendergraph shadow mode: clears of the bound targets join the pass over them unless switched off	1	clear_in_pass
 1067	driver	a whole depth / stencil clear: an image clear, or in a pass of its own (Turnip: its image clear can leave another value than asked for, rendering.md)	open			vka_clear_outside
+1066	driver	2: by the pass's load op (Qualcomm: its image clear leaves the low-resolution depth of the pass before, rendering.md)	open			vka_clear_outside
 1070	note	a colour clear through a colour view of a D16 or D32F texture is a depth clear to the red value	open		intake	vka_clear_outside
 1094	note	scope clear-outside barrier to transfer or attachment writes	open		intake	vka_clear_outside
 1109	note	DM_RES_SCALE: the bound targets at one scale before the clear measures its rectangle (as a pass does)	open		intake	clear_color

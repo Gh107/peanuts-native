@@ -175,7 +175,8 @@ Switches whose unset value depends on the driver read a typed field of `PnBacken
 |---|---|---|
 | `subgroup_pin`, `img_decl` | `DM_VK_SUBGROUP_PIN`, `DM_VK_IMG_DECL` | on, off on `QualcommStock` |
 | `subgroup_gs` | `DM_VK_SUBGROUP_GS` | on, off on `TurnipAdreno` |
-| `shuffle_lds`, `quad_shfl`, `cs_warm`, `pso_single_slot`, `oq_sysmem`, `ds_clear_pass`, `fsr3_wave`, `zshare_big_color` | `DM_VK_SHUFFLE_LDS`, `DM_VK_QUAD_SHFL`, `DM_VK_CS_WARM`, `DM_VK_PSO_SLOTS` (one slot), `DM_VK_OQ_SYSMEM=1`, `DM_VK_DS_CLEAR_PASS`, `DM_VK_FSR3_WAVE`, `DM_VK_ZSHARE_MAX_MB` (no colour cap) | on `TurnipAdreno` only |
+| `shuffle_lds`, `quad_shfl`, `cs_warm`, `pso_single_slot`, `oq_sysmem`, `fsr3_wave`, `zshare_big_color` | `DM_VK_SHUFFLE_LDS`, `DM_VK_QUAD_SHFL`, `DM_VK_CS_WARM`, `DM_VK_PSO_SLOTS` (one slot), `DM_VK_OQ_SYSMEM=1`, `DM_VK_FSR3_WAVE`, `DM_VK_ZSHARE_MAX_MB` (no colour cap) | on `TurnipAdreno` only |
+| `ds_clear_pass` | `DM_VK_DS_CLEAR_PASS` | `1` (a pass with `vkCmdClearAttachments`) on `TurnipAdreno`, `2` (a pass whose load op clears) on `QualcommStock`, `0` (an image clear) elsewhere |
 | `d16_depth_split`, `turnip_debug_env` | (a depth-only `D16` pass ends after the profile's `depth_split_after` pixel shader, `games/README.md`; `TU_DEBUG` / `IR3_SHADER_DEBUG` logged) | on `TurnipAdreno` only |
 | `present_gate_wait_ms` | `DM_VK_PRESENT_GATE_WAIT` | 30 on `TurnipAdreno`, 0 elsewhere |
 | `terrain_normal_centroid` | (PR #164 variant) | `TurnipAdreno` on an Adreno 740 |
