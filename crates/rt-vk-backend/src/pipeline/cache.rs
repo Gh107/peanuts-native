@@ -15,10 +15,11 @@
 //! vk_pipeline_cache_load) would pay for all the shaders of every library ever played (peanuts-docs/reference/memory.md
 //! "Pipeline cache of earlier shader libraries").
 //!
-//! It is saved with the lists the replay keeps beside it, on a thread of its own; one save at a time.
+//! It is saved with the lists the replay keeps beside it, on a thread of its own; one save at a time. That thread writes it
+//! in pieces with rests between them ([`write_paced`]), and after a write that took long the next one waits longer.
 
 use super::driver::{log, red};
-use rt_pso::cache_files::{pn_pso_cache_matches, write_whole};
+use rt_pso::cache_files::{pn_pso_cache_matches, write_paced, write_whole};
 use rt_pso::module::host::Few;
 use rt_pso::played::pn_played_content;
 use rt_pso::pso_cache::should_save_blob;
@@ -27,13 +28,18 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 /// A cache over this many bytes with fewer than [`FEW`] new pipelines waits longer for its save: a save copies and
 /// writes all of it (Hogwarts Legacy's is 72 MB: 4.5 s, the game stopped for 2.8 s on a phone short of memory).
 const BIG: usize = 32 << 20;
 const FEW: u64 = 32;
+/// From one save to the next at least this many times what the last paced write took, so that slow storage is not written to
+/// all the time, and at most [`LONGEST_GAP`] seconds.
+const GAP: u32 = 4;
+const LONGEST_GAP: u64 = 600;
 const INCOMPLETE: c_int = 5;
 const OUT_OF_HOST_MEMORY: c_int = -1;
 const UNKNOWN: c_int = -13;
@@ -112,6 +118,10 @@ struct Cache {
     bytes: AtomicUsize,
     /// What the saves know; held while one runs.
     saves: Mutex<Saves>,
+    /// Threads that wait for the save that runs: it does not rest.
+    hurry: AtomicU32,
+    /// Seconds the next save keeps from the last one's start.
+    gap: AtomicU64,
     saved_made: AtomicU64,
     saved_at: AtomicU64,
     spent: AtomicU64,
@@ -190,6 +200,8 @@ impl Cache {
             library: AtomicU64::new(0),
             bytes: AtomicUsize::new(0),
             saves: Mutex::default(),
+            hurry: AtomicU32::new(0),
+            gap: AtomicU64::new(0),
             saved_made: AtomicU64::new(0),
             saved_at: AtomicU64::new(0),
             spent: AtomicU64::new(0),
@@ -379,8 +391,16 @@ impl Cache {
         Err(r)
     }
 
-    /// The cache and its stamp to their files: the bytes written.
-    fn write(&self, saves: &mut Saves, made: u64) -> Option<usize> {
+    /// The right to save; a save that has it now hurries.
+    fn alone(&self) -> MutexGuard<'_, Saves> {
+        self.hurry.fetch_add(1, Relaxed);
+        let saves = lock(&self.saves);
+        self.hurry.fetch_sub(1, Relaxed);
+        saves
+    }
+
+    /// The cache and its stamp to their files: the bytes written, and how long it rested (`paced`: see [`write_paced`]).
+    fn write(&self, saves: &mut Saves, made: u64, paced: bool) -> Option<(usize, Duration)> {
         static UNSAVED: Few = Few::new();
         static UNWRITTEN: Few = Few::new();
         let path = &self.path;
@@ -400,7 +420,18 @@ impl Cache {
             self.saved_made.store(made, Relaxed);
             return None;
         }
-        if !write_whole(path, &data) {
+        let t = Instant::now();
+        let (written, rested) = match paced {
+            true => write_paced(path, &data, &self.hurry),
+            false => (write_whole(path, &data), Duration::ZERO),
+        };
+        let gap = if paced {
+            t.elapsed() * GAP
+        } else {
+            Duration::ZERO
+        };
+        self.gap.store(gap.as_secs().min(LONGEST_GAP), Relaxed);
+        if !written {
             if UNWRITTEN.within(2) {
                 red(&format!("pipeline cache not written to {path}"));
             }
@@ -418,7 +449,7 @@ impl Cache {
         {
             _ = std::fs::remove_file(stamp);
         }
-        Some(data.len())
+        Some((data.len(), rested))
     }
 
     fn stamp(&self, kept: &Stamp) -> Option<Vec<u8>> {
@@ -441,29 +472,32 @@ impl Cache {
         }
     }
 
-    fn save(&self, all: bool) {
-        let mut saves = lock(&self.saves);
+    /// `now`: on the thread that asks, which waits for it; else on the saving thread.
+    fn save(&self, all: bool, now: bool) {
+        let mut saves = if now { self.alone() } else { lock(&self.saves) };
         let (t, made) = (self.now(), self.made());
         let open = self.handle.load(Relaxed) != 0 && !self.path.is_empty();
         let written = if open && made != self.saved_made.load(Relaxed) {
-            self.write(&mut saves, made)
+            self.write(&mut saves, made, !now)
         } else {
             None
         };
         // SAFETY: the host's function.
         let keys = self.host.save_lists.map_or(0, |f| unsafe { f(all) });
-        let spent = self.now() - t;
+        let rested = written.map_or(0, |(_, rested)| rested.as_nanos() as u64);
+        let spent = (self.now() - t).saturating_sub(rested);
         self.spent.fetch_add(spent, Relaxed);
         if written.is_some() || keys > 0 {
             log(&format!(
-                "pipeline cache: {} bytes written to {} ({made} pipelines made this run), prewarm list {keys} keys, {:.0} ms (on the saver thread)",
-                written.unwrap_or(0),
+                "pipeline cache: {} bytes written to {} ({made} pipelines made this run), prewarm list {keys} keys, {:.0} ms and {:.0} ms of rests (on the saver thread)",
+                written.map_or(0, |(n, _)| n),
                 if self.path.is_empty() {
                     "(none)"
                 } else {
                     &self.path
                 },
-                spent as f64 / 1e6
+                spent as f64 / 1e6,
+                rested as f64 / 1e6
             ));
         }
     }
@@ -490,7 +524,8 @@ impl Cache {
             if how != 2 && made != saved && made - saved < FEW && self.bytes.load(Relaxed) > BIG {
                 wait = wait.max(every_big);
             }
-            if t - self.saved_at.load(Relaxed) < wait as u64 * 1_000_000_000 {
+            let wait = (wait as u64).max(self.gap.load(Relaxed));
+            if t - self.saved_at.load(Relaxed) < wait * 1_000_000_000 {
                 return;
             }
             self.saved_at.store(t, Relaxed);
@@ -501,7 +536,7 @@ impl Cache {
             }
         }
         self.saved_at.store(t, Relaxed);
-        self.save(how == 1);
+        self.save(how == 1, true);
     }
 
     fn saver(&self) {
@@ -519,7 +554,7 @@ impl Cache {
                     work();
                 }
                 if save {
-                    self.save(false);
+                    self.save(false, false);
                 }
             }));
         }
@@ -600,7 +635,7 @@ pub extern "C" fn pn_vkb_cache_save(how: i32, every: i32, every_big: i32) {
 /// `work` is a function that asks for no save.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_cache_alone(work: Option<unsafe extern "C" fn()>) {
-    let _saves = CACHE.get().map(|c| lock(&c.saves));
+    let _saves = CACHE.get().map(Cache::alone);
     if let Some(f) = work {
         // SAFETY: per contract.
         unsafe { f() };

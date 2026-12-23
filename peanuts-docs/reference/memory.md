@@ -769,6 +769,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Then (2026-11-08):** "the save that is due" still waited for the 20 s interval, so a slow pipeline made in the last seconds of a run was lost (compute pipeline `3d0d6d61bb9076e7`, 3.1 s, made 5 s after the last save of a stopped run and again 2.3 s in the next): a pipeline of over 1 s now asks for a save due 3 s after the last one (3 s in `vka_pso.c`; [a first start compiled a whole scene's pipelines in one frame](rendering.md#a-first-start-compiled-a-whole-scenes-pipelines-in-one-frame-on-the-vulkan-replay)).
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../games/0400486024DEC000/README.md) on the Honor PNM-N49.
 
+### A pipeline cache save that kept the storage busy (Android)
+
+- **Symptom:** a game stands still for 1-7 s now and then while new pipelines are made, most of all with its files on a microSD card and a pipeline cache of tens of megabytes; a `pipeline cache: … bytes written` line follows.
+- **Cause:** a save wrote the whole cache in one go and waited for the storage: 110 MB kept a card busy for 3-9 s (upstream's measurement), and a game thread that read a file, or touched a page of one, waited behind it.
+- **Fix:** general (`crates/rt-pso/src/cache_files.rs` `write_paced`, `crates/rt-vk-backend/src/pipeline/cache.rs`): the saver thread writes 1 MiB at a time, waits until the storage has it, and rests three times as long as that took (2 ms to 1 s). The next save starts at the earliest four times the write's length after this one did (at most 600 s). A save that a thread waits for (a run's end) is written in one go, and one in progress then ends without more rests. The file still takes the old one's place only when it is whole. The log line names the rests apart from the save's own time. From Banana Native `6b8b2070` and `80b04b6e`.
+- **Open:** played on an Adreno 840 with its cache on internal storage (up to 11 MB a save, both drivers); no microSD card and no large cache was tried here. A run that is killed during a paced write loses that save: the file stays as the one before left it.
+
 ### A shader library update that threw the pipeline cache away (Android)
 
 - **Symptom:** the first start after an app or shader update sits on a black loading screen for minutes, every pipeline logged as made again (some 3.3 s each on Qualcomm's driver, 3-4 s on Turnip), although few or none of the game's shaders changed. The log's cache line: `[vk] pipeline cache …/vk_pipelines.bin (2923527 bytes) is of another shader library: started empty (its shaders would all be loaded; the next save replaces it)`. Every release changes the library's version, so every player met it after every update.
