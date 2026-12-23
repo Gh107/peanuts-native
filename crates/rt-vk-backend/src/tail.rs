@@ -234,13 +234,13 @@ impl Typical {
     }
 
     /// What `tail` this frame's submission has by them, and whether the releases there `won` what they should: times the passes
-    /// anew when that is due.
-    fn judge(&mut self, tail: Option<(usize, u64)>, won: &mut Won, frame: u64) {
+    /// anew when that is due. Returns whether a round has just ended.
+    fn judge(&mut self, tail: Option<(usize, u64)>, won: &mut Won, frame: u64) -> bool {
         let (first, bytes) = tail.unwrap_or((0, 0));
         self.used = frame;
         if !self.judged {
             if self.since < SAMPLES {
-                return;
+                return false;
             }
             if first == self.first {
                 self.hold = (2 * self.hold).min(TIMES_HOLD);
@@ -248,6 +248,7 @@ impl Typical {
                 (self.hold, self.changed) = (CHANGES, frame);
             }
             (self.judged, self.first, self.bytes) = (true, first, bytes);
+            return true;
         }
         // another scene with as many passes: it copies something else, or the releases win much less than before
         let much = bytes.abs_diff(self.bytes) > (self.bytes / 2).max(rules::SAMPLE_FROM);
@@ -258,9 +259,10 @@ impl Typical {
         if changed && frame >= self.changed + CHANGES {
             (won.fell, self.short, self.changed) = (false, short, frame);
         } else if frame < self.frame + self.hold {
-            return;
+            return false;
         }
         (self.since, self.judged) = (0, false);
+        false
     }
 }
 
@@ -323,6 +325,7 @@ impl Timer {
     /// The timed frame is done, with these `times` in ticks of `tick_ns`.
     fn done(&mut self, times: &[u64], tick_ns: f64) -> Vec<(usize, Timed)> {
         let mut found: Vec<(usize, Timed)> = Vec::new();
+        let mut last = times.first().copied().unwrap_or(0);
         for (i, stamp) in self.stamps.iter().enumerate().take(times.len()) {
             if stamp.first {
                 found.push((stamp.place, Timed { work: vec![0] }));
@@ -333,8 +336,11 @@ impl Timer {
             // the passes that ended since the stamp before; one without a barrier of its own shares the time with the next
             let from = timed.work.len().min(stamp.passes);
             timed.work.resize(stamp.passes + 1, 0);
+            // a part may begin while the one before it still runs: what runs at once counts for the earlier
+            let step = times[i].saturating_sub(last);
+            last = last.max(times[i]);
             if !stamp.gap && i > 0 {
-                let ns = times[i].saturating_sub(times[i - 1]) as f64 * tick_ns;
+                let ns = step as f64 * tick_ns;
                 let ended = &mut timed.work[from..];
                 let each = ns as u64 / ended.len() as u64;
                 ended.iter_mut().for_each(|work| *work += each);
@@ -962,7 +968,9 @@ impl Recorder {
             }
         }
         if let Some(t) = &mut typical {
-            t.judge(tail, &mut s.won[self.place], frame);
+            if t.judge(tail, &mut s.won[self.place], frame) {
+                crate::diag::log(|| plan_line(&self.steps, &t.after, tail, price, frame));
+            }
         }
         let old = typical.as_ref().is_none_or(|t| !t.judged);
         let after = typical.map(|t| &t.after[..]);
@@ -1087,6 +1095,31 @@ impl Recorder {
         });
         (pending, why == 0)
     }
+}
+
+/// What a plan was made of: each pass's median time, and what a tail has to copy for it.
+fn plan_line(
+    steps: &Steps,
+    after: &[u64],
+    tail: Option<(usize, u64)>,
+    price: u64,
+    frame: u64,
+) -> String {
+    let us = |pass: usize| after[pass].saturating_sub(after.get(pass + 1).copied().unwrap_or(0));
+    let passes = (1..after.len()).map(|pass| {
+        let copies = steps.copies(pass);
+        let copies = copies.map_or("blocked".into(), |b| format!("{:.1}", b as f64 / 1024.0));
+        format!("{pass}: {}, {copies}", us(pass) / 1000)
+    });
+    let tail = tail.map_or("no tail".into(), |(first, bytes)| {
+        let (kb, ms) = (bytes as f64 / 1024.0, after[first] as f64 / 1e6);
+        format!("a tail from pass {first} on, {kb:.1} KB for {ms:.2} ms")
+    });
+    format!(
+        "tail release: planned in frame {frame} by {SAMPLES} timed frames: {tail}; a KB has to win {:.1} us; pass: us, KB: {}",
+        price as f64 / 1000.0,
+        passes.collect::<Vec<_>>().join("; ")
+    )
 }
 
 /// A code address as an offset in the library it is in, for `addr2line`.
@@ -3183,6 +3216,56 @@ mod tests {
         fn first(&self) -> usize {
             self.s.stats.tail.unwrap().first
         }
+    }
+
+    #[test]
+    fn the_pass_before_the_cut_and_a_part_that_begins_early_are_timed_right() {
+        let mut timer = Timer::default();
+        let stamp = |passes, first, gap| Stamp {
+            place: 0,
+            passes,
+            first,
+            gap,
+        };
+        // pass 1, pass 2 and the end of its part; the next part's begin is written while pass 1 runs; pass 3
+        timer.stamps = vec![
+            stamp(0, true, true),
+            stamp(1, false, false),
+            stamp(2, false, false),
+            stamp(2, false, true),
+            stamp(3, false, false),
+        ];
+        let work = timer.done(&[10, 50, 80, 15, 95], 1.0).remove(0).1.work;
+        assert_eq!(work, [0, 40, 30, 15]);
+    }
+
+    #[test]
+    fn a_plan_says_what_it_was_made_of() {
+        let mut l = Level::new();
+        l.r.copying = (125_600 << 10, 278_000_000);
+        let us = |pass| match pass {
+            1 => 480,
+            2 => 1360,
+            3 => 1360,
+            4 => 3970,
+            5 => 360,
+            6 => 230,
+            7 => 350,
+            8 => 160,
+            26 => 50,
+            27 => 690,
+            _ => 180,
+        };
+        l.frames(10..80, us);
+        let t = l.s.stats.tail.unwrap();
+        assert_eq!((t.first, t.bytes), (5, 8704 + 4608 + 96 + 0x1_0000));
+        let after = &l.r.timed[0][0].after;
+        let line = plan_line(&l.r.steps, after, Some((t.first, t.bytes)), 4427, 80);
+        assert!(
+            line.starts_with("tail release: planned in frame 80 by 3 timed frames: a tail from pass 5 on, 77.1 KB for 4.90 ms; a KB has to win 4.4 us; pass: us, KB: 1: 480, "),
+            "{line}"
+        );
+        assert!(line.contains("; 4: 3970, 4772.0; 5: 360, "), "{line}");
     }
 
     #[test]

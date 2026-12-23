@@ -81,13 +81,14 @@ const SAMPLE: u64 = 256 << 10;
 /// Bytes a submission has to copy for its time to count: of a few, all of it is the way there and says nothing of a KiB.
 pub const SAMPLE_FROM: u64 = 16 << 10;
 
-/// The same by the `bytes` that were copied so far in `ns`, by submissions with [`SAMPLE_FROM`] or more: four times what copying it takes, so that a tail is not chosen for a
-/// gain that is in doubt. Where the game's memory is not cached for the CPU it is some ten times [`PRICE`].
+/// The same by the `bytes` that were copied so far in `ns`, by submissions with [`SAMPLE_FROM`] or more: twice what copying it takes, so that a tail is not chosen for a
+/// gain that is in doubt: the GPU times are off by a tenth or two, and the copies are the replay thread's, which often has time
+/// left. Where the game's memory is not cached for the CPU it is some five times [`PRICE`].
 pub fn price(bytes: u64, ns: u64) -> u64 {
     if bytes < SAMPLE {
         PRICE
     } else {
-        (4 * ns).saturating_mul(1024) / bytes
+        (2 * ns).saturating_mul(1024) / bytes
     }
 }
 
@@ -169,6 +170,12 @@ impl Steps {
 
     pub fn passes(&self) -> usize {
         self.passes
+    }
+
+    /// The bytes a tail has to copy for `pass`, None when it is blocked. Less than 0: it saves later ones a copy.
+    pub fn copies(&self, pass: usize) -> Option<i64> {
+        let open = self.blocked.get(pass).is_some_and(|why| *why == 0);
+        open.then(|| self.bytes[pass])
     }
 
     pub fn block(&mut self, why: u32) {
@@ -1066,11 +1073,39 @@ mod tests {
     }
 
     #[test]
-    fn a_copys_price_is_four_times_what_it_takes() {
+    fn a_win_of_five_times_the_copies_is_not_in_doubt() {
+        // Mario vs. Donkey Kong on a Mali-G57: 29.4 KB from pass 9 on, 97 more for passes 5 to 8, which take 1.1 ms (the releases
+        // came 1.0 ms earlier). Four times the copies' time was 0.86 to 1.04 ms, and the tail went back and forth.
+        let kb = |n: f64| (n * 1024.0) as u64;
+        let mut s = Steps::default();
+        for pass in 1..=9 {
+            s.pass();
+            match pass {
+                4 => s.read(kb(4722.0), None),
+                8 => s.read(kb(97.0), None),
+                9 => s.read(kb(29.4), None),
+                _ => {}
+            }
+        }
+        for (copied, us) in [(29.4, 74), (125.6, 278)] {
+            let price = price(kb(1000.0 * copied), us * 1_000_000);
+            for (win, first) in [(1100, 5), (700, 5), (300, 9)] {
+                let mut after = [0; 10];
+                (1..=9).for_each(|pass| after[pass] = 3_600_000);
+                (1..=5).for_each(|pass| after[pass] += win * 1000);
+                let after = &after[..];
+                let tail = s.tail(Some(Worth { after, price })).unwrap();
+                assert_eq!(tail.0, first, "{win} us, {copied} KB");
+            }
+        }
+    }
+
+    #[test]
+    fn a_copys_price_is_twice_what_it_takes() {
         assert_eq!(price(SAMPLE - 1, 1 << 40), PRICE, "too few to tell");
-        // 4 GB/s, and 200 MB/s from memory that is not cached
-        assert_eq!(price(4 << 20, 1 << 20), PRICE);
-        assert_eq!(price(1_000_000, 5_000_000), 20 * 1024);
+        // 2 GB/s, and 200 MB/s from memory that is not cached
+        assert_eq!(price(4 << 20, 2 << 20), PRICE);
+        assert_eq!(price(1_000_000, 5_000_000), 10 * 1024);
     }
 
     #[test]

@@ -731,6 +731,7 @@ static void chunk(void) {
     vka_tex_gw_part();   // PEANUTS(upstream-candidate): the part's GPU writes are on the queue from here (vka_tex.c gw_src_overwritten)
     vka_shadow_mark_pending(atomic_load_explicit(&g_cur_fence, memory_order_acquire));
     if (g_cut_due) { host_barrier(g_cb); pe.cut = pn_vkb_tail_cut(g_cb, atomic_load_explicit(&g_cur_fence, memory_order_acquire)); g_cut_due = 0; }
+    if (vka_gp_active) vka_gp_mark(g_cb, "part end", 0);   // (the last pass's time would count as the wait for the next part)
     // With the encoder the part's end, its submit and the next part's reset and begin are made on its thread, in order with the calls before: the replay thread goes on
     if (vka_enc_call(part_submit, &pe, sizeof pe)) { vka_enc_call(part_begin, &pb, sizeof pb); vka_enc_switch(next); }
     else { part_submit(&pe); part_begin(&pb); }
@@ -807,8 +808,7 @@ static inline void chunk_check(void) {
         if (vka_rp_is_open()) vka_rp_end_why(PN_RG_END_SPLIT_BETWEEN);
         g_cut_due = 1;
         chunk();
-        if (g_cut_due) pn_vkb_tail_uncut();   // (no part left, or no command buffer for one)
-        g_cut_due = 0;
+        if (g_cut_due) { pn_vkb_tail_uncut(); g_cut_due = 0; }   // (no part left, or no command buffer for one)
         vka_ub_flush_before(OP_DRAW_IDX, NULL);   // (after a cut the updates stay)
         return;
     }
