@@ -3354,6 +3354,26 @@ void pn_vkb_key(PnVkbKey *k,
                 struct PnVkbVertex *v,
                 const struct PnVkbFacts *f);
 
+/**
+ * After the part was handed to the queue with the result `queued`: waits until `step` does not time out any more, and returns its
+ * `VkResult`: 0 = the part is done.
+ *
+ * A step takes as long as the GPU may go without progress. A slow GPU is not a hung one: while `done`, the last fence reached,
+ * still moves, there is work before the part, and the wait goes on. Once it stands still for a whole step, or a step fails, it is
+ * `stuck`. That is said here, before the caller publishes a fence: as long as the GPU runs, no fence may pass it, as the game would
+ * take memory back that the GPU still writes. So a part that did not get into the queue waits for all that did (`idle`, 0 = it
+ * did not end).
+ *
+ * # Safety
+ * The callbacks may be called by this thread.
+ */
+int pn_vkb_part_wait(int queued,
+                     int (*step)(void),
+                     uint64_t (*done)(void),
+                     int (*hung)(void),
+                     int (*idle)(void),
+                     void (*stuck)(int r, const char *what));
+
 extern void free(void *p);
 
 /**

@@ -1490,9 +1490,9 @@ static void fault_report(void) {
     for (uint32_t i = 0; i < n.vendorInfoCount; i++)
         VRED("GPU hang: vendor fault \"%s\": code %#llx, data %#llx", vi[i].description, (unsigned long long)vi[i].vendorFaultCode, (unsigned long long)vi[i].vendorFaultData);
 }
-void vka_device_lost(const char *what) {
-    if (vka_hung()) return;
-    char w[96]; snprintf(w, sizeof w, "%s returned -4 (the device is lost)", what);
+void vka_gpu_stuck(int r, const char *what) {   // (once: the first one is said)
+    char w[96];
+    snprintf(w, sizeof w, r == VK_ERROR_DEVICE_LOST ? "%s returned -4 (the device is lost)" : "%s did not end in the hang time", what);
     uint64_t d = vka_done(); hang_declare(d + 1, d, 0, w);
 }
 static _Atomic int g_fault_reported;

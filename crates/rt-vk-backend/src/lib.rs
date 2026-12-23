@@ -18,6 +18,7 @@ pub mod facts;
 pub mod framegen;
 pub mod index;
 pub mod key;
+pub mod part_wait;
 pub mod pipeline;
 pub mod state;
 pub mod tail;

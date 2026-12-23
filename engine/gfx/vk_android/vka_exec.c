@@ -737,9 +737,16 @@ static void chunk(void) {
     vka_draw_cb_switch(g_cb); vka_gp_part(g_cb);
     g_chunk_d0 = g_stat_draws; g_n_chunks++;
 }
+static VkFence g_sync_fence;
+static int sync_fence_step(void) { return vk.vkWaitForFences(V.dev, 1, &g_sync_fence, VK_TRUE, vka_hang_ns()); }
 // Flush the current submission command buffer mid-pass-end so host CPU code (such as SW BCn decode) can read back GPU results safely.
 int vka_rp_flush_wait(void) {
     if (!g_cb || vka_hung()) return 0;
+    if (!g_sync_fence) {   // (first: without one nothing is submitted, and what is recorded goes on)
+        VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        if (vk.vkCreateFence(V.dev, &fi, NULL, &g_sync_fence)) g_sync_fence = VK_NULL_HANDLE;
+        if (!g_sync_fence) return 0;
+    }
     vka_vwin_flush_dirty(g_cb);
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
     vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
@@ -750,19 +757,12 @@ int vka_rp_flush_wait(void) {
     vka_up_throttle();
     vka_tex_gw_part();
     VkResult r = vk.vkEndCommandBuffer(g_cb);
-    static VkFence g_sync_fence;
-    if (!g_sync_fence) {
-        VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-        if (vk.vkCreateFence(V.dev, &fi, NULL, &g_sync_fence)) g_sync_fence = VK_NULL_HANDLE;
-    }
-    int submitted = 0;
-    if (!r && g_sync_fence) {
+    if (!r) {
         r = vka_submit_fence(g_cb, 0, g_sync_fence, gate_take());
-        submitted = 1;
-        if (!r) r = vk.vkWaitForFences(V.dev, 1, &g_sync_fence, VK_TRUE, vka_hang_ns());
-        if (!r) vk.vkResetFences(V.dev, 1, &g_sync_fence);
     }
-    if (submitted && r != VK_SUCCESS) {
+    r = pn_vkb_part_wait(r, sync_fence_step, vka_done, vka_hung, vka_queue_idle, vka_gpu_stuck);
+    if (!r) vk.vkResetFences(V.dev, 1, &g_sync_fence);
+    if (r) {
         VRED_ONCE("mid-submission sync wait failed: %d", r);
         g_sync_fence = VK_NULL_HANDLE;
         g_cb = VK_NULL_HANDLE;
@@ -776,8 +776,8 @@ int vka_rp_flush_wait(void) {
     vka_gbar_cb(g_cb);
     vka_draw_cb_switch(g_cb);
     vka_dyn_invalidate();
-    g_n_fw += (uint64_t)submitted;   // a command buffer switch for the wait (the statistics' flush waits)
-    return (submitted && !r) ? 1 : 0;
+    g_n_fw++;   // a command buffer switch for the wait (the statistics' flush waits)
+    return 1;
 }
 // DM_VK_CHUNK_PASS defaults come from the HAL (600 on Turnip/generic; PN_QCOM_CHUNK_PASS_DRAWS on Qualcomm stock; 0 on TBDR Mali, PanVK, PowerVR and the Adreno 810).
 // Each in-pass split ends the pass and opens it again with loadOp LOAD, a store and a load of its targets on a tiler.

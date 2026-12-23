@@ -1948,7 +1948,7 @@ void vka_tex_writeback(VkCommandBuffer cb) {
                     for (vka_img *o = live_first((const uint8_t *)(uintptr_t)mem, &lk); o; o = live_next(o, (const uint8_t *)(uintptr_t)mem, &lk))
                         if (o == im && o->serial == ser && o->L.size == sz && !img_pool_dead(o)) { found = o; break; }
                     if (found) done |= tiled_wb_record(cb, found, lvls & ~done, NULL);
-                    if (found && (lvls & ~done) && TEX_LIVE_I32(tiled_wb, 1) > 1 && !vka_shadow_on() && pn_mem_late_over(mem, mem + sz)) {
+                    if (found && (lvls & ~done) && TEX_LIVE_I32(tiled_wb, 1) > 1 && !vka_shadow_on() && !vka_gate_pending() && pn_mem_late_over(mem, mem + sz)) {   // (behind a gate the wait would be for the game)
                         im->holds++;
                         pthread_mutex_unlock(&g_tmu);
                         done |= pn_vkb_tiled_wb_by_cpu(cb, im, lvls & ~done);

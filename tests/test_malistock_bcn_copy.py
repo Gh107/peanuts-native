@@ -130,6 +130,11 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         self.assertLess(by_cpu.index("host.storage_written"), by_cpu.index("host.flush_wait"))
         store = ["host.flush_wait)()", "host.pool_use)(1)", "host.images.pool_live)", "store_rows(to, rows,", "host.pool_use)(0)"]
         self.assertEqual([by_cpu.index(o) for o in store], sorted(by_cpu.index(o) for o in store))
+        # a slow GPU is waited for, and one that makes no progress is a hang before any fence is published (crates/rt-vk-backend/src/part_wait.rs slow_is_not_hung)
+        self.assertIn("!vka_gate_pending()", wb)
+        wait = _func(self.exec_c, "int vka_rp_flush_wait(void) {")
+        self.assertLess(wait.index("pn_vkb_part_wait(r, sync_fence_step, vka_done, vka_hung, vka_queue_idle, vka_gpu_stuck)"), wait.index("g_cb = VK_NULL_HANDLE;"))
+        self.assertLess(wait.index("vkCreateFence("), wait.index("vkEndCommandBuffer("))
         # it is over before the submission's fence can be signalled, also where the wait lost the command buffer
         commit = _func(self.exec_c, "static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {")
         after = commit[commit.index("vka_tex_writeback(g_cb);"):]

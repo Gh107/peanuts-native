@@ -211,7 +211,7 @@ class CoreRtStructuralTests(unittest.TestCase):
             "vka_tex_gw_part();",
             "vka_shadow_sync_pre();",
             "vka_submit_fence(g_cb, 0, g_sync_fence, gate_take())",
-            "vk.vkWaitForFences(V.dev, 1, &g_sync_fence, VK_TRUE, vka_hang_ns())",
+            "pn_vkb_part_wait(r, sync_fence_step, vka_done, vka_hung, vka_queue_idle, vka_gpu_stuck)",
             'VRED_ONCE("mid-submission sync wait failed: %d", r);',
             "g_sync_fence = VK_NULL_HANDLE;",
             "g_cb = VK_NULL_HANDLE;\n        vka_draw_cb_switch(VK_NULL_HANDLE);",
