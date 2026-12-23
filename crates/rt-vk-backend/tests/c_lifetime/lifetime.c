@@ -260,7 +260,7 @@ static void setup(void) {
 }
 #else
 #define cancel_region_writes(im) rw_cancel_locked(im, 1)
-#define prune_now(urgent) do { g_prune_urgent = (urgent); vka_tex_prune_locked(); } while (0)
+#define prune_now(urgent) do { if (frame) now_ns(); /* (today each prune reads the clock) */ g_prune_urgent = (urgent); vka_tex_prune_locked(); } while (0)
 static void setup(void) {}
 #endif
 static int skips(void) { return 1; }

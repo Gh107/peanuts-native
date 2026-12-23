@@ -50,7 +50,7 @@ pub struct PnVkbLimitHost {
     pub available_mb: unsafe extern "C" fn() -> u32,
     /// The zeroed memory images share, and the families' allocations.
     pub shared_bytes: unsafe extern "C" fn() -> u64,
-    /// Bytes that frame buffers and swapchain images hold, null = not counted (`DM_VK_IMG_FB_AVAIL=0`).
+    /// The bytes of the memory pools' file-backed copies, null = not counted (`DM_VK_IMG_FB_AVAIL=0`).
     pub file_backed: Option<unsafe extern "C" fn() -> u64>,
     /// A movie is playing.
     pub movie: unsafe extern "C" fn() -> c_int,
@@ -124,10 +124,16 @@ impl Tex {
         let pin = self.live().map_or(0, |l| l.img_limit_mb.load(Relaxed));
         let pin = u64::from(pin.min(i32::MAX as u32)) << 20;
         b.pinned = pin != 0;
-        if !urgent && b.limit != 0 && frame < b.measured + b.state.every() {
+        // SAFETY: a plain query.
+        let now = unsafe { (host.now)() };
+        let (frames, ns) = (
+            frame.saturating_sub(b.measured),
+            now.saturating_sub(b.measured_ns),
+        );
+        if !urgent && b.limit != 0 && !b.state.due(frames, ns) {
             return;
         }
-        b.measured = frame;
+        (b.measured, b.measured_ns) = (frame, now);
         // SAFETY: plain queries, with room for their answers.
         let mut i = unsafe {
             PnTexLimitIn {
@@ -142,7 +148,7 @@ impl Tex {
         let (mut stalled, mut pressed) = (-1.0, false);
         let limit = if b.pinned {
             // the pinned limit replaces the rule: pressure is not measured, and must not stay
-            b.state.pressed = false;
+            b.state.pin();
             pin
         } else {
             // SAFETY: as above.
@@ -162,8 +168,9 @@ impl Tex {
                 i.hal_cap_bytes = (host.cap)(i.mem_avail, pressed.into());
                 i.hal_cap_calm = (host.cap)(u64::MAX, 0);
             }
-            let (tight, _, margin) = mem_thresholds_mb((i.mem_total >> 20) as u32);
+            let (tight, critical, margin) = mem_thresholds_mb((i.mem_total >> 20) as u32);
             i.relief = u64::from(tight + margin) << 20;
+            i.critical = u64::from(critical) << 20;
             b.state.limit(&i, cfg, pressed)
         };
         self.shadow_line();

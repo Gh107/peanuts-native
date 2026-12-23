@@ -2311,7 +2311,7 @@ void testlab_inject_bcn_corrupt(uint8_t *dst, uint32_t w, uint32_t h, uint32_t d
 #endif
 _Static_assert(PN_VKB_STAGE_BINDINGS == DMSH_VK_STAGE_BINDINGS && PN_VKB_POOL_READS_SET == VKA_POOL_FB_SET && PN_VKB_POOL_READS_BINDING == VKA_POOL_FB_BINDING, "the sets of a pipeline layout");
 void vka_tex_init(void) {   // vka_dev.c, once every wrapper of a Vulkan function is in the table
-    const char *fb = pn_env_get("DM_VK_IMG_FB_AVAIL");   // (1, the default: what frame buffers hold is not the images' to take)
+    const char *fb = pn_env_get("DM_VK_IMG_FB_AVAIL");   // (1, the default: the file-backed copies of memory pools are not the images' to take)
     const PnVkbTexHost host = {
         .log = tex_log, .red = tex_red, .red_repeat = tex_red_repeat, .frame = vka_frame, .after = vka_after, .retire_fence = vka_retire_fence, .barrier = (void (*)(void *, const char *, int))vka_barrier_at,
         .memory_type = vka_mem_type, .gpu_run = (uint64_t (*)(uint64_t, uint64_t, uint64_t *, uint64_t *))vka_gpu_addr_run, .segments = (const uint32_t *)&vka_seg_gen,

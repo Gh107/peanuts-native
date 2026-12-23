@@ -1,9 +1,9 @@
 // new file. A model of the texture cache's image lifetimes (once engine/gfx/vk_android/vka_tex.c, now crates/rt-vk-backend src/texture/lifetime.rs, which its tests/c_lifetime runs: references, holds, the old image an in-place swap leaves behind
 // (zold), lingering, takeover, eviction, pool drops, queued region writes) run with random operations under the address sanitizer, which stops at the first image
 // used or freed after it was freed. It is a model, not the cache's code: each function below is the cache's function of the same job reduced to its bookkeeping
-// (unref_locked, im_unhold_locked, img_destroy, linger_keep, vka_tex_prune_locked, vka_tex_get, vka_tex_drop_pool, gpb_tex_write_region and vka_tex_prepare's drain,
+// (there unref, unhold, destroy, end and limit.rs prune; in the C vka_tex_get, vka_tex_drop_pool, gpb_tex_write_region and vka_tex_prepare's drain,
 // and the swap of img_own / soft_harden / img_storage_upgrade / vka_resscale.inc rs_set_locked). What it holds on to: the first device run of the resolution scale
-// aborted in a second img_destroy, and this is the one way to it that reading the cache found. A region write (WriteTexels) holds its image by pointer with a reference and no hold; eviction and a pool drop
+// aborted in a second destruction of an image, and this is the one way to it that reading the cache found. A region write (WriteTexels) holds its image by pointer with a reference and no hold; eviction and a pool drop
 // force the count and freed the image at once; the swap's new vka_img took that memory, and the drain's release of the stale pointer destroyed it once more than its
 // own callback. So: an image with queued region writes is not evicted, a pool drop takes its queued writes back, and a swap's old image cannot be brought to zero.
 // `t_android_imglife old` runs the cache as it was (the sanitizer reports the use after free), for showing that the model has the fault.

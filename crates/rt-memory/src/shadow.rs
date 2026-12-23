@@ -46,9 +46,9 @@ pub const PN_MEM_SH_SHAPE_3D: u32 = 2;
 /// No view: a cube view of an image that is not cube-compatible.
 pub const PN_MEM_SH_SHAPE_CUBE: u32 = 3;
 
-/// A GPU-written image the dead sweep evicted (`vka_tex.c img_dead_sweep_locked`).
+/// A GPU-written image the dead sweep evicted (`rt-vk-backend` `texture/limit.rs` `sweep_dead`).
 pub const PN_MEM_SH_DROP_DEAD: u32 = 0;
-/// A GPU-written image the pressure prune evicted (`vka_tex_prune_locked`).
+/// A GPU-written image the pressure prune evicted (`prune` there).
 pub const PN_MEM_SH_DROP_PRESSURE: u32 = 1;
 /// "Soon": an image made again for a dropped serial within this many frames.
 pub const DROP_SOON_FRAMES: u64 = 120;

@@ -1171,7 +1171,7 @@ impl Phone {
             if !self.state.falling {
                 return images;
             }
-            assert_eq!(self.state.every(), 15);
+            assert!(self.state.due(15, 0) && !self.state.due(14, 0));
         }
         panic!("it falls for good: {images:?}");
     }
@@ -1202,7 +1202,7 @@ fn advice_with_memory_to_spare_evicts_nothing() {
             404 + 3782 - 1320,
             "room for what is there above it"
         );
-        assert!(!phone.state.falling && phone.state.every() == 60);
+        assert!(!phone.state.falling && !phone.state.due(59, 0));
         assert_eq!(phone.settle(), [404]);
     }
 }
@@ -1239,6 +1239,92 @@ fn advice_takes_what_is_missing_in_steps() {
     in_steps(1200, 350, &images, 4);
     assert_eq!(images.last(), Some(&350));
     assert!(images.len() < 12, "{images:?}");
+}
+
+#[test]
+fn the_limit_is_measured_by_frames_or_by_time() {
+    let mut s = PnTexLimitState::default();
+    assert!(s.due(60, 0) && !s.due(59, 999_999_999) && s.due(5, 1_000_000_000));
+    s.falling = true;
+    assert!(s.due(15, 0) && !s.due(14, 249_999_999) && s.due(1, 250_000_000));
+    s.pin();
+    assert_eq!(
+        s,
+        PnTexLimitState::default(),
+        "a pinned limit does not fall"
+    );
+}
+
+/// A game takes 500 MiB a second for two seconds from a phone that makes `fps` frames a second and is at the mark where the
+/// advice begins; `marks` are the HAL's in MiB: critical, tight, and where the advice ends. The least memory there was, in MiB.
+fn a_game_takes_memory(fps: u64, total: u64, marks: [u64; 3], images: u64, used: u64) -> u64 {
+    let cfg = PnTexLimitCfg::default();
+    let [critical, tight, relief] = marks;
+    let mut p = Phone::new(total, tight, images, used);
+    (p.i.critical, p.i.relief) = (critical * MIB, relief * MIB);
+    let (frame_ns, mut measured, mut frame, mut now) = (1_000_000_000 / fps, 0, 0, 0);
+    let (mut measured_ns, mut limit, mut least) = (0, u64::MAX, u64::MAX);
+    while now < 20_000_000_000 {
+        if now < 2_000_000_000 {
+            p.i.mem_avail = p.i.mem_avail.saturating_sub(500 * MIB / fps);
+        }
+        least = least.min(p.i.mem_avail);
+        p.i.trim_level = match p.i.mem_avail / MIB {
+            free if free < critical => 2,
+            free if free < tight => p.i.trim_level.max(1),
+            free if free >= relief => 0,
+            _ => p.i.trim_level,
+        };
+        if frame == 0 || p.state.due(frame - measured, now - measured_ns) {
+            limit = p.state.limit(&p.i, &cfg, false);
+            (measured, measured_ns) = (frame, now);
+        }
+        let gone = p.i.img_bytes.saturating_sub(limit);
+        p.i.img_bytes -= gone;
+        p.i.mem_avail += gone;
+        frame += 1;
+        now += frame_ns;
+    }
+    least / MIB
+}
+
+#[test]
+fn a_phone_with_few_frames_gets_its_memory_in_time() {
+    for (total, marks, images, used) in [
+        (3700, [384, 768, 1018], 1400, 300),
+        (5500, [384, 768, 1018], 1800, 400),
+        (7391, [800, 1280, 1575], 2200, 500),
+        (11264, [450, 901, 1351], 3200, 700),
+    ] {
+        let least = |fps| a_game_takes_memory(fps, total, marks, images, used);
+        // by frames alone it was 0 at 5 fps with 3,700 and 5,500 MiB, 492 with 7,391 and 213 with 11,264
+        assert!(least(2) > 250, "{total} MiB: {}", least(2));
+        assert!(least(5) + 220 > least(60), "{total} MiB: {}", least(5));
+    }
+}
+
+#[test]
+fn under_the_critical_mark_what_is_missing_goes_at_once() {
+    let cfg = PnTexLimitCfg::default();
+    let mut phone = Phone::new(11264, 451, 2800, 600);
+    (phone.i.trim_level, phone.i.relief) = (PN_TEX_TRIM_CRITICAL, 1351 * MIB);
+    phone.i.critical = 450 * MIB;
+    assert_eq!(
+        phone.state.limit(&phone.i, &cfg, false) / MIB,
+        2250,
+        "a step"
+    );
+    phone.i.mem_avail = 449 * MIB;
+    let limit = phone.state.limit(&phone.i, &cfg, false);
+    assert_eq!(limit / MIB, 2800 + 449 - 1351, "all, and no more");
+    assert!(phone.state.falling, "measured again soon");
+    phone.i.img_bytes = 900 * MIB;
+    let limit = phone.state.limit(&phone.i, &cfg, false);
+    assert_eq!(
+        limit / MIB,
+        700,
+        "a quarter of the images there were, not under the working set"
+    );
 }
 
 #[test]

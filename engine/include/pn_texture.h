@@ -1594,7 +1594,7 @@ typedef struct PnTexLimitState {
      */
     bool pressed;
     /**
-     * The limit is still above what pressure or advice ask for: measured again soon.
+     * The limit is still above what pressure or advice ask for, or memory is under the critical mark: measured again soon.
      */
     bool falling;
     /**
@@ -1614,9 +1614,10 @@ typedef struct PnTexBudget {
     uint64_t limit;
     uint64_t ws;
     /**
-     * The frame of the measurement.
+     * The frame and the time (`CLOCK_MONOTONIC`, nanoseconds) of the measurement.
      */
     uint64_t measured;
+    uint64_t measured_ns;
     struct PnTexLimitState state;
     /**
      * `state.pressed`, read without the lock.

@@ -291,12 +291,12 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define PN_MEM_SH_SHAPE_CUBE 3
 
 /**
- * A GPU-written image the dead sweep evicted (`vka_tex.c img_dead_sweep_locked`).
+ * A GPU-written image the dead sweep evicted (`rt-vk-backend` `texture/limit.rs` `sweep_dead`).
  */
 #define PN_MEM_SH_DROP_DEAD 0
 
 /**
- * A GPU-written image the pressure prune evicted (`vka_tex_prune_locked`).
+ * A GPU-written image the pressure prune evicted (`prune` there).
  */
 #define PN_MEM_SH_DROP_PRESSURE 1
 

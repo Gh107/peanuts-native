@@ -2252,7 +2252,7 @@ typedef struct PnVkbLimitHost {
      */
     uint64_t (*shared_bytes)(void);
     /**
-     * Bytes that frame buffers and swapchain images hold, null = not counted (`DM_VK_IMG_FB_AVAIL=0`).
+     * The bytes of the memory pools' file-backed copies, null = not counted (`DM_VK_IMG_FB_AVAIL=0`).
      */
     uint64_t (*file_backed)(void);
     /**

@@ -25,7 +25,8 @@
 //! What pressure and advice ask for is given back in steps, an eighth of what is not the working set at each update
 //! ([`PnTexLimitState::limit`]). Until 2026-12-23 it went at once: on a Mali-G925 with 3.8 GB available the advice took the
 //! limit from 5,183 to 202 MiB, 356 images went in one frame, and the driver crashed eight seconds later. What the
-//! device's memory budget and a cap it always has say holds at once.
+//! device's memory budget and a cap it always has say holds at once, and so does all of it under the HAL's critical mark
+//! ([`PnTexLimitIn::critical`]): a phone that swaps makes few frames, and a step a frame would come too late.
 
 use std::sync::atomic::AtomicBool;
 
@@ -137,7 +138,7 @@ impl PnTexTrim {
 pub struct PnTexLimitState {
     /// The system stalls on memory ([`psi_update`]: hysteresis, so a spike does not flap the limit).
     pub pressed: bool,
-    /// The limit is still above what pressure or advice ask for: measured again soon.
+    /// The limit is still above what pressure or advice ask for, or memory is under the critical mark: measured again soon.
     pub falling: bool,
     /// The trim level the last line about the limit was logged at.
     pub logged_level: u32,
@@ -165,9 +166,19 @@ impl PnTexLimitState {
             PSI_STEP
         };
         let step = (sub(i.img_bytes, i.ws_bytes) / part).max(STEP_MIN);
-        let limit = asked.max(sub(i.img_bytes, step)).min(holds);
-        self.falling = limit > asked;
+        let critical = i.mem_avail != 0 && i.mem_avail < i.critical;
+        let limit = if critical {
+            asked
+        } else {
+            asked.max(sub(i.img_bytes, step)).min(holds)
+        };
+        self.falling = critical || limit > asked;
         limit
+    }
+
+    /// A pinned limit replaces the rules: nothing they measured stays.
+    pub fn pin(&mut self) {
+        (self.pressed, self.falling) = (false, false);
     }
 
     /// What a prune brings the images to ([`target`]): without a margin while the limit falls in steps.
@@ -178,9 +189,11 @@ impl PnTexLimitState {
         target(limit, ws_bytes, c, self.pressed)
     }
 
-    /// Frames until the limit is measured again.
-    pub fn every(&self) -> u64 {
-        if self.pressed || self.falling { 15 } else { 60 }
+    /// Whether the limit is to be measured again, `frames` and `ns` after the last time: 60 frames or a second, a quarter of
+    /// both under pressure and while it falls. A device short of memory makes few frames a second.
+    pub fn due(&self, frames: u64, ns: u64) -> bool {
+        let part = if self.pressed || self.falling { 4 } else { 1 };
+        frames >= 60 / part || ns >= 1_000_000_000 / part
     }
 
     /// Whether the measurement that went from `old` to `limit` logs its line: the first, a change of 512 MiB or more, or a
@@ -199,8 +212,9 @@ pub struct PnTexBudget {
     /// In bytes, 0 = not measured yet, and the working set it was measured with.
     pub limit: u64,
     pub ws: u64,
-    /// The frame of the measurement.
+    /// The frame and the time (`CLOCK_MONOTONIC`, nanoseconds) of the measurement.
     pub measured: u64,
+    pub measured_ns: u64,
     pub state: PnTexLimitState,
     /// `state.pressed`, read without the lock.
     pub pressed: AtomicBool,
@@ -253,9 +267,11 @@ pub struct PnTexLimitIn {
     pub hal_cap_calm: u64,
     /// The `mem_avail` at which the HAL's memory advice ends.
     pub relief: u64,
+    /// The `mem_avail` under which that advice is critical (0 = no matter).
+    pub critical: u64,
     /// The HAL's `cache_trim_level` (0, 1, 2; [`PnTexTrim`]), applied by [`PnTexLimitState::limit`].
     pub trim_level: u32,
-    /// Bytes reserved by active framebuffers/swapchain allocations subtracted from `mem_avail`.
+    /// The file-backed copies of guest memory pools, which MemAvailable counts as free: taken off `mem_avail`.
     pub fb_bytes: u64,
 }
 
