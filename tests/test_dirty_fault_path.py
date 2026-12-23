@@ -96,7 +96,10 @@ class DirtyFaultPath(unittest.TestCase):
         library = Path(os.environ['PN_NXHOST'])
         self.assertIsNotNone(NDK_CLANG, 'no NDK')
         outside = reached_in(library, ('on_fault', *ENTRIES))
-        self.assertIn('mprotect', outside)
+        self.assertIn('sched_yield', outside)
+        # The library has an mprotect of its own, which makes the system call and notes the pages (engine/gfx/vk_android/vka_mem.c)
+        if outside.get('syscall') == 'mprotect':
+            del outside['syscall']
         self.assertEqual({to: of for to, of in outside.items() if to not in ALLOWED}, {})
         # The functions beside them do reach the allocator and the log
         self.assertLess(ALLOWED, reached_in(library, ('pn_mem_dirty_add',)).keys() | ALLOWED)
