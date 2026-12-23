@@ -321,6 +321,7 @@ static struct {
     vka_span m_span[PN_RG_UBM_N];   // PEANUTS: the scratch shadow of each memo slot of q.m (rt-rendergraph ub_defer.rs)
     PnRgUbQueue q;   // PEANUTS: coalesced inline uniform buffer updates (rt-rendergraph ub_defer.rs)
 } UB;
+void vka_ub_forget(void) { pn_rg_ub_memo_clear(&UB.q); }
 static int tail_holds(void) { return (g_diag & PN_VKB_DIAG_TAIL) && pn_vkb_tail_holds(); }   // DM_NVN_TAIL_RELEASE: the updates stay in UB, for the frame's tail is recorded or begins next (rt-vk-backend tail.rs)
 static int ub_overlaps(uint64_t addr, uint64_t size) { return pn_rg_ub_overlaps(&UB.q, addr, size); }   // PEANUTS
 static void ub_apply(uint64_t addr, void *out, size_t size) { pn_rg_ub_apply(&UB.q, addr, (uint8_t *)out, size); }   // PEANUTS
@@ -1389,9 +1390,8 @@ static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
         pn_vkb_ub_shadow(&g_ubs, sz);   // PEANUTS: DM_VK_UB_STATS
         ovl_read(PN_VKB_READ_UNIFORM_COPY, addr, sz);
         vka_span s; if (!vka_scratch(sz, V.ub_align, &s)) return 0;
-        // PEANUTS: DM_VK_UB_INC (live, default 1): from the newest clean shadow of the same range in this pass, with the queue's updates over it (vka_ub_memo_prev), instead of
-        // guest memory with every pending write over it applied in order (vka_tex_gw_read walks the whole pending list: Batman: Arkham Asylum, 2,500 shadows a frame over
-        // a list of 130-300 entries, about a third of the replay's frame on the Retroid, 2026-12-03)
+        // PEANUTS: DM_VK_UB_INC (live, default 1): from the newest clean shadow of the same range in this pass, with the queue's updates over it (vka_ub_memo_prev), instead of guest memory with every pending write over it applied
+        // in order (vka_tex_gw_read walks the whole pending list: Batman: Arkham Asylum, 2,500 shadows a frame over a list of 130-300 entries, about a third of the replay's frame on the Retroid, 2026-12-03)
         int pi = ub_inc_on() ? pn_rg_ub_memo_prev(&UB.q, addr, sz, oth) : -1, clean;
         if (pi >= 0) { memcpy(s.ptr, UB.m_span[pi].ptr, (size_t)sz); ub_apply(addr, s.ptr, (size_t)sz); clean = 1; g_ubs.from_previous++; }
         else {

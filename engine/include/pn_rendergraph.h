@@ -2469,7 +2469,8 @@ void pn_rg_tf_continue(struct PnRgTfQueue *q,
 void pn_rg_tf_reset(struct PnRgTfQueue *q);
 
 /**
- * Invalidate all shadow memo slots by advancing the epoch.
+ * Invalidate all shadow memo slots by advancing the epoch; the queued updates stay. For a wait inside a pass: the game
+ * may have written the ranges before it signalled, and a shadow made before the wait holds the older bytes.
  *
  * # Safety
  * `q` must be null or a valid, exclusively borrowed `PnRgUbQueue`.

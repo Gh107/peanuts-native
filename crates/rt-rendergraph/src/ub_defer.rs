@@ -185,7 +185,8 @@ unsafe fn grow_entry(e: &mut PnRgUbEntry, need: u64) -> bool {
     true
 }
 
-/// Invalidate all shadow memo slots by advancing the epoch.
+/// Invalidate all shadow memo slots by advancing the epoch; the queued updates stay. For a wait inside a pass: the game
+/// may have written the ranges before it signalled, and a shadow made before the wait holds the older bytes.
 ///
 /// # Safety
 /// `q` must be null or a valid, exclusively borrowed `PnRgUbQueue`.
@@ -968,6 +969,38 @@ mod tests {
 
         unsafe { pn_rg_ub_reset(q.as_mut_ptr()) };
         assert!(unsafe { pn_rg_ub_memo_prev(q.as_ptr(), BASE, 64, 7) } < 0);
+    }
+
+    #[test]
+    fn a_wait_ends_the_shadows_and_keeps_the_updates() {
+        for hash in [0, 1] {
+            let mut q = OwnedQueue::new();
+            q.0.m_hash = hash;
+            let mut ch = false;
+            unsafe {
+                assert!(pn_rg_ub_defer(
+                    q.as_mut_ptr(),
+                    104,
+                    4,
+                    [7u8; 4].as_ptr(),
+                    &mut ch
+                ));
+                let slot = pn_rg_ub_memo_put(q.as_mut_ptr(), 100, 16, 3);
+                q.0.m[slot as usize].clean = 1;
+                assert_eq!(pn_rg_ub_memo_find(q.as_mut_ptr(), 100, 16, 3), slot);
+                assert_eq!(pn_rg_ub_memo_prev(q.as_ptr(), 100, 16, 3), slot);
+
+                pn_rg_ub_memo_clear(q.as_mut_ptr());
+                assert_eq!(pn_rg_ub_memo_find(q.as_mut_ptr(), 100, 16, 3), -1);
+                assert_eq!(pn_rg_ub_memo_prev(q.as_ptr(), 100, 16, 3), -1);
+                // the next shadow is what the game wrote before it signalled, under the update
+                let mut shadow = [9u8; 16];
+                pn_rg_ub_apply(q.as_ptr(), 100, shadow.as_mut_ptr(), 16);
+                assert_eq!(shadow, [9, 9, 9, 9, 7, 7, 7, 7, 9, 9, 9, 9, 9, 9, 9, 9]);
+                let slot = pn_rg_ub_memo_put(q.as_mut_ptr(), 100, 16, 3);
+                assert_eq!(pn_rg_ub_memo_find(q.as_mut_ptr(), 100, 16, 3), slot);
+            }
+        }
     }
 
     #[test]
