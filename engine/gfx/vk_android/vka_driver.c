@@ -97,7 +97,7 @@ static void *driver_open(void) {
         snprintf(hook, sizeof hook, "%.*s/", (int)(sl - di.dli_fname), di.dli_fname);
     }
     if (!strncmp(name, "vulkan.ad0", 10)) ubwc_hint();   // Turnip (Mesa's Adreno driver): before the driver reads FD_DEV_FEATURES at its first device
-    for (const PnVkbEnv *e = pn_vkb_driver_env(name, VKA_ENV("DM_VK_PANVK_HINTS", 0)); e->key; e++) setenv(e->key, e->value, 0);   // (rt-gpu-hal panvk_hints.rs; one the environment has stays)
+    for (const PnVkbEnv *e = pn_vkb_driver_env(name, VKA_ENV("DM_VK_PANVK_HINTS", 0), g_ubwc_note, sizeof g_ubwc_note); e->key; e++) setenv(e->key, e->value, 0);   // (rt-gpu-hal panvk_hints.rs; one the environment has stays)
     void *at = dlopen("libnxadreno.so", RTLD_NOW | RTLD_LOCAL);
     open_libvulkan_fn open_vk = at ? (open_libvulkan_fn)dlsym(at, "adrenotools_open_libvulkan") : NULL;
     if (!open_vk) { VRED("DM_VK_DRIVER: libnxadreno.so not loaded (%s): the system driver is used", dlerror()); return NULL; }

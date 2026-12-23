@@ -4,4 +4,5 @@
 engine/**/tests/**	unit tests run on a PC or in a device shell, not in the game: test switches (T_*), TMPDIR for scratch files, fixture paths
 engine/gfx/vk_android/vka_conformance.c	conformance runner (nxhost_vk_conformance), a tool started on request: its harness switches (DM_CONF_SOAK_*, NX_CONF_* device facts from the app), report metadata (DM_APP_VERSION, NX_COMMIT) and the DM_VK_BAR_KEEP value it checks the engine against
 engine/gfx/vk_android/vka_driver.c	opens the Vulkan driver once per process, also from the readiness probe before the game's environment and rt-config exist: DM_VK_DRIVER, DM_VK_HOOKDIR, DM_VK_TU_UBWC_HINT, DM_VK_PANVK_HINTS (and the PanVK variables it sets), and FD_DEV_FEATURES, the Turnip driver's own variable it reads and sets in the process environment
+crates/rt-vk-backend/src/driver_env.rs	opens the Vulkan driver once per process, with vka_driver.c: which of the PanVK variables (DM_VK_PANVK_HINTS) the process environment has already, for the one log line that says what was kept
 engine/gfx/vk_android/vka_replay.c	replay tool (nxreplay), owned by IR & Replay: profile and cache paths read before a run; migrate with 0.T1

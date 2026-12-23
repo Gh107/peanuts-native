@@ -36,13 +36,47 @@ static PANVK: [PnVkbEnv; COUNT + 1] = {
 };
 
 /// The variables for the driver `library` (its file name), as a list; empty unless it is PanVK and `hints`
-/// (`DM_VK_PANVK_HINTS`) is on.
+/// (`DM_VK_PANVK_HINTS`) is on. For the log, `note` (`cap` bytes) then gets what they set and what the environment has
+/// already and keeps: the caller sets them after this.
 ///
 /// # Safety
-/// `library` must be a NUL-terminated string.
+/// `library` must be a NUL-terminated string and `note` writable for `cap` bytes; no other thread changes the environment.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_driver_env(library: *const c_char, hints: bool) -> *const PnVkbEnv {
+pub unsafe extern "C" fn pn_vkb_driver_env(
+    library: *const c_char,
+    hints: bool,
+    note: *mut c_char,
+    cap: usize,
+) -> *const PnVkbEnv {
     // SAFETY: a string per contract.
-    let panvk = hints && is_panvk(&unsafe { CStr::from_ptr(library) }.to_string_lossy());
-    &PANVK[if panvk { 0 } else { COUNT }]
+    if !hints || !is_panvk(&unsafe { CStr::from_ptr(library) }.to_string_lossy()) {
+        return PANVK[COUNT..].as_ptr();
+    }
+    let line = panvk_note(|key| std::env::var_os(key).is_some());
+    if cap != 0 {
+        let n = line.len().min(cap - 1);
+        // SAFETY: `cap` bytes per contract.
+        unsafe {
+            note.cast::<u8>().copy_from_nonoverlapping(line.as_ptr(), n);
+            note.add(n).write(0);
+        }
+    }
+    PANVK.as_ptr()
+}
+
+fn panvk_note(kept: impl Fn(&str) -> bool) -> String {
+    let (mut set, mut have) = (Vec::new(), Vec::new());
+    for (key, value) in PANVK_HINTS {
+        let (key, value) = (key.to_string_lossy(), value.to_string_lossy());
+        if kept(&key) {
+            have.push(key.into_owned());
+        } else {
+            set.push(format!("{key}={value}"));
+        }
+    }
+    let list = |names: Vec<String>| match names.len() {
+        0 => "none".to_owned(),
+        _ => names.join(", "),
+    };
+    format!("PanVK hints: {} (kept: {})", list(set), list(have))
 }
