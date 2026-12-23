@@ -458,7 +458,7 @@ const char *vka_hal_mem_name(void) {
 // vka_hal_defaults_init as soon as the driver's properties are known. Until then (or when device setup stops early) the generic driver's values
 static PnBackendDefaults g_hal_defaults = {.version = PN_BACKEND_DEFAULTS_VERSION, .subgroup_pin = true, .subgroup_gs = true, .img_decl = true, .prewarm_threads = 4u,
                                            .prewarm_startup = true, .dyn_filter = true, .chunk_draws_default = 150u, .chunk_pass_default = 600u};
-_Static_assert(sizeof(PnBackendDefaults) == 64 && offsetof(PnBackendDefaults, pso_miss_frame_budget_ms) == 44 && offsetof(PnBackendDefaults, chunk_draws_default) == 52 && offsetof(PnBackendDefaults, chunk_pass_default) == 56 &&
+_Static_assert(sizeof(PnBackendDefaults) == 68 && offsetof(PnBackendDefaults, pso_miss_frame_budget_ms) == 44 && offsetof(PnBackendDefaults, chunk_draws_default) == 52 && offsetof(PnBackendDefaults, chunk_pass_default) == 56 &&
                offsetof(PnBackendDefaults, skip_timeline_probe) == 33 && offsetof(PnBackendDefaults, fsr3_wave) == 41 && offsetof(PnBackendDefaults, ds_clear_pass) == 42 && offsetof(PnBackendDefaults, guarded_log2) == 43, "PnBackendDefaults layout (crates/rt-gpu-hal defaults_tests.rs layout_is_stable)");
 
 void vka_hal_defaults_init(int driver_id, uint32_t vendor_id, uint32_t driver_version, int adreno_740, int adreno_810) {

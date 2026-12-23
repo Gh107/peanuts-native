@@ -743,6 +743,15 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
 - **Open:** the exact missing flush, to replace a flush after every draw. The GPU cost of `flushall` is not measured at the same spot. Not run on Turnip 27.0.0-R2 or Qualcomm's driver.
 - **Found on:** [Batman: Arkham Knight](../../games/0100ACD0163D0000/README.md) (the road decals, pixel shader `103569496bd29d04` and five more).
 
+### White blocks from a sampled depth array (Android, Turnip on Adreno 740)
+
+- **Symptom:** (Android, Turnip, Adreno 740) a flickering grid of white blocks where a scene samples a cascaded shadow map.
+- **Cause:** the shadow map is a D16 array that is drawn into and sampled. Turnip on this GPU can return white blocks when it samples such an array with UBWC after depth writes. Which flush or metadata step is missing is not established.
+- **Fix:** general, on Turnip with an Adreno 740 (the HAL's `d16_array_uncompressed`): `plan_image` (`crates/rt-vk-backend/src/texture/images.rs`) makes a D16 image with more than one layer and both uses uncompressed (`d16_array_no_compression`, `VK_EXT_image_compression_control`). Single-layer D16 maps keep UBWC. The log line is `D16_ARRAY_NOCOMP`. Without the extension (or with `DM_VK_UBWC_RAWVIEW=0`, which leaves it off) the image stays as the driver makes it. The rule is Banana Native's (`b7edbda5`).
+- **Open:** not run on a phone with this host; the GPU cost of the uncompressed arrays is not measured.
+- **Check:** `cargo test -p rt-gpu-hal` (the default per driver) and `cargo test -p rt-texture` (the rule).
+- **Found on:** Banana Native, Adreno 740, Turnip.
+
 ### Black frames from a depth clear that leaves another value (Android, Turnip)
 
 - **Symptom:** (Android, Turnip) single black frames, in some sessions many a second and in others none: BALL x PIT's base and character menu on an Adreno 650. Recording the screen brings them out.

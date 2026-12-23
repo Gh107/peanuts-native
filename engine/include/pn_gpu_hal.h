@@ -57,7 +57,7 @@
 /**
  * Layout version of `PnBackendDefaults` and `PnBackendDefaultsInput`; bump on any field change.
  */
-#define PN_BACKEND_DEFAULTS_VERSION 10
+#define PN_BACKEND_DEFAULTS_VERSION 11
 
 /**
  * `DM_VK_CHUNK_PASS` on Qualcomm's own driver when unset (`chunk_pass_default`): an open pass is split and submitted
@@ -646,6 +646,11 @@ typedef struct PnBackendDefaults {
      * `DM_VK_CHUNK_FIRST`: draws in a submission's first part when unset (`0` = every part `DM_VK_CHUNK`).
      */
     uint32_t chunk_first_default;
+    /**
+     * A sampled D16 depth array is made without lossless compression: Turnip on an Adreno 740 can read white blocks from
+     * a compressed one after depth writes (`rt-texture d16_array_no_compression`).
+     */
+    bool d16_array_uncompressed;
 } PnBackendDefaults;
 
 /**

@@ -26,7 +26,7 @@ const QCOM_615_0: u32 = 615 << 22;
 fn today(
     driver_id: i32,
     driver_version: u32,
-    _adreno_740: bool,
+    adreno_740: bool,
     adreno_810: bool,
 ) -> PnBackendDefaults {
     let q = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
@@ -89,6 +89,7 @@ fn today(
             600
         },
         chunk_first_default: if m { 24 } else { 0 },
+        d16_array_uncompressed: t && adreno_740, // vka_tex.c vka_tex_init
         guarded_log2: m, // rt-pso module/chain.rs prepare
     }
 }
@@ -259,7 +260,7 @@ fn ffi_fills_and_rejects_null() {
 #[test]
 fn layout_is_stable() {
     assert_eq!(core::mem::size_of::<PnBackendDefaultsInput>(), 16);
-    assert_eq!(core::mem::size_of::<PnBackendDefaults>(), 64);
+    assert_eq!(core::mem::size_of::<PnBackendDefaults>(), 68);
     assert_eq!(
         core::mem::offset_of!(PnBackendDefaults, prewarm_threads),
         12
@@ -301,6 +302,10 @@ fn layout_is_stable() {
         56
     );
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, chunk_first_default), 60);
+    assert_eq!(
+        core::mem::offset_of!(PnBackendDefaults, d16_array_uncompressed),
+        64
+    );
     assert_eq!(
         core::mem::offset_of!(PnBackendDefaultsInput, adreno_740),
         12

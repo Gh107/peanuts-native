@@ -213,6 +213,26 @@ fn twins_and_texel_bytes_answer_what_the_c_functions_answered() {
 }
 
 #[test]
+fn d16_arrays_go_uncompressed_only_where_the_driver_needs_it() {
+    use rt_texture::format::d16_array_no_compression as rule;
+    let (sampled, depth) = (0x4, 0x20);
+    let both = sampled | depth;
+    assert!(rule(true, vk::D16_UNORM, 4, both));
+    assert!(rule(true, vk::D16_UNORM, 2, both | 0x3));
+    assert!(!rule(false, vk::D16_UNORM, 4, both));
+    assert!(!rule(true, vk::D16_UNORM, 1, both));
+    assert!(!rule(true, vk::D16_UNORM, 4, sampled));
+    assert!(!rule(true, vk::D16_UNORM, 4, depth));
+    for fmt in [
+        vk::D32_SFLOAT,
+        vk::X8_D24_UNORM_PACK32,
+        vk::D24_UNORM_S8_UINT,
+    ] {
+        assert!(!rule(true, fmt, 4, both), "VkFormat {fmt}");
+    }
+}
+
+#[test]
 fn rgb9e5_compression_guard_rules() {
     use rt_texture::format::needs_no_compression;
 

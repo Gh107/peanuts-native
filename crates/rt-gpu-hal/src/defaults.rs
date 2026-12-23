@@ -11,7 +11,7 @@ use crate::hal::{
 };
 
 /// Layout version of `PnBackendDefaults` and `PnBackendDefaultsInput`; bump on any field change.
-pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 10;
+pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 11;
 
 /// `DM_VK_CHUNK_PASS` on Qualcomm's own driver when unset (`chunk_pass_default`): an open pass is split and submitted
 /// after this many draws. None on the Adreno 810.
@@ -140,6 +140,9 @@ pub struct PnBackendDefaults {
     pub chunk_pass_default: u32,
     /// `DM_VK_CHUNK_FIRST`: draws in a submission's first part when unset (`0` = every part `DM_VK_CHUNK`).
     pub chunk_first_default: u32,
+    /// A sampled D16 depth array is made without lossless compression: Turnip on an Adreno 740 can read white blocks from
+    /// a compressed one after depth writes (`rt-texture d16_array_no_compression`).
+    pub d16_array_uncompressed: bool,
 }
 
 /// A live switch's value, or `default` while it is unset (negative).
@@ -272,6 +275,7 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         // The GPU starts on a frame's first passes while the rest is still recorded. Mali-G57, r40p0: Mario vs. Donkey Kong
         // 37 -> 41.8 fps, Super Mario Bros. Wonder (held at 30) the same speed and GPU time. The other drivers: not measured.
         chunk_first_default: if mali_stock { 24 } else { 0 },
+        d16_array_uncompressed: turnip && input.adreno_740,
     }
 }
 
