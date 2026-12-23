@@ -1580,7 +1580,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.readback_log.load(Ordering::Acquire), 0);
     assert_eq!(live.nvn_overlap_stats.load(Ordering::Acquire), 0);
     assert_eq!(live.nvn_tail_release.load(Ordering::Acquire), -1);
-    assert_eq!(live.nvn_record_twin.load(Ordering::Acquire), 0);
+    assert_eq!(live.nvn_record_twin.load(Ordering::Acquire), -1);
     assert_eq!(live.tf_pass.load(Ordering::Acquire), 0);
 
     // Verify FFI live control helpers and generation increments

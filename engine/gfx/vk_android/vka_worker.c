@@ -195,7 +195,7 @@ static void qs_note_cb(void *c, int what, const qs_sub *s) {
 static int qs_run_cb(void *c, qs_sub *s) {
     (void)c;
     if (!s->resumed && !s->hi)   // DM_NVN_RECORD_TWIN: copies of the command records, which the handles then name (crates/rt-nvn record_twin.rs)
-        s->twins = pn_nvn_twin_begin(vka_cmd_bad, WRK_LIVE(nvn_record_twin, 0), V.guest_type < 32 ? V.memp.memoryTypes[V.guest_type].propertyFlags : 0, s->frame, s->h, s->nh);
+        s->twins = pn_nvn_twin_begin(vka_cmd_bad, WRK_LIVE(nvn_record_twin, -1), V.guest_type < 32 ? V.memp.memoryTypes[V.guest_type].propertyFlags : 0, s->frame, s->h, s->nh);
     vka_rp_queue_activate(s->serial); vka_rp_set_queue_origin(s->origin_ll);
     vka_gp_sub_frame(s->frame); vka_exec_sub_frame(s->frame); vka_rp_sub_cont(s->resumed || s->hi > 0); vka_rp_sub_begin(s->fence);   // PEANUTS: the texture prepare's GPU work belongs to this fence
     pn_rg_tf_continue(&vka_tf_q, &s->tf_mode, s->resumed || s->hi > 0);   // DM_VK_TF_PASS as the submission was planned with

@@ -353,7 +353,7 @@ pub struct PnLiveControls {
     /// (`PnDrawConfig::tail_release`), `0` = off, `1` = on, `2` = on and checked, `3` = on with poison, default `-1`).
     pub nvn_tail_release: AtomicI32,
     /// `DM_NVN_RECORD_TWIN`: the replay reads copies of a submission's command records (`0` = off, `1` = on, `2` = on and compared with
-    /// the records before the commit, `-1` = on where the CPU does not cache the GPU's memory, default `0`).
+    /// the records before the commit, `-1` = on where the CPU does not cache the GPU's memory, default `-1`).
     pub nvn_record_twin: AtomicI32,
     /// `DM_VK_TF_PASS`: transform feedback captures share a pass (`0` = off, `1` = on, `2` = on and checked, default `0`).
     pub tf_pass: AtomicI32,
@@ -783,7 +783,7 @@ impl PnLiveControls {
             readback_log: AtomicI32::new(0),
             nvn_overlap_stats: AtomicI32::new(0),
             nvn_tail_release: AtomicI32::new(-1),
-            nvn_record_twin: AtomicI32::new(0),
+            nvn_record_twin: AtomicI32::new(-1),
             tf_pass: AtomicI32::new(0),
 
             lsfg_gen_prewait: AtomicBool::new(true),
@@ -1578,7 +1578,7 @@ impl PnLiveControls {
                 self.nvn_tail_release.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_NVN_RECORD_TWIN" => {
-                self.nvn_record_twin.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
+                self.nvn_record_twin.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_GAR_MEMO" => {
                 self.gar_memo.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
