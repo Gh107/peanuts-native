@@ -32,6 +32,12 @@ static void heard(const char *line);   // (rt-vk-backend/tests/c_pipeline)
 #endif
 static uint64_t gone_sum;
 static unsigned gone;   // modules destroyed since the last event: in which order a table names its shaders is no matter
+static void reworded(char *text, int *n, const char *now, const char *was) {
+    char *at = strstr(text, now);
+    if (!at) return;
+    size_t a = strlen(now), b = strlen(was);
+    memmove(at + b, at + a, strlen(at + a) + 1); memcpy(at, was, b); *n -= (int)a - (int)b;
+}
 static void said(const char *format, ...) {   // an event: its text
     ALONE;
     if (gone) {
@@ -48,6 +54,9 @@ static void said(const char *format, ...) {   // an event: its text
     static const char was[] = "graphics pipeline (no cache) of shader", now[] = "linked graphics pipeline of shader";   // the link's name in the list of builds
     char *at = timed ? strstr(text, was) : NULL;
     if (at) { memcpy(at, now, sizeof now - 1); memmove(at + sizeof now - 1, at + sizeof was - 1, strlen(at + sizeof was - 1) + 1); n -= (int)(sizeof was - sizeof now); }
+#ifdef NEW
+    if (strstr(text, "pipeline cache: ")) reworded(text, &n, " and 0 ms of rests", "");   // the saver thread's rests (a cache as small as these has none)
+#endif
     events++;
     if (trace) puts(text);
 #ifdef PIPELINES
