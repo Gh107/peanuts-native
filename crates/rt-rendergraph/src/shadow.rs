@@ -23,12 +23,12 @@ use rt_ir::{PSetRt, Segments, SubmissionView};
 use crate::abi::{
     PN_RG_DS_DEPTH, PN_RG_DS_STENCIL, PN_RG_END_CAUSE_MASK, PN_RG_END_SUBMISSION,
     PN_RG_FB_BAR_DEPTH, PN_RG_FB_BAR_SHADER, PN_RG_FB_DS_WROTE, PN_RG_RULE_CLEAR_KEEP,
-    PN_RG_RULE_L1_DISCARD, PN_RG_RULE_L2_CLEAR, PN_RG_RULE_MARKS_ONLY, PN_RG_RULE_NO_COMPARE,
-    PN_RG_RULE_RT_SERIAL_KEEP, PnRenderGraph, ds_bits,
+    PN_RG_RULE_L1_DISCARD, PN_RG_RULE_L2_CLEAR, PN_RG_RULE_L6_OVERWRITE, PN_RG_RULE_MARKS_ONLY,
+    PN_RG_RULE_NO_COMPARE, PN_RG_RULE_RT_SERIAL_KEEP, PnRenderGraph, ds_bits,
 };
 use crate::lower::{
-    Bindings, COND_GPU, Facts, FsFacts, Lowered, MdiGpu, ProgramFacts, QueueState,
-    UNCERTAIN_DROPPED, UNCERTAIN_NAMES, UNCERTAIN_RENDER_COND, lower,
+    Bindings, COND_GPU, Facts, FsFacts, Gather, Lowered, MAX_LOWERED_OPS, MdiGpu, ProgramFacts,
+    QueueState, UNCERTAIN_DROPPED, UNCERTAIN_NAMES, UNCERTAIN_RENDER_COND, lower_into,
 };
 use crate::plan::{AttId, EndBarrier, L6Mark, PlanOp, RtSet, SkeletonConfig, SkeletonPlan};
 
@@ -258,6 +258,10 @@ pub(crate) struct ShadowState {
     no_compare: bool,
     /// The replay needs only B3, L7, and L8 (or L2 when a submission contains a clear).
     marks_only: bool,
+    /// `PN_RG_RULE_L6_OVERWRITE` is among the rules.
+    l6: bool,
+    /// The memory of the last submission lowered, for the next one.
+    spare: Lowered,
     /// `PN_RG_RULE_L2_CLEAR` is among the rules: submissions with a clear need a full plan.
     l2_clear: bool,
     /// `PN_RG_RULE_RT_SERIAL_KEEP` is among the rules: identify targets by non-zero serial.
@@ -665,31 +669,49 @@ impl ShadowState {
         });
         let segs = HookSegments(hooks);
         let view = SubmissionView::new(handles, &segs);
-        match lower(view.ops(), &mut HookFacts(hooks, mdi, self.serial_keep), q) {
-            Ok(mut lowered) => {
+        // with rule L2 a submission may turn out to need its plan
+        let plan = !self.marks_only || self.l2_clear;
+        let gather = Gather {
+            plan,
+            l6: plan || self.l6,
+        };
+        let mut facts = HookFacts(hooks, mdi, self.serial_keep);
+        let mut lowered = std::mem::take(&mut self.spare);
+        let walked = lower_into(
+            view.ops(),
+            &mut facts,
+            q,
+            gather,
+            MAX_LOWERED_OPS,
+            &mut lowered,
+        );
+        match walked {
+            Ok(()) => {
                 lowered.tf_pass = self.tf_pass;
-                let ops = u32::try_from(lowered.ops.len()).unwrap_or(u32::MAX);
+                let ops = lowered.count;
                 let uncertain = lowered.uncertain_why;
-                let has_clear = lowered
-                    .ops
-                    .iter()
-                    .any(|o| matches!(o, PlanOp::Clear { .. }));
-                let sub_marks_only = self.marks_only && (!self.l2_clear || !has_clear);
+                let has = |f: fn(&PlanOp) -> bool| lowered.ops.iter().any(|(_, o)| f(o));
+                let sub_marks_only = self.marks_only
+                    && !(self.l2_clear && has(|o| matches!(o, PlanOp::Clear { .. })));
                 let (plan, deferred, replan, early, marks_only) = if lowered.conds == 0 {
                     let plan = if sub_marks_only {
                         lowered.marks()
                     } else {
                         lowered.plan(cfg)
                     };
-                    let replan =
-                        (!self.no_compare && plan.ub_in_pass > 0).then(|| Box::new((lowered, cfg)));
+                    let replan = if !self.no_compare && plan.ub_in_pass > 0 {
+                        Some(Box::new((lowered, cfg)))
+                    } else {
+                        self.spare = lowered;
+                        None
+                    };
                     (plan, None, replan, false, sub_marks_only)
                 } else {
                     // Rules L7 and B3 before the outcomes: a draw or clear a condition skips
                     // counts as done, which only adds uses and loud draws, and a condition never
                     // skips work that ends a pass; a transform feedback end a skipped draw may
                     // have made is not certain, so with one there are no marks
-                    let early = !lowered.ops.iter().any(|o| matches!(o, PlanOp::TfEnd));
+                    let early = !has(|o| matches!(o, PlanOp::TfEnd));
                     let plan = if early {
                         lowered.marks()
                     } else {
@@ -713,11 +735,14 @@ impl ShadowState {
                     marks_only,
                     outcomes: Vec::new(),
                     queue,
-                    observed: Vec::with_capacity(64),
+                    observed: Vec::new(),
                 }));
                 self.open.insert(sub, planned);
             }
-            Err(_) => self.fail(sub),
+            Err(_) => {
+                self.spare = lowered;
+                self.fail(sub);
+            }
         }
     }
 
@@ -727,6 +752,9 @@ impl ShadowState {
             && bits & PN_RG_FB_DS_WROTE != 0
         {
             self.updates.l7_wrote += 1;
+        }
+        if self.no_compare {
+            return;
         }
         if let Some(Current::Planned(p)) = self.open.get_mut(&sub) {
             if p.observed.len() < MAX_OBSERVED {
@@ -774,7 +802,9 @@ impl ShadowState {
                         {
                             q.cond_outcome = ok.then(|| p.outcomes[c as usize]);
                         }
-                        if ok && p.plan.ub_in_pass > 0 {
+                        if self.no_compare {
+                            self.spare = l;
+                        } else if ok && p.plan.ub_in_pass > 0 {
                             p.replan = Some(Box::new((l, cfg)));
                         }
                         ok
@@ -1021,6 +1051,7 @@ pub unsafe extern "C" fn pn_rg_shadow_submit(
         g.shadow.marks_only = g.shadow.no_compare
             && g.rules() & PN_RG_RULE_MARKS_ONLY != 0
             && g.rules() & PN_RG_RULE_L1_DISCARD == 0;
+        g.shadow.l6 = g.rules() & PN_RG_RULE_L6_OVERWRITE != 0;
         g.shadow.l2_clear = g.rules() & PN_RG_RULE_L2_CLEAR != 0;
         g.shadow.serial_keep = g.rules() & PN_RG_RULE_RT_SERIAL_KEEP != 0;
         g.shadow.tf_pass = tf_pass;

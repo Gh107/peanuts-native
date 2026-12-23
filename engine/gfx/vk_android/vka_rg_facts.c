@@ -30,7 +30,7 @@ uint32_t vka_rg_at;
 _Static_assert(sizeof(const uint8_t *) == sizeof(uint64_t), "command handles are handed over as 64-bit values");
 _Static_assert(offsetof(view_t, base_level) == 2 && offsetof(view_t, format) == 4 && offsetof(view_t, min_layer) == 6 && offsetof(view_t, nlayers) == 8, "the render graph reads a view as 16-bit words");
 static PnRenderGraph *g_rg;
-static int g_rg_was_on, g_rg_refused;
+static int g_rg_was_on, g_rg_refused, g_cmp;   // g_cmp: made to compare (DM_VK_RG_SHADOW); else it gathers what its rules read, and pass ends are not reported
 static uint32_t g_rules;   // the rules the render graph was made with
 static uint64_t g_sub;     // the submission being replayed, while vka_rg_n is set
 static uint64_t g_ndone;   // compared submissions, for the summary line
@@ -110,13 +110,13 @@ static uint32_t bind_cb(void *ctx, uint64_t prog, uint32_t stages, PnRgProgramFa
 
 // ---------- The replay's side ----------
 int vka_rg_begin(uint64_t queue, uint64_t sub, const uint64_t *h, uint32_t n, void *twins) {
-    uint32_t rules = RG_RULES(); int on = RG_LIVE_ON() || rules, was = g_rg_was_on;   // (a rule applied plans as the comparison does)
+    uint32_t rules = RG_RULES(); int cmp = RG_LIVE_ON(), on = cmp || rules, was = g_rg_was_on;   // (a rule applied plans as the comparison does)
     g_rg_was_on = on;
     if (!on || g_rg_refused) return 0;
-    if (g_rg && (!was || rules != g_rules)) { pn_rg_destroy(g_rg); g_rg = NULL; }   // on again: what it knew of the queues before the gap is stale; other rules: made again
+    if (g_rg && (!was || rules != g_rules || cmp != g_cmp)) { pn_rg_destroy(g_rg); g_rg = NULL; }   // on again: what it knew of the queues before the gap is stale; other rules, or the comparison switched: made again
     if (!g_rg) {
-        PnRgConfig c = {.abi_version = (uint32_t)PN_RG_ABI_MAJOR << 16 | PN_RG_ABI_MINOR, .rule_mask = rules | (RG_LIVE_ON() ? 0u : (PN_RG_RULE_NO_COMPARE | PN_RG_RULE_MARKS_ONLY)), .policy = {.split_inside_pass = !vka_hal_no_midpass_split() && vka_hal_defaults()->chunk_pass_default}};   // B3 and L7 read the marks. L2 and shadow comparison still need the passes.
-        g_rules = rules;
+        PnRgConfig c = {.abi_version = (uint32_t)PN_RG_ABI_MAJOR << 16 | PN_RG_ABI_MINOR, .rule_mask = rules | (cmp ? 0u : (PN_RG_RULE_NO_COMPARE | PN_RG_RULE_MARKS_ONLY)), .policy = {.split_inside_pass = !vka_hal_no_midpass_split() && vka_hal_defaults()->chunk_pass_default}};   // B3 and L7 read the marks. L2 and shadow comparison still need the passes.
+        g_rules = rules; g_cmp = cmp;
         if (!(g_rg = pn_rg_create(&c))) { g_rg_refused = 1; VRED("render graph comparison: the render graph refused this build's header (ABI %u.%u): off", PN_RG_ABI_MAJOR, PN_RG_ABI_MINOR); return 0; }
     }
     PnRgShadowSwitches sw;
@@ -135,7 +135,7 @@ void vka_rg_leave(int parked) {
     if (++g_ndone == 500 || !(g_ndone % 2000)) vka_rg_log_summary();
 }
 void vka_rg_log_summary(void) { char b[1024]; if (g_rg && RG_LIVE_ON() && pn_rg_shadow_summary(g_rg, b, sizeof b)) VLOG("render graph comparison: %s", b); }   // also at a replay's end (vka_replay.c)
-void vka_rg_end(uint32_t bits) { if (vka_rg_n) pn_rg_shadow_end(g_rg, g_sub, vka_rg_at, bits); }
+void vka_rg_end(uint32_t bits) { if (vka_rg_n && g_cmp) pn_rg_shadow_end(g_rg, g_sub, vka_rg_at, bits); }
 void vka_rg_cond(uint32_t outcome) { if (vka_rg_n) pn_rg_shadow_cond(g_rg, g_sub, outcome); }
 int vka_rg_quiet(void) { return vka_rg_n && (g_rules & PN_RG_RULE_B3_END_NARROW) && pn_rg_plan_quiet(g_rg, g_sub, vka_rg_at); }   // PEANUTS: rule B3, a pass begun at the record replayed may overlap the passes before it (vka_gbar.c); not seen: vertex, index or indirect reads of memory a render target also holds
 // L2: the queued clears to fold into the pass beginning at the record being replayed (bit k: c[k]), -1: the replay decides (pn_rg_plan_fold)

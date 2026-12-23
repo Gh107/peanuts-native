@@ -1233,6 +1233,22 @@ pub fn plan_flushed(
     flushes: &[(u32, u32)],
     cfg: SkeletonConfig,
 ) -> SkeletonPlan {
+    let count = u32::try_from(ops.len()).unwrap_or(u32::MAX);
+    let ops = (0..count).zip(ops);
+    plan_listed(ops, count, targets, reads, initial, flushes, cfg)
+}
+
+/// `plan_flushed` of a submission of `count` records whose `ops` name their records, in order: a
+/// record left out is a `PlanOp::State`.
+pub(crate) fn plan_listed<'o>(
+    ops: impl Iterator<Item = (u32, &'o PlanOp)>,
+    count: u32,
+    targets: &[RtSet],
+    reads: &[BufRead],
+    initial: Option<u32>,
+    flushes: &[(u32, u32)],
+    cfg: SkeletonConfig,
+) -> SkeletonPlan {
     let mut p = Planner {
         cfg,
         targets,
@@ -1250,8 +1266,7 @@ pub fn plan_flushed(
         last_pass_discardable: false,
     };
     let mut f = 0;
-    for (i, op) in ops.iter().enumerate() {
-        let i = u32::try_from(i).unwrap_or(u32::MAX);
+    for (i, op) in ops {
         let mut after = false;
         let mut refused = false;
         while let Some(&(at, cause)) = flushes.get(f).filter(|e| e.0 <= i) {
@@ -1266,6 +1281,8 @@ pub fn plan_flushed(
                     }
                     _ => after = true,
                 }
+            } else {
+                p.flush_updates(); // at a record left out
             }
             f += 1;
         }
@@ -1278,6 +1295,7 @@ pub fn plan_flushed(
             p.flush_updates();
         }
     }
+    p.last_op = count.saturating_sub(1);
     p.end_and_flush(EndCause::Submission);
     p.plan
 }

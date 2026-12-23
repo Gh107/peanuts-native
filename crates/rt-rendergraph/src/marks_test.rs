@@ -1,0 +1,364 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// The replay gets the same answers from a graph that gathers only what its rules read as from one that gathers and compares
+// everything (`lower::Gather`): random submissions of two queues, every record asked about.
+
+use std::collections::HashMap;
+use std::ffi::c_void;
+
+use crate::abi::*;
+use crate::shadow::*;
+use rt_ir::*;
+
+struct Rand(u64);
+
+impl Rand {
+    fn n(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 20) % n
+    }
+    fn one<T: Copy>(&mut self, of: &[T]) -> T {
+        of[self.n(of.len() as u64) as usize]
+    }
+}
+
+const SIZE: (u32, u32) = (64, 32);
+
+type Segments = HashMap<u64, Vec<u64>>;
+
+unsafe extern "C" fn segment(ctx: *mut c_void, h: u64, len: *mut usize) -> *const u8 {
+    // SAFETY: `submit` hands in its segments.
+    let segs = unsafe { &*ctx.cast::<Segments>() };
+    let Some(s) = segs.get(&h) else {
+        return std::ptr::null();
+    };
+    // the length of every other one is left to the walk
+    unsafe { *len = if h & 8 != 0 { s.len() * 8 } else { 0 } };
+    s.as_ptr().cast()
+}
+
+unsafe extern "C" fn targets(_: *mut c_void, rt: *const c_void, out: *mut PnRgTargets) {
+    // SAFETY: the hook contract.
+    let (rt, out) = unsafe { (&*rt.cast::<PSetRt>(), &mut *out) };
+    // texture 5 has no serial, 6 is half as large
+    let at = |t: u64| PnRgAttachment {
+        serial: if t == 5 { 0 } else { t & 0xff },
+        width: SIZE.0 >> u32::from(t == 6),
+        height: SIZE.1,
+        layers: 1,
+        channels: 0xf,
+        present: t != 0,
+        ..Default::default()
+    };
+    out.n_colors = rt.n as u8;
+    for i in 0..rt.n as usize {
+        out.colors[i] = at(rt.color[i]);
+    }
+    out.depth = at(rt.depth);
+    out.depth_aspect = rt.depth != 0;
+    out.stencil_aspect = rt.depth & 1 != 0;
+}
+
+/// A program's facts are the bits of its address.
+unsafe extern "C" fn bind(_: *mut c_void, p: u64, stages: u32, out: *mut PnRgProgramFacts) -> u32 {
+    let bit = |i: u32| p >> i & 1 != 0;
+    // SAFETY: the hook contract.
+    unsafe {
+        *out = PnRgProgramFacts {
+            key: p,
+            bound: p != 0,
+            known: p & 0xf0 != 0,
+            pre_frag_quiet: bit(8) || bit(9),
+            img_read_free: bit(9) || bit(10),
+            writing_stages: u32::from(p & 0xf000 == 0) << 1,
+            tf_capture: p & 0xf_0000 == 0,
+            facts_known: !bit(11) || bit(12),
+            fs_outputs: 0xf,
+            fs_full_outputs: 0xf,
+            ..Default::default()
+        }
+    };
+    stages
+}
+
+fn words(op: u32, payload: &[u32]) -> Vec<u64> {
+    let mut w = vec![0u64; 1 + payload.len().div_ceil(2)];
+    w[0] = u64::from(op) | (w.len() as u64 * 8) << 32;
+    for (i, &x) in payload.iter().enumerate() {
+        w[1 + i / 2] |= u64::from(x) << (32 * (i % 2));
+    }
+    w
+}
+
+fn of<T: Payload>(op: u32, p: T) -> Vec<u64> {
+    let mut b = vec![0u32; size_of::<T>().div_ceil(4)];
+    // SAFETY: plain data of that size.
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            (&raw const p).cast::<u8>(),
+            b.as_mut_ptr().cast(),
+            size_of::<T>(),
+        );
+    }
+    words(op, &b)
+}
+
+fn zero<T: Payload>() -> T {
+    // SAFETY: plain data.
+    unsafe { std::mem::zeroed() }
+}
+
+fn record(r: &mut Rand) -> Vec<u64> {
+    match r.n(100) {
+        0..=9 => {
+            let mut p: PSetRt = zero();
+            p.n = r.n(3) as i32;
+            for i in 0..p.n as usize {
+                p.color[i] = r.n(7) + r.n(2) * 0x100;
+                p.has_cview[i] = u8::from(r.n(4) == 0);
+                p.cview[i][0] = 1;
+                p.cview[i][1] = r.n(2) as u16;
+            }
+            p.depth = r.one(&[0, 0, 3, 4, 5]);
+            of(OP_SET_RT, p)
+        }
+        10..=17 => {
+            let mut p: PBindProgram = zero();
+            p.prog = match r.n(12) {
+                0 => 0,
+                // reads and writes nothing
+                1..=7 => 0x1_13f0,
+                _ => r.n(1 << 20),
+            };
+            p.stages = r.one(&[1, 2, 3, 0x1f]);
+            of(OP_BIND_PROGRAM, p)
+        }
+        18..=25 => {
+            let mut p: PBindState = zero();
+            p.kind = r.n(7) as i32;
+            // often the state of a draw that overwrites its target
+            let plain = r.n(3) != 0;
+            p.bytes = std::array::from_fn(|_| if plain { 0 } else { r.n(256) as u8 });
+            match p.kind {
+                1 if plain => p.bytes[1] = 3,
+                2 if plain => p.bytes[..4].fill(0xff),
+                4 if plain => p.bytes[0] = 2 << 3,
+                _ => {}
+            }
+            of(OP_BIND_STATE, p)
+        }
+        26..=28 => {
+            let (n, w) = (r.one(&[1, 2]), r.one(&[64.0f32, 64.0, 20.0]));
+            let mut p: PViewports = zero();
+            (p.first, p.n) = (r.one(&[0, 0, 1]), n);
+            p.v[0] = [0.0, 0.0, w, 32.0, 0.0, 1.0];
+            of(OP_VIEWPORTS, p)
+        }
+        29..=30 => {
+            let w = r.one(&[64, 64, 32, 10]);
+            words(OP_SCISSOR, &[0, 0, w, 32])
+        }
+        31..=40 => words(
+            r.one(&[
+                OP_BIND_UBO,
+                OP_BIND_SSBO,
+                OP_BIND_VBUF1,
+                OP_BIND_TEX,
+                OP_BIND_SAMP,
+            ]),
+            &[0; 8],
+        ),
+        41..=62 => {
+            let mut p: PDraw = zero();
+            (p.prim, p.count) = r.one(&[(4, 3), (5, 4), (4, 300), (0x100, 1)]);
+            p.instances = 1;
+            if r.n(20) == 0 {
+                (p.mdi_cnt, p.mdi_i, p.mdi_n, p.mdi_stride) = (0x9000, r.n(2) as i32, 2, 16);
+            }
+            of(OP_DRAW, p)
+        }
+        63..=68 => {
+            let mut p: PDrawIdx = zero();
+            (p.prim, p.count, p.instances, p.ibuf) = (4, 3, 1, 0x7000);
+            of(OP_DRAW_IDX, p)
+        }
+        69..=74 => words(
+            OP_CLEAR_COLOR,
+            &[r.n(3) as u32, r.one(&[0xf, 0xf, 0xf, 7, 0]), 0, 0, 0, 0],
+        ),
+        75..=78 => words(OP_CLEAR_DS, &[0, r.n(2) as u32, 0, r.one(&[0xff, 0, 0x0f])]),
+        79..=82 => words(OP_DISCARD, &[r.n(2) as u32, r.n(2) as u32]),
+        83..=87 => words(OP_BARRIER, &[1, 0]),
+        88..=89 => words(OP_UPDATE_UB, &[0x100, 0, 16, 0, 0, 0, 0, 0]),
+        90 => words(OP_DISPATCH, &[0; 8]),
+        91..=93 => words(OP_TF_STATE, &[r.n(4) as u32, 0, 0, 0]),
+        94 => words(OP_RAST_DISCARD, &[r.n(2) as u32, 0]),
+        95 => words(OP_RENDER_COND, &[r.one(&[0, 2, 2, 3]), 0, 0, 0]),
+        96 => words(OP_WAIT_EVENT, &[0; 8]),
+        97 => words(OP_TILED_CACHE, &[0; 2]),
+        _ => words(OP_BIND_VSTREAM, &[0; 34]),
+    }
+}
+
+/// A draw into two targets that are cleared later, with a pass over another between.
+fn dead_store() -> Vec<u64> {
+    let set = |color: u64, depth: u64| {
+        let mut p: PSetRt = zero();
+        (p.n, p.color[0], p.depth) = (1, color, depth);
+        of(OP_SET_RT, p)
+    };
+    let mut d: PDraw = zero();
+    (d.prim, d.count, d.instances) = (4, 3, 1);
+    [
+        words(OP_SCISSOR, &[0, 0, 64, 32]),
+        set(1, 3),
+        of(OP_DRAW, d),
+        set(2, 0),
+        of(OP_DRAW, d),
+        set(1, 3),
+        words(OP_CLEAR_COLOR, &[0, 0xf, 0, 0, 0, 0]),
+        words(OP_CLEAR_DS, &[0, 1, 0, 0xff]),
+    ]
+    .concat()
+}
+
+/// A submission's segments (one jumping to and calling others) and its records.
+fn submission(r: &mut Rand) -> (Segments, u32, u32) {
+    let (mut segs, mut n, mut conds) = (Segments::new(), 0, 0);
+    let bare = r.n(3) == 0; // no memory conditions, no end of a capture
+    let mut part = |r: &mut Rand, most: u64| {
+        let mut w = Vec::new();
+        for _ in 0..r.n(most) {
+            if r.n(40) == 0 {
+                n += 8;
+                w.extend(dead_store());
+            }
+            let rec = record(r);
+            let op = rec[0] as u32;
+            if bare && matches!(op, OP_RENDER_COND | OP_TF_STATE) {
+                continue;
+            }
+            conds += u32::from(op == OP_RENDER_COND && (rec[1] as u32) < 2);
+            n += 1;
+            w.extend(rec);
+        }
+        w
+    };
+    let mut first = part(r, 30);
+    first.extend(words(OP_CALL, &[0x2008, 0]));
+    first.extend(part(r, 30));
+    first.extend(words(OP_JUMP, &[0x3000, 0]));
+    let mut called = part(r, 20);
+    called.extend(words(OP_END, &[]));
+    let mut last = part(r, 60);
+    last.extend(words(OP_END, &[]));
+    segs.extend([(0x1000, first), (0x2008, called), (0x3000, last)]);
+    (segs, n, conds)
+}
+
+fn graph(rules: u32) -> *mut PnRenderGraph {
+    let cfg = PnRgConfig {
+        abi_version: pn_rg_abi_version(),
+        rule_mask: rules,
+        ..Default::default()
+    };
+    // SAFETY: a valid configuration.
+    let rg = unsafe { pn_rg_create(&cfg) };
+    assert!(!rg.is_null());
+    rg
+}
+
+fn submit(rg: *mut PnRenderGraph, queue: u64, sub: u64, segs: &Segments) {
+    let hooks = PnRgShadowHooks {
+        ctx: std::ptr::from_ref(segs).cast_mut().cast(),
+        segment: Some(segment),
+        targets: Some(targets),
+        bind: Some(bind),
+    };
+    let s = PnRgShadowSwitches {
+        chunk_draws: 150,
+        chunk_pass_draws: 150,
+        max_parts: 32,
+        pass_keep: true,
+        bar_keep: true,
+        pass_clears: true,
+        mdi_kinds: 3,
+        mdi_max_draws: 1024,
+        chunk_first_draws: 0,
+        tf_pass: sub % 3 == 0,
+    };
+    // SAFETY: valid arguments.
+    let r = unsafe { pn_rg_shadow_submit(rg, queue, sub, [0x1000u64].as_ptr(), 1, &hooks, &s) };
+    assert_eq!(r, 0);
+}
+
+/// All the replay asks at record `at`: rule B3, L7 and L8, and rule L6's candidate.
+fn answers(rg: *mut PnRenderGraph, sub: u64, at: u32) -> String {
+    let mut o = PnRgPassOps::default();
+    // SAFETY: valid arguments.
+    let (quiet, l6) = unsafe {
+        let quiet = pn_rg_plan_quiet(rg, sub, at);
+        let ds = PN_RG_DS_DEPTH | PN_RG_DS_STENCIL;
+        pn_rg_pass_ops(rg, sub, at, ds, 0, SIZE.0, SIZE.1, 1, 0, false, &mut o);
+        (quiet, (*rg).enter().unwrap().shadow.l6_at(sub, at))
+    };
+    format!("{quiet} {o:?} {l6:?}")
+}
+
+#[test]
+fn gathering_less_answers_the_same() {
+    let marks = PN_RG_RULE_NO_COMPARE | PN_RG_RULE_MARKS_ONLY;
+    let default = PN_RG_RULES_DEFAULT;
+    for rules in [
+        default,
+        default & !PN_RG_RULE_B3_TARGETS,
+        default & !(PN_RG_RULE_B3_EARLY | PN_RG_RULE_RT_SERIAL_KEEP),
+        default | PN_RG_RULE_L6_OVERWRITE,
+    ] {
+        let mut r = Rand(0x9E37_79B9_7F4A_7C15);
+        let (all, less) = (graph(rules), graph(rules | marks));
+        let mut seen: HashMap<String, u32> = HashMap::new();
+        for sub in 1..=600u64 {
+            let queue = r.n(2);
+            let (segs, n, conds) = submission(&mut r);
+            submit(all, queue, sub, &segs);
+            submit(less, queue, sub, &segs);
+            for at in 0..=n {
+                let mut a = answers(all, sub, at);
+                if rules & PN_RG_RULE_L6_OVERWRITE == 0 {
+                    a.truncate(a.rfind("} ").unwrap() + 2);
+                    a.push_str("None");
+                }
+                assert_eq!(
+                    answers(less, sub, at),
+                    a,
+                    "submission {sub}, record {at} of {n}"
+                );
+                *seen.entry(a).or_default() += 1;
+            }
+            let outcomes: Vec<u32> = (0..conds).map(|_| r.n(4) as u32).collect();
+            for rg in [all, less] {
+                // SAFETY: a live graph.
+                unsafe {
+                    for &o in &outcomes {
+                        pn_rg_shadow_cond(rg, sub, o);
+                    }
+                    pn_rg_shadow_done(rg, sub);
+                }
+            }
+        }
+        // the submissions reach every rule's answers
+        let some = |what: &str| seen.keys().any(|a| a.contains(what));
+        assert!(some("true ") && some("false "), "rule B3");
+        assert!(some("ds_none: 2") && some("ds_none: 6"), "rule L7");
+        assert!(some("l8_col_dc: 1") && some("l8_ds_dc: 6"), "rule L8");
+        assert_eq!(some("Some(L6Mark"), rules & PN_RG_RULE_L6_OVERWRITE != 0);
+        // SAFETY: from `pn_rg_create`.
+        unsafe {
+            pn_rg_destroy(all);
+            pn_rg_destroy(less);
+        }
+    }
+}
