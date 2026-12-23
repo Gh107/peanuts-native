@@ -403,6 +403,39 @@ typedef uint8_t PnTexDecode;
 #endif // __cplusplus
 
 /**
+ * What a new image holds at first.
+ */
+enum PnTexContent
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    /**
+     * The GPU's: zeros until it writes.
+     */
+    PnTexContent_Zero = 0,
+    /**
+     * The storage's, once: the CPU cannot write it again, or did not say it would.
+     */
+    PnTexContent_Fill = 1,
+    /**
+     * The storage's, now and again whenever the CPU writes its pages (write-protected after each upload).
+     */
+    PnTexContent_Track = 2,
+    /**
+     * The mapped pages of a sparse pool's texture, and again when its mappings or those pages change.
+     */
+    PnTexContent_Sparse = 3,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnTexContent PnTexContent;
+#else
+typedef uint8_t PnTexContent;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
  * GPU-write ledger with lock-free atomic mirrors and caller-locked mutable state.
  */
 typedef struct PnTexGw PnTexGw;
@@ -1323,6 +1356,95 @@ typedef struct PnTexRead {
     struct PnTiledLevel tiled;
 } PnTexRead;
 
+/**
+ * The answer.
+ */
+typedef struct PnTexFirst {
+    PnTexContent content;
+    /**
+     * Texture follow (`texfollow`): the rule alone tracks it, and by its first-use path; whether the storage was all zero
+     * then; and whether the profile's own key would have.
+     */
+    bool follows;
+    bool follows_first;
+    bool empty;
+    bool by_key;
+} PnTexFirst;
+
+/**
+ * A texture at its first use, and the pool it is in.
+ */
+typedef struct PnTexFirstUse {
+    uint64_t serial;
+    int32_t target;
+    int32_t format;
+    uint32_t flags;
+    int32_t samples;
+    uint32_t width;
+    uint32_t height;
+    uint32_t depth;
+    uint32_t levels;
+    /**
+     * `PnFormatPlan`'s kind.
+     */
+    uint8_t kind;
+    /**
+     * Its blocks are block-compressed, also where they are decoded on the CPU.
+     */
+    bool compressed;
+    bool has_storage;
+    /**
+     * It has a packaged layout: the game loaded it from a file.
+     */
+    bool has_layout;
+    bool has_pool;
+    /**
+     * The pool is finalized: its memory may be unmapped.
+     */
+    bool pool_gone;
+    bool pool_sparse;
+    uint32_t pool_flags;
+    /**
+     * The CPU wrote it (`WriteTexels`, packaged data, a flush); by the follow rule's flush mark alone.
+     */
+    bool cpu_written;
+    bool by_flush_mark;
+    /**
+     * The first use samples it; or copies from it.
+     */
+    bool sampled;
+    bool copied_from;
+} PnTexFirstUse;
+
+/**
+ * The switches and the game's profile.
+ */
+typedef struct PnTexFirstRules {
+    /**
+     * A Switch 2 game.
+     */
+    bool nvn2;
+    /**
+     * `DM_VK_TEX_TRACK`.
+     */
+    bool track;
+    /**
+     * `DM_VK_SPARSE_PLAIN_TRACK`, and `DM_VK_SPARSE_PLAIN_ALL` or the profile's `sparse_plain_all`.
+     */
+    bool sparse_plain_track;
+    bool sparse_plain_all;
+    /**
+     * `DM_VK_TEX_FOLLOW`, and the profile's `tex_dirty_upload` and `tex_flush_upload`.
+     */
+    int32_t follow_mode;
+    bool key_dirty;
+    bool key_flush;
+    /**
+     * `DM_VK_ZEROLOG`: how many zero images over data are logged.
+     */
+    int32_t zero_log;
+} PnTexFirstRules;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -1354,6 +1476,15 @@ bool pn_bcn_decode_surface(int32_t nvn_format,
                            uint8_t *dst,
                            size_t dst_len,
                            size_t dst_row_bytes);
+
+/**
+ * A texture a sparse pool holds and the CPU fills (streamed ones): its content is what is mapped behind it, read through the
+ * page table. A render target or shader image there is the GPU's.
+ */
+bool pn_tex_sparse_filled(int32_t target,
+                          uint32_t flags,
+                          int32_t samples,
+                          uint8_t kind);
 
 /**
  * Where byte `x` of row `y` in slice `z` is, from the start of the level.

@@ -1,4 +1,4 @@
-// whether uncompressed SPARSE textures in CPU-accessible plain pools are tracked and whether 2D_ARRAY / SPARSE plain-pool mip copies are mirrored (vka_tex.c storage_mode,
+// whether 2D_ARRAY / SPARSE plain-pool mip copies are mirrored (whether those textures are tracked: crates/rt-texture src/content.rs; vka_tex.c first_mode,
 // mirror_mip_storage, vka_tex_mirror_mip), free of Vulkan so the host unit test (engine/host/tests/t_android_sparse_plain.c) can check it.
 #ifndef VKA_SPARSE_PLAIN_H
 #define VKA_SPARSE_PLAIN_H
@@ -9,13 +9,6 @@ enum { VKA_SPARSE_PLAIN_UNSET = 0, VKA_SPARSE_PLAIN_ON = 1, VKA_SPARSE_PLAIN_OFF
 // The default DM_VK_SPARSE_PLAIN_ALL falls back to (a set DM_VK_SPARSE_PLAIN_ALL=0 / 1 wins over it): on unless the profile says off.
 static inline int sparse_plain_all_default(unsigned profile) {
     return profile != VKA_SPARSE_PLAIN_OFF ? 1 : 0;
-}
-
-// Whether a SPARSE texture in a CPU-accessible plain pool is tracked from its first use (storage_mode).
-// all_on == 0 (sparse_plain_all off, or DM_VK_SPARSE_PLAIN_ALL=0): only block-compressed formats (DRAGON BALL Z: KAKAROT, #298), the default before 0.1.11.
-// all_on != 0 (the default): uncompressed formats as well (Borderlands 3's BGRA8 landscape heightmaps / weightmaps, OCTOPATH TRAVELER's terrain heightmaps, #1047).
-static inline int sparse_plain_track_format(int comp, int track_on, int all_on) {
-    return track_on && (comp || all_on) ? 1 : 0;
 }
 
 // Whether a texture target may have its CopyTextureToTexture mip copy mirrored into guest storage (mirror_mip_storage).

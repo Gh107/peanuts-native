@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! The textures' Vulkan objects: samplers ([`samplers`]) and buffer textures ([`buffers`]), and what the device makes of a
-//! format ([`formats`]); and what the game reads back from a texture ([`read`]).
+//! format ([`formats`]); what a new image holds at first ([`first_use`]); and what the game reads back from a texture ([`read`]).
 //!
 //! What to make, and what is kept of it, `rt-texture` decides; here it is made, recorded and given back. The replay hands
 //! over the device once ([`pn_vkb_tex_init`]).
 
 mod buffers;
+mod first_use;
 mod formats;
 mod read;
 mod samplers;
 mod vk;
 
 pub use buffers::*;
+pub use first_use::*;
 pub use formats::*;
 pub use read::*;
 pub use samplers::*;

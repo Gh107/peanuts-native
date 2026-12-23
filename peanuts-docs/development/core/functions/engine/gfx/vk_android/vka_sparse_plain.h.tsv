@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	sparse_plain_track_format			moved	crates/rt-texture/src/content.rs::sparse_plain	crates/rt-texture/src/content.rs::sparse_textures_in_plain_pools	

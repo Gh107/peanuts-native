@@ -1478,6 +1478,33 @@ typedef struct PnVkbTexDevice {
 } PnVkbTexDevice;
 
 /**
+ * What the rules ask about a texture's storage: each with the `storage` given beside it, and at most once.
+ */
+typedef struct PnVkbTexStorage {
+    /**
+     * It holds something other than zeros, as the GPU will see it.
+     */
+    bool (*has_data)(void *storage);
+    /**
+     * An image the GPU wrote starts at it; or lies anywhere over it.
+     */
+    bool (*image_at)(void *storage);
+    bool (*image_over)(void *storage);
+    /**
+     * The CPU flushed a range of it.
+     */
+    bool (*flushed)(void *storage);
+    /**
+     * Writes to all of it can be seen.
+     */
+    bool (*tracked)(void *storage);
+    /**
+     * A movie is decoded into it.
+     */
+    bool (*video)(void *storage);
+} PnVkbTexStorage;
+
+/**
  * A slot of the pool's sampler table and the `VkSampler` it is to hold.
  */
 typedef struct PnVkbSamplerSlot {
@@ -2033,6 +2060,19 @@ void pn_vkb_tbuf_refresh(int id,
 uint64_t pn_vkb_tbuf_image_view(int id,
                                 uint8_t dim,
                                 int32_t *format);
+
+/**
+ * What the image of `u` holds at first. `counts`: texture follow's counters (`PN_TF_N` of them).
+ *
+ * # Safety
+ *
+ * `u`, `rules` and `of` are what they say, `of`'s functions take `storage`, `counts` has room and is the caller's alone.
+ */
+PnTexFirst pn_vkb_tex_first_use(const PnTexFirstUse *u,
+                                const PnTexFirstRules *rules,
+                                const struct PnVkbTexStorage *of,
+                                void *storage,
+                                uint64_t *counts);
 
 /**
  * What `NVNformat` `nvn` is on this device into `out`; 0 = nothing (logged once per format). Any thread.

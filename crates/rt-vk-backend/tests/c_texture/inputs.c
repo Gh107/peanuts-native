@@ -168,6 +168,36 @@ static void read_one(int checked) {
     free(out);
     free(t.mem);
 }
+static void first_use(void) {   // a texture's first use, in a pool and with rules of any kind; most storages are small, zeros or not
+    static const uint32_t flags[] = {0, 0, 0, NVN_TEXTURE_FLAGS_IMAGE, NVN_TEXTURE_FLAGS_COMPRESSIBLE, NVN_TEXTURE_FLAGS_SPARSE, NVN_TEXTURE_FLAGS_SPARSE, NVN_TEXTURE_FLAGS_LINEAR,
+                                     NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET, NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_COMPRESSIBLE};
+    static const unsigned pools[] = {0x24, 0x24, 0x24, 0x22, 0x21, 0xa4, 0x224, 0x4, 0xe2, 0x22};
+    static pool_t pool;
+    tex_t t = {.serial = below(100000), .mem = below(20) ? storage : NULL, .pool = below(10) ? &pool : NULL, .has_layout = below(8) == 0,
+               .d = {.target = below(6) ? 1 : (int)below(11), .format = below(3) ? 0x25 : 0x41 + (int)below(16), .flags = (int)flags[below(10)], .samples = below(15) ? (int)below(2) : 4,
+                     .width = 1 + below(99), .height = 1 + below(99), .depth = 1 + below(4), .levels = 1 + below(5)}};
+    t.L.size = 1 + below(below(4) ? 200 : sizeof storage);
+    memset(storage, 0, t.L.size);
+    if (below(2)) storage[below((uint32_t)t.L.size)] = 1 + (uint8_t)below(255);
+    asked = (__typeof__(asked)){
+        .live = below(20) != 0, .sparse = below(12) == 0, .flushed = below(5) == 0, .tracked = below(6) != 0, .video = below(12) == 0, .image_at = below(6) == 0, .image_over = below(6) == 0,
+        .overlay = below(10) ? 0 : 1 + (int)below(2), .nvn2 = below(3) == 0, .follow = (int)below(3), .key_dirty = below(4) == 0, .key_flush = below(3) == 0, .sampled = below(3) != 0,
+        .copied = below(4) == 0, .zero_log = below(2), .pool_flags = pools[below(10)], .unmapped = below(5) ? 0 : below(16),
+        .tex = {.sparse_plain_track = below(6) != 0, .sparse_plain_all = (int)below(3) - 1, .zerolog_limit = 12}};
+    if (t.pool && asked.sparse) t.pool = &sparse;
+    atomic_store(&live.tex_track, below(8) != 0);
+    vka_fmt f = {.kind = below(12) ? (uint8_t)below(3) : 3 + (uint8_t)below(3), .bpb = 4, .bw = 1, .bh = 1};
+    if (t.d.format >= 0x41 && below(3)) f.bw = f.bh = 4;
+    int cpu = below(5) == 0, mark = below(2);
+#ifdef NEW
+    PnTexFirst r = first_mode(&t, &f, cpu, mark);
+    put(r.content); put(r.follows); put(r.follows_first); put(r.by_key); put(r.follows_first && r.empty);
+#else
+    int mode = first_mode(&t, &f, cpu, mark);
+    put(mode); put(g_tf_rule); put(g_tf_first); put(g_tf_rkey); put(g_tf_first && g_tf_empty);
+#endif
+    for (int i = 0; i < PN_TF_N; i++) put64(g_tf_n[i]);
+}
 static void device(int round) {
     VkPhysicalDeviceLimits *l = &V.props.limits;
     l->maxSamplerAllocationCount = round % 5 == 4 ? 40 : 100000;
@@ -243,6 +273,7 @@ int main(int argc, char **argv) {
                 if (round % 2) samplers(); else buffers();
                 if (i % 8 == 0) formats();
                 if (i % 16 == 1) read_one(1);
+                if (i % 2 == 0) first_use();
             }
             run_pending();
             printf("%d calls %016llx lines %016llx: samplers %llu, buffer views %llu gone %llu, images %llu gone %llu, copies %llu, reads %llu of %llu from images, given back %016llx\n", round, (unsigned long long)sum, (unsigned long long)said,

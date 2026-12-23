@@ -11,7 +11,7 @@ static uint64_t ep(const void *o, void *ctx) { const own *w = o; return (o == ct
 
 #define CP (NVN_MEMORY_POOL_FLAGS_CPU_CACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED)
 
-// An image as vka_tex.c keeps it, through the decisions that use the header: its first use (vka_tex_get / storage_mode), a flush over it once it exists
+// An image as vka_tex.c keeps it, through the decisions that use the header: its first use (vka_tex_get / first_mode), a flush over it once it exists
 // (gpb_tex_flushed), a CPU write the prepare re-uploads or declines (tf_skip_locked) and the block-linear write-back of a GPU write into it (tiled_wb_kind)
 typedef struct { int track, tf, tf_key; } img_m;
 // first use. base: the mode-0 decisions track it (data in the storage, a key in force: tex_dirty_upload's first use, tex_flush_upload's mark); first / mark: the rule's first-use

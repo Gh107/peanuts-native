@@ -1,4 +1,4 @@
-// which texture first used as a sample takes its content from its pool storage (rt-texture; vka_tex.c storage_mode): the conditions of the
+// which texture first used as a sample takes its content from its pool storage (rt-texture; crates/rt-texture content.rs): the conditions of the
 // rule on Switch 2 (NVN2: coherent memory, the kartnative rule: the storage may be empty at the first use) and on Switch 1 (NVN1: the storage must hold data at the
 // first use), and the shapes that must stay out of it. The accepted NVN1 shape is FINAL FANTASY XII THE ZODIAC AGE's target-ring texture, measured 2026-11-20.
 #include <stdio.h>
@@ -39,7 +39,7 @@ int main(void) {
     CHECK(pn_tex_sampled_content(1, NVN_TEXTURE_FLAGS_COMPRESSIBLE, OK_P, 0, 0, 1, 1, 1) == 0, "a COMPRESSIBLE texture took its storage on NVN2");
     CHECK(pn_tex_sampled_content(0, NVN_TEXTURE_FLAGS_COMPRESSIBLE, OK_P, 0, 0, 1, 1, 1) == 1, "a COMPRESSIBLE texture with data was kept out on NVN1");
 
-    // a CPU_UNCACHED pool is CPU-writable: the fill's conditions (a flush, data) stay in storage_mode, not here
+    // a CPU_UNCACHED pool is CPU-writable: the fill's conditions (a flush, data) stay in content.rs, not here
     CHECK(pn_tex_sampled_content(0, OK_T, NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED, 0, 0, 1, 1, 1) == 1, "a CPU_UNCACHED pool's texture with data was kept out");
 
     printf("t_android_texcontent: %s\n", fails ? "FAILED" : "ok");

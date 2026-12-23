@@ -12,6 +12,7 @@
 //!   texture, its pieces and the runs of block rows they deswizzle (and decode, for BCn).
 //! - [`viewlearn`]: the learned view formats: which other formats an image of a format and size
 //!   takes in its format list, learned from the views the game asks for, kept across runs.
+//! - [`content`]: where a new image's content comes from: its storage, once or followed, or the GPU.
 //! - [`gpu_writes`]: pending GPU writes into guest memory: ledger, chunk bloom filter, 4-KiB
 //!   span index, newest-first overlay, content reconstruction, and done-write draining.
 //! - [`read_texels`]: `nvnTextureReadTexels`: the region in blocks, and its texels from the storage.
@@ -35,6 +36,7 @@
 pub mod astc_spv;
 pub mod astc_state;
 pub mod bcn;
+pub mod content;
 pub mod deswizzle;
 pub mod edge_hash;
 pub mod ffi;

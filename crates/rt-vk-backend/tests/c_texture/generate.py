@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""Makes sums.txt: check sums of what the C of vka_tex.c and vka_tbuf.c made of the inputs of inputs.c (formats, sampler IDs, buffer textures, texels read back): every
+"""Makes sums.txt: check sums of what the C of vka_tex.c and vka_tbuf.c made of the inputs of inputs.c (formats, sampler IDs, buffer textures, texels read back, first uses): every
 Vulkan call with its values and in its order, every answer and every log line.
 
 The C is cut out as it was in BASE, before this part moved to this crate, and built with the stand-ins of stubs.c. With --new the same inputs go
@@ -34,6 +34,15 @@ def program(new: bool) -> str:
         return subprocess.run(['git', 'show', f'{BASE}:{VKA}/{path}'], cwd=ROOT, capture_output=True, check=True).stdout.decode('utf-8')
     header = read('vka.h')
     tex, end = read('vka_tex.c'), '    if (nw) vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL);\n    pthread_mutex_unlock(&g_tmu);'
+    first = ''.join([
+        (HERE / 'firsts.c').read_text(encoding='utf-8'),
+        between(tex, 'static inline int tex_sparse_plain_all_on(', '}'), '}\n',
+        between(tex, 'static int compressed(', 'uint64_t vka_n_bar;'),
+        between(tex, 'static int sparse_sampled(', "// A sparse pool's SPARSE texture whose content"),
+        between(tex, 'enum { ST_ZERO', 'int nvn_flushed('),
+        between(tex, 'static int mem_any(', 'static uint64_t g_st_up'),
+        between(tex, 'static int mem_any_mapped(', 'static _Thread_local int g_first_sampled;' if new else '// Switch 2 (NVN2) memory is coherent'),
+    ])
     if new:
         parts = [
             between(header, 'typedef PnFormatPlan vka_fmt;', "// An image's memory"),
@@ -46,6 +55,9 @@ def program(new: bool) -> str:
             between(tex, '// ---------- Samplers and buffer textures', '// ---------- Descriptor tables'),
             between(tex, '_Static_assert(sizeof(PnTexSampler)', 'void gpb_set_tex_pool_n('),
             between(tex, 'void gpb_read_texels(', '#endif'),
+            first,
+            between(tex, 'typedef struct { const tex_t *t; const uint8_t *c; } first_storage;', 'static uint64_t mem_hash('),
+            between(tex, 'static PnTexFirst first_mode(', 'static void img_first_use('),
             '#define samp_id pn_vkb_samp_for_view\n#define fb_pin_of pn_vkb_samp_pin\n#define vka_samp_peek pn_vkb_samp_describe\n#define vka_tbuf_wrote pn_vkb_tbuf_wrote\n',
         ]
         slots = between(tex, '    PnVkbSamplerSlot ss[BATCH];', end)
@@ -72,6 +84,10 @@ def program(new: bool) -> str:
             between(tex, 'void vka_img_barrier(', '// ---------- Images by serial'),
             scale[scale.index('static struct { VkImage img; VkDeviceMemory dm; VkFormat f; uint32_t w, h; } g_rs_rt;'):],
             tex[tex.index('static pthread_mutex_t g_rtmu'):tex.rindex('#endif')],
+            first,
+            'static _Thread_local int g_tf_first, g_tf_empty, g_tf_rule, g_tf_rkey;\n',
+            between(tex, 'static int storage_sampled_content(', 'static uint64_t mem_hash('),
+            between(tex, 'static int first_mode(', 'static void img_first_use('),
         ]
         slots = between(tex, '    for (int k = 0; k < g_nsd; k++) {', end)
     return ''.join([
