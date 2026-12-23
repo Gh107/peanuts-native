@@ -665,8 +665,10 @@ fn main() -> ExitCode {
         Err(err) => {
             if parsed.json {
                 eprintln!("{}", error_json(&err));
+            } else if err.code == "usage" {
+                eprintln!("error [usage]: {}", err.message);
             } else {
-                eprintln!("error [{}]: {}", err.code, err.message);
+                eprintln!("error [{}]: {}", err.code, inspect_cmd::printable(&err.message));
             }
             if err.code == "usage" {
                 ExitCode::from(2)

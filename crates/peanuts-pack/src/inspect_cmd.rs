@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use pnk_format::{PnkError, TrustPolicy, MAX_ARCHIVE_BYTES, MAX_MANIFEST_BYTES};
+use pnk_format::{KitManifest, MAX_ARCHIVE_BYTES, MAX_MANIFEST_BYTES, PnkError, TrustPolicy};
 use rt_config::{PnEngineConfig, PnEngineFamily};
 
 pub fn engine_family_name(family: PnEngineFamily) -> &'static str {
@@ -31,7 +31,14 @@ pub fn engine_family_name(family: PnEngineFamily) -> &'static str {
 /// Reads a file only when it is within the limit `probe-kit` holds the same kind of file to.
 fn read_bounded(path: &Path, max_bytes: usize) -> Result<Vec<u8>, PnkError> {
     let io = |e: std::io::Error| PnkError::new("io", format!("read {}: {e}", path.display()));
-    let len = std::fs::metadata(path).map_err(io)?.len();
+    let meta = std::fs::metadata(path).map_err(io)?;
+    if !meta.is_file() {
+        return Err(PnkError::new(
+            "io",
+            format!("{} is not a file", path.display()),
+        ));
+    }
+    let len = meta.len();
     if len > max_bytes as u64 {
         return Err(PnkError::new(
             "size",
@@ -49,50 +56,71 @@ fn read_toml(path: &Path) -> Result<String, PnkError> {
         .map_err(|e| PnkError::new("format", format!("{} is not UTF-8: {e}", path.display())))
 }
 
-fn load_runtime_toml_from_path(path: &Path) -> Result<(String, Option<String>), PnkError> {
-    if path.is_dir() {
-        let toml_path = if path.join("runtime.toml").is_file() {
-            path.join("runtime.toml")
-        } else if path.join("profile/runtime.toml").is_file() {
-            path.join("profile/runtime.toml")
-        } else {
-            return Err(PnkError::new(
-                "not_found",
-                format!("no runtime.toml found in {}", path.display()),
-            ));
-        };
-        return Ok((read_toml(&toml_path)?, None));
-    }
+/// The engine settings of a kit or a loose `runtime.toml`. The epoch a kit pins and the gates it holds back are in its
+/// `kit.toml`, so a loose file has no `kit`, and none of the three is known.
+struct Inspected {
+    cfg: PnEngineConfig,
+    kit: Option<KitManifest>,
+}
 
-    if path.extension().and_then(|s| s.to_str()) == Some("pnk") {
+fn load(path: &Path) -> Result<Inspected, PnkError> {
+    let config = |e: rt_config::PnConfigParseError| PnkError::new("config", e.to_string());
+    if !path.is_dir() && is_pnk(path) {
         let bytes = read_bounded(path, MAX_ARCHIVE_BYTES)?;
         let kit = pnk::load(&bytes, &TrustPolicy::default())?;
-        let raw_toml = kit
-            .container
-            .get("profile/runtime.toml")
-            .or_else(|| kit.container.get("runtime.toml"))
+        // A hold names its gate in text, and no table gives that name's bit: the names are reported, the mask is not
+        let mut cfg = PnEngineConfig::with_baseline(kit.manifest.abi.engine_baseline, 0);
+        if let Some(profile) = &kit.runtime {
+            cfg.apply_runtime_profile(profile).map_err(config)?;
+        }
+        return Ok(Inspected {
+            cfg,
+            kit: Some(kit.manifest),
+        });
+    }
+    let toml_path = if path.is_dir() {
+        [path.join("runtime.toml"), path.join("profile/runtime.toml")]
+            .into_iter()
+            .find(|p| p.is_file())
             .ok_or_else(|| {
                 PnkError::new(
                     "not_found",
-                    format!("{} does not contain runtime.toml", path.display()),
+                    format!("no runtime.toml found in {}", path.display()),
                 )
-            })?;
-        let toml = std::str::from_utf8(raw_toml)
-            .map_err(|e| PnkError::new("format", format!("runtime.toml is not UTF-8: {e}")))?
-            .to_string();
-        return Ok((toml, Some(kit.manifest.id.clone())));
-    }
-
-    Ok((read_toml(path)?, None))
+            })?
+    } else {
+        path.to_path_buf()
+    };
+    let cfg = PnEngineConfig::from_runtime_toml(&read_toml(&toml_path)?).map_err(config)?;
+    Ok(Inspected { cfg, kit: None })
 }
 
-fn config_to_json(cfg: &PnEngineConfig, kit_id: Option<&str>) -> serde_json::Value {
+fn is_pnk(path: &Path) -> bool {
+    path.extension().and_then(|s| s.to_str()) == Some("pnk")
+}
+
+/// `text` for the text output, with line breaks, terminal codes and other unprintable characters escaped: a kit's own text
+/// must not look like a line of ours.
+pub fn printable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' | '"' | '\'' => out.push(c),
+            _ => out.extend(c.escape_debug()),
+        }
+    }
+    out
+}
+
+fn to_json(Inspected { cfg, kit }: &Inspected) -> serde_json::Value {
+    let abi = kit.as_ref().map(|k| &k.abi);
+    let holds = abi.map(|a| a.engine_holds.iter().map(|h| &h.gate).collect::<Vec<_>>());
     serde_json::json!({
         "ok": true,
-        "kit_id": kit_id,
+        "kit_id": kit.as_ref().map(|k| &k.id),
         "engine_family": engine_family_name(cfg.identity.engine_family),
-        "baseline_epoch": cfg.baseline_epoch,
-        "epoch_holds_mask": cfg.epoch_holds_mask,
+        "baseline_epoch": abi.map(|a| a.engine_baseline),
+        "engine_holds": holds,
         "zero_idle_cost": cfg.is_zero_idle_cost(),
         "memory": {
             "mem_reserve": cfg.memory.mem_reserve,
@@ -145,18 +173,22 @@ pub fn run_inspect(args: &[String]) -> Result<(String, String), PnkError> {
         ));
     }
     let path = Path::new(&args[0]);
-    let (toml, kit_id) = load_runtime_toml_from_path(path)?;
-    let cfg = PnEngineConfig::from_runtime_toml(&toml)
-        .map_err(|e| PnkError::new("config", e.to_string()))?;
-    let json = config_to_json(&cfg, kit_id.as_deref()).to_string();
+    let inspected = load(path)?;
+    let json = to_json(&inspected).to_string();
+    let Inspected { cfg, kit } = &inspected;
     let family = engine_family_name(cfg.identity.engine_family);
-    let kit_part = kit_id
-        .as_deref()
-        .map(|id| format!("kit={id}, "))
+    let kit_part = kit
+        .as_ref()
+        .map(|k| {
+            let (id, baseline) = (printable(&k.id), k.abi.engine_baseline);
+            format!(
+                "kit={id}, baseline={baseline}, holds={}, ",
+                k.abi.engine_holds.len()
+            )
+        })
         .unwrap_or_default();
     let human = format!(
-        "inspect ok ({kit_part}family={family}, baseline={}, zero_idle={}, render_pass={:?}, barrier={:?}, replay={:?}, pacing={:?})",
-        cfg.baseline_epoch,
+        "inspect ok ({kit_part}family={family}, zero_idle={}, render_pass={:?}, barrier={:?}, replay={:?}, pacing={:?})",
         cfg.is_zero_idle_cost(),
         cfg.gpu.render_pass,
         cfg.gpu.barrier_mode,
@@ -186,7 +218,7 @@ fn collect_pnk_files(root: &Path) -> Result<Vec<PathBuf>, PnkError> {
             let path = entry
                 .map_err(|e| PnkError::new("io", e.to_string()))?
                 .path();
-            if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("pnk") {
+            if is_pnk(&path) && !path.is_dir() {
                 pnks.push(path);
             }
         }
@@ -228,15 +260,14 @@ pub fn run_audit_kits(args: &[String]) -> Result<(String, String), PnkError> {
     let mut errors: Vec<String> = Vec::new();
 
     for pnk_path in &pnks {
-        match load_runtime_toml_from_path(pnk_path).and_then(|(toml, _)| {
-            PnEngineConfig::from_runtime_toml(&toml)
-                .map_err(|e| PnkError::new("config", e.to_string()))
-        }) {
-            Ok(cfg) => {
+        match load(pnk_path) {
+            Ok(Inspected { cfg, kit }) => {
                 *by_family
                     .entry(engine_family_name(cfg.identity.engine_family).to_string())
                     .or_default() += 1;
-                *by_baseline.entry(cfg.baseline_epoch).or_default() += 1;
+                if let Some(kit) = kit {
+                    *by_baseline.entry(kit.abi.engine_baseline).or_default() += 1;
+                }
                 if cfg.is_zero_idle_cost() {
                     zero_idle_count += 1;
                 }
@@ -262,7 +293,11 @@ pub fn run_audit_kits(args: &[String]) -> Result<(String, String), PnkError> {
         let human = format!(
             "audit-kits failed ({} of {total} kit(s))\n  {}",
             errors.len(),
-            errors.join("\n  ")
+            errors
+                .iter()
+                .map(|e| printable(e))
+                .collect::<Vec<_>>()
+                .join("\n  ")
         );
         return Ok((json, human));
     }
@@ -295,7 +330,10 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&json_str).unwrap();
         assert_eq!(v["ok"], true);
         assert_eq!(v["engine_family"], "ue4");
-        assert_eq!(v["baseline_epoch"], rt_config::PN_EPOCH_CURRENT);
+        assert!(
+            v["baseline_epoch"].is_null(),
+            "a loose runtime.toml pins no epoch"
+        );
         assert_eq!(v["zero_idle_cost"], true);
 
         let (dir_json, _) = run_inspect(&[tmp.to_str().unwrap().to_string()]).unwrap();

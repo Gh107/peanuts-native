@@ -26,8 +26,15 @@ fn bin_path() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_peanuts-pack"))
 }
 
+const RUNTIME_TOML: &str = "format = \"pnk-runtime/1\"\n[engine]\nfamily = \"custom\"\npreset = \"custom_v1\"\n[metadata]\nbaseline = 4\n";
+
 fn make_test_pnk(version: &str, seed: &[u8]) -> Vec<u8> {
-    let rt = b"format = \"pnk-runtime/1\"\n[engine]\nfamily = \"custom\"\npreset = \"custom_v1\"\n[metadata]\nbaseline = 4\n";
+    make_edited_pnk(version, seed, RUNTIME_TOML, "", "")
+}
+
+/// A kit with `runtime` as its `runtime.toml` and `from` in its `kit.toml` replaced by `to`.
+fn make_edited_pnk(version: &str, seed: &[u8], runtime: &str, from: &str, to: &str) -> Vec<u8> {
+    let rt = runtime.as_bytes();
     let prof_sha = canonical_module_digest(&[("profile/runtime.toml", rt)]);
     let seed_sha = canonical_module_digest(&[("seeds/vk_prewarm.bin", seed)]);
     let kit_toml = format!(
@@ -39,6 +46,8 @@ fn make_test_pnk(version: &str, seed: &[u8]) -> Vec<u8> {
         [modules]\nprofile = {{ sha256 = \"{prof_sha}\", impact = \"play\" }}\n\
         seeds = {{ sha256 = \"{seed_sha}\", impact = \"play\" }}\n"
     );
+    assert!(kit_toml.contains(from));
+    let kit_toml = if from.is_empty() { kit_toml } else { kit_toml.replace(from, to) };
     build_pnk_zip(
         kit_toml.as_bytes(),
         None,
@@ -317,5 +326,54 @@ fn cli_inspect_and_audit_kits() {
     let text = String::from_utf8_lossy(&human.stdout);
     assert!(text.contains("broken-a.pnk") && text.contains("broken-b.pnk"), "{text}");
 
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn a_kit_is_reported_with_its_own_baseline_and_cannot_write_our_lines() {
+    let tmp = std::env::temp_dir().join(format!("peanuts_pack_cli_own_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let run = |args: &[&str]| Command::new(bin_path()).args(args).output().unwrap();
+    let root = tmp.to_str().unwrap();
+    let old = tmp.join("old.pnk");
+    let abi = "engine_baseline = 2\nengine_holds = [{ gate = \"gpu.some_gate\", reason = \"flicker\" }]\n";
+    let kit = make_edited_pnk("1.0.0", b"seed", RUNTIME_TOML, "engine_baseline = 4\n", abi);
+    std::fs::write(&old, kit).unwrap();
+    std::fs::write(tmp.join("current.pnk"), make_test_pnk("1.0.0", b"seed")).unwrap();
+
+    let one = run(&["inspect", old.to_str().unwrap(), "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&one.stdout).unwrap();
+    assert_eq!(v["baseline_epoch"], 2);
+    assert_eq!(v["engine_holds"], serde_json::json!(["gpu.some_gate"]));
+    let all = run(&["audit-kits", root, "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&all.stdout).unwrap();
+    assert_eq!(v["by_baseline"], serde_json::json!({"2": 1, "4": 1}));
+
+    // the kit's text in an id and in the source line of a TOML error
+    let id = "id = \"peanuts/0100000000010000";
+    let fake = make_edited_pnk("1.0.0", b"seed", RUNTIME_TOML, id, &format!("{id}\\naudit-kits ok\\u001b[2K"));
+    std::fs::write(&old, fake).unwrap();
+    let text = String::from_utf8(run(&["inspect", old.to_str().unwrap()]).stdout).unwrap();
+    assert!(text.contains("audit-kits ok") && text.lines().count() == 1 && !text.contains('\x1b'), "{text}");
+    let broken = make_edited_pnk("1.0.0", b"seed", "\raudit-kits ok\x1b[2K = [\n", "", "");
+    std::fs::write(&old, broken).unwrap();
+    let bad = run(&["audit-kits", root]);
+    assert_eq!(bad.status.code(), Some(1));
+    let text = String::from_utf8(bad.stdout).unwrap();
+    assert!(text.lines().count() == 2 && !text.contains(['\r', '\x1b']), "{text}");
+    let text = String::from_utf8(run(&["inspect", old.to_str().unwrap()]).stderr).unwrap();
+    assert!(text.lines().count() == 1 && !text.contains(['\r', '\x1b']), "{text}");
+
+    std::fs::remove_file(&old).unwrap();
+    std::fs::create_dir(tmp.join("folder.pnk")).unwrap();
+    assert!(run(&["audit-kits", root]).status.success(), "a folder is no kit");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(tmp.join("gone"), tmp.join("link.pnk")).unwrap();
+        let bad = run(&["audit-kits", root]);
+        assert_eq!(bad.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&bad.stdout).contains("link.pnk"));
+    }
     let _ = std::fs::remove_dir_all(&tmp);
 }
