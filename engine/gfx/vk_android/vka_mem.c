@@ -530,8 +530,14 @@ static struct PnSegLingerCfg mem_linger_cfg(void) {
 }
 static void linger_sweep(int urgent);
 static void sg_ref_inc(int k) { pthread_rwlock_wrlock(&g_rw); if (!g_sg[k].refs) pn_mem_linger_claim(g_sg[k].lo); g_sg[k].refs++; pthread_rwlock_unlock(&g_rw); }
-static int linger_has_any(void) { uint32_t c = 0; pn_mem_linger_stats(NULL, NULL, NULL, &c); return c > 0; }
-static int linger_flush_unlock(int *flushed) { if (*flushed || !linger_has_any()) return 0; *flushed = 1; pthread_mutex_unlock(&g_pl); linger_sweep(1); pthread_mutex_lock(&g_pl); return 1; }
+static _Atomic(void *) g_rlc_tp;   // the replay thread (vka_mem_rec_thread)
+static bool on_replay_thread(void) { return __builtin_thread_pointer() == atomic_load_explicit(&g_rlc_tp, memory_order_relaxed); }
+static int linger_can_go(void) {   // giving a segment back waits for the GPU: the replay thread would wait for the submission it records
+    uint32_t c = 0;
+    if (!on_replay_thread()) pn_mem_linger_stats(NULL, NULL, NULL, &c);
+    return c > 0;
+}
+static int linger_flush_unlock(int *flushed) { if (*flushed || !linger_can_go()) return 0; *flushed = 1; pthread_mutex_unlock(&g_pl); linger_sweep(1); pthread_mutex_lock(&g_pl); return 1; }
 // Where a placement's time goes (logged every 256 placements): buffer and allocation, the protections read, the copy, the maps, the prefault, the protections put back
 static uint64_t g_ph[6], g_ph_n;
 static __thread uint64_t t_place_bytes, t_pend_ns;   // this thread's bytes placed and time in pend_wait (gpb_pool_add's attribution: other threads place while it waits)
@@ -880,14 +886,26 @@ static void holes_gone(uintptr_t lo, uintptr_t hi) {
     holes_cut(lo, hi); pthread_mutex_unlock(&g_pl);
 }
 static void unplace_all(segvec *v) { for (int i = 0; i < v->n; i++) { unplace(&v->s[i]); holes_gone(v->s[i].lo, v->s[i].hi); pend_done(v->s[i].lo, v->s[i].hi); } free(v->s); *v = (segvec){0}; }   // holes_gone
+static pthread_mutex_t g_pmu;
+static int heir_takes(int k, bool told);
+// g_pmu and g_rw for writing (after g_pl): a segment and the pool it goes to
+static void table_write(void) { pthread_mutex_lock(&g_pmu); pthread_rwlock_wrlock(&g_rw); }
+static void table_written(void) { pthread_rwlock_unlock(&g_rw); pthread_mutex_unlock(&g_pmu); }
+static int leaves(int k, segvec *v) { return heir_takes(k, true) ? 2 : detach(k, v); }   // a segment that lingers no more: 2 = a pool keeps it, else as detach
+static void linger_gone(const uint64_t *lo, size_t n, segvec *v) {
+    for (size_t i = 0; i < n; i++) {
+        int k = sg_find((uintptr_t)lo[i]);
+        if (k >= 0 && g_sg[k].lo == lo[i] && !g_sg[k].refs) leaves(k, v);
+    }
+}
 static void linger_sweep(int urgent) {
     struct PnSegLingerCfg cfg = mem_linger_cfg(); uint64_t vic[64], now = mono_ns();
     for (size_t nv = 64; nv == 64;) {
-        segvec v = {0}; pthread_mutex_lock(&g_pl); pthread_rwlock_wrlock(&g_rw);
+        segvec v = {0}; pthread_mutex_lock(&g_pl); table_write();
         atomic_fetch_add(&g_sg_gen, 1);   // before the entries go: who finds none lingering looks the segment up anew, and waits for g_rw
         nv = pn_mem_linger_sweep(now, urgent ? PN_MEM_LINGER_TRIM_CUTOFF : cfg.trim_level, cfg.map_pressure_pct, vic, 64);
-        for (size_t i = 0; i < nv; i++) { int k = sg_find((uintptr_t)vic[i]); if (k >= 0 && g_sg[k].lo == vic[i] && !g_sg[k].refs) detach(k, &v); }
-        pthread_rwlock_unlock(&g_rw); pthread_mutex_unlock(&g_pl); if (!v.n) break; unplace_all(&v); } }
+        linger_gone(vic, nv, &v);
+        table_written(); pthread_mutex_unlock(&g_pl); if (!v.n) break; unplace_all(&v); } }
 // The segments one pool holds references on (by start)
 typedef struct { uintptr_t *lo; int n, cap; } seglist;
 static int sl_room(seglist *l) {   // room for one more; 0 = no memory (red line, the list as it was)
@@ -912,7 +930,7 @@ static void sl_end(sl_work *w) {
 }
 static int place_ref(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, seglist *l, int *flushed) {
     if (!sl_room(l)) return 0;
-    int r = place(lo, hi, grow, !*flushed && linger_has_any());
+    int r = place(lo, hi, grow, !*flushed && linger_can_go());
     if (r > 0) sl_add(l, lo);
     return r < 0 && linger_flush_unlock(flushed) ? -1 : r;
 }
@@ -920,13 +938,15 @@ static int place_ref(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, seglist *l,
 static int cover_evict_linger(int k, uintptr_t lo, uintptr_t hi) {
     if (k < 0 || k >= g_nsg || g_sg[k].refs) return 0;
     if (!pn_mem_linger_evict_for_cover(g_sg[k].lo, g_sg[k].hi, lo, hi)) return 0;
+    if (on_replay_thread()) return 0;   // (as linger_can_go: the ask takes it as it is)
     segvec v = {0};
     uintptr_t slo = g_sg[k].lo, shi = g_sg[k].hi;
-    pthread_rwlock_wrlock(&g_rw);
-    int det = detach(k, &v);
+    table_write();
+    int det = leaves(k, &v);
     if (det) pn_mem_linger_remove_range(slo, shi);
-    pthread_rwlock_unlock(&g_rw);
+    table_written();
     if (!det) return 0;
+    if (det == 2) return 1;
     pthread_mutex_unlock(&g_pl);
     unplace_all(&v);
     pthread_mutex_lock(&g_pl);
@@ -981,16 +1001,17 @@ static int cover(uintptr_t lo, uintptr_t hi, seglist *l) {
     }
     return ok;
 }
-// Drop a pool's references; segments no pool needs any more linger or are given back. Caller holds g_pl and g_rw for writing
+// Drop a pool's references; segments no pool needs any more linger or are given back. Caller holds g_pl, g_pmu and g_rw for writing
 static void uncover(seglist *l, segvec *v, int *async_gb_out) {
     struct PnSegLingerCfg cfg = mem_linger_cfg(); uint64_t vic[64], now = mono_ns();
     for (int j = 0; j < l->n; j++) {
         int k = sg_find(l->lo[j]); if (k < 0 || g_sg[k].lo != l->lo[j] || --g_sg[k].refs > 0) continue;
+        if (heir_takes(k, false)) continue;
         if (g_sg[k].fd_alias || g_sg[k].shadow || (atomic_load_explicit(&g_nhole, memory_order_relaxed) && pn_mem_holes_over(g_hole, g_sg[k].lo, g_sg[k].hi))) { detach(k, v); continue; }
         struct PnSegLingerDecision d = pn_mem_linger_on_release(g_sg[k].lo, g_sg[k].hi, now, &cfg, vic, 64);
         if (d.async_gb && async_gb_out) *async_gb_out = 1;
         if (!d.keep) detach(k, v);
-        for (uint32_t i = 0; i < d.evict_count; i++) { int vk = sg_find((uintptr_t)vic[i]); if (vk >= 0 && g_sg[vk].lo == vic[i] && !g_sg[vk].refs) detach(vk, v); } }
+        linger_gone(vic, d.evict_count, v); }
     free(l->lo); *l = (seglist){0}; }
 // Without placed maps (an emulator's driver), host memory mapped as a permanent segment for the selftest only.
 void *vka_mem_mapped(size_t n) {
@@ -1028,12 +1049,13 @@ int vka_mem_release(uintptr_t lo, uintptr_t hi) {
     struct { uintptr_t lo, hi, slo, shi; int whole; } part[4]; int npart = 0, nholes = 0; uint64_t hbytes = 0;   // the holes this call made (the first 4, for its lines)
     pthread_mutex_lock(&g_pl);
     while (pend_wait_as(lo, hi, "before the host gives the range back")) {}   // (detach runs under g_pl: none starts over the range after this but ours)
-    pthread_rwlock_wrlock(&g_rw);
+    table_write();
     if (!g_hole) g_hole = pn_mem_holes_new();   // (the one place holes are added: under g_pl and g_rw)
     int k = sg_find(lo); if (k < 0 || g_sg[k].hi <= lo) k++;
     while (k < g_nsg && g_sg[k].lo < hi) {
         if (!g_sg[k].refs) {
             int full = lo <= g_sg[k].lo && hi >= g_sg[k].hi; pn_mem_linger_remove_range(g_sg[k].lo, g_sg[k].hi);
+            if (heir_takes(k, true)) continue;   // (a hole in it, below)
             if (!detach(k, &v)) k++; else if (full) v.s[v.n - 1].drop_pages = 1; continue;
         }
         uint64_t clo, chi; int plan = pn_mem_holes_release(g_hole, g_sg[k].lo, g_sg[k].hi, lo, hi, release_part(), &clo, &chi);
@@ -1050,7 +1072,7 @@ int vka_mem_release(uintptr_t lo, uintptr_t hi) {
             k++;   // (no memory to give it back: it stays, and the walk goes on past it)
     }
     atomic_store(&g_nhole, (int)pn_mem_holes_len(g_hole)); nholes = (int)pn_mem_holes_len(g_hole); hbytes = pn_mem_holes_bytes(g_hole);   // PEANUTS
-    pthread_rwlock_unlock(&g_rw); pthread_mutex_unlock(&g_pl);
+    table_written(); pthread_mutex_unlock(&g_pl);
     unplace_all(&v);
     // the lines of the holes made (outside the table's lock). Under a pool that is still live the game gave back memory its pool still names: the
     // segment stays until the pool is finalized (counted); with no live pool there it is the range of a finalized pool that a joined segment still held, or of a pool
@@ -1075,7 +1097,7 @@ static __thread lcache *t_lc;
 // The recording thread's cache outside TLS: a __thread variable of a dlopen'ed library is reached through the dynamic TLS descriptor resolver at every access, and the
 // lookups run ~10 times a draw (profile p2: the lookup 8 % of the replay thread, the resolver in it). The first thread that records a submission (vka_mem_rec_thread) owns it
 // for the life of the process; any other thread keeps its own TLS cache, so the global one is only ever touched by its owner (DM_VK_LC_GLOBAL=0: TLS for every thread)
-static lcache g_rlc; static _Atomic(void *) g_rlc_tp;
+static lcache g_rlc;
 void vka_mem_rec_thread(void) {
     void *tp = __builtin_thread_pointer(), *none = NULL;
     if (!atomic_load_explicit(&g_rlc_tp, memory_order_relaxed) && MEM_CFG_BOOL(mem.lc_global, 1)) atomic_compare_exchange_strong(&g_rlc_tp, &none, tp);
@@ -1561,7 +1583,7 @@ static int chunks_walk(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max) {
 
 // ---------- Pools ----------
 // Pools stay anonymous until first GPU address lookup (gpb_pool_need); large pools (>= part_min) are placed in 16 MiB granules and joined on demand (see peanuts-docs/reference/memory.md).
-typedef struct { uintptr_t mem; uint64_t size; seglist segs; int lazy, part; uint64_t id, pbytes; uint32_t nparts, nspan; uint64_t *gmap; } pool_ent;   // gmap: a pool placed by parts, one bit a granule placed (under g_pmu)   // lazy: 1 not (wholly) placed yet, 2 being placed (gpb_pool_need); part: placed by parts (pbytes placed so far, in nparts placements); id: unique (two pools may share a start)
+typedef struct { uintptr_t mem; uint64_t size; seglist segs; int lazy, part, told; uint64_t id, pbytes; uint32_t nparts, nspan; uint64_t *gmap; seglist *held; } pool_ent;   // gmap: a pool placed by parts, one bit a granule placed (under g_pmu)   // lazy: 1 not (wholly) placed yet, 2 being placed (gpb_pool_need); part: placed by parts (pbytes placed so far, in nparts placements); id: unique (two pools may share a start); held: its segments while it is being placed; told: the replay thread was told that what lingers under it is placed
 static pool_ent *g_pool; static int g_npool, g_poolcap;
 static pthread_mutex_t g_pmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_lzcv = PTHREAD_COND_INITIALIZER;   // g_lzcv: a placement by gpb_pool_need ended
 static _Atomic int g_nlazy; static uint64_t g_lazy_bytes, g_pool_id;   // pools not (wholly) placed yet and their bytes not placed (g_lazy_bytes, g_pool_id under g_pmu)
@@ -1684,7 +1706,7 @@ void gpb_pool_add(const void *mem, uint64_t size) {
         if (!t) { pthread_mutex_unlock(&g_pmu); VRED("memory pool %p+%#llx: no memory to note it: the GPU does not see it", mem, (unsigned long long)size); return; }
         g_pool = t; g_poolcap = c;
     }
-    g_pool[g_npool++] = (pool_ent){(uintptr_t)mem, size, l, lazy, part, ++g_pool_id, 0, 0, 0, part ? calloc((size_t)(size / part_gran() / 64 + 1), 8) : NULL};
+    g_pool[g_npool++] = (pool_ent){(uintptr_t)mem, size, l, lazy, part, 0, ++g_pool_id, 0, 0, 0, part ? calloc((size_t)(size / part_gran() / 64 + 1), 8) : NULL};
     if (lazy) { atomic_fetch_add(&g_nlazy, 1); g_lazy_bytes += size; atomic_fetch_add(&g_lzgen, 1); }
     static int nlog; int first = nlog++ < 8;
     pthread_mutex_unlock(&g_pmu);
@@ -1704,18 +1726,7 @@ void gpb_pool_add(const void *mem, uint64_t size) {
 enum { NNEG = 1024, NDONE = 8 };
 _Static_assert(NNEG == 1 << (64 - 54), "pool_need hashes into the top 10 bits");
 // [a, e) of pool p (placed by parts) lies in granules all placed already: nothing to place, and no wait for a placement of another part (caller holds g_pmu)
-static int parts_placed(const pool_ent *p, uintptr_t a, uintptr_t e) {
-    if (!p->gmap) return 0;
-    uint64_t g = part_gran(), s = a > p->mem ? a - p->mem : 0, t = (e < p->mem + p->size ? e : p->mem + p->size) - p->mem;
-    if (t <= s) return 1;
-    for (uint64_t k = s / g; k <= (t - 1) / g; k++) if (!(p->gmap[k >> 6] >> (k & 63) & 1)) return 0;
-    return 1;
-}
-static void parts_mark(pool_ent *p, uintptr_t lo, uintptr_t hi) {   // caller holds g_pmu
-    if (!p->gmap || hi <= lo) return;
-    uint64_t g = part_gran();
-    for (uint64_t k = (lo - p->mem) / g; k <= (hi - 1 - p->mem) / g; k++) p->gmap[k >> 6] |= 1ull << (k & 63);
-}
+static int parts_placed(const pool_ent *p, uintptr_t a, uintptr_t e) { return pn_mem_parts_placed(p->gmap, p->mem, p->size, part_gran(), a, e); }
 // Joining parts: ranges spanning multiple placed granules are queued for coalescing at the next submission start (vka_mem_join_due), bounded by join_cap() (see peanuts-docs/reference/memory.md).
 enum { NJOIN = 32 };
 static struct { uint64_t id; uintptr_t a, e; const char *why; } g_join[NJOIN];   // the asks across parts, by pool (under g_pmu)
@@ -1770,7 +1781,7 @@ static int join_queue(uint64_t id, uintptr_t a, uintptr_t e, const char *why) { 
 }
 // targeted cross-pool segment joins for virtual-pool buffers spanning contiguous physical pools (with gen-keyed refusal cache)
 _Static_assert(sizeof(uintptr_t) == 8 && offsetof(seg_t, lo) == 0 && offsetof(seg_t, hi) == 8, "PnSegTable: a segment's bounds are two uint64_t");
-static PnSegTable sg_table(void) { return (PnSegTable){g_sg, sizeof *g_sg, offsetof(seg_t, fd_alias), g_nsg}; }
+static PnSegTable sg_table(void) { return (PnSegTable){g_sg, sizeof *g_sg, offsetof(seg_t, fd_alias), offsetof(seg_t, refs), offsetof(seg_t, shadow), g_nsg}; }
 static struct { uintptr_t a, e; const char *why; } g_rjoin[NJOIN];
 static int g_nrjoin; static _Atomic int g_rjoin_n;
 static PnJoinRefusals g_rjoin_neg;
@@ -1822,9 +1833,15 @@ static void join_placed(const pool_ent *p, uintptr_t a, uintptr_t e, const char 
 static void pool_need(const void *addr, uint64_t len, const char *why, int join);
 void gpb_pool_need(const void *addr, uint64_t len, const char *why) { pool_need(addr, len, why, 1); }
 void gpb_pool_place(const void *addr, uint64_t len, const char *why) { pool_need(addr, len, why, 0); }
-// Not on the replay thread: taking the memory can wait for the submission that thread is recording. It asks again before each use
+// Whether a segment that only lingers lies in [a, e): it is no pool's, so the pool made over it has to take it. The replay thread does not: that can wait for the submission
+// it is recording. Its pool is noted, and takes the segment when it would go (heir_takes)
 static bool lingers(uintptr_t a, uintptr_t e) {
-    return __builtin_thread_pointer() != atomic_load_explicit(&g_rlc_tp, memory_order_relaxed) && pn_mem_linger_over(a, e);
+    if (!pn_mem_linger_over(a, e)) return false;
+    if (!on_replay_thread()) return true;
+    pthread_mutex_lock(&g_pmu);
+    for (int i = 0; i < g_npool; i++) if (g_pool[i].lazy && g_pool[i].mem < e && a < g_pool[i].mem + g_pool[i].size) g_pool[i].told = 1;
+    pthread_mutex_unlock(&g_pmu);
+    return false;
 }
 static void pool_need(const void *addr, uint64_t len, const char *why, int join) {
     if (!atomic_load_explicit(&g_nlazy, memory_order_relaxed)) return;
@@ -1858,6 +1875,7 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
         seglist l = pe.segs;
         g_pool[k].segs = (seglist){0};
         sl_begin(&work, &l);
+        g_pool[k].held = &l;
         pthread_mutex_unlock(&g_pmu);
         uint64_t plo = pe.mem, phi = pe.mem + pe.size;
         int whole = !(pe.part && pn_mem_pool_part(pe.mem, pe.size, a, e, part_gran(), &plo, &phi));
@@ -1873,10 +1891,11 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
         uint32_t nparts = 0, nspan = 0;
         for (int i = 0; i < g_npool; i++) if (g_pool[i].id == pe.id) {
             pool_ent *p = &g_pool[i]; p->segs = l;
+            p->held = NULL;
             if (whole && (placed || !pe.part)) { g_lazy_bytes -= pe.size - (pe.pbytes < pe.size ? pe.pbytes : pe.size); p->lazy = 0; atomic_fetch_sub(&g_nlazy, 1); }
             else {   // a part, or a whole placement of a pool placed by parts that failed: it stays not wholly placed, what was placed counted
                 uint64_t m = mine < pe.size - p->pbytes ? mine : pe.size - p->pbytes; p->pbytes += m; g_lazy_bytes -= m; p->lazy = 1;
-                if (placed && !whole) parts_mark(p, plo, phi);
+                if (placed && !whole) pn_mem_parts_mark(p->gmap, p->mem, part_gran(), plo, phi);
             }
             if (mine) p->nparts++;
             if (span) { p->nspan++; joinq = join_queue(pe.id, sa, se, why); }
@@ -1892,6 +1911,15 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
             mem_log(pn_mem_format_pool_span(joinq != 0, pe.mem, pe.size, a, e - a, why, nspan, join_cap() != 0, t_msg, sizeof t_msg), t_msg);
         if (lg) placed_line(tot);
     }
+}
+// A segment no pool references any more goes to a pool over it that was told "placed already" (crates/rt-memory pool_heir.rs; told: only if while it lingered). 1 = taken.
+// Caller holds g_pl, g_pmu and g_rw for writing
+static int heir_takes(int k, bool told) {
+    PnPoolTable t = {g_pool, sizeof *g_pool, offsetof(pool_ent, lazy), offsetof(pool_ent, told), g_npool};
+    int i = pn_mem_pool_heir(t, g_hole, g_sg[k].lo, g_sg[k].hi, told);
+    if (i < 0 || !sl_add(g_pool[i].held ? g_pool[i].held : &g_pool[i].segs, g_sg[k].lo)) return 0;
+    g_sg[k].refs = 1;
+    return 1;
 }
 // 1 = a pool the game has not finalized overlaps [lo, hi) (the first found into *mem, *size); takes g_pmu
 static int pool_over(uintptr_t lo, uintptr_t hi, uintptr_t *mem, uint64_t *size) {
@@ -1949,20 +1977,6 @@ static int giveback_queue(segvec *v, uintptr_t lo, uintptr_t hi) {   // 1 = queu
     pthread_cond_signal(&g_gbcv); pthread_mutex_unlock(&g_gbmu);
     return 1;
 }
-// The segments only a leaving pool holds go to a pool over them not (wholly) placed yet: it was told "placed already". Caller holds g_pl and g_pmu. (Not to one being placed: its list is detached)
-static void hand_over(const seglist *l) {
-    for (int j = 0; j < l->n; j++) {
-        int k = sg_find(l->lo[j]);
-        if (k < 0 || g_sg[k].lo != l->lo[j] || g_sg[k].refs > 1) continue;
-        if (atomic_load(&g_nhole) && pn_mem_holes_over(g_hole, g_sg[k].lo, g_sg[k].hi)) continue;   // given back and placed anew: the GPU does not see the hole
-        for (int i = 0; i < g_npool; i++) {
-            pool_ent *p = &g_pool[i];
-            if (p->lazy != 1 || p->mem >= g_sg[k].hi || g_sg[k].lo >= p->mem + p->size) continue;
-            if (sl_add(&p->segs, g_sg[k].lo)) sg_ref_inc(k);
-            break;
-        }
-    }
-}
 void gpb_pool_del(const void *mem, uint64_t size) {   // (the size: a new pool may share its start with the one that ends. Two alike are the same range: either entry goes)
     pool_ent e = {0};
     sl_work work = {0};
@@ -1985,17 +1999,15 @@ void gpb_pool_del(const void *mem, uint64_t size) {   // (the size: a new pool m
     segvec v = {0}; uint64_t t0 = mono_ns();
     // Async: mark the whole pool pending under g_pl until the worker finishes (fb_gone runs after segment entries end).
     pthread_mutex_lock(&g_pl); atomic_fetch_add_explicit(&g_pg.gb_pl_ns, mono_ns() - t0, memory_order_relaxed);
-    pthread_mutex_lock(&g_pmu);
+    pthread_mutex_lock(&g_pmu);   // until the references are gone: a pool that comes later finds what lingers, or nothing
     sl_end(&work);
-    hand_over(&e.segs);
-    pthread_mutex_unlock(&g_pmu);
     int linger_async = 0;
     pthread_rwlock_wrlock(&g_rw);
     atomic_fetch_add(&g_sg_gen, 1);   // (as in linger_sweep)
     uncover(&e.segs, &v, &linger_async);
     int use_async = mem_linger_allowed() && (giveback_async() || (linger_async && MEM_CFG_I32(mem.giveback_async, -1) != 0));
     int job = v.n && use_async && pend_add((uintptr_t)mem, (uintptr_t)mem + e.size);   // (no memory to note the range: given back here)
-    pthread_rwlock_unlock(&g_rw); pthread_mutex_unlock(&g_pl);
+    table_written(); pthread_mutex_unlock(&g_pl);
     if (job && giveback_queue(&v, (uintptr_t)mem, (uintptr_t)mem + e.size)) {
         atomic_fetch_add(&g_give_ns, mono_ns() - t0);
         if (e.size) pn_mem_bounds_remove_range((uint64_t)(uintptr_t)mem, (uint64_t)(uintptr_t)mem + e.size);
@@ -2171,9 +2183,7 @@ static int coalesce_pressure(void) {
 static int contiguous_segs_due(void) {
     if (!coalesce_pressure()) return 0;
     pthread_rwlock_rdlock(&g_rw);
-    int due = 0;
-    for (int i = 0; i < g_nsg - 1; i++)
-        if (g_sg[i].refs > 0 && g_sg[i + 1].refs > 0 && g_sg[i].hi == g_sg[i + 1].lo && !g_sg[i].fd_alias && !g_sg[i + 1].fd_alias && !g_sg[i].shadow && !g_sg[i + 1].shadow) { due = 1; break; }
+    int k0, k1, due = pn_mem_seg_contiguous(sg_table(), UINT64_MAX, 0, &k0, &k1);
     pthread_rwlock_unlock(&g_rw);
     return due;
 }
@@ -2315,19 +2325,7 @@ void vka_mem_join_due(void) {
         pthread_mutex_lock(&g_pl);
         for (int it = 0; it < 32 && g_nsg > 1; it++) {
             int k0 = -1, k1 = -1;
-            for (int i = 0; i < g_nsg - 1; i++) {
-                if (g_sg[i].refs > 0 && g_sg[i + 1].refs > 0 && g_sg[i].hi == g_sg[i + 1].lo && !g_sg[i].fd_alias && !g_sg[i + 1].fd_alias && !g_sg[i].shadow && !g_sg[i + 1].shadow) {
-                    k0 = i; k1 = i + 1;
-                    while (k1 + 1 < g_nsg && g_sg[k1 + 1].refs > 0 && g_sg[k1].hi == g_sg[k1 + 1].lo && !g_sg[k1 + 1].fd_alias && !g_sg[k1 + 1].shadow
-                           && (g_sg[k1 + 1].hi - g_sg[k0].lo) <= join_cap()
-                           && (!V.max_alloc || (g_sg[k1 + 1].hi - g_sg[k0].lo) <= V.max_alloc)
-                           && (k1 + 1 - k0 < 32)) {
-                        k1++;
-                    }
-                    break;
-                }
-            }
-            if (k0 < 0) break;
+            if (!pn_mem_seg_contiguous(sg_table(), join_cap(), V.max_alloc, &k0, &k1)) break;
             uintptr_t clo = g_sg[k0].lo, chi = g_sg[k1].hi; int ccnt = k1 - k0 + 1;
             if (!join(k0, k1)) break;
             static uint64_t n_cjoin;

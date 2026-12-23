@@ -160,3 +160,4 @@ Not run yet: Fill on a screen wider than 16:9, the HUD at 8:7, the menus and the
 - [Write faults made writable page by page split GPU memory past vm.max_map_count](../../peanuts-docs/reference/memory.md#write-faults-made-writable-page-by-page-split-gpu-memory-past-vmmax_map_count-android).
 - [Joining contiguous placed segments holds frames at the same spots](../../peanuts-docs/reference/memory.md#joining-contiguous-placed-segments-holds-frames-at-the-same-spots-android).
 - [Joins for textures grow one segment until a join is refused](../../peanuts-docs/reference/memory.md#joins-for-textures-grow-one-segment-until-a-join-is-refused-android).
+- [Placed memory leaves under a pool that was told it is placed](../../peanuts-docs/reference/memory.md#placed-memory-leaves-under-a-pool-that-was-told-it-is-placed-android).

@@ -62,6 +62,7 @@ pub mod imgfam;
 pub mod lifetime;
 pub mod live_pools;
 pub mod mapbudget;
+pub mod pool_heir;
 pub mod pool_parts;
 pub mod pool_policy;
 pub mod prot_runs;

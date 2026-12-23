@@ -76,14 +76,58 @@ pub unsafe extern "C" fn pn_mem_pool_part(
     true
 }
 
+/// Whether `[a, e)`, cut to the pool, lies in granules that are all placed already. `placed` has a bit for each granule of the
+/// pool, or is null for a pool that is not placed by parts.
+///
+/// # Safety
+/// `placed` must be null or have the bits of a pool of `size` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_parts_placed(
+    placed: *const u64,
+    mem: u64,
+    size: u64,
+    granule: u64,
+    a: u64,
+    e: u64,
+) -> bool {
+    let (from, to) = (a.saturating_sub(mem), e.min(mem + size).saturating_sub(mem));
+    // SAFETY: the caller's contract: the last granule asked for lies in the pool.
+    let is = |k: u64| unsafe { placed.add((k >> 6) as usize).read() } >> (k & 63) & 1 != 0;
+    !placed.is_null() && (to <= from || (from / granule..=(to - 1) / granule).all(is))
+}
+
+/// Notes the granules of `[lo, hi)`, a range of the pool, as placed.
+///
+/// # Safety
+/// As for [`pn_mem_parts_placed`], and nobody else has the bits.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_parts_mark(
+    placed: *mut u64,
+    mem: u64,
+    granule: u64,
+    lo: u64,
+    hi: u64,
+) {
+    if placed.is_null() || hi <= lo {
+        return;
+    }
+    for k in (lo - mem) / granule..=(hi - 1 - mem) / granule {
+        // SAFETY: the caller's contract.
+        unsafe { *placed.add((k >> 6) as usize) |= 1 << (k & 63) };
+    }
+}
+
 /// The caller's segment table (`vka_mem.c` `g_sg`): `n` segments sorted by start and disjoint, `stride` bytes apart. Each
-/// starts with its bounds `[lo, hi)` as two `uint64_t` and has an `int` at `alias_off`, not 0 for an exported-alias segment.
+/// starts with its bounds `[lo, hi)` as two `uint64_t` and has an `int` at `alias_off`, not 0 for an exported-alias segment, an
+/// `int` at `refs_off`, the pools that hold it, and a pointer at `shadow_off`, not null for a shadow buffer's.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PnSegTable {
     pub segs: *const c_void,
     pub stride: usize,
     pub alias_off: usize,
+    pub refs_off: usize,
+    pub shadow_off: usize,
     pub n: i32,
 }
 
@@ -105,6 +149,24 @@ impl PnSegTable {
                 .byte_add(i * self.stride + self.alias_off)
                 .cast::<i32>()
                 != 0
+        }
+    }
+
+    /// Whether it can become one with a neighbour: a pool holds it, and its memory is neither an alias nor a shadow buffer's.
+    ///
+    /// # Safety
+    /// As for [`Self::bounds`].
+    unsafe fn joins(&self, i: usize) -> bool {
+        // SAFETY: the caller's contract.
+        unsafe {
+            let segment = self.segs.byte_add(i * self.stride);
+            let shadow = segment
+                .byte_add(self.shadow_off)
+                .cast::<*const c_void>()
+                .read();
+            segment.byte_add(self.refs_off).cast::<i32>().read() > 0
+                && !self.is_alias(i)
+                && shadow.is_null()
         }
     }
 
@@ -149,6 +211,39 @@ impl PnSegTable {
         }
         Some((first, last))
     }
+}
+
+/// The first segments that lie end to end and can be one: two, and as many after them as fit in `cap` and `max_alloc` (0: any)
+/// bytes, at most 32. False: there are none.
+///
+/// # Safety
+/// `table` must be as [`PnSegTable`] says and not change meanwhile; `k0` and `k1` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_seg_contiguous(
+    table: PnSegTable,
+    cap: u64,
+    max_alloc: u64,
+    k0: *mut i32,
+    k1: *mut i32,
+) -> bool {
+    let n = usize::try_from(table.n).unwrap_or(0);
+    // SAFETY: the caller's contract; `i + 1` is below `n`.
+    let next = |i: usize| unsafe {
+        table.joins(i) && table.joins(i + 1) && table.bounds(i)[1] == table.bounds(i + 1)[0]
+    };
+    let Some(first) = (0..n.saturating_sub(1)).find(|&i| next(i)) else {
+        return false;
+    };
+    // SAFETY: as above.
+    let bytes = |last: usize| unsafe { table.bounds(last)[1] - table.bounds(first)[0] };
+    let fits = |last: usize| bytes(last) <= cap && (max_alloc == 0 || bytes(last) <= max_alloc);
+    let mut last = first + 1;
+    while last + 1 < n && last + 1 - first < 32 && next(last) && fits(last + 1) {
+        last += 1;
+    }
+    // SAFETY: the caller's contract.
+    unsafe { (*k0, *k1) = (first as i32, last as i32) };
+    true
 }
 
 /// The run of placed segments that holds `[a, e)`: their number, from `*k0` to `*k1`. 1: one segment holds it, nothing to
@@ -352,17 +447,17 @@ mod tests {
     struct Seg {
         lo: u64,
         hi: u64,
-        buf: u64,
+        shadow: u64,
         refs: i32,
         alias: i32,
     }
 
     fn seg(lo: u64, hi: u64) -> Seg {
-        let (buf, refs, alias) = (0, 1, 0);
+        let (shadow, refs, alias) = (0, 1, 0);
         Seg {
             lo,
             hi,
-            buf,
+            shadow,
             refs,
             alias,
         }
@@ -373,6 +468,8 @@ mod tests {
             segs: segs.as_ptr().cast(),
             stride: size_of::<Seg>(),
             alias_off: std::mem::offset_of!(Seg, alias),
+            refs_off: std::mem::offset_of!(Seg, refs),
+            shadow_off: std::mem::offset_of!(Seg, shadow),
             n: segs.len() as i32,
         }
     }
@@ -408,6 +505,61 @@ mod tests {
         assert!(!pn_mem_pool_by_parts(SIZE, min, 0));
         assert!(!pn_mem_pool_by_parts(96 * MIB, 64 * MIB, granule));
         assert!(pn_mem_pool_by_parts(128 * MIB, 64 * MIB, granule));
+    }
+
+    #[test]
+    fn the_first_segments_end_to_end_are_joined_up_to_the_cap() {
+        let of = |segs: &[Seg], cap, most| {
+            let (mut k0, mut k1) = (-1, -1);
+            // SAFETY: the table is the slice's.
+            let any = unsafe { pn_mem_seg_contiguous(table(segs), cap, most, &mut k0, &mut k1) };
+            any.then_some((k0, k1))
+        };
+        let segs = [seg(0, 1), seg(2, 4), seg(4, 6), seg(6, 8), seg(8, 10)];
+        assert_eq!(of(&segs, 100, 0), Some((1, 4)));
+        assert_eq!(of(&segs, 6, 0), Some((1, 3)));
+        assert_eq!(of(&segs, 100, 6), Some((1, 3)));
+        assert_eq!(of(&segs, 1, 0), Some((1, 2)), "two at least");
+        assert_eq!(of(&segs[..2], 100, 0), None);
+        assert_eq!(of(&[], 100, 0), None);
+        let with = |change: fn(&mut Seg)| {
+            let mut segs = segs;
+            change(&mut segs[2]);
+            of(&segs, 100, 0)
+        };
+        assert_eq!(with(|s| s.refs = 0), Some((3, 4)), "it only lingers");
+        assert_eq!(with(|s| s.alias = 1), Some((3, 4)));
+        assert_eq!(with(|s| s.shadow = 1), Some((3, 4)));
+        let many: Vec<_> = (0..40).map(|i| seg(i, i + 1)).collect();
+        assert_eq!(of(&many, 100, 0), Some((0, 31)));
+    }
+
+    #[test]
+    fn a_granule_is_placed_once_it_was_marked() {
+        let mut bits = [0u64; 2];
+        // SAFETY: a pool of 100 granules of 16 bytes at 0x1000.
+        unsafe {
+            pn_mem_parts_mark(bits.as_mut_ptr(), 0x1000, 16, 0x1010, 0x1030);
+            pn_mem_parts_mark(
+                bits.as_mut_ptr(),
+                0x1000,
+                16,
+                0x1000 + 16 * 63,
+                0x1000 + 16 * 65,
+            );
+            pn_mem_parts_mark(bits.as_mut_ptr(), 0x1000, 16, 0x1000, 0x1000);
+            pn_mem_parts_mark(std::ptr::null_mut(), 0x1000, 16, 0x1000, 0x1010);
+        }
+        let is = |a, e| {
+            // SAFETY: as above.
+            unsafe { pn_mem_parts_placed(bits.as_ptr(), 0x1000, 1600, 16, a, e) }
+        };
+        assert!(is(0x1010, 0x1030) && is(0x102f, 0x1030) && !is(0x100f, 0x1020));
+        assert!(!is(0x1010, 0x1031) && is(0x1000 + 16 * 63, 0x1000 + 16 * 65));
+        assert!(!is(0x1000 + 1599, u64::MAX), "cut to the pool");
+        assert!(is(0, 0x1000), "nothing of it");
+        // SAFETY: null.
+        assert!(!unsafe { pn_mem_parts_placed(std::ptr::null(), 0x1000, 1600, 16, 0, 0x1000) });
     }
 
     #[test]

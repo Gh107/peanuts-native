@@ -612,6 +612,15 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Found on:** [Kirby and the Forgotten Land](../../games/01004D300C5AE000/README.md#found-on-this-game) on an AYN Thor (Adreno 740), 2026-11-18. Turnip 27.0.0 R2, about 8 minutes before and 2 after: joins 16 → 1 (the one for a command, 32 MiB), `not joined` 2 → 0, draws skipped for memory 0 → 0, lowest fps 15.3 → 30, worst frame 549 → 174 ms. The system driver, with and without the change: the same dark first walk in both (not this change), joins 11 → 1.
 
 
+### Placed memory leaves under a pool that was told it is placed (Android)
+
+- **Symptom:** shots, effects or whole models are invisible, a few seconds after they were there or from the first time on, and the log counts `guest memory that is not placed`: vertex streams that read zeros, storage buffers that are not bound, draws skipped for their index buffer, for the rest of the session and always in the same address range.
+- **Cause:** a pool is placed when the GPU is first given an address in it. Where another pool's segment lies there already, the answer was "placed" and the pool kept no reference, so the segment went with its last holder, or a few seconds after it (a segment lingers, `seg_linger.rs`). Nothing placed the memory again, as the game asks once. Games that make and end many small pools at any 4 KiB page get there quickly, with several pools in one segment.
+- **Fix:** a segment that would leave goes to a live pool over it first (`heir_takes` in `vka_mem.c`, `crates/rt-memory/src/pool_heir.rs`): when its last reference goes, also where a part of it was given back to the system; when it stops lingering; when another pool's placement needs its range. A pool the replay thread asks for is noted for that, as that thread cannot take a segment itself (giving one back waits for the submission it records). The reference goes and is taken under one lock, so that no pool can come in between.
+- **Found on:** [Mario Kart 8 Deluxe](../../games/0100152000022000/README.md) and [Kirby and the Forgotten Land](../../games/01004D300C5AE000/README.md) (4.6 million vertex streams read zeros in one session, on an Adreno 840 with a build before the first part of the fix).
+- **Open:** Kirby has not run on a device with the fix yet; that its missing shots are these draws is taken from the log.
+- **Check:** `tests/test_placed_pools.py`: two game threads, the replay thread and the sweeps take turns at every lock in random orders, and after each turn every address a live pool was asked for has to be placed.
+
 ### Joining contiguous placed segments holds frames at the same spots (Android)
 
 - **Symptom:** (Android) walking the same path stutters at the same places every time: frames of 100-700 ms with almost no GPU time (`GPU 0.3 ms`), `replay recording` of the same length on the replay thread's CPU, 130,000-770,000 minor page faults, and `placed memory coalesced: N contiguous segments joined into one …` lines (the first 16, then every 64th) near them.

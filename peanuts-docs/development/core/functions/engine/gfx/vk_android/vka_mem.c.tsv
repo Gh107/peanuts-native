@@ -7,3 +7,6 @@ function	mtl_pool_add		ba5eb6f58a	gone			replaced by gpb_pool_add in upstream #3
 function	mtl_pool_del		ba5eb6f58a	gone			replaced by gpb_pool_del in upstream #3446
 function	mtl_pool_need		ba5eb6f58a	gone			replaced by gpb_pool_need in upstream #3446
 function	mtl_pool_place		ba5eb6f58a	gone			replaced by gpb_pool_place in upstream #3446
+function	hand_over			moved	crates/rt-memory/src/pool_heir.rs::pn_mem_pool_heir	tests/test_placed_pools.py::PlacedPools.test_what_a_live_pool_was_asked_for_stays_placed	
+function	linger_has_any			gone			replaced by linger_can_go
+function	parts_mark			moved	crates/rt-memory/src/pool_parts.rs::pn_mem_parts_mark	crates/rt-memory/src/pool_parts.rs::a_granule_is_placed_once_it_was_marked	

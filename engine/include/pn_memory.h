@@ -1288,13 +1288,29 @@ typedef struct PnMemMbHist {
 } PnMemMbHist;
 
 /**
+ * The caller's pools (`vka_mem.c` `g_pool`): `n` entries, `stride` bytes apart. Each starts with its start and its size (two
+ * `uint64_t`) and has two `int`s: at `lazy_off`, not 0 while it is not wholly placed (one that is holds all of its segments),
+ * and at `told_off`, not 0 once it was told that memory which only lingers is placed.
+ */
+typedef struct PnPoolTable {
+    const void *pools;
+    size_t stride;
+    size_t lazy_off;
+    size_t told_off;
+    int32_t n;
+} PnPoolTable;
+
+/**
  * The caller's segment table (`vka_mem.c` `g_sg`): `n` segments sorted by start and disjoint, `stride` bytes apart. Each
- * starts with its bounds `[lo, hi)` as two `uint64_t` and has an `int` at `alias_off`, not 0 for an exported-alias segment.
+ * starts with its bounds `[lo, hi)` as two `uint64_t` and has an `int` at `alias_off`, not 0 for an exported-alias segment, an
+ * `int` at `refs_off`, the pools that hold it, and a pointer at `shadow_off`, not null for a shadow buffer's.
  */
 typedef struct PnSegTable {
     const void *segs;
     size_t stride;
     size_t alias_off;
+    size_t refs_off;
+    size_t shadow_off;
     int32_t n;
 } PnSegTable;
 
@@ -3046,6 +3062,20 @@ void pn_mem_mb_hist_add(struct PnMemMbHist *h, const char *ln, size_t len);
 int32_t pn_mem_mb_hist_top(const struct PnMemMbHist *h, int32_t *idx, int32_t k);
 
 /**
+ * The first pool that needs the segment `[lo, hi)`, by its index; -1: none. `told`: only one that was told so while the segment
+ * lingered; any other asks again and finds it lingering. Memory the host gave back (`holes`) is nobody's: a pool that lies
+ * in it alone was not told that it is placed.
+ *
+ * # Safety
+ * `pools` must be as [`PnPoolTable`] says and not change meanwhile; `holes` must be null or valid.
+ */
+int32_t pn_mem_pool_heir(struct PnPoolTable pools,
+                         const struct PnHoles *holes,
+                         uint64_t lo,
+                         uint64_t hi,
+                         bool told);
+
+/**
  * Whether a pool of `size` bytes is placed by parts. `part_min` 0: never. A pool of less than two granules is placed
  * whole: a part would be most of it.
  */
@@ -3067,6 +3097,41 @@ bool pn_mem_pool_part(uint64_t mem,
                       uint64_t granule,
                       uint64_t *lo,
                       uint64_t *hi);
+
+/**
+ * Whether `[a, e)`, cut to the pool, lies in granules that are all placed already. `placed` has a bit for each granule of the
+ * pool, or is null for a pool that is not placed by parts.
+ *
+ * # Safety
+ * `placed` must be null or have the bits of a pool of `size` bytes.
+ */
+bool pn_mem_parts_placed(const uint64_t *placed,
+                         uint64_t mem,
+                         uint64_t size,
+                         uint64_t granule,
+                         uint64_t a,
+                         uint64_t e);
+
+/**
+ * Notes the granules of `[lo, hi)`, a range of the pool, as placed.
+ *
+ * # Safety
+ * As for [`pn_mem_parts_placed`], and nobody else has the bits.
+ */
+void pn_mem_parts_mark(uint64_t *placed, uint64_t mem, uint64_t granule, uint64_t lo, uint64_t hi);
+
+/**
+ * The first segments that lie end to end and can be one: two, and as many after them as fit in `cap` and `max_alloc` (0: any)
+ * bytes, at most 32. False: there are none.
+ *
+ * # Safety
+ * `table` must be as [`PnSegTable`] says and not change meanwhile; `k0` and `k1` must be writable.
+ */
+bool pn_mem_seg_contiguous(struct PnSegTable table,
+                           uint64_t cap,
+                           uint64_t max_alloc,
+                           int32_t *k0,
+                           int32_t *k1);
 
 /**
  * The run of placed segments that holds `[a, e)`: their number, from `*k0` to `*k1`. 1: one segment holds it, nothing to
