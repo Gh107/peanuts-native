@@ -17,7 +17,7 @@ use rt_pso::compile_guard::{
 use rt_pso::prep_guard::{pn_prep_gone, pn_prep_open, pn_prep_skip, pn_prep_slot};
 use rt_pso::turn::OneAtATime;
 use rt_vk_backend::pipeline::compile::{
-    self, PN_COMPILE_BUSY, PN_COMPILE_LEFT_OUT, PN_COMPILE_NOWAIT, pn_compile_busy,
+    self, Entered, PN_COMPILE_BUSY, PN_COMPILE_LEFT_OUT, PN_COMPILE_NOWAIT, pn_compile_busy,
     pn_compile_lock_install, pn_compile_lock_slots,
 };
 
@@ -521,4 +521,27 @@ fn a_second_hang_after_the_first_is_back_has_a_name() {
         out.wait();
         assert_eq!(found, Some(second.join().unwrap()));
     });
+}
+
+/// A thread that panics on the way to the driver goes on: what it makes next is not recorded as the pipeline it had
+/// entered.
+#[test]
+fn a_panic_leaves_the_compile() {
+    let _g = alone();
+    let _base = open_guard();
+    let t = install(false);
+    for answer in [Some(true), None] {
+        let work = || {
+            let whole = Entered::new(PN_COMPILE_PIPELINE, &[6], &[]);
+            let mut within = Entered::new(PN_COMPILE_PIPELINE, &[7], &[]);
+            assert!(whole.answer() >= 0 && within.answer() >= 0);
+            if let Some(done) = answer {
+                within.leave(done);
+            }
+            panic!("in the description");
+        };
+        assert!(std::panic::catch_unwind(work).is_err());
+        make(t.graphics, false);
+        assert_eq!(RECORDED.load(SeqCst), 0);
+    }
 }

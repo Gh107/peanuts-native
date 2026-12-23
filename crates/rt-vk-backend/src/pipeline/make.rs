@@ -6,9 +6,7 @@
 //! waits is the caller's.
 
 use super::cache;
-use super::compile::{
-    self, PN_COMPILE_BUSY, PN_COMPILE_LEFT_OUT, PN_COMPILE_NOWAIT, PN_COMPILE_OFF,
-};
+use super::compile::{self, Entered, PN_COMPILE_BUSY, PN_COMPILE_LEFT_OUT, PN_COMPILE_NOWAIT};
 use super::describe::*;
 use super::driver::{log, red};
 use super::gate::PnVkbGateHost;
@@ -463,9 +461,9 @@ impl Ask {
     }
 }
 
-/// `sh` by [`compile::enter`]'s order, and the part of the key a pipeline is told apart by.
-fn enter(kind: u32, sh: &Shaders, key: &Key) -> i32 {
-    compile::enter(kind, &sh.map(key_of), GraphicsKey::state_bytes(key))
+/// `sh` by [`Entered::new`]'s order, and the part of the key a pipeline is told apart by.
+fn enter(kind: u32, sh: &Shaders, key: &Key) -> Entered {
+    Entered::new(kind, &sh.map(key_of), GraphicsKey::state_bytes(key))
 }
 
 /// The whole, optimized pipeline, with creation feedback for the line of a slow one: whether the cache had it and each
@@ -476,12 +474,12 @@ fn whole(host: &Host, d: &mut Description, ask: Ask, out: &mut Made) {
     static SLOW: Few = Few::new();
     let sh = d.shaders;
     // the same compile as a linked one's twin, whoever asks (a link that failed too)
-    let token = if host.c.parts && !d.mesh {
+    let mut token = if host.c.parts && !d.mesh {
         enter(rt_pso::compile_guard::PN_COMPILE_OPTIMIZED, &sh, d.key)
     } else {
-        PN_COMPILE_OFF
+        Entered::none()
     };
-    if token == PN_COMPILE_LEFT_OUT {
+    if token.answer() == PN_COMPILE_LEFT_OUT {
         return; // (a linked pipeline stays)
     }
     let (mut all, mut each) = (Fed::default(), [Fed::default(); 5]);
@@ -501,7 +499,7 @@ fn whole(host: &Host, d: &mut Description, ask: Ask, out: &mut Made) {
     let build = builds::begin(c"whole graphics pipeline", [pre, fs]);
     let made = host.graphics(cache::handle(), &info);
     super::gate::built(build);
-    compile::leave(token, true);
+    token.leave(true);
     let ns = host.now() - since;
     let frame = ask.place().is_empty();
     {
@@ -610,7 +608,7 @@ fn frame_try(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key) -> Made 
     // (a driver may compile before it answers a cache-only try)
     let mut token = enter(PN_COMPILE_PIPELINE | PN_COMPILE_NOWAIT, &sh, key);
     let since = host.now();
-    let d = match token {
+    let d = match token.answer() {
         PN_COMPILE_LEFT_OUT | PN_COMPILE_BUSY => None, // (queued as any miss)
         _ => {
             let d = Description::new(host, sh, layout, key);
@@ -627,8 +625,7 @@ fn frame_try(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key) -> Made 
         if out.pipeline == 0 && host.links() && !d.mesh && host.links_now() {
             let since = host.now();
             let p = fetched(host, &d);
-            compile::leave(token, p != 0);
-            token = PN_COMPILE_OFF;
+            token.leave(p != 0);
             let ns = host.now() - since;
             let mut s = STATS.lock();
             s.frame_ns += ns;
@@ -645,7 +642,7 @@ fn frame_try(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key) -> Made 
         }
     }
     // (a miss compiled nothing: a suspect stays one)
-    compile::leave(token, out.pipeline != 0);
+    token.leave(out.pipeline != 0);
     out
 }
 
@@ -655,14 +652,14 @@ fn background_try(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key) -> 
     if !host.links() || sh[MESH].is_some() || !host.links_now() {
         return out;
     }
-    let token = enter(PN_COMPILE_PIPELINE, &sh, key);
-    if token == PN_COMPILE_LEFT_OUT {
+    let mut token = enter(PN_COMPILE_PIPELINE, &sh, key);
+    if token.answer() == PN_COMPILE_LEFT_OUT {
         return out;
     }
     let d = Description::new(host, sh, layout, key);
     out.pipeline = d.map_or(0, |d| fetched(host, &d));
     out.linked = out.pipeline != 0;
-    compile::leave(token, out.linked);
+    token.leave(out.linked);
     STATS.lock().graphics += u64::from(out.linked);
     out
 }
@@ -675,12 +672,12 @@ fn made(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask) -> 
     let kind = compile::kind(prewarm, host.links(), mesh);
     let mut token = enter(kind, &sh, key);
     let mut linked_only = ask == Ask::Background;
-    if token == PN_COMPILE_LEFT_OUT && kind != PN_COMPILE_PIPELINE {
+    if token.answer() == PN_COMPILE_LEFT_OUT && kind != PN_COMPILE_PIPELINE {
         // only the whole one crashes the driver: linked from parts, as in the background
         linked_only = true;
         token = enter(PN_COMPILE_PIPELINE, &sh, key);
     }
-    if token == PN_COMPILE_LEFT_OUT {
+    if token.answer() == PN_COMPILE_LEFT_OUT {
         out.left_out = true;
         return out;
     }
@@ -716,7 +713,7 @@ fn made(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask) -> 
             whole(host, &mut d, ask, &mut out);
         }
     }
-    compile::leave(token, true);
+    token.leave(true);
     out
 }
 
@@ -766,8 +763,8 @@ fn compute(
     let state: Vec<u8> = masks.iter().flat_map(|m| m.to_ne_bytes()).collect();
     let nowait = if only_try { PN_COMPILE_NOWAIT } else { 0 };
     let mut since = host.now();
-    let token = compile::enter(PN_COMPILE_COMPUTE | nowait, &[key], &state);
-    if token == PN_COMPILE_LEFT_OUT {
+    let mut token = Entered::new(PN_COMPILE_COMPUTE | nowait, &[key], &state);
+    if token.answer() == PN_COMPILE_LEFT_OUT {
         out.left_out = true;
         return out;
     }
@@ -775,7 +772,7 @@ fn compute(
         let build = builds::begin(c"compute pipeline (cache probe)", [0, 0]);
         out.pipeline = host.compute(cache::handle(), &info).unwrap_or(0);
         super::gate::built(build);
-        compile::leave(token, out.pipeline != 0);
+        token.leave(out.pipeline != 0);
         STATS.tried(out.pipeline != 0, host.now() - since, false);
         return out;
     }
@@ -796,7 +793,7 @@ fn compute(
         super::gate::built(build);
         made
     };
-    compile::leave(token, true);
+    token.leave(true);
     let ns = host.now() - since;
     let frame = ask == Ask::Frame;
     {
@@ -902,17 +899,17 @@ pub unsafe extern "C" fn pn_vkb_prepare_parts(
     let (sh, layout, key) = unsafe { (shaders(sh), &*layout, &*key.cast::<Key>()) };
     let Some(host) = HOST.get() else { return false };
     catch_unwind(AssertUnwindSafe(|| {
-        let token = if guarded {
+        let mut token = if guarded {
             enter(PN_COMPILE_PARTS, &sh, key)
         } else {
-            PN_COMPILE_OFF
+            Entered::none()
         };
-        if token == PN_COMPILE_LEFT_OUT {
+        if token.answer() == PN_COMPILE_LEFT_OUT {
             return false;
         }
         let d = Description::new(host, sh, layout, key);
         let made = d.is_some_and(|d| PARTS.link(host, &d, How::Prepare) != 0);
-        compile::leave(token, true);
+        token.leave(true);
         made
     }))
     .unwrap_or(false)

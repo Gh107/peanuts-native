@@ -325,3 +325,33 @@ pub fn leave(token: c_int, done: bool) {
         }
     }
 }
+
+/// [`enter`] until [`Entered::leave`], or until it is dropped: a panic on the way to the driver leaves the thread, which
+/// goes on, with no compile that later calls would be recorded as. A suspect stays one then.
+pub struct Entered(c_int);
+
+impl Entered {
+    pub fn new(kind: u32, shaders: &[u64], state: &[u8]) -> Self {
+        Self(enter(kind, shaders, state))
+    }
+
+    /// Nothing to record.
+    pub fn none() -> Self {
+        Self(PN_COMPILE_OFF)
+    }
+
+    pub fn answer(&self) -> c_int {
+        self.0
+    }
+
+    /// [`leave`], the first time.
+    pub fn leave(&mut self, done: bool) {
+        leave(std::mem::replace(&mut self.0, PN_COMPILE_OFF), done);
+    }
+}
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        self.leave(false);
+    }
+}
