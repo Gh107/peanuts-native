@@ -1,0 +1,9 @@
+kind	name	function	commit	fate	where	test	why
+function	ax			moved	crates/rt-scheduler/src/pads.rs::merge	crates/rt-scheduler/src/pads.rs::an_axis_comes_from_the_source_that_deflects_it_most	
+function	id_bit			moved	crates/rt-scheduler/src/pads.rs::id_bit	crates/rt-scheduler/src/pads.rs::the_supported_ids_as_a_mask	
+function	merged_players			moved	crates/rt-scheduler/src/pads.rs::sources	crates/rt-scheduler/src/pads.rs::a_one_player_game_reads_every_controller_as_player_1	
+function	one_player			moved	crates/rt-scheduler/src/pads.rs::one_player	crates/rt-scheduler/src/pads.rs::a_one_player_game_reads_every_controller_as_player_1	
+function	pick			moved	crates/rt-scheduler/src/pads.rs::merge	crates/rt-scheduler/src/pads.rs::an_axis_comes_from_the_source_that_deflects_it_most	
+function	player_of			moved	crates/rt-scheduler/src/pads.rs::on	crates/rt-scheduler/src/pads.rs::player_1_moves_with_the_operation_mode	
+function	style_for_player			moved	crates/rt-scheduler/src/pads.rs::on	crates/rt-scheduler/src/pads.rs::no_style_before_the_game_has_set_its_own	
+function	unsupported_players			moved	crates/rt-scheduler/src/pads.rs::unsupported	crates/rt-scheduler/src/pads.rs::a_fifth_controller_is_not_used_in_a_four_player_game	

@@ -6,7 +6,7 @@
 // Vibration follows the player assignments through hle_haptics.c. Mouse and keyboard: not connected; the controller applet reports the connected players with player 1 selected.
 #include "hle.h"
 #include "../include/pn_rt_env.h"
-#include "../include/pn_scheduler.h"   // DM_VK_LATENCY
+#include "../include/pn_scheduler.h"   // DM_VK_LATENCY; pn_sched_pad_*: who is on which npad (crates/rt-scheduler/src/pads.rs)
 #include "hle_haptics.h"
 #include "front.h"
 #include <stdatomic.h>
@@ -18,8 +18,7 @@
 enum { NPAD_NO1 = 0, NPAD_HANDHELD = 0x20 };
 enum { STYLE_FULLKEY = 1u << 0, STYLE_HANDHELD = 1u << 1, STYLE_JOYDUAL = 1u << 2, STYLE_JOYLEFT = 1u << 3, STYLE_JOYRIGHT = 1u << 4 };
 enum { ATTR_CONNECTED = 1u << 0, ATTR_WIRED = 1u << 1, ATTR_LEFT_CONN = 1u << 2, ATTR_LEFT_WIRED = 1u << 3, ATTR_RIGHT_CONN = 1u << 4, ATTR_RIGHT_WIRED = 1u << 5 };
-// Stick direction pseudo-buttons (NpadButton 16..23): derived from the stick values, threshold about half travel
-enum { STICK_THRESH = 0x4000 };
+_Static_assert(DM_PLAYERS == PN_PAD_PLAYERS, "the players of pads.rs");
 
 // nn::hid::NpadFullKeyState / Handheld / JoyDual / JoyLeft / JoyRight share one layout (0x28)
 typedef struct { int64_t sampling; uint64_t buttons; int32_t lx, ly, rx, ry; uint32_t attributes, _pad; } NpadState;
@@ -300,26 +299,20 @@ static void ctl_start(void) {
     pthread_t th; if (!pthread_create(&th, NULL, ctl_main, strdup(e))) { pthread_detach(th); LOG("DM_CTL: reading key presses and screenshot requests from %s", e); }
 }
 
-static uint32_t connected_id(void) { return dm_opmode() == 0 ? NPAD_HANDHELD : NPAD_NO1; }
+static uint32_t connected_id(void) { return pn_sched_pad_npad(dm_opmode() == 0, 0); }
 uint32_t hle_hid_connected_npad(void) { return connected_id(); }   // nfp's NFC device sits on player 1's controller (hle_sdk16.c)
-// Player n is on No n in handheld mode too, where No1 stays empty: games take Handheld and No1 both for player 1, so a second controller on No1 would act as player 1 again
-uint32_t dm_player_npad(int p) { return p <= 0 ? connected_id() : (uint32_t)p; }
+uint32_t dm_player_npad(int p) { return pn_sched_pad_npad(dm_opmode() == 0, p); }
 // The players with a controller (bit p = player p + 1, from the front end's dm_pad_players; player 1 always) and the npads the game supports (bit id for No1..No8, bit 8
 // Handheld, bit 9 Other: all of them until SetSupportedNpadIdType, as the hid service starts)
 static _Atomic uint32_t g_players = 1, g_ids_supported = 0x3ff;
-static uint32_t id_bit(uint32_t id) { return id < DM_PLAYERS ? 1u << id : id == NPAD_HANDHELD ? 1u << 8 : id == 0x10 ? 1u << 9 : 0; }
-static int reported(int p) { return p == 0 || (atomic_load(&g_players) >> p & 1 && atomic_load(&g_ids_supported) & id_bit((uint32_t)p)); }
-// Players with a controller whose npad the game does not support. A one-player game (no npad past No1 supported) gets them as player 1, so any controller plays it; in a game for
-// fewer players than are connected (a fifth controller in a four-player game) they are not used, as on the Switch, where the system does not connect them
-static uint32_t unsupported_players(void) {
-    uint32_t m = 0; for (int p = 1; p < DM_PLAYERS; p++) if (atomic_load(&g_players) >> p & 1 && !reported(p)) m |= 1u << p;
-    return m;
+// who the game is told of, and the players p is read from
+static uint32_t reported(void) {
+    uint32_t players = atomic_load(&g_players);
+    return pn_sched_pad_reported(players, atomic_load(&g_ids_supported));
 }
-static int one_player(void) { return !(atomic_load(&g_ids_supported) & ((1u << DM_PLAYERS) - 2)); }
-static uint32_t merged_players(void) { return one_player() ? unsupported_players() : 0; }
-static int player_of(uint32_t id) {   // the reported player on npad id; -1 when none
-    if (id == connected_id()) return 0;
-    return id > 0 && id < DM_PLAYERS && reported((int)id) ? (int)id : -1;
+static uint32_t player_sources(int p) {
+    uint32_t players = atomic_load(&g_players);
+    return pn_sched_pad_sources(players, atomic_load(&g_ids_supported), p);
 }
 // no npad has a style until the game has set its supported styles (SetSupportedNpadStyleSet), as the hid service keeps an application's npads empty until
 // then. Pokemon Sword asks for No1's style between InitializeNpad and that call (main+0x65adb4 -> main+0x65af30): with a style there it made its four vibration
@@ -328,10 +321,14 @@ static int player_of(uint32_t id) {   // the reported player on npad id; -1 when
 // (styles_now), so no game is left without input.
 static _Atomic int g_styles_set;
 static int styles_set(void) { return atomic_load(&g_styles_set); }
-static uint32_t style_for_player(uint32_t id, int p) { return p < 0 || !styles_set() ? 0 : id == NPAD_HANDHELD ? STYLE_HANDHELD : STYLE_FULLKEY; }   // styles_set
-static uint32_t style_of(uint32_t id) { return style_for_player(id, player_of(id)); }
-static int32_t ax(uint64_t v, int i) { return (int16_t)(v >> (16 * i)); }
-static int32_t pick(int32_t a, int32_t b) { return (a < 0 ? -a : a) >= (b < 0 ? -b : b) ? a : b; }   // whichever of two sources is deflected more
+static PnPad pad_on(uint32_t id) {   // the reported player on npad id, its style and the players it is read from, all of one look at the state
+    PnPads s = {.handheld = dm_opmode() == 0};
+    s.players = atomic_load(&g_players);
+    s.ids = atomic_load(&g_ids_supported);
+    s.styles_set = styles_set();
+    return pn_sched_pad_on(s, id);
+}
+static uint32_t style_of(uint32_t id) { return pad_on(id).style; }
 
 // Style update events bound per npad (BindNpadStyleSetUpdateEvent, No1..No8 by id): signalled when a player's controller comes or goes, as the hid
 // service does. The front end reports from its own thread, where an event cannot be bound, so only a bound one is signalled (one the game destroyed is not bound any more)
@@ -356,7 +353,8 @@ static void styles_now(const char *why) {
     if (style_of(NPAD_HANDHELD)) style_changed(NPAD_HANDHELD);
 }
 static void note_merged(void) {   // logs the players whose npad the game does not support, when that changes
-    static _Atomic uint32_t last; uint32_t m = unsupported_players(), one = (uint32_t)one_player();
+    static _Atomic uint32_t last; uint32_t players = atomic_load(&g_players), ids = atomic_load(&g_ids_supported);
+    uint32_t m = players & ~pn_sched_pad_reported(players, ids), one = pn_sched_pad_sources(players, ids, 0) != 1;   // one: they feed player 1
     if (atomic_exchange(&last, m | one << 31) == (m | one << 31)) return;
     for (int p = 1; p < DM_PLAYERS; p++) if (m >> p & 1) {
         if (one) LOG("hid: player %d's controller feeds player 1: the game supports one player (no npad %d)", p + 1, p);
@@ -373,7 +371,7 @@ static void players_apply(void) {
     uint32_t old = atomic_exchange(&g_players, mask);
     for (int p = 1; p < DM_PLAYERS; p++) if ((old ^ mask) >> p & 1) {
         if (!(mask >> p & 1)) dm_pad_set_player(p, 0, 0, 0, 0, 0);   // a controller that went away leaves nothing pressed
-        if (atomic_load(&g_ids_supported) & id_bit((uint32_t)p)) style_changed((uint32_t)p);
+        if (atomic_load(&g_ids_supported) >> p & 1) style_changed((uint32_t)p);
     }
     note_merged();
 }
@@ -393,11 +391,7 @@ static void players_script(int p, char *keys) {
 // The players the game reads (bit p: player p + 1's npad is supported; all of them in a one-player game, where further controllers feed player 1), for the front end's
 // pad_slot_fill. The front end's callback moves its controllers on players the game does not read to free ones it reads: when the supported npads change and when the
 // controller applet opens (on a Switch the applet is where controllers are assigned to players)
-uint32_t dm_pad_usable(void) {
-    if (one_player()) return (1u << DM_PLAYERS) - 1;
-    uint32_t m = 1; for (int p = 1; p < DM_PLAYERS; p++) if (atomic_load(&g_ids_supported) & id_bit((uint32_t)p)) m |= 1u << p;
-    return m;
-}
+uint32_t dm_pad_usable(void) { return pn_sched_pad_usable(atomic_load(&g_ids_supported)); }
 static void (*_Atomic g_usable_fn)(void);
 void dm_pad_usable_callback(void (*fn)(void)) { atomic_store(&g_usable_fn, fn); }
 static void usable_changed(void) { void (*fn)(void) = atomic_load(&g_usable_fn); if (fn) fn(); }
@@ -510,36 +504,28 @@ static void fill(NpadState *s, uint32_t id, uint32_t style) {
     styles_now("[RED] the game reads a controller's state without having set its supported styles");   // a no-op once they are set
     memset(s, 0, sizeof *s);
     s->sampling = atomic_fetch_add(&g_sampling, 1) + 1;
-    int pl = player_of(id);
-    if (!(style_for_player(id, pl) & style)) return;   // no controller of this id / style: attributes = 0
+    PnPad pad = pad_on(id); int pl = pad.player;
+    if (!(pad.style & style)) return;   // no controller of this id / style: attributes = 0
     // Player 1: keyboard / touch, script, its controller and the players merged into it; another player: its own controller path
-    uint32_t src = pl ? 1u << pl : 1u | merged_players();
+    uint32_t src = pad.sources, n = 0;
     if (PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_poll(src, now_ns()), (void)0);
-    uint64_t b = 0; int32_t a[4] = {0};
+    uint64_t b = 0, axes[DM_PLAYERS + 3];   // axes: the sources' sticks, in the order they were joined
     if (!pl) {
         keys_sync();   // DM_KEYS frame steps due in this frame, before the read
         b = atomic_load(&g_btn) | atomic_exchange(&g_latch, 0) | atomic_load(&g_cp_btn) | atomic_exchange(&g_cp_latch, 0);   // and the companion's pad
-        uint64_t k = atomic_load(&g_axes), cp = atomic_load(&g_cp_axes); for (int i = 0; i < 4; i++) a[i] = pick(ax(k, i), ax(cp, i));
+        axes[n++] = atomic_load(&g_axes); axes[n++] = atomic_load(&g_cp_axes);
     }
     for (int p = 0; p < DM_PLAYERS; p++) if (src >> p & 1) {
         b |= atomic_load(&g_pad_btn[p]) | atomic_exchange(&g_pad_latch[p], 0);
-        uint64_t v = atomic_load(&g_pad_axes[p]); for (int i = 0; i < 4; i++) a[i] = pick(a[i], ax(v, i));
+        axes[n++] = atomic_load(&g_pad_axes[p]);
     }
     if (!pl) {   // the physical sources so far (DM_REC records them, DM_BTN_SHAKE only from player 1's own controller and the keyboard, as shake_note), then the scripted path
-        if (atomic_load_explicit(&g_rec_on, memory_order_relaxed)) rec_read((b & 0xffffull) | ((atomic_load(&g_btn) | atomic_load(&g_pad_btn[0])) & DM_BTN_SHAKE), a);
+        if (atomic_load_explicit(&g_rec_on, memory_order_relaxed)) rec_read((b & 0xffffull) | ((atomic_load(&g_btn) | atomic_load(&g_pad_btn[0])) & DM_BTN_SHAKE), pn_sched_pad_merge(b, axes, n).axes);
         b |= atomic_load(&g_sc_btn) | atomic_exchange(&g_sc_latch, 0);
-        uint64_t c = atomic_load(&g_sc_axes); for (int i = 0; i < 4; i++) a[i] = pick(a[i], ax(c, i));
+        axes[n++] = atomic_load(&g_sc_axes);
     }
-    s->lx = a[0]; s->ly = a[1]; s->rx = a[2]; s->ry = a[3];
-    b &= 0xffffull;
-    if (s->lx < -STICK_THRESH) b |= 1u << 16;
-    if (s->ly > STICK_THRESH) b |= 1u << 17;
-    if (s->lx > STICK_THRESH) b |= 1u << 18;
-    if (s->ly < -STICK_THRESH) b |= 1u << 19;
-    if (s->rx < -STICK_THRESH) b |= 1u << 20;
-    if (s->ry > STICK_THRESH) b |= 1u << 21;
-    if (s->rx > STICK_THRESH) b |= 1u << 22;
-    if (s->ry < -STICK_THRESH) b |= 1u << 23;
+    PnPadRead r = pn_sched_pad_merge(b, axes, n);
+    b = r.buttons; s->lx = r.axes[0]; s->ly = r.axes[1]; s->rx = r.axes[2]; s->ry = r.axes[3];
     // the companion's pad gate (dm_pad_gate, below fill): while the second screen has the controller's focus the game reads a neutral pad
     { void (*gate)(int, uint64_t *, int32_t *) = atomic_load_explicit(&dm_pad_gate, memory_order_acquire);
       if (gate) { int32_t g[4] = {s->lx, s->ly, s->rx, s->ry}; gate(id == NPAD_HANDHELD ? 8 : (int)id, &b, g); s->lx = g[0]; s->ly = g[1]; s->rx = g[2]; s->ry = g[3]; } }
@@ -555,22 +541,13 @@ static void fill(NpadState *s, uint32_t id, uint32_t style) {
 // The gate runs on the game's reading threads and must not block; the pointer is set once (an atomic store) and stays
 void (*_Atomic dm_pad_gate)(int slot, uint64_t *buttons, int32_t axes[4]);
 void dm_pad_raw(uint32_t *npad, uint64_t *buttons, int32_t axes[4]) {
-    uint32_t src = 1u | merged_players(); uint64_t b = atomic_load(&g_btn) | atomic_load(&g_sc_btn) | atomic_load(&g_cp_btn); int32_t a[4];
-    uint64_t k = atomic_load(&g_axes), c = atomic_load(&g_sc_axes), cp = atomic_load(&g_cp_axes);
-    for (int i = 0; i < 4; i++) a[i] = pick(pick(ax(k, i), ax(c, i)), ax(cp, i));
-    for (int p = 0; p < DM_PLAYERS; p++) if (src >> p & 1) { b |= atomic_load(&g_pad_btn[p]); uint64_t v = atomic_load(&g_pad_axes[p]); for (int i = 0; i < 4; i++) a[i] = pick(a[i], ax(v, i)); }
-    b &= 0xffffull;
-    if (a[0] < -STICK_THRESH) b |= 1u << 16;
-    if (a[1] > STICK_THRESH) b |= 1u << 17;
-    if (a[0] > STICK_THRESH) b |= 1u << 18;
-    if (a[1] < -STICK_THRESH) b |= 1u << 19;
-    if (a[2] < -STICK_THRESH) b |= 1u << 20;
-    if (a[3] > STICK_THRESH) b |= 1u << 21;
-    if (a[2] > STICK_THRESH) b |= 1u << 22;
-    if (a[3] < -STICK_THRESH) b |= 1u << 23;
+    uint32_t src = player_sources(0), n = 0; uint64_t b = atomic_load(&g_btn) | atomic_load(&g_sc_btn) | atomic_load(&g_cp_btn), v[DM_PLAYERS + 3];
+    v[n++] = atomic_load(&g_axes); v[n++] = atomic_load(&g_sc_axes); v[n++] = atomic_load(&g_cp_axes);
+    for (int p = 0; p < DM_PLAYERS; p++) if (src >> p & 1) { b |= atomic_load(&g_pad_btn[p]); v[n++] = atomic_load(&g_pad_axes[p]); }
+    PnPadRead r = pn_sched_pad_merge(b, v, n);
     if (npad) *npad = connected_id();
-    if (buttons) *buttons = styles_set() ? b : 0;
-    if (axes) for (int i = 0; i < 4; i++) axes[i] = styles_set() ? a[i] : 0;
+    if (buttons) *buttons = styles_set() ? r.buttons : 0;
+    if (axes) for (int i = 0; i < 4; i++) axes[i] = styles_set() ? r.axes[i] : 0;
 }
 
 // The cheat VM's key mask (hle_cheats.c "all keys of the mask held"): the OR of every player's controller buttons
@@ -580,23 +557,10 @@ void dm_pad_raw(uint32_t *npad, uint64_t *buttons, int32_t axes[4]) {
 // the buttons 0..15 in NpadButton order and the sticks' directions 16..23; SL / SR (bits 24 / 25) can never fire, no
 // input source of this host reports them
 uint64_t dm_cheats_keys(void) {
-    uint64_t b = 0; int32_t a[4] = {0};
-    b |= atomic_load(&g_btn) | atomic_load(&g_cp_btn);
-    for (int p = 0; p < DM_PLAYERS; p++) {
-        b |= atomic_load(&g_pad_btn[p]);
-        uint64_t v = atomic_load(&g_pad_axes[p]); for (int i = 0; i < 4; i++) a[i] = pick(a[i], ax(v, i));
-    }
-    uint64_t k = atomic_load(&g_axes), cp = atomic_load(&g_cp_axes); for (int i = 0; i < 4; i++) a[i] = pick(pick(a[i], ax(k, i)), ax(cp, i));
-    b &= 0xffffull;
-    if (a[0] < -STICK_THRESH) b |= 1u << 16;
-    if (a[1] > STICK_THRESH) b |= 1u << 17;
-    if (a[0] > STICK_THRESH) b |= 1u << 18;
-    if (a[1] < -STICK_THRESH) b |= 1u << 19;
-    if (a[2] < -STICK_THRESH) b |= 1u << 20;
-    if (a[3] > STICK_THRESH) b |= 1u << 21;
-    if (a[2] > STICK_THRESH) b |= 1u << 22;
-    if (a[3] < -STICK_THRESH) b |= 1u << 23;
-    return b;
+    uint64_t b = atomic_load(&g_btn) | atomic_load(&g_cp_btn), axes[DM_PLAYERS + 2];
+    for (int p = 0; p < DM_PLAYERS; p++) { b |= atomic_load(&g_pad_btn[p]); axes[p] = atomic_load(&g_pad_axes[p]); }
+    axes[DM_PLAYERS] = atomic_load(&g_axes); axes[DM_PLAYERS + 1] = atomic_load(&g_cp_axes);
+    return pn_sched_pad_merge(b, axes, DM_PLAYERS + 2).buttons;
 }
 // GetNpadStates(out, n, id): newest first, n entries: the current state repeated with consecutive sampling numbers. The host keeps no history, but on hardware the
 // 16-entry history is always full, and games read all of it whatever count comes back: Super Mario Odyssey (main+0x93fc20) polls every controller slot each frame, which advances
@@ -610,15 +574,14 @@ static int states(NpadState *out, int n, uint32_t id, uint32_t style) {
 }
 
 HLE_FORCE("_ZN2nn3hid14InitializeNpadEv", "connect to the hid service; the host takes input from the front-end state", void, h_hid_InitNpad, void) {}
-// Supported npad ids: players 2..8 are reported only on supported npads; a one-player game ({No1, Handheld}) gets every controller as player 1 (merged_players); a four-player
+// Supported npad ids: players 2..8 are reported only on supported npads; a one-player game ({No1, Handheld}) gets every controller as player 1 (pads.rs); a four-player
 // game ({No1..No4, Handheld}) gets players 1..4, and a fifth controller is not used
 HLE_FORCE("_ZN2nn3hid22SetSupportedNpadIdTypeEPKjm", "supported controller ids; the host records them and reports further players only on supported ids", void, h_hid_SetIds, const uint32_t *ids, uint64_t n) {
-    uint32_t m = 0; for (uint64_t i = 0; ids && i < n; i++) m |= id_bit(ids[i]);
-    uint32_t was = 0; for (int p = 1; p < DM_PLAYERS; p++) was |= (uint32_t)reported(p) << p;
+    uint32_t m = pn_sched_pad_ids(ids, n), was = reported();
     if (atomic_exchange(&g_ids_supported, m) == m) return;
     for (int p = 0; p < DM_PLAYERS; p++) dm_haptics_clear(p);
     LOG("hid supported controller ids %#x (bit n: No n+1, bit 8 Handheld, bit 9 Other)", m);
-    for (int p = 1; p < DM_PLAYERS; p++) if ((uint32_t)reported(p) != (was >> p & 1)) style_changed((uint32_t)p);
+    for (int p = 1; p < DM_PLAYERS; p++) if ((reported() ^ was) >> p & 1) style_changed((uint32_t)p);
     note_merged();
     usable_changed();   // controllers on players the game no longer reads move to free ones it reads
 }
@@ -639,7 +602,7 @@ HLE_FORCE("_ZN2nn3hid13GetNpadStatesEPNS0_17NpadJoyRightStateEiRKj", "right Joy-
 // controller, so neither drove what the game expected. The player of an npad: player 1 on the connected one (Handheld in handheld mode, else No1), player n on No n
 static void (*_Atomic g_assign_fn)(int op, int a, int b);
 void dm_pad_assign_callback(void (*fn)(int op, int a, int b)) { atomic_store(&g_assign_fn, fn); }
-static int player_of_npad(uint32_t id) { return id == connected_id() ? 0 : id > 0 && id < DM_PLAYERS ? (int)id : -1; }
+static int player_of_npad(uint32_t id) { return pn_sched_pad_player(dm_opmode() == 0, id); }
 HLE_FORCE("_ZN2nn3hid14DisconnectNpadERKj", "disconnect a controller: the front end lets its controller go until it presses again", void, h_hid_Disconnect, const uint32_t *id) {
     int p = id ? player_of_npad(*id) : -1;
     // the Handheld npad is the console's own controls, which a console does not disconnect (its Disconnect Controllers setting leaves the
@@ -689,7 +652,7 @@ static Result ctrl_support(int32_t *info, const int8_t *arg) {
     // as they are when they are enough; too few, and the join screen opens as ever
     if (atomic_exchange(&g_mode_changed, 0) && now_ns() - atomic_load(&g_mode_change_ns) < MODE_APPLET_NS) {
         usable_changed();
-        int have = 0, lim = a.single ? 1 : a.max; for (int p = 0; p < DM_PLAYERS; p++) have += reported(p);
+        int have = __builtin_popcount(reported()), lim = a.single ? 1 : a.max;
         if (have >= a.min && have >= 1) {
             if (lim > 0 && have > lim) have = lim;
             LOG("hid controller applet: %d to %d players wanted right after an operation mode change: answered with the %d connected, no join screen", a.min, lim, have);
@@ -714,7 +677,7 @@ static Result ctrl_support(int32_t *info, const int8_t *arg) {
         return r == 1 ? RES_OK : RES_CTRL_CANCELED;
     }
     usable_changed();   // as the applet assigns them: a controller on a player the game does not read takes a free one it reads before the count
-    int count = 0; for (int p = 0; p < DM_PLAYERS; p++) count += reported(p);
+    int count = __builtin_popcount(reported());
     int canceled = arg && arg[0] > count;
     if (arg) LOG("hid controller applet: %d to %d players wanted, %d connected%s", arg[0], arg[1], count, canceled ? ": too few, closed as the player would (canceled)" : "");
     if (arg && arg[1] > 0 && count > arg[1]) count = arg[1];
@@ -809,7 +772,7 @@ static int motion_live(int p, motion_state *out) {
     pthread_once(&g_motion_once, motion_env);
     if (!p && g_phone_mode > 0) return motion_copy(&g_phone_motion, out) != 0;
     // Match the button path: in a one-player game, a controller in another slot also drives player 1.
-    uint32_t src = p ? 1u << p : 1u | merged_players(); uint64_t newest = 0;
+    uint32_t src = player_sources(p); uint64_t newest = 0;
     for (int i = 0; i < DM_PLAYERS; i++) if (src >> i & 1) {
         motion_state st; uint64_t t = motion_copy(&g_motion[i], &st);
         if (!t) t = motion_copy(&g_hid_motion[i], &st);
@@ -841,7 +804,7 @@ static int motion_live_hist(int p, motion_state *out, int n) {
     if (p < 0 || p >= DM_PLAYERS || n <= 0) return 0;
     pthread_once(&g_motion_once, motion_env);
     if (!p && g_phone_mode > 0) return motion_hist(&g_phone_motion, out, n);
-    uint32_t src = p ? 1u << p : 1u | merged_players(); uint64_t newest = 0; live_motion *best = NULL;
+    uint32_t src = player_sources(p); uint64_t newest = 0; live_motion *best = NULL;
     for (int i = 0; i < DM_PLAYERS; i++) if (src >> i & 1) {
         motion_state st; live_motion *m = &g_motion[i]; uint64_t t = motion_copy(m, &st);
         if (!t) { m = &g_hid_motion[i]; t = motion_copy(m, &st); }
@@ -882,7 +845,7 @@ static int six_states(SixAxisState *out, int n, uint32_t h) {
     if (PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_poll(0, now_ns()), (void)0);
     if (!six_connected(h)) { memset(out, 0, sizeof *out * (size_t)n); return 0; }
     int64_t samp = (int64_t)(guest_ns() / SIX_PERIOD_NS);
-    int pl = player_of(h >> 8 & 0xff), shakes = pl == 0;
+    int pl = pad_on(h >> 8 & 0xff).player, shakes = pl == 0;
     motion_state ms;
     if (motion_live(pl, &ms)) {
         enum { HN = 40 }; motion_state hs[HN]; int hn = n > 1 ? motion_live_hist(pl, hs, n < HN ? n : HN) : 0;   // each entry is the sample of its time (motion_live_hist), not the newest
@@ -937,9 +900,9 @@ HLE_FORCE("_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_1
 static uint32_t vib_targets(uint32_t h) {
     unsigned type = h & 0xff, id = h >> 8 & 0xff, motor = h >> 16 & 0xff;
     if (h >> 24 || motor > 1 || (type != 3 && type != 4)) return 0;
-    int p = player_of(id);
-    if (style_for_player(id, p) != (1u << (type - 3))) return 0;
-    return dm_haptics_available() & (p == 0 ? 1u | merged_players() : 1u << p);
+    PnPad pad = pad_on(id);
+    if (pad.style != (1u << (type - 3))) return 0;
+    return dm_haptics_available() & pad.sources;
 }
 static void vib_send(const uint32_t *handles, const dm_vibration *values, int n) {
     if (!handles || !values || n <= 0) return;
@@ -1084,7 +1047,7 @@ HLE_FORCE("_ZN2nn3hid16GetGestureStatesEPNS0_12GestureStateEi", "gesture states,
 HLE_FORCE("_ZN2nn3hid17StopSixAxisSensorERKNS0_19SixAxisSensorHandleE", "six-axis sensor; always sampling on the host", void, h_hid_SixStop, const uint32_t *h) { (void)h; }
 HLE_FORCE("_ZN2nn3hid21GetSixAxisSensorStateEPNS0_18SixAxisSensorStateERKNS0_19SixAxisSensorHandleE", "six-axis sensor current state", void, h_hid_SixState, SixAxisState *s, const uint32_t *h) { six_states(s, 1, *h); }
 HLE_FORCE("_ZN2nn3hid21IsSixAxisSensorAtRestERKNS0_19SixAxisSensorHandleE", "six-axis sensor at rest: yes unless player 1's is shaking or a live controller is turning", unsigned, h_hid_SixRest, const uint32_t *h) {
-    int pl = player_of(*h >> 8 & 0xff); motion_state ms;
+    int pl = pad_on(*h >> 8 & 0xff).player; motion_state ms;
     if (motion_live(pl, &ms)) return fabsf(ms.gyro[0]) + fabsf(ms.gyro[1]) + fabsf(ms.gyro[2]) < 0.01f && !(pl == 0 && shaking(guest_ns()));
     return pl != 0 || !shaking(guest_ns());
 }
