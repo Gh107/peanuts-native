@@ -6,6 +6,7 @@ every layout and pipeline asked of the driver with all it was made from, every a
 Built and run as rt-pso/tests/c_shader/generate.py says, with the same options, and:
 
   generate.py --at-once LIB   exit 1 if today's threads, all running at once, hang or leave a pipeline unmade
+  generate.py --hangs LIB     exit 1 if the preparing step does not end where the driver hangs in some compiles for good
   generate.py --careful LIB   exit 1 if a game whose driver ends it in some pipelines does not come to run with careful ones in their place"""
 import os
 import re
@@ -19,11 +20,21 @@ sys.path.insert(0, str(SHADERS))
 from generate import ROOT, VKA, main, run  # noqa: E402
 from library import changed  # noqa: E402
 
+# What the old C is given, or the preparing step would never end: a thread held back when the last program was taken went on waiting, and one given up in the
+# driver kept its turn from the others
+HELD = '(me >= tgt || (atomic_load(&g_pp_actions) & PN_PREP_ACT_THROTTLE_WAIT))'
+MORE = ' + ({ int n = 0; for (int g = 0; g < %s; g++) n += pn_prep_gone(g); n; })'
+ENDS = {f'if {HELD}': f'if ({HELD} && atomic_load(&g_pp_next) < g_pp_total)', 'int tgt = atomic_load(&g_pp_target_threads);': f'int tgt = atomic_load(&g_pp_target_threads){MORE % "me"};',
+        'i < atomic_load(&g_pp_target_threads)': f'i < atomic_load(&g_pp_target_threads){MORE % "i"}', 'i < cur_target': f'i < cur_target{MORE % "i"}'}
 STATIC = re.compile(r'^(?:static|typedef)\b[^;={(]*?\b(\w+)(?=\s*(?:\(|=|;|\[))', re.M)
 
 
 def pipelines(tree: Path, tmp: Path) -> str:
     """Both files are one unit here, so the names both have get another one in vka_pso.c"""
+    replay = tmp / 'vk/vka_pso.c'
+    text = replay.read_text(encoding='utf-8')
+    for was, now in ENDS.items(): text = text.replace(was, now) if tree != ROOT else text
+    replay.write_text(text, encoding='utf-8', newline='\n')
     game = (tmp / '0.lib').read_bytes()
     (tmp / 'carried.lib').write_bytes(changed(game, vk_chain=b'older'))   # another version whose shaders are the same, and one with a third of them changed
     half = bytearray(changed(game, vk_chain=b'oldest'))
@@ -33,7 +44,7 @@ def pipelines(tree: Path, tmp: Path) -> str:
     both = sorted(ours & theirs - {'if'})
     parts = (SHADERS / 'stubs.c', tmp / 'vk/vka_shader.c', SHADERS / 'inputs.c', HERE / 'stubs.c')
     # Its threads run where it waits for them or sleeps, one after another (stubs.c)
-    threads = {'pthread_create(t, a, f, p)': 'later(t, f, p, #f)', 'pthread_join(t, r)': 'joined(t)', 'pthread_detach(t)': '0', 'pthread_cond_wait(c, m)': 'waits(c, m, #c)', 'usleep(us)': 'slept()',
+    threads = {'pthread_create(t, a, f, p)': 'later(t, f, p, #f)', 'pthread_join(t, r)': 'joined(t)', 'pthread_detach(t)': '0', 'pthread_cond_wait(c, m)': 'waits(c, m, #c)', 'usleep(us)': 'slept((uint64_t)(us) * 1000)', 'fopen(p, m)': 'opens(p, m)', 'pthread_rwlock_wrlock(l)': '({ while (pthread_rwlock_trywrlock(l)) turn_over(); 0; })', 'pthread_rwlock_timedwrlock_monotonic_np(l, t)': 'alone_by(l, t)',
                'pn_mem_total_mb_cached': 'stub_total_mb', 'pn_vkb_cache_start()': '(saver = 1, pn_vkb_cache_start(), saver = 0)'}
     names = {**{n: f'pso_{n}' for n in both}, **threads}
     return '#define PIPELINES 1\n' + ''.join(f'#include "{p}"\n' for p in parts) + ''.join(f'#define {n} {o}\n' for n, o in names.items()) \
@@ -48,6 +59,17 @@ def at_once(lib: Path) -> int:
     bad = [r for r in runs if not r.endswith(' ended')]
     print(f'{len(runs)} runs with every thread at once: ' + ('ok' if runs and not bad else f'{len(bad)} bad, first: {(bad or ["none ran"])[0]}'))
     return 0 if runs and not bad else 1
+
+
+def hangs(lib: Path) -> int:
+    """Today's C and Rust over a driver that never returns from some compiles: 1 if a preparing step does not end"""
+    os.environ['HANGS'] = '1'
+    with tempfile.TemporaryDirectory() as t:
+        runs = [r.split() for r in run(ROOT, lib, Path(t), None, True, sources=pipelines, configurations=750, first=690).splitlines()]
+    hung = sum(r[1] == 'ended' and int(r[-1]) > 0 for r in runs)
+    bad = [r for r in runs if r[1] != 'ended']
+    print(f'{len(runs)} runs, {hung} with a compile that hangs: ' + ('ok' if hung and len(runs) == 120 and not bad else f'{len(bad)} bad, first: {" ".join((bad or [["none hung"]])[0])}'))
+    return 0 if hung and len(runs) == 120 and not bad else 1
 
 
 def careful(lib: Path) -> int:
@@ -72,6 +94,8 @@ def careful(lib: Path) -> int:
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--careful']:
         raise SystemExit(careful(Path(sys.argv[2])))
+    if sys.argv[1:2] == ['--hangs']:
+        raise SystemExit(hangs(Path(sys.argv[2])))
     if sys.argv[1:2] == ['--at-once']:
         raise SystemExit(at_once(Path(sys.argv[2])))
-    raise SystemExit(main(__doc__, HERE, sources=pipelines, configurations=120 + 90 + 120 + 120 + 60 + 60 + 120))
+    raise SystemExit(main(__doc__, HERE, sources=pipelines, configurations=120 + 90 + 120 + 120 + 60 + 60 + 120 + 180))

@@ -8,6 +8,9 @@
 #include <sched.h>
 #include <semaphore.h>
 #include <sys/syscall.h>
+#include <sys/mman.h>
+#include <fcntl.h>
+#include <dirent.h>
 #include <sys/stat.h>
 
 static struct PnLiveControls live;
@@ -22,10 +25,31 @@ int vka_depth_zero(void) { return depth_zero; }
 const char *vka_driver_tag(void) { return str_tag; }
 int vka_fp_guest(void) { return guest_fp; }
 uint64_t vka_fp_host(const char *who) { (void)who; return 0; }
-vka_backend_class_t vka_hal_backend(void) { return 0; }
-uint8_t vka_hal_live_thermal(void) { return 0; }
+static vka_backend_class_t backend;
+vka_backend_class_t vka_hal_backend(void) { return backend; }
 static uint32_t avail_mb = 8192, total_mb = 16384;
-uint32_t vka_hal_mem_avail_mb(void) { return avail_mb; }
+static int hanging;   // with HANGS (generate.py --hangs)
+static int swings, hangs, skips_at;   // with `naps`: memory and heat go up and down with the time, the driver hangs in some compiles, the player presses Play anyway at the n-th one
+static uint64_t second(void) { return still / 1000000000; }
+uint8_t vka_hal_live_thermal(void) { return swings && second() % 5 == 2 ? VKA_THERMAL_HOT : 0; }
+uint32_t vka_hal_mem_avail_mb(void) { return swings == 2 && second() % 97 > 90 ? 900 : avail_mb; }
+// What the process holds, for the C and for Rust: /proc/self/status
+static int status_file(void) {
+    static const int more[] = {0, 100, 700, 2000, 300, 2600, 50, 0};
+    char line[64];
+    int f = memfd_create("status", 0), n = snprintf(line, sizeof line, "VmRSS: 5 kB\nRssAnon: %d kB\n", (1000 + (swings ? more[second() / 3 % 8] : 0)) * 1024);
+    if (write(f, line, (size_t)n) != n) abort();
+    lseek(f, 0, SEEK_SET);
+    return f;
+}
+static FILE *opens(const char *path, const char *how) { return strcmp(path, "/proc/self/status") ? fopen(path, how) : fdopen(status_file(), "r"); }
+int open64(const char *path, int flags, ...) {
+    va_list a;
+    va_start(a, flags);
+    int mode = va_arg(a, int);
+    va_end(a);
+    return strcmp(path, "/proc/self/status") ? (int)syscall(SYS_openat, AT_FDCWD, path, flags | O_LARGEFILE, mode) : status_file();
+}
 uint64_t stub_total_mb(void) { return total_mb; }
 int vka_hal_bcn_astc(void) { return 0; }
 int vka_is_ndve_key(uint64_t key) { return key % 53 == 0; }
@@ -64,8 +88,8 @@ VkRenderPass vka_rp_compat(const VkFormat *cf, uint32_t n, VkFormat df, VkFormat
 // The threads of vka_pso.c and of Rust are real ones of which one runs at a time: a new one is kept until the main thread waits or sleeps, then they run one after another,
 // each until it waits for work; one that sleeps lets the others run meanwhile, or with `yields` the main thread too (it may be what it waits for). The thread that saves the pipeline cache is not among them: it only waits for work, which
 // nothing here gives it. With `unbound` all of them run at once. With `timed` it does not start (a save is made where it is asked for), and time passes in the driver's compiler alone, for the C and for Rust
-static struct { void *(*f)(void *); void *p; sem_t go, back; int active, over; pthread_t id; } threads[16];
-static int nthreads, saver, yields;
+static struct { void *(*f)(void *); void *p; sem_t go, back; int active, over; pthread_t id; } threads[1024];
+static int nthreads, saver, yields, naps;   // naps: a sleep takes its time
 static __thread int me = -1;   // which of them this is, -1: the main thread, -2: the saving thread
 #define OWN(f) ((__typeof__(&f))dlsym(RTLD_NEXT, #f))
 int clock_gettime(clockid_t id, struct timespec *t) {
@@ -119,7 +143,15 @@ static void turn_over(void) {   // this thread has nothing to do
     sem_post(&threads[me].back);
     sem_wait(&threads[me].go);
 }
-static int slept(void) {
+static int alone_by(pthread_rwlock_t *l, const struct timespec *t) {   // pthread_rwlock_timedwrlock_monotonic_np
+    for (int turns = 0; pthread_rwlock_trywrlock(l); turns++) {
+        if (turns == 100) { still = (uint64_t)t->tv_sec * 1000000000 + (uint64_t)t->tv_nsec; return ETIMEDOUT; }
+        turn_over();
+    }
+    return 0;
+}
+static int slept(uint64_t ns) {
+    if (naps) still += ns;
     if (yields) turn_over(); else run_threads();
     return 0;
 }
@@ -127,6 +159,10 @@ static int joined(pthread_t t) {
     if (!yields) return run_threads();
     for (int i = 0; i < nthreads; i++) while (pthread_equal(threads[i].id, t) && !threads[i].over) run_threads();
     return 0;
+}
+int pthread_join(pthread_t t, void **r) {   // Rust's
+    if (!unbound) for (int i = 0; i < nthreads; i++) while (pthread_equal(threads[i].id, t) && !threads[i].over) run_threads();
+    return OWN(pthread_join)(t, r);
 }
 static int later(pthread_t *t, void *(*f)(void *), void *p, const char *name) {   // (the old saving thread: never run)
     if (!strcmp(name, "saver_main")) { *t = 0; return timed ? EAGAIN : 0; }
@@ -149,12 +185,19 @@ long syscall(long number, ...) {   // Rust's locks and waits: a wait ends after 
     int op = (int)a[1] & 0x7f;
     if (number == SYS_futex && !unbound && me != -2 && (op == 0 || op == 9)) {
         if (__atomic_load_n((uint32_t *)a[0], __ATOMIC_SEQ_CST) == (uint32_t)a[2]) turn_over();
+        const struct timespec *end = (const void *)a[3];
+        if (hanging && op == 9 && end && __atomic_load_n((uint32_t *)a[0], __ATOMIC_SEQ_CST) == (uint32_t)a[2]) {   // (what it waits for may never come)
+            uint64_t t = (uint64_t)end->tv_sec * 1000000000 + (uint64_t)end->tv_nsec;
+            if (still < t) still = t;
+            errno = ETIMEDOUT;
+            return -1;
+        }
         return 0;
     }
     return OWN(syscall)(number, a[0], a[1], a[2], a[3], a[4], a[5]);
 }
-int nanosleep(const struct timespec *t, struct timespec *left) { return unbound ? OWN(nanosleep)(t, left) : slept(); }
-int clock_nanosleep(clockid_t id, int flags, const struct timespec *t, struct timespec *left) { return unbound ? OWN(clock_nanosleep)(id, flags, t, left) : slept(); }
+int nanosleep(const struct timespec *t, struct timespec *left) { return unbound ? OWN(nanosleep)(t, left) : slept((uint64_t)t->tv_sec * 1000000000 + (uint64_t)t->tv_nsec); }
+int clock_nanosleep(clockid_t id, int flags, const struct timespec *t, struct timespec *left) { return unbound ? OWN(clock_nanosleep)(id, flags, t, left) : slept((uint64_t)t->tv_sec * 1000000000 + (uint64_t)t->tv_nsec); }
 static void VKAPI_CALL device_properties(VkPhysicalDevice d, VkPhysicalDeviceProperties2 *p) {
     (void)d;
     p->properties = V.props;
@@ -214,11 +257,11 @@ static void VKAPI_CALL drop_layout(VkDevice d, VkPipelineLayout l, const VkAlloc
 
 // A pipeline cache: the sums of the pipelines made with it, after the header of its device
 typedef struct { uint8_t head[32]; uint32_t n; uint64_t made[4096]; } cache;
-static int cache_grows, cache_refuses;   // how often a cache has grown while it is read; 1 none is made with data, 2 none at all
+static int cache_grows, cache_refuses;   // how often a cache has grown while it is read; 1 none is made with data, 2 none at all, 3 none takes what another one holds
 static VkResult VKAPI_CALL make_cache(VkDevice d, const VkPipelineCacheCreateInfo *ci, const VkAllocationCallbacks *a, VkPipelineCache *out) {
     ALONE;
     (void)d; (void)a;
-    if (cache_refuses == 2 || (cache_refuses && ci->initialDataSize)) { said("no cache of %zu bytes", ci->initialDataSize); *out = VK_NULL_HANDLE; return VK_ERROR_OUT_OF_DEVICE_MEMORY; }
+    if (cache_refuses == 2 || (cache_refuses == 1 && ci->initialDataSize)) { said("no cache of %zu bytes", ci->initialDataSize); *out = VK_NULL_HANDLE; return VK_ERROR_OUT_OF_DEVICE_MEMORY; }
     cache *c = calloc(1, sizeof *c);
     uint32_t head[4] = {32, VK_PIPELINE_CACHE_HEADER_VERSION_ONE, V.props.vendorID, V.props.deviceID};
     memcpy(c->head, head, sizeof head); memcpy(c->head + 16, V.props.pipelineCacheUUID, 16);
@@ -239,11 +282,17 @@ static VkResult VKAPI_CALL cache_data(VkDevice d, VkPipelineCache pc, size_t *n,
     *n = all;
     return VK_SUCCESS;
 }
-static VkResult VKAPI_CALL merge_caches(VkDevice d, VkPipelineCache to, uint32_t n, const VkPipelineCache *from) { (void)d; (void)to; (void)from; said("%u caches merged", n); return VK_SUCCESS; }
 static int in_cache(cache *c, uint64_t what, int add) {
     for (uint32_t i = 0; c && i < c->n; i++) if (c->made[i] == what) return 1;
     if (c && add && c->n < 4096) c->made[c->n++] = what;
     return 0;
+}
+
+static VkResult VKAPI_CALL merge_caches(VkDevice d, VkPipelineCache to, uint32_t n, const VkPipelineCache *from) {
+    (void)d;
+    for (uint32_t i = 0; i < n; i++) for (uint32_t j = 0; j < ((const cache *)from[i])->n; j++) in_cache((cache *)to, ((const cache *)from[i])->made[j], 1);
+    said("%u caches merged, %u in it", n, ((const cache *)to)->n);
+    return cache_refuses == 3 ? VK_ERROR_OUT_OF_DEVICE_MEMORY : VK_SUCCESS;
 }
 
 static void put_next(const void *next) {   // the structures chained to a create info, those that say something
@@ -301,7 +350,14 @@ static uint64_t graphics_sum(const VkGraphicsPipelineCreateInfo *g) {
 static int deadly, refuses_pre;   // the driver ends the process on some shaders, or 2: the first time it meets each of them; it refuses every pre-rasterization library, or 2: every one with dynamic rendering's structure
 static uint32_t at_, run_;
 static int careful, careful_made;   // with CAREFUL (generate.py --careful): 1 the driver ends the process only in pipelines it optimizes, 2 in the others too
-static void heard(const char *line) { careful_made += strstr(line, "careful pipeline, without") != NULL; }
+static int stopped_steps, left_to_prepare, given_up;   // with HANGS: what the preparing step said
+static void heard(const char *line) {
+    careful_made += strstr(line, "careful pipeline, without") != NULL;
+    stopped_steps += strstr(line, "preparing shaders: stopped at") != NULL;
+    const char *of = strstr(line, "preparing shaders: the shader parts of ");
+    if (hanging && strstr(line, "(gpl disabled)")) hanging = 2;   // the driver refused every part: nothing is kept then
+    if (of) sscanf(of, "preparing shaders: the shader parts of %*d programs (%d of the profile", &left_to_prepare);
+}
 static void meets(const VkPipelineShaderStageCreateInfo *s, uint32_t n, VkFlags flags) {
     if (flags & VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT) for (uint32_t i = 0; i < n; i++) if (s[i].pSpecializationInfo || leaves_constants[(uintptr_t)s[i].module % 4096]) {
         printf("%u.%d a careful pipeline leaves a constant of stage %#x to the driver (%s)\n", at_, run_, s[i].stage, s[i].pSpecializationInfo ? "asked for" : "in its module");
@@ -314,7 +370,9 @@ static void meets(const VkPipelineShaderStageCreateInfo *s, uint32_t n, VkFlags 
             char met[256];
             snprintf(met, sizeof met, "%s/met-%016llx", str_temp, (unsigned long long)module_words[(uintptr_t)s[i].module % 4096]);
             if (!access(met, F_OK)) continue;
-            fclose(fopen(met, "w"));
+            FILE *f = fopen(met, "w");
+            if (!f) continue;   // (a folder that takes no file: nothing would remember it)
+            fclose(f);
         }
         said("the driver ends the process in module %llu", (unsigned long long)(uintptr_t)s[i].module);
         if (careful) printf("%u.%d died\n", at_, run_);
@@ -350,11 +408,21 @@ static void takes_time(uint64_t salt) {   // unbound: a compile lets the other t
     struct timespec t = {0, (long)(salt / 16 % 13) * 20000};
     if (unbound) nanosleep(&t, NULL);
 }
+void nxhost_prewarm_skip(void);
+static void long_compile(uint64_t what, VkFlags flags) {   // in the preparing step: the other threads go on meanwhile
+    static int compiles;
+    if (flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) return;
+    if (skips_at && ++compiles == skips_at) nxhost_prewarm_skip();
+    char name[16] = "";
+    if (hangs && me >= 0) pthread_getname_np(pthread_self(), name, sizeof name);
+    if (!strncmp(name, "vk-psoprep", 10) && what % 29 == 3) { given_up++; for (int i = 0; i < 4 || hanging; i++) { if (i < 4) still += 40000000000ull; turn_over(); } }
+}
 static VkResult VKAPI_CALL make_graphics(VkDevice d, VkPipelineCache pc, uint32_t n, const VkGraphicsPipelineCreateInfo *ci, const VkAllocationCallbacks *a, VkPipeline *out) {
     takes_time((uintptr_t)out ^ (uintptr_t)pc);
     ALONE;
     (void)d; (void)n; (void)a;
     meets(ci->pStages, ci->stageCount, ci->flags);
+    long_compile(graphics_sum(ci), ci->flags);
     if (refused_part(ci)) { *out = VK_NULL_HANDLE; said("graphics part %016llx flags %#x refused", (unsigned long long)graphics_sum(ci), ci->flags); return VK_ERROR_UNKNOWN; }
     return made("graphics", graphics_sum(ci), pc, ci->flags, ci->pNext, out);
 }

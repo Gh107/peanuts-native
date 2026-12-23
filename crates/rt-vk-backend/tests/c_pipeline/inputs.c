@@ -7,11 +7,13 @@
 // the process on some shaders, so that the runs after leave those out; the next ones draw the same shaders again with one thing of the state changed, and in the last ones compiles take time and
 // the driver ends the process on a shader only once. The last ones are lists made ahead again, beside the warm-up of the library's compute shaders, with little memory, compiles
 // that take time and records of mesh draws that went through compute. The threads run one after another where the replay waits (stubs.c): what they do at once has
-// no one order to compare.
+// no one order to compare. From 690 on the preparing step runs before the game, over lists of the profile's programs, and the game sets programs of its own whose parts are
+// made in the background: their caches are written in shards, merged or opened a few at a time, damaged, of another library, and given up while nothing asks for them.
 static int keep_pct = 50;
 static uint64_t by_stage[8][1024];
 static uint32_t nstage[8];
-#define LISTED(at) (((at) >= 210 && (at) < 330) || (at) >= 570)   // with lists made ahead
+#define LISTED(at) (((at) >= 210 && (at) < 330) || ((at) >= 570 && (at) < 690))   // with lists made ahead
+#define PREPARED(at) ((at) >= 690)   // with shader parts made ahead
 static uint64_t of_stage(int stage) { return nstage[stage] ? by_stage[stage][below(nstage[stage])] : 0; }
 
 static void pipeline_device(uint32_t at) {
@@ -104,10 +106,13 @@ static void changed_by_one(vka_shader *const sh[VKA_NSTAGE], vka_gkey *k) {
 static void said_layout(const char *what, int ok, const vka_layout *l) {
     said("%s %d: %llu, set %llu, push %d, %u descriptors", what, ok, (unsigned long long)(uintptr_t)l->layout, (unsigned long long)(uintptr_t)l->set0, l->push, l->ndesc);
 }
+#define SHARD(n) "vk_pipelines-fp0.bin.parts.s000" #n ".bin"
+static int by_bytes(const void *a, const void *b) { return memcmp(a, b, 24); }
 static void said_files(const char *dir) {
     static const char *const names[] = {"own.bin", "own.bin.lib", "own.bin.keys", "vk_pipelines.bin", "vk_pipelines.bin.lib", "vk_pipelines-fp0.bin.tmp", "vk_pipelines-fp0.bin.lib.tmp", "vk_pipelines-fp0.bin", "vk_pipelines-fp0.bin.lib", "vk_pipelines-turnip-fp0.bin", "vk_pipelines-turnip-fp0.bin.lib", "vk_pipelines.keys", "vk_pipelines.keys.system.hot", "vk_pipelines.keys.system.tf",
         "vk_pipelines.keys.turnip.hot", "vk_pipelines.keys.turnip.tf", "vk_pipelines-fp0.bin.parts", "vk_pipelines-fp0.bin.parts.done", "vk_pipelines-fp0.bin.parts.delta",
-        "vk_pipelines.keys.programs2", "vk_pipelines-fp0.bin.heavy", "vk_pipelines-fp0.bin.skip"};
+        "vk_pipelines.keys.programs2", "vk_pipelines-fp0.bin.heavy", "vk_pipelines-fp0.bin.skip", "vk_pipelines-fp0.bin.parts.sidx", "vk_pipelines-fp0.bin.parts.inflight", "vk_pipelines-fp0.bin.parts.skip",
+        SHARD(0), SHARD(1), SHARD(2), SHARD(3), SHARD(4), SHARD(5), SHARD(6), SHARD(7), SHARD(8), SHARD(9)};
     for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
         char path[256];
         snprintf(path, sizeof path, "%s/%s", dir, names[i]);
@@ -116,10 +121,11 @@ static void said_files(const char *dir) {
         static uint8_t all[1 << 22];
         size_t n = fread(all, 1, sizeof all, f);
         fclose(f);
+        if (strstr(names[i], ".sidx") && n > 16) qsort(all + 16, (n - 16) / 24, 24, by_bytes);   // (a hash table's order)
 #ifndef NEW
         // The one wanted difference: a pipeline suspected once, whose parts the driver refused and which was then made whole, stayed a suspect with the old C.
-        // Set 513 has one (another library makes it another set): from its second run on the list is to be empty
-        if (at_ == 513 && run_ && strstr(names[i], ".skip")) { if (n != 80) abort(); n = 16; }
+        // Sets 513 and 760 have one (another library makes them other sets): from their second and third run on the list is to be empty
+        if (((at_ == 513 && run_) || (at_ == 760 && run_ > 1)) && strstr(names[i], ".skip")) { if (n != 80) abort(); n = 16; }
 #endif
         size_t from = strstr(names[i], ".skip") ? 16 : 0;   // (after its stamp, which names the build)
         said("file %s: %zu bytes %016llx", names[i], n, (unsigned long long)of(all + from, n > from ? n - from : 0));
@@ -239,6 +245,103 @@ static void linking(uint32_t at) {
     pn_compile_lock_install(below(2), (void **)&vk.vkCreateGraphicsPipelines, (void **)&vk.vkCreateComputePipelines, (void **)&vk.vkCreatePipelineCache, (void **)&vk.vkGetPipelineCacheData,
                             (void **)&vk.vkMergePipelineCaches);
 }
+// Shader parts made ahead: the programs of a set, some of them of no use, and what of them its lists hold
+static struct { uint8_t md[6][8]; unsigned n; } progs[96];
+static int nprogs;
+static uint8_t *record(uint8_t *r, int i) {   // 144 bytes: 64 of the stages and the state, then the retyped textures
+    memset(r, 0, 144);
+    memcpy(r, progs[i].md, 48);
+    r[48] = (uint8_t)(one_in(40) ? 7 : progs[i].n);
+    if (one_in(4)) { r[49] = (uint8_t)below(5); r[50] = (uint8_t)below(9); r[51] = (uint8_t)one_in(4); r[53] = (uint8_t)below(2); r[54] = (uint8_t)(one_in(4) ? below(3) : 0); }
+    r[52] = (uint8_t)(1u << below(3));
+    if (one_in(6)) { uint32_t u = some(7); memcpy(r + 56, &u, 4); }
+    if (one_in(6)) { uint64_t u = some(7); memcpy(r + 64, &u, 8); }
+    return r;
+}
+static void lists(uint32_t at, int run, const char *dir) {
+    static char files[3][96];
+    rng = at * 0x9E3779B97F4A7C15 + 11;
+    nprogs = 8 + (int)below(80);
+    for (int i = 0; i < nprogs; i++) {
+        int stages[] = {DMSH_VK_STAGE_VS, DMSH_VK_STAGE_FS, one_in(6) ? DMSH_VK_STAGE_GS : -1, one_in(12) ? DMSH_VK_STAGE_CS : -1};
+        progs[i].n = 0;
+        memset(progs[i].md, 0, sizeof progs[i].md);
+        for (int s = 0; s < 4; s++) {
+            if (stages[s] < 0) continue;
+            uint64_t key = one_in(40) ? 5 : by_stage[stages[s]][below(nstage[stages[s]] < 24 ? nstage[stages[s]] : 24)];
+            for (int b = 0; b < 8; b++) progs[i].md[progs[i].n][b] = (uint8_t)(key >> (56 - 8 * b));
+            progs[i].n++;
+        }
+    }
+    int older = one_in(4), changes = one_in(4) && !hanging ? 2 : 99;   // the lists of an older launcher; another version of them from the third run on
+    for (int which = 0; which < 3; which++) {
+        int most = one_in(3) ? 0 : (int)below((uint32_t)nprogs) + (run >= changes);
+        snprintf(files[which], sizeof files[which], "%s/list-%d", dir, which);
+        str_lists[which] = most ? files[which] : NULL;
+        FILE *f = fopen(files[which], "wb");
+        if (!f) continue;
+        static const uint64_t head[2] = {0x3350524750544e50ull, 144};
+        if (which == 1 && !older) fwrite(head, sizeof head, 1, f);
+        for (int i = 0; i < most; i++) {
+            uint8_t r[144];
+            int p = (int)below((uint32_t)nprogs);
+            if (which) fwrite(record(r, p), which == 1 && !older ? 144 : 64, 1, f);
+            else { fwrite(progs[p].md[0], 8, 1, f); fwrite(progs[p].md[1], 8, 1, f); }
+        }
+        fclose(f);
+    }
+}
+static void between(uint32_t at, int run, const char *dir) {   // what the next run finds of the parts' caches
+    rng = (at * 8 + (uint32_t)run) * 0x9E3779B97F4A7C15 + 13;
+    if (hanging) { str_lib = "0.lib"; cache_grows = cache_refuses = 0; return; }
+    static const char *const libs[] = {"0.lib", "0.lib", "0.lib", "0.lib", "carried.lib", "half.lib"};
+    static const char *const ends[] = {"", ".s0000.bin", ".s0001.bin", ".s0002.bin", ".delta", ".done", ".sidx"};
+    str_lib = libs[run ? below(6) : 0];
+    cache_grows = one_in(6) ? (int)below(5) : 0; cache_refuses = one_in(12) ? 1 + (int)below(3) : 0;
+    char file[128], other[128];
+    snprintf(file, sizeof file, "%s/vk_pipelines-fp0.bin.parts%s", dir, ends[below(7)]);
+    switch (run ? below(12) : 11) {
+    case 0: truncate(file, strstr(file, ".sidx") ? 14 : 40); break;   // (which entry is an index's first is a hash table's)
+    case 1: truncate(file, strstr(file, ".sidx") ? 8 : 21); break;
+    case 2: { FILE *f = fopen(file, "r+b"); if (f) { fseek(f, 9, SEEK_SET); fputc(0x77, f); fclose(f); } break; }
+    case 3: case 4: unlink(file); break;
+    case 5: snprintf(file, sizeof file, "%s/vk_pipelines-fp0.bin.parts.s0000.bin", dir); snprintf(other, sizeof other, "%s/vk_pipelines-fp0.bin.parts", dir); rename(file, other); break;   // an older host's: one file
+    case 6: snprintf(file, sizeof file, "%s/vk_pipelines.keys.programs2", dir); truncate(file, 16 + 144 * 2 + (long)below(2)); break;
+    case 7: snprintf(file, sizeof file, "%s/vk_pipelines-fp0.bin.parts.s0001.bin", dir); snprintf(other, sizeof other, "%s/vk_pipelines-fp0.bin.parts.s0007.bin", dir); rename(file, other); break;
+    case 8: chmod(dir, 0500); break;
+    default: break;
+    }
+}
+static void preparing(uint32_t at) {
+    static const uint32_t rams[] = {5000, 7900, 11000, 16384, 16384, 24000}, mb[] = {8192, 8192, 5000, 3000, 1500, 0};
+    timed = yields = naps = 1;
+    str_prewarm = "0"; cfg.pso.prewarm = 0; classic = one_in(12);
+    cfg.pso.pso_prep = one_in(8) ? 0 : 1 + (int)below(2); cfg.pso.pso_prep_threads = 1 + (int)below(5); cfg.pso.pso_prep_cover = !one_in(4); cfg.pso.pso_prep_depth0 = switched();
+    cfg.pso.pso_prep_min_avail_mb = one_in(3) ? 2000 : 1024; cfg.pso.pso_prep_stuck_s = one_in(3) ? 0 : 90; cfg.pso.pso_prep_guard = !one_in(6);
+    cfg.pso.pso_parts_delta = !one_in(5); cfg.pso.pso_parts_keep_mb = one_in(4) ? 0 : 640;
+    live.pso_prefetch_mode = (int)below(3); live.pcache_save_s = 1 + below(20);
+    total_mb = rams[below(6)]; avail_mb = mb[below(6)]; backend = one_in(4) ? VKA_BACKEND_MALI_PANVK : 0;
+    swings = (int)below(3); hangs = 0; skips_at = one_in(5) ? 1 + (int)below(30) : 0; depth_zero = (int)below(2);
+    deadly = one_in(4) ? 1 + (int)below(2) : 0; refuses_pre = one_in(8) ? 1 + (int)below(2) : 0;
+    pn_env_set_override("DM_VK_PSO_PREP_THREADS", one_in(3) ? "4" : NULL); pn_env_set_override("DM_VK_PSO_PREFETCH", one_in(3) ? "1" : NULL);
+    pn_env_set_override("DM_VK_PSO_PARTS_KEEP_MB", cfg.pso.pso_parts_keep_mb ? NULL : "0"); pn_env_set_override("DM_VK_PSO_PARTS_RECLAIM", one_in(6) ? "0" : NULL);
+#ifdef NEW
+    cfg.pso.pso_careful = !deadly;
+#endif
+    if (!hanging) return;   // (generate.py --hangs) the driver hangs in some compiles and nothing else goes wrong. The old C kept nothing more of a step after that
+    hangs = 1; swings = skips_at = deadly = refuses_pre = classic = depth_zero = 0;
+    cfg.pso.pso_prep = 2; cfg.pso.pso_prep_guard = cfg.pso.pso_parts_delta = true; cfg.pso.pso_prep_stuck_s = 90; cfg.pso.pso_prep_depth0 = 0; cfg.pso.pso_parts_keep_mb = 640; total_mb = 16384; avail_mb = 8192;
+    if (at % 3 == 1) { avail_mb = 5000; backend = VKA_BACKEND_MALI_PANVK; }   // (two threads, of which one works)
+    swings = at % 4 == 3;   // (memory runs short now and then: shards are written while others compile)
+}
+static void set_by_the_game(void) {
+    const typeof(*progs) *p = &progs[below((uint32_t)nprogs)];
+    static const uint64_t ms[] = {0, 1, 16, 300, 7000, 31000, 61000};
+    vka_pso_prefetch(p->md, one_in(30) ? 7 : p->n);
+    still += ms[below(one_in(3) ? 7 : 4)] * 1000000;
+    if (one_in(25) && !hanging) depth_zero = !depth_zero;
+    vka_pso_save(0);
+}
 static void watched(void) {
     int out[5];
     vka_pso_watch(out);
@@ -249,7 +352,8 @@ static void draws(uint32_t at, const char *dir, int asked_) {
     sum = 0xcbf29ce484222325;
     str_temp = dir;
     device(at); switches(); pipeline_device(at); cfg.pso.pcache_keep_pct = keep_pct;
-    if (at >= 330 && at < 570) linking(at);
+    if (PREPARED(at)) { linking(at); preparing(at); }
+    else if (at >= 330 && at < 570) linking(at);
     else if (LISTED(at)) {
         str_tag = plan.mesh_first && at % 7 == 0 ? "turnip" : NULL; V.xfb = below(2); classic = 0; guest_fp = 0;
         cfg.pso.pcache_disabled = false; cfg.pso.prewarm = plan.threads; cfg.pso.shaderwatch = plan.learning; cfg.pso.prewarm_seed = !one_in(5);
@@ -267,9 +371,9 @@ static void draws(uint32_t at, const char *dir, int asked_) {
     }
     opened();
     char line[4096] = "";
-    int early = at >= 570 && !one_in(4);   // the start waits for what it makes ahead only if it opens the cache itself
+    int early = at >= 570 && !one_in(PREPARED(at) ? 12 : 4);   // the start waits for what it makes ahead only if it opens the cache itself
     // (with little memory the old C then waited without end for threads that waited for it)
-    if (early) { if (one_in(8) && (!avail_mb || avail_mb >= 2048)) nxhost_prewarm_skip(); vka_pso_prepare_launch(); watched(); }
+    if (early) { if (one_in(8) && !hanging && (!avail_mb || avail_mb >= 2048)) nxhost_prewarm_skip(); vka_pso_prepare_launch(); watched(); }
     vka_pso_cache(); gpb_pso_line(line, sizeof line);   // the cache and the asynchronous threads: a first draw begins them too, but the old C and today's not at the same place in it
     if (at >= 210) {
         watched();
@@ -282,6 +386,7 @@ static void draws(uint32_t at, const char *dir, int asked_) {
         if (i % 16 == 5) { vka_pso_save(0); vka_pso_cache_note_made(i % 32 == 5 ? 2000000000 : 1000); }
         vka_shader *sh[VKA_NSTAGE];
         vka_layout l;
+        if (PREPARED(at)) set_by_the_game();
         if (one_in(4)) {
             vka_shader *c = vka_shader_by_key(of_stage(DMSH_VK_STAGE_CS));
             if (!c) continue;
@@ -307,7 +412,9 @@ static void draws(uint32_t at, const char *dir, int asked_) {
             else if (at >= 330 && k.ncolor && one_in(2)) k.att[0].mask ^= 1 + below(15);   // the same shaders for another output
         }
         else {
-            if (!shaders_of_a_draw(sh)) continue;
+            const typeof(*progs) *p = PREPARED(at) && !one_in(4) ? &progs[below((uint32_t)nprogs)] : NULL;
+            memset(sh, 0, sizeof sh);
+            if (p ? !vka_shaders_by_keys(p->md, p->n, sh) || !sh[0] || sh[5] : !shaders_of_a_draw(sh)) continue;
             state_of_a_draw(sh, &k);
             memcpy(drawn[n % 32].sh, sh, sizeof sh); drawn[n++ % 32].k = k;
         }
@@ -347,6 +454,10 @@ static void draws(uint32_t at, const char *dir, int asked_) {
     }
 #endif
 #ifdef NEW
+    if (hanging) {   // the step made and kept all but what it was given up in
+        printf("%u.%u ended stopped %d left %d given up %d\n", at_, run_, hanging == 2 ? 0 : stopped_steps, hanging == 2 ? 0 : left_to_prepare, given_up);
+        return;
+    }
     if (careful) {   // every pipeline is there, but for those the driver refuses and those left out for good
         for (int turns = 200; turns; turns--) run_threads();
         int none = 0;
@@ -393,22 +504,22 @@ int main(int argc, char **argv) {
     }
     str_lib = argv[1];
     snprintf(g_profile.id, sizeof g_profile.id, "%s", "HARNESS");
-    trace = getenv("TRACE") != NULL; unbound = getenv("UNBOUND") != NULL; careful = getenv("CAREFUL") ? atoi(getenv("CAREFUL")) : 0;
+    trace = getenv("TRACE") != NULL; unbound = getenv("UNBOUND") != NULL; careful = getenv("CAREFUL") ? atoi(getenv("CAREFUL")) : 0; hanging = getenv("HANGS") != NULL;
     for (uint32_t at = (uint32_t)atoi(argv[4]); at < (uint32_t)atoi(argv[5]); at++) {
         char dir[64];
         snprintf(dir, sizeof dir, "files-%u", at);
         mkdir(dir, 0777);
-        for (int run = 0; run < (careful ? 99 : at < 120 ? 2 : at < 330 || at >= 570 ? 3 : 6); run++) {
+        for (int run = 0; run < (careful ? 99 : at < 120 ? 2 : at < 330 || LISTED(at) ? 3 : PREPARED(at) ? (hanging ? 2 : 5) : 6); run++) {
             at_ = at; run_ = (uint32_t)run;
             if (LISTED(at)) planned(at, run, dir);
-            else if (at >= 330) { str_cache = NULL; keep_pct = 50; cache_grows = cache_refuses = 0; str_lib = argv[1]; dm_vk_prewarm_seed_len = 0; }
+            else if (at >= 330) { str_cache = NULL; keep_pct = 50; cache_grows = cache_refuses = 0; str_lib = argv[1]; dm_vk_prewarm_seed_len = 0; if (PREPARED(at)) { lists(at, run, dir); between(at, run, dir); } }
             else if (at >= 120) changed_since(at, run, dir);
             fflush(stdout);
             pid_t child = fork();
             if (!child) {
-                if (unbound) alarm(20);   // (a run that hangs)
-                draws(at, dir, at < 120 ? 80 : at < 330 || at >= 570 ? 24 : 40);
-                if (!unbound && !careful) printf("%u.%d %lu %016llx\n", at, run, events, (unsigned long long)sum);
+                if (unbound || hanging) alarm(unbound ? 20 : 40);   // (a run that hangs)
+                draws(at, dir, at < 120 ? 80 : at < 330 || LISTED(at) ? 24 : 40);
+                if (!unbound && !careful && !hanging) printf("%u.%d %lu %016llx\n", at, run, events, (unsigned long long)sum);
                 fflush(stdout);
                 _exit(0);
             }
