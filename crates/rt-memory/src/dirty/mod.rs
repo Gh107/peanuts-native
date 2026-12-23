@@ -11,9 +11,11 @@
 //! With the stamp taken after protecting, that write and all later ones to the page would be missed.
 //!
 //! - [`fault`]: the pages and ranges, and what runs in the fault signal.
+//! - `index`: the ranges by address.
 //! - `report`: the crash report, `DM_DIRTY_FAULT_SITES` and the diagnosis of one texture.
 
 mod fault;
+mod index;
 mod report;
 #[cfg(test)]
 mod tests;
@@ -155,10 +157,18 @@ impl Pages {
     }
 }
 
-/// The live range that holds all of `[at, at + len)`.
+/// The live range that holds all of `[at, at + len)`; of several the one in the first slot, so that a texture's protection and
+/// its checks agree.
 #[inline(never)] // or every check through a kept range pays for the search
 fn find(at: usize, len: usize) -> Option<&'static Range> {
-    find_range(|r| r.live.load(Acquire) && r.holds(at, len))
+    let mut found: Option<&'static Range> = None;
+    index::over(at, at.saturating_add(len.max(1)), |r| {
+        let slot = |r: &Range| r.slot.load(Relaxed);
+        if r.holds(at, len) && found.is_none_or(|f| slot(r) < slot(f)) {
+            found = Some(r);
+        }
+    });
+    found
 }
 
 /// The range a caller kept, if it is still the one: a slot used again for another pool over the same memory is as good.
@@ -185,6 +195,9 @@ fn slot(held: &mut Held) -> Option<&'static Range> {
     if block.load(Acquire).is_null() {
         let mut ranges = Vec::new();
         ranges.resize_with(fault::BLOCK, Range::default);
+        for (slot, range) in (used..).zip(&ranges) {
+            range.slot.store(slot, Relaxed);
+        }
         block.store(ranges.leak().as_mut_ptr(), Release);
     }
     fault::USED.store(used + 1, SeqCst);
@@ -225,6 +238,7 @@ fn add(pool: usize, size: usize) {
     range.born.store(CLOCK.fetch_add(1, SeqCst) + 1, Relaxed);
     CLOCK.fetch_add(1, SeqCst); // stamps from now on are past it
     range.live.store(true, Release);
+    index::insert(range);
 }
 
 /// What went wrong while protecting: the failed calls, the first one's error and pages, and the pages that stayed read-only.
@@ -500,6 +514,7 @@ pub extern "C" fn pn_mem_dirty_remove(pool: *const c_void, size: usize) {
         ended.hand_over();
     }
     ended.live.store(false, Release);
+    index::remove(ended);
     for_each_live(|r| {
         let own = r.pool.load(Relaxed);
         let start = own.max(pool.addr());

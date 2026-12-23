@@ -17,6 +17,7 @@
 //! **There is one way back to writable:** [`Range::make_writable`]. What a write must wait for goes there, and what a page has to
 //! remember for it beside its state goes to [`Pages`].
 
+use super::index::over;
 use libc::{PROT_READ, PROT_WRITE, c_int};
 use std::ops::Range as Span;
 use std::sync::atomic::{
@@ -74,6 +75,8 @@ pub(super) struct Range {
     pub size: AtomicUsize,
     pub pages: AtomicPtr<Pages>,
     pub live: AtomicBool,
+    /// Its place among the ranges, the same for ever.
+    pub slot: AtomicUsize,
     /// A protection in it failed (said once).
     pub failed: AtomicBool,
     /// The clock when the range began. A stamp from before counts as written: the pages' generations started at 0 then, and the game
@@ -494,10 +497,7 @@ impl Range {
 /// the fault, or the write would run into it forever: it goes to the crash report.
 pub(super) fn on_write_fault(at: usize, pc: u64, lr: u64) -> bool {
     let (mut released, mut refused, mut open) = (false, false, false);
-    for_each_live(|range| {
-        if at < range.base() || at >= range.end() {
-            return;
-        }
+    over(at, at.saturating_add(1), |range| {
         let page = range.page_of(at);
         // A page this range never protected releases nothing around it.
         let protected = range.state(page) == PROTECTED;
@@ -523,14 +523,12 @@ pub(super) fn on_write_fault(at: usize, pc: u64, lr: u64) -> bool {
 
 /// Before the host writes `[at, at + len)`: a system call that writes into a protected page fails instead of faulting.
 pub(super) fn before_host_write(at: usize, len: usize) {
-    let end = at.wrapping_add(len);
+    let end = at.saturating_add(len);
     if len == 0 {
         return;
     }
-    for_each_live(|range| {
-        if end > range.base() && at < range.end() {
-            let (first, last) = range.blocks(at.max(range.base()), end.min(range.end()));
-            range.release(first, last, Some(&PREPARED));
-        }
+    over(at, end, |range| {
+        let (first, last) = range.blocks(at.max(range.base()), end.min(range.end()));
+        range.release(first, last, Some(&PREPARED));
     });
 }
