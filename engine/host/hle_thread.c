@@ -1489,7 +1489,7 @@ void dm_yield_top(char *out, size_t n) {
 // Each step sleeps only 3/4 of the remaining time (the slack is at most about 25%, so it never oversleeps), looping until within 20 µs: a 33 ms sleep takes about 4 system calls with an error of tens of microseconds, and nothing spins
 static void sleep_precise(uint64_t dl) {
     for (int i = 0; i < 16; i++) {
-        uint64_t now = now_ns(); if (now + 20000 >= dl) return;
+        uint64_t now = now_ns(); if (now + (i ? 20000 : 0) >= dl) return;   // the 20 us are for what a step leaves over: the first always sleeps, or a sleep of 20 us never would
         uint64_t rem = dl - now, s = rem < 100000 ? rem : rem - rem / 4;
         struct timespec ts = {(time_t)(s / 1000000000u), (long)(s % 1000000000u)}; nanosleep(&ts, 0);
     }

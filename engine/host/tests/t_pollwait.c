@@ -1,13 +1,10 @@
-// Short timed waits as polls, through real thread SVCs on one guest thread.
-// Drive the run/gap clock explicitly: a CI deschedule longer than 20 µs (SPIN_GAP_NS in crates/rt-scheduler/src/yield_wait.rs)
-// legitimately resets the run, so 20 ms of wall time need not include a backoff.
-// Host wait deadlines still use the real clock and pthread timed waits.
+// Short timed waits as polls, through real thread SVCs on one guest thread. The run/gap clock is driven explicitly: a CI deschedule longer than 20 µs
+// (SPIN_GAP_NS in crates/rt-scheduler/src/yield_wait.rs) legitimately resets the run, so 20 ms of wall time need not include a backoff. Host wait deadlines still use the real clock.
 #include "../dm.h"
 #include <assert.h>
 #include <stdatomic.h>
 #include <time.h>
 #include <unistd.h>
-
 static _Atomic uint64_t poll_clock;
 static uint64_t test_now_ns(void) { return atomic_load(&poll_clock); }
 static _Thread_local struct timespec wait_start;
@@ -23,9 +20,8 @@ static int test_timedwait(pthread_cond_t *cv, pthread_mutex_t *mutex, const stru
     int64_t ns = (deadline->tv_sec - wait_start.tv_sec) * 1000000000ll + deadline->tv_nsec - wait_start.tv_nsec;
     assert(ns == 250000);   // the production wait must have been lengthened, not merely counted as a backoff
     waiter_ready = 1; pthread_cond_signal(&ready_cv);
-    // Only the signal case has no OS timeout: the signaller must run after this
-    // waiter releases G, even when CI takes longer than 250 us to schedule it.
-    // The real condition wait and SignalProcessWideKey still perform the wake.
+    // Only the signal case has no OS timeout: the signaller must run after this waiter releases G, even when CI takes longer than 250 us to schedule it. The real condition
+    // wait and SignalProcessWideKey still perform the wake.
     return pthread_cond_wait(cv, mutex);
 }
 #define now_ns test_now_ns
@@ -35,7 +31,6 @@ static int test_timedwait(pthread_cond_t *cv, pthread_mutex_t *mutex, const stru
 #undef now_ns
 #undef clock_gettime
 #undef pthread_cond_timedwait
-
 static _Atomic uint32_t mutex_word, condition_key;
 static uint32_t me_handle;
 static uint64_t backoffs(void) { thr_t *me = pthread_getspecific(g_keythr); assert(me); return me->nbackoff; }
@@ -75,9 +70,14 @@ static void *signaller(void *unused) {
     uint64_t r[32] = {(uint64_t)&condition_key, 1}; svc_thread(0x1D, r);
     return NULL;
 }
+static uint64_t real_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 int main(void) {
     alarm(20);
     me_handle = svc_thread_main_init();
+    uint64_t t0 = real_ns();
+    for (int i = 0; i < 50; i++) { uint64_t s[32] = {20000}; svc_thread(0x0B, s); }
+    assert(real_ns() - t0 >= 50 * 19000);   // (the clock moves on between the deadline and the step)
+    puts("PASS: a sleep of exactly 20 us sleeps");
     poll_run(500, 0, 0);
     puts("PASS: 500 ns condition variable waits back off at 2 ms, not before");
     poll_run(30, 1, 0);
