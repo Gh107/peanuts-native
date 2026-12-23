@@ -7,6 +7,7 @@
 use super::cfmt::{Hex, cut};
 use super::overlap::{PN_VKB_TIMESTAMP_TOP, PnVkbEffect};
 use super::{HOST, PnVkbDiagHost, with};
+use rt_rendergraph::pn_rg_format_draw_pace;
 use rt_scheduler::{pn_sched_gpu_ticks_from_ns, pn_sched_gpu_ticks_to_ns};
 use std::collections::HashMap;
 use std::ffi::c_char;
@@ -256,6 +257,58 @@ pub struct PnVkbDrawTimes {
     pub tot: u64,
 }
 
+/// The pace line's view of the draw path: the timed draws `t`, and in `now` how often each shortcut was taken or not so far
+/// (`was`: at the line before, set to `now`). Returns a draw's mean time in us, 0 when none was timed.
+///
+/// # Safety
+///
+/// `t` is valid, `now` and `was` hold 7 values each, and `out` is null or has room for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_draw_pace(
+    t: *const PnVkbDrawTimes,
+    tick_us: f64,
+    every: i32,
+    now: *const u64,
+    was: *mut u64,
+    out: *mut c_char,
+    cap: usize,
+) -> f64 {
+    // SAFETY: as documented.
+    let (t, now, was) = unsafe { (&*t, &*now.cast::<[u64; 7]>(), &mut *was.cast::<[u64; 7]>()) };
+    let draws = t.n as f64;
+    let us = if t.n == 0 { 0.0 } else { tick_us / draws };
+    let mut phases = [0.0; 8];
+    for (phase, ticks) in phases.iter_mut().zip(t.pt) {
+        *phase = ticks as f64 * us;
+    }
+    let mut steps = t.ps.map(|ticks| ticks as f64 * us);
+    // the last one counts images
+    steps[5] = if t.n == 0 {
+        0.0
+    } else {
+        t.ps[5] as f64 / draws
+    };
+    let mut since = *now;
+    for (n, was) in since.iter_mut().zip(*was) {
+        *n = n.wrapping_sub(was);
+    }
+    *was = *now;
+    let draw_us = t.tot as f64 * us;
+    // SAFETY: the lists have the sizes it asks for; `out` as documented.
+    unsafe {
+        pn_rg_format_draw_pace(
+            draw_us,
+            every,
+            phases.as_ptr(),
+            steps.as_ptr(),
+            since.as_ptr(),
+            out,
+            cap,
+        )
+    };
+    draw_us
+}
+
 /// What `DM_VK_PROF` says of the draws since its last line.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -497,6 +550,40 @@ mod tests {
             assert_eq!(b[0], 0);
             pn_vkb_draw_profile(&p, std::ptr::null_mut(), 8);
         }
+    }
+
+    #[test]
+    fn the_pace_counts_since_its_last_line() {
+        let t = PnVkbDrawTimes {
+            pt: [10, 0, 0, 0, 0, 0, 0, 20, 0],
+            ps: [0, 0, 0, 0, 0, 5],
+            n: 10,
+            tot: 100,
+        };
+        let mut was = [1, 0, 0, 0, 0, 0, 0];
+        let mut pace = |t: &PnVkbDrawTimes, now: [u64; 7]| {
+            let mut b = [0 as c_char; 400];
+            // SAFETY: lists and a buffer of the sizes asked for.
+            unsafe {
+                let us = pn_vkb_draw_pace(
+                    t,
+                    0.5,
+                    1,
+                    now.as_ptr(),
+                    was.as_mut_ptr(),
+                    b.as_mut_ptr(),
+                    b.len(),
+                );
+                let line = std::ffi::CStr::from_ptr(b.as_ptr());
+                (us, line.to_str().unwrap().to_owned())
+            }
+        };
+        let (us, first) = pace(&t, [4, 1, 0, 0, 0, 0, 0]);
+        assert_eq!(us, 5.0);
+        assert!(first.contains("75"), "3 of 4: {first}");
+        let (us, second) = pace(&PnVkbDrawTimes::default(), [5, 2, 0, 0, 0, 0, 0]);
+        assert_eq!(us, 0.0);
+        assert!(second.contains("50"), "1 of 2: {second}");
     }
 
     #[test]

@@ -231,7 +231,7 @@ void vka_rp_prog_forget(const prog_t *p, uint64_t serial) {
 static void post(pop o) {
     if (g_npost == g_postcap) { g_postcap = g_postcap ? g_postcap * 2 : 64; g_post = realloc(g_post, (size_t)g_postcap * sizeof *g_post); }
     g_post[g_npost++] = o;
-    if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_effect(&o);
+    if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_effect(&o);
 }
 
 // Samples-passed queries cannot span passes. Close before clears, reports, resets and pass ends.
@@ -682,16 +682,16 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
 // 150, was 600; 0 = one part) of the part in progress, the part is ended and submitted without a signal, and the submission goes on in the slot's next command buffer. The parts run
 // in order on the one queue, and the barriers recorded in a part cover what later parts do (submission order); only the last part signals the submission's fence.
 // On the Adreno 840 phone, Donkey Kong Bananza's level recorded ~45 ms a frame before its GPU work (~30 ms) began, and the game waited for that frame's fence (@sync_ms ~64)
-typedef struct { VkCommandBuffer cb; uint32_t q; uint64_t gate; } part_arg;   // q: the part's bottom (part_submit) or top (part_begin) timestamp query, UINT32_MAX = none; gate: see g_gate_next
+typedef struct { VkCommandBuffer cb; uint32_t q; uint64_t gate, cut; } part_arg;   // q: the part's bottom (part_submit) or top (part_begin) timestamp query, UINT32_MAX = none; gate: see g_gate_next; cut: see g_cut_due
 // A gate (vka_qsched.h "Waits for the CPU", vka_dev.c "Gates"): the replay's next submission to the queue waits for this value of the gate semaphore (0: none)
 static uint64_t g_gate_next;
+static int g_cut_due;   // DM_NVN_TAIL_RELEASE: the part that ends is the last in front of the frame's tail, and the GPU signals that it is done (rt-vk-backend tail.rs)
 static uint64_t gate_take(void) { uint64_t g = g_gate_next; g_gate_next = 0; return g; }
 static void part_submit(const void *a) {   // the part ends and goes to the queue (on the encoder thread when it is on)
     part_arg pa; memcpy(&pa, a, sizeof pa); VkCommandBuffer cb = pa.cb;
     if (pa.q != UINT32_MAX) qf.write(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_qp, pa.q);
     VkResult r = vk.vkEndCommandBuffer(cb);
-    VkSemaphore gs = vka_gate_sem(); VkPipelineStageFlags gst = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-    if (!r) r = vka_submit(cb, 0, pa.gate && gs ? 1 : 0, &gs, &pa.gate, &gst, VK_NULL_HANDLE);
+    if (!r) r = vka_submit_part(cb, pa.gate, pa.cut);
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VRED("part of a submission: %d", r); vka_qtrace(QT_SUBMIT_ERR, 0, 0, 0, (uint32_t)r, 0, 0, 0, NULL); }
 }
 static void part_begin(const void *a) {
@@ -716,6 +716,10 @@ static void parts_peek(unsigned k) {
     }
 }
 static _Atomic uint64_t g_cur_fence;   // the fence of the submission being replayed, reserved before it (vka_worker.c); 0 = reserved at its commit
+static void host_barrier(VkCommandBuffer cb) {   // what the GPU wrote so far is the CPU's to read, and the CPU may write
+    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_HOST_WRITE_BIT};
+    vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+}
 static void chunk(void) {
     if (!g_cb) return;
     unsigned k = (g_slot_i - 1) % NSLOT;
@@ -729,7 +733,7 @@ static void chunk(void) {
     VkCommandBuffer next = g_slot[k].x[g_nx++];
     // The part's bottom and the next part's top timestamps (the slot's queries were reset at the submission's start, in its first part)
     uint32_t part = g_slot_parts[k]; int ts = g_slot_ts[k] && part < NCHUNK + 1;
-    part_arg pe = {g_cb, ts ? k * QPS + 2 * (part - 1) + 1 : UINT32_MAX, gate_take()}, pb = {next, ts ? k * QPS + 2 * part : UINT32_MAX, 0};
+    part_arg pe = {g_cb, ts ? k * QPS + 2 * (part - 1) + 1 : UINT32_MAX, gate_take(), 0}, pb = {next, ts ? k * QPS + 2 * part : UINT32_MAX, 0, 0};
     if (ts) g_slot_parts[k] = part + 1;
     if (EXEC_DBG(PN_DBG_PARTLOG) && EXEC_LIVE_BOOL(partlog, 0)) { char zb[400]; vka_rp_zstats(zb, sizeof zb);
         VLOG("part %u of the submission of frame %llu ended at %.3f s: %llu draws%s", part, (unsigned long long)g_frame, now_ns() / 1e9, (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
@@ -740,6 +744,7 @@ static void chunk(void) {
     vka_up_flush(); vka_up_throttle();   // the upload batch goes first: the part may use what it made (vka_dev.c "Upload batches")
     vka_tex_gw_part();   // PEANUTS(upstream-candidate): the part's GPU writes are on the queue from here (vka_tex.c gw_src_overwritten)
     vka_shadow_mark_pending(atomic_load_explicit(&g_cur_fence, memory_order_acquire));
+    if (g_cut_due) { host_barrier(g_cb); pe.cut = pn_vkb_tail_cut(); }
     // With the encoder the part's end, its submit and the next part's reset and begin are made on its thread, in order with the calls before: the replay thread goes on
     if (vka_enc_call(part_submit, &pe, sizeof pe)) { vka_enc_call(part_begin, &pb, sizeof pb); vka_enc_switch(next); }
     else { part_submit(&pe); part_begin(&pb); }
@@ -813,6 +818,11 @@ static inline void chunk_check(void) {
         } else ob = 1;
     }
     if (!g_cb || g_nx >= NCHUNK) return;   // no part left: chunk() would do nothing and leave the draw count, so every later draw would end its pass
+    if ((g_diag & PN_VKB_DIAG_TAIL) && pn_vkb_tail_due() && !vka_rp_open_for(&S.rt, S.has_rt)) {   // this draw begins the pass the frame's tail begins with
+        if (vka_rp_is_open()) vka_rp_end_why(PN_RG_END_SPLIT_BETWEEN);
+        g_cut_due = 1; chunk(); g_cut_due = 0;
+        return;
+    }
     uint64_t in = g_stat_draws - g_chunk_d0;
     uint32_t lim = pn_rg_part_draws((uint32_t)g_chunk_draws, (uint32_t)g_chunk_first, (uint32_t)g_nx);   // the part in progress is part g_nx
     if (g_chunk_draws > 0 && in >= lim && vka_rp_split_ok(&S.rt, S.has_rt)) { vka_rp_end_why(PN_RG_END_SPLIT_BETWEEN); chunk(); return; }
@@ -870,12 +880,11 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     vka_disp_settle(g_cb);   // the submission's last dispatches before the steps below and the next submission's (vka_draw.c "Dispatch order")
     vka_gbar_settle(g_cb);   // a pass end left pending or owed (vka_gbar.c, rule B3): recorded before the submission ends, for the next one's commands
     vka_rw_point(g_cb, 'e', 0, 0, 0); vka_rw_commit(fence);   // DM_VK_RANGE_WATCH: the bytes at the submission's end, logged once it is done
-    if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_op(PN_VKB_OP_WRITEBACK);
+    if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_op(PN_VKB_OP_WRITEBACK);
     vka_tex_writeback(g_cb);   // GPU texture writes made visible in guest storage before the host barrier
     vka_tex_pfb_commit(g_cb, fence);   // the texture IDs its shaders read through the pool: copied out for the host (the barrier below) and cleared
     pn_mem_vw_invalidate_gathered();
-    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_HOST_WRITE_BIT};
-    vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+    host_barrier(g_cb);
     uint64_t tc0 = now_ns();
     vka_enc_stop();   // every call made: the command buffer is complete
     g_t_cm_enc += now_ns() - tc0;
@@ -890,6 +899,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
 #endif
     g_rec_ns += now_ns() - g_sub_t0;
     g_hrec[fence % NHREC] = (typeof(g_hrec[0])){fence, g_frame, S.serial, g_stat_draws - g_sub_draws0, g_stat_ops - g_sub_ops0, g_stat_skipped - g_sub_skip0, now_ns() - g_sub_t0, 0};
+    if (g_diag & PN_VKB_DIAG_TAIL) pn_vkb_tail_commit(fence);
     vka_tex_gw_commit(fence);
     if (vka_shadow_commit(fence) && signal) {
         pop *np = realloc(ops, (size_t)(n + 1) * sizeof *np);
@@ -943,7 +953,7 @@ uint64_t gpb_last_fence(void) { return vka_fence_last(); }
 // submission's recording and queueing times (vka_rp_sub_commit), on one clock (ms): where a frame's wait goes. The count starts again when the value changes
 static int synclog(void) { static int last; int v = EXEC_DBG(PN_DBG_SYNCLOG) ? EXEC_LIVE_I32(synclog, 0) : 0; if (v != last) { last = v; atomic_store(&g_synclog, v); } return atomic_load(&g_synclog) > 0; }
 static int sync_wait(uint64_t fence, uint64_t timeout_ns) {   // a wait of the game's, on its thread
-    if (!(__atomic_load_n(&g_diag, __ATOMIC_RELAXED) & PN_VKB_DIAG_OVERLAP)) return vka_wait_done(fence, timeout_ns);
+    if (!(__atomic_load_n(&g_diag, __ATOMIC_RELAXED) & PN_VKB_DIAG_ACCESS)) return vka_wait_done(fence, timeout_ns);
     uint64_t t0 = pn_vkb_overlap_now();
     return pn_vkb_overlap_wait(fence, t0, vka_wait_done(fence, timeout_ns));
 }
@@ -966,7 +976,7 @@ void gpb_drain(void) { vka_pso_pause(1); vka_pso_save(1); gpb_present_flush(); g
 static void buf_copy(uint64_t src, uint64_t dst, uint64_t n) {
     vka_tex_gw_copy(src, dst, n);
     vka_shadow_note_read(src, n);
-    if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_read(PN_VKB_READ_COPY, src, n);
+    if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_read(PN_VKB_READ_COPY, src, n);
     vka_shadow_note_write(dst, n);
     while (n) {
         VkBuffer sb, db; VkDeviceSize so, dof;
@@ -1386,7 +1396,7 @@ static void copy_bt_swbcn(const p_copy_b2t *c, int to_tex, vka_img *im, VkImageA
     // The same blocks into the block-linear storage, in queue order (vka_tex_b2t_mirror: whole levels of placed 2D storage; it reads the copy's source buffer)
     VkBuffer mb = VK_NULL_HANDLE; VkDeviceSize mo = 0;
     int placed = !is3d && vka_gpu_addr(c->src, span, &mb, &mo);
-    if (placed && (g_diag & PN_VKB_DIAG_OVERLAP)) pn_vkb_overlap_read(PN_VKB_READ_COPY, c->src, span);
+    if (placed && (g_diag & PN_VKB_DIAG_ACCESS)) pn_vkb_overlap_read(PN_VKB_READ_COPY, c->src, span);
     if (placed)
         for (int z = 0; z < nz; z++)
             if (!vka_tex_b2t_mirror(g_cb, im, c->tex, lv_game, l0 + (unsigned)(c->r.zoffset + z), &c->r, mb, mo + (VkDeviceSize)z * simg, (size_t)srow, (size_t)(span - simg * (uint64_t)(nz - 1)))) break;
@@ -1461,7 +1471,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     for (int z = 0; z < (is3d ? 1 : nz) && n < 64; z++)
         rg[n++] = (VkBufferImageCopy){(bounce ? s.off : o) + (is3d ? 0 : z * img), (uint32_t)(row / f->bpb * f->bw), (uint32_t)(img / row * f->bh),
             {asp, lv, is3d ? 0 : l0 + (uint32_t)c->r.zoffset + (uint32_t)z, 1}, {c->r.xoffset, c->r.yoffset, is3d ? c->r.zoffset : 0}, {(uint32_t)c->r.width, (uint32_t)c->r.height, is3d ? (uint32_t)nz : 1}};
-    if (to_tex && !stg.ptr && (g_diag & PN_VKB_DIAG_OVERLAP)) pn_vkb_overlap_read(PN_VKB_READ_COPY, c->src, span);
+    if (to_tex && !stg.ptr && (g_diag & PN_VKB_DIAG_ACCESS)) pn_vkb_overlap_read(PN_VKB_READ_COPY, c->src, span);
     if (to_tex) { vk.vkCmdCopyBufferToImage(g_cb, bounce ? s.buf : b, im->img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)n, rg); vka_img_written(im);
         // LEGO CITY UNDERCOVER moves texture storage with GPU buffer copies and the copy's result was only in the VkImage: the same bytes into the block-linear storage, in queue order
         if (!is3d) for (int z = 0; z < nz; z++) if (!vka_tex_b2t_mirror(g_cb, im, c->tex, lv_game, l0 + (unsigned)(c->r.zoffset + z), &c->r, bounce ? s.buf : b, (bounce ? s.off : o) + (VkDeviceSize)z * img, row, row * rows)) break;
@@ -2379,7 +2389,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
                 || ((h.op == OP_UPDATE_UB || h.op == OP_TF_STATE) && !vka_rp_is_open()))
                 vka_vwin_flush_dirty(g_cb);
         }
-        if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_record(h.op);
+        if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_record(h.op);
         switch (h.op) {
         case OP_END: return 0;
         case OP_BEGIN: break;
@@ -2394,7 +2404,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             if (g_pk && !vka_wait_pass(h.op, a, p)) {
                 if (g_nxret > QS_NRET) { VRED_ONCE("a wait inside command lists nested deeper than %d: passed", QS_NRET); break; }
                 g_pk->p = p + h.size; g_pk->nret = g_nxret; memcpy(g_pk->ret, g_xret, sizeof(g_xret[0]) * (size_t)g_nxret);
-                if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_mark(PN_VKB_BARRIER_GATE);
+                if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_mark(PN_VKB_BARRIER_GATE);
                 return 1;
             }
             break;
@@ -2473,7 +2483,7 @@ static void gate_ev_wait(const void *a) {   // (on the encoder thread when it is
     vk.vkCmdWaitEvents(ga.cb, 1, &ga.ev, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 1, &mb, 0, NULL, 0, NULL);
 }
 void vka_rp_gate(uint64_t g, VkEvent ev) {
-    if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_mark(PN_VKB_BARRIER_GATE);
+    if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_mark(PN_VKB_BARRIER_GATE);
     if (g_cb && g_nx < NCHUNK && g_stat_ops > g_sub_ops0) {
         vka_disp_settle(g_cb);
         vka_rp_end_why(PN_RG_END_GATE);

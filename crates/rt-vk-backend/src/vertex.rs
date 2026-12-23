@@ -419,7 +419,11 @@ impl PnVkbVertex {
         self.nruns = 0;
         let mut n = 0;
         for stream in bits(self.used) {
-            let span = self.stream(stream as usize, f, state, host);
+            let mut span = self.stream(stream as usize, f, state, host);
+            if span.buf != host.zeros {
+                let addr = state.vbuf[stream as usize].addr;
+                span = crate::tail::stream(addr, span);
+            }
             self.take(&mut n, keep, stream, span);
         }
         if self.unfed {
@@ -431,7 +435,8 @@ impl PnVkbVertex {
             self.take(&mut n, keep, self.unfed_slot, span);
         }
         self.valid = 1;
-        self.settled = true;
+        // (a tail has to see what each draw reads, and may bind another copy)
+        self.settled = !crate::tail::on();
         self.s_vbuf = state.s_vbuf;
         self.places = f.places;
         if self.nruns != 0 {

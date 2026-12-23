@@ -23,8 +23,9 @@ use std::time::Instant;
 
 /// Classes of [`pn_vkb_overlap_read`], in the order of [`CLASSES`]: a uniform buffer.
 pub const PN_VKB_READ_UNIFORM: u32 = 0;
-/// A storage buffer; the replay names it through [`super::pn_vkb_diag_binding`].
-pub(super) const STORAGE: u32 = 1;
+/// A storage buffer; the statistics get it from [`super::pn_vkb_diag_binding`].
+pub const PN_VKB_READ_STORAGE: u32 = 1;
+pub(super) const STORAGE: u32 = PN_VKB_READ_STORAGE;
 /// A vertex stream.
 pub const PN_VKB_READ_VERTEX: u32 = 2;
 /// An index buffer.
@@ -39,6 +40,8 @@ pub const PN_VKB_READ_COPY: u32 = 6;
 pub const PN_VKB_READ_TEXEL_RW: u32 = 7;
 /// No read in place: the bytes of a uniform buffer bound as a copy.
 pub const PN_VKB_READ_UNIFORM_COPY: u32 = 8;
+/// A storage buffer the shader may store into, for [`crate::tail::pn_vkb_tail_bind`].
+pub const PN_VKB_READ_STORAGE_RW: u32 = 9;
 pub(super) const CLASSES: [&str; 7] = [
     "uniform",
     "storage (bounded)",
@@ -102,7 +105,7 @@ pub struct PnVkbEffect {
 }
 
 impl PnVkbEffect {
-    pub(super) fn is_timestamp(&self) -> bool {
+    pub(crate) fn is_timestamp(&self) -> bool {
         matches!(self.r#type, PN_VKB_TIMESTAMP | PN_VKB_TIMESTAMP_TOP)
     }
 
@@ -527,6 +530,9 @@ pub(super) fn now() -> u64 {
 
 static ON: AtomicBool = AtomicBool::new(false);
 
+/// A shorter wait of the game's, in ns, is none: the fence was done.
+const BLOCKED: u64 = 100_000;
+
 /// A submission begins with these diagnostics on.
 pub(super) fn begin(mask: u32) {
     if mask & PN_VKB_DIAG_OVERLAP != 0 {
@@ -541,6 +547,10 @@ pub(super) fn begin(mask: u32) {
 /// The GPU will read `len` bytes at `addr` in place (`PN_VKB_READ_*`).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_overlap_read(class: u32, addr: u64, len: u64) {
+    crate::tail::read(class);
+    if !ON.load(Relaxed) {
+        return;
+    }
     with(|h, d| {
         let Some(s) = &mut d.overlap.0 else {
             return;
@@ -582,6 +592,10 @@ fn args_len(draws: u32, stride: u32) -> u64 {
 /// The GPU will write `len` bytes of guest memory at `addr`, or up to as many.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_overlap_write(addr: u64, len: u64) {
+    crate::tail::write();
+    if !ON.load(Relaxed) {
+        return;
+    }
     with(|h, d| {
         if let Some(s) = &mut d.overlap.0 {
             s.write(h, addr, len);
@@ -592,6 +606,10 @@ pub extern "C" fn pn_vkb_overlap_write(addr: u64, len: u64) {
 /// The replay begins an operation (`PN_VKB_OP_*`): what it reads and writes from here on belongs to it.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_overlap_op(kind: u32) {
+    crate::tail::op(Some(kind));
+    if !ON.load(Relaxed) {
+        return;
+    }
     with(|_, d| {
         if let Some(s) = &mut d.overlap.0 {
             s.tail.op(kind);
@@ -612,6 +630,10 @@ pub extern "C" fn pn_vkb_overlap_present() {
 /// The replay runs a record with op `op` of a command list; a pass that has to end before it has ended.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_overlap_record(op: u32) {
+    crate::tail::op(None);
+    if !ON.load(Relaxed) {
+        return;
+    }
     with(|h, d| {
         if let Some(s) = &mut d.overlap.0 {
             s.tail.record(op, h);
@@ -687,6 +709,10 @@ pub(super) fn report_times(effects: &[PnVkbEffect], times: &[u64]) {
 /// The submission being recorded is a barrier for `reasons` (`PN_VKB_BARRIER_*`).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_overlap_mark(reasons: u32) {
+    crate::tail::mark(reasons);
+    if !ON.load(Relaxed) {
+        return;
+    }
     with(|_, d| {
         if let Some(s) = &mut d.overlap.0 {
             s.note(reasons);
@@ -705,6 +731,10 @@ pub unsafe extern "C" fn pn_vkb_overlap_effect(e: *const PnVkbEffect) {
     let Some(e) = (unsafe { e.as_ref() }) else {
         return;
     };
+    crate::tail::effect(e);
+    if !ON.load(Relaxed) {
+        return;
+    }
     let reason = e.reason();
     with(|h, d| {
         if let Some(s) = &mut d.overlap.0 {
@@ -737,6 +767,14 @@ pub extern "C" fn pn_vkb_overlap_now() -> u64 {
 pub extern "C" fn pn_vkb_overlap_wait(fence: u64, start: u64, done: c_int) -> c_int {
     let now = now();
     let blocked = now.saturating_sub(start);
+    if blocked > BLOCKED
+        && let Some(h) = super::host()
+    {
+        crate::tail::waited(h.frame());
+    }
+    if !ON.load(Relaxed) {
+        return done;
+    }
     with(|_, d| d.overlap.wait(fence, blocked, done != 0, now));
     done
 }

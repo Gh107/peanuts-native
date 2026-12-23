@@ -4,11 +4,11 @@
 //!
 //! [`state`] is the NVN state a queue keeps and the records that change it; [`key`], [`vertex`], [`dynamic`] and [`index`]
 //! turn it into a draw's pipeline key, vertex input, dynamic state and index buffer, from the [`facts`] the replay hands
-//! over. [`effects`] keeps what the CPU does for a submission until its fence. [`diag`] holds the draw path's diagnostics:
-//! what they log, what they count and the state only they use. [`tlsig`] is the queue of the timeline values the host
-//! signals in the GPU's place. [`pipeline`] makes the shader modules. [`texture`] makes the textures' Vulkan objects and
-//! records their copies and compute passes; every other Vulkan command the replay records itself. It reaches this crate
-//! through `engine/include/pn_vk_backend.h`.
+//! over. [`effects`] keeps what the CPU does for a submission until its fence, and [`tail`] lets the game go on before the
+//! GPU is done. [`diag`] holds the draw path's diagnostics: what they log, what they count and the state only they use.
+//! [`tlsig`] is the queue of the timeline values the host signals in the GPU's place. [`pipeline`] makes the shader
+//! modules. [`texture`] makes the textures' Vulkan objects and records their copies and compute passes; every other Vulkan
+//! command the replay records itself. It reaches this crate through `engine/include/pn_vk_backend.h`.
 
 pub mod diag;
 pub mod dynamic;
@@ -18,6 +18,7 @@ pub mod index;
 pub mod key;
 pub mod pipeline;
 pub mod state;
+pub mod tail;
 pub mod texture;
 pub mod tlsig;
 pub mod vertex;

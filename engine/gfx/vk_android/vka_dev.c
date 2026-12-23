@@ -15,6 +15,7 @@
 #include "../../include/pn_memory.h"   // the upload batches' staging cap under the HAL's advice (pn_mem_up_cap, crates/rt-memory trim.rs)
 #include "../../include/pn_scheduler.h"
 #include "../../include/pn_vk_backend.h"   // the ring of timeline values the host signals (tlsig.rs)
+#include "../../host/dm_mod.h"
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 static inline const struct PnEngineConfig *dev_rt_cfg_ensure(void) {
@@ -94,6 +95,7 @@ static uint32_t read_ram_total_mb(void) {
 
 static void *completion_main(void *arg);
 static void tl_host_init(void);   // "Host-signalled timelines" below
+static VkSemaphore g_cuts;   // the timeline the parts in front of a frame's tail signal (vka_submit_part)
 // ---------- The host's floating-point environment (vka_fpenv.h) ----------
 int vka_fp_guest(void) {
     static _Atomic int v = -1;
@@ -760,6 +762,7 @@ static int init_once(void) {
     VkSemaphoreTypeCreateInfo st = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE};
     VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &st};
     if ((r = vk.vkCreateSemaphore(V.dev, &sci, NULL, &V.tl))) { VRED("timeline semaphore %d", r); return 0; }
+    if (vk.vkCreateSemaphore(V.dev, &sci, NULL, &g_cuts)) g_cuts = VK_NULL_HANDLE;   // (then no cut is ever seen: the fences wait for their submissions)
     tl_host_init();
     pthread_t th; if (pthread_create(&th, NULL, completion_main, NULL)) { VRED("cannot start the completion thread"); return 0; }
     pthread_detach(th);
@@ -927,7 +930,7 @@ VkResult vka_host_signal(VkSemaphore s, uint64_t v) {
     return vk.vkSignalSemaphore(V.dev, &si);
 }
 
-static VkResult submit_x(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, const VkSemaphore *wait, const uint64_t *wait_vals, const VkPipelineStageFlags *stages, VkSemaphore bin_signal, VkFence fence);
+static VkResult submit_x(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, const VkSemaphore *wait, const uint64_t *wait_vals, const VkPipelineStageFlags *stages, VkSemaphore also, uint64_t also_v, VkFence fence);
 // Every vka_submit's time waiting for the queue's lock and in the driver's vkQueueSubmit, and the calls (cumulative; the pace cost line, vka_perf.c)
 static _Atomic uint64_t g_qs_lock_ns, g_qs_call_ns, g_qs_n;
 void vka_submit_stats(uint64_t *lock_ns, uint64_t *call_ns, uint64_t *n) { *lock_ns = g_qs_lock_ns; *call_ns = g_qs_call_ns; *n = g_qs_n; }
@@ -936,18 +939,24 @@ static _Atomic uint64_t g_qh_ns[4];
 void vka_qhold_add(int k, uint64_t ns) { g_qh_ns[k & 3] += ns; }
 void vka_qhold_stats(uint64_t *v) { for (int i = 0; i < 4; i++) v[i] = g_qh_ns[i]; }
 VkResult vka_submit(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, const VkSemaphore *wait, const uint64_t *wait_vals, const VkPipelineStageFlags *stages, VkSemaphore bin_signal) {
-    return submit_x(cb, signal, nwait, wait, wait_vals, stages, bin_signal, VK_NULL_HANDLE);
+    return submit_x(cb, signal, nwait, wait, wait_vals, stages, bin_signal, 0, VK_NULL_HANDLE);
 }
 // A submission with a fence of its own (vka_exec.c: a commit no timeline value signals yet, whose command buffer slot is reused once that fence is reached)
 VkResult vka_submit_fence(VkCommandBuffer cb, uint64_t signal, VkFence fence, uint64_t gate) {
     VkSemaphore gs = gate ? vka_gate_sem() : VK_NULL_HANDLE; VkPipelineStageFlags st = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-    return submit_x(cb, signal, gs ? 1 : 0, &gs, &gate, &st, VK_NULL_HANDLE, fence);
+    return submit_x(cb, signal, gs ? 1 : 0, &gs, &gate, &st, VK_NULL_HANDLE, 0, fence);
 }
-static VkResult submit_x(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, const VkSemaphore *wait, const uint64_t *wait_vals, const VkPipelineStageFlags *stages, VkSemaphore bin_signal, VkFence fence) {
+// A part of a submission (vka_exec.c). cut: the value it signals on the cuts' timeline once the GPU has done it and all before it (DM_NVN_TAIL_RELEASE), 0 = none
+VkResult vka_submit_part(VkCommandBuffer cb, uint64_t gate, uint64_t cut) {
+    VkSemaphore gs = gate ? vka_gate_sem() : VK_NULL_HANDLE;
+    VkPipelineStageFlags st = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    return submit_x(cb, 0, gs ? 1 : 0, &gs, &gate, &st, cut ? g_cuts : VK_NULL_HANDLE, cut, VK_NULL_HANDLE);
+}
+static VkResult submit_x(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, const VkSemaphore *wait, const uint64_t *wait_vals, const VkPipelineStageFlags *stages, VkSemaphore also, uint64_t also_v, VkFence fence) {   // also: a second semaphore to signal (also_v: a timeline's value)
     VkSemaphore sig[2]; uint64_t sv[2]; uint32_t ns = 0;
     VkFence hf = signal && V.tl_host ? tls_fence() : VK_NULL_HANDLE;   // host-signalled timelines: the fence after which the host signals `signal`
     if (signal && !hf) { sig[ns] = V.tl; sv[ns++] = signal; }
-    if (bin_signal) { sig[ns] = bin_signal; sv[ns++] = 0; }
+    if (also) { sig[ns] = also; sv[ns++] = also_v; }
     // The waits, and one more for the sparse binds queued before it (vks_queue_locked)
     VkSemaphore ws[9]; uint64_t wv[9]; VkPipelineStageFlags wst[9];
     if (nwait > 8) { VRED_ONCE("vka_submit: %u waits, at most 8 taken: the rest are dropped", nwait); nwait = 8; }
@@ -1545,10 +1554,8 @@ static void *completion_main(void *arg) {
         pthread_mutex_lock(&g_fmu);
         for (uint64_t f = done + 1; f <= v; f++) if (g_post[f % POST_RING].fence == f) g_post[f % POST_RING].fence = 0;
         if (v > g_done) __atomic_store_n(&g_done, v, __ATOMIC_RELEASE);
-        after_rec *run = NULL, **pp = &g_after;
-        while (*pp) { after_rec *a = *pp; if (a->fence <= g_done) { *pp = a->next; a->next = run; run = a; } else pp = &a->next; }
         pthread_cond_broadcast(&g_fcv); pthread_mutex_unlock(&g_fmu);
-        while (run) { after_rec *a = run; run = a->next; a->fn(a->arg); free(a); }
+        vka_after_drain();
     }
     return NULL;
 }
@@ -1654,6 +1661,22 @@ static void retire(int c, uint64_t value) {
     pthread_mutex_unlock(&g_smu);
 }
 void vka_scratch_retire(uint64_t fence) { retire(0, fence); }
+// DM_NVN_TAIL_RELEASE (rt-vk-backend tail.rs): guest memory as the GPU would find it, copied for the frame's tail; 0: no memory, or a write not done is in the way
+int vka_tail_copy(uint64_t addr, uint64_t len, uint64_t align, PnVkbCopy *out) {
+    vka_span s;
+    if (!vka_scratch(len, align, &s)) return 0;
+    *out = (PnVkbCopy){(uint64_t)(uintptr_t)s.buf, s.off};
+    return vka_tex_gw_read(addr, len, s.ptr);
+}
+// What keeps the fences waiting for the whole submission as long as it lasts
+int nvn_sparse_has(void);
+extern dm_mod_vertex_hook_t vka_vertex_hook;   // vka_draw.c
+uint32_t vka_tail_never(void) {
+    uint32_t never = V.tl_host || !g_cuts ? PN_VKB_TAIL_TIMELINE : 0;
+    if (nvn_sparse_has()) never |= PN_VKB_TAIL_VIRTUAL;
+    if (vka_vertex_hook) never |= PN_VKB_TAIL_HOOK;
+    return never;
+}
 
 // ---------- Upload batches ----------
 // The first content of an image the replay makes (its upload from guest memory, or its clear) is recorded into a command buffer of its own, an upload batch, instead of

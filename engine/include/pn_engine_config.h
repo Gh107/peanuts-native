@@ -1442,6 +1442,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(int32_t) nvn_overlap_stats;
     /**
+     * `DM_NVN_TAIL_RELEASE`: `nvnSyncWait` returns at the frame's tail (`0` = off, `1` = on, `2` = on and checked, default `0`).
+     */
+    PN_ATOMIC(int32_t) nvn_tail_release;
+    /**
      * `DM_FPS_HOLD`: allow late frames to raise hold above vsync target.
      */
     PN_ATOMIC(bool) fps_hold;

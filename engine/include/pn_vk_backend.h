@@ -76,6 +76,16 @@ extern uint32_t g_diag;
 #define PN_VKB_DIAG_OVERLAP 2048
 
 /**
+ * `DM_NVN_TAIL_RELEASE`: no diagnostic, but it is told of the same accesses to guest memory ([`crate::tail`]).
+ */
+#define PN_VKB_DIAG_TAIL 4096
+
+/**
+ * Who is told of each access to guest memory (`pn_vkb_overlap_*`).
+ */
+#define PN_VKB_DIAG_ACCESS (PN_VKB_DIAG_OVERLAP | PN_VKB_DIAG_TAIL)
+
+/**
  * What [`pn_vkb_diag_binding`] has to see of a buffer descriptor. `DM_VK_SB_WATCH` follows buffers `DM_VK_SB_PEEK` names.
  */
 #define PN_VKB_DIAG_BUFFERS ((PN_VKB_DIAG_SB_PEEK | PN_VKB_DIAG_UB_PEEK) | PN_VKB_DIAG_OVERLAP)
@@ -116,6 +126,11 @@ extern uint32_t g_diag;
 #define PN_VKB_READ_UNIFORM 0
 
 /**
+ * A storage buffer; the statistics get it from [`super::pn_vkb_diag_binding`].
+ */
+#define PN_VKB_READ_STORAGE 1
+
+/**
  * A vertex stream.
  */
 #define PN_VKB_READ_VERTEX 2
@@ -149,6 +164,11 @@ extern uint32_t g_diag;
  * No read in place: the bytes of a uniform buffer bound as a copy.
  */
 #define PN_VKB_READ_UNIFORM_COPY 8
+
+/**
+ * A storage buffer the shader may store into, for [`crate::tail::pn_vkb_tail_bind`].
+ */
+#define PN_VKB_READ_STORAGE_RW 9
 
 /**
  * [`pn_vkb_overlap_mark`]: a shader reads guest memory through addresses it computes.
@@ -495,6 +515,21 @@ extern uint32_t g_diag;
 #define PN_COMPILE_NOWAIT 256
 
 /**
+ * [`PnVkbDiagHost::tail_never`]: the host signals the timelines, so a cut in a submission cannot be seen.
+ */
+#define PN_VKB_TAIL_TIMELINE (1 << 18)
+
+/**
+ * A virtual pool exists.
+ */
+#define PN_VKB_TAIL_VIRTUAL (1 << 11)
+
+/**
+ * A mod may write the vertices after they are bound.
+ */
+#define PN_VKB_TAIL_HOOK (1 << 19)
+
+/**
  * The bindings one stage has of the direct set (`DMSH_VK_STAGE_BINDINGS`), and those of the five graphics stages.
  */
 #define PN_VKB_STAGE_BINDINGS 64
@@ -515,6 +550,14 @@ extern uint32_t g_diag;
  * Maximum number of distinct timeline semaphores tracked for monotonicity.
  */
 #define PN_VKB_TLSIG_SEMS 4
+
+/**
+ * A piece of the replay's scratch memory: the `VkBuffer` and where in it.
+ */
+typedef struct PnVkbCopy {
+    uint64_t buffer;
+    uint64_t offset;
+} PnVkbCopy;
 
 /**
  * What the diagnostics ask the replay for, and where the whole crate's log lines go. Every callback may be null: the lines
@@ -613,6 +656,18 @@ typedef struct PnVkbDiagHost {
      * The memory pool that holds an address: its size (0 = none), its start and its `NVN_MEMORY_POOL_FLAGS_*`.
      */
     uint64_t (*pool_at)(uint64_t addr, uint64_t *lo, uint32_t *flags);
+    /**
+     * The last submission the GPU has done all of.
+     */
+    uint64_t (*done)(void);
+    /**
+     * What keeps every submission's fence waiting for all of it, as `PN_VKB_TAIL_*` bits.
+     */
+    uint32_t (*tail_never)(void);
+    /**
+     * Copies guest memory, as the GPU would find it, into scratch memory; 0 = none left, or a write that is not done is in the way.
+     */
+    int (*tail_copy)(uint64_t addr, uint64_t len, uint64_t align, struct PnVkbCopy *out);
 } PnVkbDiagHost;
 
 /**
@@ -2456,6 +2511,22 @@ void pn_vkb_ub_stats(struct PnVkbUbStats *s,
 void pn_vkb_ts_log(const struct PnVkbTsLog *t);
 
 /**
+ * The pace line's view of the draw path: the timed draws `t`, and in `now` how often each shortcut was taken or not so far
+ * (`was`: at the line before, set to `now`). Returns a draw's mean time in us, 0 when none was timed.
+ *
+ * # Safety
+ *
+ * `t` is valid, `now` and `was` hold 7 values each, and `out` is null or has room for `cap` bytes.
+ */
+double pn_vkb_draw_pace(const struct PnVkbDrawTimes *t,
+                        double tick_us,
+                        int32_t every,
+                        const uint64_t *now,
+                        uint64_t *was,
+                        char *out,
+                        size_t cap);
+
+/**
  * `DM_VK_PROF`: a draw's time by phase, in us.
  *
  * # Safety
@@ -2978,6 +3049,46 @@ int pn_vkb_state_op(struct PnVkbState *d,
                     uint32_t op,
                     const void *a,
                     bool whole_attributes);
+
+/**
+ * Before a draw that may begin a pass: whether the frame's tail begins with it, by the frames before.
+ */
+bool pn_vkb_tail_due(void);
+
+/**
+ * All that was recorded so far goes to the queue as a part of its own. Returns the value that part signals on the
+ * timeline of the cuts, never 0. What is recorded from here on is the tail.
+ */
+uint64_t pn_vkb_tail_cut(void);
+
+/**
+ * Whether what is recorded is a tail that may still be released: then inline updates stay in their queue.
+ */
+bool pn_vkb_tail_live(void);
+
+/**
+ * Whether the inline updates of a live tail stay in their queue past a pass that ends for `why` (`PN_RG_END_*`): a draw
+ * tests them against what it binds, a clear and a barrier read nothing, and at the end [`pn_vkb_tail_commit`] decides.
+ */
+bool pn_vkb_tail_keeps_updates(uint32_t why);
+
+/**
+ * A binding of `len` bytes of guest memory (`PN_VKB_READ_*`), aligned to `align`: true = bind `out`, a copy, instead.
+ *
+ * # Safety
+ *
+ * `out` is valid.
+ */
+bool pn_vkb_tail_bind(uint32_t class_,
+                      uint64_t addr,
+                      uint64_t len,
+                      uint64_t align,
+                      struct PnVkbCopy *out);
+
+/**
+ * The submission is recorded and gets its fence.
+ */
+void pn_vkb_tail_commit(uint64_t fence);
 
 /**
  * Hands over the replay's callbacks and its device, before anything here is asked for a Vulkan object. false = a function

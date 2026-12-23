@@ -349,6 +349,8 @@ pub struct PnLiveControls {
     pub readback_log: AtomicI32,
     /// `DM_NVN_OVERLAP_STATS`: frames between two reports of what an early `nvnSyncWait` could save (`<= 0` = off, default `0`).
     pub nvn_overlap_stats: AtomicI32,
+    /// `DM_NVN_TAIL_RELEASE`: `nvnSyncWait` returns at the frame's tail (`0` = off, `1` = on, `2` = on and checked, default `0`).
+    pub nvn_tail_release: AtomicI32,
 
     // ---- Boolean atomic controls (104 fields: 17 quick-menu + 87 Vulkan live controls) ----
     /// `DM_FPS_HOLD`: allow late frames to raise hold above vsync target.
@@ -774,6 +776,7 @@ impl PnLiveControls {
             pso_miss_budget_ms: AtomicI32::new(-1),
             readback_log: AtomicI32::new(0),
             nvn_overlap_stats: AtomicI32::new(0),
+            nvn_tail_release: AtomicI32::new(0),
 
             lsfg_gen_prewait: AtomicBool::new(true),
             present_frame_rate: AtomicBool::new(true),
@@ -1560,6 +1563,9 @@ impl PnLiveControls {
             "DM_NVN_OVERLAP_STATS" => {
                 self.nvn_overlap_stats.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
             }
+            "DM_NVN_TAIL_RELEASE" => {
+                self.nvn_tail_release.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
+            }
             "DM_VK_GAR_MEMO" => {
                 self.gar_memo.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
@@ -2162,6 +2168,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_RG_RULES",
     "DM_VK_READBACK_LOG",
     "DM_NVN_OVERLAP_STATS",
+    "DM_NVN_TAIL_RELEASE",
     "DM_VK_DEPTH_OFF_OP",
     "DM_VK_DEPTH_EQ_RELAX",
 ];

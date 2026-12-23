@@ -489,7 +489,7 @@ void vka_shadow_note_read_all(void) {
 }
 
 void vka_shadow_note_write(uint64_t addr, uint64_t len) {   // (called whether the pool is on or not)
-    if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_write(addr, len);
+    if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_write(addr, len);
     if (!vka_shadow_on() || !len) return;
     uint64_t end = addr + len < addr ? UINT64_MAX : addr + len;
 

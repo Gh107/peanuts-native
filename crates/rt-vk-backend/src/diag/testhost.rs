@@ -3,6 +3,7 @@
 //! A replay for the tests: guest memory, a log and the answers of the callbacks, one per test thread.
 
 use super::PnVkbDiagHost;
+use crate::tail::PnVkbCopy;
 use rt_config::{PnEngineConfig, PnLiveControls, pn_engine_config_default};
 use std::cell::RefCell;
 use std::ffi::{CStr, c_char, c_int, c_void};
@@ -22,6 +23,12 @@ struct State {
     shadow: bool,
     /// Memory pools: start, size, flags.
     pools: Vec<(u64, u64, u32)>,
+    done: u64,
+    never: u32,
+    /// Guest memory copied for a tail, and whether there is no more room for any.
+    copies: Vec<(u64, u64)>,
+    copied: u64,
+    no_copies: bool,
 }
 
 thread_local! {
@@ -32,7 +39,7 @@ thread_local! {
     );
 }
 
-pub(super) struct World;
+pub(crate) struct World;
 
 impl World {
     pub fn new() -> Self {
@@ -69,6 +76,9 @@ impl World {
             shadow_on: Some(shadow_on),
             sparse_run: Some(sparse_run),
             pool_at: Some(pool_at),
+            done: Some(done),
+            tail_never: Some(tail_never),
+            tail_copy: Some(tail_copy),
         }
     }
 
@@ -126,6 +136,24 @@ impl World {
 
     pub fn shadow(&self, on: bool) {
         STATE.with(|s| s.borrow_mut().shadow = on);
+    }
+
+    /// The last submission the GPU has done.
+    pub fn done(&self, fence: u64) {
+        STATE.with(|s| s.borrow_mut().done = fence);
+    }
+
+    pub fn never(&self, why: u32) {
+        STATE.with(|s| s.borrow_mut().never = why);
+    }
+
+    pub fn no_copies(&self) {
+        STATE.with(|s| s.borrow_mut().no_copies = true);
+    }
+
+    /// The ranges copied for a tail since the last call.
+    pub fn copies(&self) -> Vec<(u64, u64)> {
+        STATE.with(|s| std::mem::take(&mut s.borrow_mut().copies))
     }
 
     /// The lines logged since the last call.
@@ -295,4 +323,31 @@ unsafe extern "C" fn segment_word(
     // SAFETY: the caller's result.
     unsafe { *out = 100 + word as u32 };
     1
+}
+
+unsafe extern "C" fn done() -> u64 {
+    STATE.with(|s| s.borrow().done)
+}
+
+unsafe extern "C" fn tail_never() -> u32 {
+    STATE.with(|s| s.borrow().never)
+}
+
+unsafe extern "C" fn tail_copy(addr: u64, len: u64, align: u64, out: *mut PnVkbCopy) -> c_int {
+    STATE.with(|s| {
+        let s = &mut *s.borrow_mut();
+        if s.no_copies {
+            return 0;
+        }
+        s.copies.push((addr, len));
+        s.copied += 1;
+        // SAFETY: the caller's result.
+        unsafe {
+            *out = PnVkbCopy {
+                buffer: 1,
+                offset: s.copied * align,
+            }
+        };
+        1
+    })
 }

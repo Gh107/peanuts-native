@@ -187,6 +187,7 @@ int vka_ok(void);
 struct AHardwareBuffer *vka_gl_ahb(uint64_t serial);   // the AHardwareBuffer of an NVN texture made from a GL texture, acquired (the caller releases it); NULL for others (vka_gl.c)
 uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid);
 VkResult vka_submit(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, const VkSemaphore *wait, const uint64_t *wait_vals, const VkPipelineStageFlags *stages, VkSemaphore bin_signal);
+VkResult vka_submit_part(VkCommandBuffer cb, uint64_t gate, uint64_t cut);   // (vka_exec.c: a part of a submission; cut: the value it signals on the cuts' timeline, 0 = none)
 VkResult vka_submit_fence(VkCommandBuffer cb, uint64_t signal, VkFence fence, uint64_t gate);   // (vka_exec.c: an unsignalled commit's own fence; gate: the gate value it waits for, 0 = none)
 // Gates (vka_dev.c, vka_qsched.h): event wait gate for fence; returns semaphore value (0: park instead).
 // vka_gate_poll opens ready gates; vka_gate_cpu_wait opens gates before fence; vka_gate_banned marks timed-out words.
