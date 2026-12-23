@@ -3436,14 +3436,6 @@ int pn_vkb_gate_enter(bool frame,
 void pn_vkb_gate_leave(int token);
 
 /**
- * Waits while the pipeline of shader `key` must not be made beside one that is ([`builds::hold`]); the time waited, ns.
- * Any long build holds only a thread without a slot (`token` below 0): the slots follow the memory already, and else each
- * of them waited for any compile of a second, which most of a whole scene's on Turnip take.
- */
-uint64_t pn_vkb_gate_hold(int token,
-                          uint64_t key);
-
-/**
  * The driver is about to make `what`, a pipeline of the pre-rasterization (or compute) shader `vs` and the pixel shader
  * `fs` (0: none). The token for [`pn_vkb_build_end`].
  *
@@ -4732,14 +4724,6 @@ void pn_vkb_tf_line(PnRgTfQueue *q, uint64_t frame);
 int32_t pn_vkb_tlsig_full(const struct PnVkbTlsigRing *r);
 
 /**
- * Returns `1` if `r` holds no entries (or is null), else `0`.
- *
- * # Safety
- * `r` must be null or point to a readable [`PnVkbTlsigRing`].
- */
-int32_t pn_vkb_tlsig_empty(const struct PnVkbTlsigRing *r);
-
-/**
  * Enqueues `(sem, v, fence)` in queue order. Returns `1` on success, `0` if
  * `r` is null or full.
  *
@@ -4771,15 +4755,6 @@ int32_t pn_vkb_tlsig_pop(struct PnVkbTlsigRing *r, struct PnVkbTlsigEnt *out);
  * `r` must be null or point to a uniquely writable [`PnVkbTlsigRing`].
  */
 int32_t pn_vkb_tlsig_take(struct PnVkbTlsigRing *r, void *sem, uint64_t v);
-
-/**
- * Notes that the host signalled `v` on `sem` directly (outside the ring, e.g.
- * for a failed submission) so later ring entries at or below `v` are skipped.
- *
- * # Safety
- * `r` must be null or point to a uniquely writable [`PnVkbTlsigRing`].
- */
-void pn_vkb_tlsig_note(struct PnVkbTlsigRing *r, void *sem, uint64_t v);
 
 #ifdef __cplusplus
 }  // extern "C"

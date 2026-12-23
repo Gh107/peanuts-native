@@ -230,8 +230,7 @@ pub extern "C" fn pn_vkb_gate_leave(token: c_int) {
 /// Waits while the pipeline of shader `key` must not be made beside one that is ([`builds::hold`]); the time waited, ns.
 /// Any long build holds only a thread without a slot (`token` below 0): the slots follow the memory already, and else each
 /// of them waited for any compile of a second, which most of a whole scene's on Turnip take.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_gate_hold(token: c_int, key: u64) -> u64 {
+pub fn pn_vkb_gate_hold(token: c_int, key: u64) -> u64 {
     if !builds::hold(key, token < 0) {
         return 0;
     }

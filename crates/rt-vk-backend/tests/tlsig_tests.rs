@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Unit tests covering all 6 `pn_vkb_tlsig_*` functions and edge cases,
-//! mirroring `engine/host/tests/t_android_tlsig.c`.
+//! The ring of host-signalled timeline values: queue order, its bound, strictly increasing signals per timeline.
 
 use core::ffi::c_void;
 use core::ptr;
 use rt_vk_backend::tlsig::{
-    PN_VKB_TLSIG_N, PN_VKB_TLSIG_SEMS, PnVkbTlsigEnt, PnVkbTlsigRing, pn_vkb_tlsig_empty,
-    pn_vkb_tlsig_full, pn_vkb_tlsig_note, pn_vkb_tlsig_pop, pn_vkb_tlsig_push, pn_vkb_tlsig_take,
+    PN_VKB_TLSIG_N, PN_VKB_TLSIG_SEMS, PnVkbTlsigEnt, PnVkbTlsigRing, pn_vkb_tlsig_full,
+    pn_vkb_tlsig_pop, pn_vkb_tlsig_push, pn_vkb_tlsig_take,
 };
 
 #[test]
@@ -21,7 +20,6 @@ fn ring_fifo_order_bound_and_wrap_around() {
 
     // SAFETY: `r` and `e` are valid locals.
     unsafe {
-        assert_eq!(pn_vkb_tlsig_empty(&r), 1);
         assert_eq!(pn_vkb_tlsig_full(&r), 0);
         assert_eq!(pn_vkb_tlsig_pop(&mut r, &mut e), 0);
 
@@ -33,7 +31,6 @@ fn ring_fifo_order_bound_and_wrap_around() {
                 assert_eq!(pn_vkb_tlsig_push(&mut r, sem, v, fence), 1);
             }
             assert_eq!(pn_vkb_tlsig_full(&r), 1);
-            assert_eq!(pn_vkb_tlsig_empty(&r), 0);
             assert_eq!(pn_vkb_tlsig_push(&mut r, tl, 1, ptr::null_mut()), 0);
 
             for i in 0..PN_VKB_TLSIG_N {
@@ -45,7 +42,6 @@ fn ring_fifo_order_bound_and_wrap_around() {
                 assert_eq!(e.sem, sem);
                 assert_eq!(e.fence, fence);
             }
-            assert_eq!(pn_vkb_tlsig_empty(&r), 1);
             assert_eq!(pn_vkb_tlsig_full(&r), 0);
             assert_eq!(pn_vkb_tlsig_pop(&mut r, &mut e), 0);
         }
@@ -80,13 +76,12 @@ fn ring_index_wrap_across_u32_max() {
             assert_eq!(out.v, i as u64);
             assert_eq!(out.fence, (i + 10) as *mut c_void);
         }
-        assert_eq!(pn_vkb_tlsig_empty(&r), 1);
         assert_eq!(r.head, r.tail);
     }
 }
 
 #[test]
-fn take_and_note_enforce_strict_monotonicity_per_timeline() {
+fn take_enforces_strict_monotonicity_per_timeline() {
     let mut r = PnVkbTlsigRing::default();
     let mut a = 0u8;
     let mut b = 0u8;
@@ -101,7 +96,8 @@ fn take_and_note_enforce_strict_monotonicity_per_timeline() {
         assert_eq!(pn_vkb_tlsig_take(&mut r, up, 1), 1);
         assert_eq!(pn_vkb_tlsig_take(&mut r, tl, 6), 1);
 
-        pn_vkb_tlsig_note(&mut r, tl, 9);
+        // the host signalled 9 itself (a failed submission)
+        assert_eq!(pn_vkb_tlsig_take(&mut r, tl, 9), 1);
         assert_eq!(pn_vkb_tlsig_take(&mut r, tl, 7), 0);
         assert_eq!(pn_vkb_tlsig_take(&mut r, tl, 9), 0);
         assert_eq!(pn_vkb_tlsig_take(&mut r, tl, 10), 1);
@@ -142,8 +138,8 @@ fn take_handles_zero_u64_max_and_seen_capacity() {
         assert_eq!(pn_vkb_tlsig_take(&mut r, sems[1], 41), 0);
         assert_eq!(pn_vkb_tlsig_take(&mut r, sems[1], 43), 1);
 
-        // Note with a lower value does not regress last value.
-        pn_vkb_tlsig_note(&mut r, sems[1], 10);
+        // A lower value does not regress the last one.
+        assert_eq!(pn_vkb_tlsig_take(&mut r, sems[1], 10), 0);
         assert_eq!(pn_vkb_tlsig_take(&mut r, sems[1], 43), 0);
         assert_eq!(pn_vkb_tlsig_take(&mut r, sems[1], 44), 1);
     }
@@ -158,7 +154,6 @@ fn null_pointers_and_out_of_range_nseen_are_safe() {
     // SAFETY: Null pointers are explicitly handled by the C ABI contract.
     unsafe {
         assert_eq!(pn_vkb_tlsig_full(ptr::null()), 0);
-        assert_eq!(pn_vkb_tlsig_empty(ptr::null()), 1);
         assert_eq!(
             pn_vkb_tlsig_push(ptr::null_mut(), sem, 1, ptr::null_mut()),
             0
@@ -166,7 +161,6 @@ fn null_pointers_and_out_of_range_nseen_are_safe() {
         assert_eq!(pn_vkb_tlsig_pop(ptr::null_mut(), &mut ent), 0);
         assert_eq!(pn_vkb_tlsig_pop(&mut r, ptr::null_mut()), 0);
         assert_eq!(pn_vkb_tlsig_take(ptr::null_mut(), sem, 1), 0);
-        pn_vkb_tlsig_note(ptr::null_mut(), sem, 1);
 
         // Corrupt nseen values are clamped instead of indexing out of bounds.
         r.nseen = -3;

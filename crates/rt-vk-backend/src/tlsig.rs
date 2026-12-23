@@ -97,20 +97,6 @@ pub unsafe extern "C" fn pn_vkb_tlsig_full(r: *const PnVkbTlsigRing) -> i32 {
     i32::from(r.tail.wrapping_sub(r.head) >= PN_VKB_TLSIG_N as u32)
 }
 
-/// Returns `1` if `r` holds no entries (or is null), else `0`.
-///
-/// # Safety
-/// `r` must be null or point to a readable [`PnVkbTlsigRing`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_tlsig_empty(r: *const PnVkbTlsigRing) -> i32 {
-    if r.is_null() {
-        return 1;
-    }
-    // SAFETY: Caller guarantees `r` is valid for reads when non-null.
-    let r = unsafe { &*r };
-    i32::from(r.tail == r.head)
-}
-
 /// Enqueues `(sem, v, fence)` in queue order. Returns `1` on success, `0` if
 /// `r` is null or full.
 ///
@@ -198,15 +184,4 @@ pub unsafe extern "C" fn pn_vkb_tlsig_take(
         r.nseen = (n + 1) as i32;
     }
     1
-}
-
-/// Notes that the host signalled `v` on `sem` directly (outside the ring, e.g.
-/// for a failed submission) so later ring entries at or below `v` are skipped.
-///
-/// # Safety
-/// `r` must be null or point to a uniquely writable [`PnVkbTlsigRing`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_tlsig_note(r: *mut PnVkbTlsigRing, sem: *mut c_void, v: u64) {
-    // SAFETY: Same contract as `pn_vkb_tlsig_take`.
-    let _ = unsafe { pn_vkb_tlsig_take(r, sem, v) };
 }
