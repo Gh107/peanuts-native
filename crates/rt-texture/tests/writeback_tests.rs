@@ -8,9 +8,8 @@ use rt_texture::{
     PnTiledWbGroupPlan, PnTiledWbKindIn, PnTiledWbLevelIn, PnTiledWbLevelPlan, PnTiledWbPlanIn,
     PnTiledWbPlanOut, img_wb_kind, linear_wb_split, mirror_mip_ok, plan_b2t_mirror, plan_tiled_wb,
     pn_tex_b2t_mirror_plan, pn_tex_img_wb_kind, pn_tex_linear_wb_split, pn_tex_mirror_mip_ok,
-    pn_tex_tiled_wb_kind, pn_tex_tiled_wb_plan, pn_tex_wb_free, pn_tex_wb_lost, pn_tex_wb_new,
-    pn_tex_wb_queue_cancel, pn_tex_wb_queue_drain, pn_tex_wb_queue_empty, pn_tex_wb_queue_push,
-    pn_tex_wb_queue_push_later, tiled_wb_kind,
+    pn_tex_tiled_wb_kind, pn_tex_tiled_wb_plan, pn_tex_wb_free, pn_tex_wb_new,
+    pn_tex_wb_queue_cancel, pn_tex_wb_queue_drain, pn_tex_wb_queue_push, tiled_wb_kind,
 };
 
 #[test]
@@ -906,50 +905,4 @@ fn ffi_null_safety() {
         let mut nz = 99u32;
         assert!(!pn_tex_mirror_mip_ok(core::ptr::null(), &mut la0, &mut nz));
     }
-}
-
-#[test]
-fn what_is_put_off_while_the_queue_is_drained_comes_in_the_next_round() {
-    let q = pn_tex_wb_new();
-    // SAFETY: a queue of this test's.
-    unsafe {
-        let drain = || {
-            let mut key = 0;
-            (pn_tex_wb_queue_drain(q, &mut key, 1) == 1).then_some(key)
-        };
-        // As vka_tex_writeback: each entry is put off when it comes up.
-        let round = || {
-            let mut seen = Vec::new();
-            while let Some(key) = drain() {
-                assert!(pn_tex_wb_queue_push_later(q, key));
-                assert!(!pn_tex_wb_queue_push_later(q, key) && !pn_tex_wb_queue_push(q, key));
-                seen.push(key);
-                assert!(seen.len() < 10, "the round does not end");
-            }
-            seen
-        };
-        for key in [10, 20, 30] {
-            assert!(pn_tex_wb_queue_push(q, key));
-        }
-        for _ in 0..3 {
-            assert_eq!(round(), [10, 20, 30]);
-            assert!(!pn_tex_wb_queue_empty(q));
-        }
-        // An image that goes takes its entry along, wherever that is; a new one comes after.
-        assert!(pn_tex_wb_queue_cancel(q, 20));
-        assert_eq!(drain(), Some(10));
-        assert!(pn_tex_wb_queue_push_later(q, 10) && pn_tex_wb_queue_cancel(q, 10));
-        assert!(pn_tex_wb_queue_push(q, 40));
-        assert_eq!([drain(), drain(), drain()], [Some(30), Some(40), None]);
-        assert!(pn_tex_wb_queue_empty(q) && drain().is_none());
-        pn_tex_wb_free(q);
-    }
-}
-
-#[test]
-fn a_line_is_due_each_time_the_count_has_a_digit_more() {
-    let all = std::sync::atomic::AtomicU64::new(0);
-    // SAFETY: a counter of this test's.
-    let lines = [0, 0b1, 0b101, 0b1, 0b1111, 0b1, 0b1].map(|l| unsafe { pn_tex_wb_lost(&all, l) });
-    assert_eq!(lines, [0, 1, 3, 4, 8, 0, 0]);
 }

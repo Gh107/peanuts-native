@@ -1724,6 +1724,7 @@ void gpb_tex_release(tex_t *t) {
     if (pn_vkb_tex_end(t->serial, (uintptr_t)t, t->mem != NULL, TEX_CFG_BOOL(tex.tex_linger, 1), linger_fresh()) && pn_mem_if_census_len(g_ifam)) pn_mem_if_del(g_ifam, t->serial);
     pthread_mutex_unlock(&g_tmu);
 }
+// Write-back queue and planners live in crates/rt-texture/src/writeback.rs (PnTexWbQueue).
 static pthread_once_t g_wb_once = PTHREAD_ONCE_INIT;
 static void wb_init_once(void) { g_tc.write_backs = pn_tex_wb_new(); }
 static inline PnTexWbQueue *wb_get(void) { pthread_once(&g_wb_once, wb_init_once); return g_tc.write_backs; }
@@ -1948,18 +1949,16 @@ void vka_tex_writeback(VkCommandBuffer cb) {
                     for (vka_img *o = live_first((const uint8_t *)(uintptr_t)mem, &lk); o; o = live_next(o, (const uint8_t *)(uintptr_t)mem, &lk))
                         if (o == im && o->serial == ser && o->L.size == sz && !img_pool_dead(o)) { found = o; break; }
                     if (found) done |= tiled_wb_record(cb, found, lvls & ~done, NULL);
-                    if (found && (lvls & ~done) && pn_mem_late_over(mem, mem + sz)) {   // the ask is put off (vka_mem.c pools_late): so are these levels, to the next submission
-                        im->tiled_wb_levels |= lvls & ~done;
-                        lvls = done;
-                        if (!im->wb_pending && pn_tex_wb_queue_push_later(wb_get(), keys[i])) { im->wb_pending = 1; im->refs++; }
-                    }
                 }
                 uint32_t lost = lvls & ~done;
                 if (done) any = 0;
-                uint64_t k = pn_tex_wb_lost(&vka_swbcn_n[VKA_WB_LEVELS_LOST], lost);
-                if (k)
-                    VRED("block-linear texture serial %llu %ux%u format %#x: rendered mips %#x not written back into its storage (%llu levels so far): the CPU reads what it held",
-                         (unsigned long long)im->serial, im->w, im->h, im->d.format, lost, (unsigned long long)k);
+                if (lost) {
+                    uint64_t was = atomic_fetch_add(&vka_swbcn_n[VKA_WB_LEVELS_LOST], (uint64_t)__builtin_popcount(lost));
+                    uint64_t k = was + (uint64_t)__builtin_popcount(lost);
+                    if (!was || __builtin_clzll(was) != __builtin_clzll(k))
+                        VRED("block-linear texture serial %llu %ux%u format %#x: rendered mips %#x not written back into its storage (%llu levels so far): the CPU reads what it held",
+                             (unsigned long long)im->serial, im->w, im->h, im->d.format, lost, (unsigned long long)k);
+                }
                 pn_vkb_tex_unref(im);
                 continue;
             }
