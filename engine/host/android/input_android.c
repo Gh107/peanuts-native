@@ -8,11 +8,9 @@
 #include "input_android.h"
 #include "pad_motion.h"
 #include "../../include/pn_rt_env.h"
+#include "../../include/pn_scheduler.h"   // DM_VK_LATENCY
 #include <android/looper.h>
 #include <dirent.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <unistd.h>
 #include <android/sensor.h>
 #include <media/NdkMediaCodec.h>
@@ -86,12 +84,14 @@ static void publish_pad(int p) {   // under g_mu
     }
     nxin_pad_out_sticks(&g_pad[p], &k, &b, &lx, &ly, &rx, &ry);
     dm_pad_set_player(p, b, lx, ly, rx, ry);
+    if (PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_pad((uint32_t)p, b, lx, ly, rx, ry, now_ns()), (void)0);
 }
 
 static void publish_touch_pad(void) {   // under g_mu
     uint64_t b; int32_t lx, ly, rx, ry;
     nxin_touch_pad(&g_touch, &b, &lx, &ly, &rx, &ry);
     dm_input_set(b | g_shake_btn, lx, ly, rx, ry);
+    if (PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_pad(PN_LATENCY_TOUCH_PAD, b, lx, ly, rx, ry, now_ns()), (void)0);
 }
 static void publish_fingers(void) {   // under g_mu
     _Static_assert(sizeof(nxin_finger) == sizeof(dm_touch), "finger layout");

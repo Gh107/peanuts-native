@@ -468,6 +468,7 @@ DM_VK_IMG_RETYPE	developer	Memory			text			both
 DM_VK_IMG_SPV	internal	Diagnostics			text			both						test harness
 DM_VK_IMG_UPGRADE	developer	Memory			text			both						
 DM_VK_IR3_NOPREAMBLE	developer	Graphics			text			both						
+DM_VK_LATENCY	developer	Diagnostics			text			both						
 DM_VK_LC_GLOBAL	developer	Graphics			text			both						
 DM_VK_LOG_FROM	developer	Diagnostics			text			both						
 DM_VK_LOG_LINES	developer	Diagnostics			text			both						

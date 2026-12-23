@@ -6,13 +6,12 @@
 // Vibration follows the player assignments through hle_haptics.c. Mouse and keyboard: not connected; the controller applet reports the connected players with player 1 selected.
 #include "hle.h"
 #include "../include/pn_rt_env.h"
+#include "../include/pn_scheduler.h"   // DM_VK_LATENCY
 #include "hle_haptics.h"
-#include "dm_input.h"
 #include "front.h"
 #include <stdatomic.h>
 #include <unistd.h>
 #include <strings.h>
-#include <pthread.h>
 #include <time.h>
 #include <math.h>
 #include "motion_fusion.h"
@@ -517,6 +516,7 @@ static void fill(NpadState *s, uint32_t id, uint32_t style) {
     if (!(style_for_player(id, pl) & style)) return;   // no controller of this id / style: attributes = 0
     // Player 1: keyboard / touch, script, its controller and the players merged into it; another player: its own controller path
     uint32_t src = pl ? 1u << pl : 1u | merged_players();
+    if (PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_poll(src, now_ns()), (void)0);
     uint64_t b = 0; int32_t a[4] = {0};
     if (!pl) {
         keys_sync();   // DM_KEYS frame steps due in this frame, before the read

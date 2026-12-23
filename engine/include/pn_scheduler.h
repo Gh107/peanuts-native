@@ -74,6 +74,11 @@
 #define PN_GPU_TS_PROFILE_SUBMISSION 2
 
 /**
+ * The on-screen controls, read with player 1's controller.
+ */
+#define PN_LATENCY_TOUCH_PAD 8
+
+/**
  * Images whose present times are waited for.
  */
 #define PN_METER_PENDING 16
@@ -964,6 +969,61 @@ uint64_t pn_sched_gpu_ticks_from_ns(uint64_t ns);
  * NVN's counter ticks as guest clock ns.
  */
 uint64_t pn_sched_gpu_ticks_to_ns(uint64_t ticks);
+
+/**
+ * Whether `DM_VK_LATENCY` is on: the other calls are for then only.
+ */
+bool pn_sched_latency_on(void);
+
+/**
+ * Once, before the first present. `mode`: `DM_VK_LATENCY`; `now` also seeds the order.
+ */
+void pn_sched_latency_start(uint32_t mode, uint64_t now);
+
+/**
+ * A controller's new state. `source`: the player from 0, or `PN_LATENCY_TOUCH_PAD`.
+ */
+void pn_sched_latency_pad(uint32_t source,
+                          uint64_t buttons,
+                          int32_t lx,
+                          int32_t ly,
+                          int32_t rx,
+                          int32_t ry,
+                          uint64_t now);
+
+/**
+ * The game reads the controllers of these players (a bit each).
+ */
+void pn_sched_latency_poll(uint32_t players, uint64_t now);
+
+/**
+ * The game's present got `ticket`. `draws`: since the start; `limit`: the frame limit.
+ */
+void pn_sched_latency_present(uint64_t ticket, uint64_t draws, int32_t limit, uint64_t now);
+
+/**
+ * Whether the present thread keeps its CPU wait for this frame. `usable`: it would wait, and no
+ * other setting decides that.
+ */
+bool pn_sched_latency_wait(uint64_t ticket, bool usable);
+
+/**
+ * The frame went to the presentation engine.
+ */
+void pn_sched_latency_queued(uint64_t ticket, uint64_t now);
+
+/**
+ * The driver's display time for a present.
+ */
+void pn_sched_latency_shown(uint32_t id, uint64_t at);
+
+/**
+ * The present thread is through with `ticket`. True: `text` holds a line to log.
+ *
+ * # Safety
+ * `text` points to `size` writable bytes.
+ */
+bool pn_sched_latency_report(uint64_t ticket, char *text, size_t size);
 
 /**
  * The lead to plan the next image with: between half a refresh and `reported`, the display's own

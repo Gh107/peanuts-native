@@ -2249,6 +2249,10 @@ typedef struct PnPresentConfig {
      * `DM_VK_MAILBOX`: opt-in `VK_PRESENT_MODE_MAILBOX_KHR` swapchain mode when supported (default `false`).
      */
     bool mailbox;
+    /**
+     * `DM_VK_LATENCY`: `1` measures input to screen times, `2` also compares the present with and without its CPU wait (default `0`: off).
+     */
+    uint32_t latency;
 } PnPresentConfig;
 
 /**

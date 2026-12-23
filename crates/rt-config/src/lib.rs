@@ -479,7 +479,7 @@ thermal_cap_30fps = true
         assert_eq!(size_of::<PnGpuFloorPolicy>(), size_of::<u8>());
         assert_eq!(size_of::<PnConfigStrId>(), size_of::<u32>());
         assert_eq!(size_of::<PnVulkanDevConfig>() % align_of::<PnVulkanDevConfig>(), 0);
-        assert_eq!(size_of::<PnPresentConfig>(), 24);
+        assert_eq!(size_of::<PnPresentConfig>(), 28);
         assert_eq!(align_of::<PnPresentConfig>(), 4);
         assert_eq!(size_of::<PnPresentConfig>() % align_of::<PnPresentConfig>(), 0);
         assert_eq!(size_of::<PnPsoConfig>() % align_of::<PnPsoConfig>(), 0);
@@ -719,7 +719,7 @@ thermal_cap_30fps = true
     fn present_mailbox_config_parsing_and_layout() {
         let def = PnPresentConfig::default();
         assert!(!def.mailbox);
-        assert_eq!(size_of::<PnPresentConfig>(), 24);
+        assert_eq!(size_of::<PnPresentConfig>(), 28);
         assert_eq!(align_of::<PnPresentConfig>(), 4);
 
         let parse_mailbox = |val: Option<&str>| {
