@@ -335,6 +335,48 @@ pub unsafe extern "C" fn pn_nvn_sync_wait(s: *const PnNvnSync, timeout: u64, cal
     }
 }
 
+/// A submission that holds a fence command for the sync: the fence it commits with.
+///
+/// # Safety
+/// `s` is the game's.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_nvn_sync_submitted(s: *mut PnNvnSync, fence: u64) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        Object(s).set_fence(fence);
+        Object(s).set_fenced(PnNvnSync::SUBMISSION);
+    }
+}
+
+/// `nvnWindowAcquireTexture`: the fence after which the image can be drawn into.
+///
+/// # Safety
+/// `s` is the game's.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_nvn_sync_acquired(s: *mut PnNvnSync, fence: u64) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        Object(s).set_fenced(PnNvnSync::ACQUIRE);
+        Object(s).set_fence(fence);
+    }
+}
+
+/// The fence a sync has now; 0 for one with none, or for null.
+///
+/// # Safety
+/// `s` is null or the game's.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_nvn_sync_known(s: *const PnNvnSync) -> u64 {
+    let s = Object(s.cast_mut());
+    // SAFETY: the caller's contract.
+    unsafe {
+        if s.0.is_null() || s.fenced() == PnNvnSync::UNFENCED {
+            return 0;
+        }
+        s.fence()
+    }
+}
+
 /// What the host has done on the CPU: the sync counts as signaled at once, as fence 0 is always done. -1: not a sync.
 ///
 /// # Safety

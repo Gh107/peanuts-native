@@ -758,6 +758,7 @@ mod tests {
 
     /// `write` from memory the process cannot read fails.
     fn kernel_reads(a: u64, n: u64) -> bool {
+        let _alone = crate::test_pipes();
         let mut ends = [0; 2];
         // SAFETY: the pipe is this function's; the kernel checks the address.
         unsafe {

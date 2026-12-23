@@ -196,6 +196,7 @@ mod tests {
     #[test]
     fn a_round_sees_what_the_process_has_open() {
         use std::os::fd::AsRawFd;
+        let _alone = crate::test_pipes();
         let before = Open::scan();
         let (a, _b) = std::os::unix::net::UnixStream::pair().expect("socket pair");
         let (_r, _w) = std::io::pipe().expect("pipe");

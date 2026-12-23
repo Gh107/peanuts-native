@@ -453,14 +453,13 @@ fn an_old_pools_end_leaves_the_new_one_over_its_memory() {
         let m = Memory::new(8);
         let of = |pages: usize| (m.at.cast::<c_void>(), pages * page());
         pn_mem_dirty_add(of(old).0, of(old).1);
-        let (before, old_range) = (m.protect(0, 2), m.range());
+        let before = m.protect(0, 2);
         pn_mem_dirty_add(of(new).0, of(new).1);
         // Tracked by the range that is found first: the old pool's, unless a slot before it came free just now.
-        let by_old = ptr::eq(m.range(), old_range);
         let during = m.protect(0, 4);
         pn_mem_dirty_remove(of(old).0, of(old).1);
         assert!(m.since(0, 2, before), "uploaded once more");
-        assert!(!by_old || m.since(0, 4, during), "uploaded once more");
+        assert!(m.since(0, 4, during), "uploaded once more");
         let range = m.range();
         assert_eq!(
             range.end() - range.base(),

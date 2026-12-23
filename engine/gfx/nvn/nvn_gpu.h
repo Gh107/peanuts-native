@@ -38,8 +38,8 @@ uint64_t gpb_last_fence(void);                       // Fence value of the most 
 uint64_t gpb_acquire_fence(uint64_t presented);       // The fence a window acquire sync waits for (presented: the last fence reserved when that image was last presented; vka_present.c)
 void gpb_queue_wait_fence(uint64_t serial, uint64_t fence);   // QueueWaitSync on a fenced sync: that queue's later work runs after the fence's submission (vka_worker.c)
 void gpb_event_cpu_signal(void);                     // EventSignal wrote an event word on the CPU: a queue waiting for it may go on (vka_worker.c)
-int gpb_wait(uint64_t fence, uint64_t timeout_ns);   // Returns 1 when the GPU has completed up to fence, 0 on timeout
-int gpb_wait_acq(uint64_t fence, uint64_t timeout_ns);   // the same for a sync WindowAcquireTexture handed out (its own line in the wait ledger, DM_NVN_WAITS)
+int gpb_wait(uint64_t fence, uint64_t timeout_ns);   // Returns 1 when the GPU has completed up to fence, or it was released at the frame's tail before that (DM_NVN_TAIL_RELEASE), 0 on timeout
+int gpb_wait_acq(uint64_t fence, uint64_t timeout_ns);   // the same, only once the GPU has completed, for a sync WindowAcquireTexture handed out (its own line in the wait ledger, DM_NVN_WAITS)
 void gpb_finish(void);                               // Wait for all submitted commands to complete
 void gpb_drain(void);                                // Wait for all commands on the queue (including presents) to complete: submit an empty command buffer and wait for it
 void gpb_present_wait(uint64_t ticket);   // as in nvn_obj.h: wait until that present has been handed to the GPU

@@ -214,8 +214,11 @@ fn many_threads_find_their_fences_done() {
                         let after = own.2.load(Relaxed);
                         assert!(after >= fence);
                         if round % 3 == 0 {
-                            own.1.store(PnNvnSync::ACQUIRE, Relaxed);
+                            // SAFETY: as above.
+                            unsafe { pn_nvn_sync_acquired(own.at(), after) };
                         }
+                        // SAFETY: as above.
+                        assert_eq!(unsafe { pn_nvn_sync_known(own.at()) }, after);
                         assert!(matches!(own.wait(ENDLESS), ALREADY | SATISFIED));
                         let m = marks();
                         let mark = if round % 3 == 0 {

@@ -137,3 +137,11 @@ pub use vwin::{
     rw_window_cap_for_tier,
 };
 pub use zshare::*;
+
+/// For the tests that open pipes, or count the process's.
+#[cfg(test)]
+fn test_pipes() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}

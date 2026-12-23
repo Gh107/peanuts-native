@@ -9,7 +9,7 @@ NVN(nvnSyncWait, NVNsyncWaitResult, const NVNsync *s, uint64_t timeout) { return
 
 static void queue_wait(const void *q, const sync_t *s) {
     pthread_mutex_lock(&g_sub_mu);
-    gpb_queue_wait_fence(((const queue_t *)q)->serial, s->fence);
+    gpb_queue_wait_fence(((const queue_t *)q)->serial, __atomic_load_n(&s->fence, __ATOMIC_RELAXED));
     pthread_mutex_unlock(&g_sub_mu);
 }
 __attribute__((constructor)) static void sync_setup(void) {

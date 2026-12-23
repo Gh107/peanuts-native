@@ -1262,6 +1262,30 @@ uint8_t pn_nvn_sync_queue_wait(const void *queue,
 int pn_nvn_sync_wait(const PnNvnSync *s, uint64_t timeout, uint64_t caller);
 
 /**
+ * A submission that holds a fence command for the sync: the fence it commits with.
+ *
+ * # Safety
+ * `s` is the game's.
+ */
+void pn_nvn_sync_submitted(PnNvnSync *s, uint64_t fence);
+
+/**
+ * `nvnWindowAcquireTexture`: the fence after which the image can be drawn into.
+ *
+ * # Safety
+ * `s` is the game's.
+ */
+void pn_nvn_sync_acquired(PnNvnSync *s, uint64_t fence);
+
+/**
+ * The fence a sync has now; 0 for one with none, or for null.
+ *
+ * # Safety
+ * `s` is null or the game's.
+ */
+uint64_t pn_nvn_sync_known(const PnNvnSync *s);
+
+/**
  * What the host has done on the CPU: the sync counts as signaled at once, as fence 0 is always done. -1: not a sync.
  *
  * # Safety
