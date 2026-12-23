@@ -305,6 +305,28 @@ GPU time and the frame's timeline, live: `nxctl.sh env DM_VK_GPUPROF=50` times o
 
 `DM_VK_SHADER_STATS=1` logs the shader sets a scene spends its draws and vertices on; `DM_VK_BISECT=<stage>:<mask>:<value>` drops the draws whose shader of that stage matches, live, to halve your way to one shader; `DM_VK_SKIP_FS` drops one pixel shader's draws; `DM_VK_SPV_OVERRIDE=<original.spv>:<patched.spv>` swaps a hand-edited module in (matched by its bytes, restart), so a fix can be tried in the shader before the translator or the host is touched ([env switches](../../reference/env_switches.tsv)).
 
+## Input latency during play
+
+`DM_VK_LATENCY=1` in `env.txt` (restart) logs input to screen times. `DM_VK_LATENCY=2` also compares the present thread's CPU wait for the game's frame with leaving it out,
+which is what `DM_VK_PRESENT_PREWAIT=0` does. Just play: no route, no standing still. It needs the driver's display times (`VK_GOOGLE_display_timing`), and for the comparison
+frame generation off, no local play and `DM_VK_PRESENT_PREWAIT` unset.
+
+- The setting changes every 4 seconds, in random order. The first second after a change is not used. A stretch is compared only with the one beside it.
+- A pair is not used when a gap of over half a second (loading, pause) or a new frame limit fell into it, or when its two halves differ by more than a quarter in draws a frame.
+  Uneven frame times are no reason to drop a pair.
+- Stutters (a frame on screen for over 1.5 times the usual of the frames before it), pauses and frames without a display time are counted for the setting that was on, over the whole run.
+- The log looks for a result after 15, 30, 60 and 120 used pairs: 2 minutes at the least, 16 or more when the difference is small. The lines between say `so far, not a result`.
+
+| Result | Meaning |
+|---|---|
+| `faster` / `slower without the wait` | the whole range of the difference is on one side of zero |
+| `no clear difference` | the range is within 0.5 ms of zero, or still holds zero after 120 pairs: read the range |
+| `no result` | ten pairs in a row had no display times, or no wait to leave out |
+
+`read_shown` runs from the game's first controller read before a present to that present's display time (median / 95th percentile / frames), and decides the result.
+`input_shown` starts when a press or a stick move reached the host. `queue_shown` runs from the present's hand-over to the display. The ranges hold for one run on one device.
+None of them includes the controller's own delay or the panel's, and a game may act on input later than the frame after the read.
+
 ## Test 2: graphics self-test
 
 No game or pack needed: it checks the Vulkan device, placed guest memory, the NVN replay (clears, copies, a draw and a compute dispatch through the shader library path) and the present on the phone. Install the APK (step 2), start the log on the Mac, open nxnative and tap **Graphics self-test**:

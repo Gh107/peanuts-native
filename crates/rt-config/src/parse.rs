@@ -595,6 +595,11 @@ impl PnEngineConfig {
         if let Some(v) = get_nonempty("DM_VK_MAILBOX") {
             self.present.mailbox = parse_c_bool(&v).unwrap_or(false);
         }
+        self.present.latency = match get_nonempty("DM_VK_LATENCY").as_deref() {
+            Some("1") => 1,
+            Some("2") => 2,
+            _ => 0,
+        };
         if let Some(v) = get_nonempty("DM_VK_TEST_HANG") {
             let mut it = v.split(',');
             if let Some(m) = it.next().and_then(parse_c_i32) {

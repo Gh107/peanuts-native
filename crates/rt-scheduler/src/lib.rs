@@ -19,6 +19,7 @@ pub mod frame_rate;
 pub mod frame_step;
 pub mod gpu_floor;
 pub mod gpu_timestamps;
+pub mod latency;
 pub mod meter_lead;
 pub mod pace;
 pub mod panel;

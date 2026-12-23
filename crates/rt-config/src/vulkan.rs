@@ -322,6 +322,8 @@ pub struct PnPresentConfig {
     pub tl_no_prewait: bool,
     /// `DM_VK_MAILBOX`: opt-in `VK_PRESENT_MODE_MAILBOX_KHR` swapchain mode when supported (default `false`).
     pub mailbox: bool,
+    /// `DM_VK_LATENCY`: `1` measures input to screen times, `2` also compares the present with and without its CPU wait (default `0`: off).
+    pub latency: u32,
 }
 
 impl Default for PnPresentConfig {
@@ -334,6 +336,7 @@ impl Default for PnPresentConfig {
             dm_fps: 0,
             tl_no_prewait: false,
             mailbox: false,
+            latency: 0,
         }
     }
 }

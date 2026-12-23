@@ -9,7 +9,7 @@
 // nvn_present.c's frame statistics read (gpb_presented_time)
 #include "vka.h"
 #include "vka_hal.h"
-#include "../../include/pn_scheduler.h"   // the panel's refresh grid, the acquire and wait policy, the picture's rectangle
+#include "../../include/pn_scheduler.h"   // the panel's refresh grid, the acquire and wait policy, the picture's rectangle, DM_VK_LATENCY
 #include "../../include/pn_vk_backend.h"
 #include <stdio.h>
 #include "vk_android.h"
@@ -918,6 +918,7 @@ static void timing_poll(void) {
     VkPastPresentationTimingGOOGLE pt[16]; uint32_t n = 16;
     if (vk.vkGetPastPresentationTimingGOOGLE(V.dev, g_swap, &n, pt) < 0) return;
     for (uint32_t i = 0; i < n; i++) pres_note(pt[i].presentID, pt[i].actualPresentTime / 1e9);
+    if (PN_SCHED(pn_sched_latency_on(), 0)) for (uint32_t i = 0; i < n; i++) PN_SCHED(pn_sched_latency_shown(pt[i].presentID, pt[i].actualPresentTime), (void)0);
     // PEANUTS: raw driver feedback, correlated by present ID with the request below and SurfaceFlinger frame history. Disabled outside diagnosis.
     if (present_trace_on()) for (uint32_t i = 0; i < n; i++)
         VLOG("present trace shown id=%u desired=%llu actual=%llu earliest=%llu margin=%llu poll=%llu",
@@ -1014,6 +1015,12 @@ static VkFence acq_fence(unsigned k) {
     int use = pn_sched_acq_fence_use(on, taken, on && taken ? vk.vkGetFenceStatus(V.dev, g_fr[k].acqf) : VK_NOT_READY);
     if (use == PN_ACQ_FENCE_RESET && vk.vkResetFences(V.dev, 1, &g_fr[k].acqf)) return VK_NULL_HANDLE;
     return use == PN_ACQ_FENCE_NONE ? VK_NULL_HANDLE : g_fr[k].acqf;
+}
+int dm_coop_active_play(void) __attribute__((weak));                // engine/host/hle_coop.c: 1 only when a room/peers or explicit co-op session are active
+struct coop_node *dm_coop_node_made(void) __attribute__((weak));   // engine/host/hle_coop.c: absent in a build without the co-op module
+static int local_play(void) {
+    if (&dm_coop_active_play) return dm_coop_active_play();
+    return &dm_coop_node_made && dm_coop_node_made();
 }
 static int present_one(const pq_item *it) {
     if (!g_surf || vka_hung()) return 0;
@@ -1166,6 +1173,8 @@ static int present_one(const pq_item *it) {
     if (live) pw_env = atomic_load_explicit(&live->present_prewait, memory_order_acquire);
 #endif
     int pw = pn_sched_present_prewait(pw_env, V.tl_host, no_pw, g_fg_on);   // PEANUTS: the default is read live (frame generation can start after the first present); an explicit 0 / 1 wins
+    // DM_VK_LATENCY=2 leaves this wait out for some frames, as DM_VK_PRESENT_PREWAIT=0 does for all, where nothing else decides it
+    if (it->ticket && PN_SCHED(pn_sched_latency_on(), 0) && !PN_SCHED(pn_sched_latency_wait(it->ticket, pw && pw_env < 0 && !g_fg_on && !local_play() && it->fence && it->fence <= __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE)), 1)) pw = 0;
     if (it->fence && !vka_hung() && pw && it->fence <= __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE)) {
         uint64_t gt0 = now_ns();
         VkResult vka_tl_wait(VkSemaphore s, uint64_t v, uint64_t timeout_ns); vka_tl_wait(V.tl, it->fence, vka_hang_ns());   // a timeout: the submission below waits as before, and the hang handling sees it
@@ -1282,6 +1291,7 @@ static int present_one(const pq_item *it) {
     pthread_mutex_unlock(&V.qmu);
     g_fr[k].held = im;
     g_fr[k].submitted = !r;   // a failed submission leaves the fence reset: nothing would ever signal it, and the wait for slot k would not end
+    if (!r && it->ticket && PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_queued(it->ticket, now_ns()), (void)0);
     if (!r) vka_ctl_shot_done(g_fr[k].fence);
     if (rb) vka_rb_submitted(g_fr[k].fence, !r);   // texture readback: the copies recorded above are done when this fence signals
     if (r == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) vka_device_lost(r ? "the present's submission" : "vkQueuePresentKHR");
@@ -1338,6 +1348,7 @@ static void *present_main(void *arg) {
         if (shown && peanuts_tick) peanuts_tick();   // the companion's per-frame tick (engine/peanuts)
         if (!shown || !V.display_timing || g_swap_mailbox) pres_note(it.ticket, shown ? now_ns() / 1e9 : -1);
         vka_fps_note(shown, 0);
+        if (PN_SCHED(pn_sched_latency_on(), 0)) { char line[2048]; if (PN_SCHED(pn_sched_latency_report(it.ticket, line, sizeof line), (line[0] = 0))) VLOG("%s", line); }
         pthread_mutex_lock(&g_pmu);
         if (it.ticket > g_pq_done) g_pq_done = it.ticket;
         pthread_cond_broadcast(&g_pcv);
@@ -1346,6 +1357,9 @@ static void *present_main(void *arg) {
 }
 void vka_present_init(void) {
     pthread_t th;
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    if (vka_rt_cfg()) PN_SCHED(pn_sched_latency_start(vka_rt_cfg()->present.latency, now_ns()), (void)0);
+#endif
     if (pthread_create(&th, NULL, present_main, NULL)) { VRED("cannot start the present thread"); return; }
     pthread_detach(th);
     pthread_mutex_lock(&g_pmu); g_thread_up = 1; pthread_mutex_unlock(&g_pmu);
@@ -1365,6 +1379,7 @@ uint64_t vka_present_reserve(void) {
     }
     uint64_t tk = ++g_pq_in;
     pthread_mutex_unlock(&g_pmu);
+    if (PN_SCHED(pn_sched_latency_on(), 0)) { int nxhost_fps_limit_get(void) __attribute__((weak)); uint64_t dr; gpb_stats(NULL, &dr); PN_SCHED(pn_sched_latency_present(tk, dr, &nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0, now_ns()), (void)dr); }
     return tk;
 }
 void vka_present_fill(uint64_t tk, const tex_t *t, double period_s, const int crop[4], vka_img *pin) {   // pin, taken on the game's thread before it can finalize the texture
@@ -1437,12 +1452,6 @@ int gpb_link_wait_ticks(int ticks, uint64_t timeout_ns) { (void)ticks; (void)tim
 // A pacing period in whole refreshes of the panel (DM_VK_PACE_PANEL, live, default 1): the acquire pacer's slot period (hle_nvn.c), the frame limiter's (hle_fpslock.c)
 // and the vi vsync event's (hle_sdk16.c). The period as given when the switch is off, nothing is measured yet, it is no whole number of refreshes within 2 %,
 // or local play is on (pn_sched_panel_tick). Any thread
-int dm_coop_active_play(void) __attribute__((weak));                // engine/host/hle_coop.c: 1 only when a room/peers or explicit co-op session are active
-struct coop_node *dm_coop_node_made(void) __attribute__((weak));   // engine/host/hle_coop.c: absent in a build without the co-op module
-static int local_play(void) {
-    if (&dm_coop_active_play) return dm_coop_active_play();
-    return &dm_coop_node_made && dm_coop_node_made();
-}
 uint64_t vka_panel_tick(uint64_t period_ns) {
     return pn_sched_panel_tick(period_ns, atomic_load_explicit(&g_panel_ns, memory_order_relaxed), pace_panel_on(), local_play());
 }
