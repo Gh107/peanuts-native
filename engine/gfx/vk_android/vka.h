@@ -643,8 +643,7 @@ void vka_rp_end_why(uint32_t why);   // a pass end with its cause, PN_RG_END_* (
 uint64_t vka_rp_bytes(void);   // what one more pass over the last pass's targets would load and store
 // Transform feedback captures that share a pass (vka_tf.c)
 extern PnRgTfQueue vka_tf_q;   // the copies that wait for the pass's end; .ended: the pass was kept open past an End (DM_VK_TF_PASS)
-int vka_tf_blocked(const vka_dstate *d, const vka_res *r, int n, int pool, const p_draw_idx *di);   // this capture reads or writes a range whose copy waits, or may: the pass ends first
-void vka_tf_check(uint64_t addr, uint64_t size);   // DM_VK_TF_PASS=2: a draw binds this range
+int vka_tf_blocked(const vka_dstate *d, const vka_res *r, int n, int pool, const p_draw_idx *di, int written);   // this capture reads or writes a range whose copy waits, or may, or needs what the pass wrote (written): the pass ends first
 void vka_rp_end_stats(char *b, size_t n, uint64_t *ends);   // the pass ends since the last call, by cause (one caller: vka_perf.c's statistics)
 int vka_rp_split_ok(const p_set_rt *rt, int has_rt);
 void vka_draw_cb_switch(VkCommandBuffer cb);

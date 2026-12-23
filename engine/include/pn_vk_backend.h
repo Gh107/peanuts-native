@@ -4229,7 +4229,8 @@ void pn_vkb_tf_control(const struct PnVkbTf *t, uint8_t *out);
 /**
  * Whether the pass has to end before the capture laid out last, because it reads or writes a range whose copy still waits,
  * or may. `res`: the vertex shader's bindings, `nres` negative: they could not be walked. `pool`: it reads the texture
- * pool. `storage_max`: what a storage buffer without a size may read. `index_size` 0: no indices.
+ * pool. `storage_max`: what a storage buffer without a size may read. `index_size` 0: no indices. `written`: a shader of the
+ * pass wrote memory, or this capture writes memory or reads a target of the pass.
  *
  * # Safety
  * `q` and `t` are valid and no other call uses them meanwhile, `state` is valid, `res` has `nres` bindings.
@@ -4242,7 +4243,39 @@ bool pn_vkb_tf_blocked(PnRgTfQueue *q,
                        bool pool,
                        uint64_t storage_max,
                        uint64_t index,
-                       uint64_t index_size);
+                       uint64_t index_size,
+                       bool written);
+
+/**
+ * `DM_VK_TF_PASS=2`: a draw binds this range. One whose copy still waits is a red line: the order is broken.
+ *
+ * # Safety
+ * `q` is valid and no other call uses it meanwhile.
+ */
+void pn_vkb_tf_check(PnRgTfQueue *q,
+                     uint64_t addr,
+                     uint64_t size);
+
+/**
+ * With copies kept past an End: a draw binds `bound` bytes of a storage buffer declared with `declared`. As
+ * [`pn_vkb_tf_check`]; a copy that waits further behind the declared size than a shader is taken to read is counted, and
+ * with `DM_VK_TF_PASS=2` said once.
+ *
+ * # Safety
+ * As [`pn_vkb_tf_check`].
+ */
+void pn_vkb_tf_check_storage(PnRgTfQueue *q,
+                             uint64_t addr,
+                             uint64_t declared,
+                             uint64_t bound);
+
+/**
+ * Logs the statistics' line when one is due.
+ *
+ * # Safety
+ * As [`pn_vkb_tf_check`].
+ */
+void pn_vkb_tf_line(PnRgTfQueue *q, uint64_t frame);
 
 /**
  * Returns `1` if `r` holds [`PN_VKB_TLSIG_N`] or more entries, else `0`.

@@ -10,9 +10,11 @@
 use crate::diag::{self, PN_VKB_DESC_STORAGE_BUFFER, PN_VKB_RES_BUF, PnVkbRes};
 use crate::state::PnVkbState;
 use rt_rendergraph::ubtrk::pn_rg_ub_bind_size;
-use rt_rendergraph::{PN_RG_TF_WHY_OVERLAP, PN_RG_TF_WHY_UNKNOWN, PnRgTfQueue};
+use rt_rendergraph::{
+    PN_RG_TF_WHY_OVERLAP, PN_RG_TF_WHY_UNKNOWN, PN_RG_TF_WHY_WRITTEN, PnRgTfQueue,
+};
 use std::ffi::c_int;
-use std::sync::atomic::AtomicI32;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
 /// `p_tf_state::what`.
 const BEGIN: i32 = 0;
@@ -158,14 +160,17 @@ impl PnVkbTf {
             matches!(r.what, RES_TEXEL_BUFFER | RES_GLOBAL_MAP | RES_GLOBAL_LOG)
                 || DESC_TEXEL.contains(&r.desc)
         };
+        if d.written {
+            return Some(PN_RG_TF_WHY_WRITTEN);
+        }
         if d.unknown || d.res.iter().any(unknown) {
             return Some(PN_RG_TF_WHY_UNKNOWN);
         }
         let buffer = |r: &PnVkbRes| {
-            let size = match (r.desc, r.size) {
+            let size = match (r.desc, q.storage_reads(r.size)) {
                 (PN_VKB_DESC_STORAGE_BUFFER, 0) => d.storage_max,
                 (PN_VKB_DESC_STORAGE_BUFFER, n) => n,
-                (_, n) => pn_rg_ub_bind_size(n, u64::MAX, true),
+                _ => pn_rg_ub_bind_size(r.size, u64::MAX, true),
             };
             r.what == PN_VKB_RES_BUF && q.overlaps(r.addr, size)
         };
@@ -191,6 +196,8 @@ struct Reads<'a> {
     unknown: bool,
     storage_max: u64,
     index: (u64, u64),
+    /// Order inside the pass is not enough for it: `PN_RG_TF_WHY_WRITTEN`.
+    written: bool,
 }
 
 /// Lays out the capture of a draw of `count` vertices or indices, `per` of them a primitive; `count` is at least `per`.
@@ -246,7 +253,8 @@ pub unsafe extern "C" fn pn_vkb_tf_control(t: *const PnVkbTf, out: *mut u8) {
 
 /// Whether the pass has to end before the capture laid out last, because it reads or writes a range whose copy still waits,
 /// or may. `res`: the vertex shader's bindings, `nres` negative: they could not be walked. `pool`: it reads the texture
-/// pool. `storage_max`: what a storage buffer without a size may read. `index_size` 0: no indices.
+/// pool. `storage_max`: what a storage buffer without a size may read. `index_size` 0: no indices. `written`: a shader of the
+/// pass wrote memory, or this capture writes memory or reads a target of the pass.
 ///
 /// # Safety
 /// `q` and `t` are valid and no other call uses them meanwhile, `state` is valid, `res` has `nres` bindings.
@@ -262,6 +270,7 @@ pub unsafe extern "C" fn pn_vkb_tf_blocked(
     storage_max: u64,
     index: u64,
     index_size: u64,
+    written: bool,
 ) -> bool {
     // SAFETY: the contract.
     let (q, t, state) = unsafe { (&mut *q, &*t, &*state) };
@@ -276,6 +285,7 @@ pub unsafe extern "C" fn pn_vkb_tf_blocked(
         unknown: nres < 0 || pool,
         storage_max,
         index: (index, index_size),
+        written,
     };
     let why = t.blocked(q, &reads);
     if let Some(why) = why {
@@ -284,13 +294,75 @@ pub unsafe extern "C" fn pn_vkb_tf_blocked(
     why.is_some()
 }
 
+/// `DM_VK_TF_PASS=2`: a draw binds this range. One whose copy still waits is a red line: the order is broken.
+///
+/// # Safety
+/// `q` is valid and no other call uses it meanwhile.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tf_check(q: *mut PnRgTfQueue, addr: u64, size: u64) {
+    // SAFETY: the contract.
+    if unsafe { &mut *q }.check(addr, size) {
+        broken(addr, size);
+    }
+}
+
+fn broken(addr: u64, size: u64) {
+    static SAID: AtomicI32 = AtomicI32::new(0);
+    diag::red_once(&SAID, move || {
+        format!(
+            "transform feedback: {addr:#x} ({size} bytes) is read while its capture waits (DM_VK_TF_PASS): the order is broken"
+        )
+    });
+}
+
+/// With copies kept past an End: a draw binds `bound` bytes of a storage buffer declared with `declared`. As
+/// [`pn_vkb_tf_check`]; a copy that waits further behind the declared size than a shader is taken to read is counted, and
+/// with `DM_VK_TF_PASS=2` said once.
+///
+/// # Safety
+/// As [`pn_vkb_tf_check`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tf_check_storage(
+    q: *mut PnRgTfQueue,
+    addr: u64,
+    declared: u64,
+    bound: u64,
+) {
+    // SAFETY: the contract.
+    let q = unsafe { &mut *q };
+    let (is_broken, may) = q.check_storage(addr, declared, bound);
+    if is_broken {
+        broken(addr, bound);
+    }
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if may && q.mode >= 2 && !SAID.swap(true, Relaxed) {
+        diag::log(move || {
+            format!(
+                "transform feedback: the storage buffer at {addr:#x} ({declared} bytes declared, {bound} bound) may read past into a range whose capture waits (DM_VK_TF_PASS)"
+            )
+        });
+    }
+}
+
+/// Logs the statistics' line when one is due.
+///
+/// # Safety
+/// As [`pn_vkb_tf_check`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tf_line(q: *mut PnRgTfQueue, frame: u64) {
+    // SAFETY: the contract.
+    if let Some(line) = unsafe { &mut *q }.line(frame) {
+        diag::log(|| line);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::state::PnVkbRange;
-    use rt_rendergraph::{PnRgTfCopy, pn_rg_tf_end, pn_rg_tf_push};
+    use rt_rendergraph::{PN_RG_TF_PAST, PnRgTfCopy, pn_rg_tf_end, pn_rg_tf_push};
 
-    const WAITS: u64 = 0x10000;
+    const WAITS: u64 = 0x40000;
 
     /// What of a capture a test changes.
     #[derive(Default)]
@@ -300,12 +372,14 @@ mod tests {
         walked: bool,
         pool: bool,
         index: (u64, u64),
+        written: bool,
+        past: bool,
     }
 
     /// A capture beside a copy that waits for `WAITS..WAITS + 0x100`: why the pass ends.
     fn ask(change: impl FnOnce(&mut PnVkbState, &mut Draw)) -> Option<u32> {
         // SAFETY: plain integers and floats: all zero is a value of each.
-        let mut q: Box<PnRgTfQueue> = unsafe { Box::new_zeroed().assume_init() };
+        let mut q: Box<PnRgTfQueue> = unsafe { Box::new(std::mem::zeroed()) };
         q.mode = 1;
         // SAFETY: a valid queue.
         unsafe {
@@ -313,12 +387,13 @@ mod tests {
             assert!(pn_rg_tf_end(&mut *q, std::ptr::null::<PnRgTfCopy>()));
         }
         // SAFETY: as above.
-        let mut state: Box<PnVkbState> = unsafe { Box::new_zeroed().assume_init() };
+        let mut state: Box<PnVkbState> = unsafe { Box::new(std::mem::zeroed()) };
         let mut d = Draw {
             walked: true,
             ..Draw::default()
         };
         change(&mut state, &mut d);
+        q.past = d.past;
         let n = if d.walked { 1 } else { -1 };
         // SAFETY: all valid, one binding.
         let blocked = unsafe {
@@ -332,6 +407,7 @@ mod tests {
                 1 << 27,
                 d.index.0,
                 d.index.1,
+                d.written,
             )
         };
         let why = q.why.iter().position(|&n| n != 0).map(|i| i as u32);
@@ -392,6 +468,25 @@ mod tests {
         assert_eq!(ask(|s, _| stream(s)), hit);
         assert_eq!(ask(|_, d| d.index = (WAITS + 0x80, 6)), hit);
         assert_eq!(ask(|_, d| (d.t.dst[3], d.t.len[3]) = (WAITS - 12, 24)), hit);
+    }
+
+    #[test]
+    fn a_storage_buffer_may_be_read_past_its_size() {
+        let ask = |addr, past| {
+            ask(|_, d| {
+                (d.res.what, d.res.desc) = (PN_VKB_RES_BUF, PN_VKB_DESC_STORAGE_BUFFER);
+                (d.res.addr, d.res.size, d.past) = (addr, 4, past);
+            })
+        };
+        let near = WAITS - 4 - PN_RG_TF_PAST + 1;
+        assert_eq!(ask(near, true), Some(PN_RG_TF_WHY_OVERLAP));
+        assert_eq!(ask(near - 1, true), None);
+        assert_eq!(ask(near, false), None, "the declared sizes are trusted");
+    }
+
+    #[test]
+    fn what_the_pass_wrote_ends_it() {
+        assert_eq!(ask(|_, d| d.written = true), Some(PN_RG_TF_WHY_WRITTEN));
     }
 
     #[test]

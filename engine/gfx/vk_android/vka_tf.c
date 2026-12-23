@@ -8,7 +8,7 @@
 // The capture is VK_EXT_transform_feedback's, as in nx2android's Vulkan backend. The shader library's modules carry no capture, so a capturing draw draws with a
 // variant of its vertex shader (a shader of another key: neither the pipeline table nor the prewarm list takes it for the library's) whose
 // modules get the Xfb decorations when they are made (rt-pso pn_pso_xfb_alloc through its module chain). No library is built again and no pipeline key changes.
-// The draw captures into staging memory of the replay's own, and when the pass ends (vka_rp_end; an End or Pause ends it) the bytes are copied into the game's
+// The draw captures into staging memory of the replay's own, and when the pass ends (vka_rp_end; an End or Pause ends it, unless DM_VK_TF_PASS lets the next capture share it: keep_pass) the bytes are copied into the game's
 // buffers: the game's memory pools need no transform feedback usage, so their buffers are made as before. The bytes written are counted here (vertices x stride, as
 // nvn_mtl.m's tf_prepare does on the GPU): only direct draws of point, line or triangle lists from the vertex stage are captured. At End / Pause the counts go into the
 // control buffer in nvn_feedback.h's form, which nvnCommandBufferDrawTransformFeedback's indirect draw reads (nvn_record.c).
@@ -213,6 +213,7 @@ vka_shader *vka_tf_capture(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d
     if (!pn_vkb_tf_plan(&T, L->stride, (const PnVkbState *)d, cnt, ins, pv, g_max_size, sh[0]->key)) return NULL;
     // Staging memory is free again once the pass that captured into it has ended (vka_tf_flush): end it when this capture does not fit behind the earlier ones
     if (vka_tf_q.n && (stage_fits(T.total) < 0 || !pn_rg_tf_room(&vka_tf_q))) { vka_rp_end_why(PN_RG_END_TF); if (!vka_rp_cb()) return NULL; }
+    if (!vka_tf_q.n) for (int i = 0; i < g_nch; i++) g_ch[i].used = 0;
     A.ch = stage_get(T.total);
     if (A.ch < 0) { VRED_ONCE("transform feedback: no staging memory for a capture of %llu bytes: not captured", (unsigned long long)T.total); return NULL; }
     for (int b = 0; b < 4; b++) A.off[b] = g_ch[A.ch].used + T.at[b];
@@ -270,7 +271,6 @@ void vka_tf_flush(VkCommandBuffer cb) {
     if (g_tf_defer_bar) g_tf_bar_owed = 1;
     else tf_copy_barrier(cb);   // scoped transfer->vertex/indirect barrier instead of full ALL_COMMANDS flush
     pn_rg_tf_reset(&vka_tf_q);
-    for (int i = 0; i < g_nch; i++) g_ch[i].used = 0;
 }
 // The control buffer as nvn_feedback.h has it: four byte offsets, then the arguments of the draw DrawTransformFeedback makes (vertices, 1 instance, first 0, base 0)
 static int control(uint64_t ctl, VkBuffer *b, VkDeviceSize *o, vka_span *sp) {
@@ -278,11 +278,12 @@ static int control(uint64_t ctl, VkBuffer *b, VkDeviceSize *o, vka_span *sp) {
     pn_vkb_tf_control(&T, sp->ptr);
     return 1;
 }
+int nvn_sparse_has(void);
 // DM_VK_TF_PASS: the copies wait and the pass goes on past this End or Pause (the rule: rt-rendergraph tf_carry.rs)
 static int keep_pass(const p_tf_state *s) {
-    char line[640];
     if (!vka_tf_q.mode) return 0;
-    if (pn_rg_tf_line(&vka_tf_q, vka_frame(), line, sizeof line)) VLOG("%s", line);
+    pn_vkb_tf_line(&vka_tf_q, vka_frame());
+    if (nvn_sparse_has()) return 0;   // (with a virtual pool one range of memory has two addresses)
     VkBuffer b;
     VkDeviceSize o;
     vka_span sp;
@@ -290,12 +291,9 @@ static int keep_pass(const p_tf_state *s) {
     PnRgTfCopy c = {(uint64_t)(uintptr_t)sp.buf, sp.off, s->ctl, 32};
     return pn_rg_tf_end(&vka_tf_q, &c);
 }
-int vka_tf_blocked(const vka_dstate *d, const vka_res *r, int n, int pool, const p_draw_idx *di) {
+int vka_tf_blocked(const vka_dstate *d, const vka_res *r, int n, int pool, const p_draw_idx *di, int written) {
     uint64_t bytes = di ? (uint64_t)(uint32_t)di->count << di->itype : 0;
-    return pn_vkb_tf_blocked(&vka_tf_q, &T, (const PnVkbState *)d, (const PnVkbRes *)r, n, pool & VKA_POOL_READS, V.sb_range, di ? di->ibuf : 0, bytes);
-}
-void vka_tf_check(uint64_t addr, uint64_t size) {
-    if (pn_rg_tf_check(&vka_tf_q, addr, size)) VRED_ONCE("transform feedback: %#llx (%llu bytes) is read while its capture waits (DM_VK_TF_PASS): the order is broken", (unsigned long long)addr, (unsigned long long)size);
+    return pn_vkb_tf_blocked(&vka_tf_q, &T, (const PnVkbState *)d, (const PnVkbRes *)r, n, pool & VKA_POOL_READS, V.sb_range, di ? di->ibuf : 0, bytes, written);
 }
 void vka_tf_state(const p_tf_state *s, VkCommandBuffer cb) {
     if (!pn_vkb_tf_state(&T, s->what, s->ctl) || !cb || keep_pass(s)) return;   // End / Pause with nothing captured since: as before this file

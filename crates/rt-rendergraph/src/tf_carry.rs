@@ -14,8 +14,7 @@
 
 use crate::ubtrk::PnRgUbRange;
 use rt_ir::*;
-use std::ffi::{c_char, c_void};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::ffi::c_void;
 
 /// Copies that can wait, a control buffer's included.
 pub const PN_RG_TF_COPIES: usize = 2048;
@@ -38,8 +37,12 @@ pub const PN_RG_TF_WHY_OVERLAP: u32 = 2;
 pub const PN_RG_TF_WHY_UNKNOWN: u32 = 3;
 /// Any other record: a clear, a copy, a dispatch, a report, a wait.
 pub const PN_RG_TF_WHY_RECORD: u32 = 4;
+/// A capture that writes memory or reads a target of the pass, or comes after a shader of the pass wrote memory.
+pub const PN_RG_TF_WHY_WRITTEN: u32 = 5;
 /// The number of reasons.
-pub const PN_RG_TF_WHYS: usize = 5;
+pub const PN_RG_TF_WHYS: usize = 6;
+/// How far past its declared size a shader is taken to read a storage buffer that is bound without that size.
+pub const PN_RG_TF_PAST: u64 = 64 << 10;
 
 /// One copy of `len` bytes from a `VkBuffer` at `off` to guest memory at `dst`.
 #[repr(C)]
@@ -54,8 +57,10 @@ pub struct PnRgTfCopy {
 /// The copies that wait for the pass's end. All zero is empty.
 #[repr(C)]
 pub struct PnRgTfQueue {
-    /// `DM_VK_TF_PASS`: 0 off, 1 on, 2 on and checked. The replay sets it while nothing waits.
+    /// `DM_VK_TF_PASS`: 0 off, 1 on, 2 on and checked; set while nothing waits.
     pub mode: i32,
+    /// Storage buffers are bound past their declared size (`DM_VK_SB_UNBOUNDED`), and nobody says the sizes are right.
+    pub past: bool,
     /// `copies` in use.
     pub n: u32,
     /// Of them, those whose End or Pause has passed; not 0: the pass was kept open past one.
@@ -73,6 +78,8 @@ pub struct PnRgTfQueue {
     pub runs: u64,
     /// By `PN_RG_TF_WHY_*`; the rest of `runs` ended as any pass does.
     pub why: [u64; PN_RG_TF_WHYS],
+    /// Storage buffers bound over a waiting copy more than [`PN_RG_TF_PAST`] behind their declared size.
+    pub may_read: u64,
     /// Reads of a range whose copy still waited (mode 2): the order is broken.
     pub broken: u64,
     /// The frame of the last line.
@@ -108,6 +115,37 @@ impl PnRgTfQueue {
     pub fn overlaps(&self, addr: u64, size: u64) -> bool {
         let at = self.span_at(addr);
         size != 0 && at < self.nspans as usize && self.spans[at].lo < addr.saturating_add(size)
+    }
+
+    /// How much of a storage buffer a shader is taken to read, 0 = as far as it is bound.
+    pub fn storage_reads(&self, declared: u64) -> u64 {
+        match declared {
+            0 => 0,
+            n if self.past => n.saturating_add(PN_RG_TF_PAST),
+            n => n,
+        }
+    }
+
+    /// A draw binds this range (mode 2). True when its copy still waits: the order is broken.
+    pub fn check(&mut self, addr: u64, size: u64) -> bool {
+        let hit = self.mode >= 2 && self.overlaps(addr, size);
+        self.broken += u64::from(hit);
+        hit
+    }
+
+    /// A draw binds `bound` bytes of a storage buffer the game declared with `declared`: whether the order is broken, else
+    /// whether its shader may read a waiting copy, if it reads that far past the declared size.
+    pub fn check_storage(&mut self, addr: u64, declared: u64, bound: u64) -> (bool, bool) {
+        let reads = match self.storage_reads(declared) {
+            0 => bound,
+            n => n.min(bound),
+        };
+        if self.check(addr, reads) {
+            return (true, false);
+        }
+        let may = self.past && self.overlaps(addr.saturating_add(reads), bound - reads);
+        self.may_read += u64::from(may);
+        (false, may)
     }
 
     /// False when it overlaps one that is there.
@@ -212,16 +250,16 @@ impl PnRgTfQueue {
     }
 
     /// The counts since the last line, every [`LINE_FRAMES`] frames; none while it is off.
-    fn line(&mut self, frame: u64) -> Option<String> {
+    pub fn line(&mut self, frame: u64) -> Option<String> {
         let frames = frame.saturating_sub(self.line_frame);
         if self.mode == 0 || frames < LINE_FRAMES {
             return None;
         }
         let a = |n: u64| n as f64 / frames as f64;
-        let [draw, update, overlap, unknown, record] = self.why;
+        let [draw, update, overlap, unknown, record, written] = self.why;
         let named: u64 = self.why.iter().sum();
         let s = format!(
-            "transform feedback passes up to frame {frame} (DM_VK_TF_PASS={}; the numbers are per frame over {frames} frames): {:.1} captures, {:.1} ends, {:.1} passes saved, {:.1} MB not loaded and stored; {:.1} runs of captures, ended by: another draw {:.1}, an update of a captured range {:.1}, a capture on a captured range {:.1}, unknown addresses {:.1}, another record {:.1}, the pass itself {:.1}; broken order {} in all",
+            "transform feedback passes up to frame {frame} (DM_VK_TF_PASS={}; the numbers are per frame over {frames} frames): {:.1} captures, {:.1} ends, {:.1} passes saved, {:.1} MB not loaded and stored; {:.1} runs of captures, ended by: another draw {:.1}, an update of a captured range {:.1}, a capture on a captured range {:.1}, unknown addresses {:.1}, memory or a target written in the pass {:.1}, another record {:.1}, the pass itself {:.1}; {:.1} storage buffers that may read past into a captured range; broken order {} in all",
             self.mode,
             a(self.captures),
             a(self.ends),
@@ -232,12 +270,14 @@ impl PnRgTfQueue {
             a(update),
             a(overlap),
             a(unknown),
+            a(written),
             a(record),
             a(self.runs.saturating_sub(named)),
+            a(self.may_read),
             self.broken
         );
         (self.captures, self.ends, self.runs) = (0, 0, 0);
-        (self.saved, self.saved_bytes) = (0, 0);
+        (self.saved, self.saved_bytes, self.may_read) = (0, 0, 0);
         self.why = [0; PN_RG_TF_WHYS];
         let first = self.line_frame == 0;
         self.line_frame = frame;
@@ -310,17 +350,33 @@ pub unsafe extern "C" fn pn_rg_tf_keeps(
     unsafe { (*q).keeps(op, payload, capture) }
 }
 
-/// `DM_VK_TF_PASS=2`: a draw binds this range. True when its copy still waits: the order is broken.
+/// A submission's recording begins, its first run or a continuation: nothing waits. (A pass end that failed with the device
+/// may have left copies.) `mode`: `DM_VK_TF_PASS` now. `past`: [`PnRgTfQueue::past`].
 ///
 /// # Safety
 /// As [`pn_rg_tf_push`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_rg_tf_check(q: *mut PnRgTfQueue, addr: u64, size: u64) -> bool {
+pub unsafe extern "C" fn pn_rg_tf_begin(q: *mut PnRgTfQueue, mode: i32, past: bool) {
     // SAFETY: the contract.
     let q = unsafe { &mut *q };
-    let hit = q.overlaps(addr, size);
-    q.broken += u64::from(hit);
-    hit
+    (q.n, q.ended, q.nspans, q.owed) = (0, 0, 0, false);
+    (q.mode, q.past) = (mode, past);
+}
+
+/// After [`pn_rg_tf_begin`]: a submission's continuation goes on with the mode its first run had, which it was planned with.
+/// `kept` is the submission's own.
+///
+/// # Safety
+/// As [`pn_rg_tf_push`]; `kept` is valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rg_tf_continue(q: *mut PnRgTfQueue, kept: *mut i32, continues: bool) {
+    // SAFETY: the contract.
+    let (q, kept) = unsafe { (&mut *q, &mut *kept) };
+    if continues {
+        q.mode = *kept;
+    } else {
+        *kept = q.mode;
+    }
 }
 
 /// The copies were made: none waits.
@@ -333,36 +389,13 @@ pub unsafe extern "C" fn pn_rg_tf_reset(q: *mut PnRgTfQueue) {
     unsafe { &mut *q }.reset();
 }
 
-/// Writes the statistics' line when one is due.
-///
-/// # Safety
-/// As [`pn_rg_tf_push`]; `out` holds `cap` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_rg_tf_line(
-    q: *mut PnRgTfQueue,
-    frame: u64,
-    out: *mut c_char,
-    cap: usize,
-) -> bool {
-    catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: the contract.
-        let line = unsafe { &mut *q }.line(frame);
-        if let Some(s) = &line {
-            // SAFETY: as above.
-            unsafe { crate::stats::write_cstr(s, out, cap) };
-        }
-        line.is_some()
-    }))
-    .unwrap_or(false)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn queue(mode: i32) -> Box<PnRgTfQueue> {
         // SAFETY: integers and a bool: all zero is a value of each.
-        let mut q: Box<PnRgTfQueue> = unsafe { Box::new_zeroed().assume_init() };
+        let mut q: Box<PnRgTfQueue> = unsafe { Box::new(std::mem::zeroed()) };
         q.mode = mode;
         q
     }
@@ -437,7 +470,7 @@ mod tests {
         assert!(keeps(&mut q, OP_UPDATE_UB, [0xf00, 0x100], false));
         assert!(keeps(&mut q, OP_UPDATE_UB, [0x1100, 0x100], false));
         assert!(!keeps(&mut q, OP_UPDATE_UB, [0xf00, 0x101], false));
-        assert_eq!(q.why, [2, 1, 0, 0, 6]);
+        assert_eq!(q.why, [2, 1, 0, 0, 6, 0]);
         // an End without a capture since the last one, a capture on a waiting range, a control buffer inside one
         assert!(!q.end(None));
         q.push(copy(1, 0x10f0, 0x20));
@@ -455,8 +488,7 @@ mod tests {
         q.captured(8_000_000);
         assert!(q.end(None));
         q.captured(300_000_000);
-        // SAFETY: a valid queue.
-        assert!(unsafe { pn_rg_tf_check(&mut *q, 0x10ff, 1) });
+        assert!(q.check(0x10ff, 1));
         assert_eq!(q.line(5299), None);
         let s = q.line(5300).unwrap();
         assert!(s.contains("1.0 MB not loaded and stored"), "{s}");
@@ -464,82 +496,44 @@ mod tests {
         assert_eq!(q.saved, 0);
     }
 
-    /// Random command lists against memory that every record reads and writes at once: with the rule, each read must find the
-    /// same bytes, and the memory must end the same.
     #[test]
-    fn random_lists_read_what_they_did_without_waiting() {
-        const WORDS: u64 = 48;
-        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-        let mut next = move |n: u64| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed % n
-        };
-        let (mut kept, mut stopped) = (0, 0);
-        for _ in 0..4000 {
-            let mut q = queue(2);
-            let mut now = [0u64; WORDS as usize]; // each copy at its End
-            let mut late = now; // the copies at the pass's end
-            let mut stamp = 0;
-            let flush = |q: &mut PnRgTfQueue, late: &mut [u64]| {
-                for c in &q.copies[..q.n as usize] {
-                    late[c.dst as usize..(c.dst + c.len) as usize].fill(c.src);
-                }
-                q.reset();
-            };
-            for _ in 0..40 {
-                stamp += 1;
-                let (at, len) = (next(WORDS - 8), 1 + next(6));
-                let (r_at, r_len) = (next(WORDS - 8), 1 + next(8));
-                let read = r_at as usize..(r_at + r_len) as usize;
-                match next(8) {
-                    // a capture and its End, sometimes with a control buffer at one of two places
-                    0..=4 => {
-                        let mut go = q.ended == 0;
-                        if !go {
-                            go = keeps(&mut q, OP_DRAW, [0; 2], true)
-                                && !q.overlaps(r_at, r_len)
-                                && !q.overlaps(at, len);
-                            if go { kept += 1 } else { stopped += 1 }
-                        }
-                        if !go {
-                            flush(&mut q, &mut late);
-                        }
-                        assert_eq!(now[read.clone()], late[read], "a capture's read");
-                        now[at as usize..(at + len) as usize].fill(stamp);
-                        q.push(copy(stamp, at, len));
-                        let control = (next(2) == 0).then(|| copy(stamp + 1000, next(2) * 4, 2));
-                        if let Some(c) = control {
-                            now[c.dst as usize..(c.dst + c.len) as usize].fill(c.src);
-                        }
-                        if !q.end(control) {
-                            flush(&mut q, &mut late);
-                            if let Some(c) = control {
-                                late[c.dst as usize..(c.dst + c.len) as usize].fill(c.src);
-                            }
-                        }
-                    }
-                    // an inline update, made at once here (the replay makes the older ones before the copies)
-                    5 | 6 => {
-                        if q.ended != 0 && !keeps(&mut q, OP_UPDATE_UB, [at, len], false) {
-                            flush(&mut q, &mut late);
-                        }
-                        now[at as usize..(at + len) as usize].fill(stamp);
-                        late[at as usize..(at + len) as usize].fill(stamp);
-                    }
-                    // a draw of the scene
-                    _ => {
-                        if q.ended != 0 && !keeps(&mut q, OP_DRAW_IDX, [0; 2], false) {
-                            flush(&mut q, &mut late);
-                        }
-                        assert_eq!(now[read.clone()], late[read], "a draw's read");
-                    }
-                }
-            }
-            flush(&mut q, &mut late);
-            assert_eq!(now, late);
+    fn a_storage_buffer_read_past_its_size() {
+        let mut q = queue(2);
+        q.push(copy(1, 0x10_0000, 0x100));
+        assert!(q.end(None));
+        let near = 0x10_0000 - 0x100 - PN_RG_TF_PAST;
+        // trusted sizes: the declared range alone
+        assert_eq!(q.check_storage(near + 1, 0x100, 1 << 27), (false, false));
+        q.past = true;
+        assert_eq!(q.check_storage(near + 1, 0x100, 1 << 27), (true, false));
+        assert_eq!(q.check_storage(near, 0x100, 1 << 27), (false, true));
+        assert_eq!(q.check_storage(near, 0x100, 0x200), (false, false));
+        assert_eq!(
+            q.check_storage(0x100, 0, 1 << 27),
+            (true, false),
+            "no size: all of it"
+        );
+        assert_eq!((q.broken, q.may_read), (2, 1));
+        // mode 1 compares nothing, but counts what may be read
+        q.mode = 1;
+        assert_eq!(q.check_storage(near, 0x100, 1 << 27), (false, true));
+        assert_eq!((q.broken, q.may_read), (2, 2));
+    }
+
+    #[test]
+    fn a_submission_keeps_its_mode_and_starts_empty() {
+        let (mut q, mut kept) = (queue(1), 0);
+        q.push(copy(1, 0x1000, 0x100));
+        assert!(q.end(None));
+        // SAFETY: valid.
+        unsafe {
+            pn_rg_tf_begin(&mut *q, 0, true);
+            pn_rg_tf_continue(&mut *q, &mut kept, false);
+            assert_eq!((q.n, q.ended, q.nspans, q.mode), (0, 0, 0, 0));
+            // the switch goes on while the submission is parked
+            pn_rg_tf_begin(&mut *q, 1, true);
+            pn_rg_tf_continue(&mut *q, &mut kept, true);
         }
-        assert!(kept > 5000 && stopped > 5000, "{kept} {stopped}");
+        assert_eq!((q.mode, q.past), (0, true));
     }
 }

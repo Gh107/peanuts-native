@@ -51,7 +51,7 @@ typedef struct qs_sub {
     int w0kind; volatile uint32_t *w0word; uint32_t w0mode, w0value; uint64_t w0fence;   // its first wait when no event signal comes before it (1 event, 2 sync; 0 none): asked before replay
     volatile uint32_t *gword; uint32_t gmode, gvalue;                                    // the wait it was gated at last (asked again when the replay reaches it: passes)
     const volatile uint32_t *aword; uint32_t amode, avalue;                              // the wait asked last (a second ask of the same wait, after its park or before the replay, is not counted again)
-    uint32_t rg_seq; int rg_on;                                                          // PEANUTS: DM_VK_RG_SHADOW: compared with the render graph's plan, its records replayed so far (vka_rg_facts.c)
+    uint32_t rg_seq; int rg_on, tf_mode;                                                          // PEANUTS: DM_VK_RG_SHADOW: compared with the render graph's plan, its records replayed so far (vka_rg_facts.c)
 } qs_sub;
 typedef struct { uint64_t serial; qs_sub *head, *tail; int n; } qs_queue;   // head: parked at its wait; the rest wait behind it
 typedef struct { volatile uint32_t *word; uint32_t value; uint64_t fence, frame; } qs_ev;   // an event word as the replay leaves it, until fence completes (frame: the game's frame of the submission that replayed the signal)

@@ -464,9 +464,19 @@
 #define PN_RG_TF_WHY_RECORD 4
 
 /**
+ * A capture that writes memory or reads a target of the pass, or comes after a shader of the pass wrote memory.
+ */
+#define PN_RG_TF_WHY_WRITTEN 5
+
+/**
  * The number of reasons.
  */
-#define PN_RG_TF_WHYS 5
+#define PN_RG_TF_WHYS 6
+
+/**
+ * How far past its declared size a shader is taken to read a storage buffer that is bound without that size.
+ */
+#define PN_RG_TF_PAST (64 << 10)
 
 #define PN_RG_UB_MAX 256
 
@@ -1196,9 +1206,13 @@ typedef struct PnRgTfCopy {
  */
 typedef struct PnRgTfQueue {
     /**
-     * `DM_VK_TF_PASS`: 0 off, 1 on, 2 on and checked. The replay sets it while nothing waits.
+     * `DM_VK_TF_PASS`: 0 off, 1 on, 2 on and checked; set while nothing waits.
      */
     int32_t mode;
+    /**
+     * Storage buffers are bound past their declared size (`DM_VK_SB_UNBOUNDED`), and nobody says the sizes are right.
+     */
+    bool past;
     /**
      * `copies` in use.
      */
@@ -1230,6 +1244,10 @@ typedef struct PnRgTfQueue {
      * By `PN_RG_TF_WHY_*`; the rest of `runs` ended as any pass does.
      */
     uint64_t why[PN_RG_TF_WHYS];
+    /**
+     * Storage buffers bound over a waiting copy more than [`PN_RG_TF_PAST`] behind their declared size.
+     */
+    uint64_t may_read;
     /**
      * Reads of a range whose copy still waited (mode 2): the order is broken.
      */
@@ -2357,12 +2375,26 @@ bool pn_rg_tf_keeps(struct PnRgTfQueue *q,
                     bool capture);
 
 /**
- * `DM_VK_TF_PASS=2`: a draw binds this range. True when its copy still waits: the order is broken.
+ * A submission's recording begins, its first run or a continuation: nothing waits. (A pass end that failed with the device
+ * may have left copies.) `mode`: `DM_VK_TF_PASS` now. `past`: [`PnRgTfQueue::past`].
  *
  * # Safety
  * As [`pn_rg_tf_push`].
  */
-bool pn_rg_tf_check(struct PnRgTfQueue *q, uint64_t addr, uint64_t size);
+void pn_rg_tf_begin(struct PnRgTfQueue *q,
+                    int32_t mode,
+                    bool past);
+
+/**
+ * After [`pn_rg_tf_begin`]: a submission's continuation goes on with the mode its first run had, which it was planned with.
+ * `kept` is the submission's own.
+ *
+ * # Safety
+ * As [`pn_rg_tf_push`]; `kept` is valid.
+ */
+void pn_rg_tf_continue(struct PnRgTfQueue *q,
+                       int32_t *kept,
+                       bool continues);
 
 /**
  * The copies were made: none waits.
@@ -2371,14 +2403,6 @@ bool pn_rg_tf_check(struct PnRgTfQueue *q, uint64_t addr, uint64_t size);
  * As [`pn_rg_tf_push`].
  */
 void pn_rg_tf_reset(struct PnRgTfQueue *q);
-
-/**
- * Writes the statistics' line when one is due.
- *
- * # Safety
- * As [`pn_rg_tf_push`]; `out` holds `cap` bytes.
- */
-bool pn_rg_tf_line(struct PnRgTfQueue *q, uint64_t frame, char *out, size_t cap);
 
 /**
  * Invalidate all shadow memo slots by advancing the epoch.

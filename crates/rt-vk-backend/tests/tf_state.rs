@@ -19,7 +19,7 @@ fn the_c_counted_the_same() {
     let add = |sum: &mut u64, v: u64| *sum = (*sum ^ v).wrapping_mul(0x100_0000_01b3);
     let mut t = PnVkbTf::default();
     // SAFETY: plain integers and floats: all zero is a value of each.
-    let mut state: Box<PnVkbState> = unsafe { Box::new_zeroed().assume_init() };
+    let mut state: Box<PnVkbState> = unsafe { Box::new(std::mem::zeroed()) };
     let mut captures = 0;
     for line in include_str!("c_tf/sums.txt").lines() {
         for _ in 0..4096 {

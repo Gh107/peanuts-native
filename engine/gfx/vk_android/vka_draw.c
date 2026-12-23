@@ -117,7 +117,6 @@ static uint64_t g_unp[UNP_N], g_unp_addr; static int g_unp_kind;
 #define UNPLACED(k, a) do { g_unp[k]++; g_unp_addr = (uint64_t)(a); g_unp_kind = (k); } while (0)
 #define SKIPU(k, a, ...) do { UNPLACED(k, a); SKIP(__VA_ARGS__); } while (0)   // (SKIP, counted as memory that is not placed)
 // PEANUTS end
-
 // Whether draws and dispatches run. Without placed guest memory (an emulator's driver) the GPU sees no memory pool, so a game's draws would read nothing and only cost:
 // pipeline compiles there take minutes each. Off there by default, on with placed memory; DM_VK_DRAW=0 / 1 overrides, the selftest turns them on for its own memory
 static int g_force_draws;
@@ -242,7 +241,7 @@ uint32_t g_diag;   // the diagnostics that are on (PN_VKB_DIAG_*), from each sub
 static void ovl_read(uint32_t cls, uint64_t addr, uint64_t size) { if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_read(cls, addr, size); }   // DM_NVN_OVERLAP_STATS, DM_NVN_TAIL_RELEASE
 static void ub_trk_add(uint32_t cls, uint64_t addr, uint64_t size) {   // cls: PN_VKB_READ_*
     pn_rg_ubtrk_add(&g_ub_trk, addr, size);
-    if (vka_tf_q.ended && vka_tf_q.mode >= 2) vka_tf_check(addr, size);
+    if (vka_tf_q.ended && vka_tf_q.mode >= 2) pn_vkb_tf_check(&vka_tf_q, addr, size);
     ovl_read(cls, addr, size);
 }
 static void diag_begin(void);
@@ -254,7 +253,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     atomic_store_explicit(&g_ub_trk_cb, cb, memory_order_release);
     { const char *s = pn_env_get("DM_VK_UB_PREBAR_ELIDE"); pn_rg_ubtrk_set_mode(&g_ub_trk, !s ? 1 : atoi(s)); }
     ub_trk_reset_local();
-    vka_tf_q.mode = DRAW_LIVE_I32(tf_pass, 0);
+    pn_rg_tf_begin(&vka_tf_q, DRAW_LIVE_I32(tf_pass, 0), DRAW_CFG_GET(sb_unbounded, 1) && !DM_GAME_TAIL_DECLARED_SIZES && !DRAW_CFG_GET(tail_declared_sizes, 0));
     rp_miss_reset();
     { void vka_mem_rec_thread(void); vka_mem_rec_thread(); }   // the address lookups' cache outside TLS for the recording thread (vka_mem.c)
     drv_memo_reset();   // the last submission's scratch spans go with its fence
@@ -1452,6 +1451,7 @@ static int ssbo_desc(uint64_t addr, uint64_t size, int is_rw, VkDescriptorBuffer
     if (want && run && run < want && nvn_sparse_run(addr, 1, &ph) <= 0) vka_mem_buf_join(addr, want);
     if (!run) { UNPLACED(UNP_STORAGE, addr); VRED_ONCE("storage buffer at %#llx is not in placed guest RAM: it is not bound", (unsigned long long)addr); return 0; }   // PEANUTS: counted
     if (run > V.sb_range) run = V.sb_range;
+    if (vka_tf_q.ended) pn_vkb_tf_check_storage(&vka_tf_q, addr, want, run);
     if (!tail_bind(is_rw ? PN_VKB_READ_STORAGE_RW : PN_VKB_READ_STORAGE, addr, &run, DM_GAME_TAIL_DECLARED_SIZES || DRAW_CFG_GET(tail_declared_sizes, 0) ? want : 0, V.sb_align, &b, &o))
         pn_rg_ubtrk_add(&g_ub_trk, addr, run);   // (DM_NVN_OVERLAP_STATS: pn_vkb_diag_binding has the declared size)
     *bi = (VkDescriptorBufferInfo){b, o, run}; return 1;
@@ -3187,7 +3187,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     // PEANUTS end
     if (vka_rs_on()) { rs_fetch_fix(sh, d); if (!g_cb) { g_skipped++; return; } }   // PEANUTS: DM_RES_SCALE: a shader that fetches by pixel sees its 2D textures at one scale
     // PEANUTS(upstream-candidate) begin: reuse the attachment comparison and depth scan if the pass stays open
-    if (vka_tf_q.ended && vka_tf_blocked(d, g_wk.r[0], g_wk.n[0], g_wk.pool[0], di)) vka_rp_end_why(PN_RG_END_TF);   // DM_VK_TF_PASS
+    if (vka_tf_q.ended && vka_tf_blocked(d, g_wk.r[0], g_wk.n[0], g_wk.pool[0], di, R.swrite || bar_hazard(sh, d))) vka_rp_end_why(PN_RG_END_TF);   // DM_VK_TF_PASS
     if (!g_cb) { g_skipped++; return; }
     int same_targets = R.on && rt_same(rt, has_rt, &R.rt, R.has_rt);
     if (same_targets && ((R.bar_pending && bar_hazard(sh, d)) || (R.clr_bar && att_read(sh, d, 0)))) { g_bar_late++; vka_rp_end_why(PN_RG_END_BAR_HAZARD); same_targets = 0; if (!g_cb) { g_skipped++; return; } }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
