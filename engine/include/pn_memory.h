@@ -1263,6 +1263,38 @@ typedef struct PnMemIfHeaps {
 } PnMemIfHeaps;
 
 /**
+ * The cap, and the reading it came from: a decision and the reason it logs name the same one.
+ */
+typedef struct PnJoinCap {
+    /**
+     * In bytes; 0: nothing is joined.
+     */
+    uint64_t cap;
+    uint64_t avail;
+    uint64_t reserve;
+    bool pressed;
+    /**
+     * Not fixed by the switch.
+     */
+    bool measured;
+} PnJoinCap;
+
+/**
+ * What the cap needs of the host.
+ */
+typedef struct PnJoinHost {
+    /**
+     * [`crate::pool_parts::pn_mem_join_mode`] of the switch, asked once.
+     */
+    int64_t (*mode)(void);
+    /**
+     * The memory available, the texture cache's reserve, and whether memory is under pressure.
+     */
+    void (*memory)(uint64_t *avail, uint64_t *reserve, int *pressed);
+    enum PnRamTier (*tier)(void);
+} PnJoinHost;
+
+/**
  * One fixed-size group entry in [`PnMemMbHist`].
  */
 typedef struct PnMemMbHent {
@@ -1288,17 +1320,25 @@ typedef struct PnMemMbHist {
 } PnMemMbHist;
 
 /**
- * The caller's pools (`vka_mem.c` `g_pool`): `n` entries, `stride` bytes apart. Each starts with its start and its size (two
- * `uint64_t`) and has two `int`s: at `lazy_off`, not 0 while it is not wholly placed (one that is holds all of its segments),
- * and at `told_off`, not 0 once it was told that memory which only lingers is placed.
+ * The caller's pools (`vka_mem.c` `g_pool`), `stride` bytes apart. Each has two `int`s: at `lazy_off`, not 0 while it is not
+ * wholly placed (one that is holds all of its segments), and at `told_off`, not 0 once it was told that memory which only
+ * lingers is placed.
  */
 typedef struct PnPoolTable {
     const void *pools;
     size_t stride;
     size_t lazy_off;
     size_t told_off;
-    int32_t n;
 } PnPoolTable;
+
+/**
+ * An ask for `[lo, hi)`; `join`: in one piece.
+ */
+typedef struct PnLateAsk {
+    uint64_t lo;
+    uint64_t hi;
+    bool join;
+} PnLateAsk;
 
 /**
  * The caller's segment table (`vka_mem.c` `g_sg`): `n` segments sorted by start and disjoint, `stride` bytes apart. Each
@@ -2894,6 +2934,14 @@ void pn_mem_if_bind_fail(struct PnMemIfHeaps *t, uint64_t h);
 int32_t pn_mem_if_heap_use(struct PnMemIfHeaps *t, uint64_t h, uint64_t size, int32_t can_all);
 
 /**
+ * The cap now.
+ *
+ * # Safety
+ * `host` must be valid.
+ */
+struct PnJoinCap pn_mem_join_cap_now(const struct PnJoinHost *host);
+
+/**
  * `nvnMemoryPoolInitialize`: writes the pool object and gives its serial. A reader of a pool initialized again without a
  * `Finalize` sees its new fields only with its new serial.
  *
@@ -3062,18 +3110,61 @@ void pn_mem_mb_hist_add(struct PnMemMbHist *h, const char *ln, size_t len);
 int32_t pn_mem_mb_hist_top(const struct PnMemMbHist *h, int32_t *idx, int32_t k);
 
 /**
+ * Entry `i` of the caller's table is a new pool.
+ */
+void pn_mem_pool_came(int32_t i, uint64_t mem, uint64_t size);
+
+/**
+ * The pool in entry `i` has ended, and the one in the last entry, `last`, has moved there (`last` may be `i`).
+ */
+void pn_mem_pool_left(int32_t i,
+                      uint64_t mem,
+                      uint64_t size,
+                      int32_t last,
+                      uint64_t last_mem,
+                      uint64_t last_size);
+
+/**
+ * The entry of a pool over `[lo, hi)`, or -1.
+ */
+int32_t pn_mem_pool_over(uint64_t lo, uint64_t hi);
+
+/**
  * The first pool that needs the segment `[lo, hi)`, by its index; -1: none. `told`: only one that was told so while the segment
  * lingered; any other asks again and finds it lingering. Memory the host gave back (`holes`) is nobody's: a pool that lies
  * in it alone was not told that it is placed.
  *
  * # Safety
- * `pools` must be as [`PnPoolTable`] says and not change meanwhile; `holes` must be null or valid.
+ * `pools` must be as [`PnPoolTable`] says, with the entries [`pn_mem_pool_came`] and [`pn_mem_pool_left`] were told of, and
+ * not change meanwhile; `holes` must be null or valid.
  */
 int32_t pn_mem_pool_heir(struct PnPoolTable pools,
                          const struct PnHoles *holes,
                          uint64_t lo,
                          uint64_t hi,
                          bool told);
+
+/**
+ * `[lo, hi)` is not placed, or not all of it: it is asked for again later. `given_back`: because another thread is giving
+ * memory back there; else there was no memory.
+ */
+void pn_mem_late_push(uint64_t lo,
+                      uint64_t hi,
+                      bool join,
+                      bool given_back);
+
+/**
+ * Whether an ask waits for a give-back.
+ */
+bool pn_mem_late_blocked(void);
+
+/**
+ * A submission begins: up to `n` asks to repeat now, into `out`; how many. They are no longer kept.
+ *
+ * # Safety
+ * `out` must have room for `n`.
+ */
+size_t pn_mem_late_due(struct PnLateAsk *out, size_t n);
 
 /**
  * Whether a pool of `size` bytes is placed by parts. `part_min` 0: never. A pool of less than two granules is placed
@@ -3442,21 +3533,6 @@ int32_t pn_mem_format_rjoin_result(bool done,
                                    const char *reason,
                                    char *out,
                                    size_t cap);
-
-/**
- * Formats the `join_cap_init` startup log line into `out`.
- *
- * # Safety
- * `out` is null or holds `cap` bytes.
- */
-void pn_mem_format_join_cap_init(int64_t fixed_bytes,
-                                 uint64_t floor_mb,
-                                 uint64_t cap_bytes,
-                                 uint64_t avail_bytes,
-                                 uint64_t reserve_bytes,
-                                 bool pressed,
-                                 char *out,
-                                 size_t cap);
 
 /**
  * Checks cadence for logging the `/proc/self/maps` outside-guest histogram.

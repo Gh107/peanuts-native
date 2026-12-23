@@ -14,37 +14,46 @@ from native_tools import ROOT, host_hal_lib  # noqa: E402
 sys.path.insert(0, str(ROOT / 'crates/rt-memory/tests/placed_pools'))
 import build as placed_pools  # noqa: E402
 
-# What keeps an address placed, each taken out: some order of the threads has to show it
+# The replay thread asks between its submissions, or while it records one and nothing it waits for may wait for the GPU; there is no memory now and then
+BETWEEN, RECORDING, NO_MEMORY = 0, 1, 8
+# What keeps an address placed and the threads going, each taken out: some order of the threads has to show it
 WITHOUT = {
     'an heir where the segment has a hole': ('        if (heir_takes(k, false)) continue;\n',
-                                             '        if (!pn_mem_holes_over(g_hole, g_sg[k].lo, g_sg[k].hi) && heir_takes(k, false)) continue;\n'),
-    'the note of what the replay thread was told': ('g_pool[i].told = 1;', ';'),
-    'an heir of what lingered': ('return heir_takes(k, true) ? 2 : detach(k, v);', 'return detach(k, v);'),
-    'the segments of a pool being placed': ('g_pool[i].held ? g_pool[i].held : &g_pool[i].segs', '&g_pool[i].segs'),
+                                             '        if (!pn_mem_holes_over(g_hole, g_sg[k].lo, g_sg[k].hi) && heir_takes(k, false)) continue;\n', BETWEEN),
+    'the note of what the replay thread was told': ('g_pool[i].told = 1;', ';', BETWEEN),
+    'an heir of what lingered': ('return heir_takes(k, true) ? 2 : detach(k, v);', 'return detach(k, v);', BETWEEN),
+    'the segments of a pool being placed': ('g_pool[i].held ? g_pool[i].held : &g_pool[i].segs', '&g_pool[i].segs', BETWEEN),
+    'the replay thread passing a give-back by': ('if (!on_replay_thread()) return pend_wait_as(', 'return pend_wait_as(', RECORDING),
+    'the replay thread passing a placement by': ('busy && on_replay_thread() && vkpd_busy(&g_pend, 0, UINT64_MAX)', '0', RECORDING),
+    'the news of a give-back to who waits for a placement': ('    pthread_cond_broadcast(&g_lzcv);   // (the replay thread does not', '    // (the replay thread does not', RECORDING),
+    'the asks put off': ('        if (!placed) pn_mem_late_push(', '        if (0) pn_mem_late_push(', RECORDING),
+    'a pool that found no memory staying open': ('if (whole && placed) {', 'if (whole && (placed || !pe.part)) {', NO_MEMORY),
 }
 
 
 @unittest.skipUnless(sys.platform == 'linux', 'the threads are built with gcc or clang on Linux')
 class PlacedPools(unittest.TestCase):
-    def failures(self, source, seeds):
+    def failures(self, source, seeds, how):
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / 'placed_pools'
             placed_pools.build(str(host_hal_lib()), str(exe), source)
             for seed in seeds:
-                run = subprocess.run([exe, str(seed), '200'], capture_output=True, text=True, timeout=120)
+                run = subprocess.run([exe, str(seed), '200', str(how)], capture_output=True, text=True, timeout=120)
                 if run.returncode:
                     yield run.stdout[-3000:] + run.stderr[-1000:]
 
     def test_what_a_live_pool_was_asked_for_stays_placed(self):
         source = (ROOT / placed_pools.SOURCE).read_text(encoding='utf-8')
-        self.assertIsNone(next(self.failures(source, range(1, 301)), None))
+        for how in (BETWEEN, RECORDING, NO_MEMORY, RECORDING | NO_MEMORY):
+            with self.subTest(how=how):
+                self.assertIsNone(next(self.failures(source, range(1, 151), how), None))
 
     def test_the_threads_find_what_is_missing(self):
         source = (ROOT / placed_pools.SOURCE).read_text(encoding='utf-8')
-        for what, (there, gone) in WITHOUT.items():
+        for what, (there, gone, how) in WITHOUT.items():
             with self.subTest(what):
                 self.assertEqual(source.count(there), 1)
-                self.assertIsNotNone(next(self.failures(source.replace(there, gone), range(1, 301)), None))
+                self.assertIsNotNone(next(self.failures(source.replace(there, gone), range(1, 301), how), None))
 
 
 if __name__ == '__main__':

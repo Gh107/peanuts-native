@@ -691,47 +691,6 @@ pub unsafe extern "C" fn pn_mem_format_rjoin_result(
     .unwrap_or(0)
 }
 
-/// Formats the `join_cap_init` startup log line into `out`.
-///
-/// # Safety
-/// `out` is null or holds `cap` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mem_format_join_cap_init(
-    fixed_bytes: i64,
-    floor_mb: u64,
-    cap_bytes: u64,
-    avail_bytes: u64,
-    reserve_bytes: u64,
-    pressed: bool,
-    out: *mut c_char,
-    cap: usize,
-) {
-    if !out.is_null() && cap > 0 {
-        // SAFETY: caller passes null or `cap` writable bytes.
-        unsafe { *out = 0 };
-    }
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        let line = if fixed_bytes == 0 {
-            "DM_VK_PLACE_JOIN_MB=0: parts of a pool that a range given to the GPU lies across are not joined".to_owned()
-        } else if fixed_bytes < 0 {
-            let p = if pressed { ", under pressure" } else { "" };
-            format!(
-                "memory pool joins: up to half the memory available past the texture cache's reserve when a join is decided, {floor_mb} MiB under memory pressure (to 2048 MiB, now {} MiB: {} MiB available, reserve {} MiB{p}; DM_VK_PLACE_JOIN_MB=<MiB> fixes it)",
-                cap_bytes >> 20,
-                avail_bytes >> 20,
-                reserve_bytes >> 20
-            )
-        } else {
-            format!(
-                "memory pool joins: up to {} MiB (DM_VK_PLACE_JOIN_MB)",
-                fixed_bytes >> 20
-            )
-        };
-        // SAFETY: `out` is null or holds `cap` bytes.
-        unsafe { write_cstr(&line, out, cap) };
-    }));
-}
-
 /// Checks cadence for logging the `/proc/self/maps` outside-guest histogram.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_maps_hist_due(pct: i32, step: i32, hist_pct: i32, now_ns: u64) -> bool {

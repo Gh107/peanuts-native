@@ -19,6 +19,9 @@
 //!   promoting chunked big pools.
 //! - [`bss_fileback`]: sparse module `.bss` unlinked flash file-backing guard and aged alias
 //!   hole-punch sweep tracker.
+//! - [`pool_heir`]: which pool takes a placed segment that would leave the GPU, and the pools by address (`vka_mem.c`).
+//! - [`pool_late`]: asks for placed memory that could not be answered at once (`vka_mem.c`).
+//! - [`join_cap`]: how much memory a join of placed parts may make one segment of (`vka_mem.c`).
 //! - [`pool_parts`]: large memory pools placed by parts, and joining the parts (`vka_mem.c`).
 //! - [`gmem_radix`]: 3-level (`9+9+9`) radix page table for 39-bit `gmem_map` guest-to-BDA
 //!   translation with sink fallback.
@@ -59,10 +62,12 @@ pub mod gmem_radix;
 pub mod gml_coalesce;
 pub mod guest;
 pub mod imgfam;
+pub mod join_cap;
 pub mod lifetime;
 pub mod live_pools;
 pub mod mapbudget;
 pub mod pool_heir;
+pub mod pool_late;
 pub mod pool_parts;
 pub mod pool_policy;
 pub mod prot_runs;

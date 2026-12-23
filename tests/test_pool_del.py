@@ -21,6 +21,9 @@ typedef struct { uintptr_t *lo; int n; } seglist;
 typedef struct { seglist *list; } sl_work;
 static void sl_begin(sl_work *w, seglist *l) { w->list = l; }
 TABLE
+static void pn_mem_pool_left(int i, uint64_t mem, uint64_t size, int last, uint64_t last_mem, uint64_t last_size) {   // (crates/rt-memory pool_heir.rs)
+    assert(last == g_npool && (i == last ? mem == last_mem && size == last_size : g_pool[i].mem == last_mem && g_pool[i].size == last_size));
+}
 static void pool_del(const void *mem, uint64_t size) {
 BODY
     free(e.gmap);

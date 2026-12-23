@@ -1,12 +1,13 @@
 // Kirby and the Forgotten Land's pools: many small ones at any 4 KiB page, made, asked for and finalized all the time by two threads, while the replay thread asks too, the
 // host sweeps the segments that linger and takes memory back. After every turn of any thread: an address a live pool was asked for is placed, and stays so when all
-// that lingers has gone. The arguments: a seed, the turns of each thread, and what to leave out or add (1: the replay thread asks while it records, as nothing it waits for
-// may wait for the GPU; 2: it does not ask; 4: nothing is given back to the system)
+// that lingers has gone. An ask may be put off: the replay thread's, as nothing it waits for may wait for the GPU, and any when there is no memory. Then it is
+// placed later without another ask of the game's. The arguments: a seed, the turns of each thread, and what to leave out or add (1: the replay thread asks while it records;
+// 2: it does not ask; 4: nothing is given back to the system; 8: there is no memory now and then)
 enum { PAGES = 128, POOLS = 64, ASKS = 6 };
 #define SPACE 0x40a0800000ull
-typedef struct { uintptr_t mem; uint64_t size; int live, dying, busy, nasks; struct { uintptr_t a, e; const char *by; } asked[ASKS]; } game_pool;
+typedef struct { uintptr_t mem; uint64_t size; int live, dying, busy, nasks; struct { uintptr_t a, e; const char *by; int put_off; } asked[ASKS]; } game_pool;
 static game_pool pools[POOLS];
-static int joining; static uint64_t steps, turns, looked, counts[8]; static int seed, while_recording, no_replay_asks, no_releases;
+static int joining; static uint64_t steps, turns, looked, counts[9]; static int seed, while_recording, no_replay_asks, no_releases, no_memory;
 static _Noreturn void die(const char *fmt, ...) {
     va_list ap; va_start(ap, fmt); printf("seed %d, turn %llu, %s: ", seed, (unsigned long long)turns, threads[self].name); vprintf(fmt, ap); va_end(ap); putchar('\n'); fflush(stdout); _exit(1);
 }
@@ -36,6 +37,7 @@ static _Noreturn void lost(const game_pool *p, uintptr_t a, uintptr_t e, const c
 // ---------- The driver ----------
 static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, int can_retry) {
     (void)grow; if (can_retry && below(60) == 0) return -1;   // no memory: what lingers goes, then once more
+    if (no_memory && below(30) == 0) { event("no memory for %#lx-%#lx", (unsigned long)lo, (unsigned long)hi); return 0; }
     int k = sg_find(hi - 1); if (k >= 0 && g_sg[k].hi > lo) die("%#lx-%#lx is placed twice", (unsigned long)lo, (unsigned long)hi);
     if (vkpd_over_locked(&g_pend, lo, hi)) die("%#lx-%#lx is placed while it is given back", (unsigned long)lo, (unsigned long)hi);
     static uint64_t id; seg_t s = {lo, hi, .mem = ++id, .buf = id, .refs = 1};
@@ -59,7 +61,8 @@ static void check(void) {
     if (joining) return;
     for (int i = 0; i < POOLS; i++) if (pools[i].live) for (int j = 0; j < pools[i].nasks; j++) {
         uintptr_t a = pools[i].asked[j].a, e = pools[i].asked[j].e; looked++;
-        if (!placed(a, e)) lost(&pools[i], a, e, pools[i].asked[j].by);
+        if (placed(a, e)) pools[i].asked[j].put_off = 0;
+        else if (!pools[i].asked[j].put_off) lost(&pools[i], a, e, pools[i].asked[j].by);
     }
 }
 static struct { uintptr_t lo, hi; } returned[THREADS];   // the memory each thread is giving back to the system
@@ -75,7 +78,8 @@ static void ask(game_pool *p, const char *by) {
     p->busy++; 
     if (below(3)) gpb_pool_need((void *)a, e - a, "a buffer"); else gpb_pool_place((void *)a, e - a, "a texture");
     p->busy--; event("asked for %#lx-%#lx", (unsigned long)a, (unsigned long)e);
-    int j = p->nasks < ASKS ? p->nasks++ : (int)below(ASKS); p->asked[j].a = a; p->asked[j].e = e; p->asked[j].by = by; counts[2]++;
+    int put_off = !placed(a, e) && (!strcmp(by, "replay") || no_memory); if (put_off) { event("(put off)"); counts[8]++; }
+    int j = p->nasks < ASKS ? p->nasks++ : (int)below(ASKS); p->asked[j].a = a; p->asked[j].e = e; p->asked[j].by = by; p->asked[j].put_off = put_off; counts[2]++;
 }
 static game_pool *any(int unused) {
     int from = (int)below(POOLS);
@@ -125,6 +129,7 @@ static void *replay_thread(void *arg) {
     for (uint64_t i = 0; i < steps; i++) {
         if (below(3) == 0) join_some();
         submission++; if (while_recording) recording = self;
+        pools_late();
         for (uint64_t n = no_replay_asks ? 0 : below(5); n--;) { game_pool *p = any(0); if (p) ask(p, "replay"); turn(); }
         recording = -1; turn();
     }
@@ -140,16 +145,18 @@ static void *maps_thread(void *arg) {
 }
 int main(int argc, char **argv) {
     if (argc < 3) return 1;
-    seed = atoi(argv[1]); steps = (uint64_t)atoi(argv[2]); int how = argc > 3 ? atoi(argv[3]) : 0; while_recording = how & 1; no_replay_asks = how & 2; no_releases = how & 4; random_state = (uint64_t)seed * 0x9e3779b97f4a7c15ull;
+    seed = atoi(argv[1]); steps = (uint64_t)atoi(argv[2]); int how = argc > 3 ? atoi(argv[3]) : 0; while_recording = how & 1; no_replay_asks = how & 2; no_releases = how & 4; no_memory = how & 8; random_state = (uint64_t)seed * 0x9e3779b97f4a7c15ull;
     align_to = seed % 3 == 2 ? 0x10000 : 4096; tier = (uint32_t)seed % 3;
     threads[0].name = "main"; sem_init(&threads[0].go, 0, 0); nthreads = 1;
     spawn("game", game_thread, NULL); spawn("second game", game_thread, NULL); spawn("replay", replay_thread, NULL); spawn("maps", maps_thread, NULL);
     wait_for(FOR_ALL, NULL, 0);
+    no_memory = 0; for (int i = 0; i < 1100; i++) pools_late();
+    for (int i = 0; i < POOLS; i++) for (int j = 0; j < pools[i].nasks; j++) pools[i].asked[j].put_off = 0;
     clock_ns += 100000000000ull; linger_sweep(0); linger_sweep(1); check();
     for (int i = 0; i < POOLS; i++) if (pools[i].live) { pools[i].live = 0; POOL_DEL((void *)pools[i].mem, pools[i].size); }
     linger_sweep(1); wait_for(FOR_ALL, NULL, 0);
     if (g_nsg) die("%d segments are left with no pool, the first %#lx-%#lx with %d references", g_nsg, (unsigned long)g_sg[0].lo, (unsigned long)g_sg[0].hi, g_sg[0].refs);
-    printf("%llu turns, %llu looks; %llu placed, %llu given back, %llu asks, %llu pools, %llu finalized, %llu releases, %llu joins, %llu sweeps\n", (unsigned long long)turns, (unsigned long long)looked, (unsigned long long)counts[0],
-           (unsigned long long)counts[1], (unsigned long long)counts[2], (unsigned long long)counts[3], (unsigned long long)counts[4], (unsigned long long)counts[5], (unsigned long long)counts[6], (unsigned long long)counts[7]);
+    printf("%llu turns, %llu looks; %llu placed, %llu given back, %llu asks, %llu pools, %llu finalized, %llu releases, %llu joins, %llu sweeps, %llu put off\n", (unsigned long long)turns, (unsigned long long)looked, (unsigned long long)counts[0],
+           (unsigned long long)counts[1], (unsigned long long)counts[2], (unsigned long long)counts[3], (unsigned long long)counts[4], (unsigned long long)counts[5], (unsigned long long)counts[6], (unsigned long long)counts[7], (unsigned long long)counts[8]);
     fflush(stdout); _exit(0);
 }

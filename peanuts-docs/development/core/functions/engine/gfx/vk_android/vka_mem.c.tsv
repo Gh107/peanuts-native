@@ -10,3 +10,9 @@ function	mtl_pool_place		ba5eb6f58a	gone			replaced by gpb_pool_place in upstrea
 function	hand_over			moved	crates/rt-memory/src/pool_heir.rs::pn_mem_pool_heir	tests/test_placed_pools.py::PlacedPools.test_what_a_live_pool_was_asked_for_stays_placed	
 function	linger_has_any			gone			replaced by linger_can_go
 function	parts_mark			moved	crates/rt-memory/src/pool_parts.rs::pn_mem_parts_mark	crates/rt-memory/src/pool_parts.rs::a_granule_is_placed_once_it_was_marked	
+function	join_cap_init			moved	crates/rt-memory/src/join_cap.rs::pn_mem_join_cap_now	crates/rt-memory/src/join_cap.rs::it_is_measured_twice_a_second_or_fixed	
+function	join_cap_m			moved	crates/rt-memory/src/join_cap.rs::pn_mem_join_cap_now	crates/rt-memory/src/join_cap.rs::it_is_measured_twice_a_second_or_fixed	
+function	join_cap_why			gone			replaced by pn_mem_join_cap_why, which its caller asks with the reading it decided by
+function	join_measured			moved	crates/rt-memory/src/join_cap.rs::pn_mem_join_cap_now	crates/rt-memory/src/join_cap.rs::it_is_measured_twice_a_second_or_fixed	
+function	join_mem			moved	crates/rt-memory/src/join_cap.rs::pn_mem_join_cap_now	crates/rt-memory/src/join_cap.rs::it_is_measured_twice_a_second_or_fixed	
+function	rjoin_reason			gone			replaced by pn_mem_rjoin_reason, which its callers ask with the reading it decided by
