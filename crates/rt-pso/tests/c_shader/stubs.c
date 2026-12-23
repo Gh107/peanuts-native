@@ -68,9 +68,9 @@ uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropert
 dm_game_profile_t g_profile;
 static struct PnEngineConfig cfg;
 static int has_cfg;
-static const char *str_lib, *str_mods;
+static const char *str_lib, *str_mods, *str_temp;
 const struct PnEngineConfig *vka_rt_cfg(void) { return has_cfg ? &cfg : NULL; }
-const char *vka_rt_str(uint32_t id) { return id == PnConfigStrId_Shlib ? str_lib : id == PnConfigStrId_ShlibMods ? str_mods : NULL; }
+const char *vka_rt_str(uint32_t id) { return id == PnConfigStrId_Shlib ? str_lib : id == PnConfigStrId_ShlibMods ? str_mods : id == PnConfigStrId_Temp ? str_temp : NULL; }
 int vka_rt_red_repeat(void) { return 2; }
 static PnBackendDefaults defaults;
 static uint32_t quirks;
@@ -89,10 +89,12 @@ static const char *pack = "/nowhere";
 const char *dm_module_dir(void) { return pack; }
 uint64_t now_ns(void) { static uint64_t t; return t += 1000; }
 vka_shader *vka_memu_by_key(uint64_t key) { (void)key; return NULL; }
+#ifndef PIPELINES   // (rt-vk-backend/tests/c_pipeline has vka_pso.c in their place)
 int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out) { (void)sh; (void)compute; memset(out, 0, sizeof *out); return 1; }
 VkPipeline vka_cs_pipeline(vka_shader *cs, const vka_layout *lay) { (void)cs; (void)lay; return VK_NULL_HANDLE; }
 void vka_pso_save(int force) { (void)force; }
 void vka_pso_prefetch(const uint8_t md[6][8], unsigned n) { said("prefetch of %u stages, first %02x%02x", n, md[0][0], md[0][7]); }
+#endif
 int vka_addr(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off, uint64_t *bda) { (void)addr; (void)size; (void)buf; (void)off; (void)bda; return 0; }
 int plat_mem_read(uint64_t addr, void *out, size_t n) { (void)addr; (void)out; (void)n; return -1; }
 int prog_key(const prog_t *p, unsigned stage, uint8_t key[8]) {

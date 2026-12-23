@@ -15,4 +15,5 @@ style = "both"
 usize_is_size_t = true
 
 [export]
+include = ["PnLayoutShader"]   # used by pn_vk_backend.h only
 exclude = ["malloc", "free"]   # libc's, declared for the replay's results; C has them from <stdlib.h>

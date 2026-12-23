@@ -8,6 +8,7 @@
 #include "vka_hal.h"
 #include "../../include/pn_gpu_hal.h"
 #include "../../include/pn_pso.h"
+#include "../../include/pn_vk_backend.h"
 #include "../../include/pn_rt_env.h"
 #include "../../include/pn_memory.h"   // the background work's hold (pn_mem_bg_*, crates/rt-memory trim.rs)
 #include "vk_android.h"   // PEANUTS: startup pipeline prewarm
@@ -123,87 +124,28 @@ static VkShaderStageFlags stage_bit(int vks) {
                                             VK_SHADER_STAGE_GEOMETRY_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_COMPUTE_BIT, VK_SHADER_STAGE_TASK_BIT_EXT, VK_SHADER_STAGE_MESH_BIT_EXT};
     return vks >= 0 && vks < 8 ? b[vks] : 0;
 }
-enum { MAXB = 6 * DMSH_VK_STAGE_BINDINGS };   // (task and mesh shaders take the tess control and vertex ranges: dmsh_abi_vk.h)
-typedef struct { uint32_t n, pc; struct { uint16_t binding; uint8_t desc, pad; uint16_t count; uint16_t stages; } b[MAXB]; } lkey;   // pc: the push constant's stages (a task / mesh shader's compute form, vka_memu.c)
-static kmap g_layouts = {.klen = sizeof(lkey)};
-static uint64_t g_nlayouts;
-// The layout of a set of shaders, remembered by the shaders themselves: building the bindings key (3 KB) and hashing it was a third of the replay's CPU time at 5,500 draws a frame
-typedef struct { vka_shader *sh[VKA_NSTAGE]; uint64_t compute; } skey;
-static kmap g_lshort = {.klen = sizeof(skey)};
-static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out);
+// The layout of a set of shaders (crates/rt-vk-backend/src/pipeline/layouts.rs), out->layout VK_NULL_HANDLE where there is none
+_Static_assert(sizeof(PnVkbLayout) == sizeof(vka_layout) && offsetof(PnVkbLayout, push) == offsetof(vka_layout, push), "vka_layout as rt-vk-backend has it");
 int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out) {
-    skey sk; memset(&sk, 0, sizeof sk);
-    for (int st = 0; st < VKA_NSTAGE; st++) if ((st == 5) == (compute != 0)) sk.sh[st] = sh[st];
-    sk.compute = compute != 0;
-    uint64_t h = fnv(&sk, sizeof sk, 1469598103934665603ull);
-    pthread_mutex_lock(&g_mu);
-    vka_layout *L = km_get(&g_lshort, &sk, h);
-    if (L) { *out = *L; pthread_mutex_unlock(&g_mu); return out->layout != VK_NULL_HANDLE; }
-    pthread_mutex_unlock(&g_mu);
-    memset(out, 0, sizeof *out);
-    int ok = layout_slow(sh, compute, out);
-    L = malloc(sizeof *L); *L = *out;
-    pthread_mutex_lock(&g_mu);
-    if (!km_get(&g_lshort, &sk, h)) km_put(&g_lshort, &sk, h, L); else free(L);
-    pthread_mutex_unlock(&g_mu);
-    return ok;
-}
-static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out) {
-    lkey k; memset(&k, 0, sizeof k);
+    PnVkbLayout *o = (PnVkbLayout *)out;
+    const void *const *set = (const void *const *)sh;
+    if (pn_vkb_layout_known(set, compute != 0, o)) return out->layout != VK_NULL_HANDLE;
     vka_tex_bindless_ready();   // the layout holds the pool's sets: made first (vka_tex_desc.c)
-    uint32_t ndesc = 0;
+    PnLayoutShader all[VKA_NSTAGE];
+    uint32_t n = 0;
     for (int st = 0; st < VKA_NSTAGE; st++) {
         const vka_shader *s = sh[st];
         if (!s || (st == 5) != (compute != 0)) continue;
-        for (unsigned i = 0; i < s->e->bind_count; i++) {
-            const dmsh_vk_bind *b = &s->b[i];
-            if (b->set != DMSH_VK_SET_DRAW || b->kind == DMSH_VK_KIND_TEX_POOL || b->kind == DMSH_VK_KIND_SAMP_POOL) continue;
-            if (k.n == MAXB) { VRED_ONCE("more than %d set-0 bindings in one pipeline", MAXB); return 0; }
-            k.b[k.n].binding = b->binding; k.b[k.n].count = b->count ? b->count : 1; k.b[k.n].stages = (uint16_t)stage_bit(s->e->stage);
-            k.b[k.n].desc = pn_pso_tbuf_atomic_desc(b->desc, b->binding, s->tbuf_stage ? s->tbuf_stage : s->e->stage, s->tbuf_ssbo_mask);
-            ndesc += k.b[k.n].count; k.n++;
-        }
-        if (s->memu && k.n + 2 <= MAXB) {   // a task / mesh shader drawn through compute (vka_memu.c): the arena, and for its compute form the records and the push constant
-            k.b[k.n].binding = VKA_MEMU_ARENA_BINDING; k.b[k.n].desc = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; k.b[k.n].count = 1; k.b[k.n].stages = (uint16_t)stage_bit(s->e->stage); ndesc++; k.n++;
-            if (s->memu == 1) { k.b[k.n].binding = VKA_MEMU_REC_BINDING; k.b[k.n].desc = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; k.b[k.n].count = 1; k.b[k.n].stages = (uint16_t)stage_bit(s->e->stage); ndesc++; k.n++;
-                                k.pc |= (uint32_t)stage_bit(s->e->stage); }
-        }
-        if (s->gs_fx > 0 && k.n < MAXB) {   // the claim words of a geometry shader that writes memory (vka_spv_gs_claim)
-            k.b[k.n].binding = VKA_GS_CLAIM_BINDING; k.b[k.n].desc = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; k.b[k.n].count = 1; k.b[k.n].stages = (uint16_t)stage_bit(s->e->stage); ndesc++; k.n++;
-        }
+        all[n++] = (PnLayoutShader){.binds = s->b, .bind_count = s->e->bind_count, .stage_bit = stage_bit(s->e->stage), .atomics = s->tbuf_ssbo_mask,
+                                    .atomics_stage = s->tbuf_stage ? s->tbuf_stage : s->e->stage, .mesh_form = s->memu, .claims = s->gs_fx > 0};
     }
-    // Sorted by binding, so the same set of records gives the same key whatever the order of stages
-    for (uint32_t i = 1; i < k.n; i++) for (uint32_t j = i; j > 0 && k.b[j - 1].binding > k.b[j].binding; j--) { typeof(k.b[0]) t = k.b[j]; k.b[j] = k.b[j - 1]; k.b[j - 1] = t; }
-    uint64_t h = fnv(&k, sizeof k, 1469598103934665603ull);
-    pthread_mutex_lock(&g_mu);
-    vka_layout *L = km_get(&g_layouts, &k, h);
-    if (L) { *out = *L; pthread_mutex_unlock(&g_mu); return out->layout != VK_NULL_HANDLE; }
-    L = calloc(1, sizeof *L);
-    // DM_VK_PUSH_DESC=0 uses allocated sets instead of pushing. Unset: off for push_desc_force_off or push_desc_qcom_old off on Qualcomm <512.800; =1 overrides.
-    int push_cfg = PSO_LIVE_GET(push_desc, -1);
-    int push_on = push_cfg < 0 ? !(vka_hal_defaults()->push_desc_force_off || (DM_GAME_PUSH_DESC_QCOM_OLD_OFF && vka_hal_defaults()->push_desc_profile_off)) : (push_cfg != 0);
-    L->ndesc = ndesc; L->push = V.push_desc && push_on && ndesc <= V.max_push;   // PEANUTS
-    if (push_cfg < 0 && vka_hal_defaults()->push_desc_force_off) {
-        static _Atomic int noted_pd_off;
-        if (!atomic_exchange(&noted_pd_off, 1))
-            VLOG("push descriptors off by HAL default (DM_VK_PUSH_DESC=1 to override)");
-    }
-    VkDescriptorSetLayoutBinding *lb = calloc(k.n ? k.n : 1, sizeof *lb);
-    for (uint32_t i = 0; i < k.n; i++) lb[i] = (VkDescriptorSetLayoutBinding){k.b[i].binding, (VkDescriptorType)k.b[i].desc, k.b[i].count, k.b[i].stages, NULL};
-    VkDescriptorSetLayoutCreateInfo li = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .flags = L->push ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0, .bindingCount = k.n, .pBindings = lb};
-    VkResult r = vk.vkCreateDescriptorSetLayout(V.dev, &li, NULL, &L->set0);
-    free(lb);
-    if (!r) {
-        // set 1 the pool (bindless tables), set 2 the pool reads' bitmap when they are reported (vka_tex_desc.c "Texture pool reads")
-        VkDescriptorSetLayout sets[3] = {L->set0, vka_bindless_layout(), vka_pfb_layout()};
-        VkPushConstantRange pr = {(VkShaderStageFlags)k.pc, 0, VKA_MEMU_PUSH_BYTES};
-        VkPipelineLayoutCreateInfo pi = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = !sets[1] ? 1 : sets[2] ? 3 : 2, .pSetLayouts = sets, .pushConstantRangeCount = k.pc ? 1 : 0, .pPushConstantRanges = &pr};
-        r = vk.vkCreatePipelineLayout(V.dev, &pi, NULL, &L->layout);
-    }
-    if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("pipeline layout of %u bindings (%u descriptors): %d", k.n, ndesc, r); L->layout = VK_NULL_HANDLE; }
-    km_put(&g_layouts, &k, h, L); g_nlayouts++;
-    *out = *L;
-    pthread_mutex_unlock(&g_mu);
+    const PnBackendDefaults *def = vka_hal_defaults();
+    PnVkbLayoutDevice d = {
+        .device = V.dev, .create_set = (void *)vk.vkCreateDescriptorSetLayout, .create_layout = (void *)vk.vkCreatePipelineLayout,
+        .pool = (uint64_t)vka_bindless_layout(), .report = (uint64_t)vka_pfb_layout(), .push_most = V.push_desc ? V.max_push : 0, .push = PSO_LIVE_GET(push_desc, -1),
+        .push_broken = def->push_desc_force_off, .push_profile_off = DM_GAME_PUSH_DESC_QCOM_OLD_OFF && def->push_desc_profile_off, .repeat = (uint32_t)vka_red_repeat(),
+    };
+    pn_vkb_layout_make(set, compute != 0, all, n, &d, o);
     return out->layout != VK_NULL_HANDLE;
 }
 // ---------- The pipeline cache ----------
@@ -501,7 +443,7 @@ void vka_pso_prefetch_line(char *out, size_t n);
 void gpb_pso_line(char *out, size_t n) {
     if (!n) return;
     int k = snprintf(out, n, "%llu graphics + %llu compute pipelines (%llu failed, %llu compute (program, layout) pairs not made for shared memory, %llu on the frame path), %llu set layouts, %.0f ms creating", (unsigned long long)g_ngfx, (unsigned long long)g_ncs,
-                     (unsigned long long)g_nfail, (unsigned long long)g_ncs_over, (unsigned long long)g_frame_made, (unsigned long long)g_nlayouts, g_create_ms);
+                     (unsigned long long)g_nfail, (unsigned long long)g_ncs_over, (unsigned long long)g_frame_made, (unsigned long long)pn_vkb_layouts(), g_create_ms);
     if (V.gpl && k > 0 && (size_t)k + 3 < n) { memcpy(out + k, "; ", 3); vka_gpl_line(out + k + 2, n - (size_t)k - 2); }
     size_t o = strlen(out); char a[960]; vka_pso_async_line(a, sizeof a);   // 960, was 200: the line was cut before the counts of the draws not skipped (vka_gfx_pipeline_now)
     if (a[0] && o + 2 < n) snprintf(out + o, n - o, "; %s", a);

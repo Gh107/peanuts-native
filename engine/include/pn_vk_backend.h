@@ -1273,6 +1273,53 @@ typedef struct PnVkbModuleDevice {
 } PnVkbModuleDevice;
 
 /**
+ * `vka_layout`: 0 where there is none.
+ */
+typedef struct PnVkbLayout {
+    uint64_t layout;
+    uint64_t set0;
+    /**
+     * Whether set 0 is pushed, and its descriptors.
+     */
+    int32_t push;
+    uint32_t descriptors;
+} PnVkbLayout;
+
+/**
+ * The device and the switches a new layout is made with.
+ */
+typedef struct PnVkbLayoutDevice {
+    /**
+     * `VkDevice`, `vkCreateDescriptorSetLayout`, `vkCreatePipelineLayout`
+     */
+    void *device;
+    void *create_set;
+    void *create_layout;
+    /**
+     * The texture pool's set layout, and the one its reads are reported in (0: none).
+     */
+    uint64_t pool;
+    uint64_t report;
+    /**
+     * Descriptors a set pushes at most, 0: the device has no push descriptors.
+     */
+    uint32_t push_most;
+    /**
+     * `DM_VK_PUSH_DESC` (live): 0 allocates every set, 1 pushes those that fit, -1 as the driver's defaults say.
+     */
+    int32_t push;
+    /**
+     * The defaults that say no: the driver's bugs, and the profile's for it (`push_desc_qcom_old off`).
+     */
+    bool push_broken;
+    bool push_profile_off;
+    /**
+     * How often a line is said that is said once (`DM_VK_RED_REPEAT`).
+     */
+    uint32_t repeat;
+} PnVkbLayoutDevice;
+
+/**
  * One queued host-signalled timeline submission awaiting its fence.
  */
 typedef struct PnVkbTlsigEnt {
@@ -1576,6 +1623,36 @@ void pn_vkb_key(struct PnVkbKey *k,
 void pn_vkb_modules_install(const struct PnVkbModuleDevice *device,
                             void **create,
                             void **destroy);
+
+/**
+ * The layout of the shaders of a draw (a dispatch: `compute`, the one at 5), when it was asked for before.
+ *
+ * # Safety
+ * `shaders` points to `VKA_NSTAGE` pointers, `out` is writable.
+ */
+bool pn_vkb_layout_known(const void *const *shaders,
+                         bool compute,
+                         struct PnVkbLayout *out);
+
+/**
+ * The layout of `shaders`, made if none of the same bindings is there yet, and known from now; its `layout` is 0 where
+ * the driver refuses it or it has too many bindings (said in the log). `described`: the `count` shaders among them, in
+ * their order.
+ *
+ * # Safety
+ * As [`pn_vkb_layout_known`]; `described` holds `count` shaders with readable records, `device` the device's functions.
+ */
+void pn_vkb_layout_make(const void *const *shaders,
+                        bool compute,
+                        const PnLayoutShader *described,
+                        uint32_t count,
+                        const struct PnVkbLayoutDevice *device,
+                        struct PnVkbLayout *out);
+
+/**
+ * Different layouts made so far.
+ */
+uint64_t pn_vkb_layouts(void);
 
 /**
  * A shader's modules, its base module `base` (0: made when it is asked for) among them. They live as long as the shader.

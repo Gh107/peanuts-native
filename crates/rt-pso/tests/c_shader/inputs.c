@@ -200,6 +200,7 @@ static void play(uint32_t at) {
     said("counts %u %u, formats %u, handles %u %u, scale %u %u %u", floats, refused, vka_shader_imgdecl_count(), vka_shader_dyn_count(1), vka_shader_dyn_count(0), vka_rs_sh[0], vka_rs_sh[1], vka_rs_sh[2]);
 }
 
+#ifndef PIPELINES
 // inputs LIBRARY MOD_LIBRARY HANDLES FIRST LAST: a line per configuration, or with TRACE its events
 int main(int argc, char **argv) {
     char err[256];
@@ -225,3 +226,4 @@ int main(int argc, char **argv) {
     }
     return 0;
 }
+#endif

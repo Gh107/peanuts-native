@@ -6,6 +6,8 @@ Every module of a game's shader has its words from one chain (`src/module`): the
 
 The libraries a run plays (`src/played.rs`: this version's, another one this host reads the same, those of the mods) are chosen once and stay open; a shader this device cannot run is refused there, one with dynamic texture handles unless `src/dyn_handles.rs` proves where they come from.
 
+What set 0 of a pipeline layout holds comes from its shaders' records (`src/set_layout.rs`). `src/grown.rs` is the map for what draws look up: it only grows and is read without a lock.
+
 | | |
 |---|---|
 | Layer | `runtime` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |

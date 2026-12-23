@@ -41,15 +41,22 @@ def unpacked(to: Path) -> Path:
     return to
 
 
-def run(tree: Path, lib: Path, tmp: Path, trace: int | None, new: bool = False) -> str:
+def shaders(tree: Path, tmp: Path) -> str:
+    """The C to build: the stand-ins, vka_shader.c and what is asked of it"""
+    return ''.join(f'#include "{p}"\n' for p in (HERE / 'stubs.c', tmp / 'vk/vka_shader.c', HERE / 'inputs.c'))
+
+
+def run(tree: Path, lib: Path, tmp: Path, trace: int | None, new: bool = False, sources=shaders, configurations: int = CONFIGURATIONS) -> str:
     shutil.copy(tree / 'engine/peanuts/profile/game_profile_generic.h', tmp / 'game_profile.h')
     (tmp / 'nvn').mkdir()
     (tmp / 'nvn/dmsh_chain.h').write_text(f'#undef DMSH_CHAIN\n#define DMSH_CHAIN "{CHAIN}"\n')
     (tmp / 'nvn/dmsh_chain_vk.h').write_text(f'#undef DMSH_VK_CHAIN\n#undef DMSH_VK_ABI\n#define DMSH_VK_CHAIN "{VK_CHAIN}"\n#define DMSH_VK_ABI "{ABI}"\n')
     (tmp / 'vk').mkdir()
-    shutil.copy(tree / VKA / 'vka_shader.c', tmp / 'vk')   # (beside those headers)
+    for name in ('vka_shader.c', 'vka_pso.c'):
+        shutil.copy(tree / VKA / name, tmp / 'vk')   # (beside those headers)
+    shutil.copy(tree / 'engine/peanuts/profile/vk_prewarm_seed_generic.h', tmp / 'vk_prewarm_seed.h')
     source, exe = tmp / 'shader.c', tmp / 'shader'
-    source.write_text('#define NEW 1\n' * new + ''.join(f'#include "{p}"\n' for p in (HERE / 'stubs.c', tmp / 'vk/vka_shader.c', HERE / 'inputs.c')), encoding='utf-8')
+    source.write_text('#define NEW 1\n' * new + sources(tree, tmp), encoding='utf-8')
     subprocess.run([os.environ.get('CC', 'cc'), '-w', '-O1', '-g', '-std=gnu11', '-funsigned-char', '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections',
                     '-include', 'stdbool.h', '-include', str(tree / 'crates/desktop-host/include/desktop_compat.h'), f'-I{tmp}',
                     *(f'-D{d}' for d in DEFINES), *(f'-I{tree / i}' for i in INCLUDES), str(source), str(tree / VKA / 'vka_memu_spv.c'), str(tree / VKA / 'vka_bind.c'),
@@ -68,11 +75,11 @@ def run(tree: Path, lib: Path, tmp: Path, trace: int | None, new: bool = False) 
         return some(trace, trace + 1)
     step = 15
     with ThreadPoolExecutor(min(6, os.cpu_count() or 1)) as pool:
-        return ''.join(pool.map(lambda at: some(at, min(at + step, CONFIGURATIONS)), range(0, CONFIGURATIONS, step)))
+        return ''.join(pool.map(lambda at: some(at, min(at + step, configurations)), range(0, configurations, step)))
 
 
-def main() -> int:
-    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def main(text: str = __doc__, here: Path = HERE, **what) -> int:
+    a = argparse.ArgumentParser(description=text, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument('--check', action='store_true')
     a.add_argument('--new', type=Path)
     a.add_argument('--base', type=Path)
@@ -81,14 +88,14 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
         if o.new:
-            out = run(ROOT, o.new, tmp, o.trace, True)
+            out = run(ROOT, o.new, tmp, o.trace, True, **what)
         else:
             tree = o.base or tmp / 'base'
             if not o.base:
                 tree.mkdir()
                 unpacked(tree)
-            out = run(tree, tree / 'target/debug/librt_host.a', tmp, o.trace)
-    path = HERE / 'sums.txt'
+            out = run(tree, tree / 'target/debug/librt_host.a', tmp, o.trace, **what)
+    path = here / 'sums.txt'
     if o.trace is not None:
         print(out, end='')
         return 0

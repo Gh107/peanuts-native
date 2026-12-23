@@ -3,4 +3,5 @@
 //! Shader modules and pipelines: the calls into the driver, over what `rt-pso` decides.
 
 pub mod driver;
+pub mod layouts;
 pub mod modules;

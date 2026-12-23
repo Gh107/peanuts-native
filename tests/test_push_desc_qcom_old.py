@@ -1,12 +1,12 @@
 """The profile key push_desc_qcom_old (games/README.md): on Qualcomm's own driver before 512.800 (the HAL's qcom_old), `off` makes the Android replay create draw and
-compute pipeline layouts without push descriptors, as the default of DM_VK_PUSH_DESC (engine/gfx/vk_android/vka_pso.c layout_slow). Untitled Goose Game, Sea of
+compute pipeline layouts without push descriptors, as the default of DM_VK_PUSH_DESC (engine/gfx/vk_android/vka_pso.c vka_layout_of, crates/rt-vk-backend/src/pipeline/layouts.rs). Untitled Goose Game, Sea of
 Stars, Hollow Knight: Silksong and TRIANGLE STRATEGY set it (#888, #907, c3b1393e, #1153) until the replay's rule for those drivers replaced it (descriptor
 writes one thread at a time, DM_VK_DESC_LOCK in vka_dev.c): no profile sets it now, and the key stays readable as a fallback that forces descriptor sets
 there (off cost Breath of the Wild about 45 % more replay CPU on 512.676). The player's own DM_VK_PUSH_DESC line (env.txt, Extra environment) still wins both ways.
 
-Checked here: game.py's values and macro, the macro for every real profile, the generic host's runtime profile field (gen_runtime_profile.py), the layout_slow
-expression cut from vka_pso.c and compiled against the expression before the switch (V.push_desc && ndesc <= V.max_push) over every driver state, and the
-vka_auto.h rule (the [auto] line) agreeing with that expression's default."""
+Checked here: game.py's values and macro, the macro for every real profile, the generic host's runtime profile field (gen_runtime_profile.py), what vka_pso.c
+hands the layouts' maker, and what that makes of it, against the expression before the switch (V.push_desc && ndesc <= V.max_push) over every driver state, and the
+vka_auto.h rule (the [auto] line) agreeing with its default."""
 from pathlib import Path
 import os
 import re
@@ -16,7 +16,9 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from native_tools import ROOT, host_hal_lib  # noqa: E402
+
 GAME = ROOT / 'games/game.py'
 GEN = ROOT / 'engine/peanuts/profile/gen_runtime_profile.py'
 PSO = ROOT / 'engine/gfx/vk_android/vka_pso.c'
@@ -98,17 +100,30 @@ PROG = r'''
 #include <stdlib.h>
 #include <string.h>
 #include "vka_auto.h"
+#include "pn_pso.h"
+#include "pn_vk_backend.h"
 enum { VKA_DRV_QCOM = 8, VKA_DRV_TURNIP = 18 };   // VK_DRIVER_ID_QUALCOMM_PROPRIETARY, VK_DRIVER_ID_MESA_TURNIP
 static PnBackendDefaults g_d;   // the HAL's defaults (vka_hal_defaults): push_desc_profile_off is Qualcomm's driver before 512.800
 static const PnBackendDefaults *vka_hal_defaults(void) { return &g_d; }
 #define PSO_LIVE_GET(f, def) VKA_ENV("DM_VK_PUSH_DESC", def)   // (only push_desc is read here)
 #define VKA_ENV(k, def) (getenv(k) && *getenv(k) ? atoi(getenv(k)) : (def))
 static struct { int push_desc, qcom_old; uint32_t max_push; } V;
-static int push_now(uint32_t ndesc) { struct { int push; uint32_t ndesc; } L_, *L = &L_; %(LINE)s return L->push; }
+static int make_set(void *d, const void *info, const void *a, uint64_t *out) { (void)d; (void)info; (void)a; *out = 1; return 0; }
+static int push_now(uint32_t ndesc) {   // a layout of its own at every call: one binding, at a place no other has
+    static uint16_t place;
+    struct { uint8_t kind, desc; uint16_t binding; uint8_t set, flags; uint16_t count; uint8_t rest[16]; } bind = {1, 6, place++, 0, 0, (uint16_t)ndesc, {0}};
+    PnLayoutShader s = {.binds = &bind, .bind_count = 1, .stage_bit = 1};
+    const PnBackendDefaults *def = vka_hal_defaults();
+    PnVkbLayoutDevice d = {.create_set = (void *)make_set, .create_layout = (void *)make_set, %(LINE)s};
+    const void *set[8] = {(const void *)(uintptr_t)place};
+    PnVkbLayout l;
+    pn_vkb_layout_make(set, false, &s, 1, &d, &l);
+    return l.push;
+}
 static int push_before(uint32_t ndesc) { return V.push_desc && ndesc <= V.max_push; }   // vka_pso.c before the switch (github/dev 393a90a43)
 int main(void) {   // per state: the replay's push (now / before) and whether vka_auto.h prints DM_VK_PUSH_DESC=0
     static const int drivers[] = {VKA_DRV_QCOM, VKA_DRV_TURNIP, 9, 5};
-    for (int d = 0; d < 4; d++) for (int qo = 0; qo < 2; qo++) for (int pd = 0; pd < 2; pd++) for (uint32_t mp = 0; mp <= 32; mp += 16) for (uint32_t nd = 0; nd <= 33; nd += 11) {
+    for (int d = 0; d < 4; d++) for (int qo = 0; qo < 2; qo++) for (int pd = 0; pd < 2; pd++) for (uint32_t mp = 0; mp <= 32; mp += 16) for (uint32_t nd = 1; nd <= 33; nd += nd %% 16 ? 5 : 1) {
         if (qo && drivers[d] != VKA_DRV_QCOM) continue;   // qcom_old (the HAL's) is only set for driverID 8 (vka_dev.c)
         V.push_desc = pd; V.qcom_old = qo; V.max_push = mp; g_d.push_desc_profile_off = qo;
         vka_auto_rule r[16]; int n = vka_auto_rules(&(vka_auto_in){.driver_id = drivers[d], .d = &g_d, .prof_push_desc_off = DM_GAME_PUSH_DESC_QCOM_OLD_OFF}, r, 16), rule = 0;
@@ -121,19 +136,19 @@ int main(void) {   // per state: the replay's push (now / before) and whether vk
 
 
 @unittest.skipUnless(shutil.which('cc'), 'needs a C compiler')
-class LayoutPush(unittest.TestCase):   # vka_pso.c layout_slow's L->push line as it is in the production file
+class LayoutPush(unittest.TestCase):   # what a layout made with vka_pso.c's own fields does
     @classmethod
     def setUpClass(cls):
-        # the switch (PSO_LIVE_GET(push_desc), DM_VK_PUSH_DESC in rt-config), its default and the L->push line, as they are in the production file
-        m = re.search(r'^\s*(int push_cfg = PSO_LIVE_GET\(push_desc, -1\);)\s*\n\s*(int push_on = [^;]*;)\s*\n\s*L->ndesc = ndesc; (L->push = [^;]*;)', PSO.read_text(), re.M)
-        assert m, 'the push_cfg / push_on / L->push lines not found in vka_pso.c'
+        # the switch (PSO_LIVE_GET(push_desc), DM_VK_PUSH_DESC in rt-config) and its defaults, as they are in the production file
+        m = re.search(r'(\.push_most = .*PSO_LIVE_GET\(push_desc, -1\)),\s*(\.push_broken = .*?), \.repeat', PSO.read_text(encoding='utf-8'), re.S)
+        assert m, 'the push_most / push / push_broken / push_profile_off fields not found in vka_pso.c'
         cls.tmp = tempfile.TemporaryDirectory()
-        cls.bins = {}
+        cls.bins, lib = {}, host_hal_lib()
         for prof in (0, 1):
             c = Path(cls.tmp.name, f'p{prof}.c')
-            c.write_text(f'#define DM_GAME_PUSH_DESC_QCOM_OLD_OFF {prof}\n' + PROG % {'LINE': ' '.join(m.groups())})
+            c.write_text(f'#define DM_GAME_PUSH_DESC_QCOM_OLD_OFF {prof}\n' + PROG % {'LINE': ', '.join(m.groups())})
             b = Path(cls.tmp.name, f'p{prof}')
-            subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-I', str(AUTO.parent), '-o', str(b), str(c)], check=True)
+            subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-I', str(AUTO.parent), '-I', str(ROOT / 'engine/include'), '-o', str(b), str(c), str(lib), '-lpthread', '-ldl', '-lm'], check=True)
             cls.bins[prof] = b
 
     @classmethod

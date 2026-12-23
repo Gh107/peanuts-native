@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// What vka_pso.c uses of the replay beyond rt-pso/tests/c_shader/stubs.c (generate.py): a driver that notes every layout and pipeline with all
+// it is made from, refuses some, and keeps what it made in its pipeline caches.
+#include "vka_tf.h"
+#include <sys/stat.h>
+
+static struct PnLiveControls live;
+static int has_live, classic, depth_zero, guest_fp;
+static const char *str_tag = "";
+struct PnLiveControls *vka_rt_live(void) { return has_live ? &live : NULL; }
+int vka_rt_auto_key_set(const char *key) { (void)key; return 0; }
+void vka_rt_config_init(uint32_t baseline, uint64_t holds) { (void)baseline; (void)holds; }
+int vka_init(void) { return 1; }
+int vka_classic_rp(void) { return classic; }
+int vka_depth_zero(void) { return depth_zero; }
+const char *vka_driver_tag(void) { return str_tag; }
+int vka_fp_guest(void) { return guest_fp; }
+uint64_t vka_fp_host(const char *who) { (void)who; return 0; }
+vka_backend_class_t vka_hal_backend(void) { return 0; }
+uint8_t vka_hal_live_thermal(void) { return 0; }
+uint32_t vka_hal_mem_avail_mb(void) { return 8192; }
+int vka_is_ndve_key(uint64_t key) { return key % 53 == 0; }
+int vka_memu_vs_feeds(vka_shader *vs, vka_shader *fs) { (void)vs; (void)fs; return 1; }
+int plat_maps_count(int *max) { *max = 65530; return 1000; }
+const unsigned char *dm_vk_prewarm_seed;   // (no seed)
+size_t dm_vk_prewarm_seed_len;
+void crash_set_wait_dump(void (*fn)(void)) { (void)fn; }
+VkDescriptorSetLayout vka_bindless_layout(void) { return pool_slots ? (VkDescriptorSetLayout)(uintptr_t)7001 : VK_NULL_HANDLE; }
+VkDescriptorSetLayout vka_pfb_layout(void) { return pool_flags ? (VkDescriptorSetLayout)(uintptr_t)7002 : VK_NULL_HANDLE; }
+VkRenderPass vka_rp_compat(const VkFormat *cf, uint32_t n, VkFormat df, VkFormat sf, uint32_t samples) {
+    uint64_t was = sum;
+    sum = 0xcbf29ce484222325;
+    put(cf, n * sizeof *cf); put64(df); put64(sf); put64(samples);
+    uint64_t pass = sum | 1;
+    sum = was;
+    return (VkRenderPass)(uintptr_t)pass;
+}
+
+static uint64_t of(const void *p, size_t n) {   // a check sum on its own
+    uint64_t was = sum;
+    sum = 0xcbf29ce484222325;
+    put(p, n);
+    uint64_t s = sum;
+    sum = was;
+    return s;
+}
+static VkResult answer(uint64_t what, uint64_t *handle) {   // the driver refuses by what it is asked, not by when
+    int refused = what % 37 == 0;
+    *handle = refused ? 0 : ++handles;
+    return refused ? VK_ERROR_UNKNOWN : VK_SUCCESS;
+}
+static VkResult VKAPI_CALL make_set_layout(VkDevice d, const VkDescriptorSetLayoutCreateInfo *ci, const VkAllocationCallbacks *a, VkDescriptorSetLayout *out) {
+    (void)d; (void)a;
+    uint64_t was = sum;
+    sum = 0xcbf29ce484222325;
+    put64(ci->flags); put64(ci->pNext != NULL);
+    for (uint32_t i = 0; i < ci->bindingCount; i++) {
+        const VkDescriptorSetLayoutBinding *b = &ci->pBindings[i];
+        put64(b->binding); put64(b->descriptorType); put64(b->descriptorCount); put64(b->stageFlags); put64(b->pImmutableSamplers != NULL);
+    }
+    uint64_t what = sum, h;
+    sum = was;
+    VkResult r = answer(what, &h);
+    *out = (VkDescriptorSetLayout)(uintptr_t)h;
+    said("set layout %llu: %u bindings %016llx", (unsigned long long)h, ci->bindingCount, (unsigned long long)what);
+    return r;
+}
+static VkResult VKAPI_CALL make_layout(VkDevice d, const VkPipelineLayoutCreateInfo *ci, const VkAllocationCallbacks *a, VkPipelineLayout *out) {
+    (void)d; (void)a;
+    uint64_t was = sum;
+    sum = 0xcbf29ce484222325;
+    put64(ci->flags); put64(ci->pNext != NULL);
+    for (uint32_t i = 1; i < ci->setLayoutCount; i++) put64((uint64_t)(uintptr_t)ci->pSetLayouts[i]);
+    for (uint32_t i = 0; i < ci->pushConstantRangeCount; i++) { put64(ci->pPushConstantRanges[i].stageFlags); put64(ci->pPushConstantRanges[i].offset); put64(ci->pPushConstantRanges[i].size); }
+    uint64_t what = sum + (uint64_t)(uintptr_t)ci->pSetLayouts[0] * 31, h;
+    sum = was;
+    VkResult r = answer(what, &h);
+    *out = (VkPipelineLayout)(uintptr_t)h;
+    said("layout %llu: %u sets, the first %llu, %u push ranges %016llx", (unsigned long long)h, ci->setLayoutCount, (unsigned long long)(uintptr_t)ci->pSetLayouts[0], ci->pushConstantRangeCount,
+         (unsigned long long)what);
+    return r;
+}
+static void VKAPI_CALL drop_layout(VkDevice d, VkPipelineLayout l, const VkAllocationCallbacks *a) { (void)d; (void)a; said("layout %llu gone", (unsigned long long)(uintptr_t)l); }
+
+// A pipeline cache: the sums of the pipelines made with it, after the header of its device
+typedef struct { uint8_t head[32]; uint32_t n; uint64_t made[4096]; } cache;
+static VkResult VKAPI_CALL make_cache(VkDevice d, const VkPipelineCacheCreateInfo *ci, const VkAllocationCallbacks *a, VkPipelineCache *out) {
+    (void)d; (void)a;
+    cache *c = calloc(1, sizeof *c);
+    uint32_t head[4] = {32, VK_PIPELINE_CACHE_HEADER_VERSION_ONE, V.props.vendorID, V.props.deviceID};
+    memcpy(c->head, head, sizeof head); memcpy(c->head + 16, V.props.pipelineCacheUUID, 16);
+    if (ci->initialDataSize > 32) { c->n = (uint32_t)((ci->initialDataSize - 32) / 8); memcpy(c->made, (const uint8_t *)ci->pInitialData + 32, c->n * 8); }
+    *out = (VkPipelineCache)c;
+    said("cache of %zu bytes %016llx, flags %#x", ci->initialDataSize, (unsigned long long)of(ci->pInitialData, ci->initialDataSize), ci->flags);
+    return VK_SUCCESS;
+}
+static void VKAPI_CALL drop_cache(VkDevice d, VkPipelineCache c, const VkAllocationCallbacks *a) { (void)d; (void)a; said("cache of %u gone", c ? ((cache *)c)->n : 0); free(c); }
+static VkResult VKAPI_CALL cache_data(VkDevice d, VkPipelineCache pc, size_t *n, void *out) {
+    (void)d;
+    const cache *c = (const cache *)pc;
+    size_t all = 32 + 8 * (size_t)c->n;
+    if (!out) { *n = all; return VK_SUCCESS; }
+    if (*n < all) return VK_INCOMPLETE;
+    memcpy(out, c->head, 32); memcpy((uint8_t *)out + 32, c->made, 8 * (size_t)c->n);
+    *n = all;
+    return VK_SUCCESS;
+}
+static VkResult VKAPI_CALL merge_caches(VkDevice d, VkPipelineCache to, uint32_t n, const VkPipelineCache *from) { (void)d; (void)to; (void)from; said("%u caches merged", n); return VK_SUCCESS; }
+static int in_cache(cache *c, uint64_t what, int add) {
+    for (uint32_t i = 0; c && i < c->n; i++) if (c->made[i] == what) return 1;
+    if (c && add && c->n < 4096) c->made[c->n++] = what;
+    return 0;
+}
+
+static void put_next(const void *next) {   // the structures chained to a create info, those that say something
+    for (const VkBaseInStructure *s = next; s; s = s->pNext) {
+        put64(s->sType);
+        if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO) {
+            const VkPipelineRenderingCreateInfo *r = (const void *)s;
+            put(r->pColorAttachmentFormats, r->colorAttachmentCount * sizeof(VkFormat)); put64(r->viewMask); put64(r->depthAttachmentFormat); put64(r->stencilAttachmentFormat);
+        } else if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO) {
+            const VkPipelineVertexInputDivisorStateCreateInfo *v = (const void *)s;
+            put(v->pVertexBindingDivisors, v->vertexBindingDivisorCount * sizeof *v->pVertexBindingDivisors);
+        } else if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_DOMAIN_ORIGIN_STATE_CREATE_INFO) put64(((const VkPipelineTessellationDomainOriginStateCreateInfo *)s)->domainOrigin);
+        else if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO) put64(((const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo *)s)->requiredSubgroupSize);
+    }
+}
+static void put_stage(const VkPipelineShaderStageCreateInfo *s) {
+    put_next(s->pNext); put64(s->flags); put64(s->stage); put64((uint64_t)(uintptr_t)s->module); put(s->pName, strlen(s->pName));
+    const VkSpecializationInfo *i = s->pSpecializationInfo;
+    if (i) { for (uint32_t k = 0; k < i->mapEntryCount; k++) { put64(i->pMapEntries[k].constantID); put64(i->pMapEntries[k].offset); put64(i->pMapEntries[k].size); } put(i->pData, i->dataSize); }
+}
+static uint64_t graphics_sum(const VkGraphicsPipelineCreateInfo *g) {
+    uint64_t was = sum;
+    sum = 0xcbf29ce484222325;
+    put_next(g->pNext); put64(g->flags & ~VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT);
+    for (uint32_t i = 0; i < g->stageCount; i++) put_stage(&g->pStages[i]);
+    if (g->pVertexInputState) {
+        const VkPipelineVertexInputStateCreateInfo *v = g->pVertexInputState;
+        put_next(v->pNext); put(v->pVertexBindingDescriptions, v->vertexBindingDescriptionCount * sizeof *v->pVertexBindingDescriptions);
+        put64(v->vertexBindingDescriptionCount); put(v->pVertexAttributeDescriptions, v->vertexAttributeDescriptionCount * sizeof *v->pVertexAttributeDescriptions);
+    }
+    if (g->pInputAssemblyState) { put64(g->pInputAssemblyState->topology); put64(g->pInputAssemblyState->primitiveRestartEnable); }
+    if (g->pTessellationState) { put_next(g->pTessellationState->pNext); put64(g->pTessellationState->patchControlPoints); }
+    if (g->pViewportState) { put64(g->pViewportState->viewportCount); put64(g->pViewportState->scissorCount); }
+    if (g->pRasterizationState) put((const uint8_t *)g->pRasterizationState + 16, sizeof *g->pRasterizationState - 16 - 4);
+    if (g->pMultisampleState) {
+        const VkPipelineMultisampleStateCreateInfo *m = g->pMultisampleState;
+        put64(m->rasterizationSamples); put64(m->sampleShadingEnable); put64(m->pSampleMask != NULL); put64(m->alphaToCoverageEnable); put64(m->alphaToOneEnable);
+    }
+    if (g->pDepthStencilState) put((const uint8_t *)g->pDepthStencilState + 16, sizeof *g->pDepthStencilState - 16);
+    if (g->pColorBlendState) {
+        const VkPipelineColorBlendStateCreateInfo *b = g->pColorBlendState;
+        put64(b->logicOpEnable); put64(b->logicOp); put(b->pAttachments, b->attachmentCount * sizeof *b->pAttachments); put(b->blendConstants, sizeof b->blendConstants);
+    }
+    if (g->pDynamicState) put(g->pDynamicState->pDynamicStates, g->pDynamicState->dynamicStateCount * sizeof(VkDynamicState));
+    put64((uint64_t)(uintptr_t)g->layout); put64((uint64_t)(uintptr_t)g->renderPass); put64(g->subpass);
+    uint64_t what = sum;
+    sum = was;
+    return what;
+}
+static VkResult made(const char *kind, uint64_t what, VkPipelineCache pc, VkFlags flags, const void *next, VkPipeline *out) {
+    uint64_t h = 0;
+    int only = (flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0, had = in_cache((cache *)pc, what, !only);
+    VkResult r = only && !had ? VK_PIPELINE_COMPILE_REQUIRED : answer(what, &h);
+    for (const VkBaseInStructure *s = next; s; s = s->pNext) if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO) {
+        const VkPipelineCreationFeedbackCreateInfo *f = (const void *)s;
+        f->pPipelineCreationFeedback->flags = VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT | (had ? VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT : 0);
+    }
+    *out = (VkPipeline)(uintptr_t)h;
+    said("%s pipeline %llu: %016llx flags %#x: %d", kind, (unsigned long long)h, (unsigned long long)what, flags, r);
+    return r;
+}
+static VkResult VKAPI_CALL make_graphics(VkDevice d, VkPipelineCache pc, uint32_t n, const VkGraphicsPipelineCreateInfo *ci, const VkAllocationCallbacks *a, VkPipeline *out) {
+    (void)d; (void)n; (void)a;
+    return made("graphics", graphics_sum(ci), pc, ci->flags, ci->pNext, out);
+}
+static VkResult VKAPI_CALL make_compute(VkDevice d, VkPipelineCache pc, uint32_t n, const VkComputePipelineCreateInfo *ci, const VkAllocationCallbacks *a, VkPipeline *out) {
+    (void)d; (void)n; (void)a;
+    uint64_t was = sum;
+    sum = 0xcbf29ce484222325;
+    put_next(ci->pNext); put_stage(&ci->stage); put64((uint64_t)(uintptr_t)ci->layout);
+    uint64_t what = sum;
+    sum = was;
+    return made("compute", what, pc, ci->flags, ci->pNext, out);
+}
+static void VKAPI_CALL drop_pipeline(VkDevice d, VkPipeline p, const VkAllocationCallbacks *a) { (void)d; (void)a; said("pipeline %llu gone", (unsigned long long)(uintptr_t)p); }
+static void VKAPI_CALL format_properties(VkPhysicalDevice d, VkFormat f, VkFormatProperties *out) { (void)d; *out = (VkFormatProperties){.optimalTilingFeatures = f % 5 ? VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT : 0}; }

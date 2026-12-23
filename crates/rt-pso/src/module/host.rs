@@ -184,6 +184,10 @@ fn say(f: Option<unsafe extern "C" fn(*const c_char)>, line: &str) {
 pub struct Few(AtomicU32);
 
 impl Few {
+    pub const fn new() -> Self {
+        Self(AtomicU32::new(0))
+    }
+
     pub fn within(&self, most: u32) -> bool {
         self.0.fetch_add(1, Relaxed) < most
     }

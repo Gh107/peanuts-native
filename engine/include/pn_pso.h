@@ -448,6 +448,31 @@ typedef struct PnPwCursor {
 } PnPwCursor;
 
 /**
+ * Where the libraries are and what they must be made with (engine/gfx/nvn/dmsh_chain.h, dmsh_chain_vk.h,
+ * vka_abi_compat.h).
+ */
+typedef struct PnPlayedSource {
+    /**
+     * The pack folder; `DM_VK_SHLIB` and `DM_VK_SHLIB_MODS`, null or empty when unset.
+     */
+    const char *folder;
+    const char *file;
+    const char *mods;
+    const char *chain;
+    const char *vk_chain;
+    const char *abi;
+    const char *game;
+    /**
+     * What a library of an older ABI does otherwise, -1: it is not one this host plays.
+     */
+    int32_t (*compat)(const char *abi);
+    /**
+     * `minStorageBufferOffsetAlignment`
+     */
+    uint64_t buffer_align;
+} PnPlayedSource;
+
+/**
  * The driver's vkCreateShaderModule (or the next hook under it), as the module hook passes it on.
  */
 typedef int32_t (*PnPsoCsmFn)(void*, const void*, const void*, void*);
@@ -505,31 +530,6 @@ typedef struct PnPsoGateState {
     int32_t spec_wait;
     int32_t spec_heavy_wait;
 } PnPsoGateState;
-
-/**
- * Where the libraries are and what they must be made with (engine/gfx/nvn/dmsh_chain.h, dmsh_chain_vk.h,
- * vka_abi_compat.h).
- */
-typedef struct PnPlayedSource {
-    /**
-     * The pack folder; `DM_VK_SHLIB` and `DM_VK_SHLIB_MODS`, null or empty when unset.
-     */
-    const char *folder;
-    const char *file;
-    const char *mods;
-    const char *chain;
-    const char *vk_chain;
-    const char *abi;
-    const char *game;
-    /**
-     * What a library of an older ABI does otherwise, -1: it is not one this host plays.
-     */
-    int32_t (*compat)(const char *abi);
-    /**
-     * `minStorageBufferOffsetAlignment`
-     */
-    uint64_t buffer_align;
-} PnPlayedSource;
 
 /**
  * Makes a shader module of `nw` words into `*out`; 0 when made (the replay's vkCreateShaderModule below its hooks).
@@ -598,6 +598,34 @@ typedef struct PnTabPool {
     uint32_t off;
     uint32_t sampler_binding;
 } PnTabPool;
+
+/**
+ * A shader as its pipeline layout sees it.
+ */
+typedef struct PnLayoutShader {
+    /**
+     * Its `dmsh_vk_bind` records.
+     */
+    const void *binds;
+    uint32_t bind_count;
+    /**
+     * `VkShaderStageFlagBits`
+     */
+    uint32_t stage_bit;
+    /**
+     * The texel buffer bindings its module reads as storage buffers, counted in the range of this `DMSH_VK_STAGE_*`.
+     */
+    uint64_t atomics;
+    uint8_t atomics_stage;
+    /**
+     * A task or mesh shader drawn through compute: 1 its compute form, 2 its vertex shader, 0 neither.
+     */
+    uint8_t mesh_form;
+    /**
+     * A geometry shader whose memory writes are made under a claim.
+     */
+    bool claims;
+} PnLayoutShader;
 
 #ifdef __cplusplus
 extern "C" {
@@ -1010,6 +1038,61 @@ int32_t pn_pw_open(const uint8_t *data,
 const uint8_t *pn_pw_next(const uint8_t *data, size_t len, struct PnPwCursor *cursor);
 
 /**
+ * Chooses and opens the libraries at the first call; false: there is none to play, for the whole run (said in the log).
+ *
+ * # Safety
+ * `source` is readable, its strings null or terminated. After [`crate::module::pn_module_open`].
+ */
+bool pn_played_open(const struct PnPlayedSource *source);
+
+/**
+ * The game's library (a `vka_shlib`), null: none is played.
+ */
+const void *pn_played_game(void);
+
+/**
+ * The file played, "" without one.
+ */
+const char *pn_played_path(void);
+
+/**
+ * The library played as one number, 0 without one: FNV-1a of its header (chains, game, profile inputs, table sizes, blob
+ * size, ABI), which every rebuild or shader update changes.
+ */
+uint64_t pn_played_id(void);
+
+/**
+ * The entry of `key` in the game's library or a mod's, and that library in `lib`; null: in none.
+ *
+ * # Safety
+ * `lib` is null or writable.
+ */
+const void *pn_played_find(uint64_t key, const void **lib);
+
+/**
+ * The content hash of the game's shader `key`, 0: not in its library.
+ */
+uint64_t pn_played_content(uint64_t key);
+
+/**
+ * Gives the libraries' pages back; they are read again when they are next used.
+ */
+void pn_played_advise_drop(void);
+
+/**
+ * Whether this device can run the shader of `entry` in `lib`; if not, why in `why` (`cap` bytes).
+ *
+ * # Safety
+ * `lib` is a checked `vka_shlib`, `entry` one of its entries, `why` has `cap` writable bytes.
+ */
+bool pn_played_runs(const void *lib, const void *entry, char *why, size_t cap);
+
+/**
+ * Shaders with dynamic texture handle arrays: proven to read them from c2's tables, or not (refused).
+ */
+uint32_t pn_played_handles(bool proven);
+
+/**
  * C ABI of [`pool_fb`]. Returns 1 with the rewritten module in `out`, its length in `*out_nw`, the reads given the
  * code in `*sites` and the mode added in `*early`; 0 when the module reads no pool (`err` empty); -3 when it cannot
  * take the code, with the reason in `err` (`errn` bytes, NUL-terminated and cut to fit, as `snprintf`); -2 when
@@ -1367,61 +1450,6 @@ uint32_t *pn_pso_one_lane_alloc(const uint32_t *w,
                                 int *sites,
                                 char *err,
                                 size_t errn);
-
-/**
- * Chooses and opens the libraries at the first call; false: there is none to play, for the whole run (said in the log).
- *
- * # Safety
- * `source` is readable, its strings null or terminated. After [`crate::module::pn_module_open`].
- */
-bool pn_played_open(const struct PnPlayedSource *source);
-
-/**
- * The game's library (a `vka_shlib`), null: none is played.
- */
-const void *pn_played_game(void);
-
-/**
- * The file played, "" without one.
- */
-const char *pn_played_path(void);
-
-/**
- * The library played as one number, 0 without one: FNV-1a of its header (chains, game, profile inputs, table sizes, blob
- * size, ABI), which every rebuild or shader update changes.
- */
-uint64_t pn_played_id(void);
-
-/**
- * The entry of `key` in the game's library or a mod's, and that library in `lib`; null: in none.
- *
- * # Safety
- * `lib` is null or writable.
- */
-const void *pn_played_find(uint64_t key, const void **lib);
-
-/**
- * The content hash of the game's shader `key`, 0: not in its library.
- */
-uint64_t pn_played_content(uint64_t key);
-
-/**
- * Gives the libraries' pages back; they are read again when they are next used.
- */
-void pn_played_advise_drop(void);
-
-/**
- * Whether this device can run the shader of `entry` in `lib`; if not, why in `why` (`cap` bytes).
- *
- * # Safety
- * `lib` is a checked `vka_shlib`, `entry` one of its entries, `why` has `cap` writable bytes.
- */
-bool pn_played_runs(const void *lib, const void *entry, char *why, size_t cap);
-
-/**
- * Shaders with dynamic texture handle arrays: proven to read them from c2's tables, or not (refused).
- */
-uint32_t pn_played_handles(bool proven);
 
 /**
  * C ABI of [`quad_shfl`]. Returns a `malloc`'d module (release with `free`), or null.
