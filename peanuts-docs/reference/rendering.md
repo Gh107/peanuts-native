@@ -766,7 +766,7 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
 
 - **Symptom:** (Android, Qualcomm's driver) scene geometry is missing in a frame whose depth was cleared outside a pass, while the clear colour and the UI are drawn.
 - **Cause:** `vkCmdClearDepthStencilImage` clears the depth image but leaves its low-resolution depth (LRZ) as the last pass that cleared the image made it. A frame's last pass clears depth to 1, the next frame clears it to 0 outside a pass, and the reverse-Z pass that loads it is culled against the stale 1.
-- **Fix:** general, on Qualcomm's driver (the HAL's `ds_clear_pass` = 2): `vka_clear_outside` makes a whole depth / stencil clear in a pass of its own whose load op clears it (`clear_rect`, `pn_rg_clear_load_ops`: CLEAR for the aspects cleared, LOAD for the other). `DM_VK_DS_CLEAR_PASS=0` (live) puts the image clear back. The idea and the measurement are Banana Native's (`08fe97be`, Adreno 830).
+- **Fix:** general, on Qualcomm's driver from 512.800 on (the HAL's `ds_clear_pass` = 2): `vka_clear_outside` makes a whole depth / stencil clear in a pass of its own whose load op clears it (`clear_rect`, `pn_rg_clear_load_ops`: CLEAR for the aspects cleared, LOAD for the other). `DM_VK_DS_CLEAR_PASS=0` (live) puts the image clear back. The idea and the measurement are Banana Native's (`08fe97be`, Adreno 830).
 - **Open:** not run on a phone with this host. The zero clears of a new image's first content stay image clears.
 - **Check:** `cargo test -p rt-gpu-hal` (the default per driver) and `cargo test -p rt-rendergraph` (the load ops). On the device: `DM_VK_DS_CLEAR_PASS` `0` and `2` in turns.
 - **Found on:** Banana Native, Adreno 830, Qualcomm's driver.

@@ -166,7 +166,7 @@ pub struct PnLiveControls {
     pub push_delta: AtomicI32,
     /// `DM_VK_MESH_PREPASS_SKIP`: `-1` = auto (`!memu && Qcom`), `0` = off, `1` = on.
     pub mesh_prepass_skip: AtomicI32,
-    /// `DM_VK_DS_CLEAR_PASS`: a whole depth / stencil clear outside a pass, `-1` = auto (`1` on Turnip, `2` on Qualcomm's driver, else `0`), `0` = image clear, `1` = in a pass of its own, `2` = by that pass's load op.
+    /// `DM_VK_DS_CLEAR_PASS`: a whole depth / stencil clear outside a pass, `-1` = auto (`1` on Turnip, `2` on Qualcomm's driver from 512.800 on, else `0`), `0` = image clear, `1` = in a pass of its own, `2` = by that pass's load op.
     pub ds_clear_pass: AtomicI32,
     /// `DM_VK_OQ_SYSMEM`: occlusion query sysmem feedback mode (`0`, `1`, `2`).
     pub oq_sysmem: AtomicU32,

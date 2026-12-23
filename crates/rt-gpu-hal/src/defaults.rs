@@ -269,7 +269,8 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         present_gate_wait_ms: if turnip { 30 } else { 0 },
         zshare_big_color: turnip,
         fsr3_wave: turnip,
-        ds_clear_pass: if turnip { 1 } else { 2 * u8::from(qcom) },
+        // Adreno 512.676 may skip a pass without a command in it: its clear would be lost
+        ds_clear_pass: if turnip { 1 } else { 2 * u8::from(qcom && !old) },
         guarded_log2: input.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY,
         pso_miss_frame_budget_ms,
         classic_rp: false,

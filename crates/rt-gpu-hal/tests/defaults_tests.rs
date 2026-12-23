@@ -71,7 +71,7 @@ fn today(
         present_gate_wait_ms: if t { 30 } else { 0 }, // vka_present.c
         zshare_big_color: t,                      // vka_tex.c vkz_max
         fsr3_wave: t,                             // vka_fsr3.c
-        ds_clear_pass: if t { 1 } else if q { 2 } else { 0 }, // vka_exec.c vka_clear_outside
+        ds_clear_pass: if t { 1 } else if q && !old { 2 } else { 0 }, // vka_exec.c vka_clear_outside
         pso_miss_frame_budget_ms: if old { 6 } else { 0 }, // vka_draw.c: 6 ms on old Qualcomm stock with prewarm off
         classic_rp: false,           // vka_draw.c vka_classic_rp: dynamic rendering unless set
         robust_buffer_access: false, // vka_dev.c: robustBufferAccess off
