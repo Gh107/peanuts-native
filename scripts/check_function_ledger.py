@@ -15,6 +15,7 @@ where the behaviour went (the Rust function and the test that keeps it) or why i
 from __future__ import annotations
 
 import argparse
+import atexit
 import functools
 import json
 import os
@@ -56,13 +57,26 @@ def is_c(path: str) -> bool:
     return Path(path).suffix.lower() in EXTS and any(path.startswith(r + "/") for r in roots())
 
 
+@functools.cache
+def objects(root: Path) -> subprocess.Popen:
+    """one git for all files at a revision: about a thousand are asked for"""
+    g = subprocess.Popen(["git", "cat-file", "--batch"], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    atexit.register(g.communicate)
+    return g
+
+
 def text_at(rev: str | None, path: str) -> str | None:
     """the file at rev, or in the working tree for None; None if it is not there"""
     if rev is None:
         p = ROOT / path
         return p.read_text(encoding="utf-8", errors="replace") if p.is_file() else None
-    r = subprocess.run(["git", "show", f"{rev}:{path}"], cwd=ROOT, capture_output=True)
-    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+    g = objects(ROOT)
+    g.stdin.write(f"{rev}:{path}\n".encode())
+    g.stdin.flush()
+    head = g.stdout.readline().split()
+    if head[-1] == b"missing":
+        return None
+    return g.stdout.read(int(head[-1]) + 1)[:-1].decode("utf-8", "replace")
 
 
 def c_text(rev: str | None, path: str) -> str | None:
