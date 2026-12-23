@@ -490,7 +490,10 @@
     "engine/host/tests/t_android_zshare.c": 67,
     "engine/host/tests/t_audio.c": 161,
     "engine/host/tests/t_audio_device.c": 169,
-    "engine/host/tests/t_audio_feed.c": 112,
+    "engine/host/tests/t_audio_feed.c": {
+      "ceiling": 122,
+      "exception": "test cases for short callbacks in a row and for a stream reopened without the feeder ring"
+    },
     "engine/host/tests/t_audio_linux.h": {
       "ceiling": 52,
       "exception": "upstream/dev intake ba5eb6f58a"
