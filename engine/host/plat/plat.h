@@ -78,12 +78,6 @@ PLAT_FN void *plat_zone_realloc(plat_zone_t *z, void *p, size_t n);
 PLAT_FN void plat_zone_free(plat_zone_t *z, void *p);
 PLAT_FN size_t plat_malloc_size(const void *p);
 PLAT_FN size_t plat_malloc_good_size(size_t n);   // the size an allocation of n bytes really gets
-// A pointer-keyed table (CFDictionary on Apple)
-typedef struct plat_ptrmap plat_ptrmap_t;
-PLAT_FN plat_ptrmap_t *plat_ptrmap_create(void);
-PLAT_FN void *plat_ptrmap_get(plat_ptrmap_t *m, const void *k);
-PLAT_FN void plat_ptrmap_set(plat_ptrmap_t *m, const void *k, void *v);
-PLAT_FN void plat_ptrmap_remove(plat_ptrmap_t *m, const void *k);
 
 // ---- Guest thread slots ----
 // The rewriter (patch_nso.py) turns the guest's x18, tpidr_el0 and tpidrro_el0 into four per-thread slots, which its code reaches as <thread base> + <key page entry>.

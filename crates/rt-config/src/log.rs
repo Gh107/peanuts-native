@@ -10,6 +10,24 @@ pub fn log(line: std::fmt::Arguments) {
     let _ = std::io::stderr().write_all(format!("[dm] {line}\n").as_bytes());
 }
 
+/// The lines of a step that holds a lock, to be written when it is free.
+#[derive(Default)]
+pub struct Lines(Vec<String>);
+
+impl Lines {
+    pub const fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    pub fn say(&mut self, line: fmt::Arguments) {
+        self.0.push(line.to_string());
+    }
+
+    pub fn write(self) {
+        self.0.iter().for_each(|line| log(format_args!("{line}")));
+    }
+}
+
 /// A number as C's `%#x` prints it: 0 without the prefix.
 #[derive(Clone, Copy)]
 pub struct Hex(pub u64);

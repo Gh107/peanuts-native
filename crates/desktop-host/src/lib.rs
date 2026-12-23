@@ -13,7 +13,7 @@
 mod platform {
     use core::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
     use std::cell::UnsafeCell;
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
     use std::ptr;
     use std::slice;
     #[cfg(feature = "native-replay")]
@@ -405,51 +405,6 @@ mod platform {
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn plat_mem_name_guest(_p: *mut c_void, _n: usize) {
         note("plat_mem_name_guest");
-    }
-
-    struct PtrMap {
-        inner: Mutex<HashMap<usize, usize>>,
-    }
-
-    #[unsafe(no_mangle)]
-    pub extern "C" fn plat_ptrmap_create() -> *mut c_void {
-        let map = Box::new(PtrMap {
-            inner: Mutex::new(HashMap::new()),
-        });
-        Box::into_raw(map) as *mut c_void
-    }
-
-    #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn plat_ptrmap_get(m: *mut c_void, k: *const c_void) -> *mut c_void {
-        if m.is_null() {
-            return ptr::null_mut();
-        }
-        let map = unsafe { &*(m as *const PtrMap) };
-        let inner = map.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner
-            .get(&(k as usize))
-            .copied()
-            .map_or(ptr::null_mut(), |v| v as *mut c_void)
-    }
-
-    #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn plat_ptrmap_set(m: *mut c_void, k: *const c_void, v: *mut c_void) {
-        if m.is_null() {
-            return;
-        }
-        let map = unsafe { &*(m as *const PtrMap) };
-        let mut inner = map.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.insert(k as usize, v as usize);
-    }
-
-    #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn plat_ptrmap_remove(m: *mut c_void, k: *const c_void) {
-        if m.is_null() {
-            return;
-        }
-        let map = unsafe { &*(m as *const PtrMap) };
-        let mut inner = map.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.remove(&(k as usize));
     }
 
     // ---- Guest thread slots ----

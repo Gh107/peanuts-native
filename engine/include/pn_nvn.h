@@ -20,6 +20,13 @@
  */
 #define PN_NVN_DP_TEX_IDS (16 << 20)
 
+/**
+ * The magics of an initialized program object and of a record's copy, for C.
+ */
+#define PN_NVN_PROG_MAGIC 1196380752
+
+#define PN_NVN_PROG_COPY_MAGIC 1397183056
+
 #define PN_NVN_SHP_KINDS 15
 
 /**

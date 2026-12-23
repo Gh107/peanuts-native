@@ -46,14 +46,14 @@
 //! threads read it at record time without a lock; `Initialize` and `Finalize` write it. With `DM_VK_PLACE_SHADER_POOLS=1` and
 //! no log there is no table, and a recorded draw or bind costs one relaxed load.
 
-use rt_config::log::{Hex, log};
+use rt_config::log::{Hex, Lines, log};
 use std::fmt::Write;
 use std::sync::atomic::{
     AtomicBool, AtomicI32, AtomicU32, AtomicU64,
     Ordering::{Acquire, Relaxed, Release},
     fence,
 };
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 const MAX: usize = 1024;
 
@@ -146,6 +146,8 @@ struct Table {
     uses: [(u64, u64); PN_NVN_SHP_KINDS],
     full: bool,
     overlap_said: bool,
+    /// The lines due, written once the table is free.
+    lines: Lines,
 }
 
 struct Pool {
@@ -163,10 +165,16 @@ static TABLE: Mutex<Table> = Mutex::new(Table {
     uses: [(0, 0); PN_NVN_SHP_KINDS],
     full: false,
     overlap_said: false,
+    lines: Lines::new(),
 });
 
-fn table() -> MutexGuard<'static, Table> {
-    TABLE.lock().unwrap_or_else(PoisonError::into_inner)
+/// Takes a step with the table, then writes its lines.
+fn table(step: impl FnOnce(&mut Table)) {
+    let mut t = TABLE.lock().unwrap_or_else(PoisonError::into_inner);
+    step(&mut t);
+    let lines = std::mem::take(&mut t.lines);
+    drop(t);
+    lines.write();
 }
 
 fn live() -> usize {
@@ -260,7 +268,7 @@ impl Table {
         let (n, hi) = (self.pools.len(), lo.wrapping_add(pool.size));
         if n == MAX {
             if !std::mem::replace(&mut self.full, true) {
-                log(format_args!(
+                self.lines.say(format_args!(
                     "[RED] [nvn] shader-code pools: more than {MAX} live: pool {}+{} and later ones are placed as before (not in the table)",
                     Hex(lo),
                     Hex(pool.size)
@@ -271,7 +279,7 @@ impl Table {
         let i = lower(lo, n);
         if (i > 0 && range(i - 1).1 > lo) || (i < n && range(i).0 < hi) {
             if !std::mem::replace(&mut self.overlap_said, true) {
-                log(format_args!(
+                self.lines.say(format_args!(
                     "[nvn] shader-code pools: pool {}+{} overlaps one in the table: it and later such pools are placed as before (not in the table)",
                     Hex(lo),
                     Hex(pool.size)
@@ -305,7 +313,7 @@ impl Table {
             (false, true) => "not placed for it (program addresses; DM_VK_PLACE_SHADER_POOLS=0)",
             (false, false) => "a data use: that range placed (DM_VK_PLACE_SHADER_POOLS=0)",
         };
-        log(format_args!(
+        self.lines.say(format_args!(
             "[nvn] shader-code pool {}+{:.1} MiB (flags {}, Initialize {}): first {} at {}+{}: {done}",
             Hex(lo),
             mib(pool.size),
@@ -317,7 +325,7 @@ impl Table {
         ));
     }
 
-    fn report(&self, presents: u64, place: bool) {
+    fn report(&mut self, presents: u64, place: bool) {
         let seen = |kind: usize| {
             self.pools
                 .iter()
@@ -330,7 +338,7 @@ impl Table {
             let comma = if uses.is_empty() { "" } else { ", " };
             let _ = write!(uses, "{comma}{name} {n} ({:.1} MiB)", mib(bytes));
         }
-        log(format_args!(
+        self.lines.say(format_args!(
             "[nvn] shader-code pools at present {presents}: {} live, {:.0} MiB{}; address taken in {}, buffer objects in {}; pools with a GPU data use: {} ({:.0} MiB){}; uses (all pools, since the start): {}",
             self.pools.len(),
             mib(self.pools.iter().map(|p| p.size).sum()),
@@ -400,14 +408,14 @@ pub extern "C" fn pn_nvn_shp_add(
         flags,
         kinds: 0,
     };
-    table().add(pool, storage);
+    table(|t| t.add(pool, storage));
 }
 
 /// A pool is finalized.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_shp_remove(object: *const std::ffi::c_void) {
     if live() != 0 {
-        table().remove(object.addr());
+        table(|t| t.remove(object.addr()));
     }
 }
 
@@ -446,7 +454,7 @@ pub unsafe extern "C" fn pn_nvn_shp_use(
     // Only the log reads the counts: without it no lock is taken. Every game thread took one at each uniform buffer, texture
     // and vertex buffer bound in a shader-code pool.
     if LOG.load(Relaxed) {
-        table().count(kind, lo, used, placed);
+        table(|t| t.count(kind, lo, used, placed));
     }
     if placed {
         return PnNvnShpUse::AsBefore;
@@ -479,7 +487,7 @@ pub unsafe extern "C" fn pn_nvn_shp_holds(answers: *mut PnNvnShpAnswer, a: u64, 
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_shp_report(presents: u64) {
     if LOG.load(Relaxed) {
-        table().report(presents, PLACE.load(Relaxed));
+        table(|t| t.report(presents, PLACE.load(Relaxed)));
     }
 }
 

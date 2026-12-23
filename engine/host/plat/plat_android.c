@@ -253,41 +253,6 @@ void plat_zone_free(plat_zone_t *z, void *p) { (void)z; free(p); }
 size_t plat_malloc_size(const void *p) { return malloc_usable_size(p); }
 size_t plat_malloc_good_size(size_t n) { return n; }   // Scudo has no such query; asking for exactly n is always right
 
-// Open addressing, keys never NULL; the callers hold their own lock (as with CFDictionary)
-struct plat_ptrmap { const void **k; void **v; size_t cap, used; };
-#define TOMB ((const void *)1)
-static size_t ph(const void *k, size_t cap) { uint64_t x = (uint64_t)(uintptr_t)k; x ^= x >> 33; x *= 0xff51afd7ed558ccdull; x ^= x >> 33; return (size_t)x & (cap - 1); }
-plat_ptrmap_t *plat_ptrmap_create(void) {
-    plat_ptrmap_t *m = calloc(1, sizeof *m); if (!m) return NULL;
-    m->cap = 64; m->k = calloc(m->cap, sizeof *m->k); m->v = calloc(m->cap, sizeof *m->v);
-    if (!m->k || !m->v) die("pointer map allocation failed");
-    return m;
-}
-void *plat_ptrmap_get(plat_ptrmap_t *m, const void *k) {
-    for (size_t i = ph(k, m->cap), n = 0; n < m->cap && m->k[i]; i = (i + 1) & (m->cap - 1), n++) if (m->k[i] == k) return m->v[i];
-    return NULL;
-}
-static void pm_grow(plat_ptrmap_t *m) {
-    plat_ptrmap_t o = *m; m->cap *= 2; m->used = 0;
-    m->k = calloc(m->cap, sizeof *m->k); m->v = calloc(m->cap, sizeof *m->v);
-    if (!m->k || !m->v) die("pointer map allocation failed");
-    for (size_t i = 0; i < o.cap; i++) if (o.k[i] && o.k[i] != TOMB) plat_ptrmap_set(m, o.k[i], o.v[i]);
-    free(o.k); free(o.v);
-}
-void plat_ptrmap_set(plat_ptrmap_t *m, const void *k, void *v) {
-    if ((m->used + 1) * 4 > m->cap * 3) pm_grow(m);
-    size_t i = ph(k, m->cap), tomb = SIZE_MAX;
-    for (; m->k[i]; i = (i + 1) & (m->cap - 1)) {
-        if (m->k[i] == k) { m->v[i] = v; return; }
-        if (m->k[i] == TOMB && tomb == SIZE_MAX) tomb = i;
-    }
-    if (tomb != SIZE_MAX) i = tomb; else m->used++;
-    m->k[i] = k; m->v[i] = v;
-}
-void plat_ptrmap_remove(plat_ptrmap_t *m, const void *k) {
-    for (size_t i = ph(k, m->cap), n = 0; n < m->cap && m->k[i]; i = (i + 1) & (m->cap - 1), n++) if (m->k[i] == k) { m->k[i] = TOMB; m->v[i] = NULL; return; }
-}
-
 // ---- Guest thread slots ----
 // Bionic's thread pointer (tpidr_el0) points at its TCB; slot 2 (TLS_SLOT_APP, tpidr_el0 + 0x10) is the one Bionic leaves to applications since Android 10. It holds this
 // thread's plat_slots_t; the rewritten code loads it and adds the key page entry (the slot's offset). Every thread that runs guest code gets one before it does (guest_thread_init)

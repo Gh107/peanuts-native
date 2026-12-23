@@ -4,8 +4,8 @@
 #include "nvn_obj.h"
 #include "../../include/pn_nvn.h"
 
-#define PROG_MAGIC MAGIC('P', 'R', 'O', 'G')        // nvnProgramInitialize
-#define PROG_SNAP_MAGIC MAGIC('P', 'R', 'G', 'S')   // a copy of an initialized program
+#define PROG_MAGIC PN_NVN_PROG_MAGIC             // nvnProgramInitialize
+#define PROG_SNAP_MAGIC PN_NVN_PROG_COPY_MAGIC   // a copy of an initialized program
 // Whether the replay may read p's stages: an initialized program object or a record's copy. Anything else is memory the game finalized or reused
 static inline int nvn_prog_is_program(const prog_t *p) { return p && (p->magic == PROG_MAGIC || p->magic == PROG_SNAP_MAGIC); }
 // A queue's own copy of a record's program (vka_dstate.pown; vka_dstate.c vka_state_op OP_BIND_PROGRAM). A record lives in the game's command memory, which the game

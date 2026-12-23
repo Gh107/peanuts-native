@@ -3,7 +3,7 @@
 
 // ---------- Programs ----------
 NVN(nvnProgramInitialize, NVNboolean, NVNprogram *p, NVNdevice *d) {
-    (void)d; memset(p, 0, sizeof(prog_t)); ((prog_t *)p)->magic = MAGIC('P', 'R', 'O', 'G'); return 1;
+    (void)d; memset(p, 0, sizeof(prog_t)); ((prog_t *)p)->magic = PROG_MAGIC; return 1;
 }
 NVN(nvnProgramFinalize, void, NVNprogram *p) {
     // the serial goes from the queues' bindings (record copies, nvn_progsnap.h) only when this object owns its keys: a copy's finalize leaves them to the owner

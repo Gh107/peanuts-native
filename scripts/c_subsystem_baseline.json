@@ -415,12 +415,12 @@
     "engine/host/plat/front_android.c": 33,
     "engine/host/plat/movie_avc_android.c": 316,
     "engine/host/plat/plat.h": {
-      "ceiling": 186,
+      "ceiling": 180,
       "platform_lines": 33,
       "platform_exception": "desktop replay (testlab level 2): no Bionic TLS slot, ARM64 signal context, and macOS compat guards",
       "exception": "upstream/dev intake ba5eb6f58a; macOS desktop replay guards"
     },
-    "engine/host/plat/plat_android.c": 1055,
+    "engine/host/plat/plat_android.c": 1020,
     "engine/host/plat/plat_guestmap.h": 8,
     "engine/host/plat/plat_thread_name.h": 14,
     "engine/host/probe.c": {

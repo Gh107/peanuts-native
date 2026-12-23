@@ -22,9 +22,9 @@
 //!   scenes' pools keep their numbering. A pool given up registers nothing more: its IDs would be the first pool's. A command
 //!   buffer recorded against it reads, when it is replayed, the first pool's numbering.
 
-use rt_config::log::log;
+use rt_config::log::Lines;
 use std::ffi::c_void;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 /// Pools a table numbers.
 const SLOTS: usize = 1024;
@@ -379,6 +379,8 @@ struct Said {
     lost: u32,
     reserved: u32,
     past: u32,
+    /// The lines due, written once the tables are free.
+    lines: Lines,
 }
 
 fn due(count: &mut u32) -> Option<u32> {
@@ -399,8 +401,14 @@ struct Tables {
 /// `gpb_reg_samp`): kept on purpose, so they recycle as before.
 static TABLES: Mutex<Tables> = Mutex::new(Tables::new(PN_NVN_DP_TEX_IDS, 4096 * 4));
 
-fn tables() -> MutexGuard<'static, Tables> {
-    TABLES.lock().unwrap_or_else(PoisonError::into_inner)
+/// Takes a step with the tables, then writes its lines.
+fn tables<R>(step: impl FnOnce(&mut Tables) -> R) -> R {
+    let mut t = TABLES.lock().unwrap_or_else(PoisonError::into_inner);
+    let done = step(&mut t);
+    let lines = std::mem::take(&mut t.said.lines);
+    drop(t);
+    lines.write();
+    done
 }
 
 /// The IDs Vulkan's descriptor set 1 addresses (`vka_treg.h` `TREG_GPU`).
@@ -423,6 +431,7 @@ impl Tables {
                 lost: 0,
                 reserved: 0,
                 past: 0,
+                lines: Lines::new(),
             },
         }
     }
@@ -443,7 +452,7 @@ impl Tables {
         let (slots, live, next, limit) = (t.n as usize, t.live(), t.next, t.limit);
         let Some(base) = base else {
             if let Some(times) = due(&mut said.full) {
-                log(format_args!(
+                said.lines.say(format_args!(
                     "[RED] {kind} pools: no slot left ({live} live, table {next} of {limit}, {times} times so far): later ones share the first pool's numbering"
                 ));
             }
@@ -451,18 +460,18 @@ impl Tables {
         };
         if t.n > had {
             if had > 0 && slots <= 64 {
-                log(format_args!(
+                said.lines.say(format_args!(
                     "[nvn] pool #{slots} ({kind}, {n} entries): numbered from {base} in the host table, separate from the earlier pools"
                 ));
             }
             if [128, 256, 512, SLOTS].contains(&slots) {
-                log(format_args!(
+                said.lines.say(format_args!(
                     "[nvn] {kind} pools: {slots} slots, {live} live, table {next} of {limit}"
                 ));
             }
         }
         if t.evicted > given_up && due(&mut said.given_up).is_some() {
-            log(format_args!(
+            said.lines.say(format_args!(
                 "[nvn] {kind} pools: {} older ones given up for newer ones ({live} live, {slots} slots, table {next} of {limit}: the game makes new pools without finalizing the old)",
                 t.evicted
             ));
@@ -475,7 +484,7 @@ impl Tables {
         if got.why == Why::GivenUp
             && let Some(times) = due(&mut said.lost)
         {
-            log(format_args!(
+            said.lines.say(format_args!(
                 "[RED] a {kind} pool given up for a newer one is used again ({times} times so far, {} given up): its registrations are skipped, binds read the first pool's numbering",
                 t.evicted
             ));
@@ -483,7 +492,7 @@ impl Tables {
         if got.why == Why::Reserved
             && let Some(times) = due(&mut said.reserved)
         {
-            log(format_args!(
+            said.lines.say(format_args!(
                 "[RED] the game uses reserved {kind} ID {id} of a small pool ({times} times so far): skipped"
             ));
         }
@@ -507,7 +516,7 @@ impl Tables {
         } else {
             ""
         };
-        log(format_args!(
+        self.said.lines.say(format_args!(
             "[nvn] texture pool #{}: {n} entries, IDs 0-{} from host ID {base} (DM_NVN_TEXPOOL_RANGE){past}",
             i + 1,
             ids - 1
@@ -529,7 +538,7 @@ impl Tables {
             highest,
         } = *held;
         if registered >= 64 && registered.is_power_of_two() {
-            log(format_args!(
+            self.said.lines.say(format_args!(
                 "[nvn] texture pool #{} (host base {base}, range {ids}): {registered} registrations, highest ID {highest}",
                 i + 1
             ));
@@ -539,7 +548,7 @@ impl Tables {
         }
         self.said.past += 1;
         if self.said.past <= 8 {
-            log(format_args!(
+            self.said.lines.say(format_args!(
                 "[RED] texture pool #{}: ID {id} is past its host range of {ids} (DM_NVN_TEXPOOL_RANGE): the registration is dropped",
                 i + 1
             ));
@@ -563,26 +572,25 @@ pub extern "C" fn pn_nvn_dp_init(
     store: *const c_void,
     range: i32,
 ) -> i32 {
-    let mut t = tables();
     let entries = if range > 0 { n.min(range) } else { n };
-    t.add(texture, pool.addr(), entries, store.addr());
-    let next = t.of(texture).0.next;
-    if range > 0 {
-        t.hold(pool.addr(), n, range);
-    }
-    next
+    tables(|t| {
+        t.add(texture, pool.addr(), entries, store.addr());
+        if range > 0 {
+            t.hold(pool.addr(), n, range);
+        }
+        t.of(texture).0.next
+    })
 }
 
 /// The host ID of a registration, -1 to drop it: a reserved ID of a small pool, a pool given up for a newer one (its IDs
 /// would overwrite the first pool's), or one past `range` (as for [`pn_nvn_dp_init`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_dp_reg(texture: bool, pool: *const c_void, id: i32, range: i32) -> i32 {
-    let mut t = tables();
-    let got = t.id(texture, pool.addr(), id).id;
-    if range > 0 && got >= 0 && !t.may_register(pool.addr(), id) {
-        return -1;
-    }
-    got
+    tables(|t| {
+        let got = t.id(texture, pool.addr(), id).id;
+        let dropped = range > 0 && got >= 0 && !t.may_register(pool.addr(), id);
+        if dropped { -1 } else { got }
+    })
 }
 
 /// What a bound pool's IDs are added to: 0, the first pool's numbering, for a pool with no slot. `first`, which may be
@@ -597,7 +605,7 @@ pub unsafe extern "C" fn pn_nvn_dp_base(
     pool: *const c_void,
     first: *mut i32,
 ) -> i32 {
-    let got = tables().id(texture, pool.addr(), RESERVED);
+    let got = tables(|t| t.id(texture, pool.addr(), RESERVED));
     let placed = got.id >= 0;
     // SAFETY: the caller's contract.
     if let Some(first) = unsafe { first.as_mut() } {
@@ -609,15 +617,16 @@ pub unsafe extern "C" fn pn_nvn_dp_base(
 /// The pool's Finalize.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_dp_release(texture: bool, pool: *const c_void) {
-    tables().of(texture).0.release(pool.addr());
+    tables(|t| t.of(texture).0.release(pool.addr()));
 }
 
 /// A captured descriptor pool's bases, as its Initialize gave them (`vka_replay.c`, which runs without the game).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_dp_put(pool: *const c_void, tex_base: i32, samp_base: i32) {
-    let mut t = tables();
-    t.textures.put(pool.addr(), tex_base);
-    t.samplers.put(pool.addr(), samp_base);
+    tables(|t| {
+        t.textures.put(pool.addr(), tex_base);
+        t.samplers.put(pool.addr(), samp_base);
+    });
 }
 
 #[cfg(test)]

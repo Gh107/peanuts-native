@@ -29,6 +29,13 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 type StageKey = [u8; 8];
 
+/// The magics of an initialized program object and of a record's copy, for C.
+pub const PN_NVN_PROG_MAGIC: u32 = 0x474f_5250;
+pub const PN_NVN_PROG_COPY_MAGIC: u32 = 0x5347_5250;
+const _: () = assert!(
+    PN_NVN_PROG_MAGIC == PnNvnProgram::MAGIC && PN_NVN_PROG_COPY_MAGIC == PnNvnProgram::COPY_MAGIC
+);
+
 /// Serials count up from 1: one multiplication spreads them.
 #[derive(Default)]
 struct SerialHasher(u64);
@@ -79,14 +86,17 @@ struct Arena {
 unsafe impl Send for Arena {}
 
 impl Arena {
-    /// None once the arena is full.
+    /// None once the arena is full, or there is no memory for more.
     fn keep(&mut self, copy: PnNvnProgramCopy) -> Option<Kept> {
         let free = match self.free.take() {
             Some(free) if !free.is_empty() => free,
             _ if self.chunks == MAX_CHUNKS => return None,
             _ => {
+                let mut chunk = Vec::new();
+                chunk.try_reserve_exact(CHUNK).ok()?;
+                chunk.resize_with(CHUNK, MaybeUninit::uninit);
                 self.chunks += 1;
-                Box::leak(Box::new_uninit_slice(CHUNK))
+                chunk.leak()
             }
         };
         let (slot, rest) = free.split_first_mut()?;

@@ -79,3 +79,11 @@ typedef struct PnNvnProgramCopy {
 } PnNvnProgramCopy;
 
 #endif  /* PN_NVN_OBJECTS_H */
+
+#ifndef __cplusplus
+_Static_assert(sizeof(PnNvnShaderData) == 16 && offsetof(PnNvnShaderData, control) == 8, "PnNvnShaderData");
+_Static_assert(sizeof(PnNvnMemoryPool) == 40 && offsetof(PnNvnMemoryPool, vmode) == 32, "PnNvnMemoryPool");
+_Static_assert(sizeof(PnNvnMappingRequest) == 0x28, "PnNvnMappingRequest");
+_Static_assert(sizeof(PnNvnProgram) == 112 && offsetof(PnNvnProgram, sd) == 8 && offsetof(PnNvnProgram, serial) == 104, "PnNvnProgram");
+_Static_assert(sizeof(PnNvnProgramCopy) == 168 && offsetof(PnNvnProgramCopy, key) == 112 && offsetof(PnNvnProgramCopy, ok) == 160, "PnNvnProgramCopy");
+#endif

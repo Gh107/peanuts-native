@@ -9,6 +9,15 @@ sys_includes = ["stddef.h", "stdint.h", "stdbool.h"]
 tab_width = 4
 style = "both"
 usize_is_size_t = true
+# The same checks as src/objects.rs has, on the C side
+trailer = """
+#ifndef __cplusplus
+_Static_assert(sizeof(PnNvnShaderData) == 16 && offsetof(PnNvnShaderData, control) == 8, "PnNvnShaderData");
+_Static_assert(sizeof(PnNvnMemoryPool) == 40 && offsetof(PnNvnMemoryPool, vmode) == 32, "PnNvnMemoryPool");
+_Static_assert(sizeof(PnNvnMappingRequest) == 0x28, "PnNvnMappingRequest");
+_Static_assert(sizeof(PnNvnProgram) == 112 && offsetof(PnNvnProgram, sd) == 8 && offsetof(PnNvnProgram, serial) == 104, "PnNvnProgram");
+_Static_assert(sizeof(PnNvnProgramCopy) == 168 && offsetof(PnNvnProgramCopy, key) == 112 && offsetof(PnNvnProgramCopy, ok) == 160, "PnNvnProgramCopy");
+#endif"""
 
 [export]
 include = ["PnNvnMemoryPool", "PnNvnMappingRequest", "PnNvnShaderData", "PnNvnProgram", "PnNvnProgramCopy"]

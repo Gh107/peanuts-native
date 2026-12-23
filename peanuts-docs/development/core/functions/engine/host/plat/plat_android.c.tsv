@@ -1,3 +1,9 @@
 kind	name	function	commit	fate	where	test	why
 function	plat_thread_self_system_ns		ba5eb6f58a	gone			dead: removed as unused platform/stub helper in upstream intake ba5eb6f58a
 function	plat_fd_path			moved	crates/rt-memory/src/fd_log.rs::scan	crates/rt-memory/src/fd_log.rs::a_round_sees_what_the_process_has_open	
+function	ph			gone			replaced by crates/rt-nvn/src/programs.rs::set and key, a table by the program's serial; the last caller was nvn_program.c
+function	plat_ptrmap_create			gone			replaced by crates/rt-nvn/src/programs.rs::set and key, a table by the program's serial; the last caller was nvn_program.c
+function	plat_ptrmap_get			gone			replaced by crates/rt-nvn/src/programs.rs::set and key, a table by the program's serial; the last caller was nvn_program.c
+function	plat_ptrmap_remove			gone			replaced by crates/rt-nvn/src/programs.rs::set and key, a table by the program's serial; the last caller was nvn_program.c
+function	plat_ptrmap_set			gone			replaced by crates/rt-nvn/src/programs.rs::set and key, a table by the program's serial; the last caller was nvn_program.c
+function	pm_grow			gone			replaced by crates/rt-nvn/src/programs.rs::set and key, a table by the program's serial; the last caller was nvn_program.c

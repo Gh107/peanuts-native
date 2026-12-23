@@ -84,10 +84,12 @@ impl PnNvnProgram {
 
 const _: () = {
     use std::mem::{offset_of, size_of};
-    assert!(size_of::<PnNvnShaderData>() == 16);
+    assert!(size_of::<PnNvnShaderData>() == 16 && offset_of!(PnNvnShaderData, control) == 8);
     // A frame capture holds the objects' bytes (`nvn_capture.c`).
     assert!(size_of::<PnNvnMemoryPool>() == 40 && offset_of!(PnNvnMemoryPool, vmode) == 32);
     assert!(size_of::<PnNvnMappingRequest>() == 0x28);
-    assert!(size_of::<PnNvnProgram>() == 112 && offset_of!(PnNvnProgram, serial) == 104);
-    assert!(size_of::<PnNvnProgramCopy>() == 168 && offset_of!(PnNvnProgramCopy, ok) == 160);
+    assert!(size_of::<PnNvnProgram>() == 112 && offset_of!(PnNvnProgram, sd) == 8);
+    assert!(offset_of!(PnNvnProgram, serial) == 104);
+    assert!(size_of::<PnNvnProgramCopy>() == 168 && offset_of!(PnNvnProgramCopy, key) == 112);
+    assert!(offset_of!(PnNvnProgramCopy, ok) == 160);
 };
