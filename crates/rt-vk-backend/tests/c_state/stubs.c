@@ -188,7 +188,12 @@ static uint32_t *read_indices(uint64_t addr, int itype, uint32_t count) {
     line('I', "%llx %d %x", (unsigned long long)addr, itype, count);
     return addr % 8 ? calloc(count + 1, 4) : NULL;
 }
+#ifdef NEW   // what reads, and the frame's tail (DM_NVN_TAIL_RELEASE, off): BASE has neither
+static void ub_trk_add(uint32_t cls, uint64_t addr, uint64_t size) { put(0x55), put_bytes(&addr, 8), put_bytes(&size, 8); }
+static int tail_bind(uint32_t cls, uint64_t addr, uint64_t *len, uint64_t declared, uint64_t align, VkBuffer *b, VkDeviceSize *o) { return 0; }
+#else
 static void ub_trk_add(uint64_t addr, uint64_t size) { put(0x55), put_bytes(&addr, 8), put_bytes(&size, 8); }
+#endif
 enum { UNP_INDEX, UNP_INDIRECT, UNP_VERTEX };
 #define UNPLACED(k, a) line('U', "%d %llx", k, (unsigned long long)(a))
 #define SKIP(...) do { VRED(__VA_ARGS__); return; } while (0)
