@@ -79,6 +79,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Found on:** [Dying Light Platinum Edition](../../games/01008C8012920000/README.md) (SDK 12.3; `main+0x1e1ce94` while starting), in reported runs on an AYN Odin 3: it boots to its menus.
 - **Without a `Uid`:** the same list for the current user (`_ZN2nn7friends13GetFriendListEPiPNS_7account23NetworkServiceAccountIdEiiRKNS0_12FriendFilterE`) reports an empty list and a failure, as the `Friend` overload. Tomb Raider: Definitive Edition (0100092021C80000; GitHub pull requests #1831, #1851) asks for it while starting and did not boot without the hook; with it the game reaches gameplay in the author's runs on a OnePlus Pad 2 (Turnip T30 and Qualcomm's 762.41 driver).
 
+### `friends::UserPresence` accepted and sent nowhere
+
+- **Symptom:** `nn::diag` abort with Result `0x2a2` (the host's general failure) soon after the game starts, from code that calls `nn::friends::UserPresence::Initialize` and `Commit` (Dragon Ball Xenoverse 2: `main+0x9499c8`).
+- **Cause:** the host failed `Initialize`, `SetDescription` and `Commit`. In the SDK (10.4.1) `Initialize` checks the user and stores the `Uid`, and `SetDescription` adds a string to the game's object; only `Commit` sends to the friends service. The game aborts when `Initialize` or `Commit` fails.
+- **Fix:** the three calls in `hle_friends.c` succeed and send nothing, as the "submitted" kinds in `hle_offline.c` do. The host has no friends service, so nobody sees the presence.
+- **Found on:** Dragon Ball Xenoverse 2 1.27.00 (`010078D000F88000`, SDK 10.4.1): with the fix it plays through its hub and first battles on an Adreno 840 with Turnip. No other game was tried.
+
 ### SDK 12's `friends::GetPlayHistoryRegistrationKey` without a `Uid`
 
 - **Symptom:** `nn::diag` abort with Result `0xe15` (`sm`, not registered) under `nn::friends::GetPlayHistoryRegistrationKey`, right after `[RED] sf: the game connects to service friend:u itself, which the host does not serve`, within a second of the first frames.
