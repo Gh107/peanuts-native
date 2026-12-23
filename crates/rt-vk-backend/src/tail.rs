@@ -32,13 +32,16 @@ use rt_rendergraph::{
 };
 use rt_scheduler::pn_sched_gpu_ticks_from_ns;
 use rt_scheduler::tail as rules;
-use rt_scheduler::tail::{AtEnd, Plan, Recorded, Release, Steps, Times, Uncut, decide};
+use rt_scheduler::tail::{AtEnd, Plan, Recorded, Release, Steps, Times, Uncut, Worth, decide};
 use std::cell::UnsafeCell;
 use std::collections::{HashSet, VecDeque};
 use std::ffi::c_void;
 use std::hash::{DefaultHasher, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool, AtomicI32, AtomicU64, AtomicUsize,
+    Ordering::{self, Relaxed},
+};
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
@@ -144,6 +147,14 @@ struct Recorder {
     /// The GPU times of the passes, by the submission's place, and what it takes to get them.
     timed: [Option<Timed>; PLACES],
     timer: Timer,
+    /// The first pass of the last tail that was chosen by them, and its frame.
+    chosen: [Option<(usize, u64)>; PLACES],
+    /// Bytes copied and the ns that took, the older ones counting less and less.
+    copying: (u64, u64),
+    /// The bitmap of the IDs that shaders read through the texture pool holds the tail's alone.
+    pool_seen: bool,
+    /// `DM_NVN_TAIL_RELEASE=3`: what a copy has beyond the declared size is no content of the game's.
+    poison: bool,
     /// What the CPU has yet to store for submissions on the queue.
     held: Held,
     /// `DM_NVN_TAIL_RELEASE=2`: the ranges the tail reads are noted, and where guest memory is looked up for the GPU until it is
@@ -167,6 +178,12 @@ struct Timed {
 /// and writes a timestamp at each barrier.
 const TIMES_HOLD: u64 = 3600;
 const TIMES_PAUSE: u64 = 300;
+/// Frames for which a tail chosen by the times stays where it is in frames with another number of passes.
+const CHOICE_HOLDS: u64 = 600;
+/// Copied bytes after which the older ones count half.
+const COPIED: u64 = 8 << 20;
+/// What `DM_NVN_TAIL_RELEASE=3` fills with: as a number 3.4e38, and as an index far out of every range.
+const POISON: u8 = 0x7F;
 
 #[derive(Default)]
 struct Timer {
@@ -228,7 +245,7 @@ struct Look {
 }
 
 /// Copied updates kept.
-const UPDATED: usize = 64;
+const UPDATED: usize = rt_rendergraph::PN_RG_UB_MAX;
 /// Lookups kept of a tail.
 const LOOKS: usize = 4096;
 
@@ -312,6 +329,9 @@ struct Stats {
     changed: u64,
     /// Copies that were not what the game's memory held.
     wrong: u64,
+    /// Released tails whose reads of the texture pool were looked through, and texture IDs read unannounced.
+    pool_seen: u64,
+    pool_reads: u64,
     errors: Vec<u64>,
 }
 
@@ -337,6 +357,7 @@ const EVERY: u64 = 600;
 /// [RED] lines about changed ranges so far.
 static LOOKED: AtomicI32 = AtomicI32::new(0);
 static WRONG: AtomicI32 = AtomicI32::new(0);
+static POOLED: AtomicI32 = AtomicI32::new(0);
 static CHANGED: AtomicI32 = AtomicI32::new(0);
 /// The latest time the game has read from a report, in ns: also of submissions nothing else is known of here.
 static REPORTED: AtomicU64 = AtomicU64::new(0);
@@ -418,9 +439,9 @@ impl Recorder {
         self.looks.clear();
         (self.cutting, self.missed, self.could_hold) = (false, false, false);
         self.updated.clear();
-        self.check = h
-            .live()
-            .is_some_and(|l| l.nvn_tail_release.load(Relaxed) > 1);
+        let switch = h.live().map_or(0, |l| l.nvn_tail_release.load(Relaxed));
+        (self.check, self.poison) = (switch == 2, switch == 3);
+        self.pool_seen = false;
         self.op = PN_VKB_OP_PASS;
         self.cut = None;
         self.pools = false;
@@ -579,6 +600,13 @@ impl Recorder {
         let span = h.tail_copy(addr, len, ALIGN).ok_or(rules::NO_COPY)?;
         cut.spent += len;
         cut.copying += u64::try_from(start.elapsed().as_nanos()).unwrap_or(0);
+        if self.poison && compared < len && span.bytes != 0 {
+            // SAFETY: the copy's own bytes, which nothing reads yet.
+            unsafe {
+                let rest = (span.bytes as *mut u8).add(compared as usize);
+                rest.write_bytes(POISON, (len - compared) as usize);
+            }
+        }
         self.copies.put(addr, len, span);
         if self.check {
             self.watched.push(Watched {
@@ -746,7 +774,18 @@ impl Recorder {
         let timed = timed.filter(|t| t.passes == passes);
         let old = timed.is_none_or(|t| frame >= t.frame + TIMES_HOLD);
         let after = timed.map(|t| &t.after[..]);
-        let tail = self.steps.tail(after);
+        let (bytes, ns) = self.copying;
+        let price = rules::price(bytes, ns);
+        let mut tail = self.steps.tail(after.map(|after| Worth { after, price }));
+        let chosen = &mut self.chosen[self.place];
+        if after.is_some() {
+            *chosen = tail.map(|(first, _)| (first, frame));
+        } else if let Some((first, since)) = *chosen
+            && frame < since + CHOICE_HOLDS
+            && let Some(bytes) = self.steps.from(first)
+        {
+            tail = Some((first, bytes));
+        }
         let plan = &mut self.plans[self.place];
         plan.paid_off(std::mem::take(&mut s.released[self.place]));
         let never = self.anywhere & rules::ANYWHERE;
@@ -759,7 +798,7 @@ impl Recorder {
         if old && uncut != Uncut::Never && uncut != Uncut::NoWait && frame >= self.timer.next {
             self.timer.wanted |= self.steps.has_choice();
         }
-        let (mut before, over) = self.steps.before_tail(after);
+        let (mut before, over) = self.steps.before_tail(tail, after.is_some());
         if let Some((seen, bytes)) = tail {
             let first = plan.first().unwrap_or(seen);
             let from = |pass: usize| after.and_then(|a| a.get(pass)).copied().unwrap_or(0);
@@ -788,6 +827,11 @@ impl Recorder {
             s.stats.cut += 1;
             s.stats.copied += cut.spent;
             s.stats.copying += cut.copying;
+            let (bytes, ns) = &mut self.copying;
+            (*bytes, *ns) = (*bytes + cut.spent, *ns + cut.copying);
+            if *bytes > COPIED {
+                (*bytes, *ns) = (*bytes / 2, *ns / 2);
+            }
             if why != 0 {
                 let spoiled = (cut.why & !rules::ANYWHERE != 0).then_some(cut.at);
                 if why == rules::ORDER {
@@ -819,7 +863,11 @@ impl Recorder {
             self.held.add(c.signal, u.addr, u.bytes.len() as u64);
         }
         if why == 0 && self.pools {
-            POOLS.store(c.signal, Relaxed);
+            // for whoever changes a slot, on any thread
+            POOLS.store(c.signal, Ordering::Release);
+        }
+        if why == 0 && self.pool_seen && !self.pools {
+            s.stats.pool_seen += 1;
         }
         if why == 0 && self.check {
             let (lines, n) = self.unexplained();
@@ -943,7 +991,7 @@ impl Stats {
 
     /// What the check found, for the line.
     fn checked(&mut self) -> String {
-        if self.ranges + self.wrong + self.unexplained == 0 {
+        if self.ranges + self.wrong + self.unexplained + self.pool_seen + self.pool_reads == 0 {
             return String::new();
         }
         self.errors.sort_unstable();
@@ -954,11 +1002,13 @@ impl Stats {
                 .map_or(0.0, |e| *e as f64 / 1e6)
         };
         format!(
-            "; checked: {} of {} ranges changed while a tail ran and kept by their copies, {} copies wrong, {} lookups unexplained, {} guessed reports were off by {:.2} ms (half of them), {:.2} ms (95 %), {:.2} ms (all)",
+            "; checked: {} of {} ranges changed while a tail ran and kept by their copies, {} copies wrong, {} lookups unexplained, {} tails looked through for reads of the texture pool, {} found, {} guessed reports were off by {:.2} ms (half of them), {:.2} ms (95 %), {:.2} ms (all)",
             self.changed,
             self.ranges,
             self.wrong,
             self.unexplained,
+            self.pool_seen,
+            self.pool_reads,
             self.errors.len(),
             at(50),
             at(95),
@@ -1329,13 +1379,47 @@ pub extern "C" fn pn_vkb_tail_due() -> bool {
 
 /// All that was recorded so far goes to the queue as a part of its own. Returns the value that part signals on the
 /// timeline of the cuts, never 0. What is recorded from here on is the tail.
+///
+/// # Safety
+///
+/// `cmd` is null or the command buffer that part is recorded into, outside a render pass. `fence` is the submission's, 0 when
+/// it has none yet.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_tail_cut() -> u64 {
+pub unsafe extern "C" fn pn_vkb_tail_cut(cmd: *mut c_void, fence: u64) -> u64 {
     let value = CUTS.fetch_add(1, Relaxed) + 1;
     if let Some(r) = recorder() {
         r.cut(value);
+        // SAFETY: as documented.
+        r.pool_seen = r.check && unsafe { crate::texture::tail_begins(cmd, fence) };
     }
     value
+}
+
+/// The submission that is about to be committed has a tail that does not read the texture pool, by all that is known, and the
+/// bitmap can tell.
+pub(crate) fn unmarked_pool() -> bool {
+    recorder().is_some_and(|r| r.pool_seen && r.live() && !r.pools)
+}
+
+/// The bitmap could not be copied: it cannot tell after all.
+pub(crate) fn pool_not_seen() {
+    if let Some(r) = recorder() {
+        r.pool_seen = false;
+    }
+}
+
+/// Those texture IDs were read through the pool in such tails: a change of their slots would not have waited.
+pub(crate) fn unmarked_reads(ids: &[u32]) {
+    let Some(first) = ids.first() else {
+        return;
+    };
+    shared(|s| s.stats.pool_reads += ids.len() as u64);
+    crate::diag::red(&POOLED, 64, || {
+        format!(
+            "tail release: a tail that was not known to read the texture pool read {} textures through it (first: ID {first})",
+            ids.len()
+        )
+    });
 }
 
 /// Whether what is recorded is a tail that may still be released: then inline updates stay in their queue.
@@ -1537,7 +1621,7 @@ pub extern "C" fn pn_vkb_tail_pools() {
 /// The last submission whose end a change of the texture pool's descriptors has to wait for, once it is released.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_tail_pool_reader() -> u64 {
-    POOLS.load(Relaxed)
+    POOLS.load(Ordering::Acquire)
 }
 
 /// The replay waited `ns` for the end of [`pn_vkb_tail_pool_reader`]'s submission.
@@ -2183,7 +2267,7 @@ mod tests {
         );
         assert_eq!(
             shared.borrow_mut().stats.checked(),
-            "; checked: 1 of 5 ranges changed while a tail ran and kept by their copies, 0 copies wrong, 0 lookups unexplained, 3 guessed reports were off by 0.00 ms (half of them), 0.00 ms (95 %), 0.50 ms (all)"
+            "; checked: 1 of 5 ranges changed while a tail ran and kept by their copies, 0 copies wrong, 0 lookups unexplained, 0 tails looked through for reads of the texture pool, 0 found, 3 guessed reports were off by 0.00 ms (half of them), 0.00 ms (95 %), 0.50 ms (all)"
         );
         assert_eq!(Stats::default().checked(), "");
         written();
@@ -2477,10 +2561,18 @@ mod tests {
         let t = s.stats.tail.unwrap();
         assert_eq!((t.first, t.bytes, t.work), (5, copied, 23 * ms));
         assert_eq!((t.before, t.over), (rules::COSTLY, copied + level));
-        // a frame with another number of passes goes by the budget alone
+        // a frame with another number of passes keeps the tail where it is, for a while
         r.timed[0].as_mut().unwrap().passes = 26;
         level_frame(&w, &h, &mut r, &mut s, 30, Order::Barrier);
+        let t = s.stats.tail.unwrap();
+        assert_eq!((t.first, t.bytes, t.work), (5, copied, 0));
+        level_frame(&w, &h, &mut r, &mut s, 700, Order::Barrier);
         assert_eq!(s.stats.tail.unwrap().bytes, copied - 0x1_0000);
+        // and copies that are slow have to win more: 64 KB at 13 MB/s are too dear for twelve passes of a millisecond
+        time_level(&mut r, |pass| u64::from(!matches!(pass, 3 | 4)));
+        r.copying = (1 << 20, 80 * ms);
+        level_frame(&w, &h, &mut r, &mut s, 701, Order::Barrier);
+        assert_eq!(s.stats.tail.unwrap().first, 17);
     }
 
     #[test]
@@ -2560,6 +2652,30 @@ mod tests {
         assert_eq!(checked, [300, 300], "what lies past it may be another's");
         assert_eq!(bind(&mut r, 1 << 27, 0), None);
         assert_eq!(why(&r), rules::PAST_END);
+    }
+
+    #[test]
+    fn what_lies_past_a_trusted_size_can_be_made_to_show() {
+        let mut copies = vec![1u8; 8192];
+        for (switch, rest) in [(1, 1), (2, 1), (3, POISON)] {
+            let (w, h, mut r) = cut_frame();
+            commit(&mut r, &h, 4);
+            w.live().nvn_tail_release.store(switch, Relaxed);
+            frame(&w, &mut r, &h, 5);
+            assert_eq!(r.check, switch == 2);
+            r.unbounded = true;
+            w.copy_into(&mut copies);
+            let copy = r.bind(&h, PN_VKB_READ_STORAGE, 0x9000, 1 << 20, 300, 64);
+            assert_eq!(copy.unwrap().size, 512 + 4096);
+            assert!(copies[..300].iter().all(|b| *b == 1), "the game's own");
+            assert!(copies[300..4608].iter().all(|b| *b == rest), "{switch}");
+            assert!(copies[4608..].iter().all(|b| *b == 1), "another's");
+            // a uniform buffer is all the game's
+            copies.fill(1);
+            w.copy_into(&mut copies);
+            uniform(&mut r, &h, 0xA000, 300);
+            assert!(copies.iter().all(|b| *b == 1));
+        }
     }
 
     #[test]

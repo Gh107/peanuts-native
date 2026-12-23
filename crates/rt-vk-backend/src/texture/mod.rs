@@ -24,6 +24,7 @@ pub use buffers::*;
 pub use first_use::*;
 pub use formats::*;
 pub use images::*;
+pub(crate) use pool::tail_begins;
 pub use pool::*;
 pub use read::*;
 pub use samplers::*;

@@ -3184,8 +3184,14 @@ bool pn_vkb_tail_due(void);
 /**
  * All that was recorded so far goes to the queue as a part of its own. Returns the value that part signals on the
  * timeline of the cuts, never 0. What is recorded from here on is the tail.
+ *
+ * # Safety
+ *
+ * `cmd` is null or the command buffer that part is recorded into, outside a render pass. `fence` is the submission's, 0 when
+ * it has none yet.
  */
-uint64_t pn_vkb_tail_cut(void);
+uint64_t pn_vkb_tail_cut(void *cmd,
+                         uint64_t fence);
 
 /**
  * Whether what is recorded is a tail that may still be released: then inline updates stay in their queue.

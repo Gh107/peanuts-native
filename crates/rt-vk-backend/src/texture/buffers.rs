@@ -19,6 +19,7 @@
 use super::vk::*;
 use super::{Tex, lock, tex};
 use crate::diag::cfmt::Hex;
+use crate::diag::{PN_VKB_READ_COPY, PN_VKB_READ_TEXEL, PN_VKB_READ_TEXEL_RW, pn_vkb_overlap_read};
 use rt_texture::format::PnFormatPlan;
 use rt_texture::tbuf::{Extent, Kept, PN_TEX_TBUF_ROW, Shape, extent, rows, shape};
 use std::ffi::{CStr, c_char, c_int, c_void};
@@ -237,6 +238,13 @@ pub extern "C" fn pn_vkb_tbuf_view(id: c_int, writes: bool) -> u64 {
         });
         return 0;
     }
+    // before the lock: it may wait for a submission (`crate::tail`)
+    let class = if writes {
+        PN_VKB_READ_TEXEL_RW
+    } else {
+        PN_VKB_READ_TEXEL
+    };
+    pn_vkb_overlap_read(class, b.addr, range);
     if writes {
         // images over the memory are uploaded again
         // SAFETY: a plain note.
@@ -507,7 +515,8 @@ pub unsafe extern "C" fn pn_vkb_tbuf_refresh(id: c_int, dim: u8, cmd: *mut c_voi
     } else {
         x.width
     };
-    let Some((buffer, offset)) = placed(t, &b, u64::from(elems) * u64::from(b.f.bpb)) else {
+    let bytes = u64::from(elems) * u64::from(b.f.bpb);
+    let Some((buffer, offset)) = placed(t, &b, bytes) else {
         drop(kept);
         not_placed(t, id, &b, "sampled image");
         return;
@@ -593,6 +602,8 @@ pub unsafe extern "C" fn pn_vkb_tbuf_refresh(id: c_int, dim: u8, cmd: *mut c_voi
     x.copied = frame;
     x.dirty = false;
     *last = frame;
+    drop(kept);
+    pn_vkb_overlap_read(PN_VKB_READ_COPY, b.addr, bytes); // (after the lock, as above)
     if FIRST.fetch_add(1, Relaxed) == 0 {
         t.log(format!(
             "buffer textures: read as {} images, copied from guest memory on the GPU at their first use in a frame and after GPU writes (first: texture ID {id}, {} elements, VkFormat {})",

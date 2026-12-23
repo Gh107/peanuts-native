@@ -72,6 +72,8 @@ static BITMAP: OnceLock<Option<Bitmap>> = OnceLock::new();
 static READS: Mutex<Reads> = Mutex::new(Reads::new());
 /// The submission being recorded reads the pool.
 static READING: AtomicBool = AtomicBool::new(false);
+/// The places of [`READS`] that hold what a tail read of which the replay said that it does not read the pool.
+static UNMARKED: [AtomicBool; READS_RING] = [const { AtomicBool::new(false) }; READS_RING];
 /// The slots of the sampled images and of the storage images.
 static SLOTS: [Mutex<Slots>; 2] = [const { Mutex::new(Slots::new()) }; 2];
 
@@ -400,16 +402,47 @@ pub extern "C" fn pn_vkb_pool_reads_draw() {
 /// `cmd` is null or being recorded by this thread, outside a render pass.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_pool_reads_commit(cmd: *mut c_void, fence: u64, ids: u32) {
-    let (Some(t), Some(b)) = (tex(), reported()) else {
-        return;
-    };
-    if cmd.is_null() || !READING.swap(false, Relaxed) {
+    let unmarked = crate::tail::unmarked_pool();
+    if cmd.is_null() || !READING.swap(false, Relaxed) && !unmarked {
         return;
     }
-    let Some((k, bytes)) = lock(&READS).place(fence, ids) else {
-        READING.store(true, Relaxed);
-        return;
-    };
+    // SAFETY: as documented.
+    match unsafe { copy_reads(cmd, fence, ids) } {
+        Some(k) => UNMARKED[k].store(unmarked, Relaxed),
+        None => {
+            READING.store(true, Relaxed);
+            crate::tail::pool_not_seen();
+        }
+    }
+}
+
+/// `DM_NVN_TAIL_RELEASE=2`: a submission's tail begins, and from here on the bitmap is to hold what the tail reads. Records the
+/// copy of what was read before into `cmd`; false: it does not, for it could not.
+///
+/// # Safety
+///
+/// As [`pn_vkb_pool_reads_commit`].
+pub(crate) unsafe fn tail_begins(cmd: *mut c_void, fence: u64) -> bool {
+    if cmd.is_null() || fence == 0 {
+        return false;
+    }
+    // SAFETY: as documented.
+    let copied = unsafe { copy_reads(cmd, fence, u32::MAX) }.is_some();
+    if copied {
+        READING.store(false, Relaxed);
+    }
+    copied
+}
+
+/// Records the bitmap's copy to the host, for `ids` texture IDs, and its clearing. Returns the place of [`READS`], None when
+/// there is none, or no bitmap.
+///
+/// # Safety
+///
+/// `cmd` is being recorded by this thread, outside a render pass.
+unsafe fn copy_reads(cmd: *mut c_void, fence: u64, ids: u32) -> Option<usize> {
+    let (t, b) = (tex()?, reported()?);
+    let (k, bytes) = lock(&READS).place(fence, ids)?;
     let copy = BufferCopy {
         from: b.bits.offset,
         to: b.ring.offset + k as u64 * u64::from(READS_BYTES),
@@ -437,6 +470,7 @@ pub unsafe extern "C" fn pn_vkb_pool_reads_commit(cmd: *mut c_void, fence: u64, 
         ACCESS_TRANSFER_WRITE,
         read,
     );
+    Some(k)
 }
 
 /// Takes the IDs read in the submissions up to `done`: the images of those that have one are marked used in `frame` and by
@@ -448,7 +482,8 @@ pub extern "C" fn pn_vkb_pool_reads_take(done: u64, frame: u64, fence: u64) {
     };
     let slots = pn_vkb_pool_slots(0);
     let mut reads = lock(&READS);
-    for k in 0..READS_RING {
+    let mut unmarked = Vec::new();
+    for (k, look) in UNMARKED.iter().enumerate() {
         let Some(bytes) = reads.arrived(k, done) else {
             continue;
         };
@@ -457,6 +492,7 @@ pub extern "C" fn pn_vkb_pool_reads_take(done: u64, frame: u64, fence: u64) {
             let at = b.ring.ptr.add(k * READS_BYTES as usize).cast::<u32>();
             from_raw_parts(at, bytes as usize / 4)
         };
+        let look = look.swap(false, Relaxed);
         for (i, word) in words.iter().enumerate() {
             let mut left = *word;
             while left != 0 {
@@ -464,6 +500,9 @@ pub extern "C" fn pn_vkb_pool_reads_take(done: u64, frame: u64, fence: u64) {
                 left &= left - 1;
                 if id == 0 || id >= slots {
                     continue;
+                }
+                if look {
+                    unmarked.push(id);
                 }
                 // SAFETY: a plain query about an ID; nothing in it comes back here.
                 let image = unsafe { (t.host.pool_read)(id as i32, frame, fence) };
@@ -475,7 +514,10 @@ pub extern "C" fn pn_vkb_pool_reads_take(done: u64, frame: u64, fence: u64) {
         }
         reads.free(k);
     }
-    if let Some(line) = reads.report() {
+    let report = reads.report();
+    drop(reads);
+    crate::tail::unmarked_reads(&unmarked);
+    if let Some(line) = report {
         t.log(line);
     }
 }

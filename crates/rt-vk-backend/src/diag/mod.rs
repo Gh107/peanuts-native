@@ -305,7 +305,7 @@ impl PnVkbDiagHost {
             .fold(0, |mask, (_, bit)| mask | bit);
         let checked = self
             .live()
-            .is_some_and(|l| l.nvn_tail_release.load(Relaxed) > 1);
+            .is_some_and(|l| l.nvn_tail_release.load(Relaxed) == 2);
         let live = |f: fn(&PnLiveControls) -> &AtomicI32, bit| {
             let on = self.live().is_some_and(|l| f(l).load(Relaxed) > 0);
             if on { bit } else { 0 }

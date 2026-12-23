@@ -29,6 +29,8 @@ struct State {
     /// Guest memory copied for a tail, and whether there is no more room for any.
     copies: Vec<(u64, u64)>,
     copied: u64,
+    /// Where the copies are said to be; 0: nowhere.
+    copy_into: u64,
     no_copies: bool,
     released: u64,
     /// The fences waited for.
@@ -176,6 +178,11 @@ impl World {
                 });
             }
         });
+    }
+
+    /// The copies that follow lie here.
+    pub fn copy_into(&self, bytes: &mut [u8]) {
+        STATE.with(|s| s.borrow_mut().copy_into = bytes.as_mut_ptr().addr() as u64);
     }
 
     /// Whether an update is waiting that touches a range.
@@ -402,7 +409,7 @@ unsafe extern "C" fn tail_copy(addr: u64, len: u64, align: u64, out: *mut PnVkbC
                 buffer: 1,
                 offset: s.copied * align,
                 size: 0,
-                bytes: 0,
+                bytes: s.copy_into,
             }
         };
         1

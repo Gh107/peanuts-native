@@ -73,9 +73,29 @@ pub const WHY: [&str; 26] = [
 /// most.
 pub const BUDGET_BYTES: u64 = 64 << 10;
 pub const MOST_BYTES: u64 = 512 << 10;
-/// What a byte to copy has to win, in ns of GPU work: about four times what copying it takes (4 GB/s), so that a tail is not
-/// chosen for a gain that is in doubt.
-const NS_A_BYTE: u64 = 1;
+/// What a KiB to copy has to win, in ns of GPU work, while its copying is not measured ([`price`]): that of 4 GB/s.
+const PRICE: u64 = 1024;
+/// Bytes copied before the time they took counts.
+const SAMPLE: u64 = 256 << 10;
+
+/// The same by the `bytes` that were copied so far in `ns`: four times what copying it takes, so that a tail is not chosen for a
+/// gain that is in doubt. Where the game's memory is not cached for the CPU it is some ten times [`PRICE`].
+pub fn price(bytes: u64, ns: u64) -> u64 {
+    if bytes < SAMPLE {
+        PRICE
+    } else {
+        (4 * ns).saturating_mul(1024) / bytes
+    }
+}
+
+/// What the passes of a submission are worth.
+#[derive(Clone, Copy, Debug)]
+pub struct Worth<'a> {
+    /// The GPU time from each pass on, in ns, by the pass.
+    pub after: &'a [u64],
+    /// What a KiB to copy has to win ([`price`]).
+    pub price: u64,
+}
 
 /// A submission that is recorded.
 #[derive(Clone, Copy, Debug, Default)]
@@ -177,13 +197,12 @@ impl Steps {
 
     /// The first pass of the tail (from 1), and the bytes to copy from there on. Nothing is blocked in it.
     ///
-    /// `after`: the GPU time from each pass on, in ns, by the pass; then it is the tail that wins the most for its copies.
-    /// Without, the first within [`BUDGET_BYTES`].
-    pub fn tail(&self, after: Option<&[u64]>) -> Option<(usize, u64)> {
+    /// With `worth` it is the tail that wins the most for its copies. Without, the first within [`BUDGET_BYTES`].
+    pub fn tail(&self, worth: Option<Worth>) -> Option<(usize, u64)> {
         if self.passes >= STEPS {
             return None;
         }
-        let limit = if after.is_some() {
+        let limit = if worth.is_some() {
             MOST_BYTES
         } else {
             BUDGET_BYTES
@@ -200,12 +219,12 @@ impl Steps {
             if bytes > limit {
                 continue;
             }
-            let worth = after.map_or(0, |after| {
-                let won = after.get(step).copied().unwrap_or(0);
-                won as i64 - (bytes * NS_A_BYTE) as i64
+            let won = worth.map_or(0, |w| {
+                let work = w.after.get(step).copied().unwrap_or(0);
+                work as i64 - (bytes * w.price / 1024) as i64
             });
-            if worth >= most {
-                (found, most) = (Some((step, bytes)), worth);
+            if won >= most {
+                (found, most) = (Some((step, bytes)), won);
             }
         }
         found
@@ -216,13 +235,26 @@ impl Steps {
         // as if every pass took a second
         let left = |pass| (STEPS - pass) as u64 * 1_000_000_000;
         let after: Vec<u64> = (0..=self.passes.min(STEPS)).map(left).collect();
-        self.tail(Some(&after)) != self.tail(None)
+        let worth = Worth {
+            after: &after,
+            price: PRICE,
+        };
+        self.tail(Some(worth)) != self.tail(None)
     }
 
-    /// Why the tail does not begin a pass earlier (by [`WHY`], 0: it is all of the passes), or with the last pass when there is
-    /// none, and the bytes to copy when it is for them. `after` as in [`Steps::tail`].
-    pub fn before_tail(&self, after: Option<&[u64]>) -> (u32, u64) {
-        let tail = self.tail(after);
+    /// The bytes that a tail from pass `first` on has to copy, None when it cannot begin there.
+    pub fn from(&self, first: usize) -> Option<u64> {
+        if self.passes >= STEPS || !(1..=self.passes).contains(&first) {
+            return None;
+        }
+        let blocked = self.blocked[first..=self.passes].iter().any(|b| *b != 0);
+        let bytes = self.bytes[first..=self.passes].iter().sum::<i64>() as u64;
+        (!blocked && bytes <= MOST_BYTES).then_some(bytes)
+    }
+
+    /// Why a tail does not begin a pass earlier (by [`WHY`], 0: it is all of the passes), or with the last pass when there is
+    /// none, and the bytes to copy when it is for them. `weighed`: it was chosen by what the passes are worth.
+    pub fn before_tail(&self, tail: Option<(usize, u64)>, weighed: bool) -> (u32, u64) {
         let step = match tail {
             Some((first, _)) => first - 1,
             None if self.passes >= STEPS => 0,
@@ -234,7 +266,7 @@ impl Steps {
         match self.blocked[step] {
             0 => {
                 let bytes = self.bytes[step..=self.passes].iter().sum::<i64>() as u64;
-                let fits = after.is_some() && bytes <= MOST_BYTES;
+                let fits = weighed && bytes <= MOST_BYTES;
                 (if fits { COSTLY } else { BUDGET }, bytes)
             }
             why => (why, 0),
@@ -943,29 +975,40 @@ mod tests {
     #[test]
     fn what_stands_before_the_tail_is_named() {
         let mut s = Steps::default();
-        assert_eq!(s.before_tail(None), (PASSES, 0));
+        assert_eq!(s.before_tail(s.tail(None), false), (PASSES, 0));
         s.pass();
         s.read(96, None);
-        assert_eq!(s.before_tail(None), (0, 0), "all of it is the tail");
+        assert_eq!(
+            s.before_tail(s.tail(None), false),
+            (0, 0),
+            "all of it is the tail"
+        );
         s.block(EVENT);
         s.block(WRITE);
-        assert_eq!(s.before_tail(None), (EVENT | WRITE, 0), "no tail");
+        assert_eq!(
+            s.before_tail(s.tail(None), false),
+            (EVENT | WRITE, 0),
+            "no tail"
+        );
         s.pass();
         s.read(BUDGET_BYTES, None);
         s.pass();
         s.read(96, None);
         assert_eq!(s.tail(None), Some((3, 96)));
-        assert_eq!(s.before_tail(None), (BUDGET, BUDGET_BYTES + 96));
+        assert_eq!(
+            s.before_tail(s.tail(None), false),
+            (BUDGET, BUDGET_BYTES + 96)
+        );
         s.clear();
         (0..3).for_each(|_| s.pass());
         s.block(INDIRECT);
         s.pass();
         assert_eq!(
-            (s.tail(None), s.before_tail(None)),
+            (s.tail(None), s.before_tail(s.tail(None), false)),
             (Some((4, 0)), (INDIRECT, 0))
         );
         (0..STEPS).for_each(|_| s.pass());
-        assert_eq!(s.before_tail(None), (PASSES, 0));
+        assert_eq!(s.before_tail(s.tail(None), false), (PASSES, 0));
     }
 
     #[test]
@@ -979,27 +1022,52 @@ mod tests {
             s.read(kb(bytes), None);
         }
         assert_eq!(s.tail(None), Some((5, kb(13))));
-        assert_eq!(s.before_tail(None), (BUDGET, kb(109)));
+        assert_eq!(s.before_tail(s.tail(None), false), (BUDGET, kb(109)));
         assert!(s.has_choice());
         let us = |after: [u64; 7]| after.map(|us| us * 1000);
+        fn by(after: &[u64]) -> Option<Worth<'_>> {
+            Some(Worth {
+                after,
+                price: PRICE,
+            })
+        }
         // pass 4 wins 800 us for 96 KB, pass 3 only 300 us for 372
         let after = us([9000, 9000, 6000, 3300, 3000, 2200, 100]);
-        assert_eq!(s.tail(Some(&after)), Some((4, kb(109))));
-        assert_eq!(s.before_tail(Some(&after)), (COSTLY, kb(481)));
+        assert_eq!(s.tail(by(&after)), Some((4, kb(109))));
+        assert_eq!(s.before_tail(s.tail(by(&after)), true), (COSTLY, kb(481)));
         // pass 3 is worth it, and pass 2 is over the limit
         let after = us([9000, 9000, 6000, 4000, 3000, 2200, 100]);
-        assert_eq!(s.tail(Some(&after)), Some((3, kb(481))));
-        assert_eq!(s.before_tail(Some(&after)), (BUDGET, kb(1181)));
+        assert_eq!(s.tail(by(&after)), Some((3, kb(481))));
+        assert_eq!(s.before_tail(s.tail(by(&after)), true), (BUDGET, kb(1181)));
         // pass 4 alone is not worth its copies, the two together are
         let after = us([9000, 9000, 6000, 2800, 2250, 2200, 100]);
-        assert_eq!(s.tail(Some(&after)), Some((3, kb(481))));
+        assert_eq!(s.tail(by(&after)), Some((3, kb(481))));
         // neither is
         let after = us([9000, 9000, 6000, 2300, 2250, 2200, 100]);
-        assert_eq!(s.tail(Some(&after)), Some((5, kb(13))));
+        assert_eq!(s.tail(by(&after)), Some((5, kb(13))));
+        // copies that take ten times as long have to win ten times as much
+        let after = us([9000, 9000, 6000, 4000, 3000, 2200, 100]);
+        let slow = Some(Worth {
+            after: &after,
+            price: 10 * PRICE,
+        });
+        assert_eq!(s.tail(slow), Some((5, kb(13))));
+        // a tail held where it was
+        assert_eq!((s.from(3), s.from(4)), (Some(kb(481)), Some(kb(109))));
+        assert_eq!((s.from(1), s.from(2)), (None, None), "blocked, too much");
+        assert_eq!((s.from(0), s.from(7)), (None, None), "no such pass");
         s.clear();
         s.pass();
         s.read(kb(13), None);
         assert!(!s.has_choice());
+    }
+
+    #[test]
+    fn a_copys_price_is_four_times_what_it_takes() {
+        assert_eq!(price(SAMPLE - 1, 1 << 40), PRICE, "too few to tell");
+        // 4 GB/s, and 200 MB/s from memory that is not cached
+        assert_eq!(price(4 << 20, 1 << 20), PRICE);
+        assert_eq!(price(1_000_000, 5_000_000), 20 * 1024);
     }
 
     #[test]
