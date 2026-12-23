@@ -440,6 +440,17 @@ pub fn needs_no_compression(vk_format: i32, is_storage: bool, has_rgb9e5_alias: 
     vk_format == vk::E5B9G9R9_UFLOAT_PACK32 || (vk_format == vk::R32_UINT && has_rgb9e5_alias)
 }
 
+/// `VkImageUsageFlagBits`.
+const USAGE_SAMPLED: u32 = 0x4;
+const USAGE_DEPTH_STENCIL_ATTACHMENT: u32 = 0x20;
+
+/// Whether a D16 array both drawn into and sampled is made without lossless compression, on a `driver` that reads it back
+/// wrong (`PnBackendDefaults::d16_array_uncompressed`). A single-layer shadow map keeps its compression.
+pub fn d16_array_no_compression(driver: bool, vk_format: i32, layers: u32, usage: u32) -> bool {
+    let both = USAGE_SAMPLED | USAGE_DEPTH_STENCIL_ATTACHMENT;
+    driver && vk_format == vk::D16_UNORM && layers > 1 && usage & both == both
+}
+
 // NVN texture target and flag constants from engine/gfx/nvn/include/nvn.h.
 const NVN_TEXTURE_TARGET_2D: u32 = 0x1;
 const NVN_TEXTURE_TARGET_2D_ARRAY: u32 = 0x4;

@@ -19,7 +19,7 @@ const QCOM_512_800: u32 = (512 << 22) | (800 << 12);
 const QCOM_615_0: u32 = 615 << 22;
 
 /// The defaults as the C call sites computed them from the driver ID before the move.
-fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDefaults {
+fn today(driver_id: i32, driver_version: u32, adreno_740: bool) -> PnBackendDefaults {
     let q = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
     let t = driver_id == VK_DRIVER_ID_MESA_TURNIP;
     let m = driver_id == VK_DRIVER_ID_ARM_PROPRIETARY;
@@ -74,6 +74,7 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
         chunk_draws_default: 150,
         chunk_pass_default: if m || p || q || pv { 0 } else { 600 },
         chunk_first_default: if m { 24 } else { 0 },
+        d16_array_uncompressed: t && adreno_740, // vka_tex.c vka_tex_init
         guarded_log2: m, // rt-pso module/chain.rs prepare
     }
 }
@@ -233,7 +234,7 @@ fn ffi_fills_and_rejects_null() {
 #[test]
 fn layout_is_stable() {
     assert_eq!(core::mem::size_of::<PnBackendDefaultsInput>(), 16);
-    assert_eq!(core::mem::size_of::<PnBackendDefaults>(), 64);
+    assert_eq!(core::mem::size_of::<PnBackendDefaults>(), 68);
     assert_eq!(
         core::mem::offset_of!(PnBackendDefaults, prewarm_threads),
         12
@@ -275,6 +276,10 @@ fn layout_is_stable() {
         56
     );
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, chunk_first_default), 60);
+    assert_eq!(
+        core::mem::offset_of!(PnBackendDefaults, d16_array_uncompressed),
+        64
+    );
     assert_eq!(
         core::mem::offset_of!(PnBackendDefaultsInput, adreno_740),
         12

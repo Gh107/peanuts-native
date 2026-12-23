@@ -18,7 +18,7 @@ use rt_texture::astc_state::{
 };
 use rt_texture::format::{
     FEAT_STORAGE_IMAGE, PnBcnAstcReason, PnFormatPlan, bcn_astc_skip_hist_summary,
-    counted_bcn_astc_reason, needs_no_compression, raw_unorm_twin,
+    counted_bcn_astc_reason, d16_array_no_compression, needs_no_compression, raw_unorm_twin,
 };
 use rt_texture::image::{PN_TEX_LISTED, PnTexImg, PnTexMemory, vks_img};
 use rt_texture::layout::{flag, target, tiled_levels};
@@ -662,6 +662,16 @@ impl Tex {
                 ));
             }
         }
+        let shadows = d16_array_no_compression(self.dev.plain_d16, f.vk, im.layers, im.usage);
+        if shadows && self.dev.compression_control {
+            static SAID: AtomicU32 = AtomicU32::new(0);
+            if let Some(n) = nth(&SAID) {
+                self.log(format!(
+                    "D16_ARRAY_NOCOMP: a {}x{} image of {} layers made uncompressed (a sampled depth array); {n} so far",
+                    im.w, im.h, im.layers
+                ));
+            }
+        }
         Plan {
             flags,
             kind: if t.d.target == target::D3 {
@@ -670,7 +680,7 @@ impl Tex {
                 IMAGE_2D
             },
             views,
-            plain: (raw || mixed) && self.dev.compression_control,
+            plain: (raw || mixed || shadows) && self.dev.compression_control,
         }
     }
 

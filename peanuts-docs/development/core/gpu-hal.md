@@ -178,6 +178,7 @@ Switches whose unset value depends on the driver read a typed field of `PnBacken
 | `shuffle_lds`, `quad_shfl`, `cs_warm`, `pso_single_slot`, `oq_sysmem`, `ds_clear_pass`, `fsr3_wave`, `zshare_big_color` | `DM_VK_SHUFFLE_LDS`, `DM_VK_QUAD_SHFL`, `DM_VK_CS_WARM`, `DM_VK_PSO_SLOTS` (one slot), `DM_VK_OQ_SYSMEM=1`, `DM_VK_DS_CLEAR_PASS`, `DM_VK_FSR3_WAVE`, `DM_VK_ZSHARE_MAX_MB` (no colour cap) | on `TurnipAdreno` only |
 | `d16_depth_split`, `turnip_debug_env` | (a depth-only `D16` pass ends after the profile's `depth_split_after` pixel shader, `games/README.md`; `TU_DEBUG` / `IR3_SHADER_DEBUG` logged) | on `TurnipAdreno` only |
 | `present_gate_wait_ms` | `DM_VK_PRESENT_GATE_WAIT` | 30 on `TurnipAdreno`, 0 elsewhere |
+| `d16_array_uncompressed` | (a sampled D16 array is made without UBWC, `d16_array_no_compression`) | `TurnipAdreno` on an Adreno 740 |
 | `terrain_normal_centroid` | (PR #164 variant) | `TurnipAdreno` on an Adreno 740 |
 | `one_lane_profile`, `gs_fill`, `mesh_through_compute`, `mesh_prepass_skip`, `scaled_formats_missing` | `DM_VK_ONE_LANE`, `DM_VK_GS_FILL`, `DM_VK_MESH`, `DM_VK_MESH_PREPASS_SKIP`, the `DM_VK_VIN_SCALED_CVT` log rule | on `QualcommStock` only |
 | `compile_lock` | (`DM_VK_PSO_SLOTS` of 2 or more turns it off) | on with Arm's proprietary driver of the r49 line only |

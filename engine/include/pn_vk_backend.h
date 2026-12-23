@@ -2141,6 +2141,10 @@ typedef struct PnVkbTexDevice {
     bool pool_reads;
     bool fragment_stores;
     bool vertex_stores;
+    /**
+     * Sampled D16 arrays go without lossless compression (`PnBackendDefaults::d16_array_uncompressed`).
+     */
+    bool plain_d16;
     struct PnVkbTexFns fns;
 } PnVkbTexDevice;
 

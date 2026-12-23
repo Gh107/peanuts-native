@@ -57,7 +57,7 @@
 /**
  * Layout version of `PnBackendDefaults`; bump on any field change.
  */
-#define PN_BACKEND_DEFAULTS_VERSION 9
+#define PN_BACKEND_DEFAULTS_VERSION 10
 
 /**
  * No queue family can run the replay.
@@ -640,6 +640,11 @@ typedef struct PnBackendDefaults {
      * `DM_VK_CHUNK_FIRST`: draws in a submission's first part when unset (`0` = every part `DM_VK_CHUNK`).
      */
     uint32_t chunk_first_default;
+    /**
+     * A sampled D16 depth array is made without lossless compression: Turnip on an Adreno 740 can read white blocks from
+     * a compressed one after depth writes (`rt-texture d16_array_no_compression`).
+     */
+    bool d16_array_uncompressed;
 } PnBackendDefaults;
 
 /**
