@@ -81,9 +81,20 @@ impl GraphicsParts<'_> {
         let blend = [
             blend.en, blend.src, blend.dst, blend.op, blend.srca, blend.dsta, blend.opa, blend.mask,
         ];
+        let v = &k.vertex;
+        let input = if v.vin_static != 0 {
+            let attributes =
+                v.va.iter()
+                    .map(|a| u64::from(a.fmt) << 32 | u64::from(a.offset));
+            let bindings = v.vb.iter().map(|b| u64::from(b.stride));
+            let all = attributes.chain(bindings);
+            all.fold(0, |h: u64, w| (h ^ w).wrapping_mul(STEP).rotate_left(32))
+        } else {
+            0
+        };
         let shaders = self.shaders[0] as u64 ^ (self.shaders[1] as u64).rotate_left(20);
         [
-            shaders ^ self.layout.rotate_left(40),
+            shaders ^ self.layout.rotate_left(40) ^ input,
             formats ^ u64::from_le_bytes(state),
             u64::from_le_bytes(blend),
         ]
@@ -313,7 +324,14 @@ mod tests {
             place(key(|k| k.vertex.vin_static = 1)),
             "a rare change"
         );
-        let mut all = vec![first];
+        let fixed = |offset, stride| {
+            place(key(|k| {
+                k.vertex.vin_static = 1;
+                k.vertex.va[2].offset = offset;
+                k.vertex.vb[0].stride = stride;
+            }))
+        };
+        let mut all = vec![first, fixed(12, 24), fixed(12, 28), fixed(16, 24)];
         for i in 1..=8 {
             all.push(place(key(|k| k.state.cfmt[0] = i)));
             all.push(place(key(|k| k.state.att[0].src = i as u8)));
@@ -324,7 +342,7 @@ mod tests {
         assert!(all.iter().all(|p| *p < 1024));
         all.sort_unstable();
         all.dedup();
-        assert!(all.len() >= 23, "{} of 25", all.len());
+        assert!(all.len() >= 26, "{} of 28", all.len());
     }
 
     #[test]

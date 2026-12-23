@@ -9,10 +9,11 @@ use std::ptr::null;
 use std::sync::{Mutex, MutexGuard};
 
 use rt_pso::compile_guard::{
-    Compile, Entry, PN_COMPILE_COMPUTE, PN_COMPILE_HITS, PN_COMPILE_LIST_MAX, PN_COMPILE_OPTIMIZED,
-    PN_COMPILE_PIPELINE, PN_COMPILE_SLOTS, PN_COMPILE_WORDS, PnCompileDriver, app_build, claim,
-    clear, driver_code, judge, list_bytes, merge, module_at, new_process, open, pn_compile_crashed,
-    pn_compile_ended, pn_compile_hold, pn_compile_open, read_list, set_driver,
+    Compile, Entry, PN_COMPILE_CAREFUL, PN_COMPILE_COMPUTE, PN_COMPILE_HITS, PN_COMPILE_LIST_MAX,
+    PN_COMPILE_OPTIMIZED, PN_COMPILE_PIPELINE, PN_COMPILE_SLOTS, PN_COMPILE_WORDS, PnCompileDriver,
+    app_build, careful, careful_made, claim, clear, driver_code, judge, list_bytes, merge,
+    module_at, new_process, open, pn_compile_crashed, pn_compile_ended, pn_compile_hold,
+    pn_compile_open, read_list, set_driver,
 };
 use rt_vk_backend::pipeline::compile::{self, PN_COMPILE_LEFT_OUT, PN_COMPILE_OFF};
 
@@ -302,6 +303,37 @@ fn another_driver_library_or_switch_forgets_the_list() {
     assert!(!out(1), "cleared by the player");
 }
 
+/// Each careful pipeline the driver crashes in costs a start.
+#[test]
+fn careful_pipelines_are_given_up_after_two_when_none_was_made() {
+    let mut r = Run::new("careful");
+    let crash = |r: &Run, kind, vs| {
+        assert!(enter_kind(kind, vs, 0) >= 0);
+        pn_compile_crashed(SEGV, IN_DRIVER, 0);
+        r.start(true);
+    };
+    crash(&r, PN_COMPILE_PIPELINE, 1);
+    crash(&r, PN_COMPILE_CAREFUL, 1);
+    assert!(careful(), "another may be made");
+    crash(&r, PN_COMPILE_CAREFUL, 2);
+    leave(enter_kind(PN_COMPILE_CAREFUL, 3, 0), true);
+    assert!(!careful(), "refused is not made");
+    r.start(true);
+    assert!(!careful(), "at the next start too");
+    r.driver = 50;
+    r.start(true);
+    assert!(careful(), "another driver");
+
+    crash(&r, PN_COMPILE_PIPELINE, 1);
+    leave(enter_kind(PN_COMPILE_CAREFUL, 1, 0), true);
+    careful_made();
+    r.start(true);
+    for vs in 2..5 {
+        crash(&r, PN_COMPILE_CAREFUL, vs);
+        assert!(careful(), "one was made");
+    }
+}
+
 #[test]
 fn a_full_list_drops_its_oldest() {
     let c = |k: u64| Compile::of(PN_COMPILE_COMPUTE, &[k], &[]);
@@ -314,8 +346,8 @@ fn a_full_list_drops_its_oldest() {
     let has = |k| list.iter().any(|e: &Entry| e.what == c(k));
     assert!(list.len() == PN_COMPILE_LIST_MAX && has(0) && !has(1) && has(2) && has(1000));
     assert_eq!(
-        read_list(&list_bytes(&list, 5), 5),
-        list,
+        read_list(&list_bytes(&list, true, 5), 5),
+        (list.clone(), true),
         "the file holds a full list"
     );
     assert_eq!(
@@ -352,17 +384,18 @@ fn damaged_and_short_files_hold_nothing_false() {
             (Compile::of(0, &[2], &[]), PN_COMPILE_HITS),
         ],
     );
-    let b = list_bytes(&list, 5);
+    let b = list_bytes(&list, false, 5);
+    let read = |b: &[u8], stamp| read_list(b, stamp).0;
     assert_eq!(
-        read_list(&b[..b.len() - 9], 5),
+        read(&b[..b.len() - 9], 5),
         list[..1],
         "a cut entry goes, the whole one stays"
     );
-    assert_eq!(read_list(&b, 6), [], "another driver's");
+    assert_eq!(read(&b, 6), [], "another driver's");
     let mut bad = b.clone();
     bad[16 + 9] ^= 1;
-    assert_eq!(read_list(&bad, 5), list[1..]);
-    assert_eq!(read_list(b"text", 5), []);
+    assert_eq!(read(&bad, 5), list[1..]);
+    assert_eq!(read(b"text", 5), []);
 
     for junk in [&b"junk"[..], &[0xff; 9000]] {
         std::fs::write(r.file("inflight"), junk).unwrap();

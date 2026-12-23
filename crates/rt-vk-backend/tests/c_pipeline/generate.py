@@ -52,7 +52,7 @@ def at_once(lib: Path) -> int:
 
 def careful(lib: Path) -> int:
     """Today's C and Rust over a driver that ends the process in some shaders (DM_VK_PSO_CAREFUL): 1 if a game does not run in the end, all it draws in place
-    where the driver takes the careful pipelines, or if they are not left out where it does not"""
+    where the driver takes the careful pipelines, or if they are not left out where it does not, or more than two of them"""
     bad = []
     for way in (1, 2):
         os.environ['CAREFUL'] = str(way)
@@ -65,7 +65,7 @@ def careful(lib: Path) -> int:
         made, out = (sum(int(e[i]) for e in ended) for i in (2, 5))
         deaths = [sum(e == ['died'] for e in g) for g in games.values()]
         print(f'driver {way}: {len(ended)} of {len(games)} games run, after {sum(deaths)} ends in the driver ({max(deaths)} at most), {made} careful pipelines, {out} left out too')
-        if len(ended) < len(games) or bool(made) != (way == 1) or bool(out) != (way == 2) or any(e[-1] != '0' for e in ended): bad.append(way)
+        if len(ended) < len(games) or bool(made) != (way == 1) or bool(out) != (way == 2) or any(e[-1] != '0' or int(e[5]) > 2 for e in ended): bad.append(way)
     return 1 if bad else 0
 
 

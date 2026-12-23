@@ -22,7 +22,7 @@ use rt_gpu_hal::PnBackendDefaults;
 use rt_pso::PnTfLayout;
 use rt_pso::builds;
 use rt_pso::compile_guard::{
-    PN_COMPILE_CAREFUL, PN_COMPILE_CAREFUL_COMPUTE, PN_COMPILE_COMPUTE, PN_COMPILE_OPTIMIZED,
+    self, PN_COMPILE_CAREFUL, PN_COMPILE_CAREFUL_COMPUTE, PN_COMPILE_COMPUTE, PN_COMPILE_OPTIMIZED,
     PN_COMPILE_PARTS, PN_COMPILE_PIPELINE,
 };
 use rt_pso::description::Part;
@@ -308,7 +308,7 @@ impl Host {
 
     /// Added to the kind of a pipeline that is made in a careful version when it is left out (`DM_VK_PSO_CAREFUL`).
     fn again(&self) -> u32 {
-        if self.cfg().is_none_or(|c| c.pso.pso_careful) {
+        if compile_guard::careful() && self.cfg().is_none_or(|c| c.pso.pso_careful) {
             PN_COMPILE_AGAIN
         } else {
             0
@@ -483,8 +483,8 @@ fn enter(kind: u32, sh: &Shaders, key: &Key) -> Entered {
 }
 
 /// The whole, optimized pipeline, with creation feedback for the line of a slow one: whether the cache had it and each
-/// stage's share.
-fn whole(host: &Host, d: &mut Description, ask: Ask, out: &mut Made) {
+/// stage's share. False: the driver is not asked, it crashed on it before.
+fn whole(host: &Host, d: &mut Description, ask: Ask, out: &mut Made) -> bool {
     static REFUSED: Few = Few::new();
     static MESH_SAID: Few = Few::new();
     static SLOW: Few = Few::new();
@@ -496,7 +496,7 @@ fn whole(host: &Host, d: &mut Description, ask: Ask, out: &mut Made) {
         Entered::none()
     };
     if token.answer() == PN_COMPILE_LEFT_OUT {
-        return; // (a linked pipeline stays)
+        return false; // (a linked pipeline stays)
     }
     let (mut all, mut each) = (Fed::default(), [Fed::default(); 5]);
     let feedback = Feedback {
@@ -556,7 +556,7 @@ fn whole(host: &Host, d: &mut Description, ask: Ask, out: &mut Made) {
                     if d.mesh { 0 } else { d.assembly.topology }
                 ));
             }
-            return;
+            return true;
         }
     };
     out.pipeline = p;
@@ -591,6 +591,7 @@ fn whole(host: &Host, d: &mut Description, ask: Ask, out: &mut Made) {
             stages.join(", ")
         ));
     }
+    true
 }
 
 /// The whole pipeline from the driver's cache alone, 0: it is not there (a miss that took long: the driver compiled before
@@ -684,9 +685,35 @@ fn background_try(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key) -> 
     out
 }
 
+/// In place of a pipeline the driver crashes in, where that is worth a try.
+fn careful(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask, out: &mut Made) {
+    static SAID: Few = Few::new();
+    out.left_out = true;
+    if host.again() == 0 {
+        return;
+    }
+    let mut token = enter(PN_COMPILE_CAREFUL, &sh, key);
+    if token.answer() == PN_COMPILE_LEFT_OUT {
+        return;
+    }
+    out.left_out = false;
+    if let Some(mut d) = Description::new(host, sh, layout, key, true) {
+        if SAID.within(16) {
+            log(&format!(
+                "careful pipeline, without optimization and with its constants set: {}",
+                d.told()
+            ));
+        }
+        whole(host, &mut d, ask, out);
+        token.leave(true);
+    }
+    if out.pipeline != 0 {
+        compile_guard::careful_made();
+    }
+}
+
 /// The pipeline by any means.
 fn made(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask) -> Made {
-    static CAREFUL: Few = Few::new();
     let mut out = Made::default();
     let prewarm = ask == Ask::Prewarm;
     let mesh = sh[MESH].is_some();
@@ -705,23 +732,13 @@ fn made(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask) -> 
         linked_only = true;
         token = enter(PN_COMPILE_PIPELINE | host.again(), &sh, key);
     }
-    let careful = token.answer() == PN_COMPILE_LEFT_OUT && host.again() != 0;
-    if careful {
-        token = enter(PN_COMPILE_CAREFUL, &sh, key);
-    }
     if token.answer() == PN_COMPILE_LEFT_OUT {
-        out.left_out = true;
+        careful(host, sh, layout, key, ask, &mut out);
         return out;
     }
-    if let Some(mut d) = Description::new(host, sh, layout, key, careful) {
-        if careful && CAREFUL.within(16) {
-            log(&format!(
-                "careful pipeline, without optimization and with its constants set: {}",
-                d.told()
-            ));
-        }
+    if let Some(mut d) = Description::new(host, sh, layout, key, false) {
         // (a mesh pipeline is made whole: the parts here are cut for vertex input pipelines)
-        let links = host.links() && !mesh && !careful;
+        let links = host.links() && !mesh;
         if linked_only && links {
             let since = host.now();
             out.pipeline = PARTS.link(host, &d, How::Make);
@@ -748,8 +765,8 @@ fn made(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask) -> 
                 }
             }
         }
-        if out.pipeline == 0 {
-            whole(host, &mut d, ask, &mut out);
+        if out.pipeline == 0 && !whole(host, &mut d, ask, &mut out) && host.again() != 0 {
+            careful(host, sh, layout, key, ask, &mut out);
         }
     }
     token.leave(true);
@@ -863,6 +880,9 @@ fn compute(
     match made {
         Ok(p) => {
             out.pipeline = p;
+            if info.flags & UNOPTIMIZED != 0 {
+                compile_guard::careful_made();
+            }
             let ms = ns as f64 / 1e6;
             if ms > 50.0 && SLOW.within(200) {
                 log(&format!(

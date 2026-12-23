@@ -31,7 +31,7 @@ static void pipeline_device(uint32_t at) {
     cfg.pso.prewarm = 0; cfg.pso.cs_warm = 0; cfg.pso.pso_async = 0; cfg.pso.pso_prep = 0; cfg.pso.cs_lane = 0;
     cfg.pso.depth_only_blend = switched(); cfg.pso.pcache_disabled = one_in(10); cfg.pso.prewarm_why = (int)below(2) * 64;
 #ifdef NEW
-    cfg.pso.pso_careful = careful != 0;   // (the old C skipped the draws of a pipeline that is left out)
+    cfg.pso.pso_careful = true;   // (linking() has it off where the driver ends the process: the old C skipped the draws of a pipeline that is left out)
 #endif
     guest_fp = one_in(12); str_tag = at % 3 ? NULL : "turnip";
 }
@@ -233,6 +233,9 @@ static void linking(uint32_t at) {
     live.pso_prefetch_mode = 0; live.prewarm_keep = 16384;
     deadly = at % 4 == 1 || careful; refuses_pre = at % 5 == 2 ? 1 + (int)below(2) : 0;
     if (at >= 510) { timed = 1; deadly = at % 2 ? 2 : 0; }
+#ifdef NEW
+    cfg.pso.pso_careful = careful || !deadly;   // (where the driver ends no process the switch is on and changes nothing)
+#endif
     pn_compile_lock_install(below(2), (void **)&vk.vkCreateGraphicsPipelines, (void **)&vk.vkCreateComputePipelines, (void **)&vk.vkCreatePipelineCache, (void **)&vk.vkGetPipelineCacheData,
                             (void **)&vk.vkMergePipelineCaches);
 }
