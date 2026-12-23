@@ -1,5 +1,5 @@
 """The in-game panel's pure parts (app/src/jvmtest's PanelJvmTest): PanelLook's size presets, PictureFit's picture size slider, DlssTune's Upscaler row and slider steps, and PictureFit.rect, the
-launcher's twin of the present's pn_hal_fit_rect (crates/rt-gpu-hal/src/present_policy.rs): the touch mapping must land where the picture is drawn, so both are run over a
+launcher's twin of the present's pn_sched_fit_rect (crates/rt-scheduler/src/present_policy.rs): the touch mapping must land where the picture is drawn, so both are run over a
 grid of screens, Fit / Stretch, sizes and places and must agree within a pixel. The JVM part is skipped without a JDK, the Rust parity check without cargo."""
 import shutil
 import subprocess
@@ -38,7 +38,7 @@ class PanelJvm(unittest.TestCase):
             assert CARGO is not None
             rs = subprocess.run(
                 [CARGO, 'test', '--manifest-path', str(REPO / 'crates/Cargo.toml'),
-                 '-p', 'rt-gpu-hal', '--offline', '--locked', '--',
+                 '-p', 'rt-scheduler', '--offline', '--locked', '--',
                  '--ignored', '--exact', 'present_policy::tests::print_fit_grid', '--nocapture'],
                 capture_output=True, text=True, check=True,
             ).stdout

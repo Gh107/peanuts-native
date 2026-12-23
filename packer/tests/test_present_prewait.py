@@ -54,11 +54,11 @@ def old_prewait(name, facts, title, tl_host):
 
 
 def new_prewait(option_on, tl_host):
-    return int(not (tl_host and option_on))   # present_policy.rs pn_hal_present_prewait: !(tl_host && tl_no_prewait)
+    return int(not (tl_host and option_on))   # present_policy.rs pn_sched_present_prewait: !(tl_host && tl_no_prewait)
 
 
 def waits(prewait, fg, env):
-    return env if env is not None else int(bool(prewait or fg))   # present_policy.rs pn_hal_present_prewait
+    return env if env is not None else int(bool(prewait or fg))   # present_policy.rs pn_sched_present_prewait
 
 
 class Host(unittest.TestCase):
@@ -67,7 +67,7 @@ class Host(unittest.TestCase):
         self.assertNotIn(TRAILS, src)
         self.assertNotIn('Adreno (TM) 650', src)
         self.assertIn('no_pw = pw_cfg && pw_cfg->present.tl_no_prewait;', src)
-        self.assertIn('int pw = pn_hal_present_prewait(pw_env, V.tl_host, no_pw, g_fg_on);', src)   # crates/rt-gpu-hal/src/present_policy.rs
+        self.assertIn('int pw = pn_sched_present_prewait(pw_env, V.tl_host, no_pw, g_fg_on);', src)   # crates/rt-scheduler/src/present_policy.rs
 
     def test_the_profile_offers_and_recommends_it(self):
         g = game.load(str(REPO / 'games' / TRAILS))

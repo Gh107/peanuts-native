@@ -4,7 +4,8 @@ The Vulkan output of the replay, part by part as it leaves `engine/gfx/vk_androi
 
 - the NVN state a queue keeps and the state records that change it (`state`), read and written in place in the replay's `vka_dstate`;
 - a draw's pipeline key (`key`) and its dynamic state (`dynamic`), from that state, the open pass and what the replay hands over (`facts`): one call each per draw. The second answers which of the dynamic state the command buffer does not hold yet;
-- the draw path's diagnostics (`diag`): what the `DM_VK_*` switches for finding a wrong draw log, what they count, and the state only they use. The replay asks once per submission which are on and calls none of them for a draw, a descriptor or a pass while none is.
+- the draw path's diagnostics (`diag`): what the `DM_VK_*` switches for finding a wrong draw log, what they count, and the state only they use. The replay asks once per submission which are on and calls none of them for a draw, a descriptor or a pass while none is;
+- the queue of timeline values the host signals where the GPU's own signals are slow (`tlsig`): the ring in queue order and the check that a timeline's values only grow.
 
 The replay still records every Vulkan command itself.
 
@@ -13,7 +14,7 @@ The replay still records every Vulkan command itself.
 | Layer | `backend` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_vk_backend.h` (cbindgen, checked by `tests/header.rs`) |
-| Takes the place of | the state records, the pipeline key, the dynamic state and the diagnostics in `engine/gfx/vk_android/vka_draw.c` |
+| Takes the place of | the state records, the pipeline key, the dynamic state and the diagnostics in `engine/gfx/vk_android/vka_draw.c`, and `vka_tlsig.h` |
 | Switches | `DM_VK_VATTR_CLEAR` (`state.rs`), `DM_VK_BLEND_COPY` (`key.rs`), `DM_VK_DYN_FILTER`, `DM_VK_DS_PASS`, `DM_VK_DEPTH_OFF_OP`, `DM_VK_DEPTH_EQ_RELAX` (`dynamic.rs`), `DM_VK_SB_PEEK`, `DM_VK_UB_PEEK`, `DM_VK_SB_WATCH`, `DM_VK_PEEK_DUMP`, `DM_VK_GMEM_REACH` (`diag/peek.rs`), `DM_VK_TEX_PEEK`, `DM_VK_TEX_STATS_TABLE` (`diag/textures.rs`), `DM_VK_RANGE_WATCH` (`diag/watch.rs`), `DM_VK_SHADER_STATS`, `DM_VK_BISECT`, the draw lines of `DM_VK_RT_LOG` and `DM_VK_ZLOG` (`diag/draws.rs`), `DM_VK_DISP_OBJ` and the dispatch census (`diag/dispatch.rs`). `DM_VK_SKIP_FS` (`diag/draws.rs`) is a player's option as well: Hidden layers off (the Speedhack) sets it to the profile's `skip_layers`, so its check takes no lock |
 
 ## Tests

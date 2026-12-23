@@ -4,9 +4,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license = "GPL-3.0-only"
-description = "Thread and clock decisions of the runtime: the audio renderer's update and catch-up rule and update boost, the stall watchdog's episodes, and (new) the output's buffer depth and underrun concealment"
+description = "Thread and clock decisions of the runtime: the audio renderer's update and catch-up rule and update boost, the stall watchdog's episodes, and (new) the output's buffer depth and underrun concealment; the pace of presents on the panel's refresh grid, and the GPU clock floor"
 
 [lib]
 crate-type = ["rlib"]
 
-[dependencies]
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"

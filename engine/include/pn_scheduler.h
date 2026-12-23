@@ -90,6 +90,76 @@
 #define PN_GPU_TS_PROFILE_SUBMISSION 2
 
 /**
+ * Maximum tracked present interval in 60 Hz vsync units (`1..=6`; `0` = other).
+ */
+#define PN_PACE_MAX_ITV 6
+
+/**
+ * Maximum number of GPU and span samples buffered per pace window.
+ */
+#define PN_PACE_N 1024
+
+/**
+ * Minimum believable refresh period in nanoseconds (5 ms, 200 Hz).
+ */
+#define PN_PANEL_MIN_NS 5000000
+
+/**
+ * Maximum believable refresh period in nanoseconds (25 ms, 40 Hz).
+ */
+#define PN_PANEL_MAX_NS 25000000
+
+/**
+ * Unbroken refresh readings required before the first period estimate is exposed.
+ */
+#define PN_PANEL_FIRST 32
+
+/**
+ * Refreshes spanned by each estimation block.
+ */
+#define PN_PANEL_BLOCK 256
+
+/**
+ * Consecutive off-grid readings that trigger a reset of the current estimate.
+ */
+#define PN_PANEL_BAD 8
+
+/**
+ * Maximum refresh count between two samples before treating the interval as a pause.
+ */
+#define PN_PANEL_GAP 8
+
+/**
+ * Consecutive `VK_TIMEOUT` acquire results before recreating the swapchain.
+ */
+#define PN_ACQ_TIMEOUTS 3
+
+/**
+ * `VkPresentModeKHR` value for `VK_PRESENT_MODE_MAILBOX_KHR`.
+ */
+#define PN_VK_PRESENT_MODE_MAILBOX_KHR 1
+
+/**
+ * `VkPresentModeKHR` value for `VK_PRESENT_MODE_FIFO_KHR`.
+ */
+#define PN_VK_PRESENT_MODE_FIFO_KHR 2
+
+/**
+ * The acquire gets no fence, and nothing waits for the image on the CPU.
+ */
+#define PN_ACQ_FENCE_NONE 0
+
+/**
+ * The acquire gets the slot's fence as it is (unsignalled, no acquire has it).
+ */
+#define PN_ACQ_FENCE_TAKE 1
+
+/**
+ * The acquire gets the slot's fence once the caller has reset it.
+ */
+#define PN_ACQ_FENCE_RESET 2
+
+/**
  * Sleep between looks while the watchdog is on (a new test period takes effect at once).
  */
 #define PN_WATCHDOG_FAST_SLICE_MS 50
@@ -509,6 +579,123 @@ typedef struct PnGpuTsMode {
 } PnGpuTsMode;
 
 /**
+ * Per-window accumulator for frame present intervals and GPU timing samples.
+ */
+typedef struct PnPace {
+    /**
+     * Window start timestamp in nanoseconds (`0` = not started).
+     */
+    uint64_t t0;
+    /**
+     * Frame counts at each present interval in 60 Hz vsyncs (`[0]` = other).
+     */
+    uint32_t itv[7];
+    /**
+     * Recorded GPU busy times in microseconds.
+     */
+    uint32_t gpu_us[PN_PACE_N];
+    /**
+     * Recorded frame span times (recording start to GPU end) in microseconds.
+     */
+    uint32_t span_us[PN_PACE_N];
+    /**
+     * Number of valid entries in `gpu_us`.
+     */
+    int32_t ng;
+    /**
+     * Number of valid entries in `span_us`.
+     */
+    int32_t ns;
+    /**
+     * Frame count at window start.
+     */
+    uint64_t f0;
+    /**
+     * Draw count at window start.
+     */
+    uint64_t draws0;
+    /**
+     * Replay recording time (ns) at window start.
+     */
+    uint64_t rec0;
+    /**
+     * Replay CPU time (ns) at window start.
+     */
+    uint64_t cpu0;
+} PnPace;
+
+/**
+ * Thread scheduling counters parsed from `/proc/<pid>/task/<tid>/{schedstat,status}`.
+ */
+typedef struct PnPaceThr {
+    /**
+     * Time spent running on a CPU core (ns).
+     */
+    uint64_t run_ns;
+    /**
+     * Time spent runnable, waiting for a core (ns).
+     */
+    uint64_t wait_ns;
+    /**
+     * Voluntary context switches (blocked on a lock, futex, or fence).
+     */
+    uint64_t vol;
+    /**
+     * Nonvoluntary context switches (preempted).
+     */
+    uint64_t invol;
+} PnPaceThr;
+
+/**
+ * State for estimating the display panel's actual refresh period and phase from
+ * `VK_GOOGLE_display_timing` present timestamps.
+ */
+typedef struct PnPanel {
+    /**
+     * Driver-reported refresh period (`vkGetRefreshCycleDurationGOOGLE`), in ns.
+     */
+    uint64_t seed;
+    /**
+     * Estimated panel refresh period in ns (`0` = no estimate yet).
+     */
+    uint64_t period;
+    /**
+     * Newest on-grid actual present timestamp (the grid's phase).
+     */
+    uint64_t last;
+    /**
+     * First present timestamp of the current measurement block.
+     */
+    uint64_t t0;
+    /**
+     * Refreshes accumulated since `t0`.
+     */
+    uint32_t n;
+    /**
+     * Completed blocks measured since the last reset.
+     */
+    uint32_t blocks;
+    /**
+     * Consecutive readings that fell off the grid.
+     */
+    uint32_t bad;
+    /**
+     * Number of times an active estimate was dropped.
+     */
+    uint32_t resets;
+} PnPanel;
+
+/**
+ * State for chaining desired present timestamps on the measured panel grid.
+ */
+typedef struct PnPanelGrid {
+    /**
+     * Most recently assigned desired present timestamp on the grid.
+     */
+    uint64_t last;
+} PnPanelGrid;
+
+/**
  * Where one present lands and where the beat stands after it (ns, the caller's clock).
  */
 typedef struct PnPresentPace {
@@ -733,6 +920,15 @@ bool pn_sched_gpu_floor_trimmed_present_avg_ms(uint64_t *samples,
 int64_t pn_sched_gpu_floor_clamp_period(int64_t period_ns, int32_t cap_fps);
 
 /**
+ * One beat of the floor, at a replayed submission's start: `pct` is the floor's level (0: no floor), `ms` the shortest
+ * time between two beats, `enabled` whether `PN_GPU_FLOOR_BEAT` asks for it. The first call with a floor decides: not
+ * enabled, a refused set-up or four refused beats turn it off for the rest of the run.
+ */
+void pn_sched_gpu_floor_beat(int32_t pct,
+                             uint32_t ms,
+                             bool enabled);
+
+/**
  * The run's mode. `env`: `DM_NVN_GPU_TS`, which wins (null or empty: not set; anything but `segment` is per submission);
  * `profile`: the profile's value.
  *
@@ -763,9 +959,331 @@ uint64_t pn_sched_gpu_ticks_from_ns(uint64_t ns);
 uint64_t pn_sched_gpu_ticks_to_ns(uint64_t ticks);
 
 /**
+ * Convert a present period (seconds) to a 60 Hz vsync interval (`1..=PN_PACE_MAX_ITV`),
+ * or `0` when out of range or NaN.
+ */
+int32_t pn_sched_pace_interval(double period_s);
+
+/**
+ * Record one presented frame's period into `p->itv`.
+ *
+ * # Safety
+ * `p` must be null or point to a valid, writable [`PnPace`].
+ */
+void pn_sched_pace_frame(struct PnPace *p, double period_s);
+
+/**
+ * Convert a duration in milliseconds to whole microseconds, clamped to `0..=1_000_000_000`.
+ */
+uint32_t pn_sched_pace_us(double ms);
+
+/**
+ * Record a frame's GPU busy time and span time (ms). Values `<= 0` or NaN are ignored,
+ * and each buffer stops recording once it reaches [`PN_PACE_N`].
+ *
+ * # Safety
+ * `p` must be null or point to a valid, writable [`PnPace`].
+ */
+void pn_sched_pace_gpu_sample(struct PnPace *p, double gpu_ms, double span_ms);
+
+/**
+ * Compute the `pct`-th percentile (0..=100) of `v[0..n)` in milliseconds, sorting `v` in place.
+ * Returns `-1.0` when `v` is null or `n <= 0`.
+ *
+ * # Safety
+ * When `v` is non-null and `n > 0`, `v` must point to at least `n` initialized, writable `u32` values.
+ */
+double pn_sched_pace_pct(uint32_t *v,
+                         int32_t n,
+                         int32_t pct);
+
+/**
+ * Format interval shares as `"1 40 %, 2 60 %"` (or `"none"` when empty) into `b[..n]`.
+ * Output is always NUL-terminated when `b` is non-null and `n > 0`.
+ *
+ * # Safety
+ * `p` must be null or point to a valid [`PnPace`].
+ * When `b` is non-null and `n > 0`, `b` must point to `n` writable bytes.
+ */
+void pn_sched_pace_intervals(const struct PnPace *p, char *b, size_t n);
+
+/**
+ * Parse `<run_ns> <wait_ns>` from `/proc/<pid>/task/<tid>/schedstat`.
+ * Returns `1` on success (leaving `vol`/`invol` untouched) or `0` on failure.
+ *
+ * # Safety
+ * `t` must be null or a valid NUL-terminated C string.
+ * `o` must be null or point to a valid, writable [`PnPaceThr`].
+ */
+int32_t pn_sched_pace_schedstat(const char *t, struct PnPaceThr *o);
+
+/**
+ * Parse `voluntary_ctxt_switches:` and `nonvoluntary_ctxt_switches:` from
+ * `/proc/<pid>/task/<tid>/status`. Returns `1` on success (leaving `run_ns`/`wait_ns`
+ * untouched) or `0` on failure.
+ *
+ * # Safety
+ * `t` must be null or a valid NUL-terminated C string.
+ * `o` must be null or point to a valid, writable [`PnPaceThr`].
+ */
+int32_t pn_sched_pace_status(const char *t, struct PnPaceThr *o);
+
+/**
+ * Compute per-field counter delta from `a` to `b`; counters that went backwards clamp to `0`.
+ * Returns zeros if either pointer is null.
+ *
+ * # Safety
+ * `a` and `b` must each be null or point to a valid [`PnPaceThr`].
+ */
+struct PnPaceThr pn_sched_pace_thr_delta(const struct PnPaceThr *a, const struct PnPaceThr *b);
+
+/**
+ * Reset `p` to start the next pace window with the given baseline counters.
+ *
+ * # Safety
+ * `p` must be null or point to a valid, writable [`PnPace`].
+ */
+void pn_sched_pace_reset(struct PnPace *p,
+                         uint64_t now,
+                         uint64_t f,
+                         uint64_t draws,
+                         uint64_t rec,
+                         uint64_t cpu);
+
+/**
+ * Return the absolute difference `|a - b|`.
+ */
+uint64_t pn_sched_panel_absdiff(uint64_t a, uint64_t b);
+
+/**
+ * Clear the estimated period and current block state, setting `last` and `t0` to `t`.
+ * Does nothing if `p` is null.
+ *
+ * # Safety
+ * `p` must be null or point to a valid, writable [`PnPanel`].
+ */
+void pn_sched_panel_reset(struct PnPanel *p, uint64_t t);
+
+/**
+ * Return `1` when two driver-reported refresh periods belong to the same panel mode
+ * (within 3% of the earlier reading), or `0` otherwise.
+ */
+int32_t pn_sched_panel_same_mode(uint64_t was_ns, uint64_t now_ns);
+
+/**
+ * Update the panel estimator with a driver-reported refresh period in ns.
+ *
+ * Readings outside [`PN_PANEL_MIN_NS`]..=[`PN_PANEL_MAX_NS`] clear the seed and
+ * reset the estimate. Same-mode readings keep an existing estimate; when no estimate
+ * exists yet, the newer same-mode reading replaces the seed. A mode change resets state.
+ * Does nothing if `p` is null.
+ *
+ * # Safety
+ * `p` must be null or point to a valid, writable [`PnPanel`].
+ */
+void pn_sched_panel_seed(struct PnPanel *p, uint64_t refresh_ns);
+
+/**
+ * Feed one actual present timestamp (in ns, display report order) into the panel estimator.
+ *
+ * Returns `1` when an estimate was dropped at this reading (signaling the caller to poll
+ * the driver's refresh period again), or `0` otherwise. Returns `0` if `p` is null.
+ *
+ * # Safety
+ * `p` must be null or point to a valid, writable [`PnPanel`].
+ */
+int32_t pn_sched_panel_sample(struct PnPanel *p, uint64_t t);
+
+/**
+ * Fit `period_ns` to the nearest whole number of `panel_ns` refreshes when within 2%,
+ * otherwise return `period_ns` unchanged.
+ */
+uint64_t pn_sched_panel_fit(uint64_t period_ns, uint64_t panel_ns);
+
+/**
+ * Return the pacing clock period in ns: whole panel refreshes via [`pn_sched_panel_fit`]
+ * when `panel_ns != 0`, `on != 0`, and `local_play == 0`; otherwise `period_ns`.
+ */
+uint64_t pn_sched_panel_tick(uint64_t period_ns, uint64_t panel_ns, int32_t on, int32_t local_play);
+
+/**
+ * Return the grid point `anchor + i * r` nearest to `t` (returns `anchor` when `r == 0`).
+ */
+uint64_t pn_sched_panel_near(uint64_t anchor, uint64_t r, uint64_t t);
+
+/**
+ * Return the first grid point `anchor + i * r` at or after `t` (returns `anchor` when `r == 0`).
+ */
+uint64_t pn_sched_panel_up(uint64_t anchor, uint64_t r, uint64_t t);
+
+/**
+ * Count how many refreshes of `refresh_ms` each of the `n` on-screen intervals `iv_ms` lasted, into
+ * `out`: `[0]` no timing (`0` or NaN), `[1..=4]` shown for 1 / 2 / 3 / 4 or more refreshes, `[5]`
+ * discarded (negative). Clears `out` first; does nothing more if `iv_ms` is null.
+ *
+ * # Safety
+ * `iv_ms` must be null or point to `n` readable `f64`s; `out` must be null or point to 6 writable
+ * `u32`s.
+ */
+void pn_sched_panel_spread(const double *iv_ms, uint32_t n, double refresh_ms, uint32_t *out);
+
+/**
+ * Return the frame-rate period to vote for a game capped at `lim` fps on a panel
+ * refreshing every `refresh_ns` ns (`0` = unknown).
+ *
+ * When the game runs at its cap (`period * lim < 1.05`) and the cap's period is not
+ * within 0.02 refresh of a whole number of refreshes, votes `1.0 / 120.0` (120 Hz).
+ */
+double pn_sched_panel_cap_vote(double period, int32_t lim, uint64_t refresh_ns);
+
+/**
+ * Return how many refreshes `period_ns` holds an image when within 0.15 refresh of a
+ * whole number in `1..=64`, or `0` otherwise.
+ */
+uint32_t pn_sched_panel_hold(uint64_t period_ns, uint64_t r);
+
+/**
+ * Advance the desired-present-time chain using the compositor's queue deadline.
+ *
+ * Sets `*late` (when non-null) to `1` if an active chain missed its deadline or drifted
+ * more than eight holds ahead and had to restart from `now + max(deadline_ns, r / 2)`,
+ * or `0` otherwise. Returns `0` and clears `g->last` when no whole hold fits, `anchor`
+ * is `0`, or `g` is null.
+ *
+ * # Safety
+ * `g` must be null or point to a valid, writable [`PnPanelGrid`].
+ * `late` must be null or point to a valid, writable `i32`.
+ */
+uint64_t pn_sched_panel_grid_next_deadline(struct PnPanelGrid *g,
+                                           uint64_t anchor,
+                                           uint64_t r,
+                                           uint64_t period_ns,
+                                           uint64_t now,
+                                           uint64_t deadline_ns,
+                                           int32_t *late);
+
+/**
+ * Advance the desired-present-time chain using the half-refresh fallback lead
+ * (`deadline_ns = 0`).
+ *
+ * # Safety
+ * `g` must be null or point to a valid, writable [`PnPanelGrid`].
+ * `late` must be null or point to a valid, writable `i32`.
+ */
+uint64_t pn_sched_panel_grid_next(struct PnPanelGrid *g,
+                                  uint64_t anchor,
+                                  uint64_t r,
+                                  uint64_t period_ns,
+                                  uint64_t now,
+                                  int32_t *late);
+
+/**
  * [`present_pace`] for the C side.
  */
 struct PnPresentPace pn_sched_present_pace(uint64_t beat, uint64_t now, uint64_t period);
+
+/**
+ * Select the swapchain present mode (`VkPresentModeKHR`).
+ *
+ * Returns [`PN_VK_PRESENT_MODE_MAILBOX_KHR`] (`1`) only when both requested
+ * and supported by the surface; otherwise returns [`PN_VK_PRESENT_MODE_FIFO_KHR`] (`2`).
+ */
+uint32_t pn_sched_pick_present_mode(bool want_mailbox, bool has_mailbox);
+
+/**
+ * Track consecutive `VK_TIMEOUT` results from `vkAcquireNextImageKHR`.
+ *
+ * Resets `*n` to `0` when `timed_out` is `false`. Otherwise increments `*n`
+ * (saturating on overflow); once `*n` reaches [`PN_ACQ_TIMEOUTS`], resets
+ * `*n` to `0` and returns `true` so the caller recreates the swapchain.
+ * Returns `false` if `n` is null.
+ *
+ * # Safety
+ * `n` must be null or point to a valid, writable `i32`.
+ */
+bool pn_sched_acq_timeout(int32_t *n, bool timed_out);
+
+/**
+ * What an acquire does with its slot's fence (`DM_VK_ACQ_CPU_WAIT`): one of `PN_ACQ_FENCE_*`.
+ *
+ * `taken` says that an earlier acquire took the fence since its last reset ([`pn_sched_acq_took`]);
+ * `status` is then its `vkGetFenceStatus`, and only a signalled fence is reset. One still pending
+ * (a wait that ran out) or on a lost device stays untouched, and the acquire goes without.
+ */
+int32_t pn_sched_acq_fence_use(bool on, bool taken, int32_t status);
+
+/**
+ * Whether an acquire that returned `result` took its semaphore and fence: only one that acquired an
+ * image did. A timeout, an out-of-date swapchain, a lost surface and every other error leave both
+ * as they were.
+ */
+bool pn_sched_acq_took(int32_t result);
+
+/**
+ * The next step in ns of the CPU wait for an acquired image, `0` = go on to the submission.
+ *
+ * `result` is the last step's `vkWaitForFences` result (`VK_TIMEOUT` before the first). The wait
+ * ends with the image free, with an error, with a GPU hang, and after 100 ms in all.
+ */
+uint64_t pn_sched_acq_wait_step(int32_t result, uint64_t waited_ns, bool hung);
+
+/**
+ * Note one CPU wait for an acquired image, `unfinished` when the image was not free at its end.
+ */
+void pn_sched_acq_wait_note(uint64_t waited_ns, bool unfinished);
+
+/**
+ * Write the waits noted since the last call into `b[..n]` as a part of the `panel` line (empty when
+ * there were none) and start over. NUL-terminated when `b` is non-null and `n > 0`.
+ *
+ * # Safety
+ * `b` must be null or point to `n` writable bytes.
+ */
+void pn_sched_acq_wait_text(char *b, size_t n);
+
+/**
+ * Whether the present thread waits on the CPU for the frame's timeline value before it takes the
+ * queue lock: `env` (`DM_VK_PRESENT_PREWAIT`) decides when it is not negative; else always, except
+ * with host-signalled timelines, `DM_VK_PRESENT_TL_NO_PREWAIT` and no frame generation.
+ */
+bool pn_sched_present_prewait(int32_t env, bool tl_host, bool tl_no_prewait, bool frame_generation);
+
+/**
+ * The width a crop of `cw x ch` is fitted as: `ch` times `DM_VK_PICTURE_ASPECT`
+ * (`width << 16 | height`), or `cw` when either half of it is `0` (not set).
+ */
+int32_t pn_sched_fit_width(uint32_t aspect_packed, int32_t cw, int32_t ch);
+
+/**
+ * Normalize a picture-size percentage into `[50, 100]`.
+ *
+ * Values `<= 0` or `> 100` mean unset and resolve to `100`; values in
+ * `1..50` clamp up to `50`.
+ */
+int32_t pn_sched_fit_size(int32_t pct);
+
+/**
+ * Compute the destination rectangle `[x, y, w, h]` for the presented picture
+ * within a display of size `ew x eh` from a source crop of size `cw x ch`.
+ *
+ * Fit (the default) preserves the crop's aspect ratio at the largest size that
+ * fits inside `ew x eh`; `stretch` fills the whole display; `size_pct` (normalized
+ * by [`pn_sched_fit_size`]) then scales the rectangle; and `(place_x, place_y)`
+ * place it in the free space in `1/10000` units (`5000` = centred).
+ * Does nothing if `out_r` is null.
+ *
+ * # Safety
+ * `out_r` must be null or point to at least 4 writable `i32` elements.
+ */
+void pn_sched_fit_rect(int32_t ew,
+                       int32_t eh,
+                       int32_t cw,
+                       int32_t ch,
+                       bool stretch,
+                       int32_t size_pct,
+                       int32_t place_x,
+                       int32_t place_y,
+                       int32_t *out_r);
 
 /**
  * # Safety

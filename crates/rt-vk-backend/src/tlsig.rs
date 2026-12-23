@@ -7,15 +7,15 @@ use core::ffi::c_void;
 use core::ptr;
 
 /// Maximum number of queued `(semaphore, value, fence)` entries in the ring.
-pub const PN_HAL_TLSIG_N: usize = 256;
+pub const PN_VKB_TLSIG_N: usize = 256;
 
 /// Maximum number of distinct timeline semaphores tracked for monotonicity.
-pub const PN_HAL_TLSIG_SEMS: usize = 4;
+pub const PN_VKB_TLSIG_SEMS: usize = 4;
 
 /// One queued host-signalled timeline submission awaiting its fence.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PnHalTlsigEnt {
+pub struct PnVkbTlsigEnt {
     /// Opaque timeline semaphore handle.
     pub sem: *mut c_void,
     /// Timeline value to signal once `fence` completes.
@@ -24,7 +24,7 @@ pub struct PnHalTlsigEnt {
     pub fence: *mut c_void,
 }
 
-impl Default for PnHalTlsigEnt {
+impl Default for PnVkbTlsigEnt {
     fn default() -> Self {
         Self {
             sem: ptr::null_mut(),
@@ -37,14 +37,14 @@ impl Default for PnHalTlsigEnt {
 /// Last value already signalled (or claimed) on a single timeline semaphore.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PnHalTlsigSeen {
+pub struct PnVkbTlsigSeen {
     /// Opaque timeline semaphore handle.
     pub sem: *mut c_void,
     /// Highest value recorded as signalled on `sem`.
     pub last: u64,
 }
 
-impl Default for PnHalTlsigSeen {
+impl Default for PnVkbTlsigSeen {
     fn default() -> Self {
         Self {
             sem: ptr::null_mut(),
@@ -57,52 +57,52 @@ impl Default for PnHalTlsigSeen {
 /// between submitting threads (under the queue lock) and the signal thread.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PnHalTlsigRing {
-    /// Ring storage; `e[head % PN_HAL_TLSIG_N]` is oldest, `tail - head` entries live.
-    pub e: [PnHalTlsigEnt; PN_HAL_TLSIG_N],
+pub struct PnVkbTlsigRing {
+    /// Ring storage; `e[head % PN_VKB_TLSIG_N]` is oldest, `tail - head` entries live.
+    pub e: [PnVkbTlsigEnt; PN_VKB_TLSIG_N],
     /// Consumer index (wrapping modulo `2^32`).
     pub head: u32,
     /// Producer index (wrapping modulo `2^32`).
     pub tail: u32,
     /// Per-timeline last signalled value slots.
-    pub seen: [PnHalTlsigSeen; PN_HAL_TLSIG_SEMS],
+    pub seen: [PnVkbTlsigSeen; PN_VKB_TLSIG_SEMS],
     /// Number of populated entries in `seen`.
     pub nseen: i32,
 }
 
-impl Default for PnHalTlsigRing {
+impl Default for PnVkbTlsigRing {
     fn default() -> Self {
         Self {
-            e: [PnHalTlsigEnt::default(); PN_HAL_TLSIG_N],
+            e: [PnVkbTlsigEnt::default(); PN_VKB_TLSIG_N],
             head: 0,
             tail: 0,
-            seen: [PnHalTlsigSeen::default(); PN_HAL_TLSIG_SEMS],
+            seen: [PnVkbTlsigSeen::default(); PN_VKB_TLSIG_SEMS],
             nseen: 0,
         }
     }
 }
 
-/// Returns `1` if `r` holds [`PN_HAL_TLSIG_N`] or more entries, else `0`.
+/// Returns `1` if `r` holds [`PN_VKB_TLSIG_N`] or more entries, else `0`.
 /// Returns `0` when `r` is null.
 ///
 /// # Safety
-/// `r` must be null or point to a readable [`PnHalTlsigRing`].
+/// `r` must be null or point to a readable [`PnVkbTlsigRing`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_tlsig_full(r: *const PnHalTlsigRing) -> i32 {
+pub unsafe extern "C" fn pn_vkb_tlsig_full(r: *const PnVkbTlsigRing) -> i32 {
     if r.is_null() {
         return 0;
     }
     // SAFETY: Caller guarantees `r` is valid for reads when non-null.
     let r = unsafe { &*r };
-    i32::from(r.tail.wrapping_sub(r.head) >= PN_HAL_TLSIG_N as u32)
+    i32::from(r.tail.wrapping_sub(r.head) >= PN_VKB_TLSIG_N as u32)
 }
 
 /// Returns `1` if `r` holds no entries (or is null), else `0`.
 ///
 /// # Safety
-/// `r` must be null or point to a readable [`PnHalTlsigRing`].
+/// `r` must be null or point to a readable [`PnVkbTlsigRing`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_tlsig_empty(r: *const PnHalTlsigRing) -> i32 {
+pub unsafe extern "C" fn pn_vkb_tlsig_empty(r: *const PnVkbTlsigRing) -> i32 {
     if r.is_null() {
         return 1;
     }
@@ -115,10 +115,10 @@ pub unsafe extern "C" fn pn_hal_tlsig_empty(r: *const PnHalTlsigRing) -> i32 {
 /// `r` is null or full.
 ///
 /// # Safety
-/// `r` must be null or point to a uniquely writable [`PnHalTlsigRing`].
+/// `r` must be null or point to a uniquely writable [`PnVkbTlsigRing`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_tlsig_push(
-    r: *mut PnHalTlsigRing,
+pub unsafe extern "C" fn pn_vkb_tlsig_push(
+    r: *mut PnVkbTlsigRing,
     sem: *mut c_void,
     v: u64,
     fence: *mut c_void,
@@ -128,11 +128,11 @@ pub unsafe extern "C" fn pn_hal_tlsig_push(
     }
     // SAFETY: Caller guarantees `r` is valid for exclusive writes when non-null.
     let r = unsafe { &mut *r };
-    if r.tail.wrapping_sub(r.head) >= PN_HAL_TLSIG_N as u32 {
+    if r.tail.wrapping_sub(r.head) >= PN_VKB_TLSIG_N as u32 {
         return 0;
     }
-    let idx = (r.tail as usize) % PN_HAL_TLSIG_N;
-    r.e[idx] = PnHalTlsigEnt { sem, v, fence };
+    let idx = (r.tail as usize) % PN_VKB_TLSIG_N;
+    r.e[idx] = PnVkbTlsigEnt { sem, v, fence };
     r.tail = r.tail.wrapping_add(1);
     1
 }
@@ -141,10 +141,10 @@ pub unsafe extern "C" fn pn_hal_tlsig_push(
 /// `out` is null or the ring is empty.
 ///
 /// # Safety
-/// `r` must be null or point to a uniquely writable [`PnHalTlsigRing`].
-/// `out` must be null or point to a writable [`PnHalTlsigEnt`].
+/// `r` must be null or point to a uniquely writable [`PnVkbTlsigRing`].
+/// `out` must be null or point to a writable [`PnVkbTlsigEnt`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_tlsig_pop(r: *mut PnHalTlsigRing, out: *mut PnHalTlsigEnt) -> i32 {
+pub unsafe extern "C" fn pn_vkb_tlsig_pop(r: *mut PnVkbTlsigRing, out: *mut PnVkbTlsigEnt) -> i32 {
     if r.is_null() || out.is_null() {
         return 0;
     }
@@ -153,7 +153,7 @@ pub unsafe extern "C" fn pn_hal_tlsig_pop(r: *mut PnHalTlsigRing, out: *mut PnHa
     if r.tail == r.head {
         return 0;
     }
-    let idx = (r.head as usize) % PN_HAL_TLSIG_N;
+    let idx = (r.head as usize) % PN_VKB_TLSIG_N;
     // SAFETY: `out` is non-null and valid for writes per contract.
     unsafe {
         out.write(r.e[idx]);
@@ -167,14 +167,14 @@ pub unsafe extern "C" fn pn_hal_tlsig_pop(r: *mut PnHalTlsigRing, out: *mut PnHa
 /// signalled now, `0` if `r` is null or an equal or higher value was already
 /// recorded for `sem`.
 ///
-/// When more than [`PN_HAL_TLSIG_SEMS`] distinct semaphores are seen, extra
+/// When more than [`PN_VKB_TLSIG_SEMS`] distinct semaphores are seen, extra
 /// semaphores are not stored and always return `1`.
 ///
 /// # Safety
-/// `r` must be null or point to a uniquely writable [`PnHalTlsigRing`].
+/// `r` must be null or point to a uniquely writable [`PnVkbTlsigRing`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_tlsig_take(
-    r: *mut PnHalTlsigRing,
+pub unsafe extern "C" fn pn_vkb_tlsig_take(
+    r: *mut PnVkbTlsigRing,
     sem: *mut c_void,
     v: u64,
 ) -> i32 {
@@ -183,7 +183,7 @@ pub unsafe extern "C" fn pn_hal_tlsig_take(
     }
     // SAFETY: Caller guarantees `r` is valid for exclusive writes when non-null.
     let r = unsafe { &mut *r };
-    let n = r.nseen.clamp(0, PN_HAL_TLSIG_SEMS as i32) as usize;
+    let n = r.nseen.clamp(0, PN_VKB_TLSIG_SEMS as i32) as usize;
     for slot in &mut r.seen[..n] {
         if slot.sem == sem {
             if v <= slot.last {
@@ -193,8 +193,8 @@ pub unsafe extern "C" fn pn_hal_tlsig_take(
             return 1;
         }
     }
-    if n < PN_HAL_TLSIG_SEMS {
-        r.seen[n] = PnHalTlsigSeen { sem, last: v };
+    if n < PN_VKB_TLSIG_SEMS {
+        r.seen[n] = PnVkbTlsigSeen { sem, last: v };
         r.nseen = (n + 1) as i32;
     }
     1
@@ -204,9 +204,9 @@ pub unsafe extern "C" fn pn_hal_tlsig_take(
 /// for a failed submission) so later ring entries at or below `v` are skipped.
 ///
 /// # Safety
-/// `r` must be null or point to a uniquely writable [`PnHalTlsigRing`].
+/// `r` must be null or point to a uniquely writable [`PnVkbTlsigRing`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_tlsig_note(r: *mut PnHalTlsigRing, sem: *mut c_void, v: u64) {
-    // SAFETY: Same contract as `pn_hal_tlsig_take`.
-    let _ = unsafe { pn_hal_tlsig_take(r, sem, v) };
+pub unsafe extern "C" fn pn_vkb_tlsig_note(r: *mut PnVkbTlsigRing, sem: *mut c_void, v: u64) {
+    // SAFETY: Same contract as `pn_vkb_tlsig_take`.
+    let _ = unsafe { pn_vkb_tlsig_take(r, sem, v) };
 }

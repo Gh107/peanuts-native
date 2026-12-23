@@ -1,7 +1,7 @@
 // The present: the launcher's ANativeWindow (nxhost_set_window) → VkSurfaceKHR → a FIFO swapchain, and a present thread that blits the game's window texture into it.
 // The game's QueuePresentTexture only enqueues (gpb_present returns a ticket); AcquireTexture waits for the ticket of the image it hands out (gpb_present_wait).
 // The blit keeps the texture's bytes as they are (8-bit sRGB textures are stored as UNORM, vka_tex.c) into an R8G8B8A8_UNORM swapchain,
-// letterboxed to the window (or stretched over it: DM_VK_STRETCH, pn_gpu_hal.h), flipped when the window origin is lower left. Pre-rotation: when the surface's currentTransform is a rotation (a phone held in landscape whose panel
+// letterboxed to the window (or stretched over it: DM_VK_STRETCH, pn_scheduler.h), flipped when the window origin is lower left. Pre-rotation: when the surface's currentTransform is a rotation (a phone held in landscape whose panel
 // is portrait), the swapchain takes it as its preTransform and the panel's own orientation, and a small draw (vka_present_rot.h) copies the picture rotated, so the compositor
 // shows the image as it is instead of rotating every frame; a change of rotation (the phone turned over) recreates the swapchain. DM_VK_PRETRANSFORM=0 leaves the rotation to
 // the compositor. Pacing: FIFO, and with VK_GOOGLE_display_timing each image is shown for at least its present period (a 30 fps game on a 60 Hz panel, a 60 fps game on a
@@ -9,6 +9,7 @@
 // nvn_present.c's frame statistics read (gpb_presented_time)
 #include "vka.h"
 #include "vka_hal.h"
+#include "../../include/pn_scheduler.h"   // the panel's refresh grid, the acquire and wait policy, the picture's rectangle
 #include <stdio.h>
 #include "vk_android.h"
 #include "../nvn/nvn_gpu.h"
@@ -115,7 +116,7 @@ static VkCommandPool g_ppool; static unsigned g_fi;
 static uint64_t g_refresh_ns, g_last_desired, g_drawable_ns;
 static uint64_t g_fg_acq_ns, g_fg_gpu_ns;   // present-thread only: swapchain acquire and game GPU-fence waits over one game frame
 static int g_recreate;
-static int g_acq_to;   // acquires that timed out in a row (pn_gpu_hal.h)
+static int g_acq_to;   // acquires that timed out in a row (pn_scheduler.h)
 static struct { uint64_t n; double t; } g_pres[PRING];
 static VkSurfaceTransformFlagBitsKHR g_pre = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;   // the swapchain's preTransform
 static VkImageView g_sview[MAXIMG];   // the swapchain images as colour attachments (pre-rotation, FSR, the overlay)
@@ -146,9 +147,9 @@ static int picture_size(void) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     struct PnLiveControls *live = vka_rt_live();
     int pct = live ? (int)atomic_load_explicit(&live->picture_size_pct, memory_order_acquire) : 100;
-    return pn_hal_fit_size(pct);
+    return pn_sched_fit_size(pct);
 #else
-    return pn_hal_fit_size(100);
+    return pn_sched_fit_size(100);
 #endif
 }   // the in-game panel's Picture size, % of the fitted (or stretched) size
 static int rot_wanted(void) {
@@ -868,7 +869,7 @@ static int swap_create(void) {
             }
         }
     }
-    VkPresentModeKHR mode = (VkPresentModeKHR)pn_hal_pick_present_mode(want_mb, has_mb);
+    VkPresentModeKHR mode = (VkPresentModeKHR)pn_sched_pick_present_mode(want_mb, has_mb);
     if (want_mb && mode != VK_PRESENT_MODE_MAILBOX_KHR)
         VLOG("present: DM_VK_MAILBOX %s (mr=%d); using FIFO",
              mr == VK_SUCCESS || mr == VK_INCOMPLETE ? "unsupported" : "query failed", mr);
@@ -926,9 +927,9 @@ typedef struct { tex_t t; double period; int crop[4], has_crop; uint64_t ticket,
 static pq_item g_pq[PQ];
 static uint64_t g_pq_in, g_pq_read, g_pq_done, g_pq_fill;   // tickets: reserved, taken by the present thread, shown; filled (a ticket is reserved by the game's present, filled when the replay reaches it: vka_worker.c)
 
-// the panel's refresh grid from the actual present times (pn_gpu_hal.h). g_panel and g_grid belong to the present thread; the game's thread, the frame
+// the panel's refresh grid from the actual present times (pn_scheduler.h). g_panel and g_grid belong to the present thread; the game's thread, the frame
 // limiter and the vsync event read the period through g_panel_ns (vka_panel_tick below), and the statistics line reads the counters: atomics, no lock
-static PnHalPanel g_panel; static PnHalPanelGrid g_grid;
+static PnPanel g_panel; static PnPanelGrid g_grid;
 static _Atomic uint64_t g_panel_ns, g_panel_seed;
 static _Atomic uint32_t g_grid_timed, g_grid_late, g_grid_presents;
 static void pres_note(uint64_t n, double t) { if (!n) return; g_pres[n % PRING].n = n; g_pres[n % PRING].t = t; }
@@ -942,10 +943,10 @@ static void timing_poll(void) {
         VLOG("present trace shown id=%u desired=%llu actual=%llu earliest=%llu margin=%llu poll=%llu",
              pt[i].presentID, (unsigned long long)pt[i].desiredPresentTime, (unsigned long long)pt[i].actualPresentTime,
              (unsigned long long)pt[i].earliestPresentTime, (unsigned long long)pt[i].presentMargin, (unsigned long long)now_ns());
-    // every actual present time (generated frames too) also feeds the estimate of the panel's refresh period and phase (pn_gpu_hal.h). When the estimate is
+    // every actual present time (generated frames too) also feeds the estimate of the panel's refresh period and phase (pn_scheduler.h). When the estimate is
     // dropped (readings off the grid: the panel changed its mode on its own) the driver's refresh period is read again, as after a window frame rate change
-    pn_hal_panel_seed(&g_panel, g_refresh_ns);
-    for (uint32_t i = 0; i < n; i++) if (pn_hal_panel_sample(&g_panel, pt[i].actualPresentTime) && !g_refresh_n) g_refresh_n = 1;
+    pn_sched_panel_seed(&g_panel, g_refresh_ns);
+    for (uint32_t i = 0; i < n; i++) if (pn_sched_panel_sample(&g_panel, pt[i].actualPresentTime) && !g_refresh_n) g_refresh_n = 1;
     atomic_store_explicit(&g_panel_ns, g_panel.period, memory_order_relaxed); atomic_store_explicit(&g_panel_seed, g_panel.seed, memory_order_relaxed);
 }
 
@@ -1003,10 +1004,10 @@ static void refresh_poll(void) {
     VkRefreshCycleDurationGOOGLE rc;
     // A reading of the same panel mode as the last is the same refresh (the driver's estimate drifts by 0.01-0.02 Hz: 60.22 / 60.23 / 60.24 Hz): taken without a line, and the
     // chain of desired present times goes on; before 2026-11-03 each drift logged a line and restarted the chain (one frame paced from "now" instead of its slot).
-    // the same mode is within 3 % (pn_gpu_hal.h pn_hal_panel_same_mode), not 1 %: an AYN Thor's driver alternates between 120.00 Hz and its panel's 117.9-118.4 Hz
+    // the same mode is within 3 % (pn_scheduler.h pn_sched_panel_same_mode), not 1 %: an AYN Thor's driver alternates between 120.00 Hz and its panel's 117.9-118.4 Hz
     if (!vk.vkGetRefreshCycleDurationGOOGLE(V.dev, g_swap, &rc) && rc.refreshDuration && rc.refreshDuration != g_refresh_ns) {
         uint64_t a = rc.refreshDuration, b = g_refresh_ns;
-        if (pn_hal_panel_same_mode(b, a)) g_refresh_ns = a;   // pn_hal_panel_same_mode (was d * 100 < b)
+        if (pn_sched_panel_same_mode(b, a)) g_refresh_ns = a;   // pn_sched_panel_same_mode (was d * 100 < b)
         else { VLOG("display refresh %.2f Hz", 1e9 / rc.refreshDuration); g_refresh_ns = rc.refreshDuration; g_last_desired = 0; }
     }
     if (g_refresh_n > 300) g_refresh_n = 0;   // settled
@@ -1022,12 +1023,12 @@ static VkFormat present_fmt(const pq_item *it, const vka_img *im) {
     return w;
 }
 // DM_VK_ACQ_CPU_WAIT (live, default 0): the fence slot k's acquire signals next to its semaphore, for the CPU wait before the copy goes to the queue (present_one).
-// None while the switch is off, and none while the slot's last acquire still has it pending: a fence is reset only once it has signalled (pn_hal_acq_fence_use)
+// None while the switch is off, and none while the slot's last acquire still has it pending: a fence is reset only once it has signalled (pn_sched_acq_fence_use)
 static VkFence acq_fence(unsigned k) {
     bool on = PRES_LIVE_BOOL(acq_cpu_wait, 0), taken = g_fr[k].acqf_taken;
-    int use = pn_hal_acq_fence_use(on, taken, on && taken ? vk.vkGetFenceStatus(V.dev, g_fr[k].acqf) : VK_NOT_READY);
-    if (use == PN_HAL_ACQ_FENCE_RESET && vk.vkResetFences(V.dev, 1, &g_fr[k].acqf)) return VK_NULL_HANDLE;
-    return use == PN_HAL_ACQ_FENCE_NONE ? VK_NULL_HANDLE : g_fr[k].acqf;
+    int use = pn_sched_acq_fence_use(on, taken, on && taken ? vk.vkGetFenceStatus(V.dev, g_fr[k].acqf) : VK_NOT_READY);
+    if (use == PN_ACQ_FENCE_RESET && vk.vkResetFences(V.dev, 1, &g_fr[k].acqf)) return VK_NULL_HANDLE;
+    return use == PN_ACQ_FENCE_NONE ? VK_NULL_HANDLE : g_fr[k].acqf;
 }
 static int present_one(const pq_item *it) {
     if (!g_surf || vka_hung()) return 0;
@@ -1058,14 +1059,14 @@ static int present_one(const pq_item *it) {
     VkFence af = acq_fence(k);
     uint32_t idx; uint64_t t0 = now_ns();
     VkResult r = vk.vkAcquireNextImageKHR(V.dev, g_swap, 1000000000ull, g_fr[k].acq, af, &idx);
-    if (af) g_fr[k].acqf_taken = pn_hal_acq_took(r);
+    if (af) g_fr[k].acqf_taken = pn_sched_acq_took(r);
     uint64_t acq_dt = now_ns() - t0;
     g_drawable_ns += acq_dt;
     g_fg_acq_ns += acq_dt;   // per-game-frame swapchain acquire wait
     if (r == VK_ERROR_OUT_OF_DATE_KHR) { g_recreate = 1; vka_tex_drop(im); return 0; }
     if (r == VK_SUBOPTIMAL_KHR) suboptimal();   // presented this once; the next present recreates when the size or the rotation changed
-    if (pn_hal_acq_timeout(&g_acq_to, r == VK_TIMEOUT)) {   // the presentation engine gives no image back: a new swapchain at the next present (pn_gpu_hal.h)
-        static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("vkAcquireNextImageKHR timed out %d times in a row: a new swapchain", PN_HAL_ACQ_TIMEOUTS);
+    if (pn_sched_acq_timeout(&g_acq_to, r == VK_TIMEOUT)) {   // the presentation engine gives no image back: a new swapchain at the next present (pn_scheduler.h)
+        static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("vkAcquireNextImageKHR timed out %d times in a row: a new swapchain", PN_ACQ_TIMEOUTS);
         g_recreate = 1;
     }
     if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("vkAcquireNextImageKHR");
@@ -1088,9 +1089,9 @@ static int present_one(const pq_item *it) {
     int fw = cw;
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     struct PnLiveControls *live = vka_rt_live();
-    fw = pn_hal_fit_width(live ? atomic_load_explicit(&live->picture_aspect_packed, memory_order_acquire) : 0u, cw, ch);
+    fw = pn_sched_fit_width(live ? atomic_load_explicit(&live->picture_aspect_packed, memory_order_acquire) : 0u, cw, ch);
 #endif
-    int fr[4]; pn_hal_fit_rect(ew, eh, fw, ch, stretch_wanted(), picture_size(), g_place_x, g_place_y, fr);
+    int fr[4]; pn_sched_fit_rect(ew, eh, fw, ch, stretch_wanted(), picture_size(), g_place_x, g_place_y, fr);
     int dx = fr[0], dy = fr[1], dw = fr[2], dh = fr[3];
     static VkFormat s_last_fmt; static VkFormatProperties s_last_fp;
     VkFormatProperties fp = {0};
@@ -1163,7 +1164,7 @@ static int present_one(const pq_item *it) {
         int nxhost_fps_limit_get(void) __attribute__((weak));
         int lim = &nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0;
         if (lim > 0 && vote_period < 1.0 / lim) vote_period = 1.0 / lim;
-        vote_period = pn_hal_panel_cap_vote(vote_period, lim, g_refresh_ns);   // a cap the panel has no mode for: 120 Hz (pn_gpu_hal.h)
+        vote_period = pn_sched_panel_cap_vote(vote_period, lim, g_refresh_ns);   // a cap the panel has no mode for: 120 Hz (pn_scheduler.h)
     }
     frame_rate(vote_period); refresh_poll();
 
@@ -1179,7 +1180,7 @@ static int present_one(const pq_item *it) {
     no_pw = pw_cfg && pw_cfg->present.tl_no_prewait;
     if (live) pw_env = atomic_load_explicit(&live->present_prewait, memory_order_acquire);
 #endif
-    int pw = pn_hal_present_prewait(pw_env, V.tl_host, no_pw, g_fg_on);   // PEANUTS: the default is read live (frame generation can start after the first present); an explicit 0 / 1 wins
+    int pw = pn_sched_present_prewait(pw_env, V.tl_host, no_pw, g_fg_on);   // PEANUTS: the default is read live (frame generation can start after the first present); an explicit 0 / 1 wins
     if (it->fence && !vka_hung() && pw && it->fence <= __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE)) {
         uint64_t gt0 = now_ns();
         VkResult vka_tl_wait(VkSemaphore s, uint64_t v, uint64_t timeout_ns); vka_tl_wait(V.tl, it->fence, vka_hang_ns());   // a timeout: the submission below waits as before, and the hang handling sees it
@@ -1191,12 +1192,12 @@ static int present_one(const pq_item *it) {
     if (af) {
         VkResult ar = VK_TIMEOUT;
         uint64_t at0 = now_ns(), aw = 0, step;
-        while ((step = pn_hal_acq_wait_step(ar, aw, vka_hung()))) {
+        while ((step = pn_sched_acq_wait_step(ar, aw, vka_hung()))) {
             ar = vk.vkWaitForFences(V.dev, 1, &af, VK_TRUE, step);
             aw = now_ns() - at0;
         }
         if (ar == VK_ERROR_DEVICE_LOST) vka_device_lost("vkWaitForFences on the acquired image");
-        pn_hal_acq_wait_note(aw, ar != VK_SUCCESS);
+        pn_sched_acq_wait_note(aw, ar != VK_SUCCESS);
         g_fg_acq_ns += aw;   // the display holding the image back, as a wait inside the acquire is
     }
     // No gate pending when the copy goes to the queue (vka_dev.c vka_gate_drain): on Turnip the driver would hold the copy back behind the gated work while Android
@@ -1253,7 +1254,7 @@ static int present_one(const pq_item *it) {
         // about 48 of 105 a second, mostly generated frames, so the screen showed little more than the game's own rate)
         if (g_fg_on && g_refresh_ns && period < g_refresh_ns) period = g_refresh_ns;
         // DM_VK_PRESENT_GRID (live, default 1): without frame generation every game frame whose period is a whole number of the panel's measured refreshes gets
-        // a desired present time on the measured grid, one hold after the last (pn_gpu_hal.h pn_hal_panel_grid_next). The period is never shorter than the host's frame limit allows,
+        // a desired present time on the measured grid, one hold after the last (pn_scheduler.h pn_sched_panel_grid_next). The period is never shorter than the host's frame limit allows,
         // as in vka_fg_frame: a game on the host's 120 Hz tick held to 60 fps declares 8.3 ms, went out untimed and landed 1 and 3 refreshes apart. The lines below
         // remain for frame generation, for periods that are no whole number of refreshes, and until the grid is measured
         uint64_t grid = 0;
@@ -1268,7 +1269,7 @@ static int present_one(const pq_item *it) {
             int dl_on = 1;
 #endif
             uint64_t lead = dl_on ? atomic_load_explicit(&g_presentation_deadline, memory_order_relaxed) : 0;
-            grid = pn_hal_panel_grid_next_deadline(&g_grid, g_panel.last, g_panel.period, per, now_ns(), lead, &late);
+            grid = pn_sched_panel_grid_next_deadline(&g_grid, g_panel.last, g_panel.period, per, now_ns(), lead, &late);
             if (grid) { want = grid - g_panel.period / 2; g_last_desired = 0; atomic_fetch_add_explicit(&g_grid_timed, 1, memory_order_relaxed); if (late) atomic_fetch_add_explicit(&g_grid_late, 1, memory_order_relaxed); }
         } else g_grid.last = 0;
         if (it->ticket) atomic_fetch_add_explicit(&g_grid_presents, 1, memory_order_relaxed);
@@ -1443,10 +1444,10 @@ int gpb_link_stalled(void) { return 0; }
 int gpb_link_tick(uint64_t n, double *target, double *lead_ms, int *ticks, double *gap_ms) { (void)n; if (target) *target = 0; if (lead_ms) *lead_ms = 0; if (ticks) *ticks = 0; if (gap_ms) *gap_ms = 0; return 0; }
 int gpb_link_wait_tick(int vsyncs, uint64_t timeout_ns) { (void)vsyncs; (void)timeout_ns; return 0; }
 int gpb_link_wait_ticks(int ticks, uint64_t timeout_ns) { (void)ticks; (void)timeout_ns; return 0; }
-// PEANUTS begin: the panel's measured refresh for the host's pacing clocks, and the statistics line (pn_gpu_hal.h)
+// PEANUTS begin: the panel's measured refresh for the host's pacing clocks, and the statistics line (pn_scheduler.h)
 // A pacing period in whole refreshes of the panel (DM_VK_PACE_PANEL, live, default 1): the acquire pacer's slot period (hle_nvn.c), the frame limiter's (hle_fpslock.c)
 // and the vi vsync event's (hle_sdk16.c). The period as given when the switch is off, nothing is measured yet, it is no whole number of refreshes within 2 %,
-// or local play is on (pn_hal_panel_tick). Any thread
+// or local play is on (pn_sched_panel_tick). Any thread
 int dm_coop_active_play(void) __attribute__((weak));                // engine/host/hle_coop.c: 1 only when a room/peers or explicit co-op session are active
 struct coop_node *dm_coop_node_made(void) __attribute__((weak));   // engine/host/hle_coop.c: absent in a build without the co-op module
 static int local_play(void) {
@@ -1454,7 +1455,7 @@ static int local_play(void) {
     return &dm_coop_node_made && dm_coop_node_made();
 }
 uint64_t vka_panel_tick(uint64_t period_ns) {
-    return pn_hal_panel_tick(period_ns, atomic_load_explicit(&g_panel_ns, memory_order_relaxed), pace_panel_on(), local_play());
+    return pn_sched_panel_tick(period_ns, atomic_load_explicit(&g_panel_ns, memory_order_relaxed), pace_panel_on(), local_play());
 }
 // One line per statistics window of the game's thread (nvn_present.c tsummary, after its on-screen line): the panel's period, what the acquire pacer ticks on, and how
 // many refreshes each game frame stayed on screen. iv_ms: the window's on-screen intervals (-1 discarded, 0 no reading); nominal_ns / tick_ns: the pacer's period on
@@ -1464,11 +1465,11 @@ void vka_panel_line(unsigned long long frame, const double *iv_ms, unsigned n, u
     uint64_t p = atomic_load_explicit(&g_panel_ns, memory_order_relaxed), seed = atomic_load_explicit(&g_panel_seed, memory_order_relaxed);
     double ref = p ? p / 1e6 : seed ? seed / 1e6 : 1000.0 / 60;
     uint32_t h[6];   // [0] no timing, [1..4] shown for 1 / 2 / 3 / 4+ refreshes, [5] discarded
-    pn_hal_panel_spread(iv_ms, n, ref, h);
+    pn_sched_panel_spread(iv_ms, n, ref, h);
     char acq[160];
-    pn_hal_acq_wait_text(acq, sizeof acq);
+    pn_sched_acq_wait_text(acq, sizeof acq);
     const char *src = !nominal_ns ? "no pacing" : !pace_panel_on() ? "fallback: DM_VK_PACE_PANEL=0" : !p ? "fallback: no measured refresh"
-                    : local_play() ? "fallback: local play" : pn_hal_panel_fit(nominal_ns, p) == nominal_ns && tick_ns == nominal_ns && nominal_ns % p ? "fallback: no whole number of refreshes" : "panel";
+                    : local_play() ? "fallback: local play" : pn_sched_panel_fit(nominal_ns, p) == nominal_ns && tick_ns == nominal_ns && nominal_ns % p ? "fallback: no whole number of refreshes" : "panel";
     int rs = &nxhost_peanuts_rt_state ? nxhost_peanuts_rt_state() : -1; char comp[64];
     if (rs == 1) snprintf(comp, sizeof comp, "loaded, its page asked for %u times", &peanuts_frame_polls ? peanuts_frame_polls() : 0);
     else snprintf(comp, sizeof comp, "%s", rs < 0 ? "not in this build" : rs == 0 ? "pending" : rs == 2 ? "none" : "refused");

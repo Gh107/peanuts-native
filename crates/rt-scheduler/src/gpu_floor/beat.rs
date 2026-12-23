@@ -22,7 +22,7 @@
 /// time between two beats, `enabled` whether `PN_GPU_FLOOR_BEAT` asks for it. The first call with a floor decides: not
 /// enabled, a refused set-up or four refused beats turn it off for the rest of the run.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_gpu_floor_beat(pct: i32, ms: u32, enabled: bool) {
+pub extern "C" fn pn_sched_gpu_floor_beat(pct: i32, ms: u32, enabled: bool) {
     #[cfg(target_os = "android")]
     {
         use std::sync::{Mutex, PoisonError};

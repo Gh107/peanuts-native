@@ -21,8 +21,8 @@ class FrameRateVote(unittest.TestCase):
 #include <stdint.h>
 static int g_fg_on, cap, queries, polls, votes;
 static double voted;
-static uint64_t g_refresh_ns;   // 0: no refresh period known, so pn_hal_panel_cap_vote leaves the period as it is
-static double pn_hal_panel_cap_vote(double period, int lim, uint64_t refresh_ns) { (void)lim; return refresh_ns ? 1.0 / 120 : period; }
+static uint64_t g_refresh_ns;   // 0: no refresh period known, so pn_sched_panel_cap_vote leaves the period as it is
+static double pn_sched_panel_cap_vote(double period, int lim, uint64_t refresh_ns) { (void)lim; return refresh_ns ? 1.0 / 120 : period; }
 int nxhost_fps_limit_get(void);
 static void frame_rate(double period) { voted = period; votes++; }
 static void refresh_poll(void) { polls++; }

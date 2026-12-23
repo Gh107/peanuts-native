@@ -8,7 +8,7 @@ use std::ffi::c_char;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Consecutive `VK_TIMEOUT` acquire results before recreating the swapchain.
-pub const PN_HAL_ACQ_TIMEOUTS: i32 = 3;
+pub const PN_ACQ_TIMEOUTS: i32 = 3;
 
 /// `VkPresentModeKHR` value for `VK_PRESENT_MODE_MAILBOX_KHR`.
 pub const PN_VK_PRESENT_MODE_MAILBOX_KHR: u32 = 1;
@@ -21,7 +21,7 @@ pub const PN_VK_PRESENT_MODE_FIFO_KHR: u32 = 2;
 /// Returns [`PN_VK_PRESENT_MODE_MAILBOX_KHR`] (`1`) only when both requested
 /// and supported by the surface; otherwise returns [`PN_VK_PRESENT_MODE_FIFO_KHR`] (`2`).
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_pick_present_mode(want_mailbox: bool, has_mailbox: bool) -> u32 {
+pub extern "C" fn pn_sched_pick_present_mode(want_mailbox: bool, has_mailbox: bool) -> u32 {
     if want_mailbox && has_mailbox {
         PN_VK_PRESENT_MODE_MAILBOX_KHR
     } else {
@@ -32,14 +32,14 @@ pub extern "C" fn pn_hal_pick_present_mode(want_mailbox: bool, has_mailbox: bool
 /// Track consecutive `VK_TIMEOUT` results from `vkAcquireNextImageKHR`.
 ///
 /// Resets `*n` to `0` when `timed_out` is `false`. Otherwise increments `*n`
-/// (saturating on overflow); once `*n` reaches [`PN_HAL_ACQ_TIMEOUTS`], resets
+/// (saturating on overflow); once `*n` reaches [`PN_ACQ_TIMEOUTS`], resets
 /// `*n` to `0` and returns `true` so the caller recreates the swapchain.
 /// Returns `false` if `n` is null.
 ///
 /// # Safety
 /// `n` must be null or point to a valid, writable `i32`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_acq_timeout(n: *mut i32, timed_out: bool) -> bool {
+pub unsafe extern "C" fn pn_sched_acq_timeout(n: *mut i32, timed_out: bool) -> bool {
     if n.is_null() {
         return false;
     }
@@ -50,7 +50,7 @@ pub unsafe extern "C" fn pn_hal_acq_timeout(n: *mut i32, timed_out: bool) -> boo
         return false;
     }
     *count = count.saturating_add(1);
-    if *count < PN_HAL_ACQ_TIMEOUTS {
+    if *count < PN_ACQ_TIMEOUTS {
         return false;
     }
     *count = 0;
@@ -62,11 +62,11 @@ const VK_TIMEOUT: i32 = 2;
 const VK_SUBOPTIMAL_KHR: i32 = 1_000_001_003;
 
 /// The acquire gets no fence, and nothing waits for the image on the CPU.
-pub const PN_HAL_ACQ_FENCE_NONE: i32 = 0;
+pub const PN_ACQ_FENCE_NONE: i32 = 0;
 /// The acquire gets the slot's fence as it is (unsignalled, no acquire has it).
-pub const PN_HAL_ACQ_FENCE_TAKE: i32 = 1;
+pub const PN_ACQ_FENCE_TAKE: i32 = 1;
 /// The acquire gets the slot's fence once the caller has reset it.
-pub const PN_HAL_ACQ_FENCE_RESET: i32 = 2;
+pub const PN_ACQ_FENCE_RESET: i32 = 2;
 
 /// The longest CPU wait for an acquired image. A game's present holds the image before it for a few
 /// refreshes at most (100 ms is a 10 fps game's period). Past it the presentation engine is not
@@ -76,17 +76,17 @@ const ACQ_WAIT_MAX_NS: u64 = 100_000_000;
 /// One step of that wait, after which the caller looks for a GPU hang.
 const ACQ_WAIT_STEP_NS: u64 = 20_000_000;
 
-/// What an acquire does with its slot's fence (`DM_VK_ACQ_CPU_WAIT`): one of `PN_HAL_ACQ_FENCE_*`.
+/// What an acquire does with its slot's fence (`DM_VK_ACQ_CPU_WAIT`): one of `PN_ACQ_FENCE_*`.
 ///
-/// `taken` says that an earlier acquire took the fence since its last reset ([`pn_hal_acq_took`]);
+/// `taken` says that an earlier acquire took the fence since its last reset ([`pn_sched_acq_took`]);
 /// `status` is then its `vkGetFenceStatus`, and only a signalled fence is reset. One still pending
 /// (a wait that ran out) or on a lost device stays untouched, and the acquire goes without.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_acq_fence_use(on: bool, taken: bool, status: i32) -> i32 {
+pub extern "C" fn pn_sched_acq_fence_use(on: bool, taken: bool, status: i32) -> i32 {
     match (on, taken, status) {
-        (true, false, _) => PN_HAL_ACQ_FENCE_TAKE,
-        (true, true, VK_SUCCESS) => PN_HAL_ACQ_FENCE_RESET,
-        _ => PN_HAL_ACQ_FENCE_NONE,
+        (true, false, _) => PN_ACQ_FENCE_TAKE,
+        (true, true, VK_SUCCESS) => PN_ACQ_FENCE_RESET,
+        _ => PN_ACQ_FENCE_NONE,
     }
 }
 
@@ -94,7 +94,7 @@ pub extern "C" fn pn_hal_acq_fence_use(on: bool, taken: bool, status: i32) -> i3
 /// image did. A timeout, an out-of-date swapchain, a lost surface and every other error leave both
 /// as they were.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_acq_took(result: i32) -> bool {
+pub extern "C" fn pn_sched_acq_took(result: i32) -> bool {
     matches!(result, VK_SUCCESS | VK_SUBOPTIMAL_KHR)
 }
 
@@ -103,11 +103,13 @@ pub extern "C" fn pn_hal_acq_took(result: i32) -> bool {
 /// `result` is the last step's `vkWaitForFences` result (`VK_TIMEOUT` before the first). The wait
 /// ends with the image free, with an error, with a GPU hang, and after 100 ms in all.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_acq_wait_step(result: i32, waited_ns: u64, hung: bool) -> u64 {
+pub extern "C" fn pn_sched_acq_wait_step(result: i32, waited_ns: u64, hung: bool) -> u64 {
     if result != VK_TIMEOUT || hung {
         return 0;
     }
-    ACQ_WAIT_MAX_NS.saturating_sub(waited_ns).min(ACQ_WAIT_STEP_NS)
+    ACQ_WAIT_MAX_NS
+        .saturating_sub(waited_ns)
+        .min(ACQ_WAIT_STEP_NS)
 }
 
 /// The CPU waits for acquired images since the last statistics line. The present thread adds, the
@@ -133,7 +135,8 @@ impl AcqWaits {
         self.n.fetch_add(1, Ordering::Relaxed);
         self.sum_ns.fetch_add(waited_ns, Ordering::Relaxed);
         self.max_ns.fetch_max(waited_ns, Ordering::Relaxed);
-        self.unfinished.fetch_add(u64::from(unfinished), Ordering::Relaxed);
+        self.unfinished
+            .fetch_add(u64::from(unfinished), Ordering::Relaxed);
     }
 
     /// The part of the statistics line, empty when nothing waited (the switch is off); starts over.
@@ -157,7 +160,7 @@ static ACQ_WAITS: AcqWaits = AcqWaits::new();
 
 /// Note one CPU wait for an acquired image, `unfinished` when the image was not free at its end.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_acq_wait_note(waited_ns: u64, unfinished: bool) {
+pub extern "C" fn pn_sched_acq_wait_note(waited_ns: u64, unfinished: bool) {
     ACQ_WAITS.note(waited_ns, unfinished);
 }
 
@@ -167,7 +170,7 @@ pub extern "C" fn pn_hal_acq_wait_note(waited_ns: u64, unfinished: bool) {
 /// # Safety
 /// `b` must be null or point to `n` writable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_acq_wait_text(b: *mut c_char, n: usize) {
+pub unsafe extern "C" fn pn_sched_acq_wait_text(b: *mut c_char, n: usize) {
     if b.is_null() || n == 0 {
         return;
     }
@@ -180,7 +183,7 @@ pub unsafe extern "C" fn pn_hal_acq_wait_text(b: *mut c_char, n: usize) {
 /// queue lock: `env` (`DM_VK_PRESENT_PREWAIT`) decides when it is not negative; else always, except
 /// with host-signalled timelines, `DM_VK_PRESENT_TL_NO_PREWAIT` and no frame generation.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_present_prewait(
+pub extern "C" fn pn_sched_present_prewait(
     env: i32,
     tl_host: bool,
     tl_no_prewait: bool,
@@ -196,8 +199,11 @@ pub extern "C" fn pn_hal_present_prewait(
 /// The width a crop of `cw x ch` is fitted as: `ch` times `DM_VK_PICTURE_ASPECT`
 /// (`width << 16 | height`), or `cw` when either half of it is `0` (not set).
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_fit_width(aspect_packed: u32, cw: i32, ch: i32) -> i32 {
-    let (aw, ah) = (i64::from(aspect_packed >> 16), i64::from(aspect_packed & 0xFFFF));
+pub extern "C" fn pn_sched_fit_width(aspect_packed: u32, cw: i32, ch: i32) -> i32 {
+    let (aw, ah) = (
+        i64::from(aspect_packed >> 16),
+        i64::from(aspect_packed & 0xFFFF),
+    );
     if aw == 0 || ah == 0 {
         cw
     } else {
@@ -210,7 +216,7 @@ pub extern "C" fn pn_hal_fit_width(aspect_packed: u32, cw: i32, ch: i32) -> i32 
 /// Values `<= 0` or `> 100` mean unset and resolve to `100`; values in
 /// `1..50` clamp up to `50`.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_fit_size(pct: i32) -> i32 {
+pub extern "C" fn pn_sched_fit_size(pct: i32) -> i32 {
     if pct <= 0 || pct > 100 {
         100
     } else if pct < 50 {
@@ -225,14 +231,14 @@ pub extern "C" fn pn_hal_fit_size(pct: i32) -> i32 {
 ///
 /// Fit (the default) preserves the crop's aspect ratio at the largest size that
 /// fits inside `ew x eh`; `stretch` fills the whole display; `size_pct` (normalized
-/// by [`pn_hal_fit_size`]) then scales the rectangle; and `(place_x, place_y)`
+/// by [`pn_sched_fit_size`]) then scales the rectangle; and `(place_x, place_y)`
 /// place it in the free space in `1/10000` units (`5000` = centred).
 /// Does nothing if `out_r` is null.
 ///
 /// # Safety
 /// `out_r` must be null or point to at least 4 writable `i32` elements.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_fit_rect(
+pub unsafe extern "C" fn pn_sched_fit_rect(
     ew: i32,
     eh: i32,
     cw: i32,
@@ -248,7 +254,7 @@ pub unsafe extern "C" fn pn_hal_fit_rect(
     }
     let cw = if cw <= 0 { 1 } else { cw };
     let ch = if ch <= 0 { 1 } else { ch };
-    let pct = pn_hal_fit_size(size_pct);
+    let pct = pn_sched_fit_size(size_pct);
     let (mut dw, mut dh) = if stretch {
         (ew, eh)
     } else {
@@ -280,7 +286,7 @@ pub unsafe extern "C" fn pn_hal_fit_rect(
 mod tests {
     use super::*;
 
-    // Mirrors the nine arguments of `pn_hal_fit_rect`, so each case reads as its C call did.
+    // Mirrors the nine arguments of `pn_sched_fit_rect`, so each case reads as its C call did.
     #[allow(clippy::too_many_arguments)]
     fn fit(
         ew: i32,
@@ -295,17 +301,39 @@ mod tests {
         let mut r = [-1; 4];
         // SAFETY: `r` has 4 writable `i32` elements.
         unsafe {
-            pn_hal_fit_rect(ew, eh, cw, ch, stretch, size_pct, place_x, place_y, r.as_mut_ptr());
+            pn_sched_fit_rect(
+                ew,
+                eh,
+                cw,
+                ch,
+                stretch,
+                size_pct,
+                place_x,
+                place_y,
+                r.as_mut_ptr(),
+            );
         }
         r
     }
 
     #[test]
     fn pick_present_mode_truth_table() {
-        assert_eq!(pn_hal_pick_present_mode(false, false), PN_VK_PRESENT_MODE_FIFO_KHR);
-        assert_eq!(pn_hal_pick_present_mode(false, true), PN_VK_PRESENT_MODE_FIFO_KHR);
-        assert_eq!(pn_hal_pick_present_mode(true, false), PN_VK_PRESENT_MODE_FIFO_KHR);
-        assert_eq!(pn_hal_pick_present_mode(true, true), PN_VK_PRESENT_MODE_MAILBOX_KHR);
+        assert_eq!(
+            pn_sched_pick_present_mode(false, false),
+            PN_VK_PRESENT_MODE_FIFO_KHR
+        );
+        assert_eq!(
+            pn_sched_pick_present_mode(false, true),
+            PN_VK_PRESENT_MODE_FIFO_KHR
+        );
+        assert_eq!(
+            pn_sched_pick_present_mode(true, false),
+            PN_VK_PRESENT_MODE_FIFO_KHR
+        );
+        assert_eq!(
+            pn_sched_pick_present_mode(true, true),
+            PN_VK_PRESENT_MODE_MAILBOX_KHR
+        );
     }
 
     #[test]
@@ -313,22 +341,40 @@ mod tests {
         const VK_NOT_READY: i32 = 1;
         const VK_ERROR_DEVICE_LOST: i32 = -4;
         for status in [VK_SUCCESS, VK_NOT_READY, VK_ERROR_DEVICE_LOST] {
-            assert_eq!(pn_hal_acq_fence_use(false, false, status), PN_HAL_ACQ_FENCE_NONE);
-            assert_eq!(pn_hal_acq_fence_use(false, true, status), PN_HAL_ACQ_FENCE_NONE);
-            assert_eq!(pn_hal_acq_fence_use(true, false, status), PN_HAL_ACQ_FENCE_TAKE);
+            assert_eq!(
+                pn_sched_acq_fence_use(false, false, status),
+                PN_ACQ_FENCE_NONE
+            );
+            assert_eq!(
+                pn_sched_acq_fence_use(false, true, status),
+                PN_ACQ_FENCE_NONE
+            );
+            assert_eq!(
+                pn_sched_acq_fence_use(true, false, status),
+                PN_ACQ_FENCE_TAKE
+            );
         }
-        assert_eq!(pn_hal_acq_fence_use(true, true, VK_SUCCESS), PN_HAL_ACQ_FENCE_RESET);
-        assert_eq!(pn_hal_acq_fence_use(true, true, VK_NOT_READY), PN_HAL_ACQ_FENCE_NONE);
-        assert_eq!(pn_hal_acq_fence_use(true, true, VK_ERROR_DEVICE_LOST), PN_HAL_ACQ_FENCE_NONE);
+        assert_eq!(
+            pn_sched_acq_fence_use(true, true, VK_SUCCESS),
+            PN_ACQ_FENCE_RESET
+        );
+        assert_eq!(
+            pn_sched_acq_fence_use(true, true, VK_NOT_READY),
+            PN_ACQ_FENCE_NONE
+        );
+        assert_eq!(
+            pn_sched_acq_fence_use(true, true, VK_ERROR_DEVICE_LOST),
+            PN_ACQ_FENCE_NONE
+        );
     }
 
     #[test]
     fn acq_took_only_with_an_image() {
-        assert!(pn_hal_acq_took(VK_SUCCESS));
-        assert!(pn_hal_acq_took(VK_SUBOPTIMAL_KHR));
+        assert!(pn_sched_acq_took(VK_SUCCESS));
+        assert!(pn_sched_acq_took(VK_SUBOPTIMAL_KHR));
         // NOT_READY, TIMEOUT, OUT_OF_HOST_MEMORY, DEVICE_LOST, SURFACE_LOST, OUT_OF_DATE
         for r in [1, VK_TIMEOUT, -1, -4, -1_000_000_000, -1_000_001_004] {
-            assert!(!pn_hal_acq_took(r), "{r}");
+            assert!(!pn_sched_acq_took(r), "{r}");
         }
     }
 
@@ -347,33 +393,45 @@ mod tests {
         // (switch on, acquire result, the image comes back before the slot's next turn)
         let turns = [
             (true, VK_SUCCESS, true),
-            (true, VK_TIMEOUT, true),       // nothing acquired: the fence stays free
-            (true, -1_000_001_004, true),   // out of date, then a new swapchain
+            (true, VK_TIMEOUT, true), // nothing acquired: the fence stays free
+            (true, -1_000_001_004, true), // out of date, then a new swapchain
             (true, VK_SUBOPTIMAL_KHR, true),
-            (true, VK_SUCCESS, false),      // the wait ran out
-            (true, VK_SUCCESS, true),       // so this acquire goes without the fence
-            (false, VK_SUCCESS, true),      // switched off with the fence signalled
+            (true, VK_SUCCESS, false), // the wait ran out
+            (true, VK_SUCCESS, true),  // so this acquire goes without the fence
+            (false, VK_SUCCESS, true), // switched off with the fence signalled
             (false, VK_SUCCESS, true),
             (true, VK_SUCCESS, true),
             (true, -4, true),
         ];
         for (on, result, comes_back) in turns {
-            let status = if fence == Fence::Signalled { VK_SUCCESS } else { 1 };
-            let used = pn_hal_acq_fence_use(on, taken, status);
-            if used == PN_HAL_ACQ_FENCE_RESET {
+            let status = if fence == Fence::Signalled {
+                VK_SUCCESS
+            } else {
+                1
+            };
+            let used = pn_sched_acq_fence_use(on, taken, status);
+            if used == PN_ACQ_FENCE_RESET {
                 assert_ne!(fence, Fence::Pending, "reset under an acquire");
                 fence = Fence::Idle;
             }
-            if used == PN_HAL_ACQ_FENCE_NONE {
+            if used == PN_ACQ_FENCE_NONE {
                 if comes_back && fence == Fence::Pending {
                     fence = Fence::Signalled;
                 }
                 continue;
             }
-            assert_eq!(fence, Fence::Idle, "an acquire got a fence that is not free");
-            taken = pn_hal_acq_took(result);
+            assert_eq!(
+                fence,
+                Fence::Idle,
+                "an acquire got a fence that is not free"
+            );
+            taken = pn_sched_acq_took(result);
             if taken {
-                fence = if comes_back { Fence::Signalled } else { Fence::Pending };
+                fence = if comes_back {
+                    Fence::Signalled
+                } else {
+                    Fence::Pending
+                };
                 waited += 1;
             }
         }
@@ -386,7 +444,7 @@ mod tests {
         // The image never comes back: steps of 20 ms, 100 ms in all
         let (mut waited, mut steps) = (0, 0);
         loop {
-            let step = pn_hal_acq_wait_step(VK_TIMEOUT, waited, false);
+            let step = pn_sched_acq_wait_step(VK_TIMEOUT, waited, false);
             if step == 0 {
                 break;
             }
@@ -396,12 +454,15 @@ mod tests {
         }
         assert_eq!((waited, steps), (ACQ_WAIT_MAX_NS, 5));
         // A step that overslept shortens the last one, and never wraps past the bound
-        assert_eq!(pn_hal_acq_wait_step(VK_TIMEOUT, 95_000_000, false), 5_000_000);
-        assert_eq!(pn_hal_acq_wait_step(VK_TIMEOUT, 250_000_000, false), 0);
+        assert_eq!(
+            pn_sched_acq_wait_step(VK_TIMEOUT, 95_000_000, false),
+            5_000_000
+        );
+        assert_eq!(pn_sched_acq_wait_step(VK_TIMEOUT, 250_000_000, false), 0);
         // The image free, a lost device, a GPU hang
-        assert_eq!(pn_hal_acq_wait_step(VK_SUCCESS, 0, false), 0);
-        assert_eq!(pn_hal_acq_wait_step(-4, 0, false), 0);
-        assert_eq!(pn_hal_acq_wait_step(VK_TIMEOUT, 0, true), 0);
+        assert_eq!(pn_sched_acq_wait_step(VK_SUCCESS, 0, false), 0);
+        assert_eq!(pn_sched_acq_wait_step(-4, 0, false), 0);
+        assert_eq!(pn_sched_acq_wait_step(VK_TIMEOUT, 0, true), 0);
     }
 
     #[test]
@@ -422,17 +483,23 @@ mod tests {
     fn acq_wait_text_fills_the_c_buffer() {
         // The only test that touches the process-wide counters
         let mut b = [0x7f; 160];
-        pn_hal_acq_wait_note(1_500_000, false);
+        pn_sched_acq_wait_note(1_500_000, false);
         // SAFETY: `b` has the length given; null and empty buffers are ignored.
         let s = unsafe {
-            pn_hal_acq_wait_text(core::ptr::null_mut(), 8);
-            pn_hal_acq_wait_text(b.as_mut_ptr(), 0);
-            pn_hal_acq_wait_text(b.as_mut_ptr(), b.len());
-            std::ffi::CStr::from_ptr(b.as_ptr()).to_str().unwrap().to_owned()
+            pn_sched_acq_wait_text(core::ptr::null_mut(), 8);
+            pn_sched_acq_wait_text(b.as_mut_ptr(), 0);
+            pn_sched_acq_wait_text(b.as_mut_ptr(), b.len());
+            std::ffi::CStr::from_ptr(b.as_ptr())
+                .to_str()
+                .unwrap()
+                .to_owned()
         };
-        assert!(s.starts_with("; CPU wait for the swapchain image 1.50 ms on average"), "{s}");
+        assert!(
+            s.starts_with("; CPU wait for the swapchain image 1.50 ms on average"),
+            "{s}"
+        );
         // SAFETY: as above.
-        unsafe { pn_hal_acq_wait_text(b.as_mut_ptr(), b.len()) };
+        unsafe { pn_sched_acq_wait_text(b.as_mut_ptr(), b.len()) };
         assert_eq!(b[0], 0);
     }
 
@@ -444,30 +511,30 @@ mod tests {
                 // vka_present.c before the move: pw_env >= 0 ? pw_env : (prewait || g_fg_on)
                 let prewait = !(tl_host && no_pw);
                 let was = if env >= 0 { env != 0 } else { prewait || fg };
-                assert_eq!(pn_hal_present_prewait(env, tl_host, no_pw, fg), was);
+                assert_eq!(pn_sched_present_prewait(env, tl_host, no_pw, fg), was);
             }
         }
-        assert!(!pn_hal_present_prewait(-1, true, true, false));
-        assert!(pn_hal_present_prewait(-1, true, true, true));
+        assert!(!pn_sched_present_prewait(-1, true, true, false));
+        assert!(pn_sched_present_prewait(-1, true, true, true));
     }
 
     #[test]
     fn fit_width_takes_the_aspect_when_set() {
-        assert_eq!(pn_hal_fit_width(0, 1920, 1080), 1920);
-        assert_eq!(pn_hal_fit_width(4 << 16, 1920, 1080), 1920);
-        assert_eq!(pn_hal_fit_width(3, 1920, 1080), 1920);
-        assert_eq!(pn_hal_fit_width(4 << 16 | 3, 1920, 1080), 1440);
-        assert_eq!(pn_hal_fit_width(16 << 16 | 9, 1440, 1080), 1920);
+        assert_eq!(pn_sched_fit_width(0, 1920, 1080), 1920);
+        assert_eq!(pn_sched_fit_width(4 << 16, 1920, 1080), 1920);
+        assert_eq!(pn_sched_fit_width(3, 1920, 1080), 1920);
+        assert_eq!(pn_sched_fit_width(4 << 16 | 3, 1920, 1080), 1440);
+        assert_eq!(pn_sched_fit_width(16 << 16 | 9, 1440, 1080), 1920);
         // Past 32 bits before the division, as with C's 64-bit long
-        assert_eq!(pn_hal_fit_width(0xFFFF_FFFF, 1920, 100_000), 100_000);
+        assert_eq!(pn_sched_fit_width(0xFFFF_FFFF, 1920, 100_000), 100_000);
     }
 
     #[test]
     fn acq_timeout_null_returns_false() {
         // SAFETY: null pointer is explicitly handled.
-        assert!(!unsafe { pn_hal_acq_timeout(core::ptr::null_mut(), false) });
+        assert!(!unsafe { pn_sched_acq_timeout(core::ptr::null_mut(), false) });
         // SAFETY: null pointer is explicitly handled.
-        assert!(!unsafe { pn_hal_acq_timeout(core::ptr::null_mut(), true) });
+        assert!(!unsafe { pn_sched_acq_timeout(core::ptr::null_mut(), true) });
     }
 
     #[test]
@@ -476,7 +543,7 @@ mod tests {
         let mut made = 0;
         for _ in 0..1000 {
             // SAFETY: `n` is a valid mutable local.
-            made += i32::from(unsafe { pn_hal_acq_timeout(&mut n, false) });
+            made += i32::from(unsafe { pn_sched_acq_timeout(&mut n, false) });
         }
         assert_eq!(made, 0);
         assert_eq!(n, 0);
@@ -485,22 +552,22 @@ mod tests {
     #[test]
     fn acq_timeout_triggers_at_threshold_and_resets() {
         let mut n = 0;
-        for i in 1..PN_HAL_ACQ_TIMEOUTS {
+        for i in 1..PN_ACQ_TIMEOUTS {
             // SAFETY: `n` is a valid mutable local.
             assert!(
-                !unsafe { pn_hal_acq_timeout(&mut n, true) },
-                "timeout {i} of {PN_HAL_ACQ_TIMEOUTS} should not recreate"
+                !unsafe { pn_sched_acq_timeout(&mut n, true) },
+                "timeout {i} of {PN_ACQ_TIMEOUTS} should not recreate"
             );
             assert_eq!(n, i);
         }
         // SAFETY: `n` is a valid mutable local.
-        assert!(unsafe { pn_hal_acq_timeout(&mut n, true) });
+        assert!(unsafe { pn_sched_acq_timeout(&mut n, true) });
         assert_eq!(n, 0);
 
         let mut made = 0;
-        for _ in 0..(10 * PN_HAL_ACQ_TIMEOUTS) {
+        for _ in 0..(10 * PN_ACQ_TIMEOUTS) {
             // SAFETY: `n` is a valid mutable local.
-            made += i32::from(unsafe { pn_hal_acq_timeout(&mut n, true) });
+            made += i32::from(unsafe { pn_sched_acq_timeout(&mut n, true) });
         }
         assert_eq!(made, 10);
         assert_eq!(n, 0);
@@ -511,19 +578,19 @@ mod tests {
         let mut n = 0;
         let mut made = 0;
         for i in 0..100 {
-            let timed_out = i % PN_HAL_ACQ_TIMEOUTS != 0;
+            let timed_out = i % PN_ACQ_TIMEOUTS != 0;
             // SAFETY: `n` is a valid mutable local.
-            made += i32::from(unsafe { pn_hal_acq_timeout(&mut n, timed_out) });
+            made += i32::from(unsafe { pn_sched_acq_timeout(&mut n, timed_out) });
         }
         assert_eq!(made, 0);
 
         // Non-timeout resets a near-threshold streak immediately.
-        n = PN_HAL_ACQ_TIMEOUTS - 1;
+        n = PN_ACQ_TIMEOUTS - 1;
         // SAFETY: `n` is a valid mutable local.
-        assert!(!unsafe { pn_hal_acq_timeout(&mut n, false) });
+        assert!(!unsafe { pn_sched_acq_timeout(&mut n, false) });
         assert_eq!(n, 0);
         // SAFETY: `n` is a valid mutable local.
-        assert!(!unsafe { pn_hal_acq_timeout(&mut n, true) });
+        assert!(!unsafe { pn_sched_acq_timeout(&mut n, true) });
         assert_eq!(n, 1);
     }
 
@@ -531,50 +598,101 @@ mod tests {
     fn acq_timeout_saturates_at_i32_max() {
         let mut n = i32::MAX;
         // SAFETY: `n` is a valid mutable local.
-        assert!(unsafe { pn_hal_acq_timeout(&mut n, true) });
+        assert!(unsafe { pn_sched_acq_timeout(&mut n, true) });
         assert_eq!(n, 0);
     }
 
     #[test]
     fn fit_size_clamps_and_normalizes() {
-        assert_eq!(pn_hal_fit_size(-10), 100);
-        assert_eq!(pn_hal_fit_size(0), 100);
-        assert_eq!(pn_hal_fit_size(1), 50);
-        assert_eq!(pn_hal_fit_size(40), 50);
-        assert_eq!(pn_hal_fit_size(49), 50);
-        assert_eq!(pn_hal_fit_size(50), 50);
-        assert_eq!(pn_hal_fit_size(75), 75);
-        assert_eq!(pn_hal_fit_size(100), 100);
-        assert_eq!(pn_hal_fit_size(101), 100);
-        assert_eq!(pn_hal_fit_size(120), 100);
+        assert_eq!(pn_sched_fit_size(-10), 100);
+        assert_eq!(pn_sched_fit_size(0), 100);
+        assert_eq!(pn_sched_fit_size(1), 50);
+        assert_eq!(pn_sched_fit_size(40), 50);
+        assert_eq!(pn_sched_fit_size(49), 50);
+        assert_eq!(pn_sched_fit_size(50), 50);
+        assert_eq!(pn_sched_fit_size(75), 75);
+        assert_eq!(pn_sched_fit_size(100), 100);
+        assert_eq!(pn_sched_fit_size(101), 100);
+        assert_eq!(pn_sched_fit_size(120), 100);
     }
 
     #[test]
     fn fit_rect_picture_fit_parity() {
         // 16:9 on 20:9 display
-        assert_eq!(fit(2400, 1080, 1920, 1080, false, 100, 5000, 5000), [240, 0, 1920, 1080]);
-        assert_eq!(fit(2400, 1080, 1920, 1080, false, 100, 0, 5000), [0, 0, 1920, 1080]);
-        assert_eq!(fit(2400, 1080, 1920, 1080, false, 100, 10000, 5000), [480, 0, 1920, 1080]);
+        assert_eq!(
+            fit(2400, 1080, 1920, 1080, false, 100, 5000, 5000),
+            [240, 0, 1920, 1080]
+        );
+        assert_eq!(
+            fit(2400, 1080, 1920, 1080, false, 100, 0, 5000),
+            [0, 0, 1920, 1080]
+        );
+        assert_eq!(
+            fit(2400, 1080, 1920, 1080, false, 100, 10000, 5000),
+            [480, 0, 1920, 1080]
+        );
 
         // 16:9 on 4:3 display
-        assert_eq!(fit(1200, 900, 1920, 1080, false, 100, 5000, 5000), [0, 112, 1200, 675]);
-        assert_eq!(fit(1200, 900, 1920, 1080, false, 100, 5000, 0), [0, 0, 1200, 675]);
-        assert_eq!(fit(1200, 900, 1920, 1080, false, 100, 5000, 10000), [0, 225, 1200, 675]);
+        assert_eq!(
+            fit(1200, 900, 1920, 1080, false, 100, 5000, 5000),
+            [0, 112, 1200, 675]
+        );
+        assert_eq!(
+            fit(1200, 900, 1920, 1080, false, 100, 5000, 0),
+            [0, 0, 1200, 675]
+        );
+        assert_eq!(
+            fit(1200, 900, 1920, 1080, false, 100, 5000, 10000),
+            [0, 225, 1200, 675]
+        );
 
         // Stretch fills display at 100%, shrinks at < 100%
-        assert_eq!(fit(1200, 900, 1920, 1080, true, 100, 5000, 5000), [0, 0, 1200, 900]);
-        assert_eq!(fit(1200, 900, 1920, 1080, true, 50, 5000, 5000), [300, 225, 600, 450]);
-        assert_eq!(fit(2400, 1080, 1920, 1080, true, 75, 0, 10000), [0, 270, 1800, 810]);
+        assert_eq!(
+            fit(1200, 900, 1920, 1080, true, 100, 5000, 5000),
+            [0, 0, 1200, 900]
+        );
+        assert_eq!(
+            fit(1200, 900, 1920, 1080, true, 50, 5000, 5000),
+            [300, 225, 600, 450]
+        );
+        assert_eq!(
+            fit(2400, 1080, 1920, 1080, true, 75, 0, 10000),
+            [0, 270, 1800, 810]
+        );
 
         // Size percentages: 0, 40, 50, 75, 80, 100, 120
-        assert_eq!(fit(2400, 1080, 1920, 1080, false, 0, 5000, 5000), [240, 0, 1920, 1080]);
-        assert_eq!(fit(2400, 1080, 1920, 1080, false, 40, 5000, 5000), [720, 270, 960, 540]);
-        assert_eq!(fit(2400, 1080, 1920, 1080, false, 50, 5000, 5000), [720, 270, 960, 540]);
-        assert_eq!(fit(2400, 1080, 1920, 1080, false, 75, 5000, 5000), [480, 135, 1440, 810]);
-        assert_eq!(fit(2400, 1080, 1920, 1080, false, 80, 5000, 5000), [432, 108, 1536, 864]);
-        assert_eq!(fit(2400, 1080, 1920, 1080, false, 80, 5000, 0), [432, 0, 1536, 864]);
-        assert_eq!(fit(2400, 1080, 1920, 1080, false, 80, 10000, 10000), [864, 216, 1536, 864]);
-        assert_eq!(fit(2400, 1080, 1920, 1080, false, 120, 5000, 5000), [240, 0, 1920, 1080]);
+        assert_eq!(
+            fit(2400, 1080, 1920, 1080, false, 0, 5000, 5000),
+            [240, 0, 1920, 1080]
+        );
+        assert_eq!(
+            fit(2400, 1080, 1920, 1080, false, 40, 5000, 5000),
+            [720, 270, 960, 540]
+        );
+        assert_eq!(
+            fit(2400, 1080, 1920, 1080, false, 50, 5000, 5000),
+            [720, 270, 960, 540]
+        );
+        assert_eq!(
+            fit(2400, 1080, 1920, 1080, false, 75, 5000, 5000),
+            [480, 135, 1440, 810]
+        );
+        assert_eq!(
+            fit(2400, 1080, 1920, 1080, false, 80, 5000, 5000),
+            [432, 108, 1536, 864]
+        );
+        assert_eq!(
+            fit(2400, 1080, 1920, 1080, false, 80, 5000, 0),
+            [432, 0, 1536, 864]
+        );
+        assert_eq!(
+            fit(2400, 1080, 1920, 1080, false, 80, 10000, 10000),
+            [864, 216, 1536, 864]
+        );
+        assert_eq!(
+            fit(2400, 1080, 1920, 1080, false, 120, 5000, 5000),
+            [240, 0, 1920, 1080]
+        );
     }
 
     #[test]
@@ -594,14 +712,30 @@ mod tests {
 
         // SAFETY: null output pointer is explicitly ignored.
         unsafe {
-            pn_hal_fit_rect(2400, 1080, 1920, 1080, false, 100, 5000, 5000, core::ptr::null_mut());
+            pn_sched_fit_rect(
+                2400,
+                1080,
+                1920,
+                1080,
+                false,
+                100,
+                5000,
+                5000,
+                core::ptr::null_mut(),
+            );
         }
     }
 
     #[test]
     #[ignore]
     fn print_fit_grid() {
-        let views = [(2400, 1080), (1920, 1080), (1200, 900), (2208, 1840), (1080, 2400)];
+        let views = [
+            (2400, 1080),
+            (1920, 1080),
+            (1200, 900),
+            (2208, 1840),
+            (1080, 2400),
+        ];
         let sizes = [100, 95, 80, 50, 10, 0];
         let places = [0, 5000, 10000];
         for &(ew, eh) in &views {

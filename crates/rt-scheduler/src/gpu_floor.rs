@@ -5,9 +5,12 @@
 //! Keeps driver-specific transport capabilities behind [`PnGpuFloorBackend`] so
 //! platform backends (Qualcomm queue hint, KGSL GMU/host DCVS, ADPF, or none)
 //! share one hysteresis state machine without coupling driver details into the
-//! scheduling loop.
+//! scheduling loop. [`pn_sched_gpu_floor_beat`] keeps the floor on kernels that apply it only to flagged commands.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+
+mod beat;
+pub use beat::pn_sched_gpu_floor_beat;
 
 /// Driver-agnostic classification of the active GPU clock floor transport.
 #[repr(C)]

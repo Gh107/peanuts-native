@@ -301,6 +301,16 @@
 #define PN_VKB_FS_RETYPE 4
 
 /**
+ * Maximum number of queued `(semaphore, value, fence)` entries in the ring.
+ */
+#define PN_VKB_TLSIG_N 256
+
+/**
+ * Maximum number of distinct timeline semaphores tracked for monotonicity.
+ */
+#define PN_VKB_TLSIG_SEMS 4
+
+/**
  * What the diagnostics ask the replay for, and where the whole crate's log lines go. Every callback may be null: the lines
  * that need it then say so or stay away.
  */
@@ -882,6 +892,65 @@ typedef struct PnVkbKey {
     struct PnVkbKeyBlend att[8];
 } PnVkbKey;
 
+/**
+ * One queued host-signalled timeline submission awaiting its fence.
+ */
+typedef struct PnVkbTlsigEnt {
+    /**
+     * Opaque timeline semaphore handle.
+     */
+    void *sem;
+    /**
+     * Timeline value to signal once `fence` completes.
+     */
+    uint64_t v;
+    /**
+     * Opaque fence handle signalled by the submission.
+     */
+    void *fence;
+} PnVkbTlsigEnt;
+
+/**
+ * Last value already signalled (or claimed) on a single timeline semaphore.
+ */
+typedef struct PnVkbTlsigSeen {
+    /**
+     * Opaque timeline semaphore handle.
+     */
+    void *sem;
+    /**
+     * Highest value recorded as signalled on `sem`.
+     */
+    uint64_t last;
+} PnVkbTlsigSeen;
+
+/**
+ * Fixed-size FIFO ring buffer and per-timeline monotonicity guard shared
+ * between submitting threads (under the queue lock) and the signal thread.
+ */
+typedef struct PnVkbTlsigRing {
+    /**
+     * Ring storage; `e[head % PN_VKB_TLSIG_N]` is oldest, `tail - head` entries live.
+     */
+    struct PnVkbTlsigEnt e[PN_VKB_TLSIG_N];
+    /**
+     * Consumer index (wrapping modulo `2^32`).
+     */
+    uint32_t head;
+    /**
+     * Producer index (wrapping modulo `2^32`).
+     */
+    uint32_t tail;
+    /**
+     * Per-timeline last signalled value slots.
+     */
+    struct PnVkbTlsigSeen seen[PN_VKB_TLSIG_SEMS];
+    /**
+     * Number of populated entries in `seen`.
+     */
+    int32_t nseen;
+} PnVkbTlsigRing;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -1101,6 +1170,65 @@ int pn_vkb_state_op(struct PnVkbState *d,
                     uint32_t op,
                     const void *a,
                     bool whole_attributes);
+
+/**
+ * Returns `1` if `r` holds [`PN_VKB_TLSIG_N`] or more entries, else `0`.
+ * Returns `0` when `r` is null.
+ *
+ * # Safety
+ * `r` must be null or point to a readable [`PnVkbTlsigRing`].
+ */
+int32_t pn_vkb_tlsig_full(const struct PnVkbTlsigRing *r);
+
+/**
+ * Returns `1` if `r` holds no entries (or is null), else `0`.
+ *
+ * # Safety
+ * `r` must be null or point to a readable [`PnVkbTlsigRing`].
+ */
+int32_t pn_vkb_tlsig_empty(const struct PnVkbTlsigRing *r);
+
+/**
+ * Enqueues `(sem, v, fence)` in queue order. Returns `1` on success, `0` if
+ * `r` is null or full.
+ *
+ * # Safety
+ * `r` must be null or point to a uniquely writable [`PnVkbTlsigRing`].
+ */
+int32_t pn_vkb_tlsig_push(struct PnVkbTlsigRing *r, void *sem, uint64_t v, void *fence);
+
+/**
+ * Dequeues the oldest entry into `out`. Returns `1` on success, `0` if `r` or
+ * `out` is null or the ring is empty.
+ *
+ * # Safety
+ * `r` must be null or point to a uniquely writable [`PnVkbTlsigRing`].
+ * `out` must be null or point to a writable [`PnVkbTlsigEnt`].
+ */
+int32_t pn_vkb_tlsig_pop(struct PnVkbTlsigRing *r, struct PnVkbTlsigEnt *out);
+
+/**
+ * Records `v` as the last value signalled on `sem` when strictly greater than
+ * any value recorded previously for `sem`. Returns `1` if `v` should be
+ * signalled now, `0` if `r` is null or an equal or higher value was already
+ * recorded for `sem`.
+ *
+ * When more than [`PN_VKB_TLSIG_SEMS`] distinct semaphores are seen, extra
+ * semaphores are not stored and always return `1`.
+ *
+ * # Safety
+ * `r` must be null or point to a uniquely writable [`PnVkbTlsigRing`].
+ */
+int32_t pn_vkb_tlsig_take(struct PnVkbTlsigRing *r, void *sem, uint64_t v);
+
+/**
+ * Notes that the host signalled `v` on `sem` directly (outside the ring, e.g.
+ * for a failed submission) so later ring entries at or below `v` are skipped.
+ *
+ * # Safety
+ * `r` must be null or point to a uniquely writable [`PnVkbTlsigRing`].
+ */
+void pn_vkb_tlsig_note(struct PnVkbTlsigRing *r, void *sem, uint64_t v);
 
 #ifdef __cplusplus
 }  // extern "C"

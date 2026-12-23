@@ -1,11 +1,11 @@
 kind	name	function	commit	fate	where	test	why
-function	vkpace_frame			moved	crates/rt-gpu-hal/src/pace.rs::pn_hal_pace_frame	crates/rt-gpu-hal/tests/pace_tests.rs::frame_intervals_formatting_truncation_and_reset	
-function	vkpace_gpu			moved	crates/rt-gpu-hal/src/pace.rs::pn_hal_pace_gpu_sample	crates/rt-gpu-hal/tests/pace_tests.rs::gpu_samples_percentiles_and_bound	
-function	vkpace_interval			moved	crates/rt-gpu-hal/src/pace.rs::pn_hal_pace_interval	crates/rt-gpu-hal/tests/pace_tests.rs::interval_rounding_and_bounds	
-function	vkpace_intervals			moved	crates/rt-gpu-hal/src/pace.rs::pn_hal_pace_intervals	crates/rt-gpu-hal/tests/pace_tests.rs::frame_intervals_formatting_truncation_and_reset	
-function	vkpace_pct			moved	crates/rt-gpu-hal/src/pace.rs::pn_hal_pace_pct	crates/rt-gpu-hal/tests/pace_tests.rs::gpu_samples_percentiles_and_bound	
-function	vkpace_reset			moved	crates/rt-gpu-hal/src/pace.rs::pn_hal_pace_reset	crates/rt-gpu-hal/tests/pace_tests.rs::frame_intervals_formatting_truncation_and_reset	
-function	vkpace_schedstat			moved	crates/rt-gpu-hal/src/pace.rs::pn_hal_pace_schedstat	crates/rt-gpu-hal/tests/pace_tests.rs::schedstat_status_and_delta	
-function	vkpace_status			moved	crates/rt-gpu-hal/src/pace.rs::pn_hal_pace_status	crates/rt-gpu-hal/tests/pace_tests.rs::schedstat_status_and_delta	
-function	vkpace_thr_delta			moved	crates/rt-gpu-hal/src/pace.rs::pn_hal_pace_thr_delta	crates/rt-gpu-hal/tests/pace_tests.rs::schedstat_status_and_delta	
-function	vkpace_us			moved	crates/rt-gpu-hal/src/pace.rs::pn_hal_pace_us	crates/rt-gpu-hal/tests/pace_tests.rs::us_clamp_and_rounding	
+function	vkpace_frame			moved	crates/rt-scheduler/src/pace.rs::pn_sched_pace_frame	crates/rt-scheduler/tests/pace_tests.rs::frame_intervals_formatting_truncation_and_reset	
+function	vkpace_gpu			moved	crates/rt-scheduler/src/pace.rs::pn_sched_pace_gpu_sample	crates/rt-scheduler/tests/pace_tests.rs::gpu_samples_percentiles_and_bound	
+function	vkpace_interval			moved	crates/rt-scheduler/src/pace.rs::pn_sched_pace_interval	crates/rt-scheduler/tests/pace_tests.rs::interval_rounding_and_bounds	
+function	vkpace_intervals			moved	crates/rt-scheduler/src/pace.rs::pn_sched_pace_intervals	crates/rt-scheduler/tests/pace_tests.rs::frame_intervals_formatting_truncation_and_reset	
+function	vkpace_pct			moved	crates/rt-scheduler/src/pace.rs::pn_sched_pace_pct	crates/rt-scheduler/tests/pace_tests.rs::gpu_samples_percentiles_and_bound	
+function	vkpace_reset			moved	crates/rt-scheduler/src/pace.rs::pn_sched_pace_reset	crates/rt-scheduler/tests/pace_tests.rs::frame_intervals_formatting_truncation_and_reset	
+function	vkpace_schedstat			moved	crates/rt-scheduler/src/pace.rs::pn_sched_pace_schedstat	crates/rt-scheduler/tests/pace_tests.rs::schedstat_status_and_delta	
+function	vkpace_status			moved	crates/rt-scheduler/src/pace.rs::pn_sched_pace_status	crates/rt-scheduler/tests/pace_tests.rs::schedstat_status_and_delta	
+function	vkpace_thr_delta			moved	crates/rt-scheduler/src/pace.rs::pn_sched_pace_thr_delta	crates/rt-scheduler/tests/pace_tests.rs::schedstat_status_and_delta	
+function	vkpace_us			moved	crates/rt-scheduler/src/pace.rs::pn_sched_pace_us	crates/rt-scheduler/tests/pace_tests.rs::us_clamp_and_rounding	

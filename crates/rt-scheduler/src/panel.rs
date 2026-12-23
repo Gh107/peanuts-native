@@ -5,28 +5,28 @@
 //! (`vka_present.c`).
 
 /// Minimum believable refresh period in nanoseconds (5 ms, 200 Hz).
-pub const PN_HAL_PANEL_MIN_NS: u64 = 5_000_000;
+pub const PN_PANEL_MIN_NS: u64 = 5_000_000;
 
 /// Maximum believable refresh period in nanoseconds (25 ms, 40 Hz).
-pub const PN_HAL_PANEL_MAX_NS: u64 = 25_000_000;
+pub const PN_PANEL_MAX_NS: u64 = 25_000_000;
 
 /// Unbroken refresh readings required before the first period estimate is exposed.
-pub const PN_HAL_PANEL_FIRST: u32 = 32;
+pub const PN_PANEL_FIRST: u32 = 32;
 
 /// Refreshes spanned by each estimation block.
-pub const PN_HAL_PANEL_BLOCK: u32 = 256;
+pub const PN_PANEL_BLOCK: u32 = 256;
 
 /// Consecutive off-grid readings that trigger a reset of the current estimate.
-pub const PN_HAL_PANEL_BAD: u32 = 8;
+pub const PN_PANEL_BAD: u32 = 8;
 
 /// Maximum refresh count between two samples before treating the interval as a pause.
-pub const PN_HAL_PANEL_GAP: u32 = 8;
+pub const PN_PANEL_GAP: u32 = 8;
 
 /// State for estimating the display panel's actual refresh period and phase from
 /// `VK_GOOGLE_display_timing` present timestamps.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PnHalPanel {
+pub struct PnPanel {
     /// Driver-reported refresh period (`vkGetRefreshCycleDurationGOOGLE`), in ns.
     pub seed: u64,
     /// Estimated panel refresh period in ns (`0` = no estimate yet).
@@ -48,7 +48,7 @@ pub struct PnHalPanel {
 /// State for chaining desired present timestamps on the measured panel grid.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PnHalPanelGrid {
+pub struct PnPanelGrid {
     /// Most recently assigned desired present timestamp on the grid.
     pub last: u64,
 }
@@ -57,7 +57,7 @@ fn absdiff_impl(a: u64, b: u64) -> u64 {
     a.abs_diff(b)
 }
 
-fn reset_impl(p: &mut PnHalPanel, t: u64) {
+fn reset_impl(p: &mut PnPanel, t: u64) {
     p.period = 0;
     p.last = t;
     p.t0 = t;
@@ -125,7 +125,7 @@ fn hold_impl(period_ns: u64, r: u64) -> u32 {
 
 /// Return the absolute difference `|a - b|`.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_panel_absdiff(a: u64, b: u64) -> u64 {
+pub extern "C" fn pn_sched_panel_absdiff(a: u64, b: u64) -> u64 {
     absdiff_impl(a, b)
 }
 
@@ -133,9 +133,9 @@ pub extern "C" fn pn_hal_panel_absdiff(a: u64, b: u64) -> u64 {
 /// Does nothing if `p` is null.
 ///
 /// # Safety
-/// `p` must be null or point to a valid, writable [`PnHalPanel`].
+/// `p` must be null or point to a valid, writable [`PnPanel`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_panel_reset(p: *mut PnHalPanel, t: u64) {
+pub unsafe extern "C" fn pn_sched_panel_reset(p: *mut PnPanel, t: u64) {
     if p.is_null() {
         return;
     }
@@ -146,27 +146,27 @@ pub unsafe extern "C" fn pn_hal_panel_reset(p: *mut PnHalPanel, t: u64) {
 /// Return `1` when two driver-reported refresh periods belong to the same panel mode
 /// (within 3% of the earlier reading), or `0` otherwise.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_panel_same_mode(was_ns: u64, now_ns: u64) -> i32 {
+pub extern "C" fn pn_sched_panel_same_mode(was_ns: u64, now_ns: u64) -> i32 {
     i32::from(same_mode_impl(was_ns, now_ns))
 }
 
 /// Update the panel estimator with a driver-reported refresh period in ns.
 ///
-/// Readings outside [`PN_HAL_PANEL_MIN_NS`]..=[`PN_HAL_PANEL_MAX_NS`] clear the seed and
+/// Readings outside [`PN_PANEL_MIN_NS`]..=[`PN_PANEL_MAX_NS`] clear the seed and
 /// reset the estimate. Same-mode readings keep an existing estimate; when no estimate
 /// exists yet, the newer same-mode reading replaces the seed. A mode change resets state.
 /// Does nothing if `p` is null.
 ///
 /// # Safety
-/// `p` must be null or point to a valid, writable [`PnHalPanel`].
+/// `p` must be null or point to a valid, writable [`PnPanel`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_panel_seed(p: *mut PnHalPanel, refresh_ns: u64) {
+pub unsafe extern "C" fn pn_sched_panel_seed(p: *mut PnPanel, refresh_ns: u64) {
     if p.is_null() {
         return;
     }
     // SAFETY: caller guarantees `p` is valid and writable when non-null.
     let p = unsafe { &mut *p };
-    if !(PN_HAL_PANEL_MIN_NS..=PN_HAL_PANEL_MAX_NS).contains(&refresh_ns) {
+    if !(PN_PANEL_MIN_NS..=PN_PANEL_MAX_NS).contains(&refresh_ns) {
         if p.seed != 0 {
             p.seed = 0;
             reset_impl(p, 0);
@@ -189,9 +189,9 @@ pub unsafe extern "C" fn pn_hal_panel_seed(p: *mut PnHalPanel, refresh_ns: u64) 
 /// the driver's refresh period again), or `0` otherwise. Returns `0` if `p` is null.
 ///
 /// # Safety
-/// `p` must be null or point to a valid, writable [`PnHalPanel`].
+/// `p` must be null or point to a valid, writable [`PnPanel`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_panel_sample(p: *mut PnHalPanel, t: u64) -> i32 {
+pub unsafe extern "C" fn pn_sched_panel_sample(p: *mut PnPanel, t: u64) -> i32 {
     if p.is_null() {
         return 0;
     }
@@ -212,7 +212,7 @@ pub unsafe extern "C" fn pn_hal_panel_sample(p: *mut PnHalPanel, t: u64) -> i32 
     let ref_ns = if p.period != 0 { p.period } else { p.seed };
     let d = t - p.last;
     let k = d.saturating_add(ref_ns / 2) / ref_ns;
-    if k > u64::from(PN_HAL_PANEL_GAP) {
+    if k > u64::from(PN_PANEL_GAP) {
         p.last = t;
         p.t0 = t;
         p.n = 0;
@@ -221,7 +221,7 @@ pub unsafe extern "C" fn pn_hal_panel_sample(p: *mut PnHalPanel, t: u64) -> i32 
     }
     if k < 1 || absdiff_impl(d, k.saturating_mul(ref_ns)) > ref_ns / 16 {
         p.bad = p.bad.saturating_add(1);
-        if p.bad < PN_HAL_PANEL_BAD {
+        if p.bad < PN_PANEL_BAD {
             return 0;
         }
         let had = p.period != 0;
@@ -232,18 +232,18 @@ pub unsafe extern "C" fn pn_hal_panel_sample(p: *mut PnHalPanel, t: u64) -> i32 
     p.bad = 0;
     p.last = t;
     p.n = p.n.saturating_add(k as u32);
-    if p.n < PN_HAL_PANEL_FIRST {
+    if p.n < PN_PANEL_FIRST {
         return 0;
     }
     let est = (t - p.t0) / u64::from(p.n);
-    if !(PN_HAL_PANEL_MIN_NS..=PN_HAL_PANEL_MAX_NS).contains(&est) {
+    if !(PN_PANEL_MIN_NS..=PN_PANEL_MAX_NS).contains(&est) {
         reset_impl(p, t);
         return 0;
     }
     if p.blocks == 0 {
         p.period = est;
     }
-    if p.n < PN_HAL_PANEL_BLOCK {
+    if p.n < PN_PANEL_BLOCK {
         return 0;
     }
     if p.blocks != 0 && u128::from(absdiff_impl(est, p.period)) * 200 > u128::from(p.period) {
@@ -263,14 +263,14 @@ pub unsafe extern "C" fn pn_hal_panel_sample(p: *mut PnHalPanel, t: u64) -> i32 
 /// Fit `period_ns` to the nearest whole number of `panel_ns` refreshes when within 2%,
 /// otherwise return `period_ns` unchanged.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_panel_fit(period_ns: u64, panel_ns: u64) -> u64 {
+pub extern "C" fn pn_sched_panel_fit(period_ns: u64, panel_ns: u64) -> u64 {
     fit_impl(period_ns, panel_ns)
 }
 
-/// Return the pacing clock period in ns: whole panel refreshes via [`pn_hal_panel_fit`]
+/// Return the pacing clock period in ns: whole panel refreshes via [`pn_sched_panel_fit`]
 /// when `panel_ns != 0`, `on != 0`, and `local_play == 0`; otherwise `period_ns`.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_panel_tick(
+pub extern "C" fn pn_sched_panel_tick(
     period_ns: u64,
     panel_ns: u64,
     on: i32,
@@ -285,13 +285,13 @@ pub extern "C" fn pn_hal_panel_tick(
 
 /// Return the grid point `anchor + i * r` nearest to `t` (returns `anchor` when `r == 0`).
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_panel_near(anchor: u64, r: u64, t: u64) -> u64 {
+pub extern "C" fn pn_sched_panel_near(anchor: u64, r: u64, t: u64) -> u64 {
     near_impl(anchor, r, t)
 }
 
 /// Return the first grid point `anchor + i * r` at or after `t` (returns `anchor` when `r == 0`).
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_panel_up(anchor: u64, r: u64, t: u64) -> u64 {
+pub extern "C" fn pn_sched_panel_up(anchor: u64, r: u64, t: u64) -> u64 {
     up_impl(anchor, r, t)
 }
 
@@ -303,7 +303,7 @@ pub extern "C" fn pn_hal_panel_up(anchor: u64, r: u64, t: u64) -> u64 {
 /// `iv_ms` must be null or point to `n` readable `f64`s; `out` must be null or point to 6 writable
 /// `u32`s.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_panel_spread(
+pub unsafe extern "C" fn pn_sched_panel_spread(
     iv_ms: *const f64,
     n: u32,
     refresh_ms: f64,
@@ -337,7 +337,7 @@ pub unsafe extern "C" fn pn_hal_panel_spread(
 /// When the game runs at its cap (`period * lim < 1.05`) and the cap's period is not
 /// within 0.02 refresh of a whole number of refreshes, votes `1.0 / 120.0` (120 Hz).
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_panel_cap_vote(period: f64, lim: i32, refresh_ns: u64) -> f64 {
+pub extern "C" fn pn_sched_panel_cap_vote(period: f64, lim: i32, refresh_ns: u64) -> f64 {
     if lim <= 0 || refresh_ns == 0 || period * f64::from(lim) >= 1.05 {
         return period;
     }
@@ -353,7 +353,7 @@ pub extern "C" fn pn_hal_panel_cap_vote(period: f64, lim: i32, refresh_ns: u64) 
 /// Return how many refreshes `period_ns` holds an image when within 0.15 refresh of a
 /// whole number in `1..=64`, or `0` otherwise.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_panel_hold(period_ns: u64, r: u64) -> u32 {
+pub extern "C" fn pn_sched_panel_hold(period_ns: u64, r: u64) -> u32 {
     hold_impl(period_ns, r)
 }
 
@@ -365,11 +365,11 @@ pub extern "C" fn pn_hal_panel_hold(period_ns: u64, r: u64) -> u32 {
 /// is `0`, or `g` is null.
 ///
 /// # Safety
-/// `g` must be null or point to a valid, writable [`PnHalPanelGrid`].
+/// `g` must be null or point to a valid, writable [`PnPanelGrid`].
 /// `late` must be null or point to a valid, writable `i32`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_panel_grid_next_deadline(
-    g: *mut PnHalPanelGrid,
+pub unsafe extern "C" fn pn_sched_panel_grid_next_deadline(
+    g: *mut PnPanelGrid,
     anchor: u64,
     r: u64,
     period_ns: u64,
@@ -418,17 +418,17 @@ pub unsafe extern "C" fn pn_hal_panel_grid_next_deadline(
 /// (`deadline_ns = 0`).
 ///
 /// # Safety
-/// `g` must be null or point to a valid, writable [`PnHalPanelGrid`].
+/// `g` must be null or point to a valid, writable [`PnPanelGrid`].
 /// `late` must be null or point to a valid, writable `i32`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_panel_grid_next(
-    g: *mut PnHalPanelGrid,
+pub unsafe extern "C" fn pn_sched_panel_grid_next(
+    g: *mut PnPanelGrid,
     anchor: u64,
     r: u64,
     period_ns: u64,
     now: u64,
     late: *mut i32,
 ) -> u64 {
-    // SAFETY: preconditions match `pn_hal_panel_grid_next_deadline`.
-    unsafe { pn_hal_panel_grid_next_deadline(g, anchor, r, period_ns, now, 0, late) }
+    // SAFETY: preconditions match `pn_sched_panel_grid_next_deadline`.
+    unsafe { pn_sched_panel_grid_next_deadline(g, anchor, r, period_ns, now, 0, late) }
 }

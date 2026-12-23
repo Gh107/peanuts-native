@@ -6,7 +6,8 @@
 // The decisions behind the runtime's threads and clocks. Mirrored from inline C: the audio
 // renderer's update and catch-up rule and its update boost (engine/host/hle_audren.c) and the stall
 // watchdog's look and episode rule (engine/gfx/vk_android/vka_dev.c). Moved from C: a present's slot,
-// the frame step in whole vsyncs and what GPU timestamps hold. New, with no C counterpart
+// the frame step in whole vsyncs, what GPU timestamps hold, the pace line, the panel's refresh grid,
+// the acquire and wait policy of a present and the GPU clock floor's beat. New, with no C counterpart
 // yet: the output's block queue depth (engine/host/hle_audio.c keeps a fixed one) and underrun
 // concealment (hle_audio.c zero-fills). The C side keeps the threads, locks, waits and calls, and
 // asks here: first as a shadow next to its own decisions, compared, then in their place.
@@ -16,7 +17,10 @@ pub mod conceal;
 pub mod frame_step;
 pub mod gpu_floor;
 pub mod gpu_timestamps;
+pub mod pace;
+pub mod panel;
 pub mod present;
+pub mod present_policy;
 pub mod watchdog;
 
 pub use audio::{
@@ -42,17 +46,36 @@ pub use frame_step::{
 pub use gpu_floor::{
     PnGpuFloorBackend, PnGpuFloorConfig, PnGpuFloorController, PnGpuFloorDecision,
     PnGpuFloorSample, PnGpuFloorStats, adjust_span_for_order_wait, clamp_floor_pct,
-    clamp_period_with_cap, p90_ms_from_ns, pn_sched_gpu_floor_clamp_period,
-    pn_sched_gpu_floor_init, pn_sched_gpu_floor_p90_ms, pn_sched_gpu_floor_step,
-    pn_sched_gpu_floor_take_stats, pn_sched_gpu_floor_trimmed_present_avg_ms,
-    trimmed_present_avg_ms,
+    clamp_period_with_cap, p90_ms_from_ns, pn_sched_gpu_floor_beat,
+    pn_sched_gpu_floor_clamp_period, pn_sched_gpu_floor_init, pn_sched_gpu_floor_p90_ms,
+    pn_sched_gpu_floor_step, pn_sched_gpu_floor_take_stats,
+    pn_sched_gpu_floor_trimmed_present_avg_ms, trimmed_present_avg_ms,
 };
 pub use gpu_timestamps::{
     PN_GPU_TS_PROFILE_SEGMENT, PN_GPU_TS_PROFILE_SUBMISSION, PnGpuTsMode,
     pn_sched_gpu_ticks_from_ns, pn_sched_gpu_ticks_to_ns, pn_sched_gpu_ts_mode,
     pn_sched_report_value_ts,
 };
+pub use pace::{
+    PN_PACE_MAX_ITV, PN_PACE_N, PnPace, PnPaceThr, pn_sched_pace_frame, pn_sched_pace_gpu_sample,
+    pn_sched_pace_interval, pn_sched_pace_intervals, pn_sched_pace_pct, pn_sched_pace_reset,
+    pn_sched_pace_schedstat, pn_sched_pace_status, pn_sched_pace_thr_delta, pn_sched_pace_us,
+};
+pub use panel::{
+    PN_PANEL_BAD, PN_PANEL_BLOCK, PN_PANEL_FIRST, PN_PANEL_GAP, PN_PANEL_MAX_NS, PN_PANEL_MIN_NS,
+    PnPanel, PnPanelGrid, pn_sched_panel_absdiff, pn_sched_panel_cap_vote, pn_sched_panel_fit,
+    pn_sched_panel_grid_next, pn_sched_panel_grid_next_deadline, pn_sched_panel_hold,
+    pn_sched_panel_near, pn_sched_panel_reset, pn_sched_panel_same_mode, pn_sched_panel_sample,
+    pn_sched_panel_seed, pn_sched_panel_spread, pn_sched_panel_tick, pn_sched_panel_up,
+};
 pub use present::{PnPresentPace, pn_sched_present_pace, present_pace};
+pub use present_policy::{
+    PN_ACQ_FENCE_NONE, PN_ACQ_FENCE_RESET, PN_ACQ_FENCE_TAKE, PN_ACQ_TIMEOUTS,
+    PN_VK_PRESENT_MODE_FIFO_KHR, PN_VK_PRESENT_MODE_MAILBOX_KHR, pn_sched_acq_fence_use,
+    pn_sched_acq_timeout, pn_sched_acq_took, pn_sched_acq_wait_note, pn_sched_acq_wait_step,
+    pn_sched_acq_wait_text, pn_sched_fit_rect, pn_sched_fit_size, pn_sched_fit_width,
+    pn_sched_pick_present_mode, pn_sched_present_prewait,
+};
 pub use watchdog::{
     PN_WATCHDOG_DEFAULT_PERIOD_MS, PN_WATCHDOG_FAST_SLICE_MS, PN_WATCHDOG_IDLE_SLICE_MS,
     PnWatchdog, PnWatchdogAction, PnWatchdogInput, pn_sched_watchdog_look,

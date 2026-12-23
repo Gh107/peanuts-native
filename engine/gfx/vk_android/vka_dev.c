@@ -5,7 +5,6 @@
 #include <sys/mman.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <time.h>
 #include "vka_fd_alias.h"
 #include "../../peanuts/peanuts_memory_probe.h"   // guest-buffer remap probe (#47)
@@ -15,6 +14,7 @@
 #include "vka_hal.h"
 #include "../../include/pn_memory.h"   // the upload batches' staging cap under the HAL's advice (pn_mem_up_cap, crates/rt-memory trim.rs)
 #include "../../include/pn_scheduler.h"
+#include "../../include/pn_vk_backend.h"   // the ring of timeline values the host signals (tlsig.rs)
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 static inline const struct PnEngineConfig *dev_rt_cfg_ensure(void) {
@@ -822,8 +822,8 @@ int vka_ok(void) { return __atomic_load_n(&g_state, __ATOMIC_ACQUIRE) > 0; }
 // generation's copies may be. Chosen at device creation from what the driver does, not its name: one submission waits for an event the host sets 20 ms later, and a
 // vkGetFenceStatus that returns only after it marks the driver. DM_VK_TL_HOST (restart only): 1 on, 0 off; unset: as the probe says. The sparse timeline (vka_sparse.c)
 // is still signalled by the GPU
-static PnHalTlsigRing g_tls; static pthread_mutex_t g_tlsmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_tlscv = PTHREAD_COND_INITIALIZER, g_tlsfcv = PTHREAD_COND_INITIALIZER;
-static VkFence g_tlsfree[PN_HAL_TLSIG_N + 8]; static int g_ntlsfree;   // reset fences ready for use (every fence handed out is in the ring or about to be)
+static PnVkbTlsigRing g_tls; static pthread_mutex_t g_tlsmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_tlscv = PTHREAD_COND_INITIALIZER, g_tlsfcv = PTHREAD_COND_INITIALIZER;
+static VkFence g_tlsfree[PN_VKB_TLSIG_N + 8]; static int g_ntlsfree;   // reset fences ready for use (every fence handed out is in the ring or about to be)
 static VkEvent g_tlpe;
 static void *tl_probe_set(void *a) { (void)a; struct timespec t = {0, 20000000}; nanosleep(&t, NULL); vk.vkSetEvent(V.dev, g_tlpe); return NULL; }
 // 1 = a zero-timeout vkGetFenceStatus waited for the GPU (ms: how long it took)
@@ -860,12 +860,12 @@ out:
 static void *tls_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-tlsig"); vka_fp_host("vk-tlsig"); void vka_perf_thread(int nice); vka_perf_thread(-8);
     for (;;) {
-        PnHalTlsigEnt e;
-        pthread_mutex_lock(&g_tlsmu); while (!pn_hal_tlsig_pop(&g_tls, &e)) pthread_cond_wait(&g_tlscv, &g_tlsmu); pthread_mutex_unlock(&g_tlsmu);
+        PnVkbTlsigEnt e;
+        pthread_mutex_lock(&g_tlsmu); while (!pn_vkb_tlsig_pop(&g_tls, &e)) pthread_cond_wait(&g_tlscv, &g_tlsmu); pthread_mutex_unlock(&g_tlsmu);
         VkFence f = (VkFence)e.fence; VkResult r;
         while ((r = vk.vkWaitForFences(V.dev, 1, &f, VK_TRUE, 500000000ull)) == VK_TIMEOUT && !vka_hung()) {}   // (a GPU that stops is found by the completion thread)
         if (r) { if (r != VK_TIMEOUT) VRED_ONCE("timeline signal thread: vkWaitForFences %d: the value is not signalled", r); continue; }   // (the fence is not reused)
-        pthread_mutex_lock(&g_tlsmu); int go = pn_hal_tlsig_take(&g_tls, e.sem, e.v); pthread_mutex_unlock(&g_tlsmu);
+        pthread_mutex_lock(&g_tlsmu); int go = pn_vkb_tlsig_take(&g_tls, e.sem, e.v); pthread_mutex_unlock(&g_tlsmu);
         if (go) { VkSemaphoreSignalInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO, .semaphore = (VkSemaphore)e.sem, .value = e.v};
                   VkResult sr = vk.vkSignalSemaphore(V.dev, &si); if (sr) VRED_ONCE("timeline signal thread: vkSignalSemaphore of %llu: %d", (unsigned long long)e.v, sr); }
         vk.vkResetFences(V.dev, 1, &f);
@@ -900,7 +900,7 @@ static void tl_host_init(void) {
 // the ring is full
 static VkFence tls_fence(void) {
     pthread_mutex_lock(&g_tlsmu);
-    while (pn_hal_tlsig_full(&g_tls)) pthread_cond_wait(&g_tlsfcv, &g_tlsmu);
+    while (pn_vkb_tlsig_full(&g_tls)) pthread_cond_wait(&g_tlsfcv, &g_tlsmu);
     VkFence f = g_ntlsfree ? g_tlsfree[--g_ntlsfree] : VK_NULL_HANDLE;
     pthread_mutex_unlock(&g_tlsmu);
     if (!f) { VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; if (vk.vkCreateFence(V.dev, &fi, NULL, &f)) { VRED_ONCE("timeline signal fence not made: the GPU signals that value"); f = VK_NULL_HANDLE; } }
@@ -909,7 +909,7 @@ static VkFence tls_fence(void) {
 // After the submission with fence f (under V.qmu, so the ring is in queue order): r its result
 static void tls_queued(VkSemaphore s, uint64_t v, VkFence f, VkResult r) {
     pthread_mutex_lock(&g_tlsmu);
-    if (!r && pn_hal_tlsig_push(&g_tls, (void *)s, v, (void *)f)) pthread_cond_signal(&g_tlscv);
+    if (!r && pn_vkb_tlsig_push(&g_tls, (void *)s, v, (void *)f)) pthread_cond_signal(&g_tlscv);
     else if (g_ntlsfree < (int)(sizeof g_tlsfree / sizeof *g_tlsfree)) g_tlsfree[g_ntlsfree++] = f;   // (not submitted: still unsignalled. The ring has room: tls_fence waited for it)
     pthread_mutex_unlock(&g_tlsmu);
 }
@@ -917,7 +917,7 @@ static void tls_queued(VkSemaphore s, uint64_t v, VkFence f, VkResult r) {
 // higher value was signalled already (a timeline's values must increase)
 VkResult vka_host_signal(VkSemaphore s, uint64_t v) {
     if (vka_hung()) return VK_ERROR_DEVICE_LOST;   // (Turnip's vkSignalSemaphore on a lost device faults: vka_device_lost)
-    if (V.tl_host) { pthread_mutex_lock(&g_tlsmu); int go = pn_hal_tlsig_take(&g_tls, (void *)s, v); pthread_mutex_unlock(&g_tlsmu); if (!go) return VK_SUCCESS; }
+    if (V.tl_host) { pthread_mutex_lock(&g_tlsmu); int go = pn_vkb_tlsig_take(&g_tls, (void *)s, v); pthread_mutex_unlock(&g_tlsmu); if (!go) return VK_SUCCESS; }
     VkSemaphoreSignalInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO, .semaphore = s, .value = v};
     return vk.vkSignalSemaphore(V.dev, &si);
 }
@@ -2044,7 +2044,7 @@ static void floor_set_(int s, int tail, int again) {   // again: send it even if
 // completion, so the two always pair: before 2026-11-03 every completed submission with draws took one off, also those committed before a live switch to mode 2 or whose
 // end failed, and the floor could drop with a counted submission still on the GPU
 // DM_VK_GPU_FLOOR_AUTO's default is 1 on "highest only" kernels (8 Gen 2 / 8 Gen 3 with Turnip, g_kg_host), where the fixed floor is the highest clock in
-// every scene (the beat, rt-gpu-hal floor_beat.rs) and phones ran warmer from 0.1.8 (#606); 0 elsewhere as before
+// every scene (the beat, rt-scheduler gpu_floor/beat.rs) and phones ran warmer from 0.1.8 (#606); 0 elsewhere as before
 static int floor_mode(void) {
     if (!V.perf_hint && !g_kg_n) return -1;
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
@@ -2106,7 +2106,7 @@ void vka_gpu_floor(void) {
             int beat_on = vka_rt_config_gpu_floor_beat_default();
             uint32_t beat_ms = 8;
 #endif
-            if (beat_on) pn_hal_gpu_floor_beat(s, beat_ms, beat_raw > 0);   // PEANUTS: the floor reaches the clock on "highest only" kernels (rt-gpu-hal floor_beat.rs)
+            if (beat_on) pn_sched_gpu_floor_beat(s, beat_ms, beat_raw > 0);   // PEANUTS: the floor reaches the clock on "highest only" kernels (rt-scheduler gpu_floor/beat.rs)
         }
     }
 }

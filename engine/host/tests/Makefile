@@ -610,8 +610,8 @@ $(B)/t_android_mavc: $(MAVC_DEPS) | $(B)
 .PHONY: android-mavc
 android-mavc: $(B)/t_android_mavc
 	$(B)/t_android_mavc $(QUIET)
-$(B)/t_android_input: t_android_input.c ../android/input_map.c ../android/input_map.h ../../include/pn_gpu_hal.h $(RT_LIB) ../motion_fusion.h ../dm_input.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_input.c $(call RT_LINK,gpu_hal)
+$(B)/t_android_input: t_android_input.c ../android/input_map.c ../android/input_map.h ../../include/pn_scheduler.h $(RT_LIB) ../motion_fusion.h ../dm_input.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_input.c $(call RT_LINK,scheduler)
 # The Android Vulkan replay's shader library reader and binding walker (rt-pso, vka_bind.c) with the vendored zstd decoder, the older ABIs it plays (vka_abi_compat.h) and the write log's formats (vka_gml.h); DM_VK_SHLIB=<dmsh_vk.lib> adds the real library
 VKA = ../../gfx/vk_android
 $(B)/zstddeclib.o: ../../../third_party/zstd/zstddeclib.c | $(B)
@@ -681,9 +681,9 @@ run: $(B)/t_nvn_levelof
 $(B)/t_android_wbfollow: t_android_wbfollow.c ../../include/pn_texture.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_wbfollow.c $(call RT_LINK,texture)
 run: $(B)/t_android_wbfollow
-# Swapchain acquires that time out one after another make a new swapchain (rt-gpu-hal/src/present_policy.rs; vka_present.c present_one)
-$(B)/t_android_acqwait: t_android_acqwait.c ../../include/pn_gpu_hal.h $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_acqwait.c $(call RT_LINK,gpu_hal)
+# Swapchain acquires that time out one after another make a new swapchain (rt-scheduler/src/present_policy.rs; vka_present.c present_one)
+$(B)/t_android_acqwait: t_android_acqwait.c ../../include/pn_scheduler.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_acqwait.c $(call RT_LINK,scheduler)
 run: $(B)/t_android_acqwait
 # The fence an image or view retired during recording waits for: the recording submission's, not the one before (rt-rendergraph; vka_ndsr.c, vka_fsr3.c, vka_dlss.c, vka_tbuf.c)
 $(B)/t_android_retire: t_android_retire.c ../../include/pn_rendergraph.h $(RT_LIB) | $(B)
@@ -799,11 +799,11 @@ $(B)/t_android_fgpace: t_android_fgpace.c ../../include/pn_framegen.h $(RT_LIB) 
 .PHONY: android-fgpace
 android-fgpace: $(B)/t_android_fgpace
 	$(B)/t_android_fgpace
-# the panel's refresh grid (crates/rt-gpu-hal/src/panel.rs): the period estimate from actual present times, a pacing period as whole refreshes, the chain of desired
+# the panel's refresh grid (crates/rt-scheduler/src/panel.rs): the period estimate from actual present times, a pacing period as whole refreshes, the chain of desired
 # present times (DM_VK_PACE_PANEL, DM_VK_PRESENT_GRID). Built with run; android-panel builds and runs it
 run: $(B)/t_android_panel
-$(B)/t_android_panel: t_android_panel.c ../../include/pn_gpu_hal.h $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_panel.c $(call RT_LINK,gpu_hal)
+$(B)/t_android_panel: t_android_panel.c ../../include/pn_scheduler.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_panel.c $(call RT_LINK,scheduler)
 .PHONY: android-panel
 android-panel: $(B)/t_android_panel
 	$(B)/t_android_panel
@@ -891,9 +891,9 @@ $(B)/t_android_ovl: t_android_ovl.c $(VKA)/vka_ovl.h | $(B)
 # Raw global memory's pool table: the lookup hints and the sink (vka_gmem.h; vka_draw.c gmem_map, vka_mem.c vka_mem_sink)
 $(B)/t_android_gmem: t_android_gmem.c $(VKA)/vka_gmem.h ../../gfx/nvn/dmsh_abi.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_gmem.c
-# The pace line's parts (crates/rt-gpu-hal/src/pace.rs)
-$(B)/t_android_pace: t_android_pace.c ../../include/pn_gpu_hal.h $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_pace.c $(call RT_LINK,gpu_hal) -lm
+# The pace line's parts (crates/rt-scheduler/src/pace.rs)
+$(B)/t_android_pace: t_android_pace.c ../../include/pn_scheduler.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_pace.c $(call RT_LINK,scheduler) -lm
 # The skipped-work warning's window logic (vka_skipwarn.h)
 $(B)/t_android_skipwarn: t_android_skipwarn.c $(VKA)/vka_skipwarn.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_skipwarn.c
@@ -918,9 +918,9 @@ $(B)/t_android_poolslot: t_android_poolslot.c $(VKA)/vka_poolslot.h | $(B)
 # mesh_prepass_cut's depth-image rule on the Android replay (engine/gfx/vk_android/vka_prepass.h): by the depth target's shape, a shadow image not cut
 $(B)/t_android_prepass: t_android_prepass.c $(VKA)/vka_prepass.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_prepass.c
-# Host-signalled timelines on the Android replay (crates/rt-gpu-hal/src/tlsig.rs): queue order, the ring's bound, strictly increasing signals per timeline
-$(B)/t_android_tlsig: t_android_tlsig.c ../../include/pn_gpu_hal.h $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_tlsig.c $(call RT_LINK,gpu_hal)
+# Host-signalled timelines on the Android replay (crates/rt-vk-backend/src/tlsig.rs): queue order, the ring's bound, strictly increasing signals per timeline
+$(B)/t_android_tlsig: t_android_tlsig.c ../../include/pn_vk_backend.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_tlsig.c $(call RT_LINK,vk_backend)
 $(B)/t_android_compwake: t_android_compwake.c $(VKA)/vka_compwake.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_compwake.c -lpthread
 

@@ -7,23 +7,23 @@ use std::ffi::CStr;
 use std::os::raw::c_char;
 
 /// Maximum tracked present interval in 60 Hz vsync units (`1..=6`; `0` = other).
-pub const PN_HAL_PACE_MAX_ITV: usize = 6;
+pub const PN_PACE_MAX_ITV: usize = 6;
 
 /// Maximum number of GPU and span samples buffered per pace window.
-pub const PN_HAL_PACE_N: usize = 1024;
+pub const PN_PACE_N: usize = 1024;
 
 /// Per-window accumulator for frame present intervals and GPU timing samples.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PnHalPace {
+pub struct PnPace {
     /// Window start timestamp in nanoseconds (`0` = not started).
     pub t0: u64,
     /// Frame counts at each present interval in 60 Hz vsyncs (`[0]` = other).
     pub itv: [u32; 7],
     /// Recorded GPU busy times in microseconds.
-    pub gpu_us: [u32; PN_HAL_PACE_N],
+    pub gpu_us: [u32; PN_PACE_N],
     /// Recorded frame span times (recording start to GPU end) in microseconds.
-    pub span_us: [u32; PN_HAL_PACE_N],
+    pub span_us: [u32; PN_PACE_N],
     /// Number of valid entries in `gpu_us`.
     pub ng: i32,
     /// Number of valid entries in `span_us`.
@@ -38,15 +38,15 @@ pub struct PnHalPace {
     pub cpu0: u64,
 }
 
-const _: () = assert!(PN_HAL_PACE_MAX_ITV + 1 == 7);
+const _: () = assert!(PN_PACE_MAX_ITV + 1 == 7);
 
-impl Default for PnHalPace {
+impl Default for PnPace {
     fn default() -> Self {
         Self {
             t0: 0,
-            itv: [0; PN_HAL_PACE_MAX_ITV + 1],
-            gpu_us: [0; PN_HAL_PACE_N],
-            span_us: [0; PN_HAL_PACE_N],
+            itv: [0; PN_PACE_MAX_ITV + 1],
+            gpu_us: [0; PN_PACE_N],
+            span_us: [0; PN_PACE_N],
             ng: 0,
             ns: 0,
             f0: 0,
@@ -60,7 +60,7 @@ impl Default for PnHalPace {
 /// Thread scheduling counters parsed from `/proc/<pid>/task/<tid>/{schedstat,status}`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PnHalPaceThr {
+pub struct PnPaceThr {
     /// Time spent running on a CPU core (ns).
     pub run_ns: u64,
     /// Time spent runnable, waiting for a core (ns).
@@ -72,11 +72,11 @@ pub struct PnHalPaceThr {
 }
 
 fn interval_impl(period_s: f64) -> i32 {
-    if !(period_s > 0.004 && period_s < (PN_HAL_PACE_MAX_ITV as f64 + 0.5) / 60.0) {
+    if !(period_s > 0.004 && period_s < (PN_PACE_MAX_ITV as f64 + 0.5) / 60.0) {
         return 0;
     }
     let k = (period_s * 60.0).round() as i64;
-    if (1..=PN_HAL_PACE_MAX_ITV as i64).contains(&k) {
+    if (1..=PN_PACE_MAX_ITV as i64).contains(&k) {
         k as i32
     } else {
         0
@@ -126,19 +126,19 @@ pub(crate) fn write_cstr_trunc(dst: &mut [u8], text: &str) {
     dst[n] = 0;
 }
 
-/// Convert a present period (seconds) to a 60 Hz vsync interval (`1..=PN_HAL_PACE_MAX_ITV`),
+/// Convert a present period (seconds) to a 60 Hz vsync interval (`1..=PN_PACE_MAX_ITV`),
 /// or `0` when out of range or NaN.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_pace_interval(period_s: f64) -> i32 {
+pub extern "C" fn pn_sched_pace_interval(period_s: f64) -> i32 {
     interval_impl(period_s)
 }
 
 /// Record one presented frame's period into `p->itv`.
 ///
 /// # Safety
-/// `p` must be null or point to a valid, writable [`PnHalPace`].
+/// `p` must be null or point to a valid, writable [`PnPace`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_pace_frame(p: *mut PnHalPace, period_s: f64) {
+pub unsafe extern "C" fn pn_sched_pace_frame(p: *mut PnPace, period_s: f64) {
     if p.is_null() {
         return;
     }
@@ -150,27 +150,27 @@ pub unsafe extern "C" fn pn_hal_pace_frame(p: *mut PnHalPace, period_s: f64) {
 
 /// Convert a duration in milliseconds to whole microseconds, clamped to `0..=1_000_000_000`.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_pace_us(ms: f64) -> u32 {
+pub extern "C" fn pn_sched_pace_us(ms: f64) -> u32 {
     us_impl(ms)
 }
 
 /// Record a frame's GPU busy time and span time (ms). Values `<= 0` or NaN are ignored,
-/// and each buffer stops recording once it reaches [`PN_HAL_PACE_N`].
+/// and each buffer stops recording once it reaches [`PN_PACE_N`].
 ///
 /// # Safety
-/// `p` must be null or point to a valid, writable [`PnHalPace`].
+/// `p` must be null or point to a valid, writable [`PnPace`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_pace_gpu_sample(p: *mut PnHalPace, gpu_ms: f64, span_ms: f64) {
+pub unsafe extern "C" fn pn_sched_pace_gpu_sample(p: *mut PnPace, gpu_ms: f64, span_ms: f64) {
     if p.is_null() {
         return;
     }
     // SAFETY: caller guarantees `p` is valid and writable when non-null.
     let pace = unsafe { &mut *p };
-    if gpu_ms > 0.0 && pace.ng >= 0 && (pace.ng as usize) < PN_HAL_PACE_N {
+    if gpu_ms > 0.0 && pace.ng >= 0 && (pace.ng as usize) < PN_PACE_N {
         pace.gpu_us[pace.ng as usize] = us_impl(gpu_ms);
         pace.ng += 1;
     }
-    if span_ms > 0.0 && pace.ns >= 0 && (pace.ns as usize) < PN_HAL_PACE_N {
+    if span_ms > 0.0 && pace.ns >= 0 && (pace.ns as usize) < PN_PACE_N {
         pace.span_us[pace.ns as usize] = us_impl(span_ms);
         pace.ns += 1;
     }
@@ -182,7 +182,7 @@ pub unsafe extern "C" fn pn_hal_pace_gpu_sample(p: *mut PnHalPace, gpu_ms: f64, 
 /// # Safety
 /// When `v` is non-null and `n > 0`, `v` must point to at least `n` initialized, writable `u32` values.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_pace_pct(v: *mut u32, n: i32, pct: i32) -> f64 {
+pub unsafe extern "C" fn pn_sched_pace_pct(v: *mut u32, n: i32, pct: i32) -> f64 {
     if v.is_null() || n <= 0 {
         return -1.0;
     }
@@ -205,10 +205,10 @@ pub unsafe extern "C" fn pn_hal_pace_pct(v: *mut u32, n: i32, pct: i32) -> f64 {
 /// Output is always NUL-terminated when `b` is non-null and `n > 0`.
 ///
 /// # Safety
-/// `p` must be null or point to a valid [`PnHalPace`].
+/// `p` must be null or point to a valid [`PnPace`].
 /// When `b` is non-null and `n > 0`, `b` must point to `n` writable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_pace_intervals(p: *const PnHalPace, b: *mut c_char, n: usize) {
+pub unsafe extern "C" fn pn_sched_pace_intervals(p: *const PnPace, b: *mut c_char, n: usize) {
     if b.is_null() || n == 0 {
         return;
     }
@@ -226,8 +226,8 @@ pub unsafe extern "C" fn pn_hal_pace_intervals(p: *const PnHalPace, b: *mut c_ch
         return;
     }
     let mut out = String::new();
-    for i in 1..=(PN_HAL_PACE_MAX_ITV + 1) {
-        let k = if i <= PN_HAL_PACE_MAX_ITV { i } else { 0 };
+    for i in 1..=(PN_PACE_MAX_ITV + 1) {
+        let k = if i <= PN_PACE_MAX_ITV { i } else { 0 };
         let count = pace.itv[k];
         if count == 0 {
             continue;
@@ -253,9 +253,9 @@ pub unsafe extern "C" fn pn_hal_pace_intervals(p: *const PnHalPace, b: *mut c_ch
 ///
 /// # Safety
 /// `t` must be null or a valid NUL-terminated C string.
-/// `o` must be null or point to a valid, writable [`PnHalPaceThr`].
+/// `o` must be null or point to a valid, writable [`PnPaceThr`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_pace_schedstat(t: *const c_char, o: *mut PnHalPaceThr) -> i32 {
+pub unsafe extern "C" fn pn_sched_pace_schedstat(t: *const c_char, o: *mut PnPaceThr) -> i32 {
     if t.is_null() || o.is_null() {
         return 0;
     }
@@ -280,9 +280,9 @@ pub unsafe extern "C" fn pn_hal_pace_schedstat(t: *const c_char, o: *mut PnHalPa
 ///
 /// # Safety
 /// `t` must be null or a valid NUL-terminated C string.
-/// `o` must be null or point to a valid, writable [`PnHalPaceThr`].
+/// `o` must be null or point to a valid, writable [`PnPaceThr`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_pace_status(t: *const c_char, o: *mut PnHalPaceThr) -> i32 {
+pub unsafe extern "C" fn pn_sched_pace_status(t: *const c_char, o: *mut PnPaceThr) -> i32 {
     const VOL_KEY: &[u8] = b"\nvoluntary_ctxt_switches:";
     const INVOL_KEY: &[u8] = b"nonvoluntary_ctxt_switches:";
     if t.is_null() || o.is_null() {
@@ -313,18 +313,18 @@ pub unsafe extern "C" fn pn_hal_pace_status(t: *const c_char, o: *mut PnHalPaceT
 /// Returns zeros if either pointer is null.
 ///
 /// # Safety
-/// `a` and `b` must each be null or point to a valid [`PnHalPaceThr`].
+/// `a` and `b` must each be null or point to a valid [`PnPaceThr`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_pace_thr_delta(
-    a: *const PnHalPaceThr,
-    b: *const PnHalPaceThr,
-) -> PnHalPaceThr {
+pub unsafe extern "C" fn pn_sched_pace_thr_delta(
+    a: *const PnPaceThr,
+    b: *const PnPaceThr,
+) -> PnPaceThr {
     if a.is_null() || b.is_null() {
-        return PnHalPaceThr::default();
+        return PnPaceThr::default();
     }
     // SAFETY: caller guarantees `a` and `b` are valid when non-null.
     let (prev, curr) = unsafe { (&*a, &*b) };
-    PnHalPaceThr {
+    PnPaceThr {
         run_ns: curr.run_ns.saturating_sub(prev.run_ns),
         wait_ns: curr.wait_ns.saturating_sub(prev.wait_ns),
         vol: curr.vol.saturating_sub(prev.vol),
@@ -335,10 +335,10 @@ pub unsafe extern "C" fn pn_hal_pace_thr_delta(
 /// Reset `p` to start the next pace window with the given baseline counters.
 ///
 /// # Safety
-/// `p` must be null or point to a valid, writable [`PnHalPace`].
+/// `p` must be null or point to a valid, writable [`PnPace`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_pace_reset(
-    p: *mut PnHalPace,
+pub unsafe extern "C" fn pn_sched_pace_reset(
+    p: *mut PnPace,
     now: u64,
     f: u64,
     draws: u64,
@@ -350,7 +350,7 @@ pub unsafe extern "C" fn pn_hal_pace_reset(
     }
     // SAFETY: caller guarantees `p` is valid and writable when non-null.
     let pace = unsafe { &mut *p };
-    pace.itv = [0; PN_HAL_PACE_MAX_ITV + 1];
+    pace.itv = [0; PN_PACE_MAX_ITV + 1];
     pace.ng = 0;
     pace.ns = 0;
     pace.t0 = now;

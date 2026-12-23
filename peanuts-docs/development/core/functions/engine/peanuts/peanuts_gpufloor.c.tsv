@@ -1,6 +1,6 @@
 kind	name	function	commit	fate	where	test	why
 function	env_int			gone			replaced by the live switches vka_dev.c vka_gpu_floor passes
-function	ioc			moved	crates/rt-gpu-hal/src/floor_beat.rs::ioctl	crates/rt-gpu-hal/src/floor_beat.rs::interval_and_refusals	Android only; the same request numbers, asserted at compile time.
+function	ioc			moved	crates/rt-scheduler/src/gpu_floor/beat.rs::ioctl	crates/rt-scheduler/src/gpu_floor/beat.rs::interval_and_refusals	Android only; the same request numbers, asserted at compile time.
 function	mono_ns			gone			replaced by std::time::Instant
-function	peanuts_gpu_floor_beat			moved	crates/rt-gpu-hal/src/floor_beat.rs::pn_hal_gpu_floor_beat	crates/rt-gpu-hal/src/floor_beat.rs::interval_and_refusals	
-function	setup			moved	crates/rt-gpu-hal/src/floor_beat.rs::try_open	crates/rt-gpu-hal/src/floor_beat.rs::accepted_beats_go_on_and_a_failed_open_does_not_retry	Android only.
+function	peanuts_gpu_floor_beat			moved	crates/rt-scheduler/src/gpu_floor/beat.rs::pn_sched_gpu_floor_beat	crates/rt-scheduler/src/gpu_floor/beat.rs::interval_and_refusals	
+function	setup			moved	crates/rt-scheduler/src/gpu_floor/beat.rs::try_open	crates/rt-scheduler/src/gpu_floor/beat.rs::accepted_beats_go_on_and_a_failed_open_does_not_retry	Android only.
