@@ -5,6 +5,7 @@
 
 use crate::pace::write_cstr_trunc;
 use std::ffi::c_char;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Consecutive `VK_TIMEOUT` acquire results before recreating the swapchain.
@@ -177,6 +178,83 @@ pub unsafe extern "C" fn pn_sched_acq_wait_text(b: *mut c_char, n: usize) {
     // SAFETY: caller guarantees `b` points to `n` writable bytes.
     let dst = unsafe { std::slice::from_raw_parts_mut(b.cast::<u8>(), n) };
     write_cstr_trunc(dst, &ACQ_WAITS.take_text());
+}
+
+/// Presents in one line of [`pn_sched_gate_wait_note`].
+const GATE_WINDOW: u64 = 600;
+
+/// The presents' waits for a gate to open (`DM_VK_PRESENT_GATE_WAIT`) since the last line.
+struct GateWaits {
+    n: u64,
+    waited: u64,
+    left: u64,
+    sum_ns: u64,
+    max_ns: u64,
+}
+
+impl GateWaits {
+    const fn new() -> Self {
+        Self {
+            n: 0,
+            waited: 0,
+            left: 0,
+            sum_ns: 0,
+            max_ns: 0,
+        }
+    }
+
+    /// The line after [`GATE_WINDOW`] presents, when one of them met a gate; starts over then.
+    fn note(&mut self, waited_ns: u64, waited: bool, left: bool, on: bool) -> Option<String> {
+        self.n += 1;
+        self.waited += u64::from(waited);
+        self.left += u64::from(left);
+        self.sum_ns += waited_ns;
+        self.max_ns = self.max_ns.max(waited_ns);
+        if self.n < GATE_WINDOW {
+            return None;
+        }
+        let w = std::mem::replace(self, Self::new());
+        (w.waited != 0 || w.left != 0).then(|| {
+            format!(
+                "present: {} of {} frames waited for a gate to open ({:.2} ms on average, {:.1} at most), {} went on with one still pending{}",
+                w.waited,
+                w.n,
+                w.sum_ns as f64 / 1e6 / w.waited.max(1) as f64,
+                w.max_ns as f64 / 1e6,
+                w.left,
+                if on { "" } else { " (DM_VK_PRESENT_GATE_WAIT=0: not waited for)" }
+            )
+        })
+    }
+}
+
+static GATE_WAITS: Mutex<GateWaits> = Mutex::new(GateWaits::new());
+
+/// Note one present: whether it `waited` for a gate to open and how long, whether it `left` one
+/// pending, and whether that wait is `on`. True: `b[..n]` holds a line to log, NUL-terminated.
+///
+/// # Safety
+/// `b` must be null or point to `n` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_sched_gate_wait_note(
+    waited_ns: u64,
+    waited: bool,
+    left: bool,
+    on: bool,
+    b: *mut c_char,
+    n: usize,
+) -> bool {
+    let line = GATE_WAITS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .note(waited_ns, waited, left, on);
+    let Some(line) = line.filter(|_| !b.is_null() && n != 0) else {
+        return false;
+    };
+    // SAFETY: the caller guarantees `n` writable bytes at a `b` that is not null.
+    let dst = unsafe { std::slice::from_raw_parts_mut(b.cast::<u8>(), n) };
+    write_cstr_trunc(dst, &line);
+    true
 }
 
 /// Whether the present thread waits on the CPU for the frame's timeline value before it takes the
@@ -501,6 +579,35 @@ mod tests {
         // SAFETY: as above.
         unsafe { pn_sched_acq_wait_text(b.as_mut_ptr(), b.len()) };
         assert_eq!(b[0], 0);
+    }
+
+    #[test]
+    fn gate_waits_make_a_line_every_600_presents_that_met_one() {
+        let mut g = GateWaits::new();
+        for _ in 0..600 {
+            assert_eq!(g.note(0, false, false, true), None, "no gate: no line");
+        }
+        for i in 0..599 {
+            assert_eq!(
+                g.note(2_000_000 * u64::from(i < 2), i < 2, false, true),
+                None
+            );
+        }
+        assert_eq!(
+            g.note(5_000_000, true, true, true).as_deref(),
+            Some(
+                "present: 3 of 600 frames waited for a gate to open (3.00 ms on average, 5.0 at most), 1 went on with one still pending"
+            )
+        );
+        for _ in 0..599 {
+            assert_eq!(g.note(0, false, true, false), None);
+        }
+        assert_eq!(
+            g.note(0, false, true, false).as_deref(),
+            Some(
+                "present: 0 of 600 frames waited for a gate to open (0.00 ms on average, 0.0 at most), 600 went on with one still pending (DM_VK_PRESENT_GATE_WAIT=0: not waited for)"
+            )
+        );
     }
 
     #[test]
