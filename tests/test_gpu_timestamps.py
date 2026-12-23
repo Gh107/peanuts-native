@@ -55,8 +55,8 @@ class HostDefault(unittest.TestCase):
         for f in ('engine/gfx/vk_android/vka_exec.c',):
             src = (ROOT / f).read_text()
             self.assertIn('#include', src)
-            self.assertIn('pn_sched_gpu_ts_mode(env, DM_GAME_GPU_TS_SEGMENT)', src, f)
-            self.assertIn('vka_rt_str(PnConfigStrId_NvnGpuTs)', src, f)
+            self.assertIn('pn_sched_gpu_ts_mode(EXEC_STR(PnConfigStrId_NvnGpuTs), DM_GAME_GPU_TS_SEGMENT)', src, f)
+            self.assertIn('#define EXEC_STR(id) vka_rt_str(id)', src, f)
             self.assertNotIn('!strcmp(e, "segment") : DM_GAME_GPU_TS_SEGMENT', src, f)
 
     def test_launcher_default(self):
