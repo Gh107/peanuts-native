@@ -255,7 +255,7 @@ The yield back-off (`DM_SPIN=backoff=`), yield pacing (`DM_SPIN=pace=0`) and the
 
 - **Symptom:** a guest thread keeps a core at 100% with billions of `SleepThread` calls.
 - **Cause:** `sleep_precise` returns at once for anything under 20 µs (its nanosleep would overshoot), so a loop of such sleeps never sleeps.
-- **Fix:** sleeps under 20 µs take the yield path and its back-off (plain yields for the first 2 ms of a run, then short sleeps).
+- **Fix:** sleeps under 20 µs take the yield path and its back-off (plain yields for the first 2 ms of a run, then short sleeps). A sleep of 20 µs or a little more is a real one: the first step of `sleep_precise` always sleeps, its 20 µs are only for what a step leaves over. (Until then exactly 20 µs did neither, and a loop of such sleeps spun; from upstream nxnative `7ce52bbc`, no Switch 1 game known.) `t_pollwait` covers it.
 - **Found on:** [Super Mario Galaxy](../../games/010099C022B96000/README.md): Hagi polls with `SleepThread(100 ns)` (`main+0x517c`), 1.4 billion calls in 200 s, and the render thread nearly as busy. The two threads went from 199 s and 171 s of CPU per 200 s to 5 s and 19 s per 120 s, at the same frame rate.
 
 ### Short timed waits are polls
