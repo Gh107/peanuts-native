@@ -28,6 +28,7 @@ WITHOUT = {
     'the news of a give-back to who waits for a placement': ('    pthread_cond_broadcast(&g_lzcv);   // (the replay thread does not', '    // (the replay thread does not', RECORDING),
     'the asks put off': ('        if (!placed) pn_mem_late_push(', '        if (0) pn_mem_late_push(', RECORDING),
     'a pool that found no memory staying open': ('if (whole && placed) {', 'if (whole && (placed || !pe.part)) {', NO_MEMORY),
+    'the rounds trying a pool that found none': ('waits && (!t_round || g_pool[i].waits == t_round))', 'waits)', NO_MEMORY),
 }
 
 
@@ -47,6 +48,19 @@ class PlacedPools(unittest.TestCase):
         for how in (BETWEEN, RECORDING, NO_MEMORY, RECORDING | NO_MEMORY):
             with self.subTest(how=how):
                 self.assertIsNone(next(self.failures(source, range(1, 151), how), None))
+
+    def test_a_pool_whose_head_is_placed_is_not_given_up(self):
+        source = (ROOT / placed_pools.SOURCE).read_text(encoding='utf-8')
+        narrows = source
+        for only in ('!t_round && (len == UINT64_MAX', '!t_round   // (a round is about what is not placed of a pool, and the scan below ends its wait)\n        && !lingers('):
+            self.assertEqual(source.count(only), 1)
+            narrows = narrows.replace(only, only.partition('&& ')[2])
+        for text, ends in ((source, 0), (narrows, 1)):
+            with self.subTest(ends=ends), tempfile.TemporaryDirectory() as tmp:
+                exe = Path(tmp) / 'placed_pools'
+                placed_pools.build(str(host_hal_lib()), str(exe), text)
+                run = subprocess.run([exe, 'head'], capture_output=True, text=True, timeout=120)
+                self.assertEqual(run.returncode, ends, run.stdout + run.stderr)
 
     def test_the_threads_find_what_is_missing(self):
         source = (ROOT / placed_pools.SOURCE).read_text(encoding='utf-8')

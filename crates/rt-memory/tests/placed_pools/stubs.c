@@ -103,6 +103,7 @@ static int spawn(const char *name, void *(*run)(void *), void *arg) {
 // ---------- The host and the driver ----------
 #define VLOG(...) ((void)0)
 #define VRED(...) ((void)0)
+#define VRED_FEW(...) ((void)0)
 #define VRED_ONCE(...) ((void)0)
 #define MEM_CFG_BOOL(field, fallback) (fallback)
 #define MEM_CFG_I32(field, fallback) (fallback)
@@ -136,7 +137,8 @@ static int release_part(void) { return 1; }
 static uint32_t tier = 1; static int trim_level;
 static bool mem_linger_allowed(void) { return true; }
 static struct PnSegLingerCfg linger_cfg(void) { return (struct PnSegLingerCfg){PnMemChoice_PlacedMap, (uint8_t)tier, trim_level, 0, true}; }
-static uint64_t part_min(void) { return 24 * 4096; }
+static uint64_t part_pages = 24;   // a pool from this many pages on is placed by parts
+static uint64_t part_min(void) { return part_pages * 4096; }
 static uint64_t part_gran(void) { return 8 * 4096; }
 static int can_place(uint64_t size) { return size != 0; }
 static struct PnPoolPolicyCfg mem_pool_policy_cfg(void) {

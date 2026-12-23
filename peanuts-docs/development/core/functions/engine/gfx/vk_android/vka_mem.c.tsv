@@ -15,5 +15,6 @@ function	join_cap_m			moved	crates/rt-memory/src/join_cap.rs::pn_mem_join_cap_no
 function	join_cap_why			gone			replaced by pn_mem_join_cap_why, which its caller asks with the reading it decided by
 function	join_measured			moved	crates/rt-memory/src/join_cap.rs::pn_mem_join_cap_now	crates/rt-memory/src/join_cap.rs::it_is_measured_twice_a_second_or_fixed	
 function	join_mem			moved	crates/rt-memory/src/join_cap.rs::pn_mem_join_cap_now	crates/rt-memory/src/join_cap.rs::it_is_measured_twice_a_second_or_fixed	
+function	pool_over			moved	crates/rt-memory/src/pool_heir.rs::pn_mem_pool_over	crates/rt-memory/src/pool_heir.rs::the_index_finds_what_a_look_at_every_pool_finds	
 function	rjoin_reason			gone			replaced by pn_mem_rjoin_reason, which its callers ask with the reading it decided by
 function	pend_add			gone			replaced by a direct call of crates/rt-memory/src/pending_givebacks.rs pn_mem_pend_add

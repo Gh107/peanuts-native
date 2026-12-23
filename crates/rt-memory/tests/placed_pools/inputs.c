@@ -7,7 +7,7 @@ enum { PAGES = 128, POOLS = 64, ASKS = 6 };
 #define SPACE 0x40a0800000ull
 typedef struct { uintptr_t mem; uint64_t size; int live, dying, busy, nasks; struct { uintptr_t a, e; const char *by; int put_off; } asked[ASKS]; } game_pool;
 static game_pool pools[POOLS];
-static int joining; static uint64_t steps, turns, looked, counts[9]; static int seed, while_recording, no_replay_asks, no_releases, no_memory;
+static int joining; static uint64_t steps, turns, looked, counts[9]; static int seed, while_recording, no_replay_asks, no_releases, no_memory, never_memory;
 static _Noreturn void die(const char *fmt, ...) {
     va_list ap; va_start(ap, fmt); printf("seed %d, turn %llu, %s: ", seed, (unsigned long long)turns, threads[self].name); vprintf(fmt, ap); va_end(ap); putchar('\n'); fflush(stdout); _exit(1);
 }
@@ -37,6 +37,8 @@ static _Noreturn void lost(const game_pool *p, uintptr_t a, uintptr_t e, const c
 // ---------- The driver ----------
 static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, int can_retry) {
     (void)grow; if (can_retry && below(60) == 0) return -1;   // no memory: what lingers goes, then once more
+    if (never_memory) return 0;
+    if (no_memory && !t_round) for (int i = 0; i < g_npool; i++) if (g_pool[i].waits && llabs((char *)g_pool[i].held - (char *)&hi) < 65536 /* on this stack: this thread places it */) die("a pool that found no memory is tried outside a round");
     if (no_memory && below(30) == 0) { event("no memory for %#lx-%#lx", (unsigned long)lo, (unsigned long)hi); return 0; }
     int k = sg_find(hi - 1); if (k >= 0 && g_sg[k].hi > lo) die("%#lx-%#lx is placed twice", (unsigned long)lo, (unsigned long)hi);
     if (pending_over(lo, hi)) die("%#lx-%#lx is placed while it is given back", (unsigned long)lo, (unsigned long)hi);
@@ -143,7 +145,22 @@ static void *maps_thread(void *arg) {
     }
     return NULL;
 }
+// A pool whose head another pool's memory covers, and no memory for the rest: the rounds go on for all of it, though a buffer that is known lies at its start
+static void a_head_that_is_placed(void) {
+    uint64_t size = 4ull << 20; threads[0].name = "replay"; vka_mem_rec_thread(); part_pages = 1ull << 20;
+    gpb_pool_add((void *)SPACE, 0x10000); gpb_pool_need((void *)SPACE, 0x10000, "a buffer");
+    gpb_pool_add((void *)SPACE, size); pn_mem_bounds_insert(1, SPACE, 0x8000, SPACE, 1);
+    for (int fails = 0; fails < 5; fails++) {
+        never_memory = 1; if (!fails) gpb_pool_need((void *)(SPACE + 0x20000), 0x1000, "a buffer"); for (int i = 0; i < 3 << fails; i++) pools_late();
+        if (placed(SPACE, SPACE + size)) die("there was no memory");
+    }
+    never_memory = 0; for (int i = 0; i < 1100; i++) pools_late();
+    if (!placed(SPACE, SPACE + size)) die("the rounds have given the pool up");
+    for (int i = 0; i < g_npool; i++) if (g_pool[i].lazy || g_pool[i].waits) die("a pool still waits");
+    puts("a head that is placed: ok"); fflush(stdout); _exit(0);
+}
 int main(int argc, char **argv) {
+    if (argc == 2) { sem_init(&threads[0].go, 0, 0); nthreads = 1; random_state = 1; a_head_that_is_placed(); }
     if (argc < 3) return 1;
     seed = atoi(argv[1]); steps = (uint64_t)atoi(argv[2]); int how = argc > 3 ? atoi(argv[3]) : 0; while_recording = how & 1; no_replay_asks = how & 2; no_releases = how & 4; no_memory = how & 8; random_state = (uint64_t)seed * 0x9e3779b97f4a7c15ull;
     align_to = seed % 3 == 2 ? 0x10000 : 4096; tier = (uint32_t)seed % 3;

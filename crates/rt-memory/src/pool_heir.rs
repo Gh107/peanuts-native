@@ -53,7 +53,7 @@ impl PoolIndex {
         }
     }
 
-    /// The pools over `[lo, hi)`: their entries, and what of each lies in it.
+    /// The pools over `[lo, hi)`: their entries, starts and sizes.
     fn over(&self, lo: u64, hi: u64) -> impl Iterator<Item = (i32, u64, u64)> {
         let used = self
             .by_size
@@ -64,8 +64,8 @@ impl PoolIndex {
             let from = lo.saturating_sub(u64::MAX >> (63 - class));
             pools
                 .range((from, 0)..(hi.max(from), 0))
-                .map(move |(&(mem, i), &size)| (i, mem.max(lo), mem.saturating_add(size).min(hi)))
-                .filter(|&(_, from, to)| from < to)
+                .map(|(&(mem, i), &size)| (i, mem, size))
+                .filter(move |&(_, mem, size)| mem.saturating_add(size) > lo)
         })
     }
 }
@@ -99,11 +99,22 @@ pub extern "C" fn pn_mem_pool_left(
     }
 }
 
-/// The entry of a pool over `[lo, hi)`, or -1.
+/// Whether a pool the game has not ended lies over `[lo, hi)`; the first one's start and size go to `mem` and `size`.
+///
+/// # Safety
+/// Both must be null or writable.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_mem_pool_over(lo: u64, hi: u64) -> i32 {
-    let pools = POOLS.lock().ok();
-    pools.map_or(-1, |p| p.over(lo, hi).map(|o| o.0).min().unwrap_or(-1))
+pub unsafe extern "C" fn pn_mem_pool_over(lo: u64, hi: u64, mem: *mut u64, size: *mut u64) -> bool {
+    let first = POOLS.lock().ok().and_then(|p| p.over(lo, hi).min());
+    if let Some((_, start, bytes)) = first {
+        for (to, value) in [(mem, start), (size, bytes)] {
+            // SAFETY: the caller's contract.
+            if let Some(to) = unsafe { to.as_mut() } {
+                *to = value;
+            }
+        }
+    }
+    first.is_some()
 }
 
 /// The first pool that needs the segment `[lo, hi)`, by its index; -1: none. `told`: only one that was told so while the segment
@@ -123,12 +134,13 @@ pub unsafe extern "C" fn pn_mem_pool_heir(
 ) -> i32 {
     // SAFETY: the caller's contract.
     let holes = unsafe { holes.as_ref() };
-    let needs = |&(i, from, to): &(i32, u64, u64)| {
+    let needs = |&(i, mem, size): &(i32, u64, u64)| {
         // SAFETY: the caller's contract, for an entry of the table.
         let [lazy, was_told] = [pools.lazy_off, pools.told_off].map(|off| unsafe {
             let at = pools.pools.byte_add(i as usize * pools.stride + off);
             at.cast::<c_int>().read() != 0
         });
+        let (from, to) = (mem.max(lo), mem.saturating_add(size).min(hi));
         lazy && (was_told || !told) && !holes.is_some_and(|holes| holes.covers(from, to))
     };
     let Ok(index) = POOLS.lock() else { return -1 };
