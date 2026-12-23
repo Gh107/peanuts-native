@@ -244,6 +244,14 @@ The game may also write into an NVN object directly, without an NVN call, throug
 - **Found on:** from reading the code after a pool in Mario Kart 8 Deluxe lost a segment that way (`hand_over` in `vka_mem.c`); not seen as a wrong picture.
 - **Check:** `tests/test_pool_del.py`; `cargo test --manifest-path crates/Cargo.toml -p rt-memory an_old_pools_end` and `a_pool_takes_its_own_flushes`; `-p rt-nvn a_pool_that_goes` and `a_use_finds_its_pool`. Not run on a phone.
 
+### A write protection a finalized pool left behind
+
+- **Symptom:** the game stops for good in a write to pool memory, one thread at full load and no crash report, after the process reached its limit of memory maps (`vm.max_map_count`).
+- **Cause:** at the limit `mprotect` fails, so a pool's end left pages read-only that no range of the dirty tracker held any more. A live pool that shares such a page (pools are aligned to 4 KB, host pages may have 16) and had seen a write there claimed the fault as released already, and the write ran into it again, forever.
+- **Fix:** `on_write_fault` (`crates/rt-memory/src/dirty/fault.rs`) makes a page writable that every range has as writable and that faulted all the same. Where that fails, the fault goes to the crash report.
+- **Found on:** the comparison of the tracker with the old C, with `mprotect` calls made to fail; not seen in a game.
+- **Check:** `cargo test --manifest-path crates/Cargo.toml -p rt-memory a_protection_a_pool_left_behind`. Not run on a phone.
+
 ### A captured texture ID whose memory pool was finalized
 
 - **Symptom:** `DM_NVN_CAPTURE` reports `a record names … (0 bytes), outside every pool … texture registry entry …` for some texture IDs, with addresses that look like data; one capture stopped with `a sparse virtual pool (step 1 does not capture page tables): the capture is incomplete`, another with `straddles a region`.

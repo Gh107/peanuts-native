@@ -4,13 +4,12 @@
 // (the crates' unit tests have that case)
 #define ARENA 0x200000000000ull
 enum { PAGE = 4096, MOST = 6000, STAMPS = 64 };
-static uint64_t unclaimed, endless;
+static uint64_t unclaimed;
 static void on_segv(int sig, siginfo_t *si, void *uc) {
     (void)sig; void *p = si->si_addr; int saved = errno;
     if (!fault_hook || (uintptr_t)p < ARENA || (uintptr_t)p >= ARENA + (1ull << 32)) { signal(SIGSEGV, SIG_DFL); return; }
-    errno = 77; int ours = fault_hook(p, 1, uc); num((uint64_t)ours); num((uint64_t)errno); errno = saved;
-    // A page that a pool left read-only, as its release failed at its end, faults forever where a live pool that shares it claims it
-    static void *last; static int again; again = p == last ? again + 1 : 0; last = p; if (again == 50) { endless++; again = 0; ours = 0; }
+    // (a release that fails here, or at a pool's end, could make the old C claim a fault it did not end, forever: rt-memory's own tests have that)
+    int failing = fail; fail = 0; errno = 77; int ours = fault_hook(p, 1, uc); fail = failing; num((uint64_t)ours); num((uint64_t)errno); errno = saved;
     if (!ours) { unclaimed++; if (unclaimed < 40) explain_hook(p); syscall(SYS_mprotect, (uintptr_t)p & ~(uintptr_t)(PAGE - 1), PAGE, PROT_READ | PROT_WRITE); }
 }
 int main(int argc, char **argv) {
@@ -32,7 +31,7 @@ int main(int argc, char **argv) {
                 if (i < live) continue;
                 pool[live].at = at; pool[live++].n = n; nvn_dirty_add_range(at, n);
             }
-        } else if (what < 10 && live) { unsigned i = (unsigned)below(live); END(pool[i].at, pool[i].n); pool[i] = pool[--live]; }
+        } else if (what < 10 && live) { unsigned i = (unsigned)below(live); fail = 0; END(pool[i].at, pool[i].n); pool[i] = pool[--live]; }
         else if (what < 40) {   // an upload: stamp, protect, read
             unsigned i = (unsigned)below(live); size_t off = below(pool[i].n), n = 1 + below(pool[i].n - off); uint8_t *at = pool[i].at + off; if (below(20) == 0) n += 3 * PAGE;
             tex[t].span = nvn_dirty_span(at, n); tex[t].at = at; tex[t].n = n; tex[t].stamp = nvn_dirty_now(); num(tex[t].span != NULL); num(tex[t].stamp);
@@ -53,7 +52,7 @@ int main(int argc, char **argv) {
         uint64_t a, b, c; int e; nvn_dirty_stats(&a, &b); num(a); num(b); nvn_dirty_mp_stats(&a, &b, &c); num(a); num(b); nvn_dirty_mp_fail(&a, &e); num(a); num((uint64_t)e);
         if (step % 20000 == 0) printf("%d %016llx\n", step, (unsigned long long)sum);
     }
-    printf("clean %llu, written %llu; parts: clean %llu, written %llu; %llu mprotect calls, %llu faults not claimed, %llu of them endless\nsum %016llx\n", (unsigned long long)seen[0], (unsigned long long)seen[1], (unsigned long long)seen[2],
-           (unsigned long long)seen[3], (unsigned long long)calls, (unsigned long long)unclaimed, (unsigned long long)endless, (unsigned long long)sum);
+    printf("clean %llu, written %llu; parts: clean %llu, written %llu; %llu mprotect calls, %llu faults not claimed\nsum %016llx\n", (unsigned long long)seen[0], (unsigned long long)seen[1], (unsigned long long)seen[2],
+           (unsigned long long)seen[3], (unsigned long long)calls, (unsigned long long)unclaimed, (unsigned long long)sum);
     return 0;
 }

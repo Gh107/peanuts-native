@@ -348,6 +348,39 @@ fn pools_that_share_a_page_are_released_and_ended_apart() {
 }
 
 #[test]
+fn a_protection_a_pool_left_behind_does_not_hang_the_next_write() {
+    let m = Memory::new(2);
+    let half = page() / 2;
+    // The first pool has half of page 0 and has seen a write to it; the other one has the rest and page 1.
+    let (first, other) = (m.page(0), m.page(0).wrapping_byte_add(half));
+    let size = half + page();
+    pn_mem_dirty_add(first, half);
+    pn_mem_dirty_protect(first, half);
+    m.write(0);
+    let leave = || {
+        pn_mem_dirty_add(other, size);
+        pn_mem_dirty_protect(other, size);
+        failing(Fail::Whole, RW, || pn_mem_dirty_remove(other, size));
+        assert!(!m.writable(0) && find(first.addr(), half).unwrap().state(0) == NONE);
+    };
+    leave();
+    let stamp = pn_mem_dirty_now();
+    m.write(0);
+    assert!(m.writable(0) && pn_mem_dirty_since(first, half, stamp) != 0);
+
+    // Where the page cannot be made writable, the fault is not claimed: with a pool that ended, and with a live one.
+    let claimed = || pn_mem_dirty_fault(first, 0, 0);
+    leave();
+    assert!(!failing(Fail::Whole, RW, claimed) && claimed());
+    pn_mem_dirty_add(other, size);
+    pn_mem_dirty_protect(other, size);
+    assert!(!failing(Fail::Whole, RW, claimed) && claimed());
+    assert!(m.writable(0));
+    pn_mem_dirty_remove(other, size);
+    pn_mem_dirty_remove(first, half);
+}
+
+#[test]
 fn a_pool_over_an_earlier_ones_memory_counts_older_stamps_as_written() {
     let m = Memory::pool(200);
     let span = pn_mem_dirty_span(m.page(0), 200 * page());

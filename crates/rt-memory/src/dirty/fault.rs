@@ -415,6 +415,20 @@ impl Range {
         }
     }
 
+    /// Makes a page writable that should be: see [`on_write_fault`].
+    fn open_again(&self, page: usize) -> bool {
+        match self.take(page, NONE) {
+            Ok(()) => {
+                let done = self.make_writable(page..page + 1);
+                self.set_state(page, NONE);
+                done
+            }
+            Err(BUSY) => self.wait(page),
+            // Protected meanwhile: the write faults again.
+            Err(_) => true,
+        }
+    }
+
     /// Releases the pages `first..=last`, with one `mprotect` for each run of protected ones: a write over a whole texture used to
     /// make a system call per page, about 275 a frame in Link's Awakening. A page another thread is changing is handled alone,
     /// after the run so far is done, so that this thread waits with no busy page of its own.
@@ -480,15 +494,21 @@ impl Range {
 /// the write can run again.
 ///
 /// Every range that shares the page is released: with one left protected, later writes would not fault and be missed there.
+///
+/// A page that is writable by every range's state and faulted all the same was either released by another thread just now, or it is
+/// a protection without an owner: at the process's limit of maps the release at a pool's end fails, and the pool is gone. Until
+/// 2026-12-23 a live pool that shared the page claimed the fault, and the write ran into it forever. Now the page is made
+/// writable; where that fails too, the fault goes to the crash report.
 pub(super) fn on_write_fault(at: usize, pc: u64, lr: u64) -> bool {
-    let mut ours = false;
+    let (mut released, mut refused, mut open) = (false, false, None);
     for_each_live(|range| {
         if at < range.base() || at >= range.end() {
             return;
         }
         let page = range.page_of(at);
         // A page this range never protected releases nothing around it.
-        if range.state(page) == PROTECTED {
+        let protected = range.state(page) == PROTECTED;
+        if protected {
             let (first, last) = range.blocks(at, at.wrapping_add(1));
             let (first, last) = range.run_around(first, last);
             range.release(first, last, Some(&FAULTED));
@@ -496,10 +516,16 @@ pub(super) fn on_write_fault(at: usize, pc: u64, lr: u64) -> bool {
                 note_site(pc, lr, last.wrapping_sub(first).wrapping_add(1));
             }
         }
-        // Its state now: writable, by this thread or another, claims the fault; still protected, the page alone is tried.
-        ours |= range.release_page(page, Some(&FAULTED));
+        // Where the run could not be released, the page alone is tried.
+        if !range.release_page(page, Some(&FAULTED)) {
+            refused |= range.state(page) != NONE;
+        } else if protected {
+            released = true;
+        } else {
+            open = Some((range, page));
+        }
     });
-    ours
+    released || (!refused && open.is_some_and(|(range, page)| range.open_again(page)))
 }
 
 /// Before the host writes `[at, at + len)`: a system call that writes into a protected page fails instead of faulting.

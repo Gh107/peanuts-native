@@ -26,18 +26,26 @@ def reached(asm: str, entries) -> dict[str, str]:
     outside, todo, seen = {}, list(entries), set(entries)
     while todo:
         of = todo.pop()
+        # An address the compiler keeps in a register for several calls
+        kept = {}
+        for line in bodies[of]:
+            if load := re.match(r'\s+movq?\s+([\w.$]+)@GOTPCREL\(%rip\), (%\w+)', line):
+                kept.setdefault(load[2], set()).add(load[1])
+            elif load := re.match(r'\s+ldr\s+(x\d+), \[x\d+, :got_lo12:([\w.$]+)\]', line):
+                kept.setdefault(load[1], set()).add(load[2])
         for line in bodies[of]:
             # A call, or a jump that ends a function; jumps within one go to .L labels
             if not (call := re.match(r'\s+(?:callq?|jmpq?|bl|b|blr|br)\s+(\S+)', line)):
                 continue
-            to = call[1].removeprefix('*').split('@')[0].strip('"')
-            if to.startswith('.L'):
-                continue
-            if to not in bodies:
-                outside[to] = of
-            elif to not in seen:
-                seen.add(to)
-                todo.append(to)
+            named = call[1].removeprefix('*').split('@')[0].strip('"')
+            for to in kept.get(named, {named}):
+                if to.startswith('.L'):
+                    continue
+                if to not in bodies:
+                    outside[to] = of
+                elif to not in seen:
+                    seen.add(to)
+                    todo.append(to)
     return outside
 
 
@@ -58,6 +66,8 @@ class DirtyFaultPath(unittest.TestCase):
     def test_a_way_to_a_panic_is_found(self):
         asm = 'entry:\n\tcallq\t*mprotect@GOTPCREL(%rip)\n\tjmp\t.LBB0_1\n.LBB0_1:\n\tjmp\thelper\nhelper:\n\tcallq\t*core_panicking_panic@GOTPCREL(%rip)\n'
         self.assertEqual(reached(asm, ['entry']), {'mprotect': 'entry', 'core_panicking_panic': 'helper'})
+        kept = 'entry:\n\tmovq\tmalloc@GOTPCREL(%rip), %r12\n\tcallq\t*%r12\n\tcallq\t*%rax\n'
+        self.assertEqual(reached(kept, ['entry']), {'malloc': 'entry', '%rax': 'entry'})
 
 
 if __name__ == '__main__':
