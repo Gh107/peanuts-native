@@ -2,7 +2,6 @@
 // registrations, run on both host snapshot entries and on edited copies
 #include "../hle_time.c"
 #include <mach-o/getsect.h>
-
 uint64_t guest_ns(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC); }
 static int checks, fails;
 extern const struct mach_header_64 _mh_execute_header;
@@ -23,6 +22,7 @@ int main(void) {
     unsigned (*span)(int64_t *, const uint8_t *, const uint8_t *) = hook("_ZN2nn4time20CalculateSpanBetweenEPNS_8TimeSpanERKNS0_13ClockSnapshotES5_");
     int64_t (*udiff)(const uint8_t *, const uint8_t *) = hook("_ZN2nn4time48CalculateStandardUserSystemClockDifferenceByUserERKNS0_13ClockSnapshotES3_");
     if (!snap || !adj_snap || !span || !udiff) { printf("time: %d checks, %d failed\n", checks, fails); return 1; }
+    for (int net = 0; net < 2; net++) { void (*adjust)(void) = hook(net ? "_ZN2nn4time28AdjustableNetworkSystemClock6AdjustEv" : "_ZN2nn4time25AdjustableUserSystemClock6AdjustEv"); if (adjust) adjust(); }
     uint8_t a[0xd0], b[0xd0], c[0xd0]; int64_t ts = -1;
     // Before the first snapshot: h_time_GetCurrentTime reads DM_FIXED_TIME once and caches it
     setenv("DM_FIXED_TIME", "1700000000", 1);
