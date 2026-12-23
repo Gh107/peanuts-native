@@ -31,28 +31,16 @@ void dm_host_helper_qos(plat_qos_t q) { (void)q; }
 aaudio_result_t AAudio_createStreamBuilder(AAudioStreamBuilder **b) { (void)b; return AAUDIO_OK; }
 const char *AAudio_convertResultToText(aaudio_result_t r) { (void)r; return "stub"; }
 const char *AAudio_convertStreamStateToText(aaudio_stream_state_t s) { (void)s; return "stub"; }
-void AAudioStreamBuilder_setDirection(AAudioStreamBuilder *b, int v) { (void)b; (void)v; }
-void AAudioStreamBuilder_setPerformanceMode(AAudioStreamBuilder *b, int v) { (void)b; (void)v; }
-void AAudioStreamBuilder_setSharingMode(AAudioStreamBuilder *b, int v) { (void)b; (void)v; }
-void AAudioStreamBuilder_setFormat(AAudioStreamBuilder *b, int v) { (void)b; (void)v; }
-void AAudioStreamBuilder_setChannelCount(AAudioStreamBuilder *b, int v) { (void)b; (void)v; }
-void AAudioStreamBuilder_setSampleRate(AAudioStreamBuilder *b, int v) { (void)b; (void)v; }
-void AAudioStreamBuilder_setUsage(AAudioStreamBuilder *b, int v) { (void)b; (void)v; }
-void AAudioStreamBuilder_setContentType(AAudioStreamBuilder *b, int v) { (void)b; (void)v; }
+#define SETTER(name) void AAudioStreamBuilder_set##name(AAudioStreamBuilder *b, int v) { (void)b; (void)v; }
+SETTER(Direction) SETTER(PerformanceMode) SETTER(SharingMode) SETTER(Format) SETTER(ChannelCount) SETTER(SampleRate) SETTER(Usage) SETTER(ContentType)
+#define ZERO(name) int32_t AAudioStream_##name(AAudioStream *s) { (void)s; return 0; }
+ZERO(close) ZERO(requestStart) ZERO(requestStop) ZERO(getBufferCapacityInFrames) ZERO(getDeviceId) ZERO(getPerformanceMode) ZERO(getSharingMode) ZERO(getState)
 void AAudioStreamBuilder_setDataCallback(AAudioStreamBuilder *b, AAudioStream_dataCallback f, void *c) { (void)b; (void)f; (void)c; }
 void AAudioStreamBuilder_setErrorCallback(AAudioStreamBuilder *b, AAudioStream_errorCallback f, void *c) { (void)b; (void)f; (void)c; }
 aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder *b, AAudioStream **s) { static int stream; (void)b; *s = (AAudioStream *)&stream; return AAUDIO_OK; }
 aaudio_result_t AAudioStreamBuilder_delete(AAudioStreamBuilder *b) { (void)b; return 0; }
-aaudio_result_t AAudioStream_close(AAudioStream *s) { (void)s; return 0; }
-aaudio_result_t AAudioStream_requestStart(AAudioStream *s) { (void)s; return 0; }
-aaudio_result_t AAudioStream_requestStop(AAudioStream *s) { (void)s; return 0; }
-int32_t AAudioStream_getBufferCapacityInFrames(AAudioStream *s) { (void)s; return 0; }
-int32_t AAudioStream_getDeviceId(AAudioStream *s) { (void)s; return 0; }
 int32_t AAudioStream_getFramesPerBurst(AAudioStream *s) { (void)s; return 192; }
-int32_t AAudioStream_getPerformanceMode(AAudioStream *s) { (void)s; return 0; }
 int32_t AAudioStream_getSampleRate(AAudioStream *s) { (void)s; return RATE; }
-int32_t AAudioStream_getSharingMode(AAudioStream *s) { (void)s; return 0; }
-aaudio_stream_state_t AAudioStream_getState(AAudioStream *s) { (void)s; return 0; }
 aaudio_result_t AAudioStream_setBufferSizeInFrames(AAudioStream *s, int32_t n) { (void)s; return n; }
 aaudio_result_t AAudioStream_waitForStateChange(AAudioStream *s, aaudio_stream_state_t i, aaudio_stream_state_t *o, int64_t t) { (void)s; (void)i; (void)o; (void)t; return -1; }
 
