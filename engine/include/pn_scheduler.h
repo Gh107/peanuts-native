@@ -1401,6 +1401,20 @@ void pn_sched_acq_wait_note(uint64_t waited_ns, bool unfinished);
 void pn_sched_acq_wait_text(char *b, size_t n);
 
 /**
+ * Note one present: whether it `waited` for a gate to open and how long, whether it `left` one
+ * pending, and whether that wait is `on`. True: `b[..n]` holds a line to log, NUL-terminated.
+ *
+ * # Safety
+ * `b` must be null or point to `n` writable bytes.
+ */
+bool pn_sched_gate_wait_note(uint64_t waited_ns,
+                             bool waited,
+                             bool left,
+                             bool on,
+                             char *b,
+                             size_t n);
+
+/**
  * Whether the present thread waits on the CPU for the frame's timeline value before it takes the
  * queue lock: `env` (`DM_VK_PRESENT_PREWAIT`) decides when it is not negative; else always, except
  * with host-signalled timelines, `DM_VK_PRESENT_TL_NO_PREWAIT` and no frame generation.
