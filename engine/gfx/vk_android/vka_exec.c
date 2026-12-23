@@ -406,7 +406,7 @@ static uint64_t post_ns(void) {   // the guest's clock, which its reports are in
 // stored, and the game may go on. 0: its fence waits for its end
 static uint64_t tail_ticks(uint32_t q, uint32_t use) { return sh_get(q - 1, use, g_sq_get); }
 static const PnVkbGuest tail_guest = {.store = guest_store, .event = event_store, .report = report_store, .ticks = tail_ticks};
-int vka_post_release(void *ops, int n) { return pn_vkb_tail_release(ops, (size_t)n, &tail_guest, post_ns(), g_sq_ns); }
+uint64_t vka_post_release(void *ops, int n) { return pn_vkb_tail_release(ops, (size_t)n, &tail_guest, post_ns(), g_sq_ns); }
 static void post_run(void *ops_, int n) {   // the completion thread, in submission order, before the fence reads as done
     pop *ops = ops_;
     for (int i = 0; i < n; i++) if (ops[i].kind < 1 || ops[i].kind > PN_VKB_EFFECT_DONE) {   // (diagnostic: an op array that is not one, see vka_dev.c's checks of the post records)
@@ -803,16 +803,16 @@ static inline void chunk_check(void) {
             if (nd >= (uint32_t)gs) { vka_rp_end_why(PN_RG_END_GPU_PROFILE); ob = 1; } else { nd++; ob = 0; }
         } else ob = 1;
     }
-    if (!g_cb || g_nx >= NCHUNK) return;   // no part left: chunk() would do nothing and leave the draw count, so every later draw would end its pass
-    if ((g_diag & PN_VKB_DIAG_TAIL) && !vka_rp_open_for(&S.rt, S.has_rt) && pn_vkb_tail_due()) {   // this draw begins the pass the frame's tail begins with
+    if (g_cb && (g_diag & PN_VKB_DIAG_TAIL) && !vka_rp_open_for(&S.rt, S.has_rt) && pn_vkb_tail_due()) {   // this draw begins the pass the frame's tail begins with
         if (vka_rp_is_open()) vka_rp_end_why(PN_RG_END_SPLIT_BETWEEN);
         g_cut_due = 1;
         chunk();
-        if (g_cut_due) pn_vkb_tail_uncut();   // (no command buffer for another part)
+        if (g_cut_due) pn_vkb_tail_uncut();   // (no part left, or no command buffer for one)
         g_cut_due = 0;
         vka_ub_flush_before(OP_DRAW_IDX, NULL);   // (after a cut the updates stay)
         return;
     }
+    if (!g_cb || g_nx >= NCHUNK) return;   // no part left: chunk() would do nothing and leave the draw count, so every later draw would end its pass
     uint64_t in = g_stat_draws - g_chunk_d0;
     uint32_t lim = pn_rg_part_draws((uint32_t)g_chunk_draws, (uint32_t)g_chunk_first, (uint32_t)g_nx);   // the part in progress is part g_nx
     if (g_chunk_draws > 0 && in >= lim && vka_rp_split_ok(&S.rt, S.has_rt)) { vka_rp_end_why(PN_RG_END_SPLIT_BETWEEN); chunk(); return; }

@@ -326,7 +326,7 @@ static struct {
     vka_span m_span[PN_RG_UBM_N];   // PEANUTS: the scratch shadow of each memo slot of q.m (rt-rendergraph ub_defer.rs)
     PnRgUbQueue q;   // PEANUTS: coalesced inline uniform buffer updates (rt-rendergraph ub_defer.rs)
 } UB;
-static int tail_live(void) { return (g_diag & PN_VKB_DIAG_TAIL) && pn_vkb_tail_live(); }   // DM_NVN_TAIL_RELEASE: the frame's tail is recorded: the updates stay in UB (rt-vk-backend tail.rs)
+static int tail_holds(void) { return (g_diag & PN_VKB_DIAG_TAIL) && pn_vkb_tail_holds(); }   // DM_NVN_TAIL_RELEASE: the updates stay in UB, for the frame's tail is recorded or begins next (rt-vk-backend tail.rs)
 static int ub_overlaps(uint64_t addr, uint64_t size) { return pn_rg_ub_overlaps(&UB.q, addr, size); }   // PEANUTS
 static void ub_apply(uint64_t addr, void *out, size_t size) { pn_rg_ub_apply(&UB.q, addr, (uint8_t *)out, size); }   // PEANUTS
 int nvn_sparse_has(void);
@@ -395,7 +395,7 @@ void vka_ub_flush_before(uint32_t op, const void *a) {
     int draw = op == OP_DRAW_IDX || (op == OP_DRAW && ((const p_draw *)a)->prim != NVN_PRIM_MESH);
     if (draw && !V.mesh && !V.memu && pn_rg_rule_on(DRAW_LIVE_I32(rg_rules, -1), PN_RG_RULE_B2_UB_KEEP))
         return;
-    if ((draw || op == OP_CLEAR_COLOR || op == OP_CLEAR_DS || op == OP_BARRIER) && tail_live()) return;   // (none of them reads them)
+    if ((draw || op == OP_CLEAR_COLOR || op == OP_CLEAR_DS || op == OP_BARRIER) && tail_holds()) return;   // (none of them reads them)
     vka_ub_flush();
 }
 int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data) {
@@ -3191,7 +3191,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     int same_targets = R.on && rt_same(rt, has_rt, &R.rt, R.has_rt);
     if (same_targets && ((R.bar_pending && bar_hazard(sh, d)) || (R.clr_bar && att_read(sh, d, 0)))) { g_bar_late++; vka_rp_end_why(PN_RG_END_BAR_HAZARD); same_targets = 0; if (!g_cb) { g_skipped++; return; } }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
     if (DRAW_LIVE_I32(ub_stats_ms, 0) > 0) pn_vkb_ub_stats(&g_ubs, &g_ubs_ov_calls, &g_ubs_ov_scan);   // PEANUTS: DM_VK_UB_STATS
-    int ub_keep = UB.q.n && (pn_rg_rule_on(DRAW_LIVE_I32(rg_rules, -1), PN_RG_RULE_B2_UB_KEEP) || tail_live());   // B2: updates deferred past a pass end meet a draw of another pass too
+    int ub_keep = UB.q.n && (pn_rg_rule_on(DRAW_LIVE_I32(rg_rules, -1), PN_RG_RULE_B2_UB_KEEP) || tail_holds());   // B2: updates deferred past a pass end meet a draw of another pass too
     if ((same_targets || ub_keep) && UB.q.n && ub_hazard(d, sh, mesh, dw, di, mdi_n, mdi_st)) {   // PEANUTS: bounded draw ranges
         if (R.on) vka_rp_end_why(same_targets ? PN_RG_END_UB_HAZARD : PN_RG_END_TARGETS);
         same_targets = 0;

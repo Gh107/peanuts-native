@@ -105,7 +105,8 @@ const STEPS: usize = 256;
 /// Step 0 is what comes before the first pass.
 pub struct Steps {
     blocked: [bool; STEPS],
-    bytes: [u64; STEPS],
+    /// Summed up from a step to the last: what a tail that begins there has to copy.
+    bytes: [i64; STEPS],
     passes: usize,
 }
 
@@ -144,10 +145,21 @@ impl Steps {
     /// `bytes` are read that a copy could replace. `before`: the step that read them last, which then need not have.
     pub fn read(&mut self, bytes: u64, before: Option<usize>) {
         if let Some(b) = before.and_then(|s| self.bytes.get_mut(s)) {
-            *b = b.saturating_sub(bytes);
+            *b -= bytes as i64;
         }
         if let Some(b) = self.bytes.get_mut(self.passes) {
-            *b += bytes;
+            *b += bytes as i64;
+        }
+    }
+
+    /// `bytes` are read that inline updates have just changed. They were copied into place while `pass` was the last pass; a
+    /// tail that begins with the next one, or before, has them wait instead, and the read costs it nothing.
+    pub fn read_updated(&mut self, bytes: u64, pass: usize) {
+        self.read(bytes, None);
+        if pass < self.passes
+            && let Some(b) = self.bytes.get_mut(pass + 1)
+        {
+            *b -= bytes as i64;
         }
     }
 
@@ -161,10 +173,13 @@ impl Steps {
         let mut spent = 0;
         for step in (1..=self.passes).rev() {
             spent += self.bytes[step];
-            if self.blocked[step] || spent > BUDGET_BYTES {
+            if self.blocked[step] {
                 break;
             }
-            found = Some((step, spent));
+            // one that is over the budget may be followed by one that is not (`read_updated`)
+            if spent <= BUDGET_BYTES as i64 {
+                found = Some((step, spent as u64));
+            }
         }
         found
     }
@@ -212,6 +227,7 @@ pub struct Plan {
     /// The first pass a tail may begin with, because the one before it spoiled two cuts, and until which frame.
     least: usize,
     least_until: u64,
+    failed_in: u64,
 }
 
 impl Plan {
@@ -265,6 +281,7 @@ impl Plan {
             0
         };
         self.spoiled = spoiled;
+        self.failed_in = frame;
         if least > self.least || least != 0 && frame >= self.least_until {
             (self.least, self.least_until) = (least, frame + PAUSE_MOST);
             self.pause = 0;
@@ -273,9 +290,12 @@ impl Plan {
         self.until = frame + self.pause;
     }
 
-    pub fn paid_off(&mut self) {
-        self.pause = 0;
-        self.spoiled = None;
+    /// The game went on at the cut of `frame`, which is known some frames later.
+    pub fn paid_off(&mut self, frame: u64) {
+        if frame > self.failed_in {
+            self.pause = 0;
+            self.spoiled = None;
+        }
     }
 }
 
@@ -306,6 +326,10 @@ impl Release {
     /// `may`: [`decide`] found nothing against it, and the CPU holds the updates of its tail.
     pub fn new(may: bool) -> Self {
         Release(if may { Stage::Held } else { Stage::Whole })
+    }
+
+    pub fn may(&self) -> bool {
+        self.0 == Stage::Held
     }
 
     /// The GPU reached the cut: true = do its effects now and let the game go on.
@@ -356,13 +380,20 @@ impl Times {
     /// reports, which the GPU has done already (0 = not known). None is earlier than the one before it, the first not
     /// earlier than `floor`, and none is later than `now`.
     ///
-    /// None at all when `floor`, what the game has read last, leaves them less than 95 % of the time they span: the game would
-    /// take its frame for a cheaper one.
-    pub fn predict(&self, head: &[u64], tick_ns: f64, floor: u64, now: u64) -> Option<Vec<u64>> {
+    /// Err when `floor`, what the game has read last, leaves the reports less than 95 % of the time they span: the game would
+    /// take its frame for a cheaper one. Then as many ns have to pass first.
+    pub fn predict(
+        &self,
+        head: &[u64],
+        tick_ns: f64,
+        floor: u64,
+        now: u64,
+    ) -> Result<Vec<u64>, u64> {
         // the last report that is done, which the others that are done are measured from
         let done = head.iter().rposition(|t| *t != 0);
-        let mut least = floor.min(now);
-        let mut span = 0;
+        let floor = floor.min(now);
+        let mut least = floor;
+        let mut span = None;
         let mut times = Vec::with_capacity(self.before_last.len());
         for (i, before) in self.before_last.iter().enumerate() {
             let back = match (done, head.get(i)) {
@@ -372,12 +403,15 @@ impl Times {
                 }
                 _ => *before,
             };
-            span = span.max(back);
+            span.get_or_insert(back);
             least = now.saturating_sub(back).max(least);
             times.push(least);
         }
-        let left = times.first().map_or(0, |first| now - first);
-        (left >= span - span / 20).then_some(times)
+        let span = span.unwrap_or(0);
+        match floor.saturating_add(span - span / 20).checked_sub(now) {
+            None | Some(0) => Ok(times),
+            Some(left) => Err(left),
+        }
     }
 }
 
@@ -537,9 +571,12 @@ mod tests {
             p.failed(100, None);
         }
         assert!(!p.due(4, 1123, 1000) && p.due(4, 1124, 1000), "the most");
-        p.paid_off();
+        p.paid_off(100);
         p.failed(2000, None);
-        assert!(p.due(4, 2008, 2000));
+        assert!(!p.due(4, 3023, 2999), "a release of before the failure");
+        p.paid_off(2001);
+        p.failed(4000, None);
+        assert!(p.due(4, 4008, 4000));
         p.observe(Some(6), 20, 1);
         assert!(!p.due(5, 3000, 3000), "seen once");
         for _ in 0..5 {
@@ -700,7 +737,7 @@ mod tests {
         // two reports are done, 150 ticks apart this time
         let now = 50_000;
         let times = |head: &[u64], floor| t.predict(head, 10.0, floor, now);
-        let some = |times: [u64; 4]| Some(times.to_vec());
+        let some = |times: [u64; 4]| Ok(times.to_vec());
         assert_eq!(
             times(&[1000, 1150], 0),
             some([41_500, 43_000, 48_000, 50_000])
@@ -716,12 +753,16 @@ mod tests {
             some([41_450, 43_000, 48_000, 50_000]),
             "not before what the game has read"
         );
-        assert_eq!(times(&[], 41_451), None, "the frame would look 5 % cheaper");
-        assert_eq!(times(&[], 60_000), None);
+        assert_eq!(
+            times(&[], 41_457),
+            Err(7),
+            "the frame would look 5 % cheaper"
+        );
+        assert_eq!(times(&[], 60_000), Err(8550), "all of it");
         t.learn(&[0], &[700], 10.0);
         assert_eq!(
             t.predict(&[], 10.0, 60_000, now),
-            Some(vec![now]),
+            Ok(vec![now]),
             "one spans nothing"
         );
     }
@@ -745,9 +786,15 @@ mod tests {
             t.learn(&types, &ticks, next(100) as f64 / 7.0);
             let head: Vec<u64> = (0..next(n as u64 + 1)).map(|_| next(1 << 40)).collect();
             now += next(20_000_000);
-            let Some(times) = t.predict(&head, next(100) as f64 / 7.0, floor, now) else {
-                kept += 1;
-                continue;
+            let tick_ns = next(100) as f64 / 7.0;
+            let times = match t.predict(&head, tick_ns, floor, now) {
+                Ok(times) => times,
+                Err(left) => {
+                    kept += 1;
+                    assert!(t.predict(&head, tick_ns, floor, now + left - 1).is_err());
+                    now += left;
+                    t.predict(&head, tick_ns, floor, now).unwrap()
+                }
             };
             assert_eq!(times.len(), n);
             for time in times {
@@ -756,5 +803,57 @@ mod tests {
             }
         }
         assert!((1..4999).contains(&kept), "both happen: {kept}");
+    }
+
+    #[test]
+    fn a_game_the_gpu_limits_goes_on_a_little_earlier_each_frame() {
+        // 17 ms on the GPU without a break, the last 5.5 of them the tail
+        let (frame, tail) = (17_000_000, 5_500_000);
+        let mut t = Times::default();
+        t.learn(&[0, 0], &[0, frame], 1.0);
+        let mut last = frame;
+        let mut early = Vec::new();
+        for end in (2..10).map(|n| n * frame) {
+            let mut now = end - tail;
+            if let Err(left) = t.predict(&[], 1.0, last, now) {
+                now += left;
+            }
+            let times = t.predict(&[], 1.0, last, now).unwrap();
+            assert!(times[0] >= last && times[1] == now && now <= end);
+            assert!(times[1] - times[0] >= frame / 100 * 95);
+            last = now;
+            early.push((end - now) / 10_000);
+        }
+        assert_eq!(early, [85, 170, 255, 340, 425, 510, 550, 550]);
+    }
+
+    #[test]
+    fn updates_that_a_tail_would_hold_cost_it_nothing() {
+        let mut s = Steps::default();
+        let big = BUDGET_BYTES + 1;
+        (0..3).for_each(|_| s.pass());
+        s.read(big, None);
+        // updated after pass 3, read by 4 and 5
+        s.pass();
+        s.read_updated(big, 3);
+        s.pass();
+        s.read(big, Some(4));
+        assert_eq!(
+            s.tail(),
+            Some((4, 0)),
+            "with pass 3 the content before the update"
+        );
+        // updated again after pass 5
+        s.pass();
+        s.read_updated(big, 5);
+        s.read(96, None);
+        assert_eq!(
+            s.tail(),
+            Some((4, 96)),
+            "though one from 5 on is over the budget"
+        );
+        // what follows the update without a pass between them reads it in place
+        s.read_updated(big, 6);
+        assert_eq!(s.tail(), None);
     }
 }

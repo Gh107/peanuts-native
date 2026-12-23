@@ -34,7 +34,7 @@ use rt_scheduler::pn_sched_gpu_ticks_from_ns;
 use rt_scheduler::tail as rules;
 use rt_scheduler::tail::{AtEnd, Plan, Recorded, Release, Steps, Times, Uncut, decide};
 use std::cell::UnsafeCell;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::ffi::c_void;
 use std::hash::{DefaultHasher, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -48,12 +48,15 @@ pub const PN_VKB_TAIL_TIMELINE: u32 = 1 << 18;
 pub const PN_VKB_TAIL_VIRTUAL: u32 = 1 << 11;
 /// A mod may write the vertices after they are bound.
 pub const PN_VKB_TAIL_HOOK: u32 = 1 << 19;
+/// The game has mesh draws: the look-ahead for them reads guest memory before the updates that wait are there.
+pub const PN_VKB_TAIL_MESH: u32 = 1 << 9;
 /// An image was shared with OpenGL, which may write it once the game goes on.
 pub const PN_VKB_TAIL_GL: u32 = 1 << 21;
 const _: () = assert!(
     PN_VKB_TAIL_TIMELINE == rules::TIMELINE
         && PN_VKB_TAIL_VIRTUAL == rules::VIRTUAL
         && PN_VKB_TAIL_HOOK == rules::HOOK
+        && PN_VKB_TAIL_MESH == rules::MESH
         && PN_VKB_TAIL_GL == rules::GL
 );
 
@@ -124,6 +127,12 @@ struct Recorder {
     cut: Option<Cut>,
     /// The draw at hand begins the tail: the part before it is about to end.
     cutting: bool,
+    /// The part could not be ended there: no cut in this submission.
+    missed: bool,
+    /// The replay copies inline updates into place that a tail would hold ([`Recorder::holds`]), and which it did copy: start,
+    /// end, and the last pass before. The latest [`UPDATED`], as many as the queue holds.
+    could_hold: bool,
+    updated: VecDeque<(u64, u64, usize)>,
     /// What the GPU has yet to write that a copy could not hold ([`PnVkbDiagHost::tail_copy`] knows the inline updates).
     writes: Writes,
     /// The types of its timestamp reports.
@@ -151,6 +160,8 @@ struct Look {
     from: usize,
 }
 
+/// Copied updates kept.
+const UPDATED: usize = 64;
 /// Lookups kept of a tail.
 const LOOKS: usize = 4096;
 
@@ -177,6 +188,7 @@ struct Store {
 /// A submission between its commit and its end.
 struct Pending {
     fence: u64,
+    frame: u64,
     place: usize,
     /// The types of its timestamp reports, and how many come before the cut.
     reports: Vec<u32>,
@@ -184,6 +196,8 @@ struct Pending {
     release: Release,
     stores: Vec<Store>,
     released: Option<Instant>,
+    /// Its reports would have spanned too little at the cut.
+    late: bool,
     watched: Vec<Watched>,
     /// The times its reports were given at the cut, in ns.
     guess: Vec<u64>,
@@ -194,8 +208,8 @@ struct Pending {
 struct Shared {
     pending: Vec<Pending>,
     times: [Times; PLACES],
-    /// A release was due whose reports would have spanned too little.
-    short: [bool; PLACES],
+    /// The last frame whose game went on at the cut.
+    released: [u64; PLACES],
     stats: Stats,
 }
 
@@ -205,6 +219,8 @@ struct Stats {
     subs: u64,
     cut: u64,
     released: u64,
+    /// Of those, the ones later than the cut, for their reports.
+    late: u64,
     copied: u64,
     updates: u64,
     /// The time from the releases to the submissions' ends, in ns: all, and the longest.
@@ -309,7 +325,8 @@ impl Recorder {
         self.reports.clear();
         self.watched.clear();
         self.looks.clear();
-        self.cutting = false;
+        (self.cutting, self.missed, self.could_hold) = (false, false, false);
+        self.updated.clear();
         self.check = h
             .live()
             .is_some_and(|l| l.nvn_tail_release.load(Relaxed) > 1);
@@ -383,6 +400,10 @@ impl Recorder {
         } else if self.op != PN_VKB_OP_UPDATE || self.cut.is_some() {
             // in a tail the updates would have been kept: before it they are what the CPU could have stored
             self.spoil(rules::WRITE);
+        } else if self.could_hold {
+            self.updated.truncate(UPDATED - 1);
+            let end = addr.saturating_add(len);
+            self.updated.push_front((addr, end, self.steps.passes()));
         }
     }
 
@@ -413,16 +434,25 @@ impl Recorder {
             self.spoil(rules::WRITE);
             return None;
         }
-        let mut len = len;
+        // the bytes that the check compares
+        let (mut len, mut compared) = (len, len);
         if class == PN_VKB_READ_STORAGE && self.unbounded {
             if declared == 0 {
                 self.spoil(rules::PAST_END);
                 return None;
             }
             len = len.min(declared.next_multiple_of(ALIGN).saturating_add(SLACK));
+            // the slack may be another's
+            compared = len.min(declared);
         }
         let before = self.read.put(addr, len, self.steps.passes());
-        self.steps.read(len, before);
+        // a uniform buffer that waiting updates touch is bound as a copy with them
+        let hit = |(lo, hi, _): &&(u64, u64, usize)| addr < *hi && *lo < addr.saturating_add(len);
+        let updated = self.updated.iter().find(hit).map(|(.., pass)| *pass);
+        match updated.filter(|u| class == PN_VKB_READ_UNIFORM && before.is_none_or(|b| b <= *u)) {
+            Some(pass) => self.steps.read_updated(len, pass),
+            None => self.steps.read(len, before),
+        }
         if !self.live() {
             return None;
         }
@@ -435,7 +465,7 @@ impl Recorder {
         } else if align > ALIGN {
             Err(rules::NO_COPY)
         } else {
-            self.copy(h, class, addr, len)
+            self.copy(h, class, addr, len, compared)
         };
         match made {
             Ok(span) => Some(span),
@@ -452,6 +482,7 @@ impl Recorder {
         class: u32,
         addr: u64,
         len: u64,
+        compared: u64,
     ) -> Result<PnVkbCopy, u32> {
         let cut = self.cut.as_mut().ok_or(rules::NO_CUT)?;
         if cut.spent + len > rules::BUDGET_BYTES {
@@ -463,7 +494,7 @@ impl Recorder {
         if self.check {
             self.watched.push(Watched {
                 addr,
-                len,
+                len: compared,
                 class,
                 pass: self.steps.passes(),
                 copy: span.bytes,
@@ -498,6 +529,7 @@ impl Recorder {
 
     fn op(&mut self, kind: Option<u32>) {
         self.op = kind.unwrap_or(PN_VKB_OP_PASS);
+        self.could_hold &= self.op == PN_VKB_OP_UPDATE;
         if kind == Some(PN_VKB_OP_PASS) {
             self.steps.pass();
         }
@@ -529,11 +561,32 @@ impl Recorder {
         }
     }
 
-    fn due(&mut self, waited: u64) -> bool {
-        self.cutting = self.cut.is_none()
+    /// Whether the next pass begins the tail, by the frames before.
+    fn near(&self, waited: u64) -> bool {
+        self.cut.is_none()
+            && !self.missed
             && self.anywhere & rules::ANYWHERE == 0
-            && self.plans[self.place].due(self.steps.passes(), self.frame, waited);
+            && self.plans[self.place].due(self.steps.passes(), self.frame, waited)
+    }
+
+    fn due(&mut self, waited: u64) -> bool {
+        self.cutting = self.near(waited);
         self.cutting
+    }
+
+    fn uncut(&mut self) {
+        (self.cutting, self.missed) = (false, true);
+    }
+
+    /// Whether the inline updates stay in their queue now, where only a draw, a clear or a barrier follows: a draw tests them
+    /// against what it binds, and the others read nothing.
+    ///
+    /// They do in a tail, at the cut, and before it once the next pass begins the tail. Until then the replay binds a uniform
+    /// buffer they touch as a copy; copied to where they belong, they would have the tail read all of that buffer in place.
+    fn holds(&mut self, waited: u64) -> bool {
+        let held = self.live() || self.cutting || self.near(waited);
+        self.could_hold = !held;
+        held
     }
 
     fn cut(&mut self, value: u64) {
@@ -548,25 +601,22 @@ impl Recorder {
         });
     }
 
-    /// Whether the inline updates stay in their queue past a pass, or a part, that ends for `why`.
-    ///
-    /// They do from the cut on, and past it. Until then the replay binds a uniform buffer they touch as a copy; copied to where
-    /// they belong at the cut, they would have the tail read all of that buffer in place.
-    fn keeps_updates(&self, why: u32) -> bool {
-        (self.cutting || self.live())
-            && matches!(
-                why & PN_RG_END_CAUSE_MASK,
-                PN_RG_END_TARGETS
-                    | PN_RG_END_AREA
-                    | PN_RG_END_COLOR_STORE
-                    | PN_RG_END_DEPTH
-                    | PN_RG_END_BAR_HAZARD
-                    | PN_RG_END_BARRIER
-                    | PN_RG_END_CLEAR
-                    | PN_RG_END_SPLIT_BETWEEN
-                    | PN_RG_END_SPLIT_IN_PASS
-                    | PN_RG_END_SUBMISSION
-            )
+    /// The same past a pass, or a part, that ends for `why`.
+    fn keeps_updates(&mut self, why: u32, waited: u64) -> bool {
+        self.could_hold = false;
+        matches!(
+            why & PN_RG_END_CAUSE_MASK,
+            PN_RG_END_TARGETS
+                | PN_RG_END_AREA
+                | PN_RG_END_COLOR_STORE
+                | PN_RG_END_DEPTH
+                | PN_RG_END_BAR_HAZARD
+                | PN_RG_END_BARRIER
+                | PN_RG_END_CLEAR
+                | PN_RG_END_SPLIT_BETWEEN
+                | PN_RG_END_SPLIT_IN_PASS
+                | PN_RG_END_SUBMISSION
+        ) && self.holds(waited)
     }
 
     fn look(&mut self, addr: u64, len: u64, from: usize) {
@@ -603,9 +653,7 @@ impl Recorder {
         let (frame, passes) = (self.frame, self.steps.passes());
         let tail = self.steps.tail();
         let plan = &mut self.plans[self.place];
-        if std::mem::take(&mut s.short[self.place]) {
-            plan.failed(frame, None);
-        }
+        plan.paid_off(std::mem::take(&mut s.released[self.place]));
         let never = self.anywhere & rules::ANYWHERE;
         let uncut = if never != 0 {
             Uncut::Never
@@ -627,9 +675,7 @@ impl Recorder {
         if let Some(cut) = &self.cut {
             s.stats.cut += 1;
             s.stats.copied += cut.spent;
-            if why == 0 {
-                plan.paid_off();
-            } else {
+            if why != 0 {
                 let spoiled = (cut.why & !rules::ANYWHERE != 0).then_some(cut.at);
                 plan.failed(frame, spoiled);
                 count(&mut s.stats.kept, why);
@@ -662,12 +708,14 @@ impl Recorder {
         let known = why == 0 || c.signal != 0 && !self.reports.is_empty();
         let pending = known.then(|| Pending {
             fence: c.signal,
+            frame,
             place: self.place,
             reports: self.reports.clone(),
             before_cut: self.cut.as_ref().map_or(0, |c| c.reports),
             release: Release::new(why == 0),
             stores,
             released: None,
+            late: false,
             watched: self.watched.clone(),
             guess: Vec::new(),
         });
@@ -833,12 +881,13 @@ impl Stats {
             }
         };
         Some(format!(
-            "tail release up to frame {frame}: of {} submissions {} cut and {} released, {:.2} ms before their end ({:.2} at most); {:.1} KB copied for each cut, {:.1} updates held for each release; the replay waited {} times for a release ({:.2} ms) and {} times for an end ({:.2} ms); not cut: {}; no tail because of: {}; cut but not released: {}; {tail}{failed}{checked}",
+            "tail release up to frame {frame}: of {} submissions {} cut and {} released, {:.2} ms before their end ({:.2} at most), {} of them later than the cut for their reports; {:.1} KB copied for each cut, {:.1} updates held for each release; the replay waited {} times for a release ({:.2} ms) and {} times for an end ({:.2} ms); not cut: {}; no tail because of: {}; cut but not released: {}; {tail}{failed}{checked}",
             s.subs,
             s.cut,
             s.released,
             ms(s.early) / s.released.max(1) as f64,
             ms(s.most),
+            s.late,
             each(s.copied, s.cut) / 1024.0,
             each(s.updates, s.released),
             s.waits[0].0,
@@ -898,7 +947,7 @@ fn timestamps(effects: &[PnVkbEffect]) -> impl Iterator<Item = &PnVkbEffect> {
 }
 
 /// The GPU has reached the cut of the submission with these `effects`: its updates are stored, then its events and its
-/// reports, as of `now` ns. False: its fence waits for its end.
+/// reports, as of `now` ns. Err: as many ns too early for its reports, or `u64::MAX`: its fence waits for its end.
 fn release(
     s: impl Fn(&mut dyn FnMut(&mut Shared)),
     g: &PnVkbGuest,
@@ -907,8 +956,8 @@ fn release(
     now: u64,
     tick_ns: f64,
     reported: &AtomicU64,
-) -> Option<Vec<String>> {
-    let (mut taken, mut times, mut go) = (None, Vec::new(), false);
+) -> Result<Vec<String>, u64> {
+    let (mut taken, mut times, mut left) = (None, Vec::new(), u64::MAX);
     // SAFETY: a plain query; the GPU has done the reports before the cut.
     let ticks = |e: &PnVkbEffect| unsafe { (g.ticks)(e.v, e.q0 as u32) };
     s(&mut |s| {
@@ -918,30 +967,31 @@ fn release(
         };
         let t = &s.times[p.place];
         // a submission that ended since may have taught other reports
-        if !t.known(&p.reports) {
+        if !p.release.may() || !t.known(&p.reports) {
             return;
         }
         if !p.reports.is_empty() {
             let head: Vec<u64> = timestamps(effects).take(p.before_cut).map(ticks).collect();
             match t.predict(&head, tick_ns, reported.load(Relaxed), now) {
-                Some(guess) => times = guess,
-                None => {
-                    s.stats.kept[rules::SPAN.trailing_zeros() as usize] += 1;
-                    s.short[p.place] = true;
+                Ok(guess) => times = guess,
+                Err(ns) => {
+                    (left, p.late) = (ns, true);
                     return;
                 }
             }
         }
-        go = p.release.at_cut();
-        if go {
+        if p.release.at_cut() {
+            left = 0;
             reported.fetch_max(times.last().copied().unwrap_or(0), Relaxed);
             p.released = Some(Instant::now());
+            s.released[p.place] = p.frame;
             s.stats.released += 1;
+            s.stats.late += u64::from(p.late);
         }
     });
-    let mut p = taken?;
+    let mut p = taken.ok_or(u64::MAX)?;
     let mut lines = Vec::new();
-    if go {
+    if left == 0 {
         // a copy may hold an update that is stored below
         let updated = |w: &Watched| {
             let hit = |u: &Store| u.addr < w.addr + w.len && w.addr < u.addr + u.bytes.len() as u64;
@@ -972,7 +1022,7 @@ fn release(
     }
     let mut p = Some(p);
     s(&mut |s| s.pending.extend(p.take()));
-    go.then_some(lines)
+    if left == 0 { Ok(lines) } else { Err(left) }
 }
 
 /// The submission with these `effects` has ended; `ticks` are the times of its reports that have one. What was
@@ -1006,6 +1056,7 @@ fn end(
             s.stats.most = s.stats.most.max(early);
         }
         if at_end == AtEnd::HeldAndEffects {
+            s.stats.kept[rules::SPAN.trailing_zeros() as usize] += u64::from(p.late);
             held = std::mem::take(&mut p.stores);
         }
         for e in effects.iter_mut() {
@@ -1116,15 +1167,22 @@ pub extern "C" fn pn_vkb_tail_live() -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_tail_uncut() {
     if let Some(r) = recorder() {
-        r.cutting = false;
+        r.uncut();
     }
 }
 
-/// Whether inline updates stay in their queue past a pass, or a part, that ends for `why` (`PN_RG_END_*`): a draw tests them
-/// against what it binds, a clear and a barrier read nothing, and at the end [`pn_vkb_tail_commit`] decides.
+/// Whether inline updates stay in their queue now, before a draw, a clear or a barrier: in the tail, and where the next pass
+/// begins it.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_tail_holds() -> bool {
+    recorder().is_some_and(|r| r.holds(WAITED.load(Relaxed)))
+}
+
+/// The same past a pass, or a part, that ends for `why` (`PN_RG_END_*`). At the submission's end [`pn_vkb_tail_commit`]
+/// decides.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_tail_keeps_updates(why: u32) -> bool {
-    recorder().is_some_and(|r| r.keeps_updates(why))
+    recorder().is_some_and(|r| r.keeps_updates(why, WAITED.load(Relaxed)))
 }
 
 /// With the check on: `len` bytes of guest memory at `addr` were looked up for the GPU, by the code that `from` returns to.
@@ -1205,8 +1263,9 @@ pub unsafe extern "C" fn pn_vkb_tail_commit(
     known
 }
 
-/// The GPU has reached the cut of the submission with these effects. True: the CPU's part of it is done, its reports hold
-/// times as of `now` ns, and the game may go on. Reports are measured in ticks of `tick_ns`.
+/// The GPU has reached the cut of the submission with these effects. 0: the CPU's part of it is done, its reports hold times as
+/// of `now` ns, and the game may go on. `UINT64_MAX`: it waits for the end. Else its reports would span too little, for as many
+/// ns more: ask again then, unless the end comes first. Reports are measured in ticks of `tick_ns`.
 ///
 /// # Safety
 ///
@@ -1218,25 +1277,24 @@ pub unsafe extern "C" fn pn_vkb_tail_release(
     guest: *const PnVkbGuest,
     now: u64,
     tick_ns: f64,
-) -> bool {
+) -> u64 {
     if effects.is_null() {
-        return false;
+        return u64::MAX;
     }
     // SAFETY: as documented.
     let (effects, guest) = unsafe { (std::slice::from_raw_parts(effects, count), guest.as_ref()) };
     let Some(g) = guest else {
-        return false;
+        return u64::MAX;
     };
     catch_unwind(AssertUnwindSafe(|| {
         let hash = |addr, len| hash(crate::diag::host()?, addr, len);
-        let lines = release(|f| shared(f), g, &hash, effects, now, tick_ns, &REPORTED);
-        let go = lines.is_some();
-        for line in lines.into_iter().flatten() {
+        for line in release(|f| shared(f), g, &hash, effects, now, tick_ns, &REPORTED)? {
             crate::diag::red(&CHANGED, 64, || line);
         }
-        go
+        Ok(0)
     }))
-    .unwrap_or(false)
+    .unwrap_or(Err(u64::MAX))
+    .unwrap_or_else(|left: u64| left)
 }
 
 /// The submission with these effects has ended at `now` ns, and they are about to run. `ticks` holds the times of its
@@ -1710,6 +1768,7 @@ mod tests {
     fn submission(fence: u64, held: bool) -> (Pending, Vec<PnVkbEffect>) {
         let pending = Pending {
             fence,
+            frame: fence,
             place: 0,
             reports: vec![PN_VKB_TIMESTAMP; 3],
             before_cut: 1,
@@ -1723,6 +1782,7 @@ mod tests {
                 Vec::new()
             },
             released: None,
+            late: false,
             watched: Vec::new(),
             guess: Vec::new(),
         };
@@ -1761,7 +1821,7 @@ mod tests {
         let last = AtomicU64::new(0);
         assert_eq!(
             release(with, &GUEST, &no_hash, &effects, now, 1.0, &last),
-            Some(Vec::new())
+            Ok(Vec::new())
         );
         let at = |ns: u64| vec![pn_sched_gpu_ticks_from_ns(ns)];
         assert_eq!(
@@ -1775,7 +1835,7 @@ mod tests {
             ]
         );
         assert!(
-            release(with, &GUEST, &no_hash, &effects, now, 1.0, &last).is_none(),
+            release(with, &GUEST, &no_hash, &effects, now, 1.0, &last).is_err(),
             "once"
         );
         end(
@@ -1802,7 +1862,7 @@ mod tests {
         let (held, mut effects) = submission(8, true);
         shared.borrow_mut().pending.push(held);
         // its reports are not known (another submission taught others): not released
-        assert!(release(with, &GUEST, &no_hash, &effects, 10, 1.0, &last).is_none());
+        assert!(release(with, &GUEST, &no_hash, &effects, 10, 1.0, &last).is_err());
         end(
             with,
             &GUEST,
@@ -1816,7 +1876,7 @@ mod tests {
 
         let (whole, mut effects) = submission(9, false);
         shared.borrow_mut().pending.push(whole);
-        assert!(release(with, &GUEST, &no_hash, &effects, 30, 1.0, &last).is_none());
+        assert!(release(with, &GUEST, &no_hash, &effects, 30, 1.0, &last).is_err());
         end(with, &GUEST, &no_hash, &mut effects, &[1000, 3000], 1.0);
         assert!(written().is_empty());
         assert_eq!(kinds(&effects), [1, 2, 2, 2, 3, DONE]);
@@ -1835,7 +1895,7 @@ mod tests {
         let mut s = Stats::default();
         assert_eq!(s.line(EVERY - 1), None);
         assert_eq!(s.line(EVERY), None, "the first frames");
-        (s.subs, s.cut, s.released) = (600, 300, 200);
+        (s.subs, s.cut, s.released, s.late) = (600, 300, 200, 7);
         (s.early, s.most, s.copied, s.updates) = (1_000_000_000, 6_000_000, 300 << 10, 800);
         s.waits[1] = (2, 3_000_000);
         count(&mut s.kept, rules::EVENT | rules::WRITE);
@@ -1846,7 +1906,7 @@ mod tests {
         (s.tail, s.failed) = (Some((5, 27, 13 << 10)), Some((5, 9, 27)));
         assert_eq!(
             s.line(2 * EVERY).unwrap(),
-            "tail release up to frame 1200: of 600 submissions 300 cut and 200 released, 5.00 ms before their end (6.00 at most); 1.0 KB copied for each cut, 4.0 updates held for each release; the replay waited 0 times for a release (0.00 ms) and 2 times for an end (3.00 ms); not cut: no tail 1, a pause after a cut that failed 299; no tail because of: storage read past its declared size 1; cut but not released: event 2, write to guest memory 1; the last tail begins with pass 5 of 27, 13.0 KB to copy; the last failed cut was before pass 5 of 27, spoiled in pass 9"
+            "tail release up to frame 1200: of 600 submissions 300 cut and 200 released, 5.00 ms before their end (6.00 at most), 7 of them later than the cut for their reports; 1.0 KB copied for each cut, 4.0 updates held for each release; the replay waited 0 times for a release (0.00 ms) and 2 times for an end (3.00 ms); not cut: no tail 1, a pause after a cut that failed 299; no tail because of: storage read past its declared size 1; cut but not released: event 2, write to guest memory 1; the last tail begins with pass 5 of 27, 13.0 KB to copy; the last failed cut was before pass 5 of 27, spoiled in pass 9"
         );
         assert_eq!((s.first, s.subs), (2 * EVERY, 0));
     }
@@ -1929,25 +1989,46 @@ mod tests {
     }
 
     #[test]
-    fn reports_that_would_span_too_little_wait_for_the_end() {
+    fn reports_that_would_span_too_little_wait() {
         let shared = RefCell::new(Shared::default());
         let with = |f: &mut dyn FnMut(&mut Shared)| f(&mut shared.borrow_mut());
-        shared.borrow_mut().times[0].learn(&[PN_VKB_TIMESTAMP; 3], &[0, 9_000, 13_900], 1000.0);
+        let learn = || {
+            let mut s = shared.borrow_mut();
+            s.times[0].learn(&[PN_VKB_TIMESTAMP; 3], &[0, 9_000, 13_900], 1000.0);
+        };
+        learn();
+        // the frame before ended 8.5 ms ago, and this one takes 13.9 ms: 95 % are 13.205
         let last = AtomicU64::new(100_000_000);
-        // the frame before ended 8.5 ms ago, and this one takes 13.9 ms
-        for (fence, now, go) in [(8, 108_500_000, false), (9, 114_000_000, true)] {
-            let (pending, mut effects) = submission(fence, true);
-            shared.borrow_mut().pending.push(pending);
-            let lines = release(with, &GUEST, &no_hash, &effects, now, 1000.0, &last);
-            assert_eq!(lines.is_some(), go);
-            end(with, &GUEST, &no_hash, &mut effects, &[1, 2, 3], 1000.0);
-            assert_eq!(kinds(&effects)[1] == DONE, go);
-            assert_eq!(std::mem::take(&mut shared.borrow_mut().short[0]), !go);
-            shared.borrow_mut().times[0].learn(&[PN_VKB_TIMESTAMP; 3], &[0, 9_000, 13_900], 1000.0);
-        }
+        let go = |effects: &[PnVkbEffect], now| {
+            release(with, &GUEST, &no_hash, effects, now, 1000.0, &last)
+        };
+        let (pending, mut effects) = submission(8, true);
+        shared.borrow_mut().pending.push(pending);
+        assert_eq!(go(&effects, 108_500_000), Err(4_705_000));
+        assert!(written().is_empty());
+        assert_eq!(go(&effects, 113_204_999), Err(1));
+        assert_eq!(go(&effects, 113_205_000), Ok(Vec::new()));
+        assert_eq!(last.load(Relaxed), 113_205_000);
+        end(with, &GUEST, &no_hash, &mut effects, &[1, 2, 3], 1000.0);
+        assert_eq!(kinds(&effects)[1], DONE);
+        learn();
         written();
-        let kept = shared.borrow().stats.kept[rules::SPAN.trailing_zeros() as usize];
-        assert_eq!(kept, 1);
+        // the end of the next comes before that
+        let (pending, mut effects) = submission(9, true);
+        shared.borrow_mut().pending.push(pending);
+        assert!(go(&effects, 114_000_000).is_err());
+        end(with, &GUEST, &no_hash, &mut effects, &[1, 2, 3], 1000.0);
+        assert_eq!(written(), [(0x8000, vec![4])], "its update");
+        assert_eq!(kinds(&effects)[1], 2, "its reports are left to the replay");
+        // one that may not be released does not wait for that either
+        let (pending, effects) = submission(10, false);
+        shared.borrow_mut().pending.push(pending);
+        learn();
+        assert_eq!(go(&effects, 120_000_000), Err(u64::MAX));
+        let s = shared.borrow();
+        let kept = s.stats.kept[rules::SPAN.trailing_zeros() as usize];
+        assert_eq!((s.stats.released, s.stats.late, kept), (1, 1, 1));
+        assert_ne!(s.released[0], 0);
     }
 
     /// The post-processing's constants in Mario vs. Donkey Kong: a buffer bound with 64 KiB, of which each pass has a few
@@ -1962,17 +2043,26 @@ mod tests {
         }
     }
 
+    /// What comes between the updates and the draw that reads them.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Order {
+        Nothing,
+        /// Nothing, and the cut copies them to where they belong, as it did at first.
+        CopyAtCut,
+        /// A barrier or a clear with no pass open: they are copied before it unless the tail holds them.
+        Barrier,
+    }
+
     /// A frame as the device's log has it (27 passes; the first, second and fourth draw the level; the reads of the last ones;
     /// the updates and timestamps between them), through the replay's own rules: inline updates wait in their queue over the
-    /// ends of passes, and a uniform buffer they touch is bound as a copy the plan does not count. `at_cut`: they are copied to
-    /// where they belong at the cut, as before.
+    /// ends of passes, and a uniform buffer they touch is bound as a copy the plan does not count.
     fn level_frame(
         w: &World,
         h: &PnVkbDiagHost,
         r: &mut Recorder,
         s: &mut Shared,
         n: u64,
-        at_cut: bool,
+        order: Order,
     ) -> bool {
         w.frame(n);
         r.begin(h);
@@ -1981,8 +2071,11 @@ mod tests {
             if matches!(pass, 1 | 2 | 17 | 18 | 20..=25 | 27) {
                 w.updates(&[(CONSTANTS + 32 * pass, &[n as u8; 32])]);
             }
+            if order == Order::Barrier && !r.holds(n) {
+                copy_updates(w, h, r);
+            }
             if r.due(n) {
-                if at_cut || !r.keeps_updates(PN_RG_END_SPLIT_BETWEEN) {
+                if order == Order::CopyAtCut || !r.keeps_updates(PN_RG_END_SPLIT_BETWEEN, n) {
                     copy_updates(w, h, r);
                 }
                 r.cut(n);
@@ -2024,7 +2117,7 @@ mod tests {
     fn updates_copied_at_the_cut_blew_the_budget_of_the_level_frame() {
         let (w, h, mut r) = world();
         let mut s = Shared::default();
-        assert!((1..5).all(|n| !level_frame(&w, &h, &mut r, &mut s, n, true)));
+        assert!((1..5).all(|n| !level_frame(&w, &h, &mut r, &mut s, n, Order::CopyAtCut)));
         // the device's line: "64.0 KB copied for each cut", "write to guest memory", "more to copy than the budget"
         assert_eq!((s.stats.cut, s.stats.copied), (1, rules::BUDGET_BYTES));
         let mut kept = [0; rules::WHY.len()];
@@ -2037,7 +2130,7 @@ mod tests {
         );
         assert_eq!(s.stats.failed, Some((5, 5, 27)));
         // and then paused, which the line did not say
-        assert!((5..100).all(|n| !level_frame(&w, &h, &mut r, &mut s, n, true)));
+        assert!((5..100).all(|n| !level_frame(&w, &h, &mut r, &mut s, n, Order::CopyAtCut)));
         let paused = s.stats.uncut[Uncut::Paused as usize];
         assert!(paused > 60, "{:?}", s.stats.uncut);
     }
@@ -2047,7 +2140,7 @@ mod tests {
         let (w, h, mut r) = world();
         let mut s = Shared::default();
         let gone: Vec<u64> = (1..40)
-            .filter(|n| level_frame(&w, &h, &mut r, &mut s, *n, false))
+            .filter(|n| level_frame(&w, &h, &mut r, &mut s, *n, Order::Nothing))
             .collect();
         assert_eq!(gone, (4..40).collect::<Vec<_>>());
         assert_eq!(s.stats.tail, Some((5, 27, 8704 + 4608 + 96)));
@@ -2059,9 +2152,52 @@ mod tests {
     }
 
     #[test]
+    fn a_barrier_before_the_tails_first_draw_leaves_the_updates_waiting() {
+        let (w, h, mut r) = world();
+        let mut s = Shared::default();
+        let gone: Vec<u64> = (1..40)
+            .filter(|n| level_frame(&w, &h, &mut r, &mut s, *n, Order::Barrier))
+            .collect();
+        assert_eq!(gone, (4..40).collect::<Vec<_>>());
+        // pass 16 reads what was updated before pass 2; pass 17 is the first after an update that the tail can hold
+        assert_eq!(s.stats.tail, Some((17, 27, 8704 + 4608 + 96)));
+        assert_eq!(s.stats.copied, 36 * (8704 + 4608 + 96));
+        assert!(w.waits().is_empty());
+    }
+
+    #[test]
+    fn updates_that_nothing_would_hold_are_read_in_place() {
+        let (w, h, mut r) = world();
+        w.frame(1);
+        r.begin(&h);
+        r.op(Some(PN_VKB_OP_PASS));
+        // a copy of the game's follows, which may read them
+        assert!(!r.keeps_updates(rt_rendergraph::PN_RG_END_WORK, 1));
+        w.updates(&[(CONSTANTS, &[1; 32])]);
+        copy_updates(&w, &h, &mut r);
+        r.op(Some(PN_VKB_OP_PASS));
+        uniform(&mut r, &h, CONSTANTS, 0x1_0000);
+        uniform(&mut r, &h, 0x9000, 256);
+        assert_eq!(r.steps.tail(), None);
+    }
+
+    #[test]
+    fn a_cut_that_could_not_be_made_is_not_tried_again() {
+        let (w, h, mut r) = cut_frame();
+        commit(&mut r, &h, 4);
+        w.frame(5);
+        r.begin(&h);
+        (0..2).for_each(|_| r.op(Some(PN_VKB_OP_PASS)));
+        assert!(r.holds(5) && r.due(5) && r.keeps_updates(PN_RG_END_CLEAR, 5));
+        r.uncut();
+        assert!(!r.due(5) && !r.holds(5));
+    }
+
+    #[test]
     fn a_storage_buffer_is_copied_by_the_size_that_is_trusted() {
         let (w, h, mut r) = cut_frame();
         r.unbounded = true;
+        r.check = true;
         w.copies();
         let bind = |r: &mut Recorder, run, declared| {
             r.bind(&h, PN_VKB_READ_STORAGE, 0x9000, run, declared, 64)
@@ -2074,6 +2210,8 @@ mod tests {
             "no more than there is"
         );
         assert_eq!(w.copies(), [(0x9000, 4608), (0x9000, 1000)]);
+        let checked: Vec<u64> = r.watched.iter().map(|w| w.len).collect();
+        assert_eq!(checked, [300, 300], "what lies past it may be another's");
         assert_eq!(bind(&mut r, 1 << 27, 0), None);
         assert_eq!(why(&r), rules::PAST_END);
     }
@@ -2110,16 +2248,16 @@ mod tests {
     #[test]
     fn a_pass_ends_with_or_without_its_updates() {
         let (_w, _h, mut r) = world();
-        assert!(!r.keeps_updates(PN_RG_END_TARGETS), "not in a tail");
+        assert!(!r.keeps_updates(PN_RG_END_TARGETS, 0), "not in a tail");
         r.cutting = true;
-        assert!(r.keeps_updates(PN_RG_END_SPLIT_BETWEEN));
+        assert!(r.keeps_updates(PN_RG_END_SPLIT_BETWEEN, 0));
         r.cut(1);
-        assert!(r.keeps_updates(PN_RG_END_SUBMISSION | 0x100));
+        assert!(r.keeps_updates(PN_RG_END_SUBMISSION | 0x100, 0));
         assert!(
-            !r.keeps_updates(rt_rendergraph::PN_RG_END_WORK),
+            !r.keeps_updates(rt_rendergraph::PN_RG_END_WORK, 0),
             "a copy may read them"
         );
         r.spoil(rules::WRITE);
-        assert!(!r.keeps_updates(PN_RG_END_TARGETS));
+        assert!(!r.keeps_updates(PN_RG_END_TARGETS, 0));
     }
 }

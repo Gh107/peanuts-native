@@ -536,6 +536,11 @@ extern uint32_t g_diag;
 #define PN_VKB_TAIL_HOOK (1 << 19)
 
 /**
+ * The game has mesh draws: the look-ahead for them reads guest memory before the updates that wait are there.
+ */
+#define PN_VKB_TAIL_MESH (1 << 9)
+
+/**
  * An image was shared with OpenGL, which may write it once the game goes on.
  */
 #define PN_VKB_TAIL_GL (1 << 21)
@@ -3193,8 +3198,14 @@ bool pn_vkb_tail_live(void);
 void pn_vkb_tail_uncut(void);
 
 /**
- * Whether inline updates stay in their queue past a pass, or a part, that ends for `why` (`PN_RG_END_*`): a draw tests them
- * against what it binds, a clear and a barrier read nothing, and at the end [`pn_vkb_tail_commit`] decides.
+ * Whether inline updates stay in their queue now, before a draw, a clear or a barrier: in the tail, and where the next pass
+ * begins it.
+ */
+bool pn_vkb_tail_holds(void);
+
+/**
+ * The same past a pass, or a part, that ends for `why` (`PN_RG_END_*`). At the submission's end [`pn_vkb_tail_commit`]
+ * decides.
  */
 bool pn_vkb_tail_keeps_updates(uint32_t why);
 
@@ -3238,18 +3249,19 @@ bool pn_vkb_tail_commit(uint64_t fence,
                         uint64_t *cut);
 
 /**
- * The GPU has reached the cut of the submission with these effects. True: the CPU's part of it is done, its reports hold
- * times as of `now` ns, and the game may go on. Reports are measured in ticks of `tick_ns`.
+ * The GPU has reached the cut of the submission with these effects. 0: the CPU's part of it is done, its reports hold times as
+ * of `now` ns, and the game may go on. `UINT64_MAX`: it waits for the end. Else its reports would span too little, for as many
+ * ns more: ask again then, unless the end comes first. Reports are measured in ticks of `tick_ns`.
  *
  * # Safety
  *
  * `effects` holds `count` of them, and `guest` is valid.
  */
-bool pn_vkb_tail_release(const struct PnVkbEffect *effects,
-                         size_t count,
-                         const struct PnVkbGuest *guest,
-                         uint64_t now,
-                         double tick_ns);
+uint64_t pn_vkb_tail_release(const struct PnVkbEffect *effects,
+                             size_t count,
+                             const struct PnVkbGuest *guest,
+                             uint64_t now,
+                             double tick_ns);
 
 /**
  * The submission with these effects has ended at `now` ns, and they are about to run. `ticks` holds the times of its

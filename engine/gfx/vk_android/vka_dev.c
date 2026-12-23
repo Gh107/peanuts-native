@@ -1525,7 +1525,7 @@ VkResult vka_tl_wait(VkSemaphore s, uint64_t v, uint64_t timeout_ns) {
         struct timespec ts = {0, 250000}; nanosleep(&ts, NULL);
     }
 }
-int vka_post_release(void *ops, int n);   // vka_exec.c
+uint64_t vka_post_release(void *ops, int n);   // vka_exec.c
 static int cut_reached(uint64_t cut, uint64_t end) {   // waits for a submission's cut, or for its end if that comes first (the part in front of the cut was not submitted)
     VkSemaphore s[2] = {g_cuts, V.tl};
     uint64_t v[2] = {cut, end}, at = 0;
@@ -1543,14 +1543,14 @@ static void *completion_main(void *arg) {
         // submissions of the next frame, so its wait ended only when those were done too. DM_VK_DONE_LAST=1 (live) waits for the last one, as before, for A/B runs
         int done_last = DEV_LIVE(done_last, 0) ? 1 : 0;
         uint64_t sub = g_submitted, done = g_done, want = done_last ? sub : done + 1; pthread_mutex_unlock(&g_fmu);
-        // DM_NVN_TAIL_RELEASE: the next submission with effects may be cut in front of the frame's tail. When the GPU reaches the cut, the CPU's part of it is done and the
-        // game's fence completes; everything of ours, and nvnQueueFinish, waits for g_done as ever. A cut that is not reached is left to the wait for the end below
+        // DM_NVN_TAIL_RELEASE: at a submission's cut the CPU's part of it is done and the game's fence completes; all of ours waits for g_done. A cut not reached is left to the wait below
         uint64_t next = want; while (next <= sub && g_post[next % POST_RING].fence != next) next++;
         post_rec *cp = &g_post[next % POST_RING];
         if (next <= sub && cp->cut && !vka_hung() && cut_reached(cp->cut, next)) {
             cp->cut = 0;
-            int go = vka_post_release(cp->ops, cp->n);
-            pthread_mutex_lock(&g_fmu); if (go) __atomic_store_n(&g_released, next, __ATOMIC_RELEASE);
+            uint64_t left;   // ns until its reports span their time: nothing else can complete before its end, which ends the wait too
+            while ((left = vka_post_release(cp->ops, cp->n)) && left != UINT64_MAX && vka_tl_wait(V.tl, next, left) == VK_TIMEOUT) {}
+            pthread_mutex_lock(&g_fmu); if (!left) __atomic_store_n(&g_released, next, __ATOMIC_RELEASE);
             pthread_cond_broadcast(&g_fcv); pthread_mutex_unlock(&g_fmu);
         }
         uint64_t v = 0;
@@ -1701,12 +1701,13 @@ int vka_tail_copy(uint64_t addr, uint64_t len, uint64_t align, PnVkbCopy *out) {
     return vka_tex_gw_read(addr, len, s.ptr);
 }
 // What keeps the fences waiting for the whole submission as long as it lasts
-int nvn_sparse_has(void);
+int nvn_sparse_has(void); bool pn_nvn_rec_meshes(void);   // the latter: crates/rt-nvn/src/record/nvn2.rs
 extern dm_mod_vertex_hook_t vka_vertex_hook;   // vka_draw.c
 extern _Atomic int vka_gl_any_bind;            // vka_gl.c
 uint32_t vka_tail_never(void) {
     uint32_t never = V.tl_host || !g_cuts ? PN_VKB_TAIL_TIMELINE : 0;
     if (nvn_sparse_has()) never |= PN_VKB_TAIL_VIRTUAL;
+    if (pn_nvn_rec_meshes()) never |= PN_VKB_TAIL_MESH;   // (the look-ahead for mesh draws reads guest memory before the updates are there)
     if (vka_vertex_hook) never |= PN_VKB_TAIL_HOOK;
     if (atomic_load_explicit(&vka_gl_any_bind, memory_order_acquire)) never |= PN_VKB_TAIL_GL;
     return never;
