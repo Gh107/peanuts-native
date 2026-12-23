@@ -172,11 +172,20 @@ else()
     set_source_files_properties(${NSP_HOST_UNITS} PROPERTIES COMPILE_DEFINITIONS "${NSP_AS_HOST}" COMPILE_OPTIONS "-Wno-unused-function;-Wno-format")
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/../peanuts_nup.c PROPERTIES COMPILE_DEFINITIONS "${NSP_AS_HOST};PN_NUP_HOST_TEST" COMPILE_OPTIONS "-Wno-unused-function")
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/../peanuts_nsp.c PROPERTIES COMPILE_DEFINITIONS "DM_NSP_DIRECT" COMPILE_OPTIONS "-Wall;-Wextra;-Wno-unused-function")
+    # how hle_fs.c reads a guest path (pn_fs_*): one file of the host's Rust core that needs no other, with its own copy of Rust's core library
+    set(FS_PATHS_RS ${NSP_ROOT}/crates/rt-memory/src/fs_paths.rs)
+    set(FS_PATHS_LIB ${CMAKE_CURRENT_BINARY_DIR}/libpn_fs_paths.a)
+    add_custom_command(OUTPUT ${FS_PATHS_LIB}
+      COMMAND ${NX_RUSTC} --edition 2024 --crate-type staticlib --crate-name pn_fs_paths -C panic=abort -O ${FS_PATHS_RS} -o ${FS_PATHS_LIB}
+      DEPENDS ${FS_PATHS_RS} VERBATIM)
+    add_custom_target(pn_fs_paths DEPENDS ${FS_PATHS_LIB})
     add_executable(nsp_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_test.c ${NSP_GEN}/game_profile.h ${CMAKE_CURRENT_SOURCE_DIR}/../peanuts_nsp.c ${CMAKE_CURRENT_SOURCE_DIR}/../peanuts_nup.c
                    ${NSP_ROOT}/engine/host/save_sync.c ${NXIMPORT_SOURCES})   # NXIMPORT_SOURCES has zstd's decoder
     target_include_directories(nsp_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${NSP_ROOT}/engine/host ${NSP_GEN} ${NSP_ROOT}/games/${NSP_GAME})
     add_executable(nsp_compare ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_compare.c ${CMAKE_CURRENT_SOURCE_DIR}/../peanuts_nsp.c ${NXIMPORT_SOURCES})
     target_include_directories(nsp_compare PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${NSP_ROOT}/engine/host)
+    add_dependencies(nsp_test pn_fs_paths)
+    target_link_libraries(nsp_test PRIVATE ${FS_PATHS_LIB} ${CMAKE_DL_LIBS})
     foreach(t nsp_test nsp_compare)
       target_link_libraries(${t} PRIVATE Threads::Threads ZLIB::ZLIB)
       target_compile_definitions(${t} PRIVATE NX_TEST_HOOKS)

@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	fwd_slashes			moved	crates/rt-memory/src/fs_paths.rs::pn_fs_fwd_slashes	crates/rt-memory/src/fs_paths.rs::backslashes_become_slashes_in_a_copy	
+function	norm_rest			moved	crates/rt-memory/src/fs_paths.rs::pn_fs_normalize	crates/rt-memory/src/fs_paths.rs::dots_are_resolved_within_the_mount	
+function	romfs_buckets			moved	crates/rt-memory/src/fs_paths.rs::buckets	crates/rt-memory/src/fs_paths.rs::hash_table_sizes	

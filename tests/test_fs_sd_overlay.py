@@ -3,14 +3,20 @@ The name index (dir_index_get) is built once per folder and never refreshed, so 
 A path with no mount name never reaches an entry an Unmount freed (its name is empty).
 A write never changes a mod's file: OpenFile for writing gets the game's own copy (made from the mod's), the game reads that copy back, and a delete of a file
 only a mod has answers "not found" with the mod's file kept. OpenFile's path lines are compiled as they are, so the harness opens files as the host does.
-The path lookup of hle_fs.c (from the case-name comment to host_path_ex) is compiled as it is, with the few host functions it calls stubbed below."""
+The path lookup of hle_fs.c (from the case-name comment to host_path_ex) is compiled as it is, with the few host functions it calls stubbed below
+and rt-memory's path rules (pn_fs_*) linked."""
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
 
-SRC = Path(__file__).resolve().parents[1] / 'engine/host/hle_fs.c'
+if __package__:
+    from .native_tools import ROOT, host_hal_lib
+else:
+    from native_tools import ROOT, host_hal_lib
+
+SRC = ROOT / 'engine/host/hle_fs.c'
 
 HARNESS = r'''
 #define _GNU_SOURCE
@@ -24,13 +30,13 @@ HARNESS = r'''
 #include <sys/stat.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+#include "pn_memory.h"
 #define PLAT_ENOATTR ENODATA
 static void die(const char *m) { fprintf(stderr, "die: %s\n", m); exit(2); }
 static ssize_t plat_getxattr(const char *p, const char *n, void *b, size_t k) { return lgetxattr(p, n, b, k); }
 static const char *dm_mod_rom_redirect(const char *r) { (void)r; return NULL; }
 typedef struct { char name[32]; char dir[1024]; char overlay[4096]; void *img; int ro; } mount_t;
 static mount_t g_mnt[2]; static int g_nmnt;
-static const char *fwd_slashes(const char *p, char *buf, size_t n) { (void)buf; (void)n; return p; }
 #include "excerpt.c"
 static int found(const char *g) { char hp[1024]; int ro; return host_path_ex(g, hp, sizeof hp, &ro, 0) && !access(hp, F_OK); }
 static void create(const char *g) { char hp[1024]; int ro; if (host_path_ex(g, hp, sizeof hp, &ro, 1)) close(open(hp, O_CREAT | O_WRONLY, 0644)); }
@@ -61,6 +67,7 @@ WRITES = r'''
 #include <sys/stat.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+#include "pn_memory.h"
 #define PLAT_ENOATTR ENODATA
 #define LOG(...) ((void)0)
 #define PATH_LOCK() ((void)0)
@@ -72,7 +79,6 @@ static int plat_removexattr(const char *p, const char *n) { (void)p; (void)n; re
 static const char *dm_mod_rom_redirect(const char *r) { (void)r; return NULL; }
 typedef struct { char name[32]; char dir[1024]; char overlay[4096]; void *img; int ro; } mount_t;
 static mount_t g_mnt[1]; static int g_nmnt;
-static const char *fwd_slashes(const char *p, char *buf, size_t n) { (void)buf; (void)n; return p; }
 #include "excerpt.c"
 static int host_path(const char *p, char *out, size_t n, int *ro) { return host_path_ex(p, out, n, ro, 0); }
 #include "names.c"
@@ -113,6 +119,10 @@ def excerpt():
     return s[a:s.index('static int host_path(const char *p, char *out, size_t n, int *ro)', a)]
 
 
+def build(exe, source):
+    subprocess.run(['cc', '-std=gnu11', '-O1', '-w', '-I', str(ROOT / 'engine/include'), '-o', str(exe), str(source), str(host_hal_lib()), '-lpthread', '-ldl', '-lm'], check=True)
+
+
 def write_excerpts():
     s = SRC.read_text(encoding='utf-8')
     a = s.index('static int set_guest_name(')
@@ -133,7 +143,7 @@ class SdOverlay(unittest.TestCase):
             for p in ('card/engage/config', 'mod/engage/config'):
                 Path(d, p).mkdir(parents=True)
             exe = Path(d, 'h')
-            subprocess.run(['cc', '-std=gnu11', '-O1', '-w', '-o', str(exe), str(Path(d, 'h.c'))], check=True)
+            build(exe, Path(d, 'h.c'))
             out = subprocess.run([str(exe)], cwd=d, capture_output=True, text=True, check=True).stdout
             self.assertEqual(out.split(), ['A', '1', 'B', '1', 'C', '1', 'D', '1'])
 
@@ -150,7 +160,7 @@ class SdOverlay(unittest.TestCase):
             Path(d, 'mod/engage/config/settings.txt').write_text('mods-settings')
             Path(d, 'mod/engage/config/other.txt').write_text('mod-other')
             exe = Path(d, 'h')
-            subprocess.run(['cc', '-std=gnu11', '-O1', '-w', '-o', str(exe), str(Path(d, 'h.c'))], check=True)
+            build(exe, Path(d, 'h.c'))
             out = subprocess.run([str(exe)], cwd=d, capture_output=True, text=True, check=True).stdout
             self.assertEqual(out.split(), ['GAME-settings', '0', 'mod-other', '2', 'mod-other'])
             self.assertEqual(sorted(p.name for p in Path(d, 'card/engage/config').iterdir()), ['settings.txt'])   # no temporary copy left, no empty other.txt
