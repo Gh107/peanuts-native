@@ -99,5 +99,5 @@ static void zfg_begin(VkCommandBuffer cb) {
 }
 
 // no flow (ZeroFG solves its own at half resolution), no debug images: DM_LSFG_DUMP writes the generated frames only
-const vka_fg_backend vka_fg_zerofg = {"zerofg", ZFG_SLOTS, 0, zfg_load, zfg_build, zfg_begin, zfg_input, zfg_record, zfg_free, NULL};
+const vka_fg_backend vka_fg_zerofg = {"zerofg", ZFG_SLOTS, 0, zfg_load, NULL, zfg_build, zfg_begin, zfg_input, zfg_record, zfg_free, NULL};
 #endif

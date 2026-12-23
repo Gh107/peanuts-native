@@ -1,100 +1,108 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The programs of LSFG 4 as compute pipelines. They do not depend on the picture's size: made once, on a thread of their
-//! own, because the driver takes seconds for them and the present waits for nobody.
+//! The programs of LSFG 4 as compute pipelines. They do not depend on the picture's size: made once, on the thread that
+//! loads them ([`super::load`]).
 
+use super::vk::*;
 use super::{Gpu, PnVkbFgDevice};
-use rt_framegen::dxbc::{Binding, BindingKind, tokens, translate};
+use rt_framegen::dxbc::{Binding, BindingKind, ComputeShader, tokens, translate};
 use rt_framegen::{PN_LSFG4_FIRST, PN_LSFG4_PROGRAMS};
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
-
-const MAKING: u8 = 0;
-const READY: u8 = 1;
-const FAILED: u8 = 2;
+use std::ptr::null;
 
 pub struct Kernel {
     pub bindings: Vec<Binding>,
     pub group: [u32; 3],
     pub set_layout: u64,
     pub layout: u64,
-    pipeline: AtomicU64,
+    pub pipeline: u64,
 }
 
-impl Kernel {
-    pub fn pipeline(&self) -> u64 {
-        self.pipeline.load(Ordering::Relaxed)
+pub struct Kernels(Vec<Kernel>);
+
+/// `programs`, those of LSFG 4, translated; or why this device cannot run them. Nothing of Vulkan is made for it.
+pub fn translated(
+    dev: &PnVkbFgDevice,
+    programs: &[&[u8]],
+) -> Result<Vec<(u32, ComputeShader)>, String> {
+    let mut all = Vec::with_capacity(PN_LSFG4_PROGRAMS);
+    for (id, program) in (PN_LSFG4_FIRST..).zip(programs) {
+        let bad = |e: String| format!("program {id} of LSFG 4: {e}");
+        let words = tokens(program).ok_or_else(|| bad("damaged".into()))?;
+        let s = translate(&words, dev.halves).map_err(|e| bad(e.to_string()))?;
+        let threads = s.group.iter().fold(1, |n: u32, &g| n.saturating_mul(g));
+        let images = s.bindings.iter().filter(|b| b.kind == BindingKind::Image);
+        for (what, needs, has) in [
+            ("threads in a compute group", threads, dev.group_threads),
+            ("bytes of shared memory", s.shared, dev.shared_bytes),
+            ("storage images", images.count() as u32, dev.storage_images),
+        ] {
+            if needs > has {
+                return Err(format!(
+                    "the GPU lacks {what} (LSFG 4 needs {needs}, it has {has})"
+                ));
+            }
+        }
+        all.push((id, s));
     }
-}
-
-pub struct Kernels {
-    all: Vec<Kernel>,
-    state: AtomicU8,
+    Ok(all)
 }
 
 impl Kernels {
     pub fn get(&self, program: u32) -> &Kernel {
-        &self.all[(program - PN_LSFG4_FIRST) as usize]
+        &self.0[(program - PN_LSFG4_FIRST) as usize]
     }
 
-    /// Every pipeline is there.
-    pub fn ready(&self) -> bool {
-        self.state.load(Ordering::Acquire) == READY
-    }
-
-    pub fn failed(&self) -> bool {
-        self.state.load(Ordering::Acquire) == FAILED
-    }
-
-    /// Translates `programs`, those of LSFG 4, and starts to make their pipelines; or why this device cannot do it.
+    /// Has the driver make the pipelines; `made` hears how many there are. When it cannot make one, the others are given
+    /// back.
     pub fn new(
-        gpu: Gpu,
-        dev: &PnVkbFgDevice,
-        programs: &[&[u8]],
-    ) -> Result<&'static Kernels, String> {
-        let mut all = Vec::with_capacity(PN_LSFG4_PROGRAMS);
-        let mut code = Vec::with_capacity(PN_LSFG4_PROGRAMS);
-        for (id, program) in (PN_LSFG4_FIRST..).zip(programs) {
-            let bad = |e: String| format!("program {id} of LSFG 4: {e}");
-            let words = tokens(program).ok_or_else(|| bad("damaged".into()))?;
-            let s = translate(&words, dev.halves).map_err(|e| bad(e.to_string()))?;
-            let threads = s.group.iter().product();
-            let images = s.bindings.iter().filter(|b| b.kind == BindingKind::Image);
-            for (what, needs, has) in [
-                ("threads in a compute group", threads, dev.group_threads),
-                ("bytes of shared memory", s.shared, dev.shared_bytes),
-                ("storage images", images.count() as u32, dev.storage_images),
-            ] {
-                if needs > has {
+        gpu: &Gpu,
+        programs: Vec<(u32, ComputeShader)>,
+        made: impl Fn(usize),
+    ) -> Result<Self, String> {
+        let mut all = Self(Vec::with_capacity(programs.len()));
+        let mut total = 0;
+        for (id, s) in programs {
+            let kernel = Kernel {
+                bindings: s.bindings,
+                group: s.group,
+                set_layout: 0,
+                layout: 0,
+                pipeline: 0,
+            };
+            all.0.push(kernel);
+            match all.0.last_mut().expect("pushed above").fill(gpu, &s.words) {
+                Ok(ns) => total += ns,
+                Err(r) => {
+                    all.free(gpu);
                     return Err(format!(
-                        "the GPU lacks {what} (LSFG 4 needs {needs}, it has {has})"
+                        "the driver could not make program {id} of LSFG 4 ({r})"
                     ));
                 }
             }
-            let layouts = gpu.layouts(&s.bindings);
-            let (set_layout, layout) = layouts.map_err(|r| bad(format!("layout {r}")))?;
-            all.push(Kernel {
-                bindings: s.bindings,
-                group: s.group,
-                set_layout,
-                layout,
-                pipeline: AtomicU64::new(0),
-            });
-            code.push(s.words);
+            made(all.0.len());
         }
-        // kept for good, as the device is: the thread and the present both use them
-        let kernels: &'static Kernels = Box::leak(Box::new(Kernels {
-            all,
-            state: AtomicU8::new(MAKING),
-        }));
-        let thread = std::thread::Builder::new().name("fg-pipelines".into());
-        let made = thread.spawn(move || kernels.make(&gpu, &code));
-        made.map_err(|e| format!("no thread for the pipelines: {e}"))?;
-        Ok(kernels)
+        gpu.log(format!(
+            "frame generation: {} pipelines of LSFG 4 made in {:.0} ms",
+            all.0.len(),
+            total as f64 / 1e6
+        ));
+        Ok(all)
     }
 
-    /// Programs with the bindings `plan` uses, ready.
+    fn free(&self, gpu: &Gpu) {
+        for k in &self.0 {
+            // SAFETY: made by this device and used by no command buffer; Vulkan takes 0 for nothing.
+            unsafe {
+                (gpu.vk.destroy_pipeline)(gpu.device, k.pipeline, null());
+                (gpu.vk.destroy_pipeline_layout)(gpu.device, k.layout, null());
+                (gpu.vk.destroy_set_layout)(gpu.device, k.set_layout, null());
+            }
+        }
+    }
+
+    /// Programs with the bindings `plan` uses.
     #[cfg(test)]
-    pub fn pretend(plan: &rt_framegen::lsfg4::Plan) -> Self {
+    pub fn pretend(plan: &rt_framegen::lsfg4::Plan) -> Vec<(u32, ComputeShader)> {
         let lists = plan.prepare.iter().chain(&plan.compare).flatten();
         let passes: Vec<_> = lists.chain(&plan.generate).collect();
         let one = |id: u32| {
@@ -116,47 +124,47 @@ impl Kernels {
                 kind,
                 register,
             };
-            Kernel {
+            let shader = ComputeShader {
+                words: Vec::new(),
                 bindings: (0..).zip(all).map(named).collect(),
                 group: [8, 8, 1],
-                set_layout: 1,
-                layout: 1,
-                pipeline: AtomicU64::new(1),
-            }
+                shared: 0,
+            };
+            (id, shader)
         };
-        Self {
-            all: (PN_LSFG4_FIRST..)
-                .take(PN_LSFG4_PROGRAMS)
-                .map(one)
-                .collect(),
-            state: AtomicU8::new(READY),
-        }
+        (PN_LSFG4_FIRST..)
+            .take(PN_LSFG4_PROGRAMS)
+            .map(one)
+            .collect()
     }
+}
 
-    fn make(&self, gpu: &Gpu, code: &[Vec<u32>]) {
-        // SAFETY: the callback names the calling thread.
-        unsafe { (gpu.host.background)(c"fg-pipelines".as_ptr()) }
-        let mut total = 0;
-        for (id, (kernel, words)) in (PN_LSFG4_FIRST..).zip(self.all.iter().zip(code)) {
-            match gpu.pipeline(kernel.layout, words) {
-                Ok((pipeline, ns)) => {
-                    kernel.pipeline.store(pipeline, Ordering::Relaxed);
-                    total += ns;
-                }
-                Err(r) => {
-                    gpu.red(format!(
-                        "frame generation: the driver could not make program {id} of LSFG 4 ({r}): not generating"
-                    ));
-                    self.state.store(FAILED, Ordering::Release);
-                    return;
-                }
-            }
-        }
-        gpu.log(format!(
-            "frame generation: {} pipelines of LSFG 4 made in {:.0} ms",
-            self.all.len(),
-            total as f64 / 1e6
-        ));
-        self.state.store(READY, Ordering::Release);
+impl Kernel {
+    /// Its layouts and its pipeline, and the nanoseconds the driver took; or the `VkResult` that ended it, with what was
+    /// made until then in place.
+    fn fill(&mut self, gpu: &Gpu, words: &[u32]) -> Result<u64, i32> {
+        let slot = |b: &Binding| SetLayoutBinding {
+            binding: b.slot,
+            descriptor: super::chain::descriptor(b.kind),
+            count: 1,
+            stages: STAGE_SHADER_COMPUTE,
+            samplers: null(),
+        };
+        let slots: Vec<SetLayoutBinding> = self.bindings.iter().map(slot).collect();
+        let info = SetLayoutInfo {
+            count: slots.len() as u32,
+            bindings: slots.as_ptr(),
+            ..Default::default()
+        };
+        self.set_layout = make(gpu.device, gpu.vk.create_set_layout, &info)?;
+        let info = PipelineLayoutInfo {
+            sets: 1,
+            set_layouts: &self.set_layout,
+            ..Default::default()
+        };
+        self.layout = make(gpu.device, gpu.vk.create_pipeline_layout, &info)?;
+        let (pipeline, ns) = gpu.pipeline(self.layout, words)?;
+        self.pipeline = pipeline;
+        Ok(ns)
     }
 }

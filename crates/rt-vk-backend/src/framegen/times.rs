@@ -3,6 +3,7 @@
 //! How long the GPU takes for each part of a generated frame, from timestamps in the command buffer, as one log line now
 //! and then.
 
+use super::Gpu;
 use super::vk::*;
 use rt_framegen::lsfg4::{Measured, Part};
 use std::ptr::null;
@@ -17,6 +18,8 @@ const LINES_APART: usize = 32;
 pub struct Times {
     pool: u64,
     ns: f64,
+    /// The bits of a timestamp that count: it starts again after them.
+    counts: u64,
     /// What each command buffer slot holds, in order.
     written: Vec<Vec<Part>>,
     /// Milliseconds by part for each frame.
@@ -29,22 +32,28 @@ pub struct Times {
 }
 
 impl Times {
-    pub fn new(vk: &Vk, device: Handle, slots: usize, ns: f32) -> Self {
+    pub fn new(gpu: &Gpu) -> Self {
         let info = QueryPoolInfo {
             query: QUERY_TIMESTAMP,
-            count: slots as u32 * PER_SLOT,
+            count: gpu.slots as u32 * PER_SLOT,
             ..Default::default()
         };
-        // a queue without timestamps has no period: nothing is measured, nothing else changes
-        let pool = if ns > 0.0 {
-            make(device, vk.create_query_pool, &info).unwrap_or(0)
+        // a queue without timestamps says so by the number of bits that count: nothing is measured then
+        let has = (1..=64).contains(&gpu.timestamp_bits) && gpu.timestamp_ns > 0.0;
+        let pool = if has {
+            make(gpu.device, gpu.vk.create_query_pool, &info).unwrap_or(0)
         } else {
             0
         };
         Self {
             pool,
-            ns: ns.into(),
-            written: vec![Vec::new(); slots],
+            ns: gpu.timestamp_ns.into(),
+            counts: if has {
+                !0 >> (64 - gpu.timestamp_bits)
+            } else {
+                0
+            },
+            written: vec![Vec::new(); gpu.slots],
             ..Default::default()
         }
     }
@@ -74,7 +83,8 @@ impl Times {
             if r == 0 {
                 let mut ms = [0.0; 5];
                 for (part, t) in parts.iter().zip(ticks.windows(2)) {
-                    ms[*part as usize] += t[1].saturating_sub(t[0]) as f64 * self.ns / 1e6;
+                    ms[*part as usize] +=
+                        (t[1].wrapping_sub(t[0]) & self.counts) as f64 * self.ns / 1e6;
                 }
                 // of the generated frames, one
                 self.generated = parts.iter().filter(|p| **p == Part::Generate).count();

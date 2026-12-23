@@ -232,6 +232,9 @@ functions! {
         bind_buffer_memory: unsafe extern "C" fn(Handle, u64, u64, u64) -> i32,
         map_memory: unsafe extern "C" fn(Handle, u64, u64, u64, u32, *mut *mut c_void) -> i32,
         create_set_layout: Create<SetLayoutInfo>,
+        destroy_set_layout: Destroy,
+        destroy_pipeline_layout: Destroy,
+        destroy_pipeline: Destroy,
         create_pipeline_layout: Create<PipelineLayoutInfo>,
         create_shader: Create<ShaderInfo>,
         destroy_shader: Destroy,
@@ -248,6 +251,7 @@ functions! {
     }
     named {
         destroy_descriptor_pool = c"vkDestroyDescriptorPool": Destroy,
+        destroy_sampler = c"vkDestroySampler": Destroy,
         create_query_pool = c"vkCreateQueryPool": Create<QueryPoolInfo>,
         destroy_query_pool = c"vkDestroyQueryPool": Destroy,
         query_results = c"vkGetQueryPoolResults": unsafe extern "C" fn(

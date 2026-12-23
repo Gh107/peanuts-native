@@ -11,9 +11,11 @@ use crate::texture::PnVkbTexHost;
 use rt_framegen::lsfg4::Plan;
 use std::ffi::{c_char, c_int, c_void};
 use std::mem::MaybeUninit;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
+/// Pipelines until the driver fails.
+static LEFT: AtomicI64 = AtomicI64::new(i64::MAX);
 static NEXT: AtomicU64 = AtomicU64::new(1);
 /// Objects made and not destroyed, and the calls recorded since the last look.
 static ALIVE: Mutex<Vec<u64>> = Mutex::new(Vec::new());
@@ -49,6 +51,14 @@ unsafe extern "C" fn destroy(_: Handle, id: u64, _: *const c_void) {
     let mut alive = ALIVE.lock().unwrap();
     let at = alive.iter().position(|&a| a == id);
     alive.swap_remove(at.expect("destroyed twice, or never made"));
+}
+
+/// Vulkan takes 0 for nothing.
+unsafe extern "C" fn destroy_any(d: Handle, id: u64, a: *const c_void) {
+    if id != 0 {
+        // SAFETY: as called.
+        unsafe { destroy(d, id, a) }
+    }
 }
 
 unsafe extern "C" fn requirements(_: Handle, _: u64, out: *mut MemoryRequirements) {
@@ -164,10 +174,16 @@ unsafe extern "C" fn compile(
     _: *const c_void,
     _: bool,
     _: *const c_int,
-    _: *mut u64,
+    pipeline: *mut u64,
     _: *mut u64,
 ) -> c_int {
-    -1
+    // the driver gives up when it is told to
+    if LEFT.fetch_sub(1, Relaxed) == 0 {
+        return -13;
+    }
+    // SAFETY: room for one handle.
+    unsafe { *pipeline = new() };
+    0
 }
 
 /// The replay's callbacks: only those the chain calls are ever read.
@@ -212,6 +228,9 @@ fn gpu() -> Gpu {
         bind_buffer_memory: bind,
         map_memory: map,
         create_set_layout: create,
+        destroy_set_layout: destroy_any,
+        destroy_pipeline_layout: destroy_any,
+        destroy_pipeline: destroy_any,
         create_pipeline_layout: create,
         create_shader: create,
         destroy_shader: destroy,
@@ -224,6 +243,7 @@ fn gpu() -> Gpu {
         cmd_bind_sets: bind_sets,
         cmd_dispatch: dispatch,
         destroy_descriptor_pool: destroy,
+        destroy_sampler: destroy,
         create_query_pool: create,
         destroy_query_pool: destroy,
         query_results: results,
@@ -238,6 +258,7 @@ fn gpu() -> Gpu {
         slots: SLOTS,
         uniform_align: 256,
         timestamp_ns: 1.0,
+        timestamp_bits: 48,
     }
 }
 
@@ -245,10 +266,21 @@ fn gpu() -> Gpu {
 fn each_game_frame_records_what_it_needs_and_no_more() {
     let gpu = gpu();
     let plan = Plan::new([1280, 720], 50).unwrap();
-    let kernels = Kernels::pretend(&plan);
+    // a driver that fails half way: everything made until then is given back
+    LEFT.store(20, Relaxed);
+    let e = Kernels::new(&gpu, Kernels::pretend(&plan), |_| ());
+    assert!(e.err().unwrap().contains("program 421 of LSFG 4 (-13)"));
+    assert_eq!(ALIVE.lock().unwrap().len(), 0);
+    LEFT.store(i64::MAX, Relaxed);
+    let made = AtomicU64::new(0);
+    let kernels = Kernels::new(&gpu, Kernels::pretend(&plan), |n| {
+        made.store(n as u64, Relaxed)
+    });
+    let kernels = kernels.ok().unwrap();
+    assert_eq!(made.load(Relaxed), 32);
+    let kept = ALIVE.lock().unwrap().len();
     let (prepare, compare) = (plan.prepare[0].len() as u32, plan.compare[0].len() as u32);
     let (outputs, views) = ([1, 2, 3], [4, 5, 6]);
-    assert_eq!(ALIVE.lock().unwrap().len(), 0);
     let size = [1280, 720];
     let mut chain = Chain::new(&gpu, &kernels, size, 50, outputs, views).unwrap();
     chain.begin(&gpu, std::ptr::null_mut());
@@ -278,5 +310,5 @@ fn each_game_frame_records_what_it_needs_and_no_more() {
     assert_eq!(frame(13, 1), (0, prepare, 1));
 
     chain.free(&gpu);
-    assert_eq!(ALIVE.lock().unwrap().len(), 0);
+    assert_eq!(ALIVE.lock().unwrap().len(), kept);
 }

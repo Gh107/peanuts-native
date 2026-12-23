@@ -74,6 +74,8 @@ typedef struct PnLsfgReadinessInput {
     bool     has_null_descriptor;
     bool     force_no_null_desc;
     uint32_t panel_max_hz;
+    uint32_t group_threads;
+    uint32_t shared_bytes;
 } PnLsfgReadinessInput;
 
 typedef struct PnSlabPlanSummary {
@@ -155,6 +157,9 @@ typedef struct PnSlabPlacement {
 | `PnPeStatus_TranslationFailed` | `5` | `"a shader could not be taken over"` |
 | `PnPeStatus_OnlyLsfg31` | `6` | `"the DLL holds LSFG 3.1 but not LSFG 4 (wrong Steam branch: select Lossless Scaling's default branch and update it)"` |
 | `PnPeStatus_OtherLsfg4` | `7` | `"the DLL holds a version of LSFG 4 this build does not know yet"` |
+| `PnPeStatus_OtherLsfg31` | `8` | `"the DLL holds a version of LSFG 3.1 this build does not know yet"` |
+
+The text of `TranslationFailed` is the first program's reason where there is one.
 
 ### What a DLL holds (`dll.rs`)
 
@@ -163,7 +168,7 @@ typedef struct PnSlabPlacement {
 | default (Lossless Scaling 3.3) | DXBC, IDs `255`, `256`, `280..302` | DXBC, IDs `401..432` |
 | `lsfg-vk` | SPIR-V, the same IDs `+49` | none |
 
-`inspect_dll()` tells them apart, `read_lsfg4()` hands out the 32 programs of LSFG 4 only when their check sum (SHA-256 over each program's length and bytes, by rising ID) is the known one: the order of the passes and their bindings belong to exactly these programs. `extract_pe_shaders()` takes LSFG 3.1 from either branch; both kinds bind in the order constants, samplers, textures, images, so `lsfg_chain.c` does not notice which one it got.
+`inspect_dll()` tells them apart, `read_lsfg4()` hands out the 32 programs of LSFG 4 only when their check sum (SHA-256 over each program's length and bytes, by rising ID) is the known one: the order of the passes and their bindings belong to exactly these programs. `extract_pe_shaders()` takes LSFG 3.1 from either branch; both kinds bind in the order constants, samplers, textures, images, so `lsfg_chain.c` does not notice which one it got. Its set layouts are fixed tables, so the Direct3D programs are taken only with the known check sum, and each one's bindings, group and shared memory are compared with these tables after the translation (`lsfg31_misfit`).
 
 ## Direct3D programs as SPIR-V (`crates/rt-framegen/src/dxbc`)
 
@@ -171,7 +176,7 @@ The 57 programs used here need 39 operations of shader model 5.0. The translatio
 
 - **Registers.** A temp register has no type. Each component is followed by the SPIR-V value it holds, so the thousands of `mov` cost nothing. Values cross an `if` through function variables.
 - **16-bit floats.** The programs mark nearly all of their registers `min16float`. With `halves` these are computed as `float16_t`, which is what Direct3D does on hardware that has it; without, everything takes 32 bits.
-- **Bounds.** Writes outside an image are dropped by Vulkan as by Direct3D. Accesses to shared memory and to the immediate constant buffer are held inside.
+- **Bounds.** Writes outside an image are dropped by Vulkan as by Direct3D. A texel fetched outside the texture is zero, as Direct3D has it: the read is held inside and its result dropped, since `robustImageAccess` is off. Accesses to shared memory and to the immediate constant buffer are held inside. A register named by another register is refused, except in the immediate buffer.
 - **Target.** SPIR-V 1.3 with the GLSL memory model: `StorageImageWriteWithoutFormat`, `ImageQuery` and, with `halves`, `Float16`. No Vulkan memory model is asked for.
 
 Checked on 2026-12-23 with a player's own DLL on an RTX 3060: every program ran on Direct3D 11 as it is and on Vulkan as the translation, over three sets of random inputs. The programs without `min16float` agree to the last bit or two. The others differ by 1e-4 in the mean, as much as 16-bit rounding makes; against Microsoft's software device, which computes them with 32 bits, those without filtered samples agree to 1e-5 as well. The tests in the repository use programs written there; `PN_LOSSLESS_DLL=<path>` and `SPIRV_VAL=<path>` run them on a player's own copy and through the validator.
@@ -191,12 +196,13 @@ Checked on 2026-12-23 with a player's own DLL on an RTX 3060: every program ran 
 
 - **Barriers.** `Plan` knows what each pass reads and writes. Levels of the features, the two directions and the three searches work in images of their own, so that at 720p and 50 % flow 268 passes need 64 barriers, not 268.
 - **The copy the first program makes is left out:** it would write the frame once more in full size. The frame is copied into the image the last program reads, and the first program only covers the flow's size.
-- **Pipelines** do not depend on the size. They are made once, on a thread of their own through the replay's pipeline cache; until they are there no frame is generated and nothing waits.
+- **Loading** happens once, on a thread of its own: the DLL, the translation, then the 32 pipelines through the replay's pipeline cache and the background compiles' gate, behind those a draw waits for. The backend's `ready` says each game frame how far it is (`getting ready, 12 of 32 shaders`, status 3) or why it failed; until it is done no image is made and nothing is copied. What was made before a failure is given back.
 - **Nothing for nothing.** Eight game frames without a generated one (the panel has no refresh to spare, a pause), and the features are no longer made either. The next pair starts afresh, one generated frame later.
 - **What it needs:** filtered storage images of RGBA8, RG16F, R16F and R8, `shaderStorageImageWriteWithoutFormat`, 1024 threads in a compute group, 12 KiB of shared memory, 8 storage images. `shaderFloat16` is used where it is there. A device or a DLL without them is named in the status line; no other backend takes its place.
 - **Writes nobody needs** go to an image of one texel that each such pass has for itself. Synchronization validation found the first version, where they shared one.
 - **Motion resolution by measured time (`AutoFlow`).** With `DM_LSFG_FLOW=0` LSFG 4 starts at 50 %. After every 64 pairs it goes a step up (25, 50, 75, 100) when the time reckoned for it fits a third of the time between two game frames, and down when the measured one does not; a step that was too much is not tried again at that picture size. A pair costs a fixed part and one that grows with the area, which the measurements below bear out.
 - **`DM_LSFG_FP32`** has it compute with 32 bits, only to compare pictures.
+- **A submission that fails** has the whole chain made again at the next game frame: the images' first layouts were in it. This goes for every backend.
 - **Times.** The GPU's timestamps go into one log line after 64 generated pairs and then now and then: `frame generation: LSFG 4 takes the GPU ... ms for a pair of frames (pyramid, features, motion, merge) and ... ms for each generated frame`.
 
 Measured on 2026-12-23 on an RTX 3060 with a player's own DLL and a made-up scene (a panning ground, two moving shapes, a still bar), 1280x720, 2x: 0.54 ms for the pair and 0.16 ms for the generated frame at 50 % flow. Against the true frames 35.7, 37.8, 38.9 and 39.5 dB at 25, 50, 75 and 100 % flow; showing the old frame again gives 30.1 dB. With Khronos' synchronization validation on (25, 50 and 100 % flow, 4x): no finding, and findings as soon as one of two barriers tried was left out on purpose.
@@ -219,7 +225,7 @@ x4 at 1280x720 and 50 % costs the same pair and three generated frames. An RG406
 
 In `crates/rt-framegen/src/readiness.rs`, `pn_fg_evaluate_readiness` checks only the capabilities actually required by the compute shaders, decoupling `VK_EXT_robustness2` `nullDescriptor` from device eligibility:
 
-- **Hard requirements**: `build_enabled` (`NX_LSFG`), `shaderFloat16`, `shaderStorageImageExtendedFormats`, `shaderStorageImageWriteWithoutFormat`, and both `VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT` and `VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT` on all three chain formats (`VK_FORMAT_R8G8B8A8_UNORM`, `VK_FORMAT_R8_UNORM`, `VK_FORMAT_R16G16B16A16_SFLOAT`). Missing any of these returns `DisabledBuild` (`5`), `MissingFloat16` (`2`), `MissingStorageFormat` (`3`), or `MissingLinearFilter` (`4`).
+- **Hard requirements**: `build_enabled` (`NX_LSFG`), `shaderFloat16`, `shaderStorageImageExtendedFormats`, `shaderStorageImageWriteWithoutFormat`, and both `VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT` and `VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT` on all three chain formats (`VK_FORMAT_R8G8B8A8_UNORM`, `VK_FORMAT_R8_UNORM`, `VK_FORMAT_R16G16B16A16_SFLOAT`). Missing any of these returns `DisabledBuild` (`5`), `MissingFloat16` (`2`), `MissingStorageFormat` (`3`), or `MissingLinearFilter` (`4`). LSFG 3.1 also needs 1024 threads in a compute group and 12 KiB of shared memory (its programs `255` and `302` work in groups of 32x32), or it is `SmallGroups` (`6`).
 - **Dummy descriptor fallback (`ReadyDummyDescFallback`)**: When `!has_null_descriptor` or `force_no_null_desc` (`DM_VK_FORCE_NO_NULL_DESC=1`), `evaluate_readiness` returns `PnLsfgReadiness_ReadyDummyDescFallback` (`1`, `can_run = true`, `uses_dummy_descriptor = true`), matching `PN_QUIRK_NO_NULL_DESCRIPTOR` in `crates/rt-gpu-hal`.
 
 Inside `lsfg_chain_new()` (`engine/gfx/vk_android/lsfg/lsfg_chain.c`):

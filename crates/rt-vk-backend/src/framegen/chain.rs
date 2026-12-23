@@ -79,7 +79,7 @@ impl Chain {
             prepare: Default::default(),
             compare: Default::default(),
             generate: Default::default(),
-            times: Times::new(&gpu.vk, gpu.device, gpu.slots, gpu.timestamp_ns),
+            times: Times::new(gpu),
             cleared: false,
             prepared: None,
             quiet: 0,
@@ -421,7 +421,7 @@ impl Chain {
     ) -> usize {
         let wanted = wanted.min(MAX_GENERATED);
         self.quiet = if wanted > 0 { 0 } else { self.quiet + 1 };
-        if self.quiet > QUIET || !kernels.ready() {
+        if self.quiet > QUIET {
             return 0;
         }
         gpu.barrier(
@@ -480,7 +480,7 @@ fn run(
         // SAFETY: a command buffer being recorded; the pipeline, its layout and the set belong together.
         unsafe {
             if std::mem::replace(&mut bound, step.program) != step.program {
-                (gpu.vk.cmd_bind_pipeline)(cmd, BIND_COMPUTE, kernel.pipeline());
+                (gpu.vk.cmd_bind_pipeline)(cmd, BIND_COMPUTE, kernel.pipeline);
             }
             let (layout, set) = (kernel.layout, &step.set);
             (gpu.vk.cmd_bind_sets)(cmd, BIND_COMPUTE, layout, 0, 1, set, 0, null());

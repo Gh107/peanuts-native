@@ -1,5 +1,4 @@
-// Frame generation backends (vka_framegen.c): what makes the generated frames between two game frames. Pure selection and ZeroFG index/phase/API helpers live in
-// crates/rt-framegen/src/backend.rs (engine/include/pn_framegen.h). Tested by engine/host/tests/t_android_fgbackend.c and crates/rt-framegen/tests/backend_tests.rs.
+// Frame generation backends (vka_framegen.c): what makes the generated frames between two game frames. The pure rules: crates/rt-framegen/src/backend.rs. Tested by engine/host/tests/t_android_fgbackend.c and crates/rt-framegen/tests/backend_tests.rs.
 #pragma once
 #include "../../include/pn_framegen.h"
 
@@ -15,6 +14,7 @@ typedef struct {
     int slots;          // command-buffer slots it allows in flight (at most vka_framegen.c's NFG)
     int uses_flow;      // DM_LSFG_FLOW changes what it makes (a change rebuilds it)
     int (*load)(char *why, int n);   // once: the device check (and Lossless.dll for LSFG). 0 = it cannot run here, why says it
+    int (*ready)(char *why, int n);   // each game frame before anything else: 1 = it can build, 0 = not yet, -1 = it cannot after all, why says it; NULL = ready once loaded
     int (*build)(VkExtent2D e, int flow, vka_img *const outs[LSFG_MAX_GENERATIONS], VkImageView views[LSFG_MAX_GENERATIONS]);   // made for frames of e
     void (*begin)(VkCommandBuffer cb);   // first in each frame's command buffer, before the copy into input (may be NULL)
     VkImage (*input)(uint64_t count);   // the image (GENERAL layout) game frame count is copied into

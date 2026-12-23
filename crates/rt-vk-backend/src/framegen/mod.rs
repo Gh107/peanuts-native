@@ -13,14 +13,14 @@ mod times;
 mod vk;
 
 use crate::texture::{PnVkbTexHost, replay};
-use chain::{Chain, MAX_GENERATED, descriptor};
-use kernels::Kernels;
-use rt_framegen::dxbc::Binding;
+use chain::{Chain, MAX_GENERATED};
+use kernels::{Kernels, translated};
 use rt_framegen::lsfg4::{AutoFlow, flow_for};
-use rt_framegen::{PnPeStatus, read_dll_file, read_lsfg4};
+use rt_framegen::{PN_LSFG4_PROGRAMS, PnPeStatus, read_dll_file, read_lsfg4};
 use rt_texture::image::PnTexImg;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr::null;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use vk::*;
 
@@ -47,8 +47,9 @@ pub struct PnVkbFgDevice {
     pub storage_images: u32,
     /// `minUniformBufferOffsetAlignment`
     pub uniform_align: u64,
-    /// `timestampPeriod`
+    /// `timestampPeriod`, and `timestampValidBits` of the replay's queue: 0 = it has none.
     pub timestamp_ns: f32,
+    pub timestamp_bits: u32,
 }
 
 /// `VkExtent2D`
@@ -70,10 +71,13 @@ struct Gpu {
     slots: usize,
     uniform_align: u64,
     timestamp_ns: f32,
+    timestamp_bits: u32,
 }
 
 // SAFETY: the device's handle, functions of the C ABI and numbers. Vulkan lets every thread make objects of a device.
 unsafe impl Send for Gpu {}
+// SAFETY: as above; nothing in it changes once it is made, and the callbacks may be called from any thread.
+unsafe impl Sync for Gpu {}
 
 impl Gpu {
     fn log(&self, line: String) {
@@ -103,35 +107,6 @@ impl Gpu {
             ..Default::default()
         };
         make(self.device, self.vk.allocate_memory, &info)
-    }
-
-    /// The set layout for `bindings` and a pipeline layout with it.
-    fn layouts(&self, bindings: &[Binding]) -> Result<(u64, u64), i32> {
-        let slots: Vec<SetLayoutBinding> = bindings
-            .iter()
-            .map(|b| SetLayoutBinding {
-                binding: b.slot,
-                descriptor: descriptor(b.kind),
-                count: 1,
-                stages: STAGE_SHADER_COMPUTE,
-                samplers: null(),
-            })
-            .collect();
-        let info = SetLayoutInfo {
-            count: slots.len() as u32,
-            bindings: slots.as_ptr(),
-            ..Default::default()
-        };
-        let set = make(self.device, self.vk.create_set_layout, &info)?;
-        let info = PipelineLayoutInfo {
-            sets: 1,
-            set_layouts: &set,
-            ..Default::default()
-        };
-        Ok((
-            set,
-            make(self.device, self.vk.create_pipeline_layout, &info)?,
-        ))
     }
 
     /// The pipeline and the nanoseconds the driver took, through the replay's pipeline cache and its compile guard.
@@ -167,6 +142,24 @@ impl Gpu {
         if r == 0 { Ok((pipeline, ns)) } else { Err(r) }
     }
 
+    /// Linear everywhere; outside the picture black without alpha, or the edge's colour.
+    fn make_samplers(&mut self) -> Result<(), i32> {
+        const CLAMP_TO_EDGE: i32 = 2;
+        const CLAMP_TO_BORDER: i32 = 3;
+        for (n, wrap) in [CLAMP_TO_BORDER, CLAMP_TO_EDGE].into_iter().enumerate() {
+            let info = SamplerInfo {
+                mag: 1,
+                min: 1,
+                mip: 1,
+                wrap: [wrap; 3],
+                max_lod: 1000.0,
+                ..Default::default()
+            };
+            self.samplers[n] = make(self.device, self.vk.create_sampler, &info)?;
+        }
+        Ok(())
+    }
+
     /// What `access` wrote in the stages `from` is seen by `to_access` in the stages `to`.
     fn barrier(&self, cmd: Handle, from: u32, access: u32, to: u32, to_access: u32) {
         let all = MemoryBarrier {
@@ -181,10 +174,25 @@ impl Gpu {
     }
 }
 
+/// The device and the pipelines, kept for good as the device is.
+type Loaded = &'static (Gpu, Kernels);
+
+/// What there is of LSFG 4. Once ready it stays: switching back to it in a game reads and compiles nothing again.
+enum Loading {
+    Not,
+    /// A thread reads the DLL and makes the pipelines.
+    Running,
+    Failed(String),
+    Ready(Loaded),
+}
+
+static LOADING: Mutex<Loading> = Mutex::new(Loading::Not);
+/// The pipelines made so far.
+static MADE: AtomicUsize = AtomicUsize::new(0);
+
 #[derive(Default)]
 struct Lsfg4 {
-    /// Loaded once and kept: switching back to LSFG 4 in a game reads and compiles nothing again.
-    loaded: Option<(Gpu, &'static Kernels)>,
+    loaded: Option<Loaded>,
     chain: Option<Chain>,
     /// The motion's resolution when the player leaves it to the time it takes, and the pictures it was chosen for.
     auto: Option<(AutoFlow, [u32; 2])>,
@@ -210,11 +218,15 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn open() -> Result<(Gpu, &'static Kernels), String> {
+/// Everything LSFG 4 needs before it knows a picture's size, or why there is none. Runs on a thread of its own: it takes
+/// the driver seconds, and the present waits for nobody. What it has made by the time it fails it gives back.
+fn open() -> Result<Loaded, String> {
     let known = lock(&DEVICE).clone();
     let (Some(Device { own, dll }), Some((host, dev))) = (known, replay()) else {
         return Err("the device is not set up yet".into());
     };
+    // SAFETY: the callback names the calling thread.
+    unsafe { (host.background)(c"fg-lsfg4".as_ptr()) }
     let get = own.get_proc.ok_or("no vkGetDeviceProcAddr")?;
     // SAFETY: the replay's table and Vulkan's own function, both of this device.
     let vk =
@@ -245,38 +257,64 @@ fn open() -> Result<(Gpu, &'static Kernels), String> {
     let start = std::time::Instant::now();
     let bad = |s: PnPeStatus| format!("{path}: {}", s.text());
     let data = read_dll_file(std::path::Path::new(&*path)).map_err(bad)?;
-    let programs = read_lsfg4(&data).map_err(bad)?;
-
-    // LINEAR everywhere; VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER (black, no alpha), CLAMP_TO_EDGE
-    let mut samplers = [0; 2];
-    for (s, wrap) in samplers.iter_mut().zip([3, 2]) {
-        let info = SamplerInfo {
-            mag: 1,
-            min: 1,
-            mip: 1,
-            wrap: [wrap; 3],
-            max_lod: 1000.0,
-            ..Default::default()
-        };
-        let made = make(dev.device, vk.create_sampler, &info);
-        *s = made.map_err(|r| format!("LSFG 4's sampler: {r}"))?;
-    }
-    let gpu = Gpu {
+    let programs = translated(&own, &read_lsfg4(&data).map_err(bad)?)?;
+    let mut gpu = Gpu {
         host,
         device: dev.device,
         vk,
-        samplers,
+        samplers: [0; 2],
         slots: SLOTS,
         uniform_align: own.uniform_align,
         timestamp_ns: own.timestamp_ns,
+        timestamp_bits: own.timestamp_bits,
     };
-    let kernels = Kernels::new(gpu, &own, &programs)?;
     gpu.log(format!(
         "frame generation: LSFG 4 from {path}, {} bits, read and translated in {:.0} ms; the driver makes its pipelines now",
         if own.halves { 16 } else { 32 },
         start.elapsed().as_secs_f64() * 1e3
     ));
-    Ok((gpu, kernels))
+    let made = gpu
+        .make_samplers()
+        .map_err(|r| format!("LSFG 4's samplers: {r}"));
+    let kernels =
+        made.and_then(|()| Kernels::new(&gpu, programs, |n| MADE.store(n, Ordering::Relaxed)));
+    match kernels {
+        Ok(k) => Ok(Box::leak(Box::new((gpu, k)))),
+        Err(e) => {
+            for s in gpu.samplers {
+                // SAFETY: made by this device and not used yet; Vulkan takes 0 for nothing.
+                unsafe { (gpu.vk.destroy_sampler)(gpu.device, s, null()) }
+            }
+            Err(e)
+        }
+    }
+}
+
+/// The loading thread.
+fn run_open() {
+    let done = std::panic::catch_unwind(open)
+        .unwrap_or_else(|_| Err("LSFG 4 could not be loaded: an error of this app".into()));
+    *lock(&LOADING) = match done {
+        Ok(loaded) => Loading::Ready(loaded),
+        Err(why) => Loading::Failed(why),
+    };
+}
+
+/// `text` into the caller's `size` bytes, ended by a zero.
+///
+/// # Safety
+///
+/// `to` is null or has `size` writable bytes.
+unsafe fn say(to: *mut c_char, size: c_int, text: &str) {
+    if to.is_null() || size <= 0 {
+        return;
+    }
+    let n = text.len().min(size as usize - 1);
+    // SAFETY: as documented.
+    unsafe {
+        to.copy_from_nonoverlapping(text.as_ptr().cast(), n);
+        *to.add(n) = 0;
+    }
 }
 
 /// Hands over the device and the path of the DLL before LSFG 4 is chosen. Both are copied.
@@ -293,29 +331,46 @@ pub unsafe extern "C" fn pn_vkb_fg_device(device: *const PnVkbFgDevice) {
     *lock(&DEVICE) = Some(Device { own, dll });
 }
 
+/// Starts to load LSFG 4 where that is not done or running; [`ready`] says what became of it.
 unsafe extern "C" fn load(why: *mut c_char, size: c_int) -> c_int {
-    let mut own = lock(&LSFG4);
-    if own.loaded.as_ref().is_some_and(|l| !l.1.failed()) {
+    let mut loading = lock(&LOADING);
+    if matches!(*loading, Loading::Running | Loading::Ready(..)) {
         return 1;
     }
-    match open() {
-        Ok(l) => {
-            own.loaded = Some(l);
+    MADE.store(0, Ordering::Relaxed);
+    match std::thread::Builder::new()
+        .name("fg-lsfg4".into())
+        .spawn(run_open)
+    {
+        Ok(_) => {
+            *loading = Loading::Running;
             1
         }
         Err(e) => {
-            let room = (size.max(1) - 1) as usize;
-            let n = e.len().min(room);
-            if !why.is_null() && size > 0 {
-                // SAFETY: the caller gives `size` writable bytes.
-                unsafe {
-                    why.copy_from_nonoverlapping(e.as_ptr().cast(), n);
-                    *why.add(n) = 0;
-                }
-            }
+            // SAFETY: the caller's text and its size.
+            unsafe { say(why, size, &format!("no thread to load LSFG 4: {e}")) }
             0
         }
     }
+}
+
+/// 1: it can build. 0: not yet, -1: it cannot; `why` says how far it is or what is missing.
+unsafe extern "C" fn ready(why: *mut c_char, size: c_int) -> c_int {
+    let (text, answer) = match &*lock(&LOADING) {
+        Loading::Ready(loaded) => {
+            lock(&LSFG4).loaded = Some(loaded);
+            return 1;
+        }
+        Loading::Failed(e) => (e.clone(), -1),
+        _ => {
+            let made = MADE.load(Ordering::Relaxed);
+            let all = PN_LSFG4_PROGRAMS;
+            (format!("getting ready, {made} of {all} shaders"), 0)
+        }
+    };
+    // SAFETY: the caller's text and its size.
+    unsafe { say(why, size, &text) }
+    answer
 }
 
 unsafe extern "C" fn build(
@@ -342,7 +397,7 @@ unsafe extern "C" fn build(
         auto.resized();
         *of = size;
     }
-    match Chain::new(&gpu, kernels, size, flow, images, views) {
+    match Chain::new(gpu, kernels, size, flow, images, views) {
         Ok(chain) => {
             own.chain = Some(chain);
             1
@@ -381,7 +436,7 @@ pub extern "C" fn pn_vkb_fg_auto_flow(frame_s: f64) -> u32 {
 fn with<R>(f: impl FnOnce(&Gpu, &Kernels, &mut Chain) -> R) -> Option<R> {
     let mut own = lock(&LSFG4);
     let Lsfg4 { loaded, chain, .. } = &mut *own;
-    let (gpu, kernels) = loaded.as_ref()?;
+    let (gpu, kernels) = (*loaded)?;
     Some(f(gpu, kernels, chain.as_mut()?))
 }
 
@@ -416,6 +471,7 @@ pub struct PnVkbFgBackend {
     slots: c_int,
     uses_flow: c_int,
     load: unsafe extern "C" fn(*mut c_char, c_int) -> c_int,
+    ready: unsafe extern "C" fn(*mut c_char, c_int) -> c_int,
     build: unsafe extern "C" fn(PnVkbFgSize, c_int, *const *const PnTexImg, *const u64) -> c_int,
     begin: unsafe extern "C" fn(*mut c_void),
     input: unsafe extern "C" fn(u64) -> u64,
@@ -434,6 +490,7 @@ pub static vka_fg_lsfg4: PnVkbFgBackend = PnVkbFgBackend {
     slots: SLOTS as c_int,
     uses_flow: 1,
     load,
+    ready,
     build,
     begin,
     input,

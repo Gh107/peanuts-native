@@ -37,7 +37,7 @@ static inline const char *fg_lsfg_dll_path(void) { return vka_rt_str(PnConfigStr
 static inline const char *fg_lsfg_dll_path(void) { return NULL; }
 #endif
 
-static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 0, g_state, g_force_no_null_desc = -1;   // g_state: 0 off, 1 generating, 2 on and not generating, -1 unavailable; g_flow: 0 = auto (HAL recommended)
+static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 0, g_state, g_force_no_null_desc = -1;   // g_state: 0 off, 1 generating, 2 on and not generating, 3 getting ready, -1 unavailable; g_flow: 0 = auto (HAL recommended)
 static char g_reason[256] = "off";
 static pthread_mutex_t g_rmu = PTHREAD_MUTEX_INITIALIZER;
 static void reason(const char *fmt, const char *a) { pthread_mutex_lock(&g_rmu); snprintf(g_reason, sizeof g_reason, fmt, a); pthread_mutex_unlock(&g_rmu); }
@@ -142,13 +142,15 @@ static PnLsfgReadinessInput device_has(void) {
         .storage_rgba8 = (rgba8.optimalTilingFeatures & storage) != 0, .linear_filter_rgba8 = (rgba8.optimalTilingFeatures & linear) != 0,
         .storage_rgba16f = (rgba16f.optimalTilingFeatures & storage) != 0, .linear_filter_rgba16f = (rgba16f.optimalTilingFeatures & linear) != 0,
         .has_null_descriptor = V.null_desc != 0,
+        .group_threads = V.props.limits.maxComputeWorkGroupInvocations, .shared_bytes = V.props.limits.maxComputeSharedMemorySize,
         .force_no_null_desc = atomic_load(&g_force_no_null_desc) > 0 || vka_rt_force_no_null_desc(),
     };
 }
 // What it lacks for LSFG 3.1, NULL = nothing. Null descriptors are not needed: a 1x1 image takes their place
 static const char *device_miss(void) {
     static const char *const lacks[] = {[PnLsfgReadiness_MissingFloat16] = "shaderFloat16", [PnLsfgReadiness_MissingStorageFormat] = "storage images of R8, RGBA8 or RGBA16F, or writes to them without a format",
-                                        [PnLsfgReadiness_MissingLinearFilter] = "filtered images of R8, RGBA8 or RGBA16F"};
+                                        [PnLsfgReadiness_MissingLinearFilter] = "filtered images of R8, RGBA8 or RGBA16F",
+                                        [PnLsfgReadiness_SmallGroups] = "threads in a compute group or shared memory (LSFG 3.1 needs 1024 threads and 12 KiB)"};
     PnLsfgReadinessInput has = device_has();
     if (has.force_no_null_desc) lsfg_chain_set_force_dummy(1);
     PnLsfgReadiness r = pn_fg_evaluate_readiness(&has, NULL);
@@ -161,10 +163,11 @@ extern const vka_fg_backend vka_fg_lsfg4;
 static void lsfg4_device(void) {
     PnLsfgReadinessInput has = device_has();
     const VkPhysicalDeviceLimits *l = &V.props.limits;
+    VkQueueFamilyProperties qf[16]; uint32_t n = 16; vk.vkGetPhysicalDeviceQueueFamilyProperties(V.pd, &n, qf);
     pn_vkb_fg_device(&(PnVkbFgDevice){
         .get_proc = (PnVkbFn (*)(void *, const char *))vk.vkGetDeviceProcAddr, .dll = pn_env_get("DM_LSFG_DLL"),
         .halves = has.shader_float16 && !pn_env_get("DM_LSFG_FP32"), .any_format_writes = has.storage_write_without_format,
-        .group_threads = l->maxComputeWorkGroupInvocations, .shared_bytes = l->maxComputeSharedMemorySize,
+        .group_threads = has.group_threads, .shared_bytes = has.shared_bytes, .timestamp_bits = V.qf < n ? qf[V.qf].timestampValidBits : 0,
         .storage_images = l->maxPerStageDescriptorStorageImages,
         .uniform_align = l->minUniformBufferOffsetAlignment, .timestamp_ns = l->timestampPeriod,
     });
@@ -204,7 +207,7 @@ static size_t lsfg_record(VkCommandBuffer cb, unsigned slot, uint64_t count, int
 }
 static void lsfg_free(void) { lsfg_chain_free(L.chain); L.chain = NULL; }
 static int lsfg_debug(lsfg_dbg_img *out, int max) { return lsfg_chain_debug_images(L.chain, out, max); }
-static const vka_fg_backend LSFG = {"lsfg", NFG, 1, lsfg_load, lsfg_build, NULL, lsfg_input, lsfg_record, lsfg_free, lsfg_debug};
+static const vka_fg_backend LSFG = {"lsfg", NFG, 1, lsfg_load, NULL, lsfg_build, NULL, lsfg_input, lsfg_record, lsfg_free, lsfg_debug};
 
 // The backend, picked once when frame generation first runs (DM_FG_BACKEND, vka_fg_backend.h); one log line says which and why
 #ifdef NX_ZEROFG
@@ -282,21 +285,13 @@ static vka_img *out_new(VkExtent2D e, int i, VkImageView *view) {
 }
 vka_img *vka_fg_image_new(VkExtent2D e, int i, VkImageView *view) { return out_new(e, i, view); }   // for a backend's own images (vka_fg_backend.h)
 
-static VkFormat raw_unorm_twin(VkFormat f) {   // as vka_present.c's
-    switch (f) {
-    case VK_FORMAT_R8G8B8A8_SRGB: return VK_FORMAT_R8G8B8A8_UNORM;
-    case VK_FORMAT_B8G8R8A8_SRGB: return VK_FORMAT_B8G8R8A8_UNORM;
-    case VK_FORMAT_A8B8G8R8_SRGB_PACK32: return VK_FORMAT_A8B8G8R8_UNORM_PACK32;
-    default: return f;
-    }
-}
 // The window texture's own format when it shares an image of another format (vka_tex.c same_shape; vka_present.c present_fmt presents it through a view in that format),
 // else VK_FORMAT_UNDEFINED. Fire Emblem Fortune's Weave's RGBA8 window textures can lie over its A2B10G10R10 target's image when that image is still alive at their first
 // use: a blit reads the image's format, the chain got the RGBA8 bits as 10:10:10:2, and every generated frame was blue/violet noise while the game's own frames were clean.
 static VkFormat own_fmt(const vka_img *im, int format) {
-    VkFormat own = raw_unorm_twin(im->f.vk); vka_fmt wf;
+    VkFormat own = (VkFormat)pn_tex_raw_unorm_twin(im->f.vk); vka_fmt wf;
     if (!format || !vka_fmt_of(format, &wf)) return VK_FORMAT_UNDEFINED;
-    VkFormat w = raw_unorm_twin(wf.vk);
+    VkFormat w = (VkFormat)pn_tex_raw_unorm_twin(wf.vk);
     if (w == own || !(pn_tex_formats_has(&im->fl, im->f.vk, w) || pn_tex_formats_has(&im->fl, im->f.vk, wf.vk))) return VK_FORMAT_UNDEFINED;
     return w;
 }
@@ -403,6 +398,10 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
         return 0;
     }
     if (!load()) { vka_fps_fg(-1, 1); return 0; }
+    char why[200];
+    int ready = F.be->ready ? F.be->ready(why, (int)sizeof why) : 1;
+    if (ready < 0) { teardown(); unavailable("%s", why); vka_fps_fg(-1, 1); return 0; }
+    if (!ready) { reason("%s", why); atomic_store(&g_state, 3); vka_fps_fg(2, 1); return 0; }
     if (vka_hal_live_lsfg_paused()) {
         F.pacer.warm_streak = 0; F.pacer.prev_ng = 0;
         if (atomic_exchange(&g_state, 2) != 2) {
@@ -520,9 +519,9 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (r == VK_ERROR_DEVICE_LOST) { vka_device_lost("a frame generation submission"); return 0; }
     if (r) {
         static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("frame generation submission %d", r);
-        // No work will signal the reset fence or fill this input. Leave the slot idle and retry the same input index on the next game frame.
-        vka_tex_drop(im); F.fr[k].held = NULL;
-        F.pacer.frame_count = count; F.pacer.warm_streak = 0; F.pacer.issued = 0; ng = 0;
+        // No work will signal the reset fence, fill this input or give the backend's images their first layout: all of it is made again at the next game frame
+        teardown();
+        return 0;
     }
     { static int last, left; int d = FG_LIVE_I32(lsfg_dump, 0);   // (see fg_dump)
       if (d != last) { last = d; left = d > 0 ? d : 0; }
@@ -534,7 +533,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     int st2 = ng ? 1 : 2;
     static int was_capped;
     if (atomic_exchange(&g_state, st2) != st2 || (st2 == 2 && capped != was_capped)) {
-        char why[96]; snprintf(why, sizeof why, "on, the display runs at %.0f Hz: no refresh left for a generated frame", rns ? 1e9 / (double)rns : 0.0);
+        snprintf(why, sizeof why, "on, the display runs at %.0f Hz: no refresh left for a generated frame", rns ? 1e9 / (double)rns : 0.0);
         reason("%s", st2 == 1 ? "generating" : capped ? why : "on, waiting for a steady frame rate");
         static int ncap; if (st2 == 2 && capped && ncap++ < 4) VLOG("frame generation: not generating, %s (game frame period %.1f ms, measured %.1f ms)", why + 4, period * 1e3, F.pacer.smoothed_interval * 1e3);
         static int logged; if (st2 == 1 && !logged) { logged = 1; VLOG("frame generation: first %zu generated frame(s), game frame interval %.1f ms", ng, interval * 1e3); }

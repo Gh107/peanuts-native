@@ -1594,9 +1594,10 @@ typedef struct PnVkbFgDevice {
      */
     uint64_t uniform_align;
     /**
-     * `timestampPeriod`
+     * `timestampPeriod`, and `timestampValidBits` of the replay's queue: 0 = it has none.
      */
     float timestamp_ns;
+    uint32_t timestamp_bits;
 } PnVkbFgDevice;
 
 /**
