@@ -175,11 +175,13 @@ Switches whose unset value depends on the driver read a typed field of `PnBacken
 |---|---|---|
 | `subgroup_pin`, `img_decl` | `DM_VK_SUBGROUP_PIN`, `DM_VK_IMG_DECL` | on, off on `QualcommStock` |
 | `subgroup_gs` | `DM_VK_SUBGROUP_GS` | on, off on `TurnipAdreno` |
-| `shuffle_lds`, `quad_shfl`, `cs_warm`, `pso_single_slot`, `oq_sysmem`, `ds_clear_pass`, `fsr3_wave`, `zshare_big_color` | `DM_VK_SHUFFLE_LDS`, `DM_VK_QUAD_SHFL`, `DM_VK_CS_WARM`, `DM_VK_PSO_SLOTS` (one slot), `DM_VK_OQ_SYSMEM=1`, `DM_VK_DS_CLEAR_PASS`, `DM_VK_FSR3_WAVE`, `DM_VK_ZSHARE_MAX_MB` (no colour cap) | on `TurnipAdreno` only |
+| `shuffle_lds`, `quad_shfl`, `cs_warm`, `oq_sysmem`, `ds_clear_pass`, `fsr3_wave`, `zshare_big_color` | `DM_VK_SHUFFLE_LDS`, `DM_VK_QUAD_SHFL`, `DM_VK_CS_WARM`, `DM_VK_OQ_SYSMEM=1`, `DM_VK_DS_CLEAR_PASS`, `DM_VK_FSR3_WAVE`, `DM_VK_ZSHARE_MAX_MB` (no colour cap) | on `TurnipAdreno` only |
 | `d16_depth_split`, `turnip_debug_env` | (a depth-only `D16` pass ends after the profile's `depth_split_after` pixel shader, `games/README.md`; `TU_DEBUG` / `IR3_SHADER_DEBUG` logged) | on `TurnipAdreno` only |
 | `present_gate_wait_ms` | `DM_VK_PRESENT_GATE_WAIT` | 30 on `TurnipAdreno`, 0 elsewhere |
 | `terrain_normal_centroid` | (PR #164 variant) | `TurnipAdreno` on an Adreno 740 |
 | `one_lane_profile`, `gs_fill`, `mesh_through_compute`, `mesh_prepass_skip`, `scaled_formats_missing` | `DM_VK_ONE_LANE`, `DM_VK_GS_FILL`, `DM_VK_MESH`, `DM_VK_MESH_PREPASS_SKIP`, the `DM_VK_VIN_SCALED_CVT` log rule | on `QualcommStock` only |
+| `pso_single_slot` | `DM_VK_PSO_SLOTS` (one slot) | on `TurnipAdreno`, `MaliStock` and `QualcommStock` |
+| `chunk_pass_default` | `DM_VK_CHUNK_PASS` | 150 on `QualcommStock` (`PN_QCOM_CHUNK_PASS_DRAWS`), 0 there on the Adreno 810; 0 on `MaliStock`, `MaliPanVk` and `PowerVr`; 600 elsewhere |
 | `compile_lock` | (`DM_VK_PSO_SLOTS` of 2 or more turns it off) | on with Arm's proprietary driver of the r49 line only |
 | `guarded_log2` | `DM_VK_GUARDED_LOG2` | on with Arm's proprietary driver only |
 | `push_delta` | `DM_VK_PUSH_DELTA` | on `TurnipAdreno` and `QualcommStock` |
@@ -191,6 +193,13 @@ Switches whose unset value depends on the driver read a typed field of `PnBacken
 | `robust_buffer_access` | `DM_VK_ROBUST_BUFFER` | off on every backend until measured |
 
 No code outside `vka_dev.c` and the HAL tests the driver: `vka_readiness.c` (which probes before device setup) takes its backend and memory strategy from `vka_hal_backend_name_of` and `vka_hal_mem_strategy_name_of`, and the conformance report its Vulkan implementation from `vka_hal_vulkan_impl` (`scripts/check_driver_branches.py`, baseline empty). `vka_auto.h` builds the `[auto]` log lines from the same fields.
+
+`chunk_pass_default` on Qualcomm's driver: the Adreno 810 (device name with `Adreno (TM) 810`, any driver version) does not split inside a pass, after one phone's logs with 512.800.74 ([adreno.md](validation/adreno.md)). From 2026-12-21 (`c17f3406a8`) to 2026-12-23 no Adreno on this driver did. That cost speed on the Adreno 740:
+
+- Retroid Pocket 6, `perf.soak` (pull request #157, `4fb91ee41`): 97 fps, 153 in the baseline before. Its bisect names `c17f3406a8`: 138 to 199 fps before that commit, 97 to 100 after.
+- AYN Thor, 2026-12-23, Mario Kart 8 Deluxe standing at the start line, one build (`7080941668`), runs in the order BABBA: `DM_VK_CHUNK_PASS=0` 36.3 and 41.1 fps, `150` 51.0 and 50.8 (the first of the five was refused by the launcher, which had a shader update to do first). Recording took 19.0 and 16.1 ms a frame with `0`, 14.3 with `150`; passes a frame 89 to 93 against 98 to 100.
+
+The same scene and build gave 35.7 fps with `600` against 50.8 with `150`. Four background compiles instead of one (`DM_VK_PSO_SLOTS`, no pipeline cache) gave 51.7 fps against 52.6 and 52.8. Not measured: power draw, other games.
 
 "Qualcomm's driver before 512.800" (`qcom_old`) is driver ID 8 with version 512.x, x below 800 (`qcom_driver_before_512_800`). The table test (`crates/rt-gpu-hal/tests/defaults_tests.rs`) checks every field against the driver-ID expressions the call sites used before, for every backend, Qualcomm driver age and unknown driver ID. `vka_hal_defaults_init` classifies by the driver ID alone, so a driver ID the HAL does not know gets the generic values whatever the vendor, as before.
 

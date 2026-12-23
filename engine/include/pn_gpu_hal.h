@@ -55,9 +55,15 @@
 #define PN_COMPAT_GRACE_DAYS 90
 
 /**
- * Layout version of `PnBackendDefaults`; bump on any field change.
+ * Layout version of `PnBackendDefaults` and `PnBackendDefaultsInput`; bump on any field change.
  */
-#define PN_BACKEND_DEFAULTS_VERSION 9
+#define PN_BACKEND_DEFAULTS_VERSION 10
+
+/**
+ * `DM_VK_CHUNK_PASS` on Qualcomm's own driver when unset (`chunk_pass_default`): an open pass is split and submitted
+ * after this many draws. None on the Adreno 810.
+ */
+#define PN_QCOM_CHUNK_PASS_DRAWS 150
 
 /**
  * No queue family can run the replay.
@@ -662,6 +668,10 @@ typedef struct PnBackendDefaultsInput {
      * The device name names an Adreno 740 (probed in `vka_dev.c`).
      */
     bool adreno_740;
+    /**
+     * The device name names an Adreno 810 (probed in `vka_dev.c`).
+     */
+    bool adreno_810;
 } PnBackendDefaultsInput;
 
 /**

@@ -10,8 +10,12 @@ use crate::hal::{
     VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
 };
 
-/// Layout version of `PnBackendDefaults`; bump on any field change.
-pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 9;
+/// Layout version of `PnBackendDefaults` and `PnBackendDefaultsInput`; bump on any field change.
+pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 10;
+
+/// `DM_VK_CHUNK_PASS` on Qualcomm's own driver when unset (`chunk_pass_default`): an open pass is split and submitted
+/// after this many draws. None on the Adreno 810.
+pub const PN_QCOM_CHUNK_PASS_DRAWS: u32 = 150;
 
 /// What the defaults depend on besides the backend.
 #[repr(C)]
@@ -25,6 +29,8 @@ pub struct PnBackendDefaultsInput {
     pub driver_version: u32,
     /// The device name names an Adreno 740 (probed in `vka_dev.c`).
     pub adreno_740: bool,
+    /// The device name names an Adreno 810 (probed in `vka_dev.c`).
+    pub adreno_810: bool,
 }
 
 /// Typed per-backend defaults. `true` means the switch is on when nothing sets it.
@@ -207,10 +213,11 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
     // (disabling them on MaliStock serialized SMBW from 29.89 -> 25.55 fps on RG406V); keep
     // mid-pass splitting (chunk_pass_default) off where TBDR breaks passes on flush.
     let (chunk_draws_default, chunk_pass_default) = match backend {
-        PnGpuBackend::MaliStock
-        | PnGpuBackend::PowerVr
-        | PnGpuBackend::QualcommStock
-        | PnGpuBackend::MaliPanVk => (150, 0),
+        PnGpuBackend::MaliStock | PnGpuBackend::PowerVr | PnGpuBackend::MaliPanVk => (150, 0),
+        // Splits inside passes on 512.800.74 (INFINIX X6878): recording a game's passes took 14.5 ms a frame, 0.7 ms on
+        // Turnip. Any version of the driver: nothing shows that a newer one does better.
+        PnGpuBackend::QualcommStock if input.adreno_810 => (150, 0),
+        PnGpuBackend::QualcommStock => (150, PN_QCOM_CHUNK_PASS_DRAWS),
         _ => (150, 600),
     };
     PnBackendDefaults {

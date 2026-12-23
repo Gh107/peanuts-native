@@ -32,7 +32,7 @@ pub use defaults::{
     backend_defaults, backend_from_u8, driver_profile, mali_driver_at_least_r49,
     pn_hal_backend_defaults, pn_hal_depth_eq, pn_hal_driver_profile, pn_hal_driver_profile_note, pn_hal_set_or,
     qcom_driver_before_512_800, PnBackendDefaults, PnBackendDefaultsInput, PnDriverProfile,
-    PN_BACKEND_DEFAULTS_VERSION,
+    PN_BACKEND_DEFAULTS_VERSION, PN_QCOM_CHUNK_PASS_DRAWS,
 };
 pub use caps_off::{
     parse_caps_off, pn_hal_caps_off, PN_CAP_OFF_DUAL_SRC, PN_CAP_OFF_IMAGE_ALIAS, PN_CAP_OFF_INST_DIV,

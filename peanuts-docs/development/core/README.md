@@ -232,7 +232,7 @@ See [core-kit-contract.md](core-kit-contract.md) and [pnk-kits.md](../pnk-kits.m
 | `PnGpuBackend` | Driver ID / Target | Default `PnMemStrategy` | Key Quirks & LSFG Defaults |
 |---|---|---|---|
 | `TurnipAdreno` | `VK_DRIVER_ID_MESA_TURNIP` (18) | `PlacedMap` / `ExportedAlias` | Zero quirks on current Turnip; LSFG 75% flow, async compute on |
-| `QualcommStock` | `VK_DRIVER_ID_QUALCOMM_PROPRIETARY` (8) | `ExportedAlias` / `ShadowBufferPool` | Conservative pipeline & LSFG 65% flow, async compute off |
+| `QualcommStock` | `VK_DRIVER_ID_QUALCOMM_PROPRIETARY` (8) | `ExportedAlias` / `ShadowBufferPool` | Conservative pipeline; splits inside a pass every 150 draws, none on the Adreno 810 (`chunk_pass_default`); LSFG 65% flow, async compute off |
 | `MaliPanVk` | `VK_DRIVER_ID_MESA_PANVK` (20) | `PlacedMap` / `ShadowBufferPool` | `PN_QUIRK_NO_MIDPASS_SPLIT`, `PN_QUIRK_NO_NATIVE_BCN` when omitted; LSFG 50% flow, async on |
 | `MaliStock` | `VK_DRIVER_ID_ARM_PROPRIETARY` (9) | `ExportedAlias` over AHardwareBuffers when the startup probe passes, else `ShadowBufferPool` | `NO_NULL_DESCRIPTOR`, `NO_PLACED_MEMORY`, `NO_NATIVE_BCN`, `NO_IMAGE_ALIASING`, `NO_MIDPASS_SPLIT`; LSFG 50% flow, async off |
 | `XclipseRadv` | `VK_DRIVER_ID_MESA_RADV` (3) | `PlacedMap` / `ExportedAlias` | Driver-probed quirk flags; skips blocking 2 s host-event probe; LSFG 65% flow, async on |

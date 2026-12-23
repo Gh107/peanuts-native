@@ -350,7 +350,7 @@ DM_VK_BLEND_COPY	developer	Graphics			text			both
 DM_VK_CAPS_OFF	developer	Diagnostics			text			both						
 DM_VK_CHUNK	developer	Graphics			text		150 (0 on Mali stock and PowerVR)	both						
 DM_VK_CHUNK_FIRST	developer	Graphics			text			both						
-DM_VK_CHUNK_PASS	developer	Graphics			text		600 on Turnip and other non-tiler drivers; 0 on Qualcomm stock, Mali, PanVK, and PowerVR	both						
+DM_VK_CHUNK_PASS	developer	Graphics			text		600 on Turnip and other drivers; 150 on Qualcomm's driver (0 on the Adreno 810); 0 on Mali, PanVK and PowerVR	both						
 DM_VK_CLASSIC_RP	advanced	Performance	Classic render passes		toggle			game		Game settings > Classic render passes				
 DM_VK_COALESCE_PCT	developer	Graphics			text			both						
 DM_VK_COMPILE_TRACE	developer	Diagnostics			text			both						
@@ -565,7 +565,7 @@ DM_VK_PSO_PREP_MIN_AVAIL_MB	developer	Memory			text			both
 DM_VK_PSO_PREP_STUCK_S	developer	Performance			text			both						
 DM_VK_PSO_PREP_THREADS	developer	Performance			text			both						
 DM_VK_PSO_SKIP_MIN_AVAIL_MB	developer	Performance			text			both						
-DM_VK_PSO_SLOTS	developer	Performance			text		1 with Turnip, 4 with other drivers	both						
+DM_VK_PSO_SLOTS	developer	Performance			text		1 with Turnip, Qualcomm's and Arm's drivers, 4 with other drivers	both						
 DM_VK_PUSH_DELTA	developer	Diagnostics			text		1 on Turnip and Qualcomm, 0 on other drivers	both						
 DM_VK_PUSH_DESC	developer	Diagnostics			text		Per profile: 0 (off) with Qualcomm's driver before 512.800 when the game profile asks for it, 1 (on) otherwise	both						
 DM_VK_PUSH_STORAGE	developer	Diagnostics			text		On with Qualcomm's driver before 512.800, off elsewhere	both						

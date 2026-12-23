@@ -4,7 +4,8 @@
 // (engine/gfx/vk_android before the move into the HAL), for every backend and Qualcomm driver age.
 
 use rt_gpu_hal::{
-    PN_BACKEND_DEFAULTS_VERSION, PnBackendDefaults, PnBackendDefaultsInput, PnDriverProfile,
+    PN_BACKEND_DEFAULTS_VERSION, PN_QCOM_CHUNK_PASS_DRAWS, PnBackendDefaults,
+    PnBackendDefaultsInput, PnDriverProfile,
     PnGpuBackend, VK_DRIVER_ID_ARM_PROPRIETARY, VK_DRIVER_ID_IMAGINATION_PROPRIETARY,
     VK_DRIVER_ID_MESA_PANVK, VK_DRIVER_ID_MESA_RADV, VK_DRIVER_ID_MESA_TURNIP,
     VK_DRIVER_ID_QUALCOMM_PROPRIETARY, VK_DRIVER_ID_SAMSUNG_PROPRIETARY, VK_VENDOR_AMD,
@@ -16,10 +17,18 @@ use rt_gpu_hal::{
 const QCOM_512_676: u32 = 0x802a_4000; // AYN Thor, Adreno 740
 const QCOM_512_762: u32 = 0x802f_a029; // Snapdragon 8 Gen 3
 const QCOM_512_800: u32 = (512 << 22) | (800 << 12);
+const QCOM_512_800_72: u32 = 0x8032_0048; // AYN Odin 3, Adreno 830
+const QCOM_512_800_74: u32 = 0x8032_004a; // INFINIX X6878, Adreno 810
+const QCOM_512_842_19: u32 = 0x8034_a013; // Samsung SM-S948B, Adreno 840
 const QCOM_615_0: u32 = 615 << 22;
 
 /// The defaults as the C call sites computed them from the driver ID before the move.
-fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDefaults {
+fn today(
+    driver_id: i32,
+    driver_version: u32,
+    _adreno_740: bool,
+    adreno_810: bool,
+) -> PnBackendDefaults {
     let q = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
     let t = driver_id == VK_DRIVER_ID_MESA_TURNIP;
     let m = driver_id == VK_DRIVER_ID_ARM_PROPRIETARY;
@@ -72,7 +81,13 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
                     && ((driver_version >> 12) & 0x3ff) < 99)),
         depth_eq_relax: false,
         chunk_draws_default: 150,
-        chunk_pass_default: if m || p || q || pv { 0 } else { 600 },
+        chunk_pass_default: if m || p || pv || (q && adreno_810) {
+            0
+        } else if q {
+            PN_QCOM_CHUNK_PASS_DRAWS
+        } else {
+            600
+        },
         chunk_first_default: if m { 24 } else { 0 },
         guarded_log2: m, // rt-pso module/chain.rs prepare
     }
@@ -84,6 +99,15 @@ fn hal(
     driver_version: u32,
     adreno_740: bool,
 ) -> PnBackendDefaults {
+    hal_named(driver_id, driver_version, adreno_740, false)
+}
+
+fn hal_named(
+    driver_id: i32,
+    driver_version: u32,
+    adreno_740: bool,
+    adreno_810: bool,
+) -> PnBackendDefaults {
     // vka_hal.c vka_hal_defaults_init classifies by the driver ID alone (vendor 0): an unknown
     // driver ID is the generic driver whatever the vendor, as the old call sites had it.
     let backend = classify_backend(driver_id, 0, 0);
@@ -92,6 +116,7 @@ fn hal(
         driver_id,
         driver_version,
         adreno_740,
+        adreno_810,
     })
 }
 
@@ -132,11 +157,11 @@ fn every_backend_equals_the_call_sites_it_replaces() {
         (42, VK_VENDOR_QUALCOMM, QCOM_512_676),
     ];
     for &(drv, vendor, ver) in cases {
-        for a740 in [false, true] {
+        for (a740, a810) in [(false, false), (true, false), (false, true)] {
             assert_eq!(
-                hal(drv, vendor, ver, a740),
-                today(drv, ver, a740),
-                "driver {drv} vendor {vendor:#x} version {ver:#x} a740 {a740}"
+                hal_named(drv, ver, a740, a810),
+                today(drv, ver, a740, a810),
+                "driver {drv} vendor {vendor:#x} version {ver:#x} a740 {a740} a810 {a810}"
             );
         }
     }
@@ -218,6 +243,7 @@ fn ffi_fills_and_rejects_null() {
         driver_id: VK_DRIVER_ID_ARM_PROPRIETARY,
         driver_version: 0,
         adreno_740: false,
+        adreno_810: false,
     };
     let mut out = core::mem::MaybeUninit::<PnBackendDefaults>::uninit();
     // SAFETY: valid pointers to a local input and output.
@@ -278,6 +304,10 @@ fn layout_is_stable() {
     assert_eq!(
         core::mem::offset_of!(PnBackendDefaultsInput, adreno_740),
         12
+    );
+    assert_eq!(
+        core::mem::offset_of!(PnBackendDefaultsInput, adreno_810),
+        13
     );
 }
 
@@ -452,6 +482,30 @@ fn depth_eq_relax_defaults_false_and_resolves_overrides() {
 }
 
 #[test]
+fn only_the_adreno_810_keeps_passes_whole_on_qualcomms_driver() {
+    let split = |driver_id, version, a810| {
+        let d = hal_named(driver_id, version, false, a810);
+        assert_eq!(d.chunk_draws_default, 150);
+        d.chunk_pass_default
+    };
+    let q = VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
+    for version in [
+        QCOM_512_676,
+        QCOM_512_762,
+        QCOM_512_800,
+        QCOM_512_800_72,
+        QCOM_512_800_74,
+        QCOM_512_842_19,
+        QCOM_615_0,
+    ] {
+        // the 810 on any version; the others on any too, the Adreno 830 with a 512.800 of its own among them
+        assert_eq!(split(q, version, true), 0, "{version:#x}");
+        assert_eq!(split(q, version, false), PN_QCOM_CHUNK_PASS_DRAWS, "{version:#x}");
+    }
+    assert_eq!(split(VK_DRIVER_ID_MESA_TURNIP, QCOM_512_800_74, true), 600);
+}
+
+#[test]
 fn qcom_stock_serializes_background_pso_compiles_without_changing_prewarm() {
     let qcom_old = hal(
         VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
@@ -474,7 +528,7 @@ fn qcom_stock_serializes_background_pso_compiles_without_changing_prewarm() {
     let qcom_800 = hal(
         VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
         VK_VENDOR_QUALCOMM,
-        (800 << 22) | (74 << 12),
+        QCOM_512_800_74,
         false,
     );
     assert!(qcom_800.pso_single_slot);
@@ -518,7 +572,10 @@ fn chunk_defaults_and_qcom_img_decl_by_backend() {
     );
     assert!(!q_old.img_decl);
     assert!(q_old.scaled_formats_missing);
-    assert_eq!((q_old.chunk_draws_default, q_old.chunk_pass_default), (150, 0));
+    assert_eq!(
+        (q_old.chunk_draws_default, q_old.chunk_pass_default),
+        (150, PN_QCOM_CHUNK_PASS_DRAWS)
+    );
 
     let q_new = hal(
         VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
@@ -528,17 +585,23 @@ fn chunk_defaults_and_qcom_img_decl_by_backend() {
     );
     assert!(q_new.img_decl);
     assert!(!q_new.scaled_formats_missing);
-    assert_eq!((q_new.chunk_draws_default, q_new.chunk_pass_default), (150, 0));
+    assert_eq!(
+        (q_new.chunk_draws_default, q_new.chunk_pass_default),
+        (150, PN_QCOM_CHUNK_PASS_DRAWS)
+    );
 
     let q_842 = hal(
         VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
         VK_VENDOR_QUALCOMM,
-        (842 << 22) | (56 << 12),
+        QCOM_512_842_19,
         false,
     );
     assert!(q_842.img_decl);
     assert!(!q_842.scaled_formats_missing);
-    assert_eq!((q_842.chunk_draws_default, q_842.chunk_pass_default), (150, 0));
+    assert_eq!(
+        (q_842.chunk_draws_default, q_842.chunk_pass_default),
+        (150, PN_QCOM_CHUNK_PASS_DRAWS)
+    );
 
     let mali = hal(VK_DRIVER_ID_ARM_PROPRIETARY, VK_VENDOR_ARM, 49 << 22, false);
     assert_eq!((mali.chunk_draws_default, mali.chunk_pass_default), (150, 0));

@@ -407,9 +407,8 @@ pub fn evaluate_hal(input: &PnHalProbeInput) -> PnHalProfile {
             quirks |= PN_QUIRK_HOST_SIGNALED_TIMELINE | PN_QUIRK_PREFER_AFBC_READONLY;
         }
         PnGpuBackend::QualcommStock => {
-            quirks |= PN_QUIRK_SLOW_DYNAMIC_PIPELINE
-                | PN_QUIRK_PREFER_AFBC_READONLY
-                | PN_QUIRK_NO_MIDPASS_SPLIT;
+            // (splits inside a pass: `chunk_pass_default`, which knows the Adreno 810 by its name)
+            quirks |= PN_QUIRK_SLOW_DYNAMIC_PIPELINE | PN_QUIRK_PREFER_AFBC_READONLY;
             if !input.scaled_vertex_probed {
                 quirks |= PN_QUIRK_SCALED_VERTEX_CVT;
             }

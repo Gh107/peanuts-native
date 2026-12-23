@@ -46,7 +46,7 @@ Setting `pso_single_slot = true` for `MaliStock`:
 |---|---:|---|---|
 | `TurnipAdreno` | `true` | `DM_VK_PSO_SLOTS` | Avoids redundant/conflicting multi-slot compile overhead on Turnip |
 | `MaliStock` | **`true`** | `DM_VK_PSO_SLOTS` | Should prevent concurrent `cmpbe_v2_compile_multiple_shaders` `SIGSEGV` on `r49p1` |
-| `QualcommStock` | `false` | `DM_VK_PSO_SLOTS` | Keeps multi-slot compile default unchanged |
+| `QualcommStock` | `true` since 2026-12-21 | `DM_VK_PSO_SLOTS` | An Adreno 810 hung after a burst of background compiles; one slot against four is not measured |
 | `MaliPanVk` | `false` | `DM_VK_PSO_SLOTS` | Keeps multi-slot compile default unchanged |
 | `XclipseRadv` | `false` | `DM_VK_PSO_SLOTS` | Keeps multi-slot compile default unchanged |
 | `GenericFallback` | `false` | `DM_VK_PSO_SLOTS` | Keeps multi-slot compile default unchanged |
@@ -142,7 +142,7 @@ fn ended_line_does_not_claim_out_of_memory() {
 
 | Switch | Default | Purpose |
 |---|---|---|
-| `DM_VK_PSO_SLOTS` | `1` on `TurnipAdreno` and `MaliStock`, else multi-slot | Overrides `pso_single_slot` from `defaults.rs` |
+| `DM_VK_PSO_SLOTS` | `1` on `TurnipAdreno`, `MaliStock` and `QualcommStock`, else multi-slot | Overrides `pso_single_slot` from `defaults.rs` |
 | `DM_VK_PSO_PREP_GUARD` | `1` | Enables `.inflight` / `.skip` crash-recovery guard in `prep_guard.rs` |
 | `DM_VK_PSO_PREP_STUCK_S` | Driver / config default (`0` disables) | Detaches and skips any compile thread stuck in one program past the limit |
 | `DM_VK_PSO_PREP_THREADS` | RAM-capped (`1`, `2`, or `3`) | Overrides automatic preparation thread cap in `pn_prep_threads` |

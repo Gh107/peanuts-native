@@ -16,7 +16,7 @@ static PnBackendDefaults hal_qcom(int old) {
     return (PnBackendDefaults){.version = PN_BACKEND_DEFAULTS_VERSION, .qcom_old = old, .subgroup_pin = !old, .subgroup_gs = true, .one_lane_profile = true, .gs_fill = true, .img_decl = !old,
                                .prewarm_threads = old ? 0 : 4, .prewarm_startup = !old, .push_desc_profile_off = old, .depth_only_blend = old, .dyn_filter = !old,
                                .push_delta = true, .mesh_prepass_skip = true, .desc_lock = old, .mesh_through_compute = true, .vin_dyn_off = old, .vin_scaled_cvt = old,
-                               .scaled_formats_missing = old, .chunk_draws_default = 150, .chunk_pass_default = 0};
+                               .scaled_formats_missing = old, .chunk_draws_default = 150, .chunk_pass_default = PN_QCOM_CHUNK_PASS_DRAWS};
 }
 static PnBackendDefaults hal_other(void) {
     return (PnBackendDefaults){.version = PN_BACKEND_DEFAULTS_VERSION, .subgroup_pin = true, .subgroup_gs = true, .img_decl = true, .prewarm_threads = 4, .prewarm_startup = true,

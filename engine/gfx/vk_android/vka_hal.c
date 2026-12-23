@@ -461,7 +461,7 @@ static PnBackendDefaults g_hal_defaults = {.version = PN_BACKEND_DEFAULTS_VERSIO
 _Static_assert(sizeof(PnBackendDefaults) == 64 && offsetof(PnBackendDefaults, pso_miss_frame_budget_ms) == 44 && offsetof(PnBackendDefaults, chunk_draws_default) == 52 && offsetof(PnBackendDefaults, chunk_pass_default) == 56 &&
                offsetof(PnBackendDefaults, skip_timeline_probe) == 33 && offsetof(PnBackendDefaults, fsr3_wave) == 41 && offsetof(PnBackendDefaults, ds_clear_pass) == 42 && offsetof(PnBackendDefaults, guarded_log2) == 43, "PnBackendDefaults layout (crates/rt-gpu-hal defaults_tests.rs layout_is_stable)");
 
-void vka_hal_defaults_init(int driver_id, uint32_t vendor_id, uint32_t driver_version, int adreno_740) {
+void vka_hal_defaults_init(int driver_id, uint32_t vendor_id, uint32_t driver_version, int adreno_740, int adreno_810) {
     (void)vendor_id;   // the defaults key on the driver ID alone (a driver ID the HAL does not know is the generic driver, whatever the vendor)
     PnBackendDefaults d = g_hal_defaults;
     PnBackendDefaultsInput in = {
@@ -469,13 +469,10 @@ void vka_hal_defaults_init(int driver_id, uint32_t vendor_id, uint32_t driver_ve
         .driver_id = (int32_t)driver_id,
         .driver_version = driver_version,
         .adreno_740 = adreno_740 != 0,
+        .adreno_810 = adreno_810 != 0,
     };
-    if (pn_hal_backend_defaults(&in, &d) && d.version == PN_BACKEND_DEFAULTS_VERSION) {
-        g_hal_defaults = d;
-        return;
-    }
-    d = g_hal_defaults;   // (not reached: the call fails only on null pointers or a panic) the generic driver's values
-    g_hal_defaults = d;
+    // (the call fails only on null pointers or a panic: the generic driver's values stay)
+    if (pn_hal_backend_defaults(&in, &d) && d.version == PN_BACKEND_DEFAULTS_VERSION) g_hal_defaults = d;
 }
 
 // Readers run after device setup (vka_init's state store orders them after vka_hal_defaults_init)
