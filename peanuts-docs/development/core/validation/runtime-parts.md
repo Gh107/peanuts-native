@@ -173,6 +173,7 @@ the 0.1.5 test build and later.
 | Not the compiler's unrolling | `20261217-152744-2126636-hal-smo-unroll` | the same module with `DontUnroll` on its nine loops still hangs in all five runs |
 | Fewer loop passes | `20261217-154251-2130678-hal-smo-once` | the loops starting at 1 instead of 7 (about 1/343 of the work) run through (frames 3,010 and 3,057); A hangs |
 | One-pixel passes | `20261217-173330-2195113-hal-tile-probe` | ABBA on a diagnostic build (`e48e2070af`, its tile switch not committed); in B every draw of this shader is drawn as 1,024 tiles of one pixel, each in its own pass: both tiled runs still hang, as do both untiled runs, always in the loading frame's submission of 1,309 draws; recording it took 12.1 to 12.5 s instead of 0.23 s. The device has no `VK_EXT_device_fault`, so the driver gives no fault report |
+| Buffer robustness | `20261224-001749-1015869-core-mess` | one run each on `a9afd8c2b1`: `DM_VK_ROBUST_BUFFER=1` hangs as `0` does, in the same submission of 1,310 draws |
 | Other driver | `20261217-140924-2100617-feldtests-smo-panvk-ab` | on PanVK Mesa 27.0.0-devel no GPU hang in four runs; the loading frame takes 1.07 to 1.12 s of GPU time, one draw of this shader 7.2 ms; one run ended in a SIGABRT at frame 1,305 on a host thread, not a hang |
 
 The engine can now learn what a driver build cannot take (`1e2f4c104c`, `DM_VK_ADAPT`, on by default since the runs below; `0` turns it off):
@@ -213,6 +214,7 @@ its GPU family.
 | `20261217-000413-1858603-hal-classic-rp` | ABBA, `DM_VK_CLASSIC_RP=1` on `7080434de5` | SMBW 21.29 against 21.09 FPS, GPU unchanged: no gain, off |
 | `20261217-000419-1858639-hal-push-delta` | ABBA, `DM_VK_PUSH_DELTA=1` | SMBW 21.25 against 21.22 FPS: no gain on Mali, off there |
 | `20261217-071559-1926481-hal-robust-buffer` | ABBA, `DM_VK_ROBUST_BUFFER=1` on `3f5a550b65` | SMBW 21.23 against 20.97 FPS; off by default then |
+| `20261224-001143-1009614-core-mess` | ABBA, `DM_VK_ROBUST_BUFFER=1` on `a9afd8c2b1` | MvDK 50.9 / 50.8 against 50.7 / 49.5 FPS; SMBW 30.0 both ways (its cap), GPU 23.9 against 23.4 ms; same pictures; on by default with Arm's driver since |
 | `20261217-080821-1945464-messung-t1r2` | the frame replay against the live frames | 9/9 replays exit 0; 5/5 read-back captures equal the live frame |
 | `20261217-184356-2245546-feldtests-panvk-abort-aa` | SMO on PanVK Mesa 27.0.0-devel, six runs, A with the stall watchdog and the pass and GPU logs on, B plain | the earlier SIGABRT did not come back; the first A run ended in a SIGSEGV inside the PanVK driver at harness frame 5,965, not looked into yet; the other runs went through (B 18.86 to 19.14 FPS, A 13.62 and 13.65 FPS with the logs on) |
 | `20261216-202141-1771919-gpu-counters` | SMBW on PanVK Mesa 27.0.0-devel `git-58f2c55854` | a crash in the driver at about 40 s, 2 of 2 runs; marked as a known bad build (`69bf65a20e`), not blocked |
