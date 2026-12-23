@@ -2763,6 +2763,18 @@ bool pn_vkb_rc_note(uint64_t addr,
                     uint32_t kind);
 
 /**
+ * Submission `sub` got its `fence`.
+ */
+void pn_vkb_rc_fence(uint64_t sub, uint64_t fence);
+
+/**
+ * Whether submission `sub` has completed, with `done` the last fence that has: its reports are in memory. One that is 64 or
+ * more submissions old has, for the replay reuses its few slots only then.
+ */
+bool pn_vkb_rc_done(uint64_t sub,
+                    uint64_t done);
+
+/**
  * The last report to `addr`; false: none is known.
  *
  * # Safety

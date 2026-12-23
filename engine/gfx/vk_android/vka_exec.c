@@ -81,13 +81,7 @@ static double ms_now(void) { return (now_ns() % 1000000000000ull) / 1e6; }
 enum { RCK_TS = 1, RCK_CONST = 2, RCK_OQ = 3 };   // a timestamp report; a counter written as a constant; a counted samples-passed report
 static uint64_t g_n_sub;   // (the submission count, below)
 static int g_rc_rec;       // a submission (number g_n_sub) is being recorded: gpb_sub_begin to its commit
-static struct { uint64_t sub, fence; } g_rc_subf[64];   // the fences of the latest submissions by number (sub_commit)
-static int rc_sub_done(uint64_t s) {   // submission s has completed (its reports are in memory)
-    if (g_rc_rec && s == g_n_sub) return 0;
-    unsigned k = s % 64;
-    if (g_rc_subf[k].sub == s) return g_rc_subf[k].fence <= vka_done();
-    return 1;   // 64 or more submissions old: done (gpb_sub_begin waits for a slot's fence before reusing it, and there are NSLOT)
-}
+static int rc_sub_done(uint64_t s) { return !(g_rc_rec && s == g_n_sub) && pn_vkb_rc_done(s, vka_done()); }   // submission s has completed (its reports are in memory)
 static uint32_t g_rcg_n; static int g_rcg_open; static int64_t g_rcg_cur = -1;   // DM_VK_RC_GPU: predicates made this submission; a conditional rendering begun; the predicate the game draw being recorded is under (-1: none)
 static int g_rcl = -1; static _Atomic uint64_t g_rc_done;   // DM_VK_RC_LOG lines left (rcl_op); the latest submission whose reports post_run has written
 
@@ -861,7 +855,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
         if (!atomic_compare_exchange_strong(&tp, &was, me) && was != me) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 4) VRED("submission commit on another thread than the first (fence %llu, signal %llu)", (unsigned long long)fence, (unsigned long long)signal); atomic_store(&tp, me); }
     }
     if (!has_sig) signal = fence;
-    if (g_rc_rec) { g_rc_subf[g_n_sub % 64].sub = g_n_sub; g_rc_subf[g_n_sub % 64].fence = fence; g_rc_rec = 0; }   // (rc_sub_done)
+    if (g_rc_rec) { pn_vkb_rc_fence(g_n_sub, fence); g_rc_rec = 0; }   // (rc_sub_done)
     vka_draw_peek_commit(fence);   // DM_VK_SB_PEEK: this submission's storage buffers, read again once it has completed
     int tail = 0;   // counted for the tail floor (DM_VK_GPU_FLOOR_AUTO=2): given back by the span op when it completes
     if (g_cb && g_stat_draws > g_sub_draws0) { int vka_floor_tail_add(void); tail = vka_floor_tail_add(); post((pop){3, 0, (uint32_t)tail, 0, g_job_frame_set ? g_job_frame : g_frame}); }   // the frame's span at the end of this submission with draws (post_run)

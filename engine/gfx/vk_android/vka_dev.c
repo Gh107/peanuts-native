@@ -1192,13 +1192,8 @@ uint64_t vka_gate_add(volatile uint32_t *w, uint32_t mode, uint32_t value, uint6
     if (ev) *ev = VK_NULL_HANDLE;
     static int ev_on = -1;
     if (ev_on < 0) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-        const struct PnEngineConfig *cfg = vka_rt_cfg();
-        int gate_ev = cfg ? (cfg->dev.gate_event ? 1 : 0) : 1;
-        int ew = cfg ? cfg->dev.event_wait : 1;
-#else
-        int gate_ev = 1, ew = 1;
-#endif
+        int gate_ev = DEV_CFG(dev.gate_event, 1) ? 1 : 0;
+        int ew = DEV_CFG(dev.event_wait, 1);
         ev_on = gate_ev && ew != 3 && vk.vkCreateEvent && vk.vkSetEvent && vk.vkCmdWaitEvents && vk.vkDestroyEvent;
     }
     pthread_mutex_lock(&g_gmu);
@@ -1466,12 +1461,7 @@ static void hang_declare(uint64_t want, uint64_t at, double s, const char *what)
 // vendor's fault codes. Called once, after the hang lines
 static void fault_report(void) {
     if (!g_fault_on) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-        const struct PnEngineConfig *cfg = vka_rt_cfg();
-        int fault_off = cfg && cfg->dev.device_fault_env_set && !cfg->dev.device_fault;
-#else
-        int fault_off = 0;
-#endif
+        int fault_off = DEV_CFG(dev.device_fault_env_set, 0) && !DEV_CFG(dev.device_fault, 1);
         VLOG("GPU hang: the driver reports no fault details (VK_EXT_device_fault %s)", fault_off ? "off: DM_VK_DEVICE_FAULT=0" : "not on this device");
         return;
     }

@@ -1867,6 +1867,19 @@ void pn_rg_shadow_stats(struct PnRenderGraph *rg, struct PnRgShadowStats *out);
 size_t pn_rg_shadow_summary(struct PnRenderGraph *rg, char *buf, size_t len);
 
 /**
+ * Counts an attachment of a pass that begins: its load op (`load`: 0 load, 1 clear, 2 don't care) and store op, and its
+ * `bytes` when they are loaded or stored. Read by the statistics on another thread.
+ *
+ * # Safety
+ * `ops` holds the 5 counts of its kind of attachment, `bytes_by` the 2.
+ */
+void pn_rg_count_attachment(uint64_t *ops,
+                            uint64_t *bytes_by,
+                            uint32_t load,
+                            bool store,
+                            uint64_t bytes);
+
+/**
  * Formats render-pass end statistics since the previous call into `out` (NUL-terminated)
  * and writes the total number of pass ends in the window to `*ends_out` when non-null.
  *

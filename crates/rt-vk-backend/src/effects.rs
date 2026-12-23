@@ -125,6 +125,25 @@ pub extern "C" fn pn_vkb_rc_note(addr: u64, sub: u64, kind: u32) -> bool {
         })
 }
 
+/// The fences of the latest submissions by number, as (number, fence).
+static FENCES: Mutex<[(u64, u64); 64]> = Mutex::new([(0, 0); 64]);
+
+/// Submission `sub` got its `fence`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_rc_fence(sub: u64, fence: u64) {
+    let mut fences = FENCES.lock().unwrap_or_else(PoisonError::into_inner);
+    fences[sub as usize % 64] = (sub, fence);
+}
+
+/// Whether submission `sub` has completed, with `done` the last fence that has: its reports are in memory. One that is 64 or
+/// more submissions old has, for the replay reuses its few slots only then.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_rc_done(sub: u64, done: u64) -> bool {
+    let fences = FENCES.lock().unwrap_or_else(PoisonError::into_inner);
+    let (number, fence) = fences[sub as usize % 64];
+    number != sub || fence <= done
+}
+
 /// The last report to `addr`; false: none is known.
 ///
 /// # Safety
@@ -188,5 +207,14 @@ mod tests {
         assert!(pn_vkb_rc_note(0x10, 1, 1) && pn_vkb_rc_note(0x20, 1, 2));
         assert!(pn_vkb_rc_note(0x10, 2, 3));
         assert_eq!((find(0x10), find(0x20)), (Some((2, 3)), Some((1, 2))));
+    }
+
+    #[test]
+    fn a_submissions_reports_are_there_once_its_fence_is() {
+        pn_vkb_rc_fence(5, 100);
+        assert!(!pn_vkb_rc_done(5, 99) && pn_vkb_rc_done(5, 100));
+        pn_vkb_rc_fence(5 + 64, 200);
+        assert!(pn_vkb_rc_done(5, 0), "long done");
+        assert!(!pn_vkb_rc_done(69, 199));
     }
 }

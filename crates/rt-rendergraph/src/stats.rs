@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const END_CAUSE_NAMES: [Option<&str>; 32] = [
     Some("unknown"),
@@ -115,6 +116,36 @@ fn delta(cur: u64, prev: &mut u64) -> u64 {
     let d = cur.wrapping_sub(*prev);
     *prev = cur;
     d
+}
+
+/// Counts an attachment of a pass that begins: its load op (`load`: 0 load, 1 clear, 2 don't care) and store op, and its
+/// `bytes` when they are loaded or stored. Read by the statistics on another thread.
+///
+/// # Safety
+/// `ops` holds the 5 counts of its kind of attachment, `bytes_by` the 2.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rg_count_attachment(
+    ops: *mut u64,
+    bytes_by: *mut u64,
+    load: u32,
+    store: bool,
+    bytes: u64,
+) {
+    // SAFETY: as documented; every access to the counts is atomic.
+    let (ops, bytes_by) = unsafe {
+        (
+            &*ops.cast::<[AtomicU64; 5]>(),
+            &*bytes_by.cast::<[AtomicU64; 2]>(),
+        )
+    };
+    ops[load.min(2) as usize].fetch_add(1, Ordering::Relaxed);
+    ops[if store { 3 } else { 4 }].fetch_add(1, Ordering::Relaxed);
+    if load == 0 {
+        bytes_by[0].fetch_add(bytes, Ordering::Relaxed);
+    }
+    if store {
+        bytes_by[1].fetch_add(bytes, Ordering::Relaxed);
+    }
 }
 
 /// Formats render-pass end statistics since the previous call into `out` (NUL-terminated)
@@ -897,6 +928,18 @@ pub unsafe extern "C" fn pn_rg_append_rcl_clear_note(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attachments_are_counted_by_what_is_loaded_and_stored() {
+        let (mut ops, mut bytes) = ([0; 5], [0; 2]);
+        for (load, store) in [(0, true), (0, false), (1, true), (2, false)] {
+            // SAFETY: arrays of the sizes asked for.
+            unsafe {
+                pn_rg_count_attachment(ops.as_mut_ptr(), bytes.as_mut_ptr(), load, store, 10)
+            };
+        }
+        assert_eq!((ops, bytes), ([2, 1, 1, 2, 2], [20, 20]));
+    }
 
     #[test]
     fn refusal_count_tracks_keys_and_overflow() {

@@ -613,10 +613,7 @@ static void att_count(const VkRenderingAttachmentInfo *ca, int n, const VkRender
         int lo = a->loadOp == VK_ATTACHMENT_LOAD_OP_LOAD ? 0 : a->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR ? 1 : 2;
         int st = a->storeOp == VK_ATTACHMENT_STORE_OP_STORE;
         uint64_t b = k == 2 && dp ? 0 : px * m->f.bpb / ((uint64_t)(m->f.bw ? m->f.bw : 1) * (m->f.bh ? m->f.bh : 1));
-        __atomic_fetch_add(&g_att[k][lo], 1, __ATOMIC_RELAXED);
-        __atomic_fetch_add(&g_att[k][st ? 3 : 4], 1, __ATOMIC_RELAXED);
-        if (!lo) __atomic_fetch_add(&g_att_b[k][0], b, __ATOMIC_RELAXED);
-        if (st) __atomic_fetch_add(&g_att_b[k][1], b, __ATOMIC_RELAXED);
+        pn_rg_count_attachment(&g_att[k][0], &g_att_b[k][0], (uint32_t)lo, st != 0, b);
     }
 }
 void vka_rp_end_stats(char *b, size_t n, uint64_t *ends) {

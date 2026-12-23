@@ -1468,9 +1468,6 @@ uint64_t vka_vwin_run(uint64_t addr, uint64_t len, int is_rw, VkBuffer *buf, VkD
     pthread_mutex_unlock(&g_vwmu);
     return r;
 }
-int vka_gpu_addr(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
-    return len != 0 && vka_gpu_addr_run(addr, len, buf, off) == len;
-}
 int plat_mem_read(uint64_t addr, void *buf, size_t len);
 int vka_cpu_read_gpu(uint64_t addr, uint64_t n, void *out) {
     if (!n) return 1;
