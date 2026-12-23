@@ -42,6 +42,7 @@ include = [
     "PN_GPU_TS_PROFILE_SUBMISSION",
     "PnGpuTsMode",
     "PnPresentPace",
+    "PnYieldSites",
 ]
 
 [enum]

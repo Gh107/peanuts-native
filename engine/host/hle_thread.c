@@ -11,6 +11,7 @@
 // All waits hang on one global lock G, with one condition variable per thread; correctness first, performance to be measured later.
 #include "dm.h"
 #include "../include/pn_rt_env.h"
+#include "../include/pn_scheduler.h"
 #include <errno.h>
 #include <sched.h>
 #include <signal.h>
@@ -86,8 +87,8 @@ typedef struct thr {
     uint64_t nyield, nyield_seen, nbackoff, nbackoff_seen;   // Yields (SleepThread 0/-1/-2) and those the back-off turned into short sleeps, with both counts at the last power report (dm_yield_top)
     uint64_t nspin, nspin_seen, spin_site; const char *spin_mod;   // Spin wait passes (dm_spin_wait; those that yield count in nyield too) and where the last one was
     uint64_t srun_svc, srun_t0, spin_ret;     // Current spin wait: nsvc at its passes, when it began, when the last pass returned
-    uint64_t yrun_svc, yrun_t0, yrun_sig, yrun_sig2, poll_ret;   // Current run of yields: nsvc of the last yield, when the run began, and the caller's x19–x28 at the last two yields (a run lasts while no other SVC comes between two yields and those registers match one of the last two, thr_yield); when the last yield or short timed-out wait returned (poll_wait_begin)
-    uint64_t yrun_t0_y, ychk_ns; int ychk_idle;   // yrun_t0 when thr_yield began the run (not a short timed wait); when yield_others_idle last looked and what it found
+    uint64_t yrun_svc, yrun_t0, yrun_sig, yrun_sig2, poll_ret;   // Current run of yields: nsvc of the last yield, when the run began, and the caller's x19-x28 at the last two yields (a run lasts while no other SVC comes between two yields and those registers match one of the last few, thr_yield); when the last yield or short timed-out wait returned (poll_wait_begin)
+    uint64_t yrun_t0_y, ychk_ns; int ychk_idle; PnYieldSites yrun_sites;   // yrun_t0 when thr_yield began the run (not a short timed wait); when yield_others_idle last looked and what it found
     _Atomic uint64_t ypoll_until;   // this thread waits in a run of yields (or a spin gate) until about then: yield_others_idle does not count it as busy
     uint64_t lw_sig, lw_end, lw_per[4], lw_paced; unsigned lw_n;   // the last wait of 1 ms or more at a yield: its registers, when it ended, the last periods between such waits with the same registers (lw_n of them), the run last paced (yield_wait)
     plat_thread_t mport;       // Host thread (to get CPU time, to stop it for a dump)
@@ -1376,9 +1377,8 @@ static int svc_thread_impl(int num, uint64_t *regs);
 // frame's critical path). A sleep that overran the moment the workers finished pushed frames past 33 ms, and the game then drops itself to present interval 3 (20 fps) for a while:
 // Mac frame p95 34.5 → 41 ms with 7 drops per 300 frames; on the iPhone the threads also looked idle to the performance controller, which kept them on efficiency cores at 1.5 GHz.
 // Waits under 2 ms are handoffs between threads that do work; waits beyond it are limiters and idle polls (a wait while no other guest thread works backs off sooner: yield pacing, below). Returns the sleep for a yield whose run started `run_ns` ago (0 = plain yield).
-// DM_SPIN=backoff=0 turns it off; DM_SPIN=backoff=<cap µs>[:<start µs>] sets the cap and the run length after which it starts (default 250:2000)
-// DM_SPIN is a comma list: 0 (the spin gate returns at once), poll=<µs>, backoff=0|<cap µs>[:<start µs>], pace=0 (no yield pacing, for an A/B run)
-static struct { int init, gate_off, pace_off; long long poll_us; char backoff[32]; } g_spincfg = { .poll_us = -1 };
+// DM_SPIN is a comma list: 0 (the spin gate returns at once), poll=<µs>, backoff=0 (off)|<cap µs>[:<start µs>] (its cap and the run length after which it starts, default 250:2000), pace=0 (no yield pacing), sites=<1-4> (the yields one wait may loop over; off: the last two)
+static struct { int init, gate_off, pace_off; long long poll_us; char backoff[32]; uint32_t sites; } g_spincfg = { .poll_us = -1 };
 static void spin_env(void) {
     if (g_spincfg.init) return;
     const char *e = pn_env_get("DM_SPIN"); if (!e) { g_spincfg.init = 1; return; }
@@ -1388,6 +1388,7 @@ static void spin_env(void) {
         else if (!strncmp(t, "poll=", 5)) g_spincfg.poll_us = strtoll(t + 5, 0, 10);
         else if (!strncmp(t, "backoff=", 8)) strlcpy(g_spincfg.backoff, t + 8, sizeof g_spincfg.backoff);
         else if (!strcmp(t, "pace=0")) g_spincfg.pace_off = 1;
+        else if (!strncmp(t, "sites=", 6)) g_spincfg.sites = (uint32_t)strtoul(t + 6, 0, 10);
     }
     g_spincfg.init = 1;
 }
@@ -1493,13 +1494,12 @@ static void yield_report(uint64_t now) {
 // Breath of the Wild's PlacementMgr and RadarMgr yield once per item of their batches too (a list pointer and a count move; RadarMgr's batch is 94,263 items, which the back-off
 // stretched to about 30 s): standing outdoors on the Mac, CPU energy 0.35–0.74 → 0.21–0.34 W at 60 fps, CPU 76–83% → 96–106% of a core, frame interval p99 19 → 20–21 ms.
 // With sched_yield on each such yield (about 200,000 a second) it was 108–121% of a core and 0.38–0.70 W.
-// A loop that waits at two yields comes back to the registers of the yield before last: Hades' NetworkPollThread (main+0x27aaa0) yields between its passes (w23 = 0) and once
-// in each pass's wait for the nifm request (w23 = 2,000, its retry count), and spun a host core as one that moved on at every yield
 static void thr_yield(thr_t *me, const uint64_t *regs) {
     if (!me) { sched_yield(); return; }
     uint64_t y0 = now_ns(), sig = 0xcbf29ce484222325ull;
     for (int i = 19; i <= 28; i++) sig = (sig ^ regs[i]) * 0x100000001b3ull;
     int moved = me->yrun_svc + 1 == me->nsvc && me->yrun_sig != sig && me->yrun_sig2 != sig;   // the loop moved on since its last two yields
+    if (g_spincfg.sites) PN_SCHED(moved = pn_sched_yield_moved(&me->yrun_sites, me->yrun_svc + 1 == me->nsvc, sig, g_spincfg.sites), (void)0);   // the last few different yields (DM_SPIN=sites=)
     me->nyield++; atomic_fetch_add_explicit(&g_y_n, 1, memory_order_relaxed);
     if (me->yrun_svc + 1 != me->nsvc || moved) {   // a new run: the last one ended at the last yield's return (yield pacing learns from waits that a yield began)
         if (me->yrun_t0 == me->yrun_t0_y && me->poll_ret >= me->yrun_t0 + YIELD_LEARN_NS) yield_learn(me, me->yrun_sig, me->poll_ret);
