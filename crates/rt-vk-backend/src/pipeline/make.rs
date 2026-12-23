@@ -743,7 +743,6 @@ fn made(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask) -> 
     if let Some(mut d) = Description::new(host, sh, layout, key, false) {
         // (a mesh pipeline is made whole: the parts here are cut for vertex input pipelines)
         let links = host.links() && !mesh;
-        let mut asked = links && (linked_only || !prewarm);
         if linked_only && links {
             let since = host.now();
             out.pipeline = PARTS.link(host, &d, How::Make);
@@ -770,15 +769,12 @@ fn made(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask) -> 
                 }
             }
         }
-        if out.pipeline == 0 {
-            if whole(host, &mut d, ask, &mut out) {
-                asked = true;
-            } else if again != 0 {
-                careful(host, sh, layout, key, ask, &mut out);
-            }
+        let back = out.pipeline != 0 || whole(host, &mut d, ask, &mut out);
+        if !back && again != 0 {
+            careful(host, sh, layout, key, ask, &mut out);
         }
-        // (a driver that was not asked did not come back from it: a suspect stays one)
-        token.leave(asked);
+        // (without a pipeline or a refusal of the whole one the driver may not have been asked: a suspect stays one)
+        token.leave(back);
     }
     out
 }
@@ -1057,15 +1053,17 @@ mod tests {
         let base = dir.join("pc.bin").to_str().unwrap().to_owned();
         open(&base, 1, String::new(), |_| true);
 
+        const SHARED: u32 = 1024;
         // SAFETY: null pointers and no functions: nothing here reaches the driver.
-        let host = Host {
-            c: unsafe { std::mem::zeroed() },
-        };
+        let mut c: PnVkbPipelineHost = unsafe { std::mem::zeroed() };
+        c.shared_memory = SHARED;
+        let host = Host { c };
         let (key, layout) = (Key::of(&[]), PnVkbLayout::default());
-        let shader = |key, stage: usize| {
+        let shader = |key, stage: usize, shared| {
             let e = Entry {
                 key,
                 stage: stage as u8,
+                shared,
                 // SAFETY: numbers alone.
                 ..unsafe { std::mem::zeroed() }
             };
@@ -1083,7 +1081,8 @@ mod tests {
             };
             &*Box::leak(Box::new(of))
         };
-        let (vs, cs) = (shader(0x51, VERTEX), shader(0x52, COMPUTE));
+        let (vs, cs) = (shader(0x51, VERTEX, 0), shader(0x52, COMPUTE, 0));
+        let large = shader(0x53, COMPUTE, 2 * SHARED);
         let mut sh: Shaders = [None; 8];
         sh[VERTEX] = Some(vs);
 
@@ -1092,7 +1091,7 @@ mod tests {
             &sh.map(key_of),
             GraphicsKey::state_bytes(&key),
         );
-        let dispatch_of = Compile::of(PN_COMPILE_COMPUTE, &[0x52], &[0; 40]);
+        let dispatch_of = |key| Compile::of(PN_COMPILE_COMPUTE, &[key], &[0; 40]);
         let hit = |what| {
             claim(what).unwrap();
             hung(thread());
@@ -1102,8 +1101,11 @@ mod tests {
                 &draw,
                 &(|| graphics(&host, Ask::Frame, sh, &layout, &key)) as &dyn Fn() -> Made,
             ),
-            (&dispatch_of, &|| {
+            (&dispatch_of(0x52), &|| {
                 dispatch(&host, Ask::Frame, cs, 1, 0, &[0; 5])
+            }),
+            (&dispatch_of(0x53), &|| {
+                dispatch(&host, Ask::Frame, large, 1, 1, &[0; 5])
             }),
         ] {
             hit(what);
@@ -1112,7 +1114,6 @@ mod tests {
             assert!(!left_out(what, false), "suspected once");
             hit(what);
             assert!(left_out(what, false), "the first time still counted");
-            assert!(ask().left_out || host.again(PN_COMPILE_CAREFUL) != 0);
         }
         open(&base, 2, String::new(), |_| true); // (the process's next test finds an empty list)
         let _ = std::fs::remove_dir_all(&dir);

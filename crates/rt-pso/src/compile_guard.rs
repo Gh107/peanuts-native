@@ -756,7 +756,7 @@ pub fn left_out(what: &Compile, again: bool) -> bool {
             what.name(),
             match what.kind {
                 PN_COMPILE_OPTIMIZED =>
-                    "its draws use the one linked from parts, unless the driver refuses the link",
+                    "its draws use one linked from parts; where there is no link, a careful one or none",
                 PN_COMPILE_PARTS => "they are made when a draw needs them, not ahead",
                 _ if again =>
                     "it is made without optimization and with its constants set (DM_VK_PSO_CAREFUL=0: skipped)",

@@ -349,6 +349,7 @@ fn careful_pipelines_are_given_up_after_two_when_none_was_made() {
 #[test]
 fn a_full_list_drops_its_oldest() {
     let c = |k: u64| Compile::of(PN_COMPILE_COMPUTE, &[k], &[]);
+    const { assert!(PN_COMPILE_LIST_MAX >= 4096) }; // (each left out took a start that crashed)
     let mut list = Vec::new();
     for k in 0..PN_COMPILE_LIST_MAX as u64 {
         merge(&mut list, &[(c(k), PN_COMPILE_HITS)]);
