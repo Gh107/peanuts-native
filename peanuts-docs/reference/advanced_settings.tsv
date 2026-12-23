@@ -594,7 +594,7 @@ DM_VK_REUP_LOG	developer	Diagnostics			text			both
 DM_VK_REUP_SAME	developer	Graphics			text			both						
 DM_VK_RG_RULES	developer	Diagnostics			text			both						
 DM_VK_RG_SHADOW	developer	Diagnostics			text			both						
-DM_VK_ROBUST_BUFFER	developer	Performance			text			both						
+DM_VK_ROBUST_BUFFER	developer	Performance			text		1 with Mali's system driver, 0 with others	both						
 DM_VK_ROWS	developer	Graphics			text			both						
 DM_VK_RP_AREA	developer	Graphics			text			both						
 DM_VK_RT_LOG	developer	Diagnostics			text			both						

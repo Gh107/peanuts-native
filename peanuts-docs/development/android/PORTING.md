@@ -189,7 +189,7 @@ The keyboard applet (`hle_swkbd.c`: `ShowKeyboard`, and the inline keyboard's `A
 |---|---|
 | `vk_android.h` | the launcher's interface: `nxhost_set_window`, `nxhost_vk_selftest` |
 | `vka.h` | the internal interface between the files below |
-| `vka_dev.c` | instance, device (Vulkan 1.3, every supported feature but robustness), the one graphics + compute queue, the timeline semaphore that fences submissions, the completion thread, scratch memory |
+| `vka_dev.c` | instance, device (Vulkan 1.3, every supported feature; robustness only on Arm's Mali driver), the one graphics + compute queue, the timeline semaphore that fences submissions, the completion thread, scratch memory |
 | `vka_mem.c` | guest RAM as placed Vulkan memory, the pool table, `gpb_addr`, the `hle_svc.c` hooks |
 | `vka_tex.c`, `vka_tex_*.c` | NVN formats → `VkFormat` (`vka_tex_fmt.c`), images by texture serial (`vka_tex.c`), uploads from guest memory (`vka_tex_upload.c`; `rt-texture/src/layout.rs` and `deswizzle.rs`), the update-after-bind texture / sampler / image tables (`vka_tex_desc.c`) |
 | `vka_exec.c` | `gpb_sub_begin` / `gpb_exec` / `gpb_sub_commit`: the record walk, clears, copies, events, counters, fences, per-queue state |

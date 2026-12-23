@@ -212,7 +212,7 @@ its GPU family.
 |---|---|---|
 | `20261217-000413-1858603-hal-classic-rp` | ABBA, `DM_VK_CLASSIC_RP=1` on `7080434de5` | SMBW 21.29 against 21.09 FPS, GPU unchanged: no gain, off |
 | `20261217-000419-1858639-hal-push-delta` | ABBA, `DM_VK_PUSH_DELTA=1` | SMBW 21.25 against 21.22 FPS: no gain on Mali, off there |
-| `20261217-071559-1926481-hal-robust-buffer` | ABBA, `DM_VK_ROBUST_BUFFER=1` on `3f5a550b65` | SMBW 21.23 against 20.97 FPS; off by default, kept for A/B |
+| `20261217-071559-1926481-hal-robust-buffer` | ABBA, `DM_VK_ROBUST_BUFFER=1` on `3f5a550b65` | SMBW 21.23 against 20.97 FPS; off by default then |
 | `20261217-080821-1945464-messung-t1r2` | the frame replay against the live frames | 9/9 replays exit 0; 5/5 read-back captures equal the live frame |
 | `20261217-184356-2245546-feldtests-panvk-abort-aa` | SMO on PanVK Mesa 27.0.0-devel, six runs, A with the stall watchdog and the pass and GPU logs on, B plain | the earlier SIGABRT did not come back; the first A run ended in a SIGSEGV inside the PanVK driver at harness frame 5,965, not looked into yet; the other runs went through (B 18.86 to 19.14 FPS, A 13.62 and 13.65 FPS with the logs on) |
 | `20261216-202141-1771919-gpu-counters` | SMBW on PanVK Mesa 27.0.0-devel `git-58f2c55854` | a crash in the driver at about 40 s, 2 of 2 runs; marked as a known bad build (`69bf65a20e`), not blocked |

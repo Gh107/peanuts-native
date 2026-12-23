@@ -628,7 +628,7 @@ typedef struct PnBackendDefaults {
     bool classic_rp;
     /**
      * `DM_VK_ROBUST_BUFFER`: `robustBufferAccess` where the device has it (a shader read past a
-     * buffer returns zero instead of faulting). Off on every backend until measured.
+     * buffer returns zero instead of faulting). On `MaliStock` only; the others are not measured.
      */
     bool robust_buffer_access;
     /**

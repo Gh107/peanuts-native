@@ -131,7 +131,7 @@ pub struct PnBackendDefaults {
     /// rendering. Off on every backend until measured (a game's `render_pass` policy still wins).
     pub classic_rp: bool,
     /// `DM_VK_ROBUST_BUFFER`: `robustBufferAccess` where the device has it (a shader read past a
-    /// buffer returns zero instead of faulting). Off on every backend until measured.
+    /// buffer returns zero instead of faulting). On `MaliStock` only; the others are not measured.
     pub robust_buffer_access: bool,
     /// PanVK builds before Mesa 27.0.0-devel (encoded as `26.99.x`) force `DM_VK_PUSH_DESC=0`
     /// by default to avoid escalating `vkCmdPushDescriptorSetKHR` drain stalls.
