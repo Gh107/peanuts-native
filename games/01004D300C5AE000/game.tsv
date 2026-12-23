@@ -34,6 +34,10 @@ mem_stack	0x10000000
 app_pool	0xCD500000
 sys_resource	0x0
 
+# The game draws with near = -w (nvnDeviceSetDepthMode: GL). Named here because the preparing step of a first start assumes near = 0 without it: 21,409
+# programs were prepared for nothing in 185 s, and the first session made 1,935 pipelines while playing (peanuts-docs/reference/shaders.md, "Launch-1 shader parts")
+depth_mode	gl
+
 # ---- Frame rate (Android) ----
 # PEANUTS begin: frame limits from 20 to 120
 # Reviewed memory writes for this exact main, on the pointer of the FPSLocker Warehouse v4 config (01004D300C5AE000/A6CE40DC3AEDB1BE.yaml, found by Hazerou); no
