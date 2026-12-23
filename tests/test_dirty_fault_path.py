@@ -1,13 +1,22 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
 """What the dirty tracker runs in the fault signal (crates/rt-memory/src/dirty/fault.rs) calls nothing but mprotect, clock_gettime, sched_yield and errno: no
-allocator, no lock, no panic, no formatting. Read from the compiled code: every function its two entries reach."""
+allocator, no lock, no panic, no formatting. Read from the compiled code: every function its two entries reach.
+
+With PN_NXHOST=<the unstripped arm64 libnxhost.so> also from the library the game runs in, with its link-time optimisation and the C hook
+(engine/gfx/nvn/nvn_dirty.c on_fault); the Android workflow does that after its build."""
+import os
 import re
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+
+try:
+    from .native_tools import NDK_CLANG, _ndk_tool
+except ImportError:
+    from native_tools import NDK_CLANG, _ndk_tool
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTRIES = ('pn_mem_dirty_fault', 'pn_mem_dirty_before_write')
@@ -49,7 +58,49 @@ def reached(asm: str, entries) -> dict[str, str]:
     return outside
 
 
+def reached_in(library: Path, entries) -> dict[str, str]:
+    """As `reached`, in an arm64 library that has its symbols"""
+    def tool(name, *args):
+        return subprocess.run([_ndk_tool(NDK_CLANG.parent, name, '.exe'), *args, library], capture_output=True, text=True, check=True).stdout
+    # The table of addresses the loader fills in: where, and whose
+    slots = {int(at, 16): name for at, name in re.findall(r'^(\w+)\s+\w+\s+R_AARCH64_(?:JUMP_SLOT|GLOB_DAT|ABS64)\s+\w+\s+([\w.$]+)', tool('llvm-readelf', '-rW'), re.M)}
+    outside, todo, seen = {}, list(entries), set(entries)
+    while todo:
+        of = todo.pop()
+        body = tool('llvm-objdump', '-d', '--no-show-raw-insn', f'--disassemble-symbols={of}').partition(f'<{of}>:')[2]
+        if not body:
+            outside[f'{of} (no code)'] = of
+        pages, kept, called = {}, {}, set()
+        for line in body.splitlines():
+            if page := re.search(r'\tadrp\t(x\d+), 0x(\w+)', line):
+                pages[page[1]] = int(page[2], 16)
+            elif (load := re.search(r'\tldr\t(x\d+), \[(x\d+)(?:, #0x(\w+))?\]', line)) and load[2] in pages:
+                kept.setdefault(load[1], set()).add(slots.get(pages[load[2]] + int(load[3] or '0', 16), load[1]))
+            # A jump within a function has an offset: <name+0x..>
+            if call := re.search(r'\t(?:bl|b)\t0x\w+ <([\w.$@]+)>', line):
+                called.add(call[1])
+            elif call := re.search(r'\t(?:blr|br)\t(x\d+)', line):
+                called |= kept.get(call[1], {call[1]})
+        for to in called - {of}:
+            if to.endswith('@plt') or to in slots.values() or re.fullmatch(r'x\d+', to):
+                outside[to.removesuffix('@plt')] = of
+            elif not to.startswith('__aarch64_') and to not in seen:
+                seen.add(to)
+                todo.append(to)
+    return outside
+
+
 class DirtyFaultPath(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get('PN_NXHOST'), 'needs PN_NXHOST')
+    def test_only_what_a_signal_handler_may_call_in_the_library(self):
+        library = Path(os.environ['PN_NXHOST'])
+        self.assertIsNotNone(NDK_CLANG, 'no NDK')
+        outside = reached_in(library, ('on_fault', *ENTRIES))
+        self.assertIn('mprotect', outside)
+        self.assertEqual({to: of for to, of in outside.items() if to not in ALLOWED}, {})
+        # The functions beside them do reach the allocator and the log
+        self.assertLess(ALLOWED, reached_in(library, ('pn_mem_dirty_add',)).keys() | ALLOWED)
+
     def test_only_what_a_signal_handler_may_call(self):
         if not shutil.which('cargo'):
             self.skipTest('needs cargo')
