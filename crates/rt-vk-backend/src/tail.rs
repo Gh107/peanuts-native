@@ -106,8 +106,9 @@ struct Cut {
     /// What spoiled the tail since, and the first pass that did.
     why: u32,
     at: usize,
-    /// Bytes copied since.
+    /// Bytes copied since, and the time that took in ns.
     spent: u64,
+    copying: u64,
 }
 
 #[derive(Default)]
@@ -140,6 +141,9 @@ struct Recorder {
     unbounded: bool,
     /// The tail reads the texture pool's descriptors.
     pools: bool,
+    /// The GPU times of the passes, by the submission's place, and what it takes to get them.
+    timed: [Option<Timed>; PLACES],
+    timer: Timer,
     /// What the CPU has yet to store for submissions on the queue.
     held: Held,
     /// `DM_NVN_TAIL_RELEASE=2`: the ranges the tail reads are noted, and where guest memory is looked up for the GPU until it is
@@ -149,6 +153,69 @@ struct Recorder {
     looks: Vec<Look>,
     /// Places that were logged.
     said: HashSet<usize>,
+}
+
+/// The passes of a submission, timed in `frame`.
+struct Timed {
+    frame: u64,
+    passes: usize,
+    /// The GPU's work from each pass on, in ns.
+    after: Vec<u64>,
+}
+
+/// Frames for which the times hold, and at least between two that are timed: that one is recorded without the encoder's thread
+/// and writes a timestamp at each barrier.
+const TIMES_HOLD: u64 = 3600;
+const TIMES_PAUSE: u64 = 300;
+
+#[derive(Default)]
+struct Timer {
+    /// The next frame is to be timed; not before `next`.
+    wanted: bool,
+    next: u64,
+    stamps: Vec<Stamp>,
+}
+
+/// A timestamp the replay writes in a timed frame (`vka_gprof.c`).
+#[derive(Clone, Copy)]
+struct Stamp {
+    place: usize,
+    /// The passes before it, in its submission.
+    passes: usize,
+    /// It is the submission's first.
+    first: bool,
+    /// The GPU did not work since the stamp before: it waited for a submission, or a part of one.
+    gap: bool,
+}
+
+impl Timer {
+    /// The timed frame is done, with these `times` in ticks of `tick_ns`.
+    fn done(&mut self, times: &[u64], tick_ns: f64, frame: u64) -> Vec<(usize, Timed)> {
+        let mut found: Vec<(usize, Timed)> = Vec::new();
+        for (i, stamp) in self.stamps.iter().enumerate().take(times.len()) {
+            if stamp.first {
+                let timed = Timed {
+                    frame,
+                    passes: 0,
+                    after: vec![0],
+                };
+                found.push((stamp.place, timed));
+            }
+            let Some((_, timed)) = found.last_mut() else {
+                continue;
+            };
+            timed.passes = stamp.passes;
+            timed.after.resize(stamp.passes + 1, 0);
+            if !stamp.gap && i > 0 {
+                let ns = times[i].saturating_sub(times[i - 1]) as f64 * tick_ns;
+                for after in &mut timed.after {
+                    *after += ns as u64;
+                }
+            }
+        }
+        self.stamps.clear();
+        found
+    }
 }
 
 /// Guest memory was looked up for the GPU while a tail was recorded.
@@ -222,6 +289,8 @@ struct Stats {
     /// Of those, the ones later than the cut, for their reports.
     late: u64,
     copied: u64,
+    /// The time the copies took, in ns.
+    copying: u64,
     updates: u64,
     /// The time from the releases to the submissions' ends, in ns: all, and the longest.
     early: u64,
@@ -241,6 +310,8 @@ struct Stats {
     /// Checked: ranges, those that changed, and how far off the guessed reports were, in ns.
     ranges: u64,
     changed: u64,
+    /// Copies that were not what the game's memory held.
+    wrong: u64,
     errors: Vec<u64>,
 }
 
@@ -252,6 +323,9 @@ struct Seen {
     bytes: u64,
     before: u32,
     over: u64,
+    /// The GPU's work in the tail, and what the pass before it would add, in ns; 0: not timed.
+    work: u64,
+    more: u64,
 }
 
 /// Errors kept between two lines.
@@ -262,6 +336,7 @@ const EVERY: u64 = 600;
 
 /// [RED] lines about changed ranges so far.
 static LOOKED: AtomicI32 = AtomicI32::new(0);
+static WRONG: AtomicI32 = AtomicI32::new(0);
 static CHANGED: AtomicI32 = AtomicI32::new(0);
 /// The latest time the game has read from a report, in ns: also of submissions nothing else is known of here.
 static REPORTED: AtomicU64 = AtomicU64::new(0);
@@ -329,6 +404,10 @@ impl Recorder {
             0
         };
         self.frame = frame;
+        // the stamp at its begin came before this
+        if let Some(stamp) = self.timer.stamps.last_mut().filter(|s| s.first) {
+            stamp.place = self.place;
+        }
         self.writes.forget(h.done());
         self.held.forget(h.released());
         self.steps.clear();
@@ -493,11 +572,13 @@ impl Recorder {
         compared: u64,
     ) -> Result<PnVkbCopy, u32> {
         let cut = self.cut.as_mut().ok_or(rules::NO_CUT)?;
-        if cut.spent + len > rules::BUDGET_BYTES {
+        if cut.spent + len > rules::MOST_BYTES {
             return Err(rules::BUDGET);
         }
+        let start = Instant::now();
         let span = h.tail_copy(addr, len, ALIGN).ok_or(rules::NO_COPY)?;
         cut.spent += len;
+        cut.copying += u64::try_from(start.elapsed().as_nanos()).unwrap_or(0);
         self.copies.put(addr, len, span);
         if self.check {
             self.watched.push(Watched {
@@ -606,6 +687,7 @@ impl Recorder {
             why: 0,
             at: 0,
             spent: 0,
+            copying: 0,
         });
     }
 
@@ -659,7 +741,12 @@ impl Recorder {
     fn commit(&mut self, h: &PnVkbDiagHost, s: &mut Shared, c: &Commit) -> (Option<Pending>, bool) {
         self.writes.commit(c.fence);
         let (frame, passes) = (self.frame, self.steps.passes());
-        let tail = self.steps.tail();
+        // with other passes than the timed frame's the times say nothing
+        let timed = self.timed[self.place].as_ref();
+        let timed = timed.filter(|t| t.passes == passes);
+        let old = timed.is_none_or(|t| frame >= t.frame + TIMES_HOLD);
+        let after = timed.map(|t| &t.after[..]);
+        let tail = self.steps.tail(after);
         let plan = &mut self.plans[self.place];
         plan.paid_off(std::mem::take(&mut s.released[self.place]));
         let never = self.anywhere & rules::ANYWHERE;
@@ -669,9 +756,13 @@ impl Recorder {
             plan.uncut(frame, c.waited)
         };
         plan.observe(tail.map(|(pass, _)| pass), passes, frame);
-        let (mut before, over) = self.steps.before_tail();
+        if old && uncut != Uncut::Never && uncut != Uncut::NoWait && frame >= self.timer.next {
+            self.timer.wanted |= self.steps.has_choice();
+        }
+        let (mut before, over) = self.steps.before_tail(after);
         if let Some((seen, bytes)) = tail {
             let first = plan.first().unwrap_or(seen);
+            let from = |pass: usize| after.and_then(|a| a.get(pass)).copied().unwrap_or(0);
             if plan.first() != Some(seen) {
                 before = rules::FAILED;
             }
@@ -681,6 +772,8 @@ impl Recorder {
                 bytes,
                 before,
                 over,
+                work: from(first),
+                more: from(first - 1).saturating_sub(from(first)),
             });
         }
         let why = decide(&Recorded {
@@ -694,11 +787,19 @@ impl Recorder {
         if let Some(cut) = &self.cut {
             s.stats.cut += 1;
             s.stats.copied += cut.spent;
+            s.stats.copying += cut.copying;
             if why != 0 {
                 let spoiled = (cut.why & !rules::ANYWHERE != 0).then_some(cut.at);
-                plan.failed(frame, spoiled);
+                if why == rules::ORDER {
+                    // they are known from its end on
+                    plan.rest(frame);
+                } else {
+                    plan.failed(frame, spoiled);
+                }
                 count(&mut s.stats.kept, why);
-                s.stats.failed = Some((cut.first, spoiled.unwrap_or(0), passes));
+                if let Some(at) = spoiled {
+                    s.stats.failed = Some((cut.first, at, passes));
+                }
             }
         } else {
             s.stats.uncut[uncut as usize] += 1;
@@ -842,7 +943,7 @@ impl Stats {
 
     /// What the check found, for the line.
     fn checked(&mut self) -> String {
-        if self.ranges == 0 && self.unexplained == 0 {
+        if self.ranges + self.wrong + self.unexplained == 0 {
             return String::new();
         }
         self.errors.sort_unstable();
@@ -853,9 +954,10 @@ impl Stats {
                 .map_or(0.0, |e| *e as f64 / 1e6)
         };
         format!(
-            "; checked: {} of {} ranges changed while a tail ran, {} lookups unexplained, {} guessed reports were off by {:.2} ms (half of them), {:.2} ms (95 %), {:.2} ms (all)",
+            "; checked: {} of {} ranges changed while a tail ran and kept by their copies, {} copies wrong, {} lookups unexplained, {} guessed reports were off by {:.2} ms (half of them), {:.2} ms (95 %), {:.2} ms (all)",
             self.changed,
             self.ranges,
+            self.wrong,
             self.unexplained,
             self.errors.len(),
             at(50),
@@ -887,14 +989,21 @@ impl Stats {
                 "the last tail begins with pass {first} of {all}, {:.1} KB to copy",
                 kb(t.bytes)
             );
+            if t.work != 0 {
+                line += &format!(" for {:.2} ms of the GPU", t.work as f64 / 1e6);
+            }
             if t.before != 0 {
                 let mut by = [0; rules::WHY.len()];
                 count(&mut by, t.before);
                 let why = by.iter().zip(rules::WHY).filter(|(n, _)| **n != 0);
                 let why: Vec<&str> = why.map(|(_, why)| why).collect();
                 line += &format!("; not with pass {}: {}", first - 1, why.join(", "));
-                if t.before == rules::BUDGET {
-                    line += &format!(" ({:.1} KB)", kb(t.over));
+                if t.before & (rules::BUDGET | rules::COSTLY) != 0 {
+                    line += &format!(" ({:.1} KB", kb(t.over));
+                    if t.more != 0 {
+                        line += &format!(" for {:.2} ms", t.more as f64 / 1e6);
+                    }
+                    line.push(')');
                 }
             }
             line
@@ -916,7 +1025,7 @@ impl Stats {
             }
         };
         Some(format!(
-            "tail release up to frame {frame}: of {} submissions {} cut and {} released, {:.2} ms before their end ({:.2} at most), {} of them later than the cut for their reports; {:.1} KB copied for each cut, {:.1} updates held for each release; the replay waited {} times for a release ({:.2} ms) and {} times for the end of a tail that reads the texture pool, to change it ({:.2} ms); not cut: {}; no tail because of: {}; cut but not released: {}; {tail}{failed}{checked}",
+            "tail release up to frame {frame}: of {} submissions {} cut and {} released, {:.2} ms before their end ({:.2} at most), {} of them later than the cut for their reports; {:.1} KB copied for each cut in {:.0} us, {:.1} updates held for each release; the replay waited {} times for a release ({:.2} ms) and {} times for the end of a tail that reads the texture pool, to change it ({:.2} ms); not cut: {}; no tail because of: {}; cut but not released: {}; {tail}{failed}{checked}",
             s.subs,
             s.cut,
             s.released,
@@ -924,6 +1033,7 @@ impl Stats {
             ms(s.most),
             s.late,
             each(s.copied, s.cut) / 1024.0,
+            each(s.copying, s.cut) / 1e3,
             each(s.updates, s.released),
             s.waits[0].0,
             ms(s.waits[0].1),
@@ -1007,7 +1117,7 @@ fn release(
         }
         if !p.reports.is_empty() {
             let head: Vec<u64> = timestamps(effects).take(p.before_cut).map(ticks).collect();
-            match t.predict(&head, tick_ns, reported.load(Relaxed), now) {
+            match t.predict(&p.reports, &head, tick_ns, reported.load(Relaxed), now) {
                 Ok(guess) => times = guess,
                 Err(ns) => {
                     (left, p.late) = (ns, true);
@@ -1082,7 +1192,8 @@ fn end(
         if at_end == AtEnd::Nothing && !p.watched.is_empty() {
             (fence, watched) = (p.fence, std::mem::take(&mut p.watched));
             if ticks.len() == p.guess.len() {
-                s.stats.compare(&p.guess, s.times[p.place].before_last());
+                s.stats
+                    .compare(&p.guess, s.times[p.place].before_last(&p.reports));
             }
         }
         if let Some(at) = p.released {
@@ -1111,8 +1222,43 @@ fn end(
             s.stats.changed += changed.len() as u64;
         });
     }
-    let what = "changed while its tail ran: only the copy kept the picture";
+    let what = "changed while its tail ran, as it may: the copy has what the frame needs";
     changed.iter().map(|w| w.line(fence, what)).collect()
+}
+
+/// The frames to time from `frame` on, a submission of which begins: 1 when the plan has a choice, else 0.
+pub(crate) fn span(frame: u64) -> u32 {
+    let Some(r) = recorder().filter(|r| r.timer.wanted && frame != r.frame) else {
+        return 0;
+    };
+    (r.timer.wanted, r.timer.next) = (false, frame + TIMES_PAUSE);
+    1
+}
+
+/// Timestamp `index` of the timed frame is written; `kind` as in `pn_vkb_overlap_stamp`.
+pub(crate) fn stamp(index: u32, kind: u32) {
+    let Some(r) = recorder() else {
+        return;
+    };
+    if index == 0 {
+        r.timer.stamps.clear();
+    }
+    let first = kind == 1;
+    r.timer.stamps.push(Stamp {
+        place: r.place,
+        passes: if first { 0 } else { r.steps.passes() },
+        first,
+        gap: matches!(kind, 1 | 2),
+    });
+}
+
+/// The timed frame is done.
+pub(crate) fn timed(times: &[u64], tick_ns: f64) {
+    if let Some(r) = recorder() {
+        for (place, timed) in r.timer.done(times, tick_ns, r.frame) {
+            r.timed[place] = Some(timed);
+        }
+    }
 }
 
 /// The GPU will read guest memory in place, other than through [`pn_vkb_tail_bind`].
@@ -1323,8 +1469,12 @@ pub unsafe extern "C" fn pn_vkb_tail_release(
     };
     catch_unwind(AssertUnwindSafe(|| {
         let hash = |addr, len| hash(crate::diag::host()?, addr, len);
-        for line in release(|f| shared(f), g, &hash, effects, now, tick_ns, &REPORTED)? {
-            crate::diag::red(&CHANGED, 64, || line);
+        let lines = release(|f| shared(f), g, &hash, effects, now, tick_ns, &REPORTED)?;
+        if !lines.is_empty() {
+            shared(|s| s.stats.wrong += lines.len() as u64);
+        }
+        for line in lines {
+            crate::diag::red(&WRONG, 64, || line);
         }
         Ok(0)
     }))
@@ -1364,7 +1514,9 @@ pub unsafe extern "C" fn pn_vkb_tail_end(
         let _ = catch_unwind(AssertUnwindSafe(|| {
             let hash = |addr, len| hash(crate::diag::host()?, addr, len);
             for line in end(|f| shared(f), g, &hash, effects, ticks, tick_ns) {
-                crate::diag::red(&CHANGED, 64, || line);
+                if CHANGED.fetch_add(1, Relaxed) < 8 {
+                    crate::diag::log(|| line);
+                }
             }
         }));
     }
@@ -1500,7 +1652,7 @@ mod tests {
             commit(&mut r, &h, n);
         }
         r.begin(&h);
-        assert!(r.steps.tail().is_none());
+        assert!(r.steps.tail(None).is_none());
     }
 
     #[test]
@@ -1521,7 +1673,7 @@ mod tests {
         assert_eq!(w.copies().len(), 4);
         let spent = r.cut.as_ref().unwrap().spent;
         assert_eq!(spent, 2 * 256 + 512 + 256 + 64 + 64);
-        assert!(uniform(&mut r, &h, 0x10_0000, rules::BUDGET_BYTES - spent).is_some());
+        assert!(uniform(&mut r, &h, 0x10_0000, rules::MOST_BYTES - spent).is_some());
         assert_eq!(uniform(&mut r, &h, 0xC000, 1), None);
         assert_eq!((why(&r), r.live()), (rules::BUDGET, false));
         assert_eq!(uniform(&mut r, &h, 0x9000, 512), None, "no copies any more");
@@ -1580,7 +1732,7 @@ mod tests {
             let (w, h, mut r) = cut_frame();
             f(&w, &h, &mut r);
             assert_eq!(why(&r), expected);
-            assert!(!r.live() && r.steps.tail().is_none());
+            assert!(!r.live() && r.steps.tail(None).is_none());
         }
         let effects = [
             (rules::EVENT, effect(1, 0, 1, 64)),
@@ -1899,7 +2051,11 @@ mod tests {
         assert!(written().is_empty(), "the memory is the game's again");
         let s = shared.borrow();
         assert!(s.pending.is_empty());
-        assert_eq!(s.times[0].before_last(), [4000, 2000, 0], "for the next");
+        assert_eq!(
+            s.times[0].before_last(&[PN_VKB_TIMESTAMP; 3]),
+            [4000, 2000, 0],
+            "for the next"
+        );
         assert_eq!(last.load(Relaxed), now);
     }
 
@@ -1930,7 +2086,7 @@ mod tests {
         assert!(written().is_empty());
         assert_eq!(kinds(&effects), [1, 2, 2, 2, 3, DONE]);
         assert_eq!(
-            shared.borrow().times[0].before_last(),
+            shared.borrow().times[0].before_last(&[PN_VKB_TIMESTAMP; 3]),
             [4000, 2000, 0],
             "one of the times was missing: nothing learned"
         );
@@ -1946,6 +2102,7 @@ mod tests {
         assert_eq!(s.line(EVERY), None, "the first frames");
         (s.subs, s.cut, s.released, s.late) = (600, 300, 200, 7);
         (s.early, s.most, s.copied, s.updates) = (1_000_000_000, 6_000_000, 300 << 10, 800);
+        s.copying = 1_500_000;
         s.waits[1] = (2, 3_000_000);
         count(&mut s.kept, rules::EVENT | rules::WRITE);
         count(&mut s.ending, rules::PAST_END);
@@ -1953,12 +2110,16 @@ mod tests {
         s.uncut[Uncut::Paused as usize] = 299;
         s.uncut[Uncut::NoTail as usize] = 1;
         (s.tail, s.failed) = (
-            Some(seen(5, 13 << 10, rules::BUDGET, 77 << 10)),
+            Some(Seen {
+                work: 5_500_000,
+                more: 100_000,
+                ..seen(5, 109 << 10, rules::COSTLY, 481 << 10)
+            }),
             Some((5, 9, 27)),
         );
         assert_eq!(
             s.line(2 * EVERY).unwrap(),
-            "tail release up to frame 1200: of 600 submissions 300 cut and 200 released, 5.00 ms before their end (6.00 at most), 7 of them later than the cut for their reports; 1.0 KB copied for each cut, 4.0 updates held for each release; the replay waited 0 times for a release (0.00 ms) and 2 times for the end of a tail that reads the texture pool, to change it (3.00 ms); not cut: no tail 1, a pause after a cut that failed 299; no tail because of: storage read past its declared size 1; cut but not released: event 2, write to guest memory 1; the last tail begins with pass 5 of 27, 13.0 KB to copy; not with pass 4: more to copy than the budget (77.0 KB); the last failed cut was before pass 5 of 27, spoiled in pass 9"
+            "tail release up to frame 1200: of 600 submissions 300 cut and 200 released, 5.00 ms before their end (6.00 at most), 7 of them later than the cut for their reports; 1.0 KB copied for each cut in 5 us, 4.0 updates held for each release; the replay waited 0 times for a release (0.00 ms) and 2 times for the end of a tail that reads the texture pool, to change it (3.00 ms); not cut: no tail 1, a pause after a cut that failed 299; no tail because of: storage read past its declared size 1; cut but not released: event 2, write to guest memory 1; the last tail begins with pass 5 of 27, 109.0 KB to copy for 5.50 ms of the GPU; not with pass 4: copies that cost more than they win (481.0 KB for 0.10 ms); the last failed cut was before pass 5 of 27, spoiled in pass 9"
         );
         assert_eq!((s.first, s.subs), (2 * EVERY, 0));
     }
@@ -2016,13 +2177,13 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "tail release: 64 bytes at 0x2000 (vertex), read by pass 6 of submission 8: changed while its tail ran: only the copy kept the picture"
+                "tail release: 64 bytes at 0x2000 (vertex), read by pass 6 of submission 8: changed while its tail ran, as it may: the copy has what the frame needs"
             ],
             "and not the one that cannot be read"
         );
         assert_eq!(
             shared.borrow_mut().stats.checked(),
-            "; checked: 1 of 5 ranges changed while a tail ran, 0 lookups unexplained, 3 guessed reports were off by 0.00 ms (half of them), 0.00 ms (95 %), 0.50 ms (all)"
+            "; checked: 1 of 5 ranges changed while a tail ran and kept by their copies, 0 copies wrong, 0 lookups unexplained, 3 guessed reports were off by 0.00 ms (half of them), 0.00 ms (95 %), 0.50 ms (all)"
         );
         assert_eq!(Stats::default().checked(), "");
         written();
@@ -2091,6 +2252,8 @@ mod tests {
             bytes,
             before,
             over,
+            work: 0,
+            more: 0,
         }
     }
 
@@ -2147,8 +2310,6 @@ mod tests {
     #[derive(Clone, Copy, PartialEq)]
     enum Order {
         Nothing,
-        /// Nothing, and the cut copies them to where they belong, as it did at first.
-        CopyAtCut,
         /// A barrier or a clear with no pass open: they are copied before it unless the tail holds them.
         Barrier,
     }
@@ -2175,7 +2336,7 @@ mod tests {
                 copy_updates(w, h, r);
             }
             if r.due(n) {
-                if order == Order::CopyAtCut || !r.keeps_updates(PN_RG_END_SPLIT_BETWEEN, n) {
+                if !r.keeps_updates(PN_RG_END_SPLIT_BETWEEN, n) {
                     copy_updates(w, h, r);
                 }
                 r.cut(n);
@@ -2211,28 +2372,6 @@ mod tests {
         w.released(n);
         s.times[0].learn(&r.reports, &[0; 19], 1.0);
         go
-    }
-
-    #[test]
-    fn updates_copied_at_the_cut_blew_the_budget_of_the_level_frame() {
-        let (w, h, mut r) = world();
-        let mut s = Shared::default();
-        assert!((1..5).all(|n| !level_frame(&w, &h, &mut r, &mut s, n, Order::CopyAtCut)));
-        // the device's line: "64.0 KB copied for each cut", "write to guest memory", "more to copy than the budget"
-        assert_eq!((s.stats.cut, s.stats.copied), (1, rules::BUDGET_BYTES));
-        let mut kept = [0; rules::WHY.len()];
-        count(&mut kept, rules::BUDGET | rules::WRITE);
-        assert_eq!(s.stats.kept, kept);
-        assert_eq!(
-            s.stats.tail.unwrap().first,
-            5,
-            "though the plan saw a good tail"
-        );
-        assert_eq!(s.stats.failed, Some((5, 5, 27)));
-        // and then paused, which the line did not say
-        assert!((5..100).all(|n| !level_frame(&w, &h, &mut r, &mut s, n, Order::CopyAtCut)));
-        let paused = s.stats.uncut[Uncut::Paused as usize];
-        assert!(paused > 60, "{:?}", s.stats.uncut);
     }
 
     #[test]
@@ -2272,6 +2411,106 @@ mod tests {
         assert!(w.waits().is_empty());
     }
 
+    /// The stamps of a level frame: a submission's begin, one after each pass, a part before pass 9, and the end.
+    fn time_level(r: &mut Recorder, ms: impl Fn(u64) -> u64) {
+        let stamp = |passes, first, gap| Stamp {
+            place: 0,
+            passes,
+            first,
+            gap,
+        };
+        let (mut stamps, mut times, mut now) = (vec![stamp(0, true, true)], vec![7], 7);
+        for pass in 1..=27 {
+            if pass == 9 {
+                now += 1_000_000;
+                stamps.push(stamp(8, false, true));
+                times.push(now);
+            }
+            now += ms(pass) * 1000;
+            stamps.push(stamp(pass as usize, false, false));
+            times.push(now);
+        }
+        r.timer.stamps = stamps;
+        let mut found = r.timer.done(&times, 1000.0, r.frame);
+        assert_eq!(found.len(), 1);
+        let (place, timed) = found.remove(0);
+        assert_eq!((place, timed.passes, timed.after.len()), (0, 27, 28));
+        let all: u64 = (1..=27).map(&ms).sum();
+        assert_eq!(
+            timed.after[1],
+            all * 1_000_000,
+            "without the wait for the part"
+        );
+        assert_eq!(timed.after[27], ms(27) * 1_000_000);
+        assert!(r.timer.stamps.is_empty());
+        r.timed[0] = Some(timed);
+    }
+
+    #[test]
+    fn a_level_frame_whose_passes_are_timed_is_cut_where_it_wins_the_most() {
+        let (w, h, mut r) = world();
+        let mut s = Shared::default();
+        (1..10).for_each(|n| {
+            level_frame(&w, &h, &mut r, &mut s, n, Order::Barrier);
+        });
+        assert_eq!(s.stats.tail.unwrap().first, 17);
+        assert!(r.timer.wanted, "64 KB more would do for pass 5");
+        // each pass takes a millisecond: worth 77 KB, and also the 372 KB of vertices and indices that pass 4 reads
+        time_level(&mut r, |_| 1);
+        for n in 10..20 {
+            level_frame(&w, &h, &mut r, &mut s, n, Order::Barrier);
+        }
+        let ms = 1_000_000;
+        let copied = 8704 + 4608 + 96 + 0x1_0000;
+        let level = (278 + 94) << 10;
+        let t = s.stats.tail.unwrap();
+        assert_eq!((t.first, t.bytes, t.work), (3, copied + level, 25 * ms));
+        // from pass 2 on it would hold the update of the 64 KB
+        let over = copied - 0x1_0000 + 2 * level;
+        assert_eq!((t.before, t.over), (rules::BUDGET, over));
+        // passes 3 and 4 take next to no time: not worth it
+        time_level(&mut r, |pass| u64::from(!matches!(pass, 3 | 4)));
+        let gone = (20..30)
+            .filter(|n| level_frame(&w, &h, &mut r, &mut s, *n, Order::Barrier))
+            .count();
+        assert!(gone >= 7, "{gone}");
+        let t = s.stats.tail.unwrap();
+        assert_eq!((t.first, t.bytes, t.work), (5, copied, 23 * ms));
+        assert_eq!((t.before, t.over), (rules::COSTLY, copied + level));
+        // a frame with another number of passes goes by the budget alone
+        r.timed[0].as_mut().unwrap().passes = 26;
+        level_frame(&w, &h, &mut r, &mut s, 30, Order::Barrier);
+        assert_eq!(s.stats.tail.unwrap().bytes, copied - 0x1_0000);
+    }
+
+    #[test]
+    fn reports_seen_for_the_first_time_make_only_a_short_pause() {
+        let (w, h, mut r) = cut_frame();
+        let mut s = Shared::default();
+        let mut lost = 0;
+        // a report more in every second frame, as a game at half its rate may have it
+        for n in 4..80 {
+            if n != 4 {
+                frame(&w, &mut r, &h, n);
+            }
+            for _ in 0..1 + n % 2 {
+                r.effect(&PnVkbEffect {
+                    kind: 2,
+                    v: 1,
+                    ..PnVkbEffect::default()
+                });
+            }
+            let cut = r.cut.is_some();
+            let (_, go) = r.commit(&h, &mut s, &own(n));
+            lost += u64::from(cut && !go);
+            let types = r.reports.clone();
+            s.times[0].learn(&types, &vec![0; types.len()], 1.0);
+        }
+        assert!(lost <= 2, "{lost}");
+        assert!(s.stats.uncut[Uncut::Paused as usize] <= 14);
+        assert_eq!(s.stats.failed, None);
+    }
+
     #[test]
     fn updates_that_nothing_would_hold_are_read_in_place() {
         let (w, h, mut r) = world();
@@ -2285,7 +2524,7 @@ mod tests {
         r.op(Some(PN_VKB_OP_PASS));
         uniform(&mut r, &h, CONSTANTS, 0x1_0000);
         uniform(&mut r, &h, 0x9000, 256);
-        assert_eq!(r.steps.tail(), None);
+        assert_eq!(r.steps.tail(None), None);
     }
 
     #[test]

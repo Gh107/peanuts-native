@@ -644,20 +644,25 @@ pub extern "C" fn pn_vkb_overlap_record(op: u32) {
 /// The frames to time from `frame` on, a submission of which begins; 0 = none. Not while `DM_VK_GPUPROF` times its own.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_overlap_span(frame: u64) -> u32 {
-    with(|h, d| {
+    let own = |h: &PnVkbDiagHost| {
         let live = h.live()?;
-        let own = live.debug_flags.load(Relaxed) & PN_DBG_GPUPROF != 0;
-        let every = u64::try_from(live.nvn_overlap_stats.load(Relaxed)).ok()?;
-        let s = d.overlap.0.as_mut()?;
-        (!own).then(|| s.tail.span(frame, every))
-    })
-    .unwrap_or(0)
+        Some(live.debug_flags.load(Relaxed) & PN_DBG_GPUPROF != 0)
+    };
+    if super::host().and_then(own) != Some(false) {
+        return 0;
+    }
+    let frames = with(|h, d| {
+        let every = u64::try_from(h.live()?.nvn_overlap_stats.load(Relaxed)).ok()?;
+        Some(d.overlap.0.as_mut()?.tail.span(frame, every))
+    });
+    frames.unwrap_or(0).max(crate::tail::span(frame))
 }
 
 /// Timestamp `index` of the timed frames is written: 0 after a barrier, 1 where a submission begins, 2 where a part of one
 /// does, 3 at its end.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_overlap_stamp(index: u32, kind: u32) {
+    crate::tail::stamp(index, kind);
     with(|h, d| {
         if let Some(s) = &mut d.overlap.0 {
             s.tail.stamp(index as usize, kind, h.sub_frame());
@@ -677,6 +682,7 @@ pub unsafe extern "C" fn pn_vkb_overlap_times(times: *const u64, count: usize, n
     }
     // SAFETY: as documented.
     let times = unsafe { std::slice::from_raw_parts(times, count) };
+    crate::tail::timed(times, ns_per_tick);
     with(|_, d| {
         if let Some(s) = &mut d.overlap.0 {
             s.tail.times(times, ns_per_tick);

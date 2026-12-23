@@ -42,7 +42,7 @@ static char g_pass[DESC]; static int g_pass_new;   // the last pass opened (vka_
 static uint64_t g_sub_frame; static int g_sub_frame_set;
 int vka_gp_active;                      // marks are taken (read by vka_barrier)
 static int g_split;                     // DM_VK_GPUPROF_SPLIT of the profiled frame
-static uint32_t g_span;                 // frames timed in one go: 1, or as many as DM_NVN_OVERLAP_STATS asks for
+static uint32_t g_span;                 // frames timed in one go: 1, or as many as DM_NVN_OVERLAP_STATS or DM_NVN_TAIL_RELEASE asks for
 static int g_quiet;                     // ... for which nothing is logged here
 int vka_gp_split(void) { return vka_gp_active ? g_split : 0; }
 static gp_what g_w;                     // what the open step recorded so far
@@ -74,7 +74,7 @@ static void mark(VkCommandBuffer cb, int kind, const char *file, int line) {
     m->w = g_w; memset(&g_w, 0, sizeof g_w);
     vka_enc_sync();
     g_write(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_qp, (uint32_t)g_n);
-    if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_stamp((uint32_t)g_n, (uint32_t)kind);
+    if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_stamp((uint32_t)g_n, (uint32_t)kind);
     g_n++;
 }
 void vka_gp_mark(VkCommandBuffer cb, const char *file, int line) { if (cb == g_cb) mark(cb, 0, file, line); }
@@ -90,7 +90,7 @@ static int by_ms(const void *a, const void *b) { double d = ((const step *)b)->m
 static void report(void) {
     static uint64_t t[NQ];
     if (g_get(V.dev, g_qp, 0, (uint32_t)g_n, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT)) { VLOG("gpu prof: frame %llu: results not ready", (unsigned long long)g_frame); return; }
-    if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_times(t, (size_t)g_n, g_tick_ns);
+    if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_times(t, (size_t)g_n, g_tick_ns);
     if (g_quiet) return;
     static step s[NQ]; int ns = 0; double tot = 0, pass = 0, xfer = 0, disp = 0, bare = 0, first = 0; int npass = 0, ndisp = 0;
     for (int i = 1; i < g_n; i++) {
@@ -147,7 +147,7 @@ void vka_gp_sub_begin(VkCommandBuffer cb, uint64_t frame) {
     if (g_state == 2 && vka_done() >= g_fence) { report(); g_state = 0; }
     if (g_state == 0) {
         int every = GPROF_DBG(PN_DBG_GPUPROF) ? GPROF_LIVE_I32(gpuprof_every, 0) : 0;
-        g_span = g_diag & PN_VKB_DIAG_OVERLAP ? pn_vkb_overlap_span(frame) : 0;
+        g_span = g_diag & PN_VKB_DIAG_ACCESS ? pn_vkb_overlap_span(frame) : 0;
         g_quiet = g_span != 0;
         if (!g_quiet) g_span = 1;
         if ((!g_quiet && (every <= 0 || frame == g_frame || (g_last_frame && frame < g_last_frame + (uint64_t)every))) || !init()) return;
