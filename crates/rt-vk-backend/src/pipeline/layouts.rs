@@ -9,6 +9,7 @@ use super::driver::{log, red};
 use rt_pso::grown::Grown;
 use rt_pso::module::host::Few;
 use rt_pso::set_layout::{MOST, Places, PnLayoutShader, places};
+use std::cell::Cell;
 use std::ffi::{c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::LazyLock;
@@ -99,6 +100,10 @@ type CreateLayout =
 struct Set([usize; STAGES], bool);
 
 static OF_SHADERS: LazyLock<Grown<Set, PnVkbLayout>> = LazyLock::new(|| Grown::new(4096));
+thread_local! {
+    /// The layout asked for last: draw after draw has the same shaders.
+    static LAST: Cell<Option<(&'static Set, &'static PnVkbLayout)>> = const { Cell::new(None) };
+}
 static MADE: LazyLock<Grown<Places, PnVkbLayout>> = LazyLock::new(|| Grown::new(1024));
 
 fn result(r: c_int) -> Result<(), c_int> {
@@ -211,8 +216,14 @@ pub unsafe extern "C" fn pn_vkb_layout_known(
 ) -> bool {
     // SAFETY: per contract.
     let set = unsafe { set_of(shaders, compute) };
-    let known = OF_SHADERS.get(&set);
-    if let Some(l) = known {
+    let mut known = LAST.get().filter(|(last, _)| **last == set);
+    if known.is_none() {
+        known = OF_SHADERS.find(&set, |k| *k == set);
+        if known.is_some() {
+            LAST.set(known);
+        }
+    }
+    if let Some((_, l)) = known {
         // SAFETY: per contract.
         unsafe { *out = *l };
     }
@@ -265,4 +276,41 @@ pub unsafe extern "C" fn pn_vkb_layout_make(
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_layouts() -> u64 {
     MADE.len() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_layout_asked_for_last_is_no_other_shaders() {
+        let shaders = |vertex: usize, compute: usize| {
+            let mut s = [std::ptr::null::<c_void>(); STAGES];
+            (s[0], s[COMPUTE]) = (vertex as *const _, compute as *const _);
+            s
+        };
+        let known = |s: &[*const c_void; STAGES], compute| {
+            let mut out = PnVkbLayout::default();
+            // SAFETY: eight pointers, which are not followed.
+            unsafe { pn_vkb_layout_known(s.as_ptr(), compute, &mut out) }.then_some(out.layout)
+        };
+        let (a, b, none) = (
+            shaders(0x7_0010, 0x7_0020),
+            shaders(0x7_0030, 0),
+            shaders(0x7_0040, 0),
+        );
+        for (s, compute, layout) in [(&a, false, 1), (&b, false, 2), (&a, true, 3)] {
+            // SAFETY: as above.
+            OF_SHADERS.get_or(unsafe { set_of(s.as_ptr(), compute) }, |_| PnVkbLayout {
+                layout,
+                ..Default::default()
+            });
+        }
+        for _ in 0..2 {
+            assert_eq!([known(&a, false), known(&a, false)], [Some(1); 2]);
+            assert_eq!(known(&none, false), None);
+            assert_eq!([known(&a, false), known(&b, false)], [Some(1), Some(2)]);
+            assert_eq!([known(&a, true), known(&a, false)], [Some(3), Some(1)]);
+        }
+    }
 }
