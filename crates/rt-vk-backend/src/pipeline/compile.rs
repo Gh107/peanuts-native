@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! The way into the driver's shader compiler: the entries of the replay's function table that make pipelines are the
+//! functions here, so every thread and every pipeline passes them.
+//!
+//! - Around each call the crash guard's record (`rt_pso::compile_guard`), and nothing of the engine's own: a crash in the
+//!   engine's code before it blames no pipeline.
+//! - For a driver that crashes in its compiler (`compile_lock` in rt-gpu-hal's `defaults.rs`: Arm's r49) one call at a
+//!   time ([`rt_pso::turn`]), the calls on its pipeline caches too. `DM_VK_PSO_SLOTS=1` alone is not that: it holds the
+//!   background compiles only, and the frame path, the compute lane, the present and the engine's own passes compile
+//!   beside them. `DM_VK_PSO_SLOTS=2` or more (live) lets the calls run at once again. With another driver nothing waits
+//!   here.
+//!
+//! **Lock order:** the turn is the last lock. A thread may come here with a slot of the background gate, `g_pcl_rw`,
+//! the cache's saves or a claimed library entry in hand; between taking the turn and giving it back there is only the
+//! driver's function and the crash guard's slot (a few atomics), never another lock of the engine; only a thread that
+//! was let in beside a hang takes the guard's list, whose holders never come here. The turn is not held from
+//! [`pn_compile_enter`] on: a build may wait there for a part that another thread is compiling.
+//!
+//! A cache-only try that may be put off ([`PN_COMPILE_NOWAIT`]) does not wait: it is answered as a miss, and the pipeline
+//! is queued.
+
+use rt_pso::compile_guard::{self, *};
+use rt_pso::prep_guard;
+use rt_pso::turn::{self, HANG, TURN};
+use std::cell::RefCell;
+use std::ffi::{c_int, c_void};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+
+/// [`pn_compile_enter`]: compile without a record (the guard is off or every slot is taken).
+pub const PN_COMPILE_OFF: c_int = -1;
+/// [`pn_compile_enter`]: do not compile.
+pub const PN_COMPILE_LEFT_OUT: c_int = -2;
+/// [`pn_compile_enter`] with [`PN_COMPILE_NOWAIT`]: another compile holds the driver (`turn.rs`), so queue the
+/// pipeline; a cache-only try made all the same is answered as a miss.
+pub const PN_COMPILE_BUSY: c_int = -3;
+/// Added to the kind: the caller can queue the pipeline instead of waiting for another thread's compile.
+pub const PN_COMPILE_NOWAIT: u32 = 0x100;
+/// [`pn_compile_enter`]'s token: the compile is recorded around each driver call until [`pn_compile_leave`].
+const NOTED: c_int = 0;
+
+static INSTALLED: AtomicBool = AtomicBool::new(false);
+/// `DM_VK_PSO_SLOTS` of 2 or more: the calls are not held.
+static PARALLEL: AtomicBool = AtomicBool::new(false);
+
+/// What this thread compiles, for the calls below (the guard's record is made inside the lock).
+#[derive(Clone, Copy)]
+struct Scope {
+    what: Compile,
+    /// A cache-only try is answered as a miss rather than waited for.
+    nowait: bool,
+    /// The lock was taken when the scope began: every cache-only try in it misses.
+    busy: bool,
+}
+
+thread_local! {
+    /// The innermost last: a pipeline whose link fails is compiled whole within its own compile.
+    static SCOPES: RefCell<Vec<Scope>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether the calls are held one at a time.
+fn active() -> bool {
+    INSTALLED.load(Ordering::Acquire) && !PARALLEL.load(Ordering::Relaxed)
+}
+
+/// Says that `thread` hangs in the driver, once per hang, and has the crash guard remember its pipeline: the player's Stop
+/// that follows is no word about it.
+fn tell_hang(thread: Option<u32>) {
+    let Some(thread) = thread else { return };
+    say(&format!(
+        "[RED] vk: a call into the driver's compiler has not returned for {} s: the others no longer wait for it",
+        HANG.as_secs()
+    ));
+    compile_guard::hung(thread);
+}
+
+/// Whether this thread would have to wait now.
+fn busy() -> bool {
+    if !active() {
+        return false;
+    }
+    let (busy, hangs) = TURN.busy(HANG);
+    tell_hang(hangs);
+    busy
+}
+
+/// Runs `call` with this thread's compile recorded, and alone where the driver needs it. `try_only`: it compiles nothing
+/// (cache-only) and may be answered with None instead.
+fn alone<T>(try_only: bool, call: impl FnOnce() -> T) -> Option<T> {
+    let scope = SCOPES.with_borrow(|s| s.last().copied());
+    let pass = if !active() {
+        None
+    } else if let Some(s) = scope.filter(|s| try_only && s.nowait) {
+        if s.busy {
+            return None;
+        }
+        Some(TURN.try_enter(HANG)?)
+    } else {
+        // (the preparing step's own limit does not count the wait for the turn)
+        Some(prep_guard::waiting(|| TURN.enter(turn::nice, HANG)))
+    };
+    if let Some(p) = &pass {
+        tell_hang(p.found_hang);
+        compile_guard::overlap(p.beside);
+        static TOLD: AtomicBool = AtomicBool::new(false);
+        if p.beside && !TOLD.swap(true, Ordering::Relaxed) {
+            say(
+                "[RED] vk: pipelines are now compiled beside one that has not returned, which this driver may crash on: a crash then only makes its pipeline a suspect",
+            );
+        }
+    }
+    let slot = scope.and_then(|s| compile_guard::claim(&s.what));
+    let r = call();
+    if let Some(i) = slot {
+        compile_guard::clear(i);
+    }
+    drop(pass);
+    Some(r)
+}
+
+const VK_PIPELINE_COMPILE_REQUIRED: c_int = 1_000_297_000;
+const FAIL_ON_COMPILE_REQUIRED: u32 = 0x100;
+
+/// The head of `VkGraphicsPipelineCreateInfo` and `VkComputePipelineCreateInfo`.
+#[repr(C)]
+struct CreateHead {
+    s_type: c_int,
+    next: *const c_void,
+    flags: u32,
+}
+
+type Create =
+    unsafe extern "C" fn(*mut c_void, u64, u32, *const c_void, *const c_void, *mut u64) -> c_int;
+type NewCache = unsafe extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut u64) -> c_int;
+type CacheData = unsafe extern "C" fn(*mut c_void, u64, *mut usize, *mut c_void) -> c_int;
+type Merge = unsafe extern "C" fn(*mut c_void, u64, u32, *const u64) -> c_int;
+
+/// The driver's functions behind the table's entries.
+static NEXT: [AtomicPtr<c_void>; 5] = [const { AtomicPtr::new(std::ptr::null_mut()) }; 5];
+const GRAPHICS: usize = 0;
+const COMPUTE: usize = 1;
+const NEW_CACHE: usize = 2;
+const CACHE_DATA: usize = 3;
+const MERGE: usize = 4;
+
+/// # Safety
+/// `F` must be the type of function `I`, which [`pn_compile_lock_install`] has set.
+unsafe fn next<F: Copy, const I: usize>() -> F {
+    const { assert!(size_of::<F>() == size_of::<*mut c_void>()) };
+    let p = NEXT[I].load(Ordering::Acquire);
+    // SAFETY: a function pointer of this type, per contract.
+    unsafe { std::mem::transmute_copy(&p) }
+}
+
+unsafe extern "C" fn create<const I: usize>(
+    dev: *mut c_void,
+    cache: u64,
+    n: u32,
+    info: *const c_void,
+    alloc: *const c_void,
+    out: *mut u64,
+) -> c_int {
+    // SAFETY: the caller's arguments are the Vulkan function's: `n` create infos and `n` handles.
+    unsafe {
+        let head = info.cast::<CreateHead>().as_ref();
+        let try_only = n == 1 && head.is_some_and(|h| h.flags & FAIL_ON_COMPILE_REQUIRED != 0);
+        let f: Create = next::<_, I>();
+        alone(try_only, || f(dev, cache, n, info, alloc, out)).unwrap_or_else(|| {
+            *out = 0;
+            VK_PIPELINE_COMPILE_REQUIRED
+        })
+    }
+}
+
+/// A cache object's call: held too, though it compiles nothing. It reads or fills the tables a compile adds to, the
+/// driver's own locking there is as unproven as the compiler's, and a call takes milliseconds.
+fn cache_call(call: impl FnOnce() -> c_int) -> c_int {
+    alone(false, call).unwrap_or(VK_PIPELINE_COMPILE_REQUIRED) // (None only for a cache-only try)
+}
+
+unsafe extern "C" fn new_cache(
+    dev: *mut c_void,
+    info: *const c_void,
+    alloc: *const c_void,
+    out: *mut u64,
+) -> c_int {
+    // SAFETY: the caller's arguments are the Vulkan function's.
+    cache_call(|| unsafe { next::<NewCache, NEW_CACHE>()(dev, info, alloc, out) })
+}
+
+unsafe extern "C" fn cache_data(
+    dev: *mut c_void,
+    cache: u64,
+    size: *mut usize,
+    data: *mut c_void,
+) -> c_int {
+    // SAFETY: the caller's arguments are the Vulkan function's.
+    cache_call(|| unsafe { next::<CacheData, CACHE_DATA>()(dev, cache, size, data) })
+}
+
+unsafe extern "C" fn merge(dev: *mut c_void, to: u64, n: u32, from: *const u64) -> c_int {
+    // SAFETY: the caller's arguments are the Vulkan function's.
+    cache_call(|| unsafe { next::<Merge, MERGE>()(dev, to, n, from) })
+}
+
+/// Replaces the entries of the replay's function table that make pipelines, for the crash guard's record, and where the
+/// driver needs it (`on`: `PnBackendDefaults.compile_lock`) those of its pipeline caches too, all behind the lock.
+/// Before any other wrapper goes over them, so that both are around the driver's function alone.
+///
+/// # Safety
+/// The five point to the table's entries for `vkCreateGraphicsPipelines`, `vkCreateComputePipelines`,
+/// `vkCreatePipelineCache`, `vkGetPipelineCacheData` and `vkMergePipelineCaches`, null or the driver's.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_compile_lock_install(
+    on: bool,
+    graphics: *mut *mut c_void,
+    compute: *mut *mut c_void,
+    new: *mut *mut c_void,
+    data: *mut *mut c_void,
+    merge_: *mut *mut c_void,
+) {
+    let ours: [*mut c_void; 5] = [
+        create::<GRAPHICS> as Create as *mut c_void,
+        create::<COMPUTE> as Create as *mut c_void,
+        new_cache as NewCache as *mut c_void,
+        cache_data as CacheData as *mut c_void,
+        merge as Merge as *mut c_void,
+    ];
+    for ((entry, ours), next) in [graphics, compute, new, data, merge_]
+        .into_iter()
+        .zip(ours)
+        .zip(&NEXT)
+        .take(if on { 5 } else { 2 })
+    {
+        // SAFETY: the table's entries per contract. (A second device setup loads the driver's pointers again.)
+        unsafe {
+            if !(*entry).is_null() && *entry != ours {
+                next.store(*entry, Ordering::Release);
+                *entry = ours;
+            }
+        }
+    }
+    INSTALLED.store(on, Ordering::Release);
+    if !on {
+        return;
+    }
+    say(
+        "[vk] pipelines are compiled one at a time on every thread: this driver's compiler crashes (DM_VK_PSO_SLOTS=2 or more: at once)",
+    );
+}
+
+/// `DM_VK_PSO_SLOTS` as the player set it, below 0 unset (`vka_pso.c` `gate_cap`, live).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_compile_lock_slots(set: c_int) {
+    PARALLEL.store(set >= 2, Ordering::Relaxed);
+}
+
+/// Whether a compile would have to wait for another now.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_compile_busy() -> bool {
+    busy()
+}
+
+/// This thread is about to compile the `n` shaders at `shaders` (each a pointer to the shader's library key, null for a
+/// stage the pipeline lacks) with the pipeline state of `len` bytes at `state`. Returns the token for
+/// [`pn_compile_leave`], [`PN_COMPILE_OFF`], or [`PN_COMPILE_LEFT_OUT`]: the caller goes on without the pipeline, as it
+/// does without one the driver refused. The first refusal of each is one `[RED]` line. `kind` may carry
+/// [`PN_COMPILE_NOWAIT`], which adds the answer [`PN_COMPILE_BUSY`].
+///
+/// # Safety
+/// `shaders` must hold `n` pointers, each null or to a readable `uint64_t`, and `state` `len` readable bytes (either may
+/// be null with a count of 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_compile_enter(
+    kind: u32,
+    shaders: *const *const u64,
+    n: u32,
+    state: *const c_void,
+    len: usize,
+) -> c_int {
+    let (nowait, kind) = (kind & PN_COMPILE_NOWAIT != 0, kind & !PN_COMPILE_NOWAIT);
+    if !(compile_guard::on() || active()) || kind > PN_COMPILE_COMPUTE {
+        return PN_COMPILE_OFF;
+    }
+    let mut keys = [0u64; 16];
+    let n = if shaders.is_null() {
+        0
+    } else {
+        (n as usize).min(keys.len())
+    };
+    for (i, k) in keys.iter_mut().enumerate().take(n) {
+        // SAFETY: `n` pointers, each null or readable, per contract.
+        *k = unsafe { (*shaders.add(i)).as_ref() }.copied().unwrap_or(0);
+    }
+    // SAFETY: `len` readable bytes per contract.
+    let state = if state.is_null() {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(state.cast::<u8>(), len) }
+    };
+    let what = Compile::of(kind, &keys[..n], state);
+    if compile_guard::left_out(&what) {
+        return PN_COMPILE_LEFT_OUT;
+    }
+    let busy = nowait && busy();
+    SCOPES.with_borrow_mut(|s| s.push(Scope { what, nowait, busy }));
+    if busy { PN_COMPILE_BUSY } else { NOTED }
+}
+
+/// How a pipeline is made whole ahead of its draws (the prewarm). With pipeline libraries (`libraries`) that is the same
+/// compile as the optimized twin a draw's linked pipeline gets later, so a crash in it leaves out the twin alone; a mesh
+/// pipeline is never linked.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_compile_kind(prewarm: bool, libraries: bool, mesh: bool) -> u32 {
+    if prewarm && libraries && !mesh {
+        PN_COMPILE_OPTIMIZED
+    } else {
+        PN_COMPILE_PIPELINE
+    }
+}
+
+/// The driver returned from the compile `token` stands for, the last one this thread entered. `done`: it compiled (made
+/// or refused), so a suspect is one no more; not after a cache-only try that missed, whose compile is still to come.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_compile_leave(token: c_int, done: bool) {
+    if token != NOTED && token != PN_COMPILE_BUSY {
+        return;
+    }
+    let Some(scope) = SCOPES.with_borrow_mut(Vec::pop) else {
+        return;
+    };
+    if done {
+        compile_guard::made(&scope.what);
+        if compile_guard::look_due() {
+            super::cache::soon(compile_guard::look_again);
+        }
+    }
+}

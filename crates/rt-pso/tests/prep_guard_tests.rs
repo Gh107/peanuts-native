@@ -5,7 +5,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use rt_gpu_hal::prep_guard::{
+use rt_pso::prep_guard::{
     PN_PREP_SKIP_MAX, PN_PREP_SLOTS, absorb, pn_prep_gone, pn_prep_gone_any, pn_prep_open,
     pn_prep_skip, pn_prep_slot, pn_prep_threads, read_skip,
 };

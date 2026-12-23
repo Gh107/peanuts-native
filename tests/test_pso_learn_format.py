@@ -76,7 +76,7 @@ static int pstate_fill(pstate *P, vka_shader *const sh[VKA_NSTAGE], const vka_la
 static int g_pins = 0, g_unpins = 0;   // the launch step's hold on a program's shaders while it compiles them
 static void vka_shader_pp_pin(vka_shader *s) { assert(s && g_pins == g_unpins); g_pins++; }
 static void vka_shader_pp_unpin(vka_shader *s) { assert(s); g_unpins++; }
-// the crash guard around the driver's compile (crates/rt-gpu-hal compile_guard.rs): off here, each entry left once
+// the crash guard around the driver's compile (crates/rt-pso compile_guard.rs): off here, each entry left once
 enum { PN_COMPILE_OFF = -1, PN_COMPILE_LEFT_OUT = -2, PN_COMPILE_PARTS = 2 };
 static int g_guarded = 0;
 static int guard_gfx(uint32_t kind, vka_shader *const sh[VKA_NSTAGE], const vka_gkey *k) { (void)sh; (void)k; assert(kind == PN_COMPILE_PARTS && !g_guarded); g_guarded = 1; return PN_COMPILE_OFF; }

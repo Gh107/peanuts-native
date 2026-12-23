@@ -352,7 +352,7 @@ A freeze in which video and input stop while audio runs on left no `[RED]` line:
 - **Test.** The conformance scenario `hal.watchdog` lowers the threshold to 300 ms and the check period to 50 ms (`vka_wd_test_config`), puts a one-shot stall into the next call of each kind it can reach (`vka_wd_test_stall`), and checks the dump names that call within the threshold plus two periods, then draws one pass and checks the breadcrumb names it. With the defaults (5 s, checked every second) a stall is named after 5 to 6 s. The `devlost` injection build (`testlab.py run --inject devlost`) then declares a real device loss (the host kept running): the log's breadcrumb line names the scenario's pass.
 - **Limits.** The checker wakes every 50 ms while on and every 500 ms while off. The present path's own pipeline table (`vka_present.c` `rk`) copies `vkCreateGraphicsPipelines` once when it is first set up, with or without the wrapper as the switch stood then. The first 64 threads that make a blocking call get a slot (a log line says when they run out). A long pipeline compile is a stamped call too: a threshold below the compile time names it. On RG406V (`perf.soak`, three runs each) the switch on cost 0.39 ms of CPU frame time (12.20 against 11.81 ms, ranges overlapping).
 
-## Learning what a driver cannot take (`guard.rs`, `prep_guard.rs`, `compile_guard.rs`, `compile_lock.rs`, `heavy.rs`, `budget.rs`)
+## Learning what a driver cannot take (`guard.rs`, `budget.rs`; in rt-pso `prep_guard.rs`, `compile_guard.rs`, `turn.rs`, `heavy.rs`)
 
 A table of driver versions only knows the drivers someone has tested. These modules let the engine notice what a driver
 cannot take on the device it runs on, and step around it, per GPU and driver build, with no driver named in the code:
@@ -370,23 +370,23 @@ cannot take on the device it runs on, and step around it, per GPU and driver bui
   (the guest's `temp:` mount and its cache storage, which `hle_fs.c` reads from the environment, keep the given
   folder), with one red line. A guard file that
   cannot be read or written is a red line of its own.
-- **`prep_guard.rs` (`DM_VK_PSO_PREP_GUARD`, default on):** the preparing step writes the program each thread compiles to
+- **`prep_guard.rs` (rt-pso; `DM_VK_PSO_PREP_GUARD`, default on):** the preparing step writes the program each thread compiles to
   `<parts cache>.inflight`; programs a killed run was inside go to `<parts cache>.skip` and are left out next time.
   It moved here from `vka_pso.c` and `vka_psoguard.h` with the same file layout.
   A thread that has been inside one program for longer than `DM_VK_PSO_PREP_STUCK_S` (90 s) is given up while the
   step waits (`pn_prep_gone`): its program is left out at once (and in `.skip` for the next start), the thread is detached (back from the driver it
   ends), the step goes on and Play anyway starts the game; the shader modules are then not dropped after the step.
-- **`compile_guard.rs` (the same switch):** the pipelines made from a game's shaders outside that step, on any thread.
+- **`compile_guard.rs` (rt-pso; the same switch):** the pipelines made from a game's shaders outside that step, on any thread.
   `pn_compile_enter` names the pipeline until `pn_compile_leave`; around each driver call between them it stands in a
-  mapped page (`<pipeline cache>.inflight`). `crash.c` notes the crashing thread there (`pn_compile_crashed`), and `pn_guard_hold` / `pn_guard_stop` mark an end that
+  mapped page (`<pipeline cache>.inflight`). `crash.c` notes the crashing thread there (`pn_compile_crashed`), and `pn_compile_hold` / `pn_compile_ended` mark an end that
   is no death. The next start judges the page (`judge`) and keeps `<pipeline cache>.skip`. The rules are in
   [rendering.md](../../reference/rendering.md#the-drivers-shader-compiler-crashes-at-every-start-android).
-- **`compile_lock.rs` (`compile_lock` in `defaults.rs`, Arm's r49 line):** one call into the driver's compiler at a time.
+- **`turn.rs` (rt-pso) and `pipeline/compile.rs` (rt-vk-backend; `compile_lock` in `defaults.rs`, Arm's r49 line):** one call into the driver's compiler at a time.
   `pn_compile_lock_install` replaces the pipeline and pipeline cache entries of the replay's function table, below every
   other wrapper; with another driver only the two that make pipelines, for the crash guard's record, and nothing waits.
   It is the last lock a thread takes, so it cannot close a cycle with the slot gate, `g_pcl_rw` or `g_sw_mu`. A compile the others waited 90 s for is given up: nobody waits until it
   returns.
-- **`heavy.rs`:** the shaders whose build took a second or more on this driver (`<pipeline cache>.heavy`), which the
+- **`heavy.rs` (rt-pso):** the shaders whose build took a second or more on this driver (`<pipeline cache>.heavy`), which the
   background threads build alone. It moved here from `vka_pso.c` with the same file.
 - **`budget.rs`:** draws are noted with their pass serial and pixel shader; when the device is lost, the GPU breadcrumb's
   last finished pass names the pass that hung, and its pixel shaders are kept in the guard's file with a tile count

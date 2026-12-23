@@ -7,18 +7,19 @@ use std::ffi::{CString, c_int, c_void};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Barrier, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-use rt_gpu_hal::compile_guard::{
-    PN_COMPILE_BUSY, PN_COMPILE_COMPUTE, PN_COMPILE_LEFT_OUT, PN_COMPILE_NOWAIT,
-    PN_COMPILE_PIPELINE, PN_COMPILE_SLOTS, PnCompileDriver, pn_compile_enter, pn_compile_leave,
+use rt_pso::compile_guard::{
+    self, PN_COMPILE_COMPUTE, PN_COMPILE_PIPELINE, PN_COMPILE_SLOTS, PnCompileDriver,
     pn_compile_open,
 };
-use rt_gpu_hal::compile_lock::{
-    OneAtATime, pn_compile_busy, pn_compile_lock_install, pn_compile_lock_slots,
+use rt_pso::prep_guard::{pn_prep_gone, pn_prep_open, pn_prep_skip, pn_prep_slot};
+use rt_pso::turn::OneAtATime;
+use rt_vk_backend::pipeline::compile::{
+    PN_COMPILE_BUSY, PN_COMPILE_LEFT_OUT, PN_COMPILE_NOWAIT, pn_compile_busy, pn_compile_enter,
+    pn_compile_leave, pn_compile_lock_install, pn_compile_lock_slots,
 };
-use rt_gpu_hal::prep_guard::{pn_prep_gone, pn_prep_open, pn_prep_skip, pn_prep_slot};
 
 type Create =
     unsafe extern "C" fn(*mut c_void, u64, u32, *const c_void, *const c_void, *mut u64) -> c_int;
@@ -383,7 +384,7 @@ fn a_thread_given_up_by_the_preparing_step_holds_nobody_up() {
     let hung = lock.enter(|| 10, Duration::MAX);
     lock.give_up(u32::MAX);
     assert!(lock.busy(LONG).0, "another thread's");
-    lock.give_up(rt_gpu_hal::compile_guard::thread());
+    lock.give_up(compile_guard::thread());
     let t = Instant::now();
     drop(lock.enter(|| -8, Duration::MAX));
     assert!(t.elapsed() < Duration::from_millis(50));
@@ -489,9 +490,35 @@ fn a_hang_that_only_puts_work_off_ends_too() {
         assert!(t.elapsed() < 10 * limit, "put off for good");
         std::thread::sleep(Duration::from_millis(16));
     };
-    assert_eq!(found, Some(rt_gpu_hal::compile_guard::thread()));
+    assert_eq!(found, Some(compile_guard::thread()));
     assert_eq!(lock.busy(limit), (false, None), "told once");
     assert!(lock.try_enter(limit).is_some_and(|p| p.beside));
     drop(hung);
     assert!(lock.try_enter(limit).is_some_and(|p| !p.beside));
+}
+
+/// The first hang comes back while one let in beside it hangs too: that one is found by its own name.
+#[test]
+fn a_second_hang_after_the_first_is_back_has_a_name() {
+    let limit = Duration::from_millis(100);
+    let lock = OneAtATime::new();
+    let first = lock.enter(|| 10, limit);
+    let (go, end) = (Barrier::new(2), Barrier::new(2));
+    std::thread::scope(|s| {
+        let (l, inside, out) = (&lock, &go, &end);
+        let second = s.spawn(move || {
+            let pass = l.enter(|| 10, limit); // finds that the first hangs
+            assert_eq!((pass.found_hang.is_some(), pass.beside), (true, true));
+            inside.wait();
+            out.wait();
+            compile_guard::thread()
+        });
+        inside.wait();
+        drop(first);
+        let third = lock.enter(|| 10, limit);
+        assert!(third.beside);
+        let found = third.found_hang;
+        out.wait();
+        assert_eq!(found, Some(second.join().unwrap()));
+    });
 }

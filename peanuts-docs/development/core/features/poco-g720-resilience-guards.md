@@ -6,7 +6,7 @@ Field logs captured on a **Poco X7 Pro** (`2412DPC0AG`, MediaTek `MT6899`, **Mal
 
 1. **Shader-compiler `SIGSEGV` on `MaliStock`:** open. `pso_single_slot` (2026-12-20) did not stop it: the crash came back on 2026-12-22, and the frame path had made pipelines beside the single slot, so neither a race nor one bad pipeline is ruled out. Both are answered since: one lock around every compile on Arm's r49 driver (`compile_lock.rs`), and a pipeline the driver crashed in is left out at the next start (`compile_guard.rs`). Not yet run on that phone.
 2. **Asymmetric `.parts` pipeline-cache cap (`1024 MiB`):** Solved by sharing one `PL_MAX_BYTES = 1024 MiB` constant across both `pl_slurp` (load) and `pcl_save` (save) in `engine/gfx/vk_android/vka_pso.c`, refusing saves at or above the cap before allocating (and after `vkGetPipelineCacheData` returns) and unlinking oversized `.parts` / `.parts.delta` files on load.
-3. **False-positive `[oom-line]` reports in `prep_guard`:** Solved by rewording `ended_line` in `crates/rt-gpu-hal/src/prep_guard.rs` from `out of memory?` to `low memory or driver crash?` so native driver crashes during shader preparation are no longer misclassified as low-memory kills.
+3. **False-positive `[oom-line]` reports in `prep_guard`:** Solved by rewording `ended_line` in `crates/rt-pso/src/prep_guard.rs` from `out of memory?` to `low memory or driver crash?` so native driver crashes during shader preparation are no longer misclassified as low-memory kills.
 
 These three resilience fixes are authored by `davdxpx` (`984e7e226a`, merged in `36f9d9f068`).
 
@@ -91,13 +91,13 @@ Redundant prose comments nearby were trimmed so `vka_pso.c` stayed at **`3002 ->
 
 ## Fix 3: Honest `prep_guard` exit wording (`prep_guard.rs`)
 
-`crates/rt-gpu-hal/src/prep_guard.rs` records each shader-prep thread's current program hash in `<parts cache>.inflight` before compiling and clears the slot afterward. If a process dies mid-compile, the next start absorbs the surviving hashes into `<parts cache>.skip` so startup does not loop forever on the same offending program.
+`crates/rt-pso/src/prep_guard.rs` records each shader-prep thread's current program hash in `<parts cache>.inflight` before compiling and clears the slot afterward. If a process dies mid-compile, the next start absorbs the surviving hashes into `<parts cache>.skip` so startup does not loop forever on the same offending program.
 
 Previously, `ended_line` assumed every mid-compile death was an Android Low Memory Killer event (`killed while compiling: the phone ran out of memory?`). That wording caused log-triage scripts and testers to see a false-positive `[oom-line]` even when the real failure was a native `SIGSEGV` inside `libvulkan_panfrost.so+0xe9752c` (or `libGLES_mali.so`) on a phone with plenty of free RAM (`11,312 MiB` total on Poco X7 Pro).
 
 ### Exact wording change
 
-In [prep_guard.rs](../../../../crates/rt-gpu-hal/src/prep_guard.rs) lines 294-298:
+In [prep_guard.rs](../../../../crates/rt-pso/src/prep_guard.rs) lines 294-298:
 
 ```rust
 fn ended_line(added: usize, total: usize) -> String {
@@ -183,5 +183,5 @@ MHR Zip 2 on Poco X7 Pro (`PanVK faux123 v2.0.0`) also reproduced the same stora
 
 ## Authorship and attribution
 
-- **Author and implementation:** `davdxpx` (`crates/rt-gpu-hal/src/defaults.rs`, `crates/rt-gpu-hal/src/prep_guard.rs`, `engine/gfx/vk_android/vka_pso.c`, commit `984e7e226a`, merge `36f9d9f068`).
+- **Author and implementation:** `davdxpx` (`crates/rt-gpu-hal/src/defaults.rs`, `crates/rt-pso/src/prep_guard.rs`, `engine/gfx/vk_android/vka_pso.c`, commit `984e7e226a`, merge `36f9d9f068`).
 - **License:** `GPL-3.0-only`, `Copyright (C) 2026 davdxpx`.

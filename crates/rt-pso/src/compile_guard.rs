@@ -4,8 +4,8 @@
 //! asynchronous and compute threads, the prewarm, the optimizer, the prefetch), `prep_guard.rs`'s idea for them. A
 //! crash in the driver's compiler ended the game at the same place at every start: Monster Hunter Rise on Arm's r49p1
 //! driver. Whether one shader does that by itself or two compiles at once is not known; against the second there is
-//! `compile_lock.rs`, and where it is in use the record below is made inside its lock, so one compile is in flight.
-//! The record is around the driver's function alone (`compile_lock.rs` replaces the two entries that make pipelines),
+//! `turn.rs`, and where it is in use the record below is made inside its lock, so one compile is in flight.
+//! The record is around the driver's function alone (rt-vk-backend `pipeline/compile.rs` replaces the two entries that make pipelines),
 //! not around the engine's own preparation of the pipeline.
 //!
 //! A thread writes the pipeline it is about to compile into its slot of `<pipeline cache>.inflight` and clears the slot
@@ -29,7 +29,6 @@ use std::io::{Read as _, Write as _};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 
-use crate::compile_lock;
 use crate::prep_guard::{bytes, open_rw, put, words};
 
 /// What a slot holds. A linked pipeline and its optimized twin are told apart: the linked one stays when only the other
@@ -44,18 +43,6 @@ const KINDS: [&str; 4] = [
     "shader parts",
     "compute pipeline",
 ];
-/// [`pn_compile_enter`]: compile without a record (the guard is off or every slot is taken).
-pub const PN_COMPILE_OFF: c_int = -1;
-/// [`pn_compile_enter`]: do not compile.
-pub const PN_COMPILE_LEFT_OUT: c_int = -2;
-/// [`pn_compile_enter`] with [`PN_COMPILE_NOWAIT`]: another compile holds the driver (`compile_lock.rs`), so queue the
-/// pipeline; a cache-only try made all the same is answered as a miss.
-pub const PN_COMPILE_BUSY: c_int = -3;
-/// Added to the kind: the caller can queue the pipeline instead of waiting for another thread's compile.
-pub const PN_COMPILE_NOWAIT: u32 = 0x100;
-/// [`pn_compile_enter`]'s token: the compile is recorded around each driver call until [`pn_compile_leave`].
-const NOTED: c_int = 0;
-
 /// Compiles recorded at once; the engine has fewer threads that compile.
 pub const PN_COMPILE_SLOTS: usize = 32;
 /// Pipelines left out or suspected at most, the oldest out first.
@@ -296,7 +283,7 @@ pub fn module_at(maps: &str, at: u64) -> Option<((u64, u64), String)> {
 /// folder is the `lib64` the driver is in, or the driver's own folder for one the player installed.
 ///
 /// Not covered: a compiler whose name says neither `llvm` nor `compiler`, one in another partition's folder, and one
-/// the driver loads only for the first compile, when that compile crashes ([`pn_compile_leave`] looks again after it).
+/// the driver loads only for the first compile, when that compile crashes ([`look_again`] is after it).
 /// A crash there on a compiling thread needs two hits, on a thread of the driver's own it blames nothing.
 pub fn driver_code(maps: &str, entry: u64) -> Vec<(u64, u64)> {
     let all = modules(maps);
@@ -378,7 +365,7 @@ impl Live {
 }
 
 /// (writeln, not eprintln: a log that takes no line must not end the process)
-pub(crate) fn say(line: &str) {
+pub fn say(line: &str) {
     let _ = writeln!(std::io::stderr(), "[dm] {line}");
 }
 
@@ -625,68 +612,6 @@ pub fn open(base: &str, stamp: u64, driver: String, lock: fn(&File) -> bool) {
     PAGE.store(p, Ordering::Release);
 }
 
-/// This thread is about to compile the `n` shaders at `shaders` (each a pointer to the shader's library key, null for a
-/// stage the pipeline lacks) with the pipeline state of `len` bytes at `state`. Returns the token for
-/// [`pn_compile_leave`], [`PN_COMPILE_OFF`], or [`PN_COMPILE_LEFT_OUT`]: the caller goes on without the pipeline, as it
-/// does without one the driver refused. The first refusal of each is one `[RED]` line. `kind` may carry
-/// [`PN_COMPILE_NOWAIT`], which adds the answer [`PN_COMPILE_BUSY`].
-///
-/// # Safety
-/// `shaders` must hold `n` pointers, each null or to a readable `uint64_t`, and `state` `len` readable bytes (either may
-/// be null with a count of 0).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_compile_enter(
-    kind: u32,
-    shaders: *const *const u64,
-    n: u32,
-    state: *const c_void,
-    len: usize,
-) -> c_int {
-    let (nowait, kind) = (kind & PN_COMPILE_NOWAIT != 0, kind & !PN_COMPILE_NOWAIT);
-    let listed = LISTED.load(Ordering::Acquire);
-    let locked = compile_lock::active();
-    if (page().is_none() && !listed && !locked) || kind as usize >= KINDS.len() {
-        return PN_COMPILE_OFF;
-    }
-    let mut keys = [0u64; 16];
-    let n = if shaders.is_null() {
-        0
-    } else {
-        (n as usize).min(keys.len())
-    };
-    for (i, k) in keys.iter_mut().enumerate().take(n) {
-        // SAFETY: `n` pointers, each null or readable, per contract.
-        *k = unsafe { (*shaders.add(i)).as_ref() }.copied().unwrap_or(0);
-    }
-    // SAFETY: `len` readable bytes per contract.
-    let state = if state.is_null() {
-        &[]
-    } else {
-        unsafe { std::slice::from_raw_parts(state.cast::<u8>(), len) }
-    };
-    let what = Compile::of(kind, &keys[..n], state);
-    if listed && left_out(&what) {
-        return PN_COMPILE_LEFT_OUT;
-    }
-    if compile_lock::begin(what, nowait) {
-        PN_COMPILE_BUSY
-    } else {
-        NOTED
-    }
-}
-
-/// How a pipeline is made whole ahead of its draws (the prewarm). With pipeline libraries (`libraries`) that is the same
-/// compile as the optimized twin a draw's linked pipeline gets later, so a crash in it leaves out the twin alone; a mesh
-/// pipeline is never linked.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_compile_kind(prewarm: bool, libraries: bool, mesh: bool) -> u32 {
-    if prewarm && libraries && !mesh {
-        PN_COMPILE_OPTIMIZED
-    } else {
-        PN_COMPILE_PIPELINE
-    }
-}
-
 /// Puts `what` into a free slot of the page: this thread is in the driver with it.
 pub fn claim(what: &Compile) -> Option<usize> {
     let page = page()?;
@@ -720,8 +645,8 @@ pub fn clear(i: usize) {
     }
 }
 
-/// Whether the compile that begins runs beside another, on a driver that must not have two (`compile_lock.rs`).
-pub(crate) fn overlap(yes: bool) {
+/// Whether the compile that begins runs beside another, on a driver that must not have two (`turn.rs`).
+pub fn overlap(yes: bool) {
     if let Some(p) = page() {
         p.0[W_OVERLAP].store(u64::from(yes), Ordering::Release);
     }
@@ -729,8 +654,8 @@ pub(crate) fn overlap(yes: bool) {
 
 /// `thread` hangs in the driver: its pipeline gets its hit now, since the run may end with the player's Stop. Its slot
 /// then says nothing more, so a kill does not count the same hang again; when it comes back after all, the suspicion goes
-/// ([`pn_compile_leave`]).
-pub(crate) fn hung(thread: u32) {
+/// ([`made`]).
+pub fn hung(thread: u32) {
     let Some(page) = page() else { return };
     let slots = page.0[HEAD..HEAD + PN_COMPILE_SLOTS * SLOT].chunks_exact(SLOT);
     for slot in slots {
@@ -757,7 +682,11 @@ pub fn thread() -> u32 {
     os::thread()
 }
 
-fn left_out(what: &Compile) -> bool {
+/// Whether `what` is not to be compiled; the first time it is asked that is said in the log.
+pub fn left_out(what: &Compile) -> bool {
+    if !LISTED.load(Ordering::Acquire) {
+        return false;
+    }
     let Ok(mut live) = LIST.lock() else {
         return false;
     };
@@ -778,29 +707,31 @@ fn left_out(what: &Compile) -> bool {
     true
 }
 
-/// The driver returned from the compile `token` stands for. `done`: it compiled (made or refused), so a suspect is one no
-/// more; not after a cache-only try that missed, whose compile is still to come.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_compile_leave(token: c_int, done: bool) {
-    if token != NOTED && token != PN_COMPILE_BUSY {
+/// The driver made or refused `what`: a suspect is one no more.
+pub fn made(what: &Compile) {
+    if !LISTED.load(Ordering::Acquire) {
         return;
     }
-    let what = compile_lock::end();
-    if done && LOOK_AGAIN.swap(false, Ordering::Relaxed) {
-        let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
-        let code = driver_code(&maps, DRIVER_ENTRY.load(Ordering::Relaxed));
-        if code.len() > 1 {
-            set_driver(&code);
-        }
-    }
-    if done
-        && let Some(Compile { key, .. }) = what
-        && LISTED.load(Ordering::Acquire)
-        && let Ok(mut live) = LIST.lock()
-        && let Some(at) = live.list.iter().position(|e| e.what.key == key)
-    {
+    let Ok(mut live) = LIST.lock() else { return };
+    if let Some(at) = live.list.iter().position(|e| e.what.key == what.key) {
         live.list.remove(at);
         live.save();
+    }
+}
+
+/// Whether the driver's code has to be looked for again ([`look_again`]): the first compile is done, for which it may
+/// have loaded its compiler.
+pub fn look_due() -> bool {
+    LOOK_AGAIN.swap(false, Ordering::Relaxed)
+}
+
+/// Looks for the driver's code again. Reads this process's mappings, which takes milliseconds: not for a thread a frame
+/// waits for.
+pub fn look_again() {
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+    let code = driver_code(&maps, DRIVER_ENTRY.load(Ordering::Relaxed));
+    if code.len() > 1 {
+        set_driver(&code);
     }
 }
 
@@ -838,15 +769,31 @@ fn set_state(s: u64) {
     }
 }
 
-/// The run ends by itself or on the player's word (`pn_guard_stop`): what is in flight is no death.
+/// The run ends by itself or on the player's word (nxlaunch.c): what is in flight is no death.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_compile_ended() {
     set_state(ENDED);
 }
 
-/// The app went to the background or came back (`pn_guard_hold`).
-pub(crate) fn hold(on: bool) {
-    set_state(if on { HELD } else { RUNNING });
+/// The app went to the background or came back (`vka_pso_pause`, called at every submission): the system may end it
+/// there, which is no death of a compile either. After [`pn_compile_ended`] nothing changes any more.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_compile_hold(on: bool) {
+    let state = STATE.load(Ordering::Relaxed);
+    if state != ENDED && (state == HELD) != on {
+        set_state(if on { HELD } else { RUNNING });
+    }
+}
+
+/// Whether compiles are looked at at all: they are recorded, or some are left out.
+pub fn on() -> bool {
+    page().is_some() || LISTED.load(Ordering::Acquire)
+}
+
+/// The tests' new process.
+#[doc(hidden)]
+pub fn new_process() {
+    set_state(RUNNING);
 }
 
 #[cfg(test)]
@@ -868,7 +815,7 @@ mod tests {
             hung(thread()); // (once)
             pn_compile_ended(); // Stop
             start();
-            hold(false); // a new process
+            new_process();
             let _ = slot;
         }
         assert!(
@@ -877,11 +824,10 @@ mod tests {
         );
         // one that comes back after all is no suspect
         let other = Compile::of(PN_COMPILE_PIPELINE, &[2], &[]);
-        compile_lock::begin(other, false);
         let slot = claim(&other).unwrap();
         hung(thread());
         clear(slot);
-        pn_compile_leave(NOTED, true);
+        made(&other);
         assert_eq!(LIST.lock().unwrap().list.len(), 1);
         PAGE.store(std::ptr::null_mut(), Ordering::Release);
         let _ = std::fs::remove_dir_all(&d);

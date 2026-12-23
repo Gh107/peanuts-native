@@ -928,8 +928,7 @@ fn stages_pick_inner(st: &mut [PnPsoStageInfo], a2c: i32, alpha_func: i32, fold:
 /// C ABI: pixel module `early` has the twin `late` without EarlyFragmentTests; `kind` as [`crate::PoolFbOut::early`]
 /// (1 right for every pipeline without alpha to coverage, 2 only with the alpha test off too). Null handles are
 /// ignored; a second twin for the same module replaces the first.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_twin_add(early: u64, late: u64, kind: i32) {
+pub fn pn_pso_twin_add(early: u64, late: u64, kind: i32) {
     if early == 0 || late == 0 {
         return;
     }
@@ -953,8 +952,7 @@ pub extern "C" fn pn_pso_twin_pick(m: u64, a2c: i32, alpha_func: i32) -> u64 {
 }
 
 /// C ABI: module `m` is being destroyed: its late twin (0 when none), forgotten here, for the caller to destroy.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_twin_take(m: u64) -> u64 {
+pub fn pn_pso_twin_take(m: u64) -> u64 {
     if m == 0 {
         return 0;
     }
@@ -978,8 +976,7 @@ pub extern "C" fn pn_pso_twin_take(m: u64) -> u64 {
 /// when the device lacks `shaderClipDistance`; bit 4 `PN_PSO_INIT_DEMOTE_KILL`: lower early `OpKill` to
 /// `OpDemoteToHelperInvocation` when the device enables `shaderDemoteToHelperInvocation`). Relay, the fold, and
 /// `ClipDistance` lowering stay off without both callbacks.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_relay_init(
+pub fn pn_pso_relay_init(
     relay: i32,
     pfb_flags: u32,
     max_vertex_out_components: u32,
@@ -1020,8 +1017,7 @@ pub extern "C" fn pn_pso_relay_init(
 /// # Safety
 /// `ci` must be null or point to a readable `PnPsoModuleInfo` (a `VkShaderModuleCreateInfo`) whose `p_code` is null or points to `code_size`
 /// readable bytes, `m` be null or point to a readable u64, and `err` be null or a NUL-terminated string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_relay_note(
+pub unsafe fn pn_pso_relay_note(
     r: i32,
     ci: *const c_void,
     m: *const c_void,
@@ -1181,8 +1177,7 @@ pub unsafe extern "C" fn pn_pso_stages_pick(
 
 /// C ABI: module `m` is being destroyed: its kept words are forgotten and every relay module and folded module made
 /// from it is destroyed through the callback given to [`pn_pso_relay_init`].
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_relay_forget(m: u64) {
+pub fn pn_pso_relay_forget(m: u64) {
     if m == 0 {
         return;
     }

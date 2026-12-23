@@ -93,6 +93,13 @@ unsafe extern "C" {
     fn free(p: *mut c_void);
 }
 
+/// What the saving thread is to do next.
+#[derive(Default)]
+struct Wanted {
+    save: bool,
+    work: Option<fn()>,
+}
+
 struct Cache {
     host: PnVkbCacheHost,
     /// "": no file.
@@ -108,7 +115,7 @@ struct Cache {
     saved_made: AtomicU64,
     saved_at: AtomicU64,
     spent: AtomicU64,
-    wanted: Mutex<bool>,
+    wanted: Mutex<Wanted>,
     wake: Condvar,
     threaded: AtomicBool,
 }
@@ -513,7 +520,7 @@ impl Cache {
             }
             self.saved_at.store(t, Relaxed);
             if self.threaded.load(Relaxed) {
-                *lock(&self.wanted) = true;
+                lock(&self.wanted).save = true;
                 self.wake.notify_one();
                 return;
             }
@@ -528,10 +535,27 @@ impl Cache {
             unsafe { f(c"vk-pcache".as_ptr()) };
         }
         loop {
-            let wanted = self.wake.wait_while(lock(&self.wanted), |w| !*w);
-            *wanted.unwrap_or_else(PoisonError::into_inner) = false;
-            _ = catch_unwind(AssertUnwindSafe(|| self.save(false)));
+            let idle = |w: &mut Wanted| !w.save && w.work.is_none();
+            let wanted = self.wake.wait_while(lock(&self.wanted), idle);
+            let Wanted { save, work } =
+                std::mem::take(&mut *wanted.unwrap_or_else(PoisonError::into_inner));
+            _ = catch_unwind(AssertUnwindSafe(|| {
+                if let Some(work) = work {
+                    work();
+                }
+                if save {
+                    self.save(false);
+                }
+            }));
         }
+    }
+}
+
+/// Has the saving thread run `work`, one at a time; nothing without that thread.
+pub(super) fn soon(work: fn()) {
+    if let Some(c) = CACHE.get().filter(|c| c.threaded.load(Relaxed)) {
+        lock(&c.wanted).work = Some(work);
+        c.wake.notify_one();
     }
 }
 

@@ -631,7 +631,7 @@ run: $(B)/t_android_texfollow
 $(B)/t_android_mapbudget: t_android_mapbudget.c ../../include/pn_memory.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_mapbudget.c $(call RT_LINK,memory)
 # PEANUTS: the preparing step guard (vka_psoguard.h)
-# The preparing step's MemAvailable floor (rt-pso/src/pso_gate.rs; vka_pso.c pp_prepare); the programs a killed run ended in: crates/rt-gpu-hal prep_guard.rs
+# The preparing step's MemAvailable floor (rt-pso/src/pso_gate.rs; vka_pso.c pp_prepare); the programs a killed run ended in: crates/rt-pso prep_guard.rs
 $(B)/t_android_psoguard: t_android_psoguard.c ../../include/pn_pso.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_psoguard.c $(call RT_LINK,pso)
 # detached prewarm pause barrier during pp_prepare (vka_pwquiesce.h; vka_pso.c pw_main, pp_prepare)

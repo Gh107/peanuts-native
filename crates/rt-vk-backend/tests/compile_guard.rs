@@ -8,14 +8,15 @@ use std::path::{Path, PathBuf};
 use std::ptr::null;
 use std::sync::{Mutex, MutexGuard};
 
-use rt_gpu_hal::compile_guard::{
-    Compile, Entry, PN_COMPILE_COMPUTE, PN_COMPILE_HITS, PN_COMPILE_LEFT_OUT, PN_COMPILE_LIST_MAX,
-    PN_COMPILE_OFF, PN_COMPILE_OPTIMIZED, PN_COMPILE_PIPELINE, PN_COMPILE_SLOTS, PN_COMPILE_WORDS,
-    PnCompileDriver, app_build, claim, clear, driver_code, judge, list_bytes, merge, module_at,
-    open, pn_compile_crashed, pn_compile_ended, pn_compile_enter, pn_compile_kind,
-    pn_compile_leave, pn_compile_open, read_list, set_driver,
+use rt_pso::compile_guard::{
+    Compile, Entry, PN_COMPILE_COMPUTE, PN_COMPILE_HITS, PN_COMPILE_LIST_MAX, PN_COMPILE_OPTIMIZED,
+    PN_COMPILE_PIPELINE, PN_COMPILE_SLOTS, PN_COMPILE_WORDS, PnCompileDriver, app_build, claim,
+    clear, driver_code, judge, list_bytes, merge, module_at, new_process, open, pn_compile_crashed,
+    pn_compile_ended, pn_compile_hold, pn_compile_open, read_list, set_driver,
 };
-use rt_gpu_hal::guard::pn_guard_hold;
+use rt_vk_backend::pipeline::compile::{
+    PN_COMPILE_LEFT_OUT, PN_COMPILE_OFF, pn_compile_enter, pn_compile_kind, pn_compile_leave,
+};
 
 const SEGV: c_int = 11;
 const ALARM: c_int = 14;
@@ -136,8 +137,7 @@ fn a_clean_exit_leaves_nothing_out() {
         assert!(enter(1) >= 0);
         pn_compile_ended(); // Stop, or the host returned, with a background compile in flight
         r.start(true);
-        pn_guard_hold(true); // (the page's state back to a run's, as a new process has it)
-        pn_guard_hold(false);
+        new_process(); // (the page's state back to a run's)
     }
     assert!(!out(1));
     assert!(!r.file("skip").exists());
@@ -225,15 +225,32 @@ fn a_kill_is_forgiven_once_and_a_made_pipeline_is_cleared() {
     assert!(out(1), "two in a row");
 }
 
+/// The link fails and the pipeline is compiled whole, within the compile of the linked one: making it clears both.
+#[test]
+fn a_pipeline_made_whole_after_a_failed_link_is_no_suspect() {
+    let r = Run::new("link");
+    let both = || (enter(1), enter_kind(PN_COMPILE_OPTIMIZED, 1, 0));
+    let suspects = || words(&r.file("skip")).len().saturating_sub(2) / 8;
+    let _killed = both();
+    r.start(true);
+    pn_compile_leave(0, false); // (both compiles of the run before, as a new process has none)
+    assert_eq!(suspects(), 2);
+    let (linked, whole) = both();
+    leave(whole, true);
+    assert_eq!(suspects(), 1);
+    leave(linked, true);
+    assert_eq!(suspects(), 0);
+}
+
 #[test]
 fn a_kill_in_the_background_is_no_death() {
     let r = Run::new("background");
-    pn_guard_hold(true);
+    pn_compile_hold(true);
     for _ in 0..3 {
         assert!(enter(1) >= 0);
         r.start(true);
     }
-    pn_guard_hold(false);
+    pn_compile_hold(false);
     assert!(!out(1));
     assert!(!r.file("skip").exists());
 }

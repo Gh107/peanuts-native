@@ -16,6 +16,11 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_PSO_VIN_CVT 16
 
 /**
+ * Builds listed at once; one more is simply not listed.
+ */
+#define MOST 16
+
+/**
  * Scan bit: module declares `OpCapability ClipDistance`.
  */
 #define PN_PSO_CLIP_CAP (1 << 0)
@@ -29,6 +34,39 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
  * Scan bit: module has a `BuiltIn ClipDistance` member inside a struct.
  */
 #define PN_PSO_CLIP_STRUCT_MEMBER (1 << 2)
+
+/**
+ * What a slot holds. A linked pipeline and its optimized twin are told apart: the linked one stays when only the other
+ * cannot be made.
+ */
+#define PN_COMPILE_PIPELINE 0
+
+#define PN_COMPILE_OPTIMIZED 1
+
+#define PN_COMPILE_PARTS 2
+
+#define PN_COMPILE_COMPUTE 3
+
+/**
+ * Compiles recorded at once; the engine has fewer threads that compile.
+ */
+#define PN_COMPILE_SLOTS 32
+
+/**
+ * Pipelines left out or suspected at most, the oldest out first.
+ */
+#define PN_COMPILE_LIST_MAX 64
+
+/**
+ * Hits at which a pipeline is left out: what a crash in the driver's code on its own thread gives at once.
+ */
+#define PN_COMPILE_HITS 2
+
+/**
+ * The page: magic, stamp, state, crash (signal and thread), the crash's place, whether compiles overlapped where they
+ * must not, 2 free; then the slots.
+ */
+#define PN_COMPILE_WORDS 512
 
 /**
  * Bit of [`PnPsoFsFacts::unbounded_reads`]: a buffer of no fixed size (a storage buffer ending in a runtime array,
@@ -106,6 +144,33 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
  * A pixel shader whose tests give the same result early gets EarlyFragmentTests (`VKA_PFB_EARLY`).
  */
 #define PN_PSO_PFB_EARLY 2
+
+/**
+ * The step's threads at most (`PP_MAXT`).
+ */
+#define PN_PREP_SLOTS 8
+
+/**
+ * Programs left out at most (more would hide a step that fails for another reason).
+ */
+#define PN_PREP_SKIP_MAX 256
+
+/**
+ * Action bitflags returned by [`pn_prep_budget_step`] for `pp_prepare()`.
+ */
+#define PN_PREP_ACT_CONTINUE 0
+
+#define PN_PREP_ACT_DROP_MODS (1 << 0)
+
+#define PN_PREP_ACT_PURGE_HEAP (1 << 1)
+
+#define PN_PREP_ACT_FLUSH_SHARD (1 << 2)
+
+#define PN_PREP_ACT_RECYCLE_WORKER (1 << 3)
+
+#define PN_PREP_ACT_THROTTLE_WAIT (1 << 4)
+
+#define PN_PREP_ACT_STOP (1 << 5)
 
 /**
  * What a record makes: a vertex pipeline (keys: vertex, fragment, geometry, tess control, tess evaluation), a compute
@@ -277,6 +342,35 @@ typedef struct PnCsImgSite {
     uint8_t writes;
     uint8_t reserved[3];
 } PnCsImgSite;
+
+/**
+ * The driver and the shaders the lists belong to.
+ */
+typedef struct PnCompileDriver {
+    /**
+     * The device's name, for the log.
+     */
+    const char *name;
+    /**
+     * The shader translator's version (`DMSH_VK_CHAIN`).
+     */
+    const char *chain;
+    /**
+     * `pipelineCacheUUID`, 16 bytes: it changes with every build of a driver.
+     */
+    const uint8_t *uuid;
+    /**
+     * A function of the driver: a crash in the library that holds it is the driver's.
+     */
+    const void *entry;
+    /**
+     * The shader library (`vka_shader_lib_id`).
+     */
+    uint64_t library;
+    uint32_t vendor;
+    uint32_t device;
+    uint32_t version;
+} PnCompileDriver;
 
 /**
  * A pixel shader's facts for the pass planner.
@@ -486,6 +580,37 @@ typedef struct PnPsoPpcoverEnt {
 } PnPsoPpcoverEnt;
 
 /**
+ * Decision returned by [`prep_budget_step`] and [`pn_prep_budget_step`].
+ */
+typedef struct PnPrepBudgetDecision {
+    int32_t target_threads;
+    uint32_t actions;
+    uint32_t stop_floor_mb;
+    uint32_t max_rss_delta_mb;
+} PnPrepBudgetDecision;
+
+/**
+ * Inputs sampled during `pp_prepare()` for memory-budgeted throttling and recycling.
+ */
+typedef struct PnPrepBudgetInput {
+    uint64_t avail_mb;
+    uint64_t total_ram_mb;
+    uint64_t rss_anon_mb;
+    uint64_t baseline_rss_mb;
+    uint64_t shard_bytes;
+    uint64_t min_avail_mb;
+    uint32_t done_since_purge;
+    uint32_t done_since_recycle;
+    uint32_t done_in_shard;
+    int32_t configured_threads;
+    int32_t current_target_threads;
+    uint8_t explicit_threads;
+    uint8_t is_panvk;
+    uint8_t skipped;
+    uint8_t pad;
+} PnPrepBudgetInput;
+
+/**
  * The list's file and what belongs to it.
  */
 typedef struct PnPrewarmHost {
@@ -587,21 +712,6 @@ typedef struct PnPrewarmCapture {
 } PnPrewarmCapture;
 
 /**
- * One entry of the `.hot` file ([`crate::prewarm::used`]).
- */
-typedef struct PnLearnedPipeline {
-    /**
-     * The prewarm record's hash with bit 0 set.
-     */
-    uint64_t hash;
-    /**
-     * The runs since one last used it: 0 is the last run.
-     */
-    uint8_t age;
-    uint8_t pad[7];
-} PnLearnedPipeline;
-
-/**
  * Gate counters held under the caller's mutex (excluding the asking thread).
  */
 typedef struct PnPsoGateState {
@@ -612,16 +722,6 @@ typedef struct PnPsoGateState {
     int32_t spec_wait;
     int32_t spec_heavy_wait;
 } PnPsoGateState;
-
-/**
- * Makes a shader module of `nw` words into `*out`; 0 when made (the replay's vkCreateShaderModule below its hooks).
- */
-typedef int32_t (*PnPsoMakeModuleFn)(const uint32_t *w, size_t nw, uint64_t *out);
-
-/**
- * Destroys a module made by [`PnPsoMakeModuleFn`].
- */
-typedef void (*PnPsoDropModuleFn)(uint64_t m);
 
 /**
  * `VkPipelineShaderStageCreateInfo` as the replay fills it (64-bit layout, 48 bytes).
@@ -641,12 +741,6 @@ typedef struct PnPsoStageInfo {
     const char *p_name;
     const void *p_spec;
 } PnPsoStageInfo;
-
-typedef struct PnGmemBindings {
-    uint64_t cbuf;
-    uint64_t sbuf;
-    uint32_t map;
-} PnGmemBindings;
 
 typedef struct PnStampEntry {
     uint64_t key;
@@ -882,6 +976,37 @@ uint32_t *pn_pso_cs_img_ubo(const uint32_t *w,
                             size_t errn);
 
 /**
+ * Opens the guard beside the pipeline cache `base` (`on` = `DM_VK_PSO_PREP_GUARD`): judges what the last run left in
+ * flight and starts this run's page. Without a cache file there is no guard.
+ *
+ * # Safety
+ * `base` must be null or NUL-terminated; `driver` null or valid, its strings NUL-terminated or null, its `uuid` 16
+ * bytes or null.
+ */
+void pn_compile_open(const char *base,
+                     bool on,
+                     const struct PnCompileDriver *driver);
+
+/**
+ * The crash handler's word (`crash.c`), before it prints anything: which thread, and whether the driver's code. Only
+ * atomics and `gettid`. A second crash changes nothing.
+ */
+void pn_compile_crashed(int sig,
+                        uint64_t pc,
+                        uint64_t lr);
+
+/**
+ * The run ends by itself or on the player's word (nxlaunch.c): what is in flight is no death.
+ */
+void pn_compile_ended(void);
+
+/**
+ * The app went to the background or came back (`vka_pso_pause`, called at every submission): the system may end it
+ * there, which is no death of a compile either. After [`pn_compile_ended`] nothing changes any more.
+ */
+void pn_compile_hold(bool on);
+
+/**
  * C ABI of [`dual_src`]. Writes the rewritten module into `out` (room for `out_cap` words: `nw + 4` is always
  * enough) and its length into `*out_nw`; on a refusal its reason into `err` (`errn` bytes, NUL-terminated and cut to
  * fit, as `snprintf`). Returns 1 when rewritten, 0 when refused, -1 on a null pointer, too little room or a panic.
@@ -1020,6 +1145,11 @@ uint32_t *pn_pso_gs_link_alloc(const uint32_t *gw,
  * `w` must be null or point to `nw` readable words.
  */
 int32_t pn_pso_has_cap(const uint32_t *w, size_t nw, uint32_t cap);
+
+/**
+ * Whether `key`'s build is known to be long.
+ */
+bool pn_heavy_has(uint64_t key);
 
 /**
  * C ABI of [`img_floatize`]. Returns a `malloc`'d module (release with `free`), or null.
@@ -1328,6 +1458,59 @@ int32_t pn_pso_precise_depth(const uint32_t *w,
                              size_t *out_nw);
 
 /**
+ * Opens the guard beside the parts cache `base` (`on` = `DM_VK_PSO_PREP_GUARD`): reads the programs left out, adds those
+ * the last run ended inside, and clears the slots; `stuck_ms` (`DM_VK_PSO_PREP_STUCK_S` in ms, 0: never) is how long
+ * a thread may stay in one program before [`pn_prep_gone`] gives it up. Returns true when the last run ended inside
+ * any, its log line in `pn_guard_line`.
+ *
+ * # Safety
+ * `base` must be null or NUL-terminated.
+ */
+bool pn_prep_open(const char *base,
+                  bool on,
+                  uint64_t stuck_ms);
+
+/**
+ * Thread `me` is inside program `h` (0: inside none). A thread given up while inside its program
+ * ([`pn_prep_gone`]) stays given up: it ends there.
+ */
+void pn_prep_slot(int me, uint64_t h);
+
+/**
+ * Whether the step goes on without thread `me`: it was given up before, or it has been inside one program for longer
+ * than the limit, and is given up now: the program goes into the programs left out (and, with the guard's files open,
+ * `.skip`, so the next start leaves it out too) and the log says so.
+ */
+bool pn_prep_gone(int me);
+
+/**
+ * Whether any thread was given up (its shader modules may still be in use).
+ */
+bool pn_prep_gone_any(void);
+
+/**
+ * The preparing step's threads: `configured` (`DM_VK_PSO_PREP_THREADS`), capped by the phone's available memory when
+ * the switch was not set (`explicit`): 1 under 4 GB, 2 under 8 GB, else 3; then 1 to `max`.
+ */
+int pn_prep_threads(int configured,
+                    bool explicit_,
+                    uint32_t avail_mb,
+                    int max);
+
+/**
+ * Whether the step leaves program `h` out (a run ended inside it).
+ */
+bool pn_prep_skip(uint64_t h);
+
+/**
+ * C ABI of [`prep_budget_step`]. Returns a safe default decision on a null pointer or panic.
+ *
+ * # Safety
+ * `in_ptr` must be null or point to a valid, aligned `PnPrepBudgetInput`.
+ */
+struct PnPrepBudgetDecision pn_prep_budget_step(const struct PnPrepBudgetInput *in_ptr);
+
+/**
  * Whether Smoother next start learns; `on` is the switch's value at the first call (`PN_SHADERWATCH`).
  */
 bool pn_prewarm_learning(bool on);
@@ -1546,23 +1729,6 @@ uint32_t pn_pso_cs_lane_wait_us(uint32_t mem_mb,
                                 uint64_t waited_ms);
 
 /**
- * Order the prewarm list's offsets by what earlier runs used, the last run's records first.
- * Only the capped prefix is read by prewarm workers.
- * # Safety
- * For nonzero n, offsets and hashes (the records' hashes) are disjoint arrays of n initialized
- * elements, and offsets is writable. learned holds learned_n entries. A null hashes or learned
- * means no history is available.
- */
-struct PnPrewarmOrder pn_pso_prewarm_order(size_t *offsets,
-                                           const uint64_t *hashes,
-                                           uint32_t n,
-                                           uint32_t mesh,
-                                           uint32_t limit,
-                                           bool only,
-                                           const struct PnLearnedPipeline *learned,
-                                           size_t learned_n);
-
-/**
  * Whether the record at position `i` of `order` is one an earlier run used.
  */
 bool pn_pso_prewarm_learned(struct PnPrewarmOrder order, uint32_t i);
@@ -1627,62 +1793,12 @@ uint32_t *pn_pso_quad_shfl_alloc(const uint32_t *w,
                                  size_t errn);
 
 /**
- * C ABI: pixel module `early` has the twin `late` without EarlyFragmentTests; `kind` as [`crate::PoolFbOut::early`]
- * (1 right for every pipeline without alpha to coverage, 2 only with the alpha test off too). Null handles are
- * ignored; a second twin for the same module replaces the first.
- */
-void pn_pso_twin_add(uint64_t early,
-                     uint64_t late,
-                     int32_t kind);
-
-/**
  * C ABI: the module a pipeline takes for pixel module `m`: its late twin when it has one and the pipeline has alpha
  * to coverage (`a2c`), or the alpha test on (`alpha_func`) and the twin's kind is 2; else `m`.
  */
 uint64_t pn_pso_twin_pick(uint64_t m,
                           int32_t a2c,
                           int32_t alpha_func);
-
-/**
- * C ABI: module `m` is being destroyed: its late twin (0 when none), forgotten here, for the caller to destroy.
- */
-uint64_t pn_pso_twin_take(uint64_t m);
-
-/**
- * C ABI, once when the hook is installed: relay `on` (else nothing is kept and no relay is made; twins work either
- * way), the pool feedback flags ([`crate::PN_PSO_PFB_EARLY`]) the relay pixel modules are made with, the Locations
- * the vertex outputs and pixel inputs allow, the callbacks that make and destroy modules, and `fold` (bit 0
- * `DM_VK_ALPHA_FREEZE`: alpha-tested pipelines take pixel modules with the function folded in; bit 1
- * `DM_VK_SPEC_FOLD`: every stage takes its module with its specialization folded in; bit 2 `DM_VK_POS_INVARIANT`:
- * position outputs made `Invariant`, [`crate::pos_invariant`]; bit 3 `PN_PSO_INIT_CLIP_DIST`: lower `ClipDistance[0]`
- * when the device lacks `shaderClipDistance`; bit 4 `PN_PSO_INIT_DEMOTE_KILL`: lower early `OpKill` to
- * `OpDemoteToHelperInvocation` when the device enables `shaderDemoteToHelperInvocation`). Relay, the fold, and
- * `ClipDistance` lowering stay off without both callbacks.
- */
-void pn_pso_relay_init(int32_t relay,
-                       uint32_t pfb_flags,
-                       uint32_t max_vertex_out_components,
-                       uint32_t max_fragment_in_components,
-                       PnPsoMakeModuleFn make,
-                       PnPsoDropModuleFn drop,
-                       int32_t fold);
-
-/**
- * C ABI around the driver's vkCreateShaderModule: returns its result `r` unchanged and, with `r` 0 and module `*m`
- * made, keeps the words of `ci` (as they came in, before the pool feedback rewrite): with relay on, for a relay, as a
- * vertex module when `err` (the pool feedback's refusal, NUL-terminated, may be null or empty) says it is a
- * vertex-pipeline stage on a device without vertex stores and the module has a Vertex entry point, as a pixel module
- * when it has a Fragment entry point; for the fold, a pixel module with the alpha test's SpecId (`DM_VK_ALPHA_FREEZE`)
- * or, with `DM_VK_SPEC_FOLD`, any module but a compute one with a SpecId. Other modules are not kept.
- *
- * # Safety
- * `ci` must be null or point to a readable `PnPsoModuleInfo` (a `VkShaderModuleCreateInfo`) whose `p_code` is null or points to `code_size`
- * readable bytes, `m` be null or point to a readable u64, and `err` be null or a NUL-terminated string.
- */
-int32_t pn_pso_relay_note(int32_t r,
-                          const void *ci,
-                          const void *m,
-                          const char *err);
 
 /**
  * C ABI at pipeline build, over its `n` stages. With the fold on and relay off, a stage whose module's words are kept
@@ -1704,12 +1820,6 @@ int32_t pn_pso_stages_pick(struct PnPsoStageInfo *st,
                            uint32_t n,
                            int32_t a2c,
                            int32_t alpha_func);
-
-/**
- * C ABI: module `m` is being destroyed: its kept words are forgotten and every relay module and folded module made
- * from it is destroyed through the callback given to [`pn_pso_relay_init`].
- */
-void pn_pso_relay_forget(uint64_t m);
 
 /**
  * C ABI: the relay's counts as one line for the log into `out` (`n` bytes, NUL-terminated, cut to fit); empty when
@@ -1828,15 +1938,6 @@ int32_t pn_shlib_stage_keys(const uint8_t *entries,
                             int32_t max);
 
 /**
- * Draw set binding kinds and offsets from dmsh_abi_vk.h.
- * # Safety
- * A non-null bindings pointer covers count checked 24-byte records.
- */
-struct PnGmemBindings pn_shlib_gmem_bindings(const uint8_t *bindings,
-                                             uint16_t count,
-                                             uint32_t base);
-
-/**
  * # Safety
  * p points to n contiguous 16-byte module records.
  */
@@ -1865,11 +1966,6 @@ int32_t pn_shlib_match(const uint8_t *header,
                        int32_t compat,
                        char *err,
                        size_t cap);
-
-/**
- * Prefer native over compatible over unversioned. Keep the first on ties.
- */
-bool pn_shlib_prefer(int32_t mode, int64_t time, int32_t best, int64_t modified);
 
 /**
  * Decode a checked module into caller-owned storage. The host supplies its linked zstd.
@@ -2032,12 +2128,6 @@ void pn_pck_free(struct PnCacheStamp *s);
  * text must cover len bytes. Release the resulting stamp with pn_pck_free.
  */
 void pn_pck_parse(const char *text, size_t len, struct PnCacheStamp *out);
-
-/**
- * # Safety
- * path is a terminated native path. Release the returned stamp with pn_pck_free.
- */
-struct PnCacheStamp pn_pck_load(const char *path);
 
 /**
  * # Safety

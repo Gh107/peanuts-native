@@ -672,7 +672,7 @@ static int init_once(void) {
          p11.subgroupSupportedStages & VK_SHADER_STAGE_GEOMETRY_BIT ? "yes" : "NO", p11.subgroupSupportedStages & VK_SHADER_STAGE_FRAGMENT_BIT ? "yes" : "NO", p11.subgroupSupportedStages & VK_SHADER_STAGE_VERTEX_BIT ? "yes" : "NO",
          p11.subgroupSupportedOperations, p11.subgroupQuadOperationsInAllStages ? "yes" : "no", req_sg_stages);
     V.subgroup_stages = p11.subgroupSupportedStages;
-    V.subgroup_quad = !!(p11.subgroupSupportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT);   // PEANUTS: vka_shader.c quad_shfl
+    V.subgroup_quad = !!(p11.subgroupSupportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT);   // PEANUTS: rt-pso module/chain.rs quad_shfl
     V.cache_ctl = dev_v13 ? f13.pipelineCreationCacheControl : (x_pcc && f_pcc.pipelineCreationCacheControl);
     V.subgroup_req_stages = (dev_v13 ? f13.subgroupSizeControl : (x_ssc && f_ssc.subgroupSizeControl)) ? req_sg_stages : 0;
     V.subgroup_size = p11.subgroupSize; V.subgroup_min = min_sg ? min_sg : p11.subgroupSize; V.subgroup_max = max_sg ? max_sg : p11.subgroupSize;

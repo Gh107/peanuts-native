@@ -95,7 +95,7 @@ static GONE: AtomicU32 = AtomicU32::new(0);
 static STUCK_MS: AtomicU64 = AtomicU64::new(0);
 static SLOW: AtomicU32 = AtomicU32::new(0);
 const GIVEN_UP: u64 = u64::MAX;
-/// In `SINCE`: the thread waits for its turn in the driver (`compile_lock.rs`), its time stands still.
+/// In `SINCE`: the thread waits for its turn in the driver (`turn.rs`), its time stands still.
 const WAITING: u64 = u64::MAX - 1;
 thread_local! {
     /// The slot whose program this thread is in.
@@ -106,7 +106,7 @@ thread_local! {
     static ME: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
-fn now_ns() -> u64 {
+pub(crate) fn now_ns() -> u64 {
     static T0: OnceLock<Instant> = OnceLock::new();
     T0.get_or_init(Instant::now).elapsed().as_nanos() as u64 + 1
 }
@@ -180,7 +180,7 @@ pub unsafe extern "C" fn pn_prep_open(base: *const c_char, on: bool, stuck_ms: u
     if let Ok(mut g) = INFLIGHT.lock() {
         *g = Some(f);
     }
-    line.is_some_and(|l| crate::guard::set_line(&l))
+    line.is_some_and(|l| rt_gpu_hal::guard::set_line(&l))
 }
 
 fn set_skip(list: Vec<u64>) {
@@ -215,7 +215,7 @@ pub extern "C" fn pn_prep_slot(me: c_int, h: u64) {
 
 /// Runs `turn`, which waits for this thread's turn in the driver. The wait is no part of the time its program takes: a
 /// healthy program behind others would be given up just as it begins.
-pub(crate) fn waiting<T>(turn: impl FnOnce() -> T) -> T {
+pub fn waiting<T>(turn: impl FnOnce() -> T) -> T {
     let Some(since) = ME.get().map(|k| &SINCE[k]) else {
         return turn();
     };
@@ -265,7 +265,7 @@ pub extern "C" fn pn_prep_gone(me: c_int) -> bool {
         return false; // it left its program meanwhile
     }
     GONE.fetch_or(bit, Ordering::AcqRel);
-    crate::compile_lock::give_up(THREAD[k].load(Ordering::Relaxed));
+    crate::turn::TURN.give_up(THREAD[k].load(Ordering::Relaxed));
     let n = SLOW.fetch_add(1, Ordering::Relaxed) + 1;
     let mut kept = false;
     if let Ok(mut s) = SKIP.lock() {
@@ -331,46 +331,6 @@ fn ended_line(added: usize, total: usize) -> String {
     format!(
         "preparing shaders: the last run ended inside {added} program(s) (ended while compiling: low memory or driver crash?): left out of this step, compiled when the game draws with them ({total} left out in all)"
     )
-}
-
-/// Default maximum pipelines prewarmed on startup.
-#[cfg(test)]
-pub(crate) const PN_PREWARM_CAP_DEFAULT: u32 = 8192;
-/// Bounded maximum pipelines prewarmed on tight-RAM devices (`< 6 GiB`).
-pub(crate) const PN_PREWARM_CAP_LOW_MEM: u32 = 4096;
-/// Devices strictly below this total RAM (MiB) are treated as tight-RAM for startup prewarm.
-pub(crate) const PN_PREWARM_TIGHT_RAM_MB: u64 = 6144;
-/// Minimum `MemAvailable` percentage of total RAM required to continue startup prewarm.
-pub(crate) const PN_PREWARM_MIN_AVAIL_PCT: u64 = 25;
-
-/// Bounds the startup prewarm cap on tight-RAM devices (`< 6 GiB`) unless explicitly overridden.
-pub fn prewarm_cap_for_ram(configured: u32, explicit: bool, total_ram_mb: u64) -> u32 {
-    if !explicit && total_ram_mb > 0 && total_ram_mb < PN_PREWARM_TIGHT_RAM_MB {
-        configured.min(PN_PREWARM_CAP_LOW_MEM)
-    } else {
-        configured
-    }
-}
-
-/// Disables background pipeline prefetch (`0`) on tight-RAM devices (`< 6 GiB`) unless overridden.
-pub fn prewarm_prefetch_mode_for_ram(configured: i32, explicit: bool, total_ram_mb: u64) -> i32 {
-    if !explicit && total_ram_mb > 0 && total_ram_mb < PN_PREWARM_TIGHT_RAM_MB {
-        0
-    } else {
-        configured
-    }
-}
-
-/// Returns `true` when startup prewarm should stop because `MemAvailable` dropped below either
-/// `min_avail_mb` or 25% of `total_ram_mb`. Unknown readings (`avail_mb == 0`) never trigger a stop.
-pub fn prewarm_should_stop(avail_mb: u64, total_ram_mb: u64, min_avail_mb: u64) -> bool {
-    if avail_mb == 0 {
-        return false;
-    }
-    if min_avail_mb > 0 && avail_mb < min_avail_mb {
-        return true;
-    }
-    total_ram_mb > 0 && avail_mb.saturating_mul(100) < total_ram_mb.saturating_mul(PN_PREWARM_MIN_AVAIL_PCT)
 }
 
 /// Action bitflags returned by [`pn_prep_budget_step`] for `pp_prepare()`.
@@ -564,9 +524,8 @@ mod tests {
     use super::{
         PN_PREP_ACT_CONTINUE, PN_PREP_ACT_DROP_MODS, PN_PREP_ACT_FLUSH_SHARD,
         PN_PREP_ACT_PURGE_HEAP, PN_PREP_ACT_RECYCLE_WORKER, PN_PREP_ACT_STOP,
-        PN_PREP_ACT_THROTTLE_WAIT, PN_PREWARM_CAP_DEFAULT, PN_PREWARM_CAP_LOW_MEM,
-        PN_PREWARM_TIGHT_RAM_MB, PnPrepBudgetInput, ended_line, pn_prep_budget_step,
-        prep_budget_step, prewarm_cap_for_ram, prewarm_prefetch_mode_for_ram, prewarm_should_stop,
+        PN_PREP_ACT_THROTTLE_WAIT, PnPrepBudgetInput, ended_line, pn_prep_budget_step,
+        prep_budget_step,
     };
 
     #[test]
@@ -575,42 +534,6 @@ mod tests {
         assert!(msg.contains("ended inside 1 program(s)"));
         assert!(msg.contains("low memory or driver crash?"));
         assert!(!msg.to_ascii_lowercase().contains("out of memory"));
-    }
-
-    #[test]
-    fn prewarm_cap_bounds_tight_ram_unless_explicit() {
-        assert_eq!(prewarm_cap_for_ram(PN_PREWARM_CAP_DEFAULT, false, 4096), PN_PREWARM_CAP_LOW_MEM);
-        assert_eq!(prewarm_cap_for_ram(PN_PREWARM_CAP_DEFAULT, false, PN_PREWARM_TIGHT_RAM_MB - 1), PN_PREWARM_CAP_LOW_MEM);
-        assert_eq!(prewarm_cap_for_ram(2048, false, 4096), 2048);
-        assert_eq!(prewarm_cap_for_ram(PN_PREWARM_CAP_DEFAULT, false, PN_PREWARM_TIGHT_RAM_MB), PN_PREWARM_CAP_DEFAULT);
-        assert_eq!(prewarm_cap_for_ram(PN_PREWARM_CAP_DEFAULT, false, 8192), PN_PREWARM_CAP_DEFAULT);
-        assert_eq!(prewarm_cap_for_ram(PN_PREWARM_CAP_DEFAULT, false, 12288), PN_PREWARM_CAP_DEFAULT);
-        assert_eq!(prewarm_cap_for_ram(PN_PREWARM_CAP_DEFAULT, false, 0), PN_PREWARM_CAP_DEFAULT);
-        assert_eq!(prewarm_cap_for_ram(PN_PREWARM_CAP_DEFAULT, true, 4096), PN_PREWARM_CAP_DEFAULT);
-    }
-
-    #[test]
-    fn prewarm_prefetch_mode_disables_on_tight_ram_unless_explicit() {
-        assert_eq!(prewarm_prefetch_mode_for_ram(1, false, 4096), 0);
-        assert_eq!(prewarm_prefetch_mode_for_ram(2, false, 5120), 0);
-        assert_eq!(prewarm_prefetch_mode_for_ram(1, false, 6144), 1);
-        assert_eq!(prewarm_prefetch_mode_for_ram(1, false, 8192), 1);
-        assert_eq!(prewarm_prefetch_mode_for_ram(1, false, 12288), 1);
-        assert_eq!(prewarm_prefetch_mode_for_ram(1, true, 4096), 1);
-        assert_eq!(prewarm_prefetch_mode_for_ram(1, false, 0), 1);
-    }
-
-    #[test]
-    fn prewarm_stop_checks_25pct_and_floor() {
-        assert!(!prewarm_should_stop(0, 6000, 1024));
-        assert!(prewarm_should_stop(1499, 6000, 0));
-        assert!(!prewarm_should_stop(1500, 6000, 0));
-        assert!(prewarm_should_stop(999, 4000, 1024));
-        assert!(prewarm_should_stop(1000, 4000, 1024));
-        assert!(!prewarm_should_stop(1024, 4000, 1024));
-        assert!(prewarm_should_stop(2047, 8192, 0));
-        assert!(!prewarm_should_stop(2048, 8192, 0));
-        assert!(!prewarm_should_stop(3072, 12288, 0));
     }
 
     #[test]

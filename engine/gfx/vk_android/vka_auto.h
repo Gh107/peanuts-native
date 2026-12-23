@@ -49,11 +49,11 @@ static inline int vka_auto_rules(const vka_auto_in *in, vka_auto_rule *o, int ma
     VKA_AUTO_ADD(d->fsr3_wave, "DM_VK_FSR3_WAVE", 1, "Turnip", NULL);                                                     // vka_fsr3.c
     VKA_AUTO_ADD(!d->subgroup_gs, "DM_VK_SUBGROUP_GS", 0, "Turnip", NULL);                                                // rt-pso module/subgroups.rs
     VKA_AUTO_ADD(d->shuffle_lds, "DM_VK_SHUFFLE_LDS", 1, "Turnip", NULL);                                                 // rt-pso module/subgroups.rs
-    VKA_AUTO_ADD(d->quad_shfl, "DM_VK_QUAD_SHFL", 1, "Turnip", NULL);                                                     // vka_shader.c quad shuffles (PEANUTS)
+    VKA_AUTO_ADD(d->quad_shfl, "DM_VK_QUAD_SHFL", 1, "Turnip", NULL);                                                     // rt-pso module/chain.rs quad shuffles (PEANUTS)
     VKA_AUTO_ADD(d->cs_warm, "DM_VK_CS_WARM", 1, "Turnip", NULL);                                                         // vka_pso.c cw_start (PEANUTS)
     VKA_AUTO_ADD(d->push_delta, "DM_VK_PUSH_DELTA", 1, "Turnip", NULL);                                                   // vka_draw.c partial pushes (PEANUTS: #503); Qualcomm too
     VKA_AUTO_ADD(d->one_lane_profile && in->prof_one_lane, "DM_VK_ONE_LANE", 1, "Qualcomm", "the profile's subgroup_one_lane");   // rt-pso module/chain.rs one_lane_forced
-    VKA_AUTO_ADD(d->gs_fill, "DM_VK_GS_FILL", 1, "Qualcomm", NULL);                                                       // vka_shader.c gs_fill
+    VKA_AUTO_ADD(d->gs_fill, "DM_VK_GS_FILL", 1, "Qualcomm", NULL);                                                       // rt-pso module/chain.rs gs_fill
     VKA_AUTO_ADD(!d->img_decl, "DM_VK_IMG_DECL", 0, "Qualcomm", "driver version before 512.800");                         // vka_shader.c, vka_imgdecl.h (PEANUTS)
     VKA_AUTO_ADD(d->vin_scaled_cvt || in->scaled_missing > 0, "DM_VK_VIN_SCALED_CVT", 1, "Qualcomm", in->scaled_missing > 0 ? "scaled vertex formats missing VERTEX_BUFFER" : "driver version before 512.800");   // vka_dev.c, rt-vk-backend vin_format.rs (PEANUTS)
     VKA_AUTO_ADD(!d->subgroup_pin, "DM_VK_SUBGROUP_PIN", 0, "Qualcomm", "driver version before 512.800");                 // rt-pso module/subgroups.rs

@@ -373,6 +373,27 @@
 #define PN_VKB_FS_RETYPE 4
 
 /**
+ * [`pn_compile_enter`]: compile without a record (the guard is off or every slot is taken).
+ */
+#define PN_COMPILE_OFF -1
+
+/**
+ * [`pn_compile_enter`]: do not compile.
+ */
+#define PN_COMPILE_LEFT_OUT -2
+
+/**
+ * [`pn_compile_enter`] with [`PN_COMPILE_NOWAIT`]: another compile holds the driver (`turn.rs`), so queue the
+ * pipeline; a cache-only try made all the same is answered as a miss.
+ */
+#define PN_COMPILE_BUSY -3
+
+/**
+ * Added to the kind: the caller can queue the pipeline instead of waiting for another thread's compile.
+ */
+#define PN_COMPILE_NOWAIT 256
+
+/**
  * The bindings one stage has of the direct set (`DMSH_VK_STAGE_BINDINGS`), and those of the five graphics stages.
  */
 #define PN_VKB_STAGE_BINDINGS 64
@@ -1270,6 +1291,43 @@ typedef struct PnVkbModuleDevice {
 } PnVkbModuleDevice;
 
 /**
+ * What the gate goes by, looked at again after [`FRESH`].
+ */
+typedef struct PnVkbGateNow {
+    /**
+     * `MemAvailable` in MiB, the process's memory maps and how many it may have.
+     */
+    uint64_t available_mb;
+    int maps;
+    int maps_most;
+    /**
+     * `DM_VK_PSO_SLOTS` (live), below 0: not set; whether the player set it.
+     */
+    int slots;
+    bool set;
+    /**
+     * The driver's default is one at a time.
+     */
+    bool single;
+} PnVkbGateNow;
+
+/**
+ * The replay's side of the gate, constant for the process.
+ */
+typedef struct PnVkbGateHost {
+    void (*look)(struct PnVkbGateNow *now);
+    /**
+     * Returns when background work may go on; `ahead`: of work done ahead of the frames.
+     */
+    void (*pause)(bool ahead);
+    /**
+     * Pipelines draws wait for, and whether the start waits for the prewarm (two `_Atomic int`).
+     */
+    const int *waiting;
+    const int *starting;
+} PnVkbGateHost;
+
+/**
  * `vka_layout`: 0 where there is none.
  */
 typedef struct PnVkbLayout {
@@ -2036,6 +2094,65 @@ uint64_t pn_vkb_cache_library(void);
 uint64_t pn_vkb_cache_save_ns(void);
 
 /**
+ * Replaces the entries of the replay's function table that make pipelines, for the crash guard's record, and where the
+ * driver needs it (`on`: `PnBackendDefaults.compile_lock`) those of its pipeline caches too, all behind the lock.
+ * Before any other wrapper goes over them, so that both are around the driver's function alone.
+ *
+ * # Safety
+ * The five point to the table's entries for `vkCreateGraphicsPipelines`, `vkCreateComputePipelines`,
+ * `vkCreatePipelineCache`, `vkGetPipelineCacheData` and `vkMergePipelineCaches`, null or the driver's.
+ */
+void pn_compile_lock_install(bool on,
+                             void **graphics,
+                             void **compute,
+                             void **new_,
+                             void **data,
+                             void **merge_);
+
+/**
+ * `DM_VK_PSO_SLOTS` as the player set it, below 0 unset (`vka_pso.c` `gate_cap`, live).
+ */
+void pn_compile_lock_slots(int set);
+
+/**
+ * Whether a compile would have to wait for another now.
+ */
+bool pn_compile_busy(void);
+
+/**
+ * This thread is about to compile the `n` shaders at `shaders` (each a pointer to the shader's library key, null for a
+ * stage the pipeline lacks) with the pipeline state of `len` bytes at `state`. Returns the token for
+ * [`pn_compile_leave`], [`PN_COMPILE_OFF`], or [`PN_COMPILE_LEFT_OUT`]: the caller goes on without the pipeline, as it
+ * does without one the driver refused. The first refusal of each is one `[RED]` line. `kind` may carry
+ * [`PN_COMPILE_NOWAIT`], which adds the answer [`PN_COMPILE_BUSY`].
+ *
+ * # Safety
+ * `shaders` must hold `n` pointers, each null or to a readable `uint64_t`, and `state` `len` readable bytes (either may
+ * be null with a count of 0).
+ */
+int pn_compile_enter(uint32_t kind,
+                     const uint64_t *const *shaders,
+                     uint32_t n,
+                     const void *state,
+                     size_t len);
+
+/**
+ * How a pipeline is made whole ahead of its draws (the prewarm). With pipeline libraries (`libraries`) that is the same
+ * compile as the optimized twin a draw's linked pipeline gets later, so a crash in it leaves out the twin alone; a mesh
+ * pipeline is never linked.
+ */
+uint32_t pn_compile_kind(bool prewarm,
+                         bool libraries,
+                         bool mesh);
+
+/**
+ * The driver returned from the compile `token` stands for, the last one this thread entered. `done`: it compiled (made
+ * or refused), so a suspect is one no more; not after a cache-only try that missed, whose compile is still to come.
+ */
+void pn_compile_leave(int token,
+                      bool done);
+
+/**
  * Puts the module functions of this file into the replay's table, over the ones there. Once, before any module is made
  * and after [`rt_pso::module::pn_module_open`], whose log it uses.
  *
@@ -2045,6 +2162,74 @@ uint64_t pn_vkb_cache_save_ns(void);
 void pn_vkb_modules_install(const struct PnVkbModuleDevice *device,
                             void **create,
                             void **destroy);
+
+/**
+ * Lets a background compile through: `frame` one a draw waits for, `long` one whose shader is known to take long. The
+ * token for [`pn_vkb_gate_leave`]; -2: `abort` (null, or an `_Atomic int`) was set meanwhile.
+ *
+ * # Safety
+ * `host` is as [`PnVkbGateHost`] says, `abort` null or an `_Atomic int`.
+ */
+int pn_vkb_gate_enter(const struct PnVkbGateHost *host,
+                      bool frame,
+                      bool long_,
+                      const int *abort);
+
+/**
+ * `token` below 0: nothing.
+ */
+void pn_vkb_gate_leave(int token);
+
+/**
+ * Waits while the pipeline of shader `key` must not be made beside one that is ([`builds::hold`]); the time waited, ns.
+ * Any long build holds only a thread without a slot (`token` below 0): the slots follow the memory already, and else each
+ * of them waited for any compile of a second, which most of a whole scene's on Turnip take.
+ *
+ * # Safety
+ * As [`pn_vkb_gate_enter`].
+ */
+uint64_t pn_vkb_gate_hold(const struct PnVkbGateHost *host,
+                          int token,
+                          uint64_t key);
+
+/**
+ * Compiles at once now, and the time (ns) the frame's compiles and those made ahead waited so far.
+ *
+ * # Safety
+ * All three are writable.
+ */
+void pn_vkb_gate_waits(int *slots, uint64_t *frame, uint64_t *ahead);
+
+/**
+ * The driver is about to make `what`, a pipeline of the pre-rasterization (or compute) shader `vs` and the pixel shader
+ * `fs` (0: none). The token for [`pn_vkb_build_end`].
+ *
+ * # Safety
+ * `what` is a string literal.
+ */
+int pn_vkb_build_begin(const char *what,
+                       uint64_t vs,
+                       uint64_t fs);
+
+/**
+ * It is made. A shader whose pipeline took long is remembered beside the pipeline cache's file.
+ */
+void pn_vkb_build_end(int token);
+
+/**
+ * Reads the shaders earlier runs found long on this driver, once there is a cache file.
+ */
+void pn_vkb_long_load(void);
+
+/**
+ * Names the pipelines being made in the watchdog's dump (`crash.c`).
+ */
+void pn_vkb_builds_dump(void);
+
+/**
+ * The same in the log, with each thread's name: which compiles run while the memory maps climb (`DM_VK_MAPS_HIST`).
+ */
+void pn_vkb_builds_log(void);
 
 /**
  * The layout of the shaders of a draw (a dispatch: `compute`, the one at 5), when it was asked for before.

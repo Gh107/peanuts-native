@@ -42,10 +42,10 @@ All thresholds live in Rust with exact integer arithmetic (zero floating-point r
 
 | Constant | Value | Meaning |
 | --- | --- | --- |
-| `TIGHT_RAM_MB` (`PN_PREWARM_TIGHT_RAM_MB` / `PN_PSO_PREWARM_TIGHT_RAM_MB`) | `6144` MiB | Strict upper bound (devices with `< 6 GiB` RAM) |
-| `LOW_MEM_PREWARM_CAP` (`PN_PREWARM_CAP_LOW_MEM` / `PN_PSO_PREWARM_CAP_LOW_MEM`) | `4096` | Maximum prewarmed pipelines on tight-RAM devices |
-| `DEFAULT_PREWARM_CAP` (`PN_PREWARM_CAP_DEFAULT` / `PN_PSO_PREWARM_CAP_DEFAULT`) | `8192` | Default prewarmed pipelines on `>= 6 GiB` devices |
-| `MIN_AVAIL_PCT` (`PN_PREWARM_MIN_AVAIL_PCT` / `PN_PSO_PREWARM_MIN_AVAIL_PCT`) | `25` | Minimum `MemAvailable` percentage of total RAM |
+| `TIGHT_RAM_MB` (``PN_PSO_PREWARM_TIGHT_RAM_MB`) | `6144` MiB | Strict upper bound (devices with `< 6 GiB` RAM) |
+| `LOW_MEM_PREWARM_CAP` (`PN_PSO_PREWARM_CAP_LOW_MEM`) | `4096` | Maximum prewarmed pipelines on tight-RAM devices |
+| `DEFAULT_PREWARM_CAP` (`PN_PSO_PREWARM_CAP_DEFAULT`) | `8192` | Default prewarmed pipelines on `>= 6 GiB` devices |
+| `MIN_AVAIL_PCT` (`PN_PSO_PREWARM_MIN_AVAIL_PCT`) | `25` | Minimum `MemAvailable` percentage of total RAM |
 
 Decision matrix for default (non-explicit) configurations:
 
@@ -118,13 +118,12 @@ Each C call site delegates policy and hashing decisions to Rust while keeping ex
 
 To keep checked-in headers synchronized without editing unowned headers (`pn_gpu_hal.h`, `pn_engine_config.h`):
 
-1. **`crates/rt-gpu-hal/src/prep_guard.rs`:** exports pure Rust helpers (`prewarm_cap_for_ram`, `prewarm_prefetch_mode_for_ram`, `prewarm_should_stop`) backed by crate-private constants without changing `pn_gpu_hal.h`.
-2. **`crates/rt-config/src/vulkan.rs`:** adds `PnPsoConfig::effective_prewarm_max` and `PnPsoConfig::effective_prefetch_mode` as pure Rust methods without changing `PnPsoConfig` layout or `pn_engine_config.h`.
-3. **`crates/rt-pso/src/pso_cache.rs`:** provides the canonical FNV-1a dedup (`should_save_blob`, called by `crates/rt-vk-backend/src/pipeline/cache.rs`) and the C ABI functions regenerated into `engine/include/pn_pso.h`:
+1. **`crates/rt-config/src/vulkan.rs`:** adds `PnPsoConfig::effective_prewarm_max` and `PnPsoConfig::effective_prefetch_mode` as pure Rust methods without changing `PnPsoConfig` layout or `pn_engine_config.h`.
+2. **`crates/rt-pso/src/pso_cache.rs`:** provides the canonical FNV-1a dedup (`should_save_blob`, called by `crates/rt-vk-backend/src/pipeline/cache.rs`) and the C ABI functions regenerated into `engine/include/pn_pso.h`:
    - `pn_pso_prewarm_cap_for_ram(uint32_t configured, bool explicit_, uint64_t total_ram_mb)`
    - `pn_pso_prewarm_prefetch_mode_for_ram(int32_t configured, bool explicit_, uint64_t total_ram_mb)`
    - `pn_pso_prewarm_should_stop(uint64_t avail_mb, uint64_t total_ram_mb, uint64_t min_avail_mb)`
-4. **`engine/gfx/vk_android/vka_pso.c`:** calls those `pn_pso.h` functions cleanly in `vka_pso_prepare_launch()`, `vka_pso_watch()`, `pw_main()`, `pw_start()`, and `pf_main()`, preserving every existing ledger comment verbatim.
+3. **`engine/gfx/vk_android/vka_pso.c`:** calls those `pn_pso.h` functions cleanly in `vka_pso_prepare_launch()`, `vka_pso_watch()`, `pw_main()`, `pw_start()`, and `pf_main()`, preserving every existing ledger comment verbatim.
 
 ### Follow-Up Integration Option
 
@@ -166,10 +165,6 @@ Unit tests across all three crates:
   - `identical_bytes_skipped_and_single_bit_flip_saves`: confirms identical blobs skip writes and a 1-bit flip triggers a write with a new hash.
   - `same_hash_different_length_still_saves`: confirms a length mismatch triggers a save even when hashes match.
   - `prewarm_bounds_match_ram_tiers`: tests `4096`, `6143`, `6144`, `8192`, `12288` MiB, explicit overrides, and `24%` vs `25%` `MemAvailable` boundaries.
-- `crates/rt-gpu-hal/src/prep_guard.rs`:
-  - `prewarm_cap_bounds_tight_ram_unless_explicit`
-  - `prewarm_prefetch_mode_disables_on_tight_ram_unless_explicit`
-  - `prewarm_stop_checks_25pct_and_floor`
 - `crates/rt-config/src/lib.rs`:
   - `pso_config_tight_ram_bounds`
 - Header parity tests:

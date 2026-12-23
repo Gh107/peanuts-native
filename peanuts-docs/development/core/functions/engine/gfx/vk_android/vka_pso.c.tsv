@@ -1,8 +1,8 @@
 kind	name	function	commit	fate	where	test	why
-function	pg_slot		1e2f4c104c	moved	crates/rt-gpu-hal/src/prep_guard.rs::pn_prep_slot	crates/rt-gpu-hal/tests/prep_guard_tests.rs::the_files_carry_over_to_the_next_start	
-branch	if (!PSO_CFG_GET(pso_prep_guard, true))	pg_open	1e2f4c104c	moved	crates/rt-gpu-hal/src/prep_guard.rs::pn_prep_open	crates/rt-gpu-hal/tests/prep_guard_tests.rs::the_files_carry_over_to_the_next_start	
-branch	if (!pn_env_get("DM_VK_PSO_PREP_THREADS"))	pp_prepare		moved	crates/rt-gpu-hal/src/prep_guard.rs::pn_prep_threads	crates/rt-gpu-hal/tests/prep_guard_tests.rs::the_threads_are_capped_by_memory_unless_set	
-branch	if (pn_prep_open(g_pcl_path, PSO_CFG_GET(pso_prep_guard, true)))	pg_open		moved	crates/rt-gpu-hal/src/prep_guard.rs::pn_prep_open	crates/rt-gpu-hal/tests/prep_guard_tests.rs::the_files_carry_over_to_the_next_start	
+function	pg_slot		1e2f4c104c	moved	crates/rt-pso/src/prep_guard.rs::pn_prep_slot	crates/rt-pso/tests/prep_guard_tests.rs::the_files_carry_over_to_the_next_start	
+branch	if (!PSO_CFG_GET(pso_prep_guard, true))	pg_open	1e2f4c104c	moved	crates/rt-pso/src/prep_guard.rs::pn_prep_open	crates/rt-pso/tests/prep_guard_tests.rs::the_files_carry_over_to_the_next_start	
+branch	if (!pn_env_get("DM_VK_PSO_PREP_THREADS"))	pp_prepare		moved	crates/rt-pso/src/prep_guard.rs::pn_prep_threads	crates/rt-pso/tests/prep_guard_tests.rs::the_threads_are_capped_by_memory_unless_set	
+branch	if (pn_prep_open(g_pcl_path, PSO_CFG_GET(pso_prep_guard, true)))	pg_open		moved	crates/rt-pso/src/prep_guard.rs::pn_prep_open	crates/rt-pso/tests/prep_guard_tests.rs::the_files_carry_over_to_the_next_start	
 function	mtl_create_ns		ba5eb6f58a	gone			replaced by gpb_create_ns in upstream #3446
 function	mtl_create_stats		ba5eb6f58a	gone			replaced by gpb_create_stats in upstream #3446
 function	mtl_hybrid_stats		ba5eb6f58a	gone			replaced by gpb_hybrid_stats in upstream #3446
@@ -11,8 +11,8 @@ branch	if (fs && variant == DMSH_VK_MOD_UINT_MIXED && k->samples <= 1 && s->key 
 function	shard_cmp			gone			replaced by shard_discover walking the fixed slots in index order
 function	mem_avail_mb			gone			replaced by vka_hal_mem_avail_mb (rt-gpu-hal pn_hal_memory_sample), the same reading
 function	total_ram_mb			gone			replaced by pn_mem_total_mb_cached (rt-memory), the same cached reading
-function	heavy_add			moved	crates/rt-gpu-hal/src/heavy.rs::pn_heavy_add	crates/rt-gpu-hal/src/heavy.rs::long_shaders_are_kept_in_the_file_once	
-function	heavy_has			moved	crates/rt-gpu-hal/src/heavy.rs::pn_heavy_has	crates/rt-gpu-hal/src/heavy.rs::long_shaders_are_kept_in_the_file_once	
+function	heavy_add			moved	crates/rt-pso/src/heavy.rs::pn_heavy_add	crates/rt-pso/src/heavy.rs::long_shaders_are_kept_in_the_file_once	
+function	heavy_has			moved	crates/rt-pso/src/heavy.rs::pn_heavy_has	crates/rt-pso/src/heavy.rs::long_shaders_are_kept_in_the_file_once	
 function	pso_heavy_ms			gone			replaced by the constant PN_PSO_GATE_HEAVY_MS it returned, read by pso_heavy_ns
 function	vkf_int_class			moved	crates/rt-pso/src/zonly.rs::pn_pso_vk_int_class	crates/rt-pso/src/zonly.rs::integer_formats_by_class	
 function	layout_slow			moved	crates/rt-vk-backend/src/pipeline/layouts.rs::pn_vkb_layout_make	tests/test_vk_backend_c_pipeline.py::CPipeline.test_todays_c_makes_the_old_sums	
@@ -39,3 +39,15 @@ function	sw_tf_note			moved	crates/rt-pso/src/prewarm/mod.rs::made_capture	tests
 function	sw_tf_save			moved	crates/rt-pso/src/prewarm/mod.rs::save_used	tests/test_vk_backend_c_pipeline.py::CPipeline.test_todays_c_makes_the_old_sums	
 branch	if (!pn_pso_prewarm_save(g_pw_buf, g_pw_len, PSO_LIVE_GET(prewarm_keep, 16384u), out + sizeof(pwhdr2), &len, &n))	pw_save		moved	crates/rt-pso/src/prewarm/list.rs::file	crates/rt-pso/src/prewarm/list.rs::a_list_comes_back_from_its_file	
 branch	if (dm_vk_prewarm_seed_len && PSO_CFG_GET(prewarm_seed, true))	pw_load		moved	crates/rt-pso/src/prewarm/mod.rs::read_list	tests/test_vk_backend_c_pipeline.py::CPipeline.test_todays_c_makes_the_old_sums	
+function	build_begin			moved	crates/rt-pso/src/builds.rs::begin	crates/rt-pso/tests/builds_tests.rs::a_compile_waits_for_its_own_shader_and_long_ones_for_each_other	
+function	build_end			moved	crates/rt-pso/src/builds.rs::end	crates/rt-pso/tests/builds_tests.rs::a_compile_waits_for_its_own_shader_and_long_ones_for_each_other	
+function	build_reg			gone			replaced by crash_set_wait_dump(pn_vkb_builds_dump) in pc_open_once
+function	gate_cap			moved	crates/rt-vk-backend/src/pipeline/gate.rs::slots	crates/rt-pso/src/pso_gate.rs::cap_default_and_slots_bounds	
+function	gate_enter_ex			moved	crates/rt-vk-backend/src/pipeline/gate.rs::enter	crates/rt-vk-backend/src/pipeline/gate.rs::work_ahead_stays_back_while_a_draw_waits_and_can_give_up	
+function	gate_leave			moved	crates/rt-vk-backend/src/pipeline/gate.rs::leave	crates/rt-vk-backend/src/pipeline/gate.rs::many_threads_never_pass_the_slots_and_long_ones_are_alone	
+function	gate_slots			moved	crates/rt-vk-backend/src/pipeline/gate.rs::slots	crates/rt-vk-backend/src/pipeline/gate.rs::many_threads_never_pass_the_slots_and_long_ones_are_alone	
+function	heavy_load			moved	crates/rt-vk-backend/src/pipeline/gate.rs::pn_vkb_long_load	crates/rt-pso/src/heavy.rs::long_shaders_are_kept_in_the_file_once	
+function	pso_heavy_ns			gone			replaced by the constant PN_PSO_GATE_HEAVY_MS in crates/rt-pso/src/builds.rs
+function	pw_heavy_hold			moved	crates/rt-pso/src/builds.rs::hold	crates/rt-pso/tests/builds_tests.rs::a_compile_waits_for_its_own_shader_and_long_ones_for_each_other	
+function	vka_pso_builds_log			moved	crates/rt-vk-backend/src/pipeline/gate.rs::pn_vkb_builds_log	crates/rt-pso/tests/builds_tests.rs::a_compile_waits_for_its_own_shader_and_long_ones_for_each_other	
+function	vka_pso_wait_dump			moved	crates/rt-vk-backend/src/pipeline/gate.rs::pn_vkb_builds_dump	crates/rt-pso/tests/builds_tests.rs::a_compile_waits_for_its_own_shader_and_long_ones_for_each_other	

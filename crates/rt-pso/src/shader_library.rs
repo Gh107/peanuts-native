@@ -208,8 +208,7 @@ pub struct PnGmemBindings {
 /// Draw set binding kinds and offsets from dmsh_abi_vk.h.
 /// # Safety
 /// A non-null bindings pointer covers count checked 24-byte records.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_shlib_gmem_bindings(
+pub unsafe fn pn_shlib_gmem_bindings(
     bindings: *const u8,
     count: u16,
     base: u32,
@@ -415,8 +414,7 @@ pub unsafe extern "C" fn pn_shlib_match(
 }
 
 /// Prefer native over compatible over unversioned. Keep the first on ties.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_shlib_prefer(mode: i32, time: i64, best: i32, modified: i64) -> bool {
+pub fn pn_shlib_prefer(mode: i32, time: i64, best: i32, modified: i64) -> bool {
     (mode.max(1), std::cmp::Reverse(time)) < (best.max(1), std::cmp::Reverse(modified))
 }
 

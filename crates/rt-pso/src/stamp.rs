@@ -151,8 +151,7 @@ fn read_stamp(path: &std::path::Path) -> Option<PnCacheStamp> {
 
 /// # Safety
 /// path is a terminated native path. Release the returned stamp with pn_pck_free.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pck_load(path: *const c_char) -> PnCacheStamp {
+pub unsafe fn pn_pck_load(path: *const c_char) -> PnCacheStamp {
     // SAFETY: the caller provides a terminated string.
     let name = unsafe { CStr::from_ptr(path) };
     #[cfg(unix)]

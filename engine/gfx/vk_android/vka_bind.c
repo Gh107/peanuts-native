@@ -130,7 +130,7 @@ int vka_walk(const vka_bstate *s, int st, const dmsh_vk_entry *e, const dmsh_vk_
             case DMSH_VK_KIND_SAMP: case DMSH_VK_KIND_SAMP_TEX: case DMSH_VK_KIND_SAMP_ID: case DMSH_VK_KIND_SAMP_UBO: case DMSH_VK_KIND_SAMP_C2A: {
                 dmsh_vk_bind sb = *b; sb.skind = b->kind; sb.sreg = b->reg; sb.soff = b->kind == DMSH_VK_KIND_SAMP_C2A ? b->soff : b->off;   // a sampler on its own: its own fields name it
                 int sid = noslot && b->kind != DMSH_VK_KIND_SAMP_C2A ? 0 : samp_of(s, st, &sb, k, rd, ctx);
-                if ((b->flags & VKA_BF_TABPOOL) && uses_pool) *uses_pool |= VKA_POOL_READS;   // its textures come from the pool (vka_shader.c tabpool)
+                if ((b->flags & VKA_BF_TABPOOL) && uses_pool) *uses_pool |= VKA_POOL_READS;   // its textures come from the pool (rt-pso module/tables.rs)
                 if (sid) { r.what = VKA_R_TEX; r.sid = sid; }
                 break; }
             case DMSH_VK_KIND_GMEM_MAP: r.what = VKA_R_GMEM_MAP; break;

@@ -180,6 +180,7 @@ static void draws(uint32_t at, const char *dir, int asked_) {
     if (at >= 210 && at % 2) {   // the quick menu asks before the configuration is there: it must not decide the switches
         has_cfg = 0;
         watched();
+        if (at % 3 == 0) vka_pso_watch_learn(at % 4 == 1);
         has_cfg = 1;
     }
     opened();

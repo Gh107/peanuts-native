@@ -54,12 +54,18 @@ line	ref	note	disposition	proof	phase	function
 539	#562	DM_VK_BAR_SCOPED (live, default 1); 0: every vka_barrier_stages is a full barrier again and vka_gbar.c classifies barriers as before #505/#562	open		intake	
 587	note	the attachment aspects (VkImageAspectFlags: colour, depth) the views made since the last call sample at an attached level of the open pass, then cleared (recording thread)	open		intake	
 600	note	recording-thread memo; GENERAL layout, actual optionally receives the resolved view format on success	open		intake	
-601	note	the same through sampler ID sid (0: not known), whose pinned level a view of the pass's own target follows (vka_tex_desc.c fb_view_levels); actual as above	open		intake	
-604	note	a shader image declared in format decl, viewed in it (vka_tex_desc.c)	open		intake	
-605	note	the same, remaking the image with decl in its list even while the present holds it (vka_tex_desc.c)	open		intake	
-608	note	per-submission premake memo for table-pool handles (vka_tex_desc.c)	open		intake	
-611	note	a buffer texture's elements as a texel buffer: guest address, bytes, view format (vka_tex_desc.c)	open		intake	
-612	note	recording-thread memo for vka_tex_id_tbuf (vka_tex_desc.c)	open		intake	
+601	note	the same through sampler ID sid (0: not known), whose pinned level a view of the pass's own target follows (vka_tex.c fb_view_levels); actual as above	open		intake	
+-	note	the same through sampler ID sid (0: not known), whose pinned level a view of the pass's own target follows (vka_tex_desc.c fb_view_levels); actual as above	obsolete	comment reworded; tracked open by the current row	intake	
+604	note	a shader image declared in format decl, viewed in it (vka_tex.c)	open		intake	
+-	note	a shader image declared in format decl, viewed in it (vka_tex_desc.c)	obsolete	comment reworded; tracked open by the current row	intake	
+605	note	the same, remaking the image with decl in its list even while the present holds it (vka_tex.c)	open		intake	
+-	note	the same, remaking the image with decl in its list even while the present holds it (vka_tex_desc.c)	obsolete	comment reworded; tracked open by the current row	intake	
+608	note	per-submission premake memo for table-pool handles (vka_tex.c)	open		intake	
+-	note	per-submission premake memo for table-pool handles (vka_tex_desc.c)	obsolete	comment reworded; tracked open by the current row	intake	
+611	note	a buffer texture's elements as a texel buffer: guest address, bytes, view format (vka_tex.c)	open		intake	
+-	note	a buffer texture's elements as a texel buffer: guest address, bytes, view format (vka_tex_desc.c)	obsolete	comment reworded; tracked open by the current row	intake	
+612	note	recording-thread memo for vka_tex_id_tbuf (vka_tex.c)	open		intake	
+-	note	recording-thread memo for vka_tex_id_tbuf (vka_tex_desc.c)	obsolete	comment reworded; tracked open by the current row	intake	
 615	note	direct combined sampler for this view; UNDEFINED = separate sampler; NULL = not registered	open		intake	
 617	note	combined image+sampler descriptor memo for recording thread	open		intake	
 637	#703	the 2D textures it fetches from or sizes by pixel (vkrs_spv_scan, #703): the ones rs_fetch_fix brings to one scale	open		intake	

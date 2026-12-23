@@ -206,8 +206,7 @@ fn order_prewarm(
 /// elements, and offsets is writable. learned holds learned_n entries. A null hashes or learned
 /// means no history is available.
 #[allow(clippy::too_many_arguments)]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_prewarm_order(
+pub unsafe fn pn_pso_prewarm_order(
     offsets: *mut usize,
     hashes: *const u64,
     n: u32,

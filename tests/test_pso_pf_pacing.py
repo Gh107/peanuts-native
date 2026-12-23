@@ -61,7 +61,7 @@ static int32_t pn_pso_prewarm_prefetch_mode_for_ram(int32_t mode, bool set, uint
 static void pc_open(void) {}
 static int vka_depth_zero(void) { return 1; }
 static int gate_enter(int frame, uint64_t key) { (void)frame; (void)key; return 0; }
-static void gate_leave(int tok) { (void)tok; }
+static void pn_vkb_gate_leave(int tok) { (void)tok; }
 static void VLOG(const char *fmt, ...) { (void)fmt; }
 static uint64_t now_ns(void) {
     struct timespec ts;

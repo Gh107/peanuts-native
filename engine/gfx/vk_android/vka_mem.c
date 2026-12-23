@@ -2465,7 +2465,7 @@ static void maps_hist_log(const mscan *m, int pct, int step, int hist_pct, uint6
         VLOG("%s", t_msg);
     }
     if (h->dropped) VLOG("  maps outside: %lld maps not sorted (more than %d groups)", (long long)h->dropped, (int)PN_MEM_MB_HCAP);
-    void vka_pso_builds_log(void); vka_pso_builds_log();
+    void pn_vkb_builds_log(void); pn_vkb_builds_log();
 }
 static void fb_sweep_aged_holes(void);
 static void maps_tick(int *line_due) {

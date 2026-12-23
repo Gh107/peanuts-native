@@ -93,7 +93,7 @@ pub struct PnBackendDefaults {
     pub turnip_debug_env: bool,
     /// The host-event timeline probe is skipped (the GPU signals timelines).
     pub skip_timeline_probe: bool,
-    /// Every call into the driver's shader compiler, on every thread, one at a time (`compile_lock.rs`). `DM_VK_PSO_SLOTS`
+    /// Every call into the driver's shader compiler, on every thread, one at a time (rt-pso `turn.rs`). `DM_VK_PSO_SLOTS`
     /// of 2 or more turns it off.
     pub compile_lock: bool,
     // Other replay files (present, textures, FSR 3)

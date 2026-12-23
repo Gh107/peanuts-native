@@ -3,9 +3,11 @@
 //! Pipeline-time SPIR-V rewrites for Vulkan replay. These do not affect the build-time shader chain.
 
 mod addr64;
+pub mod builds;
 pub mod cache_files;
 pub mod clip_dist;
 mod cs_img;
+pub mod compile_guard;
 pub mod demote_kill;
 pub mod dual_src;
 pub mod dyn_handles;
@@ -19,6 +21,7 @@ pub mod gs_fill;
 pub mod gs_link;
 pub mod guarded_log2;
 pub mod has_cap;
+pub mod heavy;
 pub mod img_floatize;
 pub mod img_retype;
 pub mod input_remap;
@@ -32,6 +35,7 @@ pub mod pool_fb;
 pub mod pos_invariant;
 pub mod ppcover;
 pub mod precise_depth;
+pub mod prep_guard;
 pub mod prewarm;
 pub mod pso_atlas;
 pub mod pso_cache;
@@ -50,6 +54,7 @@ pub mod subgroup_single;
 pub mod table_pool;
 pub mod tbuf_atomic;
 mod tf;
+pub mod turn;
 pub mod vin_retype;
 mod words;
 pub mod zonly;

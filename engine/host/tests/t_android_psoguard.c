@@ -1,5 +1,5 @@
 // PEANUTS: the preparing step guard (crates/rt-pso pso_gate.rs)
-// The preparing step's MemAvailable floor (pn_pso_prep_low_mem). The programs a killed run was in: crates/rt-gpu-hal tests/prep_guard_tests.rs
+// The preparing step's MemAvailable floor (pn_pso_prep_low_mem). The programs a killed run was in: crates/rt-pso tests/prep_guard_tests.rs
 #include <stdio.h>
 #include "../../include/pn_pso.h"
 

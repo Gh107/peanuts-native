@@ -45,8 +45,7 @@ pub extern "C" fn pn_heavy_has(key: u64) -> bool {
 ///
 /// # Safety
 /// `cache` must be null or NUL-terminated.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_heavy_add(cache: *const c_char, key: u64) {
+pub unsafe fn pn_heavy_add(cache: *const c_char, key: u64) {
     if !keep(key) {
         return;
     }
@@ -65,8 +64,7 @@ pub unsafe extern "C" fn pn_heavy_add(cache: *const c_char, key: u64) {
 ///
 /// # Safety
 /// `cache` must be null or NUL-terminated.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_heavy_load(cache: *const c_char) -> c_int {
+pub unsafe fn pn_heavy_load(cache: *const c_char) -> c_int {
     // SAFETY: per contract.
     let Some(text) = (unsafe { path(cache) }).and_then(|p| std::fs::read(p).ok()) else {
         return -1;

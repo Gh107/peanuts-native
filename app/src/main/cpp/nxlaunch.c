@@ -211,7 +211,7 @@ static void *host_thread(void *p) {
     fprintf(stderr, "[nxlaunch] nxhost_main starts on its own thread (%u MiB stack)\n", HOST_STACK >> 20);
     int rc = nxhost_main(g_run.argc, g_run.argv);
     fprintf(stderr, "[nxlaunch] nxhost_main returned %d: the game ended\n", rc);
-    if (pn_compile_ended) pn_compile_ended();   // a background compile the exit cuts off is no crash of the driver's (crates/rt-gpu-hal compile_guard.rs)
+    if (pn_compile_ended) pn_compile_ended();   // a background compile the exit cuts off is no crash of the driver's (crates/rt-pso compile_guard.rs)
     { char b[48]; size_t n = rec_str(b, 0, "state=host_exit\nrc="); if (rc < 0) { b[n++] = '-'; n = rec_num(b, n, (unsigned long long)-(long long)rc, 0); } else n = rec_num(b, n, (unsigned)rc, 0); b[n++] = '\n'; exit_append(b, n); }
     struct timespec ts = {0, 300000000}; nanosleep(&ts, NULL);   // logcat_tail's last lines
     _exit(rc);   // the host cannot be started twice in one process: the game process ends with it
@@ -445,6 +445,7 @@ void pn_guard_stop(void);
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_stopping(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
     if (pn_guard_stop) pn_guard_stop();
+    if (pn_compile_ended) pn_compile_ended();
 }
 // PEANUTS begin: a Nextendo game token renewed during the run (engine/peanuts/net/pn_account.c nxhost_nextendo_token; Android's host only). Never logged here
 #pragma weak nxhost_nextendo_token

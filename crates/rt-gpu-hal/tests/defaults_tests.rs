@@ -35,8 +35,8 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
         subgroup_gs: !t,                          // rt-pso module/subgroups.rs
         shuffle_lds: t,                           // rt-pso module/subgroups.rs
         one_lane_profile: q,                      // rt-pso module/chain.rs one_lane_forced
-        gs_fill: q,                               // vka_shader.c gs_fill
-        quad_shfl: t,                             // vka_shader.c quad_shfl
+        gs_fill: q,                               // rt-pso module/chain.rs gs_fill
+        quad_shfl: t,                             // rt-pso module/chain.rs quad_shfl
         img_decl: !old,                           // vka_shader.c idecl_views (enabled on Qualcomm >= 512.800)
         prewarm_threads: if old { 0 } else { 4 }, // vka_pso.c pso_prewarm_threads
         prewarm_startup: !old,                    // vka_pso.c startup wait

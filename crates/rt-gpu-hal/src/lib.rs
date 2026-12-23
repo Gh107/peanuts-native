@@ -7,16 +7,12 @@ pub mod budget;
 pub mod caps_off;
 pub mod clear_readback;
 pub mod compat;
-pub mod compile_guard;
-pub mod compile_lock;
 pub mod defaults;
 pub mod device_facts;
 pub mod glattr;
 pub mod guard;
 pub mod hal;
-pub mod heavy;
 pub mod live;
-pub mod prep_guard;
 pub mod push_storage;
 
 pub use adaptive::{
@@ -44,20 +40,6 @@ pub use caps_off::{
 };
 pub use budget::{pn_budget_hang, pn_budget_note, pn_budget_tiles};
 pub use push_storage::{pn_hal_push_storage_install, pn_hal_push_storage_stats};
-pub use compile_guard::{
-    pn_compile_crashed, pn_compile_ended, pn_compile_enter, pn_compile_kind, pn_compile_leave, pn_compile_open,
-    PnCompileDriver, PN_COMPILE_BUSY, PN_COMPILE_COMPUTE, PN_COMPILE_LEFT_OUT, PN_COMPILE_NOWAIT, PN_COMPILE_OFF,
-    PN_COMPILE_OPTIMIZED, PN_COMPILE_PARTS, PN_COMPILE_PIPELINE,
-};
-pub use compile_lock::{pn_compile_busy, pn_compile_lock_install, pn_compile_lock_slots};
-pub use heavy::{pn_heavy_add, pn_heavy_has, pn_heavy_load};
-pub use prep_guard::{
-    pn_prep_budget_step, pn_prep_gone, pn_prep_gone_any, pn_prep_open, pn_prep_skip, pn_prep_slot,
-    pn_prep_threads, prep_budget_step, prewarm_cap_for_ram, prewarm_prefetch_mode_for_ram,
-    prewarm_should_stop, PnPrepBudgetDecision, PnPrepBudgetInput, PN_PREP_ACT_CONTINUE,
-    PN_PREP_ACT_DROP_MODS, PN_PREP_ACT_FLUSH_SHARD, PN_PREP_ACT_PURGE_HEAP,
-    PN_PREP_ACT_RECYCLE_WORKER, PN_PREP_ACT_STOP, PN_PREP_ACT_THROTTLE_WAIT,
-};
 pub use device_facts::{
     pn_hal_dev_exts, pn_hal_list_complete, pn_hal_queue_family, PnHalDevExts, PN_HAL_NO_QUEUE,
 };
