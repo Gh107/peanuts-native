@@ -24,7 +24,7 @@
 //! deepest first, and the sink's inputs of the final mix are downmixed to stereo PCM16. Played samples and consumed wave
 //! buffers come from this rendering, so the game's GetReleasedWaveBuffer and played sample counts move as on a console.
 //!
-//! Open: effects, splitters and the performance buffer are ignored; a renderer rate other than 48000 is resampled linearly
+//! Open: effects are not mixed, splitters and the performance buffer are ignored; a renderer rate other than 48000 is resampled linearly
 //! block by block.
 //!
 //! The request, the samples, coefficients and contexts lie in the game's memory, which it may write meanwhile: every element
@@ -175,8 +175,19 @@ struct SinkIn {
     _12a: [u8; 0x16],
 }
 
-/// The game this was found with uses none.
+/// EffectInfo in SDK 1.6.0. The first three bytes are type, new and enabled.
 const EFFECT_IN: usize = 0xc0;
+
+// The SDK can remove a disabled effect only once its state is 4.
+fn effect_state([kind, new, enabled]: [u8; 3], started: bool) -> u8 {
+    if kind == 0 {
+        0
+    } else if new != 0 || (enabled != 0 && started) {
+        3
+    } else {
+        4
+    }
+}
 
 const _: () = {
     assert!(size_of::<PoolIn>() == 0x20 && offset_of!(PoolIn, state) == 0x10);
@@ -789,6 +800,7 @@ impl PnAudrenSvc {
         input_size: usize,
         output: *mut u8,
         output_size: usize,
+        started: bool,
     ) -> PnAudrenSvcUpdate {
         // SAFETY: the header is there.
         let header = unsafe { input.cast::<[u32; HEADER / 4]>().read_unaligned() };
@@ -810,7 +822,8 @@ impl PnAudrenSvc {
         let pool_at = HEADER + behavior;
         let resource_at = pool_at + pools;
         let voice_at = resource_at + resources;
-        let mix_at = voice_at + voices + effects + splitter;
+        let effect_at = voice_at + voices;
+        let mix_at = effect_at + effects + splitter;
         let sink_at = mix_at + mixes;
         let mut seen = PnAudrenSvcUpdate {
             input: sink_at + sinks + perf,
@@ -850,7 +863,7 @@ impl PnAudrenSvc {
         answer[7] = (sinks * OUT_SINK) as u32;
         answer[8] = OUT_PERFORMANCE as u32;
         answer[15] = seen.output as u32;
-        // SAFETY: `seen.output` bytes, with the header and the pools' and voices' elements in them, fit the output, and every
+        // SAFETY: `seen.output` bytes, with the header and the pool, voice and effect elements in them, fit the output, and every
         // element of a section lies inside the input, both checked above. Any bytes are an `…In`.
         unsafe {
             output.write_bytes(0, seen.output);
@@ -887,6 +900,18 @@ impl PnAudrenSvc {
                     seen.unmixed = k as i32;
                     seen.format = u32::from(voice.format);
                 }
+            }
+            // The client reserves an output slot for every input voice, including any
+            // past the end of this renderer's voice array.
+            let states = output.add(HEADER + (pools + voices) * OUT_ELEMENT);
+            for k in 0..effects {
+                let flags = input
+                    .add(effect_at + k * EFFECT_IN)
+                    .cast::<[u8; 3]>()
+                    .read();
+                states
+                    .add(k * OUT_ELEMENT)
+                    .write(effect_state(flags, started));
             }
             self.mixes = mixes.min(MIXES) as u32;
             let mut first = 0;
@@ -948,7 +973,8 @@ pub unsafe extern "C" fn pn_hz_audren_svc_update(
     output_size: usize,
 ) -> PnAudrenSvcUpdate {
     // SAFETY: the caller's contract.
-    unsafe { (&mut *mixer).update(input, input_size, output, output_size) }
+    // Standalone mixer callers have no session start/stop state.
+    unsafe { (&mut *mixer).update(input, input_size, output, output_size, true) }
 }
 
 /// Renders one frame, `samples` at the renderer's rate, into `out` as interleaved stereo at 48000 Hz; returns its length, at
@@ -1229,6 +1255,42 @@ mod tests {
         assert_eq!([0x70, 0x74, 0x78].map(|at| u32_at(&out, at)), [100, 0, 1]);
         assert!(out[0x7c..total].iter().all(|&b| b == 0));
         assert!(out[total..].iter().all(|&b| b == 0xa5));
+    }
+
+    #[test]
+    fn effects_report_their_state_between_voices_and_sinks() {
+        let mut m = mixer(1);
+        let mut h = [0u32; HEADER / 4];
+        h[3] = (2 * size_of::<VoiceIn>()) as u32;
+        h[5] = (4 * EFFECT_IN) as u32;
+        h[7] = size_of::<SinkIn>() as u32;
+        let at = HEADER + h[3] as usize;
+        let mut input = vec![0; at + h[5] as usize + h[7] as usize];
+        input[..HEADER].copy_from_slice(bytes(&h));
+        input[at..at + 3].copy_from_slice(&[2, 1, 1]);
+        input[at + EFFECT_IN..at + EFFECT_IN + 3].copy_from_slice(&[2, 0, 1]);
+        input[at + 2 * EFFECT_IN] = 5;
+        for (started, enabled, expected) in [(true, 1, 3), (true, 0, 4), (false, 1, 4)] {
+            input[at + EFFECT_IN + 2] = enabled;
+            let mut out = [0xa5; 0x200];
+            // SAFETY: valid buffers with zeroed voices and no sample pointers.
+            let seen = unsafe {
+                m.update(
+                    input.as_ptr(),
+                    input.len(),
+                    out.as_mut_ptr(),
+                    out.len(),
+                    started,
+                )
+            };
+            assert_eq!(seen.effects, 4);
+            assert_eq!(u32_at(&out, 0x14), 4 * OUT_ELEMENT as u32);
+            let mut want = [0; 6 * OUT_ELEMENT + OUT_SINK];
+            want[2 * OUT_ELEMENT] = 3;
+            want[3 * OUT_ELEMENT] = expected;
+            want[4 * OUT_ELEMENT] = 4;
+            assert_eq!(&out[HEADER..HEADER + want.len()], &want);
+        }
     }
 
     #[test]

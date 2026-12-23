@@ -374,7 +374,15 @@ unsafe fn request_update(r: &Renderer, q: &PnSfRequest) -> u32 {
     let to = ptr::with_exposed_provenance_mut::<u8>(output.addr as usize);
     let mut mixer = lock(&r.mixer);
     // SAFETY: the game's buffers with their sizes, both at least 0x40.
-    let u = unsafe { mixer.update(from, input.size as usize, to, output.size as usize) };
+    let u = unsafe {
+        mixer.update(
+            from,
+            input.size as usize,
+            to,
+            output.size as usize,
+            r.started.load(SeqCst),
+        )
+    };
     let (inputs, si) = (mixer.sink_inputs, mixer.sink_input);
     drop(mixer);
     if u.input as u64 > input.size {
