@@ -193,17 +193,13 @@ static void qs_note_cb(void *c, int what, const qs_sub *s) {
     else VLOG("GPU wait: queue %llu submission %llu goes on after %.2f ms (%s) after queue %llu submission %llu", (unsigned long long)s->serial, (unsigned long long)s->fence,
               (wns() - s->t_park) / 1e6, w, (unsigned long long)g_last_serial, (unsigned long long)g_last_fence);
 }
-static int twin_placed(uint64_t at) { return vka_addr(at, 1, NULL, NULL, NULL); }
-static void twin_begin(const qs_sub *s) {   // DM_NVN_RECORD_TWIN: what copies of the command records would take (crates/rt-nvn record_twin.rs)
-    PnNvnTwinHost h = {vka_cmd_bad, twin_placed, V.guest_type < 32 ? V.memp.memoryTypes[V.guest_type].propertyFlags : 0};
-    pn_nvn_twin_begin(&h, WRK_LIVE(nvn_record_twin, 0), s->frame, s->h, s->nh);
-}
 static int qs_run_cb(void *c, qs_sub *s) {
     (void)c;
-    if (!s->resumed && !s->hi) twin_begin(s);
+    if (!s->resumed && !s->hi)   // DM_NVN_RECORD_TWIN: copies of the command records, which the handles then name (crates/rt-nvn record_twin.rs)
+        s->twins = pn_nvn_twin_begin(vka_cmd_bad, WRK_LIVE(nvn_record_twin, 0), V.guest_type < 32 ? V.memp.memoryTypes[V.guest_type].propertyFlags : 0, s->frame, s->h, s->nh);
     vka_rp_queue_activate(s->serial); vka_rp_set_queue_origin(s->origin_ll);
     vka_gp_sub_frame(s->frame); vka_exec_sub_frame(s->frame); vka_rp_sub_cont(s->resumed || s->hi > 0); vka_rp_sub_begin(s->fence);   // PEANUTS: the texture prepare's GPU work belongs to this fence
-    if (s->nh && !(s->resumed || s->hi > 0)) s->rg_on = vka_rg_begin(s->serial, s->fence, (const uint64_t *)s->h, (uint32_t)s->nh);   // PEANUTS: DM_VK_RG_SHADOW (vka_rg_facts.c)
+    if (s->nh && !(s->resumed || s->hi > 0)) s->rg_on = vka_rg_begin(s->serial, s->fence, (const uint64_t *)s->h, (uint32_t)s->nh, s->twins);   // PEANUTS: DM_VK_RG_SHADOW (vka_rg_facts.c)
     if (s->rg_on) vka_rg_enter(s->fence, &s->rg_seq);
     int parked = 0;
     while (s->hi < s->nh) {
@@ -211,10 +207,10 @@ static int qs_run_cb(void *c, qs_sub *s) {
         if (r) { s->resumed = 1; parked = 1; break; }
         s->resumed = 0; s->hi++;
     }
+    if (!parked) pn_nvn_twin_end(s->twins);
     uint64_t sig = qs_commit(&g_qs, s->fence, !parked);
     if (s->rg_on) vka_rg_commit(parked);
     vka_rp_sub_commit_sig(s->fence, sig);
-    pn_nvn_twin_end();
     if (s->rg_on) vka_rg_leave(parked);
     vka_qtrace(QT_COMMIT, s->serial, s->fence, sig, !parked, (uint32_t)vka_done(), (uint32_t)vka_fence_queued(), 0, NULL);
     qs_publish();
@@ -250,7 +246,7 @@ static int qs_on(void) {
 int vka_wait_pass(uint32_t op, const void *a, const uint8_t *rec) {
     if (!t_worker || !g_qs.cur) return 1;
     if (op == OP_WAIT_EVENT) { p_wait_event w; memcpy(&w, a, sizeof w); return !w.val || qs_wait_event(&g_qs, w.val, w.mode, w.value); }
-    return qs_wait_sync(&g_qs, rec);
+    return qs_wait_sync(&g_qs, pn_nvn_twin_original(g_qs.cur->twins, rec));
 }
 void vka_event_replayed(volatile uint32_t *w, uint32_t mode, uint32_t v) {
     if (!t_worker || !g_qs.cur || !w) return;
@@ -342,7 +338,7 @@ static void *worker_main(void *arg) {
         } else if (j.kind == J_SUB) {
             vka_rp_queue_activate(j.serial); vka_rp_set_queue_origin(j.origin_ll);
             vka_gp_sub_frame(j.frame); vka_exec_sub_frame(j.frame); vka_rp_sub_begin(j.fence);   // PEANUTS: pass the reserved fence before any commands are recorded
-            uint32_t rg_seq = 0; int rg_on = j.nh && vka_rg_begin(j.serial, j.fence, (const uint64_t *)j.h, (uint32_t)j.nh);   // PEANUTS: DM_VK_RG_SHADOW (vka_rg_facts.c)
+            uint32_t rg_seq = 0; int rg_on = j.nh && vka_rg_begin(j.serial, j.fence, (const uint64_t *)j.h, (uint32_t)j.nh, NULL);   // PEANUTS: DM_VK_RG_SHADOW (vka_rg_facts.c)
             if (rg_on) vka_rg_enter(j.fence, &rg_seq);
             for (int i = 0; i < j.nh; i++) vka_rp_exec(j.h[i], j.fence);
             if (rg_on) vka_rg_commit(0);

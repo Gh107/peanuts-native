@@ -162,6 +162,11 @@ typedef enum PnNvnCapKind {
 } PnNvnCapKind;
 
 /**
+ * The copies of one submission.
+ */
+typedef struct PnNvnTwins PnNvnTwins;
+
+/**
  * What is done with each field; 0 fails the walk.
  */
 typedef struct PnNvnCapOps {
@@ -342,24 +347,6 @@ typedef struct PnNvnRecHost {
     uint64_t (*unmapped)(size_t at, size_t size);
     int (*switch_)(enum PnNvnRecSwitch which);
 } PnNvnRecHost;
-
-/**
- * What the counting asks the host.
- */
-typedef struct PnNvnTwinHost {
-    /**
-     * Whether an address cannot be a record's (`vka_cmdhandle.h`).
-     */
-    int (*bad)(const void *record);
-    /**
-     * Whether it lies in memory the GPU sees, a pool's.
-     */
-    int (*placed)(uint64_t at);
-    /**
-     * The property flags of that memory.
-     */
-    uint32_t memory_flags;
-} PnNvnTwinHost;
 
 /**
  * A remembered answer: the pool a range hit, or the gap between two pools a range fell in, with the table's count then.
@@ -1165,24 +1152,47 @@ void pn_nvn_rec_downsample(PnNvnCommandBuffer *c,
                            uint64_t caller);
 
 /**
- * Before a submission is replayed: copies its command segments and times that. `mode` is `DM_NVN_RECORD_TWIN`, `frame` the game's.
+ * Before a submission is replayed: copies its command records and has `handles` name the copies. Null: it is replayed from
+ * the game's memory.
+ *
+ * `bad` is whether an address cannot be a record's (`vka_cmdhandle.h`), `mode` is `DM_NVN_RECORD_TWIN`, `memory_flags` are the
+ * property flags of the GPU's memory that the game sees, and `frame` is the game's.
  *
  * # Safety
  * `handles` must have `n` of the game's command handles, whose lists nobody changes until [`pn_nvn_twin_end`].
  */
-void pn_nvn_twin_begin(const struct PnNvnTwinHost *host,
-                       int mode,
-                       uint64_t frame,
-                       const uint8_t *const *handles,
-                       int n);
+struct PnNvnTwins *pn_nvn_twin_begin(int (*bad)(const void *record),
+                                     int mode,
+                                     uint32_t memory_flags,
+                                     uint64_t frame,
+                                     const uint8_t **handles,
+                                     int n);
 
 /**
- * The submission is committed, or parked at a wait: with `DM_NVN_RECORD_TWIN=2` its records have to be as they were copied.
+ * The length of the segment whose copy is at `at`, to its END or JUMP; 0: it is no copy's beginning.
  *
  * # Safety
- * As for [`pn_nvn_twin_begin`].
+ * `twins` is null or from [`pn_nvn_twin_begin`], and not ended.
  */
-void pn_nvn_twin_end(void);
+size_t pn_nvn_twin_len(const struct PnNvnTwins *twins,
+                       uint64_t at);
+
+/**
+ * Where the game has the record that the replay reads at `record`.
+ *
+ * # Safety
+ * As for [`pn_nvn_twin_len`].
+ */
+const uint8_t *pn_nvn_twin_original(const struct PnNvnTwins *twins, const uint8_t *record);
+
+/**
+ * The submission's last record is replayed and its commit comes next (after it the game may change the records). With
+ * `DM_NVN_RECORD_TWIN=2` they have to be as they were copied.
+ *
+ * # Safety
+ * `twins` is null or from [`pn_nvn_twin_begin`], and is not used again. The game's records are as for that.
+ */
+void pn_nvn_twin_end(struct PnNvnTwins *twins);
 
 /**
  * The switches, before the first pool.

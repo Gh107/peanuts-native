@@ -43,7 +43,7 @@ typedef struct { const uint8_t *rec; uint64_t fence; } qs_wsnap;   // a WAIT_SYN
 typedef struct qs_sub {
     struct qs_sub *next;
     uint64_t serial, fence, frame, seq; int origin_ll;   // fence 0: a queue-level wait (wait_fence), no commands
-    const uint8_t **h; int nh;                            // the command handles (owned: freed with the submission)
+    const uint8_t **h; int nh; struct PnNvnTwins *twins;  // the command handles (owned: freed with the submission), the copies they name (DM_NVN_RECORD_TWIN)
     qs_wsnap *ws; int nws, wsi;                           // its WAIT_SYNC snapshots in replay order (owned), the next one
     uint64_t wait_fence;                                  // nvnQueueWaitSync: the fence its queue's later work waits for
     int hi, resumed; qs_cont cont;                        // replay goes on at handle hi (at cont when resumed)

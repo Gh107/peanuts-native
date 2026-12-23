@@ -352,8 +352,8 @@ pub struct PnLiveControls {
     /// `DM_NVN_TAIL_RELEASE`: `nvnSyncWait` returns at the frame's tail (`-1` = not set, as the game's profile says
     /// (`PnDrawConfig::tail_release`), `0` = off, `1` = on, `2` = on and checked, `3` = on with poison, default `-1`).
     pub nvn_tail_release: AtomicI32,
-    /// `DM_NVN_RECORD_TWIN`: copies each submission's command records and logs what that takes (`<= 0` = off, `1` = on, `2` = on and
-    /// compared with the records at the commit, default `0`).
+    /// `DM_NVN_RECORD_TWIN`: the replay reads copies of a submission's command records (`0` = off, `1` = on, `2` = on and compared with
+    /// the records before the commit, `-1` = on where the CPU does not cache the GPU's memory, default `0`).
     pub nvn_record_twin: AtomicI32,
 
     // ---- Boolean atomic controls (104 fields: 17 quick-menu + 87 Vulkan live controls) ----

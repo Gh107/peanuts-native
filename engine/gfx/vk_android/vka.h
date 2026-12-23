@@ -648,7 +648,7 @@ void vka_dyn_invalidate(void);                       // the draws' dynamic state
 extern uint32_t *vka_rg_n;   // the record count of the submission being replayed (its qs_sub.rg_seq) when it is compared; NULL: it is not
 extern uint32_t vka_rg_at;   // the index of the record being replayed (exec), the count after the submission's last at its final commit
 static inline void vka_rg_rec(uint32_t op) { if (vka_rg_n && op != OP_JUMP && op != OP_CALL && op != OP_END) vka_rg_at = (*vka_rg_n)++; }   // (the render graph counts no JUMP, CALL or END)
-int vka_rg_begin(uint64_t queue, uint64_t sub, const uint64_t *h, uint32_t n);   // the submission's first run, after vka_rp_sub_begin: 1 = compared
+int vka_rg_begin(uint64_t queue, uint64_t sub, const uint64_t *h, uint32_t n, void *twins);   // the submission's first run, after vka_rp_sub_begin: 1 = compared
 void vka_rg_enter(uint64_t sub, uint32_t *count);   // each run of a compared submission (the first and each resume): its record count
 void vka_rg_commit(int parked);                    // before its commit
 void vka_rg_leave(int parked);                     // after its commit: the final one compares
