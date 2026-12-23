@@ -64,9 +64,11 @@ int main(int argc, char **argv) {
         CHECK(fd >= EFD_BASE && dm_sk_poll(&p, 1, 0) == 1 && p.revents == SK_POLLIN, "eventfd still works offline");
         h_sk_Close(fd);
         plain_h_nifm_LocalMode(1); CHECK(h_nifm_Available() == 0, "no node: no network, local network mode or not");
-        uint8_t key[0x40] = {0}, uid[16] = {1};   // no node, no play history
-        CHECK(plain_h_fr_GetPHKey(key, uid, 1) == RES_FAIL && plain_h_fr_AddPlayHistory(key, NULL, NULL) == RES_FAIL &&
-              plain_h_fr_PlayHist2(uid, key, NULL, NULL) == RES_FAIL, "no node: the play history key and AddPlayHistory fail as before");
+        uint8_t key[0x40] = {0}, uid[16] = {1}, none[16] = {0};   // no node: the key is still made (local data on a console), nothing is registered
+        CHECK(plain_h_fr_GetPHKey(key, uid, 1) == RES_OK && key[0] == 1 && key[1] == 1 && key[4] == 1, "no node: the play history key is made");
+        CHECK(plain_h_fr_GetPHKey(key, none, 1) == RES_FAIL, "no node: the invalid Uid gets no play history key");
+        CHECK(plain_h_fr_AddPlayHistory(key, NULL, NULL) == RES_FAIL &&
+              plain_h_fr_PlayHist2(uid, key, NULL, NULL) == RES_FAIL, "no node: AddPlayHistory fails as before");
 
     } else {
         CHECK(n != NULL, "valid opt-in creates node");
