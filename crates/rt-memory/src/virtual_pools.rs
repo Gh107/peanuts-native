@@ -788,8 +788,12 @@ mod tests {
             let base = o.mem.expose_provenance() as u64;
             for side in [base - page, base + 2 * page] {
                 let at = ptr::with_exposed_provenance_mut(side as usize);
-                let flags = libc::MAP_ANONYMOUS | libc::MAP_PRIVATE | libc::MAP_FIXED_NOREPLACE;
-                // Something else may lie there already.
+                // Something else may lie there already. macOS has no such flag: it takes the address as a hint.
+                #[cfg(target_os = "macos")]
+                const KEEP: libc::c_int = 0;
+                #[cfg(not(target_os = "macos"))]
+                const KEEP: libc::c_int = libc::MAP_FIXED_NOREPLACE;
+                let flags = libc::MAP_ANONYMOUS | libc::MAP_PRIVATE | KEEP;
                 libc::mmap(at, page as usize, libc::PROT_READ, flags, -1, 0);
             }
             base

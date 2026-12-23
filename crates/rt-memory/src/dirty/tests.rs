@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 //! With real pages and a real fault handler. The tests share the tracker, as the process's threads do; each has pools of its own.
 
-use super::fault::{Site, note_site};
+use super::fault::{Site, errno, note_site};
 use super::*;
 use std::cell::{Cell, RefCell};
 use std::ptr;
@@ -12,6 +12,13 @@ use std::thread;
 use std::time::Duration;
 
 const RW: c_int = PROT_READ | PROT_WRITE;
+
+/// What a write to a protected page raises.
+const FAULT: c_int = if cfg!(target_os = "macos") {
+    libc::SIGBUS
+} else {
+    libc::SIGSEGV
+};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Fail {
@@ -47,7 +54,7 @@ pub(super) unsafe fn mprotect(at: *mut c_void, len: usize, protection: c_int) ->
         if fail == Fail::Partly && len > page() {
             libc::mprotect(at, page(), protection);
         }
-        *libc::__errno_location() = libc::ENOMEM;
+        *errno() = libc::ENOMEM;
     }
     -1
 }
@@ -68,7 +75,7 @@ extern "C" fn on_segv(_: c_int, info: *mut libc::siginfo_t, _: *mut c_void) {
     let at = unsafe { (*info).si_addr() };
     if !pn_mem_dirty_fault(at, 0, 0) {
         // SAFETY: the write faults again, and the process ends.
-        unsafe { libc::signal(libc::SIGSEGV, libc::SIG_DFL) };
+        unsafe { libc::signal(FAULT, libc::SIG_DFL) };
     }
 }
 
@@ -88,7 +95,7 @@ fn start() {
             let mut action: libc::sigaction = std::mem::zeroed();
             action.sa_sigaction = on_segv as *const () as usize;
             action.sa_flags = libc::SA_SIGINFO;
-            libc::sigaction(libc::SIGSEGV, &action, ptr::null_mut());
+            libc::sigaction(FAULT, &action, ptr::null_mut());
         }
     });
 }

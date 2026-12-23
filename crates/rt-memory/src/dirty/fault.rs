@@ -181,14 +181,19 @@ pub(super) fn note_site(pc: u64, lr: u64, pages: usize) {
     SITES_LOST.fetch_add(1, Relaxed);
 }
 
-fn errno() -> *mut c_int {
+pub(super) fn errno() -> *mut c_int {
     // SAFETY: the thread's own.
     #[cfg(target_os = "android")]
     unsafe {
         libc::__errno()
     }
     // SAFETY: as above.
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "macos")]
+    unsafe {
+        libc::__error()
+    }
+    // SAFETY: as above.
+    #[cfg(not(any(target_os = "android", target_os = "macos")))]
     unsafe {
         libc::__errno_location()
     }
