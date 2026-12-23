@@ -368,6 +368,7 @@ static void draws(uint32_t at, const char *dir, int asked_) {
 #endif
     for (int turns = yields ? 200 : 1; turns; turns--) run_threads();
     vka_pso_save(1);
+    tail(0);
     said_files(dir);
     if (at >= 210) watched();
     gpb_pso_line(line, sizeof line);

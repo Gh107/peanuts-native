@@ -3,7 +3,7 @@
 //! Vulkan cache headers, numbered parts and NXVKPW2 prewarm records.
 use std::ffi::{CStr, c_char, c_void};
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
@@ -133,6 +133,21 @@ pub(crate) fn retain_newest(
 /// power loss leaves no empty or torn file. `false`: the old file is as it was, and no other is left.
 pub fn write_whole(path: &str, data: &[u8]) -> bool {
     replace(path, |f| f.write_all(data))
+}
+
+/// Whether the file at `path` is `data`, byte for byte.
+pub fn holds(path: &str, data: &[u8]) -> bool {
+    let Ok(mut f) = File::open(path) else {
+        return false;
+    };
+    if f.metadata().map_or(true, |m| m.len() != data.len() as u64) {
+        return false;
+    }
+    let mut piece = vec![0; PIECE.min(data.len())];
+    data.chunks(PIECE).all(|d| {
+        let p = &mut piece[..d.len()];
+        f.read_exact(p).is_ok() && p == d
+    })
 }
 
 /// What a paced write hands to the storage at a time.
@@ -282,6 +297,27 @@ mod tests {
         std::fs::create_dir_all(format!("{taken}/in use")).unwrap();
         assert!(!write_whole(&taken, b"new"));
         assert!(std::fs::metadata(format!("{taken}.tmp")).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_holds_its_bytes_and_no_others() {
+        let dir = std::env::temp_dir().join(format!("holds-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cache.bin").to_str().unwrap().to_owned();
+        assert!(!holds(&path, b""), "no file");
+        for n in [0, 1, PIECE, PIECE + 1, 2 * PIECE] {
+            let mut data: Vec<u8> = (0..n).map(|i| (i % 251) as u8).collect();
+            std::fs::write(&path, &data).unwrap();
+            assert!(holds(&path, &data), "{n}");
+            data.push(0);
+            assert!(!holds(&path, &data), "{n}: a longer one");
+            data.pop();
+            if let Some(last) = data.last_mut() {
+                *last ^= 1;
+                assert!(!holds(&path, &data), "{n}: its last byte");
+            }
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
