@@ -76,9 +76,12 @@ def reached_in(library: Path, entries) -> dict[str, str]:
                 pages[page[1]] = int(page[2], 16)
             elif (load := re.search(r'\tldr\t(x\d+), \[(x\d+)(?:, #0x(\w+))?\]', line)) and load[2] in pages:
                 kept.setdefault(load[1], set()).add(slots.get(pages[load[2]] + int(load[3] or '0', 16), load[1]))
-            # A jump within a function has an offset: <name+0x..>
-            if call := re.search(r'\t(?:bl|b)\t0x\w+ <([\w.$@]+)>', line):
-                called.add(call[1])
+            # A jump within a function has an offset, <name+0x..>. A call, or a jump out of it, that has one goes to code without a symbol
+            if call := re.search(r'\t(bl|b)\t0x\w+ <([\w.$@]+)(\+0x\w+)?>', line):
+                if not call[3]:
+                    called.add(call[2])
+                elif call[1] == 'bl' or call[2] != of:
+                    outside[call[2] + call[3]] = of
             elif call := re.search(r'\t(?:blr|br)\t(x\d+)', line):
                 called |= kept.get(call[1], {call[1]})
         for to in called - {of}:
@@ -101,8 +104,8 @@ class DirtyFaultPath(unittest.TestCase):
         if outside.get('syscall') == 'mprotect':
             del outside['syscall']
         self.assertEqual({to: of for to, of in outside.items() if to not in ALLOWED}, {})
-        # The functions beside them do reach the allocator and the log
-        self.assertLess(ALLOWED, reached_in(library, ('pn_mem_dirty_add',)).keys() | ALLOWED)
+        # A function beside them does take a lock, and the walk sees it
+        self.assertIn('pthread_mutex_lock', reached_in(library, ('pn_mem_dirty_add',)))
 
     def test_only_what_a_signal_handler_may_call(self):
         if not shutil.which('cargo'):
