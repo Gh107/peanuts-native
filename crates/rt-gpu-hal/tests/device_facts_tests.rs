@@ -4,7 +4,7 @@
 
 use rt_gpu_hal::device_facts::{
     PN_HAL_NO_QUEUE, PnHalDevExts, dev_exts, pn_hal_dev_exts, pn_hal_list_complete,
-    pn_hal_present_family, pn_hal_present_queue, pn_hal_queue_family, present_family, queue_family,
+    pn_hal_queue_family, queue_family,
 };
 
 /// A VkQueueFamilyProperties array: queueFlags, then 20 bytes the pick does not read.
@@ -105,45 +105,5 @@ fn the_probe_s_extensions_with_khr_or_ext_names() {
     assert_eq!(
         unsafe { pn_hal_dev_exts(bad.as_ptr().cast(), 1) },
         PnHalDevExts::default()
-    );
-}
-
-#[test]
-fn the_switch_decides_over_the_drivers_default() {
-    for driver_default in [false, true] {
-        assert_eq!(pn_hal_present_queue(1, 1, driver_default), 1);
-        assert_eq!(pn_hal_present_queue(1, 0, driver_default), PN_HAL_NO_QUEUE);
-    }
-    assert_eq!(pn_hal_present_queue(1, -1, true), 1);
-    assert_eq!(pn_hal_present_queue(1, -1, false), PN_HAL_NO_QUEUE);
-    assert_eq!(
-        pn_hal_present_queue(PN_HAL_NO_QUEUE, 1, true),
-        PN_HAL_NO_QUEUE,
-        "a driver without such a family"
-    );
-}
-
-#[test]
-fn only_a_family_without_commands_takes_the_presents() {
-    // Turnip with sparse binding, and without it
-    assert_eq!(present_family([0xF, 0x8]), Some(1));
-    assert_eq!(present_family([0x7]), None);
-    assert_eq!(
-        present_family([0xF, 0xC, 0xE, 0x0]),
-        None,
-        "transfer or compute runs commands, and a family with nothing is none"
-    );
-    let f = families(&[0xF, 0x8]);
-    // SAFETY: two 24-byte structures.
-    assert_eq!(unsafe { pn_hal_present_family(f.as_ptr().cast(), 2) }, 1);
-    // SAFETY: as above, one of them.
-    assert_eq!(
-        unsafe { pn_hal_present_family(f.as_ptr().cast(), 1) },
-        PN_HAL_NO_QUEUE
-    );
-    // SAFETY: null is allowed.
-    assert_eq!(
-        unsafe { pn_hal_present_family(std::ptr::null(), 3) },
-        PN_HAL_NO_QUEUE
     );
 }

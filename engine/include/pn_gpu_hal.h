@@ -586,8 +586,8 @@ typedef struct PnBackendDefaults {
      */
     bool compile_lock;
     /**
-     * `DM_VK_PRESENT_QUEUE`: frame generation presents on a queue of its own (`device_facts.rs` present_family). Turnip:
-     * Qualcomm's driver has such a queue family too, but nobody has presented on it yet.
+     * `DM_VK_PRESENT_QUEUE`: frame generation presents on a queue of its own (`present_queue.rs`). Turnip:
+     * Qualcomm's driver has a second queue too, but nobody has presented on it yet.
      */
     bool present_queue;
     /**
@@ -828,6 +828,11 @@ typedef struct PnAdpfPlan {
     int64_t target_ns;
     bool suppress_report;
 } PnAdpfPlan;
+
+/**
+ * `vkCreateDevice`; handles are pointers.
+ */
+typedef int32_t (*PnHalCreateDevice)(void*, const void*, const void*, void**);
 
 #ifdef __cplusplus
 extern "C" {
@@ -1132,23 +1137,6 @@ uint32_t pn_hal_queue_family(const void *props,
                              uint32_t n);
 
 /**
- * The family to make a present queue on, asked before the device is made: `family` when `DM_VK_PRESENT_QUEUE` is set
- * (`ask` 1) or left to the driver's default (`ask` negative), else [`PN_HAL_NO_QUEUE`].
- */
-uint32_t pn_hal_present_queue(uint32_t family,
-                              int32_t ask,
-                              bool driver_default);
-
-/**
- * C ABI of [`present_family`] over a `VkQueueFamilyProperties` array; [`PN_HAL_NO_QUEUE`] for none (also for null).
- *
- * # Safety
- * `props` must be null or point to `n` readable `VkQueueFamilyProperties`.
- */
-uint32_t pn_hal_present_family(const void *props,
-                               uint32_t n);
-
-/**
  * A list read with the two-call Vulkan idiom is whole only when both calls returned VK_SUCCESS (VK_INCOMPLETE: it
  * grew between them, an error: nothing to trust).
  */
@@ -1365,6 +1353,42 @@ struct PnAdpfPlan pn_hal_adpf_plan(int64_t shortest_period_ns,
                                    bool adpf_transport,
                                    int32_t explicit_span_pct,
                                    bool has_gpu_report);
+
+/**
+ * C ABI of [`pick`] over a `VkQueueFamilyProperties` array. The family goes to `family`, [`PN_HAL_NO_QUEUE`] for none
+ * (also for null), its queue's index to `index`.
+ *
+ * # Safety
+ * `props` must be null or point to `n` readable `VkQueueFamilyProperties`; `family` and `index` must be writable.
+ */
+void pn_hal_present_queue(const void *props,
+                          uint32_t n,
+                          uint32_t replay,
+                          uint32_t *family,
+                          uint32_t *index);
+
+/**
+ * Makes the device: `info` is a `VkDeviceCreateInfo` whose queues are filled in here, the replay's (queue 0 of family
+ * `replay`) and the one to present on (`family`, `index`: [`pn_hal_present_queue`]).
+ *
+ * The second one only when `DM_VK_PRESENT_QUEUE` is set (`ask` 1) or left to the driver's default (`ask` negative). No
+ * game may fail to start for it: a driver that refuses it makes the device without, and `refused` gets its error.
+ * `family` is [`PN_HAL_NO_QUEUE`] afterwards when there is no such queue. Returns the driver's result.
+ *
+ * # Safety
+ * `create` must be the instance's `vkCreateDevice` for `gpu`, `info` a valid `VkDeviceCreateInfo` but for its queues;
+ * `family`, `refused` and `device` must be writable, `family` readable.
+ */
+int32_t pn_hal_create_device(PnHalCreateDevice create,
+                             void *gpu,
+                             const void *info,
+                             uint32_t replay,
+                             uint32_t *family,
+                             uint32_t index,
+                             int32_t ask,
+                             bool driver_default,
+                             int32_t *refused,
+                             void **device);
 
 /**
  * Gives every command pool made from here on `push_storage.rs`'s callbacks, by replacing `vkCreateCommandPool` and

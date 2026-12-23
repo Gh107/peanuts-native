@@ -271,7 +271,7 @@ static int init_once(void) {
     uint32_t nq = 0; vk.vkGetPhysicalDeviceQueueFamilyProperties(V.pd, &nq, NULL);
     VkQueueFamilyProperties *qp = calloc(nq ? nq : 1, sizeof *qp); vk.vkGetPhysicalDeviceQueueFamilyProperties(V.pd, &nq, qp);
     V.qf = pn_hal_queue_family(qp, nq);
-    V.pqf = pn_hal_present_family(qp, nq);
+    pn_hal_present_queue(qp, nq, V.qf, &V.pqf, &V.pqi);
     { VkPhysicalDeviceFeatures pf; vk.vkGetPhysicalDeviceFeatures(V.pd, &pf); const VkPhysicalDeviceSparseProperties *sp = &V.props.sparseProperties;   // sparse residency: for sparse NVN
       VLOG("sparse: binding %d, residency buffer %d image2D %d image3D %d aliased %d, standard 2D block shape %d, non-resident strict %d, address space %llu MiB, sparse binding on queue family %u: %s; "
            "buffer / image granularity %llu",   // pools' textures (peanuts-docs/reference/nvn-objects.md "Sparse texture arrays made at their full size")
@@ -549,11 +549,10 @@ static int init_once(void) {
     V.minmax = f12.samplerFilterMinmax;   // (enabled with the rest of f12)
     V.bda = f12.bufferDeviceAddress; V.uab = f12.descriptorBindingSampledImageUpdateAfterBind && f12.descriptorBindingPartiallyBound && f12.runtimeDescriptorArray;
     V.placed = placed && fmp.memoryMapPlaced; V.placed_range = placed && fmp.memoryMapRangePlaced; V.unmap_reserve = placed && fmp.memoryUnmapReserve;
-    V.pqf = pn_hal_present_queue(V.pqf, DEV_LIVE(present_queue, -1), vka_hal_defaults()->present_queue);
-    VkDeviceQueueCreateInfo qci[2] = {{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, NULL, 0, V.qf, 1, &(float){1.f}}, {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, NULL, 0, V.pqf, 1, &(float){1.f}}};
-    VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f2, .queueCreateInfoCount = V.pqf == PN_HAL_NO_QUEUE ? 1 : 2, .pQueueCreateInfos = qci, .enabledExtensionCount = ndext, .ppEnabledExtensionNames = dext};
+    VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f2, .enabledExtensionCount = ndext, .ppEnabledExtensionNames = dext};
     void vka_kgsl_before(int has_ext), vka_kgsl_after(int has_hint); vka_kgsl_before(x_ph);   // the kernel contexts the device's queue gets (the KGSL floor below)
-    if ((r = vk.vkCreateDevice(V.pd, &dci, NULL, &V.dev))) { VRED("vkCreateDevice %d", r); return 0; }
+    r = pn_hal_create_device((PnHalCreateDevice)vk.vkCreateDevice, V.pd, &dci, V.qf, &V.pqf, V.pqi, DEV_LIVE(present_queue, -1), vka_hal_defaults()->present_queue, &V.pq_refused, (void **)&V.dev);
+    if (r) { VRED("vkCreateDevice %d", r); return 0; }
 #define D(f) vk.f = (PFN_##f)vk.vkGetDeviceProcAddr(V.dev, #f);
     VKA_DEVICE_FNS(D)
 #undef D
@@ -602,7 +601,7 @@ static int init_once(void) {
         VLOG("AHardwareBuffer guest memory alias: %s (%s; DM_VK_AHB_ALIAS=0: off)", V.fd_ahb ? "on" : "unavailable", why);
     }
     vk.vkGetDeviceQueue(V.dev, V.qf, 0, &V.q);
-    if (V.pqf != PN_HAL_NO_QUEUE) vk.vkGetDeviceQueue(V.dev, V.pqf, 0, &V.pq);
+    if (V.pqf != PN_HAL_NO_QUEUE) vk.vkGetDeviceQueue(V.dev, V.pqf, V.pqi, &V.pq);
     if (V.fd_ahb) {   // its memory type is not marked coherent: the GPU must see the CPU's bytes through the alias and the CPU the GPU's, else the shadow buffers stay
         int vka_fd_alias_gpu_ok(void); int g = vka_fd_alias_gpu_ok();
         if (g != 1) { V.fd_alias = V.fd_ahb = 0; VLOG("AHardwareBuffer guest memory alias: off again (the GPU probe %s)", g ? "could not run" : "found it not coherent"); }
@@ -2009,6 +2008,7 @@ void vka_kgsl_after(int has_hint) {
         for (unsigned id = 1; id < KG_IDS && g_kg_n < KG_CTX; id++)
             if ((g_kg_own[i][id / 8] >> (id % 8) & 1) && !(w >= 0 && (g_kg_was[w][id / 8] >> (id % 8) & 1))) { g_kg[g_kg_n].fd = g_kg_fd[i]; g_kg[g_kg_n].id = id; g_kg_n++; }
     }
+    if (V.pqf != PN_HAL_NO_QUEUE && g_kg_n > 1) g_kg_n--;   // the present queue's: made last, and the kernel gives the lowest free id. It runs nothing
     if (g_kg_n) {   // the level form the kernel takes: 2-100 % with GMU DCVS, else -EINVAL and only 1 (highest)
         int r = kg_set(g_kg[0].fd, g_kg[0].id, 1, 50); g_kg_host = r == -EINVAL; kg_set(g_kg[0].fd, g_kg[0].id, 0, 0);
     }

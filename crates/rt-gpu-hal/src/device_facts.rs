@@ -11,9 +11,7 @@ use core::ffi::{CStr, c_void};
 pub const PN_HAL_NO_QUEUE: u32 = u32::MAX;
 const QUEUE_GRAPHICS: u32 = 0x1;
 const QUEUE_COMPUTE: u32 = 0x2;
-const QUEUE_TRANSFER: u32 = 0x4;
-const QUEUE_SPARSE: u32 = 0x8;
-/// `sizeof(VkQueueFamilyProperties)`: queueFlags first.
+/// `sizeof(VkQueueFamilyProperties)`: queueFlags first, then queueCount.
 const QUEUE_PROPS_SIZE: usize = 24;
 /// `sizeof(VkExtensionProperties)`: the name (256 chars), then specVersion.
 const EXT_PROPS_SIZE: usize = 260;
@@ -29,17 +27,21 @@ pub fn queue_family(flags: impl IntoIterator<Item = u32>) -> Option<u32> {
         .map(|i| i as u32)
 }
 
-/// The `queueFlags` of each family.
+/// The `queueFlags` and `queueCount` of each family.
 ///
 /// # Safety
 /// `props` must point to `n` readable `VkQueueFamilyProperties`, for as long as the iterator lives.
-unsafe fn family_flags(props: *const c_void, n: u32) -> impl Iterator<Item = u32> {
+pub(crate) unsafe fn family_props(
+    props: *const c_void,
+    n: u32,
+) -> impl Iterator<Item = (u32, u32)> {
     let base = props.cast::<u8>();
-    // SAFETY: `n` structures of QUEUE_PROPS_SIZE bytes per contract; queueFlags is the first u32 of each.
+    // SAFETY: `n` structures of QUEUE_PROPS_SIZE bytes per contract; these are the first two u32 of each.
     (0..n as usize).map(move |i| unsafe {
         base.add(i * QUEUE_PROPS_SIZE)
-            .cast::<u32>()
+            .cast::<[u32; 2]>()
             .read_unaligned()
+            .into()
     })
 }
 
@@ -53,47 +55,7 @@ pub unsafe extern "C" fn pn_hal_queue_family(props: *const c_void, n: u32) -> u3
         return PN_HAL_NO_QUEUE;
     }
     // SAFETY: as the caller's.
-    queue_family(unsafe { family_flags(props, n) }).unwrap_or(PN_HAL_NO_QUEUE)
-}
-
-/// The first family that runs no commands: sparse binding and nothing else. Turnip has one where the kernel binds sparse
-/// memory, and takes presents on it. Qualcomm's driver has one too, not tried yet.
-///
-/// Generated frames are presented there. Android's `queueBuffer` hands an image over and then waits until the one before
-/// it is done on the GPU ("Throttling EGL Production", Vulkan windows too): with generated frames that is their whole
-/// GPU work, and on the replay's queue nobody could submit meanwhile. On a queue of its own the wait holds up nobody. A
-/// second queue that shares the replay's kernel context would not do: Turnip's fence for a present holds the last work
-/// of its queue as well, so the image would be done only with the next game frame.
-pub fn present_family(flags: impl IntoIterator<Item = u32>) -> Option<u32> {
-    let commands = QUEUE_GRAPHICS | QUEUE_COMPUTE | QUEUE_TRANSFER;
-    flags
-        .into_iter()
-        .position(|f| f & commands == 0 && f & QUEUE_SPARSE != 0)
-        .map(|i| i as u32)
-}
-
-/// The family to make a present queue on, asked before the device is made: `family` when `DM_VK_PRESENT_QUEUE` is set
-/// (`ask` 1) or left to the driver's default (`ask` negative), else [`PN_HAL_NO_QUEUE`].
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_present_queue(family: u32, ask: i32, driver_default: bool) -> u32 {
-    if ask > 0 || (ask < 0 && driver_default) {
-        family
-    } else {
-        PN_HAL_NO_QUEUE
-    }
-}
-
-/// C ABI of [`present_family`] over a `VkQueueFamilyProperties` array; [`PN_HAL_NO_QUEUE`] for none (also for null).
-///
-/// # Safety
-/// `props` must be null or point to `n` readable `VkQueueFamilyProperties`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hal_present_family(props: *const c_void, n: u32) -> u32 {
-    if props.is_null() {
-        return PN_HAL_NO_QUEUE;
-    }
-    // SAFETY: as the caller's.
-    present_family(unsafe { family_flags(props, n) }).unwrap_or(PN_HAL_NO_QUEUE)
+    queue_family(unsafe { family_props(props, n) }.map(|f| f.0)).unwrap_or(PN_HAL_NO_QUEUE)
 }
 
 /// A list read with the two-call Vulkan idiom is whole only when both calls returned VK_SUCCESS (VK_INCOMPLETE: it

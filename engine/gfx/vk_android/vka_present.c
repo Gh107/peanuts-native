@@ -776,9 +776,9 @@ static void ovl_draw(VkCommandBuffer cb, unsigned k, uint32_t idx) {
 }
 
 static VkBool32 g_pq_ok;   // the surface takes presents from V.pq too
-static void swap_idle(void) {   // nothing uses the swapchain's images or semaphores any more
-    if (vka_queue_idle() && V.pq) vk.vkQueueWaitIdle(V.pq);
-}
+static int g_pq_sc;   // this swapchain was made for them: one for frame generation. Images both families use may cost a driver its compression
+static int pq_wanted(void) { return g_pq_ok && nxhost_framegen_enabled() && PRES_LIVE_BOOL(present_queue, 1); }
+static void swap_idle(void) { if (vka_queue_idle() && V.pq) vk.vkQueueWaitIdle(V.pq); }   // nothing uses the swapchain's images or semaphores any more
 static void swap_destroy(int surface_too) {
     if (!V.dev) return;
     swap_idle();
@@ -843,9 +843,10 @@ static int swap_create(void) {
         VLOG("present: DM_VK_MAILBOX %s (mr=%d); using FIFO",
              mr == VK_SUCCESS || mr == VK_INCOMPLETE ? "unsupported" : "query failed", mr);
     VkSwapchainKHR old = g_swap;
+    g_pq_sc = pq_wanted();
     VkSwapchainCreateInfoKHR ci = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = g_surf, .minImageCount = n, .imageFormat = pick.format, .imageColorSpace = pick.colorSpace,
-        .imageExtent = ext, .imageArrayLayers = 1, .imageUsage = usage, .imageSharingMode = V.pq ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE,
-        .queueFamilyIndexCount = V.pq ? 2 : 0, .pQueueFamilyIndices = (const uint32_t[]){V.qf, V.pqf},
+        .imageExtent = ext, .imageArrayLayers = 1, .imageUsage = usage, .imageSharingMode = g_pq_sc && V.pqf != V.qf ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE,
+        .queueFamilyIndexCount = g_pq_sc && V.pqf != V.qf ? 2 : 0, .pQueueFamilyIndices = (const uint32_t[]){V.qf, V.pqf},
         .preTransform = pre, .compositeAlpha = ca, .presentMode = mode, .clipped = VK_TRUE, .oldSwapchain = old};
     if (old) { swap_idle(); }
     VkSwapchainKHR sw; r = vk.vkCreateSwapchainKHR(V.dev, &ci, NULL, &sw);
@@ -872,7 +873,7 @@ static int swap_create(void) {
     g_refresh_n = 0;
     VLOG("swapchain %ux%u, %u images, format %d, %s, transform %#x (surface %#x%s), refresh %.2f Hz%s%s", ext.width, ext.height, g_nimg, pick.format, g_swap_mailbox ? "MAILBOX" : "FIFO", pre, caps.currentTransform,
          rot_rotates(pre) ? ": pre-rotated" : rot_rotates(caps.currentTransform) ? ": the compositor rotates" : "", g_refresh_ns ? 1e9 / g_refresh_ns : 0.0,
-         V.display_timing && !g_swap_mailbox ? ", display timing" : "", g_pq_ok ? ", a queue for presents alone (DM_VK_PRESENT_QUEUE)" : "");
+         V.display_timing && !g_swap_mailbox ? ", display timing" : "", g_pq_sc ? ", a queue for presents alone (DM_VK_PRESENT_QUEUE)" : "");
     return 1;
 }
 static void window_take(void) {   // g_pmu held
@@ -1018,6 +1019,7 @@ static int local_play(void) {
 static int present_one(const pq_item *it) {
     if (!g_surf || vka_hung()) return 0;
     { static int rw = -1; int w = rot_wanted(); if (rw >= 0 && w != rw) { VLOG("DM_VK_PRETRANSFORM=%d: new swapchain", w); g_recreate = 1; } rw = w; }
+    if (g_fg_on && !g_pq_sc && pq_wanted()) g_recreate = 1;   // frame generation switched on in game
     if (!g_swap || g_recreate) { if (g_swap) { swap_destroy(0); } if (!swap_create()) return 0; }
     vka_img *im = it->src ? vka_tex_ref(it->src) : vka_tex_acquire(it->t.serial);
     if (!im && !it->src && it->pin) im = vka_tex_ref(it->pin);   // it->pin (DM_VK_PRESENT_BY_STORAGE) only when the serial has no image here either
@@ -1231,8 +1233,7 @@ static int present_one(const pq_item *it) {
     void vka_qhold_add(int k, uint64_t ns); uint64_t th0 = now_ns();
     r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, g_fr[k].fence);
     uint64_t th1 = now_ns();
-    // DM_VK_PRESENT_QUEUE (live, on with Turnip): vkQueuePresentKHR waits in Android for the generated image before this one, so it goes to a queue of its own and the replay's is free
-    int own = g_fg_on && g_pq_ok && PRES_LIVE_BOOL(present_queue, 1);
+    int own = g_fg_on && g_pq_sc && PRES_LIVE_BOOL(present_queue, 1);   // DM_VK_PRESENT_QUEUE: vkQueuePresentKHR waits in Android for the generated image before this one; on a queue of its own the replay's is free
     if (own) pthread_mutex_unlock(&V.qmu);
     VkResult pr = r;
     if (!r) {
@@ -1284,10 +1285,9 @@ static int present_one(const pq_item *it) {
         if (trace) VLOG("present trace return id=%u at=%llu result=%d locked=%llu own=%d", pt.presentID, (unsigned long long)now_ns(), pr, (unsigned long long)((own ? th1 : now_ns()) - th0), own);
     }
     vka_qhold_add(0, th1 - th0);
-    if (!own) {
-        vka_qhold_add(1, now_ns() - th1);
+    vka_qhold_add(own ? 3 : 1, now_ns() - th1);
+    if (!own)
         pthread_mutex_unlock(&V.qmu);
-    }
     g_fr[k].held = im;
     g_fr[k].submitted = !r;   // a failed submission leaves the fence reset: nothing would ever signal it, and the wait for slot k would not end
     if (!r && it->ticket && PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_queued(it->ticket, now_ns()), (void)0);
@@ -1356,6 +1356,7 @@ static void *present_main(void *arg) {
 }
 void vka_present_init(void) {
     pthread_t th;
+    if (V.pq_refused) VRED("vkCreateDevice with a queue for presents alone: %d; made without it", V.pq_refused);
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     if (vka_rt_cfg()) PN_SCHED(pn_sched_latency_start(vka_rt_cfg()->present.latency, now_ns()), (void)0);
 #endif

@@ -102,8 +102,8 @@ pub struct PnBackendDefaults {
     /// Every call into the driver's shader compiler, on every thread, one at a time (rt-pso `turn.rs`). `DM_VK_PSO_SLOTS`
     /// of 2 or more turns it off.
     pub compile_lock: bool,
-    /// `DM_VK_PRESENT_QUEUE`: frame generation presents on a queue of its own (`device_facts.rs` present_family). Turnip:
-    /// Qualcomm's driver has such a queue family too, but nobody has presented on it yet.
+    /// `DM_VK_PRESENT_QUEUE`: frame generation presents on a queue of its own (`present_queue.rs`). Turnip:
+    /// Qualcomm's driver has a second queue too, but nobody has presented on it yet.
     pub present_queue: bool,
     // Other replay files (present, textures, FSR 3)
     /// `DM_VK_PRESENT_GATE_WAIT` default in milliseconds.
