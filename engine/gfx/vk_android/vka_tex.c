@@ -48,15 +48,7 @@ __attribute__((weak)) int dm_movie_playing(void) { return 0; }
 uint64_t vka_frame(void);
 
 // ---------- Formats ----------
-static VkFormatFeatureFlags feats(VkFormat f) {
-    static struct { VkFormat f; VkFormatFeatureFlags ff; } cache[128]; static int n; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-    pthread_mutex_lock(&mu);
-    for (int i = 0; i < n; i++) if (cache[i].f == f) { VkFormatFeatureFlags ff = cache[i].ff; pthread_mutex_unlock(&mu); return ff; }
-    VkFormatProperties p; vk.vkGetPhysicalDeviceFormatProperties(V.pd, f, &p);
-    if (n < 128) cache[n++].f = f, cache[n - 1].ff = p.optimalTilingFeatures;
-    pthread_mutex_unlock(&mu);
-    return p.optimalTilingFeatures;
-}
+static VkFormatFeatureFlags feats(VkFormat f) { return pn_vkb_tex_image_features(f); }
 static inline int tex_epoch_default(uint32_t gate_id) {
     return vka_rt_cfg() ? vka_rt_epoch_active(gate_id) : 1;
 }
@@ -111,46 +103,6 @@ static inline const char *tex_temp_dir_or(const char *fallback) { return fallbac
 static inline int tex_sparse_plain_all_on(void) {
     int32_t v = TEX_CFG_I32(tex.sparse_plain_all, -1);
     return v >= 0 ? (v != 0) : sparse_plain_all_default(DM_GAME_SPARSE_PLAIN_ALL);
-}
-static int fmt_of_slow(int nf, vka_fmt *o);
-// By NVN format, answered once (the draws ask for every target and texture view: ~3% of the replay thread in format lookups and the feature cache's lock)
-int vka_fmt_of(int nf, vka_fmt *o) {
-    if (vka_bcn_is_nvn(nf)) {
-        static _Atomic uint8_t bcn_st[2][16];
-        static vka_fmt bcn_memo[2][16];
-        int fb = (vka_hal_bcn_needs_fallback(nf) || ((vka_hal_quirks() & PN_QUIRK_NO_NATIVE_BCN) && !vka_hal_bcn_native())) ? 1 : 0;
-        int idx = nf - 0x41;
-        int k = atomic_load_explicit(&bcn_st[fb][idx], memory_order_acquire);
-        if (k == 1) { *o = bcn_memo[fb][idx]; return 1; }
-        if (k == 2) return 0;
-        vka_fmt f; int ok = fmt_of_slow(nf, &f);
-        if (ok) { bcn_memo[fb][idx] = f; *o = f; }
-        atomic_store_explicit(&bcn_st[fb][idx], ok ? 1 : 2, memory_order_release);
-        return ok;
-    }
-    static _Atomic uint8_t st[512]; static vka_fmt memo[512];   // st: 0 unknown, 1 has a format (memo), 2 none
-    if (nf >= 0 && nf < 512) {
-        int k = atomic_load_explicit(&st[nf], memory_order_acquire);
-        if (k == 1) { *o = memo[nf]; return 1; }
-        if (k == 2) return 0;
-        vka_fmt f; int ok = fmt_of_slow(nf, &f);
-        if (ok) { memo[nf] = f; *o = f; }
-        atomic_store_explicit(&st[nf], ok ? 1 : 2, memory_order_release);
-        return ok;
-    }
-    return fmt_of_slow(nf, o);
-}
-static uint32_t fmt_feats(void *ctx, int32_t f) { (void)ctx; return (uint32_t)feats((VkFormat)f); }
-static int fmt_of_slow(int nf, vka_fmt *o) {
-    int bcn_fb_need = vka_hal_bcn_needs_fallback(nf) || ((vka_hal_quirks() & PN_QUIRK_NO_NATIVE_BCN) && !vka_hal_bcn_native());
-    PnFormatPlan p;
-    if (!pn_tex_format_plan(nf, bcn_fb_need, fmt_feats, NULL, &p)) {
-        static uint64_t logged[4]; unsigned b = (unsigned)nf & 255;
-        if (!(__atomic_fetch_or(&logged[b >> 6], 1ull << (b & 63), __ATOMIC_RELAXED) >> (b & 63) & 1)) VRED("NVN format %#x has no Vulkan format on this device (VkFormat %d)", nf, p.vk);
-        return 0;
-    }
-    *o = (vka_fmt){(VkFormat)p.vk, (VkFormat)p.view, p.kind, p.srgb, p.bpb, p.bw, p.bh};
-    return 1;
 }
 static VkImageAspectFlags aspect_of(int kind) { return kind == 3 ? VK_IMAGE_ASPECT_DEPTH_BIT : kind == 4 ? VK_IMAGE_ASPECT_STENCIL_BIT : kind == 5 ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_COLOR_BIT; }
 static int compressed(const vka_fmt *f) { return f->bw > 1 || f->bh > 1; }
@@ -4134,15 +4086,13 @@ void gpb_tex_write_region(const tex_t *t, unsigned level, unsigned layer0, const
 static void tex_log(const char *line) { VLOG("%s", line); }
 static void tex_red(const char *line) { VRED("%s", line); }
 static int tex_red_repeat(void) { return vka_red_repeat(); }
-static uint32_t tex_features(int32_t f) { return feats((VkFormat)f); }
-_Static_assert(sizeof(PnVkbTexFormat) == sizeof(vka_fmt) && offsetof(PnVkbTexFormat, bytes) == offsetof(vka_fmt, bpb), "PnVkbTexFormat is vka_fmt");
+static int tex_bcn_fallback(int nf) { return vka_hal_bcn_needs_fallback(nf) || ((vka_hal_quirks() & PN_QUIRK_NO_NATIVE_BCN) && !vka_hal_bcn_native()); }
 void vka_mem_describe(uint64_t addr, char *out, size_t n);
 void vka_tex_init(void) {   // vka_dev.c, at the end of the device's setup
     static const PnVkbTexHost host = {
         .log = tex_log, .red = tex_red, .red_repeat = tex_red_repeat, .frame = vka_frame, .after = vka_after, .retire_fence = vka_retire_fence, .barrier = (void (*)(void *, const char *, int))vka_barrier_at,
         .memory_type = vka_mem_type, .gpu_run = (uint64_t (*)(uint64_t, uint64_t, uint64_t *, uint64_t *))vka_gpu_addr_run, .segments = (const uint32_t *)&vka_seg_gen,
-        .describe_memory = vka_mem_describe, .gpu_writes = vka_tex_gw_opaque, .image_features = tex_features, .buffer_texture = vka_tex_id_buffer,
-        .format = (int (*)(int, PnVkbTexFormat *))vka_fmt_of,
+        .describe_memory = vka_mem_describe, .gpu_writes = vka_tex_gw_opaque, .bcn_fallback = tex_bcn_fallback, .buffer_texture = vka_tex_id_buffer,
     };
     const VkPhysicalDeviceLimits *l = &V.props.limits;
 #define FN(f) (PnVkbFn)vk.f
@@ -4159,7 +4109,7 @@ void vka_tex_init(void) {   // vka_dev.c, at the end of the device's setup
         },
     };
 #undef FN
-    if (!pn_vkb_tex_init(&host, &dev)) VRED("textures: a Vulkan function is missing: no samplers and no buffer textures");
+    if (!pn_vkb_tex_init(&host, &dev)) VRED("textures: a Vulkan function is missing: no formats, no samplers and no buffer textures");
     g_sver = (const _Atomic uint32_t *)pn_vkb_samp_versions();
     vka_rs_init();
 }
@@ -4888,15 +4838,6 @@ int vka_tex_id_texel(int id, VkFormat *vk) {
 // bytes they take and the format they are read in. want: the numeric class the shader declares (0 float, 1 uint, 2 sint; a texture of another class of the same texel size is read
 // through its class twin, as a texture's view is). 0 when the ID is no buffer texture (a 1D or 2D texture there reads as unbound), the format has no texel buffer use, or it is not
 // whole texels of guest memory
-static VkFormatFeatureFlags buf_feats(VkFormat f) {   // PEANUTS: texel buffer use of a format (cached)
-    static struct { VkFormat f; VkFormatFeatureFlags ff; } cache[64]; static int n; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-    pthread_mutex_lock(&mu);
-    for (int i = 0; i < n; i++) if (cache[i].f == f) { VkFormatFeatureFlags ff = cache[i].ff; pthread_mutex_unlock(&mu); return ff; }
-    VkFormatProperties p; vk.vkGetPhysicalDeviceFormatProperties(V.pd, f, &p);
-    if (n < 64) cache[n++].f = f, cache[n - 1].ff = p.bufferFeatures;
-    pthread_mutex_unlock(&mu);
-    return p.bufferFeatures;
-}
 int vka_tex_id_tbuf(int id, int want, int storage, uint64_t *addr, uint64_t *bytes, VkFormat *fmt, uint32_t *texel) {
     int ok = 0;
     pthread_mutex_lock(&g_tmu);
@@ -4907,7 +4848,7 @@ int vka_tex_id_tbuf(int id, int want, int storage, uint64_t *addr, uint64_t *byt
             int have = f.kind == 1 ? 1 : f.kind == 2 ? 2 : 0; VkFormat vf = f.vk;
             if (want != have) vf = class_twin(f.vk, want);
             uint64_t n = (uint64_t)e->t.d.width * f.bpb; if (e->t.L.size && n > e->t.L.size) n = e->t.L.size / f.bpb * f.bpb;
-            if (vf != VK_FORMAT_UNDEFINED && n && (buf_feats(vf) & (storage ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT : VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT))) {
+            if (vf != VK_FORMAT_UNDEFINED && n && (pn_vkb_tex_buffer_features(vf) & (storage ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT : VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT))) {
                 *addr = (uint64_t)(uintptr_t)e->t.mem; *bytes = n; *fmt = vf; *texel = f.bpb; ok = 1; }
         }
     }

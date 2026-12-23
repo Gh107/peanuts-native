@@ -17,8 +17,9 @@
 //! have to go back to the memory); it reads and writes nothing (logged).
 
 use super::vk::*;
-use super::{PnVkbTexFormat, Tex, lock, tex};
+use super::{Tex, lock, tex};
 use crate::diag::cfmt::Hex;
+use rt_texture::format::PnFormatPlan;
 use rt_texture::tbuf::{Extent, Kept, PN_TEX_TBUF_ROW, Shape, extent, rows, shape};
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr::{from_ref, null};
@@ -28,18 +29,18 @@ use std::sync::atomic::{
 };
 use std::sync::{LazyLock, Mutex};
 
-/// A buffer texture as the game registered it. A texel buffer has no sRGB decode: it is read in `f.format`.
+/// A buffer texture as the game registered it. A texel buffer has no sRGB decode: it is read in `f.vk`.
 #[derive(Default)]
 struct BufferTexture {
     addr: u64,
     elems: u32,
     nvn_format: i32,
-    f: PnVkbTexFormat,
+    f: PnFormatPlan,
 }
 
 impl BufferTexture {
     fn size(&self) -> u64 {
-        u64::from(self.elems) * u64::from(self.f.bytes)
+        u64::from(self.elems) * u64::from(self.f.bpb)
     }
 }
 
@@ -128,15 +129,16 @@ fn mode(t: &Tex) -> i32 {
 fn texture(t: &Tex, id: i32, b: &mut BufferTexture) -> bool {
     static ODD: AtomicI32 = AtomicI32::new(0);
     // SAFETY: the host writes what it is given room for.
-    let known = unsafe {
-        (t.host.buffer_texture)(id, &mut b.addr, &mut b.elems, &mut b.nvn_format) != 0
-            && b.elems != 0
-            && (t.host.format)(b.nvn_format, &mut b.f) != 0
-    };
-    if !known {
+    let known =
+        unsafe { (t.host.buffer_texture)(id, &mut b.addr, &mut b.elems, &mut b.nvn_format) != 0 };
+    if !known || b.elems == 0 {
         return false;
     }
-    if (b.f.block_w, b.f.block_h) != (1, 1) || b.f.kind >= 3 || b.f.bytes == 0 {
+    let Some(f) = t.format(b.nvn_format) else {
+        return false;
+    };
+    b.f = f;
+    if (b.f.bw, b.f.bh) != (1, 1) || b.f.kind >= 3 || b.f.bpb == 0 {
         t.red_once(&ODD, || {
             format!(
                 "buffer texture of NVN format {}: not a plain colour format, not bound",
@@ -204,7 +206,7 @@ pub extern "C" fn pn_vkb_tbuf_view(id: c_int, writes: bool) -> u64 {
             )
         });
     }
-    let range = u64::from(b.elems.min(max)) * u64::from(b.f.bytes);
+    let range = u64::from(b.elems.min(max)) * u64::from(b.f.bpb);
     let Some((buffer, offset)) = placed(t, &b, range) else {
         not_placed(t, id, &b, "texel buffer");
         return 0;
@@ -220,19 +222,16 @@ pub extern "C" fn pn_vkb_tbuf_view(id: c_int, writes: bool) -> u64 {
         });
         return 0;
     }
-    let mut can = FormatProperties::default();
-    // SAFETY: a query of this device.
-    unsafe { (t.vk.format_properties)(t.dev.physical, b.f.format, &mut can) };
     let need = if writes {
         FEATURE_STORAGE_TEXEL_BUFFER
     } else {
         FEATURE_UNIFORM_TEXEL_BUFFER
     };
-    if can.buffer & need == 0 {
+    if t.buffer_features(b.f.vk) & need == 0 {
         t.red(&NO_USE, 8, || {
             format!(
                 "buffer texture ID {id}: VkFormat {} is not a {} texel buffer format on this device: not bound",
-                b.f.format,
+                b.f.vk,
                 if writes { "storage" } else { "uniform" }
             )
         });
@@ -257,7 +256,7 @@ pub extern "C" fn pn_vkb_tbuf_view(id: c_int, writes: bool) -> u64 {
         buffer,
         offset,
         range,
-        format: b.f.format,
+        format: b.f.vk,
     };
     if let Some((view, last)) = kept.views.find(&key) {
         *last = now;
@@ -265,7 +264,7 @@ pub extern "C" fn pn_vkb_tbuf_view(id: c_int, writes: bool) -> u64 {
     }
     let info = BufferViewInfo {
         buffer,
-        format: b.f.format,
+        format: b.f.vk,
         offset,
         range,
         ..Default::default()
@@ -278,7 +277,7 @@ pub extern "C" fn pn_vkb_tbuf_view(id: c_int, writes: bool) -> u64 {
             if FIRST.fetch_add(1, Relaxed) == 0 {
                 t.log(format!(
                     "buffer textures: bound as texel buffers over guest memory (first: texture ID {id}, {} elements, VkFormat {})",
-                    b.elems, b.f.format
+                    b.elems, b.f.vk
                 ));
             }
             view
@@ -288,7 +287,7 @@ pub extern "C" fn pn_vkb_tbuf_view(id: c_int, writes: bool) -> u64 {
             t.red(&FAILED, 8, || {
                 format!(
                     "buffer texture ID {id}: vkCreateBufferView (VkFormat {}, {range} bytes) failed ({r}): not bound",
-                    b.f.format
+                    b.f.vk
                 )
             });
             0
@@ -332,13 +331,13 @@ fn make_parts(
     height: u32,
 ) -> Result<(), i32> {
     let rows = shape == Shape::Rows;
-    let formats = [b.f.format, b.f.view];
+    let formats = [b.f.vk, b.f.view];
     let list = FormatListInfo {
         count: 2,
         formats: formats.as_ptr(),
         ..Default::default()
     };
-    let twin = b.f.format != b.f.view;
+    let twin = b.f.vk != b.f.view;
     let listed = twin && t.live().is_none_or(|l| l.ubwc.load(Relaxed));
     let info = ImageInfo {
         next: if listed {
@@ -348,7 +347,7 @@ fn make_parts(
         },
         flags: if twin { IMAGE_MUTABLE_FORMAT } else { 0 },
         image_type: rows.into(),
-        format: b.f.format,
+        format: b.f.vk,
         extent: [x.width, height, 1],
         levels: 1,
         layers: 1,
@@ -428,7 +427,7 @@ fn make_image(t: &Tex, id: i32, b: &BufferTexture, shape: Shape) -> Option<Image
             format!(
                 "buffer texture ID {id} ({} elements, VkFormat {}): its {} image {width}x{height} could not be made ({r}): not bound",
                 b.elems,
-                b.f.format,
+                b.f.vk,
                 if shape == Shape::Rows { "2D" } else { "1D" }
             )
         });
@@ -508,19 +507,19 @@ pub unsafe extern "C" fn pn_vkb_tbuf_refresh(id: c_int, dim: u8, cmd: *mut c_voi
     } else {
         x.width
     };
-    let Some((buffer, offset)) = placed(t, &b, u64::from(elems) * u64::from(b.f.bytes)) else {
+    let Some((buffer, offset)) = placed(t, &b, u64::from(elems) * u64::from(b.f.bpb)) else {
         drop(kept);
         not_placed(t, id, &b, "sampled image");
         return;
     };
-    if offset % u64::from(b.f.bytes) != 0 {
+    if offset % u64::from(b.f.bpb) != 0 {
         drop(kept);
         t.red(&UNALIGNED, 8, || {
             format!(
                 "buffer texture ID {id} at {}: offset {} in its segment is not a multiple of its texel size ({}): not copied into its image",
                 Hex(b.addr),
                 Hex(offset),
-                b.f.bytes
+                b.f.bpb
             )
         });
         return;
@@ -572,7 +571,7 @@ pub unsafe extern "C" fn pn_vkb_tbuf_refresh(id: c_int, dim: u8, cmd: *mut c_voi
             n = 1;
         }
         Shape::Rows => {
-            for r in rows(b.elems, offset, b.f.bytes.into()) {
+            for r in rows(b.elems, offset, b.f.bpb.into()) {
                 let size = [r.width, r.height];
                 regions[n] = region(r.offset, size, r.y, [r.width, r.height, 1]);
                 n += 1;
@@ -603,7 +602,7 @@ pub unsafe extern "C" fn pn_vkb_tbuf_refresh(id: c_int, dim: u8, cmd: *mut c_voi
                 "1D"
             },
             b.elems,
-            b.f.format
+            b.f.vk
         ));
     }
 }

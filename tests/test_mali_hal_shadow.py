@@ -182,7 +182,6 @@ class TestMaliHalShadow(unittest.TestCase):
         tex_src = (VKA_DIR / "vka_tex.c").read_text(encoding="utf-8")
         for sym in (
             "vka_bcn_is_nvn(",
-            "pn_tex_format_plan(",
             "vka_bcn_fallback_decode(",
             "vka_hal_bcn_needs_fallback(",
             "vka_shadow_note_write(",

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::astc_spv;
 use crate::astc_state::{self, PnAstcDemotePlanIn, PnAstcDemotePreserve};
-use crate::format::{self, PnAstcDispatchIn, PnAstcDispatchPlan, PnFormatPlan};
+use crate::format::{self, PnAstcDispatchIn, PnAstcDispatchPlan};
 use crate::gpu_writes::{GwKind, PnGwEntryView, PnGwReadCb, PnTexGw};
 use crate::hot_tbuf::{self, HotScanOutcome, HotTbufTracker};
 use crate::pool;
@@ -22,48 +22,6 @@ use crate::writeback::{
     PnTiledWbGroupPlan, PnTiledWbKindIn, PnTiledWbLevelIn, PnTiledWbLevelPlan, PnTiledWbPlanIn,
     PnTiledWbPlanOut,
 };
-
-/// A device's optimal-tiling `VkFormatFeatureFlags` for a VkFormat.
-pub type PnTexFeatsFn = Option<unsafe extern "C" fn(ctx: *mut c_void, vk_format: i32) -> u32>;
-
-/// NVN format `nvn_format`'s plan (`format::plan`) to `*out`: true when it has one. False with
-/// `out->vk` the VkFormat this device has no use for (the caller logs it), and false on a null
-/// pointer or a panic. `feats(ctx, vk)` answers the device's features for a VkFormat.
-///
-/// # Safety
-/// `out` is null or valid; `feats` may be called with `ctx` any number of times.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_format_plan(
-    nvn_format: i32,
-    bcn_fallback: bool,
-    feats: PnTexFeatsFn,
-    ctx: *mut c_void,
-    out: *mut PnFormatPlan,
-) -> bool {
-    // SAFETY: the caller passes null or a valid pointer.
-    let Some(out) = (unsafe { out.as_mut() }) else {
-        return false;
-    };
-    *out = PnFormatPlan::default();
-    let Some(feats) = feats else {
-        return false;
-    };
-    // SAFETY: the caller's callback, called with its own context.
-    let r = catch_unwind(AssertUnwindSafe(|| {
-        format::plan(nvn_format, bcn_fallback, |v| unsafe { feats(ctx, v) })
-    }));
-    match r {
-        Ok(Ok(p)) => {
-            *out = p;
-            true
-        }
-        Ok(Err(v)) => {
-            out.vk = v;
-            false
-        }
-        Err(_) => false,
-    }
-}
 
 /// The sRGB VkFormat viewing a UNORM one, itself when it has none (`format::srgb_twin`).
 #[unsafe(no_mangle)]

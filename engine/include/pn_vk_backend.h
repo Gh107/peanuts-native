@@ -1305,31 +1305,6 @@ typedef struct PnVkbLayoutDevice {
 } PnVkbLayoutDevice;
 
 /**
- * An NVN format on this device: `vka.h`'s `vka_fmt`.
- */
-typedef struct PnVkbTexFormat {
-    /**
-     * `VkFormat` an image is made in (an sRGB format's raw twin).
-     */
-    int32_t format;
-    /**
-     * `VkFormat` it is viewed in.
-     */
-    int32_t view;
-    /**
-     * `PnFormatPlan::kind`.
-     */
-    uint8_t kind;
-    uint8_t srgb;
-    /**
-     * Bytes, width and height of a texel block.
-     */
-    uint8_t bytes;
-    uint8_t block_w;
-    uint8_t block_h;
-} PnVkbTexFormat;
-
-/**
  * What the textures ask the replay for. No callback may be null; each is callable from any thread.
  */
 typedef struct PnVkbTexHost {
@@ -1382,17 +1357,13 @@ typedef struct PnVkbTexHost {
      */
     void (*gpu_writes)(uint64_t addr, uint64_t len);
     /**
-     * `VkFormatFeatureFlags` of an image in `format`.
+     * Whether `NVNformat` `format`, a BCn one, is decoded on the CPU here: the driver has none or takes it wrongly.
      */
-    uint32_t (*image_features)(int32_t format);
+    int (*bcn_fallback)(int nvn_format);
     /**
      * The buffer texture registered as `id`: where its elements are, how many and their `NVNformat`; 0 = there is none.
      */
     int (*buffer_texture)(int id, uint64_t *addr, uint32_t *elems, int *nvn_format);
-    /**
-     * What an `NVNformat` is on this device; 0 = nothing (logged once per format).
-     */
-    int (*format)(int nvn_format, struct PnVkbTexFormat *out);
 } PnVkbTexHost;
 
 /**
@@ -2002,6 +1973,26 @@ void pn_vkb_tbuf_refresh(int id,
 uint64_t pn_vkb_tbuf_image_view(int id,
                                 uint8_t dim,
                                 int32_t *format);
+
+/**
+ * What `NVNformat` `nvn` is on this device into `out`; 0 = nothing (logged once per format). Any thread.
+ *
+ * # Safety
+ *
+ * `out` is writable.
+ */
+int pn_vkb_tex_format(int nvn,
+                      PnFormatPlan *out);
+
+/**
+ * `VkFormatFeatureFlags` of optimally tiled images in `format`.
+ */
+uint32_t pn_vkb_tex_image_features(int32_t format);
+
+/**
+ * `VkFormatFeatureFlags` of texel buffers in `format`.
+ */
+uint32_t pn_vkb_tex_buffer_features(int32_t format);
 
 /**
  * The game registered sampler `id` (with its pool's base) with these parameters. Any thread.

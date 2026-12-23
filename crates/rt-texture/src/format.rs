@@ -114,13 +114,14 @@ pub enum PnTexDecode {
     GpuBcnToAstc = 2,
 }
 
-/// One NVN format's plan on this device (`vka_fmt` in C).
+/// What an NVN format is on this device (`vka_fmt` in C).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnFormatPlan {
-    /// The image's VkFormat.
+    /// The image's VkFormat (8-bit sRGB formats are stored as their UNORM twin: the present and copies move raw bytes, views
+    /// add the sRGB decode).
     pub vk: i32,
-    /// The view's VkFormat (the sRGB twin of `vk` for an sRGB format).
+    /// The VkFormat views and clears use (the sRGB twin of `vk` for an sRGB format).
     pub view: i32,
     /// 0 float / unorm / snorm, 1 uint, 2 sint, 3 depth, 4 stencil, 5 depth-stencil.
     pub kind: u8,

@@ -1,59 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The C ABI answers like the plan and safely on null pointers, and the checked-in header matches cbindgen.
+// The plan has the layout C reads it in, and the checked-in header matches cbindgen.
 
 use core::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use rt_texture::format::vk;
 use rt_texture::*;
-
-unsafe extern "C" fn all(_: *mut c_void, _: i32) -> u32 {
-    u32::MAX
-}
-
-unsafe extern "C" fn count(ctx: *mut c_void, _: i32) -> u32 {
-    unsafe { *(ctx as *mut u32) += 1 };
-    0
-}
-
-#[test]
-fn the_abi_answers_like_the_plan() {
-    let mut p = PnFormatPlan {
-        vk: 7,
-        ..Default::default()
-    };
-    assert!(unsafe { pn_tex_format_plan(0x4E, false, Some(all), core::ptr::null_mut(), &mut p) });
-    assert_eq!(p, plan(0x4E, false, |_| u32::MAX).unwrap());
-    let mut n = 0u32;
-    assert!(!unsafe {
-        pn_tex_format_plan(
-            0x25,
-            false,
-            Some(count),
-            (&mut n as *mut u32).cast(),
-            &mut p,
-        )
-    });
-    assert_eq!(
-        (p.vk, p.bpb),
-        (vk::R8G8B8A8_UNORM, 0),
-        "no plan: the format the device cannot use, nothing else"
-    );
-    assert!(n > 0);
-    assert!(!unsafe { pn_tex_format_plan(0x25, false, None, core::ptr::null_mut(), &mut p) });
-    assert_eq!(p, PnFormatPlan::default());
-    assert!(!unsafe {
-        pn_tex_format_plan(
-            0x25,
-            false,
-            Some(all),
-            core::ptr::null_mut(),
-            core::ptr::null_mut(),
-        )
-    });
-}
 
 #[test]
 fn the_plan_has_the_c_layout() {

@@ -204,8 +204,7 @@ fn find(t: &Tex, id: i32, format: i32) -> ViewSampler {
         id,
         format,
         t.dev.minmax,
-        // SAFETY: a plain query.
-        |f| unsafe { (t.host.image_features)(f) },
+        |f| t.image_features(f),
         |s| make(t, made, s),
     );
     let Some(found) = found else {

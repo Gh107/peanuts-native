@@ -220,35 +220,6 @@ typedef uint8_t PnBcnTargetFormat;
 #endif // __cplusplus
 
 /**
- * How the texels reach the image.
- */
-enum PnTexDecode
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : uint8_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-    /**
-     * The GPU reads the format itself.
-     */
-    PnTexDecode_Native = 0,
-    /**
-     * Block-compressed (BCn) blocks decoded on the CPU into an uncompressed format.
-     */
-    PnTexDecode_CpuBcn = 1,
-    /**
-     * Block-compressed (BCn) blocks transcoded on the GPU into ASTC 4x4.
-     */
-    PnTexDecode_GpuBcnToAstc = 2,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum PnTexDecode PnTexDecode;
-#else
-typedef uint8_t PnTexDecode;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
-
-/**
  * How a GPU-owned ASTC-transcoded image preserves its contents when demoted.
  */
 enum PnAstcDemotePreserve
@@ -358,6 +329,35 @@ typedef uint8_t PnTexRelistState;
 #endif // __cplusplus
 
 /**
+ * How the texels reach the image.
+ */
+enum PnTexDecode
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    /**
+     * The GPU reads the format itself.
+     */
+    PnTexDecode_Native = 0,
+    /**
+     * Block-compressed (BCn) blocks decoded on the CPU into an uncompressed format.
+     */
+    PnTexDecode_CpuBcn = 1,
+    /**
+     * Block-compressed (BCn) blocks transcoded on the GPU into ASTC 4x4.
+     */
+    PnTexDecode_GpuBcnToAstc = 2,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnTexDecode PnTexDecode;
+#else
+typedef uint8_t PnTexDecode;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
  * GPU-write ledger with lock-free atomic mirrors and caller-locked mutable state.
  */
 typedef struct PnTexGw PnTexGw;
@@ -418,40 +418,6 @@ typedef struct PnTiledLevel {
     uint32_t th;
     uint32_t td;
 } PnTiledLevel;
-
-/**
- * A device's optimal-tiling `VkFormatFeatureFlags` for a VkFormat.
- */
-typedef uint32_t (*PnTexFeatsFn)(void *ctx, int32_t vk_format);
-
-/**
- * One NVN format's plan on this device (`vka_fmt` in C).
- */
-typedef struct PnFormatPlan {
-    /**
-     * The image's VkFormat.
-     */
-    int32_t vk;
-    /**
-     * The view's VkFormat (the sRGB twin of `vk` for an sRGB format).
-     */
-    int32_t view;
-    /**
-     * 0 float / unorm / snorm, 1 uint, 2 sint, 3 depth, 4 stencil, 5 depth-stencil.
-     */
-    uint8_t kind;
-    /**
-     * Stored as UNORM, viewed and cleared as sRGB.
-     */
-    uint8_t srgb;
-    /**
-     * Bytes per block, block width and height (1 and 1 when uncompressed, also after a decode).
-     */
-    uint8_t bpb;
-    uint8_t bw;
-    uint8_t bh;
-    PnTexDecode decode;
-} PnFormatPlan;
 
 /**
  * Inputs for validating and planning a GPU BCn-to-ASTC 4x4 compute dispatch.
@@ -1089,6 +1055,36 @@ typedef uint64_t (*PnTexGwrEpochFn)(const void *owner, void *ctx);
 typedef int32_t (*PnTexHoldsFn)(size_t obj, uint64_t serial);
 
 /**
+ * What an NVN format is on this device (`vka_fmt` in C).
+ */
+typedef struct PnFormatPlan {
+    /**
+     * The image's VkFormat (8-bit sRGB formats are stored as their UNORM twin: the present and copies move raw bytes, views
+     * add the sRGB decode).
+     */
+    int32_t vk;
+    /**
+     * The VkFormat views and clears use (the sRGB twin of `vk` for an sRGB format).
+     */
+    int32_t view;
+    /**
+     * 0 float / unorm / snorm, 1 uint, 2 sint, 3 depth, 4 stencil, 5 depth-stencil.
+     */
+    uint8_t kind;
+    /**
+     * Stored as UNORM, viewed and cleared as sRGB.
+     */
+    uint8_t srgb;
+    /**
+     * Bytes per block, block width and height (1 and 1 when uncompressed, also after a decode).
+     */
+    uint8_t bpb;
+    uint8_t bw;
+    uint8_t bh;
+    PnTexDecode decode;
+} PnFormatPlan;
+
+/**
  * The cache's bookkeeping in an image, at its start; all zero in a new image. Written only by this crate.
  */
 typedef struct PnTexImgLink {
@@ -1221,20 +1217,6 @@ int32_t pn_tex_tiled_bands(struct PnTiledLevel l, uint32_t *rows, uint64_t *byte
  * reads.
  */
 uint64_t pn_tex_edge_hash(const uint8_t *ptr, size_t len);
-
-/**
- * NVN format `nvn_format`'s plan (`format::plan`) to `*out`: true when it has one. False with
- * `out->vk` the VkFormat this device has no use for (the caller logs it), and false on a null
- * pointer or a panic. `feats(ctx, vk)` answers the device's features for a VkFormat.
- *
- * # Safety
- * `out` is null or valid; `feats` may be called with `ctx` any number of times.
- */
-bool pn_tex_format_plan(int32_t nvn_format,
-                        bool bcn_fallback,
-                        PnTexFeatsFn feats,
-                        void *ctx,
-                        struct PnFormatPlan *out);
 
 /**
  * The sRGB VkFormat viewing a UNORM one, itself when it has none (`format::srgb_twin`).

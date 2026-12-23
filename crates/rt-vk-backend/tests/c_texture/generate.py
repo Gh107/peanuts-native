@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""Makes sums.txt: check sums of what the C of vka_tex.c and vka_tbuf.c made of the inputs of inputs.c (sampler IDs, buffer textures): every
+"""Makes sums.txt: check sums of what the C of vka_tex.c and vka_tbuf.c made of the inputs of inputs.c (formats, sampler IDs, buffer textures): every
 Vulkan call with its values and in its order, every answer and every log line.
 
 The C is cut out as it was in BASE, before this part moved to this crate, and built with the stand-ins of stubs.c. With --new the same inputs go
 through what is left of it today and the Rust it calls. Needs gcc or clang on x86_64 Linux (CC names another one), and git with BASE in its
-history but for --new.
+history but for --new. BASE_LIB is librt_host.a as BASE makes it: that C calls the Rust of its day.
 
-  generate.py             write sums.txt
-  generate.py --check     exit 1 if sums.txt is not what the C of BASE makes
-  generate.py --new LIB   exit 1 if today's C with LIB (librt_host.a) makes something else
+  generate.py BASE_LIB           write sums.txt
+  generate.py --check BASE_LIB   exit 1 if sums.txt is not what the C of BASE makes
+  generate.py --new LIB          exit 1 if today's C with today's librt_host.a makes something else
   --time                  instead: nanoseconds a call of what every draw asks for"""
 import os
 import runpy
@@ -32,10 +32,13 @@ def program(new: bool) -> str:
         if new:
             return (ROOT / VKA / path).read_text(encoding='utf-8')
         return subprocess.run(['git', 'show', f'{BASE}:{VKA}/{path}'], cwd=ROOT, capture_output=True, check=True).stdout.decode('utf-8')
+    header = read('vka.h')
     tex, end = read('vka_tex.c'), '    if (nw) vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL);\n    pthread_mutex_unlock(&g_tmu);'
     if new:
-        header = read('vka.h')
         parts = [
+            between(header, 'typedef PnFormatPlan vka_fmt;', "// An image's memory"),
+            between(tex, 'static VkFormatFeatureFlags feats(', 'static inline int tex_epoch_default('),
+            '#define buf_feats pn_vkb_tex_buffer_features\n',
             between(header, 'static inline VkBufferView vka_tbuf_view(', 'int vka_tex_id_pending(int id);'),
             between(header, 'static inline VkSampler vka_samp_id_rec(', 'int vka_tex_img_samp_rec('),
             'static const _Atomic uint32_t *g_sver;\nstatic void vka_rs_init(void) {}\n',
@@ -47,6 +50,10 @@ def program(new: bool) -> str:
     else:
         tbuf = read('vka_tbuf.c')
         parts = [
+            between(header, 'typedef struct {\n    VkFormat vk;', "// An image's memory"),
+            between(tex, 'static VkFormatFeatureFlags feats(', 'static inline int tex_epoch_default('),
+            between(tex, 'static int fmt_of_slow(int nf, vka_fmt *o);', 'static VkImageAspectFlags aspect_of('),
+            between(tex, 'static VkFormatFeatureFlags buf_feats(', 'int vka_tex_id_tbuf('),
             'static _Atomic uint32_t *g_sver;\nstatic void vka_tex_init(void) {}\n',
             between(tex, 'static samp_par *g_sreg;', 'static VkDescriptorSetLayout g_dsl;'),
             between(tex, 'typedef struct { samp_par p; VkSampler s; } samp_ent;', 'static VkImageView g_null_view;'),
@@ -73,15 +80,15 @@ def program(new: bool) -> str:
     ])
 
 
-def generate(lib: str | None, time: bool) -> str:
+def generate(lib: str, new: bool, time: bool) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         src, exe = Path(tmp) / 'texture.c', Path(tmp) / 'texture'
-        src.write_text(program(lib is not None), encoding='utf-8')
+        src.write_text(program(new), encoding='utf-8')
         if keep := os.environ.get('KEEP'):
-            Path(keep).write_text(program(lib is not None), encoding='utf-8')
+            Path(keep).write_text(program(new), encoding='utf-8')
         flags = ['-O2'] if time else ['-O1', '-fsanitize=address,undefined']
         subprocess.run([os.environ.get('CC', 'cc'), '-w', *flags, '-fno-strict-aliasing', '-ffunction-sections', '-Wl,--gc-sections', *(f'-I{ROOT / i}' for i in INCLUDES),
-                        str(src), *([lib] if lib else []), '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
+                        str(src), lib, '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
         # what is kept by the process on purpose is no leak
         env = {**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0'}
         return subprocess.run([str(exe), *(['time'] if time else [])], stdout=subprocess.PIPE, check=True, env=env).stdout.decode('utf-8')
@@ -89,11 +96,11 @@ def generate(lib: str | None, time: bool) -> str:
 
 def main() -> int:
     args, path = sys.argv[1:], HERE / 'sums.txt'
-    out = generate(args[args.index('--new') + 1] if '--new' in args else None, '--time' in args)
+    out = generate(next(a for a in args if not a.startswith('--')), '--new' in args, '--time' in args)
     if '--time' in args:
         print(out, end='')
         return 0
-    if not args:
+    if not {'--new', '--check'} & set(args):
         path.write_text(out, encoding='utf-8', newline='\n')
         return 0
     was, now = path.read_text(encoding='utf-8').split('\n'), out.split('\n')

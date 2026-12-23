@@ -286,9 +286,9 @@ When `evaluate_hal` runs:
 - `bcn_fallback = (effective_bcn_mask != PN_BCN_MASK_ALL)` (`0x7F`)
 - `vka_hal_bcn_needs_fallback(nvn_format)` delegates to `pn_hal_bcn_needs_fallback(mask, nvn_format)`, returning `true` only when `bcn_nvn_bit(nvn_format)` is non-zero and missing from `effective_bcn_mask`.
 
-### Rust software decoder (`crates/rt-texture/src/bcn.rs`) and `vka_tex.c` routing
+### Software decoder (`crates/rt-texture/src/bcn.rs`) and routing
 
-In `vka_tex.c`, format resolution caches `[2][16]` atomic entries (`bcn_st[fb][nf - 0x41]`, `bcn_memo`) keyed by whether `vka_hal_bcn_needs_fallback(nf)` is set. Formats natively supported in `bcn_native_mask` stay compressed on the GPU, while missing formats route through `vka_bcn_fallback.c` into `crates/rt-texture/src/bcn.rs`:
+What a format is on the device is kept in `crates/rt-vk-backend/src/texture/formats.rs`, for the BCn formats once as blocks and once decoded, keyed by whether `vka_hal_bcn_needs_fallback(nf)` is set. Formats natively supported in `bcn_native_mask` stay compressed on the GPU, while missing formats route through `vka_bcn_fallback.c` into `crates/rt-texture/src/bcn.rs`:
 
 - **`pn_bcn_is_nvn_format(nvn_format)`**: True for `0x41 <= nvn_format <= 0x50`.
 - **`pn_bcn_format_info(nvn_format, &info)`**: Returns uncompressed `PnBcnTargetFormat`, `bytes_per_pixel`, `block_bytes` (`8` or `16`), and `is_srgb`.

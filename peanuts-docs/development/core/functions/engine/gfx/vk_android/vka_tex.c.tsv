@@ -26,3 +26,7 @@ function	sb_hash_page			moved	crates/rt-texture/src/hot_tbuf.rs::hash_guest_page
 function	sb_pages			moved	crates/rt-texture/src/hot_tbuf.rs::hot_page_span	crates/rt-texture/tests/abi_tests.rs::same_scan_and_fill_roundtrip	
 function	sb_span			moved	crates/rt-texture/src/ffi.rs::pn_tex_same_scan	crates/rt-texture/tests/abi_tests.rs::same_scan_and_fill_roundtrip	
 branch	if (vka_tf_follow(tfm, DM_GAME_TEX_DIRTY_UPLOAD) && shape)	storage_mode		gone			replaced by if (pn_tex_tf_follow(tfm, DM_GAME_TEX_DIRTY_UPLOAD) && shape) in storage_mode
+function	buf_feats			moved	crates/rt-vk-backend/src/texture/formats.rs::Tex.buffer_features	crates/rt-texture/tests/format_tests.rs::tables_answer_what_the_c_tables_answered	
+function	fmt_feats			gone			replaced by Tex::image_features: the plan asks for them in Rust
+function	fmt_of_slow			moved	crates/rt-vk-backend/src/texture/formats.rs::Tex.plan	crates/rt-texture/tests/format_tests.rs::tables_answer_what_the_c_tables_answered	
+function	tex_features			gone			replaced by Tex::image_features: the samplers ask for them in Rust

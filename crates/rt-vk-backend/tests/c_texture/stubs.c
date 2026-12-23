@@ -12,12 +12,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include <vulkan/vulkan_core.h>
 #include "nvn_obj.h"
 #include "dmsh_abi_vk.h"
 #include "pn_engine_config.h"
+#include "pn_gpu_hal.h"
 #include "pn_texture.h"
 #ifdef NEW
 #include "pn_vk_backend.h"
@@ -70,7 +72,6 @@ static struct PnLiveControls *vka_rt_live(void) { return &live; }
 // The replay around it. In it these are in other files than the code cut out: not inlined here either, for the times
 #define ELSEWHERE static __attribute__((noinline))
 static pthread_mutex_t g_tmu = PTHREAD_MUTEX_INITIALIZER;
-typedef struct { VkFormat vk, view; uint8_t kind, srgb, bpb, bw, bh; } vka_fmt;
 static uint64_t frame = 1, retire_fence = 1, memory_seed;
 static _Atomic uint32_t vka_seg_gen;
 static uint64_t mix(uint64_t x) {
@@ -109,8 +110,12 @@ ELSEWHERE uint64_t vka_gpu_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, 
 }
 static void vka_mem_describe(uint64_t addr, char *out, size_t n) { snprintf(out, n, "segment %llx", (unsigned long long)mix(addr)); }
 static void vka_tex_gw_opaque(uint64_t addr, uint64_t n) { put(4); put64(addr); put64(n); }
-static uint32_t device_features = 1;
-static VkFormatFeatureFlags feats(VkFormat f) { put(5); return (f * device_features % 5 ? 0x1000 : 0) | (f * device_features % 3 ? 0x10000 : 0) | 1; }
+static uint32_t device_features;   // which device this process has: what it can do with a format is asked once
+static int bcn_quirk;   // can come after the first use of a format
+ELSEWHERE int vka_bcn_is_nvn(int f) { return f >= 0x41 && f <= 0x50; }
+ELSEWHERE int vka_hal_bcn_needs_fallback(int f) { return vka_bcn_is_nvn(f) && bcn_quirk >> (f & 7) & 1; }
+ELSEWHERE uint32_t vka_hal_quirks(void) { return bcn_quirk & 256 ? PN_QUIRK_NO_NATIVE_BCN : 0; }
+ELSEWHERE int vka_hal_bcn_native(void) { return bcn_quirk >> 9 & 1; }
 
 // The registered buffer textures, by ID
 enum { TEXTURES = 1024 };
@@ -123,17 +128,6 @@ ELSEWHERE int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *fo
     return 1;
 }
 ELSEWHERE int vka_tex_id_is_buffer(int id) { return id > 0 && id < TEXTURES && textures[id].addr; }
-ELSEWHERE int vka_fmt_of(int nf, vka_fmt *f) {
-    static const vka_fmt known[] = {
-        {VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT, 0, 0, 16, 1, 1}, {VK_FORMAT_R32_UINT, VK_FORMAT_R32_UINT, 1, 0, 4, 1, 1},
-        {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB, 0, 1, 4, 1, 1}, {VK_FORMAT_R8_UNORM, VK_FORMAT_R8_UNORM, 0, 0, 1, 1, 1},
-        {VK_FORMAT_R16G16_SINT, VK_FORMAT_R16G16_SINT, 2, 0, 4, 1, 1}, {VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC1_RGBA_SRGB_BLOCK, 0, 1, 8, 4, 4},
-        {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT, 3, 0, 4, 1, 1},
-    };
-    if ((unsigned)nf >= sizeof known / sizeof *known) return 0;
-    *f = known[nf];
-    return 1;
-}
 
 // Vulkan: each call is its number and its arguments; now and then one fails
 static struct { VkPhysicalDevice pd; VkDevice dev; VkPhysicalDeviceProperties props; int minmax; } V = {(VkPhysicalDevice)0x10, (VkDevice)0x20};
@@ -153,9 +147,11 @@ static void next_list(const void *next) {
     for (uint32_t i = 0; i < l->viewFormatCount; i++) put(l->pViewFormats[i]);
 }
 static void format_properties(VkPhysicalDevice pd, VkFormat f, VkFormatProperties *p) {
-    put(10);
-    put(f);
-    *p = (VkFormatProperties){0, 0, (f + device_features) % 11 ? 0x18 : f % 2 ? 0x8 : 0};
+    uint32_t m = (f * 0x9e3779b1u) ^ (device_features * 0x85ebca77u);   // no part of the sums: how often it is asked is not
+    m ^= m >> 15;
+    VkFormatFeatureFlags image = (m & 7 ? 0x8001 : m >> 3 & 1 ? 0x8000 : 0) | (m >> 4 & 3 ? 0x1000 : 0) | (m >> 6 & 1 ? 0x10000 : 0) | (m >> 7 & 1 ? 2 : 0);
+    if (f == VK_FORMAT_D24_UNORM_S8_UINT || f == VK_FORMAT_X8_D24_UNORM_PACK32) image = device_features & 1 ? 0 : 0x8201;
+    *p = (VkFormatProperties){0, image, m >> 8 & 7 ? 0x18 : m >> 11 & 1 ? 0x8 : 0};
 }
 static VkResult create_sampler(VkDevice d, const VkSamplerCreateInfo *i, const VkAllocationCallbacks *a, VkSampler *o) {
     put(11);
@@ -254,15 +250,3 @@ static const struct {
     format_properties, create_sampler, create_buffer_view, destroy_buffer_view, create_image, destroy_image_, image_requirements, allocate_memory, free_memory, bind_image_memory,
     create_image_view, destroy_image_view, cmd_pipeline_barrier, cmd_copy_buffer_to_image, update_descriptor_sets,
 };
-#ifndef NEW   // crates/rt-texture/src/views.rs, Rust before this part was
-int32_t pn_tex_sampler_pin(bool mip, float lo, float hi, bool draw) {
-    if (mip) return lo == hi && lo >= 0 && lo <= 15 && lo == truncf(lo) ? (int32_t)lo : -1;
-    if (!draw || lo != lo || (lo >= 0.5f && lo < 31 && lo - truncf(lo) == 0.5f)) return -1;
-    return (int32_t)roundf(lo < 0 ? 0 : lo > 31 ? 31 : lo);
-}
-uint32_t pn_tex_filter_feature(uint8_t min, uint8_t mag, float aniso, uint8_t reduction, uint8_t compare, int32_t minmax) {
-    if ((min == 0 || min == 2) && mag != 1 && !(aniso > 1)) return 0;
-    return minmax && (reduction == 1 || reduction == 2) ? 0x10000 : compare == 1 ? 0 : 0x1000;
-}
-uint8_t pn_tex_nearest_min(uint8_t min) { return min >= 2 ? 2 : 0; }
-#endif

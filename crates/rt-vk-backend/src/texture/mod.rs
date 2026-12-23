@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The textures' Vulkan objects: samplers ([`samplers`]) and buffer textures ([`buffers`]).
+//! The textures' Vulkan objects: samplers ([`samplers`]) and buffer textures ([`buffers`]), and what the device makes of a
+//! format ([`formats`]).
 //!
 //! What to make, and what is kept of it, `rt-texture` decides; here it is made, recorded and given back. The replay hands
 //! over the device once ([`pn_vkb_tex_init`]).
 
 mod buffers;
+mod formats;
 mod samplers;
 mod vk;
 
 pub use buffers::*;
+pub use formats::*;
 pub use samplers::*;
 pub use vk::{PnVkbFn, PnVkbTexFns};
 
@@ -52,8 +55,8 @@ pub struct PnVkbTexHost {
     pub describe_memory: unsafe extern "C" fn(addr: u64, out: *mut c_char, size: usize),
     /// Shaders may write these bytes of guest memory in what is being recorded.
     pub gpu_writes: unsafe extern "C" fn(addr: u64, len: u64),
-    /// `VkFormatFeatureFlags` of an image in `format`.
-    pub image_features: unsafe extern "C" fn(format: i32) -> u32,
+    /// Whether `NVNformat` `format`, a BCn one, is decoded on the CPU here: the driver has none or takes it wrongly.
+    pub bcn_fallback: unsafe extern "C" fn(nvn_format: c_int) -> c_int,
     /// The buffer texture registered as `id`: where its elements are, how many and their `NVNformat`; 0 = there is none.
     pub buffer_texture: unsafe extern "C" fn(
         id: c_int,
@@ -61,25 +64,6 @@ pub struct PnVkbTexHost {
         elems: *mut u32,
         nvn_format: *mut c_int,
     ) -> c_int,
-    /// What an `NVNformat` is on this device; 0 = nothing (logged once per format).
-    pub format: unsafe extern "C" fn(nvn_format: c_int, out: *mut PnVkbTexFormat) -> c_int,
-}
-
-/// An NVN format on this device: `vka.h`'s `vka_fmt`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PnVkbTexFormat {
-    /// `VkFormat` an image is made in (an sRGB format's raw twin).
-    pub format: i32,
-    /// `VkFormat` it is viewed in.
-    pub view: i32,
-    /// `PnFormatPlan::kind`.
-    pub kind: u8,
-    pub srgb: u8,
-    /// Bytes, width and height of a texel block.
-    pub bytes: u8,
-    pub block_w: u8,
-    pub block_h: u8,
 }
 
 /// The device, once it is set up.

@@ -75,7 +75,21 @@ static void texture(void) {   // the game registers a buffer texture, or gives o
     if (below(12) == 0) { textures[id].addr = 0; return; }
     textures[id].addr = 0x10000000ull + ((uint64_t)below(4096) << 14) + (below(6) == 0 ? below(64) : 0);
     textures[id].elems = below(4) == 0 ? edges[below(16)] : 1 + below(40000);
-    textures[id].format = below(10) ? (int)below(5) : (int)below(9);
+    static const int plain[] = {0x25, 0x38, 0x1F, 0x01, 0x23, 0x30};
+    textures[id].format = below(4) ? plain[below(6)] : (int)below(0xA0);
+}
+static void formats(void) {
+    static const int edges[] = {-1, 0, 255, 256, 511, 512, 513, 0x10025, INT32_MAX, INT32_MIN};
+    static const int depth[] = {0x35, 0x36, 0x37, 0x38, 0x33, 0x34};
+    uint32_t r = below(16);
+    int nf = r == 0 ? edges[below(10)] : r < 6 ? 0x40 + (int)below(18) : r < 8 ? depth[below(6)] : (int)below(0xA0);
+    vka_fmt f = {0};
+    int ok = vka_fmt_of(nf, &f);
+    put(ok);
+    if (ok) { put(f.vk); put(f.view); put(f.kind); put(f.srgb); put(f.bpb); put(f.bw); put(f.bh); }
+    VkFormat v = (VkFormat)(below(8) ? below(185) : 1000156000 + below(40));
+    put(feats(v));
+    put(buf_feats(v));
 }
 static void buffers(void) {
     static const uint8_t dims[] = {0, 1, 0x40, 0x81, 2, 3, 5, 8, 9, 17, 33};
@@ -112,7 +126,7 @@ static void device(int round) {
     l->maxTexelBufferElements = round % 3 == 2 ? 65536 : 1u << 28;
     l->minTexelBufferOffsetAlignment = round % 4 == 3 ? 64 : round % 4 == 2 ? 0 : 1;
     V.minmax = round % 3 != 1;
-    device_features = 1 + (uint32_t)round % 4;
+    bcn_quirk = round / 4 * 37 & 1023;
     fail_every = round % 4 == 1 ? 9 : round % 4 == 2 ? 200 : 0;
     memory_seed = (uint64_t)round / 3 * 0x1234567;
     atomic_store(&live.tex_memo, round % 6 != 5);
@@ -145,7 +159,7 @@ static void times(void) {
     uint64_t at = 0x10000000;
     for (int i = 1; i < TEXTURES; i++, at += 1 << 16) {   // all of it placed
         for (VkBuffer b; vka_gpu_addr_run(at, 4000, &b, &(VkDeviceSize){0}) < 4000;) at += 1 << 16;
-        textures[i].addr = at, textures[i].elems = 1000, textures[i].format = 2;
+        textures[i].addr = at, textures[i].elems = 1000, textures[i].format = 0x25;
     }
     for (int id = 1; id < 300; id++) { samp_par p = sampler(); gpb_reg_samp(id, &p); }
     TIME("sampler of a view", 5000000, keep += (uintptr_t)CALL(vka_samp_id_rec)(1 + i % 64, VK_FORMAT_R8G8B8A8_UNORM));
@@ -153,17 +167,35 @@ static void times(void) {
     TIME("texel buffer view", 1000000, keep += (uintptr_t)CALL(vka_tbuf_view)(1 + i % 32, 0));
     TIME("image pending, not a buffer", 5000000, keep += CALL(vka_tbuf_pending)(0, 1));
     TIME("guest write, no images", 5000000, CALL(vka_tbuf_wrote)(0x1000, 64));
+    vka_fmt f;
+    TIME("format", 5000000, CALL(vka_fmt_of)(0x25, &f); keep += f.vk);
+    TIME("BCn format", 5000000, CALL(vka_fmt_of)(0x42 + i % 8, &f); keep += f.vk);
+    for (int i = 0; i < 40; i++) feats((VkFormat)(1 + i * 4));   // a game's
+    TIME("image features", 5000000, keep += feats(VK_FORMAT_R8G8B8A8_UNORM));
     TIME("sampler registered", 200000, samp_par p = {.minf = (uint8_t)(i % 6)}; CALL(gpb_reg_samp)(1 + i % 256, &p));
 }
 int main(int argc, char **argv) {
     if (argc > 1) { times(); return 0; }
-    for (int round = 0; round < 60; round++) {
-        device(round);
-        seed = 0x9e3779b97f4a7c15 * (uint64_t)(round + 1);
-        for (int i = 0; i < 6000; i++) if (round % 2) samplers(); else buffers();
-        run_pending();
-        printf("%d calls %016llx lines %016llx: samplers %llu, buffer views %llu gone %llu, images %llu gone %llu, copies %llu\n", round, (unsigned long long)sum, (unsigned long long)said,
-               (unsigned long long)count[0], (unsigned long long)count[1], (unsigned long long)count[2], (unsigned long long)count[3], (unsigned long long)count[4], (unsigned long long)count[5]);
+    for (device_features = 0; device_features < 4; device_features++) {
+        fflush(stdout);
+        pid_t child = fork();
+        int status;
+        if (child) {
+            if (waitpid(child, &status, 0) != child || status) return 1;
+            continue;
+        }
+        for (int round = 0; round < 60; round++) if (round / 2 % 4 == (int)device_features) {
+            device(round);
+            seed = 0x9e3779b97f4a7c15 * (uint64_t)(round + 1);
+            for (int i = 0; i < 6000; i++) {
+                if (round % 2) samplers(); else buffers();
+                if (i % 8 == 0) formats();
+            }
+            run_pending();
+            printf("%d calls %016llx lines %016llx: samplers %llu, buffer views %llu gone %llu, images %llu gone %llu, copies %llu\n", round, (unsigned long long)sum, (unsigned long long)said,
+                   (unsigned long long)count[0], (unsigned long long)count[1], (unsigned long long)count[2], (unsigned long long)count[3], (unsigned long long)count[4], (unsigned long long)count[5]);
+        }
+        return 0;
     }
     return 0;
 }

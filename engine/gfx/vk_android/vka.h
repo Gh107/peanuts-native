@@ -349,14 +349,8 @@ uint64_t vka_fileback_bytes(void);                 // file-backed pool bytes for
 void vka_mem_unmap_stats(uint64_t *total, uint64_t *kept);   // total vkUnmapMemory checks and how many kept the CPU mapping
 
 // ---------- Textures (vka_tex.c, vka_tex_*.c) ----------
-typedef struct {
-    VkFormat vk;           // the image's own format (8-bit sRGB formats are stored as their UNORM twin: the present and copies move raw bytes, views add the sRGB decode)
-    VkFormat view;         // the format views and clears use
-    uint8_t kind;          // 0 float / unorm / snorm, 1 uint, 2 sint, 3 depth, 4 stencil, 5 depth-stencil
-    uint8_t srgb;          // stored as UNORM, cleared with an sRGB-encoded colour
-    uint8_t bpb, bw, bh;
-} vka_fmt;
-int vka_fmt_of(int nvn_format, vka_fmt *f);         // 0 = no Vulkan format (logged once per format)
+typedef PnFormatPlan vka_fmt;
+static inline int vka_fmt_of(int nvn_format, vka_fmt *f) { return pn_vkb_tex_format(nvn_format, f); }   // 0 = no Vulkan format (logged once per format)
 // An image's memory (vka_imgmem.c): space in a shared block (blk, at off, units of 256 bytes) or a dedicated allocation (blk NULL, off 0); size = its memory requirements' size
 // z: zero-shared memory (vka_imem_bind_zero; dm is the shared allocation, freed with its last image)
 // fam: a family allocation (vka_imem_bind_fam; dm is shared by an image family, freed with its last image)
