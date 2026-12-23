@@ -25,8 +25,8 @@
 //! What pressure and advice ask for is given back in steps, an eighth of what is not the working set at each update
 //! ([`PnTexLimitState::limit`]). Until 2026-12-23 it went at once: on a Mali-G925 with 3.8 GB available the advice took the
 //! limit from 5,183 to 202 MiB, 356 images went in one frame, and the driver crashed eight seconds later. What the
-//! device's memory budget and a cap it always has say holds at once, and so does all of it under the HAL's critical mark
-//! ([`PnTexLimitIn::critical`]): a phone that swaps makes few frames, and a step a frame would come too late.
+//! device's memory budget and a cap it always has say holds at once. Under the HAL's critical mark ([`PnTexLimitIn::critical`]) what is missing until
+//! the advice ends goes at once, too: a phone that swaps makes few frames, and steps would come too late.
 
 use std::sync::atomic::AtomicBool;
 
@@ -167,11 +167,14 @@ impl PnTexLimitState {
         };
         let step = (sub(i.img_bytes, i.ws_bytes) / part).max(STEP_MIN);
         let critical = i.mem_avail != 0 && i.mem_avail < i.critical;
-        let limit = if critical {
-            asked
+        let stepped = sub(i.img_bytes, step);
+        let at_once = if critical {
+            // what is missing until the advice ends, and no more: the HAL's cap goes on in steps
+            stepped.min(sub(i.img_bytes.saturating_add(i.mem_avail), i.relief))
         } else {
-            asked.max(sub(i.img_bytes, step)).min(holds)
+            stepped
         };
+        let limit = asked.max(at_once).min(holds);
         self.falling = critical || limit > asked;
         limit
     }

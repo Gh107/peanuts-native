@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! How much the images may take, and which go: `rt_texture::texlimit`'s rules with what the device, the system and the
-//! images say now. The limit is measured every 60 frames, and every 15 under memory pressure or while it falls.
+//! images say now. The limit is measured every 60 frames or second, whichever is first, and four times as often
+//! under memory pressure or while it falls.
 //!
 //! The caller of everything here holds the cache's lock, unless it says otherwise.
 

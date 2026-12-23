@@ -1328,6 +1328,26 @@ fn under_the_critical_mark_what_is_missing_goes_at_once() {
 }
 
 #[test]
+fn under_the_critical_mark_the_hals_cap_still_goes_in_steps() {
+    // 890 MiB are missing; the cap of 1,024 would have taken 4,159 in one frame
+    let mut phone = Phone::new(11000, 430, 5183, 900);
+    (phone.i.trim_level, phone.i.relief) = (PN_TEX_TRIM_CRITICAL, 1320 * MIB);
+    (phone.i.critical, phone.i.hal_cap_bytes) = (440 * MIB, 1024 * MIB);
+    let images = phone.settle();
+    assert_eq!(images[0], 4112, "a quarter: more than what is missing");
+    in_steps(5183, 900, &images, 4);
+    assert_eq!(images.last(), Some(&1024));
+    // before the advice is given a step is an eighth, 535 MiB: what is missing is more
+    let mut phone = Phone::new(11000, 430, 5183, 900);
+    phone.i.relief = 1320 * MIB;
+    (phone.i.critical, phone.i.hal_cap_bytes) = (440 * MIB, 1024 * MIB);
+    let limit = phone
+        .state
+        .limit(&phone.i, &PnTexLimitCfg::default(), false);
+    assert_eq!(limit / MIB, 5183 + 430 - 1320);
+}
+
+#[test]
 fn the_hals_cap_for_little_memory_takes_the_limit_down_in_steps() {
     // under 1,536 MiB available a large device's images are to take 1,024
     let mut phone = Phone::new(16000, 1500, 4000, 900);
