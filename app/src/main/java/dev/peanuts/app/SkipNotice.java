@@ -28,7 +28,7 @@ final class SkipNotice {
         return sp < 0 ? "" : s.substring(sp + 1).trim();
     }
 
-    /** Whether the largest cause is a device without mesh shading (the host names it first, vka_skipwarn.h): no other driver is known to help, so the notice only says what is missing */
+    /** Whether the largest cause is a device without mesh shading (the host names it first, rt-vk-backend skip_warn.rs): no other driver is known to help, so the notice only says what is missing */
     static boolean noMesh(String status) { return causes(status).startsWith("mesh draws without VK_EXT_mesh_shader"); }
 
     /** The notice for a device without mesh shading: honest about the cause, no driver advice */

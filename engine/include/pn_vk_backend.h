@@ -602,6 +602,46 @@ extern uint32_t g_diag;
 #define PN_COMPILE_AGAIN 512
 
 /**
+ * Mesh draws on a device without `VK_EXT_mesh_shader`.
+ */
+#define PN_VKB_SKIP_MESH 0
+
+/**
+ * Shaders that were refused or are missing.
+ */
+#define PN_VKB_SKIP_SHADER 1
+
+/**
+ * Pipelines the driver refused.
+ */
+#define PN_VKB_SKIP_PIPELINE 2
+
+/**
+ * Features the device lacks.
+ */
+#define PN_VKB_SKIP_FEATURE 3
+
+/**
+ * How many causes there are.
+ */
+#define PN_VKB_SKIP_CAUSES 4
+
+/**
+ * Frames in a window.
+ */
+#define PN_VKB_SKIP_WINDOW 300
+
+/**
+ * No window counts before this frame.
+ */
+#define PN_VKB_SKIP_FIRST 900
+
+/**
+ * The share (%) that warns where the configuration names none.
+ */
+#define PN_VKB_SKIP_DEFAULT_PCT 5
+
+/**
  * [`PnVkbDiagHost::tail_never`]: the host signals the timelines, so a cut in a submission cannot be seen.
  */
 #define PN_VKB_TAIL_TIMELINE (1 << 18)
@@ -2576,6 +2616,48 @@ typedef struct PnVkbPipelineCounts {
     uint64_t kept_ns;
     uint64_t waited_ns;
 } PnVkbPipelineCounts;
+
+/**
+ * The warning's window and, once it fired, what it says. All zeros at first.
+ */
+typedef struct PnVkbSkipWarn {
+    /**
+     * The frame the window began at; 0 = none has.
+     */
+    uint64_t f0;
+    /**
+     * The counter of draws and dispatches that ran, at the window's start.
+     */
+    uint64_t work0;
+    /**
+     * The counter of skips with other causes, at the window's start.
+     */
+    uint64_t other0;
+    /**
+     * The counters of the device's skips by cause, at the window's start.
+     */
+    uint64_t dev0[PN_VKB_SKIP_CAUSES];
+    /**
+     * Windows in a row over the threshold.
+     */
+    int strikes;
+    /**
+     * Whether the warning came.
+     */
+    int fired;
+    /**
+     * The share (%) that warned.
+     */
+    int pct;
+    /**
+     * The largest cause of the warning (`PN_VKB_SKIP_*`), the first one named.
+     */
+    int largest;
+    /**
+     * What the warning names, the largest cause first: `<cause> <skips>`, separated by commas.
+     */
+    char causes[224];
+} PnVkbSkipWarn;
 
 /**
  * What the CPU can do in the game's memory for the GPU. Each store is announced to whoever follows the game's writes.
@@ -4833,6 +4915,22 @@ void pn_vkb_parts_line(char *out, size_t n);
  * `out` has `n` writable bytes.
  */
 void pn_vkb_async_line(char *out, size_t n);
+
+/**
+ * Takes the counters of `frame`, all of them since the start: `work` = draws and dispatches that ran, `dev` = the
+ * device's skips by cause (`PN_VKB_SKIP_*`), `other` = every other skip. True once, at the second window in a row whose
+ * share of the device's skips in all draws and dispatches attempted is over `threshold_pct` (0 = never), with the
+ * share and the causes in `s`. A window with little work says nothing and breaks the row.
+ *
+ * # Safety
+ * `s` must point to a `PnVkbSkipWarn` that began as zeros and nothing else writes, `dev` to `PN_VKB_SKIP_CAUSES` counters.
+ */
+bool pn_vkb_skip_warn(struct PnVkbSkipWarn *s,
+                      uint64_t frame,
+                      uint64_t work,
+                      const uint64_t *dev,
+                      uint64_t other,
+                      int threshold_pct);
 
 /**
  * NVN's defaults in a zeroed state, with new stamps.
