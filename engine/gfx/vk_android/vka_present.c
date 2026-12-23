@@ -1272,11 +1272,7 @@ static int present_one(const pq_item *it) {
             int lim = &nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0, late = 0; uint64_t per = period;
             if (!(meter && g_fg_n) && lim > 0 && per < 1000000000ull / (uint64_t)lim) per = 1000000000ull / (uint64_t)lim;
             // PEANUTS(upstream-candidate): honor the compositor queue deadline, not merely a future desired-present timestamp.
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-            int dl_on = live ? (atomic_load_explicit(&live->present_deadline, memory_order_acquire) ? 1 : 0) : 1;
-#else
-            int dl_on = 1;
-#endif
+            int dl_on = PRES_LIVE_BOOL(present_deadline, 1);
             uint64_t lead = dl_on ? atomic_load_explicit(&g_presentation_deadline, memory_order_relaxed) : 0;
             if (meter) lead = pn_sched_meter_lead(&g_lead, lead, g_panel.period);
             grid = (meter ? pn_sched_panel_meter_next : pn_sched_panel_grid_next_deadline)(&g_grid, g_panel.last, g_panel.period, per, now_ns(), lead, &late);
