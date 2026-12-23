@@ -33,7 +33,9 @@ def program(new: bool) -> str:
             return (ROOT / VKA / path).read_text(encoding='utf-8')
         return subprocess.run(['git', 'show', f'{BASE}:{VKA}/{path}'], cwd=ROOT, capture_output=True, check=True).stdout.decode('utf-8')
     header = read('vka.h')
-    tex, end = read('vka_tex.c'), '    if (nw) vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL);\n    pthread_mutex_unlock(&g_tmu);'
+    # (today's writes wait for the frame's tail first, DM_NVN_TAIL_RELEASE: off here)
+    write = 'pool_write((uint32_t)nw, w, &g_tmu);' if new else 'vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL);'
+    tex, end = read('vka_tex.c'), f'    if (nw) {write}\n    pthread_mutex_unlock(&g_tmu);'
     first = ''.join([
         (HERE / 'firsts.c').read_text(encoding='utf-8'),
         between(tex, 'static inline int tex_sparse_plain_all_on(', '}'), '}\n',
@@ -123,7 +125,7 @@ def program(new: bool) -> str:
         *parts,
         between(tex, 'int vka_cap_sreg(', 'int vka_cap_cpuw('),
         'static void write_slots(uint32_t g_nsamp_slots) {\n'
-        '#define pn_vkb_pool_slots(k) g_nsamp_slots\n    enum { BATCH = 64 }; VkWriteDescriptorSet w[BATCH]; VkDescriptorImageInfo ii[BATCH]; int nw = 0;\n', slots,
+        '#define pn_vkb_pool_slots(k) g_nsamp_slots\n#define pool_write(n, w, held) vk.vkUpdateDescriptorSets(V.dev, n, w, 0, NULL)\n    enum { BATCH = 64 }; VkWriteDescriptorSet w[BATCH]; VkDescriptorImageInfo ii[BATCH]; int nw = 0;\n', slots,
         '    if (nw) vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL);\n#undef pn_vkb_pool_slots\n}\n',
         (HERE / 'inputs.c').read_text(encoding='utf-8'),
     ])
