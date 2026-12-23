@@ -11,8 +11,16 @@ struct nv_allocator g_nv_alloc, g_nv_devtools_alloc;
 static struct { void *mem; unsigned long size; int inited; } g_nv_pool;
 
 #define WHY "NVN has been replaced wholesale with a host null device, so the driver glue layer has nothing to do"
-HLE_FORCE("_ZN2nv20SetGraphicsAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_", WHY "; allocator recorded in g_nv_alloc",
-          void, h_nv_SetAlloc, nv_alloc_fn a, nv_free_fn f, nv_realloc_fn r, void *u) { g_nv_alloc = (struct nv_allocator){a, f, r, u}; }
+// An old SDK's movie library runs natively and takes its memory from the driver: android::HeapObject's operator new is NvOsAlloc (Nights of Azure 2, SDK 1.6.0, subsdk4+0x73cc4). The driver
+// serves that from the allocator given here, else from a heap in nv::InitializeGraphics' pool, which the host never makes: every request came back null and the first movie crashed
+// (subsdk4+0x73b80). So the SDK's own function, which only keeps the callbacks, runs too where the module has that class
+#define NV_SETALLOC "_ZN2nv20SetGraphicsAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_"
+HLE_FORCE(NV_SETALLOC, WHY "; allocator recorded in g_nv_alloc, and given to the SDK's movie library",
+          void, h_nv_SetAlloc, nv_alloc_fn a, nv_free_fn f, nv_realloc_fn r, void *u) {
+    g_nv_alloc = (struct nv_allocator){a, f, r, u};
+    void (*own)(nv_alloc_fn, nv_free_fn, nv_realloc_fn, void *) = guest_sym("_ZN7android10HeapObjectnwEm") ? guest_sym(NV_SETALLOC) : NULL;
+    if (own) { own(a, f, r, u); LOG("nv::SetGraphicsAllocator: also given to the SDK's driver, whose allocator its movie library uses"); }
+}
 HLE_FORCE("_ZN2nv28SetGraphicsDevtoolsAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_", WHY "; allocator recorded in g_nv_devtools_alloc",
           void, h_nv_SetDevAlloc, nv_alloc_fn a, nv_free_fn f, nv_realloc_fn r, void *u) { g_nv_devtools_alloc = (struct nv_allocator){a, f, r, u}; }
 HLE_FORCE("_ZN2nv18InitializeGraphicsEPvm", WHY "; pool recorded for nv::GetGraphicsMemoryInfo", void, h_nv_Init, void *mem, unsigned long size) {
