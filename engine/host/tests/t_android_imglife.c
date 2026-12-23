@@ -1,7 +1,7 @@
 // new file. A model of the texture cache's image lifetimes (once engine/gfx/vk_android/vka_tex.c, now crates/rt-vk-backend src/texture/lifetime.rs, which its tests/c_lifetime runs: references, holds, the old image an in-place swap leaves behind
 // (zold), lingering, takeover, eviction, pool drops, queued region writes) run with random operations under the address sanitizer, which stops at the first image
 // used or freed after it was freed. It is a model, not the cache's code: each function below is the cache's function of the same job reduced to its bookkeeping
-// (there unref, unhold, destroy, end and limit.rs prune; in the C vka_tex_get, vka_tex_drop_pool, gpb_tex_write_region and vka_tex_prepare's drain,
+// (there unref, unhold, destroy, end, limit.rs prune and cpu_writes.rs write_region and region_writes; in the C vka_tex_get,
 // and the swap of img_own / soft_harden / img_storage_upgrade / vka_resscale.inc rs_set_locked). What it holds on to: the first device run of the resolution scale
 // aborted in a second destruction of an image, and this is the one way to it that reading the cache found. A region write (WriteTexels) holds its image by pointer with a reference and no hold; eviction and a pool drop
 // force the count and freed the image at once; the swap's new vka_img took that memory, and the drain's release of the stale pointer destroyed it once more than its
@@ -130,7 +130,7 @@ static void level_child_pool_drop(void) {
     for (int i = 0; i < g_nlive;) { img *im = g_live[i]; if (im->pool == 2 && !im->holds && (!im->nkids || kid_pool)) force(im); else i++; }   // vka_tex_drop_pool
     unref(c);   // gpb_tex_release of the child's texture
     if (g_nlive && (g_live[0]->nkids || g_live[0]->refs != 1)) { fputs("FAIL: the child's release did not let go of its parent\n", stderr); exit(1); }
-    if (g_nlive) force(g_live[0]);   // the parent, of a finalized pool, evicted (img_pool_dead)
+    if (g_nlive) force(g_live[0]);   // the parent, of a finalized pool, evicted (follow.rs pool_gone)
     g_last += 2; complete(g_last);
     if (g_nlive || nA) { fputs("FAIL: a level child's parent outlived its child\n", stderr); exit(1); }
 }

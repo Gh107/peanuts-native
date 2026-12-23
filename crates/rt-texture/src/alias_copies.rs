@@ -156,8 +156,11 @@ pub fn is_alias(from: &PnTexImg, to: &PnTexImg) -> bool {
 
 /// Whether `to`, whose BCn blocks are encoded as ASTC, holds the blocks of `from`: no copy brings those there.
 pub fn is_encoded_alias(from: &PnTexImg, to: &PnTexImg) -> bool {
+    if to.astc_transcode == 0 {
+        return false;
+    }
     let (bytes, w, h) = nvn_block(to.d.format);
-    to.astc_transcode != 0 && from.f.bpb == bytes && overlay(from, to, [w.max(1), h.max(1)])
+    from.f.bpb == bytes && overlay(from, to, [w.max(1), h.max(1)])
 }
 
 #[cfg(test)]

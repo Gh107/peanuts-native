@@ -425,7 +425,7 @@ static void state(void) {
     for (int i = 0; i < g_tc.n_copies; i++) {
         const PnTexAliasCopy *c = &g_tc.copies[i];
         put(c->im ? c->im->serial : 0); put(c->full); put(c->nrect);
-        for (int k = 0; k < c->nrect; k++) { put(c->r[k].lv); put(c->r[k].x); put(c->r[k].y); put(c->r[k].w); put(c->r[k].h); }
+        for (int k = 0; k < c->nrect; k++) { put(c->r[k].lv); put(c->r[k].l0); put(c->r[k].nl); put(c->r[k].x); put(c->r[k].y); put(c->r[k].w); put(c->r[k].h); }
     }
     for (int i = 0; i < g_nlive; i++) {
         const vka_img *im = g_live[i];

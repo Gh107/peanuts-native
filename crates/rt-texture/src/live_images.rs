@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! The texture cache's live images (`vka_tex.c` "Live images"): the list, each image's place in it, and chains by storage
-//! address, so that a new texture finds the images of its storage (`same_shape`, `gpu_image_over`) and a released image
+//! address, so that a new texture finds the images of its storage (`same_shape`, `rt-vk-backend` `gpu_at`) and a released image
 //! leaves the list without a walk over every live image.
 //!
 //! Before (until 2026-11-10) both walked the whole list: O(new textures x live images) on the replay thread, 750-1,100 new

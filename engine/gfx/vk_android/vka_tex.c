@@ -159,7 +159,7 @@ typedef PnTexView view_ent;
 #define g_tc pn_vkb_tex_cache   // the images and all lists that name them (rt-texture cache.rs), under g_tmu but for the atomics
 typedef const PnTexMapEnt smap_ent;
 // Live images (2026-11-10): the list (g_live), each image's place in it and chains by storage address (rt-texture live_images.rs). A new texture looked for an image of its storage and
-// shape (vka_tex_get, same_shape) and for a GPU-written image over its storage (gpu_image_over) by walking every live image, and an image that went was looked for in the list
+// shape (vka_tex_get, same_shape) and for a GPU-written image over its storage (follow.rs gpu_at) by walking every live image, and an image that went was looked for in the list
 // the same way: Mario Kart World's race starts make 750-1,100 textures in one frame beside 2,600 live images, 2-6 million image reads, in frames where the replay thread
 // spent 160-217 ms of its own CPU time (phone, Adreno 840 at a heat-capped 2.2 GHz; the walks' share was not measured: the [longframe] line's "new images" says it now)
 #define g_live g_tc.live.v      // (under g_tmu)
@@ -1006,7 +1006,7 @@ void vka_tex_bc_sync_flush_reads(VkCommandBuffer cb, const int *ids, int n, vka_
 void vka_tex_bc_sync_queue_rect(vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     if (!im || !w || !h || !nl) return;
     if (im->par) { vka_tex_bc_sync_queue_full(im); return; }   // PEANUTS: a level child (its callers give the parent's level already): the whole image, as before
-    if (im->is_video) return;
+    if (im->is_video || compressed(&im->f) || !im->mem) return;
     pthread_mutex_lock(&g_tmu);
     pn_vkb_tex_alias_due(im, &(PnTexAliasRect){lv, l0, nl, x, y, w, h});
     pthread_mutex_unlock(&g_tmu);
@@ -1014,7 +1014,7 @@ void vka_tex_bc_sync_queue_rect(vka_img *im, uint32_t lv, uint32_t l0, uint32_t 
 void vka_tex_bc_sync_queue_full(vka_img *im) {
     if (!im) return;
     while (im->par) im = im->par;
-    if (im->is_video) return;
+    if (im->is_video || compressed(&im->f) || !im->mem) return;
     pthread_mutex_lock(&g_tmu);
     pn_vkb_tex_alias_due(im, NULL);
     pthread_mutex_unlock(&g_tmu);
