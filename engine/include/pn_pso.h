@@ -688,6 +688,14 @@ bool pn_pso_prewarm_save(const uint8_t *input,
                          uint32_t *count);
 
 /**
+ * [`write_whole`] of `len` bytes; null: nothing is written.
+ *
+ * # Safety
+ * `path` is a terminated string, `data` null or `len` readable bytes.
+ */
+bool pn_pso_write_whole(const char *path, const void *data, size_t len);
+
+/**
  * C ABI of [`clip_dist_scan`]: 0 when unused or invalid.
  *
  * # Safety

@@ -1,0 +1,618 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! The driver's pipeline cache and its file.
+//!
+//! `DM_VK_PCACHE` (restart): unset = `$DM_TEMP/vk_pipelines[-<driver>]-fp0.bin`, a path = that file, 0 = a cold run
+//! (nothing read or saved). `DM_VK_GUEST_FPCR=1` keeps no file. Files of an earlier generation (compiled with the game's
+//! FPCR) and their stamps are removed.
+//!
+//! The file is kept for one shader library at a time: its stamp `<file>.lib` ([`rt_pso::stamp`], written with each save)
+//! names the library it was saved with and lists the shaders whose pipelines it holds with their entry hashes. A file of
+//! another library is read when its shaders are mostly byte for byte the same in this one (a restamped library, a delta
+//! update): the stale shaders it holds may be at most `DM_VK_PCACHE_KEEP` percent (restart; 50, 0 = never) of the live
+//! ones, counted over every update the file was carried across. Otherwise, or with no stamp, the run starts empty and its
+//! first save replaces the file: a driver that uploads every shader of a cache when it is opened (Mesa's
+//! vk_pipeline_cache_load) would pay for all the shaders of every library ever played (peanuts-docs/reference/memory.md
+//! "Pipeline cache of earlier shader libraries").
+//!
+//! It is saved with the lists the replay keeps beside it, on a thread of its own; one save at a time.
+
+use super::driver::{log, red};
+use rt_pso::cache_files::{pn_pso_cache_matches, write_whole};
+use rt_pso::module::host::Few;
+use rt_pso::played::pn_played_content;
+use rt_pso::pso_cache::{should_save_blob, take_post_prewarm_save_due};
+use rt_pso::stamp::PnStampDecision::*;
+use rt_pso::stamp::*;
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::ptr::null;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+
+/// A cache over this many bytes with fewer than [`FEW`] new pipelines waits longer for its save: a save copies and
+/// writes all of it (Hogwarts Legacy's is 72 MB: 4.5 s, the game stopped for 2.8 s on a phone short of memory).
+const BIG: usize = 32 << 20;
+const FEW: u64 = 32;
+const INCOMPLETE: c_int = 5;
+const OUT_OF_HOST_MEMORY: c_int = -1;
+const UNKNOWN: c_int = -13;
+
+/// The device, the switches and the replay's own part of a save.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PnVkbCacheHost {
+    /// `VkDevice`, `vkCreatePipelineCache`, `vkGetPipelineCacheData`
+    pub device: *mut c_void,
+    pub create: *mut c_void,
+    pub data: *mut c_void,
+    /// Whose caches this driver reads.
+    pub vendor: u32,
+    pub device_id: u32,
+    pub uuid: [u8; 16],
+    /// `DM_VK_PCACHE`, the folder of the default file, the custom driver's name (null: the system's) and the file's
+    /// generation (`VKA_PCACHE_GEN`); null or empty when unset.
+    pub file: *const c_char,
+    pub folder: *const c_char,
+    pub driver: *const c_char,
+    pub generation: *const c_char,
+    /// `DM_VK_PCACHE=0`, `DM_VK_GUEST_FPCR=1`
+    pub off: bool,
+    pub guest_fp: bool,
+    /// `DM_VK_PCACHE_KEEP`
+    pub keep: i32,
+    /// Pipelines made so far.
+    pub made: *const u64,
+    /// The shader library played, opened first if it is not yet (`vka_shader_lib_id`), and the shaders made of it
+    /// (`vka_shader_made`, `malloc`ed).
+    pub library: Option<unsafe extern "C" fn() -> u64>,
+    pub shaders: Option<unsafe extern "C" fn(count: *mut usize) -> *mut PnStampEntry>,
+    /// The lists beside the cache: written (`all`: the shader parts' too), with the prewarm list's length if it was;
+    /// whether one waits to be; and what is done between saves.
+    pub save_lists: Option<unsafe extern "C" fn(all: bool) -> c_int>,
+    pub lists_due: Option<unsafe extern "C" fn() -> bool>,
+    pub between: Option<unsafe extern "C" fn(now: u64)>,
+    pub now: Option<unsafe extern "C" fn() -> u64>,
+    /// The saving thread, before its first save.
+    pub thread: Option<unsafe extern "C" fn(name: *const c_char)>,
+}
+
+#[repr(C)]
+struct CacheInfo {
+    s_type: u32,
+    next: *const c_void,
+    flags: u32,
+    size: usize,
+    data: *const c_void,
+}
+
+type Create = unsafe extern "C" fn(*mut c_void, *const CacheInfo, *const c_void, *mut u64) -> c_int;
+type Data = unsafe extern "C" fn(*mut c_void, u64, *mut usize, *mut c_void) -> c_int;
+
+unsafe extern "C" {
+    fn free(p: *mut c_void);
+}
+
+struct Cache {
+    host: PnVkbCacheHost,
+    /// "": no file.
+    path: String,
+    c_path: CString,
+    handle: AtomicU64,
+    /// The library the file is stamped with, 0: none, no stamp is written.
+    library: AtomicU64,
+    /// The file's size at its last read or save.
+    bytes: AtomicUsize,
+    /// What the saves know; held while one runs.
+    saves: Mutex<Saves>,
+    saved_made: AtomicU64,
+    saved_at: AtomicU64,
+    spent: AtomicU64,
+    wanted: Mutex<bool>,
+    wake: Condvar,
+    threaded: AtomicBool,
+}
+
+#[derive(Default)]
+struct Saves {
+    /// The shaders the file was read with that this library has the same, and the stale estimate.
+    kept: PnCacheStamp,
+    /// The last cache written: its hash (0: none) and length.
+    hash: u64,
+    len: usize,
+}
+
+// SAFETY: the host's handles and functions are for any thread, the stamp's entries are owned.
+unsafe impl Send for Cache {}
+// SAFETY: as above.
+unsafe impl Sync for Cache {}
+
+static CACHE: OnceLock<Cache> = OnceLock::new();
+
+/// A string of the host, "" for null.
+unsafe fn text(p: *const c_char) -> String {
+    if p.is_null() {
+        String::new()
+    } else {
+        // SAFETY: NUL-terminated per contract.
+        unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// `vka_pcache_name`
+fn name(folder: &str, driver: Option<&str>, generation: &str) -> String {
+    let dash = if driver.is_some() { "-" } else { "" };
+    let driver = driver.unwrap_or_default();
+    format!("{folder}/vk_pipelines{dash}{driver}{generation}.bin")
+}
+
+unsafe extern "C" fn content(_: *mut c_void, key: u64) -> u64 {
+    pn_played_content(key)
+}
+
+impl Cache {
+    /// The file's name; what an earlier generation left is removed.
+    fn new(host: PnVkbCacheHost) -> Self {
+        // SAFETY: the host's strings.
+        let (file, folder, generation) =
+            unsafe { (text(host.file), text(host.folder), text(host.generation)) };
+        let path = if host.off || host.guest_fp {
+            String::new()
+        } else if !file.is_empty() {
+            file
+        } else if !folder.is_empty() {
+            // a custom driver keeps its own file, so switching drivers leaves the system driver's cache alone
+            // SAFETY: as above.
+            let driver = (!host.driver.is_null()).then(|| unsafe { text(host.driver) });
+            let old = name(&folder, driver.as_deref(), "");
+            if std::fs::remove_file(&old).is_ok() {
+                log(&format!(
+                    "pipeline cache {old} of the generation before {generation} (compiled with the game's FPCR) removed"
+                ));
+            }
+            _ = std::fs::remove_file(format!("{old}.lib"));
+            name(&folder, driver.as_deref(), &generation)
+        } else {
+            String::new()
+        };
+        Self {
+            c_path: CString::new(path.as_str()).unwrap_or_default(),
+            host,
+            path,
+            handle: AtomicU64::new(0),
+            library: AtomicU64::new(0),
+            bytes: AtomicUsize::new(0),
+            saves: Mutex::default(),
+            saved_made: AtomicU64::new(0),
+            saved_at: AtomicU64::new(0),
+            spent: AtomicU64::new(0),
+            wanted: Mutex::default(),
+            wake: Condvar::new(),
+            threaded: AtomicBool::new(false),
+        }
+    }
+
+    fn now(&self) -> u64 {
+        // SAFETY: the host's function.
+        self.host.now.map_or(0, |f| unsafe { f() })
+    }
+
+    fn made(&self) -> u64 {
+        if self.host.made.is_null() {
+            return 0;
+        }
+        // SAFETY: a counter of the host's, only ever changed atomically.
+        unsafe { AtomicU64::from_ptr(self.host.made.cast_mut()) }.load(Relaxed)
+    }
+
+    /// The file, if it is this device's.
+    fn file(&self) -> Vec<u8> {
+        if self.path.is_empty() {
+            return Vec::new();
+        }
+        let data = std::fs::read(&self.path).unwrap_or_default();
+        if data.len() <= 32 {
+            return Vec::new();
+        }
+        let h = &self.host;
+        // SAFETY: over 32 bytes, and a UUID's 16.
+        if !unsafe {
+            pn_pso_cache_matches(
+                data.as_ptr(),
+                data.len(),
+                h.vendor,
+                h.device_id,
+                h.uuid.as_ptr(),
+            )
+        } {
+            let path = &self.path;
+            log(&format!(
+                "pipeline cache {path} is another driver's or invalid: started empty"
+            ));
+            return Vec::new();
+        }
+        data
+    }
+
+    /// Whether a file of `n` bytes is read, by its stamp; what it lists that is still the same goes to `kept`.
+    fn carried(&self, n: usize, library: u64, kept: &mut PnCacheStamp) -> bool {
+        let (path, keep) = (&self.path, self.host.keep);
+        let Ok(stamp) = CString::new(format!("{path}.lib")) else {
+            return false;
+        };
+        let (mut live, mut changed, mut dead) = (0, 0, 0);
+        // SAFETY: a terminated path; owned stamps, the first freed below, and writable counts.
+        let (mut old, t0) = (unsafe { pn_pck_load(stamp.as_ptr()) }, self.now());
+        // SAFETY: as above; `content` needs no context.
+        let d = unsafe {
+            pn_pck_decide(
+                &old,
+                library,
+                keep,
+                content,
+                std::ptr::null_mut(),
+                kept,
+                &mut live,
+                &mut changed,
+                &mut dead,
+            )
+        };
+        let ms = (self.now() - t0) as f64 / 1e6;
+        let other = format!("pipeline cache {path} ({n} bytes) is of another shader library");
+        match d {
+            VKA_PCK_SAME => {}
+            VKA_PCK_CARRIED => log(&format!(
+                "{other}: kept, {live} of the {} shaders it lists are byte for byte the same in this one ({changed} changed or dropped: their pipelines are made again), {dead} stale shaders in the file in all, at most {keep}% of the kept ones allowed (DM_VK_PCACHE_KEEP; {ms:.0} ms)",
+                old.n
+            )),
+            VKA_PCK_UNVERIFIED => log(&format!(
+                "{other}: kept, its stamp (an older host's) names one library but lists no shaders; they are counted from this run on"
+            )),
+            VKA_PCK_STALE => log(&format!(
+                "{other}: started empty, {live} of the {} shaders it lists are the same in this one, {} stale (changed or dropped by this and earlier updates), over DM_VK_PCACHE_KEEP={keep}% of them; the next save replaces it ({ms:.0} ms)",
+                old.n,
+                old.dead.saturating_add(changed as u64)
+            )),
+            VKA_PCK_OFF => log(&format!(
+                "{other}: started empty (DM_VK_PCACHE_KEEP=0; the next save replaces it)"
+            )),
+            VKA_PCK_NO_STAMP => log(&format!(
+                "pipeline cache {path} ({n} bytes) is not stamped with its shader library: started empty (it may hold every library's shaders, which would all be loaded; the next save replaces it)"
+            )),
+        }
+        // SAFETY: owned, freed once each.
+        unsafe {
+            if !pn_pck_reads(d) {
+                pn_pck_free(kept);
+            }
+            pn_pck_free(&mut old);
+        }
+        pn_pck_reads(d)
+    }
+
+    fn create(&self, data: &[u8]) -> Result<u64, c_int> {
+        let info = CacheInfo {
+            s_type: 17,
+            next: null(),
+            flags: 0,
+            size: data.len(),
+            data: if data.is_empty() {
+                null()
+            } else {
+                data.as_ptr().cast()
+            },
+        };
+        let mut handle = 0;
+        // SAFETY: the device's function, data that lives through the call.
+        let r = unsafe {
+            std::mem::transmute::<*mut c_void, Create>(self.host.create)(
+                self.host.device,
+                &info,
+                null(),
+                &mut handle,
+            )
+        };
+        if r == 0 { Ok(handle) } else { Err(r) }
+    }
+
+    /// Makes the driver's cache, from the file where that is worth it: the bytes it was read from.
+    fn read(&self) -> usize {
+        let (mut data, mut saves) = (self.file(), lock(&self.saves));
+        if !self.path.is_empty() {
+            // SAFETY: the host's function.
+            let library = self.host.library.map_or(0, |f| unsafe { f() });
+            self.library.store(library, Relaxed);
+            if !data.is_empty()
+                && library != 0
+                && !self.carried(data.len(), library, &mut saves.kept)
+            {
+                data.clear();
+            }
+        }
+        let mut made = self.create(&data);
+        if made.is_err() && !data.is_empty() {
+            data.clear();
+            made = self.create(&data);
+            // SAFETY: owned; it started empty after all.
+            unsafe { pn_pck_free(&mut saves.kept) };
+        }
+        let (n, h) = (data.len(), &self.host);
+        match made {
+            Ok(handle) => {
+                self.bytes.store(n, Relaxed);
+                self.handle.store(handle, Relaxed);
+                let path = match () {
+                    () if !self.path.is_empty() => &self.path,
+                    () if h.off => "(none: DM_VK_PCACHE=0)",
+                    () if h.guest_fp => "(none: DM_VK_GUEST_FPCR=1)",
+                    () => "(not kept: no DM_TEMP or HOME)",
+                };
+                let kept = &saves.kept;
+                log(&format!(
+                    "pipeline cache {path}: {n} bytes read (its stamp lists {} shaders, {} stale)",
+                    kept.n, kept.dead
+                ));
+            }
+            Err(r) => red(&format!(
+                "vkCreatePipelineCache {r}: pipelines are built without a cache"
+            )),
+        }
+        n
+    }
+
+    /// The driver's cache as it is now, `Err` when it kept growing. (Internally synchronized: no lock is held.)
+    fn data(&self) -> Result<Vec<u8>, c_int> {
+        // SAFETY: the device's function.
+        let get = unsafe { std::mem::transmute::<*mut c_void, Data>(self.host.data) };
+        let (device, handle) = (self.host.device, self.handle.load(Relaxed));
+        let mut r = INCOMPLETE;
+        for _ in 0..3 {
+            let mut n = 0;
+            // SAFETY: a size only.
+            if unsafe { get(device, handle, &mut n, std::ptr::null_mut()) } != 0 || n == 0 {
+                return Err(UNKNOWN);
+            }
+            n += n / 4; // room for what concurrent compiles add
+            let mut data = Vec::<u8>::new();
+            if data.try_reserve_exact(n).is_err() {
+                return Err(OUT_OF_HOST_MEMORY);
+            }
+            // SAFETY: room for `n` bytes, of which the driver says how many it wrote.
+            unsafe {
+                r = get(device, handle, &mut n, data.as_mut_ptr().cast());
+                if r == 0 {
+                    data.set_len(n);
+                    return Ok(data);
+                }
+            }
+            if r != INCOMPLETE {
+                break;
+            }
+        }
+        Err(r)
+    }
+
+    /// The cache and its stamp to their files: the bytes written.
+    fn write(&self, saves: &mut Saves, made: u64) -> Option<usize> {
+        static UNSAVED: Few = Few::new();
+        static UNWRITTEN: Few = Few::new();
+        let path = &self.path;
+        let data = match self.data() {
+            Ok(data) => data,
+            Err(r) => {
+                if UNSAVED.within(4) {
+                    red(&format!(
+                        "pipeline cache not saved: vkGetPipelineCacheData {r} after 3 tries (pipelines being added meanwhile); the next save tries again"
+                    ));
+                }
+                return None;
+            }
+        };
+        let (save, hash) = should_save_blob(saves.hash, saves.len, &data);
+        if !save {
+            self.saved_made.store(made, Relaxed);
+            return None;
+        }
+        if !write_whole(path, &data) {
+            if UNWRITTEN.within(2) {
+                red(&format!("pipeline cache not written to {path}"));
+            }
+            return None;
+        }
+        self.saved_made.store(made, Relaxed);
+        self.bytes.store(data.len(), Relaxed);
+        (saves.hash, saves.len) = (hash, data.len());
+        // Its stamp after it: the shaders it was read with that this library keeps, and those this run made. Written whole
+        // or not at all; one that cannot be written is removed, and the next run starts empty
+        let stamp = format!("{path}.lib");
+        if !self
+            .stamp(&saves.kept)
+            .is_some_and(|text| write_whole(&stamp, &text))
+        {
+            _ = std::fs::remove_file(stamp);
+        }
+        Some(data.len())
+    }
+
+    fn stamp(&self, kept: &PnCacheStamp) -> Option<Vec<u8>> {
+        let library = self.library.load(Relaxed);
+        if library == 0 {
+            return None;
+        }
+        let (mut count, mut len) = (0, 0);
+        // SAFETY: the host's function, whose list is ours, and the text of rt-pso; both `malloc`ed and freed once.
+        unsafe {
+            let run = self
+                .host
+                .shaders
+                .map_or(std::ptr::null_mut(), |f| f(&mut count));
+            let text = pn_pck_format(library, kept.dead, kept.ent, kept.n, run, count, &mut len);
+            free(run.cast());
+            let bytes =
+                (!text.is_null()).then(|| std::slice::from_raw_parts(text.cast(), len).to_vec());
+            free(text.cast());
+            bytes
+        }
+    }
+
+    fn save(&self, all: bool) {
+        let mut saves = lock(&self.saves);
+        let (t, made) = (self.now(), self.made());
+        let open = self.handle.load(Relaxed) != 0 && !self.path.is_empty();
+        let written = if open && made != self.saved_made.load(Relaxed) {
+            self.write(&mut saves, made)
+        } else {
+            None
+        };
+        // SAFETY: the host's function.
+        let keys = self.host.save_lists.map_or(0, |f| unsafe { f(all) });
+        let spent = self.now() - t;
+        self.spent.fetch_add(spent, Relaxed);
+        if written.is_some() || keys > 0 {
+            log(&format!(
+                "pipeline cache: {} bytes written to {} ({made} pipelines made this run), prewarm list {keys} keys, {:.0} ms (on the saver thread)",
+                written.unwrap_or(0),
+                if self.path.is_empty() {
+                    "(none)"
+                } else {
+                    &self.path
+                },
+                spent as f64 / 1e6
+            ));
+        }
+    }
+
+    /// See [`pn_vkb_cache_save`].
+    fn ask(&self, mut how: i32, every: i32, every_big: i32) {
+        if self.handle.load(Relaxed) == 0 {
+            return;
+        }
+        if take_post_prewarm_save_due() {
+            how = 1;
+        }
+        let (t, h) = (self.now(), &self.host);
+        if how == 0
+            && let Some(f) = h.between
+        {
+            // SAFETY: the host's function.
+            unsafe { f(t) };
+        }
+        if how != 1 {
+            let (made, saved) = (self.made(), self.saved_made.load(Relaxed));
+            // SAFETY: the host's function.
+            if made == saved && !h.lists_due.is_some_and(|f| unsafe { f() }) {
+                return;
+            }
+            let mut wait = if how == 2 { 3 } else { every.max(1) };
+            if how != 2 && made != saved && made - saved < FEW && self.bytes.load(Relaxed) > BIG {
+                wait = wait.max(every_big);
+            }
+            if t - self.saved_at.load(Relaxed) < wait as u64 * 1_000_000_000 {
+                return;
+            }
+            self.saved_at.store(t, Relaxed);
+            if self.threaded.load(Relaxed) {
+                *lock(&self.wanted) = true;
+                self.wake.notify_one();
+                return;
+            }
+        }
+        self.saved_at.store(t, Relaxed);
+        self.save(how == 1);
+    }
+
+    fn saver(&self) {
+        if let Some(f) = self.host.thread {
+            // SAFETY: the host's function.
+            unsafe { f(c"vk-pcache".as_ptr()) };
+        }
+        loop {
+            let wanted = self.wake.wait_while(lock(&self.wanted), |w| !*w);
+            *wanted.unwrap_or_else(PoisonError::into_inner) = false;
+            _ = catch_unwind(AssertUnwindSafe(|| self.save(false)));
+        }
+    }
+}
+
+/// Names the cache's file, once; the files of an earlier generation are removed. "": the cache is not kept.
+///
+/// # Safety
+/// `host` is readable, its strings null or terminated, its functions callable from any thread, `made` null or a counter
+/// that is only changed atomically.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_cache_open(host: *const PnVkbCacheHost) -> *const c_char {
+    _ = catch_unwind(|| {
+        // SAFETY: per contract.
+        CACHE.get_or_init(|| Cache::new(unsafe { *host }));
+    });
+    pn_vkb_cache_path()
+}
+
+/// Makes the driver's cache from the file, or empty. 0: there is none, pipelines are built without. `bytes`: what was read.
+///
+/// # Safety
+/// After [`pn_vkb_cache_open`], once; `bytes` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_cache_read(bytes: *mut usize) -> u64 {
+    let read = CACHE.get().map(|c| {
+        let n = catch_unwind(AssertUnwindSafe(|| c.read())).unwrap_or(0);
+        (n, c.handle.load(Relaxed))
+    });
+    let (n, handle) = read.unwrap_or_default();
+    // SAFETY: per contract.
+    unsafe { *bytes = n };
+    handle
+}
+
+/// Starts the thread that saves; without it a save is made where it is asked for.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_cache_start() {
+    let Some(c) = CACHE.get() else { return };
+    let thread = std::thread::Builder::new().name("vk-pcache".into());
+    c.threaded
+        .store(thread.spawn(|| c.saver()).is_ok(), Relaxed);
+}
+
+/// Saves the cache and the lists beside it when something is new: `how` 0 every `every` seconds (a large cache with few
+/// new pipelines every `every_big`), 2 after three seconds at most (a slow pipeline was made), 1 now, on this thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_cache_save(how: i32, every: i32, every_big: i32) {
+    if let Some(c) = CACHE.get() {
+        _ = catch_unwind(AssertUnwindSafe(|| c.ask(how, every, every_big)));
+    }
+}
+
+/// Runs `work` while no save does.
+///
+/// # Safety
+/// `work` is a function that asks for no save.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_cache_alone(work: Option<unsafe extern "C" fn()>) {
+    let _saves = CACHE.get().map(|c| lock(&c.saves));
+    if let Some(f) = work {
+        // SAFETY: per contract.
+        unsafe { f() };
+    }
+}
+
+/// The file, "" when the cache is not kept.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_cache_path() -> *const c_char {
+    CACHE.get().map_or(c"".as_ptr(), |c| c.c_path.as_ptr())
+}
+
+/// The shader library the file is stamped with, 0: none.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_cache_library() -> u64 {
+    CACHE.get().map_or(0, |c| c.library.load(Relaxed))
+}
+
+/// The time saves took so far, in ns.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_cache_save_ns() -> u64 {
+    CACHE.get().map_or(0, |c| c.spent.load(Relaxed))
+}

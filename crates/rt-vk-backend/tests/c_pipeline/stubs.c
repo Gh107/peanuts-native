@@ -7,7 +7,7 @@
 
 static struct PnLiveControls live;
 static int has_live, classic, depth_zero, guest_fp;
-static const char *str_tag = "";
+static const char *str_tag;
 struct PnLiveControls *vka_rt_live(void) { return has_live ? &live : NULL; }
 int vka_rt_auto_key_set(const char *key) { (void)key; return 0; }
 void vka_rt_config_init(uint32_t baseline, uint64_t holds) { (void)baseline; (void)holds; }
@@ -85,8 +85,10 @@ static void VKAPI_CALL drop_layout(VkDevice d, VkPipelineLayout l, const VkAlloc
 
 // A pipeline cache: the sums of the pipelines made with it, after the header of its device
 typedef struct { uint8_t head[32]; uint32_t n; uint64_t made[4096]; } cache;
+static int cache_grows, cache_refuses;   // how often a cache has grown while it is read; 1 none is made with data, 2 none at all
 static VkResult VKAPI_CALL make_cache(VkDevice d, const VkPipelineCacheCreateInfo *ci, const VkAllocationCallbacks *a, VkPipelineCache *out) {
     (void)d; (void)a;
+    if (cache_refuses == 2 || (cache_refuses && ci->initialDataSize)) { said("no cache of %zu bytes", ci->initialDataSize); *out = VK_NULL_HANDLE; return VK_ERROR_OUT_OF_DEVICE_MEMORY; }
     cache *c = calloc(1, sizeof *c);
     uint32_t head[4] = {32, VK_PIPELINE_CACHE_HEADER_VERSION_ONE, V.props.vendorID, V.props.deviceID};
     memcpy(c->head, head, sizeof head); memcpy(c->head + 16, V.props.pipelineCacheUUID, 16);
@@ -101,7 +103,7 @@ static VkResult VKAPI_CALL cache_data(VkDevice d, VkPipelineCache pc, size_t *n,
     const cache *c = (const cache *)pc;
     size_t all = 32 + 8 * (size_t)c->n;
     if (!out) { *n = all; return VK_SUCCESS; }
-    if (*n < all) return VK_INCOMPLETE;
+    if (*n < all || cache_grows-- > 0) return VK_INCOMPLETE;
     memcpy(out, c->head, 32); memcpy((uint8_t *)out + 32, c->made, 8 * (size_t)c->n);
     *n = all;
     return VK_SUCCESS;

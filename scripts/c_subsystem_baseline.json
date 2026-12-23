@@ -232,7 +232,7 @@
     "engine/gfx/vk_android/vka_present_rot.h": 132,
     "engine/gfx/vk_android/vka_present_sgsr.h": 844,
     "engine/gfx/vk_android/vka_presentpin.h": 9,
-    "engine/gfx/vk_android/vka_pso.c": 3777,
+    "engine/gfx/vk_android/vka_pso.c": 3619,
     "engine/gfx/vk_android/vka_pwlist.h": 75,
     "engine/gfx/vk_android/vka_pwquiesce.h": 92,
     "engine/gfx/vk_android/vka_qsched.h": 331,

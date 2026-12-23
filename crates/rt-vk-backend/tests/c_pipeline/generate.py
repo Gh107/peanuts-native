@@ -12,12 +12,18 @@ HERE = Path(__file__).resolve().parent
 SHADERS = HERE.parents[2] / 'rt-pso/tests/c_shader'
 sys.path.insert(0, str(SHADERS))
 from generate import VKA, main  # noqa: E402
+from library import changed  # noqa: E402
 
 STATIC = re.compile(r'^(?:static|typedef)\b[^;={(]*?\b(\w+)(?=\s*(?:\(|=|;|\[))', re.M)
 
 
 def pipelines(tree: Path, tmp: Path) -> str:
     """Both files are one unit here, so the names both have get another one in vka_pso.c"""
+    game = (tmp / '0.lib').read_bytes()
+    (tmp / 'carried.lib').write_bytes(changed(game, vk_chain=b'older'))   # another version whose shaders are the same, and one with a third of them changed
+    half = bytearray(changed(game, vk_chain=b'oldest'))
+    for at in range(len(half) - len(half) // 3, len(half), 64): half[at] ^= 1
+    (tmp / 'half.lib').write_bytes(half)
     ours, theirs = ({m[1] for m in STATIC.finditer((tree / VKA / name).read_text(encoding='utf-8'))} for name in ('vka_shader.c', 'vka_pso.c'))
     both = sorted(ours & theirs - {'if'})
     parts = (SHADERS / 'stubs.c', tmp / 'vk/vka_shader.c', SHADERS / 'inputs.c', HERE / 'stubs.c')
@@ -26,4 +32,4 @@ def pipelines(tree: Path, tmp: Path) -> str:
 
 
 if __name__ == '__main__':
-    raise SystemExit(main(__doc__, HERE, sources=pipelines, configurations=120))
+    raise SystemExit(main(__doc__, HERE, sources=pipelines, configurations=120 + 90))

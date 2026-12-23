@@ -55,18 +55,18 @@ def run(tree: Path, lib: Path, tmp: Path, trace: int | None, new: bool = False, 
     for name in ('vka_shader.c', 'vka_pso.c'):
         shutil.copy(tree / VKA / name, tmp / 'vk')   # (beside those headers)
     shutil.copy(tree / 'engine/peanuts/profile/vk_prewarm_seed_generic.h', tmp / 'vk_prewarm_seed.h')
-    source, exe = tmp / 'shader.c', tmp / 'shader'
-    source.write_text('#define NEW 1\n' * new + sources(tree, tmp), encoding='utf-8')
-    subprocess.run([os.environ.get('CC', 'cc'), '-w', '-O1', '-g', '-std=gnu11', '-funsigned-char', '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections',
-                    '-include', 'stdbool.h', '-include', str(tree / 'crates/desktop-host/include/desktop_compat.h'), f'-I{tmp}',
-                    *(f'-D{d}' for d in DEFINES), *(f'-I{tree / i}' for i in INCLUDES), str(source), str(tree / VKA / 'vka_memu_spv.c'), str(tree / VKA / 'vka_bind.c'),
-                    str(tree / VKA / 'vka_tf.c'), str(lib), '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
     for part in (0, 1, 2):
         (tmp / f'{part}.lib').write_bytes(library(ROOT, *(n.encode() for n in (CHAIN, VK_CHAIN, GAME, ABI)), part))
     handles = (tmp / '2.lib').read_bytes()
     packs(tmp / 'packs', handles, VK_CHAIN)
     (tmp / 'other.lib').write_bytes(changed(handles, game=b'OTHER'))
     (tmp / 'aligned.lib').write_bytes(changed(handles, align=b'\x10'))
+    source, exe = tmp / 'shader.c', tmp / 'shader'
+    source.write_text('#define NEW 1\n' * new + sources(tree, tmp), encoding='utf-8')
+    subprocess.run([os.environ.get('CC', 'cc'), '-w', '-O1', '-g', '-std=gnu11', '-funsigned-char', '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections',
+                    '-include', 'stdbool.h', '-include', str(tree / 'crates/desktop-host/include/desktop_compat.h'), f'-I{tmp}',
+                    *(f'-D{d}' for d in DEFINES), *(f'-I{tree / i}' for i in INCLUDES), str(source), str(tree / VKA / 'vka_memu_spv.c'), str(tree / VKA / 'vka_bind.c'),
+                    str(tree / VKA / 'vka_tf.c'), str(lib), '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
 
     def some(first: int, last: int) -> str:
         return subprocess.run([str(exe), '0.lib', '1.lib', '2.lib', str(first), str(last)], cwd=tmp, stdout=subprocess.PIPE, check=True).stdout.decode('utf-8')

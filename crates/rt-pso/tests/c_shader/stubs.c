@@ -68,9 +68,9 @@ uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropert
 dm_game_profile_t g_profile;
 static struct PnEngineConfig cfg;
 static int has_cfg;
-static const char *str_lib, *str_mods, *str_temp;
+static const char *str_lib, *str_mods, *str_temp, *str_cache;
 const struct PnEngineConfig *vka_rt_cfg(void) { return has_cfg ? &cfg : NULL; }
-const char *vka_rt_str(uint32_t id) { return id == PnConfigStrId_Shlib ? str_lib : id == PnConfigStrId_ShlibMods ? str_mods : id == PnConfigStrId_Temp ? str_temp : NULL; }
+const char *vka_rt_str(uint32_t id) { return id == PnConfigStrId_Shlib ? str_lib : id == PnConfigStrId_ShlibMods ? str_mods : id == PnConfigStrId_Temp ? str_temp : id == PnConfigStrId_Pcache ? str_cache : NULL; }
 int vka_rt_red_repeat(void) { return 2; }
 static PnBackendDefaults defaults;
 static uint32_t quirks;

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // The devices, switches and draws the harness makes pipelines for (generate.py). Every configuration runs twice in processes of its own, the
-// second time over the files the first one left. Nothing here is asynchronous: what several threads do has no one order to compare.
+// second time over the files the first one left; the last ones are short and play three
+// times, with the files or the shader library changed in between. Nothing here is asynchronous: what several threads do has no one order to compare.
+static int keep_pct = 50;
 static uint64_t by_stage[8][1024];
 static uint32_t nstage[8];
 static uint64_t of_stage(int stage) { return nstage[stage] ? by_stage[stage][below(nstage[stage])] : 0; }
@@ -22,7 +24,7 @@ static void pipeline_device(uint32_t at) {
     atomic_store(&live.skip_ndve, below(2));
     cfg.pso.prewarm = 0; cfg.pso.cs_warm = 0; cfg.pso.pso_async = 0; cfg.pso.pso_prep = 0; cfg.pso.cs_lane = 0;
     cfg.pso.depth_only_blend = switched(); cfg.pso.pcache_disabled = one_in(10); cfg.pso.prewarm_why = (int)below(2) * 64;
-    guest_fp = one_in(12); str_tag = at % 3 ? "" : "turnip";
+    guest_fp = one_in(12); str_tag = at % 3 ? NULL : "turnip";
 }
 static int shaders_of_a_draw(vka_shader *sh[VKA_NSTAGE]) {
     static const int nvn[8] = {0, 3, 4, 2, 1, 5, 6, 7};   // by DMSH_VK_STAGE_*
@@ -68,7 +70,7 @@ static void said_layout(const char *what, int ok, const vka_layout *l) {
     said("%s %d: %llu, set %llu, push %d, %u descriptors", what, ok, (unsigned long long)(uintptr_t)l->layout, (unsigned long long)(uintptr_t)l->set0, l->push, l->ndesc);
 }
 static void said_files(const char *dir) {
-    static const char *const names[] = {"vk_pipelines-fp0.bin", "vk_pipelines-fp0.bin.lib", "vk_pipelines-turnip-fp0.bin", "vk_pipelines-turnip-fp0.bin.lib", "vk_pipelines.keys"};
+    static const char *const names[] = {"own.bin", "own.bin.lib", "own.bin.keys", "vk_pipelines.bin", "vk_pipelines.bin.lib", "vk_pipelines-fp0.bin.tmp", "vk_pipelines-fp0.bin.lib.tmp", "vk_pipelines-fp0.bin", "vk_pipelines-fp0.bin.lib", "vk_pipelines-turnip-fp0.bin", "vk_pipelines-turnip-fp0.bin.lib", "vk_pipelines.keys"};
     for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
         char path[256];
         snprintf(path, sizeof path, "%s/%s", dir, names[i]);
@@ -80,14 +82,41 @@ static void said_files(const char *dir) {
         said("file %s: %zu bytes %016llx", names[i], n, (unsigned long long)of(all, n));
     }
 }
-static void draws(uint32_t at, const char *dir) {
+// What another run finds: the files as they are or damaged, and the same shader library, another version of it or a mod's
+static char own[80];
+static void changed_since(uint32_t at, int run, const char *dir) {
+    rng = (at * 8 + (uint32_t)run) * 0x9E3779B97F4A7C15 + 7;
+    static const char *const libs[] = {"0.lib", "0.lib", "carried.lib", "half.lib", "1.lib"};
+    static const int keeps[] = {50, 50, 0, 10, 200};
+    str_lib = libs[below(5)];
+    keep_pct = keeps[below(5)];
+    cache_grows = one_in(4) ? (int)below(5) : 0; cache_refuses = one_in(8) ? 1 + (int)below(2) : 0;
+    snprintf(own, sizeof own, "%s/own.bin", dir);
+    str_cache = at % 5 == 0 ? own : at % 11 == 0 ? "0" : NULL;
+    char file[128], stamp[136];
+    snprintf(file, sizeof file, "%s/%s", dir, at % 5 == 0 ? "own.bin" : at % 3 ? "vk_pipelines-fp0.bin" : "vk_pipelines-turnip-fp0.bin");
+    snprintf(stamp, sizeof stamp, "%s.lib", file);
+    switch (run ? below(10) : 9) {
+    case 0: truncate(file, 40); break;
+    case 1: truncate(file, 20); break;
+    case 2: { FILE *f = fopen(file, "r+b"); if (f) { fseek(f, 9, SEEK_SET); fputc(0x77, f); fclose(f); } break; }
+    case 3: unlink(stamp); break;
+    case 4: truncate(stamp, 17); break;   // an older host's: the library alone
+    case 5: { FILE *f = fopen(stamp, "wb"); if (f) { fputs("no stamp\n", f); fclose(f); } break; }
+    case 6: chmod(dir, 0500); break;
+    case 7: snprintf(file, sizeof file, "%s/vk_pipelines%s.bin", dir, at % 3 ? "" : "-turnip"); { FILE *f = fopen(file, "wb"); if (f) { fputs("an older generation", f); fclose(f); } } break;
+    default: break;
+    }
+}
+static void draws(uint32_t at, const char *dir, int asked_) {
     rng = at * 0x9E3779B97F4A7C15 + 1;
     sum = 0xcbf29ce484222325;
     str_temp = dir;
-    device(at); switches(); pipeline_device(at); opened();
+    device(at); switches(); pipeline_device(at); cfg.pso.pcache_keep_pct = keep_pct; opened();
     struct { vka_shader *sh[VKA_NSTAGE]; vka_gkey k; } drawn[32];
     int n = 0;
-    for (int i = 0; i < 80; i++) {
+    for (int i = 0; i < asked_; i++) {
+        if (i % 16 == 5) { vka_pso_save(0); vka_pso_cache_note_made(i % 32 == 5 ? 2000000000 : 1000); }
         vka_shader *sh[VKA_NSTAGE];
         vka_layout l;
         if (one_in(4)) {
@@ -141,17 +170,19 @@ int main(int argc, char **argv) {
         char dir[64];
         snprintf(dir, sizeof dir, "files-%u", at);
         mkdir(dir, 0777);
-        for (int run = 0; run < 2; run++) {
+        for (int run = 0; run < (at < 120 ? 2 : 3); run++) {
+            if (at >= 120) changed_since(at, run, dir);
             fflush(stdout);
             pid_t child = fork();
             if (!child) {
-                draws(at, dir);
+                draws(at, dir, at < 120 ? 80 : 24);
                 printf("%u.%d %lu %016llx\n", at, run, events, (unsigned long long)sum);
                 fflush(stdout);
                 _exit(0);
             }
             int end;
             waitpid(child, &end, 0);
+            chmod(dir, 0777);
             if (end) printf("%u.%d died of %#x\n", at, run, end);
         }
     }

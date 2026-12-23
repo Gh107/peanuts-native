@@ -1231,6 +1231,63 @@ typedef struct PnVkbKey {
 } PnVkbKey;
 
 /**
+ * The device, the switches and the replay's own part of a save.
+ */
+typedef struct PnVkbCacheHost {
+    /**
+     * `VkDevice`, `vkCreatePipelineCache`, `vkGetPipelineCacheData`
+     */
+    void *device;
+    void *create;
+    void *data;
+    /**
+     * Whose caches this driver reads.
+     */
+    uint32_t vendor;
+    uint32_t device_id;
+    uint8_t uuid[16];
+    /**
+     * `DM_VK_PCACHE`, the folder of the default file, the custom driver's name (null: the system's) and the file's
+     * generation (`VKA_PCACHE_GEN`); null or empty when unset.
+     */
+    const char *file;
+    const char *folder;
+    const char *driver;
+    const char *generation;
+    /**
+     * `DM_VK_PCACHE=0`, `DM_VK_GUEST_FPCR=1`
+     */
+    bool off;
+    bool guest_fp;
+    /**
+     * `DM_VK_PCACHE_KEEP`
+     */
+    int32_t keep;
+    /**
+     * Pipelines made so far.
+     */
+    const uint64_t *made;
+    /**
+     * The shader library played, opened first if it is not yet (`vka_shader_lib_id`), and the shaders made of it
+     * (`vka_shader_made`, `malloc`ed).
+     */
+    uint64_t (*library)(void);
+    PnStampEntry *(*shaders)(size_t *count);
+    /**
+     * The lists beside the cache: written (`all`: the shader parts' too), with the prewarm list's length if it was;
+     * whether one waits to be; and what is done between saves.
+     */
+    int (*save_lists)(bool all);
+    bool (*lists_due)(void);
+    void (*between)(uint64_t now);
+    uint64_t (*now)(void);
+    /**
+     * The saving thread, before its first save.
+     */
+    void (*thread)(const char *name);
+} PnVkbCacheHost;
+
+/**
  * The device's module functions and what the modules made with them need.
  */
 typedef struct PnVkbModuleDevice {
@@ -1612,6 +1669,61 @@ uint32_t pn_vkb_index_bind(struct PnVkbIndex *i,
 void pn_vkb_key(struct PnVkbKey *k,
                 struct PnVkbVertex *v,
                 const struct PnVkbFacts *f);
+
+extern void free(void *p);
+
+/**
+ * Names the cache's file, once; the files of an earlier generation are removed. "": the cache is not kept.
+ *
+ * # Safety
+ * `host` is readable, its strings null or terminated, its functions callable from any thread, `made` null or a counter
+ * that is only changed atomically.
+ */
+const char *pn_vkb_cache_open(const struct PnVkbCacheHost *host);
+
+/**
+ * Makes the driver's cache from the file, or empty. 0: there is none, pipelines are built without. `bytes`: what was read.
+ *
+ * # Safety
+ * After [`pn_vkb_cache_open`], once; `bytes` is writable.
+ */
+uint64_t pn_vkb_cache_read(size_t *bytes);
+
+/**
+ * Starts the thread that saves; without it a save is made where it is asked for.
+ */
+void pn_vkb_cache_start(void);
+
+/**
+ * Saves the cache and the lists beside it when something is new: `how` 0 every `every` seconds (a large cache with few
+ * new pipelines every `every_big`), 2 after three seconds at most (a slow pipeline was made), 1 now, on this thread.
+ */
+void pn_vkb_cache_save(int32_t how,
+                       int32_t every,
+                       int32_t every_big);
+
+/**
+ * Runs `work` while no save does.
+ *
+ * # Safety
+ * `work` is a function that asks for no save.
+ */
+void pn_vkb_cache_alone(void (*work)(void));
+
+/**
+ * The file, "" when the cache is not kept.
+ */
+const char *pn_vkb_cache_path(void);
+
+/**
+ * The shader library the file is stamped with, 0: none.
+ */
+uint64_t pn_vkb_cache_library(void);
+
+/**
+ * The time saves took so far, in ns.
+ */
+uint64_t pn_vkb_cache_save_ns(void);
 
 /**
  * Puts the module functions of this file into the replay's table, over the ones there. Once, before any module is made

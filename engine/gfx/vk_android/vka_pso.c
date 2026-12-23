@@ -149,28 +149,11 @@ int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out
     return out->layout != VK_NULL_HANDLE;
 }
 // ---------- The pipeline cache ----------
-// DM_VK_PCACHE (restart): unset = $DM_TEMP/vk_pipelines[-<driver>]-fp0.bin (VKA_PCACHE_GEN); path = that file; 0 = cold run (nothing read/saved). DM_VK_GUEST_FPCR=1 keeps no file.
-// Earlier-generation files (vk_pipelines[-<driver>].bin, pre-2026-11-08 FPCR) and their stamps are removed on open. Before 2026-11-03 "0" opened a file named "0" in cwd.
-// The file is kept for one shader library at a time: its stamp <file>.lib (rt-pso/src/stamp.rs; written with each save) names the library it was saved with (vka_shader_lib_id) and
-// lists the shaders whose pipelines it holds with their entry hashes. A file of another library is read when its shaders are mostly byte for byte the same in this one
-// (a restamped library, a delta update): the stale shaders it holds (changed or dropped since) may be at most DM_VK_PCACHE_KEEP percent (restart; default 50; 0 = a file of
-// another library is never read) of the live ones, counted over every update the file was carried across; otherwise, or with no stamp, the run starts empty and its first
-// save replaces the file. Before 2026-11-08 the file kept the shaders of every library ever played, and a driver that deserializes and uploads every shader of a cache when
-// it is opened (Mesa's vk_pipeline_cache_load; Turnip gives each its code and private memory) paid for all of them: Ocarina of Time's 72 MB Turnip cache held 1,791 shaders,
-// two of them from libraries before the HMMA spill fix with 80 and 54 KB of private memory a fiber, and opening it committed 5.2 GB of GPU memory, after which the game
-// was killed by lmkd at its first 3D frames (peanuts-docs/reference/memory.md "Pipeline cache of earlier shader libraries"). From then until the stamp listed its shaders, every
-// library update started empty, and the first start after one waited minutes for its pipelines (peanuts-docs/reference/memory.md "A shader library update that threw the
-// pipeline cache away")
-static uint64_t g_pc_lib;   // the library this run's cache file is stamped with (0: none known; no stamp written)
-static PnCacheStamp g_pck;   // the shaders the file was read with that this library has the same, and the stale estimate (the stamp's; written again with this run's)
-static uint64_t pck_hash_of(void *ctx, uint64_t key) { (void)ctx; return vka_shader_content(key); }
-static VkPipelineCache g_pc; static char g_pc_path[1024], g_pw_path[1100]; static uint64_t g_saved_at, g_save_ns; static double g_create_ms;
-static size_t g_pc_bytes;   // the pipeline cache file's size at its last read or save (vka_pso_save)
-static uint64_t g_pc_blob_hash;   // FNV-1a hash of the last successfully saved pipeline cache blob (0 = none)
-static size_t g_pc_blob_len;      // byte length of the last successfully saved pipeline cache blob
+// The file, its stamp and the saves are crates/rt-vk-backend/src/pipeline/cache.rs
+static VkPipelineCache g_pc; static char g_pw_path[1100]; static double g_create_ms;
 static uint64_t g_ngfx, g_ncs, g_nfail, g_ncs_over, g_create_ns, g_frame_made;   // all pipelines made (frame path, background and prewarm); g_frame_made / g_create_ns: on the frame path only
 static uint64_t g_probe_hit, g_probe_miss, g_probe_miss_ns;          // GPL: the cache-only try before a link (VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT)
-static _Atomic uint64_t g_made, g_save_ns_total, g_hy_draws, g_pw_wait_ns;
+static _Atomic uint64_t g_made, g_hy_draws, g_pw_wait_ns;
 // startup pipeline prewarm and its progress counters.
 static void pw_load(void); static void pw_start(int wait); static int pw_save(void);
 static void cw_start(void);   // PEANUTS: the compute warm-up (cw_main)
@@ -205,186 +188,52 @@ static void pw_path(char *out, size_t n) {
     else if ((t && *t) || (home && *home)) snprintf(out, n, "%s/vk_pipelines.keys", t && *t ? t : home);
 }
 void crash_set_compile_note(void (*fn)(int sig, uint64_t pc, uint64_t lr));
-static void *saver_main(void *a);
-static pthread_mutex_t g_save_mu = PTHREAD_MUTEX_INITIALIZER;   // one save at a time (the saver thread, a forced save)
-static pthread_mutex_t g_sv_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_sv_cv = PTHREAD_COND_INITIALIZER; static int g_sv_want, g_sv_up;
 static int cache_matches(const void *header, size_t bytes) {
     return pn_pso_cache_matches(header, bytes, V.props.vendorID, V.props.deviceID, V.props.pipelineCacheUUID);
 }
+static uint64_t cache_now(void) { return now_ns(); }
+static void cache_thread(const char *name) { vka_fp_host(name); }
+static bool cache_lists_due(void) { return atomic_load(&g_pcl_due) || atomic_load(&g_sw_dirty); }   // the shader parts' cache has something to save, or Smoother next start
+static int cache_save_lists(bool all) {
+    int keys = pw_save();
+    sw_save();   // Smoother next start (learning on)
+    int due = atomic_exchange(&g_pcl_due, 0);
+    pcl_save(all || due);   // the learned programs; the shader parts' cache when due
+    return keys;
+}
+static void pcl_save_all(void) { pcl_save(1); }
 static void pc_open_once(void) {
     const char *e = pso_str(PSO_STR_PCACHE), *t = pso_str(PSO_STR_TEMP), *home = pso_str(PSO_STR_HOME);
-    int pc_off = PSO_CFG_GET(pcache_disabled, false) || (e && !strcmp(e, "0"));
-    if (pc_off || vka_fp_guest()) g_pc_path[0] = 0;
-    else if (e && *e) snprintf(g_pc_path, sizeof g_pc_path, "%s", e);
-    else if ((t && *t) || (home && *home)) {   // a custom driver (DM_VK_DRIVER) keeps its own file, so switching drivers leaves the system driver's cache alone
-        const char *dt = vka_driver_tag(), *dir = t && *t ? t : home;
-        vka_pcache_name(g_pc_path, sizeof g_pc_path, dir, dt, VKA_PCACHE_GEN);
-        char old[1024], olds[1100]; vka_pcache_name(old, sizeof old, dir, dt, "");   // the generation before: never read again
-        snprintf(olds, sizeof olds, "%s.lib", old);
-        if (!unlink(old)) VLOG("pipeline cache %s of the generation before " VKA_PCACHE_GEN " (compiled with the game's FPCR) removed", old);
-        unlink(olds);
-    }
+    PnVkbCacheHost h = {
+        .device = V.dev, .create = (void *)vk.vkCreatePipelineCache, .data = (void *)vk.vkGetPipelineCacheData, .vendor = V.props.vendorID, .device_id = V.props.deviceID,
+        .file = e, .folder = t && *t ? t : home, .driver = vka_driver_tag(), .generation = VKA_PCACHE_GEN, .off = PSO_CFG_GET(pcache_disabled, false) || (e && !strcmp(e, "0")),
+        .guest_fp = vka_fp_guest() != 0, .keep = PSO_CFG_GET(pcache_keep_pct, 50), .made = (const uint64_t *)&g_made, .library = vka_shader_lib_id, .shaders = vka_shader_made,
+        .save_lists = cache_save_lists, .lists_due = cache_lists_due, .between = pcl_maybe_reclaim, .now = cache_now, .thread = cache_thread,
+    };
+    memcpy(h.uuid, V.props.pipelineCacheUUID, sizeof h.uuid);
+    pn_vkb_cache_open(&h);
     // The prewarm list (pw_*): the pipeline keys of earlier runs, whatever the driver (a key names shaders and state, not driver code). DM_VK_PREWARM_FILE overrides
     pw_path(g_pw_path, sizeof g_pw_path);   // PEANUTS: share cache key path selection
     sw_path();   // PEANUTS: Smoother next start's file beside the list
     PnCompileDriver cd = {.name = V.props.deviceName, .chain = DMSH_VK_CHAIN, .uuid = V.props.pipelineCacheUUID, .library = vka_shader_lib_id(), .vendor = V.props.vendorID,
         .device = V.props.deviceID, .version = V.props.driverVersion, .entry = (const void *)vk.vkGetDeviceProcAddr(V.dev, "vkCreateGraphicsPipelines")};   // entry: the driver's own, the table may hold a wrapper of ours
-    pn_compile_open(g_pc_path, PSO_CFG_GET(pso_prep_guard, true), &cd);   // before any thread compiles
+    pn_compile_open(pn_vkb_cache_path(), PSO_CFG_GET(pso_prep_guard, true), &cd);   // before any thread compiles
     crash_set_compile_note(pn_compile_crashed);
     if (pn_guard_open(t, home, V.props.vendorID, V.props.deviceID, V.props.driverVersion, vka_driver_tag(), PSO_CFG_GET(adapt, 0))) VRED("%s", pn_guard_line());
-    void *data = NULL; size_t n = 0;
-    FILE *f = g_pc_path[0] ? fopen(g_pc_path, "rb") : NULL;
-    if (f) {
-        fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
-        if (sz > 32 && (data = malloc((size_t)sz)) && fread(data, 1, (size_t)sz, f) == (size_t)sz) n = (size_t)sz;
-        fclose(f);
-        // The header names the device: a cache of another driver is dropped here (the driver would ignore it too)
-        if (n && !cache_matches(data, n)) {
-            VLOG("pipeline cache %s is another driver's or invalid: started empty", g_pc_path);
-            n = 0;
-        }
-    }
-    g_pc_lib = g_pc_path[0] ? vka_shader_lib_id() : 0;
-    memset(&g_pck, 0, sizeof g_pck);
-    if (n && g_pc_lib) {   // the stamp: the library the file was saved with and the shaders it holds
-        char sp[1100]; snprintf(sp, sizeof sp, "%s.lib", g_pc_path);
-        PnCacheStamp old = pn_pck_load(sp);
-        int keep = PSO_CFG_GET(pcache_keep_pct, 50); size_t live, changed; uint64_t dead; uint64_t t0 = now_ns();
-        PnStampDecision d = pn_pck_decide(&old, g_pc_lib, keep, pck_hash_of, NULL, &g_pck, &live, &changed, &dead);
-        double ms = (now_ns() - t0) / 1e6;
-        switch (d) {
-        case VKA_PCK_CARRIED:
-            VLOG("pipeline cache %s (%zu bytes) is of another shader library: kept, %zu of the %zu shaders it lists are byte for byte the same in this one (%zu changed or dropped: "
-                 "their pipelines are made again), %llu stale shaders in the file in all, at most %d%% of the kept ones allowed (DM_VK_PCACHE_KEEP; %.0f ms)", g_pc_path, n, live, old.n, changed,
-                 (unsigned long long)dead, keep, ms); break;
-        case VKA_PCK_UNVERIFIED:
-            VLOG("pipeline cache %s (%zu bytes) is of another shader library: kept, its stamp (an older host's) names one library but lists no shaders; they are counted from this "
-                 "run on", g_pc_path, n); break;
-        case VKA_PCK_STALE:
-            VLOG("pipeline cache %s (%zu bytes) is of another shader library: started empty, %zu of the %zu shaders it lists are the same in this one, %llu stale (changed or "
-                 "dropped by this and earlier updates), over DM_VK_PCACHE_KEEP=%d%% of them; the next save replaces it (%.0f ms)", g_pc_path, n, live, old.n,
-                 (unsigned long long)(changed > UINT64_MAX - old.dead ? UINT64_MAX : old.dead + changed), keep, ms); n = 0; break;
-        case VKA_PCK_OFF:
-            VLOG("pipeline cache %s (%zu bytes) is of another shader library: started empty (DM_VK_PCACHE_KEEP=0; the next save replaces it)", g_pc_path, n); n = 0; break;
-        case VKA_PCK_NO_STAMP:
-            VLOG("pipeline cache %s (%zu bytes) is not stamped with its shader library: started empty (it may hold every library's shaders, which would all be loaded; the next "
-                 "save replaces it)", g_pc_path, n); n = 0; break;
-        default: break;
-        }
-        if (!pn_pck_reads(d)) pn_pck_free(&g_pck);
-        pn_pck_free(&old);
-    }
-    VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = n, .pInitialData = n ? data : NULL};
-    VkResult r = vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pc);
-    if (r && n) { ci.initialDataSize = 0; ci.pInitialData = NULL; r = vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pc); pn_pck_free(&g_pck); n = 0; }   // (started empty after all)
-    if (!r) __atomic_store_n(&g_pc_bytes, n, __ATOMIC_RELAXED);   // g_pc_bytes
-    if (r) { g_pc = VK_NULL_HANDLE; VRED("vkCreatePipelineCache %d: pipelines are built without a cache", r); }
-    else VLOG("pipeline cache %s: %zu bytes read (its stamp lists %zu shaders, %llu stale)", g_pc_path[0] ? g_pc_path : pc_off ? "(none: DM_VK_PCACHE=0)" : vka_fp_guest() ? "(none: DM_VK_GUEST_FPCR=1)" : "(not kept: no DM_TEMP or HOME)", n,
-              g_pck.n, (unsigned long long)g_pck.dead);
-    free(data);
+    size_t n = 0;
+    g_pc = (VkPipelineCache)pn_vkb_cache_read(&n);
     pcl_open();
     pw_load();
     sw_load();   // Smoother next start: the pipelines the runs before used (learning on)
-    pthread_t th;
-    if (!pthread_create(&th, NULL, saver_main, NULL)) { pthread_detach(th); g_sv_up = 1; }
-    pw_start(g_pw_startup && g_pw_seeded && !n && g_pc && g_pc_path[0]);   // wait only for a cold cache that can be saved, and for the whole list only with the profile's seed (learning alone waits for what the game used: thousands of records on a cold cache are minutes)
+    pn_vkb_cache_start();
+    pw_start(g_pw_startup && g_pw_seeded && !n && g_pc && *pn_vkb_cache_path());   // wait only for a cold cache that can be saved, and for the whole list only with the profile's seed (learning alone waits for what the game used: thousands of records on a cold cache are minutes)
     atomic_store_explicit(&g_sw_open, 1, memory_order_release);   // the list is read and ordered (vka_pso_watch, vka_pso_watch_learn)
     cw_start();
 }
 static void pc_open(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, pc_open_once); }   // (the prewarm threads it starts call it too: they wait for it)
-// fclose consumes the stream even on failure; close once before renaming, and retain the old file on any failure.
-static int pc_write_atomic(const char *path, const char *tmp, const void *data, size_t len) {
-    FILE *f = data ? fopen(tmp, "wb") : NULL;
-    if (f) {
-        int ok = fwrite(data, 1, len, f) == len;
-        if (ok && (fflush(f) || fsync(fileno(f)))) ok = 0;   // the data on disk before the rename makes it the cache: a power loss must not leave an empty or torn file
-        if (fclose(f)) ok = 0;
-        if (ok && !rename(tmp, path)) return 1;
-    }
-    unlink(tmp);
-    return 0;
-}
-// The cache and prewarm list to disk; vkGetPipelineCacheData runs without g_mu (internally synchronized).
-static void save_now(void) {
-    uint64_t t = now_ns();
-    uint64_t made = atomic_load_explicit(&g_made, memory_order_relaxed);
-    size_t n = 0; void *d = NULL;
-    if (g_pc && g_pc_path[0] && made != g_saved_at) {
-        // Retry up to 3 times with +25% headroom when concurrent compiles grow the cache.
-        VkResult gr = VK_INCOMPLETE;
-        for (int tr = 0; tr < 3 && gr == VK_INCOMPLETE; tr++) {
-            size_t q = 0; if (vk.vkGetPipelineCacheData(V.dev, g_pc, &q, NULL) || !q) { gr = VK_ERROR_UNKNOWN; break; }
-            n = q + q / 4; free(d); d = malloc(n); if (!d) { gr = VK_ERROR_OUT_OF_HOST_MEMORY; break; }
-            gr = vk.vkGetPipelineCacheData(V.dev, g_pc, &n, d);
-        }
-        if (gr != VK_SUCCESS) { free(d); d = NULL; n = 0; static _Atomic int k; if (atomic_fetch_add(&k, 1) < 4) VRED("pipeline cache not saved: vkGetPipelineCacheData %d after 3 tries (pipelines being added meanwhile); the next save tries again", (int)gr); }
-        uint64_t bh = 0;
-        if (d) {
-            if (!pn_pso_cache_should_save(g_pc_blob_hash, g_pc_blob_len, d, n, &bh)) {
-                g_saved_at = made;
-                free(d); d = NULL; n = 0;
-            }
-        }
-        if (d) {
-            char tmp[1100]; snprintf(tmp, sizeof tmp, "%s.tmp", g_pc_path);
-            if (pc_write_atomic(g_pc_path, tmp, d, n)) {   // one close on every save path
-                g_saved_at = made; __atomic_store_n(&g_pc_bytes, n, __ATOMIC_RELAXED);   // g_pc_bytes
-                g_pc_blob_hash = bh;
-                g_pc_blob_len = n;
-                // Its stamp after it: the shaders it was read with that this library keeps, and those this run made. Written whole or not at all (a stamp that
-                // cannot be written is removed, and the next run starts empty)
-                char sp[1100], st[1200]; snprintf(sp, sizeof sp, "%s.lib", g_pc_path); snprintf(st, sizeof st, "%s.lib.tmp", g_pc_path);
-                size_t nr = 0, tl = 0; PnStampEntry *run = g_pc_lib ? vka_shader_made(&nr) : NULL;
-                char *txt = g_pc_lib ? pn_pck_format(g_pc_lib, g_pck.dead, g_pck.ent, g_pck.n, run, nr, &tl) : NULL; free(run);
-                if (!pc_write_atomic(sp, st, txt, tl)) unlink(sp);   // a failed stamp invalidates the newly replaced cache
-                free(txt);
-            }
-            else { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 2) VRED("pipeline cache not written to %s", g_pc_path); free(d); d = NULL; n = 0; }   // retain neither the failed blob nor a closed stream
-        }
-    }
-    int keys = pw_save();
-    sw_save();   // Smoother next start (learning on)
-    pcl_save(atomic_exchange(&g_pcl_due, 0));   // the learned programs; the shader parts' cache when due
-    uint64_t dt = now_ns() - t; atomic_fetch_add(&g_save_ns_total, dt);
-    if (d || keys > 0) VLOG("pipeline cache: %zu bytes written to %s (%llu pipelines made this run), prewarm list %d keys, %.0f ms (on the saver thread)", n, g_pc_path[0] ? g_pc_path : "(none)",
-                            (unsigned long long)made, keys, dt / 1e6);
-    free(d);
-}
-static void *saver_main(void *a) {
-    (void)a; pthread_setname_np(pthread_self(), "vk-pcache"); vka_fp_host("vk-pcache");
-    for (;;) {
-        pthread_mutex_lock(&g_sv_mu); while (!g_sv_want) pthread_cond_wait(&g_sv_cv, &g_sv_mu); g_sv_want = 0; pthread_mutex_unlock(&g_sv_mu);
-        pthread_mutex_lock(&g_save_mu); save_now(); pthread_mutex_unlock(&g_save_mu);
-    }
-    return NULL;
-}
-// Save cache and prewarm list after DM_VK_PCACHE_SAVE_S (default 20 s) on the saver thread; force=1 saves synchronously now; force=2 schedules within 3 s after a slow pipeline (> 1 s).
-void vka_pso_save(int force) {
-    if (!g_pc) return;
-    if (pn_pso_cache_take_post_prewarm_save()) force = 1;
-    uint64_t t = now_ns();
-    if (!force) pcl_maybe_reclaim(t);
-    if (force != 1) {
-        uint64_t made = atomic_load_explicit(&g_made, memory_order_relaxed);   // below
-        if (made == g_saved_at && !atomic_load(&g_pcl_due) && !atomic_load(&g_sw_dirty)) return;   // g_pcl_due (the shader parts' cache has something to save), g_sw_dirty (Smoother next start)
-        // a large cache (over PC_BIG_MB at its last read or save) with fewer than PC_FEW new pipelines since the last save waits DM_VK_PCACHE_SAVE_BIG_S (150 s; 0
-        // = no longer wait), or DM_VK_PCACHE_SAVE_S if longer. A save copies and writes the whole cache: Hogwarts Legacy's is 72 MB, and on a Galaxy S24 Ultra short of memory
-        // each save of 2 or 3 new pipelines took 4.5 s and stopped the game for 2.8 s while the player walked through Hogsmeade (2026-11-24). A save of the shader parts' cache
-        // alone (no new pipeline) and a small cache keep DM_VK_PCACHE_SAVE_S; the save at suspend (Home, another app) and at the end of the run stay forced, and a slow
-        // pipeline is saved within seconds (force 2)
-        enum { PC_FEW = 32, PC_BIG_MB = 32 };
-        int s = force == 2 ? 3 : (int)PSO_LIVE_GET(pcache_save_s, 20u); if (s < 1) s = 1;
-        if (force != 2 && made != g_saved_at && made - g_saved_at < PC_FEW && __atomic_load_n(&g_pc_bytes, __ATOMIC_RELAXED) > (size_t)PC_BIG_MB << 20) {   // PEANUTS: above
-            int big = (int)PSO_LIVE_GET(pcache_save_big_s, 150u); if (big > s) s = big;
-        }
-        if (t - g_save_ns < (uint64_t)s * 1000000000ull) return;
-        g_save_ns = t;
-        if (g_sv_up) { pthread_mutex_lock(&g_sv_mu); g_sv_want = 1; pthread_cond_signal(&g_sv_cv); pthread_mutex_unlock(&g_sv_mu); return; }
-    }
-    g_save_ns = t;
-    if (force == 1) atomic_store(&g_pcl_due, 1);   // the shader parts' cache too
-    pthread_mutex_lock(&g_save_mu); save_now(); pthread_mutex_unlock(&g_save_mu);
-}
+// Save cache and prewarm list after DM_VK_PCACHE_SAVE_S (default 20 s; a large cache with few new pipelines after DM_VK_PCACHE_SAVE_BIG_S, default 150 s) on the saver thread;
+// force=1 saves synchronously now (at suspend and at the end of the run); force=2 schedules within 3 s after a slow pipeline (> 1 s)
+void vka_pso_save(int force) { pn_vkb_cache_save(force, (int)PSO_LIVE_GET(pcache_save_s, 20u), (int)PSO_LIVE_GET(pcache_save_big_s, 150u)); }
 // PEANUTS: the Android front end calls this after the profile and pack are loaded, before entering guest code.
 #pragma weak vka_bcn_astc_prewarm_async
 static _Atomic int g_pp_done, g_pf_busy;
@@ -460,7 +309,7 @@ void gpb_create_ns(uint64_t *lib_ns, uint64_t *pso_ns) { pthread_mutex_lock(&g_m
 static uint64_t g_nlinked_pub;
 void gpb_hybrid_stats(uint64_t *draws, uint64_t *made, uint64_t *none) { if (draws) *draws = atomic_load(&g_hy_draws); if (made) *made = __atomic_load_n(&g_nlinked_pub, __ATOMIC_RELAXED); if (none) *none = 0; }
 // Pipeline-side attribution for the [longframe] line (vka_extra.c): the saver's time, the frame path's waits for a prewarm thread making the same pipeline
-void vka_pso_waits(uint64_t *save_ns, uint64_t *pw_wait_ns) { if (save_ns) *save_ns = atomic_load(&g_save_ns_total); if (pw_wait_ns) *pw_wait_ns = atomic_load(&g_pw_wait_ns); }
+void vka_pso_waits(uint64_t *save_ns, uint64_t *pw_wait_ns) { if (save_ns) *save_ns = pn_vkb_cache_save_ns(); if (pw_wait_ns) *pw_wait_ns = atomic_load(&g_pw_wait_ns); }
 // ---------- Graphics pipelines ----------
 // The map's value: the pipeline (VK_NULL_HANDLE = failed, its draws skipped), a fast-linked one or not (both change in place when the optimized one is made), being made or not
 typedef struct gval { VkPipeline p; uint8_t linked, busy, pw, left; pid_t tid; uint64_t swh; } gval;   // pw, tid: a prewarm thread is making it (busy), that thread (busy_wait); swh, the list record it was made from (sw_used)
@@ -645,9 +494,9 @@ static int build_begin(const char *what, uint64_t vs, uint64_t fs) {
     return -1;
 }
 static void heavy_load(void) {   // the shaders whose build is long on this driver, kept beside its pipeline cache (<cache file>.heavy): crates/rt-gpu-hal heavy.rs
-    static _Atomic int once; if (!g_pc_path[0] || atomic_exchange(&once, 1)) return;   // once (pw_start and cw_main)
-    int n = pn_heavy_load(g_pc_path);
-    if (n >= 0) VLOG("long compiles: %d shaders of earlier runs on this driver (%s.heavy): prewarm makes them one at a time (VKPG_HEAVY_MS)", n, g_pc_path);
+    static _Atomic int once; if (!*pn_vkb_cache_path() || atomic_exchange(&once, 1)) return;   // once (pw_start and cw_main)
+    int n = pn_heavy_load(pn_vkb_cache_path());
+    if (n >= 0) VLOG("long compiles: %d shaders of earlier runs on this driver (%s.heavy): prewarm makes them one at a time (VKPG_HEAVY_MS)", n, pn_vkb_cache_path());
 }
 static void build_end(int i) {
     if (i < 0) return;
@@ -657,8 +506,8 @@ static void build_end(int i) {
     int ms = PN_PSO_GATE_HEAVY_MS;
     uint64_t k = vs ? vs : fs;
     if (k && ms > 0 && age >= (uint64_t)ms * 1000000ull && !pn_heavy_has(k)) {
-        pn_heavy_add(g_pc_path, k);
-        VLOG("long compile: %s of shader %016llx took %.1f s: remembered (%s), compiles hold for such shaders", what, (unsigned long long)k, age / 1e9, g_pc_path[0] ? "in the pipeline cache's .heavy file" : "this run only");
+        pn_heavy_add(pn_vkb_cache_path(), k);
+        VLOG("long compile: %s of shader %016llx took %.1f s: remembered (%s), compiles hold for such shaders", what, (unsigned long long)k, age / 1e9, *pn_vkb_cache_path() ? "in the pipeline cache's .heavy file" : "this run only");
     }
 }
 // The same list in the log, with each thread's name (the memory maps thread's histogram, vka_mem.c maps_hist_log, DM_VK_MAPS_HIST): which compiles run while the maps
@@ -1407,8 +1256,7 @@ static int pw_save(void) {   // the saver thread or a forced save: the list when
     g_pw_dirty = 0;
     pthread_mutex_unlock(&g_pw_mu);
     pwhdr2 h; memset(&h, 0, sizeof h); memcpy(h.magic, VKA_PW_MAGIC2, 8); h.gkey_size = sizeof(vka_gkey); h.n = n; h.layout = vka_pw_layout(); memcpy(out, &h, sizeof h);
-    char tmp[1200]; snprintf(tmp, sizeof tmp, "%s.tmp", g_pw_path);
-    int ok = pc_write_atomic(g_pw_path, tmp, out, sizeof h + len);   // the prewarm list uses the same close-once transaction
+    int ok = pn_pso_write_whole(g_pw_path, out, sizeof h + len);   // the prewarm list uses the same close-once transaction
     if (!ok) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 2) VRED("prewarm list not written to %s", g_pw_path); pthread_mutex_lock(&g_pw_mu); g_pw_dirty = 1; pthread_mutex_unlock(&g_pw_mu); }   // failed writes stay dirty for retry
     free(out);
     return ok ? (int)n : -1;
@@ -1479,7 +1327,7 @@ static void sw_load_now(void) {   // the file of the runs before, once (sw_load,
     const char *why = d ? pn_sw_parse(d, len, vka_pw_layout(), &e, &n, &lib) : NULL;
     if (!d) VLOG("Smoother next start: on, %s none yet (written as this run uses pipelines)", g_sw_path);
     else if (why) VLOG("Smoother next start: on, %s %s: not used (this run's replaces it)", g_sw_path, why);
-    else VLOG("Smoother next start: on, %s: %zu pipelines of the runs before%s", g_sw_path, n, lib && g_pc_lib && lib != g_pc_lib ? " (another shader library: what it no longer has is skipped)" : "");
+    else VLOG("Smoother next start: on, %s: %zu pipelines of the runs before%s", g_sw_path, n, lib && pn_vkb_cache_library() && lib != pn_vkb_cache_library() ? " (another shader library: what it no longer has is skipped)" : "");
     free(d);
     pthread_mutex_lock(&g_sw_mu); free(g_sw_old); g_sw_old = e; g_sw_oldn = n; g_sw_next = (uint32_t)n; pthread_mutex_unlock(&g_sw_mu);
     size_t tl = 0;
@@ -1506,8 +1354,7 @@ static void sw_tf_save(const pn_sw_ent *keep, size_t kn) {
     if (d) {
         pn_swtf_hdr h; memset(&h, 0, sizeof h); memcpy(h.magic, PN_SWTF_MAGIC, 8); h.n = (uint32_t)n; h.layout = vka_pw_layout(); h.ent_size = sizeof(pn_swtf_ent);
         memcpy(d, &h, sizeof h); if (n) memcpy(d + sizeof h, e, n * sizeof *e);
-        char tmp[1300]; snprintf(tmp, sizeof tmp, "%s.tmp", g_sw_tf_path);
-        if (pc_write_atomic(g_sw_tf_path, tmp, d, len)) atomic_store(&wrote, 1); else VRED_ONCE("Smoother next start: %s not written", g_sw_tf_path);
+        if (pn_pso_write_whole(g_sw_tf_path, d, len)) atomic_store(&wrote, 1); else VRED_ONCE("Smoother next start: %s not written", g_sw_tf_path);
     }
     free(d); free(e);
 }
@@ -1528,7 +1375,7 @@ static void sw_tf_note(vka_shader *const sh[5], const void *kb, uint32_t klen) {
     if (added) { static _Atomic int nlog; if (atomic_fetch_add(&nlog, 1) < 8) VLOG("Smoother next start: transform feedback capture pipeline of vertex shader %016llx kept for the next start", (unsigned long long)e.r.key[0]); }
     sw_run_add(e.h, 1);
 }
-static void sw_save(void) {   // save_now: this run's records and the runs before's (pn_sw_merge), when this run added any
+static void sw_save(void) {   // with the cache (cache_save_lists): this run's records and the runs before's (pn_sw_merge), when this run added any
     if (!g_sw_path[0] || !sw_on()) { atomic_store(&g_sw_dirty, 0); return; }   // (learning turned off: vka_pso_save's early return holds again)
     if (!atomic_exchange(&g_sw_dirty, 0)) return;
     pthread_mutex_lock(&g_sw_mu);
@@ -1538,9 +1385,8 @@ static void sw_save(void) {   // save_now: this run's records and the runs befor
     if (out) g_sw_next = (uint32_t)n;
     pthread_mutex_unlock(&g_sw_mu);
     if (!out) { atomic_store(&g_sw_dirty, 1); return; }
-    pn_sw_hdr h; memset(&h, 0, sizeof h); memcpy(h.magic, PN_SW_MAGIC, 8); h.n = (uint32_t)n; h.layout = vka_pw_layout(); h.lib = g_pc_lib; memcpy(out, &h, sizeof h);
-    char tmp[1300]; snprintf(tmp, sizeof tmp, "%s.tmp", g_sw_path);
-    if (!pc_write_atomic(g_sw_path, tmp, out, sizeof h + n * sizeof(pn_sw_ent))) { atomic_store(&g_sw_dirty, 1); VRED_ONCE("Smoother next start: %s not written", g_sw_path); }
+    pn_sw_hdr h; memset(&h, 0, sizeof h); memcpy(h.magic, PN_SW_MAGIC, 8); h.n = (uint32_t)n; h.layout = vka_pw_layout(); h.lib = pn_vkb_cache_library(); memcpy(out, &h, sizeof h);
+    if (!pn_pso_write_whole(g_sw_path, out, sizeof h + n * sizeof(pn_sw_ent))) { atomic_store(&g_sw_dirty, 1); VRED_ONCE("Smoother next start: %s not written", g_sw_path); }
     else sw_tf_save((const pn_sw_ent *)(out + sizeof(pn_sw_hdr)), n);
     free(out);
 }
@@ -2273,7 +2119,7 @@ static void shard_discover(size_t *out_total_bytes) {
 // DM_VK_PSO_PREP_COVER=0 leaves them out
 static void pcl_open(void) {
     if (!V.gpl) return;
-    if (g_pc_path[0]) snprintf(g_pcl_path, sizeof g_pcl_path, "%s.parts", g_pc_path);
+    if (*pn_vkb_cache_path()) snprintf(g_pcl_path, sizeof g_pcl_path, "%s.parts", pn_vkb_cache_path());
     if (g_pw_path[0]) snprintf(g_pl_path, sizeof g_pl_path, "%s.programs2", g_pw_path);
     size_t n = 0;
     int legacy_ok = shard_header_ok(g_pcl_path, &n);
@@ -2460,9 +2306,7 @@ static void pl_save_learned(void) {
     }
     pthread_mutex_unlock(&g_pl_mu);
     if (cp) {
-        char tmp[1300];
-        snprintf(tmp, sizeof tmp, "%s.tmp", g_pl_path);
-        if (pc_write_atomic(g_pl_path, tmp, cp, sizeof(plearn_hdr) + nl * sizeof(lrec))) {
+        if (pn_pso_write_whole(g_pl_path, cp, sizeof(plearn_hdr) + nl * sizeof(lrec))) {
             pthread_mutex_lock(&g_pl_mu);
             g_learn_saved = nl;
             g_learn_upgraded = 0;
@@ -2476,10 +2320,9 @@ static int pcl_write_stamp(void) {
     uint32_t ld = atomic_load(&g_learn_done);
     int ig = atomic_load(&g_pcl_ig) && g_pcl_dt && g_pcd_path[0];
     pstamp st = {PSTAMP_MAGIC, vka_shader_lib_id(), g_pairs_id, atomic_load(&g_pairs_done), ld, (uint32_t)(atomic_load(&g_prep_depth_zero) > 0), (ig ? g_learn_main : ld) | PSTAMP_LM_SET};
-    char sp[1200], stt[1300];
+    char sp[1200];
     snprintf(sp, sizeof sp, "%s.done", g_pcl_path);
-    snprintf(stt, sizeof stt, "%s.done.tmp", g_pcl_path);
-    return pc_write_atomic(sp, stt, &st, sizeof st);
+    return pn_pso_write_whole(sp, &st, sizeof st);
 }
 // The shader parts' cache, its stamp and the learned programs to their files: force 1 now, else when parts were made since and the last save is a minute old
 static void pcl_save(int force) {
@@ -2521,9 +2364,9 @@ static void pcl_save(int force) {
         gr = VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     if (gr == VK_SUCCESS) {
-        char tmp[1300], sp[1200], stt[1300]; snprintf(tmp, sizeof tmp, "%s.tmp", path); snprintf(sp, sizeof sp, "%s.done", g_pcl_path); snprintf(stt, sizeof stt, "%s.done.tmp", g_pcl_path);
+        char sp[1200]; snprintf(sp, sizeof sp, "%s.done", g_pcl_path);
         if (!ig) unlink(sp);   // (a cache file without its stamp is walked again: never a stamp ahead of its file)   // a delta is written before its stamp instead (an older stamp holds less)
-        if (pc_write_atomic(path, tmp, d, n) && pc_write_atomic(sp, stt, &st, sizeof st)) {
+        if (pn_pso_write_whole(path, d, n) && pn_pso_write_whole(sp, &st, sizeof st)) {
             g_pcl_saved = made;
             if (!ig) {
                 g_learn_main = ld;
@@ -2559,7 +2402,7 @@ static void pcl_save(int force) {
 static void pcl_fold(void) {
     if (!PSO_CFG_GET(glslc_capture, false) && vka_init()) pc_open();   // (the preparing step may not have opened it: DM_VK_PSO_PREP=0)
     if ((!g_pcl && !g_nshards) || !g_pcl_path[0]) return;
-    if (g_pcl_fold && g_pcl) { pthread_mutex_lock(&g_save_mu); pcl_save(1); pthread_mutex_unlock(&g_save_mu); }
+    if (g_pcl_fold && g_pcl) { pn_vkb_cache_alone(pcl_save_all); }
     // A merged delta the main file could not take (a full disk): one cache this run, written whole as before, so the next delta save cannot replace the old one's parts
     if (g_pcl_fold) { VRED_ONCE("shader parts cache: the main file was not written: no in-game cache this run"); return; }
     if (atomic_load(&g_pcl_ig) || !PSO_CFG_GET(pso_parts_delta, true)) return;
@@ -2856,11 +2699,10 @@ static int pp_shard_flush(int up, int create_next, int mark_stamp, uint32_t fall
                     gr = vk.vkGetPipelineCacheData(V.dev, old, &n, d);
                 }
                 if (gr == VK_SUCCESS && d && n > 0 && n < PL_MAX_BYTES) {
-                    char spath[1200], stmp[1300];
+                    char spath[1200];
                     int n1 = snprintf(spath, sizeof spath, "%s.s%04u.bin", g_pcl_path, idx);
-                    int n2 = (n1 >= 0 && n1 < (int)sizeof spath) ? snprintf(stmp, sizeof stmp, "%s.tmp", spath) : -1;
-                    if (n1 >= 0 && n1 < (int)sizeof spath && n2 >= 0 && n2 < (int)sizeof stmp &&
-                        pc_write_atomic(spath, stmp, d, n)) {
+                    if (n1 >= 0 && n1 < (int)sizeof spath &&
+                        pn_pso_write_whole(spath, d, n)) {
                         if (!pn_prep_gone_any() && !atomic_load(&g_pp_shard_failed)) {
                             int slot_idx = -1;
                             pthread_rwlock_wrlock(&g_pcl_rw);
@@ -3162,7 +3004,7 @@ static void pp_prepare(void) {
         made_to = persisted_low;
     } else {
         pp_mark(made_to);
-        pthread_mutex_lock(&g_save_mu); pcl_save(1); pthread_mutex_unlock(&g_save_mu);
+        pn_vkb_cache_alone(pcl_save_all);
     }
     if (!atomic_load(&g_gpl_off) && made_to < g_pp_total) {
         const char *why = atomic_load(&g_pp_skip) ? "skipped" : atomic_load(&g_pg_lowmem) ? "budget/lowmem" : "incomplete";
