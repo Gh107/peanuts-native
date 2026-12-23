@@ -93,4 +93,4 @@
 // END GENERATED: scalar-defines
 
 // Presence macros (gen_runtime_profile.py PRESENCE): none today. A call site that tests one with #ifdef reads g_profile.has_x at run time under
-// #ifdef DM_RUNTIME_PROFILE instead; the NVN API version that was one (device_api) follows the game's SDK for every game (nvn_device.c nvn_api).
+// #ifdef DM_RUNTIME_PROFILE instead; the NVN API version that was one (device_api) follows the game's SDK for every game (rt-nvn device_info.rs).

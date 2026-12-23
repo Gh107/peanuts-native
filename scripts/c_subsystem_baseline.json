@@ -22,13 +22,13 @@
     "engine/gfx/nvn/nvn_cmdmem.c": 290,
     "engine/gfx/nvn/nvn_count.h": 3,
     "engine/gfx/nvn/nvn_device.c": {
-      "ceiling": 138,
+      "ceiling": 84,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/nvn/nvn_dirty.c": 533,
     "engine/gfx/nvn/nvn_dirty.h": 27,
     "engine/gfx/nvn/nvn_dpool.c": {
-      "ceiling": 141,
+      "ceiling": 51,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/nvn/nvn_gpu.h": {
@@ -36,7 +36,7 @@
       "exception": "upstream/dev intake ba5eb6f58a; deferred texture pool declarations"
     },
     "engine/gfx/nvn/nvn_hmap.h": 78,
-    "engine/gfx/nvn/nvn_internal.h": 124,
+    "engine/gfx/nvn/nvn_internal.h": 122,
     "engine/gfx/nvn/nvn_obj.h": 205,
     "engine/gfx/nvn/nvn_pool.c": {
       "ceiling": 346,
@@ -99,7 +99,7 @@
     "engine/gfx/tests/t_hmap.c": 30,
     "engine/gfx/tests/t_host_stubs.c": 6,
     "engine/gfx/tests/t_nvn.c": {
-      "ceiling": 1291,
+      "ceiling": 1284,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/tests/t_present_rescue_focus.c": 8,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The descriptor pool ranges as they were in C (engine/gfx/nvn/nvn_dpool.h), kept as the reference of t_nvn_alloc_compare.c.
+// The descriptor pool ranges as they were in C (engine/gfx/nvn/nvn_dpool.h), kept as the reference of this folder.
 // The engine uses crates/rt-nvn/src/desc_pools.rs, which holds the rules and the reasons for them.
 #ifndef NVN_DPOOL_H
 #define NVN_DPOOL_H

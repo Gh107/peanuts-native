@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 davdxpx
+"""Holds today's C of engine/gfx/nvn, with the Rust it calls, to what the C made before a part of it moved to this crate.
+
+Each folder here is one part: stubs.c (what the C is built with), inputs.c (the game's calls), sums.txt (check sums of all it answered, called and
+logged). SETS says which C goes between the two. The old C is cut from the files as they were in the set's base, which needs git with that commit in
+its history. gcc or clang on Linux (CC names another one).
+
+  generate.py [SET...]             write sums.txt
+  generate.py --check [SET...]     exit 1 if sums.txt is not what the old C makes
+  generate.py --new LIB [SET...]   exit 1 if today's C makes something else, with LIB (librt_host.a) for the part that is Rust"""
+import hashlib
+import io
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[3]
+BASE = '4fb91ee412'
+NVN = 'engine/gfx/nvn'
+PLAT = 'engine/host/plat/plat_android.c'
+
+
+def between(text: str, first: str, end: str) -> str:
+    """From the line that starts with first up to the one that starts with end"""
+    at = text.index('\n' + first) + 1
+    return text[at:text.index('\n' + end, at) + 1]
+
+
+def whole(text: str) -> str:
+    return text.replace('#include "nvn_internal.h"\n', '')
+
+
+def programs(read, new: bool) -> str:
+    plat = '' if new else between(read(PLAT), 'struct plat_ptrmap {', '// ---- Guest thread slots') + between(read(PLAT), 'typedef struct { uint32_t h[8];', 'static void msort(')
+    return plat + whole(read(f'{NVN}/nvn_program.c')) + between(read(f'{NVN}/nvn_record.c'), 'NVN(nvnCommandBufferBindProgram,', 'static void bind_state(')
+
+
+def desc_pools(read, new: bool) -> str:
+    return whole(read(f'{NVN}/nvn_dpool.c'))
+
+
+def device_info(read, new: bool) -> str:
+    return re.sub(r'(?m)^__attribute__\(\(weak\)\) int dm_.*\n', '', whole(read(f'{NVN}/nvn_device.c')))
+
+
+# the C, and the arguments of each run
+SETS = {
+    'programs': (programs, ['', 'diagnostics']),
+    'desc_pools': (desc_pools, ['1 300 0 0 0 0', '2 6000 0 0 0 0', '3 6000 2 1 0 0', '4 1500 8 2 1 0', '5 6000 8 0 1 0', '6 40 8 1 1 0', '7 3 2 3 1 0',
+                                '8 300 8 1 1 16384', '9 6000 0 0 0 16384', '10 1500 2 2 1 512', '11 3 2 0 1 4096']),
+    'device_info': (device_info, ['']),
+}
+
+
+def generate(name: str, lib: str | None) -> str:
+    part, runs = SETS[name]
+    here, new = HERE / name, lib is not None
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = ROOT
+        if not new:
+            tree = Path(tmp) / 'old'
+            tar = subprocess.run(['git', 'archive', BASE, NVN, 'engine/include', PLAT], cwd=ROOT, capture_output=True, check=True).stdout
+            with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+                t.extractall(tree, filter='data')
+        text = ''.join(['#define NEW 1\n' if new else '', (here / 'stubs.c').read_text(encoding='utf-8'),
+                        part(lambda path: (tree / path).read_text(encoding='utf-8'), new), (here / 'inputs.c').read_text(encoding='utf-8')])
+        src, exe = Path(os.environ.get('KEEP') or tmp) / f'{name}.c', Path(tmp) / name
+        src.write_text(text, encoding='utf-8')
+        subprocess.run([os.environ.get('CC', 'cc'), '-w', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined',
+                        *(f'-I{i}' for i in (tree / NVN, tree / NVN / 'include', tree / 'engine/include', here)), str(src), *([lib] if lib else []),
+                        '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
+        env = {**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0'}   # what the crate keeps lives as long as the process
+        out = ''
+        started = []
+        for i, args in enumerate(runs):
+            files = [open(Path(tmp) / f'{i}.{end}', 'w+b') for end in ('out', 'log')]
+            started.append((args, subprocess.Popen([str(exe), *args.split()], stdout=files[0], stderr=files[1], env=env), files))
+        for args, run, files in started:
+            code = run.wait()
+            made, log = (f.seek(0) or f.read() for f in files)
+            if code:
+                raise SystemExit(f'{name} {args}: exit {code}\n{log[-3000:].decode("utf-8", "replace")}')
+            if keep := os.environ.get('KEEP'):
+                (Path(keep) / f'{name}.{"new" if new else "old"}.log').open('ab').write(log)
+            out += f'---- {args}\n{made.decode("utf-8")}log: {log.count(10)} lines, {hashlib.sha256(log).hexdigest()[:16]}\n'
+        return out
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    check = '--check' in args and not args.remove('--check')
+    lib = args.pop(args.index('--new') + 1) if '--new' in args else None
+    names = [a for a in args if a != '--new'] or list(SETS)
+    bad = 0
+    for name in names:
+        path, out = HERE / name / 'sums.txt', generate(name, lib)
+        if not check and lib is None:
+            path.write_text(out, encoding='utf-8', newline='\n')
+            continue
+        was, now = path.read_text(encoding='utf-8').split('\n'), out.split('\n')
+        first = next(((w, n) for w, n in zip(was, now) if w != n), None)
+        print(f'{name}: ' + ('ok' if was == now else f'not what the old C makes, first (old, now): {first}'))
+        bad |= was != now
+    return bad
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -1,7 +1,7 @@
 kind	name	function	commit	fate	where	test	why
 function	nvn_prog_snap			moved	crates/rt-nvn/src/programs.rs::copy_of	crates/rt-nvn/src/programs.rs::binds_of_an_unchanged_program_share_a_copy	
 function	nvn_prog_snap_cached			moved	crates/rt-nvn/src/programs.rs::bind	crates/rt-nvn/src/programs.rs::binds_of_an_unchanged_program_share_a_copy	
-function	nvn_prog_snap_key			moved	crates/rt-nvn/src/programs.rs::pn_nvn_prog_key	tests/test_nvn_programs.py::NvnPrograms.test_todays_c_makes_the_old_sums	
+function	nvn_prog_snap_key			moved	crates/rt-nvn/src/programs.rs::pn_nvn_prog_key	tests/test_nvn_old_c.py::NvnOldC.test_programs	
 function	nvn_prog_snap_matches			moved	crates/rt-nvn/src/programs.rs::holds	crates/rt-nvn/src/programs.rs::binds_of_an_unchanged_program_share_a_copy	
 function	nvn_snap_arena_alloc			moved	crates/rt-nvn/src/programs.rs::keep	crates/rt-nvn/src/programs.rs::copies_stay_where_they_are_until_the_arena_is_full	
 function	nvn_snap_arena_free			gone			dead: only the C test called it, the copies live as long as the process

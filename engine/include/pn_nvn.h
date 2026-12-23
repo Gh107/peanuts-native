@@ -16,19 +16,9 @@
 #define PN_NVN_CMD_LANES 4
 
 /**
- * Pools a table numbers.
- */
-#define PN_NVN_DP_SLOTS 1024
-
-/**
  * The texture IDs the registry holds (`vka_treg.h`).
  */
 #define PN_NVN_DP_TEX_IDS (16 << 20)
-
-/**
- * The reserved IDs at every pool's start.
- */
-#define PN_NVN_DP_RESERVED 256
 
 /**
  * NVN2's control section: the bytes in the key, through the shader's own hash at +0x20 and the code lengths.
@@ -36,23 +26,30 @@
 #define PN_NVN_CTL2_KEY 72
 
 /**
- * Why [`pn_nvn_dp_id`] gave the ID it gave.
+ * Where a device item's value comes from.
  */
-typedef enum PnNvnDescIdWhy {
-    PnNvnDescIdWhy_Placed,
+typedef enum PnNvnDeviceFrom {
     /**
-     * A reserved ID of a small pool: skipped.
+     * The answer's own value.
      */
-    PnNvnDescIdWhy_Reserved,
+    PnNvnDeviceFrom_Table,
     /**
-     * The pool was given up for a newer one: skipped.
+     * The sdk's own constant where its switch has one (the GPU code versions move with the SDK), else the answer's value.
      */
-    PnNvnDescIdWhy_GivenUp,
+    PnNvnDeviceFrom_Sdk,
     /**
-     * The pool was never placed (the table was full of large pools and nothing was given up yet): numbered from 0.
+     * The API version ([`pn_nvn_api`]): item 0 major, 1 minor.
      */
-    PnNvnDescIdWhy_NeverPlaced,
-} PnNvnDescIdWhy;
+    PnNvnDeviceFrom_Api,
+    /**
+     * The newest GPU code ([`pn_nvn_gpu_code`]): item 0x2E major, 0x30 minor.
+     */
+    PnNvnDeviceFrom_GpuCode,
+    /**
+     * Not known: 0, and a log line said so.
+     */
+    PnNvnDeviceFrom_Unknown,
+} PnNvnDeviceFrom;
 
 /**
  * The index over the registered textures.
@@ -86,75 +83,15 @@ typedef struct PnNvnCmdRooms {
     uint64_t seq;
 } PnNvnCmdRooms;
 
-/**
- * One pool, or a finalized pool's range.
- */
-typedef struct PnNvnDescPool {
-    /**
-     * Null: finalized.
-     */
-    const void *pool;
-    /**
-     * What the pool's IDs are added to: `lo`, or `lo - 256` for a small pool.
-     */
-    int32_t base;
-    /**
-     * The host entries the range holds: `lo..lo + cap`. `cap` 0: an alias, a pool over another one's storage that shares
-     * its range, or a captured pool ([`pn_nvn_dp_put`]); never handed out as a free range.
-     */
-    int32_t lo;
-    int32_t cap;
-    bool small;
-    /**
-     * Where the descriptors live (the memory pool's memory + offset), null when not known. In NVN two pool objects
-     * initialized over the same memory see the same descriptors.
-     */
-    const void *store;
-    /**
-     * The table's `clock` at the last use.
-     */
-    uint32_t used;
-} PnNvnDescPool;
+typedef struct PnNvnDeviceAnswer {
+    int32_t value;
+    enum PnNvnDeviceFrom from;
+} PnNvnDeviceAnswer;
 
-/**
- * A host table's pools. All zero but `limit` is the empty table. The caller holds its lock.
- */
-typedef struct PnNvnDescPools {
-    struct PnNvnDescPool e[PN_NVN_DP_SLOTS];
-    /**
-     * Slots made.
-     */
-    uint32_t n;
-    /**
-     * Where a new range starts.
-     */
-    int32_t next;
-    int32_t limit;
-    /**
-     * The slot looked up last.
-     */
-    uint32_t hint;
-    uint32_t clock;
-    /**
-     * Small pools given up for newer ones.
-     */
-    uint32_t evicted;
-} PnNvnDescPools;
-
-/**
- * A pool's ID in the host table.
- */
-typedef struct PnNvnDescId {
-    /**
-     * -1: skip it.
-     */
-    int32_t id;
-    enum PnNvnDescIdWhy why;
-    /**
-     * Whether the pool is a small one.
-     */
-    bool small;
-} PnNvnDescId;
+typedef struct PnNvnVersion {
+    int32_t major;
+    int32_t minor;
+} PnNvnVersion;
 
 #ifdef __cplusplus
 extern "C" {
@@ -204,62 +141,80 @@ uint8_t *pn_nvn_cmd_room_reopen(struct PnNvnCmdRooms *rooms,
                                 size_t size);
 
 /**
- * The base of a pool of `n` entries, for its Initialize: its own if it has one; the base of a pool over the same storage;
- * else the smallest finalized range that holds it, a new range at the table's end, or (a small pool only) the least
- * recently used small pool's slot. -1: no slot at all; the caller numbers it from 0, sharing the first pool's IDs. A pool
- * that takes a finalized range finds the old pool's registrations there until it registers its own, as an NVN pool's new
- * descriptors are whatever its memory held.
+ * A texture (or sampler) pool's Initialize: `n` entries over the storage at `store` (null when not known). Gives the end of
+ * the host table's used part.
  *
- * # Safety
- * `pools` must point to a [`PnNvnDescPools`] no other thread uses meanwhile. The other pointers are only compared.
+ * `range` is `DM_NVN_TEXPOOL_RANGE`, for texture pools; 0 is off. Ys X: Nordics makes three texture pools of 1,048,576
+ * entries and uses them in turn, one a frame: they are numbered from 0, 1048576 and 2097152, past the IDs Vulkan's set 1
+ * addresses. The switch gives each texture pool at most that many IDs, so that several large pools fit below 2^20, and
+ * drops its IDs from there, or from its own size, with a red line (16384 for that game, whose IDs stay below 500).
  */
-int32_t pn_nvn_dp_add(struct PnNvnDescPools *pools,
+int32_t pn_nvn_dp_init(bool texture,
+                       const void *pool,
+                       int32_t n,
+                       const void *store,
+                       int32_t range);
+
+/**
+ * The host ID of a registration, -1 to drop it: a reserved ID of a small pool, a pool given up for a newer one (its IDs
+ * would overwrite the first pool's), or one past `range` (as for [`pn_nvn_dp_init`]).
+ */
+int32_t pn_nvn_dp_reg(bool texture,
                       const void *pool,
-                      int32_t n,
-                      const void *store);
+                      int32_t id,
+                      int32_t range);
 
 /**
- * The host ID of a pool's ID, for a registration or a bind; marks the pool used.
+ * What a bound pool's IDs are added to: 0, the first pool's numbering, for a pool with no slot. `first`, which may be
+ * null, takes its lowest ID with host entries: 256 for a small pool, whose reserved IDs would land in the previous pool's
+ * range, else 0.
  *
  * # Safety
- * As for [`pn_nvn_dp_add`].
+ * `first` must be null or writable.
  */
-struct PnNvnDescId pn_nvn_dp_id(struct PnNvnDescPools *pools, const void *pool, int32_t id);
+int32_t pn_nvn_dp_base(bool texture,
+                       const void *pool,
+                       int32_t *first);
 
 /**
- * The pool's slot, or -1.
- *
- * # Safety
- * As for [`pn_nvn_dp_add`].
+ * The pool's Finalize.
  */
-int32_t pn_nvn_dp_slot(const struct PnNvnDescPools *pools, const void *pool);
+void pn_nvn_dp_release(bool texture, const void *pool);
 
 /**
- * Live pools in the table, for the log.
- *
- * # Safety
- * As for [`pn_nvn_dp_add`].
+ * A captured descriptor pool's bases, as its Initialize gave them (`vka_replay.c`, which runs without the game).
  */
-int32_t pn_nvn_dp_live(const struct PnNvnDescPools *pools);
+void pn_nvn_dp_put(const void *pool,
+                   int32_t tex_base,
+                   int32_t samp_base);
 
 /**
- * The pool's Finalize: its range is free for a later pool, at its place (the table does not shrink).
- *
- * # Safety
- * As for [`pn_nvn_dp_add`].
+ * The answer to `nvnDeviceGetInteger`; `nvn2`: the sdk was built for the Switch 2.
  */
-void pn_nvn_dp_release(struct PnNvnDescPools *pools,
-                       const void *pool);
+struct PnNvnDeviceAnswer pn_nvn_device_info(uint32_t item, bool nvn2);
 
 /**
- * Adds a pool with the base a frame capture gives it (`vka_replay.c`); nothing when every slot is taken.
+ * The NVN API version the game's own driver would report. It follows the SDK: games check it and create no device on a
+ * mismatch, which leaves a null device pointer that crashes in nnMain right after.
  *
- * # Safety
- * As for [`pn_nvn_dp_add`].
+ * - SDK 10 and older are API 53 (Super Mario 3D World 10.4, Age of Calamity 9.6, Link's Awakening 8, Odyssey 7.3, Three
+ *   Houses 6.5): Super Mario 3D World + Bowser's Fury requires major == 53 and minor >= 313 (main+0x711c88).
+ * - SDK 11 and later take 55.15: SMBW (SDK 16) requires major == 55 and minor >= 15 (main 0x5a7b48).
+ * - The Switch 2's NVN2 is API 231, and its minor moves with the SDK: `nvn2_minor` is the game's sdk's own answer, -1
+ *   when it has none. Donkey Kong Bananza (SDK 20.5.19) requires major == 231 and minor >= 30 (main+0x5c61a4), Splatoon
+ *   Raiders (SDK 21.4.4) minor >= 39 (main+0x31b86b0).
+ *
+ * `sdk`: the SDK's major version, 0 when not known.
  */
-void pn_nvn_dp_put(struct PnNvnDescPools *pools,
-                   const void *pool,
-                   int32_t base);
+struct PnNvnVersion pn_nvn_api(int32_t sdk,
+                               bool nvn2,
+                               int32_t nvn2_minor);
+
+/**
+ * The newest GPU code the device takes: at least the version of the game's own run-time GLSLC (`own`, 0.0 without one;
+ * Catherine: Full Body), whose outputs the build also translates.
+ */
+struct PnNvnVersion pn_nvn_gpu_code(struct PnNvnVersion own);
 
 /**
  * An empty index. It lives as long as the process.

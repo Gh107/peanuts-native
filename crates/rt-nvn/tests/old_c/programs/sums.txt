@@ -1,3 +1,4 @@
+---- 
 largest 62fc5b24a8415888
 1000 8669f1f8e64df7db
 2000 26c329b7c2cf524e
@@ -131,7 +132,8 @@ bind 360000 70517cfe75d24eff
 bind 400000 002b5cece01ea8c9
 copies 399360, changed 0
 binds: 7878 of no program, 6226 with a copy in the record, 399360 with a new one, 10646 with one before; keys: 12704 made late, 5699 ready
----- DM_NVN_SHDUMP, DM_NVN_PROGTRACE
+log: 0 lines, e3b0c44298fc1c14
+---- diagnostics
 largest 0d2f4acad2bf365d
 1000 acdc1dded258ab82
 2000 f9e329ad0cc69e75
@@ -265,3 +267,4 @@ bind 360000 ea8d70384dbed6d3
 bind 400000 43cd5c89663e2b31
 copies 399360, changed 0
 binds: 7878 of no program, 6226 with a copy in the record, 399360 with a new one, 10646 with one before; keys: 12704 made late, 5699 ready
+log: 0 lines, e3b0c44298fc1c14

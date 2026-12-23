@@ -137,7 +137,7 @@ class Baseline(unittest.TestCase):
             self.assertEqual(rc, 0, out)
 
 
-class DeviceApi(unittest.TestCase):   # the NVN API version is one rule for every game, from its SDK (nvn_device.c nvn_api): no profile key sets it
+class DeviceApi(unittest.TestCase):   # the NVN API version is one rule for every game, from its SDK (rt-nvn device_info.rs): no profile key sets it
     def test_retired_key_refused(self):
         for rows in ('device_api\t53.313\n', 'device_api\t55.15\n'):
             rc, out = header(rows)

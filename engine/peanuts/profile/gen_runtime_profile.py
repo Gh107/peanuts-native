@@ -66,7 +66,7 @@ SCALAR = {
     'ND16_PASS_END': ('nd16_pass_end', 'int'),   # vka_draw.c d16_pass_end (game.tsv d16_pass_end)
 }
 # PRESENCE: macros header() emits only when the game.tsv key is set (optional; absent means "the host decides some other way", e.g. by SDK version).
-PRESENCE = {}   # none today: the NVN API version (once device_api) follows the game's SDK for every game (nvn_device.c nvn_api)
+PRESENCE = {}   # none today: the NVN API version (once device_api) follows the game's SDK for every game (rt-nvn device_info.rs)
 # ARRAY: macros used upstream only as a `static const T x[] = DM_GAME_FOO;` initializer - the ten sites game_profile_generic.h leaves undefined
 # on purpose (see its header comment). Each needs its own literal parser (the C-literal shapes are fixed by game.py, checked against game.py's own
 # tests by check-all below) and a fixed-capacity encoder matching profile_rt.h.

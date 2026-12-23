@@ -98,8 +98,6 @@ void pc_use(const pool_t *p, int kind, int64_t off, uint64_t n);   // nvn_pool.c
 void pc_log(uint64_t present);                           // nvn_pool.c
 uint8_t *vpool_reserve(pool_t *o); void vpool_release(pool_t *o);   // nvn_vpool.c: sparse virtual pools, see MapVirtual
 void ft_flush(const uint8_t *a, uint64_t n);             // nvn_texture.c: flush-tracked textures, see nvn_flushed
-extern PnNvnDescPools g_tpt, g_spt;                         // nvn_dpool.c: the texture and sampler pool tables
-int dpool_base(PnNvnDescPools *t, const void *pool);        // nvn_dpool.c
 void ft_del_range(const void *base, size_t size);   // nvn_texture.c: drop tracked textures in a finalized pool
 void cs_dump(void);                                      // nvn_cmdmem.c: DM_NVN_CMDSTAT, once a frame
 #define OP_RESERVE 16

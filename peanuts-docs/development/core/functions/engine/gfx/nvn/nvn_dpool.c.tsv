@@ -1,0 +1,11 @@
+kind	name	function	commit	fate	where	test	why
+function	dpool_add			moved	crates/rt-nvn/src/desc_pools.rs::pn_nvn_dp_init	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	dpool_base			moved	crates/rt-nvn/src/desc_pools.rs::pn_nvn_dp_base	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	dpool_base_first			moved	crates/rt-nvn/src/desc_pools.rs::pn_nvn_dp_base	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	dpool_id			moved	crates/rt-nvn/src/desc_pools.rs::pn_nvn_dp_reg	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	dpool_lookup			moved	crates/rt-nvn/src/desc_pools.rs::pn_nvn_dp_reg	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	dpool_release			moved	crates/rt-nvn/src/desc_pools.rs::pn_nvn_dp_release	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	pow10_hit			moved	crates/rt-nvn/src/desc_pools.rs::due	crates/rt-nvn/src/desc_pools.rs::a_line_is_due_at_powers_of_ten	
+function	texpool_init			moved	crates/rt-nvn/src/desc_pools.rs::hold	crates/rt-nvn/src/desc_pools.rs::a_range_switch_holds_a_texture_pool_to_its_ids	
+function	texpool_reg_id			moved	crates/rt-nvn/src/desc_pools.rs::may_register	crates/rt-nvn/src/desc_pools.rs::a_range_switch_holds_a_texture_pool_to_its_ids	
+function	texpool_slot			moved	crates/rt-nvn/src/desc_pools.rs::slot	crates/rt-nvn/src/desc_pools.rs::a_captured_pool_keeps_its_base	

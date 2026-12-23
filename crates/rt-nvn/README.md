@@ -4,17 +4,19 @@ The NVN front end, part by part as it leaves `engine/gfx/nvn`: what a game's NVN
 
 - the rooms for command memory grants from an empty pool (`cmd_rooms`);
 - the descriptor pools' ranges in the host's texture and sampler tables (`desc_pools`);
+- what `nvnDeviceGetInteger` answers, for both consoles (`device_info`);
 - the registered textures by address, for a flush of CPU-written memory (`flush_index`);
 - a stage's shader key, the keys kept by a program's serial, and the copy of a program a bind names (`programs`).
 
-The programs' table has its own lock; the caller holds the others'. What an NVN object looks like in the game's memory is described once, in [rt-ir](../rt-ir/README.md) (`objects`).
+The programs' and the descriptor pools' tables have locks of their own; the caller holds the others'. What an NVN object looks like in the game's memory is described once, in [rt-ir](../rt-ir/README.md) (`objects`).
 
 | | |
 |---|---|
 | Layer | `backend` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_nvn.h` (cbindgen, checked by `tests/header.rs`) |
-| Takes the place of | `nvn_cmdarena.h`, `nvn_dpool.h`, `nvn_progkeys.h` and the copies of `nvn_progsnap.h` of `engine/gfx/nvn`, the key table of `nvn_program.c` and the linear search over the registered textures in `nvn_texture.c` |
+| Takes the place of | `nvn_cmdarena.h`, `nvn_dpool.h`, `nvn_progkeys.h` and the copies of `nvn_progsnap.h` of `engine/gfx/nvn`, the key table of `nvn_program.c`, the device items of `nvn_device.c` and the linear search over the registered textures in `nvn_texture.c` |
+| Switches | `DM_NVN_TEXPOOL_RANGE` (`desc_pools.rs`), `DM_NVN_API` (over `device_info.rs`), read by the C that calls it |
 | More | [nvn-objects.md](../../peanuts-docs/reference/nvn-objects.md), [command-ir.md](../../peanuts-docs/development/core/command-ir.md) |
 
 ## Tests
@@ -23,9 +25,9 @@ The programs' table has its own lock; the caller holds the others'. What an NVN 
 cargo test --manifest-path crates/Cargo.toml -p rt-nvn --locked
 ```
 
-`tests/test_nvn_alloc_compare.py` runs the same random operations on `desc_pools` and `cmd_rooms` and on the C they replaced (`tests/native/old_nvn_dpool.h`, `old_nvn_cmdarena.h`) and compares every result and table (Linux, gcc or clang).
+`tests/old_c` holds the crate and the C that calls it to the C before each move: one folder per part (`programs`, `desc_pools`, `device_info`) with the game's calls and the check sums of what the old C answered, called and logged. `python3 crates/rt-nvn/tests/old_c/generate.py --check` makes them again from the old C, and `--new target/debug/librt_host.a` from today's with the Rust it calls (`tests/test_nvn_old_c.py` runs that one on Linux).
 
-`tests/c_programs/sums.txt` holds check sums of what the C before the move made of 120,000 calls on programs (made, copied by value, bound, finalized, their memory and control sections reused) and of 400,000 binds, up to the last copy the host keeps. `python3 crates/rt-nvn/tests/c_programs/generate.py --check` makes them again from that C, and `--new target/debug/librt_host.a` from today's with the Rust it calls (`tests/test_nvn_programs.py` runs that one on Linux).
+`tests/test_nvn_alloc_compare.py` runs the same random operations on `cmd_rooms` and on the C it replaced (`tests/native/old_nvn_cmdarena.h`) and compares every result and lane (Linux, gcc or clang).
 
 Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-D warnings`, the whole workspace's tests, the layer and header checks).
 

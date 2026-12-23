@@ -3,7 +3,7 @@ line	ref	note	disposition	proof	phase	function
 56	#521	NVNsampler layout for agl, #521 (0.1.8)	open		intake	
 69	note	origin_ll, the device origin when the window was initialized (nvn_present.c nvnWindowInitialize)	open		intake	
 85	note	the last SetCopyRowStride / SetCopyImageStride recorded (0: none, tightly packed), for the bytes a buffer ↔ texture copy names (nvn_record.c copy_span)	open		intake	
--	note	the key was made at nvnProgramSetShaders (nvn_program.c)	test	tests/test_nvn_programs.py::NvnPrograms.test_todays_c_makes_the_old_sums	intake	
+-	note	the key was made at nvnProgramSetShaders (nvn_program.c)	test	tests/test_nvn_old_c.py::NvnOldC.test_programs	intake	
 -	PEANUTS	PEANUTS: TextureBuilderSetGLTextureName: the texture is an OpenGL texture's image (hle_nvn.c "GL interop"); 0 = none	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
 -	#521	PEANUTS: NVNsampler layout for agl, #521 (0.1.8)	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
 -	PEANUTS	fenced 2: by WindowAcquireTexture; PEANUTS: 3 from a GL fence, fence = the GL layer's handle (hle_nvn.c GL interop)	obsolete	upstream #3464 reworded or removed comment during intake ba5eb6f58a		

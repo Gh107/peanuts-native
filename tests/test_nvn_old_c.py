@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 davdxpx
+"""Today's C of engine/gfx/nvn, linked with the Rust it calls, answers, calls and logs what the C did before a part of it moved to Rust
+(crates/rt-nvn/tests/old_c)."""
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from native_tools import ROOT, host_hal_lib  # noqa: E402
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'the harness is built with gcc or clang on Linux')
+class NvnOldC(unittest.TestCase):
+    def old_sums(self, part):
+        generate = ROOT / 'crates/rt-nvn/tests/old_c/generate.py'
+        r = subprocess.run([sys.executable, str(generate), '--new', str(host_hal_lib()), part], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-4000:])
+
+    def test_programs(self):
+        self.old_sums('programs')
+
+    def test_desc_pools(self):
+        self.old_sums('desc_pools')
+
+    def test_device_info(self):
+        self.old_sums('device_info')
+
+
+if __name__ == '__main__':
+    unittest.main()

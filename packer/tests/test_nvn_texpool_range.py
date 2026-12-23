@@ -1,6 +1,6 @@
 """DM_NVN_TEXPOOL_RANGE (nvn_dpool.c texpool_range) on the production descriptor pool code, without NVN or a GPU.
 
-Compiles nvn_dpool.c from its descriptor pool table up to nvnSamplerPoolInitialize with a stub prelude and runs scenarios:
+Compiles nvn_dpool.c from its first helper up to nvnSamplerPoolInitialize with a stub prelude and runs scenarios:
 without the switch registrations take the descriptor pools' host ID (base + ID; desc_pools.rs's small pools skip their reserved IDs) and no
 line is added (the small pools' table); with it each pool's IDs are limited to its own range on top of that host ID,
 also in a reused finalized range; the frame replayer's pools (nvn_dpool_base_set) are not limited; DM_NVN_TEXPOOL_RANGE=0
@@ -28,7 +28,7 @@ PRELUDE = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#define LOG(...) (printf("LOG "), printf(__VA_ARGS__), printf("\n"))
+#define LOG(fmt, ...) fprintf(stderr, "[dm] " fmt "\n", ##__VA_ARGS__)   // as dm.h: the Rust part writes its lines there itself
 #define OLOG(...) ((void)0)
 #define NVN(name, ret, ...) ret h_##name(__VA_ARGS__)
 #define pn_env_get getenv
@@ -43,7 +43,7 @@ static void gpb_reg_image(int id, const tex_t *t, const view_t *v) { (void)t; (v
 '''
 MAIN = r'''
 int main(int argc, char **argv) {
-    static NVNtexturePool tp[4], rp; NVNtexture t;
+    static NVNtexturePool tp[4], rp; NVNtexture t; setvbuf(stdout, NULL, _IONBF, 0);
     const char *what = argc > 1 ? argv[1] : "";
     if (!strcmp(what, "pools")) {   // three pools of 2^20 entries, registrations into each, then a reused range for a small pool
         for (int i = 0; i < 3; i++) h_nvnTexturePoolInitialize(&tp[i], NULL, 0, 1 << 20);
@@ -72,7 +72,7 @@ class TexPoolRange(unittest.TestCase):
         if not cc:
             raise unittest.SkipTest('needs a C compiler')
         src = SOURCE.read_text()
-        body = src[src.index('PnNvnDescPools g_tpt ='):src.index('NVN(nvnSamplerPoolInitialize')]
+        body = src[src.index('static const void *dpool_store('):src.index('NVN(nvnSamplerPoolInitialize')]
         cls.tmp = tempfile.TemporaryDirectory()
         path = Path(cls.tmp.name)
         (path / 'texpool.c').write_text(PRELUDE + body + MAIN)
@@ -90,14 +90,14 @@ class TexPoolRange(unittest.TestCase):
     def run_case(self, what, rng=None):
         e = {k: v for k, v in os.environ.items() if k != 'DM_NVN_TEXPOOL_RANGE'}
         if rng is not None: e['DM_NVN_TEXPOOL_RANGE'] = str(rng)
-        r = subprocess.run([str(self.exe['texpool']), what], capture_output=True, text=True, env=e)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        return r.stdout.splitlines()
+        r = subprocess.run([str(self.exe['texpool']), what], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=e)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        return [l.replace('[dm] ', 'LOG ', 1) for l in r.stdout.splitlines()]
 
     def test_without_switch_base_plus_id_and_no_new_lines(self):
         out = self.run_case('pools')
         logs = [l for l in out if l.startswith('LOG ')]
-        # only the lines the pool table already gave before DM_NVN_TEXPOOL_RANGE (dpool_add: a later pool's numbering)
+        # only the lines the pool table already gave before DM_NVN_TEXPOOL_RANGE (desc_pools.rs: a later pool's numbering)
         self.assertEqual(logs, ['LOG [nvn] pool #2 (texture, 1048576 entries): numbered from 1048576 in the host table, separate from the earlier pools',
                                 'LOG [nvn] pool #3 (texture, 1048576 entries): numbered from 2097152 in the host table, separate from the earlier pools'])
         self.assertIn('REG 1068576', out)          # pool #2's 20000: base + ID, kept

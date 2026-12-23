@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	nvn_api			moved	crates/rt-nvn/src/device_info.rs::pn_nvn_api	crates/rt-nvn/src/device_info.rs::the_api_version_follows_the_sdk	

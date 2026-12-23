@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The descriptor pool ranges and the command memory rooms of rt-nvn against the C code they were ported from: the same
-// random operations on both, and the same results and tables after every one. The numbers are the same in every run.
+// The command memory rooms of rt-nvn against the C code they were ported from: the same random operations on both, and the same results and tables after every one. The numbers are the same in every run.
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "old_nvn_cmdarena.h"
-#include "old_nvn_dpool.h"
 #include "pn_nvn.h"
 
-enum { POOL_SEEDS = 36, POOL_OPS = 3000, ROOM_SEEDS = 50, ROOM_OPS = 3000 };
+enum { ROOM_SEEDS = 50, ROOM_OPS = 3000 };
 
 static int seed, op;
 static char doing[160];   // the current operation, for the message of a difference
@@ -49,132 +47,6 @@ static void reached(const char *state, long times) {
     if (times) return;
     printf("NOT REACHED: %s\n", state);
     exit(1);
-}
-
-// ---------- descriptor pools ----------
-
-static const int limits[] = {0, 16384, NVN_DPOOL_TEX_IDS, 4096};
-static nvn_dpool_tab c_pools;
-static PnNvnDescPools rust_pools;
-static char pool_objects[6000], storages[200];   // only their addresses are used
-
-static struct {
-    long full, given_up, given_up_after_wrap, at_limit[4], large_refused, small_refused, aliases, captured, ids[4];
-} pools_seen;
-
-static int random_entries(int with_large) {
-    static const int small[] = {257, 272, 300, 512}, any[] = {1, 256, 513, 2304, 4096, 1 << 20};
-    if (!with_large || !one_in(4)) return small[random_below(4)];
-    if (one_in(4)) return 1 + (int)random_below(5000);
-    return any[random_below(6)];
-}
-
-static void compare_pools(void) {
-    SAME("n", c_pools.n, rust_pools.n);
-    SAME("next", c_pools.next, rust_pools.next);
-    SAME("hint", c_pools.hint, rust_pools.hint);
-    SAME("clock", c_pools.clock, rust_pools.clock);
-    SAME("evicted", c_pools.evicted, rust_pools.evicted);
-    if (op % 64 == 0) SAME("live pools", nvn_dpool_live(&c_pools), pn_nvn_dp_live(&rust_pools));
-    for (int i = 0; i < c_pools.n; i++) {
-        const nvn_dpool_ent *c = &c_pools.e[i];
-        const PnNvnDescPool *rust = &rust_pools.e[i];
-        SAME("a slot's pool", c->pool, rust->pool);
-        SAME("a slot's base", c->base, rust->base);
-        SAME("a slot's lo", c->lo, rust->lo);
-        SAME("a slot's cap", c->cap, rust->cap);
-        SAME("a slot's small", c->small, rust->small);
-        SAME("a slot's store", c->store, rust->store);
-        SAME("a slot's last use", c->use, rust->used);
-    }
-}
-
-static void add_pool(int pool, int entries, int storage, int limit_index, unsigned first_clock) {
-    const void *object = &pool_objects[pool];
-    const void *store = storage < 0 ? NULL : &storages[storage];
-    now_doing("add pool %d, %d entries, storage %d", pool, entries, storage);
-    int slots_before = c_pools.n;
-    unsigned evicted_before = c_pools.evicted;
-
-    int c = nvn_dpool_add2(&c_pools, object, entries, store);
-    int rust = pn_nvn_dp_add(&rust_pools, object, entries, store);
-    SAME("the base", c, rust);
-
-    int slot = nvn_dpool_slot(&c_pools, object);
-    if (slot < 0) {
-        if (entries > NVN_DPOOL_RESERVED && entries <= NVN_DPOOL_SMALL) pools_seen.small_refused++;
-        else pools_seen.large_refused++;
-    } else if (store && !c_pools.e[slot].cap) {
-        pools_seen.aliases++;
-    }
-    if (c_pools.evicted != evicted_before) {
-        pools_seen.given_up++;
-        pools_seen.given_up_after_wrap += c_pools.clock < first_clock;
-        pools_seen.at_limit[limit_index] += slots_before < NVN_NDPOOL;   // slots left: the limit was the reason
-    }
-}
-
-static void release_pool(int pool) {
-    now_doing("release pool %d", pool);
-    nvn_dpool_release(&c_pools, &pool_objects[pool]);
-    pn_nvn_dp_release(&rust_pools, &pool_objects[pool]);
-}
-
-static void use_pool(int pool, int id) {
-    now_doing("ID %d of pool %d", id, pool);
-    int why, small;
-    int c = nvn_dpool_id(&c_pools, &pool_objects[pool], id, &why, &small);
-    PnNvnDescId rust = pn_nvn_dp_id(&rust_pools, &pool_objects[pool], id);
-    SAME("the host ID", c, rust.id);
-    SAME("why", why, rust.why);
-    SAME("small", small, rust.small);
-    SAME("the slot", nvn_dpool_slot(&c_pools, &pool_objects[pool]), pn_nvn_dp_slot(&rust_pools, &pool_objects[pool]));
-    pools_seen.ids[why]++;
-}
-
-// A frame capture's pool. nvn_dpool.c wrote it into the C table itself
-static void put_captured_pool(int pool, int base) {
-    now_doing("put pool %d at base %d", pool, base);
-    if (c_pools.n < NVN_NDPOOL) {
-        c_pools.e[c_pools.n++] = (nvn_dpool_ent){.pool = &pool_objects[pool], .base = base, .lo = base};
-        pools_seen.captured++;
-    }
-    pn_nvn_dp_put(&rust_pools, &pool_objects[pool], base);
-}
-
-static void run_pools(int s) {
-    static const unsigned object_counts[] = {300, 1500, 6000};
-    static const unsigned first_clocks[] = {0, 0x7ffffc00u, 0xfffffc00u};   // soon past the sign bit, or 0 again
-    start_seed(s);
-    int limit_index = s % 4;
-    unsigned objects = object_counts[random_below(3)];
-    unsigned release_percent = random_below(3) * 8;
-    unsigned shared_storage = random_below(3);   // of 3 pools, how many get one of the few storages
-    int with_large = limits[limit_index] == NVN_DPOOL_TEX_IDS || one_in(2);   // small pools alone never fill 16 M
-    unsigned first_clock = first_clocks[s % 3];
-
-    memset(&c_pools, 0, sizeof c_pools);
-    memset(&rust_pools, 0, sizeof rust_pools);
-    c_pools.limit = rust_pools.limit = limits[limit_index];
-    c_pools.clock = rust_pools.clock = first_clock;
-
-    for (op = 0; op < POOL_OPS; op++) {
-        int pool = (int)random_below(objects);
-        unsigned percent = random_below(100);
-        if (percent < 55) {
-            int entries = random_entries(with_large);
-            int storage = random_below(3) < shared_storage ? (int)random_below(sizeof storages) : -1;
-            add_pool(pool, entries, storage, limit_index, first_clock);
-        } else if (percent < 55 + release_percent) {
-            release_pool(pool);
-        } else if (percent == 99 && one_in(10)) {
-            put_captured_pool(pool, (int)random_below(100000));
-        } else {
-            use_pool(pool, (int)random_below(700));
-        }
-        compare_pools();
-    }
-    pools_seen.full += c_pools.n == NVN_NDPOOL;
 }
 
 // ---------- command memory rooms ----------
@@ -266,23 +138,6 @@ static void run_rooms(int s) {
 
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
-    for (int s = 1; s <= POOL_SEEDS; s++) run_pools(s);
-    printf("descriptor pools: the same over %d seeds of %d operations\n", POOL_SEEDS, POOL_OPS);
-    reached("tables with every slot taken", pools_seen.full);
-    reached("small pools given up", pools_seen.given_up);
-    reached("small pools given up after the clock wrapped", pools_seen.given_up_after_wrap);
-    reached("small pools given up at the limit of 16384", pools_seen.at_limit[1]);
-    reached("small pools given up at the limit of 16 M", pools_seen.at_limit[2]);
-    reached("small pools given up at the limit of 4096", pools_seen.at_limit[3]);
-    reached("large pools refused", pools_seen.large_refused);
-    reached("small pools refused", pools_seen.small_refused);
-    reached("pools sharing a range over the same storage", pools_seen.aliases);
-    reached("captured pools", pools_seen.captured);
-    reached("IDs placed", pools_seen.ids[PnNvnDescIdWhy_Placed]);
-    reached("reserved IDs skipped", pools_seen.ids[PnNvnDescIdWhy_Reserved]);
-    reached("IDs of a pool given up", pools_seen.ids[PnNvnDescIdWhy_GivenUp]);
-    reached("IDs of a pool never placed", pools_seen.ids[PnNvnDescIdWhy_NeverPlaced]);
-
     for (int s = 1; s <= ROOM_SEEDS; s++) run_rooms(s);
     printf("command memory rooms: the same over %d seeds of %d operations\n", ROOM_SEEDS, ROOM_OPS);
     reached("tails given back", rooms_seen.given_back);

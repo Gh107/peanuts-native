@@ -490,8 +490,8 @@ def header(g):
     if len(dpe) > 8 or len(dpe) != len(set(dpe)): sys.exit(f'{g.id}: d16_pass_end: at most 8 keys, each once')
     asp = g.get('address_space', '0')   # the NPDM's address space type (META +0xc bits 1-3: 1 = 36-bit, 3 = 39-bit): 39 gives the alias region the Switch's 64 GB (engine/host/guest_layout.h)
     if asp not in ('0', '36', '39'): sys.exit(f'{g.id}: address_space must be 36 or 39 (the NPDM\'s address space type): {asp}')
-    if g.values('device_api'):   # retired: the NVN API version nvnDeviceGetInteger reports follows the game's SDK for every game (nvn_device.c nvn_api)
-        sys.exit(f"{g.id}: device_api is retired: the NVN API version follows the game's SDK for every game (nvn_device.c nvn_api; DM_NVN_API overrides it for a test)")
+    if g.values('device_api'):   # retired: the NVN API version nvnDeviceGetInteger reports follows the game's SDK for every game (rt-nvn device_info.rs)
+        sys.exit(f"{g.id}: device_api is retired: the NVN API version follows the game's SDK for every game (rt-nvn device_info.rs; DM_NVN_API overrides it for a test)")
     # The default-gate epoch the game was checked at (peanuts-docs/development/development.md "Default gates"): below a default gate's epoch it keeps that switch's old default; 0 without the row
     base = g.values('baseline')
     if len(base) > 1 or base and (len(base[0]) != 1 or not re.fullmatch(r'0|[1-9][0-9]{0,5}', base[0][0])):

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""The descriptor pool ranges and command memory rooms of rt-nvn against the C code they were ported from."""
+"""The command memory rooms of rt-nvn against the C code they were ported from."""
 
 import unittest
 

@@ -7,5 +7,5 @@ function	pk_drop			moved	crates/rt-nvn/src/programs.rs::pn_nvn_prog_drop	crates/
 function	pk_get_locked			gone			replaced by the HashMap by serial in crates/rt-nvn/src/programs.rs
 function	pk_id			gone			replaced by the serial itself as the key in crates/rt-nvn/src/programs.rs
 function	pk_owned_by			moved	crates/rt-nvn/src/programs.rs::pn_nvn_prog_owns	crates/rt-nvn/src/programs.rs::a_copy_finds_the_keys_and_leaves_them_to_the_owner	
-function	prog_key_ready			moved	crates/rt-nvn/src/programs.rs::pn_nvn_prog_key_ready	tests/test_nvn_programs.py::NvnPrograms.test_todays_c_makes_the_old_sums	
-branch	else if (DM_GAME_SHADER_KEY_SKIP_LEN && DM_GAME_SHADER_KEY_SKIP_OFF + DM_GAME_SHADER_KEY_SKIP_LEN <= nctl)	keys_hash		moved	crates/rt-nvn/src/programs.rs::pn_nvn_stage_key	tests/test_nvn_programs.py::NvnPrograms.test_todays_c_makes_the_old_sums	
+function	prog_key_ready			moved	crates/rt-nvn/src/programs.rs::pn_nvn_prog_key_ready	tests/test_nvn_old_c.py::NvnOldC.test_programs	
+branch	else if (DM_GAME_SHADER_KEY_SKIP_LEN && DM_GAME_SHADER_KEY_SKIP_OFF + DM_GAME_SHADER_KEY_SKIP_LEN <= nctl)	keys_hash		moved	crates/rt-nvn/src/programs.rs::pn_nvn_stage_key	tests/test_nvn_old_c.py::NvnOldC.test_programs	

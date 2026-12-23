@@ -140,7 +140,7 @@ int dm_sdk_major(void) {
 }
 
 // Whether the sdk module was built for the Switch 2 ("Ounce"): its file system access log line names the build spec ("FS_ACCESS: { sdk_version: 20.5.19, spec: Ounce }";
-// Switch 1 SDKs say "spec: NX"). The Switch 2's NVN (NVN2) reports another API version (nvn_device.c nvn_api)
+// Switch 1 SDKs say "spec: NX"). The Switch 2's NVN (NVN2) reports another API version (rt-nvn device_info.rs)
 int dm_sdk_ounce(void) {
     static int ounce = -1;
     if (ounce >= 0) return ounce;
