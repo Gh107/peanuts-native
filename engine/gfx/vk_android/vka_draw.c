@@ -249,6 +249,7 @@ static void ub_trk_add(uint32_t cls, uint64_t addr, uint64_t size) {   // cls: P
 }
 static void diag_begin(void);
 static void facts_begin(void);
+static int g_ph_made; VkImageView placeholder(uint8_t dim, int storage);   // the placeholders are made
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_cb = cb; g_slot = slot % NSLOT; vka_dyn_invalidate();
     diag_begin();
@@ -272,9 +273,8 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     for (int i = 0; i < g_ndp[g_slot]; i++) vk.vkResetDescriptorPool(V.dev, g_dp[g_slot][i], 0);   // the slot's last submission is done (gpb_sub_begin waited for it)
     g_cur_dp[g_slot] = 0;
     vka_pso_save(0);
-    static int ph; VkImageView placeholder(uint8_t dim, int storage);
-    if (!ph && statics()) {   // the placeholders are made here, outside any pass (their first use records a clear): for a device without null descriptors, and for sets (set_no_nulls)
-        ph = 1; static const uint8_t dims[] = {1, 2, 3, 1 | DMSH_VK_DIM_ARRAY, 3 | DMSH_VK_DIM_ARRAY};
+    if (!g_ph_made && statics()) {   // the placeholders are made here, outside any pass (their first use records a clear): for a device without null descriptors, for sets (set_no_nulls) and for the texture pool's slots
+        g_ph_made = 1; static const uint8_t dims[] = {1, 2, 3, 1 | DMSH_VK_DIM_ARRAY, 3 | DMSH_VK_DIM_ARRAY};
         for (size_t i = 0; i < sizeof dims; i++) for (int c = 0; c < 3; c++) placeholder(dims[i] | (c == 1 ? DMSH_VK_DIM_SINT : c == 2 ? DMSH_VK_DIM_UINT : 0), 0);
     }
 }
@@ -1573,6 +1573,7 @@ static int gmem_log(VkDescriptorBufferInfo *bi) {
     memset(s.ptr, 0, n);
     *bi = (VkDescriptorBufferInfo){s.buf, s.off, n}; return 1;
 }
+VkImageView vka_placeholder_made(uint8_t dim) { return g_ph_made ? placeholder(dim, 0) : VK_NULL_HANDLE; }   // for the texture pool's slots (vka_tex.c write_tex), which may be written before the placeholders are made
 // Placeholders for unbound images when the device has no null descriptors: 1x1 images of the shapes a shader may declare, zero (float, sint and uint views)
 VkImageView placeholder(uint8_t dim, int storage) {
     static vka_img *images[3][3]; static VkImageView cache[3][7][3];   // PEANUTS: shape and numeric class each own their image
@@ -1593,8 +1594,8 @@ VkImageView placeholder(uint8_t dim, int storage) {
         nvn_tex_layout(&tt->d, 0, &tt->L); tt->serial = nvn_new_serial();
         *pim = vka_tex_get(tt, g_cb);
         if (!*pim) return VK_NULL_HANDLE;
-    }
-    // PEANUTS end
+        vka_tex_ref(*pim);   // held for good: no draw stamps it as used, and the prune would destroy it under the views kept here
+    }   // PEANUTS end
     static const VkFormat f[3] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SINT, VK_FORMAT_R8G8B8A8_UINT};
     uint32_t na = vt == VK_IMAGE_VIEW_TYPE_CUBE || vt == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY ? 6 : vt == VK_IMAGE_VIEW_TYPE_2D_ARRAY || vt == VK_IMAGE_VIEW_TYPE_1D_ARRAY ? (*pim)->layers : 1;
     return cache[storage][vt][cls] = vka_view(*pim, f[cls], vt, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, na, NULL);
@@ -2255,7 +2256,6 @@ static int push_same(VkPipelineBindPoint bp, VkPipelineLayout layout) {
 static void set_no_nulls(void) {
     int has_null = V.null_desc && !(vka_hal_get()->quirks & PN_QUIRK_NO_NULL_DESCRIPTOR);
     if (!has_null) return;   // (without null descriptors stage_writes already wrote placeholders)
-    VkImageView placeholder(uint8_t dim, int storage);
     for (uint32_t k = 0; k < g_w.n; k++) {
         VkWriteDescriptorSet *w = &g_w.w[k];
         if (w->pImageInfo && w->descriptorType != VK_DESCRIPTOR_TYPE_SAMPLER && !w->pImageInfo->imageView) {

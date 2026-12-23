@@ -58,3 +58,4 @@ function	res_candidate			moved	crates/rt-texture/src/sparse.rs::wants_residency	
 function	sub_range			moved	crates/rt-texture/src/sparse.rs::level_range	tests/test_vk_backend_c_state.py::test_textures	
 branch	if (mr.size >= (VkDeviceSize)((double)TEX_LIVE_F32(bigimg_mb_bits, 64.0f) * 1048576.0))	img_create_		moved	crates/rt-vk-backend/src/texture/images.rs::say_large	tests/test_vk_backend_c_state.py::test_textures	
 branch	if (tbuf && !TEX_LIVE_I32(tbuf_mode, 1))	img_create_		moved	crates/rt-vk-backend/src/texture/images.rs::describe	tests/test_vk_backend_c_state.py::test_textures	
+branch	if (v != g_null_view && !pn_mem_sh_use((uint64_t)(uintptr_t)v, vka_retire_fence()) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime) && g_null_view)	slot_put_locked		gone			replaced by the placeholder of write_tex: an evicted slot takes a zero image (pn_tex_pool_placeholder_dim), and the released view is still counted

@@ -42,6 +42,42 @@ pub extern "C" fn pn_tex_target_view(target: i32, layers: u32) -> i32 {
     }
 }
 
+/// The shape and numeric class (`DMSH_VK_DIM_*`) of the zero placeholder a texture pool slot takes while its texture has no
+/// image (evicted, or not made yet): `target` and `format` (NVN) are the registration's, `layers` its view's (0: the
+/// texture's own, `depth`). 0: none, the slot
+/// is left as it is: a storage image's (`storage`: shaders may write it, and the placeholders are shared) or a
+/// multisampled one's.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_pool_placeholder_dim(
+    storage: bool,
+    target: i32,
+    format: i32,
+    layers: u32,
+    depth: u32,
+) -> u8 {
+    const ARRAY: u8 = 8;
+    const SINT: u8 = 64;
+    const UINT: u8 = 128;
+    // NVN_TEXTURE_TARGET_2D_MULTISAMPLE and its array
+    if storage || matches!(target, 5 | 6) {
+        return 0;
+    }
+    let layers = if layers != 0 { layers } else { depth };
+    let shape = match pn_tex_target_view(target, layers) {
+        2 => 2,
+        3 => 3,
+        5 => 1 | ARRAY,
+        6 => 3 | ARRAY,
+        _ => 1,
+    };
+    shape
+        | match crate::format::nvn_vk(format).1 {
+            1 => UINT,
+            2 => SINT,
+            _ => 0,
+        }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_tex_dimension_view(dim: u8) -> i32 {
     // dmsh_abi_vk.h uses the low three bits for Dim and bit 3 for arrays.
@@ -175,6 +211,27 @@ pub extern "C" fn pn_tex_feedback_levels(
         return 2;
     }
     0
+}
+
+#[test]
+fn a_slot_without_an_image_takes_a_placeholder_of_its_shape() {
+    // NVN_FORMAT_RGBA8, _RGBA8UI, _RGBA8I and a depth format
+    let (rgba8, rgba8ui, rgba8i, d16) = (0x25, 0x27, 0x28, 0x32);
+    let dim =
+        |target, format, layers| pn_tex_pool_placeholder_dim(false, target, format, layers, 1);
+    for (target, layers, view) in [(1, 1, 1), (2, 8, 2), (4, 4, 5), (8, 6, 3), (9, 12, 6)] {
+        assert_eq!(pn_tex_dimension_view(dim(target, rgba8, layers)), view);
+        assert_eq!(pn_tex_target_view(target, layers), view);
+    }
+    assert_eq!(dim(1, rgba8ui, 1), 1 | 128);
+    assert_eq!(dim(1, rgba8i, 1), 1 | 64);
+    assert_eq!(dim(4, d16, 4), 1 | 8);
+    assert_eq!(dim(5, rgba8, 1), 0);
+    assert_eq!(dim(6, rgba8, 4), 0);
+    assert_eq!(pn_tex_pool_placeholder_dim(true, 1, rgba8, 1, 1), 0);
+    // no layers in the view: the texture's own
+    assert_eq!(pn_tex_pool_placeholder_dim(false, 9, rgba8, 0, 12), 3 | 8);
+    assert_eq!(pn_tex_pool_placeholder_dim(false, 9, rgba8, 6, 12), 1 | 8);
 }
 
 #[test]

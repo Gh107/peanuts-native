@@ -31,7 +31,7 @@ class Placeholder(unittest.TestCase):
             VK_IMAGE_VIEW_TYPE_2D_ARRAY = 5, VK_IMAGE_VIEW_TYPE_CUBE_ARRAY = 6 };
         typedef struct { struct { int target, format, width, height, depth, levels, flags; } d;
             int L; uint64_t serial; } tex_t;
-        typedef struct { struct { VkFormat vk; } f; uint32_t layers; } vka_img;
+        typedef struct { struct { VkFormat vk; } f; uint32_t layers; int holds; } vka_img;
         static int g_cb, made, wrong_format, views;
         static vka_img images[9];
         static void nvn_tex_layout(const void *d, int sw2, void *l) { (void)d; (void)sw2; (void)l; }
@@ -50,6 +50,8 @@ class Placeholder(unittest.TestCase):
             im->layers = t->d.target == NVN_TEXTURE_TARGET_3D ? 1 : 6;
             return im;
         }
+        // Held for good: the image cache's prune must not destroy an image whose views are cached
+        static vka_img *vka_tex_ref(vka_img *im) { im->holds++; return im; }
         // A cold image with only its own format allowed: no learned pairs and
         // no driver null descriptors to hide an invalid integer placeholder.
         static VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type,
@@ -74,6 +76,7 @@ class Placeholder(unittest.TestCase):
                         assert(placeholder(dim, storage) == v);
                     }
             assert(wrong_format == 0 && made == 6);
+            for (int i = 0; i < made; i++) assert(images[i].holds == 1);
             assert(!placeholder(0, 0));
             assert(!placeholder(1 | DMSH_VK_DIM_MS, 0));
             assert(made == 6);
