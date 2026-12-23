@@ -2283,6 +2283,7 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
     if (g_prof) g_ps[2] += cntvct() - t2_;
     if (any_pool) {   // set 1 the pool, and set 2 the pool reads' bitmap when reported (vka_tex.c "Texture pool reads")
         vka_tex_pfb_draw();
+        if (g_diag & PN_VKB_DIAG_TAIL) pn_vkb_tail_pools();
         VkDescriptorSet ps[2] = {vka_bindless_set(), vka_pfb_set()};
         if (ps[0]) vk.vkCmdBindDescriptorSets(g_cb, bp, lay->layout, 1, ps[1] ? 2 : 1, ps, 0, NULL); else VRED_ONCE("a shader reads the texture pool and there is no pool set");
     }

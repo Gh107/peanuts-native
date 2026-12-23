@@ -3280,7 +3280,17 @@ void pn_vkb_tail_end(struct PnVkbEffect *effects,
                      double tick_ns);
 
 /**
- * The replay waited `ns` for the end of a released submission, whose tail still used what it had to change.
+ * A shader of what is recorded reads the texture pool's descriptors (set 1).
+ */
+void pn_vkb_tail_pools(void);
+
+/**
+ * The last submission whose end a change of the texture pool's descriptors has to wait for, once it is released.
+ */
+uint64_t pn_vkb_tail_pool_reader(void);
+
+/**
+ * The replay waited `ns` for the end of [`pn_vkb_tail_pool_reader`]'s submission.
  */
 void pn_vkb_tail_settled(uint64_t ns);
 

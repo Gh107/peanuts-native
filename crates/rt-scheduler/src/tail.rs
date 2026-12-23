@@ -36,8 +36,10 @@ pub const HOOK: u32 = 1 << 19;
 pub const NO_COPY: u32 = 1 << 20;
 pub const GL: u32 = 1 << 21;
 pub const SPAN: u32 = 1 << 22;
+pub const PASSES: u32 = 1 << 23;
+pub const FAILED: u32 = 1 << 24;
 
-pub const WHY: [&str; 23] = [
+pub const WHY: [&str; 25] = [
     "no cut",
     "storage read past its declared size",
     "global memory",
@@ -61,6 +63,8 @@ pub const WHY: [&str; 23] = [
     "no memory for a copy",
     "images shared with OpenGL",
     "reports would span too little",
+    "no pass, or too many to follow",
+    "two cuts that failed there",
 ];
 
 /// What a tail may read of guest memory in all: it is copied instead.
@@ -104,7 +108,8 @@ const STEPS: usize = 256;
 /// What each pass of the submission being recorded needs of guest memory, with what follows it up to the next pass.
 /// Step 0 is what comes before the first pass.
 pub struct Steps {
-    blocked: [bool; STEPS],
+    /// What keeps a pass out of the tail (by [`WHY`]).
+    blocked: [u32; STEPS],
     /// Summed up from a step to the last: what a tail that begins there has to copy.
     bytes: [i64; STEPS],
     passes: usize,
@@ -113,7 +118,7 @@ pub struct Steps {
 impl Default for Steps {
     fn default() -> Self {
         Steps {
-            blocked: [false; STEPS],
+            blocked: [0; STEPS],
             bytes: [0; STEPS],
             passes: 0,
         }
@@ -123,7 +128,7 @@ impl Default for Steps {
 impl Steps {
     pub fn clear(&mut self) {
         let used = STEPS.min(self.passes + 1);
-        self.blocked[..used].fill(false);
+        self.blocked[..used].fill(0);
         self.bytes[..used].fill(0);
         self.passes = 0;
     }
@@ -136,9 +141,9 @@ impl Steps {
         self.passes
     }
 
-    pub fn block(&mut self) {
+    pub fn block(&mut self, why: u32) {
         if let Some(b) = self.blocked.get_mut(self.passes) {
-            *b = true;
+            *b |= why;
         }
     }
 
@@ -173,7 +178,7 @@ impl Steps {
         let mut spent = 0;
         for step in (1..=self.passes).rev() {
             spent += self.bytes[step];
-            if self.blocked[step] {
+            if self.blocked[step] != 0 {
                 break;
             }
             // one that is over the budget may be followed by one that is not (`read_updated`)
@@ -182,6 +187,26 @@ impl Steps {
             }
         }
         found
+    }
+
+    /// Why the tail does not begin a pass earlier (by [`WHY`], 0: it is all of the passes), or with the last pass when there is
+    /// none, and the bytes to copy when they are what is too much.
+    pub fn before_tail(&self) -> (u32, u64) {
+        let step = match self.tail() {
+            Some((first, _)) => first - 1,
+            None if self.passes >= STEPS => 0,
+            None => self.passes,
+        };
+        if step == 0 {
+            return (if self.tail().is_some() { 0 } else { PASSES }, 0);
+        }
+        match self.blocked[step] {
+            0 => {
+                let bytes: i64 = self.bytes[step..=self.passes].iter().sum();
+                (BUDGET, bytes as u64)
+            }
+            why => (why, 0),
+        }
     }
 }
 
@@ -245,6 +270,11 @@ impl Plan {
             0
         };
         self.tail = tail;
+    }
+
+    /// The pass the next cut comes before.
+    pub fn first(&self) -> Option<usize> {
+        self.tail
     }
 
     /// Whether to cut before the pass that follows `passes` others. `waited`: the frame the game last waited for a fence in, + 1 (0: never).
@@ -500,6 +530,8 @@ mod tests {
             NO_COPY,
             GL,
             SPAN,
+            PASSES,
+            FAILED,
         ];
         assert_eq!(all.len(), WHY.len());
         for (i, bit) in all.iter().enumerate() {
@@ -515,10 +547,10 @@ mod tests {
     fn the_tail_begins_after_the_last_blocked_pass() {
         let mut s = Steps::default();
         assert_eq!(first(&s), None, "no pass");
-        s.block();
+        s.block(WRITE);
         s.pass();
         assert_eq!(first(&s), Some(1), "what comes before the first pass");
-        s.block();
+        s.block(WRITE);
         assert_eq!(first(&s), None);
         s.pass();
         s.pass();
@@ -544,7 +576,7 @@ mod tests {
         for _ in 0..STEPS {
             s.pass();
             s.read(1, None);
-            s.block();
+            s.block(WRITE);
         }
         assert_eq!(first(&s), None);
         s.clear();
@@ -855,5 +887,30 @@ mod tests {
         // what follows the update without a pass between them reads it in place
         s.read_updated(big, 6);
         assert_eq!(s.tail(), None);
+    }
+
+    #[test]
+    fn what_stands_before_the_tail_is_named() {
+        let mut s = Steps::default();
+        assert_eq!(s.before_tail(), (PASSES, 0));
+        s.pass();
+        s.read(96, None);
+        assert_eq!(s.before_tail(), (0, 0), "all of it is the tail");
+        s.block(EVENT);
+        s.block(WRITE);
+        assert_eq!(s.before_tail(), (EVENT | WRITE, 0), "no tail");
+        s.pass();
+        s.read(BUDGET_BYTES, None);
+        s.pass();
+        s.read(96, None);
+        assert_eq!(s.tail(), Some((3, 96)));
+        assert_eq!(s.before_tail(), (BUDGET, BUDGET_BYTES + 96));
+        s.clear();
+        (0..3).for_each(|_| s.pass());
+        s.block(INDIRECT);
+        s.pass();
+        assert_eq!((s.tail(), s.before_tail()), (Some((4, 0)), (INDIRECT, 0)));
+        (0..STEPS).for_each(|_| s.pass());
+        assert_eq!(s.before_tail(), (PASSES, 0));
     }
 }

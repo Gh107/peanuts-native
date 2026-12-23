@@ -1067,8 +1067,9 @@ static void replay_wait(const uint64_t *mark, uint64_t fence) {
     pthread_mutex_unlock(&g_fmu);
 }
 void vka_tail_wait(uint64_t fence) { replay_wait(&g_released, fence); }
-void vka_tail_settle(pthread_mutex_t *held) {   // before a change of what a released tail may still use
-    uint64_t r = vka_released();
+void vka_tail_settle(pthread_mutex_t *held) {   // before a change of texture pool slots, which a released tail may still read
+    uint64_t r = vka_released(), p = pn_vkb_tail_pool_reader();   // (the tails after p read no slot)
+    if (p < r) r = p;
     if (r <= vka_done()) return;
     uint64_t t0 = now_ns();
     if (held) pthread_mutex_unlock(held);

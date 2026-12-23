@@ -138,8 +138,8 @@ struct Recorder {
     /// The types of its timestamp reports.
     reports: Vec<u32>,
     unbounded: bool,
-    /// The last pass that spoiled a tail, and why.
-    ending: (usize, u32),
+    /// The tail reads the texture pool's descriptors.
+    pools: bool,
     /// What the CPU has yet to store for submissions on the queue.
     held: Held,
     /// `DM_NVN_TAIL_RELEASE=2`: the ranges the tail reads are noted, and where guest memory is looked up for the GPU until it is
@@ -231,9 +231,9 @@ struct Stats {
     /// Submissions that were cut and waited all the same, and those whose last pass needs guest memory, by reason.
     kept: [u64; rules::WHY.len()],
     ending: [u64; rules::WHY.len()],
-    /// Why submissions were not cut, and the last tail seen: its first pass, all passes, and the bytes to copy.
+    /// Why submissions were not cut, and the last tail seen.
     uncut: [u64; rules::UNCUT.len()],
-    tail: Option<(usize, usize, u64)>,
+    tail: Option<Seen>,
     /// The last cut that failed: the first pass after it, the pass that spoiled it, and all passes.
     failed: Option<(usize, usize, usize)>,
     /// Lookups of guest memory in released tails that no binding and no spoiled tail explains.
@@ -242,6 +242,16 @@ struct Stats {
     ranges: u64,
     changed: u64,
     errors: Vec<u64>,
+}
+
+/// Where a tail began: its first pass of all, the bytes to copy, and why not a pass earlier, with the bytes that would take.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Seen {
+    first: usize,
+    passes: usize,
+    bytes: u64,
+    before: u32,
+    over: u64,
 }
 
 /// Errors kept between two lines.
@@ -271,6 +281,8 @@ static ON: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicUsize = AtomicUsize::new(0);
 /// The frame the game last had to wait for a fence in, + 1; 0 = never.
 static WAITED: AtomicU64 = AtomicU64::new(0);
+/// The last submission that may be released and whose tail reads the texture pool's descriptors.
+static POOLS: AtomicU64 = AtomicU64::new(0);
 /// The last value given to a cut.
 static CUTS: AtomicU64 = AtomicU64::new(0);
 
@@ -332,7 +344,7 @@ impl Recorder {
             .is_some_and(|l| l.nvn_tail_release.load(Relaxed) > 1);
         self.op = PN_VKB_OP_PASS;
         self.cut = None;
-        self.ending = (0, 0);
+        self.pools = false;
         self.unbounded = h.cfg().is_none_or(|c| c.draw.sb_unbounded);
         // SAFETY: plain queries.
         self.anywhere = h.tail_never.map_or(0, |f| unsafe { f() });
@@ -347,11 +359,7 @@ impl Recorder {
 
     /// What is recorded now cannot be in a tail.
     fn spoil(&mut self, why: u32) {
-        self.steps.block();
-        if self.ending.0 != self.steps.passes() {
-            self.ending = (self.steps.passes(), 0);
-        }
-        self.ending.1 |= why;
+        self.steps.block(why);
         self.anywhere |= why;
         self.looks.clear();
         if let Some(cut) = &mut self.cut {
@@ -661,8 +669,19 @@ impl Recorder {
             plan.uncut(frame, c.waited)
         };
         plan.observe(tail.map(|(pass, _)| pass), passes, frame);
-        if let Some((pass, bytes)) = tail {
-            s.stats.tail = Some((pass, passes, bytes));
+        let (mut before, over) = self.steps.before_tail();
+        if let Some((seen, bytes)) = tail {
+            let first = plan.first().unwrap_or(seen);
+            if plan.first() != Some(seen) {
+                before = rules::FAILED;
+            }
+            s.stats.tail = Some(Seen {
+                first,
+                passes,
+                bytes,
+                before,
+                over,
+            });
         }
         let why = decide(&Recorded {
             cut: self.cut.is_some(),
@@ -685,7 +704,7 @@ impl Recorder {
             s.stats.uncut[uncut as usize] += 1;
             match uncut {
                 Uncut::Never => count(&mut s.stats.ending, never),
-                Uncut::NoTail => count(&mut s.stats.ending, self.ending.1),
+                Uncut::NoTail => count(&mut s.stats.ending, before),
                 _ => {}
             }
         }
@@ -697,6 +716,9 @@ impl Recorder {
         s.stats.updates += stores.len() as u64;
         for u in &stores {
             self.held.add(c.signal, u.addr, u.bytes.len() as u64);
+        }
+        if why == 0 && self.pools {
+            POOLS.store(c.signal, Relaxed);
         }
         if why == 0 && self.check {
             let (lines, n) = self.unexplained();
@@ -753,7 +775,7 @@ fn count(by: &mut [u64; rules::WHY.len()], why: u32) {
     }
 }
 
-/// The replay waited since `start` for a release (0), or for an end (1).
+/// The replay waited since `start` for a release (0; 1 is [`pn_vkb_tail_settled`]'s).
 fn waited_for(what: usize, start: Instant) {
     let ns = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
     shared(|s| {
@@ -858,12 +880,25 @@ impl Stats {
             return None;
         }
         let checked = s.checked();
-        let tail = s
-            .tail
-            .map_or("no tail seen".to_owned(), |(first, all, bytes)| {
-                let kb = bytes as f64 / 1024.0;
-                format!("the last tail begins with pass {first} of {all}, {kb:.1} KB to copy")
-            });
+        let kb = |bytes: u64| bytes as f64 / 1024.0;
+        let tail = s.tail.map_or("no tail seen".to_owned(), |t| {
+            let (first, all) = (t.first, t.passes);
+            let mut line = format!(
+                "the last tail begins with pass {first} of {all}, {:.1} KB to copy",
+                kb(t.bytes)
+            );
+            if t.before != 0 {
+                let mut by = [0; rules::WHY.len()];
+                count(&mut by, t.before);
+                let why = by.iter().zip(rules::WHY).filter(|(n, _)| **n != 0);
+                let why: Vec<&str> = why.map(|(_, why)| why).collect();
+                line += &format!("; not with pass {}: {}", first - 1, why.join(", "));
+                if t.before == rules::BUDGET {
+                    line += &format!(" ({:.1} KB)", kb(t.over));
+                }
+            }
+            line
+        });
         let failed = s.failed.map_or(String::new(), |(first, spoiled, all)| {
             format!(
                 "; the last failed cut was before pass {first} of {all}, spoiled in pass {spoiled}"
@@ -881,7 +916,7 @@ impl Stats {
             }
         };
         Some(format!(
-            "tail release up to frame {frame}: of {} submissions {} cut and {} released, {:.2} ms before their end ({:.2} at most), {} of them later than the cut for their reports; {:.1} KB copied for each cut, {:.1} updates held for each release; the replay waited {} times for a release ({:.2} ms) and {} times for an end ({:.2} ms); not cut: {}; no tail because of: {}; cut but not released: {}; {tail}{failed}{checked}",
+            "tail release up to frame {frame}: of {} submissions {} cut and {} released, {:.2} ms before their end ({:.2} at most), {} of them later than the cut for their reports; {:.1} KB copied for each cut, {:.1} updates held for each release; the replay waited {} times for a release ({:.2} ms) and {} times for the end of a tail that reads the texture pool, to change it ({:.2} ms); not cut: {}; no tail because of: {}; cut but not released: {}; {tail}{failed}{checked}",
             s.subs,
             s.cut,
             s.released,
@@ -1339,7 +1374,21 @@ pub unsafe extern "C" fn pn_vkb_tail_end(
     }
 }
 
-/// The replay waited `ns` for the end of a released submission, whose tail still used what it had to change.
+/// A shader of what is recorded reads the texture pool's descriptors (set 1).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_tail_pools() {
+    if let Some(r) = recorder() {
+        r.pools |= r.live();
+    }
+}
+
+/// The last submission whose end a change of the texture pool's descriptors has to wait for, once it is released.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_tail_pool_reader() -> u64 {
+    POOLS.load(Relaxed)
+}
+
+/// The replay waited `ns` for the end of [`pn_vkb_tail_pool_reader`]'s submission.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_tail_settled(ns: u64) {
     shared(|s| {
@@ -1903,10 +1952,13 @@ mod tests {
         count(&mut s.kept, rules::EVENT);
         s.uncut[Uncut::Paused as usize] = 299;
         s.uncut[Uncut::NoTail as usize] = 1;
-        (s.tail, s.failed) = (Some((5, 27, 13 << 10)), Some((5, 9, 27)));
+        (s.tail, s.failed) = (
+            Some(seen(5, 13 << 10, rules::BUDGET, 77 << 10)),
+            Some((5, 9, 27)),
+        );
         assert_eq!(
             s.line(2 * EVERY).unwrap(),
-            "tail release up to frame 1200: of 600 submissions 300 cut and 200 released, 5.00 ms before their end (6.00 at most), 7 of them later than the cut for their reports; 1.0 KB copied for each cut, 4.0 updates held for each release; the replay waited 0 times for a release (0.00 ms) and 2 times for an end (3.00 ms); not cut: no tail 1, a pause after a cut that failed 299; no tail because of: storage read past its declared size 1; cut but not released: event 2, write to guest memory 1; the last tail begins with pass 5 of 27, 13.0 KB to copy; the last failed cut was before pass 5 of 27, spoiled in pass 9"
+            "tail release up to frame 1200: of 600 submissions 300 cut and 200 released, 5.00 ms before their end (6.00 at most), 7 of them later than the cut for their reports; 1.0 KB copied for each cut, 4.0 updates held for each release; the replay waited 0 times for a release (0.00 ms) and 2 times for the end of a tail that reads the texture pool, to change it (3.00 ms); not cut: no tail 1, a pause after a cut that failed 299; no tail because of: storage read past its declared size 1; cut but not released: event 2, write to guest memory 1; the last tail begins with pass 5 of 27, 13.0 KB to copy; not with pass 4: more to copy than the budget (77.0 KB); the last failed cut was before pass 5 of 27, spoiled in pass 9"
         );
         assert_eq!((s.first, s.subs), (2 * EVERY, 0));
     }
@@ -2031,6 +2083,54 @@ mod tests {
         assert_ne!(s.released[0], 0);
     }
 
+    /// A tail of a frame of 27 passes.
+    fn seen(first: usize, bytes: u64, before: u32, over: u64) -> Seen {
+        Seen {
+            first,
+            passes: 27,
+            bytes,
+            before,
+            over,
+        }
+    }
+
+    #[test]
+    fn only_a_released_tail_that_reads_the_pool_is_waited_for() {
+        let (w, h, mut r) = cut_frame();
+        r.pools |= r.live();
+        let mut s = Shared::default();
+        assert!(r.commit(&h, &mut s, &own(4)).1);
+        assert_eq!(pn_vkb_tail_pool_reader(), 4);
+        // before the cut it does not count, for the GPU has done that at the release
+        w.frame(5);
+        r.begin(&h);
+        r.pools |= r.live();
+        assert!(!r.pools);
+        frame(&w, &mut r, &h, 6);
+        assert!(r.commit(&h, &mut s, &own(6)).1);
+        assert_eq!(pn_vkb_tail_pool_reader(), 4);
+    }
+
+    #[test]
+    fn a_tail_put_off_by_failed_cuts_says_so() {
+        let (w, h, mut r) = cut_frame();
+        let mut s = Shared::default();
+        // spoiled twice in pass 4 of 4: none is left
+        for n in 4..40 {
+            if n != 4 {
+                frame(&w, &mut r, &h, n);
+            }
+            if r.cut.is_some() {
+                r.spoil(rules::EVENT);
+            }
+            r.commit(&h, &mut s, &own(n));
+        }
+        assert_eq!(s.stats.failed, Some((3, 4, 4)));
+        assert!(s.stats.uncut[Uncut::NoTail as usize] > 0);
+        let failed = rules::FAILED.trailing_zeros() as usize;
+        assert!(s.stats.ending[failed] > 0);
+    }
+
     /// The post-processing's constants in Mario vs. Donkey Kong: a buffer bound with 64 KiB, of which each pass has a few
     /// bytes updated.
     const CONSTANTS: u64 = 0x100_0000;
@@ -2124,7 +2224,7 @@ mod tests {
         count(&mut kept, rules::BUDGET | rules::WRITE);
         assert_eq!(s.stats.kept, kept);
         assert_eq!(
-            s.stats.tail.unwrap().0,
+            s.stats.tail.unwrap().first,
             5,
             "though the plan saw a good tail"
         );
@@ -2143,7 +2243,9 @@ mod tests {
             .filter(|n| level_frame(&w, &h, &mut r, &mut s, *n, Order::Nothing))
             .collect();
         assert_eq!(gone, (4..40).collect::<Vec<_>>());
-        assert_eq!(s.stats.tail, Some((5, 27, 8704 + 4608 + 96)));
+        let copied = 8704 + 4608 + 96;
+        let level = copied + ((278 + 94) << 10);
+        assert_eq!(s.stats.tail, Some(seen(5, copied, rules::BUDGET, level)));
         assert_eq!(s.stats.copied, 36 * (8704 + 4608 + 96));
         assert_eq!(s.stats.updates, 36 * 4, "11 of them, the neighbours in one");
         assert!(w.waits().is_empty());
@@ -2160,7 +2262,12 @@ mod tests {
             .collect();
         assert_eq!(gone, (4..40).collect::<Vec<_>>());
         // pass 16 reads what was updated before pass 2; pass 17 is the first after an update that the tail can hold
-        assert_eq!(s.stats.tail, Some((17, 27, 8704 + 4608 + 96)));
+        let copied = 8704 + 4608 + 96;
+        let in_place = copied + 0x1_0000;
+        assert_eq!(
+            s.stats.tail,
+            Some(seen(17, copied, rules::BUDGET, in_place))
+        );
         assert_eq!(s.stats.copied, 36 * (8704 + 4608 + 96));
         assert!(w.waits().is_empty());
     }

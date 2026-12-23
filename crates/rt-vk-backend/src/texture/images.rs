@@ -1289,15 +1289,15 @@ impl Tex {
     /// Whether the image could be bound on its storage in the pool: the memory type the pools use, a size within the
     /// storage, its offset aligned as the image needs. Only measured (`vka_tex_alias_stats`).
     fn fits_pool(&self, a: &PnVkbNewImage, t: &PnNvnTexture, needs: &MemoryRequirements) -> bool {
-        let (mut buffer, mut offset) = (0, 0);
+        let mut offset = 0;
         !t.mem.is_null()
             && a.guest_type < 32
             && needs.types >> a.guest_type & 1 != 0
             && needs.size <= t.L.size
-            // SAFETY: a plain query with room for its answers.
+            // SAFETY: a plain query with room for its answer. No buffer is asked for: the GPU will not read there.
             && unsafe {
                 let at = t.mem.addr() as u64;
-                (self.host.images.placed)(at, t.L.size.max(1), &mut buffer, &mut offset, null_mut())
+                (self.host.images.placed)(at, t.L.size.max(1), null_mut(), &mut offset, null_mut())
             } != 0
             && needs.alignment != 0
             && offset % needs.alignment == 0
