@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 // A pixel shader reading a 2x and a 4x texture and a multisampled storage image: only the binding named is made single-sampled.
 
-use rt_pso::msaa_to_1x;
+use rt_pso::{msaa_to_1x, pn_pso_class_masks, pn_pso_retyped_dim};
 
 fn ins(op: u32, args: &[u32]) -> Vec<u32> {
     [&[(args.len() as u32 + 1) << 16 | op], args].concat()
@@ -69,7 +69,7 @@ fn all(w: &[u32], op: u32) -> Vec<Vec<u32>> {
 #[test]
 fn only_the_named_binding_is_single_sampled() {
     let m = module();
-    let o = msaa_to_1x(&m, 32, 1 << 2).unwrap();
+    let o = msaa_to_1x(&m, 32, 1 << 2, 0).unwrap();
     let types = all(&o, 25);
     assert_eq!(types[..2], all(&m, 25)[..], "the types of the others stay");
     assert_eq!(types.len(), 3);
@@ -79,7 +79,11 @@ fn only_the_named_binding_is_single_sampled() {
     let fetches = all(&o, 95);
     let zero = all(&o, 43).iter().find(|c| c[2] == 0).unwrap()[1];
     assert_eq!(fetches[0], [4, 34, 33, 8, 0x2, zero]);
-    assert_eq!(fetches[1], [4, 42, 41, 8, 0x40, 7], "the 4x texture's sample");
+    assert_eq!(
+        fetches[1],
+        [4, 42, 41, 8, 0x40, 7],
+        "the 4x texture's sample"
+    );
     assert_eq!(all(&o, 100)[0][0], single);
     assert_eq!(all(&o, 100)[1][0], IMAGE);
 
@@ -96,7 +100,7 @@ fn only_the_named_binding_is_single_sampled() {
 
 #[test]
 fn a_storage_image_loses_its_sample_and_two_textures_share_their_type() {
-    let o = msaa_to_1x(&module(), 32, 0b11100).unwrap();
+    let o = msaa_to_1x(&module(), 32, 0b11100, 0).unwrap();
     assert_eq!(all(&o, 98), [[4, 51, 50, 8]]);
     assert_eq!(all(&o, 99), [[50, 8, 51]]);
     assert_eq!(all(&o, 25).len(), 4, "one type for both textures");
@@ -107,27 +111,51 @@ fn a_storage_image_loses_its_sample_and_two_textures_share_their_type() {
 #[test]
 fn what_it_cannot_make_is_refused() {
     let m = module();
-    assert!(msaa_to_1x(&m, 32, 0).is_err());
-    assert!(msaa_to_1x(&m, 32, 1 << 2 | 1 << 9).is_err(), "no such binding");
-    assert!(msaa_to_1x(&m[..m.len() - 3], 32, 1 << 2).is_err());
-    let made = msaa_to_1x(&m, 32, 1 << 2).unwrap();
-    assert!(msaa_to_1x(&made, 32, 1 << 2).is_err(), "single-sampled already");
+    assert!(msaa_to_1x(&m, 32, 0, 0).is_err());
+    assert!(
+        msaa_to_1x(&m, 32, 1 << 2 | 1 << 9, 0).is_err(),
+        "no such binding"
+    );
+    assert!(msaa_to_1x(&m[..m.len() - 3], 32, 1 << 2, 0).is_err());
+    let made = msaa_to_1x(&m, 32, 1 << 2, 0).unwrap();
+    assert!(
+        msaa_to_1x(&made, 32, 1 << 2, 0).is_err(),
+        "single-sampled already"
+    );
     // handed to a function: the parameter's type would have to change with it
     let mut w = module();
     let end = w.len() - 2;
     w.splice(end..end, ins(57, &[1, 55, 30, 32]));
-    assert!(msaa_to_1x(&w, 32, 1 << 2).is_err());
+    assert!(msaa_to_1x(&w, 32, 1 << 2, 0).is_err());
 }
 
 #[test]
 fn a_binding_of_one_class_is_in_its_mask_and_a_mixed_one_in_none() {
-    let masks = |u, s, f, one| {
-        let m = rt_pso::pn_pso_class_masks(u, s, f, one);
+    const INTS: u64 = 1 << 63;
+    const MS: u8 = 16;
+    const UINT: u8 = 128;
+    let masks = |u, s, f, one, many| {
+        let m = pn_pso_class_masks(u, s, f, one, many);
         (m.u, m.s)
     };
-    assert_eq!(masks(0b0001, 0b0010, 0b0100, 0b1000), (0b1001, 0b1010));
-    assert_eq!(masks(1, 1, 0, 0), (0, 0));
-    assert_eq!(masks(1, 0, 1, 0), (0, 0));
-    assert_eq!(masks(1, 0, 0, 1), (0, 0));
-    assert_eq!(masks(0, 0, 1, 1), (0, 0));
+    // a float 2x texture is counted in f as well
+    assert_eq!(masks(0b0001, 0b0010, 0b1100, 0b1000, 0), (0b1001, 0b1010));
+    assert_eq!(masks(1, 1, 0, 0, 0), (0, 0));
+    assert_eq!(masks(1, 0, 1, 0, 0), (0, 0));
+    assert_eq!(masks(1, 1, 0, 1, 0), (0, 0));
+    assert_eq!(
+        masks(0, 0, 1, 1, 1),
+        (0, 0),
+        "an array with a 2x and a 4x texture"
+    );
+
+    // a 2x uint texture read by a float binding is retyped and single-sampled, beside a float 4x one
+    let (u, s) = masks(0b01, 0, 0b10, 0b01, 0b10);
+    assert_eq!((u, s), (0b01 | INTS, INTS));
+    assert_eq!(pn_pso_retyped_dim(MS | 1, u, s, 0), UINT | 1);
+    // beside a 4x uint texture that has to stay multisampled: single-sampled only
+    let (u, s) = masks(0b11, 0, 0, 0b01, 0b10);
+    assert_eq!((u, s), (0b11, 0b01));
+    assert_eq!(pn_pso_retyped_dim(MS | 1, u, s, 0), 1);
+    assert_eq!(pn_pso_retyped_dim(MS | 1, u, s, 1), MS | UINT | 1);
 }

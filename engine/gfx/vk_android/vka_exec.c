@@ -1887,9 +1887,10 @@ static void copy_t2t(const p_copy_t2t *c) {
             VLOG("multisample resolve of %dx%d (serial %llu, %u samples) into %dx%d (serial %llu): the %ux%u both have", c->sr.width, c->sr.height, (unsigned long long)s->serial, s->samples,
                  c->dr.width, c->dr.height, (unsigned long long)d->serial, rw, rh); }
         VkImageResolve r = {ss, {c->sr.xoffset, c->sr.yoffset, 0}, ds, {c->dr.xoffset, c->dr.yoffset, 0}, {rw, rh, 1}};
+        int same = s->f.vk == d->f.vk || (sa == VK_IMAGE_ASPECT_COLOR_BIT && s->f.bpb == d->f.bpb);   // (colour texels of one size: copied bit for bit)
         VkImageCopy one = {r.srcSubresource, r.srcOffset, r.dstSubresource, r.dstOffset, r.extent};
-        if (s->samples == 1 && s->f.vk == d->f.vk) vk.vkCmdCopyImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &one);
-        else if (s->samples == 1 && sa == VK_IMAGE_ASPECT_COLOR_BIT) { VRED_ONCE("resolve of a 2x texture made 1x into another format (%#x to %#x): not done", c->src->d.format, c->dst->d.format); return; }
+        if (s->samples == 1 && same) vk.vkCmdCopyImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &one);
+        else if (s->samples == 1 && sa == VK_IMAGE_ASPECT_COLOR_BIT) { VRED_ONCE("resolve of a 2x texture made 1x into a format of another texel size (%#x to %#x): not done", c->src->d.format, c->dst->d.format); return; }
         else if (sa == VK_IMAGE_ASPECT_COLOR_BIT) vk.vkCmdResolveImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
         // depth resolve via sampler2DMS draw (works on drivers that skip empty-pass dynamic rendering resolves, e.g. Adreno 512.676)
         else if (sa & VK_IMAGE_ASPECT_DEPTH_BIT) {
@@ -1898,7 +1899,6 @@ static void copy_t2t(const p_copy_t2t *c) {
         } else {
             VRED_ONCE("stencil-only resolve is not on Vulkan yet"); return;
         }
-
     } else if (c->sr.width == c->dr.width && c->sr.height == c->dr.height && !(c->flags & (NVN_COPY_FLAGS_MIRROR_X_BIT | NVN_COPY_FLAGS_MIRROR_Y_BIT | NVN_COPY_FLAGS_MIRROR_Z_BIT))
                && s->samples == d->samples && tsf.bpb == tdf.bpb && tsf.bw == tdf.bw && tsf.bh == tdf.bh
                && ((tsf.vk == tdf.vk && tsf.srgb == tdf.srgb) || sa != VK_IMAGE_ASPECT_COLOR_BIT || (tsf.kind && tsf.kind < 3 && tdf.kind && tdf.kind < 3))) {   // srgb (see above); tsf / tdf: the textures' formats (above)

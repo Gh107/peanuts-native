@@ -521,8 +521,8 @@ int vka_tex_id_storage_pending(int id);            // texture ID id's image exis
 int vka_tex_id_decl_pending(int id, VkFormat decl, int mark);   // texture ID id's image has storage use but its format list lacks decl, the format a shader image declares: remade with it outside the pass (a draw ends its pass first; once per image and format)
 int vka_tex_id_tbuf(int id, int want, int storage, uint64_t *addr, uint64_t *bytes, VkFormat *fmt, uint32_t *texel);   // a buffer texture's elements as a texel buffer: guest address, bytes, view format (vka_tex.c)
 int vka_tex_id_tbuf_rec(int id, int want, int storage, uint64_t *addr, uint64_t *bytes, VkFormat *fmt, uint32_t *texel);   // recording-thread memo for vka_tex_id_tbuf (vka_tex.c)
-int vka_tex_id_class(int id);                       // the numeric class of texture ID id's view format: 1 uint, 2 sint, 0 other; VKA_CLASS_ONE
-#define VKA_CLASS_ONE 3   // a 2x texture whose image has one sample (DM_VK_MSAA_DOWN): a multisampled binding of it takes a module that declares it single-sampled
+int vka_tex_id_class(int id);                       // the numeric class of texture ID id's view format: 1 uint, 2 sint, 0 other; | VKA_CLASS_ONE
+#define VKA_CLASS_ONE 4   // a 2x texture whose image has one sample (DM_VK_MSAA_DOWN): a multisampled binding of it takes a module that declares it single-sampled
 // The samples the game made an image's texture with, which its storage is laid out by: im->samples but for a 2x texture whose image has one
 #define IM_GAME_SAMPLES(im) ((im)->d.samples > 1 ? (uint32_t)(im)->d.samples : (im)->samples)
 int vka_tex_id_class_rec(int id);                   // the same, memoized for the recording thread (by the ID's registration version)

@@ -476,14 +476,30 @@ fn a_binding_in_both_masks_is_single_sampled_and_one_in_one_retyped() {
     for (id, n) in [(20, 2), (21, 3)] {
         w.extend([op(71, &[id, 34, 0]), op(71, &[id, 33, n])].concat());
     }
-    w.extend([op(19, &[1]), op(33, &[2, 1]), op(22, &[3, 32]), op(21, &[4, 32, 0])].concat());
+    w.extend(
+        [
+            op(19, &[1]),
+            op(33, &[2, 1]),
+            op(22, &[3, 32]),
+            op(21, &[4, 32, 0]),
+        ]
+        .concat(),
+    );
     // a multisampled float texture and a plain one
     for (id, multisampled) in [(10, 1), (12, 0)] {
         w.extend(op(25, &[id, 3, 1, 0, 0, multisampled, 1, 0]));
         w.extend(op(32, &[id + 1, 0, id]));
     }
     w.extend([op(59, &[11, 20, 0]), op(59, &[13, 21, 0])].concat());
-    w.extend([op(54, &[1, 30, 0, 2]), op(248, &[31]), op(253, &[]), op(56, &[])].concat());
+    w.extend(
+        [
+            op(54, &[1, 30, 0, 2]),
+            op(248, &[31]),
+            op(253, &[]),
+            op(56, &[]),
+        ]
+        .concat(),
+    );
     let images = |w: &[u32]| {
         let (mut i, mut n) = (5, Vec::new());
         while i < w.len() {
@@ -495,10 +511,17 @@ fn a_binding_in_both_masks_is_single_sampled_and_one_in_one_retyped() {
         n
     };
     let made = |u, s| super::chain::bindings_retyped(w.clone(), 0, u, s).map(Option::unwrap);
-    assert!(made(0, 0).is_err(), "no binding named: refused, as img_retype does");
+    assert!(
+        made(0, 0).is_err(),
+        "no binding named: refused, as img_retype does"
+    );
     assert_eq!(images(&made(1 << 2, 1 << 2).unwrap()), [(3, 1), (3, 0)]);
     // the integer type of the texture at binding 3 beside it
     let both = images(&made(1 << 2 | 1 << 3, 1 << 2).unwrap());
     assert_eq!(both, [(3, 1), (3, 0), (4, 0)]);
     assert!(made(1 << 3, 1 << 3).is_err(), "not multisampled");
+    // an integer 2x texture at binding 2 and an integer 1x one at 3: both retyped, neither multisampled
+    let ints = images(&made(1 << 2 | 1 << 3 | 1 << 63, 1 << 63).unwrap());
+    let used: Vec<_> = ints.iter().filter(|i| i.0 != 3).collect();
+    assert_eq!(used, [&(4, 0)], "{ints:?}");
 }

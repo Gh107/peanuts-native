@@ -605,7 +605,12 @@ typedef struct PnModuleMade {
 } PnModuleMade;
 
 /**
- * The two masks a stage's bindings are retyped by (`bindings_retyped`).
+ * The two masks a stage's bindings are retyped by, `u` and `s`, as the pipeline key and the lists of made pipelines keep them:
+ * - a binding in one of them is a float one bound to an integer texture, and is declared unsigned (`u`) or signed (`s`);
+ * - a binding in both is bound to a 2x texture whose image has one sample, and is declared single-sampled;
+ * - with `SINGLE_INTS` in both, the multisampled bindings in one of them are declared single-sampled too.
+ *
+ * Without 2x textures made 1x no binding is in both, so the key has its old layout and old lists their meaning.
  */
 typedef struct PnClassMasks {
     uint64_t u;
@@ -1281,14 +1286,26 @@ uint32_t *pn_module_words(const struct PnModuleShader *shader,
                           struct PnModuleMade *out);
 
 /**
- * The masks from what the bindings of a stage have bound: textures of an unsigned (`u`), a signed (`s`) or another class (`f`,
- * which array bindings are in too), and 2x textures whose image has one sample (`one`), which end up in both masks. A binding
- * with more than one of these keeps its declaration.
+ * The masks from what a stage's bindings have bound: textures of an unsigned (`u`), a signed (`s`) or another class (`f`, which
+ * array bindings are in too); of the multisampled bindings, those with a 2x texture whose image has one sample (`one`), and the
+ * others and array bindings (`many`). A binding of more than one class keeps its declaration.
+ *
+ * A stage that reads both a 2x and another multisampled integer texture through float bindings has the 2x one read as float:
+ * the masks cannot tell them apart.
  */
 struct PnClassMasks pn_pso_class_masks(uint64_t u,
                                        uint64_t s,
                                        uint64_t f,
-                                       uint64_t one);
+                                       uint64_t one,
+                                       uint64_t many);
+
+/**
+ * What a resource record's view shape `dim` is once its module is made by the masks: `n` is its binding in them, in one at least.
+ */
+uint8_t pn_pso_retyped_dim(uint8_t dim,
+                           uint64_t u,
+                           uint64_t s,
+                           uint32_t n);
 
 /**
  * Chooses and opens the libraries at the first call; false: there is none to play, for the whole run (said in the log).

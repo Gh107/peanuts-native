@@ -372,7 +372,7 @@ impl Tex {
         let (t, own_format) = unsafe { (&*a.t, &*a.f) };
         let mut im = self.describe(t, own_format, base).ok_or(None)?;
         if a.msaa_down {
-            im.samples = 1;
+            self.make_single(t, &mut im);
         }
         let buffer = t.d.target == target::BUFFER;
         let astc_asked = !residency && !buffer && self.choose_astc(a, t, own_format, &mut im);
@@ -1277,6 +1277,21 @@ impl Tex {
             ));
         }
         (true, grew)
+    }
+
+    /// A 2x texture's image made with one sample (`DM_VK_MSAA_DOWN`): the first few are named in the log.
+    fn make_single(&self, t: &PnNvnTexture, im: &mut PnTexImg) {
+        static SAID: AtomicI32 = AtomicI32::new(0);
+        im.samples = 1;
+        if SAID.fetch_add(1, Relaxed) < 8 {
+            self.log(format!(
+                "2x multisampled texture serial {} {}x{} format {}: its image has one sample (DM_VK_MSAA_DOWN)",
+                t.serial,
+                im.w,
+                im.h,
+                Hex(u64::from(t.d.format as u32))
+            ));
+        }
     }
 
     /// Large images, for memory walls (`DM_VK_BIGIMG_MB`).

@@ -3531,7 +3531,7 @@ int vka_tex_id_class(int id) {
     if (id > 0 && e->t.serial) {
         vka_fmt f;
         if (vka_fmt_of(e->has_v && e->v.set_format ? e->v.format : e->t.d.format, &f)) r = f.kind == 1 ? 1 : f.kind == 2 ? 2 : 0;
-        if (msaa_down(&e->t.d)) r = VKA_CLASS_ONE;
+        if (msaa_down(&e->t.d)) r |= VKA_CLASS_ONE;
     }
     pthread_mutex_unlock(&g_tmu);
     return r;

@@ -79,8 +79,8 @@ fn without_sample(ins: &[u32], at: usize, lod: Option<u32>) -> Result<Vec<u32>, 
 }
 
 /// The module `w` with the multisampled 2D textures and storage images at set 0 bindings `base + n` (`n` in `mask`)
-/// declared single-sampled, or why it cannot be made.
-pub fn msaa_to_1x(w: &[u32], base: u32, mask: u64) -> Result<Vec<u32>, String> {
+/// declared single-sampled, or why it cannot be made. Those in `others` too where they are multisampled.
+pub fn msaa_to_1x(w: &[u32], base: u32, mask: u64, others: u64) -> Result<Vec<u32>, String> {
     if w.len() < 5 || w[0] != SPV_MAGIC {
         return Err("not SPIR-V".into());
     }
@@ -112,7 +112,7 @@ pub fn msaa_to_1x(w: &[u32], base: u32, mask: u64) -> Result<Vec<u32>, String> {
             (OP_TYPE_POINTER, &[_, id, SC_UNIFORM_CONSTANT, to]) => drop(pointee.insert(id, to)),
             (OP_VARIABLE, &[_, ty, id, SC_UNIFORM_CONSTANT, ..]) => {
                 let n = binding.get(&id).and_then(|b: &u32| b.checked_sub(base));
-                let Some(n) = n.filter(|&n| n < 64 && mask >> n & 1 != 0) else {
+                let Some(n) = n.filter(|&n| n < 64 && (mask | others) >> n & 1 != 0) else {
                     continue;
                 };
                 if set.get(&id) != Some(&0) {
@@ -127,6 +127,7 @@ pub fn msaa_to_1x(w: &[u32], base: u32, mask: u64) -> Result<Vec<u32>, String> {
                 // sampled type, dim, depth, arrayed, ms, sampled, format
                 match images.get(&of.image) {
                     Some(t) if t[1] == DIM_2D && t[4] == 1 => vars.push((id, of)),
+                    _ if mask >> n & 1 == 0 => continue,
                     _ => return Err(format!("binding {} is no multisampled 2D image", base + n)),
                 }
                 found |= 1 << n;
@@ -134,7 +135,7 @@ pub fn msaa_to_1x(w: &[u32], base: u32, mask: u64) -> Result<Vec<u32>, String> {
             _ => {}
         }
     }
-    if mask == 0 || found != mask {
+    if found == 0 || mask & !found != 0 {
         return Err(format!("no image at bindings {:#x}", mask & !found));
     }
     let Some(&int) = ints.first() else {
@@ -259,7 +260,12 @@ pub fn msaa_to_1x(w: &[u32], base: u32, mask: u64) -> Result<Vec<u32>, String> {
     Ok(o)
 }
 
-/// The two masks a stage's bindings are retyped by (`bindings_retyped`).
+/// The two masks a stage's bindings are retyped by, `u` and `s`, as the pipeline key and the lists of made pipelines keep them:
+/// - a binding in one of them is a float one bound to an integer texture, and is declared unsigned (`u`) or signed (`s`);
+/// - a binding in both is bound to a 2x texture whose image has one sample, and is declared single-sampled;
+/// - with `SINGLE_INTS` in both, the multisampled bindings in one of them are declared single-sampled too.
+///
+/// Without 2x textures made 1x no binding is in both, so the key has its old layout and old lists their meaning.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PnClassMasks {
@@ -267,14 +273,56 @@ pub struct PnClassMasks {
     pub s: u64,
 }
 
-/// The masks from what the bindings of a stage have bound: textures of an unsigned (`u`), a signed (`s`) or another class (`f`,
-/// which array bindings are in too), and 2x textures whose image has one sample (`one`), which end up in both masks. A binding
-/// with more than one of these keeps its declaration.
+/// The stage's last binding (`VKA_GS_CLAIM_BINDING` in the geometry stage): a stage with a texture there is not given this mark.
+const SINGLE_INTS: u64 = 1 << 63;
+
+/// The bindings to declare single-sampled, those to where they are multisampled, and the unsigned and signed ones.
+pub(crate) fn meaning(u: u64, s: u64) -> (u64, u64, u64, u64) {
+    let both = u & s;
+    let ints = if both & SINGLE_INTS != 0 { u ^ s } else { 0 };
+    (both & !SINGLE_INTS, ints, u & !both, s & !both)
+}
+
+/// The masks from what a stage's bindings have bound: textures of an unsigned (`u`), a signed (`s`) or another class (`f`, which
+/// array bindings are in too); of the multisampled bindings, those with a 2x texture whose image has one sample (`one`), and the
+/// others and array bindings (`many`). A binding of more than one class keeps its declaration.
+///
+/// A stage that reads both a 2x and another multisampled integer texture through float bindings has the 2x one read as float:
+/// the masks cannot tell them apart.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_class_masks(u: u64, s: u64, f: u64, one: u64) -> PnClassMasks {
-    let one_only = one & !(u | s | f);
+pub extern "C" fn pn_pso_class_masks(u: u64, s: u64, f: u64, one: u64, many: u64) -> PnClassMasks {
+    let one = one & !many & !(u & s) & !SINGLE_INTS;
+    let (mut uint, mut sint) = (u & !(s | f), s & !(u | f));
+    let ints = one & (uint | sint);
+    let mut both = one & !(uint | sint);
+    if ints != 0 {
+        if (many & (uint | sint)) | ((u | s | f | many) & SINGLE_INTS) == 0 {
+            both |= SINGLE_INTS;
+        } else {
+            both |= ints;
+            (uint, sint) = (uint & !ints, sint & !ints);
+        }
+    }
     PnClassMasks {
-        u: u & !(s | f | one) | one_only,
-        s: s & !(u | f | one) | one_only,
+        u: uint | both,
+        s: sint | both,
+    }
+}
+
+/// `DMSH_VK_DIM_*` of `dmsh_abi_vk.h`.
+const DIM_MS: u8 = 16;
+const DIM_SINT: u8 = 64;
+const DIM_UINT: u8 = 128;
+
+/// What a resource record's view shape `dim` is once its module is made by the masks: `n` is its binding in them, in one at least.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_pso_retyped_dim(dim: u8, u: u64, s: u64, n: u32) -> u8 {
+    let (one, ints, uint, sint) = meaning(u, s);
+    let has = |mask: u64| mask.checked_shr(n).unwrap_or(0) & 1 != 0;
+    let dim = if has(one | ints) { dim & !DIM_MS } else { dim };
+    match (has(uint), has(sint)) {
+        (true, _) => dim | DIM_UINT,
+        (_, true) => dim | DIM_SINT,
+        _ => dim,
     }
 }

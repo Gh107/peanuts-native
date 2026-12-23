@@ -11,6 +11,7 @@ use super::host::{Few, s};
 use super::library::*;
 use super::subgroups::{STAGE_BIT, Stages, shuffles};
 use super::{Maker, PnModuleRecipe, hex, step};
+use crate::msaa_to_1x::meaning;
 use crate::shader_library::pn_shlib_gmem_bindings;
 use crate::*;
 use std::sync::PoisonError;
@@ -77,18 +78,21 @@ fn range(stage: u8) -> u32 {
     }
 }
 
-/// The bindings from `base` on that a pipeline's masks name: float ones retyped as uint (`u`) or int (`s`), and those in
-/// both masks, bound to a 2x texture whose image has one sample (`DM_VK_MSAA_DOWN`), declared single-sampled. No binding is
-/// uint and int at once, so a key of either meaning keeps its layout, and the lists of older builds their records.
-pub(super) fn bindings_retyped(mut w: Vec<u32>, base: u32, u: u64, s: u64) -> Result<Option<Vec<u32>>, String> {
-    let one = u & s;
-    if one != 0 {
-        w = step(|| msaa_to_1x(&w, base, one).map(Some))?.ok_or_else(String::new)?;
-        if u == s {
+/// The bindings from `base` on that a pipeline's masks name, declared as they say (`PnClassMasks`).
+pub(super) fn bindings_retyped(
+    mut w: Vec<u32>,
+    base: u32,
+    u: u64,
+    s: u64,
+) -> Result<Option<Vec<u32>>, String> {
+    let (one, ints, uint, sint) = meaning(u, s);
+    if one | ints != 0 {
+        w = step(|| msaa_to_1x(&w, base, one, ints).map(Some))?.ok_or_else(String::new)?;
+        if uint | sint == 0 {
             return Ok(Some(w));
         }
     }
-    step(|| img_retype(&w, base, u & !one, s & !one))
+    step(|| img_retype(&w, base, uint, sint))
 }
 
 /// The words of a rewrite that changed something.
