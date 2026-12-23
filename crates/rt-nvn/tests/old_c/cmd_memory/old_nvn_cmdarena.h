@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The command memory rooms as they were in C (engine/gfx/nvn/nvn_cmdarena.h), kept as the reference of t_nvn_alloc_compare.c.
-// The engine uses crates/rt-nvn/src/cmd_rooms.rs, which holds the rules and the reasons for them.
+// The command memory rooms as they were in C (engine/gfx/nvn/nvn_cmdarena.h), for the old nvn_cmdmem.c
 #ifndef NVN_CMDARENA_H
 #define NVN_CMDARENA_H
 #include <stddef.h>

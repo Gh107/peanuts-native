@@ -3,7 +3,9 @@
 //! `rt-nvn`: the NVN front end, part by part as it leaves `engine/gfx/nvn`. It knows a game's NVN objects and the records
 //! its commands become; it knows no Vulkan, and never depends on `rt-vk-backend`, which reads those records.
 //!
-//! - [`cmd_rooms`]: rooms for command memory grants from an empty pool (`nvn_cmdmem.c`).
+//! - [`cmd_memory`]: the segments command buffers record into, and the memory the host lends (`nvn_cmdmem.c`).
+//! - [`cmd_rooms`]: rooms for command memory grants from an empty pool (`cmd_memory`).
+//! - [`cmd_stats`]: how much command memory recording takes, for the log (`nvn_cmdmem.c`).
 //! - [`desc_pools`]: the descriptor pools' ranges in the host's texture and sampler tables (`nvn_dpool.c`).
 //! - [`device_info`]: what `nvnDeviceGetInteger` answers (`nvn_device.c`).
 //! - [`flush_index`]: the registered textures by address, for a flush of CPU-written memory (`nvn_texture.c`).
@@ -18,7 +20,9 @@
 //!
 //! The C side reaches this crate through `engine/include/pn_nvn.h`.
 
+pub mod cmd_memory;
 pub mod cmd_rooms;
+pub mod cmd_stats;
 pub mod desc_pools;
 pub mod device_info;
 pub mod flush_index;

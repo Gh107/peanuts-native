@@ -19,7 +19,7 @@
     "engine/gfx/nvn/ir/nvn_ir_gen.h": 293,
     "engine/gfx/nvn/nvn_capture.c": 170,
     "engine/gfx/nvn/nvn_capture.h": 110,
-    "engine/gfx/nvn/nvn_cmdmem.c": 290,
+    "engine/gfx/nvn/nvn_cmdmem.c": 130,
     "engine/gfx/nvn/nvn_count.h": 3,
     "engine/gfx/nvn/nvn_device.c": {
       "ceiling": 84,
@@ -37,7 +37,7 @@
     },
     "engine/gfx/nvn/nvn_hmap.h": 78,
     "engine/gfx/nvn/nvn_internal.h": 115,
-    "engine/gfx/nvn/nvn_obj.h": 204,
+    "engine/gfx/nvn/nvn_obj.h": 186,
     "engine/gfx/nvn/nvn_pool.c": {
       "ceiling": 133,
       "exception": "upstream/dev intake ba5eb6f58a; weak stubs and bounded non-virtual buffer bounds hooks"
@@ -98,7 +98,7 @@
     "engine/gfx/tests/t_hmap.c": 30,
     "engine/gfx/tests/t_host_stubs.c": 6,
     "engine/gfx/tests/t_nvn.c": {
-      "ceiling": 1252,
+      "ceiling": 1174,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/tests/t_present_rescue_focus.c": 8,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Host chunks for command memory grants from an empty pool (`engine/gfx/nvn/nvn_cmdmem.c` `cmdarena_grant`, issue #807).
+//! Host chunks for command memory grants from an empty pool ([`crate::cmd_memory`], issue #807).
 //!
 //! A game whose own allocator for command memory comes back empty grants a null pool before it records. Such a recording has
 //! no guest bytes the game could give out again, so the host never reclaims it. Each grant gets a room of its own, carved
@@ -68,7 +68,27 @@ impl PnNvnCmdRooms {
         start
     }
 
-    fn end(&mut self, wp: *mut u8, seg_end: *const u8) -> bool {
+    /// A room of `size` bytes for a grant; null when the chunk of the lane it falls to has too little left: the caller adds
+    /// one with [`Self::room_in`].
+    pub(crate) fn room(&mut self, size: usize) -> *mut u8 {
+        self.take(self.next_lane(), size)
+    }
+
+    /// The same from a new chunk of `len` bytes. What was left of the lane's old chunk is dropped.
+    pub(crate) fn room_in(&mut self, chunk: *mut u8, len: usize, size: usize) -> *mut u8 {
+        let lane = self.next_lane();
+        self.lanes[lane] = PnNvnCmdLane {
+            cur: chunk,
+            end: chunk.wrapping_add(len),
+            room: ptr::null_mut(),
+            seq: self.lanes[lane].seq,
+        };
+        self.take(lane, size)
+    }
+
+    /// A recording ended at the write pointer `wp`, in the segment that ends at `seg_end`. True: that segment is a lane's
+    /// open room and its tail after `wp` went back, so the caller ends the command buffer's segment at `wp`.
+    pub(crate) fn end(&mut self, wp: *mut u8, seg_end: *const u8) -> bool {
         let open = self
             .lanes
             .iter_mut()
@@ -81,78 +101,15 @@ impl PnNvnCmdRooms {
         true
     }
 
-    fn reopen(&mut self, at: *const u8, size: usize) -> *mut u8 {
+    /// A new room right at `at`, for a command buffer whose room went back there and that records again without a grant. Null
+    /// when something took the place meanwhile, or the chunk has too little left.
+    pub(crate) fn reopen(&mut self, at: *const u8, size: usize) -> *mut u8 {
         let lane = self
             .lanes
             .iter()
             .position(|l| l.room.is_null() && !l.cur.is_null() && ptr::eq(l.cur, at));
         lane.map_or(ptr::null_mut(), |lane| self.take(lane, size))
     }
-}
-
-/// A room of `size` bytes for a grant, or null when the chunk of the lane it falls to has too little left: the caller adds
-/// one with [`pn_nvn_cmd_room_in`].
-///
-/// # Safety
-/// `rooms` must point to a zeroed or used [`PnNvnCmdRooms`] no other thread uses meanwhile.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_nvn_cmd_room(rooms: *mut PnNvnCmdRooms, size: usize) -> *mut u8 {
-    // SAFETY: the caller's contract.
-    let rooms = unsafe { &mut *rooms };
-    rooms.take(rooms.next_lane(), size)
-}
-
-/// The same from a new chunk `chunk..chunk + len`. What was left of the lane's old chunk is dropped.
-///
-/// # Safety
-/// `rooms` as for [`pn_nvn_cmd_room`]; `chunk` must be the start of `len` bytes that stay the arena's.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_nvn_cmd_room_in(
-    rooms: *mut PnNvnCmdRooms,
-    chunk: *mut u8,
-    len: usize,
-    size: usize,
-) -> *mut u8 {
-    // SAFETY: the caller's contract.
-    let rooms = unsafe { &mut *rooms };
-    let lane = rooms.next_lane();
-    rooms.lanes[lane] = PnNvnCmdLane {
-        cur: chunk,
-        end: chunk.wrapping_add(len),
-        room: ptr::null_mut(),
-        seq: rooms.lanes[lane].seq,
-    };
-    rooms.take(lane, size)
-}
-
-/// A recording ended at the write pointer `wp`, in the segment that ends at `seg_end`. True: that segment is a lane's open
-/// room and its tail after `wp` went back, so the caller ends the command buffer's segment at `wp`.
-///
-/// # Safety
-/// `rooms` as for [`pn_nvn_cmd_room`]. The other pointers are only compared.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_nvn_cmd_room_end(
-    rooms: *mut PnNvnCmdRooms,
-    wp: *mut u8,
-    seg_end: *const u8,
-) -> bool {
-    // SAFETY: the caller's contract.
-    unsafe { &mut *rooms }.end(wp, seg_end)
-}
-
-/// A new room right at `at`, for a command buffer whose room went back there and that records again without a grant. Null
-/// when something took the place meanwhile, or the chunk has too little left.
-///
-/// # Safety
-/// `rooms` as for [`pn_nvn_cmd_room`]. `at` is only compared.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_nvn_cmd_room_reopen(
-    rooms: *mut PnNvnCmdRooms,
-    at: *const u8,
-    size: usize,
-) -> *mut u8 {
-    // SAFETY: the caller's contract.
-    unsafe { &mut *rooms }.reopen(at, size)
 }
 
 #[cfg(test)]
@@ -175,7 +132,7 @@ mod tests {
         end: ptr::null_mut(),
     };
 
-    /// The arena driven the way `nvn_cmdmem.c` drives it.
+    /// The arena driven the way `cmd_memory` drives it.
     struct Host {
         rooms: PnNvnCmdRooms,
         chunks: Vec<Vec<u64>>,
@@ -193,13 +150,11 @@ mod tests {
         }
 
         fn grant(&mut self, cmd: &mut Cmd) {
-            // SAFETY: the arena is this test's own.
-            let mut room = unsafe { pn_nvn_cmd_room(&mut self.rooms, ROOM) };
+            let mut room = self.rooms.room(ROOM);
             if room.is_null() {
                 self.chunks.push(vec![0; CHUNK / 8]);
                 let chunk = self.chunks.last_mut().unwrap().as_mut_ptr().cast();
-                // SAFETY: as above; the chunk lives as long as the host.
-                room = unsafe { pn_nvn_cmd_room_in(&mut self.rooms, chunk, CHUNK, ROOM) };
+                room = self.rooms.room_in(chunk, CHUNK, ROOM);
             }
             assert!(!room.is_null());
             *cmd = Cmd {
@@ -211,8 +166,7 @@ mod tests {
         /// A record of `n` bytes of `tag`; `JUMP` bytes stay free after it.
         fn record(&mut self, cmd: &mut Cmd, n: usize, tag: u8) -> *mut u8 {
             if cmd.cur == cmd.end {
-                // SAFETY: the arena is this test's own.
-                let room = unsafe { pn_nvn_cmd_room_reopen(&mut self.rooms, cmd.end, ROOM) };
+                let room = self.rooms.reopen(cmd.end, ROOM);
                 assert!(!room.is_null());
                 *cmd = Cmd {
                     cur: room,
@@ -228,8 +182,7 @@ mod tests {
         }
 
         fn end(&mut self, cmd: &mut Cmd) {
-            // SAFETY: the arena is this test's own.
-            if unsafe { pn_nvn_cmd_room_end(&mut self.rooms, cmd.cur, cmd.end) } {
+            if self.rooms.end(cmd.cur, cmd.end) {
                 cmd.end = cmd.cur;
                 self.back += 1;
             }
@@ -322,8 +275,7 @@ mod tests {
         let second = host.list(&mut f, 400, 0x42);
         assert_eq!(second.0, first.0.wrapping_add(400));
         host.grant(&mut g);
-        // SAFETY: the arena is this test's own.
-        assert!(unsafe { pn_nvn_cmd_room_reopen(&mut host.rooms, f.end, ROOM) }.is_null());
+        assert!(host.rooms.reopen(f.end, ROOM).is_null());
         let other = host.list(&mut g, 200, 0x43);
         assert!([first, second, other].into_iter().all(intact));
     }

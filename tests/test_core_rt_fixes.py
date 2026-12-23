@@ -415,7 +415,7 @@ class CoreRtStructuralTests(unittest.TestCase):
     def test_nvn_bind_program_host_arena_and_cb_enabled(self) -> None:
         rec_c = (ROOT / "engine/gfx/nvn/nvn_record.c").read_text(encoding="utf-8")
         cmd_c = (ROOT / "engine/gfx/nvn/nvn_cmdmem.c").read_text(encoding="utf-8")
-        obj_h = (ROOT / "engine/gfx/nvn/nvn_obj.h").read_text(encoding="utf-8")
+        obj_h = (ROOT / "engine/include/pn_nvn_objects.h").read_text(encoding="utf-8")
 
         self.assertIn("uint8_t cb_disabled;", obj_h)
 

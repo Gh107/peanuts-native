@@ -66,7 +66,7 @@ Binding conventions followed during translation (the NVN driver's layout, the sa
 | `nvn/nvn_texture.c` | Textures, views and samplers, flush-tracked textures, read and write texels, copy mirrors, native images |
 | `nvn/nvn_program.c` | Programs and their shader keys |
 | `nvn/nvn_sync.c` | Syncs, events and queue objects |
-| `nvn/nvn_cmdmem.c` | Command memory: host-lent segments, command arena rooms, the memory callback, copied and called command lists |
+| `nvn/nvn_cmdmem.c` | Room for a record, the memory callback, copied and called command lists (the segments and what the host lends: `crates/rt-nvn`) |
 | `nvn/nvn_record.c` | Every recorded command and state object |
 | `nvn/nvn_present.c` | Submit and present: the suspend gate, the window, pacing, the frame step and thermal cap, per-frame timing |
 | `nvn/nvn_gpu.h` | The interface between the two layers (`gpb_*`), which the Vulkan replay implements |

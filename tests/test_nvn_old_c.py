@@ -30,6 +30,9 @@ class NvnOldC(unittest.TestCase):
     def test_virtual_pools(self):
         self.old_sums('virtual_pools')
 
+    def test_cmd_memory(self):
+        self.old_sums('cmd_memory')
+
     def test_device_info(self):
         self.old_sums('device_info')
 

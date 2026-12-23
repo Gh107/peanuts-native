@@ -126,6 +126,24 @@ typedef struct PnNvnCmdRooms {
     uint64_t seq;
 } PnNvnCmdRooms;
 
+/**
+ * A list `nvnCommandBufferCopyCommands` reads.
+ *
+ * It copies, as in NVN: the game may record over the source's command memory as soon as the copy is made. A CALL into it,
+ * read a frame later by the replay, found other records there (Unicorn Overlord: a record size of pixel data, then a jump
+ * into unmapped memory). The source's records are copied up to its END, across its JUMPs.
+ */
+typedef struct PnNvnCmdSource {
+    /**
+     * The next record; the caller moves it past the one it copied.
+     */
+    const uint8_t *at;
+    /**
+     * Records and JUMPs so far; 0 at first.
+     */
+    uint32_t seen;
+} PnNvnCmdSource;
+
 typedef struct PnNvnDeviceAnswer {
     int32_t value;
     enum PnNvnDeviceFrom from;
@@ -170,47 +188,85 @@ extern "C" {
 extern int32_t pn_nvn_shp_live;
 
 /**
- * A room of `size` bytes for a grant, or null when the chunk of the lane it falls to has too little left: the caller adds
- * one with [`pn_nvn_cmd_room_in`].
+ * `nvnCommandBufferAddCommandMemory`. `log_calls` is `DM_NVN_CBLOG`. `false`: the host has lent all it may.
  *
  * # Safety
- * `rooms` must point to a zeroed or used [`PnNvnCmdRooms`] no other thread uses meanwhile.
+ * `o` must point to an initialized command buffer whose recording is in memory it was given, `rooms` to the calling thread's
+ * rooms, zeroed at first, and `pool` to a memory pool or be null.
  */
-uint8_t *pn_nvn_cmd_room(struct PnNvnCmdRooms *rooms,
-                         size_t size);
+bool pn_nvn_cmd_add(PnNvnCommandBuffer *o,
+                    struct PnNvnCmdRooms *rooms,
+                    const PnNvnMemoryPool *pool,
+                    int64_t offset,
+                    size_t size,
+                    uint64_t frame,
+                    bool reuse_old,
+                    bool log_calls);
 
 /**
- * The same from a new chunk `chunk..chunk + len`. What was left of the lane's old chunk is dropped.
+ * The game's callback is about to be asked for `need` bytes.
  *
  * # Safety
- * `rooms` as for [`pn_nvn_cmd_room`]; `chunk` must be the start of `len` bytes that stay the arena's.
+ * `o` must point to a command buffer.
  */
-uint8_t *pn_nvn_cmd_room_in(struct PnNvnCmdRooms *rooms,
-                            uint8_t *chunk,
-                            size_t len,
-                            size_t size);
+void pn_nvn_cmd_asks(const PnNvnCommandBuffer *o, uint32_t need, bool log_calls);
 
 /**
- * A recording ended at the write pointer `wp`, in the segment that ends at `seg_end`. True: that segment is a lane's open
- * room and its tail after `wp` went back, so the caller ends the command buffer's segment at `wp`.
+ * The game added too little for a record of `need` bytes (a newer SDK's game hands out small chunks sized for the console's
+ * commands, or turns the callback off and manages the memory itself): the recording goes on in memory of the host instead
+ * of ending the game. `false`: the host has lent all it may.
+ *
+ * The first record on a command buffer whose room was given back, with no grant since (the game recording another list
+ * without granting again), gets a new room right where the tail went back, if nothing took the place meanwhile.
  *
  * # Safety
- * `rooms` as for [`pn_nvn_cmd_room`]. The other pointers are only compared.
+ * As for [`pn_nvn_cmd_add`].
  */
-bool pn_nvn_cmd_room_end(struct PnNvnCmdRooms *rooms,
-                         uint8_t *wp,
-                         const uint8_t *seg_end);
+bool pn_nvn_cmd_lend(PnNvnCommandBuffer *o,
+                     struct PnNvnCmdRooms *rooms,
+                     uint32_t need,
+                     uint64_t frame,
+                     bool reuse_old);
 
 /**
- * A new room right at `at`, for a command buffer whose room went back there and that records again without a grant. Null
- * when something took the place meanwhile, or the chunk has too little left.
+ * `nvnCommandBufferEndRecording`, after the END: a recording that ended in the room handed out last gives the room's tail
+ * back, and its command buffer's segment ends there.
  *
  * # Safety
- * `rooms` as for [`pn_nvn_cmd_room`]. `at` is only compared.
+ * As for [`pn_nvn_cmd_add`].
  */
-uint8_t *pn_nvn_cmd_room_reopen(struct PnNvnCmdRooms *rooms,
-                                const uint8_t *at,
-                                size_t size);
+void pn_nvn_cmd_end(PnNvnCommandBuffer *o,
+                    struct PnNvnCmdRooms *rooms);
+
+/**
+ * The bytes of the record at `from.at`, after following the JUMPs there; 0 at the list's end. `unmapped` says whether the
+ * guest has not mapped some of `n` bytes at an address.
+ *
+ * # Safety
+ * `from` must point to a source; `unmapped` must be right about its records' memory.
+ */
+uint32_t pn_nvn_cmd_next(struct PnNvnCmdSource *from,
+                         uint64_t (*unmapped)(size_t at, size_t n));
+
+/**
+ * Whether they are on, before the first count.
+ */
+void pn_nvn_cs_setup(bool on);
+
+/**
+ * A record's type is known.
+ */
+void pn_nvn_cs_op(uint32_t op, uint32_t size);
+
+/**
+ * A record takes `size` bytes.
+ */
+void pn_nvn_cs_record(uint32_t size);
+
+/**
+ * The line, when it is due at this frame.
+ */
+void pn_nvn_cs_frame(uint64_t frame);
 
 /**
  * A texture (or sampler) pool's Initialize: `n` entries over the storage at `store` (null when not known). Gives the end of

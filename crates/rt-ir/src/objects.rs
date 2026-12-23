@@ -48,6 +48,48 @@ pub struct PnNvnMappingRequest {
     pub reserved: i32,
 }
 
+/// `NVNcommandBuffer`: where its commands are written. They go into the command memory the game gives
+/// (`nvnCommandBufferAddCommandMemory`); when that runs out, the game is asked for more.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PnNvnCommandBuffer {
+    pub magic: u32,
+    /// 0 no recording, 1 one with records, 2 one that has none yet.
+    pub recording: u32,
+    /// Where the next record goes in the current segment; null: no segment yet.
+    pub cur: *mut u8,
+    /// Left to the game: its inlined NVN header code writes byte 1 here after `AddCommandMemory` and before `BeginRecording`
+    /// or `CallCommands` (an internal flag of the real NVN; Super Mario Bros. Wonder main+0x4da5c, main+0xb8dec). This was
+    /// once the low byte of `end`: rewritten to 01 it cut the segment by up to 254 bytes, and that game's material setup
+    /// handles (512-byte blocks at least) kept overflowing into host segments.
+    pub nvn_flag10: u64,
+    /// The current segment's end.
+    pub end: *mut u8,
+    /// The recording's first record, which is its handle.
+    pub begin: *mut u8,
+    /// The game's memory callback and what it is given.
+    pub cb: *mut c_void,
+    pub cb_data: *mut c_void,
+    pub dev: *mut c_void,
+    /// Bytes written since the game last added command memory, across recordings and host segments, with the JUMPs between
+    /// segments (`GetCommandMemoryUsed`).
+    pub used: u64,
+    /// The host table's bases of the texture and the sampler pool it last bound (`pn_nvn_dp_base`; 0: the first pool).
+    pub tex_base: i32,
+    pub samp_base: i32,
+    /// Bytes of the last control memory block of the game; the host records no control commands.
+    pub ctl_size: usize,
+    /// The last `SetCopyRowStride` and `SetCopyImageStride` recorded, for the bytes a copy between a buffer and a texture
+    /// names (`nvn_record.c` `copy_span`); 0: tightly packed.
+    pub copy_row: i64,
+    pub copy_img: i64,
+    /// `GetCommandMemorySize`: `used` and the free bytes as of the last segment switch, then the same until the next one, as
+    /// on NVN. One aligned store per switch: another thread may read it while one records.
+    pub mem_size: u64,
+    /// `SetCommandMemoryCallbackEnabled(false)`: the callback is not asked.
+    pub cb_disabled: u8,
+}
+
 /// `NVNprogram`. The stage keys are not kept in it: the game's real `NVNprogram` may be smaller than the header's 0xC0
 /// (growing this one corrupted the adjacent object in Mario), so they are in a table of the host by serial (`rt-nvn`
 /// `programs`).
@@ -88,6 +130,10 @@ const _: () = {
     // A frame capture holds the objects' bytes (`nvn_capture.c`).
     assert!(size_of::<PnNvnMemoryPool>() == 40 && offset_of!(PnNvnMemoryPool, vmode) == 32);
     assert!(size_of::<PnNvnMappingRequest>() == 0x28);
+    // The game writes to 0x10 itself.
+    assert!(
+        size_of::<PnNvnCommandBuffer>() == 120 && offset_of!(PnNvnCommandBuffer, nvn_flag10) == 16
+    );
     assert!(size_of::<PnNvnProgram>() == 112 && offset_of!(PnNvnProgram, sd) == 8);
     assert!(offset_of!(PnNvnProgram, serial) == 104);
     assert!(size_of::<PnNvnProgramCopy>() == 168 && offset_of!(PnNvnProgramCopy, key) == 112);

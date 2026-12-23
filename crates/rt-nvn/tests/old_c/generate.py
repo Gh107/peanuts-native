@@ -56,6 +56,10 @@ def virtual_pools(read, new: bool) -> str:
     return whole(read(f'{NVN}/nvn_vpool.c'))
 
 
+def cmd_memory(read, new: bool) -> str:
+    return re.sub(r'(?m)^__attribute__\(\(weak\)\) .*\n', '', whole(read(f'{NVN}/nvn_cmdmem.c')))
+
+
 def device_info(read, new: bool) -> str:
     return re.sub(r'(?m)^__attribute__\(\(weak\)\) int dm_.*\n', '', whole(read(f'{NVN}/nvn_device.c')))
 
@@ -68,6 +72,8 @@ SETS = {
     'memory_pools': (memory_pools, ['1 60 1024 8 - - -', '2 60 1024 8 0 1 1', '3 60 1024 8 1 1 -', '4 1300 64 1 - - 1', '5 1400 64 0 0 1 -', '6 400 256 10 - 1 1',
                                     '7 20 2048 13 1 - 1']),
     'virtual_pools': (virtual_pools, ['1 2 20 2', '2 12 24 2', '3 40 24 2', '4 40 10 8', '5 160 28 1', '6 6 28 0']),
+    'cmd_memory': (cmd_memory, ['1 4 40000 200 2 - - 0', '2 24 40000 400 2 1 1 0', '3 24 40000 200 0 - - 0', '4 64 40000 2000 1 1 - 0', '5 12 40000 600 2 1 1 1',
+                                '6 64 400000 200 0 - - 0']),
     'device_info': (device_info, ['']),
 }
 
@@ -87,7 +93,7 @@ def generate(name: str, lib: str | None) -> str:
         src, exe = Path(os.environ.get('KEEP') or tmp) / f'{name}.c', Path(tmp) / name
         src.write_text(text, encoding='utf-8')
         subprocess.run([os.environ.get('CC', 'cc'), '-w', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined',
-                        *(f'-I{i}' for i in (tree / NVN, tree / NVN / 'include', tree / 'engine/include', here)), str(src), *([lib] if lib else []),
+                        *(f'-I{i}' for i in (tree / NVN, tree / NVN / 'include', tree / 'engine/include', here)), str(src), *([lib] if lib else []), *re.findall(r'(?m)^// link: (.*)$', text),
                         '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
         env = {**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0'}   # what the crate keeps lives as long as the process
         out = ''
@@ -99,6 +105,7 @@ def generate(name: str, lib: str | None) -> str:
             code = run.wait()
             made, log = (f.seek(0) or f.read() for f in files)
             log = log.replace(b'(nil)', b'0x0')   # a null pointer as Android's libc prints it
+            log = re.sub(rb'(?<=cb=)0x[1-9a-f][0-9a-f]*', b'the callback', log)
             if code:
                 raise SystemExit(f'{name} {args}: exit {code}\n{log[-3000:].decode("utf-8", "replace")}')
             if keep := os.environ.get('KEEP'):

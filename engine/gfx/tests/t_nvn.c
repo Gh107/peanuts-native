@@ -586,9 +586,8 @@ int main(void) {
             const uint8_t *p = h0; int ops[4], k = 0, jumped = 0, ok = 1;
             for (int guard = 0; guard < 8; guard++) {
                 op_hdr h; memcpy(&h, p, sizeof h);
-                if (h.op == OP_JUMP) { const uint8_t *t; memcpy(&t, p + 8, 8); int in = t >= m && t < m + sizeof m;
-                    for (int i = 0; i < g_nhostseg; i++) in |= t >= g_hostseg[i].mem && t < g_hostseg[i].mem + g_hostseg[i].n;
-                    if (!in) { ok = 0; break; } jumped = 1; p = t; continue; }
+                if (h.op == OP_JUMP) { const uint8_t *t; memcpy(&t, p + 8, 8);
+                    if (!t) { ok = 0; break; } jumped = 1; p = t; continue; }
                 uint32_t op = h.op;
                 if (op == OP_BIND_UBO || op == OP_BIND_UBO_SMALL) {
                     p_bind_buf tmp; const p_bind_buf *b = bind_buf_rec(op, p + 8, &tmp);
@@ -608,83 +607,6 @@ int main(void) {
         EXPECT("lists of 56..504 bytes stay in their 512 (no host segment)", (504 - 56) / 8 + 1, jumps_fit);
         P(nvnCommandBufferFinalize)(&c3); P(nvnMemoryPoolFinalize)(&mp);
     }
-    // Borderlands 3: a recording starts in one block, continues in a distant grant and spills its end timestamp
-    // into a host segment. A second list takes a block in between and spills too, before the first list is replayed.
-    {
-        static uint8_t m[8192] __attribute__((aligned(4096)));
-        NVNmemoryPoolBuilder mb; NVNmemoryPool mp; NVNcommandBuffer a, b;
-        P(nvnMemoryPoolBuilderSetDefaults)(&mb); P(nvnMemoryPoolBuilderSetStorage)(&mb, m, sizeof m); P(nvnMemoryPoolInitialize)(&mp, &mb);
-        P(nvnCommandBufferInitialize)(&a, &dev); P(nvnCommandBufferInitialize)(&b, &dev);
-        P(nvnCommandBufferAddCommandMemory)(&a, &mp, 0, 512);
-        P(nvnCommandBufferBeginRecording)(&a); P(nvnCommandBufferSetDepthRange)(&a, 0, 1);
-        P(nvnCommandBufferAddCommandMemory)(&a, &mp, 4096, 512); P(nvnCommandBufferSetDepthRange)(&a, 0, 1);
-        P(nvnCommandBufferAddCommandMemory)(&a, NULL, 0, 0);
-        uint8_t *tail = CB(&a)->cur;
-        P(nvnCommandBufferReportCounter)(&a, NVN_COUNTER_TYPE_TIMESTAMP, (NVNbufferAddress)cnt);
-        P(nvnCommandBufferEndRecording)(&a);
-        P(nvnCommandBufferAddCommandMemory)(&b, &mp, 2048, 512);
-        P(nvnCommandBufferBeginRecording)(&b); P(nvnCommandBufferSetDepthRange)(&b, 0, 1);
-        P(nvnCommandBufferAddCommandMemory)(&b, NULL, 0, 0);
-        EXPECT("intervening grant cannot borrow the first list's tail", 1, CB(&b)->cur != tail);
-        P(nvnCommandBufferSetDepthRange)(&b, 0, 1); P(nvnCommandBufferEndRecording)(&b);
-        op_hdr h; memcpy(&h, tail, sizeof h);
-        EXPECT("the end timestamp survives until replay", OP_REPORT_COUNTER, h.op);
-        P(nvnCommandBufferAddCommandMemory)(&a, &mp, 4096, 512);
-        int busy = -1;
-        for (int i = 0; i < g_nhostseg; i++) if (g_hostseg[i].mem == tail) busy = g_hostseg[i].busy;
-        EXPECT("regranting the actual jump block frees its tail", 0, busy);
-        P(nvnCommandBufferFinalize)(&b); P(nvnCommandBufferFinalize)(&a);
-        hostseg_release((uintptr_t)m, (uintptr_t)m + sizeof m); P(nvnMemoryPoolFinalize)(&mp);
-    }
-    // #807, rooms for empty-pool grants
-    // 5b''. Host segment sizes (hostseg_size) and rooms (cmdarena_grant), as Super Mario Odyssey grants 512 bytes from an empty pool before recording: such a grant gets a room of
-    //       HOSTSEG_SMALL; a recording that outgrows it with no callback JUMPs into a full segment and replays whole through its first handle, and the next grant does not land
-    //       on that JUMP; a list that ends in its room gives the tail back and the next grant starts at its END; a record larger than HOSTSEG_SZ gets a segment that holds it;
-    //       the cap counts every segment's and chunk's bytes
-    {
-        NVNcommandBuffer c4, c5; P(nvnCommandBufferInitialize)(&c4, &dev); P(nvnCommandBufferInitialize)(&c5, &dev);
-        EXPECT("empty pool, 0 bytes: a full segment", HOSTSEG_SZ, hostseg_size(CB(&c4), 1, 0));
-        EXPECT("empty pool, more than HOSTSEG_SMALL: a full segment", HOSTSEG_SZ, hostseg_size(CB(&c4), 1, HOSTSEG_SMALL + 1));
-        EXPECT("a record larger than HOSTSEG_SZ: a segment that holds it", 1, hostseg_size(CB(&c4), 0, HOSTSEG_SZ + 64) >= HOSTSEG_SZ + 64 + 16);
-        P(nvnCommandBufferAddCommandMemory)(&c4, NULL, 0, 512);
-        uint8_t *small = CB(&c4)->cur;
-        EXPECT("the grant lends a room of HOSTSEG_SMALL bytes", HOSTSEG_SMALL, CB(&c4)->end - small);
-        P(nvnCommandBufferBeginRecording)(&c4);
-        EXPECT("empty pool, 512 bytes, inside a recording: a full segment", HOSTSEG_SZ, hostseg_size(CB(&c4), 1, 512));
-        static uint8_t dst[8192] __attribute__((aligned(4096))), d1[32], d2[HOSTSEG_SMALL + 256], d3[48];
-        memset(dst, 0, sizeof dst); memset(d1, 0x35, sizeof d1); memset(d2, 0x6A, sizeof d2); memset(d3, 0x17, sizeof d3);
-        NVNmemoryPoolBuilder db; NVNmemoryPool dp; P(nvnMemoryPoolBuilderSetDefaults)(&db); P(nvnMemoryPoolBuilderSetStorage)(&db, dst, sizeof dst); P(nvnMemoryPoolInitialize)(&dp, &db);
-        P(nvnCommandBufferUpdateUniformBuffer)(&c4, (uintptr_t)dst, sizeof dst, 0, sizeof d1, d1);
-        P(nvnCommandBufferUpdateUniformBuffer)(&c4, (uintptr_t)dst, sizeof dst, 64, sizeof d2, d2);
-        NVNcommandHandle h4 = P(nvnCommandBufferEndRecording)(&c4);
-        op_hdr h0, h1; memcpy(&h0, small, sizeof h0); memcpy(&h1, small + h0.size, sizeof h1);
-        EXPECT("the handle is the room's start", (uintptr_t)small, h4);
-        EXPECT("the record that does not fit follows a JUMP", OP_JUMP, h1.op);
-        P(nvnCommandBufferAddCommandMemory)(&c5, NULL, 0, 512);
-        EXPECT("the next grant does not land on that JUMP", 1, CB(&c5)->cur >= small + HOSTSEG_SMALL || CB(&c5)->cur + HOSTSEG_SMALL <= small);
-        P(nvnCommandBufferBeginRecording)(&c5);
-        P(nvnCommandBufferUpdateUniformBuffer)(&c5, (uintptr_t)dst, sizeof dst, 64 + sizeof d2, sizeof d3, d3);
-        NVNcommandHandle h5 = P(nvnCommandBufferEndRecording)(&c5);
-        uint8_t *after = CB(&c5)->cur;
-        EXPECT("a list that ended in its room keeps no bytes after its END", 0, CB(&c5)->end - after);
-        P(nvnCommandBufferInitialize)(&c5, &dev);   // as Odyssey: initialized again before the next list
-        P(nvnCommandBufferAddCommandMemory)(&c5, NULL, 0, 512);
-        EXPECT("the next grant starts at that END", (uintptr_t)align8(after), (uintptr_t)CB(&c5)->cur);
-        NVNcommandHandle hh[2] = {h4, h5};
-        P(nvnQueueSubmitCommands)(&q, 2, hh); P(nvnQueueFinish)(&q);
-        EXPECT("the first record replays", 0, memcmp(dst, d1, sizeof d1));
-        EXPECT("the record past the JUMP replays", 0, memcmp(dst + 64, d2, sizeof d2));
-        EXPECT("the second list replays", 0, memcmp(dst + 64 + sizeof d2, d3, sizeof d3));
-        P(nvnCommandBufferBeginRecording)(&c4);
-        uint8_t *big = cmd_alloc(CB(&c4), HOSTSEG_SZ + 64);
-        EXPECT("a record larger than HOSTSEG_SZ fits its segment with OP_RESERVE after it", 1, CB(&c4)->end - big >= HOSTSEG_SZ + 64 + OP_RESERVE);
-        P(nvnCommandBufferEndRecording)(&c4);
-        uint64_t sum = 0; for (int i = 0; i < g_nhostseg; i++) sum += g_hostseg[i].n;
-        EXPECT("the cap counts every segment's and chunk's bytes", sum + (uint64_t)g_cmdarena_chunks * HOSTSEG_SZ, g_hostseg_bytes);
-        EXPECT("two chunks for the rooms (the open room keeps its lane, the next grant takes another)", 2, g_cmdarena_chunks);
-        P(nvnCommandBufferFinalize)(&c4); P(nvnCommandBufferFinalize)(&c5); P(nvnMemoryPoolFinalize)(&dp);
-    }
-
     // 5e. A memory callback that calls a null function, as nn::gfx's dispatcher calls the handler a game never set on a command buffer sized for hardware commands (Super
     //     Smash Bros. Ultimate's 256-byte texture uploads): the call comes back (cmd_cb_fault), the callback is not called again, the record that did not fit goes to a
     //     host segment, and both records replay

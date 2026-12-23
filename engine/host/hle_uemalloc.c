@@ -241,7 +241,7 @@ void dm_ue_malloc_install(void) {
     }
 }
 
-// whether the host allocator runs with the UE 4.20 layout (BORDERLANDS 3); set by host_preload before any guest code (nvn_cmdmem.c hostseg_take)
+// whether the host allocator runs with the UE 4.20 layout (BORDERLANDS 3); set by host_preload before any guest code (crates/rt-nvn/src/cmd_memory.rs)
 int dm_ue_malloc_ue4_20(void) { return g_layout == UE4_20; }
 
 // nn::os::SetMemoryAllocatorForThreadLocal(alloc, free): the pair the SDK takes the memory of thread-local storage from, which it calls at once for the main thread.
