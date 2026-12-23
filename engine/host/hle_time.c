@@ -85,7 +85,6 @@ static void host_now(int64_t *user, int64_t *user_ns, uint8_t *tp) {
     if (tp) { memcpy(tp, &st, 8); memcpy(tp + 8, STEADY_SOURCE, 16); }
 }
 static int64_t user_now(void) { int64_t s; host_now(&s, NULL, NULL); return s; }
-
 HLE_FORCE("_ZN2nn4time10InitializeEv", "connect to the time service; clocks come from the host system time instead", Result, h_time_Initialize, void) { return RES_OK; }
 HLE_FORCE("_ZN2nn4time13IsInitializedEv", "the time service is taken over, always initialized", int, h_time_IsInitialized, void) { return 1; }
 // Steady clock (seconds + a clock source ID, a 16-byte UUID): the host's real-time clock in seconds with a fixed source ID (it runs through sleep and restarts as the RTC does, issue #329). GetSpanBetween runs as is in sdk: it subtracts only when the source IDs match
@@ -96,10 +95,11 @@ HLE_FORCE("_ZN2nn4time38GetStandardSteadyClockCurrentTimePointEPNS0_20SteadyCloc
 HLE_FORCE("_ZN2nn4time23StandardUserSystemClock14GetCurrentTimeEPNS0_9PosixTimeE", "user clock → host time()", Result, h_time_GetCurrentTime, int64_t *out) {
     *out = user_now(); return RES_OK;   // DM_FIXED_TIME is applied in host_now (issue #329)
 }
-// The adjustable user clock (Animal Crossing: New Horizons 3.0.3, whose days follow it): the SDK keeps it in a MonotonicSystemClock that Adjust sets from the user clock's context, and its
-// GetCurrentTime reads the time service's shared memory, which the host never maps (an abort in MonotonicSystemClock::GetCurrentTime, sdk+0x4421cc on that build). On the host the user clock
-// is the host's own clock, so it is this one too; Adjust runs natively (it reads the user clock context, a host take-over) and only sets the SDK's copy
+// The adjustable user clock (Animal Crossing: New Horizons 3.0.3, whose days follow it): the SDK's GetCurrentTime reads the time service's shared memory, which the host never maps (an abort in
+// MonotonicSystemClock::GetCurrentTime, sdk+0x4421cc on that build), so it is the host's clock too. Adjust has no copy to set: SDK 5's calls the service through a pointer only the SDK's Initialize fills
 HLE_FORCE("_ZN2nn4time25AdjustableUserSystemClock14GetCurrentTimeEPNS0_9PosixTimeE", "adjustable user clock → host time(), as the user clock", Result, h_time_AdjGetCurrentTime, int64_t *out) { return h_time_GetCurrentTime(out); }
+HLE_FORCE("_ZN2nn4time25AdjustableUserSystemClock6AdjustEv", "adjustable user clock: the host's clock, nothing to adjust", void, h_time_AdjUserAdjust, void) {}
+HLE_FORCE("_ZN2nn4time28AdjustableNetworkSystemClock6AdjustEv", "adjustable network clock: no copy of the SDK's to adjust", void, h_time_AdjNetAdjust, void) {}
 // The C library's real-time clock (SDK 17): clock_gettime(CLOCK_REALTIME) calls the source that nntimeStartup selects once time::Initialize succeeds (sdk+0x8e414: 1 = the standard user clock,
 // 2 = the adjustable one; 0, the system tick, before that), and std::chrono::system_clock::now() throws on its failure. The SDK's getters ask the time service: Ace Attorney Investigations
 // Collection called std::terminate at its first real-time read, right after the first-boot language dialog (main+0x3f3f68; found by armyja, GitHub issue #18). The host user clock, to the nanosecond
