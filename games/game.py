@@ -315,7 +315,7 @@ def header(g):
     if spa not in ('', 'on', 'off'): sys.exit(f'{g.id}: sparse_plain_all must be on or off: {spa}')
     pdq = g.get('push_desc_qcom_old', 'on')   # PEANUTS: Android, Qualcomm's driver before 512.800: draw / compute layouts with push descriptors (rt-vk-backend pipeline/layouts.rs; DM_VK_PUSH_DESC overrides): on / off
     if pdq not in ('on', 'off'): sys.exit(f'{g.id}: push_desc_qcom_old must be on or off: {pdq}')   # PEANUTS
-    sbg = g.get('sb_gw', 'off')   # PEANUTS: Android: a sized storage buffer's stores count as pending writes for buffer textures (vka_draw.c stage_writes, vka_tbuf.h vka_tbuf_sb_tb): the replay's default for every game now, so `on` changes nothing; read only so profiles that still set it build (profile.bin keeps the field)
+    sbg = g.get('sb_gw', 'off')   # PEANUTS: Android: a sized storage buffer's stores count as pending writes for buffer textures (vka_draw.c stage_writes, vka_tbuf.h vka_tbuf_sb_tb): the replay's default for every game now, so `on` changes nothing; read only so profiles that still set it build
     if sbg != 'on' and g.values('sb_gw'): sys.exit(f"{g.id}: sb_gw is on for every game (DM_VK_SB_GW=0 turns it off for a diagnostic run): only `on` is read, and it changes nothing: {sbg}")   # PEANUTS
     mfb = g.get('mem_fileback', 'on')   # Android: file-backed pools' default (vka_mem.c fb_kinds; DM_MEM_FILEBACK overrides): off for a game that makes and finalizes shader-code pools all the time
     if mfb not in ('on', 'off'): sys.exit(f"{g.id}: mem_fileback must be on or off: {mfb}")
@@ -323,6 +323,9 @@ def header(g):
     if pgb not in ('sync', 'async'): sys.exit(f"{g.id}: pool_giveback must be sync or async: {pgb}")
     # Android: a depth-only D16 pass ends after a draw with this pixel shader key, on drivers whose HAL default asks for it (vka_draw.c; Turnip: the shadow-depth stitch
     # and the casters tested against it must not share a pass). One key per game (shortcut: one is all a game needs today; make it a list when a second one comes)
+    # Android, DM_NVN_TAIL_RELEASE: the shaders of the frame's tail read no storage buffer past its declared size (and 4 KiB), so a copy of that much may stand in (vka_draw.c ssbo_desc)
+    tds = g.get('tail_declared_sizes', 'off')
+    if tds not in ('on', 'off'): sys.exit(f'{g.id}: tail_declared_sizes must be on or off: {tds}')
     dsb_rows = g.values('depth_split_after')
     if len(dsb_rows) > 1: sys.exit(f'{g.id}: depth_split_after: one row (one pixel shader key) per game')
     dsb = dsb_rows[0] if dsb_rows else None
@@ -558,10 +561,10 @@ def header(g):
          f'#define DM_GAME_MOVIE_NV12_COLORSPACE {int(mncs)}',   # PEANUTS
          f'#define DM_GAME_SPARSE_PLAIN_ALL {SPARSE_PLAIN_VALUE[spa]}',   # PEANUTS: vka_sparse_plain.h: 0 not set (the replay's default, on), 1 on, 2 off
          f'#define DM_GAME_PUSH_DESC_QCOM_OLD_OFF {int(pdq == "off")}',   # PEANUTS: push_desc_qcom_old (0 = push descriptors on, as on every other driver)
-         f'#define DM_GAME_SB_GW {int(sbg == "on")}',   # PEANUTS: sb_gw as written (the replay no longer reads it: vka_draw.c stage_writes)
          f'#define DM_GAME_MEM_FILEBACK {int(mfb == "on")}',
          f'#define DM_GAME_POOL_GIVEBACK_ASYNC {int(pgb == "async")}',
          f'#define DM_GAME_DEPTH_SPLIT_AFTER {dsb_key:#x}',
+         f'#define DM_GAME_TAIL_DECLARED_SIZES {int(tds == "on")}',
          f'#define DM_GAME_TBUF_COPY_OFF {int(tbc == "off")}',   # PEANUTS: tbuf_copy (0 = copy read-only texel buffers <= 1 MiB, as before; 1 = view in place where aligned)
          f'#define DM_GAME_ROMFS_SUBST {q(rsub)}',
          f'#define DM_GAME_WINDOW_FN {{{", ".join(wfn) or "{\"\", 0, 0, 0, 0}"}}}', f'#define DM_GAME_NWINDOW_FN {len(wfn)}',

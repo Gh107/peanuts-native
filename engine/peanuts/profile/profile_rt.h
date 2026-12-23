@@ -97,7 +97,7 @@ typedef struct {
     uint32_t push_desc_qcom_old_off;   // game.tsv push_desc_qcom_old off (rt-vk-backend pipeline/layouts.rs)
     uint32_t avc_low_latency;   // game.tsv avc_low_latency (movie_avc_android.c)
     uint32_t movie_nv12_colorspace;   // game.tsv movie_nv12_colorspace (hle_movie.c)
-    uint32_t sb_gw;   // game.tsv sb_gw on (vka_draw.c stage_writes)
+    uint32_t tail_declared_sizes;   // game.tsv tail_declared_sizes on (vka_draw.c ssbo_desc, DM_NVN_TAIL_RELEASE)
     uint32_t image_raw32;   // profile image_raw32 (vka_tex_desc.c id_view)
     uint32_t tbuf_copy_off;   // game.tsv tbuf_copy off (vka_draw.c tbuf_view)
     uint32_t sparse_plain_all;   // profile sparse_plain_all: 0 not set (the replay's default, on), 1 on, 2 off (vka_sparse_plain.h; rt-texture content.rs / vka_tex_sync.c vka_tex_mirror_mip)

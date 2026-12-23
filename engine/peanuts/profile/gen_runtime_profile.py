@@ -49,7 +49,7 @@ SCALAR = {
     'NDRS_CTL': ('ndrs_ctl', 'int'), 'PUSH_DESC_QCOM_OLD_OFF': ('push_desc_qcom_old_off', 'int'),
     'AVC_LOW_LATENCY': ('avc_low_latency', 'int'),   # movie_avc_android.c (game.tsv avc_low_latency)
     'MOVIE_NV12_COLORSPACE': ('movie_nv12_colorspace', 'int'),   # hle_movie.c (game.tsv movie_nv12_colorspace)
-    'SB_GW': ('sb_gw', 'int'),   # vka_draw.c stage_writes (game.tsv sb_gw)
+    'TAIL_DECLARED_SIZES': ('tail_declared_sizes', 'int'),   # vka_draw.c ssbo_desc (game.tsv tail_declared_sizes)
     'IMAGE_RAW32': ('image_raw32', 'int'),   # vka_tex_desc.c id_view (game.tsv image_raw32)
     'TBUF_COPY_OFF': ('tbuf_copy_off', 'int'),   # vka_draw.c tbuf_view (game.tsv tbuf_copy)
     'SPARSE_PLAIN_ALL': ('sparse_plain_all', 'int'),   # rt-texture content.rs / vka_tex_sync.c vka_tex_mirror_mip (game.tsv sparse_plain_all)
@@ -97,7 +97,7 @@ LAYOUT = [
     ('push_desc_qcom_old_off', 'u32'),
     ('avc_low_latency', 'u32'),
     ('movie_nv12_colorspace', 'u32'),
-    ('sb_gw', 'u32'),
+    ('tail_declared_sizes', 'u32'),
     ('image_raw32', 'u32'),
     ('tbuf_copy_off', 'u32'),
     ('sparse_plain_all', 'u32'),
@@ -428,7 +428,7 @@ FIELD_NOTES = {
     'push_desc_qcom_old_off': 'game.tsv push_desc_qcom_old off (rt-vk-backend pipeline/layouts.rs)',
     'avc_low_latency': 'game.tsv avc_low_latency (movie_avc_android.c)',
     'movie_nv12_colorspace': 'game.tsv movie_nv12_colorspace (hle_movie.c)',
-    'sb_gw': 'game.tsv sb_gw on (vka_draw.c stage_writes)',
+    'tail_declared_sizes': 'game.tsv tail_declared_sizes on (vka_draw.c ssbo_desc, DM_NVN_TAIL_RELEASE)',
     'image_raw32': 'profile image_raw32 (vka_tex_desc.c id_view)',
     'tbuf_copy_off': 'game.tsv tbuf_copy off (vka_draw.c tbuf_view)',
     'sparse_plain_all': "profile sparse_plain_all: 0 not set (the replay's default, on), 1 on, 2 off (vka_sparse_plain.h; rt-texture content.rs / vka_tex_sync.c vka_tex_mirror_mip)",

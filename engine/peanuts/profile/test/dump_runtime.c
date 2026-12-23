@@ -61,7 +61,7 @@ int main(int argc, char **argv) {
     printf("push_desc_qcom_old_off=%d\n", (int)p->push_desc_qcom_old_off);
     printf("avc_low_latency=%d\n", (int)p->avc_low_latency);
     printf("movie_nv12_colorspace=%d\n", (int)p->movie_nv12_colorspace);
-    printf("sb_gw=%d\n", (int)p->sb_gw);
+    printf("tail_declared_sizes=%d\n", (int)p->tail_declared_sizes);
     printf("image_raw32=%d\n", (int)p->image_raw32);
     printf("tbuf_copy_off=%d\n", (int)p->tbuf_copy_off);
     printf("sparse_plain_all=%d\n", (int)p->sparse_plain_all);

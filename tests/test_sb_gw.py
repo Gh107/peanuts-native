@@ -2,9 +2,9 @@
 its own as pending GPU writes for buffer textures, as stores through storage texel buffers are (engine/gfx/vk_android/vka_draw.c stage_writes, vka_tbuf.h
 vka_tbuf_sb_tb), for every game. It was the profile key sb_gw first: Hyrule Warriors: Age of Calamity (#936: its light list, stored by a dispatch and read by the
 lit draws of the same submission, hung the GPU entering the save menu at 60 fps) and Fire Emblem: Three Houses (#281); no profile sets it now. The key stays
-readable (`on` only) and changes nothing; profile.bin keeps its field (dropping it would change every game's profile.bin). DM_VK_SB_GW=0 (env.txt, Extra environment) turns it off for a diagnostic run.
+readable (`on` only) and changes nothing; its field in profile.bin went to tail_declared_sizes. DM_VK_SB_GW=0 (env.txt, Extra environment) turns it off for a diagnostic run.
 
-Checked here: game.py's values and macro, the macro for every real profile, the generic host's runtime profile field (gen_runtime_profile.py), and the stage_writes
+Checked here: game.py's values, that no macro is left of it, tail_declared_sizes in game.py and in the runtime profile (gen_runtime_profile.py), and the stage_writes
 line cut from vka_draw.c and compiled with vka_tbuf.h over sizes, profile values and DM_VK_SB_GW set, unset and empty."""
 from pathlib import Path
 import os
@@ -26,7 +26,7 @@ TSV = ('title_id\t' + ID + '\nname\tTest\nprogram_id\t' + ID + '\nmodules\tmain\
 
 
 def header(rows=None, title=ID):
-    """(exit code, output, the DM_GAME_SB_GW lines) of game.py header: a synthetic profile with these rows, or a real one (rows None)"""
+    """(exit code, output, the lines of the two keys' macros) of game.py header: a synthetic profile with these rows, or a real one (rows None)"""
     with tempfile.TemporaryDirectory() as d:
         env = dict(os.environ)
         if rows is not None:
@@ -35,16 +35,19 @@ def header(rows=None, title=ID):
             env['DM_GAMES_DIR'] = d
         out = Path(d, 'game.h')
         r = subprocess.run([sys.executable, str(GAME), 'header', title, str(out)], env=env, capture_output=True, text=True)
-        lines = [ln for ln in out.read_text().splitlines() if 'DM_GAME_SB_GW' in ln] if out.exists() else []
+        lines = [ln for ln in out.read_text().splitlines() if re.search('DM_GAME_(SB_GW|TAIL_DECLARED_SIZES)', ln)] if out.exists() else []
     return r.returncode, (r.stderr + r.stdout).strip(), lines
 
 
 class GameKey(unittest.TestCase):
     def test_unset_is_off(self):
-        self.assertEqual(header('')[::2], (0, ['#define DM_GAME_SB_GW 0']))
+        self.assertEqual(header('')[::2], (0, ['#define DM_GAME_TAIL_DECLARED_SIZES 0']))
 
-    def test_values(self):   # `on` still builds (the field as written; the replay no longer reads it)
-        self.assertEqual(header('sb_gw\ton\n')[::2], (0, ['#define DM_GAME_SB_GW 1']))
+    def test_values(self):   # sb_gw `on` still builds, and nothing is left of it
+        self.assertEqual(header('sb_gw\ton\n')[::2], (0, ['#define DM_GAME_TAIL_DECLARED_SIZES 0']))
+        self.assertEqual(header('tail_declared_sizes\ton\n')[::2], (0, ['#define DM_GAME_TAIL_DECLARED_SIZES 1']))
+        self.assertEqual(header('tail_declared_sizes\toff\n')[::2], (0, ['#define DM_GAME_TAIL_DECLARED_SIZES 0']))
+        self.assertNotEqual(header('tail_declared_sizes\t1\n')[0], 0)
 
     def test_rejected(self):   # `off` included: it would read as an opt-out that the replay does not have
         for v in ('off', '0', '1', 'yes', 'ON'):
@@ -52,13 +55,13 @@ class GameKey(unittest.TestCase):
             self.assertNotEqual(rc, 0, v)
             self.assertIn('sb_gw is on for every game', out, v)
 
-    def test_real_profiles(self):   # no profile sets the key: 0 for every game
+    def test_real_profiles(self):   # no profile sets either key
         titles = sorted(p.name for p in (ROOT / 'games').iterdir() if re.fullmatch(r'[0-9A-F]{16}', p.name) and (p / 'game.tsv').exists())
         self.assertGreater(len(titles), 100)
         for t in titles:
             rc, out, lines = header(None, t)
             self.assertEqual(rc, 0, f'{t}: {out}')
-            self.assertEqual(lines, ['#define DM_GAME_SB_GW 0'], t)
+            self.assertEqual(lines, ['#define DM_GAME_TAIL_DECLARED_SIZES 0'], t)
 
 
 READ = r'''
@@ -67,7 +70,7 @@ READ = r'''
 int main(int argc, char **argv) {   // the field at its offset in the host's own struct, from a profile.bin the generator wrote
     static unsigned char b[sizeof(dm_game_profile_t)]; FILE *f = fopen(argv[1], "rb");
     if (!f || fread(b, 1, sizeof b, f) != sizeof b) return 2;
-    printf("%u\n", ((const dm_game_profile_t *)b)->sb_gw); return 0;
+    printf("%u\n", ((const dm_game_profile_t *)b)->tail_declared_sizes); return 0;
 }
 '''
 
@@ -78,7 +81,7 @@ class RuntimeProfile(unittest.TestCase):   # the generic host's profile.bin carr
         with tempfile.TemporaryDirectory() as d:
             c = Path(d, 'read.c'); c.write_text(READ)
             subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-I', str(GEN.parent), '-o', str(Path(d, 'read')), str(c)], check=True)
-            Path(d, 'games', ID).mkdir(parents=True); (Path(d, 'games', ID) / 'game.tsv').write_text(TSV + 'sb_gw\ton\n')
+            Path(d, 'games', ID).mkdir(parents=True); (Path(d, 'games', ID) / 'game.tsv').write_text(TSV + 'tail_declared_sizes\ton\n')
             env = dict(os.environ, DM_GAMES_DIR=str(Path(d, 'games')))
             for title, want in ((ID, 1), ('01007EF00011E000', 0)):   # (a synthetic profile that sets the key; Breath of the Wild: no row)
                 out = Path(d, title + '.bin')
@@ -121,7 +124,7 @@ class StageWrites(unittest.TestCase):   # vka_draw.c stage_writes' writable stor
         cls.bins = {}
         for prof in (0, 1):
             c = Path(cls.tmp.name, f'p{prof}.c')
-            c.write_text(f'#define DM_GAME_SB_GW {prof}\n' + PROG % {'BLOCK': m[1]})
+            c.write_text(PROG % {'BLOCK': m[1]})
             b = Path(cls.tmp.name, f'p{prof}')
             subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-I', str(TBUF.parent), '-o', str(b), str(c)], check=True)
             cls.bins[prof] = b

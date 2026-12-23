@@ -297,6 +297,7 @@ DM_SVC	developer	Diagnostics			text			both
 DM_SWKBD_INLINE_DELAY	developer	Game			text			both						
 DM_SYMCHECK	developer	Diagnostics			text			both						
 DM_TABLES_STORE	internal	Diagnostics			text			both						repository tools only (scripts/tables.py)
+DM_TAIL_DECLARED_SIZES	developer	Diagnostics			text			both						
 DM_TEMP	internal	Diagnostics			text			both						set by the launcher
 DM_TEST_BUILD	internal	Diagnostics			text			both						test harness
 DM_TEST_CRASH	developer	Diagnostics			text			both						
