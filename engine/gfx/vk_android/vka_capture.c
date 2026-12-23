@@ -88,7 +88,7 @@ static int plane_block(const vka_img *im, int pl, uint32_t *bw, uint32_t *bh, Vk
 }
 uint32_t vcap_subs(const vka_img *im, cap_tsub **subs, uint64_t *total) {
     *subs = NULL; *total = 0;
-    if (!im || im->samples > 1 || !im->img) return 0;
+    if (!im || IM_GAME_SAMPLES(im) > 1 || !im->img) return 0;
     uint32_t np = im->f.kind == 5 ? 2 : 1, n = 0, layers = im->layers ? im->layers : 1, levels = im->levels ? im->levels : 1;
     cap_tsub *s = calloc((size_t)np * levels * layers, sizeof *s);
     for (uint32_t pl = 0; pl < np; pl++) for (uint32_t lv = 0; lv < levels; lv++) for (uint32_t ly = 0; ly < layers; ly++) {

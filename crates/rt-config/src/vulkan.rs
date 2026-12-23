@@ -746,6 +746,9 @@ pub struct PnShaderConfig {
     pub quad_shfl: i32,
     /// `DM_VK_GUARDED_LOG2`: `-1` = HAL default (`guarded_log2`: Arm's driver), `0` = off, `1` = on.
     pub guarded_log2: i32,
+    /// `DM_VK_MSAA_DOWN`: 2x textures made and read as 1x: `0` = off, `1` = where the device has no 2x targets, `2` =
+    /// everywhere.
+    pub msaa_down: i32,
     /// `DM_VK_QUAD_DERIV`: `-1` = epoch gate `VkQuadDeriv` (resolved here by `apply_epoch_gates`), `0` = off, `1` = on:
     /// where the fragment stage has no subgroup operations, a pixel shader's quad shuffles and lane reads go through
     /// fine derivatives.
@@ -797,6 +800,7 @@ impl Default for PnShaderConfig {
             gs_fill: -1,
             quad_shfl: -1,
             guarded_log2: -1,
+            msaa_down: 0,
             quad_deriv: true,
             img_decl: -1,
             one_lane_base: true,

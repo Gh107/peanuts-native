@@ -1430,7 +1430,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     // DM_RES_SCALE: the buffer's texels are the texture's size, so a scaled image is made 1x first (and its shape stays 1x: vka_resscale.inc)
     if (im->rsc && !vka_tex_rs_down(im, g_cb, to_tex ? RS_WHY_B2T : RS_WHY_T2B)) { vka_rs_st.skip++; VRED_ONCE("res scale: a buffer copy with scaled texture serial %llu was left out (it could not be made 1x then)", (unsigned long long)im->serial); return; }
     VkImageAspectFlags asp = copy_aspect(im, to_tex ? "buffer → texture copy" : "texture → buffer copy"); if (!asp) return;
-    if (im->samples > 1) { VRED_ONCE("buffer copy of a multisampled texture"); return; }
+    if (IM_GAME_SAMPLES(im) > 1) { VRED_ONCE("buffer copy of a multisampled texture"); return; }
     const vka_fmt *f = &im->f;
     unsigned lv = c->has_view && c->view.set_levels ? c->view.base_level : 0, l0 = c->has_view && c->view.set_layers ? c->view.min_layer : 0;
     vka_tex_soft_copy(im, to_tex ? (int)lv : -1, g_cb);   // (a soft texture copied from, or into at level 0: made whole first)
@@ -1843,7 +1843,7 @@ static void copy_t2t(const p_copy_t2t *c) {
     p_copy_t2t c_rs;
     if (vka_rs_on() && (s->rsc || d->rsc)) {
         NVNcopyRegion sr = c->sr, dr = c->dr; int same = sr.width == dr.width && sr.height == dr.height, lin = 0;
-        int resolve = (c->flags & DM_COPY_RESOLVE) && s->samples > 1 && d->samples == 1;
+        int resolve = (c->flags & DM_COPY_RESOLVE) && IM_GAME_SAMPLES(s) > 1 && d->samples == 1;
         if (s->rsc != d->rsc) {
             vka_img *lo = s->rsc ? d : s, *hi = s->rsc ? s : d;
             if (resolve || vka_tex_rs_up(lo, g_cb) <= 0) {
@@ -1878,7 +1878,7 @@ static void copy_t2t(const p_copy_t2t *c) {
     int s3 = s->depth > 1, d3 = d->depth > 1, nz = c->sr.depth > 0 ? c->sr.depth : 1;
     VkImageSubresourceLayers ss = {sa, sl, s3 ? 0 : sz0 + (uint32_t)c->sr.zoffset, s3 ? 1 : (uint32_t)nz}, ds = {sa, dl, d3 ? 0 : dz0 + (uint32_t)c->dr.zoffset, d3 ? 1 : (uint32_t)nz};
     if (ss.baseArrayLayer + ss.layerCount > s->layers || ds.baseArrayLayer + ds.layerCount > d->layers) { VRED_ONCE("texture copy layers out of range"); return; }
-    if (c->flags & DM_COPY_RESOLVE && s->samples > 1 && d->samples == 1) {
+    if (c->flags & DM_COPY_RESOLVE && IM_GAME_SAMPLES(s) > 1 && d->samples == 1) {   // (a 2x source whose image has one sample, DM_VK_MSAA_DOWN: the same region, copied)
         // Downsample resolves the part both textures have: the extent is the smaller of the two rectangles, kept inside both images' levels. The recording names each whole texture (rec_downsample), and a game may resolve a larger multisample target into a smaller texture: Digimon Story Time Stranger keeps its 4x 1920x1080 scene target in handheld mode, draws a 1280x720 viewport into it and downsamples into 1280x720 textures. Resolved with the source's 1920x1080 extent, the region ran past the destination (invalid in Vulkan), and Adreno wrote the overflow into the image's own tiles: the left half of the picture in 16-pixel tiles (issue #552)
         uint32_t sw, sh, dw, dh, rw, rh; level_size(s, sl, &sw, &sh); level_size(d, dl, &dw, &dh);
         int mw = c->sr.width < c->dr.width ? c->sr.width : c->dr.width, mh = c->sr.height < c->dr.height ? c->sr.height : c->dr.height;
@@ -1887,7 +1887,10 @@ static void copy_t2t(const p_copy_t2t *c) {
             VLOG("multisample resolve of %dx%d (serial %llu, %u samples) into %dx%d (serial %llu): the %ux%u both have", c->sr.width, c->sr.height, (unsigned long long)s->serial, s->samples,
                  c->dr.width, c->dr.height, (unsigned long long)d->serial, rw, rh); }
         VkImageResolve r = {ss, {c->sr.xoffset, c->sr.yoffset, 0}, ds, {c->dr.xoffset, c->dr.yoffset, 0}, {rw, rh, 1}};
-        if (sa == VK_IMAGE_ASPECT_COLOR_BIT) vk.vkCmdResolveImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+        VkImageCopy one = {r.srcSubresource, r.srcOffset, r.dstSubresource, r.dstOffset, r.extent};
+        if (s->samples == 1 && s->f.vk == d->f.vk) vk.vkCmdCopyImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &one);
+        else if (s->samples == 1 && sa == VK_IMAGE_ASPECT_COLOR_BIT) { VRED_ONCE("resolve of a 2x texture made 1x into another format (%#x to %#x): not done", c->src->d.format, c->dst->d.format); return; }
+        else if (sa == VK_IMAGE_ASPECT_COLOR_BIT) vk.vkCmdResolveImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
         // depth resolve via sampler2DMS draw (works on drivers that skip empty-pass dynamic rendering resolves, e.g. Adreno 512.676)
         else if (sa & VK_IMAGE_ASPECT_DEPTH_BIT) {
             if (!t2t_depth_draw(s, d, ss, ds, c->sr.xoffset, c->sr.yoffset, c->sr.xoffset + (int)rw, c->sr.yoffset + (int)rh,

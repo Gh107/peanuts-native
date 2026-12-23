@@ -77,6 +77,20 @@ fn range(stage: u8) -> u32 {
     }
 }
 
+/// The bindings from `base` on that a pipeline's masks name: float ones retyped as uint (`u`) or int (`s`), and those in
+/// both masks, bound to a 2x texture whose image has one sample (`DM_VK_MSAA_DOWN`), declared single-sampled. No binding is
+/// uint and int at once, so a key of either meaning keeps its layout, and the lists of older builds their records.
+pub(super) fn bindings_retyped(mut w: Vec<u32>, base: u32, u: u64, s: u64) -> Result<Option<Vec<u32>>, String> {
+    let one = u & s;
+    if one != 0 {
+        w = step(|| msaa_to_1x(&w, base, one).map(Some))?.ok_or_else(String::new)?;
+        if u == s {
+            return Ok(Some(w));
+        }
+    }
+    step(|| img_retype(&w, base, u & !one, s & !one))
+}
+
 /// The words of a rewrite that changed something.
 fn some(words: Vec<u32>) -> Option<Vec<u32>> {
     (!words.is_empty()).then_some(words)
@@ -645,7 +659,7 @@ impl Maker {
         if r.u | r.s == 0 {
             return Ok(some(w));
         }
-        step(|| img_retype(&w, 0, r.u, r.s))
+        bindings_retyped(w, 0, r.u, r.s)
     }
 
     /// A graphics stage's module, made as the pipeline would have it (the variant, the vertex input or pixel output
@@ -670,7 +684,7 @@ impl Maker {
             w = o;
         }
         let base = range(sh.entry.stage) * STAGE_BINDINGS;
-        step(|| img_retype(&w, base, r.u, r.s))
+        bindings_retyped(w, base, r.u, r.s)
     }
 }
 
@@ -696,9 +710,9 @@ mod kinds {
     pub const PN_MODULE_CLAIMED: u32 = 5;
     /// A geometry shader's outputs added for a pixel shader's inputs, over the claimed module with `claim`.
     pub const PN_MODULE_LINKED: u32 = 6;
-    /// Compute images retyped: `u`, `s`, `f`, `h4`, `h2`.
+    /// Compute images retyped: `u`, `s` (both: single-sampled), `f`, `h4`, `h2`.
     pub const PN_MODULE_IMAGES: u32 = 7;
-    /// Textures retyped (`u`, `s`) over `variant`, the vertex inputs, the pixel outputs and `gl`.
+    /// Textures retyped (`u`, `s`; both: single-sampled) over `variant`, the vertex inputs, the pixel outputs and `gl`.
     pub const PN_MODULE_TEXTURES: u32 = 8;
     /// Pixel inputs moved or made constant by `map`.
     pub const PN_MODULE_REMAPPED: u32 = 9;

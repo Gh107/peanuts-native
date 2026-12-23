@@ -19,3 +19,4 @@ function	rc_note			moved	crates/rt-vk-backend/src/effects.rs::pn_vkb_rc_note	cra
 function	rcm_find			moved	crates/rt-vk-backend/src/effects.rs::pn_vkb_rc_find	crates/rt-vk-backend/src/effects.rs::the_last_report_to_an_address_decides_a_condition	
 function	rcr_find			moved	crates/rt-vk-backend/src/diag/replay.rs::pn_vkb_rc_last	crates/rt-vk-backend/src/diag/replay.rs::the_last_report_to_an_address_is_kept	
 function	srgb_enc		5893343325	moved	crates/rt-rendergraph/src/t2t_path.rs::pn_rg_color_clear_value	crates/rt-rendergraph/src/t2t_path.rs::color_clear_value_encodes_float_srgb_uint_and_sint	The sRGB encoding of a clear colour, only used there.
+branch	if (c->flags & DM_COPY_RESOLVE && s->samples > 1 && d->samples == 1)	copy_t2t		gone			replaced by the same branch on IM_GAME_SAMPLES(s): a 2x source whose image has one sample (DM_VK_MSAA_DOWN) is clamped alike

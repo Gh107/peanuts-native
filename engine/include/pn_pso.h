@@ -142,12 +142,12 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_MODULE_LINKED 6
 
 /**
- * Compute images retyped: `u`, `s`, `f`, `h4`, `h2`.
+ * Compute images retyped: `u`, `s` (both: single-sampled), `f`, `h4`, `h2`.
  */
 #define PN_MODULE_IMAGES 7
 
 /**
- * Textures retyped (`u`, `s`) over `variant`, the vertex inputs, the pixel outputs and `gl`.
+ * Textures retyped (`u`, `s`; both: single-sampled) over `variant`, the vertex inputs, the pixel outputs and `gl`.
  */
 #define PN_MODULE_TEXTURES 8
 
@@ -603,6 +603,14 @@ typedef struct PnModuleMade {
     bool refused;
     char why[256];
 } PnModuleMade;
+
+/**
+ * The two masks a stage's bindings are retyped by (`bindings_retyped`).
+ */
+typedef struct PnClassMasks {
+    uint64_t u;
+    uint64_t s;
+} PnClassMasks;
 
 /**
  * Where the libraries are and what they must be made with (engine/gfx/nvn/dmsh_chain.h, dmsh_chain_vk.h,
@@ -1271,6 +1279,16 @@ uint32_t *pn_module_words(const struct PnModuleShader *shader,
                           const uint32_t *raw,
                           size_t raw_words,
                           struct PnModuleMade *out);
+
+/**
+ * The masks from what the bindings of a stage have bound: textures of an unsigned (`u`), a signed (`s`) or another class (`f`,
+ * which array bindings are in too), and 2x textures whose image has one sample (`one`), which end up in both masks. A binding
+ * with more than one of these keeps its declaration.
+ */
+struct PnClassMasks pn_pso_class_masks(uint64_t u,
+                                       uint64_t s,
+                                       uint64_t f,
+                                       uint64_t one);
 
 /**
  * Chooses and opens the libraries at the first call; false: there is none to play, for the whole run (said in the log).

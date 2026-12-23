@@ -8,10 +8,12 @@ static struct {
     uint32_t unmapped;   // pages of the storage, by bit
     struct { int sparse_plain_track, sparse_plain_all, zerolog_limit, pool_fb, img_family; uint32_t samp_slots; } tex;
     struct { int ubwc_rawview; } dev;
+    struct { int msaa_down; } shader;
 } asked;
 #define TEX_CFG_BOOL(f, def) (asked.f)
 #define TEX_CFG_I32(f, def) (asked.f)
 #define TEX_DBG_BIT_ZEROLOG 1
+#define IM_GAME_SAMPLES(im) ((im)->d.samples > 1 ? (uint32_t)(im)->d.samples : (im)->samples)   // vka.h's
 #define TEX_DBG_ON(bit) (asked.zero_log)
 #define DM_GAME_TEX_DIRTY_UPLOAD (asked.key_dirty)
 #define DM_GAME_TEX_FLUSH_UPLOAD (asked.key_flush)

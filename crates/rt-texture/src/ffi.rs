@@ -1222,6 +1222,14 @@ pub unsafe extern "C" fn pn_tex_wb_queue_drain(
     .unwrap_or(0)
 }
 
+/// Whether the image of a texture of `samples` samples is made with one (`mode`, `DM_VK_MSAA_DOWN`: 0 never, 1 where the
+/// device has no 2x targets, 2 everywhere, to try it on a device that has them). `counts`: the sample counts the device
+/// draws colour and depth with. Only 2x: 1x, 4x and 8x are drawn as they are.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_msaa_down(samples: i32, mode: i32, counts: u32) -> bool {
+    crate::new_image::msaa_down(samples, mode, counts)
+}
+
 /// Whether a linear texture's GPU writes are copied back into guest storage.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_tex_img_wb_kind(

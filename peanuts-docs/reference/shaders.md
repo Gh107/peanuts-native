@@ -1693,6 +1693,13 @@ Finding, keying and translating shaders (`packer/shader_split.py`, `dmsh_build.p
 - **Check:** `crates/rt-pso/tests/guarded_log2_tests.rs`. The game's 16,200 modules: 16 `log2` in 7 modules (4 shaders) rewritten, valid under `spirv-val --target-env vulkan1.3`. The depth-of-field shader (`df4a5e5fa248c0bd`) alone on the phone's driver, 256 distances: all 51 in focus NaN before and 0 after, the other 205 right both times.
 - **Found on:** Trails in the Sky 1st Chapter (`01002C9022770000`), Motorola Razr 2025 (Mali-G615 MC2).
 
+### 2x multisampled textures on a device without 2x targets
+
+- **Symptom:** a game draws into 2x colour and depth targets, and the device lists no `VK_SAMPLE_COUNT_2_BIT` for them (Mali-G615 MC6: `framebufferColorSampleCounts` `0x1d`), so such an image is outside what the device supports.
+- **Fix:** off by default, `DM_VK_MSAA_DOWN=1`: a 2x texture's image is made with one sample (`rt-texture` `msaa_down`). 4x and 8x textures are untouched. A shader reads both kinds through the same `MS=1` declaration, so the choice is made for each draw by what is bound: a binding with a downgraded texture is put in both of the pipeline key's retype masks (`tex_u` and `tex_s`, for compute `umask` and `smask`; no binding is uint and int at once, so the key and the lists of older builds keep their layout), and the stage takes a module with only that binding declared `MS=0` (`rt-pso` `msaa_to_1x`). The game's resolve of such a texture copies the region it would have resolved. Storage is still laid out for two samples, so uploads, write-back and buffer copies go by the game's sample count (`IM_GAME_SAMPLES`).
+- **Limits:** a multisampled texture read through the texture pool or an array binding, or by a geometry module with the write claim, keeps its `MS=1` declaration and reads as unbound. No resolution scale for these targets.
+- **Check:** `crates/rt-pso/tests/msaa_to_1x_tests.rs`, `only_2x_is_made_single_sampled` in `rt-texture`. `DM_VK_MSAA_DOWN=2` runs the same path on a device that has 2x targets.
+
 ### Warp shuffles inside a quad read the pixel's own value where the fragment stage has no subgroups
 
 - **Symptom:** (Android, Adreno 650: the Retroid Pocket Flip 2) a faint dark square around some effects, on every driver (Qualcomm's and every Turnip build tried), and not on an Adreno 740: in BALL x PIT around the character when the Fusion Reactor fires and on the level-up screens. The log has `[vk] subgroups: ... (geometry NO, fragment NO, vertex NO)` and `shader <key>: subgroup operations rewritten as one-invocation subgroups (the device has none in this stage)` for pixel shaders.

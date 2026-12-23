@@ -2719,6 +2719,11 @@ typedef struct PnShaderConfig {
      */
     int32_t guarded_log2;
     /**
+     * `DM_VK_MSAA_DOWN`: 2x textures made and read as 1x: `0` = off, `1` = where the device has no 2x targets, `2` =
+     * everywhere.
+     */
+    int32_t msaa_down;
+    /**
      * `DM_VK_QUAD_DERIV`: `-1` = epoch gate `VkQuadDeriv` (resolved here by `apply_epoch_gates`), `0` = off, `1` = on:
      * where the fragment stage has no subgroup operations, a pixel shader's quad shuffles and lane reads go through
      * fine derivatives.

@@ -2555,6 +2555,10 @@ typedef struct PnVkbNewImage {
     bool may_astc;
     bool bcn_as_astc;
     /**
+     * A 2x texture's image is made with one sample (`pn_tex_msaa_down`).
+     */
+    bool msaa_down;
+    /**
      * Images must not alias memory on this device; colour images above 64 MB may share zeroed memory.
      */
     bool no_aliasing;

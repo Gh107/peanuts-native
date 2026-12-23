@@ -2421,6 +2421,15 @@ bool pn_tex_wb_queue_cancel(struct PnTexWbQueue *q, uint64_t im_key);
 size_t pn_tex_wb_queue_drain(struct PnTexWbQueue *q, uint64_t *out, size_t cap);
 
 /**
+ * Whether the image of a texture of `samples` samples is made with one (`mode`, `DM_VK_MSAA_DOWN`: 0 never, 1 where the
+ * device has no 2x targets, 2 everywhere, to try it on a device that has them). `counts`: the sample counts the device
+ * draws colour and depth with. Only 2x: 1x, 4x and 8x are drawn as they are.
+ */
+bool pn_tex_msaa_down(int32_t samples,
+                      int32_t mode,
+                      uint32_t counts);
+
+/**
  * Whether a linear texture's GPU writes are copied back into guest storage.
  */
 bool pn_tex_img_wb_kind(uint32_t flags,

@@ -394,8 +394,12 @@ static uint32_t sparse_base(const void *pool, const uint8_t *mem, const nvn_texd
 // PEANUTS: DM_VK_UBWC_RAWVIEW (default 1, every game; found on Xenoblade Chronicles: Definitive Edition): raw uint views of packed 4-byte formats (class_twin) and uncompressed
 // images that hold one (images.rs). 0: both as before. Read once with the device (restart)
 static int rawview_on(void) { return TEX_CFG_BOOL(dev.ubwc_rawview, 1); }
+// A 2x texture whose image has one sample (DM_VK_MSAA_DOWN); its descriptor (im->d.samples) stays the game's, and its storage is laid out by it
+static int msaa_down(const nvn_texdesc *d) {
+    return pn_tex_msaa_down(d->samples, TEX_CFG_I32(shader.msaa_down, 0), V.props.limits.framebufferColorSampleCounts & V.props.limits.framebufferDepthSampleCounts);
+}
 static vka_img *img_create(const tex_t *t, const vka_fmt *f, uint32_t base) {   // the image of texture t from level base. Caller holds g_tmu
-    const PnVkbNewImage a = {.t = t, .f = f, .base = base, .live = &g_lv, .families = g_ifam, .scale = g_rswant ? vka_rs_q : 0, .zeroed = g_zwant != 0, .may_astc = !g_astc_no_img,
+    const PnVkbNewImage a = {.t = t, .f = f, .base = base, .live = &g_lv, .families = g_ifam, .scale = g_rswant ? vka_rs_q : 0, .zeroed = g_zwant != 0, .may_astc = !g_astc_no_img, .msaa_down = msaa_down(&t->d) != 0,
                              .bcn_as_astc = bcn_astc_on() != 0, .no_aliasing = vka_hal_no_image_aliasing() != 0, .zeroed_big_color = vka_hal_defaults()->zshare_big_color,
                              .guest_type = V.guest_type, .cache_bytes = g_img_bytes, .cache_images = g_nlive};
     PnVkbNewImageBytes n;
@@ -1044,7 +1048,7 @@ void vka_tex_own(vka_img *im, VkCommandBuffer cb) {
 //   2 = also read 1 texel from cur on same-depth LOAD_OP_LOAD passes
 // The image switched away from is kept to this submission (its last fence) so the copy never meets a freed image
 static void lrz_copy(VkCommandBuffer cb, vka_img *im, int write) {
-    if (!im || !im->img || !(im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) || im->samples > 1) return;   // (a multisampled image cannot be copied to a buffer)
+    if (!im || !im->img || !(im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) || IM_GAME_SAMPLES(im) > 1) return;   // (a multisampled image cannot be copied to a buffer)
     vka_span s; if (!vka_scratch(16, 16, &s)) return;
     VkBufferImageCopy c = {s.off, 0, 0, {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1}, {0, 0, 0}, {1, 1, 1}};
     vka_barrier_stages(cb, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -2284,7 +2288,7 @@ static void wb_init_once(void) { g_wb = pn_tex_wb_new(); }
 static inline PnTexWbQueue *wb_get(void) { pthread_once(&g_wb_once, wb_init_once); return g_wb; }
 static void rb_written_locked(vka_img *im);   // PEANUTS: texture readback (vka_readback.inc, included below)
 static inline int img_wb_kind(const vka_img *im) {
-    return pn_tex_img_wb_kind((uint32_t)im->d.flags, im->mem != NULL, im->samples, im->f.kind, im->f.bw, vka_bcn_is_nvn(im->d.format) != 0);
+    return pn_tex_img_wb_kind((uint32_t)im->d.flags, im->mem != NULL, IM_GAME_SAMPLES(im), im->f.kind, im->f.bw, vka_bcn_is_nvn(im->d.format) != 0);
 }
 static void wb_queue_locked(vka_img *im) {
     if (im->wb_pending || !pn_tex_wb_queue_push(wb_get(), (uint64_t)(uintptr_t)im)) return;
@@ -2302,8 +2306,9 @@ static int tiled_wb_kind(const vka_img *im) {
     int sparse;
     int pgen_ok = im->pgen && nvn_pool_live(im->pool, &pf, &sparse) == im->pgen;
     if (!pgen_ok) return 0;
+    uint32_t ns = IM_GAME_SAMPLES(im);
     PnTiledWbKindIn in = {
-        im->track != 0, im->tf != 0, im->tf_key != 0, im->mem != NULL, im->samples, im->layers,
+        im->track != 0, im->tf != 0, im->tf_key != 0, im->mem != NULL, ns, im->layers,
         im->d.target, im->w, im->h, im->d.width, im->d.height,
         im->f.kind, im->f.bw, im->f.bh, im->f.bpb,
         vka_bcn_is_nvn(im->d.format) != 0, im->d.flags,
@@ -2393,16 +2398,17 @@ int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, un
                      t->d.target == NVN_TEXTURE_TARGET_CUBEMAP || t->d.target == NVN_TEXTURE_TARGET_CUBEMAP_ARRAY;
         int flags_ok = !(t->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET |
                                        NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_COMPRESSIBLE | NVN_TEXTURE_FLAGS_IMAGE));
-        int pre_ok = sbuf && !im->par && !im->astc_transcode && im->samples <= 1 && im->f.kind < 3 &&
+        int pre_ok = sbuf && !im->par && !im->astc_transcode && IM_GAME_SAMPLES(im) <= 1 && im->f.kind < 3 &&
                      tgt_ok && flags_ok && im->pgen && live == im->pgen && !sparse &&
                      !(pf & (NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_VIRTUAL)) &&
                      r && !r->xoffset && !r->yoffset && !(row % 4) && !(soff % 4);
         // PEANUTS(upstream-candidate): the level alone, not all of the texture: what a lazily placed pool has placed in one piece
         if (pre_ok) wb_geom_fill(&g, &t->d, &t->L, t->mem, level, layer, ibpb);
     }
+    uint32_t ns = im ? IM_GAME_SAMPLES(im) : 0;
     PnB2tMirrorIn in = {
         sbuf != VK_NULL_HANDLE, im && t, im && im->par, im && im->astc_transcode, t && t->mem && t->pool,
-        im ? im->samples : 0, im ? im->f.kind : 0,
+        ns, im ? im->f.kind : 0,
         t ? (uint32_t)t->d.flags : 0, t ? (uint32_t)t->d.target : 0, level, t ? t->d.levels : 0,
         im && im->pgen && live == im->pgen, sparse != 0, pf,
         g.geom_ok != 0, g.td, g.sl, g.bpb, ibpb, bw, bh, g.base, g.row, g.rows,
@@ -2628,7 +2634,7 @@ static int mirror_mip_storage(const tex_t *t, vka_img *im, unsigned lv, unsigned
     unsigned pf = 0;
     uint32_t la0 = 0, nz = 0;
     PnMirrorMipIn in = {t->mem && t->mem == im->mem, t->pool && t->pool == im->pool, im->pgen && im->pgen == nvn_pool_live(t->pool, &pf, NULL), pf,
-        im->gpu_owned != 0, im->vpool != NULL, im->par != NULL, im->rsc != 0, !memcmp(&t->d, &im->d, sizeof t->d), im->samples, im->layers,
+        im->gpu_owned != 0, im->vpool != NULL, im->par != NULL, im->rsc != 0, !memcmp(&t->d, &im->d, sizeof t->d), IM_GAME_SAMPLES(im), im->layers,
         im->f.kind, (uint32_t)t->d.target, t->d.levels, lv, (uint32_t)t->d.flags, t->d.width, t->d.height, layer0,
         r->xoffset, r->yoffset, r->zoffset, r->width, r->height, r->depth, sp_all != 0, astc_any != 0};
     if (!pn_tex_mirror_mip_ok(&in, &la0, &nz)) return 0;
@@ -2805,7 +2811,7 @@ static void *read_hold(uint64_t serial, uint32_t level, PnVkbTexReadImage *o) {
     if (!im) return NULL;
     int bw, bh, bpb = nvn_fmt_bpb(im->d.format, &bw, &bh);
     *o = (PnVkbTexReadImage){im->f.vk, level, im->layers, im->gpu_owned != 0, false};
-    o->same_bytes = vka_img_lv(im, &o->level) && im->samples <= 1 && !(im->aspect & ~(VkImageAspectFlags)VK_IMAGE_ASPECT_COLOR_BIT) &&
+    o->same_bytes = vka_img_lv(im, &o->level) && IM_GAME_SAMPLES(im) <= 1 && !(im->aspect & ~(VkImageAspectFlags)VK_IMAGE_ASPECT_COLOR_BIT) &&
                     bpb == im->f.bpb && bw == im->f.bw && bh == im->f.bh;
     return im;
 }
@@ -3525,6 +3531,7 @@ int vka_tex_id_class(int id) {
     if (id > 0 && e->t.serial) {
         vka_fmt f;
         if (vka_fmt_of(e->has_v && e->v.set_format ? e->v.format : e->t.d.format, &f)) r = f.kind == 1 ? 1 : f.kind == 2 ? 2 : 0;
+        if (msaa_down(&e->t.d)) r = VKA_CLASS_ONE;
     }
     pthread_mutex_unlock(&g_tmu);
     return r;

@@ -61,6 +61,8 @@ pub struct PnVkbNewImage {
     /// BCn blocks may be encoded as ASTC for it, and are for this device (`DM_VK_BCN_ASTC`).
     pub may_astc: bool,
     pub bcn_as_astc: bool,
+    /// A 2x texture's image is made with one sample (`pn_tex_msaa_down`).
+    pub msaa_down: bool,
     /// Images must not alias memory on this device; colour images above 64 MB may share zeroed memory.
     pub no_aliasing: bool,
     pub zeroed_big_color: bool,
@@ -369,6 +371,9 @@ impl Tex {
         // SAFETY: as `pn_vkb_tex_image_new` documents.
         let (t, own_format) = unsafe { (&*a.t, &*a.f) };
         let mut im = self.describe(t, own_format, base).ok_or(None)?;
+        if a.msaa_down {
+            im.samples = 1;
+        }
         let buffer = t.d.target == target::BUFFER;
         let astc_asked = !residency && !buffer && self.choose_astc(a, t, own_format, &mut im);
         let mut plan = self.plan_image(t, &mut im, buffer);

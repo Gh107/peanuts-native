@@ -43,6 +43,13 @@ pub fn buffer_rows(elements: u32, bytes: u8) -> Option<(u32, u32)> {
     (elements != 0 && bytes != 0).then(|| (elements.min(ROW), elements.div_ceil(ROW)))
 }
 
+/// Whether the image of a texture of `samples` samples is made with one (`mode`, `DM_VK_MSAA_DOWN`: 0 never, 1 where the
+/// device has no 2x targets, 2 everywhere, to try it on a device that has them). `counts`: the sample counts the device
+/// draws colour and depth with. Only 2x: 1x, 4x and 8x are drawn as they are.
+pub fn msaa_down(samples: i32, mode: i32, counts: u32) -> bool {
+    samples == 2 && (mode == 2 || mode == 1 && counts & 2 == 0)
+}
+
 impl Size {
     /// The image of a texture with `layers` from level `base` on. A 1D texture's is one row high: the translator declares
     /// every such read as a 2D one, and Vulkan has no 2D view of a 1D image. `rows`: a buffer texture's.
@@ -269,6 +276,16 @@ mod tests {
             Size::new(&texture(target::D1_ARRAY, 64, 6, 1), 6, 0, None).h,
             1
         );
+    }
+
+    #[test]
+    fn only_2x_is_made_single_sampled() {
+        let mali = 0x1d; // 1x, 4x, 8x and 16x
+        assert!(msaa_down(2, 1, mali) && msaa_down(2, 2, 0x7f));
+        assert!(!msaa_down(2, 0, mali) && !msaa_down(2, 1, 0x7f));
+        for samples in [0, 1, 4, 8] {
+            assert!(!msaa_down(samples, 1, mali) && !msaa_down(samples, 2, mali));
+        }
     }
 
     fn plan(vk: i32) -> PnFormatPlan {
