@@ -50,3 +50,11 @@ function	bindless_init_once			moved	crates/rt-vk-backend/src/texture/pool.rs::Te
 function	pfb_avail			moved	crates/rt-vk-backend/src/texture/pool.rs::Tex.make_bitmap	tests/test_vk_backend_c_state.py::test_textures	
 function	pfb_consume_locked			moved	crates/rt-vk-backend/src/texture/pool.rs::pn_vkb_pool_reads_take	tests/test_vk_backend_c_state.py::test_textures	
 function	pfb_hit			moved	crates/rt-texture/src/pool.rs::note	tests/test_vk_backend_c_state.py::test_textures	
+function	astc_decision_tick			moved	crates/rt-vk-backend/src/texture/images.rs::astc_told	tests/test_vk_backend_c_state.py::test_textures	
+function	dense_bytes			moved	crates/rt-texture/src/sparse.rs::bytes_from	tests/test_vk_backend_c_state.py::test_textures	
+function	dense_floor			moved	crates/rt-texture/src/sparse.rs::dense_floor	tests/test_vk_backend_c_state.py::test_textures	
+function	img_create_			moved	crates/rt-vk-backend/src/texture/images.rs::make	tests/test_vk_backend_c_state.py::test_textures	
+function	res_candidate			moved	crates/rt-texture/src/sparse.rs::wants_residency	tests/test_vk_backend_c_state.py::test_textures	
+function	sub_range			moved	crates/rt-texture/src/sparse.rs::level_range	tests/test_vk_backend_c_state.py::test_textures	
+branch	if (mr.size >= (VkDeviceSize)((double)TEX_LIVE_F32(bigimg_mb_bits, 64.0f) * 1048576.0))	img_create_		moved	crates/rt-vk-backend/src/texture/images.rs::say_large	tests/test_vk_backend_c_state.py::test_textures	
+branch	if (tbuf && !TEX_LIVE_I32(tbuf_mode, 1))	img_create_		moved	crates/rt-vk-backend/src/texture/images.rs::describe	tests/test_vk_backend_c_state.py::test_textures	

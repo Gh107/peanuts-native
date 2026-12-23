@@ -36,29 +36,24 @@ Before this change, `vka_tex.c` already disabled compression through `rawv` when
 ## Architecture and data flow
 
 ```text
-  img_create_ (vka_tex.c)
+  Tex::make (crates/rt-vk-backend/src/texture/images.rs)
        |
-       |  1. Build format list fls[0..nfl] (own format + sRGB/raw twin + learned views)
-       |  2. Evaluate existing rawv check (if nfl > 1 && rawview_on())
-       |  3. Promote EXTENDED_USAGE + VK_IMAGE_USAGE_STORAGE_BIT if any listed view
-       |     has VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT
-       |  4. Detect rgb9e5_alias across fls[0..nfl]
+       |  1. Views::new: own format, its sRGB / raw twin, the learned views   [crates/rt-texture new_image.rs]
+       |  2. Views::has_raw (DM_VK_UBWC_RAWVIEW): a view of another texel layout
+       |  3. Storage use through a listed view that has it (EXTENDED_USAGE)
+       |  4. Views::has_rgb9e5
        v
-  pn_tex_needs_no_compression(f->vk, has_storage, rgb9e5_alias)   [crates/rt-texture]
+  needs_no_compression(vk_format, is_storage, has_rgb9e5_alias)            [crates/rt-texture format.rs]
        |
-       |  true  ==> no_comp = 1
-       |  false ==> keep rawv decision
        v
-  V.comp_ctl (VK_EXT_image_compression_control) enabled?
-       |
-       +-- yes, nfl > 0  --> chain &icc onto fli.pNext (unless fcand already uses &ficc)
-       +-- yes, nfl == 0 --> chain &icc directly onto ci.pNext
-       +-- no            --> log nothing, leave driver default compression policy intact
+  VK_EXT_image_compression_control on?
+       +-- yes --> Plan::plain: VK_IMAGE_COMPRESSION_DISABLED_EXT behind the format list, or alone without one
+       +-- no  --> the driver's own choice, nothing logged
 ```
 
 ### Decision table in `crates/rt-texture`
 
-The pure helper `needs_no_compression(vk_format: i32, is_storage: bool, has_rgb9e5_alias: bool) -> bool` lives in [format.rs](../../../../crates/rt-texture/src/format.rs) and is wrapped by `pn_tex_needs_no_compression` in [ffi.rs](../../../../crates/rt-texture/src/ffi.rs):
+The pure helper `needs_no_compression(vk_format: i32, is_storage: bool, has_rgb9e5_alias: bool) -> bool` lives in [format.rs](../../../../crates/rt-texture/src/format.rs):
 
 | `vk_format` | `is_storage` | `has_rgb9e5_alias` | Result | Rationale |
 |---|---:|---:|---:|---|
@@ -71,24 +66,14 @@ The pure helper `needs_no_compression(vk_format: i32, is_storage: bool, has_rgb9
 | `VK_FORMAT_R32_UINT` (98) | `false` | `true` | `false` | Non-storage `R32_UINT` keeps compression |
 | Any other format | any | any | `false` | Zero false positives on unrelated formats |
 
-### C header parity and `vka_tex.c` wiring
+### Wiring in `crates/rt-vk-backend`
 
-`engine/include/pn_texture.h` is regenerated directly from `crates/rt-texture` via `cbindgen`:
+In [images.rs](../../../../crates/rt-vk-backend/src/texture/images.rs):
 
-```c
-bool pn_tex_needs_no_compression(int32_t vk_format,
-                                 bool is_storage,
-                                 bool has_rgb9e5_alias);
-```
-
-In [vka_tex.c](../../../../engine/gfx/vk_android/vka_tex.c) inside `img_create_`:
-
-- `rgb9e5_alias` scans the resolved `fls[0..nfl]` view format list for `VK_FORMAT_E5B9G9R9_UFLOAT_PACK32`.
-- `no_comp` is computed after the `EXTENDED_USAGE` storage promotion step, combining `rawv || pn_tex_needs_no_compression(f->vk, (u & VK_IMAGE_USAGE_STORAGE_BIT) != 0, rgb9e5_alias != 0)`.
-- When `no_comp && !rawv && V.comp_ctl`, `fli.pNext` is set to `&icc` (`VK_IMAGE_COMPRESSION_DISABLED_EXT`), and power-of-two diagnostic logging emits `RGB9E5_NOCOMP: a <w>x<h> image of format <vk> made uncompressed (mixed R32_UINT/RGB9E5 storage); <n> so far`.
-- When `nfl == 0` and `!fcand`, `ci.pNext` chains `&icc` directly so standalone RGB9E5 storage images do not silently lose the flag.
-- If `fcand` (image-family aliasing) fails `vkCreateImage` and retries without `fcand`, the retry preserves `icc` whenever `no_comp && V.comp_ctl` is active.
-- Existing `rawv`, `fcand`, and format list ledger comments remain intact.
+- `plan_image` asks after the storage use through a listed view is known, so an RGB9E5 image whose storage use comes only through its `R32_UINT` view is covered.
+- Each such image is counted, and the first eight and then each power of two are logged: `RGB9E5_NOCOMP: a <w>x<h> image of format <vk> made uncompressed (mixed R32_UINT/RGB9E5 storage); <n> so far`.
+- `create_image` chains `VkImageCompressionControlEXT` behind the format list, or directly into the create info when there is no list.
+- An image of an image family is made uncompressed too. When the driver refuses that, it is made without the family, and still uncompressed when the guard asks for it.
 
 ## Multi-GPU behavior matrix
 
@@ -103,34 +88,26 @@ In [vka_tex.c](../../../../engine/gfx/vk_android/vka_tex.c) inside `img_create_`
 
 ## Interaction with other texture features
 
-- **Learned view formats (`viewlearn.rs`):** When a game binds an `RGB9E5` texture as `r32ui` for the first time, `rt-texture::viewlearn` records the `(RGB9E5, R32_UINT)` pair in `vk_view_formats.txt`. Subsequent image creations populate both formats in `fls[]`, enabling `EXTENDED_USAGE`, setting `rgb9e5_alias` for `R32_UINT` base images, and triggering `pn_tex_needs_no_compression`.
+- **Learned view formats (`viewlearn.rs`):** When a game binds an `RGB9E5` texture as `r32ui` for the first time, `rt-texture::viewlearn` records the `(RGB9E5, R32_UINT)` pair in `vk_view_formats.txt`. Images made from then on list both formats, which enables `EXTENDED_USAGE`, sets the alias for `R32_UINT` base images, and triggering `needs_no_compression`.
 - **Format-list view usage (`view_formats.rs`):** `pn_tex_view_usage` continues to strip `VK_IMAGE_USAGE_STORAGE_BIT` from views whose format lacks storage support (such as `RGB9E5` itself), while preserving storage usage on the `R32_UINT` view.
-- **Image families (`vka_imgfam.h`):** Family-aliased images already pass `ficc` (`VK_IMAGE_COMPRESSION_DISABLED_EXT`). Because `no_comp` is checked before `ficc`, the driver never receives duplicate `VkImageCompressionControlEXT` structs in the same `pNext` chain.
+- **Image families (`rt-memory` `imgfam.rs`):** images of a family are made uncompressed for the same reason. There is one `VkImageCompressionControlEXT` for both, so the driver never gets two in one `pNext` chain.
 - **Bandwidth impact:** Because `needs_no_compression` returns `false` for non-storage images and for every format outside `{E5B9G9R9_UFLOAT_PACK32, R32_UINT + alias}`, normal color targets, sRGB twins, depth buffers, and plain storage textures keep full UBWC/AFBC compression.
-- **Zero-shared memory aliasing (`vka_imgmem.c`):** Zero-shared images rely on `VK_IMAGE_CREATE_ALIAS_BIT` and are unaffected by `icc`; on `MaliStock` and `PowerVR`, `PN_QUIRK_NO_IMAGE_ALIASING` already suppresses both zero-shared and family aliasing independently.
+- **Zero-shared memory aliasing (`vka_imgmem.c`):** Zero-shared images rely on `VK_IMAGE_CREATE_ALIAS_BIT` and are unaffected by the guard; on `MaliStock` and `PowerVR`, `PN_QUIRK_NO_IMAGE_ALIASING` already suppresses both zero-shared and family aliasing independently.
 
-## Detailed `pNext` chaining cases in `img_create_`
+## The `pNext` chain
 
-Because Vulkan forbids chaining the same `VkBaseOutStructure` twice and requires `VkImageFormatListCreateInfo` only when `nfl > 0`, `img_create_` in [vka_tex.c](../../../../engine/gfx/vk_android/vka_tex.c) handles all eight combinations of `(nfl > 0, fcand, no_comp && V.comp_ctl)`:
-
-| `nfl > 0` | `fcand` | `no_comp && V.comp_ctl` | `ci.pNext` | `fli.pNext` | Effective compression |
-|---:|---:|---:|---|---|---|
-| `false` | `false` | `false` | `NULL` | (unused) | Driver default |
-| `false` | `false` | `true` | `&icc` | (unused) | Disabled (`RGB9E5_NOCOMP`) |
-| `false` | `true` | `false` | `&ficc` | (unused) | Disabled (image family) |
-| `false` | `true` | `true` | `&ficc` | (unused) | Disabled (image family; retry switches to `&icc`) |
-| `true` | `false` | `false` | `&fli` | `NULL` | Driver default |
-| `true` | `false` | `true` | `&fli` | `&icc` | Disabled (`rawv` or `RGB9E5_NOCOMP`) |
-| `true` | `true` | `false` | `&fli` | `&ficc` | Disabled (image family) |
-| `true` | `true` | `true` | `&fli` | `&icc` | Disabled (`rawv` or `RGB9E5_NOCOMP`; retry preserves `&icc`) |
-
-If `vkCreateImage` returns an error when `fcand` is active, the retry path clears `fcand` and re-chains `icc` whenever `no_comp && V.comp_ctl` is set. That guarantees a driver rejecting image-family aliasing never silently drops the RGB9E5 compression guard on the fallback image creation call.
+| Format list | Uncompressed (guard, raw views or image family) | `VkImageCreateInfo::pNext` | Behind the list |
+|---:|---:|---|---|
+| no | no | `NULL` | |
+| no | yes | compression control | |
+| yes | no | format list | `NULL` |
+| yes | yes | format list | compression control |
 
 ## Diagnosing `RGB9E5_NOCOMP` in runtime logs
 
 When debugging color corruption, washed-out HDR lighting, or false-color upscaler outputs on a new driver, check the following lines in the run log:
 
-1. **Extension availability:** Confirm `vka_dev.c` enabled `VK_EXT_image_compression_control` (`V.comp_ctl = 1`). Without this extension, `vka_tex.c` cannot pass `VK_IMAGE_COMPRESSION_DISABLED_EXT` to `vkCreateImage`, and the guard becomes a silent no-op.
+1. **Extension availability:** Confirm `vka_dev.c` enabled `VK_EXT_image_compression_control` (`V.comp_ctl = 1`). Without this extension, the replay cannot pass `VK_IMAGE_COMPRESSION_DISABLED_EXT` to `vkCreateImage`, and the guard becomes a silent no-op.
 2. **Power-of-two guard counters:** Look for lines matching:
    - `UBWC_RAWVIEW: a <w>x<h> image of format <vk> made uncompressed (its view list holds another texel layout); <n> so far` (emitted by the existing `rawv` check when `nfl > 1` and `DM_VK_UBWC_RAWVIEW=1`).
    - `RGB9E5_NOCOMP: a <w>x<h> image of format <vk> made uncompressed (mixed R32_UINT/RGB9E5 storage); <n> so far` (emitted only when `pn_tex_needs_no_compression` fired and `rawv` did not already fire).

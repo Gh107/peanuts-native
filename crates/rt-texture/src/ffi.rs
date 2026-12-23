@@ -38,66 +38,6 @@ pub extern "C" fn pn_tex_texel_bytes(vk_format: i32) -> u8 {
     format::texel_bytes(vk_format)
 }
 
-/// Whether lossless image compression (UBWC / AFBC) must be disabled for a storage
-/// image using `VK_FORMAT_E5B9G9R9_UFLOAT_PACK32` or `VK_FORMAT_R32_UINT` aliased with
-/// `RGB9E5` (`format::needs_no_compression`).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_tex_needs_no_compression(
-    vk_format: i32,
-    is_storage: bool,
-    has_rgb9e5_alias: bool,
-) -> bool {
-    format::needs_no_compression(vk_format, is_storage, has_rgb9e5_alias)
-}
-
-/// Whether an NVN BC1/BC2/BC3/BC7 texture is eligible for GPU transcoding to ASTC 4x4
-/// (`format::bcn_astc_eligible`).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_tex_bcn_astc_eligible(
-    nvn_format: i32,
-    target: u32,
-    flags: u32,
-    samples: u32,
-    is_sparse_pool: bool,
-    has_uncomp_alias: bool,
-    astc_4x4_ok: bool,
-) -> bool {
-    format::bcn_astc_eligible(
-        nvn_format,
-        target,
-        flags,
-        samples,
-        is_sparse_pool,
-        has_uncomp_alias,
-        astc_4x4_ok,
-    )
-}
-
-/// Reason an NVN BC1/BC2/BC3/BC7 texture is eligible or skipped for GPU transcoding to ASTC 4x4
-/// (`format::bcn_astc_reason`, `PN_TEX_ASTC_*`).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_tex_bcn_astc_reason(
-    nvn_format: i32,
-    target: u32,
-    flags: u32,
-    samples: u32,
-    is_sparse_pool: bool,
-    has_uncomp_alias: bool,
-    astc_4x4_ok: bool,
-) -> u32 {
-    let reason = format::bcn_astc_reason(
-        nvn_format,
-        target,
-        flags,
-        samples,
-        is_sparse_pool,
-        has_uncomp_alias,
-        astc_4x4_ok,
-    );
-    format::record_bcn_astc_skip(reason, nvn_format, flags, is_sparse_pool);
-    reason as u32
-}
-
 /// Formats the lock-free BCn->ASTC flag/format skip histograms into `buf` (NUL-terminated ASCII).
 /// Returns bytes written excluding the NUL terminator, or 0 when empty, `buf` is null, or `cap` is 0.
 ///
@@ -183,49 +123,10 @@ pub extern "C" fn pn_tex_astc_bl_add(addr: u64) -> bool {
     catch_unwind(AssertUnwindSafe(|| astc_state::bl_add(addr))).unwrap_or(false)
 }
 
-/// Returns `true` when `addr` is blacklisted or the table is full (fail-closed).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_tex_astc_bl_has(addr: u64) -> bool {
-    catch_unwind(AssertUnwindSafe(|| astc_state::bl_has(addr))).unwrap_or(true)
-}
-
 /// Clears the global ASTC demotion blacklist (for unit tests).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_tex_astc_bl_reset() {
     let _ = catch_unwind(AssertUnwindSafe(astc_state::bl_reset));
-}
-
-/// Records a skipped BCn->ASTC transcode decision for `reason`.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_tex_astc_note_skip(reason: u32) {
-    let _ = catch_unwind(AssertUnwindSafe(|| astc_state::note_skip(reason)));
-}
-
-/// Records an accepted BCn->ASTC transcode decision.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_tex_astc_note_ok(is_vpool: bool, saved_bytes: u64) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        astc_state::note_ok(is_vpool, saved_bytes)
-    }));
-}
-
-/// Formats the BCn->ASTC summary string into `out` once `decisions >= 64` (one-shot latch).
-///
-/// # Safety
-/// `out` is null or valid for writes of `cap` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_astc_summary_due(out: *mut c_char, cap: usize) -> bool {
-    if out.is_null() || cap == 0 {
-        return false;
-    }
-    let Some(msg) = catch_unwind(AssertUnwindSafe(astc_state::summary_due))
-        .ok()
-        .flatten()
-    else {
-        return false;
-    };
-    write_c_buf(&msg, out, cap);
-    true
 }
 
 /// Formats the current BCn->ASTC summary string into `out` when any decision occurred.

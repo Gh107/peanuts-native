@@ -740,6 +740,7 @@ dependencies = [
  "rt-config",
  "rt-gpu-hal",
  "rt-ir",
+ "rt-memory",
  "rt-pso",
  "rt-rendergraph",
  "rt-texture",

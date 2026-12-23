@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	nvn_tbuf_rows			moved	crates/rt-texture/src/new_image.rs::buffer_rows	crates/rt-texture/src/new_image.rs::a_buffer_is_rows_of_16384	

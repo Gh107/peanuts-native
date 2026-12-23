@@ -215,7 +215,6 @@ fn twins_and_texel_bytes_answer_what_the_c_functions_answered() {
 #[test]
 fn rgb9e5_compression_guard_rules() {
     use rt_texture::format::needs_no_compression;
-    use rt_texture::pn_tex_needs_no_compression;
 
     // RGB9E5 with storage usage must disable lossless compression (direct or via EXTENDED_USAGE).
     assert!(needs_no_compression(
@@ -224,15 +223,9 @@ fn rgb9e5_compression_guard_rules() {
         false
     ));
     assert!(needs_no_compression(vk::E5B9G9R9_UFLOAT_PACK32, true, true));
-    assert!(pn_tex_needs_no_compression(
-        vk::E5B9G9R9_UFLOAT_PACK32,
-        true,
-        false
-    ));
 
     // R32_UINT storage with an RGB9E5 alias must disable lossless compression.
     assert!(needs_no_compression(vk::R32_UINT, true, true));
-    assert!(pn_tex_needs_no_compression(vk::R32_UINT, true, true));
 
     // Non-storage images must keep compression enabled (even for RGB9E5 or with an alias flag).
     assert!(!needs_no_compression(
@@ -262,18 +255,9 @@ fn rgb9e5_compression_guard_rules() {
         vk::R32_SFLOAT,
         vk::D32_SFLOAT,
     ] {
-        assert!(
-            !pn_tex_needs_no_compression(fmt, true, true),
-            "VkFormat {fmt}"
-        );
-        assert!(
-            !pn_tex_needs_no_compression(fmt, true, false),
-            "VkFormat {fmt}"
-        );
-        assert!(
-            !pn_tex_needs_no_compression(fmt, false, true),
-            "VkFormat {fmt}"
-        );
+        assert!(!needs_no_compression(fmt, true, true), "VkFormat {fmt}");
+        assert!(!needs_no_compression(fmt, true, false), "VkFormat {fmt}");
+        assert!(!needs_no_compression(fmt, false, true), "VkFormat {fmt}");
     }
 }
 
@@ -295,7 +279,6 @@ fn bcn_astc_eligible_matrix() {
         PN_TEX_ASTC_SAMPLES, PN_TEX_ASTC_SPARSE_POOL, PN_TEX_ASTC_TARGET, PN_TEX_ASTC_UNCOMP_ALIAS,
         PnBcnAstcReason, bcn_astc_eligible, bcn_astc_reason,
     };
-    use rt_texture::{pn_tex_bcn_astc_eligible, pn_tex_bcn_astc_reason};
 
     assert_eq!(PnTexDecode::GpuBcnToAstc as u8, 2);
     assert_eq!(PnBcnAstcReason::Ok as u32, PN_TEX_ASTC_OK);
@@ -319,12 +302,10 @@ fn bcn_astc_eligible_matrix() {
                 bcn_astc_eligible(fmt, target, 0, 1, false, false, true),
                 "fmt={fmt:#x} target={target}"
             );
-            assert!(pn_tex_bcn_astc_eligible(
-                fmt, target, 0, 0, false, false, true
-            ));
+            assert!(bcn_astc_eligible(fmt, target, 0, 0, false, false, true));
             assert_eq!(
-                pn_tex_bcn_astc_reason(fmt, target, 0, 1, false, false, true),
-                PN_TEX_ASTC_OK
+                bcn_astc_reason(fmt, target, 0, 1, false, false, true),
+                PnBcnAstcReason::Ok
             );
         }
     }
@@ -341,8 +322,8 @@ fn bcn_astc_eligible_matrix() {
     assert!(bcn_astc_eligible(0x42, 0x1, 0, 1, true, false, true));
     assert!(bcn_astc_eligible(0x42, 0x1, 0x8, 1, true, false, true));
     assert_eq!(
-        pn_tex_bcn_astc_reason(0x42, 0x1, 0x8, 1, true, false, true),
-        PN_TEX_ASTC_OK
+        bcn_astc_reason(0x42, 0x1, 0x8, 1, true, false, true),
+        PnBcnAstcReason::Ok
     );
 
     // Rejected BC4/BC5 SNORM, BC6H, and unrelated formats return Format.
@@ -454,12 +435,10 @@ fn bcn_astc_eligible_matrix() {
 fn bcn_astc_skip_histograms_and_ffi() {
     use core::ffi::{CStr, c_char};
     use rt_texture::format::{
-        PN_TEX_ASTC_FLAGS, PN_TEX_ASTC_FORMAT, PN_TEX_ASTC_NO_ASTC_CAP, PN_TEX_ASTC_OK,
-        bcn_astc_skip_hist_reset, bcn_astc_skip_hist_summary,
+        PN_TEX_ASTC_FLAGS, PN_TEX_ASTC_FORMAT, PN_TEX_ASTC_NO_ASTC_CAP, PnBcnAstcReason,
+        bcn_astc_skip_hist_reset, bcn_astc_skip_hist_summary, counted_bcn_astc_reason,
     };
-    use rt_texture::{
-        pn_tex_bcn_astc_hist_fmt, pn_tex_bcn_astc_hist_reset, pn_tex_bcn_astc_reason,
-    };
+    use rt_texture::{pn_tex_bcn_astc_hist_fmt, pn_tex_bcn_astc_hist_reset};
 
     let fmt_to_string = |cap: usize| -> (usize, String) {
         let mut buf = vec![0x5Au8 as c_char; cap];
@@ -489,11 +468,11 @@ fn bcn_astc_skip_histograms_and_ffi() {
 
     // Non-flag/non-format outcomes (Ok, NoAstcCap) do not populate the histograms.
     assert_eq!(
-        pn_tex_bcn_astc_reason(0x42, 0x1, 0, 1, false, false, true),
-        PN_TEX_ASTC_OK
+        counted_bcn_astc_reason(0x42, 0x1, 0, 1, false, false, true),
+        PnBcnAstcReason::Ok
     );
     assert_eq!(
-        pn_tex_bcn_astc_reason(0x42, 0x1, 0, 1, false, false, false),
+        counted_bcn_astc_reason(0x42, 0x1, 0, 1, false, false, false) as u32,
         PN_TEX_ASTC_NO_ASTC_CAP
     );
     assert_eq!(bcn_astc_skip_hist_summary(), "");
@@ -501,16 +480,16 @@ fn bcn_astc_skip_histograms_and_ffi() {
     // Flag-only section (plain vs vpool) and descending sort order.
     for _ in 0..3 {
         assert_eq!(
-            pn_tex_bcn_astc_reason(0x42, 0x1, 0x10, 1, false, false, true),
+            counted_bcn_astc_reason(0x42, 0x1, 0x10, 1, false, false, true) as u32,
             PN_TEX_ASTC_FLAGS
         );
     }
     assert_eq!(
-        pn_tex_bcn_astc_reason(0x42, 0x1, 0x28, 1, true, false, true),
+        counted_bcn_astc_reason(0x42, 0x1, 0x28, 1, true, false, true) as u32,
         PN_TEX_ASTC_FLAGS
     );
     assert_eq!(
-        pn_tex_bcn_astc_reason(0x42, 0x1, 0x10, 1, true, false, true),
+        counted_bcn_astc_reason(0x42, 0x1, 0x10, 1, true, false, true) as u32,
         PN_TEX_ASTC_FLAGS
     );
     // Same flags (0x10) in plain vs vpool stay separate; ties sort by key ascending (plain < vpool).
@@ -522,18 +501,18 @@ fn bcn_astc_skip_histograms_and_ffi() {
     // Format-only section including nvn_format == 0 (bit 32 keeps key non-zero).
     bcn_astc_skip_hist_reset();
     assert_eq!(
-        pn_tex_bcn_astc_reason(0x4c, 0x1, 0, 1, false, false, true),
+        counted_bcn_astc_reason(0x4c, 0x1, 0, 1, false, false, true) as u32,
         PN_TEX_ASTC_FORMAT
     );
     for _ in 0..2 {
         assert_eq!(
-            pn_tex_bcn_astc_reason(0x4a, 0x1, 0, 1, false, false, true),
+            counted_bcn_astc_reason(0x4a, 0x1, 0, 1, false, false, true) as u32,
             PN_TEX_ASTC_FORMAT
         );
     }
     for _ in 0..4 {
         assert_eq!(
-            pn_tex_bcn_astc_reason(0x00, 0x1, 0, 1, false, false, true),
+            counted_bcn_astc_reason(0x00, 0x1, 0, 1, false, false, true) as u32,
             PN_TEX_ASTC_FORMAT
         );
     }
@@ -559,22 +538,22 @@ fn bcn_astc_skip_histograms_and_ffi() {
     ];
     for (flags, vpool) in flag_cases {
         assert_eq!(
-            pn_tex_bcn_astc_reason(0x42, 0x1, flags, 1, vpool, false, true),
+            counted_bcn_astc_reason(0x42, 0x1, flags, 1, vpool, false, true) as u32,
             PN_TEX_ASTC_FLAGS
         );
     }
     assert_eq!(
-        pn_tex_bcn_astc_reason(0x42, 0x1, 0x10, 1, false, false, true),
+        counted_bcn_astc_reason(0x42, 0x1, 0x10, 1, false, false, true) as u32,
         PN_TEX_ASTC_FLAGS
     );
     for fmt in [0x4A, 0x4C, 0x4F, 0x50, 0x51, 0x52, 0x53, 0x54, 0x25, 0x26] {
         assert_eq!(
-            pn_tex_bcn_astc_reason(fmt, 0x1, 0, 1, false, false, true),
+            counted_bcn_astc_reason(fmt, 0x1, 0, 1, false, false, true) as u32,
             PN_TEX_ASTC_FORMAT
         );
     }
     assert_eq!(
-        pn_tex_bcn_astc_reason(0x4c, 0x1, 0, 1, false, false, true),
+        counted_bcn_astc_reason(0x4c, 0x1, 0, 1, false, false, true) as u32,
         PN_TEX_ASTC_FORMAT
     );
 

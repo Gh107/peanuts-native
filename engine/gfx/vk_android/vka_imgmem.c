@@ -146,7 +146,7 @@ VkResult vka_imem_bind_zero(VkImage img, uint32_t type, const VkMemoryRequiremen
     m->dm = dm; m->size = mr->size; m->z = 1;
     return VK_SUCCESS;
 }
-// Image families (pn_memory.h; vka_tex.c img_create_, DM_VK_IMG_FAMILY): the image is bound at offset 0 of an allocation of its family key that holds mr->size bytes,
+// Image families (pn_memory.h; rt-vk-backend images.rs, DM_VK_IMG_FAMILY): the image is bound at offset 0 of an allocation of its family key that holds mr->size bytes,
 // or of a new one of cap bytes (cap >= mr->size: the family's largest declared description). *fresh: 1 when this call made it; *grew: the bytes this call allocated (the
 // caller's vka_mem_grew). The allocation is zeroed whole at the first use of any of its images (vka_imem_fam_use), through a buffer over it made here.
 // VK_SUCCESS, or the Vulkan error with nothing bound (the caller binds the image as before). An image the driver requires a dedicated allocation for is refused, as for

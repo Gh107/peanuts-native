@@ -68,7 +68,7 @@ impl Tex {
     /// binds its RGBA8, R11G11B10 and RGB9E5 targets as r32ui images for atomics and packed writes), and dynamic resolution
     /// gives the target a new size every few frames: a pair keyed by the size missed at each one, and the pass read and
     /// wrote through the target's own format (or nothing).
-    fn view_formats(&self, format: i32, [w, h]: [u32; 2], any_size: bool) -> Vec<i32> {
+    pub(super) fn view_formats(&self, format: i32, [w, h]: [u32; 2], any_size: bool) -> Vec<i32> {
         let most = PN_TEX_VL_PER_IMAGE as usize;
         self.learned(|t| t.formats(format, w, h, any_size, most))
             .unwrap_or_default()
@@ -76,7 +76,7 @@ impl Tex {
 
     /// Images of `format` and this size (0 x 0: of every size) are to take views in `view`; true = that is new. `run`: for
     /// this run only, not written.
-    fn learn_view(&self, format: i32, view: i32, [w, h]: [u32; 2], run: bool) -> bool {
+    pub(super) fn learn_view(&self, format: i32, view: i32, [w, h]: [u32; 2], run: bool) -> bool {
         static FULL: AtomicI32 = AtomicI32::new(0);
         static UNSAVED: AtomicI32 = AtomicI32::new(0);
         static EVICTED: AtomicI32 = AtomicI32::new(0);
@@ -122,7 +122,7 @@ pub extern "C" fn pn_vkb_tex_learn_view(format: i32, view: i32, w: u32, h: u32, 
 }
 
 /// The learned formats an image of `format` and this size takes when it is made now (`any_size`: with image intent), into
-/// `out`; how many.
+/// `out`; how many. For the comparison with the C alone (`tests/c_texture`).
 ///
 /// # Safety
 ///

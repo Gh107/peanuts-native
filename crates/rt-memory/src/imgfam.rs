@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 //! Image families (`DM_VK_IMG_FAMILY`): live resolution variants of one image share one allocation.
 //!
-//! Retired from `engine/gfx/vk_android/vka_imgfam.h` (`vka_tex.c` `img_create_`, `vka_imgmem.c`
+//! Retired from `engine/gfx/vk_android/vka_imgfam.h` (`vka_tex.c` `img_create_`, now `rt-vk-backend` `texture/images.rs`, `vka_imgmem.c`
 //! `vka_imem_bind_fam`). An NVN texture is a description of storage in a pool; a game with dynamic
 //! resolution initializes one description per render size at the same pool offset and keeps all of
 //! them live. Descriptions of the family's shape are recorded in an opaque [`PnMemIfCensus`] when

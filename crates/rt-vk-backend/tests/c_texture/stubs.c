@@ -21,6 +21,7 @@
 #include "dmsh_abi_vk.h"
 #include "pn_engine_config.h"
 #include "pn_gpu_hal.h"
+#include "pn_memory.h"
 #include "pn_texture.h"
 #ifdef NEW
 #include "pn_vk_backend.h"
@@ -132,7 +133,7 @@ ELSEWHERE int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *fo
 ELSEWHERE int vka_tex_id_is_buffer(int id) { return id > 0 && id < TEXTURES && textures[id].addr; }
 
 // Vulkan: each call is its number and its arguments; now and then one fails
-static struct { VkPhysicalDevice pd; VkDevice dev; VkPhysicalDeviceProperties props; int minmax, push_desc, astc_4x4, astc_block_texel, uab, fstores, vstores; VkDeviceSize sb_align; uint32_t qf; VkQueue q; pthread_mutex_t qmu; } V = {
+static struct { VkPhysicalDevice pd; VkDevice dev; VkPhysicalDeviceProperties props; int minmax, push_desc, astc_4x4, astc_block_texel, uab, fstores, vstores, comp_ctl; VkDeviceSize sb_align; uint32_t qf, guest_type; VkQueue q; pthread_mutex_t qmu; } V = {
     (VkPhysicalDevice)0x10, (VkDevice)0x20, .qf = 3, .q = (VkQueue)0x50, .qmu = PTHREAD_MUTEX_INITIALIZER};
 static uint64_t ncalls, handles = 0x100, count[10];
 static uint32_t fail_every;
@@ -152,14 +153,33 @@ static void next_list(const void *next) {
         return;
     }
     if (l->sType == VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO) { put(((const VkSamplerReductionModeCreateInfo *)next)->reductionMode); return; }
+    if (l->sType == VK_STRUCTURE_TYPE_IMAGE_COMPRESSION_CONTROL_EXT) {
+        const VkImageCompressionControlEXT *c = next;
+        next_list(c->pNext); put(c->flags); put(c->compressionControlPlaneCount);
+        return;
+    }
+    if (l->pNext) next_list(l->pNext);
     for (uint32_t i = 0; i < l->viewFormatCount; i++) put(l->pViewFormats[i]);
 }
 static void format_properties(VkPhysicalDevice pd, VkFormat f, VkFormatProperties *p) {
     uint32_t m = (f * 0x9e3779b1u) ^ (device_features * 0x85ebca77u);   // no part of the sums: how often it is asked is not
     m ^= m >> 15;
-    VkFormatFeatureFlags image = (m & 7 ? 0x8001 : m >> 3 & 1 ? 0x8000 : 0) | (m >> 4 & 3 ? 0x1000 : 0) | (m >> 6 & 1 ? 0x10000 : 0) | (m >> 7 & 1 ? 2 : 0);
+    VkFormatFeatureFlags image = (m & 7 ? 0x8001 : m >> 3 & 1 ? 0x8000 : 0) | (m >> 4 & 3 ? 0x1000 : 0) | (m >> 6 & 1 ? 0x10000 : 0) | (m >> 7 & 1 ? 2 : 0) | (m >> 12 & 3 ? 0x80 : 0);
+    if (f >= VK_FORMAT_D16_UNORM && f <= VK_FORMAT_D32_SFLOAT_S8_UINT) image = (image & ~0x80u) | 0x200;
     if (f == VK_FORMAT_D24_UNORM_S8_UINT || f == VK_FORMAT_X8_D24_UNORM_PACK32) image = device_features & 1 ? 0 : 0x8201;
     *p = (VkFormatProperties){0, image, m >> 8 & 7 ? 0x18 : m >> 11 & 1 ? 0x8 : 0};
+}
+static VkResult image_format_properties(VkPhysicalDevice pd, VkFormat f, VkImageType t, VkImageTiling tiling, VkImageUsageFlags u, VkImageCreateFlags c, VkImageFormatProperties *p) {
+    put(25);
+    put(f); put(t); put(tiling); put(u); put(c);
+    uint64_t m = mix(f ^ (uint64_t)u << 32 ^ (uint64_t)c << 44);
+    *p = (VkImageFormatProperties){{16384, 16384, 2048}, m >> 7 & 7 ? 15 : 3, m >> 10 & 7 ? 2048 : 4, 1, 1u << 31};
+    return m >> 13 & 3 ? VK_SUCCESS : VK_ERROR_FORMAT_NOT_SUPPORTED;
+}
+static void sparse_format_properties(VkPhysicalDevice pd, VkFormat f, VkImageType t, VkSampleCountFlagBits s, VkImageUsageFlags u, VkImageTiling tiling, uint32_t *n, VkSparseImageFormatProperties *p) {
+    put(26);
+    put(f); put(t); put(s); put(u); put(tiling); put64((uintptr_t)p);
+    *n = (mix(f) >> 9 & 3) != 0;
 }
 static VkResult create_sampler(VkDevice d, const VkSamplerCreateInfo *i, const VkAllocationCallbacks *a, VkSampler *o) {
     put(11);
@@ -477,11 +497,14 @@ static const struct {
     PFN_vkAllocateDescriptorSets vkAllocateDescriptorSets;
     PFN_vkCmdCopyBuffer vkCmdCopyBuffer;
     PFN_vkCmdFillBuffer vkCmdFillBuffer;
+    PFN_vkGetPhysicalDeviceImageFormatProperties vkGetPhysicalDeviceImageFormatProperties;
+    PFN_vkGetPhysicalDeviceSparseImageFormatProperties vkGetPhysicalDeviceSparseImageFormatProperties;
 } vk = {
     format_properties, create_sampler, create_buffer_view, destroy_buffer_view, create_image, destroy_image_, image_requirements, allocate_memory, free_memory, bind_image_memory,
     create_image_view, destroy_image_view, cmd_pipeline_barrier, cmd_copy_buffer_to_image, update_descriptor_sets, create_buffer, destroy_buffer, buffer_requirements,
     bind_buffer_memory, map_memory, create_command_pool, allocate_command_buffers, create_fence, reset_fences, reset_command_buffer, begin_command_buffer, end_command_buffer,
     cmd_blit_image, cmd_copy_image_to_buffer, queue_submit, wait_for_fences, create_set_layout, destroy_set_layout, create_pipeline_layout, destroy_pipeline_layout,
     create_shader_module, destroy_shader_module, create_compute_pipelines, destroy_pipeline, cmd_push_descriptor_set, cmd_bind_pipeline, cmd_bind_descriptor_sets, cmd_push_constants,
-    cmd_dispatch, properties2, create_descriptor_pool, allocate_descriptor_sets, cmd_copy_buffer, cmd_fill_buffer,
+    cmd_dispatch, properties2, create_descriptor_pool, allocate_descriptor_sets, cmd_copy_buffer, cmd_fill_buffer, image_format_properties,
+    sparse_format_properties,
 };

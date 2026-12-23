@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! The textures' Vulkan objects: samplers ([`samplers`]) and buffer textures ([`buffers`]), and what the device makes of a
-//! format ([`formats`]); what a new image holds at first ([`first_use`]); the textures' own compute passes ([`compute`]): BCn encoded as ASTC ([`astc`]) and levels packed into block-linear storage ([`tiled_wb`]); and what the game reads back from a texture ([`read`]).
+//! format ([`formats`]); the images ([`images`]) and what a new one holds at first ([`first_use`]); the textures' own compute passes ([`compute`]): BCn encoded as ASTC ([`astc`]) and levels packed into block-linear storage ([`tiled_wb`]); and what the game reads back from a texture ([`read`]).
 //!
 //! What to make, and what is kept of it, `rt-texture` decides; here it is made, recorded and given back. The replay hands
 //! over the device once ([`pn_vkb_tex_init`]).
@@ -11,6 +11,7 @@ mod buffers;
 mod compute;
 mod first_use;
 mod formats;
+mod images;
 mod pool;
 mod read;
 mod samplers;
@@ -22,6 +23,7 @@ pub use astc::*;
 pub use buffers::*;
 pub use first_use::*;
 pub use formats::*;
+pub use images::*;
 pub use pool::*;
 pub use read::*;
 pub use samplers::*;
@@ -117,6 +119,7 @@ pub struct PnVkbTexHost {
     pub pool_slot_again: unsafe extern "C" fn(id: c_int),
     /// Another pipeline was bound: the draws set all of their state again.
     pub pipeline_changed: unsafe extern "C" fn(),
+    pub images: PnVkbImageHost,
 }
 
 /// The device, once it is set up.
@@ -141,6 +144,16 @@ pub struct PnVkbTexDevice {
     pub minmax: bool,
     /// A shader can write the blocks of an ASTC image.
     pub astc_image: bool,
+    /// ASTC 4x4 images can be sampled.
+    pub astc: bool,
+    /// `VK_EXT_image_compression_control`.
+    pub compression_control: bool,
+    /// Images whose views read raw bits go without lossless compression (`DM_VK_UBWC_RAWVIEW`); images of several sizes at
+    /// one address share an allocation (`DM_VK_IMG_FAMILY`).
+    pub raw_views: bool,
+    pub families: bool,
+    /// `maxMemoryAllocationCount`.
+    pub max_allocations: u32,
     /// The pool's tables can be written after they are bound, and what they can hold.
     pub update_after_bind: bool,
     pub pool_images: PnPoolLimit,

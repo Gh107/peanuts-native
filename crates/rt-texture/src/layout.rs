@@ -37,7 +37,8 @@ use rt_ir::objects::{PnNvnTexDesc, PnNvnTexLayout};
 use std::ffi::c_int;
 
 /// `NVNtextureTarget`.
-pub(crate) mod target {
+/// cbindgen:ignore
+pub mod target {
     pub const D1: i32 = 0;
     pub const D2: i32 = 1;
     pub const D3: i32 = 2;
@@ -51,11 +52,20 @@ pub(crate) mod target {
 }
 
 /// `NVNtextureFlags`.
-pub(crate) const LINEAR: i32 = 0x10;
-const SPARSE: i32 = 0x20;
-/// Linear by itself. Persona 5 Royal creates a 16×16 RGBA8 target with flags 0x44 and stride 128; block-linear sizing gave
-/// 1024 bytes instead of 2048 and tripped its surface-memory assertion.
-pub(crate) const LINEAR_RENDER_TARGET: i32 = 0x40;
+/// cbindgen:ignore
+pub mod flag {
+    pub const DISPLAY: i32 = 0x1;
+    /// A shader writes it.
+    pub const IMAGE: i32 = 0x4;
+    /// A render target, compressed on the Switch.
+    pub const COMPRESSIBLE: i32 = 0x8;
+    pub const LINEAR: i32 = 0x10;
+    pub const SPARSE: i32 = 0x20;
+    /// Linear by itself. Persona 5 Royal creates a 16×16 RGBA8 target with flags 0x44 and stride 128; block-linear sizing
+    /// gave 1024 bytes instead of 2048 and tripped its surface-memory assertion.
+    pub const LINEAR_RENDER_TARGET: i32 = 0x40;
+}
+pub(crate) use flag::{LINEAR, LINEAR_RENDER_TARGET, SPARSE};
 const MINIMAL_LAYOUT: i32 = 0x200;
 
 const GOB_BYTES: u64 = 64;
@@ -462,6 +472,25 @@ pub fn tiled_level(d: &PnNvnTexDesc, l: &PnNvnTexLayout, at: u32, layer: u32) ->
     }
 }
 
+/// A sparse texture's 64 KB tile in texels, and how many of its levels are tiled: those before its mip tail. No tile and 0
+/// for a texture that is not sparse.
+pub fn tiled_levels(d: &PnNvnTexDesc) -> ([u32; 3], u32) {
+    let shape = Shape::new(d);
+    if !shape.sparse || shape.bytes == 0 {
+        return ([0; 3], 0);
+    }
+    let l = shape.layout(d);
+    let tile = shape.tile((l.tileH, l.tileD));
+    let rows = (GOB_ROWS << tile.height) * shape.bh / shape.sy;
+    let texels = [
+        (tile.gobs * GOB_BYTES / shape.bytes * shape.bw / shape.sx) as u32,
+        if shape.dims == 1 { 1 } else { rows as u32 },
+        if shape.dims == 3 { 1 << tile.depth } else { 1 },
+    ];
+    let levels = (0..shape.levels).take_while(|&at| shape.level(at).holds(tile));
+    (texels, levels.count() as u32)
+}
+
 /// A single-layer, single-sample, block-linear 2D texture that is not sparse: its levels are one run of storage.
 fn one_run(d: &PnNvnTexDesc) -> bool {
     let plain = d.flags & (LINEAR | SPARSE | LINEAR_RENDER_TARGET) == 0 && d.samples <= 1;
@@ -649,23 +678,8 @@ pub unsafe extern "C" fn pn_tex_sparse_tiles(
     depth: *mut u32,
 ) -> c_int {
     // SAFETY: the caller's contract.
-    let d = unsafe { &*d };
-    let shape = Shape::new(d);
-    let (mut texels, mut levels) = ((0, 0, 0), 0);
-    if shape.sparse && shape.bytes != 0 {
-        let l = shape.layout(d);
-        let tile = shape.tile((l.tileH, l.tileD));
-        let rows = (GOB_ROWS << tile.height) * shape.bh / shape.sy;
-        texels = (
-            tile.gobs * GOB_BYTES / shape.bytes * shape.bw / shape.sx,
-            if shape.dims == 1 { 1 } else { rows },
-            if shape.dims == 3 { 1 << tile.depth } else { 1 },
-        );
-        levels = (0..shape.levels)
-            .take_while(|&at| shape.level(at).holds(tile))
-            .count();
-    }
+    let (tile, levels) = tiled_levels(unsafe { &*d });
     // SAFETY: as above.
-    unsafe { (*width, *height, *depth) = (texels.0 as u32, texels.1 as u32, texels.2 as u32) };
+    unsafe { (*width, *height, *depth) = (tile[0], tile[1], tile[2]) };
     levels as c_int
 }

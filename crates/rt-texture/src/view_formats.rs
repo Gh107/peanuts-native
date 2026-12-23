@@ -36,7 +36,11 @@ impl PnTexFormats {
         v != 0 && (v == own || v == self.alt || self.any != 0 || self.further().contains(&v))
     }
 
-    fn entries(&self, own: u32, out: &mut [u32; 2 + PN_TEX_VL_PER_IMAGE as usize]) -> i32 {
+    pub(crate) fn entries(
+        &self,
+        own: u32,
+        out: &mut [u32; 2 + PN_TEX_VL_PER_IMAGE as usize],
+    ) -> i32 {
         if self.alt == 0 && self.nx == 0 {
             return 0;
         }
@@ -62,21 +66,6 @@ impl PnTexFormats {
 pub unsafe extern "C" fn pn_tex_formats_has(l: *const PnTexFormats, own: u32, v: u32) -> bool {
     // SAFETY: the caller's contract.
     unsafe { &*l }.has(own, v)
-}
-
-/// The `VkImageFormatListCreateInfo` entries (`own` first, no 0 entry): how many of `out` were written. 0: the image needs
-/// no list (views in its own format only).
-///
-/// # Safety
-/// `l` must be valid and `out` hold `2 + PN_TEX_VL_PER_IMAGE` entries.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_formats_entries(
-    l: *const PnTexFormats,
-    own: u32,
-    out: *mut u32,
-) -> i32 {
-    // SAFETY: the caller's contract.
-    unsafe { (*l).entries(own, &mut *out.cast()) }
 }
 
 /// The usage a view of the image takes (`vka_view`: `VkImageViewUsageCreateInfo` when it is less than the image's): the
@@ -122,7 +111,7 @@ mod tests {
 
     fn entries(l: &PnTexFormats, own: u32) -> Vec<u32> {
         let mut out = [0; 10];
-        let n = unsafe { pn_tex_formats_entries(l, own, out.as_mut_ptr()) };
+        let n = l.entries(own, &mut out);
         assert!(out[n as usize..].iter().all(|&f| f == 0));
         out[..n as usize].to_vec()
     }

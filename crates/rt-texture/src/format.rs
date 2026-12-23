@@ -9,6 +9,7 @@
 /// cbindgen:ignore
 pub mod vk {
     pub const ASTC_4X4_UNORM_BLOCK: i32 = 157;
+    pub const ASTC_4X4_SRGB_BLOCK: i32 = 158;
     pub const ASTC_12X12_SRGB_BLOCK: i32 = 184;
     pub const UNDEFINED: i32 = 0;
     pub const R5G6B5_UNORM_PACK16: i32 = 4;
@@ -619,8 +620,32 @@ impl AtomicHist {
 static FLAG_SKIPS: AtomicHist = AtomicHist::new();
 static FMT_SKIPS: AtomicHist = AtomicHist::new();
 
+/// [`bcn_astc_reason`] for a texture that gets an image now: a `Flags` or `Format` answer is counted
+/// ([`bcn_astc_skip_hist_summary`]).
+pub fn counted_bcn_astc_reason(
+    nvn_format: i32,
+    target: u32,
+    flags: u32,
+    samples: u32,
+    is_sparse_pool: bool,
+    has_uncomp_alias: bool,
+    astc_4x4_ok: bool,
+) -> PnBcnAstcReason {
+    let reason = bcn_astc_reason(
+        nvn_format,
+        target,
+        flags,
+        samples,
+        is_sparse_pool,
+        has_uncomp_alias,
+        astc_4x4_ok,
+    );
+    record_bcn_astc_skip(reason, nvn_format, flags, is_sparse_pool);
+    reason
+}
+
 /// Records a `Flags` or `Format` skip reason into the lock-free fixed-size histograms.
-pub(crate) fn record_bcn_astc_skip(
+fn record_bcn_astc_skip(
     reason: PnBcnAstcReason,
     nvn_format: i32,
     flags: u32,

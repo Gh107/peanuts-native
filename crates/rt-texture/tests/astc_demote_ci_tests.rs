@@ -5,20 +5,20 @@
 //! mirrored from `engine/gfx/vk_android/vka_tex.c`.
 
 use rt_texture::astc_state::{
-    FEAT_BLIT_DST, FEAT_BLIT_SRC, FEAT_SAMPLED_IMAGE, FEAT_STORAGE_IMAGE,
+    FEAT_BLIT_DST, FEAT_BLIT_SRC, FEAT_SAMPLED_IMAGE, FEAT_STORAGE_IMAGE, bl_has, note_ok,
+    note_skip, summary_due,
 };
 use rt_texture::format::{
     PN_TEX_ASTC_FLAGS, PN_TEX_ASTC_FORMAT, PN_TEX_ASTC_OK, PnBcnAstcReason, astc_compose_swizzle,
     astc_view_sign_mismatch, bcn_astc_eligible, bcn_astc_format_bpb, bcn_astc_reason,
-    bcn_astc_skip_hist_reset, bcn_astc_skip_hist_summary,
+    bcn_astc_skip_hist_reset, bcn_astc_skip_hist_summary, counted_bcn_astc_reason,
 };
 use rt_texture::{
     ASTC_BL_CAP, PN_TEX_ASTC_SKIP_BL, PnAstcDemotePlanIn, PnAstcDemotePreserve, PnB2tMirrorIn,
     PnB2tSkipReason, PnMirrorMipIn, PnTiledWbGroupPlan, PnTiledWbKindIn, PnTiledWbLevelPlan,
     PnTiledWbPlanIn, USAGE_STORAGE, USAGE_TRANSFER_DST, USAGE_TRANSFER_SRC, mirror_mip_ok,
-    plan_b2t_mirror, plan_tiled_wb, pn_tex_astc_bl_add, pn_tex_astc_bl_has, pn_tex_astc_bl_reset,
-    pn_tex_astc_demote_plan, pn_tex_astc_note_ok, pn_tex_astc_note_skip, pn_tex_astc_summary_due,
-    pn_tex_bcn_astc_reason, pn_tex_wb_free, pn_tex_wb_new, pn_tex_wb_queue_cancel,
+    plan_b2t_mirror, plan_tiled_wb, pn_tex_astc_bl_add, pn_tex_astc_bl_reset,
+    pn_tex_astc_demote_plan, pn_tex_wb_free, pn_tex_wb_new, pn_tex_wb_queue_cancel,
     pn_tex_wb_queue_drain, pn_tex_wb_queue_push, tiled_wb_kind,
 };
 
@@ -76,7 +76,7 @@ fn bc4_bc5_unorm_flag_and_pool_eligibility_matrix() {
                 FLAG_LINEAR_RT,
             ] {
                 assert_eq!(
-                    pn_tex_bcn_astc_reason(fmt, target, flags, 1, true, false, true),
+                    counted_bcn_astc_reason(fmt, target, flags, 1, true, false, true) as u32,
                     PN_TEX_ASTC_FLAGS,
                     "vpool reject fmt={fmt:#x} target={target} flags={flags:#x}"
                 );
@@ -93,7 +93,7 @@ fn bc4_bc5_snorm_and_bc6h_excluded_across_all_targets_and_recorded() {
         for target in [0x1u32, 0x4, 0x8, 0x9] {
             assert!(!bcn_astc_eligible(fmt, target, 0, 1, false, false, true));
             assert_eq!(
-                pn_tex_bcn_astc_reason(fmt, target, 0, 1, false, false, true),
+                counted_bcn_astc_reason(fmt, target, 0, 1, false, false, true) as u32,
                 PN_TEX_ASTC_FORMAT,
                 "fmt={fmt:#x} target={target}"
             );
@@ -135,7 +135,7 @@ fn bcn_astc_reason_precedence_and_swizzle_sign_invariants() {
         PnBcnAstcReason::Flags
     );
     assert_eq!(
-        pn_tex_bcn_astc_reason(NVN_BC5_UNORM, 0x1, 0, 1, false, false, true),
+        counted_bcn_astc_reason(NVN_BC5_UNORM, 0x1, 0, 1, false, false, true) as u32,
         PN_TEX_ASTC_OK
     );
 
@@ -385,17 +385,17 @@ fn demote_blacklist_ffi_transitions_and_vka_tex_contract() {
 
     // Exercise every state transition of the real Rust FFI blacklist at ASTC_BL_CAP.
     pn_tex_astc_bl_reset();
-    assert!(!pn_tex_astc_bl_has(0));
-    assert!(!pn_tex_astc_bl_has(0x1000));
+    assert!(!bl_has(0));
+    assert!(!bl_has(0x1000));
 
     // NULL address is a no-op.
     assert!(!pn_tex_astc_bl_add(0));
-    assert!(!pn_tex_astc_bl_has(0));
+    assert!(!bl_has(0));
 
     // Duplicate addresses are idempotent and do not consume capacity.
     assert!(!pn_tex_astc_bl_add(0x1000));
-    assert!(pn_tex_astc_bl_has(0x1000));
-    assert!(!pn_tex_astc_bl_has(0x2000));
+    assert!(bl_has(0x1000));
+    assert!(!bl_has(0x2000));
     assert!(!pn_tex_astc_bl_add(0x1000));
 
     // Fill remaining slots -> transitions to fail-closed full state exactly once.
@@ -407,8 +407,8 @@ fn demote_blacklist_ffi_transitions_and_vka_tex_contract() {
     ));
 
     // Once full, every address (even unseen or 0) reports blacklisted, and add() returns false.
-    assert!(pn_tex_astc_bl_has(0));
-    assert!(pn_tex_astc_bl_has(0xDEAD_BEEF));
+    assert!(bl_has(0));
+    assert!(bl_has(0xDEAD_BEEF));
     assert!(!pn_tex_astc_bl_add(0xDEAD_BEEF));
     pn_tex_astc_bl_reset();
 }
@@ -447,17 +447,13 @@ fn demote_plan_and_telemetry_ffi_contract() {
             PnAstcDemotePreserve::ComputeDecode
         );
 
-        let mut buf = [0i8; 256];
         for _ in 0..63 {
-            pn_tex_astc_note_skip(PN_TEX_ASTC_SKIP_BL);
+            note_skip(PN_TEX_ASTC_SKIP_BL);
         }
-        pn_tex_astc_note_ok(true, 1_048_576);
-        assert!(pn_tex_astc_summary_due(buf.as_mut_ptr(), buf.len()));
-        let s = core::ffi::CStr::from_ptr(buf.as_ptr())
-            .to_str()
-            .expect("utf8 summary");
+        note_ok(true, 1_048_576);
+        let s = summary_due().expect("64 decisions");
         assert!(s.contains("ok=1 (vpool=1, saved 1.0 MiB)"), "{s}");
         assert!(s.contains("bl=63"), "{s}");
-        assert!(!pn_tex_astc_summary_due(buf.as_mut_ptr(), buf.len()));
+        assert!(summary_due().is_none());
     }
 }

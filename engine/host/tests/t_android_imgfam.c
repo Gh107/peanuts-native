@@ -1,4 +1,4 @@
-// image families (crates/rt-memory/src/imgfam.rs, pn_memory.h; vka_tex.c img_create_, vka_imgmem.c vka_imem_bind_fam, DM_VK_IMG_FAMILY): which textures may share one
+// image families (crates/rt-memory/src/imgfam.rs, pn_memory.h; rt-vk-backend images.rs, vka_imgmem.c vka_imem_bind_fam, DM_VK_IMG_FAMILY): which textures may share one
 // allocation with their resolution variants, the live descriptions a family is sized by, and the allocations' lifetime.
 // The model: Luigi's Mansion 3's dynamic resolution, one description per render size at the same pool offset, all live, the game drawing at one of them at a time.
 // The replay gave each its own image memory (8,094 MiB of images at the opening bus cutscene on Turnip); here they take one allocation the size of the largest

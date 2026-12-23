@@ -5,6 +5,8 @@
 //! - [`format`]: the format plan, one per NVN format and device: the Vulkan format an image is
 //!   made in, the one it is viewed in, its block, and whether its blocks are decoded on the CPU.
 //! - [`image`]: the image of a texture and what the cache knows of it.
+//! - [`new_image`]: what a new image is made as: its size, the formats its views may take, its usage.
+//! - [`sparse`]: sparse textures: which of their levels an image holds.
 //! - [`layout`]: how a texture lies in the game's memory: its size, and where its levels start.
 //! - [`linear`]: linear textures in it: their rows, and `WriteTexels` into them.
 //! - [`bcn`]: the software BC1 to BC7 decoder, for the formats a driver cannot sample.
@@ -50,6 +52,8 @@ pub mod image;
 pub mod layout;
 pub mod linear;
 pub mod live_images;
+/// cbindgen:ignore
+pub mod new_image;
 pub mod pool;
 pub mod read_texels;
 pub mod region_writes;
@@ -57,6 +61,7 @@ pub mod relist;
 pub mod sampler;
 pub mod serial_map;
 pub mod soft;
+pub mod sparse;
 pub mod tbuf;
 pub mod texfollow;
 pub mod texlimit;

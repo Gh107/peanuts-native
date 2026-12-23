@@ -38,11 +38,12 @@ def program(new: bool) -> str:
         (HERE / 'firsts.c').read_text(encoding='utf-8'),
         between(tex, 'static inline int tex_sparse_plain_all_on(', '}'), '}\n',
         between(tex, 'static int compressed(', 'uint64_t vka_n_bar;'),
-        between(tex, 'static int sparse_sampled(', "// A sparse pool's SPARSE texture whose content"),
+        between(tex, 'static int sparse_sampled(', 'static int sparse_gpu(' if new else "// A sparse pool's SPARSE texture whose content"),
         between(tex, 'enum { ST_ZERO', 'int nvn_flushed('),
         between(tex, 'static int mem_any(', 'static uint64_t g_st_up'),
         between(tex, 'static int mem_any_mapped(', 'static _Thread_local int g_first_sampled;' if new else '// Switch 2 (NVN2) memory is coherent'),
     ])
+    images = [between(tex, 'static PnMemIfCensus *g_ifam;', 'uint64_t nvn_sparse_gen(void);')]
     if new:
         parts = [
             between(header, 'typedef PnFormatPlan vka_fmt;', "// An image's memory"),
@@ -55,6 +56,9 @@ def program(new: bool) -> str:
             (HERE / 'passes.c').read_text(encoding='utf-8'),
             first,
             (HERE / 'pools.c').read_text(encoding='utf-8'),
+            (HERE / 'images.c').read_text(encoding='utf-8'),
+            'static _Thread_local int t_vl_run;\n', between(tex, 'static int same_shape(', 'uint64_t nvn_pool_live('), *images,
+            between(tex, 'static int sparse_gpu(', "// Where a new image's content"),
             between(header, '#define VKA_POOL_FB_SET 2', 'VkImageView vka_view('),
             between(header, 'static inline VkDescriptorSet vka_bindless_set(', 'void vka_barrier_at('),
             ''.join(line for line in header.splitlines(True) if line.startswith(('static inline void vka_tex_bindless_ready(', 'static inline void vka_tex_slot_counts('))),
@@ -72,6 +76,7 @@ def program(new: bool) -> str:
         tbuf, scale, astc = read('vka_tbuf.c'), read('vka_resscale.inc'), read('vka_bcn_fallback.c')
         parts = [
             between(header, 'typedef struct {\n    VkFormat vk;', "// An image's memory"),
+            '#include "vka_fmtlist.h"\ntypedef struct vks_img vks_img;\n', between(header, 'typedef struct { VkDeviceMemory dm;', 'VkResult vka_imem_bind('), between(header, 'typedef struct vka_img {', '} vka_img;'), '} vka_img;\n',
             between(tex, 'static VkFormatFeatureFlags feats(', 'static inline int tex_epoch_default('),
             between(tex, 'static int fmt_of_slow(int nf, vka_fmt *o);', 'static VkImageAspectFlags aspect_of('),
             between(tex, 'static VkFormatFeatureFlags buf_feats(', 'int vka_tex_id_tbuf('),
@@ -93,7 +98,7 @@ def program(new: bool) -> str:
             tex[tex.index('static pthread_mutex_t g_rtmu'):tex.rindex('#endif')],
             first,
             'static _Thread_local int g_tf_first, g_tf_empty, g_tf_rule, g_tf_rkey;\n',
-            '#define VKFL_MAX PN_TEX_VL_PER_IMAGE\nstatic _Thread_local int t_vl_run;\nstatic const char *tex_temp_dir(void) { return getenv("DM_TEMP"); }\n',
+            'static _Thread_local int t_vl_run;\nstatic const char *tex_temp_dir(void) { return getenv("DM_TEMP"); }\n',
             between(tex, 'static int g_vl_loaded;', 'uint64_t nvn_pool_live('),
             between(tex, 'static int storage_sampled_content(', 'static uint64_t mem_hash('),
             between(tex, 'static int first_mode(', 'static void img_first_use('),
@@ -106,6 +111,10 @@ def program(new: bool) -> str:
             '#include "vka_block_linear_spv.h"\n',
             astc[astc.index('typedef struct {\n    uint32_t nvn_format, width'):astc.rindex('#endif\n#endif')],
             between(tex, 'static int tiled_wb_kind(', 'static void img_written_core('),
+            (HERE / 'images.c').read_text(encoding='utf-8'),
+            between(tex, 'static VkImageAspectFlags aspect_of(', 'static int compressed('), between(tex, 'static void astc_log_summary_buf(', '// Since start, for'),
+            between(tex, 'static int img_lists(', '// PEANUTS: a pair a declared-format'), between(tex, 'static int same_shape(', '// ---------- Learned view formats'), *images,
+            between(tex, 'static unsigned pool_flags(', '//'), between(tex, 'static int sparse_gpu(', "// Where a new image's content"), between(tex, 'static VkFormat class_twin(VkFormat v, int cls) {', '}'), '}\n',
         ]
         slots = between(tex, '    for (int k = 0; k < g_nsd; k++) {', end)
     return ''.join([

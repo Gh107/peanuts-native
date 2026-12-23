@@ -3,10 +3,11 @@
 // What the first use of a texture asks of the replay (generate.py): the answers are the input's
 #include "../../gfx/vk_android/vka_sparse_plain.h"
 static struct {
-    int live, sparse, flushed, tracked, video, image_at, image_over, overlay, nvn2, follow, key_dirty, key_flush, sampled, copied, zero_log;
+    int live, sparse, flushed, tracked, video, image_at, image_over, overlay, nvn2, follow, key_dirty, key_flush, sampled, copied, zero_log, stride;
     unsigned pool_flags;
     uint32_t unmapped;   // pages of the storage, by bit
-    struct { int sparse_plain_track, sparse_plain_all, zerolog_limit, pool_fb; uint32_t samp_slots; } tex;
+    struct { int sparse_plain_track, sparse_plain_all, zerolog_limit, pool_fb, img_family; uint32_t samp_slots; } tex;
+    struct { int ubwc_rawview; } dev;
 } asked;
 #define TEX_CFG_BOOL(f, def) (asked.f)
 #define TEX_CFG_I32(f, def) (asked.f)
@@ -25,14 +26,18 @@ static uint64_t dm_guest_unmapped(uintptr_t a, uint64_t n) {
 static void dm_guest_read_mapped(void *out, uintptr_t a, size_t n) {
     for (size_t i = 0; i < n; i++) ((uint8_t *)out)[i] = dm_guest_unmapped(a + i, 1) ? 0 : *(const uint8_t *)(a + i);
 }
-static int nvn_pool_live(const void *pool, unsigned *flags, int *is_sparse) {
-    if (flags) *flags = asked.live ? asked.pool_flags : 0;
-    if (is_sparse) *is_sparse = asked.live && asked.sparse;
-    return asked.live;
+static uint64_t nvn_pool_live(const void *pool, unsigned *flags, int *is_sparse) {
+    int live = pool && asked.live;
+    if (flags) *flags = live ? asked.pool_flags : 0;
+    if (is_sparse) *is_sparse = live && asked.sparse;
+    return (uint64_t)live;
 }
 static int nvn_flushed(const void *p, uint64_t n) { return asked.flushed; }
 static const void *nvn_dirty_span(const void *p, size_t n) { return asked.tracked ? storage : NULL; }
-static int dm_codec_is_video_mem(const void *p, uint64_t n, uint32_t *stride) { return asked.video; }
+static int dm_codec_is_video_mem(const void *p, uint64_t n, uint32_t *stride) {
+    if (stride) *stride = asked.stride;
+    return asked.video;
+}
 static int gpu_image_over(const uint8_t *mem) { return asked.image_at; }
 static uint64_t tf_gpu_over(const uint8_t *mem, uint64_t n, vka_img *self) { return asked.image_over ? 7 : 0; }
 int nvn_tex_follow(void) { return asked.follow; }

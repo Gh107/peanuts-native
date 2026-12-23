@@ -68,7 +68,7 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/nvn/nvn_tex.h": {
-      "ceiling": 32,
+      "ceiling": 20,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/nvn/nvn_texture.c": {
@@ -90,7 +90,7 @@
     "engine/gfx/tests/t_hmap.c": 30,
     "engine/gfx/tests/t_host_stubs.c": 6,
     "engine/gfx/tests/t_nvn.c": {
-      "ceiling": 1131,
+      "ceiling": 1119,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/tests/t_present_rescue_focus.c": 8,
@@ -254,7 +254,7 @@
     "engine/gfx/vk_android/vka_sparse.c": 337,
     "engine/gfx/vk_android/vka_sparse_plain.h": 25,
     "engine/gfx/vk_android/vka_tbuf.h": 156,
-    "engine/gfx/vk_android/vka_tex.c": 5593,
+    "engine/gfx/vk_android/vka_tex.c": 5218,
     "engine/gfx/vk_android/vka_tf.c": 313,
     "engine/gfx/vk_android/vka_tf.h": 23,
     "engine/gfx/vk_android/vka_treg.h": {

@@ -94,26 +94,6 @@
  */
 #define PN_TEX_LISTED (2 + PN_TEX_VL_PER_IMAGE)
 
-#define D1 0
-
-#define D2 1
-
-#define D3 2
-
-#define D1_ARRAY 3
-
-#define D2_ARRAY 4
-
-#define D2_MS 5
-
-#define D2_MS_ARRAY 6
-
-#define CUBE 8
-
-#define CUBE_ARRAY 9
-
-#define BUFFER 10
-
 /**
  * Entries the table holds.
  */
@@ -1820,37 +1800,6 @@ int32_t pn_tex_raw_unorm_twin(int32_t vk_format);
 uint8_t pn_tex_texel_bytes(int32_t vk_format);
 
 /**
- * Whether lossless image compression (UBWC / AFBC) must be disabled for a storage
- * image using `VK_FORMAT_E5B9G9R9_UFLOAT_PACK32` or `VK_FORMAT_R32_UINT` aliased with
- * `RGB9E5` (`format::needs_no_compression`).
- */
-bool pn_tex_needs_no_compression(int32_t vk_format, bool is_storage, bool has_rgb9e5_alias);
-
-/**
- * Whether an NVN BC1/BC2/BC3/BC7 texture is eligible for GPU transcoding to ASTC 4x4
- * (`format::bcn_astc_eligible`).
- */
-bool pn_tex_bcn_astc_eligible(int32_t nvn_format,
-                              uint32_t target,
-                              uint32_t flags,
-                              uint32_t samples,
-                              bool is_sparse_pool,
-                              bool has_uncomp_alias,
-                              bool astc_4x4_ok);
-
-/**
- * Reason an NVN BC1/BC2/BC3/BC7 texture is eligible or skipped for GPU transcoding to ASTC 4x4
- * (`format::bcn_astc_reason`, `PN_TEX_ASTC_*`).
- */
-uint32_t pn_tex_bcn_astc_reason(int32_t nvn_format,
-                                uint32_t target,
-                                uint32_t flags,
-                                uint32_t samples,
-                                bool is_sparse_pool,
-                                bool has_uncomp_alias,
-                                bool astc_4x4_ok);
-
-/**
  * Formats the lock-free BCn->ASTC flag/format skip histograms into `buf` (NUL-terminated ASCII).
  * Returns bytes written excluding the NUL terminator, or 0 when empty, `buf` is null, or `cap` is 0.
  *
@@ -1886,32 +1835,9 @@ bool pn_tex_astc_view_sign_mismatch(int32_t img_nvn_fmt, int32_t view_nvn_fmt);
 bool pn_tex_astc_bl_add(uint64_t addr);
 
 /**
- * Returns `true` when `addr` is blacklisted or the table is full (fail-closed).
- */
-bool pn_tex_astc_bl_has(uint64_t addr);
-
-/**
  * Clears the global ASTC demotion blacklist (for unit tests).
  */
 void pn_tex_astc_bl_reset(void);
-
-/**
- * Records a skipped BCn->ASTC transcode decision for `reason`.
- */
-void pn_tex_astc_note_skip(uint32_t reason);
-
-/**
- * Records an accepted BCn->ASTC transcode decision.
- */
-void pn_tex_astc_note_ok(bool is_vpool, uint64_t saved_bytes);
-
-/**
- * Formats the BCn->ASTC summary string into `out` once `decisions >= 64` (one-shot latch).
- *
- * # Safety
- * `out` is null or valid for writes of `cap` bytes.
- */
-bool pn_tex_astc_summary_due(char *out, size_t cap);
 
 /**
  * Formats the current BCn->ASTC summary string into `out` when any decision occurred.
@@ -2900,6 +2826,52 @@ bool pn_tex_whole_has(const struct PnTexWhole *s, uint64_t key);
 bool pn_tex_whole_add(struct PnTexWhole *s, uint64_t key);
 
 /**
+ * Whether a sparse pool's texture is one the GPU fills: a render target or a shader image. On the Switch only its mapped
+ * 64 KB pages have memory. Mario Kart World 1.8.0 makes ten of them after its first frames (16384x16384 R8, 8192x8192 RG16
+ * and R16 terrain targets, 8 to 26 MB mapped each), 3.4 GB as dense images. Its residency image starts at level 0, which
+ * the game renders into, and nothing is uploaded.
+ */
+bool pn_tex_sparse_drawn(const PnNvnTexDesc *d,
+                         uint8_t kind);
+
+/**
+ * [`level_range`]: where it starts, and its bytes into `bytes`.
+ *
+ * # Safety
+ * `d` and `l` must point to a description and its layout, `bytes` be writable.
+ */
+uint64_t pn_tex_level_range(const PnNvnTexDesc *d,
+                            const PnNvnTexLayout *l,
+                            uint32_t level,
+                            uint32_t layer,
+                            uint64_t *bytes);
+
+/**
+ * [`mapped_levels`] of the texture at `mem` in the sparse pool `pool`, the second into `whole`.
+ *
+ * # Safety
+ * `d` and `l` must point to a description and its layout, `whole` be writable, `any` and `all` take ranges of the pool.
+ */
+uint32_t pn_tex_mapped_levels(const PnNvnTexDesc *d,
+                              const PnNvnTexLayout *l,
+                              const void *pool,
+                              const uint8_t *mem,
+                              int32_t (*any)(const void*, uint64_t, uint64_t),
+                              int32_t (*all)(const void*, uint64_t, uint64_t),
+                              uint32_t *whole);
+
+/**
+ * [`dense_floor`], with the cap in MiB.
+ *
+ * # Safety
+ * `d` and `l` must point to a description and its layout.
+ */
+uint32_t pn_tex_dense_floor(const PnNvnTexDesc *d,
+                            const PnNvnTexLayout *l,
+                            uint32_t level,
+                            float cap_mib);
+
+/**
  * Clamps `DM_VK_TEX_FOLLOW` env value to `0` (off), `1` (on, keys in force), or `2` (keys ignored).
  */
 int32_t pn_tex_tf_mode(int32_t env);
@@ -3213,17 +3185,6 @@ uint64_t pn_tex_retire_fence(uint64_t last_use, uint64_t recorded);
  * `l` must be valid.
  */
 bool pn_tex_formats_has(const struct PnTexFormats *l, uint32_t own, uint32_t v);
-
-/**
- * The `VkImageFormatListCreateInfo` entries (`own` first, no 0 entry): how many of `out` were written. 0: the image needs
- * no list (views in its own format only).
- *
- * # Safety
- * `l` must be valid and `out` hold `2 + PN_TEX_VL_PER_IMAGE` entries.
- */
-int32_t pn_tex_formats_entries(const struct PnTexFormats *l,
-                               uint32_t own,
-                               uint32_t *out);
 
 /**
  * The usage a view of the image takes (`vka_view`: `VkImageViewUsageCreateInfo` when it is less than the image's): the

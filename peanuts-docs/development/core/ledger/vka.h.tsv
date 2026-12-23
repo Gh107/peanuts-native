@@ -201,8 +201,3 @@ line	ref	note	disposition	proof	phase	function
 -	note	The image family and texel buffer switches (DM_VK_IMG_FAMILY, DM_VK_TBUF_STATIC) leave these as they were: the sizes and the offset below are the ones before them on 64-bit Android (arm64-v8a). A change of either struct for another reason updates the numbers (848 with wr_last, wr_run and the re-upload fields)	obsolete	moved to crates/rt-texture/src/image.rs with the struct		
 -	note	resolution scale (DM_RES_SCALE, restart only): vka_resscale.h the arithmetic, vka_resscale.inc (in vka_tex.c) the images and what the rest is for	obsolete	reworded; tracked open in this ledger		
 -	note	the same through sampler ID sid (0: not known), whose pinned level a view of the pass's own target follows (vka_tex_desc.c fb_view_levels); actual as above	open		intake	
--	note	a shader image declared in format decl, viewed in it (vka_tex_desc.c)	open		intake	
--	note	the same, remaking the image with decl in its list even while the present holds it (vka_tex_desc.c)	open		intake	
--	note	per-submission premake memo for table-pool handles (vka_tex_desc.c)	open		intake	
--	note	a buffer texture's elements as a texel buffer: guest address, bytes, view format (vka_tex_desc.c)	open		intake	
--	note	recording-thread memo for vka_tex_id_tbuf (vka_tex_desc.c)	open		intake	

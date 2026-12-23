@@ -57,10 +57,27 @@ pub(super) const ACCESS_HOST_READ: u32 = 0x2000;
 pub(super) const ACCESS_MEMORY_WRITE: u32 = 0x1_0000;
 /// Every read and every write.
 pub(super) const ACCESS_MEMORY: u32 = 0x1_8000;
+/// `VkImageType`.
+pub(super) const IMAGE_2D: i32 = 1;
+pub(super) const IMAGE_3D: i32 = 2;
+/// `VkImageCreateFlagBits`.
+pub(super) const CREATE_SPARSE_BINDING: u32 = 1;
+pub(super) const CREATE_SPARSE_RESIDENCY: u32 = 2;
 pub(super) const IMAGE_MUTABLE_FORMAT: u32 = 8;
+pub(super) const CREATE_CUBES: u32 = 0x10;
+pub(super) const CREATE_2D_ARRAY_VIEWS: u32 = 0x20;
+/// `VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT`.
+pub(super) const CREATE_BLOCK_VIEWS: u32 = 0x80;
+pub(super) const CREATE_EXTENDED_USAGE: u32 = 0x100;
+pub(super) const CREATE_ALIAS: u32 = 0x400;
+/// `VK_IMAGE_COMPRESSION_DISABLED_EXT`.
+pub(super) const COMPRESSION_DISABLED: u32 = 4;
 pub(super) const USAGE_TRANSFER_SRC: u32 = 1;
 pub(super) const USAGE_TRANSFER_DST: u32 = 2;
 pub(super) const USAGE_SAMPLED: u32 = 4;
+pub(super) const USAGE_STORAGE: u32 = 8;
+pub(super) const USAGE_COLOR: u32 = 0x10;
+pub(super) const USAGE_DEPTH: u32 = 0x20;
 const QUEUE_FAMILY_IGNORED: u32 = !0;
 
 macro_rules! info {
@@ -123,6 +140,14 @@ info!(
     FormatListInfo = 1_000_147_000 {
         count: u32,
         formats: *const i32,
+    }
+);
+info!(
+    /// `VkImageCompressionControlEXT`.
+    CompressionInfo = 1_000_338_001 {
+        flags: u32,
+        planes: u32,
+        rates: *const u32,
     }
 );
 info!(
@@ -452,6 +477,17 @@ pub(super) struct MemoryRequirements {
     pub types: u32,
 }
 
+/// `VkImageFormatProperties`.
+#[repr(C)]
+#[derive(Default)]
+pub(super) struct ImageFormatProperties {
+    pub extent: [u32; 3],
+    pub levels: u32,
+    pub layers: u32,
+    pub samples: u32,
+    pub bytes: u64,
+}
+
 /// `VkFormatProperties`.
 #[repr(C)]
 #[derive(Default)]
@@ -466,7 +502,9 @@ const _: () = {
     assert!(size_of::<ReductionInfo>() == 24);
     assert!(size_of::<BufferViewInfo>() == 56);
     assert!(size_of::<FormatListInfo>() == 32);
+    assert!(size_of::<CompressionInfo>() == 32);
     assert!(size_of::<ImageInfo>() == 88);
+    assert!(size_of::<ImageFormatProperties>() == 32);
     assert!(size_of::<AllocateInfo>() == 32);
     assert!(size_of::<ImageViewInfo>() == 80);
     assert!(size_of::<ImageBarrier>() == 72);
@@ -501,6 +539,8 @@ type Destroy = unsafe extern "C" fn(Handle, u64, Alloc);
 #[derive(Clone, Copy)]
 pub struct PnVkbTexFns {
     pub format_properties: PnVkbFn,
+    pub image_format_properties: PnVkbFn,
+    pub sparse_format_properties: PnVkbFn,
     pub create_sampler: PnVkbFn,
     pub create_buffer_view: PnVkbFn,
     pub destroy_buffer_view: PnVkbFn,
@@ -574,6 +614,8 @@ macro_rules! functions {
 
 functions!(
     format_properties: unsafe extern "C" fn(Handle, i32, *mut FormatProperties),
+    image_format_properties: unsafe extern "C" fn(Handle, i32, i32, i32, u32, u32, *mut ImageFormatProperties) -> i32,
+    sparse_format_properties: unsafe extern "C" fn(Handle, i32, i32, u32, u32, i32, *mut u32, *mut c_void),
     create_sampler: Create<SamplerInfo>,
     create_buffer_view: Create<BufferViewInfo>,
     destroy_buffer_view: Destroy,

@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include "pn_engine_config.h"
 #include "pn_gpu_hal.h"
+#include "pn_memory.h"
 #include "pn_pso.h"
 #include "pn_texture.h"
 
@@ -1407,6 +1408,79 @@ typedef struct PnVkbKeptMemory {
 } PnVkbKeptMemory;
 
 /**
+ * What an image asks of the parts of the replay that are C. Each is callable under the cache's lock.
+ */
+typedef struct PnVkbImageHost {
+    /**
+     * The newest fence reserved.
+     */
+    uint64_t (*fence_last)(void);
+    /**
+     * The serial a pool was initialized with, 0 = it is not live; its flags and whether it is a sparse one, unless null.
+     */
+    uint64_t (*pool_live)(const void *pool, uint32_t *flags, int *sparse);
+    /**
+     * The pools finalized so far.
+     */
+    uint64_t (*pools_gone)(void);
+    /**
+     * Whether a movie is decoded into these bytes, and the bytes from one row to the next, 0 = not known.
+     */
+    int (*video)(const void *mem, uint64_t len, uint32_t *stride);
+    /**
+     * Whether these bytes of guest memory lie in one `VkBuffer`; and `at`'s offset in it.
+     */
+    int (*placed)(uint64_t at, uint64_t len, uint64_t *buffer, uint64_t *offset, uint64_t *address);
+    /**
+     * `vkAllocateMemory` and `vkBindImageMemory` for an image: an own run or allocation; the zeroed memory of the images
+     * with this key; the allocation of `whole` bytes the family with this key shares. `fresh`: this call allocated it.
+     */
+    int32_t (*bind_own)(uint64_t image, uint32_t kind, const void*, vka_imem *m);
+    int32_t (*bind_zeroed)(uint64_t image,
+                           uint32_t kind,
+                           const void *needs,
+                           const void *key,
+                           uint32_t key_len,
+                           vka_imem *m,
+                           int *fresh);
+    int32_t (*bind_family)(uint64_t image,
+                           uint32_t kind,
+                           const void *needs,
+                           uint64_t whole,
+                           const void *key,
+                           uint32_t key_len,
+                           vka_imem *m,
+                           int *fresh,
+                           uint64_t *grew);
+    /**
+     * Allocations images hold.
+     */
+    uint64_t (*allocations)(void);
+    /**
+     * So many bytes more are allocated.
+     */
+    void (*grew)(uint64_t bytes);
+    /**
+     * Sparse residency: whether there is any, its address space taken (0 = full) and given back, an image's tiles (null =
+     * make it dense), how many of its levels are bound by tile, and a line about all of it.
+     */
+    int (*sparse_on)(void);
+    int (*sparse_take)(uint64_t bytes);
+    void (*sparse_give)(uint64_t bytes);
+    vks_img *(*sparse_new)(uint64_t image,
+                           uint32_t kind,
+                           uint32_t w,
+                           uint32_t h,
+                           uint32_t levels,
+                           uint32_t layers,
+                           uint32_t tile_w,
+                           uint32_t tile_h,
+                           uint32_t tiled);
+    uint32_t (*sparse_tiled)(const vks_img *tiles);
+    void (*sparse_stats)(char *out, size_t size);
+} PnVkbImageHost;
+
+/**
  * What the textures ask the replay for. No callback may be null; each is callable from any thread.
  */
 typedef struct PnVkbTexHost {
@@ -1524,6 +1598,7 @@ typedef struct PnVkbTexHost {
      * Another pipeline was bound: the draws set all of their state again.
      */
     void (*pipeline_changed)(void);
+    struct PnVkbImageHost images;
 } PnVkbTexHost;
 
 /**
@@ -1538,6 +1613,8 @@ typedef void (*PnVkbFn)(void);
  */
 typedef struct PnVkbTexFns {
     PnVkbFn format_properties;
+    PnVkbFn image_format_properties;
+    PnVkbFn sparse_format_properties;
     PnVkbFn create_sampler;
     PnVkbFn create_buffer_view;
     PnVkbFn destroy_buffer_view;
@@ -1618,6 +1695,24 @@ typedef struct PnVkbTexDevice {
      */
     bool astc_image;
     /**
+     * ASTC 4x4 images can be sampled.
+     */
+    bool astc;
+    /**
+     * `VK_EXT_image_compression_control`.
+     */
+    bool compression_control;
+    /**
+     * Images whose views read raw bits go without lossless compression (`DM_VK_UBWC_RAWVIEW`); images of several sizes at
+     * one address share an allocation (`DM_VK_IMG_FAMILY`).
+     */
+    bool raw_views;
+    bool families;
+    /**
+     * `maxMemoryAllocationCount`.
+     */
+    uint32_t max_allocations;
+    /**
      * The pool's tables can be written after they are bound, and what they can hold.
      */
     bool update_after_bind;
@@ -1697,6 +1792,73 @@ typedef struct PnVkbTexStorage {
      */
     bool (*video)(void *storage);
 } PnVkbTexStorage;
+
+/**
+ * An image to make. Under the cache's lock.
+ */
+typedef struct PnVkbNewImage {
+    /**
+     * The texture: what it is, its storage and its pool.
+     */
+    const PnNvnTexture *t;
+    /**
+     * Its format on this device.
+     */
+    const PnFormatPlan *f;
+    /**
+     * The texture's level its image starts at.
+     */
+    uint32_t base;
+    /**
+     * The live images.
+     */
+    const PnTexLive *live;
+    /**
+     * The live descriptions image families are found by.
+     */
+    const PnMemIfCensus *families;
+    /**
+     * What a side of a render target scaled by `DM_RES_SCALE` is; null: made at the texture's size.
+     */
+    uint32_t (*scaled)(uint32_t side);
+    /**
+     * Its content is zeros and then the GPU's: it may share zeroed memory.
+     */
+    bool zeroed;
+    /**
+     * BCn blocks may be encoded as ASTC for it, and are for this device (`DM_VK_BCN_ASTC`).
+     */
+    bool may_astc;
+    bool bcn_as_astc;
+    /**
+     * Images must not alias memory on this device; colour images above 64 MB may share zeroed memory.
+     */
+    bool no_aliasing;
+    bool zeroed_big_color;
+    /**
+     * The memory type of the game's pools.
+     */
+    uint32_t guest_type;
+    /**
+     * For the log: the cache's bytes and images.
+     */
+    uint64_t cache_bytes;
+    int32_t cache_images;
+} PnVkbNewImage;
+
+/**
+ * What making an image added to the cache.
+ */
+typedef struct PnVkbNewImageBytes {
+    /**
+     * The bytes that are this image's own.
+     */
+    uint64_t own;
+    /**
+     * The bytes allocated for it, counted once for memory it shares.
+     */
+    uint64_t made;
+} PnVkbNewImageBytes;
 
 /**
  * A slot of the pool's sampler table and the `VkSampler` it is to hold.
@@ -2477,6 +2639,34 @@ uint32_t pn_vkb_tex_image_features(int32_t format);
  */
 uint32_t pn_vkb_tex_buffer_features(int32_t format);
 
+extern void *calloc(size_t n, size_t size);
+
+extern void free(void *p);
+
+/**
+ * Makes the image of a texture, from C's heap; null = there is none. `bytes` takes what it added to the cache.
+ *
+ * # Safety
+ *
+ * `a` is what it says, called under the cache's lock; `bytes` has room for the answer.
+ */
+vka_img *pn_vkb_tex_image_new(const struct PnVkbNewImage *a,
+                              struct PnVkbNewImageBytes *bytes);
+
+/**
+ * Whether the texture `t` of format `f` sees its storage through the live image `im`. `learn`: a pair of formats that
+ * keeps them apart is learned, `run`: for this run only.
+ *
+ * # Safety
+ *
+ * `im`, `t` and `f` are what they say; under the cache's lock.
+ */
+bool pn_vkb_tex_shares(const vka_img *im,
+                       const PnNvnTexture *t,
+                       const PnFormatPlan *f,
+                       bool learn,
+                       bool run);
+
 /**
  * Makes the pool's set, once; any thread. Before the first pipeline layout: one made earlier would have the direct set
  * alone, another layout than the same shaders' at a draw of a later run, and the pipelines compiled with it would never be
@@ -2709,7 +2899,7 @@ bool pn_vkb_tex_learn_view(int32_t format,
 
 /**
  * The learned formats an image of `format` and this size takes when it is made now (`any_size`: with image intent), into
- * `out`; how many.
+ * `out`; how many. For the comparison with the C alone (`tests/c_texture`).
  *
  * # Safety
  *

@@ -184,7 +184,7 @@ static void first_use(void) {   // a texture's first use, in a pool and with rul
         .live = below(20) != 0, .sparse = below(12) == 0, .flushed = below(5) == 0, .tracked = below(6) != 0, .video = below(12) == 0, .image_at = below(6) == 0, .image_over = below(6) == 0,
         .overlay = below(10) ? 0 : 1 + (int)below(2), .nvn2 = below(3) == 0, .follow = (int)below(3), .key_dirty = below(4) == 0, .key_flush = below(3) == 0, .sampled = below(3) != 0,
         .copied = below(4) == 0, .zero_log = below(2), .pool_flags = pools[below(10)], .unmapped = below(5) ? 0 : below(16),
-        .tex = {.sparse_plain_track = below(6) != 0, .sparse_plain_all = (int)below(3) - 1, .zerolog_limit = 12}};
+        .tex = {.sparse_plain_track = below(6) != 0, .sparse_plain_all = (int)below(3) - 1, .zerolog_limit = 12, .img_family = asked.tex.img_family}, .dev = asked.dev};
     if (t.pool && asked.sparse) t.pool = &sparse;
     atomic_store(&live.tex_track, below(8) != 0);
     vka_fmt f = {.kind = below(12) ? (uint8_t)below(3) : 3 + (uint8_t)below(3), .bpb = 4, .bw = 1, .bh = 1};
@@ -244,6 +244,109 @@ static void run_folder_left(const char *dir) {   // what the next run would read
     sum = calls;
     remove("vk_view_formats.txt");
     if (chdir("/") || rmdir(dir)) printf("left something in the folder\n");
+}
+static uint64_t kinds[7];
+// Images made and given back: 48 live ones over 40 places in memory, in pools of every kind
+static void gone_image(vka_img *im) {
+    pn_tex_live_del(&g_lv, im);
+    address_space += im->va, g_img_bytes -= im->bytes;
+    free(im);
+}
+static void new_image(void) {
+    static vka_img *made_here[48];
+    static uint64_t serials;
+    static const int targets[] = {1, 1, 1, 1, 1, 4, 4, 0, 3, 2, 8, 8, 9, 10, 10}, plain[] = {0x25, 0x38, 0x3F, 0x40, 0x0B, 0x0A, 0x29, 0x2E, 0x3D, 0x3E, 0x34, 0x35, 0x31, 0x6D};
+    static const uint32_t sides[] = {1, 6, 16, 64, 100, 256, 1000, 1024, 1920, 2048, 4096, 8192},
+                          flags[] = {0, 0, 0, NVN_TEXTURE_FLAGS_IMAGE, NVN_TEXTURE_FLAGS_COMPRESSIBLE, NVN_TEXTURE_FLAGS_COMPRESSIBLE | NVN_TEXTURE_FLAGS_IMAGE, NVN_TEXTURE_FLAGS_LINEAR,
+                                     NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET, NVN_TEXTURE_FLAGS_DISPLAY};
+    tex_t t = {.serial = ++serials};
+    t.d.target = targets[below(15)];
+    t.d.format = below(3) ? plain[below(14)] : below(4) ? 0x41 + (int)below(16) : 0x79 + (int)below(28);
+    t.d.width = sides[below(12)], t.d.height = below(2) ? t.d.width : sides[below(12)];
+    if (t.d.target == 10) t.d.width = below(8) ? 1 + below(300000) : below(2) * 270000000, t.d.height = 1;
+    t.d.depth = t.d.target == 4 ? 1 + below(8) : t.d.target == 3 ? 1 + below(8) : t.d.target == 9 ? 6 * (1 + below(3)) : t.d.target == 2 ? 1 + below(64) : below(2);
+    if (t.d.target == 3) t.d.height = t.d.depth;
+    for (uint32_t s = t.d.width | t.d.height; s; s >>= 1) t.d.levels++;
+    t.d.levels = t.d.target == 10 ? 1 : below(3) ? 1 + below(t.d.levels) : below(3);
+    if (below(12) == 0 && t.d.target == 1) t.d.samples = 4, t.d.levels = 1;
+    t.d.flags = (int)flags[below(9)];
+    uint32_t kind = below(4);   // no pool, a plain one, a sparse one
+    int in_sparse = kind == 1 || kind == 3;
+    asked.live = below(16) != 0 || in_sparse, asked.sparse = in_sparse, asked.video = below(40) == 0 ? 1 + (int)below(2) : 0, asked.stride = below(2) * 512;
+    asked.pool_flags = below(4) ? 0x22 : 0x21;
+    int place_of = in_sparse ? 3 : (int)below(3);
+    t.pool = kind ? POOL(place_of) : NULL;
+    if (in_sparse && below(3)) t.d.flags |= NVN_TEXTURE_FLAGS_SPARSE;
+    if (below(3) == 0 && t.pool) {   // a target of a size that changes
+        t.d = (nvn_texdesc){.target = 1, .format = plain[below(3)], .flags = PN_MEM_IF_NVN_FLAGS, .width = 640 + 64 * below(4), .height = 360 + 36 * below(4), .levels = 1, .depth = 1};
+        asked.pool_flags = 0x24 | PN_MEM_IF_NVN_POOL_CPU_NO_ACCESS;
+    }
+    uint32_t order = below(4) == 0;
+#ifdef NEW
+    nvn_tex_layout(&t.d, order, &t.L);
+#else
+    nvn_gob_switch2 = (int)order;
+    nvn_tex_layout(&t.d, &t.L);
+#endif
+    t.off = (int64_t)below(20) << 20;
+    t.mem = below(16) ? (uint8_t *)(uintptr_t)(0x7000000000 + ((uint64_t)(kind ? place_of : 4) << 32) + (uint64_t)t.off) : NULL;
+    page_seed = rnd();
+    vka_fmt f;
+    if (!vka_fmt_of(t.d.format, &f)) return;
+    if (!g_ifam) g_ifam = pn_mem_if_census_new();
+    if (ifam_on() && ifam_shape(&t)) {
+        PnMemIfDesc dd = {t.serial, (uintptr_t)t.pool, t.off, t.d.format, t.d.width, t.d.height};
+        pn_mem_if_add(g_ifam, &dd);
+        if (t.serial > 60) pn_mem_if_del(g_ifam, t.serial - 60);
+    }
+    for (int i = 0; i < g_nlive; i++) if (g_live[i]->mem == t.mem) {
+        int learn = below(2);
+        t_vl_run = below(4) == 0;
+        put(same_shape(g_live[i], &t, &f, learn));
+    }
+    t_vl_run = 0;
+    uint32_t whole = 9, level = 0;
+    if (t.pool && t.mem) {
+        level = sparse_base(t.pool, t.mem, &t.d, &t.L, &whole);
+        put(level); put(whole);
+        uint32_t lv = below(t.d.levels ? t.d.levels : 1), ly = below(3);
+        uint64_t at, n;
+#ifdef NEW
+        at = pn_tex_level_range(&t.d, &t.L, lv, ly, &n);
+        put(pn_tex_dense_floor(&t.d, &t.L, level, TEX_LIVE_F32(sparse_dense_mb_bits, 128)));
+#else
+        sub_range(&t.d, &t.L, lv, ly, &at, &n);
+        put(dense_floor(&t.d, &t.L, level));
+#endif
+        put64(at); put64(n);
+    }
+    put(sparse_sampled(&t, &f)); put(sparse_gpu(&t, &f));
+    if (!sparse_sampled(&t, &f)) level = below(6) || t.d.levels < 2 ? 0 : 1;
+    address_space = below(3) ? 1ull << 40 : (uint64_t)below(1 << 25) << 1;
+    g_zwant = below(3) == 0 && !(t.d.flags & NVN_TEXTURE_FLAGS_IMAGE);
+    g_rswant = below(20) == 0 && t.d.target == 1, vka_rs_q = 2 + below(7);
+    astc_on = below(8) != 0;
+    if (below(60) == 0) pn_tex_astc_bl_add(t.pool ? (uintptr_t)t.pool ^ below(2) : (uintptr_t)t.mem);
+    if (below(200) == 0) pn_tex_astc_bl_reset();
+    vka_img *im = below(5) ? img_create(&t, &f, level) : img_create_no_astc(&t, &f, level);
+    g_rswant = g_zwant = 0, astc_on = 1;
+    put(im != NULL); put64(address_space); put64(g_img_bytes); put64(g_img_made_n); put64(g_img_made_b);
+    if (!im) { count[9]++; return; }
+    put64(im->serial); put64((uintptr_t)im->mem); put(im->d.flags); put(im->d.stride); put(im->d.format); put64(im->L.size);
+    put64((uintptr_t)im->img); put64((uintptr_t)im->m.dm); put64(im->m.size); put(im->m.z); put(im->m.fam);
+    put(im->f.vk); put(im->f.view); put(im->f.kind); put(im->f.srgb); put(im->f.bpb); put(im->f.bw); put(im->f.bh);
+    put(im->usage); put(im->aspect); put(im->w); put(im->h); put(im->depth); put(im->layers); put(im->levels); put(im->samples); put64(im->bytes);
+    put(im->cflags); put(im->nvf);
+    for (uint32_t i = 0; i < im->nvf; i++) put(im->vf[i]);
+    put(im->fl.any); put(im->fl.alt); put(im->fl.nx);
+    for (int i = 0; i < im->fl.nx; i++) put(im->fl.x[i]);
+    put(im->refs); put(im->inited); put(im->is_video); put64(im->last_frame); put64(im->last_fence); put(im->vpool == t.pool); put(im->pool == t.pool); put64(im->pfin); put64(im->pgen);
+    put(im->base); put(im->bfloor); put64(im->bneed); put(im->dcap); put64((uintptr_t)im->rs); put64(im->va); put(im->rs_tw); put(im->rs_th); put(im->rsc); put(im->astc_transcode); put(im->pool_fit);
+    vka_img **place = &made_here[below(48)];
+    if (*place) gone_image(*place);
+    *place = im;
+    pn_tex_live_add(&g_lv, im, im->mem);
+    kinds[im->rs ? 0 : im->m.z ? 1 : im->m.fam ? 2 : im->astc_transcode ? 3 : im->base ? 4 : t.d.target == 10 ? 5 : 6]++;
 }
 static void passes(void) {
     VkCommandBuffer cb = (VkCommandBuffer)0x40;
@@ -449,6 +552,16 @@ static void device(int round) {
     atomic_store(&live.tbuf_mode, round % 11 == 10 ? 0 : round % 11 == 9 ? 2 : 1);
     atomic_store(&live.samp_log, round % 2);
     atomic_store(&live.debug_flags, round % 4 < 2 ? 1ull << 24 : 0);
+    V.comp_ctl = round % 6 != 3, V.guest_type = round % 5 == 4 ? UINT32_MAX : (uint32_t)round % 3;
+    asked.dev.ubwc_rawview = round % 5 != 2, asked.tex.img_family = round % 7 != 5;
+    no_aliasing = round % 9 == 8, defaults.zshare_big_color = round % 3 == 0;
+    static const float edges[] = {0, 1, 32, 128, 64, -1};
+    atomic_store(&live.zshare, round % 8 != 7);
+    atomic_store(&live.zshare_max_mb_bits, ((union { float f; uint32_t w; }){edges[5 - round % 3]}).w);
+    atomic_store(&live.sparse_res_mb_bits, ((union { float f; uint32_t w; }){edges[round / 3 % 3]}).w);
+    atomic_store(&live.sparse_dense_mb_bits, ((union { float f; uint32_t w; }){edges[round / 2 % 5]}).w);
+    atomic_store(&live.bigimg_mb_bits, ((union { float f; uint32_t w; }){edges[round / 4 % 5]}).w);
+    residency = round % 10 != 9;
     vka_tex_init();
 }
 static double now(void) {
@@ -518,6 +631,7 @@ int main(int argc, char **argv) {
                 if (i % 4 == 2) passes();
                 if (i % 8 == 3) learned();
                 if (i % 2) pools();
+                if (i % 4 == 1) new_image();
             }
             run_pending();
             printf("%d calls %016llx lines %016llx: samplers %llu, buffer views %llu gone %llu, images %llu gone %llu, copies %llu, reads %llu of %llu from images, given back %016llx\n", round, (unsigned long long)sum, (unsigned long long)said,
@@ -534,6 +648,8 @@ int main(int argc, char **argv) {
 #else
         vka_bcn_astc_destroy();
 #endif
+        printf("images: %llu sparse, %llu zeroed, %llu of a family, %llu encoded, %llu without their finest levels, %llu buffers, %llu others, %llu not made\n", (unsigned long long)kinds[0], (unsigned long long)kinds[1],
+               (unsigned long long)kinds[2], (unsigned long long)kinds[3], (unsigned long long)kinds[4], (unsigned long long)kinds[5], (unsigned long long)kinds[6], (unsigned long long)count[9]);
         printf("%llu dispatches, at the end given back %016llx\n", (unsigned long long)count[8], (unsigned long long)gone);
         run_folder_left(dir);
         return 0;

@@ -56,7 +56,7 @@ impl fmt::Display for Hex {
 }
 
 /// `%p`: bionic writes a null pointer as 0x0, glibc (the desktop replay) as (nil).
-pub(super) struct Ptr(pub u64);
+pub(crate) struct Ptr(pub u64);
 
 impl fmt::Display for Ptr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

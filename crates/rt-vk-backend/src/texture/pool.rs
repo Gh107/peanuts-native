@@ -282,7 +282,7 @@ impl Tex {
         Some(span)
     }
 
-    fn say_red(&self, line: &str) {
+    pub(super) fn say_red(&self, line: &str) {
         self.red(&std::sync::atomic::AtomicI32::new(0), 1, || line.to_owned());
     }
 }
