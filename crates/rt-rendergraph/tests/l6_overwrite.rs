@@ -175,6 +175,7 @@ fn submit(rg: *mut PnRenderGraph, w: &World, sub: u64) {
         segment: Some(seg_cb),
         targets: Some(targets_cb),
         bind: Some(bind_cb),
+        program: None,
     };
     let sw = PnRgShadowSwitches {
         pass_keep: true,

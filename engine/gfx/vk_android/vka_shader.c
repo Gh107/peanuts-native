@@ -426,7 +426,7 @@ static prent *pr_find(uint64_t s) {
     for (size_t i = hslot(s, g_prcap);; i = (i + 1) & (g_prcap - 1)) { if (!g_pr[i].serial) return NULL; if (g_pr[i].serial == s) return &g_pr[i]; }
 }
 static void pr_put(uint64_t s, const vka_progsh *ps) {
-    prent *e = pr_find(s); if (e) { e->ps = *ps; return; }
+    pn_pso_facts_changed(); prent *e = pr_find(s); if (e) { e->ps = *ps; return; }
     if (2 * (g_prn + 1) > g_prcap) {
         size_t nc = g_prcap ? 2 * g_prcap : 1024; prent *n = calloc(nc, sizeof *n);
         for (size_t i = 0; i < g_prcap; i++) if (g_pr[i].serial && g_pr[i].serial != ~0ull) { size_t j = hslot(g_pr[i].serial, nc); while (n[j].serial) j = (j + 1) & (nc - 1); n[j] = g_pr[i]; }
@@ -439,7 +439,7 @@ static void pr_put(uint64_t s, const vka_progsh *ps) {
 void vka_prog_put(uint64_t serial, const vka_progsh *ps) { pthread_mutex_lock(&g_mu); pr_put(serial, ps); pthread_mutex_unlock(&g_mu); }
 void gpb_prog_release(prog_t *p) {
     if (!p || !p->serial) return;
-    pthread_mutex_lock(&g_mu); prent *e = pr_find(p->serial); if (e) { e->serial = ~0ull; memset(&e->ps, 0, sizeof e->ps); } pthread_mutex_unlock(&g_mu);   // a tombstone
+    pthread_mutex_lock(&g_mu); prent *e = pr_find(p->serial); if (e) { e->serial = ~0ull; memset(&e->ps, 0, sizeof e->ps); } pn_pso_facts_changed(); pthread_mutex_unlock(&g_mu);   // a tombstone
 }
 // the program's shader parts are made in the background from now (vka_pso.c pf_main), not at its first draw. On the game's thread only the stage keys
 // are copied (made at nvnProgramSetShaders, prog_key); the shaders are resolved on the prefetch thread (vka_shaders_by_keys)

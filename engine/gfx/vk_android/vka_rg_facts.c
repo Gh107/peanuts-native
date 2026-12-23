@@ -1,7 +1,7 @@
 // PEANUTS: the render graph's plan next to the replay (DM_VK_RG_SHADOW, live, default 0; DM_VK_RG_RULES, the rules it applies). At a submission's first run the
 // render graph (crates/rt-rendergraph) lowers its records for B3 and L7. L2 and comparison need the pass plan. The replay reports each pass end's record and cause
 // (vka_draw.c vka_rp_end_why), and at the final commit the two are compared per cause (pn_rg_shadow_*). Only the rules change what the replay records. The render
-// graph reads the replay through three callbacks, all lookups that make and load nothing: a command segment's bytes, a render-target record's attachments
+// graph reads the replay through four callbacks, all lookups that make and load nothing: a command segment's bytes, a render-target record's attachments
 // (vka_tex_rt_extent; a view format with no Vulkan format is logged once by vka_fmt_of, as the pass would) and a program bind's facts (vka_prog_shaders_peek,
 // vka_tf_noted). With both switches off the replay makes no call into the render graph and takes no lock for it: vka_rg_rec is one pointer test per record. The
 // replay thread alone calls in here (the render graph refuses other threads). A build without its library (PN_HAS_RT_RENDERGRAPH unset) plans nothing.
@@ -77,6 +77,8 @@ static void targets_cb(void *ctx, const void *rec, PnRgTargets *out) {
         if (i == n && kind >= 3) { out->depth_aspect = kind == 3 || kind == 5; out->stencil_aspect = kind == 4 || kind == 5; }
     }
 }
+// A program's serial (0: it has none), and the count its facts hold for: the render graph asks bind_cb again when it moved
+static uint64_t prog_cb(void *ctx, uint64_t prog, uint64_t *stamp) { (void)ctx; *stamp = pn_pso_facts_stamp(); return prog ? ((const prog_t *)(uintptr_t)prog)->serial : 0; }
 // A BindProgram for NVN stages: the stages it binds as vka_draw.c vka_state_op does, and the program's facts when its shaders were resolved before
 static uint32_t bind_cb(void *ctx, uint64_t prog, uint32_t stages, PnRgProgramFacts *out) {
     (void)ctx;
@@ -86,9 +88,7 @@ static uint32_t bind_cb(void *ctx, uint64_t prog, uint32_t stages, PnRgProgramFa
     vka_progsh ps = {0}; int known = p->serial && vka_prog_shaders_peek(p, &ps) && !(ps.bad & VKA_BAD_MISSING);
     if (m & 1) m = pn_rg_bindprog_mask(m, 1, known, known && (ps.sh[0] || (ps.bad & 1)), known && (ps.sh[6] || ps.sh[7] || (ps.bad & 0xc0)));
     else m &= ~PN_RG_BINDPROG_COMPUTE;
-    out->key = p->serial;
-    out->bound = true;
-    out->known = known;
+    *out = (PnRgProgramFacts){.key = p->serial, .bound = true, .known = known};
     if (!known) return m;
     const vka_shader *fs = ps.sh[1];   // the pixel shader's facts (crates/rt-pso, scanned when its base module was made) and its colour output locations
     PnPsoFsFacts ff;
@@ -121,7 +121,7 @@ int vka_rg_begin(uint64_t queue, uint64_t sub, const uint64_t *h, uint32_t n, vo
     }
     PnRgShadowSwitches sw;
     if (!vka_rg_switches(&sw)) return 0;   // (no command buffer: the replay opens no pass in this submission)
-    PnRgShadowHooks k = {.ctx = twins, .segment = seg_cb, .targets = targets_cb, .bind = bind_cb};
+    PnRgShadowHooks k = {.ctx = twins, .segment = seg_cb, .targets = targets_cb, .bind = bind_cb, .program = prog_cb};
     pn_rg_shadow_submit(g_rg, queue, sub, h, n, &k, &sw);   // (one it could not plan is counted failed there; its ends and done are absorbed)
     return 1;
 }

@@ -274,6 +274,7 @@ fn submit_world(rg: *mut PnRenderGraph, w: &World) {
         segment: Some(seg_cb),
         targets: Some(targets_cb),
         bind: Some(bind_cb),
+        program: None,
     };
     let s = switches();
     let handles = [SEG_ADDR];

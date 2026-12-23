@@ -1019,6 +1019,18 @@ int32_t pn_pso_dual_src(const uint32_t *w,
                         size_t errn);
 
 /**
+ * C ABI: a program was resolved or released, or whether its vertex shader captures (`vka_tf.c`)
+ * may have changed. Called after the change, or with the lock held that a reader of it takes.
+ */
+void pn_pso_facts_changed(void);
+
+/**
+ * C ABI: a count that moves with every such change: a program's facts read after it was hold as
+ * long as it stays.
+ */
+uint64_t pn_pso_facts_stamp(void);
+
+/**
  * C ABI: scans the pixel shader module `w` for shader `key` and keeps its facts; the same words under a key already
  * kept are not read again, other words replace them (words that are not a module are left alone).
  *

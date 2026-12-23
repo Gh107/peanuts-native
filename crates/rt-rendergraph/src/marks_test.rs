@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The replay gets the same answers from a graph that gathers only what its rules read as from one that gathers and compares
-// everything (`lower::Gather`): random submissions of two queues, every record asked about.
+// The replay gets the same answers from a graph that gathers only what its rules read (`lower::Gather`) and remembers the
+// programs bound (`program_memo`) as from one that gathers and compares everything and asks for every bind: random submissions of two queues, every record asked about.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 
@@ -61,8 +62,26 @@ unsafe extern "C" fn targets(_: *mut c_void, rt: *const c_void, out: *mut PnRgTa
     out.stencil_aspect = rt.depth & 1 != 0;
 }
 
-/// A program's facts are the bits of its address.
+thread_local! {
+    /// The stamp `program` gives, and the binds asked for.
+    static STAMP: Cell<u64> = const { Cell::new(1) };
+    static ASKED: Cell<u32> = const { Cell::new(0) };
+}
+
+unsafe extern "C" fn program(_: *mut c_void, p: u64, stamp: *mut u64) -> u64 {
+    // SAFETY: the hook contract.
+    unsafe { *stamp = STAMP.get() };
+    if p & 1 != 0 { 0 } else { p }
+}
+
+/// A program's facts are the bits of its address, and of the stamp.
 unsafe extern "C" fn bind(_: *mut c_void, p: u64, stages: u32, out: *mut PnRgProgramFacts) -> u32 {
+    ASKED.set(ASKED.get() + 1);
+    let p = if p == 0 {
+        0
+    } else {
+        p ^ (STAMP.get() / 2 % 4) << 9
+    };
     let bit = |i: u32| p >> i & 1 != 0;
     // SAFETY: the hook contract.
     unsafe {
@@ -270,12 +289,13 @@ fn graph(rules: u32) -> *mut PnRenderGraph {
     rg
 }
 
-fn submit(rg: *mut PnRenderGraph, queue: u64, sub: u64, segs: &Segments) {
+fn submit(rg: *mut PnRenderGraph, queue: u64, sub: u64, segs: &Segments, serials: bool) {
     let hooks = PnRgShadowHooks {
         ctx: std::ptr::from_ref(segs).cast_mut().cast(),
         segment: Some(segment),
         targets: Some(targets),
         bind: Some(bind),
+        program: serials.then_some(program as _),
     };
     let s = PnRgShadowSwitches {
         chunk_draws: 150,
@@ -319,12 +339,18 @@ fn gathering_less_answers_the_same() {
     ] {
         let mut r = Rand(0x9E37_79B9_7F4A_7C15);
         let (all, less) = (graph(rules), graph(rules | marks));
+        let mut asked = (0, 0);
         let mut seen: HashMap<String, u32> = HashMap::new();
         for sub in 1..=600u64 {
             let queue = r.n(2);
             let (segs, n, conds) = submission(&mut r);
-            submit(all, queue, sub, &segs);
-            submit(less, queue, sub, &segs);
+            // a program's facts change now and then
+            STAMP.set(1 + sub / 7);
+            ASKED.set(0);
+            submit(all, queue, sub, &segs, false);
+            asked.0 += ASKED.replace(0);
+            submit(less, queue, sub, &segs, true);
+            asked.1 += ASKED.get();
             for at in 0..=n {
                 let mut a = answers(all, sub, at);
                 if rules & PN_RG_RULE_L6_OVERWRITE == 0 {
@@ -349,6 +375,7 @@ fn gathering_less_answers_the_same() {
                 }
             }
         }
+        assert!(asked.1 < asked.0 * 4 / 5, "binds asked for: {asked:?}");
         // the submissions reach every rule's answers
         let some = |what: &str| seen.keys().any(|a| a.contains(what));
         assert!(some("true ") && some("false "), "rule B3");

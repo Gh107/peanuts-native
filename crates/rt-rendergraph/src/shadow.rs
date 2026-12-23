@@ -31,6 +31,7 @@ use crate::lower::{
     QueueState, UNCERTAIN_DROPPED, UNCERTAIN_NAMES, UNCERTAIN_RENDER_COND, lower_into,
 };
 use crate::plan::{AttId, EndBarrier, L6Mark, PlanOp, RtSet, SkeletonConfig, SkeletonPlan};
+use crate::program_memo::ProgramMemo;
 
 /// Cause codes are below this (`PN_RG_END_*`); larger ones count as `other`.
 pub const PN_RG_CAUSES: usize = 32;
@@ -110,7 +111,7 @@ pub struct PnRgProgramFacts {
     pub img_read_free: bool,
 }
 
-/// Callbacks into the replay, used only during `pn_rg_shadow_submit`. All three are required.
+/// Callbacks into the replay, used only during `pn_rg_shadow_submit`. All but `program` are required.
 /// A callback must not call a `pn_rg_*` function that takes a render graph.
 #[repr(C)]
 #[derive(Copy, Clone, Debug)]
@@ -124,6 +125,10 @@ pub struct PnRgShadowHooks {
     pub targets: Option<unsafe extern "C" fn(*mut c_void, *const c_void, *mut PnRgTargets)>,
     /// A program bind for NVN `stages`: returns the stages it really binds and fills the facts.
     pub bind: Option<unsafe extern "C" fn(*mut c_void, u64, u32, *mut PnRgProgramFacts) -> u32>,
+    /// ABI 1.19: a program's serial, which no other program ever has (0: none), and a stamp: while
+    /// it stays, `bind` would say the same of that serial for the same stages again, so it is not
+    /// asked. Null: `bind` is asked every time.
+    pub program: Option<unsafe extern "C" fn(*mut c_void, u64, *mut u64) -> u64>,
 }
 
 /// The replay's switches for this submission, as it reads them (live values).
@@ -260,6 +265,7 @@ pub(crate) struct ShadowState {
     marks_only: bool,
     /// `PN_RG_RULE_L6_OVERWRITE` is among the rules.
     l6: bool,
+    programs: ProgramMemo,
     /// The memory of the last submission lowered, for the next one.
     spare: Lowered,
     /// `PN_RG_RULE_L2_CLEAR` is among the rules: submissions with a clear need a full plan.
@@ -370,12 +376,13 @@ impl From<&PnRgTargets> for RtSet {
     }
 }
 
-/// The three callbacks, checked present.
+/// The callbacks, those required checked present.
 struct Hooks {
     ctx: *mut c_void,
     segment: unsafe extern "C" fn(*mut c_void, u64, *mut usize) -> *const u8,
     targets: unsafe extern "C" fn(*mut c_void, *const c_void, *mut PnRgTargets),
     bind: unsafe extern "C" fn(*mut c_void, u64, u32, *mut PnRgProgramFacts) -> u32,
+    program: Option<unsafe extern "C" fn(*mut c_void, u64, *mut u64) -> u64>,
 }
 
 impl Hooks {
@@ -385,11 +392,12 @@ impl Hooks {
             segment: h.segment?,
             targets: h.targets?,
             bind: h.bind?,
+            program: h.program,
         })
     }
 }
 
-struct HookFacts<'h>(&'h Hooks, MdiGpu, bool);
+struct HookFacts<'h>(&'h Hooks, MdiGpu, bool, &'h mut ProgramMemo);
 
 impl Facts for HookFacts<'_> {
     fn serial_keep(&self) -> bool {
@@ -423,9 +431,19 @@ impl Facts for HookFacts<'_> {
     }
 
     fn bind(&mut self, prog: u64, stages: u32) -> (u32, Option<ProgramFacts>) {
+        let mut stamp = 0u64;
+        // SAFETY: the hook contract: `stamp` is a valid u64.
+        let serial = (self.0.program).map_or(0, |f| unsafe { f(self.0.ctx, prog, &mut stamp) });
+        let ask = || self.0.program_facts(prog, stages);
+        self.3.bind(serial, stages, stamp, ask)
+    }
+}
+
+impl Hooks {
+    fn program_facts(&self, prog: u64, stages: u32) -> (u32, Option<ProgramFacts>) {
         let mut out = PnRgProgramFacts::default();
         // SAFETY: the hook contract: `out` is a valid PnRgProgramFacts.
-        let mask = unsafe { (self.0.bind)(self.0.ctx, prog, stages, &mut out) };
+        let mask = unsafe { (self.bind)(self.ctx, prog, stages, &mut out) };
         let facts = out.bound.then_some(ProgramFacts {
             key: out.key,
             writing_stages: out.writing_stages,
@@ -752,7 +770,7 @@ impl ShadowState {
             plan,
             l6: plan || self.l6,
         };
-        let mut facts = HookFacts(hooks, mdi, self.serial_keep);
+        let mut facts = HookFacts(hooks, mdi, self.serial_keep, &mut self.programs);
         let mut lowered = std::mem::take(&mut self.spare);
         let walked = lower_into(
             // SAFETY: the caller's contract; nothing keeps a record after the walk.
@@ -1620,6 +1638,7 @@ mod tests {
             segment: Some(seg_cb),
             targets: Some(targets_cb),
             bind: Some(bind_cb),
+            program: None,
         }
     }
 
@@ -2296,6 +2315,7 @@ mod tests {
             segment: Some(seg_cb),
             targets: Some(aliased_targets_cb),
             bind: Some(bind_cb),
+            program: None,
         };
         let s = switches();
         let handles = [0x1000u64];
@@ -2849,6 +2869,7 @@ mod tests {
             segment: Some(seg_cb),
             targets: Some(targets_cb),
             bind: Some(tf_bind_cb),
+            program: None,
         };
         let sw = switches();
         assert_eq!(
@@ -3025,6 +3046,7 @@ mod tests {
                     segment: Some(seg_cb),
                     targets: Some(l8_targets_cb),
                     bind: Some(l8_bind_cb),
+                    program: None,
                 };
                 let mut s = switches();
                 s.chunk_pass_draws = chunk_pass;
@@ -3275,6 +3297,7 @@ mod tests {
                 segment: Some(seg_cb),
                 targets: Some(l8_targets_cb),
                 bind: Some(l8_bind_cb),
+                program: None,
             };
             let s = switches();
             let handles = [0x1000u64];

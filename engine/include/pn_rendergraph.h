@@ -9,7 +9,7 @@
 
 #define PN_RG_ABI_MAJOR 1
 
-#define PN_RG_ABI_MINOR 18
+#define PN_RG_ABI_MINOR 19
 
 /**
  * Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
@@ -1054,7 +1054,7 @@ typedef struct PnRgTargets {
 } PnRgTargets;
 
 /**
- * Callbacks into the replay, used only during `pn_rg_shadow_submit`. All three are required.
+ * Callbacks into the replay, used only during `pn_rg_shadow_submit`. All but `program` are required.
  * A callback must not call a `pn_rg_*` function that takes a render graph.
  */
 typedef struct PnRgShadowHooks {
@@ -1073,6 +1073,12 @@ typedef struct PnRgShadowHooks {
      * A program bind for NVN `stages`: returns the stages it really binds and fills the facts.
      */
     uint32_t (*bind)(void*, uint64_t, uint32_t, struct PnRgProgramFacts*);
+    /**
+     * ABI 1.19: a program's serial, which no other program ever has (0: none), and a stamp: while
+     * it stays, `bind` would say the same of that serial for the same stages again, so it is not
+     * asked. Null: `bind` is asked every time.
+     */
+    uint64_t (*program)(void*, uint64_t, uint64_t*);
 } PnRgShadowHooks;
 
 /**
