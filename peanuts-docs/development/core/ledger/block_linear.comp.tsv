@@ -1,3 +1,3 @@
 line	ref	note	disposition	proof	phase	function
-1	note	Pack a tightly laid-out Vulkan image readback into NVN's 2D block-linear storage.	open		intake	
+-	note	Pack a tightly laid-out Vulkan image readback into NVN's 2D block-linear storage.	obsolete	moved with the shader to crates/rt-texture/shaders/block_linear.comp	intake	
 -	PEANUTS	PEANUTS: Pack a tightly laid-out Vulkan image readback into NVN's 2D block-linear storage.	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		

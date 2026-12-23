@@ -239,23 +239,6 @@ void vka_qtrace_dump(void);
 void vka_after(uint64_t fence, void (*fn)(void *), void *arg);   // deferred destruction: fn(arg) once fence is done
 void vka_after_drain(void);                                      // drain ready g_after entries outside g_fmu (vka_dev.c)
 int vka_hal_bcn_astc(void);                                      // HAL decision for GPU BCn -> ASTC 4x4 transcoding (vka_hal.c)
-int vka_bcn_astc_init(void);                                     // GPU BCn -> ASTC 4x4 transcoder (vka_bcn_fallback.c)
-void vka_bcn_astc_destroy(void);
-void vka_bcn_astc_prewarm_async(void);
-int vka_bcn_astc_dispatch(
-    VkCommandBuffer cb,
-    int nvn_format,
-    VkBuffer src_buf,
-    VkDeviceSize src_off,
-    VkDeviceSize src_size,
-    VkBuffer dst_buf,
-    VkDeviceSize dst_off,
-    VkImageView dst_img_view,
-    uint32_t width,
-    uint32_t height,
-    uint32_t row_blocks,
-    uint32_t layer,
-    int emit_barrier);
 uint64_t vka_retire_fence(void);   // (vka_exec.c) the fence to retire an object at while the replay records: the recording submission's (rt-rendergraph)
 
 // Host-visible scratch memory for one submission (uploads, deswizzled texels, readbacks); valid until the submission's fence

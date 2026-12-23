@@ -602,10 +602,7 @@ fn bcn_astc_skip_histograms_and_ffi() {
 
 #[test]
 fn bcn_astc_format_bpb_and_dispatch_plan() {
-    use rt_texture::{
-        PnAstcDispatchIn, PnAstcDispatchPlan, bcn_astc_format_bpb, plan_astc_dispatch,
-        pn_tex_astc_dispatch_plan,
-    };
+    use rt_texture::{PnAstcDispatchIn, bcn_astc_format_bpb, plan_astc_dispatch};
 
     for fmt in [0x41, 0x42, 0x45, 0x46, 0x49] {
         assert_eq!(bcn_astc_format_bpb(fmt), 8);
@@ -724,14 +721,6 @@ fn bcn_astc_format_bpb_and_dispatch_plan() {
     for case in bad_cases {
         assert_eq!(plan_astc_dispatch(&case), None, "expected reject: {case:?}");
     }
-
-    // C ABI round-trip and null guards.
-    let mut out = PnAstcDispatchPlan::default();
-    assert!(unsafe { pn_tex_astc_dispatch_plan(&in_a, &mut out) });
-    assert_eq!(out, plan_a);
-    assert!(!unsafe { pn_tex_astc_dispatch_plan(core::ptr::null(), &mut out) });
-    assert_eq!(out, PnAstcDispatchPlan::default());
-    assert!(!unsafe { pn_tex_astc_dispatch_plan(&in_a, core::ptr::null_mut()) });
 }
 
 #[test]

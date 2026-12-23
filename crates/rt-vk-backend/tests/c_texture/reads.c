@@ -8,6 +8,13 @@ struct vka_img {
     int samples, gpu_owned, rsc;
     uint32_t base, levels, layers;
     VkImageAspectFlags aspect;
+    const uint8_t *mem;
+    nvn_texlayout L;
+    uint64_t serial, pgen;
+    const void *pool;
+    vka_img *par;
+    uint32_t w, h;
+    int track, tf, tf_key, astc_transcode;
 };
 static vka_img image;
 static int has_image, held;

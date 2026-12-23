@@ -8,9 +8,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use crate::astc_spv;
 use crate::astc_state::{self, PnAstcDemotePlanIn, PnAstcDemotePreserve};
-use crate::format::{self, PnAstcDispatchIn, PnAstcDispatchPlan};
+use crate::format;
 use crate::gpu_writes::{GwKind, PnGwEntryView, PnGwReadCb, PnTexGw};
 use crate::hot_tbuf::{self, HotScanOutcome, HotTbufTracker};
 use crate::pool;
@@ -130,66 +129,6 @@ pub unsafe extern "C" fn pn_tex_bcn_astc_hist_fmt(buf: *mut c_char, cap: usize) 
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_tex_bcn_astc_hist_reset() {
     format::bcn_astc_skip_hist_reset();
-}
-
-/// Returns a pointer to the validated Vulkan 1.1 SPIR-V words for the GPU
-/// BCn to ASTC 4x4 transcoder (`variant`: 0 = Path A storage buffer `uvec4`,
-/// 1 = Path B `rgba32ui` storage `uimage2D`). Returns null and writes 0 to
-/// `*out_words` for invalid variants or on a panic.
-///
-/// # Safety
-/// `out_words` is null or a valid writable pointer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_astc_spv(variant: u32, out_words: *mut usize) -> *const u32 {
-    let res = catch_unwind(AssertUnwindSafe(|| match variant {
-        0 => Some(astc_spv::ASTC_PATH_A_SPV),
-        1 => Some(astc_spv::ASTC_PATH_B_SPV),
-        _ => None,
-    }))
-    .ok()
-    .flatten();
-    match res {
-        Some(words) => {
-            if let Some(o) = unsafe { out_words.as_mut() } {
-                *o = words.len();
-            }
-            words.as_ptr()
-        }
-        None => {
-            if let Some(o) = unsafe { out_words.as_mut() } {
-                *o = 0;
-            }
-            core::ptr::null()
-        }
-    }
-}
-
-/// Validates and plans a GPU BCn-to-ASTC 4x4 compute dispatch (`format::plan_astc_dispatch`).
-/// Returns `false` and zeroes `*out` on invalid input, null pointers, or a panic.
-///
-/// # Safety
-/// `input` and `out` are null or valid, aligned pointers for the duration of the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_astc_dispatch_plan(
-    input: *const PnAstcDispatchIn,
-    out: *mut PnAstcDispatchPlan,
-) -> bool {
-    // SAFETY: caller passes null or a valid writable pointer.
-    let Some(out) = (unsafe { out.as_mut() }) else {
-        return false;
-    };
-    *out = PnAstcDispatchPlan::default();
-    // SAFETY: caller passes null or a valid readable pointer.
-    let Some(input) = (unsafe { input.as_ref() }) else {
-        return false;
-    };
-    match catch_unwind(AssertUnwindSafe(|| format::plan_astc_dispatch(input))) {
-        Ok(Some(plan)) => {
-            *out = plan;
-            true
-        }
-        _ => false,
-    }
 }
 
 /// Composes a guest `VkComponentSwizzle` mapping over the canonical ASTC-transcoded layout for

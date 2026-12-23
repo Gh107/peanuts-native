@@ -2,7 +2,6 @@ line	ref	note	disposition	proof	phase	function
 34	PEANUTS	PEANUTS(upstream-candidate): the present's pin only on a serial miss (engine/host/tests/t_android_presentpin.c)	open			
 35	PEANUTS	PEANUTS: which GPU writes keep a texel buffer from being read through the CPU's copy	open			
 37	PEANUTS	PEANUTS: profile sparse_plain_all, on by default (first_mode, mirror_mip_storage, vka_tex_mirror_mip)	open			
-39	PEANUTS	PEANUTS: the block-linear write-back shader (block_linear.comp)	open			
 161	PEANUTS	PEANUTS: stage-scoped barriers recorded (vka_exec.c replay statistics)	open			
 162	driver	DM_VK_XP_TS=mask (experiment, live): a bottom-of-pipe timestamp (Turnip: a wait for idle) at chosen sites, to find which one the Turnip LRZ hang needs (peanuts-docs/reference/rendering.md "Turnip hangs in the first 3D frame of a cold run"): 1 after a pass end's barrier, 2 at an upload batch's end, 4 before a depth pass begins, 8 after every other full barrier	open			vka_xp_ts
 188	#505	PEANUTS begin: stage-scoped memory barrier (avoids ALL_COMMANDS -> ALL_COMMANDS drain when src/dst are narrower) DM_VK_BAR_SCOPED=0 (live): the full barrier instead, at every site (the pass end, clears outside a pass, the dispatch settle, inline uniform copies, transform feedback copies), as before #505/#562; the two sites that had no barrier before (the copies' first barrier, transform feedback's) get a full one too	open			vka_bar_scoped
@@ -384,4 +383,5 @@ line	ref	note	disposition	proof	phase	function
 -	PEANUTS	PEANUTS: g_first_copy_src	test	crates/rt-vk-backend/tests/c_texture (the C before the move and the Rust make the same calls and lines)		first_mode
 -	PEANUTS	PEANUTS: vka_tex_get for a copy source (g_first_copy_src: storage_mode's tex_dirty_upload tracking)	obsolete	reworded where it stands: names first_mode		vka_tex_get_src
 -	PEANUTS	(a texture ID in the sampled table: a first use here is a sample, storage_sampled_content) // PEANUTS(upstream-candidate)	obsolete	reworded where it stands: names first_mode		write_tex
+-	PEANUTS	PEANUTS: the block-linear write-back shader (block_linear.comp)	test	crates/rt-vk-backend/tests/c_texture (the C before the move and the Rust make the same calls and lines)		
 -	PEANUTS	PEANUTS	obsolete	label without a text		

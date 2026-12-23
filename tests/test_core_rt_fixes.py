@@ -465,29 +465,22 @@ class CoreRtStructuralTests(unittest.TestCase):
         self.assertIn("aux_sub_reset(k);", m_sub.group(0))
         self.assertIn("vka_aux_desc_alloc(g_dcp_dsl)", exec_c)
 
-        # vka_tex.c: tiled_wb_pipeline, wb_bind_descs, tiled_wb_record, vka_tex_b2t_mirror, img_written_core
-        m_twp = re.search(r"static int tiled_wb_pipeline\(void\) \{.*?\n\}", tex_c, re.DOTALL)
-        self.assertIsNotNone(m_twp)
-        self.assertIn("V.push_desc ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0", m_twp.group(0))
-
-        m_twr = re.search(r"static uint32_t tiled_wb_record\(VkCommandBuffer cb,.*?\n\}", tex_c, re.DOTALL)
-        self.assertIsNotNone(m_twr)
-        twr = m_twr.group(0)
-        m_wb = re.search(r"static int wb_bind_descs\(.*?\n\}", tex_c, re.DOTALL)
-        self.assertIsNotNone(m_wb)
-        wb = m_wb.group(0)
-        self.assertIn("if (!V.push_desc && !(dset = vka_aux_desc_alloc(g_tiled_wb_dsl))) return 0;", wb)
-        self.assertIn("vk.vkUpdateDescriptorSets(V.dev, 2, w, 0, NULL);", wb)
-        self.assertIn("vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_layout, 0, 1, &dset, 0, NULL);", wb)
-        self.assertIn("wb_bind_descs(cb, staging.buf, staging.off, out.staging_size, (VkBuffer)(uintptr_t)gp_p[gi].dst_buf, gp_p[gi].bind_base, gp_p[gi].bind_size)", twr)
-        self.assertIn("vka_dyn_invalidate();", twr)
+        # the textures' own passes push their descriptors or, without the extension, take a set of the submission
+        tex_rs = ROOT / "crates/rt-vk-backend/src/texture"
+        compute = (tex_rs / "compute.rs").read_text(encoding="utf-8")
+        self.assertIn("if self.push.is_some() { SET_LAYOUT_PUSH } else { 0 }", " ".join(compute.split()))
+        self.assertIn("(self.host.descriptor_set)(k.set_layout)", compute)
+        self.assertIn("(self.vk.update_sets)(", compute)
+        self.assertIn("(self.vk.cmd_bind_sets)(", compute)
+        tiled = (tex_rs / "tiled_wb.rs").read_text(encoding="utf-8")
+        self.assertEqual(tiled.count("(t.host.pipeline_changed)()"), 2)
+        self.assertIn(".pipeline_changed = vka_dyn_invalidate,", tex_c)
 
         m_b2t = re.search(r"int vka_tex_b2t_mirror\(.*?\n\}", tex_c, re.DOTALL)
         self.assertIsNotNone(m_b2t)
         b2t = m_b2t.group(0)
         self.assertNotIn('B2T_SKIP("no push descriptors")', b2t)
-        self.assertIn("wb_bind_descs(cb, sbuf, plan.src_base, plan.src_bytes, g.dst, plan.dst_base, plan.dst_bytes)", b2t)
-        self.assertIn("vka_dyn_invalidate();", b2t)
+        self.assertIn("if (!pn_vkb_tiled_wb_copy(cb, &c)) return 0;", b2t)
 
         m_iwc = re.search(r"static void img_written_core\(.*?\n\}", tex_c, re.DOTALL)
         self.assertIsNotNone(m_iwc)

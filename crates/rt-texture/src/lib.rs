@@ -36,6 +36,8 @@
 pub mod astc_spv;
 pub mod astc_state;
 pub mod bcn;
+/// cbindgen:ignore
+pub mod block_linear_spv;
 pub mod content;
 pub mod deswizzle;
 pub mod edge_hash;

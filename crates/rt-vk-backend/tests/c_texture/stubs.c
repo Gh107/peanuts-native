@@ -48,6 +48,7 @@ static void log_line(char kind, const char *format, ...) {
     va_start(a, format);
     vsnprintf(text, sizeof text, format, a);
     va_end(a);
+    if (strstr(text, "transcoder ready")) *strrchr(text, ',') = 0;   // (how long it took)
     uint64_t calls = sum;
     sum = said;
     put(kind);
@@ -131,9 +132,9 @@ ELSEWHERE int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *fo
 ELSEWHERE int vka_tex_id_is_buffer(int id) { return id > 0 && id < TEXTURES && textures[id].addr; }
 
 // Vulkan: each call is its number and its arguments; now and then one fails
-static struct { VkPhysicalDevice pd; VkDevice dev; VkPhysicalDeviceProperties props; int minmax; uint32_t qf; VkQueue q; pthread_mutex_t qmu; } V = {
+static struct { VkPhysicalDevice pd; VkDevice dev; VkPhysicalDeviceProperties props; int minmax, push_desc, astc_4x4, astc_block_texel; VkDeviceSize sb_align; uint32_t qf; VkQueue q; pthread_mutex_t qmu; } V = {
     (VkPhysicalDevice)0x10, (VkDevice)0x20, .qf = 3, .q = (VkQueue)0x50, .qmu = PTHREAD_MUTEX_INITIALIZER};
-static uint64_t ncalls, handles = 0x100, count[8];
+static uint64_t ncalls, handles = 0x100, count[9];
 static uint32_t fail_every;
 static int steady;   // every memory type will do
 static VkDescriptorSet g_set = (VkDescriptorSet)0x30;
@@ -277,6 +278,63 @@ static void cmd_copy_image_to_buffer(VkCommandBuffer cb, VkImage i, VkImageLayou
         put(c->imageExtent.width); put(c->imageExtent.height); put(c->imageExtent.depth);
     }
 }
+// Compute: what is bound counts where it is used, at the dispatch, not in which order it was bound
+static struct { VkPipeline pipe; VkDescriptorSet set; uint32_t words[32]; } bound;
+static VkResult create_set_layout(VkDevice d, const VkDescriptorSetLayoutCreateInfo *i, const VkAllocationCallbacks *a, VkDescriptorSetLayout *o) {
+    put(70);
+    put(i->sType); next_list(i->pNext); put(i->flags); put(i->bindingCount);
+    for (uint32_t k = 0; k < i->bindingCount; k++) {
+        const VkDescriptorSetLayoutBinding *b = i->pBindings + k;
+        put(b->binding); put(b->descriptorType); put(b->descriptorCount); put(b->stageFlags); put64((uintptr_t)b->pImmutableSamplers);
+    }
+    return made((uint64_t *)o, VK_ERROR_OUT_OF_HOST_MEMORY);
+}
+static VkResult create_pipeline_layout(VkDevice d, const VkPipelineLayoutCreateInfo *i, const VkAllocationCallbacks *a, VkPipelineLayout *o) {
+    put(71);
+    put(i->sType); next_list(i->pNext); put(i->flags); put(i->setLayoutCount); put64((uintptr_t)*i->pSetLayouts); put(i->pushConstantRangeCount);
+    put(i->pPushConstantRanges->stageFlags); put(i->pPushConstantRanges->offset); put(i->pPushConstantRanges->size);
+    return made((uint64_t *)o, VK_ERROR_OUT_OF_HOST_MEMORY);
+}
+static VkResult create_shader_module(VkDevice d, const VkShaderModuleCreateInfo *i, const VkAllocationCallbacks *a, VkShaderModule *o) {
+    put(72);
+    put(i->sType); next_list(i->pNext); put(i->flags); put64(i->codeSize);
+    for (size_t k = 0; k < i->codeSize / 4; k++) put(i->pCode[k]);
+    return made((uint64_t *)o, VK_ERROR_OUT_OF_HOST_MEMORY);
+}
+static VkResult create_compute_pipelines(VkDevice d, VkPipelineCache c, uint32_t n, const VkComputePipelineCreateInfo *i, const VkAllocationCallbacks *a, VkPipeline *o) {
+    put(73);
+    put(n); put(i->sType); next_list(i->pNext); put(i->flags); put(i->stage.sType); next_list(i->stage.pNext); put(i->stage.flags); put(i->stage.stage); put64((uintptr_t)i->stage.module);
+    put_text(i->stage.pName); put64((uintptr_t)i->stage.pSpecializationInfo); put64((uintptr_t)i->layout); put64((uintptr_t)i->basePipelineHandle);
+    return made((uint64_t *)o, VK_ERROR_OUT_OF_HOST_MEMORY);
+}
+static void destroy_set_layout(VkDevice d, VkDescriptorSetLayout v, const VkAllocationCallbacks *a) { gone += mix((uintptr_t)v); }
+static void destroy_pipeline_layout(VkDevice d, VkPipelineLayout v, const VkAllocationCallbacks *a) { gone += mix((uintptr_t)v); }
+static void destroy_shader_module(VkDevice d, VkShaderModule v, const VkAllocationCallbacks *a) { gone += mix((uintptr_t)v); }
+static void destroy_pipeline(VkDevice d, VkPipeline v, const VkAllocationCallbacks *a) { gone += mix((uintptr_t)v); }
+static void bind_writes(uint32_t n, const VkWriteDescriptorSet *w) {
+    uint32_t *o = bound.words;
+    memset(bound.words, 0, sizeof bound.words);
+    for (; n--; w++) {
+        *o++ = w->sType; *o++ = w->pNext != NULL; *o++ = w->dstBinding; *o++ = w->dstArrayElement; *o++ = w->descriptorCount; *o++ = w->descriptorType;
+        if (w->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) memcpy(o, &(uint64_t[]){(uintptr_t)w->pImageInfo->sampler, (uintptr_t)w->pImageInfo->imageView, w->pImageInfo->imageLayout}, 24);
+        else memcpy(o, w->pBufferInfo, 24);
+        o += 6;
+    }
+}
+static void cmd_push_descriptor_set(VkCommandBuffer cb, VkPipelineBindPoint p, VkPipelineLayout l, uint32_t set, uint32_t n, const VkWriteDescriptorSet *w) { bound.set = VK_NULL_HANDLE; bind_writes(n, w); }
+static void cmd_bind_pipeline(VkCommandBuffer cb, VkPipelineBindPoint p, VkPipeline v) { put(p); bound.pipe = v; }
+static void cmd_bind_descriptor_sets(VkCommandBuffer cb, VkPipelineBindPoint p, VkPipelineLayout l, uint32_t first, uint32_t n, const VkDescriptorSet *s, uint32_t nd, const uint32_t *dyn) { bound.set = *s; }
+static void cmd_push_constants(VkCommandBuffer cb, VkPipelineLayout l, VkShaderStageFlags stages, uint32_t off, uint32_t n, const void *v) {
+    put(74);
+    put64((uintptr_t)l); put(stages); put(off); put(n);
+    for (uint32_t k = 0; k < n / 4; k++) put(((const uint32_t *)v)[k]);
+}
+static void cmd_dispatch(VkCommandBuffer cb, uint32_t x, uint32_t y, uint32_t z) {
+    put(75);
+    put64((uintptr_t)cb); put(x); put(y); put(z); put64((uintptr_t)bound.pipe); put64((uintptr_t)bound.set);
+    for (int k = 0; k < 32; k++) put(bound.words[k]);
+    count[8]++;
+}
 static uint64_t nreads;
 static VkResult queue_submit(VkQueue q, uint32_t n, const VkSubmitInfo *i, VkFence f) {
     put(53);
@@ -313,6 +371,7 @@ static void cmd_copy_buffer_to_image(VkCommandBuffer cb, VkBuffer b, VkImage i, 
     count[5]++;
 }
 static void update_descriptor_sets(VkDevice d, uint32_t n, const VkWriteDescriptorSet *w, uint32_t nc, const VkCopyDescriptorSet *c) {
+    if (n && w->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) { bind_writes(n, w); return; }
     put(24);
     put(n);
     for (; n--; w++) {
@@ -352,9 +411,24 @@ static const struct {
     PFN_vkCmdCopyImageToBuffer vkCmdCopyImageToBuffer;
     PFN_vkQueueSubmit vkQueueSubmit;
     PFN_vkWaitForFences vkWaitForFences;
+    PFN_vkCreateDescriptorSetLayout vkCreateDescriptorSetLayout;
+    PFN_vkDestroyDescriptorSetLayout vkDestroyDescriptorSetLayout;
+    PFN_vkCreatePipelineLayout vkCreatePipelineLayout;
+    PFN_vkDestroyPipelineLayout vkDestroyPipelineLayout;
+    PFN_vkCreateShaderModule vkCreateShaderModule;
+    PFN_vkDestroyShaderModule vkDestroyShaderModule;
+    PFN_vkCreateComputePipelines vkCreateComputePipelines;
+    PFN_vkDestroyPipeline vkDestroyPipeline;
+    PFN_vkCmdPushDescriptorSetKHR vkCmdPushDescriptorSetKHR;
+    PFN_vkCmdBindPipeline vkCmdBindPipeline;
+    PFN_vkCmdBindDescriptorSets vkCmdBindDescriptorSets;
+    PFN_vkCmdPushConstants vkCmdPushConstants;
+    PFN_vkCmdDispatch vkCmdDispatch;
 } vk = {
     format_properties, create_sampler, create_buffer_view, destroy_buffer_view, create_image, destroy_image_, image_requirements, allocate_memory, free_memory, bind_image_memory,
     create_image_view, destroy_image_view, cmd_pipeline_barrier, cmd_copy_buffer_to_image, update_descriptor_sets, create_buffer, destroy_buffer, buffer_requirements,
     bind_buffer_memory, map_memory, create_command_pool, allocate_command_buffers, create_fence, reset_fences, reset_command_buffer, begin_command_buffer, end_command_buffer,
-    cmd_blit_image, cmd_copy_image_to_buffer, queue_submit, wait_for_fences,
+    cmd_blit_image, cmd_copy_image_to_buffer, queue_submit, wait_for_fences, create_set_layout, destroy_set_layout, create_pipeline_layout, destroy_pipeline_layout,
+    create_shader_module, destroy_shader_module, create_compute_pipelines, destroy_pipeline, cmd_push_descriptor_set, cmd_bind_pipeline, cmd_bind_descriptor_sets, cmd_push_constants,
+    cmd_dispatch,
 };

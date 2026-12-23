@@ -107,15 +107,15 @@ class TestMaliStockBcnCopy(unittest.TestCase):
     def test_tiled_write_back_looks_up_each_level(self) -> None:
         rec = _func(self.tex_c, "static uint32_t tiled_wb_record(")
         geom = _func(self.tex_c, "static void wb_geom_fill(")
-        bind = _func(self.tex_c, "static int wb_bind_descs(")
         self.assertNotIn("im->L.size, &dst", rec)
         self.assertNotIn("im->L.size, &dst", geom)
         self.assertIn("vka_addr((uint64_t)(uintptr_t)mem + g->base, g->bytes, &g->dst, &g->doff, NULL)", geom)
         self.assertLess(rec.index("wb_geom_fill(&g, &im->d, &im->L, im->mem, lv, 0, im->f.bpb);"), rec.index("lin[n_in++]"))
         self.assertIn("vka_mem_describe((uint64_t)(uintptr_t)im->mem, segs, sizeof segs)", rec)
-        self.assertIn("wb_bind_descs(cb, staging.buf, staging.off, out.staging_size, (VkBuffer)(uintptr_t)gp_p[gi].dst_buf, gp_p[gi].bind_base, gp_p[gi].bind_size)", rec)
-        self.assertIn("vka_aux_desc_alloc(g_tiled_wb_dsl)", bind)
-        self.assertIn("vka_shadow_note_write((uint64_t)(uintptr_t)im->mem + lv_p[k].base, lv_p[k].bytes)", rec)
+        self.assertIn("uint32_t done = pn_vkb_tiled_wb_record(cb, &w);", rec)
+        tiled = (ROOT / "crates/rt-vk-backend/src/texture/tiled_wb.rs").read_text(encoding="utf-8")
+        self.assertIn("(t.host.storage_written)(w.storage + l.base, l.bytes)", tiled)
+        self.assertIn(".storage_written = vka_shadow_note_write,", self.tex_c)
         wb = _func(self.tex_c, "void vka_tex_writeback(VkCommandBuffer cb) {")
         # unplaced storage is retried after gpb_pool_need, then the missing levels are logged and counted
         self.assertNotIn("mtl_pool_need", rec)
@@ -126,15 +126,11 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         self.assertNotIn("VRED_ONCE", wb[wb.index("uint32_t lost"):wb.index("unref_locked(im);")])
 
     def test_tiled_write_back_shares_one_set_per_buffer(self) -> None:
-        rec = _func(self.tex_c, "static uint32_t tiled_wb_record(")
-        bind = _func(self.tex_c, "static int wb_bind_descs(")
-        group = rec[rec.index("for (uint32_t gi = 0; gi < out.n_groups; gi++) {"):]
-        # the Rust planner groups levels by destination buffer; C binds one descriptor set per group before its dispatches, not per level
-        self.assertIn("wb_bind_descs(cb, staging.buf, staging.off, out.staging_size, (VkBuffer)(uintptr_t)gp_p[gi].dst_buf, gp_p[gi].bind_base, gp_p[gi].bind_size)", group)
-        self.assertEqual(group.count("wb_bind_descs("), 1)
-        self.assertLess(group.index("wb_bind_descs("), group.index("for (uint32_t k = gp_p[gi].first; k < gp_p[gi].first + gp_p[gi].count; k++)"))
-        self.assertEqual(bind.count("vka_aux_desc_alloc(g_tiled_wb_dsl)"), 1)
-        self.assertNotIn("vka_aux_desc_alloc", rec)
+        tiled = (ROOT / "crates/rt-vk-backend/src/texture/tiled_wb.rs").read_text(encoding="utf-8")
+        group = tiled[tiled.index("    for g in groups {"):tiled.index("pub unsafe extern \"C\" fn pn_vkb_tiled_wb_copy(")]
+        # the planner groups levels by destination buffer; one descriptor set per group is bound before its dispatches, not per level
+        self.assertEqual(group.count("t.bind_buffers("), 1)
+        self.assertLess(group.index("t.bind_buffers("), group.index("for l in levels.iter()"))
         wb_rs = (ROOT / "crates/rt-texture/src/writeback.rs").read_text(encoding="utf-8")
         self.assertIn("out_levels[j].dst_buf == out_levels[i].dst_buf", wb_rs)
 

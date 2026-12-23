@@ -1406,6 +1406,31 @@ typedef struct PnVkbTexHost {
      * Submits `cmd` and waits for its `fence`; 0 = it was not done.
      */
     int (*submit_and_wait)(void *cmd, uint64_t fence);
+    /**
+     * `vkCreateComputePipelines` for one pipeline, in its turn among the compiles; its `VkResult` or -1, with the
+     * nanoseconds it took. `stop`: not zero any more = do not start it.
+     */
+    int (*compile)(const void *info,
+                   bool in_frame,
+                   const int *stop,
+                   uint64_t *pipeline,
+                   uint64_t *ns);
+    /**
+     * The calling thread works beside the frames from now on, under `name`.
+     */
+    void (*background)(const char *name);
+    /**
+     * A descriptor set of the submission being recorded for a `VkDescriptorSetLayout`, 0 = none.
+     */
+    uint64_t (*descriptor_set)(uint64_t layout);
+    /**
+     * These bytes of guest memory are written by what is being recorded.
+     */
+    void (*storage_written)(uint64_t addr, uint64_t len);
+    /**
+     * Another pipeline was bound: the draws set all of their state again.
+     */
+    void (*pipeline_changed)(void);
 } PnVkbTexHost;
 
 /**
@@ -1447,6 +1472,22 @@ typedef struct PnVkbTexFns {
     PnVkbFn end_command_buffer;
     PnVkbFn cmd_blit_image;
     PnVkbFn cmd_copy_image_to_buffer;
+    PnVkbFn create_set_layout;
+    PnVkbFn destroy_set_layout;
+    PnVkbFn create_pipeline_layout;
+    PnVkbFn destroy_pipeline_layout;
+    PnVkbFn create_shader;
+    PnVkbFn destroy_shader;
+    PnVkbFn destroy_pipeline;
+    PnVkbFn update_sets;
+    PnVkbFn cmd_bind_pipeline;
+    PnVkbFn cmd_bind_sets;
+    PnVkbFn cmd_push_constants;
+    PnVkbFn cmd_dispatch;
+    /**
+     * Null: descriptors are not pushed on this device.
+     */
+    PnVkbFn cmd_push_set;
 } PnVkbTexFns;
 
 /**
@@ -1470,12 +1511,46 @@ typedef struct PnVkbTexDevice {
     uint32_t max_image_2d;
     uint32_t max_texel_elements;
     uint64_t texel_buffer_align;
+    uint64_t storage_buffer_align;
     /**
      * `samplerFilterMinmax`.
      */
     bool minmax;
+    /**
+     * A shader can write the blocks of an ASTC image.
+     */
+    bool astc_image;
     struct PnVkbTexFns fns;
 } PnVkbTexDevice;
+
+/**
+ * One dispatch: a level of a layer.
+ */
+typedef struct PnVkbAstcDispatch {
+    /**
+     * The BCn blocks, in rows of `row_blocks`.
+     */
+    uint64_t src;
+    uint64_t src_off;
+    uint64_t src_size;
+    /**
+     * Where the ASTC blocks go: a buffer, or a view of the image's blocks; the other is 0.
+     */
+    uint64_t dst;
+    uint64_t dst_off;
+    uint64_t dst_view;
+    int nvn_format;
+    /**
+     * In texels.
+     */
+    uint32_t width;
+    uint32_t height;
+    uint32_t row_blocks;
+    /**
+     * A copy or a shader reads the result next, after this dispatch.
+     */
+    bool barrier;
+} PnVkbAstcDispatch;
 
 /**
  * What the rules ask about a texture's storage: each with the `storage` given beside it, and at most once.
@@ -1511,6 +1586,44 @@ typedef struct PnVkbSamplerSlot {
     uint32_t id;
     uint64_t sampler;
 } PnVkbSamplerSlot;
+
+/**
+ * An image's rendered levels on their way into the texture's storage.
+ */
+typedef struct PnVkbTiledWb {
+    uint64_t image;
+    /**
+     * The texture's storage in guest memory.
+     */
+    uint64_t storage;
+    /**
+     * A buffer the levels' rows are copied into first.
+     */
+    uint64_t staging;
+    uint64_t staging_off;
+    uint64_t staging_size;
+    const PnTiledWbLevelPlan *levels;
+    const PnTiledWbGroupPlan *groups;
+    uint32_t n_levels;
+    uint32_t n_groups;
+} PnVkbTiledWb;
+
+/**
+ * Rows in one buffer packed into one level's storage in another.
+ */
+typedef struct PnVkbTiledCopy {
+    uint64_t src;
+    uint64_t src_base;
+    uint64_t src_bytes;
+    uint64_t dst;
+    uint64_t dst_base;
+    uint64_t dst_bytes;
+    /**
+     * The shader's push constants, and its groups.
+     */
+    uint32_t push_g[9];
+    uint32_t groups_x;
+} PnVkbTiledCopy;
 
 /**
  * One queued host-signalled timeline submission awaiting its fence.
@@ -2019,6 +2132,30 @@ bool pn_vkb_tex_init(const struct PnVkbTexHost *host,
                      const struct PnVkbTexDevice *dev);
 
 /**
+ * Whether BCn textures can be encoded on the GPU: makes the pipeline this device uses if none is made yet. Any thread.
+ */
+bool pn_vkb_astc_ready(void);
+
+/**
+ * Makes that pipeline on a thread of its own, once.
+ */
+void pn_vkb_astc_prewarm(void);
+
+/**
+ * Gives the pipelines back before the device goes; none is made after it. The GPU is done with them.
+ */
+void pn_vkb_astc_destroy(void);
+
+/**
+ * Records one dispatch into `cmd`, outside a render pass. false: nothing was recorded.
+ *
+ * # Safety
+ *
+ * `cmd` is being recorded by this thread; `d` names buffers and a view of this device.
+ */
+bool pn_vkb_astc_dispatch(void *cmd, const struct PnVkbAstcDispatch *d);
+
+/**
  * The `VkBufferView` of buffer texture `id` over its guest memory; 0 = none (logged). `writes`: a storage texel buffer, whose
  * memory the shader may store into.
  */
@@ -2188,6 +2325,33 @@ bool pn_vkb_samp_get(int id, PnTexSampler *out);
 void pn_vkb_samp_describe(int id,
                           char *out,
                           size_t size);
+
+/**
+ * Whether block-linear storage can be written by the GPU: makes the pipeline at the first call.
+ */
+bool pn_vkb_tiled_wb_ready(void);
+
+/**
+ * Records the levels' write-back into `cmd`, outside a render pass; the levels done, by bit. The caller made the staging
+ * buffer after [`pn_vkb_tiled_wb_ready`].
+ *
+ * # Safety
+ *
+ * `cmd` is being recorded by this thread; `w` is a plan for its image, with its arrays.
+ */
+uint32_t pn_vkb_tiled_wb_record(void *cmd,
+                                const struct PnVkbTiledWb *w);
+
+/**
+ * Records one level's rows from a buffer into its storage, outside a render pass and between full barriers. false: nothing
+ * was recorded.
+ *
+ * # Safety
+ *
+ * `cmd` is being recorded by this thread; `c` names buffers of this device.
+ */
+bool pn_vkb_tiled_wb_copy(void *cmd,
+                          const struct PnVkbTiledCopy *c);
 
 /**
  * Returns `1` if `r` holds [`PN_VKB_TLSIG_N`] or more entries, else `0`.

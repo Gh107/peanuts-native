@@ -198,6 +198,61 @@ static void first_use(void) {   // a texture's first use, in a pool and with rul
 #endif
     for (int i = 0; i < PN_TF_N; i++) put64(g_tf_n[i]);
 }
+static void passes(void) {
+    VkCommandBuffer cb = (VkCommandBuffer)0x40;
+    if (below(3)) {   // BCn into ASTC
+        static const int fmts[] = {0x41, 0x42, 0x44, 0x46, 0x48, 0x49, 0x4B, 0x4D, 0x4E, 0x4A, 0x50, 0x25};
+        int f = fmts[below(12)], image_of = below(2), barrier = below(2);
+        uint32_t w = below(20) ? 1 + below(300) : 0, h = below(20) ? 1 + below(300) : 0, bx = (w + 3) / 4, by = (h + 3) / 4, row = bx + (below(4) ? 0 : below(9)) - (below(30) == 0);
+        uint64_t from = 0x5000 + below(3), to = image_of ? 0 : 0x5100 + below(3), view = image_of ? 0x5200 + below(3) : 0, off = (uint64_t)below(9999) * 4 + (below(30) == 0), out = (uint64_t)below(999) * 16;
+        uint64_t size = (uint64_t)row * by * 16 + (below(4) ? 0 : below(64)) - (below(9) ? 0 : 1 + below(500));
+        if (below(40) == 0) from = 0;
+        if (below(40) == 0) to = view = below(2) ? 0 : 0x5300;
+#ifdef NEW
+        PnVkbAstcDispatch q = {.src = from, .src_off = off, .src_size = size, .dst = to, .dst_off = out, .dst_view = view, .nvn_format = f, .width = w, .height = h, .row_blocks = row, .barrier = barrier};
+        if (below(9) == 0) put(pn_vkb_astc_ready());
+        put(pn_vkb_astc_dispatch(cb, &q));
+#else
+        if (below(9) == 0) put(vka_bcn_astc_init() == 0);
+        put(vka_bcn_astc_dispatch(cb, f, (VkBuffer)(uintptr_t)from, off, size, (VkBuffer)(uintptr_t)to, out, (VkImageView)(uintptr_t)view, w, h, row, 0, barrier) == 0);
+#endif
+        return;
+    }
+    static const int fmts[] = {0x25, 0x25, 0x01, 0x0D, 0x29, 0x2E, 0x42};
+    static pool_t pool;
+    tex_t t = {.serial = below(1000), .pool = &pool, .d = {.target = below(5) ? 1 : 4, .format = fmts[below(7)], .width = 16u << below(5), .height = 16u << below(5), .depth = 1, .levels = 1 + below(6)}};
+    if (t.d.target == 4) t.d.depth = 1 + below(3);
+    if (below(3) == 0) t.d.width += below(30);
+    if (below(9) == 0) t.d.flags = below(2) ? NVN_TEXTURE_FLAGS_COMPRESSIBLE : NVN_TEXTURE_FLAGS_LINEAR;
+    if (below(5) == 0) t.d.pkg_block_h = 1 + below(5);
+    uint32_t order = below(4) == 0;
+#ifdef NEW
+    t.L.is_switch2 = order;
+#else
+    nvn_gob_switch2 = (int)order;
+#endif
+    nvn_tex_layout(&t.d, &t.L);
+    t.mem = (uint8_t *)(uintptr_t)(0x20000000ull + ((uint64_t)below(4096) << 14) + (below(9) ? 0 : 2 * below(9)));   // never read
+    asked.live = below(20) != 0, asked.sparse = below(20) == 0, asked.pool_flags = below(9) ? 0x24 : 0x21;
+    int bw = 1, bh = 1, bpb = nvn_fmt_bpb(t.d.format, &bw, &bh);
+    image = (vka_img){.img = (VkImage)(uintptr_t)(0x7000 + below(9)), .d = t.d, .L = t.L, .mem = t.mem, .serial = t.serial, .samples = below(20) ? 1 : 4, .levels = t.d.levels, .layers = t.L.layers,
+                      .aspect = VK_IMAGE_ASPECT_COLOR_BIT, .w = t.d.width, .h = t.d.height, .pool = &pool, .pgen = below(15) != 0, .track = below(9) != 0, .tf = below(9) == 0, .tf_key = below(3) == 0,
+                      .astc_transcode = below(30) == 0};
+    image.f.vk = 37, image.f.bpb = bpb, image.f.bw = bw, image.f.bh = bh;
+    if (below(2)) {
+        uint32_t miss = 0;
+        put(tiled_wb_record(cb, &image, below(1u << t.d.levels), below(2) ? &miss : NULL));
+        put(miss);
+        return;
+    }
+    unsigned level = below(t.d.levels + (below(9) == 0)), layer = below(t.L.layers);
+    uint32_t w = t.d.width >> level ? t.d.width >> level : 1, h = t.d.height >> level ? t.d.height >> level : 1;
+    NVNcopyRegion r = {.width = (int)w - (below(9) == 0), .height = (int)h, .depth = 1};
+    size_t row = (size_t)((w + bw - 1) / bw) * (size_t)bpb;
+    if (below(3) == 0) row = (row + 255) & ~(size_t)255;
+    row = (row + 3) & ~(size_t)3;
+    put(vka_tex_b2t_mirror(cb, &image, &t, level, layer, &r, (VkBuffer)(uintptr_t)(below(40) ? 0x6000 + below(3) : 0), (VkDeviceSize)below(9999) * 4, row, row * ((h + bh - 1) / bh)));
+}
 static void device(int round) {
     VkPhysicalDeviceLimits *l = &V.props.limits;
     l->maxSamplerAllocationCount = round % 5 == 4 ? 40 : 100000;
@@ -208,6 +263,9 @@ static void device(int round) {
     l->maxTexelBufferElements = round % 3 == 2 ? 65536 : 1u << 28;
     l->minTexelBufferOffsetAlignment = round % 4 == 3 ? 64 : round % 4 == 2 ? 0 : 1;
     V.minmax = round % 3 != 1;
+    V.push_desc = device_features & 1, V.astc_4x4 = 1, V.astc_block_texel = device_features >> 1 & 1, V.sb_align = 64;
+    l->minStorageBufferOffsetAlignment = 64, l->maxStorageBufferRange = 1u << 27, l->maxComputeWorkGroupCount[0] = 65535;
+    atomic_store(&live.b2t_mirror, 1);
     bcn_quirk = round / 4 * 37 & 1023;
     fail_every = round % 4 == 1 ? 9 : round % 4 == 2 ? 200 : 0;
     memory_seed = (uint64_t)round / 3 * 0x1234567;
@@ -274,6 +332,7 @@ int main(int argc, char **argv) {
                 if (i % 8 == 0) formats();
                 if (i % 16 == 1) read_one(1);
                 if (i % 2 == 0) first_use();
+                if (i % 4 == 2) passes();
             }
             run_pending();
             printf("%d calls %016llx lines %016llx: samplers %llu, buffer views %llu gone %llu, images %llu gone %llu, copies %llu, reads %llu of %llu from images, given back %016llx\n", round, (unsigned long long)sum, (unsigned long long)said,
@@ -284,6 +343,13 @@ int main(int argc, char **argv) {
         steady = 1, fail_every = 0;
         for (int i = 0; i < 400; i++) read_one(0);
         printf("many slices %016llx\n", (unsigned long long)sum);
+        gone = 0;
+#ifdef NEW
+        pn_vkb_astc_destroy();
+#else
+        vka_bcn_astc_destroy();
+#endif
+        printf("%llu dispatches, at the end given back %016llx\n", (unsigned long long)count[8], (unsigned long long)gone);
         return 0;
     }
     return 0;

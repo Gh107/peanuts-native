@@ -59,11 +59,9 @@ static void init(void) {
     PnVkbTexHost host = {.log = say, .red = say, .memory_type = memory_type, .hold_image = hold, .drop_image = drop, .read_image = handle, .read_recorded = recorded, .queue_idle = idle,
                          .submit_and_wait = submit};
     PnVkbTexDevice dev = {.fns = {
-        .format_properties = DONE, .create_sampler = DONE, .create_buffer_view = DONE, .destroy_buffer_view = DONE, .create_image = DONE, .destroy_image = DONE, .image_requirements = DONE,
-        .allocate_memory = (PnVkbFn)make, .free_memory = DONE, .bind_image_memory = DONE, .create_image_view = DONE, .destroy_image_view = DONE, .cmd_pipeline_barrier = DONE,
-        .cmd_copy_buffer_to_image = DONE, .create_buffer = (PnVkbFn)make, .destroy_buffer = DONE, .buffer_requirements = (PnVkbFn)needs, .bind_buffer_memory = (PnVkbFn)bind,
-        .map_memory = (PnVkbFn)map, .create_command_pool = (PnVkbFn)make, .allocate_command_buffers = (PnVkbFn)buffers, .create_fence = (PnVkbFn)make, .reset_fences = DONE,
-        .reset_command_buffer = DONE, .begin_command_buffer = DONE, .end_command_buffer = DONE, .cmd_blit_image = DONE, .cmd_copy_image_to_buffer = (PnVkbFn)copy}};
+        .allocate_memory = (PnVkbFn)make, .create_buffer = (PnVkbFn)make, .buffer_requirements = (PnVkbFn)needs, .bind_buffer_memory = (PnVkbFn)bind, .map_memory = (PnVkbFn)map,
+        .create_command_pool = (PnVkbFn)make, .allocate_command_buffers = (PnVkbFn)buffers, .create_fence = (PnVkbFn)make, .cmd_copy_image_to_buffer = (PnVkbFn)copy}};
+    for (PnVkbFn *f = (PnVkbFn *)&dev.fns; f < (PnVkbFn *)(&dev.fns + 1); f++) if (!*f) *f = DONE;
     if (!pn_vkb_tex_init(&host, &dev)) { fprintf(stderr, "a function is missing\n"); exit(5); }
 }
 '''

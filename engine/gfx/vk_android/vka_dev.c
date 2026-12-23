@@ -1061,10 +1061,8 @@ void vka_after_drain(void) {
         free(a);
     }
 }
-#pragma weak vka_bcn_astc_destroy
-void vka_bcn_astc_destroy(void);
 void vka_dev_teardown(void) {
-    if (vka_bcn_astc_destroy && !vka_hung()) vka_bcn_astc_destroy();
+    if (!vka_hung()) pn_vkb_astc_destroy();
 }
 // ---------- Gates ----------
 // A GPU wait for an event the CPU sets (vka_qsched.h "Waits for the CPU"): the replay records the waiting work at once and its next vkQueueSubmit waits for a value of the

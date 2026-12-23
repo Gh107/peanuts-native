@@ -30,8 +30,10 @@ function	buf_feats			moved	crates/rt-vk-backend/src/texture/formats.rs::Tex.buff
 function	fmt_feats			gone			replaced by Tex::image_features: the plan asks for them in Rust
 function	fmt_of_slow			moved	crates/rt-vk-backend/src/texture/formats.rs::Tex.plan	crates/rt-texture/tests/format_tests.rs::tables_answer_what_the_c_tables_answered	
 function	tex_features			gone			replaced by Tex::image_features: the samplers ask for them in Rust
-function	rt_buf			moved	crates/rt-vk-backend/src/texture/read.rs::Reader.make_buffer	crates/rt-texture/src/read_texels.rs::the_region_in_blocks	
-function	rt_gpu			moved	crates/rt-vk-backend/src/texture/read.rs::Reader.copy	crates/rt-texture/src/read_texels.rs::the_region_in_blocks	
+function	rt_buf			moved	crates/rt-vk-backend/src/texture/read.rs::Reader.make_buffer	tests/test_vk_backend_c_state.py::test_textures	
+function	rt_gpu			moved	crates/rt-vk-backend/src/texture/read.rs::Reader.copy	tests/test_vk_backend_c_state.py::test_textures	
 function	storage_mode			moved	crates/rt-texture/src/content.rs::decide	crates/rt-texture/src/content.rs::the_follow_rule_takes_an_empty_texture_from_its_first_use	
 function	storage_sampled_content			moved	crates/rt-texture/src/content.rs::Asked.sampled_content	crates/rt-texture/src/content.rs::a_first_sample_takes_what_the_cpu_stored	
 branch	if (pn_tex_tf_follow(tfm, DM_GAME_TEX_DIRTY_UPLOAD) && shape)	storage_mode		moved	crates/rt-texture/src/content.rs::decide	crates/rt-texture/src/content.rs::the_follow_rule_takes_an_empty_texture_from_its_first_use	
+function	tiled_wb_pipeline			moved	crates/rt-vk-backend/src/texture/tiled_wb.rs::Tex.tiled_kernel	tests/test_vk_backend_c_state.py::test_textures	
+function	wb_bind_descs			moved	crates/rt-vk-backend/src/texture/compute.rs::Tex.bind_buffers	tests/test_vk_backend_c_state.py::test_textures	

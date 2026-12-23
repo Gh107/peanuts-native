@@ -21,3 +21,13 @@ function	rd32			moved	crates/rt-texture/src/bcn.rs::rd32	crates/rt-texture/tests
 function	rd64			moved	crates/rt-texture/src/bcn.rs::rd64	crates/rt-texture/tests/bcn_tests.rs::bcn_decode_covers_bc1_to_bc7_and_ffi	
 function	rgb565_to_rgba8			moved	crates/rt-texture/src/bcn.rs::rgb565_to_rgba8	crates/rt-texture/tests/bcn_tests.rs::bcn_decode_covers_bc1_to_bc7_and_ffi	
 function	write_block_rgba8			moved	crates/rt-texture/src/bcn.rs::decode_surface	crates/rt-texture/tests/bcn_tests.rs::bcn_decode_surface_honours_row_padding_and_cuts_edge_blocks	
+function	astc_build_variant			moved	crates/rt-vk-backend/src/texture/compute.rs::Tex.fill_kernel	tests/test_vk_backend_c_state.py::test_textures	
+function	astc_destroy_handles			moved	crates/rt-vk-backend/src/texture/compute.rs::Tex.free_kernel	tests/test_vk_backend_c_state.py::test_textures	
+function	astc_fail_handles			moved	crates/rt-vk-backend/src/texture/compute.rs::Tex.make_kernel	tests/test_vk_backend_c_state.py::test_textures	
+function	astc_init_variant			moved	crates/rt-vk-backend/src/texture/astc.rs::Tex.astc	tests/test_vk_backend_c_state.py::test_textures	
+function	astc_prewarm_main			moved	crates/rt-vk-backend/src/texture/astc.rs::pn_vkb_astc_prewarm	tests/test_vk_backend_c_state.py::test_textures	
+function	vka_bcn_astc_destroy			moved	crates/rt-vk-backend/src/texture/astc.rs::pn_vkb_astc_destroy	tests/test_vk_backend_c_state.py::test_textures	
+function	vka_bcn_astc_dispatch			moved	crates/rt-vk-backend/src/texture/astc.rs::pn_vkb_astc_dispatch	tests/test_vk_backend_c_state.py::test_textures	
+function	vka_bcn_astc_init			moved	crates/rt-vk-backend/src/texture/astc.rs::pn_vkb_astc_ready	tests/test_vk_backend_c_state.py::test_textures	
+function	vka_bcn_astc_prewarm_async			moved	crates/rt-vk-backend/src/texture/astc.rs::pn_vkb_astc_prewarm	tests/test_vk_backend_c_state.py::test_textures	
+branch	if (V.dev == VK_NULL_HANDLE || !V.astc_4x4 || !vka_hal_bcn_astc())	vka_bcn_astc_prewarm_async		gone			replaced by if (V.astc_4x4 && vka_hal_bcn_astc()) at the call in vka_pso.c vka_pso_prepare_launch; no device: pn_vkb_astc_prewarm

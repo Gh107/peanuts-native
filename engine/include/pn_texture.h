@@ -509,36 +509,6 @@ typedef struct PnTiledLevel {
 } PnTiledLevel;
 
 /**
- * Inputs for validating and planning a GPU BCn-to-ASTC 4x4 compute dispatch.
- */
-typedef struct PnAstcDispatchIn {
-    int32_t nvn_format;
-    uint32_t width;
-    uint32_t height;
-    uint32_t row_blocks;
-    uint64_t src_off;
-    uint64_t src_size;
-    uint64_t dst_off;
-    uint64_t sb_align;
-    bool is_img;
-} PnAstcDispatchIn;
-
-/**
- * Validated descriptor offsets, ranges, workgroup counts, and shader variant for ASTC dispatch.
- */
-typedef struct PnAstcDispatchPlan {
-    uint64_t src_base;
-    uint64_t src_range;
-    uint64_t dst_base;
-    uint64_t dst_range;
-    uint32_t src_word_off;
-    uint32_t dst_block_off;
-    uint32_t groups_x;
-    uint32_t groups_y;
-    uint8_t variant;
-} PnAstcDispatchPlan;
-
-/**
  * Inputs describing a demoting ASTC image and its replacement image.
  */
 typedef struct PnAstcDemotePlanIn {
@@ -1593,27 +1563,6 @@ size_t pn_tex_bcn_astc_hist_fmt(char *buf,
  * Clears the lock-free BCn->ASTC flag and format skip histograms.
  */
 void pn_tex_bcn_astc_hist_reset(void);
-
-/**
- * Returns a pointer to the validated Vulkan 1.1 SPIR-V words for the GPU
- * BCn to ASTC 4x4 transcoder (`variant`: 0 = Path A storage buffer `uvec4`,
- * 1 = Path B `rgba32ui` storage `uimage2D`). Returns null and writes 0 to
- * `*out_words` for invalid variants or on a panic.
- *
- * # Safety
- * `out_words` is null or a valid writable pointer.
- */
-const uint32_t *pn_tex_astc_spv(uint32_t variant, size_t *out_words);
-
-/**
- * Validates and plans a GPU BCn-to-ASTC 4x4 compute dispatch (`format::plan_astc_dispatch`).
- * Returns `false` and zeroes `*out` on invalid input, null pointers, or a panic.
- *
- * # Safety
- * `input` and `out` are null or valid, aligned pointers for the duration of the call.
- */
-bool pn_tex_astc_dispatch_plan(const struct PnAstcDispatchIn *input,
-                               struct PnAstcDispatchPlan *out);
 
 /**
  * Composes a guest `VkComponentSwizzle` mapping over the canonical ASTC-transcoded layout for

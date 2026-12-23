@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// What the textures' compute passes use of the replay (generate.py): BCn encoded as ASTC, levels packed into block-linear storage
+#include <sys/resource.h>
+typedef struct { VkBuffer buf; VkDeviceSize off; uint8_t *ptr; } vka_span;
+static VkPipelineCache vka_pso_cache(void) { return (VkPipelineCache)0x60; }
+static int vka_pso_compile_enter(int in_frame, const _Atomic int *stop) { return 0; }
+static void vka_pso_compile_leave(int tok) {}
+static void vka_pso_cache_note_made(uint64_t ns) {}
+static uint64_t vka_fp_host(const char *who) { return 0; }
+static int vka_hal_bcn_astc(void) { return 1; }
+static void vka_dyn_invalidate(void) { put(60); }
+static VkDescriptorSet vka_aux_desc_alloc(VkDescriptorSetLayout layout) {   // now and then a submission has none left
+    static uint64_t n;
+    return ++n % 41 == 0 ? VK_NULL_HANDLE : (VkDescriptorSet)(uintptr_t)(0x900000 + n);
+}
+static void vka_shadow_note_write(uint64_t addr, uint64_t n) { put(61); put64(addr); put64(n); }
+static int vka_addr(uint64_t addr, uint64_t n, VkBuffer *buf, VkDeviceSize *off, VkDeviceSize *max) {
+    uint64_t m = mix(addr >> 14);
+    if (buf) *buf = (VkBuffer)(uintptr_t)(0x2000 + m % 3);
+    if (off) *off = addr & 0xffffff;
+    return (m >> 8 & 15) != 0;
+}
+static int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *s) {
+    put(62);
+    put64(n); put64(align);
+    *s = (vka_span){(VkBuffer)0x70, align * (n % 97)};
+    return n % 89 != 5;
+}
+static uint64_t now_ns(void) { return 0; }

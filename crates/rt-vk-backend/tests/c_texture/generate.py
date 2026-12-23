@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""Makes sums.txt: check sums of what the C of vka_tex.c and vka_tbuf.c made of the inputs of inputs.c (formats, sampler IDs, buffer textures, texels read back, first uses): every
+"""Makes sums.txt: check sums of what the C of vka_tex.c and vka_tbuf.c made of the inputs of inputs.c (formats, sampler IDs, buffer textures, texels read back, first uses, compute passes): every
 Vulkan call with its values and in its order, every answer and every log line.
 
 The C is cut out as it was in BASE, before this part moved to this crate, and built with the stand-ins of stubs.c. With --new the same inputs go
@@ -52,17 +52,19 @@ def program(new: bool) -> str:
             between(header, 'static inline VkSampler vka_samp_id_rec(', 'int vka_tex_img_samp_rec('),
             'static const _Atomic uint32_t *g_sver;\nstatic void vka_rs_init(void) {}\n',
             (HERE / 'reads.c').read_text(encoding='utf-8'),
+            (HERE / 'passes.c').read_text(encoding='utf-8'),
             between(tex, '// ---------- Samplers and buffer textures', '// ---------- Descriptor tables'),
             between(tex, '_Static_assert(sizeof(PnTexSampler)', 'void gpb_set_tex_pool_n('),
             between(tex, 'void gpb_read_texels(', '#endif'),
             first,
+            between(tex, 'static int tiled_wb_kind(', 'static void img_written_core('),
             between(tex, 'typedef struct { const tex_t *t; const uint8_t *c; } first_storage;', 'static uint64_t mem_hash('),
             between(tex, 'static PnTexFirst first_mode(', 'static void img_first_use('),
             '#define samp_id pn_vkb_samp_for_view\n#define fb_pin_of pn_vkb_samp_pin\n#define vka_samp_peek pn_vkb_samp_describe\n#define vka_tbuf_wrote pn_vkb_tbuf_wrote\n',
         ]
         slots = between(tex, '    PnVkbSamplerSlot ss[BATCH];', end)
     else:
-        tbuf, scale = read('vka_tbuf.c'), read('vka_resscale.inc')
+        tbuf, scale, astc = read('vka_tbuf.c'), read('vka_resscale.inc'), read('vka_bcn_fallback.c')
         parts = [
             between(header, 'typedef struct {\n    VkFormat vk;', "// An image's memory"),
             between(tex, 'static VkFormatFeatureFlags feats(', 'static inline int tex_epoch_default('),
@@ -88,6 +90,10 @@ def program(new: bool) -> str:
             'static _Thread_local int g_tf_first, g_tf_empty, g_tf_rule, g_tf_rkey;\n',
             between(tex, 'static int storage_sampled_content(', 'static uint64_t mem_hash('),
             between(tex, 'static int first_mode(', 'static void img_first_use('),
+            (HERE / 'passes.c').read_text(encoding='utf-8'),
+            '#include "vka_block_linear_spv.h"\n',
+            astc[astc.index('typedef struct {\n    uint32_t nvn_format, width'):astc.rindex('#endif\n#endif')],
+            between(tex, 'static int tiled_wb_kind(', 'static void img_written_core('),
         ]
         slots = between(tex, '    for (int k = 0; k < g_nsd; k++) {', end)
     return ''.join([

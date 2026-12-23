@@ -1,2 +1,2 @@
 kind	name	function	commit	fate	where	test	why
-function	rs_rt_scratch			moved	crates/rt-vk-backend/src/texture/read.rs::Scratch.fill	crates/rt-texture/src/read_texels.rs::the_region_in_blocks	
+function	rs_rt_scratch			moved	crates/rt-vk-backend/src/texture/read.rs::Scratch.fill	tests/test_vk_backend_c_state.py::test_textures	

@@ -256,7 +256,6 @@ static void pc_open(void) {   // (the prewarm threads it starts call it too: the
 // force=1 saves synchronously now (at suspend and at the end of the run); force=2 schedules within 3 s after a slow pipeline (> 1 s)
 void vka_pso_save(int force) { pn_vkb_cache_save(force, (int)PSO_LIVE_GET(pcache_save_s, 20u), (int)PSO_LIVE_GET(pcache_save_big_s, 150u)); }
 // PEANUTS: the Android front end calls this after the profile and pack are loaded, before entering guest code.
-#pragma weak vka_bcn_astc_prewarm_async
 static _Atomic int g_pp_done, g_pf_busy;
 void vka_pso_prepare_launch(void) {
     atomic_store(&g_pp_busy, 1);   // PEANUTS: keep cw_main idle until pp_prepare (and vka_shader_drop_modules) finishes
@@ -283,7 +282,7 @@ void vka_pso_prepare_launch(void) {
     atomic_store(&g_pp_busy, 0);   // PEANUTS
     atomic_store_explicit(&g_pp_done, 1, memory_order_release);
     atomic_store(&g_pw_start_total, 0);
-    if (vka_bcn_astc_prewarm_async) vka_bcn_astc_prewarm_async();
+    if (V.astc_4x4 && vka_hal_bcn_astc()) pn_vkb_astc_prewarm();
 }
 VkPipelineCache vka_pso_cache(void) {
     pc_open();

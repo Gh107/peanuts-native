@@ -9,7 +9,7 @@ use super::{Tex, lock, tex};
 use crate::diag::cfmt::Hex;
 use rt_texture::read_texels::{Out, Plan, PnTexRead};
 use std::ffi::c_void;
-use std::ptr::{from_ref, null, null_mut};
+use std::ptr::{null, null_mut};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
@@ -266,8 +266,7 @@ impl Reader {
                 ..Default::default()
             };
         }
-        barrier(
-            t,
+        t.barrier(
             cmd,
             STAGE_ALL,
             STAGE_TRANSFER,
@@ -307,8 +306,7 @@ impl Reader {
         }
         // SAFETY: after `read_image`, by the same thread.
         unsafe { (t.host.read_recorded)() };
-        barrier(
-            t,
+        t.barrier(
             cmd,
             STAGE_TRANSFER,
             STAGE_HOST,
@@ -349,8 +347,7 @@ impl Reader {
             );
             (t.vk.cmd_blit_image)(cmd, from, general, to, general, 1, &blit, linear.into());
         }
-        barrier(
-            t,
+        t.barrier(
             cmd,
             STAGE_TRANSFER,
             STAGE_TRANSFER,
@@ -406,17 +403,6 @@ impl Reader {
         }
         true
     }
-}
-
-fn barrier(t: &Tex, cmd: Handle, from: u32, to: u32, src_access: u32, dst_access: u32) {
-    let all = MemoryBarrier {
-        src_access,
-        dst_access,
-        ..Default::default()
-    };
-    let all = from_ref(&all).cast();
-    // SAFETY: a command buffer being recorded.
-    unsafe { (t.vk.cmd_pipeline_barrier)(cmd, from, to, 0, 1, all, 0, null(), 0, null()) }
 }
 
 /// What was read, and from where (None: from nowhere).

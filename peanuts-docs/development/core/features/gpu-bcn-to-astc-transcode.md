@@ -2,7 +2,7 @@
 
 ## Summary
 
-This feature provides a single-pass GLSL 450 compute transcoder that decodes BC1, BC2, BC3, and BC7 blocks in registers and encodes valid 128-bit ASTC 4x4 LDR blocks directly from the public Khronos Data Format Specification. The shader source and validated Vulkan 1.1 SPIR-V binaries live in `crates/rt-texture`, exported over the C ABI through `pn_tex_astc_spv` in `engine/include/pn_texture.h`. The Vulkan dispatch entry points (`vka_bcn_astc_init`, `vka_bcn_astc_destroy`, `vka_bcn_astc_dispatch`) live in `engine/gfx/vk_android/vka_bcn_fallback.c` with no new C source files.
+This feature provides a single-pass GLSL 450 compute transcoder that decodes BC1, BC2, BC3, and BC7 blocks in registers and encodes valid 128-bit ASTC 4x4 LDR blocks directly from the public Khronos Data Format Specification. The shader source and validated Vulkan 1.1 SPIR-V binaries live in `crates/rt-texture`. The pipelines and the dispatch live in `crates/rt-vk-backend` (`pn_vkb_astc_ready`, `pn_vkb_astc_prewarm`, `pn_vkb_astc_dispatch`, `pn_vkb_astc_destroy`).
 
 Authored by `davdxpx` under `GPL-3.0-only`.
 
@@ -39,13 +39,13 @@ Every 4x4 block selects one of three valid 128-bit ASTC 2D LDR layouts:
 
 To avoid blue contraction surprises on hardware decoders, quantized endpoints enforce `(r0 + g0 + b0) <= (r1 + g1 + b1)`; otherwise endpoint pairs are swapped and weights are inverted.
 
-### Vulkan Dispatch (`vka_bcn_fallback.c`)
+### Vulkan Dispatch (`crates/rt-vk-backend` `texture/astc.rs`)
 
-- Lazy pipeline creation is serialized under a dedicated `pthread_mutex_t` so compute pipelines are never compiled concurrently.
-- Both `V.push_desc` push descriptors and the `vka_aux_desc_alloc` descriptor-set fallback are supported.
-- Source and destination buffer offsets are aligned down to `V.sb_align` (and 16 bytes for Path A `uvec4` blocks) with the remainder passed in push constants (`src_word_off`, `dst_block_off`).
-- A single `COMPUTE_SHADER -> TRANSFER | COMPUTE_SHADER | FRAGMENT_SHADER` memory barrier is emitted when `emit_barrier != 0`.
-- All input validation failures return `-1` cleanly so callers can fall back without dropping uploads.
+- Each pipeline is made at most once, by the thread that needs it first; the others wait for it.
+- Both push descriptors and a descriptor set of the submission are supported.
+- Source and destination buffer offsets are aligned down to the device's storage buffer alignment (and 16 bytes for Path A `uvec4` blocks) with the remainder passed in push constants (`src_word_off`, `dst_block_off`).
+- A single `COMPUTE_SHADER -> TRANSFER | COMPUTE_SHADER | VERTEX_SHADER | FRAGMENT_SHADER` memory barrier is emitted when the caller asks for one.
+- All input validation failures return `false` so callers can fall back without dropping uploads.
 
 ## Verification Status
 
@@ -57,7 +57,6 @@ To avoid blue contraction surprises on hardware decoders, quantized endpoints en
 - Unit and integration tests in `crates/rt-texture/tests/astc_encoder_tests.rs` implement an independent Khronos DFS ASTC 4x4 LDR decoder and verify:
   - Exact 5-trit BISE round-trip across all 243 trit tuples.
   - Strict monotonicity and mirror symmetry across `QUANT_192` (96 half-levels) and `QUANT_48` (24 half-levels).
-  - `pn_tex_astc_spv(0/1/2)` C ABI behavior including null `out_words` handling.
   - Decoded block validity and PSNR across test patterns:
 
 | Block Pattern | Encoding Mode | Measured PSNR (Host Rust Decoder) |

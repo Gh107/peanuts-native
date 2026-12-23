@@ -5,11 +5,11 @@
 //! Khronos Data Format Specification (Section 23) and checks:
 //! - exact 5-trit BISE round-trip for all 243 trit tuples
 //! - exact QUANT_192 / QUANT_48 coverage and monotonicity
-//! - SPIR-V headers and `pn_tex_astc_spv` C ABI safety
+//! - SPIR-V headers
 //! - void-extent lossless decode, valid block modes (no error color), and PSNR checks
 //!   for BC1/BC2/BC3/BC7 (CEM 8/12) and BC4/BC5 (CEM 0/4, QUANT_256, mode 0x253/0x242/0x442)
 
-use rt_texture::pn_tex_astc_spv;
+use rt_texture::astc_spv::{ASTC_PATH_A_SPV, ASTC_PATH_B_SPV};
 
 // ---------- Independent Khronos DFS ASTC 4x4 LDR Decoder ----------
 
@@ -1609,30 +1609,12 @@ fn bc4_cem0_and_bc5_cem4_roundtrip_and_psnr() {
 }
 
 #[test]
-fn spirv_blobs_and_ffi_are_valid() {
-    let mut len_a = 0usize;
-    let mut len_b = 0usize;
-    let ptr_a = unsafe { pn_tex_astc_spv(0, &mut len_a) };
-    let ptr_b = unsafe { pn_tex_astc_spv(1, &mut len_b) };
-    assert!(!ptr_a.is_null() && len_a >= 20_000);
-    assert!(!ptr_b.is_null() && len_b >= 20_000);
-    let spv_a = unsafe { core::slice::from_raw_parts(ptr_a, len_a) };
-    let spv_b = unsafe { core::slice::from_raw_parts(ptr_b, len_b) };
-    assert_eq!(spv_a[0], 0x0723_0203, "Path A SPIR-V magic");
-    assert_eq!(spv_b[0], 0x0723_0203, "Path B SPIR-V magic");
-    assert_eq!(spv_a[1], 0x0001_0300, "Path A SPIR-V 1.3 (Vulkan 1.1)");
-    assert_eq!(spv_b[1], 0x0001_0300, "Path B SPIR-V 1.3 (Vulkan 1.1)");
-
-    let mut len_bad = 42usize;
-    let ptr_bad = unsafe { pn_tex_astc_spv(2, &mut len_bad) };
-    assert!(ptr_bad.is_null());
-    assert_eq!(len_bad, 0);
-
-    // Null out_words pointer must be safe.
-    let ptr_null_len = unsafe { pn_tex_astc_spv(0, core::ptr::null_mut()) };
-    assert_eq!(ptr_null_len, ptr_a);
-    let ptr_bad_null = unsafe { pn_tex_astc_spv(99, core::ptr::null_mut()) };
-    assert!(ptr_bad_null.is_null());
+fn spirv_blobs_are_valid() {
+    for spv in [ASTC_PATH_A_SPV, ASTC_PATH_B_SPV] {
+        assert!(spv.len() >= 20_000);
+        assert_eq!(spv[0], 0x0723_0203, "SPIR-V magic");
+        assert_eq!(spv[1], 0x0001_0300, "SPIR-V 1.3 (Vulkan 1.1)");
+    }
 }
 
 #[test]

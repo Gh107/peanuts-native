@@ -2,8 +2,8 @@
 # Copyright (C) 2026 davdxpx
 """Today's state, key and dynamic state code of vka_draw.c, linked with the Rust it calls, makes what the C made before that part moved to Rust
 (crates/rt-vk-backend/tests/c_state). cargo test holds the Rust to the records and the draws; this also covers what stayed in C: programs, pools,
-handles read from guest memory and a mod library's viewport. The samplers and buffer textures of vka_tex.c and vka_tbuf.c are held to the same
-in tests/c_texture."""
+handles read from guest memory and a mod library's viewport. What vka_tex.c, vka_tbuf.c and vka_bcn_fallback.c made of textures is held
+to the same in tests/c_texture."""
 import subprocess
 import sys
 import unittest
@@ -23,7 +23,7 @@ class CState(unittest.TestCase):
     def test_state_key_and_dynamic_state(self):
         self.makes_the_old_sums('c_state')
 
-    def test_samplers_and_buffer_textures(self):
+    def test_textures(self):
         self.makes_the_old_sums('c_texture')
 
 
