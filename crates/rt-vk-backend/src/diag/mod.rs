@@ -250,7 +250,7 @@ impl PnVkbDiagHost {
             .is_some_and(|f| unsafe { f(addr, out.as_mut_ptr().cast(), size_of_val(out)) != 0 })
     }
 
-    fn read_bytes(&self, addr: u64, out: &mut [u8]) -> bool {
+    pub(crate) fn read_bytes(&self, addr: u64, out: &mut [u8]) -> bool {
         // SAFETY: as `read`.
         self.read
             .is_some_and(|f| unsafe { f(addr, out.as_mut_ptr().cast(), out.len()) != 0 })

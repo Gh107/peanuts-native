@@ -42,7 +42,7 @@ pub const PN_VKB_READ_TEXEL_RW: u32 = 7;
 pub const PN_VKB_READ_UNIFORM_COPY: u32 = 8;
 /// A storage buffer the shader may store into, for [`crate::tail::pn_vkb_tail_bind`].
 pub const PN_VKB_READ_STORAGE_RW: u32 = 9;
-pub(super) const CLASSES: [&str; 7] = [
+pub(crate) const CLASSES: [&str; 7] = [
     "uniform",
     "storage (bounded)",
     "vertex",

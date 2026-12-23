@@ -12,9 +12,13 @@
 //! ([`pn_vkb_tail_end`]). What the CPU stores for the GPU is the game's memory: it is written once, before the game goes on.
 //!
 //! One thread records. What it notes for each draw is its own and takes no lock.
+//!
+//! With `DM_NVN_TAIL_RELEASE=2` the guest's ranges that a released tail reads as copies are hashed at the release and at the
+//! end ([`Watched`]): a change shows where the game would have spoiled the picture without them. The guessed reports are
+//! compared with the measured ones.
 
 use crate::diag::{
-    PN_VKB_BARRIER_GATE, PN_VKB_BARRIER_GMEM, PN_VKB_BARRIER_MESH, PN_VKB_DIAG_TAIL,
+    CLASSES, PN_VKB_BARRIER_GATE, PN_VKB_BARRIER_GMEM, PN_VKB_BARRIER_MESH, PN_VKB_DIAG_TAIL,
     PN_VKB_OP_CAPTURE, PN_VKB_OP_PASS, PN_VKB_OP_UPDATE, PN_VKB_READ_COPY, PN_VKB_READ_INDIRECT,
     PN_VKB_READ_STORAGE, PN_VKB_READ_STORAGE_RW, PN_VKB_READ_TEXEL, PN_VKB_READ_TEXEL_RW,
     PN_VKB_READ_UNIFORM, PN_VKB_READ_VERTEX, PnVkbDiagHost, PnVkbEffect,
@@ -31,8 +35,9 @@ use rt_scheduler::tail as rules;
 use rt_scheduler::tail::{AtEnd, Plan, Recorded, Release, Steps, Times, decide};
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
+use std::hash::{DefaultHasher, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
@@ -114,6 +119,21 @@ struct Recorder {
     ending: (usize, u32),
     /// What the CPU has yet to store for submissions on the queue.
     held: Held,
+    /// `DM_NVN_TAIL_RELEASE=2`: the ranges the tail reads are noted.
+    check: bool,
+    watched: Vec<Watched>,
+}
+
+/// A range of guest memory that a tail reads, as a copy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Watched {
+    addr: u64,
+    len: u64,
+    class: u32,
+    /// The pass that reads it first, counted in its submission.
+    pass: usize,
+    /// Its bytes at the release; None: not readable.
+    hash: Option<u64>,
 }
 
 /// An inline update the CPU stores.
@@ -132,6 +152,9 @@ struct Pending {
     release: Release,
     stores: Vec<Store>,
     released: Option<Instant>,
+    watched: Vec<Watched>,
+    /// The times its reports were given at the cut, in ns.
+    guess: Vec<u64>,
 }
 
 /// What the recording and the completion thread share, once or twice a submission.
@@ -160,11 +183,20 @@ struct Stats {
     /// Submissions that were cut and waited all the same, and those whose last pass needs guest memory, by reason.
     kept: [u64; rules::WHY.len()],
     ending: [u64; rules::WHY.len()],
+    /// Checked: ranges, those that changed, and how far off the guessed reports were, in ns.
+    ranges: u64,
+    changed: u64,
+    errors: Vec<u64>,
 }
+
+/// Errors kept between two lines.
+const ERRORS: usize = 1 << 16;
 
 /// Frames between two lines about it all.
 const EVERY: u64 = 600;
 
+/// [RED] lines about changed ranges so far.
+static CHANGED: AtomicI32 = AtomicI32::new(0);
 static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
 
 fn shared<T>(f: impl FnOnce(&mut Shared) -> T) -> T {
@@ -232,6 +264,10 @@ impl Recorder {
         self.read.clear();
         self.copies.clear();
         self.reports.clear();
+        self.watched.clear();
+        self.check = h
+            .live()
+            .is_some_and(|l| l.nvn_tail_release.load(Relaxed) > 1);
         self.op = PN_VKB_OP_PASS;
         self.cut = None;
         self.ending = (0, 0);
@@ -342,7 +378,7 @@ impl Recorder {
         } else if align > ALIGN {
             Err(rules::NO_COPY)
         } else {
-            self.copy(h, addr, len)
+            self.copy(h, class, addr, len)
         };
         match made {
             Ok(span) => Some(span),
@@ -353,7 +389,13 @@ impl Recorder {
         }
     }
 
-    fn copy(&mut self, h: &PnVkbDiagHost, addr: u64, len: u64) -> Result<PnVkbCopy, u32> {
+    fn copy(
+        &mut self,
+        h: &PnVkbDiagHost,
+        class: u32,
+        addr: u64,
+        len: u64,
+    ) -> Result<PnVkbCopy, u32> {
         let cut = self.cut.as_mut().ok_or(rules::NO_CUT)?;
         if cut.spent + len > rules::BUDGET_BYTES {
             return Err(rules::BUDGET);
@@ -361,6 +403,15 @@ impl Recorder {
         let span = h.tail_copy(addr, len, ALIGN).ok_or(rules::NO_COPY)?;
         cut.spent += len;
         self.copies.put(addr, len, span);
+        if self.check {
+            self.watched.push(Watched {
+                addr,
+                len,
+                class,
+                pass: self.steps.passes(),
+                hash: None,
+            });
+        }
         Ok(span)
     }
 
@@ -472,6 +523,8 @@ impl Recorder {
             release: Release::new(why == 0),
             stores,
             released: None,
+            watched: self.watched.clone(),
+            guess: Vec::new(),
         });
         (pending, why == 0)
     }
@@ -535,12 +588,46 @@ impl PnVkbDiagHost {
 }
 
 impl Stats {
+    /// Compares the times of guessed reports with the distances the GPU then measured, each from its last report.
+    fn compare(&mut self, guess: &[u64], before_last: &[u64]) {
+        let last = guess.last().copied().unwrap_or(0);
+        let errors = guess
+            .iter()
+            .zip(before_last)
+            .map(|(g, real)| (last - g).abs_diff(*real));
+        let room = ERRORS - self.errors.len();
+        self.errors.extend(errors.take(room));
+    }
+
+    /// What the check found, for the line.
+    fn checked(&mut self) -> String {
+        if self.ranges == 0 {
+            return String::new();
+        }
+        self.errors.sort_unstable();
+        let at = |percent: usize| {
+            let last = self.errors.len().saturating_sub(1);
+            self.errors
+                .get(last * percent / 100)
+                .map_or(0.0, |e| *e as f64 / 1e6)
+        };
+        format!(
+            "; checked: {} of {} ranges changed while a tail ran, {} guessed reports were off by {:.2} ms (half of them), {:.2} ms (95 %), {:.2} ms (all)",
+            self.changed,
+            self.ranges,
+            self.errors.len(),
+            at(50),
+            at(95),
+            at(100)
+        )
+    }
+
     /// The line about the frames since the last one, up to `frame`.
     fn line(&mut self, frame: u64) -> Option<String> {
         if frame < self.first + EVERY {
             return None;
         }
-        let s = std::mem::replace(
+        let mut s = std::mem::replace(
             self,
             Stats {
                 first: frame,
@@ -550,6 +637,7 @@ impl Stats {
         if s.first == 0 || s.subs == 0 {
             return None;
         }
+        let checked = s.checked();
         let ms = |ns: u64| ns as f64 / 1e6;
         let each = |n: u64, of: u64| if of == 0 { 0.0 } else { n as f64 / of as f64 };
         let reasons = |by: &[u64]| {
@@ -562,7 +650,7 @@ impl Stats {
             }
         };
         Some(format!(
-            "tail release up to frame {frame}: of {} submissions {} cut and {} released, {:.2} ms before their end ({:.2} at most); {:.1} KB copied for each cut, {:.1} updates held for each release; the replay waited {} times for a release ({:.2} ms) and {} times for an end ({:.2} ms); cut but not released: {}; no tail because of: {}",
+            "tail release up to frame {frame}: of {} submissions {} cut and {} released, {:.2} ms before their end ({:.2} at most); {:.1} KB copied for each cut, {:.1} updates held for each release; the replay waited {} times for a release ({:.2} ms) and {} times for an end ({:.2} ms); cut but not released: {}; no tail because of: {}{checked}",
             s.subs,
             s.cut,
             s.released,
@@ -597,6 +685,18 @@ impl PnVkbGuest {
     }
 }
 
+/// The bytes of a range as the CPU sees them.
+type Hash<'a> = &'a dyn Fn(u64, u64) -> Option<u64>;
+
+fn hash(h: &PnVkbDiagHost, addr: u64, len: u64) -> Option<u64> {
+    let mut bytes = vec![0; usize::try_from(len).ok()?];
+    h.read_bytes(addr, &mut bytes).then(|| {
+        let mut hash = DefaultHasher::new();
+        hash.write(&bytes);
+        hash.finish()
+    })
+}
+
 fn timestamps(effects: &[PnVkbEffect]) -> impl Iterator<Item = &PnVkbEffect> {
     let one = |e: &&PnVkbEffect| e.kind == 2 && e.is_timestamp() && e.v != 0;
     effects.iter().filter(one)
@@ -607,6 +707,7 @@ fn timestamps(effects: &[PnVkbEffect]) -> impl Iterator<Item = &PnVkbEffect> {
 fn release(
     s: impl Fn(&mut dyn FnMut(&mut Shared)),
     g: &PnVkbGuest,
+    hash: Hash,
     effects: &[PnVkbEffect],
     now: u64,
     tick_ns: f64,
@@ -646,6 +747,11 @@ fn release(
             // SAFETY: a report of the game's.
             unsafe { (g.report)(e.addr, pn_sched_gpu_ticks_from_ns(*ns)) }
         }
+        // from here on only the game writes there: later submissions store theirs after this one's end
+        for w in &mut p.watched {
+            w.hash = hash(w.addr, w.len);
+        }
+        p.guess = times;
     }
     let mut p = Some(p);
     s(&mut |s| s.pending.extend(p.take()));
@@ -657,12 +763,13 @@ fn release(
 fn end(
     s: impl Fn(&mut dyn FnMut(&mut Shared)),
     g: &PnVkbGuest,
+    hash: Hash,
     effects: &mut [PnVkbEffect],
     ticks: &[u64],
     now: u64,
     tick_ns: f64,
-) {
-    let mut held = Vec::new();
+) -> Vec<String> {
+    let (mut held, mut watched, mut fence) = (Vec::new(), Vec::new(), 0);
     s(&mut |s| {
         let Some(mut p) = s.take(effects) else {
             return;
@@ -673,6 +780,12 @@ fn end(
         let at_end = p.release.at_end();
         if at_end != AtEnd::Nothing && !p.reports.is_empty() {
             s.reported = s.reported.max(now);
+        }
+        if at_end == AtEnd::Nothing && !p.watched.is_empty() {
+            (fence, watched) = (p.fence, std::mem::take(&mut p.watched));
+            if ticks.len() == p.guess.len() {
+                s.stats.compare(&p.guess, s.times[p.place].before_last());
+            }
         }
         if let Some(at) = p.released {
             let early = u64::try_from(at.elapsed().as_nanos()).unwrap_or(u64::MAX);
@@ -689,6 +802,23 @@ fn end(
         }
     });
     g.store_all(&mut held);
+    let changed: Vec<&Watched> = watched
+        .iter()
+        .filter(|w| hash(w.addr, w.len) != w.hash)
+        .collect();
+    if !watched.is_empty() {
+        s(&mut |s| {
+            s.stats.ranges += watched.len() as u64;
+            s.stats.changed += changed.len() as u64;
+        });
+    }
+    let line = |w: &&Watched| {
+        format!(
+            "tail release: {} bytes at {:#x} ({}), read by pass {} of submission {fence}, changed while its tail ran: only the copy kept the picture",
+            w.len, w.addr, CLASSES[w.class as usize], w.pass
+        )
+    };
+    changed.iter().map(line).collect()
 }
 
 /// The GPU will read guest memory in place, other than through [`pn_vkb_tail_bind`].
@@ -881,7 +1011,8 @@ pub unsafe extern "C" fn pn_vkb_tail_release(
         return false;
     };
     catch_unwind(AssertUnwindSafe(|| {
-        release(|f| shared(f), g, effects, now, tick_ns)
+        let hash = |addr, len| hash(crate::diag::host()?, addr, len);
+        release(|f| shared(f), g, &hash, effects, now, tick_ns)
     }))
     .unwrap_or(false)
 }
@@ -917,7 +1048,10 @@ pub unsafe extern "C" fn pn_vkb_tail_end(
         && effects.iter().any(|e| e.kind == PN_VKB_EFFECT_TAIL)
     {
         let _ = catch_unwind(AssertUnwindSafe(|| {
-            end(|f| shared(f), g, effects, ticks, now, tick_ns);
+            let hash = |addr, len| hash(crate::diag::host()?, addr, len);
+            for line in end(|f| shared(f), g, &hash, effects, ticks, now, tick_ns) {
+                crate::diag::red(&CHANGED, 64, || line);
+            }
         }));
     }
 }
@@ -1330,6 +1464,10 @@ mod tests {
         ticks,
     };
 
+    fn no_hash(_: u64, _: u64) -> Option<u64> {
+        None
+    }
+
     fn written() -> Vec<(u64, Vec<u64>)> {
         WRITTEN.with(|w| w.take())
     }
@@ -1351,6 +1489,8 @@ mod tests {
                 Vec::new()
             },
             released: None,
+            watched: Vec::new(),
+            guess: Vec::new(),
         };
         let effect = |kind, v, addr| PnVkbEffect {
             kind,
@@ -1384,7 +1524,7 @@ mod tests {
         shared.borrow_mut().pending.push(pending);
         // 625 ns are 384 of the game's ticks
         let now = 625_000;
-        assert!(release(with, &GUEST, &effects, now, 1.0));
+        assert!(release(with, &GUEST, &no_hash, &effects, now, 1.0));
         let at = |ns: u64| vec![pn_sched_gpu_ticks_from_ns(ns)];
         assert_eq!(
             written(),
@@ -1396,10 +1536,11 @@ mod tests {
                 (0x220, at(now)),
             ]
         );
-        assert!(!release(with, &GUEST, &effects, now, 1.0), "once");
+        assert!(!release(with, &GUEST, &no_hash, &effects, now, 1.0), "once");
         end(
             with,
             &GUEST,
+            &no_hash,
             &mut effects,
             &[1000, 3000, 5000],
             700_000,
@@ -1420,16 +1561,24 @@ mod tests {
         let (held, mut effects) = submission(8, true);
         shared.borrow_mut().pending.push(held);
         // its reports are not known (another submission taught others): not released
-        assert!(!release(with, &GUEST, &effects, 10, 1.0));
-        end(with, &GUEST, &mut effects, &[1000, 3000, 5000], 20, 1.0);
+        assert!(!release(with, &GUEST, &no_hash, &effects, 10, 1.0));
+        end(
+            with,
+            &GUEST,
+            &no_hash,
+            &mut effects,
+            &[1000, 3000, 5000],
+            20,
+            1.0,
+        );
         assert_eq!(written(), [(0x8000, vec![4])]);
         assert_eq!(kinds(&effects), [1, 2, 2, 2, 3, DONE], "left to run");
         assert_eq!(shared.borrow().reported, 20);
 
         let (whole, mut effects) = submission(9, false);
         shared.borrow_mut().pending.push(whole);
-        assert!(!release(with, &GUEST, &effects, 30, 1.0));
-        end(with, &GUEST, &mut effects, &[1000, 3000], 40, 1.0);
+        assert!(!release(with, &GUEST, &no_hash, &effects, 30, 1.0));
+        end(with, &GUEST, &no_hash, &mut effects, &[1000, 3000], 40, 1.0);
         assert!(written().is_empty());
         assert_eq!(kinds(&effects), [1, 2, 2, 2, 3, DONE]);
         assert_eq!(
@@ -1438,7 +1587,7 @@ mod tests {
             "one of the times was missing: nothing learned"
         );
         // effects of a submission nobody knows here
-        end(with, &GUEST, &mut effects, &[], 50, 1.0);
+        end(with, &GUEST, &no_hash, &mut effects, &[], 50, 1.0);
         assert_eq!(kinds(&effects), [1, 2, 2, 2, 3, DONE]);
     }
 
@@ -1457,5 +1606,60 @@ mod tests {
             "tail release up to frame 1200: of 600 submissions 300 cut and 200 released, 5.00 ms before their end (6.00 at most); 1.0 KB copied for each cut, 4.0 updates held for each release; the replay waited 0 times for a release (0.00 ms) and 2 times for an end (3.00 ms); cut but not released: event 1, write to guest memory 1; no tail because of: storage read past its declared size 1"
         );
         assert_eq!((s.first, s.subs), (2 * EVERY, 0));
+    }
+
+    #[test]
+    fn the_check_names_what_the_game_wrote_over() {
+        let shared = RefCell::new(Shared::default());
+        let with = |f: &mut dyn FnMut(&mut Shared)| f(&mut shared.borrow_mut());
+        shared.borrow_mut().times[0].learn(&[PN_VKB_TIMESTAMP; 3], &[0, 2_000_000, 5_000_000], 1.0);
+        let (mut pending, mut effects) = submission(8, true);
+        let range = |addr, class, pass| Watched {
+            addr,
+            len: 64,
+            class,
+            pass,
+            hash: None,
+        };
+        pending.watched = vec![
+            range(0x1000, PN_VKB_READ_UNIFORM, 5),
+            range(0x2000, PN_VKB_READ_VERTEX, 6),
+            range(0x3000, PN_VKB_READ_STORAGE, 7),
+        ];
+        shared.borrow_mut().pending.push(pending);
+        let w = World::new();
+        let h = w.host();
+        w.write_bytes(0x1000, vec![1; 64]);
+        w.write_bytes(0x2000, vec![2; 64]);
+        let look = |addr, len| hash(&h, addr, len);
+        assert!(release(with, &GUEST, &look, &effects, 1 << 30, 1.0));
+        w.write_bytes(0x2000, vec![3; 64]);
+        let real = [0, 2_500_000, 5_000_000];
+        let lines = end(with, &GUEST, &look, &mut effects, &real, 1 << 31, 1.0);
+        assert_eq!(
+            lines,
+            [
+                "tail release: 64 bytes at 0x2000 (vertex), read by pass 6 of submission 8, changed while its tail ran: only the copy kept the picture"
+            ],
+            "and not the one that cannot be read"
+        );
+        assert_eq!(
+            shared.borrow_mut().stats.checked(),
+            "; checked: 1 of 3 ranges changed while a tail ran, 3 guessed reports were off by 0.00 ms (half of them), 0.00 ms (95 %), 0.50 ms (all)"
+        );
+        assert_eq!(Stats::default().checked(), "");
+        written();
+    }
+
+    #[test]
+    fn only_the_check_notes_the_ranges() {
+        let (_w, _h, r) = cut_frame();
+        assert!(r.watched.is_empty());
+        let (w, h, mut r) = cut_frame();
+        commit(&mut r, &h, 4);
+        w.live().nvn_tail_release.store(2, Relaxed);
+        frame(&w, &mut r, &h, 5);
+        let noted: Vec<_> = r.watched.iter().map(|w| (w.addr, w.len, w.pass)).collect();
+        assert_eq!(noted, [(0x2000, 256, 3), (0x3000, 256, 4)]);
     }
 }
