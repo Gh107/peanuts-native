@@ -130,12 +130,11 @@ Exports generated into `engine/include/pn_pso.h` via `cbindgen`:
   - Returns `NULL` when `has_demote` is `false`, `w` is `NULL`, `nw < 5`, the module is invalid, or no early `OpKill` needs rewriting.
   - Otherwise returns a `malloc`-allocated buffer of `*out_nw` words that the C caller releases with `free()`.
 
-In `engine/gfx/vk_android/vka_dev.c` and `engine/gfx/vk_android/vka_shader.c`:
+In `engine/gfx/vk_android/vka_dev.c`, `engine/gfx/vk_android/vka_shader.c` and `crates/rt-vk-backend/src/pipeline/driver.rs`:
 
 1. `vka_dev.c` caches `V.demote = dev_v13 ? (int)f13.shaderDemoteToHelperInvocation : 0;` directly from the `dev_v13`-gated `VkPhysicalDeviceVulkan13Features` struct passed to `vkCreateDevice` (never from physical-device properties alone).
-2. `shader_has_demote()` in `vka_shader.c` returns `V.demote`.
-3. `vka_shader_relay_init()` caches the result in `g_has_demote` and sets `PN_PSO_INIT_DEMOTE_KILL` in the `flags` argument of `pn_pso_relay_init()`.
-4. `demote_csm_next()` wraps `g_csm_next` for all module creation paths inside `csm_pfb` (no pool feedback, pool feedback rewrite, pool feedback refusal, and late twin creation), keeping early and late twins symmetric.
+2. `vka_shader_open()` in `vka_shader.c` hands it over once (`PnVkbModuleDevice::demote`) and sets `PN_PSO_INIT_DEMOTE_KILL` in `fold`.
+3. `Driver::demoted` in `driver.rs` lowers the words of every module on its way to the driver (no pool feedback, pool feedback rewrite, pool feedback refusal, and late twin creation), keeping early and late twins symmetric.
 
 ### Optional Pre-1.3 Extension Follow-Up
 
@@ -150,13 +149,13 @@ Expected behavior across supported backends (all unmeasured on real hardware and
 | Qualcomm Adreno Turnip | Should accept `OpDemoteToHelperInvocation` cleanly on Vulkan 1.3 and keep quad derivatives well-defined on early-discard shaders. | Needs ABBA visual and shader-time checks on alpha-tested foliage and particle titles. |
 | Qualcomm Adreno Stock | Should avoid extra helper-invocation lifetime widening where the driver exposes `shaderDemoteToHelperInvocation`. | Older 512.x drivers must be checked for compiler regressions on `OpDemoteToHelperInvocation; OpReturn`. |
 | Arm Mali Stock (TBDR) | Should use native demote semantics in fragment shading on Vulkan 1.3 Valhall/Immortalis GPUs. | Early-Z interaction with `EarlyFragmentTests` twins stays safe because both twins receive the same lowering. |
-| Arm Mali PanVK | Should compile cleanly when Vulkan 1.3 `shaderDemoteToHelperInvocation` is reported true. | If PanVK ever misreports or fails on specific modules, `g_has_demote` can be gated behind a HAL default in a follow-up patch. |
+| Arm Mali PanVK | Should compile cleanly when Vulkan 1.3 `shaderDemoteToHelperInvocation` is reported true. | If PanVK ever misreports or fails on specific modules, `V.demote` can be gated behind a HAL default in a follow-up patch. |
 | Imagination PowerVR | Should remain a no-op on pre-1.3 drivers and use demote on 1.3 drivers that advertise the feature. | Requires real-device testing on PowerVR hardware before assuming performance improvement. |
 | Desktop Vulkan 1.3 (RADV, NVK, ANV) | Should compile cleanly and preserve identical fragment outputs on early-discard shaders. | Minimal expected frame-time difference compared to mobile TBDR compilers. |
 
 ## Safety and Failure Modes
 
-1. **Device lacks `shaderDemoteToHelperInvocation`:** `shader_has_demote()` returns `0`, `g_has_demote` stays `0`, and `PN_PSO_INIT_DEMOTE_KILL` is not set. Both `csm_pfb` and `make_module` skip lowering completely with zero memory allocation.
+1. **Device lacks `shaderDemoteToHelperInvocation`:** `V.demote` stays `0` and `PN_PSO_INIT_DEMOTE_KILL` is not set. Both `Driver::demoted` and `make_module` skip lowering completely with zero memory allocation.
 2. **Idempotence across double-wrapping:** because rewritten `OpKill` instructions become `OpDemoteToHelperInvocation; OpReturn`, running the pass a second time finds zero `OpKill` instructions before derivatives and returns `None` immediately.
 3. **Malformed SPIR-V input:** truncated headers, zero word-length instructions, or instructions extending past `w.len()` cause `demote_early_kill_counted` to return `None`, forwarding the original bytes to the driver untouched.
 4. **Non-fragment stages:** vertex, tessellation, geometry, compute, task, and mesh modules lack `ExecutionModel Fragment` and return `None` immediately.
@@ -164,7 +163,7 @@ Expected behavior across supported backends (all unmeasured on real hardware and
 6. **Panic containment:** `pn_pso_demote_kill_alloc` and `demote_early_kill_made` wrap the rewrite in `std::panic::catch_unwind`, returning `NULL` / `None` on any unexpected panic instead of unwinding into C.
 7. **Shader chain invariance:** lowering runs at replay `vkCreateShaderModule` time, so `DMSH_CHAIN`, `DMSH_VK_CHAIN`, `DMSH_VK_ABI`, and on-disk shader libraries remain unchanged.
 8. **Duplicate capability/extension guard:** existing `OpCapability 5379` or `OpExtension "SPV_EXT_demote_to_helper_invocation"` declarations are detected in Pass 1 and never emitted twice.
-9. **Interaction with `pool_fb` early-Z twins:** in `csm_pfb`, `demote_csm_next` runs after `pn_pso_pool_fb_alloc` on both the early module and its late twin. Because `pn_pso_facts_note` treats both `OpKill` and `OpDemoteToHelperInvocation` as `discard = true`, planner facts and early-test eligibility stay consistent.
+9. **Interaction with `pool_fb` early-Z twins:** `Driver::demoted` runs after `pool_reads` on both the early module and its late twin. Because `pn_pso_facts_note` treats both `OpKill` and `OpDemoteToHelperInvocation` as `discard = true`, planner facts and early-test eligibility stay consistent.
 
 ## Verification and Tests
 

@@ -35,6 +35,13 @@ pub(crate) fn pos_invariant_made(w: &[u32]) -> Option<Vec<u32>> {
     Some(o)
 }
 
+/// [`pos_invariant`] for a module about to be made, while `DM_VK_POS_INVARIANT` is on.
+pub fn pos_invariant_if_on(w: &[u32]) -> Option<Vec<u32>> {
+    crate::relay_cache::pos_invariant_on()
+        .then(|| pos_invariant_made(w))
+        .flatten()
+}
+
 /// The driver's vkCreateShaderModule (or the next hook under it), as the module hook passes it on.
 pub type PnPsoCsmFn = unsafe extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut c_void) -> i32;
 
@@ -52,7 +59,7 @@ pub unsafe extern "C" fn pn_pso_pos_csm(
     a: *const c_void,
     m: *mut c_void,
 ) -> i32 {
-    if !crate::relay_cache::pos_invariant_on() || ci.is_null() {
+    if ci.is_null() {
         // SAFETY: the caller's own arguments.
         return unsafe { next(d, ci, a, m) };
     }
@@ -62,7 +69,7 @@ pub unsafe extern "C" fn pn_pso_pos_csm(
         None
     } else {
         // SAFETY: `code_size` readable bytes per contract.
-        pos_invariant_made(unsafe { core::slice::from_raw_parts(c.p_code, c.code_size / 4) })
+        pos_invariant_if_on(unsafe { core::slice::from_raw_parts(c.p_code, c.code_size / 4) })
     };
     let Some(w) = inv else {
         // SAFETY: as above.

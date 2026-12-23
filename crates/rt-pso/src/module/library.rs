@@ -7,49 +7,49 @@ use crate::shader_library::{View, pn_shlib_decode, pn_shlib_module};
 use std::ffi::{CStr, c_char};
 
 /// DMSH_VK_STAGE_*
-pub(crate) const GS: u8 = 3;
-pub(crate) const FS: u8 = 4;
-pub(crate) const CS: u8 = 5;
-pub(crate) const TS: u8 = 6;
-pub(crate) const MS: u8 = 7;
+pub const GS: u8 = 3;
+pub const FS: u8 = 4;
+pub const CS: u8 = 5;
+pub const TS: u8 = 6;
+pub const MS: u8 = 7;
 /// Bindings a stage has in set 0 (DMSH_VK_STAGE_BINDINGS).
-pub(crate) const STAGE_BINDINGS: u32 = 64;
-pub(crate) const SET_DRAW: u8 = 0;
-pub(crate) const SET_POOL: u32 = 1;
-pub(crate) const POOL_TEX_BINDING: u32 = 0;
-pub(crate) const POOL_SAMP_BINDING: u32 = 1;
+pub const STAGE_BINDINGS: u32 = 64;
+pub const SET_DRAW: u8 = 0;
+pub const SET_POOL: u32 = 1;
+pub const POOL_TEX_BINDING: u32 = 0;
+pub const POOL_SAMP_BINDING: u32 = 1;
 
 /// DMSH_VK_MOD_*, and VKA_MOD_CENTROID_INPUT, which no library holds.
-pub(crate) const BASE: i32 = 0;
-pub(crate) const UINT_MIXED: i32 = 2;
-pub(crate) const DUAL: i32 = 3;
-pub(crate) const SHUFFLE_LDS: i32 = 4;
-pub(crate) const CENTROID_INPUT: i32 = 5;
+pub const BASE: i32 = 0;
+pub const UINT_MIXED: i32 = 2;
+pub const DUAL: i32 = 3;
+pub const SHUFFLE_LDS: i32 = 4;
+pub const CENTROID_INPUT: i32 = 5;
 
 /// DMSH_VK_F_*
-pub(crate) const F_SUBGROUP: u16 = 4;
-pub(crate) const F_MESH_PRIM: u16 = 8192;
+pub const F_SUBGROUP: u16 = 4;
+pub const F_MESH_PRIM: u16 = 8192;
 
 /// DMSH_VK_KIND_*
-pub(crate) const CBUF: u8 = 1;
-pub(crate) const DRVCB: u8 = 3;
-pub(crate) const UBO_PTR: u8 = 7;
-pub(crate) const IMG: u8 = 10;
-pub(crate) const SAMP: u8 = 11;
-pub(crate) const SAMP_TEX: u8 = 12;
-pub(crate) const SAMP_ID: u8 = 13;
-pub(crate) const TEX_UBO: u8 = 14;
-pub(crate) const SAMP_UBO: u8 = 15;
-pub(crate) const IMG_UBO: u8 = 25;
+pub const CBUF: u8 = 1;
+pub const DRVCB: u8 = 3;
+pub const UBO_PTR: u8 = 7;
+pub const IMG: u8 = 10;
+pub const SAMP: u8 = 11;
+pub const SAMP_TEX: u8 = 12;
+pub const SAMP_ID: u8 = 13;
+pub const TEX_UBO: u8 = 14;
+pub const SAMP_UBO: u8 = 15;
+pub const IMG_UBO: u8 = 25;
 
 /// DMSH_VK_BF_*
-pub(crate) const RW: u8 = 1;
-pub(crate) const NOSLOT: u8 = 8;
-pub(crate) const SAMP_RAW: u8 = 16;
+pub const RW: u8 = 1;
+pub const NOSLOT: u8 = 8;
+pub const SAMP_RAW: u8 = 16;
 
 /// VkDescriptorType
-pub(crate) const COMBINED_IMAGE_SAMPLER: u8 = 1;
-pub(crate) const STORAGE_IMAGE: u8 = 3;
+pub const COMBINED_IMAGE_SAMPLER: u8 = 1;
+pub const STORAGE_IMAGE: u8 = 3;
 
 /// `dmsh_vk_entry`.
 /// cbindgen:ignore

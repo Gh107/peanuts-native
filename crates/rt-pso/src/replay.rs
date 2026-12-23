@@ -137,15 +137,59 @@ pub unsafe extern "C" fn pn_pso_fs_scan(
     unsafe { crate::pn_pso_fout_comps(w, nw, fcomp) }
 }
 
+/// What [`pool_reads`] made of a module.
+#[derive(Default)]
+pub struct PoolReads {
+    /// The module to make in its place, if any.
+    pub words: Option<Vec<u32>>,
+    pub sites: c_int,
+    /// Given early depth tests: a kind of [`crate::PoolFbOut::early`].
+    pub early: c_int,
+    /// Why its pool reads report nothing; empty: they do, or there are none.
+    pub why: String,
+}
+
 /// Texture pool feedback. With
 /// `DM_VK_POS_INVARIANT` (the init's bit 2, value 4, [`crate::pn_pso_relay_init`]) a module with a position output
 /// is first given [`crate::pos_invariant`]: the pool feedback rewrites those words, and when it leaves them (no pool
-/// reads, or refused: `err` keeps why, logged here for the first 8 as the C logs a refusal) they are returned as
+/// reads, or refused: `why`, logged here for the first 8 as the replay logs a refusal) they are returned as
 /// they are, with no sites and no early tests.
-/// Returns a module owned by the caller (release with free), or null.
+pub fn pool_reads(words: &[u32], args: &crate::PoolFbArgs) -> PoolReads {
+    static REFUSED: AtomicU64 = AtomicU64::new(0);
+    let inv = crate::pos_invariant::pos_invariant_if_on(words);
+    let result = std::panic::catch_unwind(|| crate::pool_fb(inv.as_deref().unwrap_or(words), args))
+        .unwrap_or_else(|_| Err("rt-pso panicked".into()));
+    let (made, why) = match result {
+        Ok(made) => (made, String::new()),
+        Err(why) => (None, why),
+    };
+    if inv.is_some() && !why.is_empty() && REFUSED.fetch_add(1, Ordering::Relaxed) < 8 {
+        use std::io::Write as _;
+        let _ = writeln!(
+            std::io::stderr(),
+            "[dm] [RED] vk: texture pool reads: a module's pool reads report nothing ({why}): a texture it alone reads through the pool is not made"
+        );
+    }
+    match made {
+        Some(o) => PoolReads {
+            words: Some(o.words),
+            sites: o.sites,
+            early: o.early,
+            why,
+        },
+        None => PoolReads {
+            words: inv,
+            why,
+            ..PoolReads::default()
+        },
+    }
+}
+
+/// [`pool_reads`] for C. Returns a module owned by the caller (release with free), or null.
 /// # Safety
 /// module must contain word_count readable words. Non-null outputs must be writable for their stated lengths.
 #[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn pn_pso_pool_fb_alloc(
     module: *const u32,
     word_count: usize,
@@ -161,9 +205,6 @@ pub unsafe extern "C" fn pn_pso_pool_fb_alloc(
     err: *mut c_char,
     errn: usize,
 ) -> *mut u32 {
-    static REFUSED: AtomicU64 = AtomicU64::new(0);
-    // SAFETY: the caller supplies word_count readable words.
-    let words = unsafe { c_words(module, word_count) };
     let args = crate::PoolFbArgs {
         set,
         tex_binding,
@@ -172,37 +213,19 @@ pub unsafe extern "C" fn pn_pso_pool_fb_alloc(
         flags,
         alpha_spec,
     };
-    let inv = if crate::relay_cache::pos_invariant_on() {
-        crate::pos_invariant::pos_invariant_made(words)
-    } else {
-        None
-    };
-    let result =
-        std::panic::catch_unwind(|| crate::pool_fb(inv.as_deref().unwrap_or(words), &args))
-            .unwrap_or_else(|_| Err("rt-pso panicked".into()));
-    let mut why = result.as_ref().err().map_or("", String::as_str);
-    let feedback = result.as_ref().ok().and_then(Option::as_ref);
-    let output = feedback.map(|o| o.words.as_slice()).or(inv.as_deref());
-    // SAFETY: all output slots are null or writable per contract.
+    // SAFETY: the caller supplies word_count readable words; all output slots are null or writable.
     unsafe {
-        let ptr = output.map_or(core::ptr::null_mut(), |v| to_c(v, output_count));
-        if output.is_some() && ptr.is_null() {
-            why = "out of memory";
-        } else if inv.is_some() && !why.is_empty() && REFUSED.fetch_add(1, Ordering::Relaxed) < 8 {
-            use std::io::Write as _;
-            let _ = writeln!(
-                std::io::stderr(),
-                "[dm] [RED] vk: texture pool reads: a module's pool reads report nothing ({why}): a texture it alone reads through the pool is not made"
-            );
-        }
-        let used = feedback.filter(|_| !ptr.is_null());
+        let made = pool_reads(c_words(module, word_count), &args);
+        let words = made.words.as_deref();
+        let ptr = words.map_or(core::ptr::null_mut(), |v| to_c(v, output_count));
+        let lost = words.is_some() && ptr.is_null();
         if !sites.is_null() {
-            *sites = used.map_or(0, |o| o.sites);
+            *sites = if lost { 0 } else { made.sites };
         }
         if !early.is_null() {
-            *early = used.map_or(0, |o| o.early);
+            *early = if lost { 0 } else { made.early };
         }
-        put_text(err, errn, why);
+        put_text(err, errn, if lost { "out of memory" } else { &made.why });
         ptr
     }
 }

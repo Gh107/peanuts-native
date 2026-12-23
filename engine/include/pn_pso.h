@@ -404,6 +404,11 @@ typedef struct PnModuleRecipe {
      */
     int32_t gl;
     bool claim;
+    /**
+     * The vertex and the pixel shader of a linked geometry module.
+     */
+    uint64_t vs;
+    uint64_t fs;
 } PnModuleRecipe;
 
 /**
@@ -1468,12 +1473,7 @@ uint32_t *pn_pso_dual_src_alloc(const uint32_t *w,
 int pn_pso_fs_scan(const uint32_t *w, size_t nw, uint8_t *fcomp, uint64_t key, bool note);
 
 /**
- * Texture pool feedback. With
- * `DM_VK_POS_INVARIANT` (the init's bit 2, value 4, [`crate::pn_pso_relay_init`]) a module with a position output
- * is first given [`crate::pos_invariant`]: the pool feedback rewrites those words, and when it leaves them (no pool
- * reads, or refused: `err` keeps why, logged here for the first 8 as the C logs a refusal) they are returned as
- * they are, with no sites and no early tests.
- * Returns a module owned by the caller (release with free), or null.
+ * [`pool_reads`] for C. Returns a module owned by the caller (release with free), or null.
  * # Safety
  * module must contain word_count readable words. Non-null outputs must be writable for their stated lengths.
  */

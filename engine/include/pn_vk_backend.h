@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include "pn_engine_config.h"
 #include "pn_gpu_hal.h"
+#include "pn_pso.h"
 
 /**
  * `DM_VK_SB_PEEK`: storage buffers of the listed shaders.
@@ -1230,6 +1231,48 @@ typedef struct PnVkbKey {
 } PnVkbKey;
 
 /**
+ * The device's module functions and what the modules made with them need.
+ */
+typedef struct PnVkbModuleDevice {
+    /**
+     * `VkDevice`
+     */
+    void *device;
+    /**
+     * The set and binding the pool reads are reported in.
+     */
+    uint32_t report_set;
+    uint32_t report_binding;
+    /**
+     * The pool reads' flags (`vka_tex_pfb_flags`), 0: not reported.
+     */
+    uint32_t report;
+    uint32_t max_vertex_out_components;
+    uint32_t max_fragment_in_components;
+    /**
+     * `DM_VK_POOL_RELAY`
+     */
+    int32_t relay;
+    /**
+     * `pn_pso_relay_init`'s folds and lowerings.
+     */
+    int32_t fold;
+    /**
+     * shaderDemoteToHelperInvocation
+     */
+    bool demote;
+    /**
+     * shaderInt64
+     */
+    bool int64;
+    /**
+     * `DM_VK_I64_ADDR_LOWER` (restart): 1 rewrites with any device (a test on one that has shaderInt64), 0 never, -1
+     * only without shaderInt64.
+     */
+    int32_t lower64;
+} PnVkbModuleDevice;
+
+/**
  * One queued host-signalled timeline submission awaiting its fence.
  */
 typedef struct PnVkbTlsigEnt {
@@ -1522,6 +1565,101 @@ uint32_t pn_vkb_index_bind(struct PnVkbIndex *i,
 void pn_vkb_key(struct PnVkbKey *k,
                 struct PnVkbVertex *v,
                 const struct PnVkbFacts *f);
+
+/**
+ * Puts the module functions of this file into the replay's table, over the ones there. Once, before any module is made
+ * and after [`rt_pso::module::pn_module_open`], whose log it uses.
+ *
+ * # Safety
+ * `device` is readable; the two point to the table's `vkCreateShaderModule` and `vkDestroyShaderModule`, writable.
+ */
+void pn_vkb_modules_install(const struct PnVkbModuleDevice *device,
+                            void **create,
+                            void **destroy);
+
+/**
+ * A shader's modules, its base module `base` (0: made when it is asked for) among them. They live as long as the shader.
+ */
+void *pn_vkb_modules_new(uint64_t base);
+
+/**
+ * Destroys a shader's modules and what holds them: for a shader another thread made meanwhile.
+ *
+ * # Safety
+ * `kept` is null or of [`pn_vkb_modules_new`], not used after.
+ */
+void pn_vkb_modules_free(void *kept);
+
+/**
+ * The `VkShaderModule` of a shader by `recipe`, made at the first call; 0: the pipeline takes the module without it,
+ * or it cannot be made (said in the log). `vs` and `fs`: the pair of a `PN_MODULE_LINKED` one, else null.
+ *
+ * # Safety
+ * The shaders are null or readable and as [`PnModuleShader`] says, `kept` as in [`pn_vkb_modules_free`], `recipe`
+ * readable.
+ */
+uint64_t pn_vkb_module(const PnModuleShader *shader,
+                       const void *kept,
+                       const PnModuleRecipe *recipe,
+                       const PnModuleShader *vs,
+                       const PnModuleShader *fs);
+
+/**
+ * The `VkShaderModule` a compute pipeline of `shader` is made from.
+ *
+ * # Safety
+ * As [`pn_vkb_module`].
+ */
+uint64_t pn_vkb_module_compute(const PnModuleShader *shader, const void *kept);
+
+/**
+ * Makes a module of `n` words outside any shader's; 0 and the driver's `VkResult` in `result` when it refused them.
+ *
+ * # Safety
+ * `w` is `n` readable words, `result` null or writable.
+ */
+uint64_t pn_vkb_module_make(const uint32_t *w,
+                            size_t n,
+                            int *result);
+
+/**
+ * Compute modules whose integer storage images were made float images, and those the rewrite refused.
+ *
+ * # Safety
+ * Both are writable.
+ */
+void pn_vkb_modules_floated(uint32_t *made,
+                            uint32_t *refused);
+
+/**
+ * A thread of the preparing step is at the shader whose modules `kept` are: they stay while others are dropped.
+ */
+void pn_vkb_modules_hold(const void *kept);
+
+/**
+ * That thread is done with it. The last one destroys the modules while [`pn_vkb_modules_allow_drop`] is on.
+ *
+ * # Safety
+ * `kept` is null or of [`pn_vkb_modules_new`].
+ */
+void pn_vkb_modules_release(const void *kept);
+
+/**
+ * Whether the preparing step's threads destroy the modules of a program they are done with: only while no other thread
+ * makes pipelines and no kept pipeline library is keyed by a module.
+ */
+void pn_vkb_modules_allow_drop(bool on);
+
+/**
+ * Destroys the modules of `n` shaders but those held; each is made again at its next use. For the end of the preparing
+ * step, which makes the modules of every program of the game to compile them into the driver's cache: tens of thousands,
+ * 1.2 GiB in Super Mario Odyssey, of which a session draws with a few hundred. Returns the modules destroyed.
+ *
+ * # Safety
+ * `kept` is `n` entries, each null or of [`pn_vkb_modules_new`]; as for [`pn_vkb_modules_allow_drop`].
+ */
+size_t pn_vkb_modules_drop(const void *const *kept,
+                           size_t n);
 
 /**
  * NVN's defaults in a zeroed state, with new stamps.

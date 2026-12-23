@@ -8,6 +8,8 @@ mod centroid;
 pub mod chain;
 pub mod host;
 mod images;
+pub mod kept;
+/// cbindgen:ignore
 pub mod library;
 mod subgroups;
 mod tables;
@@ -29,7 +31,7 @@ use subgroups::Stages;
 
 /// Makes the words of one device's modules.
 pub struct Maker {
-    host: Host,
+    pub host: Host,
     decoder: Decode,
     /// How the library's subgroup operations run, and whether shuffles go through workgroup memory once that is decided.
     plan: Mutex<(Stages, Option<bool>)>,
@@ -66,7 +68,11 @@ fn step<T>(f: impl FnOnce() -> Result<Option<T>, String>) -> Result<Option<T>, S
 
 /// `%#x`
 fn hex(v: u64) -> String {
-    if v == 0 { "0".into() } else { format!("{v:#x}") }
+    if v == 0 {
+        "0".into()
+    } else {
+        format!("{v:#x}")
+    }
 }
 
 /// A shader as the replay names it: its library, its entry there (or the one [`pn_module_records`] gave), its key, and
@@ -83,7 +89,7 @@ pub struct PnModuleShader {
 impl PnModuleShader {
     /// # Safety
     /// `lib` is a checked `vka_shlib` that stays mapped, `entry` one of its entries or a plan's copy of one.
-    unsafe fn read<'a>(&self) -> Option<Shader<'a>> {
+    pub unsafe fn read<'a>(&self) -> Option<Shader<'a>> {
         // SAFETY: null or readable per contract.
         unsafe {
             Some(Shader {
@@ -118,6 +124,9 @@ pub struct PnModuleRecipe {
     /// The GL depth constant, -1: not folded.
     pub gl: i32,
     pub claim: bool,
+    /// The vertex and the pixel shader of a linked geometry module.
+    pub vs: u64,
+    pub fs: u64,
 }
 
 /// What [`pn_module_words`] tells beside the words.
@@ -137,6 +146,11 @@ pub struct PnModuleMade {
 }
 
 static MAKER: OnceLock<Maker> = OnceLock::new();
+
+/// The maker of the device's modules, once it is handed over.
+pub fn maker() -> Option<&'static Maker> {
+    MAKER.get()
+}
 
 /// Hands over the device (once, before any module is made; later calls change nothing).
 ///

@@ -12,6 +12,7 @@
 #include "vka_memu_abi.h"
 #include "vka_memu_helpers_spv.h"
 #include "../../include/pn_pso.h"
+#include "../../include/pn_vk_backend.h"
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 #define MEMU_LIVE_U32(field, def) \
@@ -62,8 +63,7 @@ vka_memu_sh *vka_memu_of(vka_shader *s) {
 // A derived shader: s's fields, its own entry, key and module (vka_shader_remap's form)
 static vka_shader *derive(vka_shader *s, const dmsh_vk_entry *e, VkShaderModule mod, uint8_t kind) {
     vka_shader *v = calloc(1, sizeof *v);
-    *v = *s; memset(v->mods, 0, sizeof v->mods); v->mods[DMSH_VK_MOD_BASE] = mod;
-    v->vin = v->fout = NULL; v->img = NULL; v->tex = NULL; v->gslink = NULL; v->gs_claim = VK_NULL_HANDLE; v->frz[0] = v->frz[1] = VK_NULL_HANDLE; v->frz_none = 1;
+    *v = *s; v->modules = pn_vkb_modules_new((uint64_t)mod);
     v->memu_d = NULL; v->memu = kind; v->e = e; v->key = e->key; v->chash = 0;
     v->tbuf_stage = s->e ? s->e->stage : 0;
     if (kind == 2) { v->b = NULL; v->c1_len = 0; }
@@ -85,7 +85,7 @@ vka_shader *vka_memu_cs_of(vka_shader *s, int gl) {
     e->flags &= (uint16_t)~DMSH_VK_F_GL_DEPTH;   // (the depth convention is in the module)
     vka_shader *v = derive(s, e, mod, 1);
     pthread_mutex_lock(&g_mu);
-    if (d->cs[gl]) { vka_shader *h = d->cs[gl]; pthread_mutex_unlock(&g_mu); vk.vkDestroyShaderModule(V.dev, mod, NULL); free(v); free(e); return h; }
+    if (d->cs[gl]) { vka_shader *h = d->cs[gl]; pthread_mutex_unlock(&g_mu); vka_shader_free(v); free(e); return h; }
     d->cs[gl] = v; pthread_mutex_unlock(&g_mu);
     return v;
 }
@@ -100,7 +100,7 @@ vka_shader *vka_memu_vs_of(vka_shader *s) {
     vka_shader *v = derive(s, &d->ve, mod, 2);
     memset(v->fcomp, 0xf, sizeof v->fcomp);
     pthread_mutex_lock(&g_mu);
-    if (d->vs) { vka_shader *h = d->vs; pthread_mutex_unlock(&g_mu); vk.vkDestroyShaderModule(V.dev, mod, NULL); free(v); return h; }
+    if (d->vs) { vka_shader *h = d->vs; pthread_mutex_unlock(&g_mu); vka_shader_free(v); return h; }
     d->vs = v; pthread_mutex_unlock(&g_mu);
     return v;
 }

@@ -16,6 +16,7 @@
 // as before this file: skipped under rasterizer discard, else drawn without capture
 #include "vka_tf.h"
 #include "vka_hal.h"   // vka_shadow_note_write
+#include "../../include/pn_vk_backend.h"
 #include "../../include/pn_rendergraph.h"   // PN_RG_END_*: the cause each pass end names (vka_rp_end_why)
 #include "../../peanuts/peanuts_swtf.h"   // Smoother next start: pn_swtf_holds, a variant made ahead checked at its first use (learned_holds)
 #include <stdio.h>
@@ -81,8 +82,7 @@ static vka_shader *make_variant(vka_shader *s, const vka_tf_layout *lay, char *e
     uint32_t *o = w ? pn_pso_xfb_alloc(w, nb / 4, lay, g_max_loc, &on, err, errn) : NULL;
     int ok = o != NULL; free(w); free(o);
     if (ok && (v = calloc(1, sizeof *v))) {
-        *v = *s; memset(v->mods, 0, sizeof v->mods); memset(v->frz, 0, sizeof v->frz); v->vin = v->fout = NULL; v->img = NULL; v->tex = NULL; v->gslink = NULL;
-        v->gs_claim = VK_NULL_HANDLE; v->memu_d = NULL; v->key = s->key ^ VKA_TF_KEY_XOR;
+        *v = *s; v->modules = pn_vkb_modules_new(0); v->memu_d = NULL; v->key = s->key ^ VKA_TF_KEY_XOR;
     } else if (ok) snprintf(err, errn, "no memory");
     return v;
 }
@@ -121,7 +121,7 @@ static vka_shader *variant(vka_shader *s, const vka_tf_layout **L) {
     pthread_mutex_lock(&g_mu);
     int k = atomic_load(&g_nvar);   // (a prewarm thread may have added entries meanwhile: one for s is dead, this run's layout is the one)
     for (int i = nv; i < k; i++) if (g_var[i].s == s) g_var[i].dead = 1;
-    if (k == NVAR) { pthread_mutex_unlock(&g_mu); free(v); VRED_ONCE("transform feedback: more than %d capturing vertex shaders: the rest are not captured", NVAR); return NULL; }
+    if (k == NVAR) { pthread_mutex_unlock(&g_mu); vka_shader_free(v); VRED_ONCE("transform feedback: more than %d capturing vertex shaders: the rest are not captured", NVAR); return NULL; }
     g_var[k].s = s; g_var[k].v = v; g_var[k].L = lay; g_var[k].learned = g_var[k].checked = g_var[k].dead = 0; atomic_store(&g_nvar, k + 1);
     pthread_mutex_unlock(&g_mu);
     *L = &g_var[k].L;

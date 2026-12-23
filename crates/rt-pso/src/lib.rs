@@ -49,6 +49,7 @@ pub mod vin_retype;
 mod words;
 pub mod zonly;
 
+pub use addr64::lower_addr64;
 pub use clip_dist::{
     PN_PSO_CLIP_CAP, PN_PSO_CLIP_STANDALONE, PN_PSO_CLIP_STRUCT_MEMBER, clip_dist_scan,
     lower_clip_dist_fragment, lower_clip_dist_vertex, pn_pso_clip_dist_fragment_alloc,
@@ -76,7 +77,7 @@ pub use pool_fb::{
     pn_pso_relay_pixel, pn_pso_relay_plan, pn_pso_relay_vertex, pool_fb, relay_pixel, relay_plan,
     relay_vertex,
 };
-pub use pos_invariant::{PnPsoCsmFn, pn_pso_pos_csm, pos_invariant};
+pub use pos_invariant::{PnPsoCsmFn, pn_pso_pos_csm, pos_invariant, pos_invariant_if_on};
 pub use ppcover::{
     PnPsoPpcoverEnt, pn_pso_ppcover_drop_cover, pn_pso_ppcover_key, pn_pso_ppcover_slot,
     ppcover_drop_cover, ppcover_key, ppcover_slot,
@@ -111,6 +112,7 @@ pub use relay_cache::{
     pn_pso_twin_pick, pn_pso_twin_take, relay_kept,
 };
 pub use replay::{
+    PoolReads, pool_reads,
     pn_pso_dual_src_alloc, pn_pso_fs_scan, pn_pso_pool_fb_alloc, pn_pso_precise_depth_alloc,
     pn_pso_spec_freeze_alloc, pn_pso_vin_retype_alloc,
 };

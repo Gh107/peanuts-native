@@ -132,7 +132,12 @@ static void play(uint32_t at) {
     rng = at * 0x9E3779B97F4A7C15 + 1;
     sum = 0xcbf29ce484222325;
     device(at); switches();
-    vka_shader_addr64_hook((int)below(2)); vka_shader_pfb_hook(); vka_shader_relay_init();
+    int has_int64 = (int)below(2);
+#ifdef NEW
+    vka_shader_open(has_int64);
+#else
+    vka_shader_addr64_hook(has_int64); vka_shader_pfb_hook(); vka_shader_relay_init();
+#endif
     said("library %016llx differs %u, %d compute shaders", (unsigned long long)vka_shader_lib_id(), vka_shader_lib_differs(), vka_shader_lib_stage_keys(DMSH_VK_STAGE_CS, NULL, 0));
     for (int i = 0; i < 9; i++) said("pin %d: %u", i, vka_shader_sg_pin(i));
     vka_shader *made[96];

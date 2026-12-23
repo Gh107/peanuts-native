@@ -25,6 +25,12 @@ enum Kind {
 }
 use Kind::*;
 
+/// `w` with the 64-bit integers that only carry addresses as pairs of 32-bit words, and how many; `None`: it has none.
+pub fn lower_addr64(w: &[u32]) -> Result<Option<(Vec<u32>, i32)>, String> {
+    std::panic::catch_unwind(|| lower(w))
+        .unwrap_or_else(|_| Err("address lowering failed".to_owned()))
+}
+
 fn lower(w: &[u32]) -> Result<Option<(Vec<u32>, i32)>, String> {
     if w.len() < 5 || w[0] != 0x07230203 || !(1..=1 << 24).contains(&w[3]) {
         return Err("not SPIR-V".into());
@@ -158,10 +164,10 @@ pub unsafe extern "C" fn pn_pso_lower_addr64(
     lo.nwords = 0;
     lo.lowered = 0;
     lo.why[0] = 0;
-    let res = std::panic::catch_unwind(|| unsafe { lower(crate::replay::c_words(spv, nspv)) });
-    let error = match res {
-        Ok(Ok(None)) => return std::ptr::null_mut(),
-        Ok(Ok(Some((words, n)))) => {
+    // SAFETY: `nspv` readable words per contract.
+    let error = match lower_addr64(unsafe { crate::replay::c_words(spv, nspv) }) {
+        Ok(None) => return std::ptr::null_mut(),
+        Ok(Some((words, n))) => {
             let p = unsafe { crate::replay::to_c(&words, &mut lo.nwords) };
             if !p.is_null() {
                 lo.lowered = n;
@@ -169,8 +175,7 @@ pub unsafe extern "C" fn pn_pso_lower_addr64(
             }
             "out of memory".to_owned()
         }
-        Ok(Err(e)) => e,
-        Err(_) => "address lowering failed".to_owned(),
+        Err(e) => e,
     };
     unsafe { crate::replay::put_text(lo.why.as_mut_ptr(), lo.why.len(), &error) };
     std::ptr::null_mut()

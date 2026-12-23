@@ -45,10 +45,10 @@ def text_of(header: str, name: str) -> bytes:
     return re.search(rf'#define {name} "([^"]*)"', header).group(1).encode()
 
 
-def run(tree: Path, lib: Path, tmp: Path, trace: int | None) -> str:
+def run(tree: Path, lib: Path, tmp: Path, trace: int | None, new: bool = False) -> str:
     shutil.copy(tree / 'engine/peanuts/profile/game_profile_generic.h', tmp / 'game_profile.h')
     source, exe = tmp / 'shader.c', tmp / 'shader'
-    source.write_text(''.join(f'#include "{p}"\n' for p in (HERE / 'stubs.c', tree / VKA / 'vka_shader.c', HERE / 'inputs.c')), encoding='utf-8')
+    source.write_text('#define NEW 1\n' * new + ''.join(f'#include "{p}"\n' for p in (HERE / 'stubs.c', tree / VKA / 'vka_shader.c', HERE / 'inputs.c')), encoding='utf-8')
     subprocess.run([os.environ.get('CC', 'cc'), '-w', '-O1', '-g', '-std=gnu11', '-funsigned-char', '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections',
                     '-include', 'stdbool.h', '-include', str(tree / 'crates/desktop-host/include/desktop_compat.h'), f'-I{tmp}',
                     *(f'-D{d}' for d in DEFINES), *(f'-I{tree / i}' for i in INCLUDES), str(source), str(tree / VKA / 'vka_memu_spv.c'), str(tree / VKA / 'vka_bind.c'),
@@ -78,7 +78,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
         if o.new:
-            out = run(ROOT, o.new, tmp, o.trace)
+            out = run(ROOT, o.new, tmp, o.trace, True)
         else:
             tree = o.base or tmp / 'base'
             if not o.base:

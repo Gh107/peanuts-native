@@ -40,3 +40,20 @@ branch	if (e->stage == DMSH_VK_STAGE_FS && (gl >= 0 ? gl : vka_hal_defaults()->g
 branch	if (g_one_mode > 0 || (!g_one_mode && vka_hal_defaults()->one_lane_profile))	one_lane_forced		moved	crates/rt-pso/src/module/chain.rs::one_lane_forced	crates/rt-pso/src/module/tests.rs::a_one_lane_compute_shader_takes_the_base_module	
 branch	if (w && e && (vka_hal_quirks() & PN_QUIRK_MALI_TEXEL_ATOMIC_WRAP))	lib_words		moved	crates/rt-pso/src/module/chain.rs::adapted	crates/rt-pso/src/module/tests.rs::the_records_decide_what_is_read_otherwise	
 branch	if (w && e && SHADER_CFG_GET(gmem_bypass, true))	lib_words		moved	crates/rt-pso/src/module/chain.rs::adapted	crates/rt-pso/src/module/tests.rs::the_records_decide_what_is_read_otherwise	
+function	csm_addr64			moved	crates/rt-vk-backend/src/pipeline/driver.rs::last	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	csm_pfb			moved	crates/rt-vk-backend/src/pipeline/driver.rs::create	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	demote_csm_next			moved	crates/rt-vk-backend/src/pipeline/driver.rs::demoted	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	dsm_pfb			moved	crates/rt-vk-backend/src/pipeline/driver.rs::destroy	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	recipe_module			moved	crates/rt-vk-backend/src/pipeline/modules.rs::attempt	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	relay_drop			moved	crates/rt-vk-backend/src/pipeline/driver.rs::relay_drop	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	relay_make			moved	crates/rt-vk-backend/src/pipeline/driver.rs::relay_make	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	sh_destroy_detached			moved	crates/rt-pso/src/module/kept.rs::take	crates/rt-pso/src/module/kept.rs::taken_once_each_and_what_cannot_be_made_stays_known	
+function	sh_destroy_mod			moved	crates/rt-vk-backend/src/pipeline/driver.rs::destroy	crates/rt-vk-backend/tests/modules.rs::one_module_of_each_recipe_survives	
+function	sh_detach_locked			moved	crates/rt-pso/src/module/kept.rs::take	crates/rt-pso/src/module/kept.rs::taken_once_each_and_what_cannot_be_made_stays_known	
+function	sh_mod_push			moved	crates/rt-pso/src/module/kept.rs::take	crates/rt-pso/src/module/kept.rs::taken_once_each_and_what_cannot_be_made_stays_known	
+function	sh_pin_count_locked			moved	crates/rt-pso/src/module/kept.rs::others	crates/rt-pso/src/module/kept.rs::a_held_shader_keeps_its_modules_until_the_last_lets_go	
+function	sh_pin_grow			moved	crates/rt-pso/src/module/kept.rs::hold	crates/rt-pso/src/module/kept.rs::a_held_shader_keeps_its_modules_until_the_last_lets_go	
+function	sh_pin_slot			moved	crates/rt-pso/src/module/kept.rs::hold	crates/rt-pso/src/module/kept.rs::a_held_shader_keeps_its_modules_until_the_last_lets_go	
+function	vka_shader_addr64_hook			moved	crates/rt-vk-backend/src/pipeline/driver.rs::pn_vkb_modules_install	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	vka_shader_pfb_hook			moved	crates/rt-vk-backend/src/pipeline/driver.rs::pn_vkb_modules_install	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	vka_shader_relay_init			moved	crates/rt-vk-backend/src/pipeline/driver.rs::pn_vkb_modules_install	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
