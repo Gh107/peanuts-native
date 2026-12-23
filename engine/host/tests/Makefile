@@ -236,14 +236,14 @@ $(B)/t_symbols: t_symbols.c ../hle.c ../loader.c ../hle.h ../dm.h $(GAME_H) | $(
 symbols: $(B)/t_symbols
 	$(B)/t_symbols
 run: $(B)/t_audren_work
-$(B)/t_audren_work: t_audren_work.c ../hle_audren.c ../hle.h ../dm.h $(GAME_H) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(ASIF) -I.. $(GINC) -o $@ t_audren_work.c -lpthread -lm
+$(B)/t_audren_work: t_audren_work.c ../hle_audren.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(ASIF) -I.. $(GINC) -o $@ t_audren_work.c $(call RT_LINK,horizon)
 .PHONY: audren-work
 audren-work: $(B)/t_audren_work
 	$(B)/t_audren_work
 run: $(B)/t_audren_layout
-$(B)/t_audren_layout: t_audren_layout.c ../hle_audren.c ../hle.h ../dm.h $(GAME_H) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(ASIF) -I.. $(GINC) -o $@ t_audren_layout.c -lpthread -lm
+$(B)/t_audren_layout: t_audren_layout.c ../hle_audren.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(ASIF) -I.. $(GINC) -o $@ t_audren_layout.c $(call RT_LINK,horizon)
 # the Android output path of hle_audio.c built for Linux: the NDK and arm64 headers are stand-ins in stub_aaudio/, GAME only picks a profile header
 run: $(B)/t_audio_feed
 $(B)/t_audio_feed: t_audio_feed.c ../hle_audio.c ../hle.h ../dm.h stub_aaudio/aaudio/AAudio.h $(GAME_H) | $(B)
@@ -261,7 +261,7 @@ audren-layout: $(B)/t_audren_layout
 # On Linux built as if for Android (PN_ASIF, as the peanuts-host tests): the host's files build only for Apple platforms and Android
 # PEANUTS: the renderer update's rule is crates/rt-scheduler's (h_ars_Update), so the test links it through the host tests' Rust link; like rt-link it is not part
 # of run, which needs no cargo
-$(B)/t_audren_hold: t_audren_hold.c ../hle_audren.c ../hle.h ../dm.h ../../include/pn_scheduler.h $(GAME_H) $(RT_LIB) | $(B)
+$(B)/t_audren_hold: t_audren_hold.c ../hle_audren.c ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_scheduler.h $(GAME_H) $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(if $(filter Linux,$(shell uname -s)),$(PN_ASIF) -D_GNU_SOURCE) -I.. $(GINC) -o $@ t_audren_hold.c $(call RT_LINK,scheduler)
 .PHONY: audren-hold
 audren-hold: $(B)/t_audren_hold

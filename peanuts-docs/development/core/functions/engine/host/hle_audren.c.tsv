@@ -1,0 +1,10 @@
+kind	name	function	commit	fate	where	test	why
+function	ar_align			moved	crates/rt-horizon/src/audren.rs::align	crates/rt-horizon/src/audren.rs::work_sizes_of_the_service	
+function	ar_effects			moved	crates/rt-horizon/src/audren.rs::pn_hz_audren_effects	crates/rt-horizon/src/audren.rs::effects_only_of_a_known_layout	
+function	ar_service_work_size			moved	crates/rt-horizon/src/audren.rs::service_work_size	crates/rt-horizon/src/audren.rs::work_sizes_of_the_service	
+function	cmd_id			moved	crates/rt-horizon/src/audren.rs::id	crates/rt-horizon/src/audren.rs::headers_unaligned_truncated_and_with_bad_sizes	
+function	cmd_ok			moved	crates/rt-horizon/src/audren.rs::fits	crates/rt-horizon/src/audren.rs::headers_unaligned_truncated_and_with_bad_sizes	
+function	cmd_on			moved	crates/rt-horizon/src/audren.rs::enabled	crates/rt-horizon/src/audren.rs::headers_unaligned_truncated_and_with_bad_sizes	
+function	cmd_size			moved	crates/rt-horizon/src/audren.rs::size	crates/rt-horizon/src/audren.rs::headers_unaligned_truncated_and_with_bad_sizes	
+function	cmd_walks			moved	crates/rt-horizon/src/audren.rs::malformed	crates/rt-horizon/src/audren.rs::startup_lists_decide_nothing	
+function	sink_body			moved	crates/rt-horizon/src/audren.rs::body	crates/rt-horizon/src/audren.rs::the_sink_of_every_sdk	

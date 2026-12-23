@@ -114,19 +114,6 @@ static void check(ar_t *a, int held) {
     assert(atomic_load(&a->catchups) == c + (held ? 4 : 0) && atomic_load(&a->renders) == r + (held ? 4 : 0));
 }
 
-// The field and the layouts: a count from a parameter with its revision at +0x34 or (SDK 8) at +0x38; -1 for no revision, a revision word below REV1, a count out of range
-static void test_effects_field(void) {
-    uint8_t p[P_SIZE];
-    param(p, 0, 9); assert(ar_effects(p) == 0);
-    param(p, 3, 9); assert(ar_effects(p) == 3);
-    param(p, 0, 8); assert(ar_effects(p) == 0);
-    param(p, 16, 8); assert(ar_effects(p) == 16);
-    param(p, 0, 0); assert(ar_effects(p) == -1);
-    param(p, 0, 9); *(uint32_t *)(p + 0x34) = 0x30564552; assert(ar_effects(p) == -1);
-    param(p, -1, 9); assert(ar_effects(p) == -1);
-    param(p, 0x100001, 8); assert(ar_effects(p) == -1);
-}
-
 // switch unset: a game with two renderers, one opened without effects and one with (SDK 8's layout), updated in turns: only the second is held, and its updates wait for a frame
 // first; a parameter of no known layout is held
 static void case_default(void) {
@@ -252,7 +239,6 @@ static void run(void (*fn)(void), const char *wait) {
 
 int main(void) {
     for (int i = 0; i < 24; i++) nops[i] = 0xd503201fu;   // nop
-    test_effects_field();
     run(case_default, NULL);
     run(case_wait_on, "1");
     run(case_wait_off, "0");
@@ -261,6 +247,6 @@ int main(void) {
     run(case_unknown_plain, NULL);
     run(case_unknown_timeout, NULL);
     run(case_event_answered, NULL);
-    puts("audren hold: effect count by layout (SDK 9+, SDK 8, unknown, out of range), renderers without effects not held, with effects held, two renderers of each kind at once, DM_AUDREN_WAIT=1/0/empty holding every renderer, updates before two renderers' systems are known, the renderer event's signal cleared once a held update answers its frame passed");
+    puts("audren hold: effect count by layout (SDK 9+, SDK 8, unknown), renderers without effects not held, with effects held, two renderers of each kind at once, DM_AUDREN_WAIT=1/0/empty holding every renderer, updates before two renderers' systems are known, the renderer event's signal cleared once a held update answers its frame passed");
     return 0;
 }

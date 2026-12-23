@@ -65,31 +65,14 @@ static size_t build(int sdk, int ncmd) {
     return (size_t)(q - list);
 }
 
-static void test_headers(void) {
-    const int sdks[] = {4, 5, 6, 16, 21};
-    for (size_t i = 0; i < sizeof sdks / sizeof *sdks; i++) {
-        _Alignas(8) uint8_t aligned[0x40], wire[0x41]; uint8_t *q = wire + 1;
-        int sdk = sdks[i], id = sdk == 21 ? 0x14 : 0x10;
-        g_hdr6 = sdk <= 6; g_hdr21 = sdk == 21;
-        put(aligned, sdk, id, sizeof aligned); memcpy(q, aligned, sizeof aligned);
-        assert(cmd_size(q) == sizeof aligned && cmd_id(q) == id && cmd_on(q));
-        assert(cmd_ok(q, q + sizeof aligned));
-        // Header and body truncation must fail before any field or next-command read.
-        for (size_t n = 0; n < sizeof aligned; n++) assert(!cmd_ok(q, q + n));
-        const int16_t invalid[] = {0, -1, 4, 0x41};
-        for (size_t n = 0; n < sizeof invalid / sizeof *invalid; n++) {
-            memcpy(q + (sdk == 21 ? 2 : sdk <= 6 ? 4 : 6), invalid + n, sizeof *invalid);
-            assert(!cmd_ok(q, q + sizeof aligned));
-        }
-    }
-    g_hdr6 = g_hdr21 = 0;
+static void test_truncated(void) {   // the headers themselves: crates/rt-horizon/src/audren.rs
     int16_t out[FRAME_MAX * 2];
     for (size_t n = 0; n < 0x20; n++) assert(capture(&g_ar[0], list, n, out) == 0);
 }
 
 static void test(int sdk, int incomplete) {
     // render_once starts with ID 0x14 for SDK 20+ (the Span version of GenerateCommand), 0x13 otherwise.
-    g_sink_id = sdk == 21 ? 0x14 : 0x13;
+    g_lists.sink_id = sdk == 21 ? 0x14 : 0x13;
     for (int s = 0; s < SAMPLES; s++) { mix[s] = 1000; mix[SAMPLES + s] = -1000; }
     int16_t out[FRAME_MAX * 2];
 
@@ -102,7 +85,7 @@ static void test(int sdk, int incomplete) {
         n = build(sdk, NCMD);
         memset(list + 0x20 + 2 * 0x40, 0, 0x40);
         for (int i = 0; i < 3; i++) assert(capture(&g_ar[0], list, n, out) == 0);
-        assert(!g_hdr6 && !g_hdr21 && !g_sink4);
+        assert(g_lists.header == PnAudrenHeader_Unknown && !g_lists.sink4);
     }
     if (sdk == 5) {
         // Bastion's first list: a 0x14-byte command of ID 0x14, then a 0x28-byte one of ID 0xa: in the SDK 8–20 layout the IDs read as sizes, and both still walk
@@ -110,14 +93,15 @@ static void test(int sdk, int incomplete) {
         *(uint32_t *)(list + 4) = 2; *(const int32_t **)(list + 8) = mix; *(uint32_t *)(list + 0x14) = SAMPLES; *(uint32_t *)(list + 0x18) = 48000;
         uint8_t *q = put(list + 0x20, 5, 0x14, 0x14); q = put(q, 5, 0xa, 0x28);
         assert(capture(&g_ar[0], list, (size_t)(q - list), out) == 0);
-        assert(!g_hdr6 && !g_hdr21 && !g_sink4);
+        assert(g_lists.header == PnAudrenHeader_Unknown && !g_lists.sink4);
     }
 
     // SDK 21 starts with short valid lists: detect its header before the first full list's sink scan.
     n = build(sdk, sdk == 21 ? 2 : NCMD);
     int got = capture(&g_ar[0], list, n, out);
-    assert(g_hdr6 == (sdk <= 6) && g_hdr21 == (sdk == 21) && g_sink4 == (sdk <= 5) && g_sink5 == (sdk == 5));
-    assert(g_sink_id == (sdk <= 5 ? 0xf : sdk == 6 ? 0x10 : sdk == 21 ? 0x14 : 0x13));
+    assert(g_lists.header == (sdk <= 6 ? PnAudrenHeader_Sdk6 : sdk == 21 ? PnAudrenHeader_Sdk21 : PnAudrenHeader_Sdk8));
+    assert(g_lists.sink4 == (sdk <= 5) && g_lists.sink5 == (sdk == 5));
+    assert(g_lists.sink_id == (sdk <= 5 ? 0xf : sdk == 6 ? 0x10 : sdk == 21 ? 0x14 : 0x13));
     assert(got == SAMPLES);
     for (int s = 0; s < SAMPLES; s++) assert(out[2 * s] == 1000 && out[2 * s + 1] == -1000);
     n = build(sdk, NCMD);
@@ -127,12 +111,12 @@ static void test(int sdk, int incomplete) {
 // Malformed lists after layout selection must leave the histogram/sink scan pending
 // and must never produce PCM, even when a valid sink precedes the malformed tail.
 static void test_malformed(int sdk, int bad) {
-    g_sink_id = sdk == 21 ? 0x14 : 0x13;
+    g_lists.sink_id = sdk == 21 ? 0x14 : 0x13;
     int16_t out[FRAME_MAX * 2];
     size_t n = build(sdk, NCMD);
     *(uint32_t *)(list + 4) = 1;
     assert(capture(&g_ar[0], list, 0x20 + 0x40, out) == 0);   // select the layout without a sink or histogram
-    int sink_id = g_sink_id;
+    int sink_id = g_lists.sink_id;
     n = build(sdk, NCMD);
     if (bad < 2) memset(list + 0x20 + (size_t)bad * 0x40, 0, 0x40);
     else { *(uint32_t *)(list + 4) = NCMD + 1; memset(list + n, 0, 0x40); n += 0x40; }
@@ -147,7 +131,7 @@ static void test_malformed(int sdk, int bad) {
     assert(got == 0);
     assert(!strstr(text, "by command ID:"));
     assert(strstr(text, "malformed"));
-    assert(g_sink_id == sink_id && !g_sink4 && !g_sink5);
+    assert(g_lists.sink_id == sink_id && !g_lists.sink4 && !g_lists.sink5);
     for (size_t i = 0; i < sizeof out / sizeof *out; i++) assert(out[i] == 1234);
 
     // A subsequent valid full list still discovers the SDK 4/5 sink and yields stereo.
@@ -229,7 +213,7 @@ int main(int argc, char **argv) {
     test_renderer_blocks();
     if (argc == 2 && !strcmp(argv[1], "--histogram")) { test_histogram(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--malformed")) { test_malformed(16, 0); return 0; }
-    test_headers();
+    test_truncated();
     const int sdks[] = {4, 5, 6, 16, 21};
     for (size_t i = 0; i < sizeof sdks / sizeof *sdks; i++) for (int scenario = 0; scenario <= 4; scenario++) {
         // Each renderer format starts in a fresh process, including capture's one-time layout and sink detection.
@@ -243,6 +227,6 @@ int main(int argc, char **argv) {
         assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     }
     test_histogram();
-    puts("audren layout: two renderers, renderers' own blocks, bounded histograms, malformed-list rejection, unaligned and truncated headers, SDK 4/5/6/16/21 stereo PCM and empty/incomplete startup recovery passed");
+    puts("audren layout: two renderers, renderers' own blocks, bounded histograms, malformed-list rejection, truncated list headers, SDK 4/5/6/16/21 stereo PCM and empty/incomplete startup recovery passed");
     return 0;
 }

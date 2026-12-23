@@ -12,10 +12,10 @@
 //   2. A render thread (a guest thread started by the host): renders one frame whenever the output hands back a 5 ms buffer, so pacing follows the sound card clock;
 //   3. Takes over AudioRendererImpl::ExecuteAudioRendererRendering (reached through the PLT): generates commands and runs CommandListProcessor like the original,
 //      then finds the DeviceSink command in the command list (a no-op for the CPU processor) and clamps its input mix buffers (int32 holding 16-bit range) to int16 stereo for AudioOut (hle_audio.c).
-// Command list format (SDK 16): header +0x04 command count, +0x08 mix buffer address, +0x10 buffer count, +0x14 samples per frame, +0x18 sample rate, commands from +0x20;
-//   each command +0x00 magic 0xcafebabe, +0x04 enabled, +0x05 command ID (DeviceSink = 0x13), +0x06 size; DeviceSink +0x128 upsampler buffer, +0x130 input count, +0x134 input indices (s16).
+// The command list format, the work buffer's size and the effect count are read by crates/rt-horizon (audren.rs).
 #include "hle.h"
 #include "../include/pn_rt_env.h"
+#include "../include/pn_horizon.h"
 #include "../include/pn_scheduler.h"   // PEANUTS: the update rule (h_ars_Update) is crates/rt-scheduler's; every host links it, and so does t_audren_hold (engine/host/tests/Makefile)
 #include <math.h>
 #include <stdatomic.h>
@@ -44,47 +44,6 @@ enum { P_DEVICE = 0x2c, P_MODE = 0x30, P_SIZE = 0x40, WORK_PAGE = 0x1000, FRAME_
 static void *gsym(const char *n) { void *p = guest_sym(n); if (!p) die("audren: missing SDK symbol %s", n); return p; }
 static void cpu_manual(uint8_t *dst, const uint8_t *src) { memcpy(dst, src, P_SIZE); *(int32_t *)(dst + P_DEVICE) = 1; *(int32_t *)(dst + P_MODE) = 1; }
 
-static size_t ar_align(size_t n, size_t alignment) { return (n + alignment - 1) & ~(alignment - 1); }
-// Horizon's renderer service budget, through renderer revision 15. Its command/state representation is independent of the application's SDK: an older client still uses the
-// service's compact commands. The SDK's local server instead sizes its own CPU command structures, so forwarding its size inflates the guest's service requirement.
-// Derived from the service's sizing and revision gates; checked against its isolated machine-code execution. No firmware code is needed at runtime. Unknown revisions retain
-// the SDK requirement. SDK 8 keeps the public parameter revision at +0x38, while SDK 9+ uses +0x34 (the copied parameter holds both).
-static size_t ar_service_work_size(const uint8_t *p) {
-    uint32_t revision = *(const uint32_t *)(p + 0x34);
-    if ((revision & 0xffffff) != 0x564552) revision = *(const uint32_t *)(p + 0x38);
-    if ((revision & 0xffffff) != 0x564552 || revision < 0x31564552 || revision > 0x3f564552) return 0;
-    unsigned r = (revision >> 24) - 0x30;
-    size_t n[11];
-    for (int i = 0; i < 11; i++) {
-        if (i == 8) { n[i] = p[0x20]; continue; }   // voice-drop is a byte; the following public-struct padding is not initialized
-        int32_t v = ((const int32_t *)p)[i];
-        if (v < 0 || v > 0x100000) return 0;   // bound arithmetic even if the caller supplied an invalid parameter
-        n[i] = (size_t)v;
-    }
-    size_t mix = n[2], sub = n[3], voices = n[4], sinks = n[5], effects = n[6], perf = n[7], splitters = n[9], dest = n[10], mixes = sub + 1;
-    size_t size = ar_align(((sinks + sub) * 0x3c0 + n[1] * 4) * (mix + 6), 64);
-    size += ar_align(mix * 4, 64) + sub * 0x400 + mixes * 0x940 + ar_align(mixes * 8, 16);
-    size += voices * 0x1d0 + ar_align(voices * (r >= 15 ? 0x238 : 0x220), 16) + ar_align(voices * 8, 16);
-    if (r >= 2) {
-        size_t graph = mixes * mixes * 4 + mixes * 12 + 2 * ar_align(mixes, 64) / 8 + ar_align(mixes * mixes, 64) / 8;
-        size += ar_align(graph, 16);
-        size += splitters * 0x20 + ar_align(dest * (r >= 12 ? (r >= 15 ? 0x130 : 8) : 0xe0), 16);
-        if (r < 5) size += ar_align(dest * 4, 16);
-    }
-    size += (effects + voices * 4) * 0x20 + 0x50;
-    if (r >= 12 && splitters && dest) size += ar_align(dest * (r >= 14 ? 0xe0 : 0x80), 64);
-    size = ar_align(size + (r >= 9 ? effects * 0x80 : 0), 64);
-    size += (sinks + sub) * 0x280 + effects * (r >= 9 ? 0x530 : 0x4b0) + sinks * 0x170 + voices * 0x100 + 0x40;
-    if (perf) {
-        size_t frame = (sub + voices + sinks + effects + 1) * (r >= 5 ? 0x18 : 0x10) + (r >= 5 ? 0x990 : 0x658);
-        size += ar_align(frame * (perf + 1), 64) + 0xc0;
-    }
-    size_t commands = 0x18000;
-    if (r >= 5) commands = effects * 0x540 + sub * 0x3f24 + sinks * 0x130 + dest * 0x360
-        + voices * (splitters * 0x50 + (r >= 8 ? 0x284 : 0x250)) + (voices + sub + effects + sinks + 0x65) * 0x28 + 0x2c4;
-    return ar_align(size + commands + 0x7e, WORK_PAGE);
-}
-
 // an SDK with no renderer of its own (SDK 1.3.1: no ExecuteAudioRendererRendering, only the IPC client) keeps its own client: its calls go to the SDK, whose requests
 // reach the audio renderer service the host answers (hle_audren_svc.c), not the CPU renderer below
 int dm_audren_served(void);
@@ -94,7 +53,7 @@ HLE_FORCE("_ZN2nn5audio30GetAudioRendererWorkBufferSizeERKNS0_22AudioRendererPar
     static size_t (*orig)(const uint8_t *); if (!orig) orig = gsym("_ZN2nn5audio30GetAudioRendererWorkBufferSizeERKNS0_22AudioRendererParameterE");
     if (dm_audren_served()) return orig(param);   // the SDK asks the host's service (hle_audren_svc.c)
     uint8_t p[P_SIZE]; cpu_manual(p, param); size_t n = orig(p);
-    size_t service = *(int32_t *)(param + P_DEVICE) == 0 ? ar_service_work_size(p) : 0;
+    size_t service = *(int32_t *)(param + P_DEVICE) == 0 ? pn_hz_audren_work_size(p) : 0;
     size_t guest_n = service ? service : n;
     { static int once; if (!once++) LOG("audren: work buffer guest %#zx, local CPU/manual renderer %#zx", guest_n, n); }
     return guest_n;
@@ -112,7 +71,7 @@ typedef struct {
     int16_t frame[FRAME_MAX * 2]; int frame_n;   // the latest frame (stereo int16)
     _Atomic uint64_t frames, nonsilent, updates, renders, catchups;
     uint64_t last_r; int updated;            // the render count at the last update, once there was one
-    int effects;                             // the effect count it was opened with, -1 when the parameter's layout is not known (ar_effects); whether its updates are held (ar_holds)
+    int effects;                             // the effect count it was opened with, -1 when the parameter's layout is not known (pn_hz_audren_effects); whether its updates are held (ar_holds)
     int16_t cq[CQ][FRAME_MAX * 2]; int cq_n[CQ]; _Atomic uint32_t cq_head, cq_tail;   // output queue of catch-up frames
     pthread_mutex_t cq_mu; pthread_cond_t cq_cv;   // the render thread signals each frame it takes off the queue, and each render (catch-up pacing)
     int sink_logged;
@@ -123,16 +82,6 @@ static ar_t g_ar[AR_MAX];
 static pthread_mutex_t g_ar_mu = PTHREAD_MUTEX_INITIALIZER;   // the slots' handle and sys fields
 static __thread ar_t *t_ar;                  // the renderer this render thread drives
 static int ar_index(const ar_t *a) { return (int)(a - g_ar); }
-// The effect count of a renderer's AudioRendererParameter: +0x18, after the sample rate, samples per frame, mix buffers, submixes, voices and sinks (the counts ar_service_work_size
-// reads, in the order the service sizes them; SDK 8's extra word comes after the execution mode, since cpu_manual's +0x2c and +0x30 are its fields too). Read only from a parameter that carries a revision
-// ("REV" and a digit at +0x34, SDK 8: +0x38): anything else, or a count out of range, is -1, a layout not known, and such a renderer is held like one with effects
-static int ar_effects(const uint8_t *p) {
-    uint32_t revision = *(const uint32_t *)(p + 0x34);
-    if ((revision & 0xffffff) != 0x564552) revision = *(const uint32_t *)(p + 0x38);
-    if ((revision & 0xffffff) != 0x564552 || revision < 0x31564552) return -1;
-    int32_t n = *(const int32_t *)(p + 0x18);
-    return n < 0 || n > 0x100000 ? -1 : n;
-}
 // Whether a renderer's updates are held for a rendered frame (h_ars_Update): an effect flagged as new must be rendered once before the next update overwrites the flag, which only a
 // renderer with effects has. Not held, Tomodachi Life: Living the Dream (17 effects) crashed on the render thread at its first frames, a null read in the SDK's command processing.
 // DM_AUDREN_WAIT set (1 or 0, the way a held update gets its frame) holds every renderer, as before this rule. Read once, at the first open or update
@@ -175,7 +124,7 @@ static ar_t *ar_of_sys_wait(uint8_t *sys) {
 // render lock widened to a recursive one guarding the whole catch-up/clock-pacing path above; general fix, not Peanuts-specific.
 // The render lock (recursive): the render thread holds it from its choice (a queued catch-up frame, or a render of its own) through the render, an update from its catch-up render
 // through queuing it, so the two never cross. The thread used to decide on an empty queue, wait for the catch-up render in progress, and append its own, later, frame first: two 5 ms blocks swapped, a click
-// PEANUTS: one lock over all renderers (nxnative 18b435ac38): the header layout is worked out once from whichever list comes first, by trying each layout in turn (capture), and capture's downmix buffer is shared; a frame takes hundredths of a millisecond
+// PEANUTS: one lock over all renderers (nxnative 18b435ac38): the header layout is worked out once from whichever list comes first (g_lists), and capture's downmix buffer is shared; a frame takes hundredths of a millisecond
 static pthread_mutex_t g_render_mu; static pthread_once_t g_render_mu_once = PTHREAD_ONCE_INIT;
 static void render_mu_init(void) { pthread_mutexattr_t a; pthread_mutexattr_init(&a); pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE); pthread_mutex_init(&g_render_mu, &a); pthread_mutexattr_destroy(&a); }
 // a guest thread that waits for this lock counts as blocked (dm_host_mutex_lock, hle_thread.c's same-core wake handoff): the render thread holds it through the SDK's signal of
@@ -292,7 +241,7 @@ static Result ar_open(void **handle, void *ev, const uint8_t *param, void *work,
     if (*(int32_t *)(param + P_DEVICE) == 0 && work && !((uintptr_t)work & (WORK_PAGE - 1)) && sz >= WORK_PAGE && !(sz & (WORK_PAGE - 1))) {
         size_t (*size)(const uint8_t *) = gsym("_ZN2nn5audio30GetAudioRendererWorkBufferSizeERKNS0_22AudioRendererParameterE");
         size_t need = size(p);
-        size_t service = ar_service_work_size(p), guest_need = service ? service : need;
+        size_t service = pn_hz_audren_work_size(p), guest_need = service ? service : need;
         if (sz < guest_need) { LOG("[RED] audren: work buffer %#zx is smaller than the service requirement %#zx", sz, guest_need); return RES_FAIL; }
         if (need > sz) {
             if (posix_memalign(&owned, WORK_PAGE, need)) { LOG("[RED] audren: cannot allocate local renderer work buffer %#zx", need); return RES_FAIL; }
@@ -332,7 +281,7 @@ static Result ar_open(void **handle, void *ev, const uint8_t *param, void *work,
         memset(a, 0, sizeof *a);
         pthread_mutex_init(&a->cq_mu, NULL); pthread_cond_init(&a->cq_cv, NULL);
         a->handle[0] = handle[0]; a->handle[1] = handle[1]; atomic_store(&a->open, 1);
-        a->effects = ar_effects(p);
+        a->effects = pn_hz_audren_effects(p);
     }
     pthread_mutex_unlock(&g_ar_mu);
     LOG("audren: renderer %d opened from %s+%#llx", a ? ar_index(a) : -1, m ? m->name : "host", m ? (unsigned long long)((uint8_t *)ra - m->base) : 0ULL);
@@ -363,39 +312,8 @@ HLE_FORCE("_ZN2nn5audio18CloseAudioRendererENS0_19AudioRendererHandleE", "close 
     }
 }
 
-// DeviceSink input mix buffers → int16 stereo. The command ID is 0x13 in SDK 16; SDK 20 inserted a command before it, making it 0x14 (written at sdk+0x233f44); SDK 8 (Link's Awakening)
-//   has four fewer commands before it, making it 0x10. The layout is the same in all three: 0x148 bytes, +0x20 device name ("MainAudioOut"), +0x128 upsample buffer, +0x130 input count,
-//   +0x134 input indices. render_once sets the ID by layout; when the first full command list has no command with that ID, its one 0x148-byte command with 1 to 6 inputs is the sink
-//   (without this, Link's Awakening rendered every frame and played silence: the music and sound effects never reached the output, only the movies' own AudioOut did)
-// SDK 6 (Fire Emblem: Three Houses, CommandListProcessor::Process at sdk+0xaaa00) lays out the command header differently: +0x04 size (s16), +0x06 command ID (s16), +0x10 enabled (u8),
-//   where SDK 8–20 have +0x04 enabled (u8), +0x05 ID (u8), +0x06 size (s16); DeviceSink is ID 16 there (its case in Process is a no-op). Walked with the newer header, the first command's ID
-//   was taken as its size, the second "command" had no magic and the game was silent. The first list that walks in a supported layout decides the header; an incomplete startup list decides nothing
-// SDK 21 (Rhythm Heaven Groove, CommandListProcessor::Process at sdk+0x24fd50) has no magic: +0x00 enabled (bit 0), +0x01 command ID (u8), +0x02 size (s16), +0x04 estimated time, +0x08 node ID,
-//   and every command body sits 8 bytes earlier. DeviceSink is still ID 0x14 but 0x140 bytes (written at sdk+0x23a7b0): +0x18 device name, +0x120 upsample buffer, +0x128 input count, +0x12c input
-//   indices. Walked as SDK 20, the first command's enabled / ID / size bytes read as a magic of 0x181901 and the game was silent. With no magic, that walk must stay inside the generated list
-// SDK 4.4.0 (Mario Kart 8 Deluxe, GenerateDeviceSinkCommand at sdk+0x19e690) has the SDK 6 header, and its DeviceSink is ID 0xf and 0x130 bytes: +0x14 device name, +0x118 upsample buffer,
-//   +0x120 input count, +0x124 input indices as bytes (s8). No 0x148-byte command, so the first full command list's one 0x130-byte command with 1 to 6 inputs is the sink (g_sink4)
-// SDK 5.4.0 (Bastion, GenerateDeviceSinkCommand at sdk+0x233890) has the SDK 6 header and SDK 4's DeviceSink (ID 0xf, the same offsets), but 0x138 bytes with the input indices as s16
-//   (g_sink5). Its first list holds two commands, the first of ID 0x14 and 0x14 bytes, so it walks in the SDK 8–20 layout too (ID read as size): a list that walks in more than one
-//   layout decides nothing either
-static int g_sink_id = 0x13, g_hdr6, g_hdr21, g_sink4, g_sink5;
-// Probing the wrong layout can advance by an unaligned size: decode wire fields without typed loads.
-static int cmd_size(const uint8_t *q) { int16_t n; memcpy(&n, q + (g_hdr21 ? 2 : g_hdr6 ? 4 : 6), sizeof n); return n; }
-static int cmd_id(const uint8_t *q) { int16_t id; if (g_hdr21) return q[1]; if (g_hdr6) { memcpy(&id, q + 6, sizeof id); return id; } return q[5]; }
-static int cmd_on(const uint8_t *q) { return g_hdr21 ? q[0] & 1 : g_hdr6 ? q[0x10] : q[4]; }
-static int cmd_ok(const uint8_t *q, const uint8_t *end) {
-    size_t header = g_hdr21 ? 0x10 : g_hdr6 ? 0x11 : 8;
-    if (q > end || (size_t)(end - q) < header) return 0;
-    if (!g_hdr21) { uint32_t magic; memcpy(&magic, q, sizeof magic); if (magic != 0xcafebabeu) return 0; }
-    int n = cmd_size(q);
-    return n >= (int)header && (size_t)n <= (size_t)(end - q);
-}
-static int sink_body(void) { return g_hdr21 ? -8 : 0; }   // where DeviceSink's fields sit relative to SDK 8–20
-static int cmd_walks(const uint8_t *cl, uint32_t ncmd, const uint8_t *end) {
-    const uint8_t *q = cl + 0x20;
-    for (uint32_t i = 0; i < ncmd; i++) { if (!cmd_ok(q, end)) return 0; q += cmd_size(q); }
-    return 1;
-}
+// DeviceSink input mix buffers → int16 stereo. What the SDKs' command lists look like, and how DeviceSink is found in them: crates/rt-horizon/src/audren.rs
+static PnAudrenLists g_lists = {.sink_id = 0x13};   // for all renderers (under g_render_mu)
 // A renderer at 32 kHz (DRAGON QUEST VII Reimagined: 160 samples per 5 ms frame) has its DeviceSink upsampled to the output's 48 kHz by the SDK's upsampler, which AudioRenderSystem::
 //   SetUpRenderResourceSet allocates only for the DSP (SDK 19: sdk+0x21eb6c, sample rate 0x7d00 and rendering device +0x48 == 0). With the host's CPU rendering there is no
 //   UpsamplerManager, and the sink's command generation (GenerateSinkCommands, sdk+0x225a80) called Allocate on null and crashed in its mutex. The takeover below answers "no upsampler"
@@ -432,90 +350,46 @@ static uint32_t up_3_2(ar_t *a, const int32_t *in, uint32_t n, int32_t *out) {  
     return m;
 }
 static int capture(ar_t *a, const uint8_t *cl, size_t len, int16_t *dst) {   // a
-    if (len < 0x20) return 0;
-    uint32_t ncmd = *(const uint32_t *)(cl + 4), samples = *(const uint32_t *)(cl + 0x14), rate = *(const uint32_t *)(cl + 0x18);
-    const int32_t *mix = *(const int32_t *const *)(cl + 8); const uint8_t *cend = cl + len;
-    static int logged, hist_logged, layout_done;
-    if (!layout_done && ncmd) {   // the header layout, from the first list that walks in exactly one (SDK 21's first lists have 4 commands or fewer, which the old layout would report as malformed)
-        // A list generated before the game's first update need not walk in any layout: Mario Kart 8 Deluxe's (SDK 4.4.0) first list, made by the render thread before the first
-        // RequestUpdate, ends in a zeroed command (first word 0). Taken as the layout, it left the SDK 6 headers read in the newer layout and the game silent; such a list is skipped
-        int w16 = cmd_walks(cl, ncmd, cend), w6, w21;
-        g_hdr6 = 1; w6 = cmd_walks(cl, ncmd, cend); g_hdr6 = 0;
-        g_hdr21 = 1; w21 = cmd_walks(cl, ncmd, cend); g_hdr21 = 0;
-        if (w16 + w6 + w21 == 1) {
-            layout_done = 1;
-            if (w6) { g_hdr6 = 1; g_sink_id = 0x10; LOG("audren: command headers in the SDK 6 layout (+4 size, +6 command ID, +0x10 enabled), DeviceSink is ID 0x10"); }
-            if (w21) { g_hdr21 = 1; LOG("audren: command headers in the SDK 21 layout (no magic: +0 enabled, +1 command ID, +2 size), DeviceSink 0x140 bytes"); }
-        } else {
-            static int skipped; if (!skipped++) LOG("audren: command list %u commands long walks in %s header layout (generated before the first update?): silent frame, the layout is taken from a later list", ncmd, w16 + w6 + w21 ? "more than one" : "no");
-            return 0;
-        }
+    static int logged, skipped; static PnAudrenFrame fr;   // capture runs under g_render_mu
+    uint32_t seen = pn_hz_audren_list(&g_lists, cl, len, &fr);
+    if (seen & PN_AUDREN_HEADER_SDK6) LOG("audren: command headers in the SDK 6 layout (+4 size, +6 command ID, +0x10 enabled), DeviceSink is ID 0x10");
+    if (seen & PN_AUDREN_HEADER_SDK21) LOG("audren: command headers in the SDK 21 layout (no magic: +0 enabled, +1 command ID, +2 size), DeviceSink 0x140 bytes");
+    const char *walks = seen & PN_AUDREN_WALKS_IN_NONE ? "no" : seen & PN_AUDREN_WALKS_IN_SEVERAL ? "more than one" : NULL;
+    if (walks && !skipped++) LOG("audren: command list %u commands long walks in %s header layout (generated before the first update?): silent frame, the layout is taken from a later list", fr.commands, walks);
+    if (seen & PN_AUDREN_MALFORMED && !logged++) LOG("[RED] audren: command %u in the command list is malformed (offset %#zx, list %#zx bytes)", g_lists.bad_command, g_lists.bad_offset, len);
+    if (seen & PN_AUDREN_COUNTED) LOG("audren: first-frame commands %u, by command ID: %s", fr.commands, g_lists.ids);
+    if (seen & PN_AUDREN_SINK_BY_SIZE) LOG("audren: no command with ID %#x in the command list; the only 0x148-byte command is ID %#x, taking it as DeviceSink", g_lists.sink_was, g_lists.sink_id);
+    if (seen & PN_AUDREN_SINK_SDK4) LOG("audren: no command with ID %#x in the command list; the only %#x-byte command is ID %#x, taking it as the SDK %d DeviceSink", g_lists.sink_was, g_lists.sink5 ? 0x138 : 0x130, g_lists.sink_id, g_lists.sink5 ? 5 : 4);
+    if (seen & PN_AUDREN_NO_SINK) LOG("[RED] audren: no DeviceSink (ID %#x) in the command list, %d commands of %#x bytes: the game will have no sound", g_lists.sink_was, g_lists.sink_sized, g_lists.sink_size);
+    if (~seen & PN_AUDREN_SINK)
+        return 0;
+    uint32_t samples = fr.samples, rate = fr.rate, nin = fr.inputs; const int32_t *mix = fr.mix, *up = fr.upsampled; const int16_t *in = fr.input;
+    if (!a->sink_logged++) LOG("audren: DeviceSink inputs %u (%d %d …) rate %u samples per frame %u mix buffer %p upsample buffer %p%s", nin, nin ? in[0] : -1, nin > 1 ? in[1] : -1, rate, samples, (void *)mix, (void *)up,
+                       rate == 32000 ? " (32 kHz: resampled to 48 kHz on the host)" : "");   // logged once per renderer (a->sink_logged)
+    if (!nin || samples > (rate == 48000 ? FRAME_MAX : FRAME_MAX * 2 / 3 - 1)) return 0;
+    if (rate != 48000 && rate != 32000) { static int once; if (!once++) LOG("[RED] audren: renderer sample rate %u (the SDK takes 32000 or 48000): no sound", rate); return 0; }
+    // Input buffers: the mix buffers the DeviceSink inputs name, at the renderer's rate (with CPU rendering the SDK makes no upsampler, below)
+    const int32_t *ch[6]; uint32_t k = nin > 6 ? 6 : nin;
+    for (uint32_t j = 0; j < k; j++) ch[j] = mix + (size_t)in[j] * samples;
+    // Channel order front-left front-right center LFE back-left back-right; 6 → 2 with the system default downmix coefficients (front 1.0, center 0.707, LFE 0.251, back 0.707, Q15)
+    enum { CF = 32768, CC = 23167, CL = 8224, CB = 23167 };
+    static int32_t st[FRAME_MAX * 2];   // the stereo downmix before clamping (capture runs under g_render_mu)
+    for (uint32_t s = 0; s < samples; s++) {
+        int32_t l, r;
+        if (k >= 6) { int64_t c = (int64_t)ch[2][s] * CC + (int64_t)ch[3][s] * CL;
+                      l = (int32_t)(((int64_t)ch[0][s] * CF + c + (int64_t)ch[4][s] * CB) >> 15); r = (int32_t)(((int64_t)ch[1][s] * CF + c + (int64_t)ch[5][s] * CB) >> 15); }
+        else { l = ch[0][s]; r = k > 1 ? ch[1][s] : l; }
+        st[2 * s] = l; st[2 * s + 1] = r;
     }
-    if (!layout_done) return 0;
-    // A later list can be incomplete too. Validate every command before consuming the one-time sink scan or returning PCM from a sink that precedes a malformed tail.
-    const uint8_t *c = cl + 0x20;
-    for (uint32_t i = 0; i < ncmd; i++) {
-        if (!cmd_ok(c, cend)) { if (!logged++) LOG("[RED] audren: command %u in the command list is malformed (offset %#zx, list %#zx bytes)", i, (size_t)(c - cl), len); return 0; }
-        c += cmd_size(c);
+    uint32_t nout = rate == 48000 ? samples : up_3_2(a, st, samples, st);   // a
+    uint64_t loud = 0;
+    for (uint32_t s = 0; s < 2 * nout; s++) {
+        int32_t v = st[s]; v = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
+        dst[s] = (int16_t)v; loud |= (uint64_t)v;
     }
-    if (!hist_logged && ncmd > 4) {   // first full command list: command ID histogram and the sink ID check
-        hist_logged = 1;
-        int hist[64] = {0}, cand = -1, ncand = 0, cand4 = -1, ncand4 = 0, sink_sz = 0x148 + sink_body(); const uint8_t *q = cl + 0x20; char line[512] = {0}; size_t o = 0;
-        for (uint32_t i = 0; i < ncmd; i++) {
-            int sz = cmd_size(q); hist[cmd_id(q) & 63]++;
-            if (sz == sink_sz && *(const uint32_t *)(q + 0x130 + sink_body()) - 1 < 6) { cand = cmd_id(q); ncand++; }
-            if (g_hdr6 && (sz == 0x130 || sz == 0x138) && *(const uint32_t *)(q + 0x120) - 1 < 6) { cand4 = cmd_id(q); ncand4++; g_sink5 = sz == 0x138; }
-            q += sz;
-        }
-        for (int k = 0; k < 64; k++) if (hist[k]) {
-            int n = snprintf(line + o, sizeof line - o, " %d×%d", k, hist[k]);
-            // snprintf returns the untruncated length: keep only complete entries and never advance the next write past the available buffer.
-            if (n < 0 || (size_t)n >= sizeof line - o) { line[o] = 0; break; }
-            o += (size_t)n;
-        }
-        LOG("audren: first-frame commands %u, by command ID: %s", ncmd, line);
-        if (!hist[g_sink_id & 63] && ncand == 1) { LOG("audren: no command with ID %#x in the command list; the only 0x148-byte command is ID %#x, taking it as DeviceSink", g_sink_id, cand); g_sink_id = cand; }
-        else if (!hist[g_sink_id & 63] && !ncand && ncand4 == 1) { LOG("audren: no command with ID %#x in the command list; the only %#x-byte command is ID %#x, taking it as the SDK %d DeviceSink", g_sink_id, g_sink5 ? 0x138 : 0x130, cand4, g_sink5 ? 5 : 4); g_sink_id = cand4; g_sink4 = 1; }
-        else if (!hist[g_sink_id & 63]) LOG("[RED] audren: no DeviceSink (ID %#x) in the command list, %d commands of %#x bytes: the game will have no sound", g_sink_id, ncand, sink_sz);
-    }
-    c = cl + 0x20;
-    for (uint32_t i = 0; i < ncmd; i++) {
-        int size = cmd_size(c);
-        if (cmd_id(c) == g_sink_id && cmd_on(c)) {
-            const uint8_t *b = c + sink_body();
-            uint32_t nin = *(const uint32_t *)(b + (g_sink4 ? 0x120 : 0x130)); int16_t in[6];
-            for (uint32_t j = 0; j < 6; j++) in[j] = g_sink4 && !g_sink5 ? ((const int8_t *)(b + 0x124))[j] : ((const int16_t *)(b + (g_sink4 ? 0x124 : 0x134)))[j];
-            const int32_t *up = *(const int32_t *const *)(b + (g_sink4 ? 0x118 : 0x128));
-            if (!a->sink_logged++) LOG("audren: DeviceSink inputs %u (%d %d …) rate %u samples per frame %u mix buffer %p upsample buffer %p%s", nin, nin ? in[0] : -1, nin > 1 ? in[1] : -1, rate, samples, (void *)mix, (void *)up,
-                               rate == 32000 ? " (32 kHz: resampled to 48 kHz on the host)" : "");   // logged once per renderer (a->sink_logged)
-            if (!nin || samples > (rate == 48000 ? FRAME_MAX : FRAME_MAX * 2 / 3 - 1)) return 0;
-            if (rate != 48000 && rate != 32000) { static int once; if (!once++) LOG("[RED] audren: renderer sample rate %u (the SDK takes 32000 or 48000): no sound", rate); return 0; }
-            // Input buffers: the mix buffers the DeviceSink inputs name, at the renderer's rate (with CPU rendering the SDK makes no upsampler, below)
-            const int32_t *ch[6]; uint32_t k = nin > 6 ? 6 : nin;
-            for (uint32_t j = 0; j < k; j++) ch[j] = mix + (size_t)in[j] * samples;
-            // Channel order front-left front-right center LFE back-left back-right; 6 → 2 with the system default downmix coefficients (front 1.0, center 0.707, LFE 0.251, back 0.707, Q15)
-            enum { CF = 32768, CC = 23167, CL = 8224, CB = 23167 };
-            static int32_t st[FRAME_MAX * 2];   // the stereo downmix before clamping (capture runs under g_render_mu)
-            for (uint32_t s = 0; s < samples; s++) {
-                int32_t l, r;
-                if (k >= 6) { int64_t c = (int64_t)ch[2][s] * CC + (int64_t)ch[3][s] * CL;
-                              l = (int32_t)(((int64_t)ch[0][s] * CF + c + (int64_t)ch[4][s] * CB) >> 15); r = (int32_t)(((int64_t)ch[1][s] * CF + c + (int64_t)ch[5][s] * CB) >> 15); }
-                else { l = ch[0][s]; r = k > 1 ? ch[1][s] : l; }
-                st[2 * s] = l; st[2 * s + 1] = r;
-            }
-            uint32_t nout = rate == 48000 ? samples : up_3_2(a, st, samples, st);   // a
-            uint64_t loud = 0;
-            for (uint32_t s = 0; s < 2 * nout; s++) {
-                int32_t v = st[s]; v = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
-                dst[s] = (int16_t)v; loud |= (uint64_t)v;
-            }
-            atomic_fetch_add(&a->frames, 1); if (loud) atomic_fetch_add(&a->nonsilent, 1);   // the renderer's own counts, here and below
-            uint64_t f = atomic_load(&a->frames); if (f == 200 || f % 12000 == 0) LOG("audren: renderer %d rendered %llu frames, %llu of them not silent", ar_index(a), (unsigned long long)f, (unsigned long long)atomic_load(&a->nonsilent));
-            return (int)nout;
-        }
-        c += size;
-    }
-    return 0;
+    atomic_fetch_add(&a->frames, 1); if (loud) atomic_fetch_add(&a->nonsilent, 1);   // the renderer's own counts, here and below
+    uint64_t f = atomic_load(&a->frames); if (f == 200 || f % 12000 == 0) LOG("audren: renderer %d rendered %llu frames, %llu of them not silent", ar_index(a), (unsigned long long)f, (unsigned long long)atomic_load(&a->nonsilent));
+    return (int)nout;
 }
 // render lock (see render_lock/render_unlock above), not a plain mutex, so the catch-up render can nest inside the render thread's lock without deadlocking.
 // Render one frame (generate commands + CPU processing); dst = output (stereo int16, *nout samples). The two callers (render thread, catch-up) are serialized by the render lock (above
@@ -568,7 +442,7 @@ static Result render_once(ar_t *a, uint8_t *sys, int16_t *dst, int *nout) {   //
             cbuf = gsym("_ZNK2nn5audio6server17AudioRenderSystem26GetCommandBufferWorkBufferEv"); cbsz = gsym("_ZNK2nn5audio6server17AudioRenderSystem30GetCommandBufferWorkBufferSizeEv");
             gen = gsym("_ZN2nn5audio6server17AudioRenderSystem15GenerateCommandEPvm");
         }
-        mu_off = gen20 ? 0x2d0 : 0x1f0; g_sink_id = gen20 ? 0x14 : 0x13;
+        mu_off = gen20 ? 0x2d0 : 0x1f0; g_lists.sink_id = gen20 ? 0x14 : 0x13;
         int os_mutex = 0;
         // The Span layout's lock is read off UpdateImpl too: SDK 22.2.8 locks the SdkMutexType at +0x2d8, not +0x2d0 (a lock word written into the field before the mutex excluded nothing, and
         // the render thread crashed in AddressInfo::GetReference while RequestUpdate rewrote a voice). +0x2d0 stays when the prologue shows no SdkMutexType::Lock

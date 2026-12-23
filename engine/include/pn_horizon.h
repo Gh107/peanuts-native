@@ -7,4 +7,172 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+/**
+ * The header layout was taken from this list: SDK 6's, or SDK 21's (SDK 8–20's is not reported).
+ */
+#define PN_AUDREN_HEADER_SDK6 1
+
+#define PN_AUDREN_HEADER_SDK21 (1 << 1)
+
+/**
+ * The header layout is not known, and this list walks in none, or in more than one.
+ */
+#define PN_AUDREN_WALKS_IN_NONE (1 << 2)
+
+#define PN_AUDREN_WALKS_IN_SEVERAL (1 << 3)
+
+/**
+ * Command `bad_command` at `bad_offset` does not fit.
+ */
+#define PN_AUDREN_MALFORMED (1 << 4)
+
+/**
+ * The first full list: `ids` holds its command IDs.
+ */
+#define PN_AUDREN_COUNTED (1 << 5)
+
+/**
+ * It had no command with the ID `sink_was`: `sink_id` was taken from its size, or (SDK 4 and 5) from theirs, or none fits.
+ */
+#define PN_AUDREN_SINK_BY_SIZE (1 << 6)
+
+#define PN_AUDREN_SINK_SDK4 (1 << 7)
+
+#define PN_AUDREN_NO_SINK (1 << 8)
+
+/**
+ * The list has an enabled DeviceSink: the frame's fields are set.
+ */
+#define PN_AUDREN_SINK (1 << 9)
+
+/**
+ * The layout of the SDK's command headers.
+ */
+enum PnAudrenHeader
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    /**
+     * No list has walked in exactly one layout yet.
+     */
+    PnAudrenHeader_Unknown = 0,
+    /**
+     * SDK 8–20: magic, +0x04 enabled (u8), +0x05 command ID (u8), +0x06 size (s16).
+     */
+    PnAudrenHeader_Sdk8 = 1,
+    /**
+     * SDK 6 and before: magic, +0x04 size (s16), +0x06 command ID (s16), +0x10 enabled (u8).
+     */
+    PnAudrenHeader_Sdk6 = 2,
+    /**
+     * SDK 21: no magic, +0x00 enabled (bit 0), +0x01 command ID (u8), +0x02 size (s16), +0x04 estimated time, +0x08 node ID.
+     * With no magic, that walk must stay inside the generated list.
+     */
+    PnAudrenHeader_Sdk21 = 3,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnAudrenHeader PnAudrenHeader;
+#else
+typedef uint8_t PnAudrenHeader;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
+ * What is known of the SDK's command lists, one for all renderers, and what the last list showed for the log. Zeroed at the
+ * start but for `sink_id`.
+ */
+typedef struct PnAudrenLists {
+    /**
+     * DeviceSink's command ID; the caller sets it by the SDK's layout before the first list.
+     */
+    int32_t sink_id;
+    PnAudrenHeader header;
+    /**
+     * DeviceSink as SDK 4 lays it out; with `sink5` too, as SDK 5 does.
+     */
+    bool sink4;
+    bool sink5;
+    /**
+     * The first full list was seen.
+     */
+    bool counted;
+    uint32_t bad_command;
+    size_t bad_offset;
+    int32_t sink_was;
+    /**
+     * The commands of DeviceSink's size with 1 to 6 inputs, and that size.
+     */
+    int32_t sink_sized;
+    int32_t sink_size;
+    /**
+     * " ID×count" for every command ID (modulo 64) of the first full list.
+     */
+    char ids[512];
+} PnAudrenLists;
+
+/**
+ * A command list's frame: its header, and the DeviceSink's inputs when it has one.
+ */
+typedef struct PnAudrenFrame {
+    uint32_t commands;
+    uint32_t samples;
+    uint32_t rate;
+    /**
+     * The DeviceSink's input count (the game's; only six indices are read).
+     */
+    uint32_t inputs;
+    const int32_t *mix;
+    const int32_t *upsampled;
+    int16_t input[6];
+} PnAudrenFrame;
+
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
+
+/**
+ * Horizon's renderer service budget for a work buffer, through renderer revision 15; 0 for a revision it does not know, which
+ * keeps the SDK's requirement. The service's command and state representation is independent of the application's SDK: an
+ * older client still uses the service's compact commands. The SDK's local server instead sizes its own CPU command
+ * structures, so forwarding its size inflates the guest's service requirement. Derived from the service's sizing and revision
+ * gates; checked against its isolated machine-code execution. No firmware code is needed at runtime.
+ *
+ * # Safety
+ * `param` points to 0x40 readable bytes that nothing writes during the call (the host's copy of the game's parameter).
+ */
+size_t pn_hz_audren_work_size(const uint8_t *param);
+
+/**
+ * The effect count of a renderer's AudioRendererParameter: +0x18, after the sample rate, samples per frame, mix buffers,
+ * submixes, voices and sinks (the counts the work buffer's size is made from, in the order the service sizes them; SDK 8's
+ * extra word comes after the execution mode, since +0x2c and +0x30 are its device and mode too). Read only from a parameter
+ * that carries a revision ("REV" and a digit at +0x34, SDK 8: +0x38): anything else, or a count out of range, is -1, a layout
+ * not known, and such a renderer is held like one with effects.
+ *
+ * # Safety
+ * As [`pn_hz_audren_work_size`].
+ */
+int32_t pn_hz_audren_effects(const uint8_t *param);
+
+/**
+ * Reads one generated command list: learns the header layout and DeviceSink's ID from the first lists that show them, checks
+ * every command, and finds the DeviceSink. Returns `PN_AUDREN_*` bits, in the order they happened; `frame` holds the list's
+ * header whenever a bit is set.
+ *
+ * # Safety
+ * `lists` and `frame` are valid and only this call uses them (the render lock); `cl` points to the `len` bytes the SDK's
+ * GenerateCommand returned, which it does not rewrite during the call; a
+ * command in it with DeviceSink's ID is as long as DeviceSink (not checked).
+ */
+uint32_t pn_hz_audren_list(struct PnAudrenLists *lists,
+                           const uint8_t *cl,
+                           size_t len,
+                           struct PnAudrenFrame *frame);
+
+#ifdef __cplusplus
+}  // extern "C"
+#endif  // __cplusplus
+
 #endif  /* PN_HORIZON_H */

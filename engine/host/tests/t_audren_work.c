@@ -140,24 +140,7 @@ int main(void) {
     const uint32_t words[] = {48000, 240, 132, 19, 138, 1, 16, 0, 0, 85, 1800, 0, 0, 0x38564552};
     memcpy(param, words, sizeof words);
     memcpy(saved, param, sizeof param);
-    // Expected results were obtained by executing Horizon audio build 3a75b4a6's sizing routine,
-    // independently of this implementation. A changed count must change the service requirement.
-    const struct { int revision, word, value; size_t expected; } cases[] = {
-        {8, 4, 138, 0x61d000}, {8, 4, 137, 0x61b000}, {8, 3, 18, 0x5f7000},
-        {8, 10, 1799, 0x61c000}, {8, 7, 2, 0x622000}, {9, 4, 138, 0x61e000},
-        {12, 4, 138, 0x5f7000}, {14, 4, 138, 0x621000}, {15, 4, 138, 0x6a4000}
-    };
-    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
-        memcpy(param, saved, sizeof param);
-        *(uint32_t *)(param + 0x34) = 0x30564552 + ((uint32_t)cases[i].revision << 24);
-        ((uint32_t *)param)[cases[i].word] = cases[i].value;
-        size_t got = h_ar_WorkSize(param);
-        if (got != cases[i].expected) { fprintf(stderr, "service size case %zu: expected %#zx got %#zx\n", i, cases[i].expected, got); return 1; }
-    }
-    memcpy(param, saved, sizeof param);
-    *(uint32_t *)(param + 0x34) = 0x34564552;
-    *(uint32_t *)(param + 0x24) = *(uint32_t *)(param + 0x28) = 0;
-    assert(h_ar_WorkSize(param) == 0x308000);   // fixed command buffer and performance format 1
+    // the sizing itself: crates/rt-horizon/src/audren.rs
     // The longer SDK 8 public layout, padding bytes, and unknown future revisions.
     memcpy(param, saved, sizeof param);
     *(uint32_t *)(param + 0x34) = 0;
@@ -231,6 +214,6 @@ int main(void) {
     assert(joins == j + 3 && !g_ar[0].handle[0] && allocations == a && !map_key);
     free(work2);
     free(work);
-    puts("audren work buffer: Horizon sizing fixtures, both opens, nested open, failures, close lifetime and two renderers at once passed");
+    puts("audren work buffer: the service's size or the SDK's by revision, both opens, nested open, failures, close lifetime and two renderers at once passed");
     return 0;
 }
