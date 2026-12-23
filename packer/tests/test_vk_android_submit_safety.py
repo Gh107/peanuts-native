@@ -84,7 +84,7 @@ class FailedSubmission(unittest.TestCase):
         source = EXEC.read_text()
         body = source[source.index('static uint64_t sub_commit('):]
         start = body.index('    if (r) {\n        static _Atomic int nred;')
-        end = body.index('    if (signal) vka_fence_post(signal, ops, n, post_run);', start)
+        end = body.index('    if (signal) vka_fence_post(signal, ops, n, post_run, cut);', start)
         build_and_run(self, FAIL_PRELUDE + body[start:end] + FAIL_MAIN)
 
 

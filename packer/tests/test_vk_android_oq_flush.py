@@ -173,7 +173,7 @@ class OcclusionFlush(unittest.TestCase):
         body = body[:body.index('\n}\n')]
         flush = re.search(r'vka_rp_end(_why\(PN_RG_END_SUBMISSION\)|\(\));\s*oq_flush\(\);', body)
         self.assertIsNotNone(flush, 'sub_commit: the pass end then oq_flush')
-        self.assertLess(flush.start(), body.index('int n = g_npost; g_npost = 0;'))
+        self.assertLess(flush.start(), body.index('int n = g_npost, own = n; g_npost = 0;'))
 
 
 if __name__ == '__main__':
