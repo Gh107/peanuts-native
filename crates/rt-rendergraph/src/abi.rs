@@ -90,8 +90,8 @@ pub const PN_RG_RULE_B3_CLEAR_ONLY: u32 = 1 << 18;
 /// waiting (`pn_rg_clear_keep`), and is itself recorded as before, so they still
 /// become that pass's load ops. Without it each is made outside a pass and the pass loads the
 /// image back. Anything else that flushed the queue (other targets, copies, dispatches, the
-/// submission's end) still does, and a draw that reads a target cleared this way ends the
-/// pass first. Off in default `-1` until measured on more GPUs.
+/// submission's end) still does, and so does a first draw that reads one of the targets; a later
+/// one ends the pass first. Off in default `-1` until measured on more GPUs.
 pub const PN_RG_RULE_CLEAR_KEEP: u32 = 1 << 19;
 /// The rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
 /// B1, B2, B3, L7 (`STORE_OP_NONE`), B3-early, B3-buffers, RT_SERIAL_KEEP, L8 dead store,

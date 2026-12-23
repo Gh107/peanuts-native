@@ -126,8 +126,8 @@
  * waiting (`pn_rg_clear_keep`), and is itself recorded as before, so they still
  * become that pass's load ops. Without it each is made outside a pass and the pass loads the
  * image back. Anything else that flushed the queue (other targets, copies, dispatches, the
- * submission's end) still does, and a draw that reads a target cleared this way ends the
- * pass first. Off in default `-1` until measured on more GPUs.
+ * submission's end) still does, and so does a first draw that reads one of the targets; a later
+ * one ends the pass first. Off in default `-1` until measured on more GPUs.
  */
 #define PN_RG_RULE_CLEAR_KEEP (1 << 19)
 

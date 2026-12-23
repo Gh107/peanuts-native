@@ -310,7 +310,7 @@ static struct {
     int first_square;                                    // first-frame draw into a power-of-two square offscreen colour atlas (pn_pso_is_first_square_draw)
     int bar_pending;                                     // a game barrier came inside the pass and was taken there (vka_rp_game_barrier): the draws after it are checked (bar_hazard)
     int rt_cont, dread, dloop;                           // SET_RT continued the pass; a draw of the pass sampled its depth attachment; a draw of the pass entered a depth feedback loop (V.fb_loop)   // PEANUTS: dloop
-    int clr_bar;                                         // begun with clears a game barrier came after (PC.bar): a draw that reads a target ends the pass first (att_read)
+    int clr_bar;                                         // begun with clears a game barrier came after (PC.bar): a later draw that reads a target ends the pass first (att_read)
     int dwrote;                                          // PEANUTS: the pass wrote its depth / stencil attachment (a draw, a clear in it, a CLEAR load op): a draw sampling it ends the pass first (vka_dfeed_split)
     int oqsys;                                           // PEANUTS: a draw of the pass announced the feedback loop for an occlusion query (DM_VK_OQ_SYSMEM, vka_oqsys.h)
     struct { vka_img *im, *sh; uint32_t lv, l0, nl, bw, bh, mw, mh; VkBuffer zb; VkDeviceSize zo; uint8_t sw_bcn, nbpb; } bc[8]; int nbc;   // block-compressed targets drawn through their shadows (bcrt_attach), copied back at the pass end   // PEANUTS: zb is the staging buffer of a depth texture drawn through a colour view (zrt_attach); sw_bcn: software-decoded BCn target
@@ -2484,6 +2484,10 @@ static int att_read(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d, int d
 // overwrites), reads the texture pool directly (any texture, the pass's targets among them), or samples a texture whose image the pass draws into
 static int bar_hazard(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) { return draw_writes(sh, d) || att_read(sh, d, 0); }
 static int depth_sampled(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) { return att_read(sh, d, 1); }
+static int pc_read(const p_set_rt *rt, vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {   // with no pass open: the draw may read one of the targets it is about to open its pass over
+    vka_img *im[9]; uint32_t lv[9] = {0}; int n = 0; for (int i = 0; i < 9; i++) { const tex_t *t = i == 8 ? rt->depth : i < rt->n ? rt->color[i] : NULL; if (t && (im[n] = vka_tex_get(t, g_cb))) n++; }
+    vka_tex_feedback(im, lv, n); n = att_read(sh, d, 0); vka_tex_feedback(NULL, NULL, 0); return n;
+}
 // PEANUTS begin: depth feedback loops kept in the pass (R.dloop, V.fb_loop)
 // Draw writes the active depth attachment (not stencil-only: only depth writes announce a depth feedback loop).
 static int depth_writes_d(const vka_dstate *d) {
@@ -3190,6 +3194,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (vka_tf_q.ended && vka_tf_blocked(d, g_wk.r[0], g_wk.n[0], g_wk.pool[0], di, R.swrite || bar_hazard(sh, d))) vka_rp_end_why(PN_RG_END_TF);   // DM_VK_TF_PASS
     if (!g_cb) { g_skipped++; return; }
     int same_targets = R.on && rt_same(rt, has_rt, &R.rt, R.has_rt);
+    if (PC.bar && rt_same(rt, has_rt, &PC.rt, 1) && pc_read(rt, sh, d)) { g_bar_late++; vka_rp_end_why(PN_RG_END_BAR_HAZARD); if (!g_cb) { g_skipped++; return; } }   // clears a game barrier came after wait for this draw's pass, and it reads a target: they are made first, so the pass begins once, with its targets loaded
     if (same_targets && ((R.bar_pending && bar_hazard(sh, d)) || (R.clr_bar && att_read(sh, d, 0)))) { g_bar_late++; vka_rp_end_why(PN_RG_END_BAR_HAZARD); same_targets = 0; if (!g_cb) { g_skipped++; return; } }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
     if (DRAW_LIVE_I32(ub_stats_ms, 0) > 0) pn_vkb_ub_stats(&g_ubs, &g_ubs_ov_calls, &g_ubs_ov_scan);   // PEANUTS: DM_VK_UB_STATS
     int ub_keep = UB.q.n && (pn_rg_rule_on(DRAW_LIVE_I32(rg_rules, -1), PN_RG_RULE_B2_UB_KEEP) || tail_holds());   // B2: updates deferred past a pass end meet a draw of another pass too
@@ -3245,11 +3250,6 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     }
     int l6 = 0;
     if (!rp_begin(rt, has_rt, sc, has_sc, d, sh, same_targets, &l6)) { g_skipped++; return; }   // PEANUTS(upstream-candidate): reuse the target comparison & colour store-op check
-    // begun with a clear a game barrier came after, and this first draw reads the target: the clear is stored first
-    if (R.clr_bar && !same_targets && att_read(sh, d, 0)) {
-        g_bar_late++; vka_rp_end_why(PN_RG_END_BAR_HAZARD);
-        if (!rp_begin(rt, has_rt, sc, has_sc, d, sh, 0, &l6)) { g_skipped++; return; }
-    }
     if ((R.df || R.sf) && !R.dread && depth_checked_pass != vka_n_rp && depth_sampled(sh, d)) {   // PEANUTS(upstream-candidate): a new pass needs its own scan
         PnRgDreadAct act = pn_rg_dloop_action(1, depth_writes_d(d), V.fb_loop, DRAW_LIVE_BOOL(dloop_keep, 0));   // PEANUTS: R.dloop / DM_VK_DLOOP_KEEP
         // PEANUTS begin: a pass just begun with a depth / stencil clear (its load op or a late clear) whose first draw samples that depth: the clear is ended first (vka_dfeed_split)
