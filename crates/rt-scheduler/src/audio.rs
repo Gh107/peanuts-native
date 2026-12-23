@@ -249,12 +249,14 @@ const FEED_MIN_BURST: u32 = 480;
 const FEED_MIXER_FRAMES: u32 = 24 * 48;
 /// What the feeder ring holds beyond one drain: 5 ms.
 const FEED_MARGIN: u32 = 240;
+/// The ring itself (hle_audio.c `FEED_RING`): beyond it the feeder would write over frames that were not played.
+const FEED_RING: u32 = 8192;
 
 /// The 48 kHz frames the Android output's feeder ring holds, 0 for no ring (hle_audio.c `aa_open`).
 ///
 /// `switch` is `DM_AUDIO_FEED`: -1 unset, 0 off, 1 on. Unset, a stream gets the ring when its burst is
 /// 10 ms or more or when it is not low latency, whatever burst it reports: the mixer then takes a whole
-/// period in several short callbacks right after each other, so a short burst's ring holds that period.
+/// period in several short callbacks right after each other, so its ring holds that period at least.
 /// The audio renderer's own output (`host_out`) gets none: games pace on its consumption.
 pub fn audio_feed_target(
     switch: i32,
@@ -269,11 +271,12 @@ pub fn audio_feed_target(
     if switch == 0 || (switch < 0 && (host_out || !slow)) {
         return 0;
     }
-    if low_latency || burst >= FEED_MIN_BURST {
-        burst.saturating_add(FEED_MARGIN)
+    let drain = if low_latency {
+        burst
     } else {
-        FEED_MIXER_FRAMES + FEED_MARGIN
-    }
+        burst.max(FEED_MIXER_FRAMES)
+    };
+    drain.saturating_add(FEED_MARGIN).min(FEED_RING)
 }
 
 #[unsafe(no_mangle)]

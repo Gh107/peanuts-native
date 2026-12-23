@@ -169,7 +169,7 @@ uint64_t dm_audio_render_calls(void) { return atomic_load_explicit(&g_render_cal
 // a stream that is not low latency calls back for a whole burst at once (960 frames, 20 ms on the Thor), and a game that keeps about three small blocks queued (Octopath Traveler 0's
 // six-channel output: 2.9 blocks of 5 ms) has less than that queued at the callback: 2,500 underruns per 2,000 callbacks at a steady 60 fps, 11 % of the stream zero-padded, while the game's
 // other, two-channel output (blocks of 21 ms) had none. A feeder thread takes the game's blocks at the pace the sound card plays them, 1.5 ms looks, into a ring of downmixed frames holding
-// one burst and 5 ms (aa_feeder); the callback plays from the ring, so it comes up short only when the game itself has nothing queued. A low-latency stream (a burst under 10 ms) is left
+// one burst, or the mixer's 24 ms if that is more, and 5 ms (aa_feeder); the callback plays from the ring, so it comes up short only when the game itself has nothing queued. A low-latency stream (a burst under 10 ms) is left
 // as it was, and DM_AUDIO_FEED=0 / 1 turns the ring off / on for any stream (the rule: pn_sched_audio_feed_target)
 enum { FEED_RING = 8192, FEED_CHUNK = 240, FEED_MAXCH = 8 };
 struct aa_out { AAudioStream *s; aout *a; int rate, ch; nx_rs rs; int16_t *scratch; uint32_t scratch_frames; _Atomic int lost;
@@ -295,7 +295,7 @@ static aaudio_result_t aa_open(struct aa_out *o) {
     if (want < o->rate / 100) want = o->rate / 100;
     const char *e = pn_env_get("DM_DBG_AU_FRAMES"); if (e && atoi(e) > 0) want = atoi(e);
     int32_t got = AAudioStream_setBufferSizeInFrames(o->s, want);
-    LOG("audio #%d AAudio stream: %d Hz, %d channels, burst %d frames, buffer %d frames (asked %d), %s, %s, device %d", o->a->id, o->rate, o->ch, burst, got, want,
+    LOG("audio #%d AAudio stream: %d Hz, %d channels, burst %d frames, buffer %d frames (asked %d), feeder ring %u, %s, %s, device %d", o->a->id, o->rate, o->ch, burst, got, want, o->target,
         AAudioStream_getPerformanceMode(o->s) == AAUDIO_PERFORMANCE_MODE_LOW_LATENCY ? "low latency" : "not low latency",
         AAudioStream_getSharingMode(o->s) == AAUDIO_SHARING_MODE_EXCLUSIVE ? "exclusive" : "shared", AAudioStream_getDeviceId(o->s));
     return AAUDIO_OK;
