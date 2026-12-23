@@ -207,7 +207,7 @@
       "ceiling": 67,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/vk_android/vka_present.c": 1494,
+    "engine/gfx/vk_android/vka_present.c": 1481,
     "engine/gfx/vk_android/vka_present_crt.h": 399,
     "engine/gfx/vk_android/vka_present_fsr.h": 1238,
     "engine/gfx/vk_android/vka_present_rot.h": 132,
@@ -241,7 +241,7 @@
     "engine/gfx/vk_android/vka_skipwarn.h": 46,
     "engine/gfx/vk_android/vka_sparse.c": 337,
     "engine/gfx/vk_android/vka_sparse_plain.h": 25,
-    "engine/gfx/vk_android/vka_tex.c": 4546,
+    "engine/gfx/vk_android/vka_tex.c": 4544,
     "engine/gfx/vk_android/vka_tf.c": 313,
     "engine/gfx/vk_android/vka_tf.h": 23,
     "engine/gfx/vk_android/vka_treg.h": {
