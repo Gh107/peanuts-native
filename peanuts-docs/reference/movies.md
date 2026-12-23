@@ -238,6 +238,14 @@ A decoder hands out as many outputs as it has slots, and while every slot is tak
 - **Fix** (`hle_movie.c`, `md_out_tex`): for BGRX8, BGRA8 and their sRGB forms (NVN formats 0x99 to 0x9C), the picture goes through a per-decoder copy with red and blue swapped. The slot's own picture stays RGBA, as a slot can be read twice.
 - **Found on:** [TRIANGLE STRATEGY](../../games/0100CC80140F8000/README.md) (the title screen's background movies; BGRA8).
 
+### An old SDK's movie library got no memory from the driver
+
+- **Symptom:** a game built with SDK 1.6 crashes when its first movie starts, with a write to address 0 in the SDK's NVN module (Nights of Azure 2: `subsdk4+0x73b80`).
+- **Cause:** that SDK's movie library runs natively and makes its objects with `android::HeapObject`'s `operator new`, which is the driver's `NvOsAlloc`. The driver takes the memory from the allocator the game gives `nv::SetGraphicsAllocator`, else from a heap in the pool of `nv::InitializeGraphics`. The host replaces both functions and only recorded the allocator, so every request came back null.
+- **Fix** (`hle_nv.c`, `h_nv_SetAlloc`): where the game's modules have `android::HeapObject`'s `operator new`, the SDK's own `nv::SetGraphicsAllocator`, which only keeps the callbacks, is called as well. Other games take the same path as before.
+- **Found on:** Nights of Azure 2: Bride of the New Moon (`0100628004BCE000`, SDK 1.6.0; its opening movies are H.264 with AAC sound).
+- **Check:** the log has `nv::SetGraphicsAllocator: also given to the SDK's driver`; `t_nv` covers a module with and without the class.
+
 ## Demuxers and codecs
 
 ### `movie::Extractor` runs natively
