@@ -117,7 +117,7 @@ pub fn module(o: &Owner, r: PnModuleRecipe, linked: Option<(&Shader, &Shader)>) 
             // a library without a dual-source module: made from the base one where the shader has the two outputs
             let dual = PnModuleRecipe {
                 kind: PN_MODULE_DUAL_SOURCE,
-                ..Default::default()
+                ..r.plain()
             };
             return if sh.entry.stage == FS && sh.entry.fout_mask & 3 == 3 {
                 module(o, dual, None)
@@ -134,7 +134,7 @@ pub fn module(o: &Owner, r: PnModuleRecipe, linked: Option<(&Shader, &Shader)>) 
     let retyped = r.kind == PN_MODULE_INPUTS || r.kind == PN_MODULE_OUTPUTS;
     if got.module == 0 && retyped {
         // the base module in its place: the shader's own, never destroyed here
-        return kept.keep(r, module(o, PnModuleRecipe::default(), None));
+        return kept.keep(r, module(o, r.plain(), None));
     }
     let first = kept.keep(r, got.module);
     if got.module != 0 && first != got.module {

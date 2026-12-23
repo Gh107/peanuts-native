@@ -30,6 +30,9 @@ static void pipeline_device(uint32_t at) {
     atomic_store(&live.skip_ndve, below(2));
     cfg.pso.prewarm = 0; cfg.pso.cs_warm = 0; cfg.pso.pso_async = 0; cfg.pso.pso_prep = 0; cfg.pso.cs_lane = 0;
     cfg.pso.depth_only_blend = switched(); cfg.pso.pcache_disabled = one_in(10); cfg.pso.prewarm_why = (int)below(2) * 64;
+#ifdef NEW
+    cfg.pso.pso_careful = careful != 0;   // (the old C skipped the draws of a pipeline that is left out)
+#endif
     guest_fp = one_in(12); str_tag = at % 3 ? NULL : "turnip";
 }
 static int shaders_of_a_draw(vka_shader *sh[VKA_NSTAGE]) {
@@ -223,12 +226,12 @@ static vka_shader *capturing(vka_shader *s) {   // a vertex shader's capture var
 // Pipelines linked from parts
 static void linking(uint32_t at) {
     str_tag = NULL; V.gpl = V.cache_ctl = 1; V.xfb = 0; classic = one_in(4); guest_fp = 0; tick = 0;   // (no time passes: how often the clock is read is no event)
-    cfg.pso.pcache_disabled = false; cfg.pso.pso_async = (int)below(3); cfg.pso.cs_lane = (int)below(3); cfg.pso.pso_link_now = !one_in(4); cfg.pso.pso_prep_guard = !one_in(6);
+    cfg.pso.pcache_disabled = false; cfg.pso.pso_async = (int)below(3); cfg.pso.cs_lane = (int)below(3); cfg.pso.pso_link_now = !one_in(4); cfg.pso.pso_prep_guard = !one_in(6) || careful;
     str_prewarm = at % 3 ? "0" : "1"; cfg.pso.prewarm = at % 3 ? 0 : 1; cfg.pso.prewarm_seed = true;
     has_live = 1;
     live.gpl_opt = !one_in(5); live.gpl_probe = below(2); live.gpl_giveup = (int)below(5); live.pso_slots = switched() * 2; live.cs_async = !one_in(4); live.cs_async_retype = below(2);
     live.pso_prefetch_mode = 0; live.prewarm_keep = 16384;
-    deadly = at % 4 == 1; refuses_pre = at % 5 == 2 ? 1 + (int)below(2) : 0;
+    deadly = at % 4 == 1 || careful; refuses_pre = at % 5 == 2 ? 1 + (int)below(2) : 0;
     if (at >= 510) { timed = 1; deadly = at % 2 ? 2 : 0; }
     pn_compile_lock_install(below(2), (void **)&vk.vkCreateGraphicsPipelines, (void **)&vk.vkCreateComputePipelines, (void **)&vk.vkCreatePipelineCache, (void **)&vk.vkGetPipelineCacheData,
                             (void **)&vk.vkMergePipelineCaches);
@@ -340,6 +343,26 @@ static void draws(uint32_t at, const char *dir, int asked_) {
         return;
     }
 #endif
+#ifdef NEW
+    if (careful) {   // every pipeline is there, but for those the driver refuses and those left out for good
+        for (int turns = 200; turns; turns--) run_threads();
+        int none = 0;
+        for (int i = 0; i < n && i < 32; i++) {
+            vka_layout l;
+            if (vka_layout_of(drawn[i].sh, 0, &l)) none += !vka_gfx_pipeline(drawn[i].sh, &l, &drawn[i].k);
+        }
+        char skip[256];
+        uint64_t w[8];
+        int out = 0;
+        snprintf(skip, sizeof skip, "%s.skip", pn_vkb_cache_path());
+        FILE *f = fopen(skip, "rb");   // the compile guard's list: two words, then eight for each, the first its hits and kind
+        if (f && !fseek(f, 16, SEEK_SET)) while (fread(w, sizeof w, 1, f) == 1) out += w[0] >> 32 == PN_COMPILE_CAREFUL && (uint32_t)w[0] == PN_COMPILE_HITS;
+        if (f) fclose(f);
+        printf("%u.%d ended careful %d left out %d without %d waiting %d\n", at_, run_, careful_made, out, none, pn_vkb_missing());
+        fflush(stdout);
+        _exit(7);   // the game runs
+    }
+#endif
     for (int turns = yields ? 200 : 1; turns; turns--) run_threads();
     vka_pso_save(1);
     said_files(dir);
@@ -367,12 +390,12 @@ int main(int argc, char **argv) {
     }
     str_lib = argv[1];
     snprintf(g_profile.id, sizeof g_profile.id, "%s", "HARNESS");
-    trace = getenv("TRACE") != NULL; unbound = getenv("UNBOUND") != NULL;
+    trace = getenv("TRACE") != NULL; unbound = getenv("UNBOUND") != NULL; careful = getenv("CAREFUL") ? atoi(getenv("CAREFUL")) : 0;
     for (uint32_t at = (uint32_t)atoi(argv[4]); at < (uint32_t)atoi(argv[5]); at++) {
         char dir[64];
         snprintf(dir, sizeof dir, "files-%u", at);
         mkdir(dir, 0777);
-        for (int run = 0; run < (at < 120 ? 2 : at < 330 || at >= 570 ? 3 : 6); run++) {
+        for (int run = 0; run < (careful ? 99 : at < 120 ? 2 : at < 330 || at >= 570 ? 3 : 6); run++) {
             at_ = at; run_ = (uint32_t)run;
             if (LISTED(at)) planned(at, run, dir);
             else if (at >= 330) { str_cache = NULL; keep_pct = 50; cache_grows = cache_refuses = 0; str_lib = argv[1]; dm_vk_prewarm_seed_len = 0; }
@@ -382,13 +405,14 @@ int main(int argc, char **argv) {
             if (!child) {
                 if (unbound) alarm(20);   // (a run that hangs)
                 draws(at, dir, at < 120 ? 80 : at < 330 || at >= 570 ? 24 : 40);
-                if (!unbound) printf("%u.%d %lu %016llx\n", at, run, events, (unsigned long long)sum);
+                if (!unbound && !careful) printf("%u.%d %lu %016llx\n", at, run, events, (unsigned long long)sum);
                 fflush(stdout);
                 _exit(0);
             }
             int end;
             waitpid(child, &end, 0);
             chmod(dir, 0777);
+            if (careful && WIFEXITED(end) && WEXITSTATUS(end) == 7) break;
             if (end) printf("%u.%d died of %#x\n", at, run, end);
         }
     }

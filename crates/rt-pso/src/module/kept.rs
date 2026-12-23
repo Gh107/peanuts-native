@@ -24,9 +24,10 @@ pub struct Kept {
     compute: AtomicU32,
 }
 
-/// Where a recipe's module lies among the stored ones.
+/// Where a recipe's module lies among the stored ones. A careful one is no other pipeline's: its constants are set.
 fn slot(r: &PnModuleRecipe) -> Option<usize> {
     match r.kind {
+        _ if r.careful => None,
         PN_MODULE_LIBRARY => Some(r.variant as usize),
         PN_MODULE_DUAL_SOURCE => Some(DUAL as usize),
         _ => None,
@@ -202,6 +203,28 @@ mod tests {
             ..base
         };
         assert_eq!(k.find(&outside), None);
+    }
+
+    #[test]
+    fn a_careful_module_is_no_other_pipelines() {
+        let k = Kept::of(1);
+        let careful = |variant, constant| PnModuleRecipe {
+            variant,
+            careful: true,
+            constant,
+            ..Default::default()
+        };
+        assert_eq!(k.find(&careful(0, 5)), None, "not the base module");
+        assert_eq!((k.keep(careful(0, 5), 7), k.keep(careful(2, 0), 8)), (7, 8));
+        assert_eq!(
+            (k.find(&careful(0, 5)), k.find(&careful(0, 6))),
+            (Some(7), None)
+        );
+        let normal = |variant| PnModuleRecipe {
+            variant,
+            ..Default::default()
+        };
+        assert_eq!((k.find(&normal(0)), k.find(&normal(2))), (Some(1), None));
     }
 
     #[test]

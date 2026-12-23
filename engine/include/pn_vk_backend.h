@@ -522,6 +522,11 @@ extern uint32_t g_diag;
 #define PN_COMPILE_NOWAIT 256
 
 /**
+ * Added to the kind: one that is left out is made in a careful version instead.
+ */
+#define PN_COMPILE_AGAIN 512
+
+/**
  * [`PnVkbDiagHost::tail_never`]: the host signals the timelines, so a cut in a submission cannot be seen.
  */
 #define PN_VKB_TAIL_TIMELINE (1 << 18)

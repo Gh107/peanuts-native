@@ -6,7 +6,9 @@
 //! waits is the caller's.
 
 use super::cache;
-use super::compile::{self, Entered, PN_COMPILE_BUSY, PN_COMPILE_LEFT_OUT, PN_COMPILE_NOWAIT};
+use super::compile::{
+    self, Entered, PN_COMPILE_AGAIN, PN_COMPILE_BUSY, PN_COMPILE_LEFT_OUT, PN_COMPILE_NOWAIT,
+};
 use super::describe::*;
 use super::driver::{log, red};
 use super::gate::PnVkbGateHost;
@@ -19,7 +21,10 @@ use rt_config::{PnEngineConfig, PnLiveControls};
 use rt_gpu_hal::PnBackendDefaults;
 use rt_pso::PnTfLayout;
 use rt_pso::builds;
-use rt_pso::compile_guard::{PN_COMPILE_COMPUTE, PN_COMPILE_PARTS, PN_COMPILE_PIPELINE};
+use rt_pso::compile_guard::{
+    PN_COMPILE_CAREFUL, PN_COMPILE_CAREFUL_COMPUTE, PN_COMPILE_COMPUTE, PN_COMPILE_OPTIMIZED,
+    PN_COMPILE_PARTS, PN_COMPILE_PIPELINE,
+};
 use rt_pso::description::Part;
 use rt_pso::module::host::Few;
 use rt_pso::module::library::Bind;
@@ -301,6 +306,15 @@ impl Host {
         self.c.parts && !PARTS.off.load(SeqCst)
     }
 
+    /// Added to the kind of a pipeline that is made in a careful version when it is left out (`DM_VK_PSO_CAREFUL`).
+    fn again(&self) -> u32 {
+        if self.cfg().is_none_or(|c| c.pso.pso_careful) {
+            PN_COMPILE_AGAIN
+        } else {
+            0
+        }
+    }
+
     fn links_now(&self) -> bool {
         static NOW: OnceLock<bool> = OnceLock::new();
         *NOW.get_or_init(|| self.cfg().is_none_or(|c| c.pso.pso_link_now))
@@ -476,8 +490,8 @@ fn whole(host: &Host, d: &mut Description, ask: Ask, out: &mut Made) {
     static SLOW: Few = Few::new();
     let sh = d.shaders;
     // the same compile as a linked one's twin, whoever asks (a link that failed too)
-    let mut token = if host.c.parts && !d.mesh {
-        enter(rt_pso::compile_guard::PN_COMPILE_OPTIMIZED, &sh, d.key)
+    let mut token = if host.c.parts && !d.mesh && !d.careful {
+        enter(PN_COMPILE_OPTIMIZED, &sh, d.key)
     } else {
         Entered::none()
     };
@@ -608,12 +622,16 @@ fn frame_try(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key) -> Made 
         return out;
     }
     // (a driver may compile before it answers a cache-only try)
-    let mut token = enter(PN_COMPILE_PIPELINE | PN_COMPILE_NOWAIT, &sh, key);
+    let mut token = enter(
+        PN_COMPILE_PIPELINE | PN_COMPILE_NOWAIT | host.again(),
+        &sh,
+        key,
+    );
     let since = host.now();
     let d = match token.answer() {
         PN_COMPILE_LEFT_OUT | PN_COMPILE_BUSY => None, // (queued as any miss)
         _ => {
-            let d = Description::new(host, sh, layout, key);
+            let d = Description::new(host, sh, layout, key, false);
             let ns = host.now() - since;
             let mut s = STATS.lock();
             s.described += 1;
@@ -654,11 +672,11 @@ fn background_try(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key) -> 
     if !host.links() || sh[MESH].is_some() || !host.links_now() {
         return out;
     }
-    let mut token = enter(PN_COMPILE_PIPELINE, &sh, key);
+    let mut token = enter(PN_COMPILE_PIPELINE | host.again(), &sh, key);
     if token.answer() == PN_COMPILE_LEFT_OUT {
         return out;
     }
-    let d = Description::new(host, sh, layout, key);
+    let d = Description::new(host, sh, layout, key, false);
     out.pipeline = d.map_or(0, |d| fetched(host, &d));
     out.linked = out.pipeline != 0;
     token.leave(out.linked);
@@ -668,24 +686,43 @@ fn background_try(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key) -> 
 
 /// The pipeline by any means.
 fn made(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask) -> Made {
+    static CAREFUL: Few = Few::new();
     let mut out = Made::default();
     let prewarm = ask == Ask::Prewarm;
     let mesh = sh[MESH].is_some();
     let kind = compile::kind(prewarm, host.links(), mesh);
-    let mut token = enter(kind, &sh, key);
+    let again = |kind| {
+        if kind == PN_COMPILE_PIPELINE {
+            host.again()
+        } else {
+            0
+        }
+    };
+    let mut token = enter(kind | again(kind), &sh, key);
     let mut linked_only = ask == Ask::Background;
     if token.answer() == PN_COMPILE_LEFT_OUT && kind != PN_COMPILE_PIPELINE {
         // only the whole one crashes the driver: linked from parts, as in the background
         linked_only = true;
-        token = enter(PN_COMPILE_PIPELINE, &sh, key);
+        token = enter(PN_COMPILE_PIPELINE | host.again(), &sh, key);
+    }
+    let careful = token.answer() == PN_COMPILE_LEFT_OUT && host.again() != 0;
+    if careful {
+        token = enter(PN_COMPILE_CAREFUL, &sh, key);
     }
     if token.answer() == PN_COMPILE_LEFT_OUT {
         out.left_out = true;
         return out;
     }
-    if let Some(mut d) = Description::new(host, sh, layout, key) {
+    if let Some(mut d) = Description::new(host, sh, layout, key, careful) {
+        if careful && CAREFUL.within(16) {
+            log(&format!(
+                "careful pipeline, without optimization and with its constants set: {}",
+                d.told()
+            ));
+        }
         // (a mesh pipeline is made whole: the parts here are cut for vertex input pipelines)
-        if linked_only && host.links() && !mesh {
+        let links = host.links() && !mesh && !careful;
+        if linked_only && links {
             let since = host.now();
             out.pipeline = PARTS.link(host, &d, How::Make);
             if out.pipeline != 0 {
@@ -694,7 +731,7 @@ fn made(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask) -> 
                 s.create_ns += host.now() - since;
             }
             out.linked = out.pipeline != 0;
-        } else if !prewarm && !linked_only && host.links() && !mesh {
+        } else if !prewarm && !linked_only && links {
             // The cache may hold the optimized one of an earlier run: then it is made at once, else linked from parts
             out.pipeline = cached(host, &d);
             if out.pipeline == 0 {
@@ -765,7 +802,15 @@ fn compute(
     let state: Vec<u8> = masks.iter().flat_map(|m| m.to_ne_bytes()).collect();
     let nowait = if only_try { PN_COMPILE_NOWAIT } else { 0 };
     let mut since = host.now();
-    let mut token = Entered::new(PN_COMPILE_COMPUTE | nowait, &[key], &state);
+    let mut token = Entered::new(PN_COMPILE_COMPUTE | nowait | host.again(), &[key], &state);
+    let mut info = info;
+    if token.answer() == PN_COMPILE_LEFT_OUT && host.again() != 0 {
+        token = Entered::new(PN_COMPILE_CAREFUL_COMPUTE, &[key], &state);
+        info.flags |= UNOPTIMIZED;
+        if only_try && token.answer() != PN_COMPILE_LEFT_OUT {
+            return out; // (as any miss: a background thread makes it)
+        }
+    }
     if token.answer() == PN_COMPILE_LEFT_OUT {
         out.left_out = true;
         return out;
@@ -861,7 +906,7 @@ pub fn graphics(host: &Host, ask: Ask, sh: Shaders, layout: &PnVkbLayout, key: &
         Ask::BackgroundTry => background_try(host, sh, layout, key),
         Ask::Twin => {
             let mut out = Made::default();
-            if let Some(mut d) = Description::new(host, sh, layout, key) {
+            if let Some(mut d) = Description::new(host, sh, layout, key, false) {
                 whole(host, &mut d, ask, &mut out);
             }
             out
@@ -909,7 +954,7 @@ pub unsafe extern "C" fn pn_vkb_prepare_parts(
         if token.answer() == PN_COMPILE_LEFT_OUT {
             return false;
         }
-        let d = Description::new(host, sh, layout, key);
+        let d = Description::new(host, sh, layout, key, false);
         let made = d.is_some_and(|d| PARTS.link(host, &d, How::Prepare) != 0);
         token.leave(true);
         made

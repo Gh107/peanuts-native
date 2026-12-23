@@ -37,6 +37,8 @@ pub const PN_COMPILE_LEFT_OUT: c_int = -2;
 pub const PN_COMPILE_BUSY: c_int = -3;
 /// Added to the kind: the caller can queue the pipeline instead of waiting for another thread's compile.
 pub const PN_COMPILE_NOWAIT: u32 = 0x100;
+/// Added to the kind: one that is left out is made in a careful version instead.
+pub const PN_COMPILE_AGAIN: u32 = 0x200;
 /// [`enter`]'s token: the compile is recorded around each driver call until [`leave`].
 const NOTED: c_int = 0;
 
@@ -285,12 +287,13 @@ pub fn pn_compile_busy() -> bool {
 /// without the pipeline, as it does without one the driver refused. The first refusal of each is one `[RED]` line. `kind`
 /// may carry [`PN_COMPILE_NOWAIT`], which adds the answer [`PN_COMPILE_BUSY`].
 pub fn enter(kind: u32, shaders: &[u64], state: &[u8]) -> c_int {
-    let (nowait, kind) = (kind & PN_COMPILE_NOWAIT != 0, kind & !PN_COMPILE_NOWAIT);
-    if !(compile_guard::on() || active()) || kind > PN_COMPILE_COMPUTE {
+    let (nowait, again) = (kind & PN_COMPILE_NOWAIT != 0, kind & PN_COMPILE_AGAIN != 0);
+    let kind = kind & !(PN_COMPILE_NOWAIT | PN_COMPILE_AGAIN);
+    if !(compile_guard::on() || active()) || kind > PN_COMPILE_CAREFUL_COMPUTE {
         return PN_COMPILE_OFF;
     }
     let what = Compile::of(kind, shaders, state);
-    if compile_guard::left_out(&what) {
+    if compile_guard::left_out(&what, again) {
         return PN_COMPILE_LEFT_OUT;
     }
     let busy = nowait && busy();

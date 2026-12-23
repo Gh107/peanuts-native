@@ -300,8 +300,15 @@ static uint64_t graphics_sum(const VkGraphicsPipelineCreateInfo *g) {
 }
 static int deadly, refuses_pre;   // the driver ends the process on some shaders, or 2: the first time it meets each of them; it refuses every pre-rasterization library, or 2: every one with dynamic rendering's structure
 static uint32_t at_, run_;
+static int careful, careful_made;   // with CAREFUL (generate.py --careful): 1 the driver ends the process only in pipelines it optimizes, 2 in the others too
+static void heard(const char *line) { careful_made += strstr(line, "careful pipeline, without") != NULL; }
 static void meets(const VkPipelineShaderStageCreateInfo *s, uint32_t n, VkFlags flags) {
-    if (!deadly || (flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT)) return;
+    if (flags & VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT) for (uint32_t i = 0; i < n; i++) if (s[i].pSpecializationInfo || leaves_constants[(uintptr_t)s[i].module % 4096]) {
+        printf("%u.%d a careful pipeline leaves a constant of stage %#x to the driver (%s)\n", at_, run_, s[i].stage, s[i].pSpecializationInfo ? "asked for" : "in its module");
+        fflush(stdout);
+        _exit(1);
+    }
+    if (!deadly || (flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) || (careful == 1 && (flags & VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT))) return;
     for (uint32_t i = 0; i < n; i++) if (module_words[(uintptr_t)s[i].module % 4096] % 23 == 5) {
         if (deadly == 2) {
             char met[256];
@@ -310,7 +317,8 @@ static void meets(const VkPipelineShaderStageCreateInfo *s, uint32_t n, VkFlags 
             fclose(fopen(met, "w"));
         }
         said("the driver ends the process in module %llu", (unsigned long long)(uintptr_t)s[i].module);
-        if (unbound) printf("%u.%d ended\n", at_, run_);
+        if (careful) printf("%u.%d died\n", at_, run_);
+        else if (unbound) printf("%u.%d ended\n", at_, run_);
         else printf("%u.%d %lu %016llx\n", at_, run_, events, (unsigned long long)sum);
         fflush(stdout);
         _exit(0);

@@ -132,6 +132,21 @@ pub struct PnModuleRecipe {
     /// The vertex and the pixel shader of a linked geometry module.
     pub vs: u64,
     pub fs: u64,
+    /// For a careful pipeline: no names, and the specialization constants set, the stage's own (GL depth, or a pixel
+    /// shader's alpha test) to `constant`, 0: as it is.
+    pub careful: bool,
+    pub constant: u32,
+}
+
+impl PnModuleRecipe {
+    /// The library's base module for the same pipeline: a careful one gives its modules no specialization.
+    pub fn plain(&self) -> Self {
+        Self {
+            careful: self.careful,
+            constant: self.constant,
+            ..Self::default()
+        }
+    }
 }
 
 /// What [`pn_module_words`] tells beside the words.

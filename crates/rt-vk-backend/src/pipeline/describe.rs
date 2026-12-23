@@ -85,13 +85,6 @@ impl PnVkbPipelineShader {
         self.owner().map_or(0, |o| module(&o, r, None))
     }
 
-    fn library(&self, variant: i32) -> u64 {
-        self.module(PnModuleRecipe {
-            variant,
-            ..Default::default()
-        })
-    }
-
     /// Not the library's own shader but one made from it.
     pub fn is_variant(&self) -> bool {
         self.key() != self.entry().key
@@ -121,17 +114,6 @@ impl PnVkbPipelineShader {
         // SAFETY: its library, open for the life of the process, or null.
         let size = unsafe { base_size(self.shader.lib, self.entry()) };
         size.map_or(UNKNOWN, u64::from) + if pn_heavy_has(self.key()) { LONG } else { 0 }
-    }
-
-    fn claimed(&self) -> u64 {
-        if self.claims <= 0 {
-            return 0;
-        }
-        self.module(PnModuleRecipe {
-            kind: PN_MODULE_CLAIMED,
-            claim: true,
-            ..Default::default()
-        })
     }
 
     /// The range of bindings it has in set 0: a task shader takes the tessellation control one, a mesh shader the vertex
@@ -172,6 +154,8 @@ pub struct Description<'a> {
     pub key: &'a Key,
     pub mesh: bool,
     pub tessellated: bool,
+    /// For a driver whose compiler ended an earlier run in this pipeline: no optimization, no specialization, no names.
+    pub careful: bool,
     /// The layout's own set, for the probe's layout.
     pub set0: u64,
     pub info: Graphics,
@@ -214,6 +198,7 @@ impl<'a> Description<'a> {
         shaders: Shaders<'a>,
         layout: &PnVkbLayout,
         key: &'a Key,
+        careful: bool,
     ) -> Option<Box<Self>> {
         let mesh = shaders[MESH].is_some();
         let k = &key.state;
@@ -227,6 +212,7 @@ impl<'a> Description<'a> {
             key,
             mesh,
             tessellated: !mesh && (shaders[CONTROL].is_some() || shaders[EVALUATION].is_some()),
+            careful,
             set0: layout.set0,
             info: Graphics::default(),
             stages: [vk::stage(0, 0); 5],
@@ -313,6 +299,7 @@ impl<'a> Description<'a> {
         d.tessellation.next = from_ref(&d.origin).cast();
         d.blend.targets = d.targets.as_ptr();
         d.info = Graphics {
+            flags: if careful { UNOPTIMIZED } else { 0 },
             next: from_ref(&d.rendering).cast(),
             stage_count: n,
             stages: d.stages.as_ptr(),
@@ -363,24 +350,45 @@ impl<'a> Description<'a> {
                 (0, 0)
             };
             let claimed = *at == GEOMETRY && k.gs_fx != 0;
+            let tested = pixel && self.alpha != 0 && e.flags & F_ALPHA_TEST != 0;
+            let constant = if tested { self.alpha } else { gl.into() };
+            let recipe = PnModuleRecipe {
+                careful: self.careful,
+                constant: if self.careful { constant } else { 0 },
+                ..Default::default()
+            };
+            let library = |variant| s.module(PnModuleRecipe { variant, ..recipe });
+            let claim = || {
+                let kind = PN_MODULE_CLAIMED;
+                let claim = true;
+                if s.claims <= 0 {
+                    0
+                } else {
+                    s.module(PnModuleRecipe {
+                        kind,
+                        claim,
+                        ..recipe
+                    })
+                }
+            };
             let mut m = if *at == VERTEX && k.vin_u | k.vin_s != 0 {
                 s.module(PnModuleRecipe {
                     kind: PN_MODULE_INPUTS,
                     u: k.vin_u.into(),
                     s: k.vin_s.into(),
-                    ..Default::default()
+                    ..recipe
                 })
             } else if claimed {
-                s.claimed()
+                claim()
             } else if out_u | out_s != 0 {
                 s.module(PnModuleRecipe {
                     kind: PN_MODULE_OUTPUTS,
                     u: out_u.into(),
                     s: out_s.into(),
-                    ..Default::default()
+                    ..recipe
                 })
             } else if !pixel || retyped {
-                s.library(BASE)
+                library(BASE)
             } else if variant == UINT_MIXED
                 && k.samples <= 1
                 && host.defaults().is_some_and(|d| d.terrain_normal_centroid)
@@ -388,12 +396,12 @@ impl<'a> Description<'a> {
             {
                 // the profile's centroid_input on Turnip, single-sample only (where the centroid is the pixel's centre,
                 // so a driver that interpolates right draws the same)
-                s.library(CENTROID_INPUT)
+                library(CENTROID_INPUT)
             } else {
-                s.library(variant)
+                library(variant)
             };
             if m == 0 && claimed {
-                m = s.library(BASE); // no module with the claim (said): the shader as it is
+                m = library(BASE); // no module with the claim (said): the shader as it is
             }
             if m != 0
                 && *at == GEOMETRY
@@ -402,10 +410,10 @@ impl<'a> Description<'a> {
                 // the pixel shader's inputs it does not write, added; none: the module above
                 let r = PnModuleRecipe {
                     kind: PN_MODULE_LINKED,
-                    claim: claimed && m == s.claimed(),
+                    claim: claimed && m == claim(),
                     vs: vs.key(),
                     fs: fs.key(),
-                    ..Default::default()
+                    ..recipe
                 };
                 let made = s.owner().map_or(0, |o| {
                     let pair = vs.owner().zip(fs.owner());
@@ -418,12 +426,13 @@ impl<'a> Description<'a> {
             if m == 0 {
                 return None;
             }
-            // A task or mesh module that reads its subgroup lanes, with its constants folded in instead
-            let folded = if *at >= TASK {
+            // A task or mesh module that reads its subgroup lanes, with its constants folded in instead (a careful one's
+            // are)
+            let folded = if *at >= TASK && !self.careful {
                 s.module(PnModuleRecipe {
                     kind: PN_MODULE_FOLDED,
                     gl: gl.into(),
-                    ..Default::default()
+                    ..recipe
                 })
             } else {
                 0
@@ -448,7 +457,7 @@ impl<'a> Description<'a> {
                         gl: if folded != 0 { gl.into() } else { -1 },
                         u: k.tex_u[range],
                         s: k.tex_s[range],
-                        ..Default::default()
+                        ..recipe
                     })
                 };
                 if made != 0 {
@@ -461,10 +470,10 @@ impl<'a> Description<'a> {
                 }
             }
             let mut stage = vk::stage(1 << e.stage, m);
-            if folded == 0 {
+            if folded == 0 && !self.careful {
                 if gl {
                     stage.p_spec = from_ref(&self.constants[0]).cast();
-                } else if pixel && self.alpha != 0 && e.flags & F_ALPHA_TEST != 0 {
+                } else if tested {
                     stage.p_spec = from_ref(&self.constants[1]).cast();
                 }
             }
@@ -575,6 +584,40 @@ impl<'a> Description<'a> {
                 "depth-only blend: pixel shader {key:016x} writes no colour and has no fixed-point target it writes: drawn as asked"
             ));
         }
+    }
+
+    /// What it is made of, for the log line of one the driver's compiler ends the process in.
+    pub fn told(&self) -> String {
+        let (sh, k) = (self.shaders, &self.key.state);
+        let before = [GEOMETRY, EVALUATION, VERTEX, MESH]
+            .into_iter()
+            .find_map(|at| sh[at]);
+        let pair = before
+            .zip(sh[PIXEL])
+            .and_then(|(b, p)| b.owner().zip(p.owner()));
+        let unmet = pair
+            .zip(maker())
+            .map(|((b, p), m)| m.unmet(&b.shader, &p.shader));
+        let shaders: Vec<String> = sh
+            .iter()
+            .flatten()
+            .map(|s| format!("{:016x}", s.key()))
+            .collect();
+        format!(
+            "shaders {}, colour formats {:?}, depth {}, pixel module {}, {} samples, topology {}{}",
+            shaders.join(" "),
+            &k.cfmt[..usize::from(k.ncolor).min(8)],
+            k.dfmt,
+            k.fs_variant,
+            k.samples,
+            k.topo,
+            match unmet {
+                Some(Ok([unread, unwritten, other])) => format!(
+                    "; locations written and not read {unread:#x}, read and not written {unwritten:#x}, of another type {other:#x}"
+                ),
+                _ => String::new(),
+            }
+        )
     }
 
     pub fn stages(&self) -> &[Stage] {

@@ -2363,6 +2363,10 @@ typedef struct PnPsoConfig {
      */
     bool pso_link_now;
     /**
+     * `DM_VK_PSO_CAREFUL`: a pipeline left out because the driver's compiler crashed in it is made once more without optimization and with its constants set (default `true`).
+     */
+    bool pso_careful;
+    /**
      * `DM_VK_PSO_PREP_COVER`: include pixel-input cover pairs in prepare step (default `true`).
      */
     bool pso_prep_cover;

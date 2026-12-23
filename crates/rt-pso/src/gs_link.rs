@@ -170,6 +170,25 @@ impl<'a> SpvMod<'a> {
     }
 }
 
+/// The user locations, a bit each, where the outputs of module `before` and the inputs of pixel module `pixel` do not
+/// meet: written and not read, read and not written, of another type. For the log: arrays and packed components, whose
+/// types are not told apart here, count as of another type unless both are such.
+pub fn unmet(before: &[u32], pixel: &[u32]) -> Result<[u32; 3], String> {
+    let open = |w| SpvMod::open(w).ok_or("not SPIR-V");
+    let (out, read) = (open(before)?.io(SC_OUTPUT)?, open(pixel)?.io(SC_INPUT)?);
+    let mut all = [0; 3];
+    for (l, pair) in out.iter().zip(read).enumerate() {
+        let at = match pair {
+            (_, 0) if *pair.0 != 0 => 0,
+            (0, r) if r != 0 => 1,
+            (o, r) if *o != r => 2,
+            _ => continue,
+        };
+        all[at] |= 1 << l;
+    }
+    Ok(all)
+}
+
 /// Adds passthrough outputs to geometry shader `gw` for pixel inputs in `fw` that `gw` does not
 /// emit, copying from vertex shader `vw` where available or writing null otherwise.
 /// Returns `Ok(None)` when nothing needs to be added, `Ok(Some((words, copied, nulled)))` when

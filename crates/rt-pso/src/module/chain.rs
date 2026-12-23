@@ -18,6 +18,8 @@ use std::sync::PoisonError;
 
 /// Specialization constant of the GL depth convention (DMSH_VK_SPEC_GL_DEPTH).
 const SPEC_GL_DEPTH: u32 = 0;
+/// That of a pixel shader's alpha test (DMSH_VK_SPEC_ALPHA_FUNC).
+const SPEC_ALPHA_FUNC: u32 = 1;
 /// The claim words of a geometry shader that writes memory: the stage's last binding (VKA_GS_CLAIM_BINDING).
 const CLAIM_BINDING: u32 = GS as u32 * STAGE_BINDINGS + STAGE_BINDINGS - 1;
 
@@ -581,7 +583,21 @@ impl Maker {
             },
             k => Err(format!("no module recipe {}", hex(k.into()))),
         };
+        if r.careful {
+            let id = if sh.entry.stage == FS {
+                SPEC_ALPHA_FUNC
+            } else {
+                SPEC_GL_DEPTH
+            };
+            let words = std::mem::replace(&mut out.words, Ok(None));
+            out.words = words.and_then(|w| w.map(|w| plain(w, id, r.constant)).transpose());
+        }
         out
+    }
+
+    /// The user locations of a shader before the pixel shader and of that one which do not meet ([`unmet`]).
+    pub fn unmet(&self, before: &Shader, pixel: &Shader) -> Result<[u32; 3], String> {
+        gs_link::unmet(&self.base(before)?, &self.base(pixel)?)
     }
 
     /// A library module, or the uint-mixed one with the profile's centroid input.
@@ -690,6 +706,30 @@ impl Maker {
         let base = range(sh.entry.stage) * STAGE_BINDINGS;
         bindings_retyped(w, base, r.u, r.s)
     }
+}
+
+/// The module without its names, and with its specialization constants set: `id` to `value`, unless that is 0.
+pub(super) fn plain(mut w: Vec<u32>, id: u32, value: u32) -> Result<Vec<u32>, String> {
+    let values = [(id, value)];
+    let set = usize::from(value != 0);
+    match spec_fold(&w, &values[..set], true) {
+        Some(o) => w = o,
+        None if value != 0 => return Err("its constants cannot be set".into()),
+        None => {}
+    }
+    // OpSource, OpSourceExtension, OpName, OpMemberName, OpLine, OpNoLine, OpModuleProcessed
+    let named = |op| matches!(op, 2..=6 | 8 | 317 | 330);
+    let mut o = w.get(..5).ok_or("not SPIR-V")?.to_vec();
+    let mut rest = &w[5..];
+    while let Some(head) = rest.first() {
+        let (op, len) = (head & 0xffff, (head >> 16) as usize);
+        let (this, next) = rest.split_at_checked(len.max(1)).ok_or("not SPIR-V")?;
+        if !named(op) {
+            o.extend_from_slice(this);
+        }
+        rest = next;
+    }
+    Ok(o)
 }
 
 /// A switch with the driver's default behind it.

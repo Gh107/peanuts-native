@@ -37,11 +37,17 @@ pub const PN_COMPILE_PIPELINE: u32 = 0;
 pub const PN_COMPILE_OPTIMIZED: u32 = 1;
 pub const PN_COMPILE_PARTS: u32 = 2;
 pub const PN_COMPILE_COMPUTE: u32 = 3;
-const KINDS: [&str; 4] = [
+/// What is made in place of a graphics or a compute pipeline that is left out, with less for the compiler to do. It is
+/// recorded as one of its own: a crash in it leaves it out too.
+pub const PN_COMPILE_CAREFUL: u32 = 4;
+pub const PN_COMPILE_CAREFUL_COMPUTE: u32 = 5;
+const KINDS: [&str; 6] = [
     "graphics pipeline",
     "optimized graphics pipeline",
     "shader parts",
     "compute pipeline",
+    "careful graphics pipeline",
+    "careful compute pipeline",
 ];
 /// Compiles recorded at once; the engine has fewer threads that compile.
 pub const PN_COMPILE_SLOTS: usize = 32;
@@ -683,8 +689,9 @@ pub fn thread() -> u32 {
     os::thread()
 }
 
-/// Whether `what` is not to be compiled; the first time it is asked that is said in the log.
-pub fn left_out(what: &Compile) -> bool {
+/// Whether `what` is not to be compiled; the first time it is asked that is said in the log. `again`: a careful one is
+/// made in its place.
+pub fn left_out(what: &Compile, again: bool) -> bool {
     if !LISTED.load(Ordering::Acquire) {
         return false;
     }
@@ -700,9 +707,14 @@ pub fn left_out(what: &Compile) -> bool {
     };
     if !std::mem::replace(&mut e.told, true) {
         say(&format!(
-            "[RED] vk: {} left out: earlier runs ended while the driver compiled it ({driver}); its draws or dispatches are skipped. To try again: Settings > Storage > \
+            "[RED] vk: {} left out: earlier runs ended while the driver compiled it ({driver}); {}. To try again: Settings > Storage > \
              Game temporary files, or one run with DM_VK_PSO_PREP_GUARD=0",
-            what.name()
+            what.name(),
+            if again {
+                "it is made without optimization and with its constants set (DM_VK_PSO_CAREFUL=0: skipped)"
+            } else {
+                "its draws or dispatches are skipped"
+            }
         ));
     }
     true
@@ -830,7 +842,7 @@ mod tests {
         let what = Compile::of(PN_COMPILE_PIPELINE, &[1], &[]);
         start();
         for _ in 0..2 {
-            assert!(!left_out(&what));
+            assert!(!left_out(&what, false));
             let slot = claim(&what).unwrap();
             hung(thread());
             hung(thread()); // (once)
@@ -840,7 +852,7 @@ mod tests {
             let _ = slot;
         }
         assert!(
-            left_out(&what),
+            left_out(&what, false),
             "the second start that hung in it was the last"
         );
         // one that comes back after all is no suspect

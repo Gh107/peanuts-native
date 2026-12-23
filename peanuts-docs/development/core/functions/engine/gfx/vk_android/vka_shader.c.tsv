@@ -67,7 +67,7 @@ branch	else if (mode == 3 && vka_shlib_open(&g_lib, best, NULL, NULL, DM_GAME_ID
 function	vka_shader_content			gone			replaced by pn_played_content (crates/rt-pso/src/played.rs), which the pipeline cache's stamp asks itself
 function	vka_shader_centroid_loc			gone			replaced by pn_module_centroid, which it called
 function	vka_shader_gs_link_module			moved	crates/rt-vk-backend/src/pipeline/describe.rs::fill_stages	tests/test_pso_c_shader.py::test_todays_c_makes_the_old_sums	the harness makes the same pipelines with the old C and this one, every create info and log line compared
-function	vka_shader_gs_module			moved	crates/rt-vk-backend/src/pipeline/describe.rs::claimed	tests/test_pso_c_shader.py::test_todays_c_makes_the_old_sums	the harness makes the same pipelines with the old C and this one, every create info and log line compared
+function	vka_shader_gs_module			moved	crates/rt-vk-backend/src/pipeline/describe.rs::fill_stages	tests/test_pso_c_shader.py::test_todays_c_makes_the_old_sums	the harness makes the same pipelines with the old C and this one, every create info and log line compared
 function	vka_shader_sg_pin			gone			replaced by pn_module_subgroup_pin, which it called
 function	vka_shader_spec_module			moved	crates/rt-vk-backend/src/pipeline/describe.rs::fill_stages	tests/test_pso_c_shader.py::test_todays_c_makes_the_old_sums	the harness makes the same pipelines with the old C and this one, every create info and log line compared
 function	vka_shader_vin_module			moved	crates/rt-vk-backend/src/pipeline/describe.rs::fill_stages	tests/test_pso_c_shader.py::test_todays_c_makes_the_old_sums	the harness makes the same pipelines with the old C and this one, every create info and log line compared

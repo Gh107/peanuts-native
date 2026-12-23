@@ -27,6 +27,9 @@ static pthread_mutex_t stand_ins = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
 static void left(int *held) { if (*held) pthread_mutex_unlock(&stand_ins); }
 static int taken(void) { if (unbound) pthread_mutex_lock(&stand_ins); return unbound; }
 #define ALONE __attribute__((cleanup(left))) int held_ = taken(); (void)held_
+#ifdef PIPELINES
+static void heard(const char *line);   // (rt-vk-backend/tests/c_pipeline)
+#endif
 static void said(const char *format, ...) {   // an event: its text
     ALONE;
     char text[2048];
@@ -39,6 +42,9 @@ static void said(const char *format, ...) {   // an event: its text
     if (at) { memcpy(at, now, sizeof now - 1); memmove(at + sizeof now - 1, at + sizeof was - 1, strlen(at + sizeof was - 1) + 1); n -= (int)(sizeof was - sizeof now); }
     events++;
     if (trace) puts(text);
+#ifdef PIPELINES
+    heard(text);
+#endif
     if (timed && (strstr(text, " bytes written to ") || strstr(text, " not written"))) {
         uint64_t before = sum;
         sum = 0xcbf29ce484222325;
@@ -56,6 +62,16 @@ static void said(const char *format, ...) {   // an event: its text
 vka_dev V;
 vka_fns vk;
 static uint64_t handles, module_words[4096];   // (by module)
+static uint8_t leaves_constants[4096];   // specialization constants that can be set: none is computed from another (no translated module has one that is)
+static int open_constants(const uint32_t *w, size_t n) {
+    int some = 0;
+    for (size_t i = 5; i < n && w[i] >> 16; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xffff;
+        if (op == 51 || op == 52) return 0;
+        some |= op >= 48 && op <= 50;
+    }
+    return some;
+}
 static VkResult VKAPI_CALL make_module(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
     ALONE;
     (void)d; (void)a;
@@ -66,7 +82,7 @@ static VkResult VKAPI_CALL make_module(VkDevice d, const VkShaderModuleCreateInf
     sum = was;
     int refused = words % 61 == 0;
     *m = refused ? VK_NULL_HANDLE : (VkShaderModule)(uintptr_t)++handles;
-    if (*m) module_words[handles % 4096] = words;
+    if (*m) { module_words[handles % 4096] = words; leaves_constants[handles % 4096] = (uint8_t)open_constants(ci->pCode, ci->codeSize / 4); }
     said("module %llu: %zu bytes %016llx", (unsigned long long)(uintptr_t)*m, ci->codeSize, (unsigned long long)words);
     return refused ? VK_ERROR_INVALID_SHADER_NV : VK_SUCCESS;
 }

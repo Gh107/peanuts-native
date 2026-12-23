@@ -689,6 +689,9 @@ impl PnEngineConfig {
         if let Some(v) = get_nonempty("DM_VK_PSO_LINK_NOW") {
             self.pso.pso_link_now = parse_c_bool(&v).unwrap_or(true);
         }
+        if let Some(v) = get_nonempty("DM_VK_PSO_CAREFUL") {
+            self.pso.pso_careful = parse_c_bool(&v).unwrap_or(true);
+        }
         if let Some(v) = get_nonempty("DM_VK_PSO_PREP")
             && let Some(i) = parse_c_i32(&v)
         {

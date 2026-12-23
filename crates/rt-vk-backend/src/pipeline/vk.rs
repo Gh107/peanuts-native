@@ -150,6 +150,8 @@ pub(super) const LOWER_LEFT: u32 = 1;
 /// `VkPipelineCreateFlagBits`
 pub(super) const DISPATCH_BASE: u32 = 0x10;
 pub(super) const CACHE_ONLY: u32 = 0x100;
+/// `VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT`
+pub(super) const UNOPTIMIZED: u32 = 1;
 pub(super) const IS_PART: u32 = 0x800;
 pub(super) const RETAIN_LINK_INFO: u32 = 0x0080_0000;
 

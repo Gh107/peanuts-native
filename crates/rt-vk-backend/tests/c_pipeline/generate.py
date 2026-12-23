@@ -5,7 +5,8 @@ every layout and pipeline asked of the driver with all it was made from, every a
 
 Built and run as rt-pso/tests/c_shader/generate.py says, with the same options, and:
 
-  generate.py --at-once LIB   exit 1 if today's threads, all running at once, hang or leave a pipeline unmade"""
+  generate.py --at-once LIB   exit 1 if today's threads, all running at once, hang or leave a pipeline unmade
+  generate.py --careful LIB   exit 1 if a game whose driver ends it in some pipelines does not come to run with careful ones in their place"""
 import os
 import re
 import sys
@@ -49,7 +50,28 @@ def at_once(lib: Path) -> int:
     return 0 if runs and not bad else 1
 
 
+def careful(lib: Path) -> int:
+    """Today's C and Rust over a driver that ends the process in some shaders (DM_VK_PSO_CAREFUL): 1 if a game does not run in the end, all it draws in place
+    where the driver takes the careful pipelines, or if they are not left out where it does not"""
+    bad = []
+    for way in (1, 2):
+        os.environ['CAREFUL'] = str(way)
+        with tempfile.TemporaryDirectory() as t:
+            runs = run(ROOT, lib, Path(t), None, True, sources=pipelines, configurations=390, first=330).splitlines()
+        games = {}
+        for r in runs: games.setdefault(r.split('.')[0], []).append(r.split(' ', 1)[1].split())
+        last = [g[-1] for g in games.values()]
+        ended = [e for e in last if e[0] == 'ended']
+        made, out = (sum(int(e[i]) for e in ended) for i in (2, 5))
+        deaths = [sum(e == ['died'] for e in g) for g in games.values()]
+        print(f'driver {way}: {len(ended)} of {len(games)} games run, after {sum(deaths)} ends in the driver ({max(deaths)} at most), {made} careful pipelines, {out} left out too')
+        if len(ended) < len(games) or bool(made) != (way == 1) or bool(out) != (way == 2) or any(e[-1] != '0' for e in ended): bad.append(way)
+    return 1 if bad else 0
+
+
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--careful']:
+        raise SystemExit(careful(Path(sys.argv[2])))
     if sys.argv[1:2] == ['--at-once']:
         raise SystemExit(at_once(Path(sys.argv[2])))
     raise SystemExit(main(__doc__, HERE, sources=pipelines, configurations=120 + 90 + 120 + 120 + 60 + 60 + 120))

@@ -391,6 +391,8 @@ pub struct PnPsoConfig {
     pub shaderwatch: bool,
     /// `DM_VK_PSO_LINK_NOW`: link cached shader parts synchronously on frame miss (default `true`).
     pub pso_link_now: bool,
+    /// `DM_VK_PSO_CAREFUL`: a pipeline left out because the driver's compiler crashed in it is made once more without optimization and with its constants set (default `true`).
+    pub pso_careful: bool,
     /// `DM_VK_PSO_PREP_COVER`: include pixel-input cover pairs in prepare step (default `true`).
     pub pso_prep_cover: bool,
     /// `DM_VK_PSO_PARTS_DELTA`: write runtime parts to `.parts.delta` (default `true`).
@@ -431,6 +433,7 @@ impl Default for PnPsoConfig {
             prewarm_seed: true,
             shaderwatch: false,
             pso_link_now: true,
+            pso_careful: true,
             pso_prep_cover: true,
             pso_parts_delta: true,
             pso_prep_guard: true,

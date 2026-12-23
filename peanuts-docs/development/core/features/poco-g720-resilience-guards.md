@@ -51,6 +51,15 @@ Setting `pso_single_slot = true` for `MaliStock`:
 | `XclipseRadv` | `false` | `DM_VK_PSO_SLOTS` | Keeps multi-slot compile default unchanged |
 | `GenericFallback` | `false` | `DM_VK_PSO_SLOTS` | Keeps multi-slot compile default unchanged |
 
+### Luigi's Mansion 3 on the Immortalis-G925, 2026-12-23
+
+Three crashes in a row on a `2506BPN68G` (`r49p1-03bet0`, build `24ce8a91a101`), all at `libGLES_mali.so+0x1f81580` below `cmpbe_v2_compile_multiple_shaders`: two on `vk-prewarm` while the start made the list, one on `vk-psoasync` at frame 3,577 of the game. The crash of 2026-12-17 is the same place in the driver build before.
+
+- **What the driver does there:** it reads offset `0x18` of a null pointer (`x22`) with the text `gfx.is_used` in `x1`: it asks for an attribute of a symbol that does not exist, while it compiles the stages of one pipeline together. Every register that holds a value and not an address is the same in all four crashes, so it is one path in the compiler. No other compile ran beside it on 2026-12-23: one background slot, one prewarm thread, and in all three every other compiling thread, the replay and the driver's own `mali-compiler` waiting. So it is no race.
+- **Which pipeline:** at the start, one of the five after `314bd84c4accdf14` in the list the one thread makes in order: the sixth, `e6b443ea5af03c74`, would have logged its changed module before its compile. They are the pixel shaders `20ad1e53a0aeeddc`, `a2b34b2c6766c2eb` and `baffbf73422bdbff` with vertex shader `34f5672285bfa35e`, which had compiled with nine other pixel shaders by then, `35e1865e313f0553` with `b19c900f44832923`, and `fa813d3bcc0c37de` with `da482816e42b98a9`. All five draw into `R32_UINT` and `R8G8B8A8_UINT` targets with the library's uint module, as 88 of the 415 records do, 15 of them before those five. `314bd84c4accdf14` itself compiles (72 ms in the third run).
+- **Not the cause, as far as can be told:** relaxed precision (the translator emits none: 0 of 1,831 modules looked at in Super Mario Bros. Wonder's library) and pixel inputs no vertex shader writes (0 of 745 pairs in that game's list; 11 have outputs the pixel shader does not read). Luigi's Mansion 3's own library was not at hand.
+- **What is done:** the compile guard names the pipeline, and a careful one is made in its place (`DM_VK_PSO_CAREFUL`, [rendering.md](../../../reference/rendering.md#the-drivers-shader-compiler-crashes-at-every-start-android)). Whether the driver takes that one is not known: no run on such a phone yet. Its log line has the formats and the locations that do not meet, which decides about the outputs nobody reads.
+
 ## Fix 2: Shared `PL_MAX_BYTES = 1024 MiB` cap (`vka_pso.c`)
 
 Previously, the pipeline-cache loader refused to read `.parts` blobs exceeding `1024 MiB`, yet the saver had no matching ceiling and never unlinked an oversized file on load. That created a self-reinforcing loop on huge games like *Monster Hunter Rise*:

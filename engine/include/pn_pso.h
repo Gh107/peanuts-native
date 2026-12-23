@@ -43,6 +43,14 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_COMPILE_COMPUTE 3
 
 /**
+ * What is made in place of a graphics or a compute pipeline that is left out, with less for the compiler to do. It is
+ * recorded as one of its own: a crash in it leaves it out too.
+ */
+#define PN_COMPILE_CAREFUL 4
+
+#define PN_COMPILE_CAREFUL_COMPUTE 5
+
+/**
  * Compiles recorded at once; the engine has fewer threads that compile.
  */
 #define PN_COMPILE_SLOTS 32
@@ -552,6 +560,12 @@ typedef struct PnModuleRecipe {
      */
     uint64_t vs;
     uint64_t fs;
+    /**
+     * For a careful pipeline: no names, and the specialization constants set, the stage's own (GL depth, or a pixel
+     * shader's alpha test) to `constant`, 0: as it is.
+     */
+    bool careful;
+    uint32_t constant;
 } PnModuleRecipe;
 
 /**

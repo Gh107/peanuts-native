@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 // Tests for gs_link.
 
-use rt_pso::gs_link::gs_link;
+use rt_pso::gs_link::{gs_link, unmet};
 
 mod modules;
 use modules::*;
@@ -100,4 +100,21 @@ fn nulls_missing_vs_output_and_handles_noop_and_corrupt_body() {
             "not SPIR-V (geometry)"
         );
     }
+}
+
+#[test]
+fn the_locations_that_do_not_meet() {
+    let at = |w: &[u32], id, location| {
+        let mut w = w.to_vec();
+        let i = w.windows(3).position(|x| x == [4 << 16 | 71, id, 30]).unwrap();
+        w[i + 3] = location;
+        w
+    };
+    assert_eq!(unmet(&VS_LOC0, &FS_LOC0), Ok([0, 0, 0]));
+    assert_eq!(unmet(&VS_LOC0, &at(&FS_LOC0, 2, 3)), Ok([1, 1 << 3, 0]));
+    let mut three = FS_LOC0;
+    let vector = three.windows(4).position(|x| x == [4 << 16 | 23, 7, 6, 4]).unwrap();
+    three[vector + 3] = 3;
+    assert_eq!(unmet(&VS_LOC0, &three), Ok([0, 0, 1]), "of another size");
+    assert!(unmet(&[1, 2], &FS_LOC0).is_err());
 }

@@ -515,3 +515,31 @@ fn a_binding_in_both_masks_is_single_sampled_and_one_in_one_retyped() {
     let used: Vec<_> = ints.iter().filter(|i| i.0 != 3).collect();
     assert_eq!(used, [&(4, 0)], "{ints:?}");
 }
+
+#[test]
+fn a_careful_module_has_no_names_and_no_specialization() {
+    let op = |len: u32, op| len << 16 | op;
+    let head = [0x0723_0203, 0x0001_0600, 0, 10, 0];
+    let uint = [op(4, 21), 3, 32, 0];
+    let text = u32::from_le_bytes(*b"abc\0");
+    let with = [
+        &head[..],
+        &[op(3, 3), 2, 450, op(3, 5), 4, text],
+        &[op(4, 71), 4, 1, 1], // SpecId 1
+        &uint,
+        &[op(4, 50), 3, 4, 7, op(1, 317)],
+    ]
+    .concat();
+    let set = |value| [&head[..], &uint, &[op(4, 43), 3, 4, value]].concat();
+    assert_eq!(chain::plain(with.clone(), 1, 5).unwrap(), set(5));
+    assert_eq!(
+        chain::plain(with.clone(), 1, 0).unwrap(),
+        set(7),
+        "its default"
+    );
+    assert!(
+        chain::plain(with, 0, 5).is_err(),
+        "not one of its constants"
+    );
+    assert_eq!(chain::plain(set(7), 1, 0).unwrap(), set(7));
+}
