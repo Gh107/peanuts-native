@@ -106,53 +106,85 @@ type ByHandle<V> = HashMap<u64, V, BuildHasherDefault<AddressHasher>>;
 /// The newest use of the views used lately, beside the table: a frame uses some 150 views in each of
 /// its submissions, and finding each one's entry and its image's in the table was mostly waiting
 /// for memory. The table takes a note over when it needs it ([`MemShadow::take_note`]).
+///
+/// A view has a set of places, a cache line of them. (With one place each, a few hundred views drove
+/// a third of each other out, and each time the table was asked.)
 #[derive(Debug)]
-pub struct UseNotes([[AtomicU64; 2]; Self::SLOTS]);
+pub struct UseNotes([NoteSet; Self::SETS]);
+
+/// Which view is noted (0: none), and the newest submission that used it.
+type Note = [AtomicU64; 2];
+
+#[repr(align(64))]
+#[derive(Debug)]
+struct NoteSet([Note; UseNotes::WAYS]);
 
 impl UseNotes {
-    const SLOTS: usize = 1024;
+    const WAYS: usize = 4;
+    const SETS: usize = 512;
 
     #[allow(clippy::new_without_default)] // (for a static)
     pub const fn new() -> Self {
-        Self([const { [const { AtomicU64::new(0) }; 2] }; Self::SLOTS])
+        Self(
+            [const { NoteSet([const { [const { AtomicU64::new(0) }; 2] }; Self::WAYS]) };
+                Self::SETS],
+        )
     }
 
-    /// The view noted at `view`'s place (0: none), and the newest submission that used it.
-    fn at(&self, view: u64) -> &[AtomicU64; 2] {
+    fn set(&self, view: u64) -> &[Note; Self::WAYS] {
         let hash = view.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
-        &self.0[hash as usize % Self::SLOTS]
+        &self.0[hash as usize % Self::SETS].0
+    }
+
+    /// The place `view` is noted at.
+    fn at(&self, view: u64) -> Option<&Note> {
+        let mut set = self.set(view).iter();
+        set.find(|[noted, _]| view != 0 && noted.load(Acquire) == view)
     }
 
     /// Notes a use of `view` in submission `fence`; `false` when the table has to be asked.
     ///
     /// Whoever releases the view takes it out before it reads the fence, and here the fence is
-    /// raised before the view is looked at again: either the release sees this use, or this sees
-    /// the release. A view that came in its place meanwhile is taken as used later than it was.
+    /// raised (or found as new) before the view is looked at again: either the release sees this
+    /// use, or this sees the release. A view that came in its place meanwhile is taken as used later
+    /// than it was.
     pub fn note(&self, view: u64, fence: Fence) -> bool {
-        let [noted, newest] = self.at(view);
-        if view == 0 || noted.load(Acquire) != view {
+        let Some([noted, newest]) = self.at(view) else {
             return false;
+        };
+        if newest.load(SeqCst) < fence {
+            newest.fetch_max(fence, SeqCst);
         }
-        newest.fetch_max(fence, SeqCst);
         noted.load(SeqCst) == view
     }
 
-    /// Takes the note at `view`'s place out: which view, and its newest use.
-    fn take(&self, view: u64) -> (u64, Fence) {
-        let [noted, newest] = self.at(view);
+    /// Takes a note out: which view, and its newest use.
+    fn take([noted, newest]: &Note) -> (u64, Fence) {
         (noted.swap(0, SeqCst), newest.swap(0, SeqCst))
     }
 
-    /// Puts `view` at its place, from which [`Self::take`] took the one before.
-    fn put(&self, view: u64, fence: Fence) {
-        let [noted, newest] = self.at(view);
+    /// Where `view` can be noted: its own place, else a free one, else the one used longest ago.
+    fn place(&self, view: u64) -> &Note {
+        self.at(view).unwrap_or_else(|| {
+            let [first, rest @ ..] = self.set(view);
+            let age = |[noted, newest]: &Note| match noted.load(SeqCst) {
+                0 => 0,
+                _ => newest.load(SeqCst).max(1),
+            };
+            let older = |a, b| if age(b) < age(a) { b } else { a };
+            rest.iter().fold(first, older)
+        })
+    }
+
+    /// Puts `view` at a place whose note was taken.
+    fn put([noted, newest]: &Note, view: u64, fence: Fence) {
         newest.fetch_max(fence, SeqCst);
         noted.store(view, SeqCst);
     }
 
     /// Forgets every note.
     pub fn clear(&self) {
-        for [noted, newest] in &self.0 {
+        for [noted, newest] in self.0.iter().flat_map(|s| &s.0) {
             noted.store(0, SeqCst);
             newest.store(0, SeqCst);
         }
@@ -217,10 +249,15 @@ impl MemShadow {
         }
     }
 
-    /// Takes the note at `view`'s place, if there is one, over into the table.
+    /// Takes the note of `view`, if there is one, over into the table.
     fn take_note(&mut self, view: u64) {
-        let Some(notes) = self.notes else { return };
-        let (noted, newest) = notes.take(view);
+        if let Some(note) = self.notes.and_then(|n| n.at(view)) {
+            self.take_over(note);
+        }
+    }
+
+    fn take_over(&mut self, note: &Note) {
+        let (noted, newest) = UseNotes::take(note);
         if let Some(&(h, _)) = self.views.get(&noted) {
             self.lt.use_at(h, newest);
         }
@@ -295,9 +332,10 @@ impl MemShadow {
         self.stats.uses += 1;
         if let Some(&(h, _)) = self.views.get(&view) {
             self.lt.use_at(h, fence);
-            self.take_note(view);
             if let Some(notes) = self.notes {
-                notes.put(view, fence);
+                let place = notes.place(view);
+                self.take_over(place);
+                UseNotes::put(place, view, fence);
             }
             return true;
         }

@@ -458,6 +458,30 @@ fn uses_noted_beside_the_table_decide_as_uses_told_to_it() {
     pn_mem_sh_reset();
 }
 
+/// A frame's views stay noted from one submission to the next, also when many share a set.
+#[test]
+fn a_frames_views_do_not_drive_each_other_out() {
+    let _one = PROCESS_TABLE.lock().unwrap();
+    pn_mem_sh_reset();
+    // (as a driver gives out handles: addresses a few hundred bytes apart)
+    let views: Vec<u64> = (0..400)
+        .map(|k| 0xb400_0071_2340_0000 + k * 0x1c0)
+        .collect();
+    for (k, v) in views.iter().enumerate() {
+        pn_mem_sh_view(*v, 0x1000 + k as u64 / 2 * 0x40);
+    }
+    for fence in 1..=100 {
+        for v in &views {
+            assert!(pn_mem_sh_use(*v, fence));
+        }
+    }
+    let mut st = PnMemShadowStats::default();
+    unsafe { pn_mem_sh_stats(&mut st) };
+    // 40,000 uses, 400 of them the first
+    assert!(st.uses < 3000, "the table was asked {} times", st.uses);
+    pn_mem_sh_reset();
+}
+
 /// An image is never let go before the newest use that was told it may go on.
 #[test]
 fn a_release_sees_every_use_it_does_not_refuse() {
