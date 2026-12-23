@@ -26,6 +26,8 @@ static samp_par sampler(void) {
         return p;
     }
     p.lod_min = real(), p.lod_max = below(3) ? real() : p.lod_min, p.lod_bias = real(), p.aniso = real();
+    if (isnan(p.lod_min)) p.lod_min = 0;   // a range in order: what becomes of another one is a rule of today (rt-texture views.rs lod_range), not of the old C
+    if (!(p.lod_max >= p.lod_min)) p.lod_max = p.lod_min;
     for (int i = 0; i < 4; i++) p.border[i] = real();
     if (below(16) == 0) memset(&p, 0, sizeof p);
     if (below(16) == 0) p.minf = 6 + below(200), p.magf = below(255);

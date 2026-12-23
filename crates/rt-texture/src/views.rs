@@ -97,7 +97,7 @@ pub extern "C" fn pn_tex_dimension_view(dim: u8) -> i32 {
 /// maximum below it and a NaN minimum counts as 0. Vulkan takes only an ordered range.
 pub fn lod_range(min: f32, max: f32) -> (f32, f32) {
     let min = if min.is_nan() { 0.0 } else { min };
-    (min, if max > min { max } else { min })
+    (min, if max < min || max.is_nan() { min } else { max })
 }
 
 #[unsafe(no_mangle)]

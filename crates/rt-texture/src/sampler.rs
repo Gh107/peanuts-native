@@ -413,6 +413,8 @@ mod tests {
         assert_eq!(lod(5, 2.0, f32::NAN), (2.0, 2.0));
         assert_eq!(lod(1, f32::NAN, f32::NAN), (0.0, 0.25));
         assert_eq!(lod(1, 0.5, 0.0), (0.5, 0.5));
+        // a range in order stays as it is, bit for bit
+        assert!(lod(5, 0.0, -0.0).1.is_sign_negative());
     }
 
     #[test]
