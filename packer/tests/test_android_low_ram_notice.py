@@ -30,10 +30,11 @@ class Wiring(unittest.TestCase):
     def test_ctl_control_play_guard(self):
         ctl = read(CTL / 'Ctl.java')
         self.assertIn('public static boolean inControlPlay() { return controlPlay; }', ctl)
-        body = ctl[ctl.index('private static void play('):]
+        self.assertIn('watchPlay(new Pending(r, res), () -> Up.launch(a, g.raw));', ctl)
+        body = ctl[ctl.index('private static void watchPlay('):]
         body = body[:body.index('\n    }')]
         on = body.index('controlPlay = true;')
-        call = body.index('Up.launch(a, g.raw);')
+        call = body.index('step.run();')
         fin = body.index('} finally {')
         off = body.index('controlPlay = false;')
         self.assertLess(on, call)

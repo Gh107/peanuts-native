@@ -168,7 +168,7 @@ final class InGamePeanuts {
                     if (now >= 0 && v == nowSaved) return now;
                     GameActivity g = a instanceof GameActivity ? (GameActivity) a : null;
                     if (g != null && g.gameOwnedAtStart()) return 0;
-                    if (g != null && g.fpsRestartRequired(v)) return now >= 0 ? now : startCap;
+                    if (g != null && g.heldNow(v) == null) return now >= 0 ? now : startCap;   // only the next start takes it
                     return v == FrameRateCaps.GAME_OWNED ? 0 : v <= 0 ? 60 : v;
                 }
                 if (Prefs.ownRate(a, id)) return 0;

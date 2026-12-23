@@ -9,8 +9,8 @@ on which driver and with which settings.
 
 Open the quick menu (Home held, or Back held on the AYN Thor), then the Peanuts tab (the peanut at the top of the rail). At the bottom of the tab:
 
-- **Export** writes the report now and sends its JSON file to another app (a chat, Files, a GitHub app).
-- **Share** sends the report as text, ready to paste into an issue or a comment.
+- **Export** sends a ZIP with this run's log, the report and the system's log to another app (a chat, Files, a GitHub app).
+- **Share text** sends the report as text, ready to paste into an issue or a comment.
 
 ## With adb
 
