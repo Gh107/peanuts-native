@@ -54,44 +54,19 @@ fn take(kept: &mut Vec<Kept>, signal: u64) -> Vec<PnVkbEffect> {
     all
 }
 
-/// The commit with `fence` signals nothing: its effects wait. False: no room, they are lost.
-///
-/// # Safety
-///
-/// `effects` holds `count` of them; it may be null when there are none.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_carry_keep(
-    fence: u64,
-    effects: *const PnVkbEffect,
-    count: usize,
-) -> bool {
-    if effects.is_null() {
-        return true;
+/// The effects a commit with `fence` hands over: with a `signal` its `own` behind those that waited for one, without (0)
+/// none, for its own wait here now. None: there is no room for them.
+pub(crate) fn carry(fence: u64, signal: u64, own: Vec<PnVkbEffect>) -> Option<Vec<PnVkbEffect>> {
+    let mut kept = kept();
+    if signal == 0 {
+        return keep(&mut kept, fence, &own).then(Vec::new);
     }
-    // SAFETY: as documented.
-    keep(&mut kept(), fence, unsafe {
-        std::slice::from_raw_parts(effects, count)
-    })
-}
-
-/// How many effects wait for a signal of `signal`.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_carry_due(signal: u64) -> usize {
-    due(&kept(), signal)
-}
-
-/// Writes the effects that wait for `signal` to `out`, the oldest commit's first, and forgets them.
-///
-/// # Safety
-///
-/// `out` has room for as many as [`pn_vkb_carry_due`] just said.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_carry_take(signal: u64, out: *mut PnVkbEffect) {
-    let all = take(&mut kept(), signal);
-    if !out.is_null() {
-        // SAFETY: as documented.
-        unsafe { std::ptr::copy_nonoverlapping(all.as_ptr(), out, all.len()) };
+    if due(&kept, signal) == 0 {
+        return Some(own);
     }
+    let mut all = take(&mut kept, signal);
+    all.extend(own);
+    Some(all)
 }
 
 /// The last report recorded to an address: its submission by number, and what it writes (`RCK_*` in `vka_exec.c`).

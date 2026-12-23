@@ -14,6 +14,7 @@ pub mod diag;
 pub mod driver_env;
 pub mod dynamic;
 pub mod effects;
+pub mod exec;
 pub mod facts;
 pub mod framegen;
 pub mod index;

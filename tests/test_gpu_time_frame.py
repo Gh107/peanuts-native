@@ -21,10 +21,7 @@ class GpuTimeFrame(unittest.TestCase):
         b = self.begin
         self.assertIn('int gpu_time_job = 1;', b)
         self.assertIn('nxhost_env_str("DM_VK_GPU_TIME_JOB", gb, sizeof gb)) gpu_time_job = atoi(gb) != 0;', b)
-        self.assertIn('uint64_t gf = g_job_frame_set && gpu_time_job ? g_job_frame : g_frame;', b)
-        self.assertIn('g_slot_frame[k] = gf;', b)
-        self.assertIn('gpu_tag_begin(gf);', b)
-        self.assertNotRegex(b, r'g_slot_frame\[k\] = g_frame;')
+        self.assertIn('pn_vkb_times_begin(g_cb, k, g_job_frame_set && gpu_time_job ? g_job_frame : g_frame);', b)
 
     def test_every_game_not_a_default_gate(self):
         self.assertNotIn('"DM_VK_GPU_TIME_JOB"', GATES.read_text(encoding='utf-8'))

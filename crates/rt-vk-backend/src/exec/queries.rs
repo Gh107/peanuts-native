@@ -1,0 +1,654 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! The samples-passed counter: Vulkan's occlusion queries behind the game's counter reports, and the ones that prove rule L6.
+//!
+//! A query cannot span passes, so a segment of the count, from one report to the next, is as many queries as the passes it
+//! has draws in. The completion thread adds a segment up once its submission is done and gives its queries back, in order,
+//! as they were taken from the ring. What has no result counts as visible: a draw without a query (the ring was full), one
+//! the replay skipped, a query without a result. A draw a render condition leaves out does not. The rules are in
+//! peanuts-docs/reference/rendering.md, Samples-passed reports.
+//!
+//! The queries follow those of Swap2-Native, whose contributors published them under the MIT licence in 2026 (NOTICE).
+
+use super::{Device, EXEC, Handle, PnVkbExecHost, QueryPoolInfo, RESULT_AVAILABILITY};
+use crate::diag::PnVkbEffect;
+use rt_rendergraph::{pn_rg_l6_bind, pn_rg_l6_complete, pn_rg_l6_refuse_last};
+use std::ffi::{c_char, c_int, c_void};
+use std::sync::atomic::{
+    AtomicBool, AtomicI32, AtomicU32, AtomicU64,
+    Ordering::{Acquire, Relaxed, Release},
+};
+use std::sync::{Mutex, PoisonError};
+
+/// Queries in the ring, results read at a time, and the queries behind the ring that prove rule L6.
+const RING: u32 = 16384;
+const BATCH: usize = 256;
+const PROOFS: u32 = 256;
+
+/// The counter. The replay thread alone changes what is not said to be shared.
+#[derive(Debug)]
+pub(super) struct Counter {
+    /// 1 counted; 0 the constant 1; -1 not decided yet.
+    state: AtomicI32,
+    pool: AtomicU64,
+    /// A reset came, or a report without one: draws count.
+    counting: AtomicBool,
+    /// The count of the segment starts from 0: a reset since the last report.
+    fresh: AtomicBool,
+    /// A query is active in the open pass.
+    open: AtomicBool,
+    /// Draws of the segment that count 1 sample each.
+    lost: AtomicU32,
+    /// The next query by its number, and the segment's first.
+    head: AtomicU64,
+    first: AtomicU64,
+    /// Shared: queries below it are reset and may begin.
+    ready: AtomicU64,
+    /// Shared: the count so far. Another thread may run a submission's effects (`vka_fence_cpu`).
+    total: Mutex<u64>,
+    /// The same for the queries of rule L6, and the generation of the one that is active.
+    proof_head: AtomicU64,
+    proof: AtomicU64,
+    proof_ready: AtomicU64,
+    generation: AtomicU32,
+    rules: Proofs,
+    stats: Stats,
+}
+
+/// Rule L6's side of a proof: takes a query's place for the draw asked last, and what the query counted (`u64::MAX`: no
+/// result).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Proofs {
+    pub bind: fn(u32, &mut u32) -> bool,
+    pub complete: fn(u32, u32, u64),
+}
+
+impl Proofs {
+    pub const RULE_L6: Self = Self {
+        bind: |slot, generation| {
+            // SAFETY: a result of its own.
+            unsafe { pn_rg_l6_bind(slot, generation) }
+        },
+        complete: |slot, generation, samples| pn_rg_l6_complete(slot, generation, samples),
+    };
+}
+
+/// Counts for the statistics line; the two of the completion thread are shared.
+#[derive(Debug)]
+struct Stats {
+    resets: AtomicU64,
+    reports: AtomicU64,
+    constant: AtomicU64,
+    queries: AtomicU64,
+    full: AtomicU64,
+    skipped: AtomicU64,
+    unavailable: AtomicU64,
+    zero: AtomicU64,
+    system_memory: AtomicU64,
+    /// The most queries in flight since the last line.
+    flying: AtomicU64,
+}
+
+/// Adds to a counter only this thread changes.
+fn add(counter: &AtomicU64, n: u64) {
+    counter.store(counter.load(Relaxed) + n, Relaxed);
+}
+
+impl Counter {
+    pub const fn new(rules: Proofs) -> Self {
+        const ZERO: AtomicU64 = AtomicU64::new(0);
+        Self {
+            state: AtomicI32::new(-1),
+            pool: ZERO,
+            counting: AtomicBool::new(false),
+            fresh: AtomicBool::new(false),
+            open: AtomicBool::new(false),
+            lost: AtomicU32::new(0),
+            head: ZERO,
+            first: ZERO,
+            ready: ZERO,
+            total: Mutex::new(0),
+            proof_head: ZERO,
+            proof: ZERO,
+            proof_ready: ZERO,
+            generation: AtomicU32::new(0),
+            rules,
+            stats: Stats {
+                resets: ZERO,
+                reports: ZERO,
+                constant: ZERO,
+                queries: ZERO,
+                full: ZERO,
+                skipped: ZERO,
+                unavailable: ZERO,
+                zero: ZERO,
+                system_memory: ZERO,
+                flying: ZERO,
+            },
+        }
+    }
+
+    /// Whether samples are counted, decided at the first question.
+    pub fn on(&self, h: &PnVkbExecHost, d: Option<&Device>) -> bool {
+        let state = self.state.load(Relaxed);
+        if state >= 0 {
+            return state == 1;
+        }
+        let made = self.make(h, d);
+        self.state.store(made.into(), Relaxed);
+        made
+    }
+
+    #[cold]
+    fn make(&self, h: &PnVkbExecHost, d: Option<&Device>) -> bool {
+        if !h.cfg().is_none_or(|c| c.exec.occlusion) {
+            h.log("occlusion queries: off (DM_VK_OCCLUSION=0 or DM_VK_NO_OCCLUSION=1): every samples-passed report writes 1".into());
+            return false;
+        }
+        let Some(d) = d else {
+            h.red("occlusion queries: no device: every samples-passed report writes 1".into());
+            return false;
+        };
+        if !d.d.host_query_reset || d.fns.reset.is_none() {
+            h.red("occlusion queries: the device has no host query reset: every samples-passed report writes 1".into());
+            return false;
+        }
+        let ready = d.begin_query.is_some() && d.end_query.is_some() && d.fns.results.is_some();
+        let pool = if ready {
+            d.pool(QueryPoolInfo::OCCLUSION, RING + PROOFS)
+        } else {
+            Err(-8)
+        };
+        let pool = match pool {
+            Ok(pool) => pool,
+            Err(r) => {
+                h.red(format!(
+                    "occlusion queries: no query pool ({r}): every samples-passed report writes 1"
+                ));
+                return false;
+            }
+        };
+        d.reset(pool, 0, RING + PROOFS);
+        self.pool.store(pool, Relaxed);
+        self.ready.store(RING.into(), Release);
+        self.proof_ready.store(PROOFS.into(), Release);
+        let precise = if d.d.precise {
+            "precise counts"
+        } else {
+            "not precise: a nonzero count for any sample"
+        };
+        h.log(format!("occlusion queries: counted on the GPU ({precise}; a ring of {RING}; DM_VK_OCCLUSION=0: the constant 1)"));
+        let forced = h.live().map_or(0, |l| l.oq_sysmem.load(Relaxed)) as i32;
+        if forced != 0 {
+            let effect = if !d.d.feedback_loops {
+                "no effect (no attachment feedback loop dynamic state on this device)"
+            } else if forced == 2 || d.d.system_memory {
+                "a pass where a query begins is announced as a feedback loop (a tiler renders it in system memory, Turnip without its autotuner)"
+            } else {
+                "no effect (the driver is not Turnip; 2: any driver)"
+            };
+            h.log(format!(
+                "occlusion queries: DM_VK_OQ_SYSMEM={forced}: {effect}"
+            ));
+        }
+        true
+    }
+
+    #[cfg(test)]
+    pub fn stop_counting(&self) {
+        self.counting.store(false, Relaxed);
+    }
+
+    fn counted(&self) -> bool {
+        self.state.load(Relaxed) == 1
+    }
+
+    /// A place of the ring, or of the proofs behind it.
+    fn begin(&self, d: &Device, cmd: Handle, query: u32, precise: bool) {
+        if let Some(begin) = d.begin_query {
+            // SAFETY: the replay's own command, for the command buffer it records.
+            unsafe { begin(cmd, self.pool.load(Relaxed), query, precise.into()) }
+        }
+    }
+
+    fn end(&self, d: &Device, cmd: Handle, query: u32) {
+        if let Some(end) = d.end_query {
+            // SAFETY: as `begin`.
+            unsafe { end(cmd, self.pool.load(Relaxed), query) }
+        }
+    }
+
+    /// Ends the active query.
+    pub fn close(&self, d: Option<&Device>, cmd: Handle) {
+        if self.open.load(Relaxed) {
+            self.open.store(false, Relaxed);
+            if let Some(d) = d {
+                self.end(d, cmd, place(self.head.load(Relaxed) - 1));
+            }
+        }
+    }
+
+    /// Whether the next draw begins a query.
+    pub fn begins(&self, cmd: Handle) -> bool {
+        self.counted()
+            && self.counting.load(Relaxed)
+            && !self.open.load(Relaxed)
+            && !cmd.is_null()
+            && self.head.load(Relaxed) < self.ready.load(Acquire)
+    }
+
+    /// A draw is about to be recorded in the open pass.
+    pub fn draw(&self, d: Option<&Device>, cmd: Handle) {
+        if !self.counting.load(Relaxed) || self.open.load(Relaxed) || cmd.is_null() {
+            return;
+        }
+        let (head, ready) = (self.head.load(Relaxed), self.ready.load(Acquire));
+        if head >= ready {
+            self.lose(1);
+            add(&self.stats.full, 1);
+            return;
+        }
+        // (`ready` is the ring's length ahead of the oldest query in flight)
+        let flying = head + 1 - (ready - u64::from(RING));
+        if flying > self.stats.flying.load(Relaxed) {
+            self.stats.flying.store(flying, Relaxed);
+        }
+        if let Some(d) = d {
+            self.begin(d, cmd, place(head), d.d.precise);
+        }
+        self.head.store(head + 1, Relaxed);
+        self.open.store(true, Relaxed);
+        add(&self.stats.queries, 1);
+    }
+
+    /// `n` draws of the segment were not recorded: skipped by the replay, or for want of a command buffer.
+    pub fn missed(&self, n: u32, skipped: bool) {
+        if n != 0 && self.counting.load(Relaxed) {
+            self.lose(n);
+            if skipped {
+                add(&self.stats.skipped, n.into());
+            }
+        }
+    }
+
+    fn lose(&self, draws: u32) {
+        self.lost.store(self.lost.load(Relaxed) + draws, Relaxed);
+    }
+
+    /// Starts the next segment.
+    fn next_segment(&self, fresh: bool, lost: u32) {
+        self.first.store(self.head.load(Relaxed), Relaxed);
+        self.fresh.store(fresh, Relaxed);
+        self.lost.store(lost, Relaxed);
+    }
+
+    /// The effect that adds the segment up, and stores it at `addr` unless that is 0.
+    fn segment(&self, kind: u32, addr: u64) -> PnVkbEffect {
+        PnVkbEffect {
+            kind: 5,
+            mode: self.fresh.load(Relaxed).into(),
+            v: self.lost.load(Relaxed),
+            r#type: kind,
+            addr,
+            q0: self.first.load(Relaxed),
+            q1: self.head.load(Relaxed),
+        }
+    }
+
+    /// The game resets the counter.
+    pub fn reset(
+        &self,
+        h: &PnVkbExecHost,
+        d: Option<&Device>,
+        cmd: Handle,
+        post: impl FnOnce(PnVkbEffect),
+    ) {
+        add(&self.stats.resets, 1);
+        if !self.on(h, d) {
+            return;
+        }
+        self.close(d, cmd);
+        let (first, head) = (self.first.load(Relaxed), self.head.load(Relaxed));
+        // the queries since the last report: no report reads them (after a hang they are not given back)
+        if head > first && !cmd.is_null() {
+            post(PnVkbEffect {
+                kind: 6,
+                q0: first,
+                q1: head,
+                ..PnVkbEffect::default()
+            });
+        }
+        self.counting.store(true, Relaxed);
+        self.next_segment(true, 0);
+    }
+
+    /// The game reports the counter to `addr`. False: the report is the constant 1.
+    pub fn report(
+        &self,
+        h: &PnVkbExecHost,
+        d: Option<&Device>,
+        cmd: Handle,
+        (addr, kind): (u64, u32),
+        post: impl FnOnce(PnVkbEffect),
+    ) -> bool {
+        add(&self.stats.reports, 1);
+        // Without a command buffer (a GPU hang: its effects run at once on the CPU) the constant 1, not an empty segment's
+        // 0; the segment stays open for the next counted report
+        if !self.on(h, d) || cmd.is_null() {
+            add(&self.stats.constant, 1);
+            return false;
+        }
+        // NVN's counter runs from the queue's start, also in a game that never resets it (UE3 / BioShock Infinite takes the
+        // difference of pairs of reports). Started at the first report, the difference is the GPU's count, and the 1 sample
+        // it starts with keeps a report read alone from being 0 for nothing drawn yet
+        if !self.counting.load(Relaxed) {
+            self.counting.store(true, Relaxed);
+            self.next_segment(true, 1);
+        }
+        self.close(d, cmd);
+        post(self.segment(kind, addr));
+        self.next_segment(false, 0);
+        true
+    }
+
+    /// The submission ends: its queries go back also where reports are rare, so the ring never fills.
+    pub fn flush(&self, d: Option<&Device>, cmd: Handle, post: impl FnOnce(PnVkbEffect)) {
+        if !self.counting.load(Relaxed) || cmd.is_null() {
+            return;
+        }
+        self.close(d, cmd);
+        let queries = self.head.load(Relaxed) > self.first.load(Relaxed);
+        if queries || self.fresh.load(Relaxed) || self.lost.load(Relaxed) != 0 {
+            post(self.segment(0, 0));
+            self.next_segment(false, 0);
+        }
+    }
+
+    /// Whether a query can prove an overwriting draw of rule L6 now, once counting is decided.
+    pub fn can_prove(&self, d: Option<&Device>) -> bool {
+        self.counted()
+            && d.is_some_and(|d| d.d.precise)
+            && !self.counting.load(Relaxed)
+            && !self.open.load(Relaxed)
+    }
+
+    fn proof_free(&self, d: Option<&Device>, cmd: Handle) -> bool {
+        self.can_prove(d)
+            && !cmd.is_null()
+            && self.proof_head.load(Relaxed) < self.proof_ready.load(Acquire)
+    }
+
+    /// Begins the query around such a draw: its place, or -1.
+    pub fn prove(&self, d: Option<&Device>, cmd: Handle) -> c_int {
+        let Some(d) = d.filter(|d| self.proof_free(Some(d), cmd)) else {
+            return -1;
+        };
+        let head = self.proof_head.load(Relaxed);
+        let (slot, mut generation) = ((head % u64::from(PROOFS)) as u32, 0);
+        if !(self.rules.bind)(slot, &mut generation) {
+            return -1;
+        }
+        self.generation.store(generation, Relaxed);
+        self.begin(d, cmd, RING + slot, true);
+        self.proof.store(head, Relaxed);
+        self.proof_head.store(head + 1, Relaxed);
+        slot as c_int
+    }
+
+    pub fn proven(
+        &self,
+        d: Option<&Device>,
+        cmd: Handle,
+        slot: u32,
+        post: impl FnOnce(PnVkbEffect),
+    ) {
+        if let Some(d) = d {
+            self.end(d, cmd, RING + slot);
+        }
+        let at = self.proof.load(Relaxed);
+        post(PnVkbEffect {
+            kind: 8,
+            mode: self.generation.load(Relaxed),
+            v: slot,
+            q0: at,
+            q1: at + 1,
+            ..PnVkbEffect::default()
+        });
+    }
+
+    /// The submission that recorded `e` is done; the reports of its time say `ticks`. False: it is no effect of the counter.
+    pub fn done(&self, h: &PnVkbExecHost, d: Option<&Device>, e: &PnVkbEffect, ticks: u64) -> bool {
+        let ours = matches!(e.kind, 5 | 6 | 8);
+        if ours && let Some(d) = d {
+            self.add_up(h, d, e, ticks);
+        }
+        ours
+    }
+
+    fn add_up(&self, h: &PnVkbExecHost, d: &Device, e: &PnVkbEffect, ticks: u64) {
+        let mut total = self.total.lock().unwrap_or_else(PoisonError::into_inner);
+        let pool = self.pool.load(Relaxed);
+        if e.kind == 8 {
+            let mut r = [[0; 2]];
+            let ok = d.results(pool, RING + e.v, &mut r, RESULT_AVAILABILITY) >= 0;
+            let samples = if ok && r[0][1] != 0 {
+                r[0][0]
+            } else {
+                u64::MAX
+            };
+            (self.rules.complete)(e.v, e.mode, samples);
+            d.reset(pool, RING + e.v, 1);
+            self.proof_ready.store(e.q1 + u64::from(PROOFS), Release);
+            return;
+        }
+        if e.kind == 5 {
+            // (the draws that count 1)
+            let mut sum = u64::from(e.v);
+            for (at, n) in runs(e.q0, e.q1, BATCH as u32) {
+                let mut r = [[0; 2]; BATCH];
+                let r = &mut r[..n as usize];
+                // (no wait: VK_NOT_READY leaves the ones without a result 0)
+                let failed = d.results(pool, at, r, RESULT_AVAILABILITY) < 0;
+                for &[samples, available] in &*r {
+                    if failed || available == 0 {
+                        sum = sum.wrapping_add(1);
+                        self.stats.unavailable.fetch_add(1, Relaxed);
+                    } else {
+                        sum = sum.wrapping_add(samples);
+                    }
+                }
+            }
+            *total = if e.mode != 0 {
+                sum
+            } else {
+                total.wrapping_add(sum)
+            };
+            // (no address: the end of a submission, not a report)
+            if e.addr != 0 {
+                if *total == 0 {
+                    self.stats.zero.fetch_add(1, Relaxed);
+                }
+                h.store(e.addr, &[*total, ticks]);
+            }
+        }
+        if e.q1 > e.q0 {
+            for (at, n) in runs(e.q0, e.q1, RING) {
+                d.reset(pool, at, n);
+            }
+            self.ready.store(e.q1 + u64::from(RING), Release);
+        }
+    }
+
+    /// A pass was announced as a feedback loop for its query. True: the first.
+    pub fn system_memory(&self) -> bool {
+        add(&self.stats.system_memory, 1);
+        self.stats.system_memory.load(Relaxed) == 1
+    }
+
+    /// What the statistics' line says: the counts, the state, whether counts are precise, and the most queries in flight since
+    /// the last line.
+    pub fn stats(&self, d: Option<&Device>) -> ([u64; 9], i32, bool, u64) {
+        let s = &self.stats;
+        let counts = [
+            &s.resets,
+            &s.reports,
+            &s.constant,
+            &s.queries,
+            &s.full,
+            &s.skipped,
+            &s.unavailable,
+            &s.zero,
+            &s.system_memory,
+        ]
+        .map(|c| c.load(Relaxed));
+        let precise = self.counted() && d.is_some_and(|d| d.d.precise);
+        let state = self.state.load(Relaxed);
+        (counts, state, precise, s.flying.swap(0, Relaxed))
+    }
+}
+
+/// The place of a query in the ring.
+fn place(query: u64) -> u32 {
+    (query % u64::from(RING)) as u32
+}
+
+/// The queries from `from` up to `to` as places of the ring, in pieces of at most `most` that lie together.
+fn runs(from: u64, to: u64, most: u32) -> impl Iterator<Item = (u32, u32)> {
+    let mut at = from;
+    std::iter::from_fn(move || {
+        (at < to).then(|| {
+            let first = place(at);
+            let n = (to - at).min((RING - first).min(most).into()) as u32;
+            at += u64::from(n);
+            (first, n)
+        })
+    })
+}
+
+/// Records an effect of the submission being recorded.
+fn post(e: PnVkbEffect) {
+    EXEC.completion.post(e);
+}
+
+/// Whether samples are counted on the GPU (1), or every report is the constant 1 (0). Decided at the first call.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_oq_on() -> c_int {
+    let on = super::host().is_some_and(|h| EXEC.counter.on(h, super::device()));
+    on.into()
+}
+
+/// Whether draws count: the game reset or reported the counter.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_oq_counting() -> bool {
+    EXEC.counter.counting.load(Relaxed)
+}
+
+/// The pass open in `cmd` ends, or a clear is recorded inside it: the active query ends.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_oq_pass_end(cmd: *mut c_void) {
+    EXEC.counter.close(super::device(), cmd);
+}
+
+/// Whether [`pn_vkb_oq_draw`] would begin a query.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_oq_will_begin(cmd: *mut c_void) -> c_int {
+    EXEC.counter.begins(cmd).into()
+}
+
+/// A draw is about to be recorded in the open pass: while counting, the pass's first (or the first after a report or a
+/// clear) begins a query.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_oq_draw(cmd: *mut c_void) {
+    EXEC.counter.draw(super::device(), cmd);
+}
+
+/// `n` draws of the segment were not recorded, each counted 1 while counting: `skipped`, by the replay, else for want of a
+/// command buffer.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_oq_lost(n: u32, skipped: bool) {
+    EXEC.counter.missed(n, skipped);
+}
+
+/// `ResetCounter(SAMPLES_PASSED)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_oq_reset(cmd: *mut c_void) {
+    if let Some(h) = super::host() {
+        EXEC.counter.reset(h, super::device(), cmd, post);
+    }
+}
+
+/// `ReportCounter(SAMPLES_PASSED)` to `addr`. False: its record is the constant 1, for the caller to post.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_oq_report(cmd: *mut c_void, addr: u64, kind: u32) -> bool {
+    super::host().is_some_and(|h| {
+        EXEC.counter
+            .report(h, super::device(), cmd, (addr, kind), post)
+    })
+}
+
+/// Whether a query is active in the open pass.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_oq_open() -> bool {
+    EXEC.counter.open.load(Relaxed)
+}
+
+/// The submission recorded into `cmd` ends.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_oq_flush(cmd: *mut c_void) {
+    EXEC.counter.flush(super::device(), cmd, post);
+}
+
+/// A pass was announced as a feedback loop for its query (`DM_VK_OQ_SYSMEM`). True: the first.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_oq_system_memory() -> bool {
+    EXEC.counter.system_memory()
+}
+
+/// The statistics' line over `frames`, empty where there is nothing to say.
+///
+/// # Safety
+///
+/// `out` is null or has room for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_oq_stats(out: *mut c_char, cap: usize, frames: f64) {
+    let (counts, state, precise, flying) = EXEC.counter.stats(super::device());
+    // SAFETY: nine counts, and `out` as documented.
+    unsafe {
+        rt_rendergraph::pn_rg_format_oq_stats(
+            counts.as_ptr(),
+            state,
+            precise,
+            flying,
+            RING,
+            frames,
+            out,
+            cap,
+        );
+    }
+}
+
+/// Rule L6: whether queries can prove its draws in this game at all, and whether one is free now (`now`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_proof_free(cmd: *mut c_void, now: bool) -> bool {
+    if now {
+        return EXEC.counter.proof_free(super::device(), cmd);
+    }
+    pn_vkb_oq_on() != 0 && EXEC.counter.can_prove(super::device())
+}
+
+/// Begins the query around a draw of rule L6 whose pass asked for a proof: its place, or -1.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_proof_begin(cmd: *mut c_void) -> c_int {
+    EXEC.counter.prove(super::device(), cmd)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_proof_end(cmd: *mut c_void, slot: c_int) {
+    EXEC.counter.proven(super::device(), cmd, slot as u32, post);
+}
+
+/// The draw of rule L6 samples its own pass: what was asked last is not proven.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_proof_refuse() {
+    pn_rg_l6_refuse_last();
+}

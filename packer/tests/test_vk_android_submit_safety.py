@@ -54,15 +54,13 @@ static VkResult vka_submit(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, 
     assert(!cb && !nwait && !bin); note('s'); g_val = signal; if (!g_submit_r && signal > V.tl_queued) V.tl_queued = signal; return g_submit_r; }
 static int vka_queue_idle(void) { assert(pthread_mutex_trylock(&V.qmu) == 0); pthread_mutex_unlock(&V.qmu); note('i'); return 1; }   // (takes V.qmu itself)
 static VkResult vka_host_signal(VkSemaphore s, uint64_t v) { assert(pthread_mutex_trylock(&V.qmu) != 0); note('h'); g_val = v; return VK_SUCCESS; }
-static void post_run(void *ops, int n) {}
-static void vka_fence_cpu(uint64_t f, pop *ops, int n, void (*run)(void *, int)) { note('c'); }
-static void vka_fence_post(uint64_t f, pop *ops, int n, void (*run)(void *, int)) { note('p'); }
+static void effects_cpu(uint64_t signal, void *fx) { note('c'); }
 static uint64_t failed(VkResult r, uint64_t fence, uint64_t signal) {   // sub_commit after its vkQueueSubmit
-    pop *ops = NULL; int n = 0; g_log[0] = 0; g_val = 0;
+    void *fx = NULL; g_log[0] = 0; g_val = 0;
 '''
 
 FAIL_MAIN = r'''
-    if (signal) vka_fence_post(signal, ops, n, post_run);
+    if (signal) note('p');
     return fence;
 }
 int main(void) {
@@ -84,22 +82,23 @@ class FailedSubmission(unittest.TestCase):
         source = EXEC.read_text()
         body = source[source.index('static uint64_t sub_commit('):]
         start = body.index('    if (r) {\n        static _Atomic int nred;')
-        end = body.index('    if (signal) vka_fence_post(signal, ops, n, post_run, cut);', start)
+        end = body.index('    int n;\n    void *ops = pn_vkb_effects_ship(fx, &n);', start)
+        self.assertIn('if (signal) vka_fence_post(signal, ops, n, pn_vkb_effects_run, cut);', body[end:])
         build_and_run(self, FAIL_PRELUDE + body[start:end] + FAIL_MAIN)
 
 
 class AnnouncedStores(unittest.TestCase):
-    """post_run's event, counter and timestamp stores into guest memory announce themselves (dm_guest_write_prepare) as oq_done's does: unannounced, a store into a
-    write-protected page faulted and released the run of protected pages around it as written, and their textures were checked or uploaded again."""
+    """The host's stores of events and reports into guest memory (rt-vk-backend exec/completion.rs makes them through these two) announce themselves
+    (dm_guest_write_prepare): unannounced, a store into a write-protected page faulted and released the run of protected pages around it as written, and their
+    textures were checked or uploaded again."""
     def test_every_store_is_prepared(self) -> None:
         source = EXEC.read_text()
-        body = source[source.index('static void post_run('):]
-        body = body[:body.index('\n}\n')]
-        stores = [ln for ln in body.splitlines() if 'memcpy((void *)(uintptr_t)ops[i].addr' in ln or '*v += ops[i].v' in ln]
-        self.assertEqual(len(stores), 3, stores)
-        for ln in stores:
-            store = ln.index('memcpy(') if 'memcpy(' in ln else ln.index('if (ops[i].mode')
-            self.assertIn('dm_guest_write_prepare(', ln[:store], ln.strip())
+        for name, store in (('guest_store', 'memcpy((void *)(uintptr_t)addr'), ('event_store', '*v += o->v')):
+            body = source[source.index(f'static void {name}('):]
+            body = body[:body.index('\n}\n')]
+            self.assertLess(body.index('dm_guest_write_prepare('), body.index(store), name)
+        self.assertIn('.store = guest_store', source)
+        self.assertIn('.event = event_store', source)
 
 
 PERF = REPO / 'engine/gfx/vk_android/vka_perf.c'

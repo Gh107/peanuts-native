@@ -9,6 +9,7 @@
 // stretch and 94-98 ms after 2.6 s of idle GPU: its clock follows load). DM_VK_ADPF_GPU=0 (live) reports CPU time only
 #include "vka.h"
 #include "vka_hal.h"
+#include "../../include/pn_vk_backend.h"
 #include "../../include/pn_scheduler.h"   // the pace line
 #include <android/api-level.h>
 #include <dlfcn.h>
@@ -60,7 +61,6 @@ static int g_create_fail;   // guarded by g_mu in session_update()
 enum { MAXT = 16 };
 static int32_t g_tid[MAXT]; static int g_nt, g_dirty;
 static int64_t g_target = 16666667;
-
 static void avail_init(void) {
     g_state = -1;
     if (!PERF_CFG_BOOL(dev.adpf_enabled, 1)) { VLOG("DM_VK_ADPF=0: no performance hint session"); return; }
@@ -150,7 +150,7 @@ void vka_perf_thread(int nice) {
 int64_t vka_cap_period_clamp(int64_t ns);   // PEANUTS: the active frame cap's period as the shortest (vka_dev.c, the GPU floor's rule too)
 static int adpf_gpu_ok(void) { return H.report2 && H.wd_create && H.wd_gpu && PERF_LIVE_BOOL(adpf_gpu, 1); }
 static PnAdpfPlan adpf_plan_now(int64_t pres_ns, int with_gpu) { int vka_floor_adpf(void), vka_floor_kgsl(void); int64_t vka_floor_period_ns(void); return pn_hal_adpf_plan(vka_floor_period_ns(), pres_ns, vka_floor_adpf(), !V.perf_hint && !vka_floor_kgsl(), PERF_LIVE_I32(adpf_span_pct, -1), with_gpu != 0); }
-uint64_t vka_floor_span_of(uint64_t f); uint64_t vka_frame_start_ns(uint64_t f); uint64_t now_ns(void);
+uint64_t vka_floor_span_of(uint64_t f); uint64_t now_ns(void);
 static void pace_tick(double period_s);
 void vka_shadow_cost(uint64_t *bytes, uint64_t *ns);   // vka_shadow.c: bytes copied into the shadow slabs and the time spent in their syncs ("shadow pool" in pace_tick)
 void vka_perf_frame(double period_s) {
@@ -178,7 +178,7 @@ void vka_perf_frame(double period_s) {
             uint64_t g = f - k; double gm = gpb_gpu_ms(g); if (!(gm > 0)) continue;
             if (!plan.span_pct) { gpu = (int64_t)(gm * 1e6); break; }
             if (g <= reported) break;   // reported already: nothing newer is in
-            uint64_t sp = vka_floor_span_of(g), st = vka_frame_start_ns(g), now = now_ns();
+            uint64_t sp = vka_floor_span_of(g), st = pn_vkb_frame_began(g), now = now_ns();
             if (!sp || !st || st > now || now - st > 2000000000ull) continue;
             gpu = (int64_t)(gm * 1e6); s_total = (int64_t)sp; s_start = w - (int64_t)(now - st); reported = g;
             break;
@@ -461,7 +461,7 @@ void gpb_frame_extra(uint64_t f, char *out, size_t n) {
     ppwns = pwns;
 }
 void gpb_gpu_extra(uint64_t f, char *out, size_t n) {
-    double s = vka_gpu_span_ms(f), b = gpb_gpu_ms(f);
+    double s = pn_vkb_frame_gpu_span_ms(f), b = gpb_gpu_ms(f);
     if (!n) return;
     size_t o = 0; out[0] = 0;
     if (s >= 0 && b >= 0) o = (size_t)snprintf(out, n, " (busy; span %.1f ms, %.1f waiting for the recording)", s, s > b ? s - b : 0.0);

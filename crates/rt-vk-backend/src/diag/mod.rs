@@ -43,7 +43,7 @@ use rt_config::{
 use rt_rendergraph::PnRgUbQueue;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// `DM_VK_SB_PEEK`: storage buffers of the listed shaders.
@@ -380,6 +380,8 @@ struct Diag {
 }
 
 static HOST: OnceLock<PnVkbDiagHost> = OnceLock::new();
+/// What [`pn_vkb_diag_begin`] answered last.
+static MASK: AtomicU32 = AtomicU32::new(0);
 static DIAG: Mutex<Option<Diag>> = Mutex::new(None);
 
 /// Runs `f` with the host and the state; `T::default()` before [`pn_vkb_diag_init`] or after a panic, which stops here.
@@ -392,6 +394,11 @@ fn with<T: Default>(f: impl FnOnce(&PnVkbDiagHost, &mut Diag) -> T) -> T {
         f(host, diag.get_or_insert_default())
     }))
     .unwrap_or_default()
+}
+
+/// Whether one of these diagnostics (`PN_VKB_DIAG_*`) is on for the submission being recorded.
+pub(crate) fn on(bits: u32) -> bool {
+    MASK.load(Relaxed) & bits != 0
 }
 
 /// The replay's callbacks, once it has handed them over.
@@ -453,6 +460,7 @@ pub unsafe extern "C" fn pn_vkb_diag_init(h: *const PnVkbDiagHost) {
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_diag_begin() -> u32 {
     let mask = HOST.get().map_or(0, PnVkbDiagHost::mask);
+    MASK.store(mask, Relaxed);
     overlap::begin(mask);
     if let Some(h) = HOST.get() {
         crate::tail::begin(h, mask);

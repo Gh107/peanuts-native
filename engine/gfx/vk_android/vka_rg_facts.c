@@ -12,6 +12,7 @@
 #include "vka_tf.h"
 #include "../../include/pn_rendergraph.h"
 #include "../../include/pn_pso.h"
+#include "../../include/pn_vk_backend.h"
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 #define RG_LIVE_ON() ({ struct PnLiveControls *l_ = vka_rt_live(); l_ && atomic_load_explicit(&l_->rg_shadow, memory_order_relaxed); })
@@ -144,9 +145,9 @@ void vka_rg_pass_ops(VkRenderingAttachmentInfo *ca, int n, VkRenderingAttachment
     VkRenderingAttachmentInfo *s, uint32_t kept, uint32_t w, uint32_t h, uint32_t smp, uint32_t elig, int *l6) {
     if (l6) *l6 = 0;
     if (!vka_rg_n) return;
-    bool rdy = (g_rep.rules & PN_RG_RULE_L6_OVERWRITE) && elig && vka_oq_l6(3, 0);
+    bool rdy = (g_rep.rules & PN_RG_RULE_L6_OVERWRITE) && elig && pn_vkb_proof_free(NULL, false);
     PnRgPassOps o = {0};
-    pn_rg_pass_ops(g_rep.graph, g_sub, vka_rg_at, (d ? PN_RG_DS_DEPTH : 0u) | (s ? PN_RG_DS_STENCIL : 0u), kept, w, h, smp, rdy ? elig : 0u, rdy && vka_oq_l6(2, 0), &o);
+    pn_rg_pass_ops(g_rep.graph, g_sub, vka_rg_at, (d ? PN_RG_DS_DEPTH : 0u) | (s ? PN_RG_DS_STENCIL : 0u), kept, w, h, smp, rdy ? elig : 0u, rdy && pn_vkb_proof_free(vka_rp_cb(), true), &o);
     if (d && (o.ds_none & PN_RG_DS_DEPTH)) d->storeOp = VK_ATTACHMENT_STORE_OP_NONE;
     if (s && (o.ds_none & PN_RG_DS_STENCIL)) s->storeOp = VK_ATTACHMENT_STORE_OP_NONE;
     for (int i = 0; i < n && i < 8 && ca; i++) {

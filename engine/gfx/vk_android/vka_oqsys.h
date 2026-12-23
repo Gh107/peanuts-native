@@ -1,4 +1,4 @@
-// occlusion queries in system memory on a tiler (DM_VK_OQ_SYSMEM, vka_draw.c draw_body, vka_exec.c vka_oq_will_begin). Header only, no Vulkan headers:
+// occlusion queries in system memory on a tiler (DM_VK_OQ_SYSMEM, vka_draw.c draw_body, rt-vk-backend exec/queries.rs). Header only, no Vulkan headers:
 // engine/host/tests/t_android_oqsys.c tests it.
 // On Adreno 7xx (the sample-count events of CP_EVENT_WRITE7) Turnip's autotuner counts each render pass's samples with its own pair of ZPASS_DONE events around the
 // pass, and an occlusion query begun inside the pass puts its pair inside that one. Mesa's current tu_autotune.cc and tu_query_pool.cc add a closing event to each pair
@@ -13,7 +13,7 @@ enum { VKA_OQS_COLOR = 1, VKA_OQS_DEPTH = 2 };   // VK_IMAGE_ASPECT_COLOR_BIT, V
 
 // The feedback loop aspect a draw adds for its pass's occlusion query (0: none). mode: DM_VK_OQ_SYSMEM (0 off, 1 where the backend's default says so, 2 on any driver);
 // backend_on: the HAL's oq_sysmem default (vka_hal_defaults: Turnip); fb_loop: the device
-// announces feedback loops (V.fb_loop); begins: this draw begins an occlusion query (vka_oq_will_begin); done: an earlier draw of the pass announced it already (once
+// announces feedback loops (V.fb_loop); begins: this draw begins an occlusion query (pn_vkb_oq_will_begin); done: an earlier draw of the pass announced it already (once
 // is enough: the driver keeps the pass out of tile memory); has_color / has_depth: the pass has a colour / depth attachment (the aspect named must be one it has)
 static inline unsigned vka_oq_sysmem_aspect(int mode, int backend_on, int fb_loop, int begins, int done, int has_color, int has_depth) {
     if (!(mode == 2 || (mode == 1 && backend_on)) || !fb_loop || !begins || done) return 0;

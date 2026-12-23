@@ -612,7 +612,6 @@ void vka_pso_save(int force);         // the VkPipelineCache and the prewarm lis
 void vka_pso_waits(uint64_t *save_ns, uint64_t *pw_wait_ns);   // cumulative: time saving the cache (saver thread), the frame path's waits for a prewarm thread making the same pipeline
 VkPipelineCache vka_pso_cache(void);
 void vka_pso_cache_note_made(uint64_t build_ns);
-double vka_gpu_span_ms(uint64_t f);   // frame f's submissions from first part's start to last part's end (vka_exec.c); -1 = not in yet
 
 // ---------- Draws and dispatches (vka_draw.c) ----------
 // The NVN state a queue keeps between submissions, as nvn_mtl.m's S (state_reset gives NVN's defaults)
@@ -772,11 +771,6 @@ VkImageView vka_tex_alias_copy(int id, VkCommandBuffer cb, uint8_t dim, uint32_t
 void vka_draw_stats(uint64_t *draws, uint64_t *skipped, uint64_t *dispatches, uint64_t *pipelines);
 void vka_rp_stats(uint64_t *rp, uint64_t *bar_full, uint64_t *bar_scoped, uint64_t *bar_kept);
 int vka_oq_on(void);             // Selects the query mode on first use: 1 for GPU counts, 0 for constant reports
-void vka_oq_draw(void);          // vka_exec.c Occlusion queries: a draw about to be recorded in the open pass (begins a query while counting)
-void vka_oq_pass_end(void);      // the open pass ends, or a clear is recorded inside it: its query ends
-int vka_oq_will_begin(void);     // the next vka_oq_draw begins a query (DM_VK_OQ_SYSMEM, vka_oqsys.h)
-void vka_oq_sysmem_note(void);   // a pass was announced as a feedback loop for its query (counted with the occlusion query statistics)
-int vka_oq_l6(int op, uint32_t arg);   // rule L6 precise proof pool: 3 ready, 2 can measure, 0 bind+begin, 1 end+post, <0 refuse last
 // ---------- Present (vka_present.c) ----------
 int vka_origin_ll(void);
 int vka_present_origin_ll(void);   // the presented window's origin (vka_exec.c)

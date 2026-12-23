@@ -49,7 +49,6 @@ SKIP_EXACT = frozenset(
         "engine/gfx/nvn/include/nvn.h",
         "crates/rt-texture/src/layout.rs",
         "engine/gfx/vk_android/vka_present_sgsr.h",
-        "engine/gfx/vk_android/vka_exec.c",
         "engine/gfx/vk_android/vka_fileback.h",
         "engine/gfx/vk_android/vka_memu.c",
         "engine/gfx/vk_android/vka_memu.h",

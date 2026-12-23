@@ -621,6 +621,11 @@ extern uint32_t g_diag;
 #define PN_VKB_TLSIG_SEMS 4
 
 /**
+ * The effects a commit hands over, until [`pn_vkb_effects_ship`].
+ */
+typedef struct PnVkbEffects PnVkbEffects;
+
+/**
  * A piece of the replay's scratch memory: the `VkBuffer` and where in it.
  */
 typedef struct PnVkbCopy {
@@ -1605,9 +1610,85 @@ typedef struct PnVkbRcEntry {
 } PnVkbRcEntry;
 
 /**
+ * The replay, as this part needs it.
+ */
+typedef struct PnVkbExecHost {
+    const PnEngineConfig *(*cfg)(void);
+    PnLiveControls *(*live)(void);
+    void (*log)(const char *line);
+    void (*red)(const char *line);
+    int (*red_repeat)(void);
+    /**
+     * The host's clock in ns.
+     */
+    uint64_t (*now)(void);
+    /**
+     * The guest's clock in ns, which its reports are in.
+     */
+    uint64_t (*guest_now)(void);
+    /**
+     * Stores bytes in the game's memory, announced to whoever follows its writes.
+     */
+    void (*store)(uint64_t addr, const void *bytes, size_t len);
+    /**
+     * Stores an event's effect (kind 1).
+     */
+    void (*event)(const struct PnVkbEffect *e);
+    /**
+     * The game's reports hold 0 for a timestamp's counter (the profile's `render_cond`).
+     */
+    bool (*zero_counters)(void);
+    /**
+     * `DM_NVN_GPU_TS`, null = not set, and the profile's value.
+     */
+    const char *(*report_times)(uint32_t *profile);
+    /**
+     * The GPU clock floor: a submission counted for the tail is done, and one of `frame` ended `ns` after the frame began.
+     */
+    void (*floor_done)(int counted);
+    void (*floor_span)(uint64_t frame, uint64_t ns);
+    /**
+     * `DM_VK_SYNCLOG` has lines left for the game's waits.
+     */
+    bool (*sync_log)(void);
+    /**
+     * Copies back what the GPU wrote into shadowed pools by `fence`.
+     */
+    void (*shadow_done)(uint64_t fence);
+} PnVkbExecHost;
+
+/**
  * A Vulkan function without its type (`PFN_vkVoidFunction`).
  */
 typedef void (*PnVkbFn)(void);
+
+/**
+ * The device, once it is set up.
+ */
+typedef struct PnVkbExecDevice {
+    void *device;
+    /**
+     * `hostQueryReset` and `occlusionQueryPrecise`.
+     */
+    bool host_query_reset;
+    bool precise;
+    /**
+     * A pass can announce an attachment feedback loop, and the driver keeps one with a query out of tile memory where it is
+     * not forced (`PnBackendDefaults::oq_sysmem`).
+     */
+    bool feedback_loops;
+    bool system_memory;
+    /**
+     * Nanoseconds a timestamp tick; 0 = the queue has no timestamps.
+     */
+    double tick_ns;
+    /**
+     * `vkGetDeviceProcAddr`, and two commands as the replay's table has them (in order with the encoder's calls).
+     */
+    PnVkbFn proc_addr;
+    PnVkbFn begin_query;
+    PnVkbFn end_query;
+} PnVkbExecDevice;
 
 /**
  * What LSFG 4 needs to know of the device beside what the textures know (`pn_vkb_tex_init`).
@@ -3329,29 +3410,6 @@ bool pn_vkb_dyn_scale_viewport(struct PnVkbDyn *d,
                                float ky);
 
 /**
- * The commit with `fence` signals nothing: its effects wait. False: no room, they are lost.
- *
- * # Safety
- *
- * `effects` holds `count` of them; it may be null when there are none.
- */
-bool pn_vkb_carry_keep(uint64_t fence, const struct PnVkbEffect *effects, size_t count);
-
-/**
- * How many effects wait for a signal of `signal`.
- */
-size_t pn_vkb_carry_due(uint64_t signal);
-
-/**
- * Writes the effects that wait for `signal` to `out`, the oldest commit's first, and forgets them.
- *
- * # Safety
- *
- * `out` has room for as many as [`pn_vkb_carry_due`] just said.
- */
-void pn_vkb_carry_take(uint64_t signal, struct PnVkbEffect *out);
-
-/**
  * A report to `addr` is recorded in submission `sub`. False: too many addresses, it is not followed.
  */
 bool pn_vkb_rc_note(uint64_t addr,
@@ -3378,6 +3436,277 @@ bool pn_vkb_rc_done(uint64_t sub,
  * `out` is valid.
  */
 bool pn_vkb_rc_find(uint64_t addr, struct PnVkbRcEntry *out);
+
+/**
+ * Hands over the replay's callbacks. The first call counts.
+ *
+ * # Safety
+ *
+ * `h` points to them, and they stay callable from any thread.
+ */
+void pn_vkb_exec_host(const struct PnVkbExecHost *h);
+
+/**
+ * Hands over the device, before the first submission that has one. The first call counts.
+ *
+ * # Safety
+ *
+ * `d` points to what its type says; the functions are the Vulkan ones they are named after.
+ */
+void pn_vkb_exec_device(const struct PnVkbExecDevice *d);
+
+/**
+ * Records an effect of the submission being recorded.
+ *
+ * # Safety
+ *
+ * `e` is valid.
+ */
+void pn_vkb_effect_post(const struct PnVkbEffect *e);
+
+/**
+ * A submission begins: what an earlier one recorded and never committed is dropped.
+ */
+void pn_vkb_effects_begin(void);
+
+/**
+ * The commit with `fence` takes the effects recorded for it. With a `signal`, they and those of earlier commits it covers
+ * are in the result, the earlier ones first; without one (0) they wait here for it, and the result is empty. `others`: it
+ * does not hold exactly the submission's own.
+ *
+ * # Safety
+ *
+ * `others` is valid. The result goes to [`pn_vkb_effects_ship`].
+ */
+struct PnVkbEffects *pn_vkb_effects_commit(uint64_t fence,
+                                           uint64_t signal,
+                                           bool *others);
+
+/**
+ * Adds an effect to a commit's.
+ *
+ * # Safety
+ *
+ * `list` is from [`pn_vkb_effects_commit`], `e` is valid.
+ */
+void pn_vkb_effects_add(struct PnVkbEffects *list, const struct PnVkbEffect *e);
+
+/**
+ * Ends a commit's list: its `count` effects as [`pn_vkb_effects_run`] takes them, null when there are none.
+ *
+ * # Safety
+ *
+ * `list` is from [`pn_vkb_effects_commit`] and gone with this; `count` is valid.
+ */
+void *pn_vkb_effects_ship(struct PnVkbEffects *list,
+                          int *count);
+
+/**
+ * The submission has ended: runs its effects and frees them. On the completion thread, in submission order, before its
+ * fence reads as done; or at once where there is no GPU behind it.
+ *
+ * # Safety
+ *
+ * `effects` and `count` are from [`pn_vkb_effects_ship`], and gone with this.
+ */
+void pn_vkb_effects_run(void *effects,
+                        int count);
+
+/**
+ * The GPU has reached a submission's cut (`DM_NVN_TAIL_RELEASE`): its events, its reports and the tail's updates are
+ * stored and the game may go on, or how many ns to ask again after; `UINT64_MAX`: its fence waits for its end.
+ *
+ * # Safety
+ *
+ * `effects` holds `count` of them, or is null.
+ */
+uint64_t pn_vkb_effects_release(const void *effects,
+                                int count);
+
+/**
+ * The latest submission, by number, whose reports are written (`DM_VK_RC_LOG`).
+ */
+uint64_t pn_vkb_reports_written(void);
+
+/**
+ * Whether samples are counted on the GPU (1), or every report is the constant 1 (0). Decided at the first call.
+ */
+int pn_vkb_oq_on(void);
+
+/**
+ * Whether draws count: the game reset or reported the counter.
+ */
+bool pn_vkb_oq_counting(void);
+
+/**
+ * The pass open in `cmd` ends, or a clear is recorded inside it: the active query ends.
+ */
+void pn_vkb_oq_pass_end(void *cmd);
+
+/**
+ * Whether [`pn_vkb_oq_draw`] would begin a query.
+ */
+int pn_vkb_oq_will_begin(void *cmd);
+
+/**
+ * A draw is about to be recorded in the open pass: while counting, the pass's first (or the first after a report or a
+ * clear) begins a query.
+ */
+void pn_vkb_oq_draw(void *cmd);
+
+/**
+ * `n` draws of the segment were not recorded, each counted 1 while counting: `skipped`, by the replay, else for want of a
+ * command buffer.
+ */
+void pn_vkb_oq_lost(uint32_t n,
+                    bool skipped);
+
+/**
+ * `ResetCounter(SAMPLES_PASSED)`.
+ */
+void pn_vkb_oq_reset(void *cmd);
+
+/**
+ * `ReportCounter(SAMPLES_PASSED)` to `addr`. False: its record is the constant 1, for the caller to post.
+ */
+bool pn_vkb_oq_report(void *cmd,
+                      uint64_t addr,
+                      uint32_t kind);
+
+/**
+ * Whether a query is active in the open pass.
+ */
+bool pn_vkb_oq_open(void);
+
+/**
+ * The submission recorded into `cmd` ends.
+ */
+void pn_vkb_oq_flush(void *cmd);
+
+/**
+ * A pass was announced as a feedback loop for its query (`DM_VK_OQ_SYSMEM`). True: the first.
+ */
+bool pn_vkb_oq_system_memory(void);
+
+/**
+ * The statistics' line over `frames`, empty where there is nothing to say.
+ *
+ * # Safety
+ *
+ * `out` is null or has room for `cap` bytes.
+ */
+void pn_vkb_oq_stats(char *out, size_t cap, double frames);
+
+/**
+ * Rule L6: whether queries can prove its draws in this game at all, and whether one is free now (`now`).
+ */
+bool pn_vkb_proof_free(void *cmd,
+                       bool now);
+
+/**
+ * Begins the query around a draw of rule L6 whose pass asked for a proof: its place, or -1.
+ */
+int pn_vkb_proof_begin(void *cmd);
+
+void pn_vkb_proof_end(void *cmd, int slot);
+
+/**
+ * The draw of rule L6 samples its own pass: what was asked last is not proven.
+ */
+void pn_vkb_proof_refuse(void);
+
+/**
+ * The replay begins to record a submission of `frame`: its first one counts.
+ */
+void pn_vkb_frame_begins(uint64_t frame);
+
+/**
+ * When that was, by the host's clock; 0 = not known.
+ */
+uint64_t pn_vkb_frame_began(uint64_t frame);
+
+/**
+ * How long the GPU worked on `frame` in ms; -1 = its times are not in yet, or there are none.
+ */
+double pn_vkb_frame_gpu_ms(uint64_t frame);
+
+/**
+ * The same from the start of each submission's first part to its last one's end: more by the time the GPU waited for the
+ * recording.
+ */
+double pn_vkb_frame_gpu_span_ms(uint64_t frame);
+
+/**
+ * A submission of `frame` begins in slot `slot`, in command buffer `cmd`, whose queries are reset here.
+ */
+void pn_vkb_times_begin(void *cmd,
+                        uint32_t slot,
+                        uint64_t frame);
+
+/**
+ * The GPU is done with the submission in `slot`.
+ */
+void pn_vkb_times_done(uint32_t slot);
+
+/**
+ * `slot` is about to be used again, its work done.
+ */
+void pn_vkb_times_keep(uint32_t slot);
+
+/**
+ * Writes the time at `query` of the parts into `cmd`: when a part begins (`top`) or ends. `UINT32_MAX`: nothing.
+ */
+void pn_vkb_times_stamp(void *cmd,
+                        uint32_t query,
+                        bool top);
+
+/**
+ * The part in progress in `slot` ends and another follows: which part it is, from 1, and the queries of its end and of the
+ * next one's begin (`UINT32_MAX`: none).
+ *
+ * # Safety
+ *
+ * Both results are valid.
+ */
+uint32_t pn_vkb_times_next_part(uint32_t slot,
+                                uint32_t *end,
+                                uint32_t *begin);
+
+/**
+ * Looks at the parts of the submission in `slot` that are finished; a long one is logged, and with `log` each.
+ */
+void pn_vkb_times_peek(uint32_t slot,
+                       bool log);
+
+/**
+ * The last part of the submission in `slot` ends in `cmd`.
+ */
+void pn_vkb_times_end(void *cmd, uint32_t slot);
+
+/**
+ * A timestamp report of the submission being recorded: its query plus 1 for [`pn_vkb_times_report_stamp`], and in `number`
+ * its slot's use, which its effect names. 0: it takes the submission's time.
+ *
+ * # Safety
+ *
+ * `number` is valid.
+ */
+uint32_t pn_vkb_times_report(uint64_t *number);
+
+/**
+ * Writes that report's time into `cmd`, `top`: when the commands before it have begun, not ended.
+ */
+void pn_vkb_times_report_stamp(void *cmd, uint32_t query, bool top);
+
+/**
+ * A fence is not reached: logs how far the GPU got in each slot's submission.
+ */
+void pn_vkb_times_stall(void);
+
+/**
+ * The GPU hangs: logs how much of the submission in `slot`, still being recorded, it was given and was seen to finish.
+ */
+void pn_vkb_times_hang(uint32_t slot);
 
 /**
  * Hands over the device and the path of the DLL before one of the LSFGs is loaded. Both are copied.

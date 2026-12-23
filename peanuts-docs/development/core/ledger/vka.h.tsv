@@ -81,8 +81,8 @@ line	ref	note	disposition	proof	phase	function
 754	note	a part of the submission goes to the queue: the GPU writes recorded so far are on it (vka_tex_gw.c gw_src_overwritten)	open		intake	
 764	note	compute storage image alias copy	obsolete	Include label; held by crates/rt-texture/src/storage_alias.rs	intake	
 765	note	compute storage image alias copy	open		intake	
-771	note	the next vka_oq_draw begins a query (DM_VK_OQ_SYSMEM, vka_oqsys.h)	open		intake	
-772	note	a pass was announced as a feedback loop for its query (counted with the occlusion query statistics)	open		intake	
+-	note	the next vka_oq_draw begins a query (DM_VK_OQ_SYSMEM, vka_oqsys.h)	test	crates/rt-vk-backend/src/exec/reference.rs::submissions_are_counted_timed_and_completed_as_in_the_c: whether the next draw begins a query is asked and compared.	intake	
+-	note	a pass was announced as a feedback loop for its query (counted with the occlusion query statistics)	test	crates/rt-vk-backend/src/exec/reference.rs::submissions_are_counted_timed_and_completed_as_in_the_c: counted in the statistics, whose counts are compared.	intake	
 776	note	the presented window's origin (vka_exec.c)	open		intake	
 783	note	Frame generation (vka_framegen.c; LSFG in lsfg/, GPL-3.0-or-later): for the game frame about to be presented (its window texture, crop, period, timeline value, NVN format, and the previous game frame's display-acquire and game-wait durations in seconds), the images to present before it (gen, at most VKA_FG_MAX, the present takes its own references), how long each image of this frame should stay (hold, seconds; 0 = the game's period) and the output period for the window's frame rate (0 = frame generation off). Present thread only	open		intake	
 811	PEANUTS	PEANUTS: NVN transform feedback (vka_tf.c)	open			

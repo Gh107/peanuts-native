@@ -150,7 +150,7 @@ what changed, if anything:
   the APK carries the notice in `assets/licenses/frame-step-clock-MIT.txt`.
 - The texture layout size algorithm in `crates/rt-texture/src/layout.rs`, ported from [deko3d](https://github.com/devkitPro/deko3d)'s `source/dk_image.cpp`:
   "Copyright (C) 2018-2020 fincs", zlib license.
-- `engine/gfx/nvn/include/nvn.h`: "Copyright (c) 2020 h1k421", MIT, the notice in the file. The occlusion queries in `engine/gfx/vk_android/vka_exec.c` follow
+- `engine/gfx/nvn/include/nvn.h`: "Copyright (c) 2020 h1k421", MIT, the notice in the file. The occlusion queries in `crates/rt-vk-backend/src/exec/queries.rs` follow
   Swap2-Native's: "Copyright (c) 2026 Swap2-Native contributors", MIT, the notice in [NOTICE](../NOTICE).
 
 Thanks to them.

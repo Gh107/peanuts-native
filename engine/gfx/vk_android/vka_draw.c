@@ -628,7 +628,7 @@ static void rp_end(void) {
     if (!R.on) return;
     if (g_zlog_pass && zlog_room()) VLOG("zlog pass %llu end", (unsigned long long)vka_n_rp);
     g_zlog_pass = 0;
-    vka_oq_pass_end();   // an occlusion query active in the pass ends inside it
+    pn_vkb_oq_pass_end(g_cb);   // an occlusion query active in the pass ends inside it
     if (R.classic) vk.vkCmdEndRenderPass(g_cb); else vk.vkCmdEndRendering(g_cb);
     // PEANUTS: the pass end's barrier, scoped to what wrote in the pass (crates/rt-rendergraph pn_rg_end_barrier). With DM_VK_RG_RULES B1 and inline updates
     // to copy next, it waits for every stage: nothing before it is left unordered, and ub_flush records no barrier before the copy
@@ -1210,7 +1210,7 @@ int vka_rp_clear(const p_set_rt *rt, int has_rt, const vka_dstate *d, const vka_
     if (ci >= 0 ? ci >= 8 || !R.cf[ci] || (R.c_dc >> ci & 1) || R.cnl[ci] != nl || nl != R.layers : ((c->asp & VK_IMAGE_ASPECT_DEPTH_BIT) && !R.df) || ((c->asp & VK_IMAGE_ASPECT_STENCIL_BIT) && !R.sf) || R.dnl != nl || nl != R.layers) return 0;   // PEANUTS(upstream-candidate): R.c_dc
     if ((uint32_t)rc.offset.x + rc.extent.width > R.area.extent.width || (uint32_t)rc.offset.y + rc.extent.height > R.area.extent.height) return 0;
     VkClearAttachment ca = {c->asp, ci >= 0 ? (uint32_t)ci : 0, c->in}; VkClearRect cr = {rc, 0, nl};
-    vka_oq_pass_end();   // a clear adds no samples on NVN: outside any occlusion query (the next draw begins another)
+    pn_vkb_oq_pass_end(g_cb);   // a clear adds no samples on NVN: outside any occlusion query (the next draw begins another)
     if (ci >= 0) R.bc_full = 1;   // PEANUTS: in-pass colour clear marks pass full for BC alias sync
     vk.vkCmdClearAttachments(g_cb, 1, &ca, 1, &cr);
     if (c->asp & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) R.dwrote = 1;   // PEANUTS: (vka_dfeed_split)
@@ -3305,7 +3305,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (!bind_sets(d, sh, &lay, VK_PIPELINE_BIND_POINT_GRAPHICS, NULL)) { g_skipped++; return; }
     PT(6);
     uint32_t fbl_seen = (V.fb_loop || l6) ? vka_tex_fb_loop_take() : 0;   // PEANUTS: the aspects this draw samples at an attached level of its own pass (vka_tex.c view_of)
-    if (fbl_seen && l6) { vka_oq_l6(-1, 0); l6 = 0; }
+    if (fbl_seen && l6) { pn_vkb_proof_refuse(); l6 = 0; }
 
     // Vertex buffers, viewport, scissor, rasterizer, depth and stencil
     vka_gmem_gen_t gen = vka_gmem_gen();   // PEANUTS: segment + sparse pair gen
@@ -3326,7 +3326,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     int oqm = V.fb_loop && !R.oqsys ? (int)DRAW_LIVE_U32(oq_sysmem, 0u) : 0;
     if (oqm) {
         int hc = 0; for (uint32_t i = 0; i < R.ncolor && i < 8; i++) if (R.cf[i] != VK_FORMAT_UNDEFINED) hc = 1;
-        DF.query = vka_oq_sysmem_aspect(oqm, vka_hal_defaults()->oq_sysmem, 1, vka_oq_will_begin(), R.oqsys, hc, R.df != VK_FORMAT_UNDEFINED);
+        DF.query = vka_oq_sysmem_aspect(oqm, vka_hal_defaults()->oq_sysmem, 1, pn_vkb_oq_will_begin(g_cb), R.oqsys, hc, R.df != VK_FORMAT_UNDEFINED);
     }
     // PEANUTS end
     uint32_t dyn = pn_vkb_dyn_draw(&DY, &VX, &DF);
@@ -3342,7 +3342,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (dyn & PN_VKB_DYN_DEPTH_LOOP) R.dloop = 1;
     if (DF.query) {
         R.oqsys = 1;
-        vka_oq_sysmem_note();
+        if (pn_vkb_oq_system_memory()) VLOG("occlusion queries: the first pass announced as a feedback loop for its query (DM_VK_OQ_SYSMEM)");
     }
     // A mod library's vertex hook (NULL unless one is set, dm_mod.h): it may rewrite the draw's vertices in guest memory before the GPU reads them
     if (vka_vertex_hook && !mesh && sh[0] && d->nattr > 0 && !(di && di->ind) && !(dw && dw->ind))
@@ -3369,7 +3369,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         }
     }
     g_zpart_d++;
-    vka_oq_draw();   // counting samples passed: the pass's first draw (or the first after a report, a reset or a clear) begins an occlusion query
+    pn_vkb_oq_draw(g_cb);   // counting samples passed: the pass's first draw (or the first after a report, a reset or a clear) begins an occlusion query
     PT(7);
     if (g_fs_sub) g_sub_drawn = 1;   // (prepass_draw: its depth reached the draw)
     // The draw
@@ -3406,9 +3406,9 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         pn_rg_expand_indices(expand, src, di ? 1u << di->itype : 0, dw ? (uint32_t)dw->first : 0, count, (uint32_t *)s.ptr);
         free(src);
         ib_bind(s.buf, s.off, 4 * (VkDeviceSize)nout, VK_INDEX_TYPE_UINT32);   // PEANUTS: bounded draw ranges
-        int q = l6 == 1 ? vka_oq_l6(0, 0) : -1;
+        int q = l6 == 1 ? pn_vkb_proof_begin(g_cb) : -1;
         vk.vkCmdDrawIndexed(g_cb, nout, inst, 0, di ? di->base_vertex : 0, binst);
-        if (q >= 0) vka_oq_l6(1, (uint32_t)q);
+        if (q >= 0) pn_vkb_proof_end(g_cb, q);
     } else if (dw) {
         if (ind) { VkBuffer b, cb; VkDeviceSize o, co;
                    VRED_ONCE("indirect draws: outside vertex shaders, the driver segment's base instance (c0 + 0x644) reads the record's, not the GPU's");
@@ -3417,9 +3417,9 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
                           vk.vkCmdDrawIndirect(g_cb, b, o, 1, 16); } }
         else {
             if (tfc) vka_tf_begin(g_cb);
-            int q = l6 == 1 ? vka_oq_l6(0, 0) : -1;
+            int q = l6 == 1 ? pn_vkb_proof_begin(g_cb) : -1;
             vk.vkCmdDraw(g_cb, (uint32_t)dw->count, inst, (uint32_t)dw->first, binst);
-            if (q >= 0) vka_oq_l6(1, (uint32_t)q);
+            if (q >= 0) pn_vkb_proof_end(g_cb, q);
             if (tfc) vka_tf_end(g_cb);
         }
     } else {
@@ -3451,9 +3451,9 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
                           vk.vkCmdDrawIndexedIndirect(g_cb, b, o, 1, 20); } }
         else {
             if (tfc) vka_tf_begin(g_cb);
-            int q = l6 == 1 ? vka_oq_l6(0, 0) : -1;
+            int q = l6 == 1 ? pn_vkb_proof_begin(g_cb) : -1;
             vk.vkCmdDrawIndexed(g_cb, (uint32_t)di->count, inst, 0, di->base_vertex, binst);
-            if (q >= 0) vka_oq_l6(1, (uint32_t)q);
+            if (q >= 0) pn_vkb_proof_end(g_cb, q);
             if (tfc) vka_tf_end(g_cb);
         }
     }

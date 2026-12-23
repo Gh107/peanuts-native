@@ -134,7 +134,7 @@ class TestMaliHalShadow(unittest.TestCase):
             "vka_shadow_mark_pending(",
             "vka_shadow_commit(",
             "vka_shadow_discard()",
-            "vka_shadow_sync_post(",
+            ".shadow_done = vka_shadow_sync_post",
             "vka_shadow_note_read(",
             "vka_shadow_note_write(",
         ):
