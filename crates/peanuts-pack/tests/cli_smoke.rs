@@ -274,3 +274,48 @@ fn cli_exercises_all_six_subcommands_and_error_exit_codes() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn cli_inspect_and_audit_kits() {
+    let tmp = std::env::temp_dir().join(format!("peanuts_pack_cli_audit_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let kit_dir = tmp.join("kits/0100000000010000");
+    std::fs::create_dir_all(&kit_dir).unwrap();
+    let run = |args: &[&str]| Command::new(bin_path()).args(args).output().unwrap();
+    let root = tmp.to_str().unwrap();
+
+    let empty = run(&["audit-kits", root]);
+    assert_eq!(empty.status.code(), Some(1), "a folder without a kit is not a pass");
+
+    let kit = kit_dir.join("kit-1.0.0.pnk");
+    std::fs::write(&kit, make_test_pnk("1.0.0", b"seed")).unwrap();
+    let inspect = run(&["inspect", kit.to_str().unwrap(), "--json"]);
+    assert!(inspect.status.success(), "stderr: {}", String::from_utf8_lossy(&inspect.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&inspect.stdout).unwrap();
+    assert_eq!(v["kit_id"], "peanuts/0100000000010000");
+    assert_eq!(v["engine_family"], "custom");
+    assert_eq!(v["baseline_epoch"], 4);
+
+    let good = run(&["audit-kits", root, "--json"]);
+    assert!(good.status.success(), "stderr: {}", String::from_utf8_lossy(&good.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&good.stdout).unwrap();
+    assert_eq!((&v["ok"], &v["total_kits"], &v["by_family"]["custom"]), (&true.into(), &1.into(), &1.into()));
+
+    std::fs::write(tmp.join("broken-a.pnk"), b"not a pnk").unwrap();
+    let big = std::fs::File::create(tmp.join("broken-b.pnk")).unwrap();
+    big.set_len(pnk_format::MAX_ARCHIVE_BYTES as u64 + 1).unwrap();
+    drop(big);
+    let bad = run(&["audit-kits", root, "--json"]);
+    assert_eq!(bad.status.code(), Some(1));
+    let v: serde_json::Value = serde_json::from_slice(&bad.stdout).unwrap();
+    assert_eq!((&v["ok"], &v["total_kits"]), (&false.into(), &3.into()));
+    let errors = v["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 2);
+    assert!(errors[1].as_str().unwrap().contains("byte limit"), "{errors:?}");
+    let human = run(&["audit-kits", root]);
+    assert_eq!(human.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&human.stdout);
+    assert!(text.contains("broken-a.pnk") && text.contains("broken-b.pnk"), "{text}");
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

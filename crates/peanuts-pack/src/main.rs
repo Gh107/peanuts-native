@@ -657,6 +657,9 @@ fn main() -> ExitCode {
             } else {
                 println!("{human}");
             }
+            if sub == "audit-kits" && !inspect_cmd::audit_passed(&json) {
+                return ExitCode::FAILURE;
+            }
             ExitCode::SUCCESS
         }
         Err(err) => {

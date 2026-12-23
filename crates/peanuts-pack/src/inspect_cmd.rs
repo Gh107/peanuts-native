@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use pnk_format::{PnkError, TrustPolicy};
+use pnk_format::{PnkError, TrustPolicy, MAX_ARCHIVE_BYTES, MAX_MANIFEST_BYTES};
 use rt_config::{PnEngineConfig, PnEngineFamily};
 
 pub fn engine_family_name(family: PnEngineFamily) -> &'static str {
@@ -28,6 +28,27 @@ pub fn engine_family_name(family: PnEngineFamily) -> &'static str {
     }
 }
 
+/// Reads a file only when it is within the limit `probe-kit` holds the same kind of file to.
+fn read_bounded(path: &Path, max_bytes: usize) -> Result<Vec<u8>, PnkError> {
+    let io = |e: std::io::Error| PnkError::new("io", format!("read {}: {e}", path.display()));
+    let len = std::fs::metadata(path).map_err(io)?.len();
+    if len > max_bytes as u64 {
+        return Err(PnkError::new(
+            "size",
+            format!(
+                "{} exceeds {max_bytes} byte limit ({len} bytes)",
+                path.display()
+            ),
+        ));
+    }
+    std::fs::read(path).map_err(io)
+}
+
+fn read_toml(path: &Path) -> Result<String, PnkError> {
+    String::from_utf8(read_bounded(path, MAX_MANIFEST_BYTES)?)
+        .map_err(|e| PnkError::new("format", format!("{} is not UTF-8: {e}", path.display())))
+}
+
 fn load_runtime_toml_from_path(path: &Path) -> Result<(String, Option<String>), PnkError> {
     if path.is_dir() {
         let toml_path = if path.join("runtime.toml").is_file() {
@@ -40,14 +61,11 @@ fn load_runtime_toml_from_path(path: &Path) -> Result<(String, Option<String>), 
                 format!("no runtime.toml found in {}", path.display()),
             ));
         };
-        let toml = std::fs::read_to_string(&toml_path)
-            .map_err(|e| PnkError::new("io", format!("read {}: {e}", toml_path.display())))?;
-        return Ok((toml, None));
+        return Ok((read_toml(&toml_path)?, None));
     }
 
     if path.extension().and_then(|s| s.to_str()) == Some("pnk") {
-        let bytes = std::fs::read(path)
-            .map_err(|e| PnkError::new("io", format!("read {}: {e}", path.display())))?;
+        let bytes = read_bounded(path, MAX_ARCHIVE_BYTES)?;
         let kit = pnk::load(&bytes, &TrustPolicy::default())?;
         let raw_toml = kit
             .container
@@ -65,9 +83,7 @@ fn load_runtime_toml_from_path(path: &Path) -> Result<(String, Option<String>), 
         return Ok((toml, Some(kit.manifest.id.clone())));
     }
 
-    let toml = std::fs::read_to_string(path)
-        .map_err(|e| PnkError::new("io", format!("read {}: {e}", path.display())))?;
-    Ok((toml, None))
+    Ok((read_toml(path)?, None))
 }
 
 fn config_to_json(cfg: &PnEngineConfig, kit_id: Option<&str>) -> serde_json::Value {
@@ -180,6 +196,11 @@ fn collect_pnk_files(root: &Path) -> Result<Vec<PathBuf>, PnkError> {
     Ok(pnks)
 }
 
+/// Whether an `audit-kits` report is clean. A report with broken kits is still printed in full; the exit code says it failed.
+pub fn audit_passed(json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(json).is_ok_and(|v| v["ok"] == true)
+}
+
 pub fn run_audit_kits(args: &[String]) -> Result<(String, String), PnkError> {
     if args.len() != 1 || args[0].starts_with("--") {
         return Err(PnkError::new(
@@ -195,6 +216,12 @@ pub fn run_audit_kits(args: &[String]) -> Result<(String, String), PnkError> {
         ));
     }
     let pnks = collect_pnk_files(root)?;
+    if pnks.is_empty() {
+        return Err(PnkError::new(
+            "not_found",
+            format!("no .pnk file found in {}", root.display()),
+        ));
+    }
     let mut by_family: BTreeMap<String, usize> = BTreeMap::new();
     let mut by_baseline: BTreeMap<u32, usize> = BTreeMap::new();
     let mut zero_idle_count: usize = 0;
@@ -232,14 +259,12 @@ pub fn run_audit_kits(args: &[String]) -> Result<(String, String), PnkError> {
     .to_string();
 
     if !errors.is_empty() {
-        return Err(PnkError::new(
-            "audit_failed",
-            format!(
-                "{} of {total} kit(s) failed config audit: {}",
-                errors.len(),
-                errors[0]
-            ),
-        ));
+        let human = format!(
+            "audit-kits failed ({} of {total} kit(s))\n  {}",
+            errors.len(),
+            errors.join("\n  ")
+        );
+        return Ok((json, human));
     }
     let human = format!(
         "audit-kits ok (total_kits={total}, families={}, zero_idle={zero_idle_count}, errors=0)",
@@ -276,25 +301,6 @@ mod tests {
         let (dir_json, _) = run_inspect(&[tmp.to_str().unwrap().to_string()]).unwrap();
         let dv: serde_json::Value = serde_json::from_str(&dir_json).unwrap();
         assert_eq!(dv["engine_family"], "ue4");
-
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
-    fn audit_kits_handles_empty_dir_and_bad_pnk() {
-        let tmp = std::env::temp_dir().join(format!("peanuts_audit_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).unwrap();
-
-        let (json_str, human) = run_audit_kits(&[tmp.to_str().unwrap().to_string()]).unwrap();
-        assert!(human.contains("total_kits=0"));
-        let v: serde_json::Value = serde_json::from_str(&json_str).unwrap();
-        assert_eq!(v["ok"], true);
-        assert_eq!(v["total_kits"], 0);
-
-        std::fs::write(tmp.join("broken.pnk"), b"not a pnk").unwrap();
-        let err = run_audit_kits(&[tmp.to_str().unwrap().to_string()]).unwrap_err();
-        assert_eq!(err.code, "audit_failed");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

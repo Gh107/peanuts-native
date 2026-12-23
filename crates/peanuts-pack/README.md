@@ -1,6 +1,9 @@
 # peanuts-pack
 
-The build engine on a computer: one command for what `libpeanuts_pack.so` does on the phone (`split-shaders`, `rewrite-nso`, `rewrite-pack`, `spv-pass`, `extract-archive`, `inspect-unityfs`, `inspect-uepak`) and for kits (`probe-kit`, `compile-profile`, `diff-kit`, `verify-feed`, `plan-overlay`).
+The build engine on a computer: one command for what `libpeanuts_pack.so` does on the phone (`split-shaders`, `rewrite-nso`, `rewrite-pack`, `spv-pass`, `extract-archive`, `inspect-unityfs`, `inspect-uepak`) and for kits (`probe-kit`, `compile-profile`, `diff-kit`, `verify-feed`, `plan-overlay`, `inspect`, `audit-kits`).
+
+- `inspect <runtime_toml|dir|pnk_path>` prints the engine settings one kit resolves to: family, baseline, memory, pacing and policies.
+- `audit-kits <kits_dir>` checks the `runtime.toml` of every `.pnk` in a folder (and in its `kits/*/`), names every kit that fails and exits 1 when one does or when the folder has no kit.
 
 | | |
 |---|---|
