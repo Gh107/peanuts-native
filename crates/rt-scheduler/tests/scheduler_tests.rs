@@ -504,3 +504,24 @@ fn depth_in_effect_follows_the_rule_only_with_the_switch() {
         PN_AUDIO_DEPTH_DEFAULT_MIN + PN_AUDIO_DEPTH_STEP
     );
 }
+
+#[test]
+fn feeder_ring_covers_what_the_device_takes_at_once() {
+    // unset: a burst of 10 ms or more gets one burst and 5 ms, at the stream's own rate too
+    assert_eq!(audio_feed_target(-1, false, false, 960, 48_000), 1200);
+    assert_eq!(audio_feed_target(-1, false, true, 480, 48_000), 720);
+    assert_eq!(audio_feed_target(-1, false, false, 882, 44_100), 1200);
+    // a low-latency stream with a short burst is left as it was
+    assert_eq!(audio_feed_target(-1, false, true, 192, 48_000), 0);
+    // not low latency, short callbacks: a mixer period (24 ms) and 5 ms
+    assert_eq!(audio_feed_target(-1, false, false, 384, 48_000), 1392);
+    // never the audio renderer's own output unless asked for
+    assert_eq!(audio_feed_target(-1, true, false, 960, 48_000), 0);
+    assert_eq!(audio_feed_target(-1, true, false, 384, 48_000), 0);
+    // DM_AUDIO_FEED decides alone
+    assert_eq!(audio_feed_target(0, false, false, 960, 48_000), 0);
+    assert_eq!(audio_feed_target(1, false, true, 192, 48_000), 432);
+    assert_eq!(audio_feed_target(1, true, false, 960, 48_000), 1200);
+    // values no stream should report do not panic
+    assert_eq!(audio_feed_target(-1, false, true, -1, 0), 0);
+}
