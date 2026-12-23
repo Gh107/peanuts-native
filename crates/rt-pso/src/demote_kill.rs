@@ -30,7 +30,7 @@ fn is_implicit_derivative(op: u32) -> bool {
             | OP_IMAGE_SAMPLE_DREF_IMPLICIT_LOD
             | OP_IMAGE_SAMPLE_PROJ_IMPLICIT_LOD
             | OP_IMAGE_SAMPLE_PROJ_DREF_IMPLICIT_LOD
-            | OP_IMAGE_QUERY_SIZE
+            | OP_IMAGE_QUERY_LOD
             | OP_DPDX
             | OP_DPDY
             | OP_FWIDTH
@@ -385,7 +385,7 @@ mod tests {
             OP_IMAGE_SAMPLE_DREF_IMPLICIT_LOD,
             OP_IMAGE_SAMPLE_PROJ_IMPLICIT_LOD,
             OP_IMAGE_SAMPLE_PROJ_DREF_IMPLICIT_LOD,
-            OP_IMAGE_QUERY_SIZE,
+            OP_IMAGE_QUERY_LOD,
             OP_DPDX,
             OP_DPDY,
             OP_FWIDTH,
