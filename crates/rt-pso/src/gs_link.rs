@@ -11,10 +11,6 @@
 //! existing GS input array when present), or writing `OpConstantNull` when the
 //! vertex shader does not provide that location either.
 
-use core::ffi::c_char;
-
-use crate::replay::{c_words, put_text, to_c};
-
 const SPV_MAGIC: u32 = 0x0723_0203;
 
 const OP_ENTRY_POINT: u32 = 15;
@@ -551,67 +547,4 @@ pub fn gs_link(gw: &[u32], vw: &[u32], fw: &[u32]) -> Result<Option<(Vec<u32>, u
 
     o[3] = nb;
     Ok(Some((o, copied, nulled)))
-}
-
-/// C ABI of [`gs_link`]. Returns a malloc'd module owned by the caller (release with `free`),
-/// or null when nothing needed linking (`err` empty) or on error (`err` filled).
-///
-/// # Safety
-/// Input pointers must be null or contain the stated number of readable words. Non-null outputs
-/// (`copied`, `nulled`, `out_nw`, `err`) must be writable for their stated sizes.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn pn_pso_gs_link_alloc(
-    gw: *const u32,
-    gn: usize,
-    vw: *const u32,
-    vn: usize,
-    fw: *const u32,
-    fn_: usize,
-    copied: *mut u32,
-    nulled: *mut u32,
-    out_nw: *mut usize,
-    err: *mut c_char,
-    errn: usize,
-) -> *mut u32 {
-    // SAFETY: all pointers are null or valid/writable per contract.
-    unsafe {
-        if !copied.is_null() {
-            *copied = 0;
-        }
-        if !nulled.is_null() {
-            *nulled = 0;
-        }
-        if !out_nw.is_null() {
-            *out_nw = 0;
-        }
-        put_text(err, errn, "");
-        match std::panic::catch_unwind(|| {
-            gs_link(c_words(gw, gn), c_words(vw, vn), c_words(fw, fn_))
-        }) {
-            Ok(Ok(None)) => core::ptr::null_mut(),
-            Ok(Ok(Some((o, cp, nl)))) => {
-                let p = to_c(&o, out_nw);
-                if p.is_null() {
-                    put_text(err, errn, "out of memory");
-                    return core::ptr::null_mut();
-                }
-                if !copied.is_null() {
-                    *copied = cp;
-                }
-                if !nulled.is_null() {
-                    *nulled = nl;
-                }
-                p
-            }
-            Ok(Err(why)) => {
-                put_text(err, errn, &why);
-                core::ptr::null_mut()
-            }
-            Err(_) => {
-                put_text(err, errn, "rt-pso panicked");
-                core::ptr::null_mut()
-            }
-        }
-    }
 }

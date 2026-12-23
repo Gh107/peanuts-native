@@ -32,15 +32,6 @@ pub fn spec_freeze(w: &[u32], spec_id: u32, value: u32) -> Option<Vec<u32>> {
     fold(w, &[(spec_id, value)], false, true)
 }
 
-/// The module with every specialization constant made a plain constant, SpecId `spec_id` taking `value` and the
-/// others their defaults, and the SpecId decorations gone; `None` when `spec_id` is not one of its SpecIds, it has a
-/// specialization constant composite or operation, more than 16 SpecIds, or the words are not a module. For a
-/// pipeline whose VkSpecializationInfo sets only `spec_id`: the module it runs, with no specialization left to the
-/// driver.
-pub fn spec_set(w: &[u32], spec_id: u32, value: u32) -> Option<Vec<u32>> {
-    spec_fold(w, &[(spec_id, value)], true)
-}
-
 /// The module with every specialization constant made a plain constant, each SpecId in `values` taking its value
 /// (32-bit and bool constants; a 64-bit one keeps its default) and the others their defaults, and the SpecId
 /// decorations gone: the module a pipeline runs whose VkSpecializationInfo sets `values`. `None` when the module has
@@ -138,39 +129,4 @@ fn fold(w: &[u32], values: &[(u32, u32)], need_all: bool, need_lane: bool) -> Op
         o[at] = (w[i] & 0xffff_0000) | new_op;
     }
     Some(o)
-}
-
-/// C ABI of [`spec_freeze`]. Writes the rewritten module into `out` (room for `out_cap` words; the result is never
-/// longer than the input, so `nw` words are always enough) and its length into `*out_nw`.
-/// Returns 1 when rewritten, 0 when there is nothing to do, -1 on a null pointer, too little room or a panic.
-///
-/// # Safety
-/// `w` must point to `nw` readable words, `out` to `out_cap` writable words, `out_nw` to a writable `usize`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_spec_freeze(
-    w: *const u32,
-    nw: usize,
-    spec_id: u32,
-    value: u32,
-    out: *mut u32,
-    out_cap: usize,
-    out_nw: *mut usize,
-) -> i32 {
-    if w.is_null() || out.is_null() || out_nw.is_null() {
-        return -1;
-    }
-    // SAFETY: non-null, and `nw` readable words per contract.
-    let words = unsafe { core::slice::from_raw_parts(w, nw) };
-    match std::panic::catch_unwind(|| spec_freeze(words, spec_id, value)) {
-        Ok(Some(o)) if o.len() <= out_cap => {
-            // SAFETY: `out` has room for `out_cap` >= `o.len()` words and does not overlap `o`.
-            unsafe {
-                core::ptr::copy_nonoverlapping(o.as_ptr(), out, o.len());
-                *out_nw = o.len();
-            }
-            1
-        }
-        Ok(None) => 0,
-        _ => -1,
-    }
 }

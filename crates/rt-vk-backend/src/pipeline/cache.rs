@@ -22,11 +22,11 @@ use rt_pso::cache_files::{pn_pso_cache_matches, write_whole};
 use rt_pso::module::host::Few;
 use rt_pso::played::pn_played_content;
 use rt_pso::pso_cache::should_save_blob;
-use rt_pso::stamp::PnStampDecision::*;
-use rt_pso::stamp::*;
+use rt_pso::stamp::{self, Decision, PnStampEntry, Stamp};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::ptr::null;
+use std::path::Path;
+use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -123,7 +123,7 @@ struct Cache {
 #[derive(Default)]
 struct Saves {
     /// The shaders the file was read with that this library has the same, and the stale estimate.
-    kept: PnCacheStamp,
+    kept: Stamp,
     /// The last cache written: its hash (0: none) and length.
     hash: u64,
     len: usize,
@@ -155,10 +155,6 @@ fn name(folder: &str, driver: Option<&str>, generation: &str) -> String {
     let dash = if driver.is_some() { "-" } else { "" };
     let driver = driver.unwrap_or_default();
     format!("{folder}/vk_pipelines{dash}{driver}{generation}.bin")
-}
-
-unsafe extern "C" fn content(_: *mut c_void, key: u64) -> u64 {
-    pn_played_content(key)
 }
 
 impl Cache {
@@ -246,59 +242,39 @@ impl Cache {
     }
 
     /// Whether a file of `n` bytes is read, by its stamp; what it lists that is still the same goes to `kept`.
-    fn carried(&self, n: usize, library: u64, kept: &mut PnCacheStamp) -> bool {
+    fn carried(&self, n: usize, library: u64, kept: &mut Stamp) -> bool {
         let (path, keep) = (&self.path, self.host.keep);
-        let Ok(stamp) = CString::new(format!("{path}.lib")) else {
-            return false;
-        };
-        let (mut live, mut changed, mut dead) = (0, 0, 0);
-        // SAFETY: a terminated path; owned stamps, the first freed below, and writable counts.
-        let (mut old, t0) = (unsafe { pn_pck_load(stamp.as_ptr()) }, self.now());
-        // SAFETY: as above; `content` needs no context.
-        let d = unsafe {
-            pn_pck_decide(
-                &old,
-                library,
-                keep,
-                content,
-                std::ptr::null_mut(),
-                kept,
-                &mut live,
-                &mut changed,
-                &mut dead,
-            )
-        };
+        let t0 = self.now();
+        let old = stamp::load(Path::new(&format!("{path}.lib")));
+        let (d, live, changed) = stamp::decide(&old, library, keep, pn_played_content, kept);
+        let dead = kept.dead;
         let ms = (self.now() - t0) as f64 / 1e6;
         let other = format!("pipeline cache {path} ({n} bytes) is of another shader library");
         match d {
-            VKA_PCK_SAME => {}
-            VKA_PCK_CARRIED => log(&format!(
+            Decision::Same => {}
+            Decision::Carried => log(&format!(
                 "{other}: kept, {live} of the {} shaders it lists are byte for byte the same in this one ({changed} changed or dropped: their pipelines are made again), {dead} stale shaders in the file in all, at most {keep}% of the kept ones allowed (DM_VK_PCACHE_KEEP; {ms:.0} ms)",
-                old.n
+                old.entries.len()
             )),
-            VKA_PCK_UNVERIFIED => log(&format!(
+            Decision::Unverified => log(&format!(
                 "{other}: kept, its stamp (an older host's) names one library but lists no shaders; they are counted from this run on"
             )),
-            VKA_PCK_STALE => log(&format!(
+            Decision::Stale => log(&format!(
                 "{other}: started empty, {live} of the {} shaders it lists are the same in this one, {} stale (changed or dropped by this and earlier updates), over DM_VK_PCACHE_KEEP={keep}% of them; the next save replaces it ({ms:.0} ms)",
-                old.n,
+                old.entries.len(),
                 old.dead.saturating_add(changed as u64)
             )),
-            VKA_PCK_OFF => log(&format!(
+            Decision::Off => log(&format!(
                 "{other}: started empty (DM_VK_PCACHE_KEEP=0; the next save replaces it)"
             )),
-            VKA_PCK_NO_STAMP => log(&format!(
+            Decision::NoStamp => log(&format!(
                 "pipeline cache {path} ({n} bytes) is not stamped with its shader library: started empty (it may hold every library's shaders, which would all be loaded; the next save replaces it)"
             )),
         }
-        // SAFETY: owned, freed once each.
-        unsafe {
-            if !pn_pck_reads(d) {
-                pn_pck_free(kept);
-            }
-            pn_pck_free(&mut old);
+        if !d.reads() {
+            *kept = Stamp::default();
         }
-        pn_pck_reads(d)
+        d.reads()
     }
 
     fn create(&self, data: &[u8]) -> Result<u64, c_int> {
@@ -344,8 +320,7 @@ impl Cache {
         if made.is_err() && !data.is_empty() {
             data.clear();
             made = self.create(&data);
-            // SAFETY: owned; it started empty after all.
-            unsafe { pn_pck_free(&mut saves.kept) };
+            saves.kept = Stamp::default(); // it started empty after all
         }
         let (n, h) = (data.len(), &self.host);
         match made {
@@ -361,7 +336,8 @@ impl Cache {
                 let kept = &saves.kept;
                 log(&format!(
                     "pipeline cache {path}: {n} bytes read (its stamp lists {} shaders, {} stale)",
-                    kept.n, kept.dead
+                    kept.entries.len(),
+                    kept.dead
                 ));
             }
             Err(r) => red(&format!(
@@ -445,24 +421,23 @@ impl Cache {
         Some(data.len())
     }
 
-    fn stamp(&self, kept: &PnCacheStamp) -> Option<Vec<u8>> {
+    fn stamp(&self, kept: &Stamp) -> Option<Vec<u8>> {
         let library = self.library.load(Relaxed);
         if library == 0 {
             return None;
         }
-        let (mut count, mut len) = (0, 0);
-        // SAFETY: the host's function, whose list is ours, and the text of rt-pso; both `malloc`ed and freed once.
+        let mut count = 0;
+        // SAFETY: the host's function, whose list is ours: `malloc`ed and freed once.
         unsafe {
-            let run = self
-                .host
-                .shaders
-                .map_or(std::ptr::null_mut(), |f| f(&mut count));
-            let text = pn_pck_format(library, kept.dead, kept.ent, kept.n, run, count, &mut len);
+            let made = self.host.shaders;
+            let run = made.map_or(null_mut(), |f| f(&mut count));
+            let list = match run.is_null() {
+                true => &[],
+                false => std::slice::from_raw_parts(run, count),
+            };
+            let text = stamp::format(library, kept, list);
             free(run.cast());
-            let bytes =
-                (!text.is_null()).then(|| std::slice::from_raw_parts(text.cast(), len).to_vec());
-            free(text.cast());
-            bytes
+            text
         }
     }
 

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-use core::ffi::{c_char, c_void};
-use rt_pso::{pn_pso_dual_src_alloc, pn_pso_spec_freeze_alloc};
+use core::ffi::c_void;
+use rt_pso::*;
+
+mod modules;
+use modules::*;
 
 unsafe extern "C" {
     fn free(p: *mut c_void);
@@ -32,13 +35,12 @@ fn freezable() -> Vec<u32> {
 }
 
 #[test]
-fn allocated_rewrites() {
+fn an_allocated_rewrite() {
     let m = freezable();
-    let want = rt_pso::spec_freeze(&m, 0, 1).expect("the module is rewritten");
+    let want = spec_freeze(&m, 0, 1).expect("the module is rewritten");
     let mut n = 0usize;
-    // SAFETY: valid module and length slot; the adapters return malloc'd memory.
+    // SAFETY: valid module and length slot; the adapter returns malloc'd memory.
     unsafe {
-        let (mut err, mut dn) = ([0 as c_char; 64], 0usize);
         let p = pn_pso_spec_freeze_alloc(m.as_ptr(), m.len(), 0, 1, &mut n);
         assert!(!p.is_null());
         assert_eq!(
@@ -47,13 +49,6 @@ fn allocated_rewrites() {
             "allocated module"
         );
         free(p.cast());
-        let p = pn_pso_dual_src_alloc([0u32; 2].as_ptr(), 2, &mut dn, err.as_mut_ptr(), 64);
-        assert!(p.is_null());
-        assert_eq!(
-            core::ffi::CStr::from_ptr(err.as_ptr()).to_str().unwrap(),
-            "not SPIR-V",
-            "dual-source refusal"
-        );
     }
 }
 
@@ -81,7 +76,7 @@ fn replay_fixture_modules() {
         };
         vertices += 1;
         for ((u, s), len) in [(1, 0), (1, 2), (3, 0)].into_iter().zip(expected) {
-            let out = rt_pso::vin_retype(&words, u, s);
+            let out = vin_retype(&words, u, s);
             if len == 0 {
                 assert_eq!(out.unwrap_err(), "no vec4 float input type");
             } else {
@@ -94,22 +89,8 @@ fn replay_fixture_modules() {
 
 #[test]
 fn replay_selftest_shaders() {
-    let header = include_str!("../../../engine/gfx/vk_android/vka_selftest_spv.h");
     let mut triangles = 0;
-    for array in header.split("static const uint32_t ").skip(1) {
-        let (name, body) = array.split_once('[').unwrap();
-        let words: Vec<_> = body
-            .split_once('{')
-            .unwrap()
-            .1
-            .split_once('}')
-            .unwrap()
-            .0
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| u32::from_str_radix(s.strip_prefix("0x").unwrap(), 16).unwrap())
-            .collect();
+    for (name, words) in selftest() {
         no_pool_reads(&words, name);
         if name == "SPV_TRI_VERT" {
             capture(&words, true);
@@ -123,25 +104,105 @@ fn replay_selftest_shaders() {
                 (1 | 1 << 16, 2, 501),
                 (1, 2 | 2 << 16, 501),
             ] {
-                assert_eq!(rt_pso::vin_retype(&words, u, s).unwrap().len(), len);
+                assert_eq!(vin_retype(&words, u, s).unwrap().len(), len);
             }
             assert_eq!(
-                rt_pso::vin_retype(&words, 0xffff, 0).unwrap_err(),
+                vin_retype(&words, 0xffff, 0).unwrap_err(),
                 "inputs 0xfffc are not vec4 float Input variables"
             );
         } else if name == "SPV_TRI_FRAG" {
             capture(&words, false);
             triangles += 1;
-            assert_eq!(rt_pso::vin_retype(&words, 1, 0).unwrap().len(), 757);
-            assert!(rt_pso::vin_retype(&words, 2, 0).is_err());
+            assert_eq!(vin_retype(&words, 1, 0).unwrap().len(), 757);
+            assert!(vin_retype(&words, 2, 0).is_err());
         }
     }
     assert_eq!(triangles, 2);
 }
 
+#[test]
+fn rewritten_modules_are_valid() {
+    let m = selftest();
+    let (vs, fs, gs) = (&m["SPV_TRI_VERT"], &m["SPV_TRI_FRAG"], &m["SPV_PASS_GEOM"]);
+    let valid = |w: Vec<u32>| validate(&w, "vulkan1.3");
+    for umask in [1, 1 | 1 << PN_PSO_VIN_CVT] {
+        valid(vin_retype(vs, umask, 2).unwrap());
+    }
+    for (u, s) in [(1, 0), (0, 1)] {
+        valid(fout_retype(fs, u, s).unwrap().unwrap());
+    }
+    for (earlier, copied, null) in [(vs, 1, 0), (&m["SPV_FILL_COMP"], 0, 1)] {
+        let made = gs_link(gs, earlier, fs).unwrap().unwrap();
+        assert_eq!((made.1, made.2), (copied, null));
+        valid(made.0);
+    }
+    valid(
+        gs_link(&GS_REUSE_IN, &VS_LOC0, &FS_LOC0)
+            .unwrap()
+            .unwrap()
+            .0,
+    );
+    let depth = precise_depth(&PRECISE_DEPTH).unwrap();
+    assert_eq!(depth.len(), PRECISE_DEPTH.len() + 6);
+    assert_eq!(precise_depth(&depth), None);
+    valid(depth);
+    valid(gs_fill(&GS_CULL).unwrap().unwrap());
+    valid(subgroup_single(&GS_SG_STRIP).unwrap().0);
+    valid(subgroup_single(&CS_SG_KEEP).unwrap().0);
+    valid(quad_shfl(&QSHFL_FRAG).unwrap().unwrap().0);
+    valid(
+        gmem_bypass(&CS_GMEM_BYPASS, 0, 1 << 1, 1 << 2, 3)
+            .unwrap()
+            .unwrap()
+            .0,
+    );
+    valid(
+        input_remap(&SPV_REMAP_FRAG, !0xff << 20 | 0x87 << 20)
+            .unwrap()
+            .unwrap()
+            .0,
+    );
+    for packed in [1 << 7, 0] {
+        valid(
+            img_floatize(&FLOATIZE_CS, 0, 1 << 7 | 1 << 9, packed, 0)
+                .unwrap()
+                .unwrap(),
+        );
+    }
+
+    let pool = |flags| PoolFbArgs {
+        set: 1,
+        tex_binding: 0,
+        fb_set: 2,
+        fb_binding: 0,
+        flags,
+        alpha_spec: 1,
+    };
+    let early = pool(PN_PSO_PFB_EARLY);
+    valid(pool_fb(&SPV_PFB_FRAG, &early).unwrap().unwrap().words);
+    valid(pool_fb(&SPV_PFB_FRAG, &pool(0)).unwrap().unwrap().words);
+    valid(pool_fb(&SPV_PFB_DISCARD, &early).unwrap().unwrap().words);
+    // a table of handles read through the pool, then the pool's reads reported
+    for sampler_binding in [0, 1] {
+        let table = PnTabPool {
+            binding: 2,
+            ubo_binding: 1,
+            off: 16,
+            sampler_binding,
+        };
+        let (w, _) = table_pool(&TAB_FRAG, &[table], 1, 0, 0xfffff)
+            .unwrap()
+            .unwrap();
+        let made = pool_fb(&w, &early).unwrap().unwrap();
+        assert_eq!(made.sites, 2);
+        valid(w);
+        valid(made.words);
+    }
+}
+
 fn no_pool_reads(words: &[u32], name: &str) {
     for flags in [2, 3] {
-        let args = rt_pso::PoolFbArgs {
+        let args = PoolFbArgs {
             set: 1,
             tex_binding: 0,
             fb_set: 2,
@@ -149,16 +210,12 @@ fn no_pool_reads(words: &[u32], name: &str) {
             flags,
             alpha_spec: 1,
         };
-        assert!(
-            matches!(rt_pso::pool_fb(words, &args), Ok(None)),
-            "{}",
-            name
-        );
+        assert!(matches!(pool_fb(words, &args), Ok(None)), "{}", name);
     }
 }
 
 fn capture(words: &[u32], vertex: bool) {
-    let mut l = rt_pso::PnTfLayout {
+    let mut l = PnTfLayout {
         stride: [12, 28, 0, 0],
         n: [1, 3, 0, 0],
         ..Default::default()
@@ -167,13 +224,10 @@ fn capture(words: &[u32], vertex: bool) {
     l.comp[0][0] = 3;
     l.comp[1][..3].copy_from_slice(&[4, 1, 2]);
     if !vertex {
-        assert_eq!(
-            rt_pso::xfb(words, &l, 16).unwrap_err(),
-            "no vertex entry point"
-        );
+        assert_eq!(xfb(words, &l, 16).unwrap_err(), "no vertex entry point");
         return;
     }
-    let out = rt_pso::xfb(words, &l, 16).unwrap();
+    let out = xfb(words, &l, 16).unwrap();
     assert!(out.len() > words.len() && out[3] > words[3]);
     assert_eq!(&out[5..7], &[2 << 16 | 17, 53]);
     fn instructions(w: &[u32]) -> impl Iterator<Item = &[u32]> {
@@ -208,13 +262,13 @@ fn capture(words: &[u32], vertex: bool) {
         };
         assert_eq!(decorations(&out), decorations(words) + extra);
     }
-    assert!(rt_pso::xfb(&out, &l, 16).is_err());
-    assert!(rt_pso::xfb(words, &l, 3).is_err());
-    assert!(rt_pso::xfb(words, &Default::default(), 16).is_err());
-    assert!(rt_pso::xfb(&words[..words.len() - 3], &l, 16).is_err());
+    assert!(xfb(&out, &l, 16).is_err());
+    assert!(xfb(words, &l, 3).is_err());
+    assert!(xfb(words, &Default::default(), 16).is_err());
+    assert!(xfb(&words[..words.len() - 3], &l, 16).is_err());
     let mut bad = words.to_vec();
     bad[3] = 4;
-    let _ = rt_pso::xfb(&bad, &l, 16);
+    let _ = xfb(&bad, &l, 16);
     l.n[0] = 33;
-    assert!(rt_pso::xfb(words, &l, 16).is_err());
+    assert!(xfb(words, &l, 16).is_err());
 }

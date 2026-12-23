@@ -108,26 +108,6 @@ fn lookup_in(state: &ShardIdxState, kind: u8, key: u64) -> Option<u16> {
         .copied()
 }
 
-fn count_in(state: &ShardIdxState) -> usize {
-    if state.pending.is_empty() && state.hits.is_empty() {
-        return state.committed.len();
-    }
-    let mut extra = HashSet::new();
-    for keys in state.pending.values() {
-        for &k in keys {
-            if !state.committed.contains_key(&k) {
-                extra.insert(k);
-            }
-        }
-    }
-    for &k in state.hits.keys() {
-        if !state.committed.contains_key(&k) {
-            extra.insert(k);
-        }
-    }
-    state.committed.len().saturating_add(extra.len())
-}
-
 fn commit_up_to(state: &mut ShardIdxState, flushed_idx: u16) {
     let ready: Vec<u16> = state
         .pending
@@ -304,14 +284,6 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> bool {
     true
 }
 
-/// Atomically writes `map` to `path` via `<path>.tmp` and rename.
-pub fn save_to_path(path: &Path, map: &HashMap<(u8, u64), u16>) -> bool {
-    let Some(bytes) = encode_index(map) else {
-        return false;
-    };
-    write_bytes_atomic(path, &bytes)
-}
-
 /// Returns the bounded open-shard LRU cap for the given total RAM (MiB) and backend.
 ///
 /// PanVK stays at `2` due to shader/cache RAM pressure. Other backends scale conservatively:
@@ -425,84 +397,6 @@ pub fn plan_cold_scan(
     Some((0, n_shards - 1, n_shards))
 }
 
-/// Clears all entries from the process-wide shader-key-to-shard index.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_shard_idx_reset() {
-    let _ = std::panic::catch_unwind(|| {
-        if let Ok(mut guard) = global_idx().write() {
-            guard.committed.clear();
-            guard.pending.clear();
-            guard.hits.clear();
-        }
-    });
-}
-
-/// Loads a `<parts>.sidx` sidecar file into the process-wide index.
-///
-/// Returns `false` if `path` is null, invalid, corrupt, truncated, or oversized; on failure the
-/// existing in-memory index is left unchanged.
-///
-/// # Safety
-/// `path` must be null or a valid NUL-terminated string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_shard_idx_load(path: *const c_char) -> bool {
-    if path.is_null() {
-        return false;
-    }
-    // SAFETY: non-null NUL-terminated string per contract.
-    let Ok(path_str) = (unsafe { CStr::from_ptr(path) }).to_str() else {
-        return false;
-    };
-    if path_str.is_empty() {
-        return false;
-    }
-    std::panic::catch_unwind(|| {
-        let Some(loaded) = load_from_path(Path::new(path_str)) else {
-            return false;
-        };
-        let Ok(mut guard) = global_idx().write() else {
-            return false;
-        };
-        guard.committed = loaded;
-        guard.pending.clear();
-        guard.hits.clear();
-        true
-    })
-    .unwrap_or(false)
-}
-
-/// Atomically saves the committed entries of the process-wide index to `<parts>.sidx` at `path`.
-///
-/// Encodes under the read lock and performs all file I/O and `sync_all` after releasing the lock.
-///
-/// # Safety
-/// `path` must be null or a valid NUL-terminated string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_shard_idx_save(path: *const c_char) -> bool {
-    if path.is_null() {
-        return false;
-    }
-    // SAFETY: non-null NUL-terminated string per contract.
-    let Ok(path_str) = (unsafe { CStr::from_ptr(path) }).to_str() else {
-        return false;
-    };
-    if path_str.is_empty() {
-        return false;
-    }
-    std::panic::catch_unwind(|| {
-        let bytes = {
-            let Ok(guard) = global_idx().read() else {
-                return None;
-            };
-            encode_index(&guard.committed)
-        }?;
-        Some(write_bytes_atomic(Path::new(path_str), &bytes))
-    })
-    .ok()
-    .flatten()
-    .unwrap_or(false)
-}
-
 /// Records `(kind, key) -> shard_idx` as pending for an active in-flight shard (bounded to
 /// [`PN_PSO_SHARD_IDX_MAX_ENTRIES`]). Pending entries are not persisted until their shard is
 /// committed via [`pn_pso_shard_idx_op`].
@@ -535,30 +429,6 @@ pub extern "C" fn pn_pso_shard_idx_shift_pending(dropped_idx: u16) {
             shift_pending(&mut guard, dropped_idx);
         }
     });
-}
-
-/// Looks up `(kind, key)` in the process-wide index, returning `shard_idx` or `-1` if missing.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_shard_idx_lookup(kind: u8, key: u64) -> i32 {
-    std::panic::catch_unwind(|| {
-        let Ok(guard) = global_idx().read() else {
-            return -1;
-        };
-        lookup_in(&guard, kind, key).map(i32::from).unwrap_or(-1)
-    })
-    .unwrap_or(-1)
-}
-
-/// Returns the number of unique entries currently stored in the process-wide index.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_shard_idx_count() -> u32 {
-    std::panic::catch_unwind(|| {
-        let Ok(guard) = global_idx().read() else {
-            return 0;
-        };
-        u32::try_from(count_in(&guard)).unwrap_or(u32::MAX)
-    })
-    .unwrap_or(0)
 }
 
 /// C ABI of [`pick_victim`]: returns the open shard index to evict when `open_count >= cap`,
@@ -796,7 +666,7 @@ mod tests {
         record_in(&mut map, 2, 0xdead_beef_cafe_babe, 5);
         record_in(&mut map, 4, 0xffff_ffff_ffff_ffff, 255);
 
-        assert!(save_to_path(&path, &map));
+        assert!(write_bytes_atomic(&path, &encode_index(&map).unwrap()));
         assert!(!tmp.exists(), "temporary file should be renamed away");
         let loaded = load_from_path(&path).expect("valid sidecar should load");
         assert_eq!(loaded, map);
@@ -804,7 +674,7 @@ mod tests {
         // Overwrite existing file atomically with a new map.
         let mut map2 = HashMap::new();
         record_in(&mut map2, 1, 99, 2);
-        assert!(save_to_path(&path, &map2));
+        assert!(write_bytes_atomic(&path, &encode_index(&map2).unwrap()));
         assert!(!tmp.exists());
         assert_eq!(load_from_path(&path).expect("overwrite load"), map2);
 
@@ -911,7 +781,6 @@ mod tests {
         record_pending(&mut st, 1, 200, 1);
         record_pending(&mut st, 1, 100, 1); // overlaps key 100 in shard 1 while shard 0 flushes
         assert_eq!(lookup_in(&st, 1, 100), Some(1));
-        assert_eq!(count_in(&st), 2);
 
         // Committing shard 0 must persist key 100 -> 0 and exclude unflushed shard 1 entries.
         commit_up_to(&mut st, 0);
@@ -934,6 +803,14 @@ mod tests {
         assert_eq!(st2.committed.get(&(1, 30)), Some(&1));
     }
 
+    fn reset() {
+        *global_idx().write().unwrap() = ShardIdxState::default();
+    }
+
+    fn lookup(kind: u8, key: u64) -> Option<u16> {
+        lookup_in(&global_idx().read().unwrap(), kind, key)
+    }
+
     fn ffi_test_lock() -> std::sync::MutexGuard<'static, ()> {
         static MU: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
         MU.get_or_init(|| std::sync::Mutex::new(()))
@@ -944,27 +821,22 @@ mod tests {
     #[test]
     fn ffi_roundtrip_and_null_safety() {
         let _guard = ffi_test_lock();
-        pn_pso_shard_idx_reset();
-        assert_eq!(pn_pso_shard_idx_count(), 0);
-        assert_eq!(pn_pso_shard_idx_lookup(1, 100), -1);
+        reset();
+        assert_eq!(lookup(1, 100), None);
 
         // SAFETY: null pointers are explicitly handled and return false / -1.
         unsafe {
-            assert!(!pn_pso_shard_idx_load(core::ptr::null()));
-            assert!(!pn_pso_shard_idx_save(core::ptr::null()));
             assert_eq!(pn_pso_shard_pick_victim(core::ptr::null(), core::ptr::null(), 4, 2), -1);
         }
 
         pn_pso_shard_idx_record(1, 0xabc, 4);
         pn_pso_shard_idx_record(2, 0xdef, 9);
-        assert_eq!(pn_pso_shard_idx_count(), 2);
-        assert_eq!(pn_pso_shard_idx_lookup(1, 0xabc), 4);
-        assert_eq!(pn_pso_shard_idx_lookup(2, 0xdef), 9);
+        assert_eq!(lookup(1, 0xabc), Some(4));
+        assert_eq!(lookup(2, 0xdef), Some(9));
 
         let base = std::env::temp_dir().join(format!("rt_pso_shard_idx_ffi_{}", std::process::id()));
         let path = PathBuf::from(format!("{}.sidx", base.to_str().unwrap()));
         let cbase = CString::new(base.to_str().unwrap()).unwrap();
-        let cpath = CString::new(path.to_str().unwrap()).unwrap();
         // Committing up to shard 4 saves only shard 4 and excludes unflushed shard 9.
         // SAFETY: valid NUL-terminated C strings.
         unsafe {
@@ -981,21 +853,10 @@ mod tests {
             pn_pso_shard_idx_op(cbase.as_ptr(), 1 + 9);
         }
 
-        pn_pso_shard_idx_reset();
-        assert_eq!(pn_pso_shard_idx_count(), 0);
-        // SAFETY: valid NUL-terminated C string.
-        assert!(unsafe { pn_pso_shard_idx_load(cpath.as_ptr()) });
-        assert_eq!(pn_pso_shard_idx_count(), 2);
-        assert_eq!(pn_pso_shard_idx_lookup(1, 0xabc), 4);
-        assert_eq!(pn_pso_shard_idx_lookup(2, 0xdef), 9);
-
-        // Direct save writes committed entries outside the lock.
-        pn_pso_shard_idx_record(1, 0xfff, 10);
-        // SAFETY: valid NUL-terminated C string.
-        assert!(unsafe { pn_pso_shard_idx_save(cpath.as_ptr()) });
-        let saved = load_from_path(&path).expect("direct save excludes pending");
-        assert_eq!(saved.len(), 2);
-        assert_eq!(saved.get(&(1, 0xfff)), None);
+        reset();
+        global_idx().write().unwrap().committed = load_from_path(&path).unwrap();
+        assert_eq!(lookup(1, 0xabc), Some(4));
+        assert_eq!(lookup(2, 0xdef), Some(9));
 
         let lu = [50u64, 10, 30];
         let op = [1u8, 1, 1];
@@ -1058,10 +919,9 @@ mod tests {
     #[test]
     fn lazy_hits_stay_non_authoritative_and_survive_eviction() {
         let _guard = ffi_test_lock();
-        pn_pso_shard_idx_reset();
+        reset();
         pn_pso_shard_idx_record_hit(1, 0x111, 5);
-        assert_eq!(pn_pso_shard_idx_count(), 1);
-        assert_eq!(pn_pso_shard_idx_lookup(1, 0x111), 5);
+        assert_eq!(lookup(1, 0x111), Some(5));
 
         let (mut lo, mut hi) = (-1i32, -1i32);
         // Hit key resolves directly to shard 5 even on a sync frame.
@@ -1076,16 +936,7 @@ mod tests {
         // SAFETY: valid writable pointers.
         let b_sync = unsafe { pn_pso_shard_idx_plan(8, 2, true, 1, 0x222, &mut lo, &mut hi) };
         assert_eq!(b_sync, 0);
-
-        // Direct save must NOT persist lazy hits as an authoritative complete index.
-        let path = unique_temp_path("lazy_hits");
-        let cpath = CString::new(path.to_str().unwrap()).unwrap();
-        // SAFETY: valid NUL-terminated C string.
-        assert!(unsafe { pn_pso_shard_idx_save(cpath.as_ptr()) });
-        let saved = load_from_path(&path).expect("empty authoritative sidecar");
-        assert!(saved.is_empty());
-        let _ = fs::remove_file(&path);
-        pn_pso_shard_idx_reset();
+        reset();
     }
 
     #[test]
@@ -1112,7 +963,7 @@ mod tests {
 
         // FFI roundtrip writes compacted sidecar and removes file when all shards dropped.
         let _guard = ffi_test_lock();
-        pn_pso_shard_idx_reset();
+        reset();
         pn_pso_shard_idx_record(1, 0xa, 0);
         pn_pso_shard_idx_record(1, 0xb, 1);
         pn_pso_shard_idx_record(1, 0xc, 2);
@@ -1127,15 +978,14 @@ mod tests {
         let loaded = load_from_path(&path).expect("compacted sidecar should exist");
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded.get(&(1, 0xb)), Some(&0));
-        assert_eq!(pn_pso_shard_idx_lookup(1, 0xa), -1);
-        assert_eq!(pn_pso_shard_idx_lookup(1, 0xb), 0);
-        assert_eq!(pn_pso_shard_idx_lookup(1, 0xc), -1);
+        assert_eq!(lookup(1, 0xa), None);
+        assert_eq!(lookup(1, 0xb), Some(0));
+        assert_eq!(lookup(1, 0xc), None);
 
         // Dropping the last shard deletes the sidecar and resets memory.
         let drop_all = [-1i32];
         // SAFETY: valid C string and slice length matching `len`.
         unsafe { pn_pso_shard_idx_remap(cbase.as_ptr(), drop_all.as_ptr(), 1) };
         assert!(!path.exists());
-        assert_eq!(pn_pso_shard_idx_count(), 0);
     }
 }

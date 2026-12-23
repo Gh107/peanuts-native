@@ -1,14 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Tests for img_retype modeled on engine/host/tests/t_android_spvpatch.c.
+// Tests for img_retype.
 
-use core::ffi::{CStr, c_char, c_void};
-
-use rt_pso::img_retype::{img_retype, pn_pso_img_retype_alloc};
-
-unsafe extern "C" {
-    fn free(p: *mut c_void);
-}
+use rt_pso::img_retype::img_retype;
 
 fn ins(op: u32, args: &[u32]) -> Vec<u32> {
     let mut v = vec![((args.len() as u32 + 1) << 16) | op];
@@ -145,49 +139,5 @@ fn refuses_invalid_masks_and_images() {
     assert_eq!(
         img_retype(&tex_module(1), 0, 1u64 << 2, 0).unwrap_err(),
         "binding 2 is not a float storage image of unknown format or a float texture"
-    );
-}
-
-#[test]
-fn c_abi_round_trip() {
-    let m = storage_img_module(0);
-    let mut onw = 0usize;
-    let mut err = [0 as c_char; 128];
-    // SAFETY: valid input and writable output slots.
-    let p = unsafe {
-        pn_pso_img_retype_alloc(
-            m.as_ptr(),
-            m.len(),
-            0,
-            1,
-            0,
-            &mut onw,
-            err.as_mut_ptr(),
-            err.len(),
-        )
-    };
-    assert!(!p.is_null());
-    assert_eq!(onw, img_retype(&m, 0, 1, 0).unwrap().unwrap().len());
-    // SAFETY: allocated by `malloc`.
-    unsafe { free(p.cast::<c_void>()) };
-
-    // SAFETY: empty mask returns null with error text.
-    let p_bad = unsafe {
-        pn_pso_img_retype_alloc(
-            m.as_ptr(),
-            m.len(),
-            0,
-            0,
-            0,
-            &mut onw,
-            err.as_mut_ptr(),
-            err.len(),
-        )
-    };
-    assert!(p_bad.is_null());
-    // SAFETY: NUL-terminated by call.
-    assert_eq!(
-        unsafe { CStr::from_ptr(err.as_ptr()) }.to_str().unwrap(),
-        "no image, or an image both uint and int"
     );
 }

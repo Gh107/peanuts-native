@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// vin_retype on a small vertex module: loads bit-cast or converted, chains retyped, refusals with their texts, the
-// C ABI's two-call protocol.
+// vin_retype on a small vertex module: loads bit-cast or converted, chains retyped, refusals with their texts.
 
-use rt_pso::{pn_pso_vin_retype, vin_retype};
+use rt_pso::vin_retype;
 
 fn ins(op: u32, a: &[u32]) -> Vec<u32> {
     let mut v = vec![((a.len() as u32 + 1) << 16) | op];
@@ -119,65 +118,6 @@ fn refuses_with_the_c_texts() {
     assert_eq!(
         vin_retype(&module(None, true), 1, 0).unwrap_err(),
         "opcode 57 uses a retyped input (id 20)"
-    );
-}
-
-#[test]
-fn c_abi_asks_for_room_then_fills() {
-    let m = module(None, false);
-    let (mut n, mut err) = (0usize, [0 as core::ffi::c_char; 64]);
-    // SAFETY: valid input, no output buffer, a length slot and an error buffer.
-    let r = unsafe {
-        pn_pso_vin_retype(
-            m.as_ptr(),
-            m.len(),
-            1,
-            0,
-            core::ptr::null_mut(),
-            0,
-            &mut n,
-            err.as_mut_ptr(),
-            64,
-        )
-    };
-    assert_eq!(r, -2);
-    let mut out = vec![0u32; n];
-    // SAFETY: an output buffer of the length asked for.
-    let r = unsafe {
-        pn_pso_vin_retype(
-            m.as_ptr(),
-            m.len(),
-            1,
-            0,
-            out.as_mut_ptr(),
-            n,
-            &mut n,
-            err.as_mut_ptr(),
-            64,
-        )
-    };
-    assert_eq!(r, 1);
-    assert_eq!(out, vin_retype(&m, 1, 0).unwrap());
-    // SAFETY: as above; a refusal writes its reason.
-    let r = unsafe {
-        pn_pso_vin_retype(
-            m.as_ptr(),
-            m.len(),
-            4,
-            0,
-            out.as_mut_ptr(),
-            n,
-            &mut n,
-            err.as_mut_ptr(),
-            64,
-        )
-    };
-    assert_eq!(r, 0);
-    // SAFETY: NUL-terminated by the call.
-    let s = unsafe { core::ffi::CStr::from_ptr(err.as_ptr()) };
-    assert_eq!(
-        s.to_str().unwrap(),
-        "inputs 0x4 are not vec4 float Input variables"
     );
 }
 

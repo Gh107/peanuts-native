@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Resolve bindless compute images whose handles are at constant UBO byte offsets.
-use crate::{
-    operands::instructions,
-    replay::{put_text, to_c},
-    words::table,
-};
-use std::{ffi::c_char, ptr};
+use crate::{operands::instructions, words::table};
 
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
 #[repr(C)]
@@ -442,162 +437,95 @@ pub(crate) fn scalar_images(
         .map_err(String::from)
 }
 
-/// A null out_nw requests only site records and returns null.
-/// # Safety
-/// All buffers must be disjoint and valid for the supplied counts. Free the result with free.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_cs_img_ubo(
-    w: *const u32,
-    nw: usize,
-    binds: *const u32,
-    regs: *const i16,
-    n: i32,
-    c0: u32,
-    arrays: *const u32,
-    na: i32,
-    used: u64,
-    sites: *mut PnCsImgSite,
-    limit: i32,
-    nsites: *mut i32,
-    out_nw: *mut usize,
-    err: *mut c_char,
-    errn: usize,
-) -> *mut u32 {
-    // SAFETY: per caller contract.
-    unsafe {
-        put_text(err, errn, "");
-        if !nsites.is_null() {
-            *nsites = 0
-        }
-        if !out_nw.is_null() {
-            *out_nw = 0
-        }
-        if n <= 0
-            || na <= 0
-            || limit <= 0
-            || sites.is_null()
-            || nsites.is_null()
-            || binds.is_null()
-            || regs.is_null()
-            || arrays.is_null()
-        {
-            return ptr::null_mut();
-        }
-        let b = Bindings {
-            binds: std::slice::from_raw_parts(binds, n as usize),
-            regs: std::slice::from_raw_parts(regs, n as usize),
-            c0,
-            arrays: std::slice::from_raw_parts(arrays, na as usize),
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modules::*;
+
+    fn made(w: &[u32], used: u64) -> Option<(Vec<u32>, Vec<PnCsImgSite>)> {
+        let bindings = || Bindings {
+            binds: &[1],
+            regs: &[3],
+            c0: 0,
+            arrays: &[4],
             used,
         };
-        let res = std::panic::catch_unwind(|| {
-            rewrite(
-                crate::replay::c_words(w, nw),
-                b,
-                limit.min(32) as usize,
-                !out_nw.is_null(),
-            )
-        });
-        match res {
-            Ok(Ok(Some((words, found)))) => {
-                let p = if out_nw.is_null() {
-                    ptr::null_mut()
-                } else {
-                    to_c(&words, out_nw)
-                };
-                if !out_nw.is_null() && p.is_null() {
-                    put_text(err, errn, "out of memory");
-                    return p;
-                }
-                for (k, s) in found.iter().enumerate() {
-                    *sites.add(k) = s.info
-                }
-                *nsites = found.len() as i32;
-                p
-            }
-            Ok(Ok(None)) => ptr::null_mut(),
-            Ok(Err(e)) => {
-                put_text(err, errn, e);
-                ptr::null_mut()
-            }
-            Err(_) => {
-                put_text(err, errn, "compute image rewrite failed");
-                ptr::null_mut()
-            }
-        }
+        let (out, sites) = rewrite(w, bindings(), 8, true).ok().flatten()?;
+        let (empty, probe) = rewrite(w, bindings(), 8, false).unwrap().unwrap();
+        assert_eq!(empty.capacity(), 0);
+        let info = |s: &[Site]| s.iter().map(|s| s.info).collect::<Vec<_>>();
+        assert_eq!(info(&probe), info(&sites));
+        Some((out, info(&sites)))
     }
-}
 
-#[test]
-fn atomic_pointer_uses_the_scalar_image() {
-    let text = include_str!("../../../engine/host/tests/t_android_spvpatch.c");
-    let body = text
-        .split_once("CS_IMG_UBO_OK[")
-        .unwrap()
-        .1
-        .split_once('{')
-        .unwrap()
-        .1
-        .split_once('}')
-        .unwrap()
-        .0;
-    let mut w: Vec<u32> = body
-        .split(',')
-        .map(str::trim)
-        .filter(|x| !x.is_empty())
-        .map(|x| u32::from_str_radix(x.strip_prefix("0x").unwrap(), 16).unwrap())
-        .collect();
-    let mut at = 5;
-    let mut chains = Vec::new();
-    for a in instructions(&w[5..]) {
-        if a[0] as u16 == 65 && a.len() == 5 {
-            chains.push(a[2]);
-        }
-        if a[0] as u16 == 61 && chains.contains(&a[3]) {
-            break;
-        }
-        at += a.len();
+    fn at(w: &[u32], ins: &[u32]) -> usize {
+        w.windows(ins.len()).position(|x| x == ins).unwrap()
     }
-    let chain = w[at + 3];
-    let id = w[3];
-    let ty = w[at + 1];
-    w.splice(at..at, [6 << 16 | 60, ty, id, chain, chain, chain]);
-    w[3] += 1;
-    let run = |emit| {
-        rewrite(
-            &w,
-            Bindings {
-                binds: &[1],
-                regs: &[3],
-                c0: 0,
-                arrays: &[4],
-                used: 19,
-            },
-            8,
-            emit,
-        )
-        .unwrap()
-        .unwrap()
-    };
-    let (out, sites) = run(true);
-    let (empty, probe) = run(false);
-    assert_eq!(empty.capacity(), 0);
-    assert!(
-        probe
-            .iter()
-            .map(|s| s.info)
-            .eq(sites.iter().map(|s| s.info))
-    );
-    let pointers: Vec<_> = instructions(&out[5..])
-        .filter(|a| a[0] as u16 == 60)
-        .map(|a| a[3])
-        .collect();
-    assert_eq!(std::mem::size_of::<PnCsImgSite>(), 16);
-    assert!(sites.iter().all(|s| s.info.reserved == [0; 3]));
-    assert_eq!(pointers, [w[3]]);
-    assert_ne!(pointers[0], chain);
-    assert_eq!(
-        sites.iter().map(|s| s.info.writes).collect::<Vec<_>>(),
-        [1, 1]
-    );
+
+    #[test]
+    fn a_constant_slot_gets_an_image_of_its_own() {
+        let (out, sites) = made(&CS_IMG_UBO_OK, 19).unwrap();
+        let site = |binding, ubo_off, writes| PnCsImgSite {
+            binding,
+            orig_bind: 4,
+            ubo_reg: 3,
+            ubo_off,
+            writes,
+            reserved: [0; 3],
+        };
+        assert_eq!(sites, [site(4, 36, 0), site(2, 72, 1)]);
+        let gone = |a: &[u32]| a[0] as u16 == 71 && a[2] == 5300 && [0xa, 0xb].contains(&a[1]);
+        assert!(
+            !instructions(&out[5..]).any(gone),
+            "NonUniform of a dead id"
+        );
+        validate(&out, "vulkan1.3");
+
+        // from SPIR-V 1.4 on the entry point lists the new variables
+        let mut w = CS_IMG_UBO_OK;
+        w[1] = 0x10400;
+        let (out, _) = made(&w, 19).unwrap();
+        let entry = instructions(&out[5..]).find(|a| a[0] as u16 == 15).unwrap();
+        assert_eq!(entry[1..], [5, 2, 0x6e69616d, 0, 0x38, 0x39]);
+
+        assert!(made(&CS_IMG_UBO_DYN, 16).is_none(), "a dynamic index");
+    }
+
+    #[test]
+    fn a_subtrahend_is_the_slots_own_base() {
+        // (base + 36) - 72
+        let mut w = CS_IMG_UBO_OK;
+        w[at(&CS_IMG_UBO_OK, &[0x50082, 0xe, 0x29]) + 4] = 0x22;
+        assert!(made(&w, 19).is_none());
+        // (base + 36) - (id & mask): the base aligned down, another word aligned down, a mask that is no alignment
+        for (id, mask, taken) in [(0x27, 0x38, true), (0x22, 0x38, false), (0x27, 0x23, false)] {
+            let mut w = CS_IMG_UBO_OK.to_vec();
+            w[at(&CS_IMG_UBO_OK, &[0x50082, 0xe, 0x29]) + 4] = 0x39;
+            let load = at(&w, &[0x4003d, 0xe, 0x27]) + 4;
+            w.splice(load..load, [0x500c7, 0xe, 0x39, id, mask]);
+            let constant = at(&w, &[0x4002b, 0xe, 0x23]) + 4;
+            w.splice(constant..constant, [0x4002b, 0xe, 0x38, 0xffffffc0]);
+            w[3] = 0x3a;
+            let made = made(&w, 19);
+            assert_eq!(made.is_some(), taken);
+            if let Some((out, sites)) = made {
+                assert_eq!((sites.len(), sites[0].ubo_off), (2, 36));
+                validate(&out, "vulkan1.3");
+            }
+        }
+    }
+
+    #[test]
+    fn atomic_pointer_uses_the_scalar_image() {
+        // the first image's load becomes an OpImageTexelPointer into the array
+        let mut w = CS_IMG_UBO_OK.to_vec();
+        let load = at(&w, &[0x4003d, 0x18, 0xb, 0xa]);
+        let id = w[3];
+        w.splice(load..load, [6 << 16 | 60, 0x18, id, 0xa, 0xa, 0xa]);
+        w[3] += 1;
+        let (out, sites) = made(&w, 19).unwrap();
+        let pointers = instructions(&out[5..]).filter(|a| a[0] as u16 == 60);
+        assert!(pointers.map(|a| a[3]).eq([w[3]]));
+        assert!(sites.iter().all(|s| s.writes == 1) && sites.len() == 2);
+    }
 }

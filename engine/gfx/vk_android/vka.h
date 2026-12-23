@@ -429,7 +429,7 @@ int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, un
 #define VKA_POOL_FB_BINDING 0
 static inline VkDescriptorSetLayout vka_pfb_layout(void) { return (VkDescriptorSetLayout)(uintptr_t)pn_vkb_pool_reads_layout(); }   // the bitmap's set layout (set VKA_POOL_FB_SET of every pipeline layout), VK_NULL_HANDLE when pool reads are not reported
 static inline VkDescriptorSet vka_pfb_set(void) { return (VkDescriptorSet)(uintptr_t)pn_vkb_pool_reads_set(); }            // the bitmap's set, bound with the pool's set (vka_draw.c sets_push)
-static inline unsigned vka_tex_pfb_flags(void) { return pn_vkb_pool_reads_flags(); }              // 0: off; else the VKA_PFB_* flags of pn_pso_pool_fb_alloc for every module made (rt-vk-backend pipeline/driver.rs)
+static inline unsigned vka_tex_pfb_flags(void) { return pn_vkb_pool_reads_flags(); }              // 0: off; else the VKA_PFB_* flags of rt-pso's pool_fb for every module made (rt-vk-backend pipeline/driver.rs)
 static inline void vka_tex_pfb_draw(void) { pn_vkb_pool_reads_draw(); }                   // the draw or dispatch being recorded reads the pool (vka_draw.c): this submission copies the bitmap out
 void vka_tex_pfb_commit(VkCommandBuffer cb, uint64_t fence);   // the submission's end (vka_exec.c): the bitmap copied to a host slot and cleared
 VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags aspect, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz);
@@ -540,7 +540,7 @@ int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint
 typedef struct vka_shader {
     uint64_t key; const dmsh_vk_entry *e; const dmsh_vk_bind *b;
     const vka_shlib *lib;               // the library the entry is in (its header's translator answers; its other modules)
-    uint8_t fcomp[8];                   // a pixel shader: the components of each colour output its module can write (pn_pso_fout_comps), for the write mask; all 0xf when not read
+    uint8_t fcomp[8];                   // a pixel shader: the components of each colour output its module can write (rt-pso's fout_comps), for the write mask; all 0xf when not read
     void *modules;                      // its modules, by recipe (crates/rt-vk-backend/src/pipeline/modules.rs)
     uint64_t tbuf_ssbo_mask;            // rewritten set-0 storage texel buffer bindings (relative to stage base)
     int gs_fx;                          // a geometry shader's memory writes (vka_spv_gs_claim): above 0, its draws bind a claim buffer at VKA_GS_CLAIM_BINDING

@@ -245,11 +245,6 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define FNV1A_64_PRIME 1099511628211
 
 /**
- * Default maximum pipelines prewarmed on startup.
- */
-#define PN_PSO_PREWARM_CAP_DEFAULT 8192
-
-/**
  * Bounded maximum pipelines prewarmed on tight-RAM devices (`< 6 GiB`).
  */
 #define PN_PSO_PREWARM_CAP_LOW_MEM 4096
@@ -365,30 +360,6 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
  * Maximum combined main + shard cache bytes eligible for eager merge into runtime cache (256 MiB).
  */
 #define PN_PSO_SHARD_MERGE_MAX_BYTES (256ull << 20)
-
-typedef enum PnStampDecision {
-    VKA_PCK_SAME,
-    VKA_PCK_CARRIED,
-    VKA_PCK_UNVERIFIED,
-    VKA_PCK_NO_STAMP,
-    VKA_PCK_STALE,
-    VKA_PCK_OFF,
-} PnStampDecision;
-
-typedef struct PnAddr64 {
-    size_t nwords;
-    int32_t lowered;
-    char why[160];
-} PnAddr64;
-
-typedef struct PnCsImgSite {
-    uint32_t binding;
-    uint32_t orig_bind;
-    int16_t ubo_reg;
-    uint16_t ubo_off;
-    uint8_t writes;
-    uint8_t reserved[3];
-} PnCsImgSite;
 
 /**
  * The driver and the shaders the lists belong to.
@@ -643,15 +614,6 @@ typedef struct PnPlayedSource {
 } PnPlayedSource;
 
 /**
- * Open-addressing hash table entry tracking a shader key, occurrence count, and flag.
- */
-typedef struct PnPsoPpcoverEnt {
-    uint64_t k;
-    uint32_t n;
-    uint32_t flag;
-} PnPsoPpcoverEnt;
-
-/**
  * Decision returned by [`prep_budget_step`] and [`pn_prep_budget_step`].
  */
 typedef struct PnPrepBudgetDecision {
@@ -737,29 +699,6 @@ typedef struct PnPsoRsFetch {
     uint8_t all;
 } PnPsoRsFetch;
 
-typedef struct PnStampEntry {
-    uint64_t key;
-    uint64_t hash;
-} PnStampEntry;
-
-typedef struct PnCacheStamp {
-    uint64_t lib;
-    int32_t table;
-    uint64_t dead;
-    struct PnStampEntry *ent;
-    size_t n;
-} PnCacheStamp;
-
-/**
- * Descriptor mapping for one handle-table sampled-image array.
- */
-typedef struct PnTabPool {
-    uint32_t binding;
-    uint32_t ubo_binding;
-    uint32_t off;
-    uint32_t sampler_binding;
-} PnTabPool;
-
 /**
  * A shader as its pipeline layout sees it.
  */
@@ -787,6 +726,11 @@ typedef struct PnLayoutShader {
      */
     bool claims;
 } PnLayoutShader;
+
+typedef struct PnStampEntry {
+    uint64_t key;
+    uint64_t hash;
+} PnStampEntry;
 
 /**
  * One colour target's blend state and write mask in a [`PnVkbKey`], as `VkBlendFactor` and `VkBlendOp`.
@@ -869,18 +813,6 @@ extern "C" {
 #endif // __cplusplus
 
 /**
- * Whether a module goes through `pn_pso_lower_addr64`: `sw < 0` auto (`!has_int64`), `0` off, else on.
- */
-int32_t pn_pso_addr64_wanted(int32_t sw,
-                             int32_t has_int64);
-
-/**
- * # Safety
- * lo is writable and spv holds nspv words. Free the returned module with free.
- */
-uint32_t *pn_pso_lower_addr64(struct PnAddr64 *lo, const uint32_t *spv, size_t nspv);
-
-/**
  * # Safety
  * For a file larger than 32 bytes, header and uuid must point to at least
  * 32 and 16 readable bytes respectively. Discovery only reads the prefix.
@@ -920,57 +852,6 @@ int32_t pn_pso_shard_index(const char *suffix, uint32_t limit);
 bool pn_pso_write_whole(const char *path, const void *data, size_t len);
 
 /**
- * C ABI of [`clip_dist_scan`]: 0 when unused or invalid.
- *
- * # Safety
- * `w` must be null or point to `nw` readable words.
- */
-uint32_t pn_pso_clip_dist_scan(const uint32_t *w, size_t nw);
-
-/**
- * C ABI of [`lower_clip_dist_vertex`]: returns a `malloc`'d buffer when rewritten, else null.
- *
- * # Safety
- * `w` must be null or point to `nw` readable words; `out_nw` must be null or writable.
- */
-uint32_t *pn_pso_clip_dist_vertex_alloc(const uint32_t *w,
-                                        size_t nw,
-                                        uint32_t out_loc,
-                                        size_t *out_nw);
-
-/**
- * C ABI of [`lower_clip_dist_fragment`]: returns a `malloc`'d buffer when rewritten, else null.
- *
- * # Safety
- * `w` must be null or point to `nw` readable words; `out_nw` must be null or writable.
- */
-uint32_t *pn_pso_clip_dist_fragment_alloc(const uint32_t *w,
-                                          size_t nw,
-                                          uint32_t in_loc,
-                                          size_t *out_nw);
-
-/**
- * A null out_nw requests only site records and returns null.
- * # Safety
- * All buffers must be disjoint and valid for the supplied counts. Free the result with free.
- */
-uint32_t *pn_pso_cs_img_ubo(const uint32_t *w,
-                            size_t nw,
-                            const uint32_t *binds,
-                            const int16_t *regs,
-                            int32_t n,
-                            uint32_t c0,
-                            const uint32_t *arrays,
-                            int32_t na,
-                            uint64_t used,
-                            struct PnCsImgSite *sites,
-                            int32_t limit,
-                            int32_t *nsites,
-                            size_t *out_nw,
-                            char *err,
-                            size_t errn);
-
-/**
  * Opens the guard beside the pipeline cache `base` (`on` = `DM_VK_PSO_PREP_GUARD`): judges what the last run left in
  * flight and starts this run's page. Without a cache file there is no guard.
  *
@@ -1002,23 +883,6 @@ void pn_compile_ended(void);
 void pn_compile_hold(bool on);
 
 /**
- * C ABI of [`dual_src`]. Writes the rewritten module into `out` (room for `out_cap` words: `nw + 4` is always
- * enough) and its length into `*out_nw`; on a refusal its reason into `err` (`errn` bytes, NUL-terminated and cut to
- * fit, as `snprintf`). Returns 1 when rewritten, 0 when refused, -1 on a null pointer, too little room or a panic.
- *
- * # Safety
- * `w` must point to `nw` readable words, `out` to `out_cap` writable words, `out_nw` to a writable `usize`, and
- * `err` be null or point to `errn` writable bytes.
- */
-int32_t pn_pso_dual_src(const uint32_t *w,
-                        size_t nw,
-                        uint32_t *out,
-                        size_t out_cap,
-                        size_t *out_nw,
-                        char *err,
-                        size_t errn);
-
-/**
  * C ABI: a program was resolved or released, or whether its vertex shader captures (`vka_tf.c`)
  * may have changed. Called after the change, or with the lock held that a reader of it takes.
  */
@@ -1031,17 +895,6 @@ void pn_pso_facts_changed(void);
 uint64_t pn_pso_facts_stamp(void);
 
 /**
- * C ABI: scans the pixel shader module `w` for shader `key` and keeps its facts; the same words under a key already
- * kept are not read again, other words replace them (words that are not a module are left alone).
- *
- * # Safety
- * `w` must be null or point to `nw` readable words.
- */
-void pn_pso_facts_note(uint64_t key,
-                       const uint32_t *w,
-                       size_t nw);
-
-/**
  * C ABI: the facts kept for shader `key` into `*out`; false (and `*out` untouched) when none are kept: unknown.
  *
  * # Safety
@@ -1051,112 +904,12 @@ bool pn_pso_facts_get(uint64_t key,
                       struct PnPsoFsFacts *out);
 
 /**
- * C ABI of [`fout_comps`]: fills `comp` (8 bytes; zeros when not read) and returns 0, or -1 when the module is
- * not read, a pointer is null or a panic happened.
- *
- * # Safety
- * `w` must point to `nw` readable words and `comp` to 8 writable bytes.
- */
-int32_t pn_pso_fout_comps(const uint32_t *w,
-                          size_t nw,
-                          uint8_t *comp);
-
-/**
- * C ABI of [`fout_retype`]. Returns a malloc'd module owned by the caller (release with `free`),
- * or null with the reason written to `err`.
- *
- * # Safety
- * `w` must be null or contain `nw` readable words. Non-null outputs (`out_nw`, `err`) must be
- * writable for their stated sizes.
- */
-uint32_t *pn_pso_fout_retype_alloc(const uint32_t *w,
-                                   size_t nw,
-                                   uint32_t umask,
-                                   uint32_t smask,
-                                   size_t *out_nw,
-                                   char *err,
-                                   size_t errn);
-
-/**
- * C ABI of [`gmem_bypass`]. Returns a `malloc`'d module (release with `free`), or null.
- *
- * # Safety
- * `w` must be null or point to `nw` readable words. Non-null outputs must be writable for their
- * stated sizes.
- */
-uint32_t *pn_pso_gmem_bypass_alloc(const uint32_t *w,
-                                   size_t nw,
-                                   uint32_t base_binding,
-                                   uint64_t cbuf_mask,
-                                   uint64_t sbuf_ubo_mask,
-                                   uint32_t gmem_binding,
-                                   size_t *out_nw,
-                                   int *sites,
-                                   char *err,
-                                   size_t errn);
-
-/**
- * C ABI of [`gs_claim`]. Returns the count of memory writes (`0`: nothing to do, `*out` null),
- * or `-1` with `err` filled on failure. Passing `out == null` counts without allocating a module.
- *
- * # Safety
- * `w` must be null or contain `nw` readable words. Non-null outputs (`out`, `out_nw`, `err`)
- * must be writable for their stated sizes.
- */
-int pn_pso_gs_claim_alloc(const uint32_t *w,
-                          size_t nw,
-                          uint32_t binding,
-                          uint32_t **out,
-                          size_t *out_nw,
-                          char *err,
-                          size_t errn);
-
-/**
- * C ABI of [`gs_fill`]. Returns a malloc'd module owned by the caller (release with `free`),
- * or null when nothing needed rewriting (`err` empty) or on error (`err` filled).
- *
- * # Safety
- * `w` must be null or contain `nw` readable words. Non-null outputs (`out_nw`, `err`) must be
- * writable for their stated sizes.
- */
-uint32_t *pn_pso_gs_fill_alloc(const uint32_t *w,
-                               size_t nw,
-                               size_t *out_nw,
-                               char *err,
-                               size_t errn);
-
-/**
- * C ABI of [`gs_link`]. Returns a malloc'd module owned by the caller (release with `free`),
- * or null when nothing needed linking (`err` empty) or on error (`err` filled).
- *
- * # Safety
- * Input pointers must be null or contain the stated number of readable words. Non-null outputs
- * (`copied`, `nulled`, `out_nw`, `err`) must be writable for their stated sizes.
- */
-uint32_t *pn_pso_gs_link_alloc(const uint32_t *gw,
-                               size_t gn,
-                               const uint32_t *vw,
-                               size_t vn,
-                               const uint32_t *fw,
-                               size_t fn_,
-                               uint32_t *copied,
-                               uint32_t *nulled,
-                               size_t *out_nw,
-                               char *err,
-                               size_t errn);
-
-/**
  * C ABI of [`has_cap`]: 1 or 0 (also for a null `w` or a panic).
  *
  * # Safety
  * `w` must be null or point to `nw` readable words.
  */
 int32_t pn_pso_has_cap(const uint32_t *w, size_t nw, uint32_t cap);
-
-/**
- * Whether `key`'s build is known to be long.
- */
-bool pn_heavy_has(uint64_t key);
 
 /**
  * Fills `out` with the storage images of descriptor set 0 that declare a format; returns how many (0 for words that are
@@ -1201,56 +954,6 @@ int32_t pn_pso_img_float_rule(uint32_t decl,
                               uint32_t tex,
                               int32_t tex_bytes,
                               int32_t decl_views);
-
-/**
- * C ABI of [`img_floatize`]. Returns a `malloc`'d module (release with `free`), or null.
- *
- * # Safety
- * `w` must be null or point to `nw` readable words. Non-null outputs must be writable for their
- * stated sizes.
- */
-uint32_t *pn_pso_img_floatize_alloc(const uint32_t *w,
-                                    size_t nw,
-                                    uint32_t base,
-                                    uint64_t fmask,
-                                    uint64_t h4mask,
-                                    uint64_t h2mask,
-                                    size_t *out_nw,
-                                    char *err,
-                                    size_t errn);
-
-/**
- * C ABI of [`img_retype`]. Returns a malloc'd module owned by the caller (release with `free`),
- * or null with the reason written to `err`.
- *
- * # Safety
- * `w` must be null or contain `nw` readable words. Non-null outputs (`out_nw`, `err`) must be
- * writable for their stated sizes.
- */
-uint32_t *pn_pso_img_retype_alloc(const uint32_t *w,
-                                  size_t nw,
-                                  uint32_t base,
-                                  uint64_t umask,
-                                  uint64_t smask,
-                                  size_t *out_nw,
-                                  char *err,
-                                  size_t errn);
-
-/**
- * C ABI of [`input_remap`]. Returns a `malloc`'d module (release with `free`), or null.
- *
- * # Safety
- * `w` must be null or point to `nw` readable words. Non-null outputs must be writable for their
- * stated sizes.
- */
-uint32_t *pn_pso_input_remap_alloc(const uint32_t *w,
-                                   size_t nw,
-                                   uint64_t map,
-                                   size_t *out_nw,
-                                   uint32_t *moved,
-                                   uint32_t *consts,
-                                   char *err,
-                                   size_t errn);
 
 /**
  * Hands over the device (once, before any module is made; later calls change nothing).
@@ -1352,11 +1055,6 @@ uint64_t pn_played_id(void);
 const void *pn_played_find(uint64_t key, const void **lib);
 
 /**
- * The content hash of the game's shader `key`, 0: not in its library.
- */
-uint64_t pn_played_content(uint64_t key);
-
-/**
  * Gives the libraries' pages back; they are read again when they are next used.
  */
 void pn_played_advise_drop(void);
@@ -1375,125 +1073,6 @@ bool pn_played_runs(const void *lib, const void *entry, char *why, size_t cap);
 uint32_t pn_played_handles(bool proven);
 
 /**
- * C ABI of [`pool_fb`]. Returns 1 with the rewritten module in `out`, its length in `*out_nw`, the reads given the
- * code in `*sites` and the mode added in `*early`; 0 when the module reads no pool (`err` empty); -3 when it cannot
- * take the code, with the reason in `err` (`errn` bytes, NUL-terminated and cut to fit, as `snprintf`); -2 when
- * `out` is null or `out_cap` too small, with the length needed in `*out_nw` (call again with that much room); -1 on
- * a null `w` or `out_nw`, or a panic. `*sites` and `*early` are 0 unless the module was rewritten; `sites`, `early`
- * and `err` may be null.
- *
- * # Safety
- * `w` must point to `nw` readable words, `out` be null or point to `out_cap` writable words, `out_nw` point to a
- * writable `usize`, `sites` and `early` each be null or point to a writable `int32_t`, and `err` be null or point to
- * `errn` writable bytes.
- */
-int32_t pn_pso_pool_fb(const uint32_t *w,
-                       size_t nw,
-                       uint32_t set,
-                       uint32_t tex_binding,
-                       uint32_t fb_set,
-                       uint32_t fb_binding,
-                       uint32_t flags,
-                       uint32_t alpha_spec,
-                       uint32_t *out,
-                       size_t out_cap,
-                       size_t *out_nw,
-                       int32_t *sites,
-                       int32_t *early,
-                       char *err,
-                       size_t errn);
-
-/**
- * C ABI of [`relay_plan`]: true with the plan in `*out_location`, `*out_slots` and `*out_sites` (each may be null;
- * all 0 on false); false also on a null `vs` or `fs`, or a panic.
- *
- * # Safety
- * `vs` must point to `vn` readable words and `fs` to `fn_`, and each out pointer be null or point to a writable
- * `uint32_t`.
- */
-bool pn_pso_relay_plan(const uint32_t *vs,
-                       size_t vn,
-                       const uint32_t *fs,
-                       size_t fn_,
-                       uint32_t set,
-                       uint32_t tex_binding,
-                       uint32_t max_locations,
-                       uint32_t *out_location,
-                       uint32_t *out_slots,
-                       uint32_t *out_sites);
-
-/**
- * C ABI of [`relay_vertex`]. Returns 1 with the module in `out` and its length in `*out_nw`; -2 when `out` is null
- * or `out_cap` too small, with the length needed in `*out_nw`; -3 when refused, with the reason in `err` (`errn`
- * bytes, NUL-terminated and cut to fit); -1 on a null `w` or `out_nw`, or a panic. `err` may be null.
- *
- * # Safety
- * `w` must point to `nw` readable words, `out` be null or point to `out_cap` writable words, `out_nw` point to a
- * writable `usize`, and `err` be null or point to `errn` writable bytes.
- */
-int32_t pn_pso_relay_vertex(const uint32_t *w,
-                            size_t nw,
-                            uint32_t set,
-                            uint32_t tex_binding,
-                            uint32_t location,
-                            uint32_t slots,
-                            uint32_t *out,
-                            size_t out_cap,
-                            size_t *out_nw,
-                            char *err,
-                            size_t errn);
-
-/**
- * C ABI of [`relay_pixel`]. Returns 1 with the module in `out`, its length in `*out_nw`, the reads and IDs given the
- * code in `*sites` and the mode added in `*early`; -2 when `out` is null or `out_cap` too small, with the length
- * needed in `*out_nw`; -3 when refused, with the reason in `err` (`errn` bytes, NUL-terminated and cut to fit); -1
- * on a null `w` or `out_nw`, or a panic. `*sites` and `*early` are 0 unless the module was made; `sites`, `early`
- * and `err` may be null.
- *
- * # Safety
- * `w` must point to `nw` readable words, `out` be null or point to `out_cap` writable words, `out_nw` point to a
- * writable `usize`, `sites` and `early` each be null or point to a writable `int32_t`, and `err` be null or point to
- * `errn` writable bytes.
- */
-int32_t pn_pso_relay_pixel(const uint32_t *w,
-                           size_t nw,
-                           uint32_t set,
-                           uint32_t tex_binding,
-                           uint32_t fb_set,
-                           uint32_t fb_binding,
-                           uint32_t flags,
-                           uint32_t alpha_spec,
-                           uint32_t location,
-                           uint32_t slots,
-                           uint32_t *out,
-                           size_t out_cap,
-                           size_t *out_nw,
-                           int32_t *sites,
-                           int32_t *early,
-                           char *err,
-                           size_t errn);
-
-/**
- * C ABI of [`ppcover_key`].
- *
- * Returns `0` when `pd` is null, `half` is not `0` or `1`, or the byte offset overflows.
- *
- * # Safety
- * When `pd` is non-null, it must point to at least `16 * row + 8 * half + 8` readable bytes.
- */
-uint64_t pn_pso_ppcover_key(const uint8_t *pd, size_t row, int32_t half);
-
-/**
- * C ABI of [`ppcover_slot`].
- *
- * Returns null when `t` is null, `cap` is zero or not a power of two, or the table is full.
- *
- * # Safety
- * When `t` is non-null, it must point to `cap` writable, initialized `PnPsoPpcoverEnt` entries.
- */
-struct PnPsoPpcoverEnt *pn_pso_ppcover_slot(struct PnPsoPpcoverEnt *t, size_t cap, uint64_t key);
-
-/**
  * C ABI of [`ppcover_drop_cover`].
  *
  * Writes the number of detected cover pixel shaders to `*ncover` when non-null. Returns `rows`
@@ -1504,21 +1083,6 @@ struct PnPsoPpcoverEnt *pn_pso_ppcover_slot(struct PnPsoPpcoverEnt *t, size_t ca
  * When `ncover` is non-null, it must point to a writable `usize`.
  */
 size_t pn_pso_ppcover_drop_cover(uint8_t *pd, size_t rows, size_t *ncover);
-
-/**
- * C ABI of [`precise_depth`]. Returns 1 with the rewritten module in `out` and its length in `*out_nw`; 0 when
- * there is nothing to do; -2 when `out` is null or `out_cap` too small, with the length needed in `*out_nw` (call
- * again with that much room); -1 on a null `w` or `out_nw`, or a panic.
- *
- * # Safety
- * `w` must point to `nw` readable words, `out` be null or point to `out_cap` writable words, and `out_nw` point to
- * a writable `usize`.
- */
-int32_t pn_pso_precise_depth(const uint32_t *w,
-                             size_t nw,
-                             uint32_t *out,
-                             size_t out_cap,
-                             size_t *out_nw);
 
 /**
  * Opens the guard beside the parts cache `base` (`on` = `DM_VK_PSO_PREP_GUARD`): reads the programs left out, adds those
@@ -1613,21 +1177,6 @@ int32_t pn_prewarm_depth_zero(const uint8_t *data,
                               size_t len);
 
 /**
- * Returns `PN_PSO_SYNC_SMALL`, `PN_PSO_SYNC_WRITES`, or `0` for a graphics pipeline miss.
- */
-int32_t pn_pso_sync_why(bool writes, uint32_t w, uint32_t h, uint32_t layers);
-
-/**
- * Checks whether a frame-budgeted miss compile may run now, resetting `*bns` when `frame` changes.
- *
- * Returns `false` when `budget_ms == 0` or either pointer is null.
- *
- * # Safety
- * `bf` and `bns` must be null or valid writable pointers to `u64`.
- */
-bool pn_pso_sync_budget_take(uint64_t frame, uint64_t *bf, uint64_t *bns, uint32_t budget_ms);
-
-/**
  * C ABI entry for first-frame power-of-two cubemap capture (`<= 512`, any mip level, even when
  * `enabled == false`) and 2D non-linear level-0 colour atlas detection (`enabled == true`).
  */
@@ -1680,28 +1229,6 @@ int32_t pn_pso_prewarm_prefetch_mode_for_ram(int32_t configured,
 bool pn_pso_prep_low_mem(uint64_t avail_mb, uint64_t floor_mb);
 
 /**
- * C ABI of [`quad_shfl`]. Returns a `malloc`'d module (release with `free`), or null.
- *
- * # Safety
- * `w` must be null or point to `nw` readable words. Non-null outputs must be writable for their
- * stated sizes.
- */
-uint32_t *pn_pso_quad_shfl_alloc(const uint32_t *w,
-                                 size_t nw,
-                                 size_t *out_nw,
-                                 int *sites,
-                                 char *err,
-                                 size_t errn);
-
-/**
- * C ABI: the module a pipeline takes for pixel module `m`: its late twin when it has one and the pipeline has alpha
- * to coverage (`a2c`), or the alpha test on (`alpha_func`) and the twin's kind is 2; else `m`.
- */
-uint64_t pn_pso_twin_pick(uint64_t m,
-                          int32_t a2c,
-                          int32_t alpha_func);
-
-/**
  * C ABI: the relay's counts as one line for the log into `out` (`n` bytes, NUL-terminated, cut to fit); empty when
  * nothing was kept. Returns the length written.
  *
@@ -1721,58 +1248,6 @@ uint32_t *pn_pso_spec_freeze_alloc(const uint32_t *w,
                                    uint32_t spec_id,
                                    uint32_t value,
                                    size_t *out_nw);
-
-/**
- * Returns a module owned by the caller (release with free), or null.
- * # Safety
- * w must contain nw readable words. Non-null outputs must be writable for their stated sizes.
- */
-uint32_t *pn_pso_dual_src_alloc(const uint32_t *w,
-                                size_t nw,
-                                size_t *out_nw,
-                                char *err,
-                                size_t errn);
-
-/**
- * [`pool_reads`] for C. Returns a module owned by the caller (release with free), or null.
- * # Safety
- * module must contain word_count readable words. Non-null outputs must be writable for their stated lengths.
- */
-uint32_t *pn_pso_pool_fb_alloc(const uint32_t *module,
-                               size_t word_count,
-                               uint32_t set,
-                               uint32_t tex_binding,
-                               uint32_t fb_set,
-                               uint32_t fb_binding,
-                               uint32_t flags,
-                               uint32_t alpha_spec,
-                               size_t *output_count,
-                               int *sites,
-                               int *early,
-                               char *err,
-                               size_t errn);
-
-/**
- * Returns a module owned by the caller (release with free), or null.
- * # Safety
- * module must contain word_count readable words. Non-null outputs must be writable for their stated lengths.
- */
-uint32_t *pn_pso_precise_depth_alloc(const uint32_t *module,
-                                     size_t word_count,
-                                     size_t *output_count);
-
-/**
- * Returns a module owned by the caller (release with free), or null.
- * # Safety
- * w must contain nw readable words. Non-null outputs must be writable for their stated lengths.
- */
-uint32_t *pn_pso_vin_retype_alloc(const uint32_t *w,
-                                  size_t nw,
-                                  uint32_t umask,
-                                  uint32_t smask,
-                                  size_t *out_nw,
-                                  char *err,
-                                  size_t errn);
 
 /**
  * Add transform feedback to a vertex module. Free the result with free.
@@ -1809,21 +1284,9 @@ uint32_t pn_pso_rs_scan(const uint32_t *w,
 
 /**
  * # Safety
- * base covers size bytes. A non-null error buffer covers cap writable bytes.
- */
-bool pn_shlib_check(const uint8_t *base, size_t size, char *err, size_t cap);
-
-/**
- * # Safety
  * md points to eight digest bytes.
  */
 uint64_t pn_shlib_key(const uint8_t *md);
-
-/**
- * # Safety
- * p points to n contiguous 64-byte entries sorted by key.
- */
-const uint8_t *pn_shlib_find(const uint8_t *p, uint32_t n, uint64_t key);
 
 /**
  * Count every matching entry, writing at most max keys in library order.
@@ -1838,49 +1301,6 @@ int32_t pn_shlib_stage_keys(const uint8_t *entries,
                             int32_t max);
 
 /**
- * # Safety
- * p points to n contiguous 16-byte module records.
- */
-const uint8_t *pn_shlib_module(const uint8_t *p, uint8_t n, int32_t variant);
-
-/**
- * # Safety
- * e is a validated 64-byte entry. binds, modules and blob point to the
- * starts of its library's validated tables and payload.
- */
-uint64_t pn_shlib_hash(const uint8_t *e,
-                       const uint8_t *binds,
-                       const uint8_t *modules,
-                       const uint8_t *blob);
-
-/**
- * # Safety
- * Header has passed pn_shlib_check. Optional strings are NUL-terminated.
- * compat is the host table result, or -1 when unavailable. err covers cap bytes when present.
- */
-int32_t pn_shlib_match(const uint8_t *header,
-                       const char *chain,
-                       const char *vk,
-                       const char *game,
-                       const char *abi,
-                       int32_t compat,
-                       char *err,
-                       size_t cap);
-
-/**
- * Decode a checked module into caller-owned storage. The host supplies its linked zstd.
- * # Safety
- * m and blob belong to the checked library, dst covers the declared output size,
- * and a non-null err covers cap bytes. The decoder follows ZSTD_decompress.
- */
-bool pn_shlib_decode(const uint8_t *m,
-                     const uint8_t *blob,
-                     uint32_t *dst,
-                     size_t (*decompress)(void*, size_t, const void*, size_t),
-                     char *err,
-                     size_t cap);
-
-/**
  * C ABI of [`shard_lru_cap`].
  */
 uint32_t pn_pso_shard_lru_cap(uint64_t total_ram_mb, uint8_t is_panvk);
@@ -1892,32 +1312,6 @@ uint8_t pn_pso_shard_can_merge(uint64_t total_ram_mb,
                                uint8_t is_panvk,
                                uint64_t cur_bytes,
                                uint64_t shard_bytes);
-
-/**
- * Clears all entries from the process-wide shader-key-to-shard index.
- */
-void pn_pso_shard_idx_reset(void);
-
-/**
- * Loads a `<parts>.sidx` sidecar file into the process-wide index.
- *
- * Returns `false` if `path` is null, invalid, corrupt, truncated, or oversized; on failure the
- * existing in-memory index is left unchanged.
- *
- * # Safety
- * `path` must be null or a valid NUL-terminated string.
- */
-bool pn_pso_shard_idx_load(const char *path);
-
-/**
- * Atomically saves the committed entries of the process-wide index to `<parts>.sidx` at `path`.
- *
- * Encodes under the read lock and performs all file I/O and `sync_all` after releasing the lock.
- *
- * # Safety
- * `path` must be null or a valid NUL-terminated string.
- */
-bool pn_pso_shard_idx_save(const char *path);
 
 /**
  * Records `(kind, key) -> shard_idx` as pending for an active in-flight shard (bounded to
@@ -1937,16 +1331,6 @@ void pn_pso_shard_idx_record_hit(uint8_t kind, uint64_t key, uint16_t shard_idx)
  * down by 1 so they match `g_shards[]` after skipping the empty flush.
  */
 void pn_pso_shard_idx_shift_pending(uint16_t dropped_idx);
-
-/**
- * Looks up `(kind, key)` in the process-wide index, returning `shard_idx` or `-1` if missing.
- */
-int32_t pn_pso_shard_idx_lookup(uint8_t kind, uint64_t key);
-
-/**
- * Returns the number of unique entries currently stored in the process-wide index.
- */
-uint32_t pn_pso_shard_idx_count(void);
 
 /**
  * C ABI of [`pick_victim`]: returns the open shard index to evict when `open_count >= cap`,
@@ -2000,130 +1384,10 @@ void pn_pso_shard_idx_op(const char *parts_path, int32_t op);
 void pn_pso_shard_idx_remap(const char *parts_path, const int32_t *remap, int32_t len);
 
 /**
- * C ABI of [`spec_freeze`]. Writes the rewritten module into `out` (room for `out_cap` words; the result is never
- * longer than the input, so `nw` words are always enough) and its length into `*out_nw`.
- * Returns 1 when rewritten, 0 when there is nothing to do, -1 on a null pointer, too little room or a panic.
- *
- * # Safety
- * `w` must point to `nw` readable words, `out` to `out_cap` writable words, `out_nw` to a writable `usize`.
- */
-int32_t pn_pso_spec_freeze(const uint32_t *w,
-                           size_t nw,
-                           uint32_t spec_id,
-                           uint32_t value,
-                           uint32_t *out,
-                           size_t out_cap,
-                           size_t *out_nw);
-
-bool pn_pck_reads(enum PnStampDecision decision);
-
-/**
- * # Safety
- * s must own a stamp returned by this module, with no outstanding borrows.
- */
-void pn_pck_free(struct PnCacheStamp *s);
-
-/**
- * # Safety
- * text must cover len bytes. Release the resulting stamp with pn_pck_free.
- */
-void pn_pck_parse(const char *text, size_t len, struct PnCacheStamp *out);
-
-/**
- * # Safety
- * old owns n readable entries. hash_of must accept ctx for the duration of this call.
- * All outputs are writable and disjoint. Release out with pn_pck_free.
- */
-enum PnStampDecision pn_pck_decide(const struct PnCacheStamp *old,
-                                   uint64_t cur,
-                                   int32_t pct,
-                                   uint64_t (*hash_of)(void*, uint64_t),
-                                   void *ctx,
-                                   struct PnCacheStamp *out,
-                                   size_t *live,
-                                   size_t *changed,
-                                   uint64_t *dead);
-
-/**
- * # Safety
- * keep and run cover nk and nr entries respectively, or may be null for zero.
- * len is writable. The caller frees the returned text with free.
- */
-char *pn_pck_format(uint64_t lib,
-                    uint64_t dead,
-                    const struct PnStampEntry *keep,
-                    size_t nk,
-                    const struct PnStampEntry *run,
-                    size_t nr,
-                    size_t *len);
-
-/**
- * C ABI of [`subgroup_rows`]: 1 or 0 (also for a null `w` or a panic).
- *
- * # Safety
- * `w` must be null or point to `nw` readable words.
- */
-int32_t pn_pso_subgroup_rows(const uint32_t *w, size_t nw);
-
-/**
- * C ABI of [`subgroup_single`]. Returns a malloc'd module owned by the caller (release with
- * `free`), or null when there is nothing to rewrite (`*changed = 0`, `err` empty) or on error
- * (`err` filled).
- *
- * # Safety
- * `w` must be null or contain `nw` readable words. Non-null outputs (`out_nw`, `changed`, `err`)
- * must be writable for their stated sizes.
- */
-uint32_t *pn_pso_subgroup_single_alloc(const uint32_t *w,
-                                       size_t nw,
-                                       size_t *out_nw,
-                                       int *changed,
-                                       char *err,
-                                       size_t errn);
-
-/**
- * C ABI of [`table_pool`]. Returns a `malloc`'d module (release with `free`), or null.
- *
- * # Safety
- * `w` must be null or point to `nw` readable words. `t` must be null (when `nt <= 0`) or point
- * to `nt` readable [`PnTabPool`] entries. Non-null outputs must be writable for their stated sizes.
- */
-uint32_t *pn_pso_table_pool_alloc(const uint32_t *w,
-                                  size_t nw,
-                                  const struct PnTabPool *t,
-                                  int nt,
-                                  uint32_t pool_set,
-                                  uint32_t pool_binding,
-                                  uint32_t max_id,
-                                  size_t *out_nw,
-                                  int *sites,
-                                  char *err,
-                                  size_t errn);
-
-/**
  * Maps `VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER` (5) to `VK_DESCRIPTOR_TYPE_STORAGE_BUFFER` (7)
  * when `binding` is inside `stage`'s 64-slot window and its bit is set in `mask`.
  */
 uint8_t pn_pso_tbuf_atomic_desc(uint8_t desc, uint16_t binding, uint8_t stage, uint64_t mask);
-
-/**
- * C ABI of [`rewrite_tbuf_atomics`].
- *
- * Returns:
- * - `1` when rewritten (`*out_words` allocated via `malloc`, caller frees with `free`;
- *   `*out_nwords` and `*out_mask` populated).
- * - `0` when unchanged / fast-path (`*out_words = NULL`, `*out_nwords = 0`, `*out_mask = 0`).
- * - `-1` on invalid arguments, out-of-memory, or panic.
- *
- * # Safety
- * `words` must point to `nwords` readable `u32` words. `out_words`, `out_nwords`, and
- * `out_mask` must be valid, writable, non-null pointers.
- */
-int32_t pn_pso_tbuf_atomic_rewrite(const uint32_t *words,
-                                   size_t nwords,
-                                   uint32_t **out_words,
-                                   size_t *out_nwords,
-                                   uint64_t *out_mask);
 
 /**
  * 1 for a capture, 0 for none, -1 for an unsupported layout.
@@ -2131,47 +1395,6 @@ int32_t pn_pso_tbuf_atomic_rewrite(const uint32_t *words,
  * ctl is null or readable for n bytes. out is writable and disjoint from ctl.
  */
 int32_t pn_pso_tf_layout_read(const uint8_t *ctl, size_t n, struct PnTfLayout *out);
-
-/**
- * C ABI of [`vin_retype`]. Returns 1 with the rewritten module in `out` and its length in `*out_nw`; 0 when
- * refused, with the reason in `err` (`errn` bytes, NUL-terminated and cut to fit, as `snprintf`); -2 when `out` is
- * null or `out_cap` too small, with the length needed in `*out_nw`; -1 on a null `w` or `out_nw`, or a panic.
- *
- * # Safety
- * `w` must point to `nw` readable words, `out` be null or point to `out_cap` writable words, `out_nw` point to a
- * writable `usize`, and `err` be null or point to `errn` writable bytes.
- */
-int32_t pn_pso_vin_retype(const uint32_t *w,
-                          size_t nw,
-                          uint32_t umask,
-                          uint32_t smask,
-                          uint32_t *out,
-                          size_t out_cap,
-                          size_t *out_nw,
-                          char *err,
-                          size_t errn);
-
-/**
- * Returns a bitmask of colour targets (bits `0..8`) whose pixel shader output is float-class.
- *
- * `fout_types` encodes 2 bits per target (`0` = float, `1` = sint, `2` = uint).
- */
-uint32_t pn_pso_zonly_float_outs(uint32_t fout_types, uint32_t uint_mask, bool all_uint);
-
-/**
- * Returns a bitmask of colour targets (bits `0..8`) to write via `ZERO, ONE` blend.
- *
- * Returns `0` when `ncolor <= 0`, either pointer is null, or any target has a non-zero write
- * mask. Clamps `ncolor` to `8`.
- *
- * # Safety
- * When `ncolor > 0`, `fmt` and `mask` must point to at least `min(ncolor, 8)` readable elements.
- */
-uint32_t pn_pso_zonly_targets(int32_t ncolor,
-                              const uint32_t *fmt,
-                              const uint8_t *mask,
-                              uint32_t fout_mask,
-                              uint32_t blendable);
 
 #ifdef __cplusplus
 }  // extern "C"

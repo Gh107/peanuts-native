@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// has_cap: the leading OpCapability instructions, and where the scan stops (the cut-off, header-only, after-another and zero-length cases of t_android_spvpatch.c).
+// has_cap: the leading OpCapability instructions, and where the scan stops (the cut-off, header-only, after-another and zero-length cases).
 
 use rt_pso::has_cap;
 

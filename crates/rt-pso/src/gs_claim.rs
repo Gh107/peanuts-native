@@ -10,9 +10,7 @@
 //! invocation observing 0 executes memory stores, copies, image writes, and
 //! atomics; other invocations skip them while keeping emits unchanged.
 
-use core::ffi::{c_char, c_int};
 
-use crate::replay::{c_words, put_text, to_c};
 
 const SPV_MAGIC: u32 = 0x0723_0203;
 
@@ -599,62 +597,4 @@ pub(crate) fn gs_claim_inner(
 pub fn gs_claim(w: &[u32], binding: u32) -> Result<Option<(Vec<u32>, usize)>, String> {
     let (module, found) = gs_claim_inner(w, binding, true)?;
     Ok(module.map(|words| (words, found)))
-}
-
-/// C ABI of [`gs_claim`]. Returns the count of memory writes (`0`: nothing to do, `*out` null),
-/// or `-1` with `err` filled on failure. Passing `out == null` counts without allocating a module.
-///
-/// # Safety
-/// `w` must be null or contain `nw` readable words. Non-null outputs (`out`, `out_nw`, `err`)
-/// must be writable for their stated sizes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_gs_claim_alloc(
-    w: *const u32,
-    nw: usize,
-    binding: u32,
-    out: *mut *mut u32,
-    out_nw: *mut usize,
-    err: *mut c_char,
-    errn: usize,
-) -> c_int {
-    // SAFETY: all pointers are null or valid/writable per contract.
-    unsafe {
-        if !out.is_null() {
-            *out = core::ptr::null_mut();
-        }
-        if !out_nw.is_null() {
-            *out_nw = 0;
-        }
-        put_text(err, errn, "");
-        if w.is_null() {
-            put_text(err, errn, "not SPIR-V");
-            return -1;
-        }
-        let want_module = !out.is_null();
-        match std::panic::catch_unwind(|| gs_claim_inner(c_words(w, nw), binding, want_module)) {
-            Ok(Ok((module, found))) => {
-                let Ok(count) = c_int::try_from(found) else {
-                    put_text(err, errn, "too many memory writes");
-                    return -1;
-                };
-                if let Some(words) = module {
-                    let p = to_c(&words, out_nw);
-                    if p.is_null() {
-                        put_text(err, errn, "out of memory");
-                        return -1;
-                    }
-                    *out = p;
-                }
-                count
-            }
-            Ok(Err(why)) => {
-                put_text(err, errn, &why);
-                -1
-            }
-            Err(_) => {
-                put_text(err, errn, "rt-pso panicked");
-                -1
-            }
-        }
-    }
 }

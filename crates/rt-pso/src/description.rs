@@ -66,9 +66,13 @@ pub fn unwritten_targets(
             blendable |= 1 << i;
         }
     }
-    let n = i32::from(key.ncolor);
-    // SAFETY: eight formats and eight masks.
-    Some(unsafe { pn_pso_zonly_targets(n, key.cfmt.as_ptr(), masks.as_ptr(), outputs, blendable) })
+    let n = usize::from(key.ncolor);
+    Some(pn_pso_zonly_targets(
+        &key.cfmt[..n],
+        &masks[..n],
+        outputs,
+        blendable,
+    ))
 }
 
 /// [`Part::Vertex`], [`Part::Pixel`]

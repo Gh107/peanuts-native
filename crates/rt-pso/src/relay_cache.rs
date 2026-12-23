@@ -5,7 +5,7 @@
 //!
 //! - Twins: a pixel module given EarlyFragmentTests has a late twin without them; pipelines whose tests must stay late
 //!   (alpha to coverage, or the alpha test on when the twin's kind is 2) take the twin ([`pn_pso_twin_add`],
-//!   [`pn_pso_twin_pick`], [`pn_pso_twin_take`]).
+//!   [`pn_pso_stages_pick`], [`pn_pso_twin_take`]).
 //! - Relay: on a device without vertexPipelineStoresAndAtomics a vertex module that reads the texture pool cannot
 //!   report its reads. Its words and those of the pixel modules are kept as they came in ([`pn_pso_relay_note`]);
 //!   at pipeline build a vertex and pixel pair gets two relay modules ([`crate::relay_vertex`],
@@ -15,7 +15,7 @@
 //!
 //! - Alpha test: a pixel module with the alpha test's specialization constant (`dm_alpha_func`) keeps its words
 //!   ([`pn_pso_relay_note`]); a pipeline with the alpha test on takes, for its function, a module with that constant
-//!   folded in ([`crate::spec_set`]) and no VkSpecializationInfo, made once per module and function
+//!   folded in ([`crate::spec_fold`]) and no VkSpecializationInfo, made once per module and function
 //!   ([`pn_pso_stages_pick`]). Mali's system driver ran Mario vs. Donkey Kong's alpha test as if the function were
 //!   unset (never discarding) while the same module with the function as a plain constant discarded as Turnip did.
 //!   With `DM_VK_SPEC_FOLD` every stage does so: a module with any SpecId keeps its words, and a stage given a
@@ -941,16 +941,6 @@ pub fn pn_pso_twin_add(early: u64, late: u64, kind: i32) {
     });
 }
 
-/// C ABI: the module a pipeline takes for pixel module `m`: its late twin when it has one and the pipeline has alpha
-/// to coverage (`a2c`), or the alpha test on (`alpha_func`) and the twin's kind is 2; else `m`.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_twin_pick(m: u64, a2c: i32, alpha_func: i32) -> u64 {
-    if m == 0 {
-        return 0;
-    }
-    catch_unwind(|| state().twin_pick(m, a2c, alpha_func)).unwrap_or(m)
-}
-
 /// Module `m` is being destroyed: its late twin (0 when none), forgotten here, for the caller to destroy.
 pub fn pn_pso_twin_take(m: u64) -> u64 {
     if m == 0 {
@@ -1151,7 +1141,7 @@ pub unsafe fn pn_pso_relay_note(
 /// of a pipeline with the alpha test on (`alpha_func` > 0), with `DM_VK_SPEC_FOLD` every stage given a
 /// VkSpecializationInfo (its 4-byte values). When the pixel stage was folded (late depth tests), nothing else changes
 /// (returns 0). Otherwise the pixel stage takes
-/// [`pn_pso_twin_pick`]'s module; then a pipeline
+/// the twin rule's module; then a pipeline
 /// of exactly a vertex and a pixel stage (no tessellation, geometry, task or mesh) whose vertex words and pixel words
 /// (of the early module, when the twin was picked) are kept gets the relay modules in both stages, made on its first
 /// pipeline and reused (keyed by the vertex module, the early pixel module and whether its tests stay late). Returns

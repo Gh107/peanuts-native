@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// fout_comps on a small pixel module: per-component stores, a whole-variable store, a Component decoration, and its C ABI.
+// fout_comps on a small pixel module: per-component stores, a whole-variable store and a Component decoration.
 
-use rt_pso::{fout_comps, pn_pso_fout_comps};
+use rt_pso::fout_comps;
 
 /// A pixel module with one vec4 Output at Location 0 (%8); `stores` (chain index constant ids 6 = 2, 7 = 3) become
 /// OpAccessChain + OpStore, `whole` adds an OpStore of the whole variable, `component` a Component 2 decoration.
@@ -106,31 +106,6 @@ fn a_cut_instruction_or_a_late_location_is_safe() {
     let n = m.len();
     m.splice(n - 2..n - 2, [(4 << 16) | 71, 8, 30, 12]); // Location 12 on %8, after its variable
     assert_eq!(fout_comps(&m).unwrap(), [0; 8]);
-}
-
-#[test]
-fn c_abi_fills_or_zeroes() {
-    let m = module(&[6, 7], false, false);
-    let mut c = [0xffu8; 8];
-    // SAFETY: valid input and an 8-byte output.
-    assert_eq!(
-        unsafe { pn_pso_fout_comps(m.as_ptr(), m.len(), c.as_mut_ptr()) },
-        0
-    );
-    assert_eq!(c[0], 0xc);
-    let bad = module(&[6], false, true);
-    let mut c = [0xffu8; 8];
-    // SAFETY: as above.
-    assert_eq!(
-        unsafe { pn_pso_fout_comps(bad.as_ptr(), bad.len(), c.as_mut_ptr()) },
-        -1
-    );
-    assert_eq!(c, [0; 8]);
-    // SAFETY: null pointers are rejected before any access.
-    assert_eq!(
-        unsafe { pn_pso_fout_comps(core::ptr::null(), 0, core::ptr::null_mut()) },
-        -1
-    );
 }
 
 #[test]

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // precise_depth: the arithmetic of a FragDepth store's expression gets NoContraction, through negates, selects and
-// phis, once; the C ABI's two-call protocol.
+// phis, once.
 
-use rt_pso::{pn_pso_precise_depth, precise_depth};
+use rt_pso::precise_depth;
 
 fn ins(op: u32, a: &[u32]) -> Vec<u32> {
     let mut v = vec![((a.len() as u32 + 1) << 16) | op];
@@ -88,44 +88,6 @@ fn leaves_what_is_marked_or_has_no_depth() {
         precise_depth(&[0x0723_0203, 0, 0, 0, 0]).is_none(),
         "bound 0"
     );
-}
-
-#[test]
-fn c_abi_asks_for_room_then_fills() {
-    let m = module(&[], true);
-    let mut n = 0usize;
-    // SAFETY: valid input, no output buffer, a length slot.
-    let r = unsafe { pn_pso_precise_depth(m.as_ptr(), m.len(), core::ptr::null_mut(), 0, &mut n) };
-    assert_eq!((r, n), (-2, m.len() + 6));
-    let mut out = vec![0u32; n];
-    // SAFETY: an output buffer of the length asked for.
-    let r =
-        unsafe { pn_pso_precise_depth(m.as_ptr(), m.len(), out.as_mut_ptr(), out.len(), &mut n) };
-    assert_eq!(r, 1);
-    assert_eq!(out, precise_depth(&m).unwrap());
-    let none = module(&[], false);
-    // SAFETY: as above.
-    let r = unsafe {
-        pn_pso_precise_depth(
-            none.as_ptr(),
-            none.len(),
-            out.as_mut_ptr(),
-            out.len(),
-            &mut n,
-        )
-    };
-    assert_eq!(r, 0);
-    // SAFETY: null pointers are rejected before any access.
-    let r = unsafe {
-        pn_pso_precise_depth(
-            core::ptr::null(),
-            0,
-            core::ptr::null_mut(),
-            0,
-            core::ptr::null_mut(),
-        )
-    };
-    assert_eq!(r, -1);
 }
 
 #[test]

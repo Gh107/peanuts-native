@@ -36,12 +36,7 @@ pub fn pn_pso_vk_int_class(vk_format: u32) -> i32 {
 /// Returns a bitmask of colour targets (bits `0..8`) whose pixel shader output is float-class.
 ///
 /// `fout_types` encodes 2 bits per target (`0` = float, `1` = sint, `2` = uint).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_zonly_float_outs(
-    fout_types: u32,
-    uint_mask: u32,
-    all_uint: bool,
-) -> u32 {
+pub fn pn_pso_zonly_float_outs(fout_types: u32, uint_mask: u32, all_uint: bool) -> u32 {
     if all_uint {
         return 0;
     }
@@ -54,41 +49,14 @@ pub extern "C" fn pn_pso_zonly_float_outs(
     r
 }
 
-/// Returns a bitmask of colour targets (bits `0..8`) to write via `ZERO, ONE` blend.
-///
-/// Returns `0` when `ncolor <= 0`, either pointer is null, or any target has a non-zero write
-/// mask. Clamps `ncolor` to `8`.
-///
-/// # Safety
-/// When `ncolor > 0`, `fmt` and `mask` must point to at least `min(ncolor, 8)` readable elements.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_zonly_targets(
-    ncolor: i32,
-    fmt: *const u32,
-    mask: *const u8,
-    fout_mask: u32,
-    blendable: u32,
-) -> u32 {
-    if ncolor <= 0 || fmt.is_null() || mask.is_null() {
+/// Returns a bitmask of colour targets (bits `0..8`) to write via `ZERO, ONE` blend: none when any has a write mask.
+pub fn pn_pso_zonly_targets(fmt: &[u32], mask: &[u8], fout_mask: u32, blendable: u32) -> u32 {
+    if mask.iter().any(|&m| m != 0) {
         return 0;
     }
-    let count = ncolor.min(8) as usize;
-    let fmts = unsafe { std::slice::from_raw_parts(fmt, count) };
-    let masks = unsafe { std::slice::from_raw_parts(mask, count) };
-    let mut r = 0u32;
-    for i in 0..count {
-        if masks[i] != 0 {
-            return 0;
-        }
-        if fmts[i] != 0
-            && ((fout_mask >> i) & 1) != 0
-            && ((blendable >> i) & 1) != 0
-            && pn_pso_zonly_fixed(fmts[i])
-        {
-            r |= 1u32 << i;
-        }
-    }
-    r
+    let takes = |i: usize, f: u32| (fout_mask & blendable) >> i & 1 != 0 && pn_pso_zonly_fixed(f);
+    let bit = |(i, &f)| u32::from(takes(i, f)) << i;
+    fmt.iter().enumerate().map(bit).sum()
 }
 
 #[cfg(test)]
@@ -138,87 +106,23 @@ mod tests {
     }
 
     #[test]
-    fn targets_selection_and_safety() {
-        unsafe {
-            assert_eq!(
-                pn_pso_zonly_targets(0, std::ptr::null(), std::ptr::null(), 0xff, 0xff),
-                0
-            );
-            assert_eq!(
-                pn_pso_zonly_targets(-1, std::ptr::null(), std::ptr::null(), 0xff, 0xff),
-                0
-            );
-            assert_eq!(
-                pn_pso_zonly_targets(2, std::ptr::null(), [0u8, 0].as_ptr(), 3, 3),
-                0
-            );
-            assert_eq!(
-                pn_pso_zonly_targets(2, [RGBA8, RGBA8].as_ptr(), std::ptr::null(), 3, 3),
-                0
-            );
-
-            assert_eq!(
-                pn_pso_zonly_targets(2, [RGBA8, RGBA8].as_ptr(), [0, 0].as_ptr(), 3, 3),
-                3
-            );
-            assert_eq!(
-                pn_pso_zonly_targets(2, [RGBA8, RGBA8].as_ptr(), [0, 8].as_ptr(), 3, 3),
-                0
-            );
-            assert_eq!(
-                pn_pso_zonly_targets(
-                    4,
-                    [RGBA16F, R32F, B10G11R11, RGBA8UI].as_ptr(),
-                    [0, 0, 0, 0].as_ptr(),
-                    0xf,
-                    0xf
-                ),
-                0
-            );
-            assert_eq!(
-                pn_pso_zonly_targets(
-                    3,
-                    [RGBA16F, SRGB8, A2B10G10R10].as_ptr(),
-                    [0, 0, 0].as_ptr(),
-                    7,
-                    7
-                ),
-                6
-            );
-            assert_eq!(
-                pn_pso_zonly_targets(3, [RGBA8, BGRA8, RGBA8].as_ptr(), [0, 0, 0].as_ptr(), 5, 3),
-                1
-            );
-            assert_eq!(
-                pn_pso_zonly_targets(
-                    8,
-                    [RGBA8, 0, 0, 0, 0, 0, 0, 0].as_ptr(),
-                    [0; 8].as_ptr(),
-                    0xff,
-                    0xff
-                ),
-                1
-            );
-            assert_eq!(
-                pn_pso_zonly_targets(
-                    3,
-                    [RGBA8_SNORM, R16_SNORM, RGBA8].as_ptr(),
-                    [0, 0, 0].as_ptr(),
-                    7,
-                    7
-                ),
-                4
-            );
-            // ncolor > 8 is clamped to 8.
-            assert_eq!(
-                pn_pso_zonly_targets(12, [RGBA8; 8].as_ptr(), [0; 8].as_ptr(), 0xffff, 0xffff),
-                0xff
-            );
-            let fo = 3 & pn_pso_zonly_float_outs(2, 0, false);
-            assert_eq!(
-                pn_pso_zonly_targets(2, [RGBA8, RGBA8].as_ptr(), [0, 0].as_ptr(), fo, 3),
-                2
-            );
-        }
+    fn targets_selection() {
+        let none = [0; 8];
+        let all = |fmt: &[u32]| pn_pso_zonly_targets(fmt, &none[..fmt.len()], 0xff, 0xff);
+        assert_eq!(all(&[]), 0);
+        assert_eq!(all(&[RGBA8, RGBA8]), 3);
+        assert_eq!(all(&[RGBA16F, R32F, B10G11R11, RGBA8UI]), 0);
+        assert_eq!(all(&[RGBA16F, SRGB8, A2B10G10R10]), 6);
+        assert_eq!(all(&[RGBA8, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(all(&[RGBA8_SNORM, R16_SNORM, RGBA8]), 4);
+        assert_eq!(all(&[RGBA8; 8]), 0xff);
+        // a channel written; written by the shader and blendable only; an integer output
+        assert_eq!(pn_pso_zonly_targets(&[RGBA8, RGBA8], &[0, 8], 3, 3), 0);
+        assert_eq!(
+            pn_pso_zonly_targets(&[RGBA8, BGRA8, RGBA8], &[0; 3], 5, 3),
+            1
+        );
+        let float = pn_pso_zonly_float_outs(2, 0, false);
+        assert_eq!(pn_pso_zonly_targets(&[RGBA8, RGBA8], &[0, 0], float, 3), 2);
     }
 }

@@ -36,8 +36,7 @@ fn keep(key: u64) -> bool {
 }
 
 /// Whether `key`'s build is known to be long.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_heavy_has(key: u64) -> bool {
+pub fn pn_heavy_has(key: u64) -> bool {
     KEYS.read().is_ok_and(|k| k.contains(&key))
 }
 

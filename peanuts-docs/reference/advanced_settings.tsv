@@ -444,7 +444,6 @@ DM_VK_GSR2_OVR	developer	Diagnostics			text			both
 DM_VK_GSR2_TUNE	developer	Diagnostics			text			both						
 DM_VK_GS_CLAIM	developer	Graphics			text			both						
 DM_VK_GS_FILL	developer	Graphics			text		1 with Qualcomm's driver, 0 with others	both						
-DM_VK_GS_SPV	internal	Diagnostics			text			both						test harness
 DM_VK_GUARDED_LOG2	developer	Graphics			text		1 with Arm's driver, 0 with others	both						
 DM_VK_GUEST_FPCR	developer	Diagnostics			text			both						
 DM_VK_GW_ROWS	developer	Performance			text			both						
@@ -453,7 +452,6 @@ DM_VK_HANG_EXIT	developer	Graphics			text			both
 DM_VK_HANG_S	developer	Graphics			text			both						
 DM_VK_HOOKDIR	developer	Diagnostics			text			both						
 DM_VK_I64_ADDR_LOWER	developer	Graphics			text			both						
-DM_VK_I64_SPV_DIR	internal	Diagnostics			text			both						test harness
 DM_VK_IMGMEM	developer	Memory			text			both						
 DM_VK_IMG_DEAD	developer	Memory			text			both						
 DM_VK_IMG_DECL	developer	Graphics			text		0 with Qualcomm's driver before 512.800, 1 with others	both						
@@ -467,7 +465,6 @@ DM_VK_IMG_LIMIT_MB	advanced	Memory	Texture cache limit	the game is killed for me
 DM_VK_IMG_PSI	advanced	Memory	Memory pressure guard	textures reload and stutter although the phone has free memory (Off gives the older behaviour)	toggle	Off=0;On=1	On: the texture cache shrinks when Android stalls on memory	both						
 DM_VK_IMG_RESERVE_MB	developer	Memory			text			both						
 DM_VK_IMG_RETYPE	developer	Memory			text			both						
-DM_VK_IMG_SPV	internal	Diagnostics			text			both						test harness
 DM_VK_IMG_UPGRADE	developer	Memory			text			both						
 DM_VK_INPUT_PREDICT	advanced	Performance	Input prediction	controls feel late in a game that runs at full speed (it reads input later in the frame)	toggle	Off=0;On=1	Off	both	Not measured on every game: it can cause late frames. Restart the game after a change.				input lag;latency	
 DM_VK_IR3_NOPREAMBLE	developer	Graphics			text			both						
@@ -591,7 +588,6 @@ DM_VK_RD_GW	developer	Graphics			text			both
 DM_VK_READBACK_LOG	developer	Diagnostics			text			both						
 DM_VK_RED_REPEAT	developer	Graphics			text			both						
 DM_VK_RELEASE_PART	developer	Graphics			text			both						
-DM_VK_REMAP_SPV	internal	Diagnostics			text			both						test harness
 DM_VK_REPLAY_NICE	developer	Graphics			text			both						
 DM_VK_REUP_LOG	developer	Diagnostics			text			both						
 DM_VK_REUP_SAME	developer	Graphics			text			both						
@@ -651,7 +647,6 @@ DM_VK_TEX_MEMO	developer	Memory			text			both
 DM_VK_TEX_PEEK	developer	Diagnostics			text			both						
 DM_VK_TEX_SOFT	advanced	Memory	Soft textures	the game runs out of memory; large textures lose their finest level and look a little softer	toggle	Off=0;On=1	The game's profile decides	game	Textures look slightly softer. Not measured on every game.				lmk-kill;killed;out of memory	
 DM_VK_TEX_SOFT_LEVELS	advanced	Memory	Soft texture levels	the game still runs out of memory with Soft textures on (more levels save more, textures get softer)	choice	1 level=1;2 levels=2;3 levels=3	1 level	game	Textures look softer with more levels.					
-DM_VK_TEX_SPV	internal	Diagnostics			text			both						test harness
 DM_VK_TEX_STATS	developer	Diagnostics			text			both						
 DM_VK_TEX_STATS_DRAWS	developer	Diagnostics			text			both						
 DM_VK_TEX_STATS_LINES	developer	Diagnostics			text			both						

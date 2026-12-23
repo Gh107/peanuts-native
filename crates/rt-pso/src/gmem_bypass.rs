@@ -3,10 +3,6 @@
 //! Bypass bogus non-c0 uniform-buffer bounds checks before `GMEM_MAP` fallback
 //! (`vka_spv_gmem_bypass` in `engine/gfx/vk_android/vka_spvpatch.c`).
 
-use core::ffi::{c_char, c_int};
-
-use crate::replay::{c_words, put_text, to_c};
-
 const OP_ENTRY_POINT: u32 = 15;
 const OP_TYPE_BOOL: u32 = 20;
 const OP_CONSTANT_FALSE: u32 = 42;
@@ -265,57 +261,4 @@ pub fn gmem_bypass(
 
     o[3] = next;
     Ok(Some((o, patch_at.len())))
-}
-
-/// C ABI of [`gmem_bypass`]. Returns a `malloc`'d module (release with `free`), or null.
-///
-/// # Safety
-/// `w` must be null or point to `nw` readable words. Non-null outputs must be writable for their
-/// stated sizes.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn pn_pso_gmem_bypass_alloc(
-    w: *const u32,
-    nw: usize,
-    base_binding: u32,
-    cbuf_mask: u64,
-    sbuf_ubo_mask: u64,
-    gmem_binding: u32,
-    out_nw: *mut usize,
-    sites: *mut c_int,
-    err: *mut c_char,
-    errn: usize,
-) -> *mut u32 {
-    // SAFETY: per contract.
-    unsafe {
-        if !sites.is_null() {
-            *sites = 0;
-        }
-        put_text(err, errn, "");
-        let words = c_words(w, nw);
-        match std::panic::catch_unwind(|| {
-            gmem_bypass(words, base_binding, cbuf_mask, sbuf_ubo_mask, gmem_binding)
-        }) {
-            Ok(Ok(Some((o, n)))) => {
-                let p = to_c(&o, out_nw);
-                if p.is_null() {
-                    put_text(err, errn, "out of memory");
-                    return core::ptr::null_mut();
-                }
-                if !sites.is_null() {
-                    *sites = c_int::try_from(n).unwrap_or(c_int::MAX);
-                }
-                p
-            }
-            Ok(Ok(None)) => core::ptr::null_mut(),
-            Ok(Err(why)) => {
-                put_text(err, errn, &why);
-                core::ptr::null_mut()
-            }
-            Err(_) => {
-                put_text(err, errn, "rt-pso panicked");
-                core::ptr::null_mut()
-            }
-        }
-    }
 }

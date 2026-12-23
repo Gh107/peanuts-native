@@ -13,9 +13,7 @@
 //! capabilities and dead built-in declarations are removed when no unrewritten
 //! subgroup operations or built-ins remain.
 
-use core::ffi::{c_char, c_int};
 
-use crate::replay::{c_words, put_text, to_c};
 
 const SPV_MAGIC: u32 = 0x0723_0203;
 
@@ -375,60 +373,4 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
 
     o[3] = nb;
     Ok((o, changed))
-}
-
-/// C ABI of [`subgroup_single`]. Returns a malloc'd module owned by the caller (release with
-/// `free`), or null when there is nothing to rewrite (`*changed = 0`, `err` empty) or on error
-/// (`err` filled).
-///
-/// # Safety
-/// `w` must be null or contain `nw` readable words. Non-null outputs (`out_nw`, `changed`, `err`)
-/// must be writable for their stated sizes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_subgroup_single_alloc(
-    w: *const u32,
-    nw: usize,
-    out_nw: *mut usize,
-    changed: *mut c_int,
-    err: *mut c_char,
-    errn: usize,
-) -> *mut u32 {
-    // SAFETY: all pointers are null or valid/writable per contract.
-    unsafe {
-        if !changed.is_null() {
-            *changed = 0;
-        }
-        if !out_nw.is_null() {
-            *out_nw = 0;
-        }
-        put_text(err, errn, "");
-        if w.is_null() {
-            put_text(err, errn, "not SPIR-V");
-            return core::ptr::null_mut();
-        }
-        match std::panic::catch_unwind(|| subgroup_single(c_words(w, nw))) {
-            Ok(Ok((o, chg))) => {
-                if o.is_empty() {
-                    return core::ptr::null_mut();
-                }
-                let p = to_c(&o, out_nw);
-                if p.is_null() {
-                    put_text(err, errn, "out of memory");
-                    return core::ptr::null_mut();
-                }
-                if !changed.is_null() {
-                    *changed = c_int::from(chg);
-                }
-                p
-            }
-            Ok(Err(why)) => {
-                put_text(err, errn, &why);
-                core::ptr::null_mut()
-            }
-            Err(_) => {
-                put_text(err, errn, "rt-pso panicked");
-                core::ptr::null_mut()
-            }
-        }
-    }
 }

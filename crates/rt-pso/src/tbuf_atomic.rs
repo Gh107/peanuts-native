@@ -5,7 +5,6 @@
 //! runtime-array accesses so proprietary ARM Mali drivers do not wrap coordinates at 16 bits.
 
 use crate::operands::{Ids, instructions};
-use crate::replay::{c_words, to_c};
 use crate::words::table;
 
 const SPV_MAGIC: u32 = 0x0723_0203;
@@ -1026,11 +1025,6 @@ pub fn rewrite_tbuf_atomics_base(words: &[u32], base_binding: u32) -> Option<Tbu
     })
 }
 
-/// Rewrites eligible storage texel buffer atomics using `base_binding = 0`.
-pub fn rewrite_tbuf_atomics(words: &[u32]) -> Option<TbufAtomicResult> {
-    rewrite_tbuf_atomics_base(words, 0)
-}
-
 /// Maps `VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER` (5) to `VK_DESCRIPTOR_TYPE_STORAGE_BUFFER` (7)
 /// when `binding` is inside `stage`'s 64-slot window and its bit is set in `mask`.
 #[unsafe(no_mangle)]
@@ -1043,53 +1037,4 @@ pub extern "C" fn pn_pso_tbuf_atomic_desc(desc: u8, binding: u16, stage: u8, mas
         }
     }
     desc
-}
-
-/// C ABI of [`rewrite_tbuf_atomics`].
-///
-/// Returns:
-/// - `1` when rewritten (`*out_words` allocated via `malloc`, caller frees with `free`;
-///   `*out_nwords` and `*out_mask` populated).
-/// - `0` when unchanged / fast-path (`*out_words = NULL`, `*out_nwords = 0`, `*out_mask = 0`).
-/// - `-1` on invalid arguments, out-of-memory, or panic.
-///
-/// # Safety
-/// `words` must point to `nwords` readable `u32` words. `out_words`, `out_nwords`, and
-/// `out_mask` must be valid, writable, non-null pointers.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_tbuf_atomic_rewrite(
-    words: *const u32,
-    nwords: usize,
-    out_words: *mut *mut u32,
-    out_nwords: *mut usize,
-    out_mask: *mut u64,
-) -> i32 {
-    if words.is_null() || out_words.is_null() || out_nwords.is_null() || out_mask.is_null() {
-        return -1;
-    }
-    // SAFETY: outputs are non-null and writable per contract.
-    unsafe {
-        *out_words = core::ptr::null_mut();
-        *out_nwords = 0;
-        *out_mask = 0;
-    }
-    // SAFETY: caller guarantees `words` points to `nwords` readable words.
-    let slice = unsafe { c_words(words, nwords) };
-    match std::panic::catch_unwind(|| rewrite_tbuf_atomics(slice)) {
-        Ok(None) => 0,
-        Ok(Some(res)) => {
-            // SAFETY: `out_nwords` is writable per contract; `to_c` allocates with `malloc`.
-            let ptr = unsafe { to_c(&res.words, out_nwords) };
-            if ptr.is_null() {
-                return -1;
-            }
-            // SAFETY: `out_words` and `out_mask` are writable per contract.
-            unsafe {
-                *out_words = ptr;
-                *out_mask = res.rewritten_bindings;
-            }
-            1
-        }
-        Err(_) => -1,
-    }
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// spec_freeze on small compute modules: what it folds, what it leaves alone, and its C ABI.
+// spec_freeze on small compute modules: what it folds and what it leaves alone.
 
-use rt_pso::{pn_pso_spec_freeze, spec_freeze};
+use rt_pso::spec_freeze;
 
 const OP_DECORATE: u32 = 71;
 const OP_SPEC_TRUE: u32 = 48;
@@ -152,56 +152,4 @@ fn more_than_sixteen_spec_ids_are_left_alone() {
     }
     m.extend_from_slice(&base[at..]);
     assert!(spec_freeze(&m, 0, 1).is_none(), "17 SpecIds");
-}
-
-#[test]
-fn c_abi_writes_into_the_callers_buffer() {
-    let m = module(41, false);
-    let mut out = vec![0u32; m.len()];
-    let mut n = 0usize;
-    // SAFETY: valid input, output buffer of m.len() words and a length slot.
-    let r = unsafe {
-        pn_pso_spec_freeze(
-            m.as_ptr(),
-            m.len(),
-            0,
-            1,
-            out.as_mut_ptr(),
-            out.len(),
-            &mut n,
-        )
-    };
-    assert_eq!(r, 1);
-    assert_eq!(&out[..n], spec_freeze(&m, 0, 1).unwrap().as_slice());
-    // SAFETY: as above; a buffer one word too small is refused.
-    let r =
-        unsafe { pn_pso_spec_freeze(m.as_ptr(), m.len(), 0, 1, out.as_mut_ptr(), n - 1, &mut n) };
-    assert_eq!(r, -1);
-    let none = module(0, false);
-    // SAFETY: as above.
-    let r = unsafe {
-        pn_pso_spec_freeze(
-            none.as_ptr(),
-            none.len(),
-            0,
-            1,
-            out.as_mut_ptr(),
-            out.len(),
-            &mut n,
-        )
-    };
-    assert_eq!(r, 0);
-    // SAFETY: null pointers are rejected before any access.
-    let r = unsafe {
-        pn_pso_spec_freeze(
-            core::ptr::null(),
-            0,
-            0,
-            0,
-            core::ptr::null_mut(),
-            0,
-            core::ptr::null_mut(),
-        )
-    };
-    assert_eq!(r, -1);
 }

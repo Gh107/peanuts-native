@@ -3,9 +3,7 @@
 //! Retype integer storage images bound to float textures (`vka_spv_img_floatize` in
 //! `engine/gfx/vk_android/vka_spvpatch.c`).
 
-use core::ffi::c_char;
 
-use crate::replay::{c_words, put_text, to_c};
 
 const OP_NAME: u32 = 5;
 const OP_MEMBER_NAME: u32 = 6;
@@ -631,47 +629,4 @@ pub fn img_floatize(
 
     o[3] = nb;
     Ok(Some(o))
-}
-
-/// C ABI of [`img_floatize`]. Returns a `malloc`'d module (release with `free`), or null.
-///
-/// # Safety
-/// `w` must be null or point to `nw` readable words. Non-null outputs must be writable for their
-/// stated sizes.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn pn_pso_img_floatize_alloc(
-    w: *const u32,
-    nw: usize,
-    base: u32,
-    fmask: u64,
-    h4mask: u64,
-    h2mask: u64,
-    out_nw: *mut usize,
-    err: *mut c_char,
-    errn: usize,
-) -> *mut u32 {
-    // SAFETY: per contract.
-    unsafe {
-        put_text(err, errn, "");
-        let words = c_words(w, nw);
-        match std::panic::catch_unwind(|| img_floatize(words, base, fmask, h4mask, h2mask)) {
-            Ok(Ok(Some(o))) => {
-                let p = to_c(&o, out_nw);
-                if p.is_null() {
-                    put_text(err, errn, "out of memory");
-                }
-                p
-            }
-            Ok(Ok(None)) => core::ptr::null_mut(),
-            Ok(Err(why)) => {
-                put_text(err, errn, &why);
-                core::ptr::null_mut()
-            }
-            Err(_) => {
-                put_text(err, errn, "rt-pso panicked");
-                core::ptr::null_mut()
-            }
-        }
-    }
 }

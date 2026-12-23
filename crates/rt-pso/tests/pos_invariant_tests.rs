@@ -59,44 +59,21 @@ fn only_the_member_not_yet_invariant_is_given_it() {
 }
 
 mod hook {
-    use std::ffi::c_char;
-
-    use rt_pso::{PN_PSO_PFB_EARLY, pn_pso_pool_fb_alloc, pn_pso_relay_init, pos_invariant};
+    use rt_pso::{PN_PSO_PFB_EARLY, PoolFbArgs, pn_pso_relay_init, pool_reads, pos_invariant};
 
     /// The switch is process-wide: one test at a time.
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    unsafe extern "C" {
-        fn free(p: *mut core::ffi::c_void);
-    }
-
-    fn call(w: &[u32]) -> (Option<Vec<u32>>, i32, i32, u8) {
-        let (mut n, mut s, mut e, mut err) = (0usize, 0i32, 0i32, [0 as c_char; 16]);
-        // SAFETY: live buffers.
-        let p = unsafe {
-            pn_pso_pool_fb_alloc(
-                w.as_ptr(),
-                w.len(),
-                0,
-                0,
-                0,
-                0,
-                0,
-                1,
-                &mut n,
-                &mut s,
-                &mut e,
-                err.as_mut_ptr(),
-                err.len(),
-            )
+    fn words(w: &[u32]) -> Option<Vec<u32>> {
+        let args = PoolFbArgs {
+            set: 0,
+            tex_binding: 0,
+            fb_set: 0,
+            fb_binding: 0,
+            flags: 0,
+            alpha_spec: 1,
         };
-        let out = (!p.is_null()).then(|| {
-            // SAFETY: `n` words from the call, freed once.
-            let v = unsafe { std::slice::from_raw_parts(p, n) }.to_vec();
-            unsafe { free(p.cast()) };
-            v
-        });
-        (out, s, e, err[0].to_ne_bytes()[0])
+        pool_reads(w, &args).words
     }
 
     #[test]
@@ -106,9 +83,9 @@ mod hook {
         let inv = pos_invariant(&w).unwrap();
         pn_pso_relay_init(0, PN_PSO_PFB_EARLY, 64, 64, None, None, 4);
         pn_pso_relay_init(0, 0, 64, 64, None, None, 4);
-        assert_eq!(call(&w).0, Some(inv));
+        assert_eq!(words(&w), Some(inv));
         pn_pso_relay_init(0, PN_PSO_PFB_EARLY, 64, 64, None, None, 1);
-        assert_eq!(call(&w).0, None, "switch off: as before");
+        assert_eq!(words(&w), None, "switch off: as before");
     }
 
     #[test]

@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+function	hash_of			gone			replaced by the tests of crates/rt-pso/src/stamp.rs
+function	main			gone			replaced by the tests of crates/rt-pso/src/stamp.rs
+function	save			gone			replaced by the tests of crates/rt-pso/src/stamp.rs
+function	test_decide			gone			replaced by the tests of crates/rt-pso/src/stamp.rs
+function	test_format_merge			gone			replaced by the tests of crates/rt-pso/src/stamp.rs
+function	test_parse			gone			replaced by the tests of crates/rt-pso/src/stamp.rs

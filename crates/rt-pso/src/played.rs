@@ -567,8 +567,7 @@ pub unsafe extern "C" fn pn_played_find(key: u64, lib: *mut *const c_void) -> *c
 }
 
 /// The content hash of the game's shader `key`, 0: not in its library.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_played_content(key: u64) -> u64 {
+pub fn pn_played_content(key: u64) -> u64 {
     let game = played().map(|p| p.game);
     game.and_then(|g| Some(g.hash(g.find(key)?))).unwrap_or(0)
 }

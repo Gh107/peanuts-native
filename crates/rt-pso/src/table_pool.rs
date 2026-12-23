@@ -3,9 +3,7 @@
 //! Rewrite sampled-image arrays indexed via UBO handle tables to read through the texture pool
 //! (`vka_spv_table_pool` in `engine/gfx/vk_android/vka_spvpatch.c`).
 
-use core::ffi::{c_char, c_int};
 
-use crate::replay::{c_words, put_text, to_c};
 
 const OP_EXTENSION: u32 = 10;
 const OP_EXT_INST_IMPORT: u32 = 11;
@@ -875,65 +873,4 @@ pub fn table_pool(
 
     o[3] = nb;
     Ok(Some((o, sites)))
-}
-
-/// C ABI of [`table_pool`]. Returns a `malloc`'d module (release with `free`), or null.
-///
-/// # Safety
-/// `w` must be null or point to `nw` readable words. `t` must be null (when `nt <= 0`) or point
-/// to `nt` readable [`PnTabPool`] entries. Non-null outputs must be writable for their stated sizes.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn pn_pso_table_pool_alloc(
-    w: *const u32,
-    nw: usize,
-    t: *const PnTabPool,
-    nt: c_int,
-    pool_set: u32,
-    pool_binding: u32,
-    max_id: u32,
-    out_nw: *mut usize,
-    sites: *mut c_int,
-    err: *mut c_char,
-    errn: usize,
-) -> *mut u32 {
-    // SAFETY: per contract.
-    unsafe {
-        if !sites.is_null() {
-            *sites = 0;
-        }
-        put_text(err, errn, "");
-        if nt < 0 || (t.is_null() && nt > 0) {
-            return core::ptr::null_mut();
-        }
-        let words = c_words(w, nw);
-        let tables = if nt == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(t, nt as usize)
-        };
-        match std::panic::catch_unwind(|| table_pool(words, tables, pool_set, pool_binding, max_id))
-        {
-            Ok(Ok(Some((o, n)))) => {
-                let p = to_c(&o, out_nw);
-                if p.is_null() {
-                    put_text(err, errn, "out of memory");
-                    return core::ptr::null_mut();
-                }
-                if !sites.is_null() {
-                    *sites = c_int::try_from(n).unwrap_or(c_int::MAX);
-                }
-                p
-            }
-            Ok(Ok(None)) => core::ptr::null_mut(),
-            Ok(Err(why)) => {
-                put_text(err, errn, &why);
-                core::ptr::null_mut()
-            }
-            Err(_) => {
-                put_text(err, errn, "rt-pso panicked");
-                core::ptr::null_mut()
-            }
-        }
-    }
 }

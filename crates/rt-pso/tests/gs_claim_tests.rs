@@ -1,14 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Tests for gs_claim modeled on engine/host/tests/t_android_spvpatch.c.
+// Tests for gs_claim.
 
-use core::ffi::{CStr, c_char, c_void};
-
-use rt_pso::gs_claim::{gs_claim, pn_pso_gs_claim_alloc};
-
-unsafe extern "C" {
-    fn free(p: *mut c_void);
-}
+use rt_pso::gs_claim::gs_claim;
 
 fn ins(op: u32, args: &[u32]) -> Vec<u32> {
     let mut v = vec![((args.len() as u32 + 1) << 16) | op];
@@ -124,64 +118,5 @@ fn noop_and_errors() {
     assert_eq!(
         gs_claim(&gs_with_writes(false, true), 255).unwrap_err(),
         "a memory write in a loop header block"
-    );
-}
-
-#[test]
-fn c_abi_count_and_alloc() {
-    let m = gs_with_writes(false, false);
-    let mut err = [0 as c_char; 128];
-    // SAFETY: valid input, null out selects count-only mode.
-    let counted = unsafe {
-        pn_pso_gs_claim_alloc(
-            m.as_ptr(),
-            m.len(),
-            255,
-            core::ptr::null_mut(),
-            core::ptr::null_mut(),
-            err.as_mut_ptr(),
-            err.len(),
-        )
-    };
-    assert_eq!(counted, 2);
-
-    let mut out_ptr: *mut u32 = core::ptr::null_mut();
-    let mut out_nw = 0usize;
-    // SAFETY: valid input and writable output slots.
-    let r = unsafe {
-        pn_pso_gs_claim_alloc(
-            m.as_ptr(),
-            m.len(),
-            255,
-            &mut out_ptr,
-            &mut out_nw,
-            err.as_mut_ptr(),
-            err.len(),
-        )
-    };
-    assert_eq!(r, 2);
-    assert!(!out_ptr.is_null());
-    assert!(out_nw > m.len());
-    // SAFETY: allocated by `malloc`.
-    unsafe { free(out_ptr.cast::<c_void>()) };
-
-    // SAFETY: null input fails cleanly.
-    let r_null = unsafe {
-        pn_pso_gs_claim_alloc(
-            core::ptr::null(),
-            0,
-            255,
-            &mut out_ptr,
-            &mut out_nw,
-            err.as_mut_ptr(),
-            err.len(),
-        )
-    };
-    assert_eq!(r_null, -1);
-    assert!(out_ptr.is_null());
-    // SAFETY: NUL-terminated by call.
-    assert_eq!(
-        unsafe { CStr::from_ptr(err.as_ptr()) }.to_str().unwrap(),
-        "not SPIR-V"
     );
 }

@@ -124,27 +124,3 @@ pub fn fout_comps(w: &[u32]) -> Option<[u8; 8]> {
     }
     Some(comp)
 }
-
-/// C ABI of [`fout_comps`]: fills `comp` (8 bytes; zeros when not read) and returns 0, or -1 when the module is
-/// not read, a pointer is null or a panic happened.
-///
-/// # Safety
-/// `w` must point to `nw` readable words and `comp` to 8 writable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_fout_comps(w: *const u32, nw: usize, comp: *mut u8) -> i32 {
-    if w.is_null() || comp.is_null() {
-        return -1;
-    }
-    // SAFETY: `comp` has room for 8 bytes per contract.
-    unsafe { core::ptr::write_bytes(comp, 0, 8) };
-    // SAFETY: non-null, and `nw` readable words per contract.
-    let words = unsafe { core::slice::from_raw_parts(w, nw) };
-    match std::panic::catch_unwind(|| fout_comps(words)) {
-        Ok(Some(c)) => {
-            // SAFETY: `comp` has room for 8 bytes.
-            unsafe { core::ptr::copy_nonoverlapping(c.as_ptr(), comp, 8) };
-            0
-        }
-        _ => -1,
-    }
-}

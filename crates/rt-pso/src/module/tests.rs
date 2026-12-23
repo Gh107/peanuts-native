@@ -7,6 +7,7 @@ use super::host::Host;
 use super::library::*;
 use super::subgroups::Stages;
 use super::*;
+use crate::modules::*;
 use rt_gpu_hal::{PnBackendDefaults, PnBackendDefaultsInput, backend_defaults};
 use std::sync::Mutex;
 
@@ -274,17 +275,6 @@ fn a_handle_table_needs_its_buffer_and_eight_byte_steps() {
     );
 }
 
-/// A module of the C unit test of the rewrites.
-fn module(name: &str) -> Vec<u32> {
-    let text = include_str!("../../../../engine/host/tests/t_android_spvpatch.c");
-    let body = text.split(&format!(" {name}[")).nth(1).unwrap();
-    let body = body.split_once('{').unwrap().1.split_once("};").unwrap().0;
-    body.lines()
-        .flat_map(|l| l.split("//").next().unwrap().split(','))
-        .filter_map(|x| u32::from_str_radix(x.trim().strip_prefix("0x")?, 16).ok())
-        .collect()
-}
-
 /// The base module's words on a device `change` was made to.
 fn base_words(lib: &Image, change: impl FnOnce(&mut Host)) -> Vec<u32> {
     let mut h = host();
@@ -297,7 +287,7 @@ fn base_words(lib: &Image, change: impl FnOnce(&mut Host)) -> Vec<u32> {
 
 #[test]
 fn each_rewrite_follows_its_switch_and_the_drivers_default() {
-    let cull = module("GS_CULL");
+    let cull = GS_CULL.to_vec();
     let lib = image(GS, 0, Vec::new(), cull.clone(), &[BASE]);
     assert_eq!(base_words(&lib, |_| ()), cull);
     assert_ne!(base_words(&lib, |h| h.defaults.gs_fill = true), cull);
@@ -305,7 +295,7 @@ fn each_rewrite_follows_its_switch_and_the_drivers_default() {
     assert_eq!(base_words(&lib, off), cull);
 
     // quad shuffles as quad operations only where the stage runs the library's subgroups
-    let quad = module("QSHFL_FRAG");
+    let quad = QSHFL_FRAG.to_vec();
     let lib = image(FS, F_SUBGROUP, Vec::new(), quad.clone(), &[BASE]);
     let built = base_words(&lib, |_| ());
     assert_eq!(built, quad);
@@ -349,7 +339,7 @@ fn the_records_decide_what_is_read_otherwise() {
         skind: SAMP,
         ..bound(TEX_UBO, 2, 1)
     };
-    let words = module("tab_frag");
+    let words = TAB_FRAG.to_vec();
     let lib = image(
         FS,
         0,
@@ -373,7 +363,7 @@ fn the_records_decide_what_is_read_otherwise() {
         count: 32,
         ..bound(IMG, 4, -1)
     };
-    let words = module("CS_IMG_UBO_OK");
+    let words = CS_IMG_UBO_OK.to_vec();
     let records = vec![bound(DRVCB, 0, 0), bound(UBO_PTR, 1, 3), arrays];
     let lib = image(CS, 0, records, words.clone(), &[BASE]);
     let m = Maker::new(host());
@@ -399,7 +389,7 @@ fn the_records_decide_what_is_read_otherwise() {
     assert_eq!(base_words(&lib, |h| h.cfg.cs_img_ubo = false), words);
 
     // the global memory helper's bogus size checks
-    let words = module("CS_GMEM_BYPASS");
+    let words = CS_GMEM_BYPASS.to_vec();
     let records = vec![bound(CBUF, 1, 1), bound(6, 2, 0), bound(20, 3, -1)];
     let lib = image(CS, 0, records, words.clone(), &[BASE]);
     assert_ne!(base_words(&lib, |_| ()), words);

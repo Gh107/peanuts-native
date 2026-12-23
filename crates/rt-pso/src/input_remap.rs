@@ -3,9 +3,7 @@
 //! Remap a fragment shader's user Input locations (`vka_spv_input_remap` in
 //! `engine/gfx/vk_android/vka_spvpatch.c`).
 
-use core::ffi::c_char;
 
-use crate::replay::{c_words, put_text, to_c};
 
 const OP_ENTRY_POINT: u32 = 15;
 const OP_TYPE_FLOAT: u32 = 22;
@@ -336,59 +334,4 @@ pub fn input_remap(w: &[u32], map: u64) -> Result<Option<(Vec<u32>, u32, u32)>, 
     }
 
     Ok(Some((o, moved, consts)))
-}
-
-/// C ABI of [`input_remap`]. Returns a `malloc`'d module (release with `free`), or null.
-///
-/// # Safety
-/// `w` must be null or point to `nw` readable words. Non-null outputs must be writable for their
-/// stated sizes.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn pn_pso_input_remap_alloc(
-    w: *const u32,
-    nw: usize,
-    map: u64,
-    out_nw: *mut usize,
-    moved: *mut u32,
-    consts: *mut u32,
-    err: *mut c_char,
-    errn: usize,
-) -> *mut u32 {
-    // SAFETY: per contract.
-    unsafe {
-        if !moved.is_null() {
-            *moved = 0;
-        }
-        if !consts.is_null() {
-            *consts = 0;
-        }
-        put_text(err, errn, "");
-        let words = c_words(w, nw);
-        match std::panic::catch_unwind(|| input_remap(words, map)) {
-            Ok(Ok(Some((o, mv, cs)))) => {
-                let p = to_c(&o, out_nw);
-                if p.is_null() {
-                    put_text(err, errn, "out of memory");
-                    return core::ptr::null_mut();
-                }
-                if !moved.is_null() {
-                    *moved = mv;
-                }
-                if !consts.is_null() {
-                    *consts = cs;
-                }
-                p
-            }
-            Ok(Ok(None)) => core::ptr::null_mut(),
-            Ok(Err(why)) => {
-                put_text(err, errn, &why);
-                core::ptr::null_mut()
-            }
-            Err(_) => {
-                put_text(err, errn, "rt-pso panicked");
-                core::ptr::null_mut()
-            }
-        }
-    }
 }

@@ -18,7 +18,7 @@ function	vkf_int_class			moved	crates/rt-pso/src/zonly.rs::pn_pso_vk_int_class	c
 function	layout_slow			moved	crates/rt-vk-backend/src/pipeline/layouts.rs::pn_vkb_layout_make	tests/test_vk_backend_c_pipeline.py::CPipeline.test_todays_c_makes_the_old_sums	
 branch	if (push_cfg < 0 && vka_hal_defaults()->push_desc_force_off)	layout_slow		moved	crates/rt-vk-backend/src/pipeline/layouts.rs::create	tests/test_vk_backend_c_pipeline.py::CPipeline.test_todays_c_makes_the_old_sums	
 function	pc_write_atomic			moved	crates/rt-pso/src/cache_files.rs::write_whole	crates/rt-pso/src/cache_files.rs::a_failed_write_leaves_the_old_file_and_no_other	
-function	pck_hash_of			moved	crates/rt-vk-backend/src/pipeline/cache.rs::content	tests/test_vk_backend_c_pipeline.py::CPipeline.test_todays_c_makes_the_old_sums	
+function	pck_hash_of			moved	crates/rt-vk-backend/src/pipeline/cache.rs::carried	tests/test_vk_backend_c_pipeline.py::CPipeline.test_todays_c_makes_the_old_sums	
 function	save_now			moved	crates/rt-vk-backend/src/pipeline/cache.rs::save	tests/test_vk_backend_c_pipeline.py::CPipeline.test_todays_c_makes_the_old_sums	
 function	saver_main			moved	crates/rt-vk-backend/src/pipeline/cache.rs::saver	tests/test_vk_backend_c_pipeline.py::CPipeline.test_todays_c_makes_the_old_sums	
 function	prep_depth_count			moved	crates/rt-pso/src/prewarm/mod.rs::pn_prewarm_depth_zero	tests/test_vk_backend_c_pipeline.py::CPipeline.test_todays_c_makes_the_old_sums	

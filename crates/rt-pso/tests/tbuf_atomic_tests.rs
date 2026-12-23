@@ -2,19 +2,12 @@
 // Copyright (C) 2026 davdxpx
 // Tests for the storage texel buffer atomic SPIR-V rewrite pass.
 
-use core::ffi::c_void;
-use std::io::Write;
-use std::path::Path;
-use std::process::Command;
-
 use rt_pso::tbuf_atomic::{
-    pn_pso_tbuf_atomic_desc, pn_pso_tbuf_atomic_rewrite,
-    rewrite_tbuf_atomics, rewrite_tbuf_atomics_base, stage_binding_base,
+    pn_pso_tbuf_atomic_desc, rewrite_tbuf_atomics_base, stage_binding_base,
 };
 
-unsafe extern "C" {
-    fn free(p: *mut c_void);
-}
+mod modules;
+use modules::*;
 
 const SPV_MAGIC: u32 = 0x0723_0203;
 const SPV_1_0: u32 = 0x0001_0000;
@@ -39,9 +32,6 @@ const SC_STORAGE_BUFFER: u32 = 12;
 const DEC_BLOCK: u32 = 2;
 const DEC_ARRAY_STRIDE: u32 = 6;
 const DEC_OFFSET: u32 = 35;
-
-const SPIRV_VAL_PATH: &str =
-    r"D:\David\Development\OpenSource\devenv\android-sdk\ndk\28.2.13676358\shader-tools\windows-x86_64\spirv-val.exe";
 
 fn ins(op: u32, args: &[u32]) -> Vec<u32> {
     let mut v = vec![((args.len() as u32 + 1) << 16) | op];
@@ -131,37 +121,6 @@ fn count_extension(w: &[u32], name: &str) -> usize {
         i += len;
     }
     n
-}
-
-fn validate_with_spirv_val(words: &[u32], target_env: &str, label: &str) {
-    if !Path::new(SPIRV_VAL_PATH).is_file() {
-        eprintln!("skipping spirv-val for {label}: not found at {SPIRV_VAL_PATH}");
-        return;
-    }
-    let tmp = std::env::temp_dir().join(format!(
-        "pn_tbuf_atomic_{}_{}.spv",
-        label,
-        std::process::id()
-    ));
-    {
-        let mut f = std::fs::File::create(&tmp).expect("create temp spv");
-        for &word in words {
-            f.write_all(&word.to_le_bytes()).expect("write spv");
-        }
-    }
-    let output = Command::new(SPIRV_VAL_PATH)
-        .arg("--target-env")
-        .arg(target_env)
-        .arg(&tmp)
-        .output()
-        .expect("run spirv-val");
-    let _ = std::fs::remove_file(&tmp);
-    assert!(
-        output.status.success(),
-        "spirv-val ({target_env}) failed for {label}:\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 fn validate_bound(words: &[u32]) {
@@ -316,15 +275,15 @@ fn fast_path_skips_when_no_texel_pointer() {
     w.extend(ins(248, &[4]));
     w.extend(ins(253, &[]));
     w.extend(ins(56, &[]));
-    assert!(rewrite_tbuf_atomics(&w).is_none());
+    assert!(rewrite_tbuf_atomics_base(&w, 0).is_none());
 }
 
 #[test]
 fn rewrites_r32ui_atomics_and_validates() {
     let m = build_atomic_tbuf_module(&TbufSpec { binding: 5, ..Default::default() });
-    validate_with_spirv_val(&m, "vulkan1.1", "r32ui_orig");
+    validate(&m, "vulkan1.1");
 
-    let res = rewrite_tbuf_atomics(&m).expect("rewritten");
+    let res = rewrite_tbuf_atomics_base(&m, 0).expect("rewritten");
     assert_eq!(res.rewritten_bindings, 1u64 << 5);
     assert_eq!(count_op(&res.words, OP_IMAGE_TEXEL_POINTER), 0);
     assert_eq!(count_op(&res.words, OP_ACCESS_CHAIN), 1);
@@ -334,25 +293,25 @@ fn rewrites_r32ui_atomics_and_validates() {
     assert!(has_member_offset_zero(&res.words));
     assert_eq!(count_extension(&res.words, "SPV_KHR_storage_buffer_storage_class"), 0);
     validate_bound(&res.words);
-    validate_with_spirv_val(&res.words, "vulkan1.1", "r32ui_rewritten");
+    validate(&res.words, "vulkan1.1");
 }
 
 #[test]
 fn rewrites_r32i_atomics_and_validates() {
     let m = build_atomic_tbuf_module(&TbufSpec { binding: 3, signed: true, fmt: 24, ..Default::default() });
-    validate_with_spirv_val(&m, "vulkan1.1", "r32i_orig");
+    validate(&m, "vulkan1.1");
 
-    let res = rewrite_tbuf_atomics(&m).expect("rewritten");
+    let res = rewrite_tbuf_atomics_base(&m, 0).expect("rewritten");
     assert_eq!(res.rewritten_bindings, 1u64 << 3);
     assert_eq!(count_op(&res.words, OP_IMAGE_TEXEL_POINTER), 0);
     assert_eq!(count_op(&res.words, OP_ACCESS_CHAIN), 1);
     assert_eq!(var_storage_class(&res.words, 20), Some(SC_STORAGE_BUFFER));
     validate_bound(&res.words);
-    validate_with_spirv_val(&res.words, "vulkan1.1", "r32i_rewritten");
+    validate(&res.words, "vulkan1.1");
 
     // Omitted DescriptorSet defaults to set 0 for eligibility.
     let no_set = build_atomic_tbuf_module(&TbufSpec { set: None, binding: 3, signed: true, fmt: 24, ..Default::default() });
-    let res_no_set = rewrite_tbuf_atomics(&no_set).expect("rewritten default set 0");
+    let res_no_set = rewrite_tbuf_atomics_base(&no_set, 0).expect("rewritten default set 0");
     assert_eq!(res_no_set.rewritten_bindings, 1u64 << 3);
     assert_eq!(var_storage_class(&res_no_set.words, 20), Some(SC_STORAGE_BUFFER));
 }
@@ -360,9 +319,9 @@ fn rewrites_r32i_atomics_and_validates() {
 #[test]
 fn rewrites_mixed_texel_pointer_read_and_write() {
     let m = build_atomic_tbuf_module(&TbufSpec { binding: 2, include_rw: true, ..Default::default() });
-    validate_with_spirv_val(&m, "vulkan1.1", "mixed_rw_orig");
+    validate(&m, "vulkan1.1");
 
-    let res = rewrite_tbuf_atomics(&m).expect("rewritten");
+    let res = rewrite_tbuf_atomics_base(&m, 0).expect("rewritten");
     assert_eq!(res.rewritten_bindings, 1u64 << 2);
     assert_eq!(count_op(&res.words, OP_IMAGE_TEXEL_POINTER), 0);
     assert_eq!(count_op(&res.words, OP_IMAGE_READ), 0);
@@ -373,55 +332,55 @@ fn rewrites_mixed_texel_pointer_read_and_write() {
     assert_eq!(count_op(&res.words, OP_COMPOSITE_EXTRACT), 1);
     assert_eq!(count_op(&res.words, OP_STORE), 1);
     validate_bound(&res.words);
-    validate_with_spirv_val(&res.words, "vulkan1.1", "mixed_rw_rewritten");
+    validate(&res.words, "vulkan1.1");
 }
 
 #[test]
 fn spirv_1_0_adds_extension_once_and_1_3_skips_it() {
     let m10 = build_atomic_tbuf_module(&TbufSpec { version: SPV_1_0, ..Default::default() });
-    let r10 = rewrite_tbuf_atomics(&m10).expect("rewritten 1.0");
+    let r10 = rewrite_tbuf_atomics_base(&m10, 0).expect("rewritten 1.0");
     assert_eq!(count_extension(&r10.words, "SPV_KHR_storage_buffer_storage_class"), 1);
-    validate_with_spirv_val(&r10.words, "vulkan1.0", "spv10_rewritten");
+    validate(&r10.words, "vulkan1.0");
 
     let m10_dup = build_atomic_tbuf_module(&TbufSpec { version: SPV_1_0, preexisting_ext: true, ..Default::default() });
-    let r10_dup = rewrite_tbuf_atomics(&m10_dup).expect("rewritten 1.0 existing ext");
+    let r10_dup = rewrite_tbuf_atomics_base(&m10_dup, 0).expect("rewritten 1.0 existing ext");
     assert_eq!(count_extension(&r10_dup.words, "SPV_KHR_storage_buffer_storage_class"), 1);
-    validate_with_spirv_val(&r10_dup.words, "vulkan1.0", "spv10_dup_rewritten");
+    validate(&r10_dup.words, "vulkan1.0");
 
     let m14 = build_atomic_tbuf_module(&TbufSpec { version: SPV_1_4, binding: 1, ..Default::default() });
-    let r14 = rewrite_tbuf_atomics(&m14).expect("rewritten 1.4");
+    let r14 = rewrite_tbuf_atomics_base(&m14, 0).expect("rewritten 1.4");
     assert_eq!(count_extension(&r14.words, "SPV_KHR_storage_buffer_storage_class"), 0);
-    validate_with_spirv_val(&r14.words, "vulkan1.2", "spv14_rewritten");
+    validate(&r14.words, "vulkan1.2");
 }
 
 #[test]
 fn ineligible_bindings_left_untouched() {
     // set=1
     let s1 = build_atomic_tbuf_module(&TbufSpec { set: Some(1), ..Default::default() });
-    assert!(rewrite_tbuf_atomics(&s1).is_none());
+    assert!(rewrite_tbuf_atomics_base(&s1, 0).is_none());
 
     // binding=64
     let b64 = build_atomic_tbuf_module(&TbufSpec { binding: 64, ..Default::default() });
-    assert!(rewrite_tbuf_atomics(&b64).is_none());
+    assert!(rewrite_tbuf_atomics_base(&b64, 0).is_none());
 
     // Dim=2D (1)
     let dim2d = build_atomic_tbuf_module(&TbufSpec { dim: 1, ..Default::default() });
-    assert!(rewrite_tbuf_atomics(&dim2d).is_none());
+    assert!(rewrite_tbuf_atomics_base(&dim2d, 0).is_none());
 
     // Format=Rgba32f (1) mismatched with u32
     let rgba32f = build_atomic_tbuf_module(&TbufSpec { fmt: 1, ..Default::default() });
-    assert!(rewrite_tbuf_atomics(&rgba32f).is_none());
+    assert!(rewrite_tbuf_atomics_base(&rgba32f, 0).is_none());
 
     // non-zero sample operand
     let sample1 = build_atomic_tbuf_module(&TbufSpec { sample_val: 1, ..Default::default() });
-    assert!(rewrite_tbuf_atomics(&sample1).is_none());
+    assert!(rewrite_tbuf_atomics_base(&sample1, 0).is_none());
 
     // OpImageQuerySize on the loaded image disqualifies the variable
     let mut q = build_atomic_tbuf_module(&TbufSpec { include_rw: true, ..Default::default() });
     let end_pos = q.len() - 2; // before OpReturn + OpFunctionEnd
     let q_ins = ins(OP_IMAGE_QUERY_SIZE, &[5, 40, 31]);
     q.splice(end_pos..end_pos, q_ins);
-    assert!(rewrite_tbuf_atomics(&q).is_none());
+    assert!(rewrite_tbuf_atomics_base(&q, 0).is_none());
 }
 
 #[test]
@@ -468,63 +427,15 @@ fn mixed_eligible_and_ineligible_rewrites_only_eligible() {
     w.extend(ins(253, &[]));
     w.extend(ins(56, &[]));
 
-    validate_with_spirv_val(&w, "vulkan1.1", "partial_orig");
-    let res = rewrite_tbuf_atomics(&w).expect("partial rewrite");
+    validate(&w, "vulkan1.1");
+    let res = rewrite_tbuf_atomics_base(&w, 0).expect("partial rewrite");
     assert_eq!(res.rewritten_bindings, 1u64 << 4);
     assert_eq!(var_storage_class(&res.words, 20), Some(SC_STORAGE_BUFFER));
     assert_eq!(var_storage_class(&res.words, 21), Some(0)); // stayed UniformConstant
     assert_eq!(count_op(&res.words, OP_IMAGE_TEXEL_POINTER), 1);
     assert_eq!(count_op(&res.words, OP_ACCESS_CHAIN), 1);
     validate_bound(&res.words);
-    validate_with_spirv_val(&res.words, "vulkan1.1", "partial_rewritten");
-}
-
-#[test]
-fn ffi_roundtrip_and_invalid_args() {
-    let mut out_ptr: *mut u32 = core::ptr::null_mut();
-    let mut out_len: usize = 99;
-    let mut out_mask: u64 = 99;
-
-    // Invalid null arguments -> -1
-    assert_eq!(
-        unsafe { pn_pso_tbuf_atomic_rewrite(core::ptr::null(), 0, &mut out_ptr, &mut out_len, &mut out_mask) },
-        -1
-    );
-    let m = build_atomic_tbuf_module(&TbufSpec { binding: 6, ..Default::default() });
-    assert_eq!(
-        unsafe { pn_pso_tbuf_atomic_rewrite(m.as_ptr(), m.len(), core::ptr::null_mut(), &mut out_len, &mut out_mask) },
-        -1
-    );
-    assert_eq!(
-        unsafe { pn_pso_tbuf_atomic_rewrite(m.as_ptr(), m.len(), &mut out_ptr, core::ptr::null_mut(), &mut out_mask) },
-        -1
-    );
-    assert_eq!(
-        unsafe { pn_pso_tbuf_atomic_rewrite(m.as_ptr(), m.len(), &mut out_ptr, &mut out_len, core::ptr::null_mut()) },
-        -1
-    );
-
-    // Unchanged fast-path -> 0
-    let noop = [SPV_MAGIC, SPV_1_3, 0, 8, 0];
-    let rc0 = unsafe {
-        pn_pso_tbuf_atomic_rewrite(noop.as_ptr(), noop.len(), &mut out_ptr, &mut out_len, &mut out_mask)
-    };
-    assert_eq!(rc0, 0);
-    assert!(out_ptr.is_null());
-    assert_eq!(out_len, 0);
-    assert_eq!(out_mask, 0);
-
-    // Rewritten -> 1
-    let rc1 = unsafe {
-        pn_pso_tbuf_atomic_rewrite(m.as_ptr(), m.len(), &mut out_ptr, &mut out_len, &mut out_mask)
-    };
-    assert_eq!(rc1, 1);
-    assert!(!out_ptr.is_null());
-    assert!(out_len >= m.len());
-    assert_eq!(out_mask, 1u64 << 6);
-    let rewritten = unsafe { core::slice::from_raw_parts(out_ptr, out_len) };
-    validate_with_spirv_val(rewritten, "vulkan1.1", "ffi_rewritten");
-    unsafe { free(out_ptr.cast::<c_void>()) };
+    validate(&res.words, "vulkan1.1");
 }
 
 #[test]
@@ -556,13 +467,13 @@ fn barriers_and_op_line_do_not_corrupt_image_write_result_type() {
     let write_pos = ret_pos - 4;
     w.splice(write_pos..write_pos, extra);
 
-    validate_with_spirv_val(&w, "vulkan1.1", "barriers_orig");
-    let res = rewrite_tbuf_atomics(&w).expect("rewritten with barriers and OpLine");
+    validate(&w, "vulkan1.1");
+    let res = rewrite_tbuf_atomics_base(&w, 0).expect("rewritten with barriers and OpLine");
     assert_eq!(res.rewritten_bindings, 1u64 << 2);
     assert_eq!(count_op(&res.words, OP_IMAGE_WRITE), 0);
     assert_eq!(count_op(&res.words, OP_COMPOSITE_EXTRACT), 1);
     validate_bound(&res.words);
-    validate_with_spirv_val(&res.words, "vulkan1.1", "barriers_rewritten");
+    validate(&res.words, "vulkan1.1");
 }
 
 #[test]
@@ -573,7 +484,7 @@ fn truncated_group_decorate_does_not_panic() {
     let mut bad = ins(74, &[]);
     bad.extend(ins(75, &[]));
     w.splice(dec_pos..dec_pos, bad);
-    let res = rewrite_tbuf_atomics(&w);
+    let res = rewrite_tbuf_atomics_base(&w, 0);
     // Should not panic; either rewrites cleanly or skips safely.
     assert!(res.is_some());
 }
@@ -581,9 +492,9 @@ fn truncated_group_decorate_does_not_panic() {
 #[test]
 fn rewrites_r32i_with_read_and_write_using_signed_constants() {
     let m = build_atomic_tbuf_module(&TbufSpec { binding: 7, signed: true, fmt: 24, include_rw: true, ..Default::default() });
-    validate_with_spirv_val(&m, "vulkan1.1", "r32i_rw_orig");
+    validate(&m, "vulkan1.1");
 
-    let res = rewrite_tbuf_atomics(&m).expect("rewritten r32i rw");
+    let res = rewrite_tbuf_atomics_base(&m, 0).expect("rewritten r32i rw");
     assert_eq!(res.rewritten_bindings, 1u64 << 7);
     assert_eq!(count_op(&res.words, OP_IMAGE_TEXEL_POINTER), 0);
     assert_eq!(count_op(&res.words, OP_IMAGE_READ), 0);
@@ -606,7 +517,7 @@ fn rewrites_r32i_with_read_and_write_using_signed_constants() {
     }
     assert!(saw_cc);
     validate_bound(&res.words);
-    validate_with_spirv_val(&res.words, "vulkan1.1", "r32i_rw_rewritten");
+    validate(&res.words, "vulkan1.1");
 }
 
 #[test]
@@ -642,7 +553,7 @@ fn constant_null_not_reused_as_struct_member_index() {
     w.extend(ins(253, &[]));
     w.extend(ins(56, &[]));
 
-    let res = rewrite_tbuf_atomics(&w).expect("rewritten");
+    let res = rewrite_tbuf_atomics_base(&w, 0).expect("rewritten");
     // OpAccessChain member index MUST be a fresh OpConstant, NOT OpConstantNull %13.
     let mut i = 5;
     let mut saw_ac = false;
@@ -661,7 +572,7 @@ fn constant_null_not_reused_as_struct_member_index() {
     }
     assert!(saw_ac);
     validate_bound(&res.words);
-    validate_with_spirv_val(&res.words, "vulkan1.1", "const_null_rewritten");
+    validate(&res.words, "vulkan1.1");
 }
 
 #[test]
@@ -686,7 +597,7 @@ fn rewrites_fs_and_gs_binding_windows_and_validates() {
     assert_eq!(count_op(&fs_res.words, OP_IMAGE_TEXEL_POINTER), 0);
     assert_eq!(var_storage_class(&fs_res.words, 20), Some(SC_STORAGE_BUFFER));
     validate_bound(&fs_res.words);
-    validate_with_spirv_val(&fs_res.words, "vulkan1.1", "fs_window_rewritten");
+    validate(&fs_res.words, "vulkan1.1");
     // Out of FS window (binding 255 or 320) -> skipped
     assert!(rewrite_tbuf_atomics_base(
         &build_atomic_tbuf_module(&TbufSpec { binding: 255, ..Default::default() }),
@@ -706,7 +617,7 @@ fn rewrites_fs_and_gs_binding_windows_and_validates() {
     assert_eq!(count_op(&gs_res.words, OP_IMAGE_TEXEL_POINTER), 0);
     assert_eq!(var_storage_class(&gs_res.words, 20), Some(SC_STORAGE_BUFFER));
     validate_bound(&gs_res.words);
-    validate_with_spirv_val(&gs_res.words, "vulkan1.1", "gs_window_rewritten");
+    validate(&gs_res.words, "vulkan1.1");
 }
 
 #[test]

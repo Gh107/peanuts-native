@@ -1,2 +1,13 @@
 kind	name	function	commit	fate	where	test	why
-function	ids_are			moved	crates/rt-pso/src/operands.rs::read	crates/rt-pso/src/operands.rs::operand_positions
+function	ids_are			moved	crates/rt-pso/src/operands.rs::read	crates/rt-pso/src/operands.rs::operand_positions	
+function	count_op			gone			replaced by crates/rt-pso/tests (replay_tests.rs, modules/mod.rs) and the tests of cs_img.rs and addr64.rs
+function	first_body			gone			replaced by crates/rt-pso/tests (replay_tests.rs, modules/mod.rs) and the tests of cs_img.rs and addr64.rs
+function	float_images			gone			replaced by crates/rt-pso/tests (replay_tests.rs, modules/mod.rs) and the tests of cs_img.rs and addr64.rs
+function	has_int64			gone			replaced by crates/rt-pso/tests (replay_tests.rs, modules/mod.rs) and the tests of cs_img.rs and addr64.rs
+function	have_val			gone			replaced by crates/rt-pso/tests (replay_tests.rs, modules/mod.rs) and the tests of cs_img.rs and addr64.rs
+function	insert_body			gone			replaced by crates/rt-pso/tests (replay_tests.rs, modules/mod.rs) and the tests of cs_img.rs and addr64.rs
+function	loc_of			gone			replaced by crates/rt-pso/tests (replay_tests.rs, modules/mod.rs) and the tests of cs_img.rs and addr64.rs
+function	main			gone			replaced by crates/rt-pso/tests (replay_tests.rs, modules/mod.rs) and the tests of cs_img.rs and addr64.rs
+function	storage_of			gone			replaced by crates/rt-pso/tests (replay_tests.rs, modules/mod.rs) and the tests of cs_img.rs and addr64.rs
+function	validate			gone			replaced by crates/rt-pso/tests (replay_tests.rs, modules/mod.rs) and the tests of cs_img.rs and addr64.rs
+function	validate_env			gone			replaced by crates/rt-pso/tests (replay_tests.rs, modules/mod.rs) and the tests of cs_img.rs and addr64.rs

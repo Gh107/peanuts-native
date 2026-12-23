@@ -152,39 +152,3 @@ pub fn precise_depth(w: &[u32]) -> Option<Vec<u32>> {
     out.extend_from_slice(&w[insert..]);
     Some(out)
 }
-
-/// C ABI of [`precise_depth`]. Returns 1 with the rewritten module in `out` and its length in `*out_nw`; 0 when
-/// there is nothing to do; -2 when `out` is null or `out_cap` too small, with the length needed in `*out_nw` (call
-/// again with that much room); -1 on a null `w` or `out_nw`, or a panic.
-///
-/// # Safety
-/// `w` must point to `nw` readable words, `out` be null or point to `out_cap` writable words, and `out_nw` point to
-/// a writable `usize`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_precise_depth(
-    w: *const u32,
-    nw: usize,
-    out: *mut u32,
-    out_cap: usize,
-    out_nw: *mut usize,
-) -> i32 {
-    if w.is_null() || out_nw.is_null() {
-        return -1;
-    }
-    // SAFETY: non-null, and `nw` readable words per contract.
-    let words = unsafe { core::slice::from_raw_parts(w, nw) };
-    match std::panic::catch_unwind(|| precise_depth(words)) {
-        Ok(Some(o)) => {
-            // SAFETY: `out_nw` is non-null and writable per contract.
-            unsafe { *out_nw = o.len() };
-            if out.is_null() || o.len() > out_cap {
-                return -2;
-            }
-            // SAFETY: `out` has room for `out_cap` >= `o.len()` words and does not overlap `o`.
-            unsafe { core::ptr::copy_nonoverlapping(o.as_ptr(), out, o.len()) };
-            1
-        }
-        Ok(None) => 0,
-        Err(_) => -1,
-    }
-}

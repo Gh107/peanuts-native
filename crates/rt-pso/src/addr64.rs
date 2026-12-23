@@ -5,14 +5,6 @@ use crate::{
     operands::{Ids, instructions},
     words::table,
 };
-use std::ffi::c_char;
-
-#[repr(C)]
-pub struct PnAddr64 {
-    pub nwords: usize,
-    pub lowered: i32,
-    pub why: [c_char; 160],
-}
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Kind {
@@ -148,39 +140,6 @@ fn lower(w: &[u32]) -> Result<Option<(Vec<u32>, i32)>, String> {
     Ok(Some((out, count)))
 }
 
-/// # Safety
-/// lo is writable and spv holds nspv words. Free the returned module with free.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_lower_addr64(
-    lo: *mut PnAddr64,
-    spv: *const u32,
-    nspv: usize,
-) -> *mut u32 {
-    if lo.is_null() {
-        return std::ptr::null_mut();
-    }
-    // SAFETY: per caller contract.
-    let lo = unsafe { &mut *lo };
-    lo.nwords = 0;
-    lo.lowered = 0;
-    lo.why[0] = 0;
-    // SAFETY: `nspv` readable words per contract.
-    let error = match lower_addr64(unsafe { crate::replay::c_words(spv, nspv) }) {
-        Ok(None) => return std::ptr::null_mut(),
-        Ok(Some((words, n))) => {
-            let p = unsafe { crate::replay::to_c(&words, &mut lo.nwords) };
-            if !p.is_null() {
-                lo.lowered = n;
-                return p;
-            }
-            "out of memory".to_owned()
-        }
-        Err(e) => e,
-    };
-    unsafe { crate::replay::put_text(lo.why.as_mut_ptr(), lo.why.len(), &error) };
-    std::ptr::null_mut()
-}
-
 #[test]
 fn only_address_pairs_are_lowered() {
     let mut w = vec![
@@ -227,5 +186,32 @@ fn only_address_pairs_are_lowered() {
     assert_eq!(
         lower(&w).unwrap_err(),
         "opcode 128 produces a 64-bit integer value"
+    );
+}
+
+#[test]
+fn the_translators_address_form() {
+    use crate::modules::*;
+    let count = |w: &[u32], op| instructions(&w[5..]).filter(|a| a[0] as u16 == op).count();
+    let (out, count_made) = lower_addr64(&I64_PTR_COMP).unwrap().unwrap();
+    assert_eq!((count_made, count(&out, 120)), (2, 0));
+    // the capability, the names of the type and the bit-cast, and these two
+    assert_eq!(out.len(), I64_PTR_COMP.len() - 2 - 4 - 4 - 4 - 4);
+    assert_eq!(count(&out, 5), count(&I64_PTR_COMP, 5) - 2);
+    let pair = instructions(&I64_PTR_COMP[5..])
+        .find(|a| a[0] as u16 == 80)
+        .unwrap()[2];
+    let casts = instructions(&out[5..]).filter(|a| a[0] as u16 == 124 && a[3] == pair);
+    assert_eq!(casts.count(), 2);
+    validate(&out, "vulkan1.1");
+    validate(&out, "vulkan1.3");
+    for refused in [&I64_ADD_COMP, &I64_CMP_COMP, &I64_CONST_COMP] {
+        assert!(lower_addr64(refused).is_err());
+    }
+    assert_eq!(lower_addr64(&SPV_PFB_FRAG), Ok(None));
+    let wanted = crate::pn_pso_addr64_wanted;
+    assert_eq!(
+        [wanted(-1, 0), wanted(-1, 1), wanted(1, 1), wanted(0, 0)],
+        [1, 0, 1, 0]
     );
 }

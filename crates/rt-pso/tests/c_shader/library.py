@@ -10,13 +10,27 @@ from pathlib import Path
 from random import Random
 from types import SimpleNamespace
 
-ARRAYS = ('engine/host/tests/t_android_spvpatch.c', 'crates/rt-pso/tests/dyn_handles_tests.rs', 'engine/host/tests/memu/memu_fixtures.h',
+ARRAYS = ('crates/rt-pso/tests/modules/mod.rs', 'crates/rt-pso/tests/dyn_handles_tests.rs', 'engine/host/tests/memu/memu_fixtures.h',
           'engine/gfx/vk_android/vka_selftest_spv.h')
 MODELS = {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 5267: 6, 5268: 7, 5364: 6, 5365: 7}   # ExecutionModel -> DMSH_VK_STAGE_*
 CBUF, DRVCB, SBUF, SBUF_UBO, UBO_PTR, TEX, TBUF, IMG, SAMP, SAMP_TEX, SAMP_ID = 1, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13
 TEX_UBO, SAMP_UBO, GMEM_MAP, SPILL, TEX_DYN, SAMP_DYN, UNKNOWN = 14, 15, 20, 22, 23, 24, 255
 EARLY_Z, SUBGROUP, PASSTHROUGH, INTERLOCK, GL_DEPTH, ALPHA_TEST, MESH_PRIM = 1, 4, 16, 64, 1024, 2048, 8192
 RW, ATOMIC, NOSLOT, SAMP_RAW = 1, 2, 8, 16
+MAIN = 0x6e69616d
+
+
+def nonsense(version: int, length: int, name_at: int) -> list[int]:
+    """Words behind a header that are no instructions: every rewrite refuses or leaves them"""
+    out = [0x07230203, version] + [16] * (length - 2)
+    out[name_at] = MAIN
+    return out
+
+
+UNREADABLE = [0x07230203, 0x10000, 0, 16, 0,
+              16, 71, 8, 30, 0, 16, 22, 1, 32, 16, 23, 2, 1, 4, 16, 32, 3, 3, 2, 16, 32, 4, 3, 1, 16, 21, 5, 32, 1, 16, 43, 5, 6, 2, 16, 43, 5, 7, 3,
+              16, 43, 1, 11, 1065353216, 16, 59, 3, 8, 3, 16, 19, 12, 16, 33, 13, 12, 16, 54, 12, 14, 0, 13, 16, 248, 15, 16, 65, 4, 9, 8, 6, 16, 62,
+              9, 11, 16, 65, 4, 10, 8, 7, 16, 62, 10, 11, 16, 253, 16, 56]
 
 
 def modules(root: Path) -> list[tuple[str, list[int]]]:
@@ -26,7 +40,9 @@ def modules(root: Path) -> list[tuple[str, list[int]]]:
         for name, body in re.findall(r'const (?:uint32_t )?(\w+)(?:\[\d*\]|: \[u32; \d+\]) = [{[]([^{}\[\]]*)[}\]];', text):
             words = [int(w, 0) for w in re.findall(r'0x[0-9a-fA-F]+|\b\d+\b', body)]
             if words and words[0] == 0x07230203:
-                out.append((name, words))
+                out.append(({'TAB_FRAG': 'tab_frag', 'PRECISE_DEPTH': 'shader'}.get(name, name), words))   # (a name makes the shader's keys)
+    out[13:13] = [('lit_vs', nonsense(0x10300, 29, 5)), ('lit64_vs', nonsense(0x10300, 31, 6)), ('bad_vs', nonsense(0x10300, 18, 5)), ('zw', UNREADABLE)]
+    out[25:25] = [('FS_TWO_OUT', [*nonsense(0x10000, 21, 6)[:2], 0x80001, *nonsense(0x10000, 21, 6)[3:]])]
     for path in sorted((root / 'tests/fixtures/spvn').glob('*.spv')):
         data = path.read_bytes()
         out.append((path.stem, list(struct.unpack(f'<{len(data) // 4}I', data))))
@@ -38,9 +54,6 @@ def spirv(bound: int, *instructions: tuple[int, ...]) -> list[int]:
     for op, *operands in instructions:
         out += [(len(operands) + 1) << 16 | op, *operands]
     return out
-
-
-MAIN = 0x6e69616d
 
 
 def small() -> list[tuple[str, list[int]]]:

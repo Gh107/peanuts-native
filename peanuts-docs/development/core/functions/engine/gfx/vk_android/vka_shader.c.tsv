@@ -1,5 +1,5 @@
 kind	name	function	commit	fate	where	test	why
-function	vka_shader_pfb_pick			moved	crates/rt-pso/src/relay_cache.rs::pn_pso_twin_pick	crates/rt-pso/tests/relay_cache_tests.rs::twins_follow_the_c_rule	
+function	vka_shader_pfb_pick			moved	crates/rt-pso/src/relay_cache.rs::twin_pick	crates/rt-pso/tests/relay_cache_tests.rs::twins_follow_the_c_rule	
 function	mtl_prog_prefetch		ba5eb6f58a	gone			replaced by gpb_prog_prefetch in upstream #3446
 function	mtl_prog_release		ba5eb6f58a	gone			replaced by gpb_prog_release in upstream #3446
 function	terrain_normal_centroid		ba5eb6f58a	gone			replaced by vka_shader_centroid_loc (upstream #3505)

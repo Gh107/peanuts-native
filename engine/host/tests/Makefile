@@ -72,7 +72,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_mavc $(QUIET)
 	$(B)/t_android_input
 	$(B)/t_android_shlib
-	$(B)/t_android_spvpatch
 	$(B)/t_android_imgmem
 	$(B)/t_android_zshare
 	$(B)/t_android_texlimit
@@ -84,8 +83,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_mapbudget
 # the preparing step guard (vka_psoguard.h)
 	$(B)/t_android_psoguard
-# the pixel-input cover pairs (vka_ppcover.h)
-	$(B)/t_android_ppcover
 	$(B)/t_android_auto
 	$(B)/t_android_dgate
 	$(B)/t_android_presentpin   # the present's pin only on a serial miss (vka_presentpin.h)
@@ -101,7 +98,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_raw32
 # uncompressed SPARSE plain-pool tracking and 2D_ARRAY mip mirroring (profile sparse_plain_all)
 	$(B)/t_android_sparse_plain
-	$(B)/t_android_pckeep
 # cube views' layers, NVN cubes as Vulkan faces
 	$(B)/t_android_cubeview
 # occlusion queries out of tile memory (DM_VK_OQ_SYSMEM)
@@ -119,7 +115,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_fgbackend
 	$(B)/t_android_fpenv
 	$(B)/t_android_qsched
-	$(B)/t_android_tlsig
 	$(B)/t_android_compwake
 	$(B)/t_android_ctlenv
 	$(B)/t_android_gbar
@@ -132,10 +127,8 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_holes
 	$(B)/t_android_imglife
 	$(B)/t_android_panel
-	$(B)/t_android_psosync
 	$(B)/t_android_tf
 	$(B)/t_android_warmnote
-	$(B)/t_android_zonly
 	$(B)/t_audio_feed
 	$(B)/t_movie_vui
 # Tests with no build today (NO_HOST_BUILD), on any machine: since #2355 removed the Mac host, engine/host/plat/plat.h stops every build that is not Android arm64,
@@ -203,8 +196,6 @@ no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD)) fs-directory audio-device res
 	$(B)/t_android_mapbudget
 # PEANUTS: the preparing step guard (vka_psoguard.h)
 	$(B)/t_android_psoguard
-# PEANUTS: the pixel-input cover pairs (vka_ppcover.h)
-	$(B)/t_android_ppcover
 	$(B)/t_android_auto
 	$(B)/t_android_dgate
 	$(B)/t_android_presentpin   # PEANUTS(upstream-candidate): the present's pin only on a serial miss (vka_presentpin.h)
@@ -219,7 +210,6 @@ no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD)) fs-directory audio-device res
 	$(B)/t_android_raw32
 # PEANUTS: uncompressed SPARSE plain-pool tracking and 2D_ARRAY mip mirroring (profile sparse_plain_all)
 	$(B)/t_android_sparse_plain
-	$(B)/t_android_pckeep
 # PEANUTS(upstream-candidate): cube views' layers, NVN cubes as Vulkan faces
 	$(B)/t_android_cubeview
 # PEANUTS: occlusion queries out of tile memory (DM_VK_OQ_SYSMEM)
@@ -234,7 +224,6 @@ no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD)) fs-directory audio-device res
 	$(B)/t_android_gmem
 	$(B)/t_android_fpenv
 	$(B)/t_android_qsched
-	$(B)/t_android_tlsig
 	$(B)/t_android_compwake
 	$(B)/t_android_memu
 	$(B)/t_android_memuahead
@@ -569,7 +558,7 @@ coverage:
 	@$(call cov_export,$(B)/cov)
 # t_android_texcontent joins the list below
 # The Android host's pure parts (engine/host/android): resampler, channel map, SPS size, MediaCodec picture layouts; gamepad / touch / sensor mapping
-run: $(B)/t_android_av $(B)/t_android_input $(B)/t_android_shlib $(B)/t_android_spvpatch $(B)/t_android_imgmem $(B)/t_android_zshare $(B)/t_android_mapbudget $(B)/t_android_psoguard $(B)/t_android_ppcover $(B)/t_android_wbfollow $(B)/t_android_pckeep $(B)/t_android_ovl $(B)/t_android_pace $(B)/t_android_skipwarn $(B)/t_android_gmem $(B)/t_android_fpenv $(B)/t_android_qsched $(B)/t_android_tlsig $(B)/t_android_texown $(B)/t_android_texcontent $(B)/t_android_memu $(B)/t_android_auto $(B)/t_android_dgate $(B)/t_android_presentpin $(B)/t_android_glattr   # PEANUTS: t_android_glattr $(B)/t_android_compwake
+run: $(B)/t_android_av $(B)/t_android_input $(B)/t_android_shlib $(B)/t_android_imgmem $(B)/t_android_zshare $(B)/t_android_mapbudget $(B)/t_android_psoguard $(B)/t_android_wbfollow $(B)/t_android_ovl $(B)/t_android_pace $(B)/t_android_skipwarn $(B)/t_android_gmem $(B)/t_android_fpenv $(B)/t_android_qsched $(B)/t_android_texown $(B)/t_android_texcontent $(B)/t_android_memu $(B)/t_android_auto $(B)/t_android_dgate $(B)/t_android_presentpin $(B)/t_android_glattr   # PEANUTS: t_android_glattr $(B)/t_android_compwake
 $(B)/t_android_av: t_android_av.c ../android/av_android.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. $(WEAK_HOST) -o $@ t_android_av.c
 # plat/movie_avc_android.c on Linux against a stand-in MediaCodec (stub_media/): the measured H.264 reorder bound
@@ -614,10 +603,6 @@ $(B)/t_android_mapbudget: t_android_mapbudget.c ../../include/pn_memory.h $(RT_L
 # The preparing step's MemAvailable floor (rt-pso/src/pso_gate.rs; vka_pso.c pp_prepare); the programs a killed run ended in: crates/rt-pso prep_guard.rs
 $(B)/t_android_psoguard: t_android_psoguard.c ../../include/pn_pso.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_psoguard.c $(call RT_LINK,pso)
-# the pixel-input cover pairs (crates/rt-pso/src/ppcover.rs)
-# The preparing step's pairs without the pixel-input cover pairs (rt-pso/src/ppcover.rs; vka_pso.c pcl_open)
-$(B)/t_android_ppcover: t_android_ppcover.c ../../include/pn_pso.h $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_ppcover.c $(call RT_LINK,pso)
 # A BindProgram record keeps its own copy of the program and its stage keys: the game may finalize the program and reuse its memory before the replay reads the record (nvn_progsnap.h)
 $(B)/t_nvn_progsnap: t_nvn_progsnap.c ../../gfx/nvn/nvn_progsnap.h ../../gfx/nvn/nvn_obj.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I../../gfx/nvn/include -o $@ t_nvn_progsnap.c
@@ -662,13 +647,6 @@ $(B)/t_android_dgate: t_android_dgate.c ../../include/pn_engine_config.h $(RT_LI
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_dgate.c $(call RT_LINK,config)
 $(B)/t_android_presentpin: t_android_presentpin.c $(VKA)/vka_presentpin.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_presentpin.c
-# the colour targets a draw that writes no colour is given on Qualcomm's driver (rt-pso/src/zonly.rs; vka_pso.c DM_VK_DEPTH_ONLY_BLEND)
-$(B)/t_android_zonly: t_android_zonly.c ../../include/pn_pso.h $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_zonly.c $(call RT_LINK,pso)
-run: $(B)/t_android_zonly
-# The pipeline cache stamp: which file a run reads after a shader library update (rt-pso/src/stamp.rs; rt-vk-backend/src/pipeline/cache.rs)
-$(B)/t_android_pckeep: t_android_pckeep.c $(RT_LIB) ../../include/pn_pso.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_pckeep.c $(call RT_LINK,pso)
 # a cube view's layer range, NVN cubes as Vulkan faces (rt-texture; vka_tex_desc.c cube_view_layers)
 run: $(B)/t_android_cubeview
 $(B)/t_android_cubeview: t_android_cubeview.c ../../include/pn_texture.h $(RT_LIB) | $(B)
@@ -742,14 +720,6 @@ $(B)/t_android_imgfam: t_android_imgfam.c ../../include/pn_memory.h $(RT_LIB) | 
 .PHONY: android-imgfam
 android-imgfam: $(B)/t_android_imgfam
 	$(B)/t_android_imgfam
-# which draws are not skipped while their pipeline is made in the background (vka_psosync.h vkps_why; vka_draw.c draw_body): small
-# targets and draws that write memory, the size limit's edges, other draws left skipped. Built with run; android-psosync builds and runs it
-run: $(B)/t_android_psosync
-$(B)/t_android_psosync: t_android_psosync.c ../../include/pn_pso.h $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_psosync.c $(call RT_LINK,pso)
-.PHONY: android-psosync
-android-psosync: $(B)/t_android_psosync
-	$(B)/t_android_psosync
 # A model of the texture cache's image lifetimes under random operations (references, holds, the old image of an in-place swap, lingering, eviction, pool drops,
 # queued region writes; vka_tex.c): the sanitizer stops at the first image used or freed after it was freed. `build/t_android_imglife old` shows the fault of the
 # first device run of the resolution scale. Built with run; android-imglife builds and runs it
@@ -815,9 +785,6 @@ $(B)/t_android_glattr: t_android_glattr.c ../../include/pn_gpu_hal.h $(RT_LIB) |
 # GPU waits across NVN queues on the Android replay (engine/gfx/vk_android/vka_qsched.h): parks, producers, the SDK's predicates, syncs, timeline signals, safety valves
 $(B)/t_android_qsched: t_android_qsched.c $(VKA)/vka_qsched.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_qsched.c
-# Host-signalled timelines on the Android replay (crates/rt-vk-backend/src/tlsig.rs): queue order, the ring's bound, strictly increasing signals per timeline
-$(B)/t_android_tlsig: t_android_tlsig.c ../../include/pn_vk_backend.h $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_tlsig.c $(call RT_LINK,vk_backend)
 $(B)/t_android_compwake: t_android_compwake.c $(VKA)/vka_compwake.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_compwake.c -lpthread
 
@@ -828,9 +795,6 @@ $(B)/t_android_memu: t_android_memu.c $(VKA)/vka_memu_spv.c $(VKA)/vka_memu_spv.
 $(B)/t_android_memuahead: t_android_memuahead.c ../../include/pn_rendergraph.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_memuahead.c $(call RT_LINK,rendergraph)
 run: $(B)/t_android_memuahead
-# The replay's SPIR-V rewrite of integer-fed vertex inputs (vka_spvpatch.c): the selftest's vertex shader, validated by spirv-val when it is on the PATH; DM_VK_SPV_DIR=<.spv folder> adds those modules; DM_VK_I64_SPV_DIR=<.spv folder> runs the address-only 64-bit integer rewrite (pn_pso_lower_addr64) on those
-$(B)/t_android_spvpatch: t_android_spvpatch.c $(VKA)/vka_selftest_spv.h $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_spvpatch.c $(call RT_LINK,pso)
 
 # Optional local-wireless host checks. COOP_DIR is the separately pinned module;
 # the default test run does not require it or open any network connection.

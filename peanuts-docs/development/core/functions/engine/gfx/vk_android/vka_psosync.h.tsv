@@ -1,4 +1,4 @@
 kind	name	function	commit	fate	where	test	why
-function	vkps_why			moved	crates/rt-pso/src/pso_atlas.rs::pn_pso_sync_why	crates/rt-pso/src/pso_atlas.rs::sync_why_name_and_budget_take	The replay calls the Rust rule directly.
-function	vkps_name			moved	crates/rt-pso/src/pso_atlas.rs::pn_pso_sync_reason_name	crates/rt-pso/src/pso_atlas.rs::sync_why_name_and_budget_take	The replay calls the Rust rule directly.
-function	vkps_budget_take			moved	crates/rt-pso/src/pso_atlas.rs::pn_pso_sync_budget_take	crates/rt-pso/src/pso_atlas.rs::sync_why_name_and_budget_take	The replay calls the Rust rule directly.
+function	vkps_why			moved	crates/rt-pso/src/pso_atlas.rs::pn_pso_sync_why	crates/rt-pso/src/pso_atlas.rs::sync_why_and_name	The replay calls the Rust rule directly.
+function	vkps_name			moved	crates/rt-pso/src/pso_atlas.rs::pn_pso_sync_reason_name	crates/rt-pso/src/pso_atlas.rs::sync_why_and_name	The replay calls the Rust rule directly.
+function	vkps_budget_take			moved	crates/rt-pso/src/pso_atlas.rs::sync_miss_reason	crates/rt-pso/src/pso_atlas.rs::ffi_wrapper_respects_enabled_target_linear_and_budget	The replay calls the Rust rule directly.

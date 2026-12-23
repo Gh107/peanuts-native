@@ -3,8 +3,7 @@
 // Tests for pixel-input cover pair filtering (ppcover).
 
 use rt_pso::{
-    PnPsoPpcoverEnt, pn_pso_ppcover_drop_cover, pn_pso_ppcover_key, pn_pso_ppcover_slot,
-    ppcover_drop_cover, ppcover_key, ppcover_slot,
+    PnPsoPpcoverEnt, pn_pso_ppcover_drop_cover, ppcover_drop_cover, ppcover_key, ppcover_slot,
 };
 
 fn put(pd: &mut [u8], row: usize, v: u64, p: u64) {
@@ -26,16 +25,6 @@ fn key_big_endian_and_zero_remapped_to_one() {
     assert_eq!(ppcover_key(&pd, 0, 1), 1);
     assert_eq!(ppcover_key(&pd, 1, 0), 1);
     assert_eq!(ppcover_key(&pd, 1, 1), 0xC0FE);
-
-    // SAFETY: valid buffer and boundary checks.
-    unsafe {
-        assert_eq!(pn_pso_ppcover_key(pd.as_ptr(), 0, 0), 0x0123_4567_89ab_cdef);
-        assert_eq!(pn_pso_ppcover_key(pd.as_ptr(), 0, 1), 1);
-        assert_eq!(pn_pso_ppcover_key(std::ptr::null(), 0, 0), 0);
-        assert_eq!(pn_pso_ppcover_key(pd.as_ptr(), 0, -1), 0);
-        assert_eq!(pn_pso_ppcover_key(pd.as_ptr(), 0, 2), 0);
-        assert_eq!(pn_pso_ppcover_key(pd.as_ptr(), usize::MAX, 0), 0);
-    }
 }
 
 #[test]
@@ -55,18 +44,6 @@ fn slot_inserts_collides_and_handles_invalid_or_full_tables() {
     assert!(ppcover_slot(&mut non_pow2, 1).is_none());
     let mut empty: Vec<PnPsoPpcoverEnt> = Vec::new();
     assert!(ppcover_slot(&mut empty, 1).is_none());
-
-    // SAFETY: valid table pointer and null/invalid-cap checks.
-    unsafe {
-        assert!(pn_pso_ppcover_slot(std::ptr::null_mut(), 4, 1).is_null());
-        assert!(pn_pso_ppcover_slot(table.as_mut_ptr(), 0, 1).is_null());
-        assert!(pn_pso_ppcover_slot(non_pow2.as_mut_ptr(), 3, 1).is_null());
-        let ptr = pn_pso_ppcover_slot(table.as_mut_ptr(), table.len(), 0x42);
-        assert!(!ptr.is_null());
-        assert_eq!((*ptr).k, 0x42);
-        assert_eq!((*ptr).n, 3);
-        assert!(pn_pso_ppcover_slot(table.as_mut_ptr(), table.len(), 0x99).is_null());
-    }
 }
 
 #[test]

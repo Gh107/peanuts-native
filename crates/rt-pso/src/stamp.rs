@@ -13,9 +13,8 @@
 //! space without matching changed shaders. Drivers such as Turnip can upload
 //! every cached shader on load. Across updates, DM_VK_PCACHE_KEEP limits the
 //! accumulated stale count as a percentage of the surviving entries.
-use std::ffi::{CStr, c_char, c_void};
-use std::io::{Read, Write};
-use std::ptr;
+use std::io::Read;
+use std::path::Path;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,55 +23,31 @@ pub struct PnStampEntry {
     pub hash: u64,
 }
 
-#[repr(C)]
 #[derive(Default)]
-pub struct PnCacheStamp {
+pub struct Stamp {
+    /// The library, 0: no stamp.
     pub lib: u64,
-    pub table: i32,
+    /// Whether it lists its shaders.
+    pub table: bool,
     pub dead: u64,
-    pub ent: *mut PnStampEntry,
-    pub n: usize,
+    /// Sorted by key.
+    pub entries: Vec<PnStampEntry>,
 }
 
-#[repr(C)]
-#[allow(non_camel_case_types)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum PnStampDecision {
-    VKA_PCK_SAME,
-    VKA_PCK_CARRIED,
-    VKA_PCK_UNVERIFIED,
-    VKA_PCK_NO_STAMP,
-    VKA_PCK_STALE,
-    VKA_PCK_OFF,
-}
-use PnStampDecision::*;
-
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pck_reads(decision: PnStampDecision) -> bool {
-    matches!(
-        decision,
-        VKA_PCK_SAME | VKA_PCK_CARRIED | VKA_PCK_UNVERIFIED
-    )
+pub enum Decision {
+    Same,
+    Carried,
+    Unverified,
+    NoStamp,
+    Stale,
+    Off,
 }
 
-impl PnCacheStamp {
-    fn set_entries(&mut self, entries: Vec<PnStampEntry>) {
-        self.n = entries.len();
-        if self.n != 0 {
-            self.ent = Box::into_raw(entries.into_boxed_slice()).cast();
-        }
+impl Decision {
+    pub fn reads(self) -> bool {
+        matches!(self, Self::Same | Self::Carried | Self::Unverified)
     }
-}
-
-/// # Safety
-/// s must own a stamp returned by this module, with no outstanding borrows.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pck_free(s: &mut PnCacheStamp) {
-    if !s.ent.is_null() {
-        // SAFETY: set_entries transferred this exact boxed slice.
-        unsafe { drop(Box::from_raw(ptr::slice_from_raw_parts_mut(s.ent, s.n))) };
-    }
-    *s = PnCacheStamp::default();
 }
 
 fn hex(s: &str) -> Option<u64> {
@@ -109,9 +84,9 @@ fn table(bytes: &[u8]) -> Option<(u64, Vec<PnStampEntry>)> {
     Some((dead, entries))
 }
 
-fn parse(bytes: &[u8]) -> PnCacheStamp {
+fn parse(bytes: &[u8]) -> Stamp {
     let mut parts = bytes.splitn(2, |b| *b == b'\n');
-    let mut stamp = PnCacheStamp::default();
+    let mut stamp = Stamp::default();
     let Some(lib) = parts
         .next()
         .and_then(|b| std::str::from_utf8(b).ok())
@@ -121,362 +96,221 @@ fn parse(bytes: &[u8]) -> PnCacheStamp {
     };
     stamp.lib = lib;
     if let Some((dead, entries)) = parts.next().and_then(table) {
-        stamp.dead = dead;
-        stamp.table = 1;
-        stamp.set_entries(entries);
+        (stamp.table, stamp.dead, stamp.entries) = (true, dead, entries);
     }
     stamp
 }
 
-/// # Safety
-/// text must cover len bytes. Release the resulting stamp with pn_pck_free.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pck_parse(text: *const c_char, len: usize, out: *mut PnCacheStamp) {
-    // SAFETY: caller supplies a readable buffer and an uninitialized output slot.
-    unsafe { out.write(parse(std::slice::from_raw_parts(text.cast(), len))) };
-}
-
-fn read_stamp(path: &std::path::Path) -> Option<PnCacheStamp> {
-    let mut file = std::fs::File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    if len == 0 || len >= 64 << 20 {
-        return None;
-    }
-    let mut data = Vec::new();
-    data.try_reserve_exact(len as usize).ok()?;
-    data.resize(len as usize, 0);
-    file.read_exact(&mut data).ok()?;
-    Some(parse(&data))
-}
-
-/// # Safety
-/// path is a terminated native path. Release the returned stamp with pn_pck_free.
-pub unsafe fn pn_pck_load(path: *const c_char) -> PnCacheStamp {
-    // SAFETY: the caller provides a terminated string.
-    let name = unsafe { CStr::from_ptr(path) };
-    #[cfg(unix)]
-    let path = {
-        use std::os::unix::ffi::OsStrExt;
-        std::ffi::OsStr::from_bytes(name.to_bytes())
+/// The stamp at `path`, an empty one if there is none.
+pub fn load(path: &Path) -> Stamp {
+    let read = || {
+        let mut file = std::fs::File::open(path).ok()?;
+        let len = file.metadata().ok()?.len();
+        if len == 0 || len >= 64 << 20 {
+            return None;
+        }
+        let mut data = Vec::new();
+        data.try_reserve_exact(len as usize).ok()?;
+        data.resize(len as usize, 0);
+        file.read_exact(&mut data).ok()?;
+        Some(parse(&data))
     };
-    #[cfg(not(unix))]
-    let Some(path) = name.to_str().ok() else {
-        return PnCacheStamp::default();
-    };
-    read_stamp(std::path::Path::new(path)).unwrap_or_default()
+    read().unwrap_or_default()
 }
 
-fn carry(
-    old: &PnCacheStamp,
-    entries: &[PnStampEntry],
+/// What a run of the library `cur` does with the file stamped `old`: `out` takes what it keeps. Also the number of
+/// `old`'s shaders that are the same in `cur`, by their hashes there, and of the others.
+pub fn decide(
+    old: &Stamp,
+    cur: u64,
     pct: i32,
     mut hash: impl FnMut(u64) -> u64,
-    out: &mut PnCacheStamp,
-    live: &mut usize,
-    changed: &mut usize,
-) -> PnStampDecision {
-    let cur = out.lib;
+    out: &mut Stamp,
+) -> (Decision, usize, usize) {
+    *out = Stamp {
+        lib: cur,
+        table: true,
+        ..Stamp::default()
+    };
+    let same = old.lib == cur;
     if old.lib == 0 {
-        return VKA_PCK_NO_STAMP;
+        return (Decision::NoStamp, 0, 0);
     }
-    if old.lib != cur {
+    if !same {
         if pct <= 0 {
-            return VKA_PCK_OFF;
+            return (Decision::Off, 0, 0);
         }
-        if old.table == 0 {
-            return VKA_PCK_UNVERIFIED;
+        if !old.table {
+            return (Decision::Unverified, 0, 0);
         }
     }
     let mut kept = Vec::new();
-    if kept.try_reserve_exact(entries.len()).is_err() {
+    if kept.try_reserve_exact(old.entries.len()).is_err() {
         // The blob is still valid for the same library without its optional table.
-        if old.lib == cur {
+        if same {
             out.dead = old.dead;
-            return VKA_PCK_SAME;
+            return (Decision::Same, 0, 0);
         }
-        return VKA_PCK_STALE;
+        return (Decision::Stale, 0, 0);
     }
-    if old.lib == cur {
-        kept.extend_from_slice(entries);
+    let stays = |e: &&PnStampEntry| same || e.hash != 0 && hash(e.key) == e.hash;
+    kept.extend(old.entries.iter().filter(stays));
+    let (live, changed) = (kept.len(), old.entries.len() - kept.len());
+    let dead = old.dead.saturating_add(changed as u64);
+    if !same && (live == 0 || u128::from(dead) * 100 > live as u128 * pct as u128) {
+        return (Decision::Stale, live, changed);
+    }
+    (out.dead, out.entries) = (dead, kept);
+    let decision = if same {
+        Decision::Same
     } else {
-        kept.extend(
-            entries
-                .iter()
-                .copied()
-                .filter(|e| e.hash != 0 && hash(e.key) == e.hash),
-        );
-    }
-    *live = kept.len();
-    *changed = entries.len() - *live;
-    let dead = old.dead.saturating_add(*changed as u64);
-    if old.lib != cur
-        && (kept.is_empty() || u128::from(dead) * 100 > kept.len() as u128 * pct as u128)
-    {
-        return VKA_PCK_STALE;
-    }
-    out.dead = dead;
-    out.set_entries(kept);
-    if old.lib == cur {
-        VKA_PCK_SAME
-    } else {
-        VKA_PCK_CARRIED
-    }
-}
-
-unsafe fn entries<'a>(p: *const PnStampEntry, n: usize) -> &'a [PnStampEntry] {
-    // SAFETY: a cold cache may have a null pointer for an empty list.
-    if n == 0 {
-        &[]
-    } else {
-        unsafe { std::slice::from_raw_parts(p, n) }
-    }
-}
-
-/// # Safety
-/// old owns n readable entries. hash_of must accept ctx for the duration of this call.
-/// All outputs are writable and disjoint. Release out with pn_pck_free.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pck_decide(
-    old: &PnCacheStamp,
-    cur: u64,
-    pct: i32,
-    hash_of: unsafe extern "C" fn(*mut c_void, u64) -> u64,
-    ctx: *mut c_void,
-    out: *mut PnCacheStamp,
-    live: *mut usize,
-    changed: *mut usize,
-    dead: *mut u64,
-) -> PnStampDecision {
-    let mut result = PnCacheStamp {
-        lib: cur,
-        table: 1,
-        ..Default::default()
+        Decision::Carried
     };
-    let (mut same, mut dropped) = (0, 0);
-    // SAFETY: entry array, callback context and outputs are guaranteed by the caller.
-    unsafe {
-        let d = carry(
-            old,
-            entries(old.ent, old.n),
-            pct,
-            |key| hash_of(ctx, key),
-            &mut result,
-            &mut same,
-            &mut dropped,
-        );
-        live.write(same);
-        changed.write(dropped);
-        dead.write(result.dead);
-        out.write(result);
-        d
-    }
+    (decision, live, changed)
 }
 
-unsafe extern "C" {
-    fn malloc(size: usize) -> *mut c_void;
-}
-
-/// # Safety
-/// keep and run cover nk and nr entries respectively, or may be null for zero.
-/// len is writable. The caller frees the returned text with free.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pck_format(
-    lib: u64,
-    dead: u64,
-    keep: *const PnStampEntry,
-    nk: usize,
-    run: *const PnStampEntry,
-    nr: usize,
-    len: *mut usize,
-) -> *mut c_char {
-    // SAFETY: caller supplies a writable length and both entry arrays.
-    unsafe { len.write(0) };
-    let mut all = Vec::new();
-    if all.try_reserve_exact(nk.saturating_add(nr)).is_err() {
-        return ptr::null_mut();
-    }
-    // SAFETY: both arrays are borrowed for this call only.
-    let (keep, run) = unsafe { (entries(keep, nk), entries(run, nr)) };
+/// The text of a stamp of `kept`'s entries and this run's, which replace them.
+pub fn format(lib: u64, kept: &Stamp, run: &[PnStampEntry]) -> Option<Vec<u8>> {
+    let mut all: Vec<&PnStampEntry> = Vec::new();
+    all.try_reserve_exact(run.len() + kept.entries.len()).ok()?;
+    all.extend(run.iter().chain(&kept.entries));
     // A current entry replaces an older one even if its zero hash removes the key.
-    // Sort indices in place: the original index breaks ties without a scratch buffer.
-    let entry = |i: usize| if i < nr { run[i] } else { keep[i - nr] };
-    all.extend(0..nr + nk);
-    all.sort_unstable_by_key(|&i| (entry(i).key, i));
-    all.dedup_by_key(|i| entry(*i).key);
-    all.retain(|&i| entry(i).hash != 0);
-    let Some(cap) = all.len().checked_mul(34).and_then(|n| n.checked_add(96)) else {
-        return ptr::null_mut();
-    };
-    // SAFETY: malloc supplies cap bytes, owned by the C caller on return.
-    let buf = unsafe { malloc(cap) }.cast::<u8>();
-    if buf.is_null() {
-        return ptr::null_mut();
+    all.sort_by_key(|e| e.key);
+    all.dedup_by_key(|e| e.key);
+    all.retain(|e| e.hash != 0);
+    let head = format!(
+        "{lib:016x}\nkeep 1 dead {} shaders {}\n",
+        kept.dead,
+        all.len()
+    );
+    let mut text = Vec::new();
+    text.try_reserve_exact(head.len() + all.len() * 34).ok()?;
+    text.extend(head.bytes());
+    for e in all {
+        text.extend(format!("{:016x} {:016x}\n", e.key, e.hash).bytes());
     }
-    // SAFETY: buf is exclusively owned until return.
-    let mut dst = unsafe {
-        buf.write_bytes(0, cap);
-        std::slice::from_raw_parts_mut(buf, cap)
-    };
-    writeln!(dst, "{lib:016x}\nkeep 1 dead {dead} shaders {}", all.len()).unwrap();
-    for i in all {
-        let e = entry(i);
-        writeln!(dst, "{:016x} {:016x}", e.key, e.hash).unwrap();
-    }
-    dst[0] = 0;
-    // SAFETY: len points to the caller's output.
-    unsafe { len.write(cap - dst.len()) };
-    buf.cast()
+    Some(text)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn entries(list: &[(u64, u64)]) -> Vec<PnStampEntry> {
+        list.iter()
+            .map(|&(key, hash)| PnStampEntry { key, hash })
+            .collect()
+    }
+
+    /// `lib`'s stamp after a run that kept `kept` and made `run`, as the next run reads it.
+    fn save(lib: u64, kept: &Stamp, run: &[PnStampEntry]) -> Stamp {
+        parse(&format(lib, kept, run).unwrap())
+    }
+
+    #[test]
+    fn parses_what_older_hosts_wrote_too() {
+        let read = |text: &str| {
+            let s = parse(text.as_bytes());
+            (s.lib, s.table, s.dead, s.entries)
+        };
+        let library = |lib| (lib, false, 0, Vec::new());
+        assert_eq!(read(""), library(0));
+        assert_eq!(read("not a stamp\n"), library(0));
+        assert_eq!(read("72c5210a46e5abcd\n"), library(0x72c5210a46e5abcd));
+        assert_eq!(
+            read("aa\nkeep 1 dead 3 shaders 2\n2 b2\n1 b1\n"),
+            (0xaa, true, 3, entries(&[(1, 0xb1), (2, 0xb2)]))
+        );
+        // a list cut short, too long a count, a zero hash, no text
+        for cut in ["3\n1 b1\n", "16777216\na b\n", "1\n1 0\n"] {
+            let text = format!("ab\nkeep 1 dead 0 shaders {cut}");
+            assert_eq!(read(&text), library(0xab));
+        }
+        assert_eq!(parse(b"ab\n\xff").lib, 0xab);
+    }
+
+    #[test]
+    fn this_runs_entries_replace_the_kept() {
+        let kept = Stamp {
+            dead: 2,
+            entries: entries(&[(1, 0x11), (3, 0x33), (5, 0x55)]),
+            ..Stamp::default()
+        };
+        let text = format(
+            7,
+            &kept,
+            &entries(&[(4, 0x44), (1, 0x1f), (5, 0), (2, 0x22)]),
+        )
+        .unwrap();
+        let mut want = String::from("0000000000000007\nkeep 1 dead 2 shaders 4\n");
+        for (key, hash) in [(1, 0x1f), (2, 0x22), (3, 0x33), (4, 0x44)] {
+            want += &format!("{key:016x} {hash:016x}\n");
+        }
+        assert_eq!(String::from_utf8(text).unwrap(), want);
+    }
+
     #[test]
     fn retention_across_updates() {
-        let records = [
-            PnStampEntry { key: 1, hash: 1 },
-            PnStampEntry { key: 2, hash: 2 },
-        ];
-        let mut old = PnCacheStamp {
-            lib: 1,
-            table: 1,
-            ..Default::default()
+        use Decision::*;
+        // B is A made again, C changes two of its shaders and drops one, D changes three more
+        let a = entries(&(0..10).map(|i| (0x100 + i, 0xa00 + i)).collect::<Vec<_>>());
+        let mut c = a[..9].to_vec();
+        (c[0].hash, c[1].hash) = (0xc00, 0xc01);
+        let mut d = c.clone();
+        (d[2].hash, d[3].hash, d[4].hash) = (0xd02, 0xd03, 0xd04);
+        let run = |old: &Stamp, cur, pct, library: &[PnStampEntry]| {
+            let hash = |k| library.iter().find(|e| e.key == k).map_or(0, |e| e.hash);
+            let mut out = Stamp::default();
+            let (decision, live, changed) = decide(old, cur, pct, hash, &mut out);
+            ((decision, live, changed, out.dead, out.entries.len()), out)
         };
-        for (stale, expected) in [(0, VKA_PCK_CARRIED), (1, VKA_PCK_STALE)] {
-            old.dead = stale;
-            let mut out = PnCacheStamp {
-                lib: 2,
-                ..Default::default()
-            };
-            let (mut live, mut changed) = (0, 0);
-            let decision = carry(
-                &old,
-                &records,
-                100,
-                |_| 1,
-                &mut out,
-                &mut live,
-                &mut changed,
-            );
-            assert_eq!(decision, expected);
-            assert_eq!(pn_pck_reads(decision), stale == 0);
-            // SAFETY: carry transferred the retained entries to out.
-            unsafe { pn_pck_free(&mut out) };
-        }
-        assert!(pn_pck_reads(VKA_PCK_SAME));
-        assert!(pn_pck_reads(VKA_PCK_UNVERIFIED));
-        assert!(!pn_pck_reads(VKA_PCK_OFF));
-        assert!(!pn_pck_reads(VKA_PCK_NO_STAMP));
-    }
-
-    #[test]
-    fn truncated_counts_keep_only_library() {
-        for text in [
-            b"ab\nkeep 1 dead 0 shaders 16777216\na b\n".as_slice(),
-            b"ab\nkeep 1 dead 0 shaders 1\n1 0\n",
-            b"ab\n\xff",
-        ] {
-            let stamp = parse(text);
-            assert_eq!((stamp.lib, stamp.table, stamp.n), (0xab, 0, 0));
-        }
-    }
-
-    #[test]
-    fn stale_math_does_not_wrap() {
-        for dead in [u64::MAX, 1 << 62] {
-            let old = PnCacheStamp {
+        let sa = save(0xa, &Stamp::default(), &a);
+        assert_eq!(run(&sa, 0xa, 50, &a).0, (Same, 10, 0, 0, 10));
+        let (did, out) = run(&sa, 0xb, 50, &a);
+        assert_eq!(did, (Carried, 10, 0, 0, 10));
+        let sb = save(0xb, &out, &a);
+        let (did, out) = run(&sb, 0xc, 50, &c);
+        assert_eq!(did, (Carried, 7, 3, 3, 7));
+        assert_eq!(out.entries, a[2..9]);
+        let sc = save(0xc, &out, &c);
+        assert_eq!((sc.dead, &sc.entries), (3, &c));
+        assert_eq!(run(&sc, 0xc, 50, &c).0, (Same, 9, 0, 3, 9));
+        // six stale against six live: over 50 %, not over 100 %
+        assert_eq!(run(&sc, 0xd, 50, &d).0, (Stale, 6, 3, 0, 0));
+        assert_eq!(run(&sc, 0xd, 100, &d).0, (Carried, 6, 3, 6, 6));
+        assert_eq!(run(&sb, 0xe, 50, &[]).0, (Stale, 0, 10, 0, 0));
+        // off, a stamp without a list, none
+        assert_eq!(run(&sb, 0xc, 0, &c).0, (Off, 0, 0, 0, 0));
+        assert_eq!(run(&sb, 0xb, 0, &a).0, (Same, 10, 0, 0, 10));
+        let old = parse(b"a\n");
+        assert_eq!(run(&old, 0xb, 50, &a).0, (Unverified, 0, 0, 0, 0));
+        assert_eq!(run(&old, 0xa, 50, &a).0, (Same, 0, 0, 0, 0));
+        assert_eq!(run(&parse(b""), 0xb, 50, &a).0, (NoStamp, 0, 0, 0, 0));
+        assert!([Same, Carried, Unverified].iter().all(|d| d.reads()));
+        assert!([NoStamp, Stale, Off].iter().all(|d| !d.reads()));
+        // the counts do not wrap
+        for (dead, n) in [(u64::MAX, 2), (1 << 62, 1)] {
+            let old = Stamp {
                 lib: 1,
-                table: 1,
+                table: true,
                 dead,
-                ..Default::default()
+                entries: entries(&[(1, 1), (2, 2)][..n]),
             };
-            let mut out = PnCacheStamp {
-                lib: 2,
-                ..Default::default()
-            };
-            let (mut live, mut changed) = (0, 0);
-            let records = [
-                PnStampEntry { key: 1, hash: 1 },
-                PnStampEntry { key: 2, hash: 2 },
-            ];
-            let n = if dead == u64::MAX { 2 } else { 1 };
             assert_eq!(
-                carry(
-                    &old,
-                    &records[..n],
-                    50,
-                    |_| 1,
-                    &mut out,
-                    &mut live,
-                    &mut changed
-                ),
-                VKA_PCK_STALE
+                run(&old, 2, 50, &entries(&[(1, 1)])).0,
+                (Stale, 1, n - 1, 0, 0)
             );
-            assert_eq!((live, changed), (1, n - 1));
-        }
-    }
-
-    #[test]
-    fn cold_stamp_round_trip() {
-        unsafe extern "C" {
-            fn free(p: *mut c_void);
-        }
-        let mut len = 0;
-        let run = [
-            PnStampEntry { key: 2, hash: 3 },
-            PnStampEntry { key: 1, hash: 4 },
-        ];
-        // SAFETY: the cold list is empty and the current list has two entries.
-        unsafe {
-            let text = pn_pck_format(10, 1, ptr::null(), 0, run.as_ptr(), run.len(), &mut len);
-            assert!(!text.is_null());
-            let bytes = CStr::from_ptr(text).to_bytes();
-            assert_eq!(bytes.len(), len);
-            assert_eq!(bytes,b"000000000000000a\nkeep 1 dead 1 shaders 2\n0000000000000001 0000000000000004\n0000000000000002 0000000000000003\n");
-            let mut stamp = PnCacheStamp::default();
-            pn_pck_parse(text, len, &mut stamp);
-            free(text.cast());
-            assert_eq!(entries(stamp.ent, stamp.n), &[run[1], run[0]]);
-            pn_pck_free(&mut stamp);
-            assert!(stamp.ent.is_null());
-        }
-    }
-
-    #[test]
-    fn current_hash_overrides_kept_even_when_zero() {
-        unsafe extern "C" {
-            fn free(p: *mut c_void);
-        }
-        let keep = [
-            PnStampEntry { key: 1, hash: 2 },
-            PnStampEntry { key: 2, hash: 3 },
-        ];
-        let run = [
-            PnStampEntry { key: 2, hash: 0 },
-            PnStampEntry { key: 1, hash: 4 },
-        ];
-        let mut len = 0;
-        // SAFETY: each input covers two entries and the result is freed once.
-        unsafe {
-            let text = pn_pck_format(1, 0, keep.as_ptr(), 2, run.as_ptr(), 2, &mut len);
-            assert!(!text.is_null());
-            assert_eq!(
-                CStr::from_ptr(text).to_bytes(),
-                b"0000000000000001\nkeep 1 dead 0 shaders 1\n0000000000000001 0000000000000004\n"
-            );
-            free(text.cast());
         }
     }
 
     #[test]
     fn file_size_limit_is_exclusive() {
         let path = std::env::temp_dir().join(format!("pn-stamp-{}.lib", std::process::id()));
-        let mut file = std::fs::File::create_new(&path).unwrap();
-        file.write_all(b"ab\n").unwrap();
-        assert_eq!(read_stamp(&path).unwrap().lib, 0xab);
+        std::fs::write(&path, "ab\n").unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        assert_eq!(load(&path).lib, 0xab);
         file.set_len(64 << 20).unwrap();
-        assert!(read_stamp(&path).is_none());
+        assert_eq!(load(&path).lib, 0);
         drop(file);
         std::fs::remove_file(path).unwrap();
     }

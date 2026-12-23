@@ -1,58 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Tests for subgroup_single modeled on engine/host/tests/t_android_spvpatch.c.
+// Tests for subgroup_single.
 
-use core::ffi::{CStr, c_char, c_int, c_void};
+use rt_pso::subgroup_single::subgroup_single;
 
-use rt_pso::subgroup_single::{pn_pso_subgroup_single_alloc, subgroup_single};
-
-unsafe extern "C" {
-    fn free(p: *mut c_void);
-}
-
-// From t_android_spvpatch.c: GS using SubgroupEqMask (%3) and OpGroupNonUniformShuffle.
-const GS_SG_STRIP: [u32; 156] = [
-    0x0723_0203, 0x0001_0600, 0x0007_0000, 0x0000_001a, 0x0000_0000, 0x0002_0011, 0x0000_0002,
-    0x0002_0011, 0x0000_003d, 0x0002_0011, 0x0000_0040, 0x0003_000e, 0x0000_0000, 0x0000_0001,
-    0x0008_000f, 0x0000_0003, 0x0000_0001, 0x6e69_616d, 0x0000_0000, 0x0000_0002, 0x0000_0003,
-    0x0000_0004, 0x0003_0010, 0x0000_0001, 0x0000_0016, 0x0004_0010, 0x0000_0001, 0x0000_0000,
-    0x0000_0001, 0x0003_0010, 0x0000_0001, 0x0000_001d, 0x0004_0010, 0x0000_0001, 0x0000_001a,
-    0x0000_0003, 0x0004_0005, 0x0000_0003, 0x616d_7165, 0x0000_6b73, 0x0003_0047, 0x0000_0005,
-    0x0000_0002, 0x0005_0048, 0x0000_0005, 0x0000_0000, 0x0000_000b, 0x0000_0000, 0x0004_0047,
-    0x0000_0003, 0x0000_000b, 0x0000_1140, 0x0004_0047, 0x0000_0004, 0x0000_001e, 0x0000_0000,
-    0x0002_0013, 0x0000_0006, 0x0003_0021, 0x0000_0007, 0x0000_0006, 0x0003_0016, 0x0000_0008,
-    0x0000_0020, 0x0004_0017, 0x0000_0009, 0x0000_0008, 0x0000_0004, 0x0004_0015, 0x0000_000a,
-    0x0000_0020, 0x0000_0000, 0x0004_0017, 0x0000_000b, 0x0000_000a, 0x0000_0004, 0x0004_0015,
-    0x0000_000c, 0x0000_0020, 0x0000_0001, 0x0004_002b, 0x0000_000c, 0x0000_000d, 0x0000_0000,
-    0x0004_002b, 0x0000_000a, 0x0000_000e, 0x0000_0003, 0x0004_002b, 0x0000_000a, 0x0000_000f,
-    0x0000_0000, 0x0003_001e, 0x0000_0005, 0x0000_0009, 0x0004_001c, 0x0000_0010, 0x0000_0005,
-    0x0000_000e, 0x0004_0020, 0x0000_0011, 0x0000_0001, 0x0000_0010, 0x0004_003b, 0x0000_0011,
-    0x0000_0002, 0x0000_0001, 0x0004_0020, 0x0000_0012, 0x0000_0001, 0x0000_000b, 0x0004_003b,
-    0x0000_0012, 0x0000_0003, 0x0000_0001, 0x0004_0020, 0x0000_0013, 0x0000_0003, 0x0000_000b,
-    0x0004_003b, 0x0000_0013, 0x0000_0004, 0x0000_0003, 0x0002_0014, 0x0000_0014, 0x0003_0029,
-    0x0000_0014, 0x0000_0015, 0x0005_0036, 0x0000_0006, 0x0000_0001, 0x0000_0000, 0x0000_0007,
-    0x0002_00f8, 0x0000_0016, 0x0004_003d, 0x0000_000b, 0x0000_0017, 0x0000_0003, 0x0005_0153,
-    0x0000_000b, 0x0000_0018, 0x0000_000e, 0x0000_0015, 0x0005_00c7, 0x0000_000b, 0x0000_0019,
-    0x0000_0017, 0x0000_0018, 0x0003_003e, 0x0000_0004, 0x0000_0019, 0x0001_00da, 0x0001_00db,
-    0x0001_00fd, 0x0001_0038,
-];
-
-// From t_android_spvpatch.c: CS using SubgroupId (%2) so GroupNonUniform* caps stay.
-const CS_SG_KEEP: [u32; 88] = [
-    0x0723_0203, 0x0001_0600, 0x0007_0000, 0x0000_0010, 0x0000_0000, 0x0002_0011, 0x0000_0001,
-    0x0002_0011, 0x0000_003d, 0x0002_0011, 0x0000_0040, 0x0003_000e, 0x0000_0000, 0x0000_0001,
-    0x0006_000f, 0x0000_0005, 0x0000_0001, 0x6e69_616d, 0x0000_0000, 0x0000_0002, 0x0006_0010,
-    0x0000_0001, 0x0000_0011, 0x0000_0001, 0x0000_0001, 0x0000_0001, 0x0004_0047, 0x0000_0002,
-    0x0000_000b, 0x0000_0028, 0x0002_0013, 0x0000_0003, 0x0003_0021, 0x0000_0004, 0x0000_0003,
-    0x0004_0015, 0x0000_0005, 0x0000_0020, 0x0000_0000, 0x0004_0017, 0x0000_0006, 0x0000_0005,
-    0x0000_0004, 0x0002_0014, 0x0000_0007, 0x0004_002b, 0x0000_0005, 0x0000_0008, 0x0000_0003,
-    0x0003_0029, 0x0000_0007, 0x0000_0009, 0x0004_0020, 0x0000_000a, 0x0000_0001, 0x0000_0005,
-    0x0004_003b, 0x0000_000a, 0x0000_0002, 0x0000_0001, 0x0005_0036, 0x0000_0003, 0x0000_0001,
-    0x0000_0000, 0x0000_0004, 0x0002_00f8, 0x0000_000b, 0x0004_003d, 0x0000_0005, 0x0000_000c,
-    0x0000_0002, 0x0005_0153, 0x0000_0006, 0x0000_000d, 0x0000_0008, 0x0000_0009, 0x0005_0051,
-    0x0000_0005, 0x0000_000e, 0x0000_000d, 0x0000_0000, 0x0005_0080, 0x0000_0005, 0x0000_000f,
-    0x0000_000c, 0x0000_000e, 0x0001_00fd, 0x0001_0038,
-];
+mod modules;
+use modules::*;
 
 fn ins(op: u32, args: &[u32]) -> Vec<u32> {
     let mut v = vec![((args.len() as u32 + 1) << 16) | op];
@@ -159,7 +112,7 @@ fn rejects_chain_result_past_bound_and_bad_inputs() {
 }
 
 #[test]
-fn rewrites_ballot_and_c_abi() {
+fn rewrites_ballot() {
     let mut m = vec![0x0723_0203, 0x0001_0300, 0, 16, 0];
     m.extend(ins(19, &[1])); // void
     m.extend(ins(33, &[2, 1])); // fn()
@@ -181,44 +134,4 @@ fn rewrites_ballot_and_c_abi() {
     assert_eq!(count_op(&out, 169), 1, "one OpSelect for ballot");
     assert_eq!(count_op(&out, 80), 1, "one OpCompositeConstruct for ballot");
     assert_eq!(count_op(&out, 83), 2, "elect and all become OpCopyObject");
-
-    // C ABI checks.
-    let (mut onw, mut c_chg) = (0usize, 0 as c_int);
-    let mut err = [0 as c_char; 128];
-    // SAFETY: valid input buffer and writable output slots.
-    let p = unsafe {
-        pn_pso_subgroup_single_alloc(
-            m.as_ptr(),
-            m.len(),
-            &mut onw,
-            &mut c_chg,
-            err.as_mut_ptr(),
-            err.len(),
-        )
-    };
-    assert!(!p.is_null());
-    assert_eq!(c_chg, 1);
-    assert_eq!(onw, out.len());
-    // SAFETY: `p` has `onw` words from `malloc`.
-    unsafe {
-        assert_eq!(core::slice::from_raw_parts(p, onw), out.as_slice());
-        free(p.cast::<c_void>());
-    }
-
-    // SAFETY: null input yields null and "not SPIR-V".
-    let p_null = unsafe {
-        pn_pso_subgroup_single_alloc(
-            core::ptr::null(),
-            0,
-            &mut onw,
-            &mut c_chg,
-            err.as_mut_ptr(),
-            err.len(),
-        )
-    };
-    assert!(p_null.is_null());
-    assert_eq!(c_chg, 0);
-    // SAFETY: NUL-terminated by call.
-    let msg = unsafe { CStr::from_ptr(err.as_ptr()) }.to_str().unwrap();
-    assert_eq!(msg, "not SPIR-V");
 }

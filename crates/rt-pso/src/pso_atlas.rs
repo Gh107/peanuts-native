@@ -160,8 +160,7 @@ pub fn pn_pso_sync_reason_name(why: i32) -> *const std::ffi::c_char {
 }
 
 /// Returns `PN_PSO_SYNC_SMALL`, `PN_PSO_SYNC_WRITES`, or `0` for a graphics pipeline miss.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_sync_why(writes: bool, w: u32, h: u32, layers: u32) -> i32 {
+pub fn pn_pso_sync_why(writes: bool, w: u32, h: u32, layers: u32) -> i32 {
     let px = if layers > 1 {
         PN_PSO_SYNC_LAYERED_PX
     } else {
@@ -174,31 +173,6 @@ pub extern "C" fn pn_pso_sync_why(writes: bool, w: u32, h: u32, layers: u32) -> 
         return PN_PSO_SYNC_WRITES;
     }
     0
-}
-
-/// Checks whether a frame-budgeted miss compile may run now, resetting `*bns` when `frame` changes.
-///
-/// Returns `false` when `budget_ms == 0` or either pointer is null.
-///
-/// # Safety
-/// `bf` and `bns` must be null or valid writable pointers to `u64`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_sync_budget_take(
-    frame: u64,
-    bf: *mut u64,
-    bns: *mut u64,
-    budget_ms: u32,
-) -> bool {
-    if budget_ms == 0 || bf.is_null() || bns.is_null() {
-        return false;
-    }
-    unsafe {
-        if frame != *bf {
-            *bf = frame;
-            *bns = 0;
-        }
-        *bns < u64::from(budget_ms).saturating_mul(1_000_000)
-    }
 }
 
 /// C ABI entry for first-frame power-of-two cubemap capture (`<= 512`, any mip level, even when
@@ -509,15 +483,29 @@ mod tests {
     }
 
     #[test]
-    fn sync_why_name_and_budget_take() {
+    fn sync_why_and_name() {
         use std::ffi::CStr;
 
-        assert_eq!(pn_pso_sync_why(false, 1280, 720, 1), 0);
-        assert_eq!(pn_pso_sync_why(false, 64, 64, 1), PN_PSO_SYNC_SMALL);
-        assert_eq!(pn_pso_sync_why(false, 128, 128, 1), 0);
-        assert_eq!(pn_pso_sync_why(false, 128, 128, 6), PN_PSO_SYNC_SMALL);
-        assert_eq!(pn_pso_sync_why(false, 129, 128, 6), 0);
-        assert_eq!(pn_pso_sync_why(true, 1280, 720, 1), PN_PSO_SYNC_WRITES);
+        let plain = |w, h, layers| pn_pso_sync_why(false, w, h, layers);
+        for (w, h, layers) in [(1, 1, 0), (64, 1, 0), (64, 64, 1), (32, 32, 6), (96, 96, 2), (128, 128, 6)] {
+            assert_eq!(plain(w, h, layers), PN_PSO_SYNC_SMALL);
+        }
+        // a side over the limit, a side not known
+        for (w, h, layers) in [
+            (1280, 720, 1),
+            (128, 128, 1),
+            (256, 16, 0),
+            (16, 256, 0),
+            (65, 64, 1),
+            (64, 65, 1),
+            (129, 128, 6),
+            (128, 129, 6),
+            (0, 0, 6),
+            (0, 32, 0),
+        ] {
+            assert_eq!(plain(w, h, layers), 0);
+            assert_eq!(pn_pso_sync_why(true, w, h, layers), PN_PSO_SYNC_WRITES);
+        }
         assert_eq!(pn_pso_sync_why(true, 16, 16, 1), PN_PSO_SYNC_SMALL);
 
         unsafe {
@@ -537,20 +525,6 @@ mod tests {
                 CStr::from_ptr(pn_pso_sync_reason_name(0)).to_str().unwrap(),
                 "none"
             );
-
-            assert!(!pn_pso_sync_budget_take(5, std::ptr::null_mut(), std::ptr::null_mut(), 4));
-            let (mut bf, mut bns) = (0u64, 0u64);
-            assert!(!pn_pso_sync_budget_take(5, &mut bf, std::ptr::null_mut(), 4));
-            assert!(!pn_pso_sync_budget_take(5, std::ptr::null_mut(), &mut bns, 4));
-            assert!(!pn_pso_sync_budget_take(5, &mut bf, &mut bns, 0));
-            assert!(pn_pso_sync_budget_take(5, &mut bf, &mut bns, 4));
-            assert_eq!((bf, bns), (5, 0));
-            bns = 3_999_999;
-            assert!(pn_pso_sync_budget_take(5, &mut bf, &mut bns, 4));
-            bns = 4_000_000;
-            assert!(!pn_pso_sync_budget_take(5, &mut bf, &mut bns, 4));
-            assert!(pn_pso_sync_budget_take(6, &mut bf, &mut bns, 4));
-            assert_eq!((bf, bns), (6, 0));
         }
     }
 }

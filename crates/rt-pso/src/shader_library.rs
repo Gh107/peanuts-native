@@ -118,8 +118,7 @@ fn check(data: &[u8]) -> Result<(), String> {
 
 /// # Safety
 /// base covers size bytes. A non-null error buffer covers cap writable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_shlib_check(
+pub unsafe fn pn_shlib_check(
     base: *const u8,
     size: usize,
     err: *mut c_char,
@@ -157,8 +156,7 @@ pub unsafe extern "C" fn pn_shlib_key(md: *const u8) -> u64 {
 
 /// # Safety
 /// p points to n contiguous 64-byte entries sorted by key.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_shlib_find(p: *const u8, n: u32, key: u64) -> *const u8 {
+pub unsafe fn pn_shlib_find(p: *const u8, n: u32, key: u64) -> *const u8 {
     // SAFETY: table extent checked at open.
     let entries = unsafe { std::slice::from_raw_parts(p.cast::<[u8; 64]>(), n as usize) };
     entries
@@ -285,8 +283,7 @@ fn draw_binding_masks() {
 
 /// # Safety
 /// p points to n contiguous 16-byte module records.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_shlib_module(p: *const u8, n: u8, variant: i32) -> *const u8 {
+pub unsafe fn pn_shlib_module(p: *const u8, n: u8, variant: i32) -> *const u8 {
     // SAFETY: entry's module range checked at open.
     let mods = unsafe { std::slice::from_raw_parts(p.cast::<[u8; 16]>(), n as usize) };
     mods.iter()
@@ -309,8 +306,7 @@ fn mix(mut h: u64, b: &[u8]) -> u64 {
 /// # Safety
 /// e is a validated 64-byte entry. binds, modules and blob point to the
 /// starts of its library's validated tables and payload.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_shlib_hash(
+pub unsafe fn pn_shlib_hash(
     e: *const u8,
     binds: *const u8,
     modules: *const u8,
@@ -348,8 +344,8 @@ pub unsafe extern "C" fn pn_shlib_hash(
 /// # Safety
 /// Header has passed pn_shlib_check. Optional strings are NUL-terminated.
 /// compat is the host table result, or -1 when unavailable. err covers cap bytes when present.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_shlib_match(
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn pn_shlib_match(
     header: *const u8,
     chain: *const c_char,
     vk: *const c_char,
@@ -455,8 +451,7 @@ fn library_priority() {
 /// # Safety
 /// m and blob belong to the checked library, dst covers the declared output size,
 /// and a non-null err covers cap bytes. The decoder follows ZSTD_decompress.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_shlib_decode(
+pub unsafe fn pn_shlib_decode(
     m: *const u8,
     blob: *const u8,
     dst: *mut u32,

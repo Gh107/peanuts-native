@@ -18,7 +18,6 @@
 //!   interface, and emits `if (%clip_in < 0.0) OpKill` at the start of the entry function (right
 //!   after the entry block's leading `Function` `OpVariable` instructions).
 
-use core::ffi::c_void;
 
 const SPV_MAGIC: u32 = 0x0723_0203;
 const OP_CAPABILITY: u32 = 17;
@@ -99,10 +98,6 @@ pub const PN_PSO_CLIP_CAP: u32 = 1 << 0;
 pub const PN_PSO_CLIP_STANDALONE: u32 = 1 << 1;
 /// Scan bit: module has a `BuiltIn ClipDistance` member inside a struct.
 pub const PN_PSO_CLIP_STRUCT_MEMBER: u32 = 1 << 2;
-
-unsafe extern "C" {
-    fn malloc(size: usize) -> *mut c_void;
-}
 
 fn word_op(w: u32) -> u32 {
     w & 0xffff
@@ -1165,92 +1160,6 @@ pub fn lower_clip_dist_fragment(w: &[u32], in_loc: u32) -> Result<Option<Vec<u32
     }
     out[3] = next_id;
     Ok(Some(out))
-}
-
-unsafe fn to_c_alloc(words: &[u32], out_nw: *mut usize) -> *mut u32 {
-    if words.is_empty() {
-        return core::ptr::null_mut();
-    }
-    // SAFETY: plain allocation checked for null below.
-    let p = unsafe { malloc(words.len() * 4) }.cast::<u32>();
-    if p.is_null() {
-        return core::ptr::null_mut();
-    }
-    // SAFETY: non-overlapping copy of exact byte length.
-    unsafe { core::ptr::copy_nonoverlapping(words.as_ptr(), p, words.len()) };
-    if !out_nw.is_null() {
-        // SAFETY: writable per contract.
-        unsafe { *out_nw = words.len() };
-    }
-    p
-}
-
-/// C ABI of [`clip_dist_scan`]: 0 when unused or invalid.
-///
-/// # Safety
-/// `w` must be null or point to `nw` readable words.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_clip_dist_scan(w: *const u32, nw: usize) -> u32 {
-    if w.is_null() {
-        return 0;
-    }
-    // SAFETY: per contract.
-    let words = unsafe { core::slice::from_raw_parts(w, nw) };
-    std::panic::catch_unwind(|| clip_dist_scan(words)).unwrap_or(0)
-}
-
-/// C ABI of [`lower_clip_dist_vertex`]: returns a `malloc`'d buffer when rewritten, else null.
-///
-/// # Safety
-/// `w` must be null or point to `nw` readable words; `out_nw` must be null or writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_clip_dist_vertex_alloc(
-    w: *const u32,
-    nw: usize,
-    out_loc: u32,
-    out_nw: *mut usize,
-) -> *mut u32 {
-    if !out_nw.is_null() {
-        // SAFETY: writable per contract.
-        unsafe { *out_nw = 0 };
-    }
-    if w.is_null() {
-        return core::ptr::null_mut();
-    }
-    // SAFETY: per contract.
-    let words = unsafe { core::slice::from_raw_parts(w, nw) };
-    std::panic::catch_unwind(|| match lower_clip_dist_vertex(words, out_loc) {
-        Ok(Some(v)) => unsafe { to_c_alloc(&v, out_nw) },
-        _ => core::ptr::null_mut(),
-    })
-    .unwrap_or(core::ptr::null_mut())
-}
-
-/// C ABI of [`lower_clip_dist_fragment`]: returns a `malloc`'d buffer when rewritten, else null.
-///
-/// # Safety
-/// `w` must be null or point to `nw` readable words; `out_nw` must be null or writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_clip_dist_fragment_alloc(
-    w: *const u32,
-    nw: usize,
-    in_loc: u32,
-    out_nw: *mut usize,
-) -> *mut u32 {
-    if !out_nw.is_null() {
-        // SAFETY: writable per contract.
-        unsafe { *out_nw = 0 };
-    }
-    if w.is_null() {
-        return core::ptr::null_mut();
-    }
-    // SAFETY: per contract.
-    let words = unsafe { core::slice::from_raw_parts(w, nw) };
-    std::panic::catch_unwind(|| match lower_clip_dist_fragment(words, in_loc) {
-        Ok(Some(v)) => unsafe { to_c_alloc(&v, out_nw) },
-        _ => core::ptr::null_mut(),
-    })
-    .unwrap_or(core::ptr::null_mut())
 }
 
 #[cfg(test)]

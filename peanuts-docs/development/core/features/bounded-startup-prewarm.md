@@ -44,7 +44,7 @@ All thresholds live in Rust with exact integer arithmetic (zero floating-point r
 | --- | --- | --- |
 | `TIGHT_RAM_MB` (``PN_PSO_PREWARM_TIGHT_RAM_MB`) | `6144` MiB | Strict upper bound (devices with `< 6 GiB` RAM) |
 | `LOW_MEM_PREWARM_CAP` (`PN_PSO_PREWARM_CAP_LOW_MEM`) | `4096` | Maximum prewarmed pipelines on tight-RAM devices |
-| `DEFAULT_PREWARM_CAP` (`PN_PSO_PREWARM_CAP_DEFAULT`) | `8192` | Default prewarmed pipelines on `>= 6 GiB` devices |
+| `DEFAULT_PREWARM_CAP` | `8192` | Default prewarmed pipelines on `>= 6 GiB` devices |
 | `MIN_AVAIL_PCT` (`PN_PSO_PREWARM_MIN_AVAIL_PCT`) | `25` | Minimum `MemAvailable` percentage of total RAM |
 
 Decision matrix for default (non-explicit) configurations:

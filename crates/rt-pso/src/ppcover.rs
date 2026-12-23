@@ -134,51 +134,6 @@ pub fn ppcover_drop_cover(pd: &mut [u8]) -> (usize, usize) {
     (kept, ncover)
 }
 
-/// C ABI of [`ppcover_key`].
-///
-/// Returns `0` when `pd` is null, `half` is not `0` or `1`, or the byte offset overflows.
-///
-/// # Safety
-/// When `pd` is non-null, it must point to at least `16 * row + 8 * half + 8` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_ppcover_key(pd: *const u8, row: usize, half: i32) -> u64 {
-    if pd.is_null() || !(half == 0 || half == 1) {
-        return 0;
-    }
-    let half_idx = half as usize;
-    let Some(end) = row
-        .checked_mul(ROW_BYTES)
-        .and_then(|o| o.checked_add(half_idx * HALF_BYTES))
-        .and_then(|o| o.checked_add(HALF_BYTES))
-    else {
-        return 0;
-    };
-    let slice = unsafe { std::slice::from_raw_parts(pd, end) };
-    ppcover_key(slice, row, half_idx)
-}
-
-/// C ABI of [`ppcover_slot`].
-///
-/// Returns null when `t` is null, `cap` is zero or not a power of two, or the table is full.
-///
-/// # Safety
-/// When `t` is non-null, it must point to `cap` writable, initialized `PnPsoPpcoverEnt` entries.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_ppcover_slot(
-    t: *mut PnPsoPpcoverEnt,
-    cap: usize,
-    key: u64,
-) -> *mut PnPsoPpcoverEnt {
-    if t.is_null() || cap == 0 || !cap.is_power_of_two() {
-        return std::ptr::null_mut();
-    }
-    let table = unsafe { std::slice::from_raw_parts_mut(t, cap) };
-    match ppcover_slot(table, key) {
-        Some(ent) => ent as *mut PnPsoPpcoverEnt,
-        None => std::ptr::null_mut(),
-    }
-}
-
 /// C ABI of [`ppcover_drop_cover`].
 ///
 /// Writes the number of detected cover pixel shaders to `*ncover` when non-null. Returns `rows`

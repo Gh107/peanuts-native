@@ -169,13 +169,12 @@ fn words_hash(w: &[u32]) -> u64 {
     })
 }
 
-/// C ABI: scans the pixel shader module `w` for shader `key` and keeps its facts; the same words under a key already
+/// Scans the pixel shader module `w` for shader `key` and keeps its facts; the same words under a key already
 /// kept are not read again, other words replace them (words that are not a module are left alone).
 ///
 /// # Safety
 /// `w` must be null or point to `nw` readable words.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_facts_note(key: u64, w: *const u32, nw: usize) {
+pub unsafe fn pn_pso_facts_note(key: u64, w: *const u32, nw: usize) {
     if w.is_null() {
         return;
     }

@@ -1,14 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Tests for fout_retype modeled on engine/host/tests/t_android_spvpatch.c.
+// Tests for fout_retype.
 
-use core::ffi::{CStr, c_char, c_void};
-
-use rt_pso::fout_retype::{fout_retype, pn_pso_fout_retype_alloc};
-
-unsafe extern "C" {
-    fn free(p: *mut c_void);
-}
+use rt_pso::fout_retype::fout_retype;
 
 fn ins(op: u32, args: &[u32]) -> Vec<u32> {
     let mut v = vec![((args.len() as u32 + 1) << 16) | op];
@@ -112,47 +106,5 @@ fn refuses_with_exact_c_texts() {
     assert_eq!(
         fout_retype(&frag_module(0, false, true), 1, 0).unwrap_err(),
         "opcode 57 uses a retyped output (id 20)"
-    );
-}
-
-#[test]
-fn c_abi_round_trip() {
-    let m = frag_module(1, false, false);
-    let mut onw = 0usize;
-    let mut err = [0 as c_char; 128];
-    // SAFETY: valid input and writable output slots.
-    let p = unsafe {
-        pn_pso_fout_retype_alloc(
-            m.as_ptr(),
-            m.len(),
-            1,
-            0,
-            &mut onw,
-            err.as_mut_ptr(),
-            err.len(),
-        )
-    };
-    assert!(!p.is_null());
-    assert_eq!(onw, fout_retype(&m, 1, 0).unwrap().unwrap().len());
-    // SAFETY: allocated by `malloc`.
-    unsafe { free(p.cast::<c_void>()) };
-
-    // SAFETY: refused location fills error buffer.
-    let p_bad = unsafe {
-        pn_pso_fout_retype_alloc(
-            m.as_ptr(),
-            m.len(),
-            2,
-            0,
-            &mut onw,
-            err.as_mut_ptr(),
-            err.len(),
-        )
-    };
-    assert!(p_bad.is_null());
-    // SAFETY: NUL-terminated by call.
-    assert_eq!(
-        unsafe { CStr::from_ptr(err.as_ptr()) }.to_str().unwrap(),
-        "outputs 0x2 are not float Output variables"
     );
 }

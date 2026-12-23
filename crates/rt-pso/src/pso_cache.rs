@@ -10,8 +10,6 @@ pub const FNV1A_64_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 /// Standard 64-bit FNV-1a prime.
 pub const FNV1A_64_PRIME: u64 = 0x0000_0100_0000_01b3;
 
-/// Default maximum pipelines prewarmed on startup.
-pub const PN_PSO_PREWARM_CAP_DEFAULT: u32 = 8192;
 /// Bounded maximum pipelines prewarmed on tight-RAM devices (`< 6 GiB`).
 pub const PN_PSO_PREWARM_CAP_LOW_MEM: u32 = 4096;
 /// Devices strictly below this total RAM (MiB) are treated as tight-RAM for startup prewarm.
