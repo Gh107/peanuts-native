@@ -61,7 +61,9 @@ def cmd_memory(read, new: bool) -> str:
 
 
 def tex_layout(read, new: bool) -> str:
-    return '' if new else re.sub(r'(?m)^#include .*\n', '', read(f'{NVN}/nvn_tex.c'))
+    if new:   # the order inside a GOB is no part of the answers
+        return '#undef nvn_tex_layout\n#define nvn_tex_layout(d, l) pn_tex_layout(d, false, l)\n'
+    return re.sub(r'(?m)^#include .*\n', '', read(f'{NVN}/nvn_tex.c'))
 
 
 def flushed_textures(read, new: bool) -> str:

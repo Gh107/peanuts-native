@@ -99,6 +99,8 @@
 
 #define D2_ARRAY 4
 
+#define D2_MS 5
+
 #define D2_MS_ARRAY 6
 
 #define CUBE 8
@@ -408,6 +410,9 @@ typedef struct PnBcnFormatInfo {
     bool is_srgb;
 } PnBcnFormatInfo;
 
+/**
+ * One level of a layer in block-linear storage. Sizes and offsets are in bytes, `rows` in rows of blocks.
+ */
 typedef struct PnTiledLevel {
     uint64_t base;
     uint32_t bpb;
@@ -417,6 +422,14 @@ typedef struct PnTiledLevel {
     uint32_t gobs;
     uint32_t th;
     uint32_t td;
+    /**
+     * The order inside a GOB: 0 the Tegra X1's, 1 the Switch 2's.
+     */
+    uint32_t is_switch2;
+    /**
+     * Levels of fewer bytes are copied a row at a time.
+     */
+    uint32_t band_min;
 } PnTiledLevel;
 
 /**
@@ -1127,10 +1140,6 @@ typedef struct PnTexSampler {
 extern "C" {
 #endif // __cplusplus
 
-extern int32_t nvn_gob_switch2;
-
-extern uint32_t nvn_band_min_bytes;
-
 bool pn_bcn_is_nvn_format(int32_t nvn_format);
 
 /**
@@ -1159,13 +1168,13 @@ bool pn_bcn_decode_surface(int32_t nvn_format,
                            size_t dst_len,
                            size_t dst_row_bytes);
 
-uint64_t nvn_bl_offset(uint32_t x,
-                       uint32_t y,
-                       uint32_t z,
-                       uint32_t row_bytes,
-                       uint32_t rows,
-                       uint32_t th,
-                       uint32_t td);
+/**
+ * Where byte `x` of row `y` in slice `z` is, from the start of the level.
+ *
+ * # Safety
+ * `l` must point to a level.
+ */
+uint64_t nvn_bl_offset(const struct PnTiledLevel *l, uint32_t x, uint32_t y, uint32_t z);
 
 /**
  * Copy only the requested rows in each slice. Small levels favor a row walk;
@@ -1184,19 +1193,6 @@ int32_t pn_tex_move_tiled(struct PnTiledLevel l,
                           bool decode,
                           uint32_t first,
                           uint32_t end);
-
-/**
- * Compute block dimensions for a mip using NVN's format and layout queries.
- * Zero bytes per block marks an unsupported level.
- */
-struct PnTiledLevel pn_tex_tiled_level(struct PnTiledLevel l,
-                                       int32_t target,
-                                       uint32_t w,
-                                       uint32_t h,
-                                       uint32_t depth,
-                                       uint32_t level,
-                                       uint32_t bw,
-                                       uint32_t bh);
 
 uint64_t nvn_tiled_level_bytes(uint32_t gobs, uint32_t rows, uint32_t th);
 
@@ -2016,12 +2012,26 @@ int pn_tex_block(int format,
                  int *height);
 
 /**
- * The texture's storage.
+ * The texture's storage; every field of `out` is written. `is_switch2`: the bytes inside a GOB are in the Switch 2's order,
+ * as in the textures of its games.
  *
  * # Safety
  * `d` must point to a description; `out` must be writable.
  */
-void pn_tex_layout(const PnNvnTexDesc *d, PnNvnTexLayout *out);
+void pn_tex_layout(const PnNvnTexDesc *d,
+                   bool is_switch2,
+                   PnNvnTexLayout *out);
+
+/**
+ * A level of a layer for the copies: [`tiled_level`].
+ *
+ * # Safety
+ * `d` and `l` must point to a description and its layout.
+ */
+struct PnTiledLevel pn_tex_tiled_level(const PnNvnTexDesc *d,
+                                       const PnNvnTexLayout *l,
+                                       uint32_t at,
+                                       uint32_t layer);
 
 /**
  * Where a level starts in its layer; 0 for a texture that is not block-linear.

@@ -8,11 +8,11 @@
 
 static void check(int fmt, uint32_t w, uint32_t h, uint32_t levels, uint32_t bpb_img) {
     nvn_texdesc d = {1 /* 2D */, fmt, 0, 0, w, h, 1, levels, 0};
-    nvn_texlayout L;
-    nvn_tex_layout(&d, &L);
+    nvn_texlayout L = {0};
+    nvn_tex_layout(&d, 0, &L);
     uint64_t end_prev = 0;
     for (uint32_t lv = 0; lv < levels; lv++) {
-        PnTiledLevel g = nvn_tiled_level(&d, lv, 0);
+        PnTiledLevel g = nvn_tiled_level(&d, &L, lv, 0);
         printf("fmt %#x %ux%u level %u\n", fmt, w, h, lv);
         fflush(stdout); /* (a failing assert below follows this line) */
         assert(!g.td && g.slices == 1 && g.bpb == bpb_img && g.base % 4 == 0);

@@ -8,6 +8,7 @@ typedef PnNvnTexDesc nvn_texdesc;
 typedef PnNvnTexLayout nvn_texlayout;
 
 #define nvn_tex_layout pn_tex_layout
+#define nvn_tiled_level pn_tex_tiled_level
 #define nvn_tex_level_offset pn_tex_level_offset
 #define nvn_tex_level_of pn_tex_level_of
 #define nvn_tex_parent_off pn_tex_parent_offset

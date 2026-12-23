@@ -47,7 +47,7 @@ MAIN = r'''
 static tex_t *make(int target, int format, int flags, uint32_t w, uint32_t h, uint32_t d, uint32_t stride) {
     tex_t *t = calloc(1, sizeof *t);
     t->d = (nvn_texdesc){target, format, flags, 0, w, h, d, 1, stride, 0};
-    nvn_tex_layout(&t->d, &t->L);
+    nvn_tex_layout(&t->d, 0, &t->L);
     t->mem = malloc(t->L.size);   // exactly the storage, so a read outside it is caught
     for (uint64_t i = 0; i < t->L.size; i++) t->mem[i] = (uint8_t)(i * 7 + 1);
     return t;
@@ -75,7 +75,7 @@ static void reads(tex_t *t, NVNcopyRegion r, uint32_t bx, uint32_t by, uint32_t 
     size_t lp = (t->d.width + bw - 1) / bw * bpb, lr = (t->d.height + bh - 1) / bh;
     uint8_t *lin = calloc(lp * lr * (t->d.target == 2 ? t->d.depth : 1), 1);
     if (t->d.flags & NVN_TEXTURE_FLAGS_LINEAR) memcpy(lin, t->mem, lp * lr);
-    else if (nvn_deswizzle(&t->d, 0, 0, t->mem, lin, lp)) { fprintf(stderr, "deswizzle failed\n"); exit(3); }
+    else if (nvn_deswizzle(&t->d, &t->L, 0, 0, t->mem, lin, lp)) { fprintf(stderr, "deswizzle failed\n"); exit(3); }
     if (g_gpu_calls || memcmp(dst, lin + (z * lr + by) * lp + bx * bpb, bpb)) { fprintf(stderr, "not read\n"); exit(3); }
     free(lin); free(dst);
 }

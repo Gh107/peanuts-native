@@ -75,7 +75,7 @@ static int streamed_mip_test(uint8_t *cmd, uint8_t *rb) {
     tex_t s = {.magic = MAGIC('T','E','X',0), .pool = (pool_t *)&pool, .mem = mem, .serial = nvn_new_serial(),
                .d = {.target = NVN_TEXTURE_TARGET_2D, .format = NVN_FORMAT_RGBA8, .flags = NVN_TEXTURE_FLAGS_SPARSE, .width = 16, .height = 16, .depth = 1, .levels = 1}};
     tex_t d = s; d.mem += 65536; d.off = 65536; d.d.width = d.d.height = 32; d.d.levels = 2; d.serial = nvn_new_serial();
-    nvn_tex_layout(&s.d, &s.L); nvn_tex_layout(&d.d, &d.L);
+    nvn_tex_layout(&s.d, 0, &s.L); nvn_tex_layout(&d.d, 0, &d.L);
     memset(s.mem, 0x55, s.L.size); gpb_tex_init(&s); gpb_tex_init(&d); gpb_tex_cpu_written(&s); gpb_tex_cpu_written(&d);
     p_copy_t2t c = {.src = &s, .dst = &d, .has_dv = 1, .dv = {.set_levels = 1, .base_level = 1, .nlevels = 1}, .sr = {0,0,0,16,16,1}, .dr = {0,0,0,16,16,1}};
     uint8_t *p = rec(cmd, OP_COPY_T2T, &c, sizeof c); rec(p, OP_END, NULL, 0);
@@ -105,7 +105,7 @@ static int draw_texture_regressions(uint8_t *cmd, uint8_t *mem, uint8_t *rb) {
     tex_t t = {.magic = MAGIC('T', 'E', 'X', 0), .mem = mem, .serial = nvn_new_serial(),
                .d = {.target = NVN_TEXTURE_TARGET_2D, .format = NVN_FORMAT_RGBA8, .flags = NVN_TEXTURE_FLAGS_COMPRESSIBLE,
                      .width = 32, .height = 32, .depth = 1, .levels = 2}};
-    nvn_tex_layout(&t.d, &t.L);
+    nvn_tex_layout(&t.d, 0, &t.L);
     gpb_tex_init(&t);
     gpb_reg_tex(301, &t, NULL);   // both mips are visible; only the sampler excludes the destination
     samp_par pinned = {.minf = NVN_MIN_FILTER_NEAREST_MIPMAP_NEAREST, .magf = NVN_MAG_FILTER_NEAREST,
@@ -117,7 +117,7 @@ static int draw_texture_regressions(uint8_t *cmd, uint8_t *mem, uint8_t *rb) {
         scaled = (tex_t){.magic = t.magic, .mem = mem + 65536, .serial = nvn_new_serial(), .d = t.d};
         scaled.d.width = 129;
         scaled.d.levels = 1;
-        nvn_tex_layout(&scaled.d, &scaled.L);
+        nvn_tex_layout(&scaled.d, 0, &scaled.L);
         gpb_tex_init(&scaled);
     }
     int queries = vka_oq_on();
@@ -165,7 +165,7 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     // draw_texture_regressions uses a separate scalable target for the first-write check.
     if (vka_rs_on()) t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;
     t.d.width = 1280; t.d.height = 720; t.d.depth = 1; t.d.levels = 1;
-    nvn_tex_layout(&t.d, &t.L); t.mem = base; t.serial = nvn_new_serial(); gpb_tex_init(&t);
+    nvn_tex_layout(&t.d, 0, &t.L); t.mem = base; t.serial = nvn_new_serial(); gpb_tex_init(&t);
     uint8_t *rb = base + (32u << 20); volatile uint32_t *ev = (volatile uint32_t *)(base + (48u << 20));
 
     // The draw: a 64x64 linear RGBA8 checkerboard (8-texel cells, opaque white where the cell's x + y is even, transparent black elsewhere: the alpha test, GREATER than 0.5, drops those) registered as texture ID 300 with sampler ID 5
@@ -175,7 +175,7 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     tex_t ct; memset(&ct, 0, sizeof ct);
     ct.magic = MAGIC('T', 'E', 'X', 0); ct.d.target = NVN_TEXTURE_TARGET_2D; ct.d.format = NVN_FORMAT_RGBA8; ct.d.flags = NVN_TEXTURE_FLAGS_LINEAR; ct.d.stride = 256;
     ct.d.width = 64; ct.d.height = 64; ct.d.depth = 1; ct.d.levels = 1;
-    nvn_tex_layout(&ct.d, &ct.L); ct.mem = texmem; ct.serial = nvn_new_serial(); gpb_tex_init(&ct);
+    nvn_tex_layout(&ct.d, 0, &ct.L); ct.mem = texmem; ct.serial = nvn_new_serial(); gpb_tex_init(&ct);
     gpb_tex_cpu_written(&ct); gpb_reg_tex(300, &ct, NULL);
     samp_par sp; memset(&sp, 0, sizeof sp); sp.minf = NVN_MIN_FILTER_LINEAR; sp.magf = NVN_MAG_FILTER_LINEAR; sp.ws = sp.wt = sp.wr = NVN_WRAP_MODE_REPEAT; sp.lod_max = 1000; sp.aniso = 1;   // sampler chosen by the view format
     gpb_reg_samp(5, &sp);

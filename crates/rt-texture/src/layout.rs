@@ -30,6 +30,7 @@
 //! as its error colour (magenta clothes). Unreal Engine sizes its upload buffer from the host's layout, and Yoshi's Crafted
 //! World's larger level data overran it into the heap.
 
+use crate::deswizzle::PnTiledLevel;
 use crate::format::nvn_block;
 use rt_config::env_store::sparse_3d_standard;
 use rt_ir::objects::{PnNvnTexDesc, PnNvnTexLayout};
@@ -42,6 +43,7 @@ mod target {
     pub const D3: i32 = 2;
     pub const D1_ARRAY: i32 = 3;
     pub const D2_ARRAY: i32 = 4;
+    pub const D2_MS: i32 = 5;
     pub const D2_MS_ARRAY: i32 = 6;
     pub const CUBE: i32 = 8;
     pub const CUBE_ARRAY: i32 = 9;
@@ -63,6 +65,8 @@ const GOB: u32 = 9;
 const SPARSE_TILE: u64 = 0x10000;
 /// The GOBs of a 64 KB tile.
 const TILE_GOBS: u64 = 128;
+/// A copy goes GOB by GOB in levels of at least this many bytes, else row by row.
+const BAND_MIN_BYTES: u32 = 512 * 1024;
 
 fn mip(size: u64, level: u32) -> u64 {
     size.checked_shr(level).unwrap_or(0).max(1)
@@ -366,6 +370,7 @@ impl Shape {
             bpb: self.bytes as u32,
             tileH: 0,
             tileD: 0,
+            is_switch2: 0,
         };
         if self.bytes == 0 {
             return plain(0, 512);
@@ -410,8 +415,12 @@ impl Shape {
     }
 }
 
-pub fn layout(d: &PnNvnTexDesc) -> PnNvnTexLayout {
-    Shape::new(d).layout(d)
+/// `is_switch2`: the bytes inside a GOB are in the Switch 2's order.
+pub fn layout(d: &PnNvnTexDesc, is_switch2: bool) -> PnNvnTexLayout {
+    PnNvnTexLayout {
+        is_switch2: is_switch2.into(),
+        ..Shape::new(d).layout(d)
+    }
 }
 
 /// A level of a block-linear texture; `None` for any other.
@@ -425,6 +434,32 @@ fn level(d: &PnNvnTexDesc, level: u32) -> Option<Level> {
 
 pub fn level_offset(d: &PnNvnTexDesc, at: u32) -> u64 {
     level(d, at).map_or(0, |l| l.offset)
+}
+
+/// A level of a layer of the texture with this layout, for the copies ([`crate::deswizzle`]); without bytes per block for a
+/// texture they do not take (linear, more than one sample, a buffer) or a level or layer it does not have.
+pub fn tiled_level(d: &PnNvnTexDesc, l: &PnNvnTexLayout, at: u32, layer: u32) -> PnTiledLevel {
+    let shape = Shape::new(d);
+    let samples = d.samples > 1 || matches!(d.target, target::D2_MS | target::D2_MS_ARRAY);
+    if samples || at >= shape.levels.min(32) || layer >= l.layers {
+        return PnTiledLevel::default();
+    }
+    let size = shape.level(at);
+    let (Some(place), Ok(row_bytes)) = (level(d, at), u32::try_from(size.bytes)) else {
+        return PnTiledLevel::default();
+    };
+    PnTiledLevel {
+        base: u64::from(layer) * l.layer_size + place.offset,
+        bpb: shape.bytes as u32,
+        row_bytes,
+        rows: size.rows as u32,
+        slices: size.slices as u32,
+        gobs: place.gobs as u32,
+        th: place.block.0,
+        td: place.block.1,
+        is_switch2: l.is_switch2,
+        band_min: BAND_MIN_BYTES,
+    }
 }
 
 /// A single-layer, single-sample, block-linear 2D texture that is not sparse: its levels are one run of storage.
@@ -452,7 +487,7 @@ fn level_of(p: &PnNvnTexDesc, c: &PnNvnTexDesc, offset: u64) -> Option<u32> {
         if at + 1 < d.levels.max(1) {
             level_offset(d, at + 1)
         } else {
-            layout(d).layer_size
+            Shape::new(d).layout(d).layer_size
         }
     };
     let same = (0..own).all(|j| {
@@ -493,14 +528,34 @@ pub unsafe extern "C" fn pn_tex_block(
     bytes.into()
 }
 
-/// The texture's storage.
+/// The texture's storage; every field of `out` is written. `is_switch2`: the bytes inside a GOB are in the Switch 2's order,
+/// as in the textures of its games.
 ///
 /// # Safety
 /// `d` must point to a description; `out` must be writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_layout(d: *const PnNvnTexDesc, out: *mut PnNvnTexLayout) {
+pub unsafe extern "C" fn pn_tex_layout(
+    d: *const PnNvnTexDesc,
+    is_switch2: bool,
+    out: *mut PnNvnTexLayout,
+) {
     // SAFETY: the caller's contract.
-    unsafe { *out = layout(&*d) }
+    unsafe { out.write(layout(&*d, is_switch2)) }
+}
+
+/// A level of a layer for the copies: [`tiled_level`].
+///
+/// # Safety
+/// `d` and `l` must point to a description and its layout.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_tiled_level(
+    d: *const PnNvnTexDesc,
+    l: *const PnNvnTexLayout,
+    at: u32,
+    layer: u32,
+) -> PnTiledLevel {
+    // SAFETY: the caller's contract.
+    unsafe { tiled_level(&*d, &*l, at, layer) }
 }
 
 /// Where a level starts in its layer; 0 for a texture that is not block-linear.

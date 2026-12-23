@@ -14,9 +14,11 @@ PRELUDE = r"""
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 
-typedef int nvn_texdesc;
-#define VKA_ENV(key, fallback) 1
+typedef int nvn_texdesc, nvn_texlayout;
+typedef struct { nvn_texdesc d; nvn_texlayout L; } tex_t;
+#define TEX_LIVE_I32(field, fallback) 1
 #define vka_fp_host(name) ((void)0)
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
@@ -56,9 +58,9 @@ static void after_claim(int success) {
     claimed; \
 })
 
-static int nvn_deswizzle_rows(const nvn_texdesc *batch, unsigned level, unsigned layer,
+static int nvn_deswizzle_rows(const nvn_texdesc *batch, const nvn_texlayout *layout, unsigned level, unsigned layer,
                              const void *src, void *dst, size_t pitch, uint32_t part, uint32_t end) {
-    (void)level; (void)layer; (void)src; (void)dst; (void)pitch; (void)end;
+    (void)layout; (void)level; (void)layer; (void)src; (void)dst; (void)pitch; (void)end;
     pthread_mutex_lock(&mu);
     calls[*batch][part]++;
     if (*batch == 1 && part == 1) {
@@ -73,17 +75,18 @@ static int nvn_deswizzle_rows(const nvn_texdesc *batch, unsigned level, unsigned
     pthread_mutex_unlock(&mu);
     return 0;
 }
+static int pn_tex_bcn_decode_rows(int f, uint32_t w, uint32_t h, uint32_t y0, uint32_t y1, const uint8_t *src, size_t pitch, uint8_t *dst, size_t dpitch) { return 0; }
 """
 
 MAIN = r"""
 int main(void) {
-    const nvn_texdesc batch_a = 0, batch_b = 1;
+    const tex_t batch_a = {0}, batch_b = {1};
     up_part a[4] = {0}, b[3] = {0};
     int fail;
     caller = 1;
-    for (unsigned i = 0; i < 4; i++) a[i] = (up_part){.d = &batch_a, .y0 = i};
+    for (unsigned i = 0; i < 4; i++) a[i] = (up_part){.t = &batch_a, .y0 = i};
     // The extra element makes an invalid index observable without an invalid memory access.
-    for (unsigned i = 0; i < 3; i++) b[i] = (up_part){.d = &batch_b, .y0 = i};
+    for (unsigned i = 0; i < 3; i++) b[i] = (up_part){.t = &batch_b, .y0 = i};
     assert(up_parallel(a, 4, &fail) && !fail);
     assert(up_parallel(b, 2, &fail) && !fail);
     printf("Batch A parts: %u %u %u %u; batch B parts: %u %u; out-of-range claims: %u\n",
@@ -101,8 +104,8 @@ class UploadBatch(unittest.TestCase):
         if cc is None:
             self.skipTest("needs a C compiler")
         source = SOURCE.read_text()
-        start = source.index("typedef struct { const nvn_texdesc *d; const uint8_t *src;")
-        end = source.index("// The block-linear pieces of a texture", start)
+        start = source.index("typedef struct { const tex_t *t; const uint8_t *src;")
+        end = source.index("static int32_t up_rows(", start)
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)
             harness = path / "upload.c"

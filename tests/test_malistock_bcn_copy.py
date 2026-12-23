@@ -111,7 +111,7 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         self.assertNotIn("im->L.size, &dst", rec)
         self.assertNotIn("im->L.size, &dst", geom)
         self.assertIn("vka_addr((uint64_t)(uintptr_t)mem + g->base, g->bytes, &g->dst, &g->doff, NULL)", geom)
-        self.assertLess(rec.index("wb_geom_fill(&g, &im->d, im->mem, im->L.size, lv, 0, im->f.bpb);"), rec.index("lin[n_in++]"))
+        self.assertLess(rec.index("wb_geom_fill(&g, &im->d, &im->L, im->mem, lv, 0, im->f.bpb);"), rec.index("lin[n_in++]"))
         self.assertIn("vka_mem_describe((uint64_t)(uintptr_t)im->mem, segs, sizeof segs)", rec)
         self.assertIn("wb_bind_descs(cb, staging.buf, staging.off, out.staging_size, (VkBuffer)(uintptr_t)gp_p[gi].dst_buf, gp_p[gi].bind_base, gp_p[gi].bind_size)", rec)
         self.assertIn("vka_aux_desc_alloc(g_tiled_wb_dsl)", bind)

@@ -681,7 +681,7 @@ static vka_img *bcrt_shadow(int fmt, uint32_t w, uint32_t h, uint32_t nl) {
         }
         tex_t *t = &g_bcsh[k].t; memset(t, 0, sizeof *t);
         t->d.target = nl > 1 ? NVN_TEXTURE_TARGET_2D_ARRAY : NVN_TEXTURE_TARGET_2D; t->d.format = (uint32_t)fmt; t->d.width = w; t->d.height = h; t->d.depth = nl; t->d.levels = 1;
-        nvn_tex_layout(&t->d, &t->L); t->serial = nvn_new_serial();
+        nvn_tex_layout(&t->d, 0, &t->L); t->serial = nvn_new_serial();
         g_bcsh[k].fmt = fmt; g_bcsh[k].w = w; g_bcsh[k].h = h; g_bcsh[k].nl = nl; g_nbcsh++;
         VLOG("block-compressed render target: a shadow of %ux%u x%u in NVN format %#x (serial %llu)", w, h, nl, (unsigned)fmt, (unsigned long long)t->serial);
     }
@@ -757,7 +757,7 @@ static VkImageView zrt_attach(const p_set_rt *rt, int i, vka_img *im, const vka_
         if (!vka_static(bytes, 256, &g_zsh[k].buf)) { VRED_ONCE("depth textures through colour views: no staging buffer of %llu bytes so the old view is used", (unsigned long long)bytes); return VK_NULL_HANDLE; }
         tex_t *t = &g_zsh[k].t; memset(t, 0, sizeof *t);
         t->d.target = nl > 1 ? NVN_TEXTURE_TARGET_2D_ARRAY : NVN_TEXTURE_TARGET_2D; t->d.format = (uint32_t)fmt; t->d.width = mw; t->d.height = mh; t->d.depth = nl; t->d.levels = 1;
-        nvn_tex_layout(&t->d, &t->L); t->serial = nvn_new_serial();
+        nvn_tex_layout(&t->d, 0, &t->L); t->serial = nvn_new_serial();
         g_zsh[k].fmt = fmt; g_zsh[k].w = mw; g_zsh[k].h = mh; g_zsh[k].nl = nl; g_zsh[k].slot = (uint32_t)i; g_nzsh++;
         VLOG("depth texture drawn through a colour view: a %ux%u x%u colour shadow in NVN format %#x for colour slot %d (serial %llu) with %llu staging bytes", mw, mh, nl,
              (unsigned)fmt, i, (unsigned long long)t->serial, (unsigned long long)bytes);
@@ -1575,7 +1575,7 @@ VkImageView placeholder(uint8_t dim, int storage) {
         static tex_t t[3][3]; tex_t *tt = &t[shape][cls]; memset(tt, 0, sizeof *tt);
         tt->d.target = d == 2 ? NVN_TEXTURE_TARGET_3D : d == 0 ? NVN_TEXTURE_TARGET_1D_ARRAY : NVN_TEXTURE_TARGET_CUBEMAP_ARRAY; tt->d.format = formats[cls];
         tt->d.width = 1; tt->d.height = 1; tt->d.depth = d == 2 ? 1 : 6; tt->d.levels = 1; tt->d.flags = NVN_TEXTURE_FLAGS_IMAGE;
-        nvn_tex_layout(&tt->d, &tt->L); tt->serial = nvn_new_serial();
+        nvn_tex_layout(&tt->d, 0, &tt->L); tt->serial = nvn_new_serial();
         *pim = vka_tex_get(tt, g_cb);
         if (!*pim) return VK_NULL_HANDLE;
     }

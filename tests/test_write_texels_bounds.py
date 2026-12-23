@@ -49,7 +49,7 @@ static tex_t *make(int target, int format, uint32_t w, uint32_t h, uint32_t d) {
     tex_t *t = calloc(1, sizeof *t);
     t->magic = MAGIC('T', 'E', 'X', 0);
     t->d = (nvn_texdesc){target, format, 0, 0, w, h, d, 1, 0, 0};
-    nvn_tex_layout(&t->d, &t->L);
+    nvn_tex_layout(&t->d, 0, &t->L);
     t->mem = calloc(1, t->L.size);   // exactly the storage, so a write past it is caught
     return t;
 }
@@ -68,7 +68,7 @@ static void holds(tex_t *t, NVNcopyRegion r, uint32_t bx, uint32_t by, uint32_t 
     int bw, bh, bpb = nvn_fmt_bpb(t->d.format, &bw, &bh);
     size_t lp = (t->d.width + bw - 1) / bw * bpb, lr = (t->d.height + bh - 1) / bh;
     uint8_t *lin = calloc(lp * lr * (t->d.depth ? t->d.depth : 1), 1);
-    if (g_red || nvn_deswizzle(&t->d, 0, 0, t->mem, lin, lp) || memcmp(lin + (z * lr + by) * lp + bx * bpb, g_src, bpb)) { fprintf(stderr, "not written\n"); exit(3); }
+    if (g_red || nvn_deswizzle(&t->d, &t->L, 0, 0, t->mem, lin, lp) || memcmp(lin + (z * lr + by) * lp + bx * bpb, g_src, bpb)) { fprintf(stderr, "not written\n"); exit(3); }
     free(lin);
 }
 

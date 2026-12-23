@@ -40,13 +40,13 @@ static void log_layout(const tex_builder_t *b, const nvn_texlayout *L) {
             b->layout[3], b->layout[4], b->layout[5], b->layout[6], b->layout[7], L->tileH, L->size);
 }
 NVN(nvnTextureBuilderGetStorageSize, size_t, const NVNtextureBuilder *b) {
-    nvn_texlayout L; nvn_tex_layout(&((const tex_builder_t *)b)->d, &L);
+    nvn_texlayout L; nvn_tex_layout(&((const tex_builder_t *)b)->d, 0, &L);
     if (!L.bpb) LOG("[RED] TextureBuilderGetStorageSize unknown format %#x", ((const tex_builder_t *)b)->d.format);
     log_layout((const tex_builder_t *)b, &L);
     return L.size;
 }
 NVN(nvnTextureBuilderGetStorageAlignment, size_t, const NVNtextureBuilder *b) {
-    nvn_texlayout L; nvn_tex_layout(&((const tex_builder_t *)b)->d, &L); return L.align;
+    nvn_texlayout L; nvn_tex_layout(&((const tex_builder_t *)b)->d, 0, &L); return L.align;
 }
 // The tiled levels of a sparse texture and its tile size (nvn_tex_sparse_tiles). OCTOPATH TRAVELER (Unreal Engine 4 on SDK 3.5.1) sizes a sparse texture's mip tail as storage(all
 // levels) − storage(numTiledLevels levels) and allocates it from its heap at boot (main+0x1f1a688); unimplemented, the count was stack garbage and it asked for the whole 1.75 GB texture twice
@@ -76,14 +76,15 @@ NVN(nvnTextureInitialize, NVNboolean, NVNtexture *t, const NVNtextureBuilder *b)
     memset(o, 0, sizeof *o);
     o->magic = MAGIC('T', 'E', 'X', 0); o->d = s->d; o->pool = s->pool; o->off = s->off;
     o->has_layout = s->has_layout; memcpy(o->layout, s->layout, 8); o->modes = s->modes; o->swz = s->swz;
-    nvn_tex_layout(&o->d, &o->L);
+    const bool sw2 = dm_sdk_ounce() != 0;   // the order inside a GOB
+    nvn_tex_layout(&o->d, sw2, &o->L);
     o->mem = s->pool && s->pool->mem ? s->pool->mem + s->off : NULL;
     uint32_t vstride = 0;
     if (o->mem && !(o->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) &&
         dm_codec_is_video_mem(o->mem, o->L.size, &vstride)) {
         o->d.flags |= NVN_TEXTURE_FLAGS_LINEAR;
         if (!o->d.stride) o->d.stride = vstride ? vstride : 7680;
-        nvn_tex_layout(&o->d, &o->L);
+        nvn_tex_layout(&o->d, sw2, &o->L);
     }
     o->serial = nvn_new_serial(); gpb_tex_init(o);
     if (s->gl_name) nvn_gl_tex_bind(o->serial, s->gl_name);   // GL interop: no storage, the image is the GL texture's
@@ -369,14 +370,13 @@ HLE_FORCE("_Z35nvnTextureInitializeFromNativeImageP10NVNtextureP14NVNnativeImage
 // Non-3D textures: only the bytes inside the region are written, by block-linear address, without decoding the whole level. Metroid Dread's minimap (main+0x160e80) calls WriteTexels once per texel (a 1×1 region);
 // previously every call decoded, patched and re-encoded the whole level, and after a few minutes the main thread spent whole frames there (frames stopped from 175 s). Returns −1 when the region is out of range or the format unsupported, falling back to the whole-level path
 static int write_region_bl(const tex_t *t, unsigned level, unsigned layer, const NVNcopyRegion *r, const uint8_t *src, size_t row, int bw, int bh, int bpb) {
-    PnTiledLevel g = nvn_tiled_level(&t->d, level, layer);
+    PnTiledLevel g = nvn_tiled_level(&t->d, &t->L, level, layer);
     if (!g.bpb || (int)g.bpb != bpb || r->xoffset < 0 || r->yoffset < 0 || r->width < 0 || r->height < 0) return -1;   // bounded WriteTexels dirty prep, #403 (0.1.8)
     uint32_t x0 = (uint32_t)(r->xoffset / bw) * (uint32_t)bpb, y0 = (uint32_t)(r->yoffset / bh);
     size_t wb = (size_t)((r->width + bw - 1) / bw) * (size_t)bpb, hb = (size_t)((r->height + bh - 1) / bh);
     if (x0 + wb > g.row_bytes || y0 + hb > g.rows) return -1;
     if (!wb || !hb) return 0;
-    uint32_t lb = g.gobs * 64;   // includes sparse tile padding
-    uint64_t off_lo = nvn_bl_offset(x0, y0, 0, lb, g.rows, g.th, g.td);
+    uint64_t off_lo = nvn_bl_offset(&g, x0, y0, 0);
     if (hb == 1 && (x0 >> 4) == ((x0 + (uint32_t)wb - 1) >> 4)) {
         // single 16-byte GOB segment (all 1x1 texel writes): prepare and copy just those bytes
         if (g.base + off_lo + wb > t->L.size) return -1;
@@ -384,13 +384,13 @@ static int write_region_bl(const tex_t *t, unsigned level, unsigned layer, const
         memcpy(t->mem + g.base + off_lo, src, wb);
         return 0;
     }
-    uint64_t off_hi = nvn_bl_offset(x0 + (uint32_t)wb - 1, y0 + (uint32_t)hb - 1, 0, lb, g.rows, g.th, g.td) + 1;
+    uint64_t off_hi = nvn_bl_offset(&g, x0 + (uint32_t)wb - 1, y0 + (uint32_t)hb - 1, 0) + 1;
     if (off_hi < off_lo || g.base + off_hi > t->L.size) return -1;
     dm_guest_write_prepare(t->mem + g.base + off_lo, (size_t)(off_hi - off_lo));
     for (size_t y = 0; y < hb; y++)
         for (size_t x = 0; x < wb;) {   // 16-byte runs are contiguous within a GOB
             uint32_t bx = x0 + (uint32_t)x; size_t n = 16 - bx % 16; if (n > wb - x) n = wb - x;
-            memcpy(t->mem + g.base + nvn_bl_offset(bx, y0 + (uint32_t)y, 0, lb, g.rows, g.th, g.td), src + y * row + x, n); x += n;
+            memcpy(t->mem + g.base + nvn_bl_offset(&g, bx, y0 + (uint32_t)y, 0), src + y * row + x, n); x += n;
         }
     return 0;
 }
@@ -449,10 +449,10 @@ static void write_texels(const tex_t *t, const view_t *v, const NVNcopyRegion *r
     int whole = !is3d && !r->xoffset && !r->yoffset && (uint32_t)r->width == lw && (uint32_t)r->height == lh;
     for (int z = 0; z < nz; z++) {
         unsigned layer = is3d ? 0 : layer0 + (unsigned)(r->zoffset + z);
-        if (((is3d && z == 0) || !is3d) && !whole) if (nvn_deswizzle(&t->d, level, layer, t->mem, lin, lp)) { ONCE_LOG("[RED] WriteTexels deswizzle failed (format %#x target %d)", t->d.format, t->d.target); free(lin); return; }
+        if (((is3d && z == 0) || !is3d) && !whole) if (nvn_deswizzle(&t->d, &t->L, level, layer, t->mem, lin, lp)) { ONCE_LOG("[RED] WriteTexels deswizzle failed (format %#x target %d)", t->d.format, t->d.target); free(lin); return; }
         uint8_t *dst = lin + (is3d ? (size_t)(r->zoffset + z) * lp * lr : 0) + (size_t)(r->yoffset / bh) * lp + (size_t)(r->xoffset / bw) * bpb;
         for (size_t y = 0; y < hb; y++) memcpy(dst + y * lp, src + (size_t)z * img + y * row, wb);
-        if (!is3d || z == nz - 1) nvn_swizzle(&t->d, level, layer, lin, lp, t->mem);
+        if (!is3d || z == nz - 1) nvn_swizzle(&t->d, &t->L, level, layer, lin, lp, t->mem);
     }
     free(lin);
     gpb_tex_cpu_written(t);
@@ -490,7 +490,7 @@ int nvn_tex_mirror_t2t(const tex_t *s, unsigned sl, unsigned ss, const NVNcopyRe
     int nz = sr->depth ? sr->depth : 1, ok = 1;
     for (int z = 0; z < nz && ok; z++) {
         unsigned layer = ds + (unsigned)(dr->zoffset + z);
-        ok = !nvn_deswizzle(&s->d, sl, ss + (unsigned)(sr->zoffset + z), s->mem, lin, lp) && !write_region_bl(d, dl, layer, dr, lin + y0 * lp + x0, lp, bw, bh, bpb);
+        ok = !nvn_deswizzle(&s->d, &s->L, sl, ss + (unsigned)(sr->zoffset + z), s->mem, lin, lp) && !write_region_bl(d, dl, layer, dr, lin + y0 * lp + x0, lp, bw, bh, bpb);
     }
     free(lin);
     return ok ? 0 : -1;

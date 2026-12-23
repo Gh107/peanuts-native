@@ -4,9 +4,10 @@
 //! emulation, nxnative PR #11; MacNativeGames 3c482a7) and against the pre-swizzled level data games ship.
 
 use rt_ir::objects::{PnNvnTexDesc, PnNvnTexLayout};
+use rt_texture::deswizzle::PnTiledLevel;
 use rt_texture::layout::{
-    layout, level_offset, pn_tex_level_gobs, pn_tex_level_of, pn_tex_parent_offset,
-    pn_tex_sparse_tiles,
+    layout, level_offset, pn_tex_layout, pn_tex_level_gobs, pn_tex_level_of, pn_tex_parent_offset,
+    pn_tex_sparse_tiles, tiled_level,
 };
 use rt_texture::linear::{
     PnTexLinearWrite, PnTexRegion, PnTexStrides, pn_tex_linear_stride, pn_tex_write_linear,
@@ -76,7 +77,7 @@ const DRIVER: [(&str, PnNvnTexDesc, Storage); 24] = [
 ];
 
 fn storage(d: &PnNvnTexDesc) -> Storage {
-    let l = layout(d);
+    let l = layout(d, false);
     let second = if d.levels > 1 { level_offset(d, 1) } else { 0 };
     (
         [l.size, l.layer_size, second, l.align.into()],
@@ -113,13 +114,13 @@ fn a_sparse_texture_is_as_large_as_the_games_data() {
     ];
     for (w, h, format, bytes) in sizes {
         assert_eq!(
-            layout(&desc(1, format, 0x20, [w, h, 1], 1, 0, 0)).size,
+            layout(&desc(1, format, 0x20, [w, h, 1], 1, 0, 0), false).size,
             bytes,
             "{w}x{h} {format:#x}"
         );
     }
     assert_eq!(
-        layout(&desc(1, 0x48, 0, [384, 384, 1], 1, 0, 0)).size,
+        layout(&desc(1, 0x48, 0, [384, 384, 1], 1, 0, 0), false).size,
         0x30000,
         "not sparse: the automatic block height"
     );
@@ -236,7 +237,7 @@ fn write(
     more: (u32, u32, i32),
     source: usize,
 ) -> Wrote {
-    let mut storage = vec![0xA5u8; layout(d).size as usize + 64];
+    let mut storage = vec![0xA5u8; layout(d, false).size as usize + 64];
     let from: Vec<u8> = (0..source.max(4 * at[2] as usize) * at[3] as usize)
         .map(|i| i as u8 & 0x7f)
         .collect();
@@ -298,7 +299,13 @@ fn a_linear_write_touches_only_its_texels() {
         };
     // The whole of a 1920x1080 video frame (LINEAR | VIDEO_DECODE).
     let frame = desc(1, RGBA8, 0x12, [1920, 1080, 1], 1, 0, 0);
-    let w = write(&frame, &layout(&frame), [0, 0, 1920, 1080], (0, 0, 0), 0);
+    let w = write(
+        &frame,
+        &layout(&frame, false),
+        [0, 0, 1920, 1080],
+        (0, 0, 0),
+        0,
+    );
     assert_eq!(
         (w.done, w.strides, w.prepared),
         (
@@ -314,7 +321,7 @@ fn a_linear_write_touches_only_its_texels() {
         (small(0x40, 0), [2, 2, 2, 1], 0, 128),
         (small(LINEAR, 256), [3, 1, 2, 2], 0, 256),
     ] {
-        let w = write(&d, &layout(&d), at, (0, 0, 0), source);
+        let w = write(&d, &layout(&d, false), at, (0, 0, 0), source);
         let start = at[1] as usize * stride + at[0] as usize * 4;
         let (n, from) = (at[3] as usize, source.max(8));
         assert_eq!(
@@ -329,14 +336,14 @@ fn a_linear_write_touches_only_its_texels() {
 #[test]
 fn a_linear_write_that_does_not_fit_writes_nothing() {
     let d = desc(1, RGBA8, LINEAR, [5, 4, 1], 1, 0, 0);
-    let l = layout(&d);
+    let l = layout(&d, false);
     let short = desc(1, RGBA8, LINEAR, [5, 4, 1], 1, 16, 0);
     let volume = desc(2, RGBA8, LINEAR, [4, 4, 2], 1, 0, 0);
     let bc1 = desc(1, 0x42, LINEAR, [64, 64, 1], 1, 128, 0);
     let cut = PnNvnTexLayout { size: 16, ..l };
     // SAFETY: a description and its layout.
     assert_eq!(
-        unsafe { pn_tex_linear_stride(&short, &layout(&short), 20) },
+        unsafe { pn_tex_linear_stride(&short, &layout(&short, false), 20) },
         16
     );
     use PnTexLinearWrite::{BadRegion, BadStride, Empty};
@@ -344,7 +351,7 @@ fn a_linear_write_that_does_not_fit_writes_nothing() {
         (
             "the storage's rows are short",
             &short,
-            &layout(&short),
+            &layout(&short, false),
             [0, 0, 5, 4],
             (0, 0, 0),
             0,
@@ -385,7 +392,7 @@ fn a_linear_write_that_does_not_fit_writes_nothing() {
         (
             "a 3D texture",
             &volume,
-            &layout(&volume),
+            &layout(&volume, false),
             [0, 0, 1, 1],
             (0, 0, 0),
             0,
@@ -394,7 +401,7 @@ fn a_linear_write_that_does_not_fit_writes_nothing() {
         (
             "a compressed one",
             &bc1,
-            &layout(&bc1),
+            &layout(&bc1, false),
             [0, 0, 4, 4],
             (0, 0, 0),
             0,
@@ -408,4 +415,61 @@ fn a_linear_write_that_does_not_fit_writes_nothing() {
             "{what}"
         );
     }
+}
+
+/// The front end lays a texture out twice when its storage turns out to be a video frame's, and an image's texture is laid
+/// out again for each upload: the order inside a GOB must not get lost between.
+#[test]
+fn a_layout_made_again_keeps_the_order_inside_a_gob() {
+    let mut d = desc(1, RGBA8, 0, [64, 64, 1], 1, 0, 0);
+    // SAFETY: plain numbers.
+    let mut l: PnNvnTexLayout =
+        unsafe { std::mem::transmute([0xA5u8; size_of::<PnNvnTexLayout>()]) };
+    for (flags, is_switch2) in [(0, true), (LINEAR, true), (0, false), (0, true)] {
+        d.flags = flags;
+        // SAFETY: a description and room for its layout.
+        unsafe { pn_tex_layout(&d, is_switch2, &mut l) };
+        assert_eq!(l, layout(&d, is_switch2), "every field is written");
+        assert_eq!(l.is_switch2, u32::from(is_switch2));
+        let again = l;
+        // SAFETY: as above.
+        unsafe { pn_tex_layout(&d, again.is_switch2 != 0, &mut l) };
+        assert_eq!(l, again);
+        let copied = if flags == LINEAR { 0 } else { l.is_switch2 };
+        assert_eq!(tiled_level(&d, &l, 0, 0).is_switch2, copied);
+    }
+}
+
+#[test]
+fn a_level_as_the_copies_take_it() {
+    let volume = desc(2, 0x4D, 0, [34, 18, 6], 2, 0, 0);
+    let l = layout(&volume, true);
+    let t = tiled_level(&volume, &l, 1, 0);
+    assert_eq!((t.bpb, t.row_bytes, t.rows, t.slices), (16, 80, 3, 3));
+    assert_eq!((t.gobs, t.is_switch2), (2, 1));
+    assert_eq!(t.base, level_offset(&volume, 1));
+    let array = desc(4, RGBA8, 0, [64, 64, 3], 2, 0, 0);
+    let l = layout(&array, false);
+    let t = tiled_level(&array, &l, 1, 2);
+    assert_eq!(t.base, 2 * l.layer_size + level_offset(&array, 1));
+    let none = |d: &PnNvnTexDesc, at, layer| {
+        tiled_level(d, &layout(d, true), at, layer).bpb == PnTiledLevel::default().bpb
+    };
+    assert!(
+        none(&array, 2, 0) && none(&array, 0, 3),
+        "no such level or layer"
+    );
+    assert!(none(&desc(1, RGBA8, LINEAR, [64, 64, 1], 1, 0, 0), 0, 0));
+    assert!(
+        none(&desc(10, RGBA8, 0, [64, 1, 1], 1, 0, 0), 0, 0),
+        "a buffer"
+    );
+    assert!(
+        none(&desc(5, RGBA8, 0, [64, 64, 1], 1, 0, 0), 0, 0),
+        "samples"
+    );
+    assert!(
+        none(&desc(1, 0, 0, [64, 64, 1], 1, 0, 0), 0, 0),
+        "no format"
+    );
 }

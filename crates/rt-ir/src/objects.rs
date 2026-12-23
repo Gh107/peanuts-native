@@ -82,6 +82,8 @@ pub struct PnNvnTexLayout {
     /// log2 of the first level's block height and depth in GOBs.
     pub tileH: u32,
     pub tileD: u32,
+    /// The order of the bytes inside a GOB: 0 the Tegra X1's, 1 the Switch 2's.
+    pub is_switch2: u32,
 }
 
 /// `NVNtexture`. Newer SDKs (NVN 55, Super Mario Bros. Wonder) give it 0x80 bytes (allocated from main+0x978c3c, initialized at

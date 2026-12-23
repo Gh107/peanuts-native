@@ -125,7 +125,7 @@ static void astc_check(VkCommandBuffer cb) {
     }
     memset(&t, 0, sizeof t);
     t.d.target = NVN_TEXTURE_TARGET_2D; t.d.format = 0x79; t.d.width = 8; t.d.height = 8; t.d.depth = 1; t.d.levels = 1; t.d.flags = NVN_TEXTURE_FLAGS_LINEAR; t.d.stride = 32;
-    nvn_tex_layout(&t.d, &t.L); t.mem = blocks; t.serial = nvn_new_serial();
+    nvn_tex_layout(&t.d, 0, &t.L); t.mem = blocks; t.serial = nvn_new_serial();
     vka_img *im = vka_tex_get(&t, cb);
     if (!im || !vka_static(64 * 16, V.sb_align, &g_fetch_out)) { VLOG("NaN scan: ASTC check: no test texture"); return; }
     memset(g_fetch_out.ptr, 0xff, 64 * 16);

@@ -4,20 +4,10 @@
 
 use core::ptr::copy_nonoverlapping;
 
-#[unsafe(no_mangle)]
-pub static mut nvn_gob_switch2: i32 = 0;
-#[unsafe(no_mangle)]
-pub static mut nvn_band_min_bytes: u32 = 512 * 1024;
-
 struct Order {
     x: [usize; 4],
     y: [usize; 8],
 }
-fn order() -> Order {
-    // SAFETY: NVN sets the layout once before texture work starts.
-    gob_order(unsafe { nvn_gob_switch2 } != 0)
-}
-
 fn gob_order(switch2: bool) -> Order {
     if switch2 {
         Order {
@@ -32,8 +22,9 @@ fn gob_order(switch2: bool) -> Order {
     }
 }
 
+/// One level of a layer in block-linear storage. Sizes and offsets are in bytes, `rows` in rows of blocks.
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct PnTiledLevel {
     pub base: u64,
     pub bpb: u32,
@@ -43,6 +34,10 @@ pub struct PnTiledLevel {
     pub gobs: u32,
     pub th: u32,
     pub td: u32,
+    /// The order inside a GOB: 0 the Tegra X1's, 1 the Switch 2's.
+    pub is_switch2: u32,
+    /// Levels of fewer bytes are copied a row at a time.
+    pub band_min: u32,
 }
 
 impl PnTiledLevel {
@@ -60,30 +55,18 @@ impl PnTiledLevel {
     }
 }
 
+/// Where byte `x` of row `y` in slice `z` is, from the start of the level.
+///
+/// # Safety
+/// `l` must point to a level.
 #[unsafe(no_mangle)]
-pub extern "C" fn nvn_bl_offset(
-    x: u32,
-    y: u32,
-    z: u32,
-    row_bytes: u32,
-    rows: u32,
-    th: u32,
-    td: u32,
-) -> u64 {
-    if th > 15 || td > 15 {
+pub unsafe extern "C" fn nvn_bl_offset(l: *const PnTiledLevel, x: u32, y: u32, z: u32) -> u64 {
+    // SAFETY: the caller passes a level.
+    let l = unsafe { &*l };
+    if l.th > 15 || l.td > 15 {
         return 0;
     }
-    let l = PnTiledLevel {
-        row_bytes,
-        rows,
-        slices: 1,
-        base: 0,
-        bpb: 1,
-        gobs: row_bytes.div_ceil(64),
-        th,
-        td,
-    };
-    let o = order();
+    let o = gob_order(l.is_switch2 != 0);
     l.slice(z)
         + l.band(y)
         + u64::from(x / 64) * l.block()
@@ -126,10 +109,9 @@ pub unsafe extern "C" fn pn_tex_move_tiled(
         return 0;
     }
     let block = l.block() as usize;
-    let o = order();
-    // SAFETY: the benchmark changes the threshold between serial test runs only.
-    let small = u64::from(l.row_bytes) * u64::from(l.rows) * u64::from(l.slices)
-        < u64::from(unsafe { nvn_band_min_bytes });
+    let o = gob_order(l.is_switch2 != 0);
+    let small =
+        u64::from(l.row_bytes) * u64::from(l.rows) * u64::from(l.slices) < u64::from(l.band_min);
     // SAFETY: offsets are relative to the level, touching only the selected rows.
     // In particular, never borrow an entire sparse image or another worker's rows.
     unsafe {
@@ -194,37 +176,6 @@ pub unsafe extern "C" fn pn_tex_move_tiled(
     0
 }
 
-/// Compute block dimensions for a mip using NVN's format and layout queries.
-/// Zero bytes per block marks an unsupported level.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_tex_tiled_level(
-    mut l: PnTiledLevel,
-    target: i32,
-    w: u32,
-    h: u32,
-    depth: u32,
-    level: u32,
-    bw: u32,
-    bh: u32,
-) -> PnTiledLevel {
-    if bw == 0 || bh == 0 || level >= 32 || l.th > 15 || l.td > 15 {
-        return PnTiledLevel::default();
-    }
-    let mip = |n: u32| (n >> level).max(1);
-    let Some(bytes) = mip(w).div_ceil(bw).checked_mul(l.bpb) else {
-        return PnTiledLevel::default();
-    };
-    l.row_bytes = bytes;
-    l.rows = if matches!(target, 0 | 3) {
-        1
-    } else {
-        mip(h).div_ceil(bh)
-    };
-    l.slices = if target == 2 { mip(depth) } else { 1 };
-    l.gobs = l.gobs.max(bytes.div_ceil(64));
-    l
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn nvn_tiled_level_bytes(gobs: u32, rows: u32, th: u32) -> u64 {
     if th > 15 {
@@ -271,16 +222,97 @@ mod tests {
     }
 
     #[test]
-    fn level_geometry() {
-        let l = PnTiledLevel {
-            bpb: 16,
-            gobs: 8,
-            ..Default::default()
+    fn each_level_brings_its_own_order() {
+        // Two levels of the two consoles, moved in turn: neither order outlives its level.
+        let gob: [u8; 512] = std::array::from_fn(|i| (i / 16) as u8);
+        for band_min in [0, 512 * 1024] {
+            for (is_switch2, second) in [(0, 2), (1, 4), (0, 2)] {
+                let l = PnTiledLevel {
+                    row_bytes: 64,
+                    rows: 8,
+                    slices: 1,
+                    gobs: 1,
+                    bpb: 4,
+                    is_switch2,
+                    band_min,
+                    ..Default::default()
+                };
+                // SAFETY: a level on the stack.
+                assert_eq!(unsafe { nvn_bl_offset(&l, 16, 0, 0) }, second * 16);
+                let mut dst = [0u8; 512];
+                let from = gob.as_ptr().cast_mut();
+                // SAFETY: both arrays hold the whole GOB; the tiled side is read only.
+                let r = unsafe { pn_tex_move_tiled(l, from, dst.as_mut_ptr(), 64, true, 0, 8) };
+                assert_eq!((r, dst[16]), (0, second as u8));
+            }
+        }
+    }
+
+    #[test]
+    fn both_walks_copy_the_same_bytes() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = |n: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 32) as u32 % n
         };
-        let l = pn_tex_tiled_level(l, 2, 34, 18, 6, 1, 4, 4);
-        assert_eq!((l.row_bytes, l.rows, l.slices, l.gobs), (80, 3, 3, 8));
-        assert_eq!(nvn_tiled_level_bytes(l.gobs, l.rows, 1), 8192);
-        assert_eq!(pn_tex_tiled_level(l, 2, 34, 18, 6, 32, 4, 4).bpb, 0);
+        for i in 0..500 {
+            let row_bytes = 1 + next(if i % 3 == 0 { 70 } else { 300 });
+            let (th, td) = (next(5), next(3));
+            let mut l = PnTiledLevel {
+                base: u64::from(next(3)) * 512,
+                bpb: 1,
+                row_bytes,
+                rows: 1 + next(40),
+                slices: 1 + next(3),
+                gobs: row_bytes.div_ceil(64) + next(3),
+                th,
+                td,
+                is_switch2: next(2),
+                ..Default::default()
+            };
+            let pitch = (row_bytes + next(2) * next(64)) as usize;
+            let slices = u64::from(l.slices.div_ceil(1 << td));
+            let blocks = u64::from(l.rows.div_ceil(8 << th));
+            let tiled = l.base + slices * blocks * u64::from(l.gobs) * l.block();
+            let linear = pitch * l.rows as usize * l.slices as usize;
+            let bytes: Vec<u8> = (0..tiled as usize + linear)
+                .map(|_| next(256) as u8)
+                .collect();
+            let first = next(l.rows + 1);
+            let (first, end) = if i % 2 == 0 {
+                (0, u32::MAX)
+            } else {
+                (first, first + next(l.rows + 3))
+            };
+            for decode in [true, false] {
+                let [by_row, by_gob] = [u32::MAX, 0].map(|band_min| {
+                    l.band_min = band_min;
+                    let mut all = bytes.clone();
+                    let (t, p) = all.split_at_mut(tiled as usize);
+                    // SAFETY: the two halves hold the whole level each.
+                    let r = unsafe {
+                        pn_tex_move_tiled(
+                            l,
+                            t.as_mut_ptr(),
+                            p.as_mut_ptr(),
+                            pitch,
+                            decode,
+                            first,
+                            end,
+                        )
+                    };
+                    assert_eq!(r, 0);
+                    all
+                });
+                assert!(
+                    by_row == by_gob,
+                    "{row_bytes} bytes x {} rows, {first}..{end}",
+                    l.rows
+                );
+            }
+        }
     }
 
     #[test]

@@ -285,7 +285,7 @@ static void conf_make_tex2d(tex_t *t, uint8_t *mem, uint32_t w, uint32_t h, int 
     t->d.height = h;
     t->d.depth = 1;
     t->d.levels = 1;
-    nvn_tex_layout(&t->d, &t->L);
+    nvn_tex_layout(&t->d, 0, &t->L);
     t->mem = mem;
     t->serial = nvn_new_serial();
     gpb_tex_init(t);
@@ -970,7 +970,7 @@ static void conf_make_tex2d_mips(tex_t *t, uint8_t *mem, pool_t *pool, uint32_t 
     t->d.height = h;
     t->d.depth = 1;
     t->d.levels = levels;
-    nvn_tex_layout(&t->d, &t->L);
+    nvn_tex_layout(&t->d, 0, &t->L);
     t->mem = mem;
     t->pool = pool;
     t->off = pool ? mem - pool->mem : 0;

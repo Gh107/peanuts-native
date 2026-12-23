@@ -2,7 +2,7 @@
 
 The part of the graphics layer that unpacks the Switch's "block-linear" texture layout into an ordinary row-by-row layout. The Vulkan replay calls it when it uploads a texture whose content comes from guest memory (`../vk_android/vka_tex.c`: packaged textures, `WriteTexels`, CPU writes the dirty tracker saw), and the interface layer when the game writes or copies texels on the CPU (`../nvn/nvn_texture.c`).
 
-Block linear is how the Tegra X1 GPU stores textures: the data is not one row after another, but interleaved in small blocks of 64 bytes × 8 rows (GOBs), and several GOBs are then stacked into larger blocks according to a "block height" and a "block depth". The game's packaged texture files are in exactly this layout, and Vulkan's optimal tiling is not, so it must be undone before the copy into the Vulkan image. Games built for the Switch 2 order the 16-byte pieces inside a GOB differently (`nvn_gob_switch2`, set by the NVN layer).
+Block linear is how the Tegra X1 GPU stores textures: the data is not one row after another, but interleaved in small blocks of 64 bytes × 8 rows (GOBs), and several GOBs are then stacked into larger blocks according to a "block height" and a "block depth". The game's packaged texture files are in exactly this layout, and Vulkan's optimal tiling is not, so it must be undone before the copy into the Vulkan image. Games built for the Switch 2 order the 16-byte pieces inside a GOB differently (`nvn_texlayout`'s `is_switch2`, set by the NVN layer where a texture is made).
 
 NVN format numbers become Vulkan formats in the replay (`fmt_ent_of` in `../vk_android/vka_tex_fmt.c`); block-compressed formats (BC1 to BC7, ASTC) are uploaded and sampled as they are, with no decompression.
 
@@ -17,7 +17,7 @@ The offsets of each level and layer within the storage, and the block height and
 
 `nvn_tiled_level` returns zero bytes per block for unsupported levels. A linear slice occupies the row pitch times the block row count. For partial uploads, each worker copies only its half-open range of rows in every slice. Sparse bands can map just that range, so a virtual base address need not point inside the mapped range. Only the accessed segments must be mapped and the two buffers must be disjoint.
 
-The Switch 2 exchanges offset bits 5 and 6 within a GOB. This was verified on BC4 and BC7 textures in Donkey Kong Bananza. Below 512 KiB, the row walk favors cache locality. From 512 KiB the band walk won by 1.15 to 1.62 times on the AYANEO Pocket FIT big core. The threshold can be varied by the benchmark.
+The Switch 2 exchanges offset bits 5 and 6 within a GOB. This was verified on BC4 and BC7 textures in Donkey Kong Bananza. Below 512 KiB, the row walk favors cache locality. From 512 KiB the band walk won by 1.15 to 1.62 times on the AYANEO Pocket FIT big core. The threshold comes with the level (`PnTiledLevel`'s `band_min`).
 
 ## Tests
 

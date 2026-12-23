@@ -50,6 +50,10 @@ typedef struct PnNvnTexLayout {
      */
     uint32_t tileH;
     uint32_t tileD;
+    /**
+     * The order of the bytes inside a GOB: 0 the Tegra X1's, 1 the Switch 2's.
+     */
+    uint32_t is_switch2;
 } PnNvnTexLayout;
 
 /**
