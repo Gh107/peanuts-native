@@ -1232,281 +1232,49 @@ static uint64_t gpu_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDevic
                                            (unsigned long long)addr, (unsigned long long)physical, (unsigned long long)run, (unsigned long long)mapped);
     return run;
 }
-// Virtual-pool windows (crates/rt-memory vwin.rs): DM_VK_VWIN=0 disables sparse windows; DM_VK_VMIRROR is -1 auto, 0 off, 1 forced on.
-static pthread_mutex_t g_vwmu = PTHREAD_MUTEX_INITIALIZER;   // the window table's calls, and the buffers they name
-static uint64_t vw_up(uint64_t n) { return (n + PN_MEM_VW_GRAN - 1) & ~(uint64_t)(PN_MEM_VW_GRAN - 1); }
-// The pieces of physical memory (each inside one segment) behind [lo, hi), by virtual address, to the window table (vwin.rs merges them and checks them against the granule)
-static void vw_pieces(uint64_t lo, uint64_t hi) {
-    for (uint64_t pos = lo; pos < hi;) {
-        uint64_t ph = 0, k = nvn_sparse_run(pos, hi - pos, &ph);
-        if (!k) { pos += 4096; continue; }   // nothing mapped here
-        gpb_pool_need((const void *)(uintptr_t)ph, k, "a buffer in an NVN virtual pool");
-        for (uint64_t done = 0; done < k;) {
-            seg_t tmp; const seg_t *g = lookup((uintptr_t)(ph + done), &tmp);
-            if (!g) break;   // not placed (it stays unbound)
-            uint64_t n = g->hi - (ph + done); if (n > k - done) n = k - done;
-            if (g->shadow) vka_shadow_note_read(ph + done, n);
-            pn_mem_vw_piece_phys(pos + done, n, (uint64_t)(uintptr_t)g->mem, (ph + done) - g->lo + g->boff, g->hi - g->lo + g->boff, (uint64_t)(uintptr_t)g->buf, ph + done);   // (a buffer is bound to its memory at 0)
-            done += n;
-        }
-        pos += k;
-    }
+// Virtual-pool windows (crates/rt-vk-backend memory/windows.rs): DM_VK_VWIN=0 disables sparse windows; DM_VK_VMIRROR is -1 auto, 0 off, 1 forced on.
+static void win_generations(uint64_t *segments, uint64_t *pools) {
+    vka_gmem_gen_t g = vka_gmem_gen();
+    *segments = g.seg; *pools = g.sparse;
 }
-// Make window w's pieces current (caller holds g_vwmu): a sparse window's binds of what changed are queued (vks_buf_bind); 1 = current, -2 = granule refusal
-static int vw_sync(int w, const PnVwInfo *wi) {
-    vka_gmem_gen_t gen = vka_gmem_gen();   // (read before the pieces: a change while they are looked up makes the next call look again)
-    if (!pn_mem_vw_stale(w, gen.seg, gen.sparse)) return 1;
-    vw_pieces(wi->lo, wi->hi);
-    char why[200];
-    int nb = pn_mem_vw_commit(w, gen.seg, gen.sparse, why, sizeof why);
-    if (nb < 0) {
-        static _Atomic int k;
-        if (atomic_fetch_add(&k, 1) < 6)
-            VRED("virtual window %#llx+%#llx: %s: %s", (unsigned long long)wi->lo, (unsigned long long)(wi->hi - wi->lo), why,
-                 nb == -2 ? "demotion to mirror pending" : "the range stays cut at its first run");
-        return nb == -2 ? -2 : 0;
-    }
-    PnVwBind b; for (uint32_t i = 0; pn_mem_vw_bind(i, &b); i++) vks_buf_bind((VkBuffer)(uintptr_t)wi->buf, b.off, b.size, (VkDeviceMemory)(uintptr_t)b.mem, b.moff);
-    static _Atomic int logged; if ((nb || wi->mirror) && atomic_fetch_add(&logged, 1) < 16)
-        VLOG("virtual window %#llx+%#llx: its pieces of physical memory %s (%d binds)", (unsigned long long)wi->lo, (unsigned long long)(wi->hi - wi->lo), wi->mirror ? "copied into a mirror buffer" : "bound as one buffer", nb);
-    return 1;
+static bool win_placed(uint64_t addr, PnVkbPlaced *out) {
+    seg_t tmp; const seg_t *g = lookup((uintptr_t)addr, &tmp);
+    if (!g) return false;
+    *out = (PnVkbPlaced){(uint64_t)(uintptr_t)g->mem, (uint64_t)(uintptr_t)g->buf, addr - g->lo + g->boff, g->hi - g->lo + g->boff, g->shadow != NULL};
+    return true;
 }
-static VkResult vw_buf_create(uint64_t size, VkBufferCreateFlags flags, VkBuffer *out) {
-    VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size, .flags = flags,
-        .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                 VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
-                 VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT};
-    return vk.vkCreateBuffer(V.dev, &bi, NULL, out);
-}
-static VkBuffer vw_alloc_mirror(uint64_t lo, uint64_t hi, uint64_t mirror_cap, int auto_trig, int reusing_slot, int is_rw, enum PnRamTier tier, VkDeviceMemory *out_mem) {
-    if (is_rw && (hi - lo) > pn_mem_vw_rw_win_cap(tier)) {
-        VRED_ONCE("virtual windows: RW mirror %#llx+%#llx exceeds per-window cap %llu MiB", (unsigned long long)lo, (unsigned long long)(hi - lo), (unsigned long long)(pn_mem_vw_rw_win_cap(tier) >> 20));
-        return VK_NULL_HANDLE;
-    }
-    char why[160];
-    bool ok = reusing_slot ? pn_mem_vw_admit_mirror_cap(lo, hi, mirror_cap, why, sizeof why)
-                           : pn_mem_vw_admit_cap(lo, hi, PN_MEM_VW_MIRROR, mirror_cap, why, sizeof why);
-    if (!ok) {
-        VRED_ONCE("virtual windows: %s, a range stays cut at its first run", why);
-        return VK_NULL_HANDLE;
-    }
-    VkBuffer b = VK_NULL_HANDLE;
-    VkResult r = vw_buf_create(hi - lo, 0, &b);
-    if (r) { VRED_ONCE("virtual window: vkCreateBuffer %d (%llu bytes): a range stays cut at its first run", r, (unsigned long long)(hi - lo)); return VK_NULL_HANDLE; }
-    VkMemoryRequirements mr;
-    vk.vkGetBufferMemoryRequirements(V.dev, b, &mr);
-    uint32_t mt = vka_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
-    if (mt == UINT32_MAX && V.guest_type != UINT32_MAX && (mr.memoryTypeBits >> V.guest_type & 1)) mt = V.guest_type;
-    if (mt == UINT32_MAX) mt = vka_mem_type(mr.memoryTypeBits, 0, 0);
-    VkDeviceMemory m = VK_NULL_HANDLE;
-    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = mt};
-    if (mt == UINT32_MAX || vk.vkAllocateMemory(V.dev, &ai, NULL, &m) || vk.vkBindBufferMemory(V.dev, b, m, 0)) {
-        VRED_ONCE("virtual window: no mirror memory of %llu bytes: a range stays cut at its first run", (unsigned long long)mr.size);
-        if (m) vk.vkFreeMemory(V.dev, m, NULL);
-        vk.vkDestroyBuffer(V.dev, b, NULL);
-        return VK_NULL_HANDLE;
-    }
-    static _Atomic int auto_logged;
-    if (auto_trig && !atomic_exchange(&auto_logged, 1))
-        VLOG("virtual window: auto-mirror active (cap %llu MiB)", (unsigned long long)(mirror_cap >> 20));
-    if (out_mem) *out_mem = m;
-    return b;
-}
-// A new window over [lo, hi): sparse buffer when supported, else mirror buffer (with auto fallback on refusal)
-static int vw_new(uint64_t lo, uint64_t hi, int sparse, const struct PnVwAutoIn *inp, const struct PnVwMirrorPlan *mp) {
-    int mirror = mp->allow_mirror, auto_trig = mp->auto_triggered;
-    uint64_t cap = mp->mirror_cap_bytes;
-    if (sparse) {
-        char why[160];
-        if (pn_mem_vw_admit_cap(lo, hi, PN_MEM_VW_SPARSE, cap, why, sizeof why)) {
-            VkBuffer b = VK_NULL_HANDLE;
-            VkResult r = vw_buf_create(hi - lo, VK_BUFFER_CREATE_SPARSE_BINDING_BIT | VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT, &b);
-            if (!r) {
-                VkMemoryRequirements mr; vk.vkGetBufferMemoryRequirements(V.dev, b, &mr);
-                if (mr.alignment && !(PN_MEM_VW_GRAN % mr.alignment) && V.guest_type != UINT32_MAX && (mr.memoryTypeBits >> V.guest_type & 1))
-                    return pn_mem_vw_add(lo, hi, PN_MEM_VW_SPARSE, (uint64_t)(uintptr_t)b);
-                VRED_ONCE("virtual window: sparse buffer needs alignment %llu, memory types %#x (guest type %u at %u)",
-                          (unsigned long long)mr.alignment, mr.memoryTypeBits, V.guest_type, PN_MEM_VW_GRAN);
-                vk.vkDestroyBuffer(V.dev, b, NULL);
-            } else {
-                VRED_ONCE("virtual window: vkCreateBuffer %d (%llu bytes): sparse refused", r, (unsigned long long)(hi - lo));
-            }
-            struct PnVwAutoIn ri = *inp; ri.sparse_refused = true;
-            struct PnVwMirrorPlan rmp = pn_mem_vw_decide_mirror(&ri);
-            mirror = rmp.allow_mirror; auto_trig = rmp.auto_triggered; cap = rmp.mirror_cap_bytes;
-        } else {
-            VRED_ONCE("virtual windows: %s, a range stays cut at its first run", why);
-        }
-    }
-    if (!mirror)
-        return -1;
-    VkBuffer mb = vw_alloc_mirror(lo, hi, cap, auto_trig, 0, inp->is_rw ? 1 : 0, inp->ram_tier, NULL);
-    return mb ? pn_mem_vw_add(lo, hi, PN_MEM_VW_MIRROR, (uint64_t)(uintptr_t)mb) : -1;
-}
-// Demote a failed sparse window in place to a mirror, defer-destroying the old sparse VkBuffer after the retiring fence
-static int vw_demote(int w, const PnVwInfo *wi, uint64_t cap, int auto_trig, int is_rw, enum PnRamTier tier) {
-    VkDeviceMemory mm = VK_NULL_HANDLE;
-    VkBuffer mb = vw_alloc_mirror(wi->lo, wi->hi, cap, auto_trig, 1, is_rw, tier, &mm);
-    if (!mb)
-        return 0;
-    uint64_t old = pn_mem_vw_demote_to_mirror(w, (uint64_t)(uintptr_t)mb);
-    if (!old) {
-        vk.vkDestroyBuffer(V.dev, mb, NULL);
-        if (mm)
-            vk.vkFreeMemory(V.dev, mm, NULL);
-        return 0;
-    }
-    seg_defer_t *d = malloc(sizeof *d);
-    if (d) {
-        *d = (seg_defer_t){(VkBuffer)(uintptr_t)old, VK_NULL_HANDLE};
-        vka_after(vka_retire_fence(), seg_free_defer_cb, d);
-    } else {
-        VRED("virtual window: OOM defer-destroying demoted sparse buffer %#llx", (unsigned long long)old);
-    }
-    return 1;
-}
-static void mem_log(int lvl, const char *s) {
-    if (lvl == 1) VLOG("%s", s);
-    else if (lvl == 2) VRED("%s", s);
-}
-static void vw_emit_copies(VkCommandBuffer cb, VkBuffer dst, uint32_t n) {
-    PnVwCopy c;
-    for (uint32_t i = 0; i < n && pn_mem_vw_copy(i, &c); i++) {
-        if (c.src) vk.vkCmdCopyBuffer(cb, (VkBuffer)(uintptr_t)c.src, dst, 1, &(VkBufferCopy){c.src_off, c.dst_off, c.size});
-        else vk.vkCmdFillBuffer(cb, dst, c.dst_off, c.size, 0);
-    }
-}
-static int vw_copy(int w, const PnVwInfo *wi) {
-    uint64_t batch; vka_up_stats(&batch, NULL, NULL);
-    uint32_t nc = pn_mem_vw_copies(w, batch);
-    if (!nc) return 1;
-    vka_enc_sync();
-    VkCommandBuffer cb = vka_scr_up ? VK_NULL_HANDLE : vka_up_begin();
-    if (!cb) return 0;
-    vka_barrier(cb);
-    vw_emit_copies(cb, (VkBuffer)(uintptr_t)wi->buf, nc);
-    vka_up_end();
-    pn_mem_vw_copied(w, batch);
-    return 1;
-}
-static int vw_sparse_ok(void) {
+static bool win_in_one(uint64_t addr, uint64_t len) { return vka_addr(addr, len, NULL, NULL, NULL); }
+static bool vw_sparse_ok(void) {
     static int sparse = -1;
     if (sparse < 0)
         sparse = V.sparse_buf && MEM_CFG_BOOL(mem.vwin, 1) && vks_timeline();
     return sparse && V.fd_alias == 0 && !vka_shadow_on();
 }
-static void vw_auto_in(struct PnVwAutoIn *out, int sparse, int is_rw) {
-    *out = (struct PnVwAutoIn){
-        .vmirror_live = MEM_LIVE_I32(vmirror, -1),
-        .sparse_ok = sparse != 0,
-        .is_replay_thread = __builtin_thread_pointer() == atomic_load_explicit(&g_rlc_tp, memory_order_relaxed),
-        .is_rw = is_rw != 0,
-        .mem_strategy = mem_strategy_kind(),
-        .ram_tier = mem_ram_tier(),
-        .sparse_refused = false,
-    };
+static void *win_batch_begin(void) {
+    vka_enc_sync();
+    return vka_scr_up ? NULL : vka_up_begin();
 }
-static void vw_flush_dirty_locked(VkCommandBuffer cb) {
-    uint32_t n = pn_mem_vw_plan_scatter_all();
-    if (!n) return;
-    VkMemoryBarrier pre = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT};
-    vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &pre, 0, NULL, 0, NULL);
-    PnVwScatter sc;
-    for (uint32_t i = 0; i < n && pn_mem_vw_scatter(i, &sc); i++) {
-        vk.vkCmdCopyBuffer(cb, (VkBuffer)(uintptr_t)pn_mem_vw_scatter_src(i), (VkBuffer)(uintptr_t)sc.dst_buf, 1, &(VkBufferCopy){sc.src_off, sc.dst_off, sc.size});
-        if (sc.phys_addr) vka_shadow_note_write(sc.phys_addr, sc.size);
-    }
-    VkMemoryBarrier post = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
-    vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &post, 0, NULL, 0, NULL);
-}
-static void vw_record_gather(VkCommandBuffer cb, int w, const PnVwInfo *wi) {
-    uint32_t ng = pn_mem_vw_plan_gather(w);
-    if (!ng) return;
-    vka_barrier(cb);
-    vw_emit_copies(cb, (VkBuffer)(uintptr_t)wi->buf, ng);
-    vka_barrier(cb);
-    pn_mem_vw_mark_gathered(w);
-}
-int vka_vwin_any_dirty(void) { return pn_mem_vw_any_dirty() ? 1 : 0; }
-void vka_vwin_flush_dirty(VkCommandBuffer cb) {
-    if (!cb || !pn_mem_vw_any_dirty()) return;
-    pthread_mutex_lock(&g_vwmu);
-    vw_flush_dirty_locked(cb);
-    pthread_mutex_unlock(&g_vwmu);
-}
+static uint32_t win_guest_type(void) { return V.guest_type; }
+static const PnVkbMemHost g_win_host = {
+    .generations = win_generations, .placed = win_placed, .in_one = win_in_one, .pool_run = nvn_sparse_run, .need = gpb_pool_need, .reads = vka_shadow_note_read,
+    .sparse_bind = (int (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t))vks_buf_bind, .sparse_ok = vw_sparse_ok, .batch_begin = win_batch_begin, .batch_end = vka_up_end,
+    .hung = vka_hung, .on_replay_thread = on_replay_thread, .strategy = mem_strategy_kind, .ram_tier = mem_ram_tier, .guest_type = win_guest_type,
+};
+int vka_vwin_any_dirty(void) { return pn_vkb_win_any_dirty(); }
+void pn_mem_vw_invalidate_gathered(void) { pn_vkb_win_outdated(); }
+void vka_vwin_flush_dirty(VkCommandBuffer cb) { pn_vkb_win_flush(&g_win_host, cb); }
 int vka_vwin_prep(VkCommandBuffer cb, uint64_t addr, uint64_t len, int is_rw, int *need_gather) {
-    if (need_gather) *need_gather = 0;
-    if (!len || vka_hung()) return 0;
-    int sparse = vw_sparse_ok();
-    struct PnVwAutoIn ai;
-    vw_auto_in(&ai, sparse, is_rw);
-    struct PnVwMirrorPlan mp = pn_mem_vw_decide_mirror(&ai);
-    int ok = sparse || mp.allow_mirror;
-    if (!ok) return 0;
-    if (cb == VK_NULL_HANDLE && pn_mem_vw_any_dirty()) {
-        if (need_gather) *need_gather = 1;
-        return 1;
-    }
-    uint64_t ph = 0;
-    VkBuffer tb;
-    VkDeviceSize to;
-    if (pn_mem_vw_find(addr, len) < 0 && (vka_addr(addr, len, NULL, NULL, NULL) || !nvn_sparse_run(addr, 1, &ph) || vka_gpu_addr_run(addr, len, &tb, &to) >= len)) {
-        if (cb != VK_NULL_HANDLE && pn_mem_vw_any_dirty()) vka_vwin_flush_dirty(cb);
-        return 0;
-    }
-    PnVwInfo wi;
-    int ng = 0;
-    pthread_mutex_lock(&g_vwmu);
-    int w = pn_mem_vw_find(addr, len);
-    if (w < 0 && cb == VK_NULL_HANDLE) {
-        ng = is_rw && !sparse && mp.allow_mirror && vw_up(len) <= pn_mem_vw_rw_win_cap(ai.ram_tier);
-    } else {
-        if (w < 0) w = vw_new(addr, addr + vw_up(len), sparse, &ai, &mp);
-        if (w >= 0 && pn_mem_vw_window(w, &wi) && wi.mirror && (is_rw || wi.rw_active || pn_mem_vw_any_dirty()) && (!is_rw || (wi.hi - wi.lo) <= pn_mem_vw_rw_win_cap(ai.ram_tier))) {
-            if (cb == VK_NULL_HANDLE) ng = pn_mem_vw_need_gather(w, is_rw != 0) ? 1 : 0;
-            else {
-                if (pn_mem_vw_any_dirty()) vw_flush_dirty_locked(cb);
-                if (vw_sync(w, &wi) > 0 && pn_mem_vw_window(w, &wi) && wi.pieces && pn_mem_vw_need_gather(w, is_rw != 0))
-                    vw_record_gather(cb, w, &wi);
-            }
-        } else if (cb != VK_NULL_HANDLE && pn_mem_vw_any_dirty()) vw_flush_dirty_locked(cb);
-    }
-    pthread_mutex_unlock(&g_vwmu);
-    if (need_gather) *need_gather = ng;
-    return ng;
+    int need = pn_vkb_win_prepare(&g_win_host, cb, addr, len, is_rw != 0);
+    if (need_gather) *need_gather = need;
+    return need;
 }
 // [addr, addr + len) of a virtual pool as one range of a window's buffer (*buf at *off), len bytes of it; 0: not possible (the caller keeps what vka_gpu_addr_run gave)
 uint64_t vka_vwin_run(uint64_t addr, uint64_t len, int is_rw, VkBuffer *buf, VkDeviceSize *off) {
-    int sparse = vw_sparse_ok();
-    struct PnVwAutoIn ai;
-    vw_auto_in(&ai, sparse, is_rw);
-    struct PnVwMirrorPlan mp = pn_mem_vw_decide_mirror(&ai);
-    int mirror = mp.allow_mirror;
-    if ((!sparse && !mirror) || !len || vka_hung()) return 0;
-    uint64_t r = 0;
-    PnVwInfo wi;
-    pthread_mutex_lock(&g_vwmu);
-    int w = pn_mem_vw_find(addr, len);
-    if (w < 0)
-        w = vw_new(addr, addr + vw_up(len), sparse, &ai, &mp);
-    ai.sparse_refused = true;   // for a window that is a mirror already, or becomes one below: sparse was refused for it
-    struct PnVwMirrorPlan dmp = pn_mem_vw_decide_mirror(&ai);
-    if (w >= 0 && pn_mem_vw_window(w, &wi) && (!wi.mirror || dmp.allow_mirror || wi.rw_active || wi.gathered)) {
-        int rw_ok = !wi.mirror || !is_rw || (wi.hi - wi.lo) <= pn_mem_vw_rw_win_cap(ai.ram_tier);
-        int sr = rw_ok ? vw_sync(w, &wi) : 0;
-        if (sr == -2) {
-            if (dmp.allow_mirror && vw_demote(w, &wi, dmp.mirror_cap_bytes, dmp.auto_triggered, is_rw, ai.ram_tier) && pn_mem_vw_window(w, &wi))
-                sr = vw_sync(w, &wi);
-        }
-        if (sr > 0 && pn_mem_vw_window(w, &wi) && wi.pieces && !(wi.mirror && is_rw && !wi.gathered) && (!wi.mirror || wi.gathered || vw_copy(w, &wi))) {
-            if (wi.mirror && is_rw) pn_mem_vw_mark_dirty(w, addr, len);
-            *buf = (VkBuffer)(uintptr_t)wi.buf;
-            *off = addr - wi.lo;
-            r = len;
-        }
-    }
-    pthread_mutex_unlock(&g_vwmu);
-    return r;
+    return pn_vkb_win_run(&g_win_host, addr, len, is_rw != 0, (uint64_t *)buf, off);
+}
+static void mem_log(int lvl, const char *s) {
+    if (lvl == 1) VLOG("%s", s);
+    else if (lvl == 2) VRED("%s", s);
 }
 int plat_mem_read(uint64_t addr, void *buf, size_t len);
 int vka_cpu_read_gpu(uint64_t addr, uint64_t n, void *out) {

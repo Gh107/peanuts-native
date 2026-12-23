@@ -3,7 +3,7 @@
 """Today's state, key and dynamic state code of vka_draw.c, linked with the Rust it calls, makes what the C made before that part moved to Rust
 (crates/rt-vk-backend/tests/c_state). cargo test holds the Rust to the records and the draws; this also covers what stayed in C: programs, pools,
 handles read from guest memory and a mod library's viewport. What vka_tex.c, vka_tbuf.c and vka_bcn_fallback.c made of textures is held
-to the same in tests/c_texture and tests/c_lifetime."""
+to the same in tests/c_texture and tests/c_lifetime, and the windows over virtual pools of vka_mem.c in tests/c_windows."""
 import subprocess
 import sys
 import unittest
@@ -28,6 +28,9 @@ class CState(unittest.TestCase):
 
     def test_image_lifetimes(self):
         self.makes_the_old_sums('c_lifetime')
+
+    def test_windows_over_virtual_pools(self):
+        self.makes_the_old_sums('c_windows')
 
     def test_no_pool_slot_names_a_view_that_is_gone(self):
         self.makes_the_old_sums('c_lifetime', '--slots')

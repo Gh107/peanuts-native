@@ -394,162 +394,28 @@ fn the_guest_map_through_the_abi() {
 }
 
 #[test]
-fn the_window_table_through_the_abi() {
-    unsafe {
-        let mut why = [0 as core::ffi::c_char; 160];
-        let (lo, hi) = (0x6e00_0000_0000u64, 0x6e00_0000_0000u64 + (2 << 20));
-        assert!(pn_mem_vw_admit(
-            lo,
-            hi,
-            PN_MEM_VW_MIRROR,
-            why.as_mut_ptr(),
-            why.len()
-        ));
-        let w = pn_mem_vw_add(lo, hi, PN_MEM_VW_MIRROR, 0x77);
-        assert!(w >= 0);
-        assert_eq!(pn_mem_vw_find(lo + 0x1000, 0x1000), w);
-        let mut info = PnVwInfo::default();
-        assert!(pn_mem_vw_window(w, &mut info));
-        assert_eq!(
-            (info.lo, info.hi, info.buf, info.mirror, info.pieces),
-            (lo, hi, 0x77, true, 0)
-        );
-        assert!(!pn_mem_vw_window(-1, &mut info) && !pn_mem_vw_window(9999, core::ptr::null_mut()));
-        assert!(pn_mem_vw_stale(w, 3, 4));
-        pn_mem_vw_piece(lo, 1 << 20, 5, 0, 4 << 20, 6);
-        assert_eq!(
-            pn_mem_vw_commit(w, 3, 4, why.as_mut_ptr(), why.len()),
-            0,
-            "a mirror binds nothing"
-        );
-        assert!(!pn_mem_vw_stale(w, 3, 4));
-        assert!(!pn_mem_vw_bind(0, core::ptr::null_mut()));
-        assert_eq!(
-            pn_mem_vw_copies(w, 1),
-            2,
-            "the piece, then zeros to the end"
-        );
-        let mut c = PnVwCopy::default();
-        assert!(
-            pn_mem_vw_copy(0, &mut c)
-                && pn_mem_vw_copy(1, core::ptr::null_mut())
-                && !pn_mem_vw_copy(2, &mut c)
-        );
-        assert_eq!((c.src, c.src_off, c.dst_off, c.size), (6, 0, 0, 1 << 20));
-        pn_mem_vw_copied(w, 1);
-        assert_eq!(pn_mem_vw_copies(w, 1), 0);
-        assert_eq!(pn_mem_vw_commit(-1, 0, 0, why.as_mut_ptr(), why.len()), -1);
-        let text = core::ffi::CStr::from_ptr(why.as_ptr()).to_string_lossy();
-        assert_eq!(text, "no such window");
+fn pool_policy_and_what_lingers_through_the_abi() {
+    // Pool policy B1 helpers through C ABI
+    assert_eq!(
+        pn_mem_pool_part_min(1024, false, PnRamTier::LowMem),
+        256 << 20
+    );
+    assert_eq!(pn_mem_join_floor_mb(PnRamTier::LowMem), 128);
+    assert_eq!(pn_mem_join_floor_mb(PnRamTier::Mid), 256);
 
-        // Null pointer safety for decide_mirror
-        let null_plan = pn_mem_vw_decide_mirror(core::ptr::null());
-        assert!(!null_plan.allow_mirror && !null_plan.auto_triggered);
-        assert_eq!(null_plan.reason, PnVwMirrorReason::Disabled);
-
-        let inp = PnVwAutoIn {
-            vmirror_live: -1,
-            sparse_ok: false,
-            is_replay_thread: true,
-            is_rw: false,
-            mem_strategy: PnMemChoice::PlacedMap,
-            ram_tier: PnRamTier::LowMem,
-            sparse_refused: false,
-        };
-        let plan = pn_mem_vw_decide_mirror(&inp);
-        assert!(plan.allow_mirror && plan.auto_triggered);
-        assert_eq!(plan.mirror_cap_bytes, PN_MEM_VW_MIRROR_CAP_LOW);
-        assert_eq!(plan.reason, PnVwMirrorReason::AutoNoSparse);
-
-        // admit_cap enforces caller cap and reports the tier cap in text
-        assert!(!pn_mem_vw_admit_cap(
-            0x7000_0000_0000,
-            0x7000_0000_0000 + (130 << 20),
-            PN_MEM_VW_MIRROR,
-            PN_MEM_VW_MIRROR_CAP_LOW,
-            why.as_mut_ptr(),
-            why.len()
-        ));
-        assert_eq!(
-            core::ffi::CStr::from_ptr(why.as_ptr()).to_string_lossy(),
-            "the mirrors would hold more than 128 MiB"
-        );
-        assert!(pn_mem_vw_admit_mirror_cap(
-            0x7000_0000_0000,
-            0x7000_0000_0000 + (2 << 20),
-            PN_MEM_VW_MIRROR_CAP_MID,
-            why.as_mut_ptr(),
-            why.len()
-        ));
-
-        // Sparse window granule refusal returns -2 and demote_to_mirror converts in place
-        let slo = 0x7100_0000_0000u64;
-        let sw = pn_mem_vw_add(slo, slo + (4 << 20), PN_MEM_VW_SPARSE, 0xaa);
-        assert!(sw >= 0 && pn_mem_vw_stale(sw, 9, 9));
-        pn_mem_vw_piece(slo + 0x1000, 0x1000, 1, 0, 4 << 20, 2);
-        assert_eq!(pn_mem_vw_commit(sw, 9, 9, why.as_mut_ptr(), why.len()), -2);
-        assert_eq!(pn_mem_vw_demote_to_mirror(-1, 0xcc), 0);
-        assert_eq!(pn_mem_vw_demote_to_mirror(i32::MAX, 0xcc), 0);
-        assert_eq!(pn_mem_vw_demote_to_mirror(sw, 0xbb), 0xaa);
-        assert_eq!(pn_mem_vw_demote_to_mirror(sw, 0xcc), 0);
-        assert!(pn_mem_vw_window(sw, &mut info) && info.mirror && info.buf == 0xbb);
-
-        // Pool policy B1 helpers through C ABI
-        assert_eq!(
-            pn_mem_pool_part_min(1024, false, PnRamTier::LowMem),
-            256 << 20
-        );
-        assert_eq!(pn_mem_join_floor_mb(PnRamTier::LowMem), 128);
-        assert_eq!(pn_mem_join_floor_mb(PnRamTier::Mid), 256);
-
-        // RW mirror gather/dirty/scatter/invalidate cycle through C ABI
-        assert_eq!(pn_mem_vw_rw_win_cap(PnRamTier::LowMem), 64 << 20);
-        assert_eq!(pn_mem_vw_rw_win_cap(PnRamTier::Mid), 128 << 20);
-        assert_eq!(pn_mem_vw_rw_win_cap(PnRamTier::High), 128 << 20);
-        assert!(!pn_mem_vw_any_dirty());
-        let rlo = 0x7200_0000_0000u64;
-        let rw = pn_mem_vw_add(rlo, rlo + (4 << 20), PN_MEM_VW_MIRROR, 0xdd);
-        assert!(rw >= 0 && pn_mem_vw_stale(rw, 11, 12));
-        pn_mem_vw_piece_phys(rlo, 1 << 20, 10, 0x1000, 4 << 20, 20, 0x3_0000_1000);
-        assert_eq!(pn_mem_vw_commit(rw, 11, 12, why.as_mut_ptr(), why.len()), 0);
-        assert!(pn_mem_vw_need_gather(rw, true));
-        assert_eq!(pn_mem_vw_plan_gather(rw), 2);
-        pn_mem_vw_mark_gathered(rw);
-        assert!(!pn_mem_vw_need_gather(rw, true));
-        pn_mem_vw_mark_dirty(rw, rlo + 0x2000, 0x4000);
-        assert!(pn_mem_vw_any_dirty());
-        assert_eq!(pn_mem_vw_plan_scatter_all(), 1);
-        assert!(!pn_mem_vw_any_dirty());
-        let mut sc = PnVwScatter::default();
-        assert!(pn_mem_vw_scatter(0, &mut sc));
-        assert_eq!(pn_mem_vw_scatter_src(0), 0xdd);
-        assert_eq!(
-            sc,
-            PnVwScatter {
-                dst_buf: 20,
-                dst_off: 0x3000,
-                src_off: 0x2000,
-                size: 0x4000,
-                phys_addr: 0x3_0000_3000,
-            }
-        );
-        assert!(!pn_mem_vw_scatter(1, &mut sc));
-        pn_mem_vw_invalidate_gathered();
-        assert!(pn_mem_vw_need_gather(rw, true));
-        assert!(!pn_mem_linger_evict_for_cover(
-            0x1000, 0x3000, 0x1000, 0x3000
-        ));
-        assert!(!pn_mem_linger_evict_for_cover(
-            0x0000, 0x1000, 0x1000, 0x3000
-        ));
-        assert!(pn_mem_linger_evict_for_cover(
-            0x1000, 0x2000, 0x1000, 0x3000
-        ));
-        assert!(pn_mem_linger_evict_for_cover(
-            0x0000, 0x2000, 0x1000, 0x3000
-        ));
-        assert!(pn_mem_linger_evict_for_cover(
-            0x2000, 0x4000, 0x1000, 0x3000
-        ));
-    }
+    assert!(!pn_mem_linger_evict_for_cover(
+        0x1000, 0x3000, 0x1000, 0x3000
+    ));
+    assert!(!pn_mem_linger_evict_for_cover(
+        0x0000, 0x1000, 0x1000, 0x3000
+    ));
+    assert!(pn_mem_linger_evict_for_cover(
+        0x1000, 0x2000, 0x1000, 0x3000
+    ));
+    assert!(pn_mem_linger_evict_for_cover(
+        0x0000, 0x2000, 0x1000, 0x3000
+    ));
+    assert!(pn_mem_linger_evict_for_cover(
+        0x2000, 0x4000, 0x1000, 0x3000
+    ));
 }

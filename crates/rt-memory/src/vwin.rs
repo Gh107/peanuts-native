@@ -21,8 +21,9 @@
 //! command earlier in the same part made to a piece is not in it.
 //!
 //! The table here decides which window a range uses, whether a new one may be made, how the
-//! pieces the C side finds merge, whether a sparse window can bind them, which binds change, and
-//! which copies a mirror needs; the C side makes the buffers and records the binds and copies.
+//! pieces found merge, whether a sparse window can bind them, which binds change, and which copies a
+//! mirror needs; `rt-vk-backend` (`memory/windows.rs`) finds the pieces, makes the buffers and records
+//! the binds and copies.
 
 use crate::pool_policy::PnRamTier;
 use crate::strategy::PnMemChoice;
@@ -206,7 +207,7 @@ pub fn decide_mirror(inp: &PnVwAutoIn) -> PnVwMirrorPlan {
     }
 }
 
-/// A window's kind (`pn_mem_vw_admit`, `pn_mem_vw_add`).
+/// A window's kind ([`Windows::admit`], [`Windows::add`]).
 pub const PN_MEM_VW_SPARSE: u32 = 0;
 pub const PN_MEM_VW_MIRROR: u32 = 1;
 
@@ -301,7 +302,7 @@ impl Refusal {
 }
 
 pub fn gran_up(n: u64) -> u64 {
-    n.div_ceil(PN_MEM_VW_GRAN) * PN_MEM_VW_GRAN
+    n.div_ceil(PN_MEM_VW_GRAN).wrapping_mul(PN_MEM_VW_GRAN)
 }
 
 /// One window: guest `[lo, hi)`, its kind and buffer (an opaque id, the `VkBuffer`), the pieces
@@ -458,7 +459,7 @@ impl Windows {
         Some(old)
     }
 
-    /// A window the C side made; its index.
+    /// A window whose buffer was made; its index.
     pub fn add(&mut self, lo: u64, hi: u64, kind: u32, buf: u64) -> usize {
         self.wins.push(Window {
             lo,
@@ -556,7 +557,7 @@ impl Windows {
 
     /// The copies mirror `w` needs in upload batch `batch` (`copies`): none when its last copy
     /// went into that batch, else each piece from its segment's buffer and zeros between them.
-    /// They count as made once `copied` says so (the C side may find no batch to record them in).
+    /// They count as made once `copied` says so (there may be no batch to record them in).
     pub fn plan_copies(&mut self, w: usize, batch: u64) -> usize {
         let win = &self.wins[w];
         if !win.mirror || win.copied == Some(batch) {

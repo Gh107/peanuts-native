@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! Guest memory's Vulkan objects. What to make and what is kept of it `rt-memory` decides; here it is made, recorded and given
+//! back. So far the windows over virtual pools ([`windows`]); the placed segments are still in `vka_mem.c`.
+
+mod vk;
+mod windows;
+
+pub use windows::*;
+
+use crate::texture::{PnVkbTexHost, replay};
+use rt_memory::pool_policy::PnRamTier;
+use rt_memory::strategy::PnMemChoice;
+use std::ffi::{CString, c_char, c_int, c_void};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use vk::{Handle, Vk};
+
+/// The part of a placed segment an address lies in.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnVkbPlaced {
+    /// `VkDeviceMemory`, and the `VkBuffer` bound to it at 0.
+    pub memory: u64,
+    pub buffer: u64,
+    /// The address's offset in both, and where the part ends in them.
+    pub offset: u64,
+    pub end: u64,
+    /// The GPU has a copy of the memory (`DM_VK_SHADOW`), which has to be told of reads.
+    pub shadow: bool,
+}
+
+/// What this module asks `vka_mem.c` for, beside the replay's own callbacks ([`PnVkbTexHost`]). No callback may be null.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PnVkbMemHost {
+    /// The segments' generation and the virtual pools': what was looked up holds while both stand.
+    pub generations: unsafe extern "C" fn(segments: *mut u64, pools: *mut u64),
+    /// Where `addr` is placed; false: nowhere.
+    pub placed: unsafe extern "C" fn(addr: u64, out: *mut PnVkbPlaced) -> bool,
+    /// Whether the range lies in one segment.
+    pub in_one: unsafe extern "C" fn(addr: u64, len: u64) -> bool,
+    /// How many of the bytes from `addr` on a virtual pool maps in one run, and where in physical memory; 0: none.
+    pub pool_run: unsafe extern "C" fn(addr: u64, len: u64, physical: *mut u64) -> u64,
+    /// The GPU is given these addresses: what is not placed yet is.
+    pub need: unsafe extern "C" fn(addr: *const c_void, len: u64, why: *const c_char),
+    /// The GPU reads these bytes of a segment with a copy.
+    pub reads: unsafe extern "C" fn(addr: u64, len: u64),
+    /// `vks_buf_bind`: a bind of a sparse buffer is queued; memory 0 = none.
+    pub sparse_bind:
+        unsafe extern "C" fn(buffer: u64, at: u64, len: u64, memory: u64, offset: u64) -> c_int,
+    /// Sparse buffers can take the guest's memory.
+    pub sparse_ok: unsafe extern "C" fn() -> bool,
+    /// The upload batch to record into, null = there is none now; then its end.
+    pub batch_begin: unsafe extern "C" fn() -> *mut c_void,
+    pub batch_end: unsafe extern "C" fn(),
+    pub hung: unsafe extern "C" fn() -> c_int,
+    pub on_replay_thread: unsafe extern "C" fn() -> bool,
+    pub strategy: unsafe extern "C" fn() -> PnMemChoice,
+    pub ram_tier: unsafe extern "C" fn() -> PnRamTier,
+    /// The memory type of placed memory, `UINT32_MAX` = none.
+    pub guest_type: unsafe extern "C" fn() -> u32,
+}
+
+/// The device as this module uses it.
+#[derive(Clone, Copy)]
+struct Gpu {
+    mem: &'static PnVkbMemHost,
+    host: &'static PnVkbTexHost,
+    device: Handle,
+    vk: &'static Vk,
+}
+
+impl Gpu {
+    /// None before the replay has handed over its device.
+    fn new(mem: &'static PnVkbMemHost) -> Option<Self> {
+        static VK: OnceLock<Option<Vk>> = OnceLock::new();
+        let (host, dev) = replay()?;
+        // SAFETY: the replay's table holds the functions it names.
+        let vk = VK.get_or_init(|| unsafe { Vk::load(&dev.fns) }).as_ref()?;
+        Some(Self {
+            mem,
+            host,
+            device: dev.device,
+            vk,
+        })
+    }
+
+    fn log(&self, line: String) {
+        if let Ok(line) = CString::new(line) {
+            // SAFETY: a text that ends in zero and outlives the call.
+            unsafe { (self.host.log)(line.as_ptr()) }
+        }
+    }
+
+    fn red(&self, line: String) {
+        if let Ok(line) = CString::new(line) {
+            // SAFETY: as `log`.
+            unsafe { (self.host.red)(line.as_ptr()) }
+        }
+    }
+
+    /// Once, or as often as `DM_VK_RED_REPEAT` asks.
+    fn red_once(&self, said: &AtomicI32, line: impl FnOnce() -> String) {
+        // SAFETY: a plain query.
+        if said.fetch_add(1, Relaxed) < unsafe { (self.host.red_repeat)() } {
+            self.red(line());
+        }
+    }
+
+    /// Everything before done and seen by everything after.
+    fn barrier(&self, cmd: Handle, line: u32) {
+        // SAFETY: a command buffer being recorded.
+        unsafe { (self.host.barrier)(cmd, c"windows.rs".as_ptr(), line as c_int) }
+    }
+}

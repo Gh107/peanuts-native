@@ -500,6 +500,38 @@ extern uint32_t g_diag;
  */
 #define PN_VKB_FS_RETYPE 4
 
+#define MEMORY_DEVICE_LOCAL 1
+
+/**
+ * Transfers both ways, texel, uniform, storage, index, vertex and indirect buffers.
+ */
+#define BUFFER_ANY_USE 511
+
+/**
+ * `VK_BUFFER_CREATE_SPARSE_BINDING_BIT`, `_SPARSE_RESIDENCY_BIT`.
+ */
+#define BUFFER_SPARSE (1 | 2)
+
+#define STAGE_TRANSFER 4096
+
+/**
+ * `VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT`, `_COMPUTE_SHADER_BIT`.
+ */
+#define STAGE_SHADERS (32768 | 2048)
+
+#define STAGE_ALL 65536
+
+#define ACCESS_SHADER_WRITE 64
+
+#define ACCESS_TRANSFER_READ 2048
+
+#define ACCESS_TRANSFER_WRITE 4096
+
+/**
+ * Every read and every write.
+ */
+#define ACCESS_MEMORY 98304
+
 /**
  * [`enter`]: compile without a record (the guard is off or every slot is taken).
  */
@@ -1635,6 +1667,77 @@ typedef struct PnVkbIndex {
      */
     uint64_t bytes;
 } PnVkbIndex;
+
+/**
+ * The part of a placed segment an address lies in.
+ */
+typedef struct PnVkbPlaced {
+    /**
+     * `VkDeviceMemory`, and the `VkBuffer` bound to it at 0.
+     */
+    uint64_t memory;
+    uint64_t buffer;
+    /**
+     * The address's offset in both, and where the part ends in them.
+     */
+    uint64_t offset;
+    uint64_t end;
+    /**
+     * The GPU has a copy of the memory (`DM_VK_SHADOW`), which has to be told of reads.
+     */
+    bool shadow;
+} PnVkbPlaced;
+
+/**
+ * What this module asks `vka_mem.c` for, beside the replay's own callbacks ([`PnVkbTexHost`]). No callback may be null.
+ */
+typedef struct PnVkbMemHost {
+    /**
+     * The segments' generation and the virtual pools': what was looked up holds while both stand.
+     */
+    void (*generations)(uint64_t *segments, uint64_t *pools);
+    /**
+     * Where `addr` is placed; false: nowhere.
+     */
+    bool (*placed)(uint64_t addr, struct PnVkbPlaced *out);
+    /**
+     * Whether the range lies in one segment.
+     */
+    bool (*in_one)(uint64_t addr, uint64_t len);
+    /**
+     * How many of the bytes from `addr` on a virtual pool maps in one run, and where in physical memory; 0: none.
+     */
+    uint64_t (*pool_run)(uint64_t addr, uint64_t len, uint64_t *physical);
+    /**
+     * The GPU is given these addresses: what is not placed yet is.
+     */
+    void (*need)(const void *addr, uint64_t len, const char *why);
+    /**
+     * The GPU reads these bytes of a segment with a copy.
+     */
+    void (*reads)(uint64_t addr, uint64_t len);
+    /**
+     * `vks_buf_bind`: a bind of a sparse buffer is queued; memory 0 = none.
+     */
+    int (*sparse_bind)(uint64_t buffer, uint64_t at, uint64_t len, uint64_t memory, uint64_t offset);
+    /**
+     * Sparse buffers can take the guest's memory.
+     */
+    bool (*sparse_ok)(void);
+    /**
+     * The upload batch to record into, null = there is none now; then its end.
+     */
+    void *(*batch_begin)(void);
+    void (*batch_end)(void);
+    int (*hung)(void);
+    bool (*on_replay_thread)(void);
+    PnMemChoice (*strategy)(void);
+    PnRamTier (*ram_tier)(void);
+    /**
+     * The memory type of placed memory, `UINT32_MAX` = none.
+     */
+    uint32_t (*guest_type)(void);
+} PnVkbMemHost;
 
 /**
  * The device, the switches and the replay's own part of a save.
@@ -3353,6 +3456,52 @@ uint32_t pn_vkb_index_bind(struct PnVkbIndex *i,
 void pn_vkb_key(PnVkbKey *k,
                 struct PnVkbVertex *v,
                 const struct PnVkbFacts *f);
+
+/**
+ * Whether a mirror holds writes of the GPU's that the memory has not.
+ */
+bool pn_vkb_win_any_dirty(void);
+
+/**
+ * The memory may have changed: no mirror is as it is any more. What shaders wrote into them is to be flushed first.
+ */
+void pn_vkb_win_outdated(void);
+
+/**
+ * Records into `cmd` that what shaders wrote into mirrors goes back into the memory.
+ *
+ * # Safety
+ * `mem` lives as long as the process; `cmd` is null or being recorded by this thread, outside a render pass.
+ */
+void pn_vkb_win_flush(const struct PnVkbMemHost *mem,
+                      void *cmd);
+
+/**
+ * Before a draw or dispatch uses `[addr, addr + len)` of a virtual pool. With `cmd`: what its mirror needs is recorded. Without:
+ * whether something would be, as that ends the render pass.
+ *
+ * # Safety
+ * As for [`pn_vkb_win_flush`].
+ */
+bool pn_vkb_win_prepare(const struct PnVkbMemHost *mem,
+                        void *cmd,
+                        uint64_t addr,
+                        uint64_t len,
+                        bool writes);
+
+/**
+ * `[addr, addr + len)` of a virtual pool as one range of a window's buffer, `*buffer` at `*offset`: `len`; or 0, where that is
+ * not possible.
+ *
+ * # Safety
+ * `mem` lives as long as the process; both answers are writable.
+ */
+uint64_t pn_vkb_win_run(const struct PnVkbMemHost *mem,
+                        uint64_t addr,
+                        uint64_t len,
+                        bool writes,
+                        uint64_t *buffer,
+                        uint64_t *offset);
 
 /**
  * After the part was handed to the queue with the result `queued`: waits until `step` does not time out any more, and returns its

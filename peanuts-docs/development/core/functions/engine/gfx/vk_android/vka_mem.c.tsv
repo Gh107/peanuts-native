@@ -18,3 +18,15 @@ function	join_mem			moved	crates/rt-memory/src/join_cap.rs::pn_mem_join_cap_now	
 function	pool_over			moved	crates/rt-memory/src/pool_heir.rs::pn_mem_pool_over	crates/rt-memory/src/pool_heir.rs::the_index_finds_what_a_look_at_every_pool_finds	
 function	rjoin_reason			gone			replaced by pn_mem_rjoin_reason, which its callers ask with the reading it decided by
 function	pend_add			gone			replaced by a direct call of crates/rt-memory/src/pending_givebacks.rs pn_mem_pend_add
+function	vw_alloc_mirror			moved	crates/rt-vk-backend/src/memory/windows.rs::Gpu.mirror	tests/test_vk_backend_c_state.py::test_windows_over_virtual_pools	
+function	vw_auto_in			moved	crates/rt-vk-backend/src/memory/windows.rs::Gpu.question	tests/test_vk_backend_c_state.py::test_windows_over_virtual_pools	
+function	vw_buf_create			moved	crates/rt-vk-backend/src/memory/windows.rs::Gpu.buffer	tests/test_vk_backend_c_state.py::test_windows_over_virtual_pools	
+function	vw_copy			moved	crates/rt-vk-backend/src/memory/windows.rs::Gpu.copy	tests/test_vk_backend_c_state.py::test_windows_over_virtual_pools	
+function	vw_demote			moved	crates/rt-vk-backend/src/memory/windows.rs::Gpu.demote	tests/test_vk_backend_c_state.py::test_windows_over_virtual_pools	
+function	vw_emit_copies			moved	crates/rt-vk-backend/src/memory/windows.rs::Gpu.copies	tests/test_vk_backend_c_state.py::test_windows_over_virtual_pools	
+function	vw_flush_dirty_locked			moved	crates/rt-vk-backend/src/memory/windows.rs::Gpu.scatter	tests/test_vk_backend_c_state.py::test_windows_over_virtual_pools	
+function	vw_new			moved	crates/rt-vk-backend/src/memory/windows.rs::Gpu.open	tests/test_vk_backend_c_state.py::test_windows_over_virtual_pools	
+function	vw_pieces			moved	crates/rt-vk-backend/src/memory/windows.rs::Gpu.pieces	tests/test_vk_backend_c_state.py::test_windows_over_virtual_pools	
+function	vw_record_gather			moved	crates/rt-vk-backend/src/memory/windows.rs::Gpu.gather	tests/test_vk_backend_c_state.py::test_windows_over_virtual_pools	
+function	vw_sync			moved	crates/rt-vk-backend/src/memory/windows.rs::Gpu.sync	tests/test_vk_backend_c_state.py::test_windows_over_virtual_pools	
+function	vw_up			moved	crates/rt-memory/src/vwin.rs::gran_up	tests/test_vk_backend_c_state.py::test_windows_over_virtual_pools	
