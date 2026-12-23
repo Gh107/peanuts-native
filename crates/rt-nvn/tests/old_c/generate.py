@@ -68,6 +68,11 @@ def flushed_textures(read, new: bool) -> str:
     return between(read(f'{NVN}/nvn_texture.c'), '// Textures the CPU fills in place', '__attribute__((weak)) int dm_codec_is_video_mem')
 
 
+def present(read, new: bool) -> str:
+    # the host's functions these stand in for when it is not linked are stubs.c's
+    return re.sub(r'(?m)^__attribute__\(\(weak\)\) \w+ (dm_brightness_now|dm_guest_wait_take|dm_fs_time|dm_movie_playing)\(.*\n', '', whole(read(f'{NVN}/nvn_present.c')))
+
+
 def device_info(read, new: bool) -> str:
     return re.sub(r'(?m)^__attribute__\(\(weak\)\) int dm_.*\n', '', whole(read(f'{NVN}/nvn_device.c')))
 
@@ -84,6 +89,9 @@ SETS = {
                                 '6 64 400000 200 0 - - 0']),
     'tex_layout': (tex_layout, ['-', '0']),
     'flushed_textures': (flushed_textures, ['1 60 4096 0 1', '2 3000 65536 0 1', '3 3000 65536 1 0', '4 800 2048 1 2', '5 4000 1000000 1 1', '6 10 64 0 0']),
+    'present': (present, ['1 3000 - 0 1 0 -', '2 3000 DM_SLOWFRAME=1 30 1 0 -', '3 2000 DM_NVN_TSV_CALLS=1;DM_NVN_PROF=1 0 1 0 TSV', '4 2500 DM_SLOWFRAME=1;DM_FPS_HOLD=on 0 1 1 TSV',
+                          '5 2000 DM_NVN_FRAMES=0;DM_LONGFRAME=0;DM_SLOWFRAME=1;DM_NVN_TSV_CALLS=0 0 0 1 TSV', '6 1200 DM_DETCLOCK=16666667;DM_DETCLOCK_PACE=1;DM_MARK_DRAWS=1000 0 1 0 -',
+                          '7 1200 DM_TEST_PRESENT_LAG=7,9;400,30,3;DM_PRESENT_INTERVAL=display;DM_THERMAL_CAP=1 60 1 1 -']),
     'device_info': (device_info, ['']),
 }
 
@@ -110,7 +118,7 @@ def generate(name: str, lib: str | None) -> str:
         started = []
         for i, args in enumerate(runs):
             files = [open(Path(tmp) / f'{i}.{end}', 'w+b') for end in ('out', 'log')]
-            started.append((args, subprocess.Popen([str(exe), *args.split()], stdout=files[0], stderr=files[1], env=env), files))
+            started.append((args, subprocess.Popen([str(exe), *(f'{tmp}/{i}.tsv' if a == 'TSV' else a for a in args.split())], stdout=files[0], stderr=files[1], env=env), files))
         for args, run, files in started:
             code = run.wait()
             made, log = (f.seek(0) or f.read() for f in files)

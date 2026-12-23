@@ -339,7 +339,7 @@ void dm_perf_time_constraint(uint64_t period_ns) {
     if (!p.span_pct && period_ns >= 4000000 && period_ns <= 200000000 && p.target_ns != g_target) { g_target = p.target_ns; if (g_s) H.target(g_s, g_target); }   // (with DM_VK_ADPF_SPAN vka_perf_frame sets it)
     pthread_mutex_unlock(&g_mu);
 }
-// ---------- The [longframe] line's attribution on the Vulkan replay (nvn_present.c lf_attr's hooks) ----------
+// ---------- The [longframe] line's attribution on the Vulkan replay (hooks of rt-nvn's frame_stats.rs) ----------
 // gpb_frame_extra, at the end of each game frame on the game's presenting thread: what the replay side spent or waited since the last frame. "game waited for the replay
 // worker" is the game's submit blocked on a full job queue (vka_worker.c push: the replay is a frame behind and still recording); "replay recording" the worker's time in
 // submissions; "replay waited for the encoder" the replay thread blocked on the command encoder's ring (vka_enc.c); "cache save" the saver thread's time writing the

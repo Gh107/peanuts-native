@@ -9,6 +9,7 @@
 //! - [`desc_pools`]: the descriptor pools' ranges in the host's texture and sampler tables (`nvn_dpool.c`).
 //! - [`device_info`]: what `nvnDeviceGetInteger` answers (`nvn_device.c`).
 //! - [`flushed_textures`]: the textures the CPU fills in place, until a flush says so (`nvn_texture.c`).
+//! - [`frame_stats`]: what a frame took, for the log (`nvn_present.c`).
 //! - [`memory_pools`]: the census of the memory pools and their alignment, for the log (`nvn_pool.c`).
 //! - [`programs`]: a stage's shader key, the keys kept by a program's serial, and the copy of a program a bind names
 //!   (`nvn_program.c`).
@@ -26,6 +27,7 @@ pub mod cmd_stats;
 pub mod desc_pools;
 pub mod device_info;
 pub mod flushed_textures;
+pub mod frame_stats;
 mod generation;
 pub mod memory_pools;
 pub mod programs;

@@ -28,6 +28,11 @@
 #define PN_NVN_TEX_STENCIL 2
 
 /**
+ * How many kinds of texture-follow decisions the replay counts (`nvn_obj.h` `NVN_TF_N`).
+ */
+#define PN_NVN_FS_FOLLOW 9
+
+/**
  * The magics of an initialized program object and of a record's copy, for C.
  */
 #define PN_NVN_PROG_MAGIC 1196380752
@@ -155,6 +160,113 @@ typedef struct PnNvnVersion {
     int32_t major;
     int32_t minor;
 } PnNvnVersion;
+
+/**
+ * A frame's readings. The times are in ns, and what is not named so is a count since the start.
+ */
+typedef struct PnNvnFrame {
+    uint64_t frame;
+    /**
+     * This present and now, since the process started.
+     */
+    uint64_t called;
+    uint64_t now;
+    /**
+     * Since the last present came in, and since it returned.
+     */
+    uint64_t took;
+    uint64_t worked;
+    /**
+     * Of this frame: submit and present, `SyncWait`, the acquire's waits for its time and for the present queue, submit's
+     * wall clock and CPU time, uploads, waits for a drawable.
+     */
+    uint64_t submit;
+    uint64_t sync;
+    uint64_t acquire;
+    uint64_t queue;
+    uint64_t submit_wall;
+    uint64_t submit_cpu;
+    uint64_t upload;
+    uint64_t drawable;
+    /**
+     * The vsyncs it is held.
+     */
+    int32_t interval;
+    /**
+     * Passes and draws of this frame.
+     */
+    uint64_t passes;
+    uint64_t draws;
+    /**
+     * The presenting thread and its CPU time, and the process's.
+     */
+    uint64_t thread;
+    uint64_t thread_cpu;
+    uint64_t process_cpu;
+    uint64_t major_faults;
+    uint64_t minor_faults;
+    /**
+     * The dirty tracker's write faults, its `mprotect` calls, their pages and time.
+     */
+    uint64_t write_faults;
+    uint64_t protects;
+    uint64_t protected_pages;
+    uint64_t protect_time;
+    /**
+     * Packaged textures uploaded and uploaded again, and all uploads' bytes.
+     */
+    uint64_t uploads;
+    uint64_t reuploads;
+    uint64_t upload_bytes;
+    /**
+     * Shader libraries and pipelines made on the submitting thread, and the time it took.
+     */
+    uint64_t libraries;
+    uint64_t pipelines;
+    uint64_t library_time;
+    uint64_t pipeline_time;
+    /**
+     * Draws with a hybrid (pulling) pipeline.
+     */
+    uint64_t hybrid;
+    uint64_t follow[PN_NVN_FS_FOLLOW];
+    /**
+     * The host's file accesses.
+     */
+    uint64_t open_time;
+    uint64_t read_time;
+    uint64_t read_bytes;
+    /**
+     * This thread's guest waits in this frame, the longest one and what it was for (null: no waits), its sleeps and its
+     * waits for services.
+     */
+    uint64_t waits;
+    uint64_t longest_wait;
+    const char *waited_for;
+    uint64_t sleeps;
+    uint64_t services;
+    /**
+     * What the replay adds to a long frame's line; may be empty.
+     */
+    const char *replay;
+} PnNvnFrame;
+
+/**
+ * The host's state for a summary.
+ */
+typedef struct PnNvnFrameHost {
+    /**
+     * The frame rate presentation aims at, and the host's own limit; 0: none.
+     */
+    int32_t target;
+    int32_t limit;
+    /**
+     * The process's memory in MiB, and the screen's brightness; negative: not known.
+     */
+    double memory;
+    double brightness;
+    int32_t thermal;
+} PnNvnFrameHost;
 
 /**
  * A remembered answer: the pool a range hit, or the gap between two pools a range fell in, with the table's count then.
@@ -380,6 +492,142 @@ void pn_nvn_ft_flush(uint64_t at,
  * Both must be writable.
  */
 void pn_nvn_ft_stats(uint64_t *registered, uint64_t *marks);
+
+/**
+ * `DM_SLOWFRAME`, before the first row.
+ */
+void pn_nvn_fs_setup(bool slow);
+
+/**
+ * `DM_NVN_FRAMES`, `DM_NVN_TSV_CALLS` and `DM_NVN_TSV` (null: no file), at the first present.
+ *
+ * # Safety
+ * `path` must be null or a C string.
+ */
+void pn_nvn_fs_open(uint64_t listed, bool with_calls, const char *path);
+
+/**
+ * Writes out what the file does not have yet. 0: done.
+ */
+int32_t pn_nvn_fs_flush(void);
+
+/**
+ * A row of a frame.
+ *
+ * # Safety
+ * `name` must be a C string that lives as long as the process.
+ */
+void pn_nvn_fs_row(uint64_t frame, const char *name, double v);
+
+/**
+ * The readings of a frame, at its present.
+ *
+ * # Safety
+ * `n` must point to them, with its C strings.
+ */
+void pn_nvn_fs_frame(const struct PnNvnFrame *n);
+
+/**
+ * The GPU time of a frame 8 frames ago, negative when not known. For a long frame `note` gets its line, to which
+ * `extra` adds the GPU's; null: no long-frame log (`DM_LONGFRAME=0`).
+ *
+ * During the time a long frame comes out late, what stays on screen is the previous one; if that was a loading screen (or this
+ * one is), all the player sees is the loading screen staying a bit longer.
+ *
+ * # Safety
+ * `extra` must write a C string of at most the bytes it is given.
+ */
+void pn_nvn_fs_gpu(uint64_t frame,
+                   double gpu,
+                   void (*extra)(uint64_t frame, char *out, size_t n),
+                   void (*note)(const char *line));
+
+/**
+ * A present: how many vsyncs it is held and its ticket (0: it showed nothing), by the window's count of presents.
+ */
+void pn_nvn_fs_present(uint64_t present,
+                       int32_t hold,
+                       uint64_t ticket);
+
+/**
+ * The ticket of one of the last presents.
+ *
+ * A present's screen time is asked for by its ticket, which counts for the whole run, not by the window's count of presents:
+ * that starts again at 1 when the game makes its window again (Final Fantasy Resonance when the operation mode changes). From
+ * then on every frame read as "no reading" and the on-screen line stopped.
+ */
+uint64_t pn_nvn_fs_ticket(uint64_t present);
+
+/**
+ * When present `n` and the one before it came on screen, in seconds (negative: dropped by the system, 0: not known), as rows
+ * of `frame`. `start` is the process's start on the same clock, in ms.
+ */
+void pn_nvn_fs_on_screen(uint64_t frame,
+                         uint64_t n,
+                         double at,
+                         double before,
+                         int32_t target,
+                         double start);
+
+/**
+ * Judges a frame 8 frames ago, with `DM_SLOWFRAME`. `target` is the frame rate presentation aims at.
+ */
+void pn_nvn_fs_judge(uint64_t frame,
+                     bool window,
+                     int32_t target);
+
+/**
+ * The calls of the NVN functions since the last present: `n` counters `step` bytes apart from `counts`, and their names.
+ *
+ * # Safety
+ * `counts` must point to that many aligned counters, which other threads raise atomically, and `names` to as many C strings.
+ */
+void pn_nvn_fs_calls(uint64_t frame,
+                     uint64_t *counts,
+                     size_t step,
+                     const char *const *names,
+                     size_t n);
+
+/**
+ * `DM_NVN_PROF`: takes the ns each function took since the last present. `submit` is the function that replays; all others
+ * record.
+ *
+ * # Safety
+ * `ticks` must point to `n` aligned counters, which other threads raise atomically, and `names` to as many C strings.
+ */
+void pn_nvn_fs_prof(uint64_t frame,
+                    uint64_t *ticks,
+                    const char *const *names,
+                    size_t n,
+                    double ns_per_tick);
+
+/**
+ * Whether a summary is due after this many frames.
+ */
+bool pn_nvn_fs_due(uint64_t frames);
+
+/**
+ * The summary's line of the timings.
+ */
+void pn_nvn_fs_timings(uint64_t frame);
+
+/**
+ * The summary's lines of the frame intervals and the time on screen. `times` takes the times on screen of the window (room for
+ * 300); how many there are.
+ *
+ * # Safety
+ * `host` must point to the host's state, `times` to room for 300 values.
+ */
+uint32_t pn_nvn_fs_shown(uint64_t frame,
+                         const struct PnNvnFrameHost *host,
+                         double *times);
+
+/**
+ * The summary's line of what a frame's submits cost and drew, from the counts since the start; the timings start again.
+ */
+void pn_nvn_fs_submits(uint64_t frame,
+                       uint64_t cpu,
+                       uint64_t draws);
 
 /**
  * `DM_NVN_POOLS`: whether the census is kept. Before the first pool.

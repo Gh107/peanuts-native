@@ -4,7 +4,6 @@ pthread_mutex_t g_sub_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static _Atomic uint64_t g_sub_wall_ns, g_sub_cpu_ns;   // Wall clock / this thread's CPU time for submit (excluding present) (taken away per frame)
 static _Atomic uint64_t g_cum_sub_cpu_ns;   // Cumulative CPU time of submit (the "translation" summary row every 300 frames takes the difference: submit CPU per frame)
-static int frame_rec(void);
 static _Atomic uint64_t g_nvn_ns;   // Host time spent in submit / present this frame (replay encoding + present), used by the timing instrumentation
 
 // ---------- Lifecycle: dm_gfx_suspend (called before iOS goes to the background; equivalent to Switch suspend) ----------
@@ -146,34 +145,16 @@ NVN(nvnQueueAcquireTexture, NVNqueueAcquireTextureResult, NVNqueue *q, NVNwindow
     (void)q; return h_nvnWindowAcquireTexture(w, NULL, idx) == NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_SUCCESS ? (NVNqueueAcquireTextureResult)0 : (NVNqueueAcquireTextureResult)1;
 }
 
-// Frame boundary: on each present, print / write to disk the call count of each NVN function for this frame
-static uint64_t g_prev[NVN_NFUNC];
-static FILE *g_tsv;
+// Frame boundary
 static void dump_frame(void) {
-    static int inited, nframes = 3, calls = 1;
-    if (!inited) {
-        inited = 1;
-        const char *e = pn_env_get("DM_NVN_FRAMES"); if (e) nframes = atoi(e);
-        const char *c = pn_env_get("DM_NVN_TSV_CALLS"); if (c) calls = atoi(c);   // 0 = write only the @ timing rows (pulling files from a real device has a size limit, and the call-count rows take about 2/3)
-        const char *t = pn_env_get("DM_NVN_TSV"); if (t && !(g_tsv = fopen(t, "w"))) LOG("[RED] cannot open %s", t);
-        if (g_tsv) fprintf(g_tsv, "# kind: nvn-per-frame  value = call count when name is an NVN function name; names starting with @ are timing probes (ms / count)\nframe\tname\tvalue\n");
+    static int inited;
+    if (!inited) {   // DM_NVN_TSV_CALLS=0 writes only the @ timing rows (pulling files from a real device has a size limit, and the call-count rows take about 2/3)
+        inited = 1; const char *e = pn_env_get("DM_NVN_FRAMES"), *c = pn_env_get("DM_NVN_TSV_CALLS");
+        pn_nvn_fs_open(e ? strtoull(e, NULL, 10) : 3, !c || atoi(c), pn_env_get("DM_NVN_TSV"));
     }
-    uint64_t total = 0; unsigned nfn = 0;
-    char line[8192]; size_t o = 0; line[0] = 0;
-    if (!nvn_counting()) { if (!g_frame) LOG("[nvn] call counts off (DM_NVN_TSV_CALLS=1 turns them on)"); g_frame++; cs_dump(); goto counts_done; }
-    for (unsigned i = 0; i < NVN_NFUNC; i++) {
-        uint64_t c = atomic_load(&nvn_slot[i].cnt), d = c - g_prev[i];
-        g_prev[i] = c;
-        if (!d) continue;
-        total += d; nfn++;
-        if (g_tsv && calls) fprintf(g_tsv, "%llu\t%s\t%llu\n", g_frame, nvn_names[i], d);
-        if (g_frame <= (uint64_t)nframes && o < sizeof line - 96) o += snprintf(line + o, sizeof line - o, " %s=%llu", nvn_names[i] + 3, d);
-    }
-    if (g_tsv) fflush(g_tsv);
-    if (g_frame <= (uint64_t)nframes) LOG("[nvn] %s %llu: %u functions %llu calls |%s", g_frame ? "frame" : "init", g_frame, nfn, total, line);
-    else if (g_frame % 300 == 0) LOG("[nvn] frame %llu: %u functions %llu calls", g_frame, nfn, total);
+    if (nvn_counting()) pn_nvn_fs_calls(g_frame, (uint64_t *)&nvn_slot[0].cnt, sizeof *nvn_slot, nvn_names, NVN_NFUNC);
+    else if (!g_frame) LOG("[nvn] call counts off (DM_NVN_TSV_CALLS=1 turns them on)");
     g_frame++; cs_dump();
-counts_done:
     // Every 300 frames read resident memory and hand it to the graphics layer to print the memory readout line (low frequency, capped). Memory watchdog: when resident memory exceeds the cap, log a failure and exit on its own. On by default only on the Mac host (24 GB: runaway host memory
     // drags the whole machine into a kernel panic, which happened twice with other programs on the same machine), or set for tests with DM_MEM_CAP_GB=<integer>; the player's iOS app has no cap (exiting before the system kills it is pointless and only adds another kind of crash)
     if (g_frame % 300 == 0) { int64_t foot = plat_footprint_bytes();
@@ -183,40 +164,17 @@ counts_done:
     dm_guest_frame_tick();   // Deterministic guest clock (DM_DETCLOCK, host hle_os.c): each present advances a fixed step; a no-op when not enabled
     dm_cheats_present();   // Atmosphère cheat files (hle_cheats.c): enabled cheats apply once per presented frame; the ~60 Hz idle thread only covers gaps
 }
-// ---------- Timing instrumentation (per-frame rows written to DM_NVN_TSV: frame / @metric / value; every 300 frames a summary of p50 / p95 / max) ----------
-#define TWIN 300
-static double g_tw[6][TWIN]; static unsigned g_tn[6];
-static double g_pres_iv[TWIN]; static unsigned g_presn;   // Present interval (ms; -1 = dropped by the system, 0 = no reading)
-static double g_pres_exp[TWIN], g_pres_exp_last;   // how long that frame should have stayed on screen (ms, pres_expect_ms); the last one for slow_emit
-// The hold (60 Hz vsyncs) each present was given, by present number. On-screen intervals are read 8 presents late, so each is judged against the holds of its own presents:
-// with the frame step at 2 vsyncs every frame stays 33.3 ms, which is not a dropped frame
-static uint8_t g_hold_ring[16];
-static uint64_t g_pres_tk[16];   // the ticket (gpb_present) of each of the last 16 presents, by the window's count of presents; 0 = that present showed nothing
-static double pres_expect_ms(uint64_t n) {   // the interval between presents n - 1 and n shows frame n - 1: the display link holds it for its own present's hold, the Mac pacer spaces present n by n's, so the larger of the two
-    int k = g_hold_ring[n % 16] > g_hold_ring[(n - 1) % 16] ? g_hold_ring[n % 16] : g_hold_ring[(n - 1) % 16];
-    double held = (k ? k : 1) * 1000.0 / 60, tgt = 1000.0 / gpb_fps_target();   // at least one frame period of the target (33.3 ms when the game itself asks for 30)
-    return held > tgt ? held : tgt;
-}
+// ---------- What a frame took: crates/rt-nvn/src/frame_stats.rs ----------
+static uint64_t g_pres_tk;   // this present's ticket (gpb_present), 0 = it showed nothing
 __attribute__((weak)) double dm_brightness_now(void) { return -1; }
 uint64_t dm_nvn_sub_cpu_ns(void) { return atomic_load(&g_cum_sub_cpu_ns); }   // Cumulative CPU nanoseconds of submit (excluding present)
 int dm_thermal_now(void);   // vka_perf.c
-// Per-frame ring for the long-frame log (GPU time only arrives 8 frames late, so store first and judge later)
-#define LFN 16
-typedef struct { uint64_t f; double fr, nv, t_s, make_ms, up_mb, up_ms; unsigned pso, lib, up, rup, hy; char ex[1160]; } lf_rec;   // ex 900 -> 1100 (the pipelines fields of gpb_frame_extra) -> 1160 (its waits for give-backs); hy: draws with a hybrid (pulling) pipeline; ex: where the frame's time went (lf_attr)
-// The [longframe] line's attribution (2026-11-03): what the frame's thread waited for and what else ran, so a long frame with no new pipeline, no upload and no GPU time
-// names its cause. Generic part (lf_attr): the game's SyncWait on GPU fences, the acquire's waits (pacing, the present queue), this thread's CPU time and the process's, page
-// faults (major: read from storage or swap), the host's file reads, the dirty tracker's write faults. The backend adds its own (vka_perf.c, below), and
-// the GPU's at print time
 void gpb_frame_extra(uint64_t f, char *out, size_t n);
 void gpb_gpu_extra(uint64_t f, char *out, size_t n);
 __attribute__((weak)) int dm_guest_wait_take(uint64_t *total_ns, uint64_t *max_ns, uint64_t *sleep_ns, uint64_t *native_ns, char *what, size_t n) { (void)total_ns; (void)max_ns; (void)sleep_ns; (void)native_ns; if (n) what[0] = 0; return 0; }   // (the host's hle_thread.c: this thread's guest waits)
 __attribute__((weak)) void dm_fs_time(uint64_t *open_ns, uint64_t *read_ns, uint64_t *read_bytes) { if (open_ns) *open_ns = 0; if (read_ns) *read_ns = 0; if (read_bytes) *read_bytes = 0; }   // (the host's hle_fs.c; graphics unit tests link without it)
-static lf_rec g_lf[LFN];
 __attribute__((weak)) void dm_longframe_note(const char *what) { LOG("[longframe] %s", what); }   // Default (graphics unit tests); the strong definition in the host's diag.c adds scene context and writes perf.txt
 extern void gpb_create_ns(uint64_t *lib_ns, uint64_t *pso_ns); extern void gpb_hybrid_stats(uint64_t *draws, uint64_t *made, uint64_t *none); extern uint64_t gpb_upload_bytes(void); extern void gpb_pkg_stats(uint64_t *uploads, uint64_t *reuploads);
-static const char *const g_tname[6] = {"frame time", "frame work", "NVN submit+present", "GPU", "translation layer recording", "translation layer submit"};
-static void tpush(int k, double v) { g_tw[k][g_tn[k]++ % TWIN] = v; }
-static int dcmp(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return (x > y) - (x < y); }
 int nxhost_fps_limit_get(void) __attribute__((weak));   // the host's frame limit (hle_fpslock.c), 0 without one
 // the Android layer's panel-locked pacing (vka_present.c, vka_panel.h): a pacing period in whole refreshes of the panel as
 // measured, and its line after the on-screen line. g_pace_nominal / g_pace_tick: the acquire pacer's period on the host's clock and the one it used at the last present
@@ -224,75 +182,23 @@ uint64_t vka_panel_tick(uint64_t period_ns);
 void vka_panel_line(unsigned long long frame, const double *iv_ms, unsigned n, uint64_t nominal_ns, uint64_t tick_ns);
 static uint64_t g_pace_nominal, g_pace_tick;
 static void tsummary(uint64_t frame) {
-    char line[1024]; size_t o = 0;
-    for (int k = 0; k < 6; k++) {
-        unsigned n = g_tn[k] < TWIN ? g_tn[k] : TWIN; if (!n) continue;
-        double v[TWIN]; memcpy(v, g_tw[k], n * sizeof *v); qsort(v, n, sizeof *v, dcmp);
-        o += snprintf(line + o, sizeof line - o, " %s p50 %.2f / p95 %.2f / max %.2f ms (%u frames);", g_tname[k], v[n / 2], v[(n * 95) / 100 < n ? (n * 95) / 100 : n - 1], v[n - 1], n);
-    }
-    LOG("[nvn] timing up to frame %llu:%s", frame, line);
+    pn_nvn_fs_timings(frame);
     { void gpb_pso_line(char *, size_t); char pl[1024]; gpb_pso_line(pl, sizeof pl); LOG("[nvn] pipelines up to frame %llu: %s", frame, pl); }
-    double tgt = 1000.0 / gpb_fps_target();   // milliseconds one frame should take: 16.7 at 60 fps, 33.3 when the game itself asks for 30 (the over-time / dropped-frame counts below use it)
-    { unsigned n = g_tn[0] < TWIN ? g_tn[0] : TWIN, over = 0; double v[TWIN];   // frame interval gets its own line (M1 baseline): number of frames longer than one frame period in this window and p99
-      if (n) { memcpy(v, g_tw[0], n * sizeof *v); qsort(v, n, sizeof *v, dcmp); for (unsigned i = 0; i < n; i++) over += v[i] > tgt;
-        LOG("[nvn] frame interval up to frame %llu: >%.1fms %u / %u frames, p99 %.2f ms", frame, tgt, over, n, v[(n * 99) / 100 < n ? (n * 99) / 100 : n - 1]); } }
-    { unsigned n = g_presn < TWIN ? g_presn : TWIN, k = 0, drop = 0, discard = 0; double v[TWIN];   // on-screen present: dropped frame = on screen longer than its hold × 1.5 (pres_expect_ms) or discarded
-      for (unsigned i = 0; i < n; i++) { double x = g_pres_iv[i]; if (x < 0) { drop++; discard++; } else if (x > 0) { v[k++] = x; drop += x > g_pres_exp[i] * 1.5; } }
-      // Paced by the host's frame limiter (hle_fpslock.c; presents on the display's own tick): a frame is held as long as the game takes, so the hold of one present
-      // interval (pres_expect_ms) would call every frame under 60 fps dropped. There a frame counts as dropped when it took 1.5 times the limiter's period or this
-      // window's median, whichever is longer: the hitches, not a steady 36 fps (pres_expect_ms itself stays: the frame step reads it)
-      { int lim = &nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0;
-        if (lim > 0 && k) { double m[TWIN]; memcpy(m, v, k * sizeof *m); qsort(m, k, sizeof *m, dcmp); double e = m[k / 2] > 1000.0 / lim ? m[k / 2] : 1000.0 / lim;
-          drop = discard; for (unsigned i = 0; i < k; i++) drop += v[i] > e * 1.5; } }
-      int64_t foot = plat_footprint_bytes(); double fp = foot >= 0 ? foot / 1048576.0 : -1;
-      double br = dm_brightness_now();   // footprint / brightness are carried on the on-screen present row: does not depend on the tick-entry observation gate (camp runs have it too)
-      if (k) { qsort(v, k, sizeof *v, dcmp); LOG("[nvn] on-screen up to frame %llu: %u frames, dropped %u (discarded %u), p99 %.2f ms; footprint %.0f MiB; brightness %.2f; thermal %d", frame, k + discard, drop, discard, v[(k * 99) / 100 < k ? (k * 99) / 100 : k - 1], fp, br, dm_thermal_now()); }
-      vka_panel_line(frame, g_pres_iv, n, g_pace_nominal, g_pace_tick);   // the panel's period, the pacer's source, on-screen intervals in refreshes
-      g_presn = 0; }
-    { static uint64_t pc, pd, pf; uint64_t cc = atomic_load(&g_cum_sub_cpu_ns), ps_, dr_; gpb_stats(&ps_, &dr_);   // translation layer
-      if (pf && frame > pf && dr_ > pd) LOG("[nvn] translation up to frame %llu: submit per frame CPU %.3f ms, %.0f draws per frame", frame,
-          (cc - pc) / 1e6 / (double)(frame - pf), (double)(dr_ - pd) / (double)(frame - pf));
-      pc = cc; pd = dr_; pf = frame; }
+    int64_t foot = plat_footprint_bytes();
+    PnNvnFrameHost h = {.target = gpb_fps_target(), .limit = &nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0, .memory = foot >= 0 ? foot / 1048576.0 : -1, .brightness = dm_brightness_now(), .thermal = dm_thermal_now()};
+    double times[300]; unsigned n = pn_nvn_fs_shown(frame, &h, times);
+    vka_panel_line(frame, times, n, g_pace_nominal, g_pace_tick);   // the panel's period, the pacer's source, on-screen intervals in refreshes
+    uint64_t ps, dr; gpb_stats(&ps, &dr); pn_nvn_fs_submits(frame, atomic_load(&g_cum_sub_cpu_ns), dr);
     // the edge-skip and miss counters: the Vulkan replay keeps none, read as 0
     uint64_t up, re, es = 0, fa, pr, miss = 0; gpb_pkg_stats(&up, &re); nvn_dirty_stats(&fa, &pr);
     unsigned cpu_tex = gpb_cpu_tex_count();   // (read before LOG: its arguments are read with stderr's lock held, and this takes the replay's texture lock)
     uint64_t mpf; int mpe; nvn_dirty_mp_fail(&mpf, &mpe);
     LOG("[nvn] packaged textures: first uploads %llu, re-uploads on pool content change %llu, writes beside a texture only (not re-uploaded) %llu; write-protection faults %llu, pages unprotected before host writes %llu; missed %llu (cumulative); CPU-written textures alive %u; mprotect failures %llu (last errno %d)", up, re, es, fa, pr, miss, cpu_tex, (unsigned long long)mpf, mpe);
     vka_tex_follow_line(frame);   // (texture follow, while on or a profile key is)
-    memset(g_tn, 0, sizeof g_tn);
 }
-// DM_SLOWFRAME=1 (test switch, read over the log port on a real device): per-frame timings are first stored in a ring of the last 16 frames; dropped frames are judged 8 frames late (GPU / on-screen present times are back by then),
-// and only for dropped frames is one line "[slowframe]\t<frame number>\t@<name>=<value>..." written to the log, plus one denominator line every 300 frames. No per-frame file is written: the log tee fsyncs every line, and writing line by line would disturb the readings
-#define SRN 16
-static struct { uint64_t f; int n; const char *k[64]; double v[64]; } g_sr[SRN];
-static int g_slow = -1;
-static int slow_on(void) { if (g_slow < 0) g_slow = pn_env_get("DM_SLOWFRAME") != NULL; return g_slow; }
-static int frame_rec(void) { return g_tsv || slow_on(); }
-static void trow(uint64_t f, const char *name, double v) {
-    if (g_tsv) fprintf(g_tsv, "%llu\t%s\t%.3f\n", f, name, v);
-    if (slow_on()) { __typeof__(g_sr[0]) *r = &g_sr[f % SRN]; if (r->f != f) { r->f = f; r->n = 0; } if (r->n < 64) { r->k[r->n] = name; r->v[r->n++] = v; } }
-}
-static double srow(uint64_t f, const char *name, double dflt) {
-    __typeof__(g_sr[0]) *r = &g_sr[f % SRN];
-    if (r->f == f) for (int i = 0; i < r->n; i++) if (!strcmp(r->k[i], name)) return r->v[i];
-    return dflt;
-}
-// Dropped-frame definition: on-screen present interval > the frame's hold (pres_expect_ms: 16.7 ms at 60 fps, 33.3 ms at 30 or with the frame step at 2 vsyncs) ×1.5 or −1; without a window (no on-screen present time) fall back to the present call interval
-static void slow_emit(uint64_t f) {
-    static uint64_t judged, slow;
-    double pm = srow(f, "@presented_ms", 0), fr = srow(f, "@frame_ms", 0), lim = (g_pres_exp_last > 0 ? g_pres_exp_last : 1000.0 / gpb_fps_target()) * 1.5;   // called right after that frame's interval was recorded
-    int has = gpb_has_window(), bad = has ? (pm > lim || pm < 0) : fr > lim;
-    if (has ? pm != 0 : fr != 0) judged++;
-    if (bad) {
-        slow++;
-        char b[4096]; size_t o = snprintf(b, sizeof b, "[slowframe]\t%llu", f);
-        __typeof__(g_sr[0]) *r = &g_sr[f % SRN];
-        for (int i = 0; i < r->n && o < sizeof b - 64; i++) o += snprintf(b + o, sizeof b - o, "\t%s=%.3f", r->k[i], r->v[i]);
-        double m = 0; for (uint64_t p = f >= 3 ? f - 3 : 0; p < f; p++) { double x = srow(p, "@frame_ms", 0); if (x > m) m = x; }
-        snprintf(b + o, sizeof b - o, "\t@prev3_max_frame_ms=%.3f", m);
-        fprintf(stderr, "%s\n", b);
-    }
-    if (f % 300 == 0) fprintf(stderr, "[slowframe]\t#\tup to frame %llu\tjudged=%llu\tslow=%llu\tcriterion=%s\n", f, judged, slow, has ? "on-screen interval" : "present call interval (no window)");
+static void trow(uint64_t f, const char *name, double v) {   // a row of DM_NVN_TSV and DM_SLOWFRAME; name: a string constant
+    static int slow = -1; if (slow < 0) pn_nvn_fs_setup(slow = pn_env_get("DM_SLOWFRAME") != NULL);
+    pn_nvn_fs_row(f, name, v);
 }
 // Declaration for the time-constraint (real-time) thread: period = present period (Android: the period of the ADPF session the thread joins).
 // DM_RT=0 leaves the acquire thread on the standard policy (its QoS only), for power A/B: the real-time declaration is how the performance controller learns the frame deadline, and it may hold the clock up for it
@@ -544,8 +450,8 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
         gpb_set_present_origin_lower_left(o->origin_ll);   // the window's own origin (nvnWindowInitialize)
         o->ticket[idx] = gpb_present(t, present_period(o) / 1e9, crop);
         o->pfence[idx] = gpb_last_fence();
-        g_pres_tk[o->presents % 16] = o->ticket[idx];   // this present's ticket, for the on-screen statistics (below)
-    } else g_pres_tk[o->presents % 16] = 0;
+        g_pres_tk = o->ticket[idx];
+    } else g_pres_tk = 0;
     gfx_leave();
     atomic_fetch_add(&g_nvn_ns, now_ns() - t0);
     uint64_t f = g_frame, ps, dr; gpb_stats(&ps, &dr);
@@ -567,98 +473,38 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
         }
     }
     if (nvn_real[0] || nvn_real[1]) {   // DM_NVN_PROF: record phase = time of all implemented functions except submit; submit phase = QueueSubmitCommands
-        static unsigned isub = ~0u; static plat_timebase_t tb; if (!tb.denom) plat_timebase(&tb);
-        if (isub == ~0u) for (isub = 0; isub < NVN_NFUNC && strcmp(nvn_names[isub], "nvnQueueSubmitCommands"); isub++) {}
-        uint64_t rec = 0, sub = 0;
-        static uint64_t acc[NVN_NFUNC];
-        for (unsigned i = 0; i < NVN_NFUNC; i++) { uint64_t t = atomic_exchange(&nvn_prof_ticks[i], 0); acc[i] += t; if (i == isub) sub = t; else rec += t; }
-        if ((g_frame + 1) % TWIN == 0) {   // every 300 frames list the 5 most time-consuming functions
-            char line[1024]; size_t o = 0;
-            for (int k = 0; k < 5; k++) { unsigned best = 0; for (unsigned i = 1; i < NVN_NFUNC; i++) if (acc[i] > acc[best]) best = i;
-                if (!acc[best]) break; o += snprintf(line + o, sizeof line - o, " %s %.2f ms;", nvn_names[best] + 3, acc[best] * tb.numer / tb.denom / 1e6); acc[best] = 0; }
-            LOG("[nvn] translation layer top 5 by time (sum over the last 300 frames):%s", line); memset(acc, 0, sizeof acc);
-        }
-        trow(g_frame, "@rec_ms", rec * tb.numer / tb.denom / 1e6); trow(g_frame, "@submit_ms", sub * tb.numer / tb.denom / 1e6);
-        tpush(4, rec * tb.numer / tb.denom / 1e6); tpush(5, sub * tb.numer / tb.denom / 1e6);
+        static plat_timebase_t tb; if (!tb.denom) plat_timebase(&tb);
+        pn_nvn_fs_prof(g_frame, (uint64_t *)nvn_prof_ticks, nvn_names, NVN_NFUNC, (double)tb.numer / tb.denom);
     }
     if (prev_in) {
-        double fr = (t0 - prev_in) / 1e6, wk = (t0 - prev_out) / 1e6, nv = atomic_exchange(&g_nvn_ns, 0) / 1e6;
-        tpush(0, fr); tpush(1, wk); tpush(2, nv);
-        double sync_ms = atomic_exchange(&g_sync_ns, 0) / 1e6;
-        trow(f, "@frame_ms", fr); trow(f, "@work_ms", wk); trow(f, "@nvn_ms", nv); trow(f, "@sync_ms", sync_ms); trow(f, "@itv", (double)present_itv(o));
-        // Slow-frame attribution (taken only when DM_NVN_TSV is on): this frame's present-thread CPU time (−1 if the thread changed), CPU of all threads in the process, acquire wait accumulated per frame, present call time (same base as the GPU / on-screen present times: ms since process start)
-        trow(f, "@wait_ms", g_acq_wait_ns / 1e6); trow(f, "@pq_wait_ms", g_pq_wait_ns / 1e6);
-        if (frame_rec()) {
-            static pthread_t pth; static uint64_t pcpu, pproc;
-            uint64_t c = plat_clock_ns(CLOCK_THREAD_CPUTIME_ID); pthread_t th = pthread_self();
-            trow(f, "@cpu_ms", pcpu && pthread_equal(th, pth) ? (c - pcpu) / 1e6 : -1); pth = th; pcpu = c;
-            struct rusage ru; getrusage(RUSAGE_SELF, &ru);
-            uint64_t pc = (uint64_t)(ru.ru_utime.tv_sec + ru.ru_stime.tv_sec) * 1000000000ull + (uint64_t)(ru.ru_utime.tv_usec + ru.ru_stime.tv_usec) * 1000ull;
-            if (pproc) trow(f, "@proc_cpu_ms", (pc - pproc) / 1e6); pproc = pc;
-            trow(f, "@call_ms", (t0 - g_t0_ns) / 1e6);
-        }
-        trow(f, "@passes", (double)(ps - prev_pass)); trow(f, "@draws", (double)(dr - prev_draw));
-        static uint64_t pfa, pre_; uint64_t fa_, pr_, up_, re_; nvn_dirty_stats(&fa_, &pr_); gpb_pkg_stats(&up_, &re_);
-        trow(f, "@faults", (double)(fa_ - pfa)); trow(f, "@reuploads", (double)(re_ - pre_)); pfa = fa_; pre_ = re_;
-        static uint64_t pmc, pmp, pmn; uint64_t mc_, mpg_, mn_; nvn_dirty_mp_stats(&mc_, &mpg_, &mn_);
-        { static uint64_t ptf[NVN_TF_N]; uint64_t tf[NVN_TF_N]; nvn_tex_follow_counts(tf);   // texture follow: first uses tracked by the rule, flush marks, re-uploads, re-uploads declined after a GPU write
-          trow(f, "@tf_first", (double)(tf[1] - ptf[1])); trow(f, "@tf_flush", (double)(tf[4] + tf[5] - ptf[4] - ptf[5])); trow(f, "@tf_reup", (double)(tf[7] - ptf[7])); trow(f, "@tf_skip", (double)(tf[8] - ptf[8]));
-          memcpy(ptf, tf, sizeof ptf); }
-        trow(f, "@mprotect_calls", (double)(mc_ - pmc)); trow(f, "@mprotect_pages", (double)(mpg_ - pmp)); trow(f, "@mprotect_ms", (mn_ - pmn) / 1e6); pmc = mc_; pmp = mpg_; pmn = mn_;
-        double up_ms = gpb_upload_ns_take() / 1e6; trow(f, "@upload_ms", up_ms);
-        // Accounting: number of synchronous creations on the submit thread this frame + a timestamp on the same clock as UIMSG (offline, frames are split into front end / loading / in-run by the loading screen intervals)
-        static uint64_t plib, ppso; uint64_t lib_, pso_; gpb_create_stats(&lib_, &pso_);
-        trow(f, "@lib_new", (double)(lib_ - plib)); trow(f, "@pso_new", (double)(pso_ - ppso));
-        {   // long-frame log: this frame's items are first recorded into the ring; whether to print is decided 8 frames later, once the GPU time has arrived (see below)
-            static uint64_t plns, ppns, pup, prup, pub, phy; uint64_t lns, pns, up, rup, ub, hy, hm_, hn_; gpb_create_ns(&lns, &pns); gpb_pkg_stats(&up, &rup); ub = gpb_upload_bytes(); gpb_hybrid_stats(&hy, &hm_, &hn_);
-            lf_rec *r = &g_lf[f % LFN]; r->f = f; r->fr = fr; r->nv = nv; r->t_s = (now_ns() - g_t0_ns) / 1e9; r->pso = (unsigned)(pso_ - ppso); r->lib = (unsigned)(lib_ - plib);
-            r->make_ms = ((lns - plns) + (pns - ppns)) / 1e6; r->up = (unsigned)(up - pup); r->rup = (unsigned)(rup - prup); r->up_mb = (ub - pub) / 1048576.0; r->up_ms = up_ms;
-            r->hy = (unsigned)(hy - phy); plns = lns; ppns = pns; pup = up; prup = rup; pub = ub; phy = hy;
-            {   // lf_attr: deltas since the last frame (this thread presents every frame; its CPU clock is per thread, so a change of thread reads -1)
-                static pthread_t ath; static uint64_t acpu, aproc, amaj, amin, afo, afr, afb, afa; static int ainit;
-                uint64_t c = plat_clock_ns(CLOCK_THREAD_CPUTIME_ID); pthread_t th = pthread_self();
-                struct rusage ru; getrusage(RUSAGE_SELF, &ru);
-                uint64_t pc = (uint64_t)(ru.ru_utime.tv_sec + ru.ru_stime.tv_sec) * 1000000000ull + (uint64_t)(ru.ru_utime.tv_usec + ru.ru_stime.tv_usec) * 1000ull;
-                uint64_t fo = 0, frd = 0, fb = 0; dm_fs_time(&fo, &frd, &fb);
-                uint64_t fa = 0, fp = 0; nvn_dirty_stats(&fa, &fp);
-                char be[700]; gpb_frame_extra(f, be, sizeof be);   // 520 -> 640 (vka_perf.c adds the pipelines fields) -> 700 (and the waits for give-backs)
-                // This thread's guest waits (hle_thread.c): a long frame whose thread neither ran nor waited on the GPU or the acquire stood here, waiting for another game thread
-                uint64_t gw = 0, gmax = 0, gsl = 0, gnat = 0; char gwhat[96] = "", gx[200] = "";
-                if (dm_guest_wait_take(&gw, &gmax, &gsl, &gnat, gwhat, sizeof gwhat))
-                    snprintf(gx, sizeof gx, "; guest waits %.1f (longest %.1f%s%s), sleeps %.1f, service waits %.1f", gw / 1e6, gmax / 1e6, gwhat[0] ? ": " : "", gwhat, gsl / 1e6, gnat / 1e6);
-                if (ainit) snprintf(r->ex, sizeof r->ex, "; waits: GPU fences %.1f, acquire %.1f; this thread's CPU %.1f, process CPU %.1f; page faults %llu major / %llu minor; files: read %.1f MB %.1f ms, opens %.1f ms; write faults %llu%s%s%s",
-                                    sync_ms, (g_acq_wait_ns + g_pq_wait_ns) / 1e6, pthread_equal(th, ath) ? (c - acpu) / 1e6 : -1.0, (pc - aproc) / 1e6,
-                                    (unsigned long long)((uint64_t)ru.ru_majflt - amaj), (unsigned long long)((uint64_t)ru.ru_minflt - amin), (fb - afb) / 1048576.0, (frd - afr) / 1e6, (fo - afo) / 1e6,
-                                    (unsigned long long)(fa - afa), gx, be[0] ? "; " : "", be);
-                else r->ex[0] = 0;
-                ath = th; acpu = c; aproc = pc; amaj = (uint64_t)ru.ru_majflt; amin = (uint64_t)ru.ru_minflt; afo = fo; afr = frd; afb = fb; afa = fa; ainit = 1;
-            }
-        }
-        plib = lib_; ppso = pso_;
-        trow(f, "@t_s", (now_ns() - g_t0_ns) / 1e9);
-        trow(f, "@drawable_ms", gpb_drawable_ns_take() / 1e6);
-        trow(f, "@sub_wall_ms", atomic_exchange(&g_sub_wall_ns, 0) / 1e6); trow(f, "@sub_cpu_ms", atomic_exchange(&g_sub_cpu_ns, 0) / 1e6);
+        struct rusage ru; getrusage(RUSAGE_SELF, &ru);
+        PnNvnFrame n = {.frame = f, .called = t0 - g_t0_ns, .took = t0 - prev_in, .worked = t0 - prev_out, .interval = present_itv(o), .passes = ps - prev_pass, .draws = dr - prev_draw,
+            .submit = atomic_exchange(&g_nvn_ns, 0), .sync = atomic_exchange(&g_sync_ns, 0), .acquire = g_acq_wait_ns, .queue = g_pq_wait_ns,
+            .submit_wall = atomic_exchange(&g_sub_wall_ns, 0), .submit_cpu = atomic_exchange(&g_sub_cpu_ns, 0), .upload = gpb_upload_ns_take(), .drawable = gpb_drawable_ns_take(),
+            .thread = (uint64_t)pthread_self(), .thread_cpu = plat_clock_ns(CLOCK_THREAD_CPUTIME_ID),
+            .process_cpu = (uint64_t)(ru.ru_utime.tv_sec + ru.ru_stime.tv_sec) * 1000000000ull + (uint64_t)(ru.ru_utime.tv_usec + ru.ru_stime.tv_usec) * 1000ull,
+            .major_faults = (uint64_t)ru.ru_majflt, .minor_faults = (uint64_t)ru.ru_minflt, .upload_bytes = gpb_upload_bytes()};
+        uint64_t none; nvn_dirty_stats(&n.write_faults, &none); nvn_dirty_mp_stats(&n.protects, &n.protected_pages, &n.protect_time);
+        gpb_pkg_stats(&n.uploads, &n.reuploads); gpb_create_stats(&n.libraries, &n.pipelines); gpb_create_ns(&n.library_time, &n.pipeline_time); gpb_hybrid_stats(&n.hybrid, &none, &none);
+        nvn_tex_follow_counts(n.follow); dm_fs_time(&n.open_time, &n.read_time, &n.read_bytes);
+        char what[96] = "", replay[700]; gpb_frame_extra(f, replay, sizeof replay); n.replay = replay;
+        if (dm_guest_wait_take(&n.waits, &n.longest_wait, &n.sleeps, &n.services, what, sizeof what)) n.waited_for = what;
+        n.now = now_ns() - g_t0_ns;
+        pn_nvn_fs_frame(&n);
     } else atomic_store(&g_nvn_ns, 0);
     g_acq_wait_ns = g_pq_wait_ns = 0;
-    if (f >= 8) { double g = gpb_gpu_ms(f - 8); if (g >= 0) { tpush(3, g); trow(f - 8, "@gpu_ms", g); }   // GPU time is taken 8 frames late (already completed)
-        { lf_rec *r = &g_lf[(f - 8) % LFN];   // long-frame log (on by default, DM_LONGFRAME=0 turns it off): a line is printed only when the whole frame > 20 ms or GPU > 16.7 ms, and it is clearly above recent conditions
-          static int on = -1; if (on < 0) { const char *e = pn_env_get("DM_LONGFRAME"); on = !(e && !strcmp(e, "0")); }
-          // "Long" is relative to recent conditions: when running steadily at 30 fps (menus / windowless host) or under sustained overload, every frame is > 20 ms; those are not long frames and must not flood the log - a frame has to be 40% above the sliding mean of the last 16 frames to count
-          static double ef = 16.7, eg = 8; int lf = r->fr > 20.0 && r->fr > 1.4 * ef, lg = g > 16.7 && g > 1.3 * eg;
-          if (r->f == f - 8) { ef += ((r->fr < 3 * ef ? r->fr : 3 * ef) - ef) / 16; eg += ((g < 3 * eg ? g : 3 * eg) - eg) / 16; }
-          if (on && r->f == f - 8 && f - 8 > 0 && (lf || lg)) { char b[1700], gx[360]; gpb_gpu_extra(f - 8, gx, sizeof gx);
-              snprintf(b, sizeof b, "frame %llu (%.2f s) whole frame %.1f ms, submit+present %.1f ms, GPU %.1f ms%s; new pipelines %u + shader libraries %u, %.1f ms in all; texture uploads %u first + %u re-uploads, %.1f MB / %.1f ms; draws with a hybrid pipeline %u%s",
-                       (unsigned long long)r->f, r->t_s, r->fr, r->nv, g, gx, r->pso, r->lib, r->make_ms, r->up, r->rup, r->up_mb, r->up_ms, r->hy, r->ex);
-              // Visibility: during the time a long frame "comes out late", what stays on screen is the previous frame; if the previous frame was a loading screen (or this frame itself is one), all the player sees is the loading screen staying a bit longer, with no motion interrupted
-              dm_longframe_note(b); } } }
+    if (f >= 8) {   // GPU time is taken 8 frames late (already completed)
+        static int on = -1; if (on < 0) { const char *e = pn_env_get("DM_LONGFRAME"); on = !(e && !strcmp(e, "0")); }
+        pn_nvn_fs_gpu(f - 8, gpb_gpu_ms(f - 8), gpb_gpu_extra, on ? dm_longframe_note : NULL);
+    }
     prev_in = t0; prev_pass = ps; prev_draw = dr;
     dump_frame();
     { void dm_vi_frame_queued(uint64_t); dm_vi_frame_queued(g_frame); }   // the layer's frame history (hle_vi.c), numbered as GetLatestFrameNumber
-    if (g_frame % TWIN == 0) tsummary(g_frame);
+    if (pn_nvn_fs_due(g_frame)) tsummary(g_frame);
     gpb_set_frame(g_frame);
     // Real-device semantics: present only enqueues and returns immediately; this frame's display time is scheduled by the pacer, and the texture can be acquired again only at "display time + one period" (blocking in AcquireTexture)
     uint64_t period = present_period(o), now = dm_detclock_enabled() ? guest_ns() : now_ns();
-    g_hold_ring[o->presents % 16] = (uint8_t)present_itv(o);
+    pn_nvn_fs_present(o->presents, present_itv(o), g_pres_tk);
     // DM_VK_PACE_PANEL: the slots are whole refreshes of the panel as measured, not sixtieths of a second on the host's clock (an AYN Thor's panel runs at
     // 59.83 Hz: the game outran it and waited about 24 ms in an acquire every few seconds). Only when the game may go on changes: the period it is told stays
     g_pace_nominal = period; if (!dm_detclock_enabled()) period = vka_panel_tick(period); g_pace_tick = period;
@@ -667,16 +513,11 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
     o->pace = pace.beat;
     if (idx >= 0 && idx < 4) o->avail[idx] = period ? slot + period : 0;
     static uint64_t prev_slot; if (prev_slot && period) trow(f, "@display_ms", (slot - prev_slot) / 1e6); prev_slot = slot;   // display interval between two adjacent frames on screen (this is the one to look at for dropped frames)
-    // Actual presentation interval (windowed mode): taken 8 presents late (the presented callback has arrived by then), as the difference between the n-th and the (n−1)-th; −1 = discarded
-    // the two times are asked for by the presents' tickets (g_pres_tk), not by the window's count of presents. The graphics layer keeps a present's time under
-    // its ticket, which counts for the whole run, and the count starts again at 1 when the game makes its window again (Final Fantasy Resonance when the operation
-    // mode changes, AYN Thor 2026-11-15): from then on every frame read as "no reading", the on-screen line stopped and the panel line said "no timing 300"
-    if (o->presents > 9) { uint64_t n = o->presents - 8; double a_ = gpb_presented_time(g_pres_tk[n % 16]), b_ = gpb_presented_time(g_pres_tk[(n - 1) % 16]);
-        if (a_ < 0) trow(f - 8, "@presented_ms", -1); else if (a_ > 0 && b_ > 0) trow(f - 8, "@presented_ms", (a_ - b_) * 1e3);
-        g_pres_exp[g_presn % TWIN] = g_pres_exp_last = pres_expect_ms(n);
-        g_pres_iv[g_presn++ % TWIN] = a_ < 0 ? -1 : (a_ > 0 && b_ > 0 ? (a_ - b_) * 1e3 : 0);
-        if (a_ > 0) trow(f - 8, "@pres_at_ms", a_ * 1e3 - g_t0_ns / 1e6); }   // on-screen present time (ms since process start; presentedTime shares a time base with mach_absolute_time)
-    if (f >= 8 && slow_on()) slow_emit(f - 8);
+    if (o->presents > 9) {   // the times are taken 8 presents late (the presented callback has arrived by then)
+        uint64_t n = o->presents - 8; double at = gpb_presented_time(pn_nvn_fs_ticket(n)), before = gpb_presented_time(pn_nvn_fs_ticket(n - 1));
+        pn_nvn_fs_on_screen(f - 8, n, at, before, gpb_fps_target(), g_t0_ns / 1e6);
+    }
+    if (f >= 8) pn_nvn_fs_judge(f - 8, gpb_has_window(), gpb_fps_target());
     prev_out = now_ns();
 }
 

@@ -1,0 +1,8 @@
+kind	name	function	commit	fate	where	test	why
+function	dcmp			gone			replaced by f64::total_cmp
+function	frame_rec			moved	crates/rt-nvn/src/frame_stats.rs::frame	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	pres_expect_ms			moved	crates/rt-nvn/src/frame_stats.rs::expected	crates/rt-nvn/src/frame_stats.rs::a_frame_should_stay_for_the_longer_hold_and_the_targets_period	
+function	slow_emit			moved	crates/rt-nvn/src/frame_stats.rs::slow	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	slow_on			moved	crates/rt-nvn/src/frame_stats.rs::pn_nvn_fs_setup	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	srow			moved	crates/rt-nvn/src/frame_stats.rs::kept_value	crates/rt-nvn/src/frame_stats.rs::a_slow_frames_rows_are_those_of_its_frame	
+function	tpush			gone			replaced by Vec::push in crates/rt-nvn/src/frame_stats.rs
