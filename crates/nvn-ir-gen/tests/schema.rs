@@ -24,7 +24,7 @@ fn written_files_match_the_schema() {
 fn layouts_follow_the_c_rules() {
     let ir = Ir::parse(&std::fs::read_to_string(root().join(SCHEMA_PATH)).unwrap()).unwrap();
     let p = |n: &str| ir.payloads.iter().find(|p| p.name == n).unwrap();
-    // known sizes the capture format pins (nvn_capture.c CAP_SIZE)
+    // known sizes the capture format pins (crates/rt-nvn/src/capture.rs, its layout text)
     for (n, sz) in [
         ("p_set_rt", 240),
         ("p_draw", 48),

@@ -1,0 +1,12 @@
+---- 1 200000 TSV
+142579 of 200000 records walked, 183293 fields, 69794 refused, 7952968 bytes of files
+sum 0984f02e3480b9af
+log: 0 lines, e3b0c44298fc1c14
+---- 2 200000 TSV
+142593 of 200000 records walked, 183388 fields, 69957 refused, 7140269 bytes of files
+sum 098fcaeac94fc070
+log: 0 lines, e3b0c44298fc1c14
+---- 3 40000 TSV
+28670 of 40000 records walked, 36096 fields, 13807 refused, 6851825 bytes of files
+sum a10aa1c16f29308b
+log: 0 lines, e3b0c44298fc1c14

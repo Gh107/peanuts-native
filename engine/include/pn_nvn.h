@@ -9,6 +9,11 @@
 #include "pn_nvn_objects.h"
 
 /**
+ * The file's format.
+ */
+#define PN_NVN_CAP_VERSION 1
+
+/**
  * A grant made while another room is still open takes its room in another lane, so both can give their tails back (Odyssey
  * grants for a second display list before the first one ends, on the same thread, for about a third of its lists). With
  * every lane's room open, the lane granted longest ago is used again: its open room is kept whole.
@@ -105,6 +110,63 @@ typedef enum PnNvnShpUse {
      */
     PnNvnShpUse_Data,
 } PnNvnShpUse;
+
+/**
+ * What a pointer in a record points to. Its place in the file: `0xC0 + kind` in the top byte, the index below.
+ */
+typedef enum PnNvnCapKind {
+    PnNvnCapKind_Texture = 1,
+    /**
+     * A copy of a texture object inside the record; the index is its offset in the payload.
+     */
+    PnNvnCapKind_TextureInRecord,
+    PnNvnCapKind_Program,
+    PnNvnCapKind_DescPool,
+    PnNvnCapKind_Sync,
+    /**
+     * A command segment.
+     */
+    PnNvnCapKind_Segment,
+    PnNvnCapKind_MemoryPool,
+} PnNvnCapKind;
+
+/**
+ * What is done with each field; 0 fails the walk.
+ */
+typedef struct PnNvnCapOps {
+    /**
+     * An address. `len`: the bytes the record uses there, 0 when not known; `writable`: the replay writes there.
+     */
+    int (*addr)(void *ctx, uint64_t *field, uint64_t len, int writable);
+    /**
+     * A pointer to an object of `kind`. `payload` and `size`: the record's, for copies inside it.
+     */
+    int (*obj)(void *ctx, int kind, uint64_t *field, uint8_t *payload, uint32_t size);
+} PnNvnCapOps;
+
+/**
+ * A capture's file. All zero: none.
+ */
+typedef struct PnNvnCapWriter {
+    void *file;
+    /**
+     * The bytes of its chunks, without their headers.
+     */
+    uint64_t raw;
+    bool failed;
+} PnNvnCapWriter;
+
+/**
+ * Bytes that grow, for a chunk's content. All zero: empty.
+ */
+typedef struct PnNvnCapBuf {
+    uint8_t *p;
+    /**
+     * How many there are; the C side may set it back.
+     */
+    size_t n;
+    size_t room;
+} PnNvnCapBuf;
 
 /**
  * One lane's chunk.
@@ -292,6 +354,24 @@ typedef struct PnNvnShpRange {
     uint64_t size;
 } PnNvnShpRange;
 
+/**
+ * A chunk's header. The host writes all of them as they are; `codec` is 0 and `stored` is `raw`.
+ */
+typedef struct PnNvnCapChunk {
+    /**
+     * Four characters.
+     */
+    uint32_t tag;
+    uint32_t codec;
+    uint64_t raw;
+    uint64_t stored;
+    /**
+     * 0: the state at the frame's first submission; k: what changed before the k-th, and its commands.
+     */
+    uint32_t submit;
+    uint32_t pad;
+} PnNvnCapChunk;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -300,6 +380,93 @@ extern "C" {
  * The live shader-code pools of the table. The recorder asks for a use only while it is not 0.
  */
 extern int32_t pn_nvn_shp_live;
+
+/**
+ * Visits every address and pointer in a record's payload of `size` bytes with its header. 0: an op the walk does not know, a
+ * record too short for its fields, or a field that `ops` refused.
+ *
+ * # Safety
+ * `payload` must have `size - 8` bytes, `ops` must point to the functions, which get `ctx`.
+ */
+int pn_nvn_cap_record(uint32_t op,
+                      uint8_t *payload,
+                      uint32_t size,
+                      const struct PnNvnCapOps *ops,
+                      void *ctx);
+
+/**
+ * Visits the storage's address and the pool's pointer of a texture object.
+ *
+ * # Safety
+ * `t` must point to one, `ops` as for [`pn_nvn_cap_record`].
+ */
+int pn_nvn_cap_texture(PnNvnTexture *t, const struct PnNvnCapOps *ops, void *ctx);
+
+/**
+ * The layout of all the walk knows, as text: a capture holds it, and a replayer built for another one refuses the capture. The
+ * objects without a type here have their sizes checked in `nvn_capture.h`.
+ */
+const char *pn_nvn_cap_layout(void);
+
+/**
+ * Starts the file at `path`. False: it cannot be written, and `errno` says why.
+ *
+ * # Safety
+ * `w` must be writable, `path` a C string.
+ */
+bool pn_nvn_cap_open(struct PnNvnCapWriter *w, const char *path);
+
+/**
+ * Starts a chunk of `n` bytes, which follow with [`pn_nvn_cap_bytes`].
+ *
+ * # Safety
+ * `w` must be from [`pn_nvn_cap_open`], or all zero.
+ */
+void pn_nvn_cap_begin(struct PnNvnCapWriter *w, uint32_t tag, uint32_t submit, uint64_t n);
+
+/**
+ * Bytes of the chunk begun last.
+ *
+ * # Safety
+ * As for [`pn_nvn_cap_begin`]; `data` must have `n` bytes (null: none).
+ */
+void pn_nvn_cap_bytes(struct PnNvnCapWriter *w, const void *data, size_t n);
+
+/**
+ * A whole chunk.
+ *
+ * # Safety
+ * As for [`pn_nvn_cap_bytes`].
+ */
+void pn_nvn_cap_put(struct PnNvnCapWriter *w,
+                    uint32_t tag,
+                    uint32_t submit,
+                    const void *data,
+                    size_t n);
+
+/**
+ * Ends the file. False: there is none, or not all of it was written.
+ *
+ * # Safety
+ * As for [`pn_nvn_cap_begin`].
+ */
+bool pn_nvn_cap_close(struct PnNvnCapWriter *w);
+
+/**
+ * Adds `n` bytes.
+ *
+ * # Safety
+ * `b` must be all zero or from here, `data` must have `n` bytes.
+ */
+void pn_nvn_cap_buf_put(struct PnNvnCapBuf *b, const void *data, size_t n);
+
+/**
+ * Empties it, with its memory.
+ *
+ * # Safety
+ * `b` must be all zero or from here.
+ */
+void pn_nvn_cap_buf_free(struct PnNvnCapBuf *b);
 
 /**
  * `nvnCommandBufferAddCommandMemory`. `log_calls` is `DM_NVN_CBLOG`. `false`: the host has lent all it may.

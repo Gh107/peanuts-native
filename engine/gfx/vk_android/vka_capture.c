@@ -574,20 +574,18 @@ static void cap_pools(uint32_t submit) {
 // A region's bytes go straight from guest memory to the file, after their hashes are taken: a write after the hash shows as a change at the next submit (no copy of up to
 // a whole pool in memory, which a phone running the game cannot spare)
 static void cap_put_region(uint32_t submit, const cap_regn *hh) {
-    cap_chunk c = {CAP_REGN, CAP_RAW, sizeof *hh + hh->size, sizeof *hh + hh->size, submit, 0};
-    if (fwrite(&c, sizeof c, 1, g_cap_w.f) != 1 || fwrite(hh, sizeof *hh, 1, g_cap_w.f) != 1) g_cap_w.err = 1;
-    else if (!vka_shadow_on()) {
-        if (fwrite((const void *)(uintptr_t)hh->old_lo, 1, (size_t)hh->size, g_cap_w.f) != hh->size) g_cap_w.err = 1;
-    } else {
+    cap_begin(&g_cap_w, CAP_REGN, submit, sizeof *hh + hh->size);
+    cap_bytes(&g_cap_w, hh, sizeof *hh);
+    if (!vka_shadow_on()) cap_bytes(&g_cap_w, (const void *)(uintptr_t)hh->old_lo, (size_t)hh->size);
+    else {
         uintptr_t addr = (uintptr_t)hh->old_lo;
         for (size_t rem = (size_t)hh->size; rem; ) {
             size_t step = (size_t)MIN(rem, 4096u - (addr & 4095u));
-            if (fwrite(cap_block_ptr(addr, step), 1, step, g_cap_w.f) != step) { g_cap_w.err = 1; break; }
+            cap_bytes(&g_cap_w, cap_block_ptr(addr, step), step);
             addr += step;
             rem -= step;
         }
     }
-    g_cap_w.raw += c.raw; g_cap_w.stored += c.stored + sizeof c;
 }
 static void cap_reg_write(uint32_t submit) {
     for (uint32_t i = 0; i < g_cap_nreg; i++) {
@@ -655,7 +653,6 @@ void nvn_cap_submit(int n, const uint64_t *h) {
     if (!g_cap_active) {
         mkdir_p(g_cap_path);
         if (!cap_open(&g_cap_w, g_cap_path)) { CRED("cannot write %s (errno %d): capture off", g_cap_path, errno); g_cap_done = 1; return; }
-        setvbuf(g_cap_w.f, NULL, _IOFBF, 8u << 20);
         g_cap_active = 1;
         CLOG("frame %d: capture starts (%.1f s into the run)", g_cap_frame, (t0 - g_t0_ns) / 1e9);
         cap_head();

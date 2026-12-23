@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	cap_buf_free			moved	crates/rt-nvn/src/capture.rs::pn_nvn_cap_buf_free	crates/rt-nvn/src/capture.rs::the_file_has_its_chunks_one_after_the_other	

@@ -1,5 +1,5 @@
 line	ref	note	disposition	proof	phase	function
-36	PEANUTS	PEANUTS(upstream-candidate): 58 with OP_PATCH_SIZE, 60 with OP_DISCARD and OP_TILED_CACHE	open			
-67	PEANUTS	PEANUTS(upstream-candidate): OP_PATCH_SIZE. OP_DRAW_TEX: a texture handle, read through the pools at replay	open			cap_rec_fields
+-	PEANUTS	PEANUTS(upstream-candidate): 58 with OP_PATCH_SIZE, 60 with OP_DISCARD and OP_TILED_CACHE	test	crates/rt-nvn/src/capture.rs::the_walk_names_every_pointer_of_the_schema		
+-	PEANUTS	PEANUTS(upstream-candidate): OP_PATCH_SIZE. OP_DRAW_TEX: a texture handle, read through the pools at replay	test	crates/rt-nvn/src/capture.rs::the_walk_names_every_pointer_of_the_schema		cap_rec_fields
 -	PEANUTS	PEANUTS(upstream-candidate)	obsolete	upstream #3464 removed bare marker comment		cap_layout
 -	PEANUTS	PEANUTS(upstream-candidate): 58 with OP_PATCH_SIZE	obsolete	Reworded or moved; the open row "PEANUTS(upstream-candidate): 58 with OP_PATCH_SIZE, 60 with..." (nvn_capture.c) carries it.		

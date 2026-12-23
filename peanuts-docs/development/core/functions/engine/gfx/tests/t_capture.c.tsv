@@ -1,0 +1,10 @@
+kind	name	function	commit	fate	where	test	why
+function	dec_addr			gone			replaced by crates/rt-nvn/src/capture.rs (its tests) and tests/test_nvn_old_c.py test_capture
+function	dec_obj			gone			replaced by crates/rt-nvn/src/capture.rs (its tests) and tests/test_nvn_old_c.py test_capture
+function	emit			gone			replaced by crates/rt-nvn/src/capture.rs (its tests) and tests/test_nvn_old_c.py test_capture
+function	enc_addr			gone			replaced by crates/rt-nvn/src/capture.rs (its tests) and tests/test_nvn_old_c.py test_capture
+function	enc_obj			gone			replaced by crates/rt-nvn/src/capture.rs (its tests) and tests/test_nvn_old_c.py test_capture
+function	main			gone			replaced by crates/rt-nvn/src/capture.rs (its tests) and tests/test_nvn_old_c.py test_capture
+function	mark_addr			gone			replaced by crates/rt-nvn/src/capture.rs (its tests) and tests/test_nvn_old_c.py test_capture
+function	mark_obj			gone			replaced by crates/rt-nvn/src/capture.rs (its tests) and tests/test_nvn_old_c.py test_capture
+function	walk			gone			replaced by crates/rt-nvn/src/capture.rs (its tests) and tests/test_nvn_old_c.py test_capture

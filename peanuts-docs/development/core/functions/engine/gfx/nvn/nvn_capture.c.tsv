@@ -1,0 +1,15 @@
+kind	name	function	commit	fate	where	test	why
+function	cap_buf_put			moved	crates/rt-nvn/src/capture.rs::pn_nvn_cap_buf_put	crates/rt-nvn/src/capture.rs::the_file_has_its_chunks_one_after_the_other	
+function	cap_close			moved	crates/rt-nvn/src/capture.rs::pn_nvn_cap_close	crates/rt-nvn/src/capture.rs::the_file_has_its_chunks_one_after_the_other	
+function	cap_layout			moved	crates/rt-nvn/src/capture.rs::pn_nvn_cap_layout	tests/test_nvn_old_c.py::NvnOldC.test_capture	
+function	cap_load			gone			dead: only t_capture.c read with it, vka_replay.c reads the file itself
+function	cap_next			gone			dead: only t_capture.c read with it, vka_replay.c reads the file itself
+function	cap_open			moved	crates/rt-nvn/src/capture.rs::pn_nvn_cap_open	crates/rt-nvn/src/capture.rs::the_file_has_its_chunks_one_after_the_other	
+function	cap_put			moved	crates/rt-nvn/src/capture.rs::pn_nvn_cap_put	crates/rt-nvn/src/capture.rs::the_file_has_its_chunks_one_after_the_other	
+function	cap_rec_fields			moved	crates/rt-nvn/src/capture.rs::pn_nvn_cap_record	crates/rt-nvn/src/capture.rs::the_walk_names_every_pointer_of_the_schema	
+function	cap_tex_fields			moved	crates/rt-nvn/src/capture.rs::pn_nvn_cap_texture	tests/test_nvn_old_c.py::NvnOldC.test_capture	
+function	cap_unload			gone			dead: only t_capture.c read with it, vka_replay.c reads the file itself
+function	compression_decode_buffer			gone			dead: it decoded nothing outside Apple
+function	compression_encode_buffer			gone			dead: it compressed nothing outside Apple
+function	i32_at			moved	crates/rt-nvn/src/capture.rs::i32	tests/test_nvn_old_c.py::NvnOldC.test_capture	
+function	u64_at			moved	crates/rt-nvn/src/capture.rs::u64	tests/test_nvn_old_c.py::NvnOldC.test_capture	

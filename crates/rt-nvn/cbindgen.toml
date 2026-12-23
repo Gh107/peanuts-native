@@ -12,3 +12,7 @@ usize_is_size_t = true
 
 [enum]
 prefix_with_name = true
+
+[export]
+# Types only the C side names.
+include = ["PnNvnCapKind", "PnNvnCapChunk"]

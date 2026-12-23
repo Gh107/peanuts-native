@@ -1,25 +1,24 @@
-// NVN frame capture and replay (DM_NVN_CAPTURE, engine/gfx/vk_android/vka_replay.c): the file format and the record relocation shared by the host's capture
-// (engine/gfx/vk_android/vka_capture.c), the replayer and the unit test (engine/gfx/tests/t_capture.c). Plain C: no GPU API here, so the test runs without a GPU.
+// NVN frame capture and replay (DM_NVN_CAPTURE): the file format and the record relocation shared by the host's capture (engine/gfx/vk_android/vka_capture.c) and the
+// replayer (vka_replay.c). The walk over the records and the file's writer: crates/rt-nvn/src/capture.rs
 //
 // A capture is one file: an 16-byte file header, then chunks {tag, codec, raw length, stored length, submit, bytes}. Submit 0 is the state at the first submit of the frame
 // (pools, objects, registries, texture contents); submit k > 0 carries what changed before the k-th submission and that submission's command segments.
 // Pointers in the captured records are not host addresses: an address into a memory pool is a region number and offset (CAP_ADDR), an object pointer is a kind and index
-// (CAP_OBJ). The replayer maps the regions at fresh addresses and rewrites the records back with the same field walk (cap_rec_fields).
+// (CAP_OBJ). The replayer maps the regions at fresh addresses and rewrites the records back with the same field walk (pn_nvn_cap_record).
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include "nvn_obj.h"
+#include "../../include/pn_nvn.h"
 
 #define CAP_MAGIC "NVNCAP\0\0"
-#define CAP_VERSION 1u
+#define CAP_VERSION PN_NVN_CAP_VERSION
 
 // Chunk tags (four characters, little-endian)
 #define CAP_TAG(a, b, c, d) ((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | (uint32_t)(d) << 24)
 enum {
     CAP_HEAD = CAP_TAG('H', 'E', 'A', 'D'),   // text: key \t value lines (chain, commit, title, build, frame, DM_* settings, format)
-    CAP_LAYT = CAP_TAG('L', 'A', 'Y', 'T'),   // text: the record layout fingerprint (cap_layout); a replayer built against another nvn_obj.h refuses the capture
+    CAP_LAYT = CAP_TAG('L', 'A', 'Y', 'T'),   // text: the record layout fingerprint (cap_layout); a replayer built with another one refuses the capture
     CAP_STAT = CAP_TAG('S', 'T', 'A', 'T'),   // text: replay-layer state set outside records (texture pool size, origin, depth mode)
     CAP_REGN = CAP_TAG('R', 'E', 'G', 'N'),   // one memory region: cap_regn + its bytes
     CAP_PADD = CAP_TAG('P', 'A', 'D', 'D'),   // the replay layer's pool list (gpb_pool_add calls): cap_padd[]
@@ -38,10 +37,10 @@ enum {
     CAP_PRES = CAP_TAG('P', 'R', 'E', 'S'),   // the present: cap_pres
     CAP_PHSH = CAP_TAG('P', 'H', 'S', 'H'),   // after the frame: every region's 4 KiB block hashes as the live run left them ({u32 region, u32 blocks, u64 hash[blocks]}...), for the replayer to compare
     CAP_LPIX = CAP_TAG('L', 'P', 'I', 'X'),   // the presented frame's pixels as the live run read them (level 0, rows packed, the format and size of cap_pres), for a pixel comparison; optional
-    CAP_END_ = CAP_TAG('E', 'N', 'D', ' '),
+    CAP_END_ = CAP_TAG('E', 'N', 'D', ' '),   // (written by cap_close)
 };
-enum { CAP_RAW = 0, CAP_LZFSE = 1 };
-typedef struct { uint32_t tag, codec; uint64_t raw, stored; uint32_t submit, pad; } cap_chunk;
+enum { CAP_RAW = 0, CAP_LZFSE = 1 };   // LZFSE: captures of the former Mac host
+typedef PnNvnCapChunk cap_chunk;
 
 // Field encodings. Host addresses stay below 2^48, so a set top byte marks an encoded value; anything else (0, an address outside every region) is left as it is
 #define CAP_ADDR_TAG 0xCAull
@@ -51,7 +50,10 @@ static inline uint64_t cap_addr(uint32_t region, uint64_t off) { return CAP_ADDR
 static inline int cap_is_addr(uint64_t v) { return v >> 56 == CAP_ADDR_TAG; }
 static inline uint32_t cap_addr_region(uint64_t v) { return (uint32_t)(v >> CAP_OFF_BITS) & ((1u << CAP_REGION_BITS) - 1); }
 static inline uint64_t cap_addr_off(uint64_t v) { return v & ((1ull << CAP_OFF_BITS) - 1); }
-enum { CAP_K_TEX = 1, CAP_K_TEXIN, CAP_K_PROG, CAP_K_DPOOL, CAP_K_SYNC, CAP_K_SEG, CAP_K_POOL, CAP_K_N };   // CAP_K_TEXIN: a tex_t snapshot inside the record (nvn_record.c tex_snap); index = byte offset from the payload
+enum { CAP_K_TEX = PnNvnCapKind_Texture, CAP_K_TEXIN, CAP_K_PROG, CAP_K_DPOOL, CAP_K_SYNC, CAP_K_SEG, CAP_K_POOL, CAP_K_N };   // the kinds of PnNvnCapKind, by their names here
+_Static_assert(CAP_K_TEXIN == PnNvnCapKind_TextureInRecord && CAP_K_SEG == PnNvnCapKind_Segment && CAP_K_POOL == PnNvnCapKind_MemoryPool, "the order of PnNvnCapKind");
+// What the layout text (pn_nvn_cap_layout) says of the types it does not know
+_Static_assert(sizeof(dpool_t) == 24 && sizeof(sync_t) == 16 && sizeof(samp_par) == 40 && sizeof(view_t) == 16 && BIND_TEX1_NOBASE == 0x100, "update pn_nvn_cap_layout");
 static inline uint64_t cap_obj(int kind, uint64_t index) { return (0xC0ull + (uint64_t)kind) << 56 | index; }
 static inline int cap_obj_kind(uint64_t v) { uint64_t t = v >> 56; return t > 0xC0 && t < 0xC0 + CAP_K_N ? (int)(t - 0xC0) : 0; }
 static inline uint64_t cap_obj_index(uint64_t v) { return v & ((1ull << 56) - 1); }
@@ -75,34 +77,19 @@ typedef struct { tex_t t; uint32_t pixfmt, type, width, height, depth, levels, s
 typedef struct { uint32_t level, slice, w, h, d, plane; uint64_t row, img, bytes; } cap_tsub;   // plane 0: color or depth, 1: stencil
 typedef struct { uint64_t tex; int32_t crop[4]; uint8_t sha256[32]; uint64_t bytes; uint32_t width, height, pixfmt, frame; double capture_ms; } cap_pres;   // tex: CAP_OBJ(CAP_K_TEX)
 
-// The field walk: every pointer or address a record's payload holds, for capture (encode) and replay (decode) alike.
-// addr: an address field; len is how many bytes the record uses there when known (0 = a buffer of unknown extent), writable: the replay writes there (events)
-// obj: an object pointer of the given kind (CAP_K_*), payload / size: the record's payload, for snapshots inside it
-typedef struct {
-    int (*addr)(void *ctx, uint64_t *field, uint64_t len, int writable);
-    int (*obj)(void *ctx, int kind, uint64_t *field, uint8_t *payload, uint32_t size);
-} cap_ops;
-// Walks one record (op, payload of size - 8 bytes); 0 = an op the walk does not know (the capture fails rather than write host pointers)
-int cap_rec_fields(uint32_t op, uint8_t *payload, uint32_t size, const cap_ops *ops, void *ctx);
-// The pointers inside a tex_t snapshot: mem (an address) and pool (a pool object)
-int cap_tex_fields(tex_t *t, const cap_ops *ops, void *ctx);
-// Layout fingerprint of every payload struct the walk knows (text): stored in the capture, compared by the replayer
-const char *cap_layout(void);
-
-// Writing: chunks, compressed with LZFSE when that makes them smaller
-typedef struct { FILE *f; uint64_t raw, stored; int err; } cap_writer;
-int cap_open(cap_writer *w, const char *path);
-void cap_put(cap_writer *w, uint32_t tag, uint32_t submit, const void *data, uint64_t n, int compress);
-int cap_close(cap_writer *w);
-// Reading: the whole file into memory, then chunk by chunk (data decompressed)
-typedef struct { uint8_t *buf; size_t n, pos; } cap_reader;
-int cap_load(cap_reader *r, const char *path);
-int cap_next(cap_reader *r, cap_chunk *c, uint8_t **data);   // 1 = a chunk (*data malloc'd, free it), 0 = end, -1 = corrupt
-void cap_unload(cap_reader *r);
-// A growable byte buffer for building chunk payloads
-typedef struct { uint8_t *p; size_t n, cap; } cap_buf;
-void cap_buf_put(cap_buf *b, const void *data, size_t n);
-static inline void cap_buf_free(cap_buf *b) { free(b->p); b->p = NULL; b->n = b->cap = 0; }
+typedef PnNvnCapOps cap_ops;
+#define cap_rec_fields pn_nvn_cap_record
+#define cap_tex_fields pn_nvn_cap_texture
+#define cap_layout pn_nvn_cap_layout
+typedef PnNvnCapWriter cap_writer;
+#define cap_open pn_nvn_cap_open
+#define cap_begin pn_nvn_cap_begin
+#define cap_bytes pn_nvn_cap_bytes
+#define cap_put(w, tag, submit, data, n, compress) pn_nvn_cap_put(w, tag, submit, data, n)
+#define cap_close pn_nvn_cap_close
+typedef PnNvnCapBuf cap_buf;
+#define cap_buf_put pn_nvn_cap_buf_put
+#define cap_buf_free pn_nvn_cap_buf_free
 
 // Host hooks (vka_capture.c): nvn_present.c calls them at each submit (under the submit lock, before the replay) and each present (before it is queued)
 void nvn_cap_submit(int n, const uint64_t *handles);

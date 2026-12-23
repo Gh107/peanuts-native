@@ -17,8 +17,7 @@
     "engine/gfx/nvn/dmsh_chain_vk.h": 6,
     "engine/gfx/nvn/include/nvn.h": 1757,
     "engine/gfx/nvn/ir/nvn_ir_gen.h": 293,
-    "engine/gfx/nvn/nvn_capture.c": 170,
-    "engine/gfx/nvn/nvn_capture.h": 110,
+    "engine/gfx/nvn/nvn_capture.h": 97,
     "engine/gfx/nvn/nvn_cmdmem.c": 130,
     "engine/gfx/nvn/nvn_count.h": 3,
     "engine/gfx/nvn/nvn_device.c": {
@@ -84,7 +83,6 @@
       "ceiling": 6,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/tests/t_capture.c": 183,
     "engine/gfx/tests/t_gfx_suspend.c": {
       "ceiling": 128,
       "exception": "upstream/dev intake ba5eb6f58a"

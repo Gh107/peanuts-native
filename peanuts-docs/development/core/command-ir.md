@@ -1,6 +1,6 @@
 # Command IR: Schema, Generator and Rust View
 
-Every NVN command-buffer call the host records becomes one record in guest command memory: an 8-byte header `{uint32 op; uint32 size}` (size includes the header, a multiple of 8) followed by the op's payload. `hle_nvn.c` writes the records, the Vulkan replay (`vka_exec.c exec()`) walks them per submission, the frame capture (`vka_capture.c`, `nvn_capture.c`) stores them with relocations, and `nxreplay` (`vka_replay.c`) replays them. Since schema version 1 the op numbers and payload layouts have one source; the capture walk (`nvn_capture.c`: `cap_rec_fields`, `cap_layout`) is still kept by hand beside it.
+Every NVN command-buffer call the host records becomes one record in guest command memory: an 8-byte header `{uint32 op; uint32 size}` (size includes the header, a multiple of 8) followed by the op's payload. `hle_nvn.c` writes the records, the Vulkan replay (`vka_exec.c exec()`) walks them per submission, the frame capture (`vka_capture.c`, `crates/rt-nvn/src/capture.rs`) stores them with relocations, and `nxreplay` (`vka_replay.c`) replays them. Since schema version 1 the op numbers and payload layouts have one source; the capture walk (`crates/rt-nvn/src/capture.rs`: `cap_rec_fields`, `cap_layout`) is still kept by hand beside it.
 
 ## The schema: `engine/gfx/nvn/ir/ops.toml`
 
@@ -16,7 +16,7 @@ Every NVN command-buffer call the host records becomes one record in guest comma
 
 - An op's `id` is never changed or reused; a new op goes at the end with the next id. The generator refuses ids out of order.
 - A change to an existing payload (a field added, moved or retyped) bumps `schema_version`. A new op alone does not (older captures stay valid, a new capture fails on an older replayer at the first unknown op).
-- A new op needs a consumer: a reader in the replay, the capture walk (`nvn_capture.c cap_rec_fields`, which refuses ops it does not know), and a test.
+- A new op needs a consumer: a reader in the replay, the capture walk (`crates/rt-nvn/src/capture.rs`, which refuses ops it does not know; its test fails for an op or a pointer field without a case).
 
 ### Record lengths (`record`)
 

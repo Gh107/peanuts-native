@@ -84,6 +84,10 @@ def dirty(read, new: bool) -> str:
     return re.sub(r'(?m)^(#include "\.\./\.\./.*|__attribute__\(\(weak\)\) int vka_dirty_chunk_skip.*)\n', '', read(f'{NVN}/nvn_dirty.c'))
 
 
+def capture(read, new: bool) -> str:
+    return '' if new else re.sub(r'(?m)^#include .*\n', '', read(f'{NVN}/nvn_capture.c'))
+
+
 def device_info(read, new: bool) -> str:
     return re.sub(r'(?m)^__attribute__\(\(weak\)\) int dm_.*\n', '', whole(read(f'{NVN}/nvn_device.c')))
 
@@ -106,6 +110,7 @@ SETS = {
                           '9 6000 DM_FPS_HOLD=off;DM_PRESENT_HZ=0;DM_LONGFRAME=0 0 1 1 -', '10 6000 DM_PRESENT_INTERVAL=display;DM_LONGFRAME=0 0 1 0 -']),
     'dirty': (dirty, ['1 200000 40 2048 0 DM_DIRTY_BLOCK_AT=1000000;DM_DIRTY_FAULT_RUN_KB=0', '2 200000 200 8192 0 DM_DIRTY_BLOCK_AT=300;DM_DIRTY_FAULT_RUN_KB=128', '3 200000 40 2048 60 DM_DIRTY_BLOCK_AT=20000',
                       '4 100000 12 512 200 DM_DIRTY_BLOCK_AT=0;DM_DIRTY_FAULT_RUN_KB=16', '5 60000 5000 60000 5 -', '6 100000 3 64 30 DM_DIRTY_BLOCK_KB=48;DM_DIRTY_FAULT_RUN_KB=8']),
+    'capture': (capture, ['1 200000 TSV', '2 200000 TSV', '3 40000 TSV']),
     'device_info': (device_info, ['']),
 }
 

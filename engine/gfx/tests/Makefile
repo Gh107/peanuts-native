@@ -17,11 +17,11 @@ $(GAME_H):
 	$(MAKE) -C ../../host game_profile GAME=$(GAME)
 # The run list: every t_*.c but those in NOT_RUN. `make run` builds them all (in parallel with -j), then runs them one after another, each through its check_ target: ./t_x by default,
 # with the environment its RUN_ENV gives it (check_t_x: RUN_ENV = ..., beside its build rule). A new test needs its source and its build rule; no list to add it to.
-# NOT_RUN: tests of code Android still builds (nvn_capture.c, the NVN layer's nvn_*.c) that ran on the Mac and have no Linux build rule yet:
-# t_capture needs Apple's LZFSE, t_nvn / t_gfx_suspend / t_thermal were linked with the removed Metal replay (nvn_mtl.m) for the gpb_* calls and have no rule
+# NOT_RUN: tests of code Android still builds (the NVN layer's nvn_*.c) that ran on the Mac and have no Linux build rule yet:
+# t_nvn / t_gfx_suspend / t_thermal were linked with the removed Metal replay (nvn_mtl.m) for the gpb_* calls and have no rule
 # that links them with the Vulkan replay's (engine/gfx/vk_android) yet, t_host_stubs and
 # t_present_rescue_focus are helpers of those. Kept as sources for a Linux or on-device runner
-NOT_RUN = t_capture t_nvn t_gfx_suspend t_thermal t_host_stubs t_present_rescue_focus
+NOT_RUN = t_nvn t_gfx_suspend t_thermal t_host_stubs t_present_rescue_focus
 RUN_TESTS = $(filter-out $(NOT_RUN),$(basename $(sort $(wildcard t_*.c))))
 check_t_%: t_%
 	$(RUN_ENV) ./$<

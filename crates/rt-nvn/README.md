@@ -6,6 +6,7 @@ The NVN front end, part by part as it leaves `engine/gfx/nvn`: what a game's NVN
 - which uses of a shader-code pool the GPU needs its memory for (`shader_pools`), and the census of the memory pools for the log (`memory_pools`);
 - the descriptor pools' ranges in the host's texture and sampler tables (`desc_pools`);
 - what a frame took, for the log (`frame_stats`);
+- where a record holds an address or a pointer, for frame captures, and the capture's file (`capture`);
 - what `nvnDeviceGetInteger` answers, for both consoles (`device_info`);
 - the textures the CPU fills in place, until a flush of their memory says so (`flushed_textures`);
 - a stage's shader key, the keys kept by a program's serial, and the copy of a program a bind names (`programs`).
@@ -17,7 +18,7 @@ The tables have locks of their own, except `cmd_rooms`, which are each thread's;
 | Layer | `backend` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_nvn.h` (cbindgen, checked by `tests/header.rs`) |
-| Takes the place of | `nvn_cmdarena.h`, the segments and counts of `nvn_cmdmem.c`, `nvn_dpool.h`, `nvn_progkeys.h` and the copies of `nvn_progsnap.h` of `engine/gfx/nvn`, the key table of `nvn_program.c`, the device items of `nvn_device.c`, the shader-code pools of `nvn_shpool.c` and `nvn_shpcache.h`, the census of `nvn_pool.c`, the flush-tracked textures of `nvn_texture.c` and the frame statistics of `nvn_present.c` |
+| Takes the place of | `nvn_cmdarena.h`, the segments and counts of `nvn_cmdmem.c`, `nvn_dpool.h`, `nvn_progkeys.h` and the copies of `nvn_progsnap.h` of `engine/gfx/nvn`, the key table of `nvn_program.c`, the device items of `nvn_device.c`, the shader-code pools of `nvn_shpool.c` and `nvn_shpcache.h`, the census of `nvn_pool.c`, the flush-tracked textures of `nvn_texture.c`, the frame statistics of `nvn_present.c` and `nvn_capture.c` |
 | Switches | `DM_NVN_TEXPOOL_RANGE` (`desc_pools.rs`), `DM_VK_PLACE_SHADER_POOLS`, `DM_VK_SHPOOL_LOG` (`shader_pools.rs`), `DM_NVN_POOLS` (`memory_pools.rs`), `DM_NVN_API` (over `device_info.rs`), `DM_NVN_CMDSTAT` (`cmd_stats.rs`), `DM_NVN_CBLOG` (`cmd_memory.rs`), `DM_NVN_TSV`, `DM_NVN_TSV_CALLS`, `DM_NVN_FRAMES`, `DM_SLOWFRAME`, `DM_LONGFRAME`, `DM_NVN_PROF` (`frame_stats.rs`), read by the C that calls it |
 | More | [nvn-objects.md](../../peanuts-docs/reference/nvn-objects.md), [command-ir.md](../../peanuts-docs/development/core/command-ir.md) |
 
@@ -27,7 +28,7 @@ The tables have locks of their own, except `cmd_rooms`, which are each thread's;
 cargo test --manifest-path crates/Cargo.toml -p rt-nvn --locked
 ```
 
-`tests/old_c` holds the crate and the C that calls it to the C before each move: one folder per part (`programs`, `desc_pools`, `memory_pools`, `virtual_pools`, `cmd_memory`, `tex_layout`, `flushed_textures`, `present`, `dirty`, `device_info`) with the game's calls and the check sums of what the old C answered, called and logged. `python3 crates/rt-nvn/tests/old_c/generate.py --check` makes them again from the old C, and `--new target/debug/librt_host.a` from today's with the Rust it calls (`tests/test_nvn_old_c.py` runs that one on Linux).
+`tests/old_c` holds the crate and the C that calls it to the C before each move: one folder per part (`programs`, `desc_pools`, `memory_pools`, `virtual_pools`, `cmd_memory`, `tex_layout`, `flushed_textures`, `present`, `dirty`, `capture`, `device_info`) with the game's calls and the check sums of what the old C answered, called and logged. `python3 crates/rt-nvn/tests/old_c/generate.py --check` makes them again from the old C, and `--new target/debug/librt_host.a` from today's with the Rust it calls (`tests/test_nvn_old_c.py` runs that one on Linux).
 
 Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-D warnings`, the whole workspace's tests, the layer and header checks).
 
