@@ -255,7 +255,7 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/vk_android/vka_warmnote.h": 29,
-    "engine/gfx/vk_android/vka_worker.c": 474,
+    "engine/gfx/vk_android/vka_worker.c": 472,
     "engine/gfx/vk_android/zerofg/zerofg_c.cc": {
       "ceiling": 70,
       "exception": "upstream/dev intake ba5eb6f58a"

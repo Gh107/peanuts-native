@@ -344,6 +344,24 @@ typedef struct PnNvnRecHost {
 } PnNvnRecHost;
 
 /**
+ * What the counting asks the host.
+ */
+typedef struct PnNvnTwinHost {
+    /**
+     * Whether an address cannot be a record's (`vka_cmdhandle.h`).
+     */
+    int (*bad)(const void *record);
+    /**
+     * Whether it lies in memory the GPU sees, a pool's.
+     */
+    int (*placed)(uint64_t at);
+    /**
+     * The property flags of that memory.
+     */
+    uint32_t memory_flags;
+} PnNvnTwinHost;
+
+/**
  * A remembered answer: the pool a range hit, or the gap between two pools a range fell in, with the table's count then.
  * While the count is the same (no `Initialize` or `Finalize` of a shader-code pool since), a range inside that pool or gap
  * has the same answer without the search. All zero holds no range.
@@ -1145,6 +1163,26 @@ void pn_nvn_rec_downsample(PnNvnCommandBuffer *c,
                            const PnNvnTexture *dst,
                            const uint16_t (*dst_view)[8],
                            uint64_t caller);
+
+/**
+ * Before a submission is replayed: copies its command segments and times that. `mode` is `DM_NVN_RECORD_TWIN`, `frame` the game's.
+ *
+ * # Safety
+ * `handles` must have `n` of the game's command handles, whose lists nobody changes until [`pn_nvn_twin_end`].
+ */
+void pn_nvn_twin_begin(const struct PnNvnTwinHost *host,
+                       int mode,
+                       uint64_t frame,
+                       const uint8_t *const *handles,
+                       int n);
+
+/**
+ * The submission is committed, or parked at a wait: with `DM_NVN_RECORD_TWIN=2` its records have to be as they were copied.
+ *
+ * # Safety
+ * As for [`pn_nvn_twin_begin`].
+ */
+void pn_nvn_twin_end(void);
 
 /**
  * The switches, before the first pool.

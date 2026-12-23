@@ -16,6 +16,7 @@
 //!   (`nvn_program.c`).
 //! - [`queues`]: queue builders, and what a queue answers (`nvn_sync.c`).
 //! - [`record`]: what a command buffer records, command by command (`nvn_record.c`).
+//! - [`record_twin`]: what copies of a submission's records would take (`DM_NVN_RECORD_TWIN`).
 //! - [`samplers`]: sampler builders and samplers (`nvn_texture.c`).
 //! - [`slots`]: NVN's names, and what a game that asks for one gets (`nvn_slots.c`).
 //! - [`state_objects`]: blend, colour, depth-stencil state and the others, packed in the game's memory (`nvn_record.c`).
@@ -42,6 +43,7 @@ pub mod memory_pools;
 pub mod programs;
 mod queues;
 pub mod record;
+pub mod record_twin;
 mod samplers;
 pub mod shader_pools;
 pub mod slots;
