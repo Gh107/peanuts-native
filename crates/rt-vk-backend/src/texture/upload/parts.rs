@@ -5,9 +5,9 @@
 use super::super::vk::*;
 use super::super::{Tex, tex};
 use super::rows_region;
+use super::tracked::pn_mem_dirty_since_span;
 use super::whole::copy_rows;
 use rt_ir::objects::PnNvnTexture;
-use rt_memory::dirty::pn_mem_dirty_since_span;
 use rt_texture::image::PnTexImg;
 use rt_texture::layout::{target, tiled_level};
 use rt_texture::sparse::level_range;

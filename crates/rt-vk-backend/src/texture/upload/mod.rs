@@ -11,6 +11,7 @@
 mod encoded;
 mod mapped;
 mod parts;
+mod tracked;
 mod whole;
 mod workers;
 

@@ -10,9 +10,9 @@
 
 use super::super::vk::*;
 use super::super::{Tex, tex};
+use super::tracked::{pn_mem_vp_any, pn_mem_vp_copy, pn_mem_vp_since};
 use super::{Room, rows_region};
 use crate::diag::cfmt::Hex;
-use rt_memory::virtual_pools::{pn_mem_vp_any, pn_mem_vp_copy, pn_mem_vp_since};
 use rt_texture::image::PnTexImg;
 use rt_texture::layout::{target, tiled_level};
 use rt_texture::sparse::level_range;
