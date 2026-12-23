@@ -24,17 +24,20 @@ struct Slot {
     facts: Option<ProgramFacts>,
 }
 
-/// By serial and stages, a later program in place of an earlier one.
-pub(crate) struct ProgramMemo(Box<[Slot; Self::SLOTS]>);
+/// By serial and stages: a set of [`Self::WAYS`], the one bound last in front, and a later program
+/// in place of the one bound longest ago. (With one place each, a frame's few hundred programs drove
+/// a third of each other out, frame after frame.)
+pub(crate) struct ProgramMemo(Box<[[Slot; Self::WAYS]; Self::SETS]>);
 
 impl Default for ProgramMemo {
     fn default() -> Self {
-        Self(Box::new([Slot::default(); Self::SLOTS]))
+        Self(Box::new([[Slot::default(); Self::WAYS]; Self::SETS]))
     }
 }
 
 impl ProgramMemo {
-    const SLOTS: usize = 512;
+    const WAYS: usize = 4;
+    const SETS: usize = 512;
 
     /// The answer kept for a bind of program `serial` for `stages`, or `ask`'s. A program without
     /// a serial (0) is always asked for.
@@ -45,17 +48,21 @@ impl ProgramMemo {
         stamp: u64,
         ask: impl FnOnce() -> (u32, Option<ProgramFacts>),
     ) -> (u32, Option<ProgramFacts>) {
-        let hash = (serial ^ u64::from(stages) << 40).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
-        let slot = &mut self.0[hash as usize % Self::SLOTS];
         if serial == 0 {
             return ask();
         }
-        if (slot.serial, slot.stages, slot.stamp) != (serial, stages, stamp) {
+        let hash = (serial ^ u64::from(stages) << 40).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
+        let set = &mut self.0[hash as usize % Self::SETS];
+        let kept = set
+            .iter()
+            .position(|s| (s.serial, s.stages) == (serial, stages));
+        let at = kept.unwrap_or(Self::WAYS - 1);
+        if kept.is_none() || set[at].stamp != stamp {
             let (mask, facts) = ask();
             if !facts.is_some_and(|f| f.known) {
                 return (mask, facts);
             }
-            *slot = Slot {
+            set[at] = Slot {
                 serial,
                 stamp,
                 stages,
@@ -63,7 +70,8 @@ impl ProgramMemo {
                 facts,
             };
         }
-        (slot.mask, slot.facts)
+        set[..=at].rotate_right(1);
+        (set[0].mask, set[0].facts)
     }
 }
 
@@ -101,5 +109,26 @@ mod tests {
         );
         assert_eq!(bind(0, 1, 1, true), (true, true));
         assert_eq!(bind(0, 1, 1, true), (true, true), "no serial");
+    }
+
+    #[test]
+    fn a_frames_programs_do_not_drive_each_other_out() {
+        let mut memo = ProgramMemo::default();
+        let mut asked = 0;
+        for _frame in 0..100 {
+            for serial in 1000..1400 {
+                memo.bind(serial, 0x1f, 0, || {
+                    asked += 1;
+                    let known = ProgramFacts {
+                        known: true,
+                        key: serial,
+                        ..Default::default()
+                    };
+                    (0x1f, Some(known))
+                });
+            }
+        }
+        // 40,000 binds, 400 of them the first
+        assert!(asked < 2000, "asked {asked} times");
     }
 }
