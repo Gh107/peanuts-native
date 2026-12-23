@@ -1,4 +1,4 @@
-// yield pacing (hle_thread.c yield_wait) on the Linux PC lane: make GAME=<id> peanuts-yieldpace. hle_thread.c is compiled as for t_peanuts_lockspin
+// yield pacing (hle_thread.c thr_yield, crates/rt-scheduler yield_wait.rs) on the Linux PC lane: make GAME=<id> peanuts-yieldpace. hle_thread.c is compiled as for t_peanuts_lockspin
 // (as if for Android on arm64, the signal context read as x86's), with the clock, nanosleep and sched_yield replaced: the clock moves only by the sleeps the host
 // asks for and by the time the test says, so the back-off's decisions are exact. One guest thread (the main thread) yields with the same callee-saved registers
 // as a poll keeps them; a second thread record stands for another guest thread that is busy, or that waits at a yield itself.
@@ -105,18 +105,18 @@ int main(void) {
     assert(at >= 2000000);
     puts("PASS: with another guest thread at work, yields back off after 2 ms, not before");
 
-    // The other thread sleeps: nothing else in the game works, so the wait backs off after YIELD_IDLE_NS
+    // The other thread sleeps: nothing else in the game works, so the wait backs off after 50 µs (YIELD_IDLE_NS in yield_wait.rs)
     other->sleeping = 1;
     at = first_sleep_at();
     printf("idle: first back-off sleep after %.0f µs of yields\n", at / 1e3);
-    assert(at >= YIELD_IDLE_NS && at < YIELD_IDLE_NS + 120000);
+    assert(at >= 50000 && at < 50000 + 120000);
     other->sleeping = 0;
     puts("PASS: with no other guest thread at work, yields back off after 50 µs");
 
     // The other thread waits at a yield itself (it polls too): it is not busy
     atomic_store(&other->ypoll_until, ~0ull);
     at = first_sleep_at();
-    assert(at >= YIELD_IDLE_NS && at < YIELD_IDLE_NS + 220000);
+    assert(at >= 50000 && at < 50000 + 220000);
     atomic_store(&other->ypoll_until, 0);
     puts("PASS: a thread that waits at a yield does not count as busy");
 

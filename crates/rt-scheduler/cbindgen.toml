@@ -43,6 +43,9 @@ include = [
     "PnGpuTsMode",
     "PnPresentPace",
     "PnYieldSites",
+    "PnSpinRules",
+    "PnYieldStep",
+    "PnYieldWait",
 ]
 
 [enum]

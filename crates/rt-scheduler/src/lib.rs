@@ -7,7 +7,8 @@
 // renderer's update and catch-up rule and its update boost (engine/host/hle_audren.c) and the stall
 // watchdog's look and episode rule (engine/gfx/vk_android/vka_dev.c). Moved from C: a present's slot,
 // the frame rate presentation follows and its frame step in whole vsyncs, what GPU timestamps hold, the pace line, the panel's refresh grid, the turn of a pre-rotated picture,
-// the acquire and wait policy of a present, the GPU clock floor's beat, and the fences and event words of queues that wait for each other. New: when a fence may
+// the acquire and wait policy of a present, the GPU clock floor's beat, the fences and event words of queues that wait for each other, and the yield and spin
+// waits of guest threads. New: when a fence may
 // complete before the GPU is done (tail.rs, asked through rt-vk-backend). New, with no C counterpart
 // yet: the output's block queue depth (engine/host/hle_audio.c keeps a fixed one) and underrun
 // concealment (hle_audio.c zero-fills). The C side keeps the threads, locks, waits and calls, and
@@ -33,6 +34,7 @@ pub mod queue_waits;
 pub mod tail;
 pub mod watchdog;
 pub mod yield_sites;
+pub mod yield_wait;
 
 pub use audio::{
     PN_AUDIO_DEPTH_DEFAULT_MAX, PN_AUDIO_DEPTH_DEFAULT_MIN, PN_AUDIO_DEPTH_RAISE_AT,
@@ -100,4 +102,9 @@ pub use watchdog::{
     PnWatchdog, PnWatchdogAction, PnWatchdogInput, pn_sched_watchdog_look,
     pn_sched_watchdog_slice_ms, watchdog_slice_ms,
 };
-pub use yield_sites::{PN_YIELD_SITES, PnYieldSites, pn_sched_yield_moved};
+pub use yield_sites::{PN_YIELD_SITES, PnYieldSites};
+pub use yield_wait::{
+    PnSpinRules, PnYieldStep, PnYieldWait, pn_sched_poll_begin, pn_sched_poll_timed_out,
+    pn_sched_poll_woken, pn_sched_spin_begin, pn_sched_spin_end, pn_sched_spin_rules,
+    pn_sched_yield_begin, pn_sched_yield_end, pn_sched_yield_idle,
+};

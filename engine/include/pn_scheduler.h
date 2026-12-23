@@ -917,12 +917,106 @@ typedef struct PnWatchdogInput {
 } PnWatchdogInput;
 
 /**
+ * `DM_SPIN`, a comma list: `0` (the spin gate returns at once), `poll=<µs>`, `backoff=0` (off) or
+ * `<cap µs>[:<start µs>]` (the longest sleep and the run length after which it starts), `pace=0` (no yield pacing),
+ * `sites=<1-4>` (the yields one wait may loop over).
+ */
+typedef struct PnSpinRules {
+    /**
+     * The longest sleep; 0: no back-off. A negative one is no limit.
+     */
+    int64_t cap_ns;
+    /**
+     * The run length after which the back-off starts. A negative one is never.
+     */
+    int64_t start_ns;
+    /**
+     * How long a spin wait polls before it yields.
+     */
+    uint64_t poll_ns;
+    /**
+     * The different yields one wait may loop over; 0: a yield is compared with the last two.
+     */
+    uint32_t sites;
+    /**
+     * Spin waits yield and sleep.
+     */
+    bool gate;
+    bool pace;
+    /**
+     * `backoff=` and `poll=` were given (for the log).
+     */
+    bool backoff_set;
+    bool poll_set;
+} PnSpinRules;
+
+/**
+ * What a yield or a spin wait's pass does.
+ */
+typedef struct PnYieldStep {
+    /**
+     * The sleep; 0: sched_yield.
+     */
+    uint64_t sleep_ns;
+    /**
+     * Not 0: this wait is now paced to a learned period, this one (told once for each wait).
+     */
+    uint64_t period_ns;
+    /**
+     * The thread waits; false: it goes on at once, with no host call.
+     */
+    bool wait;
+    /**
+     * If no other guest thread is busy, `pn_sched_yield_idle` has the step to take instead.
+     */
+    bool ask_idle;
+} PnYieldStep;
+
+/**
  * The latest different yields of a thread's current run, the newest first. All zeroes is an empty one.
  */
 typedef struct PnYieldSites {
     uint64_t sig[PN_YIELD_SITES];
     uint32_t n;
 } PnYieldSites;
+
+/**
+ * A thread's current waits; all zeroes at its start. Only the thread itself uses it, and C reads none of it.
+ */
+typedef struct PnYieldWait {
+    /**
+     * The run of yields: the thread's SVC count at its last step, when it began, and when `yield_begin` began it (not
+     * a short timed wait).
+     */
+    uint64_t svc;
+    uint64_t t0;
+    uint64_t t0_yield;
+    /**
+     * The caller's registers at the last two yields.
+     */
+    uint64_t sig;
+    uint64_t sig2;
+    struct PnYieldSites sites;
+    /**
+     * When the last yield or timed-out short wait returned.
+     */
+    uint64_t ret;
+    /**
+     * The spin wait: the SVC count at its passes, when it began, when the last pass returned.
+     */
+    uint64_t spin_svc;
+    uint64_t spin_t0;
+    uint64_t spin_ret;
+    /**
+     * The last wait of 1 ms or more at a yield: its registers, when it ended, the last periods between such waits with
+     * the same registers (`periods` of them so far), and the run last paced.
+     */
+    uint64_t long_sig;
+    uint64_t long_end;
+    uint64_t period[4];
+    uint64_t paced_t0;
+    uint32_t periods;
+} PnYieldWait;
 
 #ifdef __cplusplus
 extern "C" {
@@ -1804,13 +1898,75 @@ enum PnWatchdogAction pn_sched_watchdog_look(struct PnWatchdog *w,
 uint32_t pn_sched_watchdog_slice_ms(bool on, bool test_period_set);
 
 /**
- * [`PnYieldSites::moved`] for the C host.
+ * The rules of `DM_SPIN`'s value (null: not set).
  *
  * # Safety
  *
- * `run` must be null or point to a `PnYieldSites` that only the calling thread uses.
+ * `spec` must be null or a C string.
  */
-bool pn_sched_yield_moved(struct PnYieldSites *run, bool same_run, uint64_t sig, uint32_t sites);
+struct PnSpinRules pn_sched_spin_rules(const char *spec);
+
+/**
+ * A yield SVC at `now`, the thread's `svc`th; `x19`: the caller's x19-x28.
+ *
+ * # Safety
+ *
+ * `x19` must point to 10 registers.
+ */
+struct PnYieldStep pn_sched_yield_begin(struct PnYieldWait *w,
+                                        const struct PnSpinRules *rules,
+                                        const uint64_t *x19,
+                                        uint64_t svc,
+                                        uint64_t now);
+
+/**
+ * The same yield's step when no other guest thread is busy (`ask_idle`): it backs off before the back-off's start.
+ */
+struct PnYieldStep pn_sched_yield_idle(struct PnYieldWait *w,
+                                       const struct PnSpinRules *rules,
+                                       uint64_t now);
+
+/**
+ * The yield returns at `ret`; `waited`: its step's `wait`. Returns until when the thread counts as waiting, not busy
+ * (0: it is busy).
+ */
+uint64_t pn_sched_yield_end(struct PnYieldWait *w,
+                            bool waited,
+                            uint64_t ret);
+
+/**
+ * A pass of a spin wait at `now`, after the thread's `svc`th SVC.
+ */
+struct PnYieldStep pn_sched_spin_begin(struct PnYieldWait *w,
+                                       const struct PnSpinRules *rules,
+                                       uint64_t svc,
+                                       uint64_t now);
+
+/**
+ * The pass returns at `ret` → until when the thread counts as waiting (a waiting spin is not busy), or 0.
+ */
+uint64_t pn_sched_spin_end(struct PnYieldWait *w,
+                           uint64_t ret);
+
+/**
+ * A short timed wait at `now`, the thread's `svc`th SVC → the timeout to wait with: the guest's `timeout`, or the
+ * back-off's sleep when that is longer.
+ */
+int64_t pn_sched_poll_begin(struct PnYieldWait *w,
+                            const struct PnSpinRules *rules,
+                            uint64_t svc,
+                            uint64_t now,
+                            int64_t timeout);
+
+/**
+ * The wait timed out at `ret`.
+ */
+void pn_sched_poll_timed_out(struct PnYieldWait *w, uint64_t ret);
+
+/**
+ * The wait was signalled, or failed: that ends the run, the loop moves on.
+ */
+void pn_sched_poll_woken(struct PnYieldWait *w);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -1,5 +1,5 @@
 // Short timed waits as polls, through real thread SVCs on one guest thread.
-// Drive the run/gap clock explicitly: a CI deschedule longer than SPIN_GAP_NS
+// Drive the run/gap clock explicitly: a CI deschedule longer than 20 µs (SPIN_GAP_NS in crates/rt-scheduler/src/yield_wait.rs)
 // legitimately resets the run, so 20 ms of wall time need not include a backoff.
 // Host wait deadlines still use the real clock and pthread timed waits.
 #include "../dm.h"

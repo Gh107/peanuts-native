@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Whether a guest thread's run of yields is a wait or a loop that makes progress (engine/host/hle_thread.c `thr_yield`).
+//! `DM_SPIN=sites=`: whether a guest thread's run of yields is a wait or a loop that makes progress (yield_wait.rs).
 //!
 //! A yield is known by the caller's callee-saved registers. A poll comes back to the registers of an earlier yield,
 //! while a loop that yields between steps of work moves its counters. A poll may yield at more than one place, so the
@@ -36,22 +36,6 @@ impl PnYieldSites {
         self.n = n.max(last + 1) as u32;
         same_run && known.is_none()
     }
-}
-
-/// [`PnYieldSites::moved`] for the C host.
-///
-/// # Safety
-///
-/// `run` must be null or point to a `PnYieldSites` that only the calling thread uses.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_sched_yield_moved(
-    run: *mut PnYieldSites,
-    same_run: bool,
-    sig: u64,
-    sites: u32,
-) -> bool {
-    // SAFETY: the caller's contract above.
-    unsafe { run.as_mut() }.is_some_and(|r| r.moved(same_run, sig, sites))
 }
 
 #[cfg(test)]

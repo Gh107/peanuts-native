@@ -5,3 +5,11 @@ function	dm_thread_cpu		ba5eb6f58a	gone			dead: removed as unused platform/stub 
 function	thr_find_by_name		ba5eb6f58a	gone			dead: removed as unused platform/stub helper in upstream intake ba5eb6f58a
 function	thr_list		ba5eb6f58a	gone			dead: removed as unused platform/stub helper in upstream intake ba5eb6f58a
 function	thr_name_of		ba5eb6f58a	gone			dead: removed as unused platform/stub helper in upstream intake ba5eb6f58a
+function	spin_env			moved	crates/rt-scheduler/src/yield_wait.rs::parse	crates/rt-scheduler/src/yield_wait.rs::the_switch_is_read_as_c_did	
+function	yield_backoff_init			moved	crates/rt-scheduler/src/yield_wait.rs::parse	crates/rt-scheduler/src/yield_wait.rs::the_switch_is_read_as_c_did	
+function	yield_backoff_ns			moved	crates/rt-scheduler/src/yield_wait.rs::backoff	crates/rt-scheduler/src/yield_wait.rs::sleeps_are_an_eighth_of_the_wait_between_10_us_and_the_cap	
+function	yield_for			moved	crates/rt-scheduler/src/yield_wait.rs::pn_sched_spin_begin	crates/rt-scheduler/src/yield_wait.rs::a_spin_wait_polls_for_2_ms_and_then_sleeps	
+function	yield_learn			moved	crates/rt-scheduler/src/yield_wait.rs::learn	crates/rt-scheduler/src/yield_wait.rs::a_frame_limiter_ends_on_time_once_its_period_is_learned	
+function	yield_pace_on			moved	crates/rt-scheduler/src/yield_wait.rs::parse	crates/rt-scheduler/src/yield_wait.rs::the_switch_is_read_as_c_did	
+function	yield_sleep_ns			moved	crates/rt-scheduler/src/yield_wait.rs::sleep	crates/rt-scheduler/src/yield_wait.rs::sleeps_are_an_eighth_of_the_wait_between_10_us_and_the_cap	
+function	yield_wait			moved	crates/rt-scheduler/src/yield_wait.rs::paced	crates/rt-scheduler/src/yield_wait.rs::a_frame_limiter_ends_on_time_once_its_period_is_learned	
