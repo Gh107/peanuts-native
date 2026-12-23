@@ -2,6 +2,7 @@
 a JDK) checks the lists, the host's switches and the move from the older on / off switch; the rest checks that Settings, the game page and the in-game panel use it,
 that LSFG is never replaced by ZeroFG, and that the in-game panel switches the generator live (vka_framegen.c, nxhost_framegen_backend_set)."""
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import tempfile
@@ -19,9 +20,10 @@ def read(p):
 class Jvm(unittest.TestCase):
     def test_jvm(self):
         with tempfile.TemporaryDirectory(prefix='fgchoice_') as t:
-            subprocess.run(['javac', '-encoding', 'UTF-8', '-Xlint:all', '-Werror', '-d', t, str(SRC / 'FrameGenChoice.java'),
+            subprocess.run(['javac', '-encoding', 'UTF-8', '-Xlint:all', '-Werror', '-d', t, str(SRC / 'FrameGenChoice.java'), str(SRC / 'LosslessDll.java'),
                             str(ROOT / 'app/src/jvmtest/java/dev/peanuts/app/FrameGenChoiceJvmTest.java')], check=True)
-            r = subprocess.run(['java', '-cp', t, 'dev.peanuts.app.FrameGenChoiceJvmTest'], capture_output=True, text=True, encoding='utf-8')
+            own = [os.environ['PN_LOSSLESS_DLL']] if os.environ.get('PN_LOSSLESS_DLL') else []   # the player's own copy, never in the repository
+            r = subprocess.run(['java', '-cp', t, 'dev.peanuts.app.FrameGenChoiceJvmTest', *own], capture_output=True, text=True, encoding='utf-8')
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertRegex(r.stdout, r'^ok \d+')
 
@@ -38,16 +40,18 @@ class Wiring(unittest.TestCase):
 
     def test_settings_game_page_and_panel_use_the_choice(self):
         main = read(SRC / 'MainActivity.java')
-        self.assertIn('pick("Frame generation", FrameGenChoice.labels(BuildConfig.NX_ZEROFG)', main, "Settings' row is a list, as the Upscaler's")
-        self.assertIn('if (o[w] == FrameGenChoice.LSFG && Lsfg.find(this) == null) pickLosslessDll();', main, 'LSFG without a DLL opens the picker')
+        self.assertIn('int[] o = Lsfg.offered(this, Lsfg.choice(this));', main, 'what the DLL holds is offered')
+        self.assertIn('pick("Frame generation", FrameGenChoice.labels(o)', main, "Settings' row is a list, as the Upscaler's")
+        self.assertIn('if (Lsfg.needsDll(this, null)) pickLosslessDll();', main, 'LSFG without a DLL opens the picker')
         self.assertIn('fgOptionsRow.view.setVisibility(BuildConfig.NX_LSFG && Lsfg.on(this)', main)
         self.assertNotIn('Lossless.dll missing', main)
         page = read(SRC / 'GameSettings.java')
-        self.assertIn('choose(a, "Frame generation \\u00B7 " + g.name, FrameGenChoice.labels(BuildConfig.NX_ZEROFG)', page, "the game's own choice, Default first")
+        self.assertIn('choose(a, "Frame generation \\u00B7 " + g.name, FrameGenChoice.labels(o)', page, "the game's own choice, Default first")
         self.assertIn('if (Lsfg.needsDll(a, g.titleId)) a.pickLosslessDll();', page)
         lsfg = read(SRC / 'Lsfg.java')
         self.assertNotIn('CheckBox', lsfg, 'no on / off box: a list')
         self.assertIn('lsfgOnly.setVisibility(v == FrameGenChoice.LSFG ? View.VISIBLE : View.GONE);', lsfg, 'motion estimation for LSFG only')
+        self.assertIn('lsfg4Only.setVisibility(v == FrameGenChoice.LSFG4 ? View.VISIBLE : View.GONE);', lsfg, 'its own for LSFG 4, with Auto')
 
     def test_in_game_switches_live(self):
         lsfg = read(SRC / 'Lsfg.java')

@@ -6,38 +6,45 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Frame generation's choice (Off, ZeroFG, LSFG) in plain Java, so that the JVM test reads it (app/src/jvmtest's FrameGenChoiceJvmTest): the stored values, the words,
- * the host's switches for each, and the move from the older on / off switch. Lsfg keeps the preferences and the rows. ZeroFG needs nothing; LSFG needs the player's own
- * Lossless.dll and is never replaced by ZeroFG behind the player's back (DM_FG_BACKEND names the one chosen, vka_fg_backend.h).
+ * Frame generation's choice (Off, ZeroFG, LSFG 4, LSFG 3.1) in plain Java, so that the JVM test reads it (app/src/jvmtest's FrameGenChoiceJvmTest): the stored values, the words,
+ * the host's switches for each, and the move from the older on / off switch. Lsfg keeps the preferences and the rows. ZeroFG needs nothing; both LSFGs need the player's own
+ * Lossless.dll and are never replaced by another behind the player's back (DM_FG_BACKEND names the one chosen, vka_fg_backend.h).
  */
 final class FrameGenChoice {
     private FrameGenChoice() {}
 
     /** The stored values (KEY, and Prefs.gameKey(KEY, titleId) for a game's own). Never renumber them */
-    static final int OFF = 0, ZEROFG = 1, LSFG = 2;
+    static final int OFF = 0, ZEROFG = 1, LSFG = 2, LSFG4 = 3;   // LSFG is 3.1, the only one there was
     static final String KEY = "fg_choice";
     /** The older on / off switch ("lsfg", "lsfg@<title ID>"), moved to KEY once (migrate) */
     static final String OLD_KEY = "lsfg";
 
-    /** The values offered, in the order shown: ZeroFG only in a build that has it (BuildConfig.NX_ZEROFG) */
-    static int[] offered(boolean zerofgBuilt) { return zerofgBuilt ? new int[]{OFF, ZEROFG, LSFG} : new int[]{OFF, LSFG}; }
+    /** The values offered, in the order shown: ZeroFG only in a build that has it (BuildConfig.NX_ZEROFG), of the LSFGs those the player's Lossless.dll holds (Lsfg.holds;
+     *  both without a DLL: choosing one asks for it), and always the current one */
+    static int[] offered(boolean zerofgBuilt, int holds, int current) {
+        int[] all = {OFF, ZEROFG, LSFG4, LSFG}, o = new int[all.length];
+        int n = 0;
+        for (int v : all) if (v == current || v == OFF || (v == ZEROFG ? zerofgBuilt : (needs(v) & holds) != 0)) o[n++] = v;
+        return java.util.Arrays.copyOf(o, n);
+    }
+
+    /** What a choice needs of Lossless.dll (LosslessDll's bits), 0 for nothing */
+    static int needs(int v) { return v == LSFG4 ? LosslessDll.LSFG4 : v == LSFG ? LosslessDll.LSFG31 : 0; }
 
     /** The short name (Settings' row, the overlay) */
-    static String name(int v) { return v == ZEROFG ? "ZeroFG" : v == LSFG ? "LSFG" : "Off"; }
+    static String name(int v) { return v == ZEROFG ? "ZeroFG" : v == LSFG4 ? "LSFG 4" : v == LSFG ? "LSFG 3.1" : "Off"; }
 
     /** The words in a list of choices */
-    static String label(int v) { return v == ZEROFG ? "ZeroFG (built in)" : v == LSFG ? "LSFG (needs your Lossless.dll)" : "Off"; }
+    static String label(int v) { return v == ZEROFG ? "ZeroFG (built in)" : needs(v) != 0 ? name(v) + " (needs your Lossless.dll)" : "Off"; }
 
-    static String[] labels(boolean zerofgBuilt) {
-        int[] o = offered(zerofgBuilt);
+    static String[] labels(int[] o) {
         String[] l = new String[o.length];
         for (int i = 0; i < o.length; i++) l[i] = label(o[i]);
         return l;
     }
 
-    /** The place of a value in offered(); 0 (Off) when it is not offered */
-    static int index(int v, boolean zerofgBuilt) {
-        int[] o = offered(zerofgBuilt);
+    /** The place of a value in a list of offered(); 0 (Off) when it is not in it */
+    static int index(int v, int[] o) {
         for (int i = 0; i < o.length; i++) if (o[i] == v) return i;
         return 0;
     }
@@ -45,14 +52,14 @@ final class FrameGenChoice {
     /** A stored value as this build runs it: ZeroFG in a build without it is LSFG (that build's only generator, as before), anything unknown is Off */
     static int valid(int v, boolean zerofgBuilt) {
         if (v == ZEROFG) return zerofgBuilt ? ZEROFG : LSFG;
-        return v == LSFG ? LSFG : OFF;
+        return v == LSFG || v == LSFG4 ? v : OFF;
     }
 
     /** DM_FG_BACKEND's value for a choice (vka_fg_backend.h); null for Off */
-    static String backend(int v) { return v == ZEROFG ? "zerofg" : v == LSFG ? "lsfg" : null; }
+    static String backend(int v) { return v == ZEROFG ? "zerofg" : v == LSFG4 ? "lsfg4" : v == LSFG ? "lsfg" : null; }
 
-    /** A host's answer to Native.frameGenBackend ("lsfg", "zerofg", "") as a name; null for none */
-    static String running(String backend) { return "zerofg".equals(backend) ? "ZeroFG" : "lsfg".equals(backend) ? "LSFG" : null; }
+    /** A host's answer to Native.frameGenBackend ("lsfg4", "lsfg", "zerofg", "") as a short name for the overlay; null for none */
+    static String running(String backend) { return "zerofg".equals(backend) ? "ZeroFG" : "lsfg4".equals(backend) ? "LSFG4" : "lsfg".equals(backend) ? "LSFG" : null; }
 
     /** The stats page's pill (GameControls.Host.frameGen): "FG off"; else the generator the host runs ("ZeroFG", "LSFG"; "FG" when it names none) with the target or
      *  the multiplier: "ZeroFG 2×", "LSFG 60", "FG 3×" */

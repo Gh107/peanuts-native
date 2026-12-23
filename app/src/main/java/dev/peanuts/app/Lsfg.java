@@ -19,7 +19,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Frame generation: the choice of generator (Off, ZeroFG built in, or LSFG with the user's own Lossless.dll: FrameGenChoice), the DLL and the settings. The DLL is never
+ * Frame generation: the choice of generator (Off, ZeroFG built in, LSFG 4 or LSFG 3.1 with the user's own Lossless.dll: FrameGenChoice), the DLL and the settings. The DLL is never
  * part of the APK: the launcher looks for it in a few known places on the phone's storage (it has All files access), takes the first it finds, and keeps a copy in the
  * app's private files; the user can also pick it by hand. The host reads the copy (DM_LSFG_DLL), the choice (DM_LSFG, DM_FG_BACKEND) and the settings (DM_LSFG_*), and
  * takes changes made while the game runs through Native.frameGenBackendSet and Native.frameGenSet.
@@ -29,7 +29,7 @@ final class Lsfg {
 
     /** The places looked in, in order; then the app's own folders */
     static final String[] KNOWN = {"/storage/emulated/0/Documents/Emulation/bios/Lossless.dll", "/storage/emulated/0/Switch2/Lossless.dll", "/storage/emulated/0/Download/Lossless.dll"};
-    static final int[] MULTS = {2, 3, 4}, TARGETS = {0, 60, 90, 120}, FLOWS = {25, 50, 75, 100};
+    static final int[] MULTS = {2, 3, 4}, TARGETS = {0, 60, 90, 120}, FLOWS = {25, 50, 75, 100}, FLOWS4 = {0, 25, 50, 75, 100};   // 0: by the time it takes (LSFG 4)
 
     static File privateCopy(Context c) { return new File(c.getFilesDir(), "lsfg/Lossless.dll"); }
 
@@ -65,13 +65,30 @@ final class Lsfg {
     }
     static boolean on(Context c) { return choice(c) != FrameGenChoice.OFF; }
     static boolean on(Context c, String titleId) { return choice(c, titleId) != FrameGenChoice.OFF; }
-    /** LSFG chosen and no Lossless.dll found: the rows and Settings say so, and the host reports "no Lossless.dll" (never ZeroFG in its place) */
-    static boolean needsDll(Context c, String titleId) { return choice(c, titleId) == FrameGenChoice.LSFG && find(c) == null; }
-    /** Settings' row and the game page's row: Off, ZeroFG with 2x, LSFG with 60 fps, or LSFG needing your Lossless.dll */
+    private static String heldOf = "";   // the file holds() last looked at, with its size and date
+    private static int held;
+    /** What the player's Lossless.dll holds (LosslessDll's bits), 0 without one */
+    static synchronized int holds(Context c) {
+        File dll = find(c);
+        if (dll == null) return 0;
+        String of = dll.getPath() + "|" + dll.length() + "|" + dll.lastModified();
+        if (!of.equals(heldOf)) { held = LosslessDll.holds(dll); heldOf = of; }
+        return held;
+    }
+    /** The generators to offer beside current: without a DLL both LSFGs, with one those it holds */
+    static int[] offered(Context c, int current) {
+        return FrameGenChoice.offered(BuildConfig.NX_ZEROFG, find(c) == null ? LosslessDll.LSFG31 | LosslessDll.LSFG4 : holds(c), current);
+    }
+    /** An LSFG chosen that no Lossless.dll found here holds: the rows and Settings say so, and the host reports why (never another generator in its place) */
+    static boolean needsDll(Context c, String titleId) {
+        int needs = FrameGenChoice.needs(choice(c, titleId));
+        return needs != 0 && (holds(c) & needs) == 0;
+    }
+    /** Settings' row and the game page's row: Off, ZeroFG with 2x, LSFG 4 with 60 fps, or LSFG 4 needing your Lossless.dll */
     static String summary(Context c, String titleId) {
         int v = choice(c, titleId);
         if (v == FrameGenChoice.OFF) return "Off";
-        if (v == FrameGenChoice.LSFG && find(c) == null) return "LSFG \u00B7 needs your Lossless.dll";
+        if (needsDll(c, titleId)) return FrameGenChoice.name(v) + (find(c) == null ? " \u00B7 needs your Lossless.dll" : " \u00B7 not in your Lossless.dll");
         return FrameGenChoice.name(v) + " \u00B7 " + (target(c) > 0 ? target(c) + " fps" : multiplier(c) + "x");
     }
     static int multiplier(Context c) { return prefs(c).getInt("lsfg_mult", 2); }
@@ -79,6 +96,9 @@ final class Lsfg {
     /** Motion estimation resolution, % of the picture: 50 by default (at 1280x720 on an Adreno 740, 3x at the game's own 33 fps where 100 % was not worth one
      *  generated frame). The old Auto (0) was the full size: read as 100 */
     static int flow(Context c) { int v = prefs(c).getInt("lsfg_flow", 50); return v <= 0 ? 100 : v; }
+    /** The same for LSFG 4: 0 (the default) leaves it to the host, which takes the highest whose GPU time fits a third of the game's frame */
+    static int flow4(Context c) { return prefs(c).getInt("lsfg4_flow", 0); }
+    private static int flowOf(Context c, int choice) { return choice == FrameGenChoice.LSFG4 ? flow4(c) : flow(c); }
 
     /** Where the DLL in use came from (for the main screen and the log) */
     static String note = "";
@@ -143,7 +163,7 @@ final class Lsfg {
         sentBackend = backendOf(c, titleId);   // what this run started with (push sends a generator only when the choice moves off it)
         env.add("DM_LSFG_MULT=" + multiplier(c));
         env.add("DM_LSFG_TARGET=" + target(c));
-        env.add("DM_LSFG_FLOW=" + flow(c));
+        env.add("DM_LSFG_FLOW=" + flowOf(c, choice(c, titleId)));
     }
 
     private static RadioGroup radios(Context c, int[] values, int current, String[] labels, java.util.function.IntConsumer pick) {
@@ -174,17 +194,18 @@ final class Lsfg {
         box.addView(head);
         if (!BuildConfig.NX_LSFG) { TextView t = new TextView(c); t.setText(dev.peanuts.smooth.DevView.panel(c, "Not in this build (built with -PnxLsfg=false)."));   /* Developer view off: player words */ box.addView(t); return null; }
         // The options only where they apply: everything below the choice only with a generator chosen; the frames per game frame only with a fixed rate (with a
-        // target the multiplier follows the target); motion estimation and the shader set only for LSFG (ZeroFG has neither)
-        LinearLayout opts = new LinearLayout(c), fixed = new LinearLayout(c), lsfgOnly = new LinearLayout(c);
-        opts.setOrientation(LinearLayout.VERTICAL); fixed.setOrientation(LinearLayout.VERTICAL); lsfgOnly.setOrientation(LinearLayout.VERTICAL);
+        // target the multiplier follows the target); motion estimation only for the LSFGs, the shader set only for 3.1 (ZeroFG has neither)
+        LinearLayout opts = new LinearLayout(c), fixed = new LinearLayout(c), lsfgOnly = new LinearLayout(c), lsfg4Only = new LinearLayout(c);
+        opts.setOrientation(LinearLayout.VERTICAL); fixed.setOrientation(LinearLayout.VERTICAL); lsfgOnly.setOrientation(LinearLayout.VERTICAL); lsfg4Only.setOrientation(LinearLayout.VERTICAL);
         Runnable vis = () -> {
             int v = choice(c, titleId);
             opts.setVisibility(!withChoice || v != FrameGenChoice.OFF ? View.VISIBLE : View.GONE);
             fixed.setVisibility(target(c) == 0 ? View.VISIBLE : View.GONE);
             lsfgOnly.setVisibility(v == FrameGenChoice.LSFG ? View.VISIBLE : View.GONE);
+            lsfg4Only.setVisibility(v == FrameGenChoice.LSFG4 ? View.VISIBLE : View.GONE);
         };
         if (withChoice) {   // a list as the Upscaler's (GameUpscaler.rows), applied at once
-            int[] o = FrameGenChoice.offered(BuildConfig.NX_ZEROFG);
+            int[] o = offered(c, choice(c, titleId));
             RadioGroup g = new RadioGroup(c);
             for (int i = 0; i < o.length; i++) { RadioButton b = new RadioButton(c); b.setText(FrameGenChoice.label(o[i])); b.setId(3400 + i); g.addView(b); if (o[i] == choice(c, titleId)) b.setChecked(true); }
             g.setOnCheckedChangeListener((gr, id) -> { choice(c, titleId, o[id - 3400]); vis.run(); apply.run(); });
@@ -207,6 +228,9 @@ final class Lsfg {
         mode.setTextSize(12);
         lsfgOnly.addView(mode);
         opts.addView(lsfgOnly);
+        TextView l4 = new TextView(c); l4.setText("Motion estimation resolution (Auto takes what your GPU has time for)"); lsfg4Only.addView(l4);
+        lsfg4Only.addView(radios(c, FLOWS4, flow4(c), new String[]{"Auto", "25%", "50%", "75%", "100%"}, v -> { prefs(c).edit().putInt("lsfg4_flow", v).commit(); apply.run(); }));
+        opts.addView(lsfg4Only);
         box.addView(opts);
         vis.run();
         return st;
@@ -214,12 +238,21 @@ final class Lsfg {
 
     static void setMultiplier(Context c, int mult) { prefs(c).edit().putInt("lsfg_mult", mult).commit(); }
     static void setTarget(Context c, int target) { prefs(c).edit().putInt("lsfg_target", target).commit(); }
-    static void setFlow(Context c, int flow) { prefs(c).edit().putInt("lsfg_flow", flow).commit(); }
+    static void setFlow(Context c, int flow) { prefs(c).edit().putInt(choice(c) == FrameGenChoice.LSFG4 ? "lsfg4_flow" : "lsfg_flow", flow).commit(); }
 
     private static boolean isTruthyFact(String v) {
         if (v == null) return false;
         String s = v.trim();
         return "1".equals(s) || "true".equalsIgnoreCase(s);
+    }
+
+    private static String heldText(int held) {
+        switch (held) {
+            case LosslessDll.LSFG31 | LosslessDll.LSFG4: return ". It has LSFG 4 and LSFG 3.1.";
+            case LosslessDll.LSFG4: return ". It has LSFG 4.";
+            case LosslessDll.LSFG31: return ". It has LSFG 3.1 only. For LSFG 4, switch Lossless Scaling to its default branch in Steam and pick the file again.";
+            default: return ". It has no frame generation this app can use.";
+        }
     }
 
     static dev.peanuts.ui.FrameGenSheet.State state(Context c) {
@@ -229,10 +262,11 @@ final class Lsfg {
         s.enabled = on(c);
         s.multiplier = multiplier(c);
         s.targetRate = target(c);
-        s.flowPercent = flow(c);
+        s.autoFlow = choice(c) == FrameGenChoice.LSFG4;
+        s.flowPercent = flowOf(c, choice(c));
         s.dllInstalled = dll != null;
         s.dllSummary = dll != null
-                ? note
+                ? note + heldText(holds(c))
                 : "Lossless.dll not found. Put it in Documents/Emulation/bios or Switch2, or pick it below.";
 
         GpuDriver.Info drv = GpuDriver.selected(c);
@@ -272,7 +306,7 @@ final class Lsfg {
         String b = backendOf(c, titleId);
         if (enabled && !b.equals(sentBackend)) { Native.frameGenBackendSet(b); sentBackend = b; }
         dev.peanuts.display.RunningDisplayMode.beforeFrameGeneration(c, enabled);   // release the window request before enabling FG
-        Native.frameGenSet(enabled, multiplier(c), target(c), flow(c));
+        Native.frameGenSet(enabled, multiplier(c), target(c), flowOf(c, choice(c, titleId)));
     }
     static String backendOf(Context c, String titleId) { return FrameGenChoice.backend(choice(c, titleId)); }
 }

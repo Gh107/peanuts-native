@@ -415,10 +415,10 @@ public final class MainActivity extends Activity {
         // Frame generation as the Upscaler: the generator picked from a list (Off, ZeroFG, LSFG), and its options in a row of their own while one is chosen
         lsfgRow = new Ui.Setting(this, "✨", "Frame generation", v -> {
             if (!BuildConfig.NX_LSFG) { frameGen(); return; }
-            int[] o = FrameGenChoice.offered(BuildConfig.NX_ZEROFG);
-            pick("Frame generation", FrameGenChoice.labels(BuildConfig.NX_ZEROFG), FrameGenChoice.index(Lsfg.choice(this), BuildConfig.NX_ZEROFG), w -> {
+            int[] o = Lsfg.offered(this, Lsfg.choice(this));
+            pick("Frame generation", FrameGenChoice.labels(o), FrameGenChoice.index(Lsfg.choice(this), o), w -> {
                 Lsfg.choice(this, null, o[w]);
-                if (o[w] == FrameGenChoice.LSFG && Lsfg.find(this) == null) pickLosslessDll();   // LSFG needs the player's own DLL: the picker at once, never ZeroFG instead
+                if (Lsfg.needsDll(this, null)) pickLosslessDll();   // LSFG needs the player's own DLL: the picker at once, never ZeroFG instead
             });
         }).chevron(this);
         perf.addView(lsfgRow.view);

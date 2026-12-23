@@ -926,9 +926,9 @@ public final class GameSettings {
     }
 
     private static void frameGen(MainActivity a, Game g, Runnable done) {   // the generator (Lsfg.choice: DM_LSFG, DM_FG_BACKEND); the in-game panel changes it live
-        int[] o = FrameGenChoice.offered(BuildConfig.NX_ZEROFG);
-        choose(a, "Frame generation \u00B7 " + g.name, FrameGenChoice.labels(BuildConfig.NX_ZEROFG), firstLabel(null, FrameGenChoice.name(Lsfg.choice(a))), Lsfg.ownChoice(a, g.titleId),
-               FrameGenChoice.index(Lsfg.choice(a, g.titleId), BuildConfig.NX_ZEROFG), v -> {
+        int[] o = Lsfg.offered(a, Lsfg.choice(a, g.titleId));
+        choose(a, "Frame generation \u00B7 " + g.name, FrameGenChoice.labels(o), firstLabel(null, FrameGenChoice.name(Lsfg.choice(a))), Lsfg.ownChoice(a, g.titleId),
+               FrameGenChoice.index(Lsfg.choice(a, g.titleId), o), v -> {
                    Lsfg.choice(a, g.titleId, v == null ? null : o[v]);
                    if (Lsfg.needsDll(a, g.titleId)) a.pickLosslessDll();   // LSFG needs the player's own DLL: the picker at once, never ZeroFG instead
                }, done);

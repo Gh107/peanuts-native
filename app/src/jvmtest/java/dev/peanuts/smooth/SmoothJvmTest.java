@@ -62,6 +62,11 @@ public final class SmoothJvmTest {
         eq("Now: needs your Lossless.dll. Pick it in Settings › Graphics › Frame generation.",
                 PlayerWords.frameGen("-1 no Lossless.dll (the launcher looks in Documents/Emulation/bios, Switch2 and the app's files; or pick it in the launcher)"));
         eq("Now: this phone's GPU cannot run it.", PlayerWords.frameGen("-1 the GPU lacks shaderFloat16"));
+        eq("Now: this phone's GPU cannot run it.", PlayerWords.frameGen("-1 the GPU lacks threads in a compute group (LSFG 4 needs 1024, it has 512)"));
+        eq("Now: your Lossless.dll has no LSFG 4. In Steam, switch Lossless Scaling to its default branch, update it and pick the file again.",
+                PlayerWords.frameGen("-1 /data/user/0/dev.peanuts.android/files/lsfg/Lossless.dll: the DLL holds LSFG 3.1 but not LSFG 4 (wrong Steam branch: select"));
+        eq("Now: this app does not know your version of LSFG 4 yet. LSFG 3.1 or ZeroFG may still work.",
+                PlayerWords.frameGen("-1 /data/user/0/dev.peanuts.android/files/lsfg/Lossless.dll: the DLL holds a version of LSFG 4 this build does not know yet"));
         eq("Now: your Lossless.dll could not be read. Pick it again in Settings.", PlayerWords.frameGen("-1 /storage/emulated/0/Lossless.dll: bad header"));
         eq("Now: could not start. Share log has the details.", PlayerWords.frameGen("-1 the frame generation chain could not be made (see the [RED] lines)"));
         eq("Now: not in this version of the app.", PlayerWords.frameGen("-1 not in this build (built without NX_LSFG)"));
