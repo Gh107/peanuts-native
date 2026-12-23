@@ -598,19 +598,19 @@ fn the_index_finds_the_ranges_a_look_at_each_finds() {
     };
     let mut pools: Vec<(usize, usize)> = Vec::new();
     for _ in 0..4000 {
-        if pools.len() < 80 && random(2) == 0 {
+        if pools.len() < 700 && random(3) > 0 {
             let size = match random(20) {
-                0 => 1 + random(1 << 26),
+                0 => 1 + random(1 << 28),
                 _ => 1 + random(1 << 17),
             };
-            let pool = (base + random(1 << 12) * PAGE, size);
+            let pool = (base + random(1 << 16) * PAGE, size);
             pn_mem_dirty_add(ptr::without_provenance(pool.0), pool.1);
             pools.push(pool);
         } else if !pools.is_empty() {
             let pool = pools.swap_remove(random(pools.len()));
             pn_mem_dirty_remove(ptr::without_provenance(pool.0), pool.1);
         }
-        let lo = base + random(1 << 24);
+        let lo = base + random(1 << 28);
         let len = 1 + random(1 << 18);
         let mut found: Vec<usize> = Vec::new();
         super::index::over(lo, lo + len, |r| found.push(r.slot.load(Relaxed)));

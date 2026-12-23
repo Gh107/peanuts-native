@@ -14,23 +14,40 @@ use std::sync::atomic::{
     AtomicPtr, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release, fence,
 };
 
-/// Sorted by `base`. A table that became too small stays, as a reader may be in it.
+/// The live ranges of one class of sizes, sorted by `base`.
+///
+/// Classes, because a large pool may lie over many small ones: in one table the search for a small pool behind its start would
+/// go through all between them.
+#[derive(Default)]
+struct Index {
+    table: AtomicPtr<Table>,
+    len: AtomicUsize,
+}
+
+/// A table that became too small stays, as a reader may be in it.
 struct Table {
-    /// Where the range begins.
+    /// Where the range begins and ends.
     base: Vec<AtomicUsize>,
+    end: Vec<AtomicUsize>,
     /// The furthest end of this range and all before it.
     reach: Vec<AtomicUsize>,
     range: Vec<AtomicPtr<Range>>,
 }
 
-static TABLE: AtomicPtr<Table> = AtomicPtr::new(std::ptr::null_mut());
-static LEN: AtomicUsize = AtomicUsize::new(0);
+/// Up to 128 KiB, 4 MiB, 128 MiB, and more: in a class the pools behind a large one's start that end before its end are 32 at
+/// most, where pools do not lie over each other.
+static CLASSES: [Index; 4] = [const {
+    Index {
+        table: AtomicPtr::new(std::ptr::null_mut()),
+        len: AtomicUsize::new(0),
+    }
+}; 4];
 /// Odd while the index changes; another number after each change.
 static CHANGES: AtomicUsize = AtomicUsize::new(0);
 
-fn table() -> Option<&'static Table> {
-    // SAFETY: null or a leaked one.
-    unsafe { TABLE.load(Acquire).as_ref() }
+fn class_of(range: &Range) -> &'static Index {
+    let size = range.end() - range.base();
+    &CLASSES[[1 << 17, 1 << 22, 1 << 27].partition_point(|&most| most < size)]
 }
 
 /// Every live range over a byte of `[lo, hi)`, by their slots.
@@ -52,9 +69,25 @@ pub(super) fn over(lo: usize, hi: usize, mut to: impl FnMut(&'static Range)) {
 fn look_up(lo: usize, hi: usize) -> Option<[Option<&'static Range>; 8]> {
     let changes = CHANGES.load(Acquire);
     let mut found = [None; 8];
-    if let Some(table) = table() {
+    for class in &CLASSES {
+        class.look_up(lo, hi, &mut found)?;
+    }
+    fence(Acquire);
+    (changes & 1 == 0 && CHANGES.load(Relaxed) == changes).then_some(found)
+}
+
+impl Index {
+    fn table(&self) -> Option<&'static Table> {
+        // SAFETY: null or a leaked one.
+        unsafe { self.table.load(Acquire).as_ref() }
+    }
+
+    fn look_up(&self, lo: usize, hi: usize, found: &mut [Option<&'static Range>; 8]) -> Option<()> {
+        let Some(table) = self.table() else {
+            return Some(());
+        };
         // The first range that begins at or after the end.
-        let (mut first, mut end) = (0usize, LEN.load(Relaxed));
+        let (mut first, mut end) = (0usize, self.len.load(Relaxed));
         while first < end {
             let middle = first.midpoint(end);
             if table.base.get(middle)?.load(Relaxed) < hi {
@@ -67,15 +100,15 @@ fn look_up(lo: usize, hi: usize) -> Option<[Option<&'static Range>; 8]> {
             if table.reach.get(i)?.load(Relaxed) <= lo {
                 break;
             }
-            // SAFETY: null or a range, which stays where it is.
-            let range = unsafe { table.range.get(i)?.load(Acquire).as_ref() }?;
-            if range.end() > lo {
-                place(&mut found, range)?;
+            if table.end.get(i)?.load(Relaxed) > lo {
+                // SAFETY: null or a range, which stays where it is.
+                place(found, unsafe {
+                    table.range.get(i)?.load(Acquire).as_ref()
+                }?)?;
             }
         }
+        Some(())
     }
-    fence(Acquire);
-    (changes & 1 == 0 && CHANGES.load(Relaxed) == changes).then_some(found)
 }
 
 /// Puts `range` among the found ones, which are in the order of their slots. `None`: there is no room.
@@ -91,61 +124,85 @@ fn place(found: &mut [Option<&'static Range>; 8], range: &'static Range) -> Opti
     next.is_none().then_some(())
 }
 
-/// The index has `n` ranges now, from the place `from` on these ones.
-fn change(table: &Table, from: usize, n: usize, entries: &[*mut Range]) {
+/// Runs a change of the index.
+fn change(change: impl FnOnce()) {
     let changes = CHANGES.load(Relaxed);
     CHANGES.store(changes + 1, Relaxed);
     fence(Release);
-    let mut reach = match from {
-        0 => 0,
-        i => table.reach[i - 1].load(Relaxed),
-    };
-    for (i, &range) in (from..n).zip(entries) {
-        // SAFETY: a live range.
-        let (base, end) = unsafe { ((*range).base(), (*range).end()) };
-        reach = reach.max(end);
-        table.base[i].store(base, Relaxed);
-        table.reach[i].store(reach, Relaxed);
-        table.range[i].store(range, Release);
-    }
-    LEN.store(n, Relaxed);
-    TABLE.store(std::ptr::from_ref(table).cast_mut(), Release);
+    change();
     CHANGES.store(changes + 2, Release);
 }
 
-fn entries(table: &Table, from: usize) -> Vec<*mut Range> {
-    let all = &table.range[from..LEN.load(Relaxed)];
-    all.iter().map(|r| r.load(Relaxed)).collect()
+impl Table {
+    fn new(room: usize) -> &'static Self {
+        let numbers = || (0..room).map(|_| AtomicUsize::new(0)).collect();
+        Box::leak(Box::new(Self {
+            base: numbers(),
+            end: numbers(),
+            reach: numbers(),
+            range: (0..room).map(|_| AtomicPtr::default()).collect(),
+        }))
+    }
+
+    /// Has the entry of `from` at `i` too.
+    fn copy(&self, i: usize, of: &Table, from: usize) {
+        self.base[i].store(of.base[from].load(Relaxed), Relaxed);
+        self.end[i].store(of.end[from].load(Relaxed), Relaxed);
+        self.range[i].store(of.range[from].load(Relaxed), Release);
+    }
+
+    /// Makes `reach` right for the `n` entries, of which those before `from` are as they were.
+    fn reach(&self, from: usize, n: usize) {
+        let mut reach = from
+            .checked_sub(1)
+            .map_or(0, |i| self.reach[i].load(Relaxed));
+        for (end, to) in self.end[from..n].iter().zip(&self.reach[from..n]) {
+            reach = reach.max(end.load(Relaxed));
+            to.store(reach, Relaxed);
+        }
+    }
 }
 
 /// `range` is live from now on.
 pub(super) fn insert(range: &'static Range) {
-    let n = LEN.load(Relaxed);
-    let old = table();
+    let class = class_of(range);
+    let n = class.len.load(Relaxed);
+    let old = class.table();
     let at = old.map_or(0, |t| {
         t.base[..n].partition_point(|b| b.load(Relaxed) <= range.base())
     });
-    let mut moved = vec![std::ptr::from_ref(range).cast_mut()];
-    if let Some(old) = old.filter(|t| t.base.len() > n) {
-        moved.extend(entries(old, at));
-        return change(old, at, n + 1, &moved);
-    }
-    let room = (2 * n).max(1024);
-    let new = Box::leak(Box::new(Table {
-        base: (0..room).map(|_| AtomicUsize::new(0)).collect(),
-        reach: (0..room).map(|_| AtomicUsize::new(0)).collect(),
-        range: (0..room).map(|_| AtomicPtr::default()).collect(),
-    }));
-    let mut all = old.map_or(Vec::new(), |t| entries(t, 0));
-    all.insert(at, moved[0]);
-    change(new, 0, n + 1, &all);
+    let same = old.filter(|t| n < t.base.len());
+    let table = same.unwrap_or_else(|| Table::new((2 * n).max(256)));
+    // What stays where it is has to be copied into another table only.
+    let first = if same.is_some() { at } else { 0 };
+    change(|| {
+        if let Some(old) = old {
+            (at..n).rev().for_each(|i| table.copy(i + 1, old, i));
+            (first..at).for_each(|i| table.copy(i, old, i));
+        }
+        table.base[at].store(range.base(), Relaxed);
+        table.end[at].store(range.end(), Relaxed);
+        table.range[at].store(std::ptr::from_ref(range).cast_mut(), Release);
+        table.reach(first, n + 1);
+        class.len.store(n + 1, Relaxed);
+        class
+            .table
+            .store(std::ptr::from_ref(table).cast_mut(), Release);
+    });
 }
 
-/// `range` is not live any more.
+/// `range` is not live any more; it begins and ends where it did.
 pub(super) fn remove(range: &'static Range) {
-    let Some(table) = table() else { return };
-    let all = entries(table, 0);
-    if let Some(at) = all.iter().position(|&r| std::ptr::eq(r, range)) {
-        change(table, at, all.len() - 1, &all[at + 1..]);
+    let class = class_of(range);
+    let Some(table) = class.table() else { return };
+    let n = class.len.load(Relaxed);
+    let first = table.base[..n].partition_point(|b| b.load(Relaxed) < range.base());
+    let is = |r: &AtomicPtr<Range>| std::ptr::eq(r.load(Relaxed), range);
+    if let Some(i) = table.range[first..n].iter().position(is) {
+        change(|| {
+            (first + i + 1..n).for_each(|k| table.copy(k - 1, table, k));
+            table.reach(first + i, n - 1);
+            class.len.store(n - 1, Relaxed);
+        });
     }
 }
