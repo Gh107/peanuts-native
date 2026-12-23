@@ -25,7 +25,8 @@ use rt_pso::prep_guard;
 use rt_pso::turn::{self, HANG, TURN};
 use std::cell::RefCell;
 use std::ffi::{c_int, c_void};
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
+use std::time::Instant;
 
 /// [`enter`]: compile without a record (the guard is off or every slot is taken).
 pub const PN_COMPILE_OFF: c_int = -1;
@@ -84,10 +85,27 @@ fn busy() -> bool {
     busy
 }
 
+/// A call waited for another thread's since `since`: the lock does what it is for. Said at the 1st, 10th, 100th... one.
+fn tell_wait(since: Instant) {
+    static WAITS: AtomicU64 = AtomicU64::new(0);
+    static NS: AtomicU64 = AtomicU64::new(0);
+    let ns = since.elapsed().as_nanos() as u64;
+    let all = NS.fetch_add(ns, Ordering::Relaxed) + ns;
+    let n = WAITS.fetch_add(1, Ordering::Relaxed) + 1;
+    if n == 10u64.pow(n.ilog10()) {
+        say(&format!(
+            "[vk] compile lock: {n} call{} into the driver's compiler waited for another thread's so far, {:.1} ms in all",
+            if n == 1 { "" } else { "s" },
+            all as f64 / 1e6
+        ));
+    }
+}
+
 /// Runs `call` with this thread's compile recorded, and alone where the driver needs it. `try_only`: it compiles nothing
 /// (cache-only) and may be answered with None instead.
 fn alone<T>(try_only: bool, call: impl FnOnce() -> T) -> Option<T> {
     let scope = SCOPES.with_borrow(|s| s.last().copied());
+    let since = Instant::now();
     let pass = if !active() {
         None
     } else if let Some(s) = scope.filter(|s| try_only && s.nowait) {
@@ -101,6 +119,9 @@ fn alone<T>(try_only: bool, call: impl FnOnce() -> T) -> Option<T> {
     };
     if let Some(p) = &pass {
         tell_hang(p.found_hang);
+        if p.waited {
+            tell_wait(since);
+        }
         compile_guard::overlap(p.beside);
         static TOLD: AtomicBool = AtomicBool::new(false);
         if p.beside && !TOLD.swap(true, Ordering::Relaxed) {

@@ -354,6 +354,7 @@ fn a_hang_is_waited_for_once() {
     let t = Instant::now();
     let first = lock.enter(|| -8, limit);
     assert!(first.found_hang.is_some() && first.beside && t.elapsed() >= limit);
+    assert!(first.waited && !hung.waited);
     let t = Instant::now();
     for nice in [10, -8, 10] {
         assert!(!lock.busy(LONG).0);
@@ -372,6 +373,7 @@ fn a_hang_is_waited_for_once() {
     drop(first);
     let alone = lock.enter(|| 10, limit);
     assert!(alone.found_hang.is_none() && !alone.beside && lock.try_enter(LONG).is_none());
+    assert!(!alone.waited);
     drop(alone);
     assert!(!lock.busy(LONG).0);
 }

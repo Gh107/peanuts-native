@@ -55,7 +55,8 @@ line	ref	note	disposition	proof	phase	function
 571	PEANUTS	PEANUTS: a program's shader parts made from now (vka_pso.c pf_main), from nvnProgramSetShaders	open			
 572	PEANUTS	PEANUTS: (vka_shader.c)	open			
 573	PEANUTS	PEANUTS	obsolete	upstream #3464 removed bare marker comment		
-574	PEANUTS	PEANUTS: (vka_tex.c) before a pipeline layout is made	open			
+574	PEANUTS	PEANUTS: (rt-vk-backend texture/pool.rs) before a pipeline layout is made	open			
+-	PEANUTS	PEANUTS: (vka_tex.c) before a pipeline layout is made	obsolete	comment reworded; tracked open by the current row		
 575	PEANUTS	PEANUTS: (vka_shader.c) the end of the preparing step	open			
 584	note	the library's keys of one stage (count; -1 no library)	open		intake	
 585	note	shaders made so far that declare a shader image's format (vka_shader.c; the ctl stats line)	open		intake	

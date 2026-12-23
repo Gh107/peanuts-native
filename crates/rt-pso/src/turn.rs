@@ -98,6 +98,8 @@ pub struct Pass<'a> {
     pub found_hang: Option<u32>,
     /// Let in while another is still inside.
     pub beside: bool,
+    /// It had to wait for its turn.
+    pub waited: bool,
 }
 
 impl OneAtATime {
@@ -139,6 +141,7 @@ impl OneAtATime {
             id,
             found_hang,
             beside,
+            waited: false,
         }
     }
 
@@ -166,7 +169,7 @@ impl OneAtATime {
     /// thread.
     pub fn enter(&self, nice: impl Fn() -> c_int, hang: Duration) -> Pass<'_> {
         let mut s = self.state();
-        let (mut counted, mut found_hang) = (false, None);
+        let (mut counted, mut found_hang, mut waited) = (false, None, false);
         loop {
             let me = nice();
             if me <= 0 && !counted {
@@ -175,7 +178,9 @@ impl OneAtATime {
             }
             if s.stuck > 0 || (s.inside.is_empty() && (counted || s.urgent == 0)) {
                 s.urgent -= u32::from(counted);
-                return self.pass(s, me, found_hang);
+                let mut pass = self.pass(s, me, found_hang);
+                pass.waited = waited;
+                return pass;
             }
             if let (_, Some(thread)) = s.taken(hang) {
                 found_hang = Some(thread);
@@ -190,6 +195,7 @@ impl OneAtATime {
                 first.raised = true;
                 os::raise(first.thread, me);
             }
+            waited = true;
             s = match self.free.wait_timeout(s, LOOK.min(hang)) {
                 Ok((s, _)) => s,
                 Err(e) => e.into_inner().0,
