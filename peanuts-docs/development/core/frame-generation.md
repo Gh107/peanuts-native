@@ -287,7 +287,7 @@ At runtime in `lsfg_chain.c`, `slab_bind()` packs images into pooled `16 MiB` (`
 1. **`NFG = 3` ring buffer**: Uses three rotating command buffers and signaled fences (`F.fr[k]`), waiting on `F.fr[k].fence` before reusing the slot and holding `F.fr[k].held` (`vka_img *`) until GPU completion so window textures are never freed mid-copy.
 2. **Timeline semaphore synchronization**: Submits on `V.q` under `V.qmu`, waiting on the frame's `V.tl` timeline value (`fence`) at `VK_PIPELINE_STAGE_ALL_COMMANDS_BIT`, with `out_new()` outputs tagged at serial `0xF6000000 + i`.
 3. **`vka_gate_host_stall(1 / 0)`**: Brackets `rebuild_now()` on the present thread so GPU timeout gates pause their watchdog clock while a chain rebuild runs, preventing false queue-hang bans.
-4. **`own_fmt()` aliasing guard**: Detects when a game's RGBA8 window texture shares a differently formatted image (such as an `A2B10G10R10` render target) and issues `vkCmdCopyImage` instead of a format-reinterpreting `vkCmdBlitImage`. For diagnostics, `DM_LSFG_DUMP=<n>` (`fg_dump()`) captures chain intermediates and generated outputs as PNGs into `vka_ctl_dir()`.
+4. **`own_fmt()` aliasing guard**: Detects when a game's RGBA8 window texture shares a differently formatted image (such as an `A2B10G10R10` render target) and issues `vkCmdCopyImage` instead of a format-reinterpreting `vkCmdBlitImage`. For diagnostics, `DM_LSFG_DUMP=<n>` (`fg_dump()`) captures chain intermediates and generated outputs as PNGs into `vka_ctl_dir()`; from LSFG 4 the two game frames (`in<count & 1>` is game frame `count`, the other the one before it) and the generated ones.
 
 ## AFBC and UBWC friendly `SHADER_READ_ONLY_OPTIMAL` barriers
 

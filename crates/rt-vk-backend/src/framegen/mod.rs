@@ -435,6 +435,41 @@ unsafe extern "C" fn free() {
     lock(&LSFG4).chain = None;
 }
 
+/// `lsfg_dbg_img` (`lsfg/lsfg.h`): an image `DM_LSFG_DUMP` writes out.
+#[repr(C)]
+pub struct PnVkbFgDebugImage {
+    pub image: u64,
+    pub size: PnVkbFgSize,
+    pub format: i32,
+    pub layout: i32,
+    pub name: *const c_char,
+}
+
+/// The two game frames, named as LSFG 3.1's: game frame `count` is `in<count & 1>`, the other is the one before it.
+unsafe extern "C" fn debug_images(out: *mut PnVkbFgDebugImage, max: c_int) -> c_int {
+    let Some((images, [width, height])) = with(|_, _, chain| chain.frames()).flatten() else {
+        return 0;
+    };
+    let mut n = 0;
+    for (image, name) in images.into_iter().zip([c"in0", c"in1"]) {
+        if n >= max {
+            break;
+        }
+        // SAFETY: the caller's array has room for `max` images.
+        unsafe {
+            out.add(n as usize).write(PnVkbFgDebugImage {
+                image,
+                size: PnVkbFgSize { width, height },
+                format: FORMAT_R8G8B8A8_UNORM,
+                layout: LAYOUT_GENERAL,
+                name: name.as_ptr(),
+            });
+        }
+        n += 1;
+    }
+    n
+}
+
 /// `vka_fg_backend` (`vka_fg_backend.h`): handles are pointers there and numbers here, of the same 64 bits.
 #[repr(C)]
 pub struct PnVkbFgBackend {
@@ -448,7 +483,7 @@ pub struct PnVkbFgBackend {
     input: unsafe extern "C" fn(u64) -> u64,
     record: unsafe extern "C" fn(*mut c_void, u32, u64, c_int, usize) -> usize,
     free: unsafe extern "C" fn(),
-    debug_images: *const c_void,
+    debug_images: unsafe extern "C" fn(*mut PnVkbFgDebugImage, c_int) -> c_int,
 }
 
 // SAFETY: constants and functions that lock what they share.
@@ -467,5 +502,5 @@ pub static vka_fg_lsfg4: PnVkbFgBackend = PnVkbFgBackend {
     input,
     record,
     free,
-    debug_images: null(),
+    debug_images,
 };

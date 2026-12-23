@@ -14,6 +14,7 @@ pub const LAYOUT_UNDEFINED: i32 = 0;
 pub const LAYOUT_GENERAL: i32 = 1;
 pub const MEMORY_DEVICE_LOCAL: u32 = 1;
 pub const MEMORY_HOST_VISIBLE_COHERENT: u32 = 2 | 4;
+pub const USAGE_TRANSFER_SRC: u32 = 1;
 pub const USAGE_TRANSFER_DST: u32 = 2;
 pub const USAGE_SAMPLED: u32 = 4;
 pub const USAGE_STORAGE: u32 = 8;

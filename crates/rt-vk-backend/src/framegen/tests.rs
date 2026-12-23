@@ -263,6 +263,20 @@ fn gpu() -> Gpu {
 }
 
 #[test]
+fn the_dump_gets_nothing_without_a_chain_and_the_struct_is_cs() {
+    use super::PnVkbFgDebugImage as Image;
+    use std::mem::offset_of;
+    assert_eq!((size_of::<Image>(), offset_of!(Image, name)), (32, 24));
+    assert_eq!(
+        (offset_of!(Image, size), offset_of!(Image, format)),
+        (8, 16)
+    );
+    let mut out = MaybeUninit::<Image>::uninit();
+    // SAFETY: room for the one image asked for.
+    assert_eq!(unsafe { super::debug_images(out.as_mut_ptr(), 1) }, 0);
+}
+
+#[test]
 fn each_game_frame_records_what_it_needs_and_no_more() {
     let gpu = gpu();
     let plan = Plan::new([1280, 720], 50).unwrap();
@@ -283,8 +297,12 @@ fn each_game_frame_records_what_it_needs_and_no_more() {
     let (outputs, views) = ([1, 2, 3], [4, 5, 6]);
     let size = [1280, 720];
     let mut chain = Chain::new(&gpu, &kernels, size, 50, outputs, views).unwrap();
+    assert!(chain.frames().is_none());
     chain.begin(&gpu, std::ptr::null_mut());
     chain.begin(&gpu, std::ptr::null_mut());
+    // what DM_LSFG_DUMP shows, by the count's last bit
+    let inputs = [chain.input(0), chain.input(1)];
+    assert_eq!(chain.frames(), Some((inputs, size)));
     let images = plan.images.len() as u32 + 1;
     assert_eq!(std::mem::take(&mut *CALLS.lock().unwrap()).clears, images);
 

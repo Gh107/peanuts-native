@@ -170,9 +170,9 @@ impl Chain {
         let mut places = Vec::new();
         let (mut size, mut types) = (0u64, !0);
         for (n, i) in wanted.iter().enumerate() {
-            // a frame is only copied into and sampled, so the driver may keep it compressed
+            // a frame is only copied (out of it for DM_LSFG_DUMP) and sampled, so the driver may keep it compressed
             let own = if self.plan.frames.contains(&(n as u32)) {
-                0
+                USAGE_TRANSFER_SRC
             } else {
                 USAGE_STORAGE
             };
@@ -351,6 +351,13 @@ impl Chain {
     /// The image game frame `count` is copied into, in the general layout.
     pub fn input(&self, count: u64) -> u64 {
         self.pictures[self.plan.frames[(count & 1) as usize] as usize].image
+    }
+
+    /// The two game frames there are, by the bank they are in: frame `count` is in `count & 1`. None before the first one.
+    pub fn frames(&self) -> Option<([u64; 2], [u32; 2])> {
+        let [a, b] = self.plan.frames.map(|n| n as usize);
+        let images = [self.pictures[a].image, self.pictures[b].image];
+        self.cleared.then_some((images, self.plan.images[a].size))
     }
 
     /// Before the first copy: every image in its layout, and zeros in them.
