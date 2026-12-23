@@ -81,6 +81,37 @@ pub unsafe extern "C" fn pn_rg_t2t_stencil_spv(out_len: *mut usize) -> *const u3
     .unwrap_or(std::ptr::null())
 }
 
+/// `VkAttachmentLoadOp`.
+const LOAD_OP_LOAD: u32 = 0;
+const LOAD_OP_CLEAR: u32 = 1;
+/// `VkImageAspectFlagBits`.
+const ASPECT_DEPTH: u32 = 2;
+const ASPECT_STENCIL: u32 = 4;
+
+/// The load ops of a clear-only pass over a depth / stencil image: CLEAR for an aspect in `aspects` when the clear is made
+/// by the load op (`by_load`, a whole level only), LOAD for one that keeps its content or is cleared inside the pass.
+///
+/// # Safety
+/// `depth` and `stencil` must each point to a writable `VkAttachmentLoadOp` when non-null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rg_clear_load_ops(
+    by_load: bool,
+    aspects: u32,
+    depth: *mut u32,
+    stencil: *mut u32,
+) {
+    for (out, aspect) in [(depth, ASPECT_DEPTH), (stencil, ASPECT_STENCIL)] {
+        // SAFETY: non-null pointers are writable (the caller's promise).
+        if let Some(out) = unsafe { out.as_mut() } {
+            *out = if by_load && aspects & aspect != 0 {
+                LOAD_OP_CLEAR
+            } else {
+                LOAD_OP_LOAD
+            };
+        }
+    }
+}
+
 /// Convert four float clear color components into Vulkan clear-color words (4 x `u32`).
 ///
 /// `kind`: 1 = unsigned int, 2 = signed int, otherwise float (with sRGB encoding on RGB when
@@ -637,6 +668,24 @@ mod tests {
         assert_eq!(unsafe { *ptr.add(1) }, 0x0001_0300);
         let ptr_null = unsafe { pn_rg_t2t_stencil_spv(std::ptr::null_mut()) };
         assert_eq!(ptr_null, ptr);
+    }
+
+    #[test]
+    fn a_load_op_clear_keeps_the_other_aspect() {
+        let ops = |by_load, aspects| {
+            let (mut d, mut s) = (9, 9);
+            // SAFETY: both point to a writable word.
+            unsafe { pn_rg_clear_load_ops(by_load, aspects, &mut d, &mut s) };
+            (d, s)
+        };
+        assert_eq!(ops(true, ASPECT_DEPTH), (LOAD_OP_CLEAR, LOAD_OP_LOAD));
+        assert_eq!(ops(true, ASPECT_STENCIL), (LOAD_OP_LOAD, LOAD_OP_CLEAR));
+        assert_eq!(ops(true, 6), (LOAD_OP_CLEAR, LOAD_OP_CLEAR));
+        assert_eq!(ops(false, 6), (LOAD_OP_LOAD, LOAD_OP_LOAD));
+        // a colour clear
+        assert_eq!(ops(true, 1), (LOAD_OP_LOAD, LOAD_OP_LOAD));
+        // SAFETY: null pointers are skipped.
+        unsafe { pn_rg_clear_load_ops(true, 6, std::ptr::null_mut(), std::ptr::null_mut()) };
     }
 
     #[test]
