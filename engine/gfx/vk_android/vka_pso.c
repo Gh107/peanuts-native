@@ -1152,7 +1152,7 @@ static void *pp_main(void *a) {
             break;
         }
         int tgt = atomic_load(&g_pp_target_threads);
-        if (me >= tgt || (atomic_load(&g_pp_actions) & PN_PREP_ACT_THROTTLE_WAIT)) {
+        if ((me >= tgt || (atomic_load(&g_pp_actions) & PN_PREP_ACT_THROTTLE_WAIT)) && atomic_load(&g_pp_next) < g_pp_total) {   // (none left: it ends below, pp_prepare waits for that)
             atomic_store(&g_pp_cur[me], UINT32_MAX);
             usleep(200000);
             continue;

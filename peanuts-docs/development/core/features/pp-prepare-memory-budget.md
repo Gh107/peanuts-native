@@ -65,7 +65,7 @@ Actions returned by `pn_prep_budget_step()` map directly to runtime operations:
 
 | Action / Field | Runtime Behavior |
 | --- | --- |
-| `target_threads` | Active worker slots `0..target_threads-1`; higher slots set `g_pp_cur[me] = UINT32_MAX` and sleep `200 ms` |
+| `target_threads` | Active worker slots `0..target_threads-1`; higher slots set `g_pp_cur[me] = UINT32_MAX` and sleep `200 ms`, until the last program is taken: then they end, as the supervisor joins them (until 2026-12-24 they slept on, and a step that ended with a lowered target stayed on "Preparing shaders" until Play anyway) |
 | `PN_PREP_ACT_THROTTLE_WAIT` | All workers pause between programs in `200 ms` sleeps; stops cleanly after `15 s` or `15` rounds without recovery |
 | `PN_PREP_ACT_RECYCLE_WORKER` | Requests alive workers to exit cleanly after their current program; supervisor joins and respawns fresh pthreads for active slots to release driver TLS and compiler arenas |
 | `PN_PREP_ACT_PURGE_HEAP` | Calls `heap_purge()` (`mallopt(M_PURGE, 0)` on Bionic, `malloc_trim(0)` on glibc) and `vka_shader_lib_advise_drop()` |
