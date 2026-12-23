@@ -93,9 +93,17 @@ pub extern "C" fn pn_tex_dimension_view(dim: u8) -> i32 {
     }
 }
 
+/// An NVN sampler's LOD range in Vulkan's terms. Maxwell clamps with `max(min, min(max, lod))`: the minimum wins over a
+/// maximum below it and a NaN minimum counts as 0. Vulkan takes only an ordered range.
+pub fn lod_range(min: f32, max: f32) -> (f32, f32) {
+    let min = if min.is_nan() { 0.0 } else { min };
+    (min, if max > min { max } else { min })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_tex_sampler_pin(mip: bool, min: f32, max: f32, draw: bool) -> i32 {
     if mip {
+        let (min, max) = lod_range(min, max);
         return if min == max && (0.0..=15.0).contains(&min) && min.fract() == 0.0 {
             min as i32
         } else {
@@ -240,10 +248,13 @@ fn feedback_mips() {
         assert_eq!(pn_tex_sampler_pin(true, lod, lod, false), lod as i32);
         assert_eq!(pn_tex_sampler_pin(false, lod, lod, false), -1);
     }
-    for lod in [-1., 2.5, 16., f32::NAN] {
+    for lod in [-1., 2.5, 16.] {
         assert_eq!(pn_tex_sampler_pin(true, lod, lod, false), -1);
     }
     assert_eq!(pn_tex_sampler_pin(true, 2., 3., false), -1);
+    // The minimum wins over a maximum below it, so the range is one level.
+    assert_eq!(pn_tex_sampler_pin(true, 3., 1., false), 3);
+    assert_eq!(pn_tex_sampler_pin(true, f32::NAN, 0., false), 0);
     for base in 0..4u32 {
         for n in 1..7u32 {
             for att in 0..10 {
