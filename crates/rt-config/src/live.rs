@@ -353,7 +353,8 @@ pub struct PnLiveControls {
     /// (`PnDrawConfig::tail_release`), `0` = off, `1` = on, `2` = on and checked, `3` = on with poison, default `-1`).
     pub nvn_tail_release: AtomicI32,
     /// `DM_NVN_RECORD_TWIN`: the replay reads copies of a submission's command records (`0` = off, `1` = on, `2` = on and compared with
-    /// the records before the commit, `-1` = on where the CPU does not cache the GPU's memory, default `-1`).
+    /// the records before the commit, `3` = as `2`, and measures the ways to read them, `-1` = on where the CPU does not cache the
+    /// GPU's memory, default `-1`).
     pub nvn_record_twin: AtomicI32,
     /// `DM_VK_TF_PASS`: transform feedback captures share a pass (`0` = off, `1` = on, `2` = on and checked, default `0`).
     pub tf_pass: AtomicI32,

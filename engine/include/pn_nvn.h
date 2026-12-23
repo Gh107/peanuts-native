@@ -1155,6 +1155,8 @@ void pn_nvn_rec_downsample(PnNvnCommandBuffer *c,
  * Before a submission is replayed: copies its command records and has `handles` name the copies. Null: it is replayed from
  * the game's memory.
  *
+ * `DM_NVN_RECORD_TWIN=3` is as 2, and reads the game's memory in each of [`WAYS`] by turns, a frame each.
+ *
  * `bad` is whether an address cannot be a record's (`vka_cmdhandle.h`), `mode` is `DM_NVN_RECORD_TWIN`, `memory_flags` are the
  * property flags of the GPU's memory that the game sees, and `frame` is the game's.
  *
@@ -1187,7 +1189,7 @@ const uint8_t *pn_nvn_twin_original(const struct PnNvnTwins *twins, const uint8_
 
 /**
  * The submission's last record is replayed and its commit comes next (after it the game may change the records). With
- * `DM_NVN_RECORD_TWIN=2` they have to be as they were copied.
+ * `DM_NVN_RECORD_TWIN=2` or 3 they have to be as they were copied.
  *
  * # Safety
  * `twins` is null or from [`pn_nvn_twin_begin`], and is not used again. The game's records are as for that.

@@ -24,8 +24,8 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 /// The copy goes on in steps of this many bytes. A step never leaves the page the walk has reached, as nothing says that the
-/// next one is mapped.
-const STEP: usize = 1024;
+/// next one is mapped. What is read past a segment's end is lost time: most segments are a few hundred bytes long.
+const STEP: usize = 256;
 /// Copies of one submission; what is over it is read in place.
 const MOST: usize = 8 << 20;
 /// A block of the arena, in words. Blocks never move.
@@ -82,6 +82,37 @@ pub struct PnNvnTwins {
     bytes: usize,
     checked: bool,
 }
+
+/// The ways to read the game's memory. `DM_NVN_RECORD_TWIN=3` takes them in turns and says how fast each is: memory that is
+/// not cached is read as wide as the instruction asks, and which one the memory answers best is the processor's matter.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Way {
+    /// The system's `memmove`.
+    Move,
+    /// Pairs of 16 byte registers, a line of 64 bytes at a time.
+    #[cfg(target_arch = "aarch64")]
+    Pairs,
+    /// The same, without a place in the caches (`LDNP`).
+    #[cfg(target_arch = "aarch64")]
+    PairsUncached,
+    /// `LDNP` over 256 bytes before the first is stored.
+    #[cfg(target_arch = "aarch64")]
+    Block,
+    /// Four registers in one instruction (`LD1`).
+    #[cfg(target_arch = "aarch64")]
+    Four,
+}
+
+#[cfg(target_arch = "aarch64")]
+const WAYS: [(Way, &str); 5] = [
+    (Way::Move, "memmove"),
+    (Way::Pairs, "LDP"),
+    (Way::PairsUncached, "LDNP"),
+    (Way::Block, "LDNP by 256 bytes"),
+    (Way::Four, "LD1"),
+];
+#[cfg(not(target_arch = "aarch64"))]
+const WAYS: [(Way, &str); 1] = [(Way::Move, "memmove")];
 
 /// Reads guest memory: `n` bytes at `at` into `to`.
 type Read<'a> = &'a mut dyn FnMut(u64, *mut u8, usize);
@@ -280,8 +311,9 @@ struct Sums {
     bytes: u64,
     most_bytes: usize,
     in_place: u64,
-    copy_ns: u64,
     differ: u64,
+    /// By the way of reading: the bytes read, those past the segments' ends too, and the time of the whole copy.
+    ways: [(u64, u64); WAYS.len()],
 }
 
 #[derive(Default)]
@@ -295,14 +327,122 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 /// # Safety
 /// `n` bytes at `at` can be read, and there is room for them at `to`.
-unsafe fn read_guest(at: u64, to: *mut u8, n: usize) {
+unsafe fn read_guest(way: Way, at: u64, to: *mut u8, n: usize) {
     let from = std::ptr::with_exposed_provenance::<u8>(at as usize);
-    // SAFETY: the caller's contract. The rest of the last step may be the copies' own memory, when the host lent the segment.
-    unsafe { std::ptr::copy(from, to, n) };
+    match way {
+        // SAFETY: the caller's contract. The rest of the last step may be the copies' own memory, when the host lent the segment.
+        Way::Move => unsafe { std::ptr::copy(from, to, n) },
+        #[cfg(target_arch = "aarch64")]
+        // SAFETY: the caller's contract; a line that holds a byte of it lies in that byte's page.
+        _ => unsafe { lines::read(way, from, to, n) },
+    }
+}
+
+/// Reads by whole lines of 64 bytes, each at an address that is a multiple of 64.
+#[cfg(target_arch = "aarch64")]
+mod lines {
+    use super::Way;
+    use std::arch::asm;
+
+    const LINE: usize = 64;
+
+    #[repr(align(64))]
+    struct Line([u8; LINE]);
+
+    /// # Safety
+    /// The lines with a byte of the `n` at `from` can be read, and there is room for `n` bytes at `to`.
+    pub unsafe fn read(way: Way, mut from: *const u8, mut to: *mut u8, mut n: usize) {
+        let mut line = Line([0; LINE]);
+        // SAFETY: the caller's contract.
+        unsafe {
+            let before = from.addr() % LINE;
+            if before != 0 && n > 0 {
+                let k = n.min(LINE - before);
+                whole(way, from.sub(before), line.0.as_mut_ptr(), 1);
+                to.copy_from_nonoverlapping(line.0.as_ptr().add(before), k);
+                (from, to, n) = (from.add(k), to.add(k), n - k);
+            }
+            let lines = n / LINE;
+            whole(way, from, to, lines);
+            let done = lines * LINE;
+            if n > done {
+                whole(way, from.add(done), line.0.as_mut_ptr(), 1);
+                to.add(done)
+                    .copy_from_nonoverlapping(line.0.as_ptr(), n - done);
+            }
+        }
+    }
+
+    /// # Safety
+    /// `lines` lines at `from`, a multiple of 64, can be read, and there is room for them at `to`.
+    unsafe fn whole(way: Way, mut from: *const u8, mut to: *mut u8, mut lines: usize) {
+        // SAFETY: the caller's contract: each round reads and writes the bytes it counts.
+        unsafe {
+            while way == Way::Block && lines >= 4 {
+                asm!(
+                    "ldnp q0, q1, [{from}]",
+                    "ldnp q2, q3, [{from}, #32]",
+                    "ldnp q4, q5, [{from}, #64]",
+                    "ldnp q6, q7, [{from}, #96]",
+                    "ldnp q16, q17, [{from}, #128]",
+                    "ldnp q18, q19, [{from}, #160]",
+                    "ldnp q20, q21, [{from}, #192]",
+                    "ldnp q22, q23, [{from}, #224]",
+                    "stp q0, q1, [{to}]",
+                    "stp q2, q3, [{to}, #32]",
+                    "stp q4, q5, [{to}, #64]",
+                    "stp q6, q7, [{to}, #96]",
+                    "stp q16, q17, [{to}, #128]",
+                    "stp q18, q19, [{to}, #160]",
+                    "stp q20, q21, [{to}, #192]",
+                    "stp q22, q23, [{to}, #224]",
+                    from = in(reg) from, to = in(reg) to,
+                    out("v0") _, out("v1") _, out("v2") _, out("v3") _,
+                    out("v4") _, out("v5") _, out("v6") _, out("v7") _,
+                    out("v16") _, out("v17") _, out("v18") _, out("v19") _,
+                    out("v20") _, out("v21") _, out("v22") _, out("v23") _,
+                    options(nostack, preserves_flags)
+                );
+                (from, to, lines) = (from.add(4 * LINE), to.add(4 * LINE), lines - 4);
+            }
+            for i in 0..lines {
+                let (from, to) = (from.add(i * LINE), to.add(i * LINE));
+                match way {
+                    Way::Four => asm!(
+                        "ld1 {{v0.16b, v1.16b, v2.16b, v3.16b}}, [{from}]",
+                        "st1 {{v0.16b, v1.16b, v2.16b, v3.16b}}, [{to}]",
+                        from = in(reg) from, to = in(reg) to,
+                        out("v0") _, out("v1") _, out("v2") _, out("v3") _,
+                        options(nostack, preserves_flags)
+                    ),
+                    Way::Pairs | Way::Move => asm!(
+                        "ldp q0, q1, [{from}]",
+                        "ldp q2, q3, [{from}, #32]",
+                        "stp q0, q1, [{to}]",
+                        "stp q2, q3, [{to}, #32]",
+                        from = in(reg) from, to = in(reg) to,
+                        out("v0") _, out("v1") _, out("v2") _, out("v3") _,
+                        options(nostack, preserves_flags)
+                    ),
+                    Way::PairsUncached | Way::Block => asm!(
+                        "ldnp q0, q1, [{from}]",
+                        "ldnp q2, q3, [{from}, #32]",
+                        "stp q0, q1, [{to}]",
+                        "stp q2, q3, [{to}, #32]",
+                        from = in(reg) from, to = in(reg) to,
+                        out("v0") _, out("v1") _, out("v2") _, out("v3") _,
+                        options(nostack, preserves_flags)
+                    ),
+                }
+            }
+        }
+    }
 }
 
 /// Before a submission is replayed: copies its command records and has `handles` name the copies. Null: it is replayed from
 /// the game's memory.
+///
+/// `DM_NVN_RECORD_TWIN=3` is as 2, and reads the game's memory in each of [`WAYS`] by turns, a frame each.
 ///
 /// `bad` is whether an address cannot be a record's (`vka_cmdhandle.h`), `mode` is `DM_NVN_RECORD_TWIN`, `memory_flags` are the
 /// property flags of the GPU's memory that the game sees, and `frame` is the game's.
@@ -329,13 +469,22 @@ pub unsafe extern "C" fn pn_nvn_twin_begin(
     sums.frame(frame, memory_flags);
     let mut twins = free.pop().unwrap_or_default();
     twins.clear();
-    twins.checked = mode == 2;
+    twins.checked = mode >= 2;
+    let way = if mode == 3 {
+        frame as usize % WAYS.len()
+    } else {
+        0
+    };
+    let mut bytes = 0;
 
     let start = Instant::now();
     // SAFETY: `bad` takes any address.
     let is_record = |at: u64| unsafe { bad(std::ptr::with_exposed_provenance(at as usize)) == 0 };
     // SAFETY: the walk stays in the pages its records reach.
-    let mut read = |at, to: *mut u8, n| unsafe { read_guest(at, to, n) };
+    let mut read = |at, to: *mut u8, n| unsafe {
+        bytes += n as u64;
+        read_guest(WAYS[way].0, at, to, n);
+    };
     // SAFETY: the caller's contract.
     let handles = unsafe { std::slice::from_raw_parts_mut(handles, n as usize) };
     for handle in &*handles {
@@ -345,7 +494,8 @@ pub unsafe extern "C" fn pn_nvn_twin_begin(
     for handle in handles {
         *handle = std::ptr::with_exposed_provenance(twins.of(handle.addr() as u64) as usize);
     }
-    sums.copy_ns += start.elapsed().as_nanos() as u64;
+    let took = &mut sums.ways[way];
+    *took = (took.0 + bytes, took.1 + start.elapsed().as_nanos() as u64);
 
     sums.submissions += 1;
     sums.segments += twins.twins.len() as u64;
@@ -383,7 +533,7 @@ pub unsafe extern "C" fn pn_nvn_twin_original(
 }
 
 /// The submission's last record is replayed and its commit comes next (after it the game may change the records). With
-/// `DM_NVN_RECORD_TWIN=2` they have to be as they were copied.
+/// `DM_NVN_RECORD_TWIN=2` or 3 they have to be as they were copied.
 ///
 /// # Safety
 /// `twins` is null or from [`pn_nvn_twin_begin`], and is not used again. The game's records are as for that.
@@ -398,7 +548,7 @@ pub unsafe extern "C" fn pn_nvn_twin_end(twins: *mut PnNvnTwins) {
     let State { sums, free } = state.get_or_insert_default();
     if twins.checked {
         // SAFETY: the records are still there.
-        let mut read = |at, to: *mut u8, n| unsafe { read_guest(at, to, n) };
+        let mut read = |at, to: *mut u8, n| unsafe { read_guest(Way::Move, at, to, n) };
         twins.check(&mut read, |segment, byte, now, was| {
             sums.differ += 1;
             if sums.differ <= 8 {
@@ -433,15 +583,18 @@ impl Sums {
     fn say(&self, flags: u32) {
         let frames = self.frames.max(1) as f64;
         let per = |n: u64| n as f64 / frames;
+        let read: u64 = self.ways.iter().map(|w| w.0).sum();
+        let ns: u64 = self.ways.iter().map(|w| w.1).sum();
         log(format_args!(
-            "[nvn] command records replayed from copies, {} frames: {:.1} submissions, {:.1} segments and {:.1} KB a frame (at most {:.1} KB a submission), copied in {:.0} us a frame ({:.2} GB/s) from memory of type {:#x} ({}); {} segments read in place; {} changed",
+            "[nvn] command records replayed from copies, {} frames: {:.1} submissions, {:.1} segments and {:.1} KB a frame (at most {:.1} KB a submission), {:.1} KB read in {:.0} us a frame ({:.2} GB/s) from memory of type {:#x} ({}); {} segments read in place; {} changed",
             self.frames,
             per(self.submissions),
             per(self.segments),
             per(self.bytes) / 1024.0,
             self.most_bytes as f64 / 1024.0,
-            per(self.copy_ns) / 1e3,
-            self.bytes as f64 / self.copy_ns.max(1) as f64,
+            per(read) / 1024.0,
+            per(ns) / 1e3,
+            read as f64 / ns.max(1) as f64,
             Hex(flags.into()),
             if flags & HOST_CACHED != 0 {
                 "cached"
@@ -451,6 +604,16 @@ impl Sums {
             self.in_place,
             self.differ
         ));
+        if self.ways.iter().skip(1).any(|w| w.0 > 0) {
+            let each = WAYS.iter().zip(&self.ways);
+            let each = each.map(|((_, name), (read, ns))| {
+                format!("{name} {:.2} GB/s", *read as f64 / (*ns).max(1) as f64)
+            });
+            log(format_args!(
+                "[nvn] command records, the ways to read them: {}",
+                each.collect::<Vec<_>>().join(", ")
+            ));
+        }
     }
 }
 
