@@ -1518,6 +1518,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) present_grid;
     /**
+     * `DM_VK_FG_GRID`: generated frames and the game frames between them each get their own refresh of the measured panel grid (default `false`).
+     */
+    PN_ATOMIC(bool) fg_grid;
+    /**
      * `DM_VK_ACQ_CPU_WAIT`: the present thread waits on the CPU until the acquired swapchain image is free, before its copy goes to the queue (default `false`).
      */
     PN_ATOMIC(bool) acq_cpu_wait;

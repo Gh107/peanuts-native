@@ -104,6 +104,7 @@ const ALL_BATTLE1_ENV_KEYS: &[&str] = &[
     "DM_VK_CRT_LINES",
     "DM_VK_OVERLAY",
     "DM_VK_ACQ_CPU_WAIT",
+    "DM_VK_FG_GRID",
     "DM_VK_PRESENT_TRACE",
     "DM_VK_FRAME_RATE",
     "DM_VK_FRAME_RATE_HOLD",
@@ -1163,6 +1164,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_PRESENT_GRID", "0"),
         ("DM_VK_PRESENT_PREWAIT", "1"),
         ("DM_VK_ACQ_CPU_WAIT", "1"),
+        ("DM_VK_FG_GRID", "1"),
         ("DM_VK_PRESENT_TRACE", "1"),
         ("DM_VK_PRESENT_BY_STORAGE", "0"),
         ("DM_VK_PACE_PANEL", "0"),
@@ -1500,6 +1502,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert!(live.mem_shadow.load(Ordering::Acquire));
     assert_eq!(live.vmirror.load(Ordering::Acquire), 1);
     assert!(live.acq_cpu_wait.load(Ordering::Acquire));
+    assert!(live.fg_grid.load(Ordering::Acquire));
     assert_eq!(live.mem_lifetime.load(Ordering::Acquire), 1);
     assert_eq!(live.upload_mt_bcn.load(Ordering::Acquire), 1);
     assert_eq!(live.depth_off_op.load(Ordering::Acquire), 0);
@@ -1546,6 +1549,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert!(!live.mem_shadow.load(Ordering::Acquire));
     assert_eq!(live.vmirror.load(Ordering::Acquire), -1);
     assert!(!live.acq_cpu_wait.load(Ordering::Acquire));
+    assert!(!live.fg_grid.load(Ordering::Acquire));
     assert_eq!(live.mem_lifetime.load(Ordering::Acquire), -1);
     assert_eq!(live.upload_mt_bcn.load(Ordering::Acquire), -1);
     assert_eq!(live.depth_off_op.load(Ordering::Acquire), -1);

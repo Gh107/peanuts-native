@@ -51,7 +51,19 @@ pub struct PnPanel {
 pub struct PnPanelGrid {
     /// Most recently assigned desired present timestamp on the grid.
     pub last: u64,
+    /// Where that image was due before it was put on the grid. With a hold that is no whole
+    /// number of refreshes the difference carries over to the next image.
+    pub ideal: u64,
+    /// Frame generation: images of the same game frame queued before this one. The caller sets it
+    /// to `0` at each game frame, [`pn_sched_panel_meter_next`] counts.
+    pub before: u32,
+    /// Frame generation: images in a row that were due a refresh or more later than needed.
+    pub ahead: u32,
 }
+
+/// Images in a row that may be due one refresh later than needed before the chain is pulled back:
+/// about half a second at 60 images a second, longer than the jitter of a frame around a refresh.
+const METER_AHEAD_IMAGES: u32 = 32;
 
 fn absdiff_impl(a: u64, b: u64) -> u64 {
     a.abs_diff(b)
@@ -411,6 +423,103 @@ pub unsafe extern "C" fn pn_sched_panel_grid_next_deadline(
         t = up_impl(anchor, r, first);
     }
     grid.last = t;
+    grid.ideal = t;
+    t
+}
+
+/// The refresh the next image is meant for while frame generation runs (`DM_VK_FG_GRID`).
+///
+/// Generated images and the game frame after them reach the queue back to back, so each one
+/// gets a refresh of its own, `period_ns` after the image before it. A hold within 0.15 refresh
+/// of a whole number is that many measured refreshes; any other hold (50 to 100 fps on a 120 Hz
+/// panel) keeps its average over several images.
+///
+/// A game that catches up after a stall leaves the chain later than needed, and every image after
+/// it would be shown that much later. Two refreshes too late, or one for `METER_AHEAD_IMAGES`
+/// images in a row, pulls it back: by a shorter hold where one fits, else the game frame takes the
+/// refresh of the generated image right before it (`g->before` is not `0`) and replaces that image.
+/// In no other case do two images get the same refresh.
+///
+/// Sets `*late` (when non-null) to `1` if the chain missed its deadline or ran more than eight
+/// holds ahead and restarted at the first refresh the compositor can still reach. Returns `0`
+/// and clears the chain without a measured refresh (`anchor` or `r` is `0`), without a period,
+/// or when `g` is null.
+///
+/// # Safety
+/// `g` must be null or point to a valid, writable [`PnPanelGrid`].
+/// `late` must be null or point to a valid, writable `i32`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_sched_panel_meter_next(
+    g: *mut PnPanelGrid,
+    anchor: u64,
+    r: u64,
+    period_ns: u64,
+    now: u64,
+    deadline_ns: u64,
+    late: *mut i32,
+) -> u64 {
+    if !late.is_null() {
+        // SAFETY: caller guarantees `late` is valid and writable when non-null.
+        unsafe { *late = 0 };
+    }
+    if g.is_null() {
+        return 0;
+    }
+    // SAFETY: caller guarantees `g` is valid and writable when non-null.
+    let grid = unsafe { &mut *g };
+    if anchor == 0 || r == 0 || period_ns == 0 {
+        *grid = PnPanelGrid::default();
+        return 0;
+    }
+    let whole = u64::from(hold_impl(period_ns, r));
+    let step = if whole != 0 {
+        whole.saturating_mul(r)
+    } else {
+        period_ns.max(r)
+    };
+    let reach = now.saturating_add(deadline_ns.max(r / 2));
+    let first = up_impl(anchor, r, reach);
+    let (mut ideal, mut t) = (0, 0);
+    if grid.last != 0 {
+        ideal = if whole != 0 { grid.last } else { grid.ideal }.saturating_add(step);
+        t = near_impl(anchor, r, ideal).max(near_impl(anchor, r, grid.last.saturating_add(r)));
+    }
+    if t < first || t > first.saturating_add(step.saturating_mul(8)) {
+        if !late.is_null() {
+            // SAFETY: caller guarantees `late` is valid and writable when non-null.
+            unsafe { *late = i32::from(grid.last != 0) };
+        }
+        t = first;
+        ideal = first;
+    }
+    // The earliest this image can be due with the images of its game frame a hold apart
+    let need = up_impl(
+        anchor,
+        r,
+        first.saturating_add(step.saturating_mul(u64::from(grid.before))),
+    );
+    let spare = t.saturating_sub(need).saturating_add(r / 2) / r;
+    grid.ahead = if spare == 0 {
+        0
+    } else {
+        grid.ahead.saturating_add(1)
+    };
+    if spare >= 2 || grid.ahead >= METER_AHEAD_IMAGES {
+        let sooner = need.max(near_impl(anchor, r, grid.last.saturating_add(r)));
+        let to = if sooner < t {
+            sooner
+        } else if grid.before != 0 && grid.last >= first {
+            grid.last
+        } else {
+            t
+        };
+        if to < t {
+            (t, ideal, grid.ahead) = (to, to, 0);
+        }
+    }
+    grid.last = t;
+    grid.ideal = if whole != 0 { t } else { ideal };
+    grid.before = grid.before.saturating_add(1);
     t
 }
 
