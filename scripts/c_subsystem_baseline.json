@@ -88,7 +88,7 @@
     },
     "engine/gfx/tests/t_present_rescue_focus.c": 8,
     "engine/gfx/tests/t_thermal.c": 100,
-    "engine/gfx/tex/nvn_deswizzle.h": 15,
+    "engine/gfx/tex/nvn_deswizzle.h": 12,
     "engine/gfx/tex/tests/t_tex.c": {
       "ceiling": 535,
       "exception": "upstream/dev intake ba5eb6f58a"

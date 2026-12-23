@@ -11,7 +11,7 @@ static unsigned g_switch2;
 static nvn_texlayout layout_of(const nvn_texdesc *d) { nvn_texlayout L; nvn_tex_layout(d, g_switch2, &L); return L; }
 #define level_of(d, level, layer) nvn_tiled_level(d, (nvn_texlayout[]){layout_of(d)}, level, layer)
 #define deswizzle(d, ...) nvn_deswizzle(d, (nvn_texlayout[]){layout_of(d)}, __VA_ARGS__)
-#define swizzle(d, ...) nvn_swizzle(d, (nvn_texlayout[]){layout_of(d)}, __VA_ARGS__)
+#define swizzle(d, level, layer, src, pitch, dst) pn_tex_move_tiled(level_of(d, level, layer), dst, (uint8_t *)(src), pitch, false, 0, UINT32_MAX)
 #define offset_in(x, y, z, row_bytes, nrows, h, depth) nvn_bl_offset(&(PnTiledLevel){.gobs = ((row_bytes) + 63) / 64, .rows = nrows, .th = h, .td = depth, .is_switch2 = g_switch2}, x, y, z)
 static int checks, fails;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("  ✗ "); printf(__VA_ARGS__); printf("\n"); } } while (0)

@@ -74,7 +74,8 @@ impl PnTiledLevel {
     }
 }
 
-/// Where byte `x` of row `y` in slice `z` is, from the start of the level.
+/// For the test of the addresses (`engine/gfx/tex/tests/t_tex.c`) alone: where byte `x` of row `y` in slice `z` is, from the
+/// start of the level.
 ///
 /// # Safety
 /// `l` must point to a level.

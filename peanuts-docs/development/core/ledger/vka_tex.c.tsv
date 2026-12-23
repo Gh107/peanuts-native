@@ -127,7 +127,7 @@ line	ref	note	disposition	proof	phase	function
 2657	PEANUTS	PEANUTS(upstream-candidate) end	open			vka_tex_mirror_mip
 2691	PEANUTS	PEANUTS(upstream-candidate): drop queued region writes for im (caller holds g_tmu). drop_refs=0 is for vka_tex_drop_pool (which forces im->refs = 1 and destroys it); drop_refs=1 is for coalescing/fallback while im remains live, releasing each entry's reference.	open			rw_cancel_locked
 2720	PEANUTS	PEANUTS(upstream-candidate)	obsolete	upstream #3446 renamed mtl_tex_write_region to gpb_tex_write_region		gpb_tex_write_region
-2733	PEANUTS	PEANUTS(upstream-candidate): a whole-image re-upload from guest storage is already scheduled, and write_region_bl already wrote the pixels there	obsolete	upstream #3446 renamed mtl_tex_write_region to gpb_tex_write_region		gpb_tex_write_region
+2733	PEANUTS	PEANUTS(upstream-candidate): a whole-image re-upload from guest storage is already scheduled, and WriteTexels already wrote the pixels there	obsolete	upstream #3446 renamed mtl_tex_write_region to gpb_tex_write_region		gpb_tex_write_region
 2969	PEANUTS	PEANUTS(upstream-candidate): NULL registration clears the ID; general fix (MK8D), not Peanuts-specific. A NULL texture clears the ID (as nvn_mtl.m's gpb_reg_tex does): its slot reads the null view, every lookup sees it unregistered (serial 0). Mario Kart 8 Deluxe PEANUTS(upstream-candidate): registers NULL into its texture pool at the title screen	open		intake	treg
 2976	PEANUTS	PEANUTS(upstream-candidate): directly bound; not addressable in Vulkan set 1	open			treg
 2985	PEANUTS	PEANUTS(upstream-candidate): The lock-free flag table covers the GPU-addressable range.	open			vka_tex_id_is_buffer

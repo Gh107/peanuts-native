@@ -10,6 +10,3 @@ static inline int nvn_deswizzle_rows(const nvn_texdesc *d, const nvn_texlayout *
 static inline int nvn_deswizzle(const nvn_texdesc *d, const nvn_texlayout *L, unsigned level, unsigned layer, const void *src, void *dst, size_t pitch) {
     return nvn_deswizzle_rows(d, L, level, layer, src, dst, pitch, 0, UINT32_MAX);
 }
-static inline int nvn_swizzle(const nvn_texdesc *d, const nvn_texlayout *L, unsigned level, unsigned layer, const void *src, size_t pitch, void *dst) {
-    return pn_tex_move_tiled(nvn_tiled_level(d, L, level, layer), dst, (uint8_t *)src, pitch, false, 0, UINT32_MAX);
-}

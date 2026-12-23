@@ -1592,12 +1592,16 @@ bool pn_tex_sparse_filled(int32_t target,
                           uint8_t kind);
 
 /**
- * Where byte `x` of row `y` in slice `z` is, from the start of the level.
+ * For the test of the addresses (`engine/gfx/tex/tests/t_tex.c`) alone: where byte `x` of row `y` in slice `z` is, from the
+ * start of the level.
  *
  * # Safety
  * `l` must point to a level.
  */
-uint64_t nvn_bl_offset(const struct PnTiledLevel *l, uint32_t x, uint32_t y, uint32_t z);
+uint64_t nvn_bl_offset(const struct PnTiledLevel *l,
+                       uint32_t x,
+                       uint32_t y,
+                       uint32_t z);
 
 /**
  * Copy only the requested rows in each slice. Small levels favor a row walk;

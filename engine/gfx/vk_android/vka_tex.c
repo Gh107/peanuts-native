@@ -2731,7 +2731,7 @@ void gpb_tex_write_region(const tex_t *t, unsigned level, unsigned layer0, const
     tf_img_untracked(im);
     im->wt = 1;
     if (owner->cpu_dirty) {
-        // PEANUTS(upstream-candidate): a whole-image re-upload from guest storage is already scheduled, and write_region_bl already wrote the pixels there
+        // PEANUTS(upstream-candidate): a whole-image re-upload from guest storage is already scheduled, and WriteTexels already wrote the pixels there
         if (owner->rw_pend) rw_cancel_locked(owner, 1);
         if (im != owner && im->rw_pend) rw_cancel_locked(im, 1);
         pthread_mutex_unlock(&g_tmu);
