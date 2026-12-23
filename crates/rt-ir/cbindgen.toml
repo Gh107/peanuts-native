@@ -17,6 +17,8 @@ _Static_assert(sizeof(PnNvnMemoryPool) == 40 && offsetof(PnNvnMemoryPool, vmode)
 _Static_assert(sizeof(PnNvnMappingRequest) == 0x28, "PnNvnMappingRequest");
 _Static_assert(sizeof(PnNvnTextureBuilder) == 96 && offsetof(PnNvnTextureBuilder, gl_name) == 92, "PnNvnTextureBuilder");
 _Static_assert(sizeof(PnNvnEvent) == 32 && offsetof(PnNvnEvent, val) == 8, "PnNvnEvent");
+_Static_assert(sizeof(PnNvnSync) == 16 && offsetof(PnNvnSync, fenced) == 4 && offsetof(PnNvnSync, fence) == 8, "PnNvnSync");
+_Static_assert(sizeof(PnNvnEventBuilder) == 16 && sizeof(PnNvnQueueBuilder) == 64, "PnNvnEventBuilder, PnNvnQueueBuilder");
 _Static_assert(sizeof(PnNvnTexDesc) == 40 && offsetof(PnNvnTexDesc, pkg_block_h) == 36, "PnNvnTexDesc");
 _Static_assert(sizeof(PnNvnTexLayout) == 40 && offsetof(PnNvnTexLayout, tileD) == 32, "PnNvnTexLayout");
 _Static_assert(sizeof(PnNvnTexture) == 0x80 && offsetof(PnNvnTexture, L) == 48 && offsetof(PnNvnTexture, serial) == 120, "PnNvnTexture");
@@ -26,5 +28,5 @@ _Static_assert(sizeof(PnNvnProgramCopy) == 168 && offsetof(PnNvnProgramCopy, key
 #endif"""
 
 [export]
-include = ["PnNvnTexDesc", "PnNvnTexLayout", "PnNvnTexture", "PnNvnCommandBuffer", "PnNvnMemoryPool", "PnNvnMappingRequest", "PnNvnShaderData", "PnNvnProgram", "PnNvnProgramCopy", "PnNvnEvent", "PnNvnTextureBuilder"]
+include = ["PnNvnTexDesc", "PnNvnTexLayout", "PnNvnTexture", "PnNvnCommandBuffer", "PnNvnMemoryPool", "PnNvnMappingRequest", "PnNvnShaderData", "PnNvnProgram", "PnNvnProgramCopy", "PnNvnEvent", "PnNvnSync", "PnNvnEventBuilder", "PnNvnQueueBuilder", "PnNvnTextureBuilder"]
 item_types = ["structs"]

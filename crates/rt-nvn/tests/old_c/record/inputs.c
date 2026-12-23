@@ -10,6 +10,12 @@ extern const nvn_impl __start_swnvn[], __stop_swnvn[];
 static struct { const char *name; void *fn; int used; } all[400];
 static int count;
 static void implement(const char *name, void *fn) { all[count].name = name; all[count++].fn = fn; }
+// the Rust functions other sets compare
+static int elsewhere(const char *name) {
+    static const char *const sets[] = {"nvnTexture", "nvnSampler", "nvnSync", "nvnEvent", "nvnQueue"};
+    for (int i = 0; i < 5; i++) if (!strncmp(name, sets[i], strlen(sets[i]))) return 1;
+    return 0;
+}
 static void *find(const char *name) {
     for (int i = 0; i < count; i++) if (!strcmp(all[i].name, name)) { all[i].used = 1; return all[i].fn; }
     printf("%s ", name); die("is not there");
@@ -339,7 +345,7 @@ int main(int argc, char **argv) {
 #ifdef NEW
     rec_setup(); static const PnNvnEntries none = {(void *)1, (void *)2, (void *)3}; pn_nvn_slots_fill((const PnNvnImpl *)__start_swnvn, (size_t)(__stop_swnvn - __start_swnvn), &none, false);
     const void *empty = pn_nvn_lookup("nvnWindowFinalize", false);
-    for (int i = 0; i < PN_NVN_NAMES; i++) { const void *call = nvn_big_real[i] ? nvn_big_real[i] : nvn_slot[i].call; if (call != (void *)1 && call != empty && strncmp(nvn_names[i], "nvnTexture", 10) && strncmp(nvn_names[i], "nvnSampler", 10)) implement(nvn_names[i], (void *)call); }
+    for (int i = 0; i < PN_NVN_NAMES; i++) { const void *call = nvn_big_real[i] ? nvn_big_real[i] : nvn_slot[i].call; if (call != (void *)1 && call != empty && !elsewhere(nvn_names[i])) implement(nvn_names[i], (void *)call); }
     for (int k = 0; k < POOLS; k++) { pn_nvn_dp_put(&g->tp[k], base_of(k, 1), 0); pn_nvn_dp_put(&g->sp[k], 0, base_of(k, 0)); }
 #else
     for (const nvn_impl *i = __start_swnvn; i < __stop_swnvn; i++) implement(i->name, i->fn);

@@ -15,8 +15,7 @@
 typedef struct { uint32_t flags; } dev_builder_t;                       FITS(dev_builder_t, NVNdeviceBuilder);
 typedef struct { uint32_t magic, flags, origin, depth_mode; void *dbg_cb, *dbg_data; } dev_t_;  FITS(dev_t_, NVNdevice);
 
-typedef struct { NVNdevice *dev; uint32_t flags; uint64_t cmd_sz, comp_sz, ctl_sz, flush; void *mem; uint64_t mem_sz; } queue_builder_t;
-FITS(queue_builder_t, NVNqueueBuilder);
+typedef PnNvnQueueBuilder queue_builder_t; FITS(queue_builder_t, NVNqueueBuilder);
 typedef struct { uint32_t magic; NVNdevice *dev; uint64_t submits; int origin_ll; uint64_t serial; } queue_t;  FITS(queue_t, NVNqueue);
 
 typedef struct { NVNdevice *dev; void *mem; uint64_t size; uint32_t flags; } pool_builder_t;  FITS(pool_builder_t, NVNmemoryPoolBuilder);
@@ -45,8 +44,8 @@ typedef struct { uint32_t magic, pad; samp_par p; } samp_t;                     
 typedef PnNvnProgram prog_t; FITS(prog_t, NVNprogram); FITS(PnNvnShaderData, NVNshaderData);
 typedef PnNvnProgramCopy prog_snap_t;   // what a BindProgram record names
 
-typedef struct { uint32_t magic, fenced; uint64_t fence; } sync_t;   /* fenced 2: by WindowAcquireTexture; 3 from a GL fence, fence = the GL layer's handle (nvn_sync.c GL interop) */                           FITS(sync_t, NVNsync);
-typedef struct { const pool_t *pool; int64_t off; } ev_builder_t;                             FITS(ev_builder_t, NVNeventBuilder);
+typedef PnNvnSync sync_t; FITS(sync_t, NVNsync);
+typedef PnNvnEventBuilder ev_builder_t; FITS(ev_builder_t, NVNeventBuilder);
 typedef PnNvnEvent ev_t; FITS(ev_t, NVNevent);
 
 typedef struct { NVNdevice *dev; void *native; int32_t ntex, interval; NVNtexture *tex[4]; } win_builder_t;

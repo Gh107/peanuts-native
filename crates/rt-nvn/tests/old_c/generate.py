@@ -93,6 +93,10 @@ def textures(read, new: bool) -> str:
     return tex_layout(read, new) + ''.join(between(text, a, b) for a, b in parts)
 
 
+def sync(read, new: bool) -> str:
+    return whole(read(f'{NVN}/nvn_sync.c'))
+
+
 def flushed_textures(read, new: bool) -> str:
     return between(read(f'{NVN}/nvn_texture.c'), '// Textures the CPU fills in place', '__attribute__((weak)) int dm_codec_is_video_mem')
 
@@ -134,6 +138,7 @@ SETS = {
     'tex_layout': (tex_layout, ['-', '0']),
     'write_texels': (write_texels, ['1 0', '2 0', '3 1', '4 0', '5 1']),
     'textures': (textures, ['1', '2', '3']),
+    'sync': (sync, ['1', '2', '3', '4']),
     'flushed_textures': (flushed_textures, ['1 60 4096 0 1', '2 3000 65536 0 1', '3 3000 65536 1 0', '4 800 2048 1 2', '5 4000 1000000 1 1', '6 10 64 0 0']),
     'present': (present, ['1 3000 - 0 1 0 -', '2 3000 DM_SLOWFRAME=1 30 1 0 -', '3 2000 DM_NVN_TSV_CALLS=1;DM_NVN_PROF=1 0 1 0 TSV', '4 2500 DM_SLOWFRAME=1;DM_FPS_HOLD=on 0 1 1 TSV',
                           '5 2000 DM_NVN_FRAMES=0;DM_LONGFRAME=0;DM_SLOWFRAME=1;DM_NVN_TSV_CALLS=0 0 0 1 TSV', '6 1200 DM_DETCLOCK=16666667;DM_DETCLOCK_PACE=1;DM_MARK_DRAWS=1000 0 1 0 -',

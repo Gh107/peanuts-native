@@ -45,6 +45,9 @@ class NvnOldC(unittest.TestCase):
     def test_textures(self):
         self.old_sums('textures')
 
+    def test_sync(self):
+        self.old_sums('sync')
+
     def test_flushed_textures(self):
         self.old_sums('flushed_textures')
 

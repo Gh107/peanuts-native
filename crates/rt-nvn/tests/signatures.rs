@@ -123,7 +123,7 @@ fn an_implementation_takes_what_the_game_passes() {
     }
 
     let (mut functions_of, mut tables) = (HashMap::new(), Vec::new());
-    let mut files = ["state_objects", "textures", "samplers"]
+    let mut files = ["state_objects", "textures", "samplers", "syncs", "queues"]
         .map(|file| here.join(format!("src/{file}.rs")))
         .to_vec();
     for file in fs::read_dir(here.join("src/record")).unwrap() {
@@ -155,5 +155,5 @@ fn an_implementation_takes_what_the_game_passes() {
             checked += 1;
         }
     }
-    assert!(tables.len() >= 320 && checked >= 250, "{checked} checked");
+    assert!(tables.len() >= 345 && checked >= 270, "{checked} checked");
 }

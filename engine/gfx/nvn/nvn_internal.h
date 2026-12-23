@@ -87,7 +87,7 @@ extern int g_log;                                        // nvn_slots.c: DM_NVN_
 int nvn_counting(void);                                  // nvn_slots.c: whether the counting thunks are in use
 void *nvn_lookup(const char *name);                      // nvn_slots.c: what a game gets for an NVN name: the function, or its slot's thunk
 extern pthread_mutex_t g_sub_mu;                         // nvn_present.c: one submission at a time
-extern _Atomic uint64_t g_sync_ns;                       // nvn_sync.c: time in SyncWait this frame
+extern _Atomic uint64_t g_sync_ns;                       // crates/rt-nvn/src/syncs.rs: time in SyncWait this frame
 void pc_log(uint64_t present);                           // nvn_pool.c: the pool census (DM_NVN_POOLS)
 void ft_flush(const uint8_t *a, uint64_t n);             // nvn_texture.c: flush-tracked textures, see nvn_flushed
 void cs_dump(void);                                      // nvn_cmdmem.c: DM_NVN_CMDSTAT, once a frame

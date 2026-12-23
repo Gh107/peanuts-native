@@ -7,13 +7,15 @@
 //! submits. Unity (Fire Emblem Engage) does so when it changes scenes; with only the object's pointer recorded, the replay read
 //! other data (a texture 1869367126 high).
 
-use super::{Named, PnNvnImpl, PnNvnRecSwitch, Switch, host, implementations, log_first, named};
+use super::{
+    Named, PnNvnImpl, PnNvnRecSwitch, Switch, call_site, host, implementations, log_first, named,
+};
 use super::{record, start};
 use rt_config::log::log;
 use rt_ir::objects::{PnNvnCommandBuffer, PnNvnMemoryPool, PnNvnTexture};
 use rt_ir::*;
 use rt_texture::format::nvn_block;
-use std::ffi::{CStr, c_int};
+use std::ffi::c_int;
 use std::ptr;
 
 /// `NVNtextureView` as the host packs it, `NVNcopyRegion` (x, y, z, width, height, depth) and `NVNdrawTextureRegion`.
@@ -84,14 +86,6 @@ unsafe fn invalid(t: *const PnNvnTexture, k: usize, caller: u64) {
             .map(|q| format!("{q:x}"))
             .join(" ")
     );
-}
-
-fn call_site(caller: u64) -> String {
-    let mut site = [0u8; 128];
-    // SAFETY: room for the text.
-    unsafe { (host().call_site)(caller, site.as_mut_ptr().cast(), site.len()) };
-    let site = CStr::from_bytes_until_nul(&site).unwrap_or_default();
-    site.to_string_lossy().into_owned()
 }
 
 /// A view, if the game gave one.

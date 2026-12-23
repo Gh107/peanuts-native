@@ -105,7 +105,7 @@ pub static mut nvn_real: [*const c_void; PN_NVN_NAMES] = [std::ptr::null(); PN_N
 pub static mut nvn_prof_ticks: [u64; PN_NVN_NAMES] = [0; PN_NVN_NAMES];
 
 /// Functions with no effect the CPU or the replay could see, for which the host has nothing to do.
-const EMPTY: [&CStr; 26] = [
+const EMPTY: [&CStr; 31] = [
     c"nvnCommandBufferSetDepthBounds",
     c"nvnCommandBufferSetShaderScratchMemory",
     c"nvnCommandBufferPushDebugGroupDynamic",
@@ -125,6 +125,11 @@ const EMPTY: [&CStr; 26] = [
     // Memory is one, and the tracker sees the writes.
     c"nvnTextureFlushTexels",
     c"nvnTextureInvalidateTexels",
+    // One Vulkan queue runs all submissions in order, and keeps no totals (Village in the Shade resets them every frame).
+    c"nvnQueueFlush",
+    c"nvnQueueResetMemoryUsageCounts",
+    c"nvnQueueBuilderSetQueuePriority",
+    c"nvnQueueBuilderSetPrimaryQueue",
     // Only for NVN's debugging tools.
     c"nvnTextureSetDebugLabel",
     c"nvnSamplerSetDebugLabel",
@@ -132,6 +137,7 @@ const EMPTY: [&CStr; 26] = [
     c"nvnTexturePoolSetDebugLabel",
     c"nvnSamplerPoolSetDebugLabel",
     c"nvnQueueSetDebugLabel",
+    c"nvnSyncSetDebugLabel",
     c"nvnProgramSetDebugLabel",
     c"nvnCommandBufferSetDebugLabel",
 ];

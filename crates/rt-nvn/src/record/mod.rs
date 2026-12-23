@@ -38,10 +38,10 @@ pub use sync::*;
 pub use targets::*;
 
 use crate::shader_pools::live_count;
-use crate::{samplers, state_objects, textures};
+use crate::{queues, samplers, state_objects, syncs, textures};
 use rt_ir::objects::PnNvnCommandBuffer;
 use rt_ir::{OP_END, Payload};
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{CStr, c_char, c_int, c_void};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
@@ -76,7 +76,7 @@ macro_rules! log_first {
 pub(crate) use log_first;
 
 /// The implementations of this crate.
-pub(crate) static TABLES: [&[PnNvnImpl]; 10] = [
+pub(crate) static TABLES: [&[PnNvnImpl]; 12] = [
     binds::TABLE,
     draws::TABLE,
     lists::TABLE,
@@ -86,6 +86,8 @@ pub(crate) static TABLES: [&[PnNvnImpl]; 10] = [
     targets::TABLE,
     state_objects::TABLE,
     samplers::TABLE,
+    syncs::TABLE,
+    queues::TABLE,
     textures::TABLE,
 ];
 
@@ -130,6 +132,15 @@ static HOST: OnceLock<PnNvnRecHost> = OnceLock::new();
 pub unsafe extern "C" fn pn_nvn_rec_setup(host: *const PnNvnRecHost) {
     // SAFETY: the caller's contract.
     let _ = HOST.set(unsafe { *host });
+}
+
+/// A code address of the game as module and offset, for the log.
+pub(crate) fn call_site(caller: u64) -> String {
+    let mut site = [0u8; 128];
+    // SAFETY: room for the text.
+    unsafe { (host().call_site)(caller, site.as_mut_ptr().cast(), site.len()) };
+    let site = CStr::from_bytes_until_nul(&site).unwrap_or_default();
+    site.to_string_lossy().into_owned()
 }
 
 fn host() -> &'static PnNvnRecHost {

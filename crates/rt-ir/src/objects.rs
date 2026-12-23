@@ -211,6 +211,52 @@ pub struct PnNvnTextureView {
     pub reserved: u16,
 }
 
+/// `NVNsync`: a point in the GPU's work. Other threads write it while one waits: the game's, and the host's at a submission that
+/// holds a fence command. So its fields are read and written one by one, as atomics.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PnNvnSync {
+    pub magic: u32,
+    /// What `fence` is: one of the constants.
+    pub fenced: u32,
+    pub fence: u64,
+}
+
+impl PnNvnSync {
+    pub const MAGIC: u32 = u32::from_le_bytes(*b"SYNC");
+    /// Nothing to wait for yet.
+    pub const UNFENCED: u32 = 0;
+    /// The fence of a submission.
+    pub const SUBMISSION: u32 = 1;
+    /// By `nvnWindowAcquireTexture`: the fence after which the image can be drawn into.
+    pub const ACQUIRE: u32 = 2;
+    /// From an OpenGL fence: the GL layer's handle.
+    pub const GL: u32 = 3;
+}
+
+/// `NVNeventBuilder`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PnNvnEventBuilder {
+    pub pool: *const PnNvnMemoryPool,
+    pub off: i64,
+}
+
+/// `NVNqueueBuilder`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PnNvnQueueBuilder {
+    pub dev: *mut c_void,
+    pub flags: u32,
+    /// The sizes the game asks for, in bytes.
+    pub cmd_sz: u64,
+    pub comp_sz: u64,
+    pub ctl_sz: u64,
+    pub flush: u64,
+    pub mem: *mut c_void,
+    pub mem_sz: u64,
+}
+
 /// `NVNevent`: a word in a memory pool, which commands write and wait for.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -260,6 +306,8 @@ const _: () = {
     assert!(size_of::<PnNvnTextureView>() == 16 && offset_of!(PnNvnTextureView, swizzle) == 10);
     assert!(size_of::<PnNvnTextureBuilder>() == 96);
     assert!(size_of::<PnNvnEvent>() == 32 && offset_of!(PnNvnEvent, val) == 8);
+    assert!(size_of::<PnNvnSync>() == 16 && offset_of!(PnNvnSync, fence) == 8);
+    assert!(size_of::<PnNvnEventBuilder>() == 16 && size_of::<PnNvnQueueBuilder>() == 64);
     assert!(size_of::<PnNvnTexDesc>() == 40 && size_of::<PnNvnTexLayout>() == 40);
     assert!(size_of::<PnNvnTexture>() == 0x80 && offset_of!(PnNvnTexture, L) == 48);
     // The game writes to 0x10 itself.

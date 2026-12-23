@@ -242,6 +242,60 @@ typedef struct PnNvnEvent {
 } PnNvnEvent;
 
 /**
+ * `NVNsync`: a point in the GPU's work. Other threads write it while one waits: the game's, and the host's at a submission that
+ * holds a fence command. So its fields are read and written one by one, as atomics.
+ */
+typedef struct PnNvnSync {
+    uint32_t magic;
+    /**
+     * What `fence` is: one of the constants.
+     */
+    uint32_t fenced;
+    uint64_t fence;
+} PnNvnSync;
+/**
+ * Nothing to wait for yet.
+ */
+#define PnNvnSync_UNFENCED 0
+/**
+ * The fence of a submission.
+ */
+#define PnNvnSync_SUBMISSION 1
+/**
+ * By `nvnWindowAcquireTexture`: the fence after which the image can be drawn into.
+ */
+#define PnNvnSync_ACQUIRE 2
+/**
+ * From an OpenGL fence: the GL layer's handle.
+ */
+#define PnNvnSync_GL 3
+
+/**
+ * `NVNeventBuilder`.
+ */
+typedef struct PnNvnEventBuilder {
+    const struct PnNvnMemoryPool *pool;
+    int64_t off;
+} PnNvnEventBuilder;
+
+/**
+ * `NVNqueueBuilder`.
+ */
+typedef struct PnNvnQueueBuilder {
+    void *dev;
+    uint32_t flags;
+    /**
+     * The sizes the game asks for, in bytes.
+     */
+    uint64_t cmd_sz;
+    uint64_t comp_sz;
+    uint64_t ctl_sz;
+    uint64_t flush;
+    void *mem;
+    uint64_t mem_sz;
+} PnNvnQueueBuilder;
+
+/**
  * `NVNtextureBuilder`.
  */
 typedef struct PnNvnTextureBuilder {
@@ -274,6 +328,8 @@ _Static_assert(sizeof(PnNvnMemoryPool) == 40 && offsetof(PnNvnMemoryPool, vmode)
 _Static_assert(sizeof(PnNvnMappingRequest) == 0x28, "PnNvnMappingRequest");
 _Static_assert(sizeof(PnNvnTextureBuilder) == 96 && offsetof(PnNvnTextureBuilder, gl_name) == 92, "PnNvnTextureBuilder");
 _Static_assert(sizeof(PnNvnEvent) == 32 && offsetof(PnNvnEvent, val) == 8, "PnNvnEvent");
+_Static_assert(sizeof(PnNvnSync) == 16 && offsetof(PnNvnSync, fenced) == 4 && offsetof(PnNvnSync, fence) == 8, "PnNvnSync");
+_Static_assert(sizeof(PnNvnEventBuilder) == 16 && sizeof(PnNvnQueueBuilder) == 64, "PnNvnEventBuilder, PnNvnQueueBuilder");
 _Static_assert(sizeof(PnNvnTexDesc) == 40 && offsetof(PnNvnTexDesc, pkg_block_h) == 36, "PnNvnTexDesc");
 _Static_assert(sizeof(PnNvnTexLayout) == 40 && offsetof(PnNvnTexLayout, tileD) == 32, "PnNvnTexLayout");
 _Static_assert(sizeof(PnNvnTexture) == 0x80 && offsetof(PnNvnTexture, L) == 48 && offsetof(PnNvnTexture, serial) == 120, "PnNvnTexture");

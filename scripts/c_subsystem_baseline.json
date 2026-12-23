@@ -35,7 +35,7 @@
     },
     "engine/gfx/nvn/nvn_hmap.h": 78,
     "engine/gfx/nvn/nvn_internal.h": 105,
-    "engine/gfx/nvn/nvn_obj.h": 172,
+    "engine/gfx/nvn/nvn_obj.h": 171,
     "engine/gfx/nvn/nvn_pool.c": {
       "ceiling": 132,
       "exception": "upstream/dev intake ba5eb6f58a; weak stubs and bounded non-virtual buffer bounds hooks"
@@ -57,7 +57,7 @@
     },
     "engine/gfx/nvn/nvn_slots.c": 30,
     "engine/gfx/nvn/nvn_sync.c": {
-      "ceiling": 139,
+      "ceiling": 33,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/nvn/nvn_tex.h": {

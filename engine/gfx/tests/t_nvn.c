@@ -16,6 +16,7 @@
 uint64_t g_t0_ns;   // process start time from host main.c (used by nvn_present.c's per-frame @t_s); unit test stub
 _Atomic uint64_t dm_present_ns;   // when the last present was made (hle_thread.c, DM_HITCH_DUMP); unit test stub
 #include "../tex/nvn_deswizzle.h"
+extern _Atomic uint64_t nvn_sync_low_n;   // crates/rt-nvn/src/syncs.rs
 #define nvn_swizzle(d, L, level, layer, src, pitch, dst) pn_tex_move_tiled(nvn_tiled_level(d, L, level, layer), dst, (uint8_t *)(src), pitch, false, 0, UINT32_MAX)
 #include <time.h>
 module_t *module_of(const void *p) { (void)p; return NULL; }   // no guest modules in unit tests

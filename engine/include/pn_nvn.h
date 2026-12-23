@@ -396,6 +396,47 @@ typedef struct PnNvnSlot {
 } PnNvnSlot;
 
 /**
+ * What the syncs need of the host.
+ */
+typedef struct PnNvnSyncHost {
+    /**
+     * The fence of the last submission; 0 before the first.
+     */
+    uint64_t (*last_fence)(void);
+    /**
+     * Waits at most `timeout` ns for a submission's fence, 0 only asks. Whether it is done, or released at the frame's tail.
+     */
+    int (*wait)(uint64_t fence, uint64_t timeout);
+    /**
+     * As `wait`, for a window's acquire: done, never only released.
+     */
+    int (*wait_acquired)(uint64_t fence, uint64_t timeout);
+    /**
+     * Until all that is submitted is done.
+     */
+    void (*finish)(void);
+    /**
+     * The queue's later work runs after the sync's fence. Reads the fence once it has the lock of the submissions: one under
+     * way may be fencing it.
+     */
+    void (*queue_wait)(const void *queue, const PnNvnSync *sync);
+    /**
+     * The CPU wrote an event's word: a queue that waits for it may go on.
+     */
+    void (*event_written)(void);
+    /**
+     * A handle for "the GL commands so far are done"; 0: none.
+     */
+    uint64_t (*gl_fence)(const void *glsync);
+    int (*gl_wait)(uint64_t handle, uint64_t timeout);
+    void (*gl_free)(uint64_t handle);
+    /**
+     * A `GLsync` that is signalled with an NVN fence; 0: none.
+     */
+    uint64_t (*gl_sync)(uint64_t fence, uint32_t fenced);
+} PnNvnSyncHost;
+
+/**
  * A C string that stays.
  */
 typedef const char *PnNvnName;
@@ -1181,6 +1222,52 @@ uint64_t nvn_unimpl_c(const struct PnNvnSlot *slot,
                       uint64_t x0,
                       uint64_t x1,
                       uint64_t x2);
+
+/**
+ * Before the game's first call.
+ *
+ * # Safety
+ * `host` must point to it.
+ */
+void pn_nvn_sync_setup(const struct PnNvnSyncHost *host);
+
+/**
+ * `nvnQueueFenceSync`: all that was submitted so far. In this order: who looks in between finds the sync fenced, with the fence
+ * it had before.
+ *
+ * # Safety
+ * `s` is the game's; `caller` its call.
+ */
+void pn_nvn_sync_fence(PnNvnSync *s,
+                       uint64_t caller);
+
+/**
+ * `nvnQueueWaitSync`: the queue's later work comes after the sync's fence (`vka_worker.c`). A sync not fenced yet passes at once, as
+ * a snapshot of nothing to wait for: DRAGON BALL Sparking! ZERO waits on its own queue before that queue's first fence of
+ * the sync.
+ *
+ * # Safety
+ * `queue` and `s` are the game's; `caller` is its call.
+ */
+uint8_t pn_nvn_sync_queue_wait(const void *queue,
+                               const PnNvnSync *s,
+                               uint64_t caller);
+
+/**
+ * `nvnSyncWait`. A sync that was never fenced is signaled already.
+ *
+ * # Safety
+ * `s` is the game's, there until the wait is over; `caller` is its call.
+ */
+int pn_nvn_sync_wait(const PnNvnSync *s, uint64_t timeout, uint64_t caller);
+
+/**
+ * What the host has done on the CPU: the sync counts as signaled at once, as fence 0 is always done. -1: not a sync.
+ *
+ * # Safety
+ * `s` must be null or point to memory of a sync's size.
+ */
+int nvn_host_signal_sync(void *s);
 
 #ifdef __cplusplus
 }  // extern "C"
