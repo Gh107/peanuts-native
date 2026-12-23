@@ -49,7 +49,7 @@ static inline int vka_tbuf_path(int storage, uint64_t bytes, int placed, int ali
 }
 
 // ---- A buffer texture read through an image binding (vka_draw.c tbuf_img_gpu): this fork's row image of the CPU's bytes, or upstream's copy the GPU makes
-// (vka_tbuf.c). 1 = upstream's copy: only while a storage texel buffer's stores over the range are pending (gw, as above), and only when the copy can be made and
+// (rt-vk-backend texture/buffers.rs). 1 = upstream's copy: only while a storage texel buffer's stores over the range are pending (gw, as above), and only when the copy can be made and
 // read: switches (DM_VK_TBUF, DM_VK_TBUF_GW), shape (1D or 2D rows), cls (the format's numeric class is the binding's: the copy's view has no class twin), fits (an
 // image the device takes), placed (all of it in placed guest memory), grid (its offset there a multiple of the texel size)
 static inline int vka_tbuf_img_choice(int switches, int shape, int cls, int fits, int gw, int placed, int grid) {

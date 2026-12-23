@@ -115,6 +115,9 @@ impl Tex {
         });
         let mut astc = lock(&ASTC);
         let late = gone();
+        if let (true, Ok((p, _))) = (late, &made) {
+            self.free_kernel(p); // before the device goes, which waits for this one
+        }
         astc.pipelines[k] = match made {
             _ if late => State::None,
             Ok((p, _)) => State::Ready(p),
@@ -123,10 +126,7 @@ impl Tex {
         CHANGED.notify_all();
         drop(astc);
         match made {
-            Ok((p, _)) if late => {
-                self.free_kernel(&p);
-                None
-            }
+            _ if late => None,
             Ok((p, ns)) => {
                 self.log(format!(
                     "BCn->ASTC 4x4 compute transcoder ready (variant={k}, push_desc={}, {:.1} ms)",
@@ -135,13 +135,12 @@ impl Tex {
                 ));
                 Some(p)
             }
-            Err(_) if !late => {
+            Err(_) => {
                 self.red_once(&FAILED, || {
                     "BCn->ASTC compute pipeline creation failed; staying on fallback decode".into()
                 });
                 None
             }
-            Err(_) => None,
         }
     }
 

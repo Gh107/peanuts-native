@@ -1428,8 +1428,9 @@ typedef struct PnVkbTexHost {
      */
     int (*submit_and_wait)(void *cmd, uint64_t fence);
     /**
-     * `vkCreateComputePipelines` for one pipeline, in its turn among the compiles; its `VkResult` or -1, with the
-     * nanoseconds it took. `stop`: not zero any more = do not start it.
+     * `vkCreateComputePipelines` for one pipeline, with the pipeline cache; its `VkResult` or -1, with the nanoseconds it
+     * took. `stop`: it waits for its turn among the background compiles and is not started once this is not zero any more;
+     * null: at once.
      */
     int (*compile)(const void *info,
                    bool in_frame,

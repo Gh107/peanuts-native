@@ -3,7 +3,7 @@
 // What the textures' compute passes use of the replay (generate.py): BCn encoded as ASTC, levels packed into block-linear storage
 #include <sys/resource.h>
 static VkPipelineCache vka_pso_cache(void) { return (VkPipelineCache)0x60; }
-static int vka_pso_compile_enter(int in_frame, const _Atomic int *stop) { return 0; }
+static int vka_pso_compile_enter(int in_frame, const _Atomic int *stop) { put(63); put((uint32_t)in_frame); return 0; }   // who waits for a turn is part of the sums
 static void vka_pso_compile_leave(int tok) {}
 static void vka_pso_cache_note_made(uint64_t ns) {}
 static uint64_t vka_fp_host(const char *who) { return 0; }

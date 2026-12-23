@@ -76,6 +76,14 @@ fn mip(size: u32, level: u32) -> u32 {
     size.checked_shr(level).unwrap_or(0).max(1)
 }
 
+/// Zeros, None when there is no memory for them: a texture's storage can be hundreds of megabytes.
+fn zeros(len: usize) -> Option<Vec<u8>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(len).ok()?;
+    v.resize(len, 0);
+    Some(v)
+}
+
 impl PnTexRead {
     /// None: an unknown format or an empty region, nothing is written.
     pub fn plan(&self) -> Option<Plan> {
@@ -120,7 +128,7 @@ impl PnTexRead {
         })
     }
 
-    /// Reads the region from the storage. false: there is none, or the level cannot be read there.
+    /// Reads the region from the storage. false: there is none, the level cannot be read there, or there is no memory for it.
     ///
     /// # Safety
     ///
@@ -129,11 +137,14 @@ impl PnTexRead {
         if !p.inside || self.mem.is_null() {
             return false;
         }
-        let mut mapped = Vec::new();
+        let mut mapped;
         let mut mem = self.mem;
         if let Some(copy) = self.sparse_copy.filter(|_| !self.sparse_pool.is_null()) {
             // through the page table: the range itself may be inaccessible
-            mapped.resize(self.size as usize, 0u8);
+            mapped = match zeros(self.size as usize) {
+                Some(room) => room,
+                None => return false,
+            };
             // SAFETY: room for the whole storage.
             unsafe {
                 let to = mapped.as_mut_ptr().cast();
@@ -186,7 +197,9 @@ impl PnTexRead {
         } else {
             1
         };
-        let mut level = vec![0u8; slice * depth];
+        let Some(mut level) = zeros(slice * depth) else {
+            return false;
+        };
         for z in 0..p.slices {
             let at = self.at[2] as usize + z;
             if z == 0 || !p.is_3d {
@@ -246,6 +259,12 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_storage_without_memory_for_it_is_not_read() {
+        assert!(zeros(isize::MAX as usize).is_none());
+        assert_eq!(zeros(3), Some(vec![0; 3]));
+    }
 
     /// A 6x6 BC1 texture whose blocks are filled with their number.
     fn texture(mem: &[u8]) -> PnTexRead {

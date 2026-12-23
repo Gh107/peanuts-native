@@ -31,7 +31,8 @@ pub(super) struct KernelInfo<'a> {
     pub constants: usize,
     /// A frame waits for it.
     pub in_frame: bool,
-    /// Not zero any more: do not start the compile.
+    /// The compile waits for its turn among the background's; not zero any more: it is not started. Null: it starts at
+    /// once, for the draw thread, which would wait seconds behind a prewarm and could not be stopped with the app.
     pub stop: *const c_int,
 }
 
