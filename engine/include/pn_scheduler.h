@@ -687,6 +687,12 @@ uint32_t pn_sched_audio_depth_window(struct PnAudioDepth *d,
 
 uint32_t pn_sched_audio_depth_in_effect(bool switch_on, uint32_t rule_blocks);
 
+uint32_t pn_sched_audio_feed_target(int32_t switch_,
+                                    bool host_out,
+                                    bool low_latency,
+                                    int32_t burst,
+                                    int32_t rate);
+
 /**
  * # Safety
  * Each pointer is null or points to a valid, initialized value of its type (for a buffer: as many samples as the call names).
