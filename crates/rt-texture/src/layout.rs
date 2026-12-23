@@ -568,7 +568,7 @@ pub unsafe extern "C" fn pn_tex_level_offset(d: *const PnNvnTexDesc, at: u32) ->
     level_offset(unsafe { &*d }, at)
 }
 
-/// The GOB columns a level is laid out with: its width in GOBs, padded to whole 64 KB tiles in a sparse texture's tiled
+/// For the tests of the layout alone (`t_tex.c`, `tests/old_c`): the copies take [`tiled_level`]. The GOB columns a level is laid out with: its width in GOBs, padded to whole 64 KB tiles in a sparse texture's tiled
 /// levels; 0 for a texture that is not block-linear.
 ///
 /// # Safety
@@ -579,7 +579,7 @@ pub unsafe extern "C" fn pn_tex_level_gobs(d: *const PnNvnTexDesc, at: u32) -> u
     level(unsafe { &*d }, at).map_or(0, |l| l.gobs as u32)
 }
 
-/// The block a level uses, as log2 of its GOBs: it shrinks with the level's block rows and slices.
+/// For the tests of the layout alone, as [`pn_tex_level_gobs`]. The block a level uses, as log2 of its GOBs: it shrinks with the level's block rows and slices.
 ///
 /// # Safety
 /// `d` must point to a description; `height` and `depth` must be writable.

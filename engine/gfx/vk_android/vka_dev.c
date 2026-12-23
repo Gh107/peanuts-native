@@ -716,7 +716,7 @@ static int init_once(void) {
     vka_gbar_install();   // on top of the encoder: sees every work command the replay records (vka_gbar.c)
     const VkPhysicalDeviceLimits *lim = &V.props.limits;
     V.ub_align = lim->minUniformBufferOffsetAlignment ? lim->minUniformBufferOffsetAlignment : 256; V.sb_align = lim->minStorageBufferOffsetAlignment ? lim->minStorageBufferOffsetAlignment : 256;
-    vka_tex_init();   // the textures: every wrapper of a Vulkan function is in the table by now (vka_tex.c)
+    vka_tex_init();   // the textures (vka_tex.c). Of the wrappers only the shader modules' are not in the table yet: the textures' own compute modules read no pool and are made without them
     vka_shader_open(f2.features.shaderInt64);   // over the FPCR wrapper: the module it makes is the rewritten one. Texture pool reads decided (and their buffers made) here, before any module is made, so no module's hook makes them under a caller's lock
     V.ub_range = lim->maxUniformBufferRange; V.sb_range = lim->maxStorageBufferRange; V.max_vin_bindings = lim->maxVertexInputBindings;
 

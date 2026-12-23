@@ -148,8 +148,9 @@ static void read_one(int checked) {
     if (is1d && r.height > 1) r.height = 1;   // (rows past the one a 1D level has were whatever the C's malloc gave)
     if (is1d && r.yoffset > 0) r.yoffset = 0;
     has_image = below(4) != 0;
-    image = (vka_img){.img = (VkImage)(uintptr_t)(0x7000 + below(9)), .d = t.d, .samples = below(20) ? 1 : 4, .gpu_owned = below(5) != 0, .levels = t.d.levels, .layers = checked || below(2) ? t.L.layers : 1,
-                      .aspect = below(20) ? VK_IMAGE_ASPECT_COLOR_BIT : VK_IMAGE_ASPECT_DEPTH_BIT, .base = below(12) == 0, .rsc = below(4) ? 0 : 1 + (below(6) == 0)};
+    VkImage r_img = (VkImage)(uintptr_t)(0x7000 + below(9));
+    int r_samples = (int)(below(20) ? 1 : 4), r_gpu_owned = (int)(below(5) != 0), r_layers = (int)(checked || below(2) ? t.L.layers : 1), r_aspect = (int)(below(20) ? VK_IMAGE_ASPECT_COLOR_BIT : VK_IMAGE_ASPECT_DEPTH_BIT), r_base = (int)(below(12) == 0), r_rsc = (int)(below(4) ? 0 : 1 + (below(6) == 0));   // (one after another: C leaves the order of an initializer open)
+    image = (vka_img){.img = r_img, .d = t.d, .samples = r_samples, .gpu_owned = r_gpu_owned, .levels = t.d.levels, .layers = r_layers, .aspect = r_aspect, .base = r_base, .rsc = r_rsc};
     image.f.vk = 37 + below(60), image.f.bpb = below(15) ? bpb : 4, image.f.bw = bw, image.f.bh = bh;
     int rh = r.height > 0 ? r.height : 1, rd = r.depth > 0 ? r.depth : 1;
     size_t wb = r.width > 0 && bpb ? (size_t)((r.width + bw - 1) / bw) * (size_t)bpb : 1, hb = (size_t)(rh + bh - 1) / (size_t)bh, row = wb + (below(3) ? 0 : below(40)), slice = row * hb + (below(3) ? 0 : below(99));
@@ -281,9 +282,9 @@ static void passes(void) {
     t.mem = (uint8_t *)(uintptr_t)(0x20000000ull + ((uint64_t)below(4096) << 14) + (below(9) ? 0 : 2 * below(9)));   // never read
     asked.live = below(20) != 0, asked.sparse = below(20) == 0, asked.pool_flags = below(9) ? 0x24 : 0x21;
     int bw = 1, bh = 1, bpb = nvn_fmt_bpb(t.d.format, &bw, &bh);
-    image = (vka_img){.img = (VkImage)(uintptr_t)(0x7000 + below(9)), .d = t.d, .L = t.L, .mem = t.mem, .serial = t.serial, .samples = below(20) ? 1 : 4, .levels = t.d.levels, .layers = t.L.layers,
-                      .aspect = VK_IMAGE_ASPECT_COLOR_BIT, .w = t.d.width, .h = t.d.height, .pool = &pool, .pgen = below(15) != 0, .track = below(9) != 0, .tf = below(9) == 0, .tf_key = below(3) == 0,
-                      .astc_transcode = below(30) == 0};
+    VkImage p_img = (VkImage)(uintptr_t)(0x7000 + below(9));
+    int p_samples = (int)(below(20) ? 1 : 4), p_pgen = (int)(below(15) != 0), p_track = (int)(below(9) != 0), p_tf = (int)(below(9) == 0), p_tf_key = (int)(below(3) == 0), p_astc_transcode = (int)(below(30) == 0);   // (one after another: C leaves the order of an initializer open)
+    image = (vka_img){.img = p_img, .d = t.d, .L = t.L, .mem = t.mem, .serial = t.serial, .samples = p_samples, .levels = t.d.levels, .layers = t.L.layers, .aspect = VK_IMAGE_ASPECT_COLOR_BIT, .w = t.d.width, .h = t.d.height, .pool = &pool, .pgen = p_pgen, .track = p_track, .tf = p_tf, .tf_key = p_tf_key, .astc_transcode = p_astc_transcode};
     image.f.vk = 37, image.f.bpb = bpb, image.f.bw = bw, image.f.bh = bh;
     if (below(2)) {
         uint32_t miss = 0;
@@ -308,7 +309,9 @@ static void pools(void) {
     case 0:
         memset(&registered[id], 0, sizeof registered[id]);
         if (below(8)) registered[id] = (treg_ent){.t = {.serial = (uint64_t)id + 1, .pool = below(3) ? (void *)&sparse : NULL}, .img = below(8) == 0, .pgen = below(8) ? below(8) != 0 : 0};
-        pool_image[id] = (vka_img){.bytes = below(3) ? 0 : 1 + below(1 << 24), .last_frame = below(2) ? frame + 5 : 0};
+        memset(&pool_image[id], 0, sizeof pool_image[id]);
+        pool_image[id].bytes = below(3) ? 0 : 1 + below(1 << 24);
+        pool_image[id].last_frame = below(2) ? frame + 5 : 0;
         if (atomic_load(&g_gpu_end) <= id) atomic_store(&g_gpu_end, id + 1);
         break;
     case 1:

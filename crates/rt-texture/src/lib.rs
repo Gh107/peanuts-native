@@ -4,6 +4,7 @@
 //!
 //! - [`format`]: the format plan, one per NVN format and device: the Vulkan format an image is
 //!   made in, the one it is viewed in, its block, and whether its blocks are decoded on the CPU.
+//! - [`image`]: the image of a texture and what the cache knows of it.
 //! - [`layout`]: how a texture lies in the game's memory: its size, and where its levels start.
 //! - [`linear`]: linear textures in it: their rows, and `WriteTexels` into them.
 //! - [`bcn`]: the software BC1 to BC7 decoder, for the formats a driver cannot sample.
@@ -45,6 +46,7 @@ pub mod ffi;
 pub mod format;
 pub mod gpu_writes;
 pub mod hot_tbuf;
+pub mod image;
 pub mod layout;
 pub mod linear;
 pub mod live_images;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // What reading texels back uses of the replay (generate.py): one image at a time, some memory of a sparse pool, a queue that now and then fails
+#ifndef NEW   // (today it is the Rust's)
 struct vka_img {
     VkImage img;
     vka_fmt f;
@@ -17,6 +18,7 @@ struct vka_img {
     int track, tf, tf_key, astc_transcode;
     uint64_t bytes, last_frame, last_fence;
 };
+#endif
 static vka_img image;
 static int has_image, held;
 static pool_t sparse;

@@ -7,16 +7,11 @@
 //! Before (until 2026-11-10) both walked the whole list: O(new textures x live images) on the replay thread, 750-1,100 new
 //! textures in one frame beside 2,600 live images in Mario Kart World's race starts.
 //!
-//! The images are `vka.h`'s `vka_img`, opaque here but for the [`PnTexImgLink`] each starts with. Not thread-safe: the
-//! caller holds its lock (`g_tmu`).
+//! Of an image only the [`PnTexImgLink`] it starts with is read here. Not thread-safe: the caller holds its lock (`g_tmu`).
 
+use crate::image::PnTexImg;
 use std::alloc::{Layout, alloc, alloc_zeroed, dealloc, realloc};
 use std::ptr;
-
-/// An image of the texture cache: C's `vka_img`, which starts with a [`PnTexImgLink`].
-pub struct PnTexImg {
-    _opaque: [u8; 0],
-}
 
 /// The cache's bookkeeping in an image, at its start; all zero in a new image. Written only by this crate.
 #[repr(C)]

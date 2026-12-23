@@ -18,7 +18,8 @@
 use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::live_images::{PnTexImg, link};
+use crate::image::PnTexImg;
+use crate::live_images::link;
 
 /// The serial of a deleted entry: never a valid one.
 const TOMB: u64 = !0;

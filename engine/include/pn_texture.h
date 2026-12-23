@@ -89,6 +89,11 @@
  */
 #define HOT_DEFAULT_MAX_BYTES ((8 * 1024) * 1024)
 
+/**
+ * Formats a view list of `vkCreateImage` holds at most: the image's own, its twin and the learned ones.
+ */
+#define PN_TEX_LISTED (2 + PN_TEX_VL_PER_IMAGE)
+
 #define D1 0
 
 #define D2 1
@@ -317,6 +322,35 @@ typedef enum PnTexLinearWrite {
 } PnTexLinearWrite;
 
 /**
+ * How the texels reach the image.
+ */
+enum PnTexDecode
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    /**
+     * The GPU reads the format itself.
+     */
+    PnTexDecode_Native = 0,
+    /**
+     * Block-compressed (BCn) blocks decoded on the CPU into an uncompressed format.
+     */
+    PnTexDecode_CpuBcn = 1,
+    /**
+     * Block-compressed (BCn) blocks transcoded on the GPU into ASTC 4x4.
+     */
+    PnTexDecode_GpuBcnToAstc = 2,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnTexDecode PnTexDecode;
+#else
+typedef uint8_t PnTexDecode;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
  * What a view in another format gets.
  */
 typedef enum PnTexViewPlan {
@@ -348,35 +382,6 @@ enum PnTexRelistState
 typedef enum PnTexRelistState PnTexRelistState;
 #else
 typedef uint8_t PnTexRelistState;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
-
-/**
- * How the texels reach the image.
- */
-enum PnTexDecode
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : uint8_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-    /**
-     * The GPU reads the format itself.
-     */
-    PnTexDecode_Native = 0,
-    /**
-     * Block-compressed (BCn) blocks decoded on the CPU into an uncompressed format.
-     */
-    PnTexDecode_CpuBcn = 1,
-    /**
-     * Block-compressed (BCn) blocks transcoded on the GPU into ASTC 4x4.
-     */
-    PnTexDecode_GpuBcnToAstc = 2,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum PnTexDecode PnTexDecode;
-#else
-typedef uint8_t PnTexDecode;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
@@ -426,11 +431,6 @@ typedef struct PnTexGw PnTexGw;
 typedef struct PnTexGwr PnTexGwr;
 
 /**
- * An image of the texture cache: C's `vka_img`, which starts with a [`PnTexImgLink`].
- */
-typedef struct vka_img vka_img;
-
-/**
  * Opaque map from texture serial to the owning guest object address.
  *
  * The caller must serialize all access externally (under `g_tmu` in `vka_tex.c`).
@@ -456,6 +456,21 @@ typedef struct PnTexWbQueue PnTexWbQueue;
  * those of the pieces before it.
  */
 typedef struct PnUploadPlan PnUploadPlan;
+
+/**
+ * What a `VkDeviceMemory` points to.
+ */
+typedef struct VkDeviceMemory_T VkDeviceMemory_T;
+
+/**
+ * What a `VkImage` points to.
+ */
+typedef struct VkImage_T VkImage_T;
+
+/**
+ * A sparse residency image's tiles (`vka_sparse.c`).
+ */
+typedef struct vks_img vks_img;
 
 typedef struct PnBcnFormatInfo {
     PnBcnTargetFormat target_format;
@@ -933,19 +948,78 @@ typedef struct PnTexStrides {
 } PnTexStrides;
 
 /**
- * The live images. All zero is the empty list.
+ * The cache's bookkeeping in an image, at its start; all zero in a new image. Written only by this crate.
  */
-typedef struct PnTexLive {
-    struct vka_img **v;
-    int32_t n;
-    int32_t cap;
+typedef struct PnTexImgLink {
     /**
-     * Chain heads: `heads_cap` of them, a power of two at least twice the live images. 0: no table, every lookup walks
-     * the list.
+     * The next image in its address's chain.
      */
-    struct vka_img **heads;
-    size_t heads_cap;
-} PnTexLive;
+    struct vka_img *next;
+    /**
+     * The storage address it is chained by, as given to [`pn_tex_live_add`]. Null: in no chain.
+     */
+    const uint8_t *mem;
+    /**
+     * Its place in the live list + 1; 0: not in it.
+     */
+    int32_t live_ix;
+    /**
+     * Its entries in the serial map ([`crate::serial_map`]).
+     */
+    uint32_t map_n;
+} PnTexImgLink;
+
+/**
+ * An image's memory, which `vka_imgmem.c` fills: a run of a shared block, or an allocation of its own.
+ */
+typedef struct vka_imem {
+    struct VkDeviceMemory_T *dm;
+    uint64_t off;
+    /**
+     * As the image's memory requirements say.
+     */
+    uint64_t size;
+    /**
+     * The shared block, null = an allocation of its own, and the run's units of 256 bytes.
+     */
+    void *blk;
+    uint32_t units;
+    /**
+     * The zeroed memory all images of one create info share, or an image family's allocation: freed with its last image.
+     */
+    uint16_t z;
+    uint16_t fam;
+} vka_imem;
+
+/**
+ * What an NVN format is on this device (`vka_fmt` in C).
+ */
+typedef struct PnFormatPlan {
+    /**
+     * The image's VkFormat (8-bit sRGB formats are stored as their UNORM twin: the present and copies move raw bytes, views
+     * add the sRGB decode).
+     */
+    int32_t vk;
+    /**
+     * The VkFormat views and clears use (the sRGB twin of `vk` for an sRGB format).
+     */
+    int32_t view;
+    /**
+     * 0 float / unorm / snorm, 1 uint, 2 sint, 3 depth, 4 stencil, 5 depth-stencil.
+     */
+    uint8_t kind;
+    /**
+     * Stored as UNORM, viewed and cleared as sRGB.
+     */
+    uint8_t srgb;
+    /**
+     * Bytes per block, block width and height (1 and 1 when uncompressed, also after a decode).
+     */
+    uint8_t bpb;
+    uint8_t bw;
+    uint8_t bh;
+    PnTexDecode decode;
+} PnFormatPlan;
 
 /**
  * An image's format list. All zero: views in the image's own format only.
@@ -965,6 +1039,314 @@ typedef struct PnTexFormats {
     uint32_t x[PN_TEX_VL_PER_IMAGE];
     int32_t nx;
 } PnTexFormats;
+
+/**
+ * The image of a texture. Under the cache's lock unless a field says otherwise.
+ */
+typedef struct vka_img {
+    /**
+     * The live list's and the serial map's, first in the struct.
+     */
+    struct PnTexImgLink lk;
+    uint64_t serial;
+    /**
+     * The texture's storage in guest memory, null = none.
+     */
+    const uint8_t *mem;
+    PnNvnTexDesc d;
+    PnNvnTexLayout L;
+    struct VkImage_T *img;
+    struct vka_imem m;
+    struct PnFormatPlan f;
+    /**
+     * `VkImageUsageFlags`, `VkImageAspectFlags`.
+     */
+    uint32_t usage;
+    uint32_t aspect;
+    uint32_t w;
+    uint32_t h;
+    uint32_t depth;
+    uint32_t layers;
+    uint32_t levels;
+    uint32_t samples;
+    uint64_t bytes;
+    /**
+     * As created: `VkImageCreateFlags` and the view format list (none: 0 formats).
+     */
+    uint32_t cflags;
+    uint32_t nvf;
+    int32_t vf[PN_TEX_LISTED];
+    int32_t refs;
+    /**
+     * It has its first content.
+     */
+    int32_t inited;
+    /**
+     * The GPU wrote it: its content is no longer the storage's.
+     */
+    int32_t gpu_owned;
+    /**
+     * The CPU wrote its storage: uploaded again by the next submission.
+     */
+    int32_t cpu_dirty;
+    /**
+     * Its storage is a video frame.
+     */
+    int32_t is_video;
+    /**
+     * The image of a GL texture's `AHardwareBuffer`, imported: GL draws its content.
+     */
+    uint8_t gl_ahb;
+    uint64_t last_frame;
+    /**
+     * The newest frame of a GPU write (0 = none) and its run of close written frames: whether the game draws it again.
+     */
+    uint64_t wr_last;
+    uint32_t wr_run;
+    /**
+     * The frame a GPU-drawn image's last texture object was finalized in, 0 = not
+     * lingering: it is kept for a texture of the same storage and shape.
+     */
+    uint64_t linger;
+    /**
+     * The last prune that found a live pool slot naming it: shaders may read it through the pool.
+     */
+    uint64_t pool_frame;
+    uint64_t last_fence;
+    /**
+     * Remaking it with storage use was refused: not tried again.
+     */
+    int32_t no_storage;
+    /**
+     * References from outside the recording thread (the present, frame generation, a capture), which read `img` unlocked: the
+     * image is not remade while held.
+     */
+    int32_t holds;
+    /**
+     * Uploaded again when the CPU writes its pages, which are write-protected after each upload.
+     */
+    int32_t track;
+    /**
+     * Its linear write-back is pending.
+     */
+    int32_t wb_pending;
+    /**
+     * The dirty-page generation before the last upload, and the tracked pool range that holds the storage.
+     */
+    uint64_t stamp;
+    const void *span;
+    /**
+     * Rendered levels whose block-linear write-back is pending.
+     */
+    uint32_t tiled_wb_levels;
+    /**
+     * The fence of the submission that copies its content back into its storage, 0 = none.
+     */
+    uint64_t wb_fence;
+    /**
+     * The prepare's last scan found it waiting for that copy.
+     */
+    int32_t wbf_waiting;
+    /**
+     * The game writes it through `WriteTexels`: never tracked again.
+     */
+    int32_t wt;
+    /**
+     * Hashes of the storage's two edges, and whether they are taken ([`crate::edge_hash`]).
+     */
+    uint64_t edge_h[2];
+    int32_t edged;
+    /**
+     * `DM_VK_NANSCAN`: a hash of the storage at the last upload.
+     */
+    uint64_t hash;
+    /**
+     * The newest GPU write into guest memory its last upload included.
+     */
+    uint64_t gw_seen;
+    /**
+     * Its content came from guest memory.
+     */
+    int32_t from_mem;
+    /**
+     * `DM_VK_NANSCAN`'s watch of the storage.
+     */
+    uint64_t head;
+    uint64_t up_fence;
+    uint8_t *snap;
+    /**
+     * In a sparse virtual pool: its storage is read through the pool's 4 KiB page table, never at `mem`, where unmapped pages
+     * are inaccessible. It is uploaded again when a mapping in its range or a page behind it changes (`vtrack`), and was at
+     * the page table's generation `vgen`.
+     */
+    const void *vpool;
+    int32_t vtrack;
+    uint64_t vgen;
+    /**
+     * A GPU-written sparse texture's residency image: its tiles follow the mappings, nothing is uploaded.
+     */
+    int32_t vbind;
+    /**
+     * The texture's finer levels the image leaves out: image level 0 is texture level `base`.
+     */
+    uint32_t base;
+    /**
+     * The texture level its sampled views start at: from there every level is wholly mapped.
+     */
+    uint32_t vmin;
+    /**
+     * A level child: a texture whose storage is the levels of `par`'s from `lvk` on, seen through its image. The `VkImage`,
+     * the geometry and the levels are the parent's, and it has no memory or upload of its own. `nkids`: a parent's live
+     * children, for which it is kept and not remade.
+     */
+    struct vka_img *par;
+    uint32_t lvk;
+    uint32_t nkids;
+    /**
+     * A sparse residency image, with memory only behind its mapped 64 KiB tiles: its tile in texels, the finest level it may
+     * start at, the sparse address space it takes, and what the next finer start asked for and did not get.
+     */
+    struct vks_img *rs;
+    uint32_t rs_tw;
+    uint32_t rs_th;
+    uint32_t bfloor;
+    uint64_t va;
+    uint64_t bneed;
+    /**
+     * The image views made of it.
+     */
+    void *views;
+    /**
+     * The formats its views may take besides its own; taken whole when the image is remade in place.
+     */
+    struct PnTexFormats fl;
+    /**
+     * Where its first content came from ([`crate::content::PnTexContent`]).
+     */
+    uint8_t mode;
+    /**
+     * Texture follow ([`crate::texfollow`]): it follows its storage through the rule; its range is in the GPU-written set; the
+     * rule took it in place of a profile key.
+     */
+    uint8_t tf;
+    uint8_t tf_in;
+    uint8_t tf_key;
+    /**
+     * The epoch of its newest GPU write, and the counter at its last upload.
+     */
+    uint64_t tf_gpu;
+    uint64_t tf_up;
+    /**
+     * Its memory requirements fit its storage in the pool.
+     */
+    uint8_t pool_fit;
+    /**
+     * The texture's pool, its Initialize serial at the image's creation, the pools finalized at the last check, and whether
+     * that pool is gone.
+     */
+    const void *pool;
+    uint64_t pgen;
+    uint64_t pfin;
+    int32_t pdead;
+    /**
+     * A sparse texture's dense image whose finer levels `DM_VK_SPARSE_RES` `dense_mb=` left out.
+     */
+    uint8_t dcap;
+    /**
+     * The zero-shared image it left while a holder had it: destroyed once `holds` is 0.
+     */
+    struct vka_img *zold;
+    /**
+     * Large images: the draws that bound it for sampling, and other textures found over its storage, the first by serial.
+     */
+    uint32_t nsamp;
+    uint32_t novl;
+    uint64_t ovl[4];
+    /**
+     * Its finest level is left out ([`crate::soft`]), which saves `soft_saved` bytes of storage.
+     */
+    uint8_t soft;
+    /**
+     * Its BCn blocks are encoded as ASTC.
+     */
+    uint8_t astc_transcode;
+    /**
+     * Its bytes are counted as going.
+     */
+    uint8_t retiring;
+    uint64_t soft_saved;
+    /**
+     * The count of video pools at which it was last checked for lying in one.
+     */
+    uint64_t vep;
+    /**
+     * Its `VkImage` is `DM_RES_SCALE` times the texture's size (`w` and `h` are the image's); it is never
+     * to be.
+     */
+    uint8_t rsc;
+    uint8_t rs_no;
+    /**
+     * Region writes queued for it, each holding a reference: it is not evicted meanwhile.
+     */
+    uint32_t rw_pend;
+    /**
+     * Texture readback for the companion runtime, all 0 until one asks for a texture: raised at each GPU write; the fence of
+     * the batch with the last one; the same of the batch before (`rb_pok`: there is one).
+     */
+    uint64_t rb_gen;
+    uint64_t rb_fence;
+    uint64_t rb_pgen;
+    uint64_t rb_pfence;
+    /**
+     * It was drawn into or cleared as a colour target, first in frame `rb_frame`, and again later (`rb_redrawn`), last
+     * through a linear (1) or sRGB (2) view.
+     */
+    uint64_t rb_frame;
+    uint8_t rb_rt;
+    uint8_t rb_redrawn;
+    uint8_t rb_pok;
+    uint8_t rb_srgb;
+    /**
+     * How many of its holds are a readback's.
+     */
+    uint16_t rb_holds;
+    /**
+     * `DM_VK_REUP_SAME`: a hash per 4 KiB page of its storage as the image holds it (0 = not known), and whether they stand.
+     */
+    uint64_t *sb_ph;
+    uint32_t sb_np;
+    uint8_t sb_ok;
+    /**
+     * Raised at each upload.
+     */
+    uint16_t cap_gen;
+    /**
+     * `DM_VK_REUP_LOG`: uploads since the last line, those whose bytes were the same, bytes, and their hash.
+     */
+    uint32_t dg_n;
+    uint32_t dg_same;
+    uint64_t dg_bytes;
+    uint64_t dg_hash;
+    /**
+     * The newest fence whose recording used it.
+     */
+    uint64_t rec_fence;
+} vka_img;
+
+/**
+ * The live images. All zero is the empty list.
+ */
+typedef struct PnTexLive {
+    struct vka_img **v;
+    int32_t n;
+    int32_t cap;
+    /**
+     * Chain heads: `heads_cap` of them, a power of two at least twice the live images. 0: no table, every lookup walks
+     * the list.
+     */
+    struct vka_img **heads;
+    size_t heads_cap;
+} PnTexLive;
 
 /**
  * A remake by image and format. The image is only compared, never read: one freed and another made at the same address
@@ -1196,64 +1578,12 @@ typedef struct PnPruneKept {
 typedef int32_t (*PnTexHoldsFn)(size_t obj, uint64_t serial);
 
 /**
- * What an NVN format is on this device (`vka_fmt` in C).
- */
-typedef struct PnFormatPlan {
-    /**
-     * The image's VkFormat (8-bit sRGB formats are stored as their UNORM twin: the present and copies move raw bytes, views
-     * add the sRGB decode).
-     */
-    int32_t vk;
-    /**
-     * The VkFormat views and clears use (the sRGB twin of `vk` for an sRGB format).
-     */
-    int32_t view;
-    /**
-     * 0 float / unorm / snorm, 1 uint, 2 sint, 3 depth, 4 stencil, 5 depth-stencil.
-     */
-    uint8_t kind;
-    /**
-     * Stored as UNORM, viewed and cleared as sRGB.
-     */
-    uint8_t srgb;
-    /**
-     * Bytes per block, block width and height (1 and 1 when uncompressed, also after a decode).
-     */
-    uint8_t bpb;
-    uint8_t bw;
-    uint8_t bh;
-    PnTexDecode decode;
-} PnFormatPlan;
-
-/**
  * How many of a kind of descriptor a set that is updated after it is bound holds, and one stage of it.
  */
 typedef struct PnPoolLimit {
     uint32_t set;
     uint32_t stage;
 } PnPoolLimit;
-
-/**
- * The cache's bookkeeping in an image, at its start; all zero in a new image. Written only by this crate.
- */
-typedef struct PnTexImgLink {
-    /**
-     * The next image in its address's chain.
-     */
-    struct vka_img *next;
-    /**
-     * The storage address it is chained by, as given to [`pn_tex_live_add`]. Null: in no chain.
-     */
-    const uint8_t *mem;
-    /**
-     * Its place in the live list + 1; 0: not in it.
-     */
-    int32_t live_ix;
-    /**
-     * Its entries in the serial map ([`crate::serial_map`]).
-     */
-    uint32_t map_n;
-} PnTexImgLink;
 
 /**
  * The parameters of an NVN sampler (`nvn_obj.h` `samp_par`, read in place); the enums are NVN's.
@@ -2252,7 +2582,7 @@ struct PnTiledLevel pn_tex_tiled_level(const PnNvnTexDesc *d,
 uint64_t pn_tex_level_offset(const PnNvnTexDesc *d, uint32_t at);
 
 /**
- * The GOB columns a level is laid out with: its width in GOBs, padded to whole 64 KB tiles in a sparse texture's tiled
+ * For the tests of the layout alone (`t_tex.c`, `tests/old_c`): the copies take [`tiled_level`]. The GOB columns a level is laid out with: its width in GOBs, padded to whole 64 KB tiles in a sparse texture's tiled
  * levels; 0 for a texture that is not block-linear.
  *
  * # Safety
@@ -2262,12 +2592,15 @@ uint32_t pn_tex_level_gobs(const PnNvnTexDesc *d,
                            uint32_t at);
 
 /**
- * The block a level uses, as log2 of its GOBs: it shrinks with the level's block rows and slices.
+ * For the tests of the layout alone, as [`pn_tex_level_gobs`]. The block a level uses, as log2 of its GOBs: it shrinks with the level's block rows and slices.
  *
  * # Safety
  * `d` must point to a description; `height` and `depth` must be writable.
  */
-void pn_tex_level_block(const PnNvnTexDesc *d, uint32_t at, uint32_t *height, uint32_t *depth);
+void pn_tex_level_block(const PnNvnTexDesc *d,
+                        uint32_t at,
+                        uint32_t *height,
+                        uint32_t *depth);
 
 /**
  * Whether `c`, whose storage starts `offset` bytes into `p`'s, lies over levels of `p`; `at` takes the first of them, from 1.

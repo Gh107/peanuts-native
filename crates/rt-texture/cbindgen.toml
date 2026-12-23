@@ -27,8 +27,9 @@ exclude = ["MIB", "CLASS_12GB", "PSI_STEP", "REDRAW_FRAMES", "REDRAW_RUN", "FEAT
 
 [export.rename]
 "AtomicU32" = "PN_ATOMIC(uint32_t)"
-# The texture cache's image, vka.h's.
+# The names C has for the texture cache's image and its memory.
 "PnTexImg" = "vka_img"
+"PnTexMemory" = "vka_imem"
 
 [enum]
 prefix_with_name = true
