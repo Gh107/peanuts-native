@@ -3,6 +3,8 @@
 // Copyright (C) 2026 davdxpx
 // Ported from engine/gfx/vk_android/lsfg/lsfg_dll.c (Eden / lsfg-vk).
 
+use crate::dll::{inspect_dll, lsfg31, resource, Lsfg31};
+use crate::dxbc;
 use core::ffi::{c_char, CStr};
 use std::path::Path;
 
@@ -333,37 +335,39 @@ pub(crate) fn collect_rcdata(data: &[u8]) -> Result<Vec<(u32, &[u8])>, PnPeStatu
 }
 
 pub fn validate_pe_bytes(data: &[u8]) -> PnPeStatus {
-    let resources = match collect_rcdata(data) {
-        Ok(r) => r,
-        Err(st) => return st,
-    };
-    for id in required_shader_ids() {
-        let target = id + PN_LSFG_NATIVE_FP16_OFFSET;
-        let found = resources
-            .iter()
-            .any(|(res_id, slice)| *res_id == target && is_valid_spirv_bytes(slice));
-        if !found {
-            return PnPeStatus::MissingShaders;
-        }
+    match inspect_dll(data) {
+        Ok(found) if found.lsfg31 == Lsfg31::None => PnPeStatus::MissingShaders,
+        Ok(_) => PnPeStatus::Ok,
+        Err(st) => st,
     }
-    PnPeStatus::Ok
 }
 
+/// LSFG 3.1's performance programs as SPIR-V: taken over from Steam's branch `lsfg-vk`, translated from the default one.
+/// Both bind in the order constants, samplers, textures, images.
 pub fn extract_pe_shaders(data: &[u8]) -> Result<Vec<(u32, Vec<u32>)>, PnPeStatus> {
     let resources = collect_rcdata(data)?;
-    let ids = required_shader_ids();
+    let native = match lsfg31(&resources) {
+        Lsfg31::None => return Err(PnPeStatus::MissingShaders),
+        found => found == Lsfg31::Spirv,
+    };
     let mut modules = Vec::with_capacity(PN_LSFG_NMODULES);
-    for id in ids {
-        let target = id + PN_LSFG_NATIVE_FP16_OFFSET;
-        let hit = resources
-            .iter()
-            .find(|(res_id, slice)| *res_id == target && is_valid_spirv_bytes(slice))
-            .ok_or(PnPeStatus::MissingShaders)?;
-        let mut words = Vec::with_capacity(hit.1.len() / 4);
-        for chunk in hit.1.chunks_exact(4) {
-            words.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
-        }
-        renumber_spirv_bindings(&mut words);
+    for id in required_shader_ids() {
+        let offset = if native { PN_LSFG_NATIVE_FP16_OFFSET } else { 0 };
+        let bytes = resource(&resources, id + offset).ok_or(PnPeStatus::MissingShaders)?;
+        let words = if native {
+            let mut words: Vec<u32> = bytes
+                .chunks_exact(4)
+                .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect();
+            renumber_spirv_bindings(&mut words);
+            words
+        } else {
+            // the chain needs `shaderFloat16` for the branch's own programs already
+            let program = dxbc::tokens(bytes).ok_or(PnPeStatus::TranslationFailed)?;
+            dxbc::translate(&program, true)
+                .map_err(|_| PnPeStatus::TranslationFailed)?
+                .words
+        };
         modules.push((id, words));
     }
     Ok(modules)

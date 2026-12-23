@@ -140,7 +140,7 @@ typedef struct PnSlabPlacement {
 
 1. **PE header validation (`collect_rcdata`)**: Verifies the DOS magic (`0x5A4D`), reads `e_lfanew` at offset `0x3C`, checks the PE signature (`0x00004550`), selects PE32 (`0x010B`, data directory offset `96`) or PE32+ (`0x020B`, data directory offset `112`), and parses up to `MAX_SECTIONS = 96` section headers (`SECTION_HEADER_SIZE = 40`) for RVA-to-file-offset translation (`rva_to_off`).
 2. **Resource directory walk**: Locates `RESOURCE_DATA_DIRECTORY_INDEX` (`2`), filters `RESOURCE_TYPE_RCDATA` (`10`) up to `MAX_DIR_ENTRIES = 4096` and `MAX_LANG_ENTRIES = 64`, and validates every resource leaf `(rva, size)` against section bounds before slicing.
-3. **25 performance-mode SPIR-V modules**: Looks up each ID in `required_shader_ids()` (`PN_LSFG_NMODULES = 25`: `255` mipmaps, `256` generate, and `280` through `302` for alpha, beta, gamma, and delta passes) at resource ID `id + PN_LSFG_NATIVE_FP16_OFFSET` (`id + 49`), confirming byte length (`>= 20`, 4-byte aligned) and SPIR-V magic `0x07230203`.
+3. **25 performance-mode modules**: From Steam's branch `lsfg-vk`, looks up each ID in `required_shader_ids()` (`PN_LSFG_NMODULES = 25`: `255` mipmaps, `256` generate, and `280` through `302` for alpha, beta, gamma, and delta passes) at resource ID `id + PN_LSFG_NATIVE_FP16_OFFSET` (`id + 49`), confirming byte length (`>= 20`, 4-byte aligned) and SPIR-V magic `0x07230203`. From the default branch, takes the IDs themselves and translates them (below).
 4. **Deterministic binding renumbering (`renumber_spirv_bindings`)**: Scans SPIR-V instructions prior to `OpFunction` (`54`), collects `OpDecorate` `DescriptorSet` (`34`) and `Binding` (`33`) pairs (capped at `MAX_DECORATIONS = 256`), sorts slots by `(set, binding, lit_idx)`, and rewrites sequential bindings `0..N-1` so `lsfg_chain.c` descriptor set layouts match the `lbind` tables directly.
 
 ### `PnPeStatus` codes
@@ -153,6 +153,28 @@ typedef struct PnSlabPlacement {
 | `PnPeStatus_NotPe` | `3` | `"not a Windows DLL (PE image)"` |
 | `PnPeStatus_MissingShaders` | `4` | `"the DLL lacks the frame generation shaders (another Lossless Scaling version?)"` |
 | `PnPeStatus_TranslationFailed` | `5` | `"a shader could not be taken over"` |
+| `PnPeStatus_OnlyLsfg31` | `6` | `"the DLL holds LSFG 3.1 but not LSFG 4 (wrong Steam branch: select Lossless Scaling's default branch and update it)"` |
+| `PnPeStatus_OtherLsfg4` | `7` | `"the DLL holds a version of LSFG 4 this build does not know yet"` |
+
+### What a DLL holds (`dll.rs`)
+
+| Steam branch | LSFG 3.1 performance set | LSFG 4 |
+|---|---|---|
+| default (Lossless Scaling 3.3) | DXBC, IDs `255`, `256`, `280..302` | DXBC, IDs `401..432` |
+| `lsfg-vk` | SPIR-V, the same IDs `+49` | none |
+
+`inspect_dll()` tells them apart, `read_lsfg4()` hands out the 32 programs of LSFG 4 only when their check sum (SHA-256 over each program's length and bytes, by rising ID) is the known one: the order of the passes and their bindings belong to exactly these programs. `extract_pe_shaders()` takes LSFG 3.1 from either branch; both kinds bind in the order constants, samplers, textures, images, so `lsfg_chain.c` does not notice which one it got.
+
+## Direct3D programs as SPIR-V (`crates/rt-framegen/src/dxbc`)
+
+The 57 programs used here need 39 operations of shader model 5.0. The translation (`container.rs`, `decode.rs`, `translate.rs`, `spirv.rs`) knows these and refuses everything else with the instruction's number, so a program it cannot take over ends frame generation with a reason and never runs wrongly. Things worth knowing:
+
+- **Registers.** A temp register has no type. Each component is followed by the SPIR-V value it holds, so the thousands of `mov` cost nothing. Values cross an `if` through function variables.
+- **16-bit floats.** The programs mark nearly all of their registers `min16float`. With `halves` these are computed as `float16_t`, which is what Direct3D does on hardware that has it; without, everything takes 32 bits.
+- **Bounds.** Writes outside an image are dropped by Vulkan as by Direct3D. Accesses to shared memory and to the immediate constant buffer are held inside.
+- **Target.** SPIR-V 1.3 with the GLSL memory model: `StorageImageWriteWithoutFormat`, `ImageQuery` and, with `halves`, `Float16`. No Vulkan memory model is asked for.
+
+Checked on 2026-12-23 with a player's own DLL on an RTX 3060: every program ran on Direct3D 11 as it is and on Vulkan as the translation, over three sets of random inputs. The programs without `min16float` agree to the last bit or two. The others differ by 1e-4 in the mean, as much as 16-bit rounding makes; against Microsoft's software device, which computes them with 32 bits, those without filtered samples agree to 1e-5 as well. The tests in the repository use programs written there; `PN_LOSSLESS_DLL=<path>` and `SPIRV_VAL=<path>` run them on a player's own copy and through the validator.
 
 ## GPU readiness and 1x1 dummy `VkImageView` fallback
 
@@ -303,7 +325,7 @@ Loading and executing a user `Lossless.dll` on real ARM Mali (`MaliStock`, `Mali
 
 | Failure / Diagnostic Signal | Subsystem Cause | Check / Mitigation |
 |---|---|---|
-| `MissingShaders` / `"lacks the frame generation shaders"` | `Lossless.dll` missing FP16 RCDATA IDs `255`, `256`, `280..302` (`+49`) | Verify desktop Lossless Scaling version matches expected performance shaders |
+| `MissingShaders` / `"lacks the frame generation shaders"` | `Lossless.dll` has the IDs `255`, `256`, `280..302` neither as Direct3D programs nor (`+49`) as SPIR-V | Update Lossless Scaling in Steam and pick its `Lossless.dll` again |
 | `g_state = 2`, `"the display runs at 60 Hz"` | Panel refresh equals game period (`n < 1.9` in `PnFgPacer`) | Expected behavior on 60 Hz panel at 60 FPS; use 30 FPS lock or 120 Hz mode |
 | `g_state = 2`, `"paused (thermal or memory pressure)"` | `pn_hal_adapt_step` entered `Critical` thermal (`>= 85 C`) or RAM threshold | Automatic safety pause; resumes after 3 consecutive cool/relief ticks |
 | Blue/violet corrupted generated frames only | Window texture aliases a different underlying image format | Handled by `own_fmt()` `vkCmdCopyImage` check in `vka_framegen.c` |

@@ -64,11 +64,11 @@ impl DllContents {
 
 type Resources<'a> = [(u32, &'a [u8])];
 
-fn resource<'a>(all: &Resources<'a>, id: u32) -> Option<&'a [u8]> {
+pub(crate) fn resource<'a>(all: &Resources<'a>, id: u32) -> Option<&'a [u8]> {
     all.iter().find(|r| r.0 == id).map(|r| r.1)
 }
 
-fn lsfg31(all: &Resources) -> Lsfg31 {
+pub(crate) fn lsfg31(all: &Resources) -> Lsfg31 {
     let each = |offset, valid: fn(&[u8]) -> bool| {
         required_shader_ids()
             .iter()
