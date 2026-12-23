@@ -5,6 +5,8 @@
 static VkPipelineCache vka_pso_cache(void) { return (VkPipelineCache)0x60; }
 static int vka_pso_compile_enter(int in_frame, const _Atomic int *stop) { put(63); put((uint32_t)in_frame); return 0; }   // who waits for a turn is part of the sums
 static void vka_pso_compile_leave(int tok) {}
+#define pn_vkb_gate_enter(frame, heavy, stop) vka_pso_compile_enter(frame, (const _Atomic int *)(stop))   // the same question by its name since then
+#define pn_vkb_gate_leave(tok) vka_pso_compile_leave(tok)
 static void vka_pso_cache_note_made(uint64_t ns) {}
 static uint64_t vka_fp_host(const char *who) { return 0; }
 static int vka_hal_bcn_astc(void) { return 1; }

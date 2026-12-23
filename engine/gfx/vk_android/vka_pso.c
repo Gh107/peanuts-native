@@ -531,13 +531,12 @@ static void pipelines_open(void) {
         .format_properties = ENTRY(vkGetPhysicalDeviceFormatProperties), .parts = V.gpl, .cache_control = V.cache_ctl, .depth_clamp = V.depth_clamp, .feedback_loop = V.fb_loop,
         .shared_memory = V.props.limits.maxComputeSharedMemorySize, .repeat = (uint32_t)vka_red_repeat(), .cfg = vka_rt_cfg, .live = live_now, .defaults = vka_hal_defaults,
         .now = cache_now, .gate = {.look = gate_look, .pause = gate_pause, .starting = (const int *)&g_pw_counting}, .available_mb = vka_hal_mem_avail_mb,
-        .thread = cache_thread, .left = dispatch_left, .capture = capture_layout, .missing = parts_missing, .classic_pass = classic_pass, .pool_layouts = pool_layouts, .make_part = parts_create,
+        .thread = cache_thread, .left = dispatch_left, .capture = capture_layout,
+        .missing = parts_missing, .classic_pass = classic_pass, .pool_layouts = pool_layouts, .make_part = parts_create,
     };
 #undef ENTRY
     pn_vkb_pipelines_open(&h);
 }
-int vka_pso_compile_enter(int frame, const _Atomic int *abort) { return pn_vkb_gate_enter(frame, false, (const int *)abort); }
-void vka_pso_compile_leave(int tok) { pn_vkb_gate_leave(tok); }
 // A job's shaders against the .heavy list: its pre-rasterization (or compute) shader or its fragment shader
 static int gate_heavy(const vka_shader *pre, const vka_shader *fs) { return (pre && pn_heavy_has(pre->key)) || (fs && pn_heavy_has(fs->key)); }
 // ---------- The prewarm list ----------

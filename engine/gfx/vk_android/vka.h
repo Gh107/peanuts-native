@@ -610,8 +610,6 @@ void vka_pso_save(int force);         // the VkPipelineCache and the prewarm lis
 void vka_pso_waits(uint64_t *save_ns, uint64_t *pw_wait_ns);   // cumulative: time saving the cache (saver thread), the frame path's waits for a prewarm thread making the same pipeline
 VkPipelineCache vka_pso_cache(void);
 void vka_pso_cache_note_made(uint64_t build_ns);
-int vka_pso_compile_enter(int frame, const _Atomic int *abort);
-void vka_pso_compile_leave(int tok);
 double vka_gpu_span_ms(uint64_t f);   // frame f's submissions from first part's start to last part's end (vka_exec.c); -1 = not in yet
 
 // ---------- Draws and dispatches (vka_draw.c) ----------

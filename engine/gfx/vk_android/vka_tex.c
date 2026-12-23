@@ -2829,12 +2829,12 @@ static int read_submit(void *cmd, uint64_t fence) {
 }
 static int tex_compile(const void *info, bool in_frame, const int *stop, uint64_t *pipe, uint64_t *ns) {
     VkPipelineCache cache = vka_pso_cache();
-    int tok = stop ? vka_pso_compile_enter(in_frame, (const _Atomic int *)stop) : -1;   // (-1: not gated)
+    int tok = stop ? pn_vkb_gate_enter(in_frame, false, stop) : -1;   // (-1: not gated)
     if (tok == -2) return -1;
     uint64_t t0 = now_ns();
     VkResult r = vk.vkCreateComputePipelines(V.dev, cache, 1, info, NULL, (VkPipeline *)pipe);
     *ns = now_ns() - t0;
-    vka_pso_compile_leave(tok);
+    pn_vkb_gate_leave(tok);
     if (!r) vka_pso_cache_note_made(*ns);
     return r;
 }

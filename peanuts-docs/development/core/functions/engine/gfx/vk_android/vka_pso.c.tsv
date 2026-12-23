@@ -50,6 +50,8 @@ function	heavy_load			moved	crates/rt-vk-backend/src/pipeline/gate.rs::pn_vkb_lo
 function	pso_heavy_ns			gone			replaced by the constant PN_PSO_GATE_HEAVY_MS in crates/rt-pso/src/builds.rs
 function	pw_heavy_hold			moved	crates/rt-pso/src/builds.rs::hold	crates/rt-pso/tests/builds_tests.rs::a_compile_waits_for_its_own_shader_and_long_ones_for_each_other	
 function	vka_pso_builds_log			moved	crates/rt-vk-backend/src/pipeline/gate.rs::pn_vkb_builds_log	crates/rt-pso/tests/builds_tests.rs::a_compile_waits_for_its_own_shader_and_long_ones_for_each_other	
+function	vka_pso_compile_enter			moved	crates/rt-vk-backend/src/pipeline/gate.rs::pn_vkb_gate_enter	crates/rt-vk-backend/src/pipeline/gate.rs::work_ahead_stays_back_while_a_draw_waits_and_can_give_up	
+function	vka_pso_compile_leave			moved	crates/rt-vk-backend/src/pipeline/gate.rs::pn_vkb_gate_leave	crates/rt-vk-backend/src/pipeline/gate.rs::many_threads_never_pass_the_slots_and_long_ones_are_alone	
 function	vka_pso_wait_dump			moved	crates/rt-vk-backend/src/pipeline/gate.rs::pn_vkb_builds_dump	crates/rt-pso/tests/builds_tests.rs::a_compile_waits_for_its_own_shader_and_long_ones_for_each_other	
 function	dyn_of			gone			replaced by Part::names over the list of dynamic_states (crates/rt-pso/src/description.rs)
 function	dyn_part			moved	crates/rt-pso/src/description.rs::part_of	crates/rt-pso/src/description.rs::each_state_is_named_by_one_part	each part names only its own dynamic states
