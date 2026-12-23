@@ -236,7 +236,7 @@ int vks_tile_bound(vks_img *s, uint32_t lv, uint32_t ly, uint32_t tx, uint32_t t
 uint32_t vks_tiled(const vks_img *s) { return s->tiled; }
 uint64_t vks_img_bytes(vks_img *s) { pthread_mutex_lock(&g_ks); uint64_t b = (uint64_t)s->bound * TILE; pthread_mutex_unlock(&g_ks); return b; }
 
-// The image goes (img_destroy, the GPU done with it, before vkDestroyImage): its pending binds are dropped, the batches that bound into it waited for, its slots given back
+// The image goes (pn_vkb_tex_image_destroy, the GPU done with it, before vkDestroyImage): its pending binds are dropped, the batches that bound into it waited for, its slots given back
 void vks_free(vks_img *s) {
     if (!s) return;
     pthread_mutex_lock(&g_ks);

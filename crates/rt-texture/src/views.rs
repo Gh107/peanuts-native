@@ -44,9 +44,9 @@ pub extern "C" fn pn_tex_target_view(target: i32, layers: u32) -> i32 {
 
 /// The shape and numeric class (`DMSH_VK_DIM_*`) of the zero placeholder a texture pool slot takes while its texture has no
 /// image (evicted, or not made yet): `target` and `format` (NVN) are the registration's, `layers` its view's (0: the
-/// texture's own, `depth`). 0: none, the slot
-/// is left as it is: a storage image's (`storage`: shaders may write it, and the placeholders are shared) or a
-/// multisampled one's.
+/// texture's own, `depth`). 0: none for a storage image (`storage`: shaders may write it, and the placeholders are shared)
+/// or a multisampled one. When its slot named an image that is gone, it takes zeros of its own (`rt-vk-backend`
+/// `texture/rest.rs`).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_tex_pool_placeholder_dim(
     storage: bool,

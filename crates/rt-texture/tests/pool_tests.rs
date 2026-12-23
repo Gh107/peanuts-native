@@ -67,9 +67,16 @@ fn an_image_that_goes_takes_its_slots_with_it() {
     assert_eq!(t.next_lost(), Some(4), "1 was written meanwhile");
     assert_eq!(t.next_lost(), None);
     t.still_lost(4);
+    assert_eq!(
+        t.next_lost(),
+        None,
+        "put aside, so that a loop over them ends"
+    );
+    t.again();
     assert_eq!(t.next_lost(), Some(4));
     assert_eq!(t.put(4, 0xf, 0), Some(0xa), "zeros, of no image that goes");
     t.still_lost(4);
+    t.again();
     assert_eq!(t.next_lost(), None);
     assert_eq!(lose(&mut t, 8), [2, 3]);
     assert_eq!(lose(&mut t, 7), [1]);

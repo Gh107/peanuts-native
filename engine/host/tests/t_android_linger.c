@@ -1,4 +1,4 @@
-// Which finalized texture object's image lingers (crates/rt-texture/src/views.rs, vka_tex.c linger_keep): Cult of the Lamb (issue #1499) finalizes and initializes
+// Which finalized texture object's image lingers (crates/rt-texture/src/views.rs, crates/rt-vk-backend src/texture/lifetime.rs pn_vkb_tex_end): Cult of the Lamb (issue #1499) finalizes and initializes
 // again its scene targets in the frame that draws them, before the replay has drawn them; the image went and the scene read black for a frame
 #include <stdio.h>
 #include "../../include/pn_texture.h"

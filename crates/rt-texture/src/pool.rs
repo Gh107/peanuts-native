@@ -92,6 +92,8 @@ pub struct Slots {
     /// The first slot of each image that has one.
     first: BTreeMap<u64, u32>,
     lost: Vec<u32>,
+    /// Lost slots nothing could be written into, until [`Slots::again`].
+    aside: Vec<u32>,
     /// Slots written, and of them those that held another view (rewritten under parts that may read it).
     pub writes: u64,
     pub changes: u64,
@@ -103,6 +105,7 @@ impl Slots {
             held: Vec::new(),
             first: BTreeMap::new(),
             lost: Vec::new(),
+            aside: Vec::new(),
             writes: 0,
             changes: 0,
         }
@@ -183,9 +186,14 @@ impl Slots {
         None
     }
 
-    /// Nothing could be written into `id`: the next submission tries again.
+    /// Nothing could be written into `id`: it is put aside, for the others may have more luck.
     pub fn still_lost(&mut self, id: u32) {
-        self.lost.push(id);
+        self.aside.push(id);
+    }
+
+    /// The slots put aside are to be written, too: the next submission tries again.
+    pub fn again(&mut self) {
+        self.lost.append(&mut self.aside);
     }
 }
 

@@ -4204,13 +4204,15 @@ bool pn_vkb_pool_slot_put(bool storage,
                           uint64_t *old);
 
 /**
- * A slot whose image is gone and which was not written since, each once. false: that was all.
+ * A slot whose image is gone and which was not written since, each once. false: that was all; those that [`pn_vkb_pool_rest`]
+ * had nothing for come again from then on.
  *
  * # Safety
  *
  * `storage` and `id` have room for the slot's table and its place there.
  */
-bool pn_vkb_pool_next_lost(bool *storage, uint32_t *id);
+bool pn_vkb_pool_next_lost(bool *storage,
+                           uint32_t *id);
 
 /**
  * The `VkImageView` of zeros that the lost slot `id` holds from now on, for a registration of `target` and `format`

@@ -18,8 +18,13 @@ use std::sync::atomic::AtomicI32;
 /// `VK_FORMAT_R8G8B8A8_UNORM`, `_UINT` and `_SINT`, by a [`Rest::class`].
 const FORMATS: [i32; 3] = [37, 41, 42];
 
-/// The views made.
+/// The views made; 0 = it could not be, until [`try_again`].
 static VIEWS: Mutex<BTreeMap<Rest, u64>> = Mutex::new(BTreeMap::new());
+
+/// What could not be made may be by the next submission.
+pub(super) fn try_again() {
+    lock(&VIEWS).retain(|_, view| *view != 0);
+}
 
 impl Tex {
     /// The view for a slot at rest, made and cleared in `cmd` at the first time. 0: there is no memory for it.
@@ -31,16 +36,15 @@ impl Tex {
         if cmd.is_null() {
             return 0;
         }
-        match self.make_rest(rest, cmd) {
-            Ok(view) => *views.entry(rest).or_insert(view),
-            Err(why) => {
-                static SAID: AtomicI32 = AtomicI32::new(0);
-                self.red(&SAID, 4, || {
-                    format!("texture pool: no image of zeros for {rest:?}: {why}")
-                });
-                0
-            }
-        }
+        let view = self.make_rest(rest, cmd).unwrap_or_else(|why| {
+            static SAID: AtomicI32 = AtomicI32::new(0);
+            self.red(&SAID, 4, || {
+                format!("texture pool: no image of zeros for {rest:?}: {why}; its slots name views that are gone until there is one")
+            });
+            0
+        });
+        views.insert(rest, view);
+        view
     }
 
     fn make_rest(&self, rest: Rest, cmd: Handle) -> Result<u64, i32> {
@@ -82,14 +86,31 @@ impl Tex {
         }
         let device = self.device();
         let image = Vk::make(device, self.vk.create_image, &info)?;
-        self.bind_rest(image).inspect_err(|_| {
-            // SAFETY: nothing uses it yet.
-            unsafe { (self.vk.destroy_image)(device, image, null()) }
-        })?;
+        let mut memory = None;
         let range = Range {
             aspect: ASPECT_COLOR,
             ..Range::WHOLE
         };
+        let view = self.bind_rest(image).and_then(|bound| {
+            memory = Some(bound);
+            let view = ImageViewInfo {
+                image,
+                view_type: rest.view,
+                format,
+                range,
+                ..Default::default()
+            };
+            Vk::make(device, self.vk.create_image_view, &view)
+        });
+        let view = view.inspect_err(|_| {
+            // SAFETY: nothing uses the image, and then its memory.
+            unsafe {
+                (self.vk.destroy_image)(device, image, null());
+                if let Some(memory) = &mut memory {
+                    (self.host.lifetime.free_memory)(memory);
+                }
+            }
+        })?;
         let general = ImageBarrier {
             range,
             ..ImageBarrier::layout(
@@ -117,30 +138,25 @@ impl Tex {
             (self.vk.cmd_clear_color_image)(cmd, image, LAYOUT_GENERAL, &[0; 4], 1, &range);
         }
         self.barrier(cmd, at, STAGE_ALL, ACCESS_TRANSFER_WRITE, ACCESS_MEMORY);
-        let view = ImageViewInfo {
-            image,
-            view_type: rest.view,
-            format,
-            range,
-            ..Default::default()
-        };
-        // without a view the image stays unused: the clear just recorded names it
-        Vk::make(device, self.vk.create_image_view, &view)
+        Ok(view)
     }
 
-    /// Memory for `image`, for good.
-    fn bind_rest(&self, image: u64) -> Result<(), i32> {
+    /// Memory for `image`.
+    fn bind_rest(&self, image: u64) -> Result<PnTexMemory, i32> {
         let mut needs = MemoryRequirements::default();
-        // SAFETY: an image just made, with room for the answers; the memory is never given back.
-        let bound = unsafe {
+        // SAFETY: an image just made, with room for the answers.
+        unsafe {
             (self.vk.image_requirements)(self.device(), image, &mut needs);
             let kind = (self.host.memory_type)(needs.types, MEMORY_DEVICE_LOCAL, 0);
             if kind == u32::MAX {
                 return Err(OUT_OF_DEVICE_MEMORY);
             }
             let mut memory: PnTexMemory = std::mem::zeroed();
-            (self.host.images.bind_own)(image, kind, from_ref(&needs).cast(), &mut memory)
-        };
-        if bound == 0 { Ok(()) } else { Err(bound) }
+            let needs = from_ref(&needs).cast();
+            match (self.host.images.bind_own)(image, kind, needs, &mut memory) {
+                0 => Ok(memory),
+                r => Err(r),
+            }
+        }
     }
 }

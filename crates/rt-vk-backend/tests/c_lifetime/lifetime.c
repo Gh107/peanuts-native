@@ -81,6 +81,10 @@ enum { VIEWS = 1 << 20, IDS = 200 };
 static uint8_t goes_with[VIEWS];   // the view's image was let go of: 1, and it is destroyed: 2
 static uint32_t views_made, slots_written, slots_wrong, submissions, zeros_made;
 static uint32_t slot_view[2][IDS];
+static int no_image, no_view;   // the device has no memory for another one just now
+static uint8_t is_zeros[VIEWS], has_zeros[2][16][64][2];   // a view of zeros, and which kinds of registrations got one
+static uint32_t rests_bound, rests_freed, slots_waited;
+static void kind_of_slot(int storage, int id, uint8_t **had);
 static void goes(vka_img *im) {
 #ifdef NEW
     for (PnTexView *v = im->views; v; v = v->next)
@@ -94,12 +98,21 @@ static void destroy_image(VkDevice d, VkImage i, const VkAllocationCallbacks *a)
 static void update_sets(VkDevice d, uint32_t n, const VkWriteDescriptorSet *w, uint32_t nc, const VkCopyDescriptorSet *c) {
     for (; n--; w++) {
         if (!w->pImageInfo->imageView || w->dstArrayElement >= IDS) abort();   // Qualcomm's driver reads through a null view
-        slot_view[w->dstBinding == 2][w->dstArrayElement] = (uint32_t)(uintptr_t)w->pImageInfo->imageView;
+        uint32_t view = (uint32_t)(uintptr_t)w->pImageInfo->imageView;
+        uint8_t *had;
+        slot_view[w->dstBinding == 2][w->dstArrayElement] = view;
+        kind_of_slot(w->dstBinding == 2, (int)w->dstArrayElement, &had);
+        if (is_zeros[view]) *had = 1;
         slots_written++;
     }
 }
-static VkResult create_view(VkDevice d, const VkImageViewCreateInfo *i, const VkAllocationCallbacks *a, VkImageView *o) { *o = (VkImageView)(uintptr_t)++views_made; if (i) zeros_made++; return VK_SUCCESS; }
-static VkResult create_image(VkDevice d, const VkImageCreateInfo *i, const VkAllocationCallbacks *a, VkImage *o) { static uintptr_t made = 1 << 30; *o = (VkImage)++made; return VK_SUCCESS; }
+static VkResult create_view(VkDevice d, const VkImageViewCreateInfo *i, const VkAllocationCallbacks *a, VkImageView *o) {
+    if (i && no_view) return VK_ERROR_OUT_OF_HOST_MEMORY;
+    *o = (VkImageView)(uintptr_t)++views_made;
+    if (i) zeros_made++, is_zeros[views_made] = 1;
+    return VK_SUCCESS;
+}
+static VkResult create_image(VkDevice d, const VkImageCreateInfo *i, const VkAllocationCallbacks *a, VkImage *o) { static uintptr_t made = 1 << 30; if (no_image) return VK_ERROR_OUT_OF_DEVICE_MEMORY; *o = (VkImage)++made; return VK_SUCCESS; }
 static void image_requirements(VkDevice d, VkImage i, VkMemoryRequirements *r) { *r = (VkMemoryRequirements){4096, 4096, 1}; }
 static void barrier(void) {}
 static void clear(void) {}
@@ -112,7 +125,8 @@ static const struct { PFN_vkDestroyImageView vkDestroyImageView; PFN_vkDestroyIm
 
 // What images are bound to
 static uint64_t zeroed_bytes = 12345;
-static void vka_imem_free(vka_imem *m) { put(4); put((uintptr_t)m->dm); }
+#define REST_MEMORY ((VkDeviceMemory)0x99)
+static void vka_imem_free(vka_imem *m) { rests_freed += m->dm == REST_MEMORY; put(4); put((uintptr_t)m->dm); }
 static void vks_free(vks_img *s) { put(5); put((uintptr_t)s); }
 static void vks_va_give(uint64_t n) { put(6); put(n); }
 static uint64_t vka_imem_zbytes(void) { return zeroed_bytes; }
@@ -190,7 +204,7 @@ static VkImageView view_of_image(vka_img *im, uint64_t serial, int id_img);
 static int mem_lifetime(void) { return profile.mem_lifetime; }
 static void log_said(const char *line) { log_line("%s", line); }
 static uint32_t memory_type(uint32_t types, uint32_t want, uint32_t avoid) { return 0; }
-static int bind_own(uint64_t image, uint32_t kind, const void *needs, vka_imem *m) { return 0; }
+static int bind_own(uint64_t image, uint32_t kind, const void *needs, vka_imem *m) { m->dm = REST_MEMORY; rests_bound++; return 0; }
 static void unused(void) { abort(); }
 static void setup(void) {
     PnVkbTexHost host;
@@ -210,6 +224,10 @@ static void setup(void) {
 static void setup(void) {}
 #endif
 static int skips(void) { return 1; }
+static void kind_of_slot(int storage, int id, uint8_t **had) {
+    const treg_ent *e = treg_lookup(id);
+    *had = &has_zeros[storage][e->t.d.target & 15][e->t.d.format & 63][e->t.d.depth >= 6];   // (a cube with all its faces)
+}
 
 enum { TEXTURES = 120, HOLDERS = 12 };
 static tex_t textures[TEXTURES], copies[TEXTURES];
@@ -382,10 +400,15 @@ static void step(int i) {
         last++;
         atomic_store(&g_recorded_fence, last);
         if (slots_only) {
+            no_image = below(3) == 0, no_view = below(3) == 0;
             submission_start((VkCommandBuffer)0x40);
             submissions++;
             for (int s = 0; s < 2; s++) for (int id = 0; id < IDS; id++) {
                 uint8_t gone = goes_with[slot_view[s][id]];
+                uint8_t *had;
+                // without memory for zeros of its kind a slot stays as it is until the next submission, and no other one
+                kind_of_slot(s, id, &had);
+                if (gone && (no_image || no_view) && !*had) { slots_waited++; continue; }
                 if (gone && !slots_wrong++) printf("step %d: slot %d of the %s images names view %u, %s\n", i, id, s ? "storage" : "sampled", slot_view[s][id], gone == 2 ? "which is destroyed" : "whose image was let go of");
             }
         }
@@ -422,6 +445,8 @@ int main(int argc, char **argv) {
         if (!slots_only) printf("%d: %016llx, %d images, %llu made\n", round, (unsigned long long)sum, g_nlive, (unsigned long long)image_handles);
     }
     if (!slots_only) { printf("%u level children, %u given another VkImage, %u of them held, %u evicted, %u pools finalized\n", kinds[0], kinds[2], kinds[3], kinds[4], kinds[5]); return 0; }
-    printf("%u submissions, %u slots written, %u textures ended while a slot was written, %u views of zeros: %u slots named a view that was gone\n", submissions, slots_written, kinds[1], zeros_made, slots_wrong);
+    printf("%u submissions, %u slots written, %u textures ended while a slot was written, %u views of zeros, %u times there was no memory for one: %u slots named a view that was gone\n",
+           submissions, slots_written, kinds[1], zeros_made, slots_waited, slots_wrong);
+    if (rests_bound - rests_freed != zeros_made) { printf("%u images of zeros for %u views\n", rests_bound - rests_freed, zeros_made); return 1; }
     return slots_wrong != 0;
 }

@@ -28,7 +28,7 @@ use rt_texture::pool::{
 use std::ffi::c_void;
 use std::ptr::{from_ref, null};
 use std::slice::from_raw_parts;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
 /// The bindings one stage has of the direct set (`DMSH_VK_STAGE_BINDINGS`), and those of the five graphics stages.
@@ -378,7 +378,8 @@ pub unsafe extern "C" fn pn_vkb_pool_slot_put(
     held.is_some()
 }
 
-/// A slot whose image is gone and which was not written since, each once. false: that was all.
+/// A slot whose image is gone and which was not written since, each once. false: that was all; those that [`pn_vkb_pool_rest`]
+/// had nothing for come again from then on.
 ///
 /// # Safety
 ///
@@ -392,7 +393,26 @@ pub unsafe extern "C" fn pn_vkb_pool_next_lost(storage: *mut bool, id: *mut u32)
             return true;
         }
     }
+    SLOTS.iter().for_each(|slots| lock(slots).again());
+    super::rest::try_again();
+    say_rested();
     false
+}
+
+/// Slots given zeros for an image that is gone: since the start, and as of the last submission that had any.
+static RESTED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// The first 16 submissions that had some, then each time their number has doubled.
+fn say_rested() {
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    let now = RESTED[0].load(Relaxed);
+    let was = RESTED[1].swap(now, Relaxed);
+    if now != was
+        && (SAID.fetch_add(1, Relaxed) < 16 || now.ilog2() != was.max(1).ilog2())
+        && let Some(tex) = tex()
+    {
+        tex.log(format!("texture pool: {} slots named an image that is gone, zeros in them now ({now} since the start)", now - was));
+    }
 }
 
 /// The `VkImageView` of zeros that the lost slot `id` holds from now on, for a registration of `target` and `format`
@@ -416,6 +436,7 @@ pub unsafe extern "C" fn pn_vkb_pool_rest(
     if slots.put(id, view, 0).is_none() {
         slots.still_lost(id);
     }
+    RESTED[0].fetch_add(u64::from(view != 0), Relaxed);
     view
 }
 

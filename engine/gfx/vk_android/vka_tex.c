@@ -4296,7 +4296,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
         const treg_ent *e = treg_lookup(id); const view_t *v = e->has_v ? &e->v : NULL;
         uint64_t zeros = pn_vkb_pool_rest(cb, img, id, v && v->set_target ? v->target : e->t.d.target, v && v->set_format ? v->format : e->t.d.format,
                                           v && v->set_layers ? v->nlayers : (uint32_t)e->t.d.depth);
-        if (!zeros) break;
+        if (!zeros) continue;   // (no memory for them: tried again at the next submission)
         ii[nw] = (VkDescriptorImageInfo){VK_NULL_HANDLE, (VkImageView)(uintptr_t)zeros, VK_IMAGE_LAYOUT_GENERAL};
         w[nw] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = vka_bindless_set(), .dstBinding = img ? 2 : 0, .dstArrayElement = id, .descriptorCount = 1,
                                        .descriptorType = img ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = &ii[nw]};
