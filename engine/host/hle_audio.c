@@ -290,7 +290,7 @@ static aaudio_result_t aa_open(struct aa_out *o) {
     {   // PEANUTS: the ring (see struct aa_out)
         const char *fe = pn_env_get("DM_AUDIO_FEED"); int on = fe ? atoi(fe) != 0 : -1, fast = AAudioStream_getPerformanceMode(o->s) == AAUDIO_PERFORMANCE_MODE_LOW_LATENCY;
         uint32_t feed = PN_SCHED(pn_sched_audio_feed_target(on, o->a->host_out, fast, burst, o->rate), ((void)on, (void)fast, 0u));   // (none for the audio renderer's own output: Metroid Dread's cutscenes stalled behind it)
-        if (feed && o->ch <= FEED_MAXCH && (o->ring = malloc((size_t)FEED_RING * 2 * o->ch))) o->target = feed;
+        o->target = feed && o->ch <= FEED_MAXCH && (o->ring = malloc((size_t)FEED_RING * 2 * o->ch)) ? feed : 0;   // (0 without a ring, also after a reopen: the log line names it)
     }
     if (want < o->rate / 100) want = o->rate / 100;
     const char *e = pn_env_get("DM_DBG_AU_FRAMES"); if (e && atoi(e) > 0) want = atoi(e);

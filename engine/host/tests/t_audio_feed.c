@@ -27,8 +27,8 @@ module_t *module_of(const void *p) { (void)p; return NULL; }
 int dm_guest_as_contains(uintptr_t a) { (void)a; return 0; }
 void dm_host_helper_qos(plat_qos_t q) { (void)q; }
 
-// the NDK's calls the stream's open and close reach; no test starts a stream
-aaudio_result_t AAudio_createStreamBuilder(AAudioStreamBuilder **b) { (void)b; return -1; }
+// the NDK's calls the stream's open and close reach: every open gives a 48 kHz stream; no test starts one
+aaudio_result_t AAudio_createStreamBuilder(AAudioStreamBuilder **b) { (void)b; return AAUDIO_OK; }
 const char *AAudio_convertResultToText(aaudio_result_t r) { (void)r; return "stub"; }
 const char *AAudio_convertStreamStateToText(aaudio_stream_state_t s) { (void)s; return "stub"; }
 void AAudioStreamBuilder_setDirection(AAudioStreamBuilder *b, int v) { (void)b; (void)v; }
@@ -41,22 +41,23 @@ void AAudioStreamBuilder_setUsage(AAudioStreamBuilder *b, int v) { (void)b; (voi
 void AAudioStreamBuilder_setContentType(AAudioStreamBuilder *b, int v) { (void)b; (void)v; }
 void AAudioStreamBuilder_setDataCallback(AAudioStreamBuilder *b, AAudioStream_dataCallback f, void *c) { (void)b; (void)f; (void)c; }
 void AAudioStreamBuilder_setErrorCallback(AAudioStreamBuilder *b, AAudioStream_errorCallback f, void *c) { (void)b; (void)f; (void)c; }
-aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder *b, AAudioStream **s) { (void)b; (void)s; return -1; }
+aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder *b, AAudioStream **s) { static int stream; (void)b; *s = (AAudioStream *)&stream; return AAUDIO_OK; }
 aaudio_result_t AAudioStreamBuilder_delete(AAudioStreamBuilder *b) { (void)b; return 0; }
 aaudio_result_t AAudioStream_close(AAudioStream *s) { (void)s; return 0; }
 aaudio_result_t AAudioStream_requestStart(AAudioStream *s) { (void)s; return 0; }
 aaudio_result_t AAudioStream_requestStop(AAudioStream *s) { (void)s; return 0; }
 int32_t AAudioStream_getBufferCapacityInFrames(AAudioStream *s) { (void)s; return 0; }
 int32_t AAudioStream_getDeviceId(AAudioStream *s) { (void)s; return 0; }
-int32_t AAudioStream_getFramesPerBurst(AAudioStream *s) { (void)s; return 0; }
+int32_t AAudioStream_getFramesPerBurst(AAudioStream *s) { (void)s; return 192; }
 int32_t AAudioStream_getPerformanceMode(AAudioStream *s) { (void)s; return 0; }
-int32_t AAudioStream_getSampleRate(AAudioStream *s) { (void)s; return 0; }
+int32_t AAudioStream_getSampleRate(AAudioStream *s) { (void)s; return RATE; }
 int32_t AAudioStream_getSharingMode(AAudioStream *s) { (void)s; return 0; }
 aaudio_stream_state_t AAudioStream_getState(AAudioStream *s) { (void)s; return 0; }
 aaudio_result_t AAudioStream_setBufferSizeInFrames(AAudioStream *s, int32_t n) { (void)s; return n; }
 aaudio_result_t AAudioStream_waitForStateChange(AAudioStream *s, aaudio_stream_state_t i, aaudio_stream_state_t *o, int64_t t) { (void)s; (void)i; (void)o; (void)t; return -1; }
 
-enum { NB = 3, BF = 256, BURST = 960 };
+enum { NB = 3, BF = 256, BURST = 960, SHORT = 384, SHORTS = 3 };   // SHORTS callbacks of SHORT frames in a row: the mixer's 24 ms
+enum { TARGET = SHORT * SHORTS + RATE / 200 };   // the ring of a stream that is not low latency (rt-scheduler's audio_feed_target)
 static int16_t pcm[NB][BF * 6];
 static gbuf blk[NB];
 static aout A; static struct aa_out O;
@@ -80,16 +81,18 @@ static void setup(int feed) {
     }
     atomic_init(&A.q_tail, NB);
     O.a = &A; O.ch = 2; O.rate = RATE; atomic_init(&O.lost, 0);
-    if (feed) { O.ring = malloc((size_t)FEED_RING * 4); O.target = BURST + RATE / 200; }
+    if (feed) { O.ring = malloc((size_t)FEED_RING * 4); O.target = TARGET; }
 }
-static unsigned run(int feed, int *bad_samples) {
+static unsigned run(int feed, int burst, int calls, int *bad_samples) {   // each period the device calls back `calls` times in a row for `burst` frames
     setup(feed); atomic_store(&game_run, 1); pthread_t g; pthread_create(&g, NULL, game, NULL);
     aa_feed_start(&O);
     int16_t out[BURST * 2]; *bad_samples = 0;
     for (int c = 0; c < 25; c++) {   // with the ring, each callback waits for the feeder's fill (at most 1 s): the ring's logic is under test, not this computer's timer slack
         for (int w = 0; feed && w < 1000 && atomic_load(&O.rt) - atomic_load(&O.rh) < O.target; w++) usleep(1000); memset(out, 0x55, sizeof out);
-        aa_render(NULL, &O, out, BURST);
-        if (c) for (int f = 0; f < BURST; f++) if (out[f * 2] != 10000 + 7070 || out[f * 2 + 1] != 7070) (*bad_samples)++;
+        for (int k = 0; k < calls; k++) {
+            aa_render(NULL, &O, out, burst);
+            if (c) for (int f = 0; f < burst; f++) if (out[f * 2] != 10000 + 7070 || out[f * 2 + 1] != 7070) (*bad_samples)++;
+        }
         usleep(20000);
     }
     aa_feed_stop(&O); atomic_store(&game_run, 0); pthread_join(g, NULL); free(O.ring);
@@ -103,10 +106,17 @@ int main(void) {
     for (int f = NB * BF; f < BURST; f++) assert(out[f * 2] == 0 && out[f * 2 + 1] == 0);
     assert(atomic_load(&A.under_n) >= 1 && atomic_load(&A.under_b) == (BURST - NB * BF) * 12);   // the shortfall in the guest's 6-channel bytes (one underrun per 128-frame pull that found the queue empty)
     assert(atomic_load(&A.rel_tail) == NB);
-    int bad; unsigned plain = run(0, &bad), fed = run(1, &bad);
+    int bad; unsigned plain = run(0, BURST, 1, &bad), fed = run(1, BURST, 1, &bad);
     printf("audio feed: burst of %d frames, %d-frame blocks queued x%d: %u underruns without the ring, %u with it (%d wrong samples)\n", BURST, BF, NB, plain, fed, bad);
     fflush(stdout); assert(plain >= 20);   // a callback comes up short each time: the shallow queue, as in the report
     assert(fed == 0 && bad == 0);   // the ring holds a burst at each callback; every sample is the downmix
+    plain = run(0, SHORT, SHORTS, &bad); fed = run(1, SHORT, SHORTS, &bad);
+    printf("audio feed: %d callbacks of %d frames in a row: %u underruns without the ring, %u with it (%d wrong samples)\n", SHORTS, SHORT, plain, fed, bad);
+    fflush(stdout); assert(plain >= 20 && fed == 0 && bad == 0);   // a short burst drains the queue as a long one does
+    // a stream with a ring reopened on a route that gets none (this build has no rt-scheduler, so no stream gets one): no size of the old ring is left for the log line
+    setup(1); assert(aa_open(&O) == AAUDIO_OK);
+    assert(!O.ring && O.target == 0);
+    aa_close(&O);
     puts("audio feed: six-channel blocks through the stereo path, ring, and underrun accounting passed");
     return 0;
 }
