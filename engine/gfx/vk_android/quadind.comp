@@ -1,0 +1,17 @@
+// Indirect quads: the records {count, instances, first, base instance} at words 16 k, copied from the game's memory, as indexed indirect arguments at words 16 k + 8
+// (vka_quadind.c). The rule is vka_draw_range.h's vkdi_quad_args.
+#version 450
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer Records { uint w[]; } r;
+layout(set = 0, binding = 1, std430) buffer Note { uint over; uint largest; } note;
+layout(push_constant) uniform P { uint maxQuads; } pc;
+void main() {
+    uint i = gl_GlobalInvocationID.x * 16u, quads = r.w[i] / 4u;
+    bool ok = quads <= pc.maxQuads;
+    if (!ok) { atomicAdd(note.over, 1u); atomicMax(note.largest, r.w[i]); }
+    r.w[i + 8u] = ok ? quads * 6u : 0u;
+    r.w[i + 9u] = ok ? r.w[i + 1u] : 0u;
+    r.w[i + 10u] = 0u;
+    r.w[i + 11u] = r.w[i + 2u];
+    r.w[i + 12u] = r.w[i + 3u];
+}

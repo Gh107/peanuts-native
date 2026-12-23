@@ -1052,6 +1052,15 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
 - **Found on:** [Hyrule Warriors: Age of Calamity](../../games/01002B00111A2000/README.md) (its GPU-driven effects are indirect quads).
 - **Check:** `DM_NVN_IXCLOG=<n>` logs the first n conversions (record → arguments) once the GPU has run them.
 
+### Indirect quads whose record the GPU writes (Android)
+
+- **Symptom:** (Android) `[vk] indirect draws of quads … read their record on the CPU at replay` with a count such as 269488144 (0x10101010), then `expanded draw of … elements`, scratch memory in the gigabytes, frames of several seconds and a lost device.
+- **Cause:** Vulkan has no quads, so the replay expanded them into indices on the CPU and read the indirect record there too. When a dispatch of the same submission writes the record, the CPU reads it before the GPU has run and gets whatever the memory held.
+- **Fix:** the GPU reads the record, as in the Metal replay ([above](#indirect-draws-and-dispatches-read-by-the-gpu)). Before the render pass opens, `vka_exec.c` `qix_scan` collects the indirect quad draws up to the next write that could change a record, and `vka_quadind.c` turns each record into indexed indirect arguments with a compute pass (`quadind.comp`). The draw reads those over a shared list of quad indices. A record that asks for more than 65,536 quads draws nothing and gives one red line.
+- **Not covered:** indexed indirect quads, indirect line loops and indirect-count multi-draws of quads still read their record on the CPU.
+- **Found on:** Nights of Azure 2: Bride of the New Moon (`0100628004BCE000`; its particles are indirect quads).
+- **Check:** the log has `[vk] indirect quads: their records are read by the GPU`; `t_android_draw_range` covers the rule for the arguments (`vkdi_quad_args`).
+
 ### Indirect-count multi-draws
 
 - **Symptom:** an empty G-buffer pass (the title screen showed only the UI); later, the submitting thread waiting for the GPU before each such draw (36–54 fps in Kamura Village on an iPhone).

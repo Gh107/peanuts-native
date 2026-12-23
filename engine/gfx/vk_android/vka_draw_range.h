@@ -19,3 +19,11 @@ static inline uint32_t vkdi_expanded_count(int expand, uint32_t count) {
     uint64_t n = expand == 1 ? (uint64_t)(count / 4) * 6 : (uint64_t)count + 1;
     return count && n <= UINT32_MAX ? (uint32_t)n : 0;
 }
+
+// An indirect quad draw's record {count, instances, first, base instance} as indexed indirect arguments over a shared list of
+// quad indices (quadind.comp is this rule on the GPU). A count past the list is no real draw: it draws nothing.
+#define VKDI_QUADS_MAX 65536u
+static inline void vkdi_quad_args(const uint32_t rec[4], uint32_t max_quads, uint32_t out[5]) {
+    uint32_t quads = rec[0] / 4; int ok = quads <= max_quads;
+    out[0] = ok ? quads * 6 : 0; out[1] = ok ? rec[1] : 0; out[2] = 0; out[3] = rec[2]; out[4] = rec[3];
+}

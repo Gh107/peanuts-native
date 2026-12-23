@@ -1804,7 +1804,10 @@ enum { MDX_MAX = 1024 };
 static struct { uint64_t ind; VkBuffer buf; VkDeviceSize off; } g_mdx[MDX_MAX];
 static int g_mdx_n; static uint64_t g_mdx_ep = 1, g_mdx_scan_ep, g_mdx_sub = ~0ull, g_mdx_copies, g_mdx_splits, g_mdx_scans;
 static const uint8_t *g_xret[17]; static int g_nxret;   // exec's return points (the records after each OP_CALL being run), for the look-ahead
-static void mdx_write(void) { if (g_mdx_n || g_mdx_scan_ep == g_mdx_ep) { g_mdx_ep++; g_mdx_n = 0; } }
+// Indirect quads the same way (vka_quadind.c): their records become indexed arguments before the pass. Nothing is looked for until a game makes such a draw
+static struct { uint64_t ind; VkBuffer buf; VkDeviceSize off; } g_qix[MDX_MAX];
+static int g_qix_n, g_qix_seen; static uint64_t g_qix_ep = 1, g_qix_scan_ep, g_qix_sub = ~0ull;
+static void mdx_write(void) { if (g_qix_n || g_qix_scan_ep == g_qix_ep) { g_qix_ep++; g_qix_n = 0; } if (g_mdx_n || g_mdx_scan_ep == g_mdx_ep) { g_mdx_ep++; g_mdx_n = 0; } }
 static void mdx_sub(void) { if (g_mdx_sub != g_n_sub) { g_mdx_sub = g_n_sub; g_mdx_ep++; g_mdx_n = 0; } }
 static int mdx_find(uint64_t ind) { for (int i = 0; i < g_mdx_n; i++) if (g_mdx[i].ind == ind) return i; return -1; }
 static int mdx_on(void) { return vka_mesh_on(); }
@@ -1852,6 +1855,40 @@ static void mdx_before_draw(const uint8_t *p, const p_draw *d) {
     int ind_mesh = d && d->prim == NVN_PRIM_MESH && d->ind;
     if (!vka_rp_on()) { if (g_mdx_scan_ep != g_mdx_ep || (ind_mesh && mdx_find(d->ind) < 0)) mdx_scan(p); return; }
     if (ind_mesh && mdx_find(d->ind) < 0) { vka_rp_end(); g_mdx_splits++; mdx_scan(p); }
+}
+static int qix_find(uint64_t ind) { for (int i = 0; i < g_qix_n; i++) if (g_qix[i].ind == ind) return i; return -1; }
+static int qix_draw(const p_draw *d) { return d && d->prim == NVN_DRAW_PRIMITIVE_QUADS && d->ind && !d->mdi_cnt; }
+// The indirect quad draws from record p on, up to the next write that could change a record (as mdx_scan)
+static void qix_scan(const uint8_t *p) {
+    enum { QMAX = 256 }; uint64_t q[QMAX]; VkDeviceSize off[QMAX]; VkBuffer buf; int nq = 0;
+    const uint8_t *ret[17]; int nret = g_nxret; memcpy(ret, g_xret, sizeof(ret[0]) * (size_t)nret);
+    for (int guard = 0; guard < 200000 && nq < QMAX; guard++) {
+        op_hdr h; memcpy(&h, p, sizeof h); const void *a = p + 8;
+        if (h.op == OP_END) { if (!nret) break; p = ret[--nret]; continue; }
+        if (h.op == OP_JUMP) { memcpy(&p, a, 8); if (vka_cmd_bad(p)) break; continue; }
+        if (h.op == OP_CALL) { if (nret == 17) break; ret[nret++] = p + h.size; memcpy(&p, a, 8); if (vka_cmd_bad(p)) break; continue; }
+        if (h.op == OP_DISPATCH || h.op == OP_COPY_B2B || h.op == OP_CLEAR_BUF || h.op == OP_COPY_T2B || h.op == OP_UPDATE_UB) break;
+        if (h.op == OP_DRAW) { p_draw t; const p_draw *d = draw_rec(a, h.size, &t);
+            if (qix_draw(d) && qix_find(d->ind) < 0) { int dup = 0; for (int k = 0; k < nq && !dup; k++) dup = q[k] == d->ind; if (!dup) q[nq++] = d->ind; } }
+        if (h.size < 8) break;
+        p += h.size;
+    }
+    g_qix_scan_ep = g_qix_ep;
+    if (!nq || g_qix_n + nq > MDX_MAX || !vka_qix_make(g_cb, q, nq, &buf, off)) return;
+    for (int k = 0; k < nq; k++) if (off[k] != ~(VkDeviceSize)0) { g_qix[g_qix_n].ind = q[k]; g_qix[g_qix_n].buf = buf; g_qix[g_qix_n++].off = off[k]; }
+}
+static void qix_before_draw(const uint8_t *p, const p_draw *d) {
+    int mine = qix_draw(d);
+    if (mine && !g_qix_seen && vka_qix_ready()) g_qix_seen = 1;
+    if (!g_qix_seen) return;
+    if (g_qix_sub != g_n_sub) { g_qix_sub = g_n_sub; g_qix_ep++; g_qix_n = 0; }
+    int need = mine && qix_find(d->ind) < 0;
+    if (vka_rp_on()) { if (!need) return; vka_rp_end(); }
+    if (need || g_qix_scan_ep != g_qix_ep) qix_scan(p);
+}
+int vka_qix_args(uint64_t ind, VkBuffer *b, VkDeviceSize *o) {
+    int i = g_qix_sub == g_n_sub ? qix_find(ind) : -1; if (i < 0) return 0;
+    *b = g_qix[i].buf; *o = g_qix[i].off; return 1;
 }
 int vka_mdx_args(uint64_t ind, VkBuffer *b, VkDeviceSize *o) {
     if (!mdx_on()) return vka_gpu_addr(ind, 12, b, o) && !(*o & 3);   // virtual pool indirect mesh
@@ -2061,10 +2098,10 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_DLSS: if (!S.rc_skip && g_cb) dlss_eval(a); break;
         case OP_BARRIER: if (g_cb && !bar_kept) { int32_t bits; memcpy(&bits, a, 4); if (!vka_gbar_game(g_cb, (uint32_t)bits)) vka_barrier(g_cb); } break;   // (vka_gbar.c: between dispatches, a compute-to-compute barrier at the next one)
         case OP_DRAW: rcg_settle(); if (draw_skip()) vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition");   // draw_skip, rcg_*: DM_VK_RC_GPU
-                      if (!draw_skip() && g_cb) { p_draw t; const p_draw *d = draw_rec(a, h.size, &t); g_stat_draws++; mdx_before_draw(p, d); memu_before_draw(p, d); uint64_t sk = 0; if (g_oq_count) vka_draw_stats(NULL, &sk, NULL, NULL);
+                      if (!draw_skip() && g_cb) { p_draw t; const p_draw *d = draw_rec(a, h.size, &t); g_stat_draws++; mdx_before_draw(p, d); qix_before_draw(p, d); memu_before_draw(p, d); uint64_t sk = 0; if (g_oq_count) vka_draw_stats(NULL, &sk, NULL, NULL);
                           rcg_draw_begin(); vka_draw(&S.d, &S.rt, S.has_rt, &S.sc, S.has_sc, d, NULL); rcg_draw_end(); oq_lost(sk); } else if (!draw_skip() && g_oq_count) g_oq_lost++; break;
         case OP_DRAW_IDX: rcg_settle(); if (draw_skip()) vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition");
-                          if (!draw_skip() && g_cb) { p_draw_idx t; g_stat_draws++; mdx_before_draw(p, NULL); memu_before_draw(p, NULL); uint64_t sk = 0; if (g_oq_count) vka_draw_stats(NULL, &sk, NULL, NULL);
+                          if (!draw_skip() && g_cb) { p_draw_idx t; g_stat_draws++; mdx_before_draw(p, NULL); qix_before_draw(p, NULL); memu_before_draw(p, NULL); uint64_t sk = 0; if (g_oq_count) vka_draw_stats(NULL, &sk, NULL, NULL);
                           rcg_draw_begin(); vka_draw(&S.d, &S.rt, S.has_rt, &S.sc, S.has_sc, NULL, draw_idx_rec(a, h.size, &t)); rcg_draw_end(); oq_lost(sk); } else if (!draw_skip() && g_oq_count) g_oq_lost++; break;
         case OP_DISPATCH: mdx_write(); rcg_settle(); if (!draw_skip() && g_cb) { rcg_draw_begin(); vka_dispatch(&S.d, a); rcg_draw_end(); } break;
         case OP_TF_STATE: vka_tf_state(a, g_cb); break;   // transform feedback's byte counts, and what was captured copied out at End / Pause (vka_tf.c); the state itself: vka_state_op above

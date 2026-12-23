@@ -28,6 +28,16 @@ int main(void) {
     assert(vkdi_expanded_count(2, 4) == 5);
     assert(vkdi_expanded_count(2, UINT32_MAX - 1) == UINT32_MAX);
     assert(!vkdi_expanded_count(2, UINT32_MAX));
+    // Indirect quads: the record's indexed arguments; a partial quad is dropped, garbage (memory not written yet) draws nothing
+    uint32_t o[5];
+    vkdi_quad_args((const uint32_t[4]){10, 3, 7, 5}, VKDI_QUADS_MAX, o);
+    assert(o[0] == 12 && o[1] == 3 && o[2] == 0 && o[3] == 7 && o[4] == 5);
+    vkdi_quad_args((const uint32_t[4]){VKDI_QUADS_MAX * 4, 1, 0, 0}, VKDI_QUADS_MAX, o);
+    assert(o[0] == VKDI_QUADS_MAX * 6 && o[1] == 1);
+    vkdi_quad_args((const uint32_t[4]){0x10101010, 0x10101010, 0, 0}, VKDI_QUADS_MAX, o);
+    assert(!o[0] && !o[1]);
+    vkdi_quad_args((const uint32_t[4]){0, 1, 0, 0}, VKDI_QUADS_MAX, o);
+    assert(!o[0]);
     puts("t_android_draw_range: ok");
     return 0;
 }

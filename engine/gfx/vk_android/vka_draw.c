@@ -2966,7 +2966,7 @@ typedef struct {
     vka_dstate *d; const p_set_rt *rt; int has_rt; const p_scissor *sc; int has_sc; const p_draw *dw; const p_draw_idx *di;   // the draw (dw / di: its own record, or the copy draw_topology made)
     uint64_t mdi; uint32_t mdi_n, mdi_st;   // an indirect-count multi-draw made whole at its first record
     vka_shader **sh; int mesh, eq_relax, tfc; memu_ent *memu_e;   // draw_shaders
-    int prim, expand; VkPrimitiveTopology topo; uint64_t ind; uint32_t inst; p_draw *dwc; p_draw_idx *dic;   // draw_topology
+    int prim, expand, qix; VkBuffer q_b; VkDeviceSize q_o; VkPrimitiveTopology topo; uint64_t ind; uint32_t inst; p_draw *dwc; p_draw_idx *dic;   // draw_topology
     vka_layout *lay; vka_gkey *k; const vka_shader *fs;   // the pipeline layout, the pipeline key and the pixel shader (draw_key)
     VkPipeline p; int icand, ijoin, istart; VkBuffer i_ib; VkDeviceSize i_io; VkIndexType i_it; int64_t i_d; vka_span i_aa; uint32_t fbl_seen;   // draw_bind
     int restart, hd;   // draw_dyn
@@ -3081,7 +3081,9 @@ DRAW_STEP int draw_topology(draw_st *c) {
     // indirect quad/line-loop draws read their record on the CPU instead of being skipped; general fix (Three Houses), not Peanuts-specific.
     // Quads or a line loop drawn indirectly: the indices are made on the CPU (below), so the record is read there too, as the game wrote it before the submission (one the GPU
     // writes in this same submission reads stale: logged once). Fire Emblem: Three Houses' KTGL 2D path draws some frames this way; the draws were skipped
-    if (expand && ind) {
+    // Quads without indices: the GPU reads the record (vka_quadind.c), made into arguments before the pass; the CPU reads it only where that was not possible
+    c->qix = expand == 1 && ind && dw && !c->mdi && vka_qix_args(ind, &c->q_b, &c->q_o);
+    if (expand && ind && !c->qix) {
         uint32_t r[5] = {0};
         if (!cpu_read(ind, r, di ? 20 : 16)) SKIP("indirect draw of quads or a line loop: its record at %#llx is not readable: skipped", (unsigned long long)ind);
         if (!r[0] || !r[1]) return 0;   // indirect arguments have no implicit instance   // bounded draw ranges
@@ -3593,6 +3595,10 @@ DRAW_STEP void draw_emit(draw_st *c) {
             if ((uint32_t)dw->count > maxg) SKIPD(VKS_FEATURE, "mesh draw of %d workgroups: more than the device's %u in one dimension; skipped", dw->count, maxg);
             vk.vkCmdDrawMeshTasksEXT(g_cb, (uint32_t)dw->count, 1, 1);
         }
+    } else if (c->qix) {   // indirect quads: the shared quad indices, the arguments the GPU made of the record
+        VkBuffer b; VkDeviceSize o, n; vka_qix_indices(&b, &o, &n);
+        ib_bind(b, o, n, VK_INDEX_TYPE_UINT32);
+        vk.vkCmdDrawIndexedIndirect(g_cb, c->q_b, c->q_o, 1, 20);
     } else if (expand) {   // quads or a line loop: the indices made here, 32-bit, in scratch memory
         uint32_t count = (uint32_t)(dw ? dw->count : di->count), *src = NULL;
         uint32_t nout = vkdi_expanded_count(expand, count);   // bounded draw ranges

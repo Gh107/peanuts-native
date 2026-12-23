@@ -720,6 +720,11 @@ int vka_rp_on(void);                                 // a pass is open
 int vka_mesh_on(void);                               // VK_EXT_mesh_shader is on (and its draws are not drawn through compute)
 int vka_cpu_read(uint64_t addr, void *out, size_t n);   // guest bytes as the CPU sees them now (1 = read)
 int vka_mdi_gpu(int indexed, int prim, uint32_t n, uint32_t stride);   // 1 = this indirect-count draw can issue all n records as one native multi-draw   // bounded draw ranges
+// indirect quads, their records read by the GPU (vka_quadind.c; vka_exec.c qix_*)
+int vka_qix_ready(void);
+int vka_qix_make(VkCommandBuffer cb, const uint64_t *inds, int n, VkBuffer *buf, VkDeviceSize *off);
+void vka_qix_indices(VkBuffer *b, VkDeviceSize *o, VkDeviceSize *size);
+int vka_qix_args(uint64_t ind, VkBuffer *b, VkDeviceSize *o);   // an indirect quad draw's indexed arguments, made before its pass; 0 = none
 int vka_mdx_args(uint64_t ind, VkBuffer *b, VkDeviceSize *o);   // an indirect mesh draw's {x, y, z} arguments: its record's {count, 1, 1} copy (vka_exec.c)
 int vka_rp_depth(uint32_t *w, uint32_t *h);   // the open pass has a depth / stencil attachment (*w, *h: its render area)
 void vka_rp_zstats(char *b, size_t n);   // DM_VK_PARTLOG: the depth state of the part's draws into depth targets, then reset (vka_draw.c)
