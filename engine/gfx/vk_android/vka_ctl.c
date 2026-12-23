@@ -76,7 +76,7 @@ static const char *const g_restart[] = {"DM_RES_SCALE", "DM_RES_SCALE_POT", /* P
 static const char *const g_live[] = {"DM_VK_TABLE_PREMAKE", /* PEANUTS: a table's first textures made at the draw (vka_draw.c make_images) */ "DM_VK_DRAW", "DM_VK_STATS", "DM_VK_HANG_S", "DM_VK_HANG_EXIT", "DM_VK_FRAME_RATE", "DM_VK_FRAME_RATE_HOLD", "DM_VK_PCACHE_SAVE_S", "DM_VK_GPL_GIVEUP", "DM_VK_GPL_PROBE", "DM_VK_PREWARM_KEEP", "DM_VK_PRETRANSFORM", "DM_VK_FSR", "DM_VK_FSR_SHARP", "DM_VK_TEX_TRACK",
                                      "DM_VK_CHUNK", "DM_VK_PASS_CLEARS", "DM_VK_DS_CLEAR_PASS", "DM_VK_PASS_KEEP", "DM_VK_DYN_FILTER", "DM_VK_DS_PASS" /* PEANUTS(upstream-candidate) */, "DM_VK_PROF", "DM_VK_ROWS", "DM_VK_SYNCLOG", "DM_VK_UBWC", "DM_VK_IMG_UPGRADE", "DM_VK_DONE_LAST", "DM_VK_AFF_REPLAY", "DM_VK_AFF_ALL",
                                      "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_BLEND_COPY" /* PEANUTS */, "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN", "DM_VK_UPLOAD_MT_BCN",
-                                     "DM_LSFG", "DM_LSFG_MULT", "DM_LSFG_TARGET", "DM_LSFG_FLOW", "DM_VK_DISPATCH_ORDER",
+                                     "DM_LSFG", "DM_LSFG_MULT", "DM_LSFG_TARGET", "DM_LSFG_FLOW", "DM_FPS_LIMIT", /* the host's limiter (hle_fpslock.c) */ "DM_VK_DISPATCH_ORDER",
                                      "DM_VK_NDSR", "DM_VK_NDSR_SHARP", "DM_VK_NDSR_INPUT", "DM_VK_PRESENT_NEAREST", "DM_VK_CRT", "DM_VK_CRT_LINES", /* the CRT filter (vka_present.c crt_copy) */
                                      "DM_VK_PRESENT_SGSR", /* SGSR 1 as the present's scaling step (vka_present.c sgsr_copy) */
                                      "DM_VK_PICTURE_ASPECT", "DM_VK_SWAP_RB", /* the present (vka_present.c) */ "DM_VK_SKIP_FS", "DM_VK_BISECT", "DM_VK_BIND_LOG", "DM_VK_DRAW_SKIP_KEY",
@@ -130,17 +130,7 @@ static uint32_t ctl_parse_f32_bits(const char *val, float def) {
 
 static void ctl_sync_live_key(struct PnLiveControls *live, const char *key, const char *val) {
     if (!live || !key) return;
-    if (!strcmp(key, "DM_FPS_LIMIT")) {
-        atomic_store_explicit(&live->fps_limit, ctl_parse_u32(val, 0u), memory_order_release);
-    } else if (!strcmp(key, "DM_FPS_TARGET")) {
-        atomic_store_explicit(&live->fps_target, ctl_parse_u32(val, 0u), memory_order_release);
-    } else if (!strcmp(key, "DM_FPS_HOLD")) {
-        atomic_store_explicit(&live->fps_hold, ctl_parse_bool(val, true), memory_order_release);
-    } else if (!strcmp(key, "DM_FPS_HOLD60")) {
-        atomic_store_explicit(&live->fps_hold60, ctl_parse_bool(val, false), memory_order_release);
-    } else if (!strcmp(key, "DM_FPS_DECOUPLE")) {
-        atomic_store_explicit(&live->fps_decouple, ctl_parse_bool(val, true), memory_order_release);
-    } else if (!strcmp(key, "DM_LSFG")) {
+    if (!strcmp(key, "DM_LSFG")) {
         atomic_store_explicit(&live->lsfg_enabled, ctl_parse_bool(val, false), memory_order_release);
     } else if (!strcmp(key, "DM_LSFG_MULT")) {
         uint32_t m = ctl_parse_u32(val, 2u);
@@ -291,7 +281,6 @@ static void ctl_sync_live_all(void) {
     struct PnLiveControls *live = vka_rt_live();
     if (!live) return;
     static const char *const k_live_keys[] = {
-        "DM_FPS_LIMIT", "DM_FPS_TARGET", "DM_FPS_HOLD", "DM_FPS_HOLD60", "DM_FPS_DECOUPLE",
         "DM_LSFG", "DM_LSFG_MULT", "DM_LSFG_TARGET", "DM_LSFG_FLOW", "DM_LSFG_MIN_FPS",
         "DM_VK_FSR", "DM_VK_FSR_SHARP", "DM_VK_FSR3_SHARP", "DM_VK_NDSR", "DM_VK_NDSR_SHARP",
         "DM_VK_NDSR_INPUT", "DM_VK_GSR2_CLARITY", "DM_VK_DLSS", "DM_VK_DLSS_SHARP",
@@ -347,6 +336,7 @@ static int fg_line(const vka_ctlenv_line *l) {   // under g_fgmu: 1 = a frame ge
     if (f == &g_fg.on) *f = *f != 0;
     return 1;
 }
+void nxhost_fps_limit_set(int fps) __attribute__((weak));   // hle_fpslock.c; absent without a host
 static void apply(void) {
     static vka_ctlenv_line p[VKA_CTLENV_N]; static int st[VKA_CTLENV_N];   // apply runs under the submit lock: one caller at a time
     int n = vka_ctlenv_apply(&g_sw, p, st), lsfg = 0;   // the override table only: the process environment is not changed (vka_ctlenv.h)
@@ -359,6 +349,7 @@ static void apply(void) {
     for (int i = 0; i < n; i++) {
         if (!st[i]) { VRED("ctl: env %s=%s dropped: %d switches are set live already", p[i].key, p[i].val, VKA_CTLENV_N); continue; }
         lsfg |= fg_line(&p[i]);
+        if (!strcmp(p[i].key, "DM_FPS_LIMIT") && &nxhost_fps_limit_set) nxhost_fps_limit_set(p[i].val[0] ? atoi(p[i].val) : -1);   // "env KEY=": as at the start
         const char *kind = in(g_restart, p[i].key) ? "restart only: takes effect at the next start" : in(g_live, p[i].key) ? "live"
                          : "not in the live table: live where its reader uses vka_env_str, VKA_ENV or VKA_ENV_STR; a getenv reader takes it at the next start";
         VLOG("ctl: env %s=%s applied at frame %llu (%s)", p[i].key, p[i].val, (unsigned long long)vka_frame(), kind);

@@ -23,8 +23,8 @@ pub use epochs::{
 };
 pub use live::{
     pn_live_controls_apply_kv, pn_live_controls_debug_flags, pn_live_controls_from_env,
-    pn_live_controls_generation, pn_live_controls_get_fps_limit, pn_live_controls_init,
-    pn_live_controls_set_fps_limit, pn_live_controls_sync_env, PnLiveControls, ALL_LIVE_KEYS,
+    pn_live_controls_generation, pn_live_controls_init,
+    pn_live_controls_sync_env, PnLiveControls, ALL_LIVE_KEYS,
 };
 pub use parse::{
     pn_engine_config_from_env, pn_rt_config_fd_alias_env, pn_rt_config_force_no_null_desc_env,
@@ -423,9 +423,8 @@ thermal_cap_30fps = true
         unsafe { pn_live_controls_init(std::ptr::null_mut()) };
         let mut uninit = std::mem::MaybeUninit::<PnLiveControls>::uninit();
         unsafe { pn_live_controls_init(uninit.as_mut_ptr()) };
-        let mut ctl = unsafe { uninit.assume_init() };
+        let ctl = unsafe { uninit.assume_init() };
         assert_eq!(unsafe { pn_live_controls_generation(&ctl) }, 1);
-        assert_eq!(ctl.fps_limit.load(Ordering::Relaxed), 0);
         assert!(!ctl.lsfg_enabled.load(Ordering::Relaxed));
         assert_eq!(ctl.lsfg_mult.load(Ordering::Relaxed), 2);
         assert_eq!(ctl.lsfg_flow_pct.load(Ordering::Relaxed), 0);
@@ -439,13 +438,9 @@ thermal_cap_30fps = true
         assert!(ctl.rumble_enabled.load(Ordering::Relaxed));
         assert!((ctl.pad_deadzone() - 0.1).abs() < 1e-6);
 
-        unsafe { pn_live_controls_set_fps_limit(&mut ctl, 60) };
-        assert_eq!(unsafe { pn_live_controls_get_fps_limit(&ctl) }, 60);
-        assert_eq!(unsafe { pn_live_controls_generation(&ctl) }, 2);
-
         ctl.set_pad_deadzone(0.15);
         assert!((ctl.pad_deadzone() - 0.15).abs() < 1e-6);
-        assert_eq!(ctl.generation(), 3);
+        assert_eq!(unsafe { pn_live_controls_generation(&ctl) }, 2);
     }
 
     #[test]
@@ -470,9 +465,9 @@ thermal_cap_30fps = true
         assert_eq!(size_of::<AtomicBool>(), size_of::<bool>());
         assert_eq!(align_of::<AtomicBool>(), align_of::<bool>());
 
-        // 22 * 8 (176) + 158 * 4 (632) + 109 * 1 (109) = 917 bytes of fields; 920 with 8-byte alignment.
+        // 22 * 8 (176) + 156 * 4 (624) + 106 * 1 (106) = 906 bytes of fields; 912 with 8-byte alignment.
         assert_eq!(align_of::<PnLiveControls>(), 8);
-        assert_eq!(size_of::<PnLiveControls>(), 920);
+        assert_eq!(size_of::<PnLiveControls>(), 912);
 
         assert_eq!(size_of::<PnEpochGateId>(), size_of::<u32>());
         assert_eq!(size_of::<PnEpochSubsystem>(), size_of::<u8>());

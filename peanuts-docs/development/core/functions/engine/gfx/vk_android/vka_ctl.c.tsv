@@ -1,3 +1,8 @@
 kind	name	function	commit	fate	where	test	why
 function	ovr_find		ba5eb6f58a	gone			replaced by vka_ctlenv_find_locked in vka_ctlenv.h
 function	vka_env_opt_slow			gone			dead: no switch is read through VKA_ENV_OPT any more, rt-config reads the options of a value (crates/rt-config/src/parse.rs).
+branch	else if (!strcmp(key, "DM_FPS_DECOUPLE"))	ctl_sync_live_key		gone			dead: the field of PnLiveControls it stored had no reader; the switch is read at the start as before
+branch	else if (!strcmp(key, "DM_FPS_HOLD"))	ctl_sync_live_key		gone			dead: the field of PnLiveControls it stored had no reader; the switch is read at the start as before
+branch	else if (!strcmp(key, "DM_FPS_HOLD60"))	ctl_sync_live_key		gone			dead: the field of PnLiveControls it stored had no reader; the switch is read at the start as before
+branch	if (!strcmp(key, "DM_FPS_LIMIT"))	ctl_sync_live_key		gone			replaced by nxhost_fps_limit_set in vka_ctl.c apply: the field of PnLiveControls it stored had no reader
+branch	else if (!strcmp(key, "DM_FPS_TARGET"))	ctl_sync_live_key		gone			dead: the field of PnLiveControls it stored had no reader; the switch is read at the start as before

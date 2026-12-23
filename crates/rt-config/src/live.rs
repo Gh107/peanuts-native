@@ -46,14 +46,10 @@ pub struct PnLiveControls {
     /// `DM_VK_TEX_STATS`: up to 8 fragment shader keys to inspect sampled textures.
     pub tex_stats_keys: [AtomicU64; 8],
 
-    // ---- 32-bit atomic controls (145 fields: generation + 24 quick-menu + 120 Vulkan live controls) ----
+    // ---- 32-bit atomic controls (156 fields: generation, 22 quick-menu, the Vulkan live controls) ----
     /// Monotonic generation bumped when any control updates, replacing `vka_env_gen`.
     pub generation: AtomicU32,
 
-    /// `DM_FPS_LIMIT`: 0 = uncapped / game own.
-    pub fps_limit: AtomicU32,
-    /// `DM_FPS_TARGET`: 0 = game own, else 15/20/30/40/45/60.
-    pub fps_target: AtomicU32,
     /// `DM_LSFG_MULT`: fixed frame multiplier (2..4).
     pub lsfg_mult: AtomicU32,
     /// `DM_LSFG_TARGET`: dynamic target FPS (0 = use `lsfg_mult`).
@@ -361,13 +357,7 @@ pub struct PnLiveControls {
     /// `DM_VK_TF_PASS`: transform feedback captures share a pass (`0` = off, `1` = on, `2` = on and checked, default `0`).
     pub tf_pass: AtomicI32,
 
-    // ---- Boolean atomic controls (104 fields: 17 quick-menu + 87 Vulkan live controls) ----
-    /// `DM_FPS_HOLD`: allow late frames to raise hold above vsync target.
-    pub fps_hold: AtomicBool,
-    /// `DM_FPS_HOLD60`: hold fixed-step frameworks at one step per frame at 60 fps.
-    pub fps_hold60: AtomicBool,
-    /// `DM_FPS_DECOUPLE`: feed measured FPS into `sead` rate controller.
-    pub fps_decouple: AtomicBool,
+    // ---- Boolean atomic controls (106 fields: 14 quick-menu, the Vulkan live controls) ----
     /// `DM_LSFG`: enable frame generation.
     pub lsfg_enabled: AtomicBool,
     /// `DM_VK_FSR`: FSR 1 EASU/RCAS toggle.
@@ -614,12 +604,6 @@ impl PnLiveControls {
             tex_stats_keys: [const { AtomicU64::new(0) }; 8],
 
             generation: AtomicU32::new(1),
-            // Frame Pacing (5)
-            fps_limit: AtomicU32::new(0),
-            fps_target: AtomicU32::new(0),
-            fps_hold: AtomicBool::new(true),
-            fps_hold60: AtomicBool::new(false),
-            fps_decouple: AtomicBool::new(true),
             // LSFG (5)
             lsfg_enabled: AtomicBool::new(false),
             lsfg_mult: AtomicU32::new(2),
@@ -904,19 +888,6 @@ impl PnLiveControls {
         self.generation.fetch_add(1, Ordering::AcqRel) + 1
     }
 
-    /// Updates `fps_limit` atomically and bumps generation.
-    #[inline]
-    pub fn set_fps_limit(&self, fps: u32) {
-        self.fps_limit.store(fps, Ordering::Release);
-        self.bump_generation();
-    }
-
-    /// Reads `fps_limit` atomically.
-    #[inline]
-    pub fn fps_limit(&self) -> u32 {
-        self.fps_limit.load(Ordering::Acquire)
-    }
-
     /// Reads `pad_deadzone` as `f32`.
     #[inline]
     pub fn pad_deadzone(&self) -> f32 {
@@ -946,21 +917,6 @@ impl PnLiveControls {
         let v = val.map(str::trim).filter(|s| !s.is_empty());
         match key {
             // ---- Quick-menu / original 40 keys ----
-            "DM_FPS_LIMIT" => {
-                self.fps_limit.store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
-            }
-            "DM_FPS_TARGET" => {
-                self.fps_target.store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
-            }
-            "DM_FPS_HOLD" => {
-                self.fps_hold.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
-            }
-            "DM_FPS_HOLD60" => {
-                self.fps_hold60.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
-            }
-            "DM_FPS_DECOUPLE" => {
-                self.fps_decouple.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
-            }
             "DM_LSFG" => {
                 self.lsfg_enabled.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
@@ -1952,11 +1908,6 @@ impl Default for PnLiveControls {
 
 /// Complete list of all live-mutable environment keys synced into `PnLiveControls`.
 pub const ALL_LIVE_KEYS: &[&str] = &[
-    "DM_FPS_LIMIT",
-    "DM_FPS_TARGET",
-    "DM_FPS_HOLD",
-    "DM_FPS_HOLD60",
-    "DM_FPS_DECOUPLE",
     "DM_LSFG",
     "DM_LSFG_MULT",
     "DM_LSFG_TARGET",
@@ -2310,39 +2261,6 @@ pub unsafe extern "C" fn pn_live_controls_generation(ctl: *const PnLiveControls)
             return 0;
         }
         unsafe { (*ctl).generation() }
-    }))
-    .unwrap_or(0)
-}
-
-/// Sets `ctl->fps_limit` atomically and bumps generation.
-///
-/// # Safety
-///
-/// `ctl` must be either null or a valid, aligned pointer to a live `PnLiveControls`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_live_controls_set_fps_limit(ctl: *mut PnLiveControls, fps: u32) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if ctl.is_null() {
-            return;
-        }
-        unsafe {
-            (*ctl).set_fps_limit(fps);
-        }
-    }));
-}
-
-/// Reads `ctl->fps_limit` atomically. Returns 0 if `ctl` is null.
-///
-/// # Safety
-///
-/// `ctl` must be either null or a valid, aligned pointer to a live `PnLiveControls`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_live_controls_get_fps_limit(ctl: *const PnLiveControls) -> u32 {
-    catch_unwind(AssertUnwindSafe(|| {
-        if ctl.is_null() {
-            return 0;
-        }
-        unsafe { (*ctl).fps_limit() }
     }))
     .unwrap_or(0)
 }

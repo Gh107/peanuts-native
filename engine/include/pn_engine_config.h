@@ -854,14 +854,6 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(uint32_t) generation;
     /**
-     * `DM_FPS_LIMIT`: 0 = uncapped / game own.
-     */
-    PN_ATOMIC(uint32_t) fps_limit;
-    /**
-     * `DM_FPS_TARGET`: 0 = game own, else 15/20/30/40/45/60.
-     */
-    PN_ATOMIC(uint32_t) fps_target;
-    /**
      * `DM_LSFG_MULT`: fixed frame multiplier (2..4).
      */
     PN_ATOMIC(uint32_t) lsfg_mult;
@@ -1460,18 +1452,6 @@ typedef struct PnLiveControls {
      * `DM_VK_TF_PASS`: transform feedback captures share a pass (`0` = off, `1` = on, `2` = on and checked, default `0`).
      */
     PN_ATOMIC(int32_t) tf_pass;
-    /**
-     * `DM_FPS_HOLD`: allow late frames to raise hold above vsync target.
-     */
-    PN_ATOMIC(bool) fps_hold;
-    /**
-     * `DM_FPS_HOLD60`: hold fixed-step frameworks at one step per frame at 60 fps.
-     */
-    PN_ATOMIC(bool) fps_hold60;
-    /**
-     * `DM_FPS_DECOUPLE`: feed measured FPS into `sead` rate controller.
-     */
-    PN_ATOMIC(bool) fps_decouple;
     /**
      * `DM_LSFG`: enable frame generation.
      */
@@ -3006,24 +2986,6 @@ uint64_t pn_live_controls_debug_flags(const struct PnLiveControls *ctl);
  * `ctl` must be either null or a valid, aligned pointer to a live `PnLiveControls`.
  */
 uint32_t pn_live_controls_generation(const struct PnLiveControls *ctl);
-
-/**
- * Sets `ctl->fps_limit` atomically and bumps generation.
- *
- * # Safety
- *
- * `ctl` must be either null or a valid, aligned pointer to a live `PnLiveControls`.
- */
-void pn_live_controls_set_fps_limit(struct PnLiveControls *ctl, uint32_t fps);
-
-/**
- * Reads `ctl->fps_limit` atomically. Returns 0 if `ctl` is null.
- *
- * # Safety
- *
- * `ctl` must be either null or a valid, aligned pointer to a live `PnLiveControls`.
- */
-uint32_t pn_live_controls_get_fps_limit(const struct PnLiveControls *ctl);
 
 /**
  * Resolves startup configuration from environment overrides + `(baseline, holds_mask)`.

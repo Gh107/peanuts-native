@@ -1156,11 +1156,6 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert!(live.overlay_visible.load(Ordering::Acquire));
 
     let overrides = [
-        ("DM_FPS_LIMIT", "45"),
-        ("DM_FPS_TARGET", "60"),
-        ("DM_FPS_HOLD", "0"),
-        ("DM_FPS_HOLD60", "1"),
-        ("DM_FPS_DECOUPLE", "0"),
         ("DM_LSFG", "1"),
         ("DM_LSFG_MULT", "3"),
         ("DM_LSFG_TARGET", "120"),
@@ -1411,9 +1406,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     live.apply_env_with(|k| env_map.get(k).cloned());
 
     // Spot-check critical live fields across all categories
-    assert_eq!(live.fps_limit(), 45);
     assert_eq!(f32::from_bits(live.watchdog_s_bits.load(Ordering::Acquire)), 5.0);
-    assert_eq!(live.fps_target.load(Ordering::Acquire), 60);
     assert!(!live.overlay_visible.load(Ordering::Acquire));
     assert!(live.picture_stretch.load(Ordering::Acquire));
     assert_eq!(live.picture_size_pct.load(Ordering::Acquire), 80);
@@ -1882,7 +1875,7 @@ fn pre_init_non_latching_env_helpers_work() {
     // vka_rt_lsfg_env reads the live controls instead once one changed (generation > 2): made from
     // the same unset environment they give what it gives, so frame generation keeps its flow (auto, 0)
     let live = PnLiveControls::from_env_with(|_| None);
-    assert!(live.apply_kv("DM_FPS_LIMIT", Some("30")));
+    assert!(live.apply_kv("DM_VK_CRT", Some("1")));
     assert_eq!(live.lsfg_enabled.load(Ordering::Acquire), on);
     assert_eq!(live.lsfg_mult.load(Ordering::Acquire) as i32, mult);
     assert_eq!(live.lsfg_target.load(Ordering::Acquire) as i32, target);

@@ -105,7 +105,6 @@ class HalRtMigrationTests(unittest.TestCase):
         self.assertIn("atomic_store_explicit(&live->", ctl_c)
         self.assertIn("atomic_fetch_add_explicit(&live->generation, 1u, memory_order_acq_rel);", ctl_c)
         for field in (
-            "live->fps_limit",
             "live->lsfg_enabled",
             "live->lsfg_flow_pct",
             "live->fsr_enabled",
