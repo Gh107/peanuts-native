@@ -34,7 +34,7 @@ typedef struct { VkBuffer buffer; VkDeviceSize offset, range; } VkDescriptorBuff
 #define VK_NULL_HANDLE 0
 #define VKA_ENV(name, def) (def)
 #define DRAW_CFG_GET(field, def) 0   // the declared size (DM_VK_SB_UNBOUNDED=0)
-static struct { uint64_t sb_range; int sparse_buf, fd_alias; } V = {1u << 27, 1};
+static struct { uint64_t sb_range; int sparse_buf, fd_alias; uint64_t sb_align; } V = {1u << 27, 1};
 static VkBuffer const SEG = (VkBuffer)0x10, WIN = (VkBuffer)0x20;
 static uint64_t g_run, g_sparse; static int g_unplaced, g_vwin_calls, g_np;
 enum { UNP_STORAGE };
@@ -45,7 +45,11 @@ uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical) { if (!
 '''
 
 DRAW_STUBS = r'''
-static void ub_trk_add(uint64_t addr, uint64_t size) { }   // (the replay's uniform-buffer tracker: not what this test looks at)
+// The replay's uniform-buffer tracker and the frame's tail (DM_NVN_TAIL_RELEASE, off): not what this test looks at
+#define pn_rg_ubtrk_add(trk, addr, size) ((void)0)
+#define DM_GAME_TAIL_DECLARED_SIZES 0
+enum { PN_VKB_READ_STORAGE, PN_VKB_READ_STORAGE_RW };
+static int tail_bind(uint32_t cls, uint64_t addr, uint64_t *len, uint64_t declared, uint64_t align, VkBuffer *b, VkDeviceSize *o) { return 0; }
 static int g_last_rw;
 void vka_mem_buf_join(uint64_t addr, uint64_t len) { }
 uint64_t vka_vwin_run(uint64_t addr, uint64_t len, int is_rw, VkBuffer *buf, VkDeviceSize *off) { g_vwin_calls++; g_last_rw = is_rw; if (!g_np) return 0; *buf = WIN; *off = 0; return len; }

@@ -692,22 +692,23 @@ static uint8_t *gw_content(const uint8_t *mem, uint64_t n, uint64_t *seen, size_
     if (!mem || !n) { *seen = pn_tex_gw_seq(g); return NULL; }
     return pn_tex_gw_content_locked(g, (uint64_t)(uintptr_t)mem, n, vka_released(), gw_base_read_cb, gw_copy_read_cb, NULL, seen, out_len);
 }
-int vka_tex_gw_overlay(uint64_t addr, uint64_t n, void *out) {
+int vka_tex_gw_overlay(uint64_t addr, uint64_t n, void *out, uint64_t done) {   // done: vka_released() from before out was read
     PnTexGw *g = gw_get();
     if (!n || !pn_tex_gw_may_hit(g, addr, n)) return 1;
     pthread_mutex_lock(&g_tmu);
     size_t scanned = 0;
-    int ok = pn_tex_gw_overlay_locked(g, addr, n, vka_released(), (uint8_t *)out, gw_copy_read_cb, NULL, &scanned) ? 1 : 0;
+    int ok = pn_tex_gw_overlay_locked(g, addr, n, done, (uint8_t *)out, gw_copy_read_cb, NULL, &scanned) ? 1 : 0;
     { extern uint64_t g_ubs_ov_calls, g_ubs_ov_scan; g_ubs_ov_calls++; g_ubs_ov_scan += (uint64_t)scanned; }   // PEANUTS: DM_VK_UB_STATS (vka_draw.c)
     pthread_mutex_unlock(&g_tmu);
     return ok;
 }
 int vka_tex_gw_read(uint64_t addr, uint64_t n, void *out) {
     if (!n) return 1;
+    uint64_t done = vka_released();
     if (out) {
         if (!vka_cpu_read_gpu(addr, n, out)) dm_guest_read_mapped(out, (uintptr_t)addr, (size_t)n);   // PEANUTS: resolve virtual pool bytes
     } else if (!vka_cpu_read_gpu(addr, n, NULL) && dm_guest_unmapped((uintptr_t)addr, n)) return 0;
-    return vka_tex_gw_overlay(addr, n, out);   // PEANUTS
+    return vka_tex_gw_overlay(addr, n, out, done);   // PEANUTS
 }
 // Storage the guest has not mapped (all or part of it): its content as zeros, in a copy (NULL: all mapped). A memory pool is placed memory only once the GPU gets an address
 // in it (vka_mem.c gpb_pool_need); before, placing mapped the whole pool read-write, and Mario Kart World 1.8.0 uploads a texture of a CPU_NO_ACCESS pool whose pages its
@@ -4001,12 +4002,13 @@ static void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDes
 // Set 1 (binding 0 sampled, binding 2 image) is shared across in-flight command buffers, so each slot holds the texture's own view and is
 // rewritten only when it changes (rt-texture pool.rs Slots). Per-binding views go into direct descriptors unless DM_VK_POOL_SLOT_BIND=1.
 static uint64_t g_slot_bindw;   // slots written with a binding's own view (DM_VK_POOL_SLOT_BIND=1)
+// Writes slots of the pool set, once no released tail (DM_NVN_TAIL_RELEASE) reads them as they were. held: a lock to let go of meanwhile, as write_tex does
+static void pool_write(uint32_t n, const VkWriteDescriptorSet *w, pthread_mutex_t *held) { vka_tail_settle(held); vk.vkUpdateDescriptorSets(V.dev, n, w, 0, NULL); }
 // Slot id of binding b will hold v: 1 = write it (another view than it holds, or not known yet), 0 = it holds v already. why: 1 a binding, 2 a submission's start
 static int slot_put_locked(int b, int id, VkImageView v, uint64_t serial, int why) {
     if (b < 0 || b > 2 || id <= 0 || !v) return v != VK_NULL_HANDLE;
     uint64_t old = 0; MEM_SH(if (v != g_null_view && !pn_mem_sh_use((uint64_t)(uintptr_t)v, vka_retire_fence()) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime) && g_null_view) v = g_null_view);   // (a released image's view: the null view)
     if (!pn_vkb_pool_slot_put(b == 2, (uint32_t)id, (uint64_t)(uintptr_t)v, serial, &old)) return 0;
-    vka_tail_settle();   // (a released tail reads the slot as it is until it is done)
     if (old) vka_qtrace(QT_SLOT, (uint64_t)why, 0, old, (uint32_t)b, (uint32_t)id, 0, 0, (const volatile void *)v);
     return 1;
 }
@@ -4473,9 +4475,9 @@ static void rewrite_pool_slots_now(vka_img *im) {
         ii[nw] = (VkDescriptorImageInfo){VK_NULL_HANDLE, sv, VK_IMAGE_LAYOUT_GENERAL};
         w[nw] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = vka_bindless_set(), .dstBinding = e->img ? 2 : 0, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
                                        .descriptorType = e->img ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = &ii[nw]};
-        if (++nw == BATCH) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL); nw = 0; }
+        if (++nw == BATCH) { pool_write((uint32_t)nw, w, NULL); nw = 0; }
     }
-    if (nw) vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL);
+    if (nw) pool_write((uint32_t)nw, w, NULL);
     if (list != st) free(list);
 }
 static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage, vka_img **imo, VkFormat force, VkFormat *actual, PnTexMapStamp *stamp, vka_draw_source *source) {   // PEANUTS
@@ -4566,7 +4568,7 @@ static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage,
         VkDescriptorImageInfo di = {VK_NULL_HANDLE, sv, VK_IMAGE_LAYOUT_GENERAL};
         VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = vka_bindless_set(), .dstBinding = e0.img ? 2 : 0, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
                                    .descriptorType = e0.img ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = &di};
-        vk.vkUpdateDescriptorSets(V.dev, 1, &wr, 0, NULL);
+        pool_write(1, &wr, NULL);
     }
     return vw;
 }
@@ -5159,19 +5161,18 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
         if (id >= pool_ids(treg_lookup(id)->img)) { VRED_ONCE("texture ID %d beyond the table", id); continue; }   // PEANUTS(upstream-candidate)
         uint64_t ser = 0; write_tex(id, cb, &w[nw], &ii[nw], &ser);
         if (w[nw].pImageInfo->imageView && slot_put_locked((int)w[nw].dstBinding, id, w[nw].pImageInfo->imageView, ser, 2)) nw++;   // (a slot that holds that view already: not written again)
-        if (nw == BATCH) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL); nw = 0; }
+        if (nw == BATCH) { pool_write((uint32_t)nw, w, &g_tmu); nw = 0; }
     }
     g_ntd = 0;
-    vka_tail_settle();
     PnVkbSamplerSlot ss[BATCH];
     for (uint32_t ns; (ns = pn_vkb_samp_take(pn_vkb_pool_slots(1), ss, BATCH));) {
         for (uint32_t k = 0; k < ns; k++) {
             ii[nw] = (VkDescriptorImageInfo){(VkSampler)(uintptr_t)ss[k].sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
             w[nw] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = vka_bindless_set(), .dstBinding = 1, .dstArrayElement = ss[k].id, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER, .pImageInfo = &ii[nw]};
-            if (++nw == BATCH) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL); nw = 0; }
+            if (++nw == BATCH) { pool_write((uint32_t)nw, w, &g_tmu); nw = 0; }
         }
     }
-    if (nw) vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL);
+    if (nw) pool_write((uint32_t)nw, w, &g_tmu);
     pthread_mutex_unlock(&g_tmu);
 }
 

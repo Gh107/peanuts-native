@@ -66,10 +66,10 @@ class DiagnosticsOff(unittest.TestCase):
         for f in sorted(DRAW.parent.glob('vka*')):
             for i, line in enumerate(f.read_text(encoding='utf-8').split('\n')):
                 code = line.split('//')[0]
-                for m in re.finditer(r'\bpn_vkb_tail_(bind|live|due|keeps_updates|commit)\(', code):
+                for m in re.finditer(r'\bpn_vkb_tail_(bind|live|due|keeps_updates|commit|looked)\(', code):
                     found.add(m[1])
-                    self.assertRegex(code[:m.start()], r'g_diag & PN_VKB_DIAG_TAIL\)|\btailed\b|\btail_live\(\) &&', f'{f.name}:{i + 1}')
-        self.assertEqual(found, {'bind', 'live', 'due', 'keeps_updates', 'commit'})
+                    self.assertRegex(code[:m.start()], r'g_diag & PN_VKB_DIAG_(TAIL|LOOKUPS)\)|\btailed\b|\btail_live\(\) &&', f'{f.name}:{i + 1}')
+        self.assertEqual(found, {'bind', 'live', 'due', 'keeps_updates', 'commit', 'looked'})
 
     def test_only_the_games_own_waits_end_at_the_tail(self):
         users = {f.name for f in DRAW.parent.glob('vka*') if re.search(r'\bvka_wait_released\b', f.read_text(encoding='utf-8'))}

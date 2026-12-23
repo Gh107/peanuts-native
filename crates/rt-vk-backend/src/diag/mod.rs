@@ -72,6 +72,8 @@ pub const PN_VKB_DIAG_DISP_OBJ: u32 = 1024;
 pub const PN_VKB_DIAG_OVERLAP: u32 = 2048;
 /// `DM_NVN_TAIL_RELEASE`: no diagnostic, but it is told of the same accesses to guest memory ([`crate::tail`]).
 pub const PN_VKB_DIAG_TAIL: u32 = 4096;
+/// `DM_NVN_TAIL_RELEASE=2`: each lookup of guest memory for the GPU is told ([`crate::tail::pn_vkb_tail_looked`]).
+pub const PN_VKB_DIAG_LOOKUPS: u32 = 8192;
 /// Who is told of each access to guest memory (`pn_vkb_overlap_*`).
 pub const PN_VKB_DIAG_ACCESS: u32 = PN_VKB_DIAG_OVERLAP | PN_VKB_DIAG_TAIL;
 /// What [`pn_vkb_diag_binding`] has to see of a buffer descriptor. `DM_VK_SB_WATCH` follows buffers `DM_VK_SB_PEEK` names.
@@ -241,6 +243,7 @@ impl PnVkbDiagHost {
         let made = self
             .tail_copy
             .is_some_and(|f| unsafe { f(addr, len, align, &mut span) != 0 });
+        span.size = len;
         made.then_some(span)
     }
 
@@ -300,12 +303,16 @@ impl PnVkbDiagHost {
             .iter()
             .filter(|(flag, _)| flags & flag != 0)
             .fold(0, |mask, (_, bit)| mask | bit);
+        let checked = self
+            .live()
+            .is_some_and(|l| l.nvn_tail_release.load(Relaxed) > 1);
         let live = |f: fn(&PnLiveControls) -> &AtomicI32, bit| {
             let on = self.live().is_some_and(|l| f(l).load(Relaxed) > 0);
             if on { bit } else { 0 }
         };
         mask | live(|l| &l.nvn_overlap_stats, PN_VKB_DIAG_OVERLAP)
             | live(|l| &l.nvn_tail_release, PN_VKB_DIAG_TAIL)
+            | if checked { PN_VKB_DIAG_LOOKUPS } else { 0 }
     }
 }
 

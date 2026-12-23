@@ -1067,10 +1067,13 @@ static void replay_wait(const uint64_t *mark, uint64_t fence) {
     pthread_mutex_unlock(&g_fmu);
 }
 void vka_tail_wait(uint64_t fence) { replay_wait(&g_released, fence); }
-void vka_tail_settle(void) {   // before a change of what a released tail may still use
-    uint64_t r = vka_released(), t0 = now_ns();
+void vka_tail_settle(pthread_mutex_t *held) {   // before a change of what a released tail may still use
+    uint64_t r = vka_released();
     if (r <= vka_done()) return;
+    uint64_t t0 = now_ns();
+    if (held) pthread_mutex_unlock(held);
     replay_wait(&g_done, r);
+    if (held) pthread_mutex_lock(held);
     pn_vkb_tail_settled(now_ns() - t0);
 }
 void vka_after(uint64_t fence, void (*fn)(void *), void *arg) {
@@ -1523,6 +1526,12 @@ VkResult vka_tl_wait(VkSemaphore s, uint64_t v, uint64_t timeout_ns) {
     }
 }
 int vka_post_release(void *ops, int n);   // vka_exec.c
+static int cut_reached(uint64_t cut, uint64_t end) {   // waits for a submission's cut, or for its end if that comes first (the part in front of the cut was not submitted)
+    VkSemaphore s[2] = {g_cuts, V.tl};
+    uint64_t v[2] = {cut, end}, at = 0;
+    VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .flags = VK_SEMAPHORE_WAIT_ANY_BIT, .semaphoreCount = 2, .pSemaphores = s, .pValues = v};
+    return !vk.vkWaitSemaphores(V.dev, &wi, 500000000ull) && !vk.vkGetSemaphoreCounterValue(V.dev, g_cuts, &at) && at >= cut;
+}
 static void *completion_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-complete"); vka_fp_host("vk-complete"); void vka_perf_thread(int nice); vka_perf_thread(-8);   // vka_perf.c
     uint64_t stall_t0 = 0, stall_at = 0; int stall_logged = 0, parts_logged = 0;
@@ -1538,7 +1547,7 @@ static void *completion_main(void *arg) {
         // game's fence completes; everything of ours, and nvnQueueFinish, waits for g_done as ever. A cut that is not reached is left to the wait for the end below
         uint64_t next = want; while (next <= sub && g_post[next % POST_RING].fence != next) next++;
         post_rec *cp = &g_post[next % POST_RING];
-        if (next <= sub && cp->cut && !vka_hung() && !vka_tl_wait(g_cuts, cp->cut, 500000000ull)) {
+        if (next <= sub && cp->cut && !vka_hung() && cut_reached(cp->cut, next)) {
             cp->cut = 0;
             int go = vka_post_release(cp->ops, cp->n);
             pthread_mutex_lock(&g_fmu); if (go) __atomic_store_n(&g_released, next, __ATOMIC_RELEASE);
@@ -1688,16 +1697,18 @@ void vka_scratch_retire(uint64_t fence) { retire(0, fence); }
 int vka_tail_copy(uint64_t addr, uint64_t len, uint64_t align, PnVkbCopy *out) {
     vka_span s;
     if (!vka_scratch(len, align, &s)) return 0;
-    *out = (PnVkbCopy){(uint64_t)(uintptr_t)s.buf, s.off};
+    *out = (PnVkbCopy){.buffer = (uint64_t)(uintptr_t)s.buf, .offset = s.off, .bytes = (uint64_t)(uintptr_t)s.ptr};
     return vka_tex_gw_read(addr, len, s.ptr);
 }
 // What keeps the fences waiting for the whole submission as long as it lasts
 int nvn_sparse_has(void);
 extern dm_mod_vertex_hook_t vka_vertex_hook;   // vka_draw.c
+extern _Atomic int vka_gl_any_bind;            // vka_gl.c
 uint32_t vka_tail_never(void) {
     uint32_t never = V.tl_host || !g_cuts ? PN_VKB_TAIL_TIMELINE : 0;
     if (nvn_sparse_has()) never |= PN_VKB_TAIL_VIRTUAL;
     if (vka_vertex_hook) never |= PN_VKB_TAIL_HOOK;
+    if (atomic_load_explicit(&vka_gl_any_bind, memory_order_acquire)) never |= PN_VKB_TAIL_GL;
     return never;
 }
 

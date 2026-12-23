@@ -230,7 +230,7 @@ void vka_fence_cpu(uint64_t fence, void *ops, int n, void (*run)(void *ops, int 
 int vka_wait_done(uint64_t fence, uint64_t timeout_ns);
 int vka_wait_released(uint64_t fence, uint64_t timeout_ns);   // for the game's own waits: also done at the frame's tail (DM_NVN_TAIL_RELEASE)
 uint64_t vka_released(void);                // the fence they are done up to; not before vka_done()
-void vka_tail_settle(void);                 // waits for the end of a released submission
+void vka_tail_settle(pthread_mutex_t *held);   // waits for the end of a released submission, and lets go of held (NULL: none) meanwhile
 int vka_worker_cpu_wait(uint64_t fence);    // vka_worker.c: a CPU thread is about to block on fence (parked queues and gates that hold it back go on once the worker is stuck)
 void vka_worker_cpu_wait_end(int was);      // ... and is no longer blocked (was: what vka_worker_cpu_wait returned)
 uint64_t vka_worker_cpu_blocked(void);       // the highest fence CPU threads block on now (0: none)
@@ -772,7 +772,7 @@ int vka_tex_gw_tbuf_has(void);   // any tracked storage texel buffer stores. For
 uint64_t vka_tex_gw_seq(void);   // the newest GPU write's sequence number
 int vka_tex_gw_since(uint64_t addr, uint64_t n, uint64_t seq);   // a GPU write recorded after seq overlaps the range
 int vka_tex_gw_tbuf_pending(uint64_t addr, uint64_t n);   // 1 = such a write over [addr, addr + n) is not done yet: the CPU does not have its bytes
-int vka_tex_gw_overlay(uint64_t addr, uint64_t n, void *out);   // apply pending gw_t writes over guest bytes already read into out (vka_tex_gw.c)
+int vka_tex_gw_overlay(uint64_t addr, uint64_t n, void *out, uint64_t done);   // apply pending gw_t writes over guest bytes already read into out (vka_tex_gw.c)
 int vka_tex_gw_read(uint64_t addr, uint64_t n, void *out);   // [addr, addr + n) as the GPU sees it now (guest RAM + pending gw_t writes); out NULL = only whether known (no opaque write)
 int vka_tex_gml_take(VkDescriptorBufferInfo *bi);  // a raw global memory write log for one draw or dispatch, read when its submission is done (0 = none free)
 void vka_tex_gw_commit(uint64_t fence);

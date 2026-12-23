@@ -82,6 +82,11 @@ extern uint32_t g_diag;
 #define PN_VKB_DIAG_TAIL 4096
 
 /**
+ * `DM_NVN_TAIL_RELEASE=2`: each lookup of guest memory for the GPU is told ([`crate::tail::pn_vkb_tail_looked`]).
+ */
+#define PN_VKB_DIAG_LOOKUPS 8192
+
+/**
  * Who is told of each access to guest memory (`pn_vkb_overlap_*`).
  */
 #define PN_VKB_DIAG_ACCESS (PN_VKB_DIAG_OVERLAP | PN_VKB_DIAG_TAIL)
@@ -531,6 +536,11 @@ extern uint32_t g_diag;
 #define PN_VKB_TAIL_HOOK (1 << 19)
 
 /**
+ * An image was shared with OpenGL, which may write it once the game goes on.
+ */
+#define PN_VKB_TAIL_GL (1 << 21)
+
+/**
  * [`PnVkbEffect::kind`]: a submission whose tail is known here, by the fence in `addr`.
  */
 #define PN_VKB_EFFECT_TAIL 9
@@ -568,6 +578,11 @@ extern uint32_t g_diag;
 typedef struct PnVkbCopy {
     uint64_t buffer;
     uint64_t offset;
+    uint64_t size;
+    /**
+     * Where the CPU sees it.
+     */
+    uint64_t bytes;
 } PnVkbCopy;
 
 /**
@@ -3156,7 +3171,8 @@ int pn_vkb_state_op(struct PnVkbState *d,
                     bool whole_attributes);
 
 /**
- * Before a draw that may begin a pass: whether the frame's tail begins with it, by the frames before.
+ * Before a draw that begins a pass: whether the frame's tail begins with it, by the frames before. When it does, the replay
+ * ends the pass that is open and the part, and calls [`pn_vkb_tail_cut`] or [`pn_vkb_tail_uncut`].
  */
 bool pn_vkb_tail_due(void);
 
@@ -3172,13 +3188,26 @@ uint64_t pn_vkb_tail_cut(void);
 bool pn_vkb_tail_live(void);
 
 /**
- * Whether the inline updates of a live tail stay in their queue past a pass that ends for `why` (`PN_RG_END_*`): a draw
- * tests them against what it binds, a clear and a barrier read nothing, and at the end [`pn_vkb_tail_commit`] decides.
+ * The part could not be ended: the submission goes on without a cut.
+ */
+void pn_vkb_tail_uncut(void);
+
+/**
+ * Whether inline updates stay in their queue past a pass, or a part, that ends for `why` (`PN_RG_END_*`): a draw tests them
+ * against what it binds, a clear and a barrier read nothing, and at the end [`pn_vkb_tail_commit`] decides.
  */
 bool pn_vkb_tail_keeps_updates(uint32_t why);
 
 /**
+ * With the check on: `len` bytes of guest memory at `addr` were looked up for the GPU, by the code that `from` returns to.
+ */
+void pn_vkb_tail_looked(uint64_t addr,
+                        uint64_t len,
+                        const void *from);
+
+/**
  * A binding of `len` bytes of guest memory (`PN_VKB_READ_*`), aligned to `align`: true = bind `out`, a copy, instead.
+ * `declared`: the size the game gave a storage buffer, when it may be trusted; else 0.
  *
  * # Safety
  *
@@ -3187,6 +3216,7 @@ bool pn_vkb_tail_keeps_updates(uint32_t why);
 bool pn_vkb_tail_bind(uint32_t class_,
                       uint64_t addr,
                       uint64_t len,
+                      uint64_t declared,
                       uint64_t align,
                       struct PnVkbCopy *out);
 

@@ -597,7 +597,7 @@ void vka_rp_end_why(uint32_t why) {
         if (fb & PN_RG_FB_AREA_CROP) __atomic_fetch_add(&g_end_fb[1], 1, __ATOMIC_RELAXED);
         if (vka_rg_n) vka_rg_end(c | fb);   // PEANUTS: DM_VK_RG_SHADOW: this submission is compared (vka_rg_facts.c); the bits are PnRgPassEnd.fallback_bits
     } else if (PC.n && pn_rg_clear_keep(why, vka_vwin_any_dirty(), DRAW_LIVE_I32(rg_rules, -1))) { vka_rcg_close(); PC.bar = 1; return; }   // the clears go on waiting for their pass, the caller records the barrier before them
-    if (tail_live() && pn_vkb_tail_keeps_updates(why)) g_ub_draw_end = 2;
+    if ((g_diag & PN_VKB_DIAG_TAIL) && pn_vkb_tail_keeps_updates(why)) g_ub_draw_end = 2;
     rp_end();
 }
 void vka_rp_end(void) { vka_rp_end_why(PN_RG_END_UNKNOWN); }
@@ -1246,8 +1246,9 @@ static int cpu_read(uint64_t addr, void *out, size_t n) {   // guest bytes as th
 static int rd_cb(void *ctx, uint64_t addr, void *out, size_t n) {
     (void)ctx;
     // PEANUTS: skip double vka_cpu_read_gpu and skip g_tmu entirely when no pending GPU writes exist
+    uint64_t done = vka_released();   // (before the bytes: what is done by then is in them)
     if (n && DRAW_LIVE_BOOL(rd_gw, 1) && vka_tex_gw_has() && vka_cpu_read_gpu(addr, n, out)) {
-        if (vka_tex_gw_overlay(addr, n, out)) { if (UB.q.n) ub_apply(addr, out, n); return 1; }
+        if (vka_tex_gw_overlay(addr, n, out, done)) { if (UB.q.n) ub_apply(addr, out, n); return 1; }
     }
     return cpu_read(addr, out, n);
 }
@@ -1372,10 +1373,11 @@ static uint64_t ub_bind_size(uint64_t size) {
     return pn_rg_ub_bind_size(size, V.ub_range, DRAW_LIVE_BOOL(ub_round, 0));
 }
 // DM_NVN_TAIL_RELEASE (rt-vk-backend tail.rs): in the frame's tail a small range is bound as a copy, so that the game may write over it while the GPU still runs the tail
-static int tail_bind(uint32_t cls, uint64_t addr, uint64_t len, uint64_t align, VkBuffer *b, VkDeviceSize *o) {   // 1: *b and *o are the copy's
+static int tail_bind(uint32_t cls, uint64_t addr, uint64_t *len, uint64_t declared, uint64_t align, VkBuffer *b, VkDeviceSize *o) {   // 1: *b, *o and *len are the copy's
     PnVkbCopy s;
-    if (!(g_diag & PN_VKB_DIAG_TAIL) || !pn_vkb_tail_bind(cls, addr, len, align, &s)) return 0;
+    if (!(g_diag & PN_VKB_DIAG_TAIL) || !pn_vkb_tail_bind(cls, addr, *len, declared, align, &s)) return 0;
     *b = (VkBuffer)(uintptr_t)s.buffer; *o = s.offset;
+    *len = s.size;
     return 1;
 }
 static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
@@ -1413,7 +1415,7 @@ static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
         *bi = (VkDescriptorBufferInfo){s.buf, s.off, sz}; return 1;
     }
     if (run && !(o % V.ub_align) && !(addr % V.ub_align)) {
-        if (!tail_bind(PN_VKB_READ_UNIFORM, addr, run, V.ub_align, &b, &o)) { g_ubs.in_place++; ub_trk_add(PN_VKB_READ_UNIFORM, addr, run); }
+        if (!tail_bind(PN_VKB_READ_UNIFORM, addr, &run, 0, V.ub_align, &b, &o)) { g_ubs.in_place++; ub_trk_add(PN_VKB_READ_UNIFORM, addr, run); }
         *bi = (VkDescriptorBufferInfo){b, o, run}; return 1;
     }
     g_ubs.copies++;   // PEANUTS: DM_VK_UB_STATS
@@ -1452,7 +1454,7 @@ static int ssbo_desc(uint64_t addr, uint64_t size, int is_rw, VkDescriptorBuffer
     if (want && run && run < want && nvn_sparse_run(addr, 1, &ph) <= 0) vka_mem_buf_join(addr, want);
     if (!run) { UNPLACED(UNP_STORAGE, addr); VRED_ONCE("storage buffer at %#llx is not in placed guest RAM: it is not bound", (unsigned long long)addr); return 0; }   // PEANUTS: counted
     if (run > V.sb_range) run = V.sb_range;
-    if (!tail_bind(is_rw ? PN_VKB_READ_STORAGE_RW : PN_VKB_READ_STORAGE, addr, run, V.sb_align, &b, &o))
+    if (!tail_bind(is_rw ? PN_VKB_READ_STORAGE_RW : PN_VKB_READ_STORAGE, addr, &run, DM_GAME_TAIL_DECLARED_SIZES ? want : 0, V.sb_align, &b, &o))
         pn_rg_ubtrk_add(&g_ub_trk, addr, run);   // (DM_NVN_OVERLAP_STATS: pn_vkb_diag_binding has the declared size)
     *bi = (VkDescriptorBufferInfo){b, o, run}; return 1;
 }
@@ -3434,7 +3436,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             VkDeviceSize io = 0;
             uint64_t want = ind ? UINT64_MAX : (uint64_t)(uint32_t)di->count << di->itype;
             uint64_t run = vka_gpu_addr_run(di->ibuf, want, &ib, &io);   // PEANUTS: bounded index range
-            if (!ind && run >= want) tail_bind(PN_VKB_READ_INDEX, di->ibuf, want, 1u << di->itype, &ib, &io);
+            if (!ind && run >= want) tail_bind(PN_VKB_READ_INDEX, di->ibuf, &want, 0, 1u << di->itype, &ib, &io);
             uint32_t how = pn_vkb_index_draw(&IB, &DF, run, ib, io);
             if (how == PN_VKB_INDEX_UNPLACED) SKIPU(UNP_INDEX, di->ibuf, "index buffer at %#llx has no aligned, fully placed index range: skipped", (unsigned long long)di->ibuf);
             ib_set(how);

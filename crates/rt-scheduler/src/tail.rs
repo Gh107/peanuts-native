@@ -34,8 +34,10 @@ pub const NOT_DONE: u32 = 1 << 17;
 pub const TIMELINE: u32 = 1 << 18;
 pub const HOOK: u32 = 1 << 19;
 pub const NO_COPY: u32 = 1 << 20;
+pub const GL: u32 = 1 << 21;
+pub const SPAN: u32 = 1 << 22;
 
-pub const WHY: [&str; 21] = [
+pub const WHY: [&str; 23] = [
     "no cut",
     "storage read past its declared size",
     "global memory",
@@ -57,6 +59,8 @@ pub const WHY: [&str; 21] = [
     "timelines the host signals, or DM_VK_DONE_LAST",
     "a mod's vertex hook",
     "no memory for a copy",
+    "images shared with OpenGL",
+    "reports would span too little",
 ];
 
 /// What a tail may read of guest memory in all: it is copied instead.
@@ -77,7 +81,7 @@ pub struct Recorded {
 }
 
 /// What spoils a submission wherever it is recorded. The others only do in the tail: before the cut the GPU is done with them.
-pub const ANYWHERE: u32 = REPORT | GATE | VIRTUAL | SHADOW | TIMELINE | HOOK | MESH;
+pub const ANYWHERE: u32 = REPORT | GATE | VIRTUAL | SHADOW | TIMELINE | HOOK | MESH | GL;
 
 /// Why the fence of `r` has to wait for the whole submission; 0 = it may complete at the cut.
 pub fn decide(r: &Recorded) -> u32 {
@@ -147,21 +151,22 @@ impl Steps {
         }
     }
 
-    /// The first pass of the tail (from 1): from it on nothing is blocked and the copies are within the budget.
-    pub fn tail(&self) -> Option<usize> {
+    /// The first pass of the tail (from 1), and the bytes to copy from there on: nothing is blocked and they are within the
+    /// budget.
+    pub fn tail(&self) -> Option<(usize, u64)> {
         if self.passes >= STEPS {
             return None;
         }
+        let mut found = None;
         let mut spent = 0;
-        let mut first = None;
         for step in (1..=self.passes).rev() {
             spent += self.bytes[step];
             if self.blocked[step] || spent > BUDGET_BYTES {
                 break;
             }
-            first = Some(step);
+            found = Some((step, spent));
         }
-        first
+        found
     }
 }
 
@@ -173,6 +178,28 @@ const PAUSE_MOST: u64 = 1024;
 /// Frames a wait of the game's counts for: no cut in a game that does not wait for its fences.
 const WAITED: u64 = 600;
 
+/// Why a submission was not even cut, with the names in [`UNCUT`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Uncut {
+    /// What spoils it is there wherever it is recorded ([`ANYWHERE`]).
+    Never,
+    NoWait,
+    NoTail,
+    Moved,
+    Paused,
+    /// The tail was due, and no draw could begin it: its first pass began otherwise, or no part was left.
+    Missed,
+}
+
+pub const UNCUT: [&str; 6] = [
+    "it cannot be",
+    "the game does not wait for a fence",
+    "no tail",
+    "its tail began elsewhere than the frames before",
+    "a pause after a cut that failed",
+    "no draw began its tail",
+];
+
 /// Where the next frame's submission of the same place is cut.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Plan {
@@ -180,11 +207,22 @@ pub struct Plan {
     same: u32,
     until: u64,
     pause: u64,
+    /// The pass that spoiled the last cut that failed.
+    spoiled: Option<usize>,
+    /// The first pass a tail may begin with, because the one before it spoiled two cuts, and until which frame.
+    least: usize,
+    least_until: u64,
 }
 
 impl Plan {
-    /// Where the tail of the submission just recorded began.
-    pub fn observe(&mut self, tail: Option<usize>) {
+    /// Where the tail of the submission just recorded, of `passes` passes, began.
+    pub fn observe(&mut self, tail: Option<usize>, passes: usize, frame: u64) {
+        let least = if frame < self.least_until {
+            self.least
+        } else {
+            0
+        };
+        let tail = tail.map(|t| t.max(least)).filter(|t| *t <= passes);
         self.same = if tail == self.tail && tail.is_some() {
             self.same.saturating_add(1)
         } else {
@@ -195,21 +233,49 @@ impl Plan {
 
     /// Whether to cut before the pass that follows `passes` others. `waited`: the frame the game last waited for a fence in, + 1 (0: never).
     pub fn due(&self, passes: usize, frame: u64, waited: u64) -> bool {
-        self.tail == Some(passes + 1)
-            && self.same >= SAME
-            && frame >= self.until
-            && waited != 0
-            && frame < waited + WAITED
+        self.tail == Some(passes + 1) && self.not_now(frame, waited).is_none()
     }
 
-    /// The fence of a submission that was cut had to wait for all of it.
-    pub fn failed(&mut self, frame: u64) {
+    /// What keeps this frame from being cut, but for where its passes are.
+    fn not_now(&self, frame: u64, waited: u64) -> Option<Uncut> {
+        if waited == 0 || frame >= waited + WAITED {
+            Some(Uncut::NoWait)
+        } else if self.tail.is_none() {
+            Some(Uncut::NoTail)
+        } else if frame < self.until {
+            Some(Uncut::Paused)
+        } else if self.same < SAME {
+            Some(Uncut::Moved)
+        } else {
+            None
+        }
+    }
+
+    /// Why a submission of `frame` was not cut, asked before it is observed.
+    pub fn uncut(&self, frame: u64, waited: u64) -> Uncut {
+        self.not_now(frame, waited).unwrap_or(Uncut::Missed)
+    }
+
+    /// The fence of a submission that was cut had to wait for all of it. `spoiled`: the pass that spoiled its tail, when one
+    /// did. The second time in a row it is the same one, the tail is taken to begin after it for a while.
+    pub fn failed(&mut self, frame: u64, spoiled: Option<usize>) {
+        let least = if spoiled == self.spoiled {
+            spoiled.map_or(0, |pass| pass + 1)
+        } else {
+            0
+        };
+        self.spoiled = spoiled;
+        if least > self.least || least != 0 && frame >= self.least_until {
+            (self.least, self.least_until) = (least, frame + PAUSE_MOST);
+            self.pause = 0;
+        }
         self.pause = (self.pause * 2).clamp(PAUSE, PAUSE_MOST);
         self.until = frame + self.pause;
     }
 
     pub fn paid_off(&mut self) {
         self.pause = 0;
+        self.spoiled = None;
     }
 }
 
@@ -289,10 +355,14 @@ impl Times {
     /// The times to write for the reports at a cut, in ns: as if the last one came at `now`. `head`: the ticks of the first
     /// reports, which the GPU has done already (0 = not known). None is earlier than the one before it, the first not
     /// earlier than `floor`, and none is later than `now`.
-    pub fn predict(&self, head: &[u64], tick_ns: f64, floor: u64, now: u64) -> Vec<u64> {
+    ///
+    /// None at all when `floor`, what the game has read last, leaves them less than 95 % of the time they span: the game would
+    /// take its frame for a cheaper one.
+    pub fn predict(&self, head: &[u64], tick_ns: f64, floor: u64, now: u64) -> Option<Vec<u64>> {
         // the last report that is done, which the others that are done are measured from
         let done = head.iter().rposition(|t| *t != 0);
         let mut least = floor.min(now);
+        let mut span = 0;
         let mut times = Vec::with_capacity(self.before_last.len());
         for (i, before) in self.before_last.iter().enumerate() {
             let back = match (done, head.get(i)) {
@@ -302,10 +372,12 @@ impl Times {
                 }
                 _ => *before,
             };
+            span = span.max(back);
             least = now.saturating_sub(back).max(least);
             times.push(least);
         }
-        times
+        let left = times.first().map_or(0, |first| now - first);
+        (left >= span - span / 20).then_some(times)
     }
 }
 
@@ -333,7 +405,7 @@ mod tests {
             };
             assert_eq!(decide(&r), 1 << bit, "in the tail: {why}");
         }
-        for why in [REPORT, GATE, VIRTUAL, SHADOW, TIMELINE, HOOK, MESH] {
+        for why in [REPORT, GATE, VIRTUAL, SHADOW, TIMELINE, HOOK, MESH, GL] {
             let r = Recorded {
                 anywhere: why,
                 ..good()
@@ -392,6 +464,8 @@ mod tests {
             TIMELINE,
             HOOK,
             NO_COPY,
+            GL,
+            SPAN,
         ];
         assert_eq!(all.len(), WHY.len());
         for (i, bit) in all.iter().enumerate() {
@@ -399,31 +473,35 @@ mod tests {
         }
     }
 
+    fn first(s: &Steps) -> Option<usize> {
+        s.tail().map(|(pass, _)| pass)
+    }
+
     #[test]
     fn the_tail_begins_after_the_last_blocked_pass() {
         let mut s = Steps::default();
-        assert_eq!(s.tail(), None, "no pass");
+        assert_eq!(first(&s), None, "no pass");
         s.block();
         s.pass();
-        assert_eq!(s.tail(), Some(1), "what comes before the first pass");
+        assert_eq!(first(&s), Some(1), "what comes before the first pass");
         s.block();
-        assert_eq!(s.tail(), None);
+        assert_eq!(first(&s), None);
         s.pass();
         s.pass();
-        assert_eq!(s.tail(), Some(2));
+        assert_eq!(first(&s), Some(2));
         s.read(BUDGET_BYTES, None);
-        assert_eq!(s.tail(), Some(2), "all of the budget");
+        assert_eq!(s.tail(), Some((2, BUDGET_BYTES)), "all of the budget");
         s.pass();
         s.read(1, None);
-        assert_eq!(s.tail(), Some(4), "one byte more");
+        assert_eq!(first(&s), Some(4), "one byte more");
         // the same range again: the last pass that reads it is the one that counts
         s.pass();
         s.read(BUDGET_BYTES, Some(3));
-        assert_eq!(s.tail(), Some(5));
+        assert_eq!(first(&s), Some(5));
         s.clear();
-        assert_eq!((s.passes(), s.tail()), (0, None));
+        assert_eq!((s.passes(), first(&s)), (0, None));
         s.pass();
-        assert_eq!(s.tail(), Some(1), "nothing left of the one before");
+        assert_eq!(first(&s), Some(1), "nothing left of the one before");
     }
 
     #[test]
@@ -434,40 +512,85 @@ mod tests {
             s.read(1, None);
             s.block();
         }
-        assert_eq!(s.tail(), None);
+        assert_eq!(first(&s), None);
         s.clear();
         s.pass();
-        assert_eq!(s.tail(), Some(1));
+        assert_eq!(first(&s), Some(1));
     }
 
     #[test]
     fn a_cut_needs_the_same_tail_a_wait_and_no_pause() {
         let mut p = Plan::default();
-        p.observe(Some(5));
-        p.observe(Some(5));
+        p.observe(Some(5), 20, 1);
+        p.observe(Some(5), 20, 1);
         assert!(!p.due(4, 10, 11));
-        p.observe(Some(5));
+        p.observe(Some(5), 20, 1);
         assert!(p.due(4, 10, 11));
         assert!(!p.due(3, 10, 11) && !p.due(5, 10, 11), "another pass");
         assert!(!p.due(4, 10, 0), "the game never waited");
         assert!(!p.due(4, 700, 11), "nor lately");
-        p.failed(10);
+        p.failed(10, None);
         assert!(!p.due(4, 17, 11) && p.due(4, 18, 11));
-        p.failed(20);
+        p.failed(20, None);
         assert!(!p.due(4, 35, 11) && p.due(4, 36, 11), "twice as long");
         for _ in 0..20 {
-            p.failed(100);
+            p.failed(100, None);
         }
         assert!(!p.due(4, 1123, 1000) && p.due(4, 1124, 1000), "the most");
         p.paid_off();
-        p.failed(2000);
+        p.failed(2000, None);
         assert!(p.due(4, 2008, 2000));
-        p.observe(Some(6));
+        p.observe(Some(6), 20, 1);
         assert!(!p.due(5, 3000, 3000), "seen once");
         for _ in 0..5 {
-            p.observe(None);
+            p.observe(None, 20, 1);
         }
         assert!((0..9).all(|n| !p.due(n, 3000, 3000)));
+    }
+
+    #[test]
+    fn a_pass_that_spoils_two_cuts_moves_the_next_one_behind_it() {
+        let mut p = Plan::default();
+        let see = |p: &mut Plan, from: u64, to: u64| {
+            (from..to).for_each(|n| p.observe(Some(5), 20, n));
+        };
+        see(&mut p, 1, 4);
+        assert!(p.due(4, 4, 4));
+        p.failed(4, Some(7));
+        see(&mut p, 4, 12);
+        assert!(!p.due(4, 11, 11) && p.due(4, 12, 11), "it may have been one odd frame");
+        p.failed(12, Some(7));
+        see(&mut p, 12, 20);
+        assert!(!p.due(4, 20, 20) && p.due(7, 20, 20), "behind it, soon");
+        // spoiled there too, each time: nothing to learn, so longer and longer pauses
+        p.failed(20, None);
+        assert!(!p.due(7, 35, 35) && p.due(7, 36, 35));
+        p.failed(36, None);
+        assert!(!p.due(7, 67, 67) && p.due(7, 68, 67));
+        // the last pass spoils it: no tail is left
+        p.failed(70, Some(20));
+        p.failed(71, Some(20));
+        see(&mut p, 72, 73);
+        assert_eq!(p.uncut(73, 73), Uncut::NoTail);
+        // and it is tried anew after a while
+        see(&mut p, 2000, 2003);
+        assert!(p.due(4, 2003, 2003));
+    }
+
+    #[test]
+    fn a_submission_that_is_not_cut_has_a_reason() {
+        let mut p = Plan::default();
+        assert_eq!(p.uncut(1, 0), Uncut::NoWait);
+        assert_eq!(p.uncut(1, 1), Uncut::NoTail);
+        p.observe(Some(3), 9, 1);
+        assert_eq!(p.uncut(2, 1), Uncut::Moved);
+        p.observe(Some(3), 9, 2);
+        p.observe(Some(3), 9, 3);
+        assert_eq!(p.uncut(4, 1), Uncut::Missed);
+        p.failed(4, None);
+        assert_eq!(p.uncut(5, 1), Uncut::Paused);
+        assert_eq!(p.uncut(700, 1), Uncut::NoWait);
+        assert_eq!(UNCUT.len(), Uncut::Missed as usize + 1);
     }
 
     /// A GPU queue with the marks two kinds of waits read, driven like the completion thread drives them.
@@ -573,25 +696,31 @@ mod tests {
         assert_eq!(t.before_last(), [9000, 7000, 2000, 0]);
         // two reports are done, 150 ticks apart this time
         let now = 50_000;
+        let times = |head: &[u64], floor| t.predict(head, 10.0, floor, now);
+        let some = |times: [u64; 4]| Some(times.to_vec());
         assert_eq!(
-            t.predict(&[1000, 1150], 10.0, 0, now),
-            [41_500, 43_000, 48_000, 50_000]
+            times(&[1000, 1150], 0),
+            some([41_500, 43_000, 48_000, 50_000])
         );
+        assert_eq!(times(&[], 0), some([41_000, 43_000, 48_000, 50_000]));
         assert_eq!(
-            t.predict(&[], 10.0, 0, now),
-            [41_000, 43_000, 48_000, 50_000]
-        );
-        assert_eq!(
-            t.predict(&[1000, 0], 10.0, 0, now),
-            [41_000, 43_000, 48_000, 50_000],
+            times(&[1000, 0], 0),
+            some([41_000, 43_000, 48_000, 50_000]),
             "one that is not known"
         );
         assert_eq!(
-            t.predict(&[], 10.0, 47_000, now),
-            [47_000, 47_000, 48_000, 50_000],
+            times(&[], 41_450),
+            some([41_450, 43_000, 48_000, 50_000]),
             "not before what the game has read"
         );
-        assert_eq!(t.predict(&[], 10.0, 60_000, now), [now; 4]);
+        assert_eq!(times(&[], 41_451), None, "the frame would look 5 % cheaper");
+        assert_eq!(times(&[], 60_000), None);
+        t.learn(&[0], &[700], 10.0);
+        assert_eq!(
+            t.predict(&[], 10.0, 60_000, now),
+            Some(vec![now]),
+            "one spans nothing"
+        );
     }
 
     #[test]
@@ -605,7 +734,7 @@ mod tests {
             x % n
         };
         let mut t = Times::default();
-        let (mut floor, mut now) = (0, 1);
+        let (mut floor, mut now, mut kept) = (0, 1, 0);
         for _ in 0..5000 {
             let n = next(24) as usize;
             let types: Vec<u32> = (0..n).map(|_| next(2) as u32 * 16).collect();
@@ -613,12 +742,16 @@ mod tests {
             t.learn(&types, &ticks, next(100) as f64 / 7.0);
             let head: Vec<u64> = (0..next(n as u64 + 1)).map(|_| next(1 << 40)).collect();
             now += next(20_000_000);
-            let times = t.predict(&head, next(100) as f64 / 7.0, floor, now);
+            let Some(times) = t.predict(&head, next(100) as f64 / 7.0, floor, now) else {
+                kept += 1;
+                continue;
+            };
             assert_eq!(times.len(), n);
             for time in times {
                 assert!(floor <= time && time <= now, "{floor} {time} {now}");
                 floor = time;
             }
         }
+        assert!((1..4999).contains(&kept), "both happen: {kept}");
     }
 }

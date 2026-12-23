@@ -188,7 +188,7 @@ static share_t g_sh[8]; static int g_nsh;
 static bind_t g_bind[32]; static int g_nbind;
 static fbatt_t g_fba[64]; static int g_nfba;
 static _Atomic int g_any_share;   // a share exists: the name-taking calls look names up
-static _Atomic int g_any_bind;    // an NVN texture of a GL texture was made: nvn_gl_tex_release looks serials up (other games never take g_mu there)
+_Atomic int vka_gl_any_bind;    // an NVN texture of a GL texture was made: nvn_gl_tex_release looks serials up (other games never take g_mu there)
 static _Thread_local GLenum g_pend_err;   // an error this layer's own check took from the driver, given to the game's next glGetError
 
 static void fba_forget(EGLContext c) {
@@ -315,13 +315,13 @@ static int tex_desc(uint32_t name, nvn_texdesc *d) {
 void nvn_gl_tex_bind(uint64_t serial, uint32_t name) {
     pthread_mutex_lock(&g_mu);
     share_t *s = NULL; for (int i = 0; i < g_nsh; i++) if (g_sh[i].game == name) s = &g_sh[i];
-    if (s && g_nbind < (int)(sizeof g_bind / sizeof *g_bind)) { AHardwareBuffer_acquire(s->ahb); g_bind[g_nbind++] = (bind_t){serial, s->ahb}; atomic_store(&g_any_bind, 1); }
+    if (s && g_nbind < (int)(sizeof g_bind / sizeof *g_bind)) { AHardwareBuffer_acquire(s->ahb); g_bind[g_nbind++] = (bind_t){serial, s->ahb}; atomic_store(&vka_gl_any_bind, 1); }
     else if (s) GRED("more than %d NVN textures of GL textures: serial %llu stays empty", g_nbind, (unsigned long long)serial);
     pthread_mutex_unlock(&g_mu);
     if (s && !V.gl_ahb) GRED("the Vulkan driver cannot import AHardwareBuffers (VK_ANDROID_external_memory_android_hardware_buffer): NVN shows nothing of GL texture %u", name);
 }
 void nvn_gl_tex_release(uint64_t serial) {
-    if (!atomic_load_explicit(&g_any_bind, memory_order_acquire)) return;   // (every TextureFinalize of every game comes here)
+    if (!atomic_load_explicit(&vka_gl_any_bind, memory_order_acquire)) return;   // (every TextureFinalize of every game comes here)
     pthread_mutex_lock(&g_mu);
     for (int i = 0; i < g_nbind; i++) if (g_bind[i].serial == serial) { AHardwareBuffer_release(g_bind[i].ahb); g_bind[i--] = g_bind[--g_nbind]; }
     pthread_mutex_unlock(&g_mu);

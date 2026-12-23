@@ -724,12 +724,13 @@ static void chunk(void) {
         VLOG("part %u of the submission of frame %llu ended at %.3f s: %llu draws%s", part, (unsigned long long)g_frame, now_ns() / 1e9, (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
     vka_gbar_settle(g_cb);   // a game barrier left pending (vka_gbar.c), in this part: it covers the parts after it
     vka_vwin_flush_dirty(g_cb);
-    vka_ub_flush();          // flush outside-pass deferred inline uniform updates before part submit
+    if (!((g_diag & PN_VKB_DIAG_TAIL) && pn_vkb_tail_keeps_updates(PN_RG_END_SPLIT_BETWEEN)))
+        vka_ub_flush();          // flush outside-pass deferred inline uniform updates before part submit
     vka_shadow_sync_pre();
     vka_up_flush(); vka_up_throttle();   // the upload batch goes first: the part may use what it made (vka_dev.c "Upload batches")
     vka_tex_gw_part();   // PEANUTS(upstream-candidate): the part's GPU writes are on the queue from here (vka_tex.c gw_src_overwritten)
     vka_shadow_mark_pending(atomic_load_explicit(&g_cur_fence, memory_order_acquire));
-    if (g_cut_due) { host_barrier(g_cb); pe.cut = pn_vkb_tail_cut(); }
+    if (g_cut_due) { host_barrier(g_cb); pe.cut = pn_vkb_tail_cut(); g_cut_due = 0; }
     // With the encoder the part's end, its submit and the next part's reset and begin are made on its thread, in order with the calls before: the replay thread goes on
     if (vka_enc_call(part_submit, &pe, sizeof pe)) { vka_enc_call(part_begin, &pb, sizeof pb); vka_enc_switch(next); }
     else { part_submit(&pe); part_begin(&pb); }
@@ -803,9 +804,13 @@ static inline void chunk_check(void) {
         } else ob = 1;
     }
     if (!g_cb || g_nx >= NCHUNK) return;   // no part left: chunk() would do nothing and leave the draw count, so every later draw would end its pass
-    if ((g_diag & PN_VKB_DIAG_TAIL) && pn_vkb_tail_due() && !vka_rp_open_for(&S.rt, S.has_rt)) {   // this draw begins the pass the frame's tail begins with
+    if ((g_diag & PN_VKB_DIAG_TAIL) && !vka_rp_open_for(&S.rt, S.has_rt) && pn_vkb_tail_due()) {   // this draw begins the pass the frame's tail begins with
         if (vka_rp_is_open()) vka_rp_end_why(PN_RG_END_SPLIT_BETWEEN);
-        g_cut_due = 1; chunk(); g_cut_due = 0;
+        g_cut_due = 1;
+        chunk();
+        if (g_cut_due) pn_vkb_tail_uncut();   // (no command buffer for another part)
+        g_cut_due = 0;
+        vka_ub_flush_before(OP_DRAW_IDX, NULL);   // (after a cut the updates stay)
         return;
     }
     uint64_t in = g_stat_draws - g_chunk_d0;
@@ -2138,6 +2143,7 @@ static void rcg_settle(void) {   // the block's predicate made, if the GPU decid
     uint32_t off = 0;
     if (!g_cb || g_rcg_n >= vka_rcg_per()) { if (g_cb) VRED_ONCE("render conditions on the GPU: more than %u in one submission; the rest are decided at record time", vka_rcg_per()); S.rcg.on = 0; return; }
     vka_rp_end_why(PN_RG_END_QUERY); if (!g_cb) return;   // (the GPU decides the predicate at run time, DM_VK_RC_GPU: a runtime end, as an occlusion query's)
+    if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_mark(PN_VKB_BARRIER_GMEM);   // (it reads the two reports where the game has them)
     vka_ub_flush(); vka_disp_settle(g_cb);
     if (!vka_rcg_pred(g_cb, (g_slot_i - 1) % NSLOT, g_rcg_n, S.rcg.flags, S.rcg.a, S.rcg.b, S.rcg.ka, S.rcg.kb, &off)) { S.rcg.on = 0; return; }
     g_rcg_n++; S.rcg.off = off; S.rcg.sub = g_n_sub;

@@ -5,7 +5,7 @@
 use super::PnVkbDiagHost;
 use crate::tail::PnVkbCopy;
 use rt_config::{PnEngineConfig, PnLiveControls, pn_engine_config_default};
-use rt_rendergraph::{PnRgUbQueue, pn_rg_ub_defer};
+use rt_rendergraph::{PnRgUbQueue, pn_rg_ub_defer, pn_rg_ub_overlaps};
 use std::cell::RefCell;
 use std::ffi::{CStr, c_char, c_int, c_void};
 
@@ -161,25 +161,37 @@ impl World {
         STATE.with(|s| std::mem::take(&mut s.borrow_mut().waits))
     }
 
-    /// Defers inline updates.
+    /// Defers inline updates, after those that are waiting.
     pub fn updates(&self, all: &[(u64, &[u8])]) {
-        // SAFETY: an empty queue is all zeros.
-        let mut q: Box<PnRgUbQueue> = unsafe { Box::new_zeroed().assume_init() };
-        for (addr, bytes) in all {
-            let mut changed = false;
-            // SAFETY: a queue of its own and the bytes given.
-            let took = unsafe {
-                pn_rg_ub_defer(
-                    &mut *q,
-                    *addr,
-                    bytes.len() as u64,
-                    bytes.as_ptr(),
-                    &mut changed,
-                )
-            };
-            assert!(took);
-        }
-        STATE.with(|s| s.borrow_mut().updates = Some(q));
+        STATE.with(|s| {
+            let q = &mut s.borrow_mut().updates;
+            // SAFETY: an empty queue is all zeros.
+            let q = q.get_or_insert_with(|| unsafe { Box::new_zeroed().assume_init() });
+            for (addr, bytes) in all {
+                let mut changed = false;
+                let len = bytes.len() as u64;
+                // SAFETY: a queue of its own and the bytes given.
+                assert!(unsafe {
+                    pn_rg_ub_defer(&mut **q, *addr, len, bytes.as_ptr(), &mut changed)
+                });
+            }
+        });
+    }
+
+    /// Whether an update is waiting that touches a range.
+    pub fn updated(&self, addr: u64, len: u64) -> bool {
+        STATE.with(|s| {
+            let s = s.borrow();
+            // SAFETY: a queue of its own.
+            s.updates
+                .as_ref()
+                .is_some_and(|q| unsafe { pn_rg_ub_overlaps(&**q, addr, len) })
+        })
+    }
+
+    /// Takes the waiting updates out, as the replay does to have the GPU copy them.
+    pub fn copy_updates(&self) {
+        STATE.with(|s| s.borrow_mut().updates = None);
     }
 
     pub fn waiting_updates(&self) -> usize {
@@ -389,6 +401,8 @@ unsafe extern "C" fn tail_copy(addr: u64, len: u64, align: u64, out: *mut PnVkbC
             *out = PnVkbCopy {
                 buffer: 1,
                 offset: s.copied * align,
+                size: 0,
+                bytes: 0,
             }
         };
         1

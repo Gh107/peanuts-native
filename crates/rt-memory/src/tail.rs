@@ -76,46 +76,35 @@ impl<T: Copy + Default> RangeMap<T> {
 /// guest memory, nor write them.
 #[derive(Default)]
 pub struct Held {
-    ranges: Vec<(u64, u64)>,
-    lo: u64,
-    hi: u64,
-    fence: u64,
+    /// Start, end and the fence of the submission that holds it.
+    ranges: Vec<(u64, u64, u64)>,
 }
 
 impl Held {
-    /// `fence` is the last of the submissions whose ranges are held.
     pub fn add(&mut self, fence: u64, addr: u64, len: u64) {
-        if len == 0 {
-            return;
+        if len != 0 {
+            self.ranges.push((addr, addr.saturating_add(len), fence));
         }
-        let end = addr.saturating_add(len);
-        (self.lo, self.hi) = if self.ranges.is_empty() {
-            (addr, end)
-        } else {
-            (self.lo.min(addr), self.hi.max(end))
-        };
-        self.ranges.push((addr, end));
-        self.fence = fence;
     }
 
     pub fn is_empty(&self) -> bool {
         self.ranges.is_empty()
     }
 
-    pub fn fence(&self) -> u64 {
-        self.fence
+    /// Forgets what the submissions up to `released` held.
+    pub fn forget(&mut self, released: u64) {
+        self.ranges.retain(|(.., fence)| *fence > released);
     }
 
-    pub fn overlaps(&self, addr: u64, len: u64) -> bool {
+    /// The last submission that holds some of the range.
+    pub fn holder(&self, addr: u64, len: u64) -> Option<u64> {
         let end = addr.saturating_add(len);
-        let hit = |lo: u64, hi: u64| addr < hi && lo < end;
-        !self.is_empty()
-            && hit(self.lo, self.hi)
-            && self.ranges.iter().any(|(lo, hi)| hit(*lo, *hi))
-    }
-
-    pub fn clear(&mut self) {
-        self.ranges.clear();
+        let hit = |(lo, hi, _): &&(u64, u64, u64)| addr < *hi && *lo < end;
+        self.ranges
+            .iter()
+            .filter(hit)
+            .map(|(.., fence)| *fence)
+            .max()
     }
 }
 
@@ -212,19 +201,29 @@ mod tests {
     }
 
     #[test]
-    fn held_ranges_overlap_by_bytes() {
+    fn held_ranges_are_found_by_bytes_and_go_with_their_submission() {
         let mut h = Held::default();
-        assert!(!h.overlaps(0, u64::MAX));
+        assert_eq!(h.holder(0, u64::MAX), None);
         h.add(7, 0x1000, 16);
-        h.add(7, 0x3000, 16);
-        h.add(7, 0x5000, 0);
-        assert!(h.overlaps(0x100f, 1) && !h.overlaps(0x1010, 16) && !h.overlaps(0xff0, 16));
-        assert!(!h.overlaps(0x2000, 0x1000), "between them");
-        assert!(h.overlaps(0, u64::MAX) && h.overlaps(0x300f, u64::MAX));
-        assert!(!h.overlaps(0x5000, 16));
-        assert_eq!(h.fence(), 7);
-        h.clear();
-        assert!(h.is_empty() && !h.overlaps(0x1000, 16));
+        h.add(8, 0x3000, 16);
+        h.add(8, 0x5000, 0);
+        assert_eq!(
+            (h.holder(0x100f, 1), h.holder(0x300f, u64::MAX)),
+            (Some(7), Some(8))
+        );
+        assert_eq!((h.holder(0x1010, 16), h.holder(0xff0, 16)), (None, None));
+        assert_eq!(
+            (h.holder(0x2000, 0x1000), h.holder(0x5000, 16)),
+            (None, None)
+        );
+        assert_eq!(h.holder(0, u64::MAX), Some(8), "the last of them");
+        h.forget(7);
+        assert_eq!(
+            (h.holder(0x1000, 16), h.holder(0x3000, 16)),
+            (None, Some(8))
+        );
+        h.forget(8);
+        assert!(h.is_empty());
     }
 
     #[test]
