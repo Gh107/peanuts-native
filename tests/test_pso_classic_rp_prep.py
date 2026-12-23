@@ -243,7 +243,7 @@ class ClassicRpPrepTests(unittest.TestCase):
         pp_prepare = source[p_pp:source.index(guard, p_pp) + len(guard)] + '}\n'
         self.assertNotIn('\n}\n', pp_prepare[:-2])
         p_ln = source.index('static void ln_miss_note(')
-        ln_miss_note = source[p_ln:source.index('// A pipeline a draw got:', p_ln)]
+        ln_miss_note = source[p_ln:source.index('static void parts_missing(', p_ln)]
 
         pf_main = source[source.index('static void *pf_main('):source.index('// From the game\'s threads')]
         self.assertIn('!vka_classic_rp()', pf_main)

@@ -60,11 +60,12 @@ line	ref	note	disposition	proof	phase	function
 584	note	the library's keys of one stage (count; -1 no library)	open		intake	
 585	note	shaders made so far that declare a shader image's format (vka_shader.c; the ctl stats line)	open		intake	
 587	note	shader image bindings whose declared-format view could not be made and took the texture's own (vka_draw.c; the ctl stats line)	open		intake	
-602	note	a compute module with the float storage images at bindings umask / smask as uint / int (vka_spv_img_retype); VK_NULL_HANDLE = cannot // fmask / h4mask / h2mask (vka_spv_img_floatize)	open		intake	
+-	note	a compute module with the float storage images at bindings umask / smask as uint / int (vka_spv_img_retype); VK_NULL_HANDLE = cannot // fmask / h4mask / h2mask (vka_spv_img_floatize)	obsolete	kept at PnVkbPipelineShader::compute_module in crates/rt-vk-backend/src/pipeline/describe.rs	intake	
 621	note	the last lookup's pipeline made on the frame path when a background thread was to make it (DM_VK_PSO_ASYNC; vka_psosync.h)	open		intake	
 623	note	the frame path's last lookup returned no pipeline because a background thread is to make it (DM_VK_PSO_ASYNC), not a refusal	open		intake	
 624	note	pipelines the asynchronous threads have queued or are making	open		intake	
-626	note	with vka_shader_img_module's module; VK_NULL_HANDLE = none (then the base one) // fmask / h4mask / h2mask (vka_spv_img_floatize)	open		intake	
+626	note	with that module (rt-vk-backend pipeline/describe.rs); VK_NULL_HANDLE = none (then the base one) // fmask / h4mask / h2mask (vka_spv_img_floatize)	open		intake	
+-	note	with vka_shader_img_module's module; VK_NULL_HANDLE = none (then the base one) // fmask / h4mask / h2mask (vka_spv_img_floatize)	obsolete	comment reworded; tracked open by the current row	intake	
 645	note	nvnCommandBufferSetPatchSize (OP_PATCH_SIZE); NVN's default 3	open		intake	
 646	note	the transform feedback buffers bound (OP_TF_BIND), for vka_tf.c's captures	open		intake	
 668	PEANUTS	PEANUTS begin: DM_VK_RG_SHADOW (vka_rg_facts.c): the render graph plans each submission's passes next to the replay, and the passes the replay ends are compared	open			

@@ -11,4 +11,7 @@ pub mod layouts;
 pub mod make;
 pub mod modules;
 pub mod parts;
+pub mod table;
+pub mod threads;
 pub mod vk;
+pub mod workers;

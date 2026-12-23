@@ -142,6 +142,16 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_MODULE_COMPUTE_FORM 10
 
 /**
+ * What a shader known to compile long adds to a cost: after every unknown one.
+ */
+#define LONG (64 << 20)
+
+/**
+ * The cost of a shader whose module's size is not known.
+ */
+#define UNKNOWN 65536
+
+/**
  * The device has vertexPipelineStoresAndAtomics: vertex, tessellation and geometry modules may take the code
  * (`VKA_PFB_VTX_STORES`).
  */
@@ -711,7 +721,7 @@ typedef struct PnPrewarmRecord {
     uint32_t len;
     uint64_t shaders[5];
     /**
-     * What [`pn_prewarm_used`] is told at the pipeline's first use, 0 with learning off.
+     * What [`used`] is told at the pipeline's first use, 0 with learning off.
      */
     uint64_t hash;
     /**
@@ -754,25 +764,6 @@ typedef struct PnPsoGateState {
     int32_t spec_wait;
     int32_t spec_heavy_wait;
 } PnPsoGateState;
-
-/**
- * `VkPipelineShaderStageCreateInfo` as the replay fills it (64-bit layout, 48 bytes).
- */
-typedef struct PnPsoStageInfo {
-    uint32_t s_type;
-    const void *p_next;
-    uint32_t flags;
-    /**
-     * One `VkShaderStageFlagBits`.
-     */
-    uint32_t stage;
-    /**
-     * The `VkShaderModule`.
-     */
-    uint64_t module;
-    const char *p_name;
-    const void *p_spec;
-} PnPsoStageInfo;
 
 typedef struct PnStampEntry {
     uint64_t key;
@@ -1604,24 +1595,6 @@ void pn_prewarm_broken(uint32_t i);
 bool pn_prewarm_capture(uint32_t i, struct PnPrewarmCapture *out);
 
 /**
- * A pipeline made while the game ran, by its `kind`, shaders and `len` key bytes: into the list unless it is there.
- * `capture`: it is one of its vertex shader's transform feedback variant with that layout, which the list never takes.
- *
- * # Safety
- * `shaders` holds five keys, `key` `len` bytes, `capture` is null or readable.
- */
-void pn_prewarm_made(uint8_t kind,
-                     const uint64_t *shaders,
-                     const uint8_t *key,
-                     uint32_t len,
-                     const struct PnTfLayout *capture);
-
-/**
- * The first use of a pipeline made ahead from the record of `hash` ([`PnPrewarmRecord::hash`], or a capture's).
- */
-void pn_prewarm_used(uint64_t hash);
-
-/**
  * Whether what the run used waits for a save.
  */
 bool pn_prewarm_due(void);
@@ -1632,21 +1605,6 @@ bool pn_prewarm_due(void);
  */
 int32_t pn_prewarm_save(uint32_t keep,
                         uint64_t library);
-
-/**
- * Says why a pipeline that took `ms` was not made ahead, for the first `most` of them (`DM_VK_PREWARM_WHY`).
- *
- * # Safety
- * As [`pn_prewarm_made`]; `path` is terminated.
- */
-void pn_prewarm_explain(uint8_t kind,
-                        const uint64_t *shaders,
-                        const uint8_t *key,
-                        uint32_t len,
-                        double ms,
-                        bool linked,
-                        const char *path,
-                        int32_t most);
 
 /**
  * The numbers of the Peanuts tab (dev.peanuts.shaders.HostWatch):
@@ -1676,11 +1634,6 @@ void pn_prewarm_watch(bool ahead,
  */
 int32_t pn_prewarm_depth_zero(const uint8_t *data,
                               size_t len);
-
-/**
- * Returns a static NUL-terminated label describing a `PN_PSO_SYNC_*` miss reason.
- */
-const char *pn_pso_sync_reason_name(int32_t why);
 
 /**
  * Returns `PN_PSO_SYNC_SMALL`, `PN_PSO_SYNC_WRITES`, or `0` for a graphics pipeline miss.
@@ -1755,14 +1708,6 @@ int32_t pn_pso_prewarm_prefetch_mode_for_ram(int32_t configured,
 bool pn_pso_prewarm_should_stop(uint64_t avail_mb, uint64_t total_ram_mb, uint64_t min_avail_mb);
 
 /**
- * C ABI of [`cs_lane_wait_us`].
- */
-uint32_t pn_pso_cs_lane_wait_us(uint32_t mem_mb,
-                                uint64_t avail_mb,
-                                uint32_t active_workers,
-                                uint64_t waited_ms);
-
-/**
  * Whether the record at position `i` of `order` is one an earlier run used.
  */
 bool pn_pso_prewarm_learned(struct PnPrewarmOrder order, uint32_t i);
@@ -1790,11 +1735,6 @@ int32_t pn_pso_gate_slots(uint64_t avail_mb, int64_t maps, int64_t maps_max, int
  * Returns the default `DM_VK_PSO_SLOTS` cap: `1` on Turnip, `PN_PSO_GATE_CAP` elsewhere.
  */
 int32_t pn_pso_gate_cap_default(bool turnip);
-
-/**
- * Returns `true` when the oldest queued job has waited at least `fair_ns` and `credit >= 0`.
- */
-bool pn_pso_gate_take_oldest(uint64_t oldest_wait_ns, uint64_t fair_ns, int64_t credit);
 
 /**
  * Returns `true` when a compile thread may enter the gate now.
@@ -1833,27 +1773,6 @@ uint32_t *pn_pso_quad_shfl_alloc(const uint32_t *w,
 uint64_t pn_pso_twin_pick(uint64_t m,
                           int32_t a2c,
                           int32_t alpha_func);
-
-/**
- * C ABI at pipeline build, over its `n` stages. With the fold on and relay off, a stage whose module's words are kept
- * takes the module with its specialization folded in and no specialization: with `DM_VK_ALPHA_FREEZE` the pixel stage
- * of a pipeline with the alpha test on (`alpha_func` > 0), with `DM_VK_SPEC_FOLD` every stage given a
- * VkSpecializationInfo (its 4-byte values). When the pixel stage was folded (late depth tests), nothing else changes
- * (returns 0). Otherwise the pixel stage takes
- * [`pn_pso_twin_pick`]'s module; then a pipeline
- * of exactly a vertex and a pixel stage (no tessellation, geometry, task or mesh) whose vertex words and pixel words
- * (of the early module, when the twin was picked) are kept gets the relay modules in both stages, made on its first
- * pipeline and reused (keyed by the vertex module, the early pixel module and whether its tests stay late). Returns
- * 1 when a relay was applied, 0 when not (relay off, words not kept, or the pair refused: no plan, a rewrite
- * refused or a module not made; remembered and counted once), -1 on a null `st` or a panic.
- *
- * # Safety
- * `st` must be null or point to `n` writable `PnPsoStageInfo`.
- */
-int32_t pn_pso_stages_pick(struct PnPsoStageInfo *st,
-                           uint32_t n,
-                           int32_t a2c,
-                           int32_t alpha_func);
 
 /**
  * C ABI: the relay's counts as one line for the log into `out` (`n` bytes, NUL-terminated, cut to fit); empty when
@@ -2284,17 +2203,6 @@ int32_t pn_pso_vin_retype(const uint32_t *w,
                           size_t *out_nw,
                           char *err,
                           size_t errn);
-
-/**
- * Returns `true` when `vk_format` is a supported unsigned normalized or sRGB colour format.
- */
-bool pn_pso_zonly_fixed(uint32_t vk_format);
-
-/**
- * A `VkFormat`'s class for colour outputs: 1 UINT, 2 SINT, 0 the rest (float, normalized, scaled). Each UINT format of
- * the core list is followed by its SINT twin.
- */
-int32_t pn_pso_vk_int_class(uint32_t vk_format);
 
 /**
  * Returns a bitmask of colour targets (bits `0..8`) whose pixel shader output is float-class.

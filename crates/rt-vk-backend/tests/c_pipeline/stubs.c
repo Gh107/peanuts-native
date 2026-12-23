@@ -4,7 +4,9 @@
 // it is made from, refuses some, and keeps what it made in its pipeline caches.
 #include "vka_tf.h"
 #include <dlfcn.h>
-#include <setjmp.h>
+#include <sched.h>
+#include <semaphore.h>
+#include <sys/syscall.h>
 #include <sys/stat.h>
 
 static struct PnLiveControls live;
@@ -36,6 +38,7 @@ static PFN_vkVoidFunction VKAPI_CALL device_function(VkDevice d, const char *nam
 VkDescriptorSetLayout vka_bindless_layout(void) { return pool_slots ? (VkDescriptorSetLayout)(uintptr_t)7001 : VK_NULL_HANDLE; }
 VkDescriptorSetLayout vka_pfb_layout(void) { return pool_flags ? (VkDescriptorSetLayout)(uintptr_t)7002 : VK_NULL_HANDLE; }
 VkRenderPass vka_rp_compat(const VkFormat *cf, uint32_t n, VkFormat df, VkFormat sf, uint32_t samples) {
+    ALONE;
     uint64_t was = sum;
     sum = 0xcbf29ce484222325;
     put(cf, n * sizeof *cf); put64(df); put64(sf); put64(samples);
@@ -44,48 +47,89 @@ VkRenderPass vka_rp_compat(const VkFormat *cf, uint32_t n, VkFormat df, VkFormat
     return (VkRenderPass)(uintptr_t)pass;
 }
 
-// Threads of vka_pso.c: kept until it waits or sleeps, then run one after another, each until it has nothing left to do; a thread that sleeps lets the others run meanwhile.
-// The saving thread only waits for work, which nothing here gives it
-static struct { void *(*f)(void *); void *p; int active; } threads[16];
-static int nthreads;
-static jmp_buf *idle;   // where the thread that runs now stops, NULL in the main thread
-// With `timed` time passes in the driver's compiler alone, for the C and for Rust's own clock, and the saving thread does not start: a save is made where it is asked for
+// The threads of vka_pso.c and of Rust are real ones of which one runs at a time: a new one is kept until the main thread waits or sleeps, then they run one after another,
+// each until it waits for work; one that sleeps lets the others run meanwhile. The thread that saves the pipeline cache is not among them: it only waits for work, which
+// nothing here gives it. With `unbound` all of them run at once. With `timed` it does not start (a save is made where it is asked for), and time passes in the driver's compiler alone, for the C and for Rust
+static struct { void *(*f)(void *); void *p; sem_t go, back; int active, over; } threads[16];
+static int nthreads, saver;
+static __thread int me = -1;   // which of them this is, -1: the main thread, -2: the saving thread
+#define OWN(f) ((__typeof__(&f))dlsym(RTLD_NEXT, #f))
 int clock_gettime(clockid_t id, struct timespec *t) {
-    static int (*own)(clockid_t, struct timespec *);
+    static __typeof__(&clock_gettime) own;
     if (timed && id == CLOCK_MONOTONIC) { t->tv_sec = (time_t)(still / 1000000000); t->tv_nsec = (long)(still % 1000000000); return 0; }
-    if (!own) own = (int (*)(clockid_t, struct timespec *))dlsym(RTLD_NEXT, "clock_gettime");
+    if (!own) own = OWN(clock_gettime);
     return own(id, t);
 }
-int pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*f)(void *), void *p) {
-    static int (*own)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
-    if (timed) return EAGAIN;
-    if (!own) own = (int (*)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *))dlsym(RTLD_NEXT, "pthread_create");
-    return own(t, a, f, p);
+static void *in_turn(void *p) {
+    me = (int)(intptr_t)p;
+    sem_wait(&threads[me].go);
+    threads[me].f(threads[me].p);
+    threads[me].over = 1;
+    sem_post(&threads[me].back);
+    return NULL;
 }
-static int later(pthread_t *t, void *(*f)(void *), void *p, const char *name) {
-    *t = 0;
-    if (timed && !strcmp(name, "saver_main")) return EAGAIN;
-    if (strcmp(name, "saver_main")) { threads[nthreads].active = 0; threads[nthreads].f = f; threads[nthreads++].p = p; }
-    return 0;
+static void *saves_only(void *p) {
+    void *(*f)(void *) = ((void **)p)[0], *of = ((void **)p)[1];
+    free(p);
+    me = -2;
+    return f(of);
+}
+int pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*f)(void *), void *p) {
+    if (unbound) return OWN(pthread_create)(t, a, f, p);
+    if (saver) {
+        if (timed) return EAGAIN;
+        void **both = malloc(2 * sizeof *both);
+        both[0] = (void *)f; both[1] = p;
+        return OWN(pthread_create)(t, a, saves_only, both);
+    }
+    int i = nthreads++;
+    threads[i].f = f; threads[i].p = p;
+    sem_init(&threads[i].go, 0, 0); sem_init(&threads[i].back, 0, 0);
+    return OWN(pthread_create)(t, a, in_turn, (void *)(intptr_t)i);
 }
 static int run_threads(void) {
-    jmp_buf *volatile outer = idle;
-    for (volatile int i = 0; i < nthreads; i++) {
-        jmp_buf here;
-        if (threads[i].active || !threads[i].f) continue;
-        threads[i].active = 1; idle = &here;
-        if (!setjmp(here)) { threads[i].f(threads[i].p); threads[i].f = NULL; }   // it is done
-        threads[i].active = 0; idle = outer;
+    if (unbound) { sched_yield(); return 0; }
+    for (int i = 0; i < nthreads; i++) {
+        if (threads[i].active || threads[i].over) continue;
+        threads[i].active = 1;
+        sem_post(&threads[i].go);
+        sem_wait(&threads[i].back);
+        threads[i].active = 0;
     }
     return 0;
 }
-static int waits(pthread_mutex_t *m, const char *what) {
+static void turn_over(void) {   // this thread has nothing to do
+    if (me < 0) { run_threads(); return; }
+    sem_post(&threads[me].back);
+    sem_wait(&threads[me].go);
+}
+static int later(pthread_t *t, void *(*f)(void *), void *p, const char *name) {   // (the old saving thread: never run)
+    if (!strcmp(name, "saver_main")) { *t = 0; return timed ? EAGAIN : 0; }
+    return pthread_create(t, NULL, f, p);
+}
+static int waits(pthread_cond_t *c, pthread_mutex_t *m, const char *what) {
+    if (unbound) return pthread_cond_wait(c, m);
     pthread_mutex_unlock(m);
-    if (idle && strcmp(what, "&g_busy_cv") && strcmp(what, "&g_lib_cv")) longjmp(*idle, 1);   // for work: it begins again when there is some
-    run_threads();
+    if (strcmp(what, "&g_busy_cv") && strcmp(what, "&g_lib_cv")) turn_over();
+    else run_threads();   // for what another one makes
     pthread_mutex_lock(m);
     return 0;
 }
+long syscall(long number, ...) {   // Rust's locks and waits: a wait ends after a turn of the others and looks again
+    long a[6];
+    va_list all;
+    va_start(all, number);
+    for (int i = 0; i < 6; i++) a[i] = va_arg(all, long);
+    va_end(all);
+    int op = (int)a[1] & 0x7f;
+    if (number == SYS_futex && !unbound && me != -2 && (op == 0 || op == 9)) {
+        if (__atomic_load_n((uint32_t *)a[0], __ATOMIC_SEQ_CST) == (uint32_t)a[2]) turn_over();
+        return 0;
+    }
+    return OWN(syscall)(number, a[0], a[1], a[2], a[3], a[4], a[5]);
+}
+int nanosleep(const struct timespec *t, struct timespec *left) { return unbound ? OWN(nanosleep)(t, left) : run_threads(); }
+int clock_nanosleep(clockid_t id, int flags, const struct timespec *t, struct timespec *left) { return unbound ? OWN(clock_nanosleep)(id, flags, t, left) : run_threads(); }
 static void VKAPI_CALL device_properties(VkPhysicalDevice d, VkPhysicalDeviceProperties2 *p) {
     (void)d;
     p->properties = V.props;
@@ -109,6 +153,7 @@ static VkResult answer(uint64_t what, uint64_t *handle) {   // the driver refuse
     return refused ? VK_ERROR_UNKNOWN : VK_SUCCESS;
 }
 static VkResult VKAPI_CALL make_set_layout(VkDevice d, const VkDescriptorSetLayoutCreateInfo *ci, const VkAllocationCallbacks *a, VkDescriptorSetLayout *out) {
+    ALONE;
     (void)d; (void)a;
     uint64_t was = sum;
     sum = 0xcbf29ce484222325;
@@ -125,6 +170,7 @@ static VkResult VKAPI_CALL make_set_layout(VkDevice d, const VkDescriptorSetLayo
     return r;
 }
 static VkResult VKAPI_CALL make_layout(VkDevice d, const VkPipelineLayoutCreateInfo *ci, const VkAllocationCallbacks *a, VkPipelineLayout *out) {
+    ALONE;
     (void)d; (void)a;
     uint64_t was = sum;
     sum = 0xcbf29ce484222325;
@@ -145,6 +191,7 @@ static void VKAPI_CALL drop_layout(VkDevice d, VkPipelineLayout l, const VkAlloc
 typedef struct { uint8_t head[32]; uint32_t n; uint64_t made[4096]; } cache;
 static int cache_grows, cache_refuses;   // how often a cache has grown while it is read; 1 none is made with data, 2 none at all
 static VkResult VKAPI_CALL make_cache(VkDevice d, const VkPipelineCacheCreateInfo *ci, const VkAllocationCallbacks *a, VkPipelineCache *out) {
+    ALONE;
     (void)d; (void)a;
     if (cache_refuses == 2 || (cache_refuses && ci->initialDataSize)) { said("no cache of %zu bytes", ci->initialDataSize); *out = VK_NULL_HANDLE; return VK_ERROR_OUT_OF_DEVICE_MEMORY; }
     cache *c = calloc(1, sizeof *c);
@@ -157,6 +204,7 @@ static VkResult VKAPI_CALL make_cache(VkDevice d, const VkPipelineCacheCreateInf
 }
 static void VKAPI_CALL drop_cache(VkDevice d, VkPipelineCache c, const VkAllocationCallbacks *a) { (void)d; (void)a; said("cache of %u gone", c ? ((cache *)c)->n : 0); free(c); }
 static VkResult VKAPI_CALL cache_data(VkDevice d, VkPipelineCache pc, size_t *n, void *out) {
+    ALONE;
     (void)d;
     const cache *c = (const cache *)pc;
     size_t all = 32 + 8 * (size_t)c->n;
@@ -236,7 +284,8 @@ static void meets(const VkPipelineShaderStageCreateInfo *s, uint32_t n, VkFlags 
             fclose(fopen(met, "w"));
         }
         said("the driver ends the process in module %llu", (unsigned long long)(uintptr_t)s[i].module);
-        printf("%u.%d %lu %016llx\n", at_, run_, events, (unsigned long long)sum);
+        if (unbound) printf("%u.%d ended\n", at_, run_);
+        else printf("%u.%d %lu %016llx\n", at_, run_, events, (unsigned long long)sum);
         fflush(stdout);
         _exit(0);
     }
@@ -263,13 +312,21 @@ static VkResult made(const char *kind, uint64_t what, VkPipelineCache pc, VkFlag
     said("%s pipeline %llu: %016llx flags %#x: %d", kind, (unsigned long long)h, (unsigned long long)what, flags, r);
     return r;
 }
+static void takes_time(uint64_t salt) {   // unbound: a compile lets the other threads run meanwhile
+    struct timespec t = {0, (long)(salt / 16 % 13) * 20000};
+    if (unbound) nanosleep(&t, NULL);
+}
 static VkResult VKAPI_CALL make_graphics(VkDevice d, VkPipelineCache pc, uint32_t n, const VkGraphicsPipelineCreateInfo *ci, const VkAllocationCallbacks *a, VkPipeline *out) {
+    takes_time((uintptr_t)out ^ (uintptr_t)pc);
+    ALONE;
     (void)d; (void)n; (void)a;
     meets(ci->pStages, ci->stageCount, ci->flags);
     if (refused_part(ci)) { *out = VK_NULL_HANDLE; said("graphics part %016llx flags %#x refused", (unsigned long long)graphics_sum(ci), ci->flags); return VK_ERROR_UNKNOWN; }
     return made("graphics", graphics_sum(ci), pc, ci->flags, ci->pNext, out);
 }
 static VkResult VKAPI_CALL make_compute(VkDevice d, VkPipelineCache pc, uint32_t n, const VkComputePipelineCreateInfo *ci, const VkAllocationCallbacks *a, VkPipeline *out) {
+    takes_time((uintptr_t)out ^ (uintptr_t)pc);
+    ALONE;
     (void)d; (void)n; (void)a;
     meets(&ci->stage, 1, ci->flags);
     uint64_t was = sum;

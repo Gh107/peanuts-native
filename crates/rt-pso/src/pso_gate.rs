@@ -77,8 +77,7 @@ pub extern "C" fn pn_pso_gate_cap_default(turnip: bool) -> i32 {
 }
 
 /// Returns `true` when the oldest queued job has waited at least `fair_ns` and `credit >= 0`.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_gate_take_oldest(oldest_wait_ns: u64, fair_ns: u64, credit: i64) -> bool {
+pub fn pn_pso_gate_take_oldest(oldest_wait_ns: u64, fair_ns: u64, credit: i64) -> bool {
     oldest_wait_ns >= fair_ns && credit >= 0
 }
 

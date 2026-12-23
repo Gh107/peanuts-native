@@ -3489,7 +3489,7 @@ int vka_is_ndve_key(uint64_t k) {
 // A compute shader's float storage images bound to textures viewed in an integer format (Ocarina of Time packs RGB9E5 and R11G11B10 texels into integer bits and stores them
 // through R32_UINT texture views, agl_ndsr_vr_light a335c1db6270c355): on the Switch the shader's registers are written as the bound format's integers, bit for bit. The
 // translator types such an image float (its format is not in the shader facts), and a float view of the same size in its place (vka_tex.c class_twin) converts the bits as
-// floats. So the dispatch uses a pipeline whose module has those images retyped to the texture's class (vka_shader_img_module), and their records ask for views of that class.
+// floats. So the dispatch uses a pipeline whose module has those images retyped to the texture's class (rt-vk-backend pipeline/describe.rs), and their records ask for views of that class.
 // From the walk (walk_all, just before); the base pipeline p when nothing is retyped or the module cannot be made. DM_VK_IMG_RETYPE=0: never (the class twin views, as before)
 static VkPipeline img_retype(vka_shader *cs, const vka_layout *lay, VkPipeline p) {
     if (!DRAW_LIVE_BOOL(img_retype, 1)) return p;

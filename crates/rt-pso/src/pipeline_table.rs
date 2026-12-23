@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! Every pipeline a run asked for, by what it is made from. An entry is made by the first who asks for it and stays where
+//! it is for the life of the process; a draw finds it without a lock. Who finds one that is being made waits, goes on
+//! without it, or takes the job over: that is the caller's.
+//!
+//! ```text
+//! Making -> Linked -> Made      its optimized twin takes a linked one's place
+//!        -> Made | Refused      Refused: no pipeline, its draws are skipped
+//!        -> LeftOut             not asked of the driver, which crashed on it before
+//! ```
+
+use crate::grown::Grown;
+use crate::prewarm::record::{DYNAMIC_KEY, KEY, Key};
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::{Condvar, Mutex, PoisonError};
+
+/// What a graphics pipeline is told apart by: its shaders' addresses by stage, its layout, and the state. A key with
+/// dynamic vertex input ends before the vertex input, two thirds of it.
+#[derive(Clone, Copy, Debug)]
+pub struct GraphicsKey {
+    pub shaders: [usize; 8],
+    pub layout: u64,
+    pub state: Key,
+}
+
+impl GraphicsKey {
+    pub fn state_bytes(state: &Key) -> &[u8] {
+        let n = if state.vertex.vin_static != 0 {
+            KEY
+        } else {
+            DYNAMIC_KEY
+        };
+        &state.bytes()[..n]
+    }
+
+    pub fn is(&self, shaders: &[usize; 8], layout: u64, state: &Key) -> bool {
+        self.shaders == *shaders
+            && self.layout == layout
+            && Self::state_bytes(&self.state) == Self::state_bytes(state)
+    }
+}
+
+impl PartialEq for GraphicsKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.is(&other.shaders, other.layout, &other.state)
+    }
+}
+
+impl Eq for GraphicsKey {}
+
+impl Hash for GraphicsKey {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        for s in self.shaders {
+            h.write_usize(s);
+        }
+        h.write_u64(self.layout);
+        h.write(Self::state_bytes(&self.state));
+    }
+}
+
+/// A compute pipeline's: its shader's address, its layout, and the bindings of the images its module has retyped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ComputeKey {
+    pub shader: usize,
+    pub layout: u64,
+    pub retyped: [u64; 5],
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Making,
+    Linked,
+    Made,
+    Refused,
+    LeftOut,
+}
+
+const STATES: [State; 5] = [
+    State::Making,
+    State::Linked,
+    State::Made,
+    State::Refused,
+    State::LeftOut,
+];
+
+#[derive(Debug)]
+pub struct Entry {
+    /// Written before `state`; 0: none.
+    pipeline: AtomicU64,
+    state: AtomicU8,
+    /// The thread making it, 0: one that is not to be raised to its waiter's priority.
+    maker: AtomicU32,
+    /// It was begun ahead of any draw.
+    pub ahead: bool,
+    /// The prewarm record it was made from, until its first use.
+    record: AtomicU64,
+}
+
+static CHANGED: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
+
+impl Entry {
+    /// One that is being made; `ahead`: by thread `maker` from the prewarm's record of that hash.
+    pub fn new(ahead: Option<u64>, maker: u32) -> Self {
+        Self {
+            pipeline: AtomicU64::new(0),
+            state: AtomicU8::new(State::Making as u8),
+            maker: AtomicU32::new(maker),
+            ahead: ahead.is_some(),
+            record: AtomicU64::new(ahead.unwrap_or(0)),
+        }
+    }
+
+    pub fn state(&self) -> State {
+        STATES[usize::from(self.state.load(Acquire))]
+    }
+
+    /// The pipeline, as it is now; 0: none yet, or none.
+    pub fn now(&self) -> (State, u64) {
+        let state = self.state();
+        (state, self.pipeline.load(Acquire))
+    }
+
+    pub fn making(&self) -> bool {
+        self.state() == State::Making
+    }
+
+    /// It is done: whoever waits for it goes on.
+    pub fn publish(&self, state: State, pipeline: u64) {
+        let _held = CHANGED.0.lock().unwrap_or_else(PoisonError::into_inner);
+        self.pipeline.store(pipeline, Release);
+        self.state.store(state as u8, Release);
+        CHANGED.1.notify_all();
+    }
+
+    /// Returns when it is done.
+    pub fn wait(&self) {
+        let held = CHANGED.0.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(CHANGED.1.wait_while(held, |()| self.making()));
+    }
+
+    pub fn taken_by(&self, thread: u32) {
+        self.maker.store(thread, Relaxed);
+    }
+
+    pub fn maker(&self) -> u32 {
+        self.maker.load(Relaxed)
+    }
+
+    /// The record it was made ahead from, once; 0: none, or it was used before.
+    pub fn first_use(&self) -> u64 {
+        match self.record.load(Relaxed) {
+            0 => 0,
+            _ => self.record.swap(0, Relaxed),
+        }
+    }
+}
+
+/// The entry of `key`, and whether this call made it: the caller then has to publish it.
+pub fn entry<K: Hash + Eq>(
+    table: &Grown<K, Entry>,
+    key: K,
+    new: impl FnOnce() -> Entry,
+) -> (&'static Entry, bool) {
+    if let Some(e) = table.get(&key) {
+        return (e, false);
+    }
+    let mut mine = false;
+    let e = table.get_or(key, |_| {
+        mine = true;
+        new()
+    });
+    (e, mine)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    fn key(change: impl Fn(&mut Key)) -> GraphicsKey {
+        let mut state = Key::of(&[]);
+        change(&mut state);
+        GraphicsKey {
+            shaders: [1, 2, 0, 0, 0, 0, 0, 0],
+            layout: 5,
+            state,
+        }
+    }
+
+    #[test]
+    fn the_vertex_input_counts_only_where_it_is_part_of_the_pipeline() {
+        let of = |fixed: u32, stride: u32| {
+            key(|k| (k.vertex.vin_static, k.vertex.vb[3].stride) = (fixed, stride))
+        };
+        assert_eq!(of(0, 4), of(0, 8));
+        assert_ne!(of(1, 4), of(1, 8));
+        assert_ne!(of(0, 4), of(1, 4));
+        assert_ne!(key(|_| ()), key(|k| k.state.patch_cp = 3));
+        assert_ne!(
+            key(|_| ()),
+            GraphicsKey {
+                layout: 6,
+                ..key(|_| ())
+            }
+        );
+    }
+
+    #[test]
+    fn one_thread_makes_a_pipeline_and_the_others_wait_for_it() {
+        let table = Grown::new(4);
+        let made = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for me in 1..=8 {
+                let (table, made) = (&table, &made);
+                s.spawn(move || {
+                    for layout in 0..50 {
+                        let k = GraphicsKey {
+                            layout,
+                            ..key(|_| ())
+                        };
+                        let (e, mine) = entry(table, k, || Entry::new(None, me));
+                        if mine {
+                            made.fetch_add(1, SeqCst);
+                            std::thread::yield_now();
+                            e.publish(State::Linked, layout + 100);
+                        } else {
+                            e.wait();
+                        }
+                        assert_eq!(e.now().1, layout + 100);
+                    }
+                });
+            }
+        });
+        assert_eq!(made.into_inner(), 50);
+        let e = Entry::new(Some(9), 1);
+        assert!(e.making() && e.ahead);
+        assert_eq!([e.first_use(), e.first_use()], [9, 0]);
+        e.publish(State::LeftOut, 0);
+        assert_eq!(e.now(), (State::LeftOut, 0));
+    }
+}

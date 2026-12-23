@@ -130,17 +130,6 @@ pub extern "C" fn pn_pso_prewarm_should_stop(
     prewarm_should_stop(avail_mb, total_ram_mb, min_avail_mb)
 }
 
-/// C ABI of [`cs_lane_wait_us`].
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_cs_lane_wait_us(
-    mem_mb: u32,
-    avail_mb: u64,
-    active_workers: u32,
-    waited_ms: u64,
-) -> u32 {
-    cs_lane_wait_us(mem_mb, avail_mb, active_workers, waited_ms)
-}
-
 /// Each worker range starts with the pipelines used in previous runs, the last run's first.
 #[repr(C)]
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -480,24 +469,24 @@ mod tests {
 
     #[test]
     fn cs_lane_wait_prevents_idle_starvation_while_gating_concurrency() {
-        assert_eq!(pn_pso_cs_lane_wait_us(0, 128, 2, 0), 0);
-        assert_eq!(pn_pso_cs_lane_wait_us(1024, 0, 2, 0), 0);
-        assert_eq!(pn_pso_cs_lane_wait_us(1024, 1024, 1, 0), 0);
-        assert_eq!(pn_pso_cs_lane_wait_us(1024, 1536, 3, 0), 0);
+        assert_eq!(cs_lane_wait_us(0, 128, 2, 0), 0);
+        assert_eq!(cs_lane_wait_us(1024, 0, 2, 0), 0);
+        assert_eq!(cs_lane_wait_us(1024, 1024, 1, 0), 0);
+        assert_eq!(cs_lane_wait_us(1024, 1536, 3, 0), 0);
 
         // Active worker below threshold always backs off regardless of wait time.
-        assert_eq!(pn_pso_cs_lane_wait_us(1024, 816, 1, 0), 100_000);
-        assert_eq!(pn_pso_cs_lane_wait_us(1024, 816, 2, 10_000), 100_000);
-        assert_eq!(pn_pso_cs_lane_wait_us(1024, 200, 1, 10_000), 100_000);
+        assert_eq!(cs_lane_wait_us(1024, 816, 1, 0), 100_000);
+        assert_eq!(cs_lane_wait_us(1024, 816, 2, 10_000), 100_000);
+        assert_eq!(cs_lane_wait_us(1024, 200, 1, 10_000), 100_000);
 
         // Idle lane at >= 256 MiB releases one worker after 500 ms.
-        assert_eq!(pn_pso_cs_lane_wait_us(1024, 816, 0, 0), 100_000);
-        assert_eq!(pn_pso_cs_lane_wait_us(1024, 816, 0, 499), 100_000);
-        assert_eq!(pn_pso_cs_lane_wait_us(1024, 816, 0, 500), 0);
+        assert_eq!(cs_lane_wait_us(1024, 816, 0, 0), 100_000);
+        assert_eq!(cs_lane_wait_us(1024, 816, 0, 499), 100_000);
+        assert_eq!(cs_lane_wait_us(1024, 816, 0, 500), 0);
 
         // Idle lane below 256 MiB waits up to 2000 ms before releasing one worker.
-        assert_eq!(pn_pso_cs_lane_wait_us(1024, 200, 0, 0), 100_000);
-        assert_eq!(pn_pso_cs_lane_wait_us(1024, 200, 0, 1999), 100_000);
-        assert_eq!(pn_pso_cs_lane_wait_us(1024, 200, 0, 2000), 0);
+        assert_eq!(cs_lane_wait_us(1024, 200, 0, 0), 100_000);
+        assert_eq!(cs_lane_wait_us(1024, 200, 0, 1999), 100_000);
+        assert_eq!(cs_lane_wait_us(1024, 200, 0, 2000), 0);
     }
 }

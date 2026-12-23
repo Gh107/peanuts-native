@@ -60,13 +60,17 @@ def small() -> list[tuple[str, list[int]]]:
                                    (61, 5, 15, 12), (61, 25, 30, 20), (100, 24, 31, 30), (95, 22, 32, 31, 28, 2, 27), (253,), (56,))
     patches = lambda model, mode, at: spirv(20, (17, 1), (17, 3), (14, 0, 1), (15, model, 1, MAIN, 0), (16, 1, *mode), (71, 12, 2), (72, 12, 0, 35, 0), (71, 15, 34, 0), (71, 15, 33, at), (19, 2),
                                             (33, 3, 2), (22, 4, 32), (23, 5, 4, 4), (30, 12, 5), (32, 13, 2, 12), (59, 13, 15, 2), (54, 2, 1, 0, 3), (248, 7), (253,), (56,))
+    # A compute shader that reads and writes a float image of unknown format, which a retype changes
+    floats = lambda at: spirv(40, (17, 1), (17, 55), (17, 56), (14, 0, 1), (15, 5, 1, MAIN, 0), (16, 1, 17, 8, 8, 1), (71, 20, 34, 0), (71, 20, 33, at), (19, 2), (33, 3, 2), (21, 4, 32, 0), (23, 5, 4, 2), (22, 6, 32),
+                              (23, 7, 6, 4), (25, 8, 6, 1, 0, 0, 0, 2, 0), (32, 9, 0, 8), (43, 4, 10, 0), (44, 5, 11, 10, 10), (59, 9, 20, 0), (54, 2, 1, 0, 3), (248, 12), (61, 8, 13, 20),
+                              (98, 7, 14, 13, 11), (99, 13, 11, 14), (253,), (56,))
     outputs = lambda index: spirv(40, (17, 1), (14, 0, 1), (15, 4, 1, MAIN, 0, 20, 21), (71, 20, 30, 0), (71, 21, 30, 1), *index, (19, 2), (33, 3, 2), (22, 4, 32), (23, 5, 4, 4), (32, 6, 3, 5),
                                   (59, 6, 20, 3), (59, 6, 21, 3), (54, 2, 1, 0, 3), (248, 7), (253,), (56,))
     kill = spirv(40, (17, 1), (14, 0, 1), (15, 4, 1, MAIN, 0, 20), (71, 20, 30, 0), (19, 2), (33, 3, 2), (22, 4, 32), (43, 4, 8, 0), (32, 6, 3, 4), (59, 6, 20, 3), (54, 2, 1, 0, 3),
                  (248, 7), (252,), (248, 9), (207, 4, 10, 8), (62, 20, 10), (253,), (56,))
     return [('GS_WRITES', writes(())), ('GS_WRITES_TWICE', writes(((16, 1, 0, 2),))), ('CS_TEXEL_ATOMICS', texels), ('MESH_LANE_CONSTANTS', lanes), ('FS_DUAL', outputs(())),
             ('FS_DUAL_INDEXED', outputs(((71, 21, 32, 1),))), ('FS_EARLY_KILL', kill),
-            *((f'MESH_LANES_DRAWN_{n}', drawn_lanes(n)) for n in range(6)), *((f'TCS_{n}', patches(1, (26, 3 + n), 64 + n)) for n in range(2)),
+            *((f'MESH_LANES_DRAWN_{n}', drawn_lanes(n)) for n in range(6)), *((f'CS_FLOAT_IMAGE_{n}', floats(n)) for n in range(4)), *((f'TCS_{n}', patches(1, (26, 3 + n), 64 + n)) for n in range(2)),
             *((f'TES_{n}', patches(2, (22 + 2 * n,), 128 + n)) for n in range(2))]
 
 

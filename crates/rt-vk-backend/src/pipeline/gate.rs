@@ -10,6 +10,8 @@
 use super::cache::pn_vkb_cache_path;
 use super::compile::pn_compile_lock_slots;
 use super::driver::log;
+use super::make::host;
+use super::workers::waiting_draws;
 use rt_pso::builds;
 use rt_pso::compile_guard::say;
 use rt_pso::heavy::{pn_heavy_add, pn_heavy_load};
@@ -38,11 +40,10 @@ pub struct PnVkbGateNow {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PnVkbGateHost {
-    pub look: unsafe extern "C" fn(now: *mut PnVkbGateNow),
+    pub look: Option<unsafe extern "C" fn(now: *mut PnVkbGateNow)>,
     /// Returns when background work may go on; `ahead`: of work done ahead of the frames.
-    pub pause: unsafe extern "C" fn(ahead: bool),
-    /// Pipelines draws wait for, and whether the start waits for the prewarm (two `_Atomic int`).
-    pub waiting: *const c_int,
+    pub pause: Option<unsafe extern "C" fn(ahead: bool)>,
+    /// Whether the start waits for the prewarm (an `_Atomic int`).
     pub starting: *const c_int,
 }
 
@@ -181,31 +182,29 @@ impl Gate {
 }
 
 /// Lets a background compile through: `frame` one a draw waits for, `long` one whose shader is known to take long. The
-/// token for [`pn_vkb_gate_leave`]; -2: `abort` (null, or an `_Atomic int`) was set meanwhile.
+/// token for [`pn_vkb_gate_leave`]; -1: before there is a device; -2: `abort` (null, or an `_Atomic int`) was set
+/// meanwhile.
 ///
 /// # Safety
-/// `host` is as [`PnVkbGateHost`] says, `abort` null or an `_Atomic int`.
+/// `abort` is null or an `_Atomic int`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_gate_enter(
-    host: *const PnVkbGateHost,
-    frame: bool,
-    long: bool,
-    abort: *const c_int,
-) -> c_int {
+pub unsafe extern "C" fn pn_vkb_gate_enter(frame: bool, long: bool, abort: *const c_int) -> c_int {
+    let Some(host) = host() else { return -1 };
+    let of = host.c.gate;
     // SAFETY: per contract, here and below.
-    let host = unsafe { *host };
-    let held = || unsafe { count(host.waiting) > 0 && count(host.starting) == 0 };
+    let held = || unsafe { waiting_draws() > 0 && count(of.starting) == 0 };
     let aborted = || unsafe { !abort.is_null() && count(abort) != 0 };
     let pause = |ahead| {
         if abort.is_null() {
-            // SAFETY: as above.
-            unsafe { (host.pause)(ahead) };
+            host.pause(ahead);
         }
     };
     let look = || {
         let mut now = PnVkbGateNow::default();
-        // SAFETY: as above.
-        unsafe { (host.look)(&mut now) };
+        if let Some(f) = of.look {
+            // SAFETY: as above.
+            unsafe { f(&mut now) };
+        }
         now
     };
     for _ in 0..100 {
@@ -232,23 +231,17 @@ pub extern "C" fn pn_vkb_gate_leave(token: c_int) {
 /// Waits while the pipeline of shader `key` must not be made beside one that is ([`builds::hold`]); the time waited, ns.
 /// Any long build holds only a thread without a slot (`token` below 0): the slots follow the memory already, and else each
 /// of them waited for any compile of a second, which most of a whole scene's on Turnip take.
-///
-/// # Safety
-/// As [`pn_vkb_gate_enter`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_gate_hold(
-    host: *const PnVkbGateHost,
-    token: c_int,
-    key: u64,
-) -> u64 {
+pub extern "C" fn pn_vkb_gate_hold(token: c_int, key: u64) -> u64 {
     if !builds::hold(key, token < 0) {
         return 0;
     }
     let since = Instant::now();
     while builds::hold(key, token < 0) {
         std::thread::sleep(Duration::from_millis(50));
-        // SAFETY: per contract.
-        unsafe { ((*host).pause)(false) };
+        if let Some(host) = host() {
+            host.pause(false);
+        }
     }
     since.elapsed().as_nanos() as u64
 }
@@ -257,8 +250,7 @@ pub unsafe extern "C" fn pn_vkb_gate_hold(
 ///
 /// # Safety
 /// All three are writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_gate_waits(slots: *mut c_int, frame: *mut u64, ahead: *mut u64) {
+pub unsafe fn pn_vkb_gate_waits(slots: *mut c_int, frame: *mut u64, ahead: *mut u64) {
     // SAFETY: per contract.
     unsafe {
         *slots = GATE.slots.load(Relaxed);

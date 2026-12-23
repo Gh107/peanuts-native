@@ -60,7 +60,9 @@ static int32_t pn_pso_prewarm_prefetch_mode_for_ram(int32_t mode, bool set, uint
 }
 static void pc_open(void) {}
 static int vka_depth_zero(void) { return 1; }
-static int gate_enter(int frame, uint64_t key) { (void)frame; (void)key; return 0; }
+static int pn_vkb_gate_enter(bool frame, bool longer, const int *stop) { (void)frame; (void)longer; (void)stop; return 0; }
+static int pn_vkb_missing(void) { return atomic_load(&g_as_depth); }
+static uint64_t pn_vkb_twins(void) { return atomic_load(&g_opt_waiting); }
 static void pn_vkb_gate_leave(int tok) { (void)tok; }
 static void VLOG(const char *fmt, ...) { (void)fmt; }
 static uint64_t now_ns(void) {

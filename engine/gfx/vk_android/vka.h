@@ -585,8 +585,6 @@ vka_shader *vka_shader_remap(vka_shader *s, uint64_t map);   // a pixel shader w
 void vka_shader_open(int has_int64);          // vka_dev.c, before any module is made: what the modules depend on, and the module functions over the table's
 void vka_shader_free(vka_shader *s);          // a shader another thread made meanwhile
 int vka_is_ndve_key(uint64_t key);   // vka_draw.c   // the profile's centroid_input location of this pixel shader, -1 for none
-VkShaderModule vka_shader_cs_module(vka_shader *s);  // a compute shader's module: its DMSH_VK_MOD_SHUFFLE_LDS one where the device takes it (rt-pso module/subgroups.rs) and the shader does not run as one-invocation subgroups, else the base
-VkShaderModule vka_shader_img_module(vka_shader *s, uint64_t umask, uint64_t smask, uint64_t fmask, uint64_t h4mask, uint64_t h2mask);   // a compute module with the float storage images at bindings umask / smask as uint / int (vka_spv_img_retype); VK_NULL_HANDLE = cannot   // fmask / h4mask / h2mask (vka_spv_img_floatize)
 #define VKA_GS_CLAIM_BINDING (DMSH_VK_STAGE_GS * DMSH_VK_STAGE_BINDINGS + DMSH_VK_STAGE_BINDINGS - 1)   // set 0: the claim words of such a shader (the stage's last binding)
 VkShaderModule vka_shader_fout_module(vka_shader *s, uint32_t umask, uint32_t smask);
 typedef struct { int variant; uint32_t vin_u, vin_s, fout_u, fout_s; int frz; uint64_t tex_u, tex_s; } vka_texmod_key;   // variant: DMSH_VK_MOD_*; frz: -1 or the folded GL depth
@@ -607,7 +605,7 @@ VkPipeline vka_cs_pipeline(vka_shader *cs, const vka_layout *lay);
 int vka_pso_last_pending(void);   // the frame path's last lookup returned no pipeline because a background thread is to make it (DM_VK_PSO_ASYNC), not a refusal
 int vka_pso_waiting(void);        // pipelines the asynchronous threads have queued or are making
 VkPipeline vka_cs_pipeline_frame(vka_shader *cs, const vka_layout *lay);   // a dispatch's: VK_NULL_HANDLE while the asynchronous threads make it (DM_VK_CS_ASYNC), the dispatch then skipped
-VkPipeline vka_cs_pipeline_img(vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask, uint64_t fmask, uint64_t h4mask, uint64_t h2mask);   // with vka_shader_img_module's module; VK_NULL_HANDLE = none (then the base one)   // fmask / h4mask / h2mask (vka_spv_img_floatize)
+VkPipeline vka_cs_pipeline_img(vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask, uint64_t fmask, uint64_t h4mask, uint64_t h2mask);   // with that module (rt-vk-backend pipeline/describe.rs); VK_NULL_HANDLE = none (then the base one)   // fmask / h4mask / h2mask (vka_spv_img_floatize)
 void vka_pso_save(int force);         // the VkPipelineCache and the prewarm list to the app's files (DM_TEMP): due DM_VK_PCACHE_SAVE_S after the last save, on the saver thread; force 1 = now, on the caller's; 2 = after a slow pipeline (due 3 s after the last save)
 void vka_pso_waits(uint64_t *save_ns, uint64_t *pw_wait_ns);   // cumulative: time saving the cache (saver thread), the frame path's waits for a prewarm thread making the same pipeline
 VkPipelineCache vka_pso_cache(void);

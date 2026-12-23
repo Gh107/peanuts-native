@@ -250,14 +250,12 @@ pub unsafe extern "C" fn pn_compile_lock_install(
 }
 
 /// `DM_VK_PSO_SLOTS` as the player set it, below 0 unset (`vka_pso.c` `gate_cap`, live).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_compile_lock_slots(set: c_int) {
+pub fn pn_compile_lock_slots(set: c_int) {
     PARALLEL.store(set >= 2, Ordering::Relaxed);
 }
 
 /// Whether a compile would have to wait for another now.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_compile_busy() -> bool {
+pub fn pn_compile_busy() -> bool {
     busy()
 }
 

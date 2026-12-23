@@ -46,7 +46,8 @@ def shaders(tree: Path, tmp: Path) -> str:
     return ''.join(f'#include "{p}"\n' for p in (HERE / 'stubs.c', tmp / 'vk/vka_shader.c', HERE / 'inputs.c'))
 
 
-def run(tree: Path, lib: Path, tmp: Path, trace: int | None, new: bool = False, sources=shaders, configurations: int = CONFIGURATIONS) -> str:
+def run(tree: Path, lib: Path, tmp: Path, trace: int | None, new: bool = False, sources=shaders, configurations: int = CONFIGURATIONS,
+        first: int = 0) -> str:
     shutil.copy(tree / 'engine/peanuts/profile/game_profile_generic.h', tmp / 'game_profile.h')
     (tmp / 'nvn').mkdir()
     (tmp / 'nvn/dmsh_chain.h').write_text(f'#undef DMSH_CHAIN\n#define DMSH_CHAIN "{CHAIN}"\n')
@@ -75,7 +76,7 @@ def run(tree: Path, lib: Path, tmp: Path, trace: int | None, new: bool = False, 
         return some(trace, trace + 1)
     step = 15
     with ThreadPoolExecutor(min(6, os.cpu_count() or 1)) as pool:
-        return ''.join(pool.map(lambda at: some(at, min(at + step, configurations)), range(0, configurations, step)))
+        return ''.join(pool.map(lambda at: some(at, min(at + step, configurations)), range(first, configurations, step)))
 
 
 def main(text: str = __doc__, here: Path = HERE, **what) -> int:

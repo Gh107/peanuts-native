@@ -564,6 +564,13 @@ pub(super) fn soon(work: fn()) {
     }
 }
 
+/// A slow pipeline was made: saved within seconds.
+pub(super) fn slow_one() {
+    if let Some(c) = CACHE.get() {
+        _ = catch_unwind(AssertUnwindSafe(|| c.ask(2, 0, 0)));
+    }
+}
+
 /// Names the cache's file, once; the files of an earlier generation are removed. "": the cache is not kept.
 ///
 /// # Safety

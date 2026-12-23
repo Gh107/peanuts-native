@@ -17,6 +17,13 @@ static int vka_shader_centroid_loc(uint64_t key) { return pn_module_centroid(key
 static VkShaderModule vka_shader_gs_module(vka_shader *s) { return s->gs_fx > 0 ? kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_CLAIMED, .claim = true}) : VK_NULL_HANDLE; }
 static VkShaderModule vka_shader_spec_module(vka_shader *s, int gl) { return kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_FOLDED, .gl = gl != 0}); }
 static VkShaderModule vka_shader_vin_module(vka_shader *s, uint32_t u, uint32_t i) { return kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_INPUTS, .u = u, .s = i}); }
+static VkShaderModule vka_shader_cs_module(vka_shader *s) {
+    PnModuleShader sh = words_of(s);
+    return (VkShaderModule)pn_vkb_module_compute(&sh, s->modules);
+}
+static VkShaderModule vka_shader_img_module(vka_shader *s, uint64_t u, uint64_t i, uint64_t f, uint64_t h4, uint64_t h2) {
+    return kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_IMAGES, .u = u, .s = i, .f = f, .h4 = h4, .h2 = h2});
+}
 static VkShaderModule vka_shader_gs_link_module(vka_shader *gs, vka_shader *vs, vka_shader *fs, int claim) {
     if (!gs || !vs || !fs) return VK_NULL_HANDLE;
     PnModuleShader g = words_of(gs), v = words_of(vs), f = words_of(fs);

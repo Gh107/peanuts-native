@@ -150,8 +150,7 @@ pub fn is_first_cubemap_draw(serial: u64, level: u32, frame: u64, w: u32, h: u32
 }
 
 /// Returns a static NUL-terminated label describing a `PN_PSO_SYNC_*` miss reason.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_sync_reason_name(why: i32) -> *const std::ffi::c_char {
+pub fn pn_pso_sync_reason_name(why: i32) -> *const std::ffi::c_char {
     match why {
         PN_PSO_SYNC_SMALL => c"a small target".as_ptr(),
         PN_PSO_SYNC_WRITES => c"it writes memory".as_ptr(),

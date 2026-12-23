@@ -11,6 +11,7 @@
 #include <stdarg.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <pthread.h>
 
 static uint64_t sum;
 static unsigned long events;
@@ -21,7 +22,13 @@ static void put(const void *p, size_t n) {
 static void put64(uint64_t v) { put(&v, sizeof v); }
 static int timed;   // compiles take time (rt-vk-backend/tests/c_pipeline)
 static uint64_t saves;   // then a save follows the compile that asked for it, before or after that one's line: those lines as a sum without order
+static int unbound;   // every thread runs as it likes (rt-vk-backend/tests/c_pipeline): events have no order to compare, and the stand-ins are one thread's at a time
+static pthread_mutex_t stand_ins = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
+static void left(int *held) { if (*held) pthread_mutex_unlock(&stand_ins); }
+static int taken(void) { if (unbound) pthread_mutex_lock(&stand_ins); return unbound; }
+#define ALONE __attribute__((cleanup(left))) int held_ = taken(); (void)held_
 static void said(const char *format, ...) {   // an event: its text
+    ALONE;
     char text[2048];
     va_list a;
     va_start(a, format);
@@ -50,6 +57,7 @@ vka_dev V;
 vka_fns vk;
 static uint64_t handles, module_words[4096];   // (by module)
 static VkResult VKAPI_CALL make_module(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
+    ALONE;
     (void)d; (void)a;
     uint64_t was = sum;
     sum = 0xcbf29ce484222325;

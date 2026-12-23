@@ -112,7 +112,7 @@ static void said_files(const char *dir) {
         size_t n = fread(all, 1, sizeof all, f);
         fclose(f);
         // The one wanted difference: a pipeline suspected once, whose parts the driver refused and which was then made whole, stayed a suspect with the old C
-        if (at_ == 537 && run_ > 3 && strstr(names[i], ".skip")) continue;
+        if (at_ == 523 && run_ > 1 && strstr(names[i], ".skip")) continue;   // (which one it is changes with the library: with the old rule in Rust none differs)
         size_t from = strstr(names[i], ".skip") ? 16 : 0;   // (after its stamp, which names the build)
         said("file %s: %zu bytes %016llx", names[i], n, (unsigned long long)of(all + from, n > from ? n - from : 0));
     }
@@ -231,6 +231,8 @@ static void draws(uint32_t at, const char *dir, int asked_) {
         has_cfg = 1;
     }
     opened();
+    char line[4096] = "";
+    vka_pso_cache(); gpb_pso_line(line, sizeof line);   // the cache and the asynchronous threads: a first draw begins them too, but the old C and today's not at the same place in it
     if (at >= 210) {
         watched();
         if (!one_in(4)) vka_pso_prepare_launch();
@@ -253,6 +255,10 @@ static void draws(uint32_t at, const char *dir, int asked_) {
             if (at >= 330) said("dispatched first %llu, pending %d", (unsigned long long)(uintptr_t)vka_cs_pipeline_frame(c, &l), vka_pso_last_pending());
             said("compute %llu", (unsigned long long)(uintptr_t)vka_cs_pipeline(c, &l));
             uint64_t u = some(0x3ff), s = some(0x3ff) & ~u, f = some(0x3ff) & ~u & ~s;
+            if (at >= 450) {   // one or two of the shader's own images, which can be retyped
+                u = s = f = 0;
+                for (unsigned b = 0; b < c->e->bind_count; b++) if (c->b[b].desc == 3 && !one_in(3)) *(uint64_t *[]){&u, &s, &f}[below(3)] |= 1ull << (c->b[b].binding & 63);
+            }
             said("retyped %llu", (unsigned long long)(uintptr_t)vka_cs_pipeline_img(c, &l, u, s, f, f & some(0x3ff), 0));
             said("dispatched %llu, pending %d", (unsigned long long)(uintptr_t)vka_cs_pipeline_frame(c, &l), vka_pso_last_pending());
             continue;
@@ -284,11 +290,23 @@ static void draws(uint32_t at, const char *dir, int asked_) {
         if (at >= 330 && one_in(4)) run_threads();
         if (i == 40) vka_pso_save(1);
     }
+#ifdef NEW
+    if (unbound) {   // every pipeline comes, and every draw then has it or none for good
+        for (int t = 0; pn_vkb_missing() || pn_vkb_twins(); t++) { if (t > 60000) { printf("%u.%u stuck: %d missing, %llu twins\n", at_, run_, pn_vkb_missing(), (unsigned long long)pn_vkb_twins()); return; } struct timespec ms = {0, 1000000}; nanosleep(&ms, NULL); }
+        for (int i = 0; i < n && i < 32; i++) {
+            vka_layout l;
+            if (!vka_layout_of(drawn[i].sh, 0, &l)) continue;
+            VkPipeline p = vka_gfx_pipeline(drawn[i].sh, &l, &drawn[i].k);
+            if (vka_pso_last_pending() || p != vka_gfx_pipeline(drawn[i].sh, &l, &drawn[i].k)) { printf("%u.%u a draw's pipeline never came\n", at_, run_); return; }
+        }
+        printf("%u.%u ended\n", at_, run_);
+        return;
+    }
+#endif
     run_threads();
     vka_pso_save(1);
     said_files(dir);
     if (at >= 210) watched();
-    char line[4096] = "";
     gpb_pso_line(line, sizeof line);
     said("%s", line);
     uint64_t lib, made_;
@@ -312,7 +330,7 @@ int main(int argc, char **argv) {
     }
     str_lib = argv[1];
     snprintf(g_profile.id, sizeof g_profile.id, "%s", "HARNESS");
-    trace = getenv("TRACE") != NULL;
+    trace = getenv("TRACE") != NULL; unbound = getenv("UNBOUND") != NULL;
     for (uint32_t at = (uint32_t)atoi(argv[4]); at < (uint32_t)atoi(argv[5]); at++) {
         char dir[64];
         snprintf(dir, sizeof dir, "files-%u", at);
@@ -325,8 +343,9 @@ int main(int argc, char **argv) {
             fflush(stdout);
             pid_t child = fork();
             if (!child) {
+                if (unbound) alarm(20);   // (a run that hangs)
                 draws(at, dir, at < 120 ? 80 : at < 330 ? 24 : 40);
-                printf("%u.%d %lu %016llx\n", at, run, events, (unsigned long long)sum);
+                if (!unbound) printf("%u.%d %lu %016llx\n", at, run, events, (unsigned long long)sum);
                 fflush(stdout);
                 _exit(0);
             }

@@ -1,0 +1,531 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! The threads that make pipelines while the game runs:
+//!
+//! - `vk-psoasync` (`DM_VK_PSO_ASYNC`, 0-4): what draws and dispatches wait for, in the order of
+//!   [`rt_pso::pipeline_queue`], through the gate before anything made ahead. One whose parts came into the caches while
+//!   it was queued is linked without the gate.
+//! - `vk-cslane` (`DM_VK_CS_LANE`, 0-2): the dispatches', beside the gate, so that a compute and a graphics compile run at
+//!   once. On Turnip the gate has one slot: Age of Calamity's retyped compute variants (1.5-2.4 s each) held it while
+//!   88,553 draws were skipped and one waited 16.6 s in its first battle. Two threads: the longest wait 8.1-8.5 s, one:
+//!   15.4 s. It waits while less than `DM_VK_CS_LANE mem=` MiB are available.
+//! - `vk-psopt`: the optimized twins of the linked pipelines, one after another, while no draw waits.
+
+use super::describe::*;
+use super::driver::{log, red};
+use super::gate::*;
+use super::layouts::PnVkbLayout;
+use super::make::{self, Ask, Host, PnVkbPipelineCounts, STATS};
+use super::table::{self, build, build_dispatch, note_draw, publish};
+use super::threads::{start, stay_back};
+use rt_pso::compile_guard::thread;
+use rt_pso::cs_lane_wait_us;
+use rt_pso::heavy::pn_heavy_has;
+use rt_pso::pipeline_queue::*;
+use rt_pso::pipeline_table::{Entry, State};
+use rt_pso::prewarm::record::Key;
+use std::collections::VecDeque;
+use std::ffi::{c_char, c_int};
+use std::ptr::null;
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread::sleep;
+use std::time::Duration;
+
+/// What a graphics pipeline is made from.
+pub struct Draw {
+    pub shaders: Shaders<'static>,
+    pub layout: PnVkbLayout,
+    pub key: Key,
+}
+
+impl Draw {
+    /// The shader its compile counts as, and whether that or its pixel shader is known to compile long.
+    fn counts_as(&self) -> (u64, bool) {
+        let (pre, fs) = (first(&self.shaders), self.shaders[PIXEL]);
+        let long = |s: Option<&PnVkbPipelineShader>| s.is_some_and(|s| pn_heavy_has(s.key()));
+        (key_of(pre.or(fs)), long(pre) || long(fs))
+    }
+}
+
+/// What a compute pipeline is made from; `retyped`: the bindings of the images its module reads as another type.
+pub struct Dispatch {
+    pub shader: &'static PnVkbPipelineShader,
+    pub layout: PnVkbLayout,
+    pub retyped: [u64; 5],
+}
+
+impl Dispatch {
+    /// # Safety
+    /// `shader` lives as long as the process, `layout` is readable, `retyped` holds five.
+    pub unsafe fn read(
+        shader: *const PnVkbPipelineShader,
+        layout: *const PnVkbLayout,
+        retyped: *const u64,
+    ) -> Self {
+        // SAFETY: per contract.
+        unsafe {
+            Self {
+                shader: &*shader,
+                layout: *layout,
+                retyped: *retyped.cast(),
+            }
+        }
+    }
+
+    pub fn is_retyped(&self) -> bool {
+        self.retyped[..3] != [0; 3]
+    }
+}
+
+enum What {
+    Draw(Box<Draw>),
+    Dispatch(Dispatch),
+}
+
+/// A pipeline draws are skipped for.
+struct Wanted {
+    entry: &'static Entry,
+    what: What,
+}
+
+/// A queue and those who wait for something in it.
+struct Work<Q> {
+    queue: Mutex<Q>,
+    came: Condvar,
+}
+
+impl<Q: Default> Default for Work<Q> {
+    fn default() -> Self {
+        Self {
+            queue: Mutex::default(),
+            came: Condvar::new(),
+        }
+    }
+}
+
+impl<Q> Work<Q> {
+    fn lock(&self) -> MutexGuard<'_, Q> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn put(&self, put: impl FnOnce(&mut Q)) {
+        put(&mut self.lock());
+        self.came.notify_one();
+    }
+
+    fn take<T>(&self, mut take: impl FnMut(&mut Q) -> Option<T>) -> T {
+        let mut queue = self.lock();
+        loop {
+            if let Some(job) = take(&mut queue) {
+                return job;
+            }
+            queue = self
+                .came
+                .wait(queue)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+type Twins = VecDeque<(&'static Entry, Box<Draw>)>;
+
+static MISSING: LazyLock<Work<Queue<Wanted>>> = LazyLock::new(Work::default);
+static LANE: LazyLock<Work<Queue<Wanted>>> = LazyLock::new(Work::default);
+static TWINS: LazyLock<Work<Twins>> = LazyLock::new(Work::default);
+/// Pipelines draws and dispatches are skipped for: queued or being made.
+static WAITING: AtomicI32 = AtomicI32::new(0);
+static TWINS_WAITING: AtomicU64 = AtomicU64::new(0);
+static TWINS_MADE: AtomicU64 = AtomicU64::new(0);
+/// Draws and dispatches skipped for a pipeline that was still being made.
+pub static SKIPPED: AtomicU64 = AtomicU64::new(0);
+/// The frame path's waits for a thread that made the same pipeline, in ns.
+pub static WAITED_NS: AtomicU64 = AtomicU64::new(0);
+
+/// What the threads made, for the log line.
+#[derive(Default)]
+struct Counts {
+    queued: u64,
+    made: u64,
+    /// Linked from parts without the gate.
+    fetched: u64,
+    ns: u64,
+    longest_ns: u64,
+    deepest: i32,
+    /// The draws not skipped, by reason (a small target, memory written, the frame's budget); their time, and of them
+    /// those the cache had after all and those a thread was making already.
+    kept: [u64; 3],
+    kept_ns: u64,
+    kept_cached: u64,
+    kept_waited: u64,
+}
+
+static COUNTS: Mutex<Counts> = Mutex::new(Counts {
+    queued: 0,
+    made: 0,
+    fetched: 0,
+    ns: 0,
+    longest_ns: 0,
+    deepest: 0,
+    kept: [0; 3],
+    kept_ns: 0,
+    kept_cached: 0,
+    kept_waited: 0,
+});
+
+fn counts() -> MutexGuard<'static, Counts> {
+    COUNTS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Adds what is counted here and in the table.
+pub fn count(all: &mut PnVkbPipelineCounts) {
+    all.linked_draws = table::linked_draws();
+    all.skipped = SKIPPED.load(Relaxed);
+    all.kept_ns = counts().kept_ns;
+    all.waited_ns = WAITED_NS.load(Relaxed);
+}
+
+/// A draw was not skipped; whether it is the first of its reason.
+pub fn kept(reason: usize, ns: u64, cached: bool, waited: bool) -> bool {
+    let mut c = counts();
+    c.kept[reason] += 1;
+    c.kept_ns += ns;
+    c.kept_cached += u64::from(cached);
+    c.kept_waited += u64::from(waited);
+    c.kept[reason] == 1
+}
+
+pub fn waiting_draws() -> i32 {
+    WAITING.load(SeqCst)
+}
+
+/// The threads that make what draws wait for, started at the first question; 0: the frame path makes it.
+pub fn threads(host: &'static Host) -> usize {
+    static THREADS: OnceLock<usize> = OnceLock::new();
+    *THREADS.get_or_init(|| {
+        let most = host.cfg().map_or(0, |c| c.pso.pso_async).clamp(0, 4);
+        let n = (0..most)
+            .filter(|_| start(host, c"vk-psoasync", make_missing))
+            .count();
+        if most > 0 {
+            log(&format!(
+                "asynchronous pipelines: {n} of {most} background threads (DM_VK_PSO_ASYNC): a pipeline the cache lacks is made off the frame path and its draws are skipped until then"
+            ));
+        }
+        n
+    })
+}
+
+fn queued(cost: u64, since: u64, entry: &'static Entry, what: What) -> Job<Wanted> {
+    let deep = WAITING.fetch_add(1, SeqCst) + 1;
+    let mut c = counts();
+    c.deepest = c.deepest.max(deep);
+    c.queued += 1;
+    Job {
+        what: Wanted { entry, what },
+        since,
+        cost,
+    }
+}
+
+/// A draw's pipeline, missing since `since`.
+pub fn queue_draw(_: &Host, entry: &'static Entry, d: Box<Draw>, since: u64) {
+    let cost = d.shaders.iter().flatten().map(|s| s.cost()).sum();
+    let job = queued(cost, since, entry, What::Draw(d));
+    MISSING.put(|q| q.push(job));
+}
+
+/// A dispatch's: to the lane, or without one to the draws'.
+pub fn queue_dispatch(host: &'static Host, entry: &'static Entry, d: Dispatch) {
+    let since = host.now();
+    let job = queued(d.shader.cost(), since, entry, What::Dispatch(d));
+    let to = if lane(host) { &LANE } else { &MISSING };
+    to.put(|q| q.push(job));
+}
+
+/// Takes back a draw's pipeline no thread has yet, with the time it is missing since.
+pub fn take_back(entry: &'static Entry) -> Option<(Box<Draw>, u64)> {
+    let mine = |w: &Wanted| std::ptr::eq(w.entry, entry) && matches!(w.what, What::Draw(_));
+    let job = MISSING.lock().take_back(mine)?;
+    WAITING.fetch_sub(1, SeqCst);
+    match job.what.what {
+        What::Draw(d) => Some((d, job.since)),
+        What::Dispatch(_) => None,
+    }
+}
+
+/// One is made, `took` ns of its thread's time, `waited` ns after it was missing.
+fn done(took: u64, waited: u64) {
+    let mut c = counts();
+    c.longest_ns = c.longest_ns.max(waited);
+    c.ns += took;
+    c.made += 1;
+}
+
+fn make_missing(host: &'static Host) {
+    loop {
+        host.pause(false);
+        let (job, oldest) = MISSING.take(|q| {
+            if q.is_empty() {
+                None
+            } else {
+                q.take(host.now())
+            }
+        });
+        let Wanted { entry, what } = job.what;
+        // (a draw that is not skipped may wait for this build and raise this thread)
+        entry.taken_by(thread());
+        let (key, long) = match &what {
+            What::Draw(d) => d.counts_as(),
+            What::Dispatch(d) => (d.shader.key(), pn_heavy_has(d.shader.key())),
+        };
+        let what = match what {
+            What::Draw(d) => {
+                let made = make::graphics(host, Ask::BackgroundTry, d.shaders, &d.layout, &d.key);
+                if made.pipeline != 0 {
+                    let place = " in the background, from its parts";
+                    note_draw(host, &d, job.since, true, place);
+                    publish(host, entry, d, &made);
+                    WAITING.fetch_sub(1, SeqCst);
+                    let mut c = counts();
+                    c.made += 1;
+                    c.fetched += 1;
+                    continue;
+                }
+                What::Draw(d)
+            }
+            dispatch => dispatch,
+        };
+        // SAFETY: nothing to give up for.
+        let token = unsafe { pn_vkb_gate_enter(true, long, null()) };
+        pn_vkb_gate_hold(token, key);
+        let since = host.now();
+        match what {
+            What::Draw(d) => build(host, entry, d, Ask::Background, job.since),
+            What::Dispatch(d) => {
+                let module = d.shader.compute_module(d.retyped);
+                build_dispatch(host, entry, &d, module, Ask::Background);
+            }
+        }
+        WAITING.fetch_sub(1, SeqCst);
+        pn_vkb_gate_leave(token);
+        stay_back();
+        let now = host.now();
+        let (took, waited) = (now - since, now - job.since);
+        MISSING.lock().made(oldest, took, waited);
+        done(took, waited);
+    }
+}
+
+/// Whether dispatches have threads of their own, started at the first one.
+fn lane(host: &'static Host) -> bool {
+    static THREADS: OnceLock<usize> = OnceLock::new();
+    let most = host.cfg().map_or(2, |c| c.pso.cs_lane);
+    if most == 0 {
+        return false;
+    }
+    let up = *THREADS.get_or_init(|| {
+        let n = (0..most.min(2))
+            .filter(|_| start(host, c"vk-cslane", make_dispatches))
+            .count();
+        if n == 0 {
+            red("compute lane: no thread; compute pipelines go through the graphics queue");
+        } else {
+            log(&format!(
+                "compute lane: {n} thread{} beside the graphics gate (DM_VK_CS_LANE)",
+                if n > 1 { "s" } else { "" }
+            ));
+        }
+        n
+    });
+    up > 0
+}
+
+fn make_dispatches(host: &'static Host) {
+    static ACTIVE: AtomicU32 = AtomicU32::new(0);
+    let least_mb = host.cfg().map_or(1024, |c| c.pso.cs_lane_mem_mb);
+    loop {
+        host.pause(false);
+        let job = LANE.take(Queue::take_cheapest);
+        let since = host.now();
+        loop {
+            let active = ACTIVE.load(SeqCst);
+            let waited = (host.now() - since) / 1_000_000;
+            match cs_lane_wait_us(least_mb, host.available_mb(), active, waited) {
+                0 => {
+                    let mine = ACTIVE.compare_exchange(active, active + 1, SeqCst, SeqCst);
+                    if mine.is_ok() {
+                        break;
+                    }
+                }
+                us => {
+                    sleep(Duration::from_micros(us.into()));
+                    host.pause(false);
+                }
+            }
+        }
+        job.what.entry.taken_by(thread());
+        let since = host.now();
+        if let What::Dispatch(d) = &job.what.what {
+            let module = d.shader.compute_module(d.retyped);
+            build_dispatch(host, job.what.entry, d, module, Ask::Background);
+        }
+        ACTIVE.fetch_sub(1, SeqCst);
+        stay_back();
+        let now = host.now();
+        done(now - since, now - job.since);
+        WAITING.fetch_sub(1, SeqCst);
+    }
+}
+
+/// The optimized twin of a linked pipeline, which takes its place. `DM_VK_GPL_OPT=0`: the linked ones stay.
+pub fn queue_twin(host: &'static Host, entry: &'static Entry, d: Box<Draw>) {
+    static UP: OnceLock<bool> = OnceLock::new();
+    if host.live().is_some_and(|l| !l.gpl_opt.load(Relaxed)) {
+        return;
+    }
+    let up = *UP.get_or_init(|| {
+        let up = start(host, c"vk-psopt", make_twins);
+        if !up {
+            red("pipeline optimizer thread not started: linked pipelines stay");
+        }
+        up
+    });
+    if up {
+        TWINS_WAITING.fetch_add(1, SeqCst);
+        TWINS.put(|q| q.push_back((entry, d)));
+    }
+}
+
+fn make_twins(host: &'static Host) {
+    loop {
+        host.pause(true);
+        let (entry, d) = TWINS.take(VecDeque::pop_front);
+        let (key, long) = d.counts_as();
+        while waiting_draws() > 0 {
+            sleep(Duration::from_millis(2)); // (Turnip compiles one at a time)
+            host.pause(true);
+        }
+        // SAFETY: nothing to give up for.
+        let token = unsafe { pn_vkb_gate_enter(false, long, null()) };
+        pn_vkb_gate_hold(token, key);
+        let made = make::graphics(host, Ask::Twin, d.shaders, &d.layout, &d.key);
+        pn_vkb_gate_leave(token);
+        if made.pipeline != 0 {
+            entry.publish(State::Made, made.pipeline); // (else the linked one stays)
+            TWINS_MADE.fetch_add(1, Relaxed);
+        }
+        TWINS_WAITING.fetch_sub(1, SeqCst);
+    }
+}
+
+/// Pipelines draws and dispatches are skipped for now.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_missing() -> c_int {
+    waiting_draws()
+}
+
+/// Linked pipelines whose optimized twin is still to be made.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_twins() -> u64 {
+    TWINS_WAITING.load(SeqCst)
+}
+
+/// What a compile of this shader is predicted to cost.
+///
+/// # Safety
+/// `shader` is one that lives as long as the process.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_shader_cost(shader: *const PnVkbPipelineShader) -> u64 {
+    // SAFETY: per contract.
+    unsafe { (*shader).cost() }
+}
+
+/// Writes `line` into `n` bytes at `out`, cut and terminated.
+///
+/// # Safety
+/// `out` has `n` writable bytes.
+unsafe fn put(line: &str, out: *mut c_char, n: usize) {
+    if n == 0 {
+        return;
+    }
+    let k = line.len().min(n - 1);
+    // SAFETY: per contract.
+    unsafe {
+        std::ptr::copy_nonoverlapping(line.as_ptr(), out.cast::<u8>(), k);
+        *out.add(k) = 0;
+    }
+}
+
+/// The parts, links and twins as text.
+///
+/// # Safety
+/// `out` has `n` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_parts_line(out: *mut c_char, n: usize) {
+    let c = *STATS.lock();
+    let [input, vertex, pixel, output, both] = c.parts;
+    let ms = |ns: u64| ns as f64 / 1e6;
+    let line = format!(
+        "libraries {input} vertex input / {vertex} pre-rasterization / {pixel} fragment shader / {output} fragment output / {both} combined, {:.0} ms; {} linked ({:.1} ms), {} optimized in the background, {} waiting; cache-only tries {} hit / {} missed ({:.0} ms in the misses){}",
+        ms(c.parts_ns),
+        c.linked,
+        ms(c.link_ns),
+        TWINS_MADE.load(Relaxed),
+        TWINS_WAITING.load(SeqCst),
+        c.cache_hits,
+        c.cache_misses,
+        ms(c.cache_miss_ns),
+        if make::pn_vkb_parts_off() {
+            "; OFF for this run (pre-rasterization refused)"
+        } else {
+            ""
+        }
+    );
+    // SAFETY: per contract.
+    unsafe { put(&line, out, n) };
+}
+
+/// The background threads as text, "" without any.
+///
+/// # Safety
+/// `out` has `n` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_async_line(out: *mut c_char, n: usize) {
+    let mut line = String::new();
+    if make::host().is_some_and(|h| threads(h) > 0) {
+        let (cheap, old) = {
+            let q = MISSING.lock();
+            (q.cheapest, q.oldest)
+        };
+        let (mut slots, mut held) = (0, [0; 2]);
+        let [frame, ahead] = &mut held;
+        // SAFETY: three numbers to write.
+        unsafe { pn_vkb_gate_waits(&mut slots, frame, ahead) };
+        let ms = |ns: u64| ns as f64 / 1e6;
+        let c = counts();
+        let [small, writes, budget] = c.kept;
+        // (what was not skipped comes after the skipped, so that a cut line still has it)
+        line = format!(
+            "asynchronous: {} queued, {} made ({} of them linked from parts without the gate; {:.0} ms in all, longest wait from the miss {:.0} ms), deepest queue {}, draws skipped waiting {}, not skipped {small} pipelines of small targets + {writes} writing memory + {budget} within the frame's budget ({:.0} ms of frame time, {} were in the cache, {} waited for a background thread); background compiles {slots} at once (by memory, DM_VK_PSO_SLOTS), their gate held the frame's {:.0} ms and the speculative ones {:.0} ms; taken least cost first, the oldest in turn: {} cheapest (mean wait {:.0} ms), {} oldest (mean wait {:.0} ms)",
+            c.queued,
+            c.made,
+            c.fetched,
+            ms(c.ns),
+            ms(c.longest_ns),
+            c.deepest,
+            SKIPPED.load(Relaxed),
+            ms(c.kept_ns),
+            c.kept_cached,
+            c.kept_waited,
+            ms(held[0]),
+            ms(held[1]),
+            cheap.count,
+            cheap.mean_ms(),
+            old.count,
+            old.mean_ms(),
+        );
+    }
+    // SAFETY: per contract.
+    unsafe { put(&line, out, n) };
+}

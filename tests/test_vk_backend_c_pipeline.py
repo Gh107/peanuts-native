@@ -18,6 +18,11 @@ class CPipeline(unittest.TestCase):
         r = subprocess.run([sys.executable, str(generate), '--new', str(host_hal_lib())], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-4000:])
 
+    def test_no_pipeline_is_left_with_every_thread_at_once(self):
+        generate = ROOT / 'crates/rt-vk-backend/tests/c_pipeline/generate.py'
+        r = subprocess.run([sys.executable, str(generate), '--at-once', str(host_hal_lib())], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-4000:])
+
 
 if __name__ == '__main__':
     unittest.main()

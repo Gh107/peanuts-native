@@ -121,10 +121,12 @@ class OffMeansOff(unittest.TestCase):
 
     def test_no_cost_on_the_frame_path(self):
         # the lookups test one field of an entry they hold already; the record's hash is made by the prewarm thread, never by a draw
-        g = body(self.s, 'static gval *gfx_obtain(const gkey_full *fk')
-        self.assertIn('if (!prewarm && g->swh) sw_used(g);', g)
-        c = body(self.s, 'static VkPipeline cs_obtain(vka_shader *cs')
-        self.assertIn('if (!prewarm && g->swh) sw_used(g);', c)
+        entry = body(read(REPO / 'crates/rt-pso/src/pipeline_table.rs'), 'pub fn first_use(&self)')
+        self.assertIn('match self.record.load(Relaxed) {\n            0 => 0,', entry)
+        table = read(REPO / 'crates/rt-vk-backend/src/pipeline/table.rs')
+        self.assertIn('prewarm::used(e.first_use());', body(table, 'fn draw('))
+        self.assertIn('prewarm::used(e.first_use());', body(table, 'fn dispatch('))
+        self.assertNotIn('Record', table)
 
     def test_the_switch_has_its_row(self):
         # peanuts-docs/reference/env_switches.tsv: the fork's switch, kept while vka_pso.c reads it (env_switches.py fork_rows); env-only until the Peanuts tab is open
@@ -149,7 +151,8 @@ class OffMeansOff(unittest.TestCase):
         self.assertIn('atomic_store(&g_pw_counting, 0); atomic_store(&g_sw_wait, 0);', body(self.s, 'static void sw_wait_hot(void)'))
 
     def test_capture_pipelines_only_when_learning(self):
-        self.assertIn('pn_prewarm_made((uint8_t)kind, key, kb, klen, capture ? &l : NULL);', body(self.s, 'static void pw_note('))
+        table = read(REPO / 'crates/rt-vk-backend/src/pipeline/table.rs')
+        self.assertIn('prewarm::made(kind, keys, key, (capture > 0).then_some(&layout));', table)
         start = body(self.s, 'static void pw_start(int wait)')
         self.assertIn('g_sw_tf_n = sw_on() && V.xfb ? known.captures : 0;', start)
         self.assertIn('g_sw_hot_n = g_sw_order.hot_mesh + g_sw_order.hot_other + g_sw_tf_n;', start)   # made first and waited for, as the runs' other pipelines

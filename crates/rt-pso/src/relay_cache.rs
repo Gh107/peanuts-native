@@ -1160,8 +1160,7 @@ pub unsafe fn pn_pso_relay_note(
 ///
 /// # Safety
 /// `st` must be null or point to `n` writable `PnPsoStageInfo`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_stages_pick(
+pub unsafe fn pn_pso_stages_pick(
     st: *mut PnPsoStageInfo,
     n: u32,
     a2c: i32,

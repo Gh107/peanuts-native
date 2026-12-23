@@ -90,10 +90,6 @@ static VkShaderModule kept_module(const vka_shader *s, PnModuleRecipe r) {
     PnModuleShader sh = words_of(s);
     return (VkShaderModule)pn_vkb_module(&sh, s->modules, &r, NULL, NULL);
 }
-VkShaderModule vka_shader_cs_module(vka_shader *s) {
-    PnModuleShader sh = words_of(s);
-    return (VkShaderModule)pn_vkb_module_compute(&sh, s->modules);
-}
 const char *vka_shader_lib_path(void) { return pn_played_path(); }
 unsigned vka_shader_lib_differs(void) {
     const vka_shlib *L = pn_played_game();
@@ -231,12 +227,6 @@ int vka_shader_has_dual(vka_shader *s) {
 // The base pixel module with the float outputs of umask / smask retyped for integer attachments; the base module itself where that is refused
 VkShaderModule vka_shader_fout_module(vka_shader *s, uint32_t umask, uint32_t smask) {
     return kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_OUTPUTS, .u = umask, .s = smask});
-}
-// A compute module with the float storage images at bindings of umask / smask retyped as uint / int images, for integer textures bound there, over the module the pipeline would
-// use (as vka_shader_cs_module). fmask / h4mask / h2mask: integer storage images bound to float textures made float images first. VK_NULL_HANDLE when it cannot be made
-// (logged): the caller keeps the base pipeline, whose bound views read the bits as floats (vka_tex.c class_twin)
-VkShaderModule vka_shader_img_module(vka_shader *s, uint64_t umask, uint64_t smask, uint64_t fmask, uint64_t h4mask, uint64_t h2mask) {
-    return kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_IMAGES, .u = umask, .s = smask, .f = fmask, .h4 = h4mask, .h2 = h2mask});
 }
 void vka_shader_imgfloat_counts(unsigned *made, unsigned *refused) { pn_vkb_modules_floated(made, refused); }
 // A graphics stage's module with its float textures and images at the bindings of tex_u / tex_s (of its binding range) retyped as uint / int (vka_spv_img_retype), for

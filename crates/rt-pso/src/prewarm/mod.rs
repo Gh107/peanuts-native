@@ -24,7 +24,7 @@ use hashes::Hashes;
 use list::{List, Loaded};
 use record::*;
 use std::ffi::{CStr, c_char, c_void};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::catch_unwind;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::*};
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use used::Capture;
@@ -67,7 +67,7 @@ pub struct PnPrewarmRecord {
     pub usable: bool,
     pub len: u32,
     pub shaders: [u64; 5],
-    /// What [`pn_prewarm_used`] is told at the pipeline's first use, 0 with learning off.
+    /// What [`used`] is told at the pipeline's first use, 0 with learning off.
     pub hash: u64,
     /// `len` bytes of the key, or a compute pipeline's masks.
     pub key: *const u8,
@@ -677,44 +677,23 @@ pub unsafe extern "C" fn pn_prewarm_capture(i: u32, out: *mut PnPrewarmCapture) 
     true
 }
 
-/// A pipeline made while the game ran, by its `kind`, shaders and `len` key bytes: into the list unless it is there.
-/// `capture`: it is one of its vertex shader's transform feedback variant with that layout, which the list never takes.
-///
-/// # Safety
-/// `shaders` holds five keys, `key` `len` bytes, `capture` is null or readable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_prewarm_made(
-    kind: u8,
-    shaders: *const u64,
-    key: *const u8,
-    len: u32,
-    capture: *const PnTfLayout,
-) {
-    _ = catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: per contract.
-        let (shaders, key, capture) = unsafe {
-            (
-                *shaders.cast::<[u64; 5]>(),
-                slice(key, len as usize),
-                capture.as_ref(),
-            )
-        };
-        let r = Record {
-            kind,
-            len,
-            shaders,
-            ..Record::default()
-        };
-        match capture {
-            Some(layout) => STATE.made_capture(r, key, *layout),
-            None => STATE.made(r, key),
-        }
-    }));
+/// A pipeline made while the game ran: into the list unless it is there. `capture`: it is one of its vertex shader's
+/// transform feedback variant with that layout, which the list never takes.
+pub fn made(kind: u8, shaders: [u64; 5], key: &[u8], capture: Option<&PnTfLayout>) {
+    let r = Record {
+        kind,
+        len: key.len() as u32,
+        shaders,
+        ..Record::default()
+    };
+    match capture {
+        Some(layout) => STATE.made_capture(r, key, *layout),
+        None => STATE.made(r, key),
+    }
 }
 
 /// The first use of a pipeline made ahead from the record of `hash` ([`PnPrewarmRecord::hash`], or a capture's).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_prewarm_used(hash: u64) {
+pub fn used(hash: u64) {
     if hash != 0 && learning() {
         STATE.use_one(hash, false);
     }
@@ -736,18 +715,14 @@ pub extern "C" fn pn_prewarm_save(keep: u32, library: u64) -> i32 {
 }
 
 /// Says why a pipeline that took `ms` was not made ahead, for the first `most` of them (`DM_VK_PREWARM_WHY`).
-///
-/// # Safety
-/// As [`pn_prewarm_made`]; `path` is terminated.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_prewarm_explain(
+/// `place`: where it was made.
+pub fn explain(
     kind: u8,
-    shaders: *const u64,
-    key: *const u8,
-    len: u32,
+    shaders: &[u64; 5],
+    key: &[u8],
     ms: f64,
     linked: bool,
-    path: *const c_char,
+    place: &str,
     most: i32,
 ) {
     static SAID: AtomicI32 = AtomicI32::new(0);
@@ -757,17 +732,8 @@ pub unsafe extern "C" fn pn_prewarm_explain(
     if SAID.load(Relaxed) >= most || SAID.fetch_add(1, Relaxed) >= most {
         return;
     }
-    _ = catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: per contract.
-        let (shaders, key, path) = unsafe {
-            (
-                &*shaders.cast::<[u64; 5]>(),
-                slice(key, len as usize),
-                text(path),
-            )
-        };
         let linked = if linked { ", linked" } else { "" };
-        let made = format!("pipeline made{path} ({ms:.1} ms{linked}), not in the prewarm list:");
+        let made = format!("pipeline made{place} ({ms:.1} ms{linked}), not in the prewarm list:");
         log(match list::nearest(loaded, kind, shaders, key) {
             None => format!(
                 "{made} no record with these shaders ({} {:016x} fs {:016x}; first met in this run)",
@@ -788,7 +754,6 @@ pub unsafe extern "C" fn pn_prewarm_explain(
                 }
             ),
         });
-    }));
 }
 
 /// The numbers of the Peanuts tab (dev.peanuts.shaders.HostWatch):

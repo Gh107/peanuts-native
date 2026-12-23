@@ -3519,7 +3519,7 @@ int vka_tex_id_tbuf_rec(int id, int want, int storage, uint64_t *addr, uint64_t 
 }
 // PEANUTS end
 // The numeric class of the format texture ID id is viewed in (its texture view's, else its own): 1 uint, 2 sint, 0 float / normalized / depth / none. A compute shader's float
-// storage image bound to an integer one is retyped (vka_draw.c img_masks, vka_shader_img_module) instead of reading it through a float view of the same size (class_twin)
+// storage image bound to an integer one is retyped (vka_draw.c img_masks, rt-vk-backend pipeline/describe.rs) instead of reading it through a float view of the same size (class_twin)
 int vka_tex_id_class(int id) {
     pthread_mutex_lock(&g_tmu);
     int r = 0;

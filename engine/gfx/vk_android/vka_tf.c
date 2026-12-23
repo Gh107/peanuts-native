@@ -140,7 +140,7 @@ uint32_t *vka_tf_words(uint64_t key, const uint32_t *w, size_t nw, size_t *on) {
     if (!o) VRED("transform feedback: module of vertex shader %016llx not made to capture: %s", (unsigned long long)(key ^ VKA_TF_KEY_XOR), err);   // (it was, when the variant was made)
     return o;
 }
-// Smoother next start (vka_pso.c sw_tf_*): whether v is a capture variant, the layout it was made with (pw_note: what the next start needs to make it ahead), and a
+// Smoother next start (vka_pso.c sw_tf_*): whether v is a capture variant, the layout it was made with (rt-vk-backend pipeline/table.rs: what the next start needs to make it ahead), and a
 // variant made ahead on a prewarm thread with the layout an earlier run noted, the same checks as a draw's (NULL: refused, the reason logged for the first few)
 int vka_tf_is_variant(const vka_shader *v) { return v && v->e && v->key == (v->e->key ^ VKA_TF_KEY_XOR); }
 int vka_tf_layout_of(const vka_shader *v, vka_tf_layout *L) {

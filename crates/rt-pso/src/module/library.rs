@@ -4,7 +4,7 @@
 
 use super::host::Decode;
 use crate::shader_library::{View, pn_shlib_decode, pn_shlib_module};
-use std::ffi::{CStr, c_char};
+use std::ffi::{CStr, c_char, c_void};
 
 /// DMSH_VK_STAGE_*
 pub const TCS: u8 = 1;
@@ -169,6 +169,17 @@ impl<'a> Shader<'a> {
     pub fn has(&self, variant: i32) -> bool {
         Self::module(self.lib, self.entry, variant).is_some()
     }
+}
+
+/// The SPIR-V bytes of `entry`'s base module, `None` without a library.
+///
+/// # Safety
+/// `lib` is null or the checked library `entry` is in.
+pub unsafe fn base_size(lib: *const c_void, entry: &Entry) -> Option<u32> {
+    // SAFETY: per contract.
+    let lib = unsafe { lib.cast::<View>().as_ref() }?;
+    let m = Shader::module(lib, entry, BASE)?;
+    Some(u32::from_le_bytes([m[4], m[5], m[6], m[7]]))
 }
 
 /// The words of module record `m` of `lib`, or a kit's replacement of them.

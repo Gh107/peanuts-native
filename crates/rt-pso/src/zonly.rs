@@ -14,15 +14,13 @@ const FIXED_POINT_FORMATS: [u32; 28] = [
 ];
 
 /// Returns `true` when `vk_format` is a supported unsigned normalized or sRGB colour format.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_zonly_fixed(vk_format: u32) -> bool {
+pub fn pn_pso_zonly_fixed(vk_format: u32) -> bool {
     FIXED_POINT_FORMATS.contains(&vk_format)
 }
 
 /// A `VkFormat`'s class for colour outputs: 1 UINT, 2 SINT, 0 the rest (float, normalized, scaled). Each UINT format of
 /// the core list is followed by its SINT twin.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_vk_int_class(vk_format: u32) -> i32 {
+pub fn pn_pso_vk_int_class(vk_format: u32) -> i32 {
     const UINT: [u32; 21] = [
         13, 20, 27, 34, 41, 48, 55, 62, 68, 74, 81, 88, 95, 98, 101, 104, 107, 110, 113, 116, 119,
     ];
@@ -99,7 +97,7 @@ mod tests {
 
     #[test]
     fn integer_formats_by_class() {
-        let class = |f: [u32; 4]| f.map(|f| pn_pso_vk_int_class(f));
+        let class = |f: [u32; 4]| f.map(pn_pso_vk_int_class);
         assert_eq!(class([13, 41, 98, 119]), [1; 4], "UINT");
         assert_eq!(class([14, 42, 99, 120]), [2; 4], "SINT");
         assert_eq!(class([0, 37, 97, 122]), [0; 4]);
