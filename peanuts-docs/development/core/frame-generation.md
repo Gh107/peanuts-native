@@ -176,6 +176,28 @@ The 57 programs used here need 39 operations of shader model 5.0. The translatio
 
 Checked on 2026-12-23 with a player's own DLL on an RTX 3060: every program ran on Direct3D 11 as it is and on Vulkan as the translation, over three sets of random inputs. The programs without `min16float` agree to the last bit or two. The others differ by 1e-4 in the mean, as much as 16-bit rounding makes; against Microsoft's software device, which computes them with 32 bits, those without filtered samples agree to 1e-5 as well. The tests in the repository use programs written there; `PN_LOSSLESS_DLL=<path>` and `SPIRV_VAL=<path>` run them on a player's own copy and through the validator.
 
+## LSFG 4 (`lsfg4.rs`, `crates/rt-vk-backend/src/framegen`)
+
+`DM_FG_BACKEND=lsfg4` picks it; nothing else does. It is one more backend of `vka_framegen.c` (`vka_fg_lsfg4`, a `vka_fg_backend` made in Rust): the copy of the game frame, the submission, the pacing and the present are the ones every backend has, so its frames are paced by `DM_VK_FG_GRID` like the others.
+
+| When | Programs | What |
+|---|---|---|
+| each game frame | `401`, `402` | a pyramid of 3 to 10 smaller pictures, from the flow's size down |
+| each game frame | `416..421` per level | four images of features, kept for two frames |
+| each pair of frames | `427..431` | a mask of what stands still, which remembers the pair before |
+| each pair of frames | `405..410`, `411..415`, `422..426`, `432` per level, coarse to fine, both directions | motion, finer motion on the three finest levels, two weights |
+| each pair of frames | `403` | what the last program needs of the weights |
+| each generated frame | `404` | the picture at its phase |
+
+- **Barriers.** `Plan` knows what each pass reads and writes. Levels of the features, the two directions and the three searches work in images of their own, so that at 720p and 50 % flow 268 passes need 64 barriers, not 268.
+- **The copy the first program makes is left out:** it would write the frame once more in full size. The frame is copied into the image the last program reads, and the first program only covers the flow's size.
+- **Pipelines** do not depend on the size. They are made once, on a thread of their own through the replay's pipeline cache; until they are there no frame is generated and nothing waits.
+- **Nothing for nothing.** Eight game frames without a generated one (the panel has no refresh to spare, a pause), and the features are no longer made either. The next pair starts afresh, one generated frame later.
+- **What it needs:** filtered storage images of RGBA8, RG16F, R16F and R8, `shaderStorageImageWriteWithoutFormat`, 1024 threads in a compute group, 12 KiB of shared memory, 8 storage images. `shaderFloat16` is used where it is there. A device or a DLL without them is named in the status line; no other backend takes its place.
+- **Times.** The GPU's timestamps go into one log line after 64 generated pairs and then now and then: `frame generation: LSFG 4 takes the GPU ... ms for a pair of frames (pyramid, features, motion, merge) and ... ms for each generated frame`.
+
+Measured on 2026-12-23 on an RTX 3060 with a player's own DLL and a made-up scene (a panning ground, two moving shapes, a still bar), 1280x720, 2x: 0.54 ms for the pair and 0.16 ms for the generated frame at 50 % flow. Against the true frames 35.7, 37.8, 38.9 and 39.5 dB at 25, 50, 75 and 100 % flow; showing the old frame again gives 30.1 dB. **Not measured on a phone yet**, and off for that reason.
+
 ## GPU readiness and 1x1 dummy `VkImageView` fallback
 
 In `crates/rt-framegen/src/readiness.rs`, `pn_fg_evaluate_readiness` checks only the capabilities actually required by the compute shaders, decoupling `VK_EXT_robustness2` `nullDescriptor` from device eligibility:

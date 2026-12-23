@@ -8,6 +8,7 @@ The Vulkan output of the replay, part by part as it leaves C. It holds:
 - the draw path's diagnostics (`diag`): what the `DM_VK_*` switches for finding a wrong draw log, what they count, and the state only they use. The replay asks once per submission which are on and calls none of them for a draw, a descriptor or a pass while none is;
 - what the CPU does for a submission until its fence (`effects`), and the frame's tail (`tail`): where the game may go on before the GPU is done. The rules are `rt-scheduler`'s, the ranges `rt-memory`'s;
 - the queue of timeline values the host signals where the GPU's own signals are slow (`tlsig`): the ring in queue order and the check that a timeline's values only grow;
+- LSFG 4 between two game frames (`framegen`): the programs of the player's own `Lossless.dll` as pipelines, the images and descriptors of the plan `rt-framegen` makes, the passes recorded with the barriers it asks for, and their GPU times;
 - the shader modules (`pipeline`): the module functions of the replay's table (`driver.rs`: pool reads reported, early kills made demotes, 64-bit addresses lowered) and each shader's modules, made once per recipe of `rt-pso` (`modules.rs`);
 - the pipeline layouts (`pipeline/layouts.rs`), one per different set 0, found by a draw's shaders without a lock;
 - the driver's pipeline cache (`pipeline/cache.rs`): its file, the stamp beside it, and the saves on a thread of their own;
@@ -17,7 +18,7 @@ The Vulkan output of the replay, part by part as it leaves C. It holds:
 - the pipeline of each draw and dispatch (`pipeline/table.rs`), found without a lock, made on the frame path or, while its draws are skipped, by the background threads (`pipeline/workers.rs`), which also make the linked ones' optimized twins;
 - what is made ahead of the draws: the lists of earlier runs (`pipeline/prewarm.rs`), the library's compute shaders (`pipeline/compute_warm.rs`), and the game's start that waits for some of it (`pipeline/startup.rs`).
 
-Outside `texture` the replay still records every Vulkan command itself.
+Outside `texture` and `framegen` the replay still records every Vulkan command itself.
 
 ## How a draw's facts travel
 

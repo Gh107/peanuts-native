@@ -7,12 +7,15 @@ use core::ffi::{CStr, c_char};
 
 pub const PN_FG_BACKEND_LSFG: i32 = 0;
 pub const PN_FG_BACKEND_ZEROFG: i32 = 1;
-pub const PN_FG_NBACKENDS: usize = 2;
+/// LSFG 4, from the same `Lossless.dll` as LSFG 3.1 (`LSFG`).
+pub const PN_FG_BACKEND_LSFG4: i32 = 2;
+pub const PN_FG_NBACKENDS: usize = 3;
 
 pub const PN_FG_ASK_AUTO: i32 = 0;
 pub const PN_FG_ASK_LSFG: i32 = 1;
 pub const PN_FG_ASK_ZEROFG: i32 = 2;
 pub const PN_FG_ASK_UNKNOWN: i32 = 3;
+pub const PN_FG_ASK_LSFG4: i32 = 4;
 
 pub const PN_FG_ZFG_SLOTS: usize = 2;
 pub const PN_FG_ZFG_GENS: usize = 3;
@@ -22,12 +25,13 @@ pub const PN_FG_ZFG_MAX_CONTEXTS: usize = 8;
 const VK_API_VERSION_1_3: u32 = (1 << 22) | (3 << 12);
 const VK_API_VERSION_1_4: u32 = (1 << 22) | (4 << 12);
 
-/// Parses `DM_FG_BACKEND` bytes (`"auto"`, `"lsfg"`, `"zerofg"`; empty -> auto; else unknown).
+/// Parses `DM_FG_BACKEND` bytes (`"auto"`, `"lsfg"`, `"zerofg"`, `"lsfg4"`; empty -> auto; else unknown).
 pub fn backend_ask_bytes(raw: &[u8]) -> i32 {
     match raw {
         b"" | b"auto" => PN_FG_ASK_AUTO,
         b"lsfg" => PN_FG_ASK_LSFG,
         b"zerofg" => PN_FG_ASK_ZEROFG,
+        b"lsfg4" => PN_FG_ASK_LSFG4,
         _ => PN_FG_ASK_UNKNOWN,
     }
 }
@@ -42,50 +46,40 @@ pub fn backend_ask(env: Option<&str>) -> i32 {
 
 /// Returns the ordered list of backends to try and how many entries are valid.
 ///
-/// An explicit backend request (`lsfg` or `zerofg`) never falls back to another backend.
-/// `auto` and `unknown` try LSFG first, then ZeroFG.
+/// An explicit backend request (`lsfg`, `zerofg` or `lsfg4`) never falls back to another backend.
+/// `auto` and `unknown` try LSFG 3.1 first, then ZeroFG: LSFG 4 runs only for a player who chose it.
 pub fn backend_order(ask: i32, built: &[bool; PN_FG_NBACKENDS]) -> ([i32; PN_FG_NBACKENDS], usize) {
+    let wanted: &[i32] = match ask {
+        PN_FG_ASK_LSFG => &[PN_FG_BACKEND_LSFG],
+        PN_FG_ASK_ZEROFG => &[PN_FG_BACKEND_ZEROFG],
+        PN_FG_ASK_LSFG4 => &[PN_FG_BACKEND_LSFG4],
+        _ => &[PN_FG_BACKEND_LSFG, PN_FG_BACKEND_ZEROFG],
+    };
     let mut order = [0i32; PN_FG_NBACKENDS];
     let mut n = 0usize;
-    if ask == PN_FG_ASK_LSFG {
-        if built[PN_FG_BACKEND_LSFG as usize] {
-            order[n] = PN_FG_BACKEND_LSFG;
-            n += 1;
-        }
-        return (order, n);
-    }
-    if ask == PN_FG_ASK_ZEROFG {
-        if built[PN_FG_BACKEND_ZEROFG as usize] {
-            order[n] = PN_FG_BACKEND_ZEROFG;
-            n += 1;
-        }
-        return (order, n);
-    }
-    if built[PN_FG_BACKEND_LSFG as usize] {
-        order[n] = PN_FG_BACKEND_LSFG;
-        n += 1;
-    }
-    if built[PN_FG_BACKEND_ZEROFG as usize] {
-        order[n] = PN_FG_BACKEND_ZEROFG;
+    for &b in wanted.iter().filter(|&&b| built[b as usize]) {
+        order[n] = b;
         n += 1;
     }
     (order, n)
 }
 
-/// Returns the canonical name for a backend id (`"lsfg"`, `"zerofg"`, or `"none"`).
+/// Returns the canonical name for a backend id (`"lsfg"`, `"zerofg"`, `"lsfg4"`, or `"none"`).
 pub const fn backend_name(backend: i32) -> &'static str {
     match backend {
         PN_FG_BACKEND_LSFG => "lsfg",
         PN_FG_BACKEND_ZEROFG => "zerofg",
+        PN_FG_BACKEND_LSFG4 => "lsfg4",
         _ => "none",
     }
 }
 
-/// Returns the canonical name for a backend request value (`"lsfg"`, `"zerofg"`, or `"auto"`).
+/// Returns the canonical name for a backend request value (`"lsfg"`, `"zerofg"`, `"lsfg4"`, or `"auto"`).
 pub const fn ask_name(ask: i32) -> &'static str {
     match ask {
         PN_FG_ASK_LSFG => "lsfg",
         PN_FG_ASK_ZEROFG => "zerofg",
+        PN_FG_ASK_LSFG4 => "lsfg4",
         _ => "auto",
     }
 }
@@ -142,7 +136,7 @@ pub const fn effective_api(instance_version: u32, device_version: u32) -> u32 {
     }
 }
 
-/// Parses `DM_FG_BACKEND` (`"lsfg"`, `"zerofg"`, or `"auto"`; null/empty -> auto; else unknown).
+/// Parses `DM_FG_BACKEND` (`"lsfg"`, `"zerofg"`, `"lsfg4"`, or `"auto"`; null/empty -> auto; else unknown).
 ///
 /// # Safety
 /// `env` must be null or point to a valid NUL-terminated C string.
@@ -170,7 +164,7 @@ pub unsafe extern "C" fn pn_fg_backend_order(ask: i32, built: *const i32, order:
     }
     // SAFETY: Caller guarantees `built` has `PN_FG_NBACKENDS` readable elements.
     // Copy flags before writing `order` so aliased buffers remain well-defined.
-    let built_flags = unsafe { [*built != 0, *built.add(1) != 0] };
+    let built_flags = unsafe { [*built != 0, *built.add(1) != 0, *built.add(2) != 0] };
     let (out, n) = backend_order(ask, &built_flags);
     for (i, &val) in out.iter().take(n).enumerate() {
         // SAFETY: Caller guarantees `order` has `PN_FG_NBACKENDS` writable elements and `n <= PN_FG_NBACKENDS`.
@@ -179,22 +173,24 @@ pub unsafe extern "C" fn pn_fg_backend_order(ask: i32, built: *const i32, order:
     n as i32
 }
 
-/// Returns the NUL-terminated name for a backend id (`"lsfg"`, `"zerofg"`, or `"none"`).
+/// Returns the NUL-terminated name for a backend id (`"lsfg"`, `"zerofg"`, `"lsfg4"`, or `"none"`).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_fg_backend_name(backend: i32) -> *const c_char {
     match backend {
         PN_FG_BACKEND_LSFG => c"lsfg".as_ptr(),
         PN_FG_BACKEND_ZEROFG => c"zerofg".as_ptr(),
+        PN_FG_BACKEND_LSFG4 => c"lsfg4".as_ptr(),
         _ => c"none".as_ptr(),
     }
 }
 
-/// Returns the NUL-terminated name for a backend request value (`"lsfg"`, `"zerofg"`, or `"auto"`).
+/// Returns the NUL-terminated name for a backend request value (`"lsfg"`, `"zerofg"`, `"lsfg4"`, or `"auto"`).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_fg_backend_ask_name(ask: i32) -> *const c_char {
     match ask {
         PN_FG_ASK_LSFG => c"lsfg".as_ptr(),
         PN_FG_ASK_ZEROFG => c"zerofg".as_ptr(),
+        PN_FG_ASK_LSFG4 => c"lsfg4".as_ptr(),
         _ => c"auto".as_ptr(),
     }
 }

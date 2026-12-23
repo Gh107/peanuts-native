@@ -104,13 +104,13 @@ static struct {
     double out_period, longer_since;   // the output period the window's frame rate is set for, and since when a longer one is wanted
 } F;
 
-// The generator: the one running ("lsfg", "zerofg"; "" before one loaded or when none could), for the launcher's overlay. A choice made in game
-// (nxhost_framegen_backend_set: "lsfg", "zerofg" or "auto") drops the running one at the next game frame and picks again, as DM_FG_BACKEND does at the start
+// The generator: the one running ("lsfg4", "lsfg", "zerofg"; "" before one loaded or when none could), for the launcher's overlay. A choice made in game
+// (nxhost_framegen_backend_set: "lsfg4", "lsfg", "zerofg" or "auto") drops the running one at the next game frame and picks again, as DM_FG_BACKEND does at the start
 static _Atomic int g_backend = -1, g_live_ask = -1;
 const char *nxhost_framegen_backend(void) { int b = atomic_load(&g_backend); return b < 0 ? "" : pn_fg_backend_name(b); }
 void nxhost_framegen_backend_set(const char *name) {
     int ask = pn_fg_backend_ask(name);
-    if (ask == VKA_FG_ASK_UNKNOWN) { VRED("frame generation: generator %s chosen in game is not lsfg, zerofg or auto: ignored", name ? name : "(null)"); return; }
+    if (ask == VKA_FG_ASK_UNKNOWN) { VRED("frame generation: generator %s chosen in game is not lsfg4, lsfg, zerofg or auto: ignored", name ? name : "(null)"); return; }
     atomic_store(&g_live_ask, ask);
 }
 
@@ -123,48 +123,51 @@ static void unavailable(const char *why, const char *a) {
     VRED("frame generation unavailable: %s", g_reason);
 }
 
-// The device must have what the shaders use (Float16, StorageImageExtendedFormats, StorageImageWriteWithoutFormat), null descriptors, and storage images of the chain's formats
-static const char *device_miss(void) {
+// What the device has of what the shaders use: vka_dev.c enables every feature the GPU reports
+static PnLsfgReadinessInput device_has(void) {
     VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f12};
     vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
-    const char *miss = !f12.shaderFloat16 ? "shaderFloat16" : !f2.features.shaderStorageImageExtendedFormats ? "shaderStorageImageExtendedFormats"
-                     : !f2.features.shaderStorageImageWriteWithoutFormat ? "shaderStorageImageWriteWithoutFormat" : NULL;
-    VkFormat fmts[3] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT};
-    int fmt_storage[3] = {1, 1, 1}, fmt_linear[3] = {1, 1, 1};
-    for (int i = 0; i < 3; i++) {
-        VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, fmts[i], &fp);
-        if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) fmt_storage[i] = 0;
-        if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) fmt_linear[i] = 0;
-        if ((!fmt_storage[i] || !fmt_linear[i]) && !miss) miss = "storage images of R8, RGBA8 or RGBA16F";
-    }
-    int forced_dummy = atomic_load(&g_force_no_null_desc) > 0 || vka_rt_force_no_null_desc();
-    if (forced_dummy) lsfg_chain_set_force_dummy(1);
-#if defined(PN_HAS_RT_FRAMEGEN) && PN_HAS_RT_FRAMEGEN
-    PnLsfgReadinessInput rin = {
+    VkFormatProperties rgba8, r8, rgba16f;
+    vk.vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_R8G8B8A8_UNORM, &rgba8);
+    vk.vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_R8_UNORM, &r8);
+    vk.vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_R16G16B16A16_SFLOAT, &rgba16f);
+    const VkFormatFeatureFlags storage = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT, linear = VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    return (PnLsfgReadinessInput){
         .build_enabled = true,
         .shader_float16 = f12.shaderFloat16 != 0,
         .storage_extended_formats = f2.features.shaderStorageImageExtendedFormats != 0,
         .storage_write_without_format = f2.features.shaderStorageImageWriteWithoutFormat != 0,
-        .storage_r8 = fmt_storage[1] != 0,
-        .storage_rgba8 = fmt_storage[0] != 0,
-        .storage_rgba16f = fmt_storage[2] != 0,
-        .linear_filter_r8 = fmt_linear[1] != 0,
-        .linear_filter_rgba8 = fmt_linear[0] != 0,
-        .linear_filter_rgba16f = fmt_linear[2] != 0,
+        .storage_r8 = (r8.optimalTilingFeatures & storage) != 0, .linear_filter_r8 = (r8.optimalTilingFeatures & linear) != 0,
+        .storage_rgba8 = (rgba8.optimalTilingFeatures & storage) != 0, .linear_filter_rgba8 = (rgba8.optimalTilingFeatures & linear) != 0,
+        .storage_rgba16f = (rgba16f.optimalTilingFeatures & storage) != 0, .linear_filter_rgba16f = (rgba16f.optimalTilingFeatures & linear) != 0,
         .has_null_descriptor = V.null_desc != 0,
-        .force_no_null_desc = forced_dummy != 0,
-        .panel_max_hz = 0,
+        .force_no_null_desc = atomic_load(&g_force_no_null_desc) > 0 || vka_rt_force_no_null_desc(),
     };
-    PnLsfgReadinessReport rep = {0};
-    PnLsfgReadiness r = pn_fg_evaluate_readiness(&rin, &rep);
-    if (r == PnLsfgReadiness_ReadyDummyDescFallback)
-        VLOG("lsfg: %s", pn_fg_readiness_name(r));
-#endif
-    if (!miss && (!V.null_desc || forced_dummy)) {
-        VLOG("lsfg: nullDescriptor unavailable%s, using 1x1 zeroed dummy descriptor fallback", forced_dummy ? " (DM_VK_FORCE_NO_NULL_DESC=1)" : "");
-    }
-    return miss;
+}
+// What it lacks for LSFG 3.1, NULL = nothing. Null descriptors are not needed: a 1x1 image takes their place
+static const char *device_miss(void) {
+    static const char *const lacks[] = {[PnLsfgReadiness_MissingFloat16] = "shaderFloat16", [PnLsfgReadiness_MissingStorageFormat] = "storage images of R8, RGBA8 or RGBA16F, or writes to them without a format",
+                                        [PnLsfgReadiness_MissingLinearFilter] = "filtered images of R8, RGBA8 or RGBA16F"};
+    PnLsfgReadinessInput has = device_has();
+    if (has.force_no_null_desc) lsfg_chain_set_force_dummy(1);
+    PnLsfgReadiness r = pn_fg_evaluate_readiness(&has, NULL);
+    if (r == PnLsfgReadiness_ReadyDummyDescFallback) VLOG("lsfg: nullDescriptor unavailable%s, using 1x1 zeroed dummy descriptor fallback", has.force_no_null_desc ? " (DM_VK_FORCE_NO_NULL_DESC=1)" : "");
+    return r == PnLsfgReadiness_Ready || r == PnLsfgReadiness_ReadyDummyDescFallback ? NULL : lacks[r];
+}
+
+// ---------- LSFG 4, in Rust (crates/rt-vk-backend/src/framegen) ----------
+extern const vka_fg_backend vka_fg_lsfg4;
+static void lsfg4_device(void) {
+    PnLsfgReadinessInput has = device_has();
+    const VkPhysicalDeviceLimits *l = &V.props.limits;
+    pn_vkb_fg_device(&(PnVkbFgDevice){
+        .get_proc = (PnVkbFn (*)(void *, const char *))vk.vkGetDeviceProcAddr, .dll = pn_env_get("DM_LSFG_DLL"),
+        .halves = has.shader_float16, .any_format_writes = has.storage_write_without_format,
+        .group_threads = l->maxComputeWorkGroupInvocations, .shared_bytes = l->maxComputeSharedMemorySize,
+        .storage_images = l->maxPerStageDescriptorStorageImages,
+        .uniform_align = l->minUniformBufferOffsetAlignment, .timestamp_ns = l->timestampPeriod,
+    });
 }
 
 // ---------- LSFG, the backend that reads the player's Lossless.dll ----------
@@ -207,7 +210,7 @@ static const vka_fg_backend LSFG = {"lsfg", NFG, 1, lsfg_load, lsfg_build, NULL,
 #ifdef NX_ZEROFG
 extern const vka_fg_backend vka_fg_zerofg;   // vka_fg_zerofg.c
 #endif
-static const vka_fg_backend *const BACKENDS[VKA_FG_NBACKENDS] = {[VKA_FG_LSFG] = &LSFG,
+static const vka_fg_backend *const BACKENDS[VKA_FG_NBACKENDS] = {[VKA_FG_LSFG] = &LSFG, [VKA_FG_LSFG4] = &vka_fg_lsfg4,
 #ifdef NX_ZEROFG
     [VKA_FG_ZEROFG] = &vka_fg_zerofg,
 #endif
@@ -219,7 +222,8 @@ static int load(void) {
     if (live >= 0) { ask = live; e = pn_fg_backend_ask_name(live); }   // chosen in game since the start
     F.ask = ask;
     for (int b = 0; b < VKA_FG_NBACKENDS; b++) built[b] = BACKENDS[b] != NULL;
-    if (ask == VKA_FG_ASK_UNKNOWN) VRED("frame generation: DM_FG_BACKEND=%s is not lsfg, zerofg or auto: auto", e);
+    if (ask == VKA_FG_ASK_UNKNOWN) VRED("frame generation: DM_FG_BACKEND=%s is not lsfg4, lsfg, zerofg or auto: auto", e);
+    if (ask == VKA_FG_ASK_LSFG4) lsfg4_device();
     int n = pn_fg_backend_order(ask, built, order);
     if (!n) { unavailable("DM_FG_BACKEND=%s: not in this build", e); return 0; }
     char why[VKA_FG_NBACKENDS][200];
@@ -227,7 +231,7 @@ static int load(void) {
         const vka_fg_backend *b = BACKENDS[order[i]];
         why[i][0] = 0;
         if (!b->load(why[i], (int)sizeof why[i])) continue;
-        if (ask == VKA_FG_ASK_LSFG || ask == VKA_FG_ASK_ZEROFG) VLOG("frame generation: %s (DM_FG_BACKEND=%s)", b->name, e);
+        if (ask != VKA_FG_ASK_AUTO && ask != VKA_FG_ASK_UNKNOWN) VLOG("frame generation: %s (DM_FG_BACKEND=%s)", b->name, e);
         else if (!i) VLOG("frame generation: %s (auto: %s)", b->name, order[i] == VKA_FG_LSFG ? "Lossless.dll loaded" : "LSFG is not in this build");
         else VLOG("frame generation: %s (auto: %s not available: %s)", b->name, BACKENDS[order[0]]->name, why[0]);
         F.be = b; F.state = 1; atomic_store(&g_backend, order[i]);
@@ -297,10 +301,6 @@ static VkFormat own_fmt(const vka_img *im, int format) {
     return w;
 }
 
-static int rebuild_now(VkExtent2D e, int flow);
-// On the present thread, which the game's thread waits for: the gates' time stands still meanwhile (vka_gate_host_stall), or a GPU wait for the game's next signal
-// ran out during the chain's 327 ms and banned its event for the rest of the run
-static int rebuild(VkExtent2D e, int flow) { vka_gate_host_stall(1); int ok = rebuild_now(e, flow); vka_gate_host_stall(0); return ok; }
 static int rebuild_now(VkExtent2D e, int flow) {
     teardown();
     for (int i = 0; i < LSFG_MAX_GENERATIONS; i++) if (!(F.out[i] = out_new(e, i, &F.out_view[i]))) { teardown(); return 0; }
@@ -310,6 +310,9 @@ static int rebuild_now(VkExtent2D e, int flow) {
     F.flow = flow;
     return 1;
 }
+// On the present thread, which the game's thread waits for: the gates' time stands still meanwhile (vka_gate_host_stall), or a GPU wait for the game's next signal
+// ran out during the chain's 327 ms and banned its event for the rest of the run
+static int rebuild(VkExtent2D e, int flow) { vka_gate_host_stall(1); int ok = rebuild_now(e, flow); vka_gate_host_stall(0); return ok; }
 
 // DM_LSFG_DUMP=<n> (live; set it again to another value to dump again): the next n game frames that generate write their chain's images and their generated frames as
 // PNGs into the DM_CTL folder (lsfg-<count>-<name>.png), after the frame generation's submission is done; the present waits for it (a diagnostic: the frame hitches).
@@ -486,12 +489,8 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     vk.vkBeginCommandBuffer(cb, &bi);
     vka_barrier(cb);   // the replay's writes to the window texture, and the presents still reading the outputs (earlier submissions)
     if (F.be->begin) F.be->begin(cb);
-#ifdef NX_LSFG
     VkImageLayout dst_lay = VK_IMAGE_LAYOUT_GENERAL;
     if (F.be == &LSFG && L.chain) { lsfg_chain_prepare_input(L.chain, cb, count); dst_lay = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; }
-#else
-    VkImageLayout dst_lay = VK_IMAGE_LAYOUT_GENERAL;
-#endif
     if (wv) {   // the same rectangle as the blit (1:1, no flip), without the read in the image's format
         VkImageCopy c = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {cx, cy, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {(uint32_t)cw, (uint32_t)ch, 1}};
         vk.vkCmdCopyImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, F.be->input(count), dst_lay, 1, &c);

@@ -5,7 +5,7 @@
 use core::ffi::CStr;
 
 use rt_framegen::{
-    PN_FG_ASK_AUTO, PN_FG_ASK_LSFG, PN_FG_ASK_UNKNOWN, PN_FG_ASK_ZEROFG, PN_FG_BACKEND_LSFG,
+    PN_FG_ASK_AUTO, PN_FG_ASK_LSFG, PN_FG_ASK_LSFG4, PN_FG_ASK_UNKNOWN, PN_FG_ASK_ZEROFG, PN_FG_BACKEND_LSFG,
     PN_FG_BACKEND_ZEROFG, PN_FG_NBACKENDS, PN_FG_ZFG_CONTEXTS, PN_FG_ZFG_GENS,
     PN_FG_ZFG_MAX_CONTEXTS, PN_FG_ZFG_SLOTS, ask_name, backend_ask, backend_ask_bytes,
     backend_name, backend_order, backend_switch, effective_api, pn_fg_backend_ask,
@@ -24,7 +24,8 @@ fn order_of(env: Option<&[u8]>, lsfg_built: bool, zerofg_built: bool) -> String 
             unsafe { pn_fg_backend_ask(nul.as_ptr().cast()) }
         }
     };
-    let built = [i32::from(lsfg_built), i32::from(zerofg_built)];
+    // LSFG 4 is part of every build with LSFG
+    let built = [lsfg_built, zerofg_built, lsfg_built].map(i32::from);
     let mut order = [-1i32; PN_FG_NBACKENDS];
     let n = unsafe { pn_fg_backend_order(ask, built.as_ptr(), order.as_mut_ptr()) };
     assert!(n >= 0 && (n as usize) <= PN_FG_NBACKENDS);
@@ -45,6 +46,7 @@ fn backend_ask_parses_known_unknown_and_null_inputs() {
     assert_eq!(backend_ask(Some("auto")), PN_FG_ASK_AUTO);
     assert_eq!(backend_ask(Some("lsfg")), PN_FG_ASK_LSFG);
     assert_eq!(backend_ask(Some("zerofg")), PN_FG_ASK_ZEROFG);
+    assert_eq!(backend_ask(Some("lsfg4")), PN_FG_ASK_LSFG4);
     assert_eq!(backend_ask(Some("ZeroFG")), PN_FG_ASK_UNKNOWN);
     assert_eq!(backend_ask(Some("lossless")), PN_FG_ASK_UNKNOWN);
     assert_eq!(backend_ask_bytes(b"\xff\xfe"), PN_FG_ASK_UNKNOWN);
@@ -94,11 +96,13 @@ fn backend_order_honors_explicit_choice_and_auto_fallback() {
     assert_eq!(order_of(Some(b"auto"), true, true), "lsfg,zerofg");
     assert_eq!(order_of(Some(b"lsfg"), true, true), "lsfg");
     assert_eq!(order_of(Some(b"zerofg"), true, true), "zerofg");
+    assert_eq!(order_of(Some(b"lsfg4"), true, true), "lsfg4");
     assert_eq!(order_of(Some(b"unknown"), true, true), "lsfg,zerofg");
 
     // ZeroFG-only build
     assert_eq!(order_of(None, false, true), "zerofg");
     assert_eq!(order_of(Some(b"lsfg"), false, true), "");
+    assert_eq!(order_of(Some(b"lsfg4"), false, true), "");
     assert_eq!(order_of(Some(b"zerofg"), false, true), "zerofg");
 
     // Neither built
@@ -106,16 +110,16 @@ fn backend_order_honors_explicit_choice_and_auto_fallback() {
 
     // Pure Rust API parity
     assert_eq!(
-        backend_order(PN_FG_ASK_AUTO, &[true, true]),
-        ([PN_FG_BACKEND_LSFG, PN_FG_BACKEND_ZEROFG], 2)
+        backend_order(PN_FG_ASK_AUTO, &[true; PN_FG_NBACKENDS]),
+        ([PN_FG_BACKEND_LSFG, PN_FG_BACKEND_ZEROFG, 0], 2)
     );
     assert_eq!(
-        backend_order(PN_FG_ASK_LSFG, &[true, true]),
-        ([PN_FG_BACKEND_LSFG, 0], 1)
+        backend_order(PN_FG_ASK_LSFG, &[true; PN_FG_NBACKENDS]),
+        ([PN_FG_BACKEND_LSFG, 0, 0], 1)
     );
 
     // Null pointers return 0 cleanly
-    let built = [1i32, 1i32];
+    let built = [1i32; PN_FG_NBACKENDS];
     let mut order = [0i32; PN_FG_NBACKENDS];
     assert_eq!(
         unsafe { pn_fg_backend_order(PN_FG_ASK_AUTO, core::ptr::null(), order.as_mut_ptr()) },
@@ -127,12 +131,12 @@ fn backend_order_honors_explicit_choice_and_auto_fallback() {
     );
 
     // Aliased built/order buffer stays well-defined
-    let mut aliased = [1i32, 1i32];
+    let mut aliased = [1i32; PN_FG_NBACKENDS];
     assert_eq!(
         unsafe { pn_fg_backend_order(PN_FG_ASK_AUTO, aliased.as_ptr(), aliased.as_mut_ptr()) },
         2
     );
-    assert_eq!(aliased, [PN_FG_BACKEND_LSFG, PN_FG_BACKEND_ZEROFG]);
+    assert_eq!(aliased[..2], [PN_FG_BACKEND_LSFG, PN_FG_BACKEND_ZEROFG]);
 }
 
 #[test]

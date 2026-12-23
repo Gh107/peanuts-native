@@ -742,6 +742,7 @@ name = "rt-vk-backend"
 version = "0.3.0-alpha.1"
 dependencies = [
  "rt-config",
+ "rt-framegen",
  "rt-gpu-hal",
  "rt-ir",
  "rt-memory",

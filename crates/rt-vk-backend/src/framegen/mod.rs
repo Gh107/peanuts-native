@@ -1,0 +1,413 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! LSFG 4 as a frame generation backend of the replay (`vka_fg_backend.h`): the programs come from the player's own
+//! `Lossless.dll`, what they do in which order says `rt-framegen`, here they become pipelines ([`kernels`]) and commands
+//! ([`chain`]). `vka_framegen.c` keeps the copy of the game frame, the submission, the pacing and the present.
+
+mod chain;
+mod kernels;
+#[cfg(test)]
+mod tests;
+mod times;
+/// cbindgen:ignore
+mod vk;
+
+use crate::texture::{PnVkbTexHost, replay};
+use chain::{Chain, MAX_GENERATED, descriptor};
+use kernels::Kernels;
+use rt_framegen::dxbc::Binding;
+use rt_texture::image::PnTexImg;
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::ptr::null;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use vk::*;
+
+/// Command buffers in flight: as many as `vka_framegen.c` has.
+const SLOTS: usize = 3;
+
+/// What LSFG 4 needs to know of the device beside what the textures know (`pn_vkb_tex_init`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PnVkbFgDevice {
+    /// `vkGetDeviceProcAddr`
+    pub get_proc: Option<
+        unsafe extern "C" fn(device: *mut c_void, name: *const c_char) -> crate::texture::PnVkbFn,
+    >,
+    /// The path of the player's `Lossless.dll`, null = there is none.
+    pub dll: *const c_char,
+    /// `shaderFloat16`: without it LSFG 4 computes with 32 bits.
+    pub halves: bool,
+    /// `shaderStorageImageWriteWithoutFormat`, which it cannot do without.
+    pub any_format_writes: bool,
+    /// `maxComputeWorkGroupInvocations`, `maxComputeSharedMemorySize`, `maxPerStageDescriptorStorageImages`.
+    pub group_threads: u32,
+    pub shared_bytes: u32,
+    pub storage_images: u32,
+    /// `minUniformBufferOffsetAlignment`
+    pub uniform_align: u64,
+    /// `timestampPeriod`
+    pub timestamp_ns: f32,
+}
+
+/// `VkExtent2D`
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PnVkbFgSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The device as the parts here use it.
+#[derive(Clone, Copy)]
+struct Gpu {
+    host: &'static PnVkbTexHost,
+    device: Handle,
+    vk: Vk,
+    /// Outside the picture black, or the edge's colour.
+    samplers: [u64; 2],
+    slots: usize,
+    uniform_align: u64,
+    timestamp_ns: f32,
+}
+
+// SAFETY: the device's handle, functions of the C ABI and numbers. Vulkan lets every thread make objects of a device.
+unsafe impl Send for Gpu {}
+
+impl Gpu {
+    fn log(&self, line: String) {
+        if let Ok(line) = CString::new(line) {
+            // SAFETY: a text that ends in zero and outlives the call.
+            unsafe { (self.host.log)(line.as_ptr()) }
+        }
+    }
+
+    fn red(&self, line: String) {
+        if let Ok(line) = CString::new(line) {
+            // SAFETY: as `log`.
+            unsafe { (self.host.red)(line.as_ptr()) }
+        }
+    }
+
+    fn allocate(&self, size: u64, types: u32, want: u32) -> Result<u64, i32> {
+        const OUT_OF_DEVICE_MEMORY: i32 = -2;
+        // SAFETY: a plain query.
+        let memory_type = unsafe { (self.host.memory_type)(types, want, 0) };
+        if memory_type == u32::MAX {
+            return Err(OUT_OF_DEVICE_MEMORY);
+        }
+        let info = AllocateInfo {
+            size,
+            memory_type,
+            ..Default::default()
+        };
+        make(self.device, self.vk.allocate_memory, &info)
+    }
+
+    /// The set layout for `bindings` and a pipeline layout with it.
+    fn layouts(&self, bindings: &[Binding]) -> Result<(u64, u64), i32> {
+        let slots: Vec<SetLayoutBinding> = bindings
+            .iter()
+            .map(|b| SetLayoutBinding {
+                binding: b.slot,
+                descriptor: descriptor(b.kind),
+                count: 1,
+                stages: STAGE_SHADER_COMPUTE,
+                samplers: null(),
+            })
+            .collect();
+        let info = SetLayoutInfo {
+            count: slots.len() as u32,
+            bindings: slots.as_ptr(),
+            ..Default::default()
+        };
+        let set = make(self.device, self.vk.create_set_layout, &info)?;
+        let info = PipelineLayoutInfo {
+            sets: 1,
+            set_layouts: &set,
+            ..Default::default()
+        };
+        Ok((
+            set,
+            make(self.device, self.vk.create_pipeline_layout, &info)?,
+        ))
+    }
+
+    /// The pipeline and the nanoseconds the driver took, through the replay's pipeline cache and its compile guard.
+    fn pipeline(&self, layout: u64, code: &[u32]) -> Result<(u64, u64), i32> {
+        const GO: c_int = 0;
+        static NEVER_STOPPED: c_int = GO;
+        let shader = ShaderInfo {
+            size: size_of_val(code),
+            code: code.as_ptr(),
+            ..Default::default()
+        };
+        let module = make(self.device, self.vk.create_shader, &shader)?;
+        let info = ComputePipelineInfo {
+            stage: ShaderStage {
+                stage: STAGE_SHADER_COMPUTE,
+                module,
+                name: c"main".as_ptr(),
+                ..Default::default()
+            },
+            layout,
+            base_index: -1,
+            ..Default::default()
+        };
+        let (mut pipeline, mut ns) = (0, 0);
+        // SAFETY: a complete description that outlives the call; the module is needed for the compile alone.
+        let r = unsafe {
+            let what = std::ptr::from_ref(&info).cast();
+            let r = (self.host.compile)(what, true, &NEVER_STOPPED, &mut pipeline, &mut ns);
+            (self.vk.destroy_shader)(self.device, module, null());
+            r
+        };
+        if r == 0 { Ok((pipeline, ns)) } else { Err(r) }
+    }
+
+    /// What `access` wrote in the stages `from` is seen by `to_access` in the stages `to`.
+    fn barrier(&self, cmd: Handle, from: u32, access: u32, to: u32, to_access: u32) {
+        let all = MemoryBarrier {
+            src_access: access,
+            dst_access: to_access,
+            ..Default::default()
+        };
+        // SAFETY: a command buffer being recorded outside a pass.
+        unsafe {
+            (self.vk.cmd_pipeline_barrier)(cmd, from, to, 0, 1, &all, 0, null(), 0, null());
+        }
+    }
+}
+
+#[derive(Default)]
+struct Lsfg4 {
+    /// Loaded once and kept: switching back to LSFG 4 in a game reads and compiles nothing again.
+    loaded: Option<(Gpu, &'static Kernels)>,
+    chain: Option<Chain>,
+}
+
+static LSFG4: Mutex<Lsfg4> = Mutex::new(Lsfg4 {
+    loaded: None,
+    chain: None,
+});
+static DEVICE: Mutex<Option<Device>> = Mutex::new(None);
+
+#[derive(Clone)]
+struct Device {
+    own: PnVkbFgDevice,
+    dll: Option<CString>,
+}
+
+// SAFETY: numbers, a function of the C ABI, and a copy of the path (`own.dll` is not read any more).
+unsafe impl Send for Device {}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn open() -> Result<(Gpu, &'static Kernels), String> {
+    let known = lock(&DEVICE).clone();
+    let (Some(Device { own, dll }), Some((host, dev))) = (known, replay()) else {
+        return Err("the device is not set up yet".into());
+    };
+    let get = own.get_proc.ok_or("no vkGetDeviceProcAddr")?;
+    // SAFETY: the replay's table and Vulkan's own function, both of this device.
+    let vk =
+        unsafe { Vk::load(&dev.fns, dev.device, get) }.ok_or("a Vulkan function is missing")?;
+    if !own.any_format_writes {
+        return Err("the GPU lacks shaderStorageImageWriteWithoutFormat (LSFG 4)".into());
+    }
+    for (format, name) in [
+        (FORMAT_R8G8B8A8_UNORM, "RGBA8"),
+        (FORMAT_R16G16_SFLOAT, "RG16F"),
+        (FORMAT_R16_SFLOAT, "R16F"),
+        (FORMAT_R8_UNORM, "R8"),
+    ] {
+        const NEEDS: u32 = FEATURE_SAMPLED | FEATURE_STORAGE | FEATURE_LINEAR;
+        let mut p = FormatProperties::default();
+        // SAFETY: a plain query.
+        unsafe { (vk.format_properties)(dev.physical, format, &mut p) }
+        if p.optimal & NEEDS != NEEDS {
+            return Err(format!(
+                "the GPU has no filtered storage images of {name} (LSFG 4)"
+            ));
+        }
+    }
+    let dll = dll.filter(|p| !p.is_empty()).ok_or(
+        "no Lossless.dll (the launcher looks in Documents/Emulation/bios, Switch2 and the app's files; or pick it there)",
+    )?;
+    let path = dll.to_string_lossy();
+    let data = std::fs::read(&*path).map_err(|e| format!("{path}: {e}"))?;
+
+    // LINEAR everywhere; VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER (black, no alpha), CLAMP_TO_EDGE
+    let mut samplers = [0; 2];
+    for (s, wrap) in samplers.iter_mut().zip([3, 2]) {
+        let info = SamplerInfo {
+            mag: 1,
+            min: 1,
+            mip: 1,
+            wrap: [wrap; 3],
+            max_lod: 1000.0,
+            ..Default::default()
+        };
+        let made = make(dev.device, vk.create_sampler, &info);
+        *s = made.map_err(|r| format!("LSFG 4's sampler: {r}"))?;
+    }
+    let gpu = Gpu {
+        host,
+        device: dev.device,
+        vk,
+        samplers,
+        slots: SLOTS,
+        uniform_align: own.uniform_align,
+        timestamp_ns: own.timestamp_ns,
+    };
+    let start = std::time::Instant::now();
+    let kernels = Kernels::new(gpu, &own, &data).map_err(|e| format!("{path}: {e}"))?;
+    gpu.log(format!(
+        "frame generation: LSFG 4 from {path}, {} bits, read and translated in {:.0} ms; the driver makes its pipelines now",
+        if own.halves { 16 } else { 32 },
+        start.elapsed().as_secs_f64() * 1e3
+    ));
+    Ok((gpu, kernels))
+}
+
+/// Hands over the device and the path of the DLL before LSFG 4 is chosen. Both are copied.
+///
+/// # Safety
+///
+/// `device` points to what its type says; its path is null or ends in zero.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_fg_device(device: *const PnVkbFgDevice) {
+    // SAFETY: as documented.
+    let own = unsafe { *device };
+    // SAFETY: as documented.
+    let dll = (!own.dll.is_null()).then(|| unsafe { CStr::from_ptr(own.dll) }.to_owned());
+    *lock(&DEVICE) = Some(Device { own, dll });
+}
+
+unsafe extern "C" fn load(why: *mut c_char, size: c_int) -> c_int {
+    let mut own = lock(&LSFG4);
+    if own.loaded.as_ref().is_some_and(|l| !l.1.failed()) {
+        return 1;
+    }
+    match open() {
+        Ok(l) => {
+            own.loaded = Some(l);
+            1
+        }
+        Err(e) => {
+            let room = (size.max(1) - 1) as usize;
+            let n = e.len().min(room);
+            if !why.is_null() && size > 0 {
+                // SAFETY: the caller gives `size` writable bytes.
+                unsafe {
+                    why.copy_from_nonoverlapping(e.as_ptr().cast(), n);
+                    *why.add(n) = 0;
+                }
+            }
+            0
+        }
+    }
+}
+
+unsafe extern "C" fn build(
+    size: PnVkbFgSize,
+    flow: c_int,
+    outputs: *const *const PnTexImg,
+    views: *const u64,
+) -> c_int {
+    let mut own = lock(&LSFG4);
+    let Some((gpu, kernels)) = own.loaded else {
+        return 0;
+    };
+    // SAFETY: the caller gives as many images and views as frames are generated at the most.
+    let (images, views) = unsafe {
+        let outputs = std::slice::from_raw_parts(outputs, MAX_GENERATED);
+        let image = |n: usize| (*outputs[n]).img as u64;
+        ([image(0), image(1), image(2)], *views.cast())
+    };
+    // as `vka_framegen.c` has it, the automatic choice is no number of its own here
+    let flow = flow.clamp(25, 100) as u32;
+    match Chain::new(
+        &gpu,
+        kernels,
+        [size.width, size.height],
+        flow,
+        images,
+        views,
+    ) {
+        Ok(chain) => {
+            own.chain = Some(chain);
+            1
+        }
+        Err(e) => {
+            gpu.red(format!("frame generation: {e}"));
+            0
+        }
+    }
+}
+
+/// Runs `f` on the chain there is.
+fn with<R>(f: impl FnOnce(&Gpu, &Kernels, &mut Chain) -> R) -> Option<R> {
+    let mut own = lock(&LSFG4);
+    let Lsfg4 { loaded, chain } = &mut *own;
+    let (gpu, kernels) = loaded.as_ref()?;
+    Some(f(gpu, kernels, chain.as_mut()?))
+}
+
+unsafe extern "C" fn begin(cmd: *mut c_void) {
+    with(|gpu, _, chain| chain.begin(gpu, cmd));
+}
+
+unsafe extern "C" fn input(count: u64) -> u64 {
+    with(|_, _, chain| chain.input(count)).unwrap_or(0)
+}
+
+unsafe extern "C" fn record(
+    cmd: *mut c_void,
+    slot: u32,
+    count: u64,
+    _warm: c_int,
+    wanted: usize,
+) -> usize {
+    let slot = slot as usize % SLOTS;
+    with(|gpu, kernels, chain| chain.record(gpu, kernels, cmd, slot, count, wanted)).unwrap_or(0)
+}
+
+unsafe extern "C" fn free() {
+    with(|gpu, _, chain| chain.free(gpu));
+    lock(&LSFG4).chain = None;
+}
+
+/// `vka_fg_backend` (`vka_fg_backend.h`): handles are pointers there and numbers here, of the same 64 bits.
+#[repr(C)]
+pub struct PnVkbFgBackend {
+    name: *const c_char,
+    slots: c_int,
+    uses_flow: c_int,
+    load: unsafe extern "C" fn(*mut c_char, c_int) -> c_int,
+    build: unsafe extern "C" fn(PnVkbFgSize, c_int, *const *const PnTexImg, *const u64) -> c_int,
+    begin: unsafe extern "C" fn(*mut c_void),
+    input: unsafe extern "C" fn(u64) -> u64,
+    record: unsafe extern "C" fn(*mut c_void, u32, u64, c_int, usize) -> usize,
+    free: unsafe extern "C" fn(),
+    debug_images: *const c_void,
+}
+
+// SAFETY: constants and functions that lock what they share.
+unsafe impl Sync for PnVkbFgBackend {}
+
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)] // the C name
+pub static vka_fg_lsfg4: PnVkbFgBackend = PnVkbFgBackend {
+    name: c"lsfg4".as_ptr(),
+    slots: SLOTS as c_int,
+    uses_flow: 1,
+    load,
+    build,
+    begin,
+    input,
+    record,
+    free,
+    debug_images: null(),
+};

@@ -51,6 +51,15 @@ pub enum PnPeStatus {
     OtherLsfg4 = 7,
 }
 
+impl PnPeStatus {
+    /// For the player.
+    pub fn text(self) -> &'static str {
+        // SAFETY: one of the constant texts below, which end in zero.
+        let text = unsafe { CStr::from_ptr(pn_fg_pe_status_name(self)) };
+        text.to_str().unwrap_or_default()
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct PnLsfgShaderModule {

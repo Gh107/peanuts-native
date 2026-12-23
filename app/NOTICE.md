@@ -201,6 +201,10 @@ Used under: Apache-2.0
 Local changes: none
 ```
 
+LSFG 4 runs the programs in the player's own `Lossless.dll` (Lossless Scaling, proprietary: nothing of it is part of this repository or of any APK). Which program reads and
+writes what (`crates/rt-framegen/src/lsfg4.rs`) follows [LSFG4-VK](https://github.com/AreChen/LSFG4-VK) by AreChen, GPL-3.0-only, commit f77fa3d; no file of it is included.
+This project has no affiliation with Lossless Scaling.
+
 Thanks to them.
 
 `Lossless.dll` belongs to Lossless Scaling (proprietary, sold separately). It is never in this repository or in an APK: the user supplies their own copy, which the

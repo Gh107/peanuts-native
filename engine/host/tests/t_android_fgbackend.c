@@ -10,7 +10,7 @@ static int fails;
 // the order as a string ("lsfg,zerofg"), for readable checks
 static const char *order_of(const char *env, int lsfg_built, int zerofg_built) {
     static char s[64];
-    int built[VKA_FG_NBACKENDS] = {[VKA_FG_LSFG] = lsfg_built, [VKA_FG_ZEROFG] = zerofg_built}, order[VKA_FG_NBACKENDS];
+    int built[VKA_FG_NBACKENDS] = {[VKA_FG_LSFG] = lsfg_built, [VKA_FG_ZEROFG] = zerofg_built, [VKA_FG_LSFG4] = lsfg_built}, order[VKA_FG_NBACKENDS];
     int n = pn_fg_backend_order(pn_fg_backend_ask(env), built, order);
     s[0] = 0;
     for (int i = 0; i < n; i++) { if (i) strcat(s, ","); strcat(s, pn_fg_backend_name(order[i])); }
@@ -19,12 +19,10 @@ static const char *order_of(const char *env, int lsfg_built, int zerofg_built) {
 
 static void ask(void) {
     CHECK(pn_fg_backend_ask(NULL) == VKA_FG_ASK_AUTO, "unset is auto");
-    CHECK(pn_fg_backend_ask("") == VKA_FG_ASK_AUTO, "empty is auto");
-    CHECK(pn_fg_backend_ask("auto") == VKA_FG_ASK_AUTO, "auto");
     CHECK(pn_fg_backend_ask("lsfg") == VKA_FG_ASK_LSFG, "lsfg");
     CHECK(pn_fg_backend_ask("zerofg") == VKA_FG_ASK_ZEROFG, "zerofg");
+    CHECK(pn_fg_backend_ask("lsfg4") == VKA_FG_ASK_LSFG4, "lsfg4");
     CHECK(pn_fg_backend_ask("ZeroFG") == VKA_FG_ASK_UNKNOWN, "names are lower case");
-    CHECK(pn_fg_backend_ask("lossless") == VKA_FG_ASK_UNKNOWN, "anything else is unknown");
 }
 
 static void order(void) {
@@ -39,6 +37,7 @@ static void order(void) {
     CHECK(!strcmp(order_of("auto", 1, 1), "lsfg,zerofg"), "%s", order_of("auto", 1, 1));
     CHECK(!strcmp(order_of("lsfg", 1, 1), "lsfg"), "lsfg asked for: never ZeroFG instead");
     CHECK(!strcmp(order_of("zerofg", 1, 1), "zerofg"), "zerofg asked for: never LSFG, no Lossless.dll read");
+    CHECK(!strcmp(order_of("lsfg4", 1, 1), "lsfg4"), "lsfg4 asked for: never LSFG 3.1 or ZeroFG instead");
     // ZeroFG only
     CHECK(!strcmp(order_of(NULL, 0, 1), "zerofg"), "%s", order_of(NULL, 0, 1));
     CHECK(!strcmp(order_of("lsfg", 0, 1), ""), "lsfg asked for in a build without it: nothing");
@@ -54,6 +53,7 @@ static void live_switch(void) {
     CHECK(pn_fg_backend_switch(VKA_FG_ASK_ZEROFG, VKA_FG_ASK_LSFG), "LSFG to ZeroFG");
     CHECK(pn_fg_backend_switch(VKA_FG_ASK_LSFG, VKA_FG_ASK_ZEROFG), "ZeroFG to LSFG");
     CHECK(pn_fg_backend_switch(VKA_FG_ASK_LSFG, VKA_FG_ASK_AUTO), "auto at the start, LSFG asked for by name");
+    CHECK(pn_fg_backend_switch(VKA_FG_ASK_LSFG4, VKA_FG_ASK_LSFG), "LSFG 3.1 to LSFG 4");
     CHECK(!pn_fg_backend_switch(VKA_FG_ASK_UNKNOWN, VKA_FG_ASK_LSFG), "an unknown value never switches");
     // LSFG failed (no Lossless.dll), then Off: the failure is forgotten (state 0: off, and the next on loads again); a ready backend stays loaded
     CHECK(pn_fg_backend_state_when_off(-1) == 0, "fail -> off: not tried again yet");

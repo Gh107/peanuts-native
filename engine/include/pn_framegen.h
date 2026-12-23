@@ -11,7 +11,12 @@
 
 #define PN_FG_BACKEND_ZEROFG 1
 
-#define PN_FG_NBACKENDS 2
+/**
+ * LSFG 4, from the same `Lossless.dll` as LSFG 3.1 (`LSFG`).
+ */
+#define PN_FG_BACKEND_LSFG4 2
+
+#define PN_FG_NBACKENDS 3
 
 #define PN_FG_ASK_AUTO 0
 
@@ -20,6 +25,8 @@
 #define PN_FG_ASK_ZEROFG 2
 
 #define PN_FG_ASK_UNKNOWN 3
+
+#define PN_FG_ASK_LSFG4 4
 
 #define PN_FG_ZFG_SLOTS 2
 
@@ -225,7 +232,7 @@ extern "C" {
 #endif // __cplusplus
 
 /**
- * Parses `DM_FG_BACKEND` (`"lsfg"`, `"zerofg"`, or `"auto"`; null/empty -> auto; else unknown).
+ * Parses `DM_FG_BACKEND` (`"lsfg"`, `"zerofg"`, `"lsfg4"`, or `"auto"`; null/empty -> auto; else unknown).
  *
  * # Safety
  * `env` must be null or point to a valid NUL-terminated C string.
@@ -244,12 +251,12 @@ int32_t pn_fg_backend_ask(const char *env);
 int32_t pn_fg_backend_order(int32_t ask, const int32_t *built, int32_t *order);
 
 /**
- * Returns the NUL-terminated name for a backend id (`"lsfg"`, `"zerofg"`, or `"none"`).
+ * Returns the NUL-terminated name for a backend id (`"lsfg"`, `"zerofg"`, `"lsfg4"`, or `"none"`).
  */
 const char *pn_fg_backend_name(int32_t backend);
 
 /**
- * Returns the NUL-terminated name for a backend request value (`"lsfg"`, `"zerofg"`, or `"auto"`).
+ * Returns the NUL-terminated name for a backend request value (`"lsfg"`, `"zerofg"`, `"lsfg4"`, or `"auto"`).
  */
 const char *pn_fg_backend_ask_name(int32_t ask);
 

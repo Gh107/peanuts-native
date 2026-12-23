@@ -3,15 +3,15 @@
 #pragma once
 #include "../../include/pn_framegen.h"
 
-enum { VKA_FG_LSFG, VKA_FG_ZEROFG, VKA_FG_NBACKENDS };
-enum { VKA_FG_ASK_AUTO, VKA_FG_ASK_LSFG, VKA_FG_ASK_ZEROFG, VKA_FG_ASK_UNKNOWN };
+enum { VKA_FG_LSFG, VKA_FG_ZEROFG, VKA_FG_LSFG4, VKA_FG_NBACKENDS };
+enum { VKA_FG_ASK_AUTO, VKA_FG_ASK_LSFG, VKA_FG_ASK_ZEROFG, VKA_FG_ASK_UNKNOWN, VKA_FG_ASK_LSFG4 };
 enum { VKA_FG_ZFG_SLOTS = 2, VKA_FG_ZFG_GENS = 3, VKA_FG_ZFG_CONTEXTS = VKA_FG_ZFG_SLOTS * VKA_FG_ZFG_GENS, VKA_FG_ZFG_MAX_CONTEXTS = 8 };
 
 #if defined(VK_VERSION_1_0) && defined(NX_LSFG)   // (after vka.h)
 #include "lsfg/lsfg.h"   // LSFG_MAX_GENERATIONS (the outputs), lsfg_dbg_img
 // One backend. vka_framegen.c makes the outputs (RGBA8 storage images the present shows, LSFG_MAX_GENERATIONS of them) and calls it on the present thread
 typedef struct {
-    const char *name;   // "lsfg", "zerofg": the log and the status line
+    const char *name;   // "lsfg", "zerofg", "lsfg4": the log and the status line
     int slots;          // command-buffer slots it allows in flight (at most vka_framegen.c's NFG)
     int uses_flow;      // DM_LSFG_FLOW changes what it makes (a change rebuilds it)
     int (*load)(char *why, int n);   // once: the device check (and Lossless.dll for LSFG). 0 = it cannot run here, why says it

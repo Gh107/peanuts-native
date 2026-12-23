@@ -1559,6 +1559,47 @@ typedef struct PnVkbRcEntry {
 } PnVkbRcEntry;
 
 /**
+ * A Vulkan function without its type (`PFN_vkVoidFunction`).
+ */
+typedef void (*PnVkbFn)(void);
+
+/**
+ * What LSFG 4 needs to know of the device beside what the textures know (`pn_vkb_tex_init`).
+ */
+typedef struct PnVkbFgDevice {
+    /**
+     * `vkGetDeviceProcAddr`
+     */
+    PnVkbFn (*get_proc)(void *device, const char *name);
+    /**
+     * The path of the player's `Lossless.dll`, null = there is none.
+     */
+    const char *dll;
+    /**
+     * `shaderFloat16`: without it LSFG 4 computes with 32 bits.
+     */
+    bool halves;
+    /**
+     * `shaderStorageImageWriteWithoutFormat`, which it cannot do without.
+     */
+    bool any_format_writes;
+    /**
+     * `maxComputeWorkGroupInvocations`, `maxComputeSharedMemorySize`, `maxPerStageDescriptorStorageImages`.
+     */
+    uint32_t group_threads;
+    uint32_t shared_bytes;
+    uint32_t storage_images;
+    /**
+     * `minUniformBufferOffsetAlignment`
+     */
+    uint64_t uniform_align;
+    /**
+     * `timestampPeriod`
+     */
+    float timestamp_ns;
+} PnVkbFgDevice;
+
+/**
  * The index buffer the command buffer holds: bound again only when it changes (`DM_VK_VB_FILTER`), forgotten with the
  * dynamic state (`vka_dyn_invalidate`).
  */
@@ -2270,11 +2311,6 @@ typedef struct PnVkbTexHost {
     struct PnVkbImageHost images;
     struct PnVkbUploadHost upload;
 } PnVkbTexHost;
-
-/**
- * A Vulkan function without its type (`PFN_vkVoidFunction`).
- */
-typedef void (*PnVkbFn)(void);
 
 /**
  * The Vulkan functions the textures call, from the replay's table once everything that wraps one is in it (the encoder, the
@@ -3122,6 +3158,15 @@ bool pn_vkb_rc_done(uint64_t sub,
  * `out` is valid.
  */
 bool pn_vkb_rc_find(uint64_t addr, struct PnVkbRcEntry *out);
+
+/**
+ * Hands over the device and the path of the DLL before LSFG 4 is chosen. Both are copied.
+ *
+ * # Safety
+ *
+ * `device` points to what its type says; its path is null or ends in zero.
+ */
+void pn_vkb_fg_device(const struct PnVkbFgDevice *device);
 
 /**
  * Takes the index buffer of an indexed draw, which the replay found at `at` of `buf`, `run` bytes of it (0 = not placed);

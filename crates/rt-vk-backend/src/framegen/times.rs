@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! How long the GPU takes for each part of a generated frame, from timestamps in the command buffer, as one log line now
+//! and then.
+
+use super::vk::*;
+use rt_framegen::lsfg4::Part;
+use std::ptr::null;
+
+/// The first, then one after each part and each generated frame.
+const PER_SLOT: u32 = 12;
+/// The line is a median over this many game frames, said after the first ones and then rarely.
+const FRAMES: usize = 64;
+const LINES_APART: usize = 32;
+
+#[derive(Default)]
+pub struct Times {
+    pool: u64,
+    ns: f64,
+    /// What each command buffer slot holds, in order.
+    written: Vec<Vec<Part>>,
+    /// Milliseconds by part for each frame.
+    seen: Vec<[f64; 5]>,
+    lines: usize,
+}
+
+impl Times {
+    pub fn new(vk: &Vk, device: Handle, slots: usize, ns: f32) -> Self {
+        let info = QueryPoolInfo {
+            query: QUERY_TIMESTAMP,
+            count: slots as u32 * PER_SLOT,
+            ..Default::default()
+        };
+        // a queue without timestamps has no period: nothing is measured, nothing else changes
+        let pool = if ns > 0.0 {
+            make(device, vk.create_query_pool, &info).unwrap_or(0)
+        } else {
+            0
+        };
+        Self {
+            pool,
+            ns: ns.into(),
+            written: vec![Vec::new(); slots],
+            ..Default::default()
+        }
+    }
+
+    pub fn free(&self, vk: &Vk, device: Handle) {
+        if self.pool != 0 {
+            // SAFETY: made by this device; the GPU is done with it.
+            unsafe { (vk.destroy_query_pool)(device, self.pool, null()) }
+        }
+    }
+
+    /// Takes what the slot's last submission measured, which is done, and starts the next. A line when there is one to say.
+    pub fn begin(&mut self, vk: &Vk, device: Handle, cmd: Handle, slot: usize) -> Option<String> {
+        if self.pool == 0 {
+            return None;
+        }
+        let first = slot as u32 * PER_SLOT;
+        let parts = std::mem::take(&mut self.written[slot]);
+        if parts.contains(&Part::Generate) {
+            let mut ticks = [0u64; PER_SLOT as usize];
+            let (n, bytes) = (parts.len() as u32 + 1, size_of_val(&ticks));
+            // SAFETY: room for the queries asked for; without the wait flag it returns at once.
+            let r = unsafe {
+                let at = ticks.as_mut_ptr();
+                (vk.query_results)(device, self.pool, first, n, bytes, at, 8, QUERY_64_BIT)
+            };
+            if r == 0 {
+                let mut ms = [0.0; 5];
+                for (part, t) in parts.iter().zip(ticks.windows(2)) {
+                    ms[*part as usize] += t[1].saturating_sub(t[0]) as f64 * self.ns / 1e6;
+                }
+                // of the generated frames, one
+                ms[4] /= parts.iter().filter(|p| **p == Part::Generate).count() as f64;
+                self.seen.push(ms);
+            }
+        }
+        // SAFETY: the slot's queries, which no submission uses any more.
+        unsafe {
+            (vk.cmd_reset_queries)(cmd, self.pool, first, PER_SLOT);
+            (vk.cmd_write_timestamp)(cmd, STAGE_BOTTOM, self.pool, first);
+        }
+        self.line()
+    }
+
+    /// `part` ends here.
+    pub fn end(&mut self, vk: &Vk, cmd: Handle, slot: usize, part: Part) {
+        let n = self.written[slot].len() as u32 + 1;
+        if self.pool == 0 || n == PER_SLOT {
+            return;
+        }
+        // SAFETY: a query of this slot, reset in `begin`.
+        unsafe {
+            let query = slot as u32 * PER_SLOT + n;
+            (vk.cmd_write_timestamp)(cmd, STAGE_BOTTOM, self.pool, query);
+        }
+        self.written[slot].push(part);
+    }
+
+    fn line(&mut self) -> Option<String> {
+        if self.seen.len() < FRAMES {
+            return None;
+        }
+        self.lines += 1;
+        let seen = std::mem::take(&mut self.seen);
+        if self.lines % LINES_APART != 1 {
+            return None;
+        }
+        let median = |of: &dyn Fn(&[f64; 5]) -> f64| {
+            let mut all: Vec<f64> = seen.iter().map(of).collect();
+            all.sort_by(f64::total_cmp);
+            all[all.len() / 2]
+        };
+        let [pyramid, features, motion, merge, generate] =
+            [0, 1, 2, 3, 4].map(|p| median(&|m| m[p]));
+        Some(format!(
+            "frame generation: LSFG 4 takes the GPU {:.2} ms for a pair of frames (pyramid {pyramid:.2}, features \
+             {features:.2}, motion {motion:.2}, merge {merge:.2}) and {generate:.2} ms for each generated frame (medians of \
+             {FRAMES})",
+            median(&|m| m[..4].iter().sum()),
+        ))
+    }
+}

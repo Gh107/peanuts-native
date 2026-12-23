@@ -194,6 +194,11 @@ fn tex() -> Option<&'static Tex> {
     unsafe { TEX.load(Ordering::Acquire).as_ref() }
 }
 
+/// The replay's callbacks and its device for the crate's other parts, None before [`pn_vkb_tex_init`].
+pub(crate) fn replay() -> Option<(&'static PnVkbTexHost, &'static PnVkbTexDevice)> {
+    tex().map(|t| (&t.host, &t.dev))
+}
+
 /// Hands over the replay's callbacks and its device, before anything here is asked for a Vulkan object. false = a function
 /// is missing.
 ///

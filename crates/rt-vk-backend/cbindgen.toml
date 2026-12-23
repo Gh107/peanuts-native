@@ -14,6 +14,9 @@ tab_width = 4
 style = "both"
 usize_is_size_t = true
 
+[export]
+exclude = ["vka_fg_lsfg4"]   # declared by vka_framegen.c as the vka_fg_backend it is
+
 [export.rename]
 # as in pn_texture.h
 "PnTexImg" = "vka_img"
