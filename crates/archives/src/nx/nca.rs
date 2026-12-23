@@ -254,8 +254,12 @@ impl Nca {
                 .find(|t| t.rights == rights);
             match (tk, keys.titlekek[kg]) {
                 (None, _) => {
-                    key_why =
-                        "no ticket for its rights id (not in the file, nor in title.keys)".into()
+                    key_why = if c.personal > 0 {
+                        "no ticket it can be read with: the file's is personalized (its title key is wrapped for one console)"
+                    } else {
+                        "no ticket for its rights id (not in the file, nor in title.keys)"
+                    }
+                    .into()
                 }
                 (_, None) => key_why = format!("prod.keys has no titlekek_{kg:02x}"),
                 (Some(t), Some(kek)) => {
@@ -1084,6 +1088,11 @@ mod tests {
             "no ticket for its rights id (not in the file, nor in title.keys)"
         );
         assert!(no_tik.read(0, 0, &mut b).is_err());
+        let mut personal = testdump::ticket(rights);
+        personal[0x140 + 0x141] = 1;
+        let files = testdump::nsp(&[("a.nca", &n), ("a.tik", &personal)]);
+        let personal = open(files, "a.nca", &testdump::keys()).unwrap();
+        assert!(personal.key_why.contains("the file's is personalized"));
         let mut k = testdump::keys();
         k.title_keys.push(super::super::keys::TitleKey {
             rights,
