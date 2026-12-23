@@ -32,8 +32,8 @@ pub use guard::{is_forbidden_entry, validate_zero_game_data, validate_zero_game_
 pub use manifest::{
     AbiSpec, BaselineCompatibility, BaselineWindow, BuildEntry, BuildStatus, Capabilities, CompatConfidence,
     CompatFeatures, CompatReport, CompatStatus, DeviceReport, EngineHold, GameEngine, GameSpec, IssueSeverity,
-    KitManifest, KnownIssue, ModuleDigest, OverallCompat, ShaderResolutionMode, UpdateImpact, parse_compat_report,
-    parse_kit_manifest, parse_strict_toml,
+    KitManifest, KnownIssue, MAX_NEEDS, ModuleDigest, OverallCompat, ShaderResolutionMode, UpdateImpact, check_needs,
+    is_feature_name, parse_compat_report, parse_kit_manifest, parse_strict_toml,
 };
 pub use trust::{
     CapabilityDecision, CapabilityGateState, KitVerification, SignatureState, TrustPolicy, TrustTier,

@@ -64,6 +64,8 @@ pub struct ProbeKitResult {
     pub license: Option<String>,
     pub engine_baseline: u32,
     pub engine_holds: Vec<EngineHoldDto>,
+    /// App features the kit does not work without (`[abi].needs`).
+    pub needs: Vec<String>,
     pub baseline_status: Option<String>,
     pub signature_state: String,
     pub tier: String,
@@ -290,6 +292,7 @@ pub fn probe_kit_bytes(
                 reason: h.reason.clone(),
             })
             .collect(),
+        needs: m.abi.needs.clone(),
         baseline_status: window.map(|w| baseline_status_str(m.abi.check_baseline(w))),
         signature_state: sig_state_str(kit.verification.state).to_string(),
         tier: tier.to_string(),

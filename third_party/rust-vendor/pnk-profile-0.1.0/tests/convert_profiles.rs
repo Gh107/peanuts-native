@@ -38,6 +38,43 @@ fn depth_split_after_is_a_shader_key() {
 }
 
 #[test]
+fn the_tail_keys_survive_the_round_trip() {
+    let convert = |rows: &str| {
+        let tsv = format!("title_id\t010000000000BEEF\nprogram_id\t010000000000BEEF\nname\tSynthetic Game\n{rows}");
+        convert_game_tsv("010000000000BEEF", tsv.as_bytes()).expect("convert game.tsv")
+    };
+    for (rows, want) in [
+        ("", (false, false)),
+        ("tail_declared_sizes\ton\n", (true, false)),
+        ("tail_declared_sizes\toff\n", (false, false)),
+        ("tail_release\ton\n", (false, true)),
+        ("tail_release\toff\n", (false, false)),
+    ] {
+        let toml = serialize_runtime_toml(&convert(rows).runtime).expect("serialize runtime.toml");
+        // A file says nothing of a key that is off, so the kits from before it keep their bytes.
+        assert_eq!(toml.contains("tail_"), want != (false, false), "{rows:?}");
+        let again = parse_runtime_toml(toml.as_bytes()).expect("reparse runtime.toml");
+        let gpu = &again.policies.gpu;
+        assert_eq!((gpu.tail_declared_sizes, gpu.tail_release), want, "{rows:?}");
+    }
+    for key in ["tail_declared_sizes", "tail_release"] {
+        for value in ["1", "ON", ""] {
+            let row = format!("{key}\t{value}\n");
+            let err = convert_game_tsv("010000000000BEEF", row.as_bytes()).unwrap_err();
+            assert!(err.to_string().contains(&format!("{key} must be on or off")), "{err}");
+        }
+    }
+    let play = |rows: &str| {
+        convert(rows)
+            .bucket_counts
+            .get(&KeyBucket::RuntimePlay)
+            .copied()
+            .unwrap_or(0)
+    };
+    assert_eq!(play("tail_declared_sizes\ton\ntail_release\ton\n"), play("") + 2);
+}
+
+#[test]
 fn centroid_input_is_a_shader_key() {
     let tsv = b"title_id\t010000000000BEEF\n\
         program_id\t010000000000BEEF\n\

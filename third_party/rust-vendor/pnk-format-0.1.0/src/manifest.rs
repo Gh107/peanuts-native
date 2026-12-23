@@ -243,6 +243,35 @@ pub struct AbiSpec {
     pub shader_chain: u32,
     pub engine_baseline: u32,
     pub engine_holds: Vec<EngineHold>,
+    /// Names of the app features the kit does not work without; empty for a kit any app that reads `pnk/1` can use.
+    pub needs: Vec<String>,
+}
+
+/// Most features one kit may name in `[abi].needs`.
+pub const MAX_NEEDS: usize = 32;
+
+/// Whether `name` is an app feature's name: lower-case words of letters and digits joined by `.`, `-` or `_`, at most 64 bytes.
+pub fn is_feature_name(name: &str) -> bool {
+    name.len() <= 64
+        && name
+            .split(['.', '-', '_'])
+            .all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
+}
+
+/// Checks a list of app features: valid names, none twice, at most [`MAX_NEEDS`].
+pub fn check_needs(needs: &[String]) -> Result<(), String> {
+    if needs.len() > MAX_NEEDS {
+        return Err(format!("needs names {} features, at most {MAX_NEEDS}", needs.len()));
+    }
+    for (i, n) in needs.iter().enumerate() {
+        if !is_feature_name(n) {
+            return Err(format!("needs: {n:?} is not a feature name"));
+        }
+        if needs[..i].contains(n) {
+            return Err(format!("needs names {n:?} twice"));
+        }
+    }
+    Ok(())
 }
 
 /// Core release epoch window `[floor .. current]` supported by an app build.
@@ -654,7 +683,9 @@ pub fn parse_kit_manifest(bytes: &[u8]) -> Result<KitManifest, PnkError> {
         shader_chain: req_pos_u32(abi_tbl, "shader_chain", "abi")?,
         engine_baseline: opt_pos_u32(abi_tbl, "engine_baseline", "abi")?.unwrap_or(0),
         engine_holds: parse_engine_holds(abi_tbl)?,
+        needs: opt_str_list(abi_tbl, "needs", "abi")?,
     };
+    check_needs(&abi.needs).map_err(|e| PnkError::new("schema:abi.needs", e))?;
 
     let game_tbl = req_table(&doc, "game", "kit")?;
     let program_id = req_str(game_tbl, "program_id", "game")?;

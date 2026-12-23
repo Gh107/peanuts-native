@@ -616,6 +616,22 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
                 runtime.policies.gpu.sb_gw = first == "on";
                 bump(KeyBucket::RuntimePlay);
             }
+            "tail_declared_sizes" | "tail_release" => {
+                if !matches!(first, "on" | "off") {
+                    return Err(ConvertError::Parse {
+                        game_id: game_id.into(),
+                        line: *line,
+                        message: format!("{key} must be on or off: {first:?}"),
+                    });
+                }
+                let gpu = &mut runtime.policies.gpu;
+                if key == "tail_release" {
+                    gpu.tail_release = first == "on";
+                } else {
+                    gpu.tail_declared_sizes = first == "on";
+                }
+                bump(KeyBucket::RuntimePlay);
+            }
             "mem_fileback" => {
                 runtime.policies.gpu.mem_fileback = first != "off";
                 bump(KeyBucket::RuntimePlay);

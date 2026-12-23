@@ -38,6 +38,58 @@ pub struct PnkFeedEntry {
     pub size: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// App features this version does not work without. Absent in a feed from before the field: `min_app_version` decides then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<Vec<String>>,
+    /// Earlier versions: for apps that cannot use this one, and for a player who wants one back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub older: Vec<OlderKit>,
+    /// What this version and the ones before it changed, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<KitChanges>,
+}
+
+/// An earlier version of a kit that can still be had.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OlderKit {
+    pub kit_version: String,
+    pub engine_baseline: u32,
+    pub core_api: u32,
+    pub sha256: String,
+    pub download_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_app_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<Vec<String>>,
+}
+
+/// One version's lines for players.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KitChanges {
+    pub version: String,
+    pub date: String,
+    pub lines: Vec<ChangeLine>,
+}
+
+/// One change: its kind (`new`, `fixed`, `changed`, ...), what players get, and the GitHub logins of who made it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeLine {
+    pub kind: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub authors: Vec<String>,
+}
+
+/// What the running app supports. With `features`, an entry's `needs` decide and its `min_app_version` is only words for
+/// players; an entry without `needs`, or an app that gives no features, falls back to `version`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AppSupport<'a> {
+    pub epoch_floor: u32,
+    pub epoch_current: u32,
+    pub features: Option<&'a [&'a str]>,
+    pub version: Option<&'a str>,
 }
 
 /// Local installed kit state supplied by the launcher or CLI for feed diffing.
@@ -81,6 +133,31 @@ pub struct FeedAction {
     pub action: FeedActionKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installed_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Every version the feed has, newest first. The entry itself is the first of them this app can use, or the newest when it
+    /// can use none.
+    #[serde(default)]
+    pub versions: Vec<KitVersion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<KitChanges>,
+}
+
+/// One version of a kit, as the running app sees it. One it cannot use yet can be fetched ahead, for the app that will.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KitVersion {
+    pub kit_version: String,
+    pub engine_baseline: u32,
+    pub sha256: String,
+    pub download_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_app_version: Option<String>,
+    pub usable: bool,
+    /// The features this app lacks; empty when something else stands in the way (`reason`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
@@ -258,8 +335,7 @@ pub fn filter_and_diff_feed(
     filter_and_diff_feed_for_app(manifest, installed, epoch_floor, epoch_current, None)
 }
 
-/// Validates a parsed feed manifest and classifies each entry against `installed`, `[epoch_floor..=epoch_current]`,
-/// and an optional running `app_version` checked against each entry's `min_app_version`.
+/// As [`filter_and_diff_feed`], with the running `app_version` checked against each entry's `min_app_version`.
 pub fn filter_and_diff_feed_for_app(
     manifest: &PnkFeedManifest,
     installed: &[InstalledKitState],
@@ -267,6 +343,91 @@ pub fn filter_and_diff_feed_for_app(
     epoch_current: u32,
     app_version: Option<&str>,
 ) -> Result<FeedEvaluationReport, String> {
+    let app = AppSupport {
+        epoch_floor,
+        epoch_current,
+        version: app_version,
+        ..AppSupport::default()
+    };
+    evaluate_feed(manifest, installed, &app)
+}
+
+/// Why an app cannot use a kit version.
+struct Blocked {
+    action: FeedActionKind,
+    missing: Vec<String>,
+    reason: String,
+}
+
+fn blocked(
+    baseline: u32,
+    needs: Option<&[String]>,
+    min_app_version: Option<&str>,
+    app: &AppSupport<'_>,
+) -> Option<Blocked> {
+    let no = |action, missing, reason| {
+        Some(Blocked {
+            action,
+            missing,
+            reason,
+        })
+    };
+    if baseline < app.epoch_floor {
+        let why = format!("engine_baseline {baseline} is below floor {}", app.epoch_floor);
+        return no(FeedActionKind::IncompatibleEpoch, Vec::new(), why);
+    }
+    if baseline > app.epoch_current {
+        let why = format!("engine_baseline {baseline} is above current {}", app.epoch_current);
+        return no(FeedActionKind::IncompatibleEpoch, Vec::new(), why);
+    }
+    if let (Some(needs), Some(have)) = (needs, app.features) {
+        let missing: Vec<String> = needs.iter().filter(|n| !have.contains(&n.as_str())).cloned().collect();
+        if missing.is_empty() {
+            return None;
+        }
+        let why = format!("the app lacks {}", missing.join(", "));
+        return no(FeedActionKind::RequiresNewerApp, missing, why);
+    }
+    let (Some(cur), Some(min)) = (app.version, min_app_version) else {
+        return None;
+    };
+    if min.trim().is_empty() {
+        return None;
+    }
+    let why = match compare_semver(cur, min) {
+        Some(Ordering::Less) => format!("requires app version {min} (running {cur})"),
+        None => format!("cannot compare min_app_version {min:?} against running {cur:?}"),
+        Some(_) => return None,
+    };
+    no(FeedActionKind::RequiresNewerApp, Vec::new(), why)
+}
+
+fn check_release(title: &str, version: &str, sha256: &str, url: &str, needs: Option<&[String]>) -> Result<(), String> {
+    if version.trim().is_empty() {
+        return Err(format!("empty kit_version for feed entry {title}"));
+    }
+    if !is_exact_hex(sha256, 64) {
+        return Err(format!(
+            "invalid feed entry sha256 {sha256:?} for {title}: expected 64 hex characters"
+        ));
+    }
+    let rest = url.trim().strip_prefix("https://").unwrap_or("");
+    if rest.is_empty() || rest.starts_with('/') || rest.contains(char::is_whitespace) {
+        return Err(format!(
+            "invalid download_url {url:?} for feed entry {title}: expected https:// URL"
+        ));
+    }
+    pnk_format::check_needs(needs.unwrap_or_default()).map_err(|e| format!("feed entry {title}: {e}"))
+}
+
+/// Validates a parsed feed manifest and says for each kit what this app can do with it: the newest version it can use,
+/// against what is installed, and the newest of all when that is another.
+pub fn evaluate_feed(
+    manifest: &PnkFeedManifest,
+    installed: &[InstalledKitState],
+    app: &AppSupport<'_>,
+) -> Result<FeedEvaluationReport, String> {
+    let (epoch_floor, epoch_current) = (app.epoch_floor, app.epoch_current);
     if manifest.version != 1 {
         return Err(format!(
             "unsupported feed manifest version {}; expected 1",
@@ -310,79 +471,81 @@ pub fn filter_and_diff_feed_for_app(
         if !seen_titles.insert(tid_key.clone()) {
             return Err(format!("duplicate feed entry title_id {}", kit.title_id));
         }
-        if kit.kit_version.trim().is_empty() {
-            return Err(format!("empty kit_version for feed entry {}", kit.title_id));
-        }
-        if !is_exact_hex(&kit.sha256, 64) {
-            return Err(format!(
-                "invalid feed entry sha256 {:?} for {}: expected 64 hex characters",
-                kit.sha256, kit.title_id
-            ));
+        check_release(
+            &kit.title_id,
+            &kit.kit_version,
+            &kit.sha256,
+            &kit.download_url,
+            kit.needs.as_deref(),
+        )?;
+        for o in &kit.older {
+            check_release(
+                &kit.title_id,
+                &o.kit_version,
+                &o.sha256,
+                &o.download_url,
+                o.needs.as_deref(),
+            )?;
         }
         let tier_trimmed = kit.tier.trim();
         if tier_trimmed.is_empty() {
             return Err(format!("empty tier for feed entry {}", kit.title_id));
         }
-        let url_trimmed = kit.download_url.trim();
-        if !url_trimmed.starts_with("https://")
-            || url_trimmed.len() <= "https://".len()
-            || url_trimmed["https://".len()..].starts_with('/')
-            || url_trimmed.contains(char::is_whitespace)
-        {
-            return Err(format!(
-                "invalid download_url {:?} for feed entry {}: expected https:// URL",
-                kit.download_url, kit.title_id
-            ));
-        }
+        let mut all: Vec<OlderKit> = kit.older.clone();
+        all.push(OlderKit {
+            kit_version: kit.kit_version.clone(),
+            engine_baseline: kit.engine_baseline,
+            core_api: kit.core_api,
+            sha256: kit.sha256.clone(),
+            download_url: kit.download_url.clone(),
+            min_app_version: kit.min_app_version.clone(),
+            size: kit.size,
+            needs: kit.needs.clone(),
+        });
+        all.sort_by(|a, b| compare_semver(&b.kit_version, &a.kit_version).unwrap_or(Ordering::Equal));
+        let mut stops: Vec<Option<Blocked>> = all
+            .iter()
+            .map(|v| blocked(v.engine_baseline, v.needs.as_deref(), v.min_app_version.as_deref(), app))
+            .collect();
+        let versions = all
+            .iter()
+            .zip(&stops)
+            .map(|(v, stop)| KitVersion {
+                kit_version: v.kit_version.clone(),
+                engine_baseline: v.engine_baseline,
+                sha256: v.sha256.clone(),
+                download_url: v.download_url.clone(),
+                size: v.size,
+                min_app_version: v.min_app_version.clone(),
+                usable: stop.is_none(),
+                missing: stop.as_ref().map(|b| b.missing.clone()).unwrap_or_default(),
+                reason: stop.as_ref().map(|b| b.reason.clone()),
+            })
+            .collect();
+        let at = stops.iter().position(Option::is_none).unwrap_or(0);
+        let (pick, stop) = (all.swap_remove(at), stops.swap_remove(at));
 
         let existing = installed_by_title.get(&tid_key).copied();
         let installed_version = existing.map(|i| i.kit_version.clone());
-        let min_app_blocked = match (app_version, kit.min_app_version.as_deref()) {
-            (Some(cur), Some(min)) if !min.trim().is_empty() => match compare_semver(cur, min) {
-                Some(Ordering::Less) => Some(format!("requires app version {min} (running {cur})")),
-                None => Some(format!(
-                    "cannot compare min_app_version {min:?} against running {cur:?}"
-                )),
-                Some(_) => None,
-            },
-            _ => None,
-        };
-
-        let (action, reason) = if kit.engine_baseline < epoch_floor {
-            (
-                FeedActionKind::IncompatibleEpoch,
-                Some(format!(
-                    "engine_baseline {} is below floor {}",
-                    kit.engine_baseline, epoch_floor
-                )),
-            )
-        } else if kit.engine_baseline > epoch_current {
-            (
-                FeedActionKind::IncompatibleEpoch,
-                Some(format!(
-                    "engine_baseline {} is above current {}",
-                    kit.engine_baseline, epoch_current
-                )),
-            )
-        } else if let Some(msg) = min_app_blocked {
-            (FeedActionKind::RequiresNewerApp, Some(msg))
+        let (action, reason) = if let Some(b) = stop {
+            (b.action, Some(b.reason))
         } else if let Some(inst) = existing {
-            if inst.kit_version == kit.kit_version && inst.sha256.eq_ignore_ascii_case(&kit.sha256) {
+            if inst.kit_version == pick.kit_version && inst.sha256.eq_ignore_ascii_case(&pick.sha256) {
                 (FeedActionKind::UpToDate, None)
-            } else if kit.engine_baseline < inst.engine_baseline {
+            } else if pick.engine_baseline < inst.engine_baseline {
                 (
                     FeedActionKind::DowngradeBlocked,
                     Some(format!(
                         "engine_baseline {} is lower than installed {}",
-                        kit.engine_baseline, inst.engine_baseline
+                        pick.engine_baseline, inst.engine_baseline
                     )),
                 )
-            } else if compare_semver(&kit.kit_version, &inst.kit_version) == Some(Ordering::Less) {
+            } else if compare_semver(&pick.kit_version, &inst.kit_version) == Some(Ordering::Less) {
                 (
                     FeedActionKind::DowngradeBlocked,
                     Some(format!(
                         "kit_version {} is older than installed {}",
-                        kit.kit_version, inst.kit_version
+                        pick.kit_version, inst.kit_version
                     )),
                 )
             } else {
@@ -395,18 +558,20 @@ pub fn filter_and_diff_feed_for_app(
         entries.push(FeedAction {
             title_id: kit.title_id.clone(),
             name: kit.name.clone(),
-            kit_version: kit.kit_version.clone(),
+            kit_version: pick.kit_version,
             tier: tier_trimmed.to_string(),
-            engine_baseline: kit.engine_baseline,
-            core_api: kit.core_api,
-            sha256: kit.sha256.clone(),
-            download_url: kit.download_url.clone(),
-            min_app_version: kit.min_app_version.clone(),
-            size: kit.size,
+            engine_baseline: pick.engine_baseline,
+            core_api: pick.core_api,
+            sha256: pick.sha256,
+            download_url: pick.download_url,
+            min_app_version: pick.min_app_version,
+            size: pick.size,
             notes: kit.notes.clone(),
             action,
             installed_version,
             reason,
+            versions,
+            changes: kit.changes.clone(),
         });
     }
 
@@ -447,6 +612,23 @@ pub fn verify_and_filter_feed_for_app(
     epoch_floor: u32,
     epoch_current: u32,
     app_version: Option<&str>,
+) -> FeedVerificationResult {
+    let app = AppSupport {
+        epoch_floor,
+        epoch_current,
+        version: app_version,
+        ..AppSupport::default()
+    };
+    verify_and_evaluate_feed(feed_json, sig_hex, pubkey_hex, installed_json, &app)
+}
+
+/// Verifies the feed's Ed25519 signature, parses it and the installed kits, and evaluates it for `app` ([`evaluate_feed`]).
+pub fn verify_and_evaluate_feed(
+    feed_json: &str,
+    sig_hex: &str,
+    pubkey_hex: &str,
+    installed_json: &str,
+    app: &AppSupport<'_>,
 ) -> FeedVerificationResult {
     if let Err(err) = verify_feed_signature(feed_json.as_bytes(), sig_hex, pubkey_hex) {
         return FeedVerificationResult {
@@ -491,7 +673,7 @@ pub fn verify_and_filter_feed_for_app(
         }
     };
 
-    match filter_and_diff_feed_for_app(&manifest, &installed, epoch_floor, epoch_current, app_version) {
+    match evaluate_feed(&manifest, &installed, app) {
         Ok(report) => FeedVerificationResult {
             ok: true,
             error: None,
@@ -854,5 +1036,101 @@ mod tests {
         assert_eq!(hf_old.entries[0].action, FeedActionKind::RequiresNewerApp);
         let hf_ok = filter_and_diff_feed_for_app(&hotfix, &[], 0, 2, Some("0.3.0.2")).unwrap();
         assert_eq!(hf_ok.entries[0].action, FeedActionKind::Install);
+    }
+
+    fn kit_with(needs: Option<&[&str]>, older: serde_json::Value) -> PnkFeedManifest {
+        let mut kit = serde_json::json!({
+            "title_id": "0100000000010000", "name": "Odyssey", "kit_version": "1.2.0", "tier": "official",
+            "engine_baseline": 0, "core_api": 2, "sha256": "a".repeat(64),
+            "download_url": "https://kits.example/odyssey-1.2.0.pnk", "min_app_version": "0.2.4", "older": older
+        });
+        if let Some(n) = needs {
+            kit["needs"] = serde_json::json!(n);
+        }
+        let doc = serde_json::json!({
+            "version": 1, "channel": "stable", "generated_at": "2026-12-23T00:00:00Z", "kits": [kit]
+        });
+        serde_json::from_value(doc).unwrap()
+    }
+
+    fn older(version: &str, needs: &[&str], sha: char) -> serde_json::Value {
+        serde_json::json!({
+            "kit_version": version, "engine_baseline": 0, "core_api": 2, "sha256": sha.to_string().repeat(64),
+            "download_url": format!("https://kits.example/odyssey-{version}.pnk"), "min_app_version": "0.2.3", "needs": needs
+        })
+    }
+
+    fn app<'a>(features: &'a [&'a str], version: &'a str) -> AppSupport<'a> {
+        AppSupport {
+            epoch_floor: 0,
+            epoch_current: 3,
+            features: Some(features),
+            version: Some(version),
+        }
+    }
+
+    #[test]
+    fn features_decide_and_the_version_name_does_not() {
+        let m = kit_with(Some(&["kit.options"]), serde_json::json!([]));
+        // A build from source calls itself 0.1-bringup and has the feature.
+        let dev = evaluate_feed(&m, &[], &app(&["kit.options", "kit.recommend"], "0.1-bringup")).unwrap();
+        assert_eq!(dev.entries[0].action, FeedActionKind::Install);
+        assert!(dev.entries[0].versions[0].usable);
+        // A release with a high enough number and without the feature does not get the kit.
+        let lacks = evaluate_feed(&m, &[], &app(&["kit.recommend"], "0.9.0")).unwrap();
+        assert_eq!(lacks.entries[0].action, FeedActionKind::RequiresNewerApp);
+        assert_eq!(lacks.entries[0].versions[0].missing, ["kit.options"]);
+        // A feed from before the field: the version decides, as it did.
+        let before = kit_with(None, serde_json::json!([]));
+        let old = evaluate_feed(&before, &[], &app(&["kit.options"], "0.2.3")).unwrap();
+        assert_eq!(old.entries[0].action, FeedActionKind::RequiresNewerApp);
+        assert!(!old.entries[0].versions[0].usable && old.entries[0].versions[0].missing.is_empty());
+    }
+
+    #[test]
+    fn an_app_without_the_feature_gets_the_newest_version_it_can_use() {
+        let list = serde_json::json!([older("1.0.0", &[], 'b'), older("1.1.0", &["kit.recommend"], 'c')]);
+        let m = kit_with(Some(&["kit.options"]), list);
+        let app = app(&["kit.recommend"], "0.2.3");
+        let e = &evaluate_feed(&m, &[], &app).unwrap().entries[0];
+        assert_eq!((e.kit_version.as_str(), e.action), ("1.1.0", FeedActionKind::Install));
+        assert!(e.download_url.ends_with("odyssey-1.1.0.pnk") && e.sha256.starts_with('c'));
+        let seen: Vec<_> = e.versions.iter().map(|v| (v.kit_version.as_str(), v.usable)).collect();
+        assert_eq!(seen, [("1.2.0", false), ("1.1.0", true), ("1.0.0", true)]);
+        assert!(e.versions[0].download_url.ends_with("odyssey-1.2.0.pnk") && e.versions[0].sha256.starts_with('a'));
+        assert_eq!(e.versions[0].min_app_version.as_deref(), Some("0.2.4"));
+
+        let have = |version: &str, sha: char| {
+            [InstalledKitState {
+                title_id: "0100000000010000".into(),
+                kit_version: version.into(),
+                sha256: sha.to_string().repeat(64),
+                engine_baseline: 0,
+            }]
+        };
+        let same = &evaluate_feed(&m, &have("1.1.0", 'c'), &app).unwrap().entries[0];
+        assert_eq!(same.action, FeedActionKind::UpToDate);
+        assert!(
+            !same.versions[0].usable,
+            "the player still learns that 1.2.0 waits for a newer app"
+        );
+        // The newest kit is installed and the app went back: nothing older is pushed over it.
+        let ahead = &evaluate_feed(&m, &have("1.2.0", 'a'), &app).unwrap().entries[0];
+        assert_eq!(ahead.action, FeedActionKind::DowngradeBlocked);
+    }
+
+    #[test]
+    fn a_feed_with_bad_needs_or_a_bad_older_kit_is_refused() {
+        let app = app(&[], "0.2.3");
+        let bad = kit_with(Some(&["Kit Options"]), serde_json::json!([]));
+        assert!(
+            evaluate_feed(&bad, &[], &app)
+                .unwrap_err()
+                .contains("not a feature name")
+        );
+        let mut o = older("1.0.0", &[], 'b');
+        o["download_url"] = "http://kits.example/x.pnk".into();
+        let bad = kit_with(Some(&[]), serde_json::json!([o]));
+        assert!(evaluate_feed(&bad, &[], &app).unwrap_err().contains("https://"));
     }
 }
