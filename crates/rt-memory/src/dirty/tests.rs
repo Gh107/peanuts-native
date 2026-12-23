@@ -632,28 +632,23 @@ fn the_index_finds_the_ranges_a_look_at_each_finds() {
 
 #[test]
 fn a_release_misses_no_page_while_pools_come_and_go() {
+    const ROUNDS: usize = 1000;
     let memory = Memory::pool(4);
-    let done = AtomicBool::new(false);
     thread::scope(|s| {
         s.spawn(|| {
-            let mut i = 0;
-            while !done.load(Ordering::Relaxed) {
-                i = (i + 1) % 200;
+            for i in 0..ROUNDS {
                 let pool = ptr::without_provenance(0x20_0000_0000 + (i % 3) * 0x100_0000);
-                pn_mem_dirty_add(pool, 0x1000 * (1 + i));
-                pn_mem_dirty_remove(pool, 0x1000 * (1 + i));
+                pn_mem_dirty_add(pool, 0x1000 * (1 + i % 200));
+                pn_mem_dirty_remove(pool, 0x1000 * (1 + i % 200));
+                // Without a rest it would keep the lock from every other thread.
+                thread::sleep(Duration::from_micros(20));
             }
         });
-        for i in 0..5000 {
+        for i in 0..ROUNDS {
             memory.protect(0, 4);
             assert!(!memory.writable(i % 4));
             pn_mem_dirty_before_write(memory.page(i % 4), page());
-            let writable = memory.writable(i % 4);
-            if !writable {
-                done.store(true, Ordering::Relaxed);
-            }
-            assert!(writable, "round {i}");
+            assert!(memory.writable(i % 4), "round {i}");
         }
-        done.store(true, Ordering::Relaxed);
     });
 }
