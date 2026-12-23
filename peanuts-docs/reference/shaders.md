@@ -60,6 +60,14 @@ Finding, keying and translating shaders (`packer/shader_split.py`, `dmsh_build.p
 - **Fix:** `scan_file` leaves out a file whose reader fails, with `[RED] <file>: <why> (its shaders are left out)`, and the split goes on; at the end it prints `[RED] <n> file(s) could not be read, their shaders are left out (first: …)` and writes its tables. The NSP script shows that line and packs a provisional profile's IPA without those shaders; for a registered profile it stops there, since the profile's tables were split from every file. `nlg_dict` checks that the records and chunks fit the index and every chunk index is in range before reading it. The format itself still needs a reader: the line names the archive and, for NLG, its header bytes.
 - **Found on:** Mario Strikers: Battle League (no profile; [seedds/nxnative#282](https://github.com/seedds/nxnative/pull/282)): one of its 879 Next Level Games archives, a revision `nlg_dict` does not read.
 
+### Dimps' EMZ files hide shaders from the split
+
+- **Symptom:** the full shader split of a Dimps game finds only the shaders in `main` (Dragon Ball Xenoverse 2: 3,963 of 8,014, 284 vertex shaders among them) and names no unreadable file.
+- **Cause:** the other shaders are BNSH files in `.emz` files inside the game's CPK archives. An EMZ file is `#EMZ`, then u32 CRC32 and u32 length of the data, u32 offset of the stream (0x10), and one raw deflate stream. No reader knew the magic, so the split passed over them.
+- **Fix:** `emz` in `packer/shader_split.py`, for a loose file (`plain_blob`) and an archive member (`scan_blob`). It checks the length and the CRC32 and names a damaged file; what a member expands to is charged to the same budget as Yaz0 ([below](#a-yaz0-member-that-expands-is-not-overlap)).
+- **Found on:** Dragon Ball Xenoverse 2 1.27.00 (`010078D000F88000`): all 13 EMZ files decompress to the length and CRC32 in their headers, and all 8,014 shaders translate.
+- **Tests:** `packer/tests/test_split_emz.py`.
+
 ### A Yaz0 member that expands is not overlap
 
 - **Symptom:** the split leaves out archives whose members do not overlap: `[RED] <file>/<member>.szs/#7: the archive members add up to more than 16 times the file (members that overlap)`, then `[RED] <n> file(s) could not be read`, and a registered profile's build stops there.
