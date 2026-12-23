@@ -679,6 +679,25 @@ typedef struct PnPanelGrid {
 } PnPanelGrid;
 
 /**
+ * The picture's rectangle on the display, turned by the swapchain's `preTransform`.
+ */
+typedef struct PnPictureTurn {
+    /**
+     * The viewport on the swapchain image: x, y, width, height.
+     */
+    float viewport[4];
+    /**
+     * The swapchain pixel q in the picture's pixels: `q.x * [0..2] + q.y * [2..4] + [4..6]`.
+     */
+    int32_t pixel[6];
+    /**
+     * The viewport's own position p (0 to 1) in the picture: u = `[0] p.x + [1] p.y + [4]`,
+     * v = `[2] p.x + [3] p.y + [5]`.
+     */
+    float unit[6];
+} PnPictureTurn;
+
+/**
  * Where one present lands and where the beat stands after it (ns, the caller's clock).
  */
 typedef struct PnPresentPace {
@@ -1263,6 +1282,36 @@ uint64_t pn_sched_panel_grid_next(struct PnPanelGrid *g,
                                   uint64_t period_ns,
                                   uint64_t now,
                                   int32_t *late);
+
+/**
+ * The turn of the picture `[dx, dx + dw) x [dy, dy + dh)` of the display on a swapchain image of
+ * `w x h` pixels with the `preTransform` `pre`. It is the turn applied to the content before
+ * presentation, so `ROTATE_90` draws the picture a quarter turn clockwise.
+ */
+struct PnPictureTurn pn_sched_picture_turn(uint32_t pre,
+                                           int32_t w,
+                                           int32_t h,
+                                           int32_t dx,
+                                           int32_t dy,
+                                           int32_t dw,
+                                           int32_t dh);
+
+/**
+ * `unit` in texture coordinates, for the crop `[cx, cx + cw) x [cy, cy + ch)` of a texture of
+ * `tw x th` pixels, in the same order. `bottom_up`: the texture is stored from its lower-left.
+ *
+ * # Safety
+ * `unit` must point to 6 readable and `out` to 6 writable `f32` elements.
+ */
+void pn_sched_picture_uv(const float *unit,
+                         int32_t cx,
+                         int32_t cy,
+                         int32_t cw,
+                         int32_t ch,
+                         int32_t tw,
+                         int32_t th,
+                         bool bottom_up,
+                         float *out);
 
 /**
  * [`present_pace`] for the C side.

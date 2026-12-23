@@ -17,3 +17,4 @@ function	mtl_presented_time		ba5eb6f58a	gone			replaced by gpb_presented_time in
 function	mtl_snap_acquire_wait		ba5eb6f58a	gone			replaced by gpb_snap_acquire_wait in upstream #3446
 function	mtl_snap_on		ba5eb6f58a	gone			replaced by gpb_snap_on in upstream #3446
 function	mtl_xv_window_tex		ba5eb6f58a	gone			replaced by gpb_xv_window_tex in upstream #3446
+function	raw_unorm_twin		b742aea6f3	moved	crates/rt-texture/src/format.rs::raw_unorm_twin	crates/rt-texture/tests/format_tests.rs::twins_and_texel_bytes_answer_what_the_c_functions_answered	
