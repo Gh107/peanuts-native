@@ -179,7 +179,6 @@
       "ceiling": 298,
       "exception": "statvfs free-bytes helper; vkfb_take rollback reserve, unknown_lo/hi guard, and overflow-safe vkfb_fresh"
     },
-    "engine/gfx/vk_android/vka_fmtlist.h": 42,
     "engine/gfx/vk_android/vka_fpenv.h": 52,
     "engine/gfx/vk_android/vka_framegen.c": 546,
     "engine/gfx/vk_android/vka_fsr3.c": 428,
@@ -250,7 +249,6 @@
       "ceiling": 845,
       "exception": "enable VK_KHR_portability_subset when offered by the driver"
     },
-    "engine/gfx/vk_android/vka_relist.h": 72,
     "engine/gfx/vk_android/vka_replay.c": 575,
     "engine/gfx/vk_android/vka_resscale.h": 124,
     "engine/gfx/vk_android/vka_resscale.inc": 202,
@@ -268,7 +266,6 @@
     "engine/gfx/vk_android/vka_shadow.c": 990,
     "engine/gfx/vk_android/vka_shlib.h": 41,
     "engine/gfx/vk_android/vka_skipwarn.h": 46,
-    "engine/gfx/vk_android/vka_soft.h": 56,
     "engine/gfx/vk_android/vka_sparse.c": 337,
     "engine/gfx/vk_android/vka_sparse_plain.h": 32,
     "engine/gfx/vk_android/vka_tbuf.c": 214,
@@ -466,7 +463,6 @@
     },
     "engine/host/tests/t_android_fgpace.c": 338,
     "engine/host/tests/t_android_fileback.c": 125,
-    "engine/host/tests/t_android_fmtlist.c": 55,
     "engine/host/tests/t_android_fpenv.c": 78,
     "engine/host/tests/t_android_glattr.c": 43,
     "engine/host/tests/t_android_gmem.c": 73,
@@ -510,7 +506,6 @@
     "engine/host/tests/t_android_raw32.c": 22,
     "engine/host/tests/t_android_rcgpu.c": 52,
     "engine/host/tests/t_android_rcgpu_vk.c": 173,
-    "engine/host/tests/t_android_relist.c": 80,
     "engine/host/tests/t_android_resscale.c": 195,
     "engine/host/tests/t_android_retire.c": {
       "ceiling": 17,
@@ -522,7 +517,6 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/tests/t_android_skipwarn.c": 67,
-    "engine/host/tests/t_android_soft.c": 62,
     "engine/host/tests/t_android_sparse_plain.c": 48,
     "engine/host/tests/t_android_spvpatch.c": 1297,
     "engine/host/tests/t_android_t2tpath.c": 40,

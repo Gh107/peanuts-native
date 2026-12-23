@@ -709,7 +709,8 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     // PEANUTS: tbuf (see above). A buffer texture's integer format takes its float twin in the list, a float one its uint twin: the translator declares a fetched texture float
     // when it has no type answer, and KTGL takes the bits back with as_type<int> (nvn_mtl.m tbuf_view_format), so the view of the shader's class (class_twin) is there without waiting for the pair to be learned
     if (tbuf && ubwc && f->kind <= 2) { VkFormat tw = class_twin(f->vk, f->kind ? 0 : 1); if (tw && !pn_tex_formats_has(&im->fl, (uint32_t)f->vk, (uint32_t)tw) && im->fl.nx < VL_PER_IMAGE) im->fl.x[im->fl.nx++] = (uint32_t)tw; }
-    uint32_t fls[2 + VL_PER_IMAGE]; int nfl = ubwc ? pn_tex_formats_entries(&im->fl, (uint32_t)f->vk, fls) : 0;   // (own format first, no UNDEFINED entry)
+    uint32_t fls[2 + VL_PER_IMAGE] = {0};   // zeroed: all of it goes into im->vf, which keys framebuffers
+    int nfl = ubwc ? pn_tex_formats_entries(&im->fl, (uint32_t)f->vk, fls) : 0;   // (own format first, no UNDEFINED entry)
     if (im->astc_transcode) {
         fls[0] = (uint32_t)VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
         fls[1] = (uint32_t)VK_FORMAT_ASTC_4x4_SRGB_BLOCK;

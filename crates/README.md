@@ -39,6 +39,24 @@ a crate without a layer fails ([Crate layers](../peanuts-docs/development/core/R
 
 The layer `backend` also has a place for `rt-nvn`, the NVN front end, which does not exist yet.
 
+## Which crate owns a piece of code
+
+A part that leaves C goes straight to the crate that keeps it. The callers and the topic decide, not the file's name. Take the
+first line that fits:
+
+1. The NVN front end and the Vulkan side both need it: a runtime crate, by topic. `rt-nvn` and `rt-vk-backend` never depend on
+   each other. Example: block-linear texture copies are in `rt-texture`, because the game's own texel reads and the upload use them.
+2. It describes only the game's NVN objects or commands: `rt-nvn`.
+3. It is a fact about a driver or a GPU (what it can do, what is broken, a default value): `rt-gpu-hal`. How a frame runs, its pace
+   and Vulkan's own mechanics do not go there.
+4. It decides about images, their formats, sizes and contents: `rt-texture`. About shaders, their rewrites and pipelines: `rt-pso`.
+   About passes, their order, barriers and what a draw does to a target: `rt-rendergraph`. About guest memory: `rt-memory`.
+5. It is Vulkan's mechanics (commands, semaphores, objects): `rt-vk-backend`.
+6. It is about when something runs (present pace, threads, the GPU's clock): `rt-scheduler`.
+
+If two of them fit, split the part. If none fits, ask in the pull request before moving it. An exported function that lost its last
+C caller goes with the move.
+
 ## One static library
 
 Only [rt-host](rt-host/README.md) is a static library. The runtime and backend crates are rlibs, and rt-host puts them, with one copy of
