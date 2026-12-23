@@ -32,9 +32,14 @@ impl Hasher for Steps {
     }
 
     fn write(&mut self, bytes: &[u8]) {
-        for c in bytes.chunks(8) {
+        let words = bytes.chunks_exact(8); // (chunks of up to 8 are a memcpy call each)
+        let rest = words.remainder();
+        for w in words {
+            self.write_u64(u64::from_le_bytes(w.try_into().unwrap()));
+        }
+        if !rest.is_empty() {
             let mut w = [0; 8];
-            w[..c.len()].copy_from_slice(c);
+            w[..rest.len()].copy_from_slice(rest);
             self.write_u64(u64::from_le_bytes(w));
         }
     }
@@ -121,6 +126,15 @@ impl<K: Hash + Eq, V> Grown<K, V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bytes_are_hashed_as_words() {
+        let (mut bytes, mut words) = (Steps(7), Steps(7));
+        bytes.write(&[1, 0, 0, 0, 0, 0, 0, 2, 3, 4, 5]);
+        words.write_u64(2 << 56 | 1);
+        words.write_u64(5 << 16 | 4 << 8 | 3);
+        assert_eq!(bytes.finish(), words.finish());
+    }
 
     #[test]
     fn each_key_is_made_once() {
