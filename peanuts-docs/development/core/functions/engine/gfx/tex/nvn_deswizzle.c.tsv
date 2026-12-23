@@ -1,7 +1,7 @@
 kind	name	function	commit	fate	where	test	why
 function	gob_off			moved	crates/rt-texture/src/deswizzle.rs::nvn_bl_offset	crates/rt-texture/src/deswizzle.rs::gob_orders	The NVN adapter supplies layout metadata to rt-texture.
-function	mip			moved	crates/rt-texture/src/deswizzle.rs::pn_tex_tiled_level	crates/rt-texture/src/deswizzle.rs::level_geometry	The NVN adapter supplies layout metadata to rt-texture.
+function	mip			moved	crates/rt-texture/src/layout.rs::tiled_level	crates/rt-texture/tests/layout_tests.rs::a_level_as_the_copies_take_it	The NVN adapter supplies layout metadata to rt-texture.
 function	move			moved	crates/rt-texture/src/deswizzle.rs::pn_tex_move_tiled	crates/rt-texture/src/deswizzle.rs::partial_rows	The NVN adapter supplies layout metadata to rt-texture.
 function	nvn_bl_offset			moved	crates/rt-texture/src/deswizzle.rs::nvn_bl_offset	crates/rt-texture/src/deswizzle.rs::gob_orders	The NVN adapter supplies layout metadata to rt-texture.
 function	nvn_deswizzle			moved	crates/rt-texture/src/deswizzle.rs::pn_tex_move_tiled	crates/rt-texture/src/deswizzle.rs::partial_rows	The NVN adapter supplies layout metadata to rt-texture.
-function	nvn_deswizzle_geom			moved	crates/rt-texture/src/deswizzle.rs::pn_tex_tiled_level	crates/rt-texture/src/deswizzle.rs::level_geometry	The NVN adapter supplies layout metadata to rt-texture.
+function	nvn_deswizzle_geom			moved	crates/rt-texture/src/layout.rs::tiled_level	crates/rt-texture/tests/layout_tests.rs::a_level_as_the_copies_take_it	The NVN adapter supplies layout metadata to rt-texture.

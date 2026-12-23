@@ -1,2 +1,2 @@
 kind	name	function	commit	fate	where	test	why
-function	nvn_tiled_level_bytes			moved	crates/rt-texture/src/deswizzle.rs::nvn_tiled_level_bytes	crates/rt-texture/src/deswizzle.rs::level_geometry	The NVN adapter supplies layout metadata to rt-texture.
+function	nvn_tiled_level_bytes			moved	crates/rt-texture/src/deswizzle.rs::nvn_tiled_level_bytes	crates/rt-texture/tests/layout_tests.rs::a_level_as_the_copies_take_it	The NVN adapter supplies layout metadata to rt-texture.

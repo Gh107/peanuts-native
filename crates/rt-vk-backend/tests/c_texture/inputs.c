@@ -127,11 +127,11 @@ static void read_one(int checked) {
     if (below(6) == 0) t.d.pkg_block_h = 1 + below(5);
     uint32_t order = below(4) == 0;
 #ifdef NEW
-    t.L.is_switch2 = order;
+    nvn_tex_layout(&t.d, order, &t.L);
 #else
     nvn_gob_switch2 = (int)order;
-#endif
     nvn_tex_layout(&t.d, &t.L);
+#endif
     t.mem = below(12) ? malloc(t.L.size + 1) : NULL;
     for (uint64_t i = 0; t.mem && i < t.L.size; i++) t.mem[i] = (uint8_t)(rnd() >> 7);
     if (below(9) == 0) t.pool = &sparse;
@@ -273,11 +273,11 @@ static void passes(void) {
     if (below(5) == 0) t.d.pkg_block_h = 1 + below(5);
     uint32_t order = below(4) == 0;
 #ifdef NEW
-    t.L.is_switch2 = order;
+    nvn_tex_layout(&t.d, order, &t.L);
 #else
     nvn_gob_switch2 = (int)order;
-#endif
     nvn_tex_layout(&t.d, &t.L);
+#endif
     t.mem = (uint8_t *)(uintptr_t)(0x20000000ull + ((uint64_t)below(4096) << 14) + (below(9) ? 0 : 2 * below(9)));   // never read
     asked.live = below(20) != 0, asked.sparse = below(20) == 0, asked.pool_flags = below(9) ? 0x24 : 0x21;
     int bw = 1, bh = 1, bpb = nvn_fmt_bpb(t.d.format, &bw, &bh);

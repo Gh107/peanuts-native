@@ -34,7 +34,7 @@ class Placeholder(unittest.TestCase):
         typedef struct { struct { VkFormat vk; } f; uint32_t layers; } vka_img;
         static int g_cb, made, wrong_format, views;
         static vka_img images[9];
-        static void nvn_tex_layout(const void *d, void *l) { (void)d; (void)l; }
+        static void nvn_tex_layout(const void *d, int sw2, void *l) { (void)d; (void)sw2; (void)l; }
         static uint64_t nvn_new_serial(void) { static uint64_t serial; return ++serial; }
         static vka_img *vka_tex_get(tex_t *t, int cb) {
             (void)cb; assert(made < 9);

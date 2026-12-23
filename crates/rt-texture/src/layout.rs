@@ -37,7 +37,7 @@ use rt_ir::objects::{PnNvnTexDesc, PnNvnTexLayout};
 use std::ffi::c_int;
 
 /// `NVNtextureTarget`.
-mod target {
+pub(crate) mod target {
     pub const D1: i32 = 0;
     pub const D2: i32 = 1;
     pub const D3: i32 = 2;
@@ -68,7 +68,7 @@ const TILE_GOBS: u64 = 128;
 /// A copy goes GOB by GOB in levels of at least this many bytes, else row by row.
 const BAND_MIN_BYTES: u32 = 512 * 1024;
 
-fn mip(size: u64, level: u32) -> u64 {
+pub(crate) fn mip(size: u64, level: u32) -> u64 {
     size.checked_shr(level).unwrap_or(0).max(1)
 }
 

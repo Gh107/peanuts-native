@@ -5585,11 +5585,8 @@ vka_img *vka_cap_shared(const tex_t *t) {
 void gpb_read_texels(const tex_t *t, unsigned level, unsigned layer0, const NVNcopyRegion *r, uint8_t *dst, size_t row, size_t img) {
     if (!t || !r || !dst) return;
     PnTexRead q = {
-        .serial = t->serial, .mem = t->mem, .size = t->L.size, .layer_size = t->L.layer_size, .layers = t->L.layers,
-        .sparse_pool = t->pool && pool_sparse(t->pool) ? t->pool : NULL, .sparse_copy = nvn_sparse_copy,
-        .target = t->d.target, .format = t->d.format, .flags = t->d.flags, .width = t->d.width, .height = t->d.height, .depth = t->d.depth,
+        .serial = t->serial, .mem = t->mem, .sparse_pool = t->pool && pool_sparse(t->pool) ? t->pool : NULL, .sparse_copy = nvn_sparse_copy, .d = t->d, .l = t->L,
         .level = level, .layer = layer0, .at = {r->xoffset, r->yoffset, r->zoffset}, .extent = {r->width, r->height, r->depth},
-        .linear_pitch = nvn_tex_linear_stride(&t->d, &t->L, SIZE_MAX), .tiled = nvn_tiled_level(&t->d, &t->L, level, 0),
     };
     pn_vkb_tex_read(&q, dst, row, img);
 }

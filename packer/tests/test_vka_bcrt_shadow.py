@@ -27,7 +27,7 @@ typedef void *VkCommandBuffer;
 static VkCommandBuffer g_cb;
 static uint64_t g_serial;
 static vka_img g_imgs[1024];
-static void nvn_tex_layout(const tex_desc *d, tex_layout *L) { L->size = (uint64_t)d->width * d->height * d->depth; }
+static void nvn_tex_layout(const tex_desc *d, int sw2, tex_layout *L) { (void)sw2; L->size = (uint64_t)d->width * d->height * d->depth; }
 static uint64_t nvn_new_serial(void) { return ++g_serial; }
 static vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
     (void)cb; assert(t->serial && t->serial < 1024 && t->d.levels == 1);

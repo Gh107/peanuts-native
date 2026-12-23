@@ -3,7 +3,7 @@
 #include "../nvn/nvn_tex.h"
 #include "../../include/pn_texture.h"
 
-// L: d's layout
+#define nvn_tiled_level pn_tex_tiled_level   // L: d's layout
 static inline int nvn_deswizzle_block_rows(const nvn_texdesc *d, const nvn_texlayout *L, unsigned level) {
     PnTiledLevel l = nvn_tiled_level(d, L, level, 0);
     return l.bpb ? (int)l.rows : -1;

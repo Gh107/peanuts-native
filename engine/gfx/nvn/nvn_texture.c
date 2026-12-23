@@ -92,7 +92,7 @@ NVN(nvnTextureInitialize, NVNboolean, NVNtexture *t, const NVNtextureBuilder *b)
     if (o->mem && shp_data(SHK_TEX, (uint64_t)(uintptr_t)o->mem, o->L.size)) gpb_pool_place(o->mem, o->L.size, nvn_fmt_why(o->d.format, "a texture in a shader-code pool", "a texture in a shader-code pool, block-compressed"));   // (Shader-code pools: a texture is a data use) placed, never joined (vka_mem.c gpb_pool_place)
     if (o->mem && o->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) gpb_pool_need(o->mem, o->L.size, "a linear texture");   // its GPU content is copied back into the storage (vka_tex_writeback)
     static int tbuf_place = -1; if (tbuf_place < 0) { const char *e = pn_env_get("DM_VK_TBUF"); tbuf_place = !(e && e[0] == '0'); }   // (DM_VK_TBUF=0: buffer textures unbound, as before)
-    if (o->mem && o->d.target == NVN_TEXTURE_TARGET_BUFFER && tbuf_place) {   // the GPU reads and writes a buffer texture's storage itself (vka_tbuf.c: a texel buffer view over it, or rows copied from it)
+    if (o->mem && o->d.target == NVN_TEXTURE_TARGET_BUFFER && tbuf_place) {   // the GPU reads and writes a buffer texture's storage itself (rt-vk-backend texture/buffers.rs: a texel buffer view over it, or rows copied from it)
         int bw, bh, bpb = nvn_fmt_bpb(o->d.format, &bw, &bh); uint64_t n = bpb > 0 ? (uint64_t)o->d.width * (uint64_t)bpb : 0;
         gpb_pool_need(o->mem, n > o->L.size ? n : o->L.size, "a buffer texture");
     }

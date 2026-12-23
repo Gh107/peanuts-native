@@ -1,13 +1,13 @@
 # rt-texture
 
-Textures for the Vulkan replay: one format plan per NVN format and device (the Vulkan format an image is made in, the one it is viewed in, its block, whether its blocks are decoded on the CPU), and the plan of the parallel upload (which textures the helper threads take, in which pieces and runs of block rows, BCn decoded by parts). Also how a texture lies in the game's memory (`layout.rs`, `linear.rs`), by which the NVN front end answers the game and the replay reads and writes the storage.
+Textures for the Vulkan replay: one format plan per NVN format and device (the Vulkan format an image is made in, the one it is viewed in, its block, whether its blocks are decoded on the CPU), and the plan of the parallel upload (which textures the helper threads take, in which pieces and runs of block rows, BCn decoded by parts), the software BC1 to BC7 decoder itself, what `ReadTexels` takes from a texture's storage, where a new image's content comes from (`content`), and the pool shaders read by ID: what each slot holds and which IDs the GPU reported (`pool`). It also keeps the texture cache's tables: the serial map, the live images, the registered samplers with what each is in Vulkan's terms, and which views and images of buffer textures are kept; and it decides how large the cache may be and which images go first (`texlimit`). Also how a texture lies in the game's memory (`layout.rs`, `linear.rs`), by which the NVN front end answers the game and the replay reads and writes the storage.
 
 | | |
 |---|---|
 | Layer | `runtime` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_texture.h` (cbindgen) |
-| Takes the place of | the format table and choice, the parallel upload split, the serial map and the live images list, an image's format list and its remakes, and the soft textures' rules in `engine/gfx/vk_android/vka_tex.c`, and `engine/gfx/nvn/nvn_tex.c` (`nvn_tex.h` has its names for C) |
+| Takes the place of | the format table and choice, the parallel upload split, the serial map, the live images list and the sampler table, an image's format list and its remakes, the soft textures' rules, and the cache's limit and eviction rules in `engine/gfx/vk_android/vka_tex.c` and its former `vka_texlimit.h`, and `engine/gfx/nvn/nvn_tex.c` (`nvn_tex.h` has its names for C) |
 | Switches | `DM_VK_UPLOAD_MT_BCN` (on by default when full native BCn is unavailable), `DM_SPARSE3D_STD` (`layout.rs`, read by `rt-config`) |
 
 ## Tests
@@ -26,3 +26,5 @@ Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-
 Designed and built by @davdxpx.
 
 The layout algorithm is ported from [deko3d](https://github.com/devkitPro/deko3d) (zlib license, [app/NOTICE.md](../../app/NOTICE.md)).
+
+The texture cache's limit and pressure rules are based on igawa6's original C implementation in `vka_texlimit.h`.

@@ -1,108 +1,108 @@
 line	ref	note	disposition	proof	phase	function
 12	note	getenv/atoi (vka_red_repeat)	open		intake	
-19	note	compute storage image alias copy	open		intake	
-24	#6	DM_VK_RED_REPEAT=<n> prints each VRED_ONCE site up to n times (default 1, as before): a failure that recurs later in a run, after its first print, was silent (Mario Kart 8 Deluxe's black attract race, issue #6, printed nothing while it was black)	open		intake	
-40	PEANUTS	PEANUTS: repeat (above)	open			
-65	note	the in-game parts cache (vka_pso.c pcl_open)	open		intake	
-67	note	bounded draw ranges	open		intake	
-76	note	transform feedback (vka_tf.c); NULL without the extension	open		intake	
-135	driver	vkQueueSetPerfHintQCOM (VK_QCOM_queue_perf_hint), NULL without it: vka_gpu_floor	open			
-143	note	integers read as float (NVN *_UI2F / *_I2F) fetched as integers and converted in the vertex shader, not through USCALED / SSCALED (DM_VK_VIN_SCALED_CVT)	open		intake	
-152	note	VK_EXT_image_compression_control is on: an image with a raw-bits view is made uncompressed (vka_tex.c img_create)	open		intake	
-153	note	VK_EXT_attachment_feedback_loop_layout + _dynamic_state are on (DM_VK_FB_LOOP=0 leaves them off): a draw sampling its own attachment says so (vka_draw.c)	open		intake	
-154	note	VK_ANDROID_external_memory_android_hardware_buffer is on: a game that imports EGL shares GL textures with NVN (vka_gl.c)	open		intake	
-155	note	VK_EXT_conditional_rendering is on (only with DM_VK_RC_GPU=1, restart): the GPU decides render conditions on memory (vka_exec.c, vka_rcgpu.h)	open		intake	
-156	note	VK_EXT_transform_feedback is on (DM_VK_XFB=0 leaves it off): NVN transform feedback is captured (vka_tf.c)	open		intake	
-161	PEANUTS	PEANUTS: VK_SUBGROUP_FEATURE_QUAD_BIT (quad operations; in the fragment stage wherever it has subgroup operations)	open			
-162	note	The driver (VkPhysicalDeviceDriverProperties.driverID). Per-driver defaults come from the HAL (vka_hal_defaults), which keys on this and on feature queries, never on the driver's name; each such default keeps its DM_VK_* switch (app/README.md "Custom GPU drivers")	open			
-188	note	the AHardwareBuffer of an NVN texture made from a GL texture, acquired (the caller releases it); NULL for others (vka_gl.c)	open		intake	
-211	note	the worker's fence, or zero for an inline submission that reserves at commit	open		intake	
-221	note	for vka_present_fill's pin (defined below)	open		intake	
-222	note	the window texture held from the game's present to its copy (a game that finalizes it right after presenting: AO Tennis 2)	open		intake	
-332	note	GPU-only lookups also resolve NVN virtual pools; their virtual addresses are still inaccessible to the CPU.	open		intake	
-335	note	CPU read through placed guest RAM or NVN virtual-pool mappings	open		intake	
-336	note	pair generation (placed segments + NVN virtual-pool mappings) for gmem_map and vertex rebind cache	open		intake	
-383	note	the image of a GL texture's AHardwareBuffer, imported (vka_tex.c img_create_gl, vka_gl.c): GL draws its content	open		intake	
-385	note	the newest frame of a GPU write (0 = none) and its run of close written frames (vktl_gpu_wrote): whether the game draws it again (vktl_gpu_redrawn)	open		intake	
-386	note	the frame a GPU-drawn image's last texture object was finalized in, kept for one of the same storage and shape (vka_tex.c linger_*); 0 = not lingering	open		intake	
-394	note	render-written mips pending block-linear write-back	open		intake	
-433	note	resolution scale (vka_resscale.inc): rsc: its VkImage is DM_RES_SCALE times the texture's size (w, h are the image's, d.width / d.height the texture's); rs_no: it is not to be scaled (what it is, or its shape was denied): not asked again	open		intake	
-436	note	region writes queued for it and not yet copied (vka_tex_sync.c gpb_tex_write_region; each holds a reference): it is not evicted meanwhile, and a pool drop takes them back (rw_cancel_locked), since both give the image up whatever its reference count says	open		intake	
-439	note	texture readback for the companion runtime (vka_readback.inc), under the texture cache's lock; all 0 until a companion first asks for a texture: rb_gen: raised at each GPU write, rb_fence: the fence of the batch that holds the last one; rb_pgen, rb_pfence: the same of the batch before (rb_pok: there is one); rb_rt: drawn into or cleared as a colour target, first in frame rb_frame; rb_redrawn: and again in a later frame; rb_srgb: the view it was last drawn through (1 linear, 2 sRGB); rb_holds: how many of its holds are a readback's (they read no field of it unlocked: img_storage_upgrade does not count them)	open		intake	
-448	note	The image family and texel buffer switches (DM_VK_IMG_FAMILY, DM_VK_TBUF_STATIC) leave these as they were: the sizes and the offset below are the ones before them on 64-bit Android (arm64-v8a). A change of either struct for another reason updates the numbers (848 with wr_last, wr_run and the re-upload fields)	open		intake	
-451	note	resolution scale (DM_RES_SCALE, restart only): vka_resscale.h the arithmetic, vka_resscale.inc (in vka_tex.c) the images and what the rest is for	open		intake	
-453	note	the formats its shader images declare (vka_shader.c, vka_draw.c)	open		intake	
-497	PEANUTS	PEANUTS: as vka_tex_get for a copy source (copy_t2t / texture → buffer): tracks CPU writes on first use under tex_dirty_upload	open			
-499	PEANUTS	PEANUTS: a render target's level extent and layers from its image, made nothing (1; 0 no image yet; -1 none)	open			
-500	PEANUTS	PEANUTS(upstream-candidate): a whole mip copied into both the image and its CPU backing	open			
-506	PEANUTS	PEANUTS(upstream-candidate): the present's pin: NULL when the serial has an image, else the image over the same storage and shape	open			
-514	note	color_level, the colour target mip written (-1: any other write)	open		intake	
-515	note	dirty subregion for BC alias sync	open		intake	
-516	note	render-target write whose BC alias sync rect is queued at vka_rp_end	open		intake	
-526	driver	Adreno LRZ across depth buffers (vka_tex.c, DM_VK_LRZ_TOUCH)	open		intake	
-535	note	a buffer -> texture copy's bytes into the texture's block-linear storage, in queue order (vka_tex_sync.c; LEGO CITY UNDERCOVER's GPU defragmenter copies that storage); DM_VK_B2T_MIRROR	open		intake	
+18	note	compute storage image alias copy	open		intake	
+23	#6	DM_VK_RED_REPEAT=<n> prints each VRED_ONCE site up to n times (default 1, as before): a failure that recurs later in a run, after its first print, was silent (Mario Kart 8 Deluxe's black attract race, issue #6, printed nothing while it was black)	open		intake	
+39	PEANUTS	PEANUTS: repeat (above)	open			
+64	note	the in-game parts cache (vka_pso.c pcl_open)	open		intake	
+66	note	bounded draw ranges	open		intake	
+75	note	transform feedback (vka_tf.c); NULL without the extension	open		intake	
+134	driver	vkQueueSetPerfHintQCOM (VK_QCOM_queue_perf_hint), NULL without it: vka_gpu_floor	open			
+142	note	integers read as float (NVN *_UI2F / *_I2F) fetched as integers and converted in the vertex shader, not through USCALED / SSCALED (DM_VK_VIN_SCALED_CVT)	open		intake	
+151	note	VK_EXT_image_compression_control is on: an image with a raw-bits view is made uncompressed (vka_tex.c img_create)	open		intake	
+152	note	VK_EXT_attachment_feedback_loop_layout + _dynamic_state are on (DM_VK_FB_LOOP=0 leaves them off): a draw sampling its own attachment says so (vka_draw.c)	open		intake	
+153	note	VK_ANDROID_external_memory_android_hardware_buffer is on: a game that imports EGL shares GL textures with NVN (vka_gl.c)	open		intake	
+154	note	VK_EXT_conditional_rendering is on (only with DM_VK_RC_GPU=1, restart): the GPU decides render conditions on memory (vka_exec.c, vka_rcgpu.h)	open		intake	
+155	note	VK_EXT_transform_feedback is on (DM_VK_XFB=0 leaves it off): NVN transform feedback is captured (vka_tf.c)	open		intake	
+160	PEANUTS	PEANUTS: VK_SUBGROUP_FEATURE_QUAD_BIT (quad operations; in the fragment stage wherever it has subgroup operations)	open			
+161	note	The driver (VkPhysicalDeviceDriverProperties.driverID). Per-driver defaults come from the HAL (vka_hal_defaults), which keys on this and on feature queries, never on the driver's name; each such default keeps its DM_VK_* switch (app/README.md "Custom GPU drivers")	open			
+187	note	the AHardwareBuffer of an NVN texture made from a GL texture, acquired (the caller releases it); NULL for others (vka_gl.c)	open		intake	
+210	note	the worker's fence, or zero for an inline submission that reserves at commit	open		intake	
+220	note	for vka_present_fill's pin (defined below)	open		intake	
+221	note	the window texture held from the game's present to its copy (a game that finalizes it right after presenting: AO Tennis 2)	open		intake	
+314	note	GPU-only lookups also resolve NVN virtual pools; their virtual addresses are still inaccessible to the CPU.	open		intake	
+317	note	CPU read through placed guest RAM or NVN virtual-pool mappings	open		intake	
+318	note	pair generation (placed segments + NVN virtual-pool mappings) for gmem_map and vertex rebind cache	open		intake	
+359	note	the image of a GL texture's AHardwareBuffer, imported (vka_tex.c img_create_gl, vka_gl.c): GL draws its content	open		intake	
+361	note	the newest frame of a GPU write (0 = none) and its run of close written frames (vktl_gpu_wrote): whether the game draws it again (vktl_gpu_redrawn)	open		intake	
+362	note	the frame a GPU-drawn image's last texture object was finalized in, kept for one of the same storage and shape (vka_tex.c linger_*); 0 = not lingering	open		intake	
+370	note	render-written mips pending block-linear write-back	open		intake	
+409	note	resolution scale (vka_resscale.inc): rsc: its VkImage is DM_RES_SCALE times the texture's size (w, h are the image's, d.width / d.height the texture's); rs_no: it is not to be scaled (what it is, or its shape was denied): not asked again	open		intake	
+412	note	region writes queued for it and not yet copied (vka_tex_sync.c gpb_tex_write_region; each holds a reference): it is not evicted meanwhile, and a pool drop takes them back (rw_cancel_locked), since both give the image up whatever its reference count says	open		intake	
+415	note	texture readback for the companion runtime (vka_readback.inc), under the texture cache's lock; all 0 until a companion first asks for a texture: rb_gen: raised at each GPU write, rb_fence: the fence of the batch that holds the last one; rb_pgen, rb_pfence: the same of the batch before (rb_pok: there is one); rb_rt: drawn into or cleared as a colour target, first in frame rb_frame; rb_redrawn: and again in a later frame; rb_srgb: the view it was last drawn through (1 linear, 2 sRGB); rb_holds: how many of its holds are a readback's (they read no field of it unlocked: img_storage_upgrade does not count them)	open		intake	
+424	note	The image family and texel buffer switches (DM_VK_IMG_FAMILY, DM_VK_TBUF_STATIC) leave these as they were: the sizes and the offset below are the ones before them on 64-bit Android (arm64-v8a). A change of either struct for another reason updates the numbers (848 with wr_last, wr_run and the re-upload fields)	open		intake	
+427	note	resolution scale (DM_RES_SCALE, restart only): vka_resscale.h the arithmetic, vka_resscale.inc (in vka_tex.c) the images and what the rest is for	open		intake	
+429	note	the formats its shader images declare (vka_shader.c, vka_draw.c)	open		intake	
+473	PEANUTS	PEANUTS: as vka_tex_get for a copy source (copy_t2t / texture → buffer): tracks CPU writes on first use under tex_dirty_upload	open			
+475	PEANUTS	PEANUTS: a render target's level extent and layers from its image, made nothing (1; 0 no image yet; -1 none)	open			
+476	PEANUTS	PEANUTS(upstream-candidate): a whole mip copied into both the image and its CPU backing	open			
+482	PEANUTS	PEANUTS(upstream-candidate): the present's pin: NULL when the serial has an image, else the image over the same storage and shape	open			
+490	note	color_level, the colour target mip written (-1: any other write)	open		intake	
+491	note	dirty subregion for BC alias sync	open		intake	
+492	note	render-target write whose BC alias sync rect is queued at vka_rp_end	open		intake	
+502	driver	Adreno LRZ across depth buffers (vka_tex.c, DM_VK_LRZ_TOUCH)	open		intake	
+511	note	a buffer -> texture copy's bytes into the texture's block-linear storage, in queue order (vka_tex_sync.c; LEGO CITY UNDERCOVER's GPU defragmenter copies that storage); DM_VK_B2T_MIRROR	open		intake	
 513	driver	Texture pool reads (rt-vk-backend texture/pool.rs, DM_VK_POOL_FB): the texture IDs shaders read through the pool, reported by the GPU, so their images are made and kept while read The bitmap, a storage buffer of 2^20 bits, in a set of its own after the pool's: on Qualcomm's driver a storage buffer in the pool's set, after its 2^20 sampled images, is never written (peanuts-docs/reference/rendering.md "Texture pool reads report nothing on Qualcomm's driver")	open			vka_pfb_layout
-548	note	submission recording starts at this fence, including uploads not bound by a draw	open		intake	
-549	note	any GPU-written uncompressed aliases waiting for a compressed read	open		intake	
-550	note	sampled compressed textures with GPU-written uncompressed aliases waiting to be copied (keep: the open pass's colour targets, left queued)	open		intake	
-551	note	copy pending aliases for these compressed reads	open		intake	
-554	note	the pool's sampled-image table length, 0 without the pool set	open		intake	
-557	PEANUTS	PEANUTS: stage-scoped memory barrier	open			
-558	PEANUTS	PEANUTS: reset tracked GPU buffer reads on full barrier of the active command buffer	open			
-559	PEANUTS	PEANUTS: mark unknown/global GPU memory access (dispatches, indirect, global memory)	open			
-563	#505	DM_VK_BAR_SCOPED (live, default 1); 0: every vka_barrier_stages is a full barrier again and vka_gbar.c classifies barriers as before #505/#562	open		intake	
-563	#562	DM_VK_BAR_SCOPED (live, default 1); 0: every vka_barrier_stages is a full barrier again and vka_gbar.c classifies barriers as before #505/#562	open		intake	
-611	note	the attachment aspects (VkImageAspectFlags: colour, depth) the views made since the last call sample at an attached level of the open pass, then cleared (recording thread)	open		intake	
-625	note	recording-thread memo; GENERAL layout, actual optionally receives the resolved view format on success	open		intake	
-626	note	the same through sampler ID sid (0: not known), whose pinned level a view of the pass's own target follows (vka_tex_desc.c fb_view_levels); actual as above	open		intake	
-629	note	a shader image declared in format decl, viewed in it (vka_tex_desc.c)	open		intake	
-630	note	the same, remaking the image with decl in its list even while the present holds it (vka_tex_desc.c)	open		intake	
-633	note	per-submission premake memo for table-pool handles (vka_tex_desc.c)	open		intake	
-636	note	a buffer texture's elements as a texel buffer: guest address, bytes, view format (vka_tex_desc.c)	open		intake	
-637	note	recording-thread memo for vka_tex_id_tbuf (vka_tex_desc.c)	open		intake	
-640	note	direct combined sampler for this view; UNDEFINED = separate sampler; NULL = not registered	open		intake	
-642	note	combined image+sampler descriptor memo for recording thread	open		intake	
-662	#703	the 2D textures it fetches from or sizes by pixel (vkrs_spv_scan, #703): the ones rs_fetch_fix brings to one scale	open		intake	
-663	note	its set 0 shader images that declare a format (vka_imgdecl.h): viewed in that format (vka_draw.c)	open		intake	
-665	PEANUTS	PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: vka_resscale.h vkrs_spv_scan), read only while DM_RES_SCALE is on	open			
-673	PEANUTS	PEANUTS: as vka_prog_shaders for a program resolved before, made nothing; 0 = not resolved yet	open			
-674	PEANUTS	PEANUTS: a program's shader parts made from now (vka_pso.c pf_main), from nvnProgramSetShaders	open			
-675	PEANUTS	PEANUTS: (vka_shader.c)	open			
-676	PEANUTS	PEANUTS	obsolete	upstream #3464 removed bare marker comment		
-677	PEANUTS	PEANUTS: (vka_tex.c) before a pipeline layout is made	open			
-678	PEANUTS	PEANUTS: (vka_shader.c) the end of the preparing step	open			
-688	note	the library's keys of one stage (count; -1 no library)	open		intake	
-689	note	shaders made so far that declare a shader image's format (vka_shader.c; the ctl stats line)	open		intake	
-691	note	shader image bindings whose declared-format view could not be made and took the texture's own (vka_draw.c; the ctl stats line)	open		intake	
-706	note	a compute module with the float storage images at bindings umask / smask as uint / int (vka_spv_img_retype); VK_NULL_HANDLE = cannot // fmask / h4mask / h2mask (vka_spv_img_floatize)	open		intake	
-725	note	the last lookup's pipeline made on the frame path when a background thread was to make it (DM_VK_PSO_ASYNC; vka_psosync.h)	open		intake	
-727	note	the frame path's last lookup returned no pipeline because a background thread is to make it (DM_VK_PSO_ASYNC), not a refusal	open		intake	
-728	note	pipelines the asynchronous threads have queued or are making	open		intake	
-730	note	with vka_shader_img_module's module; VK_NULL_HANDLE = none (then the base one) // fmask / h4mask / h2mask (vka_spv_img_floatize)	open		intake	
-749	note	nvnCommandBufferSetPatchSize (OP_PATCH_SIZE); NVN's default 3	open		intake	
-750	note	the transform feedback buffers bound (OP_TF_BIND), for vka_tf.c's captures	open		intake	
-772	PEANUTS	PEANUTS begin: DM_VK_RG_SHADOW (vka_rg_facts.c): the render graph plans each submission's passes next to the replay, and the passes the replay ends are compared	open			
-787	PEANUTS	OP_UPDATE_UB while a pass is open (PEANUTS: or outside with DM_VK_UB_DEFER_OUTSIDE): 1 = kept for the pass's UBOs and flushed at vka_rp_end / vka_ub_flush	open			
-788	PEANUTS	PEANUTS: flush deferred inline uniform updates when no pass is open	open			
-794	note	1 = this indirect-count draw can issue all n records as one native multi-draw // bounded draw ranges	open		intake	
-801	note	depth feedback splits (vka_dloop.h vka_dfeed_split), with the replay statistics	open		intake	
-823	note	DM_VK_DESC_LOCK (vka_dev.c desc_lock_install)	open		intake	
-842	note	render conditions the GPU decides (DM_VK_RC_GPU, vka_exec.c): vka_rcg_begin just before a draw's or a dispatch's own vkCmd* (vka_draw.c), vka_rcg_close after it and before a pass ends (the conditional rendering begun inside a pass ends inside it)	open		intake	
-869	note	an opaque write made by stores through a storage texel buffer (vka_tbuf.h)	open		intake	
-870	note	how many writes besides inline updates g_gw has taken (uniform buffer shadows are reused only while it holds)	open		intake	
-871	note	lock-free check whether any pending GPU writes are tracked	open		intake	
-873	note	the newest GPU write's sequence number	open		intake	
-874	note	a GPU write recorded after seq overlaps the range	open		intake	
-875	note	1 = such a write over [addr, addr + n) is not done yet: the CPU does not have its bytes	open		intake	
-876	note	apply pending gw_t writes over guest bytes already read into out (vka_tex_gw.c)	open		intake	
-880	note	a part of the submission goes to the queue: the GPU writes recorded so far are on it (vka_tex_gw.c gw_src_overwritten)	open		intake	
-19	note	compute storage image alias copy	open		intake	
-19	note	compute storage image alias copy	open		intake	
-897	note	the next vka_oq_draw begins a query (DM_VK_OQ_SYSMEM, vka_oqsys.h)	open		intake	
-898	note	a pass was announced as a feedback loop for its query (counted with the occlusion query statistics)	open		intake	
-902	note	the presented window's origin (vka_exec.c)	open		intake	
-909	note	Frame generation (vka_framegen.c; LSFG in lsfg/, GPL-3.0-or-later): for the game frame about to be presented (its window texture, crop, period, timeline value, NVN format, and the previous game frame's display-acquire and game-wait durations in seconds), the images to present before it (gen, at most VKA_FG_MAX, the present takes its own references), how long each image of this frame should stay (hold, seconds; 0 = the game's period) and the output period for the window's frame rate (0 = frame generation off). Present thread only	open		intake	
-937	PEANUTS	PEANUTS: NVN transform feedback (vka_tf.c)	open			
+524	note	submission recording starts at this fence, including uploads not bound by a draw	open		intake	
+525	note	any GPU-written uncompressed aliases waiting for a compressed read	open		intake	
+526	note	sampled compressed textures with GPU-written uncompressed aliases waiting to be copied (keep: the open pass's colour targets, left queued)	open		intake	
+527	note	copy pending aliases for these compressed reads	open		intake	
+530	note	the pool's sampled-image table length, 0 without the pool set	open		intake	
+533	PEANUTS	PEANUTS: stage-scoped memory barrier	open			
+534	PEANUTS	PEANUTS: reset tracked GPU buffer reads on full barrier of the active command buffer	open			
+535	PEANUTS	PEANUTS: mark unknown/global GPU memory access (dispatches, indirect, global memory)	open			
+539	#505	DM_VK_BAR_SCOPED (live, default 1); 0: every vka_barrier_stages is a full barrier again and vka_gbar.c classifies barriers as before #505/#562	open		intake	
+539	#562	DM_VK_BAR_SCOPED (live, default 1); 0: every vka_barrier_stages is a full barrier again and vka_gbar.c classifies barriers as before #505/#562	open		intake	
+587	note	the attachment aspects (VkImageAspectFlags: colour, depth) the views made since the last call sample at an attached level of the open pass, then cleared (recording thread)	open		intake	
+600	note	recording-thread memo; GENERAL layout, actual optionally receives the resolved view format on success	open		intake	
+601	note	the same through sampler ID sid (0: not known), whose pinned level a view of the pass's own target follows (vka_tex_desc.c fb_view_levels); actual as above	open		intake	
+604	note	a shader image declared in format decl, viewed in it (vka_tex_desc.c)	open		intake	
+605	note	the same, remaking the image with decl in its list even while the present holds it (vka_tex_desc.c)	open		intake	
+608	note	per-submission premake memo for table-pool handles (vka_tex_desc.c)	open		intake	
+611	note	a buffer texture's elements as a texel buffer: guest address, bytes, view format (vka_tex_desc.c)	open		intake	
+612	note	recording-thread memo for vka_tex_id_tbuf (vka_tex_desc.c)	open		intake	
+615	note	direct combined sampler for this view; UNDEFINED = separate sampler; NULL = not registered	open		intake	
+617	note	combined image+sampler descriptor memo for recording thread	open		intake	
+637	#703	the 2D textures it fetches from or sizes by pixel (vkrs_spv_scan, #703): the ones rs_fetch_fix brings to one scale	open		intake	
+638	note	its set 0 shader images that declare a format (vka_imgdecl.h): viewed in that format (vka_draw.c)	open		intake	
+640	PEANUTS	PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: vka_resscale.h vkrs_spv_scan), read only while DM_RES_SCALE is on	open			
+648	PEANUTS	PEANUTS: as vka_prog_shaders for a program resolved before, made nothing; 0 = not resolved yet	open			
+649	PEANUTS	PEANUTS: a program's shader parts made from now (vka_pso.c pf_main), from nvnProgramSetShaders	open			
+650	PEANUTS	PEANUTS: (vka_shader.c)	open			
+651	PEANUTS	PEANUTS	obsolete	upstream #3464 removed bare marker comment		
+652	PEANUTS	PEANUTS: (vka_tex.c) before a pipeline layout is made	open			
+653	PEANUTS	PEANUTS: (vka_shader.c) the end of the preparing step	open			
+662	note	the library's keys of one stage (count; -1 no library)	open		intake	
+663	note	shaders made so far that declare a shader image's format (vka_shader.c; the ctl stats line)	open		intake	
+665	note	shader image bindings whose declared-format view could not be made and took the texture's own (vka_draw.c; the ctl stats line)	open		intake	
+680	note	a compute module with the float storage images at bindings umask / smask as uint / int (vka_spv_img_retype); VK_NULL_HANDLE = cannot // fmask / h4mask / h2mask (vka_spv_img_floatize)	open		intake	
+699	note	the last lookup's pipeline made on the frame path when a background thread was to make it (DM_VK_PSO_ASYNC; vka_psosync.h)	open		intake	
+701	note	the frame path's last lookup returned no pipeline because a background thread is to make it (DM_VK_PSO_ASYNC), not a refusal	open		intake	
+702	note	pipelines the asynchronous threads have queued or are making	open		intake	
+704	note	with vka_shader_img_module's module; VK_NULL_HANDLE = none (then the base one) // fmask / h4mask / h2mask (vka_spv_img_floatize)	open		intake	
+723	note	nvnCommandBufferSetPatchSize (OP_PATCH_SIZE); NVN's default 3	open		intake	
+724	note	the transform feedback buffers bound (OP_TF_BIND), for vka_tf.c's captures	open		intake	
+746	PEANUTS	PEANUTS begin: DM_VK_RG_SHADOW (vka_rg_facts.c): the render graph plans each submission's passes next to the replay, and the passes the replay ends are compared	open			
+761	PEANUTS	OP_UPDATE_UB while a pass is open (PEANUTS: or outside with DM_VK_UB_DEFER_OUTSIDE): 1 = kept for the pass's UBOs and flushed at vka_rp_end / vka_ub_flush	open			
+762	PEANUTS	PEANUTS: flush deferred inline uniform updates when no pass is open	open			
+768	note	1 = this indirect-count draw can issue all n records as one native multi-draw // bounded draw ranges	open		intake	
+775	note	depth feedback splits (vka_dloop.h vka_dfeed_split), with the replay statistics	open		intake	
+797	note	DM_VK_DESC_LOCK (vka_dev.c desc_lock_install)	open		intake	
+816	note	render conditions the GPU decides (DM_VK_RC_GPU, vka_exec.c): vka_rcg_begin just before a draw's or a dispatch's own vkCmd* (vka_draw.c), vka_rcg_close after it and before a pass ends (the conditional rendering begun inside a pass ends inside it)	open		intake	
+843	note	an opaque write made by stores through a storage texel buffer (vka_tbuf.h)	open		intake	
+844	note	how many writes besides inline updates g_gw has taken (uniform buffer shadows are reused only while it holds)	open		intake	
+845	note	lock-free check whether any pending GPU writes are tracked	open		intake	
+847	note	the newest GPU write's sequence number	open		intake	
+848	note	a GPU write recorded after seq overlaps the range	open		intake	
+849	note	1 = such a write over [addr, addr + n) is not done yet: the CPU does not have its bytes	open		intake	
+850	note	apply pending gw_t writes over guest bytes already read into out (vka_tex_gw.c)	open		intake	
+854	note	a part of the submission goes to the queue: the GPU writes recorded so far are on it (vka_tex_gw.c gw_src_overwritten)	open		intake	
+864	note	compute storage image alias copy	open		intake	
+865	note	compute storage image alias copy	open		intake	
+871	note	the next vka_oq_draw begins a query (DM_VK_OQ_SYSMEM, vka_oqsys.h)	open		intake	
+872	note	a pass was announced as a feedback loop for its query (counted with the occlusion query statistics)	open		intake	
+876	note	the presented window's origin (vka_exec.c)	open		intake	
+883	note	Frame generation (vka_framegen.c; LSFG in lsfg/, GPL-3.0-or-later): for the game frame about to be presented (its window texture, crop, period, timeline value, NVN format, and the previous game frame's display-acquire and game-wait durations in seconds), the images to present before it (gen, at most VKA_FG_MAX, the present takes its own references), how long each image of this frame should stay (hold, seconds; 0 = the game's period) and the output period for the window's frame rate (0 = frame generation off). Present thread only	open		intake	
+911	PEANUTS	PEANUTS: NVN transform feedback (vka_tf.c)	open			
 -	note	pair generation (placed segments + NVN virtual-pool mappings) for gmem_map, vertex rebind cache, and instanced runs	obsolete	Reworded on 2026-12-22, when the instanced runs were removed: "pair generation (placed segments + NVN virtual-pool mappings) for gmem_map and v...".	intake	
 -	note	its entries in the serial map (vka_smap.h vksm_del_im), under g_tmu	test	crates/rt-texture/src/serial_map.rs::random_operations_match_a_plain_map	intake	
 -	PEANUTS	PEANUTS: getenv/atoi (vka_red_repeat)	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		

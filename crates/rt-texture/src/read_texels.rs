@@ -4,44 +4,32 @@
 //! image (`rt-vk-backend`); everything else is in the texture's storage and read here. Android used to leave the destination
 //! unwritten: Pokémon Pokopia's sky was black (it reads back a GPU-written 30x16 texture).
 
-use crate::deswizzle::{PnTiledLevel, pn_tex_move_tiled};
+use crate::deswizzle::pn_tex_move_tiled;
 use crate::format::nvn_block;
+use crate::layout::{mip, target, tiled_level};
+use crate::linear::{linear, stride};
 use core::ffi::c_void;
 use core::ptr::{copy_nonoverlapping, write_bytes};
-
-/// `NVN_TEXTURE_FLAGS_LINEAR` and `NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET`.
-const LINEAR: i32 = 0x50;
-const TARGET_3D: i32 = 2;
+use rt_ir::objects::{PnNvnTexDesc, PnNvnTexLayout};
 
 /// A texture and the region of it the game reads.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PnTexRead {
     pub serial: u64,
-    /// The storage, null = none; its bytes and a layer's.
+    /// The storage, null = none.
     pub mem: *const u8,
-    pub size: u64,
-    pub layer_size: u64,
     /// The sparse pool the storage is in, null = none, and what copies from one, unmapped pages as zeros.
     pub sparse_pool: *const c_void,
     pub sparse_copy:
         Option<unsafe extern "C" fn(*const c_void, dst: *mut c_void, addr: u64, len: u64) -> u64>,
-    pub target: i32,
-    pub format: i32,
-    pub flags: i32,
-    pub width: u32,
-    pub height: u32,
-    pub depth: u32,
-    pub layers: u32,
+    pub d: PnNvnTexDesc,
+    pub l: PnNvnTexLayout,
     pub level: u32,
     pub layer: u32,
     /// The region (`NVNcopyRegion`): its corner and its size, in texels.
     pub at: [i32; 3],
     pub extent: [i32; 3],
-    /// Bytes from one row of a linear texture to the next, `UINT64_MAX` = packed.
-    pub linear_pitch: u64,
-    /// Where the level is in a layer of block-linear storage.
-    pub tiled: PnTiledLevel,
 }
 
 /// Where the region's texels go: rows of `row` bytes, slices of `slice`.
@@ -72,10 +60,6 @@ pub struct Plan {
     level_rows: usize,
 }
 
-fn mip(size: u32, level: u32) -> u32 {
-    size.checked_shr(level).unwrap_or(0).max(1)
-}
-
 /// Zeros, None when there is no memory for them: a texture's storage can be hundreds of megabytes.
 fn zeros(len: usize) -> Option<Vec<u8>> {
     let mut v = Vec::new();
@@ -87,22 +71,23 @@ fn zeros(len: usize) -> Option<Vec<u8>> {
 impl PnTexRead {
     /// None: an unknown format or an empty region, nothing is written.
     pub fn plan(&self) -> Option<Plan> {
-        let (bytes, bw, bh) = nvn_block(self.format);
+        let (bytes, bw, bh) = nvn_block(self.d.format);
         let [w, h, d] = self.extent;
         if bytes == 0 || w <= 0 {
             return None;
         }
         let (bytes, bw, bh) = (usize::from(bytes), i64::from(bw), i64::from(bh));
-        let is_3d = self.target == TARGET_3D;
+        let is_3d = self.d.target == target::D3;
         let (w, h, slices) = (i64::from(w), i64::from(h.max(1)), i64::from(d.max(1)));
         let [x, y, z] = self.at.map(i64::from);
-        let level = [self.width, self.height].map(|s| i64::from(mip(s, self.level)));
+        let at_level = |size: u32| mip(size.into(), self.level) as i64;
+        let level = [self.d.width, self.d.height].map(at_level);
         let blocks = [(level[0] + bw - 1) / bw, (level[1] + bh - 1) / bh];
         let size = [(w + bw - 1) / bw, (h + bh - 1) / bh];
         let last = if is_3d {
-            z + slices <= i64::from(mip(self.depth, self.level))
+            z + slices <= at_level(self.d.depth)
         } else {
-            i64::from(self.layer) + z + slices <= i64::from(self.layers)
+            i64::from(self.layer) + z + slices <= i64::from(self.l.layers)
         };
         let corner = x >= 0 && y >= 0 && z >= 0 && self.extent[1] >= 0 && d >= 0;
         let inside =
@@ -141,20 +126,20 @@ impl PnTexRead {
         let mut mem = self.mem;
         if let Some(copy) = self.sparse_copy.filter(|_| !self.sparse_pool.is_null()) {
             // through the page table: the range itself may be inaccessible
-            mapped = match zeros(self.size as usize) {
+            mapped = match zeros(self.l.size as usize) {
                 Some(room) => room,
                 None => return false,
             };
             // SAFETY: room for the whole storage.
             unsafe {
                 let to = mapped.as_mut_ptr().cast();
-                copy(self.sparse_pool, to, self.mem.addr() as u64, self.size);
+                copy(self.sparse_pool, to, self.mem.addr() as u64, self.l.size);
             }
             mem = mapped.as_ptr();
         }
         // SAFETY: as documented.
         unsafe {
-            if self.flags & LINEAR != 0 {
+            if linear(&self.d) {
                 self.read_linear(p, mem, out)
             } else {
                 self.read_tiled(p, mem, out)
@@ -164,21 +149,18 @@ impl PnTexRead {
 
     /// Rows at the texture's pitch: level 0, as the uploads take it.
     unsafe fn read_linear(&self, p: &Plan, mem: *const u8, out: Out) -> bool {
-        let pitch = match self.linear_pitch {
-            u64::MAX => p.level_row as u64,
-            n => n,
-        };
+        let pitch = stride(&self.d, &self.l, p.level_row) as u64;
         if self.level != 0 || p.is_3d || pitch < p.level_row as u64 {
             return false;
         }
         for z in 0..p.slices {
-            let layer = (self.layer as usize + self.at[2] as usize + z) as u64 * self.layer_size;
+            let layer = (self.layer as usize + self.at[2] as usize + z) as u64 * self.l.layer_size;
             for y in 0..p.rows {
                 let from = layer + (p.y + y) as u64 * pitch + p.x as u64;
                 // SAFETY: a row of the region and, checked, one inside the storage.
                 unsafe {
                     let to = out.to.add(z * out.slice + y * out.row);
-                    if from + p.row as u64 <= self.size {
+                    if from + p.row as u64 <= self.l.size {
                         copy_nonoverlapping(mem.add(from as usize), to, p.row);
                     } else {
                         write_bytes(to, 0, p.row);
@@ -193,7 +175,7 @@ impl PnTexRead {
     unsafe fn read_tiled(&self, p: &Plan, mem: *const u8, out: Out) -> bool {
         let slice = p.level_row * p.level_rows;
         let depth = if p.is_3d {
-            mip(self.depth, self.level) as usize
+            mip(self.d.depth.into(), self.level) as usize
         } else {
             1
         };
@@ -203,10 +185,8 @@ impl PnTexRead {
         for z in 0..p.slices {
             let at = self.at[2] as usize + z;
             if z == 0 || !p.is_3d {
-                let mut l = self.tiled;
-                if !p.is_3d {
-                    l.base += (self.layer as usize + at) as u64 * self.layer_size;
-                }
+                let layer = if p.is_3d { 0 } else { self.layer + at as u32 };
+                let l = tiled_level(&self.d, &self.l, self.level, layer);
                 let (first, end) = (p.y as u32, (p.y + p.rows) as u32);
                 // SAFETY: only read from; the level has room for each of its rows.
                 let r = unsafe {
@@ -259,6 +239,7 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::{LINEAR, layout};
 
     #[test]
     fn a_storage_without_memory_for_it_is_not_read() {
@@ -268,26 +249,28 @@ mod tests {
 
     /// A 6x6 BC1 texture whose blocks are filled with their number.
     fn texture(mem: &[u8]) -> PnTexRead {
-        PnTexRead {
-            serial: 1,
-            mem: mem.as_ptr(),
-            size: mem.len() as u64,
-            layer_size: mem.len() as u64,
-            sparse_pool: core::ptr::null(),
-            sparse_copy: None,
-            target: 1,
+        let d = PnNvnTexDesc {
+            target: target::D2,
             format: 0x42,
-            flags: 0x10,
+            flags: LINEAR,
             width: 6,
             height: 6,
             depth: 1,
-            layers: 1,
+            levels: 1,
+            stride: 24,
+            ..Default::default()
+        };
+        PnTexRead {
+            serial: 1,
+            mem: mem.as_ptr(),
+            sparse_pool: core::ptr::null(),
+            sparse_copy: None,
+            d,
+            l: layout(&d, false),
             level: 0,
             layer: 0,
             at: [4, 4, 0],
             extent: [4, 4, 1],
-            linear_pitch: 24,
-            tiled: PnTiledLevel::default(),
         }
     }
 

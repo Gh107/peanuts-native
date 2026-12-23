@@ -1,6 +1,6 @@
 line	ref	note	disposition	proof	phase	function
-289	#521	NVNsampler layout for agl, #521 (0.1.8)	open		intake	NVN(nvnSamplerInitialize)
-371	#164	tapionallanaire, PR #164	open		intake	
-429	#403	bounded WriteTexels dirty prep, #403 (0.1.8)	open		intake	write_region_bl
-534	#403	bounded WriteTexels dirty prep, #403 (0.1.8)	open		intake	nvn_tex_mirror_b2t
-541	#403	bounded WriteTexels dirty prep, #403 (0.1.8)	open		intake	nvn_tex_mirror_t2t
+231	#521	NVNsampler layout for agl, #521 (0.1.8)	open		intake	NVN(nvnSamplerInitialize)
+316	#164	tapionallanaire, PR #164	open		intake	
+374	#403	bounded WriteTexels dirty prep, #403 (0.1.8)	open		intake	write_region_bl
+478	#403	bounded WriteTexels dirty prep, #403 (0.1.8)	open		intake	nvn_tex_mirror_b2t
+485	#403	bounded WriteTexels dirty prep, #403 (0.1.8)	open		intake	nvn_tex_mirror_t2t

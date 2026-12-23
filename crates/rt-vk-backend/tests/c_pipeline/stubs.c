@@ -20,6 +20,7 @@ uint64_t vka_fp_host(const char *who) { (void)who; return 0; }
 vka_backend_class_t vka_hal_backend(void) { return 0; }
 uint8_t vka_hal_live_thermal(void) { return 0; }
 uint32_t vka_hal_mem_avail_mb(void) { return 8192; }
+int vka_hal_bcn_astc(void) { return 0; }
 int vka_is_ndve_key(uint64_t key) { return key % 53 == 0; }
 int vka_memu_vs_feeds(vka_shader *vs, vka_shader *fs) { (void)vs; (void)fs; return 1; }
 int plat_maps_count(int *max) { *max = 65530; return 1000; }
@@ -28,6 +29,8 @@ size_t dm_vk_prewarm_seed_len;
 void crash_set_wait_dump(void (*fn)(void)) { (void)fn; }
 void crash_set_compile_note(void (*fn)(int sig, uint64_t pc, uint64_t lr)) { (void)fn; }
 static PFN_vkVoidFunction VKAPI_CALL device_function(VkDevice d, const char *name) { (void)d; (void)name; return NULL; }
+#define vka_bindless_layout stub_bindless_layout
+#define vka_pfb_layout stub_pfb_layout
 VkDescriptorSetLayout vka_bindless_layout(void) { return pool_slots ? (VkDescriptorSetLayout)(uintptr_t)7001 : VK_NULL_HANDLE; }
 VkDescriptorSetLayout vka_pfb_layout(void) { return pool_flags ? (VkDescriptorSetLayout)(uintptr_t)7002 : VK_NULL_HANDLE; }
 VkRenderPass vka_rp_compat(const VkFormat *cf, uint32_t n, VkFormat df, VkFormat sf, uint32_t samples) {

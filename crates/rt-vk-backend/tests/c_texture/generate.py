@@ -133,7 +133,7 @@ def generate(lib: str, new: bool, time: bool) -> str:
             Path(keep).write_text(program(new), encoding='utf-8')
         flags = ['-O2'] if time else ['-O1', '-fsanitize=address,undefined']
         subprocess.run([os.environ.get('CC', 'cc'), '-w', *flags, '-fno-strict-aliasing', '-ffunction-sections', '-Wl,--gc-sections', *(f'-I{root / i}' for i in INCLUDES),
-                        str(src), str(root / 'engine/gfx/nvn/nvn_tex.c'), lib, '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
+                        str(src), *([] if new else [str(root / 'engine/gfx/nvn/nvn_tex.c')]), lib, '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
         # what is kept by the process on purpose is no leak
         env = {**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0'}
         return subprocess.run([str(exe), *(['time'] if time else [])], stdout=subprocess.PIPE, check=True, env=env).stdout.decode('utf-8')

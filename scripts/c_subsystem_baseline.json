@@ -102,7 +102,7 @@
     },
     "engine/gfx/tests/t_present_rescue_focus.c": 8,
     "engine/gfx/tests/t_thermal.c": 100,
-    "engine/gfx/tex/nvn_deswizzle.h": 35,
+    "engine/gfx/tex/nvn_deswizzle.h": 22,
     "engine/gfx/tex/tests/t_tex.c": {
       "ceiling": 537,
       "exception": "upstream/dev intake ba5eb6f58a"
@@ -128,7 +128,7 @@
       "ceiling": 67,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/vk_android/vka.h": 922,
+    "engine/gfx/vk_android/vka.h": 911,
     "engine/gfx/vk_android/vka_abi_compat.h": 49,
     "engine/gfx/vk_android/vka_auto.h": 70,
     "engine/gfx/vk_android/vka_bcn_fallback.c": 51,
@@ -261,7 +261,7 @@
     "engine/gfx/vk_android/vka_sparse.c": 337,
     "engine/gfx/vk_android/vka_sparse_plain.h": 25,
     "engine/gfx/vk_android/vka_tbuf.h": 156,
-    "engine/gfx/vk_android/vka_tex.c": 6186,
+    "engine/gfx/vk_android/vka_tex.c": 5593,
     "engine/gfx/vk_android/vka_tf.c": 313,
     "engine/gfx/vk_android/vka_tf.h": 23,
     "engine/gfx/vk_android/vka_treg.h": {

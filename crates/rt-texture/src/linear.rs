@@ -3,18 +3,16 @@
 //! Linear textures in the game's memory: a row's bytes, and `nvnTextureWriteTexels` into them.
 
 use crate::format::nvn_block;
-use crate::layout::{LINEAR, LINEAR_RENDER_TARGET};
+use crate::layout::{LINEAR, LINEAR_RENDER_TARGET, target};
 use rt_ir::objects::{PnNvnTexDesc, PnNvnTexLayout};
 use std::ffi::{c_int, c_void};
 use std::ptr;
 
-const TARGET_2D: i32 = 1;
-
-fn linear(d: &PnNvnTexDesc) -> bool {
+pub(crate) fn linear(d: &PnNvnTexDesc) -> bool {
     d.flags & (LINEAR | LINEAR_RENDER_TARGET) != 0
 }
 
-fn stride(d: &PnNvnTexDesc, l: &PnNvnTexLayout, fallback: usize) -> usize {
+pub(crate) fn stride(d: &PnNvnTexDesc, l: &PnNvnTexLayout, fallback: usize) -> usize {
     if d.stride != 0 {
         d.stride as usize
     } else if d.height != 0 && linear(d) {
@@ -85,7 +83,7 @@ fn place(
     use PnTexLinearWrite::{BadRegion, BadStride, Empty};
     let (texel, bw, bh) = nvn_block(d.format);
     let texel = usize::from(texel);
-    let one = d.target == TARGET_2D && r.level == 0 && r.layer == 0 && r.z == 0 && r.depth <= 1;
+    let one = d.target == target::D2 && r.level == 0 && r.layer == 0 && r.z == 0 && r.depth <= 1;
     // Within the texture, and how much of it.
     let within = |at: c_int, n: c_int, size: u32| {
         let (at, n) = (usize::try_from(at).ok()?, usize::try_from(n).ok()?);

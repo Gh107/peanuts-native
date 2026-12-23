@@ -80,6 +80,10 @@ uint32_t vka_hal_quirks(void) { return quirks; }
 // The rest of the replay
 static uint32_t pool_slots, pool_flags;
 static int pool_ready;
+// (inline calls of the Rust in vka.h by now: the code here takes these)
+#define vka_tex_bindless_ready stub_bindless_ready
+#define vka_bindless_tex_slots stub_bindless_tex_slots
+#define vka_tex_pfb_flags stub_pfb_flags
 void vka_tex_bindless_ready(void) { pool_ready = 1; }
 uint32_t vka_bindless_tex_slots(void) { return pool_ready ? pool_slots : 0; }
 unsigned vka_tex_pfb_flags(void) { return pool_flags; }
