@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! What the texture cache knows of its images together ([`PnTexCache`]): which there are, which texture has which, what
+//! they take, and every list that names one without holding a reference to it. An image that goes leaves all of them in one
+//! place ([`PnTexCache::forget`]).
+//!
+//! Not thread-safe: the caller holds the cache's lock, but for the atomics.
+
+use crate::image::PnTexImg;
+use crate::live_images::{PnTexLive, pn_tex_live_del};
+use crate::region_writes::PnTexRwQueue;
+use crate::relist::{PnTexRelist, pn_tex_relist_forget};
+use crate::serial_map::{PnTexMap, PnTexMapEpochs, pn_tex_map_del_im};
+use crate::texfollow::{PnTexGwr, pn_tex_gwr_drop};
+use crate::texown::PnTexOwnMap;
+use crate::writeback::PnTexWbQueue;
+use crate::{pn_tex_hot_remove, pn_tex_rw_cancel, pn_tex_wb_queue_cancel};
+use std::ops::Range;
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed, Ordering::Release};
+
+/// Images kept past their last texture object at most, and for how many frames.
+pub const PN_TEX_LINGERING: usize = 32;
+const LINGER_FRAMES: u64 = 2;
+/// Large images watched for others over their storage.
+pub const PN_TEX_LARGE: usize = 64;
+/// Images that wait for a copy into their block-compressed alias, and the parts of one told apart.
+pub const PN_TEX_ALIAS_COPIES: usize = 64;
+pub const PN_TEX_ALIAS_RECTS: usize = 8;
+
+/// A part of an image that a copy into its alias is due for.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PnTexAliasRect {
+    pub lv: u32,
+    pub l0: u32,
+    pub nl: u32,
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+/// An image that waits for a copy into its alias, with a reference to it; null = taken back. `full`: all of it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PnTexAliasCopy {
+    pub im: *mut PnTexImg,
+    pub full: u8,
+    pub nrect: u8,
+    pub r: [PnTexAliasRect; PN_TEX_ALIAS_RECTS],
+}
+
+/// The cache. All zero is the empty one.
+#[repr(C)]
+pub struct PnTexCache {
+    pub live: PnTexLive,
+    /// Raised when an image joins or leaves `live`.
+    pub live_gen: u64,
+    /// Texture serial to image; a null image = a texture that has none (its format is refused).
+    pub images: PnTexMap,
+    /// The recording thread's memo of views holds while its serial's epoch and `views` stand; both are read without the lock.
+    pub epochs: PnTexMapEpochs,
+    pub views: AtomicU32,
+    /// Serials the CPU wrote before their image was made, and those of them only the texture-follow rule put there.
+    pub early: PnTexMap,
+    pub early_followed: PnTexMap,
+    /// The object each serial was initialized in, null = none yet.
+    pub owners: *mut PnTexOwnMap,
+    /// The images' bytes, and those of images that wait for the GPU to be destroyed.
+    pub bytes: u64,
+    pub retiring: AtomicU64,
+    /// The highest fence whose recording has begun. An upload or a copy uses an image without a draw's stamp on it, even one
+    /// that drops its last reference: neither it nor its views may go before that command buffer is done.
+    pub recorded: AtomicU64,
+    /// Images the GPU drew, kept past their last texture object.
+    pub lingering: [*mut PnTexImg; PN_TEX_LINGERING],
+    pub n_lingering: i32,
+    pub large: [*mut PnTexImg; PN_TEX_LARGE],
+    pub n_large: i32,
+    /// The depth image of the last pass that had one.
+    pub last_depth: *mut PnTexImg,
+    /// Remakes with a view format an image's list lacks, and how many wait, read without the lock.
+    pub relist: PnTexRelist,
+    pub relist_pending: AtomicI32,
+    /// Images without their finest level, and the storage that saves.
+    pub soft_n: u64,
+    pub soft_bytes: u64,
+    /// The storage GPU-written images lie over, null = none yet.
+    pub followed: *mut PnTexGwr,
+    /// Images whose storage is to be read again, null = gone meanwhile.
+    pub redo: *mut *mut PnTexImg,
+    pub n_redo: i32,
+    pub redo_cap: i32,
+    /// Copies due into block-compressed aliases; how many is read without the lock.
+    pub copies: [PnTexAliasCopy; PN_TEX_ALIAS_COPIES],
+    pub n_copies: AtomicI32,
+    /// The queues of the write-backs and of the region writes, null = none yet.
+    pub write_backs: *mut PnTexWbQueue,
+    pub region_writes: *mut PnTexRwQueue,
+}
+
+/// Every method that takes an image needs a valid one, and nobody else that uses it or the cache meanwhile.
+impl PnTexCache {
+    pub const fn new() -> Self {
+        // SAFETY: integers, null pointers and atomics.
+        unsafe { std::mem::MaybeUninit::zeroed().assume_init() }
+    }
+
+    fn live(&self) -> &[*mut PnTexImg] {
+        if self.live.n == 0 {
+            return &[];
+        }
+        // SAFETY: the list holds `n` images.
+        unsafe { std::slice::from_raw_parts(self.live.v, self.live.n as usize) }
+    }
+
+    /// The `i`th live image.
+    pub fn live_at(&self, i: usize) -> Option<*mut PnTexImg> {
+        self.live().get(i).copied()
+    }
+
+    /// The views of before are no longer to be handed out by the recording thread's memo.
+    pub fn views_change(&self) {
+        self.views.fetch_add(1, Release);
+    }
+
+    /// Takes `im`, whose last reference went, out of everything that names it.
+    ///
+    /// # Safety
+    /// As the methods say.
+    pub unsafe fn forget(&mut self, im: *mut PnTexImg) {
+        // SAFETY: a valid image, here and below.
+        let image = unsafe { &mut *im };
+        self.views_change();
+        if self.last_depth == im {
+            self.last_depth = std::ptr::null_mut();
+        }
+        if image.linger != 0 {
+            // SAFETY: as above.
+            unsafe { self.linger_take(im) };
+        }
+        // SAFETY: the cache's own tables.
+        unsafe {
+            if pn_tex_map_del_im(&mut self.images, im) != 0 {
+                self.views_change();
+            }
+            pn_tex_relist_forget(&mut self.relist, im.cast());
+            self.relist_pending.store(self.relist.npend, Relaxed);
+            if image.tf_in != 0 {
+                pn_tex_gwr_drop(self.followed, im.cast());
+                image.tf_in = 0;
+            }
+            if image.cpu_dirty != 0 {
+                self.redo_forget(im);
+            }
+            if pn_tex_live_del(&mut self.live, im) {
+                self.live_gen += 1;
+            }
+        }
+        pn_tex_hot_remove(image.serial);
+        take(&mut self.large, &mut self.n_large, im);
+        self.bytes -= image.bytes;
+        if image.bytes != 0 && image.retiring == 0 {
+            image.retiring = 1;
+            self.retiring.fetch_add(image.bytes, Relaxed);
+        }
+        if image.soft != 0 {
+            self.soft_n -= 1;
+            self.soft_bytes -= image.soft_saved;
+        }
+    }
+
+    unsafe fn redo_forget(&mut self, im: *mut PnTexImg) {
+        if self.n_redo != 0 {
+            // SAFETY: the list holds `n_redo` entries.
+            let redo = unsafe { std::slice::from_raw_parts_mut(self.redo, self.n_redo as usize) };
+            redo.iter_mut()
+                .filter(|e| **e == im)
+                .for_each(|e| *e = std::ptr::null_mut());
+        }
+        // SAFETY: a valid image.
+        unsafe { (*im).cpu_dirty = 0 };
+    }
+
+    /// Takes back what waits for `im` with a reference to it: its write-back, its region writes and the copy into its alias.
+    /// The references are not let go of, for the caller lets go of the image whatever their number.
+    ///
+    /// # Safety
+    /// As the methods say.
+    pub unsafe fn cancel(&mut self, im: *mut PnTexImg) {
+        // SAFETY: a valid image and the cache's own queues, which are there when something of it waits.
+        unsafe {
+            if (*im).wb_pending != 0 {
+                pn_tex_wb_queue_cancel(self.write_backs, im.addr() as u64);
+                (*im).wb_pending = 0;
+                (*im).tiled_wb_levels = 0;
+            }
+            if (*im).rw_pend != 0 {
+                pn_tex_rw_cancel(self.region_writes, im.addr() as u64);
+                (*im).rw_pend = 0;
+            }
+        }
+        let n = self.n_copies.load(Relaxed) as usize;
+        for copy in self.copies[..n].iter_mut().filter(|c| c.im == im) {
+            copy.im = std::ptr::null_mut();
+        }
+    }
+
+    /// The storage of `im`, which goes, whose pages no image follows any more: whole blocks of `block` bytes, None when
+    /// another one lies over them. A pool that gives the storage to its next texture would fault on every page, and the
+    /// neighbours be uploaded again.
+    pub fn unfollowed(&self, im: &PnTexImg, block: usize) -> Option<Range<usize>> {
+        let followed =
+            |o: &PnTexImg| o.track != 0 && o.pdead == 0 && !o.mem.is_null() && o.vpool.is_null();
+        let size = im.L.size as usize;
+        if !followed(im) || size < 4096 {
+            return None;
+        }
+        let end = im.mem.addr() + size;
+        let pages = im.mem.addr().next_multiple_of(block)..end - end % block;
+        let shared = self.live().iter().any(|&o| {
+            // SAFETY: a live image.
+            let o = unsafe { &*o };
+            let at = o.mem.addr();
+            followed(o)
+                && o.gpu_owned == 0
+                && at + o.L.size as usize > pages.start
+                && at < pages.end
+        });
+        (!pages.is_empty() && !shared).then_some(pages)
+    }
+
+    /// `im` lingers no more, and its reference is the caller's.
+    ///
+    /// # Safety
+    /// As the methods say.
+    pub unsafe fn linger_take(&mut self, im: *mut PnTexImg) {
+        take(&mut self.lingering, &mut self.n_lingering, im);
+        // SAFETY: a valid image.
+        unsafe { (*im).linger = 0 };
+    }
+
+    /// A lingering image whose frames are over, as [`Self::linger_take`] leaves it.
+    pub fn linger_over(&mut self, frame: u64) -> Option<*mut PnTexImg> {
+        let n = self.n_lingering as usize;
+        // SAFETY: lingering images are live.
+        let over = |im: &&*mut PnTexImg| frame > unsafe { (***im).linger } + LINGER_FRAMES;
+        let im = *self.lingering[..n].iter().find(over)?;
+        // SAFETY: as above.
+        unsafe { self.linger_take(im) };
+        Some(im)
+    }
+
+    /// The image that lingers longest, when there is no room for another: as [`Self::linger_take`] leaves it.
+    pub fn linger_room(&mut self) -> Option<*mut PnTexImg> {
+        if (self.n_lingering as usize) < PN_TEX_LINGERING {
+            return None;
+        }
+        // SAFETY: lingering images are live.
+        let since = |im: &&*mut PnTexImg| unsafe { (***im).linger };
+        let im = *self.lingering.iter().min_by_key(since)?;
+        // SAFETY: as above.
+        unsafe { self.linger_take(im) };
+        Some(im)
+    }
+
+    /// `im` lingers from `frame` on; there is room ([`Self::linger_room`]).
+    ///
+    /// # Safety
+    /// As the methods say.
+    pub unsafe fn linger(&mut self, im: *mut PnTexImg, frame: u64) {
+        // SAFETY: a valid image. Never 0, which is none that lingers.
+        unsafe { (*im).linger = frame + 1 };
+        self.lingering[self.n_lingering as usize] = im;
+        self.n_lingering += 1;
+    }
+}
+
+impl Default for PnTexCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Takes `im` out of a list without an order.
+fn take(list: &mut [*mut PnTexImg], n: &mut i32, im: *mut PnTexImg) {
+    let filled = *n as usize;
+    if let Some(i) = list[..filled].iter().position(|&e| e == im) {
+        *n -= 1;
+        list[i] = list[filled - 1];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::live_images::pn_tex_live_add;
+
+    fn image(at: usize, size: u64) -> Box<PnTexImg> {
+        // SAFETY: integers and pointers: all zero is an image of nothing.
+        let mut im: Box<PnTexImg> = Box::new(unsafe { std::mem::zeroed() });
+        (im.mem, im.L.size, im.track) = (std::ptr::without_provenance(at), size, 1);
+        im
+    }
+
+    #[test]
+    fn pages_nobody_follows_are_given_back() {
+        let mut c = PnTexCache::new();
+        let im = image(0x1_0800, 0x5000);
+        let pages = |c: &PnTexCache, im: &PnTexImg| c.unfollowed(im, 0x1000);
+        assert_eq!(pages(&c, &im), Some(0x1_1000..0x1_5000), "whole pages only");
+        assert_eq!(
+            pages(&c, &image(0x1_0800, 0x1000)),
+            None,
+            "not one whole page"
+        );
+        let mut other = image(0x1_4000, 0x100);
+        // SAFETY: images that outlive the cache.
+        unsafe { pn_tex_live_add(&mut c.live, &mut *other, other.mem) };
+        assert_eq!(pages(&c, &im), None, "another one follows a page of them");
+        other.gpu_owned = 1;
+        assert!(pages(&c, &im).is_some());
+        (other.gpu_owned, other.mem) = (0, std::ptr::without_provenance(0x1_5000));
+        assert!(pages(&c, &im).is_some(), "behind them");
+        let mut sparse = image(0x1_0000, 0x5000);
+        sparse.vpool = std::ptr::without_provenance(1);
+        assert_eq!(pages(&c, &sparse), None);
+    }
+
+    #[test]
+    fn the_oldest_makes_room_and_the_late_go() {
+        let mut c = PnTexCache::new();
+        let mut images: Vec<_> = (0..PN_TEX_LINGERING).map(|_| image(0, 0)).collect();
+        for (i, im) in images.iter_mut().enumerate() {
+            assert!(c.linger_room().is_none());
+            // SAFETY: valid images.
+            unsafe { c.linger(&mut **im, 100 - i as u64 / 8) };
+        }
+        let oldest: *mut _ = &mut *images[24];
+        assert_eq!(c.linger_room(), Some(oldest));
+        assert_eq!((images[24].linger, c.n_lingering), (0, 31));
+        assert_eq!(c.linger_over(100), None);
+        assert_eq!(std::iter::from_fn(|| c.linger_over(101)).count(), 7);
+        assert_eq!(c.n_lingering, 24);
+    }
+}

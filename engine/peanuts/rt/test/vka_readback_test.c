@@ -83,11 +83,12 @@ typedef struct vka_img {
 static pthread_mutex_t g_tmu = PTHREAD_MUTEX_INITIALIZER;
 static vka_img *g_live[64]; static int g_nlive;
 static int img_pool_dead(vka_img *im) { return im->pool_dead; }
-static void im_unhold_locked(vka_img *im) { if (im->holds > 0) im->holds--; }
-static void unref_locked(vka_img *im) { im->refs--; }
+static void pn_vkb_tex_unhold(vka_img *im) { if (im->holds > 0) im->holds--; }
+static void pn_vkb_tex_unref(vka_img *im) { im->refs--; }
 static uint64_t g_frame, g_fence_last, g_fence_queued, g_now; static int g_ok = 1, g_hung, g_barriers;
 static uint64_t vka_frame(void) { return g_frame; }
 static uint64_t vka_fence_last(void) { return g_fence_last; }
+static void pn_vkb_tex_hold(vka_img *im) { im->refs++; im->holds++; im->last_frame = g_frame; im->last_fence = vka_fence_last(); }
 static uint64_t vka_fence_queued(void) { return g_fence_queued; }
 static uint64_t now_ns(void) { return g_now; }
 static int vka_ok(void) { return g_ok; }
@@ -99,7 +100,6 @@ static char g_log[16384];
 #define TEX_LIVE_I32(field, def) (1)
 
 #include "../../../gfx/vk_android/vka_readback.inc"
-
 // ---- the test ----
 static int g_checks, g_failed;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)

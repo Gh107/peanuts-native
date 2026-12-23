@@ -44,6 +44,30 @@ pub struct PnTexMemory {
     pub fam: u16,
 }
 
+/// What a `VkImageView` points to.
+#[allow(non_camel_case_types)] // vulkan_core.h's name
+pub struct VkImageView_T {
+    _opaque: [u8; 0],
+}
+
+/// A view made of an image, on the C heap: one for each way it was asked for.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PnTexView {
+    pub next: *mut PnTexView,
+    pub v: *mut VkImageView_T,
+    /// `VkFormat`, `VkImageViewType`, `VkImageAspectFlags`.
+    pub f: i32,
+    pub t: i32,
+    pub asp: u32,
+    /// Its first level and how many, its first layer and how many, and `VkComponentMapping`.
+    pub l0: u32,
+    pub nl: u32,
+    pub a0: u32,
+    pub na: u32,
+    pub swz: [i32; 4],
+}
+
 /// Formats a view list of `vkCreateImage` holds at most: the image's own, its twin and the learned ones.
 pub const PN_TEX_LISTED: u32 = 2 + PN_TEX_VL_PER_IMAGE;
 
@@ -155,8 +179,8 @@ pub struct PnTexImg {
     pub bfloor: u32,
     pub va: u64,
     pub bneed: u64,
-    /// The image views made of it.
-    pub views: *mut c_void,
+    /// The image views made of it, the last one used first.
+    pub views: *mut PnTexView,
     /// The formats its views may take besides its own; taken whole when the image is remade in place.
     pub fl: PnTexFormats,
     /// Where its first content came from ([`crate::content::PnTexContent`]).

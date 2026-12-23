@@ -1,83 +1,83 @@
 500 devices' pool tables 0cb2f70c6426d402
-0 calls 35cb47a1ddc242a7 lines f2361296e899f7c8: samplers 0, buffer views 108 gone 77, images 2781 gone 158, copies 16906, reads 67 of 375 from images, given back c3fd81f7f6db3230
-1 calls b8aacc4cad4528a1 lines d1fe0256b094227a: samplers 450, buffer views 108 gone 77, images 5452 gone 301, copies 30272, reads 128 of 750 from images, given back 23a2882ea424c413
-8 calls c5147227c0cc26a0 lines 9352717ded9281c8: samplers 450, buffer views 390 gone 317, images 8482 gone 734, copies 44628, reads 187 of 1125 from images, given back 630d5502c9c897a7
-9 calls 4da2d727cdd8b429 lines 0d764072d7ee8341: samplers 450, buffer views 390 gone 317, images 11144 gone 850, copies 59271, reads 247 of 1500 from images, given back b42c1b48dd0f6c29
-16 calls e47dc87071e2c58f lines cda689cc1eb2a3b6: samplers 450, buffer views 722 gone 486, images 14517 gone 1683, copies 70847, reads 301 of 1875 from images, given back b9b3b5eab3907ab5
-17 calls a09f944f15535438 lines df20caa8e206a4d5: samplers 784, buffer views 722 gone 486, images 17154 gone 1796, copies 81368, reads 370 of 2250 from images, given back 51a2d584229eab09
-24 calls b5f99318380a02ce lines 1ff468cc248417a1: samplers 784, buffer views 1169 gone 986, images 20634 gone 2756, copies 100271, reads 435 of 2625 from images, given back 1533dde0e0478220
-25 calls a82aed8286de62cf lines e6b0a6f8d0010982: samplers 989, buffer views 1169 gone 986, images 23360 gone 2935, copies 113380, reads 498 of 3000 from images, given back 04d5be8e46826b7b
-32 calls 21d1814077b87525 lines 076c717b6348746f: samplers 989, buffer views 1169 gone 986, images 26166 gone 3239, copies 125522, reads 565 of 3375 from images, given back c4d328d47c659ba8
-33 calls ab404940352a0621 lines 0a0e3c3fbd4be5d7: samplers 1175, buffer views 1169 gone 986, images 28781 gone 3354, copies 140998, reads 638 of 3750 from images, given back 5ea77e4669b6ae6f
-40 calls 074aaddc054b742d lines 647b049b4fe17f4c: samplers 1175, buffer views 1711 gone 1611, images 32351 gone 4414, copies 159796, reads 718 of 4125 from images, given back 5381745d8cefc042
-41 calls 58ce29af9099276c lines 91face4862b310bb: samplers 1378, buffer views 1711 gone 1611, images 35055 gone 4570, copies 171124, reads 786 of 4500 from images, given back c378e02c485705f6
-48 calls 21115e0e15f1a177 lines 8217383017bf5aab: samplers 1378, buffer views 2310 gone 2231, images 38361 gone 5354, copies 187346, reads 855 of 4875 from images, given back aaa663a0d6ef3d45
-49 calls 5f5a9d7e1597ae2d lines 026c36d14df3de89: samplers 1378, buffer views 2310 gone 2231, images 41072 gone 5515, copies 203777, reads 929 of 5250 from images, given back cfe8fb2cd35ff5f5
-56 calls dfa51caf1c376dfc lines 303be75063920cc4: samplers 1378, buffer views 2820 gone 2564, images 44815 gone 6693, copies 215945, reads 998 of 5625 from images, given back 474cf35d7e74417f
-57 calls 774fe27452dd99b5 lines 97211ba5e7c45ee8: samplers 1622, buffer views 2820 gone 2564, images 47451 gone 6803, copies 228112, reads 1049 of 6000 from images, given back 0a19cbd69bb1cb2d
-many slices 6e07a33e978b8de1
+0 calls 4e11ac8ef7e85492 lines f2361296e899f7c8: samplers 0, buffer views 108 gone 77, images 2781 gone 1297, copies 16906, reads 67 of 375 from images, given back c3fd81f7f6db3230
+1 calls 44025e316ca01c7c lines f826d55396f595db: samplers 450, buffer views 108 gone 77, images 5452 gone 2501, copies 30272, reads 128 of 750 from images, given back 23a2882ea424c413
+8 calls 789fc11bd9cf5ccc lines c46aa97976cfb2c5: samplers 450, buffer views 390 gone 317, images 8482 gone 4132, copies 44628, reads 187 of 1125 from images, given back 630d5502c9c897a7
+9 calls 63a7416a85216b4e lines 9caea093176039c3: samplers 450, buffer views 390 gone 317, images 11144 gone 5327, copies 59271, reads 247 of 1500 from images, given back b42c1b48dd0f6c29
+16 calls f396500cd32fa1f4 lines 70d9b4e12ef810e2: samplers 450, buffer views 722 gone 486, images 14517 gone 7376, copies 70847, reads 301 of 1875 from images, given back b9b3b5eab3907ab5
+17 calls 46ae332943bb2962 lines 3005fd1e9b921c9d: samplers 784, buffer views 722 gone 486, images 17154 gone 8548, copies 81368, reads 370 of 2250 from images, given back 51a2d584229eab09
+24 calls 42535ec700d29792 lines 06c3fed89880324a: samplers 784, buffer views 1169 gone 986, images 20634 gone 10690, copies 100271, reads 435 of 2625 from images, given back 1533dde0e0478220
+25 calls 3b920f676068ee77 lines 5b42921a0af5705e: samplers 989, buffer views 1169 gone 986, images 23360 gone 11906, copies 113380, reads 498 of 3000 from images, given back 04d5be8e46826b7b
+32 calls bff300b0d313583b lines d857eb71839d1353: samplers 989, buffer views 1169 gone 986, images 26166 gone 13493, copies 125522, reads 565 of 3375 from images, given back c4d328d47c659ba8
+33 calls 80275d4e6af7ad1c lines 8f06832ac3d785d2: samplers 1175, buffer views 1169 gone 986, images 28781 gone 14630, copies 140998, reads 638 of 3750 from images, given back 5ea77e4669b6ae6f
+40 calls 3df66179ad11a44c lines fa964db375dcdf97: samplers 1175, buffer views 1711 gone 1611, images 32351 gone 16875, copies 159796, reads 718 of 4125 from images, given back 5381745d8cefc042
+41 calls 50132a27eac0d1a5 lines 8555906affea6ba3: samplers 1378, buffer views 1711 gone 1611, images 35055 gone 18141, copies 171124, reads 786 of 4500 from images, given back c378e02c485705f6
+48 calls d774ae1be1043e3e lines 1bd072cfce472bec: samplers 1378, buffer views 2310 gone 2231, images 38361 gone 20194, copies 187346, reads 855 of 4875 from images, given back aaa663a0d6ef3d45
+49 calls d87e99d27ffa63b5 lines 6df92c362ba29959: samplers 1378, buffer views 2310 gone 2231, images 41072 gone 21415, copies 203777, reads 929 of 5250 from images, given back cfe8fb2cd35ff5f5
+56 calls a61a6b00d08344ec lines 53a9eef72a4cd485: samplers 1378, buffer views 2820 gone 2564, images 44815 gone 23833, copies 215945, reads 998 of 5625 from images, given back 474cf35d7e74417f
+57 calls d3ec501b36796057 lines aabc803b9fb6f22f: samplers 1622, buffer views 2820 gone 2564, images 47451 gone 25006, copies 228112, reads 1049 of 6000 from images, given back 0a19cbd69bb1cb2d
+many slices f2418e7473267a58
 images: 123 sparse, 263 zeroed, 707 of a family, 214 encoded, 1557 without their finest levels, 929 buffers, 16025 others, 3369 not made
 swaps: 159 to memory of their own, 10468 to another first level, 95 made whole, 114 without ASTC, 8204 with other formats, 1732 scaled
 uploads: 3571 of changed pages, 742 bands, 1466 of rows, 1130 of elements, 11333 whole, 2416 neither rows nor bands
 18714 dispatches, at the end given back f199552da67e3be9
 384 pairs kept a99203a3c866d69d
-2 calls acdd2b97e1f33487 lines 8ba71c3175814131: samplers 0, buffer views 92 gone 13, images 2729 gone 141, copies 22459, reads 68 of 375 from images, given back b364bdf710ca5614
-3 calls 9368288fe9ee9ceb lines ecd80aae0150020d: samplers 413, buffer views 92 gone 13, images 5357 gone 263, copies 36679, reads 131 of 750 from images, given back 86fc67c929aa58e9
-10 calls 87220b04bcd3e3d0 lines d1694f78c5ea3791: samplers 413, buffer views 92 gone 13, images 8098 gone 433, copies 52392, reads 194 of 1125 from images, given back cc7070ea7fe51ddd
-11 calls a0147b4ffafaed92 lines aea1bb724bb27233: samplers 631, buffer views 92 gone 13, images 10768 gone 601, copies 69905, reads 255 of 1500 from images, given back d20868783cf3ae7a
-18 calls cc94911e42e5ada4 lines 5b1584476523918d: samplers 631, buffer views 469 gone 278, images 14087 gone 1334, copies 85297, reads 321 of 1875 from images, given back 9ccb0b955d2e3559
-19 calls cfdd29e2756c707d lines 9623f266c24b83df: samplers 631, buffer views 469 gone 278, images 16731 gone 1460, copies 100388, reads 396 of 2250 from images, given back 85f19901b3d6bcf2
-26 calls 78004df117897454 lines 36493a5cdcd95558: samplers 631, buffer views 914 gone 652, images 20129 gone 2334, copies 117478, reads 461 of 2625 from images, given back cb0bcb00b4c83ee0
-27 calls ff8005bf04506d63 lines dc75d9dbab66b7c2: samplers 895, buffer views 914 gone 652, images 22776 gone 2467, copies 132910, reads 537 of 3000 from images, given back 6ce011436d7491d2
-34 calls d4847b338efb0bf0 lines c9a9d87b7262fb0c: samplers 895, buffer views 1432 gone 1171, images 25999 gone 3174, copies 149846, reads 601 of 3375 from images, given back 6c7f118b8b4dfbd7
-35 calls f934757b35c0d9e4 lines 024d0ee4c3138677: samplers 1129, buffer views 1432 gone 1171, images 28659 gone 3301, copies 167014, reads 667 of 3750 from images, given back 153067691bab9bfb
-42 calls 0eaad9b00da6aef4 lines 93c2de1224c005f3: samplers 1129, buffer views 1804 gone 1783, images 32395 gone 4471, copies 183739, reads 739 of 4125 from images, given back c1378dfd6b7c17e6
-43 calls 3ba9286122573f32 lines cd21991c59f2e062: samplers 1300, buffer views 1804 gone 1783, images 35177 gone 4678, copies 196339, reads 810 of 4500 from images, given back 101783c652048805
-50 calls e25476b1ee215048 lines 44f2f2e4407fadc3: samplers 1300, buffer views 2498 gone 2362, images 38884 gone 5879, copies 210385, reads 882 of 4875 from images, given back 1dddec6cbe493010
-51 calls 5ef64d413207d451 lines 2b939e7c89500335: samplers 1502, buffer views 2498 gone 2362, images 41551 gone 6012, copies 228844, reads 937 of 5250 from images, given back 0de5f3d3f535cb5a
-58 calls 14352b6e51114f63 lines 362342a5fd4ad6bf: samplers 1502, buffer views 3057 gone 2879, images 45239 gone 7178, copies 247236, reads 997 of 5625 from images, given back 7aee14afe28e09b7
-59 calls f66b6de9a5bbe55a lines e423039fcd15cab8: samplers 1502, buffer views 3057 gone 2879, images 47965 gone 7401, copies 259347, reads 1069 of 6000 from images, given back 3d09788d3a5d4aa3
-many slices 0c7cf6812626f419
+2 calls 9f37fc27b8e8666e lines 8ba71c3175814131: samplers 0, buffer views 92 gone 13, images 2729 gone 1283, copies 22459, reads 68 of 375 from images, given back b364bdf710ca5614
+3 calls 9b2079ffd95971d7 lines ecd80aae0150020d: samplers 413, buffer views 92 gone 13, images 5357 gone 2591, copies 36679, reads 131 of 750 from images, given back 86fc67c929aa58e9
+10 calls dbc41557c13f2fdc lines d1694f78c5ea3791: samplers 413, buffer views 92 gone 13, images 8098 gone 4049, copies 52392, reads 194 of 1125 from images, given back cc7070ea7fe51ddd
+11 calls 907bea57b031b58c lines aea1bb724bb27233: samplers 631, buffer views 92 gone 13, images 10768 gone 5393, copies 69905, reads 255 of 1500 from images, given back d20868783cf3ae7a
+18 calls 80f1d34412479009 lines 5b1584476523918d: samplers 631, buffer views 469 gone 278, images 14087 gone 7337, copies 85297, reads 321 of 1875 from images, given back 9ccb0b955d2e3559
+19 calls 603d5783c3ed787d lines 9623f266c24b83df: samplers 631, buffer views 469 gone 278, images 16731 gone 8656, copies 100388, reads 396 of 2250 from images, given back 85f19901b3d6bcf2
+26 calls e0b787981c171fa9 lines 36493a5cdcd95558: samplers 631, buffer views 914 gone 652, images 20129 gone 10705, copies 117478, reads 461 of 2625 from images, given back cb0bcb00b4c83ee0
+27 calls 0c3d27b2a9706776 lines dc75d9dbab66b7c2: samplers 895, buffer views 914 gone 652, images 22776 gone 12088, copies 132910, reads 537 of 3000 from images, given back 6ce011436d7491d2
+34 calls 668909735b2805a8 lines c9a9d87b7262fb0c: samplers 895, buffer views 1432 gone 1171, images 25999 gone 14055, copies 149846, reads 601 of 3375 from images, given back 6c7f118b8b4dfbd7
+35 calls 30a0e417ad659a2f lines 024d0ee4c3138677: samplers 1129, buffer views 1432 gone 1171, images 28659 gone 15384, copies 167014, reads 667 of 3750 from images, given back 153067691bab9bfb
+42 calls 76bc0740a30b72f6 lines 93c2de1224c005f3: samplers 1129, buffer views 1804 gone 1783, images 32395 gone 17737, copies 183739, reads 739 of 4125 from images, given back c1378dfd6b7c17e6
+43 calls c8b772da13d9033c lines cd21991c59f2e062: samplers 1300, buffer views 1804 gone 1783, images 35177 gone 19254, copies 196339, reads 810 of 4500 from images, given back 101783c652048805
+50 calls 8e2450184d410c21 lines 44f2f2e4407fadc3: samplers 1300, buffer views 2498 gone 2362, images 38884 gone 21608, copies 210385, reads 882 of 4875 from images, given back 1dddec6cbe493010
+51 calls b2deef591db428d1 lines 2b939e7c89500335: samplers 1502, buffer views 2498 gone 2362, images 41551 gone 22944, copies 228844, reads 937 of 5250 from images, given back 0de5f3d3f535cb5a
+58 calls ea8ade14edbcda7e lines 362342a5fd4ad6bf: samplers 1502, buffer views 3057 gone 2879, images 45239 gone 25317, copies 247236, reads 997 of 5625 from images, given back 7aee14afe28e09b7
+59 calls cd16924b593f61e4 lines e423039fcd15cab8: samplers 1502, buffer views 3057 gone 2879, images 47965 gone 26736, copies 259347, reads 1069 of 6000 from images, given back 3d09788d3a5d4aa3
+many slices 58db07eff220c13c
 images: 101 sparse, 254 zeroed, 740 of a family, 197 encoded, 1682 without their finest levels, 988 buffers, 16886 others, 2306 not made
 swaps: 142 to memory of their own, 10489 to another first level, 74 made whole, 84 without ASTC, 8376 with other formats, 1731 scaled
 uploads: 3577 of changed pages, 693 bands, 1552 of rows, 1070 of elements, 11481 whole, 2379 neither rows nor bands
 52155 dispatches, at the end given back b45eda22b61cb7f0
 393 pairs kept 8efedf62481ba98d
-4 calls afcff35050147611 lines 4b405f1a12647324: samplers 0, buffer views 112 gone 31, images 2811 gone 153, copies 16885, reads 65 of 375 from images, given back 903f4abde44f2556
-5 calls 8abc1c5752ca04d7 lines 0c4824e94d0a1e45: samplers 413, buffer views 112 gone 31, images 5454 gone 262, copies 29539, reads 138 of 750 from images, given back 0e76cd008cc64518
-12 calls 6d556e4ae2a5d275 lines b9a586eb0a32d429: samplers 413, buffer views 366 gone 263, images 8480 gone 611, copies 40118, reads 200 of 1125 from images, given back 2e2f669caef75c96
-13 calls b9424fd979755c8d lines cdb5929134044991: samplers 664, buffer views 366 gone 263, images 11218 gone 758, copies 56354, reads 255 of 1500 from images, given back 5e636c655657a98e
-20 calls bce518229d56289f lines 85345e822ca2f545: samplers 664, buffer views 644 gone 608, images 14301 gone 1273, copies 75415, reads 323 of 1875 from images, given back 72c0a2da815f4caa
-21 calls f8c2e786e072f271 lines a05bcbadee31a616: samplers 882, buffer views 644 gone 608, images 16968 gone 1391, copies 85913, reads 391 of 2250 from images, given back 486b0a805a34207d
-28 calls 644b56cebe6bd3b3 lines 036050749a1b90e2: samplers 882, buffer views 1036 gone 780, images 20465 gone 2340, copies 100767, reads 465 of 2625 from images, given back 00dd18e83442c88b
-29 calls 76fe5f11c16731f7 lines 7e34ce2bf0832992: samplers 882, buffer views 1036 gone 780, images 23236 gone 2503, copies 116768, reads 530 of 3000 from images, given back 959e3008265f27df
-36 calls 034d4ab5c5a4f35f lines b5f898b7667e6c86: samplers 882, buffer views 1633 gone 1530, images 26858 gone 3570, copies 128765, reads 598 of 3375 from images, given back 7e017227f9b736fd
-37 calls 35af40d35e2ce1ac lines 40303fcb3eb68e5b: samplers 1110, buffer views 1633 gone 1530, images 29617 gone 3744, copies 142305, reads 653 of 3750 from images, given back 8195ebe6050ac976
-44 calls 7793f3acdd4a005c lines 9e7e57edc08bf394: samplers 1110, buffer views 2274 gone 2209, images 33277 gone 4806, copies 160695, reads 715 of 4125 from images, given back 6e0c22f9672cf80b
-45 calls 7c0ee8bed9f3d642 lines 58641905f3363cdb: samplers 1319, buffer views 2274 gone 2209, images 35996 gone 4929, copies 169627, reads 773 of 4500 from images, given back 838493f8c8ecd6f0
-52 calls 6303f88c1700f0ce lines f2453ec6cd7fa938: samplers 1319, buffer views 2913 gone 2883, images 39659 gone 6019, copies 184429, reads 848 of 4875 from images, given back 8507a95bdde4d854
-53 calls 359169e59b9d8881 lines 5c7896c860bc01f8: samplers 1525, buffer views 2913 gone 2883, images 42374 gone 6143, copies 193698, reads 913 of 5250 from images, given back 725c0c9d5dbb528f
-many slices ceb5d31a742773ef
+4 calls 05fc8b1e7f51f0a1 lines 4b405f1a12647324: samplers 0, buffer views 112 gone 31, images 2811 gone 1291, copies 16885, reads 65 of 375 from images, given back 903f4abde44f2556
+5 calls 094fb428eedc3c39 lines 8aa988d24e82e917: samplers 413, buffer views 112 gone 31, images 5454 gone 2424, copies 29539, reads 138 of 750 from images, given back 0e76cd008cc64518
+12 calls 29c560d16585ffaa lines de970bbaac51b41a: samplers 413, buffer views 366 gone 263, images 8480 gone 3938, copies 40118, reads 200 of 1125 from images, given back 2e2f669caef75c96
+13 calls 9d07365eab6406e6 lines fe9a575060505a68: samplers 664, buffer views 366 gone 263, images 11218 gone 5212, copies 56354, reads 255 of 1500 from images, given back 5e636c655657a98e
+20 calls 6520b07da5b4d907 lines 022a0d94aeb921f9: samplers 664, buffer views 644 gone 608, images 14301 gone 6994, copies 75415, reads 323 of 1875 from images, given back 72c0a2da815f4caa
+21 calls 7116203d37ac8c59 lines 9afe40cec3b36864: samplers 882, buffer views 644 gone 608, images 16968 gone 8239, copies 85913, reads 391 of 2250 from images, given back 486b0a805a34207d
+28 calls 7947d3ed4e2ca7b3 lines 012ba5b2268b55d2: samplers 882, buffer views 1036 gone 780, images 20465 gone 10352, copies 100767, reads 465 of 2625 from images, given back 00dd18e83442c88b
+29 calls 7fc4522622d72903 lines 33bb93790ec6199f: samplers 882, buffer views 1036 gone 780, images 23236 gone 11578, copies 116768, reads 530 of 3000 from images, given back 959e3008265f27df
+36 calls 33cd4d40bf851198 lines e647d142baa94a4e: samplers 882, buffer views 1633 gone 1530, images 26858 gone 13808, copies 128765, reads 598 of 3375 from images, given back 7e017227f9b736fd
+37 calls 65a9865828726b2b lines 841ff49c50f1e896: samplers 1110, buffer views 1633 gone 1530, images 29617 gone 15015, copies 142305, reads 653 of 3750 from images, given back 8195ebe6050ac976
+44 calls 7aa656cb060e39d2 lines e99ce7215719634a: samplers 1110, buffer views 2274 gone 2209, images 33277 gone 17283, copies 160695, reads 715 of 4125 from images, given back 6e0c22f9672cf80b
+45 calls cb953c4ffa227ddb lines 7c56f65ae94cd4b6: samplers 1319, buffer views 2274 gone 2209, images 35996 gone 18447, copies 169627, reads 773 of 4500 from images, given back 838493f8c8ecd6f0
+52 calls 3ff9af68b5fb7ee0 lines 20de3974c492d966: samplers 1319, buffer views 2913 gone 2883, images 39659 gone 20713, copies 184429, reads 848 of 4875 from images, given back 8507a95bdde4d854
+53 calls 164b8cb3feef4cce lines bf125dde36fba526: samplers 1525, buffer views 2913 gone 2883, images 42374 gone 21875, copies 193698, reads 913 of 5250 from images, given back 725c0c9d5dbb528f
+many slices c596c418f3602a79
 images: 166 sparse, 235 zeroed, 487 of a family, 271 encoded, 1496 without their finest levels, 1018 buffers, 14490 others, 2837 not made
 swaps: 140 to memory of their own, 8810 to another first level, 29 made whole, 132 without ASTC, 7307 with other formats, 1466 scaled
 uploads: 3181 of changed pages, 620 bands, 1447 of rows, 1121 of elements, 10568 whole, 2118 neither rows nor bands
 15105 dispatches, at the end given back cc228c002b1d1a21
 0 pairs kept 0000000000000001
-6 calls 0149006a0d5e570b lines aeaaff8a2cc03303: samplers 0, buffer views 110 gone 73, images 2696 gone 143, copies 17432, reads 67 of 375 from images, given back e3c5e9d94a7ae884
-7 calls 9c4438b57a49aee0 lines 96999807ec9c9942: samplers 387, buffer views 110 gone 73, images 5393 gone 297, copies 29791, reads 131 of 750 from images, given back 678e5ca1765827a8
-14 calls 1b22b9a6c1717ab4 lines 2702a089a9ab12ab: samplers 387, buffer views 394 gone 346, images 8512 gone 718, copies 47201, reads 199 of 1125 from images, given back 2ab52222218f0f81
-15 calls e3aeff7535dfd6c2 lines ea5a6849294adea0: samplers 612, buffer views 394 gone 346, images 11154 gone 848, copies 58571, reads 265 of 1500 from images, given back df1bee2198ffed73
-22 calls 5bc53d35b3be0b3e lines 03ed97c552c64bda: samplers 612, buffer views 828 gone 603, images 14442 gone 1637, copies 73902, reads 323 of 1875 from images, given back cc49b1da8ad7af49
-23 calls 18a96592cecc5548 lines cef90da8f88b60dc: samplers 846, buffer views 828 gone 603, images 17155 gone 1831, copies 87684, reads 394 of 2250 from images, given back 9afeaa17906cfd5a
-30 calls c0656974640f714e lines 41c31d9c66c2c5fa: samplers 846, buffer views 1265 gone 1231, images 20645 gone 2772, copies 97523, reads 469 of 2625 from images, given back 9288d9561af965c9
-31 calls 031bd78e72ce77e6 lines fc5eced4e0691b86: samplers 1027, buffer views 1265 gone 1231, images 23347 gone 2972, copies 113101, reads 546 of 3000 from images, given back bb33f678eb4cc3db
-38 calls a4b849d35f3b95eb lines 384cb0e7c55d8b88: samplers 1027, buffer views 1726 gone 1460, images 27026 gone 4102, copies 126543, reads 611 of 3375 from images, given back 63d5f950896dd98c
-39 calls 8415e4bd6e7216fd lines 4aacaf819231cea1: samplers 1027, buffer views 1726 gone 1460, images 29662 gone 4228, copies 142793, reads 685 of 3750 from images, given back f7a085a957aea8cf
-46 calls c4846a00713f9b56 lines 99248a896e6d1402: samplers 1027, buffer views 2260 gone 1991, images 33296 gone 5359, copies 159028, reads 749 of 4125 from images, given back 98b6acbddf5388a7
-47 calls e7c1673f32001866 lines 83a99cb0496fe599: samplers 1252, buffer views 2260 gone 1991, images 35958 gone 5497, copies 168324, reads 816 of 4500 from images, given back 36a416e18f621e13
-54 calls f5bd727d921f074e lines 73b969db74b378ad: samplers 1252, buffer views 2260 gone 1991, images 38692 gone 5723, copies 177990, reads 888 of 4875 from images, given back cf7b736354f41854
-55 calls 5640e29f7632adec lines 5bce8f7ae40f682e: samplers 1428, buffer views 2260 gone 1991, images 41452 gone 5938, copies 188187, reads 948 of 5250 from images, given back 1bcb3009ad4e69d0
-many slices 5877e52805300718
+6 calls fc0f9eb70eb9b632 lines aeaaff8a2cc03303: samplers 0, buffer views 110 gone 73, images 2696 gone 1334, copies 17432, reads 67 of 375 from images, given back e3c5e9d94a7ae884
+7 calls a5606db66d9c4eae lines 96999807ec9c9942: samplers 387, buffer views 110 gone 73, images 5393 gone 2704, copies 29791, reads 131 of 750 from images, given back 678e5ca1765827a8
+14 calls d4414289d9152d81 lines 2702a089a9ab12ab: samplers 387, buffer views 394 gone 346, images 8512 gone 4319, copies 47201, reads 199 of 1125 from images, given back 2ab52222218f0f81
+15 calls 35d542745a61c5a3 lines ea5a6849294adea0: samplers 612, buffer views 394 gone 346, images 11154 gone 5611, copies 58571, reads 265 of 1500 from images, given back df1bee2198ffed73
+22 calls fa09a2d4948d0b99 lines 03ed97c552c64bda: samplers 612, buffer views 828 gone 603, images 14442 gone 7563, copies 73902, reads 323 of 1875 from images, given back cc49b1da8ad7af49
+23 calls 485e54376b3ba8e7 lines cef90da8f88b60dc: samplers 846, buffer views 828 gone 603, images 17155 gone 8950, copies 87684, reads 394 of 2250 from images, given back 9afeaa17906cfd5a
+30 calls 682190312fe78548 lines 41c31d9c66c2c5fa: samplers 846, buffer views 1265 gone 1231, images 20645 gone 11064, copies 97523, reads 469 of 2625 from images, given back 9288d9561af965c9
+31 calls 8e5d940b7d753cd5 lines fc5eced4e0691b86: samplers 1027, buffer views 1265 gone 1231, images 23347 gone 12422, copies 113101, reads 546 of 3000 from images, given back bb33f678eb4cc3db
+38 calls 11f1e27dc13fa694 lines 384cb0e7c55d8b88: samplers 1027, buffer views 1726 gone 1460, images 27026 gone 14723, copies 126543, reads 611 of 3375 from images, given back 63d5f950896dd98c
+39 calls eae8c34bb0707728 lines 4aacaf819231cea1: samplers 1027, buffer views 1726 gone 1460, images 29662 gone 16030, copies 142793, reads 685 of 3750 from images, given back f7a085a957aea8cf
+46 calls 98c9d59e70c104be lines 99248a896e6d1402: samplers 1027, buffer views 2260 gone 1991, images 33296 gone 18307, copies 159028, reads 749 of 4125 from images, given back 98b6acbddf5388a7
+47 calls 9b642bb080237053 lines 83a99cb0496fe599: samplers 1252, buffer views 2260 gone 1991, images 35958 gone 19619, copies 168324, reads 816 of 4500 from images, given back 36a416e18f621e13
+54 calls 788fd23adaad9ef3 lines 73b969db74b378ad: samplers 1252, buffer views 2260 gone 1991, images 38692 gone 21099, copies 177990, reads 888 of 4875 from images, given back cf7b736354f41854
+55 calls ad5a77f72e5a5524 lines 5bce8f7ae40f682e: samplers 1428, buffer views 2260 gone 1991, images 41452 gone 22605, copies 188187, reads 948 of 5250 from images, given back 1bcb3009ad4e69d0
+many slices 72e1ab4ce6a0ba1f
 images: 143 sparse, 118 zeroed, 721 of a family, 246 encoded, 1491 without their finest levels, 967 buffers, 14793 others, 1816 not made
 swaps: 61 to memory of their own, 9138 to another first level, 74 made whole, 126 without ASTC, 7023 with other formats, 1610 scaled
 uploads: 3175 of changed pages, 598 bands, 1387 of rows, 1166 of elements, 10555 whole, 2190 neither rows nor bands

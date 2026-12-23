@@ -11,7 +11,7 @@
 mod encoded;
 mod mapped;
 mod parts;
-mod tracked;
+pub(super) mod tracked;
 mod whole;
 mod workers;
 

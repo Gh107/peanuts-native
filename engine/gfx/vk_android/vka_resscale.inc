@@ -23,8 +23,8 @@
 //
 // Lifetimes, checked against the three swaps the cache already had (img_own, soft_harden, img_storage_upgrade): the new vka_img from img_create is in no table (the
 // serial map and the live list take an image only in vka_tex_get), so after the swap it is only the holder of the old VkImage, its memory and its views, destroyed
-// once: by the callback queued for the submission after the last one reserved, or, while im is held, from im->zold when the last holder lets go (im_unhold_locked) or
-// im itself goes (img_destroy). im keeps its identity: its references, holds, map entries, place in the live list and lingering are untouched. Nothing is evicted
+// once: by the callback queued for the submission after the last one reserved, or, while im is held, from im->zold when the last holder lets go (pn_vkb_tex_unhold) or
+// im itself goes (pn_vkb_tex_image_destroy). im keeps its identity: its references, holds, map entries, place in the live list and lingering are untouched. Nothing is evicted
 // here (no prune: the next new image's creation makes room), so no other image is freed while a caller holds pointers from this pass.
 // DM_RES_SCALE and DM_RES_SCALE_POT (restart only) come from rt-config's startup string table; a build without it reads them as unset (off)
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG

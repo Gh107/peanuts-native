@@ -241,10 +241,7 @@
     "engine/gfx/vk_android/vka_skipwarn.h": 46,
     "engine/gfx/vk_android/vka_sparse.c": 337,
     "engine/gfx/vk_android/vka_sparse_plain.h": 25,
-    "engine/gfx/vk_android/vka_tex.c": {
-      "ceiling": 4551,
-      "exception": "DM_VK_MSAA_DOWN: asks rt-texture whether a 2x image is made with one sample, and names such a texture to the draw"
-    },
+    "engine/gfx/vk_android/vka_tex.c": 4359,
     "engine/gfx/vk_android/vka_tf.c": 313,
     "engine/gfx/vk_android/vka_tf.h": 23,
     "engine/gfx/vk_android/vka_treg.h": {

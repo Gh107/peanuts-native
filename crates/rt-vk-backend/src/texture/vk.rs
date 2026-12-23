@@ -63,6 +63,7 @@ pub(super) const IMAGE_2D: i32 = 1;
 pub(super) const IMAGE_3D: i32 = 2;
 /// `VK_IMAGE_VIEW_TYPE_2D`.
 pub(super) const VIEW_2D: i32 = 1;
+pub(super) const VIEW_3D: i32 = 2;
 /// `VkImageCreateFlagBits`.
 pub(super) const CREATE_SPARSE_BINDING: u32 = 1;
 pub(super) const CREATE_SPARSE_RESIDENCY: u32 = 2;

@@ -38,6 +38,23 @@
 
 #define PN_TEX_ASTC_SKIP_INIT 9
 
+/**
+ * Images kept past their last texture object at most, and for how many frames.
+ */
+#define PN_TEX_LINGERING 32
+
+/**
+ * Large images watched for others over their storage.
+ */
+#define PN_TEX_LARGE 64
+
+/**
+ * Images that wait for a copy into their block-compressed alias, and the parts of one told apart.
+ */
+#define PN_TEX_ALIAS_COPIES 64
+
+#define PN_TEX_ALIAS_RECTS 8
+
 #define FEAT_STORAGE_IMAGE 2
 
 #define FEAT_BLIT_SRC 1024
@@ -474,6 +491,11 @@ typedef struct PnTexWbQueue PnTexWbQueue;
 typedef struct VkDeviceMemory_T VkDeviceMemory_T;
 
 /**
+ * What a `VkImageView` points to.
+ */
+typedef struct VkImageView_T VkImageView_T;
+
+/**
  * What a `VkImage` points to.
  */
 typedef struct VkImage_T VkImage_T;
@@ -899,6 +921,28 @@ typedef struct PnFormatPlan {
 } PnFormatPlan;
 
 /**
+ * A view made of an image, on the C heap: one for each way it was asked for.
+ */
+typedef struct PnTexView {
+    struct PnTexView *next;
+    struct VkImageView_T *v;
+    /**
+     * `VkFormat`, `VkImageViewType`, `VkImageAspectFlags`.
+     */
+    int32_t f;
+    int32_t t;
+    uint32_t asp;
+    /**
+     * Its first level and how many, its first layer and how many, and `VkComponentMapping`.
+     */
+    uint32_t l0;
+    uint32_t nl;
+    uint32_t a0;
+    uint32_t na;
+    int32_t swz[4];
+} PnTexView;
+
+/**
  * An image's format list. All zero: views in the image's own format only.
  */
 typedef struct PnTexFormats {
@@ -1090,9 +1134,9 @@ typedef struct vka_img {
     uint64_t va;
     uint64_t bneed;
     /**
-     * The image views made of it.
+     * The image views made of it, the last one used first.
      */
-    void *views;
+    struct PnTexView *views;
     /**
      * The formats its views may take besides its own; taken whole when the image is remade in place.
      */
@@ -1636,6 +1680,109 @@ typedef struct PnPoolLimit {
     uint32_t set;
     uint32_t stage;
 } PnPoolLimit;
+
+/**
+ * A part of an image that a copy into its alias is due for.
+ */
+typedef struct PnTexAliasRect {
+    uint32_t lv;
+    uint32_t l0;
+    uint32_t nl;
+    uint32_t x;
+    uint32_t y;
+    uint32_t w;
+    uint32_t h;
+} PnTexAliasRect;
+
+/**
+ * An image that waits for a copy into its alias, with a reference to it; null = taken back. `full`: all of it.
+ */
+typedef struct PnTexAliasCopy {
+    struct vka_img *im;
+    uint8_t full;
+    uint8_t nrect;
+    struct PnTexAliasRect r[PN_TEX_ALIAS_RECTS];
+} PnTexAliasCopy;
+
+/**
+ * The cache. All zero is the empty one.
+ */
+typedef struct PnTexCache {
+    struct PnTexLive live;
+    /**
+     * Raised when an image joins or leaves `live`.
+     */
+    uint64_t live_gen;
+    /**
+     * Texture serial to image; a null image = a texture that has none (its format is refused).
+     */
+    struct PnTexMap images;
+    /**
+     * The recording thread's memo of views holds while its serial's epoch and `views` stand; both are read without the lock.
+     */
+    struct PnTexMapEpochs epochs;
+    PN_ATOMIC(uint32_t) views;
+    /**
+     * Serials the CPU wrote before their image was made, and those of them only the texture-follow rule put there.
+     */
+    struct PnTexMap early;
+    struct PnTexMap early_followed;
+    /**
+     * The object each serial was initialized in, null = none yet.
+     */
+    struct PnTexOwnMap *owners;
+    /**
+     * The images' bytes, and those of images that wait for the GPU to be destroyed.
+     */
+    uint64_t bytes;
+    PN_ATOMIC(uint64_t) retiring;
+    /**
+     * The highest fence whose recording has begun. An upload or a copy uses an image without a draw's stamp on it, even one
+     * that drops its last reference: neither it nor its views may go before that command buffer is done.
+     */
+    PN_ATOMIC(uint64_t) recorded;
+    /**
+     * Images the GPU drew, kept past their last texture object.
+     */
+    struct vka_img *lingering[PN_TEX_LINGERING];
+    int32_t n_lingering;
+    struct vka_img *large[PN_TEX_LARGE];
+    int32_t n_large;
+    /**
+     * The depth image of the last pass that had one.
+     */
+    struct vka_img *last_depth;
+    /**
+     * Remakes with a view format an image's list lacks, and how many wait, read without the lock.
+     */
+    struct PnTexRelist relist;
+    PN_ATOMIC(int32_t) relist_pending;
+    /**
+     * Images without their finest level, and the storage that saves.
+     */
+    uint64_t soft_n;
+    uint64_t soft_bytes;
+    /**
+     * The storage GPU-written images lie over, null = none yet.
+     */
+    struct PnTexGwr *followed;
+    /**
+     * Images whose storage is to be read again, null = gone meanwhile.
+     */
+    struct vka_img **redo;
+    int32_t n_redo;
+    int32_t redo_cap;
+    /**
+     * Copies due into block-compressed aliases; how many is read without the lock.
+     */
+    struct PnTexAliasCopy copies[PN_TEX_ALIAS_COPIES];
+    PN_ATOMIC(int32_t) n_copies;
+    /**
+     * The queues of the write-backs and of the region writes, null = none yet.
+     */
+    struct PnTexWbQueue *write_backs;
+    struct PnTexRwQueue *region_writes;
+} PnTexCache;
 
 /**
  * The parameters of an NVN sampler (`nvn_obj.h` `samp_par`, read in place); the enums are NVN's.

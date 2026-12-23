@@ -15,6 +15,10 @@
 //! any other: its slot gets the null view, and a later read makes it again (one frame of the null view). A texture first
 //! read through the pool reads 0 for the frame that reports it.
 
+use crate::format::nvn_vk;
+use crate::views::pn_tex_target_view;
+use std::collections::{BTreeMap, VecDeque};
+
 /// cbindgen:ignore
 /// Texture IDs a table or the bitmap can hold.
 pub const POOL_IDS: u32 = 1 << 20;
@@ -64,12 +68,30 @@ pub fn vertex_reports(vstores: bool, force_no_vstores: bool) -> bool {
     vstores && !force_no_vstores
 }
 
+/// No slot: the end of an image's list.
+const NONE: u32 = u32::MAX;
+/// In place of a slot's image: it is gone, and the view it held with it.
+const GONE: u64 = u64::MAX;
+
+#[derive(Clone, Copy, Debug)]
+struct Slot {
+    view: u64,
+    /// Whose view it is, 0 = nobody's that goes.
+    image: u64,
+    /// The other slots that hold views of this image.
+    next: u32,
+    prev: u32,
+}
+
 /// What each slot of one of the pool's tables holds. A slot is written only when the view it would get differs from the one
-/// it holds, judged by the view handle and its image's serial: a view handle may be reused once its image is gone, a serial
-/// never is.
+/// it holds. The slots of an image are known, for its views go with it: [`Slots::lose`] says that they went, and until
+/// such a slot is written it holds no view it could be compared with, for the next image may well get a view of the same handle.
 #[derive(Debug, Default)]
 pub struct Slots {
-    held: Vec<(u64, u64)>,
+    held: Vec<Slot>,
+    /// The first slot of each image that has one.
+    first: BTreeMap<u64, u32>,
+    lost: Vec<u32>,
     /// Slots written, and of them those that held another view (rewritten under parts that may read it).
     pub writes: u64,
     pub changes: u64,
@@ -79,29 +101,154 @@ impl Slots {
     pub const fn new() -> Self {
         Slots {
             held: Vec::new(),
+            first: BTreeMap::new(),
+            lost: Vec::new(),
             writes: 0,
             changes: 0,
         }
     }
 
-    /// Slot `id` is to hold `view` of the image `serial`: the view it held (0: none known) when it is to be written, None
-    /// when it holds that view already or there is none to hold.
-    pub fn put(&mut self, id: u32, view: u64, serial: u64) -> Option<u64> {
+    /// Slot `id` is to hold `view` of `image` (0: of none that goes): the view it held (0: none known) when it is to be
+    /// written, None when it holds that view already or there is none to hold.
+    pub fn put(&mut self, id: u32, view: u64, image: u64) -> Option<u64> {
         if view == 0 {
             return None;
         }
-        let id = id as usize;
-        if id >= self.held.len() {
+        let i = id as usize;
+        if i >= self.held.len() {
+            let none = Slot {
+                view: 0,
+                image: 0,
+                next: NONE,
+                prev: NONE,
+            };
             self.held
-                .resize((id + 1).next_power_of_two().max(1024), (0, 0));
+                .resize((i + 1).next_power_of_two().max(1024), none);
         }
-        let old = std::mem::replace(&mut self.held[id], (view, serial));
-        if old == (view, serial) {
+        let old = self.held[i];
+        if (old.view, old.image) == (view, image) {
             return None;
         }
+        if old.image != 0 && old.image != GONE {
+            match old.prev {
+                NONE if old.next == NONE => {
+                    self.first.remove(&old.image);
+                }
+                NONE => {
+                    self.first.insert(old.image, old.next);
+                }
+                prev => self.held[prev as usize].next = old.next,
+            }
+            if old.next != NONE {
+                self.held[old.next as usize].prev = old.prev;
+            }
+        }
+        let next = match image {
+            0 => NONE,
+            _ => self.first.insert(image, id).unwrap_or(NONE),
+        };
+        if next != NONE {
+            self.held[next as usize].prev = id;
+        }
+        self.held[i] = Slot {
+            view,
+            image,
+            next,
+            prev: NONE,
+        };
         self.writes += 1;
-        self.changes += u64::from(old.0 != 0);
-        Some(old.0)
+        self.changes += u64::from(old.view != 0);
+        Some(old.view)
+    }
+
+    /// The views of `image` go: `each` slot that holds one is to be written before the next draw.
+    pub fn lose(&mut self, image: u64, mut each: impl FnMut(u32)) {
+        let mut id = self.first.remove(&image).unwrap_or(NONE);
+        while id != NONE {
+            let slot = &mut self.held[id as usize];
+            slot.image = GONE;
+            self.lost.push(id);
+            each(id);
+            id = slot.next;
+        }
+    }
+
+    /// A slot that lost its view and was not written since, once.
+    pub fn next_lost(&mut self) -> Option<u32> {
+        while let Some(id) = self.lost.pop() {
+            if self.held[id as usize].image == GONE {
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    /// Nothing could be written into `id`: the next submission tries again.
+    pub fn still_lost(&mut self, id: u32) {
+        self.lost.push(id);
+    }
+}
+
+/// The texture IDs whose slots are written again at the next submission, each once, in the order they came.
+#[derive(Debug, Default)]
+pub struct Again {
+    ids: VecDeque<u32>,
+    waits: Vec<bool>,
+}
+
+impl Again {
+    pub const fn new() -> Self {
+        Again {
+            ids: VecDeque::new(),
+            waits: Vec::new(),
+        }
+    }
+
+    pub fn add(&mut self, id: u32) {
+        let i = id as usize;
+        if i >= self.waits.len() {
+            self.waits.resize((i + 1).next_power_of_two(), false);
+        }
+        if !std::mem::replace(&mut self.waits[i], true) {
+            self.ids.push_back(id);
+        }
+    }
+
+    pub fn take(&mut self) -> Option<u32> {
+        let id = self.ids.pop_front()?;
+        self.waits[id as usize] = false;
+        Some(id)
+    }
+}
+
+/// What a slot whose image is gone holds until another image takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Rest {
+    pub storage: bool,
+    pub multisampled: bool,
+    /// `VkImageViewType`.
+    pub view: i32,
+    /// 0 floats, 1 unsigned and 2 signed integers.
+    pub class: u8,
+}
+
+impl Rest {
+    /// For a registration of `target` and `format` (NVN's) with so many layers.
+    pub fn of(storage: bool, target: i32, format: i32, layers: u32) -> Self {
+        Rest {
+            storage,
+            multisampled: !storage && matches!(target, 5 | 6),
+            view: match pn_tex_target_view(target, layers) {
+                // a storage image has no cube views to speak of: its shaders see the faces as layers
+                3 | 6 if storage => 5,
+                view => view,
+            },
+            class: nvn_vk(format).1,
+        }
+    }
+
+    pub fn layers(self) -> u32 {
+        if matches!(self.view, 3 | 6) { 6 } else { 1 }
     }
 }
 

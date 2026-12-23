@@ -51,6 +51,7 @@ def program(new: bool) -> str:
         return [
             between(header, 'enum { RS_WHY_PASS_MIX', 'extern vka_rs_stat vka_rs_st;'), '' if new else '#include "vka_soft.h"\n', (HERE / 'swaps.c').read_text(encoding='utf-8'),
             between(tex, 'void vka_img_barrier(', '}') + '}\n' if new else '',
+            'typedef PnTexView view_ent;\n' if new else between(tex, 'typedef struct view_ent {', 'typedef const PnTexMapEnt') + between(tex, 'static void img_destroy(void *arg) {', 'static inline void im_unhold_locked('),
             between(tex, '// im gets n\'s VkImage in place' if new else 'static int img_rebase(', '// A sparse texture whose pages'),
             between(tex, 'static int ds_here(', 'static void rewrite_pool_slots_now('), between(tex, 'static int soft_harden(', '}'), '}\n',
             between(tex, 'static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, int will_reupload, uint32_t extra_flags, int bl_pool,\n                              VkImage *old_img_out, VkFormat *old_vk_out, VkImageUsageFlags *old_usage_out, int *old_inited_out) {', 'int vka_tex_demote_astc('),

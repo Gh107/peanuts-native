@@ -4,12 +4,19 @@
 #ifndef NEW
 #include "vka_resscale.h"
 #endif
+#ifdef NEW
+#define g_tc pn_vkb_tex_cache
+#define g_lv g_tc.live
+#define g_img_bytes g_tc.bytes
+#else
 static PnTexLive g_lv;
+static uint64_t g_img_bytes;
+#endif
+static uint64_t g_img_made_n, g_img_made_b;
 #define g_live g_lv.v
 #define g_nlive g_lv.n
 static vka_img *live_first(const uint8_t *mem, int *k) { return pn_tex_live_first(&g_lv, mem, k); }
 static vka_img *live_next(vka_img *im, const uint8_t *mem, int *k) { return pn_tex_live_next(&g_lv, im, mem, k); }
-static uint64_t g_img_bytes, g_img_made_n, g_img_made_b;
 static int g_zwant, g_rswant, astc_on = 1, no_aliasing, video_stride;
 static uint32_t vka_rs_q = 4;
 static PnBackendDefaults defaults;

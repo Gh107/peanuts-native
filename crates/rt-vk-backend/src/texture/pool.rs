@@ -21,7 +21,10 @@
 use super::vk::*;
 use super::{PnVkbTexDevice, Tex, lock, tex};
 use rt_pso::{PN_PSO_PFB_EARLY, PN_PSO_PFB_VTX_STORES};
-use rt_texture::pool::{READS_BYTES, READS_RING, Reads, Slots, table_sizes, vertex_reports};
+use rt_texture::image::PnTexImg;
+use rt_texture::pool::{
+    Again, READS_BYTES, READS_RING, Reads, Rest, Slots, table_sizes, vertex_reports,
+};
 use std::ffi::c_void;
 use std::ptr::{from_ref, null};
 use std::slice::from_raw_parts;
@@ -76,6 +79,16 @@ static READING: AtomicBool = AtomicBool::new(false);
 static UNMARKED: [AtomicBool; READS_RING] = [const { AtomicBool::new(false) }; READS_RING];
 /// The slots of the sampled images and of the storage images.
 static SLOTS: [Mutex<Slots>; 2] = [const { Mutex::new(Slots::new()) }; 2];
+/// The texture IDs registered anew, and those whose slots are to be written again.
+static AGAIN: Mutex<Again> = Mutex::new(Again::new());
+
+/// The views of `im` go: the slots that hold one are written again at the next submission.
+pub(super) fn image_lost(im: *const PnTexImg) {
+    let mut again = lock(&AGAIN);
+    for slots in &SLOTS {
+        lock(slots).lose(im.addr() as u64, |id| again.add(id));
+    }
+}
 
 impl Tex {
     /// A set of its own with these bindings: its layout and the set, or the `VkResult` that ended it.
@@ -324,8 +337,29 @@ pub extern "C" fn pn_vkb_pool_slots(binding: u32) -> u32 {
         .map_or(0, |t| t.slots.get(binding as usize).copied().unwrap_or(0))
 }
 
+/// The slot of the texture `id` is to be written at the next submission.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_pool_again(id: u32) {
+    lock(&AGAIN).add(id);
+}
+
+/// The next such texture, in the order they came. false: that was all.
+///
+/// # Safety
+///
+/// `id` has room for one.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_pool_next(id: *mut u32) -> bool {
+    let next = lock(&AGAIN).take();
+    if let Some(next) = next {
+        // SAFETY: as documented.
+        unsafe { *id = next };
+    }
+    next.is_some()
+}
+
 /// Whether slot `id` of the table of sampled or storage (`storage`) images is to be written: it is to hold `view` of the
-/// image `serial` and holds another, which `old` takes (0: none known).
+/// image `im` (0: of none that goes) and holds another, which `old` takes (0: none known).
 ///
 /// # Safety
 ///
@@ -335,13 +369,54 @@ pub unsafe extern "C" fn pn_vkb_pool_slot_put(
     storage: bool,
     id: u32,
     view: u64,
-    serial: u64,
+    im: u64,
     old: *mut u64,
 ) -> bool {
-    let held = lock(&SLOTS[usize::from(storage)]).put(id, view, serial);
+    let held = lock(&SLOTS[usize::from(storage)]).put(id, view, im);
     // SAFETY: as documented.
     unsafe { *old = held.unwrap_or(0) };
     held.is_some()
+}
+
+/// A slot whose image is gone and which was not written since, each once. false: that was all.
+///
+/// # Safety
+///
+/// `storage` and `id` have room for the slot's table and its place there.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_pool_next_lost(storage: *mut bool, id: *mut u32) -> bool {
+    for (table, slots) in SLOTS.iter().enumerate() {
+        if let Some(lost) = lock(slots).next_lost() {
+            // SAFETY: as documented.
+            unsafe { (*storage, *id) = (table == 1, lost) };
+            return true;
+        }
+    }
+    false
+}
+
+/// The `VkImageView` of zeros that the lost slot `id` holds from now on, for a registration of `target` and `format`
+/// (NVN's) with `layers`; made in `cmd` at first. 0: there is none, and the slot stays lost until the next submission.
+///
+/// # Safety
+///
+/// `cmd` is null or being recorded by this thread, outside a render pass.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_pool_rest(
+    cmd: *mut c_void,
+    storage: bool,
+    id: u32,
+    target: i32,
+    format: i32,
+    layers: u32,
+) -> u64 {
+    let rest = Rest::of(storage, target, format, layers);
+    let view = tex().map_or(0, |t| t.rest_view(rest, cmd));
+    let mut slots = lock(&SLOTS[usize::from(storage)]);
+    if slots.put(id, view, 0).is_none() {
+        slots.still_lost(id);
+    }
+    view
 }
 
 /// Slots written so far, and of them changes of a slot's view.
@@ -474,7 +549,7 @@ unsafe fn copy_reads(cmd: *mut c_void, fence: u64, ids: u32) -> Option<usize> {
 }
 
 /// Takes the IDs read in the submissions up to `done`: the images of those that have one are marked used in `frame` and by
-/// `fence`, the slots of the others are written again (`pool_read`, `pool_slot_again`).
+/// `fence`, the slots of the others are written again (`pool_read`).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_pool_reads_take(done: u64, frame: u64, fence: u64) {
     let (Some(t), Some(b)) = (tex(), reported()) else {
@@ -507,8 +582,7 @@ pub extern "C" fn pn_vkb_pool_reads_take(done: u64, frame: u64, fence: u64) {
                 // SAFETY: a plain query about an ID; nothing in it comes back here.
                 let image = unsafe { (t.host.pool_read)(id as i32, frame, fence) };
                 if image >= 0 && reads.note(id, image != 0) {
-                    // SAFETY: as above.
-                    unsafe { (t.host.pool_slot_again)(id as i32) };
+                    lock(&AGAIN).add(id);
                 }
             }
         }

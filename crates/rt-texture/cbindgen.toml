@@ -21,12 +21,14 @@ after_includes = """
 """
 
 [export]
-include = ["PnFormatPlan", "PnPoolLimit", "PnTexDecode", "PnTexGw", "PnGwEntryView", "PnGwReadCb", "PnTexRwQueue", "PnRwValidateIn", "PnRwPushResult", "PnRwDrainItem", "PnTexWbQueue", "PnTiledWbKindIn", "PnTiledWbPlanIn", "PnTiledWbLevelIn", "PnTiledWbLevelPlan", "PnTiledWbGroupPlan", "PnTiledWbPlanOut", "PnB2tSkipReason", "PnB2tMirrorIn", "PnB2tMirrorPlan", "PnLinearWbRun", "PnLinearRunFn", "PnMirrorMipIn", "PnTexImgLink", "PnTexSampler", "PnTexRead", "PnTexContent", "PnTexFirst", "PnTexFirstUse", "PnTexFirstRules"]
+include = ["PnFormatPlan", "PnPoolLimit", "PnTexDecode", "PnTexGw", "PnGwEntryView", "PnGwReadCb", "PnTexRwQueue", "PnRwValidateIn", "PnRwPushResult", "PnRwDrainItem", "PnTexWbQueue", "PnTiledWbKindIn", "PnTiledWbPlanIn", "PnTiledWbLevelIn", "PnTiledWbLevelPlan", "PnTiledWbGroupPlan", "PnTiledWbPlanOut", "PnB2tSkipReason", "PnB2tMirrorIn", "PnB2tMirrorPlan", "PnLinearWbRun", "PnLinearRunFn", "PnMirrorMipIn", "PnTexImgLink", "PnTexCache", "PnTexSampler", "PnTexRead", "PnTexContent", "PnTexFirst", "PnTexFirstUse", "PnTexFirstRules"]
 # The VkFormat and feature constants are vulkan_core.h's: C has them.
 exclude = ["MIB", "CLASS_12GB", "PSI_STEP", "REDRAW_FRAMES", "REDRAW_RUN", "FEAT_SAMPLED_IMAGE", "FEAT_DEPTH_STENCIL_ATTACHMENT", "FEAT_TRANSFER_DST", "MAX_PIECES", "BCN_MAX_BYTES", "PART_BYTES", "GW_BM_BITS", "GW_BM_WORDS", "GW_WIDE_MAX", "GW_WIDE_BYTES", "RW_SMALL", "RW_COALESCE_MIN", "RW_COALESCE_MAX", "strtod"]
 
 [export.rename]
 "AtomicU32" = "PN_ATOMIC(uint32_t)"
+"AtomicI32" = "PN_ATOMIC(int32_t)"
+"AtomicU64" = "PN_ATOMIC(uint64_t)"
 # The names C has for the texture cache's image and its memory.
 "PnTexImg" = "vka_img"
 "PnTexMemory" = "vka_imem"

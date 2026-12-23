@@ -1,4 +1,4 @@
-// new file. A model of the texture cache's image lifetimes (engine/gfx/vk_android/vka_tex.c: references, holds, the old image an in-place swap leaves behind
+// new file. A model of the texture cache's image lifetimes (once engine/gfx/vk_android/vka_tex.c, now crates/rt-vk-backend src/texture/lifetime.rs, which its tests/c_lifetime runs: references, holds, the old image an in-place swap leaves behind
 // (zold), lingering, takeover, eviction, pool drops, queued region writes) run with random operations under the address sanitizer, which stops at the first image
 // used or freed after it was freed. It is a model, not the cache's code: each function below is the cache's function of the same job reduced to its bookkeeping
 // (unref_locked, im_unhold_locked, img_destroy, linger_keep, vka_tex_prune_locked, vka_tex_get, vka_tex_drop_pool, gpb_tex_write_region and vka_tex_prepare's drain,

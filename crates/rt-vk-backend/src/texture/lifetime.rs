@@ -1,0 +1,404 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! How long a texture's image lives: references and holds, images kept past their texture object, images given up whatever
+//! refers to them, and how one is destroyed once the GPU is done with it. Its bookkeeping is `rt_texture::cache`'s.
+//!
+//! An image that goes, and one whose `VkImage` is another's from now on, takes its views with it. The slots of the pool's
+//! tables that hold one are to be written again ([`super::pool`]): no slot names a view that is gone when a submission that
+//! began after it reads the pool.
+//!
+//! The caller of everything here holds the cache's lock.
+
+use super::pool::image_lost;
+use super::upload::tracked;
+use super::{Tex, tex};
+use crate::diag::cfmt::Ptr;
+use rt_memory::{pn_mem_sh_destroyed, pn_mem_sh_move, pn_mem_sh_release};
+use rt_texture::cache::PnTexCache;
+use rt_texture::image::{PnTexImg, PnTexMemory, vks_img};
+use rt_texture::serial_map::{pn_tex_map_del, pn_tex_map_del_stamped, pn_tex_map_get};
+use rt_texture::views::pn_tex_linger_keep;
+use rt_texture::{PnTexHoldsFn, pn_tex_own_release};
+use std::ffi::{c_int, c_void};
+use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicU64, Ordering::Acquire, Ordering::Relaxed};
+
+/// The textures' images. Under the cache's lock, but for its atomics.
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)] // the C name
+pub static mut pn_vkb_tex_cache: PnTexCache = PnTexCache::new();
+
+/// What an image's end asks the replay for.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PnVkbLifetimeHost {
+    /// The newest fence the GPU is done with.
+    pub done: unsafe extern "C" fn() -> u64,
+    /// An image's memory and a residency image's tiles are given back; nothing uses them any more.
+    pub free_memory: unsafe extern "C" fn(m: *mut PnTexMemory),
+    pub free_tiles: unsafe extern "C" fn(tiles: *mut vks_img),
+    /// The GPU profile's default of `DM_VK_MEM_LIFETIME`.
+    pub mem_lifetime: unsafe extern "C" fn() -> c_int,
+    /// Whether a texture object at an address of the game's, which may not be mapped any more, is still this serial's.
+    pub is_texture: PnTexHoldsFn,
+}
+
+unsafe extern "C" {
+    fn free(p: *mut c_void);
+}
+
+fn cache() -> *mut PnTexCache {
+    &raw mut pn_vkb_tex_cache
+}
+
+/// Every method here needs valid images and the cache's lock.
+impl Tex {
+    /// Whether rt-memory watches the images' lives (`DM_VK_MEM_SHADOW`), and whether it has a say in them.
+    fn watched(&self) -> (bool, bool) {
+        let live = self.live();
+        let decides = match live.map_or(-1, |l| l.mem_lifetime.load(Relaxed)) {
+            // SAFETY: a plain query.
+            ..0 => unsafe { (self.host.lifetime.mem_lifetime)() != 0 },
+            on => on != 0,
+        };
+        (
+            decides || live.is_some_and(|l| l.mem_shadow.load(Relaxed)),
+            decides,
+        )
+    }
+
+    /// The fence everything recorded so far is done at, and what is being recorded.
+    fn last_fence(&self) -> u64 {
+        // SAFETY: plain queries.
+        unsafe { (self.host.retire_fence)().max((self.host.images.fence_last)()) }
+    }
+
+    unsafe fn destroy_after(&self, fence: u64, im: *mut PnTexImg) {
+        // SAFETY: the callback takes the image, which nothing else will destroy.
+        unsafe { (self.host.after)(fence, Some(pn_vkb_tex_image_destroy), im.cast()) }
+    }
+
+    unsafe fn destroy(&self, im: *mut PnTexImg) {
+        // SAFETY: an image nobody uses, here to the end.
+        let image = unsafe { &mut *im };
+        let host = &self.host.lifetime;
+        if self.watched().0 {
+            // SAFETY: a plain query.
+            pn_mem_sh_destroyed(im.addr() as u64, unsafe { (host.done)() });
+        }
+        if !image.zold.is_null() {
+            // SAFETY: no holder of it is left either.
+            unsafe { self.destroy(image.zold) };
+        }
+        // SAFETY: what was made for this image alone, and the C heap's.
+        unsafe {
+            let mut view = image.views;
+            while !view.is_null() {
+                let next = (*view).next;
+                (self.vk.destroy_image_view)(self.device(), (*view).v as u64, null());
+                free(view.cast());
+                view = next;
+            }
+            // a level child has views only: the image and its memory are its parent's
+            if image.par.is_null() {
+                if !image.rs.is_null() {
+                    (host.free_tiles)(image.rs);
+                    (self.host.images.sparse_give)(image.va);
+                }
+                if !image.img.is_null() {
+                    (self.vk.destroy_image)(self.device(), image.img as u64, null());
+                }
+                (host.free_memory)(&mut image.m);
+                if image.retiring != 0 {
+                    (*cache()).retiring.fetch_sub(image.bytes, Relaxed);
+                }
+            }
+            free(image.snap.cast());
+            free(image.sb_ph.cast());
+            free(im.cast());
+        }
+    }
+
+    unsafe fn unhold(&self, im: &mut PnTexImg) {
+        im.holds = (im.holds - 1).max(0);
+        if im.holds == 0 && !im.zold.is_null() {
+            let old = std::mem::replace(&mut im.zold, null_mut());
+            // SAFETY: the image it left, which its last holder let go of.
+            unsafe { self.destroy_after(self.last_fence(), old) };
+        }
+    }
+
+    /// Lets go of a reference to `im`; with the last one it goes, and with a level child its reference on its parent.
+    unsafe fn unref(&self, c: *mut PnTexCache, mut im: *mut PnTexImg) {
+        loop {
+            // SAFETY: as the methods say; it is there until the fence below.
+            let image = unsafe { &mut *im };
+            image.refs -= 1;
+            if image.refs != 0 {
+                return;
+            }
+            // SAFETY: its last reference went.
+            unsafe { (*c).forget(im) };
+            image_lost(im);
+            // SAFETY: the cache, here and below.
+            let recorded = unsafe { (*c).recorded.load(Acquire) }.max(self.last_fence());
+            let mut fence = image.last_fence.max(recorded);
+            let (watched, decides) = self.watched();
+            if watched {
+                let said = pn_mem_sh_release(im.addr() as u64, recorded, fence);
+                if decides {
+                    fence = fence.max(said);
+                }
+            }
+            // SAFETY: as above.
+            if let Some(pages) = unsafe { (*c).unfollowed(image, tracked::block_bytes()) } {
+                tracked::unprotect(pages);
+            }
+            let parent = image.par;
+            // SAFETY: nothing finds it any more, and the GPU is done with it then. That may be now.
+            unsafe { self.destroy_after(fence, im) };
+            // SAFETY: its child kept it. It outlives the use of the child's views.
+            let Some(kept) = (unsafe { parent.as_mut() }) else {
+                return;
+            };
+            kept.nkids -= 1;
+            kept.last_fence = kept.last_fence.max(fence);
+            im = parent;
+        }
+    }
+
+    /// Lets go of `im` whatever refers to it. A texture that had it gets another one when it is used again.
+    unsafe fn give_up(&self, c: *mut PnTexCache, im: *mut PnTexImg) {
+        // SAFETY: as the methods say.
+        unsafe {
+            (*c).cancel(im);
+            (*im).refs = 1;
+            self.unref(c, im);
+        }
+    }
+
+    unsafe fn linger_prune(&self, c: *mut PnTexCache) {
+        // SAFETY: the cache, and the reference each image lingered with.
+        unsafe {
+            while let Some(im) = (*c).linger_over(self.frame()) {
+                self.unref(c, im);
+            }
+        }
+    }
+}
+
+/// Destroys an image, its views and its memory. Nothing may use it any more.
+///
+/// # Safety
+/// `im` is an image from the C heap that no other call destroys.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_image_destroy(im: *mut c_void) {
+    if let Some(t) = tex() {
+        // SAFETY: the caller's contract.
+        unsafe { t.destroy(im.cast()) };
+    }
+}
+
+/// `im` gets the `VkImage` of `n`, which was made for it just now ([`PnTexImg::take_over`]). `n` keeps the old one, with its
+/// views, until the GPU is done with what was recorded, and while `im` is held, for a holder may read `im` unlocked.
+///
+/// # Safety
+/// Two valid images; the caller holds the cache's lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_image_take(im: *mut PnTexImg, n: *mut PnTexImg) {
+    let Some(t) = tex() else {
+        return;
+    };
+    // SAFETY: the caller's contract.
+    unsafe {
+        let fence = t.last_fence();
+        if t.watched().0 {
+            pn_mem_sh_move(im.addr() as u64, n.addr() as u64, fence);
+        }
+        (*cache()).bytes -= (*im).take_over(&mut *n);
+        if (*im).holds != 0 {
+            (*n).zold = std::mem::replace(&mut (*im).zold, n);
+        } else {
+            t.destroy_after(fence, n);
+        }
+        (*cache()).views_change();
+    }
+    image_lost(im);
+}
+
+/// One more reference to `im` for a user outside the recording thread, who uses it now.
+///
+/// # Safety
+/// A valid image; the caller holds the cache's lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_hold(im: *mut PnTexImg) {
+    if let Some(t) = tex() {
+        // SAFETY: the caller's contract, and a plain query.
+        unsafe {
+            (*im).refs += 1;
+            (*im).holds += 1;
+            (*im).last_frame = t.frame();
+            (*im).last_fence = (t.host.images.fence_last)();
+        }
+    }
+}
+
+/// `im` (null: nothing) is no longer held by the caller: the image it left while it was held goes with the last holder.
+///
+/// # Safety
+/// As [`pn_vkb_tex_hold`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_unhold(im: *mut PnTexImg) {
+    // SAFETY: the caller's contract.
+    if let (Some(t), Some(im)) = (tex(), unsafe { im.as_mut() }) {
+        // SAFETY: as above.
+        unsafe { t.unhold(im) };
+    }
+}
+
+/// Lets go of a reference to `im`; with the last one it goes.
+///
+/// # Safety
+/// As [`pn_vkb_tex_hold`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_unref(im: *mut PnTexImg) {
+    if let Some(t) = tex() {
+        // SAFETY: the caller's contract.
+        unsafe { t.unref(cache(), im) };
+    }
+}
+
+/// Evicts `im`, whatever refers to it: it is made again when the game uses its texture.
+///
+/// # Safety
+/// As [`pn_vkb_tex_hold`]; nobody holds it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_evict(im: *mut PnTexImg) {
+    if let Some(t) = tex() {
+        // SAFETY: the caller's contract.
+        unsafe { t.give_up(cache(), im) };
+    }
+}
+
+/// Images that linger past their frames go.
+///
+/// # Safety
+/// The caller holds the cache's lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_linger_prune() {
+    if let Some(t) = tex() {
+        // SAFETY: the caller's contract.
+        unsafe { t.linger_prune(cache()) };
+    }
+}
+
+/// Another texture takes over the lingering `im` with its reference.
+///
+/// # Safety
+/// As [`pn_vkb_tex_hold`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_linger_take(im: *mut PnTexImg) {
+    // SAFETY: the caller's contract.
+    unsafe { (*cache()).linger_take(im) };
+}
+
+/// The pool `pool` was finalized: its images go. One that is held stays, for its holder has the pointer: an image of a
+/// finalized pool as any other, it goes with its last reference or is evicted once nothing holds it. So does the parent of
+/// a level child, which lets go of it at its own end.
+///
+/// # Safety
+/// The caller holds the cache's lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_drop_pool(pool: *const c_void) {
+    let Some(t) = tex() else {
+        return;
+    };
+    // SAFETY: the caller's contract; an image that goes leaves its place in the list to the last one.
+    unsafe {
+        let c = cache();
+        let (mut i, mut n, mut bytes) = (0, 0, 0);
+        while let Some(im) = (*c).live_at(i) {
+            if (*im).pool != pool || (*im).holds != 0 || (*im).nkids != 0 {
+                i += 1;
+                continue;
+            }
+            bytes += (*im).m.size;
+            n += 1;
+            t.give_up(c, im);
+        }
+        // also when every image is held: the recording memo does not ask whether a registration's pool is there
+        (*c).views_change();
+        if n != 0 {
+            t.log(format!(
+                "finalized pool {}: evicted {n} images ({:.1} MiB freed)",
+                Ptr(pool.addr() as u64),
+                bytes as f64 / 1_048_576.0
+            ));
+        }
+    }
+}
+
+/// The game finalized the texture `serial` through its object at `object`. false: that was a copy of the object, and the
+/// original still has it. `stored`: it has storage. `linger`, `fresh`: an image the GPU drew outlives its texture object for
+/// two frames (`DM_VK_TEX_LINGER`), and one the replay is yet to draw, too.
+///
+/// Mario Kart 8 Deluxe finalizes and initializes the texture objects of its frame's render targets again and again. Its HDR
+/// scene's image went with its object, and when the next object over that storage came between the scene's draws and the tone
+/// map, the lit scene came out black. The console's storage keeps its bytes: a lingering image stays in the live list, where
+/// a texture of the same storage and shape finds it.
+///
+/// # Safety
+/// The caller holds the cache's lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_end(
+    serial: u64,
+    object: usize,
+    stored: bool,
+    linger: bool,
+    fresh: bool,
+) -> bool {
+    let Some(t) = tex() else {
+        return true;
+    };
+    // SAFETY: the caller's contract; the cache's own tables.
+    unsafe {
+        let c = cache();
+        if !pn_tex_own_release((*c).owners, serial, object, t.host.lifetime.is_texture) {
+            static COPIES: AtomicU64 = AtomicU64::new(0);
+            let k = COPIES.fetch_add(1, Relaxed) + 1;
+            if k <= 4 || k.is_power_of_two() {
+                t.log(format!(
+                    "texture serial {serial}: Finalize of a copy of its texture object, the original still holds it: its image stays ({k} so far)"
+                ));
+            }
+            return false;
+        }
+        let im = pn_tex_map_get(&raw mut (*c).images, serial)
+            .as_ref()
+            .map_or(null_mut(), |e| e.im);
+        pn_tex_map_del_stamped(&raw mut (*c).images, &raw const (*c).epochs, serial);
+        pn_tex_map_del(&raw mut (*c).early, serial);
+        pn_tex_map_del(&raw mut (*c).early_followed, serial);
+        let Some(image) = im.as_ref() else {
+            return true;
+        };
+        let frame = t.frame();
+        let zeros = image.mode == rt_texture::content::PnTexContent::Zero as u8;
+        let [linger, stored, fresh, lingers, zeros] =
+            [linger, stored, fresh, image.linger != 0, zeros].map(i32::from);
+        let (drawn, refs, last) = (image.gpu_owned, image.refs, image.last_frame);
+        if pn_tex_linger_keep(
+            linger, stored, drawn, refs, lingers, fresh, zeros, frame, last,
+        ) != 0
+        {
+            t.linger_prune(c);
+            if let Some(oldest) = (*c).linger_room() {
+                t.unref(c, oldest);
+            }
+            (*c).linger(im, frame);
+        } else {
+            t.unref(c, im);
+        }
+    }
+    true
+}

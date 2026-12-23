@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	im_unhold_locked			gone			replaced by the stand-in pn_vkb_tex_unhold
+function	unref_locked			gone			replaced by the stand-in pn_vkb_tex_unref

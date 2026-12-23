@@ -3,7 +3,7 @@
 // The texture pool read by ID: the tables' lengths, what a slot holds, and which IDs the GPU reported.
 
 use rt_texture::pool::{
-    PnPoolLimit, READS_BYTES, READS_RING, Reads, Slots, table_sizes, vertex_reports,
+    Again, PnPoolLimit, READS_BYTES, READS_RING, Reads, Rest, Slots, table_sizes, vertex_reports,
 };
 
 #[test]
@@ -41,6 +41,61 @@ fn a_slot_is_written_only_when_its_view_changes() {
     assert_eq!(t.put(3_000_000, 0xa, 1), Some(0), "a high ID");
     assert_eq!(t.put(5, 0xb, 11), None, "earlier slots are kept");
     assert_eq!((t.writes, t.changes), (4, 2));
+}
+
+#[test]
+fn an_image_that_goes_takes_its_slots_with_it() {
+    let mut t = Slots::new();
+    let lose = |t: &mut Slots, image| {
+        let mut lost = Vec::new();
+        t.lose(image, |id| lost.push(id));
+        lost
+    };
+    for (id, view, image) in [
+        (1, 0xa, 7),
+        (2, 0xb, 7),
+        (3, 0xc, 8),
+        (4, 0xa, 7),
+        (9, 0xe, 0),
+    ] {
+        t.put(id, view, image);
+    }
+    assert_eq!(t.put(2, 0xc, 8), Some(0xb), "out of the middle of a list");
+    assert_eq!(lose(&mut t, 7), [4, 1]);
+    assert!(lose(&mut t, 7).is_empty() && lose(&mut t, 0).is_empty());
+    assert_eq!(t.put(1, 0xa, 7), Some(0xa), "a new view of the same handle");
+    assert_eq!(t.next_lost(), Some(4), "1 was written meanwhile");
+    assert_eq!(t.next_lost(), None);
+    t.still_lost(4);
+    assert_eq!(t.next_lost(), Some(4));
+    assert_eq!(t.put(4, 0xf, 0), Some(0xa), "zeros, of no image that goes");
+    t.still_lost(4);
+    assert_eq!(t.next_lost(), None);
+    assert_eq!(lose(&mut t, 8), [2, 3]);
+    assert_eq!(lose(&mut t, 7), [1]);
+}
+
+#[test]
+fn an_id_is_written_again_once_for_all_that_ask() {
+    let mut again = Again::new();
+    for id in [5, 3, 5, 1 << 19, 3] {
+        again.add(id);
+    }
+    assert_eq!(again.take(), Some(5));
+    again.add(5);
+    let left: Vec<_> = std::iter::from_fn(|| again.take()).collect();
+    assert_eq!(left, [3, 1 << 19, 5]);
+}
+
+#[test]
+fn a_slot_at_rest_has_the_shape_of_its_registration() {
+    // NVN_FORMAT_RGBA8 and _RGBA8UI; 2D, cube and 2D multisampled array
+    let view = |r: Rest| (r.view, r.class, r.layers(), r.multisampled);
+    assert_eq!(view(Rest::of(false, 1, 0x25, 1)), (1, 0, 1, false));
+    assert_eq!(view(Rest::of(false, 8, 0x27, 6)), (3, 1, 6, false));
+    assert_eq!(view(Rest::of(true, 8, 0x27, 6)), (5, 1, 1, false));
+    assert_eq!(view(Rest::of(false, 6, 0x25, 2)), (5, 0, 1, true));
+    assert_eq!(view(Rest::of(false, 0, 0, 0)), (1, 0, 1, false), "nothing");
 }
 
 #[test]

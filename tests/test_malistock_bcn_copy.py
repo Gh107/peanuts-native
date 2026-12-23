@@ -120,7 +120,7 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         self.assertLess(wb.index("gpb_pool_need("), wb.index("tiled_wb_record(cb, found, lvls & ~done, NULL)"))
         self.assertIn("uint32_t lost = lvls & ~done;", wb)
         self.assertIn("vka_swbcn_n[VKA_WB_LEVELS_LOST]", wb)
-        self.assertNotIn("VRED_ONCE", wb[wb.index("uint32_t lost"):wb.index("unref_locked(im);")])
+        self.assertNotIn("VRED_ONCE", wb[wb.index("uint32_t lost"):wb.index("pn_vkb_tex_unref(im);")])
 
     def test_tiled_write_back_shares_one_set_per_buffer(self) -> None:
         tiled = (ROOT / "crates/rt-vk-backend/src/texture/tiled_wb.rs").read_text(encoding="utf-8")

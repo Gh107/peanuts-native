@@ -4,9 +4,10 @@
 // the same by hand for the C, and the content of every copy from scratch (stubs.c)
 #include <sys/mman.h>
 #include "vka_gwrows.h"
-static int nan_on, helpers_decode = 1;
+static int nan_on;
+static struct { int upload_mt_bcn, mem_lifetime; } hal = {1};
 static int vka_nan_on(void) { return nan_on; }
-static const struct { int upload_mt_bcn; } *vka_hal_get(void) { return (const void *)&helpers_decode; }
+static const typeof(hal) *vka_hal_get(void) { return &hal; }
 static _Thread_local int vka_scr_up;
 static uint64_t open_batch = 0x500, batches_sent, points;
 static int vka_up_is_open(VkCommandBuffer cb) { return (uintptr_t)cb == open_batch; }

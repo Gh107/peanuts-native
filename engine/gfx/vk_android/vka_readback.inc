@@ -103,8 +103,8 @@ static int rb_buf(rb_slot *s, VkDeviceSize need) {
 static void rb_drop(vka_img *im) {
     pthread_mutex_lock(&g_tmu);
     if (im->rb_holds) im->rb_holds--;
-    im_unhold_locked(im);
-    unref_locked(im);
+    pn_vkb_tex_unhold(im);
+    pn_vkb_tex_unref(im);
     pthread_mutex_unlock(&g_tmu);
 }
 // The slot back to free (its owner of the moment: the present thread, or the worker after a hand-over): its image let go, a large buffer freed
@@ -214,7 +214,7 @@ static vka_img *rb_pick(rb_slot *s, VkImage *img, int *scaled, int *later) {
         if (!vka_rb_copyable_as(c[pk.index].format, rq->format, rq->decode_blocks)) { s->res.status = VKA_RB_UNSUPPORTED; im = NULL; }
         else if (!settled[pk.index]) { *later = 1; im = NULL; }   // made or first written in a batch not on the queue yet: the next present asks again
         else {
-            im->refs++; im->holds++; im->rb_holds++; im->last_frame = vka_frame(); im->last_fence = vka_fence_last();   // (as vka_tex_acquire, and counted as the readback's)
+            pn_vkb_tex_hold(im); im->rb_holds++;   // (as vka_tex_acquire, and counted as the readback's)
             *img = im->img; *scaled = im->rsc;
             s->res.addr = c[pk.index].addr; s->res.generation = c[pk.index].generation; s->res.bgra = c[pk.index].format == VKA_RB_F_BGRA8 || c[pk.index].format == VKA_RB_F_BGRA8_SRGB;
             s->res.block = vka_rb_is_block(c[pk.index].format) ? (uint8_t)c[pk.index].format : 0;

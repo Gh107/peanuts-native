@@ -2201,6 +2201,29 @@ typedef struct PnVkbUploadHost {
 } PnVkbUploadHost;
 
 /**
+ * What an image's end asks the replay for.
+ */
+typedef struct PnVkbLifetimeHost {
+    /**
+     * The newest fence the GPU is done with.
+     */
+    uint64_t (*done)(void);
+    /**
+     * An image's memory and a residency image's tiles are given back; nothing uses them any more.
+     */
+    void (*free_memory)(vka_imem *m);
+    void (*free_tiles)(vks_img *tiles);
+    /**
+     * The GPU profile's default of `DM_VK_MEM_LIFETIME`.
+     */
+    int (*mem_lifetime)(void);
+    /**
+     * Whether a texture object at an address of the game's, which may not be mapped any more, is still this serial's.
+     */
+    PnTexHoldsFn is_texture;
+} PnVkbLifetimeHost;
+
+/**
  * What the textures ask the replay for. No callback may be null; each is callable from any thread.
  */
 typedef struct PnVkbTexHost {
@@ -2311,15 +2334,12 @@ typedef struct PnVkbTexHost {
      */
     int (*pool_read)(int id, uint64_t frame, uint64_t fence);
     /**
-     * Its slot is to be written again at this submission.
-     */
-    void (*pool_slot_again)(int id);
-    /**
      * Another pipeline was bound: the draws set all of their state again.
      */
     void (*pipeline_changed)(void);
     struct PnVkbImageHost images;
     struct PnVkbUploadHost upload;
+    struct PnVkbLifetimeHost lifetime;
 } PnVkbTexHost;
 
 /**
@@ -2731,6 +2751,11 @@ typedef struct PnVkbTlsigRing {
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+/**
+ * The textures' images. Under the cache's lock, but for its atomics.
+ */
+extern PnTexCache pn_vkb_tex_cache;
 
 /**
  * Hands over the replay's callbacks. The first call counts; null is ignored.
@@ -4031,6 +4056,103 @@ bool pn_vkb_tex_shares(const vka_img *im,
                        bool learn,
                        bool run);
 
+extern void free(void *p);
+
+/**
+ * Destroys an image, its views and its memory. Nothing may use it any more.
+ *
+ * # Safety
+ * `im` is an image from the C heap that no other call destroys.
+ */
+void pn_vkb_tex_image_destroy(void *im);
+
+/**
+ * `im` gets the `VkImage` of `n`, which was made for it just now ([`PnTexImg::take_over`]). `n` keeps the old one, with its
+ * views, until the GPU is done with what was recorded, and while `im` is held, for a holder may read `im` unlocked.
+ *
+ * # Safety
+ * Two valid images; the caller holds the cache's lock.
+ */
+void pn_vkb_tex_image_take(vka_img *im,
+                           vka_img *n);
+
+/**
+ * One more reference to `im` for a user outside the recording thread, who uses it now.
+ *
+ * # Safety
+ * A valid image; the caller holds the cache's lock.
+ */
+void pn_vkb_tex_hold(vka_img *im);
+
+/**
+ * `im` (null: nothing) is no longer held by the caller: the image it left while it was held goes with the last holder.
+ *
+ * # Safety
+ * As [`pn_vkb_tex_hold`].
+ */
+void pn_vkb_tex_unhold(vka_img *im);
+
+/**
+ * Lets go of a reference to `im`; with the last one it goes.
+ *
+ * # Safety
+ * As [`pn_vkb_tex_hold`].
+ */
+void pn_vkb_tex_unref(vka_img *im);
+
+/**
+ * Evicts `im`, whatever refers to it: it is made again when the game uses its texture.
+ *
+ * # Safety
+ * As [`pn_vkb_tex_hold`]; nobody holds it.
+ */
+void pn_vkb_tex_evict(vka_img *im);
+
+/**
+ * Images that linger past their frames go.
+ *
+ * # Safety
+ * The caller holds the cache's lock.
+ */
+void pn_vkb_tex_linger_prune(void);
+
+/**
+ * Another texture takes over the lingering `im` with its reference.
+ *
+ * # Safety
+ * As [`pn_vkb_tex_hold`].
+ */
+void pn_vkb_tex_linger_take(vka_img *im);
+
+/**
+ * The pool `pool` was finalized: its images go. One that is held stays, for its holder has the pointer: an image of a
+ * finalized pool as any other, it goes with its last reference or is evicted once nothing holds it. So does the parent of
+ * a level child, which lets go of it at its own end.
+ *
+ * # Safety
+ * The caller holds the cache's lock.
+ */
+void pn_vkb_tex_drop_pool(const void *pool);
+
+/**
+ * The game finalized the texture `serial` through its object at `object`. false: that was a copy of the object, and the
+ * original still has it. `stored`: it has storage. `linger`, `fresh`: an image the GPU drew outlives its texture object for
+ * two frames (`DM_VK_TEX_LINGER`), and one the replay is yet to draw, too.
+ *
+ * Mario Kart 8 Deluxe finalizes and initializes the texture objects of its frame's render targets again and again. Its HDR
+ * scene's image went with its object, and when the next object over that storage came between the scene's draws and the tone
+ * map, the lit scene came out black. The console's storage keeps its bytes: a lingering image stays in the live list, where
+ * a texture of the same storage and shape finds it.
+ *
+ * # Safety
+ * The caller holds the cache's lock.
+ */
+bool pn_vkb_tex_end(uint64_t serial,
+                    size_t object,
+                    bool stored,
+                    bool linger,
+                    bool fresh);
+
 /**
  * Makes the pool's set, once; any thread. Before the first pipeline layout: one made earlier would have the direct set
  * alone, another layout than the same shaders' at a draw of a later run, and the pipelines compiled with it would never be
@@ -4054,8 +4176,22 @@ uint64_t pn_vkb_pool_layout(void);
 uint32_t pn_vkb_pool_slots(uint32_t binding);
 
 /**
+ * The slot of the texture `id` is to be written at the next submission.
+ */
+void pn_vkb_pool_again(uint32_t id);
+
+/**
+ * The next such texture, in the order they came. false: that was all.
+ *
+ * # Safety
+ *
+ * `id` has room for one.
+ */
+bool pn_vkb_pool_next(uint32_t *id);
+
+/**
  * Whether slot `id` of the table of sampled or storage (`storage`) images is to be written: it is to hold `view` of the
- * image `serial` and holds another, which `old` takes (0: none known).
+ * image `im` (0: of none that goes) and holds another, which `old` takes (0: none known).
  *
  * # Safety
  *
@@ -4064,8 +4200,32 @@ uint32_t pn_vkb_pool_slots(uint32_t binding);
 bool pn_vkb_pool_slot_put(bool storage,
                           uint32_t id,
                           uint64_t view,
-                          uint64_t serial,
+                          uint64_t im,
                           uint64_t *old);
+
+/**
+ * A slot whose image is gone and which was not written since, each once. false: that was all.
+ *
+ * # Safety
+ *
+ * `storage` and `id` have room for the slot's table and its place there.
+ */
+bool pn_vkb_pool_next_lost(bool *storage, uint32_t *id);
+
+/**
+ * The `VkImageView` of zeros that the lost slot `id` holds from now on, for a registration of `target` and `format`
+ * (NVN's) with `layers`; made in `cmd` at first. 0: there is none, and the slot stays lost until the next submission.
+ *
+ * # Safety
+ *
+ * `cmd` is null or being recorded by this thread, outside a render pass.
+ */
+uint64_t pn_vkb_pool_rest(void *cmd,
+                          bool storage,
+                          uint32_t id,
+                          int32_t target,
+                          int32_t format,
+                          uint32_t layers);
 
 /**
  * Slots written so far, and of them changes of a slot's view.
@@ -4110,7 +4270,7 @@ void pn_vkb_pool_reads_commit(void *cmd,
 
 /**
  * Takes the IDs read in the submissions up to `done`: the images of those that have one are marked used in `frame` and by
- * `fence`, the slots of the others are written again (`pool_read`, `pool_slot_again`).
+ * `fence`, the slots of the others are written again (`pool_read`).
  */
 void pn_vkb_pool_reads_take(uint64_t done,
                             uint64_t frame,
