@@ -48,6 +48,8 @@ cargo test --manifest-path crates/Cargo.toml -p rt-vk-backend --locked
 
 `tests/c_pipeline/sums.txt` holds check sums of what the whole `vka_pso.c` did over `vka_shader.c` and the libraries of that harness, on 210 devices and sets of switches, each played again over the files of the run before, some damaged or with another shader library: every layout and pipeline with all it is made from, every answer, log line and file, in order. Its `generate.py` takes the same options (`tests/test_vk_backend_c_pipeline.py` runs `--new` on Linux). Nothing in it is asynchronous: what several threads do has no one order to compare.
 
+`tests/cache.rs` has four threads ask for saves of the pipeline cache while it grows: one save at a time, every file whole.
+
 Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-D warnings`, the whole workspace's tests, the layer and header checks).
 
 ## Credits
