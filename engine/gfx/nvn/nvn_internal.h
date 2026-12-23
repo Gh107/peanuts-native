@@ -15,7 +15,6 @@
 #include "nvn_protos.h"
 #include "nvn_count.h"
 #include "nvn_tex.h"
-#include "nvn_shpcache.h"
 #include "../../include/pn_nvn.h"   // pn_nvn_dp_* (descriptor pools), pn_nvn_cmd_* (rooms for empty-pool command memory grants, #807), pn_nvn_fi_* (registered textures by address), pn_nvn_prog_* (program keys by serial)
 #include "../tex/nvn_deswizzle.h"
 #include "nvn_gpu.h"
@@ -94,8 +93,7 @@ int nvn_counting(void);                                  // nvn_slots.c: whether
 void *nvn_lookup(const char *name);                      // nvn_slots.c: an NVN name's thunk
 extern pthread_mutex_t g_sub_mu;                         // nvn_present.c: one submission at a time
 extern _Atomic uint64_t g_sync_ns;                       // nvn_sync.c: time in SyncWait this frame
-void pc_use(const pool_t *p, int kind, int64_t off, uint64_t n);   // nvn_pool.c: the pool census (DM_NVN_POOLS)
-void pc_log(uint64_t present);                           // nvn_pool.c
+void pc_log(uint64_t present);                           // nvn_pool.c: the pool census (DM_NVN_POOLS)
 uint8_t *vpool_reserve(pool_t *o); void vpool_release(pool_t *o);   // nvn_vpool.c: sparse virtual pools, see MapVirtual
 void ft_flush(const uint8_t *a, uint64_t n);             // nvn_texture.c: flush-tracked textures, see nvn_flushed
 void ft_del_range(const void *base, size_t size);   // nvn_texture.c: drop tracked textures in a finalized pool
@@ -108,15 +106,11 @@ uint8_t *cmd_alloc_keep(cmd_t *o, uint32_t size, uint32_t keep);   // nvn_cmdmem
 static inline void put_hdr(uint8_t *p, uint32_t op, uint32_t size) { op_hdr h = {op, size}; memcpy(p, &h, sizeof h); if (op && g_cs_on) cs_op(op, size); }
 static inline uint8_t *cmd_alloc(cmd_t *o, uint32_t size) { return cmd_alloc_keep(o, size, OP_RESERVE); }
 // nvn_shpool.c: shader-code pools (DM_VK_PLACE_SHADER_POOLS, DM_VK_SHPOOL_LOG)
-extern _Atomic int g_shp_n;
-extern int g_shp_place;
-int shp_on(void);
 void shp_add(const pool_t *o, uint64_t gen);
-void shp_del(const pool_t *o);
-int shp_use(int k, uint64_t a, uint64_t n, uint64_t *plo, uint64_t *pn);
 int shp_skip(int k, uint64_t a, uint64_t n);
+int shp_data(int k, uint64_t a, uint64_t n);
 void shp_bind_slow(int k, uint64_t a, uint64_t n);
 void shp_report(uint64_t presents);
 enum { SHK_ADDR, SHK_BUFOBJ, SHK_TEX, SHK_MAP, SHK_VBUF, SHK_IBUF, SHK_UBO, SHK_SSBO, SHK_IND, SHK_COPY, SHK_UPDATE, SHK_CLEAR, SHK_REPORT, SHK_XFB, SHK_COND, SHK_N };
-static inline void shp_bind(int k, uint64_t a, uint64_t n) { if (a && __builtin_expect(atomic_load_explicit(&g_shp_n, memory_order_relaxed) != 0, 0)) shp_bind_slow(k, a, n); }
+static inline void shp_bind(int k, uint64_t a, uint64_t n) { if (a && __builtin_expect(__atomic_load_n(&pn_nvn_shp_live, __ATOMIC_RELAXED) != 0, 0)) shp_bind_slow(k, a, n); }
 #endif

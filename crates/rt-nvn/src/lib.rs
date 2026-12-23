@@ -7,8 +7,10 @@
 //! - [`desc_pools`]: the descriptor pools' ranges in the host's texture and sampler tables (`nvn_dpool.c`).
 //! - [`device_info`]: what `nvnDeviceGetInteger` answers (`nvn_device.c`).
 //! - [`flush_index`]: the registered textures by address, for a flush of CPU-written memory (`nvn_texture.c`).
+//! - [`memory_pools`]: the census of the memory pools and their alignment, for the log (`nvn_pool.c`).
 //! - [`programs`]: a stage's shader key, the keys kept by a program's serial, and the copy of a program a bind names
 //!   (`nvn_program.c`).
+//! - [`shader_pools`]: which uses of a shader-code pool the GPU needs its memory for (`nvn_shpool.c`).
 //!
 //! The two NVN generations share all of it. What sets them apart is described in `generation`, one file each.
 //!
@@ -22,4 +24,6 @@ pub mod device_info;
 pub mod flush_index;
 mod generation;
 mod log;
+pub mod memory_pools;
 pub mod programs;
+pub mod shader_pools;

@@ -96,7 +96,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_dynsrc
 	$(B)/t_android_tbstatic   # static texel buffers (vka_tbuf.h vktb_static_step)
 	$(B)/t_android_imgfam   # image families (vka_imgfam.h)
-	$(B)/t_nvn_shpcache
 # A BindProgram record's own copy of the program and its keys (nvn_progsnap.h)
 	$(B)/t_nvn_progsnap
 	$(B)/t_android_t2tpath
@@ -232,7 +231,6 @@ no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD)) fs-directory audio-device res
 	$(B)/t_android_dynsrc
 	$(B)/t_android_tbstatic   # static texel buffers (vka_tbuf.h vktb_static_step)
 	$(B)/t_android_imgfam   # image families (vka_imgfam.h)
-	$(B)/t_nvn_shpcache
 # A BindProgram record's own copy of the program and its keys (nvn_progsnap.h)
 	$(B)/t_nvn_progsnap
 	$(B)/t_android_t2tpath
@@ -652,10 +650,6 @@ run: $(B)/t_android_pwquiesce
 # The preparing step's pairs without the pixel-input cover pairs (rt-pso/src/ppcover.rs; vka_pso.c pcl_open)
 $(B)/t_android_ppcover: t_android_ppcover.c ../../include/pn_pso.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_ppcover.c $(call RT_LINK,pso)
-# The shader-code pool lookup's remembered answers against a plain search (nvn_shpcache.h; nvn_shpool.c shp_find)
-$(B)/t_nvn_shpcache: t_nvn_shpcache.c ../../gfx/nvn/nvn_shpcache.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -I.. -o $@ t_nvn_shpcache.c
-run: $(B)/t_nvn_shpcache
 # A BindProgram record keeps its own copy of the program and its stage keys: the game may finalize the program and reuse its memory before the replay reads the record (nvn_progsnap.h)
 $(B)/t_nvn_progsnap: t_nvn_progsnap.c ../../gfx/nvn/nvn_progsnap.h ../../gfx/nvn/nvn_obj.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I../../gfx/nvn/include -o $@ t_nvn_progsnap.c

@@ -1,0 +1,10 @@
+kind	name	function	commit	fate	where	test	why
+function	shp_defer			gone			replaced by engine/gfx/nvn/nvn_shpool.c::nvn_shader_pools_deferred, its only caller
+function	shp_del			moved	crates/rt-nvn/src/shader_pools.rs::pn_nvn_shp_remove	crates/rt-nvn/src/shader_pools.rs::a_use_finds_its_pool_with_and_without_a_remembered_answer	
+function	shp_find			moved	crates/rt-nvn/src/shader_pools.rs::find	crates/rt-nvn/src/shader_pools.rs::a_use_finds_its_pool_with_and_without_a_remembered_answer	
+function	shp_lower			moved	crates/rt-nvn/src/shader_pools.rs::lower	crates/rt-nvn/src/shader_pools.rs::a_use_finds_its_pool_with_and_without_a_remembered_answer	
+function	shp_on			moved	crates/rt-nvn/src/shader_pools.rs::pn_nvn_shp_add	crates/rt-nvn/src/shader_pools.rs::a_use_finds_its_pool_with_and_without_a_remembered_answer	
+function	shp_remove			moved	crates/rt-nvn/src/shader_pools.rs::remove	crates/rt-nvn/src/shader_pools.rs::a_use_finds_its_pool_with_and_without_a_remembered_answer	
+function	shp_use			moved	crates/rt-nvn/src/shader_pools.rs::pn_nvn_shp_use	crates/rt-nvn/src/shader_pools.rs::a_use_finds_its_pool_with_and_without_a_remembered_answer	
+function	shp_wbegin			moved	crates/rt-nvn/src/shader_pools.rs::write	crates/rt-nvn/src/shader_pools.rs::a_reader_beside_a_writer_sees_a_pool_whole_or_not_at_all	
+function	shp_wend			moved	crates/rt-nvn/src/shader_pools.rs::write	crates/rt-nvn/src/shader_pools.rs::a_reader_beside_a_writer_sees_a_pool_whole_or_not_at_all	

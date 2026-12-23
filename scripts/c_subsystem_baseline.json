@@ -36,10 +36,10 @@
       "exception": "upstream/dev intake ba5eb6f58a; deferred texture pool declarations"
     },
     "engine/gfx/nvn/nvn_hmap.h": 78,
-    "engine/gfx/nvn/nvn_internal.h": 122,
-    "engine/gfx/nvn/nvn_obj.h": 205,
+    "engine/gfx/nvn/nvn_internal.h": 116,
+    "engine/gfx/nvn/nvn_obj.h": 204,
     "engine/gfx/nvn/nvn_pool.c": {
-      "ceiling": 346,
+      "ceiling": 133,
       "exception": "upstream/dev intake ba5eb6f58a; weak stubs and bounded non-virtual buffer bounds hooks"
     },
     "engine/gfx/nvn/nvn_present.c": {
@@ -56,9 +56,8 @@
       "ceiling": 671,
       "exception": "PR #65 DrawTexture and UBO rounding via Rust"
     },
-    "engine/gfx/nvn/nvn_shpcache.h": 25,
     "engine/gfx/nvn/nvn_shpool.c": {
-      "ceiling": 162,
+      "ceiling": 25,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/nvn/nvn_slots.c": {
@@ -99,7 +98,7 @@
     "engine/gfx/tests/t_hmap.c": 30,
     "engine/gfx/tests/t_host_stubs.c": 6,
     "engine/gfx/tests/t_nvn.c": {
-      "ceiling": 1284,
+      "ceiling": 1252,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/tests/t_present_rescue_focus.c": 8,
@@ -611,7 +610,6 @@
     "engine/host/tests/t_nv.c": 34,
     "engine/host/tests/t_nvn_levelof.c": 42,
     "engine/host/tests/t_nvn_progsnap.c": 162,
-    "engine/host/tests/t_nvn_shpcache.c": 66,
     "engine/host/tests/t_oe.c": 288,
     "engine/host/tests/t_opus_hw.c": 143,
     "engine/host/tests/t_output_stream.c": {

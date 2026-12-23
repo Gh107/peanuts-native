@@ -20,6 +20,13 @@
  */
 #define PN_NVN_DP_TEX_IDS (16 << 20)
 
+#define PN_NVN_SHP_KINDS 15
+
+/**
+ * Answers a thread remembers, one slot per 64 KB of address.
+ */
+#define PN_NVN_SHP_ANSWERS 64
+
 /**
  * Where a device item's value comes from.
  */
@@ -45,6 +52,40 @@ typedef enum PnNvnDeviceFrom {
      */
     PnNvnDeviceFrom_Unknown,
 } PnNvnDeviceFrom;
+
+/**
+ * What a pool is used for.
+ */
+typedef enum PnNvnPoolUse {
+    PnNvnPoolUse_Buffer,
+    PnNvnPoolUse_Texture,
+    /**
+     * Mapped into a virtual pool.
+     */
+    PnNvnPoolUse_Mapping,
+    /**
+     * Its address is taken.
+     */
+    PnNvnPoolUse_Address,
+} PnNvnPoolUse;
+
+/**
+ * What to do for a use of guest memory.
+ */
+typedef enum PnNvnShpUse {
+    /**
+     * Not in a shader-code pool of the table, or those are placed like any other: as for any pool.
+     */
+    PnNvnShpUse_AsBefore,
+    /**
+     * A program's address: nothing is placed for it.
+     */
+    PnNvnShpUse_Address,
+    /**
+     * Data for the GPU: the range is placed.
+     */
+    PnNvnShpUse_Data,
+} PnNvnShpUse;
 
 /**
  * The index over the registered textures.
@@ -88,9 +129,38 @@ typedef struct PnNvnVersion {
     int32_t minor;
 } PnNvnVersion;
 
+/**
+ * A remembered answer: the pool a range hit, or the gap between two pools a range fell in, with the table's count then.
+ * While the count is the same (no `Initialize` or `Finalize` of a shader-code pool since), a range inside that pool or gap
+ * has the same answer without the search. All zero holds no range.
+ *
+ * The search over the sorted table was most of a lookup, a host hot spot on the game's threads (LEGO Horizon Adventures on a
+ * Lenovo TB520FU: about 550,000 lookups a second on one thread over some 415 pools). Measured on the tablet's profile: the
+ * search alone 1,703 samples; one answer 1,422, four (round robin) 1,193, 16 all checked 1,571, 64 by address 826.
+ */
+typedef struct PnNvnShpAnswer {
+    uint64_t lo;
+    uint64_t hi;
+    uint32_t count;
+    bool pool;
+} PnNvnShpAnswer;
+
+/**
+ * A range of guest memory.
+ */
+typedef struct PnNvnShpRange {
+    uint64_t at;
+    uint64_t size;
+} PnNvnShpRange;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+/**
+ * The live shader-code pools of the table. The recorder asks for a use only while it is not 0.
+ */
+extern int32_t pn_nvn_shp_live;
 
 /**
  * A room of `size` bytes for a grant, or null when the chunk of the lane it falls to has too little left: the caller adds
@@ -239,6 +309,43 @@ const uint32_t *pn_nvn_fi_find(struct PnNvnFlushIndex *index,
                                size_t *n);
 
 /**
+ * `DM_NVN_POOLS`: whether the census is kept. Before the first pool.
+ */
+void pn_nvn_census_on(bool on);
+
+/**
+ * A pool with storage is initialized: its alignment is looked at, and the census takes it.
+ *
+ * # Safety
+ * `pool` must point to an initialized pool object.
+ */
+void pn_nvn_pool_added(const PnNvnMemoryPool *pool);
+
+/**
+ * A pool is finalized.
+ *
+ * # Safety
+ * `pool` must point to a pool object.
+ */
+void pn_nvn_pool_removed(const PnNvnMemoryPool *pool);
+
+/**
+ * A use of the pool, for the census: `n` bytes at `off`.
+ *
+ * # Safety
+ * `pool` must be null or point to a pool object.
+ */
+void pn_nvn_pool_used(const PnNvnMemoryPool *pool, enum PnNvnPoolUse kind, int64_t off, uint64_t n);
+
+/**
+ * The census in the log. `unmapped` says whether the guest has not mapped `n` bytes at an address.
+ *
+ * # Safety
+ * `unmapped` must be right about the pools' storage.
+ */
+void pn_nvn_census_log(uint64_t present, int (*unmapped)(size_t at, uint64_t n));
+
+/**
  * The keys `nvnProgramSetShaders` made for the program at `p`, which has its new serial: bit i of `ok` for `key[i]`. With
  * `owned` false (a frame capture's keys) the record's owner stays as it is.
  *
@@ -351,6 +458,53 @@ void pn_nvn_stage_key(const PnNvnShaderData *sd,
                       size_t skip_off,
                       size_t skip_len,
                       uint8_t *key);
+
+/**
+ * The switches, before the first pool.
+ */
+void pn_nvn_shp_setup(bool place, bool log_uses);
+
+/**
+ * A shader-code pool with storage is initialized: the object's address, its storage and its `Initialize` serial. Placed as
+ * any other pool and with no log, there is no table.
+ */
+void pn_nvn_shp_add(const void *object,
+                    uint64_t storage,
+                    uint64_t size,
+                    uint32_t flags,
+                    uint64_t serial);
+
+/**
+ * A pool is finalized.
+ */
+void pn_nvn_shp_remove(const void *object);
+
+/**
+ * A use of kind `kind` (`SHK_*`) at `a`, of `n` bytes; 0: the size is not known, to the pool's end. For
+ * [`PnNvnShpUse::Data`], `place` (which may be null) takes the range to place.
+ *
+ * # Safety
+ * `answers` must point to the calling thread's [`PN_NVN_SHP_ANSWERS`] answers, zeroed at first; `place` must be null or
+ * writable.
+ */
+enum PnNvnShpUse pn_nvn_shp_use(struct PnNvnShpAnswer *answers,
+                                uint32_t kind,
+                                uint64_t a,
+                                uint64_t n,
+                                struct PnNvnShpRange *place);
+
+/**
+ * Whether `[a, a + n)` lies in one live shader-code pool.
+ *
+ * # Safety
+ * `answers` as for [`pn_nvn_shp_use`].
+ */
+bool pn_nvn_shp_holds(struct PnNvnShpAnswer *answers, uint64_t a, uint64_t n);
+
+/**
+ * The summary of the log, at a present that has one.
+ */
+void pn_nvn_shp_report(uint64_t presents);
 
 #ifdef __cplusplus
 }  // extern "C"

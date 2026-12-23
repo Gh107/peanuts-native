@@ -24,6 +24,9 @@ class NvnOldC(unittest.TestCase):
     def test_desc_pools(self):
         self.old_sums('desc_pools')
 
+    def test_memory_pools(self):
+        self.old_sums('memory_pools')
+
     def test_device_info(self):
         self.old_sums('device_info')
 

@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include "pn_nvn_objects.h"
 /* The texture cache's calls into the lifetime table (DM_VK_MEM_SHADOW, DM_VK_MEM_LIFETIME): PN_MEM_SH_IF(on, statements...) runs them when on is
  * true, and is nothing in a build without librt_memory.a (PN_HAS_RT_MEMORY unset). */
 #if defined(PN_HAS_RT_MEMORY) && PN_HAS_RT_MEMORY
@@ -2744,6 +2745,21 @@ size_t pn_mem_linger_sweep(uint64_t now_ns,
 void pn_mem_linger_stats(uint64_t *hits, uint64_t *misses, uint64_t *bytes, uint32_t *count);
 
 /**
+ * The CPU flushed the `size` bytes at `at`.
+ */
+void pn_mem_flushed_add(uint64_t at, uint64_t size);
+
+/**
+ * The pool of `size` bytes at `at` is finalized.
+ */
+void pn_mem_flushed_drop(uint64_t at, uint64_t size);
+
+/**
+ * Whether the CPU flushed any of the `size` bytes at `at`.
+ */
+bool pn_mem_flushed_any(uint64_t at, uint64_t size);
+
+/**
  * Pure shape predicate: returns `1` if a texture may share an allocation with its resolution
  * variants, or `0` otherwise.
  */
@@ -2895,6 +2911,45 @@ void pn_mem_if_bind_fail(struct PnMemIfHeaps *t, uint64_t h);
  * `t` must be null or a valid exclusive pointer to [`PnMemIfHeaps`].
  */
 int32_t pn_mem_if_heap_use(struct PnMemIfHeaps *t, uint64_t h, uint64_t size, int32_t can_all);
+
+/**
+ * `nvnMemoryPoolInitialize`: writes the pool object and gives its serial. A reader of a pool initialized again without a
+ * `Finalize` sees its new fields only with its new serial.
+ *
+ * # Safety
+ * `pool` must point to the game's `NVNmemoryPool`.
+ */
+uint64_t pn_mem_pool_init(PnNvnMemoryPool *pool,
+                          uint32_t flags,
+                          uint8_t *mem,
+                          uint64_t size);
+
+/**
+ * A pool object the host made itself (the frame replayer).
+ */
+void pn_mem_pool_note(const PnNvnMemoryPool *pool);
+
+/**
+ * `nvnMemoryPoolFinalize`, before anything of the pool is released.
+ */
+void pn_mem_pool_gone(const PnNvnMemoryPool *pool);
+
+/**
+ * How often a live pool went, by a `Finalize` or a new `Initialize` at its address: while it is the same, every pool that was
+ * live still is.
+ */
+uint64_t pn_mem_pool_gone_count(void);
+
+/**
+ * A live pool's serial, its flags and whether it reads through a page table; 0 and zeros when it is not live. `flags` and
+ * `sparse` may be null.
+ *
+ * # Safety
+ * `flags` and `sparse` must be null or writable. `pool` may be any address: only a live pool's is read.
+ */
+uint64_t pn_mem_pool_live(const PnNvnMemoryPool *pool,
+                          uint32_t *flags,
+                          int *sparse);
 
 /**
  * Tracker block size at `count` maps of `max` (`base`: first block size, 64 KiB on Android).

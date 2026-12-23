@@ -20,6 +20,21 @@ pub struct PnNvnShaderData {
     pub control: *const c_void,
 }
 
+/// `NVNmemoryPool`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PnNvnMemoryPool {
+    pub magic: u32,
+    pub flags: u32,
+    /// The storage. A virtual pool's is an address range of its own, or a physical pool's.
+    pub mem: *mut u8,
+    pub size: u64,
+    /// A virtual pool's page table (`nvn_vpool.c`), null for one that has none or is an alias.
+    pub vp: *mut c_void,
+    /// A virtual pool: 0 not mapped yet, 1 an alias of one physical pool, 2 sparse.
+    pub vmode: i32,
+}
+
 /// `NVNprogram`. The stage keys are not kept in it: the game's real `NVNprogram` may be smaller than the header's 0xC0
 /// (growing this one corrupted the adjacent object in Mario), so they are in a table of the host by serial (`rt-nvn`
 /// `programs`).
@@ -43,6 +58,10 @@ pub struct PnNvnProgramCopy {
     pub ok: u8,
 }
 
+impl PnNvnMemoryPool {
+    pub const MAGIC: u32 = magic(*b"POOL");
+}
+
 impl PnNvnProgram {
     /// An initialized program object.
     pub const MAGIC: u32 = magic(*b"PROG");
@@ -53,7 +72,8 @@ impl PnNvnProgram {
 const _: () = {
     use std::mem::{offset_of, size_of};
     assert!(size_of::<PnNvnShaderData>() == 16);
-    // A frame capture holds the object's bytes (`nvn_capture.c`).
+    // A frame capture holds the objects' bytes (`nvn_capture.c`).
+    assert!(size_of::<PnNvnMemoryPool>() == 40 && offset_of!(PnNvnMemoryPool, vmode) == 32);
     assert!(size_of::<PnNvnProgram>() == 112 && offset_of!(PnNvnProgram, serial) == 104);
     assert!(size_of::<PnNvnProgramCopy>() == 168 && offset_of!(PnNvnProgramCopy, ok) == 160);
 };

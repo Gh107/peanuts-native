@@ -8,6 +8,27 @@
 #include <stdbool.h>
 
 /**
+ * `NVNmemoryPool`.
+ */
+typedef struct PnNvnMemoryPool {
+    uint32_t magic;
+    uint32_t flags;
+    /**
+     * The storage. A virtual pool's is an address range of its own, or a physical pool's.
+     */
+    uint8_t *mem;
+    uint64_t size;
+    /**
+     * A virtual pool's page table (`nvn_vpool.c`), null for one that has none or is an alias.
+     */
+    void *vp;
+    /**
+     * A virtual pool: 0 not mapped yet, 1 an alias of one physical pool, 2 sparse.
+     */
+    int32_t vmode;
+} PnNvnMemoryPool;
+
+/**
  * `NVNshaderData`: one stage's code address and its control section.
  */
 typedef struct PnNvnShaderData {

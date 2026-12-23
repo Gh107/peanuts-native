@@ -10,6 +10,7 @@ description = "Guest memory and resource lifetime for the Vulkan replay: fence-r
 crate-type = ["rlib"]
 
 [dependencies]
+rt-ir = { path = "../rt-ir" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

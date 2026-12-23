@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	main			gone			replaced by tests/test_nvn_old_c.py::NvnOldC.test_memory_pools
+function	rnd			gone			replaced by crates/rt-nvn/src/shader_pools.rs::a_use_finds_its_pool_with_and_without_a_remembered_answer
+function	search			gone			replaced by crates/rt-nvn/src/shader_pools.rs::a_use_finds_its_pool_with_and_without_a_remembered_answer
+function	table			gone			replaced by crates/rt-nvn/src/shader_pools.rs::a_use_finds_its_pool_with_and_without_a_remembered_answer

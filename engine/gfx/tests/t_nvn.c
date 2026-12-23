@@ -300,7 +300,7 @@ int main(void) {
         EXPECT("flushed: a flush inside a span (still 2)", 2, (long long)g_nfl);
         P(nvnMemoryPoolFlushMappedRange)(&pool, 0, 0x4000);
         EXPECT("flushed: a flush over both (1 span)", 1, (long long)g_nfl);
-        fl_drop(poolmem + 0x1000, 0x1000);   // a pool inside the span: split
+        pn_mem_flushed_drop((uintptr_t)poolmem + 0x1000, 0x1000);   // a pool inside the span: split
         EXPECT("flushed: a pool dropped from inside a span (2 spans)", 2, (long long)g_nfl);
         EXPECT("flushed: the dropped part", 0, nvn_flushed(poolmem + 0x1000, 0x1000));
         EXPECT("flushed: before it", 1, nvn_flushed(poolmem + 0xfff, 1));
@@ -312,7 +312,7 @@ int main(void) {
         EXPECT("flushed: a second pool's flush", 1, nvn_flushed(smem + 0x800, 1));
         P(nvnMemoryPoolFinalize)(&sp);
         EXPECT("flushed: gone with its pool", 0, nvn_flushed(smem, sizeof smem));
-        fl_drop(poolmem, sizeof poolmem);
+        pn_mem_flushed_drop((uintptr_t)poolmem, sizeof poolmem);
         EXPECT("flushed: the first pool's spans dropped", 0, (long long)g_nfl);
         P(nvnMemoryPoolBuilderSetStorage)(&pb, poolmem, sizeof poolmem);
     }
@@ -1245,38 +1245,6 @@ int main(void) {
         EXPECT("1,048,576 R32 elements: 64 rows", 1, nvn_tbuf_rows(1048576, 4, 64, &w, &h, &row) && w == 16384 && h == 64 && row == 65536);
         EXPECT("no elements: no rows", 0, nvn_tbuf_rows(0, 4, 64, &w, &h, &row));
         EXPECT("several rows whose alignment would break the wrapped address: refused", 0, nvn_tbuf_rows(20000, 4, 3, &w, &h, &row));
-    }
-
-    // 9. Shader-code pools (nvn_shpool.c "Shader-code pools", DM_VK_PLACE_SHADER_POOLS=0, the Android default): the table of live SHADER_CODE pools, which uses are program
-    // addresses (not placed for) and which hand the GPU data (placed for), and the key hash's read of code there. Metal places nothing (gpb_pool_need is a no-op), so this
-    // checks the table and the answers, not a placement
-    {
-        g_shp_place = 0; g_shp_log = 0;
-        static uint8_t shm[3][64 * 1024] __attribute__((aligned(4096)));
-        NVNmemoryPoolBuilder sb2; NVNmemoryPool sp[3];
-        for (int i = 0; i < 3; i++) {
-            P(nvnMemoryPoolBuilderSetDevice)(&sb2, &dev); P(nvnMemoryPoolBuilderSetDefaults)(&sb2);
-            P(nvnMemoryPoolBuilderSetStorage)(&sb2, shm[i], sizeof shm[i]); P(nvnMemoryPoolBuilderSetFlags)(&sb2, i == 2 ? 0x24 : 0x64);   // two SHADER_CODE pools, one not
-            P(nvnMemoryPoolInitialize)(&sp[i], &sb2);
-        }
-        uint64_t a0 = (uint64_t)(uintptr_t)shm[0], a1 = (uint64_t)(uintptr_t)shm[1], a2 = (uint64_t)(uintptr_t)shm[2], lo = 0, n = 0;
-        EXPECT("shader pools: two in the table", 2, atomic_load(&g_shp_n));
-        EXPECT("shader pools: code inside one is readable", 1, nvn_shader_code_readable(a0 + 0x100, 0x200));
-        EXPECT("shader pools: code past its end is not", 0, nvn_shader_code_readable(a0 + sizeof shm[0] - 0x10, 0x20));
-        EXPECT("shader pools: a pool without SHADER_CODE is not", 0, nvn_shader_code_readable(a2 + 0x100, 0x10));
-        EXPECT("shader pools: the pool's address is a program-address use", 1, shp_use(SHK_ADDR, a1, sizeof shm[1], NULL, NULL));
-        EXPECT("shader pools: and is not placed for", 1, shp_skip(SHK_ADDR, a1, sizeof shm[1]));
-        EXPECT("shader pools: a buffer object is not placed for", 1, shp_skip(SHK_BUFOBJ, a1 + 0x1000, 0x100));
-        EXPECT("shader pools: a uniform buffer is a data use", 2, shp_use(SHK_UBO, a1 + 0x2000, 0x100, &lo, &n));
-        EXPECT("shader pools: its range", 1, lo == a1 + 0x2000 && n == 0x100);
-        EXPECT("shader pools: a size not known runs to the pool's end", 1, shp_use(SHK_COPY, a1 + 0x3000, 0, &lo, &n) == 2 && lo == a1 + 0x3000 && n == sizeof shm[1] - 0x3000);
-        EXPECT("shader pools: an address in another pool is not theirs", 0, shp_use(SHK_UBO, a2 + 0x10, 0x10, NULL, NULL));
-        EXPECT("shader pools: GetBufferAddress still answers the storage address", (long long)a0, P(nvnMemoryPoolGetBufferAddress)(&sp[0]));
-        P(nvnMemoryPoolFinalize)(&sp[0]);
-        EXPECT("shader pools: Finalize takes it out of the table", 1, atomic_load(&g_shp_n) == 1 && !nvn_shader_code_readable(a0 + 0x100, 0x10) && nvn_shader_code_readable(a1 + 0x100, 0x10));
-        P(nvnMemoryPoolFinalize)(&sp[1]); P(nvnMemoryPoolFinalize)(&sp[2]);
-        EXPECT("shader pools: none left", 0, atomic_load(&g_shp_n));
-        g_shp_place = 1;
     }
 
     printf("== %d checks, %d failed ==\n", g_n, g_fail);

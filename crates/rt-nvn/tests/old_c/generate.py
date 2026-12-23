@@ -46,6 +46,12 @@ def desc_pools(read, new: bool) -> str:
     return whole(read(f'{NVN}/nvn_dpool.c'))
 
 
+def memory_pools(read, new: bool) -> str:
+    shared = between(read(f'{NVN}/nvn_internal.h'), '// nvn_shpool.c: shader-code pools', '#endif')
+    text = whole(read(f'{NVN}/nvn_shpool.c')) + whole(read(f'{NVN}/nvn_pool.c'))
+    return shared + re.sub(r'(?m)^__attribute__\(\(weak\)\) .*\n', '', text)
+
+
 def device_info(read, new: bool) -> str:
     return re.sub(r'(?m)^__attribute__\(\(weak\)\) int dm_.*\n', '', whole(read(f'{NVN}/nvn_device.c')))
 
@@ -55,6 +61,8 @@ SETS = {
     'programs': (programs, ['', 'diagnostics']),
     'desc_pools': (desc_pools, ['1 300 0 0 0 0', '2 6000 0 0 0 0', '3 6000 2 1 0 0', '4 1500 8 2 1 0', '5 6000 8 0 1 0', '6 40 8 1 1 0', '7 3 2 3 1 0',
                                 '8 300 8 1 1 16384', '9 6000 0 0 0 16384', '10 1500 2 2 1 512', '11 3 2 0 1 4096']),
+    'memory_pools': (memory_pools, ['1 60 1024 8 - - -', '2 60 1024 8 0 1 1', '3 60 1024 8 1 1 -', '4 1300 64 1 - - 1', '5 1400 64 0 0 1 -', '6 400 256 10 - 1 1',
+                                    '7 20 2048 13 1 - 1']),
     'device_info': (device_info, ['']),
 }
 
