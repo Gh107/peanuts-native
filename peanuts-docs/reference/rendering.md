@@ -494,6 +494,14 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
 
 ## Render targets, passes and clears
 
+### More than 32 render targets ended in one frame (Android)
+
+- **Symptom:** (Android) a scene or a part of its lighting is black or empty for a frame, or for good, where a game replaces all its targets at once (a new resolution, a new area).
+- **Cause:** the image of a finalized texture object outlives it for two frames, so the next texture of that storage and shape takes it over, but only 32 images did. A game that ends more than that in one frame lost the oldest while it still drew with them, and their next textures began empty.
+- **Fix:** general (`crates/rt-texture/src/cache.rs` `linger_room`, `linger_over`): images the running frame used stay beyond the 32, up to 256 of them while all together are under 512 MiB; the next frame takes them back to 32, oldest first. One the frame has not used makes room first. After Banana Native `9d563fc0`, which has no limit in bytes.
+- **Found on:** that change; no game was seen to need it here, and it was not played on a phone.
+- **Check:** `cargo test -p rt-texture --lib cache`.
+
 ### Render targets finalized before the replay drew them (Android)
 
 - **Symptom:** (Android) for one frame the world is black and the HUD is drawn over it, every minute or two while moving (Cult of the Lamb, issue #1499: most when rolling and turning around the cult's grounds).
