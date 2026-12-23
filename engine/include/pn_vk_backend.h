@@ -641,6 +641,11 @@ extern int g_vattr_clear;
 #define PN_VKB_MESH_IND_3D 3
 
 /**
+ * Non-indexed quad records converted together before the render pass.
+ */
+#define PN_VKB_QUAD_BATCH 256
+
+/**
  * `VK_IMAGE_ASPECT_COLOR_BIT` for [`oq_sysmem_aspect`].
  */
 #define PN_VKB_OQS_COLOR 1
@@ -7131,6 +7136,22 @@ void pn_vkb_draw_arena(const struct PnVkbCallHost *host,
                        uint64_t at);
 
 /**
+ * Draw a non-indexed quad record converted to indexed arguments by quadind.comp.
+ *
+ * # Safety
+ * As [`pn_vkb_draw_arena`]. The shared index list occupies `size` bytes from `offset`.
+ */
+void pn_vkb_draw_quads(const struct PnVkbCallHost *host,
+                       struct PnVkbIndex *held,
+                       void *cmd,
+                       uint32_t flags,
+                       void *indices,
+                       uint64_t offset,
+                       uint64_t size,
+                       void *args,
+                       uint64_t at);
+
+/**
  * The variables for the driver `library` (its file name), as a list; empty unless it is PanVK and `hints`
  * (`DM_VK_PANVK_HINTS`) is on. `note` (`cap` bytes) then gets a line about them for the log.
  *
@@ -7725,6 +7746,17 @@ bool pn_vkb_mesh_crosses(void);
  * `d` is what its type says; on the replay thread, with a command buffer.
  */
 void pn_vkb_mesh_before_draw(const struct PnVkbMeshDraw *d);
+
+/**
+ * Collect distinct indirect quad addresses up to the next possible write.
+ *
+ * # Safety
+ * `host` and `draw` describe a live command stream and its return stack as for
+ * [`pn_vkb_mesh_before_draw`]. `out` is a writable array of PN_VKB_QUAD_BATCH addresses.
+ */
+int pn_vkb_quad_records(const struct PnVkbMeshHost *host,
+                        const struct PnVkbMeshDraw *draw,
+                        uint64_t (*out)[PN_VKB_QUAD_BATCH]);
 
 /**
  * Something is written that could be an indirect mesh draw's record.

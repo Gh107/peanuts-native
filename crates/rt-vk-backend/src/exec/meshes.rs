@@ -926,6 +926,46 @@ pub unsafe extern "C" fn pn_vkb_mesh_before_draw(d: *const PnVkbMeshDraw) {
     });
 }
 
+/// Non-indexed quad records converted together before the render pass.
+pub const PN_VKB_QUAD_BATCH: usize = 256;
+
+/// Collect distinct indirect quad addresses up to the next possible write.
+///
+/// # Safety
+/// `host` and `draw` describe a live command stream and its return stack as for
+/// [`pn_vkb_mesh_before_draw`]. `out` is a writable array of PN_VKB_QUAD_BATCH addresses.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_quad_records(
+    host: *const PnVkbMeshHost,
+    draw: *const PnVkbMeshDraw,
+    out: *mut [u64; PN_VKB_QUAD_BATCH],
+) -> c_int {
+    // SAFETY: the replay owns these records and the output for the duration of the walk.
+    let (mut look, out) = unsafe { (Look::from(&*host, &*draw), &mut *out) };
+    let mut n = 0;
+    while n < out.len() {
+        let Some(r) = look.record() else { break };
+        if r.size < 8
+            || matches!(
+                r.op,
+                OP_DISPATCH | OP_COPY_B2B | OP_CLEAR_BUF | OP_COPY_T2B | OP_UPDATE_UB
+            )
+        {
+            break;
+        }
+        if r.op == OP_DRAW {
+            let d = r.draw();
+            // NVN_DRAW_PRIMITIVE_QUADS, excluding multi-draw counts.
+            if d.prim == 7 && d.ind != 0 && d.mdi_cnt == 0 && !out[..n].contains(&d.ind) {
+                out[n] = d.ind;
+                n += 1;
+            }
+        }
+        look.pass(&r);
+    }
+    n as c_int
+}
+
 /// Something is written that could be an indirect mesh draw's record.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_mesh_write() {
@@ -1834,6 +1874,53 @@ mod tests {
         let mut rt: PSetRt = unsafe { std::mem::zeroed() };
         rt.depth = depth;
         rt
+    }
+
+    #[test]
+    fn quad_records_deduplicate_and_stop_at_writes() {
+        let mut stream = Vec::new();
+        let mut q = mesh_draw_rec(1);
+        q.prim = 7;
+        for ind in [0, 16, 16, 32] {
+            q.ind = ind;
+            push_rec(&mut stream, OP_DRAW, &q);
+        }
+        q.ind = 48;
+        q.mdi_cnt = 64;
+        push_rec(&mut stream, OP_DRAW, &q);
+        push_rec(&mut stream, OP_DISPATCH, &0u64);
+        q.mdi_cnt = 0;
+        push_rec(&mut stream, OP_DRAW, &q);
+        push_rec(&mut stream, OP_END, &0u64);
+        let host = PnVkbMeshHost {
+            no_record: stub_no_rec,
+            read: stub_read,
+            state_begins: stub_noop,
+            state_takes: stub_state_takes,
+            batch: walk_batch,
+            has: stub_has,
+            reached: stub_reached,
+            split: stub_noop,
+            targets_same: Some(walk_targets_same),
+        };
+        let mut covered = false;
+        let mut stops = [0u64; 10];
+        let d = PnVkbMeshDraw {
+            record: stream.as_ptr(),
+            draw: std::ptr::null(),
+            returns: std::ptr::null(),
+            depth: 0,
+            submission: 1,
+            skip: false,
+            compute: true,
+            covered: &mut covered,
+            stops: &mut stops,
+        };
+
+        let mut out = [0; PN_VKB_QUAD_BATCH];
+        // SAFETY: the stream and the return stack stay valid for this walk.
+        let n = unsafe { pn_vkb_quad_records(&host, &d, &mut out) };
+        assert_eq!(&out[..n as usize], &[16, 32]);
     }
 
     #[test]

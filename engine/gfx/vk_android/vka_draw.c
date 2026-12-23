@@ -3078,10 +3078,12 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         else VRED_ONCE("geometry shader %016llx writes memory in an %s draw: drawn without the claim, its writes repeated by the device's runs of each primitive", (unsigned long long)sh[2]->key, ind ? "indirect" : "instanced");
     }
     // PEANUTS(upstream-candidate): indirect quad/line-loop draws read their record on the CPU instead of being skipped; general fix (Three Houses), not Peanuts-specific.
-    // Quads or a line loop drawn indirectly: the indices are made on the CPU (below), so the record is read there too, as the game wrote it before the submission (one the GPU
+    // Array quads use GPU arguments prepared in vka_exec.c. For the remaining expanded draws the CPU reads the record before submission (one the GPU
     // writes in this same submission reads stale: logged once). Fire Emblem: Three Houses' KTGL 2D path draws some frames this way; the draws were skipped
     p_draw dwc; p_draw_idx dic;
-    if (expand && ind) {
+    VkBuffer qbuf; VkDeviceSize qat;
+    int qix = expand == 1 && ind && dw && !mdi && vka_qix_args(ind, &qbuf, &qat);
+    if (expand && ind && !qix) {
         uint32_t r[5] = {0};
         if (!cpu_read(ind, r, di ? 20 : 16)) SKIP("indirect draw of quads or a line loop: its record at %#llx is not readable: skipped", (unsigned long long)ind);
         if (!r[0] || !r[1]) return;   // indirect arguments have no implicit instance   // PEANUTS: bounded draw ranges
@@ -3360,6 +3362,9 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             if (!pn_vkb_mesh_direct_dims(dw, maxg, &g)) SKIPD(PN_VKB_SKIP_FEATURE, "mesh draw of %dx%ux%u workgroups: invalid or exceeds device limit %u; skipped", dw->count, g[1], g[2], maxg);
             vk.vkCmdDrawMeshTasksEXT(g_cb, g[0], g[1], g[2]);
         }
+    } else if (qix) {
+        VkBuffer ib; VkDeviceSize at, size; vka_qix_indices(&ib, &at, &size);
+        pn_vkb_draw_quads(&g_call_host, &IB, g_cb, g_draw_caps, ib, at, size, qbuf, qat);
     } else {
         PnVkbCall c = {.cmd = g_cb, .args = ind, .draws = mdi, .most = mdi_n, .stride = mdi_st, .count = (uint32_t)(dw ? dw->count : di->count), .instances = inst, .base_instance = binst,
                        .expand = expand, .bytes = V.idx8, .restarts = DY.pr, .proof = l6 == 1, .capture = tfc, .part = mdi != 0};
