@@ -80,6 +80,8 @@ def reached_in(library: Path, entries) -> dict[str, str]:
             if call := re.search(r'\t(bl|b)\t0x\w+ <([\w.$@]+)(\+0x\w+)?>', line):
                 if not call[3]:
                     called.add(call[2])
+                elif of.startswith('__CortexA53843419_') and call[1] == 'b' and call[2] in seen:
+                    pass   # one instruction the linker moved out of a function for a fault of the Cortex-A53, and its way back
                 elif call[1] == 'bl' or call[2] != of:
                     outside[call[2] + call[3]] = of
             elif call := re.search(r'\t(?:blr|br)\t(x\d+)', line):
@@ -119,6 +121,20 @@ class DirtyFaultPath(unittest.TestCase):
             text = asm.read_text(encoding='utf-8')
         outside = {to: of for to, of in reached(text, ENTRIES).items() if to not in ALLOWED and not to.startswith('__aarch64_')}
         self.assertEqual(outside, {})
+
+    @unittest.skipUnless(NDK_CLANG, 'needs the NDK')
+    def test_the_linkers_detour_for_the_cortex_a53_is_not_a_way_out(self):
+        # An adrp in the last words of a page, a load, and a load through the adrp's register: --fix-cortex-a53-843419 moves the last one away
+        entry = '.globl entry\n.type entry, %function\nentry:\n' + 'nop\n' * (0xff8 // 4) + 'adrp x0, word\nldr x1, [x1]\nldr x0, [x0, :lo12:word]\n{}ret\n.size entry, .-entry\n'
+        rest = '.data\n.balign 8\nword: .quad 0\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            for call, found in (('', set()), ('bl malloc\n', {'malloc'})):
+                source, library = Path(tmp) / 'detour.s', Path(tmp) / 'detour.so'
+                source.write_text('.text\n.balign 4096\n' + entry.format(call) + rest, encoding='utf-8')
+                subprocess.run([NDK_CLANG, '--target=aarch64-linux-android31', '-shared', '-nostdlib', '-Wl,--fix-cortex-a53-843419', source, '-o', library, '-lc'], check=True)
+                symbols = subprocess.run([_ndk_tool(NDK_CLANG.parent, 'llvm-nm', '.exe'), library], capture_output=True, text=True, check=True).stdout
+                self.assertIn('__CortexA53843419_', symbols)
+                self.assertEqual(set(reached_in(library, ('entry',))), found)
 
     def test_a_way_to_a_panic_is_found(self):
         asm = 'entry:\n\tcallq\t*mprotect@GOTPCREL(%rip)\n\tjmp\t.LBB0_1\n.LBB0_1:\n\tjmp\thelper\nhelper:\n\tcallq\t*core_panicking_panic@GOTPCREL(%rip)\n'
