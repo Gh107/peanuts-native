@@ -406,7 +406,7 @@ pub fn groups(pass: &Pass, group: [u32; 3]) -> [u32; 2] {
 }
 
 /// Which part of the time between two game frames the GPU may spend on the generated ones.
-const SHARE: f64 = 0.25;
+const SHARE: f64 = 0.2;
 /// Over its share by this much before a step is taken back: times waver.
 const TOLERANCE: f64 = 1.15;
 /// A game slower by this much after a step up pays for it itself (its GPU was full), whatever the share.
@@ -440,16 +440,20 @@ pub struct AutoFlow {
     too_much: usize,
     since_ms: f64,
     forget_ms: f64,
+    /// Whether [`Self::over`] has said it.
+    told: bool,
 }
 
 impl Default for AutoFlow {
     fn default() -> Self {
         Self {
-            step: 1,
+            // the lowest: only a step up is judged by the game's own pace, so a game that fills the GPU starts with the least
+            step: 0,
             before_ms: 0.0,
             too_much: FLOWS.len(),
             since_ms: 0.0,
             forget_ms: FORGET_MS,
+            told: false,
         }
     }
 }
@@ -462,7 +466,14 @@ impl AutoFlow {
     /// The pictures have another size: what was too much may fit now.
     pub fn resized(&mut self) {
         (self.too_much, self.forget_ms) = (FLOWS.len(), FORGET_MS);
-        self.before_ms = 0.0;
+        (self.before_ms, self.told) = (0.0, false);
+    }
+
+    /// The milliseconds there are for it, when a measurement made at the lowest step is over them: said once.
+    pub fn over(&mut self, m: Measured, now_ms: f64) -> Option<f64> {
+        let share = now_ms * SHARE;
+        let over = self.step == 0 && m.pair_ms + m.each_ms * m.generated > share * TOLERANCE;
+        (over && !std::mem::replace(&mut self.told, true)).then_some(share)
     }
 
     /// Takes a measurement made at [`Self::percent`] while the game took `now_ms` for a frame. Whether the choice changed.

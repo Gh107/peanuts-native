@@ -378,7 +378,7 @@ unsafe extern "C" fn build(
     }
 }
 
-/// The motion's resolution in percent when the player leaves it open: the highest whose measured time fits a quarter of
+/// The motion's resolution in percent when the player leaves it open: the highest whose measured time fits a fifth of
 /// the time between two game frames and does not slow the game down. `now_s`: seconds between two game frames.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_fg_auto_flow(now_s: f64) -> u32 {
@@ -388,12 +388,21 @@ pub extern "C" fn pn_vkb_fg_auto_flow(now_s: f64) -> u32 {
     let (Some(m), true) = (measured, now_s > 0.0) else {
         return auto.percent();
     };
+    let over = auto.over(m, now_s * 1e3);
     let changed = auto.measured(m, now_s * 1e3);
     let flow = auto.percent();
     if changed && let Some((gpu, _)) = own.loaded {
         gpu.log(format!(
             "frame generation: motion estimation now at {flow} % ({:.1} ms of the GPU's time so far, {:.1} ms between \
              two game frames)",
+            m.pair_ms + m.each_ms * m.generated,
+            now_s * 1e3
+        ));
+    }
+    if let (Some(share), Some((gpu, _))) = (over, own.loaded) {
+        gpu.log(format!(
+            "frame generation: LSFG 4 takes the GPU {:.1} ms even at {flow} %, more than the {share:.1} ms meant for it of \
+             the {:.1} ms between two game frames: the game may run slower with it",
             m.pair_ms + m.each_ms * m.generated,
             now_s * 1e3
         ));

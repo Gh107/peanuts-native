@@ -151,16 +151,18 @@ fn settles(times: [f64; 5], each_ms: f64, generated: f64, frame_ms: f64) -> u32 
 }
 
 #[test]
-fn the_motion_takes_what_fits_a_quarter_of_a_frame() {
+fn the_motion_takes_what_fits_a_fifth_of_a_frame() {
     // an AYN Thor (Adreno 740) on 2026-12-23, Turnip T30, 1920x1080: in Mario Kart 8 at 25 and 50 %, 35 % between them,
     // the others reckoned; 1280x720 as without a game, a quarter more for the lower clock in one
     let full = [4.6, 6.3, 9.8, 19.0, 33.0];
     let hd = [1.94, 2.65, 4.18, 7.75, 13.1].map(|t| t * 1.3);
-    let (thirty, sixty) = (1000.0 / 30.0, 1000.0 / 60.0);
-    assert_eq!(settles(full, 0.85, 1.0, thirty), 35);
-    assert_eq!(settles(full, 0.85, 1.0, sixty), 25);
+    let (thirty, forty, sixty) = (1000.0 / 30.0, 1000.0 / 40.0, 1000.0 / 60.0);
+    for frame in [thirty, forty, sixty] {
+        assert_eq!(settles(full, 0.85, 1.0, frame), 25);
+    }
     assert_eq!(settles(hd, 0.35, 1.0, thirty), 50);
-    assert_eq!(settles(hd, 0.35, 1.0, sixty), 35);
+    assert_eq!(settles(hd, 0.35, 1.0, forty), 35);
+    assert_eq!(settles(hd, 0.35, 1.0, sixty), 25);
     // a fast and a slow GPU
     assert_eq!(settles(hd.map(|t| t / 8.0), 0.1, 3.0, thirty), 100);
     assert_eq!(settles(hd.map(|t| t * 9.0), 2.0, 1.0, thirty), 25);
@@ -178,9 +180,9 @@ fn a_step_that_was_too_much_is_tried_again_later_and_later() {
     let mut auto = AutoFlow::default();
     let mut tries = Vec::new();
     for n in 0..300 {
-        // 50 % looks cheap from below and is not
-        let m = at(if auto.percent() == 35 { 3.0 } else { 20.0 });
-        if auto.measured(m, frame) && auto.percent() == 50 {
+        // 35 % looks cheap from below and is not
+        let m = at(if auto.percent() == 25 { 3.0 } else { 20.0 });
+        if auto.measured(m, frame) && auto.percent() == 35 {
             tries.push(n);
         }
     }
@@ -192,25 +194,61 @@ fn a_step_that_was_too_much_is_tried_again_later_and_later() {
 }
 
 #[test]
-fn a_step_that_slows_the_game_is_taken_back_and_a_slower_game_is_not_mistaken_for_it() {
-    let (load, race) = (15.0, 1000.0 / 30.0);
-    // a game that fills its GPU: cheap or not, it is slower with the next step
+fn a_game_that_fills_the_gpu_gets_the_least() {
+    // 28 ms of its own for a frame, and every millisecond of LSFG 4 on top
+    let own = 28.0;
+    let play = |auto: &mut AutoFlow, times: [f64; 3], each_ms: f64| {
+        let i = [25, 35, 50].iter().position(|p| *p == auto.percent());
+        let m = Measured {
+            pair_ms: times[i.unwrap()],
+            each_ms,
+            generated: 1.0,
+        };
+        let frame_ms = own + m.pair_ms + each_ms;
+        auto.measured(m, frame_ms);
+        frame_ms
+    };
+    // 1920x1080 on an Adreno 740: it stays where it starts
     let mut auto = AutoFlow::default();
-    assert!(auto.measured(at(1.0), race));
-    assert_eq!(auto.percent(), 50);
-    assert!(auto.measured(at(1.5), race * 1.1));
-    assert_eq!(auto.percent(), 35);
-    assert!(!auto.measured(at(1.0), race), "not again so soon");
-
-    // Mario Kart 8 loads at more than 60 frames a second and is held to 30 then: the choice goes by the frames there are
-    let mut auto = AutoFlow::default();
-    let full = |auto: &AutoFlow| at(if auto.percent() == 25 { 4.6 } else { 6.3 });
-    assert!(auto.measured(full(&auto), load));
-    assert_eq!(auto.percent(), 25);
-    for _ in 0..40 {
-        auto.measured(full(&auto), race);
+    for _ in 0..200 {
+        let frame_ms = play(&mut auto, [4.6, 6.3, 9.8], 0.85);
+        assert_eq!((auto.percent(), frame_ms), (25, 33.45));
+    }
+    // 1280x720: 50 % fits its share and costs the game more than 5 %, so it is only tried now and then
+    let (mut auto, mut tried) = (AutoFlow::default(), 0);
+    for _ in 0..200 {
+        play(&mut auto, [2.5, 3.4, 5.4], 0.35);
+        tried += i32::from(auto.percent() == 50);
     }
     assert_eq!(auto.percent(), 35);
+    assert!((1..=6).contains(&tried), "{tried}");
+}
+
+#[test]
+fn a_game_that_gets_slower_by_itself_does_not_hold_the_choice_down() {
+    // Mario Kart 8 loads at more than 60 frames a second and is held to 30 then: the choice goes by the frames there are
+    let mut auto = AutoFlow::default();
+    let hd = |auto: &AutoFlow| at([2.5, 3.4, 5.4][(auto.percent() as usize - 25) / 10]);
+    assert!(!auto.measured(hd(&auto), 15.0));
+    for _ in 0..40 {
+        auto.measured(hd(&auto), 1000.0 / 30.0);
+    }
+    assert_eq!(auto.percent(), 50);
+}
+
+#[test]
+fn more_than_its_share_at_the_lowest_step_is_said_once() {
+    let (thirty, sixty) = (1000.0 / 30.0, 1000.0 / 60.0);
+    let mut auto = AutoFlow::default();
+    assert_eq!(auto.over(at(5.2), thirty), None);
+    assert_eq!(auto.over(at(5.2), sixty), Some(sixty * 0.2));
+    assert_eq!(auto.over(at(5.2), sixty), None);
+    auto.resized();
+    assert!(auto.over(at(5.2), sixty).is_some());
+    // a higher step goes down first
+    let mut auto = AutoFlow::default();
+    assert!(auto.measured(at(1.0), thirty));
+    assert_eq!(auto.over(at(9.0), thirty), None);
 }
 
 #[test]

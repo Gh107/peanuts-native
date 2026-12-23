@@ -3171,7 +3171,7 @@ bool pn_vkb_rc_find(uint64_t addr, struct PnVkbRcEntry *out);
 void pn_vkb_fg_device(const struct PnVkbFgDevice *device);
 
 /**
- * The motion's resolution in percent when the player leaves it open: the highest whose measured time fits a quarter of
+ * The motion's resolution in percent when the player leaves it open: the highest whose measured time fits a fifth of
  * the time between two game frames and does not slow the game down. `now_s`: seconds between two game frames.
  */
 uint32_t pn_vkb_fg_auto_flow(double now_s);
