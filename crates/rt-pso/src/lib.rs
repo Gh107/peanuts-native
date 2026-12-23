@@ -105,8 +105,7 @@ pub use pso_atlas::{
 pub use pso_cache::{
     FNV1A_64_OFFSET, FNV1A_64_PRIME, PN_PSO_PREWARM_CAP_DEFAULT, PN_PSO_PREWARM_CAP_LOW_MEM,
     PN_PSO_PREWARM_MIN_AVAIL_PCT, PN_PSO_PREWARM_TIGHT_RAM_MB, blob_hash, cs_lane_wait_us,
-    pn_pso_prewarm_cap_for_ram, pn_pso_prewarm_prefetch_mode_for_ram,
-    pn_pso_prewarm_should_stop, prewarm_cap_for_ram, prewarm_prefetch_mode_for_ram,
+    pn_pso_prewarm_prefetch_mode_for_ram, prewarm_cap_for_ram, prewarm_prefetch_mode_for_ram,
     prewarm_should_stop, should_save_blob,
 };
 pub use pso_gate::{

@@ -1,0 +1,732 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! The pipelines of earlier runs ([`rt_pso::prewarm`]) made again as soon as a run opens its caches, by `vk-prewarm` threads
+//! (`DM_VK_PREWARM`, at most 4) under the game's: with the driver's pipeline cache warm each costs 1-4 ms, with it cold (a
+//! new driver) a compile of 60-100 ms, some vertex and mesh ones 2-9 s on Qualcomm's compiler. Ocarina of Time's title
+//! scene alone needs about 130, so only several threads are done before the game's first 3D frame.
+//!
+//! Qualcomm's driver before 512.800 does not make the list (the HAL's default): 512.676 appears to keep about 6 MB outside
+//! the process per pipeline, and the ~650 of Fire Emblem Fortune's Weave took MemAvailable from 3.3 GB to 1.1-1.6 GB, until
+//! the low-memory killer ended the game. With Smoother next start it makes what the runs before used, and stops when memory
+//! is short.
+//!
+//! Smoother next start: what the runs before used comes first, their transform feedback capture pipelines before that, and
+//! the game's start waits for those alone; the rest goes on in the background.
+
+use super::compute_warm;
+use super::describe::*;
+use super::driver::log;
+use super::gate::pn_vkb_long_load;
+use super::layouts::PnVkbLayout;
+use super::make::{Host, host};
+use super::startup::{self, BUILDS};
+use super::table::{dispatch_ahead, draw_ahead};
+use super::threads::{start, stay_back};
+use super::workers::{Dispatch, Draw, Pass, WAITED_NS, one, waiting_draws};
+use rt_gpu_hal::guard::{self, PN_GUARD_PREWARM};
+use rt_pso::heavy::pn_heavy_has;
+use rt_pso::module::host::Few;
+use rt_pso::prewarm::record::*;
+use rt_pso::prewarm::{self, Listed};
+use rt_pso::pso_cache::{PrewarmOrder, prewarm_cap_for_ram, prewarm_should_stop};
+use rt_pso::{PnTfLayout, prewarm::used::Capture};
+use std::ffi::{CStr, c_int};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::thread::sleep;
+use std::time::Duration;
+
+/// What the replay knows of this start.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct PnVkbAheadNow {
+    /// The player set `DM_VK_PREWARM`, `DM_VK_PREWARM_MAX`.
+    pub set: bool,
+    pub most_set: bool,
+    /// The phone's memory in MiB.
+    pub total_mb: u64,
+}
+
+/// What making pipelines ahead of their draws takes of the replay. Shaders live as long as the process.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PnVkbAheadHost {
+    pub look: Option<unsafe extern "C" fn(now: *mut PnVkbAheadNow)>,
+    /// The library's shader of a key, null: not there, or refused.
+    pub shader: Option<unsafe extern "C" fn(key: u64) -> *const PnVkbPipelineShader>,
+    /// A vertex shader's transform feedback variant for a layout an earlier run captured with, null: none.
+    pub variant: Option<
+        unsafe extern "C" fn(
+            shader: *const PnVkbPipelineShader,
+            layout: *const PnTfLayout,
+        ) -> *const PnVkbPipelineShader,
+    >,
+    /// The layout of `VKA_NSTAGE` shaders; false: there is none.
+    pub layout: Option<
+        unsafe extern "C" fn(
+            shaders: *const *const PnVkbPipelineShader,
+            compute: bool,
+            out: *mut PnVkbLayout,
+        ) -> bool,
+    >,
+    /// The key is a compute form's or vertex shader's of a mesh draw that goes through compute (`vka_memu.c`).
+    pub mesh_form: Option<unsafe extern "C" fn(key: u64) -> bool>,
+    /// Whether a mesh shader's vertex shader writes what this pixel shader reads; true for every other one.
+    pub feeds: Option<
+        unsafe extern "C" fn(
+            vertex: *const PnVkbPipelineShader,
+            pixel: *const PnVkbPipelineShader,
+        ) -> bool,
+    >,
+    /// The keys of the library's compute shaders, at most `most` of them; how many it has, -1 without one.
+    pub compute_shaders: Option<unsafe extern "C" fn(keys: *mut u64, most: c_int) -> c_int>,
+    /// The device captures transform feedback; mesh draws go through compute; it has no vertex input dynamic state.
+    pub captures: bool,
+    pub mesh_compute: bool,
+    pub static_input: bool,
+}
+
+impl PnVkbAheadHost {
+    fn now(&self) -> PnVkbAheadNow {
+        let mut now = PnVkbAheadNow::default();
+        if let Some(f) = self.look {
+            // SAFETY: the host's function, here and below.
+            unsafe { f(&mut now) };
+        }
+        now
+    }
+
+    pub fn shader(&self, key: u64) -> Option<&'static PnVkbPipelineShader> {
+        // SAFETY: null, or a shader that lives as long as the process.
+        unsafe { self.shader?(key).as_ref() }
+    }
+
+    fn variant(
+        &self,
+        of: &PnVkbPipelineShader,
+        c: &Capture,
+    ) -> Option<&'static PnVkbPipelineShader> {
+        // SAFETY: as above.
+        unsafe { self.variant?(of, &c.layout).as_ref() }
+    }
+
+    pub fn layout(&self, shaders: &Shaders, compute: bool) -> Option<PnVkbLayout> {
+        let mut out = PnVkbLayout::default();
+        let shaders = shaders.map(|s| s.map_or(std::ptr::null(), std::ptr::from_ref));
+        // SAFETY: as many shaders as the function reads.
+        unsafe { self.layout?(shaders.as_ptr(), compute, &mut out) }.then_some(out)
+    }
+
+    fn mesh_form(&self, key: u64) -> bool {
+        // SAFETY: as above.
+        key != 0 && self.mesh_form.is_some_and(|f| unsafe { f(key) })
+    }
+
+    fn feeds(&self, vertex: &PnVkbPipelineShader, pixel: Option<&PnVkbPipelineShader>) -> bool {
+        let pixel = pixel.map_or(std::ptr::null(), std::ptr::from_ref);
+        // SAFETY: as above.
+        self.feeds.is_none_or(|f| unsafe { f(vertex, pixel) })
+    }
+}
+
+/// The start's wait, as the replay asked for it: whether there is one, and whether the profile has a list of its own.
+static STARTS: AtomicBool = AtomicBool::new(false);
+static SEEDED: AtomicBool = AtomicBool::new(false);
+/// The threads that make the list and are not done.
+static RUNNING: AtomicU32 = AtomicU32::new(0);
+/// The start waits for what the runs before used, not for the whole list.
+static WAITS_FOR_USED: AtomicBool = AtomicBool::new(false);
+static RUN: OnceLock<Run> = OnceLock::new();
+
+/// This start's list and how far it is.
+#[derive(Default)]
+struct Run {
+    order: PrewarmOrder,
+    /// The capture pipelines, made before the list's.
+    captures: u32,
+    /// What the runs before used, those among them.
+    used: u32,
+    /// Nothing else is made: the driver holds memory for each pipeline.
+    only: bool,
+    listed: u32,
+    least_mb: u32,
+    total_mb: u64,
+    since: u64,
+    /// The threads there are; held until all are started.
+    threads: Mutex<u32>,
+    tickets: AtomicU32,
+    ended: AtomicU32,
+    next_capture: AtomicU32,
+    next_mesh: AtomicU32,
+    next: AtomicU32,
+    used_done: AtomicU32,
+    spared: AtomicU32,
+    made: AtomicU32,
+    there: AtomicU32,
+    dropped: AtomicU32,
+    memory_ns: AtomicU64,
+    held_ns: AtomicU64,
+}
+
+/// One of the threads, until it is dropped.
+struct Running;
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.fetch_sub(1, SeqCst);
+    }
+}
+
+/// What becomes of a record.
+enum Make {
+    It(Box<Shaders<'static>>),
+    /// Not on this device: the record is kept.
+    Leave,
+    /// Nor on any other: it is dropped.
+    Drop,
+}
+
+fn add(to: &AtomicU32) {
+    to.fetch_add(1, SeqCst);
+}
+
+fn long(s: Option<&PnVkbPipelineShader>) -> bool {
+    s.is_some_and(|s| pn_heavy_has(s.key()))
+}
+
+impl Run {
+    /// Makes the next one; false: this thread is done.
+    fn step(&self, host: &'static Host, first: bool) -> bool {
+        host.pause(!startup::counting());
+        BUILDS.park();
+        let least = self.least_mb.into();
+        let mut available = 0;
+        if self.only {
+            available = host.available_mb();
+            if prewarm_should_stop(available, self.total_mb, least) {
+                static ONCE: AtomicBool = AtomicBool::new(false);
+                if !ONCE.swap(true, SeqCst) {
+                    log(&format!(
+                        "Smoother next start: the prewarm stopped at {available} MB available (DM_VK_PREWARM_MEM_MB={least} or <25% of {} MB): this driver holds memory for each pipeline",
+                        self.total_mb
+                    ));
+                }
+                return false;
+            }
+        } else if !first {
+            self.wait_for_memory(host);
+        }
+        if self.captures > 0 && !BUILDS.skipped() {
+            let i = self.next_capture.fetch_add(1, SeqCst);
+            if i < self.captures {
+                let Some(_building) = BUILDS.enter() else {
+                    return false;
+                };
+                self.capture(host, i);
+                add(&self.used_done);
+                return self.counted();
+            }
+        }
+        let i = self.place(first);
+        if i >= self.order.count || BUILDS.skipped() {
+            return false;
+        }
+        // what only older runs used holds memory the game may need: made only with memory to spare
+        if self.only && self.order.spares(i, available, least) {
+            add(&self.spared);
+        } else if !self.record(host, i) {
+            return false;
+        }
+        if self.order.learned(i) {
+            add(&self.used_done);
+        }
+        self.counted()
+    }
+
+    fn counted(&self) -> bool {
+        if startup::counting() {
+            startup::pn_vkb_start_step();
+        }
+        true
+    }
+
+    /// The first thread makes the mesh pipelines, then what the others make.
+    fn place(&self, first: bool) -> u32 {
+        let mesh = self.order.mesh;
+        if first {
+            let i = self.next_mesh.fetch_add(1, SeqCst);
+            if i < mesh {
+                return i;
+            }
+        }
+        mesh + self.next.fetch_add(1, SeqCst)
+    }
+
+    /// Every thread but the first waits while less than `DM_VK_PREWARM_MEM_MB` is available: compiles take the driver
+    /// hundreds of MB each. With the game's first 3D scene loaded 1.1-1.9 GB were left, and four threads ran the phone out
+    /// (Turnip: mprotect failing with ENOMEM, a crash at 83 s). The first goes on: the frame path would make the same ones
+    /// one at a time anyway.
+    fn wait_for_memory(&self, host: &Host) {
+        let mut since = None;
+        while self.waits(host.available_mb(), BUILDS.skipped()) {
+            since.get_or_insert_with(|| host.now());
+            sleep(Duration::from_millis(250));
+            host.pause(!startup::counting());
+        }
+        if let Some(t) = since {
+            self.memory_ns.fetch_add(host.now() - t, SeqCst);
+        }
+    }
+
+    /// Not once the player starts the game anyway: the first thread makes no more then, and the start would wait for the
+    /// others for as long as memory is short.
+    fn waits(&self, available_mb: u64, skipped: bool) -> bool {
+        let others = self.order.count - self.order.mesh;
+        !skipped
+            && (1..self.least_mb.into()).contains(&available_mb)
+            && self.next.load(SeqCst) < others
+    }
+
+    /// Through the gate after what draws wait for, then held while another build of this shader runs.
+    fn pass(&self, long: bool, key: u64) -> Pass {
+        let pass = Pass::wait(false, long, key);
+        self.held_ns.fetch_add(pass.held_ns, SeqCst);
+        pass
+    }
+
+    fn done(&self, made: bool) {
+        add(if made { &self.made } else { &self.there });
+    }
+
+    /// A transform feedback capture pipeline: its variant is made with the layout it was learned with. One whose shaders the
+    /// library no longer has, which this device cannot capture, or of the other vertex input form is left out and ages out.
+    fn capture(&self, host: &'static Host, i: u32) {
+        let ahead = &host.c.ahead;
+        let made_from = || {
+            let c = prewarm::capture(i)?;
+            if c.key.vertex.vin_static != u32::from(ahead.static_input) {
+                return None;
+            }
+            let mut shaders = vertex_stages(ahead, &c.record.shaders)?;
+            shaders[0] = Some(ahead.variant(shaders[0]?, c)?);
+            Some((c, shaders, ahead.layout(&shaders, false)?))
+        };
+        let Some((c, shaders, layout)) = made_from() else {
+            return;
+        };
+        let pass = self.pass(long(shaders[0]) || long(shaders[PIXEL]), key_of(shaders[0]));
+        let d = Draw {
+            shaders,
+            layout,
+            key: c.key,
+        };
+        let made = draw_ahead(host, d, c.hash); // (its first use is this run's too)
+        drop(pass);
+        self.done(made);
+    }
+
+    /// The pipeline of the record at place `i`; false: there is none, or the player starts the game anyway.
+    fn record(&self, host: &'static Host, i: u32) -> bool {
+        let Some(r) = prewarm::record(i) else {
+            return false;
+        };
+        let (ahead, compute) = (&host.c.ahead, r.kind == PN_PREWARM_COMPUTE);
+        let shaders = match shaders_of(ahead, &r) {
+            Make::It(s) => Some(*s),
+            Make::Leave => return true,
+            Make::Drop => None,
+        };
+        let from = shaders.and_then(|s| Some((s, ahead.layout(&s, compute)?)));
+        let Some((shaders, layout)) = from else {
+            add(&self.dropped);
+            prewarm::broken(i);
+            return true;
+        };
+        let pre = shaders[match r.kind {
+            PN_PREWARM_COMPUTE => COMPUTE,
+            PN_PREWARM_MESH => MESH,
+            _ => 0,
+        }];
+        while waiting_draws() > 0 && !startup::counting() {
+            sleep(Duration::from_millis(2));
+            host.pause(!startup::counting());
+        }
+        let _pass = self.pass(long(pre) || long(shaders[PIXEL]), key_of(pre));
+        let Some(_building) = BUILDS.enter() else {
+            return false;
+        };
+        if let Some(shader) = shaders[COMPUTE] {
+            let d = Dispatch {
+                shader,
+                layout,
+                retyped: masks(r.key),
+            };
+            self.done(dispatch_ahead(host, d, r.hash));
+            return true;
+        }
+        let key = Key::of(r.key);
+        if key.vertex.vin_static == u32::from(ahead.static_input) {
+            let d = Draw {
+                shaders,
+                layout,
+                key,
+            };
+            self.done(draw_ahead(host, d, r.hash));
+        } else {
+            add(&self.dropped); // for this driver: the other vertex input form's stays in the list
+        }
+        true
+    }
+
+    /// The last thread is done.
+    fn over(&self, host: &Host, threads: u32) {
+        if guard::pn_guard_leave(PN_GUARD_PREWARM) {
+            // SAFETY: this thread's last line, terminated.
+            log(&unsafe { CStr::from_ptr(guard::pn_guard_line()) }.to_string_lossy());
+        }
+        let [made, there, dropped] =
+            [&self.made, &self.there, &self.dropped].map(|n| n.load(SeqCst));
+        let s = |ns: u64| ns as f64 / 1e9;
+        log(&format!(
+            "prewarm: {} of {} pipeline keys in {:.1} s on {threads} threads: {made} made, {there} already there, {dropped} dropped (shaders no longer in the library, another device's keys); the frame path waited {:.0} ms for them; threads waited {:.1} s for memory (DM_VK_PREWARM_MEM_MB), {:.1} s for a long compile (VKPG_HEAVY_MS)",
+            made + there + dropped,
+            self.listed,
+            s(host.now() - self.since),
+            WAITED_NS.load(Relaxed) as f64 / 1e6,
+            s(self.memory_ns.load(SeqCst)),
+            s(self.held_ns.load(SeqCst)),
+        ));
+    }
+}
+
+/// The shaders of a vertex pipeline's record.
+fn vertex_stages(ahead: &PnVkbAheadHost, keys: &[u64; 5]) -> Option<Shaders<'static>> {
+    let mut all = [None; 8];
+    for (to, key) in all.iter_mut().zip(keys).filter(|(_, k)| **k != 0) {
+        *to = Some(ahead.shader(*key)?);
+    }
+    Some(all)
+}
+
+fn shaders_of(ahead: &PnVkbAheadHost, r: &Listed) -> Make {
+    let mut all = [None; 8];
+    let keys = &r.shaders;
+    let through_compute = |n| keys[..n].iter().any(|k| ahead.mesh_form(*k));
+    let found = match (r.usable, r.kind) {
+        (false, _) => None,
+        // mesh draws are native here: nothing asks for a compute form's or its vertex shader's
+        (_, PN_PREWARM_COMPUTE) if !ahead.mesh_compute && through_compute(1) => return Make::Leave,
+        (_, PN_PREWARM_GRAPHICS) if !ahead.mesh_compute && through_compute(5) => {
+            return Make::Leave;
+        }
+        // they go through compute: those have records of their own
+        (_, PN_PREWARM_MESH) if ahead.mesh_compute => return Make::Leave,
+        (_, PN_PREWARM_COMPUTE) => ahead.shader(keys[0]).map(|s| all[COMPUTE] = Some(s)),
+        (_, PN_PREWARM_MESH) => (|| {
+            all[MESH] = Some(ahead.shader(keys[0])?);
+            all[PIXEL] = Some(ahead.shader(keys[1])?);
+            if keys[2] != 0 {
+                all[TASK] = Some(ahead.shader(keys[2])?);
+            }
+            Some(())
+        })(),
+        _ => vertex_stages(ahead, keys).map(|s| all = s),
+    };
+    if found.is_none() {
+        return Make::Drop;
+    }
+    // A mesh shader's vertex shader with a pixel shader whose inputs it does not write: no draw pairs them. An older host
+    // recorded such ones, and Qualcomm's driver refuses them at every start (rendering.md "Mesh draws through compute matched
+    // to the wrong meeting of a record").
+    if let Some(vertex) = all[0].filter(|v| !ahead.feeds(v, all[PIXEL])) {
+        static DROPPED: Few = Few::new();
+        if DROPPED.within(4) {
+            log(&format!(
+                "prewarm: record of vertex {:016x} and pixel {:016x} dropped: the mesh shader's vertex shader does not write the pixel shader's inputs (a record of an older host)",
+                vertex.key(),
+                key_of(all[PIXEL])
+            ));
+        }
+        return Make::Drop;
+    }
+    Make::It(Box::new(all))
+}
+
+/// The bindings a compute pipeline's record has retyped: two masks, five with float images.
+fn masks(key: &[u8]) -> [u64; 5] {
+    let mut all = [0; 5];
+    if matches!(key.len(), 16 | 40) {
+        for (to, m) in all.iter_mut().zip(key.chunks_exact(8)) {
+            *to = u64::from_ne_bytes(m.try_into().expect("8 bytes"));
+        }
+    }
+    all
+}
+
+fn make_list(host: &'static Host) {
+    let _running = Running;
+    let Some(run) = RUN.get() else { return };
+    drop(run.threads.lock());
+    let first = run.tickets.fetch_add(1, SeqCst) == 0;
+    let mut more = true;
+    while more {
+        // (one that panics is over, and the thread takes the next)
+        one(|| more = run.step(host, first));
+        stay_back();
+    }
+    let threads = *run.threads.lock().unwrap_or_else(PoisonError::into_inner);
+    if run.ended.fetch_add(1, SeqCst) + 1 == threads {
+        run.over(host, threads);
+    }
+}
+
+/// How many threads make the list on this driver, 0 or less: it does not.
+fn list_threads(host: &Host, set: bool) -> i32 {
+    let asked = host.cfg().map_or(-1, |c| c.pso.prewarm);
+    let own = host.defaults().map_or(0, |d| d.prewarm_threads);
+    guard::pn_guard_prewarm_pick(asked, set, own)
+}
+
+fn most(host: &Host, now: &PnVkbAheadNow) -> u32 {
+    let most = host.cfg().map_or(8192, |c| c.pso.prewarm_max);
+    prewarm_cap_for_ram(most, now.most_set, now.total_mb)
+}
+
+/// Starts the threads. `cold`: there is no pipeline cache yet, and there will be one.
+fn begin(host: &'static Host, cold: bool) {
+    let now = host.c.ahead.now();
+    let (known, learning) = (prewarm::known(), prewarm::learning());
+    let mut threads = list_threads(host, now.set);
+    let captures = if learning && host.c.ahead.captures {
+        known.captures
+    } else {
+        0
+    };
+    let only = threads <= 0 && !now.set && learning && known.used > 0 && known.records > 0;
+    if only {
+        threads = guard::pn_guard_prewarm_threads(2) as i32;
+    }
+    let most = most(host, &now);
+    if threads <= 0 || known.records == 0 || most == 0 {
+        if known.records > 0 {
+            log(&format!(
+                "prewarm: off ({}): {} keys not made ahead",
+                if now.set {
+                    "DM_VK_PREWARM=0"
+                } else {
+                    "the HAL's default (Qualcomm's driver before 512.800) or the guard (DM_VK_ADAPT); DM_VK_PREWARM=4 on"
+                },
+                known.records
+            ));
+        }
+        return;
+    }
+    let order = prewarm::plan(most, only);
+    let used = order.hot_mesh + order.hot_other + captures;
+    // the start waits for what the runs before used, else for the whole list only over a cold cache and with the profile's
+    // list (without that it is what the game used: thousands of records on a cold cache are minutes)
+    let starts = STARTS.load(SeqCst);
+    let for_used = starts && used > 0;
+    let for_all = starts && cold && SEEDED.load(SeqCst) && !for_used;
+    if learning {
+        log(&format!(
+            "Smoother next start: {} of the list's {} pipelines are ones the runs before used, and {captures} transform feedback capture pipelines: made first{}{}",
+            used - captures,
+            known.records,
+            match (for_used, for_all) {
+                (true, _) => ", before the game starts",
+                (_, true) => ", the start waits for the whole list (a cold pipeline cache)",
+                _ => "",
+            },
+            if only {
+                ", and only they (this driver does not prewarm)"
+            } else {
+                ""
+            }
+        ));
+    }
+    WAITS_FOR_USED.store(for_used, SeqCst);
+    let run = RUN.get_or_init(|| Run {
+        order,
+        captures,
+        used,
+        only,
+        listed: known.records,
+        least_mb: host.cfg().map_or(2048, |c| c.pso.prewarm_mem_mb),
+        total_mb: now.total_mb,
+        since: host.now(),
+        ..Run::default()
+    });
+    if order.count == 0 && captures == 0 {
+        return;
+    }
+    pn_vkb_long_load();
+    let mut up = run.threads.lock().unwrap_or_else(PoisonError::into_inner);
+    for _ in 0..threads {
+        add(&RUNNING);
+        if start(host, c"vk-prewarm", make_list) {
+            *up += 1;
+        } else {
+            drop(Running);
+        }
+    }
+    if (for_used || for_all) && *up > 0 {
+        let total = if for_all { order.count } else { used };
+        startup::count(total);
+        log(&format!(
+            "startup prewarm: preparing {total} pipeline keys before guest entry"
+        ));
+    }
+    if *up > 0 && !now.set {
+        guard::pn_guard_enter(PN_GUARD_PREWARM);
+    }
+    log(&format!(
+        "prewarm: {} pipeline keys made ahead on {} background threads (DM_VK_PREWARM=0 off)",
+        known.records, *up
+    ));
+}
+
+/// The pipelines this start made ahead of those the runs before used: those handled, less the ones left out to spare
+/// memory.
+fn used_made() -> u32 {
+    RUN.get().map_or(0, |r| {
+        let spared = r.spared.load(SeqCst);
+        r.used_done.load(SeqCst).saturating_sub(spared)
+    })
+}
+
+/// While the start waits for what the runs before used alone: how much of it is done.
+pub fn first_done() -> Option<u32> {
+    let run = RUN.get().filter(|_| WAITS_FOR_USED.load(SeqCst))?;
+    Some(run.used_done.load(SeqCst))
+}
+
+/// The list's threads that are not done.
+pub fn running() -> bool {
+    RUNNING.load(SeqCst) > 0
+}
+
+/// Begins to make ahead what earlier runs made, once the caches are open and the list is read. `cold`: there is no pipeline
+/// cache yet, and there will be one.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_ahead_start(cold: bool) {
+    let Some(host) = host() else { return };
+    one(|| begin(host, cold));
+    prewarm::ready();
+    one(|| compute_warm::begin(host));
+}
+
+/// The game's start will wait for what is made ahead, once the caches open. `seeded`: the profile has a list of its own.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_ahead_awaited(seeded: bool) {
+    SEEDED.store(seeded, SeqCst);
+    STARTS.store(true, SeqCst);
+}
+
+/// Waits for what the game's start waits for; the rest of the list goes on in the background. How many records were done,
+/// -1: there was nothing to wait for.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_ahead_wait() -> i64 {
+    let (Some(host), Some(run), true) = (host(), RUN.get(), startup::waits()) else {
+        return -1;
+    };
+    let (since, for_used) = (host.now(), WAITS_FOR_USED.load(SeqCst));
+    let done = || run.used_done.load(SeqCst);
+    while running() && !(for_used && (done() >= run.used || BUILDS.skipped())) {
+        sleep(Duration::from_millis(5));
+    }
+    let keys = startup::counted();
+    if for_used {
+        WAITS_FOR_USED.store(false, SeqCst);
+        let made = used_made();
+        log(&format!(
+            "Smoother next start: {made} of the {} pipelines the runs before used made before the game starts, in {:.2} s{}{}",
+            run.used,
+            (host.now() - since) as f64 / 1e9,
+            if BUILDS.skipped() {
+                " (Play anyway)"
+            } else if made < run.used {
+                " (the threads stopped: memory)"
+            } else {
+                ""
+            },
+            if run.only {
+                "; the rest of the list is not made ahead on this driver"
+            } else {
+                "; the rest of the list follows in the background"
+            }
+        ));
+    }
+    keys.into()
+}
+
+/// Whether the threads that make the list are not done.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_ahead_running() -> bool {
+    running()
+}
+
+/// The numbers of the quick menu's Peanuts tab ([`prewarm::watch`]). Before the list is read no switch is: the quick menu
+/// may ask while the game still loads.
+///
+/// # Safety
+/// `out` has room for five.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_ahead_watch(out: *mut c_int) {
+    let mut all = [-1, 0, 0, 0, 0];
+    if let Some(host) = host().filter(|_| prewarm::is_ready()) {
+        one(|| {
+            let now = host.c.ahead.now();
+            let ahead = list_threads(host, now.set) > 0;
+            all = prewarm::watch(ahead, now.set, most(host, &now), used_made());
+        });
+    }
+    // SAFETY: per contract.
+    unsafe { *out.cast() = all };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run() -> Run {
+        Run {
+            order: PrewarmOrder {
+                count: 5,
+                mesh: 2,
+                ..Default::default()
+            },
+            least_mb: 2048,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_first_thread_makes_the_mesh_pipelines() {
+        let run = run();
+        let places = [false, true, false, true, true, true].map(|first| run.place(first));
+        assert_eq!(places, [2, 0, 3, 1, 4, 5]);
+    }
+
+    #[test]
+    fn no_thread_waits_for_memory_without_end() {
+        let run = run();
+        assert!(run.waits(1500, false));
+        assert!(
+            !run.waits(2048, false) && !run.waits(0, false),
+            "enough, or not known"
+        );
+        assert!(!run.waits(1500, true), "Play anyway: nobody makes the rest");
+        run.next.store(3, SeqCst);
+        assert!(!run.waits(1500, false), "nothing is left");
+    }
+
+    #[test]
+    fn a_compute_record_holds_two_or_five_masks() {
+        let bytes: Vec<u8> = (1..=5u64).flat_map(u64::to_ne_bytes).collect();
+        assert_eq!(masks(&bytes), [1, 2, 3, 4, 5]);
+        assert_eq!(masks(&bytes[..16]), [1, 2, 0, 0, 0]);
+        assert_eq!(masks(&bytes[..24]), [0; 5]);
+        assert_eq!(masks(&[]), [0; 5]);
+    }
+}

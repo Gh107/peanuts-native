@@ -1,0 +1,9 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_pwq_pause			moved	crates/rt-vk-backend/src/pipeline/startup.rs::hold	crates/rt-vk-backend/src/pipeline/startup.rs::nothing_is_built_while_the_modules_go	the C test's cases, in Rust
+function	vka_pwq_resume			moved	crates/rt-vk-backend/src/pipeline/startup.rs::hold	crates/rt-vk-backend/src/pipeline/startup.rs::nothing_is_built_while_the_modules_go	the C test's cases, in Rust
+function	vka_pwq_wait20_			moved	crates/rt-vk-backend/src/pipeline/startup.rs::wait_while	crates/rt-vk-backend/src/pipeline/startup.rs::play_anyway_waits_for_nobody	the C test's cases, in Rust
+function	vka_pwq_wait_quiesced			moved	crates/rt-vk-backend/src/pipeline/startup.rs::quiet	crates/rt-vk-backend/src/pipeline/startup.rs::play_anyway_waits_for_nobody	the C test's cases, in Rust
+function	vka_pwq_wake			moved	crates/rt-vk-backend/src/pipeline/startup.rs::skip	crates/rt-vk-backend/src/pipeline/startup.rs::play_anyway_waits_for_nobody	the C test's cases, in Rust
+function	vka_pwq_worker_enter			moved	crates/rt-vk-backend/src/pipeline/startup.rs::enter	crates/rt-vk-backend/src/pipeline/startup.rs::nothing_is_built_while_the_modules_go	the C test's cases, in Rust
+function	vka_pwq_worker_leave			moved	crates/rt-vk-backend/src/pipeline/startup.rs::drop	crates/rt-vk-backend/src/pipeline/startup.rs::nothing_is_built_while_the_modules_go	the C test's cases, in Rust
+function	vka_pwq_worker_yield			moved	crates/rt-vk-backend/src/pipeline/startup.rs::park	crates/rt-vk-backend/src/pipeline/startup.rs::nothing_is_built_while_the_modules_go	the C test's cases, in Rust

@@ -131,7 +131,7 @@
 #define PN_GLATTR_WIDE_REFUSED_COUNT 6
 
 /**
- * The startup pipeline prewarm (`vka_pso.c` `pw_start`).
+ * The startup pipeline prewarm (rt-vk-backend `pipeline/prewarm.rs`).
  */
 #define PN_GUARD_PREWARM 0
 
@@ -1224,16 +1224,6 @@ bool pn_guard_open(const char *temp,
                    bool on);
 
 /**
- * C ABI of [`prewarm_pick`] with this start's step.
- */
-int32_t pn_guard_prewarm_pick(int32_t set, bool explicit_, uint32_t hal);
-
-/**
- * Prewarm threads for this start: `hal` when the guard is closed or on step 0.
- */
-uint32_t pn_guard_prewarm_threads(uint32_t hal);
-
-/**
  * The prewarm pauses while the app is in the background (`vka_pso_pause`): `on` lifts the mark, so the system ending
  * a backgrounded app is not a death; `off` sets it again. Cheap when nothing changes (called at every submission).
  */
@@ -1245,16 +1235,6 @@ void pn_guard_hold(bool on);
  * lives on after it (a program switch whose next activity fails to start) runs without the guard until it ends.
  */
 void pn_guard_stop(void);
-
-/**
- * Marks `phase` as running (written before the phase starts; kept lifted while the app is in the background).
- */
-void pn_guard_enter(uint32_t phase);
-
-/**
- * Unmarks `phase`; returns true when the next start will try a step higher, its log line in `pn_guard_line`.
- */
-bool pn_guard_leave(uint32_t phase);
 
 PnGpuBackend pn_hal_classify_backend(int32_t driver_id, uint32_t vendor_id, uint32_t api_version);
 

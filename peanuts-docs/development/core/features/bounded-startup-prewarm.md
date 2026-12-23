@@ -19,14 +19,14 @@ The feature splits cleanly into three small, single-responsibility Rust componen
 
 ```mermaid
 flowchart TD
-    A["Startup: pw_start() / vka_pso_watch()"] --> B["pn_mem_total_mb_cached() from /proc/meminfo"]
-    B --> C["pn_pso_prewarm_cap_for_ram(max, explicit, total_mb)"]
+    A["Startup: pipeline/prewarm.rs begin(), pn_vkb_ahead_watch()"] --> B["pn_mem_total_mb_cached() from /proc/meminfo"]
+    B --> C["prewarm_cap_for_ram(max, explicit, total_mb)"]
     C -->|"< 6144 MiB & unset"| C1["Cap at 4096"]
     C -->|">= 6144 MiB or explicit"| C2["Keep configured cap (default 8192)"]
     D["Background: pf_main()"] --> E["pn_pso_prewarm_prefetch_mode_for_ram(mode, explicit, total_mb)"]
     E -->|"< 6144 MiB & unset"| E1["Disable background prefetch (0)"]
     E -->|">= 6144 MiB or explicit"| E2["Keep configured mode (default 1)"]
-    F["Prewarm loop: pw_main()"] --> G["pn_pso_prewarm_should_stop(avail_mb, total_mb, mem_mb)"]
+    F["Prewarm loop: Run::step()"] --> G["prewarm_should_stop(avail_mb, total_mb, mem_mb)"]
     G -->|"avail < min_avail OR avail < 25% total"| G1["Stop prewarm early & log"]
     G -->|"Headroom OK or unknown (0)"| G2["Continue compiling"]
     H["Prewarm finished: vka_pso_prepare_launch()"] --> J["vka_pso_save(1) forced post-prewarm save"]
@@ -96,21 +96,21 @@ On a typical mobile ARM64 core, scanning a 16 MB to 64 MB buffer with 64-bit FNV
 
 `vka_pso_prepare_launch()` saves with `vka_pso_save(1)` once its prewarm is done. The save still passes the retrieved blob through `should_save_blob()`, so a warm start where prewarm compiled zero new bytes into the cache skips the redundant write.
 
-## `vka_pso.c` Call-Site Map
+## Call-Site Map
 
-Each C call site delegates policy and hashing decisions to Rust while keeping existing ledger comments intact:
+The prewarm's threads are `crates/rt-vk-backend/src/pipeline/prewarm.rs`:
 
-| Function in `vka_pso.c` | Rust Helper Called | Role |
+| Function | Rule Called | Role |
 | --- | --- | --- |
-| `vka_pso_watch()` | `pn_pso_prewarm_cap_for_ram(...)` | Keeps UI "next start" record count consistent with `pw_start()` |
-| `pw_main()` | `pn_pso_prewarm_should_stop(av, total_mb, mem_mb)` | Stops `g_sw_only` prewarm when `MemAvailable` falls below `min_avail_mb` or 25% of total RAM (even when `DM_VK_PREWARM_MEM_MB=0`) |
-| `pw_start()` | `pn_pso_prewarm_cap_for_ram(...)` | Caps startup prewarm at `4096` on `< 6 GiB` devices unless `DM_VK_PREWARM_MAX` is set |
-| `pf_main()` | `pn_pso_prewarm_prefetch_mode_for_ram(...)` | Sets background prefetch mode to `0` on `< 6 GiB` devices unless `DM_VK_PSO_PREFETCH` is set |
+| `pn_vkb_ahead_watch()` | `prewarm_cap_for_ram(...)` | Keeps UI "next start" record count consistent with `begin()` |
+| `Run::step()` | `prewarm_should_stop(available, total_mb, least)` | Stops the prewarm of only what earlier runs used when `MemAvailable` falls below `min_avail_mb` or 25% of total RAM (even when `DM_VK_PREWARM_MEM_MB=0`) |
+| `begin()` | `prewarm_cap_for_ram(...)` | Caps startup prewarm at `4096` on `< 6 GiB` devices unless `DM_VK_PREWARM_MAX` is set |
+| `pf_main()` (`vka_pso.c`) | `pn_pso_prewarm_prefetch_mode_for_ram(...)` | Sets background prefetch mode to `0` on `< 6 GiB` devices unless `DM_VK_PSO_PREFETCH` is set |
 
 ## Worked Persistence Scenario
 
-1. **Cold launch (4 GiB device, no `DM_VK_PREWARM_MAX` set):** `pn_mem_total_mb_cached()` returns `4096`. `pw_start()` bounds `max` from `8192` to `4096`; `pf_main()` disables background prefetch (`0`). During `g_sw_only` prewarm, if `MemAvailable` drops to `1000` MiB (`< 25%` of `4096` MiB), `pw_main()` stops early and logs the available memory.
-2. **Prewarm completion:** `vka_pso_prepare_launch()` joins prewarm workers and calls `vka_pso_save(1)`. `save_now()` retrieves the new cache blob, sees `g_pc_blob_hash == 0`, writes it atomically with `fsync`, and records `g_pc_blob_hash = h1` and `g_pc_blob_len = n1`.
+1. **Cold launch (4 GiB device, no `DM_VK_PREWARM_MAX` set):** `pn_mem_total_mb_cached()` returns `4096`. `begin()` bounds the list from `8192` to `4096`; `pf_main()` disables background prefetch (`0`). While only what earlier runs used is made, if `MemAvailable` drops to `1000` MiB (`< 25%` of `4096` MiB), the threads stop early and log the available memory.
+2. **Prewarm completion:** `vka_pso_prepare_launch()` waits for the prewarm (`pn_vkb_ahead_wait`) and calls `vka_pso_save(1)`. `save_now()` retrieves the new cache blob, sees `g_pc_blob_hash == 0`, writes it atomically with `fsync`, and records `g_pc_blob_hash = h1` and `g_pc_blob_len = n1`.
 3. **Subsequent identical save:** the game triggers a few already-cached lookups; `g_made` advances past `g_saved_at`, and the saver thread runs `save_now()`. `vkGetPipelineCacheData` returns the exact same bytes and length. `should_save_blob(h1, n1, data)` returns `false`; `save_now()` updates `g_saved_at = made`, frees `d`, and avoids the flash write and `fsync`.
 4. **Subsequent new pipeline:** a genuinely new pipeline is compiled, altering the cache blob or its byte length. `should_save_blob(h1, n1, data)` returns `true`, writes the new blob atomically, and updates `g_pc_blob_hash = h2` and `g_pc_blob_len = n2` after `pc_write_atomic()` succeeds.
 
@@ -119,29 +119,9 @@ Each C call site delegates policy and hashing decisions to Rust while keeping ex
 To keep checked-in headers synchronized without editing unowned headers (`pn_gpu_hal.h`, `pn_engine_config.h`):
 
 1. **`crates/rt-config/src/vulkan.rs`:** adds `PnPsoConfig::effective_prewarm_max` and `PnPsoConfig::effective_prefetch_mode` as pure Rust methods without changing `PnPsoConfig` layout or `pn_engine_config.h`.
-2. **`crates/rt-pso/src/pso_cache.rs`:** provides the canonical FNV-1a dedup (`should_save_blob`, called by `crates/rt-vk-backend/src/pipeline/cache.rs`) and the C ABI functions regenerated into `engine/include/pn_pso.h`:
-   - `pn_pso_prewarm_cap_for_ram(uint32_t configured, bool explicit_, uint64_t total_ram_mb)`
+2. **`crates/rt-pso/src/pso_cache.rs`:** provides the canonical FNV-1a dedup (`should_save_blob`, called by `crates/rt-vk-backend/src/pipeline/cache.rs`) the rules `prewarm_cap_for_ram` and `prewarm_should_stop` for `prewarm.rs`, and one C ABI function in `engine/include/pn_pso.h`:
    - `pn_pso_prewarm_prefetch_mode_for_ram(int32_t configured, bool explicit_, uint64_t total_ram_mb)`
-   - `pn_pso_prewarm_should_stop(uint64_t avail_mb, uint64_t total_ram_mb, uint64_t min_avail_mb)`
-3. **`engine/gfx/vk_android/vka_pso.c`:** calls those `pn_pso.h` functions cleanly in `vka_pso_prepare_launch()`, `vka_pso_watch()`, `pw_main()`, `pw_start()`, and `pf_main()`, preserving every existing ledger comment verbatim.
-
-### Follow-Up Integration Option
-
-If the team prefers the RAM-tier prewarm policy C ABI to reside in `pn_gpu_hal.h` alongside `pn_prep_threads`, the three `pn_pso_prewarm_*` wrappers can be relocated into `rt-gpu-hal` when `engine/include/pn_gpu_hal.h` is regenerated during integration.
-
-## Multi-GPU Matrix
-
-Expected behavior across supported backends (all unmeasured on real hardware and stated with "should"):
-
-| Backend / Memory Class | Expected Behavior | Caveat / Risk |
-| --- | --- | --- |
-| Qualcomm Adreno Turnip (`< 6 GiB` RAM) | Should lower cold-start RSS peak by capping prewarm at `4096` and disabling background prefetch by default. | Pipelines beyond index `4096` will compile on first draw instead of at launch. |
-| Qualcomm Adreno Turnip (`8-12 GiB` RAM) | Should retain the full `8192` cap and prefetch mode `1`, while stopping `g_sw_only` prewarm early if `MemAvailable < 25%`. | Large 64+ MB cache blobs still pay one FNV-1a scan per triggered save, saving the much larger flash write when unchanged. |
-| Qualcomm Adreno Stock | Should avoid redundant writes when Qualcomm's driver emits an identical cache blob across saves. | Because `g_sw_only` stops early under 25% `MemAvailable`, older 512.x drivers should have more headroom against LMK. |
-| Arm Mali Stock (TBDR) | Should reduce flash write stalls on repeated saves and bound startup prewarm RSS on 4-6 GiB phones. | Mali drivers often retain compiler memory per pipeline; 25% headroom guard helps stop before kernel kills the process. |
-| Arm Mali PanVK | Should benefit identically from cache dedup and `< 6 GiB` prewarm capping. | Needs device testing to verify PanVK's `vkGetPipelineCacheData` determinism (if a driver embeds timestamps or pointers, dedup safely falls back to saving). |
-| Imagination PowerVR | Should benefit from redundant-write suppression and tight-RAM bounding without any shader or ABI changes. | Same caveat regarding driver-embedded nondeterministic headers inside cache blobs. |
-| Desktop GPUs (`>= 8 GiB` RAM) | Should keep default `8192` cap and prefetch mode `1`, skipping unchanged cache writes. | Lower impact from RAM capping since desktop systems typically exceed `6 GiB`. |
+3. **`engine/gfx/vk_android/vka_pso.c`:** calls it in `pf_mode_now()` and tells `prewarm.rs` the phone's memory (`ahead_look()`).
 
 ## Safety and Failure Modes
 
@@ -151,7 +131,7 @@ Expected behavior across supported backends (all unmeasured on real hardware and
 4. **Empty blob protection:** if `vkGetPipelineCacheData` ever reports `VK_SUCCESS` with `n == 0`, `should_save_blob` returns `(false, prev_hash)` so an existing valid cache file on disk is never truncated.
 5. **Unreadable `/proc/meminfo`:** `pn_mem_total_mb_cached()` and `vka_hal_mem_avail_mb()` return `0` when `/proc/meminfo` cannot be read. Both the RAM-tier cap and the 25% stop check treat `0` as "unknown" and leave defaults untouched.
 6. **Panic containment:** the save runs under `std::panic::catch_unwind` in `crates/rt-vk-backend/src/pipeline/cache.rs`; the game goes on without it.
-7. **Watch-counter consistency:** `vka_pso_watch()` applies the same `pn_pso_prewarm_cap_for_ram()` calculation as `pw_start()`, so the UI counter for "records made ahead on the next start" agrees with what `pw_start()` actually builds.
+7. **Watch-counter consistency:** `pn_vkb_ahead_watch()` applies the same `prewarm_cap_for_ram()` calculation as `begin()` (one function, `most()`), so the UI counter for "records made ahead on the next start" agrees with what is built.
 8. **Interaction with `g_saved_at`:** when `should_save_blob()` skips a redundant write, `save_now()` still sets `g_saved_at = made` so the saver thread does not repeatedly re-query and re-hash the exact same unchanged blob every 20 seconds until another pipeline is actually compiled.
 9. **First save of a new process:** `g_pc_blob_hash` starts at `0`, so the first non-empty save after loading a cache from disk always writes once to capture any pipelines added during startup (and computes the baseline hash for subsequent saves in the same session).
 

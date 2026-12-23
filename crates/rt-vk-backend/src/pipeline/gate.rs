@@ -11,6 +11,7 @@ use super::cache::pn_vkb_cache_path;
 use super::compile::pn_compile_lock_slots;
 use super::driver::log;
 use super::make::host;
+use super::startup;
 use super::workers::waiting_draws;
 use rt_pso::builds;
 use rt_pso::compile_guard::say;
@@ -43,8 +44,6 @@ pub struct PnVkbGateHost {
     pub look: Option<unsafe extern "C" fn(now: *mut PnVkbGateNow)>,
     /// Returns when background work may go on; `ahead`: of work done ahead of the frames.
     pub pause: Option<unsafe extern "C" fn(ahead: bool)>,
-    /// Whether the start waits for the prewarm (an `_Atomic int`).
-    pub starting: *const c_int,
 }
 
 /// How long what [`PnVkbGateHost::look`] said holds: it reads `/proc/self/maps`, which takes milliseconds.
@@ -192,8 +191,8 @@ pub unsafe extern "C" fn pn_vkb_gate_enter(frame: bool, long: bool, abort: *cons
     let Some(host) = host() else { return -1 };
     let of = host.c.gate;
     // SAFETY: per contract, here and below.
-    let held = || unsafe { waiting_draws() > 0 && count(of.starting) == 0 };
     let aborted = || unsafe { !abort.is_null() && count(abort) != 0 };
+    let held = || waiting_draws() > 0 && !startup::counting();
     let pause = |ahead| {
         if abort.is_null() {
             host.pause(ahead);
@@ -301,8 +300,7 @@ pub(super) fn built(token: Option<usize>) {
 }
 
 /// Reads the shaders earlier runs found long on this driver, once there is a cache file.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_long_load() {
+pub fn pn_vkb_long_load() {
     static ONCE: AtomicBool = AtomicBool::new(false);
     let path = pn_vkb_cache_path();
     // SAFETY: the cache's own string.

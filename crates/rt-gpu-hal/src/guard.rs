@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// The startup pipeline prewarm (`vka_pso.c` `pw_start`).
+/// The startup pipeline prewarm (rt-vk-backend `pipeline/prewarm.rs`).
 pub const PN_GUARD_PREWARM: u32 = 0;
 const PHASES: usize = 1;
 const NAMES: [&str; PHASES] = ["prewarm"];
@@ -338,15 +338,13 @@ pub fn prewarm_pick(set: i32, explicit: bool, step: u8, hal: u32) -> i32 {
     set.min(4)
 }
 
-/// C ABI of [`prewarm_pick`] with this start's step.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_guard_prewarm_pick(set: i32, explicit: bool, hal: u32) -> i32 {
+/// [`prewarm_pick`] with this start's step.
+pub fn pn_guard_prewarm_pick(set: i32, explicit: bool, hal: u32) -> i32 {
     prewarm_pick(set, explicit, step_of(PN_GUARD_PREWARM as usize), hal)
 }
 
 /// Prewarm threads for this start: `hal` when the guard is closed or on step 0.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_guard_prewarm_threads(hal: u32) -> u32 {
+pub fn pn_guard_prewarm_threads(hal: u32) -> u32 {
     prewarm_threads(step_of(PN_GUARD_PREWARM as usize), hal)
 }
 
@@ -394,8 +392,7 @@ pub extern "C" fn pn_guard_stop() {
 }
 
 /// Marks `phase` as running (written before the phase starts; kept lifted while the app is in the background).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_guard_enter(phase: u32) {
+pub fn pn_guard_enter(phase: u32) {
     let Ok(mut g) = GUARD.lock() else { return };
     if STOPPED.load(Ordering::Relaxed) {
         return;
@@ -410,8 +407,7 @@ pub extern "C" fn pn_guard_enter(phase: u32) {
 }
 
 /// Unmarks `phase`; returns true when the next start will try a step higher, its log line in `pn_guard_line`.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_guard_leave(phase: u32) -> bool {
+pub fn pn_guard_leave(phase: u32) -> bool {
     let Ok(mut g) = GUARD.lock() else {
         return false;
     };

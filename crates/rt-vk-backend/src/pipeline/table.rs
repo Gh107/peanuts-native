@@ -475,48 +475,16 @@ pub unsafe extern "C" fn pn_vkb_dispatch_pipeline(
 
 /// Makes a draw's pipeline ahead of it, from the prewarm's record of hash `record`; false: it is there, or another thread
 /// makes it.
-///
-/// # Safety
-/// As [`pn_vkb_draw_pipeline`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_draw_ahead(
-    sh: *const *const PnVkbPipelineShader,
-    layout: *const PnVkbLayout,
-    key: *const c_void,
-    record: u64,
-) -> bool {
-    // SAFETY: per contract.
-    let (shaders, layout, key) = unsafe { (shaders(sh), *layout, *key.cast::<Key>()) };
+pub fn draw_ahead(host: &'static Host, d: Draw, record: u64) -> bool {
     let k = GraphicsKey {
-        shaders: addresses(&shaders),
-        layout: layout.layout,
-        state: key,
+        shaders: addresses(&d.shaders),
+        layout: d.layout.layout,
+        state: d.key,
     };
-    let new = || {
-        Box::new(Draw {
-            shaders,
-            layout,
-            key,
-        })
-    };
-    let Some(host) = host() else { return false };
-    catch_unwind(AssertUnwindSafe(|| draw(host, k, new, Some(record)).1)).unwrap_or(false)
+    draw(host, k, || Box::new(d), Some(record)).1
 }
 
 /// The same for a dispatch's.
-///
-/// # Safety
-/// As [`pn_vkb_dispatch_pipeline`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_dispatch_ahead(
-    cs: *const PnVkbPipelineShader,
-    layout: *const PnVkbLayout,
-    retyped: *const u64,
-    record: u64,
-) -> bool {
-    // SAFETY: per contract.
-    let d = unsafe { Dispatch::read(cs, layout, retyped) };
-    let Some(host) = host() else { return false };
-    let ask = || dispatch(host, d, false, Some(record)).1;
-    catch_unwind(AssertUnwindSafe(ask)).unwrap_or(false)
+pub fn dispatch_ahead(host: &'static Host, d: Dispatch, record: u64) -> bool {
+    dispatch(host, d, false, Some(record)).1
 }

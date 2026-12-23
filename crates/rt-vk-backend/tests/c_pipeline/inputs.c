@@ -5,11 +5,13 @@
 // and the last ones with the pipelines of the lists made ahead and what the runs before used (Smoother next start), some of it damaged or of
 // another driver. The ones after those link their pipelines from parts (VK_EXT_graphics_pipeline_library), some on the asynchronous threads, over a driver that ends
 // the process on some shaders, so that the runs after leave those out; the next ones draw the same shaders again with one thing of the state changed, and in the last ones compiles take time and
-// the driver ends the process on a shader only once. The threads run one after another where the replay waits (stubs.c): what they do at once has
+// the driver ends the process on a shader only once. The last ones are lists made ahead again, beside the warm-up of the library's compute shaders, with little memory, compiles
+// that take time and records of mesh draws that went through compute. The threads run one after another where the replay waits (stubs.c): what they do at once has
 // no one order to compare.
 static int keep_pct = 50;
 static uint64_t by_stage[8][1024];
 static uint32_t nstage[8];
+#define LISTED(at) (((at) >= 210 && (at) < 330) || (at) >= 570)   // with lists made ahead
 static uint64_t of_stage(int stage) { return nstage[stage] ? by_stage[stage][below(nstage[stage])] : 0; }
 
 static void pipeline_device(uint32_t at) {
@@ -166,6 +168,19 @@ static void damaged(const char *file) {
     }
     fclose(f);
 }
+static void through_compute(const char *file) {   // some records become ones of mesh draws through compute: a vertex form's or a compute form's key
+    FILE *f = fopen(file, "r+b");
+    if (!f) return;
+    struct { uint8_t kind, bad; uint16_t pad; uint32_t len; uint64_t shaders[5]; } r;
+    _Static_assert(sizeof r == 48, "a record's head");
+    for (long at = 24; !fseek(f, at, SEEK_SET) && fread(&r, sizeof r, 1, f) == 1 && r.len <= 992; at += (long)(sizeof r + r.len)) {
+        uint64_t mesh = of_stage(DMSH_VK_STAGE_MS);
+        if (r.kind == 2 || !mesh || !one_in(4)) continue;
+        r.shaders[0] = mesh ^ (r.kind ? VKA_MEMU_KEY_CS : VKA_MEMU_KEY_VS);
+        fseek(f, at, SEEK_SET); fwrite(&r, sizeof r, 1, f);
+    }
+    fclose(f);
+}
 static void planned(uint32_t at, int run, const char *dir) {
     rng = (at * 8 + (uint32_t)run) * 0x9E3779B97F4A7C15 + 7;
     static const char *const names[] = {"vk_pipelines.keys", "vk_pipelines.keys.system.hot", "vk_pipelines.keys.system.tf", "vk_pipelines.keys.turnip.hot"};
@@ -187,7 +202,17 @@ static void planned(uint32_t at, int run, const char *dir) {
         else if (dm_vk_prewarm_seed_len > 200) truncate(file, (long)(dm_vk_prewarm_seed_len / 2));
     }
     if (run && one_in(3)) { snprintf(file, sizeof file, "%s/%s", dir, names[below(4)]); damaged(file); }
+    if (at >= 570 && run && one_in(2)) { snprintf(file, sizeof file, "%s/%s", dir, names[0]); through_compute(file); }
     if (run && one_in(6)) chmod(dir, 0500);
+}
+// The compute warm-up beside the lists, and little memory
+static void warming(uint32_t at) {
+    static const uint32_t mb[] = {8192, 5000, 5000, 4000, 1500, 0}, stops[] = {0, 100, 1000};
+    timed = yields = 1; tick = 0;
+    cfg.pso.cs_warm = one_in(4) ? -1 : (int)below(4) != 0; defaults.cs_warm = below(2);
+    cfg.pso.cs_warm_max = one_in(5) ? (int)below(4) : 256; cfg.pso.cs_warm_stop_ms = stops[below(3)];
+    avail_mb = mb[below(6)]; total_mb = one_in(3) ? 5000 : 16384;
+    cfg.pso.pso_async = at % 4 == 0; live.pso_slots = switched() * 2;
 }
 static vka_shader *capturing(vka_shader *s) {   // a vertex shader's capture variant for a layout of its own
     vka_tf_layout l = {0};
@@ -218,16 +243,17 @@ static void draws(uint32_t at, const char *dir, int asked_) {
     sum = 0xcbf29ce484222325;
     str_temp = dir;
     device(at); switches(); pipeline_device(at); cfg.pso.pcache_keep_pct = keep_pct;
-    if (at >= 330) linking(at);
-    else if (at >= 210) {
+    if (at >= 330 && at < 570) linking(at);
+    else if (LISTED(at)) {
         str_tag = plan.mesh_first && at % 7 == 0 ? "turnip" : NULL; V.xfb = below(2); classic = 0; guest_fp = 0;
         cfg.pso.pcache_disabled = false; cfg.pso.prewarm = plan.threads; cfg.pso.shaderwatch = plan.learning; cfg.pso.prewarm_seed = !one_in(5);
         if (one_in(4)) cfg.pso.prewarm_max = 6;
         defaults.prewarm_startup = below(2);
         if (plan.other_input) V.vin_dyn = !V.vin_dyn;
         has_live = 1; live.prewarm_keep = plan.keep;
+        if (at >= 570) warming(at);
     }
-    if (at >= 210 && at < 330 && at % 2) {   // the quick menu asks before the configuration is there: it must not decide the switches
+    if (LISTED(at) && at % 2) {   // the quick menu asks before the configuration is there: it must not decide the switches
         has_cfg = 0;
         watched();
         if (at % 3 == 0) vka_pso_watch_learn(at % 4 == 1);
@@ -235,10 +261,13 @@ static void draws(uint32_t at, const char *dir, int asked_) {
     }
     opened();
     char line[4096] = "";
+    int early = at >= 570 && !one_in(4);   // the start waits for what it makes ahead only if it opens the cache itself
+    // (with little memory the old C then waited without end for threads that waited for it)
+    if (early) { if (one_in(8) && (!avail_mb || avail_mb >= 2048)) nxhost_prewarm_skip(); vka_pso_prepare_launch(); watched(); }
     vka_pso_cache(); gpb_pso_line(line, sizeof line);   // the cache and the asynchronous threads: a first draw begins them too, but the old C and today's not at the same place in it
     if (at >= 210) {
         watched();
-        if (!one_in(4)) vka_pso_prepare_launch();
+        if (!early && !one_in(4)) vka_pso_prepare_launch();
         watched();
     }
     struct { vka_shader *sh[VKA_NSTAGE]; vka_gkey k; } drawn[32];
@@ -276,7 +305,7 @@ static void draws(uint32_t at, const char *dir, int asked_) {
             state_of_a_draw(sh, &k);
             memcpy(drawn[n % 32].sh, sh, sizeof sh); drawn[n++ % 32].k = k;
         }
-        if (at >= 210 && at < 330) {
+        if (LISTED(at)) {
             if (V.xfb && !sh[7] && one_in(4)) sh[0] = capturing(sh[0]);
             if (i % 7 == 6) watched();
             if (i == 9 && one_in(3)) { vka_pso_watch_learn(one_in(3) ? 0 : 1); watched(); }
@@ -295,18 +324,23 @@ static void draws(uint32_t at, const char *dir, int asked_) {
     }
 #ifdef NEW
     if (unbound) {   // every pipeline comes, and every draw then has it or none for good
-        for (int t = 0; pn_vkb_missing() || pn_vkb_twins(); t++) { if (t > 60000) { printf("%u.%u stuck: %d missing, %llu twins\n", at_, run_, pn_vkb_missing(), (unsigned long long)pn_vkb_twins()); return; } struct timespec ms = {0, 1000000}; nanosleep(&ms, NULL); }
-        for (int i = 0; i < n && i < 32; i++) {
-            vka_layout l;
-            if (!vka_layout_of(drawn[i].sh, 0, &l)) continue;
-            VkPipeline p = vka_gfx_pipeline(drawn[i].sh, &l, &drawn[i].k);
-            if (vka_pso_last_pending() || p != vka_gfx_pipeline(drawn[i].sh, &l, &drawn[i].k)) { printf("%u.%u a draw's pipeline never came\n", at_, run_); return; }
+        for (int asked = 0; asked < 2; asked++) {   // (asked again: a draw's vertex shader may have been drawn as its capture variant alone)
+            for (int t = 0; pn_vkb_missing() || pn_vkb_twins() || pn_vkb_ahead_running(); t++) {
+                if (t > 15000) { printf("%u.%u stuck: %d missing, %llu twins, ahead %d\n", at_, run_, pn_vkb_missing(), (unsigned long long)pn_vkb_twins(), pn_vkb_ahead_running()); return; }
+                struct timespec ms = {0, 1000000}; nanosleep(&ms, NULL);
+            }
+            for (int i = 0; i < n && i < 32; i++) {
+                vka_layout l;
+                if (!vka_layout_of(drawn[i].sh, 0, &l)) continue;
+                VkPipeline p = vka_gfx_pipeline(drawn[i].sh, &l, &drawn[i].k);
+                if (asked && (vka_pso_last_pending() || p != vka_gfx_pipeline(drawn[i].sh, &l, &drawn[i].k))) { printf("%u.%u a draw's pipeline never came\n", at_, run_); return; }
+            }
         }
         printf("%u.%u ended\n", at_, run_);
         return;
     }
 #endif
-    run_threads();
+    for (int turns = yields ? 200 : 1; turns; turns--) run_threads();
     vka_pso_save(1);
     said_files(dir);
     if (at >= 210) watched();
@@ -338,16 +372,16 @@ int main(int argc, char **argv) {
         char dir[64];
         snprintf(dir, sizeof dir, "files-%u", at);
         mkdir(dir, 0777);
-        for (int run = 0; run < (at < 120 ? 2 : at < 330 ? 3 : 6); run++) {
+        for (int run = 0; run < (at < 120 ? 2 : at < 330 || at >= 570 ? 3 : 6); run++) {
             at_ = at; run_ = (uint32_t)run;
-            if (at >= 330) { str_cache = NULL; keep_pct = 50; cache_grows = cache_refuses = 0; str_lib = argv[1]; dm_vk_prewarm_seed_len = 0; }
-            else if (at >= 210) planned(at, run, dir);
+            if (LISTED(at)) planned(at, run, dir);
+            else if (at >= 330) { str_cache = NULL; keep_pct = 50; cache_grows = cache_refuses = 0; str_lib = argv[1]; dm_vk_prewarm_seed_len = 0; }
             else if (at >= 120) changed_since(at, run, dir);
             fflush(stdout);
             pid_t child = fork();
             if (!child) {
                 if (unbound) alarm(20);   // (a run that hangs)
-                draws(at, dir, at < 120 ? 80 : at < 330 ? 24 : 40);
+                draws(at, dir, at < 120 ? 80 : at < 330 || at >= 570 ? 24 : 40);
                 if (!unbound) printf("%u.%d %lu %016llx\n", at, run, events, (unsigned long long)sum);
                 fflush(stdout);
                 _exit(0);

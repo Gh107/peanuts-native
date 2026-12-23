@@ -39,7 +39,7 @@ static void said(const char *format, ...) {   // an event: its text
     if (at) { memcpy(at, now, sizeof now - 1); memmove(at + sizeof now - 1, at + sizeof was - 1, strlen(at + sizeof was - 1) + 1); n -= (int)(sizeof was - sizeof now); }
     events++;
     if (trace) puts(text);
-    if (timed && strstr(text, " bytes written to ")) {
+    if (timed && (strstr(text, " bytes written to ") || strstr(text, " not written"))) {
         uint64_t before = sum;
         sum = 0xcbf29ce484222325;
         put(text, (size_t)n);
@@ -115,8 +115,8 @@ static const char *pack = "/nowhere";
 const char *dm_module_dir(void) { return pack; }
 static uint64_t tick = 1000, still = 1000;   // the clock at each look, or 0: it stands still but for what a harness adds
 uint64_t now_ns(void) { static uint64_t t; return tick ? t += tick : still; }
-vka_shader *vka_memu_by_key(uint64_t key) { (void)key; return NULL; }
 #ifndef PIPELINES   // (rt-vk-backend/tests/c_pipeline has vka_pso.c in their place)
+vka_shader *vka_memu_by_key(uint64_t key) { (void)key; return NULL; }
 int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out) { (void)sh; (void)compute; memset(out, 0, sizeof *out); return 1; }
 VkPipeline vka_cs_pipeline(vka_shader *cs, const vka_layout *lay) { (void)cs; (void)lay; return VK_NULL_HANDLE; }
 void vka_pso_save(int force) { (void)force; }

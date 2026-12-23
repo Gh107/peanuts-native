@@ -28,6 +28,7 @@ pub(super) const PIXEL: usize = 1;
 pub(super) const GEOMETRY: usize = 2;
 pub(super) const CONTROL: usize = 3;
 pub(super) const EVALUATION: usize = 4;
+pub(super) const COMPUTE: usize = 5;
 pub(super) const TASK: usize = 6;
 pub(super) const MESH: usize = 7;
 

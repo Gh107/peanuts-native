@@ -643,54 +643,6 @@ typedef struct PnPrewarmHost {
 } PnPrewarmHost;
 
 /**
- * What there is to make ahead: the list's records, those the runs before used, and their capture pipelines.
- */
-typedef struct PnPrewarmKnown {
-    uint32_t records;
-    uint32_t used;
-    uint32_t captures;
-} PnPrewarmKnown;
-
-/**
- * Each worker range starts with the pipelines used in previous runs, the last run's first.
- */
-typedef struct PnPrewarmOrder {
-    uint32_t count;
-    uint32_t mesh;
-    /**
-     * The learned records at the start of the mesh range and of the other one.
-     */
-    uint32_t hot_mesh;
-    uint32_t hot_other;
-    /**
-     * Those of them the last run used, at the start of each.
-     */
-    uint32_t last_mesh;
-    uint32_t last_other;
-} PnPrewarmOrder;
-
-/**
- * A record of the list for the thread that makes it.
- */
-typedef struct PnPrewarmRecord {
-    /**
-     * `PN_PREWARM_*`, and whether it can be made at all.
-     */
-    uint8_t kind;
-    bool usable;
-    uint32_t len;
-    uint64_t shaders[5];
-    /**
-     * What [`used`] is told at the pipeline's first use, 0 with learning off.
-     */
-    uint64_t hash;
-    /**
-     * `len` bytes of the key, or a compute pipeline's masks.
-     */
-    const uint8_t *key;
-} PnPrewarmRecord;
-
-/**
  * Also stored verbatim in PNSWTF01. Unused slots must be zero for byte comparisons.
  */
 typedef struct PnTfLayout {
@@ -699,19 +651,6 @@ typedef struct PnTfLayout {
     uint8_t loc[4][32];
     uint8_t comp[4][32];
 } PnTfLayout;
-
-/**
- * A capture pipeline the runs before made: its shaders, whole key and capture layout.
- */
-typedef struct PnPrewarmCapture {
-    uint64_t shaders[5];
-    uint64_t hash;
-    /**
-     * A `vka_gkey`.
-     */
-    const void *key;
-    const struct PnTfLayout *layout;
-} PnPrewarmCapture;
 
 typedef struct PnStampEntry {
     uint64_t key;
@@ -1490,47 +1429,6 @@ void pn_prewarm_learn(bool on);
 void pn_prewarm_open(const struct PnPrewarmHost *host);
 
 /**
- * The list is read and its prewarm planned: [`pn_prewarm_watch`] has numbers from now.
- */
-void pn_prewarm_ready(void);
-
-/**
- * Whether [`pn_prewarm_ready`] was called. Until then no switch may be read for [`pn_prewarm_watch`]: the configuration
- * may not be there yet, and the first value [`pn_prewarm_learning`] is given holds for the run.
- */
-bool pn_prewarm_is_ready(void);
-
-struct PnPrewarmKnown pn_prewarm_known(void);
-
-/**
- * Orders the records to make ahead, at most `most`: mesh pipelines first, and in each part those the runs before used,
- * the last run's first. `only`: no others. Once.
- */
-struct PnPrewarmOrder pn_prewarm_plan(uint32_t most,
-                                      bool only);
-
-/**
- * The record at place `i` of the plan.
- *
- * # Safety
- * `out` is writable. What it points to lives as long as the process.
- */
-bool pn_prewarm_record(uint32_t i, struct PnPrewarmRecord *out);
-
-/**
- * The record at place `i` cannot be made any more: dropped at the next save.
- */
-void pn_prewarm_broken(uint32_t i);
-
-/**
- * Capture pipeline `i` of the runs before.
- *
- * # Safety
- * `out` is writable. What it points to lives as long as the process.
- */
-bool pn_prewarm_capture(uint32_t i, struct PnPrewarmCapture *out);
-
-/**
  * Whether what the run used waits for a save.
  */
 bool pn_prewarm_due(void);
@@ -1541,26 +1439,6 @@ bool pn_prewarm_due(void);
  */
 int32_t pn_prewarm_save(uint32_t keep,
                         uint64_t library);
-
-/**
- * The numbers of the Peanuts tab (dev.peanuts.shaders.HostWatch):
- *
- * - `out[0]` 1 this run keeps a list, 0 it keeps none, -1 it is not read yet;
- * - `out[1]` the pipelines made while the game ran, which the next start makes first; with learning off those new to the
- *   list;
- * - `out[2]` what the next start makes ahead on this driver, at most `most`; `ahead`: it makes the list (else, unless
- *   that was `set`, what the runs used);
- * - `out[3]` the list's records, every driver's;
- * - `out[4]` those of the runs before this start made ahead: `made`.
- *
- * # Safety
- * `out` has room for five.
- */
-void pn_prewarm_watch(bool ahead,
-                      bool set,
-                      uint32_t most,
-                      uint32_t made,
-                      int32_t *out);
 
 /**
  * The depth mode a list's graphics pipelines were made in, by majority: 1 near is 0, 0 near is -w, -1 it says nothing.
@@ -1627,37 +1505,11 @@ int32_t pn_pso_sync_miss_reason(bool writes,
 int32_t pn_pso_sync_miss_finish(int32_t why, uint64_t elapsed_ns, int32_t last_pending);
 
 /**
- * C ABI of [`prewarm_cap_for_ram`].
- */
-uint32_t pn_pso_prewarm_cap_for_ram(uint32_t configured, bool explicit_, uint64_t total_ram_mb);
-
-/**
  * C ABI of [`prewarm_prefetch_mode_for_ram`].
  */
 int32_t pn_pso_prewarm_prefetch_mode_for_ram(int32_t configured,
                                              bool explicit_,
                                              uint64_t total_ram_mb);
-
-/**
- * C ABI of [`prewarm_should_stop`].
- */
-bool pn_pso_prewarm_should_stop(uint64_t avail_mb, uint64_t total_ram_mb, uint64_t min_avail_mb);
-
-/**
- * Whether the record at position `i` of `order` is one an earlier run used.
- */
-bool pn_pso_prewarm_learned(struct PnPrewarmOrder order, uint32_t i);
-
-/**
- * Whether the learned record at position `i` is left out to spare memory: the last run did not
- * use it, so the game may never ask for it, and less than [`PN_PSO_PREWARM_OLDER_SPARE_MB`] over
- * the floor is available. What the last run used is made again by the game anyway, only later.
- * An `avail_mb` or `min_avail_mb` of 0 (not known, no floor) spares nothing.
- */
-bool pn_pso_prewarm_spares(struct PnPrewarmOrder order,
-                           uint32_t i,
-                           uint64_t avail_mb,
-                           uint64_t min_avail_mb);
 
 /**
  * Returns `true` when `avail_mb` is known (non-zero) and strictly below `floor_mb` (non-zero).

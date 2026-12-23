@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	hold_worker			gone			replaced by the tests in crates/rt-vk-backend/src/pipeline/startup.rs, the same cases in Rust
+function	main			gone			replaced by the tests in crates/rt-vk-backend/src/pipeline/startup.rs, the same cases in Rust
+function	sim_worker			gone			replaced by the tests in crates/rt-vk-backend/src/pipeline/startup.rs, the same cases in Rust

@@ -7,7 +7,8 @@ line	ref	note	disposition	proof	phase	function
 337	PEANUTS	PEANUTS (gs_multi_vp)	open			vka_shader_make
 355	PEANUTS	PEANUTS: DM_RES_SCALE: its use of the translator's scale code (above)	open			vka_shader_make
 357	note	which games it changes: the count at 1, 2, 4, 8, ...	open		intake	vka_shader_make
-395	note	the keys of the library's entries of one stage (DMSH_VK_STAGE_*), at most max of them in out, in key order: how many the library has (more than max: only max written), -1 = no library. For the compute warm-up (vka_pso.c cw_main)	open		intake	vka_shader_lib_stage_keys
+395	note	the keys of the library's entries of one stage (DMSH_VK_STAGE_*), at most max of them in out, in key order: how many the library has (more than max: only max written), -1 = no library. For the compute warm-up (rt-vk-backend compute_warm.rs)	open		intake	vka_shader_lib_stage_keys
+-	note	the keys of the library's entries of one stage (DMSH_VK_STAGE_*), at most max of them in out, in key order: how many the library has (more than max: only max written), -1 = no library. For the compute warm-up (vka_pso.c cw_main)	obsolete	comment reworded; tracked open by the current row	intake	vka_shader_lib_stage_keys
 509	PEANUTS	PEANUTS begin: a program's shaders only when they were resolved before, loading, making and logging nothing (the render graph's comparison reads a submission's programs before the replay draws them). Takes g_mu alone, holds it only for the copy and calls nothing that locks or logs while holding it. 0: not resolved yet (memory that holds no program is never)	open			vka_prog_shaders_peek
 -	#164	PEANUTS (PR #164)	obsolete	upstream #3464 removed bare marker comment		vka_shader_module
 -	note	fmask / h4mask / h2mask (vka_spv_img_floatize)	obsolete	Call-site label; the masks are named in PnModuleRecipe.	intake	vka_shader_img_module

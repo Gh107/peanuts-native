@@ -3,7 +3,7 @@
 //! What the next start makes ahead of the game: the pipelines its runs made ([`list`]), first of all those they used
 //! ([`used`], Smoother next start, a switch per game).
 //!
-//! The replay says what it made and what it used; its prewarm threads take the records in the order [`pn_prewarm_plan`]
+//! The replay says what it made and what it used; its prewarm threads take the records in the order [`plan`]
 //! gives them. With learning off no file of [`used`] is read or written.
 
 /// cbindgen:ignore
@@ -18,12 +18,12 @@ use crate::cache_files::write_whole;
 use crate::learned::{PnLearnedPipeline, other_driver};
 use crate::module::host::Few;
 use crate::module::maker;
-use crate::pso_cache::{PnPrewarmOrder, pn_pso_prewarm_order};
+use crate::pso_cache::{PrewarmOrder, pn_pso_prewarm_order};
 use crate::tf::PnTfLayout;
 use hashes::Hashes;
 use list::{List, Loaded};
 use record::*;
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::{CStr, c_char};
 use std::panic::catch_unwind;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::*};
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -50,38 +50,24 @@ pub struct PnPrewarmHost {
 }
 
 /// What there is to make ahead: the list's records, those the runs before used, and their capture pipelines.
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
-pub struct PnPrewarmKnown {
+pub struct Known {
     pub records: u32,
     pub used: u32,
     pub captures: u32,
 }
 
 /// A record of the list for the thread that makes it.
-#[repr(C)]
 #[derive(Clone, Copy)]
-pub struct PnPrewarmRecord {
+pub struct Listed {
     /// `PN_PREWARM_*`, and whether it can be made at all.
     pub kind: u8,
     pub usable: bool,
-    pub len: u32,
     pub shaders: [u64; 5],
     /// What [`used`] is told at the pipeline's first use, 0 with learning off.
     pub hash: u64,
-    /// `len` bytes of the key, or a compute pipeline's masks.
-    pub key: *const u8,
-}
-
-/// A capture pipeline the runs before made: its shaders, whole key and capture layout.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct PnPrewarmCapture {
-    pub shaders: [u64; 5],
-    pub hash: u64,
-    /// A `vka_gkey`.
-    pub key: *const c_void,
-    pub layout: *const PnTfLayout,
+    /// The key's bytes, or a compute pipeline's masks.
+    pub key: &'static [u8],
 }
 
 struct Files {
@@ -145,7 +131,7 @@ fn red(line: String) {
     }
 }
 
-fn learning() -> bool {
+pub fn learning() -> bool {
     LEARNING.load(Relaxed) > 0
 }
 
@@ -440,9 +426,9 @@ impl Prewarm {
         }
     }
 
-    fn plan(&self, most: u32, only: bool) -> PnPrewarmOrder {
+    fn plan(&self, most: u32, only: bool) -> PrewarmOrder {
         let Some(loaded) = self.loaded.get() else {
-            return PnPrewarmOrder::default();
+            return PrewarmOrder::default();
         };
         let learning = learning();
         // (with learning on every record is ordered first, and the order is cut)
@@ -484,7 +470,7 @@ impl Prewarm {
         Some((at, r, key))
     }
 
-    /// See [`pn_prewarm_watch`].
+    /// See [`watch`].
     fn watch(&self, ahead: bool, set: bool, most: u32, made: u32) -> [i32; 5] {
         if !self.ready.load(Acquire) {
             return [-1, 0, 0, 0, 0];
@@ -596,22 +582,19 @@ pub unsafe extern "C" fn pn_prewarm_open(host: *const PnPrewarmHost) {
     });
 }
 
-/// The list is read and its prewarm planned: [`pn_prewarm_watch`] has numbers from now.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_prewarm_ready() {
+/// The list is read and its prewarm planned: [`watch`] has numbers from now.
+pub fn ready() {
     STATE.ready.store(true, Release);
 }
 
-/// Whether [`pn_prewarm_ready`] was called. Until then no switch may be read for [`pn_prewarm_watch`]: the configuration
-/// may not be there yet, and the first value [`pn_prewarm_learning`] is given holds for the run.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_prewarm_is_ready() -> bool {
+/// Whether [`ready`] was called. Until then no switch may be read for [`watch`]: the configuration may not be there yet,
+/// and the first value [`pn_prewarm_learning`] is given holds for the run.
+pub fn is_ready() -> bool {
     STATE.ready.load(Acquire)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_prewarm_known() -> PnPrewarmKnown {
-    PnPrewarmKnown {
+pub fn known() -> Known {
+    Known {
         records: STATE.loaded.get().map_or(0, |l| l.count),
         used: lock(&STATE.used).before.len() as u32,
         captures: STATE.captures().len() as u32,
@@ -620,61 +603,33 @@ pub extern "C" fn pn_prewarm_known() -> PnPrewarmKnown {
 
 /// Orders the records to make ahead, at most `most`: mesh pipelines first, and in each part those the runs before used,
 /// the last run's first. `only`: no others. Once.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_prewarm_plan(most: u32, only: bool) -> PnPrewarmOrder {
-    catch_unwind(|| STATE.plan(most, only)).unwrap_or_default()
+pub fn plan(most: u32, only: bool) -> PrewarmOrder {
+    STATE.plan(most, only)
 }
 
 /// The record at place `i` of the plan.
-///
-/// # Safety
-/// `out` is writable. What it points to lives as long as the process.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_prewarm_record(i: u32, out: *mut PnPrewarmRecord) -> bool {
-    let Some((_, r, key)) = STATE.record(i) else {
-        return false;
-    };
+pub fn record(i: u32) -> Option<Listed> {
+    let (_, r, key) = STATE.record(i)?;
     let usable = r.usable(key);
-    let record = PnPrewarmRecord {
+    Some(Listed {
         kind: r.kind,
         usable,
-        len: r.len,
         shaders: r.shaders,
         hash: if usable && learning() { r.hash(key) } else { 0 },
-        key: key.as_ptr(),
-    };
-    // SAFETY: per contract.
-    unsafe { *out = record };
-    true
+        key,
+    })
 }
 
 /// The record at place `i` cannot be made any more: dropped at the next save.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_prewarm_broken(i: u32) {
+pub fn broken(i: u32) {
     if let Some((at, ..)) = STATE.record(i) {
         lock(&STATE.list).drop_at(at);
     }
 }
 
 /// Capture pipeline `i` of the runs before.
-///
-/// # Safety
-/// `out` is writable. What it points to lives as long as the process.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_prewarm_capture(i: u32, out: *mut PnPrewarmCapture) -> bool {
-    let Some(c) = STATE.captures().get(i as usize) else {
-        return false;
-    };
-    // SAFETY: per contract.
-    unsafe {
-        *out = PnPrewarmCapture {
-            shaders: c.record.shaders,
-            hash: c.hash,
-            key: std::ptr::from_ref(&c.key).cast(),
-            layout: &c.layout,
-        }
-    };
-    true
+pub fn capture(i: u32) -> Option<&'static Capture> {
+    STATE.captures().get(i as usize)
 }
 
 /// A pipeline made while the game ran: into the list unless it is there. `capture`: it is one of its vertex shader's
@@ -758,27 +713,15 @@ pub fn explain(
 
 /// The numbers of the Peanuts tab (dev.peanuts.shaders.HostWatch):
 ///
-/// - `out[0]` 1 this run keeps a list, 0 it keeps none, -1 it is not read yet;
-/// - `out[1]` the pipelines made while the game ran, which the next start makes first; with learning off those new to the
+/// - `[0]` 1 this run keeps a list, 0 it keeps none, -1 it is not read yet;
+/// - `[1]` the pipelines made while the game ran, which the next start makes first; with learning off those new to the
 ///   list;
-/// - `out[2]` what the next start makes ahead on this driver, at most `most`; `ahead`: it makes the list (else, unless
+/// - `[2]` what the next start makes ahead on this driver, at most `most`; `ahead`: it makes the list (else, unless
 ///   that was `set`, what the runs used);
-/// - `out[3]` the list's records, every driver's;
-/// - `out[4]` those of the runs before this start made ahead: `made`.
-///
-/// # Safety
-/// `out` has room for five.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_prewarm_watch(
-    ahead: bool,
-    set: bool,
-    most: u32,
-    made: u32,
-    out: *mut i32,
-) {
-    let all = catch_unwind(|| STATE.watch(ahead, set, most, made)).unwrap_or_default();
-    // SAFETY: per contract.
-    unsafe { *out.cast::<[i32; 5]>() = all };
+/// - `[3]` the list's records, every driver's;
+/// - `[4]` those of the runs before this start made ahead: `made`.
+pub fn watch(ahead: bool, set: bool, most: u32, made: u32) -> [i32; 5] {
+    STATE.watch(ahead, set, most, made)
 }
 
 /// The depth mode a list's graphics pipelines were made in, by majority: 1 near is 0, 0 near is -w, -1 it says nothing.

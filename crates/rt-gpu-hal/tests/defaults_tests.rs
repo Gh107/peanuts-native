@@ -52,7 +52,7 @@ fn today(
         push_desc_profile_off: old,               // rt-vk-backend pipeline/layouts.rs
         depth_only_blend: old,                    // rt-vk-backend pipeline/describe.rs
         pso_single_slot: t || m || q,             // rt-vk-backend pipeline/gate.rs (Turnip + MaliStock + QualcommStock)
-        cs_warm: t,                               // vka_pso.c cw_start
+        cs_warm: t,                               // rt-vk-backend compute_warm.rs
         terrain_normal_centroid: t, // vka_pso.c (PR #164)
         dyn_filter: !old && !m,                   // vka_draw.c (off on MaliStock)
         push_delta: t || q,                       // vka_draw.c push_same

@@ -28,7 +28,7 @@ static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 typedef struct { uint64_t key; int st; vka_tf_layout L; } lay_ent;
 static lay_ent *g_lay; static int g_nlay, g_clay;
 // The variants made, by base shader (v NULL: refused, logged); the replay thread makes them, a module-making thread reads L by v's key (vka_tf_words). Smoother next
-// start (learning on, vka_pso.c sw_tf_*) also makes one ahead on a prewarm thread with the layout an earlier run noted (learned: vka_tf_learned); its first use by a draw
+// start (learning on, rt-vk-backend prewarm.rs) also makes one ahead on a prewarm thread with the layout an earlier run noted (learned: vka_tf_learned); its first use by a draw
 // checks that this run's program noted the same layout (checked), else it is dead and the draw makes its own as before. Appended under g_mu, g_nvar published last
 enum { NVAR = 256 };
 static struct { vka_shader *s, *v; vka_tf_layout L; uint8_t learned, checked, dead; } g_var[NVAR]; static _Atomic int g_nvar;
@@ -140,7 +140,7 @@ uint32_t *vka_tf_words(uint64_t key, const uint32_t *w, size_t nw, size_t *on) {
     if (!o) VRED("transform feedback: module of vertex shader %016llx not made to capture: %s", (unsigned long long)(key ^ VKA_TF_KEY_XOR), err);   // (it was, when the variant was made)
     return o;
 }
-// Smoother next start (vka_pso.c sw_tf_*): whether v is a capture variant, the layout it was made with (rt-vk-backend pipeline/table.rs: what the next start needs to make it ahead), and a
+// Smoother next start (rt-vk-backend prewarm.rs): whether v is a capture variant, the layout it was made with (rt-vk-backend pipeline/table.rs: what the next start needs to make it ahead), and a
 // variant made ahead on a prewarm thread with the layout an earlier run noted, the same checks as a draw's (NULL: refused, the reason logged for the first few)
 int vka_tf_is_variant(const vka_shader *v) { return v && v->e && v->key == (v->e->key ^ VKA_TF_KEY_XOR); }
 int vka_tf_layout_of(const vka_shader *v, vka_tf_layout *L) {

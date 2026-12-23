@@ -84,8 +84,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_mapbudget
 # the preparing step guard (vka_psoguard.h)
 	$(B)/t_android_psoguard
-# detached prewarm pause barrier during pp_prepare (vka_pwquiesce.h)
-	$(B)/t_android_pwquiesce
 # the pixel-input cover pairs (vka_ppcover.h)
 	$(B)/t_android_ppcover
 	$(B)/t_android_auto
@@ -214,8 +212,6 @@ no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD)) fs-directory audio-device res
 	$(B)/t_android_mapbudget
 # PEANUTS: the preparing step guard (vka_psoguard.h)
 	$(B)/t_android_psoguard
-# PEANUTS: detached prewarm pause barrier during pp_prepare (vka_pwquiesce.h)
-	$(B)/t_android_pwquiesce
 # PEANUTS: the pixel-input cover pairs (vka_ppcover.h)
 	$(B)/t_android_ppcover
 	$(B)/t_android_auto
@@ -632,10 +628,6 @@ $(B)/t_android_mapbudget: t_android_mapbudget.c ../../include/pn_memory.h $(RT_L
 # The preparing step's MemAvailable floor (rt-pso/src/pso_gate.rs; vka_pso.c pp_prepare); the programs a killed run ended in: crates/rt-pso prep_guard.rs
 $(B)/t_android_psoguard: t_android_psoguard.c ../../include/pn_pso.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_psoguard.c $(call RT_LINK,pso)
-# detached prewarm pause barrier during pp_prepare (vka_pwquiesce.h; vka_pso.c pw_main, pp_prepare)
-$(B)/t_android_pwquiesce: t_android_pwquiesce.c $(VKA)/vka_pwquiesce.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_pwquiesce.c -lpthread
-run: $(B)/t_android_pwquiesce
 # the pixel-input cover pairs (crates/rt-pso/src/ppcover.rs)
 # The preparing step's pairs without the pixel-input cover pairs (rt-pso/src/ppcover.rs; vka_pso.c pcl_open)
 $(B)/t_android_ppcover: t_android_ppcover.c ../../include/pn_pso.h $(RT_LIB) | $(B)

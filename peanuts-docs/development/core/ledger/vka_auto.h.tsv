@@ -9,7 +9,8 @@ line	ref	note	disposition	proof	phase	function
 46	PEANUTS	vka_dev.c desc_lock_install (PEANUTS)	open			vka_auto_rules
 53	PEANUTS	rt-pso module/chain.rs quad shuffles (PEANUTS)	open			vka_auto_rules
 -	PEANUTS	vka_shader.c quad shuffles (PEANUTS)	obsolete	comment reworded; tracked open by the current row		vka_auto_rules
-54	PEANUTS	vka_pso.c cw_start (PEANUTS)	open			vka_auto_rules
+54	PEANUTS	rt-vk-backend compute_warm.rs (PEANUTS)	open			vka_auto_rules
+-	PEANUTS	vka_pso.c cw_start (PEANUTS)	obsolete	comment reworded; tracked open by the current row		vka_auto_rules
 55	#503	vka_draw.c partial pushes (PEANUTS: #503); Qualcomm too	test	HAL field push_delta: crates/rt-gpu-hal/tests/defaults_tests.rs every_backend_equals_the_call_sites_it_replaces		vka_auto_rules
 58	PEANUTS	vka_shader.c, vka_imgdecl.h (PEANUTS)	open			vka_auto_rules
 59	PEANUTS	vka_dev.c, rt-vk-backend vin_format.rs (PEANUTS)	open			vka_auto_rules

@@ -3,6 +3,7 @@
 // What vka_pso.c uses of the replay beyond rt-pso/tests/c_shader/stubs.c (generate.py): a driver that notes every layout and pipeline with all
 // it is made from, refuses some, and keeps what it made in its pipeline caches.
 #include "vka_tf.h"
+#include "vka_memu.h"
 #include <dlfcn.h>
 #include <sched.h>
 #include <semaphore.h>
@@ -23,10 +24,23 @@ int vka_fp_guest(void) { return guest_fp; }
 uint64_t vka_fp_host(const char *who) { (void)who; return 0; }
 vka_backend_class_t vka_hal_backend(void) { return 0; }
 uint8_t vka_hal_live_thermal(void) { return 0; }
-uint32_t vka_hal_mem_avail_mb(void) { return 8192; }
+static uint32_t avail_mb = 8192, total_mb = 16384;
+uint32_t vka_hal_mem_avail_mb(void) { return avail_mb; }
+uint64_t stub_total_mb(void) { return total_mb; }
 int vka_hal_bcn_astc(void) { return 0; }
 int vka_is_ndve_key(uint64_t key) { return key % 53 == 0; }
-int vka_memu_vs_feeds(vka_shader *vs, vka_shader *fs) { (void)vs; (void)fs; return 1; }
+int vka_memu_vs_feeds(vka_shader *vs, vka_shader *fs) { return !fs || (vs->key ^ fs->key) % 3 != 0; }
+vka_shader *vka_memu_by_key(uint64_t key) {   // a mesh shader's vertex form: the shader itself, as far as a pipeline goes
+    static vka_shader *forms[64];
+    vka_shader *s = vka_shader_memu_key(key) ? vka_shader_by_key(key ^ VKA_MEMU_KEY_VS) : NULL;
+    if (!s || !s->e || s->e->stage != DMSH_VK_STAGE_MS) return NULL;
+    for (int i = 0; i < 64; i++) {
+        if (forms[i] && forms[i]->key != key) continue;
+        if (!forms[i]) { forms[i] = malloc(sizeof *s); *forms[i] = *s; forms[i]->key = key; forms[i]->memu = 2; }
+        return forms[i];
+    }
+    return NULL;
+}
 int plat_maps_count(int *max) { *max = 65530; return 1000; }
 const unsigned char *dm_vk_prewarm_seed;   // (no seed)
 size_t dm_vk_prewarm_seed_len;
@@ -48,10 +62,10 @@ VkRenderPass vka_rp_compat(const VkFormat *cf, uint32_t n, VkFormat df, VkFormat
 }
 
 // The threads of vka_pso.c and of Rust are real ones of which one runs at a time: a new one is kept until the main thread waits or sleeps, then they run one after another,
-// each until it waits for work; one that sleeps lets the others run meanwhile. The thread that saves the pipeline cache is not among them: it only waits for work, which
+// each until it waits for work; one that sleeps lets the others run meanwhile, or with `yields` the main thread too (it may be what it waits for). The thread that saves the pipeline cache is not among them: it only waits for work, which
 // nothing here gives it. With `unbound` all of them run at once. With `timed` it does not start (a save is made where it is asked for), and time passes in the driver's compiler alone, for the C and for Rust
-static struct { void *(*f)(void *); void *p; sem_t go, back; int active, over; } threads[16];
-static int nthreads, saver;
+static struct { void *(*f)(void *); void *p; sem_t go, back; int active, over; pthread_t id; } threads[16];
+static int nthreads, saver, yields;
 static __thread int me = -1;   // which of them this is, -1: the main thread, -2: the saving thread
 #define OWN(f) ((__typeof__(&f))dlsym(RTLD_NEXT, #f))
 int clock_gettime(clockid_t id, struct timespec *t) {
@@ -85,7 +99,9 @@ int pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*f)(void *), vo
     int i = nthreads++;
     threads[i].f = f; threads[i].p = p;
     sem_init(&threads[i].go, 0, 0); sem_init(&threads[i].back, 0, 0);
-    return OWN(pthread_create)(t, a, in_turn, (void *)(intptr_t)i);
+    int r = OWN(pthread_create)(t, a, in_turn, (void *)(intptr_t)i);
+    threads[i].id = *t;
+    return r;
 }
 static int run_threads(void) {
     if (unbound) { sched_yield(); return 0; }
@@ -102,6 +118,15 @@ static void turn_over(void) {   // this thread has nothing to do
     if (me < 0) { run_threads(); return; }
     sem_post(&threads[me].back);
     sem_wait(&threads[me].go);
+}
+static int slept(void) {
+    if (yields) turn_over(); else run_threads();
+    return 0;
+}
+static int joined(pthread_t t) {
+    if (!yields) return run_threads();
+    for (int i = 0; i < nthreads; i++) while (pthread_equal(threads[i].id, t) && !threads[i].over) run_threads();
+    return 0;
 }
 static int later(pthread_t *t, void *(*f)(void *), void *p, const char *name) {   // (the old saving thread: never run)
     if (!strcmp(name, "saver_main")) { *t = 0; return timed ? EAGAIN : 0; }
@@ -128,8 +153,8 @@ long syscall(long number, ...) {   // Rust's locks and waits: a wait ends after 
     }
     return OWN(syscall)(number, a[0], a[1], a[2], a[3], a[4], a[5]);
 }
-int nanosleep(const struct timespec *t, struct timespec *left) { return unbound ? OWN(nanosleep)(t, left) : run_threads(); }
-int clock_nanosleep(clockid_t id, int flags, const struct timespec *t, struct timespec *left) { return unbound ? OWN(clock_nanosleep)(id, flags, t, left) : run_threads(); }
+int nanosleep(const struct timespec *t, struct timespec *left) { return unbound ? OWN(nanosleep)(t, left) : slept(); }
+int clock_nanosleep(clockid_t id, int flags, const struct timespec *t, struct timespec *left) { return unbound ? OWN(clock_nanosleep)(id, flags, t, left) : slept(); }
 static void VKAPI_CALL device_properties(VkPhysicalDevice d, VkPhysicalDeviceProperties2 *p) {
     (void)d;
     p->properties = V.props;

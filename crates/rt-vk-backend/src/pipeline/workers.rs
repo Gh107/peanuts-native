@@ -101,26 +101,31 @@ impl Drop for Counted {
 }
 
 /// A slot of the gate, given back when dropped.
-struct Pass(c_int);
+pub struct Pass {
+    token: c_int,
+    /// How long another build of the shader held it back.
+    pub held_ns: u64,
+}
 
 impl Pass {
     /// `frame`: a draw waits for what is made. `key`: its shader, `long`: known to compile long.
-    fn wait(frame: bool, long: bool, key: u64) -> Self {
+    pub fn wait(frame: bool, long: bool, key: u64) -> Self {
         // SAFETY: nothing to give up for.
-        let pass = Self(unsafe { pn_vkb_gate_enter(frame, long, null()) });
-        pn_vkb_gate_hold(pass.0, key);
+        let token = unsafe { pn_vkb_gate_enter(frame, long, null()) };
+        let mut pass = Self { token, held_ns: 0 };
+        pass.held_ns = pn_vkb_gate_hold(token, key);
         pass
     }
 }
 
 impl Drop for Pass {
     fn drop(&mut self) {
-        pn_vkb_gate_leave(self.0);
+        pn_vkb_gate_leave(self.token);
     }
 }
 
 /// `work` of a thread that goes on whatever becomes of it.
-fn one(work: impl FnOnce()) {
+pub fn one(work: impl FnOnce()) {
     _ = catch_unwind(AssertUnwindSafe(work));
 }
 
@@ -494,16 +499,6 @@ pub extern "C" fn pn_vkb_twins() -> u64 {
     TWINS_WAITING.load(SeqCst)
 }
 
-/// What a compile of this shader is predicted to cost.
-///
-/// # Safety
-/// `shader` is one that lives as long as the process.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_shader_cost(shader: *const PnVkbPipelineShader) -> u64 {
-    // SAFETY: per contract.
-    unsafe { (*shader).cost() }
-}
-
 /// Writes `line` into `n` bytes at `out`, cut and terminated.
 ///
 /// # Safety
@@ -616,7 +611,8 @@ mod tests {
         let work: [fn(Job<Wanted>); 4] = [
             |_| panic!("before the gate"),
             |_| {
-                let _pass = Pass(gate::tests::taken());
+                let token = gate::tests::taken();
+                let _pass = Pass { token, held_ns: 0 };
                 let _active = Active;
                 panic!("in the driver");
             },

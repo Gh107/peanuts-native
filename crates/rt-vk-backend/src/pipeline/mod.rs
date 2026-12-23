@@ -4,6 +4,7 @@
 
 pub mod cache;
 pub mod compile;
+pub mod compute_warm;
 pub mod describe;
 pub mod driver;
 pub mod gate;
@@ -11,6 +12,8 @@ pub mod layouts;
 pub mod make;
 pub mod modules;
 pub mod parts;
+pub mod prewarm;
+pub mod startup;
 pub mod table;
 pub mod threads;
 pub mod vk;

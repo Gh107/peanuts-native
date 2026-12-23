@@ -100,16 +100,6 @@ pub fn cs_lane_wait_us(mem_mb: u32, avail_mb: u64, active_workers: u32, waited_m
     if waited_ms < cap_ms { 100_000 } else { 0 }
 }
 
-/// C ABI of [`prewarm_cap_for_ram`].
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_prewarm_cap_for_ram(
-    configured: u32,
-    explicit: bool,
-    total_ram_mb: u64,
-) -> u32 {
-    prewarm_cap_for_ram(configured, explicit, total_ram_mb)
-}
-
 /// C ABI of [`prewarm_prefetch_mode_for_ram`].
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_pso_prewarm_prefetch_mode_for_ram(
@@ -120,20 +110,9 @@ pub extern "C" fn pn_pso_prewarm_prefetch_mode_for_ram(
     prewarm_prefetch_mode_for_ram(configured, explicit, total_ram_mb)
 }
 
-/// C ABI of [`prewarm_should_stop`].
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_prewarm_should_stop(
-    avail_mb: u64,
-    total_ram_mb: u64,
-    min_avail_mb: u64,
-) -> bool {
-    prewarm_should_stop(avail_mb, total_ram_mb, min_avail_mb)
-}
-
 /// Each worker range starts with the pipelines used in previous runs, the last run's first.
-#[repr(C)]
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PnPrewarmOrder {
+pub struct PrewarmOrder {
     pub count: u32,
     pub mesh: u32,
     /// The learned records at the start of the mesh range and of the other one.
@@ -144,7 +123,7 @@ pub struct PnPrewarmOrder {
     pub last_other: u32,
 }
 
-impl PnPrewarmOrder {
+impl PrewarmOrder {
     /// Whether position `i` is among the first `mesh` or `other` records of its range.
     fn leads(&self, i: u32, mesh: u32, other: u32) -> bool {
         if i < self.mesh {
@@ -152,6 +131,23 @@ impl PnPrewarmOrder {
         } else {
             i - self.mesh < other
         }
+    }
+
+    /// Whether the record at position `i` is one an earlier run used.
+    pub fn learned(&self, i: u32) -> bool {
+        self.leads(i, self.hot_mesh, self.hot_other)
+    }
+
+    /// Whether the learned record at position `i` is left out to spare memory: the last run did not
+    /// use it, so the game may never ask for it, and less than [`PN_PSO_PREWARM_OLDER_SPARE_MB`] over
+    /// the floor is available. What the last run used is made again by the game anyway, only later.
+    /// An `avail_mb` or `min_avail_mb` of 0 (not known, no floor) spares nothing.
+    pub fn spares(&self, i: u32, avail_mb: u64, min_avail_mb: u64) -> bool {
+        self.learned(i)
+            && !self.leads(i, self.last_mesh, self.last_other)
+            && avail_mb != 0
+            && min_avail_mb != 0
+            && avail_mb < min_avail_mb.saturating_add(PN_PSO_PREWARM_OLDER_SPARE_MB)
     }
 }
 
@@ -164,14 +160,14 @@ fn order_prewarm(
     mesh: u32,
     limit: u32,
     only: bool,
-) -> Option<PnPrewarmOrder> {
+) -> Option<PrewarmOrder> {
     let split = (mesh as usize).min(offsets.len());
     let mut at = Vec::new();
     at.try_reserve_exact(offsets.len()).ok()?;
     at.extend((0..offsets.len()).filter(|&i| !only || runs[i] != 0));
     at.sort_unstable_by_key(|&i| (i >= split, runs[i].wrapping_sub(1), i));
     at.truncate(limit as usize);
-    let mut plan = PnPrewarmOrder {
+    let mut plan = PrewarmOrder {
         count: at.len() as u32,
         ..Default::default()
     };
@@ -204,7 +200,7 @@ pub unsafe fn pn_pso_prewarm_order(
     only: bool,
     learned: *const PnLearnedPipeline,
     learned_n: usize,
-) -> PnPrewarmOrder {
+) -> PrewarmOrder {
     let count = n.min(limit);
     if count != 0 && !hashes.is_null() && !learned.is_null() && learned_n != 0 {
         // SAFETY: the arrays have n and learned_n elements, both nonzero, and do not overlap.
@@ -223,37 +219,13 @@ pub unsafe fn pn_pso_prewarm_order(
     }
     // Never start cold pipelines on a driver that only allows learned ones.
     if only {
-        return PnPrewarmOrder::default();
+        return PrewarmOrder::default();
     }
-    PnPrewarmOrder {
+    PrewarmOrder {
         count,
         mesh: mesh.min(count),
         ..Default::default()
     }
-}
-
-/// Whether the record at position `i` of `order` is one an earlier run used.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_prewarm_learned(order: PnPrewarmOrder, i: u32) -> bool {
-    order.leads(i, order.hot_mesh, order.hot_other)
-}
-
-/// Whether the learned record at position `i` is left out to spare memory: the last run did not
-/// use it, so the game may never ask for it, and less than [`PN_PSO_PREWARM_OLDER_SPARE_MB`] over
-/// the floor is available. What the last run used is made again by the game anyway, only later.
-/// An `avail_mb` or `min_avail_mb` of 0 (not known, no floor) spares nothing.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_prewarm_spares(
-    order: PnPrewarmOrder,
-    i: u32,
-    avail_mb: u64,
-    min_avail_mb: u64,
-) -> bool {
-    pn_pso_prewarm_learned(order, i)
-        && !order.leads(i, order.last_mesh, order.last_other)
-        && avail_mb != 0
-        && min_avail_mb != 0
-        && avail_mb < min_avail_mb.saturating_add(PN_PSO_PREWARM_OLDER_SPARE_MB)
 }
 
 #[cfg(test)]
@@ -261,7 +233,7 @@ mod tests {
     use super::*;
 
     /// The order as positions in the list, through the C entry point.
-    fn order(runs: &[u8], mesh: u32, limit: u32, only: bool) -> (Vec<usize>, PnPrewarmOrder) {
+    fn order(runs: &[u8], mesh: u32, limit: u32, only: bool) -> (Vec<usize>, PrewarmOrder) {
         let hashes: Vec<u64> = (0..runs.len() as u64).map(|i| (i + 1) << 8).collect();
         // Every hash is stored with bit 0 set; the last entry names no record of the list.
         let mut learned: Vec<_> = hashes
@@ -320,12 +292,12 @@ mod tests {
                             );
                             for (j, &i) in kept.iter().enumerate() {
                                 let j = j as u32;
-                                assert_eq!(pn_pso_prewarm_learned(plan, j), runs[i] != 0);
-                                assert_eq!(pn_pso_prewarm_spares(plan, j, 1, 1), runs[i] > 1);
+                                assert_eq!(plan.learned(j), runs[i] != 0);
+                                assert_eq!(plan.spares(j, 1, 1), runs[i] > 1);
                             }
                             let hot = kept.iter().filter(|&&i| runs[i] != 0).count();
                             assert_eq!((plan.hot_mesh + plan.hot_other) as usize, hot);
-                            assert!(!pn_pso_prewarm_learned(plan, u32::MAX));
+                            assert!(!plan.learned(u32::MAX));
                         }
                     }
                 }
@@ -340,14 +312,14 @@ mod tests {
         let (at, plan) = order(&hot, 3, 8, false);
         assert_eq!(at, [1, 0, 2, 3, 6, 7, 4, 5]);
         assert_eq!((plan.mesh, plan.hot_mesh, plan.hot_other), (3, 1, 3));
-        let marks: Vec<_> = (0..8).map(|i| pn_pso_prewarm_learned(plan, i)).collect();
+        let marks: Vec<_> = (0..8).map(|i| plan.learned(i)).collect();
         assert_eq!(marks, [true, false, false, true, true, true, false, false]);
         let (at, plan) = order(&hot, 3, 8, true);
         assert_eq!(at, [1, 3, 6, 7]);
         assert_eq!((plan.mesh, plan.hot_mesh, plan.hot_other), (1, 1, 3));
         // Nothing earlier runs used: a driver that does not prewarm makes nothing.
         let (at, plan) = order(&[0; 4], 0, 4, true);
-        assert_eq!((at.len(), plan), (0, PnPrewarmOrder::default()));
+        assert_eq!((at.len(), plan), (0, PrewarmOrder::default()));
         // The youngest first in each part, so memory that runs short goes to what the last run used.
         let (at, plan) = order(&[3, 1, 25, 0, 1], 0, 5, true);
         assert_eq!(at, [1, 4, 0, 2]);
@@ -360,7 +332,7 @@ mod tests {
     #[test]
     fn older_pipelines_only_with_memory_to_spare() {
         let (_, plan) = order(&[3, 1, 0, 2], 0, 4, false);
-        let spares = |i, avail| pn_pso_prewarm_spares(plan, i, avail, 2048);
+        let spares = |i, avail| plan.spares(i, avail, 2048);
         // In order: the last run's, then those of 2 and 3 runs ago, then one no run used.
         assert_eq!(
             [0, 1, 2, 3].map(|i| spares(i, 5119)),
@@ -368,7 +340,7 @@ mod tests {
         );
         assert_eq!([0, 1, 2, 3].map(|i| spares(i, 5120)), [false; 4]);
         assert!(!spares(1, 0));
-        assert!(!pn_pso_prewarm_spares(plan, 1, 100, 0));
+        assert!(!plan.spares(1, 100, 0));
     }
 
     #[test]
@@ -391,7 +363,7 @@ mod tests {
             let n = u32::from(!only);
             assert_eq!(
                 plan,
-                PnPrewarmOrder {
+                PrewarmOrder {
                     count: n,
                     mesh: n,
                     ..Default::default()
@@ -446,25 +418,25 @@ mod tests {
 
     #[test]
     fn prewarm_bounds_match_ram_tiers() {
-        assert_eq!(pn_pso_prewarm_cap_for_ram(8192, false, 4096), 4096);
-        assert_eq!(pn_pso_prewarm_cap_for_ram(8192, false, 6143), 4096);
-        assert_eq!(pn_pso_prewarm_cap_for_ram(8192, false, 6144), 8192);
-        assert_eq!(pn_pso_prewarm_cap_for_ram(8192, false, 8192), 8192);
-        assert_eq!(pn_pso_prewarm_cap_for_ram(8192, false, 12288), 8192);
-        assert_eq!(pn_pso_prewarm_cap_for_ram(8192, true, 4096), 8192);
+        assert_eq!(prewarm_cap_for_ram(8192, false, 4096), 4096);
+        assert_eq!(prewarm_cap_for_ram(8192, false, 6143), 4096);
+        assert_eq!(prewarm_cap_for_ram(8192, false, 6144), 8192);
+        assert_eq!(prewarm_cap_for_ram(8192, false, 8192), 8192);
+        assert_eq!(prewarm_cap_for_ram(8192, false, 12288), 8192);
+        assert_eq!(prewarm_cap_for_ram(8192, true, 4096), 8192);
 
         assert_eq!(pn_pso_prewarm_prefetch_mode_for_ram(1, false, 4096), 0);
         assert_eq!(pn_pso_prewarm_prefetch_mode_for_ram(1, false, 8192), 1);
         assert_eq!(pn_pso_prewarm_prefetch_mode_for_ram(1, false, 12288), 1);
         assert_eq!(pn_pso_prewarm_prefetch_mode_for_ram(1, true, 4096), 1);
 
-        assert!(!pn_pso_prewarm_should_stop(0, 8192, 2048));
-        assert!(pn_pso_prewarm_should_stop(1499, 6000, 0));
-        assert!(!pn_pso_prewarm_should_stop(1500, 6000, 0));
-        assert!(pn_pso_prewarm_should_stop(1999, 8000, 0));
-        assert!(!pn_pso_prewarm_should_stop(2000, 8000, 0));
-        assert!(pn_pso_prewarm_should_stop(1023, 12288, 1024));
-        assert!(!pn_pso_prewarm_should_stop(3072, 12288, 1024));
+        assert!(!prewarm_should_stop(0, 8192, 2048));
+        assert!(prewarm_should_stop(1499, 6000, 0));
+        assert!(!prewarm_should_stop(1500, 6000, 0));
+        assert!(prewarm_should_stop(1999, 8000, 0));
+        assert!(!prewarm_should_stop(2000, 8000, 0));
+        assert!(prewarm_should_stop(1023, 12288, 1024));
+        assert!(!prewarm_should_stop(3072, 12288, 1024));
     }
 
     #[test]

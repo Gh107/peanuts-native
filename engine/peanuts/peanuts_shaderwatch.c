@@ -1,9 +1,9 @@
 // Smoother next start (the quick menu's Peanuts tab, dev.peanuts.shaders.ShaderWatch): the host's prewarm list as the tab shows it.
 //
 // The Vulkan replay learns while a game runs: every pipeline it makes on the frame path or in the background goes into the game's prewarm list
-// (DM_TEMP/vk_pipelines.keys, crates/rt-pso/src/prewarm), and the next start makes the list ahead of the game (pw_start, the startup prewarm behind
+// (DM_TEMP/vk_pipelines.keys, crates/rt-pso/src/prewarm), and the next start makes the list ahead of the game (rt-vk-backend prewarm.rs, the startup prewarm behind
 // "Preparing shaders"). With learning on for the game (PN_SHADERWATCH=1, the tab's switch) each run also keeps the pipelines it used, and the next start makes those
-// first and before the game starts, also on a driver that does not prewarm the list (vka_pso.c sw_*). vka_pso_watch counts what this run learned and what the next
+// first and before the game starts, also on a driver that does not prewarm the list (rt-vk-backend prewarm.rs). vka_pso_watch counts what this run learned and what the next
 // start makes ahead on this driver; this file hands that to dev.peanuts.Bridge.shaderWatch for dev.peanuts.shaders.HostWatch, the backend the tab reads, and the
 // switch to vka_pso_watch_learn.
 #include <stdint.h>

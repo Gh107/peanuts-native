@@ -359,7 +359,7 @@ vka_shader *vka_shader_by_key(uint64_t key) {
     return vka_shader_make(L, key);
 }
 // the keys of the library's entries of one stage (DMSH_VK_STAGE_*), at most max of them in out, in key order: how many the library has (more than max: only
-// max written), -1 = no library. For the compute warm-up (vka_pso.c cw_main)
+// max written), -1 = no library. For the compute warm-up (rt-vk-backend compute_warm.rs)
 int vka_shader_lib_stage_keys(int stage, uint64_t *out, int max) {
     const vka_shlib *L = lib_load();
     return L ? pn_shlib_stage_keys((const uint8_t *)L->ent, L->h->entry_count, stage, out, max) : -1;

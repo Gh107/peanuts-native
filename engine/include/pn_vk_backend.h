@@ -1756,11 +1756,22 @@ typedef struct PnVkbGateHost {
      * Returns when background work may go on; `ahead`: of work done ahead of the frames.
      */
     void (*pause)(bool ahead);
-    /**
-     * Whether the start waits for the prewarm (an `_Atomic int`).
-     */
-    const int *starting;
 } PnVkbGateHost;
+
+/**
+ * What the replay knows of this start.
+ */
+typedef struct PnVkbAheadNow {
+    /**
+     * The player set `DM_VK_PREWARM`, `DM_VK_PREWARM_MAX`.
+     */
+    bool set;
+    bool most_set;
+    /**
+     * The phone's memory in MiB.
+     */
+    uint64_t total_mb;
+} PnVkbAheadNow;
 
 /**
  * The first part of the replay's `vka_shader` (`vka.h`), read in place.
@@ -1780,6 +1791,46 @@ typedef struct PnVkbPipelineShader {
      */
     int32_t claims;
 } PnVkbPipelineShader;
+
+/**
+ * What making pipelines ahead of their draws takes of the replay. Shaders live as long as the process.
+ */
+typedef struct PnVkbAheadHost {
+    void (*look)(struct PnVkbAheadNow *now);
+    /**
+     * The library's shader of a key, null: not there, or refused.
+     */
+    const struct PnVkbPipelineShader *(*shader)(uint64_t key);
+    /**
+     * A vertex shader's transform feedback variant for a layout an earlier run captured with, null: none.
+     */
+    const struct PnVkbPipelineShader *(*variant)(const struct PnVkbPipelineShader *shader,
+                                                 const PnTfLayout *layout);
+    /**
+     * The layout of `VKA_NSTAGE` shaders; false: there is none.
+     */
+    bool (*layout)(const struct PnVkbPipelineShader *const *shaders,
+                   bool compute,
+                   struct PnVkbLayout *out);
+    /**
+     * The key is a compute form's or vertex shader's of a mesh draw that goes through compute (`vka_memu.c`).
+     */
+    bool (*mesh_form)(uint64_t key);
+    /**
+     * Whether a mesh shader's vertex shader writes what this pixel shader reads; true for every other one.
+     */
+    bool (*feeds)(const struct PnVkbPipelineShader *vertex, const struct PnVkbPipelineShader *pixel);
+    /**
+     * The keys of the library's compute shaders, at most `most` of them; how many it has, -1 without one.
+     */
+    int (*compute_shaders)(uint64_t *keys, int most);
+    /**
+     * The device captures transform feedback; mesh draws go through compute; it has no vertex input dynamic state.
+     */
+    bool captures;
+    bool mesh_compute;
+    bool static_input;
+} PnVkbAheadHost;
 
 /**
  * The device, its functions and the replay's own part. What is a pointer to a pointer is the entry of the replay's
@@ -1820,6 +1871,7 @@ typedef struct PnVkbPipelineHost {
     const PnBackendDefaults *(*defaults)(void);
     uint64_t (*now)(void);
     struct PnVkbGateHost gate;
+    struct PnVkbAheadHost ahead;
     /**
      * `MemAvailable` in MiB.
      */
@@ -3239,11 +3291,6 @@ int pn_vkb_build_begin(const char *what,
 void pn_vkb_build_end(int token);
 
 /**
- * Reads the shaders earlier runs found long on this driver, once there is a cache file.
- */
-void pn_vkb_long_load(void);
-
-/**
  * Names the pipelines being made in the watchdog's dump (`crash.c`).
  */
 void pn_vkb_builds_dump(void);
@@ -3415,6 +3462,75 @@ size_t pn_vkb_modules_drop(const void *const *kept,
                            size_t n);
 
 /**
+ * Begins to make ahead what earlier runs made, once the caches are open and the list is read. `cold`: there is no pipeline
+ * cache yet, and there will be one.
+ */
+void pn_vkb_ahead_start(bool cold);
+
+/**
+ * The game's start will wait for what is made ahead, once the caches open. `seeded`: the profile has a list of its own.
+ */
+void pn_vkb_ahead_awaited(bool seeded);
+
+/**
+ * Waits for what the game's start waits for; the rest of the list goes on in the background. How many records were done,
+ * -1: there was nothing to wait for.
+ */
+int64_t pn_vkb_ahead_wait(void);
+
+/**
+ * Whether the threads that make the list are not done.
+ */
+bool pn_vkb_ahead_running(void);
+
+/**
+ * The numbers of the quick menu's Peanuts tab ([`prewarm::watch`]). Before the list is read no switch is: the quick menu
+ * may ask while the game still loads.
+ *
+ * # Safety
+ * `out` has room for five.
+ */
+void pn_vkb_ahead_watch(int *out);
+
+/**
+ * The game's start begins (`on`), or all it waits for is done.
+ */
+void pn_vkb_start_preparing(bool on);
+
+/**
+ * The start waits for `total` steps from now, none of them done.
+ */
+void pn_vkb_start_count(uint32_t total);
+
+/**
+ * One of them is done.
+ */
+void pn_vkb_start_step(void);
+
+/**
+ * For the launcher: how many the start waits for in the upper half and those done in the lower one; 0: nothing (any more),
+ * -1: not decided yet.
+ */
+int64_t pn_vkb_start_progress(void);
+
+/**
+ * The player starts the game anyway: what is made ahead of the start stops where it is.
+ */
+void pn_vkb_start_skip(void);
+
+bool pn_vkb_start_skipped(void);
+
+/**
+ * Holds the builds of the list's threads back between two of them, or lets them go on.
+ */
+void pn_vkb_ahead_hold(bool on);
+
+/**
+ * Waits until those threads build nothing; false: the player starts the game anyway and one still does.
+ */
+bool pn_vkb_ahead_quiet(void);
+
+/**
  * The pipeline of a draw with these `VKA_NSTAGE` shaders, that layout and `vka_gkey`; 0: its draw is skipped
  * ([`pn_vkb_pending`] says why). The frame path's thread only; for a pipeline already made it takes no lock and allocates
  * nothing.
@@ -3462,29 +3578,6 @@ uint64_t pn_vkb_dispatch_pipeline(const struct PnVkbPipelineShader *cs,
                                   bool frame);
 
 /**
- * Makes a draw's pipeline ahead of it, from the prewarm's record of hash `record`; false: it is there, or another thread
- * makes it.
- *
- * # Safety
- * As [`pn_vkb_draw_pipeline`].
- */
-bool pn_vkb_draw_ahead(const struct PnVkbPipelineShader *const *sh,
-                       const struct PnVkbLayout *layout,
-                       const void *key,
-                       uint64_t record);
-
-/**
- * The same for a dispatch's.
- *
- * # Safety
- * As [`pn_vkb_dispatch_pipeline`].
- */
-bool pn_vkb_dispatch_ahead(const struct PnVkbPipelineShader *cs,
-                           const struct PnVkbLayout *layout,
-                           const uint64_t *retyped,
-                           uint64_t record);
-
-/**
  * Pipelines draws and dispatches are skipped for now.
  */
 int pn_vkb_missing(void);
@@ -3493,14 +3586,6 @@ int pn_vkb_missing(void);
  * Linked pipelines whose optimized twin is still to be made.
  */
 uint64_t pn_vkb_twins(void);
-
-/**
- * What a compile of this shader is predicted to cost.
- *
- * # Safety
- * `shader` is one that lives as long as the process.
- */
-uint64_t pn_vkb_shader_cost(const struct PnVkbPipelineShader *shader);
 
 /**
  * The parts, links and twins as text.

@@ -32,7 +32,8 @@ static void *g_pcl = (void *)(uintptr_t)1;
 static _Atomic int g_prefetch_mode = 1;
 static _Atomic int g_as_depth = 0;
 static _Atomic uint64_t g_opt_waiting = 0;
-static _Atomic int g_pw_running = 0;
+static _Atomic int prewarm_runs = 0;
+static bool pn_vkb_ahead_running(void) { return atomic_load(&prewarm_runs) > 0; }
 static _Atomic int g_pcl_due = 0;
 static _Atomic int g_pcl_ig = 0;   // the in-game delta cache (pcl_fold) and the reclaim's busy flag (pcl_maybe_reclaim)
 static void *g_pcl_dt = NULL;
@@ -147,8 +148,8 @@ int main(void) {
     assert(pf_pace_us(10000000ull, 65) == 40000);
     assert(pf_pace_us(50000000ull, 100) == 150000);
 
-    /* 2. SeverusQT #2: two bursts while g_pw_running == 1 both drain into g_learn immediately */
-    atomic_store(&g_pw_running, 1);
+    /* 2. SeverusQT #2: two bursts while the prewarm runs both drain into g_learn immediately */
+    atomic_store(&prewarm_runs, 1);
     atomic_store(&g_prefetch_mode, 1);
     for (uint64_t i = 1; i <= 3; i++) { lrec r = make_rec(i); pf_push(&r, 1); }
     assert(wait_eq_size(NULL, 3, 1000));
@@ -158,7 +159,7 @@ int main(void) {
     assert(wait_eq_size(NULL, 6, 1000));
     assert(atomic_load(&g_prog_parts_calls) == 0);
 
-    atomic_store(&g_pw_running, 0);
+    atomic_store(&prewarm_runs, 0);
     assert(wait_eq_u32(&g_learn_done, 6, 2000));
     assert(atomic_load(&g_prog_parts_calls) == 6);
     assert(atomic_load(&g_pcl_due) == 1);

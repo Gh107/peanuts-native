@@ -19,6 +19,7 @@ JVM_TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/shaders/HostCountsJvmTest.ja
 PSO = REPO / 'engine/gfx/vk_android/vka_pso.c'
 JNI = REPO / 'engine/peanuts/peanuts_shaderwatch.c'
 PREWARM = REPO / 'crates/rt-pso/src/prewarm'
+THREADS = REPO / 'crates/rt-vk-backend/src/pipeline/prewarm.rs'
 TF = REPO / 'engine/gfx/vk_android/vka_tf.c'
 CMAKE = REPO / 'app/host/CMakeLists.txt'
 
@@ -85,7 +86,7 @@ class Wiring(unittest.TestCase):
 class OffMeansOff(unittest.TestCase):
     """Learning off: nothing of Smoother next start is read, written, ordered or waited for; the list and the prewarm are upstream's"""
 
-    def setUp(self): self.s = read(PSO)
+    def setUp(self): self.s, self.threads = read(PSO), read(THREADS)
 
     def test_the_switch_is_the_environment(self):
         # PN_SHADERWATCH reaches the replay through rt-config (crates/rt-config parse.rs -> PnPsoConfig.shaderwatch), read once
@@ -103,21 +104,19 @@ class OffMeansOff(unittest.TestCase):
         self.assertIn('!learning()', body(rust, 'fn made_capture('))
         learn = body(rust, 'fn learn(&self, on: bool)')
         self.assertLess(learn.index('self.read_used()'), learn.index('LEARNING.store('))   # the runs before's file first: no save merges without it
-        start = body(self.s, 'static void pw_start(int wait)')
-        self.assertIn('sw_on() && known.used', start)          # a driver that does not prewarm makes nothing without it
+        self.assertIn('let only = threads <= 0 && !now.set && learning && known.used > 0', body(self.threads, 'fn begin('))   # a driver that does not prewarm makes nothing without it
         launch = body(self.s, 'void vka_pso_prepare_launch(void)')
         self.assertIn('int sw = sw_on();', launch)
         self.assertIn('(seed || sw)', launch)
         self.assertIn('(vka_hal_defaults()->prewarm_startup || prewarm_set || sw)', launch)   # the HAL's prewarm_startup: off on Qualcomm's driver before 512.800
 
     def test_an_explicit_prewarm_off_wins(self):
-        start = body(self.s, 'static void pw_start(int wait)')
-        self.assertIn('nt <= 0 && !prewarm_set && sw_on()', start)   # prewarm_set: DM_VK_PREWARM set explicitly (pso_prewarm_raw)
+        self.assertIn('threads <= 0 && !now.set && learning', body(self.threads, 'fn begin('))   # now.set: DM_VK_PREWARM set explicitly (pso_prewarm_raw)
+        self.assertIn('pso_prewarm_raw(&set);', body(self.s, 'static void ahead_look('))
         self.assertIn('(!prewarm_set || prewarm_raw > 0)', body(self.s, 'void vka_pso_prepare_launch(void)'))
 
     def test_old_pipelines_leave_the_game_its_memory(self):
-        main = body(self.s, 'static void *pw_main(')
-        self.assertIn('if (g_sw_only && pn_pso_prewarm_spares(g_sw_order, i, avail, mem_mb)) {', main)   # crates/rt-pso pso_cache.rs tests when
+        self.assertIn('if self.only && self.order.spares(i, available, least) {', body(self.threads, 'fn step('))   # crates/rt-pso pso_cache.rs tests when
 
     def test_no_cost_on_the_frame_path(self):
         # the lookups test one field of an entry they hold already; the record's hash is made by the prewarm thread, never by a draw
@@ -139,24 +138,23 @@ class OffMeansOff(unittest.TestCase):
 
     def test_the_memory_floor_never_waits(self):
         # on a driver that does not prewarm every thread stops below the floor, before the wait for the others (which would wait for a thread that stopped)
-        m = body(self.s, 'static void *pw_main(void *a)')
-        guard = 'if (g_sw_only)'
-        self.assertLess(m.index(guard), m.index('if (me > 0 && mem_mb && !g_sw_only) {'))
-        floor = body(body(m, guard), 'if (pn_pso_prewarm_should_stop(')
-        self.assertIn('break;', floor)
+        step = body(self.threads, 'fn step(')
+        floor = body(step, 'if prewarm_should_stop(')
+        self.assertIn('return false;', floor)
+        self.assertLess(step.index('if self.only {'), step.index('} else if !first {\n            self.wait_for_memory(host);'))
 
     def test_the_start_counts_only_what_it_waits_for(self):
-        self.assertIn('for (;; sw_step(&sw_cur)) {', self.s)
-        self.assertIn('if (atomic_load(&g_pw_counting)) atomic_fetch_add(&g_pw_processed, 1);', body(self.s, 'static void sw_step(uint32_t *cur)'))
-        self.assertIn('atomic_store(&g_pw_counting, 0); atomic_store(&g_sw_wait, 0);', body(self.s, 'static void sw_wait_hot(void)'))
+        self.assertIn('if startup::counting() {\n            startup::pn_vkb_start_step();', body(self.threads, 'fn counted('))
+        wait = body(self.threads, 'pub extern "C" fn pn_vkb_ahead_wait(')
+        self.assertLess(wait.index('startup::counted();'), wait.index('WAITS_FOR_USED.store(false, SeqCst);'))
 
     def test_capture_pipelines_only_when_learning(self):
         table = read(REPO / 'crates/rt-vk-backend/src/pipeline/table.rs')
         self.assertIn('prewarm::made(kind, keys, key, (capture > 0).then_some(&layout));', table)
-        start = body(self.s, 'static void pw_start(int wait)')
-        self.assertIn('g_sw_tf_n = sw_on() && V.xfb ? known.captures : 0;', start)
-        self.assertIn('g_sw_hot_n = g_sw_order.hot_mesh + g_sw_order.hot_other + g_sw_tf_n;', start)   # made first and waited for, as the runs' other pipelines
-        self.assertIn('if (g_sw_tf_n && !atomic_load(&g_pp_skip))', body(self.s, 'static void *pw_main(void *a)'))
+        start = body(self.threads, 'fn begin(')
+        self.assertIn('let captures = if learning && host.c.ahead.captures {\n        known.captures', start)
+        self.assertIn('let used = order.hot_mesh + order.hot_other + captures;', start)   # made first and waited for, as the runs' other pipelines
+        self.assertIn('if self.captures > 0 && !BUILDS.skipped() {', body(self.threads, 'fn step('))
 
     def test_a_capture_made_ahead_is_checked_at_its_first_draw(self):
         t = read(TF)

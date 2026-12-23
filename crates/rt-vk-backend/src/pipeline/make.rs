@@ -12,6 +12,7 @@ use super::driver::{log, red};
 use super::gate::PnVkbGateHost;
 use super::layouts::PnVkbLayout;
 use super::parts::{How, PARTS, stage_name};
+use super::prewarm::PnVkbAheadHost;
 use super::vk::{self, *};
 use super::workers;
 use rt_config::{PnEngineConfig, PnLiveControls};
@@ -59,6 +60,7 @@ pub struct PnVkbPipelineHost {
     pub defaults: Option<unsafe extern "C" fn() -> *const PnBackendDefaults>,
     pub now: Option<unsafe extern "C" fn() -> u64>,
     pub gate: PnVkbGateHost,
+    pub ahead: PnVkbAheadHost,
     /// `MemAvailable` in MiB.
     pub available_mb: Option<unsafe extern "C" fn() -> u32>,
     /// A new thread of this name begins.

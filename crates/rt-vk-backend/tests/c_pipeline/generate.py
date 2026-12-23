@@ -32,8 +32,8 @@ def pipelines(tree: Path, tmp: Path) -> str:
     both = sorted(ours & theirs - {'if'})
     parts = (SHADERS / 'stubs.c', tmp / 'vk/vka_shader.c', SHADERS / 'inputs.c', HERE / 'stubs.c')
     # Its threads run where it waits for them or sleeps, one after another (stubs.c)
-    threads = {'pthread_create(t, a, f, p)': 'later(t, f, p, #f)', 'pthread_join(t, r)': 'run_threads()', 'pthread_detach(t)': '0', 'pthread_cond_wait(c, m)': 'waits(c, m, #c)', 'usleep(us)': 'run_threads()',
-               'pn_vkb_cache_start()': '(saver = 1, pn_vkb_cache_start(), saver = 0)'}
+    threads = {'pthread_create(t, a, f, p)': 'later(t, f, p, #f)', 'pthread_join(t, r)': 'joined(t)', 'pthread_detach(t)': '0', 'pthread_cond_wait(c, m)': 'waits(c, m, #c)', 'usleep(us)': 'slept()',
+               'pn_mem_total_mb_cached': 'stub_total_mb', 'pn_vkb_cache_start()': '(saver = 1, pn_vkb_cache_start(), saver = 0)'}
     names = {**{n: f'pso_{n}' for n in both}, **threads}
     return '#define PIPELINES 1\n' + ''.join(f'#include "{p}"\n' for p in parts) + ''.join(f'#define {n} {o}\n' for n, o in names.items()) \
         + f'#include "{tmp / "vk/vka_pso.c"}"\n' + ''.join(f'#undef {n.split("(")[0]}\n' for n in names) + f'#include "{HERE / "inputs.c"}"\n'
@@ -43,7 +43,7 @@ def at_once(lib: Path) -> int:
     """Today's C and Rust with every thread running as it likes: 1 if a run ends badly, or a pipeline a draw asked for never comes"""
     os.environ['UNBOUND'] = '1'
     with tempfile.TemporaryDirectory() as t:
-        runs = run(ROOT, lib, Path(t), None, True, sources=pipelines, configurations=450, first=330).splitlines()
+        runs = [r for first, end in ((330, 450), (570, 690)) for r in run(ROOT, lib, Path(tempfile.mkdtemp(dir=t)), None, True, sources=pipelines, configurations=end, first=first).splitlines()]
     bad = [r for r in runs if not r.endswith(' ended')]
     print(f'{len(runs)} runs with every thread at once: ' + ('ok' if runs and not bad else f'{len(bad)} bad, first: {(bad or ["none ran"])[0]}'))
     return 0 if runs and not bad else 1
@@ -52,4 +52,4 @@ def at_once(lib: Path) -> int:
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--at-once']:
         raise SystemExit(at_once(Path(sys.argv[2])))
-    raise SystemExit(main(__doc__, HERE, sources=pipelines, configurations=120 + 90 + 120 + 120 + 60 + 60))
+    raise SystemExit(main(__doc__, HERE, sources=pipelines, configurations=120 + 90 + 120 + 120 + 60 + 60 + 120))
