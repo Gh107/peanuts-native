@@ -4,7 +4,8 @@
 // files the run before left: the first ones twice, the next ones three times, shorter, with the files or the shader library changed in between,
 // and the last ones with the pipelines of the lists made ahead and what the runs before used (Smoother next start), some of it damaged or of
 // another driver. The ones after those link their pipelines from parts (VK_EXT_graphics_pipeline_library), some on the asynchronous threads, over a driver that ends
-// the process on some shaders, so that the runs after leave those out; the last ones draw the same shaders again with one thing of the state changed. The threads run one after another where the replay waits (stubs.c): what they do at once has
+// the process on some shaders, so that the runs after leave those out; the next ones draw the same shaders again with one thing of the state changed, and in the last ones compiles take time and
+// the driver ends the process on a shader only once. The threads run one after another where the replay waits (stubs.c): what they do at once has
 // no one order to compare.
 static int keep_pct = 50;
 static uint64_t by_stage[8][1024];
@@ -101,7 +102,7 @@ static void said_layout(const char *what, int ok, const vka_layout *l) {
 static void said_files(const char *dir) {
     static const char *const names[] = {"own.bin", "own.bin.lib", "own.bin.keys", "vk_pipelines.bin", "vk_pipelines.bin.lib", "vk_pipelines-fp0.bin.tmp", "vk_pipelines-fp0.bin.lib.tmp", "vk_pipelines-fp0.bin", "vk_pipelines-fp0.bin.lib", "vk_pipelines-turnip-fp0.bin", "vk_pipelines-turnip-fp0.bin.lib", "vk_pipelines.keys", "vk_pipelines.keys.system.hot", "vk_pipelines.keys.system.tf",
         "vk_pipelines.keys.turnip.hot", "vk_pipelines.keys.turnip.tf", "vk_pipelines-fp0.bin.parts", "vk_pipelines-fp0.bin.parts.done", "vk_pipelines-fp0.bin.parts.delta",
-        "vk_pipelines.keys.programs2"};
+        "vk_pipelines.keys.programs2", "vk_pipelines-fp0.bin.heavy", "vk_pipelines-fp0.bin.skip"};
     for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
         char path[256];
         snprintf(path, sizeof path, "%s/%s", dir, names[i]);
@@ -110,7 +111,10 @@ static void said_files(const char *dir) {
         static uint8_t all[1 << 22];
         size_t n = fread(all, 1, sizeof all, f);
         fclose(f);
-        said("file %s: %zu bytes %016llx", names[i], n, (unsigned long long)of(all, n));
+        // The one wanted difference: a pipeline suspected once, whose parts the driver refused and which was then made whole, stayed a suspect with the old C
+        if (at_ == 537 && run_ > 3 && strstr(names[i], ".skip")) continue;
+        size_t from = strstr(names[i], ".skip") ? 16 : 0;   // (after its stamp, which names the build)
+        said("file %s: %zu bytes %016llx", names[i], n, (unsigned long long)of(all + from, n > from ? n - from : 0));
     }
 }
 // What another run finds: the files as they are or damaged, and the same shader library, another version of it or a mod's
@@ -197,6 +201,7 @@ static void linking(uint32_t at) {
     live.gpl_opt = !one_in(5); live.gpl_probe = below(2); live.gpl_giveup = (int)below(5); live.pso_slots = switched() * 2; live.cs_async = !one_in(4); live.cs_async_retype = below(2);
     live.pso_prefetch_mode = 0; live.prewarm_keep = 16384;
     deadly = at % 4 == 1; refuses_pre = at % 5 == 2 ? 1 + (int)below(2) : 0;
+    if (at >= 510) { timed = 1; deadly = at % 2 ? 2 : 0; }
     pn_compile_lock_install(below(2), (void **)&vk.vkCreateGraphicsPipelines, (void **)&vk.vkCreateComputePipelines, (void **)&vk.vkCreatePipelineCache, (void **)&vk.vkGetPipelineCacheData,
                             (void **)&vk.vkMergePipelineCaches);
 }
@@ -289,6 +294,13 @@ static void draws(uint32_t at, const char *dir, int asked_) {
     uint64_t lib, made_;
     gpb_create_stats(&lib, &made_);
     said("%llu on the frame path", (unsigned long long)made_);
+    if (!timed) return;
+    said("saves %016llx", (unsigned long long)saves);
+    uint64_t none, frame, kept, skips, fill, save, wait, hybrid, linked;
+    gpb_create_ns(&none, &frame); vka_pso_frame_waits(&kept, &skips, &fill); vka_pso_waits(&save, &wait); gpb_hybrid_stats(&hybrid, &linked, &none);
+    said("the frame path waited %llu, %llu for draws not skipped, %llu for states, %llu saving, %llu for the prewarm; %llu skipped, %llu drawn with %llu linked ones",
+         (unsigned long long)frame, (unsigned long long)kept, (unsigned long long)fill, (unsigned long long)save, (unsigned long long)wait, (unsigned long long)skips, (unsigned long long)hybrid,
+         (unsigned long long)linked);
 }
 
 int main(int argc, char **argv) {

@@ -19,15 +19,28 @@ static void put(const void *p, size_t n) {
     for (const uint8_t *b = p; n; n--) sum = (sum ^ *b++) * 0x100000001b3;
 }
 static void put64(uint64_t v) { put(&v, sizeof v); }
+static int timed;   // compiles take time (rt-vk-backend/tests/c_pipeline)
+static uint64_t saves;   // then a save follows the compile that asked for it, before or after that one's line: those lines as a sum without order
 static void said(const char *format, ...) {   // an event: its text
     char text[2048];
     va_list a;
     va_start(a, format);
     int n = vsnprintf(text, sizeof text, format, a);
     va_end(a);
-    put(text, n < (int)sizeof text ? (size_t)n + 1 : sizeof text);
+    static const char was[] = "graphics pipeline (no cache) of shader", now[] = "linked graphics pipeline of shader";   // the link's name in the list of builds
+    char *at = timed ? strstr(text, was) : NULL;
+    if (at) { memcpy(at, now, sizeof now - 1); memmove(at + sizeof now - 1, at + sizeof was - 1, strlen(at + sizeof was - 1) + 1); n -= (int)(sizeof was - sizeof now); }
     events++;
     if (trace) puts(text);
+    if (timed && strstr(text, " bytes written to ")) {
+        uint64_t before = sum;
+        sum = 0xcbf29ce484222325;
+        put(text, (size_t)n);
+        saves += sum;
+        sum = before;
+        return;
+    }
+    put(text, n < (int)sizeof text ? (size_t)n + 1 : sizeof text);
 }
 #undef LOG
 #define LOG(...) said(__VA_ARGS__)
@@ -92,8 +105,8 @@ uint32_t vka_rs_q = VKRS_ONE;
 _Atomic uint32_t vka_rs_sh[3];
 static const char *pack = "/nowhere";
 const char *dm_module_dir(void) { return pack; }
-static uint64_t tick = 1000;
-uint64_t now_ns(void) { static uint64_t t; return tick ? t += tick : 1000; }
+static uint64_t tick = 1000, still = 1000;   // the clock at each look, or 0: it stands still but for what a harness adds
+uint64_t now_ns(void) { static uint64_t t; return tick ? t += tick : still; }
 vka_shader *vka_memu_by_key(uint64_t key) { (void)key; return NULL; }
 #ifndef PIPELINES   // (rt-vk-backend/tests/c_pipeline has vka_pso.c in their place)
 int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out) { (void)sh; (void)compute; memset(out, 0, sizeof *out); return 1; }

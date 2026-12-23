@@ -3,6 +3,7 @@
 // What vka_pso.c uses of the replay beyond rt-pso/tests/c_shader/stubs.c (generate.py): a driver that notes every layout and pipeline with all
 // it is made from, refuses some, and keeps what it made in its pipeline caches.
 #include "vka_tf.h"
+#include <dlfcn.h>
 #include <setjmp.h>
 #include <sys/stat.h>
 
@@ -48,8 +49,22 @@ VkRenderPass vka_rp_compat(const VkFormat *cf, uint32_t n, VkFormat df, VkFormat
 static struct { void *(*f)(void *); void *p; int active; } threads[16];
 static int nthreads;
 static jmp_buf *idle;   // where the thread that runs now stops, NULL in the main thread
+// With `timed` time passes in the driver's compiler alone, for the C and for Rust's own clock, and the saving thread does not start: a save is made where it is asked for
+int clock_gettime(clockid_t id, struct timespec *t) {
+    static int (*own)(clockid_t, struct timespec *);
+    if (timed && id == CLOCK_MONOTONIC) { t->tv_sec = (time_t)(still / 1000000000); t->tv_nsec = (long)(still % 1000000000); return 0; }
+    if (!own) own = (int (*)(clockid_t, struct timespec *))dlsym(RTLD_NEXT, "clock_gettime");
+    return own(id, t);
+}
+int pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*f)(void *), void *p) {
+    static int (*own)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+    if (timed) return EAGAIN;
+    if (!own) own = (int (*)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *))dlsym(RTLD_NEXT, "pthread_create");
+    return own(t, a, f, p);
+}
 static int later(pthread_t *t, void *(*f)(void *), void *p, const char *name) {
     *t = 0;
+    if (timed && !strcmp(name, "saver_main")) return EAGAIN;
     if (strcmp(name, "saver_main")) { threads[nthreads].active = 0; threads[nthreads].f = f; threads[nthreads++].p = p; }
     return 0;
 }
@@ -209,11 +224,17 @@ static uint64_t graphics_sum(const VkGraphicsPipelineCreateInfo *g) {
     sum = was;
     return what;
 }
-static int deadly, refuses_pre;   // the driver ends the process on some shaders; it refuses every pre-rasterization library, or 2: every one with dynamic rendering's structure
+static int deadly, refuses_pre;   // the driver ends the process on some shaders, or 2: the first time it meets each of them; it refuses every pre-rasterization library, or 2: every one with dynamic rendering's structure
 static uint32_t at_, run_;
 static void meets(const VkPipelineShaderStageCreateInfo *s, uint32_t n, VkFlags flags) {
     if (!deadly || (flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT)) return;
     for (uint32_t i = 0; i < n; i++) if (module_words[(uintptr_t)s[i].module % 4096] % 23 == 5) {
+        if (deadly == 2) {
+            char met[256];
+            snprintf(met, sizeof met, "%s/met-%016llx", str_temp, (unsigned long long)module_words[(uintptr_t)s[i].module % 4096]);
+            if (!access(met, F_OK)) continue;
+            fclose(fopen(met, "w"));
+        }
         said("the driver ends the process in module %llu", (unsigned long long)(uintptr_t)s[i].module);
         printf("%u.%d %lu %016llx\n", at_, run_, events, (unsigned long long)sum);
         fflush(stdout);
@@ -232,6 +253,8 @@ static VkResult made(const char *kind, uint64_t what, VkPipelineCache pc, VkFlag
     uint64_t h = 0;
     int only = (flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0, had = in_cache((cache *)pc, what, !only);
     VkResult r = only && !had ? VK_PIPELINE_COMPILE_REQUIRED : answer(what, &h);
+    static const uint32_t ms[] = {3, 12, 40, 55, 120, 700, 1400, 4500};
+    if (timed) still += (had ? 1 : only ? 2 : ms[what / 37 % 8]) * 1000000ull;   // (whole ones: the C added them up as fractions)
     for (const VkBaseInStructure *s = next; s; s = s->pNext) if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO) {
         const VkPipelineCreationFeedbackCreateInfo *f = (const void *)s;
         f->pPipelineCreationFeedback->flags = VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT | (had ? VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT : 0);

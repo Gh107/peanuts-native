@@ -35,4 +35,4 @@ def pipelines(tree: Path, tmp: Path) -> str:
 
 
 if __name__ == '__main__':
-    raise SystemExit(main(__doc__, HERE, sources=pipelines, configurations=120 + 90 + 120 + 120 + 60))
+    raise SystemExit(main(__doc__, HERE, sources=pipelines, configurations=120 + 90 + 120 + 120 + 60 + 60))
