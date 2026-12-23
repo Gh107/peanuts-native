@@ -35,6 +35,8 @@ use crate::shadow::att_identity;
 /// tess evaluation 4, compute 5, task 6, mesh 7).
 pub(crate) const STAGE_FRAGMENT: u32 = 1;
 pub(crate) const STAGE_COMPUTE: u32 = 5;
+/// The task and mesh stages.
+const MESH_STAGES: u32 = 0xc0;
 const STAGES: usize = 8;
 /// More records than this in one submission is taken for a broken walk (the IR view itself stops
 /// at 2^26); it bounds the memory one submission's lowering can take.
@@ -216,6 +218,9 @@ pub struct QueueState {
     pub programs: [Option<ProgramFacts>; STAGES],
     /// `programs` as the draws ask for them (`QueueState::rebound`).
     pub(crate) bound: Bound,
+    /// A task or mesh program may be bound unseen, which a mesh draw would run. (No other draw
+    /// does, and most games never bind one: it is no unknown program of theirs.)
+    pub(crate) mesh_unseen: bool,
     pub rast_discard: bool,
     /// The colour write mask (`OP_BIND_STATE` kind 2: 4 bits per target), `None` until bound
     /// and after a malformed walk.
@@ -277,6 +282,19 @@ const ALPHA_FUNC_ALWAYS: u32 = 8;
 const POLYGON_MODE_FILL: u32 = 2;
 
 impl QueueState {
+    /// A queue the replay has gone on with unseen: any program may be bound.
+    pub(crate) fn unseen() -> Self {
+        let mut q = Self {
+            stale: true,
+            mesh_unseen: true,
+            ..Self::default()
+        };
+        q.programs[..STAGE_COMPUTE as usize].fill(Some(ProgramFacts::default())); // (not known)
+        q.forget_draw_state();
+        q.rebound();
+        q
+    }
+
     /// The replay drops a finalized program from every queue's bindings (`vka_rp_prog_forget`);
     /// that is not in the record stream, so the replay's side calls this.
     pub fn forget_program(&mut self, key: u64) {
@@ -1591,6 +1609,7 @@ fn lower_one(
                     q.programs[st as usize] = prog;
                 }
             }
+            q.mesh_unseen &= mask & MESH_STAGES == 0;
             q.rebound();
             PlanOp::State
         }
@@ -1736,9 +1755,6 @@ fn lower_one(
                     OP_CLEAR_COLOR => clear_color(q, &r.read::<PClearColor>()),
                     OP_CLEAR_DS => clear_ds(q, &r.read::<PClearDs>()),
                     _ => {
-                        if q.bound.unknown {
-                            out.doubt(UNCERTAIN_PROGRAM);
-                        }
                         let vertex = q.programs[0];
                         if q.tf_active && vertex.is_some_and(|p| p.tf_capture) {
                             q.tf_captured = true;
@@ -1748,6 +1764,10 @@ fn lower_one(
                         } else {
                             (None, Some(r.read::<PDrawIdx>()))
                         };
+                        let mesh_unseen = q.mesh_unseen && d.is_some_and(|d| d.prim == PRIM_MESH);
+                        if q.bound.unknown || mesh_unseen {
+                            out.doubt(UNCERTAIN_PROGRAM);
+                        }
                         if q.bound.loud {
                             out.loud.push(out.count);
                         }

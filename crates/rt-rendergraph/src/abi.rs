@@ -93,6 +93,10 @@ pub const PN_RG_RULE_B3_CLEAR_ONLY: u32 = 1 << 18;
 /// submission's end) still does, and so does a first draw that reads one of the targets; a later
 /// one ends the pass first. Off in default `-1` until measured on more GPUs.
 pub const PN_RG_RULE_CLEAR_KEEP: u32 = 1 << 19;
+/// ABI 1.19: the replay has replayed submissions this graph was not told of (it is made again, or
+/// late): a queue may have any program bound until its stages are bound again, and its submissions
+/// are uncertain until then.
+pub const PN_RG_RULE_QUEUES_UNSEEN: u32 = 1 << 20;
 /// The rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
 /// B1, B2, B3, L7 (`STORE_OP_NONE`), B3-early, B3-buffers, RT_SERIAL_KEEP, L8 dead store,
 /// and B3-targets.

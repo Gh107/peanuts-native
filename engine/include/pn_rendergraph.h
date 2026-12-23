@@ -132,6 +132,13 @@
 #define PN_RG_RULE_CLEAR_KEEP (1 << 19)
 
 /**
+ * ABI 1.19: the replay has replayed submissions this graph was not told of (it is made again, or
+ * late): a queue may have any program bound until its stages are bound again, and its submissions
+ * are uncertain until then.
+ */
+#define PN_RG_RULE_QUEUES_UNSEEN (1 << 20)
+
+/**
  * The rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
  * B1, B2, B3, L7 (`STORE_OP_NONE`), B3-early, B3-buffers, RT_SERIAL_KEEP, L8 dead store,
  * and B3-targets.

@@ -20,6 +20,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use rt_ir::{IrError, MAX_CALL_DEPTH, OP_CALL, OP_END, OP_JUMP, OP_MIN_SIZE, PSetRt, Record};
 
+use crate::abi::PN_RG_RULE_QUEUES_UNSEEN;
 use crate::abi::{
     PN_RG_DS_DEPTH, PN_RG_DS_STENCIL, PN_RG_END_CAUSE_MASK, PN_RG_END_SUBMISSION,
     PN_RG_FB_BAR_DEPTH, PN_RG_FB_BAR_SHADER, PN_RG_FB_DS_WROTE, PN_RG_RULE_CLEAR_KEEP,
@@ -263,6 +264,8 @@ pub(crate) struct ShadowState {
     no_compare: bool,
     /// The replay needs only B3, L7, and L8 (or L2 when a submission contains a clear).
     marks_only: bool,
+    /// `PN_RG_RULE_QUEUES_UNSEEN` is among the rules: what the queues have bound is not known.
+    queues_unseen: bool,
     /// `PN_RG_RULE_L6_OVERWRITE` is among the rules.
     l6: bool,
     programs: ProgramMemo,
@@ -753,16 +756,21 @@ impl ShadowState {
             self.stats.queue_resets += 1;
         }
         let reset_before = self.stats.queue_resets > 0;
+        let unseen = self.queues_unseen;
         let q = self.queues.entry(queue).or_insert_with(|| QueueState {
             // A queue first seen after a reset may have state the replay kept: uncertain until
             // its next OP_SET_RT.
-            stale: reset_before,
-            bufs: if reset_before {
+            stale: reset_before || unseen,
+            bufs: if reset_before || unseen {
                 Bindings::unknown()
             } else {
                 Bindings::default()
             },
-            ..QueueState::default()
+            ..if unseen {
+                QueueState::unseen()
+            } else {
+                QueueState::default()
+            }
         });
         // with rule L2 a submission may turn out to need its plan
         let plan = !self.marks_only || self.l2_clear;
@@ -835,10 +843,8 @@ impl ShadowState {
                 }));
                 self.open.insert(sub, planned);
             }
-            Err(_) => {
-                self.spare = lowered;
-                self.fail(sub);
-            }
+            // (the memory is not kept: a walk in a circle went on to the most ops there may be)
+            Err(_) => self.fail(sub),
         }
     }
 
@@ -1147,6 +1153,7 @@ pub unsafe extern "C" fn pn_rg_shadow_submit(
         g.shadow.marks_only = g.shadow.no_compare
             && g.rules() & PN_RG_RULE_MARKS_ONLY != 0
             && g.rules() & PN_RG_RULE_L1_DISCARD == 0;
+        g.shadow.queues_unseen = g.rules() & PN_RG_RULE_QUEUES_UNSEEN != 0;
         g.shadow.l6 = g.rules() & PN_RG_RULE_L6_OVERWRITE != 0;
         g.shadow.l2_clear = g.rules() & PN_RG_RULE_L2_CLEAR != 0;
         g.shadow.serial_keep = g.rules() & PN_RG_RULE_RT_SERIAL_KEEP != 0;
