@@ -82,15 +82,22 @@ static uint64_t mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC
 // How long either thread waits with WFE before the futex (DM_VK_ENC_SPIN). The clock is read at every wake, not every so many wakes: with nothing stored to the line, WFE
 // returns only at the kernel's event stream tick (10 kHz), so a count of wakes is a count of 100 us ticks. A thread on WFE still runs: it counts as CPU time, keeps its core
 // out of idle and looks busy to the frequency governor
-static _Atomic uint64_t g_spin_ns = 200000;
-static inline int spin_over(uint64_t t0) { return mono_ns() - t0 >= atomic_load_explicit(&g_spin_ns, memory_order_relaxed); }   // checked before each wait: 0 goes straight to the futex
+#if defined(__aarch64__)
+static inline uint64_t enc_cnt(void) { uint64_t v; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v)); return v; }
+static inline uint64_t enc_hz(void) { uint64_t f; __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f)); return f; }
+#else
+static inline uint64_t enc_cnt(void) { return mono_ns(); }
+static inline uint64_t enc_hz(void) { return 1000000000ull; }
+#endif
+static _Atomic uint64_t g_spin_cnt;   // in counts, from the first submission on (vka_enc_start)
+static inline int spin_over(uint64_t c0) { return enc_cnt() - c0 >= atomic_load_explicit(&g_spin_cnt, memory_order_relaxed); }   // checked before each wait: 0 goes straight to the futex
 // The producer waits until the consumer's tail reaches at least `want` (spinning a little, then on the futex)
 static inline void flush_pub(void);
 static void wait_tail(uint64_t want) {
     flush_pub();   // what it waits for must be handed over
-    for (uint64_t t0_ = mono_ns();;) {   // the encoder is usually close behind: wait on its tail for a short while
+    for (uint64_t c0 = enc_cnt();;) {   // the encoder is usually close behind: wait on its tail for a short while
         uint64_t t = atomic_load_explicit(&g_tail, memory_order_acquire); if (t >= want) return;
-        if (spin_over(t0_)) break;
+        if (spin_over(c0)) break;
         wait_change(&g_tail, t);
     }
     g_n_waits++; uint64_t t0 = mono_ns();
@@ -458,11 +465,6 @@ static _Atomic uint32_t g_tail_every = 16384;
 static uint64_t g_kn[E_N], g_kt[E_N], g_ktn[E_N];
 static _Atomic int g_enc_tid;
 int vka_enc_tid(void) { return atomic_load_explicit(&g_enc_tid, memory_order_relaxed); }
-#if defined(__aarch64__)
-static inline uint64_t enc_cnt(void) { uint64_t v; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v)); return v; }
-#else
-static inline uint64_t enc_cnt(void) { return mono_ns(); }
-#endif
 #define KADD(a, i, v) __atomic_store_n(&(a)[i], (a)[i] + (v), __ATOMIC_RELAXED)
 static void *enc_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-enc"); vka_fp_host("vk-enc");
@@ -473,9 +475,9 @@ static void *enc_main(void *arg) {
         uint64_t h = atomic_load_explicit(&g_head, memory_order_acquire);
         if (t == h) {
             // Empty: spin while the replay thread is recording (its next call comes within microseconds), then sleep until a call comes
-            for (uint64_t t0 = mono_ns();;) {
+            for (uint64_t c0 = enc_cnt();;) {
                 h = atomic_load_explicit(&g_head, memory_order_acquire); if (h != t) break;
-                if (spin_over(t0)) break;
+                if (spin_over(c0)) break;
                 wait_change(&g_head, t);
             }
             if (h == t) {
@@ -537,7 +539,7 @@ void vka_enc_start(VkCommandBuffer cb) {
     extern int vka_gp_active;
     if (!ENC_LIVE_BOOL(enc_enabled, 1) || vka_gp_active || vka_nan_on() || vka_texstats_on() || !up()) { atomic_store(&g_ecb, VK_NULL_HANDLE); return; }
     { uint32_t bt = ENC_LIVE_U32(enc_batch, 4096u); g_batch = bt > (1u << 20) ? (1u << 20) : bt; }   // live: from this submission
-    { uint32_t us = ENC_LIVE_U32(enc_spin_us, 200u); atomic_store_explicit(&g_spin_ns, (uint64_t)(us > 100000u ? 100000u : us) * 1000, memory_order_relaxed); }   // live: from this submission
+    { uint32_t us = ENC_LIVE_U32(enc_spin_us, 200u); atomic_store_explicit(&g_spin_cnt, (uint64_t)(us > 100000u ? 100000u : us) * enc_hz() / 1000000u, memory_order_relaxed); }   // live: from this submission
     { uint32_t tb = ENC_LIVE_U32(enc_tail_every, 16384u); atomic_store_explicit(&g_tail_every, tb > (1u << 20) ? (1u << 20) : tb, memory_order_relaxed); }   // live: from this submission
     atomic_store(&g_ecb, cb);
 }
@@ -562,11 +564,7 @@ void vka_enc_pace(char *b, size_t n, double frames) {
     enum { G_PUSH, G_DRAW, G_PIPE, G_VTX, G_SETS, G_STATE, G_PASS, G_BAR, G_COPY, G_DISP, G_QRY, G_OWN, G_N };   // query opcodes (#263)
     static const char *gn[G_N] = {"push descriptors", "draws", "pipelines", "vertex/index buffers", "sets+constants", "dynamic state", "passes", "barriers", "copies/clears", "dispatches", "queries", "part submits"};
     double ms[G_N] = {0}, cnt[G_N] = {0};
-#if defined(__aarch64__)
-    uint64_t f; __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
-#else
-    uint64_t f = 1000000000ull;   // enc_cnt() counts nanoseconds
-#endif
+    uint64_t f = enc_hz();
     for (int i = 0; i < E_N; i++) {
         uint64_t kn = __atomic_load_n(&g_kn[i], __ATOMIC_RELAXED), kt = __atomic_load_n(&g_kt[i], __ATOMIC_RELAXED), ktn = __atomic_load_n(&g_ktn[i], __ATOMIC_RELAXED);
         uint64_t dn = kn - ln[i], dt = kt - lt[i], dtn = ktn - ltn[i]; ln[i] = kn; lt[i] = kt; ltn[i] = ktn;
