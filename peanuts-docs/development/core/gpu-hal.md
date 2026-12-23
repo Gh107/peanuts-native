@@ -24,7 +24,7 @@
            v                        v                        v
   Memory Aliasing           Texture Pipeline          Runtime & Thermal
   - PlacedMap               - Hardware BCn bits       - rt-memory texlimit.rs cap
-  - ExportedAlias           - Rust bcn.rs decode      - pn_hal_adapt_step
+  - ExportedAlias           - rt-texture BCn decode   - pn_hal_adapt_step
   - ShadowBufferPool          for missing formats       (5s vka_perf.c tick)
     (vka_shadow.c +
      nvn_dirty.c)
@@ -129,7 +129,7 @@ hal: backend=XclipseRadv memory=ShadowBufferPool bcn=partial (mask=0x7) tier=1 a
 | `PN_QUIRK_SLOW_DYNAMIC_PIPELINE` | `1` | `1 << 1` | reserved: never set until the pipeline strategy reads it | (planned: `QualcommStock`, `MaliStock`, `PowerVr`, `GenericFallback`) |
 | `PN_QUIRK_HOST_SIGNALED_TIMELINE` | `2` | `1 << 2` | reserved: never set (`vka_dev.c` probes timelines itself) | (planned: `TurnipAdreno`, scheduler) |
 | `PN_QUIRK_PREFER_AFBC_READONLY` | `3` | `1 << 3` | reserved: never set until image layouts read it | (planned: every backend, tile-friendly layouts) |
-| `PN_QUIRK_NO_NATIVE_BCN` | `4` | `1 << 4` | `effective_bcn_mask != 0x7F` | Routes missing BCn formats to `crates/rt-gpu-hal/src/bcn.rs` |
+| `PN_QUIRK_NO_NATIVE_BCN` | `4` | `1 << 4` | `effective_bcn_mask != 0x7F` | Routes missing BCn formats to `crates/rt-texture/src/bcn.rs` |
 | `PN_QUIRK_NO_PLACED_MEMORY` | `5` | `1 << 5` | `!has_placed` | Prevents placed-map assumptions; routes to `ExportedAlias` or `ShadowBufferPool` |
 | `PN_QUIRK_SCALED_VERTEX_CVT` | `6` | `1 << 6` | `scaled_vertex_missing > 0` (or unprobed `QualcommStock`) | Converts `USCALED`/`SSCALED` vertex attributes in shader |
 | `PN_QUIRK_PANEL_REFRESH_CAP` | `7` | `1 << 7` | reserved: never set | (planned: pacer ceiling) |
@@ -266,7 +266,7 @@ Four implementation details make `ShadowBufferPool` safe and fast under heavy ga
 
 On Samsung Galaxy S24 FE (`SM-S731B`, Exynos 2400 Xclipse 940, SPAL `25.3.3`), `ShadowBufferPool` eliminated the `116+ ms` CPU stalls observed with full-slab scanning during *Batman: Arkham Asylum* gameplay.
 
-## Per-format `bcn_native_mask` probing and Rust `bcn.rs`
+## Per-format `bcn_native_mask` probing and the software decoder
 
 Nintendo Switch games rely heavily on `BC1` through `BC7` block-compressed textures (`NVNformat` `0x41` through `0x50`). Rather than checking the single coarse `VkPhysicalDeviceFeatures.textureCompressionBC` flag, `vka_dev.c` probes each of the seven BCn families individually via `vkGetPhysicalDeviceFormatProperties` for `VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT`:
 
@@ -286,9 +286,9 @@ When `evaluate_hal` runs:
 - `bcn_fallback = (effective_bcn_mask != PN_BCN_MASK_ALL)` (`0x7F`)
 - `vka_hal_bcn_needs_fallback(nvn_format)` delegates to `pn_hal_bcn_needs_fallback(mask, nvn_format)`, returning `true` only when `bcn_nvn_bit(nvn_format)` is non-zero and missing from `effective_bcn_mask`.
 
-### Rust software decoder (`crates/rt-gpu-hal/src/bcn.rs`) and `vka_tex.c` routing
+### Rust software decoder (`crates/rt-texture/src/bcn.rs`) and `vka_tex.c` routing
 
-In `vka_tex.c`, format resolution caches `[2][16]` atomic entries (`bcn_st[fb][nf - 0x41]`, `bcn_memo`) keyed by whether `vka_hal_bcn_needs_fallback(nf)` is set. Formats natively supported in `bcn_native_mask` stay compressed on the GPU, while missing formats route through `vka_bcn_fallback.c` into `crates/rt-gpu-hal/src/bcn.rs`:
+In `vka_tex.c`, format resolution caches `[2][16]` atomic entries (`bcn_st[fb][nf - 0x41]`, `bcn_memo`) keyed by whether `vka_hal_bcn_needs_fallback(nf)` is set. Formats natively supported in `bcn_native_mask` stay compressed on the GPU, while missing formats route through `vka_bcn_fallback.c` into `crates/rt-texture/src/bcn.rs`:
 
 - **`pn_bcn_is_nvn_format(nvn_format)`**: True for `0x41 <= nvn_format <= 0x50`.
 - **`pn_bcn_format_info(nvn_format, &info)`**: Returns uncompressed `PnBcnTargetFormat`, `bytes_per_pixel`, `block_bytes` (`8` or `16`), and `is_srgb`.

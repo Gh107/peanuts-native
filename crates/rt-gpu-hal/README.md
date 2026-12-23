@@ -1,6 +1,6 @@
 # rt-gpu-hal
 
-What the runtime knows about the GPU and its driver: the backend (Turnip, Qualcomm's, Mali's and Xclipse's drivers, PanVK, PowerVR), its facts and quirk bits, every default that depends on the driver, the memory budget, CPU BCn decoding, and the guards that remember what a driver build could not take (a crash in prewarm or compile, a draw over the GPU time the kernel driver allows) and avoid it at the next start.
+What the runtime knows about the GPU and its driver: the backend (Turnip, Qualcomm's, Mali's and Xclipse's drivers, PanVK, PowerVR), its facts and quirk bits, every default that depends on the driver, the memory budget, and the guards that remember what a driver build could not take (a crash in prewarm or compile, a draw over the GPU time the kernel driver allows) and avoid it at the next start.
 
 | | |
 |---|---|

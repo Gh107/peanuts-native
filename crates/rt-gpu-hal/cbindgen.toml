@@ -33,8 +33,6 @@ include = [
     "PnDeviceTier",
     "PnThermalLevel",
     "PnMemPressure",
-    "PnBcnTargetFormat",
-    "PnBcnFormatInfo",
     "PnHalProbeInput",
     "PnLsfgDefaults",
     "PnHalProfile",

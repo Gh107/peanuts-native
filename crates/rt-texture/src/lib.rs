@@ -6,6 +6,7 @@
 //!   made in, the one it is viewed in, its block, and whether its blocks are decoded on the CPU.
 //! - [`layout`]: how a texture lies in the game's memory: its size, and where its levels start.
 //! - [`linear`]: linear textures in it: their rows, and `WriteTexels` into them.
+//! - [`bcn`]: the software BC1 to BC7 decoder, for the formats a driver cannot sample.
 //! - [`pool`]: whether vertex-pipeline modules report the textures they read through the pool.
 //! - [`upload`]: the parallel texture upload's plan: whether the upload helper threads take a
 //!   texture, its pieces and the runs of block rows they deswizzle (and decode, for BCn).
@@ -31,6 +32,7 @@
 /// cbindgen:ignore
 pub mod astc_spv;
 pub mod astc_state;
+pub mod bcn;
 pub mod deswizzle;
 pub mod edge_hash;
 pub mod ffi;

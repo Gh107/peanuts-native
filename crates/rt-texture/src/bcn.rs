@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Software BC1-BC7 block decoders ported to safe Rust from engine/gfx/vk_android/vka_bcn_fallback.c (igawa6).
+//! Software BC1-BC7 block decoders ported to safe Rust from engine/gfx/vk_android/vka_bcn_fallback.c (igawa6).
+//! Which formats a driver takes itself is `rt-gpu-hal`'s (`bcn_native_mask`).
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -608,10 +609,12 @@ pub fn decode_bc6h_block(src: &[u8; 16], is_signed: bool) -> [u16; 64] {
             delta_bits = [8, 8, 8];
             ep[0][0][0] =
                 (bbits(lo, hi, 5, 10) | (bbit(lo, hi, 44) << 10) | (bbit(lo, hi, 43) << 11)) as i32;
-            ep[0][0][1] =
-                (bbits(lo, hi, 15, 10) | (bbit(lo, hi, 54) << 10) | (bbit(lo, hi, 53) << 11)) as i32;
-            ep[0][0][2] =
-                (bbits(lo, hi, 25, 10) | (bbit(lo, hi, 64) << 10) | (bbit(lo, hi, 63) << 11)) as i32;
+            ep[0][0][1] = (bbits(lo, hi, 15, 10)
+                | (bbit(lo, hi, 54) << 10)
+                | (bbit(lo, hi, 53) << 11)) as i32;
+            ep[0][0][2] = (bbits(lo, hi, 25, 10)
+                | (bbit(lo, hi, 64) << 10)
+                | (bbit(lo, hi, 63) << 11)) as i32;
             ep[0][1][0] = bbits(lo, hi, 35, 8) as i32;
             ep[0][1][1] = bbits(lo, hi, 45, 8) as i32;
             ep[0][1][2] = bbits(lo, hi, 55, 8) as i32;
@@ -689,8 +692,16 @@ pub fn decode_bc6h_block(src: &[u8; 16], is_signed: bool) -> [u16; 64] {
     const W3: [i32; 8] = [0, 9, 18, 27, 37, 46, 55, 64];
     let mut idx_pos = if is_one { 65u32 } else { 82u32 };
     let idx_bits = if is_one { 4u32 } else { 3u32 };
-    let pm = if is_one { 0 } else { BC7_PART2[(part & 31) as usize] };
-    let anch2 = if is_one { 0 } else { BC7_ANCHOR2[(part & 31) as usize] as usize };
+    let pm = if is_one {
+        0
+    } else {
+        BC7_PART2[(part & 31) as usize]
+    };
+    let anch2 = if is_one {
+        0
+    } else {
+        BC7_ANCHOR2[(part & 31) as usize] as usize
+    };
 
     for k in 0..16usize {
         let sub = if is_one { 0 } else { ((pm >> k) & 1) as usize };
@@ -712,14 +723,12 @@ pub fn decode_bc6h_block(src: &[u8; 16], is_signed: bool) -> [u16; 64] {
 
 // BC6H's 32 two-region partitions are the first 32 of these, anchors included.
 const BC7_PART2: [u16; 64] = [
-    0xCCCC, 0x8888, 0xEEEE, 0xECC8, 0xC880, 0xFEEC, 0xFEC8, 0xEC80,
-    0xC800, 0xFFEC, 0xFE80, 0xE800, 0xFFE8, 0xFF00, 0xFFF0, 0xF000,
-    0xF710, 0x008E, 0x7100, 0x08CE, 0x008C, 0x7310, 0x3100, 0x8CCE,
-    0x088C, 0x3110, 0x6666, 0x366C, 0x17E8, 0x0FF0, 0x718E, 0x399C,
-    0xAAAA, 0xF0F0, 0x5A5A, 0x33CC, 0x3C3C, 0x55AA, 0x9696, 0xA55A,
-    0x73CE, 0x13C8, 0x324C, 0x3BDC, 0x6996, 0xC33C, 0x9966, 0x0660,
-    0x0272, 0x04E4, 0x4E40, 0x2720, 0xC936, 0x936C, 0x39C6, 0x639C,
-    0x9336, 0x9CC6, 0x817E, 0xE718, 0xCCF0, 0x0FCC, 0x7744, 0xEE22,
+    0xCCCC, 0x8888, 0xEEEE, 0xECC8, 0xC880, 0xFEEC, 0xFEC8, 0xEC80, 0xC800, 0xFFEC, 0xFE80, 0xE800,
+    0xFFE8, 0xFF00, 0xFFF0, 0xF000, 0xF710, 0x008E, 0x7100, 0x08CE, 0x008C, 0x7310, 0x3100, 0x8CCE,
+    0x088C, 0x3110, 0x6666, 0x366C, 0x17E8, 0x0FF0, 0x718E, 0x399C, 0xAAAA, 0xF0F0, 0x5A5A, 0x33CC,
+    0x3C3C, 0x55AA, 0x9696, 0xA55A, 0x73CE, 0x13C8, 0x324C, 0x3BDC, 0x6996, 0xC33C, 0x9966, 0x0660,
+    0x0272, 0x04E4, 0x4E40, 0x2720, 0xC936, 0x936C, 0x39C6, 0x639C, 0x9336, 0x9CC6, 0x817E, 0xE718,
+    0xCCF0, 0x0FCC, 0x7744, 0xEE22,
 ];
 
 const BC7_PART3: [u32; 64] = [
@@ -734,24 +743,21 @@ const BC7_PART3: [u32; 64] = [
 ];
 
 const BC7_ANCHOR2: [u8; 64] = [
-    15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15,
-    15, 2, 8, 2, 2, 8, 8, 15, 2, 8, 2, 2, 8, 8, 2, 2,
-    15, 15, 6, 8, 2, 8, 15, 15, 2, 8, 2, 2, 2, 15, 15, 6,
-    6, 2, 6, 8, 15, 15, 2, 2, 15, 15, 15, 15, 15, 2, 2, 15,
+    15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 2, 8, 2, 2, 8, 8, 15, 2, 8,
+    2, 2, 8, 8, 2, 2, 15, 15, 6, 8, 2, 8, 15, 15, 2, 8, 2, 2, 2, 15, 15, 6, 6, 2, 6, 8, 15, 15, 2,
+    2, 15, 15, 15, 15, 15, 2, 2, 15,
 ];
 
 const BC7_ANCHOR3_2: [u8; 64] = [
-    3, 3, 15, 15, 8, 3, 15, 15, 8, 8, 6, 6, 6, 5, 3, 3,
-    3, 3, 8, 15, 3, 3, 6, 10, 5, 8, 8, 6, 8, 5, 15, 15,
-    8, 15, 3, 5, 6, 10, 8, 15, 15, 3, 15, 5, 15, 15, 15, 15,
-    3, 15, 5, 5, 5, 8, 5, 10, 5, 10, 8, 13, 15, 12, 3, 3,
+    3, 3, 15, 15, 8, 3, 15, 15, 8, 8, 6, 6, 6, 5, 3, 3, 3, 3, 8, 15, 3, 3, 6, 10, 5, 8, 8, 6, 8, 5,
+    15, 15, 8, 15, 3, 5, 6, 10, 8, 15, 15, 3, 15, 5, 15, 15, 15, 15, 3, 15, 5, 5, 5, 8, 5, 10, 5,
+    10, 8, 13, 15, 12, 3, 3,
 ];
 
 const BC7_ANCHOR3_3: [u8; 64] = [
-    15, 8, 8, 3, 15, 15, 3, 8, 15, 15, 15, 15, 15, 15, 15, 8,
-    15, 8, 15, 3, 15, 8, 15, 8, 3, 15, 6, 10, 15, 15, 10, 8,
-    15, 3, 15, 10, 10, 8, 9, 10, 6, 15, 8, 15, 3, 6, 6, 8,
-    15, 3, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 3, 15, 15, 8,
+    15, 8, 8, 3, 15, 15, 3, 8, 15, 15, 15, 15, 15, 15, 15, 8, 15, 8, 15, 3, 15, 8, 15, 8, 3, 15, 6,
+    10, 15, 15, 10, 8, 15, 3, 15, 10, 10, 8, 9, 10, 6, 15, 8, 15, 3, 6, 6, 8, 15, 3, 15, 15, 15,
+    15, 15, 15, 15, 15, 15, 15, 3, 15, 15, 8,
 ];
 
 #[derive(Clone, Copy)]
@@ -769,14 +775,102 @@ struct Bc7Mode {
 }
 
 const BC7_MODES: [Bc7Mode; 8] = [
-    Bc7Mode { ns: 3, pb: 4, rb: 0, isb: 0, cb: 4, ab: 0, epb: 1, spb: 0, ib: 3, ib2: 0 },
-    Bc7Mode { ns: 2, pb: 6, rb: 0, isb: 0, cb: 6, ab: 0, epb: 0, spb: 1, ib: 3, ib2: 0 },
-    Bc7Mode { ns: 3, pb: 6, rb: 0, isb: 0, cb: 5, ab: 0, epb: 0, spb: 0, ib: 2, ib2: 0 },
-    Bc7Mode { ns: 2, pb: 6, rb: 0, isb: 0, cb: 7, ab: 0, epb: 1, spb: 0, ib: 2, ib2: 0 },
-    Bc7Mode { ns: 1, pb: 0, rb: 2, isb: 1, cb: 5, ab: 6, epb: 0, spb: 0, ib: 2, ib2: 3 },
-    Bc7Mode { ns: 1, pb: 0, rb: 2, isb: 0, cb: 7, ab: 8, epb: 0, spb: 0, ib: 2, ib2: 2 },
-    Bc7Mode { ns: 1, pb: 0, rb: 0, isb: 0, cb: 7, ab: 7, epb: 1, spb: 0, ib: 4, ib2: 0 },
-    Bc7Mode { ns: 2, pb: 6, rb: 0, isb: 0, cb: 5, ab: 5, epb: 1, spb: 0, ib: 2, ib2: 0 },
+    Bc7Mode {
+        ns: 3,
+        pb: 4,
+        rb: 0,
+        isb: 0,
+        cb: 4,
+        ab: 0,
+        epb: 1,
+        spb: 0,
+        ib: 3,
+        ib2: 0,
+    },
+    Bc7Mode {
+        ns: 2,
+        pb: 6,
+        rb: 0,
+        isb: 0,
+        cb: 6,
+        ab: 0,
+        epb: 0,
+        spb: 1,
+        ib: 3,
+        ib2: 0,
+    },
+    Bc7Mode {
+        ns: 3,
+        pb: 6,
+        rb: 0,
+        isb: 0,
+        cb: 5,
+        ab: 0,
+        epb: 0,
+        spb: 0,
+        ib: 2,
+        ib2: 0,
+    },
+    Bc7Mode {
+        ns: 2,
+        pb: 6,
+        rb: 0,
+        isb: 0,
+        cb: 7,
+        ab: 0,
+        epb: 1,
+        spb: 0,
+        ib: 2,
+        ib2: 0,
+    },
+    Bc7Mode {
+        ns: 1,
+        pb: 0,
+        rb: 2,
+        isb: 1,
+        cb: 5,
+        ab: 6,
+        epb: 0,
+        spb: 0,
+        ib: 2,
+        ib2: 3,
+    },
+    Bc7Mode {
+        ns: 1,
+        pb: 0,
+        rb: 2,
+        isb: 0,
+        cb: 7,
+        ab: 8,
+        epb: 0,
+        spb: 0,
+        ib: 2,
+        ib2: 2,
+    },
+    Bc7Mode {
+        ns: 1,
+        pb: 0,
+        rb: 0,
+        isb: 0,
+        cb: 7,
+        ab: 7,
+        epb: 1,
+        spb: 0,
+        ib: 4,
+        ib2: 0,
+    },
+    Bc7Mode {
+        ns: 2,
+        pb: 6,
+        rb: 0,
+        isb: 0,
+        cb: 5,
+        ab: 5,
+        epb: 1,
+        spb: 0,
+        ib: 2,
+        ib2: 0,
+    },
 ];
 
 #[inline]

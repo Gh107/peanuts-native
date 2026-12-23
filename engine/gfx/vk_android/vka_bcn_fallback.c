@@ -1,4 +1,4 @@
-// Peanuts Native — Software BC1-BC7 decoding: bridge to the Rust decoder in rt-gpu-hal
+// Peanuts Native — Software BC1-BC7 decoding: bridge to the Rust decoder in rt-texture
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native vka_bcn_fallback.c by igawa6.
@@ -6,8 +6,7 @@
 
 #include "vka_hal.h"
 
-#if defined(PN_HAS_RT_GPU_HAL) && PN_HAS_RT_GPU_HAL
-#include "../../include/pn_gpu_hal.h"
+#include "../../include/pn_texture.h"
 
 #ifdef TESTLAB_INJECT_BCN
 // Testlab injection: corrupt the low three bits of the first decoded channel so
@@ -42,39 +41,16 @@ int vka_bcn_fallback_decode(int nf, uint32_t w, uint32_t h, uint32_t d,
     if ((size_t)d > SIZE_MAX / (size_t)h || ((size_t)d * (size_t)h) > SIZE_MAX / d_stride) return 0;
     size_t src_len = (size_t)d * ny * s_stride;
     size_t dst_len = (size_t)d * (size_t)h * d_stride;
-    int ok = pn_bcn_decode_surface(nf, w, h, d, src, (uintptr_t)src_len, (uintptr_t)src_row_bytes,
-                                   dst, (uintptr_t)dst_len, (uintptr_t)dst_row_bytes) ? 1 : 0;
+    int ok = pn_bcn_decode_surface(nf, w, h, d, src, src_len, src_row_bytes,
+                                   dst, dst_len, dst_row_bytes) ? 1 : 0;
 #ifdef TESTLAB_INJECT_BCN
     if (ok) testlab_inject_bcn_corrupt(dst, w, h, d, d_stride, info.bytes_per_pixel);
 #endif
     return ok;
 }
 
-#else
-
-// A build without rt-gpu-hal has no software BCn decoder: the texture stays undecoded.
-int vka_bcn_is_nvn(int f) {
-    return f >= 0x41 && f <= 0x50;
-}
-
-int vka_bcn_fallback_decode(int nf, uint32_t w, uint32_t h, uint32_t d,
-                            const uint8_t *src, size_t src_row_bytes,
-                            uint8_t *dst, size_t dst_row_bytes) {
-    (void)nf;
-    (void)w;
-    (void)h;
-    (void)d;
-    (void)src;
-    (void)src_row_bytes;
-    (void)dst;
-    (void)dst_row_bytes;
-    return 0;
-}
-#endif
-
 #if defined(__ANDROID__) && !defined(VKA_BCN_HOST_TEST)
 #include "vka.h"
-#include "../../include/pn_texture.h"
 #include <sys/resource.h>
 #include <time.h>
 

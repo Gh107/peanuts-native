@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! The software BCn decoder: every family's block, whole surfaces with padded and short rows, and the C ABI.
+
+use rt_texture::bcn::{
+    PnBcnFormatInfo, PnBcnTargetFormat, bcn_format_info, decode_surface, is_bcn_nvn_format,
+    pn_bcn_decode_surface, pn_bcn_format_info, pn_bcn_is_nvn_format,
+};
+
+#[test]
+fn bcn_decode_covers_bc1_to_bc7_and_ffi() {
+    assert!(!is_bcn_nvn_format(0x40));
+    assert!(is_bcn_nvn_format(0x41));
+    assert!(is_bcn_nvn_format(0x50));
+    assert!(!pn_bcn_is_nvn_format(0x51));
+
+    let mut finfo = PnBcnFormatInfo {
+        target_format: PnBcnTargetFormat::Rgba8Unorm,
+        bytes_per_pixel: 0,
+        block_bytes: 0,
+        is_srgb: false,
+    };
+    assert!(unsafe { pn_bcn_format_info(0x45, &mut finfo) });
+    assert_eq!(finfo.target_format, PnBcnTargetFormat::Rgba8Srgb);
+    assert_eq!(finfo.block_bytes, 8);
+    assert!(finfo.is_srgb);
+    assert_eq!(
+        bcn_format_info(0x4D).unwrap().target_format,
+        PnBcnTargetFormat::Rgba8Unorm
+    );
+    assert_eq!(
+        bcn_format_info(0x50).unwrap().target_format,
+        PnBcnTargetFormat::Rgba16Sfloat
+    );
+
+    // 1. BC1 solid white.
+    let bc1_white = [0xFFu8, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
+    let mut rgba = [0u8; 4 * 4 * 4];
+    assert!(decode_surface(0x42, 4, 4, 1, &bc1_white, 8, &mut rgba, 16));
+    assert!(rgba.iter().all(|&b| b == 255));
+
+    // 2. BC1 punchthrough alpha.
+    let bc1_alpha = [0x00u8, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+    assert!(unsafe {
+        pn_bcn_decode_surface(
+            0x42,
+            4,
+            4,
+            1,
+            bc1_alpha.as_ptr(),
+            bc1_alpha.len(),
+            8,
+            rgba.as_mut_ptr(),
+            rgba.len(),
+            16,
+        )
+    });
+    assert_eq!(rgba[3], 0);
+
+    // 3. BC2 explicit alpha.
+    let mut bc2 = [0u8; 16];
+    bc2[0] = 0x5A; // texel 0 alpha=0xA -> 0xAA, texel 1 alpha=0x5 -> 0x55
+    bc2[8..12].copy_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
+    assert!(decode_surface(0x43, 4, 4, 1, &bc2, 16, &mut rgba, 16));
+    assert_eq!(rgba[3], 0xAA);
+    assert_eq!(rgba[7], 0x55);
+
+    // 4. BC3 interpolated alpha + color.
+    let bc3 = [
+        200, 60, 0x08, 0, 0, 0, 0, 0, // alpha: texel0=200, texel1=60
+        0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, // white RGB
+    ];
+    assert!(decode_surface(0x44, 4, 4, 1, &bc3, 16, &mut rgba, 16));
+    assert_eq!(rgba[0], 255);
+    assert_eq!(rgba[3], 200);
+    assert_eq!(rgba[7], 60);
+
+    // 5. BC4 UNORM & SNORM.
+    let bc4 = [200u8, 60, 0x08, 0, 0, 0, 0, 0];
+    let mut r8 = [0u8; 16];
+    assert!(decode_surface(0x49, 4, 4, 1, &bc4, 8, &mut r8, 4));
+    assert_eq!(r8[0], 200);
+    assert_eq!(r8[1], 60);
+    // SNORM: -128 reads as -127; red0 <= red1 gives four steps between them, then -127 and 127 (texels: indices 0, 1, 2, 7).
+    let bc4s = [0x80u8, 0x40, 0x88, 0x0E, 0, 0, 0, 0];
+    let mut s8 = [0u8; 16];
+    assert!(decode_surface(0x4A, 4, 4, 1, &bc4s, 8, &mut s8, 4));
+    assert_eq!(
+        s8[..4].iter().map(|&b| b as i8).collect::<Vec<_>>(),
+        [-127, 64, -89, 127]
+    );
+    // red0 > red1: six steps between them (100, -50; texels: indices 0, 1, 2, 7).
+    let bc4s = [100u8, 0xCE, 0x88, 0x0E, 0, 0, 0, 0];
+    assert!(decode_surface(0x4A, 4, 4, 1, &bc4s, 8, &mut s8, 4));
+    assert_eq!(
+        s8[..4].iter().map(|&b| b as i8).collect::<Vec<_>>(),
+        [100, -50, 79, -29]
+    );
+
+    // 6. BC5 UNORM R+G.
+    let bc5 = [180u8, 180, 0, 0, 0, 0, 0, 0, 90, 90, 0, 0, 0, 0, 0, 0];
+    let mut rg8 = [0u8; 32];
+    assert!(decode_surface(0x4B, 4, 4, 1, &bc5, 16, &mut rg8, 8));
+    assert_eq!(rg8[0], 180);
+    assert_eq!(rg8[1], 90);
+
+    // 7. BC6H valid alpha = 1.0 (0x3C00).
+    let mut bc6 = [0u8; 16];
+    bc6[0] = 0x03;
+    let mut rgba16 = [0u8; 16 * 8];
+    assert!(decode_surface(0x50, 4, 4, 1, &bc6, 16, &mut rgba16, 32));
+    assert_eq!(u16::from_le_bytes([rgba16[6], rgba16[7]]), 0x3C00);
+
+    // 8. BC7 mode 6 solid white.
+    let mut bc7_solid = [0u8; 16];
+    bc7_solid[0] = 0x40;
+    for b in &mut bc7_solid[1..10] {
+        *b = 0xFF;
+    }
+    assert!(decode_surface(0x4D, 4, 4, 1, &bc7_solid, 16, &mut rgba, 16));
+    assert!(rgba[0] >= 254 && rgba[3] >= 254);
+
+    // Bounds safety check: short buffers must cleanly return false.
+    assert!(!decode_surface(
+        0x42,
+        4,
+        4,
+        1,
+        &bc1_white[..4],
+        8,
+        &mut rgba,
+        16
+    ));
+    assert!(!decode_surface(
+        0x42,
+        4,
+        4,
+        1,
+        &bc1_white,
+        8,
+        &mut rgba[..16],
+        16
+    ));
+}
+
+#[test]
+fn bcn_decode_surface_honours_row_padding_and_cuts_edge_blocks() {
+    // A buffer -> texture copy decodes a region with the game's row stride (padding after the
+    // blocks) into a level that may be smaller than the blocks cover (a 6x3 mip of 8x4 blocks).
+    let red = [0x00u8, 0xF8, 0x1F, 0x00, 0, 0, 0, 0]; // c0 = red, c1 = blue, every index 0
+    let blue = [0x00u8, 0xF8, 0x1F, 0x00, 0x55, 0x55, 0x55, 0x55]; // every index 1
+    let mut bc1 = vec![0xEEu8; 32]; // two blocks, then 16 bytes of padding
+    bc1[..8].copy_from_slice(&red);
+    bc1[8..16].copy_from_slice(&blue);
+    let pitch = 7 * 4; // one spare texel per row: must stay untouched
+    let mut rgba = vec![0xAAu8; pitch * 3];
+    assert!(decode_surface(0x42, 6, 3, 1, &bc1, 32, &mut rgba, pitch));
+    for y in 0..3 {
+        let row = &rgba[y * pitch..];
+        assert_eq!(&row[0..4], &[255, 0, 0, 255], "red block, row {y}");
+        assert_eq!(&row[16..20], &[0, 0, 255, 255], "blue block, row {y}");
+        assert_eq!(
+            &row[20..24],
+            &[0, 0, 255, 255],
+            "last texel of the level, row {y}"
+        );
+        assert_eq!(&row[24..28], &[0xAA; 4], "past the level, row {y}");
+    }
+    // The source must hold whole padded rows; one byte short is refused.
+    assert!(!decode_surface(
+        0x42,
+        6,
+        3,
+        1,
+        &bc1[..31],
+        32,
+        &mut rgba,
+        pitch
+    ));
+
+    // BC3 (16-byte blocks) with padding: alpha from the BC4-style half, colour from the BC1 half.
+    let mut bc3 = vec![0u8; 48];
+    bc3[0] = 255; // alpha endpoints 255 / 0, every index 0 -> 255
+    bc3[8..16].copy_from_slice(&red);
+    bc3[16] = 0; // second block: alpha 0
+    bc3[17] = 255;
+    bc3[24..32].copy_from_slice(&blue);
+    let mut rgba3 = vec![0u8; 8 * 4 * 4];
+    assert!(decode_surface(0x44, 8, 4, 1, &bc3, 48, &mut rgba3, 8 * 4));
+    assert_eq!(&rgba3[0..4], &[255, 0, 0, 255]);
+    assert_eq!(&rgba3[16..20], &[0, 0, 255, 0]);
+    assert_eq!(&rgba3[3 * 32 + 28..3 * 32 + 32], &[0, 0, 255, 0]);
+}
+
+#[test]
+fn bcn_rejects_short_rows_before_writing() {
+    // Five BC1 pixels need two compressed blocks and 20 decoded bytes per row.
+    // Spare buffer capacity must not make overlapping rows valid.
+    let src = [0; 32];
+    let mut dst = [0xAA; 100];
+    for (src_pitch, dst_pitch) in [(15, 20), (16, 19)] {
+        assert!(!decode_surface(
+            0x42, 5, 5, 1, &src, src_pitch, &mut dst, dst_pitch
+        ));
+        assert_eq!(dst, [0xAA; 100]);
+    }
+}
+
+#[test]
+fn bcn_decodes_partial_blocks_with_tight_and_padded_rows() {
+    // Two 5x5 BC4 slices. Each block selects its first endpoint for every pixel.
+    for (src_pitch, dst_pitch, src_step, dst_step) in [(0, 0, 16, 5), (24, 8, 24, 8)] {
+        let mut src = vec![0; 4 * src_step];
+        for (i, row) in src.chunks_exact_mut(src_step).enumerate() {
+            row[0] = 1 + 2 * i as u8;
+            row[8] = row[0] + 1;
+        }
+        let mut dst = vec![0xAA; 10 * dst_step];
+        assert!(decode_surface(
+            0x49, 5, 5, 2, &src, src_pitch, &mut dst, dst_pitch
+        ));
+        for (row, v) in dst
+            .chunks_exact(dst_step)
+            .zip([1, 1, 1, 1, 3, 5, 5, 5, 5, 7])
+        {
+            assert_eq!(&row[..5], &[v, v, v, v, v + 1]);
+            assert!(row[5..].iter().all(|&b| b == 0xAA));
+        }
+    }
+}

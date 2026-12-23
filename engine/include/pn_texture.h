@@ -198,6 +198,27 @@
  */
 #define PN_TEX_VIEW_RO 2
 
+enum PnBcnTargetFormat
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    PnBcnTargetFormat_Rgba8Unorm = 0,
+    PnBcnTargetFormat_Rgba8Srgb = 1,
+    PnBcnTargetFormat_R8Unorm = 2,
+    PnBcnTargetFormat_R8Snorm = 3,
+    PnBcnTargetFormat_Rg8Unorm = 4,
+    PnBcnTargetFormat_Rg8Snorm = 5,
+    PnBcnTargetFormat_Rgba16Sfloat = 6,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnBcnTargetFormat PnBcnTargetFormat;
+#else
+typedef uint8_t PnBcnTargetFormat;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
 /**
  * How the texels reach the image.
  */
@@ -379,6 +400,13 @@ typedef struct PnTexWbQueue PnTexWbQueue;
  * those of the pieces before it.
  */
 typedef struct PnUploadPlan PnUploadPlan;
+
+typedef struct PnBcnFormatInfo {
+    PnBcnTargetFormat target_format;
+    uint8_t bytes_per_pixel;
+    uint8_t block_bytes;
+    bool is_srgb;
+} PnBcnFormatInfo;
 
 typedef struct PnTiledLevel {
     uint64_t base;
@@ -1106,6 +1134,34 @@ extern "C" {
 extern int32_t nvn_gob_switch2;
 
 extern uint32_t nvn_band_min_bytes;
+
+bool pn_bcn_is_nvn_format(int32_t nvn_format);
+
+/**
+ * Queries target Vulkan-equivalent format metadata for an NVN BC1-BC7 format code.
+ *
+ * # Safety
+ * `out` must be a valid, aligned, non-null pointer.
+ */
+bool pn_bcn_format_info(int32_t nvn_format, struct PnBcnFormatInfo *out);
+
+/**
+ * Decodes a BC1-BC7 surface into an uncompressed RGBA8/R8/RG8/RGBA16F destination buffer.
+ *
+ * # Safety
+ * `src` must point to at least `src_len` readable bytes and `dst` must point to at least
+ * `dst_len` writable bytes.
+ */
+bool pn_bcn_decode_surface(int32_t nvn_format,
+                           uint32_t width,
+                           uint32_t height,
+                           uint32_t depth,
+                           const uint8_t *src,
+                           size_t src_len,
+                           size_t src_row_bytes,
+                           uint8_t *dst,
+                           size_t dst_len,
+                           size_t dst_row_bytes);
 
 uint64_t nvn_bl_offset(uint32_t x,
                        uint32_t y,

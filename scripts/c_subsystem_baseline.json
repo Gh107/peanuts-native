@@ -131,7 +131,7 @@
     "engine/gfx/vk_android/vka.h": 947,
     "engine/gfx/vk_android/vka_abi_compat.h": 49,
     "engine/gfx/vk_android/vka_auto.h": 70,
-    "engine/gfx/vk_android/vka_bcn_fallback.c": 364,
+    "engine/gfx/vk_android/vka_bcn_fallback.c": 340,
     "engine/gfx/vk_android/vka_bind.c": 261,
     "engine/gfx/vk_android/vka_bind.h": 92,
     "engine/gfx/vk_android/vka_block_linear_spv.h": 108,

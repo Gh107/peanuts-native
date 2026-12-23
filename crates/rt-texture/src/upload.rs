@@ -200,5 +200,5 @@ pub fn decode_rows(
     if src.len() < (y1 - y0) as usize * src_pitch || dst.len() < (t1 - t0) as usize * dst_pitch {
         return false;
     }
-    rt_gpu_hal::decode_surface(nvn_format, w, t1 - t0, 1, src, src_pitch, dst, dst_pitch)
+    crate::bcn::decode_surface(nvn_format, w, t1 - t0, 1, src, src_pitch, dst, dst_pitch)
 }

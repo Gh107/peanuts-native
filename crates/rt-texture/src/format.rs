@@ -248,7 +248,7 @@ pub fn nvn_block(f: i32) -> (u8, u8, u8) {
         let (w, h) = ASTC[((f - 0x79) % 14) as usize];
         return (16, w, h);
     }
-    if let Some(info) = rt_gpu_hal::bcn_format_info(f) {
+    if let Some(info) = crate::bcn::bcn_format_info(f) {
         return (info.block_bytes, 4, 4);
     }
     const RANGES: [(i32, i32, u8); 37] = [
@@ -354,9 +354,9 @@ pub fn texel_bytes(v: i32) -> u8 {
 
 /// Translate the HAL decoder target to a Vulkan storage image and sampling view.
 pub fn bcn_decoded(f: i32) -> Option<(i32, i32, u8, u8)> {
-    use rt_gpu_hal::PnBcnTargetFormat as T;
+    use crate::bcn::PnBcnTargetFormat as T;
     use vk::*;
-    let info = rt_gpu_hal::bcn_format_info(f)?;
+    let info = crate::bcn::bcn_format_info(f)?;
     let image = match info.target_format {
         T::Rgba8Unorm | T::Rgba8Srgb => R8G8B8A8_UNORM,
         T::R8Unorm => R8_UNORM,

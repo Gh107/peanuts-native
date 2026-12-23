@@ -3,7 +3,7 @@
 //! BC7 two-subset partitions, checked by decoding real mode 1 blocks.
 //! BC6H's two-region modes read the first 32 of the same table.
 
-use rt_gpu_hal::{decode_bc6h_block, decode_bc7_block};
+use rt_texture::bcn::{decode_bc6h_block, decode_bc7_block};
 
 // The D3D11 BC7 two-subset partition table, bit k = texel k (row-major) in subset 1.
 #[rustfmt::skip]

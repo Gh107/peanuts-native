@@ -85,8 +85,8 @@ class HalRtMigrationTests(unittest.TestCase):
         ):
             self.assertIn(fn, hal_c)
 
-        self.assertIn("#if defined(PN_HAS_RT_GPU_HAL) && PN_HAS_RT_GPU_HAL", bcn_c)
-        self.assertIn("pn_gpu_hal.h", bcn_c)
+        self.assertNotIn("PN_HAS_RT_GPU_HAL", bcn_c)
+        self.assertIn("pn_texture.h", bcn_c)
         for fn in (
             "pn_bcn_is_nvn_format(",
             "pn_bcn_format_info(",

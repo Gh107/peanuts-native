@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Multi-GPU HAL and BC1-BC7 fallback primitives (incorporating driver tables from igawa6).
+// Multi-GPU HAL (incorporating driver tables from igawa6).
 
 pub mod adaptive;
-pub mod bcn;
 pub mod budget;
 pub mod caps_off;
 pub mod clear_readback;
@@ -26,12 +25,6 @@ pub use adaptive::{
     pn_hal_pace_gpu, pn_hal_thermal_scale, pn_hal_top3_busiest, thermal_scale, top3_busiest,
     PN_PSI_UNKNOWN, PnAdaptiveAdvice, PnAdaptiveSample, PnAdaptiveState, PnHalAdpfPolicy,
     PnHalThreadSample, PnMemPressure, PnThermalLevel,
-};
-pub use bcn::{
-    bcn_format_info, decode_bc1_block, decode_bc2_block, decode_bc3_block, decode_bc4_snorm_block,
-    decode_bc4_unorm_block, decode_bc5_snorm_block, decode_bc5_unorm_block, decode_bc6h_block,
-    decode_bc7_block, decode_surface, is_bcn_nvn_format, pn_bcn_decode_surface,
-    pn_bcn_format_info, pn_bcn_is_nvn_format, PnBcnFormatInfo, PnBcnTargetFormat,
 };
 pub use clear_readback::{check_clear_readback, pn_gfx_clear_readback_check, rgba8_max_diff};
 pub use compat::{

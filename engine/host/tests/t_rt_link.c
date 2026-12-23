@@ -22,13 +22,13 @@ int main(void) {
     pn_rt_env_set_override("PN_TEST_RT_LINK", "7");
     const char *v = pn_rt_env_get("PN_TEST_RT_LINK");
     CHECK(v && strcmp(v, "7") == 0);
-    CHECK(pn_bcn_is_nvn_format(0x41) && !pn_bcn_is_nvn_format(0));
+    CHECK(strcmp(pn_hal_backend_name(pn_hal_classify_backend(18, 0x5143, 0)), "TurnipAdreno") == 0);
     CHECK(pn_mem_abi_version() == PN_MEM_ABI_VERSION && pn_rg_abi_version() == ((PN_RG_ABI_MAJOR << 16) | PN_RG_ABI_MINOR));
     CHECK(pn_sched_watchdog_slice_ms(true, false) == PN_WATCHDOG_FAST_SLICE_MS && pn_sched_watchdog_slice_ms(false, false) == PN_WATCHDOG_IDLE_SLICE_MS);
     CHECK(pn_fg_validate_pe_bytes(NULL, 0) != PnPeStatus_Ok);
     CHECK(pn_core_host_api_v1().api_version == PN_CORE_HOST_API_VERSION_1);
     CHECK(pn_pso_dual_src(NULL, 0, NULL, 0, NULL, NULL, 0) == -1);
-    CHECK(pn_tex_srgb_twin(37) == 43);   // R8G8B8A8_UNORM's sRGB view
+    CHECK(pn_tex_srgb_twin(37) == 43 && pn_bcn_is_nvn_format(0x41) && !pn_bcn_is_nvn_format(0));   // 37: R8G8B8A8_UNORM, 43 its sRGB view
     CHECK(pn_vkb_diag_begin() == 0 && pn_nvn_prog_owns(&(PnNvnProgram){.serial = 1}));
     if (fails) return 1;
     printf("t_rt_link: ok (librt_host.a: all eleven parts linked and answering)\n");

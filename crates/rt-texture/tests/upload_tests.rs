@@ -182,7 +182,7 @@ fn bcn_goes_to_the_helpers_only_with_the_switch_and_within_its_limits() {
 fn a_bcn_surface_decoded_by_the_plans_parts_is_the_whole_surface_decoded() {
     // Every BCn format, heights that are not a multiple of 4: decode_rows on each part of the plan
     // gives what one decode of the whole level gives.
-    use rt_gpu_hal::decode_surface;
+    use rt_texture::bcn::decode_surface;
     use rt_texture::format::bcn_decoded;
     use rt_texture::upload::{decode_rows, part_texel_rows};
     let mut seed = 0x9E37_79B9u32;

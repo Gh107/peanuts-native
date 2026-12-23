@@ -378,27 +378,6 @@ typedef uint8_t PnMemPressure;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
-enum PnBcnTargetFormat
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : uint8_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-    PnBcnTargetFormat_Rgba8Unorm = 0,
-    PnBcnTargetFormat_Rgba8Srgb = 1,
-    PnBcnTargetFormat_R8Unorm = 2,
-    PnBcnTargetFormat_R8Snorm = 3,
-    PnBcnTargetFormat_Rg8Unorm = 4,
-    PnBcnTargetFormat_Rg8Snorm = 5,
-    PnBcnTargetFormat_Rgba16Sfloat = 6,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum PnBcnTargetFormat PnBcnTargetFormat;
-#else
-typedef uint8_t PnBcnTargetFormat;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
-
 enum PnGpuBackend
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
@@ -549,13 +528,6 @@ typedef struct PnHalThreadSample {
     int32_t tid;
     uint64_t ns;
 } PnHalThreadSample;
-
-typedef struct PnBcnFormatInfo {
-    PnBcnTargetFormat target_format;
-    uint8_t bytes_per_pixel;
-    uint8_t block_bytes;
-    bool is_srgb;
-} PnBcnFormatInfo;
 
 /**
  * rt-config's `pn_rt_env_get`: a switch's value, or null when it is not set.
@@ -1070,34 +1042,6 @@ void pn_hal_pace_cpu(char *out, uintptr_t cap);
  * `out` must be null or writable for `cap` bytes.
  */
 void pn_hal_pace_gpu(char *out, uintptr_t cap);
-
-bool pn_bcn_is_nvn_format(int32_t nvn_format);
-
-/**
- * Queries target Vulkan-equivalent format metadata for an NVN BC1-BC7 format code.
- *
- * # Safety
- * `out` must be a valid, aligned, non-null pointer.
- */
-bool pn_bcn_format_info(int32_t nvn_format, struct PnBcnFormatInfo *out);
-
-/**
- * Decodes a BC1-BC7 surface into an uncompressed RGBA8/R8/RG8/RGBA16F destination buffer.
- *
- * # Safety
- * `src` must point to at least `src_len` readable bytes and `dst` must point to at least
- * `dst_len` writable bytes.
- */
-bool pn_bcn_decode_surface(int32_t nvn_format,
-                           uint32_t width,
-                           uint32_t height,
-                           uint32_t depth,
-                           const uint8_t *src,
-                           uintptr_t src_len,
-                           uintptr_t src_row_bytes,
-                           uint8_t *dst,
-                           uintptr_t dst_len,
-                           uintptr_t dst_row_bytes);
 
 /**
  * Notes a draw: its pass serial and its pixel shader's key. Nothing while the guard is closed.

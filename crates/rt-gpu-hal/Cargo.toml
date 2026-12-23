@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license = "GPL-3.0-only"
-description = "Multi-GPU HAL classification, quirk bitflags, LSFG defaults, and BC1-BC7 decode primitives"
+description = "Multi-GPU HAL classification, quirk bitflags and LSFG defaults"
 
 [lib]
 crate-type = ["rlib"]
