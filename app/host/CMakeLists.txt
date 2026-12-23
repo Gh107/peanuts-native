@@ -42,7 +42,7 @@ set(TP ${ROOT}/third_party)
 set(GEN ${CMAKE_CURRENT_BINARY_DIR}/gen)
 
 # Mach-O assembly → ELF assembly (macho_asm_to_elf.py), so the Apple sources stay as they are
-set(ASM_IN ${HOST}/entry.S ${GFX}/nvn/nvn_entry.S ${GFX}/nvn/nvn_thunks.S)
+set(ASM_IN ${HOST}/entry.S ${GFX}/nvn/nvn_entry.S)
 set(ASM_OUT)
 foreach(s ${ASM_IN})
   get_filename_component(n ${s} NAME_WE)

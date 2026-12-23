@@ -1,6 +1,6 @@
 // The NVN interface layer's files (engine/gfx/nvn/nvn_*.c): what they share. Included by them only
 // NVN interface layer: takes over the nvnBootstrapLoader imported by main; the NVN driver in sdk is not executed at all.
-// All 523 NVN names return counting thunks (nvn_thunks.S), and the thunks forward to the implementations here:
+// A game that asks for an NVN name gets the implementation here (crates/rt-nvn/src/slots.rs):
 //   - those with semantics (device / memory pools / textures and samplers / queue / window / sync / events / command buffer memory) are implemented per NVN semantics, and the objects are real;
 //   - those that only change GPU state and have no CPU-visible result (state objects, bindings, draws, clears...) are recorded as commands and replayed at submit;
 //   - the rest (the 307 that main only loads but never calls + those without a prototype in the header) go to nvn_unimpl_entry: reports a failure and prints the name when called.
@@ -13,7 +13,6 @@
 #define NVN_INTERNAL_H
 #include "../../host/hle.h"
 #include "nvn_protos.h"
-#include "nvn_count.h"
 #include "nvn_tex.h"
 #include "../../include/pn_nvn.h"   // pn_nvn_dp_* (descriptor pools), pn_nvn_cmd_* (rooms for empty-pool command memory grants, #807), pn_nvn_ft_* (textures the CPU fills in place), pn_nvn_prog_* (program keys by serial)
 #include "../tex/nvn_deswizzle.h"
@@ -28,10 +27,9 @@
 #include <sys/resource.h>
 #include <assert.h>
 #include <stdatomic.h>
-typedef struct { _Atomic uint64_t cnt; void *fn; } nvn_slot_t;
-extern const char *nvn_names[NVN_NFUNC];
 
 typedef struct { const char *name; void *fn; } nvn_impl;
+#define NVN_NFUNC PN_NVN_NAMES
 #define NVN(name, ret, ...)                                                                       \
     static ret h_##name(__VA_ARGS__);                                                             \
     static const NVNT_##name chk_##name __attribute__((unused)) = h_##name;                       \
@@ -86,9 +84,6 @@ void h_nvnMemoryPoolBuilderSetFlags(NVNmemoryPoolBuilder *b, int f);
 NVNboolean h_nvnMemoryPoolInitialize(NVNmemoryPool *p, const NVNmemoryPoolBuilder *b);
 void h_nvnMemoryPoolFinalize(NVNmemoryPool *p);
 extern int g_log;                                        // nvn_slots.c: DM_NVN_LOG (OLOG)
-extern nvn_slot_t nvn_slot[NVN_NFUNC];                   // nvn_slots.c: the slot table the thunks read
-extern void *nvn_real[NVN_NFUNC];                        // nvn_slots.c: DM_NVN_PROF
-extern _Atomic uint64_t nvn_prof_ticks[NVN_NFUNC];       // nvn_slots.c: DM_NVN_PROF
 int nvn_counting(void);                                  // nvn_slots.c: whether the counting thunks are in use
 void *nvn_lookup(const char *name);                      // nvn_slots.c: an NVN name's thunk
 extern pthread_mutex_t g_sub_mu;                         // nvn_present.c: one submission at a time
@@ -98,7 +93,7 @@ void ft_flush(const uint8_t *a, uint64_t n);             // nvn_texture.c: flush
 void cs_dump(void);                                      // nvn_cmdmem.c: DM_NVN_CMDSTAT, once a frame
 int cs_on(void);                                         // nvn_cmdmem.c: whether they are counted
 void cmd_room(cmd_t *o, uint32_t need);                  // nvn_cmdmem.c: room for a record
-void rec_setup(void (*implement)(const char *name, void *fn));   // nvn_record.c: the implementations of crates/rt-nvn, and what they ask the host
+void rec_setup(void);                                    // nvn_record.c: what recording asks the host (crates/rt-nvn/src/record/)
 // nvn_shpool.c: shader-code pools (DM_VK_PLACE_SHADER_POOLS, DM_VK_SHPOOL_LOG)
 void shp_add(const pool_t *o, uint64_t gen);
 int shp_skip(int k, uint64_t a, uint64_t n);

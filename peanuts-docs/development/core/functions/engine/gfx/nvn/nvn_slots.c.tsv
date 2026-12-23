@@ -1,0 +1,12 @@
+kind	name	function	commit	fate	where	test	why
+function	NVN(nvnCommandBufferSetDebugLabel)			moved	crates/rt-nvn/src/slots.rs::nothing	crates/rt-nvn/src/slots.rs::only_command_buffers_functions_are_called_on_the_games_stack	
+function	NVN(nvnProgramSetDebugLabel)			moved	crates/rt-nvn/src/slots.rs::nothing	crates/rt-nvn/src/slots.rs::only_command_buffers_functions_are_called_on_the_games_stack	
+function	NVN(nvnQueueSetDebugLabel)			moved	crates/rt-nvn/src/slots.rs::nothing	crates/rt-nvn/src/slots.rs::only_command_buffers_functions_are_called_on_the_games_stack	
+function	NVN(nvnSamplerPoolSetDebugLabel)			moved	crates/rt-nvn/src/slots.rs::nothing	crates/rt-nvn/src/slots.rs::only_command_buffers_functions_are_called_on_the_games_stack	
+function	NVN(nvnTexturePoolSetDebugLabel)			moved	crates/rt-nvn/src/slots.rs::nothing	crates/rt-nvn/src/slots.rs::only_command_buffers_functions_are_called_on_the_games_stack	
+function	NVN(nvnWindowSetDebugLabel)			moved	crates/rt-nvn/src/slots.rs::nothing	crates/rt-nvn/src/slots.rs::only_command_buffers_functions_are_called_on_the_games_stack	
+function	implement			moved	crates/rt-nvn/src/slots.rs::fill	crates/rt-nvn/src/slots.rs::a_wrong_table_is_told	
+function	nvn_nop			moved	crates/rt-nvn/src/slots.rs::nothing	crates/rt-nvn/src/slots.rs::only_command_buffers_functions_are_called_on_the_games_stack	
+function	nvn_nops_register			moved	crates/rt-nvn/src/slots.rs::fill	crates/rt-nvn/src/slots.rs::only_command_buffers_functions_are_called_on_the_games_stack	
+function	nvn_unimpl_c			moved	crates/rt-nvn/src/slots.rs::nvn_unimpl_c	crates/rt-nvn/src/slots.rs::each_name_has_one_slot	
+branch	if (pn_env_get("DM_NVN_PROF"))	nvn_nops_register		moved	crates/rt-nvn/src/slots.rs::fill	crates/rt-nvn/src/slots.rs::only_command_buffers_functions_are_called_on_the_games_stack	

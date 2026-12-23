@@ -6,9 +6,10 @@
 #include <string.h>
 #include "nvn_protos.h"
 #include "pn_nvn.h"
+// (the slots as the game finds them: the entries of nvn_entry.S are not here)
 static void *rust_named(const char *name) {
-    size_t n; const PnNvnImpl *of;
-    for (size_t part = 0; (of = pn_nvn_implementations(part, &n)); part++) for (size_t i = 0; i < n; i++) if (!strcmp(of[i].name, name)) return (void *)of[i].call;
+    static int filled; if (!filled++) { static const PnNvnEntries none = {(void *)1, (void *)2, (void *)3}; pn_nvn_slots_fill(NULL, 0, &none, false); }
+    for (int i = 0; i < PN_NVN_NAMES; i++) if (!strcmp(nvn_names[i], name)) { const void *call = nvn_big_real[i] ? nvn_big_real[i] : nvn_slot[i].call; if (call != (void *)1) return (void *)call; }
     printf("%s is not there\n", name); exit(1);
 }
 // What a test's host does not have: none of the pointers may be null

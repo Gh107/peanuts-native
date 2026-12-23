@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Turn one of the host's Mach-O assembly files (engine/host/entry.S, engine/gfx/nvn/nvn_entry.S, the generated nvn_thunks.S) into ELF assembly for the Android build, so the Apple
+# Turn one of the host's Mach-O assembly files (engine/host/entry.S, engine/gfx/nvn/nvn_entry.S) into ELF assembly for the Android build, so the Apple
 # sources stay as they are. Usage: macho_asm_to_elf.py <in.S> <out.S>
 # Rules: a C symbol loses Mach-O's leading underscore; sym@PAGE / sym@PAGEOFF become sym / :lo12:sym; .private_extern becomes .hidden; .zerofill becomes a .bss block
 # (the current section is kept, as Mach-O's .zerofill keeps it); .cstring becomes a mergeable string section; a call to a Darwin function goes to its platform-layer twin.

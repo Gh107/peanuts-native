@@ -46,11 +46,7 @@ static int rec_switch(PnNvnRecSwitch which) {
     }
     return 0;
 }
-void rec_setup(void (*implement)(const char *name, void *fn)) {   // each implementation of the crate goes to implement
+void rec_setup(void) {
     static const PnNvnRecHost host = {.room = cmd_room, .named = shp_bind_slow, .place = gpb_pool_need, .call_site = call_site, .unmapped = dm_guest_unmapped, .switch_ = rec_switch};
     pn_nvn_rec_setup(&host);
-    size_t n;
-    const PnNvnImpl *of;
-    for (size_t part = 0; (of = pn_nvn_implementations(part, &n)); part++)
-        for (size_t i = 0; i < n; i++) implement(of[i].name, (void *)of[i].call);
 }

@@ -336,10 +336,13 @@ int main(int argc, char **argv) {
     int flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE | MAP_NORESERVE;
     if (mmap((void *)GUEST, GUEST_SIZE, PROT_READ | PROT_WRITE, flags, -1, 0) != (void *)GUEST || (g = mmap((void *)GAME, sizeof *g, PROT_READ | PROT_WRITE, flags, -1, 0)) != (void *)GAME
         || mmap((void *)LENT, 2ull << 30, PROT_READ | PROT_WRITE, flags, -1, 0) != (void *)LENT) return 1;
-    for (const nvn_impl *i = __start_swnvn; i < __stop_swnvn; i++) implement(i->name, i->fn);
 #ifdef NEW
-    rec_setup(implement);
+    rec_setup(); static const PnNvnEntries none = {(void *)1, (void *)2, (void *)3}; pn_nvn_slots_fill((const PnNvnImpl *)__start_swnvn, (size_t)(__stop_swnvn - __start_swnvn), &none, false);
+    const void *empty = pn_nvn_lookup("nvnWindowFinalize", false);
+    for (int i = 0; i < PN_NVN_NAMES; i++) { const void *call = nvn_big_real[i] ? nvn_big_real[i] : nvn_slot[i].call; if (call != (void *)1 && call != empty) implement(nvn_names[i], (void *)call); }
     for (int k = 0; k < POOLS; k++) { pn_nvn_dp_put(&g->tp[k], base_of(k, 1), 0); pn_nvn_dp_put(&g->sp[k], 0, base_of(k, 0)); }
+#else
+    for (const nvn_impl *i = __start_swnvn; i < __stop_swnvn; i++) implement(i->name, i->fn);
 #endif
     qsort(all, (size_t)count, sizeof *all, by_name); for (int i = 0; i < count; i++) { if (i && !strcmp(all[i].name, all[i - 1].name)) die(all[i].name); mix(all[i].name, strlen(all[i].name)); }
     printf("%d functions, names %016llx\n", count, (unsigned long long)sum);

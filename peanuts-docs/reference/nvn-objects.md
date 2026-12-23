@@ -794,7 +794,7 @@ Games read this count as a position in their own command memory and size their h
 
 - **Symptom:** a jump to pc=0 right after the NVN bootstrap loader (`lr=main+0x37fe930`, `[RED] NVN address lookup of an unknown name: nvnSetExternalDebuggerEnabledNVX`).
 - **Cause:** the game fetches an NVX extension of the SDK 8 driver by name and calls it without checking the pointer. Unknown names return null, as the real driver does for a name it lacks; this one the driver has.
-- **Fix:** it joins `engine/gfx/nvn/names.txt` (thunks regenerated with `gen_protos.py`; no prototype in `nvn.h`, so `NVN_NOPROTO`) as a no-op.
+- **Fix:** it joins `engine/gfx/nvn/names.txt` (no prototype in `nvn.h`) as a no-op.
 - **Found on:** [Super Smash Bros. Ultimate](../../games/01006A800016E000/README.md) (13.0.5).
 
 ### NVN entry points on the big host stack

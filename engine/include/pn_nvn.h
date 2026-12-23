@@ -45,6 +45,11 @@
 #define PN_NVN_SHP_ANSWERS 64
 
 /**
+ * How many names there are.
+ */
+#define PN_NVN_NAMES 739
+
+/**
  * Where a device item's value comes from.
  */
 typedef enum PnNvnDeviceFrom {
@@ -301,14 +306,6 @@ typedef struct PnNvnFrameHost {
 } PnNvnFrameHost;
 
 /**
- * An NVN name and the function the game gets for it.
- */
-typedef struct PnNvnImpl {
-    const char *name;
-    const void *call;
-} PnNvnImpl;
-
-/**
  * What recording needs of the host, all of it out of the common way.
  */
 typedef struct PnNvnRecHost {
@@ -360,6 +357,39 @@ typedef struct PnNvnShpRange {
 } PnNvnShpRange;
 
 /**
+ * An NVN name and the function the game gets for it.
+ */
+typedef struct PnNvnImpl {
+    const char *name;
+    const void *call;
+} PnNvnImpl;
+
+/**
+ * The entries of `nvn_entry.S`.
+ */
+typedef struct PnNvnEntries {
+    const void *unimplemented;
+    const void *big_stack;
+    const void *profiled;
+} PnNvnEntries;
+
+/**
+ * The thunks find a slot by its place: 16 bytes each.
+ */
+typedef struct PnNvnSlot {
+    /**
+     * The calls, while they are counted. Raised by the game's threads, read as an atomic.
+     */
+    uint64_t cnt;
+    const void *call;
+} PnNvnSlot;
+
+/**
+ * A C string that stays.
+ */
+typedef const char *PnNvnName;
+
+/**
  * A chunk's header. The host writes all of them as they are; `codec` is 0 and `stored` is `raw`.
  */
 typedef struct PnNvnCapChunk {
@@ -385,6 +415,28 @@ extern "C" {
  * The live shader-code pools of the table. The recorder asks for a use only while it is not 0.
  */
 extern int32_t pn_nvn_shp_live;
+
+/**
+ * The names, in the slots' order.
+ */
+extern const PnNvnName nvn_names[PN_NVN_NAMES];
+
+extern struct PnNvnSlot nvn_slot[PN_NVN_NAMES];
+
+/**
+ * The implementations that run on the large host stack.
+ */
+extern const void *nvn_big_real[PN_NVN_NAMES];
+
+/**
+ * `DM_NVN_PROF`: what the timing entry calls.
+ */
+extern const void *nvn_real[PN_NVN_NAMES];
+
+/**
+ * `DM_NVN_PROF`: the time in each since the last frame, by the platform's clock. Raised and read as atomics.
+ */
+extern uint64_t nvn_prof_ticks[PN_NVN_NAMES];
 
 /**
  * Visits every address and pointer in a record's payload of `size` bytes with its header. 0: an op the walk does not know, a
@@ -921,15 +973,6 @@ void pn_nvn_stage_key(const PnNvnShaderData *sd,
                       uint8_t *key);
 
 /**
- * The implementations of this crate, table by table: `count` takes how many the `i`th has. Null past the last.
- *
- * # Safety
- * `count` must be writable.
- */
-const struct PnNvnImpl *pn_nvn_implementations(size_t i,
-                                               size_t *count);
-
-/**
  * Before the game's first command.
  *
  * # Safety
@@ -1097,6 +1140,36 @@ bool pn_nvn_shp_holds(struct PnNvnShpAnswer *answers, uint64_t a, uint64_t n);
  * The summary of the log, at a present that has one.
  */
 void pn_nvn_shp_report(uint64_t presents);
+
+/**
+ * Fills the slots, before the game runs: `c` are the `n` implementations of the C files.
+ *
+ * # Safety
+ * `c`, unless `n` is 0, and `entries` must point to them.
+ */
+void pn_nvn_slots_fill(const struct PnNvnImpl *c,
+                       size_t n,
+                       const struct PnNvnEntries *entries,
+                       bool profile);
+
+/**
+ * The function a game gets for a name; null for one there is not.
+ *
+ * # Safety
+ * `name` must be null or a C string.
+ */
+const void *pn_nvn_lookup(const char *name, bool counted);
+
+/**
+ * An unimplemented function was called: the first time each, its name and arguments (`nvn_entry.S`).
+ *
+ * # Safety
+ * `slot` must be one of [`nvn_slot`].
+ */
+uint64_t nvn_unimpl_c(const struct PnNvnSlot *slot,
+                      uint64_t x0,
+                      uint64_t x1,
+                      uint64_t x2);
 
 #ifdef __cplusplus
 }  // extern "C"

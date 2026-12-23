@@ -70,6 +70,10 @@ static module_t *module_of(const void *p) { (void)p; return NULL; }
 #define dm_host_mutex_lock pthread_mutex_lock
 typedef struct { _Atomic uint64_t cnt; void *fn; } nvn_slot_t;
 #undef NVN_NFUNC
+#define nvn_slot test_slot   // (pn_nvn.h has the real ones)
+#define nvn_real test_real
+#define nvn_prof_ticks test_ticks
+#define nvn_names test_names
 enum { NVN_NFUNC = 24 };
 static nvn_slot_t nvn_slot[NVN_NFUNC]; static void *nvn_real[NVN_NFUNC]; static _Atomic uint64_t nvn_prof_ticks[NVN_NFUNC], g_sync_ns;
 static const char *const nvn_names[NVN_NFUNC] = {"nvnA0", "nvnA1", "nvnA2", "nvnA3", "nvnQueueSubmitCommands", "nvnA5", "nvnA6", "nvnA7", "nvnA8", "nvnA9", "nvnB0", "nvnB1", "nvnB2", "nvnB3", "nvnB4", "nvnB5", "nvnB6", "nvnB7", "nvnB8",

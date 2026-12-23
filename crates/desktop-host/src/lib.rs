@@ -22,9 +22,6 @@ mod platform {
     use std::sync::atomic::{AtomicI32, Ordering};
     use std::sync::{Mutex, OnceLock};
 
-    #[cfg(feature = "native-replay")]
-    include!(concat!(env!("OUT_DIR"), "/nvn_tables.rs"));
-
     #[cfg(target_os = "linux")]
     const CLOCK_MONOTONIC: c_int = 1;
     #[cfg(target_os = "macos")]
@@ -808,16 +805,6 @@ mod platform {
     pub extern "C" fn nvn_big_entry() {
         note("nvn_big_entry");
     }
-
-    #[cfg(feature = "native-replay")]
-    #[unsafe(no_mangle)]
-    pub static mut nvn_thunk: [*mut c_void; NVN_NFUNC] =
-        [nvn_unimpl_entry as *const () as *mut c_void; NVN_NFUNC];
-
-    #[cfg(feature = "native-replay")]
-    #[unsafe(no_mangle)]
-    pub static mut nvn_thunk_fast: [*mut c_void; NVN_NFUNC] =
-        [nvn_unimpl_entry as *const () as *mut c_void; NVN_NFUNC];
 
     // ---- Other platform/host symbols ----
     #[unsafe(no_mangle)]

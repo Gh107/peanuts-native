@@ -9,7 +9,7 @@ For the Android port as a whole see [PORTING.md](../../peanuts-docs/development/
 ### Taking over the NVN interface
 
 - The game's main program imports only one NVN symbol, `nvnBootstrapLoader`; all other NVN functions are obtained through it by name. The host takes over this import (`nvn/nvn_slots.c`), and not a single instruction of the original graphics driver is executed.
-- Every name the game can fetch (`nvn/names.txt`) has a thunk (`nvn/nvn_thunks.S`, a generated file): it first increments that function's call count and then jumps to the implementation.
+- Every name the game can fetch (`nvn/names.txt`) has a slot (`crates/rt-nvn/src/slots.rs`). The game gets the implementation's own address; a function that needs its slot (unimplemented ones, those on the large host stack) and, with the calls counted, every one has a thunk before it.
 - The functions games call have implementations, according to NVN semantics or empty (`g_nops` in `nvn_slots.c`); the rest are connected to a red-reporting stub that, when called, prints `[RED] NVN unimplemented function called: <name>` in the log.
 - Every implementation gets a compile-time signature check against `nvn/nvn_protos.h` (a generated file). `NVNboolean` parameters are received as `uint32_t` and only the low 8 bits are examined: the caller does not have to extend an argument narrower than 32 bits.
 
@@ -57,7 +57,7 @@ Binding conventions followed during translation (the NVN driver's layout, the sa
 | Location | Contents |
 |---|---|
 | `nvn/nvn_internal.h` | What the interface layer's files share: the `NVN()` macros, the helpers and variables more than one file uses |
-| `nvn/nvn_slots.c` | Interface layer: the NVN takeover (`nvnBootstrapLoader`), the name table and its slots, the unimplemented stub, the empty implementations, the big host stack, `DM_NVN_PROF` |
+| `nvn/nvn_slots.c` | Interface layer: the NVN takeover (`nvnBootstrapLoader`) and its switches (the names, their slots, the empty implementations: `crates/rt-nvn/src/slots.rs`) |
 | `nvn/nvn_device.c` | The device, the API version and device info, handles, timestamps, object serials |
 | `nvn/nvn_pool.c` | Memory pools, buffer objects and pool queries (the live pools and flushed ranges: `crates/rt-memory`; the census: `crates/rt-nvn`) |
 | `nvn/nvn_shpool.c` | Shader-code pools: the switches (`DM_VK_PLACE_SHADER_POOLS`, `DM_VK_SHPOOL_LOG`) and what a use places (the table: `crates/rt-nvn`) |
@@ -71,7 +71,7 @@ Binding conventions followed during translation (the NVN driver's layout, the sa
 | `nvn/nvn_present.c` | Submit and present: the suspend gate, the window, pacing on the frame rate `rt-scheduler` decides, the readings of a frame for `rt-nvn` |
 | `nvn/nvn_gpu.h` | The interface between the two layers (`gpb_*`), which the Vulkan replay implements |
 | `nvn/nvn_obj.h` | Host-side object layouts and the command record format, shared by both layers |
-| `nvn/nvn_entry.S`, `nvn/nvn_thunks.S` | Entries for the unimplemented stub and the timing wrapper, per-function thunks |
+| `nvn/nvn_entry.S` | Entries for the unimplemented stub, the timing wrapper and the large host stack |
 | `nvn/nvn_tex.h` | The C names for the texture storage of `crates/rt-texture` (`layout.rs`, `linear.rs`): size, alignment and level offsets |
 | `nvn/nvn_dirty.c`, `nvn/nvn_dirty.h` | Dirty pages of game memory by write protection, to decide whether a texture's contents have changed: the switches, the host's hooks and the C names of `crates/rt-memory/src/dirty/` |
 | `nvn/nvn_capture.h` | The frame capture file format and the C names of `crates/rt-nvn/src/capture.rs` (record relocation, the file's writer), shared by the capture (`vk_android/vka_capture.c`) and the replayer on the phone (`vk_android/vka_replay.c`) |
@@ -86,7 +86,7 @@ Binding conventions followed during translation (the NVN driver's layout, the sa
 | `tests/` | Unit tests |
 | `hle_vi.c`, `hle_nv.c` | Glue layer for display service and graphics driver initialization: returns host static objects or does nothing |
 
-The packer's shader tools are in `packer/` (usage is written in each file's header): `shader_split.py`, `dmsh_xlate/`, `dmsh_build.py`, `dmsh_facts.py`, `dmsh_abi.py`, `dmsh_chain.py` and `dmsh_chain.lock`, `tool_lock.py`, and the `vk_android_*` files. `tools/gen_protos.py` generates `nvn_protos.h` and the thunks.
+The packer's shader tools are in `packer/` (usage is written in each file's header): `shader_split.py`, `dmsh_xlate/`, `dmsh_build.py`, `dmsh_facts.py`, `dmsh_abi.py`, `dmsh_chain.py` and `dmsh_chain.lock`, `tool_lock.py`, and the `vk_android_*` files. `tools/gen_protos.py` generates `nvn_protos.h`; a new name goes into `nvn/names.txt` (`PN_NVN_NAMES` in `crates/rt-nvn/src/slots.rs` is their count).
 
 ## Building
 

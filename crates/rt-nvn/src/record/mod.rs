@@ -12,7 +12,7 @@
 //! - [`nvn2`]: what only the second generation has.
 //!
 //! **Cost.** Tens of thousands of these run in a frame, on the game's threads. A command's function is what the game's call jumps
-//! to (`nvn_thunks.S`), so nothing lies between: one bounds check, the header and the record's fields. All that is rare
+//! to ([`crate::slots`]), so nothing lies between: one bounds check, the header and the record's fields. All that is rare
 //! (a new segment, counting, a shader-code pool, a log line) is in a function of its own, out of the way. No lock, no
 //! allocation.
 //!
@@ -75,7 +75,8 @@ macro_rules! log_first {
 }
 pub(crate) use log_first;
 
-static TABLES: [&[PnNvnImpl]; 8] = [
+/// The implementations of this crate.
+pub(crate) static TABLES: [&[PnNvnImpl]; 8] = [
     binds::TABLE,
     draws::TABLE,
     lists::TABLE,
@@ -85,18 +86,6 @@ static TABLES: [&[PnNvnImpl]; 8] = [
     targets::TABLE,
     state_objects::TABLE,
 ];
-
-/// The implementations of this crate, table by table: `count` takes how many the `i`th has. Null past the last.
-///
-/// # Safety
-/// `count` must be writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_nvn_implementations(i: usize, count: *mut usize) -> *const PnNvnImpl {
-    let table = TABLES.get(i);
-    // SAFETY: the caller's contract.
-    unsafe { *count = table.map_or(0, |t| t.len()) };
-    table.map_or(std::ptr::null(), |t| t.as_ptr())
-}
 
 /// What a switch says, asked when a command first needs it.
 #[repr(C)]
@@ -245,7 +234,7 @@ fn record<T: Payload>(c: &mut PnNvnCommandBuffer, op: u32) -> &mut T {
 /// # Safety
 /// It must, unless `n` is 0 or less.
 #[inline(always)]
-unsafe fn given<'a, T>(from: *const T, n: c_int) -> &'a [T] {
+pub(crate) unsafe fn given<'a, T>(from: *const T, n: c_int) -> &'a [T] {
     if n <= 0 {
         return &[];
     }
