@@ -72,8 +72,8 @@ def program(new: bool) -> str:
     return ''.join([
         '#define NEW 1\n' if new else '',
         stubs,
-        between(header, '// The NVN state a queue keeps between submissions', 'uint64_t vka_stamp(void);' if not new else 'void vka_dstate_reset('),
-        'uint64_t vka_stamp(void);\nvoid vka_dstate_reset(vka_dstate *d);\n',
+        between(header, '// The NVN state a queue keeps between submissions', 'uint64_t vka_stamp(void);' if not new else 'void vka_dstate_moved('),
+        'uint64_t vka_stamp(void);\n', 'static ' if new else '', 'void vka_dstate_reset(vka_dstate *d);\n',
         state,
         '// the pass\nstatic struct {\n', between(draw, '    int on, classic; VkRect2D area;', '} R;'), '} R;\n',
         draw_stubs,

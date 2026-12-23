@@ -525,11 +525,18 @@ pub unsafe extern "C" fn pn_vkb_dyn_scale_viewport(
     let Some(d) = (unsafe { d.as_mut() }) else {
         return false;
     };
-    // rounded once a step, as the C compiler fused it
+    // clang fuses a product and a sum on AArch64, no C compiler does for the x86-64 of the tests: as the C had it on both
+    let fused = |a: f32, b: f32, c: f32| {
+        if cfg!(target_arch = "aarch64") {
+            a.mul_add(b, c)
+        } else {
+            a * b + c
+        }
+    };
     let scale = |start: f32, size: f32, f: f32, k: f32| {
         let edge = if size < 0.0 { start + size } else { start };
-        let center = f.mul_add(size.abs(), edge);
-        ((start - center).mul_add(k, center), size * k)
+        let center = fused(f, size.abs(), edge);
+        (fused(start - center, k, center), size * k)
     };
     let [x, y, w, h, near, far] = d.vp;
     let ((x, w), (y, h)) = (scale(x, w, fx, kx), scale(y, h, fy, ky));
