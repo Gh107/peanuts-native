@@ -24,6 +24,7 @@ pub mod pace;
 pub mod panel;
 pub mod present;
 pub mod present_policy;
+/// cbindgen:ignore
 pub mod tail;
 pub mod watchdog;
 
