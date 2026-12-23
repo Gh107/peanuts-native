@@ -200,9 +200,17 @@ pub struct PnVkbDiagHost {
     pub done: Option<unsafe extern "C" fn() -> u64>,
     /// What keeps every submission's fence waiting for all of it, as `PN_VKB_TAIL_*` bits.
     pub tail_never: Option<unsafe extern "C" fn() -> u32>,
-    /// Copies guest memory, as the GPU would find it, into scratch memory; 0 = none left, or a write that is not done is in the way.
-    pub tail_copy:
-        Option<unsafe extern "C" fn(addr: u64, len: u64, align: u64, out: *mut PnVkbCopy) -> c_int>,
+    /// Copies guest memory, as the GPU would find it, into scratch memory, with `room` bytes left behind it; 0 = none left, or a
+    /// write that is not done is in the way.
+    pub tail_copy: Option<
+        unsafe extern "C" fn(
+            addr: u64,
+            len: u64,
+            align: u64,
+            room: u64,
+            out: *mut PnVkbCopy,
+        ) -> c_int,
+    >,
     /// The last submission whose fence the game sees as done: that of [`Self::done`], or one whose tail still runs.
     pub released: Option<unsafe extern "C" fn() -> u64>,
     /// Waits for a submission to be released.
@@ -239,12 +247,18 @@ impl PnVkbDiagHost {
         self.done.map_or(0, |f| unsafe { f() })
     }
 
-    pub(crate) fn tail_copy(&self, addr: u64, len: u64, align: u64) -> Option<PnVkbCopy> {
+    pub(crate) fn tail_copy(
+        &self,
+        addr: u64,
+        len: u64,
+        align: u64,
+        room: u64,
+    ) -> Option<PnVkbCopy> {
         let mut span = PnVkbCopy::default();
         // SAFETY: the host writes `span` only.
         let made = self
             .tail_copy
-            .is_some_and(|f| unsafe { f(addr, len, align, &mut span) != 0 });
+            .is_some_and(|f| unsafe { f(addr, len, align, room, &mut span) != 0 });
         span.size = len;
         made.then_some(span)
     }

@@ -1295,7 +1295,7 @@ static int diag_segment_word(const void *state, int bank, int word, uint32_t *ou
 }
 int vka_mod_off(uint64_t addr, const char **name, uint64_t *off);   // vka_mem.c
 uint64_t now_ns(void), vka_sub_frame(void), nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical), pn_mem_pool_at(uint64_t a, uint64_t *lo, uint32_t *fl);
-uint32_t vka_tail_never(void); int vka_tail_copy(uint64_t addr, uint64_t len, uint64_t align, PnVkbCopy *out); void vka_tail_wait(uint64_t fence);   // vka_dev.c
+uint32_t vka_tail_never(void); int vka_tail_copy(uint64_t addr, uint64_t len, uint64_t align, uint64_t room, PnVkbCopy *out); void vka_tail_wait(uint64_t fence);   // vka_dev.c
 static PnRgUbQueue *tail_updates(void) { return &UB.q; }
 static void diag_begin(void) {
     static const PnVkbDiagHost host = {

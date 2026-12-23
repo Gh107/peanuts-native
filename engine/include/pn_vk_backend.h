@@ -546,6 +546,11 @@ extern uint32_t g_diag;
 #define PN_VKB_TAIL_GL (1 << 21)
 
 /**
+ * An earlier submission waits for an event of the game's CPU, which may write until then what this one reads.
+ */
+#define PN_VKB_TAIL_GATE (1 << 10)
+
+/**
  * [`PnVkbEffect::kind`]: a submission whose tail is known here, by the fence in `addr`.
  */
 #define PN_VKB_EFFECT_TAIL 9
@@ -696,9 +701,14 @@ typedef struct PnVkbDiagHost {
      */
     uint32_t (*tail_never)(void);
     /**
-     * Copies guest memory, as the GPU would find it, into scratch memory; 0 = none left, or a write that is not done is in the way.
+     * Copies guest memory, as the GPU would find it, into scratch memory, with `room` bytes left behind it; 0 = none left, or a
+     * write that is not done is in the way.
      */
-    int (*tail_copy)(uint64_t addr, uint64_t len, uint64_t align, struct PnVkbCopy *out);
+    int (*tail_copy)(uint64_t addr,
+                     uint64_t len,
+                     uint64_t align,
+                     uint64_t room,
+                     struct PnVkbCopy *out);
     /**
      * The last submission whose fence the game sees as done: that of [`Self::done`], or one whose tail still runs.
      */

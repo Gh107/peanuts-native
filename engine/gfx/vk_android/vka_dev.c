@@ -1695,9 +1695,9 @@ static void retire(int c, uint64_t value) {
 }
 void vka_scratch_retire(uint64_t fence) { retire(0, fence); }
 // DM_NVN_TAIL_RELEASE (rt-vk-backend tail.rs): guest memory as the GPU would find it, copied for the frame's tail; 0: no memory, or a write not done is in the way
-int vka_tail_copy(uint64_t addr, uint64_t len, uint64_t align, PnVkbCopy *out) {
+int vka_tail_copy(uint64_t addr, uint64_t len, uint64_t align, uint64_t room, PnVkbCopy *out) {
     vka_span s;
-    if (!vka_scratch(len, align, &s)) return 0;
+    if (!vka_scratch(len + room, align, &s)) return 0;
     *out = (PnVkbCopy){.buffer = (uint64_t)(uintptr_t)s.buf, .offset = s.off, .bytes = (uint64_t)(uintptr_t)s.ptr};
     return vka_tex_gw_read(addr, len, s.ptr);
 }
@@ -1710,6 +1710,7 @@ uint32_t vka_tail_never(void) {
     if (nvn_sparse_has()) never |= PN_VKB_TAIL_VIRTUAL;
     if (pn_nvn_rec_meshes()) never |= PN_VKB_TAIL_MESH;   // (the look-ahead for mesh draws reads guest memory before the updates are there)
     if (vka_vertex_hook) never |= PN_VKB_TAIL_HOOK;
+    if (vka_gate_pending()) never |= PN_VKB_TAIL_GATE;   // (an earlier submission still waits for the game, which may write what this one reads until it signals)
     if (atomic_load_explicit(&vka_gl_any_bind, memory_order_acquire)) never |= PN_VKB_TAIL_GL;
     return never;
 }

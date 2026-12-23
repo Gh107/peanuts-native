@@ -401,7 +401,13 @@ unsafe extern "C" fn tail_never() -> u32 {
     STATE.with(|s| s.borrow().never)
 }
 
-unsafe extern "C" fn tail_copy(addr: u64, len: u64, align: u64, out: *mut PnVkbCopy) -> c_int {
+unsafe extern "C" fn tail_copy(
+    addr: u64,
+    len: u64,
+    align: u64,
+    _room: u64,
+    out: *mut PnVkbCopy,
+) -> c_int {
     STATE.with(|s| {
         let s = &mut *s.borrow_mut();
         if s.no_copies {
