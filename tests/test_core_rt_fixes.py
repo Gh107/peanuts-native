@@ -133,7 +133,7 @@ class CoreRtStructuralTests(unittest.TestCase):
         self.assertEqual(lint_res.returncode, 0, lint_res.stdout + lint_res.stderr)
 
     def test_a_finalized_pools_textures_leave_the_flush_table(self) -> None:
-        # what leaves, and the cases at the address space's end: crates/rt-nvn/src/flushed_textures.rs a_pool_that_goes_takes_the_textures_in_it
+        # what leaves: crates/rt-nvn/src/flushed_textures.rs a_pool_that_goes_takes_its_own_textures
         pool_src = (ROOT / "engine/gfx/nvn/nvn_pool.c").read_text(encoding="utf-8")
         m_fin = re.search(
             r"NVN_SHARED\(nvnMemoryPoolFinalize, void, NVNmemoryPool \*p\)\s*\{.*?\n\}",
@@ -142,10 +142,10 @@ class CoreRtStructuralTests(unittest.TestCase):
         )
         self.assertIsNotNone(m_fin, "nvnMemoryPoolFinalize() missing")
         fin_body = m_fin.group(0)
-        self.assertIn("pn_nvn_ft_forget_range(", fin_body)
+        self.assertIn("pn_nvn_ft_forget_pool(", fin_body)
         self.assertLess(
             fin_body.index("pthread_rwlock_unlock(&g_pl_use);"),
-            fin_body.index("pn_nvn_ft_forget_range("),
+            fin_body.index("pn_nvn_ft_forget_pool("),
             "the textures must leave after releasing g_pl_use",
         )
 
