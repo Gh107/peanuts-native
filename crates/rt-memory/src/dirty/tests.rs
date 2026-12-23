@@ -652,3 +652,44 @@ fn a_release_misses_no_page_while_pools_come_and_go() {
         }
     });
 }
+
+/// In each class of sizes: a pool stays, and is found by every look while one before it comes and goes and moves its entry.
+#[test]
+fn a_look_misses_no_pool_while_others_of_its_size_come_and_go() {
+    start();
+    for size in [1usize << 16, 1 << 21, 1 << 26, 1 << 28] {
+        let at = |i: usize| 0x100_0000_0000 + i * size;
+        let pool = ptr::without_provenance(at(64));
+        pn_mem_dirty_add(pool, size);
+        // Only in the index: without pages, they are quick to add.
+        let others: Vec<&'static Range> = (0..64)
+            .map(|i| {
+                let range = Range::default();
+                range.base.store(at(i), Relaxed);
+                range.end.store(at(i + 1), Relaxed);
+                &*Box::leak(Box::new(range))
+            })
+            .collect();
+        let locked = |change: fn(&'static Range), of: &[&'static Range]| {
+            let _held = LOCK.lock();
+            of.iter().for_each(|r| change(r));
+        };
+        locked(super::index::insert, &others[1..]);
+        thread::scope(|s| {
+            let changes = s.spawn(|| {
+                for _ in 0..5000 {
+                    locked(super::index::insert, &others[..1]);
+                    locked(super::index::remove, &others[..1]);
+                    thread::yield_now();
+                }
+            });
+            while !changes.is_finished() {
+                let mut found = false;
+                super::index::over(at(64), at(64) + 1, |r| found |= r.base() == at(64));
+                assert!(found, "a pool of {size:#x}");
+            }
+        });
+        locked(super::index::remove, &others[1..]);
+        pn_mem_dirty_remove(pool, size);
+    }
+}
