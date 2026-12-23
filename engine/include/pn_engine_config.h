@@ -963,6 +963,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(int32_t) present_prewait;
     /**
+     * `DM_VK_PRESENT_QUEUE`: with frame generation, present on a queue of its own (`< 0` = the driver's default, on with Turnip). The queue is made with the device: `0` at the start leaves none to switch on.
+     */
+    PN_ATOMIC(int32_t) present_queue;
+    /**
      * `DM_VK_HANG_S`: IEEE-754 f32 bits for GPU hang timeout in seconds (default `6.0`).
      */
     PN_ATOMIC(uint32_t) hang_s_bits;

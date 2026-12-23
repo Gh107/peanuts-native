@@ -35,9 +35,9 @@ typedef struct { uint32_t presentID; uint64_t desiredPresentTime; } VkPresentTim
 typedef struct { int sType; const void *pNext; unsigned swapchainCount; const VkPresentTimeGOOGLE *pTimes; } VkPresentTimesInfoGOOGLE;
 typedef struct { int sType; const VkPresentTimesInfoGOOGLE *pNext; unsigned waitSemaphoreCount;
     const int *pWaitSemaphores; unsigned swapchainCount; const int *pSwapchains; const uint32_t *pImageIndices; } VkPresentInfoKHR;
-static struct { int q, qmu, display_timing; } V = {1, 1, 1};
+static struct { int q, qmu, display_timing, pq; } V = {1, 1, 1, 2};
 static struct { int fence; } g_fr[1];
-static int g_sdone[1], g_swap, g_swap_mailbox, g_fg_on, g_fg_n, fg_grid_on, present_deadline_on = 1;
+static int g_sdone[1], g_swap, g_swap_mailbox, g_fg_on, g_fg_n, fg_grid_on, present_deadline_on = 1, present_queue_on = 1, g_pq_ok, on_queue;
 #define PRES_LIVE_BOOL(field, def) (field##_on)
 static int present_grid_on(void) { return 1; }
 static int present_trace_on(void) { return 0; }
@@ -61,7 +61,8 @@ static VkResult submit(int q, int n, const void *si, int fence) {
     assert(!unlocked); submitted++; test_now += queue_delay; return submit_error;
 }
 static VkResult present(int q, const VkPresentInfoKHR *pi) {
-    (void)q; assert(submitted && !unlocked && pi->pNext);
+    // On the replay's queue with its lock held, on the one for presents alone without it: Android waits in there
+    on_queue = q; assert(submitted && unlocked == (q == V.pq) && pi->pNext);
     const VkPresentTimeGOOGLE *pt = pi->pNext->pTimes;
     assert(pt->presentID == ticket); deadline = pt->desiredPresentTime;
     assert(deadline >= test_now); presented++; return 0;
@@ -142,6 +143,13 @@ int main(void) {
         assert(metered / 1000 == 16666 && noted == deadline && deadline == test_now + g_presentation_deadline + g_refresh_ns - g_refresh_ns / 2 && !g_last_desired);
         assert(g_grid_timed == (ticket != 0) && g_grid_presents == (ticket != 0));
     }
+    // The queue for presents alone: with the driver's and the surface's word for it, switched on, and only with frame generation. The times stay the same
+    for (int c = 0; c < 16; c++) {
+        g_pq_ok = c & 1; present_queue_on = c >> 1 & 1; g_fg_on = c >> 2 & 1; submit_error = 0; reset(); submit_error = c & 8 ? -1 : 0; on_queue = 0; exercise();
+        assert(unlocked == 1 && presented == !submit_error && (submit_error || on_queue == ((c & 7) == 7 ? V.pq : V.q)));
+        assert(submit_error || !g_fg_on || deadline == test_now + g_presentation_deadline + g_refresh_ns - g_refresh_ns / 2);
+    }
+    g_pq_ok = 0; g_fg_on = present_queue_on = 1;
     // A game frame without generated images is held to the frame limit (30), as without frame generation
     ticket = 7; g_fg_n = 0; hold = 1. / 120; reset(); metered = 0; exercise(); assert(metered == 33333333);
     // Switched off, or with frame generation off, the rule is not asked

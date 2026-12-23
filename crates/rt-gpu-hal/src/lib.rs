@@ -41,7 +41,7 @@ pub use caps_off::{
 pub use budget::{pn_budget_hang, pn_budget_note, pn_budget_tiles};
 pub use push_storage::{pn_hal_push_storage_install, pn_hal_push_storage_stats};
 pub use device_facts::{
-    pn_hal_dev_exts, pn_hal_list_complete, pn_hal_queue_family, PnHalDevExts, PN_HAL_NO_QUEUE,
+    pn_hal_dev_exts, pn_hal_list_complete, pn_hal_present_family, pn_hal_present_queue, pn_hal_queue_family, PnHalDevExts, PN_HAL_NO_QUEUE,
 };
 pub use glattr::{
     name_in as glattr_name_in, pn_hal_glattr_api, pn_hal_glattr_config_attrs,

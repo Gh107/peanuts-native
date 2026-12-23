@@ -586,6 +586,11 @@ typedef struct PnBackendDefaults {
      */
     bool compile_lock;
     /**
+     * `DM_VK_PRESENT_QUEUE`: frame generation presents on a queue of its own (`device_facts.rs` present_family). Turnip:
+     * Qualcomm's driver has such a queue family too, but nobody has presented on it yet.
+     */
+    bool present_queue;
+    /**
      * `DM_VK_PRESENT_GATE_WAIT` default in milliseconds.
      */
     uint32_t present_gate_wait_ms;
@@ -1125,6 +1130,23 @@ const char *pn_hal_driver_profile_note(uint8_t profile);
  */
 uint32_t pn_hal_queue_family(const void *props,
                              uint32_t n);
+
+/**
+ * The family to make a present queue on, asked before the device is made: `family` when `DM_VK_PRESENT_QUEUE` is set
+ * (`ask` 1) or left to the driver's default (`ask` negative), else [`PN_HAL_NO_QUEUE`].
+ */
+uint32_t pn_hal_present_queue(uint32_t family,
+                              int32_t ask,
+                              bool driver_default);
+
+/**
+ * C ABI of [`present_family`] over a `VkQueueFamilyProperties` array; [`PN_HAL_NO_QUEUE`] for none (also for null).
+ *
+ * # Safety
+ * `props` must be null or point to `n` readable `VkQueueFamilyProperties`.
+ */
+uint32_t pn_hal_present_family(const void *props,
+                               uint32_t n);
 
 /**
  * A list read with the two-call Vulkan idiom is whole only when both calls returned VK_SUCCESS (VK_INCOMPLETE: it

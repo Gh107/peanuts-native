@@ -539,6 +539,7 @@ DM_VK_PRESENT_GATE_WAIT	developer	Performance			text		30 ms with Turnip, 0 (off)
 DM_VK_PRESENT_GRID	developer	Performance			text			both						
 DM_VK_PRESENT_NEAREST	developer	Performance			text			both						
 DM_VK_PRESENT_PREWAIT	developer	Diagnostics			text			both						
+DM_VK_PRESENT_QUEUE	developer	Performance			text		1 (on) with Turnip, 0 (off) with other drivers	both						
 DM_VK_PRESENT_SGSR	developer	Graphics			text			both						
 DM_VK_PRESENT_TL_NO_PREWAIT	developer	Performance			text			both						
 DM_VK_PRESENT_TRACE	developer	Diagnostics			text			both						

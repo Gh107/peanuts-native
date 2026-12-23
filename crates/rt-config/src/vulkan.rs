@@ -143,7 +143,7 @@ pub const PN_DBG_LIVE_MASK: u64 = PN_DBG_PRESENT_TRACE
     | PN_DBG_TEX_STATS;
 
 /// Ordered list of the 22 `vka_auto.h` keys whose env presence is recorded in `PnVulkanDevConfig::auto_env_set_mask`.
-pub const AUTO_ENV_KEYS: [&str; 22] = [
+pub const AUTO_ENV_KEYS: [&str; 23] = [
     "DM_VK_MESH",
     "DM_VK_VIN_DYN",
     "DM_VK_PREWARM",
@@ -166,6 +166,7 @@ pub const AUTO_ENV_KEYS: [&str; 22] = [
     "DM_VK_SUBGROUP_PIN",
     "DM_VK_MESH_PREPASS_SKIP",
     "DM_VK_PUSH_DESC",
+    "DM_VK_PRESENT_QUEUE",
 ];
 
 /// Returns the bit index in `auto_env_set_mask` if `key` is a `vka_auto.h` switch.

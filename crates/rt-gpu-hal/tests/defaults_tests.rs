@@ -67,6 +67,7 @@ fn today(
         turnip_debug_env: t,                      // vka_dev.c TU_DEBUG / IR3_SHADER_DEBUG
         skip_timeline_probe: driver_id == VK_DRIVER_ID_MESA_RADV, // vka_dev.c timelines
         compile_lock: m && (driver_version >> 22) == 49, // rt-vk-backend pipeline/compile.rs
+        present_queue: t, // vka_dev.c, vka_present.c DM_VK_PRESENT_QUEUE
         present_gate_wait_ms: if t { 30 } else { 0 }, // vka_present.c
         zshare_big_color: t,                      // vka_tex.c vkz_max
         fsr3_wave: t,                             // vka_fsr3.c
@@ -277,6 +278,7 @@ fn layout_is_stable() {
         core::mem::offset_of!(PnBackendDefaults, compile_lock),
         34
     );
+    assert_eq!(core::mem::offset_of!(PnBackendDefaults, present_queue), 35);
     assert_eq!(
         core::mem::offset_of!(PnBackendDefaults, present_gate_wait_ms),
         36

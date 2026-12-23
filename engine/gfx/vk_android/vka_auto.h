@@ -4,8 +4,7 @@
 //   [auto] KEY=value because driver_id=<n> (<driver name as reported>)[, <what else it keys on>]
 // The switch is left out when it is set (env.txt, the launcher's Advanced page, Extra environment). A digest or an issue log then shows which defaults this driver took.
 // packer/tests/test_auto_defaults.py checks that every rule names its driver (the fourth argument), that its switch is one the host or rt-config reads, and that its
-// peanuts-docs/reference/advanced_settings.tsv row says so in its `default` text. app/README.md "Custom GPU drivers" (Per-driver defaults) lists them.
-// Header only, no Vulkan headers: engine/host/tests/t_android_auto.c tests it.
+// peanuts-docs/reference/advanced_settings.tsv row says so in its `default` text. app/README.md "Custom GPU drivers" (Per-driver defaults) lists them. Header only, no Vulkan headers: engine/host/tests/t_android_auto.c tests it.
 #ifndef VKA_AUTO_H
 #define VKA_AUTO_H
 #include <stdbool.h>
@@ -45,6 +44,7 @@ static inline int vka_auto_rules(const vka_auto_in *in, vka_auto_rule *o, int ma
     VKA_AUTO_ADD(d->desc_lock, "DM_VK_DESC_LOCK", 1, "Qualcomm", d->prewarm_threads == 0 ? "driver version before 512.800" : NULL);   // vka_dev.c desc_lock_install (PEANUTS)
     VKA_AUTO_ADD(d->pso_single_slot, "DM_VK_PSO_SLOTS", 1, "Turnip", NULL);                            // rt-vk-backend pipeline/gate.rs
     VKA_AUTO_ADD(d->present_gate_wait_ms > 0, "DM_VK_PRESENT_GATE_WAIT", d->present_gate_wait_ms, "Turnip", NULL);      // vka_present.c
+    VKA_AUTO_ADD(d->present_queue, "DM_VK_PRESENT_QUEUE", 1, "Turnip", NULL);                                                // vka_dev.c, vka_present.c
     VKA_AUTO_ADD(d->zshare_big_color, "DM_VK_ZSHARE_MAX_MB", 0, "Turnip", NULL);                                          // vka_tex.c, vka_zshare.h vkz_max
     VKA_AUTO_ADD(d->fsr3_wave, "DM_VK_FSR3_WAVE", 1, "Turnip", NULL);                                                     // vka_fsr3.c
     VKA_AUTO_ADD(!d->subgroup_gs, "DM_VK_SUBGROUP_GS", 0, "Turnip", NULL);                                                // rt-pso module/subgroups.rs

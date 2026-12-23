@@ -371,7 +371,7 @@ impl PnEngineConfig {
     {
         let get_nonempty = |k: &str| get(k).map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
 
-        // Record `vka_auto.h` env presence mask (all 22 keys).
+        // Record `vka_auto.h` env presence mask (all of `AUTO_ENV_KEYS`).
         let mut auto_mask = 0u32;
         for &k in &AUTO_ENV_KEYS {
             if get_nonempty(k).is_some()

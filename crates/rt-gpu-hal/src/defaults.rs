@@ -102,6 +102,9 @@ pub struct PnBackendDefaults {
     /// Every call into the driver's shader compiler, on every thread, one at a time (rt-pso `turn.rs`). `DM_VK_PSO_SLOTS`
     /// of 2 or more turns it off.
     pub compile_lock: bool,
+    /// `DM_VK_PRESENT_QUEUE`: frame generation presents on a queue of its own (`device_facts.rs` present_family). Turnip:
+    /// Qualcomm's driver has such a queue family too, but nobody has presented on it yet.
+    pub present_queue: bool,
     // Other replay files (present, textures, FSR 3)
     /// `DM_VK_PRESENT_GATE_WAIT` default in milliseconds.
     pub present_gate_wait_ms: u32,
@@ -260,6 +263,7 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         turnip_debug_env: turnip,
         skip_timeline_probe: input.driver_id == VK_DRIVER_ID_MESA_RADV,
         compile_lock: mali_compiler_r49(input.driver_id, input.driver_version),
+        present_queue: turnip,
         present_gate_wait_ms: if turnip { 30 } else { 0 },
         zshare_big_color: turnip,
         fsr3_wave: turnip,

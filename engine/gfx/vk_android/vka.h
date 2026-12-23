@@ -111,6 +111,7 @@ void vka_exec_counts(uint64_t *ops, uint64_t *subs, uint64_t *rec_ns);   // vka_
 // ---------- Device (vka_dev.c) ----------
 typedef struct {
     VkInstance inst; VkPhysicalDevice pd; VkDevice dev; VkQueue q; uint32_t qf;
+    VkQueue pq; uint32_t pqf;                       // a queue for presents alone, the present thread's: no lock (rt-gpu-hal device_facts.rs present_family; NULL without one)
     VkPhysicalDeviceProperties props; VkPhysicalDeviceMemoryProperties memp;
     int placed, placed_range, unmap_reserve, fd_alias, bda, uab, display_timing, has_android_surface;
     int fd_ahb;   // the exported alias's memory comes from AHardwareBuffers (DM_VK_AHB_ALIAS, vka_fd_alias.h vka_ahb_create)

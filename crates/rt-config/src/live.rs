@@ -106,6 +106,8 @@ pub struct PnLiveControls {
     pub present_gate_wait_ms_bits: AtomicU32,
     /// `DM_VK_PRESENT_PREWAIT`: `-1` = auto (`prewait || g_fg_on`), `0` = off, `1` = on.
     pub present_prewait: AtomicI32,
+    /// `DM_VK_PRESENT_QUEUE`: with frame generation, present on a queue of its own (`< 0` = the driver's default, on with Turnip). The queue is made with the device: `0` at the start leaves none to switch on.
+    pub present_queue: AtomicI32,
     /// `DM_VK_HANG_S`: IEEE-754 f32 bits for GPU hang timeout in seconds (default `6.0`).
     pub hang_s_bits: AtomicU32,
     /// `DM_VK_UPLOAD_INFLIGHT_MB`: IEEE-754 f32 bits for upload batch inflight cap in MiB (default `256.0`).
@@ -663,6 +665,7 @@ impl PnLiveControls {
             present_frame_rate_hold_ms: AtomicU32::new(5000),
             present_gate_wait_ms_bits: AtomicU32::new((-1.0f32).to_bits()),
             present_prewait: AtomicI32::new(-1),
+            present_queue: AtomicI32::new(-1),
             hang_s_bits: AtomicU32::new(6.0f32.to_bits()),
             upload_inflight_mb_bits: AtomicU32::new(256.0f32.to_bits()),
             gpu_floor_pct: AtomicI32::new(100),
@@ -1129,6 +1132,9 @@ impl PnLiveControls {
             }
             "DM_VK_ACQ_CPU_WAIT" => {
                 self.acq_cpu_wait.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+            }
+            "DM_VK_PRESENT_QUEUE" => {
+                self.present_queue.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_PRESENT_TRACE" => {
                 let on = v.and_then(parse_c_bool).unwrap_or(false);
@@ -1993,6 +1999,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_FG_GRID",
     "DM_VK_PRESENT_PREWAIT",
     "DM_VK_ACQ_CPU_WAIT",
+    "DM_VK_PRESENT_QUEUE",
     "DM_VK_PRESENT_TRACE",
     "DM_VK_PRESENT_BY_STORAGE",
     "DM_VK_PACE_PANEL",

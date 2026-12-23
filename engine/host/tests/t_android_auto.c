@@ -10,7 +10,7 @@ enum { VKA_DRV_QCOM = 8, VKA_DRV_TURNIP = 18 };
 static PnBackendDefaults hal_turnip(void) {
     return (PnBackendDefaults){.version = PN_BACKEND_DEFAULTS_VERSION, .subgroup_pin = true, .shuffle_lds = true, .quad_shfl = true, .img_decl = true, .prewarm_threads = 4,
                                .prewarm_startup = true, .pso_single_slot = true, .cs_warm = true, .dyn_filter = true, .push_delta = true, .d16_depth_split = true, .oq_sysmem = true,
-                               .turnip_debug_env = true, .present_gate_wait_ms = 30, .zshare_big_color = true, .fsr3_wave = true, .ds_clear_pass = true, .chunk_draws_default = 150, .chunk_pass_default = 600};
+                               .turnip_debug_env = true, .present_queue = true, .present_gate_wait_ms = 30, .zshare_big_color = true, .fsr3_wave = true, .ds_clear_pass = true, .chunk_draws_default = 150, .chunk_pass_default = 600};
 }
 static PnBackendDefaults hal_qcom(int old) {
     return (PnBackendDefaults){.version = PN_BACKEND_DEFAULTS_VERSION, .qcom_old = old, .subgroup_pin = !old, .subgroup_gs = true, .one_lane_profile = true, .gs_fill = true, .img_decl = !old,
@@ -40,7 +40,7 @@ int main(void) {
     // Turnip: the Turnip rules only
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_TURNIP, .d = &tu, .mesh_ext = 1, .vin_dyn_ext = 1, .prof_one_lane = 1, .prof_prepass_cut = 1, .prof_push_desc_off = 1}, r, 16);   // PEANUTS: push_desc_qcom_old
     CHECK((v = val(r, n, "DM_VK_PSO_SLOTS")) && !strcmp(v, "1"), "Turnip: one compile slot");
-    CHECK((v = val(r, n, "DM_VK_PRESENT_GATE_WAIT")) && !strcmp(v, "30"), "Turnip: 30 ms present gate wait");
+    CHECK((v = val(r, n, "DM_VK_PRESENT_GATE_WAIT")) && !strcmp(v, "30") && val(r, n, "DM_VK_PRESENT_QUEUE"), "Turnip: 30 ms present gate wait, a queue for presents alone");
     CHECK((v = val(r, n, "DM_VK_ZSHARE_MAX_MB")) && !strcmp(v, "0"), "Turnip: no color zero-share limit");
     CHECK((v = val(r, n, "DM_VK_FSR3_WAVE")) && !strcmp(v, "1"), "Turnip: FSR 3.1 quad shuffles");
     CHECK((v = val(r, n, "DM_VK_SUBGROUP_GS")) && !strcmp(v, "0"), "Turnip: one-lane geometry subgroups");
@@ -53,7 +53,7 @@ int main(void) {
     CHECK((v = val(r, n, "DM_VK_PUSH_DELTA")) && !strcmp(v, "1"), "Turnip: partial pushes");   // #503
     CHECK(!val(r, n, "DM_VK_PUSH_DESC"), "Turnip: push descriptors stay on with the profile's push_desc_qcom_old off");
     CHECK(!val(r, n, "DM_VK_DESC_LOCK"), "Turnip: descriptor writes not serialized");   // DM_VK_DESC_LOCK
-    CHECK(n == 9, "Turnip: 9 rules, got %d", n);   // 9 (DM_VK_QUAD_SHFL, DM_VK_CS_WARM, DM_VK_PUSH_DELTA)
+    CHECK(n == 10, "Turnip: 10 rules, got %d", n);   // 10 (DM_VK_PRESENT_QUEUE, DM_VK_QUAD_SHFL, DM_VK_CS_WARM, DM_VK_PUSH_DELTA)
 
     // Qualcomm's driver (512.800 or later), mesh draws through compute, profile with every key
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_QCOM, .d = &qn, .mesh_ext = 1, .memu = 1, .vin_dyn_ext = 1, .prof_one_lane = 2, .prof_prepass_cut = 3, .prof_push_desc_off = 1}, r, 16);   // PEANUTS: push_desc_qcom_old

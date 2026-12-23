@@ -104,6 +104,7 @@ const ALL_BATTLE1_ENV_KEYS: &[&str] = &[
     "DM_VK_CRT_LINES",
     "DM_VK_OVERLAY",
     "DM_VK_ACQ_CPU_WAIT",
+    "DM_VK_PRESENT_QUEUE",
     "DM_VK_FG_GRID",
     "DM_VK_PRESENT_TRACE",
     "DM_VK_FRAME_RATE",
@@ -1178,6 +1179,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_PRESENT_GRID", "0"),
         ("DM_VK_PRESENT_PREWAIT", "1"),
         ("DM_VK_ACQ_CPU_WAIT", "1"),
+        ("DM_VK_PRESENT_QUEUE", "0"),
         ("DM_VK_FG_GRID", "1"),
         ("DM_VK_PRESENT_TRACE", "1"),
         ("DM_VK_PRESENT_BY_STORAGE", "0"),
@@ -1520,6 +1522,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert!(live.mem_shadow.load(Ordering::Acquire));
     assert_eq!(live.vmirror.load(Ordering::Acquire), 1);
     assert!(live.acq_cpu_wait.load(Ordering::Acquire));
+    assert_eq!(live.present_queue.load(Ordering::Acquire), 0);
     assert!(live.fg_grid.load(Ordering::Acquire));
     assert_eq!(live.mem_lifetime.load(Ordering::Acquire), 1);
     assert_eq!(live.upload_mt_bcn.load(Ordering::Acquire), 1);
@@ -1571,6 +1574,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert!(!live.mem_shadow.load(Ordering::Acquire));
     assert_eq!(live.vmirror.load(Ordering::Acquire), -1);
     assert!(!live.acq_cpu_wait.load(Ordering::Acquire));
+    assert_eq!(live.present_queue.load(Ordering::Acquire), -1);
     assert!(!live.fg_grid.load(Ordering::Acquire));
     assert_eq!(live.mem_lifetime.load(Ordering::Acquire), -1);
     assert_eq!(live.upload_mt_bcn.load(Ordering::Acquire), -1);
@@ -1740,8 +1744,8 @@ fn config_str_table_handles_unset_empty_utf8_long_and_live_updates() {
 }
 
 #[test]
-fn auto_env_keys_mask_and_ffi_lookup_work_for_all_22_keys() {
-    assert_eq!(AUTO_ENV_KEYS.len(), 22);
+fn auto_env_keys_mask_and_ffi_lookup_work_for_all_keys() {
+    assert_eq!(AUTO_ENV_KEYS.len(), 23);
     for (idx, &key) in AUTO_ENV_KEYS.iter().enumerate() {
         let mut single = HashMap::<String, String>::new();
         single.insert(key.to_owned(), "1".to_owned());

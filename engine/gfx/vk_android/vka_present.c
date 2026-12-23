@@ -136,14 +136,7 @@ static struct { ROT_FNS(VKA_DECL) } rk;   // loaded here: the replay's table (vk
 static struct { int state; VkFormat fmt; VkPipeline pipe; VkPipelineLayout lay; VkDescriptorSetLayout dsl; VkDescriptorPool pool; VkDescriptorSet set[NFRAME]; VkSampler samp[2]; } g_rot;
 static int rot_rotates(VkSurfaceTransformFlagBitsKHR t) { return t == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR || t == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR || t == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR; }
 static int rot_quarter(VkSurfaceTransformFlagBitsKHR t) { return t == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR || t == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR; }
-static int stretch_wanted(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    return live && atomic_load_explicit(&live->picture_stretch, memory_order_acquire) ? 1 : 0;
-#else
-    return 0;
-#endif
-}   // Game settings › Display: Stretch to screen
+static int stretch_wanted(void) { return PRES_LIVE_BOOL(picture_stretch, 0); }   // Game settings › Display: Stretch to screen
 static int picture_size(void) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     struct PnLiveControls *live = vka_rt_live();
@@ -153,14 +146,7 @@ static int picture_size(void) {
     return pn_sched_fit_size(100);
 #endif
 }   // the in-game panel's Picture size, % of the fitted (or stretched) size
-static int rot_wanted(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    return live ? (atomic_load_explicit(&live->pretransform, memory_order_acquire) ? 1 : 0) : 1;
-#else
-    return 1;
-#endif
-}   // live: a change makes a new swapchain (present_one)
+static int rot_wanted(void) { return PRES_LIVE_BOOL(pretransform, 1); }   // live: a change makes a new swapchain (present_one)
 static int present_nearest(void) { return PRES_LIVE_BOOL(present_nearest, 0); }
 static int present_trace_on(void) { return PRES_LIVE_BOOL(present_trace, 0); }
 static int present_grid_on(void) { return PRES_LIVE_BOOL(present_grid, 1); }
@@ -789,9 +775,13 @@ static void ovl_draw(VkCommandBuffer cb, unsigned k, uint32_t idx) {
     if (atomic_load(&g_ostate) == 0) { atomic_store(&g_ostate, 1); VLOG("overlay: drawn by the present (DM_VK_OVERLAY=0: the launcher's views)"); }
 }
 
+static VkBool32 g_pq_ok;   // the surface takes presents from V.pq too
+static void swap_idle(void) {   // nothing uses the swapchain's images or semaphores any more
+    if (vka_queue_idle() && V.pq) vk.vkQueueWaitIdle(V.pq);
+}
 static void swap_destroy(int surface_too) {
     if (!V.dev) return;
-    vka_queue_idle();
+    swap_idle();
     if (surface_too) for (unsigned k = 0; k < NFRAME; k++) fsr_free(k);   // the window is gone (the queue is idle); a new one makes them at its own size
     for (int i = 0; i < NFRAME; i++) if (g_fr[i].held) { vka_tex_drop(g_fr[i].held); g_fr[i].held = NULL; }
     for (uint32_t i = 0; i < g_nimg; i++) {
@@ -854,9 +844,10 @@ static int swap_create(void) {
              mr == VK_SUCCESS || mr == VK_INCOMPLETE ? "unsupported" : "query failed", mr);
     VkSwapchainKHR old = g_swap;
     VkSwapchainCreateInfoKHR ci = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = g_surf, .minImageCount = n, .imageFormat = pick.format, .imageColorSpace = pick.colorSpace,
-        .imageExtent = ext, .imageArrayLayers = 1, .imageUsage = usage, .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .imageExtent = ext, .imageArrayLayers = 1, .imageUsage = usage, .imageSharingMode = V.pq ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE,
+        .queueFamilyIndexCount = V.pq ? 2 : 0, .pQueueFamilyIndices = (const uint32_t[]){V.qf, V.pqf},
         .preTransform = pre, .compositeAlpha = ca, .presentMode = mode, .clipped = VK_TRUE, .oldSwapchain = old};
-    if (old) { vka_queue_idle(); }
+    if (old) { swap_idle(); }
     VkSwapchainKHR sw; r = vk.vkCreateSwapchainKHR(V.dev, &ci, NULL, &sw);
     if (old) {
         for (uint32_t i = 0; i < g_nimg; i++) { vk.vkDestroySemaphore(V.dev, g_sdone[i], NULL); if (g_sview[i]) vk.vkDestroyImageView(V.dev, g_sview[i], NULL); g_sview[i] = VK_NULL_HANDLE; }
@@ -879,9 +870,9 @@ static int swap_create(void) {
     if (V.display_timing && vk.vkGetRefreshCycleDurationGOOGLE) { VkRefreshCycleDurationGOOGLE rc; if (!vk.vkGetRefreshCycleDurationGOOGLE(V.dev, sw, &rc)) g_refresh_ns = rc.refreshDuration; }
     g_last_desired = 0; g_recreate = 0;
     g_refresh_n = 0;
-    VLOG("swapchain %ux%u, %u images, format %d, %s, transform %#x (surface %#x%s), refresh %.2f Hz%s", ext.width, ext.height, g_nimg, pick.format, g_swap_mailbox ? "MAILBOX" : "FIFO", pre, caps.currentTransform,
+    VLOG("swapchain %ux%u, %u images, format %d, %s, transform %#x (surface %#x%s), refresh %.2f Hz%s%s", ext.width, ext.height, g_nimg, pick.format, g_swap_mailbox ? "MAILBOX" : "FIFO", pre, caps.currentTransform,
          rot_rotates(pre) ? ": pre-rotated" : rot_rotates(caps.currentTransform) ? ": the compositor rotates" : "", g_refresh_ns ? 1e9 / g_refresh_ns : 0.0,
-         V.display_timing && !g_swap_mailbox ? ", display timing" : "");
+         V.display_timing && !g_swap_mailbox ? ", display timing" : "", g_pq_ok ? ", a queue for presents alone (DM_VK_PRESENT_QUEUE)" : "");
     return 1;
 }
 static void window_take(void) {   // g_pmu held
@@ -894,6 +885,8 @@ static void window_take(void) {   // g_pmu held
         VkAndroidSurfaceCreateInfoKHR si = {VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR, .window = w};
         VkResult r = vk.vkCreateAndroidSurfaceKHR(V.inst, &si, NULL, &g_surf); VkBool32 ok = VK_FALSE;
         if (!r) vk.vkGetPhysicalDeviceSurfaceSupportKHR(V.pd, V.qf, g_surf, &ok);
+        g_pq_ok = VK_FALSE;
+        if (ok && V.pq) vk.vkGetPhysicalDeviceSurfaceSupportKHR(V.pd, V.pqf, g_surf, &g_pq_ok);
         if (r || !ok) { VRED("surface on window %p: %d, present support %d", (void *)w, r, ok); if (!r) vk.vkDestroySurfaceKHR(V.inst, g_surf, NULL); g_surf = VK_NULL_HANDLE; }
         else swap_create();
     }
@@ -1238,6 +1231,9 @@ static int present_one(const pq_item *it) {
     void vka_qhold_add(int k, uint64_t ns); uint64_t th0 = now_ns();
     r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, g_fr[k].fence);
     uint64_t th1 = now_ns();
+    // DM_VK_PRESENT_QUEUE (live, on with Turnip): vkQueuePresentKHR waits in Android for the generated image before this one, so it goes to a queue of its own and the replay's is free
+    int own = g_fg_on && g_pq_ok && PRES_LIVE_BOOL(present_queue, 1);
+    if (own) pthread_mutex_unlock(&V.qmu);
     VkResult pr = r;
     if (!r) {
         // choose the deadline after GPU/gate/queue waits and submission. A time chosen before them could already be past at QueuePresent,
@@ -1284,11 +1280,14 @@ static int present_one(const pq_item *it) {
                         pt.presentID, (unsigned long long)now_ns(), (unsigned long long)want, (unsigned long long)grid,
                         (unsigned long long)g_panel.period, (unsigned long long)period, (unsigned long long)(th1 - th0),
                         (unsigned long long)(meter ? g_lead.lead : atomic_load_explicit(&g_presentation_deadline, memory_order_relaxed)));
-        pr = vk.vkQueuePresentKHR(V.q, &pi);
-        if (trace) VLOG("present trace return id=%u at=%llu result=%d", pt.presentID, (unsigned long long)now_ns(), pr);
+        pr = vk.vkQueuePresentKHR(own ? V.pq : V.q, &pi);
+        if (trace) VLOG("present trace return id=%u at=%llu result=%d locked=%llu own=%d", pt.presentID, (unsigned long long)now_ns(), pr, (unsigned long long)((own ? th1 : now_ns()) - th0), own);
     }
-    vka_qhold_add(0, th1 - th0); vka_qhold_add(1, now_ns() - th1);
-    pthread_mutex_unlock(&V.qmu);
+    vka_qhold_add(0, th1 - th0);
+    if (!own) {
+        vka_qhold_add(1, now_ns() - th1);
+        pthread_mutex_unlock(&V.qmu);
+    }
     g_fr[k].held = im;
     g_fr[k].submitted = !r;   // a failed submission leaves the fence reset: nothing would ever signal it, and the wait for slot k would not end
     if (!r && it->ticket && PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_queued(it->ticket, now_ns()), (void)0);
