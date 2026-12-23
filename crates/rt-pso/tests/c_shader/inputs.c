@@ -115,7 +115,7 @@ static void asked(vka_shader *s, vka_shader *const made[], int n) {
 static void programs(uint32_t serial) {
     static uint8_t control[0x100];
     prog_t p = {.magic = one_in(9) ? 1 : PROG_MAGIC, .nstage = 1 + below(3), .serial = one_in(9) ? 0 : 1 + serial % 5};
-    for (uint32_t i = 0; i < p.nstage; i++) p.sd[i] = (NVNshaderData){one_in(9) ? rnd() : any_key(), one_in(9) ? NULL : control};
+    for (uint32_t i = 0; i < p.nstage; i++) { p.sd[i].data = one_in(9) ? rnd() : any_key(); p.sd[i].control = one_in(9) ? NULL : control; }
     vka_progsh ps;
     said("known %d", vka_prog_shaders_peek(&p, &ps));
     int ok = vka_prog_shaders(&p, &ps);

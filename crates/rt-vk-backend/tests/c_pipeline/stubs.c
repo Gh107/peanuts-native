@@ -26,6 +26,8 @@ int plat_maps_count(int *max) { *max = 65530; return 1000; }
 const unsigned char *dm_vk_prewarm_seed;   // (no seed)
 size_t dm_vk_prewarm_seed_len;
 void crash_set_wait_dump(void (*fn)(void)) { (void)fn; }
+void crash_set_compile_note(void (*fn)(int sig, uint64_t pc, uint64_t lr)) { (void)fn; }
+static PFN_vkVoidFunction VKAPI_CALL device_function(VkDevice d, const char *name) { (void)d; (void)name; return NULL; }
 VkDescriptorSetLayout vka_bindless_layout(void) { return pool_slots ? (VkDescriptorSetLayout)(uintptr_t)7001 : VK_NULL_HANDLE; }
 VkDescriptorSetLayout vka_pfb_layout(void) { return pool_flags ? (VkDescriptorSetLayout)(uintptr_t)7002 : VK_NULL_HANDLE; }
 VkRenderPass vka_rp_compat(const VkFormat *cf, uint32_t n, VkFormat df, VkFormat sf, uint32_t samples) {

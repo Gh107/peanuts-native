@@ -16,7 +16,7 @@ static void pipeline_device(uint32_t at) {
     vk.vkCreateDescriptorSetLayout = make_set_layout; vk.vkCreatePipelineLayout = make_layout; vk.vkDestroyPipelineLayout = drop_layout;
     vk.vkCreatePipelineCache = make_cache; vk.vkDestroyPipelineCache = drop_cache; vk.vkGetPipelineCacheData = cache_data; vk.vkMergePipelineCaches = merge_caches;
     vk.vkCreateGraphicsPipelines = make_graphics; vk.vkCreateComputePipelines = make_compute; vk.vkDestroyPipeline = drop_pipeline;
-    vk.vkGetPhysicalDeviceFormatProperties = format_properties; vk.vkGetPhysicalDeviceProperties2 = device_properties;
+    vk.vkGetPhysicalDeviceFormatProperties = format_properties; vk.vkGetPhysicalDeviceProperties2 = device_properties; vk.vkGetDeviceProcAddr = device_function;
     classic = one_in(4);
     defaults.push_desc_force_off = one_in(4); defaults.push_desc_profile_off = one_in(4); defaults.depth_only_blend = below(2); defaults.terrain_normal_centroid = below(2);
     defaults.prewarm_threads = 0; defaults.cs_warm = 0;
