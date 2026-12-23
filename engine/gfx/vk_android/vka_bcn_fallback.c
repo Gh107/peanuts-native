@@ -11,8 +11,8 @@
 #ifdef TESTLAB_INJECT_BCN
 // Testlab injection: corrupt the low three bits of the first decoded channel so
 // any path using the software BCn fallback decodes slightly wrong texels.
-static void testlab_inject_bcn_corrupt(uint8_t *dst, uint32_t w, uint32_t h, uint32_t d,
-                                       size_t dst_row_bytes, size_t bpp) {
+void testlab_inject_bcn_corrupt(uint8_t *dst, uint32_t w, uint32_t h, uint32_t d,
+                                size_t dst_row_bytes, size_t bpp) {
     if (!dst || !w || !h || !d || !dst_row_bytes || !bpp) return;
     for (uint32_t z = 0; z < d; z++)
         for (uint32_t y = 0; y < h; y++) {

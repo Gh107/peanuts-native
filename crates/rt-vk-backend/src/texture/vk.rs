@@ -21,6 +21,7 @@ pub(super) const MEMORY_HOST_VISIBLE: u32 = 2;
 pub(super) const MEMORY_HOST_COHERENT: u32 = 4;
 pub(super) const MEMORY_HOST_CACHED: u32 = 8;
 pub(super) const WHOLE_SIZE: u64 = !0;
+pub(super) const BUFFER_TRANSFER_SRC: u32 = 1;
 pub(super) const BUFFER_TRANSFER_DST: u32 = 2;
 pub(super) const POOL_RESET_COMMAND_BUFFER: u32 = 2;
 pub(super) const ONE_TIME_SUBMIT: u32 = 1;
@@ -60,6 +61,8 @@ pub(super) const ACCESS_MEMORY: u32 = 0x1_8000;
 /// `VkImageType`.
 pub(super) const IMAGE_2D: i32 = 1;
 pub(super) const IMAGE_3D: i32 = 2;
+/// `VK_IMAGE_VIEW_TYPE_2D`.
+pub(super) const VIEW_2D: i32 = 1;
 /// `VkImageCreateFlagBits`.
 pub(super) const CREATE_SPARSE_BINDING: u32 = 1;
 pub(super) const CREATE_SPARSE_RESIDENCY: u32 = 2;
@@ -184,6 +187,12 @@ info!(
         format: i32,
         swizzle: [i32; 4],
         range: Range,
+    }
+);
+info!(
+    /// `VkImageViewUsageCreateInfo`.
+    ViewUsageInfo = 1_000_117_002 {
+        usage: u32,
     }
 );
 info!(
@@ -507,6 +516,7 @@ const _: () = {
     assert!(size_of::<ImageFormatProperties>() == 32);
     assert!(size_of::<AllocateInfo>() == 32);
     assert!(size_of::<ImageViewInfo>() == 80);
+    assert!(size_of::<ViewUsageInfo>() == 24);
     assert!(size_of::<ImageBarrier>() == 72);
     assert!(size_of::<BufferImageCopy>() == 56);
     assert!(size_of::<BufferInfo>() == 56);
@@ -559,6 +569,7 @@ pub struct PnVkbTexFns {
     pub buffer_requirements: PnVkbFn,
     pub bind_buffer_memory: PnVkbFn,
     pub map_memory: PnVkbFn,
+    pub unmap_memory: PnVkbFn,
     pub create_command_pool: PnVkbFn,
     pub allocate_command_buffers: PnVkbFn,
     pub create_fence: PnVkbFn,
@@ -645,6 +656,7 @@ functions!(
     buffer_requirements: unsafe extern "C" fn(Handle, u64, *mut MemoryRequirements),
     bind_buffer_memory: unsafe extern "C" fn(Handle, u64, u64, u64) -> i32,
     map_memory: unsafe extern "C" fn(Handle, u64, u64, u64, u32, *mut *mut c_void) -> i32,
+    unmap_memory: unsafe extern "C" fn(Handle, u64),
     create_command_pool: Create<CommandPoolInfo>,
     allocate_command_buffers: unsafe extern "C" fn(Handle, *const CommandBufferInfo, *mut Handle) -> i32,
     create_fence: Create<FenceInfo>,

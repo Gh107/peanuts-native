@@ -1722,7 +1722,7 @@ static void tbuf_gw_note(const vka_shader *sh, const vka_res *r, uint64_t addr, 
 }
 // PEANUTS end
 // PEANUTS begin: which image a buffer texture read through an image binding reads. This fork's is a 2D image of rows in the texture cache, made of the CPU's bytes
-// when the draw is recorded and uploaded again only where the CPU wrote (vka_tex.c tbuf_rows_copy); its view is of the shader's numeric class
+// when the draw is recorded and uploaded again only where the CPU wrote (rt-vk-backend texture/upload/parts.rs); its view is of the shader's numeric class
 // (class_twin). Upstream's (rt-vk-backend texture/buffers.rs) is a copy the GPU makes of the guest memory when it runs the draw, every frame, with a view of the texture's own format.
 // The choice is vka_tbuf_path's for texel buffers: the CPU's bytes at recording, unless stores through a storage texel buffer over the range are in work that is not
 // done (vka_tex_gw_tbuf_pending: the CPU does not have those bytes), and only then upstream's copy. Read when the GPU runs, a buffer the game has refilled for its

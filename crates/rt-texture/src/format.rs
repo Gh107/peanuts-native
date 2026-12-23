@@ -493,7 +493,7 @@ pub enum PnBcnAstcReason {
 ///
 /// Non-residency `SPARSE`-flagged BC1/BC2/BC3/BC7 textures are allowed in plain CPU-tracked
 /// pools (including `SPARSE | COMPRESSIBLE`) and in virtual pools (`is_sparse_pool`) when
-/// `COMPRESSIBLE` is not set, because `upload_bcn_astc()` reads mapped physical pages via
+/// `COMPRESSIBLE` is not set, because the encoder's upload reads mapped physical pages via
 /// `nvn_sparse_copy()`. `SPARSE | COMPRESSIBLE` inside a virtual pool is rejected so
 /// `sparse_gpu()` dense fallbacks keep `ST_ZERO` clear and never transcode GPU-written storage;
 /// residency images (`im->vbind || im->rs != NULL`) are gated in `vka_tex.c`.

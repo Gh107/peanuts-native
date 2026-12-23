@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The parallel upload's plan: the rules vka_tex.c upload_mt applied (which uploads the helpers
+// The parallel upload's plan: the rules vka_tex.c applied (which uploads the helpers
 // take, pieces, runs of block rows of at least 64 KB), and the BCn textures decoded by parts.
 
-use rt_texture::upload::{BCN_MAX_BYTES, plan};
-use rt_texture::{PnUploadIn, PnUploadPart};
+use rt_texture::upload::{BCN_MAX_BYTES, UploadIn, UploadPart, plan};
 
-fn rgba(w: u32, h: u32, levels: u32, layers: u32) -> PnUploadIn {
-    PnUploadIn {
+fn rgba(w: u32, h: u32, levels: u32, layers: u32) -> UploadIn {
+    UploadIn {
         w,
         h,
         depth: 1,
@@ -22,14 +21,10 @@ fn rgba(w: u32, h: u32, levels: u32, layers: u32) -> PnUploadIn {
     }
 }
 
-fn rows_of(i: PnUploadIn) -> impl FnMut(u32) -> i32 {
+fn rows_of(i: UploadIn) -> impl FnMut(u32) -> Option<u32> {
     move |lv| {
         let h = (i.h >> (lv - i.base)).max(1);
-        (if i.bcn {
-            h.div_ceil(4)
-        } else {
-            h.div_ceil(u32::from(i.bh))
-        }) as i32
+        Some(h.div_ceil(if i.bcn { 4 } else { i.bh.into() }))
     }
 }
 
@@ -48,7 +43,7 @@ fn an_rgba_texture_is_split_into_pieces_and_runs_of_rows() {
         (512, 512, 1, 512, 512, 2048, 2048 * 512)
     );
     // 65536 / 2048 = 32 rows a part: 16 parts for level 0's 512 rows, in order, covering every row
-    let level0: Vec<&PnUploadPart> = p.parts.iter().filter(|r| r.piece == 0).collect();
+    let level0: Vec<&UploadPart> = p.parts.iter().filter(|r| r.piece == 0).collect();
     assert_eq!(level0.len(), 16);
     assert!(
         level0.windows(2).all(|w| w[0].y1 == w[1].y0) && level0[0].y0 == 0 && level0[15].y1 == 512
@@ -66,18 +61,18 @@ fn the_serial_path_keeps_what_upload_mt_refused() {
     let i = rgba(512, 512, 1, 1);
     assert!(plan(&i, rows_of(i)).is_some());
     for j in [
-        PnUploadIn { refused: true, ..i },
-        PnUploadIn { threads: 0, ..i },
-        PnUploadIn {
+        UploadIn { refused: true, ..i },
+        UploadIn { threads: 0, ..i },
+        UploadIn {
             min_bytes: (1 << 20) + 1,
             ..i
         },
-        PnUploadIn {
+        UploadIn {
             w: 255,
             h: 255,
             ..i
         },
-        PnUploadIn {
+        UploadIn {
             levels: 4097,
             layers: 1,
             w: 4096,
@@ -89,27 +84,27 @@ fn the_serial_path_keeps_what_upload_mt_refused() {
     }
     assert!(
         plan(
-            &PnUploadIn {
+            &UploadIn {
                 min_bytes: 0,
                 w: 1,
                 h: 1,
                 ..i
             },
-            |_| 1
+            |_| Some(1)
         )
         .is_some(),
         "a minimum of 0 is 1 byte"
     );
     assert!(
-        plan(&i, |_| 511).is_none(),
+        plan(&i, |_| Some(511)).is_none(),
         "a level the deswizzler sees otherwise"
     );
-    assert!(plan(&i, |_| -1).is_none());
+    assert!(plan(&i, |_| None).is_none());
 }
 
 #[test]
 fn a_soft_texture_asks_for_its_texture_levels() {
-    let i = PnUploadIn {
+    let i = UploadIn {
         base: 2,
         ..rgba(512, 512, 2, 1)
     };
@@ -117,7 +112,7 @@ fn a_soft_texture_asks_for_its_texture_levels() {
     assert!(
         plan(&i, |lv| {
             asked.push(lv);
-            (512u32 >> (lv - 2)) as i32
+            Some(512u32 >> (lv - 2))
         })
         .is_some()
     );
@@ -126,7 +121,7 @@ fn a_soft_texture_asks_for_its_texture_levels() {
 
 #[test]
 fn a_3d_level_is_one_piece_with_all_its_slices_in_each_part() {
-    let i = PnUploadIn {
+    let i = UploadIn {
         depth: 16,
         is3d: true,
         ..rgba(256, 256, 2, 1)
@@ -140,7 +135,7 @@ fn a_3d_level_is_one_piece_with_all_its_slices_in_each_part() {
 #[test]
 fn bcn_goes_to_the_helpers_only_with_the_switch_and_within_its_limits() {
     // BC1 (8 bytes a 4x4 block) decoded to RGBA8: the image's sizes are the decoded ones
-    let i = PnUploadIn {
+    let i = UploadIn {
         bcn: true,
         bcn_bpb: 8,
         bcn_mt: true,
@@ -153,17 +148,17 @@ fn bcn_goes_to_the_helpers_only_with_the_switch_and_within_its_limits() {
     assert!(p.parts.iter().all(|r| r.decode && r.src_pitch == 2048));
     assert_eq!(p.parts.last().unwrap().y1, 256);
     for j in [
-        PnUploadIn { bcn_mt: false, ..i },
-        PnUploadIn {
+        UploadIn { bcn_mt: false, ..i },
+        UploadIn {
             is3d: true,
             depth: 4,
             ..i
         },
-        PnUploadIn { bcn_bpb: 0, ..i },
+        UploadIn { bcn_bpb: 0, ..i },
     ] {
         assert!(plan(&j, rows_of(j)).is_none(), "{j:?}");
     }
-    let big = PnUploadIn {
+    let big = UploadIn {
         w: 4096,
         h: 4096 + 4,
         ..i
@@ -173,7 +168,7 @@ fn bcn_goes_to_the_helpers_only_with_the_switch_and_within_its_limits() {
             && plan(&big, rows_of(big)).is_none()
     );
     // a height that is no multiple of 4: the last block row is a part's end
-    let odd = PnUploadIn { h: 1022, ..i };
+    let odd = UploadIn { h: 1022, ..i };
     let p = plan(&odd, rows_of(odd)).unwrap();
     assert_eq!(p.parts.last().unwrap().y1, 256);
 }
@@ -194,7 +189,7 @@ fn a_bcn_surface_decoded_by_the_plans_parts_is_the_whole_surface_decoded() {
             16
         };
         for (w, h) in [(1024u32, 70u32), (300, 1023), (5, 9), (1, 1)] {
-            let i = PnUploadIn {
+            let i = UploadIn {
                 bcn: true,
                 bcn_bpb: block,
                 bcn_mt: true,
@@ -246,17 +241,17 @@ fn a_bcn_surface_decoded_by_the_plans_parts_is_the_whole_surface_decoded() {
 fn a_later_level_the_deswizzler_sees_otherwise_and_bad_blocks_refuse() {
     let i = rgba(512, 512, 3, 1);
     assert!(
-        plan(&i, |lv| if lv == 2 { 7 } else { (512u32 >> lv) as i32 }).is_none(),
+        plan(&i, |lv| Some(if lv == 2 { 7 } else { 512 >> lv })).is_none(),
         "level 2 has 128 rows, not 7"
     );
     for j in [
-        PnUploadIn { bw: 0, ..i },
-        PnUploadIn { bh: 0, ..i },
-        PnUploadIn { bpb: 0, ..i },
+        UploadIn { bw: 0, ..i },
+        UploadIn { bh: 0, ..i },
+        UploadIn { bpb: 0, ..i },
     ] {
         assert!(plan(&j, rows_of(j)).is_none(), "{j:?}");
     }
-    let b = PnUploadIn {
+    let b = UploadIn {
         bcn: true,
         bcn_bpb: 8,
         bcn_mt: true,

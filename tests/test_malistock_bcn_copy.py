@@ -92,10 +92,7 @@ class TestMaliStockBcnCopy(unittest.TestCase):
 
     def test_partial_uploads_exclude_astc_transcoded_bcn(self) -> None:
         # a transcoded image's own format is compressed, so "BCn and not compressed" alone lets raw BCn blocks into the ASTC image
-        for header in ("static int upload_rows_tracked(", "static int upload_bands_tracked("):
-            with self.subTest(header):
-                body = _func(self.tex_c, header)
-                self.assertLess(body.index("im->astc_transcode ||"), body.index("vkCmdCopyBufferToImage"))
+        # (rows and bands: crates/rt-texture/src/upload.rs blocks_of_another_kind_are_uploaded_whole)
         with self.subTest("void gpb_tex_write_region("):
             body = _func(self.tex_c, "void gpb_tex_write_region(")
             self.assertLess(body.index(".astc_transcode = im->astc_transcode != 0,"), body.index("pn_tex_rw_push(rw_get()"))

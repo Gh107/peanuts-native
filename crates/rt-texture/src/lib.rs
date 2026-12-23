@@ -11,8 +11,8 @@
 //! - [`linear`]: linear textures in it: their rows, and `WriteTexels` into them.
 //! - [`bcn`]: the software BC1 to BC7 decoder, for the formats a driver cannot sample.
 //! - [`pool`]: the texture pool shaders read by ID: the tables' lengths, what each slot holds, which IDs were read.
-//! - [`upload`]: the parallel texture upload's plan: whether the upload helper threads take a
-//!   texture, its pieces and the runs of block rows they deswizzle (and decode, for BCn).
+//! - [`upload`]: how a storage becomes an image's content: blocks, bands, and the parallel upload's plan: whether the helper
+//!   threads take a texture, its pieces and the runs of block rows they deswizzle (and decode, for BCn).
 //! - [`viewlearn`]: the learned view formats: which other formats an image of a format and size
 //!   takes in its format list, learned from the views the game asks for, kept across runs.
 //! - [`content`]: where a new image's content comes from: its storage, once or followed, or the GPU.
@@ -32,8 +32,7 @@
 //! - [`relist`]: images remade with a view format their list lacks, once per format.
 //! - [`soft`]: images that start at a finer texture level than 0: soft textures and sparse ones.
 //! - [`writeback`]: mip write-back and storage-mirror queue, follow policy, and planners.
-//! - [`ffi`]: the C ABI (`engine/include/pn_texture.h`), asked once per NVN format and once per
-//!   big texture upload.
+//! - [`ffi`]: the C ABI (`engine/include/pn_texture.h`), asked once per NVN format.
 
 /// cbindgen:ignore
 pub mod astc_spv;
@@ -106,7 +105,6 @@ pub use texown::{
     PnTexHoldsFn, PnTexOwnMap, pn_tex_own_free, pn_tex_own_get, pn_tex_own_new, pn_tex_own_release,
     pn_tex_own_set, pn_tex_retire_fence,
 };
-pub use upload::{PnUploadIn, PnUploadPart, PnUploadPiece, PnUploadPlan};
 pub use writeback::{
     PN_TEX_VIEW_RO, PN_TEX_VIEW_STORAGE, PnB2tMirrorIn, PnB2tMirrorPlan, PnB2tSkipReason,
     PnLinearWbRun, PnMirrorMipIn, PnTexWbQueue, PnTiledWbGroupPlan, PnTiledWbKindIn,

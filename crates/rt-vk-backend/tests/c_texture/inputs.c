@@ -243,6 +243,7 @@ static void run_folder_left(const char *dir) {   // what the next run would read
     printf("%d pairs kept %016llx\n", n, (unsigned long long)sum);
     sum = calls;
     remove("vk_view_formats.txt");
+    if (system("rm -f nan-*.blk")) abort();
     if (chdir("/") || rmdir(dir)) printf("left something in the folder\n");
 }
 static uint64_t kinds[7];
@@ -347,6 +348,130 @@ static void new_image(void) {
     *place = im;
     pn_tex_live_add(&g_lv, im, im->mem);
     kinds[im->rs ? 0 : im->m.z ? 1 : im->m.fam ? 2 : im->astc_transcode ? 3 : im->base ? 4 : t.d.target == 10 ? 5 : 6]++;
+}
+// Storages and parts of them copied into images: of every kind of texture, some of the pages behind sparse ones mapped, and what the CPU writes in between
+static uint64_t upload_kinds[6];
+static void upload(void) {
+    static const int targets[] = {1, 1, 1, 1, 4, 4, 2, 8, 0, 3, 10, 10}, plain[] = {0x25, 0x38, 0x01, 0x0D, 0x29, 0x2E, 0x3F, 0x3C, 0x34, 0x79, 0x7D, 0x86};
+    static const uint32_t sides[] = {1, 3, 16, 33, 64, 100, 128, 200, 256, 300, 512, 640, 1024};
+    if (!heap) {
+        heap = mmap((void *)0x210000000000, HEAP, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);   // (some lines name an address in it)
+        if (heap == MAP_FAILED) abort();
+        scratch = calloc(1, SCRATCH);
+        for (size_t i = 0; i < HEAP; i += 8) memcpy(heap + i, &(uint64_t){i / 4096 % 7 == 3 ? 0 : mix(i)}, 8);
+        heap_pool = (pool_t){.mem = heap, .size = HEAP, .flags = 0x24}, paged = (pool_t){.size = VIRTUAL, .flags = 0x200};
+        game_memory();
+    }
+    static uint64_t serials;
+    tex_t t = {.serial = ++serials};
+    t.d.target = targets[below(12)], t.d.format = below(2) ? plain[below(12)] : below(4) ? 0x41 + (int)below(16) : 0x79 + (int)below(28);
+    t.d.width = sides[below(13)], t.d.height = below(2) ? t.d.width : sides[below(13)];
+    t.d.depth = t.d.target == 4 || t.d.target == 3 ? 1 + below(5) : t.d.target == 2 ? 1 + below(20) : 1;
+    if (t.d.target == 10) t.d.width = 1 + below(100000), t.d.height = 1, t.d.format = plain[below(7)];
+    for (uint32_t s = t.d.width | t.d.height; s && t.d.target != 10; s >>= 1) t.d.levels++;
+    t.d.levels = t.d.target == 10 ? 1 : 1 + below(t.d.levels);
+    uint32_t kind = below(9);
+    if (kind == 0 && t.d.target != 10) {
+        t.d.flags = below(2) ? NVN_TEXTURE_FLAGS_LINEAR : NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET;
+        if (below(3) || t.d.target == 2) t.d.levels = 1, t.d.target = 1, t.d.depth = 1;   // (of a linear volume only the first slice is filled, the others hold anything)
+    }
+    int in_pages = kind > 4 && t.d.target != 10;
+    if (in_pages && below(3)) t.d.flags |= NVN_TEXTURE_FLAGS_SPARSE;
+    if (in_pages && below(4) == 0) t.d.width = 1024 << below(2), t.d.height = 1024, t.d.levels = 1 + below(11);
+    vka_fmt f;
+    if (!vka_fmt_of(t.d.format, &f)) return;
+    int bw = 1, bh = 1, bpb = nvn_fmt_bpb(t.d.format, &bw, &bh);
+    if (kind == 0 && below(4)) t.d.stride = (t.d.width + bw - 1) / bw * bpb + below(3) * 64 - (below(20) == 0 ? 4 : 0);
+#ifdef NEW
+    nvn_tex_layout(&t.d, below(4) == 0, &t.L);
+#else
+    nvn_gob_switch2 = below(4) == 0;
+    nvn_tex_layout(&t.d, &t.L);
+#endif
+    if (!t.L.size || t.L.size > 5 << 20) return;
+    static vka_img im;
+    im = (vka_img){0};
+    im.serial = t.serial, im.d = t.d, im.L = t.L, im.f = f, im.img = (VkImage)(uintptr_t)0x3000;
+    im.layers = t.d.target == 2 || t.d.target == 10 ? 1 : t.L.layers, im.depth = t.d.target == 2 ? t.d.depth : 1, im.levels = t.d.levels, im.samples = 1;
+    im.aspect = f.kind == 3 ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+    im.w = t.d.width, im.h = t.d.target == 0 || t.d.target == 3 ? 1 : t.d.height;
+    if (t.d.target == 10) im.h = (im.w + 16383) / 16384, im.w = im.w < 16384 ? im.w : 16384;
+    if (im.levels > 1 && t.d.target != 2 && below(4) == 0) {
+        im.base = 1 + below(im.levels - 1), im.levels -= im.base;
+        im.w = im.w >> im.base ? im.w >> im.base : 1, im.h = im.h >> im.base ? im.h >> im.base : 1;
+    }
+    if (kind == 0 && below(6) == 0) im.is_video = 1;
+    if (vka_bcn_is_nvn(t.d.format) && t.d.target != 2 && !im.is_video && below(3) == 0) {
+        im.astc_transcode = 1, im.f = (vka_fmt){.vk = VK_FORMAT_ASTC_4x4_UNORM_BLOCK, .view = VK_FORMAT_ASTC_4x4_UNORM_BLOCK, .bpb = 16, .bw = 4, .bh = 4};
+        im.usage = below(3) ? VK_IMAGE_USAGE_STORAGE_BIT : 0;
+    }
+    uint64_t place = (uint64_t)below((HEAP - (uint32_t)t.L.size) >> 9) << 9;
+    t.mem = in_pages ? paged.mem + ((uint64_t)below((VIRTUAL - (6 << 20)) >> 16) << 16) : heap + place;
+    im.mem = t.mem;
+    if (in_pages) {
+        t.pool = &paged, im.vpool = &paged;
+        uint64_t at = (uint64_t)(t.mem - paged.mem), pages = (t.L.size + 4095) >> 12;
+        for (uint32_t i = below(6); i; i--) {
+            uint64_t first = below((uint32_t)pages), n = 1 + below(below(3) ? (uint32_t)pages : 20);
+            if (n > pages - first) n = pages - first;
+            map_pages(at + (first << 12), below(4) ? (int64_t)below((uint32_t)((HEAP >> 12) - n + 1)) << 12 : -1, n << 12);
+        }
+        uint32_t tw, th, td;
+        int tiled = nvn_tex_sparse_tiles(&t.d, &tw, &th, &td);
+        if (tiled > (int)im.base && td == 1 && !im.astc_transcode && below(3)) im.rs = (vks_img *)(uintptr_t)(0x90000 + below(50)), im.rs_tw = tw, im.rs_th = th;
+    } else im.span = span_of(t.mem, t.L.size);
+    nan_on = below(12) == 0, helpers_decode = below(2);
+    atomic_store(&live.upload_mt, (int)below(5) - (below(9) == 0)), atomic_store(&live.upload_mt_min, below(2) ? 1 : 1 << below(20)), atomic_store(&live.upload_mt_bcn, (int)below(3) - 1);
+    atomic_store(&live.bands, below(9) != 0);
+    atomic_store(&live.nanscan_dump_active, 1), atomic_store(&live.nanscan_dump_fmt, 0x79), atomic_store(&live.nanscan_dump_w, 64);
+    uint64_t flags = atomic_load(&live.debug_flags);
+    atomic_store(&live.debug_flags, flags | 1ull << 32);
+    asked.overlay = 0;
+    if (!open_batch) open_batch = 0x500;
+    VkCommandBuffer cb = (VkCommandBuffer)(uintptr_t)(below(3) ? open_batch : 0x40);
+    uploading = (const void *)&im.f.bpb;
+    _Static_assert(offsetof(vka_fmt, bh) == offsetof(vka_fmt, bpb) + 2, "the blocks of a format");
+    uint64_t bytes = 0, seen = now_written(), mapped = now_mapped();
+    put64(demoted);
+    if (in_pages && below(2)) {   // again, after changes
+        uint64_t at = (uint64_t)(t.mem - paged.mem), pages = (t.L.size + 4095) >> 12;
+        if (below(2)) cpu_writes(heap + ((size_t)below((HEAP >> 12) - 5) << 12), 1 + below(20000));
+        if (below(2)) { uint64_t first = below((uint32_t)pages); map_pages(at + (first << 12), below(2) ? (int64_t)below(1000) << 12 : -1, 4096); }
+        int all = below(4) == 0, only_bind = im.rs && below(3) == 0;
+#ifdef NEW
+        pn_vkb_tex_upload_mapped(&im, cb, mapped, seen, all, only_bind);
+#else
+        upload_sparse_parts(&im, cb, mapped, seen, all, only_bind);
+#endif
+        upload_kinds[0]++;
+    } else if (!in_pages && below(3) == 0) {   // a part the CPU wrote
+        size_t lo = below((uint32_t)t.L.size), hi = lo + 1 + below(below(2) ? 5000 : (uint32_t)(t.L.size - lo));
+        if (hi > t.L.size) hi = t.L.size;
+        cpu_writes(t.mem + lo, hi - lo);
+        int rows = upload_rows_tracked(&im, &t, cb, lo, hi, below(2));
+        put((uint32_t)rows);
+        if (!rows) {
+            if (below(2)) im.L.size = t.L.size < 1 << 20 ? 1 << 20 : t.L.size;   // (large ones only: these count as such)
+            int bands = upload_bands_tracked(&im, &t, cb, lo, hi, seen);
+            put((uint32_t)bands);
+            upload_kinds[1 + bands]++;
+        } else upload_kinds[3]++;
+    } else if (t.d.target == 10 && below(2)) {
+        uint32_t r0 = below(im.h), r1 = r0 + 1 + below(im.h);
+        size_t at = (size_t)r0 * im.w * im.f.bpb, len = t.L.size > at ? t.L.size - at : 0;
+#ifdef NEW
+        put(pn_vkb_tex_upload_elements(&im, cb, t.mem + at, len, r0, r1, &bytes));
+#else
+        put((uint32_t)tbuf_rows_from(&im, cb, t.mem + at, len, r0, r1, &bytes));
+#endif
+        upload_kinds[4]++;
+    } else {
+        upload_(&im, &t, cb, &bytes);
+        upload_kinds[5]++;
+    }
+    uploading = NULL;
+    put64(bytes); put64(g_rows_up); put64(atomic_load(&g_up_bytes)); put64((uint64_t)demoted);
+    atomic_store(&live.debug_flags, flags);
 }
 static void passes(void) {
     VkCommandBuffer cb = (VkCommandBuffer)0x40;
@@ -605,6 +730,25 @@ static void times(void) {
     vka_tex_pfb_flags(), vka_tex_bindless_ready();
     TIME("pool read by a draw", 5000000, CALL(vka_tex_pfb_draw)(); keep += (uintptr_t)CALL(vka_bindless_set)() + (uintptr_t)CALL(vka_pfb_set)());
     TIME("sampler registered", 200000, samp_par p = {.minf = (uint8_t)(i % 6)}; CALL(gpb_reg_samp)(1 + i % 256, &p));
+    atomic_store(&live.upload_mt_bcn, 1), atomic_store(&live.upload_mt_min, 1 << 18);
+    static vka_img im;
+    for (int k = 0; k < 5; k++) {   // a texture of 1024x1024: RGBA8 whole, on one thread and with helpers; BC7 decoded so; and 20 small ones
+        tex_t t = {.d = {.target = 1, .format = k == 2 || k == 3 ? 0x4d : 0x25, .width = k == 4 ? 64 : 1024, .height = k == 4 ? 64 : 1024, .depth = 1, .levels = 1}};
+#ifdef NEW
+        nvn_tex_layout(&t.d, 0, &t.L);
+#else
+        nvn_gob_switch2 = 0;
+        nvn_tex_layout(&t.d, &t.L);
+#endif
+        if (!scratch) scratch = calloc(1, SCRATCH);
+        t.mem = calloc(1, t.L.size);
+        im = (vka_img){.d = t.d, .L = t.L, .mem = t.mem, .img = (VkImage)0x3000, .w = t.d.width, .h = t.d.height, .depth = 1, .levels = 1, .layers = 1, .samples = 1, .aspect = 1,
+                       .f = {.vk = VK_FORMAT_R8G8B8A8_UNORM, .view = VK_FORMAT_R8G8B8A8_UNORM, .bpb = 4, .bw = 1, .bh = 1}};
+        atomic_store(&live.upload_mt, k & 1 ? 3 : 0);
+        static const char *const names[] = {"RGBA8 uploaded", "RGBA8 with helpers", "BC7 decoded", "BC7 with helpers", "a small one"};
+        TIME(names[k], k == 4 ? 20000 : k < 2 ? 300 : 30, upload_(&im, &t, (VkCommandBuffer)0x40, &(uint64_t){0}));
+        free(t.mem);
+    }
 }
 int main(int argc, char **argv) {
     if (argc > 1) { times(); return 0; }
@@ -632,6 +776,7 @@ int main(int argc, char **argv) {
                 if (i % 8 == 3) learned();
                 if (i % 2) pools();
                 if (i % 4 == 1) new_image();
+                if (i % 4 == 3) upload();
             }
             run_pending();
             printf("%d calls %016llx lines %016llx: samplers %llu, buffer views %llu gone %llu, images %llu gone %llu, copies %llu, reads %llu of %llu from images, given back %016llx\n", round, (unsigned long long)sum, (unsigned long long)said,
@@ -650,6 +795,8 @@ int main(int argc, char **argv) {
 #endif
         printf("images: %llu sparse, %llu zeroed, %llu of a family, %llu encoded, %llu without their finest levels, %llu buffers, %llu others, %llu not made\n", (unsigned long long)kinds[0], (unsigned long long)kinds[1],
                (unsigned long long)kinds[2], (unsigned long long)kinds[3], (unsigned long long)kinds[4], (unsigned long long)kinds[5], (unsigned long long)kinds[6], (unsigned long long)count[9]);
+        printf("uploads: %llu of changed pages, %llu bands, %llu of rows, %llu of elements, %llu whole, %llu neither rows nor bands\n", (unsigned long long)upload_kinds[0], (unsigned long long)upload_kinds[2],
+               (unsigned long long)upload_kinds[3], (unsigned long long)upload_kinds[4], (unsigned long long)upload_kinds[5], (unsigned long long)upload_kinds[1]);
         printf("%llu dispatches, at the end given back %016llx\n", (unsigned long long)count[8], (unsigned long long)gone);
         run_folder_left(dir);
         return 0;

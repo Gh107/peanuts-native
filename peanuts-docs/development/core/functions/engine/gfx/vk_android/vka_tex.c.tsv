@@ -58,3 +58,26 @@ function	res_candidate			moved	crates/rt-texture/src/sparse.rs::wants_residency	
 function	sub_range			moved	crates/rt-texture/src/sparse.rs::level_range	tests/test_vk_backend_c_state.py::test_textures	
 branch	if (mr.size >= (VkDeviceSize)((double)TEX_LIVE_F32(bigimg_mb_bits, 64.0f) * 1048576.0))	img_create_		moved	crates/rt-vk-backend/src/texture/images.rs::say_large	tests/test_vk_backend_c_state.py::test_textures	
 branch	if (tbuf && !TEX_LIVE_I32(tbuf_mode, 1))	img_create_		moved	crates/rt-vk-backend/src/texture/images.rs::describe	tests/test_vk_backend_c_state.py::test_textures	
+function	astc_batch_flush			moved	crates/rt-vk-backend/src/texture/upload/encoded.rs::next_batch	tests/test_vk_backend_c_state.py::test_textures	
+function	astc_copy_slice			moved	crates/rt-vk-backend/src/texture/upload/encoded.rs::take	tests/test_vk_backend_c_state.py::test_textures	
+function	astc_flush_copies			moved	crates/rt-vk-backend/src/texture/upload/encoded.rs::copy_encoded	tests/test_vk_backend_c_state.py::test_textures	
+function	astc_view_destroy			moved	crates/rt-vk-backend/src/texture/upload/encoded.rs::destroy_view	tests/test_vk_backend_c_state.py::test_textures	
+function	astc_zero_blocks			moved	crates/rt-texture/src/upload.rs::zero_astc_blocks	tests/test_vk_backend_c_state.py::test_textures	
+function	copy_bound			moved	crates/rt-vk-backend/src/texture/upload/mapped.rs::copy_tiles	tests/test_vk_backend_c_state.py::test_textures	
+function	is_astc			moved	crates/rt-texture/src/upload.rs::is_astc	tests/test_vk_backend_c_state.py::test_textures	
+function	res_level			moved	crates/rt-vk-backend/src/texture/upload/mapped.rs::is_tiled	tests/test_vk_backend_c_state.py::test_textures	
+function	rs_ntx			moved	crates/rt-vk-backend/src/texture/upload/mapped.rs::tiles	tests/test_vk_backend_c_state.py::test_textures	
+function	tbuf_rows_copy			moved	crates/rt-vk-backend/src/texture/upload/parts.rs::upload_rows	tests/test_vk_backend_c_state.py::test_textures	
+function	tbuf_rows_from			moved	crates/rt-vk-backend/src/texture/upload/parts.rs::buffer_rows	tests/test_vk_backend_c_state.py::test_textures	
+function	up_main			moved	crates/rt-vk-backend/src/texture/upload/workers.rs::start	crates/rt-vk-backend/src/texture/upload/workers.rs::every_part_is_done_in_its_own_batch	
+function	up_parallel			moved	crates/rt-vk-backend/src/texture/upload/workers.rs::share	crates/rt-vk-backend/src/texture/upload/workers.rs::every_part_is_done_in_its_own_batch	
+function	up_part_do			moved	crates/rt-vk-backend/src/texture/upload/workers.rs::run	tests/test_vk_backend_c_state.py::test_textures	
+function	up_rows			moved	crates/rt-texture/src/upload.rs::block_rows	tests/test_vk_backend_c_state.py::test_textures	
+function	up_run			moved	crates/rt-vk-backend/src/texture/upload/workers.rs::work	crates/rt-vk-backend/src/texture/upload/workers.rs::every_part_is_done_in_its_own_batch	
+function	upload_bcn_astc			moved	crates/rt-vk-backend/src/texture/upload/encoded.rs::encode	tests/test_vk_backend_c_state.py::test_textures	
+function	upload_mt			moved	crates/rt-vk-backend/src/texture/upload/whole.rs::upload_threaded	tests/test_vk_backend_c_state.py::test_textures	
+function	upload_sparse_parts			moved	crates/rt-vk-backend/src/texture/upload/mapped.rs::upload_mapped	tests/test_vk_backend_c_state.py::test_textures	
+function	zero_rows			moved	crates/rt-vk-backend/src/texture/upload/mapped.rs::copy_zeros	tests/test_vk_backend_c_state.py::test_textures	
+function	zero_src			moved	crates/rt-vk-backend/src/texture/upload/mapped.rs::zeros	tests/test_vk_backend_c_state.py::test_textures	
+branch	if (!TEX_LIVE_BOOL(bands, 1) || im->vpool || im->m.z || im->is_video || vka_nan_on() || f->kind >= 3 || d->target == NVN_TEXTURE_TARGET_3D || d->target == NVN_TEXTURE_TARGET_BUFFER || im->depth > 1 || (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) || im->L.size < (1u << 20))	upload_bands_tracked		moved	crates/rt-texture/src/upload.rs::pn_tex_takes_bands	tests/test_vk_backend_c_state.py::test_textures	
+branch	if (TEX_DBG_ON(TEX_DBG_BIT_NANSCAN_DUMP) && lv == 0 && ly == 0 && TEX_LIVE_BOOL(nanscan_dump_active, 0) && TEX_LIVE_U32(nanscan_dump_fmt, 0u) == (uint32_t)d->format && TEX_LIVE_U32(nanscan_dump_w, 0u) == im->w && atomic_fetch_add(&nd, 1) < 64)	upload_		moved	crates/rt-vk-backend/src/texture/upload/whole.rs::scan_zero_blocks	tests/test_vk_backend_c_state.py::test_textures	

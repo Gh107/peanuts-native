@@ -12,7 +12,6 @@ use crate::format;
 use crate::gpu_writes::{GwKind, PnGwEntryView, PnGwReadCb, PnTexGw};
 use crate::hot_tbuf::{self, HotScanOutcome, HotTbufTracker};
 use crate::region_writes::{self, PnRwDrainItem, PnRwPushResult, PnRwValidateIn, PnTexRwQueue};
-use crate::upload::{self, PnUploadIn, PnUploadPart, PnUploadPiece, PnUploadPlan};
 use crate::writeback::{
     self, PnB2tMirrorIn, PnB2tMirrorPlan, PnLinearWbRun, PnMirrorMipIn, PnTexWbQueue,
     PnTiledWbGroupPlan, PnTiledWbKindIn, PnTiledWbLevelIn, PnTiledWbLevelPlan, PnTiledWbPlanIn,
@@ -162,125 +161,6 @@ pub unsafe extern "C" fn pn_tex_astc_demote_plan(
     };
     catch_unwind(AssertUnwindSafe(|| astc_state::astc_demote_plan(inp)))
         .unwrap_or(PnAstcDemotePreserve::ClearZero)
-}
-
-/// The block rows the deswizzler gives a texture level (`nvn_deswizzle_block_rows`), < 0 for none.
-pub type PnTexRowsFn = Option<unsafe extern "C" fn(ctx: *mut c_void, level: u32) -> i32>;
-
-/// The parallel upload's plan for `*input` (`upload::plan`), or null when the serial path takes the
-/// upload (also on a null pointer or a panic). `rows(ctx, level)` answers the texture level's block
-/// rows. Free it with `pn_tex_upload_plan_free`.
-///
-/// # Safety
-/// `input` is null or valid; `rows` may be called with `ctx` any number of times.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_upload_plan_new(
-    input: *const PnUploadIn,
-    rows: PnTexRowsFn,
-    ctx: *mut c_void,
-) -> *mut PnUploadPlan {
-    // SAFETY: the caller passes null or a valid pointer.
-    let (Some(i), Some(rows)) = (unsafe { input.as_ref() }, rows) else {
-        return core::ptr::null_mut();
-    };
-    // SAFETY: the caller's callback, called with its own context.
-    match catch_unwind(AssertUnwindSafe(|| {
-        upload::plan(i, |lv| unsafe { rows(ctx, lv) })
-    })) {
-        Ok(Some(p)) => Box::into_raw(Box::new(p)),
-        _ => core::ptr::null_mut(),
-    }
-}
-
-/// The plan's pieces (`*n` of them; null and 0 for a null plan).
-///
-/// # Safety
-/// `plan` is null or from `pn_tex_upload_plan_new` and not freed; `n` is null or valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_upload_plan_pieces(
-    plan: *const PnUploadPlan,
-    n: *mut usize,
-) -> *const PnUploadPiece {
-    // SAFETY: as documented.
-    let (ptr, len) = match unsafe { plan.as_ref() } {
-        Some(p) => (p.pieces.as_ptr(), p.pieces.len()),
-        None => (core::ptr::null(), 0),
-    };
-    if let Some(n) = unsafe { n.as_mut() } {
-        *n = len;
-    }
-    ptr
-}
-
-/// The plan's parts (`*n` of them; null and 0 for a null plan).
-///
-/// # Safety
-/// `plan` is null or from `pn_tex_upload_plan_new` and not freed; `n` is null or valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_upload_plan_parts(
-    plan: *const PnUploadPlan,
-    n: *mut usize,
-) -> *const PnUploadPart {
-    // SAFETY: as documented.
-    let (ptr, len) = match unsafe { plan.as_ref() } {
-        Some(p) => (p.parts.as_ptr(), p.parts.len()),
-        None => (core::ptr::null(), 0),
-    };
-    if let Some(n) = unsafe { n.as_mut() } {
-        *n = len;
-    }
-    ptr
-}
-
-/// Frees a plan from `pn_tex_upload_plan_new` (null: nothing).
-///
-/// # Safety
-/// `plan` is null or from `pn_tex_upload_plan_new` and not freed yet.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_upload_plan_free(plan: *mut PnUploadPlan) {
-    if !plan.is_null() {
-        // SAFETY: made by Box::into_raw in pn_tex_upload_plan_new.
-        drop(unsafe { Box::from_raw(plan) });
-    }
-}
-
-/// Decodes a part of a BCn texture into its piece (`upload::decode_rows`): true when done. `dst` is
-/// the piece; the part writes only its own texel rows (`upload::part_texel_rows`), so the helper
-/// threads decode the parts of one piece at the same time.
-///
-/// # Safety
-/// `src` holds `(y1 - y0) * src_pitch` bytes, `dst` `h * dst_pitch` bytes; either may be null (false).
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn pn_tex_bcn_decode_rows(
-    nvn_format: i32,
-    w: u32,
-    h: u32,
-    y0: u32,
-    y1: u32,
-    src: *const u8,
-    src_pitch: usize,
-    dst: *mut u8,
-    dst_pitch: usize,
-) -> bool {
-    let Some((t0, t1)) = upload::part_texel_rows(h, y0, y1) else {
-        return false;
-    };
-    if src.is_null() || dst.is_null() {
-        return false;
-    }
-    catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: the sizes the caller promises; the slice is this part's texel rows only (t1 <= h).
-        let s = unsafe { core::slice::from_raw_parts(src, (y1 - y0) as usize * src_pitch) };
-        let d = unsafe {
-            core::slice::from_raw_parts_mut(
-                dst.add(t0 as usize * dst_pitch),
-                (t1 - t0) as usize * dst_pitch,
-            )
-        };
-        upload::decode_rows(nvn_format, w, h, y0, y1, s, src_pitch, d, dst_pitch)
-    }))
-    .unwrap_or(false)
 }
 
 /// Whether an image of `VkFormat` `a` may take views in `b`: two uncompressed colour formats of one texel size.

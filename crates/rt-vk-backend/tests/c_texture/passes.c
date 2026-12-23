@@ -23,7 +23,10 @@ static int vka_addr(uint64_t addr, uint64_t n, VkBuffer *buf, VkDeviceSize *off,
 static int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *s) {
     put(62);
     put64(n); put64(align);
-    *s = (vka_span){(VkBuffer)0x70, align * (n % 97)};
+    if (scratch_at + n + align > SCRATCH) scratch_at = 0;
+    scratch_at = (scratch_at + align - 1) / align * align;
+    *s = (vka_span){SCRATCH_BUFFER, scratch_at, scratch + scratch_at};
+    scratch_at += n;
     return n % 89 != 5;
 }
 static uint64_t now_ns(void) { return 0; }

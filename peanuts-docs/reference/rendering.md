@@ -18,7 +18,7 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
 
 - **Symptom:** Parallel texture deswizzling can run a part outside the active batch. The smaller batch can report an extra completion while a valid part is still running.
 - **Cause:** The worker reads the batch size and claims the index through separate atomics. A worker that pauses before claiming index 2 in a four-part batch can resume when a later two-part batch has exhausted its valid indices. The claim still sees index 2 and succeeds using the old bound. The caller can then release the part descriptors while a worker still uses them.
-- **Fix:** Publish the part count and next index in one atomic cursor. Each successful claim validates both fields. The owner waits for every claimed part to finish before replacing the descriptors. `packer/tests/test_vka_upload_batch.py` forces the four-to-two transition.
+- **Fix:** Publish the part count and next index in one atomic cursor. Each successful claim validates both fields. The owner waits for every claimed part to finish before replacing the descriptors. Today each upload is a batch of its own that a helper holds while it works on it (`rt-vk-backend` `texture/upload/workers.rs`, with a test that runs batches of all sizes one after another).
 - **Found on:** Tape to Tape 1.0.0 bring-up. The host test confirmed the worker race in isolation. The cause of the Qualcomm presentation exits remains open.
 
 ### Rotating texture pools select the wrong image

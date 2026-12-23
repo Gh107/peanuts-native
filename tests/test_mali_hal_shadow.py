@@ -182,11 +182,8 @@ class TestMaliHalShadow(unittest.TestCase):
         tex_src = (VKA_DIR / "vka_tex.c").read_text(encoding="utf-8")
         for sym in (
             "vka_bcn_is_nvn(",
-            "vka_bcn_fallback_decode(",
             "vka_hal_bcn_needs_fallback(",
             "vka_shadow_note_write(",
-            "nvn_tex_linear_stride(d, &t->L, spitch)",
-            "if (stride < spitch)",
         ):
             self.assertIn(sym, tex_src)
 

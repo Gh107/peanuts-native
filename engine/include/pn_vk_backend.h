@@ -1889,6 +1889,48 @@ typedef struct PnVkbImageHost {
 } PnVkbImageHost;
 
 /**
+ * What an upload asks of the replay's C.
+ */
+typedef struct PnVkbUploadHost {
+    /**
+     * Memory the GPU copies from in what is being recorded; 0 = there is none.
+     */
+    int (*scratch)(uint64_t bytes, uint64_t align, struct PnVkbKeptMemory *out);
+    /**
+     * After a copy: what to go on recording in. `cmd` itself; or the next upload batch, when it was one and is full; null =
+     * the GPU hangs, the upload stops.
+     */
+    void *(*go_on)(void *cmd);
+    /**
+     * Whether `cmd` is the open upload batch; how many were sent; and this one sent: what to go on in, or null.
+     */
+    int (*is_batch)(void *cmd);
+    uint64_t (*batches)(void);
+    void *(*next_batch)(void);
+    /**
+     * A tile of a sparse residency image is to have memory, or none; whether it has.
+     */
+    int (*tile)(vks_img *tiles, uint32_t level, uint32_t layer, uint32_t x, uint32_t y, int want);
+    int (*tile_bound)(vks_img *tiles, uint32_t level, uint32_t layer, uint32_t x, uint32_t y);
+    /**
+     * `DM_VK_NANSCAN` is on.
+     */
+    int (*nan_scan)(void);
+    /**
+     * Whether the helper threads decode BCn on this device unless `DM_VK_UPLOAD_MT_BCN` says otherwise.
+     */
+    int (*decodes_threaded)(void);
+    /**
+     * The calling thread, called `name`, computes for the replay from now on.
+     */
+    void (*helper)(const char *name);
+    /**
+     * What the test lab does to texels that were decoded, to see that it notices; null but in its builds.
+     */
+    void (*decoded)(uint8_t *texels, uint32_t w, uint32_t h, uint32_t z, size_t pitch, size_t bytes);
+} PnVkbUploadHost;
+
+/**
  * What the textures ask the replay for. No callback may be null; each is callable from any thread.
  */
 typedef struct PnVkbTexHost {
@@ -2007,6 +2049,7 @@ typedef struct PnVkbTexHost {
      */
     void (*pipeline_changed)(void);
     struct PnVkbImageHost images;
+    struct PnVkbUploadHost upload;
 } PnVkbTexHost;
 
 /**
@@ -2041,6 +2084,7 @@ typedef struct PnVkbTexFns {
     PnVkbFn buffer_requirements;
     PnVkbFn bind_buffer_memory;
     PnVkbFn map_memory;
+    PnVkbFn unmap_memory;
     PnVkbFn create_command_pool;
     PnVkbFn allocate_command_buffers;
     PnVkbFn create_fence;
@@ -3673,6 +3717,93 @@ uint32_t pn_vkb_tiled_wb_record(void *cmd,
  */
 bool pn_vkb_tiled_wb_copy(void *cmd,
                           const struct PnVkbTiledCopy *c);
+
+/**
+ * All of the texture `t`, whose storage holds BCn blocks, into its image as ASTC blocks. `cmd` is what is being recorded,
+ * and becomes what to go on in; `bytes` takes the size of the blocks. false: it was not or not all encoded.
+ *
+ * # Safety
+ *
+ * As for [`super::pn_vkb_tex_upload`]; `cmd` and `bytes` are writable.
+ */
+bool pn_vkb_tex_encode(const vka_img *im,
+                       const PnNvnTexture *t,
+                       void **cmd,
+                       uint64_t *bytes);
+
+/**
+ * The content of a sparse pool's texture into its image: what changed after `generation` of the mappings and `stamp` of
+ * the CPU's writes, or everything (`all`). `bind_only`: the tiles of a residency image the GPU fills get memory or lose
+ * it, nothing is copied.
+ *
+ * # Safety
+ *
+ * As for [`super::pn_vkb_tex_upload`]; the image has a sparse pool.
+ */
+void pn_vkb_tex_upload_mapped(const vka_img *im,
+                              void *cmd,
+                              uint64_t generation,
+                              uint64_t stamp,
+                              bool all,
+                              bool bind_only);
+
+/**
+ * Block rows `[y0, y1)` of the texture `t`, a linear or a buffer texture of one level and layer
+ * (`pn_tex_written_rows`), into its image: the bytes copied.
+ *
+ * # Safety
+ *
+ * As for [`super::pn_vkb_tex_upload`].
+ */
+uint64_t pn_vkb_tex_upload_rows(const vka_img *im,
+                                const PnNvnTexture *t,
+                                void *cmd,
+                                uint32_t y0,
+                                uint32_t y1);
+
+/**
+ * Rows `[y0, y1)` of a buffer texture's image from `from`, `len` bytes that start with row `y0`. false: they are not all
+ * copied; `bytes`: what is, is added.
+ *
+ * # Safety
+ *
+ * `from` has `len` bytes, `bytes` is writable; else as for [`super::pn_vkb_tex_upload`].
+ */
+bool pn_vkb_tex_upload_elements(const vka_img *im,
+                                void *cmd,
+                                const uint8_t *from,
+                                size_t len,
+                                uint32_t y0,
+                                uint32_t y1,
+                                uint64_t *bytes);
+
+/**
+ * The bands of the texture `t` (`pn_tex_takes_bands`) the CPU wrote after `stamp`, all of them among bytes `[lo, hi)` of
+ * its storage, into its image. false: it was cut short; `bytes`: those copied.
+ *
+ * # Safety
+ *
+ * As for [`super::pn_vkb_tex_upload`]; `bytes` is writable.
+ */
+bool pn_vkb_tex_upload_bands(const vka_img *im,
+                             const PnNvnTexture *t,
+                             void *cmd,
+                             uint64_t lo,
+                             uint64_t hi,
+                             uint64_t stamp,
+                             uint64_t *bytes);
+
+/**
+ * All of the texture `t` into its image: the bytes copied, 0 as well when it was cut short.
+ *
+ * # Safety
+ *
+ * `im` is an image in the general layout whose content `t`'s storage is, or a copy of it at `t.mem`; `cmd` is being
+ * recorded by this thread, under the cache's lock.
+ */
+uint64_t pn_vkb_tex_upload(const vka_img *im,
+                           const PnNvnTexture *t,
+                           void *cmd);
 
 /**
  * Images of `format` and this size made from now on are to take views in `view` (0 x 0: of every size, with image intent;

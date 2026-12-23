@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! The textures' Vulkan objects: samplers ([`samplers`]) and buffer textures ([`buffers`]), and what the device makes of a
-//! format ([`formats`]); the images ([`images`]) and what a new one holds at first ([`first_use`]); the textures' own compute passes ([`compute`]): BCn encoded as ASTC ([`astc`]) and levels packed into block-linear storage ([`tiled_wb`]); and what the game reads back from a texture ([`read`]).
+//! format ([`formats`]); the images ([`images`]) what a new one holds at first ([`first_use`]) and their content from the game's memory ([`upload`]); the textures' own compute passes ([`compute`]): BCn encoded as ASTC ([`astc`]) and levels packed into block-linear storage ([`tiled_wb`]); and what the game reads back from a texture ([`read`]).
 //!
 //! What to make, and what is kept of it, `rt-texture` decides; here it is made, recorded and given back. The replay hands
 //! over the device once ([`pn_vkb_tex_init`]).
@@ -16,6 +16,7 @@ mod pool;
 mod read;
 mod samplers;
 mod tiled_wb;
+mod upload;
 mod view_formats;
 mod vk;
 
@@ -29,6 +30,7 @@ pub use pool::*;
 pub use read::*;
 pub use samplers::*;
 pub use tiled_wb::*;
+pub use upload::*;
 pub use view_formats::*;
 pub use vk::{PnVkbFn, PnVkbTexFns};
 
@@ -121,6 +123,7 @@ pub struct PnVkbTexHost {
     /// Another pipeline was bound: the draws set all of their state again.
     pub pipeline_changed: unsafe extern "C" fn(),
     pub images: PnVkbImageHost,
+    pub upload: PnVkbUploadHost,
 }
 
 /// The device, once it is set up.

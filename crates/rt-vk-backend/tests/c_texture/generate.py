@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""Makes sums.txt: check sums of what the C of vka_tex.c and vka_tbuf.c made of the inputs of inputs.c (formats, sampler IDs, buffer textures, texels read back, first uses, compute passes, learned view formats, the pool's tables): every
+"""Makes sums.txt: check sums of what the C of vka_tex.c and vka_tbuf.c made of the inputs of inputs.c (formats, sampler IDs, buffer textures, texels read back, first uses, compute passes, learned view formats, the pool's tables, images made, uploads with their content): every
 Vulkan call with its values and in its order, every answer and every log line.
 
 The C is cut out as it was in BASE, before this part moved to this crate, and built with the stand-ins of stubs.c. With --new the same inputs go
@@ -61,10 +61,12 @@ def program(new: bool) -> str:
             (HERE / 'images.c').read_text(encoding='utf-8'),
             'static _Thread_local int t_vl_run;\n', between(tex, 'static int same_shape(', 'uint64_t nvn_pool_live('), *images,
             between(tex, 'static int sparse_gpu(', "// Where a new image's content"),
+            (HERE / 'uploads.c').read_text(encoding='utf-8'),
             between(header, '#define VKA_POOL_FB_SET 2', 'VkImageView vka_view('),
             between(header, 'static inline VkDescriptorSet vka_bindless_set(', 'void vka_barrier_at('),
             ''.join(line for line in header.splitlines(True) if line.startswith(('static inline void vka_tex_bindless_ready(', 'static inline void vka_tex_slot_counts('))),
             between(tex, '// ---------- Samplers and buffer textures', '// ---------- Descriptor tables'),
+            between(tex, 'static int upload_rows_tracked(', 'static int astc_demote_locked('), between(tex, 'static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {', '// The object each serial'),
             between(tex, '// ---------- Texture pool reads (DM_VK_POOL_FB) ----------', 'static void treg('),
             between(tex, '_Static_assert(sizeof(PnTexSampler)', 'void gpb_set_tex_pool_n('),
             between(tex, 'void gpb_read_texels(', '#endif'),
@@ -117,6 +119,11 @@ def program(new: bool) -> str:
             between(tex, 'static VkImageAspectFlags aspect_of(', 'static int compressed('), between(tex, 'static void astc_log_summary_buf(', '// Since start, for'),
             between(tex, 'static int img_lists(', '// PEANUTS: a pair a declared-format'), between(tex, 'static int same_shape(', '// ---------- Learned view formats'), *images,
             between(tex, 'static unsigned pool_flags(', '//'), between(tex, 'static int sparse_gpu(', "// Where a new image's content"), between(tex, 'static VkFormat class_twin(VkFormat v, int cls) {', '}'), '}\n',
+            (HERE / 'uploads.c').read_text(encoding='utf-8'), between(tex, 'static void astc_view_destroy(', 'static void astc_log_summary_buf('),
+            between(astc, 'int vka_bcn_fallback_decode(', '}'), '}\n',
+            between(tex, 'static int tbuf_rows_from(', '// DM_VK_GW_ROWS'), between(tex, 'static int upload_rows_tracked(', 'static int upload_bcn_astc('),
+            between(tex, 'static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes);', 'static int img_own('),
+            between(tex, 'typedef struct {\n    VkBuffer buf;\n    VkBufferImageCopy copy;', '// The object each serial'),
         ]
         slots = between(tex, '    for (int k = 0; k < g_nsd; k++) {', end)
     return ''.join([
