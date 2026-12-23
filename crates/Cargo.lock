@@ -653,6 +653,9 @@ dependencies = [
 [[package]]
 name = "rt-framegen"
 version = "0.3.0-alpha.1"
+dependencies = [
+ "sha2",
+]
 
 [[package]]
 name = "rt-gpu-hal"

@@ -29,6 +29,13 @@
 
 #define PN_FG_ZFG_MAX_CONTEXTS 8
 
+/**
+ * The 32 programs of LSFG 4 are the `RCDATA` resources 401 to 432.
+ */
+#define PN_LSFG4_FIRST 401
+
+#define PN_LSFG4_PROGRAMS 32
+
 #define PN_LSFG_SH_MIPMAPS 255
 
 #define PN_LSFG_SH_GENERATE 256
@@ -50,6 +57,14 @@ enum PnPeStatus
     PnPeStatus_NotPe = 3,
     PnPeStatus_MissingShaders = 4,
     PnPeStatus_TranslationFailed = 5,
+    /**
+     * LSFG 3.1 is there, LSFG 4 is not: Steam's branch `lsfg-vk`, or a version before 3.3.
+     */
+    PnPeStatus_OnlyLsfg31 = 6,
+    /**
+     * The programs of LSFG 4 are there, but not the ones this build knows.
+     */
+    PnPeStatus_OtherLsfg4 = 7,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L

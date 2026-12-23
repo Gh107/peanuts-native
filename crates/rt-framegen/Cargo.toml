@@ -10,6 +10,7 @@ description = "LSFG readiness evaluator, lifetime-aliased slab planner, closed-l
 crate-type = ["rlib"]
 
 [dependencies]
+sha2.workspace = true
 
 [features]
 native-replay = []

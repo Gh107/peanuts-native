@@ -43,6 +43,10 @@ pub enum PnPeStatus {
     NotPe = 3,
     MissingShaders = 4,
     TranslationFailed = 5,
+    /// LSFG 3.1 is there, LSFG 4 is not: Steam's branch `lsfg-vk`, or a version before 3.3.
+    OnlyLsfg31 = 6,
+    /// The programs of LSFG 4 are there, but not the ones this build knows.
+    OtherLsfg4 = 7,
 }
 
 #[repr(C)]
@@ -144,7 +148,7 @@ fn read_res_dir(data: &[u8], dir_off: usize, max_entries: usize) -> Option<Vec<(
     Some(entries)
 }
 
-fn is_valid_spirv_bytes(bytes: &[u8]) -> bool {
+pub(crate) fn is_valid_spirv_bytes(bytes: &[u8]) -> bool {
     if bytes.len() < 20 || bytes.len() % 4 != 0 {
         return false;
     }
@@ -216,7 +220,7 @@ pub fn renumber_spirv_bindings(words: &mut [u32]) {
     }
 }
 
-fn collect_rcdata(data: &[u8]) -> Result<Vec<(u32, &[u8])>, PnPeStatus> {
+pub(crate) fn collect_rcdata(data: &[u8]) -> Result<Vec<(u32, &[u8])>, PnPeStatus> {
     let dos = rd16(data, 0).ok_or(PnPeStatus::NotPe)?;
     if dos != DOS_MAGIC {
         return Err(PnPeStatus::NotPe);
@@ -541,6 +545,12 @@ pub extern "C" fn pn_fg_pe_status_name(status: PnPeStatus) -> *const c_char {
             b"the DLL lacks the frame generation shaders (another Lossless Scaling version?)\0"
         }
         PnPeStatus::TranslationFailed => b"a shader could not be taken over\0",
+        PnPeStatus::OnlyLsfg31 => {
+            b"the DLL holds LSFG 3.1 but not LSFG 4 (wrong Steam branch: select Lossless Scaling's default branch and update it)\0"
+        }
+        PnPeStatus::OtherLsfg4 => {
+            b"the DLL holds a version of LSFG 4 this build does not know yet\0"
+        }
     };
     s.as_ptr().cast()
 }

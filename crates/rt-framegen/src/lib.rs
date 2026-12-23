@@ -9,6 +9,8 @@ mod fps;
 #[cfg(any(target_os = "android", feature = "native-replay", test))]
 pub use fps::{nxhost_fps, vka_fps_fg, vka_fps_note};
 pub mod backend;
+pub mod dll;
+pub mod dxbc;
 pub mod lossless_pe;
 pub mod pacer;
 pub mod readiness;
@@ -23,6 +25,9 @@ pub use backend::{
     PN_FG_ASK_AUTO, PN_FG_ASK_LSFG, PN_FG_ASK_UNKNOWN, PN_FG_ASK_ZEROFG, PN_FG_BACKEND_LSFG,
     PN_FG_BACKEND_ZEROFG, PN_FG_NBACKENDS, PN_FG_ZFG_CONTEXTS, PN_FG_ZFG_GENS,
     PN_FG_ZFG_MAX_CONTEXTS, PN_FG_ZFG_SLOTS,
+};
+pub use dll::{
+    inspect_dll, read_lsfg4, DllContents, Lsfg31, Lsfg4, PN_LSFG4_FIRST, PN_LSFG4_PROGRAMS,
 };
 pub use lossless_pe::{
     extract_pe_shaders, pn_fg_extract_pe_shaders, pn_fg_free_lossless_modules,
