@@ -1537,9 +1537,11 @@ void gpb_tex_release(tex_t *t) {
     }
 #endif
     pthread_mutex_lock(&g_tmu);
+    int ended = pn_vkb_tex_end(t->serial, (uintptr_t)t, t->mem != NULL, TEX_CFG_BOOL(tex.tex_linger, 1), linger_fresh());
     // image families: the description goes with the texture (its image keeps the allocation until it goes)
-    if (pn_vkb_tex_end(t->serial, (uintptr_t)t, t->mem != NULL, TEX_CFG_BOOL(tex.tex_linger, 1), linger_fresh()) && pn_mem_if_census_len(g_ifam)) pn_mem_if_del(g_ifam, t->serial);
+    if (ended && pn_mem_if_census_len(g_ifam)) pn_mem_if_del(g_ifam, t->serial);
     pthread_mutex_unlock(&g_tmu);
+    if (ended) pn_nvn_ft_forget(t->serial);   // its registration for flushes, unless a copy ended and the original keeps the serial. Not under the lock: a flush takes that one under the registrations'
 }
 // Write-back queue and planners live in crates/rt-texture/src/writeback.rs (PnTexWbQueue).
 static pthread_once_t g_wb_once = PTHREAD_ONCE_INIT;
@@ -2057,7 +2059,6 @@ void vka_tex_init(void) {   // vka_dev.c, once every wrapper of a Vulkan functio
 // ---------- Descriptor tables ----------
 // One update-after-bind set: binding 0 the texture pool (sampled images, up to 2^20), 1 the sampler pool (up to 4096), 2 images (storage). A registration writes its slot at the next
 // submission. Nothing draws yet, so no command buffer holds the set while it is written
-
 // ---------- Texture pool reads (DM_VK_POOL_FB) ----------
 // The tables, the bitmap the GPU reports the read IDs in and its way to the host: rt-vk-backend texture/pool.rs, rt-texture pool.rs
 void vka_tex_pfb_commit(VkCommandBuffer cb, uint64_t fence) { pn_vkb_pool_reads_commit(cb, fence, (uint32_t)atomic_load(&g_gpu_end)); }
@@ -2086,7 +2087,6 @@ static int limit_mark_registered(uint64_t frame) {
 }
 // The slots of the table an ID is in: the storage images' (img) or the sampled ones'
 static int pool_ids(int img) { return (int)pn_vkb_pool_slots(img ? 2 : 0); }
-
 static void treg(int id, const tex_t *t, const view_t *v, int img) {
     if (id <= 0) return;
     pthread_mutex_lock(&g_tmu);

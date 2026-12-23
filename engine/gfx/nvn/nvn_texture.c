@@ -68,7 +68,7 @@ NVN(nvnTextureInitialize, NVNboolean, NVNtexture *t, const NVNtextureBuilder *b)
     ft_add(o);
     return 1;
 }
-NVN(nvnTextureFinalize, void, NVNtexture *t) { pn_nvn_ft_forget(TX(t)->serial); nvn_gl_tex_release(TX(t)->serial); gpb_tex_release(TX(t)); TX(t)->magic = 0; }   // nvn_gl_tex_release (GL interop)
+NVN(nvnTextureFinalize, void, NVNtexture *t) { nvn_gl_tex_release(TX(t)->serial); gpb_tex_release(TX(t)); TX(t)->magic = 0; }   // nvn_gl_tex_release (GL interop)
 // The GPU address of the texture's storage (DRAGON QUEST XI S, Unreal Engine 4.18, asks for it at start): pool address + offset, the same address space as nvnMemoryPoolGetBufferAddress
 NVN(nvnTextureGetTextureAddress, NVNtextureAddress, const NVNtexture *t) {
     const tex_t *o = CTX(t);
