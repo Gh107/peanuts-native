@@ -67,7 +67,7 @@ static void logq_flush(void) {
 #define MEM_CFG_BOOL(field, def) ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? (c_->field ? 1 : 0) : (def); })
 #define MEM_CFG_I32(field, def) ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? (int)c_->field : (int)(def); })
 #define MEM_CFG_I64(field, def) ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? (int64_t)c_->field : (int64_t)(def); })
-#define MEM_CFG_U32(field, def) ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? (uint32_t)c_->field : (uint32_t)(def); })
+#define MEM_LOOKED(addr, len) do { if (g_diag & PN_VKB_DIAG_LOOKUPS) pn_vkb_tail_looked(addr, len, __builtin_return_address(0)); } while (0)   // DM_NVN_TAIL_RELEASE=2
 #define MEM_LIVE_BOOL(field, def) ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (atomic_load_explicit(&l_->field, memory_order_relaxed) ? 1 : 0) : (def); })
 #define MEM_LIVE_I32(field, def) ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (int)atomic_load_explicit(&l_->field, memory_order_relaxed) : (int)(def); })
 static inline const char *mem_fileback_kinds_str(void) { return vka_rt_str(PnConfigStrId_MemFilebackKinds); }
@@ -76,7 +76,7 @@ static inline const char *mem_tmpdir_str(void) { return vka_rt_str(PnConfigStrId
 #define MEM_CFG_BOOL(field, def) (def)
 #define MEM_CFG_I32(field, def) ((int)(def))
 #define MEM_CFG_I64(field, def) ((int64_t)(def))
-#define MEM_CFG_U32(field, def) ((uint32_t)(def))
+#define MEM_LOOKED(addr, len) ((void)0)
 #define MEM_LIVE_BOOL(field, def) (def)
 #define MEM_LIVE_I32(field, def) ((int)(def))
 static inline const char *mem_fileback_kinds_str(void) { return NULL; }
@@ -1111,7 +1111,7 @@ static const seg_t *lookup(uintptr_t a, seg_t *tmp) {   // the segment holding a
     return r;
 }
 int vka_addr(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off, VkDeviceAddress *bda) {
-    if (buf && (g_diag & PN_VKB_DIAG_LOOKUPS)) pn_vkb_tail_looked(addr, len, __builtin_return_address(0));
+    if (buf) MEM_LOOKED(addr, len);
     seg_t tmp; const seg_t *g = lookup((uintptr_t)addr, &tmp);
     int ok = g && addr + len <= g->hi;
     if (ok) {
@@ -1132,7 +1132,7 @@ void vka_mem_describe(uint64_t addr, char *out, size_t n) {
     pthread_rwlock_unlock(&g_rw);
 }
 uint64_t vka_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
-    if (g_diag & PN_VKB_DIAG_LOOKUPS) pn_vkb_tail_looked(addr, len, __builtin_return_address(0));
+    MEM_LOOKED(addr, len);
     seg_t tmp; const seg_t *g = lookup((uintptr_t)addr, &tmp); uint64_t n = 0;
     if (g) { n = g->hi - addr; if (n > len) n = len; *buf = g->buf; *off = addr - g->lo + g->boff; if (g->shadow) vka_shadow_note_read(addr, n); }   // PEANUTS: boff
     return n;
@@ -1146,7 +1146,7 @@ typedef struct { uint64_t addr, len, sg, vp, run; VkBuffer buf; VkDeviceSize off
 static gar_ent g_gar[4096];
 static uint64_t gpu_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off);
 uint64_t vka_gpu_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
-    if (g_diag & PN_VKB_DIAG_LOOKUPS) pn_vkb_tail_looked(addr, len, __builtin_return_address(0));
+    MEM_LOOKED(addr, len);
     if (!len || __builtin_thread_pointer() != atomic_load_explicit(&g_rlc_tp, memory_order_relaxed) || !MEM_LIVE_BOOL(gar_memo, 1)) return gpu_addr_run(addr, len, buf, off);
     uint64_t sg = atomic_load_explicit(&g_sg_gen, memory_order_acquire), vp = nvn_sparse_gen();
     gar_ent *e = &g_gar[(addr ^ (len << 32 | len >> 32)) * 0x9E3779B97F4A7C15ull >> 52];   // (52: the top 12 bits, 4,096 slots)
@@ -1570,7 +1570,7 @@ static _Atomic uint64_t g_lzgen = 1;   // bumped when a pool not placed yet come
 static uint64_t part_min(void) {
     static int64_t v = -1;
     if (v < 0) {
-        uint32_t cfg_mb = MEM_CFG_U32(mem.place_part_mb, 1024);
+        uint32_t cfg_mb = (uint32_t)MEM_CFG_I64(mem.place_part_mb, 1024);
         v = (int64_t)pn_mem_pool_part_min(cfg_mb, cfg_mb != 1024, mem_ram_tier());
         if (!v) VLOG("DM_VK_PLACE_PART_MB=0: every memory pool is placed whole");
     }
