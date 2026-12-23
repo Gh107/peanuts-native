@@ -6,3 +6,9 @@ function	slow_emit			moved	crates/rt-nvn/src/frame_stats.rs::slow	tests/test_nvn
 function	slow_on			moved	crates/rt-nvn/src/frame_stats.rs::pn_nvn_fs_setup	tests/test_nvn_old_c.py::NvnOldC.test_present	
 function	srow			moved	crates/rt-nvn/src/frame_stats.rs::kept_value	crates/rt-nvn/src/frame_stats.rs::a_slow_frames_rows_are_those_of_its_frame	
 function	tpush			gone			replaced by Vec::push in crates/rt-nvn/src/frame_stats.rs
+function	fps_present_cap			moved	crates/rt-scheduler/src/frame_rate.rs::engine_cap	crates/rt-scheduler/src/frame_rate.rs::an_engines_limiter_sets_the_interval	
+function	fps_step_cap			moved	crates/rt-scheduler/src/frame_rate.rs::step_cap	crates/rt-scheduler/src/frame_rate.rs::a_limit_holds_below_the_cap_only	
+function	fstep_on			moved	crates/rt-scheduler/src/frame_rate.rs::cap	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	fstep_tick			moved	crates/rt-scheduler/src/frame_rate.rs::next	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	rt_period_ns			moved	crates/rt-scheduler/src/frame_rate.rs::deadline	crates/rt-scheduler/src/frame_rate.rs::late_frames_raise_the_hold_but_not_the_deadline	
+function	thermal_capped			moved	crates/rt-scheduler/src/frame_rate.rs::hot	crates/rt-scheduler/src/frame_rate.rs::heat_holds_30_until_30_calm_seconds	

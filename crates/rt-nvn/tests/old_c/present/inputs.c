@@ -5,7 +5,7 @@ int main(int argc, char **argv) {
     random_state = (uint64_t)atoi(argv[1]) * 0x9e3779b97f4a7c15ull; int frames = atoi(argv[2]); static char all[512];
     snprintf(all, sizeof all, "%s%s%s", argv[3], strcmp(argv[7], "-") ? ";DM_NVN_TSV=" : "", strcmp(argv[7], "-") ? argv[7] : ""); switches = all;
     limit = atoi(argv[4]); window = atoi(argv[5]); counting = pn_env_get("DM_NVN_TSV_CALLS") != NULL; detclock = pn_env_get("DM_DETCLOCK") != NULL; if (pn_env_get("DM_NVN_PROF")) nvn_real[0] = nvn_real;
-    static uint32_t page[64]; if (atoi(argv[6])) { dm_fps_state = (uint8_t *)page; float rate = 60; memcpy(page, &rate, 4); }
+    static _Alignas(8) uint32_t page[64]; if (atoi(argv[6])) { dm_fps_state = (uint8_t *)page; float rate = 60; memcpy(page, &rate, 4); }
     static NVNtexture textures[3]; NVNtexture *const chain[3] = {&textures[0], &textures[1], &textures[2]};
     for (int i = 0; i < 3; i++) { tex_t *t = (tex_t *)&textures[i]; t->d.width = 1920; t->d.height = 1080; t->d.format = 0x25; }
     NVNwindowBuilder b; memset(&b, 0, sizeof b); h_nvnWindowBuilderSetDefaults(&b); h_nvnWindowBuilderSetTextures(&b, 3, chain); NVNwindow w; h_nvnWindowInitialize(&w, &b); NVNqueue q; memset(&q, 0, sizeof q);
@@ -27,9 +27,15 @@ int main(int argc, char **argv) {
         if (below(500) == 0) brightness = (int)below(3) - 1;
         if (below(250) == 0) h_nvnWindowSetPresentInterval(&w, 1 + (int)below(3));
         if (below(800) == 0) page[9] = (uint32_t)below(3);
+        if (below(1200) == 0) limit_step = (int)below(4) * 10 + (below(3) ? 0 : 30);
+        if (limit_step == 10 || limit_step == 40 || limit_step == 50) limit_step = 0;
+        if (below(700) == 0) { static const int rates[] = {0, 15, 20, 30, 40, 45, 60, 120}; target = rates[below(8)]; target_number += (int)below(3); engine = (int)below(2); engine_floor = (int)below(2); float rate = target; if (below(2)) memcpy(page, &rate, 4); }
+        if (below(1100) == 0) hold60 = !hold60;
+        if (below(2500) == 0 || page[15]) page[15] = below(150) != 0;
+        if (!page[9]) page[12] += page[8];   // the stubs count the host's steps
         if (below(1500) == 0) { h_nvnWindowInitialize(&w, &b); idx = 0; }
         h_nvnQueuePresentTexture(&q, &w, below(300) ? idx : 7);
-        num(nvn_game_fps()); num(dm_nvn_frame_count()); num(clock_now); num(dm_nvn_sub_cpu_ns());
+        num(nvn_game_fps()); num((uint64_t)dm_thermal_capped()); num(page[8]); num(page[1]); num(dm_nvn_frame_count()); num(clock_now); num(dm_nvn_sub_cpu_ns());
         if (f % 1000 == 0) printf("%d %016llx\n", f, (unsigned long long)sum);
     }
     if (strcmp(argv[7], "-")) {   // what the TSV has

@@ -107,7 +107,7 @@ static struct {
     void *(*nvn_sync)(const void *buf);   // used only by the native texture mode; Engage's subsdk0 has it too, but it is not required
 } G;
 
-// A movie is playing while a video decoder hands out pictures. The frame step (nvn_present.c fps_step_cap) then holds 30 fps, the rate the games it steps run at on the Switch:
+// A movie is playing while a video decoder hands out pictures. The frame step (rt-scheduler frame_rate.rs) then holds 30 fps, the rate the games it steps run at on the Switch:
 // their players take one picture per game frame rather than by its time. Breath of the Wild's movies (VP9 1080p, 30 fps) went at twice their speed at 60 and left their sound
 // behind (GitHub issue #636: 3,507 pictures in about 3,300 presents); Tears of the Kingdom's, from the same SDK build, had rewriter stubs at its movie start and end for this.
 // Half a second without a picture ends it (a 30 fps movie gives one every 33 ms), as does stopping or destroying the decoder

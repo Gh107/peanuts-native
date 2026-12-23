@@ -303,7 +303,7 @@ static void read_layout(module_t *m, const char *dir) {
 
 // Frame step state (the page after the key page, read-write; layout in patch_nso.py FRAME_STEP): the rewriter's stubs step the game by the host's whole vsyncs capped at this
 // target, 0 = the game's own interval logic. The profile's fps_target, overridden by DM_FPS_TARGET (0, 30 or 60); the graphics layer decides the steps and paces presents
-// (nvn_present.c fstep_tick)
+// (rt-scheduler frame_rate.rs)
 uint8_t *dm_fps_state;
 uint32_t *dm_fps_limit_state;   // selected host cap, separate from dm_fps_state
 static const char *g_fps_mod;   // the module holding the state page (for the log)

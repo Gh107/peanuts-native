@@ -9,5 +9,8 @@ description = "Thread and clock decisions of the runtime: the audio renderer's u
 [lib]
 crate-type = ["rlib"]
 
+[dependencies]
+rt-config = { path = "../rt-config" }
+
 [target.'cfg(target_os = "android")'.dependencies]
 libc = "0.2"

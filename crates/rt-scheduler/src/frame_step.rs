@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The frame step in whole vsyncs (engine/gfx/nvn/nvn_present.c `fstep_tick`). The rewriter's frame-step stubs (patch_nso.py
+// The frame step in whole vsyncs (called by `frame_rate.rs` once per present). The rewriter's frame-step stubs (patch_nso.py
 // FRAME_STEP: Tears of the Kingdom 1.4.3, Breath of the Wild 1.9.0) step the game by the vsyncs (1/60 s) the host hands them
 // each frame, and the host keeps each frame on screen for k vsyncs.
 //
@@ -30,9 +30,9 @@
 
 /// The largest step: both games' own interval logic uses 1 to 3 (BotW clamps to [2, 3], TOTK picks 2 or 3), so their integer
 /// readers never see 4.
-pub const PN_FRAME_STEP_MAX: i32 = 3;
+pub(crate) const PN_FRAME_STEP_MAX: i32 = 3;
 /// The longest hold-off, and how long a run at kmin lasts to prove its cost (vsyncs: 8 s).
-pub const PN_FRAME_STEP_HOLD_MAX: f64 = 480.0;
+pub(crate) const PN_FRAME_STEP_HOLD_MAX: f64 = 480.0;
 /// The hold-off after a step up (vsyncs: 1 s), doubled after each failed trial.
 const HOLD_START: f64 = 60.0;
 /// A frame is late when it or its GPU work took this many vsyncs (1.7 ms) more than k: 53 fps is not 60 (start-to-start jitter
@@ -56,7 +56,7 @@ const SAME_COST: f64 = 1.1;
 const GPU_SLOW: f64 = 1.3;
 
 /// Values kept by kmin: 1 to the largest step (0 is unused).
-pub const PN_FRAME_STEP_KMINS: usize = 4;
+pub(crate) const PN_FRAME_STEP_KMINS: usize = 4;
 
 /// Where a probe back to kmin stands.
 #[repr(C)]
@@ -138,7 +138,7 @@ pub struct PnFrameStep {
 
 impl PnFrameStep {
     /// Whether the cost at the longer hold is the cost that held kmin.
-    fn same_cost(&self) -> bool {
+    pub(crate) fn same_cost(&self) -> bool {
         self.cref > 0.0 && self.cn >= RUN && self.ccur <= SAME_COST * self.cref
     }
 
@@ -393,50 +393,6 @@ impl PnFrameStepGpu {
             && self.cur >= GPU_SLOW * *at_kmin
             && self.cur > FIT * f64::from(self.k - 1)
     }
-}
-
-/// [`PnFrameStep::next`] for the C side.
-///
-/// # Safety
-/// `s` must point to a zeroed or used [`PnFrameStep`] no other thread uses meanwhile.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_sched_frame_step(
-    s: *mut PnFrameStep,
-    shown: f64,
-    cost: f64,
-    kmin: i32,
-    kmax: i32,
-    fixed: i32,
-    slow: bool,
-) -> i32 {
-    // SAFETY: the caller's contract.
-    unsafe { &mut *s }.next(shown, cost, kmin, kmax, fixed, slow)
-}
-
-/// Whether the cost at the longer hold is the cost that held kmin (a probe without a slowed report), for the log.
-///
-/// # Safety
-/// As for [`pn_sched_frame_step`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_sched_frame_step_same_cost(s: *const PnFrameStep) -> bool {
-    // SAFETY: the caller's contract.
-    unsafe { &*s }.same_cost()
-}
-
-/// [`PnFrameStepGpu::slowed`] for the C side.
-///
-/// # Safety
-/// `g` must point to a zeroed or used [`PnFrameStepGpu`] no other thread uses meanwhile.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_sched_frame_step_gpu_slowed(
-    g: *mut PnFrameStepGpu,
-    gpu: f64,
-    k: i32,
-    kmin: i32,
-    probe: PnFrameProbe,
-) -> bool {
-    // SAFETY: the caller's contract.
-    unsafe { &mut *g }.slowed(gpu, k, kmin, probe)
 }
 
 #[cfg(test)]

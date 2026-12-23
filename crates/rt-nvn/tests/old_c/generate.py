@@ -68,9 +68,14 @@ def flushed_textures(read, new: bool) -> str:
     return between(read(f'{NVN}/nvn_texture.c'), '// Textures the CPU fills in place', '__attribute__((weak)) int dm_codec_is_video_mem')
 
 
+def earlier(commit: str, header: str) -> str:
+    """A header as it was before that commit took it away"""
+    return subprocess.run(['git', 'show', f'{commit}^:{NVN}/{header}'], cwd=ROOT, capture_output=True, check=True).stdout.decode('utf-8').replace('#pragma once\n', '')
+
+
 def present(read, new: bool) -> str:
     # the host's functions these stand in for when it is not linked are stubs.c's
-    return re.sub(r'(?m)^__attribute__\(\(weak\)\) \w+ (dm_brightness_now|dm_guest_wait_take|dm_fs_time|dm_movie_playing)\(.*\n', '', whole(read(f'{NVN}/nvn_present.c')))
+    return re.sub(r'(?m)^__attribute__\(\(weak\)\) \w+ (dm_brightness_now|dm_guest_wait_take|dm_fs_time|dm_movie_playing|dm_fps_(target|target_gen|lock_engine|lock_floor|limit_step))\(.*\n', '', whole(read(f'{NVN}/nvn_present.c')))
 
 
 def device_info(read, new: bool) -> str:
@@ -91,7 +96,8 @@ SETS = {
     'flushed_textures': (flushed_textures, ['1 60 4096 0 1', '2 3000 65536 0 1', '3 3000 65536 1 0', '4 800 2048 1 2', '5 4000 1000000 1 1', '6 10 64 0 0']),
     'present': (present, ['1 3000 - 0 1 0 -', '2 3000 DM_SLOWFRAME=1 30 1 0 -', '3 2000 DM_NVN_TSV_CALLS=1;DM_NVN_PROF=1 0 1 0 TSV', '4 2500 DM_SLOWFRAME=1;DM_FPS_HOLD=on 0 1 1 TSV',
                           '5 2000 DM_NVN_FRAMES=0;DM_LONGFRAME=0;DM_SLOWFRAME=1;DM_NVN_TSV_CALLS=0 0 0 1 TSV', '6 1200 DM_DETCLOCK=16666667;DM_DETCLOCK_PACE=1;DM_MARK_DRAWS=1000 0 1 0 -',
-                          '7 1200 DM_TEST_PRESENT_LAG=7,9;400,30,3;DM_PRESENT_INTERVAL=display;DM_THERMAL_CAP=1 60 1 1 -']),
+                          '7 1200 DM_TEST_PRESENT_LAG=7,9;400,30,3;DM_PRESENT_INTERVAL=display;DM_THERMAL_CAP=1 60 1 1 -', '8 20000 DM_THERMAL_CAP=1;DM_LONGFRAME=0 0 1 1 -',
+                          '9 6000 DM_FPS_HOLD=off;DM_PRESENT_HZ=0;DM_LONGFRAME=0 0 1 1 -', '10 6000 DM_PRESENT_INTERVAL=display;DM_LONGFRAME=0 0 1 0 -']),
     'device_info': (device_info, ['']),
 }
 
@@ -106,7 +112,10 @@ def generate(name: str, lib: str | None) -> str:
             tar = subprocess.run(['git', 'archive', BASE, NVN, 'engine/include', PLAT], cwd=ROOT, capture_output=True, check=True).stdout
             with tarfile.open(fileobj=io.BytesIO(tar)) as t:
                 t.extractall(tree, filter='data')
-        text = ''.join(['#define NEW 1\n' if new else '', (here / 'stubs.c').read_text(encoding='utf-8'),
+        stubs = (here / 'stubs.c').read_text(encoding='utf-8')
+        if not new and 'OLD_RULES\n' in stubs:
+            stubs = stubs.replace('OLD_RULES\n', earlier('45065ac86e', 'nvn_fstep.h') + earlier('6b44744891', 'nvn_pace.h'))
+        text = ''.join(['#define NEW 1\n' if new else '', stubs,
                         part(lambda path: (tree / path).read_text(encoding='utf-8'), new), (here / 'inputs.c').read_text(encoding='utf-8')])
         src, exe = Path(os.environ.get('KEEP') or tmp) / f'{name}.c', Path(tmp) / name
         src.write_text(text, encoding='utf-8')

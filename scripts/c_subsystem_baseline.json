@@ -43,7 +43,7 @@
       "exception": "upstream/dev intake ba5eb6f58a; weak stubs and bounded non-virtual buffer bounds hooks"
     },
     "engine/gfx/nvn/nvn_present.c": {
-      "ceiling": 526,
+      "ceiling": 405,
       "exception": "upstream/dev intake ba5eb6f58a; PR 45 unpacking and safety checks"
     },
     "engine/gfx/nvn/nvn_program.c": {
@@ -97,7 +97,7 @@
     "engine/gfx/tests/t_hmap.c": 30,
     "engine/gfx/tests/t_host_stubs.c": 6,
     "engine/gfx/tests/t_nvn.c": {
-      "ceiling": 1174,
+      "ceiling": 1141,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/tests/t_present_rescue_focus.c": 8,

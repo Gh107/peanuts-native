@@ -42,13 +42,6 @@ include = [
     "PN_GPU_TS_PROFILE_SUBMISSION",
     "PnGpuTsMode",
     "PnPresentPace",
-    "PN_FRAME_STEP_KMINS",
-    "PN_FRAME_STEP_MAX",
-    "PN_FRAME_STEP_HOLD_MAX",
-    "PnFrameProbe",
-    "PnFrameShown",
-    "PnFrameStep",
-    "PnFrameStepGpu",
 ]
 
 [enum]

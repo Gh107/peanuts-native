@@ -83,7 +83,8 @@ static void dm_cheats_present(void) { num(7); }
 int dm_thermal_now(void);
 static int thermal, movie, limit, brightness = -1;
 int dm_thermal_now(void) { return thermal; }
-static int dm_fps_elapsed_step(void) { return 0; }
+extern uint8_t *dm_fps_state;
+static int dm_fps_elapsed_step(void) { return dm_fps_state && ((uint32_t *)dm_fps_state)[15] == 1; }
 int nxhost_fps_limit_get(void) { return limit; }
 double dm_brightness_now(void) { return brightness < 0 ? -1 : brightness * 0.37; }
 int dm_movie_playing(void) { return movie; }
@@ -142,8 +143,23 @@ int dm_guest_wait_take(uint64_t *a, uint64_t *b, uint64_t *c, uint64_t *d, char 
     if (made.wait % 4 == 0) return 0;
     *a = made.wait; *b = made.wait_max; *c = made.sleep; *d = made.native; snprintf(what, n, "%s", made.wait % 4 == 1 ? "mutex main+0x1234" : ""); return 1;
 }
-// the frame step and the pace are the scheduler's: a simple one, the same for both sides
-#define pn_sched_frame_step(s, shown, cost, kmin, kmax, fixed, slowed) (num((uint64_t)((shown) * 1e6)), num((uint64_t)((cost) * 1e6)), num((uint64_t)(slowed)), (s)->k = (fixed) ? (fixed) : (cost) > 1.5 && (kmax) > 1 ? 2 : (kmin), (s)->kmin = (kmin), (s)->k)
-#define pn_sched_frame_step_gpu_slowed(g, gpu, k, kmin, probe) ((void)(probe), (gpu) > 2.5)
-#define pn_sched_frame_step_same_cost(s) false
-#define pn_sched_present_pace(beat_, now_, period_) ({ uint64_t b_ = (beat_), n_ = (now_), p_ = (period_), s_ = b_ + p_ > n_ ? b_ + p_ : n_; (PnPresentPace){.slot = s_, .beat = s_}; })
+// what the player and the host set
+static int target, target_number, engine = 1, engine_floor, limit_step, hold60;
+int dm_fps_target(void) { return target; }
+int dm_fps_target_gen(void) { return target_number; }
+int dm_fps_lock_engine(void) { return engine; }
+int dm_fps_lock_floor(void) { return engine_floor; }
+int dm_fps_limit_step(void) { return limit_step; }
+int dm_fps_hold60(void) { return hold60; }
+#ifndef NEW
+// the frame step and the pace in C, as they were before rt-scheduler (put in by generate.py), under the names nvn_present.c calls
+OLD_RULES
+_Static_assert(sizeof(nvn_fstep) == sizeof(PnFrameStep) && offsetof(nvn_fstep, cref) == offsetof(PnFrameStep, cref) && offsetof(nvn_fstep, failed) == offsetof(PnFrameStep, failed), "the same fields");
+#define pn_sched_frame_step(s, ...) nvn_fstep_next((nvn_fstep *)(s), __VA_ARGS__)
+#define pn_sched_frame_step_same_cost(s) nvn_fstep_same((const nvn_fstep *)(s))
+bool pn_sched_frame_step_gpu_slowed(PnFrameStepGpu *g, double gpu, int k, int kmin, PnFrameProbe probe) {
+    static nvn_fgpu of; int slowed = nvn_fstep_gpu_slowed(&of, gpu, k, kmin, probe);
+    g->cur = of.cur; memcpy(g->ref_at, of.ref_at, sizeof g->ref_at); return slowed;
+}
+PnPresentPace pn_sched_present_pace(uint64_t beat, uint64_t now, uint64_t period) { nvn_pacer p = {beat}; uint64_t wait = nvn_pace(&p, now, period); return (PnPresentPace){.slot = now + wait, .beat = p.target}; }
+#endif
