@@ -24,6 +24,7 @@
 //!   translation with sink fallback.
 //! - [`gml_coalesce`]: guest-memory range coalescing with gap/size caps and single-tenant alias
 //!   flush skip policy.
+//! - [`tail`]: the guest ranges of a frame's tail (`DM_NVN_TAIL_RELEASE`, through `rt-vk-backend`).
 //! - [`tex_defer`]: bounded interval-coalescing queue for deferred texture-pool address ranges.
 //! - [`seg_linger`]: bounded placed-segment linger cache (`refs == 0` grace period) with churn
 //!   detection and adaptive async give-back hysteresis.
@@ -69,6 +70,7 @@ pub mod seg_linger;
 pub mod shadow;
 pub mod stats;
 pub mod strategy;
+pub mod tail;
 pub mod tex_defer;
 pub mod trim;
 #[cfg(unix)]
