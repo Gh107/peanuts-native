@@ -166,7 +166,7 @@ typedef struct PnNvnCommandBuffer {
     size_t ctl_size;
     /**
      * The last `SetCopyRowStride` and `SetCopyImageStride` recorded, for the bytes a copy between a buffer and a texture
-     * names (`nvn_record.c` `copy_span`); 0: tightly packed.
+     * names (`rt-nvn` `record` `copy_span`); 0: tightly packed.
      */
     int64_t copy_row;
     int64_t copy_img;
