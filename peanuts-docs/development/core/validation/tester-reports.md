@@ -24,7 +24,9 @@ stride checks), on top of `0280136d0e` (copies from outside placed guest memory 
 `b0d36b78e6` (software-BCn render target shadows), which `core-0.1.5` already had; since `79c7354226` the upload helpers decode BCn by default on Mali's system driver. The lab
 proof is the simulated path on the RG406V's Mali-G57 (`20261217-144932-2115382-speicher-bcn-conformance`: `tex.bcn_copy`
 3/3, maximum difference 0; `20261217-150858-2120673-speicher-bcn-route`), see [runtime-parts.md](runtime-parts.md#bcn-textures).
-No tester device has run a build with them yet.
+The first tester phone on a build with them, an
+Immortalis-G925 on `core-0.1.6` (2026-12-23), no longer shows the rainbow flicker in *DRAGON QUEST VII Reimagined* and
+*DRAGON QUEST XI S*.
 
 ## From 2026-12-14
 
@@ -158,6 +160,13 @@ No tester device has run a build with them yet.
 | 2026-12-22 | *Monster Hunter Rise: Sunbreak* (`16.0.2`), runtime logs of 16:30 and 16:41 | Poco X7 Pro, Mali-G720 MC7 | PanVK Mesa 27.0.0-devel (`git-f43437501d`) and faux123 v2.0.0 (Mesa 26.3.0-devel) | `core-0.1.6` (`24ce8a91a101`) | all shaders prepared on Mesa 27; grey or black picture, then a GPU hang in the main menu | a 10 MiB storage buffer bound with its first 4 MiB; the mirror for it landed after this build, not re-run | [Mali](mali.md#tester-reports) |
 | 2026-12-22 | conformance, Standard | Poco X7 Pro, Mali-G720 MC7 | system `r49p1-03bet0` | `core-0.1.6` (`24ce8a91a101`) | none | `12/12 PASS` (`3` on fallback paths), `63.74 fps` | [Mali](mali.md#tester-reports) |
 | 2026-12-21 | *DRAGON QUEST XI S* (`1.0.4`), build log (`34fa8b8c`) and runtime log (`ca7a5ca5`) | Poco F6, Adreno 735 | Turnip Alliance-Sky (Mesa `27.0.0-devel`, `2648b2059f`) | `core-0.1.6` (`24ce8a91a101`) | build in `6 min 30 s`, `38,892` shaders; 15 minutes at `47.9 fps` avg, GPU `13.5 ms`, recording `26.5 ms` a frame | open: recording cost; no other fault found | [Adreno](adreno.md#tester-reports) |
+| 2026-12-23 | *DRAGON QUEST VII Reimagined* (`1.0.0`), runtime log | Xiaomi `2506BPN68G`, Immortalis-G925 MC12 | system `r49p1-03bet0` | `core-0.1.6` (`24ce8a91a101`) | `27.6/11 fps`; almost perfect, a lamp flickers, black textures for the first seconds | playable; rainbow flicker of `core-0.1.5` gone; lamp flicker open; black textures most likely draws skipped while pipelines are made | [Mali](mali.md#tester-reports) |
+| 2026-12-23 | *DRAGON QUEST XI S* (`1.0.4`), runtime log | Xiaomi `2506BPN68G`, Immortalis-G925 MC12 | system `r49p1-03bet0` | `core-0.1.6` (`24ce8a91a101`) | `45.6/21 fps` on a first run; perfect at 30 fps, slight noise on the first start only | playable; rainbow flicker of `core-0.1.5` gone; the noise fits `23,600` draws skipped while 290 pipelines were made | [Mali](mali.md#tester-reports) |
+| 2026-12-23 | *Luigi's Mansion 3* (`1.4.0`), runtime log | Xiaomi `2506BPN68G`, Immortalis-G925 MC12 | system `r49p1-03bet0` | `core-0.1.6` (`24ce8a91a101`) | `SIGSEGV` `0x18` at `libGLES_mali.so+0x1f81580` in three starts: two in the prewarm, one after a `50 s` load and the start menu | crash open: `b7610bb4bc` landed after this build and applies, not re-run | [Mali](mali.md#tester-reports) |
+| 2026-12-23 | *Pokémon Violet* (`4.0.0`), runtime log | Xiaomi `2506BPN68G`, Immortalis-G925 MC12 | system `r49p1-03bet0` | `core-0.1.6` (`24ce8a91a101`) | `22.5/11 fps`; missing textures as on `core-0.1.5`; 2 [RED] refused copies out of BCn textures | open: the refused copies are most likely the player's picture, not the scenery; transform feedback cuts the pass up to 266 times a frame (GPU `32-53 ms`) | [Mali](mali.md#tester-reports) |
+| 2026-12-23 | *Trails in the Sky 2nd Chapter* (`1.0.3`), runtime log | Xiaomi `2506BPN68G`, Immortalis-G925 MC12 | system `r49p1-03bet0` | `core-0.1.6` (`24ce8a91a101`) | `53.2/22 fps`; black textures now only in game scenes, no longer outside | playable; most likely the depth of field fault fixed in `b11f79d3b0` after this build, not re-run | [Mali](mali.md#tester-reports) |
+| 2026-12-23 | *Pokémon Legends: Arceus* (`1.1.1`), runtime log | Xiaomi `2506BPN68G`, Immortalis-G925 MC12 | system `r49p1-03bet0` | `core-0.1.6` (`24ce8a91a101`) | `30.0/24 fps`; `SIGSEGV` `0x100000001` at `libGLES_mali.so+0x951984` on the way to the first town | crash open: as on 2026-12-22 on the G925 MC11; `a6faae523a` and `8ccffafcb3` landed after this build, not re-run | [Mali](mali.md#tester-reports) |
+| 2026-12-23 | *Xenoblade Chronicles 2* (`2.1.0`), runtime log | Xiaomi `2506BPN68G`, Immortalis-G925 MC12 | system `r49p1-03bet0` | `core-0.1.6` (`24ce8a91a101`) | `30 fps` in a small area, `13.0 fps` avg (`7.9-19.5`) in the large one; GPU `30-39 ms`, recording `29-61 ms` | open: recording and GPU each take about `33 ms` or more, one after the other, at low CPU clocks; about 24 fps reported on `core-0.1.5` | [Mali](mali.md#tester-reports) |
 
 ## Before 2026-12-14 (`core-0.1.0` to `core-0.1.4`)
 
