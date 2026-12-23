@@ -37,7 +37,7 @@ fn extract_tsv_env_pairs(tsv: &str) -> HashMap<String, String> {
 
 /// Profiles whose `game.tsv` uses a key the pinned `pnk-profile` converter does not know yet (game id, key).
 /// Each entry must still be refused; once the converter learns the key, the entry has to go.
-const KNOWN_CONVERT_GAPS: &[(&str, &str)] = &[];
+const KNOWN_CONVERT_GAPS: &[(&str, &str)] = &[("0100B99019412000", "tail_release")];
 
 #[test]
 fn all_271_game_tsvs_convert_serialize_and_load_into_rt_config() {

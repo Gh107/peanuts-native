@@ -44,6 +44,10 @@ sys_resource	0x0
 present_interval	display
 
 # ---- Graphics ----
+# The game goes on while the GPU still draws the end of its frame (DM_NVN_TAIL_RELEASE; 0 turns it off). The post-processing there reads storage buffers, and is taken
+# to read them within their declared size (README.md, Frame rate)
+tail_release	on
+tail_declared_sizes	on
 
 # ---- Shader split (shader_split.py; BNSH / BAHS) ----
 shader_groups	/Model/=model /Pack/=pack /Sequence/=sequence /Banc/=banc /Scene/=scene /Effect/=effect /Sound/=sound /Layout/=layout /Tex/=tex /ViewPlaneIntroSequence/=viewplaneintrose /Env/=env /AI/=ai /Mals/=mals /Lib/=lib /Movie/=movie /RSDB/=rsdb /CameraSequence/=camerasequence /UI/=ui /Lua/=lua /System/=system /Component/=component /Font/=font /GameData/=gamedata /GameParameter/=gameparameter

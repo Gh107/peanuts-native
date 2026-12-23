@@ -42,6 +42,9 @@ def header(rows=None, title=ID):
 def macros(sizes=0, release=0): return [f'#define DM_GAME_TAIL_DECLARED_SIZES {sizes}', f'#define DM_GAME_TAIL_RELEASE {release}']
 
 
+TRUSTED = {'0100B99019412000'}   # the games whose profile sets tail_declared_sizes and tail_release
+
+
 class GameKey(unittest.TestCase):
     def test_unset_is_off(self):
         self.assertEqual(header('')[::2], (0, macros()))
@@ -59,13 +62,13 @@ class GameKey(unittest.TestCase):
             self.assertNotEqual(rc, 0, v)
             self.assertIn('sb_gw is on for every game', out, v)
 
-    def test_real_profiles(self):   # no profile sets either key
+    def test_real_profiles(self):   # no profile sets sb_gw
         titles = sorted(p.name for p in (ROOT / 'games').iterdir() if re.fullmatch(r'[0-9A-F]{16}', p.name) and (p / 'game.tsv').exists())
         self.assertGreater(len(titles), 100)
         for t in titles:
             rc, out, lines = header(None, t)
             self.assertEqual(rc, 0, f'{t}: {out}')
-            self.assertEqual(lines, macros(), t)
+            self.assertEqual(lines, macros(int(t in TRUSTED), int(t in TRUSTED)), t)
 
 
 READ = r'''
