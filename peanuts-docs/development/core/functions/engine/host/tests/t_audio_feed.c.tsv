@@ -1,0 +1,17 @@
+kind	name	function	commit	fate	where	test	why
+function	AAudioStreamBuilder_setChannelCount		b754198b9d	gone			replaced by the SETTER macro in the same file, which makes the same stand-in
+function	AAudioStreamBuilder_setContentType		b754198b9d	gone			replaced by the SETTER macro in the same file, which makes the same stand-in
+function	AAudioStreamBuilder_setDirection		b754198b9d	gone			replaced by the SETTER macro in the same file, which makes the same stand-in
+function	AAudioStreamBuilder_setFormat		b754198b9d	gone			replaced by the SETTER macro in the same file, which makes the same stand-in
+function	AAudioStreamBuilder_setPerformanceMode		b754198b9d	gone			replaced by the SETTER macro in the same file, which makes the same stand-in
+function	AAudioStreamBuilder_setSampleRate		b754198b9d	gone			replaced by the SETTER macro in the same file, which makes the same stand-in
+function	AAudioStreamBuilder_setSharingMode		b754198b9d	gone			replaced by the SETTER macro in the same file, which makes the same stand-in
+function	AAudioStreamBuilder_setUsage		b754198b9d	gone			replaced by the SETTER macro in the same file, which makes the same stand-in
+function	AAudioStream_close		b754198b9d	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
+function	AAudioStream_getBufferCapacityInFrames		b754198b9d	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
+function	AAudioStream_getDeviceId		b754198b9d	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
+function	AAudioStream_getPerformanceMode		b754198b9d	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
+function	AAudioStream_getSharingMode		b754198b9d	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
+function	AAudioStream_getState		b754198b9d	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
+function	AAudioStream_requestStart		b754198b9d	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
+function	AAudioStream_requestStop		b754198b9d	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
