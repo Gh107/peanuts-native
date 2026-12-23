@@ -481,7 +481,7 @@ DM_VK_MDI_GPU	developer	Graphics			text			both
 DM_VK_MEMLOG	developer	Diagnostics			text			both						
 DM_VK_MEMU_LIB	internal	Diagnostics			text			both						test harness
 DM_VK_MEMU_OUT	internal	Diagnostics			text			both						test harness
-DM_VK_MEM_LIFETIME	developer	Memory			text		1 with Mali's system driver, 0 with others	both						
+DM_VK_MEM_LIFETIME	developer	Memory			text		1	both						
 DM_VK_MEM_SHADOW	developer	Diagnostics			text			both						
 DM_VK_MESH	developer	Graphics			text		On; off with Qualcomm's driver, where mesh draws go through compute	both						
 DM_VK_MESH_EMU	developer	Graphics			text			both						
