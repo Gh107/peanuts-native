@@ -142,7 +142,7 @@ When verifying a new Android device or driver update, inspect three log lines:
 
 1. **Probe outcome:** Look for `coherent both ways` and `ExportedAlias` to confirm `AHardwareBuffer` zero-copy aliasing is active. If the log prints `fd_alias_probe: export allocation failed (-8)` or reports incoherent bytes, the device safely runs `ShadowBufferPool`.
 2. **Lifetime summary (`DM_VK_MEM_SHADOW=1` or teardown):**
-   `memory lifetime table (DM_VK_MEM_SHADOW / DM_VK_MEM_LIFETIME): <diffs> differences; views <v>, uses <u> (<unk> unknown, <rel> of a released image), releases <r> (<short> with a shorter fence than the newest use), destroys <d> (<early> before the newest use was done), ...`
+   `memory lifetime table (DM_VK_MEM_SHADOW / DM_VK_MEM_LIFETIME): <diffs> differences; views <v>, uses the table was told of <u> (<unk> unknown, <rel> of a released image), releases <r> (<short> with a shorter fence than the newest use), destroys <d> (<early> before the newest use was done), ...`
    - A healthy run reports `0 differences`, `0` premature destroys, and `0` unexpected unknown-handle uses.
    - A non-zero `<short>` count indicates a call site that tried to retire an image with a fence older than its last GPU use; `mem_lifetime = true` automatically raises that retire fence to prevent premature destruction.
 3. **Cache eviction pressure:** Pair `DM_VK_MEMLOG=64,img=10` with `DM_VK_IMG_LIMIT_MB=48` during stress tests to force heavy eviction turnover and confirm RSS returns to the working set after scene transitions.

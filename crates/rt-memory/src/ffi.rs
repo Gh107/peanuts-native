@@ -20,7 +20,7 @@ use crate::lifetime::{Lifetimes, PnResHandle, ReleaseError};
 use crate::pool_policy::{self, PnPoolKind, PnPoolPlan, PnPoolPolicyCfg, PnPoolState, PnRamTier};
 use crate::prot_runs::{self, PnMemProtRun};
 use crate::seg_linger::{self, PnSegLingerCfg, PnSegLingerDecision, SegLinger};
-use crate::shadow::{MemShadow, PnMemShadowStats};
+use crate::shadow::{MemShadow, PnMemShadowStats, UseNotes};
 use crate::strategy::{self, PnMemChoice, PnMemProbe};
 use crate::tex_defer::{PnTexDeferRange, TexDefer};
 use crate::trim;
@@ -273,12 +273,19 @@ pub unsafe extern "C" fn pn_mem_ahb_fd_pick(fds: *const i32, n_fds: i32, min_len
 // ---------- the texture cache's shadow (DM_VK_MEM_SHADOW) ----------
 
 static SHADOW: Mutex<Option<MemShadow>> = Mutex::new(None);
+static NOTES: UseNotes = UseNotes::new();
+
+/// A shadow that knows nothing, over the process's notes. Its lock must be held.
+fn fresh() -> MemShadow {
+    NOTES.clear();
+    MemShadow::with_notes(&NOTES)
+}
 
 /// Runs `f` on the process's shadow, made on first use. A panic poisons it: later calls refuse.
 fn shadow<R>(fallback: R, f: impl FnOnce(&mut MemShadow) -> R) -> R {
     catch_unwind(AssertUnwindSafe(|| {
         let mut g = SHADOW.lock().ok()?;
-        Some(f(g.get_or_insert_with(MemShadow::new)))
+        Some(f(g.get_or_insert_with(fresh)))
     }))
     .ok()
     .flatten()
@@ -292,10 +299,10 @@ pub extern "C" fn pn_mem_sh_view(view: u64, image: u64) {
 }
 
 /// The view was handed out for GPU work in submission `fence`; `false` when its image was released
-/// already (counted).
+/// already (counted). Most uses are noted beside the table and not counted ([`UseNotes`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_sh_use(view: u64, fence: u64) -> bool {
-    shadow(true, |s| s.use_view(view, fence))
+    NOTES.note(view, fence) || shadow(true, |s| s.use_view(view, fence))
 }
 
 /// The cache let `image` go while `recorded` was being recorded, to be destroyed after `c_fence`.
@@ -378,10 +385,11 @@ pub extern "C" fn pn_mem_sh_tick(on: bool) -> bool {
     catch_unwind(AssertUnwindSafe(|| {
         let mut g = SHADOW.lock().ok()?;
         if !on {
+            NOTES.clear();
             *g = None;
             return Some(false);
         }
-        Some(g.get_or_insert_with(MemShadow::new).tick(true))
+        Some(g.get_or_insert_with(fresh).tick(true))
     }))
     .ok()
     .flatten()
@@ -391,7 +399,7 @@ pub extern "C" fn pn_mem_sh_tick(on: bool) -> bool {
 /// Forgets everything the shadow followed and its counts (the switch was turned off).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_sh_reset() {
-    shadow((), |s| *s = MemShadow::new())
+    shadow((), |s| *s = fresh())
 }
 
 /// Enables or disables the `dropped` / `dropped_order` diagnostic archive and diagnostic counters

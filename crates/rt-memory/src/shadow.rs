@@ -32,6 +32,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::hash::BuildHasherDefault;
+use std::sync::atomic::{AtomicU64, Ordering::*};
 
 use crate::lifetime::{Fence, Lifetimes, PnResHandle};
 use crate::live_pools::AddressHasher;
@@ -60,6 +61,7 @@ const DROP_CAP: usize = 1 << 16;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnMemShadowStats {
     pub views: u64,
+    /// Those the table was told of: most are only noted beside it ([`UseNotes`]).
     pub uses: u64,
     /// Uses of a view the shadow never saw made (made before the switch was on, or by a path it
     /// does not follow).
@@ -101,6 +103,62 @@ const GONE_CAP: usize = 1 << 16;
 /// Keyed by an address or a Vulkan handle: looked up for each texture of each draw.
 type ByHandle<V> = HashMap<u64, V, BuildHasherDefault<AddressHasher>>;
 
+/// The newest use of the views used lately, beside the table: a frame uses some 150 views in each of
+/// its submissions, and finding each one's entry and its image's in the table was mostly waiting
+/// for memory. The table takes a note over when it needs it ([`MemShadow::take_note`]).
+#[derive(Debug)]
+pub struct UseNotes([[AtomicU64; 2]; Self::SLOTS]);
+
+impl UseNotes {
+    const SLOTS: usize = 1024;
+
+    #[allow(clippy::new_without_default)] // (for a static)
+    pub const fn new() -> Self {
+        Self([const { [const { AtomicU64::new(0) }; 2] }; Self::SLOTS])
+    }
+
+    /// The view noted at `view`'s place (0: none), and the newest submission that used it.
+    fn at(&self, view: u64) -> &[AtomicU64; 2] {
+        let hash = view.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
+        &self.0[hash as usize % Self::SLOTS]
+    }
+
+    /// Notes a use of `view` in submission `fence`; `false` when the table has to be asked.
+    ///
+    /// Whoever releases the view takes it out before it reads the fence, and here the fence is
+    /// raised before the view is looked at again: either the release sees this use, or this sees
+    /// the release. A view that came in its place meanwhile is taken as used later than it was.
+    pub fn note(&self, view: u64, fence: Fence) -> bool {
+        let [noted, newest] = self.at(view);
+        if view == 0 || noted.load(Acquire) != view {
+            return false;
+        }
+        newest.fetch_max(fence, SeqCst);
+        noted.load(SeqCst) == view
+    }
+
+    /// Takes the note at `view`'s place out: which view, and its newest use.
+    fn take(&self, view: u64) -> (u64, Fence) {
+        let [noted, newest] = self.at(view);
+        (noted.swap(0, SeqCst), newest.swap(0, SeqCst))
+    }
+
+    /// Puts `view` at its place, from which [`Self::take`] took the one before.
+    fn put(&self, view: u64, fence: Fence) {
+        let [noted, newest] = self.at(view);
+        newest.fetch_max(fence, SeqCst);
+        noted.store(view, SeqCst);
+    }
+
+    /// Forgets every note.
+    pub fn clear(&self) {
+        for [noted, newest] in &self.0 {
+            noted.store(0, SeqCst);
+            newest.store(0, SeqCst);
+        }
+    }
+}
+
 /// The shadow's state. One per process behind the C ABI; tests make their own.
 #[derive(Debug)]
 pub struct MemShadow {
@@ -121,6 +179,7 @@ pub struct MemShadow {
     /// recorded. Stale-view rejection (`stale`, `gone`) stays active in both modes.
     diag: bool,
     ticks: u64,
+    notes: Option<&'static UseNotes>,
     pub stats: PnMemShadowStats,
 }
 
@@ -138,6 +197,7 @@ impl Default for MemShadow {
             dropped_order: VecDeque::new(),
             diag: true,
             ticks: 0,
+            notes: None,
             stats: PnMemShadowStats::default(),
         }
     }
@@ -146,6 +206,24 @@ impl Default for MemShadow {
 impl MemShadow {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A table whose views' uses may be noted in `notes`, which holds no note and is no other
+    /// table's.
+    pub fn with_notes(notes: &'static UseNotes) -> Self {
+        Self {
+            notes: Some(notes),
+            ..Self::default()
+        }
+    }
+
+    /// Takes the note at `view`'s place, if there is one, over into the table.
+    fn take_note(&mut self, view: u64) {
+        let Some(notes) = self.notes else { return };
+        let (noted, newest) = notes.take(view);
+        if let Some(&(h, _)) = self.views.get(&noted) {
+            self.lt.use_at(h, newest);
+        }
     }
 
     /// Creates a slim live-only table that skips the `dropped` / `dropped_order` diagnostic archive
@@ -196,6 +274,7 @@ impl MemShadow {
 
     pub fn view(&mut self, view: u64, image: u64) {
         self.stats.views += 1;
+        self.take_note(view);
         if let Some((old, _)) = self.views.remove(&view) {
             // the cache made the handle again without the shadow seeing its image go: forget the old
             let _ = self.lt.release(old, 0);
@@ -216,6 +295,10 @@ impl MemShadow {
         self.stats.uses += 1;
         if let Some(&(h, _)) = self.views.get(&view) {
             self.lt.use_at(h, fence);
+            self.take_note(view);
+            if let Some(notes) = self.notes {
+                notes.put(view, fence);
+            }
             return true;
         }
         if let Some(&(image, c_fence, gone)) = self.stale.get(&view) {
@@ -242,6 +325,7 @@ impl MemShadow {
         };
         self.stats.releases += 1;
         let keys = self.image_views.remove(&image).unwrap_or_default();
+        keys.iter().for_each(|&k| self.take_note(k));
         let mut views = Vec::with_capacity(keys.len());
         for k in keys {
             // (a key made again for another image since belongs to that one now)
@@ -314,6 +398,7 @@ impl MemShadow {
         let Some(keys) = self.image_views.remove(&from) else {
             return;
         };
+        keys.iter().for_each(|&k| self.take_note(k));
         let moved: Vec<(u64, Fence)> = keys
             .into_iter()
             .filter_map(|k| match self.views.get(&k) {
@@ -386,11 +471,13 @@ impl MemShadow {
     /// `false`; on: `true` every 30th call, when the cache logs the counts.
     pub fn tick(&mut self, on: bool) -> bool {
         if !on {
-            let diag = self.diag;
-            *self = if diag {
-                Self::new()
-            } else {
-                Self::new_live_only()
+            if let Some(notes) = self.notes {
+                notes.clear();
+            }
+            *self = Self {
+                diag: self.diag,
+                notes: self.notes,
+                ..Self::default()
             };
             return false;
         }
@@ -404,7 +491,7 @@ impl MemShadow {
         let mut t = String::new();
         let _ = write!(
             t,
-            "memory lifetime table (DM_VK_MEM_SHADOW / DM_VK_MEM_LIFETIME): {} differences; views {}, uses {} ({} unknown, {} of a released image), releases {} ({} with a shorter fence than the newest use), destroys {} ({} before the newest use was done), lookups with no view of the asked shape {} (out of range {}, 1D {}, 3D of a non-3D image {}, cube of a non-cube image {}; {} of a released image), GPU-written images evicted {} by the dead sweep ({} made again, {} within {} frames) and {} under memory pressure ({} made again, {} soon), {} live, {} retiring",
+            "memory lifetime table (DM_VK_MEM_SHADOW / DM_VK_MEM_LIFETIME): {} differences; views {}, uses the table was told of {} ({} unknown, {} of a released image), releases {} ({} with a shorter fence than the newest use), destroys {} ({} before the newest use was done), lookups with no view of the asked shape {} (out of range {}, 1D {}, 3D of a non-3D image {}, cube of a non-cube image {}; {} of a released image), GPU-written images evicted {} by the dead sweep ({} made again, {} within {} frames) and {} under memory pressure ({} made again, {} soon), {} live, {} retiring",
             s.differences(),
             s.views,
             s.uses,

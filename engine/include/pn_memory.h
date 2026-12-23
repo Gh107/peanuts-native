@@ -787,6 +787,9 @@ typedef struct PnMemProbe {
  */
 typedef struct PnMemShadowStats {
     uint64_t views;
+    /**
+     * Those the table was told of: most are only noted beside it ([`UseNotes`]).
+     */
     uint64_t uses;
     /**
      * Uses of a view the shadow never saw made (made before the switch was on, or by a path it
@@ -1861,7 +1864,7 @@ void pn_mem_sh_view(uint64_t view, uint64_t image);
 
 /**
  * The view was handed out for GPU work in submission `fence`; `false` when its image was released
- * already (counted).
+ * already (counted). Most uses are noted beside the table and not counted ([`UseNotes`]).
  */
 bool pn_mem_sh_use(uint64_t view, uint64_t fence);
 

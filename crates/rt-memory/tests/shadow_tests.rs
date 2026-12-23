@@ -395,3 +395,107 @@ fn live_only_mode_skips_diag_history_but_enforces_retire_fence() {
     pn_mem_sh_set_diag(true);
     pn_mem_sh_reset();
 }
+
+/// Uses noted beside the table decide as uses told to the table do: the same answers, the
+/// same retire fences, the same differences.
+#[test]
+fn uses_noted_beside_the_table_decide_as_uses_told_to_it() {
+    let _one = PROCESS_TABLE.lock().unwrap();
+    pn_mem_sh_reset();
+    let mut every = MemShadow::new();
+    let mut x = 0x2545_F491_4F6C_DD1Du64;
+    let mut rand = |n: u64| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x >> 20) % n
+    };
+    let mut fence = 1;
+    let mut stale = 0;
+    for _ in 0..200_000 {
+        // more views than there are notes, on few images
+        let (image, view) = (0x1000 + rand(40) * 0x40, 0xa000 + rand(2000) * 8);
+        match rand(1000) {
+            0..=9 => {
+                pn_mem_sh_view(view, image);
+                every.view(view, image);
+            }
+            10..=13 => {
+                let (recorded, c) = (fence - rand(2).min(fence), fence + rand(3));
+                assert_eq!(
+                    pn_mem_sh_release(image, recorded, c),
+                    every.release(image, recorded, c)
+                );
+            }
+            14..=17 => {
+                pn_mem_sh_destroyed(image, fence);
+                every.destroyed(image, fence);
+            }
+            18 => {
+                pn_mem_sh_move(image, image + 0x40, fence);
+                every.move_views(image, image + 0x40, fence);
+            }
+            19..=29 => fence += 1,
+            // a submission parked for another one and gone on with, on the same fence
+            30..=32 => assert_eq!(
+                pn_mem_sh_use(view, fence + 1),
+                every.use_view(view, fence + 1)
+            ),
+            _ => {
+                let alive = every.use_view(view, fence);
+                stale += u32::from(!alive);
+                assert_eq!(pn_mem_sh_use(view, fence), alive);
+            }
+        }
+    }
+    let mut st = PnMemShadowStats::default();
+    assert_eq!(
+        unsafe { pn_mem_sh_stats(&mut st) },
+        every.stats.differences()
+    );
+    assert!(stale > 100, "{stale} stale uses met");
+    assert!(st.uses < every.stats.uses, "{} uses asked", st.uses);
+    pn_mem_sh_reset();
+}
+
+/// An image is never let go before the newest use that was told it may go on.
+#[test]
+fn a_release_sees_every_use_it_does_not_refuse() {
+    let _one = PROCESS_TABLE.lock().unwrap();
+    pn_mem_sh_reset();
+    let (made, released) = (std::sync::Barrier::new(2), std::sync::Barrier::new(2));
+    std::thread::scope(|t| {
+        let uses = t.spawn(|| {
+            let mut newest = Vec::new();
+            for round in 0..3000u64 {
+                made.wait();
+                let first = round << 20;
+                let alive = |fence: &u64| pn_mem_sh_use(VIEW_1, *fence);
+                newest.push((first + 1..).take_while(alive).last().unwrap_or(first));
+                released.wait();
+            }
+            newest
+        });
+        let mut at = Vec::new();
+        for round in 0..3000u64 {
+            pn_mem_sh_view(VIEW_1, IMG_A);
+            made.wait();
+            for _ in 0..round % 60 * 20 {
+                std::hint::spin_loop();
+            }
+            at.push(pn_mem_sh_release(IMG_A, round << 20, 0));
+            released.wait();
+            pn_mem_sh_destroyed(IMG_A, u64::MAX);
+        }
+        let newest = uses.join().unwrap();
+        let used = |n: &&u64| **n & 0xf_ffff != 0;
+        assert!(newest.iter().filter(used).count() > 1000);
+        for (round, (at, newest)) in at.iter().zip(&newest).enumerate() {
+            assert!(
+                at >= newest,
+                "round {round}: let go at {at:#x}, used in {newest:#x}"
+            );
+        }
+    });
+    pn_mem_sh_reset();
+}
