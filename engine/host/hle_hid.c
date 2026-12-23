@@ -11,8 +11,6 @@
 #include "front.h"
 #include <stdatomic.h>
 #include <unistd.h>
-#include <strings.h>
-#include <time.h>
 #include <math.h>
 #include "motion_fusion.h"
 #include "pad_join.h"
@@ -881,6 +879,7 @@ static void six_sample(SixAxisState *s, int64_t samp, int shakes) {
 static int six_connected(uint32_t h) { return (h & 0xff) < 32 && (style_of(h >> 8 & 0xff) >> (h & 0xff) & 1); }
 static int six_states(SixAxisState *out, int n, uint32_t h) {
     if (n <= 0) return 0;
+    if (PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_poll(0, now_ns()), (void)0);
     if (!six_connected(h)) { memset(out, 0, sizeof *out * (size_t)n); return 0; }
     int64_t samp = (int64_t)(guest_ns() / SIX_PERIOD_NS);
     int pl = player_of(h >> 8 & 0xff), shakes = pl == 0;
@@ -1057,6 +1056,7 @@ HLE_FORCE_BIG("_ZN2nn3hid28ShowControllerFirmwareUpdateERKNS0_27ControllerFirmwa
 int touch_fill_n(void *out, int max, uint64_t now_ns);
 static void touch_read(void *s, int n) {
     keys_sync();   // DM_KEYS frame steps due in this frame (their touches), before the read
+    if (PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_poll(0, now_ns()), (void)0);
     if (dm_opmode() == 0) { touch_fill_n(s, n, now_ns()); return; }
     int64_t *p = s; p[0] = atomic_fetch_add(&g_sampling, 1) + 1; ((int32_t *)s)[2] = 0; ((int32_t *)s)[3] = 0;
 }

@@ -46,6 +46,17 @@ These are in the Advanced group, collapsed. None is measured on every game.
 | **Frame generation floor** | generated frames look bad when the game runs slowly | 30 fps |
 | **Skipped-work notice** | the notice "Part of the picture is not drawn" appears and you want it off (0) or only for larger gaps | 5 % |
 
+### Rows for less input delay
+
+Four separate switches, all off by default. Each helps some games and does nothing for others, so try one at a time. They are behind **Experimental**. The last three need a restart of the game and stay off with frame generation and in local play. Leave **GPU-side wait** off with frame generation: it can show black bands on some devices.
+
+| Row | What On does | Try this if |
+|---|---|---|
+| **GPU-side wait** | the GPU instead of a CPU thread waits for the finished frame before it goes to the screen | controls feel late in any game |
+| **Limit queued frames** | a new frame starts only once the last one is on its way to the screen | controls feel late in a heavy game |
+| **Early frame handoff** | a finished frame does not wait for the frame rate cap; the next one still starts on time | controls feel late with a frame rate cap |
+| **Input prediction** | the game reads input later in the frame, when the last frames say there is time | controls feel late in a game that runs at full speed |
+
 Rows that a launcher control sets (**Frame rate cap**, **Classic render passes**, **Background pipelines**, **RAM saver**, **Motion sensitivity**, **Full vegetation**, **Game language**, **GPU timing**, **GPU driver**, **Rumble**) are described on [Settings: Performance](Settings-Performance.md), [Settings: Game](Settings-Game.md) and [Settings: Controls](Settings-Controls.md).
 
 ## Limits

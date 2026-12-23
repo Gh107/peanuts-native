@@ -22,6 +22,7 @@ pub mod gpu_timestamps;
 pub mod latency;
 pub mod meter_lead;
 pub mod pace;
+pub mod pacing;
 pub mod panel;
 pub mod picture_turn;
 pub mod present;

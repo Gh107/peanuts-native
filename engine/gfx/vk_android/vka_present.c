@@ -1287,7 +1287,7 @@ static int present_one(const pq_item *it) {
     pthread_mutex_unlock(&V.qmu);
     g_fr[k].held = im;
     g_fr[k].submitted = !r;   // a failed submission leaves the fence reset: nothing would ever signal it, and the wait for slot k would not end
-    if (!r && it->ticket && PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_queued(it->ticket, now_ns()), (void)0);
+    if (!r && it->ticket && PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_queued(it->ticket, th1, now_ns()), (void)0);
     if (!r) vka_ctl_shot_done(g_fr[k].fence);
     if (rb) vka_rb_submitted(g_fr[k].fence, !r);   // texture readback: the copies recorded above are done when this fence signals
     if (r == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) vka_device_lost(r ? "the present's submission" : "vkQueuePresentKHR");
@@ -1311,6 +1311,7 @@ static void *present_main(void *arg) {
         uint64_t pq_wait_ns = now_ns() - pq_t0;
         if (g_win_ack != g_win_gen) { window_take(); prev_acq_ns = prev_gpu_ns = 0; continue; }
         pq_item it = g_pq[g_pq_read % PQ]; g_pq_read++;
+        if (PN_SCHED(pn_sched_latency_on(), 0)) pthread_cond_broadcast(&g_pcv);   // latency_frame waits for this
         pthread_mutex_unlock(&g_pmu);
         vka_img *gen[VKA_FG_MAX];
         double hold = 0, out_period = 0;
@@ -1354,7 +1355,7 @@ static void *present_main(void *arg) {
 void vka_present_init(void) {
     pthread_t th;
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    if (vka_rt_cfg()) PN_SCHED(pn_sched_latency_start(vka_rt_cfg()->present.latency, now_ns()), (void)0);
+    if (vka_rt_cfg()) PN_SCHED(pn_sched_latency_start(vka_rt_cfg()->present.latency, vka_rt_cfg()->present.pacing, now_ns()), (void)0);
 #endif
     if (pthread_create(&th, NULL, present_main, NULL)) { VRED("cannot start the present thread"); return; }
     pthread_detach(th);
@@ -1393,6 +1394,7 @@ void vka_present_fill(uint64_t tk, const tex_t *t, double period_s, const int cr
     if (res > it->fence && !vka_worker_on()) { static _Atomic uint64_t n; uint64_t k = atomic_fetch_add(&n, 1) + 1;
         if (k <= 3 || !(k & (k - 1))) VLOG("present ticket %llu came while fence %llu was still being recorded (%llu queued): the present waits for %llu (%llu such presents)",
                                            (unsigned long long)tk, (unsigned long long)res, (unsigned long long)it->fence, (unsigned long long)it->fence, (unsigned long long)k); }
+    if (PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_recorded(tk, it->fence), (void)0);
     g_pq_fill = tk;
     pthread_cond_broadcast(&g_pcv);
     pthread_mutex_unlock(&g_pmu);
@@ -1408,8 +1410,8 @@ uint64_t vka_present_inline(const tex_t *t, double period_s, const int crop[4]) 
     vka_present_fill(tk, t, period_s, crop, by_storage ? vka_tex_acquire_tex(t) : NULL);
     return tk;
 }   // PEANUTS(upstream-candidate): the pin
-void gpb_present_wait(uint64_t tk) { pthread_mutex_lock(&g_pmu); while (g_pq_done < tk) pthread_cond_wait(&g_pcv, &g_pmu); pthread_mutex_unlock(&g_pmu); }
-void gpb_present_flush(void) { pthread_mutex_lock(&g_pmu); uint64_t h = g_pq_in; pthread_mutex_unlock(&g_pmu); gpb_present_wait(h); }
+static void present_wait(uint64_t tk) { pthread_mutex_lock(&g_pmu); while (g_pq_done < tk) pthread_cond_wait(&g_pcv, &g_pmu); pthread_mutex_unlock(&g_pmu); }
+void gpb_present_flush(void) { pthread_mutex_lock(&g_pmu); uint64_t h = g_pq_in; pthread_mutex_unlock(&g_pmu); present_wait(h); }
 // The acquire sync of a window image (hle_nvn.c WindowAcquireTexture): the fence of the commits that drew it when it was last presented, not every commit so far. By the time
 // the acquire returns, the present of that image has been handed to the queue (gpb_present_wait of its ticket), its copy waiting for that fence; the game's later
 // submissions come after it on the one queue and begin with a full barrier, so they cannot write the image before the copy has read it. Waiting for every commit made the
@@ -1451,6 +1453,21 @@ int gpb_link_wait_ticks(int ticks, uint64_t timeout_ns) { (void)ticks; (void)tim
 uint64_t vka_panel_tick(uint64_t period_ns) {
     return pn_sched_panel_tick(period_ns, atomic_load_explicit(&g_panel_ns, memory_order_relaxed), pace_panel_on(), local_play());
 }
+// The game's next frame (rt-scheduler's pacing.rs): held for the present thread, at most 50 ms (the replay may itself wait for the game), then put off for later input
+static void latency_frame(void) {
+    int hold = PN_SCHED(pn_sched_latency_hold(g_fg_on || local_play()), 0), held = 0;
+    struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl);
+    dl.tv_nsec += 50000000; if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
+    pthread_mutex_lock(&g_pmu);
+    for (int r = 0; hold && !r && g_pq_read < g_pq_in; held = 1) r = pthread_cond_timedwait(&g_pcv, &g_pmu, &dl);
+    double period = g_pq_fill ? g_pq[(g_pq_fill - 1) % PQ].period : 0;
+    pthread_mutex_unlock(&g_pmu);
+    PN_SCHED(pn_sched_latency_acquired(now_ns(), vka_panel_tick((uint64_t)(period * 1e9)), dm_nvn_frame_count(), gpb_gpu_ms, held), (void)period);
+}
+void gpb_present_wait(uint64_t tk) {
+    present_wait(tk);
+    if (PN_SCHED(pn_sched_latency_on(), 0)) latency_frame();
+}
 // One line per statistics window of the game's thread (nvn_present.c tsummary, after its on-screen line): the panel's period, what the acquire pacer ticks on, and how
 // many refreshes each game frame stayed on screen. iv_ms: the window's on-screen intervals (-1 discarded, 0 no reading); nominal_ns / tick_ns: the pacer's period on
 // the host's clock and the one it used at the last present
@@ -1473,6 +1490,5 @@ void vka_panel_line(unsigned long long frame, const double *iv_ms, unsigned n, u
          atomic_exchange_explicit(&g_grid_timed, 0, memory_order_relaxed), atomic_exchange_explicit(&g_grid_presents, 0, memory_order_relaxed), atomic_exchange_explicit(&g_grid_late, 0, memory_order_relaxed),
          present_grid_on() ? "" : " (DM_VK_PRESENT_GRID=0)", acq, comp);
 }
-
 
 static void *selftest_main(void *arg) { vka_fp_host("vk-selftest"); int r = nxhost_vk_selftest(NULL, (int)(intptr_t)arg); VLOG("selftest (NXHOST_VK_SELFTEST) ended: %s", r ? "FAILED" : "passed"); return NULL; }

@@ -467,6 +467,7 @@ DM_VK_IMG_RESERVE_MB	developer	Memory			text			both
 DM_VK_IMG_RETYPE	developer	Memory			text			both						
 DM_VK_IMG_SPV	internal	Diagnostics			text			both						test harness
 DM_VK_IMG_UPGRADE	developer	Memory			text			both						
+DM_VK_INPUT_PREDICT	advanced	Performance	Input prediction	controls feel late in a game that runs at full speed (it reads input later in the frame)	toggle	Off=0;On=1	Off	both	Not measured on every game: it can cause late frames. Restart the game after a change.				input lag;latency	
 DM_VK_IR3_NOPREAMBLE	developer	Graphics			text			both						
 DM_VK_LATENCY	developer	Diagnostics			text			both						
 DM_VK_LC_GLOBAL	developer	Graphics			text			both						
@@ -533,10 +534,12 @@ DM_VK_POS_INVARIANT	developer	Graphics			text			both
 DM_VK_PREFAULT	developer	Diagnostics			text			both						
 DM_VK_PRESENT_BY_STORAGE	developer	Graphics			text			both						
 DM_VK_PRESENT_DEADLINE	developer	Performance			text			both						
+DM_VK_PRESENT_EARLY	advanced	Performance	Early frame handoff	controls feel late with a frame rate cap (a finished frame does not wait for the cap)	toggle	Off=0;On=1	Off	both	Not measured on every game: a very uneven one can show a few more late frames. Restart the game after a change.				input lag;latency	
 DM_VK_PRESENT_GATE_WAIT	developer	Performance			text		30 ms with Turnip, 0 (off) with other drivers	both						
 DM_VK_PRESENT_GRID	developer	Performance			text			both						
 DM_VK_PRESENT_NEAREST	developer	Performance			text			both						
-DM_VK_PRESENT_PREWAIT	developer	Diagnostics			text			both						
+DM_VK_PRESENT_PREWAIT	advanced	Performance	GPU-side wait	controls feel late (On: the GPU instead of a CPU thread waits before a frame goes to the screen)	toggle	On=0;Off=1	Off, or what the game's profile says	both	Not measured on every game. With frame generation it can show black bands on some devices: leave it Off there.				input lag;latency	
+DM_VK_PRESENT_QUEUE_LIMIT	advanced	Performance	Limit queued frames	controls feel late in a heavy game (fewer finished frames wait between input and screen)	toggle	Off=0;On=1	Off	both	Not measured on every game: some get slightly slower. Restart the game after a change.				input lag;latency	
 DM_VK_PRESENT_SGSR	developer	Graphics			text			both						
 DM_VK_PRESENT_TL_NO_PREWAIT	developer	Performance			text			both						
 DM_VK_PRESENT_TRACE	developer	Diagnostics			text			both						

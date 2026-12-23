@@ -611,8 +611,24 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
 }
 
 #[test]
+fn the_pacing_options_are_a_bit_each_and_off_by_default() {
+    assert_eq!(PnEngineConfig::cool_baseline().present.pacing, 0);
+    for (key, bit) in [
+        ("DM_VK_PRESENT_QUEUE_LIMIT", 1),
+        ("DM_VK_PRESENT_EARLY", 2),
+        ("DM_VK_INPUT_PREDICT", 4),
+    ] {
+        for (value, want) in [("1", bit), ("0", 0), ("", 0)] {
+            let mut cfg = PnEngineConfig::cool_baseline();
+            cfg.apply_env_with(|k| (k == key).then(|| value.to_owned()));
+            assert_eq!(cfg.present.pacing, want, "{key}={value}");
+        }
+    }
+}
+
+#[test]
 fn an_unknown_latency_mode_is_off() {
-    for value in ["0", "3", "-1", "on", ""] {
+    for value in ["0", "7", "-1", "on", ""] {
         let mut cfg = PnEngineConfig::cool_baseline();
         cfg.apply_env_with(|k| (k == "DM_VK_LATENCY").then(|| value.to_owned()));
         assert_eq!(cfg.present.latency, 0, "{value}");

@@ -3,15 +3,18 @@
 //! `DM_VK_LATENCY`: how long input takes to reach the screen, measured while someone plays.
 //!
 //! `1` only measures. `2` also compares the present thread's CPU wait for the game's frame
-//! (`DM_VK_PRESENT_PREWAIT`) with leaving it out. Play is uneven, so no two long averages are
+//! (`DM_VK_PRESENT_PREWAIT`) with leaving it out, `3` to `5` the options of [`crate::pacing`]
+//! one at a time, `6` all four at once. Play is uneven, so no two long averages are
 //! compared: the setting changes every few seconds, in random order, and each stretch is compared
 //! only with the one beside it. The C side passes tickets and `CLOCK_MONOTONIC` times.
 
+use crate::pacing::{EARLY, PREDICT, Pacer, QUEUE_LIMIT};
 use std::collections::VecDeque;
 use std::ffi::c_char;
 use std::fmt::Write;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 const MS: u64 = 1_000_000;
 /// After a change of setting, the frames still queued under the old one and the display's phase.
@@ -47,12 +50,12 @@ struct Frame {
     pair: u64,
     side: usize,
     settled: bool,
-    /// The CPU wait was there to be left out.
+    /// The compared option had something to do: a CPU wait to leave out, a wait or sleep of its own.
     usable: bool,
     draws: u64,
 }
 
-/// One setting's frames in a pair: side 0 waits, side 1 does not.
+/// One setting's frames in a pair: side 0 is without the compared option, side 1 with it.
 #[derive(Default)]
 struct Side {
     read: Vec<f64>,
@@ -77,8 +80,39 @@ struct Bad {
     untimed: u32,
 }
 
+/// What `DM_VK_LATENCY` compares: the two sides' names, the result's words, the pacing options.
+struct Compared {
+    sides: [&'static str; 2],
+    with: &'static str,
+    /// Leaves the CPU wait out.
+    wait: bool,
+    options: u32,
+}
+
+const fn option(with: &'static str, wait: bool, options: u32) -> Compared {
+    Compared {
+        sides: ["off", "on"],
+        with,
+        wait,
+        options,
+    }
+}
+
+/// From `DM_VK_LATENCY=2` on.
+const COMPARED: [Compared; 5] = [
+    Compared {
+        sides: ["wait", "no wait"],
+        ..option("without the wait", true, 0)
+    },
+    option("with the queue limit", false, QUEUE_LIMIT),
+    option("with the early handoff", false, EARLY),
+    option("with input prediction", false, PREDICT),
+    option("with all four", true, QUEUE_LIMIT | EARLY | PREDICT),
+];
+pub const MODES: u32 = 1 + COMPARED.len() as u32;
+
 pub struct Latency {
-    compare: bool,
+    compared: Option<&'static Compared>,
     rng: u64,
     ring: Box<[Frame; RING]>,
     // the game's side
@@ -109,7 +143,7 @@ const REASONS: [&str; 4] = [
     "interrupted",
     "too few frames with a controller read and a display time",
     "the scene's draws changed",
-    "the wait was not there to leave out",
+    "the option had nothing to do",
 ];
 
 fn percentile(v: &mut [f64], p: usize) -> Option<f64> {
@@ -137,7 +171,7 @@ pub fn median_range(v: &[f64], error: f64) -> Option<(f64, f64, f64)> {
 impl Latency {
     pub fn new(mode: u32, seed: u64) -> Self {
         let mut l = Latency {
-            compare: mode == 2,
+            compared: (mode as usize).checked_sub(2).and_then(|i| COMPARED.get(i)),
             rng: seed | 1,
             ring: Box::new([Frame::default(); RING]),
             pads: Default::default(),
@@ -166,7 +200,7 @@ impl Latency {
     }
 
     fn comparing(&self) -> bool {
-        self.compare && self.done.is_none()
+        self.compared.is_some() && self.done.is_none()
     }
 
     fn next_pair(&mut self, now: u64) {
@@ -184,6 +218,16 @@ impl Latency {
             self.first ^ self.half
         } else {
             0
+        }
+    }
+
+    /// The pacing options of the coming frame: the player's own, but for the compared ones.
+    pub fn options(&self, own: u32) -> u32 {
+        match self.compared {
+            Some(c) if self.done.is_none() => {
+                own & !c.options | if self.side() == 1 { c.options } else { 0 }
+            }
+            _ => own,
         }
     }
 
@@ -219,8 +263,9 @@ impl Latency {
         }
     }
 
-    /// The game presents. `draws` counts from the start of the run.
-    pub fn present(&mut self, ticket: u64, draws: u64, limit: i32, now: u64) {
+    /// The game presents. `draws` counts from the start of the run. `acted`: a pacing option did
+    /// something in this frame.
+    pub fn present(&mut self, ticket: u64, draws: u64, limit: i32, acted: bool, now: u64) {
         let gap = now.saturating_sub(self.last);
         if self.last == 0 {
             self.began = now;
@@ -247,6 +292,7 @@ impl Latency {
             pair: self.pair,
             side: self.side(),
             settled: now.saturating_sub(self.began) >= SETTLE_NS,
+            usable: acted && self.compared.is_some_and(|c| c.options != 0),
             draws,
             ..Frame::default()
         };
@@ -259,10 +305,13 @@ impl Latency {
 
     /// Whether this frame's CPU wait stays. `usable`: it would wait, and nothing else decides.
     pub fn wait(&mut self, ticket: u64, usable: bool) -> bool {
+        if !self.compared.is_some_and(|c| c.wait) {
+            return true;
+        }
         let Some(f) = self.frame(ticket) else {
             return true;
         };
-        f.usable = usable;
+        f.usable |= usable;
         !(usable && f.side == 1)
     }
 
@@ -343,14 +392,15 @@ impl Latency {
         let broken = self.broken.contains(&pair.id);
         self.broken.retain(|&id| id > pair.id);
         let mut line = String::from("latency:");
+        let compared = self.compared.unwrap_or(&COMPARED[0]);
         let mut p50 = [[None; 2]; 3];
         for (i, s) in pair.sides.iter_mut().enumerate() {
             if s.frames == 0 {
                 continue;
             }
             // Without a comparison the wait is as the player set it: no side to name.
-            if self.compare {
-                let _ = write!(line, " [{}]", ["wait", "no wait"][i]);
+            if let Some(c) = self.compared {
+                let _ = write!(line, " [{}]", c.sides[i]);
             }
             let _ = write!(line, " frames={}", s.frames);
             for (k, (name, v)) in [("read", &mut s.read), ("input", &mut s.input)]
@@ -382,14 +432,20 @@ impl Latency {
         let [a, b] = &mut pair.sides;
         let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
         let (da, db) = (mean(&a.draws), mean(&b.draws));
-        let unused = |s: &Side| s.usable * 10 < s.frames * 9;
+        // The CPU wait is there on both sides, nearly always. A pacing option acts on its own
+        // side, and only where there is time to gain.
+        let unused = if compared.options == 0 {
+            [a, b].iter().any(|s| s.usable * 10 < s.frames * 9)
+        } else {
+            b.usable * 10 < b.frames
+        };
         let reason = if broken {
             Some(0)
         } else if p50[0].contains(&None) {
             Some(1)
         } else if da.max(db) > da.min(db) * 1.25 + 1.0 {
             Some(2)
-        } else if unused(a) || unused(b) {
+        } else if unused {
             Some(3)
         } else {
             None
@@ -431,11 +487,11 @@ impl Latency {
         let verdict = if !LOOKS.contains(&n) {
             None
         } else if high < 0.0 {
-            Some("faster without the wait")
+            Some(format!("faster {}", compared.with))
         } else if low > 0.0 {
-            Some("slower without the wait")
+            Some(format!("slower {}", compared.with))
         } else if last || (low > -SAME_MS && high < SAME_MS) {
-            Some("no clear difference")
+            Some("no clear difference".into())
         } else {
             None
         };
@@ -465,10 +521,11 @@ impl Latency {
             }
         }
         let [a, b] = self.bad;
+        let [off, on] = self.compared.unwrap_or(&COMPARED[0]).sides;
         let _ = write!(
             s,
-            "; wait / no wait over the whole run: stutters {} / {}, pauses {} / {}, frames without a display time {} / {}; pairs not used:",
-            a.stutters, b.stutters, a.pauses, b.pauses, a.untimed, b.untimed
+            "; {} / {} over the whole run: stutters {} / {}, pauses {} / {}, frames without a display time {} / {}; pairs not used:",
+            off, on, a.stutters, b.stutters, a.pauses, b.pauses, a.untimed, b.untimed
         );
         for (r, n) in REASONS.iter().zip(self.skipped) {
             let _ = write!(s, " {n} {r},");
@@ -481,26 +538,49 @@ impl Latency {
 
 // ---- The C side ----
 
-static MODE: AtomicU32 = AtomicU32::new(0);
+/// `DM_VK_LATENCY` is on, or a pacing option.
+static ON: AtomicBool = AtomicBool::new(false);
+/// The player's own pacing options.
+static OPTIONS: AtomicU32 = AtomicU32::new(0);
+/// The rest of the frame limiter's wait, for after the present.
+static HANDED: AtomicU64 = AtomicU64::new(0);
 static STATE: Mutex<Option<Latency>> = Mutex::new(None);
+static PACER: Mutex<Option<Paced>> = Mutex::new(None);
+
+#[derive(Default)]
+struct Paced {
+    pacer: Pacer,
+    /// For the coming frame.
+    options: u32,
+    acted: bool,
+}
 
 fn state() -> MutexGuard<'static, Option<Latency>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Whether `DM_VK_LATENCY` is on: the other calls are for then only.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_sched_latency_on() -> bool {
-    MODE.load(Relaxed) != 0
+fn pacer() -> MutexGuard<'static, Option<Paced>> {
+    PACER.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Once, before the first present. `mode`: `DM_VK_LATENCY`; `now` also seeds the order.
+/// Whether any of it is on: the other calls are for then only.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_sched_latency_start(mode: u32, now: u64) {
-    if matches!(mode, 1 | 2) {
+pub extern "C" fn pn_sched_latency_on() -> bool {
+    ON.load(Relaxed)
+}
+
+/// Once, before the first present. `mode`: `DM_VK_LATENCY`; `options`: the pacing options that
+/// are on; `now` also seeds the order.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_sched_latency_start(mode: u32, options: u32, now: u64) {
+    if (1..=MODES).contains(&mode) {
         *state() = Some(Latency::new(mode, now));
-        MODE.store(mode, Relaxed);
     }
+    if options != 0 || mode > 2 {
+        OPTIONS.store(options, Relaxed);
+        *pacer() = Some(Paced::default());
+    }
+    ON.store(mode != 0 || options != 0, Relaxed);
 }
 
 /// The on-screen controls, read with player 1's controller.
@@ -522,19 +602,126 @@ pub extern "C" fn pn_sched_latency_pad(
     }
 }
 
-/// The game reads the controllers of these players (a bit each).
+/// The game reads the controllers of these players (a bit each), or other input (0).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_sched_latency_poll(players: u32, now: u64) {
-    if let Some(l) = state().as_mut() {
+    if let Some(p) = pacer().as_mut() {
+        p.pacer.input(now);
+    }
+    if players != 0
+        && let Some(l) = state().as_mut()
+    {
         l.poll(players, now);
+    }
+}
+
+/// The game asks for the image of its next frame. `apart`: local play or frame generation, which
+/// pace themselves. True: hold it until the present thread took the last present.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_sched_latency_hold(apart: bool) -> bool {
+    let own = OPTIONS.load(Relaxed);
+    let options = state().as_ref().map_or(own, |l| l.options(own));
+    pacer().as_mut().is_some_and(|p| {
+        p.options = if apart { 0 } else { options };
+        p.options & QUEUE_LIMIT != 0
+    })
+}
+
+/// The game's next frame begins, after a sleep here if input prediction asks for one. `period`:
+/// the present period in ns; `frame`: the frame count, for `gpu_ms` (below 0: not known);
+/// `held`: the queue limit made it wait.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_sched_latency_acquired(
+    now: u64,
+    period: u64,
+    frame: u64,
+    gpu_ms: Option<extern "C" fn(u64) -> f64>,
+    held: bool,
+) {
+    let gpu = gpu_ms.map_or(0, |ms| {
+        (frame.saturating_sub(16)..frame)
+            .rev()
+            .map(|f| ms(f))
+            .find(|&ms| ms > 0.0)
+            .map_or(0, |ms| (ms * MS as f64) as u64)
+    });
+    let sleep = {
+        let mut p = pacer();
+        let Some(p) = p.as_mut() else { return };
+        p.acted |= held;
+        let options = p.options;
+        p.pacer.acquire(now, period, gpu, options)
+    };
+    if sleep == 0 {
+        return;
+    }
+    let began = Instant::now();
+    std::thread::sleep(Duration::from_nanos(sleep));
+    if let Some(p) = pacer().as_mut() {
+        p.acted = true;
+        p.pacer
+            .started(sleep, now + began.elapsed().as_nanos() as u64);
+    }
+}
+
+/// The frame limiter would wait from `now` until `wake` (0: not at all), its next deadline is
+/// `next`. Returns until when to wait before the present; `pn_sched_latency_handed` has the rest.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_sched_latency_limit(now: u64, next: u64, period: u64, wake: u64) -> u64 {
+    let mut p = pacer();
+    let Some(p) = p.as_mut() else { return wake };
+    let lead = p.pacer.limit(now, next, period, wake, p.options);
+    if lead == 0 {
+        return wake;
+    }
+    p.acted = true;
+    HANDED.store(wake, Relaxed);
+    wake - lead
+}
+
+/// The game's present was handed over: until when its thread still waits, 0 = not at all.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_sched_latency_handed() -> u64 {
+    if ON.load(Relaxed) {
+        HANDED.swap(0, Relaxed)
+    } else {
+        0
     }
 }
 
 /// The game's present got `ticket`. `draws`: since the start; `limit`: the frame limit.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_sched_latency_present(ticket: u64, draws: u64, limit: i32, now: u64) {
+    let acted = pacer().as_mut().is_some_and(|p| {
+        p.pacer.present(ticket, now);
+        std::mem::take(&mut p.acted)
+    });
     if let Some(l) = state().as_mut() {
-        l.present(ticket, draws, limit, now);
+        l.present(ticket, draws, limit, acted, now);
+    }
+}
+
+/// The replay handed work to the queue. `draws`: since the start.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_sched_latency_draw(draws: u64, now: u64) {
+    if let Some(p) = pacer().as_mut() {
+        p.pacer.draw(draws, now);
+    }
+}
+
+/// The replay handed over all of the frame of `ticket`, `fence` last.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_sched_latency_recorded(ticket: u64, fence: u64) {
+    if let Some(p) = pacer().as_mut() {
+        p.pacer.recorded(ticket, fence);
+    }
+}
+
+/// The GPU reached `fence`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_sched_latency_done(fence: u64, now: u64) {
+    if let Some(p) = pacer().as_mut() {
+        p.pacer.done(fence, now);
     }
 }
 
@@ -545,9 +732,12 @@ pub extern "C" fn pn_sched_latency_wait(ticket: u64, usable: bool) -> bool {
     state().as_mut().is_none_or(|l| l.wait(ticket, usable))
 }
 
-/// The frame went to the presentation engine.
+/// The copy of the frame was submitted, and `now` its present returned.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_sched_latency_queued(ticket: u64, now: u64) {
+pub extern "C" fn pn_sched_latency_queued(ticket: u64, submitted: u64, now: u64) {
+    if let Some(p) = pacer().as_mut() {
+        p.pacer.copied(ticket, submitted, now);
+    }
     if let Some(l) = state().as_mut() {
         l.queued(ticket, now);
     }
@@ -556,6 +746,9 @@ pub extern "C" fn pn_sched_latency_queued(ticket: u64, now: u64) {
 /// The driver's display time for a present.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_sched_latency_shown(id: u32, at: u64) {
+    if let Some(p) = pacer().as_mut() {
+        p.pacer.shown(id, at);
+    }
     if let Some(l) = state().as_mut() {
         l.shown(id, at);
     }

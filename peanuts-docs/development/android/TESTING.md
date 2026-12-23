@@ -308,7 +308,17 @@ GPU time and the frame's timeline, live: `nxctl.sh env DM_VK_GPUPROF=50` times o
 ## Input latency during play
 
 `DM_VK_LATENCY=1` in `env.txt` (restart) logs input to screen times. `DM_VK_LATENCY=2` also compares the present thread's CPU wait for the game's frame with leaving it out,
-which is what `DM_VK_PRESENT_PREWAIT=0` does. Just play: no route, no standing still. It needs the driver's display times (`VK_GOOGLE_display_timing`), and for the comparison
+which is what `DM_VK_PRESENT_PREWAIT=0` does. `3` to `6` compare the other ways to less latency:
+
+| `DM_VK_LATENCY` | Compares | To keep it on |
+|---|---|---|
+| `2` | no CPU wait before the display copy | `DM_VK_PRESENT_PREWAIT=0` |
+| `3` | the queue limit | `DM_VK_PRESENT_QUEUE_LIMIT=1` |
+| `4` | the early handoff (needs a frame limit) | `DM_VK_PRESENT_EARLY=1` |
+| `5` | input prediction | `DM_VK_INPUT_PREDICT=1` |
+| `6` | all four at once against none | all four |
+
+Just play: no route, no standing still. It needs the driver's display times (`VK_GOOGLE_display_timing`), and for the comparison
 frame generation off, no local play and `DM_VK_PRESENT_PREWAIT` unset.
 
 - The setting changes every 4 seconds, in random order. The first second after a change is not used. A stretch is compared only with the one beside it.
@@ -319,9 +329,9 @@ frame generation off, no local play and `DM_VK_PRESENT_PREWAIT` unset.
 
 | Result | Meaning |
 |---|---|
-| `faster` / `slower without the wait` | the whole range of the difference is on one side of zero |
+| `faster` / `slower without the wait`, `with …` | the whole range of the difference is on one side of zero |
 | `no clear difference` | the range is within 0.5 ms of zero, or still holds zero after 120 pairs: read the range |
-| `no result` | ten pairs in a row had no display times, or no wait to leave out |
+| `no result` | ten pairs in a row had no display times, or the option had nothing to do |
 
 `read_shown` runs from the game's first controller read before a present to that present's display time (median / 95th percentile / frames), and decides the result.
 `input_shown` starts when a press or a stick move reached the host. `queue_shown` runs from the present's hand-over to the display. The ranges hold for one run on one device.
