@@ -160,6 +160,16 @@
 #define PN_ACQ_FENCE_RESET 2
 
 /**
+ * Fences above the lowest one still held back that are remembered as handed over.
+ */
+#define PN_QUEUE_FENCE_MARKS 256
+
+/**
+ * Commits without a signal that are remembered.
+ */
+#define PN_QUEUE_FENCE_DEFERRED 64
+
+/**
  * Sleep between looks while the watchdog is on (a new test period takes effect at once).
  */
 #define PN_WATCHDOG_FAST_SLICE_MS 50
@@ -721,6 +731,69 @@ typedef struct PnPresentPace {
      */
     uint64_t beat;
 } PnPresentPace;
+
+/**
+ * The fences handed to the queue. All zeroes is a new timeline.
+ */
+typedef struct PnQueueFences {
+    /**
+     * Every fence up to this one has been handed to the queue whole.
+     */
+    uint64_t lo;
+    /**
+     * The highest fence signalled.
+     */
+    uint64_t sig;
+    /**
+     * Fences above `lo` handed over whole.
+     */
+    uint64_t mark[PN_QUEUE_FENCE_MARKS];
+    /**
+     * The fences of the commits no signal covers yet, one per commit.
+     */
+    uint64_t deferred[PN_QUEUE_FENCE_DEFERRED];
+    uint32_t nmark;
+    uint32_t ndeferred;
+} PnQueueFences;
+
+/**
+ * An event word as the replay leaves it, until `fence` completes. `word` 0 is an empty slot.
+ */
+typedef struct PnQueueEvent {
+    /**
+     * The word's address in the game's memory; never read here.
+     */
+    size_t word;
+    uint64_t fence;
+    /**
+     * The game's frame of the submission that replayed the signal.
+     */
+    uint64_t frame;
+    uint32_t value;
+} PnQueueEvent;
+
+/**
+ * The words a replayed signal is in flight for: open addressing by word, no deletions (completed words go at a
+ * rebuild). All zeroes is an empty table; `pn_sched_queue_events_free` gives its memory back.
+ */
+typedef struct PnQueueEvents {
+    /**
+     * `cap` slots, allocated and freed by Rust; null while `cap` is 0.
+     */
+    struct PnQueueEvent *slots;
+    /**
+     * 0 or a power of two.
+     */
+    uint32_t cap;
+    /**
+     * The words in the table, the completed ones too.
+     */
+    uint32_t n;
+    /**
+     * The most words in flight at a commit.
+     */
+    uint32_t peak;
+} PnQueueEvents;
 
 /**
  * The watchdog's state between looks.
@@ -1550,6 +1623,73 @@ void pn_sched_fit_rect(int32_t ew,
                        int32_t place_x,
                        int32_t place_y,
                        int32_t *out_r);
+
+/**
+ * [`PnQueueFences::whole`] for the C replay.
+ *
+ * # Safety
+ *
+ * `fences` must be null or point to a `PnQueueFences` that no other thread writes.
+ */
+bool pn_sched_queue_fence_whole(const struct PnQueueFences *fences, uint64_t fence);
+
+/**
+ * [`PnQueueFences::commit`] for the C replay.
+ *
+ * # Safety
+ *
+ * `fences` must be null or point to a `PnQueueFences` that only the calling thread uses.
+ */
+uint64_t pn_sched_queue_fence_commit(struct PnQueueFences *fences, uint64_t fence, bool last);
+
+/**
+ * [`PnQueueFences::lowest_deferred`] for the C replay.
+ *
+ * # Safety
+ *
+ * `fences` must be null or point to a `PnQueueFences` that no other thread writes.
+ */
+uint64_t pn_sched_queue_fence_lowest_deferred(const struct PnQueueFences *fences);
+
+/**
+ * The last signal replayed to the word at address `word`, completed or not; null for none. It holds until the next
+ * `pn_sched_queue_event_signal` or `pn_sched_queue_events_free`.
+ *
+ * # Safety
+ *
+ * `events` must be null or point to a `PnQueueEvents` that no other thread writes.
+ */
+const struct PnQueueEvent *pn_sched_queue_event_find(const struct PnQueueEvents *events,
+                                                     size_t word);
+
+/**
+ * [`PnQueueEvents::signal`] for the C replay.
+ *
+ * # Safety
+ *
+ * `events` must be null or point to a `PnQueueEvents` that only the calling thread uses.
+ */
+void pn_sched_queue_event_signal(struct PnQueueEvents *events,
+                                 struct PnQueueEvent event,
+                                 uint64_t done);
+
+/**
+ * [`PnQueueEvents::sample_peak`] for the C replay.
+ *
+ * # Safety
+ *
+ * `events` must be null or point to a `PnQueueEvents` that only the calling thread uses.
+ */
+void pn_sched_queue_events_peak(struct PnQueueEvents *events, uint64_t done);
+
+/**
+ * [`PnQueueEvents::free`] for the C replay.
+ *
+ * # Safety
+ *
+ * `events` must be null or point to a `PnQueueEvents` that only the calling thread uses.
+ */
+void pn_sched_queue_events_free(struct PnQueueEvents *events);
 
 /**
  * # Safety

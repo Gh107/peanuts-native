@@ -1,0 +1,9 @@
+kind	name	function	commit	fate	where	test	why
+function	qs_ev_free			moved	crates/rt-scheduler/src/queue_waits.rs::free	crates/rt-scheduler/src/queue_waits.rs::every_word_in_flight_is_found_past_the_first_table	
+function	qs_ev_inflight			gone			dead: no caller in the engine or its tests
+function	qs_ev_live			moved	crates/rt-scheduler/src/queue_waits.rs::live	crates/rt-scheduler/src/queue_waits.rs::a_rebuild_drops_the_completed_words	
+function	qs_ev_peak			moved	crates/rt-scheduler/src/queue_waits.rs::sample_peak	crates/rt-scheduler/src/queue_waits.rs::every_word_in_flight_is_found_past_the_first_table	
+function	qs_ev_prune			gone			dead: no caller in the engine or its tests
+function	qs_ev_rebuild			moved	crates/rt-scheduler/src/queue_waits.rs::rebuild	crates/rt-scheduler/src/queue_waits.rs::a_rebuild_drops_the_completed_words	
+function	qs_ev_slot			moved	crates/rt-scheduler/src/queue_waits.rs::slot_of	crates/rt-scheduler/src/queue_waits.rs::every_word_in_flight_is_found_past_the_first_table	
+function	qs_whole			moved	crates/rt-scheduler/src/queue_waits.rs::whole	crates/rt-scheduler/src/queue_waits.rs::a_fence_is_signalled_once_every_lower_one_is_handed_over	

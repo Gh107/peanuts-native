@@ -7,7 +7,7 @@
 // renderer's update and catch-up rule and its update boost (engine/host/hle_audren.c) and the stall
 // watchdog's look and episode rule (engine/gfx/vk_android/vka_dev.c). Moved from C: a present's slot,
 // the frame rate presentation follows and its frame step in whole vsyncs, what GPU timestamps hold, the pace line, the panel's refresh grid, the turn of a pre-rotated picture,
-// the acquire and wait policy of a present and the GPU clock floor's beat. New: when a fence may
+// the acquire and wait policy of a present, the GPU clock floor's beat, and the fences and event words of queues that wait for each other. New: when a fence may
 // complete before the GPU is done (tail.rs, asked through rt-vk-backend). New, with no C counterpart
 // yet: the output's block queue depth (engine/host/hle_audio.c keeps a fixed one) and underrun
 // concealment (hle_audio.c zero-fills). The C side keeps the threads, locks, waits and calls, and
@@ -27,6 +27,7 @@ pub mod panel;
 pub mod picture_turn;
 pub mod present;
 pub mod present_policy;
+pub mod queue_waits;
 /// cbindgen:ignore
 pub mod tail;
 pub mod watchdog;

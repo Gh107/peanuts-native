@@ -80,7 +80,7 @@ static uint64_t t_done(void *c) { (void)c; return g_done; }
 static uint64_t t_now(void *c) { (void)c; return g_now; }
 static void t_timeout(void *c, const qs_sub *s) { (void)c; (void)s; g_timeouts++; }
 static void reset(void) {
-    qs_ev_free(&sc); memset(&sc, 0, sizeof sc);
+    pn_sched_queue_events_free(&sc.events); memset(&sc, 0, sizeof sc);
     sc.run = t_run; sc.done = t_done; sc.now = t_now; sc.timeout = t_timeout; sc.park_ns = 200000000;
     g_done = g_now = g_want = 0; g_norder = g_ncommit = g_neffects = g_npend = g_timeouts = g_ncur_eff = 0;
 }
@@ -119,7 +119,7 @@ static void test_wait_event(void) {
     // The timeline: the part before the wait and the producer go without a signal, the consumer's rest signals 2 (both fences)
     CHECK(g_ncommit == 3 && !g_commit[0].final && g_commit[0].signal == 0 && g_commit[1].fence == 2 && g_commit[1].signal == 0 && g_commit[2].fence == 1 && g_commit[2].signal == 2,
           "signals: %llu/%llu/%llu", (unsigned long long)g_commit[0].signal, (unsigned long long)g_commit[1].signal, (unsigned long long)g_commit[2].signal);
-    CHECK(sc.lo == 2 && sc.sig == 2 && !sc.ndef && qs_park_min(&sc) == UINT64_MAX, "every fence signalled: lo %llu sig %llu def %d", (unsigned long long)sc.lo, (unsigned long long)sc.sig, sc.ndef);
+    CHECK(sc.fences.lo == 2 && sc.fences.sig == 2 && !sc.fences.ndeferred && qs_park_min(&sc) == UINT64_MAX, "every fence signalled: lo %llu sig %llu def %u", (unsigned long long)sc.fences.lo, (unsigned long long)sc.fences.sig, sc.fences.ndeferred);
     CHECK(g_neffects == 1 && g_effects[0] == 1 && !g_npend, "the producer's effect is posted with the signal that covers it");
     // A wait the word already satisfies passes; no park
     reset(); g_fence = 0; e = 7;
@@ -146,7 +146,7 @@ static void test_whole(void) {
     CHECK(order_is(want, 4), "the whole consumer after its producer"); if (!order_is(want, 4)) print_order();
     CHECK(g_ncommit == 3 && g_commit[0].signal == 0 && g_commit[1].signal == 0 && g_commit[2].fence == 1 && g_commit[2].final && g_commit[2].signal == 3, "one commit each; the consumer signals 3 (%llu)",
           (unsigned long long)g_commit[2].signal);
-    CHECK(g_neffects == 1 && !g_npend && !sc.ndef, "effects posted, nothing left unsignalled");
+    CHECK(g_neffects == 1 && !g_npend && !sc.fences.ndeferred, "effects posted, nothing left unsignalled");
     // Its first wait already holds: replayed at once
     reset(); g_fence = 0; e = 1;
     s = calloc(1, sizeof *s); s->serial = 5; s->fence = ++g_fence; s->nh = 1; h = malloc(sizeof *h); h[0] = c.b; s->h = h;
@@ -197,7 +197,7 @@ static void test_backlog(void) {
     // commits: 1 part (0), 2 (0), 4 (0), 1 rest (2: fences 1 and 2), 3 (4: fences 3 and 4)
     CHECK(g_ncommit == 5 && g_commit[3].fence == 1 && g_commit[3].signal == 2 && g_commit[4].fence == 3 && g_commit[4].signal == 4, "signals %llu %llu",
           (unsigned long long)g_commit[3].signal, (unsigned long long)g_commit[4].signal);
-    CHECK(!sc.ndef && sc.sig == 4, "all signalled");
+    CHECK(!sc.fences.ndeferred && sc.fences.sig == 4, "all signalled");
 }
 // A wait inside a called list: its continuation is the rest of that list, then the caller's
 static void test_nested(void) {
@@ -233,7 +233,7 @@ static void test_wait_sync(void) {
     submit1(1, &p);                            // fence 3: releases 1, then 2
     static const uint32_t want[] = {50, 60, 10, 51, 61};
     CHECK(order_is(want, 5), "order"); if (!order_is(want, 5)) print_order();
-    CHECK(!qs_parked(&sc) && sc.sig == 3, "all signalled (%llu)", (unsigned long long)sc.sig);
+    CHECK(!qs_parked(&sc) && sc.fences.sig == 3, "all signalled (%llu)", (unsigned long long)sc.fences.sig);
     // A queue-level wait (nvnQueueWaitSync) on a parked fence holds the queue's later submissions
     reset(); g_fence = 0; e = 0;
     list_t later = {0}; work(&later, 70); end(&later);
@@ -259,7 +259,7 @@ static void test_valves(void) {
     qs_force_all(&sc, QS_WHY_PRESENT);
     static const uint32_t want[] = {50, 60, 20, 51, 61, 52};
     CHECK(order_is(want, 6), "released in submission order"); if (!order_is(want, 6)) print_order();
-    CHECK(!qs_parked(&sc) && sc.sig == 4 && !sc.ndef && sc.n_force[QS_WHY_PRESENT] == 1, "all signalled: %llu", (unsigned long long)sc.sig);
+    CHECK(!qs_parked(&sc) && sc.fences.sig == 4 && !sc.fences.ndeferred && sc.n_force[QS_WHY_PRESENT] == 1, "all signalled: %llu", (unsigned long long)sc.fences.sig);
     for (int i = c0; i < g_ncommit; i++) if (g_commit[i].final) CHECK(g_commit[i].signal >= g_commit[i].fence, "a released commit signals its fence (%llu: %llu)",
                                                                                            (unsigned long long)g_commit[i].fence, (unsigned long long)g_commit[i].signal);
     // QS_DEFER_MAX unsignalled commits release the park before the next one (the replay's command buffers are reused after their fences)
@@ -382,18 +382,18 @@ static void test_many_words(void) {
     for (int i = 0; i < N; i++) qs_event_replayed(&sc, &w[i], 0, 1);
     sc.cur = NULL;
     int seen = 1; for (int i = 0; i < N; i++) seen &= qs_ev_value(&sc, &w[i]) == 1;
-    CHECK(seen && w[0] == 0 && sc.evcap >= 4 * N / 2, "%d words signalled and not done: the replay sees each one's value (table %u)", N, sc.evcap);
+    CHECK(seen && w[0] == 0 && sc.events.cap >= 4 * N / 2, "%d words signalled and not done: the replay sees each one's value (table %u)", N, sc.events.cap);
     work(&c, 1); ev(&c, T_WAIT, &w[N - 1], 0, 1); ev(&c, T_WAIT, &w[0], 0, 1); work(&c, 2); end(&c);
     submit1(5, &c);
     CHECK(g_norder == 2 && !sc.n_park, "a wait on the 3000th word goes on at once");
-    CHECK(sc.evpeak == N, "the stats line's words in flight: %u at the commit (it read 0 when only a rebuild sampled it)", sc.evpeak);
+    CHECK(sc.events.peak == N, "the stats line's words in flight: %u at the commit (it read 0 when only a rebuild sampled it)", sc.events.peak);
     g_done = g_fence; w[5] = 7;
     CHECK(qs_ev_value(&sc, &w[5]) == 7, "done: the word in memory");
     qs_sub next = {0}; next.fence = ++g_fence; sc.cur = &next;   // signals after they are done: an ADD on memory's value; the done words go at the next rebuild
     qs_event_replayed(&sc, &w[1], 1, 2);
     for (int i = 0; i < N; i++) qs_event_replayed(&sc, &w[i], 0, 3);
     sc.cur = NULL;
-    CHECK(qs_ev_value(&sc, &w[1]) == 3 && qs_ev_value(&sc, &w[N - 1]) == 3 && sc.nev <= N + 1, "after they are done: the new values, %u words kept", sc.nev);
+    CHECK(qs_ev_value(&sc, &w[1]) == 3 && qs_ev_value(&sc, &w[N - 1]) == 3 && sc.events.n <= N + 1, "after they are done: the new values, %u words kept", sc.events.n);
     reset();
 }
 // Waits that hold when first asked, by whom (the stats line, DM_VK_QS_TRACE): a signal queued this frame, one queued in an earlier frame (a double-buffered event word
