@@ -35,16 +35,6 @@ pub const PN_TEX_VL_CAP: u32 = 512;
 /// remade image never listed it and the stores went nowhere.
 pub const PN_TEX_VL_PER_IMAGE: u32 = 8;
 
-/// `pn_tex_vl_learn`'s answers.
-pub const PN_TEX_VL_KNOWN: i32 = 0;
-pub const PN_TEX_VL_NEW: i32 = 1;
-/// New, in the place of the pair used longest ago (the table was full).
-pub const PN_TEX_VL_NEW_EVICTED: i32 = 2;
-/// New, but the file could not be written (the pair is kept for this run).
-pub const PN_TEX_VL_NEW_UNSAVED: i32 = 3;
-/// Not learned: that image format and size has its most already.
-pub const PN_TEX_VL_IMAGE_FULL: i32 = -1;
-
 /// One pair: image format `a`, the other format `b`, the size (0 x 0: every size), whether it is
 /// for this run only (not written), and when it was last used (the table's clock).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,6 +208,18 @@ impl ViewLearn {
             .unwrap_or(0);
         self.pairs[oldest] = pair;
         Learned::New { evicted: true }
+    }
+
+    /// Reads the pairs kept in `path` (None: none are kept across runs), which the file is from now on: how many, how many
+    /// lines were dropped, and false when the file could not be written again without those.
+    pub fn open(&mut self, path: Option<PathBuf>) -> (usize, usize, bool) {
+        self.path = path;
+        let text = self
+            .path
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok());
+        let (n, dropped) = self.read(&text.unwrap_or_default());
+        (n, dropped, dropped == 0 || self.save())
     }
 
     /// Writes the file (a temporary file renamed over it, so a run that ends while writing leaves

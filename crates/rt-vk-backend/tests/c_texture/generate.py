@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""Makes sums.txt: check sums of what the C of vka_tex.c and vka_tbuf.c made of the inputs of inputs.c (formats, sampler IDs, buffer textures, texels read back, first uses, compute passes): every
+"""Makes sums.txt: check sums of what the C of vka_tex.c and vka_tbuf.c made of the inputs of inputs.c (formats, sampler IDs, buffer textures, texels read back, first uses, compute passes, learned view formats): every
 Vulkan call with its values and in its order, every answer and every log line.
 
 The C is cut out as it was in BASE, before this part moved to this crate, and built with the stand-ins of stubs.c. With --new the same inputs go
@@ -88,6 +88,8 @@ def program(new: bool) -> str:
             tex[tex.index('static pthread_mutex_t g_rtmu'):tex.rindex('#endif')],
             first,
             'static _Thread_local int g_tf_first, g_tf_empty, g_tf_rule, g_tf_rkey;\n',
+            '#define VKFL_MAX PN_TEX_VL_PER_IMAGE\nstatic _Thread_local int t_vl_run;\nstatic const char *tex_temp_dir(void) { return getenv("DM_TEMP"); }\n',
+            between(tex, 'static int g_vl_loaded;', 'uint64_t nvn_pool_live('),
             between(tex, 'static int storage_sampled_content(', 'static uint64_t mem_hash('),
             between(tex, 'static int first_mode(', 'static void img_first_use('),
             (HERE / 'passes.c').read_text(encoding='utf-8'),

@@ -14,6 +14,7 @@ mod formats;
 mod read;
 mod samplers;
 mod tiled_wb;
+mod view_formats;
 mod vk;
 
 pub use astc::*;
@@ -23,6 +24,7 @@ pub use formats::*;
 pub use read::*;
 pub use samplers::*;
 pub use tiled_wb::*;
+pub use view_formats::*;
 pub use vk::{PnVkbFn, PnVkbTexFns};
 
 use rt_config::PnLiveControls;

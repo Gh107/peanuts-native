@@ -146,44 +146,28 @@ fn a_pair_for_this_run_only_is_not_written() {
 }
 
 #[test]
-fn the_table_through_the_abi_writes_its_file() {
-    use rt_texture::viewlearn::{PN_TEX_VL_KNOWN, PN_TEX_VL_NEW};
-    use rt_texture::{pn_tex_vl_formats, pn_tex_vl_learn, pn_tex_vl_open};
+fn a_table_writes_its_file() {
     let dir = std::env::temp_dir().join(format!("pn-viewlearn-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("vk_view_formats.txt");
-    std::fs::write(
-        &file,
-        format!("{RGBA8} {R32U} 16 16\n{RGBA8} {RGBA16F} 16 16\n"),
-    )
-    .unwrap();
-    let path = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
-    let (mut dropped, mut unsaved) = (0u32, true);
-    unsafe {
-        assert_eq!(pn_tex_vl_open(path.as_ptr(), &mut dropped, &mut unsaved), 1);
-        assert_eq!((dropped, unsaved), (1, false));
-        assert_eq!(
-            std::fs::read_to_string(&file).unwrap(),
-            format!("{RGBA8} {R32U} 16 16\n"),
-            "written again without it"
-        );
-        assert_eq!(pn_tex_vl_learn(RGBA8, R32F, 16, 16, false), PN_TEX_VL_NEW);
-        assert_eq!(pn_tex_vl_learn(RGBA8, R32F, 16, 16, false), PN_TEX_VL_KNOWN);
-        let mut out = [0i32; 8];
-        assert_eq!(
-            pn_tex_vl_formats(RGBA8, 16, 16, false, out.as_mut_ptr(), 8),
-            2
-        );
-        assert_eq!(&out[..2], &[R32U, R32F]);
-        assert_eq!(
-            pn_tex_vl_formats(RGBA8, 16, 16, false, core::ptr::null_mut(), 8),
-            0
-        );
-    }
+    let text = format!("{RGBA8} {R32U} 16 16\n{RGBA8} {RGBA16F} 16 16\n");
+    std::fs::write(&file, text).unwrap();
+    let mut t = ViewLearn::new(0);
+    assert_eq!(t.open(Some(file.clone())), (1, 1, true));
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        format!("{RGBA8} {R32U} 16 16\n"),
+        "written again without it"
+    );
+    t.learn(RGBA8, R32F, 16, 16, false);
+    assert!(t.save());
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(
         text.contains(&format!("{RGBA8} {R32F} 16 16\n")) && text.lines().count() == 2,
         "{text}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+    // a line dropped and nowhere to write: the pairs are still there
+    assert_eq!(ViewLearn::new(0).open(Some(file)), (0, 0, true));
+    assert_eq!(ViewLearn::new(0).open(None), (0, 0, true));
 }

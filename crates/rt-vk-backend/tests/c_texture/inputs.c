@@ -198,6 +198,52 @@ static void first_use(void) {   // a texture's first use, in a pool and with rul
 #endif
     for (int i = 0; i < PN_TF_N; i++) put64(g_tf_n[i]);
 }
+// Formats learned for a format and a size, in more sizes than the table has room for, and what an image takes of them
+static void learned(void) {
+    static const int fmts[] = {37, 43, 44, 98, 99, 100, 64, 122, 77, 83, 91, 97, 95, 103, 109, 9, 10, 126, 133, 0};
+    int a = fmts[below(3) ? below(3) : below(20)], b = fmts[below(20)], any = below(2), run = below(4) == 0;
+    uint32_t w = below(4) ? 64 + 16 * below(9) : below(3) ? 1 + below(900) : 0, h = w ? w / 2 + 1 : 0;
+#ifdef NEW
+    uint32_t x[PN_TEX_VL_PER_IMAGE];
+    if (below(3)) put(pn_vkb_tex_learn_view(a, b, w, h, run));
+    else if (below(2)) put(pn_vkb_tex_takes_view(a, b, w, h, any));
+    else for (uint32_t k = 0, n = pn_vkb_tex_view_formats(a, w, h, any, x); k < n; k++) put(x[k]);
+#else
+    VkFormat x[VL_PER_IMAGE];
+    pthread_mutex_lock(&g_vlmu);
+    if (below(3)) t_vl_run = run, put(vl_learn(a, b, w, h));
+    else if (below(2)) {
+        int ok = vl_pair_ok(a, b);
+        if (ok) { int n = vl_formats(a, w, h, any, x, VL_PER_IMAGE); ok = 0; for (int k = 0; k < n; k++) ok |= x[k] == b; }
+        put(ok);
+    } else for (int k = 0, n = vl_formats(a, w, h, any, x, VL_PER_IMAGE); k < n; k++) put((uint32_t)x[k]);
+    pthread_mutex_unlock(&g_vlmu);
+#endif
+}
+// The folder of an earlier run: one with a file some lines of are no pairs, an empty one, one where the file cannot be written, none
+static const char *run_folder(void) {
+    static char dir[] = "/tmp/c_texture_XXXXXX";
+    if (!mkdtemp(dir) || chdir(dir)) abort();
+    if (device_features < 3) setenv("DM_TEMP", ".", 1); else unsetenv("DM_TEMP");
+    if (device_features == 2) mkdir("vk_view_formats.txt", 0700);
+    if (device_features) return dir;
+    FILE *f = fopen("vk_view_formats.txt", "w");
+    fputs("37 98 64 33\n37 109 64 33\n37 98 64 33\n43 64 0 0\nnot a pair\n37 0 1 1\n98 100 0 5\n", f);
+    fclose(f);
+    return dir;
+}
+static void run_folder_left(const char *dir) {   // what the next run would read
+    uint64_t calls = sum;
+    int c = 0, n = 0;
+    FILE *f = fopen("vk_view_formats.txt", "r");
+    sum = 1;
+    while (f && (c = fgetc(f)) != EOF) put((uint32_t)c), n += c == '\n';
+    if (f) fclose(f);
+    printf("%d pairs kept %016llx\n", n, (unsigned long long)sum);
+    sum = calls;
+    remove("vk_view_formats.txt");
+    if (chdir("/") || rmdir(dir)) printf("left something in the folder\n");
+}
 static void passes(void) {
     VkCommandBuffer cb = (VkCommandBuffer)0x40;
     if (below(3)) {   // BCn into ASTC
@@ -271,6 +317,7 @@ static void device(int round) {
     memory_seed = (uint64_t)round / 3 * 0x1234567;
     atomic_store(&live.tex_memo, round % 6 != 5);
     atomic_store(&live.ubwc, round % 5 != 3);
+    atomic_store(&live.view_learn, round / 8 % 5 != 3);
     atomic_store(&live.tbuf_mode, round % 11 == 10 ? 0 : round % 11 == 9 ? 2 : 1);
     atomic_store(&live.samp_log, round % 2);
     atomic_store(&live.debug_flags, round % 4 < 2 ? 1ull << 24 : 0);
@@ -324,6 +371,7 @@ int main(int argc, char **argv) {
             if (waitpid(child, &status, 0) != child || status) return 1;
             continue;
         }
+        const char *dir = run_folder();
         for (int round = 0; round < 60; round++) if (round / 2 % 4 == (int)device_features) {
             device(round);
             seed = 0x9e3779b97f4a7c15 * (uint64_t)(round + 1);
@@ -333,6 +381,7 @@ int main(int argc, char **argv) {
                 if (i % 16 == 1) read_one(1);
                 if (i % 2 == 0) first_use();
                 if (i % 4 == 2) passes();
+                if (i % 8 == 3) learned();
             }
             run_pending();
             printf("%d calls %016llx lines %016llx: samplers %llu, buffer views %llu gone %llu, images %llu gone %llu, copies %llu, reads %llu of %llu from images, given back %016llx\n", round, (unsigned long long)sum, (unsigned long long)said,
@@ -350,6 +399,7 @@ int main(int argc, char **argv) {
         vka_bcn_astc_destroy();
 #endif
         printf("%llu dispatches, at the end given back %016llx\n", (unsigned long long)count[8], (unsigned long long)gone);
+        run_folder_left(dir);
         return 0;
     }
     return 0;

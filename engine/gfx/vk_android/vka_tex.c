@@ -65,7 +65,6 @@ static inline float tex_bits_f32(uint32_t bits) {
     memcpy(&f, &bits, sizeof f);
     return f;
 }
-static inline const char *tex_temp_dir(void) { return vka_rt_str(PnConfigStrId_Temp); }
 static inline const char *tex_temp_dir_or(const char *fallback) { return vka_rt_str_or(PnConfigStrId_Temp, fallback); }
 #define TEX_LIVE_BOOL(field, def) \
     ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (atomic_load_explicit(&l_->field, memory_order_relaxed) ? 1 : 0) : (def); })
@@ -85,7 +84,6 @@ static inline const char *tex_temp_dir_or(const char *fallback) { return vka_rt_
 #define TEX_DBG_LIVE_BOOL(bit, field, def) \
     (TEX_DBG_ON(bit) ? TEX_LIVE_BOOL(field, def) : 0)
 #else
-static inline const char *tex_temp_dir(void) { return NULL; }
 static inline const char *tex_temp_dir_or(const char *fallback) { return fallback; }
 #define TEX_LIVE_BOOL(field, def) (def)
 #define TEX_LIVE_I32(field, def) (def)
@@ -373,11 +371,9 @@ static void unref_locked(vka_img *im) {
 static int img_lists(const vka_img *a, VkFormat v) {   // the image's format list takes views in v (img_create)
     return pn_tex_formats_has(&a->fl, a->f.vk, v);
 }
-static int vl_learn(VkFormat a, VkFormat b, uint32_t w, uint32_t h);
 // PEANUTS: a pair a declared-format view learns (vka_tex_id_view_decl) holds for this run only: kept in the file, it made every image of that format take the word format in its
 // list under every driver, and on Qualcomm's driver, which takes no such view, the images lost UBWC and drew in strips (the file is the game's, whichever driver runs it)
 static _Thread_local int t_vl_run;
-static pthread_mutex_t g_vlmu;
 static int same_shape(const vka_img *a, const tex_t *t, const vka_fmt *f, int learn) {   // learn = 0: a diagnostic's question (vka_cap_shared), nothing learned or logged
     if (a->mem != t->mem || a->d.target != t->d.target || a->d.width != t->d.width || a->d.height != t->d.height || a->d.depth != t->d.depth || a->d.levels != t->d.levels || a->d.samples != t->d.samples) return 0;
     if (a->f.vk == f->vk) return 1;
@@ -385,10 +381,9 @@ static int same_shape(const vka_img *a, const tex_t *t, const vka_fmt *f, int le
     int lv = img_lists(a, f->vk), lw = img_lists(a, f->view);
     if (lv && lw) return 1;
     if (!learn) return 0;
-    pthread_mutex_lock(&g_vlmu);   // (under g_tmu: the order vka_view takes them in)
     uint32_t lw_ = a->rsc ? (uint32_t)a->d.width : a->w, lh_ = a->rsc ? (uint32_t)a->d.height : a->h;   // PEANUTS: learned by the texture's size, which a scaled image's (DM_RES_SCALE) is not
-    int learned = (!lv && vl_learn(a->f.vk, f->vk, lw_, lh_)) | (!lw && f->view != f->vk && vl_learn(a->f.vk, f->view, lw_, lh_));   // PEANUTS: lw_, lh_
-    pthread_mutex_unlock(&g_vlmu);
+    int learned = !lv && pn_vkb_tex_learn_view(a->f.vk, f->vk, lw_, lh_, t_vl_run);   // PEANUTS: lw_, lh_
+    if (!lw && f->view != f->vk && pn_vkb_tex_learn_view(a->f.vk, f->view, lw_, lh_, t_vl_run)) learned = 1;   // PEANUTS: lw_, lh_
     static struct { VkFormat a, b; } seen[16]; static int ns; int k = 0;   // (under g_tmu)
     while (k < ns && !(seen[k].a == a->f.vk && seen[k].b == f->vk)) k++;
     if (k == ns && ns < 16) { seen[ns].a = a->f.vk; seen[ns++].b = f->vk;
@@ -397,46 +392,6 @@ static int same_shape(const vka_img *a, const tex_t *t, const vka_fmt *f, int le
     return 0;
 }
 
-// ---------- Learned view formats ----------
-// Textures of one memory and shape share one image (same_shape) when the image's format list takes their formats: content passes between them through it, whatever the
-// operation (draws, copies, clears, presents, write-back). Images keep Adreno's compression with a short format list (own format, sRGB twin) instead of a bare
-// MUTABLE_FORMAT, and an image cannot take a new format once made, so the formats are learned: a texture of another format over the memory (same_shape), or a view asked
-// in a format outside the list (vka_view: a texture view's own format), records the pair (image format, other format, size), and every image made from then on with that
-// format and size takes the other format in its list (MUTABLE_FORMAT; that image loses UBWC). The pairs are kept in $DM_TEMP/vk_view_formats.txt, so the next run makes
-// the image right from its first use. Meanwhile the texture gets its own image (same_shape), and a view keeps the fallback to the image's own format ([RED]) for the life
-// of an image made before the pair was learned (its views are in use; replacing it would mean rebinding every view and descriptor); so it stays in a run without DM_TEMP,
-// or with VL_PER_IMAGE formats learned for that image format and size. The table (crates/rt-texture viewlearn.rs) holds 512 pairs; a full one gives the place of the pair used longest ago (it held 64 and learned nothing more: Mario Kart 8 Deluxe's many render target sizes filled it in its first race). A pair is taken (learned, or read from the file) only when both formats are uncompressed colour formats (kind 0) of one texel size: a format list may hold only formats compatible with the image's, and a bad pair in the file (an older build's, a hand edit) would break that rule on every image of its format in every run. The file is written whole (a temporary file renamed over it), so a run that ends while writing leaves the old one. DM_VK_VIEW_LEARN=0: nothing learned or read (views in the image's own format, as before)
-static int g_vl_loaded; static pthread_mutex_t g_vlmu = PTHREAD_MUTEX_INITIALIZER;   // (the table's calls are made under it)
-enum { VL_PER_IMAGE = PN_TEX_VL_PER_IMAGE };   // learned formats one image takes at most (vka_img.fl.x)   // under g_vlmu
-static int vl_bytes(VkFormat v) { return pn_tex_texel_bytes(v); }   // bytes per texel of an uncompressed colour (kind 0..2) format of the textures (an image's own format or its sRGB view format), else 0
-static int vl_pair_ok(VkFormat a, VkFormat b) { int n = vl_bytes(a); return n && a != b && n == vl_bytes(b); }
-static void vl_load(void) {   // caller holds g_vlmu: the pairs kept in $DM_TEMP/vk_view_formats.txt, once
-    if (g_vl_loaded) return; g_vl_loaded = 1;
-    const char *t = tex_temp_dir(); char path[1024] = ""; uint32_t dropped = 0; bool unsaved = 0;
-    if (t && *t) snprintf(path, sizeof path, "%s/vk_view_formats.txt", t);
-    int n = pn_tex_vl_open(path, &dropped, &unsaved);
-    if (unsaved) VRED("learned view formats: cannot write %s: the pairs read are kept for this run, the file keeps its dropped lines", path);
-    if (n || dropped) VLOG("learned view formats %s: %d pairs (images of those formats and sizes take the second format in their format list)%s", path, n,
-                           dropped ? "; dropped lines that are not a pair of uncompressed colour formats of one texel size, duplicates and those past 8 for one format and size (the file is written again without them)" : "");
-}
-// img: the texture has image intent (NVN_TEXTURE_FLAGS_IMAGE, or bound to an image slot): it also takes the pairs learned from shader-image views, which are kept for every
-// size (w = h = 0 in the table). Those come from a texture view in another format of the same texel size that a compute pass binds as a storage image (Ocarina of Time binds
-// its RGBA8, R11G11B10 and RGB9E5 targets as r32ui images for atomics and packed writes), and dynamic resolution gives the target a new size every few frames: a pair keyed
-// by the size missed at each one, and the pass read and wrote through the target's own format (or nothing)
-static int vl_formats(VkFormat a, uint32_t w, uint32_t h, int img, VkFormat *out, int max) {   // caller holds g_vlmu
-    if (!TEX_LIVE_BOOL(view_learn, 1)) return 0;
-    vl_load(); return pn_tex_vl_formats(a, w, h, img != 0, (int32_t *)out, max);   // (a VkFormat is an int)
-}
-static int vl_learn(VkFormat a, VkFormat b, uint32_t w, uint32_t h) {   // caller holds g_vlmu; 1 = new
-    if (!TEX_LIVE_BOOL(view_learn, 1) || !vl_pair_ok(a, b)) return 0;
-    vl_load();
-    int r = pn_tex_vl_learn(a, b, w, h, t_vl_run != 0);   // PEANUTS: t_vl_run: learned for this run only, not written (vka_tex_id_view_decl)
-    static int nr, nu, ne;
-    if (r == PN_TEX_VL_IMAGE_FULL && nr++ < 4) VRED("learned view formats: VkFormat %d as a view of VkFormat %d (%ux%u) not learned: that image format and size has its most already", b, a, w, h);
-    else if (r == PN_TEX_VL_NEW_UNSAVED && nu++ < 8) VRED("learned view formats: cannot write vk_view_formats.txt: VkFormat %d as a view of VkFormat %d (%ux%u) is not kept for the next run", b, a, w, h);
-    else if (r == PN_TEX_VL_NEW_EVICTED && ne++ < 4) VLOG("learned view formats: the table is full: VkFormat %d as a view of VkFormat %d (%ux%u) takes the place of the pair used longest ago", b, a, w, h);
-    return r > 0;
-}
 uint64_t nvn_pool_live(const void *pool, unsigned *flags, int *sparse); void nvn_pool_use(int on);   // hle_nvn.c: the replay reads a texture's pool only through it (the game may have finalized it)
 uint64_t nvn_pool_fin(void);
 static int pool_sparse(const void *pool) { int sp = 0; return pool && nvn_pool_live(pool, NULL, &sp) && sp; }
@@ -652,12 +607,12 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     VkFormat alt = f->kind == 0 && pn_tex_srgb_twin(f->vk) != f->vk ? pn_tex_srgb_twin(f->vk) :
                    f->kind == 0 && pn_tex_raw_unorm_twin(f->vk) != f->vk ? pn_tex_raw_unorm_twin(f->vk) : VK_FORMAT_UNDEFINED;
     im->fl = (PnTexFormats){0};
-    if (!im->astc_transcode && ubwc && f->kind <= 2) { VkFormat x[VL_PER_IMAGE]; pthread_mutex_lock(&g_vlmu); im->fl.nx = vl_formats(f->vk, im->w, im->h, (d->flags & NVN_TEXTURE_FLAGS_IMAGE) != 0, x, VL_PER_IMAGE); pthread_mutex_unlock(&g_vlmu); for (int k = 0; k < im->fl.nx; k++) im->fl.x[k] = (uint32_t)x[k]; }   // learned view formats
+    if (!im->astc_transcode && ubwc && f->kind <= 2) im->fl.nx = (int32_t)pn_vkb_tex_view_formats(f->vk, im->w, im->h, (d->flags & NVN_TEXTURE_FLAGS_IMAGE) != 0, im->fl.x);   // learned view formats
     if (ubwc) im->fl.alt = (uint32_t)alt; else im->fl.any = f->kind <= 2;
     // PEANUTS: tbuf (see above). A buffer texture's integer format takes its float twin in the list, a float one its uint twin: the translator declares a fetched texture float
     // when it has no type answer, and KTGL takes the bits back with as_type<int> (nvn_mtl.m tbuf_view_format), so the view of the shader's class (class_twin) is there without waiting for the pair to be learned
-    if (tbuf && ubwc && f->kind <= 2) { VkFormat tw = class_twin(f->vk, f->kind ? 0 : 1); if (tw && !pn_tex_formats_has(&im->fl, (uint32_t)f->vk, (uint32_t)tw) && im->fl.nx < VL_PER_IMAGE) im->fl.x[im->fl.nx++] = (uint32_t)tw; }
-    uint32_t fls[2 + VL_PER_IMAGE] = {0};   // zeroed: all of it goes into im->vf, which keys framebuffers
+    if (tbuf && ubwc && f->kind <= 2) { VkFormat tw = class_twin(f->vk, f->kind ? 0 : 1); if (tw && !pn_tex_formats_has(&im->fl, (uint32_t)f->vk, (uint32_t)tw) && im->fl.nx < PN_TEX_VL_PER_IMAGE) im->fl.x[im->fl.nx++] = (uint32_t)tw; }
+    uint32_t fls[2 + PN_TEX_VL_PER_IMAGE] = {0};   // zeroed: all of it goes into im->vf, which keys framebuffers
     int nfl = ubwc ? pn_tex_formats_entries(&im->fl, (uint32_t)f->vk, fls) : 0;   // (own format first, no UNDEFINED entry)
     if (im->astc_transcode) {
         fls[0] = (uint32_t)VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
@@ -759,7 +714,7 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
         nfl = 2;
         fli.viewFormatCount = 2;
     }
-    im->usage = u; im->cflags = fl; im->nvf = (uint32_t)nfl; memcpy(im->vf, fls, sizeof im->vf);   // (fls: 2 + VL_PER_IMAGE entries, as vf)
+    im->usage = u; im->cflags = fl; im->nvf = (uint32_t)nfl; memcpy(im->vf, fls, sizeof im->vf);   // (fls: 2 + PN_TEX_VL_PER_IMAGE entries, as vf)
     VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = nfl ? &fli : fcand ? (const void *)&ficc : no_comp && V.comp_ctl ? (const void *)&icc : NULL, .flags = fl, .imageType = it, .format = f->vk, .extent = {im->w, im->h, im->depth}, .mipLevels = im->levels,
         .arrayLayers = im->layers, .samples = (VkSampleCountFlagBits)im->samples, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = u, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
     VkResult r = vk.vkCreateImage(V.dev, &ci, NULL, &im->img);
@@ -2710,8 +2665,8 @@ static VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, V
     pthread_mutex_lock(&g_tmu);
     int listed = img_lists(im, fmt) || fmt == pn_tex_raw_unorm_twin(im->f.vk);
     if (!listed) {   // a format outside the image's format list (img_create): its own format instead; the pair is learned for the images made from now on (Learned view formats)
-        int learned = 0;   // (only uncompressed colour formats of one texel size: vl_learn checks the pair)
-        if (im->f.kind <= 2 && !compressed(&im->f)) { pthread_mutex_lock(&g_vlmu); learned = vl_learn(im->f.vk, fmt, im->rsc ? (uint32_t)im->d.width : im->w, im->rsc ? (uint32_t)im->d.height : im->h); /* PEANUTS: by the texture's size for a scaled image (DM_RES_SCALE) */ pthread_mutex_unlock(&g_vlmu); }
+        int learned = 0;   // (only uncompressed colour formats of one texel size: pn_vkb_tex_learn_view checks the pair)
+        if (im->f.kind <= 2 && !compressed(&im->f)) learned = pn_vkb_tex_learn_view(im->f.vk, fmt, im->rsc ? (uint32_t)im->d.width : im->w, im->rsc ? (uint32_t)im->d.height : im->h, t_vl_run);   // PEANUTS: by the texture's size for a scaled image (DM_RES_SCALE)
         if (learned)
             VLOG("image VkFormat %d (NVN %#x, %ux%u) asked for a view as VkFormat %d, which its format list does not have: viewed in its own format; learned (images of this format and size made from now on, and in the next runs, take it)", im->f.vk, im->d.format, im->w, im->h, fmt);
         else { static struct { VkFormat a, b; } seen[32]; static int ns; int k = 0;
@@ -4399,12 +4354,9 @@ static VkFormat img_view_learn_fmt(VkFormat need, vka_img *im) {
     if (!need || need == im->f.vk || im->f.kind > 2 || compressed(&im->f)) return VK_FORMAT_UNDEFINED;
     pthread_mutex_lock(&g_tmu); int listed = img_lists(im, need); pthread_mutex_unlock(&g_tmu);
     if (listed) return VK_FORMAT_UNDEFINED;
-    pthread_mutex_lock(&g_vlmu);
-    int ok = vl_pair_ok(im->f.vk, need);
-    if (ok && vl_learn(im->f.vk, need, 0, 0))
+    if (pn_vkb_tex_learn_view(im->f.vk, need, 0, 0, t_vl_run))
         VLOG("image VkFormat %d (NVN %#x, %ux%u) bound as a shader image through a view as VkFormat %d: learned for image-intent textures of that format at every size", im->f.vk, im->d.format, im->w, im->h, need);
-    pthread_mutex_unlock(&g_vlmu);
-    return ok ? need : VK_FORMAT_UNDEFINED;
+    return pn_tex_view_pair_ok(im->f.vk, need) ? need : VK_FORMAT_UNDEFINED;
 }
 static vka_fmt view_fmt(const treg_ent *e, const vka_img *im) {   // the format texture e is viewed in: its texture view's, else its own
     vka_fmt f; const view_t *v = e->has_v ? &e->v : NULL;
@@ -4435,18 +4387,11 @@ static int in_fb(const vka_img *im);
 static int relist_able(const vka_img *im) {
     return im->img && !im->m.fam && !in_fb(im) && !im->par && !im->nkids && !im->rsc && !im->rs && !im->vpool && !im->vbind && !im->m.z && !im->is_video && !im->gl_ahb && im->f.kind <= 2 && !compressed(&im->f);
 }
-// The pair (im's format, v) learned for im's size, and an image remade now takes v in its list (img_create's vl_formats). Caller holds g_tmu
+// The pair (im's format, v) learned for im's size, and an image remade now takes v in its list (img_create's pn_vkb_tex_view_formats). Caller holds g_tmu
 static int relist_takes(const vka_img *im, VkFormat v) {
-    pthread_mutex_lock(&g_vlmu);
-    int ok = vl_pair_ok(im->f.vk, v);
-    if (ok) {
-        if (vl_learn(im->f.vk, v, im->w, im->h))
-            VLOG("image VkFormat %d (NVN %#x, %ux%u) asked for a sampled view as VkFormat %d, which its format list does not have: learned (images of this format and size made from now on, and in the next runs, take it); this image is remade with it", im->f.vk, im->d.format, im->w, im->h, v);
-        VkFormat x[VL_PER_IMAGE]; int n = vl_formats(im->f.vk, im->w, im->h, (im->d.flags & NVN_TEXTURE_FLAGS_IMAGE) || (im->usage & VK_IMAGE_USAGE_STORAGE_BIT), x, VL_PER_IMAGE); ok = 0;
-        for (int k = 0; k < n; k++) ok |= x[k] == v;
-    }
-    pthread_mutex_unlock(&g_vlmu);
-    return ok;
+    if (pn_vkb_tex_learn_view(im->f.vk, v, im->w, im->h, t_vl_run))
+        VLOG("image VkFormat %d (NVN %#x, %ux%u) asked for a sampled view as VkFormat %d, which its format list does not have: learned (images of this format and size made from now on, and in the next runs, take it); this image is remade with it", im->f.vk, im->d.format, im->w, im->h, v);
+    return pn_vkb_tex_takes_view(im->f.vk, v, im->w, im->h, (im->d.flags & NVN_TEXTURE_FLAGS_IMAGE) || (im->usage & VK_IMAGE_USAGE_STORAGE_BIT));
 }
 static int relist_cb_ok(VkCommandBuffer cb) { return cb && !(cb == vka_rp_cb() && vka_rp_is_open()); }
 // Remakes im with v in its list (content copied). 1 = remade; 0 = not (put_off: possible later, the image held or a pass open). Caller holds g_tmu; im held once by the caller
@@ -4481,7 +4426,7 @@ static void relist_step(vka_img *im, VkCommandBuffer cb, VkFormat v) {
         pn_tex_relist_tried(&g_rl, im, im->serial, pend, !ok && off, now);
     }
     if (v && !img_lists(im, v) && pn_tex_relist_state(&g_rl, im, im->serial, (uint32_t)v) == PnTexRelistState_Free &&   // (tried for this image and format already: not again)
-        pn_tex_relist_plan(&im->fl, im->f.vk, v, vl_pair_ok(im->f.vk, v), relist_able(im), relist_takes(im, v)) == PnTexViewPlan_Relist) {
+        pn_tex_relist_plan(&im->fl, im->f.vk, v, pn_tex_view_pair_ok(im->f.vk, v), relist_able(im), relist_takes(im, v)) == PnTexViewPlan_Relist) {
         int off = 1;
         if (!(relist_cb_ok(cb) && img_relist(im, cb, v, &off)) && pn_tex_relist_note(&g_rl, im, im->serial, (uint32_t)v, now)) {
             changed = 1;
@@ -5091,7 +5036,7 @@ static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage,
     }
     VkFormat ovr = VK_FORMAT_UNDEFINED;
     if (force) {   // (vka_tex_id_view_bits, vka_tex_id_view_decl: a colour format of force's texel size)   // PEANUTS: of force's size, not 4 bytes only
-        if (vf.bw != 1 || vf.bh != 1 || (int)vf.bpb != vl_bytes(force) || im->aspect != VK_IMAGE_ASPECT_COLOR_BIT) { pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
+        if (vf.bw != 1 || vf.bh != 1 || (int)vf.bpb != pn_tex_texel_bytes(force) || im->aspect != VK_IMAGE_ASPECT_COLOR_BIT) { pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
         ovr = force == vf.vk ? VK_FORMAT_UNDEFINED : force;   // PEANUTS: the view's own format is no reinterpretation
     } else if (!dim_view_fmt_ovr(&vf, dim, storage != 0, im->aspect, &ovr)) {   // PEANUTS: the class twin / image_raw32 override (dim_view_fmt_ovr, shared with vka_tex_alias_copy)
         pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE;

@@ -2354,6 +2354,35 @@ bool pn_vkb_tiled_wb_copy(void *cmd,
                           const struct PnVkbTiledCopy *c);
 
 /**
+ * Images of `format` and this size made from now on are to take views in `view` (0 x 0: of every size, with image intent;
+ * `run`: for this run only, not written). true = that is new.
+ */
+bool pn_vkb_tex_learn_view(int32_t format,
+                           int32_t view,
+                           uint32_t w,
+                           uint32_t h,
+                           bool run);
+
+/**
+ * The learned formats an image of `format` and this size takes when it is made now (`any_size`: with image intent), into
+ * `out`; how many.
+ *
+ * # Safety
+ *
+ * `out` holds `PN_TEX_VL_PER_IMAGE` formats.
+ */
+uint32_t pn_vkb_tex_view_formats(int32_t format,
+                                 uint32_t w,
+                                 uint32_t h,
+                                 bool any_size,
+                                 uint32_t *out);
+
+/**
+ * Whether `view` is among them.
+ */
+bool pn_vkb_tex_takes_view(int32_t format, int32_t view, uint32_t w, uint32_t h, bool any_size);
+
+/**
  * Returns `1` if `r` holds [`PN_VKB_TLSIG_N`] or more entries, else `0`.
  * Returns `0` when `r` is null.
  *

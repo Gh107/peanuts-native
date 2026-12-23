@@ -5,7 +5,7 @@ function	raw_unorm_twin		fa304891fb	moved	crates/rt-texture/src/format.rs::raw_u
 function	srgb_twin		fa304891fb	moved	crates/rt-texture/src/format.rs::srgb_twin	crates/rt-texture/tests/format_tests.rs::twins_and_texel_bytes_answer_what_the_c_functions_answered	
 branch	if (pn_mem_sh_tick(TEX_LIVE_BOOL(mem_shadow, 0)))	img_limit_update	7073f8c98b	gone			replaced by the same tick on with DM_VK_MEM_LIFETIME too: if (pn_mem_sh_tick(TEX_LIVE_BOOL(mem_shadow, 0) || pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime))) in img_limit_update
 branch	if (total < (uint64_t)(minb > 0 ? minb : 1u) || npieces > 4096 || TEX_LIVE_I32(upload_mt, 3) <= 0)	upload_mt	23ada10864	moved	crates/rt-texture/src/upload.rs::plan	crates/rt-texture/tests/upload_tests.rs::the_serial_path_keeps_what_upload_mt_refused	
-function	vl_save			moved	crates/rt-texture/src/viewlearn.rs::save	crates/rt-texture/tests/viewlearn_tests.rs::the_table_through_the_abi_writes_its_file	
+function	vl_save			moved	crates/rt-texture/src/viewlearn.rs::save	crates/rt-texture/tests/viewlearn_tests.rs::a_table_writes_its_file	
 function	mtl_cpu_tex_count		ba5eb6f58a	gone			replaced by gpb_cpu_tex_count in upstream #3446
 function	mtl_pkg_stats		ba5eb6f58a	gone			replaced by gpb_pkg_stats in upstream #3446
 function	mtl_read_texels		ba5eb6f58a	gone			replaced by gpb_read_texels in upstream #3446
@@ -37,3 +37,11 @@ function	storage_sampled_content			moved	crates/rt-texture/src/content.rs::Asked
 branch	if (pn_tex_tf_follow(tfm, DM_GAME_TEX_DIRTY_UPLOAD) && shape)	storage_mode		moved	crates/rt-texture/src/content.rs::decide	crates/rt-texture/src/content.rs::the_follow_rule_takes_an_empty_texture_from_its_first_use	
 function	tiled_wb_pipeline			moved	crates/rt-vk-backend/src/texture/tiled_wb.rs::Tex.tiled_kernel	tests/test_vk_backend_c_state.py::test_textures	
 function	wb_bind_descs			moved	crates/rt-vk-backend/src/texture/compute.rs::Tex.bind_buffers	tests/test_vk_backend_c_state.py::test_textures	
+function	tex_temp_dir			moved	crates/rt-vk-backend/src/texture/view_formats.rs::Tex.kept_pairs	tests/test_vk_backend_c_state.py::test_textures	
+function	vl_bytes			moved	crates/rt-texture/src/ffi.rs::pn_tex_texel_bytes	tests/test_vk_backend_c_state.py::test_textures	
+function	vl_formats			moved	crates/rt-vk-backend/src/texture/view_formats.rs::Tex.view_formats	tests/test_vk_backend_c_state.py::test_textures	
+function	vl_learn			moved	crates/rt-vk-backend/src/texture/view_formats.rs::Tex.learn_view	tests/test_vk_backend_c_state.py::test_textures	
+function	vl_load			moved	crates/rt-vk-backend/src/texture/view_formats.rs::Tex.kept_pairs	tests/test_vk_backend_c_state.py::test_textures	
+function	vl_pair_ok			moved	crates/rt-texture/src/viewlearn.rs::pair_ok	tests/test_vk_backend_c_state.py::test_textures	
+branch	if (!TEX_LIVE_BOOL(view_learn, 1))	vl_formats		moved	crates/rt-vk-backend/src/texture/view_formats.rs::Tex.learned	tests/test_vk_backend_c_state.py::test_textures	
+branch	if (!TEX_LIVE_BOOL(view_learn, 1) || !vl_pair_ok(a, b))	vl_learn		moved	crates/rt-vk-backend/src/texture/view_formats.rs::Tex.learned	tests/test_vk_backend_c_state.py::test_textures	
