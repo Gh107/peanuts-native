@@ -846,10 +846,6 @@ static pop *effect_add(pop *ops, int *n, pop o) {
     if (!np) return ops;
     np[(*n)++] = o; return np;
 }
-static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal);
-uint64_t vka_rp_sub_commit(uint64_t reserved) { uint64_t t0 = now_ns(), f = sub_commit(reserved, 0, 0); g_t_commit += now_ns() - t0; return f; }
-// The worker's commit with qs_commit's timeline value (0: no signal: its effects wait for the commit that signals past its fence)
-uint64_t vka_rp_sub_commit_sig(uint64_t reserved, uint64_t signal) { uint64_t t0 = now_ns(), f = sub_commit(reserved, 1, signal); g_t_commit += now_ns() - t0; return f; }
 static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     uint64_t fence = reserved ? reserved : vka_fence_next(); atomic_store_explicit(&g_cur_fence, 0, memory_order_release);
     {   // (diagnostic) g_post and g_carry have no lock: one thread commits
@@ -876,6 +872,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     vka_rw_point(g_cb, 'e', 0, 0, 0); vka_rw_commit(fence);   // DM_VK_RANGE_WATCH: the bytes at the submission's end, logged once it is done
     if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_op(PN_VKB_OP_WRITEBACK);
     vka_tex_writeback(g_cb);   // GPU texture writes made visible in guest storage before the host barrier
+    if (!g_cb) { vka_shadow_discard(); if (signal) vka_fence_cpu(signal, ops, n, post_run); else free(ops); return fence; }   // the GPU hangs: a wait in there did not end
     vka_tex_pfb_commit(g_cb, fence);   // the texture IDs its shaders read through the pool: copied out for the host (the barrier below) and cleared
     uint64_t cut = 0;   // the game's fence goes there, and the tail's updates are the CPU's to store; 0: they are copied now
     if (tailed) tailed = pn_vkb_tail_commit(fence, signal, n != own, &cut);
@@ -943,6 +940,9 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     g_cb = VK_NULL_HANDLE;
     return fence;
 }
+uint64_t vka_rp_sub_commit(uint64_t reserved) { uint64_t t0 = now_ns(), f = sub_commit(reserved, 0, 0); g_t_commit += now_ns() - t0; return f; }
+// The worker's commit with qs_commit's timeline value (0: no signal: its effects wait for the commit that signals past its fence)
+uint64_t vka_rp_sub_commit_sig(uint64_t reserved, uint64_t signal) { uint64_t t0 = now_ns(), f = sub_commit(reserved, 1, signal); g_t_commit += now_ns() - t0; return f; }
 uint64_t gpb_last_fence(void) { return vka_fence_last(); }
 // DM_VK_SYNCLOG=n (live): the next n of the game's blocking waits (the fence against the last reserved and the last queued, when the wait began and ended), and each
 // submission's recording and queueing times (vka_rp_sub_commit), on one clock (ms): where a frame's wait goes. The count starts again when the value changes

@@ -314,7 +314,33 @@ static void swap_image(void) {
 // What the C before did otherwise, so that no sum has it: another first level while somebody holds the image, which went under its holder, and an encoded image with neither storage
 // nor a pool, which was encoded again. With DM_VK_MEM_SHADOW on, which has to agree
 static void new_image(void);
+// The CPU's write-back of levels (pn_vkb_tiled_wb_by_cpu): their texels get into the storage after the wait and while no pool can go, or not at all
+static void cpu_write_back(void) {
+    enum { W = 64, H = 40, LEVELS = 3 };
+    static pool_t pool;
+    tex_t t = {.serial = 5, .pool = &pool, .d = {.target = 1, .format = 0x25, .width = W, .height = H, .depth = 1, .levels = LEVELS}};
+    nvn_tex_layout(&t.d, 0, &t.L);
+    uint8_t *mem = malloc(t.L.size), *clean = malloc(t.L.size), *wanted = malloc(t.L.size);
+    memset(clean, 0xA5, t.L.size);
+    image = (vka_img){.img = (VkImage)0x7001, .d = t.d, .L = t.L, .mem = mem, .serial = 5, .samples = 1, .levels = LEVELS, .layers = 1, .aspect = VK_IMAGE_ASPECT_COLOR_BIT, .w = W, .h = H, .pool = &pool, .pgen = 1, .track = 1};
+    image.f.vk = 37, image.f.bpb = 4, image.f.bw = 1, image.f.bh = 1;
+    asked.live = 1;
+    for (int k = 0; k < 4; k++) {   // it goes well; the pool is gone after the wait; the wait does not end; no such level
+        memcpy(mem, clean, t.L.size), memcpy(wanted, clean, t.L.size), memset(steps, 0, sizeof steps);
+        scratch_at = 0, asked.live = k != 1, flush_ends = k != 2;
+        uint32_t done = pn_vkb_tiled_wb_by_cpu((VkCommandBuffer)0x40, &image, k == 3 ? 1u << LEVELS : 5);
+        if (!k) for (unsigned level = 0; level < LEVELS; level += 2) {
+            PnTiledLevel l = nvn_tiled_level(&t.d, &t.L, level, 0);
+            uint32_t from = level ? W * H * 4 : 0;
+            for (uint32_t y = 0; y < l.rows; y++) for (uint32_t x = 0; x < l.row_bytes; x++) wanted[l.base + nvn_bl_offset(&l, x, y, 0)] = (uint8_t)((from + y * l.row_bytes + x) * 7 % 251);
+        }
+        static const char *const STEPS[] = {"w(ss)", "w()", "w", ""};
+        if (done != (k ? 0 : 5) || strcmp(steps, STEPS[k]) || memcmp(mem, wanted, t.L.size)) { fprintf(stderr, "the CPU's write-back, case %d: levels %#x, steps %s, storage %s\n", k, done, steps, memcmp(mem, wanted, t.L.size) ? "wrong" : "right"); exit(1); }
+    }
+    free(mem), free(clean), free(wanted);
+}
 static void since_the_sums(void) {
+    cpu_write_back();
     VkCommandBuffer cb = (VkCommandBuffer)0x40;
     uint32_t held = 0, bare = 0;
     atomic_store(&live.mem_shadow, 1), atomic_store(&live.view_learn, 0);   // (what is learned goes into the run's file)

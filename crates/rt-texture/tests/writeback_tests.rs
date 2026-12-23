@@ -3,6 +3,11 @@
 // Unit and C ABI tests for crates/rt-texture/src/writeback.rs.
 
 use core::ffi::c_void;
+use rt_ir::objects::{PnNvnTexDesc, PnNvnTexLayout};
+use rt_texture::deswizzle::{nvn_tiled_level_bytes, pn_tex_move_tiled};
+use rt_texture::layout::{pn_tex_layout, tiled_level};
+use rt_texture::write_texels::PnTexStored;
+use rt_texture::writeback::{PnTexWbRows, plan_rows, store_rows};
 use rt_texture::{
     PnB2tMirrorIn, PnB2tMirrorPlan, PnB2tSkipReason, PnLinearWbRun, PnMirrorMipIn,
     PnTiledWbGroupPlan, PnTiledWbKindIn, PnTiledWbLevelIn, PnTiledWbLevelPlan, PnTiledWbPlanIn,
@@ -904,5 +909,93 @@ fn ffi_null_safety() {
         let mut la0 = 99u32;
         let mut nz = 99u32;
         assert!(!pn_tex_mirror_mip_ok(core::ptr::null(), &mut la0, &mut nz));
+    }
+}
+
+thread_local! {
+    /// What the stores were announced for: the first byte and the end.
+    static ANNOUNCED: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+unsafe extern "C" fn announce(at: *mut c_void, n: usize) {
+    ANNOUNCED.with_borrow_mut(|a| a.push((at.addr(), at.addr() + n)));
+}
+
+/// The CPU's write-back packs the levels as the shader does: into their own bytes in the order of the GOBs, the padding and the other
+/// levels left alone, and each store is announced before.
+#[test]
+fn the_cpu_writes_back_levels_as_they_are_laid_out() {
+    // RGBA8, R8, RG8, RGBA16F, RGBA32F
+    for (format, bpb) in [(0x25, 4u32), (0x01, 1), (0x0d, 2), (0x29, 8), (0x2e, 16)] {
+        for (width, height, levels) in [
+            (64, 64, 7),
+            (260, 130, 9),
+            (37, 5, 1),
+            (1, 1, 1),
+            (512, 48, 4),
+        ] {
+            for is_switch2 in [false, true] {
+                let d = PnNvnTexDesc {
+                    target: 1,
+                    format,
+                    width,
+                    height,
+                    depth: 1,
+                    levels,
+                    ..unsafe { core::mem::zeroed() }
+                };
+                let mut l: PnNvnTexLayout = unsafe { core::mem::zeroed() };
+                unsafe { pn_tex_layout(&d, is_switch2, &mut l) };
+                let first = tiled_level(&d, &l, 0, 0);
+                assert_eq!(first.bpb, bpb, "format {format:#x}");
+
+                let mut storage = vec![0xA5u8; l.size as usize];
+                let to = PnTexStored {
+                    d,
+                    l,
+                    mem: storage.as_mut_ptr(),
+                    level: 0,
+                    layer: 0,
+                    at: [0; 3],
+                    extent: [0; 3],
+                };
+                // every other level, and one the texture does not have
+                let asked = 0x8000_0000 | 0x5555;
+                let mut rows = [PnTexWbRows::default(); 32];
+                let (n, bytes) = plan_rows(&to, bpb, asked, &mut rows);
+                assert_eq!(n as u32, levels.div_ceil(2));
+                let buffer: Vec<u8> = (0..bytes).map(|i| (i * 31 % 251) as u8).collect();
+
+                let mut expected = storage.clone();
+                for r in &rows[..n] {
+                    let level = tiled_level(&d, &l, r.level, 0);
+                    assert_eq!((r.base, r.at % 16), (level.base, 0));
+                    assert_eq!(
+                        r.bytes,
+                        nvn_tiled_level_bytes(level.gobs, level.rows, level.th)
+                    );
+                    let pitch = (r.width * bpb) as usize;
+                    let from = &buffer[r.at as usize..][..pitch * r.height as usize];
+                    unsafe {
+                        let (to, from) = (expected.as_mut_ptr(), from.as_ptr().cast_mut());
+                        pn_tex_move_tiled(level, to, from, pitch, false, 0, u32::MAX);
+                    }
+                }
+                ANNOUNCED.with_borrow_mut(Vec::clear);
+                let done = unsafe { store_rows(&to, &rows[..n], buffer.as_ptr(), announce) };
+                assert_eq!(done, rows[..n].iter().fold(0, |d, r| d | 1 << r.level));
+                assert!(
+                    storage == expected,
+                    "{format:#x} {width}x{height} {is_switch2}"
+                );
+                let announced = ANNOUNCED.with_borrow(Vec::clone);
+                for (i, _) in storage.iter().enumerate().filter(|&(_, &b)| b != 0xA5) {
+                    let at = to.mem.addr() + i;
+                    assert!(announced.iter().any(|&(lo, hi)| lo <= at && at < hi));
+                }
+                // another texel size than the image's: nothing
+                assert_eq!(plan_rows(&to, bpb * 2, asked, &mut rows), (0, 0));
+            }
+        }
     }
 }

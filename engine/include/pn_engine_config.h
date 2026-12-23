@@ -1781,9 +1781,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) b2t_mirror;
     /**
-     * `DM_VK_TILED_WB`: write back rendered mips into block-linear storage (default `true`).
+     * `DM_VK_TILED_WB`: write back rendered mips into block-linear storage (default `1`; `2` = by the CPU where another thread is
+     * giving the storage back).
      */
-    PN_ATOMIC(bool) tiled_wb;
+    PN_ATOMIC(int32_t) tiled_wb;
     /**
      * `DM_VK_CUBE_VIEW_FIX`: interpret cube view layer counts as cubes when needed (default `true`).
      */

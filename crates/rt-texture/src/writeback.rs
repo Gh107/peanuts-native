@@ -6,8 +6,12 @@
 //! The caller serializes all access externally under `g_tmu` in `vka_tex.c`, so no internal
 //! mutex is used and lock-order inversions cannot occur.
 
+use crate::deswizzle::nvn_tiled_level_bytes;
+use crate::layout::tiled_level;
+use crate::write_texels::{PnTexStored, PnTexWritten, pn_tex_write_texels};
 use core::cell::UnsafeCell;
 use std::collections::HashSet;
+use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 // Must match engine/gfx/nvn/include/nvn.h:
@@ -456,6 +460,79 @@ pub fn plan_tiled_wb(
     out.n_groups = ng as u32;
     out.valid = true;
     out
+}
+
+/// A level's rows in a buffer, on their way into its storage by the CPU ([`plan_rows`]).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnTexWbRows {
+    pub level: u32,
+    /// In texels; the rows lie together.
+    pub width: u32,
+    pub height: u32,
+    /// Where they begin in the buffer.
+    pub at: u64,
+    /// The level's range of the storage.
+    pub base: u64,
+    pub bytes: u64,
+}
+
+/// Lays out the rows of those of the `levels` of a 2D texture that the GPU could write back too ([`plan_tiled_wb`]), had it an
+/// address for them; `bpb`: the bytes of the image's texel. How many levels, and the bytes of all rows.
+pub fn plan_rows(
+    to: &PnTexStored,
+    bpb: u32,
+    levels: u32,
+    rows: &mut [PnTexWbRows],
+) -> (usize, u64) {
+    let (mut n, mut end) = (0, 0u64);
+    for level in (0..32).filter(|l| levels >> l & 1 != 0) {
+        let l = tiled_level(&to.d, &to.l, level, 0);
+        let bytes = nvn_tiled_level_bytes(l.gobs, l.rows, l.th);
+        let inside = l.base.checked_add(bytes).is_some_and(|e| e <= to.l.size);
+        if bpb == 0 || l.bpb != bpb || l.td != 0 || l.slices != 1 || l.gobs == 0 || !inside {
+            continue;
+        }
+        let Some(row) = rows.get_mut(n) else { break };
+        *row = PnTexWbRows {
+            level,
+            width: l.row_bytes / bpb,
+            height: l.rows,
+            at: end.next_multiple_of(16),
+            base: l.base,
+            bytes,
+        };
+        end = row.at + u64::from(l.row_bytes) * u64::from(l.rows);
+        n += 1;
+    }
+    (n, end)
+}
+
+/// Writes the levels into the storage; those written, by bit.
+///
+/// # Safety
+/// As for [`pn_tex_write_texels`], where `from` has the rows of [`plan_rows`].
+pub unsafe fn store_rows(
+    to: &PnTexStored,
+    rows: &[PnTexWbRows],
+    from: *const u8,
+    prepare: unsafe extern "C" fn(at: *mut c_void, n: usize),
+) -> u32 {
+    rows.iter().fold(0, |done, r| {
+        let level = PnTexStored {
+            level: r.level,
+            layer: 0,
+            at: [0; 3],
+            extent: [r.width as i32, r.height as i32, 1],
+            ..*to
+        };
+        // SAFETY: the caller's contract.
+        let did = unsafe {
+            let from = from.add(r.at as usize);
+            pn_tex_write_texels(&level, from, &mut 0, &mut 0, prepare)
+        };
+        done | u32::from(did != PnTexWritten::Nothing) << r.level
+    })
 }
 
 /// Skip reason returned by [`plan_b2t_mirror`].

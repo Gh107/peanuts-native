@@ -1798,9 +1798,7 @@ static uint32_t tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels
         }
     }
     vka_span staging;
-    if (!valid) return 0;
-    if (!vka_scratch(out.staging_size, out.staging_align, &staging))
-        return 0;
+    if (!valid || !vka_scratch(out.staging_size, out.staging_align, &staging)) return 0;
     PnVkbTiledWb w = {.image = (uint64_t)(uintptr_t)im->img, .storage = (uint64_t)(uintptr_t)im->mem, .staging = (uint64_t)(uintptr_t)staging.buf, .staging_off = staging.off,
                       .staging_size = out.staging_size, .levels = lv_p, .groups = gp_p, .n_levels = out.n_levels, .n_groups = out.n_groups};
     uint32_t done = pn_vkb_tiled_wb_record(cb, &w);
@@ -1902,7 +1900,7 @@ static void img_written_core(vka_img *im, int color_level, int bc_mode, const bc
              (unsigned long long)vka_frame(), file, line, im->wb_pending ? ", a copy-back already queued" : ""); }
     if (img_wb_kind(im)) wb_queue_locked(im);   // PEANUTS: a linear copy-back, or below the render-written mips of a block-linear texture
     else if (color_level >= 0 && color_level < 32
-             && TEX_LIVE_BOOL(tiled_wb, 1) && tiled_wb_kind(im)) {
+             && TEX_LIVE_I32(tiled_wb, 1) && tiled_wb_kind(im)) {
         wb_queue_locked(im);
         if (im->wb_pending) im->tiled_wb_levels |= UINT32_C(1) << color_level;
     }
@@ -1933,6 +1931,7 @@ void vka_tex_writeback(VkCommandBuffer cb) {
         for (size_t i = 0; i < n; i++) {
             vka_img *im = (vka_img *)(uintptr_t)keys[i];
             im->wb_pending = 0;
+            if (!cb) { im->tiled_wb_levels = 0; pn_vkb_tex_unref(im); continue; }   // the GPU hangs: a wait below did not end, and nothing is recorded any more
             if (im->tiled_wb_levels) {
                 uint32_t lvls = im->tiled_wb_levels, miss = 0;
                 im->tiled_wb_levels = 0;
@@ -1949,16 +1948,17 @@ void vka_tex_writeback(VkCommandBuffer cb) {
                     for (vka_img *o = live_first((const uint8_t *)(uintptr_t)mem, &lk); o; o = live_next(o, (const uint8_t *)(uintptr_t)mem, &lk))
                         if (o == im && o->serial == ser && o->L.size == sz && !img_pool_dead(o)) { found = o; break; }
                     if (found) done |= tiled_wb_record(cb, found, lvls & ~done, NULL);
+                    if (found && (lvls & ~done) && TEX_LIVE_I32(tiled_wb, 1) > 1 && !vka_shadow_on() && pn_mem_late_over(mem, mem + sz)) {
+                        im->holds++;
+                        pthread_mutex_unlock(&g_tmu);
+                        done |= pn_vkb_tiled_wb_by_cpu(cb, im, lvls & ~done);
+                        cb = vka_rp_cb();
+                        pthread_mutex_lock(&g_tmu);
+                        pn_vkb_tex_unhold(im);
+                    }
                 }
-                uint32_t lost = lvls & ~done;
                 if (done) any = 0;
-                if (lost) {
-                    uint64_t was = atomic_fetch_add(&vka_swbcn_n[VKA_WB_LEVELS_LOST], (uint64_t)__builtin_popcount(lost));
-                    uint64_t k = was + (uint64_t)__builtin_popcount(lost);
-                    if (!was || __builtin_clzll(was) != __builtin_clzll(k))
-                        VRED("block-linear texture serial %llu %ux%u format %#x: rendered mips %#x not written back into its storage (%llu levels so far): the CPU reads what it held",
-                             (unsigned long long)im->serial, im->w, im->h, im->d.format, lost, (unsigned long long)k);
-                }
+                if (lvls & ~done) pn_vkb_tiled_wb_lost(im, lvls & ~done, &vka_swbcn_n[VKA_WB_LEVELS_LOST]);
                 pn_vkb_tex_unref(im);
                 continue;
             }
@@ -2318,6 +2318,7 @@ void vka_tex_init(void) {   // vka_dev.c, once every wrapper of a Vulkan functio
         .describe_memory = vka_mem_describe, .gpu_writes = vka_tex_gw_opaque, .bcn_fallback = tex_bcn_fallback, .buffer_texture = vka_tex_id_buffer,
         .hold_image = read_hold, .drop_image = read_drop, .read_image = read_image, .read_recorded = read_recorded, .queue_idle = vka_queue_idle, .submit_and_wait = read_submit,
         .compile = tex_compile, .background = tex_background, .descriptor_set = (uint64_t (*)(uint64_t))vka_aux_desc_alloc, .pipeline_changed = vka_dyn_invalidate,
+        .flush_wait = vka_rp_flush_wait, .pool_use = nvn_pool_use, .before_store = dm_guest_write_prepare,
         .storage_written = vka_shadow_note_write, .kept_memory = tex_kept_memory, .pool_read = pool_read,
         .images = {
             .fence_last = vka_fence_last, .pool_live = nvn_pool_live, .pools_gone = nvn_pool_fin, .video = dm_codec_is_video_mem, .allocations = vka_imem_allocations, .grew = vka_mem_grew,

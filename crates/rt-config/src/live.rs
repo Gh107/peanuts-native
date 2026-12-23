@@ -523,8 +523,9 @@ pub struct PnLiveControls {
     pub nanscan_dump_active: AtomicBool,
     /// `DM_VK_B2T_MIRROR`: mirror whole-level B2T copies into block-linear storage (default `true`).
     pub b2t_mirror: AtomicBool,
-    /// `DM_VK_TILED_WB`: write back rendered mips into block-linear storage (default `true`).
-    pub tiled_wb: AtomicBool,
+    /// `DM_VK_TILED_WB`: write back rendered mips into block-linear storage (default `1`; `2` = by the CPU where another thread is
+    /// giving the storage back).
+    pub tiled_wb: AtomicI32,
     /// `DM_VK_CUBE_VIEW_FIX`: interpret cube view layer counts as cubes when needed (default `true`).
     pub cube_view_fix: AtomicBool,
     /// `DM_VK_IMG_UPGRADE`: upgrade textures bound to storage image slots (default `true`).
@@ -853,7 +854,7 @@ impl PnLiveControls {
             eager_tex: AtomicBool::new(false),
             nanscan_dump_active: AtomicBool::new(false),
             b2t_mirror: AtomicBool::new(true),
-            tiled_wb: AtomicBool::new(true),
+            tiled_wb: AtomicI32::new(1),
             cube_view_fix: AtomicBool::new(true),
             img_upgrade: AtomicBool::new(true),
             view_relist: AtomicBool::new(true),
@@ -1666,7 +1667,7 @@ impl PnLiveControls {
                 self.b2t_mirror.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_TILED_WB" => {
-                self.tiled_wb.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.tiled_wb.store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);
             }
             "DM_VK_CUBE_VIEW_FIX" => {
                 self.cube_view_fix.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);

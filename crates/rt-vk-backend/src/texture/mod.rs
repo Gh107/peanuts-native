@@ -119,6 +119,13 @@ pub struct PnVkbTexHost {
     pub descriptor_set: unsafe extern "C" fn(layout: u64) -> u64,
     /// These bytes of guest memory are written by what is being recorded.
     pub storage_written: unsafe extern "C" fn(addr: u64, len: u64),
+    /// Submits what is recorded and waits for it; the recording goes on in the same command buffer. 0 = it did not end, and there may
+    /// be no command buffer any more.
+    pub flush_wait: unsafe extern "C" fn() -> c_int,
+    /// From `on` until off no memory pool of the game's is finalized. Never twice by one thread, and not with the cache's lock held.
+    pub pool_use: unsafe extern "C" fn(on: c_int),
+    /// The host is about to store into these bytes of guest memory.
+    pub before_store: unsafe extern "C" fn(at: *mut c_void, len: usize),
     /// Host-visible memory for good; 0 = there is none.
     pub kept_memory:
         unsafe extern "C" fn(bytes: u64, align: u64, out: *mut PnVkbKeptMemory) -> c_int,

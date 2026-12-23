@@ -115,3 +115,4 @@ function	img_ws_bytes			moved	crates/rt-vk-backend/src/texture/limit.rs::measure
 function	vka_tex_prune_locked			moved	crates/rt-vk-backend/src/texture/limit.rs::prune	tests/test_vk_backend_c_state.py::test_image_lifetimes	
 function	ws_kept			moved	crates/rt-texture/src/census.rs::kept	tests/test_vk_backend_c_state.py::test_image_lifetimes	
 branch	if (pn_mem_sh_tick(TEX_LIVE_BOOL(mem_shadow, 0) || pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime)))	img_limit_update		moved	crates/rt-vk-backend/src/texture/limit.rs::shadow_line	tests/test_vk_backend_c_state.py::test_image_lifetimes	
+branch	else if (color_level >= 0 && color_level < 32 && TEX_LIVE_BOOL(tiled_wb, 1) && tiled_wb_kind(im))	img_written_core		gone			replaced by the same branch with TEX_LIVE_I32(tiled_wb, 1): DM_VK_TILED_WB has a third value

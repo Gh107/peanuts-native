@@ -118,9 +118,24 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         self.assertNotIn("mtl_pool_need", rec)
         self.assertIn('gpb_pool_need((const void *)(uintptr_t)mem, sz, "block-linear texture writeback");', wb)
         self.assertLess(wb.index("gpb_pool_need("), wb.index("tiled_wb_record(cb, found, lvls & ~done, NULL)"))
-        self.assertIn("uint32_t lost = lvls & ~done;", wb)
-        self.assertIn("vka_swbcn_n[VKA_WB_LEVELS_LOST]", wb)
-        self.assertNotIn("VRED_ONCE", wb[wb.index("uint32_t lost"):wb.index("pn_vkb_tex_unref(im);")])
+        lost = "if (lvls & ~done) pn_vkb_tiled_wb_lost(im, lvls & ~done, &vka_swbcn_n[VKA_WB_LEVELS_LOST]);"
+        self.assertIn(lost, wb)
+        # what another thread is giving back the CPU writes, without the lock (the wait takes it), and never for a later submission
+        self.assertLess(wb.index("tiled_wb_record(cb, found, lvls & ~done, NULL)"), wb.index("pn_vkb_tiled_wb_by_cpu("))
+        self.assertLess(wb.index("pn_vkb_tiled_wb_by_cpu("), wb.index(lost))
+        cpu = wb[wb.index("TEX_LIVE_I32(tiled_wb, 1) > 1"):wb.index(lost)]
+        order = ["im->holds++;", "pthread_mutex_unlock(&g_tmu);", "pn_vkb_tiled_wb_by_cpu(", "cb = vka_rp_cb();", "pthread_mutex_lock(&g_tmu);", "pn_vkb_tex_unhold(im);"]
+        self.assertEqual([cpu.index(o) for o in order], sorted(cpu.index(o) for o in order))
+        by_cpu = tiled[tiled.index("unsafe fn write_back_by_cpu("):]
+        self.assertLess(by_cpu.index("host.storage_written"), by_cpu.index("host.flush_wait"))
+        store = ["host.flush_wait)()", "host.pool_use)(1)", "host.images.pool_live)", "store_rows(to, rows,", "host.pool_use)(0)"]
+        self.assertEqual([by_cpu.index(o) for o in store], sorted(by_cpu.index(o) for o in store))
+        # it is over before the submission's fence can be signalled, also where the wait lost the command buffer
+        commit = _func(self.exec_c, "static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {")
+        after = commit[commit.index("vka_tex_writeback(g_cb);"):]
+        self.assertLess(after.index("if (!g_cb) {"), after.index("vka_tex_pfb_commit(g_cb, fence);"))
+        self.assertLess(after.index("vka_tex_pfb_commit(g_cb, fence);"), after.index("vka_submit_fence(g_cb, signal,"))
+        self.assertNotIn("VRED_ONCE", wb[wb.index(lost):wb.index("pn_vkb_tex_unref(im);")])
 
     def test_tiled_write_back_shares_one_set_per_buffer(self) -> None:
         tiled = (ROOT / "crates/rt-vk-backend/src/texture/tiled_wb.rs").read_text(encoding="utf-8")

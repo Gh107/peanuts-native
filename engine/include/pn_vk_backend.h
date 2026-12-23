@@ -2376,6 +2376,19 @@ typedef struct PnVkbTexHost {
      */
     void (*storage_written)(uint64_t addr, uint64_t len);
     /**
+     * Submits what is recorded and waits for it; the recording goes on in the same command buffer. 0 = it did not end, and there may
+     * be no command buffer any more.
+     */
+    int (*flush_wait)(void);
+    /**
+     * From `on` until off no memory pool of the game's is finalized. Never twice by one thread, and not with the cache's lock held.
+     */
+    void (*pool_use)(int on);
+    /**
+     * The host is about to store into these bytes of guest memory.
+     */
+    void (*before_store)(void *at, size_t len);
+    /**
      * Host-visible memory for good; 0 = there is none.
      */
     int (*kept_memory)(uint64_t bytes, uint64_t align, struct PnVkbKeptMemory *out);
@@ -4511,6 +4524,37 @@ uint32_t pn_vkb_tiled_wb_record(void *cmd,
  */
 bool pn_vkb_tiled_wb_copy(void *cmd,
                           const struct PnVkbTiledCopy *c);
+
+/**
+ * Rendered levels whose storage another thread is giving back, so that the GPU has no address for it: read back and written by the
+ * CPU, before the submission that rendered them ends. The levels written, by bit.
+ *
+ * The game's fence for them is that submission's, and until it is signalled their storage is not in use again. A later submission
+ * could not write them: the game may have given the storage to something else by then, at any moment, also between a look at it
+ * and the GPU's copy.
+ *
+ * It submits what is recorded and waits for it: the command buffer may be gone afterwards, when the GPU hangs.
+ *
+ * # Safety
+ *
+ * `cmd` is being recorded by this thread, outside a render pass; `im` is held, and neither the cache's
+ * lock nor the pools' is.
+ */
+uint32_t pn_vkb_tiled_wb_by_cpu(void *cmd,
+                                const vka_img *im,
+                                uint32_t levels);
+
+/**
+ * Rendered levels of an image that were not written back: counts them in `all`, and logs when that count has one more binary
+ * digit.
+ *
+ * # Safety
+ *
+ * Both must be valid.
+ */
+void pn_vkb_tiled_wb_lost(const vka_img *im,
+                          uint32_t lost,
+                          const PN_ATOMIC(uint64_t) *all);
 
 /**
  * All of the texture `t`, whose storage holds BCn blocks, into its image as ASTC blocks. `cmd` is what is being recorded,

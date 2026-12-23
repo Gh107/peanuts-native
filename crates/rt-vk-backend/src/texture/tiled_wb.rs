@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Levels packed back into their block-linear storage by the GPU: what `rt-texture` planned (`writeback`), recorded.
+//! Levels packed back into their block-linear storage by the GPU: what `rt-texture` planned (`writeback`), recorded. And levels
+//! read into a buffer, for the CPU to pack where the GPU has no address for the storage.
 
 use super::compute::{Kernel, KernelInfo, To};
 use super::vk::*;
-use super::{Tex, tex};
+use super::{PnVkbKeptMemory, Tex, tex};
 use rt_texture::block_linear_spv::BLOCK_LINEAR_SPV;
-use rt_texture::writeback::{PnTiledWbGroupPlan, PnTiledWbLevelPlan};
+use rt_texture::image::PnTexImg;
+use rt_texture::write_texels::PnTexStored;
+use rt_texture::writeback::{
+    PnTexWbRows, PnTiledWbGroupPlan, PnTiledWbLevelPlan, plan_rows, store_rows,
+};
 use std::ffi::c_void;
-use std::ptr::null;
+use std::ptr::{null, null_mut};
 use std::slice::from_raw_parts;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 /// An image's rendered levels on their way into the texture's storage.
 #[repr(C)]
@@ -181,4 +187,141 @@ pub unsafe extern "C" fn pn_vkb_tiled_wb_copy(cmd: *mut c_void, c: *const PnVkbT
     unsafe { (t.host.pipeline_changed)() };
     t.full_barrier(cmd, line!());
     true
+}
+
+impl Tex {
+    /// Copies an image's levels out of it, waits for that, and has the CPU write them into the texture's storage; those written, by
+    /// bit.
+    ///
+    /// # Safety
+    /// As for [`pn_vkb_tiled_wb_by_cpu`].
+    unsafe fn write_back_by_cpu(
+        &self,
+        cmd: *mut c_void,
+        (image, bpb): (u64, u32),
+        to: &PnTexStored,
+        (pool, serial): (*const c_void, u64),
+        levels: u32,
+    ) -> u32 {
+        let mut rows = [PnTexWbRows::default(); u32::BITS as usize];
+        let (n, bytes) = plan_rows(to, bpb, levels, &mut rows);
+        let rows = &rows[..n];
+        let mut buffer = PnVkbKeptMemory {
+            buffer: 0,
+            offset: 0,
+            ptr: null_mut(),
+        };
+        // SAFETY: the host writes what it gives.
+        if n == 0 || unsafe { (self.host.upload.scratch)(bytes, 16, &mut buffer) } == 0 {
+            return 0;
+        }
+        let copy = |r: &PnTexWbRows| BufferImageCopy {
+            buffer_offset: buffer.offset + r.at,
+            aspect: ASPECT_COLOR,
+            level: r.level,
+            layers: 1,
+            extent: [r.width, r.height, 1],
+            ..Default::default()
+        };
+        let copies: Vec<_> = rows.iter().map(copy).collect();
+        self.full_barrier(cmd, line!());
+        // SAFETY: the levels are the image's and the buffer has room for their rows; notes to the replay; the storage is in use by the
+        // submission being recorded, and by nothing else until that is done.
+        unsafe {
+            let (n, copies) = (copies.len() as u32, copies.as_ptr());
+            let copy = self.vk.cmd_copy_image_to_buffer;
+            copy(cmd, image, LAYOUT_GENERAL, buffer.buffer, n, copies);
+            for r in rows {
+                (self.host.storage_written)(to.mem.addr() as u64 + r.base, r.bytes);
+            }
+            if (self.host.flush_wait)() == 0 {
+                return 0;
+            }
+            // The game finalizes a pool only once the GPU is done with it. One that does not wait waits here for the stores.
+            (self.host.pool_use)(1);
+            let live = (self.host.images.pool_live)(pool, null_mut(), null_mut()) == serial;
+            let done = if live {
+                store_rows(to, rows, buffer.ptr, self.host.before_store)
+            } else {
+                0
+            };
+            (self.host.pool_use)(0);
+            done
+        }
+    }
+}
+
+/// Rendered levels whose storage another thread is giving back, so that the GPU has no address for it: read back and written by the
+/// CPU, before the submission that rendered them ends. The levels written, by bit.
+///
+/// The game's fence for them is that submission's, and until it is signalled their storage is not in use again. A later submission
+/// could not write them: the game may have given the storage to something else by then, at any moment, also between a look at it
+/// and the GPU's copy.
+///
+/// It submits what is recorded and waits for it: the command buffer may be gone afterwards, when the GPU hangs.
+///
+/// # Safety
+///
+/// `cmd` is being recorded by this thread, outside a render pass; `im` is held, and neither the cache's
+/// lock nor the pools' is.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tiled_wb_by_cpu(
+    cmd: *mut c_void,
+    im: *const PnTexImg,
+    levels: u32,
+) -> u32 {
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    let Some(t) = tex() else { return 0 };
+    // SAFETY: as documented; what is read here stays as it is while the image is held, the rest is other threads' to change.
+    let (to, from, pool, serial) = unsafe {
+        let to = PnTexStored {
+            d: (*im).d,
+            l: (*im).L,
+            mem: (*im).mem.cast_mut(),
+            level: 0,
+            layer: 0,
+            at: [0; 3],
+            extent: [0; 3],
+        };
+        let from = ((*im).img.addr() as u64, (*im).f.bpb.into());
+        (to, from, ((*im).pool, (*im).pgen), (*im).serial)
+    };
+    // SAFETY: as documented.
+    let done = unsafe { t.write_back_by_cpu(cmd, from, &to, pool, levels) };
+    let n = SAID.fetch_add(1, Relaxed) + 1;
+    if n <= 8 || n.is_power_of_two() {
+        t.log(format!(
+            "block-linear write-back by the CPU #{n}: serial {serial} {}x{} format {:#x} mips {done:#x} of {levels:#x} at {:p}, memory another thread is giving back",
+            to.d.width, to.d.height, to.d.format, to.mem
+        ));
+    }
+    done
+}
+
+/// Rendered levels of an image that were not written back: counts them in `all`, and logs when that count has one more binary
+/// digit.
+///
+/// # Safety
+///
+/// Both must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tiled_wb_lost(
+    im: *const PnTexImg,
+    lost: u32,
+    all: *const AtomicU64,
+) {
+    // SAFETY: as documented.
+    let (im, all) = unsafe { (&*im, &*all) };
+    let was = all.fetch_add(lost.count_ones().into(), Relaxed);
+    let now = was + u64::from(lost.count_ones());
+    if let Some(t) = tex()
+        && was.leading_zeros() != now.leading_zeros()
+    {
+        t.red(&AtomicI32::new(0), 1, || {
+            format!(
+                "block-linear texture serial {} {}x{} format {:#x}: rendered mips {lost:#x} not written back into its storage ({now} levels so far): the CPU reads what it held",
+                im.serial, im.w, im.h, im.d.format
+            )
+        });
+    }
 }

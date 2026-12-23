@@ -32,3 +32,16 @@ static int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *s) {
     return n % 89 != 5;
 }
 static uint64_t now_ns(void) { return 0; }
+#ifdef NEW
+// The CPU's write-back of levels waits for the GPU, which writes the scratch memory only then; steps: what was done in which order (cpu_write_back)
+static char steps[64];
+static int flush_ends = 1;
+static void step(char what) { size_t n = strlen(steps); if (n < sizeof steps - 1) steps[n] = what; }
+static int vka_rp_flush_wait(void) {
+    step('w');
+    for (size_t i = 0; i < scratch_at; i++) scratch[i] = (uint8_t)(i * 7 % 251);
+    return flush_ends;
+}
+static void nvn_pool_use(int on) { step(on ? '(' : ')'); }
+static void dm_guest_write_prepare(void *at, size_t n) { (void)at, (void)n; step('s'); }
+#endif
