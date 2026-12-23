@@ -5,7 +5,7 @@
 use core::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use crate::astc_state;
 use crate::format;
@@ -1174,6 +1174,32 @@ pub unsafe extern "C" fn pn_tex_wb_queue_push(q: *mut PnTexWbQueue, im_key: u64)
         return false;
     };
     catch_unwind(AssertUnwindSafe(|| unsafe { queue.push(im_key) })).unwrap_or(false)
+}
+
+/// As [`pn_tex_wb_queue_push`], for the round of drains after the one that is under way.
+///
+/// # Safety
+/// `q` must be null or valid with `g_tmu` held.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_wb_queue_push_later(q: *mut PnTexWbQueue, im_key: u64) -> bool {
+    // SAFETY: the caller's contract.
+    unsafe { q.as_ref().is_some_and(|q| q.push_later(im_key)) }
+}
+
+/// Counts the mip levels `lost` in `all`. The count when a line is due, which is each time it has one more binary digit; else 0.
+///
+/// # Safety
+/// `all` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_wb_lost(all: *const AtomicU64, lost: u32) -> u64 {
+    let more = u64::from(lost.count_ones());
+    // SAFETY: the caller's contract.
+    let was = unsafe { (*all).fetch_add(more, Ordering::SeqCst) };
+    let now = was + more;
+    if was.leading_zeros() == now.leading_zeros() {
+        return 0;
+    }
+    now
 }
 
 /// Whether no image waits for its write-back. Needs no lock.

@@ -67,6 +67,9 @@ pub extern "C" fn pn_tex_sampled_content(
 #[derive(Debug, Default)]
 struct WbInner {
     items: Vec<u64>,
+    /// For the next round: they become `items` when a drain has found those empty.
+    later: Vec<u64>,
+    /// Of both.
     pending: HashSet<u64>,
 }
 
@@ -99,6 +102,22 @@ impl PnTexWbQueue {
     /// # Safety
     /// Caller must hold the external lock serializing access to `self`.
     pub unsafe fn push(&self, im_key: u64) -> bool {
+        // SAFETY: the caller's contract.
+        unsafe { self.add(im_key, |inner| &mut inner.items) }
+    }
+
+    /// As [`Self::push`], for the round of drains after this one: whoever drains until nothing is left does not meet it again.
+    ///
+    /// # Safety
+    /// As for [`Self::push`].
+    pub unsafe fn push_later(&self, im_key: u64) -> bool {
+        // SAFETY: the caller's contract.
+        unsafe { self.add(im_key, |inner| &mut inner.later) }
+    }
+
+    /// # Safety
+    /// As for [`Self::push`].
+    unsafe fn add(&self, im_key: u64, to: impl Fn(&mut WbInner) -> &mut Vec<u64>) -> bool {
         if im_key == 0 {
             return false;
         }
@@ -107,10 +126,10 @@ impl PnTexWbQueue {
         if inner.pending.contains(&im_key) {
             return false;
         }
-        if inner.items.try_reserve(1).is_err() || inner.pending.try_reserve(1).is_err() {
+        if to(inner).try_reserve(1).is_err() || inner.pending.try_reserve(1).is_err() {
             return false;
         }
-        inner.items.push(im_key);
+        to(inner).push(im_key);
         inner.pending.insert(im_key);
         self.waiting.store(inner.pending.len(), Ordering::Release);
         true
@@ -136,7 +155,7 @@ impl PnTexWbQueue {
             return false;
         }
         self.waiting.store(inner.pending.len(), Ordering::Release);
-        for slot in &mut inner.items {
+        for slot in inner.items.iter_mut().chain(&mut inner.later) {
             if *slot == im_key {
                 *slot = 0;
                 break;
@@ -168,11 +187,9 @@ impl PnTexWbQueue {
             out[written] = key;
             written += 1;
         }
-        if consumed == inner.items.len() {
-            inner.items.clear();
-            inner.pending.clear();
-        } else if consumed > 0 {
-            inner.items.drain(..consumed);
+        inner.items.drain(..consumed);
+        if written == 0 {
+            std::mem::swap(&mut inner.items, &mut inner.later);
         }
         self.waiting.store(inner.pending.len(), Ordering::Release);
         written

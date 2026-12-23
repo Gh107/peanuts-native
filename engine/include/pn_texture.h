@@ -2537,6 +2537,23 @@ void pn_tex_wb_free(struct PnTexWbQueue *q);
 bool pn_tex_wb_queue_push(struct PnTexWbQueue *q, uint64_t im_key);
 
 /**
+ * As [`pn_tex_wb_queue_push`], for the round of drains after the one that is under way.
+ *
+ * # Safety
+ * `q` must be null or valid with `g_tmu` held.
+ */
+bool pn_tex_wb_queue_push_later(struct PnTexWbQueue *q, uint64_t im_key);
+
+/**
+ * Counts the mip levels `lost` in `all`. The count when a line is due, which is each time it has one more binary digit; else 0.
+ *
+ * # Safety
+ * `all` must be valid.
+ */
+uint64_t pn_tex_wb_lost(const PN_ATOMIC(uint64_t) *all,
+                        uint32_t lost);
+
+/**
  * Whether no image waits for its write-back. Needs no lock.
  *
  * # Safety
