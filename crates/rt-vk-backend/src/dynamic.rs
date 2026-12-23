@@ -445,6 +445,100 @@ pub unsafe extern "C" fn pn_vkb_dyn_forget_depth(d: *mut PnVkbDyn) {
 }
 
 // What the C made of 300,000 draws is compared in tests/c_state.rs.
+/// The draws into a depth target since the last report (`DM_VK_PARTLOG`), in the order `pn_rg_format_zstats` prints them.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnVkbDepthStats {
+    pub nd: u32,
+    pub nt: u32,
+    pub nw: u32,
+    pub op: [u32; 8],
+    pub flips: u32,
+    pub naw: u32,
+    pub ns: u32,
+    pub nb: u32,
+    pub nrd: u32,
+    pub ncl: u32,
+    pub npb: u32,
+    pub nlc: u32,
+    pub nbk: u32,
+    pub nts: u32,
+}
+
+/// Counts a draw into a depth target with the state `d`. `direction` is the way the pass compares depth (1 less, 2 greater,
+/// 0 not known yet); returns whether this draw turns it round.
+///
+/// # Safety
+///
+/// Each is valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_dyn_note_depth(
+    d: *const PnVkbDyn,
+    s: *mut PnVkbDepthStats,
+    direction: *mut i32,
+) -> bool {
+    // SAFETY: as documented.
+    let (Some(d), Some(s), Some(direction)) =
+        (unsafe { (d.as_ref(), s.as_mut(), direction.as_mut()) })
+    else {
+        return false;
+    };
+    // VkCompareOp: never, less, equal, less or equal, greater, not equal, greater or equal, always
+    let op = d.dc & 7;
+    let test = d.dt != 0;
+    let way = match op {
+        1 | 3 if test => 1,
+        4 | 6 if test => 2,
+        _ => 0,
+    };
+    let flip = way != 0 && *direction != 0 && way != *direction;
+    if way != 0 {
+        *direction = way;
+    }
+    s.nd += 1;
+    s.nt = s.nt.wrapping_add(d.dt);
+    s.nw = s.nw.wrapping_add(d.dw);
+    s.op[op as usize] += u32::from(test);
+    s.flips += u32::from(flip);
+    s.naw += u32::from(d.dw != 0 && matches!(op, 5 | 7));
+    s.ns += u32::from(d.stt != 0);
+    s.nb += u32::from(d.dbe != 0);
+    s.nrd += u32::from(d.rd != 0);
+    flip
+}
+
+/// Scales the viewport `d` holds about a point, given as fractions of it from its left and top edges, by `kx` across and `ky`
+/// down (a mod's request for one draw, `dm_mod.h`). Returns whether it is another one now.
+///
+/// # Safety
+///
+/// `d` is valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_dyn_scale_viewport(
+    d: *mut PnVkbDyn,
+    fx: f32,
+    fy: f32,
+    kx: f32,
+    ky: f32,
+) -> bool {
+    // SAFETY: as documented.
+    let Some(d) = (unsafe { d.as_mut() }) else {
+        return false;
+    };
+    // rounded once a step, as the C compiler fused it
+    let scale = |start: f32, size: f32, f: f32, k: f32| {
+        let edge = if size < 0.0 { start + size } else { start };
+        let center = f.mul_add(size.abs(), edge);
+        ((start - center).mul_add(k, center), size * k)
+    };
+    let [x, y, w, h, near, far] = d.vp;
+    let ((x, w), (y, h)) = (scale(x, w, fx, kx), scale(y, h, fy, ky));
+    let vp = [x, y, w, h, near, far];
+    let other = vp.map(f32::to_bits) != d.vp.map(f32::to_bits);
+    d.vp = vp;
+    other
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -602,5 +696,56 @@ mod tests {
         draw(&mut held, &mut d);
         assert_eq!(held.fbl, 0);
         assert_eq!((held.nloops, held.loops[0]), (1, 0xf0), "logged once");
+    }
+
+    #[test]
+    fn a_depth_draw_is_counted_with_the_way_it_compares() {
+        let mut s = PnVkbDepthStats::default();
+        let mut way = 0;
+        let mut note = |dt, dw, dc| {
+            let mut d = nothing_held();
+            (d.dt, d.dw, d.dc) = (dt, dw, dc);
+            (d.stt, d.dbe, d.rd) = (1, 0, 1);
+            // SAFETY: all three are valid.
+            unsafe { pn_vkb_dyn_note_depth(&d, &mut s, &mut way) }
+        };
+        assert!(!note(1, 1, 3), "the first");
+        assert!(!note(1, 0, 1));
+        assert!(!note(1, 0, 2) && !note(0, 0, 4), "no direction");
+        assert!(note(1, 1, 6));
+        assert!(!note(1, 1, 7) && !note(0, 1, 5));
+        assert!(note(1, 0, 1));
+        let expected = PnVkbDepthStats {
+            nd: 8,
+            nt: 6,
+            nw: 4,
+            op: [0, 2, 1, 1, 0, 0, 1, 1],
+            flips: 2,
+            naw: 2,
+            ns: 8,
+            nrd: 8,
+            ..PnVkbDepthStats::default()
+        };
+        assert_eq!(s, expected);
+        assert_eq!(size_of::<PnVkbDepthStats>(), 21 * 4);
+    }
+
+    #[test]
+    fn a_viewport_is_scaled_about_a_point_of_it() {
+        let mut d = nothing_held();
+        d.vp = [100.0, 700.0, 1000.0, -600.0, 0.0, 1.0];
+        // SAFETY: valid.
+        let mut scale = |fx, fy, kx, ky| unsafe {
+            let other = pn_vkb_dyn_scale_viewport(&mut d, fx, fy, kx, ky);
+            (other, d.vp)
+        };
+        assert_eq!(
+            scale(0.5, 0.5, 1.0, 1.0),
+            (false, [100.0, 700.0, 1000.0, -600.0, 0.0, 1.0])
+        );
+        assert_eq!(
+            scale(0.5, 0.0, 0.5, 2.0),
+            (true, [350.0, 1300.0, 500.0, -1200.0, 0.0, 1.0])
+        );
     }
 }

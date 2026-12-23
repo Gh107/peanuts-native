@@ -1404,6 +1404,26 @@ typedef struct PnVkbFacts {
 } PnVkbFacts;
 
 /**
+ * The draws into a depth target since the last report (`DM_VK_PARTLOG`), in the order `pn_rg_format_zstats` prints them.
+ */
+typedef struct PnVkbDepthStats {
+    uint32_t nd;
+    uint32_t nt;
+    uint32_t nw;
+    uint32_t op[8];
+    uint32_t flips;
+    uint32_t naw;
+    uint32_t ns;
+    uint32_t nb;
+    uint32_t nrd;
+    uint32_t ncl;
+    uint32_t npb;
+    uint32_t nlc;
+    uint32_t nbk;
+    uint32_t nts;
+} PnVkbDepthStats;
+
+/**
  * The index buffer the command buffer holds: bound again only when it changes (`DM_VK_VB_FILTER`), forgotten with the
  * dynamic state (`vka_dyn_invalidate`).
  */
@@ -2537,6 +2557,55 @@ uint32_t pn_vkb_dyn_draw(struct PnVkbDyn *d,
  * `d` is null or points to the dynamic state.
  */
 void pn_vkb_dyn_forget_depth(struct PnVkbDyn *d);
+
+/**
+ * Counts a draw into a depth target with the state `d`. `direction` is the way the pass compares depth (1 less, 2 greater,
+ * 0 not known yet); returns whether this draw turns it round.
+ *
+ * # Safety
+ *
+ * Each is valid.
+ */
+bool pn_vkb_dyn_note_depth(const struct PnVkbDyn *d,
+                           struct PnVkbDepthStats *s,
+                           int32_t *direction);
+
+/**
+ * Scales the viewport `d` holds about a point, given as fractions of it from its left and top edges, by `kx` across and `ky`
+ * down (a mod's request for one draw, `dm_mod.h`). Returns whether it is another one now.
+ *
+ * # Safety
+ *
+ * `d` is valid.
+ */
+bool pn_vkb_dyn_scale_viewport(struct PnVkbDyn *d,
+                               float fx,
+                               float fy,
+                               float kx,
+                               float ky);
+
+/**
+ * The commit with `fence` signals nothing: its effects wait. False: no room, they are lost.
+ *
+ * # Safety
+ *
+ * `effects` holds `count` of them; it may be null when there are none.
+ */
+bool pn_vkb_carry_keep(uint64_t fence, const struct PnVkbEffect *effects, size_t count);
+
+/**
+ * How many effects wait for a signal of `signal`.
+ */
+size_t pn_vkb_carry_due(uint64_t signal);
+
+/**
+ * Writes the effects that wait for `signal` to `out`, the oldest commit's first, and forgets them.
+ *
+ * # Safety
+ *
+ * `out` has room for as many as [`pn_vkb_carry_due`] just said.
+ */
+void pn_vkb_carry_take(uint64_t signal, struct PnVkbEffect *out);
 
 /**
  * Takes the index buffer of an indexed draw, which the replay found at `at` of `buf`, `run` bytes of it (0 = not placed);

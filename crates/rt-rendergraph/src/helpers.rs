@@ -68,6 +68,47 @@ pub extern "C" fn pn_rg_expanded_count(expand: i32, count: u32) -> u32 {
     }
 }
 
+/// Writes the 32-bit indices of a primitive Vulkan has no topology for: `count` vertices as quads (`expand` 1: two triangles
+/// each) or as a line loop closed by its first vertex, [`pn_rg_expanded_count`] of them. `src` holds the draw's own indices of
+/// `size` bytes (1, 2, else 4); null: the vertices from `base` on.
+///
+/// # Safety
+/// `src` must be null or hold `count` indices, and `out` have room for the expanded count.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rg_expand_indices(
+    expand: i32,
+    src: *const u8,
+    size: u32,
+    base: u32,
+    count: u32,
+    out: *mut u32,
+) {
+    let index = |i: u32| {
+        let at = i as usize;
+        // SAFETY: `i` is below `count`; the guest's bytes may lie unaligned.
+        match size {
+            _ if src.is_null() => base.wrapping_add(i),
+            1 => u32::from(unsafe { src.add(at).read() }),
+            2 => u32::from(unsafe { src.cast::<u16>().add(at).read_unaligned() }),
+            _ => unsafe { src.cast::<u32>().add(at).read_unaligned() },
+        }
+    };
+    // SAFETY: the caller has room for as many as `pn_rg_expanded_count` says, which both loops write.
+    let put = |i: usize, v: u32| unsafe { out.add(i).write(v) };
+    if expand == 1 {
+        for quad in 0..count / 4 {
+            for (j, corner) in [0, 1, 2, 0, 2, 3].into_iter().enumerate() {
+                put(6 * quad as usize + j, index(4 * quad + corner));
+            }
+        }
+    } else {
+        for i in 0..count {
+            put(i as usize, index(i));
+        }
+        put(count as usize, index(0));
+    }
+}
+
 /// Check whether an open render pass can keep its colour storeOps across a draw (`vka_imgstore.h`).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_rg_keeps_color_store(c_load: u8, c_dc: u8, rmask: u8, img_mask: u8) -> bool {
@@ -203,6 +244,33 @@ mod tests {
         assert_eq!(pn_rg_expanded_count(2, 4), 5);
         assert_eq!(pn_rg_expanded_count(2, u32::MAX - 1), u32::MAX);
         assert_eq!(pn_rg_expanded_count(2, u32::MAX), 0);
+    }
+
+    #[test]
+    fn quads_and_line_loops_are_written_out() {
+        let expand = |kind, src: Option<&[u8]>, size, base, count| {
+            let mut out = vec![0; pn_rg_expanded_count(kind, count) as usize];
+            let src = src.map_or(std::ptr::null(), <[u8]>::as_ptr);
+            // SAFETY: the sources hold `count` indices and `out` has the room.
+            unsafe { pn_rg_expand_indices(kind, src, size, base, count, out.as_mut_ptr()) };
+            out
+        };
+        assert_eq!(
+            expand(1, None, 4, 10, 9),
+            [10, 11, 12, 10, 12, 13, 14, 15, 16, 14, 16, 17]
+        );
+        assert_eq!(expand(2, None, 4, 10, 3), [10, 11, 12, 10]);
+        assert_eq!(expand(2, Some(&[7, 8, 9]), 1, 10, 3), [7, 8, 9, 7]);
+        let shorts: Vec<u8> = [1u16, 300, 2, 5]
+            .iter()
+            .flat_map(|i| i.to_ne_bytes())
+            .collect();
+        assert_eq!(expand(1, Some(&shorts), 2, 0, 4), [1, 300, 2, 1, 2, 5]);
+        let words: Vec<u8> = [70_000u32, 1]
+            .iter()
+            .flat_map(|i| i.to_ne_bytes())
+            .collect();
+        assert_eq!(expand(2, Some(&words), 4, 0, 2), [70_000, 1, 70_000]);
     }
 
     #[test]

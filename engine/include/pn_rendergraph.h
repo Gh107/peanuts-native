@@ -1734,6 +1734,21 @@ uint64_t pn_rg_arg_span(uint32_t n, uint32_t stride, uint32_t record_bytes);
 uint32_t pn_rg_expanded_count(int32_t expand, uint32_t count);
 
 /**
+ * Writes the 32-bit indices of a primitive Vulkan has no topology for: `count` vertices as quads (`expand` 1: two triangles
+ * each) or as a line loop closed by its first vertex, [`pn_rg_expanded_count`] of them. `src` holds the draw's own indices of
+ * `size` bytes (1, 2, else 4); null: the vertices from `base` on.
+ *
+ * # Safety
+ * `src` must be null or hold `count` indices, and `out` have room for the expanded count.
+ */
+void pn_rg_expand_indices(int32_t expand,
+                          const uint8_t *src,
+                          uint32_t size,
+                          uint32_t base,
+                          uint32_t count,
+                          uint32_t *out);
+
+/**
  * Check whether an open render pass can keep its colour storeOps across a draw (`vka_imgstore.h`).
  */
 bool pn_rg_keeps_color_store(uint8_t c_load, uint8_t c_dc, uint8_t rmask, uint8_t img_mask);

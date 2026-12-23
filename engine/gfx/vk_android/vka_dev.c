@@ -31,6 +31,13 @@ static inline float dev_live_f32(PN_ATOMIC(uint32_t) *bits_field, float def) {
     memcpy(&f, &bits, sizeof f);
     return f;
 }
+#define DEV_LIVE(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? atomic_load_explicit(&l_->field, memory_order_acquire) : (def); })
+#define DEV_LIVE_F32(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? dev_live_f32(&l_->field, (def)) : (def); })
+#else
+#define DEV_LIVE(field, def) (def)
+#define DEV_LIVE_F32(field, def) (def)
 #endif
 // One "[auto] KEY=value because driver_id=N (name)" line for each automatic default by driver this device takes (vka_auto.h), once per run at device creation; a switch
 // that is set (env.txt, the launcher, live control before this point) prints nothing: its value is the player's
@@ -1269,12 +1276,7 @@ uint64_t vka_wd_last(int *call) { uint64_t l = atomic_load(&g_wd_last); if (call
 uint64_t vka_wd_dumps(void) { return atomic_load(&g_wd_dumps); }
 static uint64_t wd_setting_ms(void) {   // DM_VK_WATCHDOG in ms, 0 = off (a test's vka_wd_test_config turns it on with its own threshold)
     uint64_t t = atomic_load(&g_wd_thresh_ms); if (t) return t;
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    double s = live ? (double)dev_live_f32(&live->watchdog_s_bits, 0.0f) : 0.0;
-#else
-    double s = 0.0;
-#endif
+    double s = (double)DEV_LIVE_F32(watchdog_s_bits, 0.0f);
     return s > 0 ? (uint64_t)(s * 1000.0) : 0;
 }
 
@@ -1421,12 +1423,7 @@ static void wd_wrap(void) {   // at device creation: the driver's pointers (afte
 static _Atomic int g_hung;
 int vka_hung(void) { return atomic_load_explicit(&g_hung, memory_order_acquire); }
 uint64_t vka_hang_ns(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    double s = live ? (double)dev_live_f32(&live->hang_s_bits, 6.0f) : 6.0;
-#else
-    double s = 6.0;
-#endif
+    double s = (double)DEV_LIVE_F32(hang_s_bits, 6.0f);
     if (!(s > 0.5)) s = 6.0;
     return (uint64_t)(s * 1e9);
 }
@@ -1484,12 +1481,7 @@ static void hang_declare(uint64_t want, uint64_t at, double s, const char *what)
     vka_exec_hang_report(at + 1);
     crumb_report();   // (with DM_VK_WATCHDOG: the last pass the GPU finished)
     if (strstr(what, "-4") && !atomic_exchange(&g_fault_reported, 1)) fault_report();   // (a lost device: the driver may know where the GPU faulted)
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    int hang_exit = live ? (atomic_load_explicit(&live->hang_exit, memory_order_acquire) ? 1 : 0) : 1;
-#else
-    int hang_exit = 1;
-#endif
+    int hang_exit = DEV_LIVE(hang_exit, 1) ? 1 : 0;
     if (!hang_exit) { VRED("GPU hang: DM_VK_HANG_EXIT=0, the game runs on without the GPU"); return; }
     VRED("GPU hang: the host exits (DM_VK_HANG_EXIT=0 runs on without the GPU)");
     pthread_t th; if (!pthread_create(&th, NULL, hang_exit_main, NULL)) pthread_detach(th);
@@ -1498,12 +1490,7 @@ static void hang_declare(uint64_t want, uint64_t at, double s, const char *what)
 // A host wait for the timeline. Test switch DM_VK_TL_POLL=1 (live): it reads the counter every 0.25 ms instead of blocking in vkWaitSemaphores (does a driver's
 // blocking wait hold its submissions back? Turnip v32 on KGSL, Ocarina of Time's note)
 VkResult vka_tl_wait(VkSemaphore s, uint64_t v, uint64_t timeout_ns) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    int tl_poll = live && atomic_load_explicit(&live->tl_poll, memory_order_acquire) ? 1 : 0;
-#else
-    int tl_poll = 0;
-#endif
+    int tl_poll = DEV_LIVE(tl_poll, 0) ? 1 : 0;
     if (!tl_poll) { VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &s, .pValues = &v}; return vk.vkWaitSemaphores(V.dev, &wi, timeout_ns); }
     uint64_t end = now_ns() + timeout_ns;
     for (;;) {
@@ -1523,12 +1510,7 @@ static void *completion_main(void *arg) {
         // Wait for the next fence, not the last one handed to the queue: each fence is published (and its waiters woken) when the GPU reaches it. Waiting for the last one
         // held every earlier fence back until all work queued at that moment had run: Donkey Kong Bananza waits for its previous frame's last fence after queueing two
         // submissions of the next frame, so its wait ended only when those were done too. DM_VK_DONE_LAST=1 (live) waits for the last one, as before, for A/B runs
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-        struct PnLiveControls *live = vka_rt_live();
-        int done_last = live && atomic_load_explicit(&live->done_last, memory_order_acquire) ? 1 : 0;
-#else
-        int done_last = 0;
-#endif
+        int done_last = DEV_LIVE(done_last, 0) ? 1 : 0;
         uint64_t sub = g_submitted, done = g_done, want = done_last ? sub : done + 1; pthread_mutex_unlock(&g_fmu);
         uint64_t v = 0;
         if (!vka_hung()) {
@@ -1771,12 +1753,7 @@ void vka_up_flush(void) {
 // replay thread holds no lock (vka_tex_get after the table lock, chunk, the commit): the present and other threads that take the image table do not wait for the GPU
 void vka_up_throttle(void) {
     if (!g_utl) return;
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    double cap_mb = live ? (double)dev_live_f32(&live->upload_inflight_mb_bits, 256.0f) : 256.0;
-#else
-    double cap_mb = 256.0;
-#endif
+    double cap_mb = (double)DEV_LIVE_F32(upload_inflight_mb_bits, 256.0f);
     double cap = pn_mem_up_cap(cap_mb, pn_hal_live_staging_burst_pct());   // the HAL's staging advice scales it (25 to 100 %)
     {   // Every batch's staging taken as still in flight first: under the cap there is nothing to wait for and no timeline query.
         VkDeviceSize all = 0;
@@ -1822,12 +1799,7 @@ int64_t vka_cap_period_clamp(int64_t ns) {
     return PN_SCHED(pn_sched_gpu_floor_clamp_period(ns, cap), cap > 0 && 1000000000ll / cap > ns ? 1000000000ll / cap : ns);
 }
 int64_t vka_floor_period_ns(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    double ms = live ? (double)dev_live_f32(&live->gpu_floor_period_ms_bits, 0.0f) : 0.0;
-#else
-    double ms = 0.0;
-#endif
+    double ms = (double)DEV_LIVE_F32(gpu_floor_period_ms_bits, 0.0f);
     if (ms >= 4 && ms <= 200) return (int64_t)(ms * 1e6);
     int64_t m = atomic_load_explicit(&vka_period_min_ns, memory_order_relaxed), v = 16666667;
     return vka_cap_period_clamp(m >= 4000000 && m < v ? m : v);   // (vka_cap_period_clamp)
@@ -1960,12 +1932,7 @@ static void kg_scan(int keep_fds) {   // this process's descriptors on /dev/kgsl
 }
 // DM_VK_GPU_FLOOR_VIA=auto|kgsl|adpf|off: which floor a driver without VK_QCOM_queue_perf_hint may use (auto, unset: KGSL, else ADPF); kgsl: KGSL only, adpf: ADPF only, off: neither
 static int floor_via(const char *what) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    uint32_t m = live ? atomic_load_explicit(&live->gpu_floor_via, memory_order_acquire) : 0u;
-#else
-    uint32_t m = 0u;
-#endif
+    uint32_t m = DEV_LIVE(gpu_floor_via, 0u);
     return m == 0u || m == (what[0] == 'k' ? 1u : 2u);
 }
 static uint8_t g_kg_was[KG_FDS][KG_IDS / 8]; static int g_kg_wasfd[KG_FDS], g_kg_wasn, g_kg_tried;
@@ -2043,21 +2010,11 @@ static void floor_set_(int s, int tail, int again) {   // again: send it even if
 // every scene (the beat, rt-scheduler gpu_floor/beat.rs) and phones ran warmer from 0.1.8 (#606); 0 elsewhere as before
 static int floor_mode(void) {
     if (!V.perf_hint && !g_kg_n) return -1;
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    int m = live ? atomic_load_explicit(&live->gpu_floor_auto, memory_order_acquire) : -1;
-#else
-    int m = -1;
-#endif
+    int m = DEV_LIVE(gpu_floor_auto, -1);
     return m >= 0 ? m : (!V.perf_hint && g_kg_host ? 1 : 0);
 }
 static int floor_top(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    int s = live ? atomic_load_explicit(&live->gpu_floor_pct, memory_order_acquire) : 100;
-#else
-    int s = 100;
-#endif
+    int s = DEV_LIVE(gpu_floor_pct, 100);
     return pn_hal_floor_top(s);   // (0..100, capped by the adaptive HAL's thermal advice: Warm 75, Hot 40, Critical 0)
 }
 // The floor without VK_QCOM_queue_perf_hint and without the KGSL constraint above (a driver that is not on KGSL, or DM_VK_GPU_FLOOR_VIA=adpf): the ADPF session (vka_perf.c) reports each frame's span (recording start to the GPU end of

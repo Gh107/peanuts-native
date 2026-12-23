@@ -334,6 +334,10 @@ static void oq_lost(uint64_t skipped0) {   // after a draw while counting: one t
     if (sk > skipped0) { g_oq_lost++; g_oqs_skip++; }
 }
 void dm_guest_write_prepare(void *addr, size_t len);   // host/crash.c
+static void guest_store(uint64_t addr, const void *bytes, size_t n) {   // a store of the host's own, announced first (oq_done)
+    dm_guest_write_prepare((void *)(uintptr_t)addr, n);
+    memcpy((void *)(uintptr_t)addr, bytes, n);
+}
 static void oq_done(const pop *o, uint64_t ticks) {   // post_run, after the fence of the submission that recorded o
     pthread_mutex_lock(&g_oq_mu);
     if (o->kind == 8) {
@@ -359,7 +363,7 @@ static void oq_done(const pop *o, uint64_t ticks) {   // post_run, after the fen
             // Unannounced, the store faulted, and the fault released the whole run of protected pages around it (DM_DIRTY_FAULT_RUN_KB, up to 1 MiB each way) as written:
             // Batman: Arkham Asylum's occlusion queries landed beside its textures about 1,000 times a second in Killer Croc's lair, 180,000 pages a second stamped and
             // rechecked or uploaded again, 10-11 ms of the replay's frame (DM_DIRTY_FAULT_SITES: vka_exec.c oq_done, Retroid Pocket G2, 2026-12-05)
-            uint64_t rec[2] = {g_oq_acc, ticks}; dm_guest_write_prepare((void *)(uintptr_t)o->addr, sizeof rec); memcpy((void *)(uintptr_t)o->addr, rec, sizeof rec);
+            uint64_t rec[2] = {g_oq_acc, ticks}; guest_store(o->addr, rec, sizeof rec);
         }
     }
     if (o->kind != 8 && o->q1 > o->q0) {   // given back, in order
@@ -445,8 +449,7 @@ static void post_run(void *ops_, int n) {   // the completion thread, in submiss
         if (ops[i].kind == 2 && ops[i].v) {   // a segment timestamp: the completion time less the GPU time from this report to the last
             uint64_t back = (uint64_t)((double)(tmax - gq[q++]) * g_sq_ns); uint64_t tk = pn_sched_gpu_ticks_from_ns(g > back ? g - back : 0), tt = ops[i].type;
             uint64_t rec[2] = {DM_GAME_RENDER_COND ? 0 : tk, tk}; (void)tt;
-            dm_guest_write_prepare((void *)(uintptr_t)ops[i].addr, sizeof rec);
-            memcpy((void *)(uintptr_t)ops[i].addr, rec, sizeof rec);
+            guest_store(ops[i].addr, rec, sizeof rec);
             continue;
         }
         // every guest store below is announced first, as oq_done's is: unannounced, it faulted on a write-protected page and released the run of pages around it
@@ -460,8 +463,7 @@ static void post_run(void *ops_, int n) {   // the completion thread, in submiss
             // A timestamp report's counter: the time, or 0 under render_cond (as on the GPU, nvn_mtl.m rc_value). Samples passed not counted (oq_report: DM_VK_OCCLUSION=0, no query
             // pool, no reset before it, no GPU): 1, so occlusion culling keeps everything visible
             uint64_t t = ops[i].type, rec[2] = {t == NVN_COUNTER_TYPE_TIMESTAMP || t == NVN_COUNTER_TYPE_TIMESTAMP_TOP ? (DM_GAME_RENDER_COND ? 0 : ticks) : t == NVN_COUNTER_TYPE_SAMPLES_PASSED ? 1 : 0, ticks};
-            dm_guest_write_prepare((void *)(uintptr_t)ops[i].addr, sizeof rec);
-            memcpy((void *)(uintptr_t)ops[i].addr, rec, sizeof rec);
+            guest_store(ops[i].addr, rec, sizeof rec);
         }
     }
     free(ops);
@@ -830,30 +832,17 @@ static inline void chunk_check(void) {
 uint64_t vka_retire_fence(void) { return pn_rg_retire_at(atomic_load_explicit(&g_cur_fence, memory_order_acquire), vka_fence_last()); }   // (vka.h)
 // Commits without a signal (vka_qsched.h qs_commit: a part cut at a wait, or a submission replayed while a lower fence is parked): their completion effects wait here, in
 // the order they were recorded, and go with the first signal that covers their fence, so they land only after their GPU work
-typedef struct { uint64_t fence; pop *ops; int n; } carry_t;
-enum { NCARRY = 64 };
-static carry_t g_carry[NCARRY]; static int g_ncarry;
 static pop *carry_take(uint64_t fence, uint64_t signal, pop *ops, int *n) {
-    if (!signal) {
-        if (!*n) return NULL;   // An empty batch would stay in g_carry when a covering signal finds no effects to collect.
-        // A counter report's segment timestamp (kind 2, v: its query in the slot's range, q0: the slot's use) is read when the effects run, which can be after the slot is
-        // reused (it waits for its own fence, not the timeline): sh_save keeps the slot's results at its reuse. (Before 2026-11-12 such a report took the completion time, the
-        // same for every report carried to one signal: a game reading the GPU time between two of them read 0 ms, Ocarina of Time's dynamic resolution with the GPU waits on)
-        if (g_ncarry < NCARRY) { g_carry[g_ncarry++] = (carry_t){fence, ops, *n}; *n = 0; return NULL; }
-        VRED_ONCE("completion effects of more than %d unsignalled commits: dropped (events and counter reports not written)", NCARRY);   // (vka_qsched.h keeps it to QS_DEFER_MAX)
+    if (!signal) {   // (crates/rt-vk-backend effects.rs. A report's segment timestamp is then read after its slot may have been reused: sh_save keeps the results)
+        if (!pn_vkb_carry_keep(fence, ops, (size_t)*n)) VRED_ONCE("completion effects of too many unsignalled commits: dropped (events and counter reports not written)");
         free(ops); *n = 0; return NULL;
     }
-    int tot = *n, k = 0;
-    for (int i = 0; i < g_ncarry; i++) if (g_carry[i].fence <= signal) tot += g_carry[i].n;
-    if (tot == *n) return ops;
-    pop *all = malloc((size_t)tot * sizeof *all); int m = 0;
-    for (int i = 0; i < g_ncarry; i++) {
-        if (g_carry[i].fence <= signal) { if (g_carry[i].n) memcpy(all + m, g_carry[i].ops, (size_t)g_carry[i].n * sizeof *all); m += g_carry[i].n; free(g_carry[i].ops); }
-        else g_carry[k++] = g_carry[i];
-    }
-    g_ncarry = k;
-    if (*n) memcpy(all + m, ops, (size_t)*n * sizeof *all);
-    free(ops); *n = tot; return all;
+    size_t due = pn_vkb_carry_due(signal), own = (size_t)*n;
+    if (!due) return ops;
+    pop *all = malloc((due + own) * sizeof *all);
+    pn_vkb_carry_take(signal, all);
+    if (own) memcpy(all + due, ops, own * sizeof *all);
+    free(ops); *n = (int)(due + own); return all;
 }
 static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal);
 uint64_t vka_rp_sub_commit(uint64_t reserved) { uint64_t t0 = now_ns(), f = sub_commit(reserved, 0, 0); g_t_commit += now_ns() - t0; return f; }
