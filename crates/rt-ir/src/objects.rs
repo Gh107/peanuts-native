@@ -48,6 +48,42 @@ pub struct PnNvnMappingRequest {
     pub reserved: i32,
 }
 
+/// A texture as the game describes it (`NVNtextureBuilder`, `NVNtexture`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnNvnTexDesc {
+    /// `NVNtextureTarget`, `NVNformat`, `NVNtextureFlags`, and the samples (0 or 1: one).
+    pub target: i32,
+    pub format: i32,
+    pub flags: i32,
+    pub samples: i32,
+    pub width: u32,
+    pub height: u32,
+    pub depth: u32,
+    pub levels: u32,
+    pub stride: u32,
+    /// 0: no packaged layout. Else its byte 0 (low nibble log2 of the block height, high nibble of the block depth) + 1, and in
+    /// bits 16 to 23 its byte 1, log2 of a 64 KB tile's width in GOBs for a texture packaged in tiles.
+    pub pkg_block_h: i32,
+}
+
+/// Where such a texture's bytes lie (`rt-texture` `layout`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(non_snake_case)] // the C names
+pub struct PnNvnTexLayout {
+    /// Bytes in all, and of one layer.
+    pub size: u64,
+    pub layer_size: u64,
+    pub align: u32,
+    pub layers: u32,
+    /// Bytes per block of the format.
+    pub bpb: u32,
+    /// log2 of the first level's block height and depth in GOBs.
+    pub tileH: u32,
+    pub tileD: u32,
+}
+
 /// `NVNcommandBuffer`: where its commands are written. They go into the command memory the game gives
 /// (`nvnCommandBufferAddCommandMemory`); when that runs out, the game is asked for more.
 #[repr(C)]
@@ -130,6 +166,7 @@ const _: () = {
     // A frame capture holds the objects' bytes (`nvn_capture.c`).
     assert!(size_of::<PnNvnMemoryPool>() == 40 && offset_of!(PnNvnMemoryPool, vmode) == 32);
     assert!(size_of::<PnNvnMappingRequest>() == 0x28);
+    assert!(size_of::<PnNvnTexDesc>() == 40 && size_of::<PnNvnTexLayout>() == 40);
     // The game writes to 0x10 itself.
     assert!(
         size_of::<PnNvnCommandBuffer>() == 120 && offset_of!(PnNvnCommandBuffer, nvn_flag10) == 16

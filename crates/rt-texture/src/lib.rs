@@ -4,6 +4,8 @@
 //!
 //! - [`format`]: the format plan, one per NVN format and device: the Vulkan format an image is
 //!   made in, the one it is viewed in, its block, and whether its blocks are decoded on the CPU.
+//! - [`layout`]: how a texture lies in the game's memory: its size, and where its levels start.
+//! - [`linear`]: linear textures in it: their rows, and `WriteTexels` into them.
 //! - [`pool`]: whether vertex-pipeline modules report the textures they read through the pool.
 //! - [`upload`]: the parallel texture upload's plan: whether the upload helper threads take a
 //!   texture, its pieces and the runs of block rows they deswizzle (and decode, for BCn).
@@ -33,6 +35,8 @@ pub mod ffi;
 pub mod format;
 pub mod gpu_writes;
 pub mod hot_tbuf;
+pub mod layout;
+pub mod linear;
 pub mod live_images;
 pub mod pool;
 pub mod region_writes;

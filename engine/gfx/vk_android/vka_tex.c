@@ -1,6 +1,6 @@
 // NVN textures as Vulkan images, and the texture / sampler pools as update-after-bind descriptor arrays.
 // An image lives in its own device memory, not over the pool: Vulkan's optimal tiling is not the Tegra block-linear layout. A texture the CPU filled (packaged data, WriteTexels,
-// a CPU write the dirty tracker saw: gpb_tex_cpu_written) is deswizzled from its pool storage (nvn_tex.c layout, rt-texture/src/deswizzle.rs) into scratch memory and copied in;
+// a CPU write the dirty tracker saw: gpb_tex_cpu_written) is deswizzled from its pool storage (rt-texture/src/layout.rs, deswizzle.rs) into scratch memory and copied in;
 // every other texture starts cleared to zero and is GPU content from then on (render targets, copy destinations), as nvn_mtl.m's private textures are.
 // Images are found by the texture's serial (the game copies texture objects by value). A texture over the same storage and shape as a live one shares its image, so a clear through
 // one object and a present through another meet. Every image stays in VK_IMAGE_LAYOUT_GENERAL after its first use: no layout tracking until the draw path needs it

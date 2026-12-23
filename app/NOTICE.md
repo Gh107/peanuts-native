@@ -148,7 +148,7 @@ what changed, if anything:
 - [MacNativeGames](https://github.com/ly05010419/MacNativeGames): the five-frame time sampling in `engine/host/fpslocker_rows.h` and the visibility-counter lowering in
   the translator (`VertexCounterLowering`): "Copyright (c) 2026 MacNativeGames contributors", MIT ([third_party/macnativegames/LICENSE](../third_party/macnativegames/LICENSE));
   the APK carries the notice in `assets/licenses/frame-step-clock-MIT.txt`.
-- The texture layout size algorithm in `engine/gfx/nvn/nvn_tex.c`, ported from [deko3d](https://github.com/devkitPro/deko3d)'s `source/dk_image.cpp`:
+- The texture layout size algorithm in `crates/rt-texture/src/layout.rs`, ported from [deko3d](https://github.com/devkitPro/deko3d)'s `source/dk_image.cpp`:
   "Copyright (C) 2018-2020 fincs", zlib license.
 - `engine/gfx/nvn/include/nvn.h`: "Copyright (c) 2020 h1k421", MIT, the notice in the file. The occlusion queries in `engine/gfx/vk_android/vka_exec.c` follow
   Swap2-Native's: "Copyright (c) 2026 Swap2-Native contributors", MIT, the notice in [NOTICE](../NOTICE).

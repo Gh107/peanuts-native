@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	check_fill			gone			replaced by the same cases in crates/rt-texture/tests/layout_tests.rs
+function	main			gone			replaced by the same cases in crates/rt-texture/tests/layout_tests.rs
+function	rec_prepare			gone			replaced by the same cases in crates/rt-texture/tests/layout_tests.rs
+function	reset_prepare			gone			replaced by the same cases in crates/rt-texture/tests/layout_tests.rs
+function	test_linear_writes			gone			replaced by the same cases in crates/rt-texture/tests/layout_tests.rs

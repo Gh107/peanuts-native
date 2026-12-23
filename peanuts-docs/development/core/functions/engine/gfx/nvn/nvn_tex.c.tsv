@@ -1,0 +1,30 @@
+kind	name	function	commit	fate	where	test	why
+function	adj_tile			moved	crates/rt-texture/src/layout.rs::fit	crates/rt-texture/tests/layout_tests.rs::storage_is_the_drivers	
+function	blk			gone			replaced by div_ceil
+function	dim_at			moved	crates/rt-texture/src/layout.rs::mip	crates/rt-texture/tests/layout_tests.rs::a_texture_over_a_level_of_another_is_found	
+function	fmt_of			moved	crates/rt-texture/src/format.rs::nvn_block	tests/test_nvn_old_c.py::NvnOldC.test_tex_layout	
+function	layer_bytes			moved	crates/rt-texture/src/layout.rs::layer	crates/rt-texture/tests/layout_tests.rs::storage_is_the_drivers	
+function	level_end			moved	crates/rt-texture/src/layout.rs::level_of	crates/rt-texture/tests/layout_tests.rs::a_texture_over_a_level_of_another_is_found	
+function	level_offset			moved	crates/rt-texture/src/layout.rs::level_offset	crates/rt-texture/tests/layout_tests.rs::storage_is_the_drivers	
+function	level_run			moved	crates/rt-texture/src/layout.rs::one_run	crates/rt-texture/tests/layout_tests.rs::a_texture_over_a_level_of_another_is_found	
+function	level_walk			moved	crates/rt-texture/src/layout.rs::at	crates/rt-texture/tests/layout_tests.rs::storage_is_the_drivers	
+function	mip			moved	crates/rt-texture/src/layout.rs::mip	crates/rt-texture/tests/layout_tests.rs::storage_is_the_drivers	
+function	nvn_fmt_bpb			moved	crates/rt-texture/src/layout.rs::pn_tex_block	tests/test_nvn_old_c.py::NvnOldC.test_tex_layout	
+function	nvn_tex_layout			moved	crates/rt-texture/src/layout.rs::layout	crates/rt-texture/tests/layout_tests.rs::storage_is_the_drivers	
+function	nvn_tex_level_gobs			moved	crates/rt-texture/src/layout.rs::pn_tex_level_gobs	crates/rt-texture/tests/layout_tests.rs::a_sparse_texture_is_as_large_as_the_games_data	
+function	nvn_tex_level_of			moved	crates/rt-texture/src/layout.rs::level_of	crates/rt-texture/tests/layout_tests.rs::a_texture_over_a_level_of_another_is_found	
+function	nvn_tex_level_offset			moved	crates/rt-texture/src/layout.rs::level_offset	crates/rt-texture/tests/layout_tests.rs::storage_is_the_drivers	
+function	nvn_tex_level_tiles			moved	crates/rt-texture/src/layout.rs::pn_tex_level_block	tests/test_nvn_old_c.py::NvnOldC.test_tex_layout	
+function	nvn_tex_linear_stride			moved	crates/rt-texture/src/linear.rs::stride	crates/rt-texture/tests/layout_tests.rs::a_linear_write_touches_only_its_texels	
+function	nvn_tex_parent_off			moved	crates/rt-texture/src/layout.rs::pn_tex_parent_offset	crates/rt-texture/tests/layout_tests.rs::a_texture_over_a_level_of_another_is_found	
+function	nvn_tex_sparse_tiles			moved	crates/rt-texture/src/layout.rs::pn_tex_sparse_tiles	crates/rt-texture/tests/layout_tests.rs::a_sparse_texture_is_as_large_as_the_games_data	
+function	nvn_tex_write_linear			moved	crates/rt-texture/src/linear.rs::pn_tex_write_linear	crates/rt-texture/tests/layout_tests.rs::a_linear_write_touches_only_its_texels	
+function	pick_tile			moved	crates/rt-texture/src/layout.rs::automatic	crates/rt-texture/tests/layout_tests.rs::storage_is_the_drivers	
+function	pkg_tile_w			moved	crates/rt-texture/src/layout.rs::new	crates/rt-texture/tests/layout_tests.rs::storage_is_the_drivers	
+function	samples_xy			moved	crates/rt-texture/src/layout.rs::new	tests/test_nvn_old_c.py::NvnOldC.test_tex_layout	
+function	shape			moved	crates/rt-texture/src/layout.rs::new	crates/rt-texture/tests/layout_tests.rs::storage_is_the_drivers	
+function	sparse3d_std_on			moved	crates/rt-config/src/env_store.rs::sparse_3d_standard	tests/test_nvn_old_c.py::NvnOldC.test_tex_layout	
+function	sparse3d_tile			moved	crates/rt-texture/src/layout.rs::tile_3d	tests/test_nvn_old_c.py::NvnOldC.test_tex_layout	
+function	sparse_of			moved	crates/rt-texture/src/layout.rs::new	crates/rt-texture/tests/layout_tests.rs::a_sparse_texture_is_as_large_as_the_games_data	
+function	sparse_tile_h			moved	crates/rt-texture/src/layout.rs::tile_height	crates/rt-texture/tests/layout_tests.rs::a_sparse_texture_is_as_large_as_the_games_data	
+function	tile_shape_h			moved	crates/rt-texture/src/layout.rs::tile	crates/rt-texture/tests/layout_tests.rs::a_sparse_texture_is_as_large_as_the_games_data	

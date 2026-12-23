@@ -8,6 +8,51 @@
 #include <stdbool.h>
 
 /**
+ * A texture as the game describes it (`NVNtextureBuilder`, `NVNtexture`).
+ */
+typedef struct PnNvnTexDesc {
+    /**
+     * `NVNtextureTarget`, `NVNformat`, `NVNtextureFlags`, and the samples (0 or 1: one).
+     */
+    int32_t target;
+    int32_t format;
+    int32_t flags;
+    int32_t samples;
+    uint32_t width;
+    uint32_t height;
+    uint32_t depth;
+    uint32_t levels;
+    uint32_t stride;
+    /**
+     * 0: no packaged layout. Else its byte 0 (low nibble log2 of the block height, high nibble of the block depth) + 1, and in
+     * bits 16 to 23 its byte 1, log2 of a 64 KB tile's width in GOBs for a texture packaged in tiles.
+     */
+    int32_t pkg_block_h;
+} PnNvnTexDesc;
+
+/**
+ * Where such a texture's bytes lie (`rt-texture` `layout`).
+ */
+typedef struct PnNvnTexLayout {
+    /**
+     * Bytes in all, and of one layer.
+     */
+    uint64_t size;
+    uint64_t layer_size;
+    uint32_t align;
+    uint32_t layers;
+    /**
+     * Bytes per block of the format.
+     */
+    uint32_t bpb;
+    /**
+     * log2 of the first level's block height and depth in GOBs.
+     */
+    uint32_t tileH;
+    uint32_t tileD;
+} PnNvnTexLayout;
+
+/**
  * `NVNcommandBuffer`: where its commands are written. They go into the command memory the game gives
  * (`nvnCommandBufferAddCommandMemory`); when that runs out, the game is asked for more.
  */
@@ -150,6 +195,8 @@ typedef struct PnNvnProgramCopy {
 _Static_assert(sizeof(PnNvnShaderData) == 16 && offsetof(PnNvnShaderData, control) == 8, "PnNvnShaderData");
 _Static_assert(sizeof(PnNvnMemoryPool) == 40 && offsetof(PnNvnMemoryPool, vmode) == 32, "PnNvnMemoryPool");
 _Static_assert(sizeof(PnNvnMappingRequest) == 0x28, "PnNvnMappingRequest");
+_Static_assert(sizeof(PnNvnTexDesc) == 40 && offsetof(PnNvnTexDesc, pkg_block_h) == 36, "PnNvnTexDesc");
+_Static_assert(sizeof(PnNvnTexLayout) == 40 && offsetof(PnNvnTexLayout, tileD) == 32, "PnNvnTexLayout");
 _Static_assert(sizeof(PnNvnCommandBuffer) == 120 && offsetof(PnNvnCommandBuffer, nvn_flag10) == 16, "PnNvnCommandBuffer");
 _Static_assert(sizeof(PnNvnProgram) == 112 && offsetof(PnNvnProgram, sd) == 8 && offsetof(PnNvnProgram, serial) == 104, "PnNvnProgram");
 _Static_assert(sizeof(PnNvnProgramCopy) == 168 && offsetof(PnNvnProgramCopy, key) == 112 && offsetof(PnNvnProgramCopy, ok) == 160, "PnNvnProgramCopy");

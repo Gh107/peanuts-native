@@ -72,7 +72,7 @@ Binding conventions followed during translation (the NVN driver's layout, the sa
 | `nvn/nvn_gpu.h` | The interface between the two layers (`gpb_*`), which the Vulkan replay implements |
 | `nvn/nvn_obj.h` | Host-side object layouts and the command record format, shared by both layers |
 | `nvn/nvn_entry.S`, `nvn/nvn_thunks.S` | Entries for the unimplemented stub and the timing wrapper, per-function thunks |
-| `nvn/nvn_tex.c`, `nvn/nvn_tex.h` | Storage size, alignment and per-level offsets of block-linear textures (ported from deko3d) |
+| `nvn/nvn_tex.h` | The C names for the texture storage of `crates/rt-texture` (`layout.rs`, `linear.rs`): size, alignment and level offsets |
 | `nvn/nvn_dirty.c`, `nvn/nvn_dirty.h` | Tracks dirty pages of game memory with write protection, to decide whether texture contents have changed and need re-uploading |
 | `nvn/nvn_capture.c`, `nvn/nvn_capture.h` | The frame capture file format and record relocation, shared by the capture (`vk_android/vka_capture.c`) and the replayer on the phone (`vk_android/vka_replay.c`) |
 | `nvn/nvn_hmap.h` | Hash table |
@@ -106,7 +106,6 @@ The tests in `engine/gfx/tests` compile the production code in directly; on Linu
 | Test | What it checks |
 |---|---|
 | `t_hmap` | Hash table |
-| `t_sparse_layout`, `t_tex_layout` | Texture storage sizes and layouts (`nvn_tex.c`) against what the original driver and the games' packaged data give |
 | `t_nvn`, `t_capture`, `t_dirty_*`, `t_gfx_suspend`, `t_thermal`, `t_host_stubs`, `t_present_rescue_focus` | Kept as sources, not run (see `NOT_RUN`) |
 
 ## Common run-time switches

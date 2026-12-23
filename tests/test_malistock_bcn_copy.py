@@ -179,7 +179,7 @@ class TestMaliStockBcnCopy(unittest.TestCase):
     def test_host_tiled_wb_level_geometry_for_field_shapes(self) -> None:
         gfx = ROOT / "engine/gfx"
         run_native("t_tiled_wb.c", "-O1", "-Wall", f"-I{gfx / 'tex'}", f"-I{gfx / 'nvn'}",
-                   gfx / "nvn/nvn_tex.c", host_hal_lib(), "-lpthread", "-ldl", "-lm")
+                   host_hal_lib(), "-lpthread", "-ldl", "-lm")
 
 
 if __name__ == "__main__":

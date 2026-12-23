@@ -20,12 +20,12 @@ a crate without a layer fails ([Crate layers](../peanuts-docs/development/core/R
 | runtime | [rt-memory](rt-memory/README.md) | Guest memory, image and view lifetime, the texture cache's limit and eviction, the memory strategy |
 | runtime | [rt-rendergraph](rt-rendergraph/README.md) | Pass planning and pass-end barriers for the Vulkan replay |
 | runtime | [rt-pso](rt-pso/README.md) | The SPIR-V rewrites the replay makes when it creates a shader module |
-| runtime | [rt-texture](rt-texture/README.md) | The format plan per NVN format and the parallel upload's plan |
+| runtime | [rt-texture](rt-texture/README.md) | The format plan per NVN format, the parallel upload's plan, and how a texture lies in the game's memory |
 | runtime | [rt-scheduler](rt-scheduler/README.md) | Thread and clock decisions: audio update and catch-up, buffer depth, concealment, the stall watchdog, present pacing on the panel's grid, the GPU clock floor |
 | runtime | [rt-framegen](rt-framegen/README.md) | Frame generation's readiness, image slab, pacer and the bounded `Lossless.dll` reader |
 | runtime | [rt-companion](rt-companion/README.md) | The host API an extension gets, the extension registry and the `anchors.toml` parser |
 | backend | [rt-vk-backend](rt-vk-backend/README.md) | The Vulkan output of the replay as it leaves C: today the NVN state, the pipeline key, the vertex input, the dynamic state, the vertex and index buffers, the draw path's diagnostics and the ring of host-signalled timeline values |
-| backend | [rt-nvn](rt-nvn/README.md) | The NVN front end as it leaves C: today the programs' keys and copies, the device's answers, the descriptor pools' ranges, the shader-code pools, the command memory rooms and the flush index |
+| backend | [rt-nvn](rt-nvn/README.md) | The NVN front end as it leaves C: today the programs' keys and copies, the device's answers, the descriptor pools' ranges, the shader-code pools, command memory and the flush index |
 | link | [rt-host](rt-host/README.md) | `librt_host.a`, the one static library a host binary links |
 | build | [archives](archives/README.md) | Streaming readers of the Switch's containers and compressions |
 | build | [shader-split](shader-split/README.md) | Finds, deduplicates and packages a game's shaders |

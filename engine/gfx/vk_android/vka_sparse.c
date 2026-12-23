@@ -2,7 +2,7 @@
 // "Sparse texture arrays made at their full size").
 // Before, such a texture was a dense image of every level with a mapped page: Mario Kart World 1.8.0's 8192x8192 x68 ASTC 8x8 arrays with a few mapped tiles in level 0 took
 // 1.45 GB each with 128 MiB mapped, and its 6 GB array was refused (-2), at 147 MB of free memory before the first frame.
-// NVN's sparse tile is the standard 64 KB block shape (nvn_tex.c sparse_tile_h: 256x256 / 256x128 / 128x128 / 128x64 / 64x64 blocks for 1 / 2 / 4 / 8 / 16 bytes a block), which
+// NVN's sparse tile is the standard 64 KB block shape (rt-texture layout.rs tile_height: 256x256 / 256x128 / 128x128 / 128x64 / 64x64 blocks for 1 / 2 / 4 / 8 / 16 bytes a block), which
 // is Vulkan's residencyStandard2DBlockShape: one NVN page of a tiled level is one Vulkan tile. The image is made with VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT (vka_tex.c img_create);
 // per tile of its tiled levels a 64 KiB slot of a 64 MiB tile block is bound while the page table has any page of the tile mapped, and unbound when it has none (strict
 // non-resident reads: an unbound tile reads 0, as an unmapped page reads on the Switch). Levels Vulkan tiles but NVN packs into its mip tail are bound whole, and the mip tail too.

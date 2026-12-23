@@ -28,10 +28,6 @@ check_t_%: t_%
 .PHONY: run
 run: $(RUN_TESTS)
 	@$(MAKE) --no-print-directory -j1 $(addprefix check_,$(RUN_TESTS))
-t_sparse_layout: t_sparse_layout.c ../nvn/nvn_tex.c ../nvn/nvn_tex.h
-	$(CC) $(CFLAGS) -o $@ t_sparse_layout.c ../nvn/nvn_tex.c $(LIBS)
-t_tex_layout: t_tex_layout.c ../nvn/nvn_tex.c ../nvn/nvn_tex.h
-	$(CC) -O1 -Wall -o $@ t_tex_layout.c ../nvn/nvn_tex.c
 t_hmap: t_hmap.c ../nvn/nvn_hmap.h
 	$(CC) -O1 -Wall -o $@ t_hmap.c
 .PHONY: clean

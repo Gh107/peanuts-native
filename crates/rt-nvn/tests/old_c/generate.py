@@ -60,6 +60,10 @@ def cmd_memory(read, new: bool) -> str:
     return re.sub(r'(?m)^__attribute__\(\(weak\)\) .*\n', '', whole(read(f'{NVN}/nvn_cmdmem.c')))
 
 
+def tex_layout(read, new: bool) -> str:
+    return '' if new else re.sub(r'(?m)^#include .*\n', '', read(f'{NVN}/nvn_tex.c'))
+
+
 def device_info(read, new: bool) -> str:
     return re.sub(r'(?m)^__attribute__\(\(weak\)\) int dm_.*\n', '', whole(read(f'{NVN}/nvn_device.c')))
 
@@ -74,6 +78,7 @@ SETS = {
     'virtual_pools': (virtual_pools, ['1 2 20 2', '2 12 24 2', '3 40 24 2', '4 40 10 8', '5 160 28 1', '6 6 28 0']),
     'cmd_memory': (cmd_memory, ['1 4 40000 200 2 - - 0', '2 24 40000 400 2 1 1 0', '3 24 40000 200 0 - - 0', '4 64 40000 2000 1 1 - 0', '5 12 40000 600 2 1 1 1',
                                 '6 64 400000 200 0 - - 0']),
+    'tex_layout': (tex_layout, ['-', '0']),
     'device_info': (device_info, ['']),
 }
 

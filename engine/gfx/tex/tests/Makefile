@@ -12,8 +12,8 @@ RT_LIB = $(RT_TARGET)/release/librt_host.a
 rt-cargo:
 	cd ../../../../crates && $(CARGO) build --release --locked -p rt-host --target-dir "$(RT_TARGET)"
 $(RT_LIB): rt-cargo ;
-$(O)t_tex: t_tex.c $(RT_LIB) ../../../include/pn_texture.h ../nvn_deswizzle.h ../../nvn/nvn_tex.c ../../nvn/nvn_tex.h
-	$(CLANG) $(CFLAGS) -o $@ t_tex.c ../../nvn/nvn_tex.c $(RT_LIB) -lpthread -ldl -lm
+$(O)t_tex: t_tex.c $(RT_LIB) ../../../include/pn_texture.h ../nvn_deswizzle.h ../../nvn/nvn_tex.h
+	$(CLANG) $(CFLAGS) -o $@ t_tex.c $(RT_LIB) -lpthread -ldl -lm
 run: t_tex
 	./t_tex
 .PHONY: run

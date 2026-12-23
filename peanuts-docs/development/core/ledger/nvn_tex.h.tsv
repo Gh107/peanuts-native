@@ -1,3 +1,3 @@
 line	ref	note	disposition	proof	phase	function
-10	note	bits 16-23 = packaged byte 1, log2 of the 64 KB tile width in GOBs of a texture packaged in tiles (0: not; nvn_tex.c pkg_tile_w)	open		intake	
+-	note	bits 16-23 = packaged byte 1, log2 of the 64 KB tile width in GOBs of a texture packaged in tiles (0: not; nvn_tex.c pkg_tile_w)	test	crates/rt-texture/tests/layout_tests.rs::storage_is_the_drivers	intake	
 -	PEANUTS	PEANUTS(upstream-candidate): bits 16-23 = packaged byte 1, log2 of the 64 KB tile width in GOBs of a texture packaged in tiles (0: not; nvn_tex.c pkg_tile_w)	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		

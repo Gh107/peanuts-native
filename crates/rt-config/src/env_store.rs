@@ -117,6 +117,20 @@ pub(crate) fn get_var(key: &str) -> Option<String> {
     std::env::var(key).ok()
 }
 
+/// An on/off switch, `None` when it is not set: off for 0 and for anything that is no number, as C's `atoi` reads it.
+fn switch(key: &str) -> Option<bool> {
+    let value = get_var(key)?;
+    let digits = value.trim_start().trim_start_matches(['+', '-']);
+    let mut number = digits.bytes().take_while(u8::is_ascii_digit);
+    Some(number.any(|d| d != b'0'))
+}
+
+/// `DM_SPARSE3D_STD`, read once: 0 keeps the automatic layout of a sparse 3D texture, to compare (`rt-texture` `layout`).
+pub fn sparse_3d_standard() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| switch("DM_SPARSE3D_STD").unwrap_or(true))
+}
+
 /// Initializes the single-boundary process environment snapshot if not yet initialized.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_rt_env_init() {

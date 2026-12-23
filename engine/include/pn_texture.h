@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include "pn_nvn_objects.h"
 #ifdef __cplusplus
 #include <atomic>
 #define PN_ATOMIC(T) std::atomic<T>
@@ -87,6 +88,24 @@
  * Default maximum size (bytes) eligible for unprotected hash tracking when `DM_VK_TBUF_HOT=1`.
  */
 #define HOT_DEFAULT_MAX_BYTES ((8 * 1024) * 1024)
+
+#define D1 0
+
+#define D2 1
+
+#define D3 2
+
+#define D1_ARRAY 3
+
+#define D2_ARRAY 4
+
+#define D2_MS_ARRAY 6
+
+#define CUBE 8
+
+#define CUBE_ARRAY 9
+
+#define BUFFER 10
 
 /**
  * Entries the table holds.
@@ -251,6 +270,25 @@ typedef enum PnB2tSkipReason {
     PnB2tSkipReason_DstAlign = 18,
     PnB2tSkipReason_RangeOverflow = 19,
 } PnB2tSkipReason;
+
+/**
+ * What became of a region to write.
+ */
+typedef enum PnTexLinearWrite {
+    /**
+     * The region is empty.
+     */
+    PnTexLinearWrite_Empty = 0,
+    PnTexLinearWrite_Written = 1,
+    /**
+     * Not a region of a linear 2D texture with one texel per block.
+     */
+    PnTexLinearWrite_BadRegion = -1,
+    /**
+     * The rows of the storage or of the source are too short for it, or it ends past the storage.
+     */
+    PnTexLinearWrite_BadStride = -2,
+} PnTexLinearWrite;
 
 /**
  * What a view in another format gets.
@@ -829,6 +867,28 @@ typedef struct PnMirrorMipIn {
     bool sp_all;
     bool astc_transcode;
 } PnMirrorMipIn;
+
+/**
+ * A region in texels.
+ */
+typedef struct PnTexRegion {
+    uint32_t level;
+    uint32_t layer;
+    int x;
+    int y;
+    int z;
+    int width;
+    int height;
+    int depth;
+} PnTexRegion;
+
+/**
+ * The rows of both sides: bytes from one to the next.
+ */
+typedef struct PnTexStrides {
+    size_t storage;
+    size_t source;
+} PnTexStrides;
 
 /**
  * The live images. All zero is the empty list.
@@ -1878,6 +1938,111 @@ int32_t pn_tex_linear_wb_split(uint64_t mem,
  * `input` must be null or valid; `out_la0` and `out_nz` are null or valid writable pointers.
  */
 bool pn_tex_mirror_mip_ok(const struct PnMirrorMipIn *input, uint32_t *out_la0, uint32_t *out_nz);
+
+/**
+ * An NVN format's bytes per block, 0 for an unknown one. `width` and `height`, which may be null, take a block's texels.
+ *
+ * # Safety
+ * `width` and `height` must be null or writable.
+ */
+int pn_tex_block(int format,
+                 int *width,
+                 int *height);
+
+/**
+ * The texture's storage.
+ *
+ * # Safety
+ * `d` must point to a description; `out` must be writable.
+ */
+void pn_tex_layout(const PnNvnTexDesc *d, PnNvnTexLayout *out);
+
+/**
+ * Where a level starts in its layer; 0 for a texture that is not block-linear.
+ *
+ * # Safety
+ * `d` must point to a description.
+ */
+uint64_t pn_tex_level_offset(const PnNvnTexDesc *d, uint32_t at);
+
+/**
+ * The GOB columns a level is laid out with: its width in GOBs, padded to whole 64 KB tiles in a sparse texture's tiled
+ * levels; 0 for a texture that is not block-linear.
+ *
+ * # Safety
+ * `d` must point to a description.
+ */
+uint32_t pn_tex_level_gobs(const PnNvnTexDesc *d,
+                           uint32_t at);
+
+/**
+ * The block a level uses, as log2 of its GOBs: it shrinks with the level's block rows and slices.
+ *
+ * # Safety
+ * `d` must point to a description; `height` and `depth` must be writable.
+ */
+void pn_tex_level_block(const PnNvnTexDesc *d, uint32_t at, uint32_t *height, uint32_t *depth);
+
+/**
+ * Whether `c`, whose storage starts `offset` bytes into `p`'s, lies over levels of `p`; `at` takes the first of them, from 1.
+ *
+ * # Safety
+ * `p` and `c` must point to descriptions; `at` must be writable.
+ */
+bool pn_tex_level_of(const PnNvnTexDesc *p,
+                     const PnNvnTexDesc *c,
+                     uint64_t offset,
+                     uint32_t *at);
+
+/**
+ * Where level `at` starts in a texture of `c`'s shape 2^at times larger, with `at` levels more: a candidate for
+ * [`pn_tex_level_of`] lies that many bytes before `c`'s storage. 0: none.
+ *
+ * # Safety
+ * `c` must point to a description.
+ */
+uint64_t pn_tex_parent_offset(const PnNvnTexDesc *c,
+                              uint32_t at);
+
+/**
+ * How many levels of a sparse texture are tiled, those before its mip tail, and one 64 KB tile in texels; 0 and no tile for
+ * a texture that is not sparse.
+ *
+ * # Safety
+ * `d` must point to a description; `width`, `height` and `depth` must be writable.
+ */
+int pn_tex_sparse_tiles(const PnNvnTexDesc *d,
+                        uint32_t *width,
+                        uint32_t *height,
+                        uint32_t *depth);
+
+/**
+ * The bytes from one row to the next of a linear texture: the game's stride, or the layout's. For any other texture
+ * `fallback`.
+ *
+ * # Safety
+ * `d` and `l` must point to a description and its layout.
+ */
+size_t pn_tex_linear_stride(const PnNvnTexDesc *d,
+                            const PnNvnTexLayout *l,
+                            size_t fallback);
+
+/**
+ * Copies a region's texels from `from`, whose rows are `strides.source` bytes apart (0: tightly packed), into a linear
+ * texture's storage. `prepare`, which may be null, is called with the bytes about to be written. `strides` takes both once
+ * the region is one.
+ *
+ * # Safety
+ * `d` and `l` must point to a description and its layout, `storage` to `l.size` writable bytes, `from` to the region's rows,
+ * and `strides` must be writable.
+ */
+enum PnTexLinearWrite pn_tex_write_linear(const PnNvnTexDesc *d,
+                                          const PnNvnTexLayout *l,
+                                          struct PnTexRegion region,
+                                          uint8_t *storage,
+                                          const uint8_t *from,
+                                          struct PnTexStrides *strides,
+                                          void (*prepare)(void *at, size_t n));
 
 /**
  * Adds `im`, whose storage starts at `mem` (null: none), to the list and to its address's chain. false: the list could

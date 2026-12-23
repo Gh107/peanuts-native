@@ -18,7 +18,6 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 HLE_NVN = ROOT / 'engine/gfx/nvn/nvn_texture.c'
-LAYOUT = ROOT / 'engine/gfx/nvn/nvn_tex.c'
 
 PRELUDE = r'''
 #include <limits.h>
@@ -114,7 +113,7 @@ class WriteTexelsBounds(unittest.TestCase):
             r = subprocess.run(['cc', '-std=gnu11', '-O1', '-g', '-Wall', '-Werror', '-Wno-unused-function',
                                 '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
                                 '-I', str(ROOT / 'engine/gfx/nvn/include'), '-I', str(ROOT / 'engine/gfx/nvn'),
-                                '-o', str(exe), str(c), LAYOUT, host_hal_lib(), '-lpthread', '-ldl', '-lm'], capture_output=True, text=True)
+                                '-o', str(exe), str(c), host_hal_lib(), '-lpthread', '-ldl', '-lm'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, f'compile failed:\n{r.stderr}')
             for case in CASES:
                 with self.subTest(case=case):

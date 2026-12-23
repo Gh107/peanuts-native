@@ -19,7 +19,9 @@ static void num(uint64_t v) { for (int i = 0; i < 8; i++) sum = (sum ^ (v >> 8 *
 #define DM_SDK_OLD(major) ((major) > 0 && (major) <= 10)
 static const char *api;
 static const char *pn_env_get(const char *name) { (void)name; return api; }
+#ifndef NEW
 static int nvn_gob_switch2;
+#endif
 static void *nvn_lookup(const char *name) { (void)name; return NULL; }
 static uint64_t guest_ns(void) { return 0; }
 static uint64_t pn_sched_gpu_ticks_to_ns(uint64_t t) { return t; }

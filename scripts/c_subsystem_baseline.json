@@ -68,9 +68,8 @@
       "ceiling": 139,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/nvn/nvn_tex.c": 318,
     "engine/gfx/nvn/nvn_tex.h": {
-      "ceiling": 48,
+      "ceiling": 32,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/nvn/nvn_texture.c": {
@@ -102,8 +101,6 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/tests/t_present_rescue_focus.c": 8,
-    "engine/gfx/tests/t_sparse_layout.c": 29,
-    "engine/gfx/tests/t_tex_layout.c": 229,
     "engine/gfx/tests/t_thermal.c": 100,
     "engine/gfx/tex/nvn_deswizzle.h": 35,
     "engine/gfx/tex/tests/t_tex.c": {
@@ -608,7 +605,6 @@
     "engine/host/tests/t_nro.c": 132,
     "engine/host/tests/t_nup_dump.c": 66,
     "engine/host/tests/t_nv.c": 34,
-    "engine/host/tests/t_nvn_levelof.c": 42,
     "engine/host/tests/t_nvn_progsnap.c": 162,
     "engine/host/tests/t_oe.c": 288,
     "engine/host/tests/t_opus_hw.c": 143,

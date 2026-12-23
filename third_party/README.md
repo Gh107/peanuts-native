@@ -34,7 +34,7 @@ A few more notes:
 - `dav1d/README.md`, `mbedtls/PEANUTS.md`, `fonts/README.md`, `fidelityfx-fsr1/README.md`, `fidelityfx-fsr3/README.md`, `libadrenotools/README.md`, `libvpx/README.md`, `stb_vorbis/README.md`, `ryujinx/README.md`, `vulkan-headers/README.md`, `zerofg/PEANUTS.md`, `zstd/README.md` and `zstd-zbic/README.md` record where each came from and what it is used for.
 - Third-party code also lives outside this directory, each with its notice beside it:
   - `engine/gfx/nvn/include/nvn.h` (MIT, author named in the file header).
-  - The layout size algorithm in `engine/gfx/nvn/nvn_tex.c`, ported from deko3d (zlib license).
+  - The layout size algorithm in `crates/rt-texture/src/layout.rs`, ported from deko3d (zlib license).
   - `engine/gfx/vk_android/lsfg/`: a C port of Eden's Lossless Scaling frame generation, which builds on lsfg-vk (GPL-3.0-or-later, `LICENSE.md` and `COPYING` in that folder; what this means for the APK is in [app/NOTICE.md](../app/NOTICE.md)).
   - `engine/gfx/vk_android/vka_memu*`: the mesh draws through compute, ported from Hokkaido (GPL-3.0-or-later, by the SPDX lines of the files).
   - `engine/peanuts/rt/`: the companion runtime, files lifted from Eden Duo and Eden (GPL-3.0-or-later SPDX lines; [rt/PORT.md](../engine/peanuts/rt/PORT.md) lists them).
