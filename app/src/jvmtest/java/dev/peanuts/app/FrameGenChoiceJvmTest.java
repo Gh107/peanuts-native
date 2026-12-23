@@ -114,6 +114,17 @@ public final class FrameGenChoiceJvmTest {
             for (int k = 0; k < 4; k++) bad[random.nextInt(bad.length)] = (byte) random.nextInt(256);
             holds(bad);
         }
+        // a file in a known folder never takes the place of the one the player picked
+        java.io.File found = java.io.File.createTempFile("found", ".dll"), copy = java.io.File.createTempFile("copy", ".dll");
+        java.nio.file.Files.write(found.toPath(), new byte[]{1, 2, 3});
+        eq(true, LosslessDll.replaces(found, copy, false));
+        eq(false, LosslessDll.replaces(found, copy, true));
+        java.nio.file.Files.write(copy.toPath(), new byte[]{4, 5, 6});
+        eq(true, copy.setLastModified(found.lastModified()));
+        eq(false, LosslessDll.replaces(found, copy, false));   // copied from there before
+        eq(true, copy.delete());
+        eq(true, LosslessDll.replaces(found, copy, true));   // the picked copy is gone
+        eq(true, found.delete());
         if (a.length > 0) eq(both, LosslessDll.holds(new java.io.File(a[0])));
         System.out.println("ok " + n);
     }

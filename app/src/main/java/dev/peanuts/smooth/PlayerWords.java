@@ -59,7 +59,8 @@ public final class PlayerWords {
         if (why.startsWith("no Lossless.dll")) return "Now: needs your Lossless.dll. Pick it in Settings › Graphics › Frame generation.";
         Matcher made = GETTING_READY.matcher(why);
         if (made.matches()) return "Now: getting ready, " + made.group(1) + " of " + made.group(2) + " done. The game goes on meanwhile.";
-        if (why.startsWith("the driver could not make") || why.startsWith("LSFG 4 could not be loaded")) return "Now: could not start. Share log has the details.";
+        if (why.startsWith("getting ready")) return "Now: getting ready. The game goes on meanwhile.";
+        if (why.startsWith("the driver refused the work") || why.startsWith("the driver could not make") || why.startsWith("LSFG could not be loaded")) return "Now: could not start. Share log has the details.";
         if (why.contains("wrong Steam branch")) return "Now: your Lossless.dll has no LSFG 4. In Steam, switch Lossless Scaling to its default branch, update it and pick the file again.";
         if (why.contains("a version of LSFG 4 this build does not know")) return "Now: this app does not know your version of LSFG 4 yet. LSFG 3.1 or ZeroFG may still work.";
         if (why.contains("a version of LSFG 3.1 this build does not know")) return "Now: this app does not know your version of LSFG 3.1. LSFG 4 or ZeroFG may still work.";

@@ -1874,6 +1874,7 @@ public final class MainActivity extends Activity {
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
                 startActivityForResult(i, PICK_DLL);
             }
+            @Override public void onForgetDll() { Lsfg.forgetPicked(MainActivity.this); refreshSettings(); }
             @Override public void onDone() { refreshSettings(); }
         });
     }

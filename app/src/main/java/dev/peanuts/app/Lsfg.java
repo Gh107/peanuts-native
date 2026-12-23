@@ -119,9 +119,22 @@ final class Lsfg {
         if (!tmp.renameTo(to)) throw new IOException("cannot replace " + to);
     }
 
-    /** The DLL to use: the first known place that has one (copied into private files when the copy differs from it), else an earlier copy. Null = none. */
+    /** Set while the copy is one the player picked: it stays in use, whatever lies in the known places, until forgetPicked */
+    private static final String PICKED = "lsfg_dll_picked";
+    static boolean picked(Context c) { return Prefs.of(c).getBoolean(PICKED, false) && looksLikeDll(privateCopy(c)); }
+    /** Back to the known places: the picked copy is removed (the player's own file is not touched) */
+    static void forgetPicked(Context c) {
+        Prefs.of(c).edit().remove(PICKED).commit();
+        privateCopy(c).delete();
+        note = "";
+    }
+
+    /** The DLL to use: the one the player picked, else the first known place that has one (copied into private files when the copy differs from it), else an earlier copy.
+     *  Null = none. */
     static File find(Context c) {
         File copy = privateCopy(c);
+        boolean picked = picked(c);
+        if (picked) { note = "Lossless.dll: the one you picked"; return copy; }
         File ext = c.getExternalFilesDir(null);
         String[] where = ext != null ? new String[KNOWN.length + 1] : KNOWN;
         if (ext != null) { System.arraycopy(KNOWN, 0, where, 0, KNOWN.length); where[KNOWN.length] = new File(ext, "Lossless.dll").getPath(); }
@@ -129,7 +142,7 @@ final class Lsfg {
             File f = new File(p);
             if (!looksLikeDll(f)) continue;
             try {
-                if (!copy.isFile() || copy.length() != f.length() || copy.lastModified() != f.lastModified()) {
+                if (LosslessDll.replaces(f, copy, picked)) {
                     try (InputStream in = new FileInputStream(f)) { copy(in, copy); }
                     copy.setLastModified(f.lastModified());
                 }
@@ -144,14 +157,17 @@ final class Lsfg {
         return null;
     }
 
-    /** The manual pick (the fallback when it is in none of the known places): copied into private files. Null = done, else the error. */
+    /** The manual pick: copied into private files, and from then on the one in use (picked). Null = done, else the error, with the DLL used before still in use. */
     static String install(Context c, Uri uri) {
         try (InputStream in = c.getContentResolver().openInputStream(uri)) {
             if (in == null) return "cannot open " + uri;
-            copy(in, privateCopy(c));
+            File fresh = new File(privateCopy(c).getPath() + ".new");
+            copy(in, fresh);
+            if (!looksLikeDll(fresh)) { fresh.delete(); return "that file is not a Windows DLL"; }
+            if (!fresh.renameTo(privateCopy(c))) { fresh.delete(); return "it could not be stored"; }
         } catch (IOException | SecurityException e) { return e.getMessage(); }
-        if (!looksLikeDll(privateCopy(c))) { privateCopy(c).delete(); return "that file is not a Windows DLL"; }
-        note = "Lossless.dll: picked by hand";
+        Prefs.of(c).edit().putBoolean(PICKED, true).commit();
+        note = "Lossless.dll: the one you picked";
         return null;
     }
 
@@ -265,6 +281,7 @@ final class Lsfg {
         s.autoFlow = choice(c) == FrameGenChoice.LSFG4;
         s.flowPercent = flowOf(c, choice(c));
         s.dllInstalled = dll != null;
+        s.dllPicked = picked(c);
         s.dllSummary = dll != null
                 ? note + heldText(holds(c))
                 : "Lossless.dll not found. Put it in Documents/Emulation/bios or Switch2, or pick it below.";

@@ -71,7 +71,15 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (F.state && pn_fg_backend_switch(live, F.ask)) {', fg)
         self.assertIn('if (F.state < 0) { F.state = pn_fg_backend_state_when_off(F.state); F.be = NULL; atomic_store(&g_backend, -1); }', fg,
                       'Off after a failure says off, and the next on tries again')
-        self.assertIn('if (L.loaded) return 1;', fg, 'switching back to LSFG reads the DLL once')
+        self.assertIn('return L.mods.n || pn_vkb_lsfg31_load(why, n);', fg, 'switching back to LSFG reads the DLL once')
+
+    def test_a_picked_dll_stays(self):
+        lsfg = read(SRC / 'Lsfg.java')
+        find = lsfg[lsfg.index('static File find(Context c) {'):]
+        self.assertLess(find.index('if (picked)'), find.index('for (String p : where)'), 'the picked one before the known places')
+        install = lsfg[lsfg.index('static String install(Context c, Uri uri) {'):]
+        self.assertLess(install.index('looksLikeDll(fresh)'), install.index('fresh.renameTo('), 'a file that is no DLL never replaces the one in use')
+        self.assertIn('Lsfg.forgetPicked(MainActivity.this)', read(SRC / 'MainActivity.java'), 'and the player can take it back')
 
     def test_overlay_names_the_generator(self):
         ov = read(SRC / 'Overlay.java')

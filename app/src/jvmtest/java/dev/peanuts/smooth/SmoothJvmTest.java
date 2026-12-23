@@ -80,6 +80,15 @@ public final class SmoothJvmTest {
         eq("Now: not in this version of the app.", PlayerWords.frameGen("-1 DM_FG_BACKEND=zerofg: not in this build"));
         eq("Now: this phone's GPU cannot run it.", PlayerWords.frameGen("-1 lsfg: no Lossless.dll (the launcher looks in Documents/Emulation/bios, Switch2 and the app's files; or pick it in the launcher); zerofg: the GPU lacks Vulkan 1.3 (ZeroFG)"));
         eq("Now: could not start. Share log has the details.", PlayerWords.frameGen("-1 lsfg: /storage/emulated/0/Lossless.dll: bad header; zerofg: something new"));
+        // what the reader itself says of a DLL (tests/test_smooth_experience.py passes the texts of crates/rt-framegen/src/lossless_pe.rs), as the host hands it on
+        for (int i = 0; i + 1 < a.length; i += 2) {
+            String now = PlayerWords.frameGen("-1 /data/user/0/dev.peanuts.android/files/lsfg/Lossless.dll: " + a[i + 1]);
+            String want = a[i].equals("OnlyLsfg31") ? "has no LSFG 4" : a[i].equals("OtherLsfg4") ? "does not know your version of LSFG 4" : "does not know your version of LSFG 3.1";
+            if (now == null || !now.contains(want)) throw new AssertionError(a[i] + ": " + now);
+            n++;
+        }
+        eq("Now: getting ready. The game goes on meanwhile.", PlayerWords.frameGen("3 getting ready, reading your Lossless.dll"));
+        eq("Now: could not start. Share log has the details.", PlayerWords.frameGen("-1 the driver refused the work of generated frames three times in a row"));
         eq(null, PlayerWords.frameGen("3 something new"));   // a state it does not know: the menu keeps its own line
         eq(null, PlayerWords.frameGen(null));
 

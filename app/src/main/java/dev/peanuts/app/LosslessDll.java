@@ -18,6 +18,12 @@ final class LosslessDll {
     /** The bits of holds(): LSFG 3.1 and LSFG 4 */
     static final int LSFG31 = 1, LSFG4 = 2;
 
+    /** Whether the file found in a known folder takes the place of the app's copy: never of one the player picked, else when the two differ */
+    static boolean replaces(File found, File copy, boolean picked) {
+        if (picked && copy.isFile()) return false;
+        return !copy.isFile() || copy.length() != found.length() || copy.lastModified() != found.lastModified();
+    }
+
     /** What f holds, 0 for a file that is no DLL or has neither */
     static int holds(File f) {
         try (RandomAccessFile in = new RandomAccessFile(f, "r")) {

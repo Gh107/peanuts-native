@@ -68,6 +68,8 @@ public final class FrameGenSheet {
         public int flowPercent = 50;
         public boolean autoFlow;
         public boolean dllInstalled;
+        /** The player picked it, and it stays until they take it back */
+        public boolean dllPicked;
         public String dllSummary = "";
         public String backendLabel = "Vulkan";
         public ReadinessInput readiness = new ReadinessInput();
@@ -79,6 +81,7 @@ public final class FrameGenSheet {
         void onTargetRateChanged(int targetRate);
         void onFlowChanged(int flowPercent);
         void onPickDll();
+        void onForgetDll();
         void onDone();
     }
 
@@ -302,6 +305,10 @@ public final class FrameGenSheet {
             if (actions != null) actions.onPickDll();
         });
         PUi.add(dllCard, pickBtn, 12);
+        if (st.dllPicked) PUi.add(dllCard, PUi.button(c, "Remove the picked file", PUi.Kind.TONAL, v -> {
+            if (dismissSheet != null) dismissSheet.run();
+            if (actions != null) actions.onForgetDll();
+        }), 8);
         PUi.add(dllCard, PUi.small(c, "Ported from Eden (GPL-3.0-or-later). Lossless.dll is yours and is never part of the app."), 10);
         body.group(dllCard);
 
