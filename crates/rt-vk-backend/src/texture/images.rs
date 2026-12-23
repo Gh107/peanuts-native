@@ -11,8 +11,10 @@ use super::{Tex, tex};
 use crate::diag::cfmt::{Hex, Ptr};
 use rt_config::PnLiveControls;
 use rt_ir::objects::{PnNvnTexDesc, PnNvnTexture};
-use rt_memory::imgfam::{PnMemIfCensus, pn_mem_if_census_len, pn_mem_if_family, pn_mem_if_shape};
-use rt_memory::zshare::{pn_mem_zshare_candidate, pn_mem_zshare_max};
+use rt_memory::imgfam::{
+    PN_MEM_IF_KEY_MAX, PnMemIfCensus, pn_mem_if_census_len, pn_mem_if_family, pn_mem_if_shape,
+};
+use rt_memory::zshare::{PN_MEM_ZSHARE_KEY_MAX, pn_mem_zshare_candidate, pn_mem_zshare_max};
 use rt_texture::astc_state::{
     PN_TEX_ASTC_SKIP_BL, PN_TEX_ASTC_SKIP_INIT, bl_has, note_ok, note_skip, summary_due,
 };
@@ -91,7 +93,8 @@ pub struct PnVkbImageHost {
     pub pools_gone: unsafe extern "C" fn() -> u64,
     /// Whether a movie is decoded into these bytes, and the bytes from one row to the next, 0 = not known.
     pub video: unsafe extern "C" fn(mem: *const c_void, len: u64, stride: *mut u32) -> c_int,
-    /// Whether these bytes of guest memory lie in one `VkBuffer`; and `at`'s offset in it.
+    /// Whether these bytes of guest memory lie in one `VkBuffer`; that buffer, `at`'s offset in it and its
+    /// device address, each unless null.
     pub placed: unsafe extern "C" fn(
         at: u64,
         len: u64,
@@ -1117,6 +1120,7 @@ impl Tex {
             views: [u32; PN_TEX_LISTED as usize],
             needs: [u64; 2],
         }
+        const { assert!(size_of::<Key>() <= PN_MEM_ZSHARE_KEY_MAX) };
         let key = Key {
             info: [
                 plan.flags,
@@ -1192,6 +1196,7 @@ impl Tex {
             info: [u32; 6],
             views: [u32; PN_TEX_LISTED as usize],
         }
+        const { assert!(size_of::<Key>() <= PN_MEM_IF_KEY_MAX) };
         let mut whole = needs.size;
         if largest != (im.w, im.h)
             && let Ok(probe) = self.create_image(im, plan, [largest.0, largest.1], true)

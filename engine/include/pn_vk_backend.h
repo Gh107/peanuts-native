@@ -1835,7 +1835,8 @@ typedef struct PnVkbImageHost {
      */
     int (*video)(const void *mem, uint64_t len, uint32_t *stride);
     /**
-     * Whether these bytes of guest memory lie in one `VkBuffer`; and `at`'s offset in it.
+     * Whether these bytes of guest memory lie in one `VkBuffer`; that buffer, `at`'s offset in it and its
+     * device address, each unless null.
      */
     int (*placed)(uint64_t at, uint64_t len, uint64_t *buffer, uint64_t *offset, uint64_t *address);
     /**
