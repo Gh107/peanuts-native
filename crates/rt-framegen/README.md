@@ -7,7 +7,7 @@ Frame generation's decisions: whether the device is ready for it, the plan of it
 | Layer | `runtime` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_framegen.h` (cbindgen) |
-| Takes the place of | decisions the C side of frame generation made itself; `engine/gfx/vk_android/vka_framegen.c` and `engine/gfx/vk_android/lsfg/lsfg_dll.c` ask it |
+| Takes the place of | decisions the C side of frame generation made itself; `engine/gfx/vk_android/vka_framegen.c` asks it, and `rt-vk-backend` for the DLL (the former `lsfg_dll.c`) |
 | More | [frame-generation.md](../../peanuts-docs/development/core/frame-generation.md) |
 
 ## Tests

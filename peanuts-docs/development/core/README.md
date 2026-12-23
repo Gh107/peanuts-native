@@ -33,7 +33,7 @@ Peanuts Native executes Nintendo Switch 1 titles natively on Android ARM64 handh
 +------------------------------------------------------------------------------+
 | 4. C Runtime Host, Vulkan Replay & Target GPUs (engine/)                     |
 |    - Thin C bridges: vka_rt_config.c, vka_hal.c, vka_shadow.c,               |
-|      vka_bcn_fallback.c, lsfg_dll.c, lsfg_chain.c, peanuts_services.c        |
+|      vka_bcn_fallback.c, lsfg_chain.c, peanuts_services.c                    |
 |    - GPUs: TurnipAdreno | QualcommStock | MaliPanVk | MaliStock |            |
 |            XclipseRadv | GenericFallback (Vulkan 1.2+)                       |
 +------------------------------------------------------------------------------+

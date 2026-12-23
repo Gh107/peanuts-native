@@ -5,13 +5,13 @@
 
 use super::Gpu;
 use super::vk::*;
-use rt_framegen::lsfg4::{Measured, Part};
+use rt_framegen::lsfg4::{MEASURED_FRAMES, Measured, Part};
 use std::ptr::null;
 
 /// The first, then one after each part and each generated frame.
 const PER_SLOT: u32 = 12;
 /// The line is a median over this many game frames, said after the first ones and then rarely.
-const FRAMES: usize = 64;
+const FRAMES: usize = MEASURED_FRAMES;
 const LINES_APART: usize = 32;
 
 #[derive(Default)]

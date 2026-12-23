@@ -15,16 +15,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// ---------- The DLL (lsfg_dll.c) ----------
-enum { LSFG_OK, LSFG_NOT_INSTALLED, LSFG_UNREADABLE, LSFG_NOT_PE, LSFG_MISSING_SHADERS, LSFG_TRANSLATION_FAILED };
-enum { LSFG_SH_MIPMAPS = 255, LSFG_SH_GENERATE = 256, LSFG_NATIVE_FP16_OFFSET = 49, LSFG_NMODULES = 25 };
+// ---------- The programs of the player's DLL (crates/rt-vk-backend/src/framegen/lsfg31.rs) ----------
+enum { LSFG_SH_MIPMAPS = 255, LSFG_SH_GENERATE = 256, LSFG_NMODULES = 25 };
 // The performance shader set (the only one Eden uses): alpha 290..293, beta 298..302, gamma 280, 282..285, delta 280, 286..289, 281, 294..297
 typedef struct { uint32_t id, nwords; uint32_t *words; } lsfg_module;
-typedef struct { int n; lsfg_module m[LSFG_NMODULES]; } lsfg_modules;
-int lsfg_dll_load(const char *path, lsfg_modules *out);   // LSFG_OK: out holds the 25 modules, bindings renumbered (lsfg_modules_free)
-void lsfg_modules_free(lsfg_modules *m);
-const lsfg_module *lsfg_module_get(const lsfg_modules *m, uint32_t id);
-const char *lsfg_status_name(int status);
+typedef struct { int n; lsfg_module m[LSFG_NMODULES]; } lsfg_modules;   // PnLsfgShaderArchive (pn_framegen.h)
+static inline const lsfg_module *lsfg_module_get(const lsfg_modules *m, uint32_t id) {
+    if (!m) return NULL;
+    for (int i = 0; i < m->n; i++) if (m->m[i].id == id) return &m->m[i];
+    return NULL;
+}
 
 // ---------- The chain (lsfg_chain.c), Vulkan; needs the replay's device (vka.h) ----------
 #ifdef VK_VERSION_1_0

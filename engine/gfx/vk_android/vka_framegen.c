@@ -100,7 +100,7 @@ static struct {
     const vka_fg_backend *be; int built; VkExtent2D ext; int flow;   // built: be is made for ext (and flow, when it uses one)
     vka_img *out[LSFG_MAX_GENERATIONS]; VkImageView out_view[LSFG_MAX_GENERATIONS];
     VkCommandPool pool; struct { VkCommandBuffer cb; VkFence fence; vka_img *held; int submitted; } fr[NFG]; unsigned fi;
-    PnFgPacer pacer;
+    PnFgPacer pacer; int refused;      // submissions that failed in a row
     double out_period, longer_since;   // the output period the window's frame rate is set for, and since when a longer one is wanted
 } F;
 
@@ -160,7 +160,7 @@ static const char *device_miss(void) {
 
 // ---------- LSFG 4, in Rust (crates/rt-vk-backend/src/framegen) ----------
 extern const vka_fg_backend vka_fg_lsfg4;
-static void lsfg4_device(void) {
+static void lsfg_device(void) {   // (and the DLL of both LSFGs, which it reads)
     PnLsfgReadinessInput has = device_has();
     const VkPhysicalDeviceLimits *l = &V.props.limits;
     VkQueueFamilyProperties qf[16]; uint32_t n = 16; vk.vkGetPhysicalDeviceQueueFamilyProperties(V.pd, &n, qf);
@@ -174,20 +174,14 @@ static void lsfg4_device(void) {
 }
 
 // ---------- LSFG, the backend that reads the player's Lossless.dll ----------
-static struct { lsfg_modules mods; lsfg_chain *chain; int loaded; } L;
+static struct { lsfg_modules mods; lsfg_chain *chain; } L;
 static int lsfg_load(char *why, int n) {
     const char *miss = device_miss();
     if (miss) { snprintf(why, (size_t)n, "the GPU lacks %s", miss); return 0; }
-    if (L.loaded) return 1;   // picked again in the same run (a switch back from ZeroFG in game): the DLL's modules are still here
-    const char *path = pn_env_get("DM_LSFG_DLL");
-    if (!path || !*path) { snprintf(why, (size_t)n, "%s", "no Lossless.dll (the launcher looks in Documents/Emulation/bios, Switch2 and the app's files; or pick it in the launcher)"); return 0; }
-    uint64_t t0 = now_ns();
-    int r = lsfg_dll_load(path, &L.mods);
-    if (r) { snprintf(why, (size_t)n, "%s: %s", path, lsfg_status_name(r)); return 0; }
-    VLOG("frame generation: %d shaders from %s (%.1f ms)", L.mods.n, path, (now_ns() - t0) / 1e6);
-    L.loaded = 1;
-    return 1;
+    return L.mods.n || pn_vkb_lsfg31_load(why, n);   // picked again in the same run (a switch back from ZeroFG in game): the DLL's modules are still here
 }
+_Static_assert(sizeof(lsfg_modules) == sizeof(PnLsfgShaderArchive) && offsetof(lsfg_modules, m) == offsetof(PnLsfgShaderArchive, modules), "the modules as Rust writes them");
+static int lsfg_ready(char *why, int n) { return L.mods.n ? 1 : pn_vkb_lsfg31_ready((PnLsfgShaderArchive *)&L.mods, why, n); }
 static int lsfg_build(VkExtent2D e, int flow, vka_img *const outs[LSFG_MAX_GENERATIONS], VkImageView views[LSFG_MAX_GENERATIONS]) {
     VkImage imgs[LSFG_MAX_GENERATIONS];
     for (int i = 0; i < LSFG_MAX_GENERATIONS; i++) imgs[i] = outs[i]->img;
@@ -207,7 +201,7 @@ static size_t lsfg_record(VkCommandBuffer cb, unsigned slot, uint64_t count, int
 }
 static void lsfg_free(void) { lsfg_chain_free(L.chain); L.chain = NULL; }
 static int lsfg_debug(lsfg_dbg_img *out, int max) { return lsfg_chain_debug_images(L.chain, out, max); }
-static const vka_fg_backend LSFG = {"lsfg", NFG, 1, lsfg_load, NULL, lsfg_build, NULL, lsfg_input, lsfg_record, lsfg_free, lsfg_debug};
+static const vka_fg_backend LSFG = {"lsfg", NFG, 1, lsfg_load, lsfg_ready, lsfg_build, NULL, lsfg_input, lsfg_record, lsfg_free, lsfg_debug};
 
 // The backend, picked once when frame generation first runs (DM_FG_BACKEND, vka_fg_backend.h); one log line says which and why
 #ifdef NX_ZEROFG
@@ -226,7 +220,7 @@ static int load(void) {
     F.ask = ask;
     for (int b = 0; b < VKA_FG_NBACKENDS; b++) built[b] = BACKENDS[b] != NULL;
     if (ask == VKA_FG_ASK_UNKNOWN) VRED("frame generation: DM_FG_BACKEND=%s is not lsfg4, lsfg, zerofg or auto: auto", e);
-    if (ask == VKA_FG_ASK_LSFG4) lsfg4_device();
+    if (ask != VKA_FG_ASK_ZEROFG) lsfg_device();
     int n = pn_fg_backend_order(ask, built, order);
     if (!n) { unavailable("DM_FG_BACKEND=%s: not in this build", e); return 0; }
     char why[VKA_FG_NBACKENDS][200];
@@ -380,7 +374,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (vka_hung()) return 0;
     int raw_flow = atomic_load(&g_flow);
     int flow = raw_flow > 0 ? raw_flow : (int)vka_hal_live_lsfg_flow_pct();
-    if (raw_flow <= 0 && F.be == &vka_fg_lsfg4) flow = (int)pn_vkb_fg_auto_flow(F.pacer.smoothed_interval);   // by the time it takes
+    if (raw_flow <= 0 && F.be == &vka_fg_lsfg4) flow = (int)pn_vkb_fg_auto_flow(pn_fg_pacer_own_interval(&F.pacer), F.pacer.smoothed_interval);   // by the time it takes
     if (flow < 25) flow = 25;
     if (flow > 100) flow = 100;
     int on = atomic_load(&g_on) > 0, mult = atomic_load(&g_mult), target = atomic_load(&g_target);
@@ -400,7 +394,8 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (!load()) { vka_fps_fg(-1, 1); return 0; }
     char why[200];
     int ready = F.be->ready ? F.be->ready(why, (int)sizeof why) : 1;
-    if (ready < 0) { teardown(); unavailable("%s", why); vka_fps_fg(-1, 1); return 0; }
+    if (ready < 0 && BACKENDS[VKA_FG_ZEROFG] && pn_fg_backend_gives_way(F.ask)) { VLOG("frame generation: ZeroFG instead (auto: %s)", why); atomic_store(&g_live_ask, VKA_FG_ASK_ZEROFG); return 0; }
+    if (ready < 0) { unavailable("%s", why); vka_fps_fg(-1, 1); return 0; }
     if (!ready) { reason("%s", why); atomic_store(&g_state, 3); vka_fps_fg(2, 1); return 0; }
     if (vka_hal_live_lsfg_paused()) {
         F.pacer.warm_streak = 0; F.pacer.prev_ng = 0;
@@ -518,11 +513,13 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     F.fr[k].held = im;   // the window texture stays alive until this submission is done
     if (r == VK_ERROR_DEVICE_LOST) { vka_device_lost("a frame generation submission"); return 0; }
     if (r) {
-        static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("frame generation submission %d", r);
+        VRED("frame generation submission %d", r);
         // No work will signal the reset fence, fill this input or give the backend's images their first layout: all of it is made again at the next game frame
         teardown();
+        if (++F.refused >= 3) { F.refused = 0; unavailable("%s", "the driver refused the work of generated frames three times in a row"); vka_fps_fg(-1, 1); }
         return 0;
     }
+    F.refused = 0;
     { static int last, left; int d = FG_LIVE_I32(lsfg_dump, 0);   // (see fg_dump)
       if (d != last) { last = d; left = d > 0 ? d : 0; }
       if (left > 0 && ng) { left--; fg_dump(k, count, ng); } }

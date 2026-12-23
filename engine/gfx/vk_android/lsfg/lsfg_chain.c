@@ -228,7 +228,7 @@ static VkDeviceSize ubo_get(lsfg_chain *c, float flow_scale, float ts, int fi, i
     return u->off;
 }
 
-// A pass: the compute pipeline of shader id with its set layout, one descriptor per binding in the order of types (the bindings lsfg_dll.c renumbered)
+// A pass: the compute pipeline of shader id with its set layout, one descriptor per binding in the order of types (the bindings rt-framegen gave them)
 typedef struct { int n; VkDescriptorType t; } lbind;
 static void pass_new(lsfg_chain *c, lpass *p, const lsfg_modules *mods, uint32_t id, const lbind *b, int nb) {
     if (c->bad) return;

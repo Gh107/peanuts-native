@@ -64,6 +64,12 @@ pub fn backend_order(ask: i32, built: &[bool; PN_FG_NBACKENDS]) -> ([i32; PN_FG_
     (order, n)
 }
 
+/// Whether a backend that fails after it was picked gives way to the next one: only where the player named none.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_fg_backend_gives_way(ask: i32) -> bool {
+    ask == PN_FG_ASK_AUTO || ask == PN_FG_ASK_UNKNOWN
+}
+
 /// Returns the canonical name for a backend id (`"lsfg"`, `"zerofg"`, `"lsfg4"`, or `"none"`).
 pub const fn backend_name(backend: i32) -> &'static str {
     match backend {

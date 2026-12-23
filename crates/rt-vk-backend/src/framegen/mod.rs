@@ -6,6 +6,8 @@
 
 mod chain;
 mod kernels;
+mod load;
+mod lsfg31;
 #[cfg(test)]
 mod tests;
 mod times;
@@ -15,6 +17,8 @@ mod vk;
 use crate::texture::{PnVkbTexHost, replay};
 use chain::{Chain, MAX_GENERATED};
 use kernels::{Kernels, translated};
+use load::{Loading, say, start};
+pub use lsfg31::*;
 use rt_framegen::lsfg4::{AutoFlow, flow_for};
 use rt_framegen::{PN_LSFG4_PROGRAMS, PnPeStatus, read_dll_file, read_lsfg4};
 use rt_texture::image::PnTexImg;
@@ -177,16 +181,8 @@ impl Gpu {
 /// The device and the pipelines, kept for good as the device is.
 type Loaded = &'static (Gpu, Kernels);
 
-/// What there is of LSFG 4. Once ready it stays: switching back to it in a game reads and compiles nothing again.
-enum Loading {
-    Not,
-    /// A thread reads the DLL and makes the pipelines.
-    Running,
-    Failed(String),
-    Ready(Loaded),
-}
-
-static LOADING: Mutex<Loading> = Mutex::new(Loading::Not);
+/// LSFG 4. Once ready it stays: switching back to it in a game reads and compiles nothing again.
+static LOADING: Mutex<Loading<Loaded>> = Mutex::new(Loading::Not);
 /// The pipelines made so far.
 static MADE: AtomicUsize = AtomicUsize::new(0);
 
@@ -214,6 +210,17 @@ struct Device {
 // SAFETY: numbers, a function of the C ABI, and a copy of the path (`own.dll` is not read any more).
 unsafe impl Send for Device {}
 
+impl Device {
+    /// The path of the player's DLL, None when there is none.
+    fn dll() -> Option<String> {
+        let path = lock(&DEVICE).as_ref()?.dll.clone()?;
+        Some(path.to_string_lossy().into_owned()).filter(|p| !p.is_empty())
+    }
+}
+
+const NO_DLL: &str = "no Lossless.dll (the launcher looks in Documents/Emulation/bios, Switch2 and the app's files; or \
+                      pick it in the launcher)";
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -222,11 +229,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// the driver seconds, and the present waits for nobody. What it has made by the time it fails it gives back.
 fn open() -> Result<Loaded, String> {
     let known = lock(&DEVICE).clone();
-    let (Some(Device { own, dll }), Some((host, dev))) = (known, replay()) else {
+    let (Some(Device { own, .. }), Some((host, dev))) = (known, replay()) else {
         return Err("the device is not set up yet".into());
     };
     // SAFETY: the callback names the calling thread.
-    unsafe { (host.background)(c"fg-lsfg4".as_ptr()) }
+    unsafe { (host.background)(c"fg-load".as_ptr()) }
     let get = own.get_proc.ok_or("no vkGetDeviceProcAddr")?;
     // SAFETY: the replay's table and Vulkan's own function, both of this device.
     let vk =
@@ -250,13 +257,10 @@ fn open() -> Result<Loaded, String> {
             ));
         }
     }
-    let dll = dll.filter(|p| !p.is_empty()).ok_or(
-        "no Lossless.dll (the launcher looks in Documents/Emulation/bios, Switch2 and the app's files; or pick it there)",
-    )?;
-    let path = dll.to_string_lossy();
+    let path = Device::dll().ok_or(NO_DLL)?;
     let start = std::time::Instant::now();
     let bad = |s: PnPeStatus| format!("{path}: {}", s.text());
-    let data = read_dll_file(std::path::Path::new(&*path)).map_err(bad)?;
+    let data = read_dll_file(std::path::Path::new(&path)).map_err(bad)?;
     let programs = translated(&own, &read_lsfg4(&data).map_err(bad)?)?;
     let mut gpu = Gpu {
         host,
@@ -290,34 +294,7 @@ fn open() -> Result<Loaded, String> {
     }
 }
 
-/// The loading thread.
-fn run_open() {
-    let done = std::panic::catch_unwind(open)
-        .unwrap_or_else(|_| Err("LSFG 4 could not be loaded: an error of this app".into()));
-    *lock(&LOADING) = match done {
-        Ok(loaded) => Loading::Ready(loaded),
-        Err(why) => Loading::Failed(why),
-    };
-}
-
-/// `text` into the caller's `size` bytes, ended by a zero.
-///
-/// # Safety
-///
-/// `to` is null or has `size` writable bytes.
-unsafe fn say(to: *mut c_char, size: c_int, text: &str) {
-    if to.is_null() || size <= 0 {
-        return;
-    }
-    let n = text.len().min(size as usize - 1);
-    // SAFETY: as documented.
-    unsafe {
-        to.copy_from_nonoverlapping(text.as_ptr().cast(), n);
-        *to.add(n) = 0;
-    }
-}
-
-/// Hands over the device and the path of the DLL before LSFG 4 is chosen. Both are copied.
+/// Hands over the device and the path of the DLL before one of the LSFGs is loaded. Both are copied.
 ///
 /// # Safety
 ///
@@ -333,22 +310,14 @@ pub unsafe extern "C" fn pn_vkb_fg_device(device: *const PnVkbFgDevice) {
 
 /// Starts to load LSFG 4 where that is not done or running; [`ready`] says what became of it.
 unsafe extern "C" fn load(why: *mut c_char, size: c_int) -> c_int {
-    let mut loading = lock(&LOADING);
-    if matches!(*loading, Loading::Running | Loading::Ready(..)) {
-        return 1;
+    if !matches!(*lock(&LOADING), Loading::Running) {
+        MADE.store(0, Ordering::Relaxed);
     }
-    MADE.store(0, Ordering::Relaxed);
-    match std::thread::Builder::new()
-        .name("fg-lsfg4".into())
-        .spawn(run_open)
-    {
-        Ok(_) => {
-            *loading = Loading::Running;
-            1
-        }
+    match start(&LOADING, open) {
+        Ok(()) => 1,
         Err(e) => {
             // SAFETY: the caller's text and its size.
-            unsafe { say(why, size, &format!("no thread to load LSFG 4: {e}")) }
+            unsafe { say(why, size, &e) }
             0
         }
     }
@@ -410,23 +379,25 @@ unsafe extern "C" fn build(
 }
 
 /// The motion's resolution in percent when the player leaves it open: the highest whose measured time fits a third of the
-/// time between two game frames, `frame_s` (0: not known yet). Asked once per game frame.
+/// game's own frame and does not slow the game down. Seconds between two game frames without generated ones and with them
+/// (0: not known yet). Asked once per game frame.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_fg_auto_flow(frame_s: f64) -> u32 {
+pub extern "C" fn pn_vkb_fg_auto_flow(own_s: f64, now_s: f64) -> u32 {
     let mut own = lock(&LSFG4);
     let measured = own.chain.as_mut().and_then(Chain::measured);
     let (auto, _) = own.auto.get_or_insert_default();
-    let (Some(m), true) = (measured, frame_s > 0.0) else {
+    let (Some(m), true) = (measured, own_s > 0.0 && now_s > 0.0) else {
         return auto.percent();
     };
-    let changed = auto.measured(m, frame_s * 1e3);
+    let changed = auto.measured(m, own_s * 1e3, now_s * 1e3);
     let flow = auto.percent();
-    if changed && let Some((gpu, _)) = &own.loaded {
+    if changed && let Some((gpu, _)) = own.loaded {
         gpu.log(format!(
             "frame generation: motion estimation now at {flow} % ({:.1} ms of the GPU's time so far, {:.1} ms between \
-             two game frames)",
+             two game frames, {:.1} ms without generated ones)",
             m.pair_ms + m.each_ms * m.generated,
-            frame_s * 1e3
+            now_s * 1e3,
+            own_s * 1e3
         ));
     }
     flow

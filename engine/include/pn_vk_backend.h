@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "pn_engine_config.h"
+#include "pn_framegen.h"
 #include "pn_gpu_hal.h"
 #include "pn_memory.h"
 #include "pn_pso.h"
@@ -3161,7 +3162,7 @@ bool pn_vkb_rc_done(uint64_t sub,
 bool pn_vkb_rc_find(uint64_t addr, struct PnVkbRcEntry *out);
 
 /**
- * Hands over the device and the path of the DLL before LSFG 4 is chosen. Both are copied.
+ * Hands over the device and the path of the DLL before one of the LSFGs is loaded. Both are copied.
  *
  * # Safety
  *
@@ -3171,9 +3172,30 @@ void pn_vkb_fg_device(const struct PnVkbFgDevice *device);
 
 /**
  * The motion's resolution in percent when the player leaves it open: the highest whose measured time fits a third of the
- * time between two game frames, `frame_s` (0: not known yet). Asked once per game frame.
+ * game's own frame and does not slow the game down. Seconds between two game frames without generated ones and with them
+ * (0: not known yet). Asked once per game frame.
  */
-uint32_t pn_vkb_fg_auto_flow(double frame_s);
+uint32_t pn_vkb_fg_auto_flow(double own_s,
+                             double now_s);
+
+/**
+ * Starts to load LSFG 3.1 from the DLL [`super::pn_vkb_fg_device`] named. 0: there is none, `why` says so.
+ *
+ * # Safety
+ *
+ * `why` is null or has `size` writable bytes.
+ */
+int pn_vkb_lsfg31_load(char *why,
+                       int size);
+
+/**
+ * 1: the programs are in `out`, for good. 0: not yet, -1: there are none; `why` says it.
+ *
+ * # Safety
+ *
+ * `out` is writable; `why` is null or has `size` writable bytes.
+ */
+int pn_vkb_lsfg31_ready(PnLsfgShaderArchive *out, char *why, int size);
 
 /**
  * Takes the index buffer of an indexed draw, which the replay found at `at` of `buf`, `run` bytes of it (0 = not placed);

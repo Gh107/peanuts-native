@@ -421,6 +421,25 @@ fn closed_loop_pacer_warmups_caps_and_backpressure() {
 }
 
 #[test]
+fn the_games_own_interval_leaves_out_what_generated_frames_cost() {
+    use rt_framegen::pn_fg_pacer_own_interval;
+    let own = |now: f32, unloaded: f32| {
+        let p = PnFgPacer {
+            smoothed_interval: now,
+            unloaded_base_rate: unloaded,
+            ..PnFgPacer::default()
+        };
+        unsafe { pn_fg_pacer_own_interval(&p) }
+    };
+    assert_eq!(unsafe { pn_fg_pacer_own_interval(core::ptr::null()) }, 0.0);
+    assert_eq!(own(0.0, 0.0), 0.0);
+    assert_eq!(own(0.04, 0.0), f64::from(0.04f32));
+    assert!((own(0.04, 30.0) - 1.0 / 30.0).abs() < 1e-6);
+    // a lighter scene since
+    assert!((own(0.02, 30.0) - 0.02).abs() < 1e-6);
+}
+
+#[test]
 fn lossless_pe_parses_pe32_and_pe32_plus_and_rejects_malformed_inputs() {
     let required_res_ids: Vec<u32> = required_shader_ids()
         .iter()

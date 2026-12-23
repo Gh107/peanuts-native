@@ -136,7 +136,7 @@ fn settles(times: [f64; 4], each_ms: f64, generated: f64, frame_ms: f64) -> u32 
             each_ms,
             generated,
         };
-        auto.measured(m, frame_ms);
+        auto.measured(m, frame_ms, frame_ms);
     }
     let last = auto.percent();
     // and it does stay
@@ -145,7 +145,7 @@ fn settles(times: [f64; 4], each_ms: f64, generated: f64, frame_ms: f64) -> u32 
         each_ms,
         generated,
     };
-    assert!(!auto.measured(m, frame_ms));
+    assert!(!auto.measured(m, frame_ms, frame_ms));
     last
 }
 
@@ -166,4 +166,34 @@ fn the_motion_takes_what_fits_a_third_of_a_frame() {
     assert_eq!(flow_for([640, 360], 25), 36);
     assert!(Plan::new([640, 360], flow_for([640, 360], 25)).is_some());
     assert_eq!(flow_for([100, 60], 25), 100);
+}
+
+#[test]
+fn a_step_that_was_too_much_is_tried_again_later_and_later() {
+    let at = |pair_ms| Measured {
+        pair_ms,
+        each_ms: 0.25,
+        generated: 1.0,
+    };
+    let frame = 1000.0 / 30.0; // 64 of them take 2.1 s
+    let mut auto = AutoFlow::default();
+    let mut tries = Vec::new();
+    for n in 0..300 {
+        // 75 % looks cheap from below and is not
+        let m = at(if auto.percent() == 50 { 4.0 } else { 20.0 });
+        if auto.measured(m, frame, frame) && auto.percent() == 75 {
+            tries.push(n);
+        }
+    }
+    let waits: Vec<i32> = tries.windows(2).map(|w| (w[1] - w[0]) * 64 / 30).collect();
+    assert_eq!(tries[0], 0);
+    for (wait, seconds) in waits.iter().zip([30, 60, 120, 240, 240]) {
+        assert!((seconds..seconds + 7).contains(wait), "{waits:?}");
+    }
+
+    // a game that fills the GPU: cheap or not, it is slower with it
+    let mut auto = AutoFlow::default();
+    assert!(auto.measured(at(4.0), frame, frame * 1.25));
+    assert_eq!(auto.percent(), 25);
+    assert!(!auto.measured(at(2.0), frame, frame * 1.2));
 }

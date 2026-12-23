@@ -135,12 +135,10 @@ class ConformanceApkTests(unittest.TestCase):
         for sym in ("pn_fg_validate_lossless_dll", "pn_fg_load_lossless_dll", "pn_fg_free_lossless_modules"):
             self.assertIn(sym, hdr)
 
-        lsfg_dll = (ROOT / "engine" / "gfx" / "vk_android" / "lsfg" / "lsfg_dll.c").read_text(encoding="utf-8")
-        self.assertIn("PN_HAS_RT_FRAMEGEN", lsfg_dll)
-        self.assertIn("pn_fg_load_lossless_dll", lsfg_dll)
-        self.assertIn("pn_fg_validate_lossless_dll", lsfg_dll)
-        self.assertIn("pn_fg_free_lossless_modules", lsfg_dll)
-        self.assertIn("GPL-3.0-or-later", lsfg_dll)
+        self.assertFalse((ROOT / "engine" / "gfx" / "vk_android" / "lsfg" / "lsfg_dll.c").exists(), "one reader of the DLL, in Rust")
+        framegen = (ROOT / "engine" / "gfx" / "vk_android" / "vka_framegen.c").read_text(encoding="utf-8")
+        self.assertIn("pn_vkb_lsfg31_load(why, n)", framegen)
+        self.assertIn("pn_vkb_lsfg31_ready(", framegen)
 
         lsfg_chain = (ROOT / "engine" / "gfx" / "vk_android" / "lsfg" / "lsfg_chain.c").read_text(encoding="utf-8")
         self.assertIn("VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL", lsfg_chain)
@@ -624,8 +622,6 @@ public class ConformanceDriver {
             common = ["-fsyntax-only", "-std=gnu11", "-Wall", "-Wno-unused-function", "-Wno-format", "-D_GNU_SOURCE", "-DNX_COOP_VENDOR=1"]
 
             checks = [
-                (["-DNX_LSFG", "-DPN_HAS_RT_FRAMEGEN=1", "-DPN_HAS_RT_GPU_HAL=1"], ROOT / "engine/gfx/vk_android/lsfg/lsfg_dll.c"),
-                (["-DNX_LSFG", "-DPN_HAS_RT_FRAMEGEN=0", "-DPN_HAS_RT_GPU_HAL=0"], ROOT / "engine/gfx/vk_android/lsfg/lsfg_dll.c"),
                 (["-DNX_LSFG", "-DPN_HAS_RT_FRAMEGEN=1", "-DPN_HAS_RT_GPU_HAL=1"], ROOT / "engine/gfx/vk_android/lsfg/lsfg_chain.c"),
                 (["-DNX_LSFG", "-DPN_HAS_RT_FRAMEGEN=1", "-DPN_HAS_RT_GPU_HAL=1"], ROOT / "engine/gfx/vk_android/vka_framegen.c"),
                 (["-DPN_HAS_RT_GPU_HAL=1"], ROOT / "engine/gfx/vk_android/vka_hal.c"),

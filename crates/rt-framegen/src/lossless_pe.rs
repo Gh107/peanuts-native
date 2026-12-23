@@ -1,7 +1,7 @@
 // Peanuts Native — Lossless Scaling PE & SPIR-V Extractor
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Ported from engine/gfx/vk_android/lsfg/lsfg_dll.c (Eden / lsfg-vk).
+// Ported from the former engine/gfx/vk_android/lsfg/lsfg_dll.c (Eden / lsfg-vk).
 
 use crate::dll::{inspect_dll, lsfg31, lsfg31_misfit, resource, Lsfg31};
 use crate::dxbc;
@@ -452,26 +452,25 @@ fn read_dll_path(path: *const c_char) -> Result<Vec<u8>, PnPeStatus> {
     read_dll_file(p)
 }
 
+/// The programs as C has them; [`pn_fg_free_shader_archive`] gives them back.
+pub fn archive_shaders(modules: Vec<(u32, Vec<u32>)>) -> PnLsfgShaderArchive {
+    let mut archive = PnLsfgShaderArchive::default();
+    for (slot, (id, words)) in archive.modules.iter_mut().zip(modules) {
+        let nwords = words.len() as u32;
+        let words = Box::into_raw(words.into_boxed_slice()).cast();
+        *slot = PnLsfgShaderModule { id, nwords, words };
+        archive.count += 1;
+    }
+    archive
+}
+
 unsafe fn extract_into_archive(slice: &[u8], out_archive: *mut PnLsfgShaderArchive) -> PnPeStatus {
     let modules = match extract_pe_shaders(slice) {
         Ok(m) => m,
         Err(st) => return st,
     };
-    let mut archive = PnLsfgShaderArchive::default();
-    for (idx, (id, words)) in modules.into_iter().enumerate() {
-        let nwords = words.len() as u32;
-        let mut boxed = words.into_boxed_slice();
-        let ptr = boxed.as_mut_ptr();
-        core::mem::forget(boxed);
-        archive.modules[idx] = PnLsfgShaderModule {
-            id,
-            nwords,
-            words: ptr,
-        };
-        archive.count = (idx + 1) as u32;
-    }
     // SAFETY: Caller guarantees `out_archive` is writable and aligned.
-    unsafe { *out_archive = archive };
+    unsafe { *out_archive = archive_shaders(modules) };
     PnPeStatus::Ok
 }
 

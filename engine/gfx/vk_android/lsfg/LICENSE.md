@@ -14,7 +14,7 @@ this repository or of any APK.
 
 | File | From Eden |
 |---|---|
-| `lsfg_dll.c` | `frame_gen/lossless_dll.cpp`, `frame_gen/lsfg_translate.cpp` (no translated-module cache) |
+| `crates/rt-framegen/src/lossless_pe.rs` (via the former `lsfg_dll.c`) | `frame_gen/lossless_dll.cpp`, `frame_gen/lsfg_translate.cpp` (no translated-module cache) |
 | `crates/rt-framegen/src/pacer.rs` (via the former `lsfg_pacer.c`) | `present/frame_gen_pacer.cpp` |
 | `lsfg_chain.c` | `present/lsfg_common.cpp`, `lsfg_chain.cpp`, `lsfg_mipmaps.cpp`, `lsfg_alpha.cpp`, `lsfg_beta.cpp`, `lsfg_gamma.cpp`, `lsfg_delta.cpp`, `lsfg_generate.cpp` |
 | `lsfg.h` | the headers of those |
