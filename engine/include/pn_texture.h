@@ -228,35 +228,6 @@ typedef uint8_t PnBcnTargetFormat;
 #endif // __cplusplus
 
 /**
- * How a GPU-owned ASTC-transcoded image preserves its contents when demoted.
- */
-enum PnAstcDemotePreserve
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : uint32_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-    /**
-     * Cannot preserve with blit or compute decode; clear destination to zero.
-     */
-    PnAstcDemotePreserve_ClearZero = 0,
-    /**
-     * Preserve via `vkCmdBlitImage` from the old ASTC image into the demoted image.
-     */
-    PnAstcDemotePreserve_BlitImage = 1,
-    /**
-     * Preserve via compute decode fallback when explicitly enabled and supported.
-     */
-    PnAstcDemotePreserve_ComputeDecode = 2,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum PnAstcDemotePreserve PnAstcDemotePreserve;
-#else
-typedef uint32_t PnAstcDemotePreserve;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
-
-/**
  * Skip reason returned by [`plan_b2t_mirror`].
  */
 typedef enum PnB2tSkipReason {
@@ -473,21 +444,6 @@ typedef struct PnTiledLevel {
      */
     uint32_t band_min;
 } PnTiledLevel;
-
-/**
- * Inputs describing a demoting ASTC image and its replacement image.
- */
-typedef struct PnAstcDemotePlanIn {
-    bool gpu_owned;
-    bool old_inited;
-    bool has_cb;
-    uint32_t src_feats;
-    uint32_t dst_feats;
-    uint32_t src_usage;
-    uint32_t dst_usage;
-    uint8_t dst_kind;
-    bool compute_fallback_ok;
-} PnAstcDemotePlanIn;
 
 /**
  * Callback asking whether guest page `k` starting at `pa0` was written since the image's stamp.
@@ -1747,14 +1703,6 @@ void pn_tex_astc_bl_reset(void);
 size_t pn_tex_astc_summary_fmt(char *out, size_t cap);
 
 /**
- * Plans how a demoted GPU-owned ASTC image preserves its previous content.
- *
- * # Safety
- * `inp` is null or a valid, aligned pointer for the duration of the call.
- */
-PnAstcDemotePreserve pn_tex_astc_demote_plan(const struct PnAstcDemotePlanIn *inp);
-
-/**
  * Whether an image of `VkFormat` `a` may take views in `b`: two uncompressed colour formats of one texel size.
  */
 bool pn_tex_view_pair_ok(int32_t a,
@@ -2318,6 +2266,14 @@ int32_t pn_tex_linear_wb_split(uint64_t mem,
  * `input` must be null or valid; `out_la0` and `out_nz` are null or valid writable pointers.
  */
 bool pn_tex_mirror_mip_ok(const struct PnMirrorMipIn *input, uint32_t *out_la0, uint32_t *out_nz);
+
+/**
+ * [`PnTexImg::take_over`]: the bytes `im` counted before.
+ *
+ * # Safety
+ * `im` and `n` must point to two images, and only the caller use them meanwhile.
+ */
+uint64_t pn_tex_image_swap(struct vka_img *im, struct vka_img *n);
 
 /**
  * An NVN format's bytes per block, 0 for an unknown one. `width` and `height`, which may be null, take a block's texels.

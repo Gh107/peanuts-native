@@ -111,38 +111,12 @@ int rs_set_locked(vka_img *im, VkCommandBuffer cb, int up, int why, int self) {
               if (up) im->rs_no = 1;
               return 0; }
     vka_img_barrier(cb, n->img, n->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-    const char *content = "cleared (nothing drawn into it yet)";
-    int color = im->f.kind == 0, blit = im->gpu_owned && rs_blit_ok(im->f.vk);
-    if (blit) {   // what the GPU drew, at the new size
-        VkImageSubresourceLayers sr = {im->aspect, 0, 0, 1};
-        VkImageBlit b = {sr, {{0, 0, 0}, {(int32_t)im->w, (int32_t)im->h, 1}}, sr, {{0, 0, 0}, {(int32_t)n->w, (int32_t)n->h, 1}}};
-        int lin = color && (feats(im->f.vk) & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
-        vk.vkCmdBlitImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, n->img, VK_IMAGE_LAYOUT_GENERAL, 1, &b, lin ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
-        content = lin ? "content blitted (linear)" : "content blitted (nearest)";
-    } else {
-        VkImageSubresourceRange rg = {n->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
-        if (n->f.kind >= 3) { VkClearDepthStencilValue z = {0, 0}; vk.vkCmdClearDepthStencilImage(cb, n->img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rg); }
-        else { VkClearColorValue z = {{0}}; vk.vkCmdClearColorImage(cb, n->img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rg); }
-        if (im->gpu_owned) { content = "CONTENT DROPPED (the format has no blit): cleared";
-            VRED_ONCE("res scale: texture serial %llu %ux%u VkFormat %d changes scale without its content: the device has no blit for the format, the image starts cleared (first case; the game draws it again or a frame shows the gap)",
-                      (unsigned long long)im->serial, im->d.width, im->d.height, im->f.vk); }
-    }
+    const char *content = pn_vkb_tex_image_rescale(im, n, cb);
     vka_barrier(cb);
-    n->inited = 1;
-    // From here n is no image of the cache but the old VkImage's holder until the GPU is done with it: in no table, reached only through im->zold or the callback
-    // below. Its count is set where no stray release can bring it to zero and destroy it a second time (the first device run aborted in a second img_destroy; the
-    // one way found by reading: a region write's reference to an evicted image, whose memory this holder had taken; vka_tex.c rw_pend)
-    n->refs = INT32_MAX / 2;
-    VkImage oi = im->img; vka_imem om = im->m; void *ov = im->views; uint64_t ob = im->bytes; uint32_t ow = im->w, oh = im->h;
-    im->img = n->img; im->m = n->m; im->views = NULL; MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)n, pn_tex_retire_fence(vka_retire_fence(), vka_fence_last()))); im->usage = n->usage; im->cflags = n->cflags; im->nvf = n->nvf; memcpy(im->vf, n->vf, sizeof im->vf); im->bytes = n->bytes; im->fl = n->fl;
-    im->w = n->w; im->h = n->h; im->pool_fit = n->pool_fit; im->rsc = (uint8_t)(up != 0);
-    n->img = oi; n->m = om; n->views = ov; n->bytes = 0; n->w = ow; n->h = oh; g_img_bytes -= ob;
-    if (om.z) vka_imem_zowned();   // (it left the zeroed memory it shared: the new image has its own)
-    if (im->holds) { n->zold = im->zold; im->zold = n; }   // (a holder may have recorded commands that read the old image, or read im->img unlocked on the recording thread: it stays until they let go)
-    else vka_after(pn_tex_retire_fence(vka_retire_fence(), vka_fence_last()), img_destroy, n);   // (after the submission being recorded, which holds the blit that reads it)
+    uint32_t ow = im->w, oh = im->h;
+    if (im->m.z) vka_imem_zowned();   // (it leaves the zeroed memory it shared: the new image has its own)
+    img_take(im, n);
     if (locked) pthread_mutex_unlock(&vka_rs_mu);
-    atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release);   // views of the old image are gone with it: the recording memo and the pool slots that name the image are made again
-    redirty_ids(im);
     if (!up) { int r = vkrs_deny_add(&g_rs_deny, (uint32_t)im->d.width, (uint32_t)im->d.height, (uint32_t)im->f.vk, (uint32_t)im->d.flags, (uint8_t)why); im->rs_no = 1;
                if (r < 0 && !vka_rs_st.deny_full++) VRED("res scale: the table of shapes kept at 1x is full (%d): further shapes may change scale again and again", VKRS_DENY_MAX); }
     rs_event(im, up, why, ow, oh, content);

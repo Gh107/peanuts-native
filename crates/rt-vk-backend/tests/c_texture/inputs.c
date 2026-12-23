@@ -247,14 +247,69 @@ static void run_folder_left(const char *dir) {   // what the next run would read
     if (chdir("/") || rmdir(dir)) printf("left something in the folder\n");
 }
 static uint64_t kinds[7];
+static vka_img *made_here[48];
 // Images made and given back: 48 live ones over 40 places in memory, in pools of every kind
+// One of them gets another VkImage: memory of its own, all its levels, another first level, no ASTC blocks, another view format, another scale
+static uint64_t swap_kinds[6];
+static void swap_image(void) {
+    vka_img *im = made_here[below(48)];
+    if (!im || im->is_video || im->d.target == 10) return;
+    static uint64_t viewed = 0x7770000;
+    im->inited = below(5) != 0, im->gpu_owned = below(2), im->track = below(2), im->holds = below(3) ? 0 : 1 + (int)below(2), im->views = (void *)(uintptr_t)++viewed;
+    asked.live = below(8) != 0, asked.sparse = im->vpool != NULL, asked.video = 0;
+    if (im->vpool) asked.live = 1;
+    pass_open = below(4) == 0;
+    address_space = below(3) ? 1ull << 40 : (uint64_t)below(1 << 25) << 1;
+    VkCommandBuffer cb = (VkCommandBuffer)(uintptr_t)(below(20) ? 0x40 + below(3) : 0);
+    if (batches_sent % 3 == 0) batches_sent++;   // (vka_rp_cb)
+    if (!open_batch) open_batch = 0x500;
+    static const char *const whys[] = {"a copy", "a shader", NULL};
+    int which, r = 0, exact = 1;
+    uint64_t gen = atomic_load(&g_tgen);
+    if (im->m.z) which = 0, exact = 0, r = img_own(im, cb);
+    else if (im->astc_transcode) {
+        if (!im->mem) return;   // (one has storage, by which it is known not to be encoded again)
+        which = 3;
+        VkImage oi = 0; VkFormat ovk = 0; VkImageUsageFlags ou = 0; int oin = 0, again = cb && below(2);
+        r = astc_demote_locked(im, cb, whys[below(3)], again, below(3) ? 0 : NVN_TEXTURE_FLAGS_IMAGE, below(2), &oi, &ovk, &ou, &oin);
+        put64((uintptr_t)oi); put(ovk); put(ou); put((uint32_t)oin);
+        if (r) astc_demote_fill_locked(im, cb, whys[below(3)], oi, ovk, ou, oin);
+        put(im->cap_gen);
+    } else if (im->vpool && cb && !im->rsc) {
+        which = 1, im->holds = 0, exact = 2;
+        r = img_rebase(im, below(im->base + im->levels), cb);
+    } else if (im->base && !im->vpool && !im->rsc && im->f.bw > 1) {   // (the only soft ones)
+        which = 2, im->soft = 1, im->soft_saved = 5000, g_soft_n++, g_soft_bytes += 5000;
+        r = soft_harden(im, cb, "a view of level 0");
+        im->soft = 0;
+    } else if (im->d.target == 1 && im->levels == 1 && !im->base && im->samples == 1 && !im->rs && below(2)) {
+        which = 5, g_img_lim = below(4) ? 0 : 1 << 20, vka_rs_q = 2 + below(7);
+        r = rs_set_locked(im, cb, !im->rsc, (int)below(RS_WHY_N), (int)below(2));
+    } else if (cb && !im->rs && !im->rsc) {
+        which = 4, exact = 2;
+        tex_t t = {.serial = im->serial, .mem = (uint8_t *)im->mem, .d = im->d, .L = im->L};
+        t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;
+        vka_img *n = img_create_no_astc(&t, &im->f, im->base);
+        if (n) r = img_swap_in(im, n, cb);
+    } else return;
+    swap_kinds[which]++;
+    put(which); put((uint32_t)r); put(notes); put64(atomic_load(&g_tgen) - gen); put64(g_img_bytes); put64(g_soft_n); put64(g_soft_bytes); put64(address_space);
+    put64((uintptr_t)im->img); put64((uintptr_t)im->m.dm); put64(im->m.size); put(im->m.z); put(im->m.fam); put64((uintptr_t)im->views); put(im->usage); put64(im->bytes);
+    put(im->w); put(im->h); put(im->levels); put(im->base); put(im->f.vk); put(im->f.view); put(im->f.bw); put(im->astc_transcode); put(im->fl.nx); put(im->fl.alt);
+    if (exact) { put(im->cflags); put(im->nvf); for (uint32_t i = 0; i < im->nvf; i++) put(im->vf[i]); }   // (an image that left its zeroed memory kept those of the one it left)
+    if (exact == 1) put(im->pool_fit);   // (and one with another first level or other formats what was measured of the one before)
+    put64((uintptr_t)im->rs); put64(im->va); put(im->rs_tw); put(im->rs_th); put(im->bfloor); put64(im->bneed); put(im->dcap); put(im->rsc); put(im->rs_no);
+    put(im->inited); put(im->soft); put(im->refs); put(im->zold != NULL);
+    if (exact != 1) im->cflags = im->nvf = im->pool_fit = 0;
+    if (im->zold && below(2)) { vka_after(1, img_destroy, im->zold); im->zold = NULL; }
+}
 static void gone_image(vka_img *im) {
     pn_tex_live_del(&g_lv, im);
+    if (im->zold) img_destroy(im->zold);
     address_space += im->va, g_img_bytes -= im->bytes;
     free(im);
 }
 static void new_image(void) {
-    static vka_img *made_here[48];
     static uint64_t serials;
     static const int targets[] = {1, 1, 1, 1, 1, 4, 4, 0, 3, 2, 8, 8, 9, 10, 10}, plain[] = {0x25, 0x38, 0x3F, 0x40, 0x0B, 0x0A, 0x29, 0x2E, 0x3D, 0x3E, 0x34, 0x35, 0x31, 0x6D};
     static const uint32_t sides[] = {1, 6, 16, 64, 100, 256, 1000, 1024, 1920, 2048, 4096, 8192},
@@ -762,6 +817,7 @@ int main(int argc, char **argv) {
             continue;
         }
         const char *dir = run_folder();
+        if (mmap(POOL(0), 4 << 12, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) == MAP_FAILED) abort();   // (their storage is asked for: they have none)
         pool_device(device_features == 2 ? 1500 : 1 << 21, 1, device_features != 3, device_features != 1, 1);
         for (int round = 0; round < 60; round++) if (round / 2 % 4 == (int)device_features) {
             device(round);
@@ -777,6 +833,7 @@ int main(int argc, char **argv) {
                 if (i % 2) pools();
                 if (i % 4 == 1) new_image();
                 if (i % 4 == 3) upload();
+                if (i % 4 == 2) swap_image();
             }
             run_pending();
             printf("%d calls %016llx lines %016llx: samplers %llu, buffer views %llu gone %llu, images %llu gone %llu, copies %llu, reads %llu of %llu from images, given back %016llx\n", round, (unsigned long long)sum, (unsigned long long)said,
@@ -795,6 +852,8 @@ int main(int argc, char **argv) {
 #endif
         printf("images: %llu sparse, %llu zeroed, %llu of a family, %llu encoded, %llu without their finest levels, %llu buffers, %llu others, %llu not made\n", (unsigned long long)kinds[0], (unsigned long long)kinds[1],
                (unsigned long long)kinds[2], (unsigned long long)kinds[3], (unsigned long long)kinds[4], (unsigned long long)kinds[5], (unsigned long long)kinds[6], (unsigned long long)count[9]);
+        printf("swaps: %llu to memory of their own, %llu to another first level, %llu made whole, %llu without ASTC, %llu with other formats, %llu scaled\n", (unsigned long long)swap_kinds[0], (unsigned long long)swap_kinds[1],
+               (unsigned long long)swap_kinds[2], (unsigned long long)swap_kinds[3], (unsigned long long)swap_kinds[4], (unsigned long long)swap_kinds[5]);
         printf("uploads: %llu of changed pages, %llu bands, %llu of rows, %llu of elements, %llu whole, %llu neither rows nor bands\n", (unsigned long long)upload_kinds[0], (unsigned long long)upload_kinds[2],
                (unsigned long long)upload_kinds[3], (unsigned long long)upload_kinds[4], (unsigned long long)upload_kinds[5], (unsigned long long)upload_kinds[1]);
         printf("%llu dispatches, at the end given back %016llx\n", (unsigned long long)count[8], (unsigned long long)gone);

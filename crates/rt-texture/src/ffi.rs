@@ -7,7 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use crate::astc_state::{self, PnAstcDemotePlanIn, PnAstcDemotePreserve};
+use crate::astc_state;
 use crate::format;
 use crate::gpu_writes::{GwKind, PnGwEntryView, PnGwReadCb, PnTexGw};
 use crate::hot_tbuf::{self, HotScanOutcome, HotTbufTracker};
@@ -145,22 +145,6 @@ pub unsafe extern "C" fn pn_tex_astc_summary_fmt(out: *mut c_char, cap: usize) -
         return 0;
     };
     write_c_buf(&msg, out, cap)
-}
-
-/// Plans how a demoted GPU-owned ASTC image preserves its previous content.
-///
-/// # Safety
-/// `inp` is null or a valid, aligned pointer for the duration of the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_astc_demote_plan(
-    inp: *const PnAstcDemotePlanIn,
-) -> PnAstcDemotePreserve {
-    // SAFETY: caller passes null or a valid readable pointer.
-    let Some(inp) = (unsafe { inp.as_ref() }) else {
-        return PnAstcDemotePreserve::ClearZero;
-    };
-    catch_unwind(AssertUnwindSafe(|| astc_state::astc_demote_plan(inp)))
-        .unwrap_or(PnAstcDemotePreserve::ClearZero)
 }
 
 /// Whether an image of `VkFormat` `a` may take views in `b`: two uncompressed colour formats of one texel size.

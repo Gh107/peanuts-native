@@ -179,7 +179,7 @@ static void next_list(const void *next) {
 static void format_properties(VkPhysicalDevice pd, VkFormat f, VkFormatProperties *p) {
     uint32_t m = (f * 0x9e3779b1u) ^ (device_features * 0x85ebca77u);   // no part of the sums: how often it is asked is not
     m ^= m >> 15;
-    VkFormatFeatureFlags image = (m & 7 ? 0x8001 : m >> 3 & 1 ? 0x8000 : 0) | (m >> 4 & 3 ? 0x1000 : 0) | (m >> 6 & 1 ? 0x10000 : 0) | (m >> 7 & 1 ? 2 : 0) | (m >> 12 & 3 ? 0x80 : 0);
+    VkFormatFeatureFlags image = (m & 7 ? 0x8001 : m >> 3 & 1 ? 0x8000 : 0) | (m >> 4 & 3 ? 0x1000 : 0) | (m >> 6 & 1 ? 0x10000 : 0) | (m >> 7 & 1 ? 2 : 0) | (m >> 12 & 3 ? 0x80 : 0) | (m >> 14 & 3 ? 0x400 : 0) | (m >> 16 & 3 ? 0x800 : 0);
     if (f >= VK_FORMAT_D16_UNORM && f <= VK_FORMAT_D32_SFLOAT_S8_UINT) image = (image & ~0x80u) | 0x200;
     if (f == VK_FORMAT_D24_UNORM_S8_UINT || f == VK_FORMAT_X8_D24_UNORM_PACK32) image = device_features & 1 ? 0 : 0x8201;
     *p = (VkFormatProperties){0, image, m >> 8 & 7 ? 0x18 : m >> 11 & 1 ? 0x8 : 0};
@@ -211,8 +211,11 @@ static VkResult create_buffer_view(VkDevice d, const VkBufferViewCreateInfo *i, 
     return made((uint64_t *)o, VK_ERROR_OUT_OF_HOST_MEMORY);
 }
 static void destroy_buffer_view(VkDevice d, VkBufferView v, const VkAllocationCallbacks *a) { put(13); put64((uintptr_t)v); count[2]++; }
+static uint32_t listed[10];   // the view formats of the last image
 static VkResult create_image(VkDevice d, const VkImageCreateInfo *i, const VkAllocationCallbacks *a, VkImage *o) {
     put(14);
+    memset(listed, 0, sizeof listed);
+    for (const VkImageFormatListCreateInfo *l = i->pNext; l; l = l->pNext) if (l->sType == VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO) memcpy(listed, l->pViewFormats, l->viewFormatCount * 4);
     put(i->sType); next_list(i->pNext); put(i->flags); put(i->imageType); put(i->format); put(i->extent.width); put(i->extent.height); put(i->extent.depth); put(i->mipLevels);
     put(i->arrayLayers); put(i->samples); put(i->tiling); put(i->usage); put(i->sharingMode); put(i->queueFamilyIndexCount); put64((uintptr_t)i->pQueueFamilyIndices);
     put(i->initialLayout);
@@ -309,7 +312,7 @@ static void put_offset(const VkOffset3D *o) { put(o->x); put(o->y); put(o->z); }
 static void cmd_blit_image(VkCommandBuffer cb, VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageBlit *b, VkFilter f) {
     put(51);
     put64((uintptr_t)cb); put64((uintptr_t)s); put(sl); put64((uintptr_t)d); put(dl); put(n); put(f);
-    put_layers(&b->srcSubresource); put_offset(b->srcOffsets); put_offset(b->srcOffsets + 1); put_layers(&b->dstSubresource); put_offset(b->dstOffsets); put_offset(b->dstOffsets + 1);
+    for (; n--; b++) { put_layers(&b->srcSubresource); put_offset(b->srcOffsets); put_offset(b->srcOffsets + 1); put_layers(&b->dstSubresource); put_offset(b->dstOffsets); put_offset(b->dstOffsets + 1); }
 }
 static void cmd_copy_image_to_buffer(VkCommandBuffer cb, VkImage i, VkImageLayout l, VkBuffer b, uint32_t n, const VkBufferImageCopy *c) {
     put(52);
@@ -318,6 +321,23 @@ static void cmd_copy_image_to_buffer(VkCommandBuffer cb, VkImage i, VkImageLayou
         put64(c->bufferOffset); put(c->bufferRowLength); put(c->bufferImageHeight); put_layers(&c->imageSubresource); put_offset(&c->imageOffset);
         put(c->imageExtent.width); put(c->imageExtent.height); put(c->imageExtent.depth);
     }
+}
+static void cmd_copy_image(VkCommandBuffer cb, VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageCopy *c) {
+    put(56);
+    put64((uintptr_t)cb); put64((uintptr_t)s); put(sl); put64((uintptr_t)d); put(dl); put(n);
+    for (; n--; c++) {
+        put_layers(&c->srcSubresource); put_offset(&c->srcOffset); put_layers(&c->dstSubresource); put_offset(&c->dstOffset);
+        put(c->extent.width); put(c->extent.height); put(c->extent.depth);
+    }
+}
+static void cmd_clear_color_image(VkCommandBuffer cb, VkImage i, VkImageLayout l, const VkClearColorValue *v, uint32_t n, const VkImageSubresourceRange *r) {
+    put(57);
+    put64((uintptr_t)cb); put64((uintptr_t)i); put(l); put(n); put_range(r);
+    for (int k = 0; k < 4; k++) put(v->uint32[k]);
+}
+static void cmd_clear_depth_image(VkCommandBuffer cb, VkImage i, VkImageLayout l, const VkClearDepthStencilValue *v, uint32_t n, const VkImageSubresourceRange *r) {
+    put(58);
+    put64((uintptr_t)cb); put64((uintptr_t)i); put(l); put(n); put_range(r); put_float(v->depth); put(v->stencil);
 }
 // Compute: what is bound counts where it is used, at the dispatch, not in which order it was bound
 static struct { VkPipeline pipe; VkDescriptorSet set; uint32_t words[32]; } bound;
@@ -526,6 +546,9 @@ static const struct {
     PFN_vkGetPhysicalDeviceImageFormatProperties vkGetPhysicalDeviceImageFormatProperties;
     PFN_vkGetPhysicalDeviceSparseImageFormatProperties vkGetPhysicalDeviceSparseImageFormatProperties;
     PFN_vkUnmapMemory vkUnmapMemory;
+    PFN_vkCmdCopyImage vkCmdCopyImage;
+    PFN_vkCmdClearColorImage vkCmdClearColorImage;
+    PFN_vkCmdClearDepthStencilImage vkCmdClearDepthStencilImage;
 } vk = {
     format_properties, create_sampler, create_buffer_view, destroy_buffer_view, create_image, destroy_image_, image_requirements, allocate_memory, free_memory, bind_image_memory,
     create_image_view, destroy_image_view, cmd_pipeline_barrier, cmd_copy_buffer_to_image, update_descriptor_sets, create_buffer, destroy_buffer, buffer_requirements,
@@ -533,5 +556,5 @@ static const struct {
     cmd_blit_image, cmd_copy_image_to_buffer, queue_submit, wait_for_fences, create_set_layout, destroy_set_layout, create_pipeline_layout, destroy_pipeline_layout,
     create_shader_module, destroy_shader_module, create_compute_pipelines, destroy_pipeline, cmd_push_descriptor_set, cmd_bind_pipeline, cmd_bind_descriptor_sets, cmd_push_constants,
     cmd_dispatch, properties2, create_descriptor_pool, allocate_descriptor_sets, cmd_copy_buffer, cmd_fill_buffer, image_format_properties,
-    sparse_format_properties, unmap_memory,
+    sparse_format_properties, unmap_memory, cmd_copy_image, cmd_clear_color_image, cmd_clear_depth_image,
 };

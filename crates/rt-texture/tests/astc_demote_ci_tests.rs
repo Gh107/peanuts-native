@@ -16,10 +16,10 @@ use rt_texture::format::{
 use rt_texture::{
     ASTC_BL_CAP, PN_TEX_ASTC_SKIP_BL, PnAstcDemotePlanIn, PnAstcDemotePreserve, PnB2tMirrorIn,
     PnB2tSkipReason, PnMirrorMipIn, PnTiledWbGroupPlan, PnTiledWbKindIn, PnTiledWbLevelPlan,
-    PnTiledWbPlanIn, USAGE_STORAGE, USAGE_TRANSFER_DST, USAGE_TRANSFER_SRC, mirror_mip_ok,
-    plan_b2t_mirror, plan_tiled_wb, pn_tex_astc_bl_add, pn_tex_astc_bl_reset,
-    pn_tex_astc_demote_plan, pn_tex_wb_free, pn_tex_wb_new, pn_tex_wb_queue_cancel,
-    pn_tex_wb_queue_drain, pn_tex_wb_queue_push, tiled_wb_kind,
+    PnTiledWbPlanIn, USAGE_STORAGE, USAGE_TRANSFER_DST, USAGE_TRANSFER_SRC, astc_demote_plan,
+    mirror_mip_ok, plan_b2t_mirror, plan_tiled_wb, pn_tex_astc_bl_add, pn_tex_astc_bl_reset,
+    pn_tex_wb_free, pn_tex_wb_new, pn_tex_wb_queue_cancel, pn_tex_wb_queue_drain,
+    pn_tex_wb_queue_push, tiled_wb_kind,
 };
 
 const NVN_BC4_UNORM: i32 = 0x49;
@@ -414,46 +414,37 @@ fn demote_blacklist_ffi_transitions_and_vka_tex_contract() {
 }
 
 #[test]
-fn demote_plan_and_telemetry_ffi_contract() {
-    unsafe {
-        assert_eq!(
-            pn_tex_astc_demote_plan(core::ptr::null()),
-            PnAstcDemotePreserve::ClearZero
-        );
-        let blit = PnAstcDemotePlanIn {
-            gpu_owned: true,
-            old_inited: true,
-            has_cb: true,
-            src_feats: FEAT_BLIT_SRC,
-            dst_feats: FEAT_BLIT_DST,
-            src_usage: USAGE_TRANSFER_SRC,
-            dst_usage: USAGE_TRANSFER_DST,
-            dst_kind: 0,
-            compute_fallback_ok: false,
-        };
-        assert_eq!(
-            pn_tex_astc_demote_plan(&blit),
-            PnAstcDemotePreserve::BlitImage
-        );
-        let compute = PnAstcDemotePlanIn {
-            src_feats: FEAT_SAMPLED_IMAGE,
-            dst_feats: FEAT_STORAGE_IMAGE,
-            dst_usage: USAGE_STORAGE,
-            compute_fallback_ok: true,
-            ..blit
-        };
-        assert_eq!(
-            pn_tex_astc_demote_plan(&compute),
-            PnAstcDemotePreserve::ComputeDecode
-        );
+fn demote_plan_and_telemetry_contract() {
+    let blit = PnAstcDemotePlanIn {
+        gpu_owned: true,
+        old_inited: true,
+        has_cb: true,
+        src_feats: FEAT_BLIT_SRC,
+        dst_feats: FEAT_BLIT_DST,
+        src_usage: USAGE_TRANSFER_SRC,
+        dst_usage: USAGE_TRANSFER_DST,
+        dst_kind: 0,
+        compute_fallback_ok: false,
+    };
+    assert_eq!(astc_demote_plan(&blit), PnAstcDemotePreserve::BlitImage);
+    let compute = PnAstcDemotePlanIn {
+        src_feats: FEAT_SAMPLED_IMAGE,
+        dst_feats: FEAT_STORAGE_IMAGE,
+        dst_usage: USAGE_STORAGE,
+        compute_fallback_ok: true,
+        ..blit
+    };
+    assert_eq!(
+        astc_demote_plan(&compute),
+        PnAstcDemotePreserve::ComputeDecode
+    );
 
-        for _ in 0..63 {
-            note_skip(PN_TEX_ASTC_SKIP_BL);
-        }
-        note_ok(true, 1_048_576);
-        let s = summary_due().expect("64 decisions");
-        assert!(s.contains("ok=1 (vpool=1, saved 1.0 MiB)"), "{s}");
-        assert!(s.contains("bl=63"), "{s}");
-        assert!(summary_due().is_none());
+    for _ in 0..63 {
+        note_skip(PN_TEX_ASTC_SKIP_BL);
     }
+    note_ok(true, 1_048_576);
+    let s = summary_due().expect("64 decisions");
+    assert!(s.contains("ok=1 (vpool=1, saved 1.0 MiB)"), "{s}");
+    assert!(s.contains("bl=63"), "{s}");
+    assert!(summary_due().is_none());
 }

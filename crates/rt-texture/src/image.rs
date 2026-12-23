@@ -230,9 +230,76 @@ pub struct PnTexImg {
     pub rec_fence: u64,
 }
 
+impl PnTexImg {
+    /// Takes the `VkImage` of `n`, an image just made for the same texture, with all that is so of a `VkImage`: its memory, how
+    /// it was created, its size and levels, and what it was measured to be. `n` gets this one's, to be destroyed with it, and
+    /// counts no bytes any more; what this one counted is returned.
+    ///
+    /// Each place that remakes an image once did this by hand, with other fields left behind: an image that left its zeroed
+    /// memory kept the create flags of the one it left, and its framebuffers were described with them.
+    pub fn take_over(&mut self, n: &mut PnTexImg) -> u64 {
+        macro_rules! exchange {
+            ($($field:ident)*) => { $(std::mem::swap(&mut self.$field, &mut n.$field);)* };
+        }
+        exchange!(img m views rs va rs_tw rs_th);
+        exchange!(f usage cflags nvf vf fl w h levels base bytes pool_fit rsc astc_transcode);
+        // why levels are left out is known when it was made in a sparse pool
+        if !n.vpool.is_null() {
+            exchange!(bfloor bneed dcap);
+        }
+        // `n` is in no table; no stray release may bring its count to zero and destroy it a second time
+        n.refs = i32::MAX / 2;
+        std::mem::take(&mut n.bytes)
+    }
+}
+
+/// [`PnTexImg::take_over`]: the bytes `im` counted before.
+///
+/// # Safety
+/// `im` and `n` must point to two images, and only the caller use them meanwhile.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_image_swap(im: *mut PnTexImg, n: *mut PnTexImg) -> u64 {
+    // SAFETY: the caller's contract.
+    unsafe { (*im).take_over(&mut *n) }
+}
+
 const _: () = {
     use std::mem::offset_of;
     assert!(offset_of!(PnTexImg, lk) == 0);
     // a hot struct: 13.4 cache lines, no bigger by accident
     assert!(size_of::<PnTexMemory>() == 40 && size_of::<PnTexImg>() == 856);
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image(img: usize, bytes: u64) -> PnTexImg {
+        // SAFETY: integers and pointers: all zero is an image of nothing.
+        let mut im: PnTexImg = unsafe { std::mem::zeroed() };
+        im.img = std::ptr::without_provenance_mut(img);
+        im.views = std::ptr::without_provenance_mut(img + 1);
+        (im.bytes, im.cflags, im.w, im.levels, im.base) = (bytes, img as u32, bytes as u32, 5, 1);
+        (im.serial, im.refs, im.holds, im.bfloor, im.dcap) = (img as u64, 3, 2, 7, 1);
+        im
+    }
+
+    #[test]
+    fn the_image_changes_and_the_texture_stays() {
+        let (mut im, mut n) = (image(0x100, 10), image(0x200, 20));
+        (n.levels, n.base, n.bfloor, n.dcap) = (6, 0, 0, 0);
+        assert_eq!(im.take_over(&mut n), 10);
+        assert_eq!((im.img.addr(), im.cflags, im.w), (0x200, 0x200, 20));
+        assert_eq!((im.levels, im.base, im.bytes), (6, 0, 20));
+        assert_eq!((im.serial, im.refs, im.holds), (0x100, 3, 2));
+        // not made in a sparse pool: it does not say why levels are left out
+        assert_eq!((im.bfloor, im.dcap), (7, 1));
+        assert_eq!((n.img.addr(), n.views.addr(), n.bytes), (0x100, 0x101, 0));
+
+        let mut sparse = image(0x300, 30);
+        sparse.vpool = std::ptr::without_provenance(1);
+        (sparse.bfloor, sparse.dcap) = (2, 0);
+        assert_eq!(im.take_over(&mut sparse), 20);
+        assert_eq!((im.bfloor, im.dcap), (2, 0));
+    }
+}

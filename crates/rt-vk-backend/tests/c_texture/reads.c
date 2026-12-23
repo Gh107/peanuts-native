@@ -17,7 +17,7 @@ static int vka_rs_rect(const vka_img *im, int32_t *x, int32_t *y, int32_t *w, in
 }
 static uint64_t vka_hang_ns(void) { return 6000000000; }
 static int vka_queue_idle(void) { return nreads % 83 != 3; }
-#define POOL(k) ((pool_t *)(uintptr_t)(0x6000000000 + ((k) << 12)))   // nobody looks into it; the last one is sparse, as the one above
+#define POOL(k) ((pool_t *)(uintptr_t)(0x200000000000 + ((k) << 12)))   // all zeros; the last one is sparse, as the one above
 static int pool_sparse(const pool_t *p) { return p == &sparse || p == POOL(3); }
 static uint64_t nvn_sparse_copy(const void *pool, void *dst, uint64_t a, uint64_t n) {   // every third page is unmapped
     for (uint64_t i = 0; i < n; i++) ((uint8_t *)dst)[i] = (i >> 12) % 3 == 2 ? 0 : ((const uint8_t *)(uintptr_t)a)[i];

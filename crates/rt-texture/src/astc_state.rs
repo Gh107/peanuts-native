@@ -39,7 +39,6 @@ pub enum PnAstcDemotePreserve {
 }
 
 /// Inputs describing a demoting ASTC image and its replacement image.
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnAstcDemotePlanIn {
     pub gpu_owned: bool,

@@ -882,6 +882,17 @@ static unsigned redirty_ids(vka_img *im) {   // the texture IDs registered with 
     }
     return nid;
 }
+// im gets n's VkImage in place, n was just made for it (rt-texture image.rs take_over). n keeps the old one until the submission being recorded is done, which may hold commands that read it,
+// and while im is held: a holder may read im->img unlocked. Every serial, view and pool slot that names im follows. Caller holds g_tmu. Returns the texture IDs written again
+static unsigned img_take(vka_img *im, vka_img *n) {
+    uint64_t f = pn_tex_retire_fence(vka_retire_fence(), vka_fence_last());
+    MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)n, f));
+    g_img_bytes -= pn_tex_image_swap(im, n);
+    if (im->holds) { n->zold = im->zold; im->zold = n; }
+    else vka_after(f, img_destroy, n);
+    atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release);   // the old views go with n: the recording memo must not hand them out again
+    return redirty_ids(im);
+}
 static int img_rebase(vka_img *im, uint32_t base, VkCommandBuffer cb) {
     tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem; t.pool = (pool_t *)im->vpool;   // (the pool: a sparse residency image again)
     if ((im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && !im->astc_transcode) t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // (made with storage use, or upgraded to it: its storage use and learned formats stay; ASTC Path B adds synthetic storage)
@@ -899,20 +910,9 @@ static int img_rebase(vka_img *im, uint32_t base, VkCommandBuffer cb) {
         if (floored) { im->bfloor = im->base; im->bneed = need; }   // (tried again once what the finer level asked for is free)
         return 0;
     }
-    vka_img *old = calloc(1, sizeof *old);
-    if (!old) { g_img_bytes -= n->bytes; img_destroy(n); return 0; }
-    old->img = im->img; old->m = im->m; old->views = im->views; old->rs = im->rs; old->va = im->va;
-    uint32_t ob = im->base, ol = im->levels; uint64_t obytes = im->bytes;
-    g_img_bytes -= im->bytes;
-    im->img = n->img; im->m = n->m; im->views = NULL; MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)old, pn_tex_retire_fence(vka_retire_fence(), vka_fence_last()))); im->usage = n->usage; im->cflags = n->cflags; im->nvf = n->nvf; memcpy(im->vf, n->vf, sizeof im->vf); im->w = n->w; im->h = n->h; im->levels = n->levels; im->base = n->base; im->bytes = n->bytes; im->fl = n->fl;
-    im->f = n->f; im->astc_transcode = n->astc_transcode;
-    im->rs = n->rs; im->va = n->va; im->rs_tw = n->rs_tw; im->rs_th = n->rs_th; im->bfloor = n->bfloor; im->bneed = n->bneed; im->dcap = n->dcap;   // (old's address space, still counted, goes back
-                                                                                                                           // at its img_destroy: a finer start is tried again once enough is free)
-    free(n);
-    vka_after(pn_tex_retire_fence(vka_retire_fence(), vka_fence_last()), img_destroy, old);
-    atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release);   // PEANUTS: the old views go with old (img_destroy above): the recording memo must not hand them out again
+    uint32_t ob = im->base, ol = im->levels; uint64_t obytes = im->bytes;   // (the old image's address space, still counted, goes back when it is destroyed: a finer start is tried again once enough is free)
+    unsigned nid = img_take(im, n);
     vka_img_barrier(cb, im->img, im->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-    unsigned nid = redirty_ids(im);
     if (g_rebase++ < 32) VLOG("sparse texture serial %llu %ux%u format %#x: levels %u+%u → %u+%u (%.1f → %.1f MiB of image memory, %u texture IDs written again)", (unsigned long long)im->serial, im->d.width, im->d.height,
                               im->d.format, ob, ol, im->base, im->levels, obytes / 1048576.0, im->bytes / 1048576.0, nid);
     return 1;
@@ -1015,19 +1015,10 @@ static int img_own(vka_img *im, VkCommandBuffer cb) {   // caller holds g_tmu; 1
                                                                       im->w, im->h, im->d.format, im->m.size / 1048576.0, rc ? "" : ", no command buffer");
         return 0; }
     vka_img_barrier(rc, n->img, n->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-    VkImageSubresourceRange rg = {n->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
-    if (n->f.kind >= 3) { VkClearDepthStencilValue z = {0, 0}; vk.vkCmdClearDepthStencilImage(rc, n->img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rg); }
-    else { VkClearColorValue z = {{0}}; vk.vkCmdClearColorImage(rc, n->img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rg); }
+    pn_vkb_tex_image_clear(n, rc);
     vka_barrier(rc);
     if (ucb) vka_up_end();
-    n->inited = 1;
-    VkImage oi = im->img; vka_imem om = im->m; void *ov = im->views;
-    im->img = n->img; im->m = n->m; im->views = NULL; MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)n, pn_tex_retire_fence(vka_retire_fence(), vka_fence_last()))); im->usage = n->usage; im->bytes = n->bytes; im->fl = n->fl;
-    n->img = oi; n->m = om; n->views = ov; n->bytes = 0;
-    if (im->holds) { n->zold = im->zold; im->zold = n; }   // (a holder may read im->img unlocked: the old image stays until it lets go, vka_tex_drop)
-    else vka_after(pn_tex_retire_fence(vka_retire_fence(), vka_fence_last()), img_destroy, n);   // (after the submission being recorded, which may hold commands that read it)
-    atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release);
-    unsigned nid = redirty_ids(im);
+    unsigned nid = img_take(im, n);
     vka_imem_zowned();
     if (g_zown++ < 16) VLOG("zero-shared image serial %llu %ux%u layers %u format %#x: memory of its own at its first write (%.1f MiB, frame %llu, %u texture IDs written again)", (unsigned long long)im->serial,
                             im->w, im->h, im->layers, im->d.format, im->bytes / 1048576.0, (unsigned long long)vka_frame(), nid);
@@ -1229,15 +1220,9 @@ static int soft_harden(vka_img *im, VkCommandBuffer cb, const char *why) {
                                                                   (unsigned long long)im->serial, im->d.width, im->d.height, im->d.format, why, rc ? "" : " (no command buffer)");
         return 0; }
     if (im->gpu_owned) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 4) VRED("soft texture serial %llu: %s after the GPU wrote it: made whole from its storage, which does not hold those writes (open)", (unsigned long long)im->serial, why); }
-    VkImage oi = im->img; vka_imem om = im->m; void *ov = im->views; uint64_t ob = im->bytes; uint32_t ow = im->w, oh = im->h;
-    im->img = n->img; im->m = n->m; im->views = NULL; MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)n, pn_tex_retire_fence(vka_retire_fence(), vka_fence_last()))); im->usage = n->usage; im->bytes = n->bytes; im->w = n->w; im->h = n->h; im->levels = n->levels; im->base = 0;
-    im->cflags = n->cflags; im->nvf = n->nvf; memcpy(im->vf, n->vf, sizeof im->vf); im->fl = n->fl; im->pool_fit = n->pool_fit;   // (the new image's format list, as img_storage_upgrade takes it)
-    n->img = oi; n->m = om; n->views = ov; n->bytes = 0; g_img_bytes -= ob;
-    if (im->holds) { n->zold = im->zold; im->zold = n; }   // (a holder may read im->img unlocked: the old image stays until it lets go, vka_tex_drop)
-    else vka_after(pn_tex_retire_fence(vka_retire_fence(), vka_fence_last()), img_destroy, n);   // (after the submission being recorded, which may hold commands that read it)
+    uint64_t ob = im->bytes; uint32_t ow = im->w, oh = im->h;
+    unsigned nid = img_take(im, n);
     im->soft = 0; g_soft_n--; g_soft_bytes -= im->soft_saved; g_soft_whole++;
-    atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release);
-    unsigned nid = redirty_ids(im);
     vka_img_barrier(rc, im->img, im->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     if (im->track) upload_tracked(im, &t, rc); else upload_fill(im, &t, rc);
     VkCommandBuffer ec = vka_up_cur(rc); if (ec) vka_barrier(ec);
@@ -1466,9 +1451,7 @@ static void img_first_use(vka_img *im, const tex_t *t, VkCommandBuffer cb, int m
     if (mode == ST_SPARSE) { im->vtrack = 1; upload_sparse(im, cb, 1); g_st_up[mode]++; if ((cb = vka_up_cur(cb))) vka_barrier(cb); return; }
     if (mode == ST_FILL) { upload_fill(im, t, cb); g_st_up[mode]++; if ((cb = vka_up_cur(cb))) vka_barrier(cb); return; }   // the copy before the draw or copy that reads it
     g_st_up[ST_ZERO]++;
-    VkImageSubresourceRange rg = {im->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
-    if (im->f.kind >= 3) { VkClearDepthStencilValue z = {0, 0}; vk.vkCmdClearDepthStencilImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rg); }
-    else if (!compressed(&im->f)) { VkClearColorValue z = {{0}}; vk.vkCmdClearColorImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rg); }
+    if (im->f.kind >= 3 || !compressed(&im->f)) pn_vkb_tex_image_clear(im, cb);
     else if (t->mem) { im->from_mem = 1; upload_fill(im, t, cb); cb = vka_up_cur(cb); }   // a compressed texture with no data yet: its storage (zeros) is a valid block pattern; Vulkan cannot clear it
     if (cb) vka_barrier(cb);
 }
@@ -2102,62 +2085,15 @@ static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, 
         VRED("astc transcode: serial %llu demote image create failed (%s)", (unsigned long long)im->serial, why ? why : "unknown");
         return 0;
     }
-    VkImage oi = im->img;
-    VkFormat ovk = im->f.vk;
-    VkImageUsageFlags ou = im->usage;
-    int oin = im->inited;
-    vka_imem om = im->m;
-    void *ov = im->views;
-    struct vks_img *ors = im->rs;
-    uint64_t ova = im->va;
-    uint64_t ob = im->bytes;
-    im->img = n->img;
-    im->m = n->m;
-    im->views = NULL;
-    MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)n, pn_tex_retire_fence(vka_retire_fence(), vka_fence_last())));
-    im->f = uf;
-    im->usage = n->usage;
-    im->cflags = n->cflags;
-    im->nvf = n->nvf;
-    memcpy(im->vf, n->vf, sizeof im->vf);
-    im->w = n->w;
-    im->h = n->h;
-    im->levels = n->levels;
-    im->base = n->base;
-    im->bytes = n->bytes;
-    im->fl = n->fl;
-    im->pool_fit = n->pool_fit;
-    im->rs = n->rs;
-    im->va = n->va;
-    im->rs_tw = n->rs_tw;
-    im->rs_th = n->rs_th;
-    im->bfloor = n->bfloor;
-    im->bneed = n->bneed;
-    im->dcap = n->dcap;
-    im->astc_transcode = 0;
+    if (old_img_out) *old_img_out = im->img;
+    if (old_vk_out) *old_vk_out = im->f.vk;
+    if (old_usage_out) *old_usage_out = im->usage;
+    if (old_inited_out) *old_inited_out = im->inited;
+    img_take(im, n);
     if (!will_reupload) {
         im->inited = 0;
         if (!im->gpu_owned) redo_add_locked(im);
     }
-    n->img = oi;
-    n->m = om;
-    n->views = ov;
-    n->rs = ors;
-    n->va = ova;
-    n->bytes = 0;
-    g_img_bytes -= ob;
-    if (im->holds) {
-        n->zold = im->zold;
-        im->zold = n;
-    } else {
-        vka_after(pn_tex_retire_fence(vka_retire_fence(), vka_fence_last()), img_destroy, n);
-    }
-    if (old_img_out) *old_img_out = oi;
-    if (old_vk_out) *old_vk_out = ovk;
-    if (old_usage_out) *old_usage_out = ou;
-    if (old_inited_out) *old_inited_out = oin;
-    atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release);
-    redirty_ids(im);
     if (cb) vka_img_barrier(cb, im->img, im->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     static _Atomic int n_dem;
     if (atomic_fetch_add(&n_dem, 1) < 16)
@@ -2172,32 +2108,7 @@ static void astc_demote_fill_locked(vka_img *im, VkCommandBuffer cb, const char 
         if (im->track) upload_tracked(im, &t, cb);
         else upload_fill(im, &t, cb);
         im->cap_gen++;
-    } else {
-        int cb_ok = cb != VK_NULL_HANDLE && oi != VK_NULL_HANDLE && im->levels > 0 && im->d.format != 0x4B && !(cb == vka_rp_cb() && vka_rp_is_open());
-        PnAstcDemotePlanIn pin = {im->gpu_owned != 0, oin != 0, cb_ok != 0, cb_ok ? feats(ovk) : 0, cb_ok ? feats(im->f.vk) : 0, ou, im->usage, im->f.kind, false};
-        if (pn_tex_astc_demote_plan(&pin) == PnAstcDemotePreserve_BlitImage) {
-            uint32_t nbl = im->levels < 16u ? im->levels : 16u;
-            VkImageBlit bl[16];
-            for (uint32_t lv = 0; lv < nbl; lv++) {
-                int32_t lw = (int32_t)((im->w >> lv) ? (im->w >> lv) : 1u), lh = (int32_t)((im->h >> lv) ? (im->h >> lv) : 1u);
-                bl[lv] = (VkImageBlit){{VK_IMAGE_ASPECT_COLOR_BIT, lv, 0, im->layers}, {{0, 0, 0}, {lw, lh, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, lv, 0, im->layers}, {{0, 0, 0}, {lw, lh, 1}}};
-            }
-            vka_barrier(cb);
-            vk.vkCmdBlitImage(cb, oi, VK_IMAGE_LAYOUT_GENERAL, im->img, VK_IMAGE_LAYOUT_GENERAL, nbl, bl, VK_FILTER_NEAREST);
-            static _Atomic int n_blit;
-            if (!atomic_exchange(&n_blit, 1))
-                VLOG("astc transcode: preserved gpu-owned serial %llu %ux%u format %#x (%s) via blit", (unsigned long long)im->serial, im->w, im->h, im->d.format, why ? why : "fallback");
-        } else {
-            if (im->gpu_owned)
-                VRED_ONCE("astc transcode: demoted gpu-owned serial %llu %ux%u format %#x (%s); previous GPU content cleared",
-                          (unsigned long long)im->serial, im->w, im->h, im->d.format, why ? why : "fallback");
-            if (!compressed(&im->f) && im->f.kind < 3 && (im->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
-                VkImageSubresourceRange rg = {im->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
-                VkClearColorValue z = {{0}};
-                vk.vkCmdClearColorImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rg);
-            }
-        }
-    }
+    } else pn_vkb_tex_keep_demoted(im, (uint64_t)(uintptr_t)oi, ovk, ou, oin != 0 && !(cb == vka_rp_cb() && vka_rp_is_open()), cb, why);
     im->inited = 1;
     vka_barrier(cb);
 }
@@ -3003,7 +2914,8 @@ void vka_tex_init(void) {   // vka_dev.c, once every wrapper of a Vulkan functio
             .bind_buffer_memory = FN(vkBindBufferMemory), .map_memory = FN(vkMapMemory), .unmap_memory = FN(vkUnmapMemory), .create_command_pool = FN(vkCreateCommandPool),
             .allocate_command_buffers = FN(vkAllocateCommandBuffers), .create_fence = FN(vkCreateFence), .reset_fences = FN(vkResetFences),
             .reset_command_buffer = FN(vkResetCommandBuffer), .begin_command_buffer = FN(vkBeginCommandBuffer), .end_command_buffer = FN(vkEndCommandBuffer),
-            .cmd_blit_image = FN(vkCmdBlitImage), .cmd_copy_image_to_buffer = FN(vkCmdCopyImageToBuffer),
+            .cmd_blit_image = FN(vkCmdBlitImage), .cmd_copy_image = FN(vkCmdCopyImage), .cmd_clear_color_image = FN(vkCmdClearColorImage),
+            .cmd_clear_depth_image = FN(vkCmdClearDepthStencilImage), .cmd_copy_image_to_buffer = FN(vkCmdCopyImageToBuffer),
             .create_set_layout = FN(vkCreateDescriptorSetLayout), .destroy_set_layout = FN(vkDestroyDescriptorSetLayout), .create_pipeline_layout = FN(vkCreatePipelineLayout),
             .destroy_pipeline_layout = FN(vkDestroyPipelineLayout), .create_shader = FN(vkCreateShaderModule), .destroy_shader = FN(vkDestroyShaderModule),
             .destroy_pipeline = FN(vkDestroyPipeline), .update_sets = FN(vkUpdateDescriptorSets), .cmd_bind_pipeline = FN(vkCmdBindPipeline),
@@ -3206,22 +3118,9 @@ static VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int stor
 // Swap n into im in place (copy content, retire old image after fence/holds). Caller holds g_tmu; no open pass. Returns rewritten ID count.
 static int img_swap_in(vka_img *im, vka_img *n, VkCommandBuffer cb) {
     vka_img_barrier(cb, n->img, im->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-    VkImageCopy c[16]; uint32_t nc = 0;
-    for (uint32_t lv = 0; lv < im->levels && nc < 16; lv++) {
-        VkImageSubresourceLayers sr = {im->aspect, lv, 0, im->layers};
-        c[nc++] = (VkImageCopy){sr, {0, 0, 0}, sr, {0, 0, 0}, {im->w >> lv ? im->w >> lv : 1, im->h >> lv ? im->h >> lv : 1, im->depth >> lv ? im->depth >> lv : 1}};
-    }
-    vk.vkCmdCopyImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, n->img, VK_IMAGE_LAYOUT_GENERAL, nc, c);
+    pn_vkb_tex_image_copy(im, n, cb);
     vka_barrier(cb);
-    VkImage oi = im->img; vka_imem od = im->m; void *ov = im->views; uint64_t ob = im->bytes;
-    im->img = n->img; im->m = n->m; im->views = NULL; MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)n, pn_tex_retire_fence(vka_retire_fence(), vka_fence_last()))); im->usage = n->usage; im->cflags = n->cflags; im->nvf = n->nvf; memcpy(im->vf, n->vf, sizeof im->vf); im->bytes = n->bytes; im->fl = n->fl;   // (the new image's list whole: its learned formats too, need among them)
-    n->img = oi; n->m = od; n->views = ov; n->bytes = ob; g_img_bytes -= ob;
-    if (im->holds) { n->zold = im->zold; im->zold = n; }
-    else vka_after(pn_tex_retire_fence(vka_retire_fence(), vka_fence_last()), img_destroy, n);
-    // Views made of the old image are gone with it: the recording memo (g_tgen) and the registered pool slots that name the image are made again
-    atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release);
-    int named = (int)redirty_ids(im);   // PEANUTS(upstream-candidate)
-    return named;
+    return (int)img_take(im, n);
 }
 // DM_VK_IMG_UPGRADE=0 disables binding-driven storage upgrade (live); need checks EXTENDED_USAGE view formats.
 static int storage_able(const vka_img *im, VkFormat need) {

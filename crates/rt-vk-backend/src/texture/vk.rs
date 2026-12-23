@@ -462,6 +462,16 @@ pub(super) struct ImageBlit {
     pub to_box: [[i32; 3]; 2],
 }
 
+/// `VkImageCopy`.
+#[repr(C)]
+pub(super) struct ImageCopy {
+    pub from: Layers,
+    pub from_at: [i32; 3],
+    pub to: Layers,
+    pub to_at: [i32; 3],
+    pub extent: [u32; 3],
+}
+
 /// `VkBufferImageCopy`.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -526,6 +536,7 @@ const _: () = {
     assert!(size_of::<BeginInfo>() == 32);
     assert!(size_of::<MemoryBarrier>() == 24);
     assert!(size_of::<ImageBlit>() == 80);
+    assert!(size_of::<ImageCopy>() == 68);
     assert!(size_of::<SetLayoutInfo>() == 32);
     assert!(size_of::<BindingFlagsInfo>() == 32);
     assert!(size_of::<DescriptorPoolInfo>() == 40);
@@ -578,6 +589,9 @@ pub struct PnVkbTexFns {
     pub begin_command_buffer: PnVkbFn,
     pub end_command_buffer: PnVkbFn,
     pub cmd_blit_image: PnVkbFn,
+    pub cmd_copy_image: PnVkbFn,
+    pub cmd_clear_color_image: PnVkbFn,
+    pub cmd_clear_depth_image: PnVkbFn,
     pub cmd_copy_image_to_buffer: PnVkbFn,
     pub create_set_layout: PnVkbFn,
     pub destroy_set_layout: PnVkbFn,
@@ -665,6 +679,9 @@ functions!(
     begin_command_buffer: unsafe extern "C" fn(Handle, *const BeginInfo) -> i32,
     end_command_buffer: unsafe extern "C" fn(Handle) -> i32,
     cmd_blit_image: unsafe extern "C" fn(Handle, u64, i32, u64, i32, u32, *const ImageBlit, i32),
+    cmd_copy_image: unsafe extern "C" fn(Handle, u64, i32, u64, i32, u32, *const ImageCopy),
+    cmd_clear_color_image: unsafe extern "C" fn(Handle, u64, i32, *const [u32; 4], u32, *const Range),
+    cmd_clear_depth_image: unsafe extern "C" fn(Handle, u64, i32, *const c_void, u32, *const Range),
     cmd_copy_image_to_buffer: unsafe extern "C" fn(Handle, u64, i32, u64, u32, *const BufferImageCopy),
     create_set_layout: Create<SetLayoutInfo>,
     destroy_set_layout: Destroy,

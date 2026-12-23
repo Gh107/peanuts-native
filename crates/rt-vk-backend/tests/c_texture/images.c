@@ -33,12 +33,12 @@ static VkResult vka_imem_bind(VkImage img, uint32_t type, const VkMemoryRequirem
     m->dm = (VkDeviceMemory)(uintptr_t)++handles, m->size = r->size;
     return VK_SUCCESS;
 }
-// Which images share: a key's place among those seen, not what is in it
-static struct keys { uint32_t n, len[4096]; uint8_t key[4096][128]; } zeroed_keys, family_keys;
+// Which images share: a key's place among those seen, not what is in it. With all view formats: the C cut them after six and let images of other formats share memory
+static struct keys { uint32_t n, len[4096]; uint8_t key[4096][128]; uint32_t listed[4096][10]; } zeroed_keys, family_keys;
 static uint32_t key_place(struct keys *s, const void *key, uint32_t len) {
     uint32_t i = 0;
-    while (i < s->n && (s->len[i] != len || memcmp(s->key[i], key, len))) i++;
-    if (i == s->n && s->n < 4096) s->len[s->n] = len, memcpy(s->key[s->n++], key, len);
+    while (i < s->n && (s->len[i] != len || memcmp(s->key[i], key, len) || memcmp(s->listed[i], listed, sizeof listed))) i++;
+    if (i == s->n && s->n < 4096) s->len[s->n] = len, memcpy(s->listed[s->n], listed, sizeof listed), memcpy(s->key[s->n++], key, len);
     return i;
 }
 static VkResult vka_imem_bind_zero(VkImage img, uint32_t type, const VkMemoryRequirements *r, const void *key, uint32_t len, vka_imem *m, int *fresh) {

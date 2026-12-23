@@ -2093,6 +2093,9 @@ typedef struct PnVkbTexFns {
     PnVkbFn begin_command_buffer;
     PnVkbFn end_command_buffer;
     PnVkbFn cmd_blit_image;
+    PnVkbFn cmd_copy_image;
+    PnVkbFn cmd_clear_color_image;
+    PnVkbFn cmd_clear_depth_image;
     PnVkbFn cmd_copy_image_to_buffer;
     PnVkbFn create_set_layout;
     PnVkbFn destroy_set_layout;
@@ -3436,6 +3439,53 @@ void pn_vkb_tbuf_refresh(int id,
 uint64_t pn_vkb_tbuf_image_view(int id,
                                 uint8_t dim,
                                 int32_t *format);
+
+/**
+ * Every level and layer of an image that is not block-compressed becomes zero.
+ *
+ * # Safety
+ *
+ * `im` is an image in the general layout; `cmd` is being recorded by this thread, outside a render pass.
+ */
+void pn_vkb_tex_image_clear(const vka_img *im,
+                            void *cmd);
+
+/**
+ * All that `from` holds into `to`, an image of its shape.
+ *
+ * # Safety
+ *
+ * As for [`pn_vkb_tex_image_clear`], for both.
+ */
+void pn_vkb_tex_image_copy(const vka_img *from, const vka_img *to, void *cmd);
+
+/**
+ * What the GPU drew into `from` at the size of `to` (`DM_RES_SCALE`), or zeros; in words, what was done.
+ *
+ * # Safety
+ *
+ * As for [`pn_vkb_tex_image_clear`], for both; they have one level and layer.
+ */
+const char *pn_vkb_tex_image_rescale(const vka_img *from,
+                                     const vka_img *to,
+                                     void *cmd);
+
+/**
+ * The content of `im`, which was `image` with ASTC blocks in `format` and is uncompressed now, when its storage does not
+ * have it: what the GPU wrote, blitted if it can be, else zeros. `has_content`: `image` has some and can be read now.
+ * `why` it is uncompressed, for the log, may be null.
+ *
+ * # Safety
+ *
+ * As for [`pn_vkb_tex_image_clear`]; `image` is in the general layout; `why` is null or a text.
+ */
+void pn_vkb_tex_keep_demoted(const vka_img *im,
+                             uint64_t image,
+                             int32_t format,
+                             uint32_t usage,
+                             bool has_content,
+                             void *cmd,
+                             const char *why);
 
 /**
  * What the image of `u` holds at first. `counts`: texture follow's counters (`PN_TF_N` of them).

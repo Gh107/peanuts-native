@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""Makes sums.txt: check sums of what the C of vka_tex.c and vka_tbuf.c made of the inputs of inputs.c (formats, sampler IDs, buffer textures, texels read back, first uses, compute passes, learned view formats, the pool's tables, images made, uploads with their content): every
+"""Makes sums.txt: check sums of what the C of vka_tex.c and vka_tbuf.c made of the inputs of inputs.c (formats, sampler IDs, buffer textures, texels read back, first uses, compute passes, learned view formats, the pool's tables, images made, uploads with their content, images given another VkImage): every
 Vulkan call with its values and in its order, every answer and every log line.
 
 The C is cut out as it was in BASE, before this part moved to this crate, and built with the stand-ins of stubs.c. With --new the same inputs go
@@ -45,6 +45,17 @@ def program(new: bool) -> str:
         between(tex, 'static int mem_any(', 'static uint64_t g_st_up'),
         between(tex, 'static int mem_any_mapped(', 'static _Thread_local int g_first_sampled;' if new else '// Switch 2 (NVN2) memory is coherent'),
     ])
+    def swaps(scale: str) -> list[str]:
+        """The places that give an image another VkImage"""
+        why = between(scale, 'static vkrs_deny g_rs_deny;', 'static int rs_blit_ok(')
+        return [
+            between(header, 'enum { RS_WHY_PASS_MIX', 'extern vka_rs_stat vka_rs_st;'), '' if new else '#include "vka_soft.h"\n', (HERE / 'swaps.c').read_text(encoding='utf-8'),
+            between(tex, 'void vka_img_barrier(', '}') + '}\n' if new else '',
+            between(tex, '// im gets n\'s VkImage in place' if new else 'static int img_rebase(', '// A sparse texture whose pages'),
+            between(tex, 'static int ds_here(', 'static void rewrite_pool_slots_now('), between(tex, 'static int soft_harden(', '}'), '}\n',
+            between(tex, 'static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, int will_reupload, uint32_t extra_flags, int bl_pool,\n                              VkImage *old_img_out, VkFormat *old_vk_out, VkImageUsageFlags *old_usage_out, int *old_inited_out) {', 'int vka_tex_demote_astc('),
+            between(tex, 'static int img_swap_in(', '}'), '}\n', why, between(scale, 'static void rs_event(', 'int vka_tex_rs_can('),
+        ]
     images = [between(tex, 'static PnMemIfCensus *g_ifam;', 'uint64_t nvn_sparse_gen(void);')]
     if new:
         parts = [
@@ -67,6 +78,7 @@ def program(new: bool) -> str:
             ''.join(line for line in header.splitlines(True) if line.startswith(('static inline void vka_tex_bindless_ready(', 'static inline void vka_tex_slot_counts('))),
             between(tex, '// ---------- Samplers and buffer textures', '// ---------- Descriptor tables'),
             between(tex, 'static int upload_rows_tracked(', 'static int astc_demote_locked('), between(tex, 'static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {', '// The object each serial'),
+            *swaps(read('vka_resscale.inc')),
             between(tex, '// ---------- Texture pool reads (DM_VK_POOL_FB) ----------', 'static void treg('),
             between(tex, '_Static_assert(sizeof(PnTexSampler)', 'void gpb_set_tex_pool_n('),
             between(tex, 'void gpb_read_texels(', '#endif'),
@@ -123,7 +135,7 @@ def program(new: bool) -> str:
             between(astc, 'int vka_bcn_fallback_decode(', '}'), '}\n',
             between(tex, 'static int tbuf_rows_from(', '// DM_VK_GW_ROWS'), between(tex, 'static int upload_rows_tracked(', 'static int upload_bcn_astc('),
             between(tex, 'static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes);', 'static int img_own('),
-            between(tex, 'typedef struct {\n    VkBuffer buf;\n    VkBufferImageCopy copy;', '// The object each serial'),
+            between(tex, 'typedef struct {\n    VkBuffer buf;\n    VkBufferImageCopy copy;', '// The object each serial'), *swaps(scale),
         ]
         slots = between(tex, '    for (int k = 0; k < g_nsd; k++) {', end)
     return ''.join([

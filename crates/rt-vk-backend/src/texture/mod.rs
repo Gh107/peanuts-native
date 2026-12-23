@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! The textures' Vulkan objects: samplers ([`samplers`]) and buffer textures ([`buffers`]), and what the device makes of a
-//! format ([`formats`]); the images ([`images`]) what a new one holds at first ([`first_use`]) and their content from the game's memory ([`upload`]); the textures' own compute passes ([`compute`]): BCn encoded as ASTC ([`astc`]) and levels packed into block-linear storage ([`tiled_wb`]); and what the game reads back from a texture ([`read`]).
+//! format ([`formats`]); the images ([`images`]) what a new one holds at first ([`first_use`]) and their content from the game's memory ([`upload`]) or an earlier image ([`contents`]); the textures' own compute passes ([`compute`]): BCn encoded as ASTC ([`astc`]) and levels packed into block-linear storage ([`tiled_wb`]); and what the game reads back from a texture ([`read`]).
 //!
 //! What to make, and what is kept of it, `rt-texture` decides; here it is made, recorded and given back. The replay hands
 //! over the device once ([`pn_vkb_tex_init`]).
@@ -9,6 +9,7 @@
 mod astc;
 mod buffers;
 mod compute;
+mod contents;
 mod first_use;
 mod formats;
 mod images;
@@ -22,6 +23,7 @@ mod vk;
 
 pub use astc::*;
 pub use buffers::*;
+pub use contents::*;
 pub use first_use::*;
 pub use formats::*;
 pub use images::*;
