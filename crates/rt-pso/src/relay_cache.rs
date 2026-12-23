@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The shader modules the replay's texture-pool feedback makes per pipeline, kept here for the C hook over
-//! vkCreateShaderModule (`csm_pfb`, `engine/gfx/vk_android/vka_shader.c`) and the pipeline build (`vka_pso.c`).
+//! The shader modules the replay's texture-pool feedback makes per pipeline, kept here for the
+//! module functions of the replay's table (`rt-vk-backend/src/pipeline/driver.rs`) and the pipeline build (`vka_pso.c`).
 //!
 //! - Twins: a pixel module given EarlyFragmentTests has a late twin without them; pipelines whose tests must stay late
 //!   (alpha to coverage, or the alpha test on when the twin's kind is 2) take the twin ([`pn_pso_twin_add`],
@@ -65,7 +65,7 @@ const MODEL_COMPUTE: u32 = 5;
 const FOLD_ALPHA: i32 = 1;
 const FOLD_ALL: i32 = 2;
 /// Not a fold: the init's bit 2 (value 4) for `DM_VK_POS_INVARIANT` ([`crate::pos_invariant`] in the pool feedback's
-/// call, [`crate::pn_pso_pos_csm`] for the modules without it, and the modules the cache makes).
+/// call, [`crate::pos_invariant_if_on`] for the modules without it, and the modules the cache makes).
 const POS_INVARIANT: i32 = 4;
 /// Not a fold: the init's bit 3 (value 8) to lower `ClipDistance[0]` when the device lacks `shaderClipDistance`.
 pub const PN_PSO_INIT_CLIP_DIST: i32 = 8;

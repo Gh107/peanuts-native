@@ -111,56 +111,13 @@ mod hook {
         assert_eq!(call(&w).0, None, "switch off: as before");
     }
 
-    static SEEN: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
-
-    /// The next vkCreateShaderModule: keeps the words it got, makes module 5.
-    unsafe extern "C" fn next(
-        _: *mut core::ffi::c_void,
-        ci: *const core::ffi::c_void,
-        _: *const core::ffi::c_void,
-        m: *mut core::ffi::c_void,
-    ) -> i32 {
-        // SAFETY: the test's create info and module.
-        unsafe {
-            let c = *ci.cast::<rt_pso::PnPsoModuleInfo>();
-            *SEEN.lock().unwrap() = std::slice::from_raw_parts(c.p_code, c.code_size / 4).to_vec();
-            *m.cast::<u64>() = 5;
-        }
-        0
-    }
-
     #[test]
     fn a_module_made_without_the_pool_feedback_takes_its_position_invariant_too() {
         let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let w = super::module(&[&super::CAP, &[4 << 16 | 71, 7, 11, 0]]);
-        let ci = rt_pso::PnPsoModuleInfo {
-            s_type: 16,
-            p_next: std::ptr::null(),
-            flags: 0,
-            code_size: w.len() * 4,
-            p_code: w.as_ptr(),
-        };
-        let make = |fold, m: &mut u64| {
-            pn_pso_relay_init(0, 0, 64, 64, None, None, fold);
-            // SAFETY: live arguments; `next` takes them.
-            unsafe {
-                rt_pso::pn_pso_pos_csm(
-                    next,
-                    std::ptr::null_mut(),
-                    std::ptr::from_ref(&ci).cast(),
-                    std::ptr::null(),
-                    std::ptr::from_mut(m).cast(),
-                )
-            }
-        };
-        let mut m = 0u64;
-        assert_eq!((make(4, &mut m), m), (0, 5));
-        assert_eq!(*SEEN.lock().unwrap(), pos_invariant(&w).unwrap());
-        assert_eq!(make(1, &mut m), 0);
-        assert_eq!(
-            *SEEN.lock().unwrap(),
-            w,
-            "switch off: the words as they came"
-        );
+        pn_pso_relay_init(0, 0, 64, 64, None, None, 4);
+        assert_eq!(rt_pso::pos_invariant_if_on(&w), pos_invariant(&w));
+        pn_pso_relay_init(0, 0, 64, 64, None, None, 1);
+        assert_eq!(rt_pso::pos_invariant_if_on(&w), None, "switch off");
     }
 }

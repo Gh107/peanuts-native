@@ -95,7 +95,12 @@ static void pause_point(int spec) { while (pn_mem_bg_hold(spec, pn_hal_live_cach
 static inline uint64_t fnv(const void *p, size_t n, uint64_t h) {
     const uint8_t *b = p;
     size_t i = 0;
-    for (; i + 8 <= n; i += 8) { uint64_t w; memcpy(&w, b + i, 8); h = (h ^ w) * 0x9E3779B97F4A7C15ull; h ^= h >> 29; }
+    for (; i + 8 <= n; i += 8) {
+        uint64_t w;
+        memcpy(&w, b + i, 8);
+        h = (h ^ w) * 0x9E3779B97F4A7C15ull;
+        h ^= h >> 29;
+    }
     for (; i < n; i++) h = (h ^ b[i]) * 1099511628211ull;
     return h ^ (h >> 32);
 }
@@ -129,11 +134,20 @@ static VkShaderStageFlags stage_bit(int vks) {
 }
 // The layout of a set of shaders (crates/rt-vk-backend/src/pipeline/layouts.rs), out->layout VK_NULL_HANDLE where there is none
 _Static_assert(sizeof(PnVkbLayout) == sizeof(vka_layout) && offsetof(PnVkbLayout, push) == offsetof(vka_layout, push), "vka_layout as rt-vk-backend has it");
+// crates/rt-pso/src/prewarm/record.rs, set_layout.rs and rt-vk-backend's pipeline modules have these values as numbers
+_Static_assert(sizeof(vka_gkey) == sizeof(PnVkbKey) + sizeof(PnVkbKeyVertex) && offsetof(vka_gkey, vin_static) == sizeof(PnVkbKey), "a vka_gkey is those two");
+_Static_assert(VK_PRIMITIVE_TOPOLOGY_PATCH_LIST == 10 && VK_POLYGON_MODE_POINT == 2 && VK_LOGIC_OP_SET == 15 && VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA == 18 && VK_BLEND_OP_MAX == 4
+               && VKA_FS_RETYPE == 4, "Key::possible");
+_Static_assert(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER == 1 && VK_DESCRIPTOR_TYPE_STORAGE_IMAGE == 3 && VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER == 5 && VK_DESCRIPTOR_TYPE_STORAGE_BUFFER == 7
+               && VKA_MEMU_ARENA_BINDING == 382 && VKA_MEMU_REC_BINDING == 383 && VKA_MEMU_PUSH_BYTES == 16 && VKA_GS_CLAIM_BINDING == DMSH_VK_STAGE_GS * DMSH_VK_STAGE_BINDINGS + DMSH_VK_STAGE_BINDINGS - 1
+               && DMSH_VK_KIND_TEX_POOL == 18 && DMSH_VK_KIND_SAMP_POOL == 19 && VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR == 1, "set 0's bindings");
+_Static_assert(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO == 16 && VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO == 17 && VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO == 30
+               && VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO == 32 && VK_INCOMPLETE == 5 && VK_ERROR_OUT_OF_HOST_MEMORY == -1 && VK_ERROR_UNKNOWN == -13 && VKA_NSTAGE == 8, "Vulkan's structures and results");
 int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out) {
     PnVkbLayout *o = (PnVkbLayout *)out;
     const void *const *set = (const void *const *)sh;
     if (pn_vkb_layout_known(set, compute != 0, o)) return out->layout != VK_NULL_HANDLE;
-    vka_tex_bindless_ready();   // the layout holds the pool's sets: made first (vka_tex_desc.c)
+    vka_tex_bindless_ready();   // the layout holds the pool's sets: made first (vka_tex.c)
     PnLayoutShader all[VKA_NSTAGE];
     uint32_t n = 0;
     for (int st = 0; st < VKA_NSTAGE; st++) {
@@ -233,7 +247,11 @@ static void pc_open_once(void) {
     pn_prewarm_ready();
     cw_start();
 }
-static void pc_open(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, pc_open_once); }   // (the prewarm threads it starts call it too: they wait for it)
+static void pc_open(void) {   // (the prewarm threads it starts call it too: they wait for it)
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    vka_shader_lib_id();   // loaded before, not within: DM_VK_SHLIB_CHECK=1 makes pipelines as it loads, which come back here
+    pthread_once(&once, pc_open_once);
+}
 // Save cache and prewarm list after DM_VK_PCACHE_SAVE_S (default 20 s; a large cache with few new pipelines after DM_VK_PCACHE_SAVE_BIG_S, default 150 s) on the saver thread;
 // force=1 saves synchronously now (at suspend and at the end of the run); force=2 schedules within 3 s after a slow pipeline (> 1 s)
 void vka_pso_save(int force) { pn_vkb_cache_save(force, (int)PSO_LIVE_GET(pcache_save_s, 20u), (int)PSO_LIVE_GET(pcache_save_big_s, 150u)); }
@@ -1172,12 +1190,17 @@ static void pw_slots(vka_shader *const sh[VKA_NSTAGE], vka_shader *s5[5], int *k
 // A pipeline the frame path made: into the list unless it is there. sh: the record's five slots. One of a derived shader is left out (its key names no library shader), but a
 // transform feedback capture variant's is kept with its layout for Smoother next start
 static void pw_note(int kind, vka_shader *const sh[5], const void *kb, uint32_t klen) {
-    uint64_t key[5]; vka_tf_layout l; bool capture = kind == PN_PREWARM_GRAPHICS && vka_tf_is_variant(sh[0]);
+    uint64_t key[5];
+    vka_tf_layout l;
+    bool capture = kind == PN_PREWARM_GRAPHICS && vka_tf_is_variant(sh[0]);
     for (int i = 0; i < 5; i++) {
         if (vka_shader_is_variant(sh[i]) && (i || !capture)) return;
         key[i] = sh[i] ? sh[i]->key : 0;
     }
-    if (capture) { key[0] = sh[0]->e->key; if (!vka_tf_layout_of(sh[0], &l)) return; }
+    if (capture) {
+        key[0] = sh[0]->e->key;
+        if (!vka_tf_layout_of(sh[0], &l)) return;
+    }
     pn_prewarm_made((uint8_t)kind, key, kb, klen, capture ? &l : NULL);
 }
 static PnPrewarmOrder g_sw_order;   // immutable while prewarm workers run
@@ -1250,6 +1273,9 @@ static int pw_memu_rec(const PnPrewarmRecord *r) {
 }
 // The numbers of the quick menu's Peanuts tab (dev.peanuts.shaders.HostWatch through Bridge.shaderWatch, engine/peanuts/peanuts_shaderwatch.c): pn_prewarm_watch
 void vka_pso_watch(int out[5]) {
+    out[0] = -1;
+    out[1] = out[2] = out[3] = out[4] = 0;
+    if (!pn_prewarm_is_ready()) return;   // before any switch is read: the quick menu may ask while the game still loads
     int prewarm_set = 0;
     bool ahead = pso_prewarm_threads(&prewarm_set) > 0;
     uint32_t max = pn_pso_prewarm_cap_for_ram(PSO_CFG_GET(prewarm_max, 8192u), pn_env_get("DM_VK_PREWARM_MAX") != NULL, pn_mem_total_mb_cached());

@@ -13,6 +13,7 @@ pub mod facts;
 pub mod fout_comps;
 pub mod fout_retype;
 pub mod gmem_bypass;
+pub mod grown;
 pub mod gs_claim;
 pub mod gs_fill;
 pub mod gs_link;
@@ -21,7 +22,6 @@ pub mod has_cap;
 pub mod img_floatize;
 pub mod img_retype;
 pub mod input_remap;
-pub mod grown;
 mod layouts;
 pub mod learned;
 pub mod module;
@@ -40,8 +40,8 @@ pub mod quad_deriv;
 pub mod quad_shfl;
 pub mod relay_cache;
 pub mod replay;
-mod shader_library;
 pub mod set_layout;
+mod shader_library;
 pub mod shard_idx;
 pub mod spec_freeze;
 pub mod stamp;
@@ -60,7 +60,7 @@ pub use clip_dist::{
     lower_clip_dist_fragment, lower_clip_dist_vertex, pn_pso_clip_dist_fragment_alloc,
     pn_pso_clip_dist_scan, pn_pso_clip_dist_vertex_alloc,
 };
-pub use demote_kill::{demote_early_kill, demote_early_kill_counted, pn_pso_demote_kill_alloc};
+pub use demote_kill::{demote_early_kill, demote_early_kill_counted};
 pub use dual_src::{dual_src, pn_pso_dual_src};
 pub use facts::{
     PN_PSO_UNBOUNDED_BUFFER, PN_PSO_UNBOUNDED_IMAGE, PnPsoFsFacts, fs_facts, pn_pso_facts_get,
@@ -72,7 +72,7 @@ pub use gmem_bypass::{gmem_bypass, pn_pso_gmem_bypass_alloc};
 pub use gs_claim::{gs_claim, pn_pso_gs_claim_alloc};
 pub use gs_fill::{gs_fill, pn_pso_gs_fill_alloc};
 pub use gs_link::{gs_link, pn_pso_gs_link_alloc};
-pub use guarded_log2::{guarded_log2, pn_pso_guarded_log2_alloc};
+pub use guarded_log2::guarded_log2;
 pub use has_cap::{has_cap, pn_pso_has_cap};
 pub use img_floatize::{img_floatize, pn_pso_img_floatize_alloc};
 pub use img_retype::{img_retype, pn_pso_img_retype_alloc};
@@ -82,7 +82,7 @@ pub use pool_fb::{
     pn_pso_relay_pixel, pn_pso_relay_plan, pn_pso_relay_vertex, pool_fb, relay_pixel, relay_plan,
     relay_vertex,
 };
-pub use pos_invariant::{PnPsoCsmFn, pn_pso_pos_csm, pos_invariant, pos_invariant_if_on};
+pub use pos_invariant::{pos_invariant, pos_invariant_if_on};
 pub use ppcover::{
     PnPsoPpcoverEnt, pn_pso_ppcover_drop_cover, pn_pso_ppcover_key, pn_pso_ppcover_slot,
     ppcover_drop_cover, ppcover_key, ppcover_slot,
@@ -94,22 +94,20 @@ pub use pso_atlas::{
     pn_pso_sync_budget_take, pn_pso_sync_miss_finish, pn_pso_sync_miss_reason,
     pn_pso_sync_reason_name, pn_pso_sync_why,
 };
+pub use pso_cache::{
+    FNV1A_64_OFFSET, FNV1A_64_PRIME, PN_PSO_PREWARM_CAP_DEFAULT, PN_PSO_PREWARM_CAP_LOW_MEM,
+    PN_PSO_PREWARM_MIN_AVAIL_PCT, PN_PSO_PREWARM_TIGHT_RAM_MB, blob_hash, cs_lane_wait_us,
+    pn_pso_cs_lane_wait_us, pn_pso_prewarm_cap_for_ram, pn_pso_prewarm_prefetch_mode_for_ram,
+    pn_pso_prewarm_should_stop, prewarm_cap_for_ram, prewarm_prefetch_mode_for_ram,
+    prewarm_should_stop, should_save_blob,
+};
 pub use pso_gate::{
     PN_PSO_GATE_CAP, PN_PSO_GATE_CAP_MAX, PN_PSO_GATE_FAIR_MS, PN_PSO_GATE_HEAVY_MS,
     PN_PSO_GATE_MAPS_BUDGET_PCT, PN_PSO_GATE_MAPS_PER, PN_PSO_GATE_MEM_FREE_MB,
     PN_PSO_GATE_MEM_PER_MB, PN_PSO_PREP_MIN_AVAIL_MB, PnPsoGateState, pn_pso_gate_cap_default,
     pn_pso_gate_may_enter, pn_pso_gate_slots, pn_pso_gate_take_oldest, pn_pso_prep_low_mem,
 };
-pub use pso_cache::{
-    FNV1A_64_OFFSET, FNV1A_64_PRIME, PN_PSO_PREWARM_CAP_DEFAULT, PN_PSO_PREWARM_CAP_LOW_MEM,
-    PN_PSO_PREWARM_MIN_AVAIL_PCT, PN_PSO_PREWARM_TIGHT_RAM_MB, blob_hash, cs_lane_wait_us,
-    mark_post_prewarm_save_due, pn_pso_cache_blob_hash, pn_pso_cache_mark_post_prewarm_save,
-    pn_pso_cache_should_save, pn_pso_cache_take_post_prewarm_save, pn_pso_cs_lane_wait_us,
-    pn_pso_prewarm_cap_for_ram, pn_pso_prewarm_prefetch_mode_for_ram, pn_pso_prewarm_should_stop,
-    prewarm_cap_for_ram, prewarm_prefetch_mode_for_ram, prewarm_should_stop, should_save_blob,
-    take_post_prewarm_save_due,
-};
-pub use quad_deriv::{OneLane, one_lane, pn_pso_one_lane_alloc, quad_deriv};
+pub use quad_deriv::{OneLane, one_lane, quad_deriv};
 pub use quad_shfl::{pn_pso_quad_shfl_alloc, quad_shfl};
 pub use relay_cache::{
     PnPsoDropModuleFn, PnPsoMakeModuleFn, PnPsoModuleInfo, PnPsoStageInfo, pn_pso_relay_forget,
@@ -117,15 +115,14 @@ pub use relay_cache::{
     pn_pso_twin_pick, pn_pso_twin_take, relay_kept,
 };
 pub use replay::{
-    PoolReads, pool_reads,
-    pn_pso_dual_src_alloc, pn_pso_fs_scan, pn_pso_pool_fb_alloc, pn_pso_precise_depth_alloc,
-    pn_pso_spec_freeze_alloc, pn_pso_vin_retype_alloc,
+    PoolReads, pn_pso_dual_src_alloc, pn_pso_pool_fb_alloc, pn_pso_precise_depth_alloc,
+    pn_pso_spec_freeze_alloc, pn_pso_vin_retype_alloc, pool_reads,
 };
 #[cfg(unix)]
 pub use shader_library::{
     vka_shlib_advise_drop, vka_shlib_candidate_abi, vka_shlib_check_abi, vka_shlib_close,
-    vka_shlib_decode, vka_shlib_entry_hash, vka_shlib_find, vka_shlib_module,
-    vka_shlib_open_abi, vka_shlib_str,
+    vka_shlib_decode, vka_shlib_entry_hash, vka_shlib_find, vka_shlib_module, vka_shlib_open_abi,
+    vka_shlib_str,
 };
 pub use shard_idx::{
     PN_PSO_SHARD_IDX_MAX_ENTRIES, PN_PSO_SHARD_IDX_VERSION, pick_victim, plan_cold_scan,
@@ -138,13 +135,14 @@ pub use subgroup_rows::{pn_pso_subgroup_rows, subgroup_rows};
 pub use subgroup_single::{pn_pso_subgroup_single_alloc, subgroup_single};
 pub use table_pool::{PnTabPool, pn_pso_table_pool_alloc, table_pool};
 pub use tbuf_atomic::{
-    TbufAtomicResult, pn_pso_tbuf_atomic_desc, pn_pso_tbuf_atomic_rewrite,
-    pn_pso_tbuf_atomic_stage_alloc, rewrite_tbuf_atomics, rewrite_tbuf_atomics_base,
-    stage_binding_base,
+    TbufAtomicResult, pn_pso_tbuf_atomic_desc, pn_pso_tbuf_atomic_rewrite, rewrite_tbuf_atomics,
+    rewrite_tbuf_atomics_base, stage_binding_base,
 };
 pub use tf::{PnTfLayout, xfb};
 pub use vin_retype::{pn_pso_vin_retype, vin_retype};
-pub use zonly::{pn_pso_vk_int_class, pn_pso_zonly_fixed, pn_pso_zonly_float_outs, pn_pso_zonly_targets};
+pub use zonly::{
+    pn_pso_vk_int_class, pn_pso_zonly_fixed, pn_pso_zonly_float_outs, pn_pso_zonly_targets,
+};
 
 /// Bit offset for integer-to-float vertex input conversion masks (replaces `VKA_VIN_CVT`).
 pub const PN_PSO_VIN_CVT: u32 = 16;

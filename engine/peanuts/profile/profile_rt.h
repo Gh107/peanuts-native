@@ -94,7 +94,7 @@ typedef struct {
     dm_pf_fps_steps_t fps_steps[DM_PROFILE_FPS_STEPS_CAP];
     uint32_t ndrs_ctl;
     dm_pf_drs_ctl_t drs_ctl[DM_PROFILE_DRS_CTL_CAP];
-    uint32_t push_desc_qcom_old_off;   // game.tsv push_desc_qcom_old off (vka_pso.c layout_slow)
+    uint32_t push_desc_qcom_old_off;   // game.tsv push_desc_qcom_old off (rt-vk-backend pipeline/layouts.rs)
     uint32_t avc_low_latency;   // game.tsv avc_low_latency (movie_avc_android.c)
     uint32_t movie_nv12_colorspace;   // game.tsv movie_nv12_colorspace (hle_movie.c)
     uint32_t sb_gw;   // game.tsv sb_gw on (vka_draw.c stage_writes)

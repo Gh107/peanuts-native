@@ -177,6 +177,11 @@ static void draws(uint32_t at, const char *dir, int asked_) {
         if (plan.other_input) V.vin_dyn = !V.vin_dyn;
         has_live = 1; live.prewarm_keep = plan.keep;
     }
+    if (at >= 210 && at % 2) {   // the quick menu asks before the configuration is there: it must not decide the switches
+        has_cfg = 0;
+        watched();
+        has_cfg = 1;
+    }
     opened();
     if (at >= 210) {
         watched();

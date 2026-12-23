@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! PSO cache blob deduplication, post-prewarm save coordination, and tight-RAM startup prewarm
+//! PSO cache blob deduplication and tight-RAM startup prewarm
 //! bounds exposed across the `pn_pso.h` C ABI.
-
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::learned::{PnLearnedPipeline, runs_since};
 
@@ -23,8 +21,6 @@ pub const PN_PSO_PREWARM_MIN_AVAIL_PCT: u64 = 25;
 /// What only runs before the last one used is made ahead only while this much more (MiB) than the
 /// memory floor is available, on a driver that holds about 6 MB for each pipeline.
 pub const PN_PSO_PREWARM_OLDER_SPARE_MB: u64 = 3072;
-
-static POST_PREWARM_SAVE_DUE: AtomicBool = AtomicBool::new(false);
 
 /// Computes a deterministic, non-zero 64-bit FNV-1a hash of `bytes`.
 ///
@@ -53,16 +49,6 @@ pub fn should_save_blob(prev_hash: u64, prev_len: usize, bytes: &[u8]) -> (bool,
     } else {
         (true, h)
     }
-}
-
-/// Marks a post-prewarm pipeline cache save as due.
-pub fn mark_post_prewarm_save_due() {
-    POST_PREWARM_SAVE_DUE.store(true, Ordering::Release);
-}
-
-/// Consumes and returns the post-prewarm save trigger flag.
-pub fn take_post_prewarm_save_due() -> bool {
-    POST_PREWARM_SAVE_DUE.swap(false, Ordering::AcqRel)
 }
 
 /// Bounds the startup prewarm cap on tight-RAM devices (`< 6 GiB`) unless explicitly overridden.
@@ -112,64 +98,6 @@ pub fn cs_lane_wait_us(mem_mb: u32, avail_mb: u64, active_workers: u32, waited_m
     }
     let cap_ms = if avail_mb >= 256 { 500 } else { 2000 };
     if waited_ms < cap_ms { 100_000 } else { 0 }
-}
-
-/// C ABI of [`blob_hash`]: returns `0` when `data` is null or `len == 0`.
-///
-/// # Safety
-/// `data` must be null or point to `len` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_cache_blob_hash(data: *const u8, len: usize) -> u64 {
-    if data.is_null() || len == 0 {
-        return 0;
-    }
-    // SAFETY: non-null with `len` readable bytes per contract.
-    let bytes = unsafe { core::slice::from_raw_parts(data, len) };
-    std::panic::catch_unwind(|| blob_hash(bytes)).unwrap_or(0)
-}
-
-/// C ABI of [`should_save_blob`]: returns `true` when the blob should be written and stores its
-/// hash in `*out_hash` (when non-null). Requires both `prev_hash == hash` and `prev_len == len`
-/// to skip a write.
-///
-/// # Safety
-/// `data` must be null or point to `len` readable bytes; `out_hash` must be null or writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_cache_should_save(
-    prev_hash: u64,
-    prev_len: usize,
-    data: *const u8,
-    len: usize,
-    out_hash: *mut u64,
-) -> bool {
-    if data.is_null() || len == 0 {
-        if !out_hash.is_null() {
-            // SAFETY: non-null and writable per contract.
-            unsafe { *out_hash = prev_hash };
-        }
-        return false;
-    }
-    // SAFETY: non-null with `len` readable bytes per contract.
-    let bytes = unsafe { core::slice::from_raw_parts(data, len) };
-    let (save, h) = std::panic::catch_unwind(|| should_save_blob(prev_hash, prev_len, bytes))
-        .unwrap_or((true, 0));
-    if !out_hash.is_null() {
-        // SAFETY: non-null and writable per contract.
-        unsafe { *out_hash = h };
-    }
-    save
-}
-
-/// C ABI of [`mark_post_prewarm_save_due`].
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_cache_mark_post_prewarm_save() {
-    mark_post_prewarm_save_due();
-}
-
-/// C ABI of [`take_post_prewarm_save_due`].
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_cache_take_post_prewarm_save() -> bool {
-    take_post_prewarm_save_due()
 }
 
 /// C ABI of [`prewarm_cap_for_ram`].
@@ -529,15 +457,6 @@ mod tests {
     }
 
     #[test]
-    fn post_prewarm_save_flag_is_one_shot() {
-        let _ = take_post_prewarm_save_due();
-        assert!(!take_post_prewarm_save_due());
-        mark_post_prewarm_save_due();
-        assert!(take_post_prewarm_save_due());
-        assert!(!take_post_prewarm_save_due());
-    }
-
-    #[test]
     fn prewarm_bounds_match_ram_tiers() {
         assert_eq!(pn_pso_prewarm_cap_for_ram(8192, false, 4096), 4096);
         assert_eq!(pn_pso_prewarm_cap_for_ram(8192, false, 6143), 4096);
@@ -581,40 +500,5 @@ mod tests {
         assert_eq!(pn_pso_cs_lane_wait_us(1024, 200, 0, 0), 100_000);
         assert_eq!(pn_pso_cs_lane_wait_us(1024, 200, 0, 1999), 100_000);
         assert_eq!(pn_pso_cs_lane_wait_us(1024, 200, 0, 2000), 0);
-    }
-
-    #[test]
-    fn c_abi_dedup_and_null_safety() {
-        let mut h = 99u64;
-        assert_eq!(unsafe { pn_pso_cache_blob_hash(core::ptr::null(), 16) }, 0);
-        assert!(!unsafe { pn_pso_cache_should_save(7, 8, core::ptr::null(), 0, &mut h) });
-        assert_eq!(h, 7);
-
-        let data = b"pipeline-cache-blob-v1";
-        assert!(unsafe { pn_pso_cache_should_save(0, 0, data.as_ptr(), data.len(), &mut h) });
-        assert_ne!(h, 0);
-        let first_h = h;
-        assert!(!unsafe {
-            pn_pso_cache_should_save(first_h, data.len(), data.as_ptr(), data.len(), &mut h)
-        });
-        assert_eq!(h, first_h);
-        // Same hash but mismatched length must still trigger a save.
-        assert!(unsafe {
-            pn_pso_cache_should_save(first_h, data.len() - 1, data.as_ptr(), data.len(), &mut h)
-        });
-        assert_eq!(h, first_h);
-
-        let mut flipped = *data;
-        flipped[data.len() - 1] ^= 0x80;
-        assert!(unsafe {
-            pn_pso_cache_should_save(
-                first_h,
-                flipped.len(),
-                flipped.as_ptr(),
-                flipped.len(),
-                &mut h,
-            )
-        });
-        assert_ne!(h, first_h);
     }
 }

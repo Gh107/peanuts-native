@@ -477,11 +477,6 @@ typedef struct PnPlayedSource {
 } PnPlayedSource;
 
 /**
- * The driver's vkCreateShaderModule (or the next hook under it), as the module hook passes it on.
- */
-typedef int32_t (*PnPsoCsmFn)(void*, const void*, const void*, void*);
-
-/**
  * Open-addressing hash table entry tracking a shader key, occurrence count, and flag.
  */
 typedef struct PnPsoPpcoverEnt {
@@ -887,15 +882,6 @@ uint32_t *pn_pso_cs_img_ubo(const uint32_t *w,
                             size_t errn);
 
 /**
- * C ABI of [`demote_early_kill`]: returns a `malloc`'d buffer when rewritten (caller releases
- * with `free`), or null when `has_demote` is false, the module is unchanged, or inputs are null.
- *
- * # Safety
- * `w` must be null or point to `nw` readable words; `out_nw` must be null or writable.
- */
-uint32_t *pn_pso_demote_kill_alloc(const uint32_t *w, size_t nw, bool has_demote, size_t *out_nw);
-
-/**
  * C ABI of [`dual_src`]. Writes the rewritten module into `out` (room for `out_cap` words: `nw + 4` is always
  * enough) and its length into `*out_nw`; on a refusal its reason into `err` (`errn` bytes, NUL-terminated and cut to
  * fit, as `snprintf`). Returns 1 when rewritten, 0 when refused, -1 on a null pointer, too little room or a panic.
@@ -1028,17 +1014,6 @@ uint32_t *pn_pso_gs_link_alloc(const uint32_t *gw,
                                size_t errn);
 
 /**
- * C ABI of [`guarded_log2()`]. Returns a `malloc`'d module (release with `free`), or null when nothing changed.
- *
- * # Safety
- * `w` must be null or point to `nw` readable words. Non-null outputs must be writable.
- */
-uint32_t *pn_pso_guarded_log2_alloc(const uint32_t *w,
-                                    size_t nw,
-                                    size_t *out_nw,
-                                    int32_t *out_sites);
-
-/**
  * C ABI of [`has_cap`]: 1 or 0 (also for a null `w` or a panic).
  *
  * # Safety
@@ -1103,11 +1078,6 @@ uint32_t *pn_pso_input_remap_alloc(const uint32_t *w,
  * `host` is readable, what it points to is as [`PnModuleHost`] says, and its functions may be called from any thread.
  */
 void pn_module_open(const struct PnModuleHost *host);
-
-/**
- * The library played was built for `lanes`: decides how each stage runs its subgroup operations.
- */
-void pn_module_library(uint32_t lanes);
 
 /**
  * The subgroup size pipelines of a stage (`DMSH_VK_STAGE_*`) pin for a shader with subgroup operations, 0: none.
@@ -1311,20 +1281,6 @@ int32_t pn_pso_relay_pixel(const uint32_t *w,
                            size_t errn);
 
 /**
- * C ABI for the module hook's modules that skip the pool feedback's rewrite: `next(d, ci, a, m)`, with `ci`'s words
- * given [`pos_invariant`] first when `DM_VK_POS_INVARIANT` is on; returns `next`'s result.
- *
- * # Safety
- * The arguments are those of vkCreateShaderModule and `next` must be it; `ci` must be null or point to a readable
- * `PnPsoModuleInfo` (a `VkShaderModuleCreateInfo`) whose `p_code` is null or points to `code_size` readable bytes.
- */
-int32_t pn_pso_pos_csm(PnPsoCsmFn next,
-                       void *d,
-                       const void *ci,
-                       const void *a,
-                       void *m);
-
-/**
  * C ABI of [`ppcover_key`].
  *
  * Returns `0` when `pd` is null, `half` is not `0` or `1`, or the byte offset overflows.
@@ -1393,6 +1349,12 @@ void pn_prewarm_open(const struct PnPrewarmHost *host);
  * The list is read and its prewarm planned: [`pn_prewarm_watch`] has numbers from now.
  */
 void pn_prewarm_ready(void);
+
+/**
+ * Whether [`pn_prewarm_ready`] was called. Until then no switch may be read for [`pn_prewarm_watch`]: the configuration
+ * may not be there yet, and the first value [`pn_prewarm_learning`] is given holds for the run.
+ */
+bool pn_prewarm_is_ready(void);
 
 struct PnPrewarmKnown pn_prewarm_known(void);
 
@@ -1559,38 +1521,6 @@ int32_t pn_pso_sync_miss_reason(bool writes,
 int32_t pn_pso_sync_miss_finish(int32_t why, uint64_t elapsed_ns, int32_t last_pending);
 
 /**
- * C ABI of [`blob_hash`]: returns `0` when `data` is null or `len == 0`.
- *
- * # Safety
- * `data` must be null or point to `len` readable bytes.
- */
-uint64_t pn_pso_cache_blob_hash(const uint8_t *data, size_t len);
-
-/**
- * C ABI of [`should_save_blob`]: returns `true` when the blob should be written and stores its
- * hash in `*out_hash` (when non-null). Requires both `prev_hash == hash` and `prev_len == len`
- * to skip a write.
- *
- * # Safety
- * `data` must be null or point to `len` readable bytes; `out_hash` must be null or writable.
- */
-bool pn_pso_cache_should_save(uint64_t prev_hash,
-                              size_t prev_len,
-                              const uint8_t *data,
-                              size_t len,
-                              uint64_t *out_hash);
-
-/**
- * C ABI of [`mark_post_prewarm_save_due`].
- */
-void pn_pso_cache_mark_post_prewarm_save(void);
-
-/**
- * C ABI of [`take_post_prewarm_save_due`].
- */
-bool pn_pso_cache_take_post_prewarm_save(void);
-
-/**
  * C ABI of [`prewarm_cap_for_ram`].
  */
 uint32_t pn_pso_prewarm_cap_for_ram(uint32_t configured, bool explicit_, uint64_t total_ram_mb);
@@ -1681,21 +1611,6 @@ bool pn_pso_gate_may_enter(const struct PnPsoGateState *s, int32_t slots, bool f
  * Returns `true` when `avail_mb` is known (non-zero) and strictly below `floor_mb` (non-zero).
  */
 bool pn_pso_prep_low_mem(uint64_t avail_mb, uint64_t floor_mb);
-
-/**
- * C ABI of [`one_lane()`]. Returns a `malloc`'d module (release with `free`), or null when nothing changed. `err` says
- * why a rewrite was refused and may be filled with a module returned: the other rewrite's.
- *
- * # Safety
- * `w` must be null or point to `nw` readable words. Non-null outputs must be writable for their stated sizes.
- */
-uint32_t *pn_pso_one_lane_alloc(const uint32_t *w,
-                                size_t nw,
-                                bool quad,
-                                size_t *out_nw,
-                                int *sites,
-                                char *err,
-                                size_t errn);
 
 /**
  * C ABI of [`quad_shfl`]. Returns a `malloc`'d module (release with `free`), or null.
@@ -1827,13 +1742,6 @@ uint32_t *pn_pso_dual_src_alloc(const uint32_t *w,
                                 size_t *out_nw,
                                 char *err,
                                 size_t errn);
-
-/**
- * Record fragment facts even when no component mask was requested.
- * # Safety
- * w must contain nw readable words and fcomp must be null or writable for eight bytes.
- */
-int pn_pso_fs_scan(const uint32_t *w, size_t nw, uint8_t *fcomp, uint64_t key, bool note);
 
 /**
  * [`pool_reads`] for C. Returns a module owned by the caller (release with free), or null.
@@ -2201,23 +2109,6 @@ uint32_t *pn_pso_table_pool_alloc(const uint32_t *w,
                                   int *sites,
                                   char *err,
                                   size_t errn);
-
-/**
- * C ABI of [`rewrite_tbuf_atomics_base`] for a shader stage ID (`dmsh_abi_vk.h`).
- *
- * Returns a `malloc`'d buffer owned by the caller (release with `free`) when rewritten,
- * populating `*out_nwords` and `*out_mask` (when non-null). Returns null when unchanged,
- * on fast-path skip, on null/empty input, or on error/panic.
- *
- * # Safety
- * `words` must be null or point to `nwords` readable `u32` words. Non-null outputs
- * (`out_nwords`, `out_mask`) must be writable.
- */
-uint32_t *pn_pso_tbuf_atomic_stage_alloc(const uint32_t *words,
-                                         size_t nwords,
-                                         uint8_t stage,
-                                         size_t *out_nwords,
-                                         uint64_t *out_mask);
 
 /**
  * Maps `VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER` (5) to `VK_DESCRIPTOR_TYPE_STORAGE_BUFFER` (7)

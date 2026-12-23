@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use rt_pso::{one_lane, pn_pso_one_lane_alloc, quad_deriv};
+use rt_pso::{one_lane, quad_deriv};
 
 fn ins(op: u32, operands: &[u32]) -> Vec<u32> {
     let mut v = vec![((operands.len() as u32 + 1) << 16) | op];
@@ -239,40 +239,4 @@ fn a_module_it_does_not_apply_to_is_left_or_refused() {
         "{}",
         r.refused
     );
-}
-
-#[test]
-fn the_c_call_gives_the_same_module() {
-    unsafe extern "C" {
-        fn free(p: *mut core::ffi::c_void);
-    }
-    let m = module(&[], &[ins(61, &[U32, RESULT, LANE])]);
-    let want = one_lane(&m, true).words.expect("rewritten");
-    let (mut n, mut sites) = (0usize, 0);
-    let mut err = [1 as core::ffi::c_char; 64];
-    // SAFETY: `m` holds `m.len()` words, the outputs are writable, and the result is freed once.
-    unsafe {
-        let p = pn_pso_one_lane_alloc(
-            m.as_ptr(),
-            m.len(),
-            true,
-            &mut n,
-            &mut sites,
-            err.as_mut_ptr(),
-            err.len(),
-        );
-        assert!(!p.is_null() && sites == 1 && err[0] == 0);
-        assert_eq!(core::slice::from_raw_parts(p, n), want);
-        free(p.cast());
-        let p = pn_pso_one_lane_alloc(
-            core::ptr::null(),
-            0,
-            true,
-            &mut n,
-            &mut sites,
-            err.as_mut_ptr(),
-            err.len(),
-        );
-        assert!(p.is_null() && sites == 0 && err[0] != 0);
-    }
 }

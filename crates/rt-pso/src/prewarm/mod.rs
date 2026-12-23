@@ -602,6 +602,13 @@ pub extern "C" fn pn_prewarm_ready() {
     STATE.ready.store(true, Release);
 }
 
+/// Whether [`pn_prewarm_ready`] was called. Until then no switch may be read for [`pn_prewarm_watch`]: the configuration
+/// may not be there yet, and the first value [`pn_prewarm_learning`] is given holds for the run.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_prewarm_is_ready() -> bool {
+    STATE.ready.load(Acquire)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_prewarm_known() -> PnPrewarmKnown {
     PnPrewarmKnown {

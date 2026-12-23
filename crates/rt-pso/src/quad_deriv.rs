@@ -18,10 +18,6 @@
 //! A source outside the quad reads its corner in this quad. Fine derivatives are undefined where the quad diverges.
 //! The other subgroup operations are left to [`crate::subgroup_single()`].
 
-use core::ffi::{c_char, c_int};
-
-use crate::replay::{c_words, put_text, to_c};
-
 const OP_ENTRY_POINT: u32 = 15;
 const OP_CAPABILITY: u32 = 17;
 const OP_TYPE_BOOL: u32 = 20;
@@ -453,45 +449,5 @@ pub fn one_lane(w: &[u32], quad: bool) -> OneLane {
         words,
         sites,
         refused,
-    }
-}
-
-/// C ABI of [`one_lane()`]. Returns a `malloc`'d module (release with `free`), or null when nothing changed. `err` says
-/// why a rewrite was refused and may be filled with a module returned: the other rewrite's.
-///
-/// # Safety
-/// `w` must be null or point to `nw` readable words. Non-null outputs must be writable for their stated sizes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_one_lane_alloc(
-    w: *const u32,
-    nw: usize,
-    quad: bool,
-    out_nw: *mut usize,
-    sites: *mut c_int,
-    err: *mut c_char,
-    errn: usize,
-) -> *mut u32 {
-    // SAFETY: per contract.
-    unsafe {
-        let words = c_words(w, nw);
-        let r = std::panic::catch_unwind(|| one_lane(words, quad)).unwrap_or_else(|_| OneLane {
-            words: None,
-            sites: 0,
-            refused: "rt-pso panicked".into(),
-        });
-        let p = r
-            .words
-            .as_ref()
-            .map_or(core::ptr::null_mut(), |o| to_c(o, out_nw));
-        let lost = r.words.is_some() && p.is_null();
-        if !sites.is_null() {
-            *sites = if lost {
-                0
-            } else {
-                c_int::try_from(r.sites).unwrap_or(c_int::MAX)
-            };
-        }
-        put_text(err, errn, if lost { "out of memory" } else { &r.refused });
-        p
     }
 }

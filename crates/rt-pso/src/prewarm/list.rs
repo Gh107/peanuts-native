@@ -7,7 +7,7 @@
 
 use super::hashes::Hashes;
 use super::record::*;
-use crate::cache_files::{retain_newest, write_whole};
+use crate::cache_files::retain_newest;
 use std::mem::{offset_of, size_of};
 
 const MAGIC: &[u8; 8] = b"NXVKPW2\0";
@@ -173,12 +173,6 @@ pub fn nearest(loaded: &Loaded, kind: u8, shaders: &[u64; 5], key: &[u8]) -> Opt
     let mut parts = best?.join(", ");
     parts.truncate(255); // what the line has room for
     Some((same, parts))
-}
-
-/// Writes `file` to `path`, unless it cannot be made.
-pub fn save(path: &str, file: Option<(Vec<u8>, u32)>) -> Option<u32> {
-    let (file, n) = file?;
-    write_whole(path, &file).then_some(n)
 }
 
 #[cfg(test)]

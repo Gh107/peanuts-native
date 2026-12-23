@@ -10,10 +10,7 @@
 //! member, gets `Invariant` next to that decoration; an input one (a later stage's `gl_in`) gets it too, which
 //! changes nothing there (GLSL's rule for invariant inputs).
 
-use core::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-use crate::PnPsoModuleInfo;
 
 const OP_DECORATE: u32 = 71;
 const OP_MEMBER_DECORATE: u32 = 72;
@@ -40,44 +37,6 @@ pub fn pos_invariant_if_on(w: &[u32]) -> Option<Vec<u32>> {
     crate::relay_cache::pos_invariant_on()
         .then(|| pos_invariant_made(w))
         .flatten()
-}
-
-/// The driver's vkCreateShaderModule (or the next hook under it), as the module hook passes it on.
-pub type PnPsoCsmFn = unsafe extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut c_void) -> i32;
-
-/// C ABI for the module hook's modules that skip the pool feedback's rewrite: `next(d, ci, a, m)`, with `ci`'s words
-/// given [`pos_invariant`] first when `DM_VK_POS_INVARIANT` is on; returns `next`'s result.
-///
-/// # Safety
-/// The arguments are those of vkCreateShaderModule and `next` must be it; `ci` must be null or point to a readable
-/// `PnPsoModuleInfo` (a `VkShaderModuleCreateInfo`) whose `p_code` is null or points to `code_size` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_pos_csm(
-    next: PnPsoCsmFn,
-    d: *mut c_void,
-    ci: *const c_void,
-    a: *const c_void,
-    m: *mut c_void,
-) -> i32 {
-    if ci.is_null() {
-        // SAFETY: the caller's own arguments.
-        return unsafe { next(d, ci, a, m) };
-    }
-    // SAFETY: non-null and readable per contract.
-    let c = unsafe { *ci.cast::<PnPsoModuleInfo>() };
-    let inv = if c.p_code.is_null() || c.code_size < 20 {
-        None
-    } else {
-        // SAFETY: `code_size` readable bytes per contract.
-        pos_invariant_if_on(unsafe { core::slice::from_raw_parts(c.p_code, c.code_size / 4) })
-    };
-    let Some(w) = inv else {
-        // SAFETY: as above.
-        return unsafe { next(d, ci, a, m) };
-    };
-    let c2 = PnPsoModuleInfo { code_size: w.len() * 4, p_code: w.as_ptr(), ..c };
-    // SAFETY: `c2` is `ci` with its words replaced, live for the call.
-    unsafe { next(d, std::ptr::from_ref(&c2).cast(), a, m) }
 }
 
 /// The module with every `BuiltIn Position` also decorated `Invariant`, or `None` when it has none without it or

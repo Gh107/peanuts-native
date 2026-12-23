@@ -11,7 +11,6 @@
 //! Only a `log2` whose value, through multiplies, reaches nothing but conditional blocks and an `exp2` in one of them is
 //! rewritten. Any other keeps its NaN: a guest may use it (`min(NaN, 1)` is 1, `min(0, 1)` is 0).
 
-use crate::replay::{c_words, to_c};
 use std::collections::{HashMap, HashSet};
 
 const OP_EXT_INST_IMPORT: u32 = 11;
@@ -229,29 +228,4 @@ pub fn guarded_log2(w: &[u32]) -> Option<(Vec<u32>, usize)> {
     out.extend_from_slice(&w[from..]);
     out[3] = bound;
     Some((out, sites.len()))
-}
-
-/// C ABI of [`guarded_log2()`]. Returns a `malloc`'d module (release with `free`), or null when nothing changed.
-///
-/// # Safety
-/// `w` must be null or point to `nw` readable words. Non-null outputs must be writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_guarded_log2_alloc(
-    w: *const u32,
-    nw: usize,
-    out_nw: *mut usize,
-    out_sites: *mut i32,
-) -> *mut u32 {
-    // SAFETY: `w` per contract.
-    match std::panic::catch_unwind(|| guarded_log2(unsafe { c_words(w, nw) })) {
-        Ok(Some((o, sites))) => {
-            if !out_sites.is_null() {
-                // SAFETY: writable per contract.
-                unsafe { *out_sites = i32::try_from(sites).unwrap_or(i32::MAX) };
-            }
-            // SAFETY: `out_nw` per contract.
-            unsafe { to_c(&o, out_nw) }
-        }
-        _ => core::ptr::null_mut(),
-    }
 }

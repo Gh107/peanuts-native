@@ -138,7 +138,7 @@ static void opened(void) {
     said("library %016llx differs %u, %d compute shaders", (unsigned long long)vka_shader_lib_id(), vka_shader_lib_differs(), vka_shader_lib_stage_keys(DMSH_VK_STAGE_CS, NULL, 0));
 }
 static void has(uint64_t key) {
-    said("has %016llx: %d, %016llx, form %d", (unsigned long long)key, vka_shader_lib_has(key), (unsigned long long)vka_shader_content(key), vka_shader_memu_key(key));
+    said("has %016llx: %d, form %d", (unsigned long long)key, vka_shader_lib_has(key), vka_shader_memu_key(key));
 }
 // Where the library comes from: the pack folder, DM_VK_SHLIB, DM_VK_SHLIB_MODS, the device's storage buffer alignment
 #define EIGHT "1.lib:1.lib:1.lib:1.lib:1.lib:1.lib:1.lib:1.lib"

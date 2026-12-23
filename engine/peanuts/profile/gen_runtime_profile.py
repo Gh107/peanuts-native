@@ -425,7 +425,7 @@ def build_profile_bytes(g, modules_override=None):
 FIELD_NOTES = {
     'magic': 'DM_PROFILE_MAGIC: a file of another kind is refused',
     'schema': 'DM_PROFILE_MAGIC, DM_PROFILE_SCHEMA_VERSION (gen_runtime_profile.py): a mismatch is refused, never silently defaulted',
-    'push_desc_qcom_old_off': 'game.tsv push_desc_qcom_old off (vka_pso.c layout_slow)',
+    'push_desc_qcom_old_off': 'game.tsv push_desc_qcom_old off (rt-vk-backend pipeline/layouts.rs)',
     'avc_low_latency': 'game.tsv avc_low_latency (movie_avc_android.c)',
     'movie_nv12_colorspace': 'game.tsv movie_nv12_colorspace (hle_movie.c)',
     'sb_gw': 'game.tsv sb_gw on (vka_draw.c stage_writes)',

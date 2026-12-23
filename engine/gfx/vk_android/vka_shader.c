@@ -407,8 +407,6 @@ int vka_shader_memu_key(uint64_t key) {
     }
     return 0;
 }
-// The pipeline cache's stamp (vka_pso.c, rt-pso/src/stamp.rs): key's entry in the game's library as a hash of its bytes (vka_shlib_entry_hash), 0 = not in it or no library
-uint64_t vka_shader_content(uint64_t key) { return lib_load() ? pn_played_content(key) : 0; }
 // The game library's shaders this run made (refused ones and derived shaders left out), with their entry hashes: malloc'd, *n of them (NULL, 0 = none)
 PnStampEntry *vka_shader_made(size_t *n) {
     *n = 0;

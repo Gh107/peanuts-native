@@ -72,7 +72,7 @@
 #define DM_GAME_NMESH_PREPASS_CUT (g_profile.nmesh_prepass_cut)
 #define DM_GAME_NFPS_STEPS (g_profile.nfps_steps)
 #define DM_GAME_NDRS_CTL (g_profile.ndrs_ctl)
-#define DM_GAME_PUSH_DESC_QCOM_OLD_OFF (g_profile.push_desc_qcom_old_off)   // game.tsv push_desc_qcom_old off (vka_pso.c layout_slow)
+#define DM_GAME_PUSH_DESC_QCOM_OLD_OFF (g_profile.push_desc_qcom_old_off)   // game.tsv push_desc_qcom_old off (rt-vk-backend pipeline/layouts.rs)
 #define DM_GAME_AVC_LOW_LATENCY (g_profile.avc_low_latency)   // game.tsv avc_low_latency (movie_avc_android.c)
 #define DM_GAME_MOVIE_NV12_COLORSPACE ((int)g_profile.movie_nv12_colorspace)   // game.tsv movie_nv12_colorspace (hle_movie.c)
 #define DM_GAME_SB_GW (g_profile.sb_gw)   // game.tsv sb_gw on (vka_draw.c stage_writes)

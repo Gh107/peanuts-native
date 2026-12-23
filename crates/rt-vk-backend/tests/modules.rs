@@ -153,6 +153,7 @@ fn one_module_of_each_recipe_survives() {
             recipe(PN_MODULE_OUTPUTS, 2, 0),
             recipe(PN_MODULE_OUTPUTS, 4, 0), // no such output: the base module in its place
             recipe(PN_MODULE_TEXTURES, 1, 0), // no texture: nothing
+            recipe(PN_MODULE_LIBRARY, 0, 1), // the library has none: nothing, and that says nothing of the others
         ];
         for round in 0..200 {
             let kept = pn_vkb_modules_new(0) as usize;
@@ -179,7 +180,7 @@ fn one_module_of_each_recipe_survives() {
             });
             assert!(answers.iter().all(|a| *a == answers[0]), "{answers:?}");
             let a = &answers[0];
-            assert_eq!((a[4], a[5]), (a[0], 0));
+            assert_eq!((a[4], a[5], a[6]), (a[0], 0, 0));
             let used: HashSet<u64> = a.iter().copied().filter(|m| *m != 0).collect();
             assert_eq!((used.len(), live()), (4, used));
             // dropped while held by no one, made again at the next use

@@ -111,13 +111,19 @@ pub fn module(o: &Owner, r: PnModuleRecipe, linked: Option<(&Shader, &Shader)>) 
             r.variant
         };
         if !sh.has(stored) {
+            if r.variant != DUAL {
+                return 0;
+            }
             // a library without a dual-source module: made from the base one where the shader has the two outputs
-            let two = r.variant == DUAL && sh.entry.stage == FS && sh.entry.fout_mask & 3 == 3;
             let dual = PnModuleRecipe {
                 kind: PN_MODULE_DUAL_SOURCE,
                 ..Default::default()
             };
-            return if two { module(o, dual, None) } else { 0 };
+            return if sh.entry.stage == FS && sh.entry.fout_mask & 3 == 3 {
+                module(o, dual, None)
+            } else {
+                kept.keep(dual, 0)
+            };
         }
     }
     let got = attempt(maker, o, &r, linked);
@@ -281,12 +287,13 @@ pub fn compute(o: &Owner) -> u64 {
         };
         module(o, r, None)
     };
-    match variant {
-        BASE => of(BASE),
-        v => match of(v) {
-            0 => of(BASE), // (that one not made: said by `module`)
-            m => m,
-        },
+    match of(variant) {
+        0 if variant != BASE => of(BASE), // (that one not made: said by `module`)
+        0 => 0,
+        m => {
+            o.kept.keep_compute(variant);
+            m
+        }
     }
 }
 
@@ -345,6 +352,10 @@ pub unsafe extern "C" fn pn_vkb_module(
 ) -> u64 {
     // SAFETY: per contract.
     unsafe {
+        // made before, as for nearly every draw that asks: no more than this look
+        if let Some(m) = kept.cast::<Kept>().as_ref().and_then(|k| k.find(&*recipe)) {
+            return m;
+        }
         let read = |s: *const PnModuleShader| s.as_ref().and_then(|s| s.read());
         let (vs, fs) = (read(vs), read(fs));
         with(shader, kept, |o| {
@@ -363,7 +374,10 @@ pub unsafe extern "C" fn pn_vkb_module_compute(
     kept: *const c_void,
 ) -> u64 {
     // SAFETY: per contract.
-    unsafe { with(shader, kept, compute) }
+    unsafe {
+        let known = kept.cast::<Kept>().as_ref().and_then(Kept::compute);
+        known.unwrap_or_else(|| with(shader, kept, compute))
+    }
 }
 
 /// Makes a module of `n` words outside any shader's; 0 and the driver's `VkResult` in `result` when it refused them.

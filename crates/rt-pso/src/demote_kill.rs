@@ -277,49 +277,6 @@ pub(crate) fn demote_early_kill_made(w: &[u32]) -> Option<Vec<u32>> {
     Some(out)
 }
 
-unsafe extern "C" {
-    fn malloc(size: usize) -> *mut core::ffi::c_void;
-}
-
-/// C ABI of [`demote_early_kill`]: returns a `malloc`'d buffer when rewritten (caller releases
-/// with `free`), or null when `has_demote` is false, the module is unchanged, or inputs are null.
-///
-/// # Safety
-/// `w` must be null or point to `nw` readable words; `out_nw` must be null or writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_demote_kill_alloc(
-    w: *const u32,
-    nw: usize,
-    has_demote: bool,
-    out_nw: *mut usize,
-) -> *mut u32 {
-    if !has_demote || w.is_null() || nw < 5 {
-        return core::ptr::null_mut();
-    }
-    // SAFETY: non-null with `nw` readable words per contract.
-    let words = unsafe { core::slice::from_raw_parts(w, nw) };
-    let Some(rewritten) = std::panic::catch_unwind(|| demote_early_kill(words, has_demote))
-        .ok()
-        .flatten()
-    else {
-        return core::ptr::null_mut();
-    };
-    let nbytes = rewritten.len().saturating_mul(core::mem::size_of::<u32>());
-    // SAFETY: libc `malloc`; checked for null before copy.
-    let buf = unsafe { malloc(nbytes) }.cast::<u32>();
-    if buf.is_null() {
-        return core::ptr::null_mut();
-    }
-    // SAFETY: `buf` holds `rewritten.len()` u32 words.
-    unsafe {
-        core::ptr::copy_nonoverlapping(rewritten.as_ptr(), buf, rewritten.len());
-        if !out_nw.is_null() {
-            *out_nw = rewritten.len();
-        }
-    }
-    buf
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -656,37 +613,5 @@ mod tests {
         assert!(demote_early_kill(&bad_len, true).is_none());
         let zero_len = vec![SPV_MAGIC, SPV_VERSION_1_6, 0, 10, 0, OP_CAPABILITY];
         assert!(demote_early_kill(&zero_len, true).is_none());
-    }
-
-    #[test]
-    fn c_abi_alloc_and_null_safety() {
-        unsafe extern "C" {
-            fn free(ptr: *mut core::ffi::c_void);
-        }
-        let m = build_module(
-            SPV_VERSION_1_6,
-            MODEL_FRAGMENT,
-            &[1],
-            &[],
-            1,
-            &[ins(OP_KILL, &[]), ins(OP_DPDX, &[10, 11, 12])],
-        );
-        let mut out_nw = 0usize;
-        assert!(
-            unsafe { pn_pso_demote_kill_alloc(core::ptr::null(), 0, true, &mut out_nw) }.is_null()
-        );
-        assert!(
-            unsafe { pn_pso_demote_kill_alloc(m.as_ptr(), m.len(), false, &mut out_nw) }.is_null()
-        );
-        let ptr = unsafe { pn_pso_demote_kill_alloc(m.as_ptr(), m.len(), true, &mut out_nw) };
-        assert!(!ptr.is_null());
-        assert!(out_nw > m.len());
-        let slice = unsafe { core::slice::from_raw_parts(ptr, out_nw) };
-        let ops = parse_ops(slice);
-        assert!(
-            ops.iter()
-                .any(|(op, _)| *op == OP_DEMOTE_TO_HELPER_INVOCATION)
-        );
-        unsafe { free(ptr.cast()) };
     }
 }

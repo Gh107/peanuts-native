@@ -167,12 +167,6 @@ pub unsafe extern "C" fn pn_module_open(host: *const PnModuleHost) {
     let _ = catch_unwind(|| MAKER.get_or_init(|| Maker::new(unsafe { Host::new(&*host) })));
 }
 
-/// The library played was built for `lanes`: decides how each stage runs its subgroup operations.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_module_library(lanes: u32) {
-    let _ = catch_unwind(|| MAKER.get().map(|m| m.library(lanes)));
-}
-
 /// The subgroup size pipelines of a stage (`DMSH_VK_STAGE_*`) pin for a shader with subgroup operations, 0: none.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_module_subgroup_pin(stage: c_int) -> u32 {

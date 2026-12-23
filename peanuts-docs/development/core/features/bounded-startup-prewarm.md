@@ -30,8 +30,8 @@ flowchart TD
     G -->|"avail < min_avail OR avail < 25% total"| G1["Stop prewarm early & log"]
     G -->|"Headroom OK or unknown (0)"| G2["Continue compiling"]
     H["Prewarm finished: vka_pso_prepare_launch()"] --> J["vka_pso_save(1) forced post-prewarm save"]
-    J --> K["save_now(): vkGetPipelineCacheData"]
-    K --> L["pn_pso_cache_should_save(g_pc_blob_hash, g_pc_blob_len, d, n, &bh)"]
+    J --> K["Cache::save_now(): vkGetPipelineCacheData"]
+    K --> L["should_save_blob(hash, len, data)"]
     L -->|"Empty or hash+len unchanged"| L1["Update g_saved_at, free(d), skip flash write"]
     L -->|"Changed or first save"| L2["pc_write_atomic() + fsync + save hash & len"]
 ```
@@ -92,14 +92,9 @@ When `MemAvailable` cannot be read (`avail_mb == 0`), the function returns `fals
 
 On a typical mobile ARM64 core, scanning a 16 MB to 64 MB buffer with 64-bit FNV-1a runs in memory well under the latency of writing and `fsync`-ing the same buffer to UFS/eMMC flash. When the blob actually changed, the hash is computed once before the write; when unchanged, the entire flash write, `fsync`, temporary file creation, rename, and `.lib` stamp rewrite are avoided.
 
-### Post-Prewarm Save Coordination
+### Post-Prewarm Save
 
-`POST_PREWARM_SAVE_DUE` is a process-wide `AtomicBool` controlled by two helpers:
-
-- `pn_pso_cache_mark_post_prewarm_save()`: stores `true` (`Ordering::Release`) when an external caller wants to promote the next `vka_pso_save()` call to `force = 1`.
-- `pn_pso_cache_take_post_prewarm_save()`: atomically swaps `false` (`Ordering::AcqRel`) and returns the previous value. Called at entry to `vka_pso_save(int force)` so any marked post-prewarm save promotes `force` to `1` exactly once (`vka_pso_prepare_launch()` already passes `force = 1` directly, so it does not need to set the flag redundantly).
-
-Because `save_now()` still passes the retrieved blob through `pn_pso_cache_should_save()`, a warm start where prewarm compiled zero new bytes into the cache skips the redundant write even when `force == 1`.
+`vka_pso_prepare_launch()` saves with `vka_pso_save(1)` once its prewarm is done. The save still passes the retrieved blob through `should_save_blob()`, so a warm start where prewarm compiled zero new bytes into the cache skips the redundant write.
 
 ## `vka_pso.c` Call-Site Map
 
@@ -107,8 +102,6 @@ Each C call site delegates policy and hashing decisions to Rust while keeping ex
 
 | Function in `vka_pso.c` | Rust Helper Called | Role |
 | --- | --- | --- |
-| `save_now()` | `pn_pso_cache_should_save(g_pc_blob_hash, g_pc_blob_len, d, n, &bh)` | Skips `pc_write_atomic()` and `.lib` stamp rewrite when the blob is empty or unchanged (both hash and length match) |
-| `vka_pso_save(int force)` | `pn_pso_cache_take_post_prewarm_save()` | Promotes a deferred post-prewarm save to `force = 1` exactly once |
 | `vka_pso_watch()` | `pn_pso_prewarm_cap_for_ram(...)` | Keeps UI "next start" record count consistent with `pw_start()` |
 | `pw_main()` | `pn_pso_prewarm_should_stop(av, total_mb, mem_mb)` | Stops `g_sw_only` prewarm when `MemAvailable` falls below `min_avail_mb` or 25% of total RAM (even when `DM_VK_PREWARM_MEM_MB=0`) |
 | `pw_start()` | `pn_pso_prewarm_cap_for_ram(...)` | Caps startup prewarm at `4096` on `< 6 GiB` devices unless `DM_VK_PREWARM_MAX` is set |
@@ -118,8 +111,8 @@ Each C call site delegates policy and hashing decisions to Rust while keeping ex
 
 1. **Cold launch (4 GiB device, no `DM_VK_PREWARM_MAX` set):** `pn_mem_total_mb_cached()` returns `4096`. `pw_start()` bounds `max` from `8192` to `4096`; `pf_main()` disables background prefetch (`0`). During `g_sw_only` prewarm, if `MemAvailable` drops to `1000` MiB (`< 25%` of `4096` MiB), `pw_main()` stops early and logs the available memory.
 2. **Prewarm completion:** `vka_pso_prepare_launch()` joins prewarm workers and calls `vka_pso_save(1)`. `save_now()` retrieves the new cache blob, sees `g_pc_blob_hash == 0`, writes it atomically with `fsync`, and records `g_pc_blob_hash = h1` and `g_pc_blob_len = n1`.
-3. **Subsequent identical save:** the game triggers a few already-cached lookups; `g_made` advances past `g_saved_at`, and the saver thread runs `save_now()`. `vkGetPipelineCacheData` returns the exact same bytes and length. `pn_pso_cache_should_save(h1, n1, d, n1, &bh)` returns `false`; `save_now()` updates `g_saved_at = made`, frees `d`, and avoids the flash write and `fsync`.
-4. **Subsequent new pipeline:** a genuinely new pipeline is compiled, altering the cache blob or its byte length. `pn_pso_cache_should_save(h1, n1, d, n2, &bh)` returns `true`, writes the new blob atomically, and updates `g_pc_blob_hash = h2` and `g_pc_blob_len = n2` after `pc_write_atomic()` succeeds.
+3. **Subsequent identical save:** the game triggers a few already-cached lookups; `g_made` advances past `g_saved_at`, and the saver thread runs `save_now()`. `vkGetPipelineCacheData` returns the exact same bytes and length. `should_save_blob(h1, n1, data)` returns `false`; `save_now()` updates `g_saved_at = made`, frees `d`, and avoids the flash write and `fsync`.
+4. **Subsequent new pipeline:** a genuinely new pipeline is compiled, altering the cache blob or its byte length. `should_save_blob(h1, n1, data)` returns `true`, writes the new blob atomically, and updates `g_pc_blob_hash = h2` and `g_pc_blob_len = n2` after `pc_write_atomic()` succeeds.
 
 ## Rust and C ABI Boundary
 
@@ -127,15 +120,11 @@ To keep checked-in headers synchronized without editing unowned headers (`pn_gpu
 
 1. **`crates/rt-gpu-hal/src/prep_guard.rs`:** exports pure Rust helpers (`prewarm_cap_for_ram`, `prewarm_prefetch_mode_for_ram`, `prewarm_should_stop`) backed by crate-private constants without changing `pn_gpu_hal.h`.
 2. **`crates/rt-config/src/vulkan.rs`:** adds `PnPsoConfig::effective_prewarm_max` and `PnPsoConfig::effective_prefetch_mode` as pure Rust methods without changing `PnPsoConfig` layout or `pn_engine_config.h`.
-3. **`crates/rt-pso/src/pso_cache.rs`:** provides the canonical FNV-1a dedup, post-prewarm atomic trigger, and C ABI functions regenerated into `engine/include/pn_pso.h`:
-   - `pn_pso_cache_blob_hash(const uint8_t *data, size_t len)`
-   - `pn_pso_cache_should_save(uint64_t prev_hash, size_t prev_len, const uint8_t *data, size_t len, uint64_t *out_hash)`
-   - `pn_pso_cache_mark_post_prewarm_save(void)`
-   - `pn_pso_cache_take_post_prewarm_save(void)`
+3. **`crates/rt-pso/src/pso_cache.rs`:** provides the canonical FNV-1a dedup (`should_save_blob`, called by `crates/rt-vk-backend/src/pipeline/cache.rs`) and the C ABI functions regenerated into `engine/include/pn_pso.h`:
    - `pn_pso_prewarm_cap_for_ram(uint32_t configured, bool explicit_, uint64_t total_ram_mb)`
    - `pn_pso_prewarm_prefetch_mode_for_ram(int32_t configured, bool explicit_, uint64_t total_ram_mb)`
    - `pn_pso_prewarm_should_stop(uint64_t avail_mb, uint64_t total_ram_mb, uint64_t min_avail_mb)`
-4. **`engine/gfx/vk_android/vka_pso.c`:** calls those `pn_pso.h` functions cleanly in `save_now()`, `vka_pso_save()`, `vka_pso_prepare_launch()`, `vka_pso_watch()`, `pw_main()`, `pw_start()`, and `pf_main()`, preserving every existing ledger comment verbatim.
+4. **`engine/gfx/vk_android/vka_pso.c`:** calls those `pn_pso.h` functions cleanly in `vka_pso_prepare_launch()`, `vka_pso_watch()`, `pw_main()`, `pw_start()`, and `pf_main()`, preserving every existing ledger comment verbatim.
 
 ### Follow-Up Integration Option
 
@@ -162,9 +151,9 @@ Expected behavior across supported backends (all unmeasured on real hardware and
 3. **FNV-1a collision risk:** a 64-bit hash has a theoretical collision probability of roughly $2^{-64}$ per pair of distinct blobs, which is negligible for a single-session cache-write skip heuristic. The worst case of a hypothetical collision is skipping one incremental save until the next pipeline change produces a different blob.
 4. **Empty blob protection:** if `vkGetPipelineCacheData` ever reports `VK_SUCCESS` with `n == 0`, `should_save_blob` returns `(false, prev_hash)` so an existing valid cache file on disk is never truncated.
 5. **Unreadable `/proc/meminfo`:** `pn_mem_total_mb_cached()` and `vka_hal_mem_avail_mb()` return `0` when `/proc/meminfo` cannot be read. Both the RAM-tier cap and the 25% stop check treat `0` as "unknown" and leave defaults untouched.
-6. **Panic containment:** `pn_pso_cache_blob_hash` and `pn_pso_cache_should_save` wrap execution in `std::panic::catch_unwind`, defaulting safely to saving `(true, 0)` on any unexpected panic.
+6. **Panic containment:** the save runs under `std::panic::catch_unwind` in `crates/rt-vk-backend/src/pipeline/cache.rs`; the game goes on without it.
 7. **Watch-counter consistency:** `vka_pso_watch()` applies the same `pn_pso_prewarm_cap_for_ram()` calculation as `pw_start()`, so the UI counter for "records made ahead on the next start" agrees with what `pw_start()` actually builds.
-8. **Interaction with `g_saved_at`:** when `pn_pso_cache_should_save()` skips a redundant write, `save_now()` still sets `g_saved_at = made` so the saver thread does not repeatedly re-query and re-hash the exact same unchanged blob every 20 seconds until another pipeline is actually compiled.
+8. **Interaction with `g_saved_at`:** when `should_save_blob()` skips a redundant write, `save_now()` still sets `g_saved_at = made` so the saver thread does not repeatedly re-query and re-hash the exact same unchanged blob every 20 seconds until another pipeline is actually compiled.
 9. **First save of a new process:** `g_pc_blob_hash` starts at `0`, so the first non-empty save after loading a cache from disk always writes once to capture any pipelines added during startup (and computes the baseline hash for subsequent saves in the same session).
 
 ## Verification and Tests
@@ -176,9 +165,7 @@ Unit tests across all three crates:
   - `empty_blob_never_saved`: confirms 0-byte blobs never overwrite prior cache state.
   - `identical_bytes_skipped_and_single_bit_flip_saves`: confirms identical blobs skip writes and a 1-bit flip triggers a write with a new hash.
   - `same_hash_different_length_still_saves`: confirms a length mismatch triggers a save even when hashes match.
-  - `post_prewarm_save_flag_is_one_shot`: confirms `mark` / `take` clears after one read.
   - `prewarm_bounds_match_ram_tiers`: tests `4096`, `6143`, `6144`, `8192`, `12288` MiB, explicit overrides, and `24%` vs `25%` `MemAvailable` boundaries.
-  - `c_abi_dedup_and_null_safety`: tests `pn_pso_cache_blob_hash` and `pn_pso_cache_should_save` with null pointers, identical data, and single-byte flips.
 - `crates/rt-gpu-hal/src/prep_guard.rs`:
   - `prewarm_cap_bounds_tight_ram_unless_explicit`
   - `prewarm_prefetch_mode_disables_on_tight_ram_unless_explicit`

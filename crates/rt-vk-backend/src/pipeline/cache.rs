@@ -21,7 +21,7 @@ use super::driver::{log, red};
 use rt_pso::cache_files::{pn_pso_cache_matches, write_whole};
 use rt_pso::module::host::Few;
 use rt_pso::played::pn_played_content;
-use rt_pso::pso_cache::{should_save_blob, take_post_prewarm_save_due};
+use rt_pso::pso_cache::should_save_blob;
 use rt_pso::stamp::PnStampDecision::*;
 use rt_pso::stamp::*;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -487,12 +487,9 @@ impl Cache {
     }
 
     /// See [`pn_vkb_cache_save`].
-    fn ask(&self, mut how: i32, every: i32, every_big: i32) {
+    fn ask(&self, how: i32, every: i32, every_big: i32) {
         if self.handle.load(Relaxed) == 0 {
             return;
-        }
-        if take_post_prewarm_save_due() {
-            how = 1;
         }
         let (t, h) = (self.now(), &self.host);
         if how == 0

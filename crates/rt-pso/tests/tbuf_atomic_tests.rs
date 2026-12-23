@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 use rt_pso::tbuf_atomic::{
-    pn_pso_tbuf_atomic_desc, pn_pso_tbuf_atomic_rewrite, pn_pso_tbuf_atomic_stage_alloc,
+    pn_pso_tbuf_atomic_desc, pn_pso_tbuf_atomic_rewrite,
     rewrite_tbuf_atomics, rewrite_tbuf_atomics_base, stage_binding_base,
 };
 
@@ -710,40 +710,7 @@ fn rewrites_fs_and_gs_binding_windows_and_validates() {
 }
 
 #[test]
-fn stage_alloc_and_desc_ffi_behavior() {
-    let mut out_nw: usize = 77;
-    let mut out_mask: u64 = 77;
-
-    // Null input zeroes outputs and returns null.
-    let p_null = unsafe {
-        pn_pso_tbuf_atomic_stage_alloc(core::ptr::null(), 0, 4, &mut out_nw, &mut out_mask)
-    };
-    assert!(p_null.is_null());
-    assert_eq!(out_nw, 0);
-    assert_eq!(out_mask, 0);
-
-    // FS module with binding 261 (slot 5 in FS window 256..319).
-    let fs_mod = build_atomic_tbuf_module(&TbufSpec { binding: 261, ..Default::default() });
-    // Wrong stage (GS = 3, window 192..255) -> null, zeroed outputs.
-    let p_wrong = unsafe {
-        pn_pso_tbuf_atomic_stage_alloc(fs_mod.as_ptr(), fs_mod.len(), 3, &mut out_nw, &mut out_mask)
-    };
-    assert!(p_wrong.is_null());
-    assert_eq!(out_nw, 0);
-    assert_eq!(out_mask, 0);
-
-    // Right stage (FS = 4, window 256..319) -> rewritten malloc buffer.
-    let p_ok = unsafe {
-        pn_pso_tbuf_atomic_stage_alloc(fs_mod.as_ptr(), fs_mod.len(), 4, &mut out_nw, &mut out_mask)
-    };
-    assert!(!p_ok.is_null());
-    assert!(out_nw >= fs_mod.len());
-    assert_eq!(out_mask, 1u64 << 5);
-    let rewritten = unsafe { core::slice::from_raw_parts(p_ok, out_nw) };
-    validate_with_spirv_val(rewritten, "vulkan1.1", "ffi_stage_fs_rewritten");
-    unsafe { free(p_ok.cast::<c_void>()) };
-
-    // pn_pso_tbuf_atomic_desc checks:
+fn the_descriptor_type_of_a_rewritten_binding() {
     let mask = 1u64 << 5;
     assert_eq!(pn_pso_tbuf_atomic_desc(5, 261, 4, mask), 7); // positive FS hit
     assert_eq!(pn_pso_tbuf_atomic_desc(5, 262, 4, mask), 5); // negative: wrong bit

@@ -16,11 +16,8 @@ typedef struct {
 typedef int (*vka_compat_fn)(const char *);
 int vka_shlib_check_abi(vka_shlib *, const void *, size_t, const char *chain, const char *vk_chain, const char *game, const char *abi, char *err, size_t, const char *, vka_compat_fn);
 int vka_shlib_open_abi(vka_shlib *, const char *path, const char *chain, const char *vk_chain, const char *game, const char *abi, char *err, size_t, const char *, vka_compat_fn);
-int vka_shlib_candidate_abi(const char *path, const char *chain, const char *vk_chain, const char *game, char *err, size_t, const char *, vka_compat_fn);
 #define vka_shlib_check(...) vka_shlib_check_abi(__VA_ARGS__, DMSH_VK_ABI, vka_abi_compat_of)
 #define vka_shlib_open(...) vka_shlib_open_abi(__VA_ARGS__, DMSH_VK_ABI, vka_abi_compat_of)
-#define vka_shlib_candidate(...) vka_shlib_candidate_abi(__VA_ARGS__, DMSH_VK_ABI, vka_abi_compat_of)
-void vka_shlib_advise_drop(const vka_shlib *L);
 void vka_shlib_close(vka_shlib *L);
 const dmsh_vk_entry *vka_shlib_find(const vka_shlib *L, uint64_t key);   // NULL = not in the library
 const dmsh_vk_module *vka_shlib_module(const vka_shlib *L, const dmsh_vk_entry *e, int variant);   // NULL = no module of that variant

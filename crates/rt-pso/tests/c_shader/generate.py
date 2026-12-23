@@ -24,7 +24,7 @@ from library import changed, library, packs
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
-BASE = '80df9a4afa'
+BASE = '8f0bce3c80'
 VKA = 'engine/gfx/vk_android'
 CONFIGURATIONS = 210 + 72   # inputs.c: devices and switches, then pack folders
 CHAIN, VK_CHAIN, GAME, ABI = 'chain', 'vk-chain', 'HARNESS', 'harness-abi1'   # a new version of the chains changes no sum

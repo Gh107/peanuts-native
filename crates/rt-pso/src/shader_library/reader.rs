@@ -149,8 +149,8 @@ pub unsafe extern "C" fn vka_shlib_open_abi(
 /// # Safety
 /// `path` and optional string pointers must be NUL-terminated; non-null `err`
 /// must cover `cap` writable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vka_shlib_candidate_abi(
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn vka_shlib_candidate_abi(
     path: *const c_char,
     chain: *const c_char,
     vk: *const c_char,
@@ -197,8 +197,7 @@ pub unsafe extern "C" fn vka_shlib_candidate_abi(
 
 /// # Safety
 /// Non-null `view` must point to a valid initialized `View`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vka_shlib_advise_drop(view: *const View) {
+pub unsafe fn vka_shlib_advise_drop(view: *const View) {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     if let Some(v) = unsafe { view.as_ref() }.filter(|v| {
         v.mapped != 0 && !v.base.is_null() && v.size != 0 && (v.base as usize & 4095) == 0

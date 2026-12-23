@@ -64,3 +64,4 @@ branch	if (!vka_shlib_open(L, p, DMSH_CHAIN, DMSH_VK_CHAIN, DM_GAME_ID, DMSH_VK_
 branch	if (SHADER_CFG_GET(shlib_check, false))	lib_load		gone			replaced by the same check in lib_load (vka_shader.c), once the library is open and no lock is held
 branch	if (mode < 3 && vka_shlib_open(&g_lib, best, DMSH_CHAIN, DMSH_VK_CHAIN, DM_GAME_ID, DMSH_VK_ABI, err, sizeof err))	lib_load		moved	crates/rt-pso/src/played.rs::choose	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
 branch	else if (mode == 3 && vka_shlib_open(&g_lib, best, NULL, NULL, DM_GAME_ID, NULL, err, sizeof err))	lib_load		moved	crates/rt-pso/src/played.rs::choose	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	vka_shader_content			gone			replaced by pn_played_content (crates/rt-pso/src/played.rs), which the pipeline cache's stamp asks itself

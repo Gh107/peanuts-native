@@ -40,7 +40,7 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
         img_decl: !old,                           // vka_shader.c idecl_views (enabled on Qualcomm >= 512.800)
         prewarm_threads: if old { 0 } else { 4 }, // vka_pso.c pso_prewarm_threads
         prewarm_startup: !old,                    // vka_pso.c startup wait
-        push_desc_profile_off: old,               // vka_pso.c layout_slow
+        push_desc_profile_off: old,               // rt-vk-backend pipeline/layouts.rs
         depth_only_blend: old,                    // vka_pso.c pstate_fill
         pso_single_slot: t || m || q,             // vka_pso.c gate_cap (Turnip + MaliStock + QualcommStock)
         cs_warm: t,                               // vka_pso.c cw_start

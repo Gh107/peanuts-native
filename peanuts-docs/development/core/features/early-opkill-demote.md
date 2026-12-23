@@ -28,7 +28,7 @@ This pass runs at shader-module creation time in `rt-pso` (not in the offline sh
 flowchart TD
     A["vkCreateShaderModule (vka_shader.c)"] --> B{"g_has_demote != 0?"}
     B -->|"No (Vulkan < 1.3 or feature false)"| C["Pass SPIR-V unchanged to g_csm_next"]
-    B -->|"Yes"| D["pn_pso_demote_kill_alloc(words, nw, true)"]
+    B -->|"Yes"| D["demote_early_kill(words, true)"]
     D --> E{"Fragment entry point?"}
     E -->|"No (VS/TCS/TES/GS/CS/TS/MS)"| C
     E -->|"Yes"| F{"Any OpKill in void fn before implicit derivative?"}
@@ -126,9 +126,6 @@ All rewriting logic lives in `crates/rt-pso/src/demote_kill.rs` with zero extern
 Exports generated into `engine/include/pn_pso.h` via `cbindgen`:
 
 - `PN_PSO_INIT_DEMOTE_KILL` (`16`): bit 4 of the `fold` bitmask passed to `pn_pso_relay_init`.
-- `uint32_t *pn_pso_demote_kill_alloc(const uint32_t *w, size_t nw, bool has_demote, size_t *out_nw);`
-  - Returns `NULL` when `has_demote` is `false`, `w` is `NULL`, `nw < 5`, the module is invalid, or no early `OpKill` needs rewriting.
-  - Otherwise returns a `malloc`-allocated buffer of `*out_nw` words that the C caller releases with `free()`.
 
 In `engine/gfx/vk_android/vka_dev.c`, `engine/gfx/vk_android/vka_shader.c` and `crates/rt-vk-backend/src/pipeline/driver.rs`:
 
@@ -160,7 +157,7 @@ Expected behavior across supported backends (all unmeasured on real hardware and
 3. **Malformed SPIR-V input:** truncated headers, zero word-length instructions, or instructions extending past `w.len()` cause `demote_early_kill_counted` to return `None`, forwarding the original bytes to the driver untouched.
 4. **Non-fragment stages:** vertex, tessellation, geometry, compute, task, and mesh modules lack `ExecutionModel Fragment` and return `None` immediately.
 5. **Non-void helper functions:** functions whose return type is not registered by `OpTypeVoid` are skipped so `OpReturn` is never emitted in a function that requires `OpReturnValue`.
-6. **Panic containment:** `pn_pso_demote_kill_alloc` and `demote_early_kill_made` wrap the rewrite in `std::panic::catch_unwind`, returning `NULL` / `None` on any unexpected panic instead of unwinding into C.
+6. **Panic containment:** `Driver::demoted` and `demote_early_kill_made` wrap the rewrite in `std::panic::catch_unwind`, going on without it on any unexpected panic instead of unwinding into C.
 7. **Shader chain invariance:** lowering runs at replay `vkCreateShaderModule` time, so `DMSH_CHAIN`, `DMSH_VK_CHAIN`, `DMSH_VK_ABI`, and on-disk shader libraries remain unchanged.
 8. **Duplicate capability/extension guard:** existing `OpCapability 5379` or `OpExtension "SPV_EXT_demote_to_helper_invocation"` declarations are detected in Pass 1 and never emitted twice.
 9. **Interaction with `pool_fb` early-Z twins:** `Driver::demoted` runs after `pool_reads` on both the early module and its late twin. Because `pn_pso_facts_note` treats both `OpKill` and `OpDemoteToHelperInvocation` as `discard = true`, planner facts and early-test eligibility stay consistent.

@@ -196,8 +196,6 @@ mod platform {
         let keep_unix = [
             rt_pso::vka_shlib_check_abi as *const () as usize,
             rt_pso::vka_shlib_open_abi as *const () as usize,
-            rt_pso::vka_shlib_candidate_abi as *const () as usize,
-            rt_pso::vka_shlib_advise_drop as *const () as usize,
             rt_pso::vka_shlib_close as *const () as usize,
             rt_pso::vka_shlib_decode as *const () as usize,
             rt_pso::vka_shlib_str as *const () as usize,

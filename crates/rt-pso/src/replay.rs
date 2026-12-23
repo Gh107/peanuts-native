@@ -115,28 +115,6 @@ pub unsafe extern "C" fn pn_pso_dual_src_alloc(
     }
 }
 
-/// Record fragment facts even when no component mask was requested.
-/// # Safety
-/// w must contain nw readable words and fcomp must be null or writable for eight bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_fs_scan(
-    w: *const u32,
-    nw: usize,
-    fcomp: *mut u8,
-    key: u64,
-    note: bool,
-) -> c_int {
-    if note {
-        // SAFETY: per contract.
-        unsafe { crate::pn_pso_facts_note(key, w, nw) };
-    }
-    if fcomp.is_null() {
-        return 0;
-    }
-    // SAFETY: per contract.
-    unsafe { crate::pn_pso_fout_comps(w, nw, fcomp) }
-}
-
 /// What [`pool_reads`] made of a module.
 #[derive(Default)]
 pub struct PoolReads {

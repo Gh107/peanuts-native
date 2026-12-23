@@ -1031,59 +1031,6 @@ pub fn rewrite_tbuf_atomics(words: &[u32]) -> Option<TbufAtomicResult> {
     rewrite_tbuf_atomics_base(words, 0)
 }
 
-/// C ABI of [`rewrite_tbuf_atomics_base`] for a shader stage ID (`dmsh_abi_vk.h`).
-///
-/// Returns a `malloc`'d buffer owned by the caller (release with `free`) when rewritten,
-/// populating `*out_nwords` and `*out_mask` (when non-null). Returns null when unchanged,
-/// on fast-path skip, on null/empty input, or on error/panic.
-///
-/// # Safety
-/// `words` must be null or point to `nwords` readable `u32` words. Non-null outputs
-/// (`out_nwords`, `out_mask`) must be writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_tbuf_atomic_stage_alloc(
-    words: *const u32,
-    nwords: usize,
-    stage: u8,
-    out_nwords: *mut usize,
-    out_mask: *mut u64,
-) -> *mut u32 {
-    if !out_nwords.is_null() {
-        // SAFETY: caller guarantees `out_nwords` is writable when non-null.
-        unsafe { *out_nwords = 0 };
-    }
-    if !out_mask.is_null() {
-        // SAFETY: caller guarantees `out_mask` is writable when non-null.
-        unsafe { *out_mask = 0 };
-    }
-    if words.is_null() || nwords == 0 {
-        return core::ptr::null_mut();
-    }
-    // SAFETY: caller guarantees `words` points to `nwords` readable words.
-    let slice = unsafe { c_words(words, nwords) };
-    let base = stage_binding_base(stage);
-    match std::panic::catch_unwind(|| rewrite_tbuf_atomics_base(slice, base)) {
-        Ok(Some(res)) => {
-            let mut n = 0usize;
-            // SAFETY: `n` is local writable storage; `to_c` allocates with `malloc`.
-            let ptr = unsafe { to_c(&res.words, &mut n) };
-            if ptr.is_null() {
-                return core::ptr::null_mut();
-            }
-            if !out_nwords.is_null() {
-                // SAFETY: caller guarantees `out_nwords` is writable when non-null.
-                unsafe { *out_nwords = n };
-            }
-            if !out_mask.is_null() {
-                // SAFETY: caller guarantees `out_mask` is writable when non-null.
-                unsafe { *out_mask = res.rewritten_bindings };
-            }
-            ptr
-        }
-        _ => core::ptr::null_mut(),
-    }
-}
-
 /// Maps `VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER` (5) to `VK_DESCRIPTOR_TYPE_STORAGE_BUFFER` (7)
 /// when `binding` is inside `stage`'s 64-slot window and its bit is set in `mask`.
 #[unsafe(no_mangle)]

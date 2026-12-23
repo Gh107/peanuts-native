@@ -7,7 +7,7 @@ use super::PnModuleRecipe;
 use super::chain::*;
 use super::library::{CENTROID_INPUT, DUAL};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Mutex, PoisonError};
 
 /// One shader's modules, made once per recipe and kept until they are taken.
@@ -20,6 +20,8 @@ pub struct Kept {
     /// Its specialization constants need no folding; a library without a dual-source module can have none made.
     unfolded: AtomicBool,
     undual: AtomicBool,
+    /// The variant compute pipelines take, plus 1; 0: not known.
+    compute: AtomicU32,
 }
 
 /// Where a recipe's module lies among the stored ones.
@@ -43,7 +45,7 @@ impl Kept {
     pub fn find(&self, r: &PnModuleRecipe) -> Option<u64> {
         if let Some(i) = slot(r) {
             let m = self.stored.get(i)?.load(Acquire);
-            let none = r.kind == PN_MODULE_DUAL_SOURCE && self.undual.load(Acquire);
+            let none = i == DUAL as usize && self.undual.load(Acquire);
             return (m != 0 || none).then_some(m);
         }
         let found = self.lock().iter().find(|k| k.0 == *r).map(|k| k.1);
@@ -80,6 +82,19 @@ impl Kept {
         }
         made.push((r, m));
         m
+    }
+
+    /// The module compute pipelines take, once [`Self::keep_compute`] said which. Read for every dispatch, so without a
+    /// lock.
+    pub fn compute(&self) -> Option<u64> {
+        let i = self.compute.load(Relaxed).checked_sub(1)?;
+        let m = self.stored.get(i as usize)?.load(Acquire);
+        (m != 0).then_some(m)
+    }
+
+    /// Compute pipelines take `variant`.
+    pub fn keep_compute(&self, variant: i32) {
+        self.compute.store(variant as u32 + 1, Relaxed);
     }
 
     /// Every module of the shader, each once, no longer its own: the library's, then the made ones by kind, the newest
@@ -159,6 +174,7 @@ impl Held {
 
 #[cfg(test)]
 mod tests {
+    use super::super::library::SHUFFLE_LDS;
     use super::*;
 
     fn recipe(kind: u32, u: u64) -> PnModuleRecipe {
@@ -207,6 +223,7 @@ mod tests {
             variant: DUAL,
             ..Default::default()
         };
+        assert_eq!(k.find(&dual), Some(0));
         assert_eq!(k.keep(recipe(PN_MODULE_DUAL_SOURCE, 0), 8), 8);
         assert_eq!(k.find(&dual), Some(8));
     }
@@ -230,6 +247,24 @@ mod tests {
         assert!(k.take().is_empty());
         assert_eq!(k.find(&recipe(PN_MODULE_INPUTS, 2)), None);
         assert_eq!(k.find(&recipe(PN_MODULE_DUAL_SOURCE, 0)), Some(0));
+    }
+
+    #[test]
+    fn a_dispatch_finds_its_module_until_it_is_taken() {
+        let k = Kept::of(1);
+        assert_eq!(k.compute(), None);
+        k.keep_compute(SHUFFLE_LDS);
+        assert_eq!(k.compute(), None);
+        let shuffles = PnModuleRecipe {
+            variant: SHUFFLE_LDS,
+            ..Default::default()
+        };
+        k.keep(shuffles, 7);
+        assert_eq!(k.compute(), Some(7));
+        k.take();
+        assert_eq!(k.compute(), None);
+        k.keep(shuffles, 8);
+        assert_eq!(k.compute(), Some(8));
     }
 
     #[test]

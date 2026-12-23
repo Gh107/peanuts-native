@@ -2660,7 +2660,7 @@ _Static_assert(PN_VKB_FS_UINT == DMSH_VK_MOD_UINT && PN_VKB_FS_UINT_MIXED == DMS
 #undef ATTR_AT
 #define SHADER_AT(f, g) (offsetof(PnVkbShader, f) == offsetof(vka_shader, g))
 #define ENTRY_AT(f) (offsetof(PnVkbEntry, f) == offsetof(dmsh_vk_entry, f))
-_Static_assert(SHADER_AT(key, key) && SHADER_AT(entry, e) && SHADER_AT(fcomp, fcomp), "PnVkbShader is the first part of a vka_shader");
+_Static_assert(SHADER_AT(key, key) && SHADER_AT(entry, e) && SHADER_AT(binds, b) && SHADER_AT(lib, lib) && SHADER_AT(fcomp, fcomp), "PnVkbShader is the first part of a vka_shader");
 _Static_assert(ENTRY_AT(vin_types) && ENTRY_AT(flags) && ENTRY_AT(fout_types) && ENTRY_AT(fout_mask) && ENTRY_AT(uint_mask) && ENTRY_AT(vin_mask) && PN_VKB_ENTRY_ALPHA_TEST == DMSH_VK_F_ALPHA_TEST,
                "PnVkbEntry is a dmsh_vk_entry");
 #undef SHADER_AT
