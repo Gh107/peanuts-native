@@ -118,6 +118,25 @@ pub extern "C" fn pn_tex_tbuf_path(
     }
 }
 
+/// How a buffer texture read through an image binding is read (`vka_draw.c` `tbuf_img_ask`): true: through the copy the GPU
+/// makes (rt-vk-backend `texture/buffers.rs`), false: through the row image of the CPU's bytes. The copy is taken only while a
+/// storage texel buffer's stores over the range are pending (`gw`), and only when it can be made and read: `switches`:
+/// `DM_VK_TBUF` and `DM_VK_TBUF_GW`; `shape`: 1D or 2D rows; `cls`: the format's numeric class is the binding's (the copy's
+/// view has no class twin); `fits`: an image the device takes; `placed`: all of it is in placed guest memory; `grid`: its
+/// offset there is a multiple of the texel size.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_tbuf_img_choice(
+    switches: bool,
+    shape: bool,
+    cls: bool,
+    fits: bool,
+    gw: bool,
+    placed: bool,
+    grid: bool,
+) -> bool {
+    switches && gw && shape && cls && fits && placed && grid
+}
+
 /// One answer of a [`PnTbufMemo`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -471,6 +490,27 @@ mod tests {
         assert_eq!(path(n, 2 << 20, n, y, y, n, y), Cpu, "two pools (#2730)");
         assert_eq!(path(n, 2 << 20, y, y, y, n, y), Place, "one placed range");
         assert_eq!(path(y, 2 << 20, n, y, y, n, y), Empty, "storage, two pools");
+    }
+
+    #[test]
+    fn every_combination_of_an_image_binding() {
+        for m in 0..128u32 {
+            let [switches, shape, cls, fits, gw, placed, grid] =
+                [0, 1, 2, 3, 4, 5, 6].map(|b| m >> b & 1 != 0);
+            let copy = pn_tex_tbuf_img_choice(switches, shape, cls, fits, gw, placed, grid);
+            if !gw {
+                assert!(
+                    !copy,
+                    "no pending store over the range: the row image ({m:#x})"
+                );
+            }
+            if !switches || !shape || !cls || !fits || !placed || !grid {
+                assert!(!copy, "a copy that cannot be made or read ({m:#x})");
+            }
+            if m == 127 {
+                assert!(copy, "a pending store, and the copy can be made and read");
+            }
+        }
     }
 
     fn memo() -> PnTbufMemo {

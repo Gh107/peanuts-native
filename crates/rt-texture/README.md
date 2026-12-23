@@ -18,6 +18,7 @@ python3 -m unittest tests/test_check_driver_branches.py
 ```
 
 `tests/layout_tests.rs` holds the storage to the original driver's and to the games' own data; `tests/test_nvn_old_c.py` (`tex_layout`) to the C it was.
+`tests/test_texel_buffers_old_c.py` compares the texel buffer and storage alias rules with theirs (`tests/old_c`).
 
 Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-D warnings`, the whole workspace's tests, the layer and header checks).
 

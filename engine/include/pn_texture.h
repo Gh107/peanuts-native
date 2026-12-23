@@ -3000,6 +3000,22 @@ enum PnTbufPath pn_tex_tbuf_path(bool storage,
                                  bool in_pass);
 
 /**
+ * How a buffer texture read through an image binding is read (`vka_draw.c` `tbuf_img_ask`): true: through the copy the GPU
+ * makes (rt-vk-backend `texture/buffers.rs`), false: through the row image of the CPU's bytes. The copy is taken only while a
+ * storage texel buffer's stores over the range are pending (`gw`), and only when it can be made and read: `switches`:
+ * `DM_VK_TBUF` and `DM_VK_TBUF_GW`; `shape`: 1D or 2D rows; `cls`: the format's numeric class is the binding's (the copy's
+ * view has no class twin); `fits`: an image the device takes; `placed`: all of it is in placed guest memory; `grid`: its
+ * offset there is a multiple of the texel size.
+ */
+bool pn_tex_tbuf_img_choice(bool switches,
+                            bool shape,
+                            bool cls,
+                            bool fits,
+                            bool gw,
+                            bool placed,
+                            bool grid);
+
+/**
  * The index of the answer for `(tid, dim)`, -1 when there is none.
  */
 int32_t pn_tex_tbuf_memo_find(const struct PnTbufMemo *m, int32_t tid, uint8_t dim);
