@@ -34,16 +34,16 @@ int main(int argc, char **argv) {
         } else if (what < 14 + finalized) { h_nvnMemoryPoolFinalize(p); num(o->magic); }
         else if (what < 40) {
             unsigned flags = 9; int sparse = 9; num(nvn_pool_live(below(40) ? p : NULL, &flags, &sparse)); num(flags); num((uint64_t)sparse); num(nvn_pool_live(p, NULL, NULL)); num(nvn_pool_fin());
-        } else if (what < 44) { if (o->mem) h_nvnMemoryPoolFlushMappedRange(p, (ptrdiff_t)below(apart), below(5) ? below(0x8000) : 0); }
+        } else if (what < 44) { ptrdiff_t off = (ptrdiff_t)below(apart); if (o->mem) h_nvnMemoryPoolFlushMappedRange(p, off, below(5) ? below(0x8000) : 0); }
         else if (what < 52) { int f = nvn_flushed((const void *)(uintptr_t)a, 1 + below(0x4000)); num((uint64_t)f); seen[0] += (uint64_t)f; }
         else if (what < 56) num(h_nvnMemoryPoolGetBufferAddress(p));
         else if (what < 60) {
             NVNbuffer *buf = &game->buffers[below(256)]; NVNbufferBuilder b; memset(&b, 0, sizeof b); h_nvnBufferBuilderSetDefaults(&b);
-            h_nvnBufferBuilderSetStorage(&b, p, (ptrdiff_t)below(apart), below(50) ? below(0x10000) : 2 * apart);
+            ptrdiff_t off = (ptrdiff_t)below(apart); h_nvnBufferBuilderSetStorage(&b, p, off, below(50) ? below(0x10000) : 2 * apart);
             if (h_nvnBufferInitialize(buf, &b)) { num(h_nvnBufferGetAddress(buf)); at(h_nvnBufferMap(buf)); }
             if (below(3) == 0) h_nvnBufferFinalize(buf);
-        } else if (what < 62) { if (o->mem) { USED_BY_TEXTURE(o, below(60) ? (int64_t)below(apart) : -(int64_t)below(4096), n); num((uint64_t)TEXTURE_PLACED((uintptr_t)o->mem + below(apart), below(0x10000))); } }
-        else if (what < 63) { if (o->mem) MAPPED(o, 0x10000 * (int64_t)below(8), 0x10000 * below(8)); }
+        } else if (what < 62) { if (o->mem) { USED_BY_TEXTURE(o, below(60) ? (int64_t)below(apart) : -(int64_t)below(4096), n); uint64_t t = (uintptr_t)o->mem + below(apart); num((uint64_t)TEXTURE_PLACED(t, below(0x10000))); } }
+        else if (what < 63) { int64_t off = 0x10000 * (int64_t)below(8); if (o->mem) MAPPED(o, off, 0x10000 * below(8)); }
         else if (what < 70) { int r = nvn_shader_code_readable(a, n); num((uint64_t)r); seen[1] += (uint64_t)r; }
         else if (what == 99 && below(200) == 0) nvn_pool_note(p);
         else if (what == 98 && below(60) == 0) { static const uint64_t reported[] = {1, 60, 300, 1800, 1801, 3600}; shp_report(reported[presents++ % 6]); }

@@ -6,6 +6,7 @@
 pub mod env_store;
 pub mod epochs;
 pub mod live;
+pub mod log;
 pub mod parse;
 pub mod policy;
 pub mod session;

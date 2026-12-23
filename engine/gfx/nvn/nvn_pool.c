@@ -31,7 +31,7 @@ NVN_SHARED(nvnMemoryPoolInitialize, NVNboolean, NVNmemoryPool *p, const NVNmemor
     static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, census_setup);
     uint64_t gen = pn_mem_pool_init(o, s->flags, s->mem, s->size);
     if (o->mem && !(o->flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) && (o->flags & NVN_MEMORY_POOL_FLAGS_SHADER_CODE)) shp_add(o, gen);   // (Shader-code pools)
-    if (!o->mem && (o->flags & 0x200)) { uint8_t *vr = vpool_reserve(o); if (vr) o->mem = vr; }   // a virtual pool's own address range until its first mapping decides (see MapVirtual)
+    if (!o->mem && (o->flags & 0x200)) pn_mem_vp_reserve(o, DM_GAME_APP_POOL);   // a virtual pool's own address range until its first mapping decides (see MapVirtual)
     else if (o->mem) {
         gpb_pool_add(o->mem, o->size);
         // File-backed pools (vka_mem.c, DM_MEM_FILEBACK; shader code by default on Android): kind 1 shader code, 2 a pool that may hold texture storage (not physical, virtual or compressible)
@@ -51,7 +51,7 @@ NVN_SHARED(nvnMemoryPoolFinalize, void, NVNmemoryPool *p) {
     uint32_t flags = o->flags;
     pthread_rwlock_wrlock(&g_pl_use); pn_mem_pool_gone(o); pthread_rwlock_unlock(&g_pl_use);
     pn_nvn_pool_removed(o); pn_nvn_shp_remove(o);
-    if ((flags & 0x200) && o->vp) vpool_release(o);
+    if (flags & 0x200) pn_mem_vp_release(o);
     if (mem && !(flags & 0x200)) {   // A virtual pool's storage is borrowed from a physical pool; do not unregister it
         nvn_dirty_remove_range(mem); gpb_pool_del(mem); pn_mem_flushed_drop((uint64_t)(uintptr_t)mem, size); ft_del_range(mem, (size_t)size);
     }

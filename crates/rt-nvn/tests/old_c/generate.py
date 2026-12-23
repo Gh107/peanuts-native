@@ -52,6 +52,10 @@ def memory_pools(read, new: bool) -> str:
     return shared + re.sub(r'(?m)^__attribute__\(\(weak\)\) .*\n', '', text)
 
 
+def virtual_pools(read, new: bool) -> str:
+    return whole(read(f'{NVN}/nvn_vpool.c'))
+
+
 def device_info(read, new: bool) -> str:
     return re.sub(r'(?m)^__attribute__\(\(weak\)\) int dm_.*\n', '', whole(read(f'{NVN}/nvn_device.c')))
 
@@ -63,6 +67,7 @@ SETS = {
                                 '8 300 8 1 1 16384', '9 6000 0 0 0 16384', '10 1500 2 2 1 512', '11 3 2 0 1 4096']),
     'memory_pools': (memory_pools, ['1 60 1024 8 - - -', '2 60 1024 8 0 1 1', '3 60 1024 8 1 1 -', '4 1300 64 1 - - 1', '5 1400 64 0 0 1 -', '6 400 256 10 - 1 1',
                                     '7 20 2048 13 1 - 1']),
+    'virtual_pools': (virtual_pools, ['1 2 20 2', '2 12 24 2', '3 40 24 2', '4 40 10 8', '5 160 28 1', '6 6 28 0']),
     'device_info': (device_info, ['']),
 }
 
@@ -93,6 +98,7 @@ def generate(name: str, lib: str | None) -> str:
         for args, run, files in started:
             code = run.wait()
             made, log = (f.seek(0) or f.read() for f in files)
+            log = log.replace(b'(nil)', b'0x0')   # a null pointer as Android's libc prints it
             if code:
                 raise SystemExit(f'{name} {args}: exit {code}\n{log[-3000:].decode("utf-8", "replace")}')
             if keep := os.environ.get('KEEP'):

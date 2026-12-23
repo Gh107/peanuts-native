@@ -23,7 +23,6 @@ pub mod desc_pools;
 pub mod device_info;
 pub mod flush_index;
 mod generation;
-mod log;
 pub mod memory_pools;
 pub mod programs;
 pub mod shader_pools;

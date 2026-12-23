@@ -46,7 +46,7 @@
 //! threads read it at record time without a lock; `Initialize` and `Finalize` write it. With `DM_VK_PLACE_SHADER_POOLS=1` and
 //! no log there is no table, and a recorded draw or bind costs one relaxed load.
 
-use crate::log::{Hex, log};
+use rt_config::log::{Hex, log};
 use std::fmt::Write;
 use std::sync::atomic::{
     AtomicBool, AtomicI32, AtomicU32, AtomicU64,

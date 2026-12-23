@@ -19,7 +19,7 @@ typedef struct PnNvnMemoryPool {
     uint8_t *mem;
     uint64_t size;
     /**
-     * A virtual pool's page table (`nvn_vpool.c`), null for one that has none or is an alias.
+     * A virtual pool with an address range of its own: where it starts (`rt-memory` `virtual_pools`); null for any other.
      */
     void *vp;
     /**
@@ -27,6 +27,21 @@ typedef struct PnNvnMemoryPool {
      */
     int32_t vmode;
 } PnNvnMemoryPool;
+
+/**
+ * `NVNmappingRequest`: maps `size` bytes of a physical pool, from `poff`, into a virtual pool at `voff`.
+ */
+typedef struct PnNvnMappingRequest {
+    /**
+     * Null: unmaps the range.
+     */
+    const struct PnNvnMemoryPool *phys;
+    int64_t poff;
+    int64_t voff;
+    uint64_t size;
+    int32_t storage_class;
+    int32_t reserved;
+} PnNvnMappingRequest;
 
 /**
  * `NVNshaderData`: one stage's code address and its control section.

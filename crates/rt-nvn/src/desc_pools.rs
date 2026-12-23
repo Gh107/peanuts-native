@@ -22,7 +22,7 @@
 //!   scenes' pools keep their numbering. A pool given up registers nothing more: its IDs would be the first pool's. A command
 //!   buffer recorded against it reads, when it is replayed, the first pool's numbering.
 
-use crate::log::log;
+use rt_config::log::log;
 use std::ffi::c_void;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 

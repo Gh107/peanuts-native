@@ -31,7 +31,7 @@ int main(int argc, char **argv) {
         } else if (what < 30 + finalized) {
             if (texture) h_nvnTexturePoolFinalize(tp); else h_nvnSamplerPoolFinalize(sp);
         } else if (what == 99 && below(20) == 0) {
-            nvn_dpool_base_set(texture ? (const void *)tp : sp, (int)below(100000), (int)below(10000));
+            int base = (int)below(100000); nvn_dpool_base_set(texture ? (const void *)tp : sp, base, (int)below(10000));
         } else if (what < 85) {
             uint64_t before = registered; tried++;
             if (below(8) == 0) id = (int)below(1 << 20);

@@ -15,7 +15,7 @@
 //! a static buffer, a part of a larger block), and an engine that cuts it at 64 KB relative to its GPU address loses the front
 //! (Vanillaware's ring heaps).
 
-use crate::log::{Hex, log};
+use rt_config::log::{Hex, log};
 use rt_ir::objects::PnNvnMemoryPool;
 use std::ffi::c_int;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};

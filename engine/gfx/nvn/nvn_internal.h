@@ -94,7 +94,6 @@ void *nvn_lookup(const char *name);                      // nvn_slots.c: an NVN 
 extern pthread_mutex_t g_sub_mu;                         // nvn_present.c: one submission at a time
 extern _Atomic uint64_t g_sync_ns;                       // nvn_sync.c: time in SyncWait this frame
 void pc_log(uint64_t present);                           // nvn_pool.c: the pool census (DM_NVN_POOLS)
-uint8_t *vpool_reserve(pool_t *o); void vpool_release(pool_t *o);   // nvn_vpool.c: sparse virtual pools, see MapVirtual
 void ft_flush(const uint8_t *a, uint64_t n);             // nvn_texture.c: flush-tracked textures, see nvn_flushed
 void ft_del_range(const void *base, size_t size);   // nvn_texture.c: drop tracked textures in a finalized pool
 void cs_dump(void);                                      // nvn_cmdmem.c: DM_NVN_CMDSTAT, once a frame

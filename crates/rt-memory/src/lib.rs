@@ -39,6 +39,8 @@
 //! - [`sa_align`]: 64 KB alignment of the SDK allocator's large blocks, and its counters.
 //! - [`live_pools`]: the game's live memory pools, for threads that read a texture's pool later (`nvn_pool.c`, `vka_tex.c`).
 //! - [`flushed`]: what the CPU published with `nvnMemoryPoolFlushMappedRange` (`nvn_pool.c`, `vka_tex.c`).
+//! - [`virtual_pools`]: the page tables of NVN virtual pools, and what the replay reads through them (`nvn_vpool.c`, `vka_mem.c`,
+//!   `vka_tex.c`).
 //! - [`ffi`]: the C ABI (`engine/include/pn_memory.h`), called per resource lifetime event, per
 //!   prune and once at device setup.
 
@@ -69,6 +71,8 @@ pub mod strategy;
 pub mod tex_defer;
 pub mod texlimit;
 pub mod trim;
+#[cfg(unix)]
+pub mod virtual_pools;
 pub mod vwin;
 pub mod zshare;
 

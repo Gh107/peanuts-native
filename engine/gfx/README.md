@@ -61,7 +61,7 @@ Binding conventions followed during translation (the NVN driver's layout, the sa
 | `nvn/nvn_device.c` | The device, the API version and device info, handles, timestamps, object serials |
 | `nvn/nvn_pool.c` | Memory pools, buffer objects and pool queries (the live pools and flushed ranges: `crates/rt-memory`; the census: `crates/rt-nvn`) |
 | `nvn/nvn_shpool.c` | Shader-code pools: the switches (`DM_VK_PLACE_SHADER_POOLS`, `DM_VK_SHPOOL_LOG`) and what a use places (the table: `crates/rt-nvn`) |
-| `nvn/nvn_vpool.c` | Virtual and sparse pools, `MapVirtual`, the sparse API the replay reads |
+| `nvn/nvn_vpool.c` | `MapVirtual`, and the calls the replay reads a virtual pool with (the page tables: `crates/rt-memory`) |
 | `nvn/nvn_dpool.c` | Texture and sampler pools, `DM_NVN_TEXPOOL_RANGE` |
 | `nvn/nvn_texture.c` | Textures, views and samplers, flush-tracked textures, read and write texels, copy mirrors, native images |
 | `nvn/nvn_program.c` | Programs and their shader keys |

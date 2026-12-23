@@ -4,7 +4,7 @@
 //! module states (its SDK version, its build spec, NVN2's constants).
 
 use crate::generation::{Device, Generation, RUN_TIME};
-use crate::log::log;
+use rt_config::log::log;
 
 /// The newest GPU code the shader translation takes. The items describe the code the host can translate, not the linked
 /// SDK's driver: precompiled shaders can come from a newer compiler. ASTRAL CHAIN links SDK 6.4 but its `hwfillcolor.vso`

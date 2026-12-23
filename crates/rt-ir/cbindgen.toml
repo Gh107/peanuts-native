@@ -11,5 +11,5 @@ style = "both"
 usize_is_size_t = true
 
 [export]
-include = ["PnNvnMemoryPool", "PnNvnShaderData", "PnNvnProgram", "PnNvnProgramCopy"]
+include = ["PnNvnMemoryPool", "PnNvnMappingRequest", "PnNvnShaderData", "PnNvnProgram", "PnNvnProgramCopy"]
 item_types = ["structs"]
