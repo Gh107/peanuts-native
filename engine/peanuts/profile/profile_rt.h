@@ -135,7 +135,7 @@ extern dm_game_profile_t g_profile;   // the loaded profile; zeroed (all "off"/0
 // caller to LOG and refuse to start with (never falls back to defaults: a schema or bounds mismatch is a hard stop, not game-specific guessing).
 const char *profile_rt_load(const char *path);
 
-// Profile switches whose default became on for every game keep an environment override, so a device A/B needs no rebuilt profile: DM_<KEY>=0 / 1
+// Some profile switches (profile_rt.c env_keys) have an environment override, so a device A/B needs no rebuilt profile: DM_<KEY>=0 / 1
 // (env-<title ID>.txt; unset: the profile's value). Call right after profile_rt_load. Writes "KEY=v ..." for what it changed into msg ("" for nothing)
 void profile_rt_env_overrides(char *msg, size_t n);
 

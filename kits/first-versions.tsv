@@ -39,4 +39,4 @@ patch_rule	unity_tsb	0.2.0
 patch_rule	ue3_task_ring	0.2.0
 patch_rule	ue3_gmalloc	0.2.0
 profile_schema	52504e50828b4e5c	0.2.0
-profile_schema	52504e503d97e198	0.3.0
+profile_schema	52504e50cd30d3d0	0.3.0
