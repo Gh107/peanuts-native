@@ -466,9 +466,9 @@ void pn_nvn_ft_add(const PnNvnTexture *t);
 void pn_nvn_ft_forget(uint64_t serial);
 
 /**
- * A pool is finalized: the textures with storage in its `size` bytes at `at` leave.
+ * A pool is finalized: its textures leave.
  */
-void pn_nvn_ft_forget_range(uint64_t at, uint64_t size);
+void pn_nvn_ft_forget_pool(const PnNvnMemoryPool *pool);
 
 /**
  * Whether the texture is registered: its storage holds whatever the CPU has written.

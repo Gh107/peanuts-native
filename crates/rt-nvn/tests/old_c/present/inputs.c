@@ -34,6 +34,8 @@ int main(int argc, char **argv) {
         if (below(2500) == 0 || page[15]) page[15] = below(150) != 0;
         if (!page[9]) page[12] += page[8];   // the stubs count the host's steps
         if (below(1500) == 0) { h_nvnWindowInitialize(&w, &b); idx = 0; }
+        float rate; memcpy(&rate, page, 4);   // (the old C keeps a frame's start while no frame step takes it, today's does not)
+        if (!dm_fps_state || page[15] == 1 || rate <= 0) g_fs_start = g_fs_wait = 0;
         h_nvnQueuePresentTexture(&q, &w, below(300) ? idx : 7);
         num(nvn_game_fps()); num((uint64_t)dm_thermal_capped()); num(page[8]); num(page[1]); num(dm_nvn_frame_count()); num(clock_now); num(dm_nvn_sub_cpu_ns());
         if (f % 1000 == 0) printf("%d %016llx\n", f, (unsigned long long)sum);

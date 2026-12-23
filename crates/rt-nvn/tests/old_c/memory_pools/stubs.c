@@ -31,12 +31,16 @@ static void die(const char *why) { puts(why); exit(1); }
 static const char *place, *log_uses, *census;
 static const char *pn_env_get(const char *name) { return !strcmp(name, "DM_VK_PLACE_SHADER_POOLS") ? place : !strcmp(name, "DM_VK_SHPOOL_LOG") ? log_uses : !strcmp(name, "DM_NVN_POOLS") ? census : NULL; }
 void gpb_pool_add(const void *mem, uint64_t size) { num(1); at(mem); num(size); }
+#ifdef NEW
+void gpb_pool_del(const void *mem, uint64_t size) { (void)size; num(2); at(mem); }
+#else
 void gpb_pool_del(const void *mem) { num(2); at(mem); }
+#endif
 void gpb_pool_need(const void *addr, uint64_t len, const char *why) { num(3); at(addr); num(len); num(strlen(why)); }
 void gpb_alias_drop_pool(const void *pool) { num(4); at(pool); }
 static void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) { num(5); at(mem); num(size); num((uint64_t)kind); }
 static void nvn_dirty_add_range(const void *mem, size_t size) { num(6); at(mem); num(size); }
-static void nvn_dirty_remove_range(const void *mem) { num(7); at(mem); }
+#define nvn_dirty_remove_range(mem, ...) do { num(7); at(mem); } while (0)
 static void ft_del_range(const void *mem, size_t size) { num(8); at(mem); num(size); }
 static void ft_flush(const uint8_t *a, uint64_t n) { num(9); at(a); num(n); }
 static int vka_mem_bounds_insert(uint64_t handle, uint64_t addr, uint64_t len, uint64_t base) { num(10); num(handle); num(addr); num(len); num(base); return 0; }
@@ -49,7 +53,7 @@ static void vpool_release(pool_t *o) { num(13); at(o); o->vp = NULL; }
 
 #ifdef NEW
 static int shp_data(int k, uint64_t a, uint64_t n);
-#define pn_nvn_ft_forget_range(at, n) ft_del_range((const void *)(uintptr_t)(at), n)
+#define pn_nvn_ft_forget_pool(o) ft_del_range((o)->mem, (o)->size)
 #define pn_mem_vp_reserve(o, app_pool) do { uint8_t *range = vpool_reserve(o); if (range) (o)->mem = range; } while (0)
 #define pn_mem_vp_release(o) do { if ((o)->vp) vpool_release(o); } while (0)
 #define USED_BY_TEXTURE(p, off, n) pn_nvn_pool_used(p, PnNvnPoolUse_Texture, off, n)

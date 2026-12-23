@@ -149,7 +149,7 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     gpb_pool_add(base, sz); gpb_pool_need(base, sz, "the selftest");   // places the pool's pages (anonymous memory until now), as a game's pool once the GPU is given its address
     int placed = vka_addr((uintptr_t)base, sz, NULL, NULL, NULL), mapped = 0;
     if (!placed) {   // no placed maps (an emulator): the replay's draws are still checked, on a mapped allocation where the driver put it. The placed check stays failed
-        gpb_pool_del(base);
+        gpb_pool_del(base, sz);
         uint8_t *m = vka_mem_mapped(sz);
         if (m) { base = m; mapped = 1; }
     }
@@ -242,7 +242,7 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     char pl[200]; gpb_pso_line(pl, sizeof pl);
     VLOG("selftest: %d frames presented to %s; %s; %s", frames, gpb_has_window() ? "the window" : "no window (dropped)", pl, bad ? "FAILED" : "passed");
     gpb_prog_release(&gp); gpb_prog_release(&cp);
-    gpb_tex_release(&ct); gpb_tex_release(&t); gpb_pool_del(base);
+    gpb_tex_release(&ct); gpb_tex_release(&t); gpb_pool_del(base, sz);
     if (!mapped) munmap(anon, sz);
     vka_draw_force(0);
     return bad;

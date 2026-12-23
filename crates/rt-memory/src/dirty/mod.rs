@@ -219,6 +219,7 @@ fn add(pool: usize, size: usize) {
     range.base.store(base, Relaxed);
     range.end.store(end, Relaxed);
     range.pool.store(pool, Relaxed);
+    range.size.store(size, Relaxed);
     range.latest.store(0, SeqCst);
     range.failed.store(false, SeqCst);
     range.born.store(CLOCK.fetch_add(1, SeqCst) + 1, Relaxed);
@@ -306,6 +307,16 @@ impl Range {
             page += 1;
         }
         blocks
+    }
+}
+
+impl Range {
+    /// The page may have been written without this range's knowledge.
+    fn written_unseen(&self, page: usize) {
+        let written = self.pages().written.get(page);
+        if written.is_some_and(|w| w.load(SeqCst) != UNSEEN) {
+            self.stamp(page);
+        }
     }
 }
 
@@ -431,16 +442,33 @@ pub extern "C" fn pn_mem_dirty_add(pool: *const c_void, size: usize) {
 }
 
 /// A pool ends: its pages are writable again, as the game may use the memory for anything.
+///
+/// A new pool may live over the memory already. The one that ends is found by its start and size, and of two alike the older. Until
+/// now either range may have been the one that tracked a texture there, so the other one takes all of the memory they share as
+/// written: its textures are uploaded once more. Without that they would be clean by a range that has seen no write.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_mem_dirty_remove(pool: *const c_void) {
+pub extern "C" fn pn_mem_dirty_remove(pool: *const c_void, size: usize) {
     let _held = LOCK.lock();
-    // By its exact start: a neighbour that shares a page may begin at the same page.
-    let Some(range) = find_range(|r| r.live.load(Acquire) && r.pool.load(Relaxed) == pool.addr())
-    else {
-        return;
-    };
-    fault::before_host_write(range.base(), range.end() - range.base());
-    range.live.store(false, Release);
+    let mut ended: Option<&Range> = None;
+    for_each_live(|r| {
+        let same = r.pool.load(Relaxed) == pool.addr() && r.size.load(Relaxed) == size;
+        if same && ended.is_none_or(|e| r.born.load(Relaxed) < e.born.load(Relaxed)) {
+            ended = Some(r);
+        }
+    });
+    let Some(ended) = ended else { return };
+    fault::before_host_write(ended.base(), ended.end() - ended.base());
+    ended.live.store(false, Release);
+    for_each_live(|r| {
+        let own = r.pool.load(Relaxed);
+        let start = own.max(pool.addr());
+        let end = (own + r.size.load(Relaxed)).min(pool.addr() + size);
+        if start < end {
+            for page in r.page_of(start)..=r.page_of(end - 1) {
+                r.written_unseen(page);
+            }
+        }
+    });
 }
 
 /// A write fault, for the signal handler: whether the write can run again. `pc` is the instruction and `lr` its return address (0:

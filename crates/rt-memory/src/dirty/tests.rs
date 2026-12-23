@@ -160,7 +160,7 @@ impl Memory {
 
 impl Drop for Memory {
     fn drop(&mut self) {
-        pn_mem_dirty_remove(self.at.cast());
+        pn_mem_dirty_remove(self.at.cast(), self.pages * page());
         // SAFETY: nobody uses it any more.
         unsafe { libc::munmap(self.at.cast(), self.pages * page()) };
     }
@@ -259,7 +259,7 @@ fn a_pool_does_not_end_while_it_is_being_protected() {
     let (go, ready) = mpsc::channel();
     let end = thread::spawn(move || {
         ready.recv().unwrap();
-        pn_mem_dirty_remove(ptr::without_provenance(at));
+        pn_mem_dirty_remove(ptr::without_provenance(at), page());
     });
     BEFORE.set(Some(Box::new(move || {
         go.send(()).unwrap();
@@ -341,7 +341,7 @@ fn pools_that_share_a_page_are_released_and_ended_apart() {
     let stamp = protect();
     pn_mem_dirty_before_write(a, 32);
     assert!(written(stamp));
-    pn_mem_dirty_remove(b);
+    pn_mem_dirty_remove(b, 2 * size);
     assert!(!pn_mem_dirty_span(a, size - 1024).is_null());
     assert!(pn_mem_dirty_span(b, texture).is_null());
     assert!(written(pn_mem_dirty_now()), "not tracked");
@@ -353,7 +353,7 @@ fn a_pool_over_an_earlier_ones_memory_counts_older_stamps_as_written() {
     let span = pn_mem_dirty_span(m.page(0), 200 * page());
     let old = m.protect(0, 200);
     m.write(150);
-    pn_mem_dirty_remove(m.page(0));
+    pn_mem_dirty_remove(m.page(0), 200 * page());
     pn_mem_dirty_add(m.page(0), 200 * page());
     let new = m.protect(0, 200);
     // SAFETY: from `pn_mem_dirty_span`.
@@ -362,6 +362,36 @@ fn a_pool_over_an_earlier_ones_memory_counts_older_stamps_as_written() {
     assert_eq!([old, new].map(since), [true, false]);
     m.write(199);
     assert!(since(new));
+}
+
+#[test]
+fn an_old_pools_end_leaves_the_new_one_over_its_memory() {
+    for (old, new) in [(4, 8), (8, 4), (6, 6)] {
+        let m = Memory::new(8);
+        let of = |pages: usize| (m.at.cast::<c_void>(), pages * page());
+        pn_mem_dirty_add(of(old).0, of(old).1);
+        let before = m.protect(0, 2);
+        pn_mem_dirty_add(of(new).0, of(new).1);
+        // Tracked by the old pool's range, as that is found first.
+        let during = m.protect(0, 4);
+        pn_mem_dirty_remove(of(old).0, of(old).1);
+        assert!(
+            m.since(0, 2, before) && m.since(0, 4, during),
+            "uploaded once more"
+        );
+        let range = m.range();
+        assert_eq!(
+            range.end() - range.base(),
+            of(new).1,
+            "{old} and {new} pages"
+        );
+        let stamp = m.protect(0, new);
+        assert!(!m.since(0, new, stamp));
+        m.write(new - 1);
+        assert!(m.since(0, new, stamp));
+        pn_mem_dirty_remove(of(new).0, of(new).1);
+        assert!(pn_mem_dirty_span(m.page(0), 1).is_null());
+    }
 }
 
 #[test]

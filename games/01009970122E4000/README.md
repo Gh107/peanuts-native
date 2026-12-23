@@ -44,7 +44,7 @@ Base `v0` alone is not listed: only update 1.0.3 (`v196608`) was surveyed and pl
 
 `nninitStartup` reserves a 62 GB engine address region and creates `FMallocBinned3` (Unreal Engine 4.20, vtable `+0xc1af818`, `GetDescriptiveName` at slot 17, without `TryMalloc` / `TryRealloc`). The engine-wide rewriter hooks (`packer/ue_region.py` and `packer/ue_malloc.py` with `hle_uemalloc.c`'s `UE4_20` layout) scale the reservation to the alias region and back Unreal's heap with the host malloc zone.
 
-Empty-pool command segments are reused after 8 frames under the UE 4.20 allocator layout (`nvn_cmdmem.c` `hostseg_take`), keeping the host under the 1 GB segment cap.
+Empty-pool command segments are reused after 8 frames under the UE 4.20 allocator layout (`crates/rt-nvn/src/cmd_memory.rs`), keeping the host under the 1 GB segment cap.
 
 ## Shaders
 

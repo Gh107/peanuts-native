@@ -25,3 +25,8 @@ static uint64_t below(uint64_t n) {
 static void die(const char *why, ...) { puts(why); exit(1); }
 
 #include "tracker.h"
+#ifdef NEW
+#define END(at, n) nvn_dirty_remove_range(at, n)
+#else
+#define END(at, n) nvn_dirty_remove_range(at)
+#endif

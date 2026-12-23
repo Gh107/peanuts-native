@@ -12,7 +12,7 @@
 //!   a long frame with no new pipeline, no upload and no GPU time names it too.
 //! - `DM_NVN_PROF` lists the functions that took the most time.
 
-use rt_config::log::log;
+use rt_config::log::{Lines, log};
 use std::ffi::{CStr, CString, c_char};
 use std::fmt::Write as _;
 use std::fs::File;
@@ -408,11 +408,12 @@ impl Stats {
     }
 
     /// The summary's lines on frame intervals and screen times.
-    fn shown(&self, frame: u64, host: &PnNvnFrameHost) {
+    fn shown(&self, frame: u64, host: &PnNvnFrameHost) -> Lines {
+        let mut lines = Lines::new();
         let target = 1000.0 / f64::from(host.target);
         let frames = sorted(self.timings[FRAME].iter().copied());
         if !frames.is_empty() {
-            log(format_args!(
+            lines.say(format_args!(
                 "[nvn] frame interval up to frame {frame}: >{target:.1}ms {} / {} frames, p99 {:.2} ms",
                 frames.iter().filter(|&&v| v > target).count(),
                 frames.len(),
@@ -423,7 +424,7 @@ impl Stats {
         let discarded = self.on_screen.iter().filter(|&&v| v < 0.0).count();
         let times = sorted(shown());
         if times.is_empty() {
-            return;
+            return lines;
         }
         // A dropped frame was on screen 1.5 times as long as it should have been. Paced by the host's own limiter a frame is
         // held as long as the game takes, so the hold of one interval would call every frame under 60 fps dropped: there it is
@@ -436,7 +437,7 @@ impl Stats {
             let pairs = self.on_screen.iter().zip(&self.expected);
             pairs.filter(|&(&v, &e)| v > 0.0 && v > e * 1.5).count()
         };
-        log(format_args!(
+        lines.say(format_args!(
             "[nvn] on-screen up to frame {frame}: {} frames, dropped {} (discarded {discarded}), p99 {:.2} ms; footprint {:.0} MiB; brightness {:.2}; thermal {}",
             times.len() + discarded,
             late + discarded,
@@ -445,10 +446,11 @@ impl Stats {
             host.brightness,
             host.thermal
         ));
+        lines
     }
 
     /// `DM_SLOWFRAME`: judges a frame. Without a window there is no screen time, and the time between presents stands in.
-    fn slow(&mut self, frame: u64, window: bool, target: i32) {
+    fn slow(&mut self, frame: u64, window: bool, target: i32) -> String {
         let (shown, took) = (
             self.kept_value(frame, "@presented_ms"),
             self.kept_value(frame, "@frame_ms"),
@@ -491,11 +493,12 @@ impl Stats {
                 }
             );
         }
-        let _ = std::io::stderr().write_all(lines.as_bytes());
+        lines
     }
 
     /// How often each NVN function was called since the last frame.
-    fn calls<'a>(&mut self, frame: u64, counts: impl Iterator<Item = (&'a str, u64)>) {
+    fn calls<'a>(&mut self, frame: u64, counts: impl Iterator<Item = (&'a str, u64)>) -> Lines {
+        let mut lines = Lines::new();
         let (mut total, mut functions, mut line) = (0u64, 0, String::new());
         let listed = frame <= self.listed;
         for (i, (name, count)) in counts.enumerate() {
@@ -515,19 +518,17 @@ impl Stats {
                 let _ = write!(line, " {}={made}", name.get(3..).unwrap_or(name));
             }
         }
-        if let Some(tsv) = &mut self.tsv {
-            let _ = tsv.flush();
-        }
         let what = if frame == 0 { "init" } else { "frame" };
         if listed {
-            log(format_args!(
+            lines.say(format_args!(
                 "[nvn] {what} {frame}: {functions} functions {total} calls |{line}"
             ));
         } else if frame % WINDOW as u64 == 0 {
-            log(format_args!(
+            lines.say(format_args!(
                 "[nvn] frame {frame}: {functions} functions {total} calls"
             ));
         }
+        lines
     }
 }
 
@@ -660,6 +661,10 @@ pub extern "C" fn pn_nvn_fs_present(present: u64, hold: i32, ticket: u64) {
     let mut s = stats();
     let at = present as usize % KEPT;
     (s.holds[at], s.tickets[at]) = (hold, ticket);
+    // The file is whole up to this frame, however the process ends.
+    if let Some(tsv) = &mut s.tsv {
+        let _ = tsv.flush();
+    }
 }
 
 /// The ticket of one of the last presents.
@@ -709,7 +714,9 @@ pub extern "C" fn pn_nvn_fs_on_screen(
 pub extern "C" fn pn_nvn_fs_judge(frame: u64, window: bool, target: i32) {
     let mut s = stats();
     if s.slow {
-        s.slow(frame, window, target);
+        let lines = s.slow(frame, window, target);
+        drop(s);
+        let _ = std::io::stderr().write_all(lines.as_bytes());
     }
 }
 
@@ -730,7 +737,8 @@ pub unsafe extern "C" fn pn_nvn_fs_calls(
         let count = AtomicU64::from_ptr(counts.byte_add(i * step));
         (text(*names.add(i)), count.load(SeqCst))
     };
-    stats().calls(frame, (0..n).map(one));
+    let lines = stats().calls(frame, (0..n).map(one));
+    lines.write();
 }
 
 /// `DM_NVN_PROF`: takes the ns each function took since the last present. `submit` is the function that replays; all others
@@ -749,6 +757,7 @@ pub unsafe extern "C" fn pn_nvn_fs_prof(
     // SAFETY: the caller's contract.
     let name = |i: usize| unsafe { text(*names.add(i)) };
     let (mut recording, mut replay) = (0, 0);
+    let mut lines = Lines::new();
     let mut s = stats();
     s.spent.resize(n, 0.0);
     for (i, spent) in s.spent.iter_mut().enumerate() {
@@ -773,7 +782,7 @@ pub unsafe extern "C" fn pn_nvn_fs_prof(
             let took = ticks * ns_per_tick / 1e6;
             let _ = write!(line, " {} {took:.2} ms;", name.get(3..).unwrap_or(name));
         }
-        log(format_args!(
+        lines.say(format_args!(
             "[nvn] translation layer top 5 by time (sum over the last 300 frames):{line}"
         ));
     }
@@ -785,6 +794,8 @@ pub unsafe extern "C" fn pn_nvn_fs_prof(
         s.row(frame, row, took);
         s.timings[timing].push(took);
     }
+    drop(s);
+    lines.write();
 }
 
 /// Whether a summary is due after this many frames.
@@ -825,12 +836,16 @@ pub unsafe extern "C" fn pn_nvn_fs_shown(
 ) -> u32 {
     let mut s = stats();
     // SAFETY: the caller's contract.
+    let lines = s.shown(frame, unsafe { &*host });
+    // SAFETY: as above.
     unsafe {
-        s.shown(frame, &*host);
         times.copy_from_nonoverlapping(s.on_screen.as_ptr(), s.on_screen.len());
     }
     s.expected.clear();
-    s.on_screen.drain(..).count() as u32
+    let n = s.on_screen.drain(..).count() as u32;
+    drop(s);
+    lines.write();
+    n
 }
 
 /// The summary's line of what a frame's submits cost and drew, from the counts since the start; the timings start again.
@@ -908,6 +923,22 @@ mod tests {
             (s.kept_value(2, "@frame_ms"), s.kept_value(2, "@other")),
             (2.0, 0.0)
         );
+    }
+
+    #[test]
+    fn the_file_has_every_frame_that_was_presented() {
+        let path = std::env::temp_dir().join(format!("pn_nvn_fs_{}.tsv", std::process::id()));
+        let name = CString::new(path.to_str().unwrap()).unwrap();
+        // SAFETY: C strings; the row's name is a constant.
+        unsafe {
+            pn_nvn_fs_open(0, false, name.as_ptr());
+            pn_nvn_fs_row(7, c"@upload_ms".as_ptr(), 1.5);
+        }
+        pn_nvn_fs_present(7, 1, 1);
+        let text = std::fs::read_to_string(&path).unwrap();
+        stats().tsv = None;
+        std::fs::remove_file(path).unwrap();
+        assert!(text.ends_with("\n7\t@upload_ms\t1.500\n"), "{text}");
     }
 
     #[test]

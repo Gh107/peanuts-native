@@ -1963,11 +1963,11 @@ static void hand_over(const seglist *l) {
         }
     }
 }
-void gpb_pool_del(const void *mem) {
+void gpb_pool_del(const void *mem, uint64_t size) {   // (the size: a new pool may share its start with the one that ends. Two alike are the same range: either entry goes)
     pool_ent e = {0};
     sl_work work = {0};
     pthread_mutex_lock(&g_pmu);
-    for (int i = 0; i < g_npool; i++) if (g_pool[i].mem == (uintptr_t)mem) {
+    for (int i = 0; i < g_npool; i++) if (g_pool[i].mem == (uintptr_t)mem && g_pool[i].size == size) {
         if (g_pool[i].lazy == 2) { pthread_cond_wait(&g_lzcv, &g_pmu); i = -1; continue; }   // being placed (gpb_pool_need): its segments are given back below once it is
         e = g_pool[i]; g_pool[i] = g_pool[--g_npool];
         if (e.segs.n) sl_begin(&work, &e.segs);

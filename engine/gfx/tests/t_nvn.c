@@ -259,19 +259,10 @@ int main(void) {
         EXPECT("flushed: a range ending at its start", 0, nvn_flushed(poolmem + 0xf00, 0x100));
         EXPECT("flushed: a range starting at its end", 0, nvn_flushed(poolmem + 0x1100, 0x100));
         P(nvnMemoryPoolFlushMappedRange)(&pool, 0x1100, 0x100);
-        EXPECT("flushed: a touching flush merges (1 span)", 1, (long long)g_nfl);
         P(nvnMemoryPoolFlushMappedRange)(&pool, 0x3000, 0x10);
-        EXPECT("flushed: a separate flush (2 spans)", 2, (long long)g_nfl);
         EXPECT("flushed: the gap between them", 0, nvn_flushed(poolmem + 0x1200, 0x1e00));
         P(nvnMemoryPoolFlushMappedRange)(&pool, 0x1080, 0x40);
-        EXPECT("flushed: a flush inside a span (still 2)", 2, (long long)g_nfl);
         P(nvnMemoryPoolFlushMappedRange)(&pool, 0, 0x4000);
-        EXPECT("flushed: a flush over both (1 span)", 1, (long long)g_nfl);
-        pn_mem_flushed_drop((uintptr_t)poolmem + 0x1000, 0x1000);   // a pool inside the span: split
-        EXPECT("flushed: a pool dropped from inside a span (2 spans)", 2, (long long)g_nfl);
-        EXPECT("flushed: the dropped part", 0, nvn_flushed(poolmem + 0x1000, 0x1000));
-        EXPECT("flushed: before it", 1, nvn_flushed(poolmem + 0xfff, 1));
-        EXPECT("flushed: after it", 1, nvn_flushed(poolmem + 0x2000, 1));
         static uint8_t smem[0x2000] __attribute__((aligned(4096))); NVNmemoryPool sp;
         P(nvnMemoryPoolBuilderSetStorage)(&pb, smem, sizeof smem);
         P(nvnMemoryPoolInitialize)(&sp, &pb);
@@ -279,8 +270,7 @@ int main(void) {
         EXPECT("flushed: a second pool's flush", 1, nvn_flushed(smem + 0x800, 1));
         P(nvnMemoryPoolFinalize)(&sp);
         EXPECT("flushed: gone with its pool", 0, nvn_flushed(smem, sizeof smem));
-        pn_mem_flushed_drop((uintptr_t)poolmem, sizeof poolmem);
-        EXPECT("flushed: the first pool's spans dropped", 0, (long long)g_nfl);
+        pn_mem_flushed_drop(&pool);
         P(nvnMemoryPoolBuilderSetStorage)(&pb, poolmem, sizeof poolmem);
     }
 

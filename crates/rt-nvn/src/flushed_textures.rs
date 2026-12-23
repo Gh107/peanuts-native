@@ -206,12 +206,11 @@ impl Registered {
         self.textures.iter().position(|t| t.0.serial == serial)
     }
 
-    /// The textures with storage in `[lo, hi)` leave.
-    fn forget(&mut self, lo: u64, hi: u64) {
+    /// The pool's textures leave. By the pool, not its memory: a new pool may live there already, with textures of its own.
+    fn forget(&mut self, pool: *const PnNvnMemoryPool) {
         let mut i = 0;
         while let Some(Texture(t)) = self.textures.get(i) {
-            let at = t.mem.addr() as u64;
-            if t.L.size != 0 && at < hi && lo < at.saturating_add(t.L.size) {
+            if std::ptr::eq(t.pool, pool) {
                 self.remove(i);
             } else {
                 i += 1;
@@ -275,14 +274,11 @@ pub extern "C" fn pn_nvn_ft_forget(serial: u64) {
     }
 }
 
-/// A pool is finalized: the textures with storage in its `size` bytes at `at` leave.
+/// A pool is finalized: its textures leave.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_nvn_ft_forget_range(at: u64, size: u64) {
-    if at != 0
-        && size != 0
-        && let Some(r) = &mut *table()
-    {
-        r.forget(at, at.saturating_add(size));
+pub extern "C" fn pn_nvn_ft_forget_pool(pool: *const PnNvnMemoryPool) {
+    if let Some(r) = &mut *table() {
+        r.forget(pool);
     }
 }
 
@@ -430,28 +426,29 @@ mod tests {
     }
 
     #[test]
-    fn a_pool_that_goes_takes_the_textures_in_it() {
+    fn a_pool_that_goes_takes_its_own_textures() {
+        // SAFETY: null pointers and zeros.
+        let pools: [PnNvnMemoryPool; 2] = unsafe { std::mem::zeroed() };
         let mut r = Registered::new();
-        for (serial, at, size) in [
-            (1, 0x1000, 0x1000),
-            (2, 0x2000, 0x1000),
-            (3, 0x2800, 0x1000),
-            (4, 0x3000, 0x100),
-            // One that would wrap ends at the end of the address space, and an empty one lies nowhere.
-            (5, usize::MAX - 0xff, 0x1000),
-            (6, 0x2000, 0),
+        // The second pool is made over the first one's memory, and has a texture there, before that one ends.
+        for (serial, at, pool) in [
+            (1, 0x1000, 0),
+            (2, 0x2000, 1),
+            (3, 0x1000, 1),
+            (4, 0x3000, 0),
         ] {
-            r.add(texture(serial, at, size));
+            let t = texture(serial, at, 0x1000);
+            let pool = std::ptr::from_ref(&pools[pool]).cast_mut();
+            r.add(PnNvnTexture { pool, ..t });
         }
-        let mut left = |lo, hi| {
-            r.forget(lo, hi);
+        let mut left = |pool| {
+            r.forget(&pools[pool]);
             let mut serials: Vec<_> = r.textures.iter().map(|t| t.0.serial).collect();
             serials.sort_unstable();
             serials
         };
-        assert_eq!(left(0x2000, 0x3000), [1, 4, 5, 6]);
-        assert_eq!(left(u64::MAX - 1, u64::MAX), [1, 4, 6]);
-        assert_eq!(left(0, u64::MAX), [6]);
+        assert_eq!(left(0), [2, 3]);
+        assert!(left(1).is_empty());
     }
 
     #[test]

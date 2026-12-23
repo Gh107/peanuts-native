@@ -774,12 +774,12 @@ uint64_t pn_sched_rate_deadline(const struct PnRateHost *host,
                                 uint64_t period);
 
 /**
- * At each present, before its period is taken: the frame step. Whether it took the frame's start and wait.
+ * At each present, before its period is taken: the frame step.
  *
  * # Safety
  * As for [`pn_sched_rate_fps`]; `present` must point to the present.
  */
-bool pn_sched_rate_present(const struct PnRateHost *host,
+void pn_sched_rate_present(const struct PnRateHost *host,
                            uint8_t *page,
                            const struct PnRatePresent *present);
 

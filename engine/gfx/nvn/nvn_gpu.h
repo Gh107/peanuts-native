@@ -13,7 +13,7 @@ void bf_want_note(const char *key);
 
 // Memory pool: [mem, mem+size) is expanded outward to page boundaries to build a zero-copy buffer; look up the buffer and offset by GPU address (= CPU address)
 void gpb_pool_add(const void *mem, uint64_t size);
-void gpb_pool_del(const void *mem);
+void gpb_pool_del(const void *mem, uint64_t size);
 // The GPU is given an address in [addr, addr+len) (a buffer, a pool's or a texture's address, a linear texture): the Vulkan replay places the pools there that it has not placed
 // yet, or the parts of a large pool that [addr, addr+len) touches (vka_mem.c; why names the ask in its log lines)
 void gpb_pool_need(const void *addr, uint64_t len, const char *why);

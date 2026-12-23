@@ -69,8 +69,9 @@ static NO_PAGES: Pages = Pages {
 pub(super) struct Range {
     pub base: AtomicUsize,
     pub end: AtomicUsize,
-    /// The pool's own start.
+    /// The pool's own start and size.
     pub pool: AtomicUsize,
+    pub size: AtomicUsize,
     pub pages: AtomicPtr<Pages>,
     pub live: AtomicBool,
     /// A protection in it failed (said once).

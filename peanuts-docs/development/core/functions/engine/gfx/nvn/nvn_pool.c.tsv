@@ -1,7 +1,7 @@
 kind	name	function	commit	fate	where	test	why
-function	fl_add			moved	crates/rt-memory/src/flushed.rs::pn_mem_flushed_add	crates/rt-memory/src/flushed.rs::the_spans_hold_the_bytes_flushed_and_not_dropped	
-function	fl_drop			moved	crates/rt-memory/src/flushed.rs::pn_mem_flushed_drop	crates/rt-memory/src/flushed.rs::the_spans_hold_the_bytes_flushed_and_not_dropped	
-function	fl_find			moved	crates/rt-memory/src/flushed.rs::add	crates/rt-memory/src/flushed.rs::the_spans_hold_the_bytes_flushed_and_not_dropped	
+function	fl_add			moved	crates/rt-memory/src/flushed.rs::pn_mem_flushed_add	crates/rt-memory/src/flushed.rs::the_spans_hold_the_bytes_flushed	
+function	fl_drop			moved	crates/rt-memory/src/flushed.rs::pn_mem_flushed_drop	crates/rt-memory/src/flushed.rs::a_pool_takes_its_own_flushes_with_it	
+function	fl_find			moved	crates/rt-memory/src/flushed.rs::add	crates/rt-memory/src/flushed.rs::the_spans_hold_the_bytes_flushed	
 function	pc_add			moved	crates/rt-nvn/src/memory_pools.rs::pn_nvn_pool_added	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
 function	pc_band			moved	crates/rt-nvn/src/memory_pools.rs::band	crates/rt-nvn/src/memory_pools.rs::a_pools_bands_are_a_half_three_quarters_and_nine_tenths	
 function	pc_cmp			moved	crates/rt-nvn/src/memory_pools.rs::report	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	

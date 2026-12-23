@@ -53,14 +53,14 @@ NVN_SHARED(nvnMemoryPoolFinalize, void, NVNmemoryPool *p) {
     pn_nvn_pool_removed(o); pn_nvn_shp_remove(o);
     if (flags & 0x200) pn_mem_vp_release(o);
     if (mem && !(flags & 0x200)) {   // A virtual pool's storage is borrowed from a physical pool; do not unregister it
-        nvn_dirty_remove_range(mem); gpb_pool_del(mem); pn_mem_flushed_drop((uint64_t)(uintptr_t)mem, size); pn_nvn_ft_forget_range((uint64_t)(uintptr_t)mem, size);
+        nvn_dirty_remove_range(mem, size); gpb_pool_del(mem, size); pn_mem_flushed_drop(o); pn_nvn_ft_forget_pool(o);   // (a new pool may live over the memory already: what goes is this one's)
     }
     gpb_alias_drop_pool(p); o->magic = 0;
 }
-NVN(nvnMemoryPoolFlushMappedRange, void, const NVNmemoryPool *p, ptrdiff_t off, size_t n) {   // see ft_add and nvn_flushed
+NVN(nvnMemoryPoolFlushMappedRange, void, const NVNmemoryPool *p, ptrdiff_t off, size_t n) {   // see crates/rt-nvn/src/flushed_textures.rs and crates/rt-memory/src/flushed.rs
     const pool_t *o = (const pool_t *)p;
     if (!o->mem) return;
-    if (!(o->flags & 0x200)) pn_mem_flushed_add((uint64_t)(uintptr_t)(o->mem + off), n);
+    if (!(o->flags & 0x200)) pn_mem_flushed_add(o, (uint64_t)(uintptr_t)(o->mem + off), n);
     ft_flush(o->mem + off, n);
 }
 NVN(nvnMemoryPoolGetBufferAddress, NVNbufferAddress, const NVNmemoryPool *p) {

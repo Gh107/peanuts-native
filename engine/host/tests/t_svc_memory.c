@@ -433,7 +433,7 @@ static void dirty_integration(void) {
         assert(*(uint8_t *)alias == 0x29 && *(uint8_t *)(alias + P) == 0);
     }
     atomic_store(&dirty_done, 1); assert(!pthread_join(thread, NULL));
-    nvn_dirty_remove_range((void *)alias); nvn_dirty_remove_range((void *)(alias + P));
+    nvn_dirty_remove_range((void *)alias, P); nvn_dirty_remove_range((void *)(alias + P), P);
     assert(!pages(0, alias, 2 * pg));
     puts("real GPU dirty tracking: shared-page recommit, copyback and concurrent protection passed");
 }

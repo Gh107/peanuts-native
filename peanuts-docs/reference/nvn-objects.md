@@ -236,6 +236,14 @@ The game may also write into an NVN object directly, without an NVN call, throug
 - **Fix:** `nvn_replay` raises the counter to 2^61 before it loads a capture (`nvn_serial_floor`); a live run's serials stay far below that, and external textures take 2^62 and up. `check_t_capture_live` binds two programs to separate stages to cover it.
 - **Found on:** [Pokemon Scarlet](../../games/0100A3D008C5C000/README.md) (frame 3000 of its regression route).
 
+### A new pool over the memory of one that ends
+
+- **Symptom:** a texture of a pool made over an earlier pool's memory keeps its first content or stays empty, or the GPU reads nothing past the earlier pool's end. Only where the game initializes the new pool before it finalizes the old one.
+- **Cause:** `nvnMemoryPoolFinalize` cleaned up by address. The replay's pool table took the first entry with the pool's start, which could be the new pool's (an entry that goes gives its place to the last one): the old entry stayed, and the new pool was never placed past the old one's end. The dirty tracker did the same, and the flushed ranges and the textures filled in place (`flushed_textures`) went for the whole range, the new pool's among them. A shader-code pool over a live one never came into the table.
+- **Fix:** each is found by its pool: the replay's entry and the tracker's range by start and size (`gpb_pool_del`, `pn_mem_dirty_remove`), flushes and textures by the pool object (`pn_mem_flushed_drop`, `pn_nvn_ft_forget_pool`). Memory the ended pool shared with a live one counts as written, since either range may have tracked its textures: they are uploaded once more. A shader-code pool over a live one waits and comes in when that one ends.
+- **Found on:** from reading the code after a pool in Mario Kart 8 Deluxe lost a segment that way (`hand_over` in `vka_mem.c`); not seen as a wrong picture.
+- **Check:** `tests/test_pool_del.py`; `cargo test --manifest-path crates/Cargo.toml -p rt-memory an_old_pools_end` and `a_pool_takes_its_own_flushes`; `-p rt-nvn a_pool_that_goes` and `a_use_finds_its_pool`. Not run on a phone.
+
 ### A captured texture ID whose memory pool was finalized
 
 - **Symptom:** `DM_NVN_CAPTURE` reports `a record names … (0 bytes), outside every pool … texture registry entry …` for some texture IDs, with addresses that look like data; one capture stopped with `a sparse virtual pool (step 1 does not capture page tables): the capture is incomplete`, another with `straddles a region`.

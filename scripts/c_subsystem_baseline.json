@@ -92,7 +92,7 @@
     "engine/gfx/tests/t_hmap.c": 30,
     "engine/gfx/tests/t_host_stubs.c": 6,
     "engine/gfx/tests/t_nvn.c": {
-      "ceiling": 1141,
+      "ceiling": 1131,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/tests/t_present_rescue_focus.c": 8,

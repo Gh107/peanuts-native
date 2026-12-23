@@ -255,7 +255,7 @@ static int conf_pool_create(conf_pool_t *p, size_t size, const char *why) {
     gpb_pool_need(p->base, size, why);
     p->placed = vka_addr((uintptr_t)p->base, size, NULL, NULL, NULL);
     if (!p->placed) {
-        gpb_pool_del(p->base);
+        gpb_pool_del(p->base, size);
         munmap(p->anon, size);
         p->anon = NULL;
         p->base = NULL;
@@ -269,7 +269,7 @@ static int conf_pool_create(conf_pool_t *p, size_t size, const char *why) {
 }
 
 static void conf_pool_destroy(conf_pool_t *p) {
-    if (p->base) gpb_pool_del(p->base);
+    if (p->base) gpb_pool_del(p->base, p->size);
     if (!p->mapped && p->anon) munmap(p->anon, p->size);
     memset(p, 0, sizeof *p);
 }
@@ -713,7 +713,7 @@ static conf_status_t run_mem_leak_10k(ANativeWindow *w, conf_res_t *out) {
         if ((i & 63) == 0) gpb_pool_need(mem, sz, "mem.leak_10k warmup");
         tex_t tx; conf_make_tex2d(&tx, mem, 64, 64, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_LINEAR, 256);
         gpb_tex_release(&tx);
-        gpb_pool_del(mem);
+        gpb_pool_del(mem, sz);
     }
     gpb_finish();
     // The warmup's last finish can leave the driver paging its code in (Mali-G615: 11.7 MiB of libGLES_mali.so, racing the snapshot below): wait for file RSS to hold within 64 KiB for 200 ms, at most 1.5 s
@@ -732,7 +732,7 @@ static conf_status_t run_mem_leak_10k(ANativeWindow *w, conf_res_t *out) {
         if ((i & 127) == 0) gpb_pool_need(mem, sz, "mem.leak_10k");
         tex_t tx; conf_make_tex2d(&tx, mem, 64, 64, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_LINEAR, 256);
         gpb_tex_release(&tx);
-        gpb_pool_del(mem);
+        gpb_pool_del(mem, sz);
         if ((i % 1000) == 999) gpb_finish();
     }
     gpb_finish();

@@ -142,6 +142,8 @@ static COUNT: AtomicU32 = AtomicU32::new(0);
 struct Table {
     /// In the ranges' order.
     pools: Vec<Pool>,
+    /// Live pools over memory that one in the table still has, each with its start: they come in when it ends.
+    waiting: Vec<(Pool, u64)>,
     /// Uses and bytes by kind, of all pools since the start.
     uses: [(u64, u64); PN_NVN_SHP_KINDS],
     full: bool,
@@ -162,6 +164,7 @@ struct Pool {
 
 static TABLE: Mutex<Table> = Mutex::new(Table {
     pools: Vec::new(),
+    waiting: Vec::new(),
     uses: [(0, 0); PN_NVN_SHP_KINDS],
     full: false,
     overlap_said: false,
@@ -251,6 +254,7 @@ fn find(answers: &mut [PnNvnShpAnswer; PN_NVN_SHP_ANSWERS], a: u64, n: u64) -> O
 
 impl Table {
     fn remove(&mut self, object: usize) {
+        self.waiting.retain(|(p, _)| p.object != object);
         let Some(i) = self.pools.iter().position(|p| p.object == object) else {
             return;
         };
@@ -260,13 +264,33 @@ impl Table {
             (i..n).for_each(|k| put(k, range(k + 1)));
             n
         });
+        for (pool, lo) in std::mem::take(&mut self.waiting) {
+            if let Err(pool) = self.insert(pool, lo) {
+                self.waiting.push((pool, lo));
+            }
+        }
+    }
+
+    /// Puts a pool into the table; back: it overlaps one there, or the table is full.
+    fn insert(&mut self, pool: Pool, lo: u64) -> Result<(), Pool> {
+        let (n, hi) = (self.pools.len(), lo.wrapping_add(pool.size));
+        let i = lower(lo, n);
+        if n == MAX || (i > 0 && range(i - 1).1 > lo) || (i < n && range(i).0 < hi) {
+            return Err(pool);
+        }
+        self.pools.insert(i, pool);
+        write(|| {
+            (i..n).rev().for_each(|k| put(k + 1, range(k)));
+            put(i, (lo, hi));
+            n + 1
+        });
+        Ok(())
     }
 
     fn add(&mut self, pool: Pool, lo: u64) {
         // Initialized again without a Finalize.
         self.remove(pool.object);
-        let (n, hi) = (self.pools.len(), lo.wrapping_add(pool.size));
-        if n == MAX {
+        if self.pools.len() == MAX {
             if !std::mem::replace(&mut self.full, true) {
                 self.lines.say(format_args!(
                     "[RED] [nvn] shader-code pools: more than {MAX} live: pool {}+{} and later ones are placed as before (not in the table)",
@@ -276,23 +300,16 @@ impl Table {
             }
             return;
         }
-        let i = lower(lo, n);
-        if (i > 0 && range(i - 1).1 > lo) || (i < n && range(i).0 < hi) {
+        if let Err(pool) = self.insert(pool, lo) {
             if !std::mem::replace(&mut self.overlap_said, true) {
                 self.lines.say(format_args!(
-                    "[nvn] shader-code pools: pool {}+{} overlaps one in the table: it and later such pools are placed as before (not in the table)",
+                    "[nvn] shader-code pools: pool {}+{} overlaps one in the table: it and later such pools are placed as before (not in the table) until that one ends",
                     Hex(lo),
                     Hex(pool.size)
                 ));
             }
-            return;
+            self.waiting.push((pool, lo));
         }
-        self.pools.insert(i, pool);
-        write(|| {
-            (i..n).rev().for_each(|k| put(k + 1, range(k)));
-            put(i, (lo, hi));
-            n + 1
-        });
     }
 
     /// Counts a use, for the log.
@@ -578,14 +595,23 @@ mod tests {
         assert!(holds(0x10_0100, 0x200) && holds(0x10_0000, 0x1_0000));
         assert!(!holds(0x10_fff0, 0x20) && !holds(0x0f_fff0, 0x20) && !holds(0x10_0100, 0));
 
-        // An overlapping pool stays out. One initialized again moves, and an answer from before does not hold.
+        // A pool over another one's memory stays out until that one ends. One initialized again moves, and an answer from before does not hold.
         pn_nvn_shp_add(object(2), 0x20_8000, 0x1_0000, 0x40, 3);
         assert_eq!((live(), ask(UBO, 0x21_0000, 1)), (2, none));
         pn_nvn_shp_add(object(0), 0x30_0000, 0x1000, 0x40, 4);
         assert_eq!((live(), ask(UBO, 0x10_2000, 0x100)), (2, none));
         assert_eq!(ask(UBO, 0x30_0800, 0), data(0x30_0800, 0x800));
+        pn_nvn_shp_add(object(3), 0x20_0000, 0x1000, 0x40, 5);
+        pn_nvn_shp_add(object(4), 0x20_1000, 0x1000, 0x40, 6);
+        pn_nvn_shp_remove(object(4));
+        assert_eq!(live(), 2);
         pn_nvn_shp_remove(object(1));
-        assert_eq!((live(), ask(UBO, 0x20_0000, 1)), (1, none));
+        assert_eq!(live(), 3);
+        assert_eq!(ask(UBO, 0x21_0000, 1), data(0x21_0000, 1));
+        assert_eq!(ask(UBO, 0x20_0000, 1), data(0x20_0000, 1));
+        assert_eq!(ask(UBO, 0x20_1000, 1), none, "ended while it waited");
+        (2..4).for_each(|k| pn_nvn_shp_remove(object(k)));
+        assert_eq!((live(), ask(UBO, 0x21_0000, 1)), (1, none));
 
         // Placed as any other pool.
         PLACE.store(true, Relaxed);

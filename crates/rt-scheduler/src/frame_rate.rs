@@ -478,9 +478,8 @@ impl Rate {
         }
     }
 
-    /// Returns whether the frame step took the frame's start.
-    fn present(&self, host: &PnRateHost, page: Option<&Page>, p: &PnRatePresent) -> bool {
-        let Some(page) = page else { return false };
+    fn present(&self, host: &PnRateHost, page: Option<&Page>, p: &PnRatePresent) {
+        let Some(page) = page else { return };
         page.movie.store((host.movie)() as u32, Relaxed);
         let cap = self.step_cap(host, Some(page));
         let mut steps = self.steps.lock().unwrap_or_else(PoisonError::into_inner);
@@ -499,7 +498,6 @@ impl Rate {
         if cap != 0 {
             self.hold.store(steps.next(host, page, cap, p), SeqCst);
         }
-        cap != 0
     }
 }
 
@@ -583,7 +581,7 @@ pub unsafe extern "C" fn pn_sched_rate_deadline(
     unsafe { RATE.deadline(&*host, page_at(page), game, period) }
 }
 
-/// At each present, before its period is taken: the frame step. Whether it took the frame's start and wait.
+/// At each present, before its period is taken: the frame step.
 ///
 /// # Safety
 /// As for [`pn_sched_rate_fps`]; `present` must point to the present.
@@ -592,7 +590,7 @@ pub unsafe extern "C" fn pn_sched_rate_present(
     host: *const PnRateHost,
     page: *mut u8,
     present: *const PnRatePresent,
-) -> bool {
+) {
     // SAFETY: the caller's contract.
     unsafe { RATE.present(&*host, page_at(page), &*present) }
 }
@@ -796,7 +794,7 @@ mod tests {
                 start,
                 waited: 0,
             };
-            assert!(r.present(&HOST, Some(p), &now));
+            r.present(&HOST, Some(p), &now);
             r.hold.load(SeqCst)
         };
         lengths.into_iter().map(&mut frame).collect()

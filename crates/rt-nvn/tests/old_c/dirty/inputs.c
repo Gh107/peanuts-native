@@ -1,5 +1,7 @@
 // The game and the replay: pools that come and go and share pages, uploads that protect, writes through the fault handler, writes of the host. The arguments: a seed,
 // how many steps, how many pools at most, the memory in pages, how often in 1,000 steps a protection may fail, the switches (NAME=value;..., - for none)
+// The old C ends a pool by the range of its memory, today's by the pool: with a new pool over the memory of a live one they differ, so no two live pools share a byte here
+// (the crates' unit tests have that case)
 #define ARENA 0x200000000000ull
 enum { PAGE = 4096, MOST = 6000, STAMPS = 64 };
 static uint64_t unclaimed, endless;
@@ -26,9 +28,11 @@ int main(int argc, char **argv) {
                 unsigned beside = live ? (unsigned)below(live) : 0;
                 uint8_t *at = live && below(2) ? pool[beside].at + pool[beside].n : arena + below(pages * 2) * (PAGE / 2); size_t n = (1 + below(below(3) ? 40 : 400)) * (PAGE / 2);
                 if (at + n > arena + pages * PAGE) continue;
+                unsigned i = 0; while (i < live && (at >= pool[i].at + pool[i].n || pool[i].at >= at + n)) i++;
+                if (i < live) continue;
                 pool[live].at = at; pool[live++].n = n; nvn_dirty_add_range(at, n);
             }
-        } else if (what < 10 && live) { unsigned i = (unsigned)below(live); nvn_dirty_remove_range(pool[i].at); pool[i] = pool[--live]; }
+        } else if (what < 10 && live) { unsigned i = (unsigned)below(live); END(pool[i].at, pool[i].n); pool[i] = pool[--live]; }
         else if (what < 40) {   // an upload: stamp, protect, read
             unsigned i = (unsigned)below(live); size_t off = below(pool[i].n), n = 1 + below(pool[i].n - off); uint8_t *at = pool[i].at + off; if (below(20) == 0) n += 3 * PAGE;
             tex[t].span = nvn_dirty_span(at, n); tex[t].at = at; tex[t].n = n; tex[t].stamp = nvn_dirty_now(); num(tex[t].span != NULL); num(tex[t].stamp);

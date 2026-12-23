@@ -8,8 +8,10 @@
 #ifdef NEW
 #include "pn_nvn.h"
 #define ft_del pn_nvn_ft_forget
-#define ft_del_range(at, n) pn_nvn_ft_forget_range((uint64_t)(uintptr_t)(at), n)
+#define END(o) pn_nvn_ft_forget_pool(o)
 #else
+#define END(o) ft_del_range((o)->mem, (o)->size)
+
 // The index over them was Rust already: every texture is tested instead, which finds the same, highest position first
 typedef struct { uint64_t lo, hi; } span_t;
 typedef struct { span_t s[4096]; uint32_t found[4096]; size_t n; } PnNvnFlushIndex;

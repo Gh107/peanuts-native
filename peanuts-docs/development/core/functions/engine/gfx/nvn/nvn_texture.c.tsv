@@ -1,5 +1,5 @@
 kind	name	function	commit	fate	where	test	why
 function	ft_del			moved	crates/rt-nvn/src/flushed_textures.rs::pn_nvn_ft_forget	tests/test_nvn_old_c.py::NvnOldC.test_flushed_textures	
-function	ft_del_range			moved	crates/rt-nvn/src/flushed_textures.rs::forget	crates/rt-nvn/src/flushed_textures.rs::a_pool_that_goes_takes_the_textures_in_it	
+function	ft_del_range			moved	crates/rt-nvn/src/flushed_textures.rs::forget	crates/rt-nvn/src/flushed_textures.rs::a_pool_that_goes_takes_its_own_textures	
 function	ft_lo			moved	crates/rt-nvn/src/flushed_textures.rs::add	tests/test_nvn_old_c.py::NvnOldC.test_flushed_textures	
 function	ft_remove			moved	crates/rt-nvn/src/flushed_textures.rs::remove	crates/rt-nvn/src/flushed_textures.rs::a_flush_marks_a_texture_once	

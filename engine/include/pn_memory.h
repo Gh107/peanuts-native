@@ -1401,8 +1401,13 @@ void pn_mem_dirty_add(const void *pool, size_t size);
 
 /**
  * A pool ends: its pages are writable again, as the game may use the memory for anything.
+ *
+ * A new pool may live over the memory already. The one that ends is found by its start and size, and of two alike the older. Until
+ * now either range may have been the one that tracked a texture there, so the other one takes all of the memory they share as
+ * written: its textures are uploaded once more. Without that they would be clean by a range that has seen no write.
  */
-void pn_mem_dirty_remove(const void *pool);
+void pn_mem_dirty_remove(const void *pool,
+                         size_t size);
 
 /**
  * A write fault, for the signal handler: whether the write can run again. `pc` is the instruction and `lr` its return address (0:
@@ -2705,17 +2710,17 @@ size_t pn_mem_linger_sweep(uint64_t now_ns,
 void pn_mem_linger_stats(uint64_t *hits, uint64_t *misses, uint64_t *bytes, uint32_t *count);
 
 /**
- * The CPU flushed the `size` bytes at `at`.
+ * The CPU flushed the `size` bytes at `at`, in `pool`.
  */
-void pn_mem_flushed_add(uint64_t at, uint64_t size);
+void pn_mem_flushed_add(const PnNvnMemoryPool *pool, uint64_t at, uint64_t size);
 
 /**
- * The pool of `size` bytes at `at` is finalized.
+ * The pool is finalized.
  */
-void pn_mem_flushed_drop(uint64_t at, uint64_t size);
+void pn_mem_flushed_drop(const PnNvnMemoryPool *pool);
 
 /**
- * Whether the CPU flushed any of the `size` bytes at `at`.
+ * Whether the CPU flushed any of the `size` bytes at `at`, in a live pool.
  */
 bool pn_mem_flushed_any(uint64_t at, uint64_t size);
 
