@@ -215,6 +215,18 @@ public class Check {
         Files.write(variant.resolve("profile.bin"), release);
         Files.write(variant.resolve(dev.peanuts.build.PnkStore.BUILT_WITH), "kit\\tid 1.0.1 sha\\n".getBytes());
         assert Arrays.equals(Files.readAllBytes(file(GenericProfile.envLines(c, "title", variant.toFile()).get(0))), want);
+        // core-0.1.5's, which was shorter: nothing brings it here. A build with mods and a game that only a kit knows are refused with the sentence, never handed to the
+        // host; a built-in game built with a kit plays with the app's own
+        byte[] shorter = Arrays.copyOf(release, 8672);
+        java.nio.ByteBuffer.wrap(shorter).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(4, 1548651394);
+        Files.write(override, shorter);
+        assert GenericProfile.outdated(c, "title", pack.toFile()).contains("again with its mods");
+        Files.write(pack.resolve(dev.peanuts.build.PnkStore.BUILT_WITH), "kit\\tid 1.0.1 sha\\n".getBytes());
+        assert GenericProfile.outdated(c, "kitgame", pack.toFile()).contains("Build the game again to play");
+        c.pm.lastUpdateTime++;
+        assert GenericProfile.outdated(c, "title", pack.toFile()) == null && Files.readAllBytes(file(GenericProfile.envLines(c, "title", pack.toFile()).get(0)))[8] == 3;
+        assert Arrays.equals(Files.readAllBytes(override), shorter);
+        Files.delete(pack.resolve(dev.peanuts.build.PnkStore.BUILT_WITH));
         Files.write(override, Arrays.copyOf(release, 8000));   // a cut one
         assert GenericProfile.outdated(c, "title", pack.toFile()).contains("with its mods");
         c.profile = host;
