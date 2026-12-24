@@ -6471,8 +6471,8 @@ void pn_vkb_tf_check(PnRgTfQueue *q,
 
 /**
  * With copies kept past an End: a draw binds `bound` bytes of a storage buffer declared with `declared`. As
- * [`pn_vkb_tf_check`]; a copy that waits further behind the declared size than a shader is taken to read is counted, and
- * with `DM_VK_TF_PASS=2` said once.
+ * [`pn_vkb_tf_check`]; a copy that waits further behind the declared size than a shader is taken to read is counted,
+ * and said once.
  *
  * # Safety
  * As [`pn_vkb_tf_check`].

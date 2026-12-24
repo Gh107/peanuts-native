@@ -1453,7 +1453,7 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(int32_t) nvn_record_twin;
     /**
-     * `DM_VK_TF_PASS`: transform feedback captures share a pass (`0` = off, `1` = on, `2` = on and checked, default `0`).
+     * `DM_VK_TF_PASS`: transform feedback captures share a pass (`0` = off, `1` = on, `2` = on and checked, default `1`).
      */
     PN_ATOMIC(int32_t) tf_pass;
     /**

@@ -260,7 +260,7 @@ impl PnRgTfQueue {
         let [draw, update, overlap, unknown, record, written] = self.why;
         let named: u64 = self.why.iter().sum();
         let s = format!(
-            "transform feedback passes up to frame {frame} (DM_VK_TF_PASS={}; the numbers are per frame over {frames} frames): {:.1} captures, {:.1} ends, {:.1} passes saved, {:.1} MB not loaded and stored; {:.1} runs of captures, ended by: another draw {:.1}, an update of a captured range {:.1}, a capture on a captured range {:.1}, unknown addresses {:.1}, memory or a target written in the pass {:.1}, another record {:.1}, the pass itself {:.1}; {:.1} storage buffers that may read past into a captured range; broken order {} in all",
+            "transform feedback passes up to frame {frame} (DM_VK_TF_PASS={}; the numbers are per frame over {frames} frames): {:.1} captures, {:.1} ends, {:.1} passes saved, {:.1} MB not loaded and stored; {:.1} runs of captures, ended by: another draw {:.1}, an update of a captured range {:.1}, a capture on a captured range {:.1}, unknown addresses {:.1}, memory or a target written in the pass {:.1}, another record {:.1}, the pass itself {:.1}; {:.1} storage buffers that may read past into a captured range; {}",
             self.mode,
             a(self.captures),
             a(self.ends),
@@ -275,7 +275,11 @@ impl PnRgTfQueue {
             a(record),
             a(self.runs.saturating_sub(named)),
             a(self.may_read),
-            self.broken
+            if self.mode >= 2 {
+                format!("broken order {} in all", self.broken)
+            } else {
+                "the order is checked with 2".into()
+            }
         );
         (self.captures, self.ends, self.runs) = (0, 0, 0);
         (self.saved, self.saved_bytes, self.may_read) = (0, 0, 0);
@@ -494,6 +498,9 @@ mod tests {
         let s = q.line(5300).unwrap();
         assert!(s.contains("1.0 MB not loaded and stored"), "{s}");
         assert!(s.contains("broken order 1 in all"), "{s}");
+        q.mode = 1;
+        let s = q.line(5600).unwrap();
+        assert!(s.ends_with("the order is checked with 2"), "{s}");
         assert_eq!(q.saved, 0);
     }
 

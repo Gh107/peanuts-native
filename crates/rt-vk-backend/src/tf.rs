@@ -317,8 +317,8 @@ fn broken(addr: u64, size: u64) {
 }
 
 /// With copies kept past an End: a draw binds `bound` bytes of a storage buffer declared with `declared`. As
-/// [`pn_vkb_tf_check`]; a copy that waits further behind the declared size than a shader is taken to read is counted, and
-/// with `DM_VK_TF_PASS=2` said once.
+/// [`pn_vkb_tf_check`]; a copy that waits further behind the declared size than a shader is taken to read is counted,
+/// and said once.
 ///
 /// # Safety
 /// As [`pn_vkb_tf_check`].
@@ -336,7 +336,7 @@ pub unsafe extern "C" fn pn_vkb_tf_check_storage(
         broken(addr, bound);
     }
     static SAID: AtomicBool = AtomicBool::new(false);
-    if may && q.mode >= 2 && !SAID.swap(true, Relaxed) {
+    if may && !SAID.swap(true, Relaxed) {
         diag::log(move || {
             format!(
                 "transform feedback: the storage buffer at {addr:#x} ({declared} bytes declared, {bound} bound) may read past into a range whose capture waits (DM_VK_TF_PASS)"

@@ -356,7 +356,7 @@ pub struct PnLiveControls {
     /// the records before the commit, `3` = as `2`, and measures the ways to read them, `-1` = on where the CPU does not cache the
     /// GPU's memory, default `-1`).
     pub nvn_record_twin: AtomicI32,
-    /// `DM_VK_TF_PASS`: transform feedback captures share a pass (`0` = off, `1` = on, `2` = on and checked, default `0`).
+    /// `DM_VK_TF_PASS`: transform feedback captures share a pass (`0` = off, `1` = on, `2` = on and checked, default `1`).
     pub tf_pass: AtomicI32,
 
     // ---- Boolean atomic controls (106 fields: 14 quick-menu, the Vulkan live controls) ----
@@ -776,7 +776,7 @@ impl PnLiveControls {
             nvn_overlap_stats: AtomicI32::new(0),
             nvn_tail_release: AtomicI32::new(-1),
             nvn_record_twin: AtomicI32::new(-1),
-            tf_pass: AtomicI32::new(0),
+            tf_pass: AtomicI32::new(1),
 
             lsfg_gen_prewait: AtomicBool::new(true),
             present_frame_rate: AtomicBool::new(true),
@@ -1542,7 +1542,7 @@ impl PnLiveControls {
                 self.nvn_overlap_stats.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
             }
             "DM_VK_TF_PASS" => {
-                self.tf_pass.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
+                self.tf_pass.store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);
             }
             "DM_NVN_TAIL_RELEASE" => {
                 self.nvn_tail_release.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
