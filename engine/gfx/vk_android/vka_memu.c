@@ -129,7 +129,7 @@ int vka_memu_vs_feeds(vka_shader *vs, vka_shader *fs) {
 // One per submission in flight: taken at the submission's first emulated batch (its counter cleared in the command buffer), given the submission's fence at its commit
 // (vka_memu_retire), free again once that fence is done. Its control words are host-visible: before reuse, the most the last submission asked for is read, and an arena
 // that was too small is made again larger (to DM_VK_MESH_EMU_MB, default 256 MiB; it starts at 16 MiB)
-enum { NARENA = 6 };
+enum { NARENA = 8 };   // vka_exec.c's command buffer slots (NSLOT)
 typedef struct { VkBuffer buf, ctl; VkDeviceMemory mem, cmem; volatile uint32_t *cp; uint32_t words; uint64_t fence; int used; } arena;
 static arena g_ar[NARENA]; static int g_cur = -1;
 static void arena_free(arena *a) {

@@ -291,7 +291,6 @@ static VkDescriptorSet set_alloc(VkDescriptorSetLayout l) {
         g_cur_dp[g_slot]++;
     }
 }
-
 // ---------- The render pass ----------
 static struct {
     int on, classic; VkRect2D area; uint32_t full_w, full_h, layers, samples; int area_cut;   // classic: begun as a VkRenderPass (DM_VK_CLASSIC_RP); area_cut: area narrowed by DM_VK_RP_AREA
@@ -378,7 +377,7 @@ static void ub_flush(void) {
     pn_mem_vw_invalidate_gathered();
 }
 void vka_ub_flush(void) {
-    if (!R.on && UB.q.n) {
+    if (g_cb && !R.on && UB.q.n) {
         vka_disp_settle(g_cb);
         if (vka_vwin_any_dirty()) vka_vwin_flush_dirty(g_cb);
         ub_flush();
@@ -1186,7 +1185,10 @@ int vka_rp_open_for(const p_set_rt *rt, int has_rt) { return R.on && rt_same(rt,
 int vka_rp_depth(uint32_t *w, uint32_t *h) { if (w) *w = R.area.extent.width; if (h) *h = R.area.extent.height; return R.on && (R.df || R.sf); }
 // The draw about to come may start a new part of the submission: no pass is open over its targets and no clear waits for them (an open pass over other targets ends at it anyway)
 int vka_rp_split_ok(const p_set_rt *rt, int has_rt) { return R.on ? !rt_same(rt, has_rt, &R.rt, R.has_rt) : PC.n ? has_rt && !rt_same(rt, has_rt, &PC.rt, 1) : 1; }
-void vka_draw_cb_switch(VkCommandBuffer cb) { g_cb = cb; vka_dyn_invalidate(); }   // the submission goes on in another command buffer (vka_exec.c chunk): its bound state is gone
+void vka_draw_cb_switch(VkCommandBuffer cb) {   // the submission goes on in another command buffer (vka_exec.c chunk): its bound state is gone
+    g_cb = cb; vka_dyn_invalidate();
+    atomic_store_explicit(&g_ub_trk_cb, cb, memory_order_release);   // a full barrier in it orders what the parts before did, too
+}
 // Before a clear of these targets records anything (vka_tex_get may record a first upload): a pass over other targets ends, pending clears of other targets are done
 void vka_rp_prep_clear(const p_set_rt *rt, int has_rt) {
     if (R.on) { if (!rt_same(rt, has_rt, &R.rt, R.has_rt)) vka_rp_end_why(PN_RG_END_CLEAR); }   // a clear for other targets
@@ -2375,7 +2377,6 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
     }
     return any;
 }
-
 // PEANUTS begin: BC alias writes copied before the draw or dispatch that reads them (PR #824)
 // Make sampled images before storage images so a pending BC alias copy is ordered ahead of
 // any write this draw or dispatch is about to issue.
@@ -3305,7 +3306,6 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     PT(6);
     uint32_t fbl_seen = (V.fb_loop || l6) ? vka_tex_fb_loop_take() : 0;   // PEANUTS: the aspects this draw samples at an attached level of its own pass (vka_tex.c view_of)
     if (fbl_seen && l6) { pn_vkb_proof_refuse(); l6 = 0; }
-
     // Vertex buffers, viewport, scissor, rasterizer, depth and stencil
     vka_gmem_gen_t gen = vka_gmem_gen();   // PEANUTS: segment + sparse pair gen
     DF.places = (PnVkbPlaces){gen.seg, gen.sparse};

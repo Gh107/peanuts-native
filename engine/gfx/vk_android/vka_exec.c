@@ -668,7 +668,11 @@ int gpb_wait(uint64_t fence, uint64_t timeout_ns) {
 int gpb_wait_acq(uint64_t fence, uint64_t timeout_ns) { return sync_wait(fence, timeout_ns, vka_wait_done); }
 void gpb_finish(void) { vka_wait_done(vka_fence_last(), UINT64_MAX); }
 void vka_pso_pause(int on);
-void gpb_drain(void) { vka_pso_pause(1); vka_pso_save(1); gpb_present_flush(); gpb_finish(); if (vka_ok()) vka_queue_idle(); }
+void gpb_drain(void) {
+    vka_pso_pause(1); vka_pso_save(1); gpb_present_flush(); gpb_finish();
+    vka_pso_pause(1);   // again: each submission the replay still had resumed the pipeline threads
+    if (vka_ok()) vka_queue_idle();
+}
 // ---------- Clears ----------
 uint32_t vka_fmt_chan_mask(VkFormat v) { return pn_tex_channel_mask(v); }
 // The clears are crates/rt-vk-backend/src/exec/clears.rs; this is what they need of the replay
