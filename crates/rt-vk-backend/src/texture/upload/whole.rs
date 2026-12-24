@@ -15,7 +15,8 @@ use rt_texture::image::PnTexImg;
 use rt_texture::layout::{target, tiled_level};
 use rt_texture::linear::is_linear;
 use rt_texture::upload::{
-    LevelShape, Rows, UploadIn, UploadPlan, block_rows, is_decoded, plan, row_bytes,
+    LevelShape, Rows, UploadIn, UploadPlan, block_rows, fill_zero_texels, is_astc, is_decoded,
+    plan, row_bytes,
 };
 use std::ffi::{CStr, c_void};
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
@@ -102,10 +103,14 @@ impl Tex {
                     // the layout has room for one slice of a linear volume: the others are zeros
                     let slice = stored.pitch * stored.down as usize;
                     // SAFETY: the storage has the rows, and `to` room for `z` slices of them.
-                    unsafe {
+                    let others = unsafe {
                         copy_rows(t.mem, row, to, stored.pitch, 0..stored.down);
-                        to.add(slice).write_bytes(0, slice * (shape.z as usize - 1));
-                    }
+                        std::slice::from_raw_parts_mut(
+                            to.add(slice),
+                            slice * (shape.z as usize - 1),
+                        )
+                    };
+                    fill_zero_texels(others, is_astc(im.f.vk));
                 } else {
                     let all = Rows {
                         level: tiled_level(d, &t.L, level + im.base, layer),

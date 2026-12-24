@@ -347,7 +347,7 @@ static uint8_t *uploaded(const nvn_texdesc *d, const uint8_t *mem, vka_fmt f) { 
     nan_on = 0, scratch_at = 0;
     memset(scratch, 0xaa, 1 << 16);   // (an earlier upload's bytes)
     uint64_t n = pn_vkb_tex_upload(&im, &t, (VkCommandBuffer)0x40);
-    if (n != (uint64_t)im.w * im.h * im.depth * f.bpb) abort();
+    if (n != (uint64_t)((im.w + f.bw - 1) / f.bw) * ((im.h + f.bh - 1) / f.bh) * im.depth * f.bpb) abort();
     uint8_t *got = malloc(n);
     memcpy(got, scratch, n);
     return got;
@@ -373,6 +373,15 @@ static void volume_slices(void) {
     vka_fmt f = {.vk = VK_FORMAT_R8G8B8A8_UNORM, .view = VK_FORMAT_R8G8B8A8_UNORM, .bpb = 4, .bw = 1, .bh = 1};
     uint8_t *got = uploaded(&d, mem, f);
     for (size_t i = 0; i < W * H * 4 * D; i++) if (got[i] != (i < sizeof mem ? 0x33 : 0)) { fprintf(stderr, "byte %zu of a linear volume is %#x\n", i, got[i]); abort(); }
+    free(got);
+    d.format = NVN_FORMAT_RGBA_DXT1;   // decoded on the CPU: blocks of zeros, which are black
+    got = uploaded(&d, mem, f);
+    for (size_t i = W * H * 4; i < W * H * 4 * D; i++) if (got[i] != (i % 4 == 3 ? 255 : 0)) { fprintf(stderr, "byte %zu of a decoded linear volume is %#x\n", i, got[i]); abort(); }
+    free(got);
+    d.format = NVN_FORMAT_RGBA_ASTC_4x4;   // a block of zero bytes is the error colour
+    got = uploaded(&d, mem, (vka_fmt){.vk = VK_FORMAT_ASTC_4x4_UNORM_BLOCK, .view = VK_FORMAT_ASTC_4x4_UNORM_BLOCK, .bpb = 16, .bw = 4, .bh = 4});
+    uint8_t zeros[16] = {0};
+    for (size_t i = W * H; i < W * H * D; i += 16) if (!memcmp(got + i, zeros, 16) || memcmp(got + i, got + W * H, 16)) { fprintf(stderr, "block %zu of a linear ASTC volume is not black\n", i / 16); abort(); }
     free(got);
 }
 static void since_the_sums(void) {
