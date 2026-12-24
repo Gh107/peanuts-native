@@ -51,6 +51,10 @@ DRAW_STUBS = r'''
 enum { PN_VKB_READ_STORAGE, PN_VKB_READ_STORAGE_RW };
 static int tail_bind(uint32_t cls, uint64_t addr, uint64_t *len, uint64_t declared, uint64_t align, VkBuffer *b, VkDeviceSize *o) { return 0; }
 static int g_last_rw;
+// Captures kept past their End (DM_VK_TF_PASS): only then is a storage buffer looked at for one that waits, with the size it declares and the size it is bound with
+typedef struct { int ended; } PnRgTfQueue;
+static PnRgTfQueue vka_tf_q; static int g_tf_checks; static uint64_t g_tf_declared, g_tf_bound;
+void pn_vkb_tf_check_storage(PnRgTfQueue *q, uint64_t addr, uint64_t declared, uint64_t bound) { g_tf_checks++; g_tf_declared = declared; g_tf_bound = bound; }
 void vka_mem_buf_join(uint64_t addr, uint64_t len) { }
 uint64_t vka_vwin_run(uint64_t addr, uint64_t len, int is_rw, VkBuffer *buf, VkDeviceSize *off) { g_vwin_calls++; g_last_rw = is_rw; if (!g_np) return 0; *buf = WIN; *off = 0; return len; }
 '''
@@ -86,6 +90,10 @@ int main(void) {
     g_vwin_calls = 0; g_run = 0x600; g_sparse = 0x600; g_np = 0; memset(&bi, 0, sizeof bi);
     ok = ssbo_desc(0xe0000000, 0x750, 1, &bi);
     printf("refused %d %d %llu %d %d\n", ok, bi.buffer == SEG, (unsigned long long)bi.range, g_vwin_calls, g_last_rw);
+    // 8: the same with captures that wait: checked once, with both sizes; none of the bindings above asked
+    int before = g_tf_checks; vka_tf_q.ended = 1;
+    ok = ssbo_desc(0xe0000000, 0x750, 1, &bi);
+    printf("capture %d %d %d %llu %llu\n", ok, before, g_tf_checks, (unsigned long long)g_tf_declared, (unsigned long long)g_tf_bound);
     return 0;
 }
 '''
@@ -111,6 +119,7 @@ class VirtualPoolWindow(unittest.TestCase):
         self.assertEqual(out[4], f'linear 1 1 {0x750} 0')
         self.assertEqual(out[5], f'cut 1 1 {0x600} 0')
         self.assertEqual(out[6], f'refused 1 1 {0x600} 1 1')
+        self.assertEqual(out[7], f'capture 1 0 1 {0x750} {0x600}')
 
     def test_file_backed_pools_leave_room_on_the_flash(self):
         fb = c_function(VKA / 'vka_mem.c', 'void dm_gfx_pool_fileback(')
