@@ -1,0 +1,43 @@
+# DRAGON BALL XENOVERSE 2 (Dimps' engine on NVN with Havok and CRIWARE, SDK 10.4.1), 1.27.00.
+# RomFS: 14 CRI CPK archives. Half of the shaders are in main, the others in EMZ files (raw deflate) in data.cpk and data2.cpk.
+# The memory rows are the survey's guess (peanuts-docs/reference/game-profile.md), not measured on a device yet.
+
+# ---- Identity ----
+title_id	010078D000F88000
+program_id	010078D000F88000
+
+# ---- App ----
+name	DRAGON BALL XENOVERSE 2
+ipa	DragonBallXenoverse2.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v2686976	1.27.00	main=0aacee913887baa0ae9996e5e504f9c5	subsdk0=ebedb2645cb8a961714ebc29e9eee0a9	subsdk1=84e50460493a12f26100e5150fbff271	sdk=d9add76fc264863d85fbbd1d70076c76
+package	v2686976
+shader_versions	v2686976
+
+# ---- Files ----
+# every module main imports from; subsdk0 is the GLSLC shader compiler, subsdk1 Nintendo's movie library (NintendoSDK_movie)
+modules	main subsdk0 subsdk1 sdk
+romfs_marker	data2.cpk
+zip_store	.cpk
+
+# ---- Memory ----
+# guess: main sets a heap of at most the pool less 64 MB, a 3328 MB heap region
+mem_reserve	0x100000000
+# guess
+mem_alias	0x10000000
+# the rewritten modules take 108 MB: with the default 64 MB the game asks for a heap the pool cannot hold and aborts at boot (seen on a phone)
+mem_used	0x7000000
+# the NPDM declares 0 MB of system resource
+sys_resource	0x0
+# the NPDM declares a 39-bit address space
+address_space	39
+
+# ---- Graphics ----
+# main calls nvnDeviceSetDepthMode with near = 0 (main+0x10d90a4)
+depth_mode	zero
+
+# ---- Shader split ----
+shader_groups	/=romfs
+shader_note	DRAGON BALL XENOVERSE 2 shaders
