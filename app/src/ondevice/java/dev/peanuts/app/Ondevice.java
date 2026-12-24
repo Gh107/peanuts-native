@@ -184,6 +184,7 @@ public final class Ondevice {
         final Messenger client = new Messenger(new Handler(Looper.getMainLooper(), this::onMessage));
         Messenger service;
         boolean bound, resumed;
+        public boolean looked;   // the job was read since the last resume (dev.peanuts.ctl waits for it)
         long resumedAt;
         public Job job;
         private String placedFor;   // which job (dump and pack) the list was last built for
@@ -273,6 +274,7 @@ public final class Ondevice {
 
         void resume() {
             resumed = true;
+            looked = false;
             resumedAt = SystemClock.elapsedRealtime();
             if (!bound) bound = a.bindService(new Intent(a, PackService.class), this, 0);   // 0: only while the service runs; never starts it
             tick();
@@ -353,11 +355,12 @@ public final class Ondevice {
                     looking = false;
                     lookedAt = SystemClock.elapsedRealtime();
                     if (!resumed || panel != this) return;
+                    looked = true;
                     if (read && began == turn) job = j;
                     Seen last = seen();
                     if (s != null) seen = s;
                     show();
-                    if (shown && last != null && s != null && (last.listed == null) != (s.listed == null)) a.refresh();   // the list puts this card in its game's place (shows)
+                    if (shown && s != null && (last == null || (last.listed == null) != (s.listed == null))) a.refresh();   // the list puts this card in its game's place (shows)
                 });
             }, "nxpack-look").start();
         }
@@ -404,8 +407,9 @@ public final class Ondevice {
             // and when the mod was deleted the game had no pack. Such a job is the Mods section's alone
             if (j != null && !j.modArgs().isEmpty()) { moddedAlive = d.getBoolean("alive"); return true; }
             moddedAlive = false;   // the packer runs one job, and this one is not a build with code mods
-            if (j != null) job(j);
+            if (j != null) { job(j); looked = true; }
             jobAlive = d.getBoolean("alive");
+            if (j != null && !jobAlive && "done".equals(j.state())) addGame(j, null);   // here, not only once the card has looked at it: the packer's next job may take the card before that
             show();
             return true;
         }
@@ -419,7 +423,7 @@ public final class Ondevice {
             if (s == null && job != null) { look(false); return; }   // a new or a finished job: the card stays as it is until its files were looked at
             boolean ready = s != null && s.pack != null;
             // A finished job: its game goes into the list with its pack (once), and the card goes: Play is on the game's card
-            if (ready && !alive && !addedKey(job).equals(Prefs.open(a, "ondevice").getString("added", ""))) addGame(job, s);
+            if (ready && !alive) addGame(job, s);
             // The panel's own flag, not the view's visibility: Home's setup page hides the card while it shows and shows it again after (SetupPage.chrome).
             // Read from the view, every tick and progress message took the hidden card for a new one and rebuilt Home (a.refresh), once a second or more,
             // and the setup page lost the taps on its buttons after an update that left a build job behind
@@ -489,10 +493,26 @@ public final class Ondevice {
                     .setNegativeButton("Cancel", null).show();
         }
 
-        /** A job just saved becomes the panel's and starts; from any thread */
+        /** A job just saved becomes the panel's and starts, also when this screen is gone by then (a rotation); from any thread */
         private void begin(Job j) {
             Job.remember(a, j.file);
-            ui(() -> { job(j); show(); startService(j); });
+            a.runOnUiThread(() -> {
+                if (a.isFinishing() || a.isDestroyed()) { send(j); return; }
+                job(j);
+                show();
+                startService(j);
+            });
+        }
+
+        /** The start to the service; false: refused, as the player left the app while the job was written (Android starts no service from the background). The card offers Start */
+        private boolean send(Job j) {
+            try {
+                a.getApplicationContext().startForegroundService(new Intent(a, PackService.class).setAction(PackService.ACTION_START).putExtra(PackService.EXTRA_JOB, j.file.getPath()));
+                return true;
+            } catch (IllegalStateException e) {
+                android.util.Log.w("Ondevice", "start: " + e);
+                return false;
+            }
         }
 
         /** Writes job.json off the main thread (it is synced to the memory card), then shows the job and goes on; problem: what the player reads when it cannot be written */
@@ -551,13 +571,15 @@ public final class Ondevice {
             return null;
         }
 
-        private String adding;   // the job addGame works on (addedKey): the ticks meanwhile do not add it again
+        private static final java.util.Set<String> ADDING = new java.util.HashSet<>();   // the jobs addGame works on (addedKey; the main thread's): the ticks meanwhile do not add them again
 
-        /** The finished job's game into the list (its dump and pack), off the main thread; a picked pack folder (Folders) follows to the new pack */
-        private void addGame(Job j, Seen s) {
-            if (!j.modArgs().isEmpty() || addedKey(j).equals(adding)) return;   // a build with code mods has a pack of its own, never the game's list entry (onMessage)
-            adding = addedKey(j);
+        /** The finished job's game into the list once (its dump and pack), off the main thread; a picked pack folder (Folders) follows to the new pack. look: null reads the job's files first */
+        private void addGame(Job j, Seen look) {
+            String key = addedKey(j);
+            if (!j.modArgs().isEmpty() || key.equals(Prefs.open(a, "ondevice").getString("added", "")) || !ADDING.add(key)) return;   // a build with code mods has a pack of its own, never the game's list entry (onMessage)
             new Thread(() -> {
+                Seen s = look != null ? look : new Seen(a, j);
+                if (s.pack == null) { a.runOnUiThread(() -> ADDING.remove(key)); return; }   // Play cannot start it: not added, as the card says
                 String ready = null;
                 boolean application = false;
                 try {
@@ -575,11 +597,11 @@ public final class Ondevice {
                 } catch (IOException | RuntimeException e) {
                     android.util.Log.w("Ondevice", "add the built game: " + e);
                 }
-                Prefs.open(a, "ondevice").edit().putString("added", addedKey(j)).apply();
+                Prefs.open(a, "ondevice").edit().putString("added", key).apply();
                 String said = ready;
                 boolean another = application;
+                a.runOnUiThread(() -> ADDING.remove(key));
                 ui(() -> {
-                    adding = null;
                     if (another) a.refresh();
                     lookedAt = 0;
                     look(false);   // the game is in the list now: the card goes and Home is drawn again (show)
@@ -662,6 +684,8 @@ public final class Ondevice {
                         // no usable pack: the whole job
                     }
                 }
+                // read again: the check of the files takes a while, and the job may have ended meanwhile
+                if (f.existing != null) try { f.job = Job.read(f.existing); } catch (IOException e) { f.job = null; }
                 h.post(() -> checked(f, start, packOverride, again, card));
             }, "nxpack-check").start();
         }
@@ -814,12 +838,7 @@ public final class Ondevice {
             // Android 13+: the progress notification needs the user's yes; the job runs either way (without it the notification shows only in the task manager)
             if (android.os.Build.VERSION.SDK_INT >= 33 && a.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)   // Android 12 has no such permission: nothing to ask
                 a.requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, ASK_NOTIFY);
-            try {
-                a.startForegroundService(new Intent(a, PackService.class).setAction(PackService.ACTION_START).putExtra(PackService.EXTRA_JOB, j.file.getPath()));
-            } catch (IllegalStateException e) {   // the player left the app while the job was written: Android starts no service from the background, the card offers Start
-                android.util.Log.w("Ondevice", "start: " + e);
-                return;
-            }
+            if (!send(j)) return;
             if (!bound) bound = a.bindService(new Intent(a, PackService.class), this, 0);
             resumedAt = SystemClock.elapsedRealtime();
         }

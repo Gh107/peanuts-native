@@ -210,7 +210,7 @@ public final class Job {
         if ("done".equals(state())) o.put("state", "paused").put("reason", "apk");
     }
 
-    private final Object writing = new Object();
+    private static final Object writing = new Object();   // one for all: two Job objects can stand for one file, and both write through its .tmp
 
     /** Writes the job's file. The write waits for the storage, so it holds a lock of its own: whoever reads the job's state meanwhile (the main thread) does not wait with it */
     public void save() throws IOException {
@@ -218,7 +218,7 @@ public final class Job {
     }
 
     private void write() throws IOException {
-        String text;   // taken with the writing lock held: the last write is the newest state
+        String text;   // taken with the writing lock held: the last write has the newest state of this object
         synchronized (this) {
             try {
                 text = o.put("updated", System.currentTimeMillis()).toString(1);

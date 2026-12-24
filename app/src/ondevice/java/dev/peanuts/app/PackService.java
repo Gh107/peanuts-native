@@ -187,7 +187,7 @@ public final class PackService extends Service {
                 logPause(w, (from != null ? from : "an intent without \"from\"") + ", a job that waited for the full check");
                 if (w != null && !"done".equals(w.state())) {
                     w.state("paused", "user", null);
-                    write(w);   // its file at once: a build that waits for it (Prepare) stops
+                    write(w);   // its file, on the way at once: a build that waits for it (Prepare) stops
                     pausedWaiting = w;   // the clients and its notification once the check's worker has ended (checkKept's post): with a worker alive, publish and
                                          // note take a paused job for one the policy holds ("Waiting", ongoing, alive), which nothing removed then
                 }
@@ -390,6 +390,7 @@ public final class PackService extends Service {
             } catch (IOException e) { Log.w(TAG, "timeout: " + file + ": " + e); }
         }
         afterShortTool.clear();
+        // the writes below go on after stopSelf: Android ends an app that does not stop in time, so the main thread does not wait for the card
 
         stepLog(j, "pausing: timeout: Android's daily limit for background work (6 h of dataSync) is reached; " + readings());
         if (j != null && j == checkJob) {   // the full check stops and goes on another time; no notification stays (note() says "Checking ..." and is ongoing: found in review)
@@ -458,9 +459,9 @@ public final class PackService extends Service {
         else r.run();
     }
 
-    private void write(Job j) {
-        onFiles(() -> { try { j.save(); } catch (IOException e) { Log.e(TAG, "job.json: " + e); } });
-    }
+    private void write(Job j) { onFiles(() -> writeNow(j)); }
+
+    private static void writeNow(Job j) { try { j.save(); } catch (IOException e) { Log.e(TAG, "job.json: " + e); } }
 
     private void requestStop(String reason) {
         stopReason = reason;
@@ -479,7 +480,7 @@ public final class PackService extends Service {
                     stopForeground(STOP_FOREGROUND_DETACH);
                     nm.notify(NOTE, note(j));
                 }
-                files.execute(() -> Process.killProcess(Process.myPid()));   // after the job's file and log line
+                files.execute(() -> { if (w.isAlive()) Process.killProcess(Process.myPid()); });   // after the job's file and log line; a worker that ended meanwhile needs no end
             }
         }, 20_000);
     }
@@ -1184,17 +1185,15 @@ public final class PackService extends Service {
         if (autoReason == null) return stopReason == null;
         if (wake.isHeld()) wake.release();
         String shown = null;
-        synchronized (lock) {
-            String r;
-            while ((r = autoReason) != null && stopReason == null) {
-                if (!r.equals(shown)) {   // the card and the notification: why, the readings, and whether Go on anyway applies
-                    shown = r;
-                    j.state("paused", r, null);
-                    j.reasonDetail(PackPolicy.plainReadings(batteryPct, charging, thermal), PackPolicy.canOverride(r, thermal));   // build text in the player's words (0.1.8)
-                    save(j, true);
-                }
-                lock.wait(30_000);
+        String r;
+        while ((r = autoReason) != null && stopReason == null) {
+            if (!r.equals(shown)) {   // the card and the notification: why, the readings, and whether Go on anyway applies
+                shown = r;
+                j.state("paused", r, null);
+                j.reasonDetail(PackPolicy.plainReadings(batteryPct, charging, thermal), PackPolicy.canOverride(r, thermal));   // build text in the player's words (0.1.8)
+                save(j, true);   // not under the lock: the main thread takes it (policy, requestStop), and the write waits for the card
             }
+            synchronized (lock) { if (r.equals(autoReason) && stopReason == null) lock.wait(30_000); }
         }
         if (stopReason != null) return false;
         wake.acquire(7 * 3600_000L);
@@ -2178,8 +2177,8 @@ public final class PackService extends Service {
             due = force || now - lastSave >= 2000;
             if (due) lastSave = now;
         }
-        if (due && j != null) write(j);
-        main.post(() -> publish(j, force));
+        if (due && j != null) onFiles(() -> { writeNow(j); main.post(() -> publish(j, force)); });   // told after it is written: who reads the file then finds the same
+        else main.post(() -> publish(j, force));
     }
 
     private void publish(Job j, boolean force) {

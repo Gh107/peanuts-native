@@ -294,7 +294,12 @@ public final class BuildPipeline {
      */
     public static long importBytesShown(BuildRequest r) {
         Long n = IMPORT_BYTES.putIfAbsent(r, 0L);
-        if (n == null) new Thread(() -> { IMPORT_BYTES.put(r, importBytes(r)); told(); }, "peanuts-import-size").start();
+        if (n == null) new Thread(() -> {
+            long b = importBytes(r);
+            if (b > 0) IMPORT_BYTES.put(r, b);
+            else IMPORT_BYTES.remove(r);   // the card did not answer: asked again
+            told();
+        }, "peanuts-import-size").start();
         return n == null ? 0 : n;
     }
 
