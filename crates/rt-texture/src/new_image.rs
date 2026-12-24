@@ -50,6 +50,21 @@ pub fn msaa_down(samples: i32, mode: i32, counts: u32) -> bool {
     samples == 2 && (mode == 2 || mode == 1 && counts & 2 == 0)
 }
 
+/// The samples the image of a texture of `samples` is made with: as many where the device has them, else the most it has
+/// below that, 2 or more (NVN has 2, 4, 8 and 16). `counts`: as for [`msaa_down`]; 0: not known. 2x is `msaa_down`'s, and
+/// a count with nothing below it stays as it is: a multisampled binding cannot read an image of one sample.
+pub fn made_samples(samples: u32, counts: u32) -> u32 {
+    if samples <= 2 || !samples.is_power_of_two() || counts & samples != 0 {
+        return samples;
+    }
+    let below = counts & (samples - 1) & !1;
+    if below == 0 {
+        samples
+    } else {
+        1 << below.ilog2()
+    }
+}
+
 impl Size {
     /// The image of a texture with `layers` from level `base` on. A 1D texture's is one row high: the translator declares
     /// every such read as a 2D one, and Vulkan has no 2D view of a 1D image. `rows`: a buffer texture's.
@@ -285,6 +300,25 @@ mod tests {
         assert!(!msaa_down(2, 0, mali) && !msaa_down(2, 1, 0x7f));
         for samples in [0, 1, 4, 8] {
             assert!(!msaa_down(samples, 1, mali) && !msaa_down(samples, 2, mali));
+        }
+    }
+
+    #[test]
+    fn a_count_the_device_lacks_becomes_the_most_it_has() {
+        let turnip = 0b111; // 1x, 2x and 4x
+        assert_eq!(
+            [1, 2, 4, 8, 16].map(|n| made_samples(n, turnip)),
+            [1, 2, 4, 4, 4]
+        );
+        let mali = 0x1d; // 1x, 4x, 8x and 16x
+        assert_eq!(
+            [1, 2, 4, 8, 16].map(|n| made_samples(n, mali)),
+            [1, 2, 4, 8, 16]
+        );
+        assert_eq!(made_samples(16, 0b1111), 8);
+        assert_eq!(made_samples(8, 0b11), 2);
+        for counts in [0, 1] {
+            assert_eq!(made_samples(8, counts), 8, "nothing to make it with");
         }
     }
 

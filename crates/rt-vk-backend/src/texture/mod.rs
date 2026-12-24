@@ -198,6 +198,8 @@ pub struct PnVkbTexDevice {
     pub vertex_stores: bool,
     /// Sampled D16 arrays go without lossless compression (`PnBackendDefaults::d16_array_uncompressed`).
     pub plain_d16: bool,
+    /// The sample counts colour and depth are both drawn with (`VkSampleCountFlags`).
+    pub sample_counts: u32,
     pub fns: PnVkbTexFns,
 }
 

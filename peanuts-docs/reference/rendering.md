@@ -398,6 +398,15 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
 - **Found on:** reported by MacNativeGames (`f864eb0`): a mod's 1×1 texture in Tears of the Kingdom declaring 9 levels. No game here is known to reach it; the sample counts (an M4 Pro has 1, 2 and 4, and a multisample texture of one sample aborts) were checked on that Mac while porting the fix.
 - **Check:** `t_view_levels` makes each case with Metal's validation layer on: a 1×1 texture of 9 levels, a 3D texture whose depth holds the levels, an array of no layers, a 1D array of 4,096 layers, an 8-sample and a 1-sample multisample texture, and a copy at a missing level.
 
+### Multisample textures of more samples than the GPU has (Android)
+
+- **Symptom:** (Android) what a game draws into an 8-sample target is black, and the log has `vkCreateImage` failures for a texture of 8 samples: Bad North's islands on a GPU that draws with 4 at most.
+- **Cause:** NVN has 2, 4, 8 and 16 samples. An image of a count the device's `framebufferColorSampleCounts` and `framebufferDepthSampleCounts` lack is not valid, so it was not made and its passes drew nothing.
+- **Fix:** the image is made with the most samples the device has below that, 2 or more (`crates/rt-texture/src/new_image.rs` `made_samples`). Passes, pipelines and the shader's sample table follow the image; its storage is still laid out by the game's count. 2x is not changed here (`DM_VK_MSAA_DOWN`).
+- **Limit:** a shader that reads single samples by number reads past the image for the ones it lacks.
+- **Found on:** Bad North (0100E98006F22000, no profile here), by upstream nxnative on Macs (`0eb02455`, #4370). Not run on a phone yet.
+- **Check:** `cargo test -p rt-texture new_image`; the log names the first eight such textures (`its image has 4 samples, the most of this device`).
+
 ### Texture pool slots named views whose image was gone (Android)
 
 - **Symptom:** (Android) the kernel's GPU log has page faults with `premature free` lines while a shader reads the texture pool by ID. No red line in the game's log. Reported for evictions, on Banana Native; the other ways below were found by reading the code, and a test shows them.
