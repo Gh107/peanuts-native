@@ -1,0 +1,19 @@
+kind	name	function	commit	fate	where	test	why
+function	AAudioStreamBuilder_setChannelCount		ea4fc640af	gone			replaced by the SETTER macro in the same file, which makes the same stand-in
+function	AAudioStreamBuilder_setContentType		ea4fc640af	gone			replaced by the SETTER macro in the same file, which makes the same stand-in
+function	AAudioStreamBuilder_setDirection		ea4fc640af	gone			replaced by the SETTER macro in the same file, which makes the same stand-in
+function	AAudioStreamBuilder_setFormat		ea4fc640af	gone			replaced by the SETTER macro in the same file, which makes the same stand-in
+function	AAudioStreamBuilder_setPerformanceMode		ea4fc640af	gone			replaced by the SETTER macro in the same file, which makes the same stand-in
+function	AAudioStreamBuilder_setSampleRate		ea4fc640af	gone			replaced by the SETTER macro in the same file, which makes the same stand-in
+function	AAudioStreamBuilder_setSharingMode		ea4fc640af	gone			replaced by the SETTER macro in the same file, which makes the same stand-in
+function	AAudioStreamBuilder_setUsage		ea4fc640af	gone			replaced by the SETTER macro in the same file, which makes the same stand-in
+function	AAudioStream_close		ea4fc640af	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
+function	AAudioStream_getBufferCapacityInFrames		ea4fc640af	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
+function	AAudioStream_getDeviceId		ea4fc640af	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
+function	AAudioStream_getFramesPerBurst		ea4fc640af	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
+function	AAudioStream_getPerformanceMode		ea4fc640af	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
+function	AAudioStream_getSampleRate		ea4fc640af	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
+function	AAudioStream_getSharingMode		ea4fc640af	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
+function	AAudioStream_getState		ea4fc640af	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
+function	AAudioStream_requestStart		ea4fc640af	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
+function	AAudioStream_requestStop		ea4fc640af	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
