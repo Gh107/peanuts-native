@@ -8,7 +8,8 @@
 //! submissions than there are slots, and effects may wait for a later signal): a slot keeps the results of its last
 //! [`KEPT`] uses, and a report knows its slot's use.
 
-use super::{Device, EXEC, Handle, PnVkbExecHost, QueryPoolInfo, STAGE_BOTTOM, STAGE_TOP};
+use super::vk::{Device, Handle, QueryPoolInfo, STAGE_BOTTOM, STAGE_TOP};
+use super::{EXEC, PnVkbExecHost};
 use crate::diag::pn_vkb_part_times;
 use rt_scheduler::pn_sched_gpu_ts_mode;
 use std::ffi::{CStr, c_void};
@@ -147,7 +148,7 @@ impl Times {
             return false;
         }
         let ready =
-            d.fns.cmd_reset.is_some() && d.fns.cmd_time.is_some() && d.fns.results.is_some();
+            d.own.cmd_reset.is_some() && d.own.cmd_time.is_some() && d.own.results.is_some();
         let pool = ready.then(|| d.pool(QueryPoolInfo::TIMESTAMP, SLOTS as u32 * PER_SLOT));
         let Some(Ok(pool)) = pool else {
             h.red("GPU time: no timestamp query pool".into());
@@ -185,7 +186,7 @@ impl Times {
     }
 
     fn write(&self, d: &Device, cmd: Handle, pool: &AtomicU64, query: u32, top: bool) {
-        if let Some(write) = d.fns.cmd_time {
+        if let Some(write) = d.own.cmd_time {
             let stage = if top { STAGE_TOP } else { STAGE_BOTTOM };
             // SAFETY: the replay's command buffer, being recorded, and a query of the pool.
             unsafe { write(cmd, stage, pool.load(Relaxed), query) }
@@ -193,7 +194,7 @@ impl Times {
     }
 
     fn cmd_reset(&self, d: &Device, cmd: Handle, pool: &AtomicU64, first: u32, count: u32) {
-        if let Some(reset) = d.fns.cmd_reset {
+        if let Some(reset) = d.own.cmd_reset {
             // SAFETY: as `write`.
             unsafe { reset(cmd, pool.load(Relaxed), first, count) }
         }

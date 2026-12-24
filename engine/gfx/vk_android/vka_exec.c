@@ -223,6 +223,7 @@ static const char *exec_report_times(uint32_t *profile) {
     *profile = DM_GAME_GPU_TS_SEGMENT;
     return EXEC_STR(PnConfigStrId_NvnGpuTs);
 }
+static const PnVkbClearHost clear_host;   // (Clears)
 static void exec_setup(void) {   // the callbacks, and the device once there is one
     static int host, dev;
     if (!host) {
@@ -231,6 +232,7 @@ static void exec_setup(void) {   // the callbacks, and the device once there is 
             .event = event_store, .sync_log = exec_sync_log, .zero_counters = exec_zero_counters, .report_times = exec_report_times, .floor_done = vka_floor_done, .floor_span = vka_floor_span, .shadow_done = vka_shadow_sync_post,
         };
         pn_vkb_exec_host(&h);
+        pn_vkb_clear_host(&clear_host);
         host = 1;
     }
     if (dev || !vka_ok()) return;
@@ -242,7 +244,18 @@ static void exec_setup(void) {   // the callbacks, and the device once there is 
     vk.vkGetPhysicalDeviceQueueFamilyProperties(V.pd, &nq, qp);
     const PnVkbExecDevice d = {
         .device = V.dev, .host_query_reset = f12.hostQueryReset, .precise = f2.features.occlusionQueryPrecise, .feedback_loops = V.fb_loop != 0, .system_memory = vka_hal_defaults()->oq_sysmem != 0, .tick_ns = V.qf < nq && qp[V.qf].timestampValidBits ? V.props.limits.timestampPeriod : 0,
-        .proc_addr = (PnVkbFn)vk.vkGetDeviceProcAddr, .begin_query = (PnVkbFn)vk.vkCmdBeginQuery, .end_query = (PnVkbFn)vk.vkCmdEndQuery,
+        .depth_clear = vka_hal_defaults()->ds_clear_pass, .triangle = {vka_rot_vert, sizeof vka_rot_vert},
+        .fills = {{vka_mclr_float_frag, sizeof vka_mclr_float_frag}, {vka_mclr_uint_frag, sizeof vka_mclr_uint_frag}, {vka_mclr_sint_frag, sizeof vka_mclr_sint_frag}},
+        .proc_addr = (PnVkbFn)vk.vkGetDeviceProcAddr,
+        .fns = {
+#define FN(f) (PnVkbFn)vk.f
+            .begin_query = FN(vkCmdBeginQuery), .end_query = FN(vkCmdEndQuery), .begin_rendering = FN(vkCmdBeginRendering), .end_rendering = FN(vkCmdEndRendering),
+            .clear_attachments = FN(vkCmdClearAttachments), .clear_color_image = FN(vkCmdClearColorImage), .clear_depth_image = FN(vkCmdClearDepthStencilImage), .bind_pipeline = FN(vkCmdBindPipeline),
+            .push_constants = FN(vkCmdPushConstants), .set_viewport = FN(vkCmdSetViewport), .set_scissor = FN(vkCmdSetScissor), .set_stencil_write_mask = FN(vkCmdSetStencilWriteMask),
+            .set_stencil_reference = FN(vkCmdSetStencilReference), .draw = FN(vkCmdDraw), .create_pipeline_layout = FN(vkCreatePipelineLayout), .create_shader = FN(vkCreateShaderModule),
+            .create_pipelines = FN(vkCreateGraphicsPipelines),
+#undef FN
+        },
     };
     pn_vkb_exec_device(&d);
     dev = 1;
@@ -686,306 +699,52 @@ static void buf_update(const void *data, uint64_t dst, uint64_t n) {   // inline
 
 // ---------- Clears ----------
 uint32_t vka_fmt_chan_mask(VkFormat v) { return pn_tex_channel_mask(v); }
-static VkClearColorValue color_value(const vka_fmt *f, const float rgba[4]) {
-    VkClearColorValue v;
-    pn_rg_color_clear_value(f->kind, f->srgb != 0, rgba, v.uint32);
-    return v;
-}
 static void level_size(const vka_img *im, uint32_t lv, uint32_t *w, uint32_t *h) { *w = im->w >> lv ? im->w >> lv : 1; *h = im->h >> lv ? im->h >> lv : 1; }
-// A clear of part of a level: one dynamic-rendering pass over the attachment, vkCmdClearAttachments in the rectangle; by_load (a whole depth / stencil level): by the pass's load ops
-static int clear_rect(vka_img *im, VkFormat fmt, VkImageAspectFlags asp, uint32_t lv, uint32_t l0, uint32_t nl, VkRect2D rc, const VkClearValue *val, int by_load) {
-    int color = asp == VK_IMAGE_ASPECT_COLOR_BIT;
-    if (!(im->usage & (color ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))) {
-        VRED_ONCE("partial clear of a texture that cannot be an attachment (serial %llu format %#x)", (unsigned long long)im->serial, im->d.format); return 0; }
-    VkImageView view = vka_view(im, fmt, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, im->aspect, lv, 1, l0, nl, NULL);
-    if (!view) return 0;
-    uint32_t w, h; level_size(im, lv, &w, &h);
-    VkRenderingAttachmentInfo a = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE, .clearValue = *val}, da = a, sa = a;
-    pn_rg_clear_load_ops(by_load != 0, asp, &da.loadOp, &sa.loadOp);
-    VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {w, h}}, .layerCount = nl, .colorAttachmentCount = color, .pColorAttachments = color ? &a : NULL,
-                          .pDepthAttachment = im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? &da : NULL, .pStencilAttachment = im->aspect & VK_IMAGE_ASPECT_STENCIL_BIT ? &sa : NULL};
-    vka_gbar_try_clear_only(g_cb, im);
-    vk.vkCmdBeginRendering(g_cb, &ri);
-    VkClearAttachment ca = {asp, 0, *val}; VkClearRect cr = {rc, 0, nl};
-    if (!by_load)
-        vk.vkCmdClearAttachments(g_cb, 1, &ca, 1, &cr);
-    vk.vkCmdEndRendering(g_cb);
-    return 1;
+// The clears are crates/rt-vk-backend/src/exec/clears.rs; this is what they need of the replay
+_Static_assert(sizeof(PnVkbClear) == sizeof(vka_pclear) && offsetof(PnVkbClear, image) == offsetof(vka_pclear, im) && offsetof(PnVkbClear, level) == offsetof(vka_pclear, lv) && offsetof(PnVkbClear, rect) == offsetof(vka_pclear, rc)
+               && offsetof(PnVkbClear, whole) == offsetof(vka_pclear, whole) && offsetof(PnVkbClear, outside) == offsetof(vka_pclear, out) && offsetof(PnVkbClear, inside) == offsetof(vka_pclear, in), "a clear, as the pass and the Rust read it");
+static void *clr_cmd(void) { return g_cb; }
+static void clr_prepare(void) { vka_rp_prep_clear(&S.rt, S.has_rt); }
+static int clr_rescale(void) { return vka_rp_rs(&S.rt, S.has_rt); }
+static int clr_in_pass(const PnVkbClear *c) { return vka_rp_clear(&S.rt, S.has_rt, &S.d, (const vka_pclear *)c); }
+static vka_img *clr_image(const PnNvnTexture *t, void *cb) { return vka_tex_get((const tex_t *)t, cb); }
+static void clr_own(vka_img *im, void *cb) { vka_tex_own(im, cb); }
+static uint64_t clr_view(vka_img *im, int fmt, int kind, uint32_t asp, uint32_t lv, uint32_t nlv, uint32_t l0, uint32_t nl) { return (uint64_t)(uintptr_t)vka_view(im, fmt, kind, asp, lv, nlv, l0, nl, NULL); }
+static void clr_written(vka_img *im, int line) { vka_img_written_at(im, -1, "clears.rs", line); }
+static void clr_as_target(vka_img *im, bool srgb) {   // texture readback: a colour clear counts as a use as a colour target, as a pass does (noted with the write that follows: vka_readback.inc)
+    if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed) && !im->is_video) vka_rb_color = (uint8_t)(1 + srgb);
 }
-static int scissored(const vka_img *im, uint32_t lv, VkRect2D *rc) {   // 1 = the scissor leaves part of the level out; rc = what is left (may be empty)
-    uint32_t w, h; level_size(im, lv, &w, &h);
-    *rc = (VkRect2D){{0, 0}, {w, h}};
-    if (!S.has_sc) return 0;
-    int64_t x0 = S.sc.x > 0 ? S.sc.x : 0, y0 = S.sc.y > 0 ? S.sc.y : 0, x1 = (int64_t)S.sc.x + S.sc.w, y1 = (int64_t)S.sc.y + S.sc.h;
-    if (im->rsc) { pn_tex_rs_span(&x0, &x1, vka_rs_q); pn_tex_rs_span(&y0, &y1, vka_rs_q); }   // the scissor in a scaled target's pixels (DM_RES_SCALE), as the draws' is (vka_draw.c rs_sc)
-    if (x1 > w) x1 = w; if (y1 > h) y1 = h;
-    if (x1 <= x0 || y1 <= y0) { rc->extent = (VkExtent2D){0, 0}; return 1; }
-    *rc = (VkRect2D){{(int32_t)x0, (int32_t)y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}};
-    return !(x0 == 0 && y0 == 0 && x1 == w && y1 == h);
+static void clr_barrier(void *cb, int line) { vka_barrier_at(cb, "clears.rs", line); }
+static void clr_barrier_from(void *cb, uint32_t stage, uint32_t access, int line) {
+    vka_barrier_stages_at(cb, stage, access, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, "clears.rs", line);
 }
-// Clears of the bound targets go into the render pass over them (vka_rp_clear): the title's 63 draws took 59 passes when each clear and rebinding ended the pass. Outside a
-// pass otherwise (vka_clear_outside); DM_VK_PASS_CLEARS=0 keeps them all outside
-static int clear_in_pass(const vka_pclear *c) {
-    int on = EXEC_LIVE_BOOL(pass_clears, 1);
-    if (on && vka_rp_clear(&S.rt, S.has_rt, &S.d, c)) { g_n_pclear++; return 1; }
-    vka_rp_end_why(PN_RG_END_CLEAR);
-    return 0;
+static void clr_only(void *cb, const vka_img *im) { vka_gbar_try_clear_only(cb, im); }
+static void clr_end(void *cb, uint32_t stage, uint32_t access, const vka_img *im) {
+    vka_gbar_clear_end(cb, stage, access, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, im);
 }
-void vka_clear_outside(const vka_pclear *c) {
-    vka_img *im = c->im; VkClearValue val = c->out;
-    // a whole depth / stencil clear: an image clear, or in a pass of its own (Turnip: its image clear can leave another value than asked for, rendering.md)
-    int ds_pass = c->whole ? pn_hal_set_or(EXEC_LIVE_I32(ds_clear_pass, -1), vka_hal_defaults()->ds_clear_pass) : 1, ds_image = !ds_pass, did_pass = 0;   // 2: by the pass's load op (Qualcomm: its image clear leaves the low-resolution depth of the pass before, rendering.md)
-    // a colour clear through a colour view of a D16 or D32F texture is a depth clear to the red value
-    if (c->ci >= 0 && im->f.kind == 3 && (im->f.vk == VK_FORMAT_D16_UNORM || im->f.vk == VK_FORMAT_D32_SFLOAT)) {
-        float d = c->out.color.float32[0]; VkClearValue z; memset(&z, 0, sizeof z); z.depthStencil.depth = d > 0 ? (d < 1 ? d : 1) : 0;
-        if (!ds_image) did_pass = clear_rect(im, im->f.vk, VK_IMAGE_ASPECT_DEPTH_BIT, c->lv, c->l0, c->nl, c->rc, &z, ds_pass == 2);
-        if (ds_image || (!did_pass && c->whole)) {
-            VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_DEPTH_BIT, c->lv, 1, c->l0, c->nl}; vk.vkCmdClearDepthStencilImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &z.depthStencil, 1, &rg);
-            vka_barrier_stages(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
-        } else if (did_pass)
-            vka_gbar_clear_end(g_cb, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                               VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, im);
-        static _Atomic int nz; if (atomic_fetch_add(&nz, 1) < 4) VLOG("depth texture cleared through a colour view: serial %llu VkFormat %d %ux%u level %u layers %u+%u %s depth %g",
-            (unsigned long long)im->serial, im->f.vk, im->w, im->h, c->lv, c->l0, c->nl, c->whole ? "whole" : "part", z.depthStencil.depth);
-        return;
-    }
-    if (c->ci >= 0) {
-        int is3d = im->d.target == NVN_TEXTURE_TARGET_3D, some = is3d && (c->l0 || c->nl < vka_img_slices(im, c->lv));   // some of a 3D texture's slices: through a 2D-array view of them
-        if (c->whole && c->fmt == im->f.vk && !some) {
-            VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, c->lv, 1, is3d ? 0 : c->l0, is3d ? 1 : c->nl};
-            vk.vkCmdClearColorImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &val.color, 1, &rg);
-        } else did_pass = clear_rect(im, c->fmt, VK_IMAGE_ASPECT_COLOR_BIT, c->lv, c->l0, c->nl, c->rc, &val, 0);
-    } else {
-        if (!ds_image) did_pass = clear_rect(im, im->f.vk, c->asp, c->lv, c->l0, c->nl, c->rc, &val, ds_pass == 2);
-        if (ds_image || (!did_pass && c->whole)) { VkImageSubresourceRange rg = {c->asp, c->lv, 1, c->l0, c->nl}; vk.vkCmdClearDepthStencilImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &val.depthStencil, 1, &rg); }
-        static _Atomic int nd; if (c->whole && atomic_fetch_add(&nd, 1) < 4) VLOG("whole depth / stencil clear outside a pass: serial %llu VkFormat %d %ux%u depth %g stencil %u, DM_VK_DS_CLEAR_PASS %d",
-            (unsigned long long)im->serial, im->f.vk, im->w, im->h, val.depthStencil.depth, val.depthStencil.stencil, ds_pass);
-    }
-    int whole = c->ci >= 0 ? (c->whole && c->fmt == im->f.vk && !(im->d.target == NVN_TEXTURE_TARGET_3D && (c->l0 || c->nl < vka_img_slices(im, c->lv)))) : (!did_pass && c->whole);
-    if (whole) vka_barrier_stages(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,   // scope clear-outside barrier to transfer or attachment writes
-                                  VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
-    else if (did_pass)
-        vka_gbar_clear_end(g_cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
-                           VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                           VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, im);
-}
-static int color_masked(vka_img *im, VkFormat fmt, uint8_t kind, uint32_t lv, uint32_t l0, uint32_t nl, VkRect2D rc, uint32_t mask, const VkClearColorValue *val);
-static void clear_color(const p_clear_color *c) {
-    vka_rp_prep_clear(&S.rt, S.has_rt);
-    if (!g_cb || S.rc_skip) return;
-    if (!S.has_rt || c->index < 0 || c->index >= S.rt.n || c->index >= 8 || !S.rt.color[c->index]) { VRED_ONCE("color clear of target %d, which is not bound", c->index); return; }
-    if (!c->mask) return;
-    if (vka_rs_on() && vka_rp_rs(&S.rt, S.has_rt) < 0) { vka_rs_st.skip++; return; }   // DM_RES_SCALE: the bound targets at one scale before the clear measures its rectangle (as a pass does)
-    const tex_t *t = S.rt.color[c->index]; const view_t *v = &S.rt.cview[c->index]; int hv = S.rt.has_cview[c->index];
-    vka_img *im = vka_tex_get(t, g_cb); vka_fmt f;
-    if (!im || !vka_fmt_of(hv && v->set_format ? v->format : t->d.format, &f)) return;
-    if (f.kind >= 3) { VRED_ONCE("color clear of a depth texture (format %#x)", t->d.format); return; }   // a channel-masked clear no longer stops here; it is drawn (color_masked)
-    vka_tex_own(im, g_cb);   // (zero-shared: memory of its own before the clear, which may also become the next pass's loadOp)
-    uint32_t lv, l0, nl; vka_img_rt_range(im, v, hv, &lv, &l0, &nl);
-    if (lv >= im->levels || !nl) return;
-    VkRect2D rc; int part = scissored(im, lv, &rc);
+static const PnVkbClearHost clear_host = {
+    .cmd = clr_cmd, .end_pass = vka_rp_end_why, .prepare = clr_prepare, .rescale = clr_rescale, .in_pass = clr_in_pass, .image = clr_image, .own = clr_own, .view = clr_view, .written = clr_written,
+    .as_target = clr_as_target, .barrier = clr_barrier, .barrier_from = clr_barrier_from, .clear_only = clr_only, .clear_end = clr_end, .pipeline_changed = vka_dyn_invalidate,
+};
+static const PnVkbTargets *targets(void) {
+    static PnVkbTargets t;
+    t = (PnVkbTargets){.targets = S.has_rt ? &S.rt : NULL, .scissor = S.has_sc ? &S.sc : NULL, .scaled = vka_rs_on() != 0, .scale = vka_rs_q, .log = g_rcl > 0, .frame = g_frame};
 #ifdef TESTLAB_INJECT_CLEAR
     // Testlab injection: ignore the bound scissor and clear the whole target, so a
     // scissored clear writes outside its rectangle (gfx.clear.readback reads the wrong texel).
-    if (part) { uint32_t w, h; level_size(im, lv, &w, &h); rc = (VkRect2D){{0, 0}, {w, h}}; part = 0; }
+    t.scissor = NULL;
 #endif
-    if (!rc.extent.width) return;
-    vka_fmt fl = f; fl.srgb = 0;   // in a pass the attachment is the sRGB view: the clear colour stays linear there
-    vka_pclear pc = {c->index, im, f.vk, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl, rc, !part, {.color = color_value(&f, c->rgba)}, {.color = color_value(&fl, c->rgba)}};
-    if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed) && !im->is_video) vka_rb_color = (uint8_t)(1 + (f.srgb != 0));   // texture readback: a colour clear counts as a use as a colour target, as a pass does (noted with the write on the next line: vka_readback.inc)
-    vka_img_written(im); g_stat_ops++;
-    // PEANUTS: a channel-masked clear is drawn outside the pass (color_masked)
-    uint32_t has = vka_fmt_chan_mask(f.view);   // PEANUTS: a mask that covers every channel of the format is a whole clear
-    if ((c->mask & has) != has) { vka_rp_end_why(PN_RG_END_CLEAR); if (!g_cb) return; color_masked(im, f.vk, f.kind, lv, l0, nl, rc, c->mask, &pc.out.color); vka_barrier(g_cb); return; }
-    int inpass = clear_in_pass(&pc);
-    if (!g_cb) return;
-    if (!inpass) vka_clear_outside(&pc);
-    if (g_rcl > 0 && im->d.target == NVN_TEXTURE_TARGET_3D) { g_rcl--; VLOG("rc 3d clear: frame %llu serial %llu %ux%ux%u fmt %#x level %u slices %u+%u of %u, %s, %s, rgba %g %g %g %g", (unsigned long long)g_frame, (unsigned long long)im->serial,
-        im->w, im->h, vka_img_slices(im, 0), t->d.format, lv, l0, nl, vka_img_slices(im, lv), part ? "scissored" : "whole", inpass ? "in the pass" : "outside", c->rgba[0], c->rgba[1], c->rgba[2], c->rgba[3]); }   // DM_VK_RC_LOG
+    return &t;
 }
-// A stencil clear with a write mask (agl clears single stencil bits it uses as masks): Vulkan's clears write every bit, so it is a draw. A full-viewport triangle (the present's
-// rotation vertex shader, no fragment shader) with the stencil test always passing, REPLACE with the reference = the clear value, and the clear's write mask as the dynamic
-// write mask; depth untouched. One pipeline per depth-stencil format and sample count
-static struct { VkFormat f; uint32_t samples; VkPipeline p; } g_smc[8]; static int g_nsmc; static VkPipelineLayout g_smc_lay; static VkShaderModule g_smc_vs;
-static VkResult rect_pipeline(VkPipelineLayout layout, VkShaderModule vs, VkShaderModule fs, VkSampleCountFlagBits samples,
-                              VkFormat f, VkFormat stencil,
-                              const VkPipelineColorBlendAttachmentState *color, VkPipeline *out) {
-    VkPipelineShaderStageCreateInfo st[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = vs, .pName = "main"},
-                                             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = fs, .pName = "main"}};
-    VkPipelineVertexInputStateCreateInfo vi = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-    VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
-    VkPipelineViewportStateCreateInfo vp = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1};
-    VkPipelineRasterizationStateCreateInfo rs = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .polygonMode = VK_POLYGON_MODE_FILL, .cullMode = VK_CULL_MODE_NONE, .lineWidth = 1};
-    VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = samples};
-    VkStencilOpState so = {VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_REPLACE, VK_COMPARE_OP_ALWAYS, 0xff, 0, 0};
-    VkPipelineDepthStencilStateCreateInfo dss = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO, .depthTestEnable = !stencil, .depthWriteEnable = !stencil,
-        .depthCompareOp = VK_COMPARE_OP_ALWAYS, .stencilTestEnable = !!stencil, .front = so, .back = so};
-    VkPipelineColorBlendStateCreateInfo cb = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = color != NULL, .pAttachments = color};
-    VkDynamicState dyn[4] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE};
-    VkPipelineDynamicStateCreateInfo ds = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = stencil ? 4 : 2, .pDynamicStates = dyn};
-    VkPipelineRenderingCreateInfo rci = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
-        .stencilAttachmentFormat = stencil, .depthAttachmentFormat = color ? VK_FORMAT_UNDEFINED : f,
-        .colorAttachmentCount = color != NULL, .pColorAttachmentFormats = color ? &f : NULL};
-    VkGraphicsPipelineCreateInfo gi = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &rci, .stageCount = fs ? 2 : 1, .pStages = st, .pVertexInputState = &vi, .pInputAssemblyState = &ia,
-        .pViewportState = &vp, .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = color ? NULL : &dss, .pColorBlendState = &cb, .pDynamicState = &ds, .layout = layout};
-    return vk.vkCreateGraphicsPipelines(V.dev, VK_NULL_HANDLE, 1, &gi, NULL, out);
+static void cleared(uint32_t did) {   // what a clear did, counted
+    g_stat_ops += did & PN_VKB_CLEARS;
+    if (did & PN_VKB_CLEARED_IN_PASS) g_n_pclear++;
+    if (did & PN_VKB_CLEAR_UNSCALED) vka_rs_st.skip++;
+    if (did & PN_VKB_CLEAR_LOGGED) g_rcl--;
 }
-
-static VkPipeline smc_pipeline(const vka_img *im) {
-    for (int i = 0; i < g_nsmc; i++) if (g_smc[i].f == im->f.vk && g_smc[i].samples == im->samples) return g_smc[i].p;
-    if (g_nsmc == 8) return VK_NULL_HANDLE;
-    VkResult r = 0;
-    if (!g_smc_lay) {
-        VkPushConstantRange pc = {VK_SHADER_STAGE_VERTEX_BIT, 0, 6 * sizeof(float)};
-        VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .pushConstantRangeCount = 1, .pPushConstantRanges = &pc};
-        VkShaderModuleCreateInfo mv = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof vka_rot_vert, .pCode = vka_rot_vert};
-        if ((r = vk.vkCreatePipelineLayout(V.dev, &li, NULL, &g_smc_lay)) || (r = vk.vkCreateShaderModule(V.dev, &mv, NULL, &g_smc_vs))) { VRED("masked stencil clear: layout / shader %d", r); return VK_NULL_HANDLE; }
-    }
-    VkFormat depth = im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? im->f.vk : VK_FORMAT_UNDEFINED;
-    VkPipeline p = VK_NULL_HANDLE;
-    if ((r = rect_pipeline(g_smc_lay, g_smc_vs, VK_NULL_HANDLE, im->samples, depth, im->f.vk, NULL, &p))) { VRED_ONCE("masked stencil clear pipeline (format %d): %d", im->f.vk, r); return VK_NULL_HANDLE; }
-    g_smc[g_nsmc++] = (typeof(g_smc[0])){im->f.vk, im->samples, p};
-    return p;
-}
-static void stencil_masked(vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl, VkRect2D rc, uint32_t mask, uint32_t value) {
-    VkPipeline p = smc_pipeline(im);
-    if (!p || !(im->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) { VRED_ONCE("stencil clear with write mask %#x: no pipeline, stencil left", mask); return; }
-    uint32_t w = im->w >> lv ? im->w >> lv : 1, h = im->h >> lv ? im->h >> lv : 1;
-    for (uint32_t l = l0; l < l0 + nl; l++) {   // a layer at a time: the vertex shader writes no layer
-        VkImageView view = vka_view(im, im->f.vk, VK_IMAGE_VIEW_TYPE_2D, im->aspect, lv, 1, l, 1, NULL);
-        if (!view) return;
-        VkRenderingAttachmentInfo a = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
-        VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {w, h}}, .layerCount = 1,
-                              .pDepthAttachment = im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? &a : NULL, .pStencilAttachment = &a};
-        vk.vkCmdBeginRendering(g_cb, &ri);
-        float pc[6] = {0};
-        VkViewport v = {0, 0, (float)w, (float)h, 0, 1};
-        vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
-        vk.vkCmdPushConstants(g_cb, g_smc_lay, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, pc);
-        vk.vkCmdSetViewport(g_cb, 0, 1, &v); vk.vkCmdSetScissor(g_cb, 0, 1, &rc);
-        vk.vkCmdSetStencilWriteMask(g_cb, VK_STENCIL_FACE_FRONT_AND_BACK, mask); vk.vkCmdSetStencilReference(g_cb, VK_STENCIL_FACE_FRONT_AND_BACK, value);
-        vk.vkCmdDraw(g_cb, 3, 1, 0, 0);
-        vk.vkCmdEndRendering(g_cb);
-    }
-    vka_dyn_invalidate();   // its pipeline's static state replaced the draws' dynamic state
-}
-// channel-masked colour clears
-// A colour clear with a channel mask (Persona 5 Royal clears only the alpha of a 1920x1080 RGBA8 texture with ClearTexture mask 0x8 before its battle party HUD, which then draws
-// against that alpha): Vulkan's clears write every channel, so it is a draw. A full-viewport triangle (the present's rotation vertex shader) whose fragment shader writes the clear
-// value from push constants, the colour write mask = the clear's mask, no blending, over the clear's rectangle. One pipeline per format, sample count, mask and numeric class
-static struct { VkFormat f; uint32_t samples, mask; uint8_t kind; VkPipeline p; } g_cmc[16]; static int g_ncmc; static VkPipelineLayout g_cmc_lay; static VkShaderModule g_cmc_vs, g_cmc_fs[3];
-static VkPipeline cmc_pipeline(const vka_img *im, VkFormat fmt, uint8_t kind, uint32_t mask) {
-    for (int i = 0; i < g_ncmc; i++) if (g_cmc[i].f == fmt && g_cmc[i].samples == im->samples && g_cmc[i].mask == mask && g_cmc[i].kind == kind) return g_cmc[i].p;
-    if (g_ncmc == 16 || kind > 2) return VK_NULL_HANDLE;
-    VkResult r = 0;
-    if (!g_cmc_lay) {
-        VkPushConstantRange pc = {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 12 * sizeof(float)};   // rot.vert's m, t; the clear value at 32
-        VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .pushConstantRangeCount = 1, .pPushConstantRanges = &pc};
-        VkShaderModuleCreateInfo mv = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof vka_rot_vert, .pCode = vka_rot_vert};
-        VkShaderModuleCreateInfo mf[3] = {{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof vka_mclr_float_frag, .pCode = vka_mclr_float_frag},
-                                          {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof vka_mclr_uint_frag, .pCode = vka_mclr_uint_frag},
-                                          {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof vka_mclr_sint_frag, .pCode = vka_mclr_sint_frag}};
-        r = vk.vkCreatePipelineLayout(V.dev, &li, NULL, &g_cmc_lay);
-        if (!r) r = vk.vkCreateShaderModule(V.dev, &mv, NULL, &g_cmc_vs);
-        for (int i = 0; i < 3 && !r; i++) r = vk.vkCreateShaderModule(V.dev, &mf[i], NULL, &g_cmc_fs[i]);
-        if (r) { VRED("masked colour clear: layout / shaders %d", r); g_ncmc = 16; return VK_NULL_HANDLE; }
-    }
-    VkPipelineColorBlendAttachmentState ba = {.colorWriteMask = mask};
-    VkPipeline p = VK_NULL_HANDLE;
-    if ((r = rect_pipeline(g_cmc_lay, g_cmc_vs, g_cmc_fs[kind], im->samples, fmt, VK_FORMAT_UNDEFINED, &ba, &p))) { VRED_ONCE("masked colour clear pipeline (format %d mask %#x): %d", fmt, mask, r); return VK_NULL_HANDLE; }
-    g_cmc[g_ncmc++] = (typeof(g_cmc[0])){fmt, im->samples, mask, kind, p};
-    return p;
-}
-// fmt: the view format the clear value is made for (val as color_value made it, sRGB already encoded for a UNORM-stored sRGB format). 0 = not done (logged once)
-static int color_masked(vka_img *im, VkFormat fmt, uint8_t kind, uint32_t lv, uint32_t l0, uint32_t nl, VkRect2D rc, uint32_t mask, const VkClearColorValue *val) {
-    mask &= 0xf;
-    if (!mask) return 1;
-    VkPipeline p = (im->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ? cmc_pipeline(im, fmt, kind, mask) : VK_NULL_HANDLE;
-    if (!p) { VRED_ONCE("colour clear with channel mask %#x (serial %llu format %d): no pipeline or not an attachment: skipped", mask, (unsigned long long)im->serial, fmt); return 0; }
-    uint32_t w, h; level_size(im, lv, &w, &h);
-    float pc[12] = {0}; memcpy(&pc[8], val, 16);
-    VkViewport v = {0, 0, (float)w, (float)h, 0, 1};
-    for (uint32_t l = l0; l < l0 + nl; l++) {   // a layer at a time: the vertex shader writes no layer
-        VkImageView view = vka_view(im, fmt, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, lv, 1, l, 1, NULL);
-        if (!view) return 0;
-        VkRenderingAttachmentInfo a = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
-        VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {w, h}}, .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &a};
-        vk.vkCmdBeginRendering(g_cb, &ri);
-        vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
-        vk.vkCmdPushConstants(g_cb, g_cmc_lay, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
-        vk.vkCmdSetViewport(g_cb, 0, 1, &v); vk.vkCmdSetScissor(g_cb, 0, 1, &rc);
-        vk.vkCmdDraw(g_cb, 3, 1, 0, 0);
-        vk.vkCmdEndRendering(g_cb);
-    }
-    vka_dyn_invalidate();   // its pipeline replaced the draws' state
-    static _Atomic int n; if (!atomic_exchange(&n, 1)) VLOG("colour clear with channel mask %#x drawn: serial %llu %ux%u format %d, rect %d,%d %ux%u", mask, (unsigned long long)im->serial, w, h, fmt,
-                                                           rc.offset.x, rc.offset.y, rc.extent.width, rc.extent.height);
-    return 1;
-}
-
-static void clear_ds(const p_clear_ds *c) {
-    vka_rp_prep_clear(&S.rt, S.has_rt);
-    if (!g_cb || S.rc_skip || !S.has_rt || !S.rt.depth) return;
-    if (vka_rs_on() && vka_rp_rs(&S.rt, S.has_rt) < 0) { vka_rs_st.skip++; return; }   // PEANUTS: DM_RES_SCALE: as clear_color
-    vka_img *im = vka_tex_get(S.rt.depth, g_cb);
-    if (!im || im->f.kind < 3) return;
-    vka_tex_own(im, g_cb);
-    VkImageAspectFlags asp = 0; unsigned sm = (unsigned)c->stencil_mask & 0xff;
-    if (c->depth_mask && (im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) asp |= VK_IMAGE_ASPECT_DEPTH_BIT;
-    int masked = sm && sm != 0xff && (im->aspect & VK_IMAGE_ASPECT_STENCIL_BIT);   // drawn (stencil_masked)
-    if (sm == 0xff && (im->aspect & VK_IMAGE_ASPECT_STENCIL_BIT)) asp |= VK_IMAGE_ASPECT_STENCIL_BIT;
-    if (!asp && !masked) return;
-    uint32_t lv, l0, nl; vka_img_rt_range(im, &S.rt.dview, S.rt.has_dview, &lv, &l0, &nl);
-    if (lv >= im->levels || !nl) return;
-    VkRect2D rc; int part = scissored(im, lv, &rc);
-    if (!rc.extent.width) return;
-    VkClearValue val = {.depthStencil = {c->depth, (uint32_t)c->stencil & 0xff}};
-    vka_pclear pc = {-1, im, im->f.vk, asp, lv, l0, nl, rc, !part, val, val};
-    if (!masked && asp && clear_in_pass(&pc)) { vka_img_written(im); g_stat_ops++; return; }
-    vka_rp_end_why(PN_RG_END_CLEAR);
-    if (!g_cb) return;
-    if (masked) { stencil_masked(im, lv, l0, nl, rc, sm, (uint32_t)c->stencil & 0xff); vka_img_written(im); g_stat_ops++; vka_barrier(g_cb); if (!asp) return; }
-    vka_clear_outside(&pc);
-    vka_img_written(im); g_stat_ops++;
-}
-static void clear_tex(const p_clear_tex *c) {
-    if (S.rc_skip || !c->tex) return;
-    vka_img *im = vka_tex_get(c->tex, g_cb); vka_fmt f;
-    if (!im || !vka_fmt_of(c->has_view && c->view.set_format ? c->view.format : c->tex->d.format, &f)) return;
-    if (f.kind >= 3) { VRED_ONCE("ClearTexture of a depth / stencil texture (format %#x)", c->tex->d.format); return; }
-    if (!(c->mask & 0xf)) return;   // a partial mask is drawn below (color_masked)
-    vka_tex_own(im, g_cb);
-    uint32_t lv = c->has_view && c->view.set_levels ? c->view.base_level : 0, l0 = (c->has_view && c->view.set_layers ? c->view.min_layer : 0) + (uint32_t)c->r.zoffset, nl = c->r.depth > 0 ? (uint32_t)c->r.depth : 1;
-    if (!vka_img_lv(im, &lv)) return;
-    uint32_t all = vka_img_slices(im, lv); int is3d = im->d.target == NVN_TEXTURE_TARGET_3D;
-    if (l0 >= all) return; if (l0 + nl > all) nl = all - l0;
-    uint32_t w, h; level_size(im, lv, &w, &h);
-    // DM_RES_SCALE: the region in a scaled image's pixels (vka_resscale.inc); c is the record itself for any other image
-    p_clear_tex c_rs; if (im->rsc) { c_rs = *c; if (!vka_rs_rect(im, &c_rs.r.xoffset, &c_rs.r.yoffset, &c_rs.r.width, &c_rs.r.height)) return; c = &c_rs; }
-    VkClearValue val;
-    if (c->is_uint) for (int i = 0; i < 4; i++) val.color.uint32[i] = c->c.u[i]; else val.color = color_value(&f, c->c.f);
-    // PEANUTS begin: channel-masked ClearTexture
-    uint32_t has = vka_fmt_chan_mask(f.view);   // PEANUTS: a mask that covers every channel of the format is a whole clear
-    if ((c->mask & has) != has) {
-        if (is3d) { VRED_ONCE("ClearTexture with channel mask %#x of a 3D texture is not on Vulkan yet: skipped", c->mask); return; }
-        vka_rp_end_why(PN_RG_END_CLEAR);
-        if (!g_cb) return;
-        int32_t x0 = c->r.xoffset > 0 ? c->r.xoffset : 0, y0 = c->r.yoffset > 0 ? c->r.yoffset : 0;
-        int64_t x1 = (int64_t)c->r.xoffset + c->r.width, y1 = (int64_t)c->r.yoffset + c->r.height; if (x1 > w) x1 = w; if (y1 > h) y1 = h;
-        if (x1 <= x0 || y1 <= y0) return;
-        color_masked(im, f.vk, f.kind, lv, l0, nl, (VkRect2D){{x0, y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}}, c->mask, &val.color);
-        vka_img_written(im); g_stat_ops++;
-        vka_barrier(g_cb);
-        return;
-    }
-
-    if (c->r.xoffset == 0 && c->r.yoffset == 0 && (uint32_t)c->r.width >= w && (uint32_t)c->r.height >= h && f.vk == im->f.vk && (!is3d || (!l0 && nl == all))) {
-        VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, lv, 1, is3d ? 0 : l0, is3d ? 1 : nl}; vk.vkCmdClearColorImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &val.color, 1, &rg);
-    } else clear_rect(im, f.vk, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl, (VkRect2D){{c->r.xoffset, c->r.yoffset}, {(uint32_t)c->r.width, (uint32_t)c->r.height}}, &val, 0);
-    if (g_rcl > 0 && is3d) { g_rcl--; VLOG("rc 3d cleartexture: frame %llu serial %llu %ux%ux%u fmt %#x level %u slices %u+%u of %u, rect %d,%d %dx%d, %s, value %08x %08x %08x %08x", (unsigned long long)g_frame, (unsigned long long)im->serial,
-        im->w, im->h, vka_img_slices(im, 0), c->tex->d.format, lv, l0, nl, all, c->r.xoffset, c->r.yoffset, c->r.width, c->r.height, f.vk == im->f.vk ? "own format" : "view format", val.color.uint32[0], val.color.uint32[1], val.color.uint32[2], val.color.uint32[3]); }   // DM_VK_RC_LOG
-    vka_img_written(im); g_stat_ops++;
-    vka_barrier(g_cb);
+void vka_clear_outside(const vka_pclear *c) { pn_vkb_clear_outside((const PnVkbClear *)c); }
+static int scissored(const vka_img *im, uint32_t lv, VkRect2D *rc) {   // 1 = the scissor leaves part of the level out; rc = what is left (may be empty)
+    return pn_vkb_scissored(im, lv, S.has_sc ? &S.sc : NULL, vka_rs_q, (PnVkbRect *)rc);
 }
 
 // ---------- Copies ----------
@@ -1194,6 +953,9 @@ static VkImage sconv_image(VkFormat f, uint32_t w, uint32_t h) { return sconv_im
 // A scaled or mirrored depth copy into a format the driver has no blit destination for (vka_t2tpath.h T2T_DEPTH_DRAW): per layer, a full-viewport triangle over the destination rectangle (the present's rot.vert, its texture coordinates an affine map onto the source rectangle, so a mirror is a negative scale) whose fragment shader samples the source level (nearest, as the blit) and writes gl_FragDepth, the depth test ALWAYS. One pipeline per depth format. Mario Tennis Fever fills its 7168x7168 static shadow map's level 1 with a scaled copy of level 0 (into a 3584x3584 texture over level 1); blitted on a driver without BLIT_DST for D32, that level stayed unwritten and shadows beyond about 50 units were lost key dcp_pipeline by (format, ms) and select sampler2DMS shader for multisample depth resolve
 static struct { VkFormat f; int ms; VkPipeline p; } g_dcp[16]; static int g_ndcp;
 static VkPipelineLayout g_dcp_lay; static VkDescriptorSetLayout g_dcp_dsl; static VkShaderModule g_dcp_vs, g_dcp_fs, g_dcpm_fs, g_scp_fs; static VkSampler g_dcp_smp;
+static VkResult rect_pipeline(VkShaderModule fs, VkSampleCountFlagBits samples, VkFormat f, VkFormat stencil, const VkPipelineColorBlendAttachmentState *color, VkPipeline *out) {
+    return pn_vkb_rect_pipeline((uint64_t)g_dcp_lay, (uint64_t)g_dcp_vs, (uint64_t)fs, samples, f, stencil, (const uint32_t (*)[8])color, (uint64_t *)out);
+}
 enum { AUX_MAXPOOLS = 10 };
 static VkDescriptorPool g_aux_pool[NSLOT][AUX_MAXPOOLS]; static int g_aux_npool[NSLOT], g_aux_cur_pool[NSLOT];
 static void aux_sub_reset(unsigned k) {
@@ -1294,7 +1056,7 @@ static VkPipeline dcp_pipeline(VkFormat f, int ms) {
     }
     VkPipeline p = VK_NULL_HANDLE;
     VkShaderModule fs = ms == 2 ? g_scp_fs : ms ? g_dcpm_fs : g_dcp_fs;
-    if (!r) r = rect_pipeline(g_dcp_lay, g_dcp_vs, fs, VK_SAMPLE_COUNT_1_BIT, f, ms == 2 ? f : VK_FORMAT_UNDEFINED, NULL, &p);
+    if (!r) r = rect_pipeline(fs, VK_SAMPLE_COUNT_1_BIT, f, ms == 2 ? f : VK_FORMAT_UNDEFINED, NULL, &p);
     if (r) { VRED_ONCE("scaled depth/stencil copy pipeline: %d", r); return VK_NULL_HANDLE; }
     g_dcp[g_ndcp++] = (typeof(g_dcp[0])){f, ms, p};
     return p;
@@ -1368,7 +1130,7 @@ static VkPipeline draw_texture_pipeline(VkFormat format, VkSampleCountFlagBits s
     if (!r && !fs) r = vk.vkCreateShaderModule(V.dev, &mf, NULL, &fs);
     VkPipeline p = VK_NULL_HANDLE;
     VkPipelineColorBlendAttachmentState color = {.colorWriteMask = mask};
-    if (!r) r = rect_pipeline(g_dcp_lay, g_dcp_vs, fs, samples, format, VK_FORMAT_UNDEFINED, &color, &p);
+    if (!r) r = rect_pipeline(fs, samples, format, VK_FORMAT_UNDEFINED, &color, &p);
     if (r) {
         VRED_ONCE("DrawTexture pipeline for format %d, samples %u, mask %#x: %d", format, samples, mask, r);
         return VK_NULL_HANDLE;
@@ -2141,9 +1903,9 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_SET_RT: S.rt = *(const p_set_rt *)a; S.has_rt = 1; break;
         case OP_SCISSOR: S.sc = *(const p_scissor *)a; S.has_sc = 1; break;
         case OP_COPY_STRIDE: { const p_copy_stride *cs = a; if (cs->image) S.copy_img_stride = cs->stride; else S.copy_stride = cs->stride; break; }
-        case OP_CLEAR_COLOR: if (!S.rc_skip && g_cb) clear_color(a); break;
-        case OP_CLEAR_DS: if (!S.rc_skip && g_cb) clear_ds(a); break;
-        case OP_CLEAR_TEX: if (!S.rc_skip && g_cb) clear_tex(a); break;
+        case OP_CLEAR_COLOR: if (!S.rc_skip && g_cb) cleared(pn_vkb_clear_color(targets(), a)); break;
+        case OP_CLEAR_DS: if (!S.rc_skip && g_cb) cleared(pn_vkb_clear_depth(targets(), a)); break;
+        case OP_CLEAR_TEX: if (!S.rc_skip && g_cb) cleared(pn_vkb_clear_texture(targets(), a)); break;
         case OP_COPY_B2T: if (g_cb) copy_bt(a, 1); break;
         case OP_COPY_T2B: mdx_write(); if (g_cb) { vka_ub_trk_mark_all(); vka_rw_pre(g_cb); copy_bt(a, 0); vka_rw_point(g_cb, 't', 0, 0, 0); } break;
         case OP_COPY_T2T: if (g_cb) copy_t2t(a); break;

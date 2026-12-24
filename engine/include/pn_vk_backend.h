@@ -321,6 +321,22 @@ extern uint32_t g_diag;
 #define PN_VKB_DYN_DEPTH_LOOP 2147483648
 
 /**
+ * What a clear did, for the replay's counters: how many it recorded; one into the open pass; it was left out as its targets
+ * could not be brought to one scale; it logged a line for [`PnVkbTargets::log`].
+ */
+#define PN_VKB_CLEARS 3
+
+#define PN_VKB_CLEARED_IN_PASS 4
+
+#define PN_VKB_CLEAR_UNSCALED 8
+
+#define PN_VKB_CLEAR_LOGGED 16
+
+#define QueryPoolInfo_OCCLUSION 0
+
+#define QueryPoolInfo_TIMESTAMP 2
+
+/**
  * A mesh draw: its pipeline has no input assembly.
  */
 #define PN_VKB_DRAW_MESH 1
@@ -1658,9 +1674,40 @@ typedef struct PnVkbExecHost {
 } PnVkbExecHost;
 
 /**
+ * A shader's words.
+ */
+typedef struct PnVkbSpirv {
+    const uint32_t *words;
+    size_t bytes;
+} PnVkbSpirv;
+
+/**
  * A Vulkan function without its type (`PFN_vkVoidFunction`).
  */
 typedef void (*PnVkbFn)(void);
+
+/**
+ * The Vulkan functions this part calls, from the replay's table once everything that wraps one is in it.
+ */
+typedef struct PnVkbExecFns {
+    PnVkbFn begin_query;
+    PnVkbFn end_query;
+    PnVkbFn begin_rendering;
+    PnVkbFn end_rendering;
+    PnVkbFn clear_attachments;
+    PnVkbFn clear_color_image;
+    PnVkbFn clear_depth_image;
+    PnVkbFn bind_pipeline;
+    PnVkbFn push_constants;
+    PnVkbFn set_viewport;
+    PnVkbFn set_scissor;
+    PnVkbFn set_stencil_write_mask;
+    PnVkbFn set_stencil_reference;
+    PnVkbFn draw;
+    PnVkbFn create_pipeline_layout;
+    PnVkbFn create_shader;
+    PnVkbFn create_pipelines;
+} PnVkbExecFns;
 
 /**
  * The device, once it is set up.
@@ -1679,16 +1726,144 @@ typedef struct PnVkbExecDevice {
     bool feedback_loops;
     bool system_memory;
     /**
+     * How a whole depth or stencil level is cleared where `DM_VK_DS_CLEAR_PASS` does not say (`PnBackendDefaults::ds_clear_pass`).
+     */
+    int32_t depth_clear;
+    /**
      * Nanoseconds a timestamp tick; 0 = the queue has no timestamps.
      */
     double tick_ns;
     /**
-     * `vkGetDeviceProcAddr`, and two commands as the replay's table has them (in order with the encoder's calls).
+     * The present's rotation vertex shader, and the pixel shaders that write a push constant as a float, an unsigned and a
+     * signed colour.
+     */
+    struct PnVkbSpirv triangle;
+    struct PnVkbSpirv fills[3];
+    /**
+     * `vkGetDeviceProcAddr`, for what the replay's table has not.
      */
     PnVkbFn proc_addr;
-    PnVkbFn begin_query;
-    PnVkbFn end_query;
+    struct PnVkbExecFns fns;
 } PnVkbExecDevice;
+
+/**
+ * `VkClearValue`: a colour's four words, or a depth's bits and a stencil.
+ */
+typedef uint32_t PnVkbClearValue[4];
+
+/**
+ * A clear of a level's rectangle, as the pass it may go into takes it (`vka_pclear`).
+ */
+typedef struct PnVkbClear {
+    /**
+     * The bound colour target, -1: the depth and stencil one.
+     */
+    int target;
+    vka_img *image;
+    int32_t format;
+    uint32_t aspects;
+    uint32_t level;
+    uint32_t layer;
+    uint32_t layers;
+    struct PnVkbRect rect;
+    /**
+     * The rectangle is the whole level.
+     */
+    int whole;
+    /**
+     * The value outside a pass, and inside one, where an sRGB view encodes it.
+     */
+    PnVkbClearValue outside;
+    PnVkbClearValue inside;
+} PnVkbClear;
+
+/**
+ * What a clear needs of the replay.
+ */
+typedef struct PnVkbClearHost {
+    /**
+     * The command buffer being recorded, null = none. The ends of a pass may leave none.
+     */
+    void *(*cmd)(void);
+    /**
+     * Ends the open pass, for a cause (`PN_RG_END_*`).
+     */
+    void (*end_pass)(uint32_t cause);
+    /**
+     * Before a clear of the bound targets: a pass over others, and clears that wait for one, end.
+     */
+    void (*prepare)(void);
+    /**
+     * Brings the bound targets to one scale; below 0 it cannot be done now (`DM_RES_SCALE`).
+     */
+    int (*rescale)(void);
+    /**
+     * Takes a clear of a bound target into the pass over them; 0 = it has to be made outside.
+     */
+    int (*in_pass)(const struct PnVkbClear *clear);
+    /**
+     * A texture's image, made at its first use; null = it has none.
+     */
+    vka_img *(*image)(const PnNvnTexture *tex, void *cmd);
+    /**
+     * Gives an image that shares the memory of zeros its own.
+     */
+    void (*own)(vka_img *image, void *cmd);
+    /**
+     * A view of an image; 0 = there is none.
+     */
+    uint64_t (*view)(vka_img *image,
+                     int32_t format,
+                     int32_t kind,
+                     uint32_t aspects,
+                     uint32_t level,
+                     uint32_t levels,
+                     uint32_t layer,
+                     uint32_t layers);
+    /**
+     * The GPU writes the image; `line` of the file `clears.rs` says where.
+     */
+    void (*written)(vka_img *image, int line);
+    /**
+     * The image is cleared as a colour target through a view that is sRGB or not (texture readback).
+     */
+    void (*as_target)(vka_img *image, bool srgb);
+    /**
+     * A full memory barrier, and one from a stage and its accesses to everything after it.
+     */
+    void (*barrier)(void *cmd, int line);
+    void (*barrier_from)(void *cmd, uint32_t stage, uint32_t access, int line);
+    /**
+     * Around a pass that only clears the image: before it, and its barrier from a stage and its accesses to everything.
+     */
+    void (*clear_only)(void *cmd, const vka_img *image);
+    void (*clear_end)(void *cmd, uint32_t stage, uint32_t access, const vka_img *image);
+    /**
+     * Another pipeline was bound: the draws set all of their state again.
+     */
+    void (*pipeline_changed)(void);
+} PnVkbClearHost;
+
+/**
+ * The queue's targets, where a clear goes and how far.
+ */
+typedef struct PnVkbTargets {
+    /**
+     * The records that set them ([`PSetRt`], [`PScissor`]). Null: none are bound; no scissor is set.
+     */
+    const void *targets;
+    const void *scissor;
+    /**
+     * `DM_RES_SCALE`: images may be scaled, by so many quarters.
+     */
+    bool scaled;
+    uint32_t scale;
+    /**
+     * `DM_VK_RC_LOG`: a clear of a 3D texture is logged, in this frame.
+     */
+    bool log;
+    uint64_t frame;
+} PnVkbTargets;
 
 /**
  * What LSFG 4 needs to know of the device beside what the textures know (`pn_vkb_tex_init`).
@@ -3527,6 +3702,65 @@ void pn_vkb_exec_host(const struct PnVkbExecHost *h);
 void pn_vkb_exec_device(const struct PnVkbExecDevice *d);
 
 /**
+ * Hands over what a clear needs of the replay. The first call counts.
+ *
+ * # Safety
+ *
+ * `c` points to it; the callbacks stay callable from the replay thread.
+ */
+void pn_vkb_clear_host(const struct PnVkbClearHost *c);
+
+/**
+ * `ClearColor` of a bound target: what it did (`PN_VKB_CLEAR*`).
+ *
+ * # Safety
+ *
+ * `t` is the queue's state and `c` the record; on the replay thread, with a command buffer.
+ */
+uint32_t pn_vkb_clear_color(const struct PnVkbTargets *t, const void *c);
+
+/**
+ * `ClearDepthStencil` of the bound target, as [`pn_vkb_clear_color`].
+ *
+ * # Safety
+ *
+ * As there.
+ */
+uint32_t pn_vkb_clear_depth(const struct PnVkbTargets *t, const void *c);
+
+/**
+ * `ClearTexture`, outside a pass, as [`pn_vkb_clear_color`].
+ *
+ * # Safety
+ *
+ * As there.
+ */
+uint32_t pn_vkb_clear_texture(const struct PnVkbTargets *t, const void *c);
+
+/**
+ * The scissor (null: none) in the pixels of an image's level, into `out`: 1 when it leaves some of the level out. An empty
+ * one leaves nothing.
+ *
+ * # Safety
+ *
+ * The image is live, `out` is valid.
+ */
+int pn_vkb_scissored(const vka_img *im,
+                     uint32_t level,
+                     const void *scissor,
+                     uint32_t scale,
+                     struct PnVkbRect *out);
+
+/**
+ * A clear a pass did not take after all: on the image, outside any pass, then a barrier.
+ *
+ * # Safety
+ *
+ * `c` is valid with a live image; on the replay thread, with a command buffer and no pass open.
+ */
+void pn_vkb_clear_outside(const struct PnVkbClear *c);
+
+/**
  * Records an effect of the submission being recorded.
  *
  * # Safety
@@ -3685,6 +3919,23 @@ void pn_vkb_proof_end(void *cmd, int slot);
  * The draw of rule L6 samples its own pass: what was asked last is not proven.
  */
 void pn_vkb_proof_refuse(void);
+
+/**
+ * A pipeline of the replay's that draws the triangle of `vertex` into `color` with `blend`, or into the depth `format` and,
+ * where `stencil` is one, the stencil: its `VkResult`.
+ *
+ * # Safety
+ *
+ * `blend` is null or a `VkPipelineColorBlendAttachmentState`, `out` is valid.
+ */
+int pn_vkb_rect_pipeline(uint64_t layout,
+                         uint64_t vertex,
+                         uint64_t pixel,
+                         uint32_t samples,
+                         int format,
+                         int stencil,
+                         const uint32_t (*blend)[8],
+                         uint64_t *out);
 
 /**
  * The replay begins to record a submission of `frame`: its first one counts.

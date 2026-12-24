@@ -3,13 +3,26 @@
 //! What the replay does around the draws of a submission (`vka_exec.c`), part by part as it leaves C.
 //!
 //! [`queries`] counts samples for the game's reports, [`times`] keeps the GPU times of the submissions and of the reports
-//! inside them, and [`completion`] is what the CPU does for a submission once the GPU has done it.
+//! inside them, and [`completion`] is what the CPU does for a submission once the GPU has done it. [`clears`] clears the
+//! textures, in the pass over them where it can.
 
+/// A command of the table, which has them all on a device that draws.
+macro_rules! call {
+    ($f:ident.$name:ident($($arg:expr),* $(,)?)) => {
+        if let Some(call) = $f.$name {
+            call($($arg),*);
+        }
+    };
+}
+
+pub mod clears;
 pub mod completion;
 pub mod queries;
+mod rect;
 #[cfg(test)]
 mod reference;
 pub mod times;
+mod vk;
 
 use crate::diag::PnVkbEffect;
 use crate::texture::PnVkbFn;
@@ -17,9 +30,8 @@ use rt_config::{PnEngineConfig, PnLiveControls};
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
-
-/// A dispatchable handle: `VkDevice`, `VkCommandBuffer`.
-type Handle = *mut c_void;
+use vk::Device;
+pub use vk::PnVkbExecFns;
 
 /// The replay, as this part needs it.
 #[repr(C)]
@@ -63,151 +75,25 @@ pub struct PnVkbExecDevice {
     /// not forced (`PnBackendDefaults::oq_sysmem`).
     pub feedback_loops: bool,
     pub system_memory: bool,
+    /// How a whole depth or stencil level is cleared where `DM_VK_DS_CLEAR_PASS` does not say (`PnBackendDefaults::ds_clear_pass`).
+    pub depth_clear: i32,
     /// Nanoseconds a timestamp tick; 0 = the queue has no timestamps.
     pub tick_ns: f64,
-    /// `vkGetDeviceProcAddr`, and two commands as the replay's table has them (in order with the encoder's calls).
+    /// The present's rotation vertex shader, and the pixel shaders that write a push constant as a float, an unsigned and a
+    /// signed colour.
+    pub triangle: PnVkbSpirv,
+    pub fills: [PnVkbSpirv; 3],
+    /// `vkGetDeviceProcAddr`, for what the replay's table has not.
     pub proc_addr: PnVkbFn,
-    pub begin_query: PnVkbFn,
-    pub end_query: PnVkbFn,
+    pub fns: PnVkbExecFns,
 }
 
-macro_rules! functions {
-    ($($(#[$doc:meta])* $field:ident: $name:literal = fn($($arg:ty),*) $(-> $ret:ty)?;)*) => {
-        /// The functions this part calls; a missing one says so where it is needed.
-        #[derive(Clone, Copy)]
-        struct Fns {
-            $($(#[$doc])* $field: Option<unsafe extern "C" fn($($arg),*) $(-> $ret)?>,)*
-        }
-
-        impl Fns {
-            /// # Safety
-            ///
-            /// `d` holds the device and its own `vkGetDeviceProcAddr`.
-            unsafe fn load(d: &PnVkbExecDevice) -> Self {
-                type Get = unsafe extern "C" fn(Handle, *const c_char) -> PnVkbFn;
-                // SAFETY: as documented; `Option` of a function pointer keeps its layout.
-                let get: Option<Get> = unsafe { std::mem::transmute(d.proc_addr) };
-                Self {
-                    $($field: get.and_then(|get| {
-                        // SAFETY: as documented; the function has the type Vulkan gives this name.
-                        unsafe { std::mem::transmute(get(d.device, $name.as_ptr())) }
-                    }),)*
-                }
-            }
-        }
-    };
-}
-
-functions! {
-    create_pool: c"vkCreateQueryPool" = fn(Handle, *const QueryPoolInfo, *const c_void, *mut u64) -> i32;
-    /// Reset by the host.
-    reset: c"vkResetQueryPool" = fn(Handle, u64, u32, u32);
-    results: c"vkGetQueryPoolResults" = fn(Handle, u64, u32, u32, usize, *mut u64, u64, u32) -> i32;
-    cmd_reset: c"vkCmdResetQueryPool" = fn(Handle, u64, u32, u32);
-    cmd_time: c"vkCmdWriteTimestamp" = fn(Handle, u32, u64, u32);
-}
-
-/// `VkQueryPoolCreateInfo`.
+/// A shader's words.
 #[repr(C)]
-struct QueryPoolInfo {
-    stype: i32,
-    next: *const c_void,
-    flags: u32,
-    kind: i32,
-    count: u32,
-    statistics: u32,
-}
-
-impl QueryPoolInfo {
-    const OCCLUSION: i32 = 0;
-    const TIMESTAMP: i32 = 2;
-
-    fn new(kind: i32, count: u32) -> Self {
-        Self {
-            stype: 11,
-            next: std::ptr::null(),
-            flags: 0,
-            kind,
-            count,
-            statistics: 0,
-        }
-    }
-}
-
-const RESULT_64: u32 = 1;
-const RESULT_AVAILABILITY: u32 = 4;
-const STAGE_TOP: u32 = 1;
-const STAGE_BOTTOM: u32 = 0x2000;
-
-type BeginQuery = unsafe extern "C" fn(Handle, u64, u32, u32);
-type EndQuery = unsafe extern "C" fn(Handle, u64, u32);
-
-/// A device and its functions.
-struct Device {
-    d: PnVkbExecDevice,
-    fns: Fns,
-    begin_query: Option<BeginQuery>,
-    end_query: Option<EndQuery>,
-}
-
-// SAFETY: a device and its functions may be used from any thread; what Vulkan wants serialized, the callers serialize.
-unsafe impl Send for Device {}
-// SAFETY: as above; nothing in it changes.
-unsafe impl Sync for Device {}
-
-impl Device {
-    /// A pool of `count` queries, or the `VkResult`.
-    fn pool(&self, kind: i32, count: u32) -> Result<u64, i32> {
-        const FEATURE_NOT_PRESENT: i32 = -8;
-        let create = self.fns.create_pool.ok_or(FEATURE_NOT_PRESENT)?;
-        let mut pool = 0;
-        // SAFETY: the device's own function and a complete description.
-        match unsafe {
-            create(
-                self.d.device,
-                &QueryPoolInfo::new(kind, count),
-                std::ptr::null(),
-                &mut pool,
-            )
-        } {
-            0 => Ok(pool),
-            r => Err(r),
-        }
-    }
-
-    /// `N` words a query from `first` on into `out`, without waiting: the `VkResult`.
-    fn results<const N: usize>(
-        &self,
-        pool: u64,
-        first: u32,
-        out: &mut [[u64; N]],
-        flags: u32,
-    ) -> i32 {
-        let Some(get) = self.fns.results else {
-            return -8;
-        };
-        let stride = size_of::<[u64; N]>();
-        // SAFETY: `out` has room for as many queries as are asked for.
-        unsafe {
-            get(
-                self.d.device,
-                pool,
-                first,
-                out.len() as u32,
-                size_of_val(out),
-                out.as_mut_ptr().cast(),
-                stride as u64,
-                RESULT_64 | flags,
-            )
-        }
-    }
-
-    fn reset(&self, pool: u64, first: u32, count: u32) {
-        if let Some(reset) = self.fns.reset {
-            // SAFETY: queries of the pool that no command buffer in flight uses.
-            unsafe { reset(self.d.device, pool, first, count) }
-        }
-    }
+#[derive(Clone, Copy)]
+pub struct PnVkbSpirv {
+    pub words: *const u32,
+    pub bytes: usize,
 }
 
 /// What this part keeps.
@@ -215,6 +101,7 @@ struct Exec {
     counter: queries::Counter,
     times: times::Times,
     completion: completion::Completion,
+    rects: rect::Rects,
 }
 
 impl Exec {
@@ -223,6 +110,7 @@ impl Exec {
             counter: queries::Counter::new(rules),
             times: times::Times::new(),
             completion: completion::Completion::new(),
+            rects: rect::Rects::new(),
         }
     }
 }
@@ -297,23 +185,6 @@ pub unsafe extern "C" fn pn_vkb_exec_host(h: *const PnVkbExecHost) {
     // SAFETY: as documented.
     if let Some(h) = unsafe { h.as_ref() } {
         let _ = HOST.set(*h);
-    }
-}
-
-impl Device {
-    /// # Safety
-    ///
-    /// The functions are the Vulkan ones they are named after.
-    unsafe fn new(d: &PnVkbExecDevice) -> Self {
-        // SAFETY: as documented; `Option` of a function pointer keeps its layout.
-        unsafe {
-            Self {
-                d: *d,
-                fns: Fns::load(d),
-                begin_query: std::mem::transmute::<PnVkbFn, Option<BeginQuery>>(d.begin_query),
-                end_query: std::mem::transmute::<PnVkbFn, Option<EndQuery>>(d.end_query),
-            }
-        }
     }
 }
 

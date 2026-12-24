@@ -1,5 +1,5 @@
 // channel-masked colour clears (Persona 5 Royal battle HUD, issue #433)
-// SPIR-V of the channel-masked colour clear's fragment shaders (vka_exec.c color_masked; their vertex shader is the present's rot.vert, vka_present_rot.h): the clear value from
+// SPIR-V of the channel-masked colour clear's fragment shaders (rt-vk-backend exec/clears.rs `channels`; their vertex shader is the present's rot.vert, vka_present_rot.h): the clear value from
 // push constants (after rot.vert's 24 bytes), written to colour target 0, whose colour write mask is the clear's channel mask. One per numeric class of the target format.
 // Made from this GLSL with glslangValidator -V --target-env vulkan1.1 -g0 (spirv-val clean), T = vec4 (float / unorm / snorm), uvec4 (uint), ivec4 (sint):
 //
