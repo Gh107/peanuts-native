@@ -227,6 +227,7 @@ static const PnVkbClearHost clear_host;   // (Clears)
 static VkResult exec_pipelines(VkDevice d, VkPipelineCache c, uint32_t n, const VkGraphicsPipelineCreateInfo *i, const VkAllocationCallbacks *a, VkPipeline *p) { return vk.vkCreateGraphicsPipelines(d, c, n, i, a, p); }
 static const PnVkbCopyHost copy_host;   // (Copies)
 static const PnVkbSampledHost sampled_host;
+static const PnVkbUpscaleHost upscale_host;
 static void exec_setup(void) {   // the callbacks, and the device once there is one
     static int host, dev;
     if (!host) {
@@ -238,6 +239,7 @@ static void exec_setup(void) {   // the callbacks, and the device once there is 
         pn_vkb_clear_host(&clear_host);
         pn_vkb_copy_host(&copy_host);
         pn_vkb_sampled_host(&sampled_host);
+        pn_vkb_upscale_host(&upscale_host);
         host = 1;
     }
     if (dev || !vka_ok()) return;
@@ -737,7 +739,7 @@ static vka_img *cpy_image(const PnNvnTexture *t, void *cb, int how) {
 }
 static int cpy_plain(vka_img *im, void *cb, const char *why) { return vka_tex_demote_astc(im, cb, why); }
 static int cpy_unscale(vka_img *im, void *cb, uint32_t why) {
-    static const int whys[] = {[PN_VKB_UNSCALE_INTO] = RS_WHY_B2T, [PN_VKB_UNSCALE_FROM] = RS_WHY_T2B, [PN_VKB_UNSCALE_RESOLVE] = RS_WHY_RESOLVE, [PN_VKB_UNSCALE_KIND] = RS_WHY_COPY_KIND};
+    static const int whys[] = {[PN_VKB_UNSCALE_INTO] = RS_WHY_B2T, [PN_VKB_UNSCALE_FROM] = RS_WHY_T2B, [PN_VKB_UNSCALE_RESOLVE] = RS_WHY_RESOLVE, [PN_VKB_UNSCALE_KIND] = RS_WHY_COPY_KIND, [PN_VKB_UNSCALE_STANDIN] = RS_WHY_STANDIN};
     return vka_tex_rs_down(im, cb, whys[why]);
 }
 static int cpy_scale(vka_img *im, void *cb) { return vka_tex_rs_up(im, cb); }
@@ -811,73 +813,20 @@ static int draw_texture(const p_draw_tex *c) {
     return (did & PN_VKB_TEXTURE_DRAWN) != 0;
 }
 
-// NVN2's DLSS (OP_DLSS, crates/rt-nvn/src/record/nvn2.rs): the network has no Vulkan counterpart, so the replay writes the output texture itself, so the game's post chain reads a
-// picture (Fire Emblem Fortune's Weave's 3D was black with the evaluation dropped). DM_VK_DLSS (live) picks how: 4 = FSR 3.1 (vka_fsr3.c), 3 = Snapdragon GSR2 3-pass (the default), 2 = FSR 1 with
-// the jitter taken out, both in vka_dlss.c; 1 = a bilinear blit of the input subrectangle to the output size (also what 2 and 3 fall back to); 0 leaves the output unwritten (A/B).
-// The colour's and the output's sRGB-ness is the textures' (NVN formats), not their images': the replay stores an sRGB texture as its UNORM twin, and one image may be shared
-// by a texture and its twin. An sRGB input is read through its decoding view and an sRGB output written encoded, as DLSS reads and writes them on the console; a blit, which
-// moves the stored values as they are, is used only where both textures agree
-static void dlss_eval(const p_dlss *o) {
-    static uint64_t n;
-    int mode = EXEC_LIVE_I32(dlss_mode, 3);
-    if (mode <= 0) return;
-    const tex_t *ct = o->tex[DLSS_COLOR], *ot = o->tex[DLSS_OUTPUT];
-    if (!ct || !ot) { VRED_ONCE("DLSS evaluation without an input colour or an output texture: skipped"); return; }
-    vka_img *s = vka_tex_get(ct, g_cb), *d = vka_tex_get(ot, g_cb);
-    if (!s || !d) return;
-    // DM_RES_SCALE: an upscaler stand-in works in the texels the game sized its input and output for: both at 1x (vka_resscale.inc)
-    if (vka_rs_on() && ((s->rsc && !vka_tex_rs_down(s, g_cb, RS_WHY_STANDIN)) || (d->rsc && !vka_tex_rs_down(d, g_cb, RS_WHY_STANDIN)))) { vka_rs_st.skip++; return; }
-    if ((s->aspect & VK_IMAGE_ASPECT_COLOR_BIT) == 0 || (d->aspect & VK_IMAGE_ASPECT_COLOR_BIT) == 0 || d->f.bw > 1 || d->samples > 1) {
-        VRED_ONCE("DLSS stand-in: formats %#x → %#x: no colour input or an output a blit cannot write (compressed, depth or multisampled): the output stays unwritten", ct->d.format, ot->d.format); return; }
-    vka_tex_own(d, g_cb);
-    uint32_t sl = 0, dl = 0; if (!vka_img_lv(s, &sl) || !vka_img_lv(d, &dl)) return;
-    PnRgRectPair rp = {o->base[DLSS_COLOR][0], o->base[DLSS_COLOR][1], o->iw > 0 ? o->iw : (int)s->w, o->ih > 0 ? o->ih : (int)s->h,
-                       o->base[DLSS_OUTPUT][0], o->base[DLSS_OUTPUT][1], o->ow > 0 ? o->ow : (int)d->w, o->oh > 0 ? o->oh : (int)d->h};
-    PnRgRectPair orig = rp;
-    int cl = pn_rg_clamp_rect_pair(&rp, s->w, s->h, d->w, d->h);
-    if (cl) VRED_ONCE("DLSS stand-in: rectangles past the textures (input %d,%d %dx%d of %ux%u, output %d,%d %dx%d of %ux%u): clamped", orig.sx, orig.sy, orig.iw, orig.ih, s->w, s->h, orig.dx, orig.dy, orig.ow, orig.oh, d->w, d->h);
-    if (cl < 0) return;
-    vka_fmt cf, of;
-    if (!vka_fmt_of(ct->d.format, &cf)) cf = s->f;
-    if (!vka_fmt_of(ot->d.format, &of)) of = d->f;
-    const VkFormat sfmt = cf.vk == s->f.vk ? cf.view : VK_FORMAT_UNDEFINED;   // the texture's view format over its image (a format of its own: the image's view)
-    const int in_srgb = sfmt != VK_FORMAT_UNDEFINED ? cf.srgb : s->f.srgb, enc = of.vk == d->f.vk ? of.srgb : d->f.srgb;
-    {   // once per change: what the game hands DLSS (NGX's feature flags: 1 IsHDR, 2 MVLowRes, 4 MVJittered, 8 DepthInverted, 0x20 DoSharpening, 0x40 AutoExposure)
-        static uint64_t last; uint64_t sig = (uint64_t)ct->d.format << 48 | (uint64_t)ot->d.format << 32 | o->flags;
-        if (sig != last) { last = sig;
-            VLOG("DLSS stand-in: colour NVN format %#x (VkFormat %d, %s), output NVN format %#x (VkFormat %d, %s), flags %#x (%s, auto exposure %s), pre-exposure %.3f",
-                 ct->d.format, s->f.vk, in_srgb ? "sRGB: read decoded" : "linear", ot->d.format, d->f.vk, enc ? "sRGB: written encoded" : "linear", o->flags,
-                 o->flags & 1 ? "HDR" : "LDR", o->flags & 0x40 ? "on" : "off", o->pre_exposure); }
-    }
-    if (mode == 4) {   // FSR 3.1 (vka_fsr3.c): its inputs as a copy record's rectangles; FSR 1 / bilinear when it cannot run
-        p_dlss_t2t f = {0};
-        f.c.src = ct; f.c.dst = ot; f.c.sr = (NVNcopyRegion){rp.sx, rp.sy, 0, rp.iw, rp.ih, 1}; f.c.dr = (NVNcopyRegion){rp.dx, rp.dy, 0, rp.ow, rp.oh, 1};
-        f.depth = o->tex[DLSS_DEPTH]; f.motion = o->tex[DLSS_MOTION]; memcpy(f.jitter, o->jitter, sizeof f.jitter); memcpy(f.mv, o->mv, sizeof f.mv); f.reset = o->reset;
-        vka_img *z = f.depth ? vka_tex_get(f.depth, g_cb) : NULL, *m = f.motion ? vka_tex_get(f.motion, g_cb) : NULL;
-        if (vka_rs_on()) { if (z && z->rsc && !vka_tex_rs_down(z, g_cb, RS_WHY_STANDIN)) z = NULL; if (m && m->rsc && !vka_tex_rs_down(m, g_cb, RS_WHY_STANDIN)) m = NULL; }   // DM_RES_SCALE: its depth and motion at 1x too, or left out
-        if (!o->base[DLSS_DEPTH][0] && !o->base[DLSS_DEPTH][1] && !o->base[DLSS_MOTION][0] && !o->base[DLSS_MOTION][1] && vka_dlss_fsr3(g_cb, s, sfmt, d, enc, z, m, &f)) { vka_img_written(d); g_stat_ops++; return; }
-        mode = 2;
-    }
-    if (mode >= 2 && vka_dlss_run(g_cb, o, mode, s, sl, sfmt, rp.sx, rp.sy, rp.iw, rp.ih, d, dl, enc, rp.dx, rp.dy, rp.ow, rp.oh)) { vka_img_written(d); g_stat_ops++; return; }
-    if (in_srgb != enc) {   // the bilinear scale through the decoding view, encoded for an sRGB output: a blit would carry one texture's encoding into the other
-        VkImageView v = (s->usage & VK_IMAGE_USAGE_SAMPLED_BIT) && s->samples == 1 && !s->f.kind ? vka_view(s, sfmt ? sfmt : s->f.view, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, sl, 1, 0, 1, NULL) : VK_NULL_HANDLE;
-        uint32_t tw = s->w >> sl ? s->w >> sl : 1, th = s->h >> sl ? s->h >> sl : 1;
-        if (vka_dlss_scale(g_cb, v, rp.sx, rp.sy, rp.iw, rp.ih, tw, th, d, dl, rp.dx, rp.dy, rp.ow, rp.oh, enc)) { vka_img_written(d); g_stat_ops++; return; }
-        VRED_ONCE("DLSS stand-in: input and output differ in sRGB (NVN formats %#x → %#x) and the encoding copy cannot run: a blit, whose picture is off in brightness", ct->d.format, ot->d.format);
-    }
-    if ((s->f.kind && s->f.kind < 3) || s->f.kind != d->f.kind || s->f.bw > 1 || s->samples > 1) {
-        VRED_ONCE("DLSS stand-in: formats %#x → %#x cannot be blitted (integer, compressed or multisampled): the output stays unwritten", ct->d.format, ot->d.format); return; }
-    VkImageBlit r = {{VK_IMAGE_ASPECT_COLOR_BIT, sl, 0, 1}, {{rp.sx, rp.sy, 0}, {rp.sx + rp.iw, rp.sy + rp.ih, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, dl, 0, 1}, {{rp.dx, rp.dy, 0}, {rp.dx + rp.ow, rp.dy + rp.oh, 1}}};
-    VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, s->f.vk, &fp);
-    VkFilter fl = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-    vk.vkCmdBlitImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r, fl);
-    vka_img_written(d); g_stat_ops++;
-    vka_barrier(g_cb);
-    n++;
-    if (n == 1 || (!(n & (n - 1)) && n <= 4096))
-        VLOG("DLSS stand-in (%s): %dx%d at %d,%d of %#x %ux%u → %dx%d at %d,%d of %#x %ux%u, reset %u, jitter %.3f %.3f (%llu evaluations)", fl == VK_FILTER_LINEAR ? "bilinear" : "nearest",
-             rp.iw, rp.ih, rp.sx, rp.sy, ct->d.format, s->w, s->h, rp.ow, rp.oh, rp.dx, rp.dy, ot->d.format, d->w, d->h, o->reset, o->jitter[0], o->jitter[1], (unsigned long long)n);
+// NVN2's DLSS (OP_DLSS) is crates/rt-vk-backend/src/exec/upscale.rs, over the upscalers of vka_dlss.c and vka_fsr3.c
+static int ups_fsr3(void *cb, const void *c, vka_img *s, int sfmt, vka_img *d, int enc, vka_img *z, vka_img *m, const PnRgRectPair *r) {   // its inputs as a copy record's rectangles
+    const p_dlss *o = c;
+    p_dlss_t2t f = {.c = {.src = o->tex[DLSS_COLOR], .dst = o->tex[DLSS_OUTPUT], .sr = {r->sx, r->sy, 0, r->iw, r->ih, 1}, .dr = {r->dx, r->dy, 0, r->ow, r->oh, 1}},
+                    .depth = o->tex[DLSS_DEPTH], .motion = o->tex[DLSS_MOTION], .jitter = {o->jitter[0], o->jitter[1]}, .mv = {o->mv[0], o->mv[1]}, .reset = o->reset};
+    return vka_dlss_fsr3(cb, s, sfmt, d, enc, z, m, &f);
 }
+static int ups_run(void *cb, const void *c, int mode, vka_img *s, uint32_t sl, int sfmt, vka_img *d, uint32_t dl, int enc, const PnRgRectPair *r) {
+    return vka_dlss_run(cb, c, mode, s, sl, sfmt, r->sx, r->sy, r->iw, r->ih, d, dl, enc, r->dx, r->dy, r->ow, r->oh);
+}
+static int ups_scale(void *cb, uint64_t v, uint32_t w, uint32_t h, vka_img *d, uint32_t dl, int enc, const PnRgRectPair *r) {
+    return vka_dlss_scale(cb, (VkImageView)(uintptr_t)v, r->sx, r->sy, r->iw, r->ih, w, h, d, dl, r->dx, r->dy, r->ow, r->oh, enc);
+}
+static const PnVkbUpscaleHost upscale_host = {.fsr3 = ups_fsr3, .run = ups_run, .scale = ups_scale};
 
 static int rc_known(uint64_t a, uint64_t *v) {   // a counter at a: 1 = known (*v), 0 = unknown (the condition draws; Render conditions, above)
     PnVkbRcEntry ent;
@@ -1237,7 +1186,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_COPY_B2T: if (g_cb) buf_tex(a, true); break;
         case OP_COPY_T2B: mdx_write(); if (g_cb) { vka_ub_trk_mark_all(); vka_rw_pre(g_cb); buf_tex(a, false); vka_rw_point(g_cb, 't', 0, 0, 0); } break;
         case OP_COPY_T2T: if (g_cb) cleared(pn_vkb_texture_copy(a, vka_rs_on() != 0, vka_rs_q)); break;
-        case OP_DLSS: if (!S.rc_skip && g_cb) dlss_eval(a); break;
+        case OP_DLSS: if (!S.rc_skip && g_cb) cleared(pn_vkb_upscale(a, vka_rs_on() != 0)); break;
         case OP_BARRIER: if (g_cb && !bar_kept) { int32_t bits; memcpy(&bits, a, 4); if (!vka_gbar_game(g_cb, (uint32_t)bits)) vka_barrier(g_cb); } break;   // (vka_gbar.c: between dispatches, a compute-to-compute barrier at the next one)
         case OP_DRAW: rcg_settle(); if (draw_skip()) vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition");   // draw_skip, rcg_*: DM_VK_RC_GPU
                       if (!draw_skip() && g_cb) { p_draw t; const p_draw *d = draw_rec(a, h.size, &t); g_stat_draws++; mdx_before_draw(p, d); memu_before_draw(p, d); uint64_t sk = oq_skipped();

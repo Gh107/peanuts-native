@@ -818,7 +818,7 @@ const _: () = assert!(core::mem::size_of::<PCopyStride>() == 16);
 const _: () = assert!(core::mem::offset_of!(PCopyStride, stride) == 0);
 const _: () = assert!(core::mem::offset_of!(PCopyStride, image) == 8);
 
-/// NVN2's DLSS evaluation: the parameters at the time of the call, each texture snapped after the record (hle_nvn.c "NVN2's DLSS"; vka_exec.c dlss_eval); tex[] and base[] are indexed by DLSS_*: their 6 is DLSS_TEXTURES (asserted)
+/// NVN2's DLSS evaluation: the parameters at the time of the call, each texture snapped after the record (hle_nvn.c "NVN2's DLSS"; rt-vk-backend exec/upscale.rs); tex[] and base[] are indexed by DLSS_*: their 6 is DLSS_TEXTURES (asserted)
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct PDlss {

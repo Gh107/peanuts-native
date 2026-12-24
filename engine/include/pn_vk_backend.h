@@ -420,7 +420,7 @@ extern uint32_t g_diag;
 
 /**
  * Why a scaled image is made 1x ([`PnVkbCopyHost::unscale`]): a buffer is copied into it, or it into a buffer; it is resolved
- * into an image that is not scaled; it is copied to or from one, and a blit cannot convert it.
+ * into an image that is not scaled; it is copied to or from one, and a blit cannot convert it; an upscaler reads or writes it.
  */
 #define PN_VKB_UNSCALE_INTO 0
 
@@ -429,6 +429,8 @@ extern uint32_t g_diag;
 #define PN_VKB_UNSCALE_RESOLVE 2
 
 #define PN_VKB_UNSCALE_KIND 3
+
+#define PN_VKB_UNSCALE_STANDIN 4
 
 /**
  * `DrawTexture` was recorded (or had nothing to draw).
@@ -2470,6 +2472,50 @@ typedef struct PnVkbSampledHost {
     void (*condition_begin)(void);
     void (*condition_end)(void);
 } PnVkbSampledHost;
+
+/**
+ * The upscalers of `vka_dlss.c` and `vka_fsr3.c`. Each writes the output's rectangle of `at` from the input's, outside a pass; 0 =
+ * not done. `format`: the view that reads the input as the game's texture does, 0 = the image's own. `encoded`: the output is
+ * sRGB. `record`: the evaluation (`p_dlss`).
+ */
+typedef struct PnVkbUpscaleHost {
+    /**
+     * FSR 3.1, with the images of the depth and the motion (null = there is none).
+     */
+    int (*fsr3)(void *cmd,
+                const void *record,
+                vka_img *from,
+                int32_t format,
+                vka_img *to,
+                int encoded,
+                vka_img *depth,
+                vka_img *motion,
+                const PnRgRectPair *at);
+    /**
+     * GSR2 or FSR 1, by `mode` (`DM_VK_DLSS`), from and into a level.
+     */
+    int (*run)(void *cmd,
+               const void *record,
+               int mode,
+               vka_img *from,
+               uint32_t from_level,
+               int32_t format,
+               vka_img *to,
+               uint32_t to_level,
+               int encoded,
+               const PnRgRectPair *at);
+    /**
+     * The bilinear scale through a decoding view of a level that is `width` x `height`, encoded for an sRGB output.
+     */
+    int (*scale)(void *cmd,
+                 uint64_t view,
+                 uint32_t width,
+                 uint32_t height,
+                 vka_img *to,
+                 uint32_t to_level,
+                 int encoded,
+                 const PnRgRectPair *at);
+} PnVkbUpscaleHost;
 
 /**
  * What LSFG 4 needs to know of the device beside what the textures know (`pn_vkb_tex_init`).
@@ -5547,6 +5593,24 @@ void pn_vkb_times_stall(void);
  * The GPU hangs: logs how much of the submission in `slot`, still being recorded, it was given and was seen to finish.
  */
 void pn_vkb_times_hang(uint32_t slot);
+
+/**
+ * Hands over the upscalers. The first call counts.
+ *
+ * # Safety
+ *
+ * `u` points to them, and they stay callable from the replay thread.
+ */
+void pn_vkb_upscale_host(const struct PnVkbUpscaleHost *u);
+
+/**
+ * An evaluation of NVN2's DLSS: what it did, as a clear says it. `scaled`: images may be scaled.
+ *
+ * # Safety
+ *
+ * `c` is the record; on the replay thread, with a command buffer and no pass open.
+ */
+uint32_t pn_vkb_upscale(const void *c, bool scaled);
 
 /**
  * Hands over the device and the path of the DLL before one of the LSFGs is loaded. Both are copied.

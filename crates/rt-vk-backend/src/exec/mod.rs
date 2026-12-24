@@ -5,7 +5,7 @@
 //! [`queries`] counts samples for the game's reports, [`times`] keeps the GPU times of the submissions and of the reports
 //! inside them, and [`completion`] is what the CPU does for a submission once the GPU has done it. [`clears`] clears the
 //! textures, in the pass over them where it can, and [`copies`] copies buffers, and between buffers and textures. [`blits`] copies between textures.
-//! [`sampled`] draws rectangles out of a texture: DrawTexture, and the depth copies a blit cannot make.
+//! [`sampled`] draws rectangles out of a texture: DrawTexture, and the depth copies a blit cannot make. [`upscale`] stands in for NVN2's DLSS.
 
 /// A command of the table, which has them all on a device that draws.
 macro_rules! call {
@@ -30,6 +30,7 @@ mod rect;
 mod reference;
 pub mod sampled;
 pub mod times;
+pub mod upscale;
 mod vk;
 
 use crate::diag::PnVkbEffect;

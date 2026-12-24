@@ -157,7 +157,7 @@ typedef struct { const tex_t *src; const tex_t *dst; view_t sv; view_t dv; uint8
 typedef struct { const tex_t *tex; view_t view; uint8_t has_view; uint8_t is_uint; NVNcopyRegion r; int32_t mask; union { float f[4]; uint32_t u[4]; } c; } p_clear_tex;
 // image: SetCopyImageStride (bytes per layer / depth slice) instead of SetCopyRowStride
 typedef struct { int64_t stride; int32_t image; } p_copy_stride;
-// NVN2's DLSS evaluation: the parameters at the time of the call, each texture snapped after the record (hle_nvn.c "NVN2's DLSS"; vka_exec.c dlss_eval); tex[] and base[] are indexed by DLSS_*: their 6 is DLSS_TEXTURES (asserted)
+// NVN2's DLSS evaluation: the parameters at the time of the call, each texture snapped after the record (hle_nvn.c "NVN2's DLSS"; rt-vk-backend exec/upscale.rs); tex[] and base[] are indexed by DLSS_*: their 6 is DLSS_TEXTURES (asserted)
 typedef struct { const tex_t *tex[6]; uint64_t net; int32_t iw; int32_t ih; int32_t ow; int32_t oh; int32_t base[6][2]; float mv[2]; float jitter[2]; float pre_exposure; uint32_t flags; uint32_t reset; } p_dlss;
 // buffer filled with a 32-bit value (ClearBuffer)
 typedef struct { uint64_t addr; uint64_t size; uint32_t value; uint32_t _pad; } p_clear_buf;

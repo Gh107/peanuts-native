@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Clears, copies and DrawTexture on a replay and a GPU of their own making; generate.py puts the code of vka_exec.c in, the one before the move to Rust or today's
+// Clears, copies, DrawTexture and DLSS on a replay and a GPU of their own making; generate.py puts the code of vka_exec.c in, the one before the move to Rust or today's
 #define _GNU_SOURCE
 #include <math.h>
 #include <pthread.h>
@@ -60,7 +60,7 @@ static int g_repeats;
 int vka_rt_red_repeat(void) { return g_repeats; }
 
 // What the next calls answer; set for each step
-static struct { int lose_at_prepare, lose_at_end, takes, scale, no_view, view_gone; int known, readable, no_scratch, no_bytes, plain, unscaled, gone, waits, decodes, mirrors, open, up, whole, no_set, no_source; } next;
+static struct { int lose_at_prepare, lose_at_end, takes, scale, no_view, view_gone; int known, readable, no_scratch, no_bytes, plain, unscaled, gone, waits, decodes, mirrors, open, up, whole, no_set, no_source, upscaler; } next;
 static int clearing;
 static void lose(int yes) { if (yes) g_cb = NULL; }
 void vka_rp_prep_clear(const p_set_rt *rt, int has) { EVENT(1, "prepare"); hash(rt == &S.rt); hash(has); lose(next.lose_at_prepare); }
@@ -185,6 +185,24 @@ VkImageView vka_tex_draw_target(vka_img *im, VkFormat f, uint32_t lv, uint32_t l
     return next.no_view && !--next.no_view ? VK_NULL_HANDLE : (VkImageView)(uintptr_t)(0x20000 + im->serial * 64 + layer);
 }
 static int64_t g_rcg_cur = -1;
+static void hash_texture(const tex_t *t) { hash(t ? t - textures : -1); }
+static void hash_image(const vka_img *im) { hash(im ? im->serial : 0); }
+static int upscaler_does(void) { return next.upscaler && !--next.upscaler; }   // the first that is asked, or a later one, or none
+int vka_dlss_fsr3(VkCommandBuffer cb, vka_img *s, VkFormat f, vka_img *d, int enc, vka_img *z, vka_img *m, const p_dlss_t2t *o) {
+    EVENT(80, "FSR 3"); hash((uintptr_t)cb); hash_image(s); hash(f); hash_image(d); hash(enc); hash_image(z); hash_image(m); hash_texture(o->c.src); hash_texture(o->c.dst); hash_texture(o->depth); hash_texture(o->motion);
+    hash_words(&o->c.sv, sizeof o->c.sv); hash_words(&o->c.dv, sizeof o->c.dv); hash(o->c.has_sv); hash(o->c.has_dv); hash_words(&o->c.sr, sizeof o->c.sr); hash_words(&o->c.dr, sizeof o->c.dr); hash(o->c.flags);
+    hash_words(o->jitter, 8); hash_words(o->mv, 8); hash(o->reset);
+    return upscaler_does();
+}
+static const p_dlss *evaluated;
+int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint32_t sl, VkFormat f, int sx, int sy, int iw, int ih, vka_img *d, uint32_t dl, int enc, int dx, int dy, int ow, int oh) {
+    EVENT(81, "upscale"); hash((uintptr_t)cb); hash(o == evaluated); hash(mode); hash_image(s); hash(sl); hash(f); hash(sx); hash(sy); hash(iw); hash(ih); hash_image(d); hash(dl); hash(enc); hash(dx); hash(dy); hash(ow); hash(oh);
+    return upscaler_does();
+}
+int vka_dlss_scale(VkCommandBuffer cb, VkImageView v, int sx, int sy, int iw, int ih, uint32_t w, uint32_t h, vka_img *d, uint32_t dl, int dx, int dy, int ow, int oh, int enc) {
+    EVENT(82, "encoding scale"); hash((uintptr_t)cb); hash((uintptr_t)v); hash(sx); hash(sy); hash(iw); hash(ih); hash(w); hash(h); hash_image(d); hash(dl); hash(dx); hash(dy); hash(ow); hash(oh); hash(enc);
+    return upscaler_does();
+}
 void vka_rcg_begin(void) { EVENT(78, "condition"); hash(1); hash(g_rcg_cur); }
 void vka_rcg_close(void) { EVENT(78, "condition"); hash(0); }
 #ifndef NEW   // the counter was Rust before the draws were
@@ -354,7 +372,7 @@ static void replay(int op, const void *a) {
 
 // ---------- the clears
 static int blocks;   // 0: clears, or DrawTexture; 1: copies; 2: copies where block compressed images hold decoded texels
-static int drawing;
+static int drawing, upscaling;
 static int many;   // depth formats, made up: more pipelines than are kept
 static int decoded_blocks(int nf) { return blocks == 2; }
 void replay_counter(void *device, void (*log)(const char *), void (*red)(const char *), int (*repeat)(void), void *proc_addr, void *begin, void *end);
@@ -370,7 +388,7 @@ static int few;   // of the colour formats: then the 16 pipelines last
 static const int block[] = {NVN_FORMAT_RGB_DXT1, NVN_FORMAT_RGBA_DXT1, NVN_FORMAT_RGBA_DXT1_SRGB, NVN_FORMAT_RGBA_DXT5, NVN_FORMAT_RGTC1_UNORM, NVN_FORMAT_BPTC_UNORM, NVN_FORMAT_BPTC_UNORM_SRGB};
 
 enum { NO_FORMAT = 0xc0 };   // Vulkan has none for it and those after it; the first question for each is logged
-static int a_format(int of_depth) { return drawing && !rnd(20) ? NO_FORMAT + rnd(64) : !of_depth && (blocks || drawing && !rnd(4)) && !rnd(3) ? ONE_OF(block) : of_depth ? ONE_OF(depth) : few ? colour[3 + rnd(few)] : ONE_OF(colour); }
+static int a_format(int of_depth) { return (drawing || upscaling) && !rnd(20) ? NO_FORMAT + rnd(64) : !of_depth && (blocks || (drawing || upscaling) && !rnd(4)) && !rnd(3) ? ONE_OF(block) : of_depth ? ONE_OF(depth) : few ? colour[3 + rnd(few)] : ONE_OF(colour); }
 static void make_images(void) {
     static uint64_t serial;
     for (int i = 0; i < IMAGES; i++) {
@@ -438,6 +456,29 @@ static void copy_between(void) {
     c.flags = (rnd(4) ? 0 : rnd(32)) | (rnd(5) ? 0 : DM_COPY_RESOLVE);
     if (c.flags & DM_COPY_RESOLVE && rnd(2)) images[i].samples = 1 << rnd(3), images[j].samples = 1;
     replay(OP_COPY_T2T, &c);
+}
+static int an_edge(uint32_t whole) { return rnd(2) ? whole : rnd(3) ? 0 : (int)rnd(400) - 20; }
+static void upscale_step(void) {   // an evaluation of DLSS
+    if (!rnd(60)) make_images();
+    int which[4], base[4][2]; tex_t *t[4];
+    for (int i = 0; i < 4; i++) {   // (DLSS_COLOR, DEPTH, MOTION, OUTPUT)
+        which[i] = an_image(i == DLSS_DEPTH ? rnd(9) != 0 : !rnd(20)); t[i] = rnd(i == DLSS_DEPTH || i == DLSS_MOTION ? 8 : 60) ? &textures[which[i]] : NULL;
+        for (int k = 0; k < 2; k++) base[i][k] = rnd(i == DLSS_DEPTH || i == DLSS_MOTION ? 12 : 3) ? 0 : (int)rnd(40) - 4;
+        if (rnd(6)) images[which[i]].samples = 1; if (!rnd(8)) images[which[i]].rsc = vka_rs_on();
+        if (!rnd(6)) textures[which[i]].d.format = a_format(which[i] % 3 == 2);   // (a view of the image's memory)
+        if (!rnd(6)) textures[which[i]].d.format = rnd(2) ? NVN_FORMAT_RGBA8 : NVN_FORMAT_RGBA8_SRGB, vka_fmt_of(rnd(2) ? NVN_FORMAT_RGBA8 : NVN_FORMAT_RGBA8_SRGB, &images[which[i]].f), images[which[i]].aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    }
+    if (!rnd(12)) t[DLSS_MOTION] = t[DLSS_COLOR]; if (!rnd(30)) t[DLSS_OUTPUT] = t[DLSS_COLOR];
+    vka_img *s = &images[which[DLSS_COLOR]], *d = &images[which[DLSS_OUTPUT]];
+    p_dlss o = {.iw = an_edge(s->w), .ih = an_edge(s->h), .ow = an_edge(d->w), .oh = an_edge(d->h), .mv = {a_value(), a_value()}, .jitter = {(float)rnd(1000) / 999 - 0.5f, (float)rnd(1000) / 999 - 0.5f},
+                .pre_exposure = (float)rnd(4000) / 999, .flags = rnd(4) ? 0x4a : rnd(128), .reset = !rnd(9)};
+    if (!rnd(20)) o.jitter[rnd(2)] = a_value(), o.pre_exposure = a_value();
+    for (int i = 0; i < 4; i++) o.tex[i] = t[i], o.base[i][0] = base[i][0], o.base[i][1] = base[i][1];
+    live.dlss_mode = rnd(12) ? 1 + (int)rnd(4) : (int)rnd(8) - 2; evaluated = &o;
+    g_cb = rnd(80) ? (VkCommandBuffer)(uintptr_t)(0x100 + rnd(3)) : NULL; S.rc_skip = !rnd(40);
+    next = (typeof(next)){.no_view = rnd(9) ? 0 : 1, .unscaled = rnd(9) != 0, .upscaler = (int)rnd(4)};
+    replay(OP_DLSS, &o);
+    hash(g_stat_ops); hash(vka_rs_st.skip); hash((uintptr_t)g_cb);
 }
 static void draw_step(void);
 static void copy_step(void) {
@@ -554,23 +595,24 @@ int main(int argc, char **argv) {
     live.pass_clears = run % 4 != 3; live.ds_clear_pass = (int)(run / 3 % 4) - 1; defaults.ds_clear_pass = run % 3;
     vka_rs_q = run % 2 ? PN_TEX_RS_ONE : (uint32_t[]){2, 3, 6, 8}[run / 2 % 4];
     g_refuses = (int[]){0, 9, 0, 3}[run / 4 % 4]; few = run % 3 * 2; g_repeats = run % 5 ? 1 : 40;
-    drawing = run >= 72 && run < 96; clearing = run < 24 || run == 99;
-    blocks = clearing || drawing ? 0 : 1 + run / 3 % 2;   // the later runs copy; in some the images of block formats are scaled, too
-    between = run >= 48 && run < 72; g_formats = between ? run : 0; many = run == 56 || run == 65;
+    drawing = run >= 72 && run < 96; clearing = run < 24 || run == 200;
+    upscaling = run >= 96 && run < 120;
+    blocks = clearing || drawing || upscaling ? 0 : 1 + run / 3 % 2;   // the later runs copy; in some the images of block formats are scaled, too
+    between = run >= 48 && run < 72; g_formats = between || upscaling ? run : 0; many = run == 56 || run == 65;
     formats(); exec_setup(); make_images(); make_memory(); state();
 #ifdef NEW
-    if (run == 99) return stencil_again();
+    if (run == 200) return stencil_again();
 #endif
     int steps = blocks ? 5000 : 20000;
     for (int i = 1; i <= steps; i++) {
         g_trace = from >= 0 && i > from && i <= from + 1000;
         if (g_trace) fprintf(stderr, "step %d\n", i);
-        if (blocks) copy_step(); else if (drawing) draw_step(); else step();
+        if (blocks) copy_step(); else if (drawing) draw_step(); else if (upscaling) upscale_step(); else step();
         if (i % (steps / 20) == 0) printf("%u %d %016llx\n", run, i, (unsigned long long)g_sum);
     }
 #ifdef NEW
     if (clearing && !g_again) return 1;
 #endif
-    if (getenv("EVENTS")) for (int i = 0; i < 80; i++) fprintf(stderr, "%d:%u ", i, g_events[i]);
+    if (getenv("EVENTS")) for (int i = 0; i < 96; i++) fprintf(stderr, "%d:%u ", i, g_events[i]);
     return 0;
 }

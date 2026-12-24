@@ -161,7 +161,7 @@ extern "C" fn compression_thresholds(
 /// What a DLSS network is built with. A Switch 2 game calls DLSS through NVN itself (Fire Emblem Fortune's Weave's
 /// `gfxa::TaskDLSS`: main+0x1913b48 makes the network, main+0xb70f00 evaluates it): a neural network on NVIDIA's GPU, with no
 /// counterpart here. The replay draws a stand-in from the same things: colour, depth, motion vectors at the input's size, the
-/// jitter and a history reset (`vka_exec.c` `dlss_eval`).
+/// jitter and a history reset (rt-vk-backend `exec/upscale.rs`).
 ///
 /// Packed in place: the game's builder is 0x108 bytes of its stack frame, a network 0x800. The network's texture IDs and storage
 /// are the driver's own needs, which the stand-in does not have, so they are taken and dropped.
@@ -262,7 +262,7 @@ unsafe extern "C" fn builder_get_optimal_settings(
 unsafe extern "C" fn network_initialize(network: &mut Dlss, b: &Dlss) -> u8 {
     *network = *b;
     log(format_args!(
-        "[nvn] DLSS network {}x{}, method {} (input 1/{}), preset {}, flags {}: the Vulkan stand-in draws it (vka_exec.c dlss_eval)",
+        "[nvn] DLSS network {}x{}, method {} (input 1/{}), preset {}, flags {}: the Vulkan stand-in draws it (rt-vk-backend exec/upscale.rs)",
         b.width,
         b.height,
         b.method,

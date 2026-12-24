@@ -185,7 +185,7 @@ impl Copying<'_> {
         unsafe { call!(f.copy_image(self.cmd(), from, LAYOUT_GENERAL, to, LAYOUT_GENERAL, 1, r)) }
     }
 
-    fn blit(&self, from: u64, to: u64, r: &ImageBlit, linear: bool) {
+    pub(super) fn blit(&self, from: u64, to: u64, r: &ImageBlit, linear: bool) {
         let f = &self.d.fns;
         // SAFETY: as above.
         unsafe {

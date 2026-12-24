@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""Makes sums.txt: check sums of what the C of vka_exec.c made of the clears, copies and DrawTexture calls of replay.c (every Vulkan call, every
+"""Makes sums.txt: check sums of what the C of vka_exec.c made of the clears, copies, DrawTexture calls and evaluations of DLSS of replay.c (every Vulkan call, every
 call into the rest of the replay and every log line, in order, and the counters). The same program is built around today's vka_exec.c and the Rust
-it calls (src/exec/clears.rs, rect.rs, copies.rs, blits.rs, sampled.rs) and has to make the same.
+it calls (src/exec/clears.rs, rect.rs, copies.rs, blits.rs, sampled.rs, upscale.rs) and has to make the same.
 
 The old C is cut out of vka_exec.c as it was in BASE, before this part moved to this crate, with BASE's headers; formats.c, which only
 sets up the library both programs link, has today's in both. Needs git with BASE in its history for
@@ -26,8 +26,8 @@ BASE = 'b300d34973'
 EXEC = 'engine/gfx/vk_android/vka_exec.c'
 INCLUDES = ('engine/gfx/vk_android', 'engine/include', 'engine/gfx/nvn', 'engine/gfx/nvn/include', 'engine/host')
 TODAY = ('engine/peanuts/profile', 'crates/desktop-host/include', 'third_party/vulkan-headers/include')
-CASES = tuple(f'case OP_{what}' for what in ('CLEAR_COLOR: if (!S.rc_skip', 'CLEAR_DS: if (!S.rc_skip', 'CLEAR_TEX: if (!S.rc_skip', 'CLEAR_BUF: mdx', 'COPY_B2B: mdx', 'UPDATE_UB: mdx', 'COPY_B2T: if (g_cb', 'COPY_T2B: mdx', 'COPY_T2T: if (g_cb'))
-RUNS = 96
+CASES = tuple(f'case OP_{what}' for what in ('CLEAR_COLOR: if (!S.rc_skip', 'CLEAR_DS: if (!S.rc_skip', 'CLEAR_TEX: if (!S.rc_skip', 'CLEAR_BUF: mdx', 'COPY_B2B: mdx', 'UPDATE_UB: mdx', 'COPY_B2T: if (g_cb', 'COPY_T2B: mdx', 'COPY_T2T: if (g_cb', 'DLSS: if (!S.rc_skip'))
+RUNS = 120
 
 
 def program(new: bool) -> str:
@@ -43,8 +43,8 @@ def program(new: bool) -> str:
         'SETUP': between('static const PnVkbClearHost clear_host;', 'int vka_oq_on(void)') if new else 'static void exec_setup(void) {}\n',
         'BUFFERS': '' if new else between('static void buf_copy(', '// ---------- Clears'),
         'CLEARS': between('uint32_t vka_fmt_chan_mask(', '// ---------- Copies'),
-        'COPIES': between('_Atomic uint64_t vka_swbcn_n[', 'enum { AUX_MAXPOOLS') + between('// Rectangles drawn out of a texture', "// NVN2's DLSS") if new else
-        between('static VkImageAspectFlags copy_aspect(', 'enum { AUX_MAXPOOLS') + between('static VkResult sample_rect_init(', "// NVN2's DLSS"),
+        'COPIES': between('_Atomic uint64_t vka_swbcn_n[', 'enum { AUX_MAXPOOLS') + between('// Rectangles drawn out of a texture', 'static int rc_known(') if new else
+        between('static VkImageAspectFlags copy_aspect(', 'enum { AUX_MAXPOOLS') + between('static VkResult sample_rect_init(', 'static int rc_known('),
         'CASES': ''.join(line for line in text.splitlines(True) if line.lstrip().startswith(CASES)),
     }
     out = ('#define NEW 1\n' if new else '') + (HERE / 'replay.c').read_text(encoding='utf-8')
@@ -72,7 +72,7 @@ def generate(lib: str, new: bool) -> str:
         subprocess.run([cc, *flags, *includes(ROOT), '-c', str(HERE / 'formats.c'), '-o', str(obj)], check=True)
         subprocess.run([cc, *flags, *includes(root), str(src), str(obj), lib, '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
         env = {**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0'}
-        runs = [*range(RUNS), *([99] if new else [])]
+        runs = [*range(RUNS), *([200] if new else [])]
         with ThreadPoolExecutor(os.cpu_count()) as pool:
             out = list(pool.map(lambda i: subprocess.run([str(exe), str(i)], stdout=subprocess.PIPE, env=env), runs))
         if failed := [i for i, r in zip(runs, out) if r.returncode]:

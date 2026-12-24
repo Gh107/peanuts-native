@@ -321,7 +321,7 @@ doc = "image: SetCopyImageStride (bytes per layer / depth slice) instead of SetC
 [[payload]]
 name = "p_dlss"
 fields = ["tex: tex[6]", "net: uint64_t", "iw: int32_t", "ih: int32_t", "ow: int32_t", "oh: int32_t", "base: int32_t[6][2]", "mv: float[2]", "jitter: float[2]", "pre_exposure: float", "flags: uint32_t", "reset: uint32_t"]
-doc = "NVN2's DLSS evaluation: the parameters at the time of the call, each texture snapped after the record (hle_nvn.c \"NVN2's DLSS\"; vka_exec.c dlss_eval); tex[] and base[] are indexed by DLSS_*: their 6 is DLSS_TEXTURES (asserted)"
+doc = "NVN2's DLSS evaluation: the parameters at the time of the call, each texture snapped after the record (hle_nvn.c \"NVN2's DLSS\"; rt-vk-backend exec/upscale.rs); tex[] and base[] are indexed by DLSS_*: their 6 is DLSS_TEXTURES (asserted)"
 
 [[payload]]
 name = "p_clear_buf"

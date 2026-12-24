@@ -147,7 +147,7 @@
       "platform_exception": "x86_64 desktop replay (testlab level 2): wait_change() without WFE, enc_cnt() and the counter frequency without the ARM64 counter"
     },
     "engine/gfx/vk_android/vka_exec.c": {
-      "ceiling": 1319,
+      "ceiling": 1268,
       "exception": "DM_VK_MSAA_DOWN: a resolve of a 2x texture made with one sample is a copy of the same region"
     },
     "engine/gfx/vk_android/vka_fd_alias.h": 46,

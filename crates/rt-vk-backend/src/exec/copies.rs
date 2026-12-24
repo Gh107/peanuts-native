@@ -40,11 +40,12 @@ pub const PN_VKB_COPY_INTO_PLAIN: c_int = 1;
 pub const PN_VKB_COPY_FROM: c_int = 2;
 
 /// Why a scaled image is made 1x ([`PnVkbCopyHost::unscale`]): a buffer is copied into it, or it into a buffer; it is resolved
-/// into an image that is not scaled; it is copied to or from one, and a blit cannot convert it.
+/// into an image that is not scaled; it is copied to or from one, and a blit cannot convert it; an upscaler reads or writes it.
 pub const PN_VKB_UNSCALE_INTO: u32 = 0;
 pub const PN_VKB_UNSCALE_FROM: u32 = 1;
 pub const PN_VKB_UNSCALE_RESOLVE: u32 = 2;
 pub const PN_VKB_UNSCALE_KIND: u32 = 3;
+pub const PN_VKB_UNSCALE_STANDIN: u32 = 4;
 
 /// What a copy needs of the replay beside [`PnVkbClearHost`].
 #[repr(C)]
@@ -1024,7 +1025,7 @@ pub unsafe extern "C" fn pn_vkb_copy_host(p: *const PnVkbCopyHost) {
     }
 }
 
-fn copying<T: Default>(t: Scale, f: impl FnOnce(&Copying<'_>) -> T) -> T {
+pub(super) fn copying<T: Default>(t: Scale, f: impl FnOnce(&Copying<'_>) -> T) -> T {
     let (Some(h), Some(c), Some(p), Some(d)) = (
         super::host(),
         super::clears::host(),
