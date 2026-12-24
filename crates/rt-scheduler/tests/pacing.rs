@@ -305,3 +305,26 @@ fn a_present_that_returns_while_the_next_start_is_worked_out_is_taken() {
         p.present(ticket, now + 3_000_000);
     }
 }
+
+/// The limiter's period is a whole number of measured refreshes, and that figure moves a little every few seconds.
+#[test]
+fn a_new_measurement_of_the_panel_does_not_take_the_early_handoff_away() {
+    let mut p = Pacer::default();
+    let (mut now, mut next, mut least) = (1000 * MS, 0, u64::MAX);
+    for ticket in 1..2000u64 {
+        let period = 33_430_000 + ticket / 128 * 7 % 40;
+        assert_eq!(p.acquire(now, period, 5 * MS, EARLY), 0);
+        p.input(now + MS);
+        let done = now + 10 * MS;
+        let wake = if next == 0 { done } else { next };
+        next = wake + period;
+        let lead = p.limit(done, next, period, wake, EARLY);
+        if ticket > 40 {
+            least = least.min(lead);
+        }
+        p.present(ticket, wake - lead);
+        p.copied(ticket, wake - lead + 5 * MS, wake - lead + 6 * MS);
+        now = wake;
+    }
+    assert!(least > 8 * MS, "{least}");
+}

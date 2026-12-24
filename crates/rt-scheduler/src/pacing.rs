@@ -319,8 +319,9 @@ impl Pacer {
             || !paced(period)
             || start == 0
             || input == 0
-            || prev.limit.period != period
-            || next != prev.limit.next + period
+            // (the period follows the panel's measured refresh, which moves by some ns every few seconds)
+            || !near(period, prev.limit.period)
+            || next.abs_diff(prev.limit.next + period) > period / 16
             || self.presented - self.returned > 1
         {
             return 0;
