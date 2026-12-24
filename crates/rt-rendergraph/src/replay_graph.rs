@@ -22,6 +22,14 @@ pub struct PnRgReplayGraph {
     refused: bool,
 }
 
+/// The rules that ask the graph something: without one of them (and the comparison) no submission
+/// is walked. The others are decided from the switch alone or only qualify these.
+const ASKS_GRAPH: u32 = PN_RG_RULE_L2_CLEAR
+    | PN_RG_RULE_L6_OVERWRITE
+    | PN_RG_RULE_B3_END_NARROW
+    | PN_RG_RULE_L7_DS_NONE
+    | PN_RG_RULE_L8_DEAD_STORE;
+
 /// What a submission's begin does with the graph.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Begin {
@@ -37,7 +45,7 @@ impl PnRgReplayGraph {
     /// missed submissions (what it knew of the queues is stale), for other rules, and when the
     /// comparison is switched.
     fn begin(&mut self, rules: u32, compare: bool) -> Begin {
-        let on = compare || rules != 0;
+        let on = compare || rules & ASKS_GRAPH != 0;
         let was_on = std::mem::replace(&mut self.on, on);
         let ran = std::mem::replace(&mut self.ran, true);
         if !on || self.refused {
@@ -54,8 +62,8 @@ impl PnRgReplayGraph {
     }
 }
 
-/// ABI 1.19: the graph for the submission the replay begins, in `r`: 1, or 0 for none (no rules and
-/// no comparison, or it was refused before), or -1 when it is refused now: this library is not of
+/// ABI 1.19: the graph for the submission the replay begins, in `r`: 1, or 0 for none (no rule
+/// that asks it and no comparison, or it was refused before), or -1 when it is refused now: this library is not of
 /// the version `abi_version`. `split_inside_pass`: the HAL's policy.
 ///
 /// # Safety
@@ -160,6 +168,26 @@ mod tests {
         assert_eq!(submission(r, RULES, false), late);
         // SAFETY: as above.
         unsafe { pn_rg_destroy(r.graph) };
+    }
+
+    #[test]
+    fn a_rule_that_asks_the_graph_nothing_walks_no_submission() {
+        let quiet = PN_RG_RULE_B1_UB_BARRIER | PN_RG_RULE_B2_UB_KEEP | PN_RG_RULE_RT_SERIAL_KEEP;
+        let part_of_b3 =
+            PN_RG_RULE_B3_EARLY | PN_RG_RULE_B3_BUFFERS | PN_RG_RULE_B3_TARGETS | quiet;
+        for rules in [0, quiet, part_of_b3, PN_RG_RULE_CLEAR_KEEP] {
+            assert_eq!(none().begin(rules, false), Begin::Off, "{rules:#x}");
+            assert_ne!(none().begin(rules, true), Begin::Off, "{rules:#x}");
+        }
+        for rule in [
+            PN_RG_RULE_L2_CLEAR,
+            PN_RG_RULE_L6_OVERWRITE,
+            PN_RG_RULE_B3_END_NARROW,
+            PN_RG_RULE_L7_DS_NONE,
+            PN_RG_RULE_L8_DEAD_STORE,
+        ] {
+            assert_ne!(none().begin(rule | quiet, false), Begin::Off, "{rule:#x}");
+        }
     }
 
     #[test]

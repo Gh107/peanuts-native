@@ -2013,8 +2013,8 @@ uint64_t pn_rg_retire_at(uint64_t current, uint64_t last);
 int32_t pn_rg_mesh_look_ahead(int32_t enabled, int32_t recorded, int32_t always);
 
 /**
- * ABI 1.19: the graph for the submission the replay begins, in `r`: 1, or 0 for none (no rules and
- * no comparison, or it was refused before), or -1 when it is refused now: this library is not of
+ * ABI 1.19: the graph for the submission the replay begins, in `r`: 1, or 0 for none (no rule
+ * that asks it and no comparison, or it was refused before), or -1 when it is refused now: this library is not of
  * the version `abi_version`. `split_inside_pass`: the HAL's policy.
  *
  * # Safety
