@@ -2014,7 +2014,7 @@ void vka_kgsl_after(int has_hint) {
     }
     char b[96]; size_t o = 0; b[0] = 0; for (int k = 0; k < g_kg_n && o < sizeof b; k++) o += (size_t)snprintf(b + o, sizeof b - o, "%s%u", k ? "," : "", g_kg[k].id);
     if (g_kg_n) VLOG("GPU clock floor through KGSL: the queue's kernel context%s %s (%d descriptor%s on /dev/kgsl-3d0; %s), DM_VK_GPU_FLOOR (DM_VK_GPU_FLOOR_VIA)",
-                     g_kg_n > 1 ? "s" : "", b, g_kg_nfd, g_kg_nfd == 1 ? "" : "s", g_kg_host ? "host DCVS: highest clock only" : "GMU DCVS: floor in % of the highest clock");
+                     g_kg_n > 1 ? "s" : "", b, g_kg_nfd, g_kg_nfd == 1 ? "" : "s", g_kg_host ? "host DCVS: highest clock only, in force with PN_GPU_FLOOR_BEAT=1" : "GMU DCVS: floor in % of the highest clock");
     else VLOG("GPU clock floor through KGSL: %s", g_kg_nfd ? "no kernel context of the device's own (the ADPF floor)" : "no /dev/kgsl-3d0 descriptor (not an Adreno with KGSL; the ADPF floor)");
 }
 int vka_floor_kgsl(void) { return !V.perf_hint && g_kg_n > 0; }
@@ -2067,7 +2067,7 @@ static int floor_mode(void) {
 }
 static int floor_top(void) {
     int s = DEV_LIVE(gpu_floor_pct, 100);
-    return pn_hal_floor_top(s);   // (0..100, capped by the adaptive HAL's thermal advice: Warm 75, Hot 40, Critical 0)
+    return pn_hal_floor_top(s, g_kg_host);   // (0..100, capped by the adaptive HAL's thermal advice: Warm 75, Hot 40, Critical 0; 100 or 0 with host DCVS)
 }
 // The floor without VK_QCOM_queue_perf_hint and without the KGSL constraint above (a driver that is not on KGSL, or DM_VK_GPU_FLOOR_VIA=adpf): the ADPF session (vka_perf.c) reports each frame's span (recording start to the GPU end of
 // its last submission) with its GPU time against the shortest period, so the system raises the clocks the frame's work runs on when the frame takes longer than the period

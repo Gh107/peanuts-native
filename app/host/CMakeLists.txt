@@ -81,8 +81,8 @@ function(pn_rt_link tgt)
     target_compile_definitions(${tgt} PRIVATE PN_HAS_RT_${rt}=1)
   endforeach()
   target_link_libraries(${tgt} PRIVATE "${PN_RT_HOST_LIB}")
-  # The VM looks this up by name, so no C reference pulls it from the archive.
-  target_link_options(${tgt} PRIVATE -Wl,-u,Java_dev_peanuts_Bridge_frameTimes)
+  # The VM looks these up by name, so no C reference pulls them from the archive.
+  target_link_options(${tgt} PRIVATE -Wl,-u,Java_dev_peanuts_Bridge_frameTimes -Wl,-u,Java_dev_peanuts_Bridge_power)
 endfunction()
 if(NOT EXISTS "${NX_COOP_VENDOR_DIR}/coop.h" AND EXISTS "${ROOT}/engine/peanuts/coop/coop.h")   # PEANUTS: a build tree configured with an earlier default
   set(NX_COOP_VENDOR_DIR "${ROOT}/engine/peanuts/coop" CACHE PATH "The portable co-op module's sources (coop.h and its .c files)" FORCE)   # PEANUTS

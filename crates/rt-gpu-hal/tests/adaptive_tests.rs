@@ -5,7 +5,8 @@
 use std::ffi::{CStr, CString, c_char};
 use rt_gpu_hal::{
     PnHalAdpfPolicy, PnHalThreadSample, pn_hal_adpf_format_fail, pn_hal_adpf_session_policy,
-    pn_hal_pace_cpu, pn_hal_pace_gpu, pn_hal_thermal_scale, pn_hal_top3_busiest, top3_busiest,
+    pn_hal_pace_cpu, pn_hal_pace_gpu, pn_hal_thermal_scale, pn_hal_top3_busiest, set_power_watts,
+    top3_busiest,
 };
 
 #[test]
@@ -281,4 +282,14 @@ fn pace_cpu_and_gpu_are_null_and_cap_safe() {
     }
     assert!(cpu.contains(&0));
     assert!(gpu.contains(&0));
+    // the pace line ends with the battery's power, and not while it charges (NaN)
+    let end = |watts: f32| {
+        let mut b = [0u8; 48];
+        set_power_watts(watts);
+        // SAFETY: `b` is writable for its length.
+        unsafe { pn_hal_pace_gpu(b.as_mut_ptr().cast::<c_char>(), b.len()) };
+        CStr::from_bytes_until_nul(&b).unwrap().to_str().unwrap().to_string()
+    };
+    assert!(end(5.28).ends_with("; power 5.3 W"));
+    assert!([f32::NAN, 0.0, -1.0].iter().all(|&w| !end(w).contains("power")));
 }

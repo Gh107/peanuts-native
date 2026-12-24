@@ -703,6 +703,37 @@ mod tests {
         assert_eq!(PnGpuFloorBackend::None.state_label_cstr(), b"off\0");
     }
 
+    /// Persona 5 Royal on an Adreno 825 with Turnip, 60 fps on a 120 Hz panel (24 December), a window of its log a
+    /// row: frames, fps, GPU busy p90, span p90. The floor aims at 16.7 ms and not at the 2 or 3 refreshes a frame is
+    /// shown for, so it is at the top in every late window
+    #[test]
+    fn a_late_game_on_a_120_hz_panel_gets_the_whole_floor() {
+        const LOG: [(u64, f64, f64, f64); 9] = [
+            (301, 60.0, 13.2, 18.7),
+            (296, 59.1, 12.4, 17.9),
+            (197, 39.3, 26.4, 52.6),
+            (257, 51.3, 24.6, 46.7),
+            (259, 51.8, 24.6, 47.2),
+            (233, 46.5, 25.4, 49.0),
+            (196, 39.2, 25.5, 50.2),
+            (277, 55.2, 17.1, 31.9),
+            (244, 48.5, 25.3, 48.5),
+        ];
+        let (cfg, mut f) = (host_cfg(1000.0 / 60.0), 0);
+        let mut ctl = PnGpuFloorController::new();
+        for (frames, fps, gpu, span) in LOG {
+            let mut top = 0;
+            for _ in 0..frames {
+                f += 1;
+                let sample = PnGpuFloorSample::new(f, Some(span), Some(gpu), Some(1000.0 / fps));
+                top += u64::from(ctl.step(cfg, sample).cur_pct == 100);
+            }
+            if fps < 58.0 {
+                assert_eq!(top, frames, "{fps} fps");
+            }
+        }
+    }
+
     #[test]
     fn p90_ms_requires_20_samples_and_picks_90th_percentile() {
         let mut short = [10_000_000u64; 19];

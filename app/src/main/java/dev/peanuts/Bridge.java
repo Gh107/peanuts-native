@@ -24,6 +24,8 @@ public final class Bridge {
     public static native void panel(int w, int h);
     /** The device's battery for a companion that shows it (engine/peanuts/peanuts_services.c) */
     public static native void battery(int percent, boolean charging);
+    /** The battery's power in watts for the run log's pace line, NaN while it charges (crates/rt-gpu-hal/src/adaptive.rs) */
+    public static native void power(float watts);
     /** 0 still deciding, 1 a companion package loaded, 2 none for this title, 3 found but refused (logcat "peanuts" says why). */
     public static native int rtState();
     /** One pending haptic pulse, packed (see peanuts_jni.c): kind(4 bits) &lt;&lt; 25 | respect_system &lt;&lt; 24 | amplitude(1..255) &lt;&lt; 16 | ms(1..65535); 0 = none to play. */

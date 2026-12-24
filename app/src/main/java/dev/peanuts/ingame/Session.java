@@ -145,6 +145,7 @@ public final class Session {
         long charge = bm == null ? -1 : bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
         if (!Float.isNaN(amps)) ampsAvg = Float.isNaN(ampsAvg) ? amps : ampsAvg + (amps - ampsAvg) * 0.3f;
         nowWatts = GameStats.watts(ampsAvg, mv);
+        try { dev.peanuts.Bridge.power(charging ? Float.NaN : nowWatts); } catch (UnsatisfiedLinkError e) { /* no host yet: the next look tells it */ }
         minutesLeft = charging ? -1 : GameStats.minutesLeftAt(charge, ampsAvg);
         double wh = charge > 0 && mv > 0 ? charge / 1_000_000.0 * mv / 1000.0 : Double.NaN;
         whLeft = wh > 0.1 && wh < 500 ? wh : Double.NaN;   // a charge counter in other units than µAh gives nothing rather than a wrong goal

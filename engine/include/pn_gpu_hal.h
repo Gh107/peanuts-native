@@ -931,13 +931,14 @@ uintptr_t pn_hal_top3_busiest(const struct PnHalThreadSample *base,
 void pn_hal_pace_cpu(char *out, uintptr_t cap);
 
 /**
- * Formats `"now/cap"` MHz of the GPU from KGSL or devfreq sysfs nodes into `out`.
- * Writes `"not readable"` when neither is available.
+ * Formats the end of the pace line into `out`: `"now/cap"` MHz of the GPU from KGSL or devfreq sysfs nodes
+ * (`"not readable"` when neither is available), then `"; power 5.3 W"` when it is known.
  *
  * # Safety
  * `out` must be null or writable for `cap` bytes.
  */
-void pn_hal_pace_gpu(char *out, uintptr_t cap);
+void pn_hal_pace_gpu(char *out,
+                     uintptr_t cap);
 
 /**
  * Notes a draw: its pass serial and its pixel shader's key. Nothing while the guard is closed.
@@ -1351,9 +1352,12 @@ uint32_t pn_hal_live_staging_burst_pct(void);
 
 /**
  * The GPU clock floor to use, in % of the highest clock: `floor` (`DM_VK_GPU_FLOOR`) clamped to 0..100 and capped by
- * the last tick's thermal advice (Warm 75, Hot 40, Critical 0; 100 before the first tick).
+ * the last tick's thermal advice (Warm 75, Hot 40, Critical 0; 100 before the first tick). A kernel that takes the
+ * highest clock only (`highest_only`, host DCVS) gets that for every floor above 0, so the answer is 100 there: with
+ * 75 and 40 the log named a floor that nothing had asked for.
  */
-int32_t pn_hal_floor_top(int32_t floor);
+int32_t pn_hal_floor_top(int32_t floor,
+                         bool highest_only);
 
 /**
  * Computes the live ADPF span percentage, target duration (ns), and report suppression flag

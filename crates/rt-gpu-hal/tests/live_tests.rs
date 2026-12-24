@@ -222,9 +222,9 @@ fn a_tick_keeps_the_advice_for_its_readers() {
     );
     assert_eq!(
         (
-            pn_hal_floor_top(120),
-            pn_hal_floor_top(-5),
-            pn_hal_floor_top(70)
+            pn_hal_floor_top(120, false),
+            pn_hal_floor_top(-5, false),
+            pn_hal_floor_top(70, false)
         ),
         (100, 0, 70)
     );
@@ -242,19 +242,25 @@ fn a_tick_keeps_the_advice_for_its_readers() {
     assert_eq!(pn_hal_live_staging_burst_pct(), adv.staging_burst_pct);
     assert_eq!(pn_hal_live_cache_trim(), adv.cache_trim_level);
     assert_eq!(
-        (pn_hal_floor_top(100), pn_hal_floor_top(30)),
+        (pn_hal_floor_top(100, false), pn_hal_floor_top(30, false)),
         (40, 30),
         "the floor capped at 40 %"
+    );
+    assert_eq!(
+        [100, 30, 0].map(|f| pn_hal_floor_top(f, true)),
+        [100, 100, 0],
+        "a kernel that takes the highest clock only"
     );
     // emergency: Critical, no floor, frame generation paused
     // SAFETY: a null `out` is allowed.
     assert!(unsafe { pn_hal_live_step(5, 6000, 12000, 333, 333, 80, std::ptr::null_mut()) });
     assert_eq!(
-        (pn_hal_floor_top(100), pn_hal_live_staging_burst_pct()),
+        (pn_hal_floor_top(100, false), pn_hal_live_staging_burst_pct()),
         (0, 25)
     );
+    assert_eq!(pn_hal_floor_top(100, true), 0, "too hot for any floor");
     pn_hal_live_reset();
-    assert_eq!(pn_hal_floor_top(100), 100, "a new start: no cap");
+    assert_eq!(pn_hal_floor_top(100, false), 100, "a new start: no cap");
 }
 
 #[test]
@@ -593,7 +599,7 @@ fn adpf_plan_scales_mali_inversely_and_keeps_adreno_unchanged() {
     pn_hal_os_trim(0);
     pn_hal_live_reset();
     assert_eq!(
-        pn_hal_adpf_plan(p60, p60, pn_hal_floor_top(100), true, -1, true),
+        pn_hal_adpf_plan(p60, p60, pn_hal_floor_top(100, false), true, -1, true),
         PnAdpfPlan {
             span_pct: 100,
             target_ns: 16_666_667,
@@ -603,7 +609,7 @@ fn adpf_plan_scales_mali_inversely_and_keeps_adreno_unchanged() {
     // Warm (status 1 -> cap 75%)
     assert!(unsafe { pn_hal_live_step(1, 6000, 12000, 333, 333, 80, std::ptr::null_mut()) });
     assert_eq!(
-        pn_hal_adpf_plan(p60, p60, pn_hal_floor_top(100), true, -1, true),
+        pn_hal_adpf_plan(p60, p60, pn_hal_floor_top(100, false), true, -1, true),
         PnAdpfPlan {
             span_pct: 100,
             target_ns: 22_222_222,
@@ -613,7 +619,7 @@ fn adpf_plan_scales_mali_inversely_and_keeps_adreno_unchanged() {
     // Hot (status 3 -> cap 40%)
     assert!(unsafe { pn_hal_live_step(3, 6000, 12000, 333, 333, 80, std::ptr::null_mut()) });
     assert_eq!(
-        pn_hal_adpf_plan(p60, p60, pn_hal_floor_top(100), true, -1, true),
+        pn_hal_adpf_plan(p60, p60, pn_hal_floor_top(100, false), true, -1, true),
         PnAdpfPlan {
             span_pct: 100,
             target_ns: 41_666_667,
@@ -623,7 +629,7 @@ fn adpf_plan_scales_mali_inversely_and_keeps_adreno_unchanged() {
     // Critical (status 5 -> cap 0%)
     assert!(unsafe { pn_hal_live_step(5, 6000, 12000, 333, 333, 80, std::ptr::null_mut()) });
     assert_eq!(
-        pn_hal_adpf_plan(p60, p60, pn_hal_floor_top(100), true, -1, true),
+        pn_hal_adpf_plan(p60, p60, pn_hal_floor_top(100, false), true, -1, true),
         PnAdpfPlan {
             span_pct: 0,
             target_ns: 50_000_001,
@@ -632,7 +638,7 @@ fn adpf_plan_scales_mali_inversely_and_keeps_adreno_unchanged() {
     );
     // Adreno unaffected even during Critical.
     assert_eq!(
-        pn_hal_adpf_plan(p60, p30, pn_hal_floor_top(100), false, -1, true),
+        pn_hal_adpf_plan(p60, p30, pn_hal_floor_top(100, false), false, -1, true),
         PnAdpfPlan {
             span_pct: 0,
             target_ns: p30,

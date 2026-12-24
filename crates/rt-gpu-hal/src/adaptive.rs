@@ -5,6 +5,7 @@
 use std::ffi::{CStr, c_char};
 use std::fmt::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicI32, Ordering};
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -775,8 +776,29 @@ pub unsafe extern "C" fn pn_hal_pace_cpu(out: *mut c_char, cap: usize) {
     }
 }
 
-/// Formats `"now/cap"` MHz of the GPU from KGSL or devfreq sysfs nodes into `out`.
-/// Writes `"not readable"` when neither is available.
+/// The battery's power in mW as the session report averages it (`dev.peanuts.ingame.Session`), 0: not known.
+static POWER_MW: AtomicI32 = AtomicI32::new(0);
+
+/// Keeps the power for the pace line; not known while the battery charges (NaN).
+pub fn set_power_watts(watts: f32) {
+    let mw = if watts > 0.0 { (watts * 1000.0) as i32 } else { 0 };
+    POWER_MW.store(mw, Ordering::Relaxed);
+}
+
+/// # Safety
+/// The VM calls it; the environment and the class are not used.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_dev_peanuts_Bridge_power(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+    watts: f32,
+) {
+    set_power_watts(watts);
+}
+
+/// Formats the end of the pace line into `out`: `"now/cap"` MHz of the GPU from KGSL or devfreq sysfs nodes
+/// (`"not readable"` when neither is available), then `"; power 5.3 W"` when it is known.
 ///
 /// # Safety
 /// `out` must be null or writable for `cap` bytes.
@@ -805,6 +827,10 @@ pub unsafe extern "C" fn pn_hal_pace_gpu(out: *mut c_char, cap: usize) {
                 msg = format!("{}/{}", cur / 1_000_000, max / 1_000_000);
                 break;
             }
+        }
+        let mw = POWER_MW.load(Ordering::Relaxed);
+        if mw > 0 {
+            let _ = write!(msg, "; power {:.1} W", f64::from(mw) / 1000.0);
         }
         unsafe { copy_cstr_truncated(&msg, out, cap) };
     }));

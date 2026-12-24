@@ -584,12 +584,13 @@ pub extern "C" fn pn_hal_live_staging_burst_pct() -> u32 {
 }
 
 /// The GPU clock floor to use, in % of the highest clock: `floor` (`DM_VK_GPU_FLOOR`) clamped to 0..100 and capped by
-/// the last tick's thermal advice (Warm 75, Hot 40, Critical 0; 100 before the first tick).
+/// the last tick's thermal advice (Warm 75, Hot 40, Critical 0; 100 before the first tick). A kernel that takes the
+/// highest clock only (`highest_only`, host DCVS) gets that for every floor above 0, so the answer is 100 there: with
+/// 75 and 40 the log named a floor that nothing had asked for.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_floor_top(floor: i32) -> i32 {
-    floor
-        .clamp(0, 100)
-        .min(FLOOR_CAP.load(Ordering::Relaxed) as i32)
+pub extern "C" fn pn_hal_floor_top(floor: i32, highest_only: bool) -> i32 {
+    let top = floor.clamp(0, 100).min(FLOOR_CAP.load(Ordering::Relaxed) as i32);
+    if highest_only && top > 0 { 100 } else { top }
 }
 
 /// Computes the live ADPF span percentage, target duration (ns), and report suppression flag
