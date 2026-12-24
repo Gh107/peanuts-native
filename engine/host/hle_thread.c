@@ -1644,7 +1644,7 @@ static int svc_thread_impl(int num, uint64_t *regs) {
             t->paused = (st & 1) || t->ctx_ok || (t->native_wait > 0 && t->nat_ctx_ok);   // a native wait with an exact (big-stack) context counts as paused
             uint64_t t0 = now_ns(); int warned = 0;
             t->pins++;
-            while (!t->paused && !t->exited) {
+            while (!t->paused && !t->exited && t->pause_req) {   // (another thread may resume it meanwhile)
                 pthread_kill(t->pt, SIGUSR2);   // holding G: a thread not yet exited under G is still there to signal (as dm_guest_stop_all)
                 struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_nsec += 100000; if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
                 pthread_cond_timedwait(&t->pcv, &G, &dl);

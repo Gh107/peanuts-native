@@ -111,9 +111,10 @@ HLE_FORCE("_ZN2nn4time43GetAdjustableUserSystemClockCurrentTimespecEP8timespec",
 // The C library's monotonic clock (SDK 22): musl's clock_gettime dispatches CLOCK_MONOTONIC to the steady clock through an ifunc over this symbol, whose SDK implementation asks the time service's
 // shared memory, which the host never maps. Unbound, the call fails and std::chrono::steady_clock::now() throws std::system_error: Well Dweller reached that at its first frame timer read (sdk+0x5f2e58
 // → std::terminate). The host's monotonic clock answers, as clock_gettime's steadiness wants (not the steady time points' real-time clock, which moves when the phone's
-// clock is set; frame timers measure with this one, issue #329)
+// clock is set; frame timers measure with this one, issue #329). It stands while the game is paused, as the system ticks do: a timer never sees the pause
 static int h_time_mono_timespec(int64_t *ts) {
-    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); ts[0] = t.tv_sec; ts[1] = t.tv_nsec; return 0;
+    guest_clock_read_wait();
+    uint64_t t = guest_ns(); ts[0] = (int64_t)(t / 1000000000); ts[1] = (int64_t)(t % 1000000000); return 0;
 }
 HLE_FORCE("_ZN2nn4time37GetStandardSteadyClockCurrentTimespecEP8timespec", "C library monotonic clock from the steady clock → host monotonic time", int, h_time_MonoTimespec, int64_t *ts) { return h_time_mono_timespec(ts); }
 // User clock context (0x20 bytes: s64 offset + the steady time point it was made at; user time = offset + a steady time point of the same source ID, the snapshot below fills its +0x00 the same way).
@@ -145,7 +146,8 @@ HLE_FORCE("_ZN2nn4time23StandardUserSystemClock9to_time_tERKNSt3__16chrono10time
           "the SDK implementation pairs with now(), taken over with it", int64_t, h_time_to_time_t, const int64_t *tp) { return *tp; }
 HLE_FORCE("_ZN2nn4time14ToCalendarTimeEPNS0_12CalendarTimeEPNS0_22CalendarAdditionalInfoERKNS0_9PosixTimeE",
           "time zone rules of the time service; uses the host localtime_r instead", Result, h_time_ToCalendarTime, CalendarTime *ct, CalendarAdditionalInfo *ai, const int64_t *pt) {
-    time_t t = *pt; struct tm tm; localtime_r(&t, &tm);
+    time_t t = *pt; struct tm tm;
+    if (!localtime_r(&t, &tm)) return RES_FAIL;   // a year no calendar holds
     static int once; if (!once++) LOG("ToCalendarTime: first conversion %lld → %04d-%02d-%02d %02d:%02d (time zone %s, offset %ld s)", (long long)t, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_zone ? tm.tm_zone : "?", (long)tm.tm_gmtoff);
     if (ct) *ct = (CalendarTime){(int16_t)(tm.tm_year + 1900), (int8_t)(tm.tm_mon + 1), (int8_t)tm.tm_mday, (int8_t)tm.tm_hour, (int8_t)tm.tm_min, (int8_t)tm.tm_sec, 0};
     if (ai) { memset(ai, 0, sizeof *ai); ai->wday = tm.tm_wday; ai->yday = tm.tm_yday; strlcpy(ai->tzname, tm.tm_zone ? tm.tm_zone : "UTC", sizeof ai->tzname);
@@ -196,7 +198,6 @@ static void time_note(const char *what, const uint8_t *a, const uint8_t *b, int 
     for (int i = 0; i < 16; i++) { snprintf(ha + 2 * i, 3, "%02x", a[tp + 8 + i]); snprintf(hb + 2 * i, 3, "%02x", b[tp + 8 + i]); }
     LOG("time: %s (steady time points %lld of source %s, %lld of source %s)", what, (long long)snap64(a, tp), ha, (long long)snap64(b, tp), hb);
 }
-
 HLE_FORCE("_ZN2nn4time20CalculateSpanBetweenEPNS_8TimeSpanERKNS0_13ClockSnapshotES5_", "span between two snapshots (time service): their steady time points, else their network times",
           unsigned, h_time_SpanBetween, int64_t *out, const uint8_t *a, const uint8_t *b) {
     int64_t s;
@@ -250,4 +251,3 @@ HLE_FORCE_BIG("_ZN2nn4time39ClaimPeriodicBenefitWithUserSystemClockEPNS0_27Perio
     static int once; if (!once++) LOG("time: ClaimPeriodicBenefitWithUserSystemClock: nothing claimable on the host (no time service session); the game's periodic reward does not trigger");
     return 1;
 }
-

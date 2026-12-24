@@ -9,7 +9,6 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
-
 // ---------- oe ----------
 HLE_FORCE("_ZN2nn2oe15SetCpuBoostModeENS0_12CpuBoostModeE", "CPU boost mode; the host does not scale clocks", void, h_oe_CpuBoost, int m) { (void)m; }
 // DisplayVersion = char[16] (the application's display version): the value from that version's control data (NACP), chosen by main's build ID (the game profile's build rows); unknown builds get 1.0.0
@@ -216,22 +215,23 @@ HLE_FORCE("_ZN2nn6fontll18ScalableFontEngine8LoadFontEPcPKvjj", "shared font BFT
 //   and nro0+0xaef8a8 crashed on a null pointer (nxnative b6dbb851). An engine gets at least FONT_WORK_MIN of host memory then; the game's buffer stays unused, and
 //   GetPointerToWorkBuffer still gives it back, which is what the game frees. Android's stand-in (Roboto) is much smaller; whether it alone fits 50 KB was not checked
 #define FONT_WORK_MIN 0x80000   // what the same game's first engine gets, in which that font loads
-#define FONT_ENGINES 16
+#define FONT_ENGINES 64
 static struct { void *self, *game, *host; } font_work[FONT_ENGINES];
 HLE_FORCE("_ZN2nn6fontll18ScalableFontEngine10InitializeEPvj", "a work buffer the stand-in font fits in; the engine itself stays in the SDK", void, h_font_Initialize, void *self, void *buf, unsigned size) {
     static void (*init)(void *, void *, unsigned);
     if (!init && !(init = guest_sym("_ZN2nn6fontll18ScalableFontEngine10InitializeEPvj"))) die("ScalableFontEngine::Initialize not found in the guest");
+    pthread_mutex_lock(&font_mu);
+    int i = 0;
+    while (i < FONT_ENGINES && font_work[i].self && font_work[i].self != self) i++;
+    if (i < FONT_ENGINES) font_work[i].game = NULL;   // an engine made anew where an earlier one was: that one's buffer is freed already
     if (size < FONT_WORK_MIN) {
-        pthread_mutex_lock(&font_mu);
-        int i = 0;
-        while (i < FONT_ENGINES && font_work[i].self && font_work[i].self != self) i++;
         if (i < FONT_ENGINES) {
             if (!font_work[i].host && !(font_work[i].host = malloc(FONT_WORK_MIN))) die("font engine work memory");
             font_work[i].self = self; font_work[i].game = buf;
             buf = font_work[i].host; size = FONT_WORK_MIN;
         } else LOG("[RED] more than %d font engines with a small work buffer: this one keeps the game's", FONT_ENGINES);
-        pthread_mutex_unlock(&font_mu);
     }
+    pthread_mutex_unlock(&font_mu);
     void *fe = dm_fontll_enter ? dm_fontll_enter(self, "Initialize") : NULL;   // one thread at a time in an engine (hle_fontll.c)
     init(self, buf, size);
     if (fe) dm_fontll_leave(fe);

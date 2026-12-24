@@ -12,7 +12,6 @@
 #include <time.h>
 #include <stdatomic.h>
 #include <sys/uio.h>
-
 // Reserve one whole block of guest address space (no memory), partitioned the Horizon way (address values are the real addresses returned by the host's mmap).
 // Size 5 GB: the game needs the first 1 GB (alias region, stacks) + one whole heap block (application memory pool of 3285 MiB, see APP_POOL below),
 // about 4.2 GB in total; on iOS without the "extended virtual addressing" entitlement a single reservation can be at most 6 GB
@@ -46,7 +45,6 @@ static uint64_t *g_alias_exposed;   // one bit per host page ever opened; protec
 static uint8_t *g_stack; static size_t g_stack_cap;
 // The address lies in the guest address block (every guest thread stack is here: the game's own heap or the stack region); the big-stack entry (hle_bigstack.c) uses it to decide whether to switch stacks
 int dm_guest_as_contains(uintptr_t a) { uintptr_t b = (uintptr_t)g_as; return g_as && a >= b && a - b < g_reserve; }
-
 // Guest RAM the graphics layer may back with GPU memory (engine/gfx/vk_android, placed Vulkan memory at the guest addresses): the regions whose pages are opened and given back here,
 // each page range before it is opened, and the give-back (1 = done there). No-ops on the Apple builds
 __attribute__((weak)) void dm_gfx_guest_region(void *base, size_t size, const char *name) { (void)base; (void)size; (void)name; }
@@ -112,7 +110,6 @@ void dm_legacy_stack_region(void) {
     for (int i = 0; i < g_nmod; i++) {
         module_t *sdk = &g_mod[i];
         if (strcmp(sdk->name, "sdk")) continue;
-
         const char *name = "_ZN2nn2os6detail26g_OsResourceManagerStorageE";
         uint64_t *stack = guest_legacy_stack(sdk->base, sdk->data_off, sdk->key_page_off, module_sym(sdk, name));
         if (!stack) return;
@@ -796,6 +793,9 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
             pthread_mutex_unlock(&g_map_lock); LOG("UnmapMemory does not match a mapping %#llx+%#llx", dst, size); regs[0] = 0xD401; return 0; }
         dm_guest_write_prepare((void *)src, size);
         memcpy((void *)src, (void *)dst, size);
+        // The next stack goes to another random place: without this every ended thread's stack stayed in RAM. Only the host pages this mapping has alone
+        uint64_t pm = (uint64_t)getpagesize() - 1, pl = (dst + pm) & ~pm, ph = (dst + size) & ~pm;
+        if (ph > pl) madvise((void *)pl, ph - pl, MADV_DONTNEED);
         map_del(k - 1);
         pthread_mutex_unlock(&g_map_lock);
         { static _Atomic int nl; if (g_flag.svc || atomic_fetch_add(&nl, 1) < 256) LOG("UnmapMemory %#llx -> %#llx +%#llx (contents copied back)", dst, src, size); }

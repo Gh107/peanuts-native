@@ -19,7 +19,6 @@
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
-
 // The host's clocks: seconds the test sets (real time) and moves (monotonic: stops while the phone sleeps, starts again at a restart; boot time: counts sleep,
 // starts again at a restart)
 static int64_t g_rt = 1795251429, g_mono = 31523, g_boot = 31523, g_rt_sub, g_mono_sub;   // seconds, and nanoseconds within the second
@@ -28,6 +27,7 @@ uint64_t plat_clock_ns(clockid_t c) {
     if (c == CLOCK_BOOTTIME) return (uint64_t)g_boot * 1000000000ull + g_mono_sub;
     return (uint64_t)g_mono * 1000000000ull + g_mono_sub;
 }
+void guest_clock_read_wait(void) {}   // hle_os.c: waits while the app is in the background
 uint64_t guest_ns(void) { return (uint64_t)g_mono * 1000000000ull + g_mono_sub; }   // the guest ticks run on the monotonic clock (hle_os.c now_ns)
 
 static int checks, failed;
