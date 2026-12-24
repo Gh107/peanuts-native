@@ -70,7 +70,7 @@ def program(new: bool) -> str:
         between(tex, 'static int treg_dead(int id, const treg_ent *e) {', 'static uint64_t g_slot_bindw;'),
         between(tex, 'static void pool_write(', '// ---------- Per-draw lookups'),
         between(tex, 'static void rewrite_pool_slots_now(vka_img *im) {', 'static VkImageView id_view('),
-        'static void submission_start(VkCommandBuffer cb) {\n    pthread_mutex_lock(&g_tmu);\n    ', tex[at:tex.index('    PnVkbSamplerSlot ss[BATCH];', at)],
+        'static void submission_start(VkCommandBuffer cb, uint64_t fence) {\n    pthread_mutex_lock(&g_tmu);\n    ', tex[at:tex.index('    PnVkbSamplerSlot ss[BATCH];', at)],
         '    if (nw) pool_write((uint32_t)nw, w, &g_tmu);\n    pthread_mutex_unlock(&g_tmu);\n}\n',
         (HERE / 'lifetime.c').read_text(encoding='utf-8').split('// ---- INPUTS\n')[1],
     ])

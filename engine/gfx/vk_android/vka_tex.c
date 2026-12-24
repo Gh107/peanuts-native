@@ -2457,11 +2457,11 @@ static void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDes
 static uint64_t g_slot_bindw;   // slots written with a binding's own view (DM_VK_POOL_SLOT_BIND=1)
 // Writes slots of the pool set, once no released tail (DM_NVN_TAIL_RELEASE) reads them as they were. held: a lock to let go of meanwhile, as write_tex does
 static void pool_write(uint32_t n, const VkWriteDescriptorSet *w, pthread_mutex_t *held) { vka_tail_settle(held); vk.vkUpdateDescriptorSets(V.dev, n, w, 0, NULL); }
-// Slot id of binding b will hold v: 1 = write it (another view than it holds, or not known yet), 0 = it holds v already. why: 1 a binding, 2 a submission's start
-static int slot_put_locked(int b, int id, VkImageView v, const vka_img *im, int why) {
+// Slot id of binding b will hold v: 1 = write it (another view than it holds, or not known yet), 0 = it holds v already. why: 1 a binding, 2 a submission's start, where vka_retire_fence does not know its fence yet
+static int slot_put_locked(int b, int id, VkImageView v, const vka_img *im, int why, uint64_t fence) {
     if (b < 0 || b > 2 || id <= 0 || !v) return v != VK_NULL_HANDLE;
     if (im && im->refs <= 0) return 0;   // (it went while g_tmu was let go of, and its view goes with it)
-    uint64_t old = 0; MEM_SH(pn_mem_sh_use((uint64_t)(uintptr_t)v, vka_retire_fence()));   // (a released image's view is counted)
+    uint64_t old = 0; MEM_SH(pn_mem_sh_use((uint64_t)(uintptr_t)v, fence));   // (a released image's view is counted)
     if (!pn_vkb_pool_slot_put(b == 2, (uint32_t)id, (uint64_t)(uintptr_t)v, (uint64_t)(uintptr_t)im, &old)) return 0;
     if (old) vka_qtrace(QT_SLOT, (uint64_t)why, 0, old, (uint32_t)b, (uint32_t)id, 0, 0, (const volatile void *)v);
     return 1;
@@ -2923,7 +2923,7 @@ static void rewrite_pool_slots_now(vka_img *im) {
         pthread_mutex_lock(&g_tmu);
         const treg_ent *cur = treg_lookup(id);
         int same = cur && cur->t.serial == e->t.serial && cur->img == e->img;
-        int put = same && slot_put_locked(e->img ? 2 : 0, id, sv, im, 1);
+        int put = same && slot_put_locked(e->img ? 2 : 0, id, sv, im, 1, vka_retire_fence());
         if (put && !e->img) pn_vkb_pool_reads_slot((uint32_t)id, false, -1);
         pthread_mutex_unlock(&g_tmu);
         if (!put) continue;
@@ -3013,7 +3013,7 @@ static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage,
     VkImageView sv = VK_NULL_HANDLE; int bind_view = !source && TEX_DBG_LIVE_BOOL(TEX_DBG_BIT_POOL_SLOT_BIND, pool_slot_bind, 0);
     if (vka_bindless_set() && vw && !force && id > 0 && id < pool_ids(e0.img)) sv = bind_view ? vw : treg_dead(id, &e0) ? VK_NULL_HANDLE : view_of(&e0, im, -1, 0, VK_FORMAT_UNDEFINED, 0, NULL, NULL);   // PEANUTS
     pthread_mutex_lock(&g_tmu);
-    int put = sv && slot_put_locked(e0.img ? 2 : 0, id, sv, im, 1);
+    int put = sv && slot_put_locked(e0.img ? 2 : 0, id, sv, im, 1, vka_retire_fence());
     if (put && !e0.img) pn_vkb_pool_reads_slot((uint32_t)id, false, -1);
     if (bind_view && sv) g_slot_bindw++;
     im->rec_fence = atomic_load_explicit(&g_tc.recorded, memory_order_acquire);
@@ -3574,7 +3574,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
     while (pn_vkb_pool_next(&id)) {
         if ((int)id >= pool_ids(treg_lookup(id)->img)) { VRED_ONCE("texture ID %d beyond the table", id); continue; }   // PEANUTS(upstream-candidate)
         vka_img *of = NULL; write_tex(id, cb, &w[nw], &ii[nw], &of);
-        if (w[nw].pImageInfo->imageView && slot_put_locked((int)w[nw].dstBinding, id, w[nw].pImageInfo->imageView, of, 2)) nw++;   // (a slot that holds that view already: not written again)
+        if (w[nw].pImageInfo->imageView && slot_put_locked((int)w[nw].dstBinding, id, w[nw].pImageInfo->imageView, of, 2, fence)) nw++;   // (a slot that holds that view already: not written again)
         if (nw == BATCH) { pool_write((uint32_t)nw, w, &g_tmu); nw = 0; }
     }
     // Slots whose image went and that got no other: zeros, never a view that is gone (rt-vk-backend texture/rest.rs)

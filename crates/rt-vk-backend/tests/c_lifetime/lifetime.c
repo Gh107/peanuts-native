@@ -62,12 +62,13 @@ static int gates = 1;
 static int tex_epoch_default(uint32_t gate) { return gates; }
 #define MEM_SH(...) do { if (atomic_load(&live.mem_shadow) || pn_mem_switch_on(atomic_load(&live.mem_lifetime), profile.mem_lifetime)) { __VA_ARGS__; } } while (0)
 
-// The fences: `last` is the newest reserved, `done` what the GPU finished
-static uint64_t frame = 1, last = 1, done;
+// The fences: `last` is the newest reserved, `done` what the GPU finished. With the slots the game is ahead of the replay: `recorded` is the submission's that is
+// recorded, and `replayed` the same from its first command on, 0 at its start (vka_exec.c g_cur_fence)
+static uint64_t frame = 1, last = 1, done, recorded = 1, replayed;
 static uint64_t vka_frame(void) { return frame; }
 static uint64_t vka_done(void) { return done; }
 static uint64_t vka_fence_last(void) { return last; }
-static uint64_t vka_retire_fence(void) { return last; }
+static uint64_t vka_retire_fence(void) { return !slots_only ? last : replayed ? replayed : last + 1; }
 static struct { uint64_t fence; void (*end)(void *); void *arg; } waits[1 << 12];
 static int nwaits;
 static void goes(vka_img *im);
@@ -88,6 +89,7 @@ static void finished(uint64_t to) {
 // Views: whose slot may name one that goes is what this is about
 enum { VIEWS = 1 << 20, IDS = 200 };
 static uint8_t goes_with[VIEWS];   // the view's image was let go of: 1, and it is destroyed: 2
+static uint64_t table_differs;
 static uint32_t views_made, slots_written, slots_wrong, submissions, zeros_made;
 static uint32_t slot_view[2][IDS];
 static int no_image, no_view;   // the device has no memory for another one just now
@@ -431,7 +433,7 @@ static void step(int i) {
                 VkImageView v = view_of_image(b, e.t.serial, e.img);
                 pthread_mutex_lock(&g_tmu);
 #ifdef NEW
-                int written = slot_put_locked(e.img ? 2 : 0, id, v, b, 1);
+                int written = slot_put_locked(e.img ? 2 : 0, id, v, b, 1, vka_retire_fence());
 #else
                 int written = slot_put_locked(e.img ? 2 : 0, id, v, b->serial, 1);
 #endif
@@ -460,14 +462,16 @@ static void step(int i) {
         if (im && which == 11) { im->is_video = below(2), im->pool_fit = below(2), im->wr_last = frame, im->wr_run = below(5), im->from_mem = below(2); }
     } else {   // a submission ends and the next begins
         frame += below(3) ? 1 : below(40);
-        last++;
-        atomic_store(&g_recorded_fence, last);
+        if (slots_only) replayed = 0, recorded++, last = recorded + below(3) > last ? recorded + below(3) : last;
+        else last++;
+        atomic_store(&g_recorded_fence, slots_only ? recorded : last);
         pthread_mutex_lock(&g_tmu);
         prune(below(30) == 0);
         pthread_mutex_unlock(&g_tmu);
         if (slots_only) {
             no_image = below(3) == 0, no_view = below(3) == 0;
-            submission_start((VkCommandBuffer)0x40);
+            submission_start((VkCommandBuffer)0x40, recorded);
+            replayed = recorded;
             submissions++;
             for (int s = 0; s < 2; s++) for (int id = 0; id < IDS; id++) {
                 uint8_t gone = goes_with[slot_view[s][id]];
@@ -478,7 +482,7 @@ static void step(int i) {
                 if (gone && !slots_wrong++) printf("step %d: slot %d of the %s images names view %u, %s\n", i, id, s ? "storage" : "sampled", slot_view[s][id], gone == 2 ? "which is destroyed" : "whose image was let go of");
             }
         }
-        if (below(3)) finished(last - 1 - below(3) % last);
+        if (below(3)) finished((slots_only ? recorded : last) - 1 - below(3) % (slots_only ? recorded : last));
     }
 }
 static void state(void) {
@@ -520,11 +524,12 @@ int main(int argc, char **argv) {
             state();
             if (i % 16 == 0) protections();
         }
+        if (slots_only) table_differs += pn_mem_sh_stats(NULL);
         if (!slots_only) printf("%d: %016llx, %d images, %llu made\n", round, (unsigned long long)sum, g_nlive, (unsigned long long)image_handles);
     }
     if (!slots_only) { printf("%u level children, %u given another VkImage, %u of them held, %u evicted, %u pools finalized\n", kinds[0], kinds[2], kinds[3], kinds[4], kinds[5]); return 0; }
-    printf("%u submissions, %u slots written, %u textures ended while a slot was written, %u views of zeros, %u times there was no memory for one: %u slots named a view that was gone\n",
-           submissions, slots_written, kinds[1], zeros_made, slots_waited, slots_wrong);
+    printf("%u submissions, %u slots written, %u textures ended while a slot was written, %u views of zeros, %u times there was no memory for one: %u slots named a view that was gone, %llu differences in rt-memory's lifetime table\n",
+           submissions, slots_written, kinds[1], zeros_made, slots_waited, slots_wrong, (unsigned long long)table_differs);
     if (rests_bound - rests_freed != zeros_made) { printf("%u images of zeros for %u views\n", rests_bound - rests_freed, zeros_made); return 1; }
-    return slots_wrong != 0;
+    return slots_wrong != 0 || table_differs != 0;
 }
