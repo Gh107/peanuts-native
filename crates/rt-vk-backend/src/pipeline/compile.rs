@@ -20,6 +20,7 @@
 //! A cache-only try that may be put off ([`PN_COMPILE_NOWAIT`]) does not wait: it is answered as a miss, and the pipeline
 //! is queued.
 
+use super::vk::{Compute, FED_CACHE_HIT, FED_VALID, Fed, Feedback, Graphics};
 use rt_pso::compile_guard::{self, *};
 use rt_pso::prep_guard;
 use rt_pso::turn::{self, HANG, TURN};
@@ -175,6 +176,79 @@ unsafe fn next<F: Copy, const I: usize>() -> F {
     unsafe { std::mem::transmute_copy(&p) }
 }
 
+/// The driver's cache as long as it holds what its file does: every pipeline made with it was in it. 0: none is watched, or
+/// one was new.
+static WATCHED: AtomicU64 = AtomicU64::new(0);
+
+/// Watches `cache`, which was just made from its file, where the calls that make pipelines come through here.
+pub(super) fn watch(cache: u64) {
+    let through = |i: usize| !NEXT[i].load(Ordering::Acquire).is_null();
+    let cache = if through(GRAPHICS) && through(COMPUTE) {
+        cache
+    } else {
+        0
+    };
+    WATCHED.store(cache, Ordering::Relaxed);
+}
+
+/// Whether the driver found every pipeline since [`watch`] in its cache.
+pub(super) fn nothing_new() -> bool {
+    WATCHED.load(Ordering::Relaxed) != 0
+}
+
+/// One pipeline of `info`, which is `I`'s create info, made by `call` with the watched cache. The driver is asked whether
+/// the cache had it; a driver that does not say has made a new one.
+///
+/// # Safety
+/// `info` is `I`'s create info, valid through the call.
+unsafe fn watched<const I: usize>(
+    info: *const c_void,
+    call: impl FnOnce(*const c_void) -> c_int,
+) -> c_int {
+    const STAGES: usize = 5;
+    const FEEDBACK: c_int = 1_000_192_000;
+    let (mut own, mut each) = (Fed::default(), [Fed::default(); STAGES]);
+    // SAFETY: a create info of this type and its chain, whose links all start as `CreateHead` does; ours lives as long.
+    let (r, all) = unsafe {
+        let mut link = (*info.cast::<CreateHead>()).next.cast::<CreateHead>();
+        while !link.is_null() && (*link).s_type != FEEDBACK {
+            link = (*link).next.cast();
+        }
+        if let Some(theirs) = link.cast::<Feedback>().as_ref() {
+            let r = call(info);
+            (r, theirs.all.as_ref().copied().unwrap_or_default())
+        } else {
+            let mut ask = Feedback {
+                next: (*info.cast::<CreateHead>()).next,
+                all: &mut own,
+                stages: each.as_mut_ptr(),
+                ..Feedback::default()
+            };
+            let r = if I == GRAPHICS {
+                let mut with = *info.cast::<Graphics>();
+                if with.stage_count as usize > STAGES {
+                    call(info) // (says nothing: a new one)
+                } else {
+                    ask.count = with.stage_count;
+                    with.next = (&raw const ask).cast();
+                    call((&raw const with).cast())
+                }
+            } else {
+                let mut with = *info.cast::<Compute>();
+                ask.count = 1;
+                with.next = (&raw const ask).cast();
+                call((&raw const with).cast())
+            };
+            (r, own)
+        }
+    };
+    const HAD: u32 = FED_VALID | FED_CACHE_HIT;
+    if r != VK_PIPELINE_COMPILE_REQUIRED && (r != 0 || all.flags & HAD != HAD) {
+        WATCHED.store(0, Ordering::Relaxed);
+    }
+    r
+}
+
 unsafe extern "C" fn create<const I: usize>(
     dev: *mut c_void,
     cache: u64,
@@ -188,7 +262,16 @@ unsafe extern "C" fn create<const I: usize>(
         let head = info.cast::<CreateHead>().as_ref();
         let try_only = n == 1 && head.is_some_and(|h| h.flags & FAIL_ON_COMPILE_REQUIRED != 0);
         let f: Create = next::<_, I>();
-        alone(try_only, || f(dev, cache, n, info, alloc, out)).unwrap_or_else(|| {
+        let make = |info| f(dev, cache, n, info, alloc, out);
+        let watch = cache != 0 && cache == WATCHED.load(Ordering::Relaxed);
+        if watch && n != 1 {
+            WATCHED.store(0, Ordering::Relaxed); // (nobody makes several at once)
+        }
+        alone(try_only, || match watch && n == 1 {
+            true => watched::<I>(info, make),
+            false => make(info),
+        })
+        .unwrap_or_else(|| {
             *out = 0;
             VK_PIPELINE_COMPILE_REQUIRED
         })

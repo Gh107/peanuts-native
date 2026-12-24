@@ -770,10 +770,12 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 
 ### A pipeline cache written again though nothing was new (Android)
 
-- **Symptom:** a run whose pipelines were all in the cache already still writes the whole cache file once, tens of megabytes on some games: `pipeline cache: … bytes written` with the size the start read.
+- **Symptom:** a run whose pipelines were all in the cache already still writes the whole cache file once, tens of megabytes on some games: `pipeline cache: … bytes written` with about the size the start read.
 - **Cause:** a save compares the cache with the last one this run wrote, and the first save of a run has none.
-- **Fix:** general (`crates/rt-vk-backend/src/pipeline/cache.rs` `write`, `crates/rt-pso/src/cache_files.rs` `holds`): the first save compares the driver's data with the file it was read from and leaves the file when both are the same (the log line then says `… bytes the same as in …`). A file of another length is not read. The stamp `<file>.lib` is still brought up to date, so a file carried over from an older shader library is not written either. After Banana Native `416b5e15`, which hashes the file at the start instead.
-- **Open:** it needs a driver that gives back the bytes it was given when nothing was added; with one that does not, the file is written as before.
+- **Fix:** general (`crates/rt-vk-backend/src/pipeline/compile.rs` `watched`, `cache.rs` `write`): the driver is asked with each pipeline made with the cache whether the cache had it (`VkPipelineCreationFeedback`). Until the first that it did not have, the file is left alone, and the log line says `… bytes, nothing new for …`. A cache that is more than 1 KiB larger or smaller than its file is written all the same. A driver that does not answer still leaves the file when it gives back the very bytes it was given (`holds` in `crates/rt-pso/src/cache_files.rs`). The stamp `<file>.lib` is still brought up to date. After Banana Native `416b5e15`, which compares a hash of the bytes only.
+- **Why the bytes are not enough:** Turnip gives the same entries back in another order at each start. Kirby and the Forgotten Land on an Adreno 840 (Turnip V41): all 506 entries of the file, 55 of them at their old place, and 32 bytes more of padding, so a comparison of the bytes never matched.
+- **Open:** other devices may gain from it too, and more where the storage is slower or the cache larger: on that phone the save it leaves out took 0.03 to 0.3 s in the background. It depends on the driver saying truly what its cache had. Only Turnip on the Adreno 840 was looked at; Qualcomm's own driver, Mali and microSD cards were not.
+- **Check:** `cargo test -p rt-vk-backend --test cache_order --test cache_warm`.
 
 ### A shader library update that threw the pipeline cache away (Android)
 
