@@ -494,9 +494,14 @@ fn a_release_sees_every_use_it_does_not_refuse() {
             for round in 0..3000u64 {
                 made.wait();
                 let first = round << 20;
-                // (the second time the note knows the submission)
-                let alive =
-                    |fence: &u64| pn_mem_sh_use(VIEW_1, *fence) && pn_mem_sh_use(VIEW_1, *fence);
+                let alive = |fence: &u64| {
+                    let used = pn_mem_sh_use(VIEW_1, *fence);
+                    if used {
+                        // (now the note knows the submission; the first answer is the one that counts)
+                        pn_mem_sh_use(VIEW_1, *fence);
+                    }
+                    used
+                };
                 newest.push((first + 1..).take_while(alive).last().unwrap_or(first));
                 released.wait();
             }
