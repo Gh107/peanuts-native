@@ -5,7 +5,7 @@
 
 use super::super::vk::*;
 use super::super::{Tex, tex};
-use super::workers::{Batch, Part};
+use super::workers::{Batch, Part, Work};
 use super::{Room, rows_region};
 use crate::diag::cfmt::{Hex, Ptr};
 use rt_config::{PnConfigStrId, pn_rt_config_str};
@@ -201,11 +201,6 @@ impl Tex {
         let (d, f) = (&t.d, &im.f);
         let live = self.live();
         let bcn = is_decoded(d, f);
-        let bcn_mt = match live.map_or(-1, |l| l.upload_mt_bcn.load(Relaxed)) {
-            // SAFETY: a plain query.
-            ..0 => unsafe { (self.host.upload.decodes_threaded)() != 0 },
-            on => on != 0,
-        };
         let input = UploadIn {
             w: im.w,
             h: im.h,
@@ -221,7 +216,7 @@ impl Tex {
             bcn_bpb: if bcn { nvn_block(d.format).0 } else { 0 },
             is3d: d.target == target::D3,
             bcn,
-            bcn_mt,
+            bcn_mt: self.converts_bcn(),
             refused: im.is_video != 0 || is_linear(d) || f.kind >= 3 || self.scans_nan(),
         };
         plan(&input, |level| block_rows(d, &t.L, level))
@@ -260,7 +255,11 @@ impl Tex {
                     to: spans[p.piece as usize].ptr,
                     pitch: piece.pitch as usize,
                     piece: p.piece as usize,
-                    decode: p.decode.then_some((d.format, [piece.w, piece.h])),
+                    work: if p.decode {
+                        Work::Decoded(d.format, [piece.w, piece.h])
+                    } else {
+                        Work::Kept
+                    },
                 }
             })
             .collect();

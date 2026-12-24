@@ -8,6 +8,8 @@
 //! empty, never the parts of the next.
 
 use super::super::lock;
+use super::whole::copy_rows;
+use rt_texture::astc_blocks::encode_rows;
 use rt_texture::upload::{Rows, decode_rows, part_texel_rows};
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -29,20 +31,42 @@ pub(super) struct Part {
     pub pitch: usize,
     /// The piece's index.
     pub piece: usize,
-    /// The BCn format its blocks are decoded from, and the size of the piece's level.
-    pub decode: Option<(i32, [u32; 2])>,
+    pub work: Work,
+}
+
+/// What becomes of a part's blocks.
+#[derive(Clone, Copy)]
+pub(super) enum Work {
+    Kept,
+    /// Decoded from this BCn format; the size of the piece's level.
+    Decoded(i32, [u32; 2]),
+    /// Encoded as ASTC from this BCn format, `pitch` bytes a row of blocks; the size of the piece's level. `linear`: the
+    /// storage's rows are this many bytes apart, and not block-linear.
+    Encoded {
+        format: i32,
+        size: [u32; 2],
+        linear: Option<usize>,
+    },
 }
 
 impl Part {
-    /// false: it could not be taken out, or not be decoded.
+    /// false: it could not be taken out, or not be decoded or encoded.
     fn run(&self) -> bool {
+        let (y0, y1) = (self.rows.y0, self.rows.y1);
         // SAFETY: `Batch::new`'s contract; no other part has these rows.
         unsafe {
-            let Some((format, [w, h])) = self.decode else {
-                let to = self.to.add(self.rows.y0 as usize * self.rows.pitch);
-                return self.rows.take(self.from, to);
+            let (format, [w, h]) = match self.work {
+                Work::Kept => {
+                    let to = self.to.add(y0 as usize * self.rows.pitch);
+                    return self.rows.take(self.from, to);
+                }
+                Work::Encoded {
+                    format,
+                    size,
+                    linear,
+                } => return self.encode(format, size, linear),
+                Work::Decoded(format, size) => (format, size),
             };
-            let (y0, y1) = (self.rows.y0, self.rows.y1);
             let Some((t0, t1)) = part_texel_rows(h, y0, y1) else {
                 return false;
             };
@@ -68,6 +92,43 @@ impl Part {
                 self.rows.pitch,
                 texels,
                 self.pitch,
+            )
+        }
+    }
+
+    /// # Safety
+    /// As for [`Batch::new`].
+    unsafe fn encode(&self, format: i32, [w, h]: [u32; 2], linear: Option<usize>) -> bool {
+        let n = (self.rows.y1 - self.rows.y0) as usize;
+        let h = h.saturating_sub(4 * self.rows.y0).min(4 * n as u32);
+        let size = n * self.rows.pitch;
+        let mut blocks: Vec<u8> = Vec::new();
+        if blocks.try_reserve_exact(size).is_err() {
+            return false;
+        }
+        // SAFETY: the caller's contract; the room just made, all of which is written before its length is set.
+        unsafe {
+            let to = blocks.as_mut_ptr();
+            match linear {
+                Some(row) => copy_rows(
+                    self.from,
+                    row,
+                    to,
+                    self.rows.pitch,
+                    self.rows.y0..self.rows.y1,
+                ),
+                None if !self.rows.take(self.from, to) => return false,
+                None => {}
+            }
+            blocks.set_len(size);
+            let to = self.to.add(self.rows.y0 as usize * self.pitch);
+            let to = std::slice::from_raw_parts_mut(to, n * self.pitch);
+            encode_rows(
+                format,
+                [w as usize, h as usize],
+                &blocks,
+                self.rows.pitch,
+                to,
             )
         }
     }
@@ -232,7 +293,7 @@ mod tests {
                 to: piece.as_mut_ptr(),
                 pitch: 64 * 4,
                 piece: 0,
-                decode: None,
+                work: Work::Kept,
             });
             // SAFETY: the parts take different rows, and both buffers outlive the run.
             let batch = unsafe { Batch::new(parts.collect(), 1) };
@@ -256,7 +317,7 @@ mod tests {
             to: to.as_mut_ptr(),
             pitch: 16,
             piece,
-            decode: None,
+            work: Work::Kept,
         };
         // SAFETY: nothing is read or written.
         let batch = unsafe { Batch::new([0, 2, 2].map(part).into(), 3) };

@@ -1,6 +1,27 @@
-# GPU BCn to ASTC 4x4 LDR Compute Transcoder
+# BCn to ASTC 4x4 LDR Transcoder
 
 ## Summary
+
+A device that samples ASTC and not BCn (most Mali and PowerVR GPUs) gets BCn textures as ASTC 4x4. Since `core-0.1.7` the CPU encodes them: the upload helper threads (`DM_VK_UPLOAD_MT`) with the replay thread, in `crates/rt-texture/src/astc_blocks.rs`, and the GPU only copies the blocks. The compute shader described below does it with `DM_VK_UPLOAD_MT_BCN=0`, live.
+
+Why: new textures come many at a time. On a Mali-G57 the shader took 0.44 us a BC1 block, 0.94 a BC3 and 0.59 a BC7 one, and a loading frame of Super Mario Odyssey spent 1.0 s on 114 textures (37 MiB), most of it waiting for the GPU; decoding them on the CPU took 0.2 s.
+
+### The CPU's encoder
+
+ASTC has the source formats' weights, so most blocks change their layout and nothing else:
+
+| Source block | ASTC block | Error |
+|---|---|---|
+| BC1 and BC3 colours (4 colours), one alpha | 2-bit weights, endpoints of 8 bits | rounding |
+| BC1, 3 colours without the black | weights 0, 1/2 and 1 (a trit each), endpoints of 8 bits | rounding |
+| BC4, 8 values | 3-bit weights, endpoints of 8 bits | rounding |
+| BC7 mode 6 without alpha | 4-bit weights, `QUANT_192` | rounding, about two steps of 255 at most (51 dB, the shader's search 57) |
+| BC7 mode 5 with one alpha | 2-bit weights, endpoints of 8 bits | rounding |
+| BC3 and BC7 mode 5 with their own alpha, or another channel in its place | two planes of 2-bit weights, `QUANT_48` | small; over 2 a texel on average, the fit below is tried too and taken when it is closer |
+
+The others (BC7 with several subsets, BC2, BC1 blocks with black among three colours) are decoded and fitted as the shader does: a line through the colours, and a second plane for one channel where that is closer. `astc_encoder_tests.rs` holds both to the same decoder: over random blocks the CPU's squared error is at most 1 % over the shader's, and on blocks of Super Mario Odyssey, Super Mario Bros. Wonder and Mario vs. Donkey Kong the CPU's are as close as the shader's or closer (BC1 54.5 against 53.5 dB).
+
+## The Compute Shader
 
 This feature provides a single-pass GLSL 450 compute transcoder that decodes BC1, BC2, BC3, and BC7 blocks in registers and encodes valid 128-bit ASTC 4x4 LDR blocks directly from the public Khronos Data Format Specification. The shader source and validated Vulkan 1.1 SPIR-V binaries live in `crates/rt-texture`. The pipelines and the dispatch live in `crates/rt-vk-backend` (`pn_vkb_astc_ready`, `pn_vkb_astc_prewarm`, `pn_vkb_astc_dispatch`, `pn_vkb_astc_destroy`).
 

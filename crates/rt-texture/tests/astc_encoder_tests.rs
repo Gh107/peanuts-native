@@ -9,7 +9,9 @@
 //! - void-extent lossless decode, valid block modes (no error color), and PSNR checks
 //!   for BC1/BC2/BC3/BC7 (CEM 8/12) and BC4/BC5 (CEM 0/4, QUANT_256, mode 0x253/0x242/0x442)
 
+use rt_texture::astc_blocks::encode_rows;
 use rt_texture::astc_spv::{ASTC_PATH_A_SPV, ASTC_PATH_B_SPV};
+use rt_texture::bcn::decode_surface;
 
 // ---------- Independent Khronos DFS ASTC 4x4 LDR Decoder ----------
 
@@ -18,6 +20,7 @@ const ASTC_W5: [u32; 32] = [
     52, 54, 56, 58, 60, 62, 64,
 ];
 const ASTC_W4: [u32; 16] = [0, 4, 8, 12, 17, 21, 25, 29, 35, 39, 43, 47, 52, 56, 60, 64];
+const ASTC_W3: [u32; 8] = [0, 9, 18, 27, 37, 46, 55, 64];
 const ASTC_W2: [u32; 4] = [0, 21, 43, 64];
 
 fn read_bits_128(blk: [u32; 4], pos: &mut u32, count: u32) -> u32 {
@@ -138,6 +141,7 @@ fn decode_weight_range(block_mode: u32) -> Result<(u32, u32, u32, u32), &'static
     let w = b + 4;
     let ht = a + 2;
     let wbits = match (h, r_val) {
+        (0, 3) => 0, // a trit
         (0, 4) => 2,
         (0, 7) => 3,
         (1, 4) => 4,
@@ -209,7 +213,11 @@ fn decode_astc_4x4(blk: [u32; 4]) -> Result<[[u8; 4]; 16], &'static str> {
         _ => return Err("unexpected CEM"),
     };
     let num_weights = 16usize * if dual != 0 { 2 } else { 1 };
-    let total_wbits = num_weights as u32 * wbits;
+    let total_wbits = if wbits == 0 {
+        (num_weights as u32 * 8).div_ceil(5)
+    } else {
+        num_weights as u32 * wbits
+    };
     if total_wbits > 80 {
         return Err("weight bits exceed 80 in test decoder");
     }
@@ -268,11 +276,15 @@ fn decode_astc_4x4(blk: [u32; 4]) -> Result<[[u8; 4]; 16], &'static str> {
     let w_hi = blk[1].reverse_bits() & 0xFFFF;
     let wstream = (w_lo as u128) | ((w_mid as u128) << 32) | ((w_hi as u128) << 64);
 
+    let trits = decode_bise_trits([w_lo, w_mid, 0, 0], 0, 16, 0);
     let mut out = [[0u8; 4]; 16];
     for (i, px_out) in out.iter_mut().enumerate() {
         if dual == 0 {
             let q = ((wstream >> (i * wbits as usize)) & ((1u128 << wbits) - 1)) as usize;
             let w = match wbits {
+                0 => trits[i].1 * 32,
+                2 => ASTC_W2[q],
+                3 => ASTC_W3[q],
                 4 => ASTC_W4[q],
                 5 => ASTC_W5[q],
                 _ => return Err("unexpected single-plane weight width"),
@@ -1663,4 +1675,243 @@ fn opaque_channels_off_one_line_take_a_second_plane() {
         b[0] & 0x7FF != 0x442 || (b[1] >> 30) & 3 == 3,
         "alpha keeps CCS 3"
     );
+}
+
+// ---------- The CPU's encoder (astc_blocks.rs) ----------
+
+/// A block's texels as the shader's view reads them: BC4 as grey, BC5's green as alpha.
+fn source(format: i32, block: &[u8]) -> [[u8; 4]; 16] {
+    let (read, bytes) = match format {
+        0x41 => (0x42, 4), // and black that is not transparent
+        0x49 => (format, 1),
+        0x4B => (format, 2),
+        _ => (format, 4),
+    };
+    let mut t = [0u8; 64];
+    let rows = 4 * bytes;
+    let to = &mut t[..4 * rows];
+    assert!(decode_surface(read, 4, 4, 1, block, block.len(), to, rows));
+    core::array::from_fn(|i| match format {
+        0x41 => [t[4 * i], t[4 * i + 1], t[4 * i + 2], 255],
+        0x49 => [t[i], t[i], t[i], 255],
+        0x4B => [t[2 * i], t[2 * i], t[2 * i], t[2 * i + 1]],
+        _ => core::array::from_fn(|c| t[4 * i + c]),
+    })
+}
+
+/// A block of which `w` x `h` texels lie inside the image.
+fn part_on_the_cpu(format: i32, block: &[u8], [w, h]: [usize; 2]) -> [[u8; 4]; 16] {
+    let mut out = [0u8; 16];
+    assert!(encode_rows(format, [w, h], block, block.len(), &mut out));
+    let words =
+        core::array::from_fn(|i| u32::from_le_bytes(core::array::from_fn(|b| out[4 * i + b])));
+    decode_astc_4x4(words).unwrap_or_else(|e| panic!("{format:#x} {block:02x?}: {e}"))
+}
+
+fn on_the_cpu(format: i32, block: &[u8]) -> [[u8; 4]; 16] {
+    part_on_the_cpu(format, block, [4, 4])
+}
+
+fn off(a: &[[u8; 4]; 16], b: &[[u8; 4]; 16]) -> u32 {
+    let texels = a.as_flattened().iter().zip(b.as_flattened());
+    texels.map(|(a, b)| u32::from(a.abs_diff(*b)).pow(2)).sum()
+}
+
+struct Bytes(u64);
+
+impl Bytes {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    /// Two values that lie `n` apart at most.
+    fn near(&mut self, n: u64) -> [u8; 2] {
+        let a = self.next() % 256;
+        [a as u8, (a + self.next() % (n + 1)).min(255) as u8]
+    }
+    fn block(&mut self, format: i32, k: u32) -> Vec<u8> {
+        let n = [4, 16, 60, 255][k as usize % 4];
+        let ends565 = |r: &mut Self| {
+            let [[a, b], [c, d], [e, f]] = [r.near(n), r.near(n), r.near(n)];
+            let to = |r: u8, g: u8, b: u8| {
+                u16::from(r >> 3) << 11 | u16::from(g >> 2) << 5 | u16::from(b >> 3)
+            };
+            let (x, y) = (to(b, d, f), to(a, c, e));
+            let (x, y) = if r.next() % 3 == 0 { (y, x) } else { (x, y) };
+            [x.to_le_bytes(), y.to_le_bytes()].concat()
+        };
+        let colour = |r: &mut Self| [ends565(r), (r.next() as u32).to_le_bytes().to_vec()].concat();
+        let single = |r: &mut Self| {
+            let mut e = r.near(n);
+            if r.next() % 2 == 0 {
+                e.reverse();
+            }
+            [e.to_vec(), r.next().to_le_bytes()[..6].to_vec()].concat()
+        };
+        match format {
+            0x41 | 0x42 => colour(self),
+            0x43 => [self.next().to_le_bytes().to_vec(), colour(self)].concat(),
+            0x44 => [single(self), colour(self)].concat(),
+            0x49 => single(self),
+            0x4B => [single(self), single(self)].concat(),
+            _ => {
+                let mode = k % 8;
+                let mut b = u128::from(self.next()) << 64 | u128::from(self.next());
+                b = b >> (mode + 1) << (mode + 1) | 1 << mode;
+                b.to_le_bytes().to_vec()
+            }
+        }
+    }
+}
+
+#[test]
+fn the_cpu_comes_as_close_as_the_shader() {
+    let mut r = Bytes(0x9E37_79B9_7F4A_7C15);
+    for format in [0x41, 0x42, 0x43, 0x44, 0x49, 0x4B, 0x4D] {
+        let (mut ours, mut shader) = (0u64, 0u64);
+        for k in 0..4000 {
+            let block = r.block(format, k);
+            let px = source(format, &block);
+            let theirs = match format {
+                0x49 => encode_bc4_cem0(&px.map(|p| p[0])),
+                0x4B => encode_bc5_cem4(&px.map(|p| p[0]), &px.map(|p| p[3])),
+                _ => encode_astc_4x4(&px),
+            };
+            ours += u64::from(off(&px, &on_the_cpu(format, &block)));
+            shader += u64::from(off(&px, &decode_astc_4x4(theirs).unwrap()));
+        }
+        eprintln!("{format:#x}: squared error {ours}, the shader's {shader}");
+        assert!(
+            ours * 100 <= shader * 104,
+            "{format:#x}: {ours} over {shader}"
+        );
+    }
+}
+
+fn furthest(a: &[[u8; 4]; 16], b: &[[u8; 4]; 16]) -> u8 {
+    let texels = a.as_flattened().iter().zip(b.as_flattened());
+    texels.map(|(a, b)| a.abs_diff(*b)).max().unwrap()
+}
+
+#[test]
+fn bc1_and_bc4s_eight_values_are_kept() {
+    let mut r = Bytes(0xD1B5_4A32_D192_ED03);
+    let most = |format, block: &[u8]| furthest(&source(format, block), &on_the_cpu(format, block));
+    for k in 0..4000 {
+        // rounding alone: a third is 21 of 64, a seventh 9
+        let mut b = r.block(0x41, k);
+        let four = (b[1], b[0]) > (b[3], b[2]);
+        if four {
+            assert!(most(0x41, &b) <= 2 && most(0x42, &b) <= 2, "{b:02x?}");
+            b[..4].rotate_left(2);
+        }
+        // three colours, without the black
+        for i in &mut b[4..] {
+            *i &= !((*i >> 1) & 0x55);
+        }
+        assert!(most(0x41, &b) <= 2 && most(0x42, &b) <= 2, "{b:02x?}");
+        let mut b = r.block(0x49, k);
+        if b[0] < b[1] {
+            b.swap(0, 1);
+        }
+        if b[0] != b[1] {
+            assert!(most(0x49, &b) <= 2, "{b:02x?}");
+        }
+    }
+    // the middle colour everywhere
+    let b = 0xAAAA_AAAA_F0DF_D8A0u64.to_le_bytes();
+    assert_eq!(on_the_cpu(0x42, &b), source(0x42, &b));
+    // black, transparent or not, and one colour
+    let black = [0, 0, 0, 0, 255, 255, 255, 255];
+    assert_eq!(on_the_cpu(0x42, &black), [[0; 4]; 16]);
+    assert_eq!(on_the_cpu(0x41, &black), [[0, 0, 0, 255]; 16]);
+    let white = [0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
+    assert_eq!(on_the_cpu(0x42, &white), [[255; 4]; 16]);
+    // a mode BC7 does not have is black without alpha
+    assert_eq!(on_the_cpu(0x4D, &[0; 16]), [[0; 4]; 16]);
+}
+
+#[test]
+fn bc7s_channel_of_its_own_stays_on_its_own() {
+    let mut r = Bytes(0x2545_F491_4F6C_DD1D);
+    // mode 5, red in the place of alpha
+    let b = 0x025F_CB94_70C3_BE04_0F98_07F5_3F6E_BC60u128.to_le_bytes();
+    assert!(furthest(&source(0x4D, &b), &on_the_cpu(0x4D, &b)) <= 4);
+    for k in 0..4000u32 {
+        // the ends' 48 levels lie 6 apart at most, and a weight is as BC7 has it
+        let any = u128::from(r.next()) << 64 | u128::from(r.next());
+        let b = (any << 8 | u128::from(k % 4) << 6 | 0x20).to_le_bytes();
+        let (px, got) = (source(0x4D, &b), on_the_cpu(0x4D, &b));
+        assert!(off(&px, &got) <= 64 * 9, "{b:02x?}");
+    }
+}
+
+#[test]
+fn texels_outside_the_image_do_not_count() {
+    let mut r = Bytes(0x9FB2_1C65_1E98_DF25);
+    for format in [0x41, 0x42, 0x43, 0x44, 0x49, 0x4B, 0x4D] {
+        let (mut whole, mut part) = (0u64, 0u64);
+        for k in 0..2000 {
+            let b = r.block(format, k);
+            let size = [[1, 1], [2, 1], [1, 4], [3, 2], [2, 2], [4, 1]][k as usize % 6];
+            let seen = |t: [[u8; 4]; 16]| {
+                core::array::from_fn(|i| {
+                    if i % 4 < size[0] && i / 4 < size[1] {
+                        t[i]
+                    } else {
+                        [0; 4]
+                    }
+                })
+            };
+            let px = seen(source(format, &b));
+            whole += u64::from(off(&px, &seen(on_the_cpu(format, &b))));
+            let got = u64::from(off(&px, &seen(part_on_the_cpu(format, &b, size))));
+            assert!(
+                size != [1, 1] || got <= 4,
+                "{format:#x} {b:02x?}: one texel"
+            );
+            part += got;
+        }
+        eprintln!("{format:#x}: squared error {part}, with all texels {whole}");
+        assert!(part <= whole, "{format:#x}: {part} over {whole}");
+    }
+}
+
+#[test]
+fn rows_are_encoded_block_by_block() {
+    let mut r = Bytes(7);
+    for format in [0x42, 0x4D] {
+        let size = r.block(format, 0).len();
+        // three rows of five blocks, seven bytes between the rows
+        let pitch = 5 * size + 7;
+        let mut src = vec![0xEE; 3 * pitch - 7];
+        for k in 0..15 {
+            let at = k / 5 * pitch + k % 5 * size;
+            src[at..at + size].copy_from_slice(&r.block(format, k as u32));
+        }
+        let mut dst = vec![0u8; 15 * 16];
+        assert!(encode_rows(format, [20, 12], &src, pitch, &mut dst));
+        for (k, got) in dst.chunks(16).enumerate() {
+            let at = k / 5 * pitch + k % 5 * size;
+            let mut one = [0u8; 16];
+            assert!(encode_rows(
+                format,
+                [4, 4],
+                &src[at..at + size],
+                size,
+                &mut one
+            ));
+            assert_eq!(got, one);
+        }
+        let mut not = |size, src: &[u8], pitch| !encode_rows(format, size, src, pitch, &mut dst);
+        assert!(not([20, 12], &src[1..], pitch), "a byte short");
+        assert!(not([20, 12], &src, 5 * size - 1) && not([20, 8], &src, pitch));
+        assert!(not([0, 12], &src, pitch) && not([20, 0], &src, pitch));
+    }
+    // BC6H is no LDR format, RGBA8 no BCn one
+    for format in [0x4F, 0x50, 0x25] {
+        assert!(!encode_rows(format, [4, 4], &[0; 16], 16, &mut [0; 16]));
+    }
 }

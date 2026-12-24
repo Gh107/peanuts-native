@@ -26,6 +26,7 @@ use rt_texture::image::PnTexImg;
 use rt_texture::upload::LevelShape;
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr::null_mut;
+use std::sync::atomic::Ordering::Relaxed;
 
 /// What an upload asks of the replay's C.
 #[repr(C)]
@@ -58,7 +59,7 @@ pub struct PnVkbUploadHost {
     ) -> c_int,
     /// `DM_VK_NANSCAN` is on.
     pub nan_scan: unsafe extern "C" fn() -> c_int,
-    /// Whether the helper threads decode BCn on this device unless `DM_VK_UPLOAD_MT_BCN` says otherwise.
+    /// Whether the helper threads decode BCn, or encode it as ASTC, on this device unless `DM_VK_UPLOAD_MT_BCN` says otherwise.
     pub decodes_threaded: unsafe extern "C" fn() -> c_int,
     /// The calling thread, called `name`, computes for the replay from now on.
     pub helper: unsafe extern "C" fn(name: *const c_char),
@@ -98,6 +99,15 @@ impl Tex {
         // SAFETY: the command buffer being recorded.
         let next = unsafe { (self.host.upload.go_on)(cmd) };
         (!next.is_null()).then_some(next)
+    }
+
+    /// The helpers convert BCn textures the GPU cannot sample (`DM_VK_UPLOAD_MT_BCN`).
+    pub(super) fn converts_bcn(&self) -> bool {
+        match self.live().map_or(-1, |l| l.upload_mt_bcn.load(Relaxed)) {
+            // SAFETY: a plain query.
+            ..0 => unsafe { (self.host.upload.decodes_threaded)() != 0 },
+            on => on != 0,
+        }
     }
 
     fn scans_nan(&self) -> bool {

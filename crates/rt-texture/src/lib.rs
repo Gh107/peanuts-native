@@ -42,6 +42,7 @@
 
 pub mod alias_copies;
 /// cbindgen:ignore
+pub mod astc_blocks;
 pub mod astc_spv;
 pub mod astc_state;
 pub mod bcn;

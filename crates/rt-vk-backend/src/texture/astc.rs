@@ -191,17 +191,21 @@ impl Tex {
     }
 }
 
-/// Whether BCn textures can be encoded on the GPU: makes the pipeline this device uses if none is made yet. Any thread.
+/// Whether BCn textures can be encoded: the CPU always can, for the GPU this makes the pipeline this device uses if none is
+/// made yet. Any thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_astc_ready() -> bool {
-    tex().is_some_and(|t| t.astc(t.dev.astc_image, true).is_some())
+    tex().is_some_and(|t| t.converts_bcn() || t.astc(t.dev.astc_image, true).is_some())
 }
 
-/// Makes that pipeline on a thread of its own, once.
+/// Makes that pipeline on a thread of its own, once, unless the CPU encodes.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_astc_prewarm() {
+    if tex().is_none_or(|t| t.converts_bcn()) {
+        return;
+    }
     let mut astc = lock(&ASTC);
-    if tex().is_none() || gone() || astc.prewarmed {
+    if gone() || astc.prewarmed {
         return;
     }
     let work = || {

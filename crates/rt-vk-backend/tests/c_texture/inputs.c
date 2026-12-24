@@ -604,6 +604,7 @@ static void upload(void) {
     } else im.span = span_of(t.mem, t.L.size);
     nan_on = below(12) == 0, hal.upload_mt_bcn = below(2);
     atomic_store(&live.upload_mt, (int)below(5) - (below(9) == 0)), atomic_store(&live.upload_mt_min, below(2) ? 1 : 1 << below(20)), atomic_store(&live.upload_mt_bcn, (int)below(3) - 1);
+    if (im.astc_transcode) atomic_store(&live.upload_mt_bcn, 0);   // (encoded on the GPU: the old C knew no other way)
     atomic_store(&live.bands, below(9) != 0);
     atomic_store(&live.nanscan_dump_active, 1), atomic_store(&live.nanscan_dump_fmt, 0x79), atomic_store(&live.nanscan_dump_w, 64);
     uint64_t flags = atomic_load(&live.debug_flags);
@@ -667,6 +668,7 @@ static void passes(void) {
         if (below(40) == 0) to = view = below(2) ? 0 : 0x5300;
 #ifdef NEW
         PnVkbAstcDispatch q = {.src = from, .src_off = off, .src_size = size, .dst = to, .dst_off = out, .dst_view = view, .nvn_format = f, .width = w, .height = h, .row_blocks = row, .barrier = barrier};
+        atomic_store(&live.upload_mt_bcn, 0);   // (on the GPU, as the old C)
         if (below(9) == 0) put(pn_vkb_astc_ready());
         put(pn_vkb_astc_dispatch(cb, &q));
 #else

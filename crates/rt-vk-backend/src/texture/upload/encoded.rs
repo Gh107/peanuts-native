@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! A BCn texture whose image holds ASTC blocks (`super::super::astc`): the storage's BCn blocks into scratch, then a
-//! dispatch for each level of each layer that encodes them, into the image itself or into scratch that is copied.
+//! dispatch for each level of each layer that encodes them, into the image itself or into scratch that is copied. Or, by
+//! default, no dispatch: the upload helpers encode them (`rt_texture::astc_blocks`) and the GPU only copies. New textures
+//! come many at a time, and the GPU stood still for 0.4 to 0.9 us a block of them (Mali-G57), longer than the frame took.
 
 use super::super::astc::{PnVkbAstcDispatch, pn_vkb_astc_dispatch};
 use super::super::vk::*;
-use super::super::{Tex, lock, tex};
+use super::super::{PnVkbKeptMemory, Tex, lock, tex};
 use super::Room;
 use super::tracked::pn_mem_vp_copy;
 use super::whole::copy_rows;
+use super::workers::{Batch, Part, Work};
 use rt_ir::objects::PnNvnTexture;
 use rt_texture::format::{nvn_block, vk};
 use rt_texture::image::PnTexImg;
@@ -18,13 +21,18 @@ use rt_texture::sparse::level_range;
 use rt_texture::texown::pn_tex_retire_fence;
 use rt_texture::upload::{Rows, row_bytes};
 use std::ffi::c_void;
-use std::ptr::{from_ref, null};
+use std::ptr::{from_ref, null, null_mut};
 use std::sync::Mutex;
+use std::sync::atomic::Ordering::Relaxed;
 
 /// Blocks one upload batch encodes at most, so that none keeps the GPU for long.
 const BATCH_BLOCKS: u64 = 16384;
 /// The largest storage of a sparse pool that is gathered whole.
 const GATHERED_MAX: u64 = 16 << 20;
+/// Scratch the helpers fill with ASTC blocks before they are copied.
+const RUN_BYTES: usize = 16 << 20;
+/// Bytes of the storage's blocks a helper takes at a time.
+const PART_BYTES: usize = 16 << 10;
 
 /// The blocks encoded in the open upload batch, and which that is.
 #[derive(Clone, Copy)]
@@ -56,6 +64,10 @@ struct Encoding<'a> {
     in_batch: bool,
     /// The copies of the encoded blocks into the image, for later: the dispatches need no barrier between them.
     copies: Vec<(u64, BufferImageCopy)>,
+    /// What the helpers are to encode, how many levels of layers that is and the bytes it becomes.
+    parts: Vec<Part>,
+    pieces: usize,
+    room: usize,
 }
 
 /// A level of a layer, in texels and in blocks of 16.
@@ -72,35 +84,60 @@ struct Slice {
 }
 
 impl Encoding<'_> {
-    /// The slice's BCn blocks to `to`.
-    fn take(&self, s: &Slice, to: *mut u8) -> bool {
+    /// Whether the storage has the slice's blocks.
+    fn has(&self, s: &Slice) -> bool {
         let (d, l) = (&self.t.d, &self.t.L);
         if is_linear(d) {
             let row = row_bytes(self.im, d, l, s.pitch);
             let end = u64::from(s.down.max(1) - 1) * row as u64 + s.pitch as u64;
-            if (self.is_copy || l.size != 0) && s.down != 0 && end > l.size {
-                return false;
-            }
+            return (!self.is_copy && l.size == 0) || s.down == 0 || end <= l.size;
+        }
+        if !self.is_copy {
+            return true;
+        }
+        let (at, n) = level_range(d, l, s.level + self.im.base, s.layer);
+        let size = (s.pitch * s.down as usize) as u64;
+        at <= l.size && n <= l.size - at && size <= n
+    }
+
+    fn rows(&self, s: &Slice, y0: u32, y1: u32) -> Rows {
+        Rows {
+            level: tiled_level(&self.t.d, &self.t.L, s.level + self.im.base, s.layer),
+            y0,
+            y1,
+            pitch: s.pitch,
+        }
+    }
+
+    /// The slice's BCn blocks to `to`.
+    fn take(&self, s: &Slice, to: *mut u8) -> bool {
+        if !self.has(s) {
+            return false;
+        }
+        if is_linear(&self.t.d) {
+            let row = row_bytes(self.im, &self.t.d, &self.t.L, s.pitch);
             // SAFETY: the rows lie in the storage; scratch for them.
             unsafe { copy_rows(self.from, row, to, s.pitch, 0..s.down) };
             return true;
         }
-        let of = s.level + self.im.base;
-        if self.is_copy {
-            let (at, n) = level_range(d, l, of, s.layer);
-            let size = (s.pitch * s.down as usize) as u64;
-            if at > l.size || n > l.size - at || size > n {
-                return false;
-            }
-        }
-        let all = Rows {
-            level: tiled_level(d, l, of, s.layer),
-            y0: 0,
-            y1: u32::MAX,
-            pitch: s.pitch,
-        };
         // SAFETY: the storage has the level; scratch for its rows.
-        unsafe { all.take(self.from, to) }
+        unsafe { self.rows(s, 0, u32::MAX).take(self.from, to) }
+    }
+
+    /// The copy of a slice's ASTC blocks from scratch into the image.
+    fn copy(&mut self, s: &Slice, from: &PnVkbKeptMemory) {
+        let region = BufferImageCopy {
+            buffer_offset: from.offset,
+            row_length: s.across * 4,
+            image_height: s.down * 4,
+            aspect: self.im.aspect,
+            level: s.level,
+            layer: s.layer,
+            layers: 1,
+            extent: [s.w, s.h, 1],
+            ..Default::default()
+        };
+        self.copies.push((from.buffer, region));
     }
 }
 
@@ -149,7 +186,11 @@ impl Tex {
             // SAFETY: the command buffer being recorded.
             in_batch: unsafe { (self.host.upload.is_batch)(*cmd) } != 0,
             copies: Vec::new(),
+            parts: Vec::new(),
+            pieces: 0,
+            room: 0,
         };
+        let on_cpu = self.converts_bcn();
         self.this_batch();
         let mut bytes = 0;
         for i in 0..total {
@@ -169,6 +210,21 @@ impl Tex {
                 return None;
             }
             let blocks = u64::from(s.across) * u64::from(s.down);
+            if on_cpu {
+                self.hand_out(&mut e, &s)?;
+                if e.room >= RUN_BYTES || i + 1 == total {
+                    self.run_parts(&mut e)?;
+                    self.copy_encoded(&mut e, false);
+                    // null when there is nothing to go on in: what was recorded in is sent
+                    e.cmd = self.go_on(e.cmd).unwrap_or(null_mut());
+                    *cmd = e.cmd;
+                    if e.cmd.is_null() && i + 1 < total {
+                        return None;
+                    }
+                }
+                bytes += blocks * 16;
+                continue;
+            }
             if e.in_batch && self.is_full(blocks) {
                 self.copy_encoded(&mut e, true);
                 self.next_batch(&mut e, cmd)?;
@@ -179,12 +235,64 @@ impl Tex {
                 lock(&IN_BATCH).blocks += blocks;
             }
         }
+        if on_cpu {
+            return Some(bytes);
+        }
         self.copy_encoded(&mut e, false);
         if e.in_batch && lock(&IN_BATCH).blocks >= BATCH_BLOCKS {
             // done, whether or not there is something to go on in
             let _ = self.next_batch(&mut e, cmd);
         }
         Some(bytes)
+    }
+
+    /// One level of a layer, for the helpers.
+    fn hand_out(&self, e: &mut Encoding, s: &Slice) -> Option<()> {
+        if !e.has(s) {
+            return None;
+        }
+        let pitch = s.across as usize * 16;
+        let size = pitch * s.down as usize;
+        let to = self.scratch(size, 16)?;
+        let d = &e.t.d;
+        let linear = is_linear(d).then(|| row_bytes(e.im, d, &e.t.L, s.pitch));
+        let each = (PART_BYTES / s.pitch).max(1);
+        for y0 in (0..s.down).step_by(each) {
+            let rows = e.rows(s, y0, (y0 + each as u32).min(s.down));
+            e.parts.push(Part {
+                rows,
+                from: e.from,
+                to: to.ptr,
+                pitch,
+                piece: e.pieces,
+                work: Work::Encoded {
+                    format: d.format,
+                    size: [s.w, s.h],
+                    linear,
+                },
+            });
+        }
+        e.pieces += 1;
+        e.room += size;
+        e.copy(s, &to);
+        Some(())
+    }
+
+    /// The helpers and this thread encode what was handed out. None: some of it cannot be.
+    fn run_parts(&self, e: &mut Encoding) -> Option<()> {
+        let threads = self.live().map_or(3, |l| l.upload_mt.load(Relaxed));
+        let least = self
+            .live()
+            .map_or(256 << 10, |l| l.upload_mt_min.load(Relaxed));
+        // a block that has to be fitted takes far longer than one that is only taken out: 256 KiB of them are 14 ms on one
+        // thread of a T820, in a frame that may have 16
+        let least = least as usize / 8;
+        let helpers = if e.room < least { 0 } else { threads };
+        // SAFETY: the storage, or its copy, stays while this runs, and the scratch is this upload's.
+        let batch = unsafe { Batch::new(std::mem::take(&mut e.parts), e.pieces) };
+        let bad = batch.run(helpers, self.host.upload.helper);
+        (e.pieces, e.room) = (0, 0);
+        (!bad.contains(&true)).then_some(())
     }
 
     /// One level of a layer; `last`: what comes next reads the results.
@@ -231,18 +339,7 @@ impl Tex {
         if !unsafe { pn_vkb_astc_dispatch(e.cmd, &q) } {
             return None;
         }
-        let region = BufferImageCopy {
-            buffer_offset: to.offset,
-            row_length: s.across * 4,
-            image_height: s.down * 4,
-            aspect: im.aspect,
-            level: s.level,
-            layer: s.layer,
-            layers: 1,
-            extent: [s.w, s.h, 1],
-            ..Default::default()
-        };
-        e.copies.push((to.buffer, region));
+        e.copy(s, &to);
         Some(())
     }
 

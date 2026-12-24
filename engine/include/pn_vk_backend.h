@@ -3927,7 +3927,7 @@ typedef struct PnVkbUploadHost {
      */
     int (*nan_scan)(void);
     /**
-     * Whether the helper threads decode BCn on this device unless `DM_VK_UPLOAD_MT_BCN` says otherwise.
+     * Whether the helper threads decode BCn, or encode it as ASTC, on this device unless `DM_VK_UPLOAD_MT_BCN` says otherwise.
      */
     int (*decodes_threaded)(void);
     /**
@@ -7199,12 +7199,13 @@ void pn_vkb_tex_alias_copy(void *cmd,
                            const char *site);
 
 /**
- * Whether BCn textures can be encoded on the GPU: makes the pipeline this device uses if none is made yet. Any thread.
+ * Whether BCn textures can be encoded: the CPU always can, for the GPU this makes the pipeline this device uses if none is
+ * made yet. Any thread.
  */
 bool pn_vkb_astc_ready(void);
 
 /**
- * Makes that pipeline on a thread of its own, once.
+ * Makes that pipeline on a thread of its own, once, unless the CPU encodes.
  */
 void pn_vkb_astc_prewarm(void);
 
