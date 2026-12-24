@@ -44,15 +44,16 @@ are the same for both and the `.nup` is the uncompressed dumps' byte for byte. A
 it was decompressed; anything else is encrypted again first.
 
 - A block NCZ is read where it is: each reader thread keeps its last block (`nx_ncz_thread_done` frees the calling thread's), and the writer's chunks
-  end at block ends so no block is decompressed twice. Block sizes 512 B to 16 MiB.
+  end at the last whole hash block before a block's end, so a chunk decompresses at most one block that another one did too. Block sizes 512 B to 16 MiB.
 - A solid NCZ cannot seek, and the trees and a BKTR update read the base anywhere, so it is decompressed once into a temporary file: `NXIMPORT_TMPDIR`
   when set, else the hidden folder `.<out file name>.unpack` beside the `.nup`. The file is unlinked as soon as it is open (its space comes back even if
   the process is killed; on Windows it is deleted when the import ends). The zstd window may be at most 128 MiB (nsz's default level asks for 8 MiB).
-- Every NCZ is checked before the writer starts: the rebuilt NCA's SHA-256 must start with its name and equal its CNMT record (the fixture's CNMT
-  now records real hashes and sizes), its keys must be the ones the ticket or prod.keys give (an NCZ's own keys are never a key source), its size the
-  header's; the title's meta NCA is checked against its name and its control NCA against its record. A solid NCZ is hashed while it is unpacked, a block
-  one in a pass of its own (parallel decompression, one hasher).
-- Progress: steps `unpack/<file name>` and `check/<file name>` come before the writer's, `done`/`total` counting only those bytes.
+- Before the writer starts, an NCZ's keys must be the ones the ticket or prod.keys give (an NCZ's own keys are never a key source) and its size the
+  header's; the title's meta NCA is checked against its name and its control NCA against its record. A solid NCZ is hashed while it is unpacked: the
+  rebuilt NCA's SHA-256 must start with its name and equal its CNMT record. A block NCZ is checked as the writer reads it, against the NCA's own hash
+  layers as a plain NCA is (below), so its blocks are read and decompressed once. Until core-0.1.7 a pass of its own hashed it whole first; that pass
+  is left only for a section whose layers `nx_sec_verify` does not know.
+- Progress: steps `unpack/<file name>` and, for that pass, `check/<file name>` come before the writer's, `done`/`total` counting only those bytes.
 - Stop: `nximport_cancel(1)` from any thread ends the unpack, the check and the writer within a second ("the import was stopped"); the flag is cleared
   when the import returns, and a caller clears it with `nximport_cancel(0)` before starting one.
 - The run-time reader never sets a store: the host still refuses compressed dumps (`peanuts_nsp.c`, `NSP-DIRECT.md`).
@@ -68,7 +69,7 @@ it. Run under AddressSanitizer, UBSan and ThreadSanitizer as well (2026-11-19: c
 
 Before 2026-11-24 a plain NCA's bytes were compared with nothing, so a damaged update (Pokémon Legends: Z-A 2.0.2: `data.trpfs` of the right size with a
 garbled index) became a `.nup` with a garbled file, and the build stopped later at the shader split with a raw `struct.error`. Now `job_nca` compares each
-content NCA's size with its CNMT record and its header (`nca_checks`), the writer refuses a container that ends before its last file, and `nx_sec_verify`
+content NCA's size with its CNMT record and its header (`job_nca`), the writer refuses a container that ends before its last file, and `nx_sec_verify`
 sets a check on the sections the writer reads: the ExeFS (HierarchicalSha256: one hash table, the master hash in the fs header, a short last block hashed as
 it is) and the RomFS (IVFC: five hash levels from the master hash down, each block zero-padded to its block size). The fs header itself is checked against
 its SHA-256 in the NCA header first: it holds the master hash and every level's place. A patch's RomFS is set up after `nx_nca_set_base`, its levels read
@@ -76,7 +77,7 @@ through the patched image. The levels are read and checked at once (level 5 is 1
 writer reads it, below the decompression (the hashes cover a compressed section's stored bytes), each block once (an atomic bit per block, any thread). A read
 that covers a block only in part reads the rest of it with `nx_sec_read_unchecked`. A patch reads its base's bytes through the base's own `nx_sec_read_raw`,
 so the base's damage is named as the base's. A section with a hash type or a layout this reader does not know, and a sparse base (its update's check covers
-what is read of it), is not checked: the import goes on as before. NCZs are not checked again (`nx_ncz_prepare` hashes them whole).
+what is read of it), is not checked: the import goes on as before. A solid NCZ is not checked again (`nx_ncz_prepare` hashes it whole).
 A base with no RomFS section (a stub base: Batman: Arkham Knight's has only an ExeFS and a logo) gives its update's patch no base: a patch that carries its
 whole RomFS is checked against its own levels as any patch is, and one with a relocation into the base is refused before the check would read that range
 and call the update damaged (`the update v<n> reads parts of the base game's RomFS, and the base <id> has no RomFS`).
@@ -127,7 +128,7 @@ public final class Native {
 With compressed inputs the steps `unpack/<file name>` and `check/<file name>` come first, their `done`/`total` counting only those bytes. `cancel(true)`
 from any thread (the service's Stop) makes `writeNup` return -1 within a second with `lastError()` "the import was stopped"; the caller clears it with
 `cancel(false)` before the next import. The probe's `size` is a title's program and data NCAs as its CNMT records them (the `.nup`'s size, also for a
-compressed file), `unpack` and `check` the bytes of its solid and block NCZs.
+compressed file), `unpack` the bytes of its solid NCZs, `check` 0.
 
 ## Speed (2026-11-12)
 

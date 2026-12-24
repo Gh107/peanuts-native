@@ -18,7 +18,7 @@
 //!
 //! The files are untrusted and their sizes are 64-bit: sums wrap as they did in C. Only `core`, and no panic (importer.rs).
 use crate::nx_sha256::{Sha256, nx_sha256_final, nx_sha256_init, nx_sha256_update};
-use core::ffi::c_int;
+use core::ffi::{CStr, c_char, c_int};
 use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -306,9 +306,32 @@ pub unsafe extern "C" fn nx_verify_read(
     OK
 }
 
+/// Whether an error says which file is damaged already: a patch's base (its own check), or a compressed file whose block does not decompress. That file
+/// is the one to replace, so nx_verify.c passes the error on as it is.
+/// # Safety
+/// `err` a C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nx_names_its_file(err: *const c_char) -> bool {
+    // SAFETY: the caller's string
+    let err = unsafe { CStr::from_ptr(err) }.to_bytes();
+    [&b" is damaged: "[..], b"the file is damaged"]
+        .iter()
+        .any(|say| err.windows(say.len()).any(|w| w == *say))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_error_that_names_its_file_is_passed_on() {
+        // SAFETY: C strings
+        let named = |e: &CStr| unsafe { nx_names_its_file(e.as_ptr()) };
+        assert!(named(c"base.nsp: the base game is damaged: the bytes at 0x10 of its RomFS do not match their checksum"));
+        assert!(named(c"base.nsz: 00.ncz: block 3 does not decompress (Data corruption detected): the file is damaged"));
+        assert!(!named(c"read past the end of the file"));
+        assert!(!named(c""));
+    }
 
     fn put(h: &mut [u8], at: usize, v: &[u8]) {
         h[at..at + v.len()].copy_from_slice(v);

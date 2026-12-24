@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	nca_checks		13a1e82042	gone			replaced by sec_checks, which block NCZs share, and the size check in job_nca

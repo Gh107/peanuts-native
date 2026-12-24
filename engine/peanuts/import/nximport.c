@@ -33,20 +33,20 @@ static int parse_tid(const char *s, uint64_t *tid) {
 }
 
 // ---------------------------------------------------------------- probe
-// the body of a content NCA when it is an NCZ of the title's container, counted as solid (unpacked) or block (checked)
-static void ncz_bytes(const NxTitle *t, const char *id, unsigned long long *unpack, unsigned long long *check) {
+// the body of a content NCA when it is a solid NCZ of the title's container: unpacked first (a block one is read where it is and checked on the way)
+static void ncz_bytes(const NxTitle *t, const char *id, unsigned long long *unpack) {
     char nm[48]; snprintf(nm, sizeof nm, "%s.nca", id);
     if (!id[0] || nx_container_find(t->c, nm)) return;
     snprintf(nm, sizeof nm, "%s.ncz", id); const NxEntry *e = nx_container_find(t->c, nm); NxNcz *z;
     if (!e || nx_ncz_open(&z, t->c, e)) return;   // a broken one: the import says why
-    if (nx_ncz_solid(z)) *unpack += nx_ncz_body(z); else *check += nx_ncz_body(z);
+    if (nx_ncz_solid(z)) *unpack += nx_ncz_body(z);
     nx_ncz_close(z);
 }
 
 static void fill_info(NxImportInfo *o, const NxTitle *t) {
     memset(o, 0, sizeof *o);
     o->size = t->program_size + t->data_size;
-    ncz_bytes(t, t->program, &o->unpack, &o->check); ncz_bytes(t, t->data, &o->unpack, &o->check);
+    ncz_bytes(t, t->program, &o->unpack); ncz_bytes(t, t->data, &o->unpack);
     snprintf(o->title_id, sizeof o->title_id, "%016llx", (unsigned long long)t->title_id);
     snprintf(o->app_id, sizeof o->app_id, "%016llx", (unsigned long long)t->app_id);
     o->kind = t->kind; o->version = t->version; o->programs = t->programs;
@@ -118,7 +118,7 @@ typedef struct Job {
     NxNca *ncas; int nncas;       // every NCA the trees read from (kept open: nodes point at them)
     NxNcz **ncz;                  // ncz[i]: the NCZ ncas[i] is read from (an NSZ's or XCZ's), else NULL
     char tmp[1200];               // where solid NCZs are unpacked: a hidden folder beside the .nup
-    long long prep_total, prep_done, prep_said; char prep_step[300];   // unpacking and checking the NCZs, before the trees: their own progress
+    long long prep_total, prep_done, prep_said; char prep_step[300];   // unpacking solid NCZs, before the trees: its own progress
     NxNode **dirs; uint32_t nd, dcap; NxNode **files; uint32_t nf, fcap; const char **step; // step[file id]
     uint8_t *pool; size_t pool_n, pool_cap; struct Intern *idx; uint32_t nidx, cidx;
     NxNode **shamap; uint32_t shacap;       // sha → written node
@@ -160,23 +160,33 @@ static void title_what(const NxTitle *t, char *out, size_t n) {
     else snprintf(out, n, "%s: the DLC %016llx", f, (unsigned long long)t->title_id);
 }
 
-// A plain NCA's sections the writer reads, checked as they are read against the NCA's own hash layers (nx_sec_verify): its ExeFS, and its RomFS unless that
-// is a patch, whose levels are read through the patched image (the update loop sets it up after nx_nca_set_base). Its size first, as its header gives it
-// (job_nca compared the entry with the CNMT's record before it opened the NCA)
-static int nca_checks(NxNca *n, const NxTitle *t, const NxEntry *e) {
+// The NCA that title t's NCZ rebuilds, whole, against its name and the SHA-256 its CNMT records; a solid one is unpacked on the way
+static int ncz_whole(Job *j, const NxTitle *t, const uint8_t sha[32], NxNcz *z) {
+    const char *id = t->kind == 2 ? t->data : t->program, *file = leaf_of(t->c->path); uint8_t got[32], want[16];
+    snprintf(j->prep_step, sizeof j->prep_step, "%s/%s", nx_ncz_solid(z) ? "unpack" : "check", file);
+    if (!nx_ncz_solid(z)) j->prep_total += (long long)nx_ncz_body(z);   // job_ncz_bytes counts the solid ones
+    if (j->progress) j->progress(j->user, j->prep_step, j->prep_done, j->prep_total);
+    if (nx_ncz_prepare(z, j->tmp, got, prep_tick, j)) return -1;
+    if (!nx_hex(id, want, 16) && !memcmp(got, want, 16) && !memcmp(got, sha, 32)) return 0;
+    nx_err("%s: %s.ncz does not match its checksum: the file is damaged or incomplete. Nothing was changed. Compress the game again from its dump, or build from the uncompressed file.", file, id);
+    return -1;
+}
+
+// Section s (-1: none) of title t's NCA, checked as the writer reads it (nx_sec_verify); a patch once it has its base. z: its NCZ, a solid one checked already
+static int sec_checks(Job *j, NxNca *n, int s, const NxTitle *t, const uint8_t sha[32], NxNcz *z) {
     char what[320]; title_what(t, what, sizeof what);
-    uint64_t hs; memcpy(&hs, n->hdr + 0x208, 8);
-    if (hs != e->size) { nx_err("%s is damaged: %s is %llu bytes, its header says %llu", what, e->name, (unsigned long long)e->size, (unsigned long long)hs); return -1; }
-    int ex = nx_nca_find_section(n, NX_FS_PFS0), ro = nx_nca_find_section(n, NX_FS_ROMFS);
-    if (ex >= 0 && nx_sec_verify(n, ex, what)) return -1;
-    if (ro >= 0 && n->sec[ro].crypt_type != 4 && nx_sec_verify(n, ro, what)) return -1;
+    int own = s >= 0 && !(z && nx_ncz_solid(z));
+    if (own && n->sec[s].crypt_type == 4) own = n->sec[s].bktr != NULL;
+    if (own && nx_sec_verify(n, s, what)) return -1;
+    if (own && z && !n->sec[s].check) return ncz_whole(j, t, sha, z);
     return 0;
 }
 
-// A content NCA of title t (its id, and the SHA-256 and size its CNMT records): <id>.nca, checked against its own hash layers as the writer reads it
-// (nca_checks), or <id>.ncz rebuilt from its compressed bytes and checked against both
+// A content NCA of title t (its id, and the SHA-256 and size its CNMT records): <id>.nca or <id>.ncz, checked against its own hash layers as
+// the writer reads it (sec_checks), a solid NCZ unpacked and checked whole first
 static NxNca *job_nca(Job *j, const NxTitle *t, const char *id, const uint8_t sha[32], uint64_t size) {
     const NxContainer *c = t->c;
+    char what[320]; title_what(t, what, sizeof what);
     if (j->nncas >= j->cap) { nx_err("too many NCAs"); return NULL; }
     char nm[48]; snprintf(nm, sizeof nm, "%s.nca", id);
     const NxEntry *e = nx_container_find(c, nm); NxNcz *z = NULL;
@@ -185,46 +195,38 @@ static NxNca *job_nca(Job *j, const NxTitle *t, const char *id, const uint8_t sh
     NxNca *n = &j->ncas[j->nncas];
     if (strlen(e->name) > 4 && !strcasecmp(e->name + strlen(e->name) - 4, ".ncz")) {
         if (nx_ncz_open(&z, c, e)) return NULL;
-        if (nx_nca_open_store(n, c, e, nx_ncz_store(z))) { nx_ncz_close(z); return NULL; }
-    } else {
-        if (size && e->size != size) {   // the container's entry is not the NCA the title's CNMT records (a damaged container header): nothing of it is read
-            char what[320]; title_what(t, what, sizeof what);
-            nx_err("%s is damaged: %s is %llu bytes, its title's metadata says %llu", what, e->name, (unsigned long long)e->size, (unsigned long long)size);
-            return NULL;
-        }
-        if (nx_nca_open(n, c, e)) return NULL;
     }
+    uint64_t is = z ? nx_ncz_store(z)->size : e->size;
+    if (size && is != size) {   // the container's entry is not the NCA the title's CNMT records (a damaged container header): nothing of it is read
+        nx_err("%s is damaged: %s is %llu bytes, its title's metadata says %llu", what, e->name, (unsigned long long)is, (unsigned long long)size);
+        nx_ncz_close(z); return NULL;
+    }
+    if (nx_nca_open_store(n, c, e, z ? nx_ncz_store(z) : NULL)) { nx_ncz_close(z); return NULL; }
     // fix (AUDIT #1): nx_nca_open can succeed with key_ok 0 (no titlekey/area key: key_why says why); it still opened the NCA's sections, so they must be closed here too
     if (!n->key_ok) { nx_err("%s in %s: %s", nm, c->path, n->key_why); nx_nca_close(n); nx_ncz_close(z); return NULL; }
-    if (!z && nca_checks(n, t, e)) goto fail;
+    if (u64(n->hdr + 0x208) != n->size) NX_FAIL("%s is damaged: %s is %llu bytes, its header says %llu", what, e->name, (unsigned long long)n->size, (unsigned long long)u64(n->hdr + 0x208));
     if (z) {
-        uint8_t got[32];
         // its keys are the ones the ticket or prod.keys give (never a key of its own: a compressed file opens only where its uncompressed one would)
         if (!nx_ncz_keys(z, n->key_raw)) NX_FAIL("%s: the keys inside %s do not match the ones from its ticket and your keys: the file is damaged, or was compressed from another dump", leaf_of(c->path), e->name);
-        { uint64_t hs; memcpy(&hs, n->hdr + 0x208, 8); if (hs != n->size) NX_FAIL("%s: %s rebuilds to %llu bytes, its header says %llu: the file is damaged", leaf_of(c->path), e->name, (unsigned long long)n->size, (unsigned long long)hs); }
         // the CNMT is the reference: its meta NCA (plain) against its name, the control NCA against its record, then this one
         if (t->meta && entry_sha_is(c, t->meta, NULL, 1)) goto fail;
         if (t->control[0]) { char cn[48]; snprintf(cn, sizeof cn, "%s.nca", t->control); const NxEntry *ce = nx_container_find(c, cn); if (ce && entry_sha_is(c, ce, t->control_sha, 1)) goto fail; }
-        snprintf(j->prep_step, sizeof j->prep_step, "%s/%s", nx_ncz_solid(z) ? "unpack" : "check", leaf_of(c->path));
-        if (j->progress) j->progress(j->user, j->prep_step, j->prep_done, j->prep_total);
-        if (nx_ncz_prepare(z, j->tmp, got, prep_tick, j)) goto fail;
-        uint8_t want[16];
-        if (nx_hex_prefix(e->name, want) || memcmp(got, want, 16) || memcmp(got, sha, 32))
-            NX_FAIL("%s: %s does not match its checksum: the file is damaged or incomplete. Nothing was changed. Compress the game again from its dump, or build from the uncompressed file.", leaf_of(c->path), e->name);
+        if (nx_ncz_solid(z) && ncz_whole(j, t, sha, z)) goto fail;
     }
+    if (sec_checks(j, n, nx_nca_find_section(n, NX_FS_PFS0), t, sha, z) || sec_checks(j, n, nx_nca_find_section(n, NX_FS_ROMFS), t, sha, z)) goto fail;
     j->ncz[j->nncas] = z; j->nncas++; return n;
 fail:
     nx_nca_close(n); nx_ncz_close(z); return NULL;
 }
 
-// What unpacking and checking the job's NCZs will take (their bodies' bytes), before any is opened for good: the titles the writer takes, as it takes them
+// What unpacking the job's solid NCZs will take (their bodies' bytes), before any is opened for good: the titles the writer takes, as it takes them
 static int job_ncz_bytes(const NxTitle *t, const char *id, uint64_t *sum) {
     char nm[48]; snprintf(nm, sizeof nm, "%s.nca", id);
     if (!id[0] || nx_container_find(t->c, nm)) return 0;
     snprintf(nm, sizeof nm, "%s.ncz", id); const NxEntry *e = nx_container_find(t->c, nm); NxNcz *z;
     if (!e) return 0;   // missing: job_nca says so
     if (nx_ncz_open(&z, t->c, e)) return -1;
-    *sum += nx_ncz_body(z); nx_ncz_close(z); return 0;
+    *sum += nx_ncz_solid(z) ? nx_ncz_body(z) : 0; nx_ncz_close(z); return 0;
 }
 
 static int add_pkg(Job *j, const NxTitle *t, int kind, uint64_t tid, uint32_t ver, NxNode *exefs, NxNode *romfs) {
@@ -649,8 +651,7 @@ int nximport_write_nup_take(const char *out_nup, const char **inputs, int n_inpu
     // the base first (its RomFS is the updates' base), then the updates by version, then the add-ons
     const NxTitle *base = NULL; NxNca *base_prog = NULL; int base_rom = -1;
     for (int i = 0; i < n_inputs && !base; i++) for (int k = 0; k < src[i].n; k++) if (src[i].ts[k].kind == 0 && src[i].ts[k].title_id == base_tid) { base = &src[i].ts[k]; break; }
-    // compressed inputs: where solid NCZs are unpacked (NXIMPORT_TMPDIR, else a hidden folder beside the .nup, which is gone again at the end), and what
-    // unpacking and checking them takes, for their progress. The titles as the loops below take them: the base, each update version once, each add-on once
+    // where solid NCZs are unpacked (NXIMPORT_TMPDIR, else a hidden folder beside the .nup, gone again at the end), and what that takes, for its progress
     { const char *td = getenv("NXIMPORT_TMPDIR"), *sl = strrchr(out_nup, '/'), *bs = strrchr(out_nup, '\\'); if (bs && (!sl || bs > sl)) sl = bs;
       if (td && *td) snprintf(j->tmp, sizeof j->tmp, "%s", td);
       else snprintf(j->tmp, sizeof j->tmp, "%.*s.%s.unpack", sl ? (int)(sl - out_nup + 1) : 0, out_nup, sl ? sl + 1 : out_nup); }
@@ -698,10 +699,9 @@ int nximport_write_nup_take(const char *out_nup, const char **inputs, int n_inpu
                 if (base_rom < 0) { const NxBktr *b = pn->sec[ro].bktr;
                     for (uint32_t r = 0; r < b->nr; r++) if (!b->r[r].patch && b->r[r].end > b->r[r].virt)
                         NX_FAIL("the update v%u reads parts of the base game's RomFS, and the base %s has no RomFS: the base is not the one this update was made for", t->version, base_title_id); }
-                // the patched image against the update's own hash levels (an NCZ was checked whole already): what the update carries and what it maps from the
-                // base, as the writer reads it. The base's bytes are checked against the base's levels on the way (bktr_read), so each file is named for its own
-                // over a base with no RomFS every byte it checks is the update's own
-                if (!j->ncz[j->nncas - 1]) { char what[320]; title_what(t, what, sizeof what); if (nx_sec_verify(pn, ro, what)) goto out; }
+                // the patched image against the update's own hash levels: what the update carries and what it maps from the base, as the writer reads it. The
+                // base's bytes are checked against the base's levels on the way (bktr_read), so each file is named for its own
+                if (sec_checks(j, pn, ro, t, t->program_sha, j->ncz[j->nncas - 1])) goto out;
             }
             NxNode *exefs = ex >= 0 ? nx_pfs0_tree(pn, ex) : NULL; if (ex >= 0 && !exefs) goto out;
             NxNode *romfs = ro >= 0 ? nx_romfs_tree(pn, ro) : NULL; if (ro >= 0 && !romfs) { nx_node_free(exefs); goto out; }
@@ -740,7 +740,7 @@ int nximport_write_nup_take(const char *out_nup, const char **inputs, int n_inpu
                 // out with a line saying so, and the .nup is the one the inputs give without it
                 if (!pp) { fprintf(stderr, "nximport: the update v%u patches program %d's RomFS, and the base %s has no program %d among the inputs: program %d's update is left out\n", t->version, q, base_title_id, q, q); continue; }
                 if (nx_nca_set_base(pn, ro, pr >= 0 ? pp : NULL, pr)) goto out;
-                if (!j->ncz[j->nncas - 1]) { char what[320]; title_what(t, what, sizeof what); if (nx_sec_verify(pn, ro, what)) goto out; }
+                if (sec_checks(j, pn, ro, t, t->program_sha, j->ncz[j->nncas - 1])) goto out;
             }
             NxNode *exefs = ex >= 0 ? nx_pfs0_tree(pn, ex) : NULL; if (ex >= 0 && !exefs) goto out;
             NxNode *romfs = ro >= 0 ? nx_romfs_tree(pn, ro) : NULL; if (ro >= 0 && !romfs) { nx_node_free(exefs); goto out; }

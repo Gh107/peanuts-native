@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Peanuts Native in one command: game files -> a .nup -> a pack for the Android app -> (with --push) the phone.
 #   .nsp / .xci files      nximport_cli (engine/peanuts/import, built here with cmake when it is missing or older than its sources) makes the .nup
-#   .nsz / .xcz files      the same: compressed with nsz, each NCA is rebuilt and checked against its SHA-256 (a solid .nsz is unpacked into a temporary file
+#   .nsz / .xcz files      the same: compressed with nsz, each NCA is rebuilt and checked against its own checksums (a solid .nsz is unpacked into a temporary file
 #                          beside the .nup while it imports, about the size of the game; the space this needs is said before the import)
 #   a .nup or a dump       the import is skipped; the pack is made from it as it is
 #   the pack               scripts/pack_android.py (its own options go after --)

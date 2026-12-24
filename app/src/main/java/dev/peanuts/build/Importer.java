@@ -60,7 +60,7 @@ public final class Importer {
 
     /**
      * What an import of these files takes, from the probe (the importer loaded with keys): {the .nup's bytes (the CNMT's sizes of the titles of appId), the
-     * bytes of solid compressed files it unpacks into a temporary file, the bytes of block ones it reads once more to check}. A file the probe cannot
+     * bytes of solid compressed files it unpacks into a temporary file, the bytes it reads once more to check: 0 since blocks are checked as they are written}. A file the probe cannot
      * size (an older importer, no title of appId in it) counts with its own length. An update or DLC that stays out (take) counts nothing
      */
     static long[] sizes(List<File> inputs, String appId, FileChoice take) {

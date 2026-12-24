@@ -64,7 +64,7 @@ Yes. Files compressed with nsz (`.nsz`, `.xcz`) build like `.nsp` and `.xci`, al
 uncompressed update, for example. You do not need an uncompressed copy of the game.
 
 - The import rebuilds each compressed part of the game and checks it against the checksums the game's own files carry
-  before it writes the `.nup`. A damaged or incomplete file stops the build with its name, and nothing is changed: copy or
+  while it writes the `.nup`. A damaged or incomplete file stops the build with its name, and nothing is changed: copy or
   compress the file again, or build from the uncompressed file.
 - A file compressed as one solid stream is unpacked first into a temporary file beside the `.nup`, which is deleted when the
   import ends. It needs about the game's size in extra free space while the import runs. The **Space** row of the game's

@@ -88,7 +88,7 @@ Other inputs: a `.nup` (`... "Game [01006BB00C6F0000][v131072].nup" --push --des
 
 Files compressed with nsz go in like `.nsp` and `.xci`, mixed with them as you like (an `.nsz` base with an `.nsp` update, say). The `.nup` is the same, byte for byte, as the one from the uncompressed files.
 
-- Every compressed NCA is rebuilt and checked against the SHA-256 the game's own metadata records before anything is written. A damaged or cut-off file stops the import with its name; nothing is changed.
+- A solid compressed NCA is rebuilt and checked against the SHA-256 the game's own metadata records before anything is written; one in blocks is checked as it is written, as an uncompressed one is (below). A damaged or cut-off file stops the import with its name; nothing is changed.
 - An uncompressed NCA is checked against its own hash layers as it is read (the IVFC levels of its RomFS, the hash table of its ExeFS; GitHub issue #561), and its size against the metadata. A damaged or cut-off `.nsp` or `.xci` stops the import with its name and whether it is the base, the update or a DLC: `<file>: the update v393216 is damaged or incomplete: …`. No `.nup` is written.
 - A **block** file (nsz `-B`, the `.xcz` default) is read where it is: no extra space.
 - A **solid** file (the `.nsz` default) cannot be read out of order, so the importer unpacks it once into a temporary file beside the `.nup`, in the hidden folder `.<name>.nup.tmp.unpack`, and deletes it when the import ends. While it imports the folder needs about the game's size twice (the `.nup` and the unpacked copy); the builder says how much before it starts. `NXIMPORT_TMPDIR` puts the temporary file on another drive.

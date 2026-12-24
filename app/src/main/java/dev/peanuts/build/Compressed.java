@@ -5,7 +5,7 @@ import java.util.Locale;
 
 /**
  * Compressed game files, .nsz and .xcz (issue #149): what the build says about them. The importer (engine/peanuts/import, nx_ncz.c) does the work: it unpacks a
- * solid file into a temporary file beside the .nup and checks every compressed NCA against its SHA-256 before it writes, reporting those as the steps
+ * solid file into a temporary file beside the .nup and checks it before it writes (one in blocks as it writes), reporting that as the steps
  * "unpack/&lt;file&gt;" and "check/&lt;file&gt;" ahead of the writer's own. Plain Java (JVM-tested: tests/test_compressed.py).
  */
 public final class Compressed {

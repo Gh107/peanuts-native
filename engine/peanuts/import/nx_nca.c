@@ -617,12 +617,12 @@ int nx_sec_read_tc(NxNca *n, int s, uint64_t off, void *buf, size_t len, NxCompC
     return len ? comp_read(n, s, off - S->data_off, buf, len, cc) : 0;
 }
 int nx_sec_read(NxNca *n, int s, uint64_t off, void *buf, size_t len) { return nx_sec_read_tc(n, s, off, buf, len, NULL); }
-
 uint64_t nx_sec_chunk_end(NxNca *n, int s, uint64_t off, uint64_t want_end, uint64_t limit) {
     if (s < 0 || s > 3 || !n->sec[s].present) return want_end;
     const NxSection *S = &n->sec[s]; const NxComp *c = S->comp;
     if (n->store && n->store->unit_end && !S->compressed && !S->sparse && S->crypt_type != 4 && want_end < limit) {   // an NCZ's blocks: one worker each
         uint64_t end = n->store->unit_end(n->store, S->off + want_end) - S->off;
+        if (S->check && end > off + S->check->block) end -= (end - S->check->at) & (S->check->block - 1);   // whole hash blocks: one across two chunks is read twice
         return end < limit ? end : limit;
     }
     if (!S->compressed || !c || want_end >= limit || want_end <= S->data_off) return want_end;

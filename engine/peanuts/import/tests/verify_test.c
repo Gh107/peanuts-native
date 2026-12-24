@@ -4,8 +4,7 @@
 // role named, no .nup written: a file cut short, a container entry shorter than its NCA, a byte flipped in the base's RomFS (read through the update, and
 // read for the base's own package), in the update's RomFS (its header and a file it carries), in its ExeFS, in a hash level, in an fs header, and in an LZ4
 // section's stored bytes. A byte the update no longer reads from the base does not stop the import. An LZ4 base whose hash levels are sized for more than
-// its stored data (the unused hashes zeros, as Echoes of Wisdom's) imports, and a byte of its data or its used hashes is still refused. So does a plain base whose unused hashes fill whole
-// blocks two levels up (Hollow Knight: Silksong's), and a byte of its used hashes is still refused.
+// its stored data (the unused hashes zeros, as Echoes of Wisdom's, or whole blocks two levels up, as Hollow Knight: Silksong's) imports; a byte it uses is refused.
 #define _GNU_SOURCE
 #include "nximport.h"
 #include "nsp_fixture.h"
@@ -179,6 +178,7 @@ int main(void) {
     if (kept < 0) abort();
     copy_file(g.base, bp); copy_file(g.upd, up); flip(bp, at_sec(&b, 1, FX_HASH + g.bf[kept].at + g.bf[kept].size / 2));
     { const char *e[] = { what_base, "of its RomFS do not match their checksum", NULL }; refused("a base byte the update reads from the base", in, 2, TID, e);
+      CHECK(!strncmp(nximport_last_error(), what_base, strlen(what_base)), "  the message starts with the base's file, the one to replace");
       nximport_set_keep_base(1); refused("  the same with the base's own package kept", in, 2, TID, e); nximport_set_keep_base(0); }
     // a byte of a base file the update replaced: the import never reads it, and goes through
     int gone = -1; for (int i = 11; i < g.nbf; i++) if (i % 4 == 1 && g.bf[i].size > 4096) { gone = i; break; }

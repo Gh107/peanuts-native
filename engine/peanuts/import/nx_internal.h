@@ -56,11 +56,11 @@ typedef struct NxCompCache { const struct NxComp *comp; uint8_t *out, *in; size_
 typedef struct NxComp { NxCompEntry *e; uint32_t n; uint64_t total, table_off; NxCompCache cache; int shared; /* nx_sec_share */ } NxComp;
 void nx_comp_cache_free(NxCompCache *c);
 // A check of a section's raw bytes against the hash layers its NCA carries (nx_verify.c, set by nx_sec_verify; the importer only, the run-time reader never
-// sets one): read() is called after every nx_sec_read_raw of the section with the bytes read, from any thread, and fails (-1 with the reason) when they do
-// not match; free() when the NCA is closed
+// sets one): read() is called after every nx_sec_read_raw of the section with the bytes read, from any thread, and fails when they do not match
 typedef struct NxCheck {
     int (*read)(struct NxCheck *k, struct NxNca *n, int sec, uint64_t off, const uint8_t *buf, size_t len);
     void (*free)(struct NxCheck *k);
+    uint64_t at; uint32_t block;   // the checked blocks: from at on, block bytes each
 } NxCheck;
 typedef struct NxSection {
     int present, fs_type /* NX_FS_ROMFS 0, NX_FS_PFS0 1 */, hash_type, crypt_type /* 1 none 2 xts 3 ctr 4 bktr */;
@@ -176,9 +176,9 @@ NxStore *nx_ncz_store(NxNcz *z);
 int nx_ncz_solid(const NxNcz *z);
 uint64_t nx_ncz_body(const NxNcz *z);       // the bytes of its body (what nx_ncz_prepare decompresses)
 int nx_ncz_keys(const NxNcz *z, const uint8_t key[16]);   // 1 when every encrypted range has this key
-// Solid: decompressed into a temporary file in tmp_dir (made when missing), which the store reads from then on. Block: every block read once. Either way
-// sha is the rebuilt NCA's SHA-256. tick(user, bytes) is called on this thread as the body goes by. 0 ok. tmp_dir NULL: a solid NCZ is only hashed (and
-// cannot be read afterwards)
+// Solid: decompressed into a temporary file in tmp_dir (made when missing), which the store reads from then on. Block: every block read once (only for an
+// NCA its own hash layers cannot check: nximport.c sec_checks). Either way sha is the rebuilt NCA's SHA-256. tick(user, bytes) is called on this thread as
+// the body goes by. 0 ok. tmp_dir NULL: a solid NCZ is only hashed (and cannot be read afterwards)
 int nx_ncz_prepare(NxNcz *z, const char *tmp_dir, uint8_t sha[32], void (*tick)(void *user, uint64_t bytes), void *user);
 void nx_ncz_thread_done(void);              // frees this thread's block cache (the writer's threads free theirs when they end)
 // Stop (nximport_cancel): the long loops look at it and fail with "the import was stopped"

@@ -1,12 +1,9 @@
 // libnximport: a section's bytes checked against the hash layers of its NCA while the importer reads them (nx_sec_verify, nx_internal.h). The importer
 // only: the run-time reader (the host's copy of nx_nca.c) never sets a check, and this file is not among its sources (app/host/CMakeLists.txt NSP_C).
-// Before this check a plain NCA's bytes were never compared with anything (an NCZ's are: nx_ncz.c rebuilds and hashes it whole), so a damaged or cut dump
-// became a .nup with garbled files, and the build stopped later with a raw error (GitHub issue #561: Pokémon Legends: Z-A's data.trpfs, its index garbled).
+// Without this check a damaged or cut dump became a .nup with garbled files, and the build stopped later with a raw error (GitHub issue #561).
 // The formats and the checks themselves are in crates/rt-host/src/nx_verify.rs; here are the memory, the reads and the words of the errors.
-// The hashes cover the bytes as they are stored, so the check sits below the decompression, in nx_sec_read_raw: the hash levels are read
-// and checked here once, and the data level as the writer reads it, every block once.
-// The cost on a phone is CPU only: the writer reads every byte anyway, and a read that covers a block only in part reads the rest of that block (from the
-// page cache, as a rule: its neighbour was just read).
+// The hashes cover the bytes as stored, so the check sits below the decompression, in nx_sec_read_raw: the hash levels once here, the data as it is read.
+// The cost on a phone is CPU only: the writer reads every byte anyway, and a read of a part of a block reads its rest (from the page cache, as a rule).
 #define _FILE_OFFSET_BITS 64
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -26,6 +23,7 @@ typedef struct NxvLayers { uint8_t master[32]; NxvLevel hash[5], data; int level
 typedef struct NxvBlock { uint64_t off; size_t len; } NxvBlock;
 int nx_verify_layers(const uint8_t *hdr, int sec, int hash_type, int sparse, const uint64_t *size, NxvLayers *l);
 int nx_verify_level(const NxvLevel *v, const uint8_t *data, const uint8_t *above);
+_Bool nx_names_its_file(const char *err);
 int nx_verify_read(const NxvLayers *l, const uint8_t *hash, _Atomic uint64_t *done, uint64_t off, const uint8_t *buf, size_t len, NxvBlock *at);
 
 typedef struct Verify {
@@ -57,9 +55,9 @@ static int v_read(NxCheck *k, NxNca *n, int s, uint64_t off, const uint8_t *buf,
             return -1;
         }
         if (nx_sec_read_unchecked(n, s, b.off, tmp, b.len)) {
-            char why[256];
-            snprintf(why, sizeof why, "%s", nximport_last_error());
             free(tmp);
+            if (nx_names_its_file(nximport_last_error())) return -1;
+            char why[256]; snprintf(why, sizeof why, "%s", nximport_last_error());
             return damaged(v->what, "its %s cannot be read at %#llx (%s)", v->part, (unsigned long long)b.off, why);
         }
         r = nx_verify_read(&v->l, v->hash, v->done, b.off, tmp, b.len, &b);
@@ -77,7 +75,8 @@ static uint8_t *level_read(NxNca *n, int s, const Verify *v, uint64_t off, uint6
     if (!b) { nx_err("out of memory"); return NULL; }
     if (nx_sec_read_unchecked(n, s, off, b, (size_t)size)) {
         char why[256]; snprintf(why, sizeof why, "%s", nximport_last_error());
-        damaged(v->what, "hash level %d of its %s cannot be read (%s)", level, v->part, why); free(b); return NULL;
+        if (!nx_names_its_file(nximport_last_error())) damaged(v->what, "hash level %d of its %s cannot be read (%s)", level, v->part, why);
+        free(b); return NULL;
     }
     return b;
 }
@@ -140,6 +139,7 @@ int nx_sec_verify(NxNca *n, int s, const char *what) {
     }
     if (!(v->done = calloc((size_t)((v->l.data.blocks + 63) / 64) + 1, sizeof *v->done))) { nx_err("out of memory"); v_free(&v->k); return -1; }
     v->k.read = v_read; v->k.free = v_free;
+    v->k.at = v->l.data.off; v->k.block = v->l.data.block;
     S->check = &v->k;
     if (getenv("NX_DEBUG")) fprintf(stderr, "nximport: %s: section %d (%s) is checked as it is read: %llu blocks of %u bytes from %#llx\n", what, s, v->part,
                                     (unsigned long long)v->l.data.blocks, v->l.data.block, (unsigned long long)v->l.data.off);
