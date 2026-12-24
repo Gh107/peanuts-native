@@ -249,6 +249,11 @@
 #define PN_QUEUE_FENCE_DEFERRED 64
 
 /**
+ * The frame limit that means "Auto" (`DM_FPS_LIMIT=1`): no game is held to one frame a second.
+ */
+#define PN_FPS_LIMIT_AUTO 1
+
+/**
  * Sleep between looks while the watchdog is on (a new test period takes effect at once).
  */
 #define PN_WATCHDOG_FAST_SLICE_MS 50
@@ -1392,12 +1397,20 @@ uint64_t pn_sched_latency_slip(uint64_t *seen);
  * profile has no rows for or one prepared before it had them, a limit under 60 would slow the game down by as much, so 60
  * stays. A game that shipped at 30 fps keeps its limit: there 30 is the right speed.
  *
+ * With [`PN_FPS_LIMIT_AUTO`] it is the rate the device holds (`rate_auto`), 30 at the most while heat holds 30 (`hot`).
+ *
  * `one_vsync`: the profile's `present_interval display`; the launcher says it too, as `DM_FPS_COUNTS_FRAMES`. `clocked`: the
  * main has the state page of a frame step, or memory rows of FPSLocker's.
  */
 int32_t pn_sched_rate_limit(int32_t limit,
+                            bool hot,
                             bool one_vsync,
                             bool clocked);
+
+/**
+ * The rate that `limit` stands for, whatever heat or a main allow: Auto's, or the limit itself.
+ */
+int32_t pn_sched_rate_chosen(int32_t limit);
 
 /**
  * `DM_PRESENT_HZ` (0: presents are not paced) and `DM_PRESENT_INTERVAL` (`display`: one frame a vsync).
@@ -1451,12 +1464,12 @@ uint64_t pn_sched_rate_deadline(const struct PnRateHost *host,
                                 uint64_t period);
 
 /**
- * At each present, before its period is taken: the frame step.
+ * At each present, before its period is taken: the frame step, and the frame rate "Auto". true = Auto chose another rate.
  *
  * # Safety
  * As for [`pn_sched_rate_fps`]; `present` must point to the present.
  */
-void pn_sched_rate_present(const struct PnRateHost *host,
+bool pn_sched_rate_present(const struct PnRateHost *host,
                            uint8_t *page,
                            const struct PnRatePresent *present);
 

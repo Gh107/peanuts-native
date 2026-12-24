@@ -42,6 +42,11 @@ static const char *pn_env_get(const char *name) {
         if (!strncmp(s, name, n) && s[n] == '=') { char *to = found[used++ % 16]; snprintf(to, 256, "%.*s", (int)strcspn(s + n + 1, ";"), s + n + 1); return to; }
     return NULL;
 }
+static bool thermal_cap_switch(void) {   // rt-config reads the process's environment, not these switches
+    const char *e = pn_env_get("DM_THERMAL_CAP");
+    return e && *e && strcmp(e, "0") != 0;
+}
+#define pn_rt_config_thermal_cap_env(...) thermal_cap_switch()
 
 // ---- time
 static uint64_t clock_now = 5000000000ull, cpu_now = 1000000000ull;

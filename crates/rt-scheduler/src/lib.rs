@@ -32,6 +32,7 @@ pub mod present_policy;
 pub mod present_time;
 pub mod queue_sched;
 pub mod queue_waits;
+pub mod rate_auto;
 /// cbindgen:ignore
 pub mod tail;
 pub mod watchdog;
@@ -103,6 +104,7 @@ pub use present_policy::{
 pub use present_time::{
     PnPresentClock, PnPresentImage, PnPresentTime, pn_sched_present_time, present_time,
 };
+pub use rate_auto::PN_FPS_LIMIT_AUTO;
 pub use watchdog::{
     PN_WATCHDOG_DEFAULT_PERIOD_MS, PN_WATCHDOG_FAST_SLICE_MS, PN_WATCHDOG_IDLE_SLICE_MS,
     PnWatchdog, PnWatchdogAction, PnWatchdogInput, pn_sched_watchdog_look,

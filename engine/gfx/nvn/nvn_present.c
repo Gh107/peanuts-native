@@ -1,5 +1,6 @@
 // NVN submit and present: the suspend gate, the window, acquire, present pacing, the frame step and thermal cap, per-frame timing and long-frame logs
 #include "nvn_internal.h"
+#include "../../include/pn_engine_config.h"
 pthread_mutex_t g_sub_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static _Atomic uint64_t g_sub_wall_ns, g_sub_cpu_ns;   // Wall clock / this thread's CPU time for submit (excluding present) (taken away per frame)
@@ -234,16 +235,14 @@ __attribute__((weak)) int dm_movie_playing(void) { return 0; }   // hle_movie.c:
 // opt-in on Android (a profile's thermal_cap 1 sets DM_THERMAL_CAP=1; vka_perf.c dm_thermal_now)
 static bool thermal_cap_on(void) {
     static _Atomic int on = -1;
-    if (on < 0) {
-        const char *e = pn_env_get("DM_THERMAL_CAP");
-        on = e && *e && strcmp(e, "0") != 0;
-    }
+    if (on < 0) on = pn_rt_config_thermal_cap_env();
     return on;
 }
 int dm_thermal_capped(void) { return pn_sched_rate_hot(&g_rate_host); }   // hle_fpslock.c limit_raw (a frame limit above 30 holds 30 while capped), the cap status (input_android.c nxhost_fps_cap_status: held for heat)
 __attribute__((weak)) int dm_fps_limit_step(void) { return 0; }   // hle_fpslock.c; graphics unit tests have no host
 __attribute__((weak)) int dm_fps_target(void) { const char *e = pn_env_get("DM_FPS_TARGET"); return e ? atoi(e) : DM_GAME_FPS_TARGET; }   // hle_fpslock.c; graphics unit tests have no host
 __attribute__((weak)) int dm_fps_target_gen(void) { return 0; }
+__attribute__((weak)) void dm_fps_step_fold(void) {}   // hle_fpslock.c: the limit goes into the state page
 __attribute__((weak)) int dm_fps_lock_floor(void) { return 0; }
 int nvn_game_fps(void) { return pn_sched_rate_fps(&g_rate_host, dm_fps_state); }
 static void present_cfg(const win_t *o) {
@@ -301,7 +300,8 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
     shp_report(o->presents);   // (DM_MEM_FILEBACK; the per-pool lines stop at 8, then every 64th)
     dm_fps_lock_tick(); dm_ue_cvar_tick();
     PnRatePresent now_shown = {.present = o->presents, .frame = g_frame, .start = atomic_exchange(&g_fs_start, 0), .waited = atomic_exchange(&g_fs_wait, 0)};   // (taken before the call: the game may acquire on another thread meanwhile)
-    pn_sched_rate_present(&g_rate_host, dm_fps_state, &now_shown);
+    bool other_rate = pn_sched_rate_present(&g_rate_host, dm_fps_state, &now_shown);
+    if (other_rate) dm_fps_step_fold();   // Auto chose it
     static uint64_t prev_in, prev_out, prev_pass, prev_draw;
     present_cfg(o);
     {

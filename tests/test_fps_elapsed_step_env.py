@@ -24,7 +24,7 @@ class ElapsedStepEnv(unittest.TestCase):
     def test_the_frame_limit_asks_whether_the_main_has_the_clock(self):
         lock = (REPO / 'engine/host/hle_fpslock.c').read_text(encoding='utf-8')
         limit = lock[lock.index('static int limit_raw(void) {'):]
-        self.assertIn('pn_sched_rate_limit(l, DM_GAME_PRESENT_DISPLAY, dm_fps_state || g_fpw_main)', limit[:limit.index('\n}')])
+        self.assertIn('pn_sched_rate_limit(l, hot, DM_GAME_PRESENT_DISPLAY, dm_fps_state || g_fpw_main)', limit[:limit.index('\n}')])
 
     def test_the_launcher_says_that_the_game_counts_frames(self):
         activity = ACTIVITY.read_text(encoding='utf-8')
