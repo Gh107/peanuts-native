@@ -1,0 +1,56 @@
+format	1
+# Mario vs. Donkey Kong 1.0.1. The framework samples the request once per frame,
+# either on entry or while keeping a pair. It skips both loads on the second tick.
+# Both sites follow the same call. x10-x15, LR and flags are dead, x8 is live at entry.
+# State +0x40 holds the counter through which updates have been paid, scaled by 60.
+# One tick costs CNTFRQ exactly. Limit the debt to three ticks and start with one.
+# Charge the second tick even when the game requested it itself.
+step_label	43ae51ee9766867da5f1272ca0d3d8a6	clock
+step_adrp	43ae51ee9766867da5f1272ca0d3d8a6	x11	state	frame step state page
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	d53be04c	mrs x12, cntvct_el0
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	d53be00d	mrs x13, cntfrq_el0
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	d280078e	mov x14, #60
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	9b0e7d8c	mul x12, x12, x14
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	f940216e	ldr x14, [x11, #0x40]
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	cb0d018f	sub x15, x12, x13
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	f10001df	cmp x14, #0
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	9a8e01ee	csel x14, x15, x14, eq  first frame
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	cb0d01ef	sub x15, x15, x13
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	cb0d01ec	sub x12, x15, x13
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	eb0c01df	cmp x14, x12
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	9a8e318e	csel x14, x12, x14, lo  forget old debt after a stall
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	eb0f01df	cmp x14, x15
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	3951626a	ldrb w10, [x19, #0x458]
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	1a9f87ef	cset w15, ls  two ticks due
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	2a0f014a	orr w10, w10, w15
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	8b0d01ce	add x14, x14, x13
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	8b0d01cf	add x15, x14, x13
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	7200015f	tst w10, #1
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	9a8e11ee	csel x14, x15, x14, ne
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	f900216e	str x14, [x11, #0x40]
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	d65f03c0	ret
+step_site	43ae51ee9766867da5f1272ca0d3d8a6	0x64c114	69625139
+step_label	43ae51ee9766867da5f1272ca0d3d8a6	enter
+step_bl	43ae51ee9766867da5f1272ca0d3d8a6	clock	w10 = request including the original bit
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	2a0a03e9	mov w9, w10
+step_b	43ae51ee9766867da5f1272ca0d3d8a6	0x64c118	resume
+step_put	43ae51ee9766867da5f1272ca0d3d8a6	0x64c114	b:enter	sample the elapsed clock on entry
+step_site	43ae51ee9766867da5f1272ca0d3d8a6	0x64c140	68625139
+step_label	43ae51ee9766867da5f1272ca0d3d8a6	keep
+step_bl	43ae51ee9766867da5f1272ca0d3d8a6	clock	w10 = request including the original bit
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	2a0a03e8	mov w8, w10
+step_b	43ae51ee9766867da5f1272ca0d3d8a6	0x64c144	resume
+step_put	43ae51ee9766867da5f1272ca0d3d8a6	0x64c140	b:keep	sample the elapsed clock on the paired path
+# At phase one only the first tick has finished. Its short time would count toward interval one
+# even under continuous load. Use the controller's no-sample path for that phase only.
+step_site	43ae51ee9766867da5f1272ca0d3d8a6	0x4882b4	288c40f9
+step_label	43ae51ee9766867da5f1272ca0d3d8a6	sample
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	3948882a	ldrb w10, [x1, #0x222] (framework phase)
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	1200054a	and w10, w10, #3
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	7100055f	cmp w10, #1
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	f9408c28	ldr x8, [x1, #0x118] (original elapsed ticks)
+step_word	43ae51ee9766867da5f1272ca0d3d8a6	9a8803e8	csel x8, xzr, x8, eq
+step_b	43ae51ee9766867da5f1272ca0d3d8a6	0x4882b8	resume
+step_put	43ae51ee9766867da5f1272ca0d3d8a6	0x4882b4	b:sample	measure the cost of the whole pair when choosing the next interval
+cut	43ae51ee9766867da5f1272ca0d3d8a6	0x4388b0	01102c1e	e103271e	fmov s1, wzr (pair both updates before the present wait)
+binding	what=elapsed second simulation update	now=build	goal=game	purpose=frame rate	why=the game advances one tick per update even below 60 fps	blocked=the update and interval controller sites are specific to this build
