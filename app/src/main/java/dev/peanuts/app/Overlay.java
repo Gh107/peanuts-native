@@ -139,7 +139,7 @@ final class Overlay {
         batLevel = l >= 0 && s > 0 ? l * 100 / s : -1;
         batTemp = t != Integer.MIN_VALUE ? t / 10f : Float.NaN;
         // plugged in counts: the PNM-N49 reports "discharging" on a 5 V charger that only holds the level
-        charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL || b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+        charging = dev.peanuts.ui.GameStats.charging(st, b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0));
     }
 
     private float mainCap() {
