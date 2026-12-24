@@ -204,7 +204,7 @@ pub struct PnVkbTexDevice {
     pub plain_rgba8ui: bool,
     /// The sample counts colour and depth are both drawn with (`VkSampleCountFlags`).
     pub sample_counts: u32,
-    /// R11G11B10F passes without a depth buffer get one of ours (`PnBackendDefaults::scratch_depth`).
+    /// Passes into one image of some formats without a depth buffer get one of ours (`PnBackendDefaults::scratch_depth`).
     pub scratch_depth: bool,
     pub fns: PnVkbTexFns,
 }

@@ -156,8 +156,8 @@ pub struct PnBackendDefaults {
     /// `DM_VK_PRECISE_POS`: a vertex, tessellation or geometry shader's multiplies and adds round each, as the guest's do
     /// (Arm's driver fuses them differently in two programs that draw the same geometry, and an `EQUAL` depth test fails).
     pub precise_pos: bool,
-    /// `DM_VK_SCRATCH_DEPTH`: a pass into one R11G11B10F image without a depth buffer gets one that nothing reads or writes
-    /// (Arm's driver at times leaves such a target empty or full of random values).
+    /// `DM_VK_SCRATCH_DEPTH`: a pass into one R11G11B10F, RGBA32F or R8G8 image without a depth buffer gets one that
+    /// nothing reads or writes (Arm's driver at times leaves such a target empty, damaged or without a channel).
     pub scratch_depth: bool,
     /// `DM_VK_RGBA8UI_PLAIN`: an `R8G8B8A8_UINT` image is made without lossless compression. Turnip on an Adreno 735 or 750
     /// reads wrong 16x4 blocks from a compressed one (`rt-texture rgba8ui_no_compression`).

@@ -168,7 +168,7 @@ pub struct PnLiveControls {
     pub mesh_prepass_skip: AtomicI32,
     /// `DM_VK_DS_CLEAR_PASS`: a whole depth / stencil clear outside a pass, `-1` = auto (`1` on Turnip, `2` on Qualcomm's driver from 512.800 on, else `0`), `0` = image clear, `1` = in a pass of its own, `2` = by that pass's load op.
     pub ds_clear_pass: AtomicI32,
-    /// `DM_VK_SCRATCH_DEPTH`: a depth buffer nothing uses for R11G11B10F passes without one, `-1` = HAL default (`scratch_depth`: Arm's driver), `0` = off, `1` = on.
+    /// `DM_VK_SCRATCH_DEPTH`: a depth buffer nothing uses for passes into one R11G11B10F, RGBA32F or R8G8 image without one, `-1` = HAL default (`scratch_depth`: Arm's driver), `0` = off, `1` = on.
     pub scratch_depth: AtomicI32,
     /// `DM_VK_OQ_SYSMEM`: occlusion query sysmem feedback mode (`0`, `1`, `2`).
     pub oq_sysmem: AtomicU32,

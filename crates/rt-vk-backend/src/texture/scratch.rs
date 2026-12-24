@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! A depth buffer nothing reads or writes, for passes that draw into one R11G11B10F image and have none of their own.
-//! Arm's driver (r44p1, Mali-G615) at times leaves such a pass's target empty or full of random values: Super Mario
-//! Odyssey's half-size copy of the scene and its glow. With a depth buffer attached the same passes come out right, also
-//! with one that is neither loaded nor stored and that no draw tests against.
+//! A depth buffer nothing reads or writes, for passes that draw into one image of [`FORMATS`] and have none of their own.
+//! Arm's driver (r44p1, Mali-G615) at times leaves such a pass's target empty, damaged or without a channel, in Super Mario
+//! Odyssey: the half-size copy of the scene and its glow (R11G11B10F), the table its environment maps are made from
+//! (RGBA32F), the ambient occlusion (R8G8). With a depth buffer attached the same passes come out right (R8G8: more often),
+//! also with one that is neither loaded nor stored and that no draw tests against.
 //!
 //! One image serves them all, at least as large as the largest pass so far. The game's own depth state stays off: the pass's
 //! record keeps "no depth buffer" (`PnVkbPass::df`), and only the pipelines learn of the image (`PnVkbPass::scratch`).
@@ -17,7 +18,8 @@ use std::ptr::{from_ref, null};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
-const FORMAT_R11G11B10F: u32 = 122;
+/// The targets seen to go wrong: R8G8_UNORM, R32G32B32A32_SFLOAT, B10G11R11_UFLOAT_PACK32.
+const FORMATS: [u32; 3] = [16, 109, 122];
 const FORMAT_D16: i32 = 124;
 const STEP: u32 = 512;
 
@@ -35,8 +37,8 @@ static SCRATCH: Mutex<Option<Box<Scratch>>> = Mutex::new(None);
 
 /// Whether `pass`, which has no depth buffer, is one of those the driver can get wrong.
 fn wanted(pass: &PnVkbPass) -> bool {
-    [pass.ncolor, pass.layers, pass.samples, pass.cf[0]] == [1, 1, 1, FORMAT_R11G11B10F]
-        && [pass.df, pass.sf] == [0, 0]
+    [pass.ncolor, pass.layers, pass.samples, pass.df, pass.sf] == [1, 1, 1, 0, 0]
+        && FORMATS.contains(&pass.cf[0])
 }
 
 /// The size of an image for a pass of `pass` pixels where there is one of `have`, None = that one will do. In steps, or a
@@ -141,7 +143,7 @@ impl Tex {
                 destroy(self, &new);
                 REFUSED.store(true, Relaxed);
                 self.red_once(&SAID, || {
-                    format!("no scratch depth buffer of {size:?}: {why}; R11G11B10F passes of that size go without one")
+                    format!("no scratch depth buffer of {size:?}: {why}; passes of that size into one image go without")
                 });
                 return null();
             }
@@ -168,7 +170,7 @@ impl Tex {
                 );
             }
             self.log(format!(
-                "scratch depth buffer for R11G11B10F passes without one: {size:?}"
+                "scratch depth buffer for passes into one image without one: {size:?}"
             ));
             if let Some(old) = kept.replace(new) {
                 self.retire(destroy_scratch, Box::into_raw(old).cast());
@@ -213,7 +215,7 @@ fn with_scratch(mut key: PnVkbKey) -> PnVkbKey {
 }
 
 /// The depth attachment (`VkRenderingAttachmentInfo`) of the pass about to begin in `cmd`: `depth`, its own. For a pass
-/// with none that draws into one R11G11B10F image it is a scratch one (`DM_VK_SCRATCH_DEPTH`; unset, the driver's
+/// with none that draws into one image of [`FORMATS`] it is a scratch one (`DM_VK_SCRATCH_DEPTH`; unset, the driver's
 /// default), and `pass.scratch` is its format. `keep`: `depth` as it is. The result is read before the next call.
 ///
 /// # Safety
@@ -247,15 +249,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_lone_r11g11b10f_target_without_a_depth_buffer_wants_one() {
+    fn only_a_lone_target_of_the_formats_without_a_depth_buffer_wants_one() {
         let mut lone = PnVkbPass {
             layers: 1,
             samples: 1,
             ncolor: 1,
             ..Default::default()
         };
-        lone.cf[0] = FORMAT_R11G11B10F;
-        assert!(wanted(&lone));
+        for format in FORMATS {
+            lone.cf[0] = format;
+            assert!(wanted(&lone), "{format}");
+        }
         let others: [fn(&mut PnVkbPass); 6] = [
             |p| p.cf[0] = 97, // R16G16B16A16F
             |p| p.ncolor = 2,
@@ -278,9 +282,11 @@ mod tests {
             samples: 1,
             ..Default::default()
         };
-        key.cfmt[0] = FORMAT_R11G11B10F;
-        let made = with_scratch(key);
-        assert_eq!((made.dfmt, made.cfmt), (FORMAT_D16 as u32, key.cfmt));
+        for format in FORMATS {
+            key.cfmt[0] = format;
+            let made = with_scratch(key);
+            assert_eq!((made.dfmt, made.cfmt), (FORMAT_D16 as u32, key.cfmt));
+        }
         for own in [126, 124] {
             key.dfmt = own;
             assert_eq!(with_scratch(key), key, "its own depth buffer");
