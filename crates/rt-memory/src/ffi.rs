@@ -7,7 +7,7 @@
 use core::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Mutex, PoisonError, RwLock};
 
 use crate::bounds::{self, BoundsTable, PnBoundHit};
 use crate::bss_fileback::{self, HolePunchSweep, PnBssDecision, PnPunchRange};
@@ -19,6 +19,7 @@ use crate::guest::{
 use crate::lifetime::{Lifetimes, PnResHandle, ReleaseError};
 use crate::pool_policy::{self, PnPoolKind, PnPoolPlan, PnPoolPolicyCfg, PnPoolState, PnRamTier};
 use crate::prot_runs::{self, PnMemProtRun};
+use crate::scratch_keep::{self, ScratchKeep};
 use crate::seg_linger::{self, PnSegLingerCfg, PnSegLingerDecision, SegLinger};
 use crate::shadow::{MemShadow, PnMemShadowStats, UseNotes};
 use crate::strategy::{self, PnMemChoice, PnMemProbe};
@@ -45,6 +46,26 @@ static BG_PAUSED: AtomicBool = AtomicBool::new(false);
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_up_cap(cap_mb: f64, burst_pct: u32) -> f64 {
     guard(cap_mb * 1048576.0, || trim::inflight_cap(cap_mb, burst_pct))
+}
+
+static SCRATCH: Mutex<ScratchKeep> = Mutex::new(ScratchKeep::new());
+
+/// `scratch_keep::common`: the bytes of common scratch blocks a request or a block of `bytes` stands for.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_scratch_common(bytes: u64) -> u64 {
+    scratch_keep::common(bytes)
+}
+
+/// `ScratchKeep::idle_cap`: the bytes of idle scratch blocks to keep at `now_ns` next to `live` bytes of common ones in
+/// use; `tight`: the HAL asks for memory back.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_scratch_idle_cap(now_ns: u64, live: u64, tight: bool) -> u64 {
+    guard(64 << 20, || {
+        SCRATCH
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .idle_cap(now_ns, live, tight)
+    })
 }
 
 /// All pipeline work off the frame's path stops (`on`) or goes on: the app went to the background

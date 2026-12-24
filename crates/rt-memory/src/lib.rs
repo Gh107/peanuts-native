@@ -32,6 +32,7 @@
 //!   flush skip policy.
 //! - [`tail`]: the guest ranges of a frame's tail (`DM_NVN_TAIL_RELEASE`, through `rt-vk-backend`).
 //! - [`tex_defer`]: bounded interval-coalescing queue for deferred texture-pool address ranges.
+//! - [`scratch_keep`]: how much idle upload and scratch memory the replay keeps, after the most it needed at once lately.
 //! - [`seg_linger`]: bounded placed-segment linger cache (`refs == 0` grace period) with churn
 //!   detection and adaptive async give-back hysteresis.
 //! - [`extents`]: first-fit aligned free-extent allocator for image memory blocks (`vka_imgmem.c`).
@@ -78,6 +79,7 @@ pub mod pool_parts;
 pub mod pool_policy;
 pub mod prot_runs;
 pub mod sa_align;
+pub mod scratch_keep;
 pub mod seg_linger;
 pub mod shadow;
 pub mod stats;
