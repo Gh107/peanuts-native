@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! What the game's start waits for behind "Preparing shaders": first the pipelines made ahead ([`super::prewarm`]), then the
-//! preparing step's shader parts (`pp_prepare` in `vka_pso.c`), with the progress the launcher shows and its Play anyway.
+//! preparing step's shader parts ([`super::prepare`]), with the progress the launcher shows and its Play anyway.
 //!
 //! The threads that make the list may go on in the background while the preparing step runs. That step drops the shader
 //! modules it made, which no build may use meanwhile: it holds those threads back ([`BUILDS`]).
@@ -73,13 +73,14 @@ impl Barrier {
         })
     }
 
-    fn hold(&self, on: bool) {
+    /// Holds the builds back between two of them, or lets them go on.
+    pub fn hold(&self, on: bool) {
         self.lock().held = on;
         self.moved.notify_all();
     }
 
     /// Waits until none is being built; false: the player starts the game anyway and one still is.
-    fn quiet(&self) -> bool {
+    pub fn quiet(&self) -> bool {
         self.wait_while(|s| s.building > 0).building == 0
     }
 
@@ -138,15 +139,13 @@ pub extern "C" fn pn_vkb_start_preparing(on: bool) {
 }
 
 /// The start waits for `total` steps from now, none of them done.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_start_count(total: u32) {
+pub fn start_count(total: u32) {
     DONE.store(0, SeqCst);
     TOTAL.store(total as i32, SeqCst);
 }
 
 /// One of them is done.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_start_step() {
+pub fn step() {
     DONE.fetch_add(1, SeqCst);
 }
 
@@ -167,23 +166,6 @@ pub extern "C" fn pn_vkb_start_progress() -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_start_skip() {
     BUILDS.skip();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_start_skipped() -> bool {
-    BUILDS.skipped()
-}
-
-/// Holds the builds of the list's threads back between two of them, or lets them go on.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_ahead_hold(on: bool) {
-    BUILDS.hold(on);
-}
-
-/// Waits until those threads build nothing; false: the player starts the game anyway and one still does.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_ahead_quiet() -> bool {
-    BUILDS.quiet()
 }
 
 #[cfg(test)]

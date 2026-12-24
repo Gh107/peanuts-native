@@ -15,12 +15,15 @@
 //! vk_pipeline_cache_load) would pay for all the shaders of every library ever played (peanuts-docs/reference/memory.md
 //! "Pipeline cache of earlier shader libraries").
 //!
-//! It is saved with the lists the replay keeps beside it, on a thread of its own; one save at a time.
+//! It is saved with the prewarm list and the shader parts' caches ([`super::programs`]), on a thread of its own; one save
+//! at a time.
 
 use super::driver::{log, red};
-use rt_pso::cache_files::{pn_pso_cache_matches, write_whole};
+use super::programs;
+use rt_pso::cache_files::{cache_file_bytes, pn_pso_cache_matches, write_whole};
 use rt_pso::module::host::Few;
 use rt_pso::played::pn_played_content;
+use rt_pso::prewarm::{pn_prewarm_due, pn_prewarm_save};
 use rt_pso::pso_cache::should_save_blob;
 use rt_pso::stamp::{self, Decision, PnStampEntry, Stamp};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -42,10 +45,12 @@ const UNKNOWN: c_int = -13;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PnVkbCacheHost {
-    /// `VkDevice`, `vkCreatePipelineCache`, `vkGetPipelineCacheData`
+    /// `VkDevice`, `vkCreatePipelineCache`, `vkGetPipelineCacheData`, `vkMergePipelineCaches`, `vkDestroyPipelineCache`
     pub device: *mut c_void,
     pub create: *mut c_void,
     pub data: *mut c_void,
+    pub merge: *mut c_void,
+    pub destroy: *mut c_void,
     /// Whose caches this driver reads.
     pub vendor: u32,
     pub device_id: u32,
@@ -67,11 +72,8 @@ pub struct PnVkbCacheHost {
     /// (`vka_shader_made`, `malloc`ed).
     pub library: Option<unsafe extern "C" fn() -> u64>,
     pub shaders: Option<unsafe extern "C" fn(count: *mut usize) -> *mut PnStampEntry>,
-    /// The lists beside the cache: written (`all`: the shader parts' too), with the prewarm list's length if it was;
-    /// whether one waits to be; and what is done between saves.
-    pub save_lists: Option<unsafe extern "C" fn(all: bool) -> c_int>,
-    pub lists_due: Option<unsafe extern "C" fn() -> bool>,
-    pub between: Option<unsafe extern "C" fn(now: u64)>,
+    /// The records the prewarm list keeps at most (`DM_VK_PREWARM_KEEP`, live).
+    pub list_keep: Option<unsafe extern "C" fn() -> u32>,
     pub now: Option<unsafe extern "C" fn() -> u64>,
     /// The saving thread, before its first save.
     pub thread: Option<unsafe extern "C" fn(name: *const c_char)>,
@@ -88,6 +90,8 @@ struct CacheInfo {
 
 type Create = unsafe extern "C" fn(*mut c_void, *const CacheInfo, *const c_void, *mut u64) -> c_int;
 type Data = unsafe extern "C" fn(*mut c_void, u64, *mut usize, *mut c_void) -> c_int;
+type Merge = unsafe extern "C" fn(*mut c_void, u64, u32, *const u64) -> c_int;
+type Destroy = unsafe extern "C" fn(*mut c_void, u64, *const c_void);
 
 unsafe extern "C" {
     fn free(p: *mut c_void);
@@ -212,6 +216,22 @@ impl Cache {
         unsafe { AtomicU64::from_ptr(self.host.made.cast_mut()) }.load(Relaxed)
     }
 
+    /// Whether `data` is a cache this driver reads.
+    fn is_ours(&self, data: &[u8]) -> bool {
+        let h = &self.host;
+        // SAFETY: over 32 bytes, and a UUID's 16.
+        data.len() > 32
+            && unsafe {
+                pn_pso_cache_matches(
+                    data.as_ptr(),
+                    data.len(),
+                    h.vendor,
+                    h.device_id,
+                    h.uuid.as_ptr(),
+                )
+            }
+    }
+
     /// The file, if it is this device's.
     fn file(&self) -> Vec<u8> {
         if self.path.is_empty() {
@@ -221,17 +241,7 @@ impl Cache {
         if data.len() <= 32 {
             return Vec::new();
         }
-        let h = &self.host;
-        // SAFETY: over 32 bytes, and a UUID's 16.
-        if !unsafe {
-            pn_pso_cache_matches(
-                data.as_ptr(),
-                data.len(),
-                h.vendor,
-                h.device_id,
-                h.uuid.as_ptr(),
-            )
-        } {
+        if !self.is_ours(&data) {
             let path = &self.path;
             log(&format!(
                 "pipeline cache {path} is another driver's or invalid: started empty"
@@ -347,36 +357,54 @@ impl Cache {
         n
     }
 
-    /// The driver's cache as it is now, `Err` when it kept growing. (Internally synchronized: no lock is held.)
-    fn data(&self) -> Result<Vec<u8>, c_int> {
+    /// The bytes of a cache, or the driver's answer.
+    fn size(&self, handle: u64) -> Result<usize, c_int> {
+        // SAFETY: the device's function, which writes a size only.
+        let get = unsafe { std::mem::transmute::<*mut c_void, Data>(self.host.data) };
+        let mut n = 0;
+        // SAFETY: as above.
+        match unsafe { get(self.host.device, handle, &mut n, null_mut()) } {
+            0 => Ok(n),
+            r => Err(r),
+        }
+    }
+
+    /// The driver's cache `handle` as it is now, `Err` when it kept growing or has `most` bytes. (Internally synchronized:
+    /// no lock is held.)
+    fn data(&self, handle: u64, most: usize) -> Result<Vec<u8>, Unread> {
         // SAFETY: the device's function.
         let get = unsafe { std::mem::transmute::<*mut c_void, Data>(self.host.data) };
-        let (device, handle) = (self.host.device, self.handle.load(Relaxed));
-        let mut r = INCOMPLETE;
+        let device = self.host.device;
+        let (mut r, mut last) = (INCOMPLETE, 0);
         for _ in 0..3 {
-            let mut n = 0;
-            // SAFETY: a size only.
-            if unsafe { get(device, handle, &mut n, std::ptr::null_mut()) } != 0 || n == 0 {
-                return Err(UNKNOWN);
+            let mut n = match self.size(handle) {
+                Ok(n) if n != 0 => n,
+                _ => return Err(Unread(UNKNOWN, last)),
+            };
+            if n >= most {
+                return Err(Unread(OUT_OF_HOST_MEMORY, n));
             }
             n += n / 4; // room for what concurrent compiles add
             let mut data = Vec::<u8>::new();
             if data.try_reserve_exact(n).is_err() {
-                return Err(OUT_OF_HOST_MEMORY);
+                return Err(Unread(OUT_OF_HOST_MEMORY, n));
             }
             // SAFETY: room for `n` bytes, of which the driver says how many it wrote.
             unsafe {
                 r = get(device, handle, &mut n, data.as_mut_ptr().cast());
                 if r == 0 {
                     data.set_len(n);
-                    return Ok(data);
                 }
             }
+            if r == 0 && n < most {
+                return Ok(data);
+            }
+            last = n;
             if r != INCOMPLETE {
                 break;
             }
         }
-        Err(r)
+        Err(Unread(r, last))
     }
 
     /// The cache and its stamp to their files: the bytes written.
@@ -384,9 +412,9 @@ impl Cache {
         static UNSAVED: Few = Few::new();
         static UNWRITTEN: Few = Few::new();
         let path = &self.path;
-        let data = match self.data() {
+        let data = match self.data(self.handle.load(Relaxed), usize::MAX) {
             Ok(data) => data,
-            Err(r) => {
+            Err(Unread(r, _)) => {
                 if UNSAVED.within(4) {
                     red(&format!(
                         "pipeline cache not saved: vkGetPipelineCacheData {r} after 3 tries (pipelines being added meanwhile); the next save tries again"
@@ -451,7 +479,9 @@ impl Cache {
             None
         };
         // SAFETY: the host's function.
-        let keys = self.host.save_lists.map_or(0, |f| unsafe { f(all) });
+        let keep = self.host.list_keep.map_or(16384, |f| unsafe { f() });
+        let keys = pn_prewarm_save(keep, self.library.load(Relaxed));
+        programs::save(all);
         let spent = self.now() - t;
         self.spent.fetch_add(spent, Relaxed);
         if written.is_some() || keys > 0 {
@@ -473,17 +503,13 @@ impl Cache {
         if self.handle.load(Relaxed) == 0 {
             return;
         }
-        let (t, h) = (self.now(), &self.host);
-        if how == 0
-            && let Some(f) = h.between
-        {
-            // SAFETY: the host's function.
-            unsafe { f(t) };
+        let t = self.now();
+        if how == 0 {
+            programs::reclaim(t);
         }
         if how != 1 {
             let (made, saved) = (self.made(), self.saved_made.load(Relaxed));
-            // SAFETY: the host's function.
-            if made == saved && !h.lists_due.is_some_and(|f| unsafe { f() }) {
+            if made == saved && !programs::due() && !pn_prewarm_due() {
                 return;
             }
             let mut wait = if how == 2 { 3 } else { every.max(1) };
@@ -529,6 +555,88 @@ impl Cache {
 /// The driver's cache, 0: pipelines are built without.
 pub(super) fn handle() -> u64 {
     CACHE.get().map_or(0, |c| c.handle.load(Relaxed))
+}
+
+/// Why a cache's bytes were not read: the driver's answer, and as many bytes it had. (At the limit: that is why.)
+pub(super) struct Unread(pub c_int, pub usize);
+
+/// One of the driver's pipeline caches, gone with the last who uses it.
+pub(super) struct Owned(u64);
+
+impl Owned {
+    /// Made from the bytes of a file ([`is_ours`]), or empty.
+    pub fn new(data: &[u8]) -> Option<Self> {
+        CACHE.get()?.create(data).ok().map(Self)
+    }
+
+    /// A handle no driver knows.
+    #[cfg(test)]
+    pub fn of_none() -> Self {
+        Self(1)
+    }
+
+    pub fn handle(&self) -> u64 {
+        self.0
+    }
+
+    pub fn size(&self) -> Result<usize, c_int> {
+        CACHE.get().map_or(Err(UNKNOWN), |c| c.size(self.0))
+    }
+
+    pub fn data(&self, most: usize) -> Result<Vec<u8>, Unread> {
+        let c = CACHE.get().ok_or(Unread(UNKNOWN, 0))?;
+        c.data(self.0, most)
+    }
+
+    /// Adds all that `from` holds.
+    pub fn merge(&self, from: &Self) -> bool {
+        CACHE.get().is_some_and(|c| {
+            // SAFETY: the device's function, two live caches of which nothing else uses this one.
+            unsafe {
+                let f = std::mem::transmute::<*mut c_void, Merge>(c.host.merge);
+                f(c.host.device, self.0, 1, &from.0) == 0
+            }
+        })
+    }
+}
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        if let Some(c) = CACHE.get() {
+            // SAFETY: the device's function, a cache nothing uses any more.
+            unsafe {
+                std::mem::transmute::<*mut c_void, Destroy>(c.host.destroy)(
+                    c.host.device,
+                    self.0,
+                    null(),
+                );
+            }
+        }
+    }
+}
+
+/// Whether `data` is a cache this driver reads.
+pub(super) fn is_ours(data: &[u8]) -> bool {
+    CACHE.get().is_some_and(|c| c.is_ours(data))
+}
+
+/// The bytes of a cache file of this driver under `most` bytes, 0: it is none.
+pub(super) fn file_bytes(path: &str, most: usize) -> usize {
+    CACHE.get().map_or(0, |c| {
+        let h = &c.host;
+        cache_file_bytes(path, most, h.vendor, h.device_id, &h.uuid)
+    })
+}
+
+/// The file, "" when the cache is not kept.
+pub(super) fn path() -> &'static str {
+    CACHE.get().map_or("", |c| &c.path)
+}
+
+/// Runs `work`, which asks for no save, while no save does.
+pub(super) fn alone(work: impl FnOnce()) {
+    let _saves = CACHE.get().map(|c| lock(&c.saves));
+    work();
 }
 
 /// Has the saving thread run `work`, one at a time; nothing while there is no such thread.
@@ -591,19 +699,6 @@ pub extern "C" fn pn_vkb_cache_start() {
 pub extern "C" fn pn_vkb_cache_save(how: i32, every: i32, every_big: i32) {
     if let Some(c) = CACHE.get() {
         _ = catch_unwind(AssertUnwindSafe(|| c.ask(how, every, every_big)));
-    }
-}
-
-/// Runs `work` while no save does.
-///
-/// # Safety
-/// `work` is a function that asks for no save.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_cache_alone(work: Option<unsafe extern "C" fn()>) {
-    let _saves = CACHE.get().map(|c| lock(&c.saves));
-    if let Some(f) = work {
-        // SAFETY: per contract.
-        unsafe { f() };
     }
 }
 

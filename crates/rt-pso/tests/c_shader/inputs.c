@@ -12,6 +12,10 @@ static int one_in(uint32_t n) { return !below(n); }
 static uint32_t some(uint32_t bits) { return rnd() & rnd() & bits; }
 
 #ifdef NEW   // what only rt-vk-backend's pipelines ask for now (pipeline/describe.rs), asked as they do; the linked and the compute modules, the pins and the centroid are c_pipeline's alone
+static void vka_shader_lib_advise_drop(void) { pn_played_advise_drop(); }   // (and the preparing step, pipeline/prepare.rs)
+static void vka_shader_pp_allow_drop(int allow) { pn_vkb_modules_allow_drop(allow != 0); }
+static void vka_shader_pp_pin(vka_shader *s) { if (s) pn_vkb_modules_hold(s->modules); }
+static void vka_shader_pp_unpin(vka_shader *s) { if (s) pn_vkb_modules_release(s->modules); }
 static VkShaderModule vka_shader_gs_module(vka_shader *s) { return s->gs_fx > 0 ? kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_CLAIMED, .claim = true}) : VK_NULL_HANDLE; }
 static VkShaderModule vka_shader_spec_module(vka_shader *s, int gl) { return kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_FOLDED, .gl = gl != 0}); }
 static VkShaderModule vka_shader_vin_module(vka_shader *s, uint32_t u, uint32_t i) { return kept_module(s, (PnModuleRecipe){.kind = PN_MODULE_INPUTS, .u = u, .s = i}); }
@@ -172,7 +176,7 @@ static void play_pack(uint32_t at) {
     }
     said("handles %u %u", vka_shader_dyn_count(1), vka_shader_dyn_count(0));
 }
-static void play(uint32_t at) {
+static void play(uint32_t at) {   // (dropping the modules of all shaders at once and the list of those made are the caches' and the preparing step's: c_pipeline)
     rng = at * 0x9E3779B97F4A7C15 + 1;
     sum = 0xcbf29ce484222325;
     device(at); switches(); opened();
@@ -190,15 +194,10 @@ static void play(uint32_t at) {
             vka_shader *held = made[below((uint32_t)n)];
             vka_shader_pp_allow_drop(one_in(2));
             vka_shader_pp_pin(held); vka_shader_pp_pin(held); vka_shader_pp_unpin(held);
-            said("dropped %zu", vka_shader_drop_modules());
             vka_shader_pp_unpin(held);
         }
         if (i % 4 == 0) programs((uint32_t)i);
     }
-    size_t kept = 0;
-    PnStampEntry *all = vka_shader_made(&kept);
-    said("made %zu", kept);
-    for (size_t i = 0; i < kept; i++) said("%016llx %016llx", (unsigned long long)all[i].key, (unsigned long long)all[i].hash);
     unsigned floats, refused;
     vka_shader_imgfloat_counts(&floats, &refused);
     said("counts %u %u, formats %u, handles %u %u, scale %u %u %u", floats, refused, vka_shader_imgdecl_count(), vka_shader_dyn_count(1), vka_shader_dyn_count(0), vka_rs_sh[0], vka_rs_sh[1], vka_rs_sh[2]);

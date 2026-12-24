@@ -11,7 +11,7 @@
 //!   beside them. `DM_VK_PSO_SLOTS=2` or more (live) lets the calls run at once again. With another driver nothing waits
 //!   here.
 //!
-//! **Lock order:** the turn is the last lock. A thread may come here with a slot of the background gate, `g_pcl_rw`,
+//! **Lock order:** the turn is the last lock. A thread may come here with a slot of the background gate,
 //! the cache's saves or a claimed library entry in hand; between taking the turn and giving it back there is only the
 //! driver's function and the crash guard's slot (a few atomics), never another lock of the engine; only a thread that
 //! was let in beside a hang takes the guard's list, whose holders never come here. The turn is not held from

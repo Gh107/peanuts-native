@@ -399,7 +399,7 @@ pub struct PnPsoConfig {
     /// `DM_VK_PSO_PREP_GUARD`: track `.inflight`/`.skip` guard files (default `true`).
     pub pso_prep_guard: bool,
     /// `DM_VK_PSO_PREP_STUCK_S`: a preparing-step thread compiling one program for longer than this many seconds no
-    /// longer holds the step: the program is left out (`.skip`) and the step ends (default `90`; `0` = never).
+    /// longer holds the step: the program is left out (`.skip`) and the step goes on (default `90`; `0` = never).
     pub pso_prep_stuck_s: u32,
     /// `DM_GLSLC_CAPTURE`: non-empty runtime GLSLC capture directory set (disables prewarm/pcache).
     pub glslc_capture: bool,

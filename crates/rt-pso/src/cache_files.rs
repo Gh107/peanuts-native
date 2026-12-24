@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Vulkan cache headers, numbered parts and NXVKPW2 prewarm records.
-use std::ffi::{CStr, c_char, c_void};
 use std::fs::File;
 use std::io::Write;
 
@@ -31,31 +30,23 @@ pub unsafe extern "C" fn pn_pso_cache_matches(
 
 /// The bytes of the pipeline cache file `path`, 0 when there is none of this driver under `limit` bytes: only its
 /// header is read.
-/// # Safety
-/// `path` must be null or NUL-terminated and `uuid` null or 16 readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_cache_file_bytes(
-    path: *const c_char,
+pub fn cache_file_bytes(
+    path: &str,
     limit: usize,
     vendor: u32,
     device: u32,
-    uuid: *const u8,
+    uuid: &[u8; 16],
 ) -> usize {
-    if path.is_null() {
-        return 0;
-    }
-    // SAFETY: NUL-terminated per contract.
-    let path = unsafe { CStr::from_ptr(path) }.to_string_lossy();
     let mut header = [0u8; 32];
-    let Ok(mut f) = std::fs::File::open(&*path) else {
+    let Ok(mut f) = std::fs::File::open(path) else {
         return 0;
     };
     let size = f.metadata().map_or(0, |m| m.len() as usize);
     if size >= limit || std::io::Read::read_exact(&mut f, &mut header).is_err() {
         return 0;
     }
-    // SAFETY: 32 bytes here, 16 at `uuid` per contract.
-    if unsafe { pn_pso_cache_matches(header.as_ptr(), size, vendor, device, uuid) } {
+    // SAFETY: 32 bytes and 16.
+    if unsafe { pn_pso_cache_matches(header.as_ptr(), size, vendor, device, uuid.as_ptr()) } {
         size
     } else {
         0
@@ -64,25 +55,12 @@ pub unsafe extern "C" fn pn_pso_cache_file_bytes(
 
 /// Accept exactly the writer's .s%04u.bin suffix. Noncanonical aliases must
 /// neither occupy a second slot nor change the order returned by discovery.
-/// # Safety
-/// suffix is a NUL-terminated byte string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_shard_index(suffix: *const c_char, limit: u32) -> i32 {
-    // SAFETY: suffix points into a directory entry per contract.
-    let name = unsafe { CStr::from_ptr(suffix) }.to_bytes();
-    let Some(digits) = name
-        .strip_prefix(b".s")
-        .and_then(|s| s.strip_suffix(b".bin"))
-    else {
-        return -1;
-    };
-    if digits.len() != 4 || !digits.iter().all(u8::is_ascii_digit) {
-        return -1;
+pub fn shard_index(suffix: &str, limit: usize) -> Option<usize> {
+    let digits = suffix.strip_prefix(".s")?.strip_suffix(".bin")?;
+    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
     }
-    let index = digits
-        .iter()
-        .fold(0u32, |n, b| n * 10 + u32::from(b - b'0'));
-    if index < limit { index as i32 } else { -1 }
+    digits.parse().ok().filter(|i| *i < limit)
 }
 
 // A record (prewarm/record.rs) with its eight-byte aligned key.
@@ -143,29 +121,6 @@ pub fn write_whole(path: &str, data: &[u8]) -> bool {
         _ = std::fs::remove_file(&tmp);
     }
     written
-}
-
-/// [`write_whole`] of `len` bytes; null: nothing is written.
-///
-/// # Safety
-/// `path` is a terminated string, `data` null or `len` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_write_whole(
-    path: *const c_char,
-    data: *const c_void,
-    len: usize,
-) -> bool {
-    if data.is_null() {
-        return false;
-    }
-    // SAFETY: per contract.
-    let (path, data) = unsafe {
-        (
-            CStr::from_ptr(path),
-            std::slice::from_raw_parts(data.cast::<u8>(), len),
-        )
-    };
-    path.to_str().is_ok_and(|p| write_whole(p, data))
 }
 
 #[cfg(test)]
@@ -232,12 +187,8 @@ mod tests {
     #[test]
     fn a_cache_file_counts_only_whole_and_of_this_driver() {
         let p = std::env::temp_dir().join(format!("pn-cache-file-{}", std::process::id()));
-        let c = std::ffi::CString::new(p.to_str().unwrap()).unwrap();
         let uuid = [7u8; 16];
-        let bytes = |limit, device| {
-            // SAFETY: a NUL-terminated path and 16 bytes.
-            unsafe { pn_pso_cache_file_bytes(c.as_ptr(), limit, 17, device, uuid.as_ptr()) }
-        };
+        let bytes = |limit, device| cache_file_bytes(p.to_str().unwrap(), limit, 17, device, &uuid);
         assert_eq!(bytes(1000, 42), 0, "no file");
         let mut f: Vec<u8> = [32u32, 1, 17, 42].iter().flat_map(|x| x.to_le_bytes()).collect();
         f.extend(uuid);
@@ -256,21 +207,18 @@ mod tests {
     #[test]
     fn shard_names_match_writer_without_aliases() {
         for i in 0..256 {
-            let suffix = std::ffi::CString::new(format!(".s{i:04}.bin")).unwrap();
-            // SAFETY: live NUL-terminated suffix.
-            assert_eq!(unsafe { pn_pso_shard_index(suffix.as_ptr(), 256) }, i);
+            assert_eq!(shard_index(&format!(".s{i:04}.bin"), 256), Some(i));
         }
         for name in [
-            c"",
-            c".s1.bin",
-            c".s00001.bin",
-            c".s+001.bin",
-            c".s0256.bin",
-            c".s0001.bin.tmp",
-            c".s000x.bin",
+            "",
+            ".s1.bin",
+            ".s00001.bin",
+            ".s+001.bin",
+            ".s0256.bin",
+            ".s0001.bin.tmp",
+            ".s000x.bin",
         ] {
-            // SAFETY: static C strings.
-            assert_eq!(unsafe { pn_pso_shard_index(name.as_ptr(), 256) }, -1);
+            assert_eq!(shard_index(name, 256), None);
         }
     }
 

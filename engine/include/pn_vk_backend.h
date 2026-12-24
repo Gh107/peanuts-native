@@ -2362,11 +2362,13 @@ typedef struct PnVkbMemHost {
  */
 typedef struct PnVkbCacheHost {
     /**
-     * `VkDevice`, `vkCreatePipelineCache`, `vkGetPipelineCacheData`
+     * `VkDevice`, `vkCreatePipelineCache`, `vkGetPipelineCacheData`, `vkMergePipelineCaches`, `vkDestroyPipelineCache`
      */
     void *device;
     void *create;
     void *data;
+    void *merge;
+    void *destroy;
     /**
      * Whose caches this driver reads.
      */
@@ -2401,12 +2403,9 @@ typedef struct PnVkbCacheHost {
     uint64_t (*library)(void);
     PnStampEntry *(*shaders)(size_t *count);
     /**
-     * The lists beside the cache: written (`all`: the shader parts' too), with the prewarm list's length if it was;
-     * whether one waits to be; and what is done between saves.
+     * The records the prewarm list keeps at most (`DM_VK_PREWARM_KEEP`, live).
      */
-    int (*save_lists)(bool all);
-    bool (*lists_due)(void);
-    void (*between)(uint64_t now);
+    uint32_t (*list_keep)(void);
     uint64_t (*now)(void);
     /**
      * The saving thread, before its first save.
@@ -2666,10 +2665,6 @@ typedef struct PnVkbPipelineHost {
      */
     int32_t (*capture)(const struct PnVkbPipelineShader *shader, PnTfLayout *layout);
     /**
-     * A draw (its `VKA_NSTAGE` shaders and its `vka_gkey`) found a shader part missing in the caches.
-     */
-    void (*missing)(const struct PnVkbPipelineShader *const *shaders, const void *key);
-    /**
      * The render pass of these formats with classic render passes (`DM_VK_CLASSIC_RP`); false: dynamic rendering.
      */
     bool (*classic_pass)(const uint32_t *colors,
@@ -2682,18 +2677,6 @@ typedef struct PnVkbPipelineHost {
      * The texture pool's set layouts (0: none), after a pipeline's own.
      */
     void (*pool_layouts)(uint64_t *pool, uint64_t *report);
-    /**
-     * Makes a compiled part (`VkGraphicsPipelineCreateInfo`) from the caches the replay keeps for them; `cache` -1: from
-     * none, 0: the pipelines' own, 1: the parts'. `what`: what the list of builds calls it, null: not listed.
-     */
-    int32_t (*make_part)(int32_t cache,
-                         uint8_t part,
-                         uint64_t vertex,
-                         uint64_t pixel,
-                         bool now,
-                         const char *what,
-                         const void *info,
-                         uint64_t *out);
 } PnVkbPipelineHost;
 
 /**
@@ -2758,6 +2741,72 @@ typedef struct PnVkbPipelineCounts {
     uint64_t kept_ns;
     uint64_t waited_ns;
 } PnVkbPipelineCounts;
+
+/**
+ * What the lists take of the replay, once the pipelines' cache is open.
+ */
+typedef struct PnVkbProgramsHost {
+    /**
+     * The files of the profile, null: none. A vertex and a pixel shader's key a row (`DM_PROFILE_PAIRS`); programs with
+     * their state (`DM_PROFILE_PROGRAMS`); older records of real play (`DM_PROFILE_MANIFEST`).
+     */
+    const char *pairs;
+    const char *programs;
+    const char *played;
+    /**
+     * The prewarm list, "" for none, and the profile's seed of it.
+     */
+    const char *list;
+    const uint8_t *seed;
+    size_t seed_len;
+    /**
+     * The profile's `depth_mode`: 1 near is -w, 2 near is 0, 0 not said.
+     */
+    int32_t depth_mode;
+    /**
+     * The phone's memory in MiB, and whether the driver is PanVK.
+     */
+    uint64_t total_mb;
+    bool panvk;
+    /**
+     * All programs are prepared, not only those whose draws missed.
+     */
+    bool all;
+    /**
+     * The player set `DM_VK_PSO_PARTS_KEEP_MB`, `DM_VK_PSO_PREFETCH`, `DM_VK_PSO_PREP_THREADS`.
+     */
+    bool keep_set;
+    bool prefetch_set;
+    bool threads_set;
+    /**
+     * `DM_VK_PSO_PARTS_RECLAIM`
+     */
+    bool reclaim;
+    /**
+     * `DM_VK_PSO_SKIP_MIN_AVAIL_MB`: the memory Play anyway leaves free.
+     */
+    uint64_t skip_floor_mb;
+    /**
+     * `DM_VK_CLASSIC_RP`: there are no parts then.
+     */
+    bool (*classic)(void);
+    /**
+     * The game's depth mode now: near is 0.
+     */
+    bool (*depth_zero)(void);
+    /**
+     * The `VKA_NSTAGE` shaders of a program's stage keys; false: the library lacks one.
+     */
+    bool (*shaders)(const uint8_t (*keys)[8], uint32_t count, const struct PnVkbPipelineShader **out);
+    /**
+     * The modules of all shaders nothing holds are destroyed; how many.
+     */
+    size_t (*drop_modules)(void);
+    /**
+     * The phone is hot.
+     */
+    bool (*hot)(void);
+} PnVkbProgramsHost;
 
 /**
  * What the steps ask the replay for beyond [`PnVkbTexHost`].
@@ -4917,14 +4966,6 @@ void pn_vkb_cache_save(int32_t how,
                        int32_t every_big);
 
 /**
- * Runs `work` while no save does.
- *
- * # Safety
- * `work` is a function that asks for no save.
- */
-void pn_vkb_cache_alone(void (*work)(void));
-
-/**
  * The file, "" when the cache is not kept.
  */
 const char *pn_vkb_cache_path(void);
@@ -5058,43 +5099,10 @@ uint32_t pn_vkb_fixed_topology(const PnEngineConfig *cfg,
 void pn_vkb_pipelines_open(const struct PnVkbPipelineHost *host);
 
 /**
- * Compiles the shader parts of the pipeline of these `VKA_NSTAGE` shaders with that layout and `vka_gkey` into the driver's
- * cache; false: not made. `guarded`: it runs outside the preparing step, whose guard is `pn_prep_slot`.
- *
- * # Safety
- * `sh` points to that many pointers, each null or a shader that lives as long as the process (`vka_shader`); the others
- * are readable.
- */
-bool pn_vkb_prepare_parts(bool guarded,
-                          const struct PnVkbPipelineShader *const *sh,
-                          const struct PnVkbLayout *layout,
-                          const void *key);
-
-/**
  * # Safety
  * `out` is writable.
  */
 void pn_vkb_pipeline_counts(struct PnVkbPipelineCounts *out);
-
-/**
- * Whether pipelines are linked from parts now.
- */
-bool pn_vkb_links(void);
-
-/**
- * The driver refused the parts: off for this run.
- */
-bool pn_vkb_parts_off(void);
-
-/**
- * Whether parts with shaders in them are kept: their modules may not go.
- */
-bool pn_vkb_parts_kept(void);
-
-/**
- * Compiled parts made so far, `more` counted in: what their cache was changed by otherwise.
- */
-uint64_t pn_vkb_parts_compiled(uint64_t more);
 
 /**
  * Pipelines made so far, a counter only ever changed atomically (`PnVkbCacheHost.made`).
@@ -5181,6 +5189,11 @@ size_t pn_vkb_modules_drop(const void *const *kept,
                            size_t n);
 
 /**
+ * Before the game's code runs: the preparing step, then the parts' caches as the game takes them.
+ */
+void pn_vkb_programs_prepare(void);
+
+/**
  * Begins to make ahead what earlier runs made, once the caches are open and the list is read. `cold`: there is no pipeline
  * cache yet, and there will be one.
  */
@@ -5212,19 +5225,36 @@ bool pn_vkb_ahead_running(void);
 void pn_vkb_ahead_watch(int *out);
 
 /**
+ * Reads the lists and the parts' caches, once, after the pipelines' cache and before any thread compiles.
+ *
+ * # Safety
+ * `host` is readable and as [`PnVkbProgramsHost`] says.
+ */
+void pn_vkb_programs_open(const struct PnVkbProgramsHost *host);
+
+/**
+ * The game set a program of these `count` stage keys. From its threads: nothing else is done here. `ready`: whether the
+ * device is there and the lists are open, which it sees to.
+ *
+ * # Safety
+ * `stages` points to that many keys, `ready` is callable from any thread.
+ */
+void pn_vkb_program_set(const uint8_t (*stages)[8],
+                        uint32_t count,
+                        bool (*ready)(void));
+
+/**
+ * The line of the shader parts and the frame path's links, "" while there is nothing to say.
+ *
+ * # Safety
+ * `out` points to `n` writable bytes.
+ */
+void pn_vkb_programs_line(char *out, size_t n);
+
+/**
  * The game's start begins (`on`), or all it waits for is done.
  */
 void pn_vkb_start_preparing(bool on);
-
-/**
- * The start waits for `total` steps from now, none of them done.
- */
-void pn_vkb_start_count(uint32_t total);
-
-/**
- * One of them is done.
- */
-void pn_vkb_start_step(void);
 
 /**
  * For the launcher: how many the start waits for in the upper half and those done in the lower one; 0: nothing (any more),
@@ -5236,18 +5266,6 @@ int64_t pn_vkb_start_progress(void);
  * The player starts the game anyway: what is made ahead of the start stops where it is.
  */
 void pn_vkb_start_skip(void);
-
-bool pn_vkb_start_skipped(void);
-
-/**
- * Holds the builds of the list's threads back between two of them, or lets them go on.
- */
-void pn_vkb_ahead_hold(bool on);
-
-/**
- * Waits until those threads build nothing; false: the player starts the game anyway and one still does.
- */
-bool pn_vkb_ahead_quiet(void);
 
 /**
  * The pipeline of a draw with these `VKA_NSTAGE` shaders, that layout and `vka_gkey`; 0: its draw is skipped

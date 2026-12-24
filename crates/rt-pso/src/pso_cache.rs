@@ -98,16 +98,6 @@ pub fn cs_lane_wait_us(mem_mb: u32, avail_mb: u64, active_workers: u32, waited_m
     if waited_ms < cap_ms { 100_000 } else { 0 }
 }
 
-/// C ABI of [`prewarm_prefetch_mode_for_ram`].
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_prewarm_prefetch_mode_for_ram(
-    configured: i32,
-    explicit: bool,
-    total_ram_mb: u64,
-) -> i32 {
-    prewarm_prefetch_mode_for_ram(configured, explicit, total_ram_mb)
-}
-
 /// Each worker range starts with the pipelines used in previous runs, the last run's first.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PrewarmOrder {
@@ -423,10 +413,10 @@ mod tests {
         assert_eq!(prewarm_cap_for_ram(8192, false, 12288), 8192);
         assert_eq!(prewarm_cap_for_ram(8192, true, 4096), 8192);
 
-        assert_eq!(pn_pso_prewarm_prefetch_mode_for_ram(1, false, 4096), 0);
-        assert_eq!(pn_pso_prewarm_prefetch_mode_for_ram(1, false, 8192), 1);
-        assert_eq!(pn_pso_prewarm_prefetch_mode_for_ram(1, false, 12288), 1);
-        assert_eq!(pn_pso_prewarm_prefetch_mode_for_ram(1, true, 4096), 1);
+        assert_eq!(prewarm_prefetch_mode_for_ram(1, false, 4096), 0);
+        assert_eq!(prewarm_prefetch_mode_for_ram(1, false, 8192), 1);
+        assert_eq!(prewarm_prefetch_mode_for_ram(1, false, 12288), 1);
+        assert_eq!(prewarm_prefetch_mode_for_ram(1, true, 4096), 1);
 
         assert!(!prewarm_should_stop(0, 8192, 2048));
         assert!(prewarm_should_stop(1499, 6000, 0));

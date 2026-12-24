@@ -197,7 +197,7 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_PREP_SKIP_MAX 256
 
 /**
- * Action bitflags returned by [`pn_prep_budget_step`] for `pp_prepare()`.
+ * Action bitflags returned by [`prep_budget_step`] for the preparing step.
  */
 #define PN_PREP_ACT_CONTINUE 0
 
@@ -222,6 +222,16 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_PREWARM_COMPUTE 1
 
 #define PN_PREWARM_MESH 2
+
+/**
+ * A program has this many stages at most.
+ */
+#define STAGES 6
+
+/**
+ * The bytes of a program's record; of an older file's, which has no retyped textures.
+ */
+#define RECORD 144
 
 /**
  * Sync miss reason: draw renders into a small target (up to 64x64, or 128x128 layered).
@@ -634,37 +644,6 @@ typedef struct PnPlayedSource {
 } PnPlayedSource;
 
 /**
- * Decision returned by [`prep_budget_step`] and [`pn_prep_budget_step`].
- */
-typedef struct PnPrepBudgetDecision {
-    int32_t target_threads;
-    uint32_t actions;
-    uint32_t stop_floor_mb;
-    uint32_t max_rss_delta_mb;
-} PnPrepBudgetDecision;
-
-/**
- * Inputs sampled during `pp_prepare()` for memory-budgeted throttling and recycling.
- */
-typedef struct PnPrepBudgetInput {
-    uint64_t avail_mb;
-    uint64_t total_ram_mb;
-    uint64_t rss_anon_mb;
-    uint64_t baseline_rss_mb;
-    uint64_t shard_bytes;
-    uint64_t min_avail_mb;
-    uint32_t done_since_purge;
-    uint32_t done_since_recycle;
-    uint32_t done_in_shard;
-    int32_t configured_threads;
-    int32_t current_target_threads;
-    uint8_t explicit_threads;
-    uint8_t is_panvk;
-    uint8_t skipped;
-    uint8_t pad;
-} PnPrepBudgetInput;
-
-/**
  * The list's file and what belongs to it.
  */
 typedef struct PnPrewarmHost {
@@ -842,34 +821,6 @@ bool pn_pso_cache_matches(const uint8_t *header,
                           uint32_t vendor,
                           uint32_t device,
                           const uint8_t *uuid);
-
-/**
- * The bytes of the pipeline cache file `path`, 0 when there is none of this driver under `limit` bytes: only its
- * header is read.
- * # Safety
- * `path` must be null or NUL-terminated and `uuid` null or 16 readable bytes.
- */
-size_t pn_pso_cache_file_bytes(const char *path,
-                               size_t limit,
-                               uint32_t vendor,
-                               uint32_t device,
-                               const uint8_t *uuid);
-
-/**
- * Accept exactly the writer's .s%04u.bin suffix. Noncanonical aliases must
- * neither occupy a second slot nor change the order returned by discovery.
- * # Safety
- * suffix is a NUL-terminated byte string.
- */
-int32_t pn_pso_shard_index(const char *suffix, uint32_t limit);
-
-/**
- * [`write_whole`] of `len` bytes; null: nothing is written.
- *
- * # Safety
- * `path` is a terminated string, `data` null or `len` readable bytes.
- */
-bool pn_pso_write_whole(const char *path, const void *data, size_t len);
 
 /**
  * Opens the guard beside the pipeline cache `base` (`on` = `DM_VK_PSO_PREP_GUARD`): judges what the last run left in
@@ -1087,71 +1038,6 @@ bool pn_played_runs(const void *lib, const void *entry, char *why, size_t cap);
 uint32_t pn_played_handles(bool proven);
 
 /**
- * C ABI of [`ppcover_drop_cover`].
- *
- * Writes the number of detected cover pixel shaders to `*ncover` when non-null. Returns `rows`
- * unchanged when `pd` is null, `rows < 64`, `rows * 16` overflows, or allocation fails.
- *
- * # Safety
- * When `pd` is non-null, it must point to at least `16 * rows` readable and writable bytes.
- * When `ncover` is non-null, it must point to a writable `usize`.
- */
-size_t pn_pso_ppcover_drop_cover(uint8_t *pd, size_t rows, size_t *ncover);
-
-/**
- * Opens the guard beside the parts cache `base` (`on` = `DM_VK_PSO_PREP_GUARD`): reads the programs left out, adds those
- * the last run ended inside, and clears the slots; `stuck_ms` (`DM_VK_PSO_PREP_STUCK_S` in ms, 0: never) is how long
- * a thread may stay in one program before [`pn_prep_gone`] gives it up. Returns true when the last run ended inside
- * any, its log line in `pn_guard_line`.
- *
- * # Safety
- * `base` must be null or NUL-terminated.
- */
-bool pn_prep_open(const char *base,
-                  bool on,
-                  uint64_t stuck_ms);
-
-/**
- * Thread `me` is inside program `h` (0: inside none). A thread given up while inside its program
- * ([`pn_prep_gone`]) stays given up: it ends there.
- */
-void pn_prep_slot(int me, uint64_t h);
-
-/**
- * Whether the step goes on without thread `me`: it was given up before, or it has been inside one program for longer
- * than the limit, and is given up now: the program goes into the programs left out (and, with the guard's files open,
- * `.skip`, so the next start leaves it out too) and the log says so.
- */
-bool pn_prep_gone(int me);
-
-/**
- * Whether any thread was given up (its shader modules may still be in use).
- */
-bool pn_prep_gone_any(void);
-
-/**
- * The preparing step's threads: `configured` (`DM_VK_PSO_PREP_THREADS`), capped by the phone's available memory when
- * the switch was not set (`explicit`): 1 under 4 GB, 2 under 8 GB, else 3; then 1 to `max`.
- */
-int pn_prep_threads(int configured,
-                    bool explicit_,
-                    uint32_t avail_mb,
-                    int max);
-
-/**
- * Whether the step leaves program `h` out (a run ended inside it).
- */
-bool pn_prep_skip(uint64_t h);
-
-/**
- * C ABI of [`prep_budget_step`]. Returns a safe default decision on a null pointer or panic.
- *
- * # Safety
- * `in_ptr` must be null or point to a valid, aligned `PnPrepBudgetInput`.
- */
-struct PnPrepBudgetDecision pn_prep_budget_step(const struct PnPrepBudgetInput *in_ptr);
-
-/**
  * Whether Smoother next start learns; `on` is the switch's value at the first call (`PN_SHADERWATCH`).
  */
 bool pn_prewarm_learning(bool on);
@@ -1168,27 +1054,6 @@ void pn_prewarm_learn(bool on);
  * `host` is readable, its strings null or terminated, `seed` null or `seed_len` bytes.
  */
 void pn_prewarm_open(const struct PnPrewarmHost *host);
-
-/**
- * Whether what the run used waits for a save.
- */
-bool pn_prewarm_due(void);
-
-/**
- * Writes the list, its newest `keep` records (0: all), and what the runs used, as far as they changed. The records
- * written, 0: the list did not change, -1: it could not be written.
- */
-int32_t pn_prewarm_save(uint32_t keep,
-                        uint64_t library);
-
-/**
- * The depth mode a list's graphics pipelines were made in, by majority: 1 near is 0, 0 near is -w, -1 it says nothing.
- *
- * # Safety
- * `data` is null or `len` readable bytes.
- */
-int32_t pn_prewarm_depth_zero(const uint8_t *data,
-                              size_t len);
 
 /**
  * C ABI entry for first-frame power-of-two cubemap capture (`<= 512`, any mip level, even when
@@ -1229,18 +1094,6 @@ int32_t pn_pso_sync_miss_reason(bool writes,
  * `why == PN_PSO_SYNC_BUDGET`, returning `last_pending` for budget builds and `0` otherwise.
  */
 int32_t pn_pso_sync_miss_finish(int32_t why, uint64_t elapsed_ns, int32_t last_pending);
-
-/**
- * C ABI of [`prewarm_prefetch_mode_for_ram`].
- */
-int32_t pn_pso_prewarm_prefetch_mode_for_ram(int32_t configured,
-                                             bool explicit_,
-                                             uint64_t total_ram_mb);
-
-/**
- * Returns `true` when `avail_mb` is known (non-zero) and strictly below `floor_mb` (non-zero).
- */
-bool pn_pso_prep_low_mem(uint64_t avail_mb, uint64_t floor_mb);
 
 /**
  * C ABI: the relay's counts as one line for the log into `out` (`n` bytes, NUL-terminated, cut to fit); empty when
@@ -1313,89 +1166,6 @@ int32_t pn_shlib_stage_keys(const uint8_t *entries,
                             int32_t stage,
                             uint64_t *out,
                             int32_t max);
-
-/**
- * C ABI of [`shard_lru_cap`].
- */
-uint32_t pn_pso_shard_lru_cap(uint64_t total_ram_mb, uint8_t is_panvk);
-
-/**
- * C ABI of [`shard_can_merge`]: returns `1` when merge is allowed, else `0`.
- */
-uint8_t pn_pso_shard_can_merge(uint64_t total_ram_mb,
-                               uint8_t is_panvk,
-                               uint64_t cur_bytes,
-                               uint64_t shard_bytes);
-
-/**
- * Records `(kind, key) -> shard_idx` as pending for an active in-flight shard (bounded to
- * [`PN_PSO_SHARD_IDX_MAX_ENTRIES`]). Pending entries are not persisted until their shard is
- * committed via [`pn_pso_shard_idx_op`].
- */
-void pn_pso_shard_idx_record(uint8_t kind, uint64_t key, uint16_t shard_idx);
-
-/**
- * Records an in-memory lazy cold-probe hit `(kind, key) -> shard_idx` without marking the index
- * authoritative, so other unindexed keys in pre-index caches continue cold scanning.
- */
-void pn_pso_shard_idx_record_hit(uint8_t kind, uint64_t key, uint16_t shard_idx);
-
-/**
- * Drops pending entries for an empty shard `dropped_idx` and shifts higher pending shard indices
- * down by 1 so they match `g_shards[]` after skipping the empty flush.
- */
-void pn_pso_shard_idx_shift_pending(uint16_t dropped_idx);
-
-/**
- * C ABI of [`pick_victim`]: returns the open shard index to evict when `open_count >= cap`,
- * or `-1` when no eviction is needed or pointers are null.
- *
- * # Safety
- * When `n > 0`, `last_used` must point to `n` readable `u64` values and `is_open` must point
- * to `n` readable `u8` flags.
- */
-int32_t pn_pso_shard_pick_victim(const uint64_t *last_used,
-                                 const uint8_t *is_open,
-                                 uint32_t n,
-                                 uint32_t cap);
-
-/**
- * C ABI of [`plan_cold_scan`]: writes the inclusive `[lo, hi]` shard range and returns the max
- * cold-shard probe budget (`0` = skip cold scan completely).
- *
- * # Safety
- * `out_lo` and `out_hi` must be valid writable pointers (or null, in which case `0` is returned).
- */
-int32_t pn_pso_shard_idx_plan(int32_t n_shards,
-                              int32_t cap,
-                              bool is_sync_frame,
-                              uint8_t kind,
-                              uint64_t key,
-                              int32_t *out_lo,
-                              int32_t *out_hi);
-
-/**
- * Performs a sidecar operation on `<parts_path>.sidx`: `op < 0` removes the file and resets the
- * index, `op == 0` loads the file outside the lock, and `op >= 1` commits pending entries up to
- * shard `op - 1`, encodes under the lock, and atomically writes outside the lock when non-empty.
- *
- * # Safety
- * `parts_path` must be null or a valid NUL-terminated string.
- */
-void pn_pso_shard_idx_op(const char *parts_path, int32_t op);
-
-/**
- * Remaps shard indices in memory after merged or empty shards are removed and updates
- * `<parts_path>.sidx` outside the lock.
- *
- * Entries whose old shard maps to `< 0` (or `>= len`) are dropped. If no committed entries
- * remain, `<parts_path>.sidx` is removed; otherwise the compacted index is written atomically.
- *
- * # Safety
- * `parts_path` must be null or a valid NUL-terminated string. When `len > 0`, `remap` must
- * point to `len` readable `i32` entries.
- */
-void pn_pso_shard_idx_remap(const char *parts_path, const int32_t *remap, int32_t len);
 
 /**
  * Maps `VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER` (5) to `VK_DESCRIPTOR_TYPE_STORAGE_BUFFER` (7)

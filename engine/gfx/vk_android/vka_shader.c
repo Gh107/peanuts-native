@@ -158,11 +158,7 @@ void vka_shader_free(vka_shader *s) {   // one another thread made meanwhile: no
     pn_vkb_modules_free(s->modules);
     free(s);
 }
-void vka_shader_lib_advise_drop(void) { pn_played_advise_drop(); }
-// The preparing step (vka_pso.c pp_prepare): the shaders its threads are at, and the modules of the others destroyed
-void vka_shader_pp_allow_drop(int allow) { pn_vkb_modules_allow_drop(allow != 0); }
-void vka_shader_pp_pin(vka_shader *s) { if (s) pn_vkb_modules_hold(s->modules); }
-void vka_shader_pp_unpin(vka_shader *s) { if (s) pn_vkb_modules_release(s->modules); }
+// The preparing step (rt-vk-backend pipeline/prepare.rs): the modules of the shaders its threads are not at, destroyed
 size_t vka_shader_drop_modules(void) {
     pthread_mutex_lock(&g_mu);
     size_t n = 0;
@@ -441,7 +437,7 @@ void gpb_prog_release(prog_t *p) {
     if (!p || !p->serial) return;
     pthread_mutex_lock(&g_mu); prent *e = pr_find(p->serial); if (e) { e->serial = ~0ull; memset(&e->ps, 0, sizeof e->ps); } pthread_mutex_unlock(&g_mu);   // a tombstone
 }
-// the program's shader parts are made in the background from now (vka_pso.c pf_main), not at its first draw. On the game's thread only the stage keys
+// the program's shader parts are made in the background from now (rt-vk-backend pipeline/programs.rs), not at its first draw. On the game's thread only the stage keys
 // are copied (made at nvnProgramSetShaders, prog_key); the shaders are resolved on the prefetch thread (vka_shaders_by_keys)
 void gpb_prog_prefetch(const prog_t *p) {
     if (!p || !p->serial || !p->nstage) return;

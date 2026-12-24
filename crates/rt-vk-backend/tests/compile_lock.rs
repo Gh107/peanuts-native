@@ -436,8 +436,7 @@ fn the_preparing_steps_limit_does_not_count_the_wait() {
     let base = open_guard();
     let t = install(true);
     TAKES_MS.store(400, SeqCst);
-    // SAFETY: NUL-terminated.
-    unsafe { pn_prep_open(base.as_ptr(), true, 1000) };
+    pn_prep_open(base.to_str().unwrap(), true, 1000);
     let done = AtomicU32::new(0);
     std::thread::scope(|s| {
         for me in 0..4 {

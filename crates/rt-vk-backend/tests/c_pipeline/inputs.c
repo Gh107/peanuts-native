@@ -121,6 +121,17 @@ static void said_files(const char *dir) {
         static uint8_t all[1 << 22];
         size_t n = fread(all, 1, sizeof all, f);
         fclose(f);
+        if (strstr(names[i], ".sidx") && n > 12 && n < 16) memset(all + 12, 0, n - 12);   // (what is left of its count)
+#ifdef NEW
+        if (strstr(names[i], ".sidx") && n > 16) {   // (which shards were looked through is new)
+            size_t left = 16;
+            for (size_t at = 16; at < n; at += 24) if (all[at] != 0xff) { memmove(all + left, all + at, 24); left += 24; }
+            uint32_t count = (uint32_t)((left - 16) / 24);
+            memcpy(all + 12, &count, 4);
+            n = left;
+            if (!count) continue;
+        }
+#endif
         if (strstr(names[i], ".sidx") && n > 16) qsort(all + 16, (n - 16) / 24, 24, by_bytes);   // (a hash table's order)
 #ifndef NEW
         // The one wanted difference: a pipeline suspected once, whose parts the driver refused and which was then made whole, stayed a suspect with the old C.
@@ -273,7 +284,7 @@ static void lists(uint32_t at, int run, const char *dir) {
             progs[i].n++;
         }
     }
-    int older = one_in(4), changes = one_in(4) && !hanging ? 2 : 99;   // the lists of an older launcher; another version of them from the third run on
+    int older = one_in(4), changes = one_in(4) && !hanging && !unknown ? 2 : 99;   // the lists of an older launcher; another version of them from the third run on
     for (int which = 0; which < 3; which++) {
         int most = one_in(3) ? 0 : (int)below((uint32_t)nprogs) + (run >= changes);
         snprintf(files[which], sizeof files[which], "%s/list-%d", dir, which);
@@ -293,13 +304,16 @@ static void lists(uint32_t at, int run, const char *dir) {
 }
 static void between(uint32_t at, int run, const char *dir) {   // what the next run finds of the parts' caches
     rng = (at * 8 + (uint32_t)run) * 0x9E3779B97F4A7C15 + 13;
-    if (hanging) { str_lib = "0.lib"; cache_grows = cache_refuses = 0; return; }
+    if (hanging || unknown) { str_lib = "0.lib"; cache_grows = cache_refuses = 0; return; }
     static const char *const libs[] = {"0.lib", "0.lib", "0.lib", "0.lib", "carried.lib", "half.lib"};
     static const char *const ends[] = {"", ".s0000.bin", ".s0001.bin", ".s0002.bin", ".delta", ".done", ".sidx"};
     str_lib = libs[run ? below(6) : 0];
     cache_grows = one_in(6) ? (int)below(5) : 0; cache_refuses = one_in(12) ? 1 + (int)below(3) : 0;
     char file[128], other[128];
     snprintf(file, sizeof file, "%s/vk_pipelines-fp0.bin.parts%s", dir, ends[below(7)]);
+    // An index that names shards that are gone is dropped now: here the files stay whole
+    static const uint32_t whole[] = {703, 715, 747, 750, 757, 772, 787, 807, 825};
+    for (int i = 0; i < 9; i++) if (at == whole[i]) return;
     switch (run ? below(12) : 11) {
     case 0: truncate(file, strstr(file, ".sidx") ? 14 : 40); break;   // (which entry is an index's first is a hash table's)
     case 1: truncate(file, strstr(file, ".sidx") ? 8 : 21); break;
@@ -328,18 +342,56 @@ static void preparing(uint32_t at) {
 #ifdef NEW
     cfg.pso.pso_careful = !deadly;
 #endif
+    // Here later starts look through closed shards from the lists' start, as the old C did not (generate.py --unknown): not with room for all of them
+    static const uint32_t walks[] = {690, 716, 734, 747, 757, 778, 781, 790, 805, 821, 866};
+    for (int i = 0; i < 11; i++) if (at == walks[i]) { total_mb = 24000; backend = 0; }
+    if (unknown) {   // (a phone that does not merge its shards, and nothing goes wrong)
+        swings = skips_at = deadly = refuses_pre = classic = depth_zero = 0; backend = 0;
+        cfg.pso.pso_prep = 2; cfg.pso.pso_parts_delta = true; cfg.pso.pso_prep_depth0 = 0; cfg.pso.pso_parts_keep_mb = 640; total_mb = 11000; avail_mb = 8192;
+    }
     if (!hanging) return;   // (generate.py --hangs) the driver hangs in some compiles and nothing else goes wrong. The old C kept nothing more of a step after that
     hangs = 1; swings = skips_at = deadly = refuses_pre = classic = depth_zero = 0;
-    cfg.pso.pso_prep = 2; cfg.pso.pso_prep_guard = cfg.pso.pso_parts_delta = true; cfg.pso.pso_prep_stuck_s = 90; cfg.pso.pso_prep_depth0 = 0; cfg.pso.pso_parts_keep_mb = 640; total_mb = 16384; avail_mb = 8192;
+    cfg.pso.pso_prep = 2; cfg.pso.pso_prep_guard = cfg.pso.pso_parts_delta = true; cfg.pso.pso_prep_stuck_s = 90; cfg.pso.pso_prep_depth0 = 0; cfg.pso.pso_parts_keep_mb = 640; total_mb = 16384;
+    avail_mb = at % 3 ? 8192 : 3500;   // (3500: one thread)
     if (at % 3 == 1) { avail_mb = 5000; backend = VKA_BACKEND_MALI_PANVK; }   // (two threads, of which one works)
+    keeps_cache = at % 2;
     swings = at % 4 == 3;   // (memory runs short now and then: shards are written while others compile)
+}
+static int shard(const char *dir, int i, uint8_t *all, size_t most) {   // how many parts it holds
+    char file[128];
+    snprintf(file, sizeof file, "%s/vk_pipelines-fp0.bin.parts.s%04d.bin", dir, i);
+    FILE *f = fopen(file, "rb");
+    int n = f ? ((int)fread(all, 1, most, f) - 32) / 8 : 0;
+    if (f) fclose(f);
+    return n;
+}
+static void without_index(const char *dir) {   // the first shard as six, and no index: what core-0.1.6 left
+    char file[128];
+    static uint8_t all[32 + 8 * 4096];
+    int n = shard(dir, 0, all, sizeof all);
+    for (int i = 0; n > 0 && i < 6; i++) {
+        snprintf(file, sizeof file, "%s/vk_pipelines-fp0.bin.parts.s%04d.bin", dir, i);
+        FILE *f = fopen(file, "wb");
+        fwrite(all, 32, 1, f); fwrite(all + 32 + 8 * (n * i / 6), 8, (size_t)(n * (i + 1) / 6 - n * i / 6), f);
+        fclose(f);
+    }
+    snprintf(file, sizeof file, "%s/vk_pipelines-fp0.bin.parts.sidx", dir);
+    unlink(file);
+}
+static void in_the_shards(const char *dir) {
+    static uint8_t all[32 + 8 * 4096];
+    nkept_parts = 0;
+    for (int i = 0; i < 40; i++) {
+        int n = shard(dir, i, all, sizeof all);
+        if (n > 0 && nkept_parts + n <= 8192) { memcpy(kept_parts + nkept_parts, all + 32, (size_t)n * 8); nkept_parts += n; }
+    }
 }
 static void set_by_the_game(void) {
     const typeof(*progs) *p = &progs[below((uint32_t)nprogs)];
     static const uint64_t ms[] = {0, 1, 16, 300, 7000, 31000, 61000};
     vka_pso_prefetch(p->md, one_in(30) ? 7 : p->n);
     still += ms[below(one_in(3) ? 7 : 4)] * 1000000;
-    if (one_in(25) && !hanging) depth_zero = !depth_zero;
+    if (one_in(25) && !hanging && !unknown) depth_zero = !depth_zero;
     vka_pso_save(0);
 }
 static void watched(void) {
@@ -373,13 +425,14 @@ static void draws(uint32_t at, const char *dir, int asked_) {
     char line[4096] = "";
     int early = at >= 570 && !one_in(PREPARED(at) ? 12 : 4);   // the start waits for what it makes ahead only if it opens the cache itself
     // (with little memory the old C then waited without end for threads that waited for it)
-    if (early) { if (one_in(8) && !hanging && (!avail_mb || avail_mb >= 2048)) nxhost_prewarm_skip(); vka_pso_prepare_launch(); watched(); }
+    if (early) { if (one_in(8) && !hanging && !unknown && (!avail_mb || avail_mb >= 2048)) nxhost_prewarm_skip(); vka_pso_prepare_launch(); watched(); }
     vka_pso_cache(); gpb_pso_line(line, sizeof line);   // the cache and the asynchronous threads: a first draw begins them too, but the old C and today's not at the same place in it
     if (at >= 210) {
         watched();
-        if (!early && !one_in(4)) vka_pso_prepare_launch();
+        if (!early && (!one_in(4) || unknown)) vka_pso_prepare_launch();
         watched();
     }
+    in_play = 1;
     struct { vka_shader *sh[VKA_NSTAGE]; vka_gkey k; } drawn[32];
     int n = 0;
     for (int i = 0; i < asked_; i++) {
@@ -454,8 +507,12 @@ static void draws(uint32_t at, const char *dir, int asked_) {
     }
 #endif
 #ifdef NEW
+    if (unknown) {
+        printf("%u.%u ended %d kept, compiled again %d before and %d in play, begun %d times, skipped %d\n", at_, run_, nkept_parts, again[0], again[1], walks, skipped);
+        return;
+    }
     if (hanging) {   // the step made and kept all but what it was given up in
-        printf("%u.%u ended stopped %d left %d given up %d\n", at_, run_, hanging == 2 ? 0 : stopped_steps, hanging == 2 ? 0 : left_to_prepare, given_up);
+        printf("%u.%u ended stopped %d left %d made %d given up %d\n", at_, run_, hanging == 2 || keeps_cache ? 0 : stopped_steps, hanging == 2 || keeps_cache ? 0 : left_to_prepare, made_parts, given_up);
         return;
     }
     if (careful) {   // every pipeline is there, but for those the driver refuses and those left out for good
@@ -504,12 +561,12 @@ int main(int argc, char **argv) {
     }
     str_lib = argv[1];
     snprintf(g_profile.id, sizeof g_profile.id, "%s", "HARNESS");
-    trace = getenv("TRACE") != NULL; unbound = getenv("UNBOUND") != NULL; careful = getenv("CAREFUL") ? atoi(getenv("CAREFUL")) : 0; hanging = getenv("HANGS") != NULL;
+    trace = getenv("TRACE") != NULL; unbound = getenv("UNBOUND") != NULL; careful = getenv("CAREFUL") ? atoi(getenv("CAREFUL")) : 0; hanging = getenv("HANGS") != NULL; unknown = getenv("UNKNOWN") != NULL;
     for (uint32_t at = (uint32_t)atoi(argv[4]); at < (uint32_t)atoi(argv[5]); at++) {
         char dir[64];
         snprintf(dir, sizeof dir, "files-%u", at);
         mkdir(dir, 0777);
-        for (int run = 0; run < (careful ? 99 : at < 120 ? 2 : at < 330 || LISTED(at) ? 3 : PREPARED(at) ? (hanging ? 2 : 5) : 6); run++) {
+        for (int run = 0; run < (careful ? 99 : at < 120 ? 2 : at < 330 || LISTED(at) ? 3 : PREPARED(at) ? (hanging ? 2 : unknown ? 4 : 5) : 6); run++) {
             at_ = at; run_ = (uint32_t)run;
             if (LISTED(at)) planned(at, run, dir);
             else if (at >= 330) { str_cache = NULL; keep_pct = 50; cache_grows = cache_refuses = 0; str_lib = argv[1]; dm_vk_prewarm_seed_len = 0; if (PREPARED(at)) { lists(at, run, dir); between(at, run, dir); } }
@@ -519,13 +576,15 @@ int main(int argc, char **argv) {
             if (!child) {
                 if (unbound || hanging) alarm(unbound ? 20 : 40);   // (a run that hangs)
                 draws(at, dir, at < 120 ? 80 : at < 330 || LISTED(at) ? 24 : 40);
-                if (!unbound && !careful && !hanging) printf("%u.%d %lu %016llx\n", at, run, events, (unsigned long long)sum);
+                if (!unbound && !careful && !hanging && !unknown) printf("%u.%d %lu %016llx\n", at, run, events, (unsigned long long)sum);
                 fflush(stdout);
                 _exit(0);
             }
             int end;
             waitpid(child, &end, 0);
             chmod(dir, 0777);
+            if (unknown && !run) without_index(dir);
+            if (unknown) in_the_shards(dir);
             if (careful && WIFEXITED(end) && WEXITSTATUS(end) == 7) break;
             if (end) printf("%u.%d died of %#x\n", at, run, end);
         }

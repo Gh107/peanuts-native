@@ -20,7 +20,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /**
- * A game's programs for the preparing step (vka_pso.c pp_prepare, DM_PROFILE_PAIRS), made on the phone from its profile's shader_pairs.tsv and
+ * A game's programs for the preparing step (rt-vk-backend pipeline/prepare.rs, DM_PROFILE_PAIRS), made on the phone from its profile's shader_pairs.tsv and
  * pso_pairs.tsv in the APK's tools.zip. build.gradle used to write the same bytes into assets/profiles/&lt;title ID&gt;.pairs, a second copy of
  * the tables (9.5 MB of the APK for 95 games). The bytes must stay exactly those: the host stamps how far it prepared a driver's cache with
  * their hash (pstamp pairs_id), so any other order or row would prepare the whole list again (minutes for Super Mario Odyssey).

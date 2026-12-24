@@ -191,7 +191,7 @@ impl Drop for Taken<'_> {
             add(&self.run.used_done);
         }
         if startup::counting() {
-            startup::pn_vkb_start_step();
+            startup::step();
         }
     }
 }

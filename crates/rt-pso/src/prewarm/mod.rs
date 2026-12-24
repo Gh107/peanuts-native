@@ -7,7 +7,7 @@
 //! gives them. With learning off no file of [`used`] is read or written.
 
 /// cbindgen:ignore
-mod hashes;
+pub(crate) mod hashes;
 /// cbindgen:ignore
 pub mod list;
 pub mod record;
@@ -655,15 +655,13 @@ pub fn used(hash: u64) {
 }
 
 /// Whether what the run used waits for a save.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_prewarm_due() -> bool {
+pub fn pn_prewarm_due() -> bool {
     STATE.used_dirty.load(Relaxed)
 }
 
 /// Writes the list, its newest `keep` records (0: all), and what the runs used, as far as they changed. The records
 /// written, 0: the list did not change, -1: it could not be written.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_prewarm_save(keep: u32, library: u64) -> i32 {
+pub fn pn_prewarm_save(keep: u32, library: u64) -> i32 {
     let n = catch_unwind(|| STATE.save_list(keep)).unwrap_or(-1);
     _ = catch_unwind(|| STATE.save_used(library));
     n
@@ -725,13 +723,7 @@ pub fn watch(ahead: bool, set: bool, most: u32, made: u32) -> [i32; 5] {
 }
 
 /// The depth mode a list's graphics pipelines were made in, by majority: 1 near is 0, 0 near is -w, -1 it says nothing.
-///
-/// # Safety
-/// `data` is null or `len` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_prewarm_depth_zero(data: *const u8, len: usize) -> i32 {
-    // SAFETY: per contract.
-    let d = unsafe { slice(data, len) };
+pub fn depth_zero(d: &[u8]) -> i32 {
     let votes = catch_unwind(|| {
         let Ok(cursor) = record::open(d) else {
             return (0, 0);

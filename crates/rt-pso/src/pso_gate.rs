@@ -3,7 +3,7 @@
 //! Background pipeline compile gate and preparing-step memory guard.
 //!
 //! Pure arithmetic and admission rules: the gate is rt-vk-backend's `pipeline/gate.rs`, the queue `pipeline_queue.rs`,
-//! the preparing step `pp_prepare` in `engine/gfx/vk_android/vka_pso.c`.
+//! the preparing step (rt-vk-backend `pipeline/prepare.rs`).
 
 /// A build lasting at least this many milliseconds records its shader in `.heavy`.
 pub const PN_PSO_GATE_HEAVY_MS: u32 = 1000;
@@ -116,8 +116,7 @@ pub unsafe fn pn_pso_gate_may_enter(
 }
 
 /// Returns `true` when `avail_mb` is known (non-zero) and strictly below `floor_mb` (non-zero).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_prep_low_mem(avail_mb: u64, floor_mb: u64) -> bool {
+pub fn pn_pso_prep_low_mem(avail_mb: u64, floor_mb: u64) -> bool {
     floor_mb != 0 && avail_mb != 0 && avail_mb < floor_mb
 }
 

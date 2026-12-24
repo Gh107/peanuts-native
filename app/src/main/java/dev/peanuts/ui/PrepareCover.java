@@ -25,7 +25,7 @@ import java.util.Locale;
 
 /**
  * The screen over the game while its shaders are prepared before it starts (GameActivity.prewarmTick: the startup prewarm's pipelines, then the shader
- * parts of the game's programs, vka_pso.c pp_prepare; minutes for a large game, once per GPU driver). The home screen's drifting background, the game's
+ * parts of the game's programs, rt-vk-backend pipeline/prepare.rs; minutes for a large game, once per GPU driver). The home screen's drifting background, the game's
  * cover with a peanut that cracks open as the count goes up, the game's name, the app's progress strip with the count, and a line saying it happens once.
  */
 public final class PrepareCover extends FrameLayout {

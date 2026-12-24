@@ -3,7 +3,7 @@
 // Tests for pixel-input cover pair filtering (ppcover).
 
 use rt_pso::{
-    PnPsoPpcoverEnt, pn_pso_ppcover_drop_cover, ppcover_drop_cover, ppcover_key, ppcover_slot,
+    PnPsoPpcoverEnt, ppcover_drop_cover, ppcover_key, ppcover_slot,
 };
 
 fn put(pd: &mut [u8], row: usize, v: u64, p: u64) {
@@ -78,9 +78,7 @@ fn drop_cover_mixed_preserves_real_pairs_and_shared_vertex_in_order() {
     r += 1;
     assert_eq!(r, 601);
 
-    let mut nc = 9usize;
-    // SAFETY: pd holds 16 * r writable bytes and nc is writable.
-    let n = unsafe { pn_pso_ppcover_drop_cover(pd.as_mut_ptr(), r, &mut nc) };
+    let (n, nc) = ppcover_drop_cover(&mut pd[..16 * r]);
     assert_eq!((n, nc), (201, 1));
     assert!(has(&pd, n, 0x2000, 0x9000));
     assert!(has(&pd, n, 0x2000, 0xC0FE));
@@ -91,7 +89,7 @@ fn drop_cover_mixed_preserves_real_pairs_and_shared_vertex_in_order() {
 }
 
 #[test]
-fn drop_cover_threshold_short_null_and_zero_keys() {
+fn drop_cover_threshold_short_and_zero_keys() {
     // 1000 rows over 50 pixel shaders (20 vertex shaders each; threshold is max(64, 125)).
     let mut pd = vec![0u8; 16 * 1000];
     for i in 0..1000 {
@@ -119,26 +117,4 @@ fn drop_cover_threshold_short_null_and_zero_keys() {
         put(&mut zeros, i, i as u64, 0);
     }
     assert_eq!(ppcover_drop_cover(&mut zeros), (0, 1));
-
-    // SAFETY: null pd and null ncover are handled explicitly.
-    unsafe {
-        let mut nc = 7usize;
-        assert_eq!(
-            pn_pso_ppcover_drop_cover(std::ptr::null_mut(), 100, &mut nc),
-            100
-        );
-        assert_eq!(nc, 0);
-        assert_eq!(
-            pn_pso_ppcover_drop_cover(std::ptr::null_mut(), 100, std::ptr::null_mut()),
-            100
-        );
-        let mut z2 = vec![0u8; 16 * 100];
-        for i in 0..100 {
-            put(&mut z2, i, i as u64, 0);
-        }
-        assert_eq!(
-            pn_pso_ppcover_drop_cover(z2.as_mut_ptr(), 100, std::ptr::null_mut()),
-            0
-        );
-    }
 }

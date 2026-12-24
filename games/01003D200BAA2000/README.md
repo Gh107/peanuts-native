@@ -28,12 +28,12 @@ The display version is the base game's: 1.0.0, `v0`. Only the base game is packe
 - On Turnip a cold start reads the profile's tables and prepares 5,141 programs before the game starts
   (`shader parts: 5141 programs of the profile (5141 prepared)`); warm runs serve them from the driver's parts
   cache (`vk_pipelines-Turnip_27.0.0-R2-fp0.bin.parts`, 17.8 MB, the same 5,141 programs) in 0 ms.
-- The system driver (Qualcomm Adreno, driver ID 8) never reads the profile's tables: `pcl_open()` returns before
-  that when the driver provides no graphics pipeline library, so its logs print
-  `shader parts: 0 programs of the profile (0 prepared)`. The game starts and plays on that path anyway, four
+- The system driver (Qualcomm Adreno, driver ID 8) never reads the profile's tables: `pn_vkb_programs_open` returns before
+  that when the driver provides no graphics pipeline library, so its logs have
+  no `shader parts:` line (until 2026-12-24 they said `0 programs of the profile (0 prepared)`). The game starts and plays on that path anyway, four
   starts, 900–7,800 frames, 2.4–2.6 fps in the first window and 29.9–30.0 after. On this driver the profile's
   tables buy a fast first scene, not a working start.
-- `DM_VK_PSO_PREP=0` in `env.txt` skips the `preparing shaders:` step but not the table read: `prep_full()`
+- `DM_VK_PSO_PREP=0` in `env.txt` skips the `preparing shaders:` step but not the table read: `parts_all()`
   (`engine/gfx/vk_android/vka_pso.c`) gates the read on `MemTotal` ≥ 10000 MiB (`DM_VK_PSO_PREP=2` forces the full read),
   which a 14.9 GiB phone always passes. Measured 2026-11-23 on Turnip (logs `-2026-11-23-161734`, `-161915`:
   no `preparing shaders:` line, `5141 programs of the profile (5141 prepared)`, 29.9 fps). A Turnip start with

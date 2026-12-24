@@ -16,6 +16,7 @@ use super::driver::{log, red};
 use super::gate::*;
 use super::layouts::PnVkbLayout;
 use super::make::{self, Ask, Host, PnVkbPipelineCounts, STATS};
+use super::parts::PARTS;
 use super::table::{self, build, build_dispatch, note_draw, publish};
 use super::threads::{start, stay_back};
 use rt_pso::compile_guard::thread;
@@ -503,7 +504,7 @@ pub extern "C" fn pn_vkb_twins() -> u64 {
 ///
 /// # Safety
 /// `out` has `n` writable bytes.
-unsafe fn put(line: &str, out: *mut c_char, n: usize) {
+pub unsafe fn put(line: &str, out: *mut c_char, n: usize) {
     if n == 0 {
         return;
     }
@@ -534,7 +535,7 @@ pub unsafe extern "C" fn pn_vkb_parts_line(out: *mut c_char, n: usize) {
         c.cache_hits,
         c.cache_misses,
         ms(c.cache_miss_ns),
-        if make::pn_vkb_parts_off() {
+        if PARTS.off.load(SeqCst) {
             "; OFF for this run (pre-rasterization refused)"
         } else {
             ""

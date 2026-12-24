@@ -948,7 +948,7 @@ if (nxGenericHost && !nxConformance) {
                 } else {
                     run(['seed', g, output.path])
                 }
-                // the game's programs for the preparing step (vka_pso.c pp_prepare) are no asset: the launcher makes them from shader_pairs.tsv and
+                // the game's programs for the preparing step (rt-vk-backend pipeline/prepare.rs) are no asset: the launcher makes them from shader_pairs.tsv and
                 // pso_pairs.tsv in tools.zip (dev.peanuts.build.ProfilePairs), so the APK carries the tables once. The profile's program list
                 // (games/<id>/vk_programs.bin: PNTPGRP3 16-byte header + 144-byte records, or legacy 64-byte records, a run's learned programs) is one, as it is
                 def progs = new File(repo, "games/$g/vk_programs.bin")

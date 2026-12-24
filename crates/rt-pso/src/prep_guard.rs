@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The preparing step's guard (`vka_pso.c` `pp_prepare`). One program's compile in the driver can take the process from
+//! The preparing step's guard (rt-vk-backend `pipeline/prepare.rs`). One program's compile in the driver can take the process from
 //! 1 GB to 8 GB in seconds (Super Mario Odyssey's program 5641 on 12 GB Adreno 740 phones), and nothing in the process
 //! can end a compile once it has started: the low-memory killer ends the game first, and the next start resumes at the
 //! same program. So before a thread compiles a program it writes the program's hash in its slot of a small file
@@ -11,14 +11,14 @@
 //! A compile can also hang in the driver without taking memory (Hogwarts Legacy on PanVK stayed at program 8,616 of
 //! 20,773 overnight), and Play anyway waits for the threads to finish their programs. So the step's wait asks
 //! [`pn_prep_gone`] about each thread: one that has been inside the same program for longer than
-//! `DM_VK_PSO_PREP_STUCK_S` is given up: the program goes into `.skip` at once, the step ends without the thread
+//! `DM_VK_PSO_PREP_STUCK_S` is given up: the program goes into `.skip` at once, the step goes on without the thread
 //! (it is detached, and when the driver returns it ends without touching the step), and Play anyway starts the game.
 //!
 //! The files keep the layout the C guard wrote: `.inflight` = magic, then one hash per slot; `.skip` = magic, count,
 //! hashes; native-endian 64-bit words. The pipelines made outside the step have a guard of their own, `compile_guard.rs`.
 
 use std::cell::Cell;
-use std::ffi::{CStr, c_char, c_int};
+use std::ffi::c_int;
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -69,14 +69,14 @@ pub(crate) fn bytes(ws: &[u64]) -> Vec<u8> {
 }
 
 #[cfg(unix)]
-pub(crate) fn put(f: &File, b: &[u8], off: u64) {
+pub(crate) fn put(f: &File, b: &[u8], off: u64) -> bool {
     use std::os::unix::fs::FileExt;
-    let _ = f.write_at(b, off);
+    f.write_all_at(b, off).is_ok()
 }
 #[cfg(windows)]
-pub(crate) fn put(f: &File, b: &[u8], off: u64) {
+pub(crate) fn put(f: &File, b: &[u8], off: u64) -> bool {
     use std::os::windows::fs::FileExt;
-    let _ = f.seek_write(b, off);
+    f.seek_write(b, off).is_ok_and(|n| n == b.len())
 }
 
 static INFLIGHT: Mutex<Option<File>> = Mutex::new(None);
@@ -111,16 +111,15 @@ pub(crate) fn now_ns() -> u64 {
     T0.get_or_init(Instant::now).elapsed().as_nanos() as u64 + 1
 }
 
-/// Writes the programs left out; false when the file could not be opened.
+/// Writes the programs left out; false when the file could not be. It only grows: with no room it stays as it was.
 fn write_skip(path: &str, list: &[u64]) -> bool {
     let mut out = vec![MAGIC, list.len() as u64];
     out.extend_from_slice(list);
     let Some(o) = open_rw(path) else {
         return false;
     };
-    let _ = o.set_len(0);
-    put(&o, &bytes(&out), 0);
-    true
+    let out = bytes(&out);
+    put(&o, &out, 0) && o.set_len(out.len() as u64).is_ok()
 }
 
 pub(crate) fn open_rw(p: &str) -> Option<File> {
@@ -133,13 +132,9 @@ pub(crate) fn open_rw(p: &str) -> Option<File> {
 
 /// Opens the guard beside the parts cache `base` (`on` = `DM_VK_PSO_PREP_GUARD`): reads the programs left out, adds those
 /// the last run ended inside, and clears the slots; `stuck_ms` (`DM_VK_PSO_PREP_STUCK_S` in ms, 0: never) is how long
-/// a thread may stay in one program before [`pn_prep_gone`] gives it up. Returns true when the last run ended inside
-/// any, its log line in `pn_guard_line`.
-///
-/// # Safety
-/// `base` must be null or NUL-terminated.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_prep_open(base: *const c_char, on: bool, stuck_ms: u64) -> bool {
+/// a thread may stay in one program before [`pn_prep_gone`] gives it up. Returns when the last run ended inside
+/// any: the line for the log.
+pub fn pn_prep_open(base: &str, on: bool, stuck_ms: u64) -> Option<String> {
     STUCK_MS.store(stuck_ms, Ordering::Relaxed);
     GONE.store(0, Ordering::Relaxed);
     SLOW.store(0, Ordering::Relaxed);
@@ -149,13 +144,9 @@ pub unsafe extern "C" fn pn_prep_open(base: *const c_char, on: bool, stuck_ms: u
     if let Ok(mut p) = SKIP_PATH.lock() {
         *p = None;
     }
-    if !on || base.is_null() {
-        return false;
+    if !on {
+        return None;
     }
-    // SAFETY: NUL-terminated per contract.
-    let base = unsafe { CStr::from_ptr(base) }
-        .to_string_lossy()
-        .into_owned();
     let skip_path = format!("{base}.skip");
     if let Ok(mut p) = SKIP_PATH.lock() {
         *p = Some(skip_path.clone());
@@ -163,7 +154,7 @@ pub unsafe extern "C" fn pn_prep_open(base: *const c_char, on: bool, stuck_ms: u
     let mut list = read_skip(&std::fs::read(&skip_path).unwrap_or_default());
     let Some(mut f) = open_rw(&format!("{base}.inflight")) else {
         set_skip(list);
-        return false;
+        return None;
     };
     let mut cur = Vec::new();
     let _ = (&mut f).take(INFLIGHT_BYTES as u64).read_to_end(&mut cur);
@@ -171,16 +162,19 @@ pub unsafe extern "C" fn pn_prep_open(base: *const c_char, on: bool, stuck_ms: u
     let mut line = None;
     if added > 0 {
         line = Some(ended_line(added, list.len()));
-        write_skip(&skip_path, &list);
+    }
+    let kept = added == 0 || write_skip(&skip_path, &list);
+    set_skip(list);
+    if !kept {
+        return line; // (no room for the list: they stay in this file, unused in this run, for the next start)
     }
     let mut clean = vec![0u64; 1 + PN_PREP_SLOTS];
     clean[0] = MAGIC;
     put(&f, &bytes(&clean), 0);
-    set_skip(list);
     if let Ok(mut g) = INFLIGHT.lock() {
         *g = Some(f);
     }
-    line.is_some_and(|l| rt_gpu_hal::guard::set_line(&l))
+    line
 }
 
 fn set_skip(list: Vec<u64>) {
@@ -190,10 +184,14 @@ fn set_skip(list: Vec<u64>) {
     }
 }
 
+/// Which of the step's threads this one is, while it is inside a program.
+pub fn pn_prep_me() -> Option<usize> {
+    ME.get()
+}
+
 /// Thread `me` is inside program `h` (0: inside none). A thread given up while inside its program
 /// ([`pn_prep_gone`]) stays given up: it ends there.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_prep_slot(me: c_int, h: u64) {
+pub fn pn_prep_slot(me: c_int, h: u64) {
     if !(0..PN_PREP_SLOTS as c_int).contains(&me) {
         return;
     }
@@ -236,8 +234,7 @@ pub fn waiting<T>(turn: impl FnOnce() -> T) -> T {
 /// Whether the step goes on without thread `me`: it was given up before, or it has been inside one program for longer
 /// than the limit, and is given up now: the program goes into the programs left out (and, with the guard's files open,
 /// `.skip`, so the next start leaves it out too) and the log says so.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_prep_gone(me: c_int) -> bool {
+pub fn pn_prep_gone(me: c_int) -> bool {
     if !(0..PN_PREP_SLOTS as c_int).contains(&me) {
         return false;
     }
@@ -283,7 +280,7 @@ pub extern "C" fn pn_prep_gone(me: c_int) -> bool {
     use std::io::Write as _;
     let _ = writeln!(
         std::io::stderr(),
-        "[dm] preparing shaders: program {h:016x} has been compiling for over {} s on thread {me}: left out{}, and the step ends ({n} skipped: the driver too slow)",
+        "[dm] preparing shaders: program {h:016x} has been compiling for over {} s on thread {me}: left out{}, the step goes on without it ({n} skipped: the driver too slow)",
         limit / 1000,
         if kept {
             " (this start and the next)"
@@ -295,15 +292,13 @@ pub extern "C" fn pn_prep_gone(me: c_int) -> bool {
 }
 
 /// Whether any thread was given up (its shader modules may still be in use).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_prep_gone_any() -> bool {
+pub fn pn_prep_gone_any() -> bool {
     GONE.load(Ordering::Acquire) != 0
 }
 
 /// The preparing step's threads: `configured` (`DM_VK_PSO_PREP_THREADS`), capped by the phone's available memory when
 /// the switch was not set (`explicit`): 1 under 4 GB, 2 under 8 GB, else 3; then 1 to `max`.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_prep_threads(
+pub fn pn_prep_threads(
     configured: c_int,
     explicit: bool,
     avail_mb: u32,
@@ -322,8 +317,7 @@ pub extern "C" fn pn_prep_threads(
 }
 
 /// Whether the step leaves program `h` out (a run ended inside it).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_prep_skip(h: u64) -> bool {
+pub fn pn_prep_skip(h: u64) -> bool {
     ANY_SKIP.load(Ordering::Relaxed) && SKIP.lock().is_ok_and(|s| s.contains(&h))
 }
 
@@ -333,7 +327,7 @@ fn ended_line(added: usize, total: usize) -> String {
     )
 }
 
-/// Action bitflags returned by [`pn_prep_budget_step`] for `pp_prepare()`.
+/// Action bitflags returned by [`prep_budget_step`] for the preparing step.
 pub const PN_PREP_ACT_CONTINUE: u32 = 0;
 pub const PN_PREP_ACT_DROP_MODS: u32 = 1 << 0;
 pub const PN_PREP_ACT_PURGE_HEAP: u32 = 1 << 1;
@@ -353,7 +347,7 @@ const PN_PREP_SKIPPED_FLOOR_MB: u64 = 2560;
 /// Cap on the automatic 25% `total_ram_mb` stop floor so large-RAM devices keep preparing shaders.
 pub(crate) const PN_PREP_MAX_AUTO_FLOOR_MB: u64 = 1536;
 
-/// Inputs sampled during `pp_prepare()` for memory-budgeted throttling and recycling.
+/// Inputs sampled during the preparing step for memory-budgeted throttling and recycling.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnPrepBudgetInput {
@@ -374,7 +368,7 @@ pub struct PnPrepBudgetInput {
     pub pad: u8,
 }
 
-/// Decision returned by [`prep_budget_step`] and [`pn_prep_budget_step`].
+/// Decision returned by [`prep_budget_step`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnPrepBudgetDecision {
@@ -384,7 +378,7 @@ pub struct PnPrepBudgetDecision {
     pub max_rss_delta_mb: u32,
 }
 
-/// Computes thread target and maintenance actions for `pp_prepare()` under current memory usage.
+/// Computes thread target and maintenance actions for the preparing step under current memory usage.
 pub fn prep_budget_step(input: &PnPrepBudgetInput) -> PnPrepBudgetDecision {
     let rss_delta = input.rss_anon_mb.saturating_sub(input.baseline_rss_mb);
     let max_rss_delta_mb = if input.total_ram_mb > 0 {
@@ -497,35 +491,12 @@ pub fn prep_budget_step(input: &PnPrepBudgetInput) -> PnPrepBudgetDecision {
     }
 }
 
-/// C ABI of [`prep_budget_step`]. Returns a safe default decision on a null pointer or panic.
-///
-/// # Safety
-/// `in_ptr` must be null or point to a valid, aligned `PnPrepBudgetInput`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_prep_budget_step(
-    in_ptr: *const PnPrepBudgetInput,
-) -> PnPrepBudgetDecision {
-    let fallback = PnPrepBudgetDecision {
-        target_threads: 1,
-        actions: PN_PREP_ACT_CONTINUE,
-        stop_floor_mb: 1024,
-        max_rss_delta_mb: PN_PREP_DEFAULT_MAX_RSS_DELTA_MB as u32,
-    };
-    if in_ptr.is_null() {
-        return fallback;
-    }
-    // SAFETY: Caller guarantees a valid, aligned pointer when non-null.
-    let inp = unsafe { *in_ptr };
-    std::panic::catch_unwind(|| prep_budget_step(&inp)).unwrap_or(fallback)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
         PN_PREP_ACT_CONTINUE, PN_PREP_ACT_DROP_MODS, PN_PREP_ACT_FLUSH_SHARD,
         PN_PREP_ACT_PURGE_HEAP, PN_PREP_ACT_RECYCLE_WORKER, PN_PREP_ACT_STOP,
-        PN_PREP_ACT_THROTTLE_WAIT, PnPrepBudgetInput, ended_line, pn_prep_budget_step,
-        prep_budget_step,
+        PN_PREP_ACT_THROTTLE_WAIT, PnPrepBudgetInput, ended_line, prep_budget_step,
     };
 
     #[test]
@@ -544,12 +515,6 @@ mod tests {
         assert_eq!(d.actions, PN_PREP_ACT_CONTINUE);
         assert_eq!(d.stop_floor_mb, 0);
         assert_eq!(d.max_rss_delta_mb, 2560);
-        // SAFETY: null pointer returns the safe fallback decision.
-        let null_d = unsafe { pn_prep_budget_step(core::ptr::null()) };
-        assert_eq!(null_d.target_threads, 1);
-        assert_eq!(null_d.actions, PN_PREP_ACT_CONTINUE);
-        assert_eq!(null_d.stop_floor_mb, 1024);
-        assert_eq!(null_d.max_rss_delta_mb, 2560);
     }
 
     #[test]

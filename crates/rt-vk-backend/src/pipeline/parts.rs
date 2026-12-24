@@ -20,7 +20,7 @@
 use super::cache;
 use super::describe::{Description, PIXEL, first, key_of};
 use super::driver::{log, red};
-use super::make::{Host, STATS};
+use super::make::{Host, STATS, With};
 use super::vk::*;
 use rt_pso::builds;
 use rt_pso::description::*;
@@ -160,9 +160,13 @@ impl Parts {
         if adapted & RETAIN != 0 {
             info.flags |= RETAIN_LINK_INFO;
         }
-        let mode = i32::from(part.compiled());
+        let with = if part.compiled() {
+            With::Parts
+        } else {
+            With::Pipelines
+        };
         if how == How::Prepare {
-            let p = host.make_part(mode, part, (of.vertex, of.pixel), false, None, &info)?;
+            let p = host.make_part(with, part, (of.vertex, of.pixel), false, None, &info)?;
             if p == 0 {
                 return Ok(None);
             }
@@ -205,14 +209,14 @@ impl Parts {
             info.flags |= CACHE_ONLY;
         }
         let since = host.now();
-        let mode = if vertex && adapted & NO_CACHE != 0 {
-            -1
+        let with = if vertex && adapted & NO_CACHE != 0 {
+            With::Nothing
         } else {
-            mode
+            with
         };
         let what = (!fetch).then(|| build_name(part));
         let shaders = (of.vertex, of.pixel);
-        let made = host.make_part(mode, part, shaders, how == How::MakeNow, what, &info);
+        let made = host.make_part(with, part, shaders, how == How::MakeNow, what, &info);
         let ns = host.now() - since;
         let p = made.unwrap_or(0);
         if part == Part::Vertex && made.is_ok() {
@@ -715,9 +719,8 @@ pub fn stage_name(stage: u32) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::super::make::PnVkbPipelineHost;
+    use super::super::make::{MakePart, PnVkbPipelineHost};
     use super::*;
-    use std::ffi::{c_char, c_void};
     use std::sync::mpsc::{Receiver, channel};
     use std::thread;
 
@@ -725,25 +728,13 @@ mod tests {
     static GO: Mutex<Option<Receiver<()>>> = Mutex::new(None);
 
     /// A driver that compiles until the test lets it go on, and has nothing in its cache.
-    unsafe extern "C" fn slow(
-        _: i32,
-        _: u8,
-        _: u64,
-        _: u64,
-        _: bool,
-        _: *const c_char,
-        info: *const c_void,
-        out: *mut u64,
-    ) -> i32 {
-        // SAFETY: the create info of the part.
-        if unsafe { (*info.cast::<Graphics>()).flags } & CACHE_ONLY != 0 {
-            return 1_000_297_000; // VK_PIPELINE_COMPILE_REQUIRED
+    fn slow(info: &Graphics) -> Result<u64, i32> {
+        if info.flags & CACHE_ONLY != 0 {
+            return Err(1_000_297_000); // VK_PIPELINE_COMPILE_REQUIRED
         }
         let n = MADE.fetch_add(1, SeqCst) + 1;
         GO.lock().unwrap().as_ref().unwrap().recv().unwrap();
-        // SAFETY: a writable handle.
-        unsafe { *out = n.into() };
-        0
+        Ok(n.into())
     }
 
     #[test]
@@ -751,9 +742,9 @@ mod tests {
         let (go, wait) = channel();
         *GO.lock().unwrap() = Some(wait);
         // SAFETY: null pointers and no functions, none of which a part needs but this one.
-        let mut c: PnVkbPipelineHost = unsafe { std::mem::zeroed() };
-        c.make_part = Some(slow);
-        let (host, parts) = (Host { c }, Parts::default());
+        let c: PnVkbPipelineHost = unsafe { std::mem::zeroed() };
+        let make_part = Some(slow as MakePart);
+        let (host, parts) = (Host { c, make_part }, Parts::default());
         let ask = |how| {
             let (key, info) = (PartKey::Pixel(PixelPart::default()), Graphics::default());
             let of = Of {

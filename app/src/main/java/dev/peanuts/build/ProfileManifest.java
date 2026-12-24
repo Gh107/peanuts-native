@@ -11,7 +11,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * A game's recorded programs for the preparing step (vka_pso.c pp_prepare, DM_PROFILE_MANIFEST), made on the phone from the R rows of its profile's
+ * A game's recorded programs for the preparing step (rt-vk-backend pipeline/prepare.rs, DM_PROFILE_MANIFEST), made on the phone from the R rows of its profile's
  * pso_manifest.tsv in the APK's tools.zip, as ProfilePairs makes the pairs. The manifest was recorded from real play on the Mac (the render pipelines a
  * run made, each a pso_skey written as hex by nvn_pso_skey.h pso_skey_hex), so it names programs the game really draws with, where a profile's pairs
  * may be only the shader files' own pairing.

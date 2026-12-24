@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Bounded O(1) shader-key-to-shard index with binary sidecar persistence (`<parts>.sidx`)
-//! and a shard LRU victim selector exposed across the `pn_pso.h` C ABI.
+//! and a shard LRU victim selector.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::ffi::{CStr, c_char};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -24,9 +23,16 @@ pub const PN_PSO_SHARD_MERGE_MAX_BYTES: u64 = 256u64 << 20;
 const HEADER_BYTES: usize = 16;
 const ENTRY_BYTES: usize = 24;
 
+/// In the file: the entry says that this shard was looked through, not what is in it.
+const LOOKED: u8 = u8::MAX;
+/// No shard: they are being looked through.
+const BEGUN: u16 = u16::MAX;
+
 #[derive(Default)]
 struct ShardIdxState {
     committed: HashMap<(u8, u64), u16>,
+    /// The shards whose parts are all in `committed`, those today's lists want; [`BEGUN`] with them.
+    looked: BTreeSet<u16>,
     pending: BTreeMap<u16, HashSet<(u8, u64)>>,
     hits: HashMap<(u8, u64), u16>,
 }
@@ -153,6 +159,10 @@ fn map_shard(remap: &[i32], old_idx: u16) -> Option<u16> {
 }
 
 fn remap_state(state: &mut ShardIdxState, remap: &[i32]) {
+    let looked = std::mem::take(&mut state.looked).into_iter();
+    state.looked = looked
+        .filter_map(|i| if i == BEGUN { Some(i) } else { map_shard(remap, i) })
+        .collect();
     if remap.is_empty() {
         state.committed.clear();
         state.pending.clear();
@@ -198,6 +208,18 @@ fn decode_entries(body: &[u8], count: usize) -> Option<HashMap<(u8, u64), u16>> 
         map.insert((kind, key), shard_idx);
     }
     Some(map)
+}
+
+impl ShardIdxState {
+    fn is_empty(&self) -> bool {
+        self.committed.is_empty() && self.looked.is_empty()
+    }
+
+    /// The file, None: too much for one.
+    fn encoded(&self) -> Option<Vec<u8>> {
+        let looked = self.looked.iter().map(|&i| ((LOOKED, u64::from(i)), i));
+        encode_index(&self.committed.iter().map(|(k, i)| (*k, *i)).chain(looked).collect())
+    }
 }
 
 fn encode_index(map: &HashMap<(u8, u64), u16>) -> Option<Vec<u8>> {
@@ -321,28 +343,6 @@ pub fn shard_can_merge(
         .is_some_and(|total| total <= PN_PSO_SHARD_MERGE_MAX_BYTES)
 }
 
-/// C ABI of [`shard_lru_cap`].
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_shard_lru_cap(total_ram_mb: u64, is_panvk: u8) -> u32 {
-    shard_lru_cap(total_ram_mb, is_panvk != 0)
-}
-
-/// C ABI of [`shard_can_merge`]: returns `1` when merge is allowed, else `0`.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_shard_can_merge(
-    total_ram_mb: u64,
-    is_panvk: u8,
-    cur_bytes: u64,
-    shard_bytes: u64,
-) -> u8 {
-    u8::from(shard_can_merge(
-        total_ram_mb,
-        is_panvk != 0,
-        cur_bytes,
-        shard_bytes,
-    ))
-}
-
 /// Selects the least-recently-used open shard index to evict when `open_count >= cap`.
 ///
 /// Returns `-1` when no eviction is required or no shard is open.
@@ -397,223 +397,159 @@ pub fn plan_cold_scan(
     Some((0, n_shards - 1, n_shards))
 }
 
+/// Runs `f` on the index; nothing after a panic in another thread.
+fn with(f: impl FnOnce(&mut ShardIdxState)) {
+    if let Ok(mut all) = global_idx().write() {
+        f(&mut all);
+    }
+}
+
+fn sidecar(parts: &str) -> PathBuf {
+    PathBuf::from(format!("{parts}.sidx"))
+}
+
 /// Records `(kind, key) -> shard_idx` as pending for an active in-flight shard (bounded to
-/// [`PN_PSO_SHARD_IDX_MAX_ENTRIES`]). Pending entries are not persisted until their shard is
-/// committed via [`pn_pso_shard_idx_op`].
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_shard_idx_record(kind: u8, key: u64, shard_idx: u16) {
-    let _ = std::panic::catch_unwind(|| {
-        if let Ok(mut guard) = global_idx().write() {
-            record_pending(&mut guard, kind, key, shard_idx);
-        }
-    });
+/// [`PN_PSO_SHARD_IDX_MAX_ENTRIES`]). Pending entries are not persisted until their shard is [`commit`]ted.
+pub fn record(kind: u8, key: u64, shard_idx: u16) {
+    with(|all| record_pending(all, kind, key, shard_idx));
 }
 
 /// Records an in-memory lazy cold-probe hit `(kind, key) -> shard_idx` without marking the index
 /// authoritative, so other unindexed keys in pre-index caches continue cold scanning.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_shard_idx_record_hit(kind: u8, key: u64, shard_idx: u16) {
-    let _ = std::panic::catch_unwind(|| {
-        if let Ok(mut guard) = global_idx().write() {
-            record_hit_in(&mut guard, kind, key, shard_idx);
-        }
-    });
+pub fn hit(kind: u8, key: u64, shard_idx: u16) {
+    with(|all| record_hit_in(all, kind, key, shard_idx));
 }
 
 /// Drops pending entries for an empty shard `dropped_idx` and shifts higher pending shard indices
-/// down by 1 so they match `g_shards[]` after skipping the empty flush.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_shard_idx_shift_pending(dropped_idx: u16) {
-    let _ = std::panic::catch_unwind(|| {
-        if let Ok(mut guard) = global_idx().write() {
-            shift_pending(&mut guard, dropped_idx);
-        }
-    });
+/// down by 1 so they match the list of shards after skipping the empty flush.
+pub fn shift(dropped_idx: u16) {
+    with(|all| shift_pending(all, dropped_idx));
 }
 
-/// C ABI of [`pick_victim`]: returns the open shard index to evict when `open_count >= cap`,
-/// or `-1` when no eviction is needed or pointers are null.
-///
-/// # Safety
-/// When `n > 0`, `last_used` must point to `n` readable `u64` values and `is_open` must point
-/// to `n` readable `u8` flags.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_shard_pick_victim(
-    last_used: *const u64,
-    is_open: *const u8,
-    n: u32,
-    cap: u32,
-) -> i32 {
-    if n == 0 || last_used.is_null() || is_open.is_null() {
-        return -1;
-    }
-    let len = n as usize;
-    // SAFETY: caller guarantees `n` readable elements for both non-null pointers.
-    let (lu, op) = unsafe {
-        (
-            core::slice::from_raw_parts(last_used, len),
-            core::slice::from_raw_parts(is_open, len),
-        )
-    };
-    std::panic::catch_unwind(|| pick_victim(lu, op, cap)).unwrap_or(-1)
-}
-
-/// C ABI of [`plan_cold_scan`]: writes the inclusive `[lo, hi]` shard range and returns the max
-/// cold-shard probe budget (`0` = skip cold scan completely).
-///
-/// # Safety
-/// `out_lo` and `out_hi` must be valid writable pointers (or null, in which case `0` is returned).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_shard_idx_plan(
+/// Which closed shards to look in for a part, the first and the last, and how many of them at most ([`plan_cold_scan`]).
+pub fn plan(
     n_shards: i32,
     cap: i32,
     is_sync_frame: bool,
     kind: u8,
     key: u64,
-    out_lo: *mut i32,
-    out_hi: *mut i32,
-) -> i32 {
-    if out_lo.is_null() || out_hi.is_null() {
-        return 0;
+) -> Option<(i32, i32, i32)> {
+    let all = global_idx().read().ok()?;
+    if n_shards <= 0 {
+        return None;
     }
-    let res = std::panic::catch_unwind(|| {
-        let Ok(guard) = global_idx().read() else {
-            return None;
-        };
-        if n_shards <= 0 {
-            return None;
-        }
-        if let Some(idx) = lookup_in(&guard, kind, key) {
-            let i = i32::from(idx);
-            return (i < n_shards).then_some((i, i, 1));
-        }
-        if !guard.committed.is_empty() || !guard.pending.is_empty() {
-            return None;
-        }
-        plan_cold_scan(n_shards, cap, is_sync_frame, kind, key, &guard.committed)
-    })
-    .unwrap_or(None);
-    let Some((lo, hi, budget)) = res else {
-        return 0;
-    };
-    // SAFETY: caller guarantees non-null writable pointers.
-    unsafe {
-        *out_lo = lo;
-        *out_hi = hi;
+    if let Some(idx) = lookup_in(&all, kind, key) {
+        let i = i32::from(idx);
+        return (i < n_shards).then_some((i, i, 1));
     }
-    budget
+    if !all.committed.is_empty() || !all.pending.is_empty() {
+        return None;
+    }
+    plan_cold_scan(n_shards, cap, is_sync_frame, kind, key, &all.committed)
 }
 
-/// Performs a sidecar operation on `<parts_path>.sidx`: `op < 0` removes the file and resets the
-/// index, `op == 0` loads the file outside the lock, and `op >= 1` commits pending entries up to
-/// shard `op - 1`, encodes under the lock, and atomically writes outside the lock when non-empty.
-///
-/// # Safety
-/// `parts_path` must be null or a valid NUL-terminated string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_shard_idx_op(parts_path: *const c_char, op: i32) {
-    if parts_path.is_null() {
+/// Empties the index of the parts' cache `parts` and removes its file.
+pub fn clear(parts: &str) {
+    if parts.is_empty() {
         return;
     }
-    // SAFETY: non-null NUL-terminated string per contract.
-    let Ok(base) = (unsafe { CStr::from_ptr(parts_path) }).to_str() else {
-        return;
-    };
-    if base.is_empty() {
+    let _ = fs::remove_file(sidecar(parts));
+    with(|all| *all = ShardIdxState::default());
+}
+
+/// Reads the index's file for `n` shards. A missing or damaged one changes nothing, and one that names others is not of
+/// these: a shard that is gone moves those after it.
+pub fn load(parts: &str, n: usize) {
+    if parts.is_empty() {
         return;
     }
-    let _ = std::panic::catch_unwind(|| {
-        let path = PathBuf::from(format!("{base}.sidx"));
-        if op < 0 {
-            let _ = fs::remove_file(&path);
-            if let Ok(mut guard) = global_idx().write() {
-                guard.committed.clear();
-                guard.pending.clear();
-                guard.hits.clear();
+    let of_these = |i: &u16| *i == BEGUN || usize::from(*i) < n;
+    if let Some(mut committed) = load_from_path(&sidecar(parts)).filter(|c| c.values().all(of_these)) {
+        let mut looked = BTreeSet::new();
+        committed.retain(|(kind, _), i| *kind != LOOKED || !looked.insert(*i));
+        with(|all| {
+            *all = ShardIdxState {
+                committed,
+                looked,
+                ..Default::default()
             }
-        } else if op == 0 {
-            if let Some(loaded) = load_from_path(&path)
-                && let Ok(mut guard) = global_idx().write()
-            {
-                guard.committed = loaded;
-                guard.pending.clear();
-                guard.hits.clear();
-            }
-        } else {
-            let flushed_idx = u16::try_from(op - 1).unwrap_or(u16::MAX);
-            let bytes = {
-                let Ok(mut guard) = global_idx().write() else {
-                    return;
-                };
-                commit_up_to(&mut guard, flushed_idx);
-                if guard.committed.is_empty() {
-                    return;
-                }
-                encode_index(&guard.committed)
-            };
-            if let Some(buf) = bytes {
-                let _ = write_bytes_atomic(&path, &buf);
-            }
+        });
+    }
+}
+
+/// The first of `n` shards that were not looked through, None: all were. Those of core-0.1.6, which wrote no index, were not.
+pub fn first_unknown(n: usize) -> Option<usize> {
+    let mut first = None;
+    with(|all| first = (0..n).find(|i| !all.looked.contains(&(*i as u16))));
+    first
+}
+
+/// The shards are looked through from the first on, or were and that did not come to its end.
+pub fn begin() {
+    with(|all| all.looked = BTreeSet::from([BEGUN]));
+}
+
+/// The shards are not looked through one by one in this run, so nothing is known of those that were not yet.
+pub fn forget() {
+    with(|all| all.looked.clear());
+}
+
+pub fn begun() -> bool {
+    global_idx()
+        .read()
+        .is_ok_and(|all| all.looked.contains(&BEGUN))
+}
+
+/// The part is in shard `shard_idx`, which was written before.
+pub fn found(kind: u8, key: u64, shard_idx: u16) {
+    with(|all| record_in(&mut all.committed, kind, key, shard_idx));
+}
+
+/// What these shards hold is in the index.
+pub fn looked_through(shards: std::ops::Range<usize>) {
+    with(|all| all.looked.extend(shards.map(|i| i as u16)));
+}
+
+/// The shards up to `flushed_idx` are written: what they hold is in the index and its file now, false: not in the file.
+pub fn commit(parts: &str, flushed_idx: u16) -> bool {
+    if parts.is_empty() {
+        return true;
+    }
+    let mut bytes = Some(Vec::new());
+    with(|all| {
+        commit_up_to(all, flushed_idx);
+        if !all.is_empty() {
+            bytes = all.encoded();
         }
     });
+    bytes.is_some_and(|b| b.is_empty() || write_bytes_atomic(&sidecar(parts), &b))
 }
 
-/// Remaps shard indices in memory after merged or empty shards are removed and updates
-/// `<parts_path>.sidx` outside the lock.
+/// Remaps shard indices in memory after merged or empty shards are removed and updates the file.
 ///
-/// Entries whose old shard maps to `< 0` (or `>= len`) are dropped. If no committed entries
-/// remain, `<parts_path>.sidx` is removed; otherwise the compacted index is written atomically.
-///
-/// # Safety
-/// `parts_path` must be null or a valid NUL-terminated string. When `len > 0`, `remap` must
-/// point to `len` readable `i32` entries.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_shard_idx_remap(
-    parts_path: *const c_char,
-    remap: *const i32,
-    len: i32,
-) {
-    if parts_path.is_null() || (len > 0 && remap.is_null()) || len < 0 {
+/// Entries whose old shard maps to `< 0` (or is past `to`) are dropped. If none remain, the file is removed.
+pub fn remap(parts: &str, to: &[i32]) {
+    if parts.is_empty() {
         return;
     }
-    // SAFETY: non-null NUL-terminated string per contract.
-    let Ok(base) = (unsafe { CStr::from_ptr(parts_path) }).to_str() else {
-        return;
-    };
-    if base.is_empty() {
-        return;
-    }
-    let slice = if len == 0 {
-        &[]
+    let mut bytes = None;
+    with(|all| {
+        remap_state(all, to);
+        if !all.is_empty() {
+            bytes = all.encoded();
+        }
+    });
+    let path = sidecar(parts);
+    if let Some(bytes) = bytes {
+        let _ = write_bytes_atomic(&path, &bytes);
     } else {
-        // SAFETY: caller guarantees `len` readable `i32` entries for non-null `remap`.
-        unsafe { core::slice::from_raw_parts(remap, len as usize) }
-    };
-    let _ = std::panic::catch_unwind(|| {
-        let path = PathBuf::from(format!("{base}.sidx"));
-        let bytes = {
-            let Ok(mut guard) = global_idx().write() else {
-                return;
-            };
-            remap_state(&mut guard, slice);
-            if guard.committed.is_empty() {
-                None
-            } else {
-                encode_index(&guard.committed)
-            }
-        };
-        if let Some(buf) = bytes {
-            let _ = write_bytes_atomic(&path, &buf);
-        } else {
-            let _ = fs::remove_file(&path);
-        }
-    });
+        let _ = fs::remove_file(&path);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::CString;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     fn unique_temp_path(tag: &str) -> PathBuf {
@@ -811,7 +747,7 @@ mod tests {
         lookup_in(&global_idx().read().unwrap(), kind, key)
     }
 
-    fn ffi_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    fn index_lock() -> std::sync::MutexGuard<'static, ()> {
         static MU: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
         MU.get_or_init(|| std::sync::Mutex::new(()))
             .lock()
@@ -819,54 +755,72 @@ mod tests {
     }
 
     #[test]
-    fn ffi_roundtrip_and_null_safety() {
-        let _guard = ffi_test_lock();
+    fn shards_are_looked_through_once_and_the_file_knows_how_far() {
+        let _guard = index_lock();
+        reset();
+        let base = std::env::temp_dir().join(format!("rt_pso_shard_idx_walk_{}", std::process::id()));
+        let base = base.to_str().unwrap();
+        load(base, 3);
+        assert_eq!((first_unknown(3), begun()), (Some(0), false), "no index");
+        begin();
+        found(1, 0xdef, 1);
+        looked_through(0..1);
+        assert!(commit(base, 0));
+        reset();
+        load(base, 3);
+        assert_eq!((first_unknown(3), begun()), (Some(1), true));
+        assert_eq!(plan(3, 2, false, 1, 0xdef), Some((1, 1, 1)));
+        looked_through(1..3);
+        assert_eq!(plan(3, 2, false, 1, 0xabc), None);
+        assert!(commit(base, 0));
+        reset();
+        load(base, 3);
+        assert_eq!((first_unknown(3), lookup(1, 0xdef)), (None, Some(1)));
+        remap(base, &[-1, 0, 1]);
+        reset();
+        load(base, 2);
+        assert_eq!((first_unknown(2), lookup(1, 0xdef)), (None, Some(0)));
+        reset();
+        load(base, 1);
+        assert_eq!((first_unknown(1), lookup(1, 0xdef)), (Some(0), None), "of other shards");
+        found(1, 0xdef, 0);
+        assert!(!commit("/nowhere/to/be/found/parts", 9), "the file cannot be written");
+        clear(base);
+    }
+
+    #[test]
+    fn a_shard_is_in_the_file_once_it_is_committed() {
+        let _guard = index_lock();
         reset();
         assert_eq!(lookup(1, 100), None);
 
-        // SAFETY: null pointers are explicitly handled and return false / -1.
-        unsafe {
-            assert_eq!(pn_pso_shard_pick_victim(core::ptr::null(), core::ptr::null(), 4, 2), -1);
-        }
-
-        pn_pso_shard_idx_record(1, 0xabc, 4);
-        pn_pso_shard_idx_record(2, 0xdef, 9);
+        record(1, 0xabc, 4);
+        record(2, 0xdef, 9);
         assert_eq!(lookup(1, 0xabc), Some(4));
         assert_eq!(lookup(2, 0xdef), Some(9));
 
         let base = std::env::temp_dir().join(format!("rt_pso_shard_idx_ffi_{}", std::process::id()));
-        let path = PathBuf::from(format!("{}.sidx", base.to_str().unwrap()));
-        let cbase = CString::new(base.to_str().unwrap()).unwrap();
+        let path = sidecar(base.to_str().unwrap());
+        let base = base.to_str().unwrap();
         // Committing up to shard 4 saves only shard 4 and excludes unflushed shard 9.
-        // SAFETY: valid NUL-terminated C strings.
-        unsafe {
-            pn_pso_shard_idx_op(cbase.as_ptr(), 1 + 4);
-        }
+        commit(base, 4);
         let only_s4 = load_from_path(&path).expect("saved shard 4 sidecar");
         assert_eq!(only_s4.len(), 1);
         assert_eq!(only_s4.get(&(1, 0xabc)), Some(&4));
         assert_eq!(only_s4.get(&(2, 0xdef)), None);
 
         // Committing up to shard 9 persists both entries.
-        // SAFETY: valid NUL-terminated C strings.
-        unsafe {
-            pn_pso_shard_idx_op(cbase.as_ptr(), 1 + 9);
-        }
+        commit(base, 9);
 
         reset();
-        global_idx().write().unwrap().committed = load_from_path(&path).unwrap();
+        load(base, 10);
         assert_eq!(lookup(1, 0xabc), Some(4));
         assert_eq!(lookup(2, 0xdef), Some(9));
 
-        let lu = [50u64, 10, 30];
-        let op = [1u8, 1, 1];
-        // SAFETY: slices have length 3 matching `n = 3`.
-        assert_eq!(
-            unsafe { pn_pso_shard_pick_victim(lu.as_ptr(), op.as_ptr(), 3, 2) },
-            1
-        );
+        assert_eq!(pick_victim(&[50, 10, 30], &[1, 1, 1], 2), 1);
 
-        let _ = fs::remove_file(&path);
+        clear(base);
+        assert!(!path.exists() && lookup(1, 0xabc).is_none());
     }
 
     #[test]
@@ -877,7 +831,6 @@ mod tests {
         assert_eq!(shard_lru_cap(12_288, true), 2);
         assert_eq!(shard_lru_cap(16_384, true), 2);
         assert_eq!(shard_lru_cap(24_576, true), 2);
-        assert_eq!(pn_pso_shard_lru_cap(16_384, 1), 2);
 
         // Non-PanVK tiers and exact boundaries.
         assert_eq!(shard_lru_cap(0, false), 2);
@@ -888,8 +841,6 @@ mod tests {
         assert_eq!(shard_lru_cap(16_383, false), 6);
         assert_eq!(shard_lru_cap(16_384, false), 8);
         assert_eq!(shard_lru_cap(32_768, false), 8);
-        assert_eq!(pn_pso_shard_lru_cap(12_288, 0), 6);
-        assert_eq!(pn_pso_shard_lru_cap(16_384, 0), 8);
     }
 
     #[test]
@@ -898,44 +849,32 @@ mod tests {
         // Disabled on PanVK and below 12288 MiB RAM.
         assert!(!shard_can_merge(16_384, true, 0, 10 * mib));
         assert!(!shard_can_merge(12_287, false, 0, 10 * mib));
-        assert_eq!(pn_pso_shard_can_merge(16_384, 1, 0, mib), 0);
-        assert_eq!(pn_pso_shard_can_merge(8_192, 0, 0, mib), 0);
 
         // Exact 256 MiB boundary allowed (including > 192 MiB medium shards).
         assert!(shard_can_merge(12_288, false, 100 * mib, 156 * mib));
         assert!(shard_can_merge(12_288, false, 200 * mib, 16 * mib));
-        assert_eq!(pn_pso_shard_can_merge(12_288, 0, 128 * mib, 128 * mib), 1);
 
         // Above 256 MiB refused.
         assert!(!shard_can_merge(12_288, false, 256 * mib, 1));
-        assert_eq!(pn_pso_shard_can_merge(16_384, 0, 200 * mib, 60 * mib), 0);
 
         // Checked-add overflow refused cleanly.
         assert!(!shard_can_merge(16_384, false, u64::MAX, 1));
         assert!(!shard_can_merge(16_384, false, u64::MAX - 10, 20));
-        assert_eq!(pn_pso_shard_can_merge(16_384, 0, u64::MAX, u64::MAX), 0);
     }
 
     #[test]
     fn lazy_hits_stay_non_authoritative_and_survive_eviction() {
-        let _guard = ffi_test_lock();
+        let _guard = index_lock();
         reset();
-        pn_pso_shard_idx_record_hit(1, 0x111, 5);
+        hit(1, 0x111, 5);
         assert_eq!(lookup(1, 0x111), Some(5));
 
-        let (mut lo, mut hi) = (-1i32, -1i32);
         // Hit key resolves directly to shard 5 even on a sync frame.
-        // SAFETY: valid writable pointers.
-        let b_hit = unsafe { pn_pso_shard_idx_plan(8, 2, true, 1, 0x111, &mut lo, &mut hi) };
-        assert_eq!((b_hit, lo, hi), (1, 5, 5));
+        assert_eq!(plan(8, 2, true, 1, 0x111), Some((5, 5, 1)));
 
         // Unseen key still falls back to cold scan (async gets 2, sync skips).
-        // SAFETY: valid writable pointers.
-        let b_async = unsafe { pn_pso_shard_idx_plan(8, 2, false, 1, 0x222, &mut lo, &mut hi) };
-        assert_eq!((b_async, lo, hi), (2, 0, 7));
-        // SAFETY: valid writable pointers.
-        let b_sync = unsafe { pn_pso_shard_idx_plan(8, 2, true, 1, 0x222, &mut lo, &mut hi) };
-        assert_eq!(b_sync, 0);
+        assert_eq!(plan(8, 2, false, 1, 0x222), Some((0, 7, 2)));
+        assert_eq!(plan(8, 2, true, 1, 0x222), None);
         reset();
     }
 
@@ -961,20 +900,17 @@ mod tests {
         assert_eq!(lookup_in(&st, 3, 70), Some(0));
         assert_eq!(lookup_in(&st, 3, 80), None);
 
-        // FFI roundtrip writes compacted sidecar and removes file when all shards dropped.
-        let _guard = ffi_test_lock();
+        // Writes compacted sidecar and removes file when all shards dropped.
+        let _guard = index_lock();
         reset();
-        pn_pso_shard_idx_record(1, 0xa, 0);
-        pn_pso_shard_idx_record(1, 0xb, 1);
-        pn_pso_shard_idx_record(1, 0xc, 2);
+        record(1, 0xa, 0);
+        record(1, 0xb, 1);
+        record(1, 0xc, 2);
         let base = std::env::temp_dir().join(format!("rt_pso_shard_idx_remap_{}", std::process::id()));
-        let path = PathBuf::from(format!("{}.sidx", base.to_str().unwrap()));
-        let cbase = CString::new(base.to_str().unwrap()).unwrap();
-        // SAFETY: valid NUL-terminated C string.
-        unsafe { pn_pso_shard_idx_op(cbase.as_ptr(), 1 + 2) };
-        let remap = [-1i32, 0, -1];
-        // SAFETY: valid C string and slice length matching `len`.
-        unsafe { pn_pso_shard_idx_remap(cbase.as_ptr(), remap.as_ptr(), 3) };
+        let path = sidecar(base.to_str().unwrap());
+        let base = base.to_str().unwrap();
+        commit(base, 2);
+        remap(base, &[-1, 0, -1]);
         let loaded = load_from_path(&path).expect("compacted sidecar should exist");
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded.get(&(1, 0xb)), Some(&0));
@@ -983,9 +919,7 @@ mod tests {
         assert_eq!(lookup(1, 0xc), None);
 
         // Dropping the last shard deletes the sidecar and resets memory.
-        let drop_all = [-1i32];
-        // SAFETY: valid C string and slice length matching `len`.
-        unsafe { pn_pso_shard_idx_remap(cbase.as_ptr(), drop_all.as_ptr(), 1) };
+        remap(base, &[-1]);
         assert!(!path.exists());
     }
 }

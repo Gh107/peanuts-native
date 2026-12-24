@@ -66,25 +66,13 @@ fn the_files_carry_over_to_the_next_start() {
     let d = std::env::temp_dir().join(format!("pn-prep-test-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     let base = d.join("parts.bin");
-    let c = std::ffi::CString::new(base.to_str().unwrap()).unwrap();
-    let open = |on: bool| {
-        // SAFETY: a NUL-terminated path.
-        let r = unsafe { pn_prep_open(c.as_ptr(), on, 0) };
-        // SAFETY: NUL-terminated, valid until this thread's next guard call.
-        (
-            r,
-            unsafe { std::ffi::CStr::from_ptr(rt_gpu_hal::guard::pn_guard_line()) }
-                .to_string_lossy()
-                .into_owned(),
-        )
-    };
-    assert!(!open(false).0, "off: nothing opened");
-    assert!(!open(true).0, "a first start");
+    let open = |on| pn_prep_open(base.to_str().unwrap(), on, 0);
+    assert!(open(false).is_none(), "off: nothing opened");
+    assert!(open(true).is_none(), "a first start");
     assert!(!pn_prep_skip(0x5641));
     pn_prep_slot(2, 0x5641); // the run dies here
     pn_prep_slot(9, 0x1); // no such slot
-    let (r, line) = open(true);
-    assert!(r);
+    let line = open(true).unwrap();
     assert!(
         line.contains("ended inside 1 program(s)") && line.contains("(1 left out in all)"),
         "{line}"
@@ -96,7 +84,7 @@ fn the_files_carry_over_to_the_next_start() {
     );
     pn_prep_slot(2, 0x5641);
     pn_prep_slot(2, 0); // done
-    assert!(!open(true).0, "a clean run adds nothing");
+    assert!(open(true).is_none(), "a clean run adds nothing");
     assert!(pn_prep_skip(0x5641), "still left out");
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -106,9 +94,8 @@ fn a_thread_hanging_in_a_compile_is_given_up_and_its_program_left_out() {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let d = std::env::temp_dir().join(format!("pn-prep-stuck-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
-    let c = std::ffi::CString::new(d.join("parts.bin").to_str().unwrap()).unwrap();
-    // SAFETY: a NUL-terminated path.
-    unsafe { pn_prep_open(c.as_ptr(), true, 50) };
+    let open = |stuck_ms| pn_prep_open(d.join("parts.bin").to_str().unwrap(), true, stuck_ms);
+    open(50);
     // thread 0 hangs in the driver (here: a sleep) on program 0x8616; thread 1 compiles 0x1 quickly
     let hung = std::thread::spawn(|| {
         pn_prep_slot(0, 0x8616);
@@ -140,18 +127,15 @@ fn a_thread_hanging_in_a_compile_is_given_up_and_its_program_left_out() {
         "back from the driver, the thread ends"
     );
     // the next step starts clean, and 0 never gives a thread up
-    // SAFETY: as above.
-    unsafe { pn_prep_open(c.as_ptr(), true, 0) };
+    open(0);
     assert!(!pn_prep_gone_any() && pn_prep_skip(0x8616));
     // a thread that leaves its program before it is checked is not given up, however long it took
-    // SAFETY: as above.
-    unsafe { pn_prep_open(c.as_ptr(), true, 1) };
+    open(1);
     pn_prep_slot(2, 0x3);
     std::thread::sleep(Duration::from_millis(10));
     pn_prep_slot(2, 0);
     assert!(!pn_prep_gone(2) && !pn_prep_skip(0x3));
-    // SAFETY: as above.
-    unsafe { pn_prep_open(c.as_ptr(), true, 0) };
+    open(0);
     pn_prep_slot(0, 0x2);
     std::thread::sleep(Duration::from_millis(20));
     assert!(!pn_prep_gone(0));

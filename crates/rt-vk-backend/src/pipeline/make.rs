@@ -14,7 +14,9 @@ use super::driver::{log, red};
 use super::gate::PnVkbGateHost;
 use super::layouts::PnVkbLayout;
 use super::parts::{How, PARTS, stage_name};
+use super::parts_cache;
 use super::prewarm::PnVkbAheadHost;
+use super::programs::programs;
 use super::vk::{self, *};
 use super::workers;
 use crate::facts::PN_VKB_DRAW_FIXED_TOPOLOGY;
@@ -77,10 +79,6 @@ pub struct PnVkbPipelineHost {
     pub capture: Option<
         unsafe extern "C" fn(shader: *const PnVkbPipelineShader, layout: *mut PnTfLayout) -> i32,
     >,
-    /// A draw (its `VKA_NSTAGE` shaders and its `vka_gkey`) found a shader part missing in the caches.
-    pub missing: Option<
-        unsafe extern "C" fn(shaders: *const *const PnVkbPipelineShader, key: *const c_void),
-    >,
     /// The render pass of these formats with classic render passes (`DM_VK_CLASSIC_RP`); false: dynamic rendering.
     pub classic_pass: Option<
         unsafe extern "C" fn(
@@ -94,20 +92,6 @@ pub struct PnVkbPipelineHost {
     >,
     /// The texture pool's set layouts (0: none), after a pipeline's own.
     pub pool_layouts: Option<unsafe extern "C" fn(pool: *mut u64, report: *mut u64)>,
-    /// Makes a compiled part (`VkGraphicsPipelineCreateInfo`) from the caches the replay keeps for them; `cache` -1: from
-    /// none, 0: the pipelines' own, 1: the parts'. `what`: what the list of builds calls it, null: not listed.
-    pub make_part: Option<
-        unsafe extern "C" fn(
-            cache: i32,
-            part: u8,
-            vertex: u64,
-            pixel: u64,
-            now: bool,
-            what: *const c_char,
-            info: *const c_void,
-            out: *mut u64,
-        ) -> i32,
-    >,
 }
 
 // SAFETY: addresses of the replay's function table and of functions, both for the process and any thread.
@@ -115,8 +99,24 @@ unsafe impl Send for PnVkbPipelineHost {}
 // SAFETY: as above.
 unsafe impl Sync for PnVkbPipelineHost {}
 
+#[cfg(test)]
+pub type MakePart = fn(&Graphics) -> Result<u64, i32>;
+
 pub struct Host {
     pub c: PnVkbPipelineHost,
+    /// A test's driver of parts.
+    #[cfg(test)]
+    pub make_part: Option<MakePart>,
+}
+
+/// The cache a part is made with.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum With {
+    Nothing,
+    /// The pipelines' own.
+    Pipelines,
+    /// The parts' ([`parts_cache`]).
+    Parts,
 }
 
 static HOST: OnceLock<Host> = OnceLock::new();
@@ -146,6 +146,11 @@ pub unsafe extern "C" fn pn_vkb_fixed_topology(
     // SAFETY: as documented.
     let on = unsafe { fixes_topology(cfg.as_ref(), defaults.as_ref()) };
     if on { PN_VKB_DRAW_FIXED_TOPOLOGY } else { 0 }
+}
+
+/// How often a line is said that is said once.
+pub fn repeat() -> u32 {
+    host().map_or(1, |h| h.c.repeat)
 }
 
 fn result(r: i32, h: u64) -> Result<u64, i32> {
@@ -298,39 +303,36 @@ impl Host {
         unsafe { Self::call::<vk::Destroy>(self.c.destroy_layout)(self.c.device, layout, null()) };
     }
 
-    /// See [`PnVkbPipelineHost::make_part`].
+    /// Makes a part with that cache, none with [`With::Nothing`]. `what`: what the list of builds calls it, None: not listed.
+    /// `frame`: a frame waits for it.
     pub fn make_part(
         &self,
-        cache: i32,
+        with: With,
         part: Part,
-        (vertex, pixel): (u64, u64),
-        now: bool,
+        shaders: (u64, u64),
+        frame: bool,
         what: Option<&'static CStr>,
         info: &Graphics,
     ) -> Result<u64, i32> {
-        let Some(f) = self.c.make_part else {
-            return Err(ERROR_INITIALIZATION_FAILED);
+        #[cfg(test)]
+        if let Some(f) = self.make_part {
+            return f(info);
+        }
+        let cache = match with {
+            With::Nothing => 0,
+            With::Pipelines => cache::handle(),
+            With::Parts => {
+                if let Some(p) = programs() {
+                    return p.cache.make(self, part, shaders, frame, what, info);
+                }
+                cache::handle()
+            }
         };
-        let what = what.map_or(null(), CStr::as_ptr);
-        let mut p = 0;
-        // SAFETY: the host's function, a create info whose pointers live through the call.
-        let r = unsafe {
-            f(
-                cache,
-                part as u8,
-                vertex,
-                pixel,
-                now,
-                what,
-                from_ref(info).cast(),
-                &mut p,
-            )
-        };
-        result(r, p)
+        parts_cache::compile(self, cache, what, [shaders.0, shaders.1], info)
     }
 
     /// Whether pipelines are linked from parts.
-    fn links(&self) -> bool {
+    pub fn links(&self) -> bool {
         self.c.parts && !PARTS.off.load(SeqCst)
     }
 
@@ -944,6 +946,8 @@ pub unsafe extern "C" fn pn_vkb_pipelines_open(host: *const PnVkbPipelineHost) {
     // SAFETY: per contract.
     HOST.get_or_init(|| Host {
         c: unsafe { *host },
+        #[cfg(test)]
+        make_part: None,
     });
 }
 
@@ -984,37 +988,21 @@ pub fn dispatch(
     catch_unwind(AssertUnwindSafe(make)).unwrap_or_default()
 }
 
-/// Compiles the shader parts of the pipeline of these `VKA_NSTAGE` shaders with that layout and `vka_gkey` into the driver's
-/// cache; false: not made. `guarded`: it runs outside the preparing step, whose guard is `pn_prep_slot`.
-///
-/// # Safety
-/// `sh` points to that many pointers, each null or a shader that lives as long as the process (`vka_shader`); the others
-/// are readable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_prepare_parts(
-    guarded: bool,
-    sh: *const *const PnVkbPipelineShader,
-    layout: *const PnVkbLayout,
-    key: *const c_void,
-) -> bool {
-    // SAFETY: per contract.
-    let (sh, layout, key) = unsafe { (shaders(sh), &*layout, &*key.cast::<Key>()) };
-    let Some(host) = HOST.get() else { return false };
-    catch_unwind(AssertUnwindSafe(|| {
-        let mut token = if guarded {
-            enter(PN_COMPILE_PARTS, &sh, key)
-        } else {
-            Entered::none()
-        };
-        if token.answer() == PN_COMPILE_LEFT_OUT {
-            return false;
-        }
-        let d = Description::new(host, sh, layout, key, false);
-        let made = d.map(|d| PARTS.link(host, &d, How::Prepare) != 0);
-        token.leave(made.is_some());
-        made == Some(true)
-    }))
-    .unwrap_or(false)
+/// Compiles the shader parts of the pipeline of these shaders with that layout and key into the driver's cache; false: not
+/// made. `guarded`: it runs outside the preparing step, whose guard is `pn_prep_slot`.
+pub fn prepare(host: &Host, guarded: bool, sh: Shaders, layout: &PnVkbLayout, key: &Key) -> bool {
+    let mut token = if guarded {
+        enter(PN_COMPILE_PARTS, &sh, key)
+    } else {
+        Entered::none()
+    };
+    if token.answer() == PN_COMPILE_LEFT_OUT {
+        return false;
+    }
+    let d = Description::new(host, sh, layout, key, false);
+    let made = d.map(|d| PARTS.link(host, &d, How::Prepare) != 0);
+    token.leave(made.is_some());
+    made == Some(true)
 }
 
 /// # Safety
@@ -1025,30 +1013,6 @@ pub unsafe extern "C" fn pn_vkb_pipeline_counts(out: *mut PnVkbPipelineCounts) {
     workers::count(&mut all);
     // SAFETY: per contract.
     unsafe { *out = all };
-}
-
-/// Whether pipelines are linked from parts now.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_links() -> bool {
-    HOST.get().is_some_and(Host::links)
-}
-
-/// The driver refused the parts: off for this run.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_parts_off() -> bool {
-    PARTS.off.load(SeqCst)
-}
-
-/// Whether parts with shaders in them are kept: their modules may not go.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_parts_kept() -> bool {
-    PARTS.any_compiled()
-}
-
-/// Compiled parts made so far, `more` counted in: what their cache was changed by otherwise.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_parts_compiled(more: u64) -> u64 {
-    PARTS.compiled.fetch_add(more, SeqCst) + more
 }
 
 /// Pipelines made so far, a counter only ever changed atomically (`PnVkbCacheHost.made`).
@@ -1085,7 +1049,7 @@ mod tests {
         // SAFETY: null pointers and no functions: nothing here reaches the driver.
         let mut c: PnVkbPipelineHost = unsafe { std::mem::zeroed() };
         c.shared_memory = SHARED;
-        let host = Host { c };
+        let host = Host { c, make_part: None };
         let (key, layout) = (Key::of(&[]), PnVkbLayout::default());
         let shader = |key, stage: usize, shared| {
             let e = Entry {

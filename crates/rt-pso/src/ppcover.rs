@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Pixel-input cover pair filtering for pipeline preparation (`vka_pso.c` `pcl_open`).
+//! Pixel-input cover pair filtering for the preparing step (`programs.rs`).
 //!
 //! Pair tables can include single-stage vertex shaders paired with cover pixel shaders whose
 //! inputs cover all others for vertex output padding. A pixel shader is classified as a cover
@@ -14,7 +14,6 @@ const MIN_ROWS: usize = 64;
 const HASH_MULT: u64 = 0x9e37_79b9_7f4a_7c15;
 
 /// Open-addressing hash table entry tracking a shader key, occurrence count, and flag.
-#[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PnPsoPpcoverEnt {
     pub k: u64,
@@ -132,35 +131,4 @@ pub fn ppcover_drop_cover(pd: &mut [u8]) -> (usize, usize) {
     }
 
     (kept, ncover)
-}
-
-/// C ABI of [`ppcover_drop_cover`].
-///
-/// Writes the number of detected cover pixel shaders to `*ncover` when non-null. Returns `rows`
-/// unchanged when `pd` is null, `rows < 64`, `rows * 16` overflows, or allocation fails.
-///
-/// # Safety
-/// When `pd` is non-null, it must point to at least `16 * rows` readable and writable bytes.
-/// When `ncover` is non-null, it must point to a writable `usize`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_ppcover_drop_cover(
-    pd: *mut u8,
-    rows: usize,
-    ncover: *mut usize,
-) -> usize {
-    if !ncover.is_null() {
-        unsafe { *ncover = 0 };
-    }
-    if pd.is_null() || rows < MIN_ROWS {
-        return rows;
-    }
-    let Some(bytes) = rows.checked_mul(ROW_BYTES) else {
-        return rows;
-    };
-    let slice = unsafe { std::slice::from_raw_parts_mut(pd, bytes) };
-    let (kept, covers) = ppcover_drop_cover(slice);
-    if !ncover.is_null() {
-        unsafe { *ncover = covers };
-    }
-    kept
 }

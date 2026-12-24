@@ -30,8 +30,16 @@ static int taken(void) { if (unbound) pthread_mutex_lock(&stand_ins); return unb
 #ifdef PIPELINES
 static void heard(const char *line);   // (rt-vk-backend/tests/c_pipeline)
 #endif
+static uint64_t gone_sum;
+static unsigned gone;   // modules destroyed since the last event: in which order a table names its shaders is no matter
 static void said(const char *format, ...) {   // an event: its text
     ALONE;
+    if (gone) {
+        unsigned n = gone;
+        gone = 0;
+        said("%u modules gone %016llx", n, (unsigned long long)gone_sum);
+        gone_sum = 0;
+    }
     char text[2048];
     va_list a;
     va_start(a, format);
@@ -88,7 +96,8 @@ static VkResult VKAPI_CALL make_module(VkDevice d, const VkShaderModuleCreateInf
 }
 static void VKAPI_CALL drop_module(VkDevice d, VkShaderModule m, const VkAllocationCallbacks *a) {
     (void)d; (void)a;
-    said("module %llu gone", (unsigned long long)(uintptr_t)m);
+    ALONE;
+    gone++; gone_sum += (uint64_t)(uintptr_t)m * 0x9E3779B97F4A7C15;
 }
 static VkResult VKAPI_CALL make_buffer(VkDevice d, const VkBufferCreateInfo *ci, const VkAllocationCallbacks *a, VkBuffer *b) {
     (void)d; (void)a;

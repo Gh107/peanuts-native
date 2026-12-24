@@ -14,6 +14,7 @@ use super::describe::*;
 use super::driver::log;
 use super::layouts::PnVkbLayout;
 use super::make::{self, Ask, Host, Made, STATS, host, shaders};
+use super::programs;
 use super::threads::raise;
 use super::workers::{self, Dispatch, Draw, SKIPPED, WAITED_NS};
 use rt_pso::PnTfLayout;
@@ -180,11 +181,8 @@ fn draw(
         return (e, true);
     }
     let made = make::graphics(host, Ask::FrameTry, d.shaders, &d.layout, &d.key);
-    if made.part_missing
-        && let Some(f) = host.c.missing
-    {
-        // SAFETY: the host's function, a draw's shaders and key.
-        unsafe { f(d.shaders.as_ptr().cast(), (&raw const d.key).cast()) };
+    if made.part_missing {
+        programs::missing(&d.shaders, &d.key);
     }
     if made.pipeline != 0 {
         note_draw(host, &d, since, made.linked, " on the frame path");

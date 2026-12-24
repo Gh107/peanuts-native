@@ -6,12 +6,14 @@ every layout and pipeline asked of the driver with all it was made from, every a
 Built and run as rt-pso/tests/c_shader/generate.py says, with the same options, and:
 
   generate.py --at-once LIB   exit 1 if today's threads, all running at once, hang or leave a pipeline unmade
-  generate.py --hangs LIB     exit 1 if the preparing step does not end where the driver hangs in some compiles for good
+  generate.py --hangs LIB     exit 1 if the preparing step does not end, or not keep all it made, where the driver hangs in some compiles
+  generate.py --unknown LIB   exit 1 if parts in the shards core-0.1.6 left, which wrote no index of them, are compiled again
   generate.py --careful LIB   exit 1 if a game whose driver ends it in some pipelines does not come to run with careful ones in their place"""
 import os
 import re
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -21,11 +23,19 @@ from generate import ROOT, VKA, main, run  # noqa: E402
 from library import changed  # noqa: E402
 
 # What the old C is given, or the preparing step would never end: a thread held back when the last program was taken went on waiting, and one given up in the
-# driver kept its turn from the others
+# driver kept its turn from the others. It also ended early when all its threads had been renewed as it waited for memory, and held a program that was made while it
+# looked for one that was not. And in its files: a stamp only goes with the caches it is of, which go with it; a main file that could not be written is not
+# written again and again; a shard without a part is none
 HELD = '(me >= tgt || (atomic_load(&g_pp_actions) & PN_PREP_ACT_THROTTLE_WAIT))'
 MORE = ' + ({ int n = 0; for (int g = 0; g < %s; g++) n += pn_prep_gone(g); n; })'
 ENDS = {f'if {HELD}': f'if ({HELD} && atomic_load(&g_pp_next) < g_pp_total)', 'int tgt = atomic_load(&g_pp_target_threads);': f'int tgt = atomic_load(&g_pp_target_threads){MORE % "me"};',
-        'i < atomic_load(&g_pp_target_threads)': f'i < atomic_load(&g_pp_target_threads){MORE % "i"}', 'i < cur_target': f'i < cur_target{MORE % "i"}'}
+        'i < atomic_load(&g_pp_target_threads)': f'i < atomic_load(&g_pp_target_threads){MORE % "i"}', 'i < cur_target': f'i < cur_target{MORE % "i"}',
+        'if (!ig) unlink(sp);': '', 'if (made == g_pcl_saved) return;': 'static int unwritten; if (made == g_pcl_saved || (!ig && unwritten)) return;',
+        '} else VRED_ONCE("shader parts cache not written to %s", path);': '} else { unwritten |= !ig; VRED_ONCE("shader parts cache not written to %s", path); }',
+        'pn_pso_shard_idx_op(g_pcl_path, -1);': 'pn_pso_shard_idx_op(g_pcl_path, -1); unlink(sp); unlink(g_pcl_path);', 'if (!n && !g_nshards) {': 'if (!n && !g_nshards) { unlink(sp);',
+        '} else if (q > 0) {': '} else if (q > 32) {', 'if (wrote_stamp && out_persisted && fallback_low': 'if (wrote_stamp) g_learn_main = atomic_load(&g_learn_done);\n        if (wrote_stamp && out_persisted && fallback_low',
+        'if (!live) break;': 'if (!live && (stopping || !(atomic_load(&g_pp_actions) & PN_PREP_ACT_THROTTLE_WAIT) || atomic_load(&g_pp_next) >= g_pp_total)) break;',
+        '    uint32_t made_to =': '    low = pp_compute_low_locked(up);\n    uint32_t made_to ='}
 STATIC = re.compile(r'^(?:static|typedef)\b[^;={(]*?\b(\w+)(?=\s*(?:\(|=|;|\[))', re.M)
 
 
@@ -44,7 +54,7 @@ def pipelines(tree: Path, tmp: Path) -> str:
     both = sorted(ours & theirs - {'if'})
     parts = (SHADERS / 'stubs.c', tmp / 'vk/vka_shader.c', SHADERS / 'inputs.c', HERE / 'stubs.c')
     # Its threads run where it waits for them or sleeps, one after another (stubs.c)
-    threads = {'pthread_create(t, a, f, p)': 'later(t, f, p, #f)', 'pthread_join(t, r)': 'joined(t)', 'pthread_detach(t)': '0', 'pthread_cond_wait(c, m)': 'waits(c, m, #c)', 'usleep(us)': 'slept((uint64_t)(us) * 1000)', 'fopen(p, m)': 'opens(p, m)', 'pthread_rwlock_wrlock(l)': '({ while (pthread_rwlock_trywrlock(l)) turn_over(); 0; })', 'pthread_rwlock_timedwrlock_monotonic_np(l, t)': 'alone_by(l, t)',
+    threads = {'pthread_create(t, a, f, p)': 'later(t, f, p, #f)', 'pthread_join(t, r)': 'joined(t)', 'pthread_detach(t)': '0', 'pthread_cond_wait(c, m)': 'waits(c, m, #c)', 'usleep(us)': 'slept((uint64_t)(us) * 1000)', 'fopen(p, m)': 'opens(p, m)', 'pthread_rwlock_wrlock(l)': '({ while (pthread_rwlock_trywrlock(l)) turn_over(); 0; })',
                'pn_mem_total_mb_cached': 'stub_total_mb', 'pn_vkb_cache_start()': '(saver = 1, pn_vkb_cache_start(), saver = 0)'}
     names = {**{n: f'pso_{n}' for n in both}, **threads}
     return '#define PIPELINES 1\n' + ''.join(f'#include "{p}"\n' for p in parts) + ''.join(f'#define {n} {o}\n' for n, o in names.items()) \
@@ -62,14 +72,31 @@ def at_once(lib: Path) -> int:
 
 
 def hangs(lib: Path) -> int:
-    """Today's C and Rust over a driver that never returns from some compiles: 1 if a preparing step does not end"""
+    """Today's C and Rust over a driver that never returns from some compiles: 1 if a preparing step does not end or ends before all is made, or the next start has some of the profile's programs to
+    make again (where that driver answers nothing about a cache it hangs with, only the first)"""
     os.environ['HANGS'] = '1'
     with tempfile.TemporaryDirectory() as t:
         runs = [r.split() for r in run(ROOT, lib, Path(t), None, True, sources=pipelines, configurations=750, first=690).splitlines()]
     hung = sum(r[1] == 'ended' and int(r[-1]) > 0 for r in runs)
-    bad = [r for r in runs if r[1] != 'ended']
+    none = {r[0][:-2] for r in runs if r[1] == 'ended' and r[0].endswith('.0') and r[7] == '0'}   # (no part made, so nothing to keep)
+    bad = [r for r in runs if r[1] != 'ended' or r[3] != '0' or (r[0].endswith('.1') and r[5] != '0' and r[0][:-2] not in none)]
     print(f'{len(runs)} runs, {hung} with a compile that hangs: ' + ('ok' if hung and len(runs) == 120 and not bad else f'{len(bad)} bad, first: {" ".join((bad or [["none hung"]])[0])}'))
     return 0 if hung and len(runs) == 120 and not bad else 1
+
+
+def unknown(lib: Path) -> int:
+    """Today's C and Rust over many shards without an index: 1 if a part they hold is compiled again, by the next preparing steps or for a draw, or if the shards are looked
+    through more than once. In every third set the player presses Play anyway meanwhile, and the start after goes on"""
+    os.environ['UNKNOWN'] = '1'
+    with tempfile.TemporaryDirectory() as t:
+        runs = [r.split() for r in run(ROOT, lib, Path(t), None, True, sources=pipelines, configurations=750, first=690).splitlines()]
+    later = [r for r in runs if not r[0].endswith('.0')]
+    kept = sum(int(r[2]) for r in later if r[0].endswith('.1') and r[1] == 'ended')
+    walks = Counter(r[0].split('.')[0] for r in later if r[1] == 'ended' for _ in range(int(r[13])))
+    bad = [r for r in later if r[1] != 'ended' or r[6] != '0' or walks[r[0].split('.')[0]] > 1]
+    in_play = sum(int(r[9]) for r in later if r[1] == 'ended' and r[-1] == '0')   # (the index has one shard for a shader, whatever the states it was made for)
+    print(f'{kept} parts in shards without an index, {in_play} made again in play: ' + ('ok' if kept and len(later) == 180 and not bad and in_play * 100 < kept else f'{len(bad)} runs bad, first: {" ".join((bad or [["none"]])[0])}'))
+    return 0 if kept and len(later) == 180 and not bad and in_play * 100 < kept else 1
 
 
 def careful(lib: Path) -> int:
@@ -96,6 +123,8 @@ if __name__ == '__main__':
         raise SystemExit(careful(Path(sys.argv[2])))
     if sys.argv[1:2] == ['--hangs']:
         raise SystemExit(hangs(Path(sys.argv[2])))
+    if sys.argv[1:2] == ['--unknown']:
+        raise SystemExit(unknown(Path(sys.argv[2])))
     if sys.argv[1:2] == ['--at-once']:
         raise SystemExit(at_once(Path(sys.argv[2])))
     raise SystemExit(main(__doc__, HERE, sources=pipelines, configurations=120 + 90 + 120 + 120 + 60 + 60 + 120 + 180))

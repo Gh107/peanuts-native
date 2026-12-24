@@ -73,3 +73,7 @@ function	vka_shader_spec_module			moved	crates/rt-vk-backend/src/pipeline/descri
 function	vka_shader_vin_module			moved	crates/rt-vk-backend/src/pipeline/describe.rs::fill_stages	tests/test_pso_c_shader.py::test_todays_c_makes_the_old_sums	the harness makes the same pipelines with the old C and this one, every create info and log line compared
 function	vka_shader_cs_module			moved	crates/rt-vk-backend/src/pipeline/describe.rs::compute_module	tests/test_vk_backend_c_pipeline.py::test_todays_c_makes_the_old_sums	the harness asks for the same draws and dispatches with the old C and this one, every answer and log line compared
 function	vka_shader_img_module			moved	crates/rt-vk-backend/src/pipeline/describe.rs::compute_module	tests/test_vk_backend_c_pipeline.py::test_todays_c_makes_the_old_sums	the harness asks for the same draws and dispatches with the old C and this one, every answer and log line compared
+function	vka_shader_lib_advise_drop			gone			replaced by pn_played_advise_drop, which it called and the preparing step (rt-vk-backend pipeline/prepare.rs) calls itself
+function	vka_shader_pp_allow_drop			gone			replaced by pn_vkb_modules_allow_drop, which it called and the preparing step (rt-vk-backend pipeline/prepare.rs) calls itself
+function	vka_shader_pp_pin			gone			replaced by pn_vkb_modules_hold, which it called and the preparing step (rt-vk-backend pipeline/prepare.rs) calls itself
+function	vka_shader_pp_unpin			gone			replaced by pn_vkb_modules_release, which it called and the preparing step (rt-vk-backend pipeline/prepare.rs) calls itself

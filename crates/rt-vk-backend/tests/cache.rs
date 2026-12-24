@@ -42,15 +42,13 @@ unsafe extern "C" fn data(_: *mut c_void, cache: u64, n: *mut usize, out: *mut u
 extern "C" fn library() -> u64 {
     0x1234
 }
-extern "C" fn lists(_: bool) -> c_int {
+/// Asked for once in each save, after the cache is written.
+extern "C" fn list_keep() -> u32 {
     assert!(!SAVING.swap(true, SeqCst), "two saves at once");
     std::thread::sleep(Duration::from_millis(1));
     SAVING.store(false, SeqCst);
     SAVES.fetch_add(1, SeqCst);
-    0
-}
-extern "C" fn due() -> bool {
-    false
+    16384
 }
 extern "C" fn clock() -> u64 {
     CLOCK.load(SeqCst)
@@ -77,6 +75,8 @@ fn saves_from_many_threads_are_one_at_a_time_and_whole() {
         device: std::ptr::null_mut(),
         create: create as *mut c_void,
         data: data as *mut c_void,
+        merge: std::ptr::null_mut(),
+        destroy: std::ptr::null_mut(),
         vendor: 0,
         device_id: 0,
         uuid: [0; 16],
@@ -90,9 +90,7 @@ fn saves_from_many_threads_are_one_at_a_time_and_whole() {
         made: MADE.as_ptr(),
         library: Some(library),
         shaders: None,
-        save_lists: Some(lists),
-        lists_due: Some(due),
-        between: None,
+        list_keep: Some(list_keep),
         now: Some(clock),
         thread: Some(thread),
     };

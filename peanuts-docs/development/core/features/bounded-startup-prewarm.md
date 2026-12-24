@@ -23,7 +23,7 @@ flowchart TD
     B --> C["prewarm_cap_for_ram(max, explicit, total_mb)"]
     C -->|"< 6144 MiB & unset"| C1["Cap at 4096"]
     C -->|">= 6144 MiB or explicit"| C2["Keep configured cap (default 8192)"]
-    D["Background: pf_main()"] --> E["pn_pso_prewarm_prefetch_mode_for_ram(mode, explicit, total_mb)"]
+    D["Background: Programs::turn()"] --> E["prewarm_prefetch_mode_for_ram(mode, explicit, total_mb)"]
     E -->|"< 6144 MiB & unset"| E1["Disable background prefetch (0)"]
     E -->|">= 6144 MiB or explicit"| E2["Keep configured mode (default 1)"]
     F["Prewarm loop: Run::step()"] --> G["prewarm_should_stop(avail_mb, total_mb, mem_mb)"]
@@ -105,11 +105,11 @@ The prewarm's threads are `crates/rt-vk-backend/src/pipeline/prewarm.rs`:
 | `pn_vkb_ahead_watch()` | `prewarm_cap_for_ram(...)` | Keeps UI "next start" record count consistent with `begin()` |
 | `Run::step()` | `prewarm_should_stop(available, total_mb, least)` | Stops the prewarm of only what earlier runs used when `MemAvailable` falls below `min_avail_mb` or 25% of total RAM (even when `DM_VK_PREWARM_MEM_MB=0`) |
 | `begin()` | `prewarm_cap_for_ram(...)` | Caps startup prewarm at `4096` on `< 6 GiB` devices unless `DM_VK_PREWARM_MAX` is set |
-| `pf_main()` (`vka_pso.c`) | `pn_pso_prewarm_prefetch_mode_for_ram(...)` | Sets background prefetch mode to `0` on `< 6 GiB` devices unless `DM_VK_PSO_PREFETCH` is set |
+| `Programs::turn()` (`programs.rs`) | `prewarm_prefetch_mode_for_ram(...)` | Sets background prefetch mode to `0` on `< 6 GiB` devices unless `DM_VK_PSO_PREFETCH` is set |
 
 ## Worked Persistence Scenario
 
-1. **Cold launch (4 GiB device, no `DM_VK_PREWARM_MAX` set):** `pn_mem_total_mb_cached()` returns `4096`. `begin()` bounds the list from `8192` to `4096`; `pf_main()` disables background prefetch (`0`). While only what earlier runs used is made, if `MemAvailable` drops to `1000` MiB (`< 25%` of `4096` MiB), the threads stop early and log the available memory.
+1. **Cold launch (4 GiB device, no `DM_VK_PREWARM_MAX` set):** `pn_mem_total_mb_cached()` returns `4096`. `begin()` bounds the list from `8192` to `4096`; `Programs::turn()` disables background prefetch (`0`). While only what earlier runs used is made, if `MemAvailable` drops to `1000` MiB (`< 25%` of `4096` MiB), the threads stop early and log the available memory.
 2. **Prewarm completion:** `vka_pso_prepare_launch()` waits for the prewarm (`pn_vkb_ahead_wait`) and calls `vka_pso_save(1)`. `save_now()` retrieves the new cache blob, sees `g_pc_blob_hash == 0`, writes it atomically with `fsync`, and records `g_pc_blob_hash = h1` and `g_pc_blob_len = n1`.
 3. **Subsequent identical save:** the game triggers a few already-cached lookups; `g_made` advances past `g_saved_at`, and the saver thread runs `save_now()`. `vkGetPipelineCacheData` returns the exact same bytes and length. `should_save_blob(h1, n1, data)` returns `false`; `save_now()` updates `g_saved_at = made`, frees `d`, and avoids the flash write and `fsync`.
 4. **Subsequent new pipeline:** a genuinely new pipeline is compiled, altering the cache blob or its byte length. `should_save_blob(h1, n1, data)` returns `true`, writes the new blob atomically, and updates `g_pc_blob_hash = h2` and `g_pc_blob_len = n2` after `pc_write_atomic()` succeeds.
@@ -119,9 +119,8 @@ The prewarm's threads are `crates/rt-vk-backend/src/pipeline/prewarm.rs`:
 To keep checked-in headers synchronized without editing unowned headers (`pn_gpu_hal.h`, `pn_engine_config.h`):
 
 1. **`crates/rt-config/src/vulkan.rs`:** adds `PnPsoConfig::effective_prewarm_max` and `PnPsoConfig::effective_prefetch_mode` as pure Rust methods without changing `PnPsoConfig` layout or `pn_engine_config.h`.
-2. **`crates/rt-pso/src/pso_cache.rs`:** provides the canonical FNV-1a dedup (`should_save_blob`, called by `crates/rt-vk-backend/src/pipeline/cache.rs`) the rules `prewarm_cap_for_ram` and `prewarm_should_stop` for `prewarm.rs`, and one C ABI function in `engine/include/pn_pso.h`:
-   - `pn_pso_prewarm_prefetch_mode_for_ram(int32_t configured, bool explicit_, uint64_t total_ram_mb)`
-3. **`engine/gfx/vk_android/vka_pso.c`:** calls it in `pf_mode_now()` and tells `prewarm.rs` the phone's memory (`ahead_look()`).
+2. **`crates/rt-pso/src/pso_cache.rs`:** provides the canonical FNV-1a dedup (`should_save_blob`, called by `crates/rt-vk-backend/src/pipeline/cache.rs`) the rules `prewarm_cap_for_ram` and `prewarm_should_stop` for `prewarm.rs`, and `prewarm_prefetch_mode_for_ram` for `programs.rs`.
+3. **`engine/gfx/vk_android/vka_pso.c`:** tells `programs.rs`, which calls it in `Programs::mode()`, and `prewarm.rs` the phone's memory (`ahead_look()`).
 
 ## Safety and Failure Modes
 

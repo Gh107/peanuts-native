@@ -17,9 +17,10 @@ The Vulkan output of the replay, part by part as it leaves C. It holds:
 - the driver's pipeline cache (`pipeline/cache.rs`): its file, the stamp beside it, and the saves on a thread of their own;
 - the way into the driver's shader compiler (`pipeline/compile.rs`): the crash guard's record around each call, one call at a time where the driver needs it;
 - the gate of the background compiles and the list of the pipelines being made (`pipeline/gate.rs`);
-- the pipelines themselves (`pipeline/make.rs`), the only place that has the driver make one of a game's shaders (into the parts' own caches through the replay's `parts_create`): described from the draw's key (`pipeline/describe.rs`), taken from the driver's cache, linked from parts (`pipeline/parts.rs`) or made whole;
+- the pipelines themselves (`pipeline/make.rs`), the only place that has the driver make one of a game's shaders (a shader part with the parts' own caches): described from the draw's key (`pipeline/describe.rs`), taken from the driver's cache, linked from parts (`pipeline/parts.rs`) or made whole;
 - the pipeline of each draw and dispatch (`pipeline/table.rs`), found without a lock, made on the frame path or, while its draws are skipped, by the background threads (`pipeline/workers.rs`), which also make the linked ones' optimized twins;
-- what is made ahead of the draws: the lists of earlier runs (`pipeline/prewarm.rs`), the library's compute shaders (`pipeline/compute_warm.rs`), and the game's start that waits for some of it (`pipeline/startup.rs`).
+- what is made ahead of the draws: the lists of earlier runs (`pipeline/prewarm.rs`), the library's compute shaders (`pipeline/compute_warm.rs`), and the game's start that waits for some of it (`pipeline/startup.rs`);
+- the shader parts compiled before a draw needs them: the programs of the profile and those the game set (`pipeline/programs.rs`), the step that prepares them before the game starts (`pipeline/prepare.rs`), and the driver's caches they are kept in, whole or in shards (`pipeline/parts_cache.rs`).
 
 `present` draws a frame into its swapchain image where a blit does not do: the turned copy for a pre-rotated display, FSR 1, SGSR 1, the CRT look (`present/passes.rs`) and the launcher's overlay (`present/overlay.rs`).
 

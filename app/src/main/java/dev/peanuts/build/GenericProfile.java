@@ -60,7 +60,7 @@ public final class GenericProfile {
             return Collections.emptyList();
         }
         File seed = kept ? Kits.kept(packDir, Kits.SEED) : kit != null ? kit[1] : asset(c, new File(dir, titleId + ".seed"), installed, false);
-        // The game's programs (vertex and pixel shader pairs): their shader parts are compiled before the game starts (vka_pso.c pp_prepare).
+        // The game's programs (vertex and pixel shader pairs): their shader parts are compiled before the game starts (rt-vk-backend pipeline/prepare.rs).
         File pairs = pairs(c, new File(dir, titleId + ".pairs"), installed, titleId, packDir);
         File programs = kept ? Kits.kept(packDir, Kits.PROGRAMS) : kit != null ? kit[2] : asset(c, new File(dir, titleId + ".programs"), installed, false);
         // and the programs recorded in real play (pso_manifest.tsv's R rows), 64-byte records of the host's program list

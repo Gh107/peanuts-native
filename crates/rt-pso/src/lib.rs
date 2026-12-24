@@ -45,6 +45,7 @@ pub mod ppcover;
 pub mod precise_depth;
 pub mod prep_guard;
 pub mod prewarm;
+pub mod programs;
 pub mod pso_atlas;
 pub mod pso_cache;
 pub mod pso_gate;
@@ -104,7 +105,7 @@ pub use pool_fb::{
 };
 pub use pos_invariant::{pos_invariant, pos_invariant_if_on};
 pub use ppcover::{
-    PnPsoPpcoverEnt, pn_pso_ppcover_drop_cover, ppcover_drop_cover, ppcover_key, ppcover_slot,
+    PnPsoPpcoverEnt, ppcover_drop_cover, ppcover_key, ppcover_slot,
 };
 pub use precise_depth::precise_depth;
 pub use pso_atlas::{
@@ -114,7 +115,7 @@ pub use pso_atlas::{
 };
 pub use pso_cache::{
     FNV1A_64_OFFSET, FNV1A_64_PRIME, PN_PSO_PREWARM_CAP_LOW_MEM, PN_PSO_PREWARM_MIN_AVAIL_PCT,
-    PN_PSO_PREWARM_TIGHT_RAM_MB, blob_hash, cs_lane_wait_us, pn_pso_prewarm_prefetch_mode_for_ram,
+    PN_PSO_PREWARM_TIGHT_RAM_MB, blob_hash, cs_lane_wait_us,
     prewarm_cap_for_ram, prewarm_prefetch_mode_for_ram, prewarm_should_stop, should_save_blob,
 };
 pub use pso_gate::{
@@ -136,11 +137,6 @@ pub use shader_library::{
     vka_shlib_advise_drop, vka_shlib_candidate_abi, vka_shlib_check_abi, vka_shlib_close,
     vka_shlib_decode, vka_shlib_entry_hash, vka_shlib_find, vka_shlib_module, vka_shlib_open_abi,
     vka_shlib_str,
-};
-pub use shard_idx::{
-    PN_PSO_SHARD_IDX_MAX_ENTRIES, PN_PSO_SHARD_IDX_VERSION, pick_victim, plan_cold_scan,
-    pn_pso_shard_idx_op, pn_pso_shard_idx_plan, pn_pso_shard_idx_record,
-    pn_pso_shard_idx_shift_pending, pn_pso_shard_pick_victim,
 };
 pub use spec_freeze::{spec_fold, spec_freeze};
 pub use subgroup_rows::subgroup_rows;

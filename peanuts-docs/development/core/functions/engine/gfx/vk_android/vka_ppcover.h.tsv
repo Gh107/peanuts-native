@@ -1,4 +1,4 @@
 kind	name	function	commit	fate	where	test	why
-function	vkpc_drop_cover			moved	crates/rt-pso/src/ppcover.rs::pn_pso_ppcover_drop_cover	crates/rt-pso/tests/ppcover_tests.rs::drop_cover_mixed_preserves_real_pairs_and_shared_vertex_in_order	
+function	vkpc_drop_cover			moved	crates/rt-pso/src/ppcover.rs::ppcover_drop_cover	crates/rt-pso/tests/ppcover_tests.rs::drop_cover_mixed_preserves_real_pairs_and_shared_vertex_in_order	
 function	vkpc_key			moved	crates/rt-pso/src/ppcover.rs::ppcover_key	crates/rt-pso/tests/ppcover_tests.rs::key_big_endian_and_zero_remapped_to_one	
 function	vkpc_slot			moved	crates/rt-pso/src/ppcover.rs::ppcover_slot	crates/rt-pso/tests/ppcover_tests.rs::slot_inserts_collides_and_handles_invalid_or_full_tables	

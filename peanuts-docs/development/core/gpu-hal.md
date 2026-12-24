@@ -417,7 +417,7 @@ cannot take on the device it runs on, and step around it, per GPU and driver bui
   It moved here from `vka_pso.c` and `vka_psoguard.h` with the same file layout.
   A thread that has been inside one program for longer than `DM_VK_PSO_PREP_STUCK_S` (90 s) is given up while the
   step waits (`pn_prep_gone`): its program is left out at once (and in `.skip` for the next start), the thread is detached (back from the driver it
-  ends), the step ends and the game starts; the shader modules are then not dropped after the step.
+  ends), and the step goes on with another one, up to eight in all.
 - **`compile_guard.rs` (rt-pso; the same switch):** the pipelines made from a game's shaders outside that step, on any thread.
   `pn_compile_enter` names the pipeline until `pn_compile_leave`; around each driver call between them it stands in a
   mapped page (`<pipeline cache>.inflight`). `crash.c` notes the crashing thread there (`pn_compile_crashed`), and `pn_compile_hold` / `pn_compile_ended` mark an end that
@@ -426,7 +426,7 @@ cannot take on the device it runs on, and step around it, per GPU and driver bui
 - **`turn.rs` (rt-pso) and `pipeline/compile.rs` (rt-vk-backend; `compile_lock` in `defaults.rs`, Arm's r49 line):** one call into the driver's compiler at a time.
   `pn_compile_lock_install` replaces the pipeline and pipeline cache entries of the replay's function table, below every
   other wrapper; with another driver only the two that make pipelines, for the crash guard's record, and nothing waits.
-  It is the last lock a thread takes, so it cannot close a cycle with the slot gate, `g_pcl_rw` or `g_sw_mu`. A compile the others waited 90 s for is given up: nobody waits until it
+  It is the last lock a thread takes, so it cannot close a cycle with the slot gate or `g_sw_mu`. A compile the others waited 90 s for is given up: nobody waits until it
   returns.
 - **`heavy.rs` (rt-pso):** the shaders whose build took a second or more on this driver (`<pipeline cache>.heavy`), which the
   background threads build alone. It moved here from `vka_pso.c` with the same file.
