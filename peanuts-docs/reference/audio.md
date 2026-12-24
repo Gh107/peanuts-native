@@ -218,6 +218,14 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Found on:** shared CI's `t_audio_stats` ASan/UBSan fixture, reproduced locally without a sound device or game. This is a general AudioOut mechanism; no gameplay reproduction is claimed.
 - **Check:** the existing blocked-diagnostics cases remain intact. The fixture also renders and individually reclaims 100,000 event-driven PCM buffers, so releases cannot be hidden by bulk notification coalescing. The old notifier naturally strands a release in this case; diagnostics distinguish event delivery, PCM contents and returned-buffer identity without retrying the failed wait.
 
+### An AudioOut event signalled once for several released buffers
+
+- **Symptom:** a game's sound stops or stutters for good after a hitch although its AudioOut plays on: the game waits for the buffer event with released buffers still in the queue, and appends no more.
+- **Cause:** the release event is an auto-clear one, and the notify thread signals it once for all buffers released since it last ran. A game that takes one buffer per wake-up then sleeps with the others left behind, and with each such wake-up fewer buffers go round.
+- **Fix:** general (`h_au_Released` in `hle_audio.c`): `GetReleasedAudioOutBuffer` leaves the event as the queue is: signalled again while released buffers are left, cleared when none is, so a game that takes all of them in a loop does not wake up once more for nothing. After the clear it looks at the queue again and signals for a buffer released in between. An OutputStream's own reclaim leaves the event alone (it stands for room to write there), and so do the host's own outputs, which have none. An event the game has destroyed is not touched. After nxnative `32f246a6` and Banana Native `7022bfdf`.
+- **Found on:** those changes; no game was seen to need it here.
+- **Check:** `t_audio_spsc`: of five buffers released at once each take but the last leaves the event set, a buffer released between the last take and the clear sets it again, and a reader that takes one buffer per wake-up gets all 100,000.
+
 ### Stopping an AudioOut releases its pending buffers
 
 - **Symptom:** FMOD waits for buffer release after stopping an AudioOut, hanging the game during a scene transition.

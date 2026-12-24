@@ -1,28 +1,17 @@
 // hle_audio.c lock-free queue stress test: three threads producing / playing / reclaiming 100 thousand blocks concurrently, the byte stream and reclaim order checked one by one by sequence number, no event lost.
 #include "t_audio_linux.h"
-__thread _Atomic int dm_host_work;   // defined by the graphics host in a full build
 #include <sched.h>
-#include <time.h>
 
 enum { NBUF = 100000, MAX_SIZE = 37 };
-
-uint64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + t.tv_nsec; }
-static struct { const void *k; void *v; } om[8];
-void *objmap_get(const void *k) { for (int i = 0; i < 8; i++) if (om[i].k == k) return om[i].v; return NULL; }
-void objmap_put(const void *k, void *v) { for (int i = 0; i < 8; i++) if (!om[i].k) { om[i].k = k; om[i].v = v; return; } }
-void *objmap_del(const void *k) { for (int i = 0; i < 8; i++) if (om[i].k == k) { om[i].k = 0; return om[i].v; } return NULL; }
 
 static _Atomic int g_sig, g_after_last;
 static _Atomic int g_last_pull;
 void hle_signal_system_event(void *g) {
     (void)g;
     atomic_fetch_add_explicit(&g_sig, 1, memory_order_seq_cst);
+    atomic_exchange(&ev_set, 1);
     if (atomic_load_explicit(&g_last_pull, memory_order_seq_cst)) atomic_store(&g_after_last, 1);
 }
-void hle_bind_system_event(void *g, int autoclear) { (void)g; (void)autoclear; }
-module_t *module_of(const void *p) { (void)p; return NULL; }   // call sites in the log: no guest modules in the unit test
-int dm_guest_as_contains(uintptr_t a) { (void)a; return 0; }   // hle_svc.c: no guest address space in the unit test, so the big-stack take-overs (Start / Stop / CloseAudioOut, hle_bigstack.c) run on the calling host stack
-void dm_host_helper_qos(plat_qos_t q) { (void)q; }   // hle_thread.c: the helper threads keep the default class in the unit test
 
 typedef struct {
     void *out;
@@ -88,8 +77,9 @@ static void *consumer(void *p) {
 static void *release_reader(void *p) {
     test_ctx *t = p;
     for (int i = 0; i < NBUF; ) {
+        if (!atomic_exchange(&ev_set, 0)) { sched_yield(); continue; }   // a game that takes one buffer per wake-up of the auto-clear event
         gbuf *b = h_au_Released(t->out);
-        if (!b) { sched_yield(); continue; }
+        if (!b) continue;
         if (b != &t->bufs[i]) atomic_store(&t->failed, 1);
         i++;
         atomic_store_explicit(&t->released, i, memory_order_release);
@@ -97,6 +87,13 @@ static void *release_reader(void *p) {
     return NULL;
 }
 
+static void notify_idle(aout *a) { while (atomic_load(&a->notify_pending) || atomic_load(&a->notify_armed)) sched_yield(); }   // every release's signal has been given
+static void *late_out; static gbuf late;
+static void late_release(void) {   // a buffer released, and signalled, between the take of the last one and the clear
+    static uint8_t bytes[8], played[8]; aout *a = ao(late_out);
+    ev_before_clear = NULL; late = (gbuf){bytes, 8, 8};
+    atomic_store(&a->state, STATE_STARTED); h_au_Append(late_out, &late); pull(a, played, 8); notify_idle(a); atomic_store(&a->state, STATE_STOPPED);
+}
 static int stop_pending(void) {
     char out[64], ev[64]; uint8_t prm[16], bytes[5][8] = {{0}}, played[13]; gbuf buffers[5] = {0};
     h_au_InitParam(prm); if (h_au_Open(out, ev, NULL, prm)) return 1;
@@ -108,7 +105,9 @@ static int stop_pending(void) {
     a->rel_sem=plat_sem_create(0);
     h_au_Stop(out);
     int failed = h_au_BufCount(out)!=0 || a->pos!=0 || plat_sem_wait_ns(a->rel_sem,100000000)!=0;
-    for (int i=0; i<5; i++) failed |= h_au_Released(out)!=&buffers[i];
+    notify_idle(a); late_out=out; ev_before_clear=late_release;   // (the last take clears first)
+    for (int i=0; i<5; i++) failed |= h_au_Released(out)!=&buffers[i] || !atomic_load(&ev_set);   // set while others are left, the late one too
+    failed |= h_au_Released(out)!=&late || atomic_load(&ev_set) || h_au_Released(out) || atomic_load(&ev_set);   // clear after the last
     h_au_Stop(out); failed |= h_au_Released(out)!=NULL;
     // Buffers queued while stopped belong to the next Start; a repeated Stop keeps them.
     h_au_Append(out,&buffers[0]); h_au_Stop(out); failed |= h_au_BufCount(out)!=1;
@@ -118,6 +117,7 @@ static int stop_pending(void) {
     atomic_store(&g_sig,0); return failed;
 }
 int main(void) {
+    alarm(100);   // a wake-up lost with a buffer left would wait for ever
     if (stop_pending()) return 1;
     char out[64], ev[64]; uint8_t prm[16];
     test_ctx t = {0};

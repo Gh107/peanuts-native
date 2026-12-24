@@ -22,6 +22,8 @@ void *objmap_get(const void *k) { (void)k; return NULL; }
 void objmap_put(const void *k, void *v) { (void)k; (void)v; }
 void *objmap_del(const void *k) { (void)k; return NULL; }
 void hle_signal_system_event(void *g) { (void)g; }
+int hle_signal_bound_system_event(void *g) { (void)g; return 1; }
+void hle_clear_system_event(void *g) { (void)g; }
 void hle_bind_system_event(void *g, int ac) { (void)g; (void)ac; }
 module_t *module_of(const void *p) { (void)p; return NULL; }
 int dm_guest_as_contains(uintptr_t a) { (void)a; return 0; }
