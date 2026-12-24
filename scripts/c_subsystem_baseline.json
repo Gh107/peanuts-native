@@ -308,10 +308,7 @@
       "ceiling": 837,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/hle_audren.c": {
-      "ceiling": 756,
-      "exception": "depth behind DM_AUDIO_DEPTH until the switch; drops below 755 when NBUF and the shadow go"
-    },
+    "engine/host/hle_audren.c": 630,
     "engine/host/hle_audren_svc.c": 447,
     "engine/host/hle_bigstack.c": 129,
     "engine/host/hle_cheats.c": 2127,
@@ -497,18 +494,9 @@
     },
     "engine/host/tests/t_audio_spsc.c": 147,
     "engine/host/tests/t_audio_stats.c": 128,
-    "engine/host/tests/t_audren_hold.c": {
-      "ceiling": 266,
-      "exception": "the stub of dm_pcmout_depth (hle_audren.c's render thread asks its output how many blocks to keep in flight); drops below 265 when the render thread's block pool moves to rt-scheduler"
-    },
-    "engine/host/tests/t_audren_layout.c": {
-      "ceiling": 248,
-      "exception": "the stub of dm_pcmout_depth (hle_audren.c's render thread asks its output how many blocks to keep in flight); drops below 247 when the render thread's block pool moves to rt-scheduler"
-    },
-    "engine/host/tests/t_audren_work.c": {
-      "ceiling": 236,
-      "exception": "the stub of dm_pcmout_depth (hle_audren.c's render thread asks its output how many blocks to keep in flight); drops below 235 when the render thread's block pool moves to rt-scheduler"
-    },
+    "engine/host/tests/t_audren_hold.c": 252,
+    "engine/host/tests/t_audren_layout.c": 232,
+    "engine/host/tests/t_audren_work.c": 219,
     "engine/host/tests/t_bigstack.c": 147,
     "engine/host/tests/t_cheats.c": 921,
     "engine/host/tests/t_codec_video.c": 234,

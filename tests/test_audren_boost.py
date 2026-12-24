@@ -94,7 +94,7 @@ class TestUpdateRuleFromScheduler(unittest.TestCase):
     def test_unit_test_links_the_rule(self) -> None:
         mk = (ROOT / "engine" / "host" / "tests" / "Makefile").read_text(encoding="utf-8")
         self.assertRegex(mk, r"\$\(B\)/t_audren_hold: .*\$\(RT_LIB\)")
-        self.assertIn("-o $@ t_audren_hold.c $(call RT_LINK,scheduler)", mk)
+        self.assertIn("-o $@ t_audren_hold.c $(call RT_LINK,scheduler horizon)", mk)
         # outside run, which needs no cargo
         self.assertNotIn("run: $(B)/t_audren_hold", mk)
         self.assertNotIn("\t$(B)/t_audren_hold\n\t$(B)/t_swkbd", mk)
