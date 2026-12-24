@@ -81,6 +81,11 @@
 #define PN_AUDREN_SVC_FRAME 1024
 
 /**
+ * The instructions one cheat may run in a pass (the reference has no limit; a runaway loop must not stall a frame).
+ */
+#define PN_CHEAT_STEP_CAP 4000000
+
+/**
  * The first descriptor of an eventfd, and how many there are: below Select's 1024, and the host makes no other from here.
  */
 #define PN_EFD_BASE 512
@@ -205,6 +210,33 @@ typedef enum PnAudrenHeader PnAudrenHeader;
 typedef uint8_t PnAudrenHeader;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
+
+/**
+ * How a cheat's run ended.
+ */
+typedef enum PnCheatEnd {
+    PnCheatEnd_Done,
+    /**
+     * It names a region that has no base yet.
+     */
+    PnCheatEnd_Waits,
+    /**
+     * Over [`PN_CHEAT_STEP_CAP`] instructions.
+     */
+    PnCheatEnd_Runaway,
+    /**
+     * An else outside any conditional (the reference aborts there).
+     */
+    PnCheatEnd_LoneElse,
+    /**
+     * The fault is an instruction it reached.
+     */
+    PnCheatEnd_BadWord,
+    /**
+     * The fault lies in a block it skipped.
+     */
+    PnCheatEnd_BadSkip,
+} PnCheatEnd;
 
 /**
  * What a read or a write came to.
@@ -519,6 +551,62 @@ typedef struct PnAudrenSvc {
     float channel[6][PN_AUDREN_SVC_FRAME];
     struct PnAudrenSvcVoice voice[PN_AUDREN_SVC_VOICES];
 } PnAudrenSvc;
+
+/**
+ * The state the cheats of a game share. Zeroes are a new one.
+ */
+typedef struct PnCheatVm {
+    /**
+     * The registers and the saved values (C1, C2): reset once per pass.
+     */
+    uint64_t reg[16];
+    uint64_t saved[16];
+    /**
+     * The static registers (C3): kept across passes, cleared by the host when it loads a file.
+     */
+    uint64_t statics[256];
+    /**
+     * The loop tops, word indexes into the cheat that runs.
+     */
+    uint64_t loop_top[16];
+    /**
+     * The keys held in this pass, and at the end of the last pass that ran a cheat (C4 without auto-repeat).
+     */
+    uint64_t held;
+    uint64_t held_before;
+} PnCheatVm;
+
+/**
+ * The game's memory as the host gives it to one cheat. The calls come from inside [`pn_hz_cheat_run`] and must leave its
+ * [`PnCheatVm`] and the cheat's words alone.
+ */
+typedef struct PnCheatHost {
+    /**
+     * Passed to every call.
+     */
+    void *cheat;
+    /**
+     * The base of memory region `m` (0 main, 1 heap, 2 alias, 3 aslr, 4 absolute, 5..15 main), or false: it has none yet, and
+     * the cheat waits for the next pass.
+     */
+    bool (*region)(void *cheat, uint32_t m, uint64_t *base);
+    /**
+     * The `len` bytes (1, 2, 4 or 8) at `addr`, zero-extended, or false.
+     */
+    bool (*read)(void *cheat, uint64_t addr, uint32_t len, uint64_t *out);
+    /**
+     * The low `len` bytes of `val` to `addr`.
+     */
+    void (*write)(void *cheat, uint64_t addr, uint32_t len, uint64_t val);
+} PnCheatHost;
+
+/**
+ * The instruction that cannot run here: its word, and why ("unsupported opcode FFF", "truncated", ...).
+ */
+typedef struct PnCheatFault {
+    uint32_t word;
+    char why[32];
+} PnCheatFault;
 
 typedef struct PnEventFd {
     uint64_t count;
@@ -870,6 +958,54 @@ struct PnAudrenSvcUpdate pn_hz_audren_svc_update(struct PnAudrenSvc *mixer,
  */
 int32_t pn_hz_audren_svc_render(struct PnAudrenSvc *mixer,
                                 int16_t *out);
+
+/**
+ * A pass starts with `keys` held: every key conditional of the pass sees the same ones.
+ */
+void pn_hz_cheat_pass_begin(struct PnCheatVm *vm, uint64_t keys);
+
+/**
+ * A pass that ran a cheat ends (never a dry run): its keys are the last ones for the next.
+ */
+void pn_hz_cheat_pass_end(struct PnCheatVm *vm);
+
+/**
+ * Runs a cheat's `n` words once. `fault` is set for [`PnCheatEnd::BadWord`] and [`PnCheatEnd::BadSkip`] only.
+ *
+ * # Safety
+ * `ins` points to `n` words, and the calls of `host` take its `cheat`.
+ */
+enum PnCheatEnd pn_hz_cheat_run(struct PnCheatVm *vm,
+                                const struct PnCheatHost *host,
+                                const uint32_t *ins,
+                                size_t n,
+                                struct PnCheatFault *fault);
+
+/**
+ * Whether every one of a cheat's `n` words can run here; `fault` is the first that cannot.
+ *
+ * # Safety
+ * `ins` points to `n` words.
+ */
+bool pn_hz_cheat_check(const uint32_t *ins, size_t n, struct PnCheatFault *fault);
+
+/**
+ * Whether a cheat waits on a button (8 or C4).
+ *
+ * # Safety
+ * `ins` points to `n` words.
+ */
+bool pn_hz_cheat_waits_on_keys(const uint32_t *ins, size_t n);
+
+/**
+ * Whether word `k` holds a value a player may set: of 0, 1, 4, 6, 7, 9 or C0, never an opcode or an address.
+ *
+ * # Safety
+ * `ins` points to `n` words.
+ */
+bool pn_hz_cheat_value_word(const uint32_t *ins,
+                            size_t n,
+                            size_t k);
 
 /**
  * Makes an eventfd: its descriptor, or -1 when all are open.

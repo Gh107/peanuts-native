@@ -1,6 +1,6 @@
 # Cheats on a Switch
 
-How cheat codes work on a Switch running Atmosphère, read from Atmosphère's own source and documentation (tag 1.12.1, commit `6b0c077b`; [Sources](#sources)), so that the host's engine (`engine/host/hle_cheats.c`, described in [peanuts-docs/development/development.md, Cheats](../development/development.md#cheats)) can be held to it. In the quotes below, `vm.cpp` is `stratosphere/dmnt/source/cheat/impl/dmnt_cheat_vm.cpp` and `api.cpp` is `dmnt_cheat_api.cpp` beside it. `main+X` and `heap+X` mean memory type 0 or 1 with offset X.
+How cheat codes work on a Switch running Atmosphère, read from Atmosphère's own source and documentation (tag 1.12.1, commit `6b0c077b`; [Sources](#sources)), so that the host's engine (`engine/host/hle_cheats.c`, its VM `crates/rt-horizon/src/cheat_vm.rs`, described in [peanuts-docs/development/development.md, Cheats](../development/development.md#cheats)) can be held to it. In the quotes below, `vm.cpp` is `stratosphere/dmnt/source/cheat/impl/dmnt_cheat_vm.cpp` and `api.cpp` is `dmnt_cheat_api.cpp` beside it. `main+X` and `heap+X` mean memory type 0 or 1 with offset X.
 
 ## How cheats work on a Switch with Atmosphère
 

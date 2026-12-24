@@ -54,7 +54,6 @@ void dm_guest_resume_all(void) {}
 int dm_guest_stopped_in(uint64_t lo, uint64_t hi) { (void)lo; (void)hi; return stood_inside; }
 #endif
 
-
 static int checks, fails;
 #define CHECK(c, s) do { checks++; int ok_ = !!(c); fails += !ok_; printf("%s %s\n", ok_ ? "✓" : "✗", s); } while (0)
 
@@ -189,14 +188,14 @@ int main(void) {
     load_all(); on_and_pass(at("C0", 0));
     CHECK(rd32(0x4050) == 1 && rd32(0x4054) == 0, "C0: register against a static value, met and not met");
     CHECK(rd32(0x405C) == 1 && rd32(0x4060) == 1, "C0: register against memory and against another register");
-    CHECK(g_static[0x80] == 5, "C3: a register written to static register 0x80");
-    g_static[0x05] = 42;   // a value a tool put into a readable static register
+    CHECK(g_vm.statics[0x80] == 5, "C3: a register written to static register 0x80");
+    g_vm.statics[0x05] = 42;   // a value a tool put into a readable static register
     put("1111111111111111.txt", "[C3]\nC3000051\nA4100400 00004064\n");   // r1 = static[5]; [main+0x4064] = r1 (A: S = 1, O = 4)
     snprintf(g_path, sizeof g_path, "%s/1111111111111111.txt", g_dir);
     g_ncheat = 0; parse_file(g_path); g_active = 1; on_and_pass(at("C3", 0));   // parsed without load_all, which clears the static registers
     CHECK(rd32(0x4064) == 42, "C3: a readable static register into a register");
     load_all();
-    CHECK(g_static[0x05] == 0 && g_static[0x80] == 0, "C3: loading a file clears the static registers");
+    CHECK(g_vm.statics[0x05] == 0 && g_vm.statics[0x80] == 0, "C3: loading a file clears the static registers");
 
     // ---- labels, EdiZon sections, a glued header, an out-of-range write ----
     fresh("labels", "[www.example.com]\n"
@@ -466,9 +465,9 @@ int main(void) {
             same = keepc[i].broken == g_cheat[i].broken && keepc[i].dead == g_cheat[i].dead && keepc[i].on == g_cheat[i].on
                 && keepc[i].fails == g_cheat[i].fails && !strcmp(keepc[i].why, g_cheat[i].why);
         CHECK(same, "a preview of every cheat changes no flag, no reason and no memory");
-        cheat_t probe; memset(&probe, 0, sizeof probe); uint32_t badw = 0x04000000; ins_t inx;   // a store cut short
-        g_dry = 1; int r = ins_dec(&probe, &badw, 1, &inx); g_dry = 0;
-        CHECK(r == 0 && !probe.broken && !probe.why[0] && !strcmp(g_dec_why, "truncated"), "a decode failure under the dry flag describes itself and marks nothing");
+        cheat_t probe = {.ins = {0x04000000}, .nins = 1};   // a store cut short
+        pvx[0] = 0; g_dry_out = pvx; g_dry_cap = sizeof pvx; g_dry_len = 0; g_dry = 1; vm_run(&probe); g_dry = 0; g_dry_out = NULL;
+        CHECK(!probe.broken && !probe.dead && !probe.why[0] && !strcmp(pvx, "stops: malformed instruction at word 0 (truncated)\n"), "a decode failure under the dry flag describes itself and marks nothing");
     }
     // loop tops are per cheat: L1's loop on r1 leaves no top for L2's stray loop end, which jumps to L2's own word 0
     fresh("tops", "[L1]\n30010000 00000002\n04000000 00004400 00000001\n31010000\n40010000 00000000 00000003\n"   // loop of 2 on r1 (top at word 2); then r1 = 3
@@ -598,7 +597,8 @@ int main(void) {
     CHECK(rd32(0x4680) == 0 && rd32(0x4684) == 0 && rd32(0x4688) == 0x7F800000, "9: a float operation at width 2 gives 0; a division by zero gives an infinity");
     CHECK(dm_cheat_kind_at(at("T9", 0)) == 2 && strstr(dm_cheat_why_at(at("T9", 0)), "truncated"), "9: an immediate cut short marks the cheat at load");
     CHECK(dm_cheat_kind_at(at("Log", 0)) == 2 && strstr(dm_cheat_why_at(at("Log", 0)), "unsupported opcode FFF"), "the debug log is still an unsupported opcode");
-    CHECK(value_word(entry("Math"), 4) && !value_word(entry("Math"), 3), "9: its immediate word is a value word the panel may set, its opcode word is not");
+    const cheat_t *mc = entry("Math");
+    CHECK(pn_hz_cheat_value_word(mc->ins, 5, 4) && !pn_hz_cheat_value_word(mc->ins, 5, 3), "9: its immediate word is a value word the panel may set, its opcode word is not");
 
     // ---- C1 / C2: save and restore across the cheats of a pass, every operation; the saved values reset between passes ----
     fresh("save", "[Save]\n"
