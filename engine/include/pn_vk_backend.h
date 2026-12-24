@@ -696,6 +696,13 @@ extern uint32_t g_diag;
 #define PN_VKB_SKIP_DEFAULT_PCT 5
 
 /**
+ * State handled entirely by PnVkbState::take. The literal lets cbindgen emit the same mask for C.
+ * Programs, pools and deferred texture handles need the host. Vertex attributes use the
+ * submission's whole-attribute switch. OP_TF_STATE has work beyond binding the feedback buffers.
+ */
+#define PN_VKB_STATE_OPS 159852540985255936
+
+/**
  * [`PnVkbDiagHost::tail_never`]: the host signals the timelines, so a cut in a submission cannot be seen.
  */
 #define PN_VKB_TAIL_TIMELINE (1 << 18)
@@ -3317,6 +3324,14 @@ typedef struct PnVkbSkipWarn {
      */
     char causes[224];
 } PnVkbSkipWarn;
+
+/**
+ * The first record still to replay and the number taken for the render graph's record index.
+ */
+typedef struct PnVkbStateRun {
+    const uint8_t *next;
+    uint32_t count;
+} PnVkbStateRun;
 
 /**
  * What the CPU can do in the game's memory for the GPU. Each store is announced to whoever follows the game's writes.
@@ -6184,6 +6199,20 @@ int pn_vkb_state_op(struct PnVkbState *d,
                     uint32_t op,
                     const void *a,
                     bool whole_attributes);
+
+/**
+ * Apply state in order, keeping the regular handler's stamps and range checks. Stop before
+ * control flow, work, host-assisted state or a bad header, leaving it to the ordinary replay.
+ *
+ * # Safety
+ * `state` is the queue's initialised, exclusively held state. `p` starts a readable command
+ * list with first header (`op`, `size`). As for single-record replay, each accepted record
+ * must hold its aligned payload (including counted data) and be followed by a readable header.
+ */
+struct PnVkbStateRun pn_vkb_state_run(struct PnVkbState *state,
+                                      const uint8_t *p,
+                                      uint32_t op,
+                                      uint32_t size);
 
 /**
  * Before a draw that begins a pass: whether the frame's tail begins with it, by the frames before. When it does, the replay

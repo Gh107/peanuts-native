@@ -1383,6 +1383,13 @@ static int oq_report(uint64_t ad, uint32_t t) {   // OP_REPORT_COUNTER(SAMPLES_P
 static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk holds where it goes on)
     for (;;) {
         op_hdr h; memcpy(&h, p, sizeof h);
+        if (h.op < 64 && (PN_VKB_STATE_OPS >> h.op & 1) && S.d.inited && !vka_tf_q.ended && !g_memu_cover && !g_rcl && !(g_diag & PN_VKB_DIAG_ACCESS)) {
+            PnVkbStateRun run = pn_vkb_state_run((PnVkbState *)&S.d, p, h.op, h.size);
+            if (run.count) {   // every state record counts, none observes the graph index
+                if (vka_rg_n) { *vka_rg_n += run.count; vka_rg_at = *vka_rg_n - 1; }
+                p = run.next; continue;
+            }
+        }
         vka_rg_rec(h.op);   // PEANUTS: DM_VK_RG_SHADOW: the record's index in its submission (vka_rg_facts.c)
         const void *a = p + 8;
         if ((h.op == OP_DRAW || h.op == OP_DRAW_IDX) && h.size >= 8 && mdi_rest(h.op, a, h.size)) { p += h.size; continue; }
@@ -1394,21 +1401,14 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         switch (h.op) {   // GPU work other than a dispatch: after the barrier the dispatches before it left pending (vka_draw.c "Dispatch order"), and before a part ends at a draw
         case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_TEX: case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_CLEAR_TEX: case OP_CLEAR_BUF: case OP_COPY_B2B: case OP_COPY_B2T:
         case OP_COPY_T2B: case OP_COPY_T2T: case OP_REPORT_COUNTER: vka_disp_settle(g_cb); break;   // OP_UPDATE_UB settles only on fallback / flush
-        default: break;
         }
-        // flush outside-pass deferred inline uniform updates before the next GPU consumer.
-        // OP_SIGNAL_EVENT / OP_FENCE_SYNC publish only on GPU completion (after sub_commit / submission end flush,
-        // and any waiter goes through OP_WAIT_EVENT / OP_WAIT_SYNC); OP_REPORT_COUNTER only writes queries or posts
-        // completion records; OP_RENDER_COND evaluates rc_known() on the CPU from completed report records.
-        if (h.op != OP_UPDATE_UB) {
-            switch (h.op) {
-            case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_TEX: case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_CLEAR_TEX: case OP_CLEAR_BUF:
-            case OP_COPY_B2B: case OP_COPY_B2T: case OP_COPY_T2B: case OP_COPY_T2T: case OP_DISPATCH: case OP_DLSS: case OP_BARRIER:
-            case OP_WAIT_EVENT: case OP_WAIT_SYNC: case OP_TF_STATE:
-                if (!vka_rp_is_open()) vka_ub_flush_before(h.op, a);
-                break;
-            default: break;
-            }
+        // Flush deferred uniform updates before GPU consumers. Events and fences publish after the commit flush,
+        // counter reports post queries or completion records, and render conditions read completed CPU reports.
+        switch (h.op) {
+        case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_TEX: case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_CLEAR_TEX: case OP_CLEAR_BUF:
+        case OP_COPY_B2B: case OP_COPY_B2T: case OP_COPY_T2B: case OP_COPY_T2T: case OP_DISPATCH: case OP_DLSS: case OP_BARRIER:
+        case OP_WAIT_EVENT: case OP_WAIT_SYNC: case OP_TF_STATE: if (!vka_rp_is_open()) vka_ub_flush_before(h.op, a);
+            break;
         }
         if (h.op == OP_DRAW || h.op == OP_DRAW_IDX) chunk_check();   // before a draw that opens a new pass
         switch (h.op) {   // a render pass a draw opened stays open across draws and state; anything else closes it first
