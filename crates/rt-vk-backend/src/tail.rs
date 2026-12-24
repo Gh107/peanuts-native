@@ -19,9 +19,10 @@
 
 use crate::diag::{
     CLASSES, PN_VKB_BARRIER_GATE, PN_VKB_BARRIER_GMEM, PN_VKB_BARRIER_MESH, PN_VKB_DIAG_TAIL,
-    PN_VKB_OP_CAPTURE, PN_VKB_OP_PASS, PN_VKB_OP_UPDATE, PN_VKB_READ_COPY, PN_VKB_READ_INDIRECT,
-    PN_VKB_READ_STORAGE, PN_VKB_READ_STORAGE_RW, PN_VKB_READ_TEXEL, PN_VKB_READ_TEXEL_RW,
-    PN_VKB_READ_UNIFORM, PN_VKB_READ_UNIFORM_COPY, PN_VKB_READ_VERTEX, PnVkbDiagHost, PnVkbEffect,
+    PN_VKB_OP_CAPTURE, PN_VKB_OP_PASS, PN_VKB_OP_UPDATE, PN_VKB_OP_WRITEBACK, PN_VKB_READ_COPY,
+    PN_VKB_READ_INDIRECT, PN_VKB_READ_STORAGE, PN_VKB_READ_STORAGE_RW, PN_VKB_READ_TEXEL,
+    PN_VKB_READ_TEXEL_RW, PN_VKB_READ_UNIFORM, PN_VKB_READ_UNIFORM_COPY, PN_VKB_READ_VERTEX,
+    PnVkbDiagHost, PnVkbEffect,
 };
 use crate::vertex::PnVkbSpan;
 use rt_memory::tail::{Held, RangeMap, Writes};
@@ -100,6 +101,8 @@ pub struct PnVkbGuest {
     pub report: unsafe extern "C" fn(addr: u64, ticks: u64),
     /// The GPU time of the report with a query and its slot's use ([`PnVkbEffect::v`], [`PnVkbEffect::q0`]); 0 = none yet.
     pub ticks: unsafe extern "C" fn(query: u32, usage: u32) -> u64,
+    /// Does an effect of the samples' counter (kinds 5, 6 and 8), whose queries the GPU is done with. Once, and in order.
+    pub count: unsafe extern "C" fn(e: *const PnVkbEffect, ticks: u64),
 }
 
 /// Where the submission was cut.
@@ -107,6 +110,8 @@ struct Cut {
     /// The value its first part signals, and the reports before it.
     value: u64,
     reports: usize,
+    /// The effects of the samples' counter before it.
+    counted: usize,
     /// The first pass after it.
     first: usize,
     /// What spoiled the tail since, and the first pass that did.
@@ -131,6 +136,10 @@ struct Recorder {
     op: u32,
     /// What spoils the submission, noted anywhere in it.
     anywhere: u32,
+    /// [`WRITTEN_BACK`] as last seen, and the pass at hand then: the last that drew into such a texture.
+    written_back: (u64, usize),
+    /// The effects of the samples' counter so far.
+    counted: usize,
     cut: Option<Cut>,
     /// The draw at hand begins the tail: the part before it is about to end.
     cutting: bool,
@@ -396,6 +405,8 @@ struct Pending {
     /// The types of its timestamp reports, and how many come before the cut.
     reports: Vec<u32>,
     before_cut: usize,
+    /// The effects of the samples' counter before the cut.
+    counted: usize,
     release: Release,
     stores: Vec<Store>,
     released: Option<Instant>,
@@ -487,6 +498,23 @@ static POOLED: AtomicI32 = AtomicI32::new(0);
 static CHANGED: AtomicI32 = AtomicI32::new(0);
 /// The latest time the game has read from a report, in ns: also of submissions nothing else is known of here.
 static REPORTED: AtomicU64 = AtomicU64::new(0);
+/// How often the GPU wrote a texture whose content goes back into the game's memory.
+#[cfg(not(test))]
+static WRITTEN_BACK: AtomicU64 = AtomicU64::new(0);
+#[cfg(test)]
+thread_local! {
+    static WRITTEN_BACK: AtomicU64 = const { AtomicU64::new(0) };
+}
+
+#[cfg(not(test))]
+fn written_back(add: u64) -> u64 {
+    WRITTEN_BACK.fetch_add(add, Relaxed) + add
+}
+/// (the tests run beside each other)
+#[cfg(test)]
+fn written_back(add: u64) -> u64 {
+    WRITTEN_BACK.with(|n| n.fetch_add(add, Relaxed) + add)
+}
 static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
 
 fn shared<T>(f: impl FnOnce(&mut Shared) -> T) -> T {
@@ -569,6 +597,8 @@ impl Recorder {
         (self.check, self.poison) = (switch == 2, switch == 3);
         self.pool_seen = false;
         self.op = PN_VKB_OP_PASS;
+        self.written_back = (written_back(0), 0);
+        self.counted = 0;
         self.cut = None;
         self.pools = false;
         self.unbounded = h.cfg().is_none_or(|c| c.draw.sb_unbounded);
@@ -628,6 +658,19 @@ impl Recorder {
         self.clear_of_held(h, addr, len);
         if self.op != PN_VKB_OP_UPDATE {
             self.writes.add(addr, len);
+        }
+        if self.op == PN_VKB_OP_WRITEBACK {
+            // It is done for all of them at once, at the cut and at the submission's end. What the tail needs is that the
+            // last pass that draws into one comes before it.
+            let pass = self.written_back.1;
+            self.steps.block_at(pass, rules::WRITE);
+            if let Some(cut) = &mut self.cut {
+                if cut.why == 0 {
+                    cut.at = pass;
+                }
+                cut.why |= rules::WRITE;
+            }
+            return;
         }
         if self.op == PN_VKB_OP_CAPTURE {
             self.spoil(rules::CAPTURE);
@@ -796,6 +839,11 @@ impl Recorder {
         if kind == Some(PN_VKB_OP_PASS) {
             self.steps.pass();
         }
+        // (a pass's targets count as written before it begins)
+        let written = written_back(0);
+        if self.written_back.0 != written {
+            self.written_back = (written, self.steps.passes());
+        }
     }
 
     fn mark(&mut self, h: &PnVkbDiagHost, barriers: u32) {
@@ -818,10 +866,20 @@ impl Recorder {
         match e.kind {
             1 => self.spoil(rules::EVENT),
             2 if e.is_timestamp() && e.v != 0 => self.reports.push(e.r#type),
-            2 => self.spoil(rules::REPORT),
-            5 if e.addr != 0 => self.spoil(rules::REPORT),
+            2 if e.is_timestamp() => self.spoil(rules::REPORT),
+            // its samples are counted once the GPU has drawn them: at the cut for what comes before it
+            5 if e.addr != 0 => {
+                self.steps.block(rules::REPORT);
+                if let Some(cut) = &mut self.cut {
+                    if cut.why == 0 {
+                        cut.at = self.steps.passes();
+                    }
+                    cut.why |= rules::REPORT;
+                }
+            }
             _ => {}
         }
+        self.counted += usize::from(is_counter(e));
     }
 
     /// The timed frame is done, with these `times` in ticks of `tick_ns`.
@@ -892,6 +950,7 @@ impl Recorder {
         self.cut = Some(Cut {
             value,
             reports: self.reports.len(),
+            counted: self.counted,
             first: self.steps.passes() + 1,
             why: 0,
             at: 0,
@@ -1086,6 +1145,7 @@ impl Recorder {
             place: self.place,
             reports: self.reports.clone(),
             before_cut: self.cut.as_ref().map_or(0, |c| c.reports),
+            counted: self.cut.as_ref().map_or(0, |c| c.counted),
             release: Release::new(why == 0),
             stores,
             released: None,
@@ -1590,6 +1650,17 @@ fn release(
             // SAFETY: a report of the game's.
             unsafe { (g.report)(e.addr, pn_sched_gpu_ticks_from_ns(*ns)) }
         }
+        let ticks = pn_sched_gpu_ticks_from_ns(now);
+        for e in effects.iter().filter(|e| is_counter(e)).take(p.counted) {
+            // SAFETY: an effect of the counter's, whose queries are in front of the cut.
+            unsafe { (g.count)(e, ticks) }
+        }
+        // what the replay does not count reports the same number wherever the GPU is
+        for e in effects.iter().filter(|e| e.kind == 2 && !e.is_timestamp()) {
+            let record = e.uncounted(ticks);
+            // SAFETY: a report of the game's.
+            unsafe { (g.store)(e.addr, record.as_ptr().cast(), size_of_val(&record)) }
+        }
         // from here on only the game writes there: later submissions store theirs after this one's end
         for w in &mut p.watched {
             w.hash = hash(w.addr, w.len);
@@ -1603,6 +1674,11 @@ fn release(
         s.stats.next += next;
     });
     if left == 0 { Ok(lines) } else { Err(left) }
+}
+
+/// An effect of the samples' counter (`exec::queries`).
+fn is_counter(e: &PnVkbEffect) -> bool {
+    matches!(e.kind, 5 | 6 | 8)
 }
 
 /// The submission with these `effects` has ended; `ticks` are the times of its reports that have one. What was
@@ -1641,8 +1717,11 @@ fn end(
             s.stats.kept[rules::SPAN.trailing_zeros() as usize] += u64::from(p.late);
             held = std::mem::take(&mut p.stores);
         }
+        let mut counted = p.counted;
         for e in effects.iter_mut() {
-            if e.kind == PN_VKB_EFFECT_TAIL || at_end == AtEnd::Nothing && matches!(e.kind, 1 | 2) {
+            let at_cut = matches!(e.kind, 1 | 2) || is_counter(e) && counted > 0;
+            counted = counted.saturating_sub(is_counter(e).into());
+            if e.kind == PN_VKB_EFFECT_TAIL || at_end == AtEnd::Nothing && at_cut {
                 e.kind = PN_VKB_EFFECT_DONE;
             }
         }
@@ -2012,6 +2091,11 @@ pub unsafe extern "C" fn pn_vkb_tail_end(
     }
 }
 
+/// The GPU will write a texture whose content goes back into the game's memory (`vka_tex_writeback`).
+pub(crate) fn writes_back() {
+    written_back(1);
+}
+
 /// A shader of what is recorded reads the texture pool's descriptors (set 1).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_tail_pools() {
@@ -2041,8 +2125,7 @@ mod tests {
     use super::*;
     use crate::diag::testhost::World;
     use crate::diag::{
-        PN_VKB_OP_WRITEBACK, PN_VKB_READ_INDEX, PN_VKB_READ_UNIFORM_COPY, PN_VKB_READ_VERTEX,
-        PN_VKB_TIMESTAMP,
+        PN_VKB_READ_INDEX, PN_VKB_READ_UNIFORM_COPY, PN_VKB_READ_VERTEX, PN_VKB_TIMESTAMP,
     };
     use std::cell::RefCell;
 
@@ -2180,6 +2263,8 @@ mod tests {
                 r.bind(h, PN_VKB_READ_STORAGE_RW, 0, 4, 0, 4);
             }),
             (rules::WRITE, |_, h, r| {
+                writes_back();
+                r.op(Some(PN_VKB_OP_PASS));
                 r.op(Some(PN_VKB_OP_WRITEBACK));
                 r.write(h, 0x8000, 64);
             }),
@@ -2222,7 +2307,7 @@ mod tests {
         }
         let effects = [
             (rules::EVENT, effect(1, 0, 1, 64)),
-            (rules::REPORT, effect(2, 1, 0, 64)),
+            (0, effect(2, 1, 0, 64)),
             (rules::REPORT, effect(2, PN_VKB_TIMESTAMP, 0, 64)),
             (rules::REPORT, effect(5, 1, 0, 64)),
             (0, effect(5, 1, 0, 0)),
@@ -2238,6 +2323,58 @@ mod tests {
         let (_w, h, mut r) = cut_frame();
         r.read(&h, PN_VKB_READ_UNIFORM_COPY, 0, 16);
         assert!(r.live(), "the CPU has read it already");
+    }
+
+    #[test]
+    fn a_tail_begins_after_the_last_pass_whose_target_goes_back() {
+        // the last pass that draws into such a texture, and the pass the tail then begins with
+        for (drawn, first) in [(2, 3), (3, 4)] {
+            let (w, h, mut r) = world();
+            for n in 1..6 {
+                w.frame(n);
+                r.begin(&h);
+                let mut back = false;
+                for pass in 1..=4 {
+                    if r.due(n) {
+                        r.op(Some(PN_VKB_OP_WRITEBACK));
+                        if std::mem::take(&mut back) {
+                            r.write(&h, 0x9000, 64);
+                        }
+                        r.cut(n);
+                    }
+                    if pass == drawn {
+                        writes_back();
+                        back = true;
+                    }
+                    r.op(Some(PN_VKB_OP_PASS));
+                    uniform(
+                        &mut r,
+                        &h,
+                        0x1000 * pass,
+                        if pass == 1 { 1 << 20 } else { 256 },
+                    );
+                }
+                r.op(Some(PN_VKB_OP_WRITEBACK));
+                if back {
+                    r.write(&h, 0x9000, 64);
+                }
+                assert_eq!(r.steps.tail(None).map(|t| t.0), Some(first));
+                assert_eq!(r.live(), n > 3, "frame {n}");
+                assert_eq!(commit(&mut r, &h, n), n > 3);
+            }
+        }
+    }
+
+    #[test]
+    fn a_tail_that_draws_into_a_texture_that_goes_back_waits_for_its_end() {
+        let (_w, h, mut r) = cut_frame();
+        writes_back();
+        r.op(Some(PN_VKB_OP_PASS));
+        r.op(Some(PN_VKB_OP_PASS));
+        r.op(Some(PN_VKB_OP_WRITEBACK));
+        r.write(&h, 0x9000, 64);
+        assert_eq!(why(&r), rules::WRITE);
+        assert_eq!(r.cut.as_ref().map(|c| c.at), Some(5), "the pass that did");
     }
 
     #[test]
@@ -2454,11 +2591,18 @@ mod tests {
         u64::from(query) * 1000
     }
 
+    unsafe extern "C" fn count_samples(e: *const PnVkbEffect, ticks: u64) {
+        // SAFETY: the effect given.
+        let e = unsafe { &*e };
+        WRITTEN.with(|w| w.borrow_mut().push((e.addr, vec![u64::from(e.v), ticks])));
+    }
+
     const GUEST: PnVkbGuest = PnVkbGuest {
         store,
         event,
         report,
         ticks,
+        count: count_samples,
     };
 
     fn no_hash(_: u64, _: u64) -> Option<u64> {
@@ -2477,6 +2621,7 @@ mod tests {
             place: 0,
             reports: vec![PN_VKB_TIMESTAMP; 3],
             before_cut: 1,
+            counted: 2,
             release: Release::new(held),
             stores: if held {
                 vec![Store {
@@ -2513,6 +2658,62 @@ mod tests {
     }
 
     const DONE: i32 = PN_VKB_EFFECT_DONE;
+
+    #[test]
+    fn samples_are_counted_at_the_cut_for_what_is_before_it() {
+        let shared = RefCell::new(Shared::default());
+        let with = |f: &mut dyn FnMut(&mut Shared)| f(&mut shared.borrow_mut());
+        let (mut pending, _) = submission(8, true);
+        (pending.reports, pending.before_cut) = (Vec::new(), 0);
+        pending.stores.clear();
+        shared.borrow_mut().pending.push(pending);
+        let effect = |kind, v, addr| PnVkbEffect {
+            kind,
+            v,
+            addr,
+            ..PnVkbEffect::default()
+        };
+        let mut effects = [
+            effect(6, 1, 0),
+            effect(5, 2, 0x300),
+            PnVkbEffect {
+                r#type: 1,
+                ..effect(2, 0, 0x310)
+            },
+            effect(5, 3, 0),
+            effect(PN_VKB_EFFECT_TAIL, 0, 8),
+        ];
+        let (now, last) = (625_000, AtomicU64::new(0));
+        let ticks = pn_sched_gpu_ticks_from_ns(now);
+        // (what is stored shows as the sum of its bytes)
+        let bytes: u64 = ticks.to_ne_bytes().map(u64::from).iter().sum();
+        assert_eq!(
+            release(with, &GUEST, (&no_hash, &nobody), &effects, now, 1.0, &last),
+            Ok(Vec::new())
+        );
+        assert_eq!(
+            written(),
+            [
+                (0, vec![1, ticks]),
+                (0x300, vec![2, ticks]),
+                (0x310, vec![1 + bytes])
+            ]
+        );
+        end(with, &GUEST, &no_hash, &mut effects, &[], 1.0);
+        assert_eq!(kinds(&effects), [DONE, DONE, DONE, 5, DONE]);
+
+        // before the cut a report spoils nothing, and the tail cannot begin before it
+        let (w, h, mut r) = world();
+        w.frame(1);
+        r.begin(&h);
+        for pass in 0..3 {
+            r.op(Some(PN_VKB_OP_PASS));
+            if pass == 1 {
+                r.effect(&effect(5, 0, 0x300));
+            }
+        }
+        assert_eq!((r.anywhere, r.steps.tail(None).map(|t| t.0)), (0, Some(3)));
+    }
 
     #[test]
     fn a_release_stores_updates_events_and_guessed_reports_once() {

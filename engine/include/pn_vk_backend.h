@@ -3792,6 +3792,10 @@ typedef struct PnVkbGuest {
      * The GPU time of the report with a query and its slot's use ([`PnVkbEffect::v`], [`PnVkbEffect::q0`]); 0 = none yet.
      */
     uint64_t (*ticks)(uint32_t query, uint32_t usage);
+    /**
+     * Does an effect of the samples' counter (kinds 5, 6 and 8), whose queries the GPU is done with. Once, and in order.
+     */
+    void (*count)(const struct PnVkbEffect *e, uint64_t ticks);
 } PnVkbGuest;
 
 /**

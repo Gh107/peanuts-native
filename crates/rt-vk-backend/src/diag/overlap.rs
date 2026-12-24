@@ -104,7 +104,16 @@ pub struct PnVkbEffect {
     pub q1: u64,
 }
 
+/// `NVN_COUNTER_TYPE_SAMPLES_PASSED`.
+const SAMPLES_PASSED: u32 = 1;
+
 impl PnVkbEffect {
+    /// What a report of a counter that the replay does not count writes, at `ticks`: 0, and for samples passed 1, so that what
+    /// a game culls by them stays visible.
+    pub(crate) fn uncounted(&self, ticks: u64) -> [u64; 2] {
+        [u64::from(self.r#type == SAMPLES_PASSED), ticks]
+    }
+
     pub(crate) fn is_timestamp(&self) -> bool {
         matches!(self.r#type, PN_VKB_TIMESTAMP | PN_VKB_TIMESTAMP_TOP)
     }

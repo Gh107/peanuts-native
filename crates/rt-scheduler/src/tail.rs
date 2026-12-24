@@ -179,7 +179,12 @@ impl Steps {
     }
 
     pub fn block(&mut self, why: u32) {
-        if let Some(b) = self.blocked.get_mut(self.passes) {
+        self.block_at(self.passes, why);
+    }
+
+    /// The same for an earlier pass, which is known only now to need it.
+    pub fn block_at(&mut self, pass: usize, why: u32) {
+        if let Some(b) = self.blocked.get_mut(pass) {
             *b |= why;
         }
     }

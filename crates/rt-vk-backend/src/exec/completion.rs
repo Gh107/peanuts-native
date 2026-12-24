@@ -21,8 +21,6 @@ use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// `NVN_COUNTER_TYPE_SAMPLES_PASSED`.
-const SAMPLES_PASSED: u32 = 1;
 /// The effect that lets the shadow pool copy back.
 const SHADOW: i32 = 7;
 
@@ -121,10 +119,8 @@ impl Run<'_> {
             4 => self.x.completion.written.store(e.addr, Relaxed),
             SHADOW => (h.shadow_done)(e.addr),
             _ if self.x.counter.done(h, self.d, e, self.ticks) => {}
-            // Samples passed that were not counted report 1, so that what a game culls by them stays visible
-            _ if e.r#type == SAMPLES_PASSED => h.store(e.addr, &[1, self.ticks]),
             _ if e.is_timestamp() => h.store_report(e.addr, self.ticks),
-            _ => h.store(e.addr, &[0, self.ticks]),
+            _ => h.store(e.addr, &e.uncounted(self.ticks)),
         }
     }
 
@@ -156,11 +152,18 @@ fn guest(h: &PnVkbExecHost) -> PnVkbGuest {
             h.store_report(addr, ticks);
         }
     }
+    unsafe extern "C" fn count(e: *const PnVkbEffect, ticks: u64) {
+        if let Some(h) = super::host() {
+            // SAFETY: an effect the caller has.
+            EXEC.counter.done(h, super::device(), unsafe { &*e }, ticks);
+        }
+    }
     PnVkbGuest {
         store: h.store,
         event: h.event,
         report,
         ticks: times::report_ticks,
+        count,
     }
 }
 

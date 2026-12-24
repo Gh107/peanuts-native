@@ -215,6 +215,7 @@ impl Tex {
             }
             // SAFETY: as above.
             unsafe { (*c).write_back_due(im) };
+            crate::tail::writes_back();
         } else if (0..LEVELS as c_int).contains(&level)
             && self.live().is_none_or(|l| l.tiled_wb.load(Relaxed) != 0)
             // SAFETY: as above.
@@ -223,6 +224,7 @@ impl Tex {
             // SAFETY: as above.
             unsafe {
                 (*c).write_back_due(im);
+                crate::tail::writes_back();
                 if (*im).wb_pending != 0 {
                     (*im).tiled_wb_levels |= 1 << level;
                 }

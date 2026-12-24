@@ -518,6 +518,13 @@ static inline void chunk_check(void) {
     }
     if (g_cb && (g_diag & PN_VKB_DIAG_TAIL) && !vka_rp_open_for(&S.rt, S.has_rt) && pn_vkb_tail_due()) {   // this draw begins the pass the frame's tail begins with
         if (vka_rp_is_open()) vka_rp_end_why(PN_RG_END_SPLIT_BETWEEN);
+        if (vka_tex_writeback_due()) {   // in front of the cut, or the game would wait for the tail to have them
+            vka_disp_settle(g_cb);
+            vka_gbar_settle(g_cb);
+            pn_vkb_overlap_op(PN_VKB_OP_WRITEBACK);
+            vka_tex_writeback(g_cb);
+            if (!g_cb) return;
+        }
         g_cut_due = 1;
         chunk();
         if (g_cut_due) { pn_vkb_tail_uncut(); g_cut_due = 0; }   // (no part left, or no command buffer for one)
