@@ -5,7 +5,7 @@
 //! pass that opens, to follow which textures share an image (a cube probe's faces and the lighting that samples it). The
 //! first `DM_VK_LOG_LINES` (default 400) lines from frame `DM_VK_LOG_FROM` (default 0).
 //!
-//! `DM_VK_TEX_STATS_TABLE` (`vka_nanscan.c` has the format): the bindless textures a draw reads through a record table of
+//! `DM_VK_TEX_STATS_TABLE` (`nanscan.rs` has the format): the bindless textures a draw reads through a record table of
 //! handles in a storage buffer, added to the textures the scan already has.
 
 use super::cfmt::{Hex, Ptr, cut, strtol, words};

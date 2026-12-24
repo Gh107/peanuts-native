@@ -16,6 +16,7 @@ pub(crate) mod cfmt;
 mod conformance;
 mod dispatch;
 mod draws;
+mod nanscan;
 mod overlap;
 mod peek;
 #[cfg(test)]
@@ -31,6 +32,7 @@ mod work;
 pub use conformance::*;
 pub use dispatch::*;
 pub use draws::*;
+pub use nanscan::*;
 pub use overlap::*;
 pub use replay::*;
 pub use tail::*;

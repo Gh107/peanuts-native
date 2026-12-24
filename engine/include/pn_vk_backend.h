@@ -140,6 +140,16 @@ extern uint32_t g_diag;
 #define PN_VKB_STAGES 8
 
 /**
+ * The submissions whose results the result memory holds.
+ */
+#define PN_VKB_NAN_BATCHES 16
+
+/**
+ * The scans of one submission.
+ */
+#define PN_VKB_NAN_SCANS 1024
+
+/**
  * Classes of [`pn_vkb_overlap_read`], in the order of [`CLASSES`]: a uniform buffer.
  */
 #define PN_VKB_READ_UNIFORM 0
@@ -1041,6 +1051,52 @@ typedef struct PnVkbDrawState {
     struct PnVkbAttr attr[16];
     struct PnVkbStream streams[16];
 } PnVkbDrawState;
+
+/**
+ * One scan to record: a level of a 3D texture, or one layer of a level.
+ */
+typedef struct PnVkbNanScan {
+    vka_img *image;
+    uint32_t level;
+    uint32_t layer;
+    /**
+     * The level's size; `depth` is 0 for a layer.
+     */
+    uint32_t width;
+    uint32_t height;
+    uint32_t depth;
+    /**
+     * The float bits of `big=`, 0 = off.
+     */
+    uint32_t big;
+    /**
+     * Where its [`PnVkbNanResult`] goes, counted from the start of the result memory.
+     */
+    uint32_t slot;
+} PnVkbNanScan;
+
+/**
+ * Records one scan into the command buffer `cmd`; 0 = the image has no such view.
+ */
+typedef int (*PnVkbNanRecord)(void *cmd, const struct PnVkbNanScan *scan);
+
+/**
+ * What the shader writes for one scan.
+ */
+typedef struct PnVkbNanResult {
+    uint32_t nan;
+    uint32_t inf;
+    /**
+     * The first such texel: x, and y in the upper half.
+     */
+    uint32_t first;
+    uint32_t pad;
+    /**
+     * Per channel: the texels with an absolute value above 1/1024, and the largest absolute value.
+     */
+    uint32_t above[4];
+    float largest[4];
+} PnVkbNanResult;
 
 /**
  * What the CPU does for a submission once the GPU has done it (`pop` in `vka_exec.c`, which lists the kinds).
@@ -4068,6 +4124,159 @@ void pn_vkb_diag_rt_draw(const struct PnVkbDrawState *s);
 void pn_vkb_diag_zlog_draw(const struct PnVkbDrawState *s,
                            uint64_t pass,
                            bool flip);
+
+/**
+ * Reads the startup switches and returns `DM_VK_NANSCAN` as it is in effect: 0 = off, 1 = every pass is scanned, 2 = long
+ * passes are split too. The caller keeps the answer.
+ *
+ * # Safety
+ *
+ * `h` is null or points to the callbacks; here and below the configuration, the live switches, the frame and the log.
+ */
+int pn_vkb_nan_read(const struct PnVkbDiagHost *h,
+                    bool push_descriptors);
+
+/**
+ * A draw of the open pass, told before it is recorded: one that is skipped later still has its number.
+ */
+void pn_vkb_nan_draw(uint64_t vertex,
+                     uint64_t fragment);
+
+/**
+ * `DM_VK_NANSCAN=2`, after a draw: true = end the Vulkan pass now for a scan; the game's pass goes on.
+ *
+ * # Safety
+ *
+ * `h` as [`pn_vkb_nan_read`]; `images` holds `n` images, null where there is none.
+ */
+bool pn_vkb_nan_split(const struct PnVkbDiagHost *h,
+                      vka_img *const *images,
+                      int n);
+
+/**
+ * `DM_VK_NANSCAN_FS`: true = this draw's inputs are to be scanned ([`pn_vkb_nan_inputs`]).
+ *
+ * # Safety
+ *
+ * `h` as [`pn_vkb_nan_read`].
+ */
+bool pn_vkb_nan_probe(const struct PnVkbDiagHost *h, uint64_t fragment);
+
+/**
+ * Whether scans are made in this frame already (`from=`).
+ *
+ * # Safety
+ *
+ * `h` as [`pn_vkb_nan_read`].
+ */
+bool pn_vkb_nan_started(const struct PnVkbDiagHost *h);
+
+/**
+ * A Vulkan pass has ended: scans its colour attachments, `levels` and `layers` being what was drawn into. True = scans
+ * are recorded.
+ *
+ * # Safety
+ *
+ * `h` as [`pn_vkb_nan_read`]; the arrays hold `n` entries, `images` null where there is none; `record` takes `cmd`.
+ */
+bool pn_vkb_nan_pass(const struct PnVkbDiagHost *h,
+                     vka_img *const *images,
+                     const uint32_t *levels,
+                     const uint32_t *layers,
+                     int n,
+                     PnVkbNanRecord record,
+                     void *cmd);
+
+/**
+ * A dispatch has run: scans level 0 of its storage images, logged as a pass whose only shader is `compute`.
+ *
+ * # Safety
+ *
+ * As [`pn_vkb_nan_pass`].
+ */
+bool pn_vkb_nan_dispatch(const struct PnVkbDiagHost *h,
+                         uint64_t compute,
+                         vka_img *const *images,
+                         int n,
+                         PnVkbNanRecord record,
+                         void *cmd);
+
+/**
+ * Scans a draw's inputs before it: for `DM_VK_TEX_STATS` (`stats` = the draw's fragment shader) level 0, for
+ * `DM_VK_NANSCAN_FS` (`stats` = 0) every level.
+ *
+ * # Safety
+ *
+ * As [`pn_vkb_nan_pass`].
+ */
+bool pn_vkb_nan_inputs(const struct PnVkbDiagHost *h,
+                       vka_img *const *images,
+                       const int *bindings,
+                       const int *ids,
+                       int n,
+                       uint64_t stats,
+                       PnVkbNanRecord record,
+                       void *cmd);
+
+/**
+ * The submission is committed. Returns the batch [`pn_vkb_nan_report`] takes once it is done, -1 = no scans in it.
+ */
+int pn_vkb_nan_commit(void);
+
+/**
+ * The submission of a batch is done: logs what its scans found. `results` is the result memory.
+ *
+ * # Safety
+ *
+ * `h` as [`pn_vkb_nan_read`]; `results` is null or points to [`PN_VKB_NAN_BATCHES`] times [`PN_VKB_NAN_SCANS`] results.
+ */
+void pn_vkb_nan_report(const struct PnVkbDiagHost *h,
+                       int batch,
+                       const struct PnVkbNanResult *results);
+
+/**
+ * `DM_VK_TEX_STATS`: true = it names a shader. Asked for every draw, so the list is read only after a live change.
+ *
+ * # Safety
+ *
+ * `h` as [`pn_vkb_nan_read`].
+ */
+bool pn_vkb_texstats_on(const struct PnVkbDiagHost *h);
+
+/**
+ * `DM_VK_TEX_STATS`: true = this draw's inputs are to be scanned ([`pn_vkb_nan_inputs`]).
+ *
+ * # Safety
+ *
+ * `h` as [`pn_vkb_nan_read`].
+ */
+bool pn_vkb_texstats_probe(const struct PnVkbDiagHost *h, uint64_t fragment);
+
+/**
+ * `DM_VK_TEX_STATS`: takes one of its lines; false = none is left.
+ *
+ * # Safety
+ *
+ * `h` as [`pn_vkb_nan_read`].
+ */
+bool pn_vkb_texstats_room(const struct PnVkbDiagHost *h);
+
+/**
+ * `DM_VK_TEX_STATS`: true = the texture is not scanned yet in this frame; noted now, at most 256 a frame.
+ *
+ * # Safety
+ *
+ * `h` as [`pn_vkb_nan_read`].
+ */
+bool pn_vkb_texstats_new(const struct PnVkbDiagHost *h,
+                         int id);
+
+/**
+ * `DM_VK_TEX_STATS`: true = this input is not described yet for this list of shaders; noted now, at most 512.
+ */
+bool pn_vkb_texstats_desc_new(uint64_t fragment,
+                              int binding,
+                              int id);
 
 /**
  * The GPU will read `len` bytes at `addr` in place (`PN_VKB_READ_*`).
