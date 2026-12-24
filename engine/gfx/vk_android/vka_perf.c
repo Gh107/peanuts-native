@@ -246,13 +246,13 @@ static void pace_cpu(char *b, size_t n) {   // "now/cap" MHz of each cpufreq pol
 static void pace_gpu(char *b, size_t n) {
     pn_hal_pace_gpu(b, n);
 }
-// The second pace line: where the recording's time goes. Its parts a frame: the draws (the timed sample's mean per draw, vka_draw.c, times the draws), the texture work at each
+// The second pace line: where the recording's time goes. Its parts a frame: the draws (all of them, timed one by one in vka_draw.c; their phases come from a sample), the texture work at each
 // submission's start (vka_tex_prepare), the rest of the start, the commit; the remainder is the walk of the other records (passes, clears, copies, barriers, state). The
 // start is split (vka_exec_begin_parts) into the wait for a command buffer slot's fence (the GPU's work, not the replay thread's), the segment joins with their queue-idle
 // wait (vka_mem_join_stats) and the rest: a replay that waits for the GPU there would otherwise read as CPU work at the start. Then
 // the replay thread's and the encoder's scheduling: time on a core, time runnable but waiting for one (another thread had it), and their switches (voluntary: blocked
 // on a lock, a futex or a fence; involuntary: preempted); then the encoder's time by kind of call and the draw path by phase
-void vka_draw_pace(char *b, size_t n, double *draw_us); void vka_enc_pace(char *b, size_t n, double frames); void vka_exec_phases(uint64_t *begin, uint64_t *prep, uint64_t *commit); void vka_exec_commit_parts(uint64_t *enc, uint64_t *up, uint64_t *sub); void vka_exec_begin_parts(uint64_t *slot, uint64_t *join); void vka_mem_join_stats(uint64_t *idle_ns); void vka_submit_stats(uint64_t *lock_ns, uint64_t *call_ns, uint64_t *n); void vka_qhold_stats(uint64_t *v);
+void vka_draw_pace(char *b, size_t n, double *all_ms); void vka_enc_pace(char *b, size_t n, double frames); void vka_exec_phases(uint64_t *begin, uint64_t *prep, uint64_t *commit); void vka_exec_commit_parts(uint64_t *enc, uint64_t *up, uint64_t *sub); void vka_exec_begin_parts(uint64_t *slot, uint64_t *join); void vka_mem_join_stats(uint64_t *idle_ns); void vka_submit_stats(uint64_t *lock_ns, uint64_t *call_ns, uint64_t *n); void vka_qhold_stats(uint64_t *v);
 int vka_rec_tid(void); int vka_enc_tid(void);
 static int pace_thr(int tid, PnPaceThr *o) {
     if (tid <= 0) return 0;
@@ -263,7 +263,7 @@ static int pace_thr(int tid, PnPaceThr *o) {
     if (ok && (f = fopen(p, "re"))) { size_t k = fread(b, 1, sizeof b - 1, f); b[k] = 0; fclose(f); if (!pn_sched_pace_status(b, o)) o->vol = o->invol = 0; }
     return ok;
 }
-static void pace_cost(uint64_t f, double nf, uint64_t draws, double rec_ms) {
+static void pace_cost(uint64_t f, double nf, double rec_ms) {
     static int rtid, etid; static PnPaceThr r0, e0; static uint64_t b0, p0, c0, ce0, cu0, cs0, ql0, qc0, qn0, qh0[4], sl0, jn0, ji0;
     uint64_t bg, pr, cm, ce, cu, cs, ql, qc, qn, qh[4], sl, jn, ji; vka_qhold_stats(qh); vka_exec_phases(&bg, &pr, &cm); vka_exec_commit_parts(&ce, &cu, &cs); vka_submit_stats(&ql, &qc, &qn);
     vka_exec_begin_parts(&sl, &jn); vka_mem_join_stats(&ji);
@@ -271,8 +271,8 @@ static void pace_cost(uint64_t f, double nf, uint64_t draws, double rec_ms) {
     int rok = pace_thr(rt, &r1), eok = pace_thr(et, &e1);
     int rfirst = rt != rtid, efirst = et != etid;   // (a new thread: its counters from the next window)
     PnPaceThr rd = pn_sched_pace_thr_delta(&r0, &r1), ed = pn_sched_pace_thr_delta(&e0, &e1);
-    char dp[700], ep[400]; double dus = 0; vka_draw_pace(dp, sizeof dp, &dus); vka_enc_pace(ep, sizeof ep, nf);
-    double dms = nf ? dus * (double)draws / nf / 1e3 : 0, pms = nf ? (pr - p0) / 1e6 / nf : 0, bms = nf ? (bg - b0) / 1e6 / nf - pms : 0, cms = nf ? (cm - c0) / 1e6 / nf : 0;
+    char dp[700], ep[400]; double all_ms = 0; vka_draw_pace(dp, sizeof dp, &all_ms); vka_enc_pace(ep, sizeof ep, nf);
+    double dms = nf ? all_ms / nf : 0, pms = nf ? (pr - p0) / 1e6 / nf : 0, bms = nf ? (bg - b0) / 1e6 / nf - pms : 0, cms = nf ? (cm - c0) / 1e6 / nf : 0;
     double sms = nf ? (sl - sl0) / 1e6 / nf : 0, jms = nf ? (jn - jn0) / 1e6 / nf : 0, ims = nf ? (ji - ji0) / 1e6 / nf : 0;
     char rs[160], es[160];
     if (rok && !rfirst && nf) snprintf(rs, sizeof rs, "on a core %.1f ms, waited for a core %.1f ms, %.0f blocked / %.0f preempted switches", rd.run_ns / 1e6 / nf, rd.wait_ns / 1e6 / nf, rd.vol / nf, rd.invol / nf);
@@ -326,7 +326,7 @@ static void pace_tick(double period_s) {
     }
     { char eb[1024]; uint64_t ends = 0; vka_rp_end_stats(eb, sizeof eb, &ends);   // the window's pass ends by cause (render-graph spec "Pass end causes")
       VLOG("pass ends up to frame %llu (%.0f frames, %llu ends): %s", (unsigned long long)f, nf, (unsigned long long)ends, eb); }
-    pace_cost(f, nf, draws - P.draws0, nf ? (rec - P.rec0) / 1e6 / nf : 0.0);
+    pace_cost(f, nf, nf ? (rec - P.rec0) / 1e6 / nf : 0.0);
     pn_sched_pace_reset(&P, now, f, draws, rec, cpu);
 }
 // nvn_present.c's time-constraint request for its acquire / present thread (Apple's THREAD_TIME_CONSTRAINT_POLICY): that thread joins the session, at display priority
