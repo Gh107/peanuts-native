@@ -643,13 +643,13 @@ static int present_one(const pq_item *it) {
 #else
     double gw_ms = (double)vka_hal_defaults()->present_gate_wait_ms;
 #endif
-    uint64_t gw_ns = (uint64_t)(gw_ms * 1e6), gw_t0 = now_ns(); int gw_had = 0, gw_left = 0;
+    uint64_t gw_ns = (uint64_t)(gw_ms * 1e6), gw_t0 = now_ns(), gw_past = 0; int gw_had = 0, gw_left = 0;
     for (;;) {
         pthread_mutex_lock(&V.qmu);
         gw_left = vka_hung() ? 0 : vka_gate_pending();
-        if (!gw_left || !gw_ns || now_ns() - gw_t0 >= gw_ns) break;
+        if (!gw_left || !gw_ns || (gw_past = now_ns() - gw_t0) >= gw_ns) break;
         pthread_mutex_unlock(&V.qmu);   // (the replay's gated submission and its opening need no lock of ours, but its other submissions take this one)
-        gw_had = 1; vka_gate_drain(gw_ns - (now_ns() - gw_t0));
+        gw_had = 1; vka_gate_drain(gw_ns - gw_past);   // (the look at the clock from above: a second one can be past the end, and the wait would then last until the gate opens)
     }
     char gw_line[256];   // (noted under the queue lock)
     if (pn_sched_gate_wait_note(gw_had ? now_ns() - gw_t0 : 0, gw_had, gw_left > 0, gw_ns != 0, gw_line, sizeof gw_line)) VLOG("%s", gw_line);
