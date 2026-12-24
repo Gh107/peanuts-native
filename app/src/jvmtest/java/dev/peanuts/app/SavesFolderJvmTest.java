@@ -128,6 +128,22 @@ public final class SavesFolderJvmTest {
         SavesFolder.copyPart(src, dst);
         check(read(new File(dst, "save/slot1.bin")).equals("slot 1"), "never a copy over a save: two different saves are asked about (DefaultSaves.ask)");
 
+        // Copy and use (Folders): the whole save, and a try after one that stopped
+        File picked = new File(t(root), "picked");
+        if (!picked.mkdirs()) throw new IOException("cannot create " + picked);
+        write(new File(t(root), ".picked" + SavesFolder.STAGING + "/save/slot1.bin"), "half", when);
+        SavesFolder.copyPart(SaveStore.device(src), SaveStore.device(picked));   // the first try got this far
+        check(picked.isDirectory() && picked.list().length == 0, "a copy that stopped leaves the picked folder empty: the next try asks and copies again");
+        SavesFolder.copySave(src, picked);
+        check(SaveStore.scan(src).diff(SaveStore.scan(picked)) == null && SaveStore.scan(SaveStore.device(src)).diff(SaveStore.scan(SaveStore.device(picked))) == null
+                && SaveStore.scan(user).diff(SaveStore.scan(new File(picked.getPath() + SaveStore.USER_SUFFIX + UID))) == null, "the main save, the device save and the other user's");
+        SavesFolder.copySave(src, picked);   // all there already: nothing to do
+        File taken = new File(t(root), "taken");
+        write(new File(SaveStore.device(taken), "ghost.bin"), "another game's", when);
+        String no = null;
+        try { SavesFolder.copySave(src, taken); } catch (IOException e) { no = e.getMessage(); }
+        check(no != null && no.contains("holds another save") && !SaveStore.hasFiles(taken), "another save's part in the new place: nothing is copied");
+
         File empty = SavesFolder.folderIn(root, "0100000000020000");
         if (!new File(empty, "sub").mkdirs()) throw new IOException("cannot create " + empty);
         File src2 = new File(saves, "0100000000020000");
@@ -135,6 +151,9 @@ public final class SavesFolderJvmTest {
         SavesFolder.copyPart(src2, empty);
         check(read(new File(empty, "a.bin")).equals("a") && !new File(empty, "sub").exists(), "empty folders in the way are taken, a save is not");
     }
+
+    /** A folder of its own beside the test's saves folder */
+    private static File t(File root) { return new File(root.getParentFile(), "copy-and-use"); }
 
     /** A saves folder must not overlap a games/builds/add-ons folder or hold game dumps */
     private static void overlaps(File t, File cleanRoot) throws IOException {
