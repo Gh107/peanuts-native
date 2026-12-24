@@ -46,7 +46,12 @@ def modules(root: Path) -> list[tuple[str, list[int]]]:
     for path in sorted((root / 'tests/fixtures/spvn').glob('*.spv')):
         data = path.read_bytes()
         out.append((path.stem, list(struct.unpack(f'<{len(data) // 4}I', data))))
-    return out + small()
+    out += small()
+    if 'LAYERS' in os.environ:   # (c_pipeline's generate.py --layers) every vertex shader selects the layer it draws into
+        data = (root / 'crates/rt-pso/tests/vertex_layer/layers.vert.spv').read_bytes()
+        layers = list(struct.unpack(f'<{len(data) // 4}I', data))
+        out = [(name, layers if Module(words).stage == 0 else words) for name, words in out]
+    return out
 
 
 def spirv(bound: int, *instructions: tuple[int, ...]) -> list[int]:

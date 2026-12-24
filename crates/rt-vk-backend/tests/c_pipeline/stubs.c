@@ -29,6 +29,7 @@ static vka_backend_class_t backend;
 vka_backend_class_t vka_hal_backend(void) { return backend; }
 static uint32_t avail_mb = 8192, total_mb = 16384;
 static int hanging;   // with HANGS (generate.py --hangs)
+static int layers = -1, missed_parts, layer_stages;   // with LAYERS (generate.py --layers): the way a vertex shader gets to its layer (DM_VK_VS_LAYER), the draws whose shader parts were not there, and the pipelines with a geometry shader for it
 static int unknown, nkept_parts, in_play, walks, skipped, again[2];   // with UNKNOWN (generate.py --unknown): the parts the shards of the run before hold, and how many of them are compiled again in the preparing step and after it
 static uint64_t kept_parts[8192];
 static int swings, hangs, skips_at;   // with `naps`: memory and heat go up and down with the time, the driver hangs in some compiles, the player presses Play anyway at the n-th one
@@ -215,10 +216,14 @@ static uint64_t of(const void *p, size_t n) {   // a check sum on its own
     return s;
 }
 static VkResult answer(uint64_t what, uint64_t *handle) {   // the driver refuses by what it is asked, not by when
-    int refused = what % 37 == 0;
+    int refused = layers < 0 && what % 37 == 0;
     *handle = refused ? 0 : ++handles;
     return refused ? VK_ERROR_UNKNOWN : VK_SUCCESS;
 }
+// A driver knows a pipeline in its cache by its shaders' words and what its layout holds, whatever their handles are now. The check sums have the handles: what is made in
+// which order counts there
+static uint64_t set_words[4096], layout_words[4096];
+static uint64_t what_it_is(const uint64_t *words, uint64_t handle) { return handle && (layers >= 0 || unknown || hanging) ? words[handle % 4096] : handle; }
 static VkResult VKAPI_CALL make_set_layout(VkDevice d, const VkDescriptorSetLayoutCreateInfo *ci, const VkAllocationCallbacks *a, VkDescriptorSetLayout *out) {
     ALONE;
     (void)d; (void)a;
@@ -233,6 +238,7 @@ static VkResult VKAPI_CALL make_set_layout(VkDevice d, const VkDescriptorSetLayo
     sum = was;
     VkResult r = answer(what, &h);
     *out = (VkDescriptorSetLayout)(uintptr_t)h;
+    set_words[h % 4096] = what;
     said("set layout %llu: %u bindings %016llx", (unsigned long long)h, ci->bindingCount, (unsigned long long)what);
     return r;
 }
@@ -244,10 +250,11 @@ static VkResult VKAPI_CALL make_layout(VkDevice d, const VkPipelineLayoutCreateI
     put64(ci->flags); put64(ci->pNext != NULL);
     for (uint32_t i = 1; i < ci->setLayoutCount; i++) put64((uint64_t)(uintptr_t)ci->pSetLayouts[i]);
     for (uint32_t i = 0; i < ci->pushConstantRangeCount; i++) { put64(ci->pPushConstantRanges[i].stageFlags); put64(ci->pPushConstantRanges[i].offset); put64(ci->pPushConstantRanges[i].size); }
-    uint64_t what = sum + (uint64_t)(uintptr_t)ci->pSetLayouts[0] * 31, h;
+    uint64_t what = sum + what_it_is(set_words, (uint64_t)(uintptr_t)ci->pSetLayouts[0]) * 31, h;
     sum = was;
     VkResult r = answer(what, &h);
     *out = (VkPipelineLayout)(uintptr_t)h;
+    layout_words[h % 4096] = what;
     said("layout %llu: %u sets, the first %llu, %u push ranges %016llx", (unsigned long long)h, ci->setLayoutCount, (unsigned long long)(uintptr_t)ci->pSetLayouts[0], ci->pushConstantRangeCount,
          (unsigned long long)what);
     return r;
@@ -317,7 +324,7 @@ static void put_next(const void *next) {   // the structures chained to a create
     }
 }
 static void put_stage(const VkPipelineShaderStageCreateInfo *s) {
-    put_next(s->pNext); put64(s->flags); put64(s->stage); put64((uint64_t)(uintptr_t)s->module); put(s->pName, strlen(s->pName));
+    put_next(s->pNext); put64(s->flags); put64(s->stage); put64(what_it_is(module_words, (uint64_t)(uintptr_t)s->module)); put(s->pName, strlen(s->pName));
     const VkSpecializationInfo *i = s->pSpecializationInfo;
     if (i) { for (uint32_t k = 0; k < i->mapEntryCount; k++) { put64(i->pMapEntries[k].constantID); put64(i->pMapEntries[k].offset); put64(i->pMapEntries[k].size); } put(i->pData, i->dataSize); }
 }
@@ -345,7 +352,7 @@ static uint64_t graphics_sum(const VkGraphicsPipelineCreateInfo *g) {
         put64(b->logicOpEnable); put64(b->logicOp); put(b->pAttachments, b->attachmentCount * sizeof *b->pAttachments); put(b->blendConstants, sizeof b->blendConstants);
     }
     if (g->pDynamicState) put(g->pDynamicState->pDynamicStates, g->pDynamicState->dynamicStateCount * sizeof(VkDynamicState));
-    put64((uint64_t)(uintptr_t)g->layout); put64((uint64_t)(uintptr_t)g->renderPass); put64(g->subpass);
+    put64(what_it_is(layout_words, (uint64_t)(uintptr_t)g->layout)); put64((uint64_t)(uintptr_t)g->renderPass); put64(g->subpass);
     uint64_t what = sum;
     sum = was;
     return what;
@@ -356,6 +363,7 @@ static int careful, careful_made;   // with CAREFUL (generate.py --careful): 1 t
 static int stopped_steps, left_to_prepare, made_parts, given_up;   // with HANGS: what the preparing step said
 static void heard(const char *line) {
     careful_made += strstr(line, "careful pipeline, without") != NULL;
+    missed_parts += strstr(line, "shader parts: not in the cache for") != NULL;
     walks += strstr(line, "is not in the index") != NULL;
     stopped_steps += strstr(line, "preparing shaders: stopped at") != NULL;
     const char *of = strstr(line, "preparing shaders: the shader parts of ");
@@ -401,7 +409,7 @@ static VkResult made(const char *kind, uint64_t what, VkPipelineCache pc, VkFlag
     int only = (flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0, had = in_cache((cache *)pc, what, !only);
     VkResult r = only && !had ? VK_PIPELINE_COMPILE_REQUIRED : answer(what, &h);
     static const uint32_t ms[] = {3, 12, 40, 55, 120, 700, 1400, 4500};
-    if (timed) still += (had ? 1 : only ? 2 : ms[what / 37 % 8]) * 1000000ull;   // (whole ones: the C added them up as fractions)
+    if (timed) still += (had ? 1 : only ? 2 : layers >= 0 ? 40 : ms[what / 37 % 8]) * 1000000ull;   // (whole ones: the C added them up as fractions)
     for (const VkBaseInStructure *s = next; s; s = s->pNext) if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO) {
         const VkPipelineCreationFeedbackCreateInfo *f = (const void *)s;
         f->pPipelineCreationFeedback->flags = VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT | (had ? VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT : 0);
@@ -435,6 +443,7 @@ static VkResult VKAPI_CALL make_graphics(VkDevice d, VkPipelineCache pc, uint32_
     meets(ci->pStages, ci->stageCount, ci->flags);
     static int tries;
     if (unknown && run_ == 1 && at_ % 3 == 1 && !in_play && ci->flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT && ++tries == 12) { skipped = 1; nxhost_prewarm_skip(); }
+    for (uint32_t i = 0; i < ci->stageCount; i++) layer_stages += ci->pStages[i].stage == VK_SHADER_STAGE_GEOMETRY_BIT;
     long_compile(graphics_sum(ci), pc, ci->flags);
     if (refused_part(ci)) { *out = VK_NULL_HANDLE; said("graphics part %016llx flags %#x refused", (unsigned long long)graphics_sum(ci), ci->flags); return VK_ERROR_UNKNOWN; }
     return made("graphics", graphics_sum(ci), pc, ci->flags, ci->pNext, out);

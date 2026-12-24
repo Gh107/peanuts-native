@@ -262,6 +262,7 @@ static int nprogs;
 static uint8_t *record(uint8_t *r, int i) {   // 144 bytes: 64 of the stages and the state, then the retyped textures
     memset(r, 0, 144);
     memcpy(r, progs[i].md, 48);
+    if (layers >= 0) { r[48] = (uint8_t)progs[i].n; r[52] = 1; return r; }   // (the draws have this state)
     r[48] = (uint8_t)(one_in(40) ? 7 : progs[i].n);
     if (one_in(4)) { r[49] = (uint8_t)below(5); r[50] = (uint8_t)below(9); r[51] = (uint8_t)one_in(4); r[53] = (uint8_t)below(2); r[54] = (uint8_t)(one_in(4) ? below(3) : 0); }
     r[52] = (uint8_t)(1u << below(3));
@@ -284,7 +285,7 @@ static void lists(uint32_t at, int run, const char *dir) {
             progs[i].n++;
         }
     }
-    int older = one_in(4), changes = one_in(4) && !hanging && !unknown ? 2 : 99;   // the lists of an older launcher; another version of them from the third run on
+    int older = one_in(4), changes = one_in(4) && !hanging && !unknown && layers < 0 ? 2 : 99;   // the lists of an older launcher; another version of them from the third run on
     for (int which = 0; which < 3; which++) {
         int most = one_in(3) ? 0 : (int)below((uint32_t)nprogs) + (run >= changes);
         snprintf(files[which], sizeof files[which], "%s/list-%d", dir, which);
@@ -304,7 +305,7 @@ static void lists(uint32_t at, int run, const char *dir) {
 }
 static void between(uint32_t at, int run, const char *dir) {   // what the next run finds of the parts' caches
     rng = (at * 8 + (uint32_t)run) * 0x9E3779B97F4A7C15 + 13;
-    if (hanging || unknown) { str_lib = "0.lib"; cache_grows = cache_refuses = 0; return; }
+    if (hanging || unknown || layers >= 0) { str_lib = "0.lib"; cache_grows = cache_refuses = 0; return; }
     static const char *const libs[] = {"0.lib", "0.lib", "0.lib", "0.lib", "carried.lib", "half.lib"};
     static const char *const ends[] = {"", ".s0000.bin", ".s0001.bin", ".s0002.bin", ".delta", ".done", ".sidx"};
     str_lib = libs[run ? below(6) : 0];
@@ -345,6 +346,11 @@ static void preparing(uint32_t at) {
     // Here later starts look through closed shards from the lists' start, as the old C did not (generate.py --unknown): not with room for all of them
     static const uint32_t walks[] = {690, 716, 734, 747, 757, 778, 781, 790, 805, 821, 866};
     for (int i = 0; i < 11; i++) if (at == walks[i]) { total_mb = 24000; backend = 0; }
+    if (layers >= 0) {   // (nothing goes wrong, and the draws are triangles, as what is prepared)
+        swings = skips_at = deadly = refuses_pre = classic = depth_zero = 0; backend = 0; V.geom = 1;
+        cfg.pso.pso_prep = 2; cfg.pso.pso_parts_delta = true; cfg.pso.pso_prep_depth0 = 0; total_mb = 16384; avail_mb = 8192;
+        cfg.shader.vs_layer = layers; cfg.pso.gs_fixed_topology = layers == 2;
+    }
     if (unknown) {   // (a phone that does not merge its shards, and nothing goes wrong)
         swings = skips_at = deadly = refuses_pre = classic = depth_zero = 0; backend = 0;
         cfg.pso.pso_prep = 2; cfg.pso.pso_parts_delta = true; cfg.pso.pso_prep_depth0 = 0; cfg.pso.pso_parts_keep_mb = 640; total_mb = 11000; avail_mb = 8192;
@@ -391,7 +397,7 @@ static void set_by_the_game(void) {
     static const uint64_t ms[] = {0, 1, 16, 300, 7000, 31000, 61000};
     vka_pso_prefetch(p->md, one_in(30) ? 7 : p->n);
     still += ms[below(one_in(3) ? 7 : 4)] * 1000000;
-    if (one_in(25) && !hanging && !unknown) depth_zero = !depth_zero;
+    if (one_in(25) && !hanging && !unknown && layers < 0) depth_zero = !depth_zero;
     vka_pso_save(0);
 }
 static void watched(void) {
@@ -425,11 +431,11 @@ static void draws(uint32_t at, const char *dir, int asked_) {
     char line[4096] = "";
     int early = at >= 570 && !one_in(PREPARED(at) ? 12 : 4);   // the start waits for what it makes ahead only if it opens the cache itself
     // (with little memory the old C then waited without end for threads that waited for it)
-    if (early) { if (one_in(8) && !hanging && !unknown && (!avail_mb || avail_mb >= 2048)) nxhost_prewarm_skip(); vka_pso_prepare_launch(); watched(); }
+    if (early) { if (one_in(8) && !hanging && !unknown && layers < 0 && (!avail_mb || avail_mb >= 2048)) nxhost_prewarm_skip(); vka_pso_prepare_launch(); watched(); }
     vka_pso_cache(); gpb_pso_line(line, sizeof line);   // the cache and the asynchronous threads: a first draw begins them too, but the old C and today's not at the same place in it
     if (at >= 210) {
         watched();
-        if (!early && (!one_in(4) || unknown)) vka_pso_prepare_launch();
+        if (!early && (!one_in(4) || unknown || layers >= 0)) vka_pso_prepare_launch();
         watched();
     }
     in_play = 1;
@@ -461,7 +467,7 @@ static void draws(uint32_t at, const char *dir, int asked_) {
         }
         vka_gkey k;
         if (n && (at < 450 ? one_in(4) : !one_in(3))) { int j = (int)below((uint32_t)(n < 32 ? n : 32)); memcpy(sh, drawn[j].sh, sizeof sh); k = drawn[j].k;
-            if (at >= 450) changed_by_one(sh, &k);
+            if (at >= 450 && layers < 0) changed_by_one(sh, &k);
             else if (at >= 330 && k.ncolor && one_in(2)) k.att[0].mask ^= 1 + below(15);   // the same shaders for another output
         }
         else {
@@ -469,6 +475,12 @@ static void draws(uint32_t at, const char *dir, int asked_) {
             memset(sh, 0, sizeof sh);
             if (p ? !vka_shaders_by_keys(p->md, p->n, sh) || !sh[0] || sh[5] : !shaders_of_a_draw(sh)) continue;
             state_of_a_draw(sh, &k);
+            if (layers >= 0) {   // the state that is prepared; lines are not, so with LINES the parts of a layer's geometry shader are to be missed
+                k.topo = getenv("LINES") ? 1 + k.topo % 2 : 3 + k.topo % 3;
+                k.samples = 1; k.gl_depth = 1; k.patch_cp = 0;
+                k.fs_variant = k.alpha_func = k.a2c = k.depth_clamp = k.poly_mode = 0;
+                k.vin_u = k.vin_s = 0; memset(k.tex_u, 0, sizeof k.tex_u); memset(k.tex_s, 0, sizeof k.tex_s);
+            }
             memcpy(drawn[n % 32].sh, sh, sizeof sh); drawn[n++ % 32].k = k;
         }
         if (LISTED(at)) {
@@ -507,6 +519,10 @@ static void draws(uint32_t at, const char *dir, int asked_) {
     }
 #endif
 #ifdef NEW
+    if (layers >= 0) {
+        printf("%u.%u ended missed %d, geometry %d\n", at_, run_, missed_parts, layer_stages);
+        return;
+    }
     if (unknown) {
         printf("%u.%u ended %d kept, compiled again %d before and %d in play, begun %d times, skipped %d\n", at_, run_, nkept_parts, again[0], again[1], walks, skipped);
         return;
@@ -561,12 +577,12 @@ int main(int argc, char **argv) {
     }
     str_lib = argv[1];
     snprintf(g_profile.id, sizeof g_profile.id, "%s", "HARNESS");
-    trace = getenv("TRACE") != NULL; unbound = getenv("UNBOUND") != NULL; careful = getenv("CAREFUL") ? atoi(getenv("CAREFUL")) : 0; hanging = getenv("HANGS") != NULL; unknown = getenv("UNKNOWN") != NULL;
+    trace = getenv("TRACE") != NULL; unbound = getenv("UNBOUND") != NULL; careful = getenv("CAREFUL") ? atoi(getenv("CAREFUL")) : 0; hanging = getenv("HANGS") != NULL; unknown = getenv("UNKNOWN") != NULL; layers = getenv("LAYERS") ? atoi(getenv("LAYERS")) : -1;
     for (uint32_t at = (uint32_t)atoi(argv[4]); at < (uint32_t)atoi(argv[5]); at++) {
         char dir[64];
         snprintf(dir, sizeof dir, "files-%u", at);
         mkdir(dir, 0777);
-        for (int run = 0; run < (careful ? 99 : at < 120 ? 2 : at < 330 || LISTED(at) ? 3 : PREPARED(at) ? (hanging ? 2 : unknown ? 4 : 5) : 6); run++) {
+        for (int run = 0; run < (careful ? 99 : at < 120 ? 2 : at < 330 || LISTED(at) ? 3 : PREPARED(at) ? (hanging || layers >= 0 ? 2 : unknown ? 4 : 5) : 6); run++) {
             at_ = at; run_ = (uint32_t)run;
             if (LISTED(at)) planned(at, run, dir);
             else if (at >= 330) { str_cache = NULL; keep_pct = 50; cache_grows = cache_refuses = 0; str_lib = argv[1]; dm_vk_prewarm_seed_len = 0; if (PREPARED(at)) { lists(at, run, dir); between(at, run, dir); } }
@@ -576,7 +592,7 @@ int main(int argc, char **argv) {
             if (!child) {
                 if (unbound || hanging) alarm(unbound ? 20 : 40);   // (a run that hangs)
                 draws(at, dir, at < 120 ? 80 : at < 330 || LISTED(at) ? 24 : 40);
-                if (!unbound && !careful && !hanging && !unknown) printf("%u.%d %lu %016llx\n", at, run, events, (unsigned long long)sum);
+                if (!unbound && !careful && !hanging && !unknown && layers < 0) printf("%u.%d %lu %016llx\n", at, run, events, (unsigned long long)sum);
                 fflush(stdout);
                 _exit(0);
             }

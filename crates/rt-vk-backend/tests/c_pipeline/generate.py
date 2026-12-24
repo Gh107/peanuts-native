@@ -8,6 +8,7 @@ Built and run as rt-pso/tests/c_shader/generate.py says, with the same options, 
   generate.py --at-once LIB   exit 1 if today's threads, all running at once, hang or leave a pipeline unmade
   generate.py --hangs LIB     exit 1 if the preparing step does not end, or not keep all it made, where the driver hangs in some compiles
   generate.py --unknown LIB   exit 1 if parts in the shards core-0.1.6 left, which wrote no index of them, are compiled again
+  generate.py --layers LIB    exit 1 if prepared parts are missed because a geometry shader of ours selects a vertex shader's layer
   generate.py --careful LIB   exit 1 if a game whose driver ends it in some pipelines does not come to run with careful ones in their place"""
 import os
 import re
@@ -85,18 +86,37 @@ def hangs(lib: Path) -> int:
 
 
 def unknown(lib: Path) -> int:
-    """Today's C and Rust over many shards without an index: 1 if a part they hold is compiled again, by the next preparing steps or for a draw, or if the shards are looked
-    through more than once. In every third set the player presses Play anyway meanwhile, and the start after goes on"""
+    """Today's C and Rust over many shards without an index: 1 if a part they hold is compiled again by the preparing step that looks through them, or if they are looked through
+    more than once. In every third set the player presses Play anyway meanwhile, and the start after goes on"""
     os.environ['UNKNOWN'] = '1'
     with tempfile.TemporaryDirectory() as t:
-        runs = [r.split() for r in run(ROOT, lib, Path(t), None, True, sources=pipelines, configurations=750, first=690).splitlines()]
-    later = [r for r in runs if not r[0].endswith('.0')]
-    kept = sum(int(r[2]) for r in later if r[0].endswith('.1') and r[1] == 'ended')
-    walks = Counter(r[0].split('.')[0] for r in later if r[1] == 'ended' for _ in range(int(r[13])))
-    bad = [r for r in later if r[1] != 'ended' or r[6] != '0' or walks[r[0].split('.')[0]] > 1]
-    in_play = sum(int(r[9]) for r in later if r[1] == 'ended' and r[-1] == '0')   # (the index has one shard for a shader, whatever the states it was made for)
-    print(f'{kept} parts in shards without an index, {in_play} made again in play: ' + ('ok' if kept and len(later) == 180 and not bad and in_play * 100 < kept else f'{len(bad)} runs bad, first: {" ".join((bad or [["none"]])[0])}'))
-    return 0 if kept and len(later) == 180 and not bad and in_play * 100 < kept else 1
+        runs = {r[0]: r for r in (l.split() for l in run(ROOT, lib, Path(t), None, True, sources=pipelines, configurations=750, first=690).splitlines())}
+    ended = {k: r for k, r in runs.items() if r[1] == 'ended'}
+    kept = sum(int(r[2]) for k, r in ended.items() if k.endswith('.1'))
+    walks = Counter(k.split('.')[0] for k, r in ended.items() for _ in range(int(r[13])))
+    skipped = {k.split('.')[0] for k, r in ended.items() if r[-1] == '1'}
+    looks = [r for k, r in ended.items() if k.endswith('.1') or (k.endswith('.2') and k.split('.')[0] in skipped)]
+    bad = [r for r in runs.values() if r[1] != 'ended' or walks[r[0].split('.')[0]] > 1] + [r for r in looks if r[6] != '0']
+    # (later steps look only into open shards, and the index has one shard for a shader, whatever the states it was made for)
+    again = sum(int(r[6]) + int(r[9]) for r in ended.values() if r[-1] == '0')
+    ok = kept and len(runs) == 240 and not bad and again * 20 < sum(int(r[2]) for r in ended.values())
+    print(f'{kept} parts in shards without an index, {again} made again later: ' + ('ok' if ok else f'{len(bad)} runs bad, first: {" ".join((bad or [["none"]])[0])}'))
+    return 0 if ok else 1
+
+
+def layers(lib: Path) -> int:
+    """Today's C and Rust with vertex shaders that select the layer they draw into: 1 if their prepared parts are missed more often where a geometry shader of ours selects it
+    (DM_VK_VS_LAYER=2, the topology fixed) than where the vertex shader does. With draws of lines, for which nothing is prepared, they have to be"""
+    missed = []
+    for way, lines in (('0', None), ('2', None), ('2', '1')):
+        os.environ['LAYERS'] = way
+        if lines: os.environ['LINES'] = lines
+        with tempfile.TemporaryDirectory() as t:
+            runs = [r.split() for r in run(ROOT, lib, Path(t), None, True, sources=pipelines, configurations=750, first=690).splitlines()]
+        missed.append(sum(int(r[3].rstrip(',')) for r in runs if r[1] == 'ended') if len(runs) == 120 and all(r[1] == 'ended' for r in runs) else -1)
+    ok = -1 not in missed and missed[0] == missed[1] < missed[2]
+    print(f'missed: {missed[0]} as the vertex shader selects it, {missed[1]} with the geometry shader, {missed[2]} for lines: ' + ('ok' if ok else 'bad'))
+    return 0 if ok else 1
 
 
 def careful(lib: Path) -> int:
@@ -125,6 +145,8 @@ if __name__ == '__main__':
         raise SystemExit(hangs(Path(sys.argv[2])))
     if sys.argv[1:2] == ['--unknown']:
         raise SystemExit(unknown(Path(sys.argv[2])))
+    if sys.argv[1:2] == ['--layers']:
+        raise SystemExit(layers(Path(sys.argv[2])))
     if sys.argv[1:2] == ['--at-once']:
         raise SystemExit(at_once(Path(sys.argv[2])))
     raise SystemExit(main(__doc__, HERE, sources=pipelines, configurations=120 + 90 + 120 + 120 + 60 + 60 + 120 + 180))
