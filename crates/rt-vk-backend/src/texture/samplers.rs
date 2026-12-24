@@ -5,7 +5,7 @@
 //! The game registers them on its own threads; the recording thread finds them again without a lock ([`Memo`]).
 
 use super::vk::{ReductionInfo, SamplerInfo, Vk};
-use super::{Tex, lock, tex};
+use super::{Tex, lock, tex, write_text};
 use crate::diag::cfmt::G;
 use rt_config::PN_DBG_SAMP_LOG;
 use rt_texture::sampler::{
@@ -352,13 +352,6 @@ pub unsafe extern "C" fn pn_vkb_samp_describe(id: c_int, out: *mut c_char, size:
         }
         None => format!("sampler ID {id} not registered (default clamp sampler)"),
     };
-    let Some(room) = size.checked_sub(1) else {
-        return;
-    };
-    let n = text.len().min(room);
-    // SAFETY: at most `size` bytes with the NUL.
-    unsafe {
-        std::ptr::copy_nonoverlapping(text.as_ptr().cast(), out, n);
-        *out.add(n) = 0;
-    }
+    // SAFETY: as documented.
+    unsafe { write_text(&text, out, size) }
 }

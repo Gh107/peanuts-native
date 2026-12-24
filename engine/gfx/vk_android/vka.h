@@ -494,15 +494,15 @@ typedef struct { VkImage image; VkImageSubresourceRange range; VkSampler sampler
 VkImageView vka_tex_draw_source(int id, int sid, VkCommandBuffer cb, vka_draw_source *source);
 VkImageView vka_tex_draw_target(vka_img *image, VkFormat format, uint32_t level, uint32_t layer);
 // (storage: 0 sampled, else VKA_VIEW_* of vka_wbfollow.h: VKA_VIEW_STORAGE a storage view the GPU writes, with VKA_VIEW_RO one the shader only reads)
-void vka_tex_id_desc(int id, char *b, size_t n);   // texture ID id described for a [RED] line
-void vka_tex_id_peek(int id, char *b, size_t n);   // the same with its storage address and its image's (DM_VK_TEX_PEEK)
+#define vka_tex_id_desc pn_vkb_reg_describe   // texture ID id described for a [RED] line
+#define vka_tex_id_peek pn_vkb_reg_peek   // the same with its storage address and its image's (DM_VK_TEX_PEEK)
 uint32_t vka_tex_fb_loop_take(void);   // the attachment aspects (VkImageAspectFlags: colour, depth) the views made since the last call sample at an attached level of the open pass, then cleared (recording thread)
 void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n);   // the open pass's attachments and their levels (n 0: none), for vka_tex_id_view
 int vka_tex_id_in_pass(int id);   // texture ID id's image is an attachment of the open pass (1 = colour, 2 = depth / stencil, 0 = neither)
 int vka_tex_id_in_pass_rec(int id, uint8_t dim);
-int vka_tex_id_target(int id);                      // the NVN target texture ID id stands for (its view's), -1 = not registered
-int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *format);   // a buffer texture: its storage's guest address, elements and NVN format; 0 = not one
-int vka_tex_id_is_buffer(int id);                   // texture ID id was registered as a buffer texture (no lock)
+#define vka_tex_id_target pn_vkb_reg_target   // the NVN target texture ID id stands for (its view's), -1 = not registered
+#define vka_tex_id_buffer pn_vkb_reg_buffer   // a buffer texture: its storage's guest address, elements and NVN format; 0 = not one
+#define vka_tex_id_is_buffer pn_vkb_reg_is_buffer   // texture ID id was registered as a buffer texture (no lock)
 // ---------- Buffer textures (crates/rt-vk-backend src/texture/buffers.rs) ----------
 static inline VkBufferView vka_tbuf_view(int id, int storage) { return (VkBufferView)(uintptr_t)pn_vkb_tbuf_view(id, storage != 0); }
 static inline int vka_tbuf_pending(int id, uint8_t dim) { return vka_tex_id_is_buffer(id) && pn_vkb_tbuf_pending(id, dim); }
@@ -511,8 +511,10 @@ static inline VkImageView vka_tbuf_image_view(int id, uint8_t dim, VkFormat *act
 int vka_tex_id_pending(int id);                     // texture ID id is registered and its image is not made yet (its first use records commands)
 VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual);   // recording-thread memo; GENERAL layout, actual optionally receives the resolved view format on success
 VkImageView vka_tex_id_view_samp_rec(int id, int sid, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual);   // the same through sampler ID sid (0: not known), whose pinned level a view of the pass's own target follows (vka_tex.c fb_view_levels); actual as above
-VkFormat vka_tex_id_vkfmt(int id);   // the format texture ID id is viewed in, not its (possibly shared) image's (vka_tex.c)
-int vka_tex_id_texel(int id, VkFormat *vk);   // the bytes of its texel in that format (0: block-compressed, none) and the format (vka_tex.c)
+// The Vulkan format texture ID id is viewed in (its texture view's, else its own), UNDEFINED for none. Not its image's: textures of one memory and shape share an image made in
+// the first one's format, so an image's own format can be another texture's (Ocarina of Time's RGB9E5 upscaler input lives in a B10G11R11 image; vka_draw.c NDSR)
+#define vka_tex_id_vkfmt(id) (VkFormat)pn_vkb_reg_format(id)
+#define vka_tex_id_texel(id, vk) pn_vkb_reg_texel(id, (int32_t *)(vk))   // the bytes of its texel in that format (0: block-compressed, none) and the format
 VkImageView vka_tex_id_view_decl(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat decl, VkFormat *actual);   // a shader image declared in format decl, viewed in it (vka_tex.c)
 VkImageView vka_tex_id_view_decl_remake(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat decl, VkFormat *actual);   // the same, remaking the image with decl in its list even while the present holds it (vka_tex.c)
 VkImageView vka_tex_id_view_bits(int id, VkCommandBuffer cb, VkImageLayout *layout);   // a storage view of its image as R32_UINT (4-byte texels), not written into the bindless table (vka_tex.c)
@@ -520,13 +522,11 @@ int vka_tex_id_pending_rec(int id, uint8_t dim);
 int vka_tex_id_premake_rec(int id, VkCommandBuffer cb, uint8_t dim, int dry, uint64_t sub);   // per-submission premake memo for table-pool handles (vka_tex.c)
 int vka_tex_id_storage_pending(int id);            // texture ID id's image exists without storage use and would be remade with it at its next storage binding (a draw ends its pass first)
 int vka_tex_id_decl_pending(int id, VkFormat decl, int mark);   // texture ID id's image has storage use but its format list lacks decl, the format a shader image declares: remade with it outside the pass (a draw ends its pass first; once per image and format)
-int vka_tex_id_tbuf(int id, int want, int storage, uint64_t *addr, uint64_t *bytes, VkFormat *fmt, uint32_t *texel);   // a buffer texture's elements as a texel buffer: guest address, bytes, view format (vka_tex.c)
-int vka_tex_id_tbuf_rec(int id, int want, int storage, uint64_t *addr, uint64_t *bytes, VkFormat *fmt, uint32_t *texel);   // recording-thread memo for vka_tex_id_tbuf (vka_tex.c)
-int vka_tex_id_class(int id);                       // the numeric class of texture ID id's view format: 1 uint, 2 sint, 0 other; | VKA_CLASS_ONE
+#define vka_tex_id_tbuf_rec(id, want, storage, addr, bytes, fmt, texel) pn_vkb_reg_elements(id, want, (storage) != 0, addr, bytes, (int32_t *)(fmt), texel)   // a buffer texture's elements as a texel buffer: guest address, bytes, view format (the recording thread's)
 #define VKA_CLASS_ONE 4   // a 2x texture whose image has one sample (DM_VK_MSAA_DOWN): a multisampled binding of it takes a module that declares it single-sampled
 // The samples the game made an image's texture with, which its storage is laid out by: im->samples but for a 2x texture whose image has one
 #define IM_GAME_SAMPLES(im) ((im)->d.samples > 1 ? (uint32_t)(im)->d.samples : (im)->samples)
-int vka_tex_id_class_rec(int id);                   // the same, memoized for the recording thread (by the ID's registration version)
+#define vka_tex_id_class_rec pn_vkb_reg_class   // the numeric class of texture ID id's view format: 1 uint, 2 sint, 0 other; | VKA_CLASS_ONE (the recording thread's)
 static inline VkSampler vka_samp_id_rec(int id, VkFormat view_fmt) { return (VkSampler)(uintptr_t)pn_vkb_samp_for_view(id, view_fmt, NULL); }   // direct combined sampler for this view; UNDEFINED = separate sampler; NULL = not registered
 static inline VkSampler vka_samp_default(void) { return (VkSampler)(uintptr_t)pn_vkb_samp_default(); }   // the sampler an unbound sampler slot reads with (nearest, clamp to edge)
 int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint64_t frame, uint64_t fence, VkImageView *out_v, VkSampler *out_s);   // combined image+sampler descriptor memo for recording thread

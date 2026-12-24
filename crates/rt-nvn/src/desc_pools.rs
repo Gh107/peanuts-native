@@ -15,7 +15,7 @@
 //!   (`vka_bind.c` `ubo_tex_id` / `ubo_samp_id`) instead of base + ID, which is in the previous pool's range.
 //! - `limit`: the IDs the host table can address (textures [`PN_NVN_DP_TEX_IDS`], samplers 16,384); 0 for none. Only small
 //!   pools are held to it: a large pool always gets a range at the table's end, and its IDs past the table are dropped where
-//!   they are registered (`vka_tex_desc.c` `gpb_reg_samp`, `vka_treg.h` `treg`). Trails through Daybreak II keeps three
+//!   they are registered (`vka_tex_desc.c` `gpb_reg_samp`, `vka_tex.c` `treg`). Trails through Daybreak II keeps three
 //!   1,048,576-entry texture pools live: bases 0, 1 M and 2 M.
 //! - When every slot or the table is taken, the small pool least recently initialized, registered into or bound gives its
 //!   slot up to a new small pool. A large pool is never given up and never takes a range given up, so the first pool and the
@@ -28,7 +28,7 @@ use std::sync::{Mutex, PoisonError};
 
 /// Pools a table numbers.
 const SLOTS: usize = 1024;
-/// The texture IDs the registry holds (`vka_treg.h`).
+/// The texture IDs the registry holds (`rt_texture::registry`).
 pub const PN_NVN_DP_TEX_IDS: i32 = 16 << 20;
 /// The reserved IDs at every pool's start.
 const RESERVED: i32 = 256;
@@ -411,7 +411,7 @@ fn tables<R>(step: impl FnOnce(&mut Tables) -> R) -> R {
     done
 }
 
-/// The IDs Vulkan's descriptor set 1 addresses (`vka_treg.h` `TREG_GPU`).
+/// The IDs Vulkan's descriptor set 1 addresses (`rt_texture::registry::PN_TEX_GPU_IDS`).
 const SET_1_IDS: i32 = 1 << 20;
 
 impl Tables {

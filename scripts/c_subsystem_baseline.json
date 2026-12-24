@@ -233,13 +233,9 @@
     "engine/gfx/vk_android/vka_shlib.h": 38,
     "engine/gfx/vk_android/vka_sparse.c": 337,
     "engine/gfx/vk_android/vka_sparse_plain.h": 13,
-    "engine/gfx/vk_android/vka_tex.c": 3406,
+    "engine/gfx/vk_android/vka_tex.c": 3200,
     "engine/gfx/vk_android/vka_tf.c": 313,
     "engine/gfx/vk_android/vka_tf.h": 23,
-    "engine/gfx/vk_android/vka_treg.h": {
-      "ceiling": 32,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
     "engine/gfx/vk_android/vka_warmnote.h": 29,
     "engine/gfx/vk_android/vka_worker.c": 468,
     "engine/gfx/vk_android/zerofg/zerofg_c.cc": {

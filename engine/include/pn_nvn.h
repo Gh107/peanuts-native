@@ -14,7 +14,7 @@
 #define PN_NVN_CAP_VERSION 1
 
 /**
- * The texture IDs the registry holds (`vka_treg.h`).
+ * The texture IDs the registry holds (`rt_texture::registry`).
  */
 #define PN_NVN_DP_TEX_IDS (16 << 20)
 

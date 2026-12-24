@@ -99,6 +99,9 @@ static void buffers(void) {
     uint8_t dim = dims[below(3) ? below(4) : below(11)];
     VkCommandBuffer cb = (VkCommandBuffer)(uintptr_t)(below(30) == 0 ? 0 : 0x40);
     VkFormat f = 12345;
+#ifdef NEW
+    buffer_registered(id);
+#endif
     switch (below(14)) {
     case 0: texture(); break;
     case 1: frame += below(3); retire_fence++; break;
@@ -712,6 +715,9 @@ static void pools(void) {
         memset(&pool_image[id], 0, sizeof pool_image[id]);
         pool_image[id].bytes = below(3) ? 0 : 1 + below(1 << 24);
         pool_image[id].last_frame = below(2) ? frame + 5 : 0;
+#ifdef NEW
+        image_follows(id);
+#endif
         if (atomic_load(&g_gpu_end) <= id) atomic_store(&g_gpu_end, id + 1);
         break;
     case 1:
@@ -728,6 +734,7 @@ static void pools(void) {
         pool_done = below(12) ? pool_fence - below(3) : 0;
         frame += below(2);
 #ifdef NEW
+        pool_registered();
         pn_vkb_pool_reads_take(vka_done(), vka_frame(), vka_fence_last());
 #else
         pfb_consume_locked();
@@ -753,6 +760,7 @@ static void pools(void) {
             if (want && below(4)) im->bytes = 1 + below(1 << 22);
             int has = im->bytes != 0, null = !has || below(9) == 0;
 #ifdef NEW
+            image_follows((int)i);
             pn_vkb_pool_reads_slot((uint32_t)i, null, want && has ? (int64_t)im->bytes : -1);
 #else
             if (g_pfb_st) {
@@ -765,7 +773,12 @@ static void pools(void) {
         g_ntd = 0;
 #endif
         break;
-    case 5: pool_image[id].bytes = 0; break;   // evicted
+    case 5:   // evicted
+        pool_image[id].bytes = 0;
+#ifdef NEW
+        image_follows(id);
+#endif
+        break;
     case 6:   // a view for a slot
     case 7: {
         int storage = below(4) == 0;
@@ -891,6 +904,9 @@ static void times(void) {
     for (int i = 1; i < TEXTURES; i++, at += 1 << 16) {   // all of it placed
         for (VkBuffer b; vka_gpu_addr_run(at, 4000, &b, &(VkDeviceSize){0}) < 4000;) at += 1 << 16;
         textures[i].addr = at, textures[i].elems = 1000, textures[i].format = 0x25;
+#ifdef NEW
+        buffer_registered(i);
+#endif
     }
     for (int id = 1; id < 300; id++) { samp_par p = sampler(); gpb_reg_samp(id, &p); }
     TIME("sampler of a view", 5000000, keep += (uintptr_t)CALL(vka_samp_id_rec)(1 + i % 64, VK_FORMAT_R8G8B8A8_UNORM));

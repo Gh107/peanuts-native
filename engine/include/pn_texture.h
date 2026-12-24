@@ -112,6 +112,16 @@
 #define PN_TEX_LISTED (2 + PN_TEX_VL_PER_IMAGE)
 
 /**
+ * The texture IDs: 16 pools of 1,048,576 (`PN_NVN_DP_TEX_IDS`).
+ */
+#define PN_TEX_IDS (16 << 20)
+
+/**
+ * Those a slot of the table shaders read can have.
+ */
+#define PN_TEX_GPU_IDS (1 << 20)
+
+/**
  * Entries the table holds.
  */
 #define PN_TEX_RELIST_N 16
@@ -1268,6 +1278,26 @@ typedef struct PnPoolLimit {
     uint32_t set;
     uint32_t stage;
 } PnPoolLimit;
+
+/**
+ * What a texture ID stands for. Serial 0: nothing.
+ */
+typedef struct PnTexReg {
+    PnNvnTexture t;
+    /**
+     * The view it was registered with, if there was one (`has_v`).
+     */
+    PnNvnTextureView v;
+    bool has_v;
+    /**
+     * Registered as an image (`RegisterImage`): its slot is in the storage images' table.
+     */
+    bool img;
+    /**
+     * Which `Initialize` of its pool it was registered after, 0 = the pool was not known.
+     */
+    uint64_t pgen;
+} PnTexReg;
 
 /**
  * The trim in force: its level and the image bytes it shrinks from.

@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	treg_add			moved	crates/rt-texture/src/registry.rs::set	crates/rt-texture/src/registry.rs::three_large_pools_take_a_page_each_and_keep_their_places	
+function	treg_id			moved	crates/rt-texture/src/registry.rs::at	crates/rt-texture/src/registry.rs::three_large_pools_take_a_page_each_and_keep_their_places	

@@ -576,9 +576,13 @@ unsafe fn copy_reads(cmd: *mut c_void, fence: u64, ids: u32) -> Option<usize> {
 }
 
 /// Takes the IDs read in the submissions up to `done`: the images of those that have one are marked used in `frame` and by
-/// `fence`, the slots of the others are written again (`pool_read`).
+/// `fence`, the slots of the others are written again.
+///
+/// # Safety
+///
+/// The caller holds the cache's lock.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_pool_reads_take(done: u64, frame: u64, fence: u64) {
+pub unsafe extern "C" fn pn_vkb_pool_reads_take(done: u64, frame: u64, fence: u64) {
     let (Some(t), Some(b)) = (tex(), reported()) else {
         return;
     };
@@ -606,9 +610,9 @@ pub extern "C" fn pn_vkb_pool_reads_take(done: u64, frame: u64, fence: u64) {
                 if look {
                     unmarked.push(id);
                 }
-                // SAFETY: a plain query about an ID; nothing in it comes back here.
-                let image = unsafe { (t.host.pool_read)(id as i32, frame, fence) };
-                if image >= 0 && reads.note(id, image != 0) {
+                // SAFETY: the caller's contract.
+                let image = unsafe { t.pool_read(id as i32, frame, fence) };
+                if image.is_some_and(|there| reads.note(id, there)) {
                     lock(&AGAIN).add(id);
                 }
             }

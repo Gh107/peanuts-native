@@ -1,0 +1,11 @@
+0: d5b0c009c58c3a73
+1: 9399a266295bb0b2
+2: 33179bd33ec3bcfe
+3: 280a6e8a69585d44
+4: 157010a7fda89c80
+5: 6982c9d9df6a08c3
+6: c9117aa24ce69856
+7: 62bcb3da9f2146a7
+8: 21a9a8a72296420c
+9: 9b0a5d4c8b60b0f9
+32 lines, 10030 texel buffers, 9712 classes, 6937 buffers, 1894 slots written again, 1473788 registrations captured

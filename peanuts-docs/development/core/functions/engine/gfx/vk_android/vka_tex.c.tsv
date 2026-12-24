@@ -152,3 +152,19 @@ function	wb_queue_locked			moved	crates/rt-texture/src/cache.rs::write_back_due	
 branch	if (!TEX_LIVE_BOOL(b2t_mirror, 1))	vka_tex_b2t_mirror		moved	crates/rt-vk-backend/src/texture/write_back.rs::mirror_copy	tests/test_vk_backend_c_state.py::test_writes_into_textures	
 branch	else if (color_level >= 0 && color_level < 32 && TEX_LIVE_I32(tiled_wb, 1) && tiled_wb_kind(im))	img_written_core		moved	crates/rt-vk-backend/src/texture/write_back.rs::gpu_wrote	tests/test_vk_backend_c_state.py::test_writes_into_textures	
 branch	if (found && (lvls & ~done) && TEX_LIVE_I32(tiled_wb, 1) > 1 && !vka_shadow_on() && !vka_gate_pending() && pn_mem_late_over(mem, mem + sz))	vka_tex_writeback		moved	crates/rt-vk-backend/src/texture/write_back.rs::tiled_back	tests/test_malistock_bcn_copy.py::test_tiled_write_back_looks_up_each_level	
+function	limit_mark_registered			moved	crates/rt-vk-backend/src/texture/registry.rs::mark_registered	tests/test_vk_backend_c_state.py::test_image_lifetimes	
+function	pool_read			moved	crates/rt-vk-backend/src/texture/registry.rs::pool_read	tests/test_vk_backend_c_state.py::test_textures	
+function	redirty_ids			moved	crates/rt-vk-backend/src/texture/registry.rs::pn_vkb_reg_again	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	
+function	tex_registered			moved	crates/rt-vk-backend/src/texture/registry.rs::registered_at	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	vka_tex_id_buffer			moved	crates/rt-vk-backend/src/texture/registry.rs::pn_vkb_reg_buffer	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	
+function	vka_tex_id_class			moved	crates/rt-vk-backend/src/texture/registry.rs::class	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	
+function	vka_tex_id_class_rec			moved	crates/rt-vk-backend/src/texture/registry.rs::pn_vkb_reg_class	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	
+function	vka_tex_id_desc			moved	crates/rt-vk-backend/src/texture/registry.rs::pn_vkb_reg_describe	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	
+function	vka_tex_id_is_buffer			moved	crates/rt-vk-backend/src/texture/registry.rs::pn_vkb_reg_is_buffer	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	
+function	vka_tex_id_peek			moved	crates/rt-vk-backend/src/texture/registry.rs::pn_vkb_reg_peek	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	
+function	vka_tex_id_target			moved	crates/rt-vk-backend/src/texture/registry.rs::pn_vkb_reg_target	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	
+function	vka_tex_id_tbuf			moved	crates/rt-vk-backend/src/texture/registry.rs::elements	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	
+function	vka_tex_id_tbuf_rec			moved	crates/rt-vk-backend/src/texture/registry.rs::pn_vkb_reg_elements	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	
+function	vka_tex_id_texel			moved	crates/rt-vk-backend/src/texture/registry.rs::pn_vkb_reg_texel	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	
+function	vka_tex_id_vkfmt			moved	crates/rt-vk-backend/src/texture/registry.rs::pn_vkb_reg_format	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	
+branch	if (id <= 0 || id >= (1 << 20) || !g_tver || !TEX_LIVE_BOOL(tex_memo, 1))	vka_tex_id_tbuf_rec		moved	crates/rt-vk-backend/src/texture/registry.rs::pn_vkb_reg_elements	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	

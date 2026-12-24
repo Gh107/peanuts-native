@@ -6,8 +6,6 @@
 #include "../../gfx/vk_android/vka_bind.h"
 #include "../../gfx/vk_android/vka_abi_compat.h"
 #include "../../gfx/vk_android/vka_gml.h"
-typedef unsigned treg_ent;   // a serial is enough to check registration identity
-#include "../../gfx/vk_android/vka_treg.h"
 #include "../../gfx/nvn/dmsh_chain.h"
 #include "../../gfx/nvn/dmsh_chain_vk.h"
 #include <stdio.h>
@@ -235,19 +233,12 @@ static void test_walk(void) {
     }
     // Daybreak II rotates three full 20-bit texture pools. A pool switch must
     // resolve the same recorded handle differently without changing its sampler.
-    for (int bank = 2; bank >= 0; bank--) {
-        s.tex_base = bank << 20;
-        *treg_add(s.tex_base + 7) = 900 + bank;
-    }
-    CHECK(g_ntreg == 3 * TREG_PAGE, "three registered pages, not three 1M-entry arrays");
     for (int bank = 0; bank < 3; bank++) {
         s.tex_base = bank << 20;
         int count = vka_walk(&s, 1, &e, b, 0, 64, rd, NULL, r, 32, &pool, why, sizeof why);
-        CHECK(count == 19 && r[2].tid == s.tex_base + 7 && *treg_lookup(r[2].tid) == 900u + bank &&
+        CHECK(count == 19 && r[2].tid == s.tex_base + 7 &&
               r[2].sid == 203 && r[3].tid == s.tex_base + 9 && r[3].sid == 211 &&
               r[7].tid == s.tex_base + 13, "pool %d: direct texture/image or sampler crossed pools", bank);
-        int i = (2 - bank) * TREG_PAGE + 7;
-        CHECK(treg_id(i) == s.tex_base + 7 && treg_at(i) == treg_lookup(treg_id(i)), "capture lost the pool ID");
     }
     s.tex_base = 100;
     // the fallback arrays of dynamic texture handles (Octopath Traveler 0's particle vertex shaders): element k is slot k (combined, else separate), the sampler

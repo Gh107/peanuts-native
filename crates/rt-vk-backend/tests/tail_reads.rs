@@ -4,12 +4,13 @@
 // guest memory through a buffer texture, however a shader takes it, and the texture pool's slots, which the check with
 // DM_NVN_TAIL_RELEASE=2 looks through. A device that makes nothing.
 use rt_config::PnLiveControls;
+use rt_ir::objects::PnNvnTexture;
 use rt_vk_backend::diag::{PnVkbDiagHost, pn_vkb_diag_begin, pn_vkb_diag_init};
 use rt_vk_backend::tail::{pn_vkb_tail_cut, pn_vkb_tail_live, pn_vkb_tail_pools};
 use rt_vk_backend::texture::*;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::mem::{MaybeUninit, size_of};
-use std::ptr::null_mut;
+use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
@@ -54,15 +55,17 @@ unsafe extern "C" fn requirements(_: *mut c_void, _: u64, out: *mut u64) {
     unsafe { out.cast::<[u64; 3]>().write([4096, 256, 1]) };
 }
 
-unsafe extern "C" fn buffer_texture(
-    id: c_int,
-    addr: *mut u64,
-    elems: *mut u32,
-    format: *mut c_int,
-) -> c_int {
-    // SAFETY: the caller's.
-    unsafe { (*addr, *elems, *format) = (0x1_0000 * id as u64, 64, 0xA) }; // NVN_FORMAT_R32F
-    1
+/// The buffer texture `id`, registered.
+fn buffer_texture(id: c_int) {
+    // SAFETY: numbers and null pointers.
+    let mut t: PnNvnTexture = unsafe { std::mem::zeroed() };
+    (t.serial, t.mem) = (
+        id as u64,
+        std::ptr::without_provenance_mut(0x1_0000 * id as usize),
+    );
+    (t.d.target, t.d.format, t.d.width) = (10, 0xA, 64); // NVN_FORMAT_R32F
+    // SAFETY: the test is the only thread.
+    assert!(unsafe { pn_vkb_reg_set(id, &t, null(), false, 0) });
 }
 
 unsafe extern "C" fn gpu_run(_: u64, len: u64, buffer: *mut u64, offset: *mut u64) -> u64 {
@@ -147,7 +150,7 @@ fn set_up() {
     let mut host: PnVkbTexHost = all_nothing();
     static SEGMENTS: AtomicU64 = AtomicU64::new(0);
     host.segments = SEGMENTS.as_ptr().cast();
-    (host.buffer_texture, host.gpu_run) = (buffer_texture, gpu_run);
+    host.gpu_run = gpu_run;
     (host.frame, host.memory_type, host.kept_memory) = (frame, memory_type, kept_memory);
     // SAFETY: numbers, flags and null pointers.
     let mut dev: PnVkbTexDevice = unsafe { std::mem::zeroed() };
@@ -222,7 +225,8 @@ fn pool_check(fence: u64, head: &[u32], tail: &[u32], known: bool) -> Vec<String
             bits[*id as usize / 32] |= 1 << (id % 32);
         }
     }
-    pn_vkb_pool_reads_take(fence, 1, fence);
+    // SAFETY: the test is the only thread.
+    unsafe { pn_vkb_pool_reads_take(fence, 1, fence) };
     std::mem::take(&mut RED.lock().unwrap())
 }
 
@@ -249,6 +253,7 @@ fn texture_pool() {
 }
 
 fn buffer_textures() {
+    (1..4).for_each(buffer_texture);
     assert!(tail_after(|| {}));
     assert!(
         !tail_after(|| assert_ne!(pn_vkb_tbuf_view(1, false), 0)),

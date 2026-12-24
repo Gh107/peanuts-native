@@ -3491,11 +3491,6 @@ typedef struct PnVkbUploadHost {
  */
 typedef struct PnVkbWriteHost {
     /**
-     * Whether a sampled texture is registered as `id` whose storage starts at `mem` and whose pool is still there; its
-     * serial.
-     */
-    int (*registered)(int id, const void *mem, uint64_t *serial);
-    /**
      * Makes an image whose BCn blocks are encoded as ASTC an uncompressed one, with its content in `cmd` when the GPU wrote
      * it; whether it is one now.
      */
@@ -3601,10 +3596,6 @@ typedef struct PnVkbLimitHost {
      */
     int (*movie)(void);
     /**
-     * `DM_VK_EAGER_TEX=1`: marks the images registered in the texture pool with this frame (`pool_frame`); how many.
-     */
-    int (*mark_registered)(uint64_t frame);
-    /**
      * The default of a rule that newer games have.
      */
     int (*gate)(PnEpochGateId gate);
@@ -3667,10 +3658,6 @@ typedef struct PnVkbTexHost {
      */
     int (*bcn_fallback)(int nvn_format);
     /**
-     * The buffer texture registered as `id`: where its elements are, how many and their `NVNformat`; 0 = there is none.
-     */
-    int (*buffer_texture)(int id, uint64_t *addr, uint32_t *elems, int *nvn_format);
-    /**
      * The image of the texture `serial` and its level `level` in it, kept alive until `drop_image`; null = it has none.
      */
     void *(*hold_image)(uint64_t serial, uint32_t level, struct PnVkbTexReadImage *out);
@@ -3728,11 +3715,6 @@ typedef struct PnVkbTexHost {
      * Host-visible memory for good; 0 = there is none.
      */
     int (*kept_memory)(uint64_t bytes, uint64_t align, struct PnVkbKeptMemory *out);
-    /**
-     * A shader read the texture `id` through the pool. 1: it has an image, now marked used in `frame` and by `fence`; 0: it
-     * has none; -1: no sampled texture is registered there any more.
-     */
-    int (*pool_read)(int id, uint64_t frame, uint64_t fence);
     /**
      * Another pipeline was bound: the draws set all of their state again.
      */
@@ -3857,6 +3839,11 @@ typedef struct PnVkbTexDevice {
      */
     bool raw_views;
     bool families;
+    /**
+     * `DM_VK_MSAA_DOWN`, and the sample counts both colour and depth can be drawn with ([`rt_texture::new_image::msaa_down`]).
+     */
+    int32_t msaa_down;
+    uint32_t target_samples;
     /**
      * `maxMemoryAllocationCount`.
      */
@@ -6977,7 +6964,11 @@ void pn_vkb_pool_reads_commit(void *cmd,
 
 /**
  * Takes the IDs read in the submissions up to `done`: the images of those that have one are marked used in `frame` and by
- * `fence`, the slots of the others are written again (`pool_read`).
+ * `fence`, the slots of the others are written again.
+ *
+ * # Safety
+ *
+ * The caller holds the cache's lock.
  */
 void pn_vkb_pool_reads_take(uint64_t done,
                             uint64_t frame,
@@ -7007,6 +6998,165 @@ void pn_vkb_tex_read(const PnTexRead *r,
                      uint8_t *to,
                      size_t row,
                      size_t slice);
+
+/**
+ * `id` stands for the texture `t` from now on, seen as `v` (null: as it is), registered as an image or not; `pgen`: which
+ * `Initialize` of its pool this follows. `t` null: `id` stands for nothing, as the console has it (Mario Kart 8 Deluxe
+ * registers null into its texture pool at the title screen). false: there is no memory for it.
+ *
+ * # Safety
+ * `t` and `v` are null or valid; the caller holds the cache's lock.
+ */
+bool pn_vkb_reg_set(int id,
+                    const PnNvnTexture *t,
+                    const PnNvnTextureView *v,
+                    bool img,
+                    uint64_t pgen);
+
+/**
+ * What `id` stands for; serial 0: nothing. It is written in place when `id` is registered anew.
+ *
+ * # Safety
+ * The caller holds the cache's lock, and as long as it reads the answer.
+ */
+const PnTexReg *pn_vkb_reg_get(int id);
+
+/**
+ * The number of places to look at for registered textures.
+ *
+ * # Safety
+ * The caller holds the cache's lock.
+ */
+int pn_vkb_reg_places(void);
+
+/**
+ * The registration at `place`, whose ID goes to `id`; null: there is no such place. An ID keeps its place.
+ *
+ * # Safety
+ * As [`pn_vkb_reg_get`]; `id` is writable.
+ */
+const PnTexReg *pn_vkb_reg_at(int place,
+                              int *id);
+
+/**
+ * The texture `serial` turned out to be a movie's: linear, with rows of `stride` bytes where it says none.
+ *
+ * # Safety
+ * The caller holds the cache's lock.
+ */
+void pn_vkb_reg_linear(uint64_t serial,
+                       uint32_t stride);
+
+/**
+ * How often each of the `PN_TEX_GPU_IDS` texture IDs was registered, as atomics: what was found for an ID holds while its
+ * number stays the same.
+ */
+const uint32_t *pn_vkb_reg_versions(void);
+
+/**
+ * The highest ID with a slot that was registered, plus one.
+ */
+uint32_t pn_vkb_reg_end(void);
+
+/**
+ * Whether the pool of the texture `id` was registered with (`r`) was finalized since. The caller holds `nvn_pool_use` over
+ * this and its use of the storage.
+ *
+ * # Safety
+ * `r` is valid.
+ */
+bool pn_vkb_reg_dead(int id,
+                     const PnTexReg *r);
+
+/**
+ * The slots of the textures that have the image `im` are written again at the next submission; how many.
+ *
+ * # Safety
+ * The caller holds the cache's lock.
+ */
+uint32_t pn_vkb_reg_again(const vka_img *im);
+
+/**
+ * Whether `id` stands for a buffer texture. Without the lock for the IDs that have a slot.
+ */
+bool pn_vkb_reg_is_buffer(int id);
+
+/**
+ * The `VkFormat` `id` is viewed in, 0: none. Its image's can be another's (images are shared).
+ */
+int32_t pn_vkb_reg_format(int id);
+
+/**
+ * The bytes of a texel of `id` in the format it is viewed in, which goes to `format`; 0: a block-compressed format, or none.
+ *
+ * # Safety
+ * `format` is writable.
+ */
+int pn_vkb_reg_texel(int id,
+                     int32_t *format);
+
+/**
+ * The `NVNtextureTarget` `id` is viewed as, -1: it stands for nothing.
+ */
+int pn_vkb_reg_target(int id);
+
+/**
+ * The buffer texture `id`: where its elements are, how many and their `NVNformat`; false: there is none, or no pool of it.
+ *
+ * # Safety
+ * All are writable.
+ */
+bool pn_vkb_reg_buffer(int id,
+                       uint64_t *addr,
+                       uint32_t *elems,
+                       int *nvn_format);
+
+/**
+ * The numeric class of the format `id` is viewed in: 1 uint, 2 sint, 0 another or none; and 4 (`VKA_CLASS_ONE`) for a 2x
+ * texture whose image has one sample. A compute shader's float storage image bound to an integer texture is made anew for it
+ * instead of reading it through a float view of the same size.
+ *
+ * # Safety
+ * The recording thread's (one thread at a time: the replay worker, or the submitting thread inline).
+ */
+int pn_vkb_reg_class(int id);
+
+/**
+ * The elements of the buffer texture `id` for a texel buffer of the numeric class `want` (0 float, 1 uint, 2 sint), one
+ * shaders write or not (`storage`): their guest address and bytes, the `VkFormat` they are read in and a texel's bytes.
+ * false: no buffer texture (a 1D or 2D texture there reads as unbound), or none a texel buffer can be made of.
+ *
+ * # Safety
+ * As [`pn_vkb_reg_class`]; all are writable.
+ */
+bool pn_vkb_reg_elements(int id,
+                         int want,
+                         bool storage,
+                         uint64_t *addr,
+                         uint64_t *bytes,
+                         int32_t *format,
+                         uint32_t *texel);
+
+/**
+ * What `id` stands for in words, for a report: the texture, the view it was registered with, and the image or why there is
+ * none.
+ *
+ * # Safety
+ * `out` has room for `size` bytes.
+ */
+void pn_vkb_reg_describe(int id,
+                         char *out,
+                         size_t size);
+
+/**
+ * The same with the storage and the serials, to tell which textures share an image (`DM_VK_TEX_PEEK`).
+ *
+ * # Safety
+ * As [`pn_vkb_reg_describe`].
+ */
+void pn_vkb_reg_peek(int id,
+                     char *out,
+                     size_t size);
 
 /**
  * The game registered sampler `id` (with its pool's base) with these parameters. Any thread.

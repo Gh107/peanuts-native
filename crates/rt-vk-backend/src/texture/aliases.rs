@@ -125,12 +125,11 @@ impl Tex {
         ids: &[c_int],
     ) -> bool {
         ids.iter().any(|&id| {
-            let mut serial = 0;
-            // SAFETY: room for the answer; the cache's own table and the images in it.
+            // SAFETY: the cache's own table and the images in it.
             unsafe {
-                if (self.host.writes.registered)(id, (*from).mem.cast(), &mut serial) == 0 {
+                let Some(serial) = self.registered_at(id, (*from).mem) else {
                     return false;
-                }
+                };
                 let at = pn_tex_map_get(&raw mut (*c).images, serial).as_ref();
                 let im = at.map_or(null_mut(), |e| e.im);
                 !im.is_null() && (*im).inited != 0 && !self.pool_gone(im) && is_alias(&*from, &*im)

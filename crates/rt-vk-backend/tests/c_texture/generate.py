@@ -65,7 +65,7 @@ def program(new: bool) -> str:
             '#define buf_feats pn_vkb_tex_buffer_features\n',
             between(header, 'static inline VkBufferView vka_tbuf_view(', 'int vka_tex_id_pending(int id);'),
             between(header, 'static inline VkSampler vka_samp_id_rec(', 'int vka_tex_img_samp_rec('),
-            'static const _Atomic uint32_t *g_sver;\nstatic void vka_rs_init(void) {}\n',
+            'static const _Atomic uint32_t *g_tver, *g_sver;\nstatic void vka_rs_init(void) {}\n',
             (HERE / 'reads.c').read_text(encoding='utf-8'),
             (HERE / 'passes.c').read_text(encoding='utf-8'),
             first,

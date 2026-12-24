@@ -21,6 +21,7 @@ static void vka_up_end(void) { put(105); }
 static uint32_t notes;   // that they are called counts, not between which commands
 static void vka_imem_zowned(void) { notes += 100; }
 static unsigned redirty_ids(vka_img *im) { notes++; return (unsigned)im->serial % 5; }
+#define pn_vkb_reg_again redirty_ids
 static void redo_add_locked(vka_img *im) { notes += 10000; }
 static int img_pool_dead(vka_img *im) { return im->serial % 11 == 3; }
 static void upload_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb) { put(109); put64((uintptr_t)im->img); put(t->d.flags); }

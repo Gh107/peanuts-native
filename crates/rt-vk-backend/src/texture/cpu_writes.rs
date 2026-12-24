@@ -34,9 +34,6 @@ const SPARSE: i32 = 0x20;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PnVkbWriteHost {
-    /// Whether a sampled texture is registered as `id` whose storage starts at `mem` and whose pool is still there; its
-    /// serial.
-    pub registered: unsafe extern "C" fn(id: c_int, mem: *const c_void, serial: *mut u64) -> c_int,
     /// Makes an image whose BCn blocks are encoded as ASTC an uncompressed one, with its content in `cmd` when the GPU wrote
     /// it; whether it is one now.
     pub uncompress: unsafe extern "C" fn(im: *mut PnTexImg, cmd: *mut c_void) -> c_int,

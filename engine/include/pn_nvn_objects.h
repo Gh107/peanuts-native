@@ -116,6 +116,33 @@ typedef struct PnNvnTexture {
 #define PnNvnTexture_STENCIL 2
 
 /**
+ * `NVNtextureView`. The newer SDKs give it 16 bytes (NVN 55: Super Mario Bros. Wonder keeps one in a stack slot of 16,
+ * main+0x5796c; a record of 28 wrote over the saved fp and lr, and the function returned to 0x100000000). The C side reads it
+ * with the bit fields of `nvn_obj.h` `view_t`.
+ */
+typedef struct PnNvnTextureView {
+    /**
+     * What the game set, [`Self::LEVELS`] to [`Self::DEPTH_STENCIL`], and from [`Self::MODE_SHIFT`] on the depth-stencil mode.
+     */
+    uint8_t set;
+    uint8_t target;
+    uint8_t base_level;
+    uint8_t levels;
+    uint16_t format;
+    uint16_t min_layer;
+    uint16_t layers;
+    uint8_t swizzle[4];
+    uint16_t reserved;
+} PnNvnTextureView;
+#define PnNvnTextureView_LEVELS 1
+#define PnNvnTextureView_LAYERS (1 << 1)
+#define PnNvnTextureView_FORMAT (1 << 2)
+#define PnNvnTextureView_TARGET (1 << 3)
+#define PnNvnTextureView_SWIZZLE (1 << 4)
+#define PnNvnTextureView_DEPTH_STENCIL (1 << 5)
+#define PnNvnTextureView_MODE_SHIFT 6
+
+/**
  * `NVNcommandBuffer`: where its commands are written. They go into the command memory the game gives
  * (`nvnCommandBufferAddCommandMemory`); when that runs out, the game is asked for more.
  */
@@ -333,6 +360,7 @@ _Static_assert(sizeof(PnNvnEventBuilder) == 16 && sizeof(PnNvnQueueBuilder) == 6
 _Static_assert(sizeof(PnNvnTexDesc) == 40 && offsetof(PnNvnTexDesc, pkg_block_h) == 36, "PnNvnTexDesc");
 _Static_assert(sizeof(PnNvnTexLayout) == 40 && offsetof(PnNvnTexLayout, tileD) == 32, "PnNvnTexLayout");
 _Static_assert(sizeof(PnNvnTexture) == 0x80 && offsetof(PnNvnTexture, L) == 48 && offsetof(PnNvnTexture, serial) == 120, "PnNvnTexture");
+_Static_assert(sizeof(PnNvnTextureView) == 16 && offsetof(PnNvnTextureView, swizzle) == 10, "PnNvnTextureView");
 _Static_assert(sizeof(PnNvnCommandBuffer) == 120 && offsetof(PnNvnCommandBuffer, nvn_flag10) == 16, "PnNvnCommandBuffer");
 _Static_assert(sizeof(PnNvnProgram) == 112 && offsetof(PnNvnProgram, sd) == 8 && offsetof(PnNvnProgram, serial) == 104, "PnNvnProgram");
 _Static_assert(sizeof(PnNvnProgramCopy) == 168 && offsetof(PnNvnProgramCopy, key) == 112 && offsetof(PnNvnProgramCopy, ok) == 160, "PnNvnProgramCopy");

@@ -16,6 +16,7 @@
 //! and was never drawn, the background stayed black). Not done: a buffer texture bound as a storage image (its writes would
 //! have to go back to the memory); it reads and writes nothing (logged).
 
+use super::registry::pn_vkb_reg_buffer;
 use super::vk::*;
 use super::{Tex, lock, tex};
 use crate::diag::cfmt::Hex;
@@ -129,9 +130,8 @@ fn mode(t: &Tex) -> i32 {
 /// Buffer texture `id` into `b`: in place, a copy of what the host just wrote field by field would stall every binding.
 fn texture(t: &Tex, id: i32, b: &mut BufferTexture) -> bool {
     static ODD: AtomicI32 = AtomicI32::new(0);
-    // SAFETY: the host writes what it is given room for.
-    let known =
-        unsafe { (t.host.buffer_texture)(id, &mut b.addr, &mut b.elems, &mut b.nvn_format) != 0 };
+    // SAFETY: there is room for all.
+    let known = unsafe { pn_vkb_reg_buffer(id, &mut b.addr, &mut b.elems, &mut b.nvn_format) };
     if !known || b.elems == 0 {
         return false;
     }

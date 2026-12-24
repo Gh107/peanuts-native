@@ -1,5 +1,5 @@
 line	ref	note	disposition	proof	phase	function
-1	note	CPU-side NVN texture registry. The includer supplies treg_ent and holds the registry lock.	open		intake	
+-	note	CPU-side NVN texture registry. The includer supplies treg_ent and holds the registry lock.	test	crates/rt-texture/src/registry.rs::three_large_pools_take_a_page_each_and_keep_their_places	intake	
 -	note	16 M IDs, as with the 16 pools it was sized by. Large pools' ranges can pass TREG_GPU (Trails through Daybreak II: three of 1 M): IDs from TREG_GPU are kept here for direct binds, not in Vulkan set 1. The texture table's limit for small pools (nvn_dpool.h)	test	crates/rt-nvn/src/desc_pools.rs::large_pools_are_never_given_up_or_held_to_the_limit	intake	
 -	PEANUTS	PEANUTS(upstream-candidate): CPU-side NVN texture registry. The includer supplies treg_ent and holds the registry lock.	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
 -	PEANUTS	PEANUTS(upstream-candidate): 16 M IDs, as with the 16 pools it was sized by. Large pools' ranges can pass TREG_GPU (Trails through Daybreak II: three of 1 M): IDs from TREG_GPU are kept here for direct binds, not in Vulkan set 1. The texture table's limit for small pools (nvn_dpool.h)	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		

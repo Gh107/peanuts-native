@@ -52,8 +52,7 @@ def program(new: bool) -> str:
         'static int treg_dead(int id, const treg_ent *e);\n', *own,
         '' if new else between(tex, 'static void wb_cancel_locked(vka_img *im);', 'static void img_evict_locked('), *evict,
         *([between(tex, 'uint64_t vka_tex_mem(', '// PEANUTS(upstream-candidate): a removed mapping'), between(tex, 'void vka_tex_kind_log(', '// The image of a soft texture made again'),
-           between(tex, '// The texture cache\'s limit and what is evicted', '#include "vka_resscale.inc"'), between(tex, 'static void limit_heap(', '}'), '}\n',
-           between(tex, 'static int limit_mark_registered(uint64_t frame) {', '}'), '}\n'] if new else
+           between(tex, '// The texture cache\'s limit and what is evicted', '#include "vka_resscale.inc"'), between(tex, 'static void limit_heap(', '}'), '}\n'] if new else
           ['static uint64_t g_img_made_n, g_img_made_b, g_img_evict_n, g_img_evict_b;\n', between(tex, 'uint64_t vka_tex_mem(', '// The images\' bytes by where'),
            between(tex, 'void vka_tex_alias_stats(', '// PEANUTS(upstream-candidate): a removed mapping'), between(tex, 'static int g_psi_shrink;', 'static _Thread_local int t_no_wr_stamp;'),
            between(tex, 'static uint64_t g_gpu_ev_n', '// The image of a soft texture made again'), between(tex, 'static uint64_t g_img_lim,', '#include "vka_resscale.inc"')]),
@@ -66,7 +65,7 @@ def program(new: bool) -> str:
                           'static PnTexRwQueue *g_rw;\n', between(tex, 'static pthread_once_t g_rw_once', '// Unreal grows a texture'),
                           between(tex, 'static void rw_cancel_locked(vka_img *im, int drop_refs) {', 'static void rw_fallback_whole_locked(')]),
         'static VkImageView g_null_view;\n' if '\nstatic VkImageView g_null_view;' in tex else '',
-        between(tex, 'static int pool_ids(int img)', 'int vka_tex_id_is_buffer('),
+        between(tex, 'static int pool_ids(int img)', 'void gpb_reg_tex(' if new else 'int vka_tex_id_is_buffer('),
         between(tex, 'static int treg_dead(int id, const treg_ent *e) {', 'static uint64_t g_slot_bindw;'),
         between(tex, 'static void pool_write(', '// ---------- Per-draw lookups'),
         between(tex, 'static void rewrite_pool_slots_now(vka_img *im) {', 'static VkImageView id_view('),

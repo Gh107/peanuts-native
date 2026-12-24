@@ -29,6 +29,7 @@
 //! - [`tbuf`]: buffer textures: how their elements lie in an image, and which views and images of them are kept.
 //! - [`serial_map`]: the texture cache's map from a texture's serial to its image, and its serial sets.
 //! - [`view_formats`]: an image's format list: the formats its views may take besides its own.
+//! - [`registry`]: the textures the game registered, by texture ID.
 //! - [`relist`]: images remade with a view format their list lacks, once per format.
 //! - [`res_scale`]: the resolution scale: a scaled image's size, rectangles in its pixels, the shapes kept at 1x.
 //! - [`soft`]: images that start at a finer texture level than 0: soft textures and sparse ones.
@@ -64,6 +65,7 @@ pub mod new_image;
 pub mod pool;
 pub mod read_texels;
 pub mod region_writes;
+pub mod registry;
 pub mod relist;
 pub mod res_scale;
 pub mod sampler;

@@ -38,7 +38,7 @@ def program(new: bool) -> str:
         '#define NEW 1\n' if new else '', before,
         between(tex, '#define g_tc pn_vkb_tex_cache', '// Texture follow (pn_texture.h / rt-texture::texfollow)'),
         between(tex, 'static int compressed(', 'static int is_comp_nvn('),
-        between(tex, treg, 'static _Atomic int g_gpu_end;'),
+        between(tex, treg, '// The image made again from texture level base' if new else 'static _Atomic int g_gpu_end;'),
     ]
     if new:
         parts += [
@@ -63,7 +63,8 @@ def program(new: bool) -> str:
             'static void all_aliases(VkCommandBuffer cb) { bc_sync_flush_locked(cb, NULL, 0, NULL, 0, "submit (previous)"); }\n',
             'static void regions(VkCommandBuffer cb, int n_up) {\n', between(tex, '    int any_rw = 0;', drain), '}\n',
         ]
-    return ''.join([*parts, between(tex, 'static int treg_dead(int id, const treg_ent *e) {', '}'), '}\n', inputs])
+    dead = between(tex, 'static int treg_dead(int id, const treg_ent *e) {', 'static void write_tex(')
+    return ''.join([*parts, dead, inputs])
 
 
 def run(lib: str, new: bool) -> str:

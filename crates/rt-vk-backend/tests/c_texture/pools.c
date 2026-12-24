@@ -8,9 +8,6 @@ typedef struct { tex_t t; view_t v; uint8_t has_v, img; uint64_t pgen; } treg_en
 typedef struct { vka_img *im; } smap_ent;
 static treg_ent registered[REGISTERED];
 static vka_img pool_image[REGISTERED];   // of the texture whose serial is its ID + 1; without bytes there is none
-#ifdef NEW
-static int treg_dead(int id, const treg_ent *e) { return 0; }
-#endif
 static const treg_ent *treg_lookup(int id) {
     static const treg_ent empty;
     return id > 0 && id < REGISTERED ? &registered[id] : &empty;
@@ -35,8 +32,6 @@ static void not_here(void) { abort(); }
 #define vka_imem_zbytes (void *)not_here
 #define tex_epoch_default not_here
 #define pn_env_get(name) NULL
-static int g_ntreg;
-static const treg_ent *treg_at(int i) { return &registered[i]; }
 #endif
 // An image's end, which the swaps bring about
 static _Atomic uint64_t g_retiring_bytes;
@@ -45,6 +40,29 @@ static void vks_free(vks_img *s) { put(107); put64((uintptr_t)s); }
 static void vks_va_give(uint64_t n);
 static int32_t tex_obj_holds(size_t obj, uint64_t serial) { return 0; }
 static _Atomic int g_gpu_end;
+#ifdef NEW
+#define pn_vkb_reg_end() ((uint32_t)g_gpu_end)   // (the buffer textures are registered here, too)
+// The registry and the cache's map, which are asked now, follow `registered`, `pool_image` and `textures`. The buffer textures' IDs are the pool's, too, so what is
+// asked next is registered first. The other inputs have serials of their own
+#define POOL_SERIAL(id) ((1ull << 40) + (uint64_t)(id))
+static void image_follows(int id) {
+    pn_tex_map_del(&pn_vkb_tex_cache.images, POOL_SERIAL(id));
+    if (pool_image[id].bytes) pn_tex_map_put(&pn_vkb_tex_cache.images, POOL_SERIAL(id), &pool_image[id]);
+}
+static void pool_registered(void) {
+    for (int id = 1; id < REGISTERED; id++) {
+        const treg_ent *e = &registered[id];
+        tex_t t = e->t;
+        t.serial = POOL_SERIAL(id);
+        if (e->t.serial || pn_vkb_reg_get(id)->t.serial) pn_vkb_reg_set(id, e->t.serial ? &t : NULL, NULL, e->img, e->pgen);
+    }
+}
+static void buffer_registered(int id) {
+    if (id <= 0) return;
+    tex_t t = {.serial = 1, .mem = (uint8_t *)(uintptr_t)textures[id].addr, .d = {.target = NVN_TEXTURE_TARGET_BUFFER, .format = textures[id].format, .width = textures[id].elems}};
+    pn_vkb_reg_set(id, t.mem ? &t : NULL, NULL, false, 0);
+}
+#endif
 static uint64_t pool_fence = 1, pool_done;
 static uint64_t vka_done(void) { return pool_done; }
 static uint64_t vka_fence_last(void) { return pool_fence; }

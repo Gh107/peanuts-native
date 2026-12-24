@@ -18,6 +18,9 @@
 #include "pn_engine_config.h"
 #include "pn_gpu_hal.h"
 #include "pn_memory.h"
+#ifdef NEW
+#include "pn_nvn.h"
+#endif
 #include "pn_texture.h"
 #include "pn_vk_backend.h"
 #include "vka_sparse_plain.h"
@@ -261,7 +264,7 @@ static void setup(void) {
     host.describe_memory = vka_mem_describe, host.gpu_writes = vka_tex_gw_opaque, host.images.placed = (void *)vka_addr;
     host.write_back = (PnVkbWriteBackHost){tex_lock, tex_written, (void *)vka_addr_run, gpb_pool_need, tex_may_wait, (void *)vka_rp_cb, &vka_swbcn_n[VKA_WB_LEVELS_LOST]};
     dev.storage_buffer_range = V.props.limits.maxStorageBufferRange, dev.max_groups = V.props.limits.maxComputeWorkGroupCount[0];
-    host.writes = (PnVkbWriteHost){tex_registered, tex_uncompress, dm_guest_unmapped}, host.before_store = dm_guest_write_prepare;
+    host.writes = (PnVkbWriteHost){tex_uncompress, dm_guest_unmapped}, host.before_store = dm_guest_write_prepare;
     dev.fns.cmd_copy_buffer_to_image = (PnVkbFn)copy_buffer, dev.fns.cmd_copy_image = (PnVkbFn)copy_image;
 #endif
     if (!pn_vkb_tex_init(&host, &dev)) abort();
@@ -381,9 +384,13 @@ static void step(void) {
         }
     } else if (what < 25) {   // registrations
         int id = 1 + (int)below(IDS);
-        treg_ent *e = treg_add(id);
         for (int k = 0; k < 20 && x->d.format < 0x41 && below(8); k++) x = &textures[below(TEXTURES)];
-        *e = below(10) ? (treg_ent){.t = *x, .pgen = nvn_pool_live(x->pool, NULL, NULL)} : (treg_ent){0};
+#ifdef NEW
+        int there = below(10) != 0;
+        pn_vkb_reg_set(id, there ? x : NULL, NULL, false, there ? nvn_pool_live(x->pool, NULL, NULL) : 0);
+#else
+        *treg_add(id) = below(10) ? (treg_ent){.t = *x, .pgen = nvn_pool_live(x->pool, NULL, NULL)} : (treg_ent){0};
+#endif
     } else if (what < 28) {
         if (x->serial) { pthread_mutex_unlock(&g_tmu); gpb_tex_cpu_written(x); pthread_mutex_lock(&g_tmu); }
     } else if (what < 32) {
