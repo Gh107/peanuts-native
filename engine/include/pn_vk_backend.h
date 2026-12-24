@@ -3854,7 +3854,7 @@ typedef struct PnVkbTexDevice {
      */
     uint32_t sample_counts;
     /**
-     * R11G11B10F passes without a depth buffer get one of ours (`PnBackendDefaults::scratch_depth`).
+     * Passes into one image of some formats without a depth buffer get one of ours (`PnBackendDefaults::scratch_depth`).
      */
     bool scratch_depth;
     struct PnVkbTexFns fns;
@@ -7024,7 +7024,7 @@ void pn_vkb_samp_describe(int id,
 
 /**
  * The depth attachment (`VkRenderingAttachmentInfo`) of the pass about to begin in `cmd`: `depth`, its own. For a pass
- * with none that draws into one R11G11B10F image it is a scratch one (`DM_VK_SCRATCH_DEPTH`; unset, the driver's
+ * with none that draws into one image of [`FORMATS`] it is a scratch one (`DM_VK_SCRATCH_DEPTH`; unset, the driver's
  * default), and `pass.scratch` is its format. `keep`: `depth` as it is. The result is read before the next call.
  *
  * # Safety

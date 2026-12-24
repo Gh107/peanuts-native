@@ -674,8 +674,8 @@ typedef struct PnBackendDefaults {
      */
     bool precise_pos;
     /**
-     * `DM_VK_SCRATCH_DEPTH`: a pass into one R11G11B10F image without a depth buffer gets one that nothing reads or writes
-     * (Arm's driver at times leaves such a target empty or full of random values).
+     * `DM_VK_SCRATCH_DEPTH`: a pass into one R11G11B10F, RGBA32F or R8G8 image without a depth buffer gets one that
+     * nothing reads or writes (Arm's driver at times leaves such a target empty, damaged or without a channel).
      */
     bool scratch_depth;
     /**

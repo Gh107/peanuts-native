@@ -1087,7 +1087,7 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(int32_t) ds_clear_pass;
     /**
-     * `DM_VK_SCRATCH_DEPTH`: a depth buffer nothing uses for R11G11B10F passes without one, `-1` = HAL default (`scratch_depth`: Arm's driver), `0` = off, `1` = on.
+     * `DM_VK_SCRATCH_DEPTH`: a depth buffer nothing uses for passes into one R11G11B10F, RGBA32F or R8G8 image without one, `-1` = HAL default (`scratch_depth`: Arm's driver), `0` = off, `1` = on.
      */
     PN_ATOMIC(int32_t) scratch_depth;
     /**
