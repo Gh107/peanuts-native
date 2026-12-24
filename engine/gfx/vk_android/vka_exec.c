@@ -669,7 +669,6 @@ int gpb_wait_acq(uint64_t fence, uint64_t timeout_ns) { return sync_wait(fence, 
 void gpb_finish(void) { vka_wait_done(vka_fence_last(), UINT64_MAX); }
 void vka_pso_pause(int on);
 void gpb_drain(void) { vka_pso_pause(1); vka_pso_save(1); gpb_present_flush(); gpb_finish(); if (vka_ok()) vka_queue_idle(); }
-
 // ---------- Clears ----------
 uint32_t vka_fmt_chan_mask(VkFormat v) { return pn_tex_channel_mask(v); }
 // The clears are crates/rt-vk-backend/src/exec/clears.rs; this is what they need of the replay
@@ -716,7 +715,6 @@ static void cleared(uint32_t did) {   // what a clear or a copy did, counted
     if (did & PN_VKB_COPY_RESCALED) vka_rs_st.conv++;
 }
 void vka_clear_outside(const vka_pclear *c) { pn_vkb_clear_outside((const PnVkbClear *)c); }
-
 // ---------- Copies ----------
 _Atomic uint64_t vka_swbcn_n[VKA_SWBCN_N];
 void vka_swbcn_line(unsigned long long frame) {
@@ -755,7 +753,6 @@ static const PnVkbCopyHost copy_host = {
     .submit_and_wait = vka_rp_flush_wait, .decoded = vka_swbcn_n,
 };
 static void buf_tex(const void *c, bool into) { cleared(pn_vkb_buffer_texture(c, into, S.copy_stride, S.copy_img_stride)); }
-
 enum { AUX_MAXPOOLS = 10 };
 static VkDescriptorPool g_aux_pool[NSLOT][AUX_MAXPOOLS]; static int g_aux_npool[NSLOT], g_aux_cur_pool[NSLOT];
 static void aux_sub_reset(unsigned k) {

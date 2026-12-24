@@ -59,6 +59,8 @@ def program(new: bool) -> str:
         key = between(draw, '    k.ncolor = (uint8_t)R.ncolor;', '    PT(3);') + between(draw, '    if (!mesh) vin_build_kept(', '    PT(4);')
         streams = between(draw, '        for (uint32_t st = 0; st < 16; st++) if ((VI.used >> st & 1) && d->vbuf[st].address', '    }')
         body = '    if (!mesh) {\n        vin_bind_kept(d);\n' + streams + '    }\n' + between(draw, '    // Viewport and scissor. The translator writes', "    if (g_rtl_pass && rtl_room()) {   // DM_VK_RT_LOG: the draw's state")
+        # Meant: a mesh draw forgets the topology and the restart before its scissor can end it, as its pipeline is bound by then
+        body = '    if (mesh) DY.topo = DY.pr = ~0u;\n' + body
     # the indexed draw's buffer; in BASE between the parts of the instanced runs, which are gone
     if new:
         draw_index = between(draw, '        VkDeviceSize ibytes;   // PEANUTS', '        if (ind) { VkBuffer b, cb;')

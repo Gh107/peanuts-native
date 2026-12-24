@@ -262,7 +262,7 @@ unsafe extern "C" fn builder_get_optimal_settings(
 unsafe extern "C" fn network_initialize(network: &mut Dlss, b: &Dlss) -> u8 {
     *network = *b;
     log(format_args!(
-        "[nvn] DLSS network {}x{}, method {} (input 1/{}), preset {}, flags {}: the Vulkan stand-in draws it (rt-vk-backend exec/upscale.rs)",
+        "[nvn] DLSS network {}x{}, method {} (input 1/{}), preset {}, flags {}: the Vulkan stand-in draws it (vka_exec.c dlss_eval)",
         b.width,
         b.height,
         b.method,

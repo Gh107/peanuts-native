@@ -302,6 +302,11 @@ impl PnVkbDyn {
         let all = self.valid == 0 || !has(PN_VKB_DRAW_FILTER);
         let (poly, ds) = (Polygon(state.poly), DepthStencil(state.ds));
 
+        if has(PN_VKB_DRAW_MESH) {
+            // not set for a mesh pipeline, whose bind may have left them undefined, whether it draws or not
+            self.topo = FORGOTTEN;
+            self.pr = FORGOTTEN;
+        }
         let vp = viewport(f, pass, state);
         let mut m = set_floats(all, &mut self.vp, vp, PN_VKB_DYN_VIEWPORT);
         let mut sc = pass.area;
@@ -329,11 +334,7 @@ impl PnVkbDyn {
         let front = u32::from((poly.front() != 0) == has(PN_VKB_DRAW_QUEUE_ORIGIN_LL));
         m |= set(all, &mut self.cull, poly.cull(), PN_VKB_DYN_CULL);
         m |= set(all, &mut self.ff, front, PN_VKB_DYN_FRONT);
-        if has(PN_VKB_DRAW_MESH) {
-            // not set for a mesh pipeline, whose bind may have left them undefined
-            self.topo = FORGOTTEN;
-            self.pr = FORGOTTEN;
-        } else if !f.fixed_topology() {
+        if !has(PN_VKB_DRAW_MESH) && !f.fixed_topology() {
             // (each time where pipelines may have it fixed: the bind of one leaves it undefined, drawn with or not)
             let all = all || has(PN_VKB_DRAW_FIXED_TOPOLOGY);
             let topology = f.topology as u32;
@@ -694,6 +695,21 @@ mod tests {
         assert!(sets(draw(&mut held, &mut d)));
         d.facts.flags &= !PN_VKB_DRAW_FIXED_TOPOLOGY;
         assert!(!sets(draw(&mut held, &mut d)), "held");
+    }
+
+    #[test]
+    fn a_mesh_draw_leaves_no_topology_even_if_nothing_is_drawn() {
+        let (mut held, mut d) = (nothing_held(), Draw::new());
+        d.facts.flags |= PN_VKB_DRAW_FILTER;
+        let sets = |m: u32| m & PN_VKB_DYN_TOPOLOGY != 0;
+        held.valid = 1;
+        assert!(sets(draw(&mut held, &mut d)) && !sets(draw(&mut held, &mut d)));
+        let (plain, whole) = (d.facts.flags, d.facts.scissor);
+        d.facts.flags |= PN_VKB_DRAW_MESH | PN_VKB_DRAW_SCISSOR;
+        d.facts.scissor = [10, 0, 10, 20];
+        assert!(draw(&mut held, &mut d) & PN_VKB_DYN_NOTHING != 0);
+        (d.facts.flags, d.facts.scissor) = (plain, whole);
+        assert!(sets(draw(&mut held, &mut d)));
     }
 
     #[test]
