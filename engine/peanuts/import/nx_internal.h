@@ -165,6 +165,12 @@ typedef struct NxTitle {
 extern int nx_program, nx_program_max;   // the program index a base's and an update's records are read for (nximport_set_program; 0: the game itself); nx_program_max,
                                          // the highest program index (1-15) a base or update CNMT read since names (nximport_write_nup_take writes programs 1 to it)
 int nx_container_titles(NxContainer *c, NxTitle **out, int *count);   // every CNMT in the container (malloc'd array)
+// Whether ts[0..n) (one container's titles) has a newer version of the add-on t, with data. Of two dumps of one add-on the newest is taken, whichever file comes
+// first: the first version can be a placeholder without the files a later one brings
+static inline int nx_addon_newer(const NxTitle *ts, int n, const NxTitle *t) {
+    for (int i = 0; i < n; i++) if (ts[i].kind == 2 && ts[i].title_id == t->title_id && ts[i].version > t->version && ts[i].data[0]) return 1;
+    return 0;
+}
 int nx_title_control(const NxTitle *t, NxNca *control);               // opens the control NCA (-1 none)
 
 // ---- NCZ (nx_ncz.c, the importer only): an NCA compressed by nsz and its kin, the content of an NSZ or XCZ. The first 0x4000 bytes are the NCA's

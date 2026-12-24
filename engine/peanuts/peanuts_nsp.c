@@ -210,7 +210,8 @@ romfs_img *pn_nsp_open(const char *spec, uint64_t title_id, const char *main_bui
         const NxTitle *t = NULL, *other = NULL;
         for (int i = 0; i < a->nc; i++) for (int k = 0; k < a->nts[i]; k++) { const NxTitle *x = &a->ts[i][k];
             if (x->kind != 2 || (int)(x->title_id & 0xfff) != aoc) continue;
-            if (title_id && x->app_id && x->app_id != title_id) other = x; else if (!t) t = x; }
+            if (title_id && x->app_id && x->app_id != title_id) other = x;
+            else if (!t || (x->title_id == t->title_id && x->version > t->version && x->data[0])) t = x; }   // of two versions the newest, as the importer takes
         if (!t && other) BAD("add-on content %d in the dump is of application %016llx, the running game is %016llx", aoc, (unsigned long long)other->app_id, (unsigned long long)title_id);
         if (!t) BAD("no add-on content %d in the dump", aoc);
         if (open_nca(&a->base, t, t->data, "add-on data", why, wn)) goto bad;

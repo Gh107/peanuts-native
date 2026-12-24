@@ -128,6 +128,13 @@
 - **Fix:** `Pack.aocLinks` links a `.nup` only when it has an addon package of that index with a RomFS (`hasAddon`), else no link and a `[RED] [nxlaunch] DLC: add-on <index> … the game runs without it` line; a folder game's missing DLC folder gets the same line. In the host, `aoc_load` reports an index as owned only when `dm_aoc_usable` opens it (a folder, a complete RomFS image, or a `.nup` with that add-on); one that does not is a `[RED] aoc: add-on content <index> … the game runs without it` line, and the game sees it as not owned, as on hardware without the DLC. `h_fs_MountAoc` mounts softly: files that no longer open answer "target not found" (fs 2-1002) with a `[RED]` line, never a FATAL. Applies to folder dumps and `.nup` alike. Tests: `t_fs` (a `.nup` without the add-on, a link to nothing, a cut-off image), `t_pctl` (the owned list leaves out what does not open), `NupJvmTest` (`test_nup.py`).
 - **Found on:** [Donkey Kong Bananza](../../games/040074A01BF12000/README.md#found-on-this-game): a player's `.nup` on v0.2.3 (Forgejo #30, Poco F5 Pro). Applies to every game with an `aoc` row.
 
+### The older of two versions of a DLC goes in
+
+- **Symptom:** a game stops where it first reads its DLC, with no crash and no `[RED]` line, and plays without the DLC. With `DM_FS=1` the run log says `fs open not found: aoc<n>:/<file>` for a file the add-on should have, and the `[nxlaunch] DLC <title ID> v0` line names a lower version than the newest dump.
+- **Cause:** with two dumps of one add-on among the files, the importer, the direct extract and both readers of dumps took the first one, whatever its version. An add-on's first version can be a placeholder without the files a later version brings. A `.nup` made that way was also kept when the newer dump was added, because `FileChoice.holds` compared title IDs only.
+- **Fix:** the newest version is taken, whichever file comes first (`nx_addon_newer`, `engine/peanuts/import/nx_internal.h`), and a `.nup` with an older version than the files give is imported again. A player with only the old version needs a dump of the newer one.
+- **Found on:** made-up dumps (`take_test`, `direct_test`, `nsp_test`), while reading a player's log of Dragon Ball Xenoverse 2 (010078D000F88000), whose add-on 20 was v0 and lacked `data_d16_5_dlc.cpk`. Whether that player had both versions is not known. Applies to every game.
+
 ### An update that uses the whole base RomFS fails to import
 
 - **Symptom:** Import stops with `BKTR tables out of bounds` on a code-only update.

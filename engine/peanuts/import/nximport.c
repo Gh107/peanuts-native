@@ -605,6 +605,12 @@ fail:
     free(toc); free(steps); free(stepnames); return rc;
 }
 
+// Whether t is an add-on the inputs have a newer version of (nx_addon_newer)
+static int addon_old(const Src *src, int n, const NxTitle *t) {
+    for (int i = 0; t->kind == 2 && i < n; i++) if (nx_addon_newer(src[i].ts, src[i].n, t)) return 1;
+    return 0;
+}
+
 // Whether an update or an add-on goes in (nximport.h NxTake)
 static int taken(const NxTake *k, const NxTitle *t) {
     if (!k) return 1;
@@ -660,6 +666,7 @@ int nximport_write_nup_take(const char *out_nup, const char **inputs, int n_inpu
       for (int pass = 0; pass < 2 && !bad; pass++) for (int i = 0; i < n_inputs && !bad; i++) for (int k = 0; k < src[i].n && !bad; k++) {
           const NxTitle *t = &src[i].ts[k]; int dup = 0;
           if (t->app_id != base_tid || t->kind != (pass ? 2 : 1) || !taken(take, t)) continue;
+          if (addon_old(src, n_inputs, t)) continue;
           if (t->kind == 1) { for (int q = 0; q < nv; q++) dup |= vers[q] == t->version; if (dup || nv == j->cap) continue; vers[nv++] = t->version; if (job_ncz_bytes(t, t->program, &sum)) bad = 1; }
           else { for (int q = 0; q < na; q++) dup |= aoc[q] == t->title_id; if (dup || na == j->cap) continue; aoc[na++] = t->title_id; if (job_ncz_bytes(t, t->data, &sum)) bad = 1; }
       }
@@ -702,6 +709,7 @@ int nximport_write_nup_take(const char *out_nup, const char **inputs, int n_inpu
             if (add_pkg(j, t, 1, t->title_id + (uint64_t)nx_program, t->version, exefs, romfs)) goto out;   // program N
             j->pk[j->npk - 1].flags = base ? 0 : 1;
         } else {
+            if (addon_old(src, n_inputs, t)) continue;
             int dup = 0; for (int p = 0; p < j->npk; p++) if (j->pk[p].kind == 2 && j->pk[p].tid == t->title_id) dup = 1; if (dup) continue;
             if (!t->data[0]) NX_FAIL("add-on %016llx has no data NCA", (unsigned long long)t->title_id);
             NxNca *dn = job_nca(j, t, t->data, t->data_sha, t->data_size); if (!dn) goto out;

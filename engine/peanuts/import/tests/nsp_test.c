@@ -313,6 +313,12 @@ static void test_aoc(const FxKeys *k, const char *dir) {
     CHECK(dm_aoc_usable(6) && dm_aoc_usable(7), "add-ons 6 and 7 are usable");
     CHECK(h_fs_MountAoc("aoc6", 6, NULL, 0) == RES_OK && h_fs_MountAoc("aoc7", 7, NULL, 0) == RES_OK, "add-ons 6 and 7 mount");
     CHECK(!files_differ("aoc6", a6.f, a6.nf) && !files_differ("aoc7", a7.f, a7.nf), "every file of both is the fixture's");
+    // two versions of one add-on in a spec: the newest is read, whichever file comes first
+    { FxAddon v0, v1; char spec[1300], why[400]; fx_addon_v(k, dir, "dlc9-v0", TID, 9, 0, FX_TIK_COMMON, 3, &v0); fx_addon_v(k, dir, "dlc9-v1", TID, 9, 0x20000, FX_TIK_COMMON, 3, &v1);
+      for (int w = 0; w < 2; w++) {
+          snprintf(spec, sizeof spec, "nsp:%s|%s|aoc/9", w ? v1.path : v0.path, w ? v0.path : v1.path); why[0] = 0;
+          romfs_img *m = pn_nsp_open(spec, TID, NULL, why, sizeof why);
+          CHECK(m && strstr(pn_nsp_describe(m), "v131072"), "two versions of an add-on, the %s first: \"%s\"", w ? "new" : "old", m ? pn_nsp_describe(m) : why); if (m) romfs_image_close(m); } }
     snprintf(t, sizeof t, "fd:%d/gone.bin", 987); snprintf(p, sizeof p, "%s/8.nup", ad); CHECK(!symlink(t, p) && !dm_aoc_usable(8), "8.nup links to a descriptor that is not open: not usable");
 }
 

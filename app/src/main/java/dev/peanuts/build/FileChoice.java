@@ -92,16 +92,16 @@ public final class FileChoice {
 
     /**
      * Whether the .nup that is there holds what a build of these files takes in: the same update (the newest inside, which the game starts with), no DLC that is
-     * left out, and every DLC the files give. nup: its packages; files: the titles the files hold. The files not read (empty): true, as before there was a choice
+     * left out, and every DLC the files give, none of them older than theirs. nup: its packages; files: the titles the files hold. The files not read (empty): true, as before there was a choice
      */
     public boolean holds(Collection<Reimport.Part> nup, Collection<Reimport.Part> files) {
         if (files.isEmpty() || nup.isEmpty()) return true;
         long in = NONE, want = NONE;
-        TreeSet<String> dlc = new TreeSet<>();
-        for (Reimport.Part p : nup) if (p.kind == Reimport.UPDATE) in = Math.max(in, p.version); else if (p.kind == Reimport.DLC) dlc.add(p.titleId);
+        java.util.TreeMap<String, Long> dlc = new java.util.TreeMap<>();   // title ID, its newest version inside
+        for (Reimport.Part p : nup) if (p.kind == Reimport.UPDATE) in = Math.max(in, p.version); else if (p.kind == Reimport.DLC) dlc.merge(p.titleId, p.version, Math::max);
         for (Reimport.Part p : files) if (p.kind == Reimport.UPDATE && update(p.version)) want = Math.max(want, p.version);
-        for (String id : dlc) if (!dlc(id)) return false;
-        for (Reimport.Part p : files) if (p.kind == Reimport.DLC && !p.titleId.isEmpty() && dlc(p.titleId) && !dlc.contains(p.titleId)) return false;
+        for (String id : dlc.keySet()) if (!dlc(id)) return false;
+        for (Reimport.Part p : files) if (p.kind == Reimport.DLC && !p.titleId.isEmpty() && dlc(p.titleId) && dlc.getOrDefault(p.titleId, -1L) < p.version) return false;
         // nothing picked (ANY): a .nup with a newer update than the files give stays (its file moved or deleted since), never a downgrade the
         // player did not choose; only a newer update in the files imports again. A picked version or No update must match
         return update == ANY ? want <= in : in == want;

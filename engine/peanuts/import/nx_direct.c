@@ -421,6 +421,7 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
             if (idx <= 0 || idx > 2000) continue;
             int dup = 0;
             for (int q = 0; q < naoc; q++) if (aocs[q].index == idx) dup = 1;
+            for (int q = 0; q < n_inputs && !dup; q++) dup = nx_addon_newer(src[q].ts, src[q].n, t);
             if (dup) continue;
             NxNca dn; memset(&dn, 0, sizeof dn);
             if (open_direct_nca(&dn, t, t->data, "add-on data")) goto fail;
@@ -669,7 +670,10 @@ NxRomfs *nximport_romfs_open(const char *spec) {
         const NxTitle *t = NULL;
         for (int i = 0; i < r->nc && !t; i++)
             for (int k = 0; k < r->nts[i] && !t; k++)
-                if (r->ts[i][k].kind == 2 && (int)(r->ts[i][k].title_id & 0xfff) == aoc) t = &r->ts[i][k];
+                if (r->ts[i][k].kind == 2 && (int)(r->ts[i][k].title_id & 0xfff) == aoc) {
+                    int old = 0; for (int q = 0; q < r->nc && !old; q++) old = nx_addon_newer(r->ts[q], r->nts[q], &r->ts[i][k]);
+                    if (!old) t = &r->ts[i][k];
+                }
         if (!t) NX_FAIL("no add-on content %d in the dump", aoc);
         if (open_direct_nca(&r->base, t, t->data, "add-on data")) goto fail;
         r->has_base = 1; r->top = &r->base; r->sec = nx_nca_find_section(r->top, NX_FS_ROMFS);

@@ -439,7 +439,7 @@ static void fx_game(const FxKeys *k, const char *dir, const char *tag, uint64_t 
 
 // ---- an add-on: one data NCA with a RomFS, encrypted with a title key
 typedef struct FxAddon { char path[600]; FxFile *f; int nf; } FxAddon;
-static void fx_addon(const FxKeys *k, const char *dir, const char *tag, uint64_t app, int index, int ticket, int crypt, FxAddon *a) {
+static void fx_addon_v(const FxKeys *k, const char *dir, const char *tag, uint64_t app, int index, uint32_t version, int ticket, int crypt, FxAddon *a) {
     enum { N = 9 }; FxNca n; FxBuf img = {0}; memset(&n, 0, sizeof n); memset(a, 0, sizeof *a);
     snprintf(a->path, sizeof a->path, "%s/%s.nsp", dir, tag);
     a->f = calloc(N, sizeof *a->f); a->nf = N;
@@ -448,7 +448,10 @@ static void fx_addon(const FxKeys *k, const char *dir, const char *tag, uint64_t
     n.content_type = 5; n.sec[0].present = 1; n.sec[0].fs_type = NX_FS_ROMFS; n.sec[0].crypt = crypt; n.sec[0].data_off = FX_HASH;
     { uint8_t *hash = fx_bytes(FX_HASH); fx_put(&n.sec[0].body, hash, FX_HASH); free(hash); }
     fx_put(&n.sec[0].body, img.p, img.n); fx_hash_sec(&n.sec[0]);
-    fx_title(k, a->path, app + 0x1000 + (uint64_t)index, app, 2, 0x10000, &n, ticket, 0, 0);
+    fx_title(k, a->path, app + 0x1000 + (uint64_t)index, app, 2, version, &n, ticket, 0, 0);
     free(img.p); free(n.sec[0].body.p);
+}
+static void fx_addon(const FxKeys *k, const char *dir, const char *tag, uint64_t app, int index, int ticket, int crypt, FxAddon *a) {
+    fx_addon_v(k, dir, tag, app, index, 0x10000, ticket, crypt, a);
 }
 #endif

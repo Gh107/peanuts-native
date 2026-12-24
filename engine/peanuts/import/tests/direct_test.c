@@ -249,6 +249,18 @@ int main(int argc, char **argv) {
     CHECK(!verify_romfs_files(spec, card.uf, card.nuf), "XCI base+NSP update: every file matches fixture");
     snprintf(spec, sizeof spec, "nsp:%s|aoc/1", dlc1.path);
     CHECK(!verify_romfs_files(spec, dlc1.f, dlc1.nf), "DLC add-on 1: every file matches fixture");
+    {   // two versions of one add-on: the newest, whichever file comes first
+        FxAddon v0, v1; char out2[700], q[800]; fx_addon_v(&k, dir, "dlc4-v0", TID, 4, 0, FX_TIK_COMMON, 3, &v0); fx_addon_v(&k, dir, "dlc4-v1", TID, 4, 0x20000, FX_TIK_COMMON, 3, &v1);
+        for (int w = 0; w < 2; w++) {
+            const char *a = w ? v1.path : v0.path, *b = w ? v0.path : v1.path, *in2[4] = { plain.base, plain.upd, a, b };
+            snprintf(spec, sizeof spec, "nsp:%s|%s|aoc/4", a, b);
+            CHECK(!verify_romfs_files(spec, v1.f, v1.nf), "two versions of an add-on, the %s first: the newest is read", w ? "new" : "old");
+            snprintf(out2, sizeof out2, "%s/two_versions_%d", dir, w);
+            CHECK(!nximport_extract_exefs(out2, in2, 4, tid, NULL, NULL), "two versions of an add-on: extract_exefs (%s)", nximport_last_error());
+            snprintf(q, sizeof q, "%s/nsp-direct.tsv", out2); char *txt = read_text(q);
+            CHECK(txt && strstr(txt, "dlc4-v1") && !strstr(txt, "dlc4-v0"), "two versions of an add-on, the %s first: the manifest names the newest's file", w ? "new" : "old"); free(txt);
+        }
+    }
 
     // Multithreaded concurrent reads over LZ4 compressed RomFS
     snprintf(spec, sizeof spec, "nsp:%s|%s", comp.base, comp.upd);
