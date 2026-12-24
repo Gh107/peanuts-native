@@ -5,7 +5,8 @@
 every log line, in order, and the counters). The same program is built around today's vka_exec.c and the Rust it calls (src/exec/clears.rs, rect.rs, copies.rs, blits.rs) and
 has to make the same.
 
-The old C is cut out of vka_exec.c as it was in BASE, before this part moved to this crate, with BASE's headers. Needs git with BASE in its history for
+The old C is cut out of vka_exec.c as it was in BASE, before this part moved to this crate, with BASE's headers; formats.c, which only
+sets up the library both programs link, has today's in both. Needs git with BASE in its history for
 that, and gcc or clang on x86_64 Linux (CC names another one).
 
   generate.py LIB          write sums.txt, with LIB (librt_host.a) for what was Rust already

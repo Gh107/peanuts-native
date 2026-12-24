@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_bcn_copy_span		9072c11bd4	moved	crates/rt-vk-backend/src/exec/copies.rs::blocks_span	crates/rt-vk-backend/src/exec/copies.rs::a_copy_of_blocks_reads_what_its_strides_say	
+function	vka_bcn_decode_class		9072c11bd4	moved	crates/rt-vk-backend/src/exec/blits.rs::decode_class	crates/rt-vk-backend/src/exec/blits.rs::blocks_that_decode_alike_are_one_class	
