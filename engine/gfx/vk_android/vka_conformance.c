@@ -245,6 +245,11 @@ typedef struct {
     int mapped;
 } conf_pool_t;
 
+// As a game's memory goes (hle_svc.c guest_release): first what is still placed over it. Else the next mmap there has pages the GPU does not write, taken for placed ones
+static void conf_unmap(uint8_t *mem, size_t size) {
+    vka_mem_release((uintptr_t)mem, (uintptr_t)mem + size);
+    munmap(mem, size);
+}
 static int conf_pool_create(conf_pool_t *p, size_t size, const char *why) {
     memset(p, 0, sizeof *p);
     p->size = size;
@@ -256,12 +261,10 @@ static int conf_pool_create(conf_pool_t *p, size_t size, const char *why) {
     p->placed = vka_addr((uintptr_t)p->base, size, NULL, NULL, NULL);
     if (!p->placed) {
         gpb_pool_del(p->base, size);
-        munmap(p->anon, size);
+        conf_unmap(p->anon, size);
         p->anon = NULL;
-        p->base = NULL;
-        uint8_t *m = vka_mem_mapped(size);
-        if (!m) return 0;
-        p->base = m;
+        p->base = vka_mem_mapped(size);
+        if (!p->base) return 0;
         p->mapped = 1;
         gpb_pool_add(p->base, size);
     }
@@ -270,7 +273,7 @@ static int conf_pool_create(conf_pool_t *p, size_t size, const char *why) {
 
 static void conf_pool_destroy(conf_pool_t *p) {
     if (p->base) gpb_pool_del(p->base, p->size);
-    if (!p->mapped && p->anon) munmap(p->anon, p->size);
+    if (!p->mapped && p->anon) conf_unmap(p->anon, p->size);
     memset(p, 0, sizeof *p);
 }
 
@@ -657,6 +660,13 @@ static conf_status_t run_mem_alias(ANativeWindow *w, conf_res_t *out) {
     return CONF_PASS;
 }
 
+static void leak_cycle(uint8_t *mem, size_t sz, const char *place) {
+    gpb_pool_add(mem, sz);
+    if (place) gpb_pool_need(mem, sz, place);
+    tex_t tx; conf_make_tex2d(&tx, mem, 64, 64, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_LINEAR, 256);
+    gpb_tex_release(&tx);
+    gpb_pool_del(mem, sz);
+}
 static conf_status_t run_mem_leak_10k(ANativeWindow *w, conf_res_t *out) {
     (void)w;
     if (!ensure_vka(out)) return CONF_SKIP;
@@ -667,13 +677,7 @@ static conf_status_t run_mem_leak_10k(ANativeWindow *w, conf_res_t *out) {
         return CONF_FAIL;
     }
     // Warmup 200 cycles so one-time internal buffers/tables settle
-    for (int i = 0; i < 200; i++) {
-        gpb_pool_add(mem, sz);
-        if ((i & 63) == 0) gpb_pool_need(mem, sz, "mem.leak_10k warmup");
-        tex_t tx; conf_make_tex2d(&tx, mem, 64, 64, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_LINEAR, 256);
-        gpb_tex_release(&tx);
-        gpb_pool_del(mem, sz);
-    }
+    for (int i = 0; i < 200; i++) leak_cycle(mem, sz, i & 63 ? NULL : "mem.leak_10k warmup");
     gpb_finish();
     // The warmup's last finish can leave the driver paging its code in (Mali-G615: 11.7 MiB of libGLES_mali.so, racing the snapshot below): wait for file RSS to hold within 64 KiB for 200 ms, at most 1.5 s
     for (int i = 0, calm = 0; i < 60 && calm < 8; i++) { double f0 = 0.0, f1 = 0.0; conf_rss_breakdown_mb(NULL, &f0, NULL); struct timespec ts = {0, 25000000L}; nanosleep(&ts, NULL); conf_rss_breakdown_mb(NULL, &f1, NULL); calm = (f1 - f0 < 0.0625 && f0 - f1 < 0.0625) ? calm + 1 : 0; }
@@ -687,17 +691,13 @@ static conf_status_t run_mem_leak_10k(ANativeWindow *w, conf_res_t *out) {
 
     enum { LEAK_CYCLES = 10000 };
     for (int i = 0; i < LEAK_CYCLES; i++) {
-        gpb_pool_add(mem, sz);
-        if ((i & 127) == 0) gpb_pool_need(mem, sz, "mem.leak_10k");
-        tex_t tx; conf_make_tex2d(&tx, mem, 64, 64, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_LINEAR, 256);
-        gpb_tex_release(&tx);
-        gpb_pool_del(mem, sz);
+        leak_cycle(mem, sz, i & 127 ? NULL : "mem.leak_10k");
         if ((i % 1000) == 999) gpb_finish();
     }
     gpb_finish();
-    munmap(mem, sz);
-
     uint64_t placed1 = vka_mem_placed_bytes(NULL);
+    conf_unmap(mem, sz);
+
     double rss1 = conf_rss_mb();
     double anon1 = 0.0, file1 = 0.0, shmem1 = 0.0;
     conf_rss_breakdown_mb(&anon1, &file1, &shmem1);
