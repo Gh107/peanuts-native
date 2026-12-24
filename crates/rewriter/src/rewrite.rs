@@ -349,6 +349,21 @@ fn has_unity_2018(img: &[u8]) -> bool {
     false
 }
 
+/// How far after a found handshake load the last check of its function may store (`patch_nso.py` `UNITY_TSB_TAIL`).
+const UNITY_TSB_TAIL: usize = 0x400;
+
+/// The five words after an stlr are the check that reads its flag through an address kept on the stack:
+/// cmp wN, #1; b.eq; ldr xM, [sp, #slot]; ldr wT, [xM]; cbz wT.
+fn unity_tsb_tail(w: [u32; 5]) -> bool {
+    let xm = w[2] & 31;
+    (w[0] & 0xFFFF_FC1F) == 0x7100_041F
+        && (w[1] & 0xFF00_001F) == 0x5400_0000
+        && (w[2] & 0xFFC0_03E0) == 0xF940_03E0
+        && xm != 31
+        && (w[3] & 0xFFFF_FFE0) == (0xB940_0000 | (xm << 5))
+        && (w[4] & 0xFF00_001F) == (0x3400_0000 | (w[3] & 31))
+}
+
 fn unity_tsb_sites(img: &[u8], ranges: &[(usize, usize)]) -> Vec<usize> {
     let pairs = |f1: u32| -> Option<u32> {
         match f1 {
@@ -359,7 +374,9 @@ fn unity_tsb_sites(img: &[u8], ranges: &[(usize, usize)]) -> Vec<usize> {
             _ => None,
         }
     };
-    let mut hits: Vec<(usize, usize)> = Vec::new();
+    // (the stlr, the load, the base register and the field stored)
+    let mut hits: Vec<(usize, usize, (u32, u32))> = Vec::new();
+    let mut tails = Vec::new();
     for &(s, e) in ranges {
         let mut o = s;
         while o + 4 <= e {
@@ -391,12 +408,15 @@ fn unity_tsb_sites(img: &[u8], ranges: &[(usize, usize)]) -> Vec<usize> {
                         let mut xm: Option<u32> = None;
                         let limit = (o + 68).min(e);
                         let mut a = o + 4;
+                        if o + 24 <= e && unity_tsb_tail([4, 8, 12, 16, 20].map(|k| word_at(img, o + k))) {
+                            tails.push((o, o + 16, (base, f1)));
+                        }
                         while a + 4 <= limit {
                             let q2 = word_at(img, a);
                             if let Some(xm_r) = xm
                                 && (q2 & 0xFFFF_FFE0) == (0xB940_0000 | (xm_r << 5))
                             {
-                                hits.push((o, a));
+                                hits.push((o, a, (base, f1)));
                                 break;
                             }
                             if xm.is_none()
@@ -428,7 +448,7 @@ fn unity_tsb_sites(img: &[u8], ranges: &[(usize, usize)]) -> Vec<usize> {
         }
     }
     if !hits.is_empty() {
-        let inside: BTreeSet<usize> = hits.iter().flat_map(|&(o, l)| (o + 4..=l).step_by(4)).collect();
+        let inside: BTreeSet<usize> = hits.iter().flat_map(|&(o, l, _)| (o + 4..=l).step_by(4)).collect();
         let mut targets = BTreeSet::new();
         for &(s, e) in ranges {
             let mut o = s;
@@ -443,9 +463,12 @@ fn unity_tsb_sites(img: &[u8], ranges: &[(usize, usize)]) -> Vec<usize> {
                 o += 4;
             }
         }
-        hits.retain(|&(o, l)| !(o + 4..=l).step_by(4).any(|a| targets.contains(&a)));
+        hits.retain(|&(o, l, _)| !(o + 4..=l).step_by(4).any(|a| targets.contains(&a)));
+        // The slot does not say which field it holds: only after a load found above for the same field of the same buffer
+        tails.retain(|&(o, _, field)| hits.iter().any(|h| h.2 == field && o > h.0 && o - h.0 <= UNITY_TSB_TAIL));
+        hits.append(&mut tails);
     }
-    let mut out: Vec<usize> = hits.into_iter().map(|(_, l)| l).collect();
+    let mut out: Vec<usize> = hits.into_iter().map(|(_, l, _)| l).collect();
     out.sort_unstable();
     out.dedup();
     out
