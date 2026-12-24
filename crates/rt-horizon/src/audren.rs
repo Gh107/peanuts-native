@@ -17,7 +17,8 @@
 //!   (s8). SDK 5 (`sink5` too): the same in 0x138 bytes, with s16 indices.
 //! - SDK 21: 0x140 bytes, every field 8 bytes earlier.
 //!
-//! Every command is checked to lie inside the list, but not that one with DeviceSink's ID is as long as a DeviceSink.
+//! Every command is checked to lie inside the list, and one with DeviceSink's ID to hold a DeviceSink's fields: before the sink's
+//! own ID is learned, another command may have the one it is looked for by.
 
 use std::ffi::c_char;
 use std::fmt::Write;
@@ -437,27 +438,30 @@ impl PnAudrenLists {
         PN_AUDREN_COUNTED | found
     }
 
-    /// Reads the first enabled DeviceSink into `frame`.
+    /// Reads the first enabled DeviceSink into `frame`. A command with its ID that is too short for its fields is none.
     ///
     /// # Safety
-    /// As `count`; a command with DeviceSink's ID is as long as DeviceSink (not checked, as in C).
+    /// As `count`.
     unsafe fn sink(&self, list: List, frame: &mut PnAudrenFrame) -> bool {
         let h = self.header;
+        let (up, count, indices) = if self.sink4 {
+            (0x118, 0x120, 0x124)
+        } else {
+            (0x128, 0x130, 0x134)
+        };
+        // Its last field is the sixth input's index.
+        let bytes = self.sink4 && !self.sink5;
+        let needed = indices as i32 + if bytes { 6 } else { 12 } + self.body();
         let mut at = 0x20;
         for _ in 0..frame.commands {
-            // SAFETY: the caller's contract.
+            // SAFETY: the caller's contract; the command holds the fields.
             unsafe {
                 let size = list.size(h, at);
-                if list.id(h, at) == self.sink_id && list.enabled(h, at) {
+                if list.id(h, at) == self.sink_id && list.enabled(h, at) && size >= needed {
                     let b = step(at, self.body());
-                    let (up, count, indices) = if self.sink4 {
-                        (0x118, 0x120, 0x124)
-                    } else {
-                        (0x128, 0x130, 0x134)
-                    };
                     frame.inputs = list.read(b, count);
                     for (j, input) in frame.input.iter_mut().enumerate() {
-                        *input = if self.sink4 && !self.sink5 {
+                        *input = if bytes {
                             i16::from(list.read::<i8>(b, indices + j))
                         } else {
                             list.read(b, indices + 2 * j)
@@ -479,8 +483,7 @@ impl PnAudrenLists {
 ///
 /// # Safety
 /// `lists` and `frame` are valid and only this call uses them (the render lock); `cl` points to the `len` bytes the SDK's
-/// GenerateCommand returned, which it does not rewrite during the call; a
-/// command in it with DeviceSink's ID is as long as DeviceSink (not checked).
+/// GenerateCommand returned, which it does not rewrite during the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_hz_audren_list(
     lists: *mut PnAudrenLists,
@@ -850,6 +853,37 @@ mod tests {
         let seen = PN_AUDREN_COUNTED | PN_AUDREN_NO_SINK;
         assert_eq!(read(&mut l, &list(&c)).0, seen);
         assert_eq!((l.sink_was, l.sink_sized, l.sink_size), (0x13, 2, 0x148));
+    }
+
+    #[test]
+    fn a_command_too_short_for_a_sink_is_none() {
+        for (sdk, start, last) in [
+            (4, 0x13, 0x12a),
+            (5, 0x13, 0x130),
+            (6, 0x13, 0x140),
+            (16, 0x13, 0x140),
+            (21, 0x14, 0x138),
+        ] {
+            let mut l = lists(start);
+            read(&mut l, &list(&full(sdk)));
+            let id = l.sink_id as i16;
+            let cut = |size: usize| {
+                let mut c = command(l.header, id, size);
+                c[0x20..].fill(1);
+                c
+            };
+            let (short, enough) = (cut(last - 1), cut(last));
+            // the list ends with it: nothing after it may be read
+            let mut c = vec![command(l.header, 6, 0x40), short.clone()];
+            assert_eq!(read(&mut l, &list(&c)).0, 0, "SDK {sdk}");
+            // the sink behind it is found
+            c.push(sink(sdk));
+            let (seen, f) = read(&mut l, &list(&c));
+            assert_eq!((seen, f.inputs), (PN_AUDREN_SINK, 2), "SDK {sdk}");
+            c[1] = enough;
+            let (seen, f) = read(&mut l, &list(&c));
+            assert_eq!((seen, f.inputs), (PN_AUDREN_SINK, 0x0101_0101));
+        }
     }
 
     #[test]
