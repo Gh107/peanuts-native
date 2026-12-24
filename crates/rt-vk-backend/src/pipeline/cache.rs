@@ -19,6 +19,7 @@
 //! at a time. That thread writes it in pieces with rests between them ([`write_paced`]), and after a write that took long
 //! the next one waits longer.
 
+use super::compile;
 use super::driver::{log, red};
 use super::programs;
 use super::shaders;
@@ -137,14 +138,18 @@ struct Cache {
 struct Saves {
     /// The shaders the file was read with that this library has the same, and the stale estimate.
     kept: Stamp,
-    /// The last cache written, or found in the file: its hash (0: none) and length.
+    /// The last cache written, or left because the file has it: its hash (0: none) and length.
     hash: u64,
     len: usize,
     /// How long the paced write of the save that runs took.
     took: Duration,
-    /// The cache started from the file, and nothing was written since: the first save compares the two.
+    /// The cache started from the file, and nothing was written since: a save looks whether there is anything new.
     as_read: bool,
 }
+
+/// A cache that holds the same as its file is as large, but for the padding between its entries: a driver may give them in
+/// another order (Turnip does, up to some 60 bytes over 500 entries).
+const PADDING: usize = 1024;
 
 /// What a save came to.
 struct Saved {
@@ -362,6 +367,7 @@ impl Cache {
             Ok(handle) => {
                 self.bytes.store(n, Relaxed);
                 self.handle.store(handle, Relaxed);
+                compile::watch(if saves.as_read { handle } else { 0 });
                 let path = match () {
                     () if !self.path.is_empty() => &self.path,
                     () if h.off => "(none: DM_VK_PCACHE=0)",
@@ -457,9 +463,14 @@ impl Cache {
             }
         };
         let (save, hash) = should_save_blob(saves.hash, saves.len, &data);
-        // The first save of a start whose pipelines were all in the file leaves it as it is. Compared here and not at the
-        // start, which would wait for it; one that has grown is not even read. Its stamp may still name an older library
-        if std::mem::take(&mut saves.as_read) && save && holds(path, &data) {
+        // A start whose pipelines were all in the file leaves it as it is: the driver found each of them in its cache, or
+        // gives the file's very bytes. Compared here and not at the start, which would wait for it; one that has grown is
+        // not even read. Its stamp may still name an older library
+        let all_there = || {
+            let as_large = data.len().abs_diff(self.bytes.load(Relaxed)) <= PADDING;
+            compile::nothing_new() && as_large || holds(path, &data)
+        };
+        if saves.as_read && save && all_there() {
             self.saved_made.store(made, Relaxed);
             (saves.hash, saves.len) = (hash, data.len());
             self.write_stamp(&saves.kept);
@@ -473,6 +484,7 @@ impl Cache {
             self.saved_made.store(made, Relaxed);
             return None;
         }
+        saves.as_read = false;
         let t = Instant::now();
         let (written, rested) = match paced {
             true => write_paced(path, &data, &self.hurry),
@@ -540,12 +552,12 @@ impl Cache {
         self.spent.fetch_add(spent, Relaxed);
         if written.is_some() || keys > 0 {
             log(&format!(
-                "pipeline cache: {} bytes {} {} ({made} pipelines made this run), prewarm list {keys} keys, {:.0} ms and {:.0} ms of rests (on the saver thread)",
+                "pipeline cache: {} bytes{} {} ({made} pipelines made this run), prewarm list {keys} keys, {:.0} ms and {:.0} ms of rests (on the saver thread)",
                 written.as_ref().map_or(0, |s| s.bytes),
                 if written.is_some_and(|s| s.same) {
-                    "the same as in"
+                    ", nothing new for"
                 } else {
-                    "written to"
+                    " written to"
                 },
                 if self.path.is_empty() {
                     "(none)"

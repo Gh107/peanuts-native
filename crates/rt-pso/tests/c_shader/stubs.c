@@ -55,7 +55,10 @@ static void said(const char *format, ...) {   // an event: its text
     char *at = timed ? strstr(text, was) : NULL;
     if (at) { memcpy(at, now, sizeof now - 1); memmove(at + sizeof now - 1, at + sizeof was - 1, strlen(at + sizeof was - 1) + 1); n -= (int)(sizeof was - sizeof now); }
 #ifdef NEW
-    if (strstr(text, "pipeline cache: ")) reworded(text, &n, " and 0 ms of rests", "");   // the saver thread's rests (a cache as small as these has none)
+    if (strstr(text, "pipeline cache: ")) {
+        reworded(text, &n, " and 0 ms of rests", "");   // the saver thread's rests (a cache as small as these has none)
+        reworded(text, &n, " bytes, nothing new for ", " bytes written to ");   // a file that has them all is left: the same file after it
+    }
 #endif
     events++;
     if (trace) puts(text);
