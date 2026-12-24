@@ -339,6 +339,14 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Found on:** Batman: Arkham Knight (`0100ACD0163D0000`; its profile and note are in a PR of their own): 119.8 fps in the opening cutscene on an M2 Max.
 - **Check:** `t_link_ticks` (also run in CPU-only CI): with a controlled clock and one tick delivered per timed wait, a 60 Hz vsync waits two ticks of a 120 Hz link and one tick of a 60 Hz one, and a wait in the link's own ticks takes one tick per frame. The real acquire checks display pacing at 60, 75, 90, 120 and 240 Hz, game intervals and frame-step caps, including the 60 and 30 Hz link modes. Exact tick counts, already elapsed ticks, spurious wakes and silent-link timeouts are checked without depending on OS scheduling: a sleeping ticker could miss the acquire's wall-clock timeout on CI. These checks do not measure a game's frame rate on a screen.
 
+### A game that uses fewer swapchain textures than it gave (Android)
+
+- **Symptom:** a game that calls `nvnWindowSetNumActiveTextures` with 2 of its 3 swapchain textures still gets all three in turn, so one frame more waits between the game and the screen than on the console.
+- **Cause:** the host logged the call and went on rotating through the count of `SetTextures`.
+- **Fix:** `nvnWindowAcquireTexture` hands out the texture acquired longest ago among the first n (`crates/rt-scheduler/src/present.rs` `window_image`); a count outside 1 to the number of textures means all of them. A counter taken modulo n would, at a change of n, hand out the texture just presented, and the acquire would wait for its own present.
+- **Found on:** Super Mario Bros. Wonder sets 2 of its 3 (upstream nxnative `8bd608fa`). Not run on a phone yet.
+- **Check:** `cargo test -p rt-scheduler present`; the log has one line `WindowSetNumActiveTextures <n> of <count>`.
+
 ### Present snapshots: the game's swapchain texture free at once
 
 - **Symptom:** frames miss the screen while the GPU stays at its lowest clock (444 MHz on an M2 Max); more work (a higher render scale) only makes the frames slower.

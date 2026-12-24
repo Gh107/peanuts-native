@@ -48,10 +48,10 @@ typedef PnNvnSync sync_t; FITS(sync_t, NVNsync);
 typedef PnNvnEventBuilder ev_builder_t; FITS(ev_builder_t, NVNeventBuilder);
 typedef PnNvnEvent ev_t; FITS(ev_t, NVNevent);
 
-typedef struct { NVNdevice *dev; void *native; int32_t ntex, interval; NVNtexture *tex[4]; } win_builder_t;
+typedef struct { NVNdevice *dev; void *native; int32_t ntex, interval; NVNtexture *tex[4]; int32_t nactive; } win_builder_t;
 FITS(win_builder_t, NVNwindowBuilder);
 // avail[i]: time at which swapchain image i can be acquired again (ns, monotonic clock) = its display time + one present period; pace: target time of this window's present pacer
-typedef struct { uint32_t magic; void *native; int32_t ntex, interval, next, crop[4]; NVNtexture *tex[4]; uint64_t presents, avail[4], pace, ticket[4], pfence[4]; int32_t origin_ll; } win_t;   // ticket[i]: ticket of the most recent present of image i; pfence[i]: the last fence reserved when it was presented
+typedef struct { uint32_t magic; void *native; int32_t ntex, interval; uint32_t order; int32_t crop[4]; NVNtexture *tex[4]; uint64_t presents, avail[4], pace, ticket[4], pfence[4]; int32_t origin_ll, nactive; } win_t;   // order: pn_sched_window_image; nactive: SetNumActiveTextures (0: all); ticket[i]: ticket of the most recent present of image i; pfence[i]: the last fence reserved when it was presented
 FITS(win_t, NVNwindow);   // origin_ll, the device origin when the window was initialized (nvn_present.c nvnWindowInitialize)
 
 typedef PnNvnCommandBuffer cmd_t; FITS(cmd_t, NVNcommandBuffer);

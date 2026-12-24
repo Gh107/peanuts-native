@@ -87,7 +87,10 @@ pub use panel::{
     pn_sched_panel_sample, pn_sched_panel_seed, pn_sched_panel_spread, pn_sched_panel_tick,
     pn_sched_panel_up,
 };
-pub use present::{PnPresentPace, pn_sched_present_pace, present_pace};
+pub use present::{
+    PnPresentPace, PnWindowImage, pn_sched_present_pace, pn_sched_window_image, present_pace,
+    window_image,
+};
 pub use present_policy::{
     PN_ACQ_FENCE_NONE, PN_ACQ_FENCE_RESET, PN_ACQ_FENCE_TAKE, PN_ACQ_TIMEOUTS,
     PN_VK_PRESENT_MODE_FIFO_KHR, PN_VK_PRESENT_MODE_MAILBOX_KHR, pn_sched_acq_fence_use,
