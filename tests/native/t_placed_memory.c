@@ -2,7 +2,7 @@
 #include "probe_driver.h"
 #include "engine/peanuts/peanuts_memory_probe.h"
 static int mode, fd = -1, normal_maps, unmap_tries;
-static void *live;
+static void *live, *other;
 static VkResult alloc(VkDevice d, const VkMemoryAllocateInfo *i, const VkAllocationCallbacks *a, VkDeviceMemory *o) {
     fd = memfd_create("probe-test", 0);
     assert(fd >= 0);
@@ -37,8 +37,15 @@ static void unmap(VkDevice d, VkDeviceMemory m) {
     live = NULL;
     unmaps++;
 }
+// Another thread's mmap(NULL) gets the range the driver freed at once, as Android's shader cache file did
+static void taken(void *at) {
+    other = mmap(at, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    assert(other == at);
+    memset(other, 0x5a, size);
+}
 static VkResult map2(VkDevice d, const VkMemoryMapInfoKHR *i, void **p) {
-    if (mode == 1) {
+    if (mode == 1) {   // the kernel takes the range away before it asks the driver's map handler, which refuses
+        taken(((const VkMemoryMapPlacedInfoEXT *)i->pNext)->pPlacedAddress);
         *p = NULL;
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
@@ -54,7 +61,9 @@ static VkResult map2(VkDevice d, const VkMemoryMapInfoKHR *i, void **p) {
 }
 static VkResult unmap2(VkDevice d, const VkMemoryUnmapInfoKHR *i) {
     if (mode == 6 && unmap_tries++ == 0) return VK_ERROR_MEMORY_MAP_FAILED;
+    void *at = live;
     unmap(d, i->memory);
+    taken(at);
     return 0;
 }
 int main(void) {
@@ -75,6 +84,12 @@ int main(void) {
         assert(ok == (mode == 0));
         assert(!buffers && !memories && !live && maps == unmaps);
         if (mode == 1) assert(strstr(why, "placed remap, -5"));
+        assert(!other == (mode == 5));
+        if (other) {
+            assert(((unsigned char *)other)[0] == 0x5a && ((unsigned char *)other)[size - 1] == 0x5a);
+            assert(!munmap(other, size));
+        }
+        other = NULL;
     }
     f.vkMapMemory2KHR = NULL;
     assert(!peanuts_placed_probe(&f, (VkDevice)1, 0, 1, 4096, why, sizeof why));

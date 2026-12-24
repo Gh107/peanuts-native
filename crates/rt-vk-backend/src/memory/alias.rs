@@ -372,11 +372,10 @@ impl Device<'_> {
             let e = errno(Error::last_os_error());
             (false, format!("alias reservation failed (errno {e})"))
         } else {
-            // SAFETY: the range from above; a map over it goes with it.
-            let range = Mapped(range);
-            match Mapped::new(alias.fd, range.0) {
+            // (a map over it that fails can have taken the range away already, and another thread's may lie there: it is
+            // not unmapped then)
+            match Mapped::new(alias.fd, range) {
                 Ok(over) => {
-                    std::mem::forget(range);
                     let ok = both_ways(Words(alias.mapped.cast()), &over);
                     let how = if ok { "passed" } else { "failed" };
                     (ok, format!("{how} bidirectional fixed alias and mprotect"))

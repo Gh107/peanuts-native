@@ -826,6 +826,14 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Change:** `engine/peanuts/peanuts_memory_probe.h` allocates a buffer with guest usage and the selected guest memory type, writes through an ordinary map, remaps at an aligned reserved address, checks both ends, writes back and verifies those bytes through another ordinary map. Both readiness and launch test advertised support. Failure tries the existing exported-memory alias probe; only a passing alias is selected. Without either path, readiness fails with `memory.placedProbe` instead of reporting the advertised feature as usable. A small successful probe does not promise every larger allocation or guest address will map.
 - **Checks:** `python3 -m unittest peanuts.tests.test_placed_memory_probe`; `python3 packer/tests/test_android_readiness.py`. Mock drivers cover rejected remaps, wrong addresses, lost bytes, initial-map and unmap failures, cleanup and a valid remap. Readiness checks cover a failed advertised feature and a tested alias rescuing it. The probe passed during a Three Houses launch on AYN Thor/Turnip V39; no Mali device was available, so neither a working Mali fallback nor corrected Sword rendering is claimed.
 
+### The guest-memory probe took another thread's map away
+
+- **Symptom:** (Android) the game closes within its first second, before the first picture: `Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR)` on `RenderThread` in `android::FileBlobCache::FileBlobCache`, called from the first shader the app's own window compiles. The next start works.
+- **Cause:** the readiness check's placed-map probe (`engine/peanuts/peanuts_memory_probe.h`) reserved a range, had the driver map 64 KiB over it, and had the driver unmap it, which frees the range. At its end it freed the whole reservation again. In between, Android's shader cache file could be mapped there by another thread, and lost its last 64 KiB: a map of 0x18000 bytes faulted at its offset 0x8000. `vka_placed_probe` (`vka_dev.c`) did the same.
+- **Fix:** neither probe unmaps its reservation any more. A map the driver refuses can have taken the range away too: the kernel frees it before it asks the driver. What stays is address space, at most 128 KiB with the usual alignments, no memory. The exported-memory probe (`crates/rt-vk-backend/src/memory/alias.rs`) had the same gap after a refused map.
+- **Check:** `python3 -m unittest tests.test_placed_memory_probe` maps the freed range again at once, as that thread did, and reads it after the probe; before the fix it faults as the phone did.
+- **Found on:** AYN Thor, the first start after an install (2026-12-24), with Turnip for the game and Qualcomm's GL driver for the window.
+
 ### Relocate the legacy SDK thread-stack allocator
 
 - **Symptom:** The game aborts when its first worker thread tries to map a stack outside the Android guest reservation.

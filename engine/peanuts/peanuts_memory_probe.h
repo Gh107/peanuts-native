@@ -3,7 +3,6 @@
 #include <sys/mman.h>
 #include <stdint.h>
 #include <stdio.h>
-
 // vka_fd_alias.h supplies the guest buffer's usage flags. The caller enables placed maps when advertised.
 static int peanuts_placed_probe(vka_fns *f, VkDevice dev, uint32_t type, int bda, size_t align, char *why, size_t whyn) {
     VkBuffer buf = VK_NULL_HANDLE; VkDeviceMemory mem = VK_NULL_HANDLE;
@@ -29,6 +28,7 @@ static int peanuts_placed_probe(vka_fns *f, VkDevice dev, uint32_t type, int bda
     uintptr_t a = (uintptr_t)reservation, at = a + (align - a % align) % align;
     VkMemoryMapPlacedInfoEXT pi = {VK_STRUCTURE_TYPE_MEMORY_MAP_PLACED_INFO_EXT, .pPlacedAddress = (void *)at};
     VkMemoryMapInfoKHR mi = {VK_STRUCTURE_TYPE_MEMORY_MAP_INFO_KHR, .pNext = &pi, .flags = VK_MEMORY_MAP_PLACED_BIT_EXT, .memory = mem, .size = VK_WHOLE_SIZE};
+    // The probe never unmaps the reservation: a refused map can have taken it away and the driver's unmap does, and another thread's map may lie there by now. What is left is address space only
     phase = "placed remap"; if ((r = f->vkMapMemory2KHR(dev, &mi, &mapped))) goto done;
     placed = 1;
     phase = "exact address"; if (mapped != (void *)at) goto done;
@@ -47,7 +47,6 @@ done:
     }
     if (buf) f->vkDestroyBuffer(dev, buf, NULL);
     if (mem) f->vkFreeMemory(dev, mem, NULL);
-    if (reservation != MAP_FAILED) munmap(reservation, reserved);
     snprintf(why, whyn, "%s guest-buffer map/remap (%s, %d)", ok ? "passed" : "failed", phase, r);
     return ok;
 }
