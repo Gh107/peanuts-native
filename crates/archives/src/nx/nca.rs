@@ -667,6 +667,16 @@ impl Nca {
         })
     }
 
+    /// Where the bytes `read` gives end: a patched image's or a decompressed section's end, which `size`, what the NCA stores, can lie far before
+    pub fn read_end(&self, sec: usize) -> Result<u64> {
+        let s = self.sec(sec)?;
+        Ok(match (&s.comp, &s.bktr) {
+            (Some(c), _) => s.data_off.saturating_add(c.total),
+            (_, Some(b)) => b.r.last().map_or(0, |r| r.end),
+            _ => s.size,
+        })
+    }
+
     /// The section's bytes at `off`: decrypted, relocated for a patch section, and for a compressed section its data level decompressed (the hash
     /// layers before data_off stay as they are, so offsets from data_off hold for every section)
     pub fn read(&self, sec: usize, off: u64, buf: &mut [u8]) -> Result<()> {

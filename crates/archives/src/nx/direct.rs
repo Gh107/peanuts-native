@@ -146,8 +146,9 @@ fn romfs_tree(n: &Nca, s: usize) -> Result<Node> {
         u64le(&h, 0x38),
         u64le(&h, 0x40),
     );
-    // tables no larger than the section that holds them, checked before they are allocated
-    if dms > 512 << 20 || fms > 512 << 20 || dms > sec.size || fms > sec.size {
+    // tables no larger than the image that holds them, checked before they are allocated
+    let end = n.read_end(s)?;
+    if dms > 512 << 20 || fms > 512 << 20 || dms > end || fms > end {
         return Err(NxError(format!("{}: RomFS tables too large", n.id)));
     }
     let at = |o: u64| {
@@ -398,6 +399,7 @@ impl DirectRomfs {
 #[cfg(test)]
 mod tests {
     use super::super::container::pfs0;
+    use super::super::crypto::{Aes128Key, xts_decrypt, xts_encrypt};
     use super::super::nca::FS_PFS0;
     use super::super::testdump::{self, Sec};
     use super::super::titles::cnmt;
@@ -514,6 +516,165 @@ mod tests {
             .0,
             "no add-on content 3 in the dump"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `nca` with its header changed
+    fn with_header(mut nca: Vec<u8>, f: impl Fn(&mut [u8])) -> Vec<u8> {
+        let k = testdump::HEADER_KEY;
+        let k = [&k[..16], &k[16..]].map(|k| Aes128Key::new(k.try_into().unwrap()));
+        xts_decrypt(&k[0], &k[1], 0, 0x200, &mut nca[..0xC00]);
+        f(&mut nca[..0xC00]);
+        xts_encrypt(&k[0], &k[1], 0, 0x200, &mut nca[..0xC00]);
+        nca
+    }
+
+    fn romfs_nca(bytes: Vec<u8>) -> Vec<u8> {
+        let sec = Sec {
+            fs_type: FS_ROMFS,
+            crypt_type: CRYPT_CTR,
+            data_off: 0,
+            bytes,
+        };
+        testdump::nca(0, APP, [0; 16], &[sec])
+    }
+
+    const APP: u64 = 0x0100_AAAA_0000_B000;
+
+    /// A base's (version 0) or an update's NSP around its program NCA
+    fn title(dir: &Path, version: u32, prog: &[u8]) -> String {
+        let (kind, id) = if version == 0 {
+            (0x80, APP)
+        } else {
+            (0x81, APP + 0x800)
+        };
+        let records = [(1, 0, [0xAB; 16])];
+        let bytes = pfs0(
+            &[("t.cnmt", &cnmt(kind, id, version, APP, &records))],
+            false,
+        );
+        let sec = Sec {
+            fs_type: FS_PFS0,
+            crypt_type: CRYPT_CTR,
+            data_off: 0,
+            bytes,
+        };
+        let m = testdump::nca(1, id, [0; 16], &[sec]);
+        let nsp = testdump::nsp(&[
+            ("ffffffffffffffffffffffffffffffff.cnmt.nca", &m),
+            (&format!("{}.nca", "ab".repeat(16)), prog),
+        ]);
+        let p = dir.join(format!("v{version}.nsp"));
+        std::fs::write(&p, nsp).unwrap();
+        p.display().to_string()
+    }
+
+    /// A table of an NCA of one set: entries of `size` bytes, each its numbers as (offset, value, bytes)
+    fn table(size: usize, end: u64, entries: &[&[(usize, u64, usize)]]) -> Vec<u8> {
+        let mut t = vec![0u8; 0x8000];
+        t[4] = 1;
+        t[8..16].copy_from_slice(&end.to_le_bytes());
+        t[0x4004] = entries.len() as u8;
+        t[0x4008..0x4010].copy_from_slice(&end.to_le_bytes());
+        for (i, e) in entries.iter().enumerate() {
+            for &(at, v, n) in *e {
+                let at = 0x4010 + size * i + at;
+                t[at..at + n].copy_from_slice(&v.to_le_bytes()[..n]);
+            }
+        }
+        t
+    }
+
+    fn put(h: &mut [u8], at: usize, v: u64) {
+        h[at..at + 8].copy_from_slice(&v.to_le_bytes());
+    }
+
+    #[test]
+    fn a_small_update_of_a_large_romfs() {
+        let dir = std::env::temp_dir().join(format!("nx_patch_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let names: Vec<String> = (0..2000).map(|i| format!("d/file_{i:05}.bin")).collect();
+        let files: Vec<(&str, &[u8])> = names.iter().map(|n| (&n[..], &[7u8; 16][..])).collect();
+        let mut image = crate::romfs::build_romfs(&files);
+        image.resize(image.len().next_multiple_of(0x200), 0);
+        let base = title(&dir, 0, &romfs_nca(image.clone()));
+
+        // the update: 16 bytes of its own, the first file's, the rest is the base's
+        let (end, x) = (image.len() as u64, u64le(&image, 0x48));
+        let mut patch = vec![9u8; 0x200];
+        patch.extend(table(
+            0x14,
+            end,
+            &[
+                &[],
+                &[(0, x, 8), (16, 1, 4)],
+                &[(0, x + 16, 8), (8, x + 16, 8)],
+            ],
+        ));
+        patch.extend(table(0x10, 0x200, &[&[(0xC, 0x0506_0700, 4)]])); // the counter testdump::nca gives section 0
+        assert!((patch.len() as u64) < u64le(&image, 0x40), "the file table");
+        let patch = with_header(romfs_nca(patch), |h| {
+            h[0x404] = CRYPT_BKTR;
+            for (at, v) in [(0x100, 0x200), (0x120, 0x8200)] {
+                put(h, 0x400 + at, v);
+                put(h, 0x408 + at, 0x8000);
+                h[0x410 + at..0x414 + at].copy_from_slice(b"BKTR");
+            }
+        });
+        let update = title(&dir, 1, &patch);
+
+        let r = DirectRomfs::open(&format!("nsp:{base}|{update}"), &testdump::keys()).unwrap();
+        assert_eq!(r.entries.len(), 2002);
+        for (name, want) in [(&names[0], [9u8; 16]), (&names[1999], [7; 16])] {
+            let mut got = [0u8; 16];
+            let i = r.find(name.as_bytes()).unwrap();
+            assert_eq!(r.read(i, 0, &mut got).unwrap(), 16);
+            assert_eq!(got, want, "{name}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_compressed_romfs_with_tables_larger_than_its_section() {
+        let dir = std::env::temp_dir().join(format!("nx_packed_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        const ZEROS: u64 = 1 << 20;
+        for past in [0, 1 << 20] {
+            // the file table once more at the end, with zeros after it that the section does not store
+            let mut image = crate::romfs::build_romfs(&[("a", b"one"), ("b", b"two")]);
+            let (at, n) = (u64le(&image, 0x38) as usize, u64le(&image, 0x40));
+            let stored = image.len().next_multiple_of(16) as u64;
+            let fm = image[at..at + n as usize].to_vec();
+            image.resize(stored as usize, 0);
+            image.extend(fm);
+            put(&mut image, 0x38, stored);
+            put(&mut image, 0x40, n + ZEROS + past);
+            let data = image.len() as u64;
+            let toff = data.next_multiple_of(16);
+            image.resize(toff as usize, 0);
+            image.extend(table(
+                0x18,
+                data + ZEROS,
+                &[&[(0x14, data, 4)], &[(0, data, 8), (0x10, 1, 1)]],
+            ));
+            let nca = with_header(romfs_nca(image), |h| {
+                put(h, 0x578, toff);
+                put(h, 0x580, 0x8000);
+                h[0x588..0x58C].copy_from_slice(b"BKTR");
+                h[0x58C] = 1;
+                h[0x590] = 2;
+            });
+            let r = DirectRomfs::open(&format!("nsp:{}", title(&dir, 0, &nca)), &testdump::keys());
+            if past != 0 {
+                let e = r.err().unwrap().0;
+                assert!(e.ends_with("RomFS tables too large"), "{e}");
+                continue;
+            }
+            let r = r.unwrap();
+            let mut got = [0u8; 3];
+            r.read(r.find(b"b").unwrap(), 0, &mut got).unwrap();
+            assert_eq!(&got, b"two");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
