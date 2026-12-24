@@ -191,6 +191,18 @@
         "wd_named": 4,
         "wd_max_age_ms": 100
       }
+    },
+    {
+      "id": "tex.layers",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {
+        "bad_count": 0
+      }
     }
   ]
 }
