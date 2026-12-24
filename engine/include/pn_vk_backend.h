@@ -3549,6 +3549,10 @@ typedef struct PnVkbTexDevice {
      * Sampled D16 arrays go without lossless compression (`PnBackendDefaults::d16_array_uncompressed`).
      */
     bool plain_d16;
+    /**
+     * The sample counts colour and depth are both drawn with (`VkSampleCountFlags`).
+     */
+    uint32_t sample_counts;
     struct PnVkbTexFns fns;
 } PnVkbTexDevice;
 

@@ -25,7 +25,9 @@ use rt_texture::format::{
 use rt_texture::image::{PN_TEX_LISTED, PnTexImg, PnTexMemory, vks_img};
 use rt_texture::layout::{flag, target, tiled_levels};
 use rt_texture::live_images::{PnTexLive, pn_tex_live_first, pn_tex_live_next};
-use rt_texture::new_image::{Size, Views, as_astc, aspect, astc_usage, buffer_rows, usage};
+use rt_texture::new_image::{
+    Size, Views, as_astc, aspect, astc_usage, buffer_rows, made_samples, usage,
+};
 use rt_texture::res_scale::pn_tex_rs_dim;
 use rt_texture::sparse::{bytes_from, dense_floor, filled, pn_tex_sparse_drawn, wants_residency};
 use rt_texture::views::pn_tex_class_twin;
@@ -517,6 +519,7 @@ impl Tex {
         (im.w, im.h, im.depth) = (size.w, size.h, size.depth);
         (im.layers, im.levels, im.samples) = (size.layers, size.levels, size.samples);
         im.base = size.base;
+        self.clamp_samples(t, &mut im);
         im.aspect = aspect(f.kind);
         Some(im)
     }
@@ -1277,6 +1280,28 @@ impl Tex {
             ));
         }
         (true, grew)
+    }
+
+    /// A texture of more samples than the device draws with is made with the most it has: not made, all that is drawn into
+    /// it was lost. Its passes and pipelines follow the image's count, a resolve reads all of its samples; a shader that
+    /// reads one past the last reads outside the image. The first few are named in the log.
+    fn clamp_samples(&self, t: &PnNvnTexture, im: &mut PnTexImg) {
+        static SAID: AtomicI32 = AtomicI32::new(0);
+        let made = made_samples(im.samples, self.dev.sample_counts);
+        if made == im.samples {
+            return;
+        }
+        if SAID.fetch_add(1, Relaxed) < 8 {
+            self.log(format!(
+                "{}x multisampled texture serial {} {}x{} format {}: its image has {made} samples, the most of this device",
+                im.samples,
+                t.serial,
+                im.w,
+                im.h,
+                Hex(u64::from(t.d.format as u32))
+            ));
+        }
+        im.samples = made;
     }
 
     /// A 2x texture's image made with one sample (`DM_VK_MSAA_DOWN`): the first few are named in the log.
