@@ -12,15 +12,9 @@ ROOT = Path(__file__).resolve().parents[2]
 class PresentDeadline(unittest.TestCase):
     @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
     def test_post_submit_deadline_and_error_paths(self):
-        source = (ROOT / 'engine/gfx/vk_android/vka_present.c').read_text()
-        timing_at = source.index('uint64_t want = 0, period =', source.index('static int present_one('))
-        timing_end = source.index('// The frame done on the GPU', timing_at) if timing_at < source.index('// The frame done on the GPU') else 0
+        source = (ROOT / 'engine/gfx/vk_android/vka_present.c').read_text(encoding='utf-8')
         submit_at = source.index('void vka_qhold_add(int k, uint64_t ns); uint64_t th0 = now_ns();')
         end = source.index('    g_fr[k].held = im;', submit_at)
-        # Include an early scheduling block when testing the old ordering, so
-        # the same harness reproduces its stale deadline rather than duplicating
-        # the corrected algorithm in the test.
-        early = source[timing_at:timing_end] if timing_at < submit_at else ''
         tail = source[submit_at:end]
         preamble = r'''
 #include <assert.h>
@@ -41,13 +35,11 @@ static int g_sdone[1], g_swap, g_swap_mailbox, g_fg_on, g_fg_n, fg_grid_on, pres
 #define PRES_LIVE_BOOL(field, def) (field##_on)
 static int present_grid_on(void) { return 1; }
 static int present_trace_on(void) { return 0; }
-static uint64_t g_refresh_ns = 8437500, g_last_desired;
-static PnPanel g_panel;
-static PnPanelGrid g_grid;
-static PnMeterLead g_lead;
+static uint64_t g_refresh_ns = 8437500;
+static PnPresentClock g_clock;
 static _Atomic uint32_t g_grid_timed, g_grid_late, g_grid_presents;
 static _Atomic uint64_t g_presentation_deadline; // PEANUTS: current display metadata
-static uint64_t test_now, queue_delay, wait_delay, deadline, metered; static uint32_t ticket = 7; static double hold;
+static uint64_t test_now, queue_delay, wait_delay, deadline; static uint32_t ticket = 7; static double hold;
 static int submit_error, hung, submitted, presented, unlocked;
 int nxhost_fps_limit_get(void);
 static uint64_t now_ns(void) { return test_now; }
@@ -65,42 +57,13 @@ static VkResult present(int q, const VkPresentInfoKHR *pi) {
     on_queue = q; assert(submitted && unlocked == (q == V.pq) && pi->pNext);
     const VkPresentTimeGOOGLE *pt = pi->pNext->pTimes;
     assert(pt->presentID == ticket); deadline = pt->desiredPresentTime;
-    assert(deadline >= test_now); presented++; return 0;
+    presented++; return 0;
 }
-static uint64_t test_near(uint64_t anchor, uint64_t r, uint64_t t) {
-    if (t >= anchor) return anchor + (t - anchor + r / 2) / r * r;
-    uint64_t back = (anchor - t + r / 2) / r * r;
-    return anchor > back ? anchor - back : anchor;
+/* the rule itself: crates/rt-scheduler/tests/present_time.rs. Here: what it is asked, when, and what becomes of its answer */
+static PnPresentImage asked; static PnPresentTime answer;
+PnPresentTime pn_sched_present_time(PnPresentClock *clock, const PnPresentImage *image) {
+    assert(clock == &g_clock && submitted && !presented); asked = *image; return answer;
 }
-static uint64_t test_up(uint64_t anchor, uint64_t r, uint64_t t) {
-    if (t >= anchor) return anchor + (t - anchor + r - 1) / r * r;
-    return anchor - (anchor - t) / r * r;
-}
-static uint32_t test_hold(uint64_t period_ns, uint64_t r) {
-    if (!r || !period_ns) return 0;
-    uint64_t n = (period_ns + r / 2) / r;
-    uint64_t d = n * r > period_ns ? n * r - period_ns : period_ns - n * r;
-    return n >= 1 && n <= 64 && d * 100 <= r * 15 ? (uint32_t)n : 0;
-}
-uint64_t pn_sched_panel_grid_next_deadline(PnPanelGrid *g, uint64_t anchor, uint64_t r, uint64_t period_ns, uint64_t now, uint64_t deadline_ns, int32_t *late) {
-    uint32_t hold = test_hold(period_ns, r);
-    if (late) *late = 0;
-    if (!hold || !anchor) { g->last = 0; return 0; }
-    uint64_t lead = deadline_ns > r / 2 ? deadline_ns : r / 2;
-    uint64_t first = now + lead, t = g->last ? test_near(anchor, r, g->last + (uint64_t)hold * r) : 0;
-    if (t < first || t > first + 8ull * hold * r) { if (late) *late = g->last != 0; t = test_up(anchor, r, first); }
-    g->last = t;
-    return t;
-}
-/* the rule itself: crates/rt-scheduler/tests/meter_tests.rs. Here: which images are given to it, and with what hold */
-uint64_t pn_sched_panel_meter_next(PnPanelGrid *g, uint64_t anchor, uint64_t r, uint64_t period_ns, uint64_t now, uint64_t deadline_ns, int32_t *late) {
-    (void)anchor; *late = 0; metered = period_ns; assert(now == test_now);
-    return g->last = now + deadline_ns + r;
-}
-/* the learned lead: crates/rt-scheduler/tests/meter_lead_tests.rs. Here: frame generation's images are planned with it and noted with their desired time */
-static uint64_t noted;
-uint64_t pn_sched_meter_lead(PnMeterLead *l, uint64_t reported, uint64_t r) { (void)r; return l->lead = reported; }
-void pn_sched_meter_queued(PnMeterLead *l, uint64_t desired, uint64_t now) { (void)l; assert(now == test_now); noted = desired; }
 static struct { VkResult (*vkQueueSubmit)(int, int, const void *, int);
     VkResult (*vkQueuePresentKHR)(int, const VkPresentInfoKHR *); } vk = {submit, present};
 typedef struct { double period, hold; uint64_t ticket; } item;
@@ -108,58 +71,49 @@ static void exercise(void) {
     item value = {1. / 120, hold, ticket}; const item *it = &value;
     uint32_t idx = 0; unsigned k = 0; int si = 0; VkResult r;
 '''
-        body = early + '\n    test_now += wait_delay;\n' + tail + '\n    (void)pr;\n}\n'
+        body = '\n    test_now += wait_delay;\n' + tail + '\n    (void)pr;\n}\n'
         cases = r'''
 int nxhost_fps_limit_get(void) { return 30; }
 static void reset(void) {
-    const uint64_t anchor = 1000000000;
-    g_panel.period = g_refresh_ns; g_panel.last = anchor;
-    g_grid.last = anchor; g_last_desired = 0;
     g_grid_timed = g_grid_late = g_grid_presents = 0;
-    test_now = anchor + 2000000; queue_delay = wait_delay = deadline = 0;
+    test_now = 1002000000; queue_delay = wait_delay = deadline = 0;
     submit_error = hung = submitted = presented = unlocked = 0;
+    asked = (PnPresentImage){0}; answer = (PnPresentTime){.want = 5, .grid = 6, .late = 1};
 }
 int main(void) {
-    // The next four-refresh target is 33.75 ms after the anchor. A wait
-    // consumes its half-refresh submission margin; the old code gave the
-    // compositor an already elapsed deadline and still counted zero late.
+    // The time is chosen after every wait. One chosen before them gave the compositor an already elapsed deadline and still counted zero late
+    g_presentation_deadline = 11333333;
     for (int phase = 0; phase < 3; phase++) {
         reset();
         wait_delay = phase == 0 ? 30000000 : phase == 2 ? 20000000 : 0;
         queue_delay = phase == 1 ? 30000000 : phase == 2 ? 10000000 : 0;
         exercise();
         assert(submitted == 1 && presented == 1 && unlocked == 1);
-        assert(g_grid_timed == 1 && g_grid_presents == 1 && g_grid_late == 1);
+        assert(asked.now == 1032000000 && asked.refresh == g_refresh_ns && asked.period == 8333333 && asked.limit == 30 && asked.deadline == 11333333);
+        assert(asked.game && asked.grid_on && !asked.framegen && !asked.generated && !asked.fg_grid_on);
+        assert(deadline == 5 && g_grid_timed == 1 && g_grid_presents == 1 && g_grid_late == 1);
     }
-    reset(); exercise();
-    assert(g_grid_late == 0 && deadline == 1000000000 + 4 * g_refresh_ns - g_refresh_ns / 2);
-    // PEANUTS: the API timestamp is still future, but Android's 11.333 ms queue deadline has elapsed for the old target.
-    reset(); g_presentation_deadline = 11333333; test_now = 1000000000 + 27000000; exercise();
-    assert(g_grid_late == 1 && g_grid.last >= test_now + g_presentation_deadline);
-    // DM_VK_FG_GRID: a generated image (ticket 0) and the game frame after it both take the panel's grid, with frame generation's own hold
+    present_deadline_on = 0; reset(); answer = (PnPresentTime){0}; exercise();
+    assert(!asked.deadline && !deadline && !g_grid_timed && g_grid_presents == 1 && !g_grid_late);
+    present_deadline_on = 1;
+    // A generated image (ticket 0) and the game frame after it both ask with frame generation's own hold; the counts are of game frames
     g_fg_on = g_fg_n = fg_grid_on = 1; hold = 1. / 60;
     for (ticket = 0; ticket <= 7; ticket += 7) {
-        reset(); metered = noted = 0; exercise();
-        assert(metered / 1000 == 16666 && noted == deadline && deadline == test_now + g_presentation_deadline + g_refresh_ns - g_refresh_ns / 2 && !g_last_desired);
+        reset(); exercise();
+        assert(asked.period == 16666666 && asked.framegen && asked.generated && asked.fg_grid_on && asked.game == (ticket != 0) && deadline == 5);
         assert(g_grid_timed == (ticket != 0) && g_grid_presents == (ticket != 0));
     }
     // The queue for presents alone: with the driver's and the surface's word for it, switched on, and only with frame generation. The times stay the same
     for (int c = 0; c < 16; c++) {
-        g_pq_sc = c & 1; present_queue_on = c >> 1 & 1; g_fg_on = c >> 2 & 1; submit_error = 0; reset(); submit_error = c & 8 ? -1 : 0; on_queue = 0; exercise();
+        g_pq_sc = c & 1; present_queue_on = c >> 1 & 1; g_fg_on = c >> 2 & 1; reset(); submit_error = c & 8 ? -1 : 0; on_queue = 0; exercise();
         assert(unlocked == 1 && presented == !submit_error && (submit_error || on_queue == ((c & 7) == 7 ? V.pq : V.q)));
-        assert(submit_error || !g_fg_on || deadline == test_now + g_presentation_deadline + g_refresh_ns - g_refresh_ns / 2);
+        assert(submit_error || deadline == 5);
     }
-    g_pq_sc = 0; g_fg_on = present_queue_on = 1;
-    // A game frame without generated images is held to the frame limit (30), as without frame generation
-    ticket = 7; g_fg_n = 0; hold = 1. / 120; reset(); metered = 0; exercise(); assert(metered == 33333333);
-    // Switched off, or with frame generation off, the rule is not asked
-    g_fg_n = 1; fg_grid_on = 0; reset(); metered = noted = 0; g_last_desired = test_now + 20000000; hold = 1. / 60; exercise(); assert(!metered && g_last_desired > test_now + 36000000);
-    g_fg_on = 0; fg_grid_on = 1; hold = 0; reset(); exercise(); assert(!metered && !noted && g_grid_timed == 1);
-    g_presentation_deadline = 0;
+    g_pq_sc = 0;
     reset(); submit_error = -1; exercise();
-    assert(submitted == 1 && !presented && unlocked == 1 && !g_grid_presents);
+    assert(submitted == 1 && !presented && unlocked == 1 && !g_grid_presents && !asked.now);
     reset(); hung = 1; exercise();
-    assert(!submitted && !presented && unlocked == 1 && !g_grid_presents);
+    assert(!submitted && !presented && unlocked == 1 && !g_grid_presents && !asked.now);
     return 0;
 }
 '''

@@ -27,6 +27,7 @@ pub mod panel;
 pub mod picture_turn;
 pub mod present;
 pub mod present_policy;
+pub mod present_time;
 pub mod queue_waits;
 /// cbindgen:ignore
 pub mod tail;
@@ -90,6 +91,9 @@ pub use present_policy::{
     pn_sched_acq_timeout, pn_sched_acq_took, pn_sched_acq_wait_note, pn_sched_acq_wait_step,
     pn_sched_acq_wait_text, pn_sched_fit_rect, pn_sched_fit_size, pn_sched_fit_width,
     pn_sched_pick_present_mode, pn_sched_present_prewait,
+};
+pub use present_time::{
+    PnPresentClock, PnPresentImage, PnPresentTime, pn_sched_present_time, present_time,
 };
 pub use watchdog::{
     PN_WATCHDOG_DEFAULT_PERIOD_MS, PN_WATCHDOG_FAST_SLICE_MS, PN_WATCHDOG_IDLE_SLICE_MS,

@@ -733,6 +733,86 @@ typedef struct PnPresentPace {
 } PnPresentPace;
 
 /**
+ * The image's desired time and how it came about.
+ */
+typedef struct PnPresentTime {
+    /**
+     * Half a refresh before the one the image is meant for, `0`: as soon as possible.
+     */
+    uint64_t want;
+    /**
+     * The refresh on the measured grid, `0`: not on it.
+     */
+    uint64_t grid;
+    /**
+     * How long the image stays, and the lead it was planned with.
+     */
+    uint64_t period;
+    uint64_t lead;
+    /**
+     * The chain on the grid started over.
+     */
+    bool late;
+} PnPresentTime;
+
+/**
+ * What the present thread knows about the display. All zero is a valid start.
+ */
+typedef struct PnPresentClock {
+    struct PnPanel panel;
+    struct PnPanelGrid grid;
+    /**
+     * How long before a refresh frame generation's images must be queued, learned.
+     */
+    struct PnMeterLead lead;
+    /**
+     * The last image's desired time where the grid gave none.
+     */
+    uint64_t last_desired;
+} PnPresentClock;
+
+/**
+ * One image on its way to the display. Times in ns, `CLOCK_MONOTONIC`.
+ */
+typedef struct PnPresentImage {
+    /**
+     * After the GPU, gate and queue waits and the submission: a time chosen before them could be
+     * over by the time the image is queued.
+     */
+    uint64_t now;
+    /**
+     * The refresh period the driver tells, `0`: not known.
+     */
+    uint64_t refresh;
+    /**
+     * How long the image is to stay.
+     */
+    uint64_t period;
+    /**
+     * How long before a refresh Android wants the image (`DM_VK_PRESENT_DEADLINE`), `0`: not known.
+     */
+    uint64_t deadline;
+    /**
+     * The frame limit in fps, `0`: none.
+     */
+    int32_t limit;
+    /**
+     * A frame of the game's own, not a generated one.
+     */
+    bool game;
+    /**
+     * Frame generation is on, and it made images for this game frame.
+     */
+    bool framegen;
+    bool generated;
+    /**
+     * `DM_VK_PRESENT_GRID`, `DM_VK_FG_GRID`.
+     */
+    bool grid_on;
+    bool fg_grid_on;
+} PnPresentImage;
+
+/**
  * The fences handed to the queue. All zeroes is a new timeline.
  */
 typedef struct PnQueueFences {
@@ -1636,6 +1716,16 @@ void pn_sched_fit_rect(int32_t ew,
                        int32_t place_x,
                        int32_t place_y,
                        int32_t *out_r);
+
+/**
+ * [`present_time`] for the C side.
+ *
+ * # Safety
+ * `clock` must be null or point to a valid, writable [`PnPresentClock`], `image` be null or point to
+ * a valid [`PnPresentImage`].
+ */
+struct PnPresentTime pn_sched_present_time(struct PnPresentClock *clock,
+                                           const struct PnPresentImage *image);
 
 /**
  * [`PnQueueFences::whole`] for the C replay.
