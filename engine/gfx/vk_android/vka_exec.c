@@ -1407,8 +1407,8 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         switch (h.op) {
         case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_TEX: case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_CLEAR_TEX: case OP_CLEAR_BUF:
         case OP_COPY_B2B: case OP_COPY_B2T: case OP_COPY_T2B: case OP_COPY_T2T: case OP_DISPATCH: case OP_DLSS: case OP_BARRIER:
-        case OP_WAIT_EVENT: case OP_WAIT_SYNC: case OP_TF_STATE: if (!vka_rp_is_open()) vka_ub_flush_before(h.op, a);
-            break;
+        case OP_WAIT_EVENT: case OP_WAIT_SYNC: case OP_TF_STATE:
+            if (!vka_rp_is_open()) vka_ub_flush_before(h.op, a);
         }
         if (h.op == OP_DRAW || h.op == OP_DRAW_IDX) chunk_check();   // before a draw that opens a new pass
         switch (h.op) {   // a render pass a draw opened stays open across draws and state; anything else closes it first
