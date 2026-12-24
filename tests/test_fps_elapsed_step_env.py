@@ -21,6 +21,11 @@ class ElapsedStepEnv(unittest.TestCase):
         self.assertIn('__atomic_store_n((uint32_t *)(dm_fps_state + 0x3c), 1, __ATOMIC_RELAXED);', fn)
         self.assertIsNone(re.search(r'"[0-9a-f]{32}"', fn), 'no build ID in the frame step settings')
 
+    def test_the_frame_limit_asks_whether_the_main_has_the_clock(self):
+        lock = (REPO / 'engine/host/hle_fpslock.c').read_text(encoding='utf-8')
+        limit = lock[lock.index('static int limit_raw(void) {'):]
+        self.assertIn('pn_sched_rate_limit(l, DM_GAME_PRESENT_DISPLAY, dm_fps_state || g_fpw_main)', limit[:limit.index('\n}')])
+
     def test_launcher_passes_it_from_the_profile(self):
         self.assertIn('if (prof != null && prof.elapsedFrameStep) env.add("DM_FPS_ELAPSED_STEP=1");', ACTIVITY.read_text(encoding='utf-8'))
 
@@ -36,7 +41,7 @@ class ElapsedStepEnv(unittest.TestCase):
             steps += sorted({c[1] for l in (pt.read_text(encoding='utf-8').splitlines() if pt.is_file() else []) for c in [l.split('\t')] if c[0].startswith('step_') and len(c) > 1 and re.fullmatch(r'[0-9a-f]{32}', c[1])})
             self.assertTrue(steps and set(steps) <= mains, f'{t.parent.name}: FRAME_STEP builds {steps}, build rows {sorted(mains)}')
             found.append(t.parent.name)
-        self.assertEqual(found, ['01007300020FA000', '0100F2C0115B6000'], 'ASTRAL CHAIN and Tears of the Kingdom, the two builds loader.c named before')
+        self.assertEqual(found, ['01007300020FA000', '0100B99019412000', '0100F2C0115B6000'], 'ASTRAL CHAIN, Mario vs. Donkey Kong and Tears of the Kingdom')
 
 
 if __name__ == '__main__':

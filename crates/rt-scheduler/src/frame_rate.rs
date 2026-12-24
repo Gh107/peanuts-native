@@ -16,7 +16,9 @@ use crate::frame_step::{
     PN_FRAME_STEP_HOLD_MAX, PN_FRAME_STEP_KMINS, PN_FRAME_STEP_MAX, PnFrameProbe, PnFrameStep,
     PnFrameStepGpu,
 };
+use rt_config::env_store::pn_rt_env_get;
 use rt_config::log::{Lines, log};
+use std::ffi::CStr;
 use std::sync::atomic::{
     AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed, Ordering::SeqCst,
 };
@@ -503,6 +505,41 @@ impl Rate {
 
 static RATE: LazyLock<Rate> = LazyLock::new(Rate::default);
 
+/// The limit a main can hold, and whether that is another one than was asked for.
+fn held_limit(limit: i32, one_vsync: bool, clock_missing: bool) -> (i32, bool) {
+    if limit > 0 && limit < 60 && one_vsync && clock_missing {
+        (60, true)
+    } else {
+        (limit.max(0), false)
+    }
+}
+
+/// The frame limit this main can hold at full speed, 0 = none. A game that makes a frame every vsync and whose profile names
+/// a clock for its updates (`fps_step_elapsed`) counts frames as it shipped. In a main without that clock, one of a version the
+/// profile has no rows for or one prepared before it had them, a limit under 60 would slow the game down by as much, so 60
+/// stays. A game that shipped at 30 fps keeps its limit: there 30 is the right speed.
+///
+/// `one_vsync`: the profile's `present_interval display`. `clocked`: the main has the state page of a frame step, or memory
+/// rows of FPSLocker's.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_sched_rate_limit(limit: i32, one_vsync: bool, clocked: bool) -> i32 {
+    static CLOCK_NAMED: LazyLock<bool> = LazyLock::new(|| {
+        // SAFETY: a key that ends in zero; the answer is null or a text that is never freed.
+        unsafe {
+            let value = pn_rt_env_get(c"DM_FPS_ELAPSED_STEP".as_ptr());
+            !value.is_null() && CStr::from_ptr(value) == c"1"
+        }
+    });
+    static SAID: AtomicBool = AtomicBool::new(false);
+    let (held, raised) = held_limit(limit, one_vsync, !clocked && *CLOCK_NAMED);
+    if raised && !SAID.swap(true, Relaxed) {
+        log(format_args!(
+            "main: frame limit {limit} fps not applied, 60 stays: this main lacks the profile's patch that keeps the game's speed under 60 fps (prepare the game again, or another version)"
+        ));
+    }
+    held
+}
+
 /// # Safety
 /// `page` must be null or the frame step's state page, 64 bytes at a multiple of 8, there as long as the process.
 unsafe fn page_at(page: *mut u8) -> Option<&'static Page> {
@@ -813,6 +850,15 @@ mod tests {
         p.fixed.store(2, Relaxed);
         assert_eq!(r.deadline(&HOST, page, 1, period), period, "the game's own");
         assert_eq!(p.step.load(Relaxed), 3, "2, and late time paid back");
+    }
+
+    #[test]
+    fn a_main_without_its_clock_is_not_slowed_down() {
+        let held = |limit, one_vsync, clock_missing| held_limit(limit, one_vsync, clock_missing).0;
+        assert_eq!([held(30, true, true), held(45, true, true)], [60; 2]);
+        assert_eq!([held(30, true, false), held(30, false, true)], [30; 2]);
+        assert_eq!([held(60, true, true), held(120, true, true)], [60, 120]);
+        assert_eq!([held(0, true, true), held(-1, true, true)], [0; 2]);
     }
 
     #[test]

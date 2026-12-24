@@ -561,10 +561,9 @@ static int fps_limit_start(void) {
     if (atomic_compare_exchange_strong(&g_fps_limit, &was, l)) { g_fps_limit_src = e ? "DM_FPS_LIMIT" : "game profile fps_limit"; if (l) LOG("main: frame limit %d fps (%s)", l, g_fps_limit_src); }
     return atomic_load(&g_fps_limit);
 }
-// the thermal cap (rt-scheduler frame_rate.rs: serious or worse, back after 30 s fair; on Android only for a game that opts in, vka_perf.c dm_thermal_now) holds a
-// limit above 30 at 30, as the player's own choice of 30 would: the frame step's games had it, a limit through FPSLocker rows (Hogwarts Legacy) did not. A game without a
-// limit keeps its own rate. The state is sampled whatever the limit, so the 30 calm seconds also count while the limit is 30 or less: a limit raised after the device has
-// cooled is not held for another 30 s. The hold logs when it starts and when the device has cooled (a limit lowered to 30 or less while hot logs as itself)
+// the thermal cap (rt-scheduler frame_rate.rs; on Android only for a game that opts in, vka_perf.c dm_thermal_now) holds a limit above 30 at 30, as the player's own choice
+// of 30 would, also one through FPSLocker rows (Hogwarts Legacy). A game without a limit keeps its own rate. The state is sampled whatever the limit, so its 30 calm seconds
+// also count while the limit is 30 or less. The hold logs when it starts and when the device has cooled (a limit lowered to 30 or less while hot logs as itself)
 int dm_thermal_capped(void);
 #ifndef DM_TEST_THERMAL
 __attribute__((weak)) int dm_thermal_capped(void) { return 0; }   // nvn_present.c; host unit tests have no graphics layer (t_fpslock has its own)
@@ -577,6 +576,7 @@ static int limit_raw(void) {
         else if (!hot) LOG("main: frame limit %d fps again (thermal cap over)", l);
     }
     if (h) l = 30;
+    l = PN_SCHED(pn_sched_rate_limit(l, DM_GAME_PRESENT_DISPLAY, dm_fps_state || g_fpw_main), l);   // a main without the clock its profile names is not held under 60
     return fpslocker_effective(l > 0 ? l : 0);
 }
 // A game with a frame step (the rewriter's stubs, a state page: loader.c) steps its game time by the vsyncs the host hands it each frame (rt-scheduler frame_rate.rs). The limiter
