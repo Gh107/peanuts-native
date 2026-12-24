@@ -45,6 +45,7 @@ Every device below ran the 9-scenario Conformance APK (`hal.probe`, `hal.adaptiv
 | [mali.md](mali.md) | ARM Mali (`Mali-G615 MC6`, `Mali-G720 MC7/MC8`) conformance, `ShadowBufferPool` parity, PanVK, and Simulated Mali comparison |
 | [powervr.md](powervr.md) | Imagination PowerVR (Google Pixel 10, `Tensor G5`) conformance and the `PowerVr` backend |
 | [tester-reports.md](tester-reports.md) | Every tester report in date order, with its status; the full rows are in each GPU family's table |
+| [open-causes.md](open-causes.md) | What holds players back: the causes in all tester logs, ranked, with the state of each fix |
 | [xclipse.md](xclipse.md) | Samsung Exynos 2400 / Xclipse 940 (`SM-S731B`) progression across Samsung SPAL and Mesa RADV, and the first reports from an Exynos 2500 / Xclipse 950 (`SM-F766B`) |
 | [runtime-parts.md](runtime-parts.md) | The runtime parts that moved to Rust: shadow comparisons, A/B runs and corpus checks on the RG406V with job, build and result; the *Super Mario Odyssey* hang on Mali-G57 r40p0; field reports of `core-0.1.5` |
 | [renderer-phase0.md](renderer-phase0.md) | Renderer Phase 0: capture and `nxreplay` on `ShadowBufferPool` (RG406V), and the discard / tiled cache census |
