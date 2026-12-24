@@ -313,11 +313,22 @@ final class Readiness {
      * system: the system driver's name from an earlier check. null: the system driver, with no name known. Facts without a driver (the check did not answer): the pick
      */
     static String running(Map<String, String> f, String folder, String label, String system) {
-        if (f == null || !f.containsKey("driver.id")) return label != null ? label : system;
-        String custom = f.getOrDefault("driver.custom", ""), word = driverWord(f);
+        String custom = customRuns(f, label, system), word = driverWord(f);
+        if (custom == null) return label != null ? label : system;
         if (custom.isEmpty()) return word != null ? word : folder == null ? system : null;
         String tag = folder == null ? "" : folder.replaceAll("[^A-Za-z0-9._-]", "_");   // as the host writes it (vka_driver.c set_tag), which also cuts a long one
         return tag.equals(custom) || custom.length() >= 60 && tag.startsWith(custom) ? label : word != null ? word : custom;
+    }
+
+    /**
+     * The folder of the custom driver that runs, as the host names it; "" the system's; null: the facts do not say. The host names the folder it opened, but Android's
+     * loader falls back to the system driver when the library in it does not load: the facts are Qualcomm's own driver then, under the name of a Turnip
+     */
+    static String customRuns(Map<String, String> f, String label, String system) {
+        if (f == null || !f.containsKey("driver.custom")) return null;
+        String custom = f.get("driver.custom"), word = driverWord(f);
+        boolean fellBack = word != null && (word.equals(system) || "8".equals(f.getOrDefault("driver.id", "").trim()) && label != null && label.toLowerCase(Locale.ROOT).contains("turnip"));
+        return fellBack || !f.containsKey("driver.id") && custom.isEmpty() ? "" : f.containsKey("driver.id") ? custom : null;
     }
 
     /** A GPU's name as GLES's renderer string gives it, made short for the chip: "Adreno (TM) 840" reads "Adreno 840"; null or blank: null */
