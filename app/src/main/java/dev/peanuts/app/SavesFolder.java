@@ -160,6 +160,23 @@ final class SavesFolder {
                 + "Was it moved, deleted, or removed by a sync app? Put it back.";
     }
 
+    /**
+     * A game's whole save into a new place: the other users' saves and the device save first, then the main save, whose appearing makes the place this game's save. Each
+     * part gets its name only once it is complete and checked (copyPart), so a copy that stopped leaves nothing that looks like a save, and the next try goes on. A part
+     * the new place already holds must be the same one: another save there is never mixed with this one
+     */
+    static void copySave(File from, File to) throws IOException {
+        if (SaveStore.pending(from)) throw new IOException("a restore of its save was not finished: start the game once, which finishes it, then try again");
+        java.util.Map<File, File> parts = new java.util.LinkedHashMap<>();
+        for (java.util.Map.Entry<String, File> u : UserSaveDirs.others(from).entrySet()) parts.put(u.getValue(), new File(to.getPath() + SaveStore.USER_SUFFIX + u.getKey()));
+        parts.put(SaveStore.device(from), SaveStore.device(to));
+        parts.put(from, to);
+        for (java.util.Map.Entry<File, File> p : parts.entrySet())
+            if (SaveStore.hasFiles(p.getValue()) && (!SaveStore.hasFiles(p.getKey()) || SaveStore.scan(p.getKey()).diff(SaveStore.scan(p.getValue())) != null))
+                throw new IOException(p.getValue() + " holds another save. Pick another folder");
+        for (java.util.Map.Entry<File, File> p : parts.entrySet()) copyPart(p.getKey(), p.getValue());
+    }
+
     /** One part into place through a staging folder beside it; a part with no file is skipped, and so is a target part that holds a file already */
     static void copyPart(File from, File to) throws IOException {
         if (!SaveStore.hasFiles(from) || SaveStore.hasFiles(to)) return;
