@@ -604,7 +604,7 @@ run: $(B)/t_nvn_progsnap
 $(B)/t_android_t2tpath: t_android_t2tpath.c ../../include/pn_rendergraph.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_t2tpath.c $(call RT_LINK,rendergraph)
 run: $(B)/t_android_t2tpath
-# multisample depth resolve SPIR-V shader validation (vka_depthcopy_spv.h; vka_exec.c t2t_depth_draw)
+# multisample depth resolve SPIR-V shader validation (vka_depthcopy_spv.h; rt-vk-backend src/exec/sampled.rs)
 $(B)/t_android_depth_resolve: t_android_depth_resolve.c $(VKA)/vka_depthcopy_spv.h ../../include/pn_rendergraph.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_depth_resolve.c $(call RT_LINK,rendergraph)
 run: $(B)/t_android_depth_resolve

@@ -430,6 +430,11 @@ extern uint32_t g_diag;
 
 #define PN_VKB_UNSCALE_KIND 3
 
+/**
+ * `DrawTexture` was recorded (or had nothing to draw).
+ */
+#define PN_VKB_TEXTURE_DRAWN 16
+
 #define QueryPoolInfo_OCCLUSION 0
 
 #define QueryPoolInfo_TIMESTAMP 2
@@ -2127,6 +2132,13 @@ typedef struct PnVkbExecFns {
     PnVkbFn copy_image;
     PnVkbFn blit_image;
     PnVkbFn resolve_image;
+    PnVkbFn create_set_layout;
+    PnVkbFn drop_set_layout;
+    PnVkbFn drop_pipeline_layout;
+    PnVkbFn create_sampler;
+    PnVkbFn update_sets;
+    PnVkbFn push_sets;
+    PnVkbFn bind_sets;
 } PnVkbExecFns;
 
 /**
@@ -2159,6 +2171,16 @@ typedef struct PnVkbExecDevice {
      */
     struct PnVkbSpirv triangle;
     struct PnVkbSpirv fills[3];
+    /**
+     * Its pixel shader, which samples a colour, and those that write the sampled depth, of a texture and of sample 0.
+     */
+    struct PnVkbSpirv turn;
+    struct PnVkbSpirv depth_copy;
+    struct PnVkbSpirv depth_resolve;
+    /**
+     * Descriptors are pushed; else the replay has sets.
+     */
+    bool push_descriptors;
     /**
      * `vkGetDeviceProcAddr`, for what the replay's table has not.
      */
@@ -2299,16 +2321,6 @@ typedef struct PnVkbScratch {
 } PnVkbScratch;
 
 /**
- * `VkImageSubresourceLayers`, as the callbacks take it.
- */
-typedef struct PnVkbLayers {
-    uint32_t aspect;
-    uint32_t level;
-    uint32_t layer;
-    uint32_t layers;
-} PnVkbLayers;
-
-/**
  * What a copy needs of the replay beside [`PnVkbClearHost`].
  */
 typedef struct PnVkbCopyHost {
@@ -2378,17 +2390,6 @@ typedef struct PnVkbCopyHost {
      */
     int (*mirror_copy)(const void *copy, vka_img *from, vka_img *to);
     /**
-     * Copies depth, or the stencil, by a draw that samples the source: a rectangle's corners (x, y of the first and of the
-     * last, swapped where the copy mirrors) into a rectangle; 0 = not done.
-     */
-    int (*draw_depth)(vka_img *from,
-                      vka_img *to,
-                      const struct PnVkbLayers *part,
-                      const struct PnVkbLayers *into,
-                      const int32_t (*corners)[4],
-                      const struct PnVkbRect *rect,
-                      int stencil);
-    /**
      * The GPU writes a rectangle of some layers of a level; `line` of `file` says where.
      */
     void (*written_part)(vka_img *image,
@@ -2429,6 +2430,46 @@ typedef struct PnVkbCopyHost {
      */
     const PN_ATOMIC(uint64_t) *decoded;
 } PnVkbCopyHost;
+
+/**
+ * What DrawTexture samples: `vka_draw_source`.
+ */
+typedef struct PnVkbDrawSource {
+    uint64_t image;
+    /**
+     * The view's `VkImageSubresourceRange`: aspects, level and levels, layer and layers.
+     */
+    uint32_t range[5];
+    uint64_t sampler;
+    uint32_t size[2];
+} PnVkbDrawSource;
+
+/**
+ * What these draws need of the replay beside [`PnVkbClearHost`].
+ */
+typedef struct PnVkbSampledHost {
+    /**
+     * A descriptor set for this submission; 0 = there is none.
+     */
+    uint64_t (*descriptor_set)(uint64_t layout);
+    /**
+     * The view and the sampler behind two IDs of the pools; 0 = the texture has no colour view of two dimensions.
+     */
+    uint64_t (*source)(int texture, int sampler, void *cmd, struct PnVkbDrawSource *out);
+    /**
+     * The view of one layer of a level as a colour target; 0 = there is none.
+     */
+    uint64_t (*target)(vka_img *image, int32_t format, uint32_t level, uint32_t layer);
+    /**
+     * The GPU writes a level of the image as a colour target; `line` of `file` says where.
+     */
+    void (*written)(vka_img *image, int level, const char *file, int line);
+    /**
+     * Around a draw under the render condition the GPU decides.
+     */
+    void (*condition_begin)(void);
+    void (*condition_end)(void);
+} PnVkbSampledHost;
 
 /**
  * What LSFG 4 needs to know of the device beside what the textures know (`pn_vkb_tex_init`).
@@ -5172,20 +5213,6 @@ uint32_t pn_vkb_clear_depth(const struct PnVkbTargets *t, const void *c);
 uint32_t pn_vkb_clear_texture(const struct PnVkbTargets *t, const void *c);
 
 /**
- * The scissor (null: none) in the pixels of an image's level, into `out`: 1 when it leaves some of the level out. An empty
- * one leaves nothing.
- *
- * # Safety
- *
- * The image is live, `out` is valid.
- */
-int pn_vkb_scissored(const vka_img *im,
-                     uint32_t level,
-                     const void *scissor,
-                     uint32_t scale,
-                     struct PnVkbRect *out);
-
-/**
  * A clear a pass did not take after all: on the image, outside any pass, then a barrier.
  *
  * # Safety
@@ -5407,21 +5434,26 @@ void pn_vkb_proof_end(void *cmd, int slot);
 void pn_vkb_proof_refuse(void);
 
 /**
- * A pipeline of the replay's that draws the triangle of `vertex` into `color` with `blend`, or into the depth `format` and,
- * where `stencil` is one, the stencil: its `VkResult`.
+ * Hands over what these draws need of the replay. The first call counts.
  *
  * # Safety
  *
- * `blend` is null or a `VkPipelineColorBlendAttachmentState`, `out` is valid.
+ * `s` points to it; the callbacks stay callable from the replay thread.
  */
-int pn_vkb_rect_pipeline(uint64_t layout,
-                         uint64_t vertex,
-                         uint64_t pixel,
-                         uint32_t samples,
-                         int format,
-                         int stencil,
-                         const uint32_t (*blend)[8],
-                         uint64_t *out);
+void pn_vkb_sampled_host(const struct PnVkbSampledHost *s);
+
+/**
+ * `DrawTexture` of the queue in `state`: what it did ([`PN_VKB_TEXTURE_DRAWN`], `PN_VKB_CLEAR_UNSCALED`). `conditional`: the GPU
+ * decides whether it is drawn.
+ *
+ * # Safety
+ *
+ * `t` is the queue's state, `c` the record; on the replay thread, with a command buffer and no pass open.
+ */
+uint32_t pn_vkb_draw_texture(const struct PnVkbTargets *t,
+                             const void *c,
+                             const struct PnVkbState *state,
+                             bool conditional);
 
 /**
  * The replay begins to record a submission of `frame`: its first one counts.

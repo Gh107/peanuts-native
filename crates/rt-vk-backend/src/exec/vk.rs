@@ -7,7 +7,9 @@ use super::PnVkbExecDevice;
 use crate::facts::PnVkbRect;
 use crate::pipeline::vk::Graphics;
 use crate::texture::PnVkbFn;
-use crate::texture::vk::{BufferCopy, BufferImageCopy, ImageBlit, ImageCopy};
+use crate::texture::vk::{
+    BufferCopy, BufferImageCopy, ImageBlit, ImageCopy, SamplerInfo, SetLayoutInfo, WriteSet,
+};
 use std::ffi::{c_char, c_void};
 use std::ptr::null;
 
@@ -169,6 +171,13 @@ pub struct PnVkbExecFns {
     pub copy_image: PnVkbFn,
     pub blit_image: PnVkbFn,
     pub resolve_image: PnVkbFn,
+    pub create_set_layout: PnVkbFn,
+    pub drop_set_layout: PnVkbFn,
+    pub drop_pipeline_layout: PnVkbFn,
+    pub create_sampler: PnVkbFn,
+    pub update_sets: PnVkbFn,
+    pub push_sets: PnVkbFn,
+    pub bind_sets: PnVkbFn,
 }
 
 macro_rules! functions {
@@ -224,6 +233,13 @@ functions! {
     blit_image: fn(Handle, u64, i32, u64, i32, u32, *const ImageBlit, i32);
     /// `VkImageResolve` is laid out as a copy.
     resolve_image: fn(Handle, u64, i32, u64, i32, u32, *const ImageCopy);
+    create_set_layout: fn(Handle, *const SetLayoutInfo, *const c_void, *mut u64) -> i32;
+    drop_set_layout: fn(Handle, u64, *const c_void);
+    drop_pipeline_layout: fn(Handle, u64, *const c_void);
+    create_sampler: fn(Handle, *const SamplerInfo, *const c_void, *mut u64) -> i32;
+    update_sets: fn(Handle, u32, *const WriteSet, u32, *const c_void);
+    push_sets: fn(Handle, i32, u64, u32, u32, *const WriteSet);
+    bind_sets: fn(Handle, i32, u64, u32, u32, *const u64, u32, *const u32);
 }
 
 macro_rules! own_functions {
@@ -337,15 +353,48 @@ impl Device {
 
     /// A pipeline layout without sets, with push constants of `bytes` for `stages`.
     pub fn layout(&self, stages: u32, bytes: u32) -> Result<u64, i32> {
+        self.layout_with(&[], stages, bytes)
+    }
+
+    /// [`Self::layout`] with sets.
+    pub fn layout_with(&self, sets: &[u64], stages: u32, bytes: u32) -> Result<u64, i32> {
         let create = self.fns.create_pipeline_layout.ok_or(FEATURE_NOT_PRESENT)?;
         let push = [stages, 0, bytes];
         let i = PipelineLayoutInfo {
+            sets: sets.len() as u32,
+            set_layouts: sets.as_ptr(),
             ranges: 1,
             push: &push,
             ..Default::default()
         };
         // SAFETY: as `pool`.
         made(|out| unsafe { create(self.d.device, &i, null(), out) })
+    }
+
+    pub fn set_layout(&self, i: &SetLayoutInfo) -> Result<u64, i32> {
+        let create = self.fns.create_set_layout.ok_or(FEATURE_NOT_PRESENT)?;
+        // SAFETY: as `pool`.
+        made(|out| unsafe { create(self.d.device, i, null(), out) })
+    }
+
+    /// Destroys a pipeline layout and a set layout nothing uses, 0 = there is none.
+    pub fn drop_layouts(&self, layout: u64, set_layout: u64) {
+        let f = &self.fns;
+        // SAFETY: objects of the device that nothing uses.
+        unsafe {
+            if layout != 0 {
+                call!(f.drop_pipeline_layout(self.d.device, layout, null()));
+            }
+            if set_layout != 0 {
+                call!(f.drop_set_layout(self.d.device, set_layout, null()));
+            }
+        }
+    }
+
+    pub fn sampler(&self, i: &SamplerInfo) -> Result<u64, i32> {
+        let create = self.fns.create_sampler.ok_or(FEATURE_NOT_PRESENT)?;
+        // SAFETY: as `pool`.
+        made(|out| unsafe { create(self.d.device, i, null(), out) })
     }
 
     pub fn shader(&self, code: &super::PnVkbSpirv) -> Result<u64, i32> {

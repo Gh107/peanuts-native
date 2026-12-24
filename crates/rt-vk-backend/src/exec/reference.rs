@@ -404,6 +404,10 @@ fn begin(kind: u32) -> Option<Device> {
             depth_clear: 1,
             triangle: NO_CODE,
             fills: [NO_CODE; 3],
+            turn: NO_CODE,
+            depth_copy: NO_CODE,
+            depth_resolve: NO_CODE,
+            push_descriptors: false,
             proc_addr,
             fns: PnVkbExecFns {
                 begin_query,

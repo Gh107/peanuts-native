@@ -8,6 +8,8 @@ file in tests/c_memory, the clears and copies of vka_exec.c in tests/c_replay, a
 to the same in tests/c_texture, tests/c_lifetime and tests/c_writes, the windows over virtual pools of vka_mem.c in tests/c_windows and all else in that
 file in tests/c_memory, the clears and copies of vka_exec.c in tests/c_replay, what vka_present.c drew into the swapchain images in tests/c_present, and
 what it did with the window in tests/c_swapchain.
+to the same in tests/c_texture, tests/c_lifetime and tests/c_writes, the windows over virtual pools of vka_mem.c in tests/c_windows and all else in that
+file in tests/c_memory, the clears, copies and DrawTexture of vka_exec.c in tests/c_replay, and what vka_present.c drew into the swapchain images in tests/c_present.
 tests/c_exec has nothing left in C to link: its sums are made again from the C before the move."""
 import re
 import subprocess

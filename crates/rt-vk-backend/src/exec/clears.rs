@@ -124,10 +124,10 @@ pub const PN_VKB_CLEAR_UNSCALED: u32 = 2;
 pub const PN_VKB_CLEAR_LOGGED: u32 = 4;
 
 /// Where a render target's view, or a clear's, lies in an image.
-struct Part {
-    level: u32,
-    layer: u32,
-    layers: u32,
+pub(super) struct Part {
+    pub level: u32,
+    pub layer: u32,
+    pub layers: u32,
 }
 
 /// The layers of a level: a 3D texture's slices.
@@ -151,7 +151,7 @@ pub(super) fn image_level(im: &PnTexImg, mut level: u32) -> Option<u32> {
 }
 
 /// The level and the layers a render target's view names, cut to what the level has.
-fn target_part(im: &PnTexImg, v: Option<&PnNvnTextureView>) -> Option<Part> {
+pub(super) fn target_part(im: &PnTexImg, v: Option<&PnNvnTextureView>) -> Option<Part> {
     let set = |bit| v.filter(|v| v.set & bit != 0);
     let level = set(PnNvnTextureView::LEVELS).map_or(0, |v| v.base_level.into());
     let layers = set(PnNvnTextureView::LAYERS);
@@ -174,7 +174,7 @@ pub(super) fn format(nvn: i32) -> Option<PnFormatPlan> {
 }
 
 /// The format a view of `t` has.
-fn view_format(t: &PnNvnTexture, v: Option<&PnNvnTextureView>) -> Option<PnFormatPlan> {
+pub(super) fn view_format(t: &PnNvnTexture, v: Option<&PnNvnTextureView>) -> Option<PnFormatPlan> {
     let own = v.filter(|v| v.set & PnNvnTextureView::FORMAT != 0);
     format(own.map_or(t.d.format, |v| v.format.into()))
 }
@@ -1115,27 +1115,6 @@ pub unsafe extern "C" fn pn_vkb_clear_texture(t: *const PnVkbTargets, c: *const 
     // SAFETY: as documented.
     let (t, c) = unsafe { (*t, &*c.cast::<PClearTex>()) };
     clearing(t, |x| x.texture(c))
-}
-
-/// The scissor (null: none) in the pixels of an image's level, into `out`: 1 when it leaves some of the level out. An empty
-/// one leaves nothing.
-///
-/// # Safety
-///
-/// The image is live, `out` is valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_scissored(
-    im: *const PnTexImg,
-    level: u32,
-    scissor: *const c_void,
-    scale: u32,
-    out: *mut PnVkbRect,
-) -> c_int {
-    // SAFETY: as documented.
-    let (rect, cut) = unsafe { scissored(&*im, level, scissor.cast::<PScissor>().as_ref(), scale) };
-    // SAFETY: as documented.
-    unsafe { *out = rect };
-    cut.into()
 }
 
 /// A clear a pass did not take after all: on the image, outside any pass, then a barrier.

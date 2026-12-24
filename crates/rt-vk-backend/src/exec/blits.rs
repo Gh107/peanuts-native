@@ -58,35 +58,6 @@ struct Conversion {
 
 static KEPT: Mutex<Vec<Conversion>> = Mutex::new(Vec::new());
 
-/// `VkImageSubresourceLayers`, as the callbacks take it.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct PnVkbLayers {
-    pub aspect: u32,
-    pub level: u32,
-    pub layer: u32,
-    pub layers: u32,
-}
-
-impl From<PnVkbLayers> for Layers {
-    fn from(l: PnVkbLayers) -> Self {
-        Self {
-            aspect: l.aspect,
-            level: l.level,
-            layer: l.layer,
-            layers: l.layers,
-        }
-    }
-}
-
-/// The one level and layer of a conversion's image.
-const PLAIN: PnVkbLayers = PnVkbLayers {
-    aspect: ASPECT_COLOR,
-    level: 0,
-    layer: 0,
-    layers: 1,
-};
-
 /// `NVNcopyRegion`.
 type Box3 = [i32; 6];
 
@@ -479,11 +450,8 @@ impl Copying<'_> {
 
     fn depth_draw(&self, both: &Both<'_>, from: Corners, to: PnVkbRect, stencil: bool) -> bool {
         let corners = [from.x[0], from.y[0], from.x[1], from.y[1]];
-        let (s, d) = (both.sides.0.image, both.sides.1.image);
-        // SAFETY: live images, outside a pass.
-        unsafe {
-            (self.p.draw_depth)(s, d, &both.from, &both.to, &corners, &to, stencil.into()) != 0
-        }
+        let images = (both.sides.0.image, both.sides.1.image);
+        self.draw_depth(images, (&both.from, &both.to), corners, to, stencil)
     }
 
     /// `Downsample`: the part both textures have. A game may resolve a larger target into a smaller texture (Digimon Story
@@ -512,9 +480,9 @@ impl Copying<'_> {
             );
         }
         let r = ImageCopy {
-            from: both.from.into(),
+            from: both.from,
             from_at: [sr[0], sr[1], 0],
-            to: both.to.into(),
+            to: both.to,
             to_at: [dr[0], dr[1], 0],
             extent: [w, h, 1],
         };
@@ -606,9 +574,9 @@ impl Copying<'_> {
             );
         }
         let r = ImageCopy {
-            from: both.from.into(),
+            from: both.from,
             from_at: [sr[0], sr[1], if volume_s { sr[2] } else { 0 }],
-            to: both.to.into(),
+            to: both.to,
             to_at: [dr[0], dr[1], if volume_d { dr[2] } else { 0 }],
             extent: [w, h, depth],
         };
@@ -748,20 +716,20 @@ impl Copying<'_> {
         let (mut source, mut layers, mut corners) = (s.vk(), both.from, from);
         if through_s != 0 {
             let r = ImageCopy {
-                from: both.from.into(),
+                from: both.from,
                 from_at: at(sr),
-                to: PLAIN.into(),
+                to: Layers::FIRST,
                 to_at: [0; 3],
                 extent: whole(sr),
             };
             self.copy_image(s.vk(), through_s, &r);
             self.barrier((HERE, line!()));
-            (source, layers, corners) = (through_s, PLAIN, from.at_origin(sr));
+            (source, layers, corners) = (through_s, Layers::FIRST, from.at_origin(sr));
         }
-        let into = |to: PnVkbLayers, to_box| ImageBlit {
-            from: layers.into(),
+        let into = |to: Layers, to_box| ImageBlit {
+            from: layers,
             from_box: corners.boxed(),
-            to: to.into(),
+            to,
             to_box,
         };
         if through_d == 0 {
@@ -769,12 +737,12 @@ impl Copying<'_> {
             self.blit(source, d.vk(), &into(both.to, to), linear);
         } else {
             let to = [[0; 3], [dr[3], dr[4], 1]];
-            self.blit(source, through_d, &into(PLAIN, to), linear);
+            self.blit(source, through_d, &into(Layers::FIRST, to), linear);
             self.barrier((HERE, line!()));
             let r = ImageCopy {
-                from: PLAIN.into(),
+                from: Layers::FIRST,
                 from_at: [0; 3],
-                to: both.to.into(),
+                to: both.to,
                 to_at: at(dr),
                 extent: whole(dr),
             };
@@ -845,7 +813,7 @@ impl Copying<'_> {
         let layers = sr[5].max(1) as u32;
         let part = |i: &PnTexImg, level, first: u32, r: &Box3| {
             let volume = i.depth > 1;
-            PnVkbLayers {
+            Layers {
                 aspect: aspect & di.aspect,
                 level,
                 layer: if volume {
@@ -857,7 +825,7 @@ impl Copying<'_> {
             }
         };
         let (from, to) = (part(si, sl, sz, &sr), part(di, dl, dz, &dr));
-        let past = |p: &PnVkbLayers, i: &PnTexImg| p.layer.wrapping_add(p.layers) > i.layers;
+        let past = |p: &Layers, i: &PnTexImg| p.layer.wrapping_add(p.layers) > i.layers;
         if past(&from, si) || past(&to, di) {
             refuse!(self, "texture copy layers out of range");
         }
@@ -923,8 +891,8 @@ impl Copying<'_> {
 /// A copy between two textures, resolved: the images' subresources and the rectangles in their pixels.
 struct Both<'a> {
     sides: &'a (Side<'a>, Side<'a>),
-    from: PnVkbLayers,
-    to: PnVkbLayers,
+    from: Layers,
+    to: Layers,
     volumes: [bool; 2],
     layers: u32,
     sr: Box3,

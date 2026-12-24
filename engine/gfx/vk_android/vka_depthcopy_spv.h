@@ -1,4 +1,4 @@
-// SPIR-V of the scaled depth copy's fragment shader (vka_exec.c t2t_depth_draw; its vertex shader is the present's rot.vert, vka_present_rot.h): the source level sampled
+// SPIR-V of the scaled depth copy's fragment shader (rt-vk-backend src/exec/sampled.rs; its vertex shader is the present's rot.vert, vka_present_rot.h): the source level sampled
 // at the vertex shader's texture coordinate (nearest), written as the fragment's depth. Made from this GLSL with glslangValidator -V --target-env vulkan1.1 -g0 (spirv-val clean):
 //
 //   #version 450

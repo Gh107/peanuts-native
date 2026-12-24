@@ -5,6 +5,7 @@
 //! [`queries`] counts samples for the game's reports, [`times`] keeps the GPU times of the submissions and of the reports
 //! inside them, and [`completion`] is what the CPU does for a submission once the GPU has done it. [`clears`] clears the
 //! textures, in the pass over them where it can, and [`copies`] copies buffers, and between buffers and textures. [`blits`] copies between textures.
+//! [`sampled`] draws rectangles out of a texture: DrawTexture, and the depth copies a blit cannot make.
 
 /// A command of the table, which has them all on a device that draws.
 macro_rules! call {
@@ -27,6 +28,7 @@ mod ran;
 mod rect;
 #[cfg(test)]
 mod reference;
+pub mod sampled;
 pub mod times;
 mod vk;
 
@@ -90,6 +92,12 @@ pub struct PnVkbExecDevice {
     /// signed colour.
     pub triangle: PnVkbSpirv,
     pub fills: [PnVkbSpirv; 3],
+    /// Its pixel shader, which samples a colour, and those that write the sampled depth, of a texture and of sample 0.
+    pub turn: PnVkbSpirv,
+    pub depth_copy: PnVkbSpirv,
+    pub depth_resolve: PnVkbSpirv,
+    /// Descriptors are pushed; else the replay has sets.
+    pub push_descriptors: bool,
     /// `vkGetDeviceProcAddr`, for what the replay's table has not.
     pub proc_addr: PnVkbFn,
     pub fns: PnVkbExecFns,
@@ -109,6 +117,7 @@ struct Exec {
     times: times::Times,
     completion: completion::Completion,
     rects: rect::Rects,
+    sampled: sampled::Sampled,
 }
 
 impl Exec {
@@ -118,6 +127,7 @@ impl Exec {
             times: times::Times::new(),
             completion: completion::Completion::new(),
             rects: rect::Rects::new(),
+            sampled: sampled::Sampled::new(),
         }
     }
 }

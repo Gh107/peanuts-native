@@ -12,7 +12,6 @@ use crate::pipeline::vk::{
     BlendTarget, ColorBlend, DepthStencil, Dynamic, Graphics, InputAssembly, Multisample,
     Rasterization, Rendering, Stage, VertexInput, Viewport,
 };
-use std::ffi::c_int;
 use std::ptr::null;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -334,44 +333,5 @@ pub(super) fn draw(
         }
         call!(f.draw(cmd, 3, 1, 0, 0));
         call!(f.end_rendering(cmd));
-    }
-}
-
-/// A pipeline of the replay's that draws the triangle of `vertex` into `color` with `blend`, or into the depth `format` and,
-/// where `stencil` is one, the stencil: its `VkResult`.
-///
-/// # Safety
-///
-/// `blend` is null or a `VkPipelineColorBlendAttachmentState`, `out` is valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_rect_pipeline(
-    layout: u64,
-    vertex: u64,
-    pixel: u64,
-    samples: u32,
-    format: c_int,
-    stencil: c_int,
-    blend: *const [u32; 8],
-    out: *mut u64,
-) -> c_int {
-    let Some(d) = super::device() else {
-        return -3;
-    };
-    // SAFETY: as documented.
-    let into = match unsafe { blend.as_ref() } {
-        Some(blend) => Target::Color(format, blend),
-        None if stencil != 0 => Target::Stencil {
-            depth: format,
-            stencil,
-        },
-        None => Target::Depth(format),
-    };
-    match pipeline(d, layout, (vertex, pixel), samples, into) {
-        Ok(p) => {
-            // SAFETY: as documented.
-            unsafe { *out = p };
-            0
-        }
-        Err(r) => r,
     }
 }
