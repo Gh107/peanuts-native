@@ -62,7 +62,7 @@ void vka_shadow_sync_pre(void) { if (vka_shadow_on()) pn_vkb_shadow_sync(vka_don
 void vka_shadow_mark_pending(uint64_t pending_fence) { if (vka_shadow_on()) pn_vkb_shadow_mark(pending_fence); }
 int vka_shadow_commit(uint64_t fence) { return vka_shadow_on() && pn_vkb_shadow_commit(fence); }
 void vka_shadow_discard(void) { if (vka_shadow_on()) pn_vkb_shadow_discard(); }
-void vka_shadow_sync_post(uint64_t fence) { if (vka_shadow_on()) pn_vkb_shadow_done(fence); }
+void vka_shadow_sync_post(uint64_t fence) { if (vka_shadow_on() && !vka_hung()) pn_vkb_shadow_done(fence); }   // (a lost GPU left them half written)
 void vka_shadow_cap_prepare(void) { if (vka_shadow_on()) pn_vkb_shadow_capture(vka_done()); }
 const uint8_t *vka_shadow_cap_page(uintptr_t addr, size_t len) { return vka_shadow_on() ? pn_vkb_shadow_page(addr, len) : NULL; }
 void vka_shadow_replay_reset(void) { if (vka_shadow_on()) pn_vkb_shadow_reset(); }

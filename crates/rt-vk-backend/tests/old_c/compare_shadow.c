@@ -31,6 +31,7 @@ vka_dev V;
 uint32_t g_diag;
 uint64_t now_ns(void) { return 0; }
 uint64_t vka_done(void) { return g_done; }
+int vka_hung(void) { return 0; }
 struct PnLiveControls *vka_rt_live(void) { return g_cfg % 5 ? &g_live : NULL; }
 vka_mem_strategy_t vka_hal_mem_strategy(void) { return (vka_mem_strategy_t)g_strategy; }
 int vka_hal_shadow_cached(void) { return g_cfg >> 1 & 1; }
