@@ -213,7 +213,7 @@ static void pc_ready(void) {   // the same for every draw
     atomic_store_explicit(&open, 1, memory_order_release);
 }
 // Save cache and prewarm list after DM_VK_PCACHE_SAVE_S (default 20 s; a large cache with few new pipelines after DM_VK_PCACHE_SAVE_BIG_S, default 150 s) on the saver thread;
-// force=1 saves synchronously now (at suspend and at the end of the run); force=2 schedules within 3 s after a slow pipeline (> 1 s)
+// force=1 saves synchronously now (at suspend and at the end of the run); force=2 after a slow pipeline (> 1 s): 3 s after the last save, or after the gap a long write leaves
 void vka_pso_save(int force) { pn_vkb_cache_save(force, (int)PSO_LIVE_GET(pcache_save_s, 20u), (int)PSO_LIVE_GET(pcache_save_big_s, 150u)); }
 // PEANUTS: the Android front end calls this after the profile and pack are loaded, before entering guest code.
 static _Atomic int g_pp_done, g_pf_busy;

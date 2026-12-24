@@ -145,15 +145,15 @@ const PIECE: usize = 1 << 20;
 pub fn write_paced(path: &str, data: &[u8], hurry: &AtomicU32) -> (bool, Duration) {
     let mut rested = Duration::ZERO;
     let written = replace(path, |f| {
-        let (mut at, mut pieces) = (0, data.chunks(PIECE).peekable());
+        let mut pieces = data.chunks(PIECE).peekable();
         while let Some(piece) = pieces.next() {
             let t = Instant::now();
             f.write_all(piece)?;
             if pieces.peek().is_some() && hurry.load(Relaxed) == 0 {
-                store(f, at, piece.len())?;
+                // (not `sync_file_range`: through FUSE, as an app's own folder is mounted, it returns at once and does nothing)
+                f.sync_data()?;
                 rested += pause(rest(t.elapsed()), hurry);
             }
-            at += piece.len();
         }
         Ok(())
     });
@@ -174,41 +174,6 @@ fn pause(rest: Duration, hurry: &AtomicU32) -> Duration {
         std::thread::sleep(left.min(Duration::from_millis(10)));
     }
     t.elapsed()
-}
-
-/// Has the storage take `n` bytes of `f` from `at` on, and waits for it. A file system that cannot do it for a part of a
-/// file writes when it likes.
-#[cfg(all(
-    any(target_os = "linux", target_os = "android"),
-    target_pointer_width = "64"
-))]
-fn store(f: &File, at: usize, n: usize) -> std::io::Result<()> {
-    use std::os::fd::AsRawFd;
-    /// `SYNC_FILE_RANGE_WAIT_BEFORE`, `_WRITE`, `_WAIT_AFTER`
-    const ALL: libc::c_long = 7;
-    let (fd, at, n) = (
-        libc::c_long::from(f.as_raw_fd()),
-        at as libc::c_long,
-        n as libc::c_long,
-    );
-    // The call itself: Android's libc crate lacks the function.
-    // SAFETY: an open file, no memory; the arguments are registers of 64 bits.
-    if unsafe { libc::syscall(libc::SYS_sync_file_range, fd, at, n, ALL) } == 0 {
-        return Ok(());
-    }
-    let e = std::io::Error::last_os_error();
-    match e.raw_os_error() {
-        Some(libc::EIO | libc::ENOSPC | libc::EDQUOT) => Err(e),
-        _ => Ok(()),
-    }
-}
-
-#[cfg(not(all(
-    any(target_os = "linux", target_os = "android"),
-    target_pointer_width = "64"
-)))]
-fn store(_: &File, _: usize, _: usize) -> std::io::Result<()> {
-    Ok(())
 }
 
 /// `fill` writes the file that takes the place of the one at `path`: see [`write_whole`].

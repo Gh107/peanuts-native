@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! The pipeline cache's saves while pipelines are made and several threads ask for one: one save at a time, each file
-//! whole, and the last one holds everything. (What is written and when: tests/c_pipeline.)
+//! whole, and the last one holds everything. What is asked for while a large one is written waits, and is not forgotten. (What is written and when: tests/c_pipeline.)
 use rt_vk_backend::pipeline::cache::*;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
@@ -12,6 +12,11 @@ static CLOCK: AtomicU64 = AtomicU64::new(1);
 static SAVING: AtomicBool = AtomicBool::new(false);
 static SAVES: AtomicUsize = AtomicUsize::new(0);
 static THREADS: AtomicUsize = AtomicUsize::new(0);
+/// Bytes of the driver's cache beside those per pipeline.
+static MORE: AtomicUsize = AtomicUsize::new(0);
+/// The driver takes its time while this is set, and whether a save waits for it.
+static HOLD: AtomicBool = AtomicBool::new(false);
+static HELD: AtomicBool = AtomicBool::new(false);
 
 /// `vkCreatePipelineCache`, `vkGetPipelineCacheData`: 32 bytes and one per pipeline, which grows between two calls.
 unsafe extern "C" fn create(
@@ -25,7 +30,11 @@ unsafe extern "C" fn create(
 }
 unsafe extern "C" fn data(_: *mut c_void, cache: u64, n: *mut usize, out: *mut u8) -> c_int {
     assert_eq!(cache, 7);
-    let now = 32 + MADE.load(SeqCst) as usize;
+    while HOLD.load(SeqCst) {
+        HELD.store(true, SeqCst);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let now = 32 + MORE.load(SeqCst) + MADE.load(SeqCst) as usize;
     unsafe {
         if out.is_null() {
             *n = now;
@@ -134,5 +143,65 @@ fn saves_from_many_threads_are_one_at_a_time_and_whole() {
     assert_eq!(std::fs::read(&path).unwrap().len(), 32 + 206);
     let stamp = std::fs::read_to_string(dir.join("own.bin.lib")).unwrap();
     assert!(stamp.starts_with("0000000000001234\n"), "{stamp}");
+    a_slow_pipeline_made_during_a_large_save_is_saved_after_the_gap(&path);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// (Of the test above: a process has one cache.)
+fn a_slow_pipeline_made_during_a_large_save_is_saved_after_the_gap(path: &std::path::Path) {
+    let made = |seconds: u64| {
+        MADE.fetch_add(1, SeqCst);
+        CLOCK.fetch_add(seconds * 1_000_000_000, SeqCst);
+    };
+    let settled = || std::thread::sleep(Duration::from_millis(100));
+    // over 32 MB: with few new pipelines the next save is 150 s away
+    MORE.store(33 << 20, SeqCst);
+    let before = SAVES.load(SeqCst);
+    let saves = || SAVES.load(SeqCst) - before;
+    HOLD.store(true, SeqCst);
+    made(200);
+    pn_vkb_cache_save(0, 20, 150);
+    until("the thread is at its save", || HELD.load(SeqCst));
+    // asked for meanwhile: not written right after it
+    made(50);
+    pn_vkb_cache_save(2, 20, 150);
+    HOLD.store(false, SeqCst);
+    until("the large save", || saves() == 1);
+    settled();
+    assert_eq!(saves(), 1, "a second save right after the first");
+    // but remembered: the next one who asks has it made, long before the 150 s (the gap is that of a write of 33 MB)
+    CLOCK.fetch_add(50_000_000_000, SeqCst);
+    until("the slow pipeline's save", || {
+        pn_vkb_cache_save(0, 20, 150);
+        saves() == 2
+    });
+    let size = std::fs::metadata(path).unwrap().len();
+    assert_eq!(size, 32 + (33 << 20) + MADE.load(SeqCst));
+    settled();
+    // and once: a pipeline that was not slow waits its 150 s
+    made(100);
+    pn_vkb_cache_save(0, 20, 150);
+    settled();
+    assert_eq!(saves(), 2);
+    until("the next slow pipeline's save", || {
+        pn_vkb_cache_save(2, 20, 150);
+        saves() == 3
+    });
+    // one that waits brings the next save forward, and never puts it off: every second stays every second
+    MORE.store(0, SeqCst);
+    made(200);
+    until("a small save, which leaves no gap", || {
+        pn_vkb_cache_save(0, 20, 150);
+        saves() == 4
+    });
+    settled();
+    made(1);
+    pn_vkb_cache_save(2, 1, 150);
+    settled();
+    assert_eq!(saves(), 4);
+    CLOCK.fetch_add(1_000_000_000, SeqCst);
+    until("the save of every second", || {
+        pn_vkb_cache_save(0, 1, 150);
+        saves() == 5
+    });
 }

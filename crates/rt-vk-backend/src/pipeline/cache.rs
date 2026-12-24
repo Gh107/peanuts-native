@@ -28,7 +28,8 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -120,8 +121,11 @@ struct Cache {
     saves: Mutex<Saves>,
     /// Threads that wait for the save that runs: it does not rest.
     hurry: AtomicU32,
-    /// Seconds the next save keeps from the last one's start.
+    /// Seconds the next save keeps from the last one's start: the longest while the saving thread is at one, so that what
+    /// is asked for meanwhile does not write the whole cache again right after it.
     gap: AtomicU64,
+    /// A slow pipeline waits for its save: one refused for now is made as soon as it may be, by whoever asks next.
+    slow: AtomicBool,
     saved_made: AtomicU64,
     saved_at: AtomicU64,
     spent: AtomicU64,
@@ -137,6 +141,8 @@ struct Saves {
     /// The last cache written: its hash (0: none) and length.
     hash: u64,
     len: usize,
+    /// How long the paced write of the save that runs took.
+    took: Duration,
 }
 
 // SAFETY: the host's handles and functions are for any thread, the stamp's entries are owned.
@@ -202,6 +208,7 @@ impl Cache {
             saves: Mutex::default(),
             hurry: AtomicU32::new(0),
             gap: AtomicU64::new(0),
+            slow: AtomicBool::new(false),
             saved_made: AtomicU64::new(0),
             saved_at: AtomicU64::new(0),
             spent: AtomicU64::new(0),
@@ -425,12 +432,9 @@ impl Cache {
             true => write_paced(path, &data, &self.hurry),
             false => (write_whole(path, &data), Duration::ZERO),
         };
-        let gap = if paced {
-            t.elapsed() * GAP
-        } else {
-            Duration::ZERO
-        };
-        self.gap.store(gap.as_secs().min(LONGEST_GAP), Relaxed);
+        if paced {
+            saves.took = t.elapsed();
+        }
         if !written {
             if UNWRITTEN.within(2) {
                 red(&format!("pipeline cache not written to {path}"));
@@ -475,6 +479,9 @@ impl Cache {
     /// `now`: on the thread that asks, which waits for it; else on the saving thread.
     fn save(&self, all: bool, now: bool) {
         let mut saves = if now { self.alone() } else { lock(&self.saves) };
+        saves.took = Duration::ZERO;
+        // before the count is read: a slow pipeline from here on asks for the next save
+        self.slow.swap(false, Acquire);
         let (t, made) = (self.now(), self.made());
         let open = self.handle.load(Relaxed) != 0 && !self.path.is_empty();
         let written = if open && made != self.saved_made.load(Relaxed) {
@@ -500,6 +507,10 @@ impl Cache {
                 rested as f64 / 1e6
             ));
         }
+        if !now {
+            let gap = (saves.took * GAP).as_secs().min(LONGEST_GAP);
+            self.gap.store(gap, Relaxed);
+        }
     }
 
     /// See [`pn_vkb_cache_save`].
@@ -520,8 +531,16 @@ impl Cache {
             if made == saved && !h.lists_due.is_some_and(|f| unsafe { f() }) {
                 return;
             }
-            let mut wait = if how == 2 { 3 } else { every.max(1) };
-            if how != 2 && made != saved && made - saved < FEW && self.bytes.load(Relaxed) > BIG {
+            if how == 2 {
+                self.slow.store(true, Release);
+            }
+            let slow = self.slow.load(Relaxed);
+            let mut wait = match how {
+                2 => 3,
+                _ if slow => every.clamp(1, 3), // (sooner, never later)
+                _ => every.max(1),
+            };
+            if !slow && made != saved && made - saved < FEW && self.bytes.load(Relaxed) > BIG {
                 wait = wait.max(every_big);
             }
             let wait = (wait as u64).max(self.gap.load(Relaxed));
@@ -549,6 +568,9 @@ impl Cache {
             let wanted = self.wake.wait_while(lock(&self.wanted), idle);
             let Wanted { save, work } =
                 std::mem::take(&mut *wanted.unwrap_or_else(PoisonError::into_inner));
+            if save {
+                self.gap.store(LONGEST_GAP, Relaxed);
+            }
             _ = catch_unwind(AssertUnwindSafe(|| {
                 if let Some(work) = work {
                     work();
@@ -574,7 +596,7 @@ pub(super) fn soon(work: fn()) {
     }
 }
 
-/// A slow pipeline was made: saved within seconds.
+/// A slow pipeline was made: saved three seconds after the last save, or when the gap after a long write is over.
 pub(super) fn slow_one() {
     if let Some(c) = CACHE.get() {
         _ = catch_unwind(AssertUnwindSafe(|| c.ask(2, 0, 0)));
@@ -621,7 +643,8 @@ pub extern "C" fn pn_vkb_cache_start() {
 }
 
 /// Saves the cache and the lists beside it when something is new: `how` 0 every `every` seconds (a large cache with few
-/// new pipelines every `every_big`), 2 after three seconds at most (a slow pipeline was made), 1 now, on this thread.
+/// new pipelines every `every_big`), 2 three seconds after the last save (a slow pipeline was made; refused for now, it is
+/// made by the next call that may), 1 now, on this thread. After a long write 0 and 2 wait four times as long as it took.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_cache_save(how: i32, every: i32, every_big: i32) {
     if let Some(c) = CACHE.get() {
