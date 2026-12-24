@@ -106,7 +106,7 @@ GPU1:
                 / "aarch64-linux-android33-clang"
             )
             clang.parent.mkdir(parents=True)
-            clang.write_text("#!/bin/sh\n", encoding="utf-8")
+            clang.write_text("stub\n", encoding="utf-8")
             env = {"ANDROID_HOME": str(sdk), "PATH": ""}
             cap = testlab.android_capability(env, home=Path(td) / "home")
             self.assertEqual(cap.status, "OK")
@@ -158,7 +158,7 @@ GPU1:
             (icd_dir / "lvp_icd.json").write_text("{}", encoding="utf-8")
             bindir = Path(td) / "bin"   # its own vulkaninfo: a machine without vulkan-tools has none in /usr/bin
             bindir.mkdir()
-            (bindir / "vulkaninfo").write_text("#!/bin/sh\n", encoding="utf-8")
+            (bindir / "vulkaninfo").write_text("stub\n", encoding="utf-8")
             (bindir / "vulkaninfo").chmod(0o755)
 
             def fake_run(cmd, **kwargs):
@@ -184,7 +184,7 @@ GPU1:
             repo = Path(td)
             venv_py = repo / ".venv" / "bin" / "python3"
             venv_py.parent.mkdir(parents=True)
-            venv_py.write_text("#!/bin/sh\n", encoding="utf-8")
+            venv_py.write_text("stub\n", encoding="utf-8")
             env = {"PATH": "", "TESTLAB_PYTHON": ""}
             found = testlab.find_lz4_python(
                 repo, env, has_packages=lambda py: Path(py).as_posix().endswith(".venv/bin/python3")
@@ -193,7 +193,7 @@ GPU1:
             self.assertIsNone(testlab.find_lz4_python(repo, env, has_packages=lambda py: False))
             # TESTLAB_PYTHON wins when it has both packages.
             other = repo / "other-python"
-            other.write_text("#!/bin/sh\n", encoding="utf-8")
+            other.write_text("stub\n", encoding="utf-8")
             found = testlab.find_lz4_python(
                 repo,
                 {"PATH": "", "TESTLAB_PYTHON": str(other)},
@@ -207,7 +207,7 @@ GPU1:
             bindir = Path(td) / "bin"
             bindir.mkdir()
             adb = bindir / "adb"
-            adb.write_text("#!/bin/sh\n", encoding="utf-8")
+            adb.write_text("stub\n", encoding="utf-8")
             adb.chmod(0o755)
 
             def fake_run(cmd, **kwargs):

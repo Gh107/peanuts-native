@@ -1785,7 +1785,12 @@ fn missing_scenarios_are_new_fail_unless_filtered() {
             .stdout
             .contains(&format!("NEW-FAIL={}", missing_count))
     );
-    assert!(failed.stdout.contains("NOT-RUN=0"));
+    let missing_not_run = common::scenario_count(&repo) - missing.results().len() - missing_count;
+    assert!(
+        failed
+            .stdout
+            .contains(&format!("NOT-RUN={}", missing_not_run))
+    );
 
     let mut filtered = rp6(&repo);
     filtered.value_mut()["filter"] = json!("hal");

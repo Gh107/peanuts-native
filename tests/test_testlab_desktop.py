@@ -20,6 +20,8 @@ SCRIPTS = REPO / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import testlab  # noqa: E402
 
+FAKE_CARGO = str(Path("fake-bin") / "cargo")
+
 
 def completed(cmd, rc=0, out="", err=""):
     return subprocess.CompletedProcess(cmd, rc, out, err)
@@ -108,7 +110,7 @@ class DesktopLevelTests(unittest.TestCase):
             judge = testlab.ensure_judge_binary()
             binary = repo / "crates" / "target" / "debug" / desktop_exe_name()
             binary.parent.mkdir(parents=True)
-            binary.write_text("#!/bin/sh\n", encoding="utf-8")
+            binary.write_text("stub\n", encoding="utf-8")
             icd = base / "lvp_icd.json"
             if icd_present:
                 icd.write_text("{}\n", encoding="utf-8")
@@ -156,7 +158,7 @@ class DesktopLevelTests(unittest.TestCase):
                     testlab,
                     "_find_executable",
                     side_effect=lambda name, _env: (
-                        "/usr/bin/cargo" if cargo_present and name == "cargo" else None
+                        FAKE_CARGO if cargo_present and name == "cargo" else None
                     ),
                 ),
                 mock.patch.object(testlab, "_run_logged", side_effect=fake_run_logged),
@@ -188,7 +190,7 @@ class DesktopLevelTests(unittest.TestCase):
         self.assertEqual(
             recorded["build_cmds"][0],
             [
-                "/usr/bin/cargo",
+                FAKE_CARGO,
                 "build",
                 "--locked",
                 "--manifest-path",

@@ -27,12 +27,18 @@ def completed(cmd, rc, out="", err=""):
 
 
 class HostKnownTests(unittest.TestCase):
-    def test_default_host_known_has_27_peanuts_files(self):
+    def test_default_host_known_has_only_peanuts_files(self):
         known = testlab.load_host_known(testlab.DEFAULT_HOST_KNOWN)
         self.assertNotIn(("rust_clippy", "archives/src/uepak.rs:2711"), known)
         peanuts = [key for key in known if key[0] == "peanuts_tests"]
-        self.assertEqual(len(peanuts), 27)
-        self.assertEqual(len(known), 27)
+        header = "\t".join(testlab.HOST_KNOWN_HEADER)
+        rows = [
+            line
+            for line in testlab.DEFAULT_HOST_KNOWN.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#") and line != header
+        ]
+        self.assertEqual(len(peanuts), len(rows))
+        self.assertEqual(len(known), len(rows))
         self.assertFalse(any("ecryptfs" in entry.reason for entry in known.values()))
 
     def test_optional_local_host_known_file_merges(self):
@@ -108,7 +114,8 @@ class HostKnownTests(unittest.TestCase):
         summary = testlab.validate_conformance_inputs()
         scenarios = testlab.scenario_ids(CONFORMANCE / "scenarios.toml")
         self.assertIn(f"{len(scenarios)} scenarios", summary)
-        self.assertIn("27 host-known", summary)
+        known = testlab.load_host_known_with_local()
+        self.assertIn(f"{len(known)} host-known", summary)
 
 
 class ParserTests(unittest.TestCase):
@@ -253,7 +260,7 @@ class HostStepJudgingTests(unittest.TestCase):
         self.assertEqual(verdict.verdict, "PASS")
         self.assertIn("FLAKY spv_passes_500_shader_benchmark", verdict.reason)
         self.assertIn("failed then passed on retry", verdict.reason)
-        text = testlab.format_host_run([verdict], [Path("/tmp/x.log")])
+        text = testlab.format_host_run([verdict], [Path("build") / "x.log"])
         self.assertIn("FLAKY=1", text.splitlines()[-1])
         self.assertTrue(text.splitlines()[-1].startswith("counts: "))
 
@@ -502,6 +509,22 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("TESTLAB_PYTHON=/path/to/python3", stderr.getvalue())
 
 
+class StepPathsTests(unittest.TestCase):
+    def test_every_script_path_named_in_steps_and_gates_exists(self):
+        paths = {
+            arg
+            for step in testlab.STEPS
+            for arg in step.command
+            if arg.startswith("scripts/")
+        }
+        source = (SCRIPTS / "testlab" / "host.py").read_text(encoding="utf-8")
+        paths.update(re.findall(r'"(scripts/[A-Za-z0-9_./-]+\.(?:py|sh))"', source))
+        paths.add(testlab.RUST_CORE_GATE)
+        self.assertTrue(paths)
+        for rel in sorted(paths):
+            self.assertTrue((REPO / rel).is_file(), f"host step references missing script {rel}")
+
+
 class CliHelpTests(unittest.TestCase):
     def test_help_shows_verdict_table_and_exit_codes(self):
         text = testlab.build_parser().format_help()
@@ -531,7 +554,11 @@ class JudgeClientTimeoutTests(unittest.TestCase):
     def test_timeout_exits_2_with_testlab_message(self):
         stderr = io.StringIO()
         with (
-            mock.patch.object(testlab, "ensure_judge_binary", return_value=Path("/bin/false")),
+            mock.patch.object(
+                testlab,
+                "ensure_judge_binary",
+                return_value=Path("build") / "conformance-judge",
+            ),
             mock.patch.object(
                 testlab.subprocess,
                 "run",

@@ -65,6 +65,10 @@ def desktop_report_name(shortsha: str, timestamp: str) -> str:
     return f"desktop-{shortsha}-{timestamp}.json"
 
 
+def desktop_binary_name() -> str:
+    return "desktop-host.exe" if os.name == "nt" else "desktop-host"
+
+
 def resolve_icd_path(args: argparse.Namespace, env: dict[str, str]) -> Path:
     raw = getattr(args, "icd", None) or env.get("TESTLAB_ICD") or default_icd()
     return Path(raw).expanduser().resolve()
@@ -157,7 +161,7 @@ def cmd_run_desktop(args: argparse.Namespace) -> int:
             format_host_run([verdict], [build_log], root=repo, report_path=None)
         )
         return 1
-    exe = "desktop-host.exe" if os.name == "nt" else "desktop-host"
+    exe = desktop_binary_name()
     binary = target_dir(repo, run_env) / "debug" / exe
     if not binary.is_file():
         verdict = HostVerdict(

@@ -120,8 +120,10 @@ class DeviceStateParsingTests(unittest.TestCase):
                 return completed(cmd, 0, "mWakefulness=Awake\n")
             self.fail(f"unexpected adb command {cmd!r} {tail}")
 
-        adb = "/usr/bin/adb"
-        state = testlab.capture_device_state(adb, "SER1", {"PATH": "/usr/bin"}, fake_run)
+        adb = str(Path("fake-bin") / ("adb.cmd" if os.name == "nt" else "adb"))
+        state = testlab.capture_device_state(
+            adb, "SER1", {"PATH": str(Path("fake-bin"))}, fake_run
+        )
         self.assertEqual(state["format"], testlab.STATE_SCHEMA)
         self.assertEqual(state["performance_mode"], 2)
         self.assertEqual(state["battery_level"], 80)
@@ -137,7 +139,10 @@ class DeviceStateParsingTests(unittest.TestCase):
 
     def test_capture_device_state_tolerates_adb_errors(self):
         state = testlab.capture_device_state(
-            "/usr/bin/adb", "SER1", {}, lambda cmd, **kw: completed(cmd, 1, "", "error")
+            str(Path("fake-bin") / "adb"),
+            "SER1",
+            {},
+            lambda cmd, **kw: completed(cmd, 1, "", "error"),
         )
         self.assertIsNone(state["performance_mode"])
         self.assertIsNone(state["charging"])
@@ -170,7 +175,7 @@ class DeviceStateParsingTests(unittest.TestCase):
             bindir = Path(td) / "bin"
             bindir.mkdir()
             adb = bindir / ("adb.cmd" if os.name == "nt" else "adb")
-            adb.write_text("#!/bin/sh\n", encoding="utf-8")
+            adb.write_text("stub\n", encoding="utf-8")
             adb.chmod(0o755)
 
             def fake_run(cmd, **kwargs):

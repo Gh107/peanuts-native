@@ -24,6 +24,9 @@ RP6_SIM_FIXTURE = FIXTURES / "rp6-legacy-baseline-0.2.1-sim.json"
 sys.path.insert(0, str(SCRIPTS))
 import testlab  # noqa: E402
 
+FAKE_PATH = str(Path("fake-bin"))
+FAKE_ADB = str(Path(FAKE_PATH) / ("adb.cmd" if os.name == "nt" else "adb"))
+
 SCENARIOS = testlab.scenario_ids(CONFORMANCE / "scenarios.toml")
 # The scenarios every checked-in report has: a `new = true` entry is judged only where a report or its baseline has it
 with open(CONFORMANCE / "scenarios.toml", "rb") as _f:
@@ -162,7 +165,7 @@ class DeviceRunRepeatTests(unittest.TestCase):
                 mock.patch.object(testlab, "DEFAULT_BASELINES_DIR", baselines),
                 mock.patch.object(testlab, "timestamp_now", return_value="20261214-000000"),
                 mock.patch.object(testlab, "short_commit", return_value="abc1234"),
-                mock.patch.object(testlab.shutil, "which", return_value="/usr/bin/adb"),
+                mock.patch.object(testlab.shutil, "which", return_value=FAKE_ADB),
                 mock.patch.object(testlab, "resolve_device_serial", return_value="SER1"),
                 mock.patch.object(
                     testlab,
@@ -833,27 +836,27 @@ class DeviceHelpersTests(unittest.TestCase):
             0,
             "List of devices attached\nSER1 device model:Retroid_Pocket_6\n",
         )
-        with mock.patch.object(testlab.shutil, "which", return_value="/usr/bin/adb"):
+        with mock.patch.object(testlab.shutil, "which", return_value=FAKE_ADB):
             self.assertEqual(
-                testlab.resolve_device_serial("SER9", {"PATH": "/usr/bin"}), "SER9"
+                testlab.resolve_device_serial("SER9", {"PATH": FAKE_PATH}), "SER9"
             )
             self.assertEqual(
-                testlab.resolve_device_serial(None, {"PATH": "/usr/bin"}, lambda cmd, **kw: fake),
+                testlab.resolve_device_serial(None, {"PATH": FAKE_PATH}, lambda cmd, **kw: fake),
                 "SER1",
             )
         with mock.patch.object(testlab.shutil, "which", return_value=None):
             with self.assertRaises(testlab.EnvironmentProblem):
                 testlab.resolve_device_serial("SER9", {"PATH": ""})
-        with mock.patch.object(testlab.shutil, "which", return_value="/usr/bin/adb"):
+        with mock.patch.object(testlab.shutil, "which", return_value=FAKE_ADB):
             for exc in (
                 subprocess.TimeoutExpired(["adb", "devices"], 20),
                 OSError("adb exploded"),
             ):
                 with self.subTest(exc=type(exc).__name__):
-                    def boom(cmd, **kwargs):
-                        raise exc
+                    def boom(cmd, _exc=exc, **kwargs):
+                        raise _exc
                     with self.assertRaises(testlab.EnvironmentProblem):
-                        testlab.resolve_device_serial(None, {"PATH": "/usr/bin"}, boom)
+                        testlab.resolve_device_serial(None, {"PATH": FAKE_PATH}, boom)
 
     def test_device_shell_command_flags(self):
         standard = testlab.device_run_shell_command("", sim_mali=False, app_version="0.2.1", commit="abc1234")
@@ -921,7 +924,7 @@ class DeviceRunCliTests(unittest.TestCase):
                 mock.patch.object(testlab, "DEFAULT_BASELINES_DIR", baselines),
                 mock.patch.object(testlab, "timestamp_now", return_value="20261214-000000"),
                 mock.patch.object(testlab, "short_commit", return_value="abc1234"),
-                mock.patch.object(testlab.shutil, "which", return_value="/usr/bin/adb"),
+                mock.patch.object(testlab.shutil, "which", return_value=FAKE_ADB),
                 mock.patch.object(testlab, "resolve_device_serial", return_value="SER1"),
                 mock.patch.object(
                     testlab,

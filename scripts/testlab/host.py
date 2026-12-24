@@ -34,6 +34,8 @@ from .paths import (
 )
 from .util import _display_path, _find_executable, _run_capture, _run_logged, _write_log
 
+RUST_CORE_GATE = "scripts/rust_core_gate.py"
+
 
 @dataclass(frozen=True)
 class HostKnownEntry:
@@ -349,17 +351,17 @@ def _crlf_step(step: Step, log_path: Path, ctx: RunContext) -> StepOutcome:
     return StepOutcome(failures=failures, log=log_path, exit_code=proc.returncode)
 
 def _rust_core_gate_step(step: Step, log_path: Path, ctx: RunContext) -> StepOutcome:
-    gate = ctx.repo / "scripts" / "rust_core_gate.py"
+    gate = ctx.repo / RUST_CORE_GATE
     if not gate.is_file():
         _write_log(
             log_path,
-            "OK: scripts/rust_core_gate.py is not present on this base; skipped\n",
+            f"OK: {RUST_CORE_GATE} is not present on this base; skipped\n",
             append=False,
         )
         return StepOutcome(
             exit_code=0,
             log=log_path,
-            note="scripts/rust_core_gate.py not present; skipped",
+            note=f"{RUST_CORE_GATE} not present; skipped",
         )
     return _simple_command_step(step, log_path, ctx)
 
@@ -498,11 +500,9 @@ def _peanuts_tests_step(step: Step, log_path: Path, ctx: RunContext) -> StepOutc
             output = (proc.stdout or "") + (proc.stderr or "")
             rc = proc.returncode
         except subprocess.TimeoutExpired as exc:
-            output = (
-                (exc.stdout if isinstance(exc.stdout, str) else "")
-                + (exc.stderr if isinstance(exc.stderr, str) else "")
-                + "\n[timeout after 900s]\n"
-            )
+            stdout: str = exc.stdout if isinstance(exc.stdout, str) else ""
+            stderr: str = exc.stderr if isinstance(exc.stderr, str) else ""
+            output = "".join((str(stdout), str(stderr), "\n[timeout after 900s]\n"))
             rc = 124
         except OSError as exc:
             raise EnvironmentProblem(f"cannot run {rel}: {exc}") from exc
@@ -677,7 +677,7 @@ STEPS: tuple[Step, ...] = (
         "rust_core_gate",
         (0, 1),
         "rust_core_gate",
-        (PYTHON, "scripts/rust_core_gate.py"),
+        (PYTHON, RUST_CORE_GATE),
         "rust core gate when present",
     ),
     Step(
@@ -692,7 +692,7 @@ STEPS: tuple[Step, ...] = (
         (1,),
         "rust_tests",
         description="cargo test --workspace --locked",
-        flaky=FLAKY_TESTS,
+        flaky=tuple(sorted(FLAKY_TESTS)),
     ),
     Step("rust_clippy", (1,), "clippy", description="cargo clippy -D warnings"),
     Step("peanuts_tests", (1,), "peanuts_tests", description="tests/test_*.py loop"),

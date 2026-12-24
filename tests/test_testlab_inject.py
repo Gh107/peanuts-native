@@ -24,6 +24,9 @@ RP6_FIXTURE = FIXTURES / "rp6-legacy-baseline-0.2.1.json"
 sys.path.insert(0, str(SCRIPTS))
 import testlab  # noqa: E402
 
+FAKE_PATH = str(Path("fake-bin"))
+FAKE_ADB = str(Path(FAKE_PATH) / ("adb.cmd" if os.name == "nt" else "adb"))
+
 
 def completed(cmd, rc=0, out="", err=""):
     return subprocess.CompletedProcess(cmd, rc, out, err)
@@ -109,8 +112,8 @@ class BuildInjectionTests(unittest.TestCase):
         ndk = base / "ndk"
         llvm = ndk / "toolchains" / "llvm" / "prebuilt" / testlab._ndk_host_tag() / "bin"
         llvm.mkdir(parents=True)
-        (llvm / "aarch64-linux-android33-clang").write_text("#!/bin/sh\n", encoding="utf-8")
-        (llvm / "llvm-ar").write_text("#!/bin/sh\n", encoding="utf-8")
+        (llvm / "aarch64-linux-android33-clang").write_text("stub\n", encoding="utf-8")
+        (llvm / "llvm-ar").write_text("stub\n", encoding="utf-8")
         release = repo / "crates" / "target" / "aarch64-linux-android" / "release"
         release.mkdir(parents=True)
         (release / "librt_host.a").write_bytes(b"")
@@ -132,7 +135,7 @@ class BuildInjectionTests(unittest.TestCase):
                 return completed(cmd, 0, "ok\n", "")
 
             def fake_which(name):
-                return f"/usr/bin/{name}" if name in ("cargo", "cmake", "ninja") else None
+                return str(Path("fake-bin") / name) if name in ("cargo", "cmake", "ninja") else None
 
             with (
                 mock.patch.object(testlab, "find_android_sdk", return_value=(base / "sdk", ndk)),
@@ -231,7 +234,7 @@ class DeviceRunInjectionTests(unittest.TestCase):
                 mock.patch.object(testlab, "DEFAULT_BASELINES_DIR", baselines),
                 mock.patch.object(testlab, "timestamp_now", return_value="20261214-000000"),
                 mock.patch.object(testlab, "short_commit", return_value="abc1234"),
-                mock.patch.object(testlab.shutil, "which", return_value="/usr/bin/adb"),
+                mock.patch.object(testlab.shutil, "which", return_value=FAKE_ADB),
                 mock.patch.object(testlab, "resolve_device_serial", return_value="SER1"),
                 mock.patch.object(testlab, "build_device_cli", side_effect=fake_build),
                 mock.patch.object(testlab, "_run_logged", side_effect=fake_run_logged),
@@ -435,10 +438,10 @@ class InjectionReportingTests(unittest.TestCase):
             )
             with self.assertRaises(testlab.InputError) as ctx:
                 testlab.find_preflight_baseline(
-                    "/usr/bin/adb",
+                    FAKE_ADB,
                     "SER1",
                     False,
-                    {"PATH": "/usr/bin"},
+                    {"PATH": FAKE_PATH},
                     lambda cmd, **kw: completed(cmd, 0, ""),
                     baselines_dir=baselines,
                 )
