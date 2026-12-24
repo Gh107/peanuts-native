@@ -464,6 +464,9 @@ public final class PeanutsPrefs {
     /** The day (days since 1970) the player last tapped Play now on a game's cover question about a newer build kit: it asks again the next day */
     public static long kitFixSeen(Context c, String titleId) { return of(c).getLong(key(titleId, "kit_fix_seen"), -1); }
     public static void kitFixSeen(Context c, String titleId, long day) { of(c).edit().putLong(key(titleId, "kit_fix_seen"), day).apply(); }
+    /** The app version (its code) at which the player last tapped Play now on the question about code an older app made (OldCode): it asks again after the next update */
+    public static int oldCodeSeen(Context c, String titleId) { return of(c).getInt(key(titleId, "old_code_seen"), -1); }
+    public static void oldCodeSeen(Context c, String titleId, int app) { of(c).edit().putInt(key(titleId, "old_code_seen"), app).apply(); }
     /** Settings › App › Build kits › Use mobile data: ready ahead also without Wi-Fi; off by default */
     public static boolean kitsMobile(Context c) { return of(c).getBoolean("kits_mobile", false); }
     public static void kitsMobile(Context c, boolean on) { of(c).edit().putBoolean("kits_mobile", on).apply(); }

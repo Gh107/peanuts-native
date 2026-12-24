@@ -3304,7 +3304,7 @@ public final class Library {
 
     private void kits() {
         List<String> ids = new ArrayList<>();
-        Map<String, File> packs = new HashMap<>();
+        Map<String, File> packs = new HashMap<>(), dumps = new HashMap<>();   // dumps: the game file or folder of a game that can be built again from here
         for (Row r : rows()) {
             String id = r.id() == null ? "" : r.id().toUpperCase(java.util.Locale.ROOT);
             if (id.isEmpty()) continue;
@@ -3312,6 +3312,7 @@ public final class Library {
             File pack = r.entry != null && r.entry.packDir != null && !r.entry.packDir.isEmpty() ? new File(r.entry.packDir)   // (Kits.fix: none without the pack's kit record)
                     : r.title != null && r.title.status == LibraryScanner.Status.READY ? r.title.packDir : null;
             if (pack != null) packs.put(id, pack);
+            if (pack != null && r.title != null && r.entry != null && r.entry.gameDir != null) dumps.put(id, new File(r.entry.gameDir));
         }
         boolean remote = dev.peanuts.build.Kits.remote();
         if (remote) {
@@ -3322,6 +3323,7 @@ public final class Library {
         dev.peanuts.build.KitsAhead.syncFeedOnce(a, () -> {
             if (current == this && !a.isFinishing() && !a.isDestroyed()) kits();
         });
+        int look = codeLook.incrementAndGet();
         new Thread(() -> {
             Map<String, String> fixes = new HashMap<>();
             java.util.Set<String> changed = new java.util.HashSet<>();
@@ -3341,6 +3343,7 @@ public final class Library {
                 if (dev.peanuts.build.PnkStore.changedSince(a, e.getKey(), e.getValue())) changed.add(e.getKey());   // a .pnk kit installed, updated or removed since the build
                 if (!remote) continue;
                 String fix = dev.peanuts.build.KitsAhead.judged(a, e.getKey(), e.getValue(), s -> android.util.Log.i("PeanutsKits", s));   // a pending fix waits for its kit
+                if (dev.peanuts.build.Kits.asks(fix) || dev.peanuts.build.Kits.FIX_PENDING.equals(fix)) dumps.remove(e.getKey());   // its kit's question comes first
                 if (dev.peanuts.build.Kits.asks(fix)) fixes.put(e.getKey(), fix);
             }
             UI.post(() -> {
@@ -3352,8 +3355,28 @@ public final class Library {
                 packFits.clear();   // a newer kit can leave a built pack behind (Prepare.upToDate asks Kits.fix): Build all checks them again
                 if (current == this) render();
             });
+            oldCodes(look, packs, dumps);
         }, "kits-fixes-home").start();
     }
+
+    /** The games whose code an older app made. After the kits' marks, which must not wait: the first look after an app update hashes each game's modules */
+    private void oldCodes(int look, Map<String, File> packs, Map<String, File> dumps) {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        synchronized (codeLook) {
+            java.util.Set<String> old = new java.util.HashSet<>();
+            for (Map.Entry<String, File> e : dumps.entrySet()) {
+                if (look != codeLook.get()) return;   // a newer list of games waits, and what this look found out is kept (PackCheck.code)
+                if (dev.peanuts.build.KitsAhead.oldCode(a, e.getKey(), packs.get(e.getKey()), e.getValue(), s -> android.util.Log.i("PeanutsKits", s))) old.add(e.getKey());
+            }
+            UI.post(() -> {
+                if (old.equals(oldCode)) return;
+                oldCode.clear(); oldCode.addAll(old);
+                if (current == this) render();
+            });
+        }
+    }
+    private static final java.util.concurrent.atomic.AtomicInteger codeLook = new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.Set<String> oldCode = java.util.concurrent.ConcurrentHashMap.newKeySet();   // title IDs, upper case (oldCodes)
 
     /**
      * What helps when a build stopped for a missing build kit (BuildListener.NO_KIT), on the build card and the Builds page: Try again, or before the player
@@ -3393,6 +3416,12 @@ public final class Library {
             PUi.sheet(a, "Build " + r.name() + " again?", wrapText(dev.peanuts.build.PnkStore.KIT_CHANGED + " Your game files and saves stay as they are."))
                     .setPositiveButton("Rebuild now", (x, w) -> resumeBuild(r.title))
                     .setNegativeButton("Play now", (x, w) -> { if (r.game != null) play(r); else render(); }).show();
+            return;
+        }
+        if (oldCode(r)) {
+            PUi.sheet(a, "New code for " + r.name(), wrapText(dev.peanuts.build.OldCode.ask(r.name())))
+                    .setPositiveButton(dev.peanuts.build.Kits.fixStep(dev.peanuts.build.Kits.FIX_CODE)[0], (x, w) -> resumeBuild(r.title))
+                    .setNegativeButton("Play now", (x, w) -> { PeanutsPrefs.oldCodeSeen(a, r.id(), dev.peanuts.app.BuildConfig.VERSION_CODE); if (r.game != null) play(r); else render(); }).show();
             return;
         }
         String now = dev.peanuts.build.Kits.version(a, r.id());
@@ -3465,7 +3494,11 @@ public final class Library {
         return r.title != null ? r.title.packDir : null;
     }
 
-    private boolean kitFix(Row r) { return r.status() == READY && (kitChanged(r) || kitFixes.containsKey(r.id()) && PeanutsPrefs.kitFixSeen(a, r.id()) != today()); }
+    private boolean kitFix(Row r) { return r.status() == READY && (kitChanged(r) || kitFixes.containsKey(r.id()) && PeanutsPrefs.kitFixSeen(a, r.id()) != today()
+            || oldCode(r) && PeanutsPrefs.oldCodeSeen(a, r.id()) != dev.peanuts.app.BuildConfig.VERSION_CODE); }
+
+    /** Its code was made by an older app (oldCodes), and no newer kit asks */
+    private boolean oldCode(Row r) { return r.id() != null && !kitFixes.containsKey(r.id()) && oldCode.contains(r.id().toUpperCase(java.util.Locale.ROOT)); }
 
     /** A built game whose .pnk kit changed since its build (kits(), PnkStore.changedSince): it needs a build, which "Play now" does not put off */
     private static boolean kitChanged(Row r) { return r.status() == READY && r.id() != null && pnkChanged.contains(r.id().toUpperCase(java.util.Locale.ROOT)); }

@@ -119,6 +119,24 @@ public final class KitsAhead extends JobService {
         return Kits.fix(c, titleId, pack);
     }
 
+    /**
+     * Whether an older app made the game's code (OldCode), and one log line for each answer. Slow on the first look after an app update, as it hashes the game's
+     * modules; the answer is kept (PackCheck.code)
+     */
+    public static boolean oldCode(Context c, String titleId, File pack, File game, Kits.Log log) {
+        Object p = Upstream.packRead(pack);
+        if (p == null) return false;
+        String v;
+        try {
+            boolean profile = GenericProfile.current(c, titleId, pack), kit = PnkStore.installedMeta(c, titleId) != null, own = Upstream.str(Upstream.get(p, "madeBy")).startsWith("app ");
+            boolean variant = ModdedBuild.isVariantPack(pack) || !profile && "none".equals(PnkStore.builtWith(pack));   // no kit wrote that profile, so mods did
+            v = OldCode.verdict(variant, profile, kit, own, variant || kit || !own ? null : Upstream.packCode(c, p, game));
+        } catch (ReflectiveOperationException | RuntimeException e) { v = "cannot be told: " + e; }
+        if (!v.equals(told.put(pack.getPath(), v))) log.line("game code of " + titleId + ": " + v + " (" + pack + ")");
+        return v.equals(OldCode.OLD);
+    }
+    private static final Map<String, String> told = new java.util.concurrent.ConcurrentHashMap<>();
+
     /** Whether a check the player did not ask for may download now: on Wi-Fi, or with Use mobile data */
     public static boolean mayDownload(Context c) {
         android.net.ConnectivityManager cm = c.getSystemService(android.net.ConnectivityManager.class);
