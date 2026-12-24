@@ -289,7 +289,7 @@
     "engine/host/eos_standin.h": 241,
     "engine/host/fps_pace.h": 15,
     "engine/host/fpslocker_plan.h": 177,
-    "engine/host/fpslocker_rows.h": 644,
+    "engine/host/fpslocker_rows.h": 122,
     "engine/host/front.h": 44,
     "engine/host/game_args.h": 11,
     "engine/host/guest_layout.h": 41,
@@ -300,10 +300,10 @@
       "ceiling": 837,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/hle_audren.c": 630,
-    "engine/host/hle_audren_svc.c": 447,
+    "engine/host/hle_audren.c": 586,
+    "engine/host/hle_audren_svc.c": 190,
     "engine/host/hle_bigstack.c": 129,
-    "engine/host/hle_cheats.c": 2127,
+    "engine/host/hle_cheats.c": 1717,
     "engine/host/hle_codec.c": 343,
     "engine/host/hle_codec_video.c": 850,
     "engine/host/hle_coop.c": 98,
@@ -321,7 +321,7 @@
     "engine/host/hle_hid.c": 1130,
     "engine/host/hle_hooks.c": 74,
     "engine/host/hle_lifecycle.c": 25,
-    "engine/host/hle_mii.c": 238,
+    "engine/host/hle_mii.c": 123,
     "engine/host/hle_misc.c": 367,
     "engine/host/hle_mod.c": {
       "ceiling": 116,
@@ -333,7 +333,7 @@
     "engine/host/hle_movie_avc.c": 214,
     "engine/host/hle_movie_avc.h": 20,
     "engine/host/hle_movie_yuv.h": 9,
-    "engine/host/hle_net.c": 342,
+    "engine/host/hle_net.c": 337,
     "engine/host/hle_nvdrv.c": 17,
     "engine/host/hle_oe.c": {
       "ceiling": 507,
@@ -347,14 +347,14 @@
     "engine/host/hle_sdkinit.c": 15,
     "engine/host/hle_sf.c": 221,
     "engine/host/hle_svc.c": 1047,
-    "engine/host/hle_swkbd.c": 402,
+    "engine/host/hle_swkbd.c": 305,
     "engine/host/hle_table.c": 14,
     "engine/host/hle_thread.c": 1940,
     "engine/host/hle_time.c": 253,
     "engine/host/hle_touch.c": 210,
     "engine/host/hle_uecvar.c": 43,
     "engine/host/hle_uemalloc.c": {
-      "ceiling": 268,
+      "ceiling": 253,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/loader.c": {
@@ -548,7 +548,7 @@
     },
     "engine/host/tests/t_pctl.c": 69,
     "engine/host/tests/t_peanuts_audiosync.c": 130,
-    "engine/host/tests/t_peanuts_audren_svc.c": 89,
+    "engine/host/tests/t_peanuts_audren_svc.c": 61,
     "engine/host/tests/t_peanuts_cheats_plat.c": 57,
     "engine/host/tests/t_peanuts_eoswire.c": 144,
     "engine/host/tests/t_peanuts_fontll.c": {
@@ -615,7 +615,6 @@
     "engine/host/tests/t_uecvar.c": 46,
     "engine/host/tests/t_vorbis.c": 140,
     "engine/host/thread.c": 75,
-    "engine/host/ue_malloc_row.h": 80,
     "engine/include/pn_rt_env.h": {
       "ceiling": 22,
       "exception": "pn_env_temp: the one C way to the DM_TEMP folder rt-config resolved, one line per branch"
@@ -707,7 +706,7 @@
     "engine/peanuts/peanuts_audiosync.h": 31,
     "engine/peanuts/peanuts_audiovoice.c": 35,
     "engine/peanuts/peanuts_cheats.h": 20,
-    "engine/peanuts/peanuts_cheats.inc": 442,
+    "engine/peanuts/peanuts_cheats.inc": 431,
     "engine/peanuts/peanuts_frametime.h": 18,
     "engine/peanuts/peanuts_graph.c": 179,
     "engine/peanuts/peanuts_graph.h": 32,

@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
  *     original bytes back when it is turned off (Package A), so the entry is left out of the merged file too.</li>
  * </ul>
  * Each cheat gets a kind from its opcodes ({@link #classify}): Code (it writes main's code), Data, Value (one plain number written to data, which the in-game tab
- * offers to change), or Not supported (an opcode, width, condition or operand the host's VM does not run: hle_cheats.c ins_dec). The key-press conditionals
+ * offers to change), or Not supported (an opcode, width, condition or operand the host's VM does not run: rt-horizon cheat_vm.rs). The key-press conditionals
  * (opcode 8, C4) give its "Hold" buttons.
  * <p>
  * After a game update a source with no file for the new version gives its cheats from its check data instead ({@link #fromMncf}: MncfBuild), each at the
@@ -289,7 +289,7 @@ public final class CheatFile {
         boolean pointers;
     }
 
-    /** The opcode of a word as the host names it (hle_cheats.c op_kind): 0..A, C0..CF, FF0..FFF */
+    /** The opcode of a word as the host names it (rt-horizon cheat_vm.rs): 0..A, C0..CF, FF0..FFF */
     static int op(long w) {
         int op = (int) (w >>> 28);
         if (op >= 0xC) op = (op << 4) | (int) ((w >>> 24) & 0xF);
@@ -312,7 +312,7 @@ public final class CheatFile {
         return textEnd >= 0 ? rel < ((textEnd + 0xFFF) & ~0xFFFL) : width == 4;
     }
 
-    /** The kind, the hold buttons and the places written, walking the words as the host's decoder does (hle_cheats.c ins_dec) */
+    /** The kind, the hold buttons and the places written, walking the words as the host's decoder does (rt-horizon cheat_vm.rs) */
     static Shape classify(long[] p, long textEnd) {
         Shape s = new Shape();
         int n = p.length, staticData = 0, regStores = 0, arith = 0, dataWrites = 0;

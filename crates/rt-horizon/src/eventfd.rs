@@ -206,10 +206,12 @@ pub unsafe extern "C" fn pn_hz_efd_poll(table: &PnEventFds, polls: *mut PnPollFd
     for i in 0..n as usize {
         // SAFETY: element `i` of `n`; a guest's list may lie at any address.
         unsafe {
-            let mut p = polls.add(i).read_unaligned();
-            p.revents = table.events(p.fd, p.events);
-            polls.add(i).write_unaligned(p);
-            ready += c_int::from(p.revents != 0);
+            let at = polls.add(i);
+            let p = at.read_unaligned();
+            let revents = table.events(p.fd, p.events);
+            // only revents: another thread may change the rest of its list meanwhile
+            (&raw mut (*at).revents).write_unaligned(revents);
+            ready += c_int::from(revents != 0);
         }
     }
     ready
