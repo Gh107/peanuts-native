@@ -78,3 +78,4 @@ function	rect_pipeline		5fb76fb309	moved	crates/rt-vk-backend/src/exec/rect.rs::
 function	sample_rect_init		5fb76fb309	moved	crates/rt-vk-backend/src/exec/sampled.rs::setup	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
 function	scissored		5fb76fb309	moved	crates/rt-vk-backend/src/exec/clears.rs::scissored	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
 function	t2t_depth_draw		5fb76fb309	moved	crates/rt-vk-backend/src/exec/sampled.rs::draw_depth	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	dlss_eval		7da490cffc	moved	crates/rt-vk-backend/src/exec/upscale.rs::upscale	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
