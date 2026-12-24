@@ -79,3 +79,19 @@ function	sample_rect_init		5fb76fb309	moved	crates/rt-vk-backend/src/exec/sample
 function	scissored		5fb76fb309	moved	crates/rt-vk-backend/src/exec/clears.rs::scissored	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
 function	t2t_depth_draw		5fb76fb309	moved	crates/rt-vk-backend/src/exec/sampled.rs::draw_depth	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
 function	dlss_eval		7da490cffc	moved	crates/rt-vk-backend/src/exec/upscale.rs::upscale	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	rc_known		ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::counter	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	rc_side		ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::counter	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	rc_sub_done		ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::completed	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	rcg_cond		ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::pn_vkb_rc_decide	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	rcg_draw_begin		ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::pn_vkb_rc_draw_begin	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	rcg_draw_end		ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::pn_vkb_rc_draw_end	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	rcg_on		ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::on_gpu	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	rcg_settle		ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::settle	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	rcl_clear_note		ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::cleared	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	rcl_flush		ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::line	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	rcl_key		ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::runs	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	rcl_side		ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::described	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	vka_rcg_begin		ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::pn_vkb_rc_begin	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	vka_rcg_close		ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::pn_vkb_rc_close	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+branch	if (DM_GAME_RENDER_COND && !pn_vkb_rc_note(ad, g_n_sub, t == NVN_COUNTER_TYPE_TIMESTAMP || t == NVN_COUNTER_TYPE_TIMESTAMP_TOP ? RCK_TS : counted ? RCK_OQ : RCK_CONST))	exec	ba49dcedb8	gone			replaced by the same branch, with the names of rt-vk-backend for the kinds of report
+branch	if (e && (e->kind == RCK_TS || !EXEC_LIVE_BOOL(rc_query_mem, 0)))	rc_known	ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::counter	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	

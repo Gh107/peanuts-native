@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_rc_plan		ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::decided	crates/rt-vk-backend/src/exec/conditions.rs::the_gpu_decides_only_what_memory_can_still_change	
