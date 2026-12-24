@@ -6,6 +6,7 @@
 set -u
 cd "$(git rev-parse --show-toplevel)"
 base=$(git merge-base HEAD "${1:?usage: pr_checks.sh <base ref>}") || { echo "no merge-base with $1"; exit 2; }
+[ "$base" != "$(git rev-parse HEAD)" ] || { echo "HEAD is already in $1: nothing to compare, name an older base"; exit 2; }
 # a folder of this run's own (mktemp): another run at the same time, in this clone or another, never shares it, and only this run's folder is removed
 out=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/pr-checks.XXXXXX") || exit 2
 trap 'git worktree remove --force "$out/base" >/dev/null 2>&1; rm -rf "$out"' EXIT

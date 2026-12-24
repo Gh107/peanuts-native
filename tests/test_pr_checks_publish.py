@@ -59,6 +59,11 @@ class PublishStep(unittest.TestCase):
         lines = self.change('notes.md', 'a note\n', mode='w')
         self.assertTrue(lines and lines[0].startswith('ok    '), lines)
 
+    def test_nothing_to_compare_is_no_pass(self):   # a run by hand on a branch its base already has
+        r = subprocess.run(['sh', 'scripts/pr_checks.sh', 'base'], cwd=self.repo, env=GIT_ENV, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('nothing to compare', r.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()
