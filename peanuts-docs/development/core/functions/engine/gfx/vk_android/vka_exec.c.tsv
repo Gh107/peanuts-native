@@ -68,3 +68,13 @@ function	refusal_count		9072c11bd4	moved	crates/rt-rendergraph/src/stats.rs::pn_
 function	sconv_image		9072c11bd4	moved	crates/rt-vk-backend/src/exec/blits.rs::conversion	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
 function	sconv_image_not		9072c11bd4	moved	crates/rt-vk-backend/src/exec/blits.rs::conversion	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
 branch	if (c->flags & DM_COPY_RESOLVE && IM_GAME_SAMPLES(s) > 1 && d->samples == 1)	copy_t2t	9072c11bd4	moved	crates/rt-vk-backend/src/exec/blits.rs::between_textures	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	begin_sample_rect		5fb76fb309	moved	crates/rt-vk-backend/src/exec/sampled.rs::begin	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	cpy_draw_depth		5fb76fb309	moved	crates/rt-vk-backend/src/exec/sampled.rs::draw_depth	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	dcp_pipeline		5fb76fb309	moved	crates/rt-vk-backend/src/exec/sampled.rs::depth	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	draw_texture_pipeline		5fb76fb309	moved	crates/rt-vk-backend/src/exec/sampled.rs::color	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	draw_texture_scissor		5fb76fb309	moved	crates/rt-vk-backend/src/exec/sampled.rs::draw_scissor	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	level_size		5fb76fb309	moved	crates/rt-vk-backend/src/exec/clears.rs::level_size	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	rect_pipeline		5fb76fb309	moved	crates/rt-vk-backend/src/exec/rect.rs::pipeline	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	sample_rect_init		5fb76fb309	moved	crates/rt-vk-backend/src/exec/sampled.rs::setup	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	scissored		5fb76fb309	moved	crates/rt-vk-backend/src/exec/clears.rs::scissored	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	t2t_depth_draw		5fb76fb309	moved	crates/rt-vk-backend/src/exec/sampled.rs::draw_depth	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
