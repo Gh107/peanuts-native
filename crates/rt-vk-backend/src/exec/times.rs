@@ -8,6 +8,7 @@
 //! submissions than there are slots, and effects may wait for a later signal): a slot keeps the results of its last
 //! [`KEPT`] uses, and a report knows its slot's use.
 
+use super::ran::Ran;
 use super::vk::{Device, Handle, QueryPoolInfo, STAGE_BOTTOM, STAGE_TOP};
 use super::{EXEC, PnVkbExecHost};
 use crate::diag::pn_vkb_part_times;
@@ -47,6 +48,7 @@ struct Slot {
     number: AtomicU32,
     reports: AtomicU32,
     kept: [Use; KEPT],
+    ran: Ran,
 }
 
 /// What a frame's submissions took, in ns on the GPU's clock.
@@ -103,6 +105,7 @@ impl Times {
                             times: [const { AtomicU64::new(0) }; REPORTS as usize],
                         }
                     }; KEPT],
+                    ran: Ran::new(),
                 }
             }; SLOTS],
             slot: AtomicU32::new(0),
@@ -210,6 +213,7 @@ impl Times {
         let s = self.slot(k);
         s.frame.store(frame, Relaxed);
         s.parts.store(1, Relaxed);
+        s.ran.begin();
         s.timed.store(true, Release);
         self.seen.store(0, Relaxed);
         let f = self.frame(frame);
@@ -266,8 +270,9 @@ impl Times {
             if ms >= f64::from_bits(self.longest.load(Relaxed)) {
                 self.longest.store((ms * 1.25).to_bits(), Relaxed);
                 h.log(format!(
-                    "GPU time: a part ran {ms:.1} ms (part {} of {parts} of a submission of frame {frame}; the longest so far)",
-                    p.which + 1
+                    "GPU time: a part ran {ms:.1} ms (part {} of {parts} of a submission of frame {frame}; the longest so far){}",
+                    p.which + 1,
+                    s.ran.of(p.which + 1)
                 ));
             }
             f.busy.fetch_add((p.busy as f64 * tick) as u64, SeqCst);
@@ -360,6 +365,14 @@ impl Times {
         (part, queries)
     }
 
+    /// What the part being recorded ran, noted with its number.
+    fn ran(&self, note: impl FnOnce(&Ran, u32)) {
+        let s = self.slot(self.slot.load(Relaxed));
+        if s.timed.load(Relaxed) {
+            note(&s.ran, s.parts.load(Relaxed));
+        }
+    }
+
     /// The last part of slot `k` ends.
     pub fn end(&self, d: &Device, cmd: Handle, k: u32) {
         let s = self.slot(k);
@@ -425,6 +438,13 @@ impl Times {
                     s.frame.load(Relaxed),
                     done + 1
                 ));
+                // (a tiled GPU may have begun the vertex work of the ones after it)
+                for part in done + 1..=parts.min(done + 3) {
+                    let ran = s.ran.of(part);
+                    if !ran.is_empty() {
+                        h.red(format!("GPU stall: part {part}{ran}"));
+                    }
+                }
             }
         }
     }
@@ -526,6 +546,16 @@ pub extern "C" fn pn_vkb_frame_gpu_span_ms(frame: u64) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_times_begin(cmd: *mut c_void, slot: u32, frame: u64) {
     with(|h, d| EXEC.times.begin(h, d, cmd, slot, frame));
+}
+
+/// The part being recorded draws with these shaders (0: none), for the lines about a hang and a long part.
+pub fn drew(vertex: u64, pixel: u64) {
+    EXEC.times.ran(|r, part| r.draw(part, vertex, pixel));
+}
+
+/// As [`drew`], for a dispatch.
+pub fn dispatched(compute: u64) {
+    EXEC.times.ran(|r, part| r.dispatch(part, compute));
 }
 
 /// The GPU is done with the submission in `slot`.

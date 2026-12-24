@@ -7,6 +7,7 @@
 //! rest in the order of the `PN_VKB_DYN_*` bits.
 
 use crate::diag;
+use crate::exec::times::drew;
 use crate::facts::*;
 use crate::state::{DepthStencil, PnVkbState, Polygon};
 use crate::vertex::PnVkbVertex;
@@ -420,7 +421,12 @@ pub unsafe extern "C" fn pn_vkb_dyn_draw(
         } else {
             0
         };
-        vertex | (*d).draw(f, &*f.pass, &*f.state)
+        let state = (*d).draw(f, &*f.pass, &*f.state);
+        if state & PN_VKB_DYN_NOTHING == 0 {
+            let key = |s: *const PnVkbShader| s.as_ref().map_or(0, |s| s.key);
+            drew(key(f.vertex), key(f.pixel));
+        }
+        vertex | state
     }
 }
 

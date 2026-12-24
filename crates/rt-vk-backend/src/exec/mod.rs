@@ -23,6 +23,7 @@ pub mod clears;
 pub mod completion;
 pub mod copies;
 pub mod queries;
+mod ran;
 mod rect;
 #[cfg(test)]
 mod reference;
