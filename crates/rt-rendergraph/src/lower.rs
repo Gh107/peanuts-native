@@ -8,15 +8,17 @@
 // walk (JUMP, CALL and END are not records of the walk); a `PlanOp::State`, which most are, is
 // counted and not kept.
 
+use std::mem::offset_of;
+
 use rt_ir::{
     DISCARD_DS, IrError, OP_ALPHA_REF, OP_BARRIER, OP_BEGIN, OP_BIND_IMG, OP_BIND_PROGRAM,
     OP_BIND_SAMP, OP_BIND_SSBO, OP_BIND_STATE, OP_BIND_TEX, OP_BIND_TEX1, OP_BIND_UBO,
     OP_BIND_UBO_SMALL, OP_BIND_VATTR, OP_BIND_VBUF, OP_BIND_VBUF1, OP_BIND_VSTREAM, OP_BLEND_COLOR,
     OP_CLEAR_COLOR, OP_CLEAR_DS, OP_COPY_STRIDE, OP_DEPTH_CLAMP, OP_DEPTH_RANGE, OP_DISCARD,
-    OP_DRAW, OP_DRAW_IDX, OP_FENCE_SYNC, OP_PATCH_SIZE, OP_POLY_OFFSET, OP_PRIM_RESTART,
-    OP_PUSH_CONST, OP_RAST_DISCARD, OP_RENDER_COND, OP_REPORT_COUNTER, OP_RESET_COUNTER,
-    OP_SCISSOR, OP_SET_RT, OP_SET_SAMP_POOL, OP_SET_TEX_POOL, OP_SIGNAL_EVENT, OP_STENCIL,
-    OP_TF_BIND, OP_TF_STATE, OP_TILED_CACHE, OP_UPDATE_UB, OP_VIEWPORTS, OP_VP_SWIZZLE,
+    OP_DRAW, OP_DRAW_IDX, OP_FENCE_SYNC, OP_MIN_SIZE, OP_PATCH_SIZE, OP_POLY_OFFSET,
+    OP_PRIM_RESTART, OP_PUSH_CONST, OP_RAST_DISCARD, OP_RENDER_COND, OP_REPORT_COUNTER,
+    OP_RESET_COUNTER, OP_SCISSOR, OP_SET_RT, OP_SET_SAMP_POOL, OP_SET_TEX_POOL, OP_SIGNAL_EVENT,
+    OP_STENCIL, OP_TF_BIND, OP_TF_STATE, OP_TILED_CACHE, OP_UPDATE_UB, OP_VIEWPORTS, OP_VP_SWIZZLE,
     OP_WAIT_EVENT, OP_WAIT_SYNC, PBindBuf, PBindProgram, PBindState, PBindUboSmall, PBindVbuf,
     PBindVbuf1, PClearColor, PClearDs, PDiscard, PDraw, PDrawIdx, PRastDiscard, PRenderCond,
     PScissor, PSetRt, PTfState, PUpdateUb, PViewports, Record,
@@ -27,7 +29,7 @@ use crate::plan::{
     AttId, BufRead, ByteRange, COLORS_UNKNOWN, ClearTarget, DS_ALL, DS_DEPTH_READ, DS_DEPTH_WRITE,
     DS_STENCIL_READ, DS_STENCIL_WRITE, DiscardTarget, DrawReads, L6Mark, PlanOp, READ_ARGS_CPU,
     READ_COUNT, READ_INDEX, READ_INDEX_GPU, READ_INDIRECT, READ_SSBO, READ_UBO, READ_VBUF, Rect,
-    RtSet, SkeletonConfig, SkeletonPlan, plan_listed,
+    RtSet, Run, SkeletonConfig, SkeletonPlan, plan_listed,
 };
 use crate::shadow::att_identity;
 
@@ -494,7 +496,7 @@ pub struct Lowered {
     /// A draw that runs for sure took every binding (later draws take the changes only).
     told_all: bool,
     /// Draws that are not quiet before their pixel shader (`QueueState::draw_quiet`), by op
-    /// index in order.
+    /// index in order; of a run of draws ([`DsMark::last`]) the last.
     pub loud: Vec<u32>,
     /// Rule L7: every draw and clear with its depth target and what it does to it, in op order.
     pub ds: Vec<DsMark>,
@@ -507,6 +509,11 @@ pub struct Lowered {
     pub l6: Vec<L6Op>,
     /// Index of the queue's active `RtSet` in `targets` while lowering.
     cur_rt_idx: Option<u32>,
+    /// The last op is a draw or a run of draws that a draw with the same marks goes on with
+    /// ([`Lowered::again`]).
+    run: bool,
+    /// No record since could change the marks of a plain draw ([`plain_draw`]).
+    same: bool,
 }
 
 /// One draw recorded for rule L6 overwrite candidate proof lookup.
@@ -588,6 +595,8 @@ fn l6_draw_sig(q: &QueueState, d: Option<&PDraw>, di: Option<&PDrawIdx>, mask: u
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct L8Op {
     pub op: u32,
+    /// As [`DsMark::last`].
+    pub last: u32,
     pub rt: Option<u32>,
     pub img_safe: bool,
     pub uncond: bool,
@@ -603,6 +612,9 @@ const L8_ASP_STENCIL: u8 = 1 << 2;
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct DsMark {
     pub op: u32,
+    /// The last draw of the run that begins with `op`, itself for one draw: a walk for the marks
+    /// alone keeps draws with the same marks and only state records between them as one op.
+    pub last: u32,
     pub key: Option<u64>,
     pub uses: u8,
     pub targets: Option<u64>,
@@ -710,6 +722,52 @@ impl Lowered {
         v
     }
 
+    /// The record being lowered is one more draw of the run.
+    #[inline]
+    fn again(&mut self) {
+        let at = self.count;
+        if let (Some(d), Some(l)) = (self.ds.last_mut(), self.l8.last_mut()) {
+            (d.last, l.last) = (at, at);
+            if d.loud
+                && let Some(x) = self.loud.last_mut()
+            {
+                *x = at;
+            }
+        }
+    }
+
+    /// The marks of a draw or clear, or one more draw of the run (true). `goes_on`: it is a draw
+    /// a run may hold.
+    fn mark(&mut self, d: DsMark, l: L8Op, goes_on: bool) -> bool {
+        let same = goes_on
+            && self.run
+            && self.ds.last().is_some_and(|x| {
+                DsMark {
+                    op: d.op,
+                    last: d.last,
+                    ..*x
+                } == d
+            })
+            && self.l8.last().is_some_and(|x| {
+                L8Op {
+                    op: l.op,
+                    last: l.last,
+                    ..*x
+                } == l
+            });
+        (self.run, self.same) = (goes_on, goes_on);
+        if same {
+            self.again();
+            return true;
+        }
+        if d.loud {
+            self.loud.push(d.op);
+        }
+        self.ds.push(d);
+        self.l8.push(l);
+        false
+    }
+
     fn doubt(&mut self, why: u32) {
         self.uncertain += 1;
         self.uncertain_why |= why;
@@ -774,7 +832,7 @@ impl Lowered {
     /// replay drops before it compares (culled, refused, skipped), so a draw on another target
     /// ends nothing here. A draw before the queue's targets are known (only before the walk's
     /// first `OP_SET_RT`, so before every known one) does everything.
-    pub(crate) fn ds_marks(&self) -> Vec<(u32, u8)> {
+    pub(crate) fn ds_marks(&self) -> Vec<Run<u8>> {
         self.per_key(|m| m.key, |m| m.uses, DS_ALL, false, false)
     }
 
@@ -786,11 +844,11 @@ impl Lowered {
     /// with an unhashable `rt_key` under `RT_SERIAL_KEEP` when an attachment has `serial == 0`)
     /// is loud, and a loud draw with `targets == None` conservatively marks earlier draws in the
     /// same stretch loud too (since pointer fallback in `pn_rg_tex_same` could match any target).
-    pub(crate) fn quiet_marks(&self) -> Vec<(u32, bool)> {
+    pub(crate) fn quiet_marks(&self) -> Vec<Run<bool>> {
         let loud = |m: &DsMark| u8::from(m.loud);
         self.per_key(|m| m.targets, loud, 1, true, self.tf_pass)
             .into_iter()
-            .map(|(op, loud)| (op, loud != 0))
+            .map(|(op, last, loud)| (op, last, loud != 0))
             .collect()
     }
 
@@ -806,7 +864,7 @@ impl Lowered {
         unknown: u8,
         taint_unknown: bool,
         past_tf: bool,
-    ) -> Vec<(u32, u8)> {
+    ) -> Vec<Run<u8>> {
         let mut out = Vec::with_capacity(self.ds.len());
         let mut marks = self.ds.iter().rev().peekable();
         // per key, what the later marks with it do
@@ -840,7 +898,7 @@ impl Lowered {
                             unknown
                         }
                     };
-                    out.push((m.op, v));
+                    out.push((m.op, m.last, v));
                 }
                 _ => {}
             }
@@ -1058,8 +1116,9 @@ impl Lowered {
                     }
                     // Strictly single-draw: if a second draw follows on the same RtSet, a runtime
                     // split (area, color-store, depth, query, etc.) could reload the attachment.
+                    // (Of a run its last draw is the one meant: those before it would change nothing.)
                     if cur_draws == 1 && cur_dc != (0, 0) {
-                        out.push((m.op, cur_dc.0, cur_dc.1));
+                        out.push((m.last, cur_dc.0, cur_dc.1));
                     }
                 }
                 PlanOp::Clear {
@@ -1501,7 +1560,7 @@ fn clear_ds(q: &QueueState, c: &PClearDs) -> PlanOp {
 }
 
 /// State records the marks do not depend on (`Gather`).
-fn no_mark(op: u32, gather: Gather) -> bool {
+const fn no_mark(op: u32, gather: Gather) -> bool {
     let known = matches!(
         op,
         OP_BIND_STATE | OP_RENDER_COND | OP_VIEWPORTS | OP_WAIT_EVENT | OP_WAIT_SYNC
@@ -1510,7 +1569,7 @@ fn no_mark(op: u32, gather: Gather) -> bool {
 }
 
 /// Records that never end a pass: the replay's own list (`exec`) and what `vka_state_op` takes.
-fn is_state(op: u32) -> bool {
+const fn is_state(op: u32) -> bool {
     matches!(
         op,
         OP_BEGIN
@@ -1551,6 +1610,42 @@ fn is_state(op: u32) -> bool {
     )
 }
 
+/// Whether a walk for the marks alone steps over a record, by op.
+const STEPS_OVER: [bool; OP_MIN_SIZE.len()] = {
+    let marks = Gather {
+        plan: false,
+        l6: false,
+    };
+    let mut t = [false; OP_MIN_SIZE.len()];
+    let mut op = 0;
+    while op < t.len() {
+        t[op] = no_mark(op as u32, marks);
+        op += 1;
+    }
+    t
+};
+
+/// The 32-bit field at `at` of a record, 0 where the record ends before it: a recorder leaves out
+/// what a draw does not use and the bytes a state object does not have.
+#[inline]
+fn field_i32(r: &Record<'_>, at: usize) -> i32 {
+    let b = r.payload.get(at..).and_then(|p| p.first_chunk());
+    b.map_or(0, |b| i32::from_ne_bytes(*b))
+}
+
+/// A draw whose own record says nothing the marks depend on: no mesh draw, no multi-draw.
+#[inline]
+fn plain_draw(r: &Record<'_>) -> bool {
+    let no_count = |at| field_i32(r, at) == 0 && field_i32(r, at + 4) == 0;
+    match r.op {
+        OP_DRAW => no_count(offset_of!(PDraw, mdi_cnt)) && field_i32(r, 0) != PRIM_MESH,
+        OP_DRAW_IDX => no_count(offset_of!(PDrawIdx, mdi_cnt)),
+        _ => false,
+    }
+}
+
+// (not inlined: the loop over the records keeps its registers)
+#[inline(never)]
 fn lower_one(
     r: &Record<'_>,
     q: &mut QueueState,
@@ -1558,6 +1653,7 @@ fn lower_one(
     gather: Gather,
     out: &mut Lowered,
 ) -> PlanOp {
+    out.same = false;
     if r.op == OP_SET_RT {
         q.stale = false;
     }
@@ -1570,6 +1666,7 @@ fn lower_one(
     // the replay's mdi_rest: a later record of a multi-draw the GPU issues whole is skipped
     // before anything else, so it is no draw at all
     let mdi = match r.op {
+        _ if plain_draw(r) => None,
         OP_DRAW => {
             let d = r.read::<PDraw>();
             (d.mdi_cnt != 0 && d.mdi_i > 0)
@@ -1583,6 +1680,7 @@ fn lower_one(
         _ => None,
     };
     if mdi == Some(true) {
+        out.run = false;
         return PlanOp::State;
     }
     match r.op {
@@ -1705,6 +1803,7 @@ fn lower_one(
             };
             if q.render_cond == RenderCond::Unknown {
                 out.l8_breaks.push(out.count);
+                out.run = false;
             }
             q.cond_outcome = None;
             out.cur_cond = (q.render_cond == RenderCond::Unknown).then(|| {
@@ -1737,7 +1836,10 @@ fn lower_one(
         }
         OP_CLEAR_COLOR | OP_CLEAR_DS | OP_DRAW | OP_DRAW_IDX => match q.render_cond {
             // The replay calls neither the clear nor the draw path: no preparation, no pass.
-            RenderCond::Skip => PlanOp::State,
+            RenderCond::Skip => {
+                out.run = false;
+                PlanOp::State
+            }
             cond => {
                 if cond == RenderCond::Unknown {
                     let clear = r.op != OP_DRAW && r.op != OP_DRAW_IDX;
@@ -1751,12 +1853,16 @@ fn lower_one(
                         // set by an earlier submission: its outcome was reported there
                         None => match q.cond_outcome {
                             Some(o) if o & COND_GPU != 0 => out.doubt(UNCERTAIN_RENDER_COND),
-                            Some(o) if o & runs == 0 => return PlanOp::State,
+                            Some(o) if o & runs == 0 => {
+                                out.run = false;
+                                return PlanOp::State;
+                            }
                             Some(_) => {}
                             None => out.doubt(UNCERTAIN_RENDER_COND),
                         },
                     }
                 }
+                let mesh = r.op == OP_DRAW && field_i32(r, 0) == PRIM_MESH;
                 let op = match r.op {
                     OP_CLEAR_COLOR => clear_color(q, &r.read::<PClearColor>()),
                     OP_CLEAR_DS => clear_ds(q, &r.read::<PClearDs>()),
@@ -1765,17 +1871,15 @@ fn lower_one(
                             q.tf_captured = q.programs[0]
                                 .is_some_and(|p| p.tf_capture && facts.captures(p.vertex));
                         }
-                        let (d, di) = if r.op == OP_DRAW {
+                        let (d, di) = if !gather.plan && !gather.l6 {
+                            (None, None)
+                        } else if r.op == OP_DRAW {
                             (Some(r.read::<PDraw>()), None)
                         } else {
                             (None, Some(r.read::<PDrawIdx>()))
                         };
-                        let mesh_unseen = q.mesh_unseen && d.is_some_and(|d| d.prim == PRIM_MESH);
-                        if q.bound.unknown || mesh_unseen {
+                        if q.bound.unknown || q.mesh_unseen && mesh {
                             out.doubt(UNCERTAIN_PROGRAM);
-                        }
-                        if q.bound.loud {
-                            out.loud.push(out.count);
                         }
                         // a draw the render condition may skip was just listed
                         let maybe = out.cond_ops.last().is_some_and(|c| c.0 == out.count);
@@ -1848,24 +1952,35 @@ fn lower_one(
                         true,
                     ),
                     PlanOp::Clear { .. } => (0, true),
-                    _ => {
-                        let mesh = r.op == OP_DRAW && r.read::<PDraw>().prim == PRIM_MESH;
-                        (q.ds_uses(mesh), q.draw_img_safe(mesh))
-                    }
+                    _ => (q.ds_uses(mesh), q.draw_img_safe(mesh)),
                 };
-                out.ds.push(DsMark {
+                let draw = matches!(op, PlanOp::Draw { .. });
+                let ds = DsMark {
                     op: out.count,
+                    last: out.count,
                     key: q.ds_key,
                     uses,
                     targets: q.rt_key,
-                    loud: matches!(op, PlanOp::Draw { .. }) && q.bound.loud,
-                });
-                out.l8.push(L8Op {
+                    loud: draw && q.bound.loud,
+                };
+                let l8 = L8Op {
                     op: out.count,
+                    last: out.count,
                     rt: out.cur_rt_idx,
                     img_safe: l8_img_safe,
                     uncond: q.render_cond == RenderCond::Draw,
-                });
+                };
+                // (each draw of a plan is an op of its own, as is one that may still be skipped,
+                // capture, or make the submission uncertain)
+                let goes_on = draw
+                    && !gather.plan
+                    && !gather.l6
+                    && cond == RenderCond::Draw
+                    && !(q.stale || q.bound.unknown || q.tf_active && !q.tf_captured)
+                    && plain_draw(r);
+                if out.mark(ds, l8, goes_on) {
+                    return PlanOp::State;
+                }
                 op
             }
         },
@@ -1888,6 +2003,7 @@ fn lower_one(
             };
             out.l8.push(L8Op {
                 op: out.count,
+                last: out.count,
                 rt: out.cur_rt_idx,
                 img_safe: true,
                 uncond: q.render_cond == RenderCond::Draw,
@@ -1897,6 +2013,7 @@ fn lower_one(
         OP_TILED_CACHE => PlanOp::TiledCache,
         OP_WAIT_EVENT | OP_WAIT_SYNC => {
             out.l8_breaks.push(out.count);
+            out.run = false;
             PlanOp::State
         }
         op if is_state(op) => PlanOp::State,
@@ -1937,6 +2054,7 @@ pub(crate) fn lower_into<'a>(
         out.initial = Some(idx);
         out.cur_rt_idx = Some(idx);
     }
+    let marks_only = !gather.plan && !gather.l6;
     for r in records {
         if out.count as usize >= cap {
             q.stale = true;
@@ -1948,8 +2066,25 @@ pub(crate) fn lower_into<'a>(
             q.forget_draw_state();
             LowerError::Ir(e)
         })?;
+        if marks_only && !q.stale {
+            if STEPS_OVER.get(r.op as usize) == Some(&true) {
+                out.count += 1;
+                continue;
+            }
+            // (of the state bound only the depth and stencil state)
+            if r.op == OP_BIND_STATE && field_i32(&r, 0) != BIND_STATE_DS {
+                out.count += 1;
+                continue;
+            }
+            if out.same && plain_draw(&r) {
+                out.again();
+                out.count += 1;
+                continue;
+            }
+        }
         let op = lower_one(&r, q, facts, gather, out);
         if !matches!(op, PlanOp::State) {
+            out.run &= matches!(op, PlanOp::Draw { .. } | PlanOp::SetRt(_));
             out.ops.push((out.count, op));
         }
         out.count += 1;

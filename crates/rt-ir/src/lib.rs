@@ -26,6 +26,10 @@ impl<'a> Record<'a> {
     /// The payload as a value. A record shorter than the type (a draw that stops before its indirect fields, a bind with fewer
     /// handles than the array holds) reads as zeros past its end, as the C readers do.
     pub fn read<T: Payload>(&self) -> T {
+        if self.payload.len() >= std::mem::size_of::<T>() {
+            // SAFETY: T is plain data (Payload) and the payload holds all of it.
+            return unsafe { self.payload.as_ptr().cast::<T>().read_unaligned() };
+        }
         let mut v = std::mem::MaybeUninit::<T>::zeroed();
         let n = self.payload.len().min(std::mem::size_of::<T>());
         // SAFETY: T is plain data (Payload), the destination is size_of::<T>() bytes, n is at most that and at most the source.

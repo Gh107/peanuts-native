@@ -6,6 +6,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::mem::offset_of;
 
 use crate::abi::*;
 use crate::shadow::*;
@@ -132,6 +133,14 @@ fn of<T: Payload>(op: u32, p: T) -> Vec<u64> {
     words(op, &b)
 }
 
+/// As the recorder writes it: only the first `n` bytes of the payload.
+fn cut(rec: Vec<u64>, n: usize) -> Vec<u64> {
+    let words = 1 + n.div_ceil(8);
+    let mut w = rec[..words].to_vec();
+    w[0] = w[0] & 0xffff_ffff | (words as u64 * 8) << 32;
+    w
+}
+
 fn zero<T: Payload>() -> T {
     // SAFETY: plain data.
     unsafe { std::mem::zeroed() }
@@ -174,7 +183,8 @@ fn record(r: &mut Rand) -> Vec<u64> {
                 4 if plain => p.bytes[0] = 2 << 3,
                 _ => {}
             }
-            of(OP_BIND_STATE, p)
+            let own = [8, 4, 4, 10, 4, 8, 8][p.kind as usize];
+            cut(of(OP_BIND_STATE, p), offset_of!(PBindState, bytes) + own)
         }
         26..=28 => {
             let (n, w) = (r.one(&[1, 2]), r.one(&[64.0f32, 64.0, 20.0]));
@@ -203,13 +213,14 @@ fn record(r: &mut Rand) -> Vec<u64> {
             p.instances = 1;
             if r.n(20) == 0 {
                 (p.mdi_cnt, p.mdi_i, p.mdi_n, p.mdi_stride) = (0x9000, r.n(2) as i32, 2, 16);
+                return of(OP_DRAW, p);
             }
-            of(OP_DRAW, p)
+            cut(of(OP_DRAW, p), offset_of!(PDraw, ind))
         }
         63..=68 => {
             let mut p: PDrawIdx = zero();
             (p.prim, p.count, p.instances, p.ibuf) = (4, 3, 1, 0x7000);
-            of(OP_DRAW_IDX, p)
+            cut(of(OP_DRAW_IDX, p), offset_of!(PDrawIdx, ind))
         }
         69..=74 => words(
             OP_CLEAR_COLOR,
@@ -285,6 +296,40 @@ fn submission(r: &mut Rand) -> (Segments, u32, u32) {
     (segs, n, conds)
 }
 
+/// Per record of a submission, in the order of the walk: the draw or clear the replay may begin a
+/// pass at next, which for a draw or clear is itself (`None`: it reads no state record first).
+fn next_draws(segs: &Segments) -> Vec<Option<u32>> {
+    fn ops(segs: &Segments, at: u64, out: &mut Vec<u32>) {
+        let (w, mut i) = (&segs[&at], 0);
+        while let Some(&head) = w.get(i) {
+            match head as u32 {
+                OP_END => return,
+                OP_JUMP => return ops(segs, w[i + 1], out),
+                OP_CALL => ops(segs, w[i + 1], out),
+                op => out.push(op),
+            }
+            i += (head >> 35) as usize;
+        }
+    }
+    let mut all = Vec::new();
+    ops(segs, 0x1000, &mut all);
+    let mut next = None;
+    let mut at: Vec<_> = (0..all.len() as u32)
+        .rev()
+        .map(|i| {
+            let op = all[i as usize];
+            if matches!(op, OP_DRAW | OP_DRAW_IDX | OP_CLEAR_COLOR | OP_CLEAR_DS) {
+                next = Some(i);
+            } else if matches!(op, OP_BARRIER | OP_UPDATE_UB | OP_DISCARD | OP_DISPATCH) {
+                next = None;
+            }
+            next
+        })
+        .collect();
+    at.reverse();
+    at
+}
+
 fn graph(rules: u32) -> *mut PnRenderGraph {
     let cfg = PnRgConfig {
         abi_version: pn_rg_abi_version(),
@@ -336,6 +381,13 @@ fn answers(rg: *mut PnRenderGraph, sub: u64, at: u32) -> String {
     format!("{quiet} {o:?} {l6:?}")
 }
 
+/// Whether answer `a` of a state record is that of draw `d`, but for rule L8, which only the last
+/// draw of a run has a mark for.
+fn within(a: &str, d: &str) -> bool {
+    let cut = |x: &str| x[..x.find("l8_col_dc").unwrap()].to_owned();
+    cut(a) == cut(d) && a.contains("l8_col_dc: 0, l8_ds_dc: 0")
+}
+
 #[test]
 fn gathering_less_answers_the_same() {
     let marks = PN_RG_RULE_NO_COMPARE | PN_RG_RULE_MARKS_ONLY;
@@ -349,6 +401,7 @@ fn gathering_less_answers_the_same() {
         let mut r = Rand(0x9E37_79B9_7F4A_7C15);
         let (all, less) = (graph(rules), graph(rules | marks));
         let mut asked = (0, 0);
+        let mut between = 0;
         let mut seen: HashMap<String, u32> = HashMap::new();
         for sub in 1..=600u64 {
             let queue = r.n(2);
@@ -360,17 +413,26 @@ fn gathering_less_answers_the_same() {
             asked.0 += ASKED.replace(0);
             submit(less, queue, sub, &segs, true);
             asked.1 += ASKED.get();
+            let next = next_draws(&segs);
+            assert_eq!(next.len(), n as usize);
             for at in 0..=n {
-                let mut a = answers(all, sub, at);
-                if rules & PN_RG_RULE_L6_OVERWRITE == 0 {
-                    a.truncate(a.rfind("} ").unwrap() + 2);
-                    a.push_str("None");
-                }
-                assert_eq!(
-                    answers(less, sub, at),
-                    a,
-                    "submission {sub}, record {at} of {n}"
+                let of_all = |at| {
+                    let mut a = answers(all, sub, at);
+                    if rules & PN_RG_RULE_L6_OVERWRITE == 0 {
+                        a.truncate(a.rfind("} ").unwrap() + 2);
+                        a.push_str("None");
+                    }
+                    a
+                };
+                let (a, b) = (of_all(at), answers(less, sub, at));
+                // a state record between the draws of a run answers as they do
+                let next = next.get(at as usize).copied().flatten();
+                let in_run = || next.is_some_and(|d| d != at && within(&b, &of_all(d)));
+                assert!(
+                    a == b || in_run(),
+                    "submission {sub}, record {at} of {n}: {b} for {a}"
                 );
+                between += u32::from(a != b);
                 *seen.entry(a).or_default() += 1;
             }
             let outcomes: Vec<u32> = (0..conds).map(|_| r.n(4) as u32).collect();
@@ -391,6 +453,8 @@ fn gathering_less_answers_the_same() {
         assert!(some("ds_none: 2") && some("ds_none: 6"), "rule L7");
         assert!(some("l8_col_dc: 1") && some("l8_ds_dc: 6"), "rule L8");
         assert_eq!(some("Some(L6Mark"), rules & PN_RG_RULE_L6_OVERWRITE != 0);
+        // and hold runs of draws, which L6's candidates do not have
+        assert_eq!(between != 0, rules & PN_RG_RULE_L6_OVERWRITE == 0);
         // SAFETY: from `pn_rg_create`.
         unsafe {
             pn_rg_destroy(all);
@@ -399,11 +463,77 @@ fn gathering_less_answers_the_same() {
     }
 }
 
-/// Of each rule set, a line per 100 submissions: a digest of every answer.
+/// What lies between two draws alike and is no state of theirs keeps them apart: rule L8 looks back
+/// past the second one only as far as the wait.
+#[test]
+fn a_wait_between_draws_ends_their_run() {
+    let set = |color: u64| {
+        let mut p: PSetRt = zero();
+        (p.n, p.color[0]) = (1, color);
+        of(OP_SET_RT, p)
+    };
+    let mut d: PDraw = zero();
+    (d.prim, d.count, d.instances) = (4, 3, 1);
+    let draw = || cut(of(OP_DRAW, d), offset_of!(PDraw, ind));
+    let mut b: PBindProgram = zero();
+    (b.prog, b.stages) = (0x1_13f0, 0x1f);
+    for between in [
+        vec![],
+        words(OP_BIND_TEX, &[0; 8]),
+        words(OP_WAIT_EVENT, &[0; 8]),
+    ] {
+        let n = 10 + u32::from(!between.is_empty());
+        let w = [
+            words(OP_SCISSOR, &[0, 0, 64, 32]),
+            of(OP_BIND_PROGRAM, b),
+            set(1),
+            draw(),
+            between,
+            draw(),
+            set(2),
+            draw(),
+            set(1),
+            words(OP_CLEAR_COLOR, &[0, 0xf, 0, 0, 0, 0]),
+            words(OP_BARRIER, &[1, 0]),
+            words(OP_END, &[]),
+        ]
+        .concat();
+        let segs = Segments::from([(0x1000, w)]);
+        let marks = PN_RG_RULE_NO_COMPARE | PN_RG_RULE_MARKS_ONLY;
+        let (all, less) = (
+            graph(PN_RG_RULES_DEFAULT),
+            graph(PN_RG_RULES_DEFAULT | marks),
+        );
+        for rg in [all, less] {
+            submit(rg, 1, 1, &segs, true);
+        }
+        let mut dead = 0;
+        for (at, draw) in next_draws(&segs).iter().enumerate() {
+            if *draw == Some(at as u32) {
+                let a = answers(less, 1, at as u32);
+                dead += u32::from(a.contains("l8_col_dc: 1"));
+                let b = answers(all, 1, at as u32);
+                let cut = |x: &str| x[..x.rfind("} ").unwrap()].to_owned();
+                assert_eq!(cut(&a), cut(&b), "record {at} of {n}");
+            }
+        }
+        assert_eq!(dead, 1);
+        // SAFETY: from `pn_rg_create`.
+        unsafe {
+            pn_rg_destroy(all);
+            pn_rg_destroy(less);
+        }
+    }
+}
+
+/// Of each rule set, a line per 100 submissions: a digest of every answer at a record that is not
+/// state (the replay begins no pass with draws at a state record, and those between the draws of a
+/// run answer as the draws do).
 ///
-/// `marks_sums.txt` was made with this test and the crate as it was at 5ac51f0818, before
-/// `lower::Gather` and `program_memo` (there without `PnRgShadowHooks::program`, which it did not
-/// have): it is not to be made again with today's crate because the two differ.
+/// `marks_sums.txt` was made with this test and the crate as it was at 587aac8236, before the runs
+/// of draws; with every record asked about that one still answered as the crate at 5ac51f0818,
+/// before `lower::Gather` and `program_memo`. It is not to be made again with today's crate because
+/// the two differ.
 #[test]
 fn random_submissions_are_answered_as_before_the_crate_gathered_less() {
     let mut sums = String::new();
@@ -429,7 +559,14 @@ fn random_submissions_are_answered_as_before_the_crate_gathered_less() {
             STAMP.set(1 + sub / 7);
             submit(compared, queue, sub, &segs, true);
             submit(applied, queue, sub, &segs, true);
+            let next = next_draws(&segs);
             for at in 0..=n {
+                if next
+                    .get(at as usize)
+                    .is_some_and(|d| d.is_some_and(|d| d != at))
+                {
+                    continue;
+                }
                 let l6 = rules & PN_RG_RULE_L6_OVERWRITE != 0;
                 for rg in [compared, applied] {
                     let mut a = answers(rg, sub, at);

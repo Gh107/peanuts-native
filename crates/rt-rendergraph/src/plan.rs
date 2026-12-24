@@ -411,6 +411,15 @@ pub struct L6Mark {
     pub expected: u64,
 }
 
+/// A draw or clear and the last draw it stands for (`lower::DsMark::last`), and what holds for all.
+pub type Run<T> = (u32, u32, T);
+
+/// What holds at op `at`: a draw or a clear, or a state record between the draws of a run.
+fn run_at<T: Copy>(marks: &[Run<T>], at: u32) -> Option<T> {
+    let i = marks.partition_point(|m| m.0 <= at).checked_sub(1)?;
+    (at <= marks[i].1).then_some(marks[i].2)
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SkeletonPlan {
     pub passes: Vec<PlannedPass>,
@@ -441,10 +450,10 @@ pub struct SkeletonPlan {
     pub quiet_breaks: Vec<(u32, bool)>,
     /// Rule L7 (`ds_uses_at`): per draw and clear, in op order, the depth and stencil uses
     /// (`DS_*`) of it and the later ones on its depth target up to the next work op.
-    pub ds_marks: Vec<(u32, u8)>,
+    pub ds_marks: Vec<Run<u8>>,
     /// Rule B3 with `PN_RG_RULE_B3_TARGETS` (`quiet_on_targets`): per draw and clear, in op
     /// order, whether it or a later one on its targets is loud up to the next work op.
-    pub quiet_marks: Vec<(u32, bool)>,
+    pub quiet_marks: Vec<Run<bool>>,
     /// Rule L8 (`l8_dc_at`): per draw/clear with at least one provably dead attachment store,
     /// `(op, color_dc_mask, ds_dc_mask)` in ascending op order.
     pub l8_marks: Vec<(u32, u32, u32)>,
@@ -463,10 +472,9 @@ impl SkeletonPlan {
     /// Rule L7: what the draws and clears on the depth target of op `at` (a draw or a clear) do
     /// to it from `at` up to the next work op or transform feedback end, where every pass ends:
     /// a pass begun at `at` does no more, whichever way the replay's passes split or join that
-    /// stretch. `None` for any other op.
+    /// stretch. `None` for any other op but a state record between the draws of a run.
     pub fn ds_uses_at(&self, at: u32) -> Option<u8> {
-        let i = self.ds_marks.binary_search_by_key(&at, |&(x, _)| x).ok()?;
-        Some(self.ds_marks[i].1)
+        run_at(&self.ds_marks, at)
     }
 
     /// Rule L8: dead color and depth/stencil attachment masks `(color_dc_mask, ds_dc_mask)` for a
@@ -498,11 +506,10 @@ impl SkeletonPlan {
     }
 
     /// Rule B3 with `PN_RG_RULE_B3_TARGETS`: as `quiet_at`, from the draws on the targets of op
-    /// `at` (a draw or a clear) only; false for any other op.
+    /// `at` (a draw or a clear) only; false for any other op but a state record between the draws
+    /// of a run.
     pub fn quiet_on_targets(&self, at: u32) -> bool {
-        self.quiet_marks
-            .binary_search_by_key(&at, |&(x, _)| x)
-            .is_ok_and(|i| !self.quiet_marks[i].1)
+        run_at(&self.quiet_marks, at) == Some(false)
     }
 }
 
