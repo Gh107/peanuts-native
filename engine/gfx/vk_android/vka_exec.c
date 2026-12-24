@@ -425,6 +425,7 @@ static void chunk(void) {
         VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = g_pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
         if (vk.vkAllocateCommandBuffers(V.dev, &ai, &g_slot[k].x[g_nx])) { g_slot[k].x[g_nx] = VK_NULL_HANDLE; g_nx = NCHUNK; return; }
     }
+    uint64_t t_work = pn_vkb_work_begins();
     VkCommandBuffer next = g_slot[k].x[g_nx++];
     // The part's bottom and the next part's top timestamps (the slot's queries were reset at the submission's start, in its first part)
     part_arg pe = {g_cb, 0, gate_take(), 0}, pb = {next, 0, 0, 0};
@@ -449,6 +450,7 @@ static void chunk(void) {
     g_cb = next; vka_gbar_cb(g_cb);
     vka_draw_cb_switch(g_cb); vka_gp_part(g_cb);
     g_chunk_d0 = g_stat_draws; g_n_chunks++;
+    pn_vkb_work_ends(PN_VKB_WORK_PARTS, t_work);
 }
 static VkFence g_sync_fence;
 static int sync_fence_step(void) { return vk.vkWaitForFences(V.dev, 1, &g_sync_fence, VK_TRUE, vka_hang_ns()); }
@@ -1173,7 +1175,6 @@ static void rcg_draw_begin(void) { rcg_settle(); g_rcg_cur = S.rcg.on ? (int64_t
 static void rcg_draw_end(void) { vka_rcg_close(); g_rcg_cur = -1; }
 void vka_rcg_begin(void) { if (g_rcg_cur >= 0 && !g_rcg_open && g_cb) { vka_rcg_cmd(g_cb, (uint32_t)g_rcg_cur, 0); g_rcg_open = 1; } }
 void vka_rcg_close(void) { if (g_rcg_open) { vka_rcg_cmd(g_cb, 0, 1); g_rcg_open = 0; } }
-
 // DM_VK_RC_LOG=<lines>: render-conditional diagnostics, `rc` lines from the replay thread: each counter reset and report (type, address, submission), each condition (mode, the
 // two counters as memory holds them at record time, the last report posted to each address, its submission and whether it is written yet: "pending" = the value read
 // is older than that report), and what the block it opened did (draws, clears and dispatches run or skipped, the first keys and clear targets)
@@ -1225,7 +1226,6 @@ static void rcl_op(uint32_t op, const void *a) {   // after the op ran
     default: break;
     }
 }
-
 // Indirect mesh records are GPU-written NVN {count, first}. Convert to Vulkan {count, 1, 1}
 // in scratch before the pass, up to the next possible write. A missed record needs a pass break.
 // Nonzero first remains unsupported. See rendering.md, Indirect mesh draws drew nothing.
@@ -1287,7 +1287,6 @@ int vka_mdx_args(uint64_t ind, VkBuffer *b, VkDeviceSize *o) {
     int i = mdx_find(ind); if (i < 0) return 0;
     *b = g_mdx[i].buf; *o = g_mdx[i].off; return 1;
 }
-
 // Batch mesh compute before opening a pass. Repeat the walk with the same draw state for each phase.
 // Only side-effect-free, texture-free work may cross a kept barrier. Dropping a barrier invalidates
 // later entries. See rendering.md, Mesh draws through compute.
@@ -1343,7 +1342,6 @@ static void memu_before_draw(const uint8_t *p, const p_draw *d) {
     else if (mesh && !vka_memu_has(p)) { vka_rp_end_why(PN_RG_END_MESH); vka_memu_n_splits++; memu_scan(p); }
     vka_memu_cur(p);   // (after the look-ahead: the next entry of this record in the batch, which moves past it; a record met twice in one look-ahead has an entry per meeting)
 }
-
 typedef struct { VkCommandBuffer cb; uint32_t q; bool top; } seg_arg;
 static void seg_write(const void *a) { seg_arg w; memcpy(&w, a, sizeof w); pn_vkb_times_report_stamp(w.cb, w.q, w.top); }
 // NVN queue waits (vka_qsched.h): the replay worker answers whether a wait holds (vka_wait_pass); one that does not ends the replay of this submission here, and its continuation
@@ -1388,6 +1386,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         vka_rg_rec(h.op);   // PEANUTS: DM_VK_RG_SHADOW: the record's index in its submission (vka_rg_facts.c)
         const void *a = p + 8;
         if ((h.op == OP_DRAW || h.op == OP_DRAW_IDX) && h.size >= 8 && mdi_rest(h.op, a, h.size)) { p += h.size; continue; }
+        uint64_t t_work = h.op < 64 && PN_VKB_WORK_OPS >> h.op & 1 ? pn_vkb_work_begins() : 0;   // work is timed, state is not
         if (vka_tf_q.ended && !pn_rg_tf_keeps(&vka_tf_q, h.op, a, S.d.tf_on && S.d.rast_discard)) vka_rp_end_why(PN_RG_END_TF);   // DM_VK_TF_PASS: captures wait for the pass's end
         if (g_memu_cover && pn_rg_mesh_stop(h.op) >= 0 && !(h.op == OP_BARRIER && memu_cross())) g_memu_cover = 0;   // (mesh draws through compute: the look-ahead stopped here)
         int bar_kept = 0;   // a game barrier taken inside the open pass (vka_rp_game_barrier): no pass end, no full barrier
@@ -1508,6 +1507,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         }
         if (g_cb && (h.op == OP_CLEAR_BUF || h.op == OP_COPY_B2B || h.op == OP_COPY_T2B || (h.op == OP_UPDATE_UB && !vka_rp_is_open())))
             pn_mem_vw_invalidate_gathered();
+        if (t_work) pn_vkb_work_ends(h.op, t_work);
         if (g_rcl) rcl_op(h.op, a);
         if (h.size < 8) { VRED("command record of size %u at %p (op %u): the list is cut here", h.size, (const void *)p, h.op); return 0; }
         p += h.size;

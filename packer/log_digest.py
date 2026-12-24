@@ -492,6 +492,7 @@ GFX = (
     ('finalized pool evictions', '[dm] [vk] finalized pool ', False),
     ('pace', '[dm] [vk] pace up to frame', False),
     ('pace cost', '[dm] [vk] pace cost', False),
+    ('pace work', '[dm] [vk] pace work', False),
     ('long compiles', '[dm] [vk] long compile', False),
     ('pipeline cache', '[dm] [vk] pipeline cache: ', False),
     ('present interval', '[dm] [nvn] the game sets present interval', False),

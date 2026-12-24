@@ -266,6 +266,21 @@ extern uint32_t g_diag;
  */
 #define PN_VKB_WATCH_BYTES 64
 
+/**
+ * The records whose replay is timed, a bit for each `OP_*`.
+ */
+#define PN_VKB_WORK_OPS 74330235583071968
+
+/**
+ * Work that is no record: a submission's switch to its next command buffer, the render graph's walk ahead, the copies of
+ * the command records.
+ */
+#define PN_VKB_WORK_PARTS 64
+
+#define PN_VKB_WORK_PLAN 65
+
+#define PN_VKB_WORK_COPIES 66
+
 #define PN_VKB_DYN_VIEWPORT 1
 
 #define PN_VKB_DYN_SCISSOR 2
@@ -4274,6 +4289,24 @@ bool pn_vkb_diag_watch_commit(uint64_t fence);
  * The submission with `fence` has completed: its steps are compared and logged.
  */
 void pn_vkb_diag_watch_done(uint64_t fence);
+
+/**
+ * A piece of work begins: the time for [`pn_vkb_work_ends`], never 0.
+ */
+uint64_t pn_vkb_work_begins(void);
+
+/**
+ * The work `what` (an `OP_*` of [`PN_VKB_WORK_OPS`], or `PN_VKB_WORK_*`) that began at `began` is done.
+ */
+void pn_vkb_work_ends(uint32_t what,
+                      uint64_t began);
+
+/**
+ * Logs what the last `frames` frames up to `frame` spent on each kind of work, of `other` milliseconds a frame.
+ */
+void pn_vkb_work_log(uint64_t frame,
+                     double frames,
+                     double other);
 
 /**
  * The variables for the driver `library` (its file name), as a list; empty unless it is PanVK and `hints`

@@ -26,6 +26,7 @@ mod tail;
 pub(crate) mod testhost;
 mod textures;
 mod watch;
+mod work;
 
 pub use conformance::*;
 pub use dispatch::*;
@@ -35,6 +36,7 @@ pub use replay::*;
 pub use tail::*;
 pub use textures::*;
 pub use watch::*;
+pub use work::*;
 
 use crate::tail::PnVkbCopy;
 use rt_config::{

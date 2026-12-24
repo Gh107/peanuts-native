@@ -33,7 +33,6 @@ _Static_assert(offsetof(view_t, base_level) == 2 && offsetof(view_t, format) == 
 static PnRgReplayGraph g_rep;   // the render graph, the rules it was made with and whether it compares (rt-rendergraph replay_graph.rs)
 static uint64_t g_sub;     // the submission being replayed, while vka_rg_n is set
 static uint64_t g_ndone;   // compared submissions, for the summary line
-
 // ---------- Callbacks (inside pn_rg_shadow_submit only) ----------
 // A command segment at addr, NULL for a record the replay would not read (the render graph then plans nothing for the submission). *len: that of a copy
 // (ctx: the submission's, rt-nvn record_twin.rs); 0: the render graph walks the segment itself to its END or JUMP, with the replay's bounds
@@ -109,7 +108,6 @@ static uint32_t bind_cb(void *ctx, uint64_t prog, uint32_t stages, PnRgProgramFa
     out->vertex = (uint64_t)(uintptr_t)ps.sh[0];
     return m;
 }
-
 // ---------- The replay's side ----------
 int vka_rg_begin(uint64_t queue, uint64_t sub, const uint64_t *h, uint32_t n, void *twins) {
     bool split = !vka_hal_no_midpass_split() && vka_hal_defaults()->chunk_pass_default;
@@ -118,7 +116,9 @@ int vka_rg_begin(uint64_t queue, uint64_t sub, const uint64_t *h, uint32_t n, vo
     PnRgShadowSwitches sw;
     if (r <= 0 || !vka_rg_switches(&sw)) return 0;   // (no command buffer: the replay opens no pass in this submission)
     PnRgShadowHooks k = {.ctx = twins, .segment = seg_cb, .targets = targets_cb, .bind = bind_cb, .program = prog_cb, .captures = tf_cb};
+    uint64_t t_work = pn_vkb_work_begins();
     pn_rg_shadow_submit(g_rep.graph, queue, sub, h, n, &k, &sw);   // (one it could not plan is counted failed there; its ends and done are absorbed)
+    pn_vkb_work_ends(PN_VKB_WORK_PLAN, t_work);
     return 1;
 }
 void vka_rg_enter(uint64_t sub, uint32_t *count) { g_sub = sub; vka_rg_n = count; }

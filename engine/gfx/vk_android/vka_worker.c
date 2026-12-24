@@ -194,8 +194,10 @@ static void qs_note_cb(void *c, int32_t what, const PnQueueSub *s) {
 }
 static bool qs_run_cb(void *c, PnQueueSub *p) {
     qs_sub *s = (qs_sub *)p;
+    uint64_t t_work = pn_vkb_work_begins();
     if (!s->resumed && !s->hi)   // DM_NVN_RECORD_TWIN: copies of the command records, which the handles then name (crates/rt-nvn record_twin.rs)
         s->twins = pn_nvn_twin_begin(vka_cmd_bad, WRK_LIVE(nvn_record_twin, -1), V.memp.memoryTypes, V.guest_type, vka_shadow_on(), s->sub.frame, s->h, s->nh);
+    if (s->twins && !s->resumed && !s->hi) pn_vkb_work_ends(PN_VKB_WORK_COPIES, t_work);
     vka_rp_queue_activate(s->sub.serial); vka_rp_set_queue_origin(s->origin_ll);
     vka_gp_sub_frame(s->sub.frame); vka_exec_sub_frame(s->sub.frame); vka_rp_sub_cont(s->resumed || s->hi > 0); vka_rp_sub_begin(s->sub.fence);   // PEANUTS: the texture prepare's GPU work belongs to this fence
     pn_rg_tf_continue(&vka_tf_q, &s->tf_mode, s->resumed || s->hi > 0);   // DM_VK_TF_PASS as the submission was planned with
@@ -393,7 +395,6 @@ static void push(const job_t *j) {
     pthread_cond_broadcast(&g_cv);
     pthread_mutex_unlock(&g_mu);
 }
-
 // Syncs fenced inside the submission's command lists (OP_FENCE_SYNC), given the submission's fence now: the lists are walked as exec walks them (jumps, calls). On the
 // way, each WAIT_SYNC record's sync as it stands at that point (a fence earlier in the same submission included): what the replay's wait looks at (vka_qsched.h qs_wait_sync)
 static void fence_syncs(const uint8_t *p, uint64_t fence, int depth, job_t *j, int *cap) {
@@ -418,7 +419,6 @@ static void fence_syncs(const uint8_t *p, uint64_t fence, int depth, job_t *j, i
         p += h.size;
     }
 }
-
 // ---------- The gpb_* calls of the host's submit (nvn_present.c nvnQueueSubmitCommands) and present ----------
 // Replayed inline (DM_VK_WORKER=0, or no worker thread), on the game's thread: with the host's FPCR (vka_fpenv.h) for the recording and what the driver compiles
 // meanwhile, and the game's put back before the call returns to it
