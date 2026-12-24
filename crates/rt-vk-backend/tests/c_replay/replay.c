@@ -281,6 +281,7 @@ static void f_families(VkPhysicalDevice p, uint32_t *n, VkQueueFamilyProperties 
 int vka_ok(void) { return 1; }
 void vka_floor_done(int counted) {}
 void vka_floor_span(uint64_t frame, uint64_t ns) {}
+int vka_shadow_on(void) { return 0; }
 void vka_shadow_sync_post(uint64_t fence) {}
 static void exec_log(const char *l) { VLOG("%s", l); }
 static void exec_red(const char *l) { VRED("%s", l); }
