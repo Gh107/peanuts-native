@@ -414,7 +414,7 @@ fn uses_noted_beside_the_table_decide_as_uses_told_to_it() {
     let mut stale = 0;
     for _ in 0..200_000 {
         // more views than there are notes, on few images
-        let (image, view) = (0x1000 + rand(40) * 0x40, 0xa000 + rand(2000) * 8);
+        let (image, view) = (0x1000 + rand(40) * 0x40, 0xa000 + rand(4000) * 8);
         match rand(1000) {
             0..=9 => {
                 pn_mem_sh_view(view, image);
@@ -494,7 +494,9 @@ fn a_release_sees_every_use_it_does_not_refuse() {
             for round in 0..3000u64 {
                 made.wait();
                 let first = round << 20;
-                let alive = |fence: &u64| pn_mem_sh_use(VIEW_1, *fence);
+                // (the second time the note knows the submission)
+                let alive =
+                    |fence: &u64| pn_mem_sh_use(VIEW_1, *fence) && pn_mem_sh_use(VIEW_1, *fence);
                 newest.push((first + 1..).take_while(alive).last().unwrap_or(first));
                 released.wait();
             }

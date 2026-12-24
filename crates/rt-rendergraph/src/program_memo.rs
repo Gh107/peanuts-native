@@ -9,7 +9,8 @@
 //! still change, which moves the stamp. A program that is not known yet is asked for again.
 //!
 //! A released program stays known here, although the replay may not find it any more and then leaves
-//! out its draws. Before rule L6 becomes a default, the memo has to forget a released serial.
+//! out its draws. It stays until newer programs of its set drive it out. Before rule L6 becomes a
+//! default, the memo has to forget a released serial.
 
 use crate::lower::ProgramFacts;
 

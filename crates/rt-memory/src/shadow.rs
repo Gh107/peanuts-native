@@ -147,7 +147,8 @@ impl UseNotes {
     /// Whoever releases the view takes it out before it reads the fence, and here the fence is
     /// raised (or found as new) before the view is looked at again: either the release sees this
     /// use, or this sees the release. A view that came in its place meanwhile is taken as used later
-    /// than it was.
+    /// than it was. A view taken out and put back while this runs (its image was swapped) can lose the
+    /// use: what lets images go also waits for the submission being recorded.
     pub fn note(&self, view: u64, fence: Fence) -> bool {
         let Some([noted, newest]) = self.at(view) else {
             return false;

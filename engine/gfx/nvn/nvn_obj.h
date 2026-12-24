@@ -120,7 +120,7 @@ void gpb_present_wait(uint64_t ticket);                    // Wait until the pre
 void gpb_present_flush(void);                              // Wait until all enqueued presents have been processed
 int gpb_display_hz(void);                                   // Maximum refresh rate of the screen (Hz) when there is a window, 0 without a window
 void gpb_set_tex_pool_n(int n);                            // Texture descriptor pool capacity: texture IDs outside the pool are treated as 'empty slots' (read 0)
-// Timing instrumentation: submissions are tagged with the frame number; GPU time = the busy time between the timestamps of all of that frame's submissions (vka_exec.c gpu_slot_done), readable only after all complete (otherwise −1)
+// Timing instrumentation: submissions are tagged with the frame number; GPU time = the busy time between the timestamps of all of that frame's submissions (rt-vk-backend exec/times.rs), readable only after all complete (otherwise −1)
 void gpb_set_frame(uint64_t f);
 double gpb_gpu_ms(uint64_t f);
 void gpb_sub_index(const uint64_t *h, int n);   // Start of submission: build the store lookahead index in replay order (a no-op in the Vulkan replay)

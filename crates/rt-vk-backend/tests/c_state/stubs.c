@@ -154,6 +154,10 @@ static int vka_depth_zero(void) { return depth_zero; }
 static int vka_oq_will_begin(void) { return query_begins; }
 static uint32_t notes;
 static void vka_oq_sysmem_note(void) { notes++; }
+#ifdef NEW   // (today's names; no log line, as the old one was no part of the sums)
+#define pn_vkb_oq_will_begin(cb) vka_oq_will_begin()
+#define pn_vkb_oq_system_memory() (vka_oq_sysmem_note(), false)
+#endif
 static void rs_sc(const p_scissor *sc, int rsc, int64_t *x0, int64_t *y0, int64_t *x1, int64_t *y1) {   // (a factor of 2)
     *x0 = sc->x < 0 ? 0 : sc->x, *y0 = sc->y < 0 ? 0 : sc->y, *x1 = (int64_t)sc->x + sc->w, *y1 = (int64_t)sc->y + sc->h;
     if (rsc) *x0 *= 2, *y0 *= 2, *x1 *= 2, *y1 *= 2;
