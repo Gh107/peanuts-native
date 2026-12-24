@@ -571,13 +571,21 @@ static void lock_handoff(uint64_t addr) {
     st32(addr, w->wtag | (more ? WAITERS_BIT : 0));
     wake(w, 0);
 }
-// Make t take the lock at addr: if free, it gets it directly and is woken, otherwise set the waiters bit and turn into a lock wait (holding G)
+// Holding G. The live thread that owns a lock word of this tag: by thread ID (SDK 22 on) or by handle (before). After about 4,000 thread creations an ID can fall in the handle range;
+// when the two name different threads the owner is not known (NULL). any: whether the tag names a thread at all, so either of the two will do, and an exited one while its record is there
+static thr_t *lock_owner(uint32_t tag, int any) {
+    thr_t *by_id = NULL, *by_h = h_peek(tag, O_THREAD);
+    for (thr_t *x = g_all; x; x = x->all) if ((any || !x->exited) && (uint32_t)x->id == tag) { by_id = x; break; }
+    if (by_h && by_h->exited && !any) by_h = NULL;
+    return !any && by_id && by_h && by_id != by_h ? NULL : by_id ? by_id : by_h;
+}
+static void lock_no_owner(uint64_t addr, uint32_t word) { static int told; if (told++ < 8) LOG("[RED] lock %#llx: %#x names no thread", (unsigned long long)addr, word); }   // Holding G
+// Make t take the lock at addr: if free, it gets it directly and is woken, otherwise set the waiters bit and turn into a lock wait (holding G); InvalidState when its owner is no thread
 static void lock_acquire_for(thr_t *t, uint64_t addr, uint32_t tag) {
     uint32_t v = ld32(addr);
-    for (;;) {
-        if (v == 0) { if (cas32(addr, &v, tag)) { wake(t, 0); return; } continue; }
-        if (cas32(addr, &v, v | WAITERS_BIT)) break;
-    }
+    while (!cas32(addr, &v, v ? v | WAITERS_BIT : tag)) {}
+    if (!v) { wake(t, 0); return; }
+    if (!lock_owner(v & ~WAITERS_BIT, 1)) { wake(t, R_BAD_STATE); lock_no_owner(addr, v); return; }
     t->wkind = 1; t->waddr = addr; t->wtag = tag;      // Still in g_wait, changed to a lock wait
     t->wseq = ++g_wseq;                                  // The kernel inserts it anew into the lock owner's wait queue: at equal priority it goes after the existing lock waiters
     { thr_t *self = pthread_getspecific(g_keythr); if (self) self->nmade++; }   // a waiter moved to the mutex's queue counts for the signaller's SVC history too
@@ -628,18 +636,9 @@ static inline void cpu_relax(void) {   // the unit tests build this file on x86 
     __asm__ volatile("pause");
 #endif
 }
-// Holding G. The live thread that owns a lock word of this tag: by thread ID (SDK 22 on) or by handle (before). After about 4,000 thread creations an ID can
-// fall in the handle range; when the two name different threads the owner is not known, and the caller does not spin
-static thr_t *lock_owner(uint32_t tag) {
-    thr_t *by_id = NULL;
-    for (thr_t *x = g_all; x; x = x->all) if (!x->exited && (uint32_t)x->id == tag) { by_id = x; break; }
-    thr_t *by_h = h_peek(tag, O_THREAD);
-    if (by_h && by_h->exited) by_h = NULL;
-    return by_id && by_h && by_id != by_h ? NULL : by_id ? by_id : by_h;
-}
 // Holding G. Whether o still owns the lock of this tag and is on a core. Not thr_runnable: a thread in host work (NVN) still runs, and FC 27's Job threads hold the lock there
 static int lock_owner_runs(thr_t *o, uint32_t tag) {
-    return lock_owner(tag) == o && !o->wkind && !o->sleeping && !o->native_wait && !(o->pause_req && !o->world);
+    return lock_owner(tag, 0) == o && !o->wkind && !o->sleeping && !o->native_wait && !(o->pause_req && !o->world);
 }
 #define LOCK_SPIN_CHECK_NS 4000   // how often the spin looks at the owner under G: G is the lock the owner's own unlock (svc 0x1B) needs
 static inline uint32_t ld32_acq(uint64_t a) { return __atomic_load_n((uint32_t *)a, __ATOMIC_ACQUIRE); }
@@ -651,7 +650,7 @@ static int lock_spin(thr_t *t, uint32_t tag, uint64_t addr, uint64_t spin) {
     }
     if (!spin || ld32(addr) != want) return 0;
     pthread_mutex_lock(&G);
-    thr_t *o = lock_owner(tag);
+    thr_t *o = lock_owner(tag, 0);
     int runs = o && o != t && lock_owner_runs(o, tag);
     pthread_mutex_unlock(&G);
     if (!runs) return 0;
@@ -677,7 +676,6 @@ static int lock_spin(thr_t *t, uint32_t tag, uint64_t addr, uint64_t spin) {
     t->spin_skip = addr; t->spin_skip_ns = tn;
     return 1;
 }
-
 
 // ---------- Threads ----------
 extern void dm_thread_enter(uint64_t entry, uint64_t arg, uint64_t sp);   // entry.S
@@ -1684,7 +1682,9 @@ static int svc_thread_impl(int num, uint64_t *regs) {
 
         pthread_mutex_lock(&G);
         int64_t r = 0;
-        if (ld32(addr) == ((uint32_t)regs[0] | WAITERS_BIT)) { t->waddr = addr; t->wtag = (uint32_t)regs[2];
+        int held = ld32(addr) == ((uint32_t)regs[0] | WAITERS_BIT);
+        if (held && !lock_owner((uint32_t)regs[0] & ~WAITERS_BIT, 1)) { held = 0; r = R_BAD_HANDLE; lock_no_owner(addr, (uint32_t)regs[0]); }   // As Horizon: no wait, the word as it is
+        if (held) { t->waddr = addr; t->wtag = (uint32_t)regs[2];
             if (ls) atomic_fetch_add(&g_ls[LS_SLEPT], 1);   // PN_LOCK_SPIN's counters
             // Under DM_QOS_MAP the owner runs at least at this thread's class until the lock is handed over (the Horizon kernel lends the waiter's priority the same way): a user-interactive
             // waiter is never held up by a utility-class owner on a slow core

@@ -3,7 +3,9 @@
 //      against mesosphere's KAddressArbiter (SignalAndIncrementIfEqual, SignalAndModifyByWaitingCountIfEqual); a word that is not equal is InvalidState and wakes none;
 //   2. a thread created and closed without StartThread goes away (its pthread, its record, its count in the thread limit);
 //   3. SetThreadActivity and GetThreadContext3 refuse a thread that has not started or has exited (InvalidState); a thread paused as it calls ExitThread waits for the resume;
-//   4. CreateThread and SetThreadCoreMask refuse bad cores and masks (InvalidCoreId, InvalidCombination) and take -1, -2 and -3 as Horizon does.
+//   4. CreateThread and SetThreadCoreMask refuse bad cores and masks (InvalidCoreId, InvalidCombination) and take -1, -2 and -3 as Horizon does;
+//   5. a lock word whose owner is no thread (KConditionVariable): ArbitrateLock answers InvalidHandle and does not wait, a signalled condition waiter gets InvalidState; an owner that
+//      is a thread, by handle or by ID, exited or not, is waited for.
 // The guest threads are real CreateThread / StartThread SVCs whose entries are C functions run by dm_thread_enter below.
 #include "t_peanuts_lockspin_host.c"
 #include <stdio.h>
@@ -75,6 +77,49 @@ static void exit_when_asked(uint64_t a) {   // returns into ExitThread once its 
 static int g_base, g_objs;
 static int all_gone(uint64_t a) { (void)a; int h, l, o; thr_counts(&h, &l, &o); return thr_limit_used() == g_base && o == g_objs; }   // the pthreads free the records
 
+// ---- 5. lock words ----
+static _Atomic uint32_t g_lock, g_key;
+static _Atomic uint64_t g_got;
+static _Atomic uint32_t g_owner;
+static void arbitrate(uint64_t a) { (void)a; atomic_store(&g_got, svc(0x1A, atomic_load(&g_owner), P(&g_lock), 0x1234, 0, NULL)); }
+static void cond_wait(uint64_t a) { (void)a; atomic_store(&g_got, svc(0x1C, P(&g_lock), P(&g_key), 0x1234, (uint64_t)-1, NULL)); }
+static int waits_as(uint64_t kind) {
+    pthread_mutex_lock(&G); int k = 0; for (thr_t *w = g_wait; w; w = w->next) k += w->wkind == (int)kind && w->waddr == P(&g_lock);
+    pthread_mutex_unlock(&G); return k == 1;
+}
+static uint32_t run_waiter(void (*fn)(uint64_t)) { atomic_store(&g_got, ~0ull); uint32_t h = create(fn, 0, 1, NULL); svc(0x09, h, 0, 0, 0, NULL); return h; }
+static void lock_owner_cases(void) {
+    uint64_t ev[32] = {0}; svc_thread(0x45, ev);
+    uint32_t live = create(nop, 0, 1, NULL), gone = create(nop, 0, 1, NULL), done = create(nop, 0, 1, NULL);
+    pthread_mutex_lock(&G); uint32_t id = (uint32_t)((thr_t *)h_peek(live, O_THREAD))->id, gone_id = (uint32_t)((thr_t *)h_peek(gone, O_THREAD))->id; pthread_mutex_unlock(&G);
+    svc(0x16, gone, 0, 0, 0, NULL); svc(0x09, done, 0, 0, 0, NULL); wait_for(exited, done);
+    uint32_t two = create(nop, 0, 1, NULL), other = create(nop, 0, 1, NULL);   // other's ID is two's handle, as after thousands of threads
+    pthread_mutex_lock(&G); ((thr_t *)h_peek(other, O_THREAD))->id = two; pthread_mutex_unlock(&G);
+    struct { uint32_t owner; int thread; const char *what; } c[] = {
+        {0, 0, "0"}, {0x1000 + MAX_H - 1, 0, "an unused handle"}, {gone_id, 0, "the ID of a thread that is gone"}, {(uint32_t)ev[1], 0, "an event's handle"}, {H_CUR_THREAD, 0, "the current thread's pseudo handle"},
+        {live, 1, "a thread's handle"}, {id, 1, "a thread's ID"}, {done, 1, "an exited thread's open handle"}, {two, 1, "one thread's handle and another's ID"},
+    };
+    int arb = 1, sig = 1;
+    for (unsigned i = 0; i < sizeof c / sizeof *c; i++) {
+        uint32_t word = c[i].owner | WAITERS_BIT;
+        atomic_store(&g_owner, c[i].owner); atomic_store(&g_lock, word);
+        uint32_t h = run_waiter(arbitrate); int ok;
+        if (c[i].thread) { ok = wait_for(waits_as, 1); svc(0x1B, P(&g_lock), 0, 0, 0, NULL); ok = wait_for(exited, h) && ok && !atomic_load(&g_got) && atomic_load(&g_lock) == 0x1234; }
+        else { ok = wait_for(exited, h) && atomic_load(&g_got) == R_BAD_HANDLE && atomic_load(&g_lock) == word; if (!ok) svc(0x1B, P(&g_lock), 0, 0, 0, NULL); }
+        if (!ok) { arb = 0; printf("     ArbitrateLock, owner %s: result %#llx, word %#x\n", c[i].what, (unsigned long long)atomic_load(&g_got), atomic_load(&g_lock)); }
+        svc(0x16, h, 0, 0, 0, NULL);
+        // a condition waiter whose lock another one has when it is signalled (the word 0 is a free lock)
+        atomic_store(&g_lock, 0x1234); h = run_waiter(cond_wait); ok = wait_for(waits_as, 2);
+        atomic_store(&g_lock, c[i].owner ? c[i].owner : WAITERS_BIT); svc(0x1D, P(&g_key), 1, 0, 0, NULL);
+        if (c[i].thread) { ok = ok && waits_as(1) && atomic_load(&g_lock) == word; svc(0x1B, P(&g_lock), 0, 0, 0, NULL); ok = wait_for(exited, h) && ok && !atomic_load(&g_got) && atomic_load(&g_lock) == 0x1234; }
+        else { ok = wait_for(exited, h) && ok && atomic_load(&g_got) == R_BAD_STATE && atomic_load(&g_lock) == word && !atomic_load(&g_key); if (!ok) svc(0x1B, P(&g_lock), 0, 0, 0, NULL); }
+        if (!ok) { sig = 0; printf("     SignalProcessWideKey, owner %s: result %#llx, word %#x\n", c[i].what, (unsigned long long)atomic_load(&g_got), atomic_load(&g_lock)); }
+        svc(0x16, h, 0, 0, 0, NULL);
+    }
+    check(arb, "ArbitrateLock: InvalidHandle at once, the word unchanged, when its owner is no thread; else the lock is waited for");
+    check(sig, "SignalProcessWideKey: InvalidState for a waiter whose lock's owner is no thread; else it waits for the lock");
+    svc(0x16, two, 0, 0, 0, NULL); svc(0x16, other, 0, 0, 0, NULL); svc(0x16, live, 0, 0, 0, NULL); svc(0x16, done, 0, 0, 0, NULL); svc(0x16, (uint32_t)ev[1], 0, 0, 0, NULL); svc(0x16, (uint32_t)ev[2], 0, 0, 0, NULL);
+}
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     svc_thread_main_init();
@@ -132,6 +177,7 @@ int main(void) {
     ok = ok && !svc(0x0F, h, (uint64_t)-2, 6, 0, NULL); { uint64_t r[32] = {0, 0, h}; svc_thread(0x0E, r); ok = ok && r[1] == 0 && r[2] == 1; }
     check(ok, "SetThreadCoreMask takes core 2 mask 6, -3 (ideal core kept), -1 (don't care) and -2 (the process's ideal core and its mask)");
     svc(0x16, h, 0, 0, 0, NULL);
+    lock_owner_cases();
 
     if (g_fail) { printf("FAILED: %d\n", g_fail); return 1; }
     printf("all passed\n"); return 0;

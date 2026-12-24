@@ -172,6 +172,14 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Fix:** type 3 compares the 64-bit value (`hle_thread.c`).
 - **Found on:** [Pokémon Legends: Z-A](../../games/0100F43008C44000/README.md) (SDK 19.3.11): Z-A does not call it, but the SDK has it.
 
+### Lock words that name no thread
+
+- **Symptom:** a guest thread waits for a lock for good, and no thread holds it: its word is `0x40000000` (owner 0 with the waiters bit), or names a thread that is gone.
+- **Cause:** `ArbitrateLock` and `SignalProcessWideKey` compared the word alone and then waited for an unlock that no thread was left to make. Horizon looks the owner up (mesosphere `KConditionVariable`): `ArbitrateLock` answers InvalidHandle at once and leaves the word, and a signalled condition waiter gets InvalidState with the waiters bit set in the word.
+- **Fix:** general (`lock_owner` in `hle_thread.c`): the same answers. The owner may be named by its handle, or by its thread ID (SDK 22 on). An exited thread whose record is still there counts as one, as on Horizon with its handle open. A `[RED] lock …: … names no thread` line gives the lock's address and its word (the first eight). After nxnative `99f66ede` and Banana Native `8258bd80`, which know handles only.
+- **Open:** the SDK may stop the game on these answers where it hung before; the log line then names the lock. Not played on a phone.
+- **Check:** `make -C engine/host/tests GAME=<id> peanuts-kernel`, case 5.
+
 ### Unity's stream buffer handshake loses a wake-up on Apple cores
 
 - **Symptom:** boot stops before or soon after the first frame with the CPU at 0% and every guest thread waiting on a condition variable: the main thread in `nn::os::AcquireSemaphore` after posting a command to `UnityGfxDeviceWorker`, the worker in `AcquireSemaphore` too, one condition wait after it (`wait #` one higher); 3 of 5 Mac runs, at random points.
