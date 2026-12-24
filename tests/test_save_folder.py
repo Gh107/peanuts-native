@@ -213,6 +213,20 @@ class Copies(unittest.TestCase):
         self.assertIn('SaveStore.scan(from).diff(SaveStore.scan(stage))', part)
         self.assertIn('to.setLastModified(from.lastModified())', s)
 
+    def test_every_whole_copy_is_the_same_one(self):
+        """copySave: both locks, a stopped commit or restore finished first, the device save and the other users' too. Folders › Save folder copied the main folder
+        alone, and a copy that failed half way counted as the save when the folder was picked again"""
+        ds, folders = read('DefaultSaves.java'), read('Folders.java')
+        self.assertIn('SavesFolder.copySave(app, dst);', between(ds, 'static void refill(', '// ---- a change of the saves folder'))
+        self.assertIn('SavesFolder.copySave(src, dst);', between(ds, 'private static Result copyAll(', 'private static void compare('))
+        self.assertIn('SavesFolder.copySave(old, dir);', folders)
+        self.assertNotIn('copyTree', folders)
+        picked = between(folders, 'private static void savePicked(', 'private static boolean isEmpty(')
+        self.assertLess(picked.index('SavesFolder.holds(dir)'), picked.index('SavesFolder.copySave(old, dir);'), 'never beside parts of another save')
+        self.assertIn('SaveStore.inside(dir, old)', picked)
+        cmp = between(ds, 'private static void compare(', 'private static AlertDialog.Builder summary(')
+        self.assertLess(cmp.index('SaveStore.pending(u.getValue())'), cmp.index('SavesFolder.copyPart(u.getValue(), du)'))
+
 
 class Words(unittest.TestCase):
     def test_saves_folder(self):

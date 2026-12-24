@@ -30,6 +30,7 @@ public final class SavesFolderJvmTest {
             migration(t, saves, root);
             outOfReach(t, appRoot, root);
             copies(saves, root);
+            stopped(saves, root);
             overlaps(t, root);
         } finally {
             SaveStore.deleteTree(t);
@@ -109,10 +110,7 @@ public final class SavesFolderJvmTest {
         File leftover = new File(root, "." + id + SavesFolder.STAGING);
         write(new File(leftover, "half.bin"), "a copy that stopped", when);
 
-        for (java.util.Map.Entry<String, File> u : UserSaveDirs.others(src).entrySet())
-            SavesFolder.copyPart(u.getValue(), new File(dst.getPath() + SaveStore.USER_SUFFIX + u.getKey()));
-        SavesFolder.copyPart(SaveStore.device(src), SaveStore.device(dst));
-        SavesFolder.copyPart(src, dst);
+        SavesFolder.copySave(src, dst);
         check(SaveStore.scan(src).diff(SaveStore.scan(dst)) == null, "the main save, file for file");
         check(SaveStore.scan(SaveStore.device(src)).diff(SaveStore.scan(SaveStore.device(dst))) == null, "the device save beside it");
         check(SaveStore.scan(user).diff(SaveStore.scan(new File(dst.getPath() + SaveStore.USER_SUFFIX + UID))) == null, "the other user's save beside it");
@@ -154,6 +152,43 @@ public final class SavesFolderJvmTest {
 
     /** A folder of its own beside the test's saves folder */
     private static File t(File root) { return new File(root.getParentFile(), "copy-and-use"); }
+
+    /** A save whose commit or restore was stopped part way (index.bin new, data.bin still in the copy): finished before it is copied, never copied as a mix */
+    private static void stopped(File saves, File root) throws IOException {
+        long when = 1_700_000_000_000L;
+        File src = new File(saves, "0100000000030000"), user = new File(src.getPath() + SaveStore.USER_SUFFIX + UID), dst = SavesFolder.folderIn(root, src.getName());
+        for (File part : new File[] {src, user}) {
+            File next = new File(part.getPath() + ".new");
+            write(new File(part, "data.bin"), "old", when);
+            write(new File(part, "index.bin"), "new", when);
+            write(new File(next, "data.bin"), "new", when);
+            write(SaveStore.marker(part, 2), next.getAbsolutePath(), when);
+        }
+        SavesFolder.copySave(src, dst);
+        for (File part : new File[] {src, user, dst, new File(dst.getPath() + SaveStore.USER_SUFFIX + UID)})
+            check(read(new File(part, "data.bin")).equals("new") && read(new File(part, "index.bin")).equals("new") && !SaveStore.pending(part), "one whole save in " + part.getName());
+
+        File bad = new File(saves, "0100000000040000"), to = SavesFolder.folderIn(root, bad.getName());
+        write(new File(bad, "data.bin"), "old", when);
+        write(SaveStore.marker(bad, 1), new File(bad.getPath() + ".new").getAbsolutePath(), when);   // its copy is gone: SaveStore refuses to finish it
+        boolean refused = false;
+        try { SavesFolder.copySave(bad, to); } catch (IOException e) { refused = true; }
+        check(refused && !to.exists(), "a journal that cannot be finished: nothing copied");
+
+        File good = new File(saves, "0100000000060000"), left = SavesFolder.folderIn(root, good.getName());
+        write(new File(good, "data.bin"), "mine", when);
+        write(new File(left.getPath() + ".new/data.bin"), "stale", when);
+        write(SaveStore.marker(left, 2), left.getAbsolutePath() + ".new", when);
+        refused = false;
+        try { SavesFolder.copySave(good, left); } catch (IOException e) { refused = true; }
+        check(refused && !left.exists(), "a journal beside the new place would undo the copy: nothing copied");
+
+        File busy = new File(saves, "0100000000050000"), there = SavesFolder.folderIn(root, busy.getName());
+        write(new File(busy, "data.bin"), "played now", when);
+        refused = false;
+        try (SaveStore.Lock l = SaveStore.lock(busy)) { SavesFolder.copySave(busy, there); } catch (IOException e) { refused = true; }
+        check(refused && !there.exists(), "a running game's save is not copied");
+    }
 
     /** A saves folder must not overlap a games/builds/add-ons folder or hold game dumps */
     private static void overlaps(File t, File cleanRoot) throws IOException {

@@ -328,12 +328,16 @@ public final class Folders {
                 && SavesFolder.gameOverlap(old, gameFile) == null
                 && SavesFolder.gameOverlap(old, packFile) == null;
         if (isEmpty(dir) && oldSafe && (!isEmpty(old) || SavesFolder.holds(old))) {
+            if (SaveStore.inside(dir, old)) {   // it would be copied into itself without an end
+                Ui.explain(a, "Pick another folder", "This folder is inside your current save. Pick a new folder for " + g.name + "'s save.", dir.getPath()).setPositiveButton("OK", (x, w) -> dialog(a, g)).show();
+                return;
+            }
             new dev.peanuts.ui.Sheet(a).setTitle("Copy the save?")
                     .setMessage("The folder you picked is empty. Your current save is in " + old + ".\n\nCopy it into " + dir + "? The current folder stays as it is: nothing is deleted.")
                     .setPositiveButton("Copy and use", (x, w) -> new Thread(() -> {
                         String err = null;
-                        try (SaveStore.Lock from = SaveStore.lock(old); SaveStore.Lock to = SaveStore.lock(dir)) {   // not while the game writes it
-                            SavesFolder.copySave(old, dir);
+                        try {
+                            SavesFolder.copySave(old, dir);   // with the device save and the other users'
                             if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create " + dir);
                         } catch (IOException | RuntimeException e) {
                             err = Ui.why(e);

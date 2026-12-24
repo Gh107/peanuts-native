@@ -143,13 +143,8 @@ public final class DefaultSaves {
                 if (why != null) throw new IOException(why);
                 File app = AppStorage.appSave(a, id), dst = SavesFolder.folderIn(new File(root), id);
                 if (dst.isDirectory()) return;   // back already
-                try (SaveStore.Lock ls = SaveStore.lock(app); SaveStore.Lock ld = SaveStore.lock(dst)) {
-                    for (Map.Entry<String, File> u : UserSaveDirs.others(app).entrySet())
-                        SavesFolder.copyPart(u.getValue(), new File(dst.getPath() + SaveStore.USER_SUFFIX + u.getKey()));
-                    SavesFolder.copyPart(SaveStore.device(app), SaveStore.device(dst));
-                    SavesFolder.copyPart(app, dst);
-                    if (!dst.isDirectory() && !dst.mkdirs()) throw new IOException("cannot create " + dst);
-                }
+                SavesFolder.copySave(app, dst);
+                if (!dst.isDirectory() && !dst.mkdirs()) throw new IOException("cannot create " + dst);
             } catch (IOException | RuntimeException x) {
                 err = Ui.why(x);
             } finally {
@@ -378,11 +373,8 @@ public final class DefaultSaves {
                 }
                 continue;
             }
-            try (SaveStore.Lock ls = SaveStore.lock(src); SaveStore.Lock ld = SaveStore.lock(dst)) {
-                for (Map.Entry<String, File> u : UserSaveDirs.others(src).entrySet())
-                    SavesFolder.copyPart(u.getValue(), new File(dst.getPath() + SaveStore.USER_SUFFIX + u.getKey()));
-                SavesFolder.copyPart(SaveStore.device(src), SaveStore.device(dst));
-                SavesFolder.copyPart(src, dst);   // last: the main save appearing makes this the game's save
+            try {
+                SavesFolder.copySave(src, dst);
                 r.copied.add(label(e));
             } catch (IOException | RuntimeException x) {
                 r.stop = "Copying " + label(e) + "'s save failed (" + x.getMessage() + "). " + NOT_CHANGED + " What was copied stays in " + dst.getParent() + ".";
@@ -418,13 +410,13 @@ public final class DefaultSaves {
         for (Map.Entry<String, File> u : UserSaveDirs.others(src).entrySet()) {
             File du = new File(dst.getPath() + SaveStore.USER_SUFFIX + u.getKey());
             if (!SaveStore.hasFiles(u.getValue())) continue;
+            if (SaveStore.pending(u.getValue()) || SaveStore.pending(du))
+                throw new IOException("a restore of another user's save was not finished: start the game once, which finishes it, then try again");
             if (!SaveStore.hasFiles(du)) {
                 try (SaveStore.Lock ld = SaveStore.lock(dst); SaveStore.Lock lu = SaveStore.lock(du)) { SavesFolder.copyPart(u.getValue(), du); }
                 copied = true;
                 continue;
             }
-            if (SaveStore.pending(u.getValue()) || SaveStore.pending(du))
-                throw new IOException("a restore of another user's save was not finished: start the game once, which finishes it, then try again");
             if (!SaveCompare.sameUser(u.getValue(), du)) {
                 d.pairs.add(new File[] {u.getValue(), du});
                 d.from = Math.max(d.from, SaveCompare.newestIn(u.getValue()));
