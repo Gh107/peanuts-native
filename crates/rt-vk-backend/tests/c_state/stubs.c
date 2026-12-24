@@ -100,7 +100,7 @@ typedef struct { struct { uint32_t ssbo_align; } h; } vka_shlib;
 typedef struct vka_shader { uint64_t key; const dmsh_vk_entry *e; const void *b; const vka_shlib *lib; uint8_t fcomp[8]; } vka_shader;
 typedef struct { vka_shader *sh[VKA_NSTAGE]; unsigned bad; } vka_progsh;
 #define VKA_BAD_MISSING (1u << VKA_NSTAGE)
-static int g_vattr_clear;
+int g_vattr_clear;
 static uint64_t memory_seed;   // what guest memory holds; bit 0: the GPU's view has it, bit 1: the CPU reads it in one piece
 static uint32_t memory_word(uint64_t addr) { return (uint32_t)((addr ^ memory_seed) * 0x9e3779b97f4a7c15 >> 40); }
 static int vka_cpu_read_gpu(uint64_t addr, uint64_t n, void *out) {

@@ -922,6 +922,10 @@ static int oq_report(uint64_t ad, uint32_t t) {   // OP_REPORT_COUNTER(SAMPLES_P
 }
 static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk holds where it goes on)
     for (;;) {
+        if (!g_rcl && !(g_diag & PN_VKB_DIAG_ACCESS)) {   // the state records before the next other one, at once
+            uint32_t n = 0; p = pn_vkb_state_run((PnVkbState *)&S.d, p, g_vattr_clear != 0, &n);
+            if (n && vka_rg_n) vka_rg_at = (*vka_rg_n += n) - 1;
+        }
         op_hdr h; memcpy(&h, p, sizeof h);
         vka_rg_rec(h.op);   // PEANUTS: DM_VK_RG_SHADOW: the record's index in its submission (vka_rg_facts.c)
         const void *a = p + 8;
@@ -940,15 +944,11 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         // OP_SIGNAL_EVENT / OP_FENCE_SYNC publish only on GPU completion (after sub_commit / submission end flush,
         // and any waiter goes through OP_WAIT_EVENT / OP_WAIT_SYNC); OP_REPORT_COUNTER only writes queries or posts
         // completion records; OP_RENDER_COND is decided on the CPU from completed report records.
-        if (h.op != OP_UPDATE_UB) {
-            switch (h.op) {
-            case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_TEX: case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_CLEAR_TEX: case OP_CLEAR_BUF:
-            case OP_COPY_B2B: case OP_COPY_B2T: case OP_COPY_T2B: case OP_COPY_T2T: case OP_DISPATCH: case OP_DLSS: case OP_BARRIER:
-            case OP_WAIT_EVENT: case OP_WAIT_SYNC: case OP_TF_STATE:
-                if (!vka_rp_is_open()) vka_ub_flush_before(h.op, a);
-                break;
-            default: break;
-            }
+        switch (h.op) {
+        case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_TEX: case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_CLEAR_TEX: case OP_CLEAR_BUF:
+        case OP_COPY_B2B: case OP_COPY_B2T: case OP_COPY_T2B: case OP_COPY_T2T: case OP_DISPATCH: case OP_DLSS: case OP_BARRIER:
+        case OP_WAIT_EVENT: case OP_WAIT_SYNC: case OP_TF_STATE:
+            if (!vka_rp_is_open()) vka_ub_flush_before(h.op, a);
         }
         if (h.op == OP_DRAW || h.op == OP_DRAW_IDX) chunk_check();   // before a draw that opens a new pass
         switch (h.op) {   // a render pass a draw opened stays open across draws and state; anything else closes it first

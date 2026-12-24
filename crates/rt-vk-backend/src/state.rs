@@ -513,6 +513,82 @@ pub unsafe extern "C" fn pn_vkb_state_defaults(d: *mut PnVkbState) {
     }
 }
 
+/// The records that are state and nothing else, a bit for each `OP_*`: no pass ends at one, and the replay looks nothing up
+/// for them.
+const PLAIN: u64 = {
+    let ops = [
+        OP_BIND_STATE,
+        OP_BIND_VATTR,
+        OP_BIND_VSTREAM,
+        OP_BIND_VBUF,
+        OP_BIND_VBUF1,
+        OP_BIND_UBO,
+        OP_BIND_UBO_SMALL,
+        OP_BIND_SSBO,
+        OP_BIND_TEX,
+        OP_BIND_TEX1,
+        OP_BIND_SAMP,
+        OP_BIND_IMG,
+        OP_STENCIL,
+        OP_POLY_OFFSET,
+        OP_VIEWPORTS,
+        OP_DEPTH_RANGE,
+        OP_DEPTH_CLAMP,
+        OP_VP_SWIZZLE,
+        OP_BLEND_COLOR,
+        OP_ALPHA_REF,
+        OP_PUSH_CONST,
+        OP_TF_BIND,
+        OP_PRIM_RESTART,
+        OP_PATCH_SIZE,
+        OP_RAST_DISCARD,
+    ];
+    let (mut set, mut i) = (0, 0);
+    while i < ops.len() {
+        set |= 1 << ops[i];
+        i += 1;
+    }
+    set
+};
+
+/// Takes the state records from `p` on, up to the first that is anything else, and returns that one; `n` grows by those
+/// taken. A draw has some 20 of them before it, so they are not worth a trip through the replay's record loop each. Textures
+/// whose handles are read at the replay end it too: only the replay can read them.
+///
+/// # Safety
+///
+/// `d` points to a state, `p` to a record of a list that ends (`OP_END`, `OP_JUMP`), `n` to a number.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_state_run(
+    d: *mut PnVkbState,
+    mut p: *const u8,
+    whole_attributes: bool,
+    n: *mut u32,
+) -> *const u8 {
+    // SAFETY: as documented: a record's header, then its payload.
+    unsafe {
+        let d = &mut *d;
+        if d.inited == 0 {
+            return p;
+        }
+        loop {
+            let [op, size] = p.cast::<[u32; 2]>().read_unaligned();
+            let a = p.add(8).cast::<c_void>();
+            if op >= 64
+                || PLAIN >> op & 1 == 0
+                || size < 8
+                || op == OP_BIND_TEX && (*a.cast::<PBindHandles>()).defer != 0
+            {
+                return p;
+            }
+            let taken = d.take(op, a, whole_attributes);
+            debug_assert!(taken);
+            p = p.add(size as usize);
+            *n += 1;
+        }
+    }
+}
+
 /// Takes a record of a list: 1 = a state record, taken; 0 = any other. `whole_attributes` is `DM_VK_VATTR_CLEAR`.
 ///
 /// # Safety
@@ -554,6 +630,127 @@ mod tests {
     fn op<T>(d: &mut PnVkbState, op: u32, a: &T) -> c_int {
         // SAFETY: a record's payload.
         unsafe { pn_vkb_state_op(d, op, std::ptr::from_ref(a).cast(), true) }
+    }
+
+    /// Records one after the other as a list has them, and where the last one, the END, is.
+    fn list(records: &[(u32, Vec<u32>)]) -> (Vec<u64>, Vec<usize>) {
+        let (mut words, mut starts) = (Vec::new(), Vec::new());
+        for (op, payload) in records {
+            starts.push(words.len());
+            let size = 8 + payload.len().next_multiple_of(2) as u64 * 4;
+            words.push(size << 32 | u64::from(*op));
+            let pair =
+                |p: &[u32]| u64::from(p[0]) | u64::from(p.get(1).copied().unwrap_or(0)) << 32;
+            words.extend(payload.chunks(2).map(pair));
+        }
+        (words, starts)
+    }
+
+    #[test]
+    fn a_run_takes_what_the_records_one_by_one_do_and_ends_where_state_does() {
+        let handles = |defer: u32| {
+            let mut a = vec![1, 0, 2, defer, 0, 0, 0, 0];
+            a.resize(std::mem::offset_of!(PBindHandles, h) / 4 + 4, 7);
+            a
+        };
+        let states = [
+            (OP_BIND_STATE, vec![1, 0x1234]),
+            (OP_BLEND_COLOR, vec![1, 2, 3, 4]),
+            (OP_BIND_TEX, handles(0)),
+            (OP_BIND_VBUF1, vec![3, 64, 0x1000, 0]),
+            (OP_PATCH_SIZE, vec![9]),
+        ];
+        for end in [
+            (OP_END, vec![]),
+            (OP_DRAW, vec![4; 6]),
+            (OP_BIND_TEX, handles(1)),
+            (OP_SET_TEX_POOL, vec![0, 0]),
+            (OP_BIND_PROGRAM, vec![0; 4]),
+            (OP_SCISSOR, vec![0; 4]),
+            (OP_TF_STATE, vec![0; 4]),
+            (70, vec![]),
+        ] {
+            let mut records = states.to_vec();
+            records.push(end);
+            let (words, starts) = list(&records);
+            let (mut run, mut single) = (PnVkbState::fresh(), PnVkbState::fresh());
+            let (p, mut n) = (words.as_ptr().cast::<u8>(), 7);
+            // SAFETY: the list ends with a record that is no state.
+            let at = unsafe { pn_vkb_state_run(&mut *run, p, true, &mut n) };
+            assert_eq!(at.addr() - p.addr(), starts[5] * 8);
+            assert_eq!(n, 12);
+            for &start in &starts[..5] {
+                // SAFETY: a state record's payload.
+                let taken = unsafe {
+                    pn_vkb_state_op(
+                        &mut *single,
+                        words[start] as u32,
+                        words[start + 1..].as_ptr().cast(),
+                        true,
+                    )
+                };
+                assert_eq!(taken, 1);
+            }
+            assert_eq!(run.color, 0x1234);
+            assert_eq!(run.patch, 9);
+            let seen = |d: &PnVkbState| {
+                (
+                    d.color,
+                    d.blend_color.map(|c| c.to_bits()),
+                    d.b.tex,
+                    d.vbuf[3].addr,
+                    d.patch,
+                )
+            };
+            assert!(seen(&run) == seen(&single));
+        }
+    }
+
+    #[test]
+    fn a_run_takes_every_state_record_but_those_the_replay_looks_up() {
+        const LOOKED_UP: [u32; 4] = [
+            OP_SET_TEX_POOL,
+            OP_SET_SAMP_POOL,
+            OP_BIND_PROGRAM,
+            OP_TF_STATE,
+        ];
+        for op in 0..OP_COUNT {
+            let (words, starts) = list(&[(op, vec![0; 128]), (OP_END, vec![])]);
+            let (p, mut n) = (words.as_ptr().cast::<u8>(), 0);
+            // SAFETY: a payload of zeros, longer than any, and a list that ends.
+            let (state, at) = unsafe {
+                (
+                    pn_vkb_state_op(&mut *PnVkbState::fresh(), op, p.add(8).cast(), true) != 0,
+                    pn_vkb_state_run(&mut *PnVkbState::fresh(), p, true, &mut n),
+                )
+            };
+            let taken = state && !LOOKED_UP.contains(&op);
+            assert_eq!(n, u32::from(taken), "{}", OP_NAMES[op as usize]);
+            assert_eq!(at.addr() - p.addr(), if taken { starts[1] * 8 } else { 0 });
+        }
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_one_ends_the_run() {
+        let words = [u64::from(OP_PATCH_SIZE) | 4 << 32, 0];
+        let (p, mut n) = (words.as_ptr().cast(), 0);
+        // SAFETY: only the header is read.
+        assert_eq!(
+            unsafe { pn_vkb_state_run(&mut *PnVkbState::fresh(), p, true, &mut n) },
+            p
+        );
+        assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn a_queue_that_was_not_set_up_is_left_to_the_replay() {
+        let (words, _) = list(&[(OP_PATCH_SIZE, vec![9]), (OP_END, vec![])]);
+        let mut d = PnVkbState::fresh();
+        d.inited = 0;
+        let (p, mut n) = (words.as_ptr().cast(), 0);
+        // SAFETY: the list ends.
+        assert_eq!(unsafe { pn_vkb_state_run(&mut *d, p, true, &mut n) }, p);
+        assert_eq!((n, d.patch), (0, 3));
     }
 
     #[test]

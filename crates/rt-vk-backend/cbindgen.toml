@@ -9,7 +9,9 @@ includes = ["pn_engine_config.h", "pn_framegen.h", "pn_gpu_hal.h", "pn_memory.h"
 after_includes = """
 
 /* The diagnostics that are on (PN_VKB_DIAG_*), from each submission's begin (vka_draw.c); 0 = none, and nothing here is called. */
-extern uint32_t g_diag;"""
+extern uint32_t g_diag;
+/* DM_VK_VATTR_CLEAR as the submission read it (vka_draw.c), the whole_attributes of the state records. */
+extern int g_vattr_clear;"""
 tab_width = 4
 style = "both"
 usize_is_size_t = true

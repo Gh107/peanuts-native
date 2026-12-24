@@ -17,6 +17,8 @@
 
 /* The diagnostics that are on (PN_VKB_DIAG_*), from each submission's begin (vka_draw.c); 0 = none, and nothing here is called. */
 extern uint32_t g_diag;
+/* DM_VK_VATTR_CLEAR as the submission read it (vka_draw.c), the whole_attributes of the state records. */
+extern int g_vattr_clear;
 
 /**
  * `DM_VK_SB_PEEK`: storage buffers of the listed shaders.
@@ -7131,6 +7133,20 @@ bool pn_vkb_skip_warn(struct PnVkbSkipWarn *s,
  * `d` is null or points to a zeroed state.
  */
 void pn_vkb_state_defaults(struct PnVkbState *d);
+
+/**
+ * Takes the state records from `p` on, up to the first that is anything else, and returns that one; `n` grows by those
+ * taken. A draw has some 20 of them before it, so they are not worth a trip through the replay's record loop each. Textures
+ * whose handles are read at the replay end it too: only the replay can read them.
+ *
+ * # Safety
+ *
+ * `d` points to a state, `p` to a record of a list that ends (`OP_END`, `OP_JUMP`), `n` to a number.
+ */
+const uint8_t *pn_vkb_state_run(struct PnVkbState *d,
+                                const uint8_t *p,
+                                bool whole_attributes,
+                                uint32_t *n);
 
 /**
  * Takes a record of a list: 1 = a state record, taken; 0 = any other. `whole_attributes` is `DM_VK_VATTR_CLEAR`.
