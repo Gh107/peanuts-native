@@ -21,7 +21,7 @@ class Wiring(unittest.TestCase):
     def test_background_builds_are_not_a_driver_cause(self):
         d = (REPO / 'engine/gfx/vk_android/vka_draw.c').read_text(encoding='utf-8')
         self.assertIn('if (warm) g_skip_warm++; else g_skip_dev[PN_VKB_SKIP_PIPELINE]++;', d)
-        self.assertIn('if (vka_pso_last_pending()) g_skip_warm++; else g_skip_dev[PN_VKB_SKIP_PIPELINE]++;', d)
+        self.assertIn('if (vka_pso_last_pending() == 1) g_skip_warm++; else g_skip_dev[PN_VKB_SKIP_PIPELINE]++;', d)
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
