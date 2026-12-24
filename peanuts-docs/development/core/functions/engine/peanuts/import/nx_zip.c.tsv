@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	find_eocd			moved	crates/rt-host/src/nx_zip.rs::find	crates/rt-host/src/nx_zip.rs::the_last_end_record_counts	
+function	rd16			moved	crates/rt-host/src/nx_zip.rs::le	crates/rt-host/src/nx_zip.rs::keeps_the_nca_members	
+function	rd32			moved	crates/rt-host/src/nx_zip.rs::le	crates/rt-host/src/nx_zip.rs::keeps_the_nca_members	
+function	rd64			moved	crates/rt-host/src/nx_zip.rs::le	crates/rt-host/src/nx_zip.rs::keeps_the_nca_members	

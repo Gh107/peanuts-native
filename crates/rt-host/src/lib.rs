@@ -26,3 +26,5 @@ mod nx_lz4;
 mod nx_sha256;
 #[cfg(test)] // the importer's alone (importer.rs)
 mod nx_verify;
+#[cfg(test)] // the importer's alone (importer.rs)
+mod nx_zip;

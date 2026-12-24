@@ -8,3 +8,4 @@ mod nx_aes;
 mod nx_lz4;
 mod nx_sha256;
 mod nx_verify;
+mod nx_zip;
