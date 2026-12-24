@@ -1423,16 +1423,34 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if (!tmp.renameTo(dst)) { android.util.Log.w("nxnative", "ExecuteProgram: cannot rename " + tmp); return false; }
             paramPath = dst.getPath();
         }
-        final String paramFile = paramPath;
+        return relay(a, index, paramPath, (int) (Long.parseUnsignedLong(a.getIntent().getStringExtra("title_id"), 16) & 0xF), false);   // DM_PREV_PROGRAM of the next program
+    }
+
+    /**
+     * The GPU driver lost the device (nxlaunch.c gpu_lost_cb, a plain host thread; the host ends the process next): the same program starts again through the same
+     * relay, with the launch parameter it had. false: the host ends as it did, and the launcher says what happened: no game screen in front (Android starts none
+     * from the background), a shader capture, a Local Play room
+     */
+    static boolean restartAfterLoss() {
+        final GameActivity a = activeInstance;
+        if (a == null || a.isFinishing() || hostInBackground || dev.peanuts.build.ShaderCapture.active(a) || dev.peanuts.local.LocalStart.active()) return false;
+        android.content.Intent cur = a.getIntent();
+        String param = cur.getStringExtra("oe_launch_param");
+        return relay(a, (int) (Long.parseUnsignedLong(cur.getStringExtra("title_id"), 16) & 0xF), "none".equals(param) ? null : param, cur.getIntExtra("oe_prev_program", -1), true);
+    }
+
+    /** Starts ProgramSwitchActivity for program index and finishes this screen; true once that is done. again: the same program after a lost GPU */
+    private static boolean relay(GameActivity a, int index, String paramFile, int from, boolean again) {
         final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
         final java.util.concurrent.atomic.AtomicInteger step = new java.util.concurrent.atomic.AtomicInteger();   // 0 waiting, 1 running, 2 too late (refused), 3 taken
         a.ui.post(() -> {
             try {
                 if (!step.compareAndSet(0, 1) || activeInstance != a || a.isFinishing()) return;
-                ExitWatch.stopped();
+                if (again) ExitWatch.restarts();
+                else ExitWatch.stopped();
                 dev.peanuts.launch.PlayTime.flush(a);
                 dev.peanuts.companion.Companion.stop(a);
-                synchronized (GameActivity.class) {
+                if (!again) synchronized (GameActivity.class) {   // again: a save may still be written, its lock goes with the process
                     if (saveLock != null) { try { saveLock.close(); } catch (Exception ignored) { /* the process ends: the lock goes with it */ } saveLock = null; saveLocked = null; }
                 }
                 android.content.Intent cur = a.getIntent();
@@ -1444,7 +1462,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                         .putExtra("card_id", card == null || card.isEmpty() ? cur.getStringExtra("title_id") : card)
                         .putExtra("game", cur.getStringExtra("game"))
                         .putExtra("to_program", index)
-                        .putExtra("from_program", (int) (Long.parseUnsignedLong(cur.getStringExtra("title_id"), 16) & 0xF))   // DM_PREV_PROGRAM of the next program
+                        .putExtra("from_program", from)
+                        .putExtra("gpu_lost", again)
                         .putExtra("display_id", display);
                 if (paramFile != null) sw.putExtra("param_file", paramFile);
                 for (String k : new String[] {"no_pause", "show_when_locked"}) if (cur.getBooleanExtra(k, false)) sw.putExtra(k, true);

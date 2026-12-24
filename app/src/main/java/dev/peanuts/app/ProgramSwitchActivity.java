@@ -14,26 +14,29 @@ import java.io.IOException;
  * to_program of the same application in a new :game process, started by Home (launch), with the launch parameter file (GameActivity: DM_LAUNCH_PARAM). It must wait: the host starts once
  * per process and GameActivity is singleTask, so a start before the old process is gone would land in it. The program is the library's card of its title ID, else
  * program n of the card's dump folder (Edition.program). When it cannot start (no profile, no pack, a pack that does not fit), a dialog says why and offers the
- * application's program 0 again
+ * application's program 0 again. The same relay starts the program that ran again after the GPU driver lost the device (GameActivity.restartAfterLoss)
  */
 public final class ProgramSwitchActivity extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         if (saved != null) { finish(); return; }   // recreated: the switch already ran
         final Intent req = getIntent();
+        if (req.getBooleanExtra("gpu_lost", false)) dev.peanuts.ui.Toasts.makeText(this, "The GPU driver stopped. The game starts again.", android.widget.Toast.LENGTH_LONG).show();
         new Thread(() -> runSwitch(req), "nx-prog-switch").start();
     }
 
     private void runSwitch(Intent req) {
         int oldPid = req.getIntExtra("old_pid", 0), to = req.getIntExtra("to_program", 0);
         String cardId = req.getStringExtra("card_id"), gameDir = req.getStringExtra("game");
-        // the old process: it exits by itself once the switch is taken (hle_oe.c, 1.5 s at most); killed after 1 s, given up after 3.5 s
+        // the old process: it exits by itself once the switch is taken (hle_oe.c, 1.5 s at most); killed after 1 s, given up after 3.5 s. After a lost GPU it may
+        // take 3 s to end a save it writes (vka_dev.c hang_save_wait): killed after 5 s, given up after 8 s
+        boolean lost = req.getBooleanExtra("gpu_lost", false);
         long t0 = System.currentTimeMillis();
         boolean killed = false;
         while (oldPid > 0 && ExitWatch.alive(this, oldPid)) {
             long ms = System.currentTimeMillis() - t0;
-            if (!killed && ms >= 1000) { Process.killProcess(oldPid); killed = true; }
-            if (ms >= 3500) break;
+            if (!killed && ms >= (lost ? 5000 : 1000)) { Process.killProcess(oldPid); killed = true; }
+            if (ms >= (lost ? 8000 : 3500)) break;
             try { Thread.sleep(25); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
         }
         Game card = null;
