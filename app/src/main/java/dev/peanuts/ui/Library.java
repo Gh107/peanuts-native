@@ -1653,7 +1653,7 @@ public final class Library {
             dev.peanuts.launch.PlayLedger.Entry pe = play(r.id());
             s.append('\n').append(r.id()).append('\t').append(r.name()).append('\t').append(r.status()).append('\t').append(isBuilding(r) ? 1 : 0)
                     .append(r.game != null && shows.test(r.game) ? 1 : 0).append(companionInstalled(r) ? 1 : 0)
-                    .append(r.title == null ? "-" : String.valueOf(r.title.versionState)).append(isNew(r) ? 'N' : '-')
+                    .append(r.title == null ? "-" : String.valueOf(r.title.versionState)).append(isNew(r) ? 'N' : '-').append(kitFix(r) ? 'F' : '-')
                     .append(':').append(r.used()).append(':').append(pe == null ? 0L : pe.ms);
         }
         return s.toString();
@@ -2434,7 +2434,7 @@ public final class Library {
             if (k.askFound) k.tap = () -> askFound(r, f);
             else if (k.kitFix) k.tap = () -> askKitFix(r);
             else if (pnkUpdate != null && KitsUi.pnkCanDownload(pnkUpdate) && pnkUpdate.hasUpdate) k.tap = () -> askPnkUpdate(r, pnkUpdate);
-            else if (k.plays) k.tap = () -> play(r);
+            else if (k.plays) k.tap = () -> { if (kitFix(r)) askKitFix(r); else play(r); };   // asked again: the answer can be newer than the cover
             else k.tap = () -> sheet(r.title);
             k.hold = manageOrSheet;
         }
@@ -3364,18 +3364,26 @@ public final class Library {
     private void oldCodes(int look, Map<String, File> packs, Map<String, File> dumps) {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
         synchronized (codeLook) {
-            java.util.Set<String> old = new java.util.HashSet<>();
+            if (look == codeLook.get()) UI.post(() -> marked(oldCode.retainAll(dumps.keySet())));
             for (Map.Entry<String, File> e : dumps.entrySet()) {
                 if (look != codeLook.get()) return;   // a newer list of games waits, and what this look found out is kept (PackCheck.code)
-                if (dev.peanuts.build.KitsAhead.oldCode(a, e.getKey(), packs.get(e.getKey()), e.getValue(), s -> android.util.Log.i("PeanutsKits", s))) old.add(e.getKey());
+                String id = e.getKey();
+                boolean old = dev.peanuts.build.KitsAhead.oldCode(a, id, packs.get(id), e.getValue(), s -> android.util.Log.i("PeanutsKits", s));
+                UI.post(() -> marked(old ? oldCode.add(id) : oldCode.remove(id)));   // each game's at once: the next one's modules can take minutes
             }
-            UI.post(() -> {
-                if (old.equals(oldCode)) return;
-                oldCode.clear(); oldCode.addAll(old);
-                if (current == this) render();
-            });
         }
     }
+
+    /** Draws Home again after changes of oldCode, once for answers that come together (kept ones do) */
+    private static void marked(boolean changed) {
+        if (!changed) return;
+        UI.removeCallbacks(MARKS);
+        UI.postDelayed(MARKS, 100);
+    }
+    private static final Runnable MARKS = () -> {
+        Library l = current;   // Home may have been made anew since the look began
+        if (l != null && !l.a.isFinishing() && l.box != null && l.box.isAttachedToWindow()) l.render();   // not in front: fill draws it when it comes back
+    };
     private static final java.util.concurrent.atomic.AtomicInteger codeLook = new java.util.concurrent.atomic.AtomicInteger();
     private static final java.util.Set<String> oldCode = java.util.concurrent.ConcurrentHashMap.newKeySet();   // title IDs, upper case (oldCodes)
 
@@ -3495,7 +3503,7 @@ public final class Library {
         return r.title != null ? r.title.packDir : null;
     }
 
-    private boolean kitFix(Row r) { return r.status() == READY && (kitChanged(r) || kitFixes.containsKey(r.id()) && PeanutsPrefs.kitFixSeen(a, r.id()) != today()
+    private boolean kitFix(Row r) { return r.status() == READY && r.id() != null && (kitChanged(r) || kitFixes.containsKey(r.id()) && PeanutsPrefs.kitFixSeen(a, r.id()) != today()
             || oldCode(r) && PeanutsPrefs.oldCodeSeen(a, r.id()) != dev.peanuts.app.BuildConfig.VERSION_CODE); }
 
     /** Its code was made by an older app (oldCodes), and no newer kit asks */

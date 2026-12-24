@@ -47,7 +47,7 @@ class OldCode(unittest.TestCase):
         self.assertGreater(kits.index('            oldCodes(look, packs, dumps);'), kits.index('UI.post('), 'the marks of the kits do not wait for it')
         self.assertIn('if (pack != null && r.title != null && r.entry != null', kits, 'only a game that Rebuild code can build')
         looks = library[library.index('    private void oldCodes('):]
-        self.assertIn('KitsAhead.oldCode(a, e.getKey(), packs.get(e.getKey()), e.getValue()', looks[:looks.index('\n    }\n')])
+        self.assertIn('KitsAhead.oldCode(a, id, packs.get(id), e.getValue()', looks[:looks.index('\n    }\n')])
         ahead = java('build/KitsAhead.java')
         self.assertIn('kit = PnkStore.installedMeta(c, titleId) != null', ahead)
         self.assertIn('variant || kit || !own ? null : Upstream.packCode(c, p, game)', ahead)
@@ -61,6 +61,21 @@ class OldCode(unittest.TestCase):
         self.assertIn('!GenericProfile.fresh(c, id, packDir)', step)
         current = prepare[prepare.index('private boolean current('):]
         self.assertIn('&& GenericProfile.fresh(c, id, packDir);', current[:current.index('\n    }\n')])
+
+    def test_the_mark_shows_as_soon_as_a_game_is_judged(self):
+        # the first start after an update had the answer in the log and no mark: Home skips a render whose signature is the one it shows, and that lacked the mark
+        library = java('ui/Library.java')
+        rows = library[library.index('    private String signature('):]
+        rows = rows[rows.index('for (Row r : show) {'):rows.index('return s.toString();')]
+        self.assertIn('kitFix(r)', rows)
+        looks = library[library.index('    private void oldCodes('):]
+        each = looks[looks.index('for (Map.Entry'):looks.index('\n    }\n')]
+        self.assertIn('UI.post(() -> marked(old ? oldCode.add(id) : oldCode.remove(id)));', each, 'no game waits for the others')
+        drawn = looks[looks.index('private static final Runnable MARKS = '):]
+        drawn = drawn[:drawn.index('\n    };\n')]
+        self.assertIn('Library l = current;', drawn, 'the Home that shows now, not the one that began the look')
+        self.assertIn('l.render();', drawn)
+        self.assertIn('k.tap = () -> { if (kitFix(r)) askKitFix(r); else play(r); };', library)
 
     def test_a_start_looks_at_the_packs_own_profile_first(self):
         start = java('app/GameActivity.java')
