@@ -1768,10 +1768,10 @@ HLE_FORCE("_ZN2nn2fs15DeleteDirectoryEPKc", "fsp-srv → rmdir(2) (the directory
 }
 static Result rename_entry(const char *from, const char *to) {
     HP_EX(from, 2); RW(); char hp2[1024];
-    if (!host_path_ex(to, hp2, sizeof hp2, NULL, 1)) return err_res("rename path", to);
+    if (!host_path_ex(to, hp2, sizeof hp2, &ro, 1)) return err_res("rename path", to);
     if (!access(hp2, F_OK) || sd_view_has(to)) return RES_PATH_EXISTS;
-    if (mount_root(hp)) errno = EBUSY;   // (above)
-    if (mount_root(hp) || rename(hp, hp2)) return err_res("rename", hp);
+    RW();   // the target's mount
+    if (mount_root(hp) ? (errno = EBUSY) : rename(hp, hp2)) return err_res("rename", hp);
     if (dm_fs_test_fail("guestname") || set_guest_name(hp2, to)) { int e = errno ? errno : EIO;
         if (dm_fs_test_fail("renameback") || rename(hp2, hp)) {   // the rollback fails too: the file stays at the new path with wrong guest-name metadata; do not exit -- inside a transactional save, this transaction's commit is refused (committed version unchanged; recloning restores it)
             int from_txn = in_txn_dir(hp), to_txn = in_txn_dir(hp2);

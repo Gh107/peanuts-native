@@ -138,6 +138,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** `host_path_ex` now does the same (`pn_hz_fs_normalize` in `crates/rt-horizon/src/fs_paths.rs`).
 - **Found on:** [Metroid Dread](../../games/010093801237C000/README.md) (`main+0x1225a8c`).
 
+### A file made on a path that ends in `.` or `..` is not found again
+
+- **Symptom:** `CreateFile`, `CreateDirectory` or a rename to `save:/A/.` succeeds, then `save:/A` answers "path not found" and the folder lists an entry named `.`. Found by reading, in no game yet.
+- **Cause:** the guest name kept with an entry came from the path as written (`.`, `..`, or `f` for `save:/e:f`), while the lookup resolves the dots first and ends the mount name at the first `:`.
+- **Fix:** `pn_hz_fs_last_part` (`crates/rt-horizon/src/fs_paths.rs`) gives the last name the lookup takes.
+- **Check:** `dots` in `tests/native/t_mount_root.c`, and the comparison with the old C (`tests/test_fs_paths_old_c.py`).
+
 ### RomFS lookups on large directories
 
 - **Symptom:** a long black screen at boot with nothing in the log (Engage: about 17 s on the Mac, 32 s on an iPhone); sampling the process (`sample <pid> 3`) shows `getxattr` under `path_component` at the top of stack.
@@ -202,7 +209,7 @@ Most service calls can be found before they crash, before the first boot or the 
 
 - **Symptom:** a game deletes `save:/` with all in it to start afresh (found by Shape6253 by reading, in no game yet). After that every `CreateFile` answers "path not found", every `Commit` fails, a new `MountSaveData` in the same run changes nothing, and what is played until the game is started again is lost. The save committed last is not harmed.
 - **Cause:** `DeleteDirectoryRecursively` and `DeleteDirectory` removed the folder the mount stands on, too: for a save its work directory. A device save was lost for the run in the same way; cache and temporary storage, the SD card and a RAM disk until the game mounted them again; and `DeleteCacheStorage` took a mounted storage's folder away.
-- **Fix:** every game. The root of a mount is emptied and stays (`rm_guest_tree`, `mount_root` in `hle_fs.c`), and `RenameDirectory` does not move it. What a real console answers for a root is not known here; the calls report success. `hle_fs.c` decides which folder is a root, `pn_hz_fs_empty_dir` in `rt-horizon` empties it. A root that cannot be emptied is a `[RED]` line, and the mount goes on with what is left in it.
+- **Fix:** every game. The root of a mount is emptied and stays (`rm_guest_tree`, `mount_root` in `hle_fs.c`), and `RenameDirectory` does not move it. A real console refuses a root before it reaches the file system and deletes nothing (`0x2f1e02`, `0x2f2002` for a rename, by Atmosphere's `fssrv_filesystem_interface_adapter.cpp`); the host's calls report success. `hle_fs.c` decides which folder is a root, `pn_hz_fs_empty_dir` in `rt-horizon` empties it. A root that cannot be emptied is a `[RED]` line, and the mount goes on with what is left in it.
 - **Check:** `tests/test_mount_root.py` plays starts of a game on real folders with the Android host's own save copies: deleted and written anew, committed, started again; killed between the deletion and the `Commit`, with the old save whole after it; the same on every other mount.
 
 ### A save folder that cannot clone directories

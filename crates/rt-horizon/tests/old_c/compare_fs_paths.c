@@ -45,10 +45,10 @@ static int plat_removexattr(const char *p, const char *a) { NOTE("remove %s %s\n
 static uint64_t rs = 88172645463325252ull;
 static unsigned R(unsigned n) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return (unsigned)((rs >> 7) % n); }
 enum { NO_MOUNT, UNKNOWN, FREED, FOUND, LOOKUP_FAILED, ABOVE_ROOT, UP_AS_NAME, NORMALIZED, NORM_TOO_LONG, PART_TOO_LONG, OUT_TOO_LONG, SLASHED, SLASHED_TOO_LONG, OVERLAY, IMAGE, IMAGE_ABOVE,
-       CREATED, SAVE, NOT_SAVE, RENAMED, SAME_NAME, NAME_TOO_LONG, FULL_NAME, FULL_PATH, NO_UTF8, STATES };
+       CREATED, SAVE, NOT_SAVE, RENAMED, SAME_NAME, NAME_TOO_LONG, FULL_NAME, FULL_PATH, NO_UTF8, ROOT, DOTS_BEHIND, COLON_IN_NAME, STATES };
 static const char *const names[] = {"no mount name", "unknown mount", "freed entry's name", "found", "lookup failed", "above the root", "'..' as a component", "normalized", "normalized too long",
     "component too long", "host path too long", "backslashes", "backslashes too long", "overlay", "image", "image above the root", "last component created", "save path", "no save path",
-    "guest name kept", "guest name dropped", "guest name too long", "longest component", "longest path with backslashes", "not UTF-8"};
+    "guest name kept", "guest name dropped", "guest name too long", "longest component", "longest path with backslashes", "not UTF-8", "the mount's root", "dots behind the name", "':' in the name"};
 static uint64_t reached[STATES];
 static long failed;
 
@@ -77,6 +77,20 @@ static void same(const char *what, const char *p) {
 }
 #define SAME(what, call_old, call_new) do { RUN(was, call_old); RUN(is, call_new); same(what, p); } while (0)
 
+// The one rule that is no longer the old one: the old C took an entry's name from the path as written, so "save:/A/." was named "." and "save:/a:b" was named "b".
+// The name must be the last one the lookup took; where the path has neither, it is still the old C's
+static int renamed_rule(const char *p) {
+    for (const char *d = p; (d = strchr(d, '.')); d++) if (d == p || strchr("/\\:", d[-1])) return 1;
+    const char *c = strchr(p, ':'); return c && strchr(c + 1, ':');
+}
+static void name_is_the_one_looked_up(const char *p) {
+    RUN(was, host_path_ex(p, was.out, 1024, &was.ro, 1)); if (!was.r) return;
+    char want[0x301] = ""; for (char *l = was.log; (l = strstr(l, "look <")); l += 6) snprintf(want, sizeof want, "%.*s", (int)strcspn(l + 6, ">"), l + 6);
+    RUN(is, set_guest_name("host/\1", p));
+    char line[0x400]; snprintf(line, sizeof line, "set host/\1 " FS_GUEST_NAME " <%s>\n", want);
+    if ((is.r || strcmp(is.log, line)) && failed++ < 5) printf("DIFF name <%s>: looked up <%s>, %s", p, want, is.log);
+    size_t len = strlen(p); reached[ROOT] += !want[0]; reached[DOTS_BEHIND] += want[0] && len && p[len - 1] == '.' && want[strlen(want) - 1] != '.'; reached[COLON_IN_NAME] += strchr(want, ':') != NULL;
+}
 static void one_path(void) {
     static char p[1500]; make_path(p, sizeof p);
     size_t len = strlen(p), n = R(6) ? 1024 : 1 + R(60); int create = (int)R(3);
@@ -95,6 +109,7 @@ static void one_path(void) {
     SAME("save path", old_is_save_path(p), is_save_path(p));
     reached[SAVE] += is.r; reached[NOT_SAVE] += !is.r;
     const char *host = R(2) ? "host/name" : "host/a";
+    name_is_the_one_looked_up(p); if (renamed_rule(p)) return;
     SAME("guest name", old_set_guest_name(host, p), set_guest_name(host, p));
     reached[RENAMED] += !strncmp(is.log, "set", 3); reached[SAME_NAME] += !strncmp(is.log, "remove", 6); reached[NAME_TOO_LONG] += is.r < 0;
 }

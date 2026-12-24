@@ -112,6 +112,24 @@ static void no_move(void) {
     mount_save();
     CHECK(h_fs_MountTemp("tmp") == RES_OK && h_fs_RenameDir("save:/", "tmp:/e") != RES_OK && has("save:/a", "old"), "a root is not moved to another mount");
 }
+static void dots(void) {   // the name kept with an entry is the one the lookup takes, not the path's last characters
+    static const char *const made[][2] = {{"save:/A/.", "save:/A"}, {"save:/B/x/..", "save:/B"}, {"save:/d/../C/./", "save:/C"}, {"save:/e:f", "save:/e:f"}};
+    int32_t type; uint64_t h; int64_t n = 0;
+    mount_save();
+    for (int i = 0; i < 4; i++) {
+        CHECK(!h_fs_CreateFile(made[i][0], 0) && !h_fs_GetEntryType(&type, made[i][1]) && type == ENT_FILE, "%s is found as %s", made[i][0], made[i][1]);
+        CHECK(!h_fs_RenameFile(made[i][1], "save:/m") && !h_fs_RenameFile("save:/m", made[i][0]) && !h_fs_GetEntryType(&type, made[i][1]), "and after a rename to %s", made[i][0]);
+    }
+    CHECK(!h_fs_CreateDirectory("save:/g/.") && !put("save:/g/x", "x") && has("save:/g/x", "x"), "a folder made as save:/g/. takes files");
+    CHECK(!h_fs_OpenDirectory(&h, "save:/", DIRMODE_FILE | DIRMODE_DIR) && !h_fs_DirCount(&n, h) && n == 7, "every entry is listed: %lld", (long long)n);
+}
+static void read_only_target(void) {
+    mount_save();
+    char dir[900]; snprintf(dir, sizeof dir, "%s/ro", base); mkdir(dir, 0755);
+    CHECK(!mount("ro", dir, 1), "a read-only mount");
+    CHECK(h_fs_RenameFile("save:/a", "ro:/a") == RES_FAIL && has("save:/a", "old") && has("ro:/a", NULL), "a file is not moved to a read-only mount");
+    CHECK(h_fs_RenameDir("save:/d", "ro:/d") == RES_FAIL && has("save:/d/x", "old x") && has("ro:/d/x", NULL), "nor is a folder");
+}
 static void other_mounts(void) {
     static const char *const names[] = {"dev", "tmp", "cache", "sd", "ram"};
     static uint8_t ram[64];
@@ -168,6 +186,8 @@ int main(int argc, char **argv) {
     STARTS(second_name, the_new);
     STARTS(no_wipe);
     STARTS(no_move);
+    STARTS(dots);
+    STARTS(read_only_target);
     STARTS(other_mounts);
     if (geteuid()) STARTS(cannot_empty);
     else puts("a root that cannot be emptied: not played, nothing is closed to this user (root)");

@@ -77,14 +77,21 @@ fn normalize(mut rest: &[u8], out: &mut [u8]) -> c_int {
     1
 }
 
-/// The last component of a guest path, without the slashes after it.
+/// The name of the entry a guest path leads to, empty for the mount's root: the last component behind the mount name once "."
+/// and ".." are resolved, as `normalize` does.
 fn last_part(path: &[u8]) -> &[u8] {
-    let end = path.iter().rposition(|&b| b != b'/').map_or(0, |i| i + 1);
-    let start = path[..end]
-        .iter()
-        .rposition(|&b| b == b'/' || b == b':')
-        .map_or(0, |i| i + 1);
-    &path[start..end]
+    let colon = path.iter().position(|&b| b == b':');
+    let rest = colon.map_or(path, |i| &path[i + 1..]);
+    let mut up = 0usize;
+    for part in rest.rsplit(|&b| b == b'/') {
+        match part {
+            b"" | b"." => {}
+            b".." => up += 1,
+            _ if up > 0 => up -= 1,
+            _ => return part,
+        }
+    }
+    b""
 }
 
 /// The hash table size of the RomFS builder: 3 below 3 entries, odd below 19, else the next number with no prime factor up
@@ -220,8 +227,9 @@ pub unsafe extern "C" fn pn_hz_fs_next_part(
     0
 }
 
-/// The name a guest path gives its entry, copied to `name`: what follows the last '/' or ':', slashes at the end left out.
-/// Taken as written, so "." and ".." are names here. 1, or `PN_FS_TOO_LONG`.
+/// The name of the entry a guest path leads to, copied to `name`; empty for the mount's root. It is the last name the lookup
+/// (`pn_hz_fs_normalize`, then `pn_hz_fs_next_part`) takes for a path it accepts, so `save:/A/.` names `A`: the name kept with a case
+/// alias must be the one looked up later, or the player's file is not found again. 1, or `PN_FS_TOO_LONG`.
 ///
 /// # Safety
 /// `path` is a C string; `name` has room for `n` bytes and does not overlap it.
@@ -516,8 +524,28 @@ mod tests {
         assert_eq!(name(b"save:/", 0x301), Ok(Vec::new()));
         assert_eq!(name(b"", 0x301), Ok(Vec::new()));
         assert_eq!(name(b"//", 0x301), Ok(Vec::new()));
-        assert_eq!(name(b"save:/dir/a:b", 0x301), Ok(b"b".to_vec()));
-        assert_eq!(name(b"save:/dir/Name/.", 0x301), Ok(b".".to_vec()));
+        // only the first ':' ends the mount name, and dots are resolved, as in the lookup
+        assert_eq!(name(b"save:/dir/a:b", 0x301), Ok(b"a:b".to_vec()));
+        for p in [
+            &b"save:/dir/Name/."[..],
+            b"save:/dir/Name/x/..",
+            b"save:/dir/Name/x/.././/",
+            b"save:/dir/x/y/../../Name",
+            b"save:Name/.",
+        ] {
+            assert_eq!(name(p, 0x301), Ok(b"Name".to_vec()));
+        }
+        assert_eq!(name(b"save:/dir/..Name", 0x301), Ok(b"..Name".to_vec()));
+        for root in [
+            &b"save:"[..],
+            b"save://",
+            b"save:.",
+            b"save:/./",
+            b"save:/a/..",
+            b"save:/a/b/../..",
+        ] {
+            assert_eq!(name(root, 0x301), Ok(Vec::new()));
+        }
         let long = [b'n'; 0x301];
         assert_eq!(name(&long[..0x300], 0x301), Ok(long[..0x300].to_vec()));
         assert_eq!(name(&long, 0x301), Err(PN_FS_TOO_LONG));

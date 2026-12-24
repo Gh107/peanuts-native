@@ -305,8 +305,9 @@ int pn_hz_fs_next_part(const char **rest,
                        bool *last);
 
 /**
- * The name a guest path gives its entry, copied to `name`: what follows the last '/' or ':', slashes at the end left out.
- * Taken as written, so "." and ".." are names here. 1, or `PN_FS_TOO_LONG`.
+ * The name of the entry a guest path leads to, copied to `name`; empty for the mount's root. It is the last name the lookup
+ * (`pn_hz_fs_normalize`, then `pn_hz_fs_next_part`) takes for a path it accepts, so `save:/A/.` names `A`: the name kept with a case
+ * alias must be the one looked up later, or the player's file is not found again. 1, or `PN_FS_TOO_LONG`.
  *
  * # Safety
  * `path` is a C string; `name` has room for `n` bytes and does not overlap it.

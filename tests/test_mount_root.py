@@ -56,6 +56,11 @@ class MountRoot(unittest.TestCase):
         for said in ("and it is still there", "a root is not moved to another mount"):
             self.assertIn(said, r.stdout)
 
+    def test_it_notices_a_move_to_a_read_only_mount(self) -> None:
+        r = self.run_games(("    RW();   // the target's mount\n", ""))
+        self.assertEqual(r.returncode, 1, r.stderr[-1500:])
+        self.assertIn("a file is not moved to a read-only mount", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
