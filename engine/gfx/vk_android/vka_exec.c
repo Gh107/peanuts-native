@@ -27,8 +27,9 @@ void pn_mem_vw_invalidate_gathered(void);
     ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (atomic_load_explicit(&l_->field, memory_order_relaxed) ? 1 : 0) : (int)(def); })
 #define EXEC_LIVE_I32(field, def) \
     ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (int)atomic_load_explicit(&l_->field, memory_order_relaxed) : (int)(def); })
-#define EXEC_LIVE_U32(field, def) \
-    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (uint32_t)atomic_load_explicit(&l_->field, memory_order_relaxed) : (uint32_t)(def); })
+// The controls stay in place. Keep reading live overrides on the recording thread at each use.
+static struct PnLiveControls *g_sub_live;
+#define SUB_LIVE(field, def) (g_sub_live ? atomic_load_explicit(&g_sub_live->field, memory_order_relaxed) : (def))
 #define EXEC_STR(id) vka_rt_str(id)
 #else
 #define EXEC_STR(id) (NULL)
@@ -37,15 +38,8 @@ void pn_mem_vw_invalidate_gathered(void);
 #define EXEC_CFG_I32(field, def) ((int)(def))
 #define EXEC_LIVE_BOOL(field, def) ((int)(def))
 #define EXEC_LIVE_I32(field, def) ((int)(def))
-#define EXEC_LIVE_U32(field, def) ((uint32_t)(def))
+#define SUB_LIVE(field, def) (def)
 #endif
-static inline uint64_t exec_log_from(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *l = vka_rt_live();
-    if (l) return atomic_load_explicit(&l->log_from_frame, memory_order_relaxed);
-#endif
-    return 0;
-}
 #include "vka_rcgpu.h"
 #include <math.h>
 #include <stdlib.h>
@@ -60,7 +54,8 @@ static struct { VkCommandBuffer cb; uint64_t fence; VkCommandBuffer x[NCHUNK]; V
 static unsigned g_slot_i;
 static const VkCommandBufferBeginInfo g_once = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
 void vka_enc_reset_ahead(VkCommandBuffer cb, const VkCommandBuffer *more, int n);   // vka_enc.c
-static int g_chunk_draws = -1, g_chunk_first, g_nx; static uint64_t g_chunk_d0;   // chunk(): draws a part, parts this submission, draws at its part's start
+static PnVkbChunks g_chunks;
+static int g_nx, g_profile_split; static uint64_t g_chunk_d0;   // part index and draw count at its start
 static VkCommandPool g_pool, g_pool2;   // g_pool2: every second part of a submission, which another encoder thread may record at the same time (vka_enc.c)
 static VkCommandBuffer g_cb;   // the submission being recorded (NULL without a device)
 VkCommandBuffer vka_rp_cb(void) { return g_cb; }
@@ -336,7 +331,11 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     exec_setup();
     pn_vkb_frame_begins(g_job_frame_set ? g_job_frame : g_frame);
     pn_vkb_effects_begin(); g_rc_rec = 0; g_cb = VK_NULL_HANDLE;
-    if (!vka_init()) return;
+    int ready = vka_init();
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    g_sub_live = vka_rt_live();   // CPU-only submissions also use the live counter log setting
+#endif
+    if (!ready) return;
     exec_setup();
     vka_gpu_floor();
     if (vka_hung()) { VRED_ONCE("GPU hang: submissions from now on run their effects without the GPU"); return; }   // no command buffer: gpb_sub_commit takes the CPU path
@@ -380,13 +379,12 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
                  vka_barrier(g_cb); }   // the re-uploads of CPU-written textures before the submission's draws read them
     vka_draw_sub_begin(g_cb, k);
     { void vka_pso_pause(int on); vka_pso_pause(0); }   // the game submits: resumed (gpb_drain paused the pipeline threads)
-    // 150 (was 600; with DM_VK_CHUNK_PASS 150): the GPU waits for the first part while the rest is recorded, and a game that submits frame N+1 only after frame
-    // N's GPU work (Breath of the Wild) leaves it idle that long every frame; the GPU then also ran under the clock governor's step-up (81 % busy at 550-615 MHz). Breath of
-    // the Wild's field on the Thor (Turnip): 47.2 -> 52.5 fps, head 3.4 -> 1.9 ms, GPU clock 615 -> 680 MHz; 64 for the in-pass split was worse (39 fps), 100 and 250 a
-    // little worse than 150 (2026-11-21)
-    g_chunk_draws = pn_hal_set_or(EXEC_LIVE_I32(chunk_draws, -1), vka_hal_defaults()->chunk_draws_default);   // live: from the next submission (-1: HAL default)
-    // DM_VK_CHUNK_FIRST (live, -1: HAL default, 0: off): a small first part, so the GPU starts on the first passes sooner (pn_rg_part_draws)
-    g_chunk_first = pn_hal_set_or(EXEC_LIVE_I32(chunk_first_draws, -1), vka_hal_defaults()->chunk_first_default);
+    // Breath of the Wild waits for the GPU each frame. On Thor (Turnip), 600 -> 150 draws cut the idle start from 3.4 to 1.9 ms
+    // (47.2 -> 52.5 fps, 615 -> 680 MHz). Splitting inside a pass at 64 draws cost more (39 fps, 2026-11-21).
+    const PnBackendDefaults *defaults = vka_hal_defaults();
+    g_chunks = pn_vkb_chunks(SUB_LIVE(chunk_draws, -1), SUB_LIVE(chunk_first_draws, -1), defaults->chunk_draws_default,
+                             defaults->chunk_first_default, defaults->chunk_pass_default, vka_hal_no_midpass_split());
+    g_profile_split = vka_gp_split();   // vka_gp_sub_begin selects the profiled frame and its split
     g_nx = 0; g_chunk_d0 = g_stat_draws;
     g_t_begin += now_ns() - tb0;
 }
@@ -452,6 +450,7 @@ static void chunk(void) {
     g_cb = next; vka_gbar_cb(g_cb);
     vka_draw_cb_switch(g_cb); vka_gp_part(g_cb);
     g_chunk_d0 = g_stat_draws; g_n_chunks++;
+    g_chunks.limit = pn_rg_part_draws(g_chunks.draws, g_chunks.first, (uint32_t)g_nx);
     pn_vkb_work_ends(PN_VKB_WORK_PARTS, t_work);
 }
 static VkFence g_sync_fence;
@@ -494,12 +493,11 @@ int vka_rp_flush_wait(void) {
     g_n_fw++;   // a command buffer switch for the wait (the statistics' flush waits)
     return 1;
 }
-// DM_VK_CHUNK_PASS defaults come from the HAL (150 on Turnip, 600 on a generic driver; PN_QCOM_CHUNK_PASS_DRAWS on Qualcomm stock; 0 on TBDR Mali, PanVK, PowerVR and the Adreno 810).
-// Each in-pass split ends the pass and opens it again with loadOp LOAD, a store and a load of its targets on a tiler.
-static int chunk_pass_eff(int set) { return set >= 0 ? set : vka_hal_no_midpass_split() ? 0 : (int)vka_hal_defaults()->chunk_pass_default; }   // PEANUTS: DM_VK_CHUNK_PASS as set (-1: the HAL decides, 0 on TBDR Mali/PowerVR)
+// DM_VK_CHUNK_PASS overrides the HAL default, including on drivers that avoid mid-pass splits.
+static int chunk_pass_eff(int set) { return set >= 0 ? set : g_chunks.pass_default; }
 // PEANUTS: DM_VK_RG_SHADOW: the part and pass switches this submission is replayed with, for the render graph to plan with (vka_rg_facts.c)
 int vka_rg_switches(struct PnRgShadowSwitches *s) {
-    *s = (struct PnRgShadowSwitches){.chunk_draws = g_chunk_draws > 0 ? (uint32_t)g_chunk_draws : 0, .chunk_first_draws = (uint32_t)g_chunk_first, .chunk_pass_draws = (uint32_t)chunk_pass_eff(EXEC_LIVE_I32(chunk_pass_draws, -1)), .max_parts = NCHUNK,
+    *s = (struct PnRgShadowSwitches){.chunk_draws = g_chunks.draws, .chunk_first_draws = g_chunks.first, .chunk_pass_draws = (uint32_t)chunk_pass_eff(SUB_LIVE(chunk_pass_draws, -1)), .max_parts = NCHUNK,
                                      .pass_keep = vka_pass_keep(), .bar_keep = EXEC_LIVE_BOOL(bar_keep, 1), .pass_clears = EXEC_LIVE_BOOL(pass_clears, 1), .mdi_kinds = (uint32_t)(vka_mdi_gpu(0, NVN_DRAW_PRIMITIVE_TRIANGLES, 1, 16) | vka_mdi_gpu(1, NVN_DRAW_PRIMITIVE_TRIANGLES, 1, 20) << 1), .mdi_max_draws = V.props.limits.maxDrawIndirectCount, .tf_pass = vka_tf_q.mode > 0};
     return g_cb != VK_NULL_HANDLE;
 }
@@ -508,7 +506,7 @@ int vka_rg_switches(struct PnRgShadowSwitches *s) {
 // all of it was recorded then starts on the GPU while the rest is recorded. Donkey Kong Bananza's level (Adreno 840, DM_VK_GPUPROF): the extra splits cost no measurable GPU
 // time (20.2-20.5 ms a frame with them, 20.8-21.0 without); with the GPU clock floor the GPU finished 6-10 ms after recording instead of 10-33
 static inline void chunk_check(void) {
-    int gs = vka_gp_split();   // DM_VK_GPUPROF_SPLIT (vka_gprof.c): in the profiled frame a pass ends after every gs draws and opens again at the next one, with no new part
+    int gs = g_profile_split;   // DM_VK_GPUPROF_SPLIT (vka_gprof.c): in the profiled frame a pass ends after every gs draws and opens again at the next one, with no new part
     if (gs > 0 && g_cb) {   // nd: draws in the open pass; ob: the draw about to come opens a pass (none open over its targets, or this split ended it)
         static uint64_t rp; static uint32_t nd; static int ob;
         if (vka_rp_open_for(&S.rt, S.has_rt)) {
@@ -533,9 +531,8 @@ static inline void chunk_check(void) {
     }
     if (!g_cb || g_nx >= NCHUNK) return;   // no part left: chunk() would do nothing and leave the draw count, so every later draw would end its pass
     uint64_t in = g_stat_draws - g_chunk_d0;
-    uint32_t lim = pn_rg_part_draws((uint32_t)g_chunk_draws, (uint32_t)g_chunk_first, (uint32_t)g_nx);   // the part in progress is part g_nx
-    if (g_chunk_draws > 0 && in >= lim && vka_rp_split_ok(&S.rt, S.has_rt)) { vka_rp_end_why(PN_RG_END_SPLIT_BETWEEN); chunk(); return; }
-    int cp_set = EXEC_LIVE_I32(chunk_pass_draws, -1), cp = chunk_pass_eff(cp_set);   // PEANUTS: -1 delegates to HAL (0 on TBDR Mali/PowerVR)
+    if (g_chunks.draws && in >= g_chunks.limit && vka_rp_split_ok(&S.rt, S.has_rt)) { vka_rp_end_why(PN_RG_END_SPLIT_BETWEEN); chunk(); return; }
+    int cp_set = SUB_LIVE(chunk_pass_draws, -1), cp = chunk_pass_eff(cp_set);
     static int cp_logged = -2, cp_set_logged = -2;   // the value in effect, once and at each change: rt-config's "chunk=a/b" shows the config value, while this reads the live control (-1: the GPU decides)
     if (cp != cp_logged || (cp_set < 0) != (cp_set_logged < 0)) {
         cp_logged = cp; cp_set_logged = cp_set;
@@ -858,7 +855,7 @@ static void rc_draw_end(void) { if (S.rc.gpu) pn_vkb_rc_draw_end(); }
 static void rcl_op(uint32_t op, const void *a) {   // DM_VK_RC_LOG, after the op ran
     static int init; if (!init) { init = 1; g_rcl = EXEC_CFG_I32(exec.rc_log_lines, 0); }
     if (g_rcl <= 0) { g_rcl = 0; return; }
-    const PnVkbConditionLog l = {&g_rcl, g_frame, exec_log_from(), g_stat_draws - g_sub_draws0, S.has_rt ? &S.rt : NULL, &S.rc,
+    const PnVkbConditionLog l = {&g_rcl, g_frame, SUB_LIVE(log_from_frame, 0), g_stat_draws - g_sub_draws0, S.has_rt ? &S.rt : NULL, &S.rc,
                                  S.d.bst[NVN_SHADER_STAGE_FRAGMENT] ? S.d.bst[NVN_SHADER_STAGE_FRAGMENT] : S.d.bst[0] ? S.d.bst[0] : S.d.bst[7], S.d.cprog};
     pn_vkb_rc_log(&l, op, a);
 }
@@ -909,14 +906,6 @@ static void hint_count(uint32_t op, const void *a) {
     const p_discard *d = a; int k = d->kind == DISCARD_DS ? 8 : d->index >= 0 && d->index < 8 ? d->index : -1;
     if (k < 0) return;
     g_replay_stats.discard[k]++; if (vka_rp_is_open()) g_replay_stats.in_pass++;
-}
-static uint64_t oq_skipped(void) {   // the draws skipped so far, while samples are counted
-    uint64_t sk = 0;
-    if (pn_vkb_oq_counting()) vka_draw_stats(NULL, &sk, NULL, NULL);
-    return sk;
-}
-static void oq_lost(uint64_t skipped0) {   // after a draw while counting: one the replay skipped counts 1
-    pn_vkb_oq_lost(oq_skipped() > skipped0, true);
 }
 static int oq_report(uint64_t ad, uint32_t t) {   // OP_REPORT_COUNTER(SAMPLES_PASSED): 1 = counted, 0 = the constant 1
     // On Qualcomm 891.14, closing the depth pass after a counted query keeps Ocarina of Time's cave geometry stable.
@@ -1028,12 +1017,19 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_COPY_T2T: if (g_cb) cleared(pn_vkb_texture_copy(a, vka_rs_on() != 0, vka_rs_q)); break;
         case OP_DLSS: if (!S.rc.skip && g_cb) cleared(pn_vkb_upscale(a, vka_rs_on() != 0)); break;
         case OP_BARRIER: if (g_cb && !bar_kept) { int32_t bits; memcpy(&bits, a, 4); if (!vka_gbar_game(g_cb, (uint32_t)bits)) vka_barrier(g_cb); } break;   // (vka_gbar.c: between dispatches, a compute-to-compute barrier at the next one)
-        case OP_DRAW: rc_settle(); if (draw_skip()) vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition");   // draw_skip, rc_*: DM_VK_RC_GPU
-                      if (!draw_skip() && g_cb) { p_draw t; const p_draw *d = draw_rec(a, h.size, &t); g_stat_draws++; mesh_before_draw(p, d); uint64_t sk = oq_skipped();
-                          rc_draw_begin(); vka_draw(&S.d, &S.rt, S.has_rt, &S.sc, S.has_sc, d, NULL); rc_draw_end(); oq_lost(sk); } else if (!draw_skip()) pn_vkb_oq_lost(1, false); break;
-        case OP_DRAW_IDX: rc_settle(); if (draw_skip()) vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition");
-                          if (!draw_skip() && g_cb) { p_draw_idx t; g_stat_draws++; mesh_before_draw(p, NULL); uint64_t sk = oq_skipped();
-                          rc_draw_begin(); vka_draw(&S.d, &S.rt, S.has_rt, &S.sc, S.has_sc, NULL, draw_idx_rec(a, h.size, &t)); rc_draw_end(); oq_lost(sk); } else if (!draw_skip()) pn_vkb_oq_lost(1, false); break;
+        case OP_DRAW: case OP_DRAW_IDX: {
+            rc_settle();
+            if (draw_skip()) { vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition"); break; }
+            if (!g_cb) { pn_vkb_oq_lost(1, false); break; }
+            p_draw t; p_draw_idx ti; const p_draw *d = h.op == OP_DRAW ? draw_rec(a, h.size, &t) : NULL;
+            g_stat_draws++; mesh_before_draw(p, d);
+            // Counting changes at counter records, never inside a draw. A skipped draw while counting contributes one.
+            int counting = pn_vkb_oq_counting(); uint64_t before = 0, after = 0;
+            if (counting) vka_draw_stats(NULL, &before, NULL, NULL);
+            rc_draw_begin(); vka_draw(&S.d, &S.rt, S.has_rt, &S.sc, S.has_sc, d, h.op == OP_DRAW_IDX ? draw_idx_rec(a, h.size, &ti) : NULL); rc_draw_end();
+            if (counting) { vka_draw_stats(NULL, &after, NULL, NULL); if (after > before) pn_vkb_oq_lost(1, true); }
+            break;
+        }
         case OP_DISPATCH: pn_vkb_mesh_write(); rc_settle(); if (!draw_skip() && g_cb) { rc_draw_begin(); vka_dispatch(&S.d, a); rc_draw_end(); } break;
         case OP_TF_STATE: vka_tf_state(a, g_cb); break;   // transform feedback's byte counts, and what was captured copied out at End / Pause (vka_tf.c); the state itself: vka_state_op above
         case OP_DRAW_TEX:
