@@ -719,6 +719,11 @@ extern int g_vattr_clear;
 #define PN_VKB_DRAW_INDIRECT 67108864
 
 /**
+ * Vulkan restarts triangle lists too (`primitiveTopologyListRestart`).
+ */
+#define PN_VKB_DRAW_LIST_RESTART 134217728
+
+/**
  * `DMSH_VK_F_ALPHA_TEST`: the pixel shader has the alpha test's constant.
  */
 #define PN_VKB_ENTRY_ALPHA_TEST 2048
@@ -1879,6 +1884,84 @@ typedef struct PnVkbEnv {
 } PnVkbEnv;
 
 /**
+ * A buffer range in guest memory.
+ */
+typedef struct PnVkbRange {
+    uint64_t addr;
+    uint64_t size;
+} PnVkbRange;
+
+/**
+ * What is bound for the shaders, by stage: `vka_bstate` (`vka_bind.h`), read in place.
+ */
+typedef struct PnVkbBindings {
+    struct PnVkbRange ubo[8][16];
+    struct PnVkbRange ssbo[8][16];
+    uint64_t tex[8][256];
+    uint64_t samp[8][128];
+    uint64_t img[8][32];
+    uint8_t push[2][256];
+    int32_t tex_base;
+    int32_t samp_base;
+    int32_t tex_first;
+    int32_t samp_first;
+    uint32_t base_instance;
+    uint32_t dispatch[3];
+    uint32_t nvn2;
+    uint32_t samples;
+} PnVkbBindings;
+
+/**
+ * The state records' part of `vka_dstate` (`vka.h`), read and written in place. The packed words are NVN's state objects
+ * as `nvn_obj.h` lays them out ([`Blend`], [`Color`], [`Polygon`], [`DepthStencil`]).
+ */
+typedef struct PnVkbState {
+    struct PnVkbBindings b;
+    uint64_t blend[8];
+    uint32_t color;
+    uint32_t chmask;
+    uint8_t ms[10];
+    uint32_t poly;
+    uint64_t ds;
+    uint32_t attr[16];
+    int32_t nattr;
+    uint32_t stream[16][2];
+    int32_t nstream;
+    struct PnVkbRange vbuf[16];
+    uint32_t st_vmask[2];
+    uint32_t st_wmask[2];
+    uint32_t st_ref[2];
+    /**
+     * The polygon offset: factor, units, clamp.
+     */
+    float po[3];
+    float vp[16][4];
+    float dr[2];
+    int32_t has_vp;
+    int32_t depth_clamp;
+    uint8_t vp_sw[16][4];
+    float blend_color[4];
+    float alpha_ref;
+    /**
+     * Primitive restart: on, the index.
+     */
+    uint32_t restart[2];
+    int32_t rast_discard;
+    int32_t tf_on;
+    int32_t patch;
+    /**
+     * The transform feedback buffers: index, address, size.
+     */
+    uint64_t tf[4][3];
+    int32_t inited;
+    uint64_t s_vfmt;
+    uint64_t s_vbuf;
+    uint64_t s_ssbo[8];
+    uint64_t s_tex[8];
+    uint64_t s_push;
+} PnVkbState;
+
+/**
  * `VkRect2D`.
  */
 typedef struct PnVkbRect {
@@ -2195,84 +2278,6 @@ typedef struct PnVkbDrawn {
     uint32_t bc_x1;
     uint32_t bc_y1;
 } PnVkbDrawn;
-
-/**
- * A buffer range in guest memory.
- */
-typedef struct PnVkbRange {
-    uint64_t addr;
-    uint64_t size;
-} PnVkbRange;
-
-/**
- * What is bound for the shaders, by stage: `vka_bstate` (`vka_bind.h`), read in place.
- */
-typedef struct PnVkbBindings {
-    struct PnVkbRange ubo[8][16];
-    struct PnVkbRange ssbo[8][16];
-    uint64_t tex[8][256];
-    uint64_t samp[8][128];
-    uint64_t img[8][32];
-    uint8_t push[2][256];
-    int32_t tex_base;
-    int32_t samp_base;
-    int32_t tex_first;
-    int32_t samp_first;
-    uint32_t base_instance;
-    uint32_t dispatch[3];
-    uint32_t nvn2;
-    uint32_t samples;
-} PnVkbBindings;
-
-/**
- * The state records' part of `vka_dstate` (`vka.h`), read and written in place. The packed words are NVN's state objects
- * as `nvn_obj.h` lays them out ([`Blend`], [`Color`], [`Polygon`], [`DepthStencil`]).
- */
-typedef struct PnVkbState {
-    struct PnVkbBindings b;
-    uint64_t blend[8];
-    uint32_t color;
-    uint32_t chmask;
-    uint8_t ms[10];
-    uint32_t poly;
-    uint64_t ds;
-    uint32_t attr[16];
-    int32_t nattr;
-    uint32_t stream[16][2];
-    int32_t nstream;
-    struct PnVkbRange vbuf[16];
-    uint32_t st_vmask[2];
-    uint32_t st_wmask[2];
-    uint32_t st_ref[2];
-    /**
-     * The polygon offset: factor, units, clamp.
-     */
-    float po[3];
-    float vp[16][4];
-    float dr[2];
-    int32_t has_vp;
-    int32_t depth_clamp;
-    uint8_t vp_sw[16][4];
-    float blend_color[4];
-    float alpha_ref;
-    /**
-     * Primitive restart: on, the index.
-     */
-    uint32_t restart[2];
-    int32_t rast_discard;
-    int32_t tf_on;
-    int32_t patch;
-    /**
-     * The transform feedback buffers: index, address, size.
-     */
-    uint64_t tf[4][3];
-    int32_t inited;
-    uint64_t s_vfmt;
-    uint64_t s_vbuf;
-    uint64_t s_ssbo[8];
-    uint64_t s_tex[8];
-    uint64_t s_push;
-} PnVkbState;
 
 /**
  * A draw, one for the process: the replay writes each field where it learns it, and nothing here is cleared or copied
@@ -6039,6 +6044,22 @@ const struct PnVkbEnv *pn_vkb_driver_env(const char *library,
                                          bool hints,
                                          char *note,
                                          size_t cap);
+
+/**
+ * Whether the CPU makes the indices of a triangle list the game restarts (`pn_rg_restarted_triangles`): Vulkan does it
+ * itself with `primitiveTopologyListRestart`, at the index with all bits set. `caps` are the device's `PN_VKB_DRAW_*`. A
+ * list neither can restart is told in the log.
+ *
+ * # Safety
+ *
+ * `state` is valid.
+ */
+bool pn_vkb_list_restart_on_cpu(const struct PnVkbState *state,
+                                uint32_t caps,
+                                int32_t topology,
+                                int32_t index_type,
+                                bool widened,
+                                bool indirect);
 
 /**
  * Takes a draw's vertex buffers and state into what the command buffer holds; what to set now, as `PN_VKB_DYN_*`.

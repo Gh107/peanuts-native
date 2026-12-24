@@ -129,7 +129,7 @@ static int prog_ps(const prog_t *p, vka_progsh *ps) {   // by the program's seri
     ps->bad = (unsigned)(p->serial >> 12) & 0x1ff;
     return 1;
 }
-static struct { int fill_lines, depth_clamp, logic_op, dual_src, depth_bias_clamp, fb_loop, vin_dyn, divisor, vin_scaled_cvt, idx8; uint32_t max_vin_bindings; } V;
+static struct { int fill_lines, depth_clamp, logic_op, dual_src, depth_bias_clamp, fb_loop, vin_dyn, divisor, vin_scaled_cvt, idx8, list_restart; uint32_t max_vin_bindings; } V;
 static uint32_t modules;   // the pixel shader's, by variant
 static int module_shader;
 static const dmsh_vk_module *vka_shlib_module(const vka_shlib *l, const dmsh_vk_entry *e, int variant) {

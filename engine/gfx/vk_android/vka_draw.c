@@ -264,7 +264,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_pass_keep = DRAW_LIVE_BOOL(pass_keep, 1);   // live: from this submission; PEANUTS(upstream-candidate): the HAL's dyn_filter
     g_draw_caps = (g_dyn_filter ? PN_VKB_DRAW_FILTER : 0) | (V.fill_lines ? PN_VKB_DRAW_FILL_LINES : 0) | (V.depth_clamp ? PN_VKB_DRAW_DEPTH_CLAMP : 0) | (V.logic_op ? PN_VKB_DRAW_LOGIC_OP : 0)
                   | (V.dual_src ? PN_VKB_DRAW_DUAL_SRC : 0) | (V.depth_bias_clamp ? PN_VKB_DRAW_BIAS_CLAMP : 0) | (V.fb_loop ? PN_VKB_DRAW_FEEDBACK : 0)
-                  | (V.vin_dyn ? PN_VKB_DRAW_VERTEX_DYNAMIC : 0) | (V.divisor ? PN_VKB_DRAW_DIVISOR : 0) | (V.vin_scaled_cvt ? PN_VKB_DRAW_VERTEX_CONVERT : 0)
+                  | (V.vin_dyn ? PN_VKB_DRAW_VERTEX_DYNAMIC : 0) | (V.divisor ? PN_VKB_DRAW_DIVISOR : 0) | (V.vin_scaled_cvt ? PN_VKB_DRAW_VERTEX_CONVERT : 0) | (V.list_restart ? PN_VKB_DRAW_LIST_RESTART : 0)
                   | (vk.vkCmdBindIndexBuffer2KHR ? PN_VKB_DRAW_INDEX_RANGE : 0) | (DRAW_LIVE_BOOL(vin_skip, 1) ? PN_VKB_DRAW_VERTEX_KEEP : 0) | (DRAW_LIVE_BOOL(vb_filter, 1) ? PN_VKB_DRAW_BUFFER_FILTER : 0) | pn_vkb_fixed_topology(vka_rt_cfg(), vka_hal_defaults());
     g_vattr_clear = DRAW_LIVE_BOOL(vattr_clear, 1);
     facts_begin();
@@ -3108,6 +3108,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     else if (!mesh) {
         topo = topology(prim, &expand);
         if (expand < 0) SKIP("primitive type %d not on Vulkan: the draw is skipped", prim);
+        if (di && pn_vkb_list_restart_on_cpu((const PnVkbState *)d, g_draw_caps, topo, (int32_t)di->itype, !V.idx8 && !di->itype, di->ind || di->mdi_cnt)) expand = 3;
         // PEANUTS(upstream-candidate) begin: tessellated draws (NVN primitive type 14) in a pipeline with the bound tess control and evaluation shaders and the patch size the
         // game set (OP_PATCH_SIZE, NVN's default 3). Vulkan needs both stages; NVN's evaluation-only programs (fixed levels from SetInner/OuterTessellationLevels) are not made
         if (topo == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST) {
@@ -3411,7 +3412,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             if (!pn_vkb_mesh_direct_dims(dw, maxg, &g)) SKIPD(PN_VKB_SKIP_FEATURE, "mesh draw of %dx%ux%u workgroups: invalid or exceeds device limit %u; skipped", dw->count, g[1], g[2], maxg);
             vk.vkCmdDrawMeshTasksEXT(g_cb, g[0], g[1], g[2]);
         }
-    } else if (expand) {   // quads or a line loop: the indices made here, 32-bit, in scratch memory
+    } else if (expand) {   // quads, a line loop or a triangle list with restarts (3): the indices made here, 32-bit, in scratch memory
         uint32_t count = (uint32_t)(dw ? dw->count : di->count);
         uint8_t *src = NULL;
         uint32_t nout = pn_rg_expanded_count(expand, count);   // PEANUTS: bounded draw ranges
@@ -3419,8 +3420,12 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         if (di && !(src = read_indices(di->ibuf, di->itype, count))) SKIP("indices at %#llx are not readable: the draw is skipped", (unsigned long long)di->ibuf);
         vka_span s;   // PEANUTS: bounded draw ranges
         if (!vka_scratch(4 * (VkDeviceSize)nout, 4, &s)) { free(src); return; }
-        pn_rg_expand_indices(expand, src, di ? 1u << di->itype : 0, dw ? (uint32_t)dw->first : 0, count, (uint32_t *)s.ptr);
+        if (expand == 3)
+            nout = pn_rg_restarted_triangles(src, 1u << di->itype, count, d->restart.index, (uint32_t *)s.ptr);
+        else
+            pn_rg_expand_indices(expand, src, di ? 1u << di->itype : 0, dw ? (uint32_t)dw->first : 0, count, (uint32_t *)s.ptr);
         free(src);
+        if (!nout) return;   // no whole triangle between the restarts
         ib_bind(s.buf, s.off, 4 * (VkDeviceSize)nout, VK_INDEX_TYPE_UINT32);   // PEANUTS: bounded draw ranges
         int q = l6 == 1 ? pn_vkb_proof_begin(g_cb) : -1;
         vk.vkCmdDrawIndexed(g_cb, nout, inst, 0, di ? di->base_vertex : 0, binst);

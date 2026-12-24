@@ -66,6 +66,8 @@ pub const PN_VKB_DRAW_INDEX_RANGE: u32 = 0x200_0000;
 pub const PN_VKB_DRAW_FIXED_TOPOLOGY: u32 = 0x100_0000;
 /// Its arguments are the GPU's: how many indices it reads is not known.
 pub const PN_VKB_DRAW_INDIRECT: u32 = 0x400_0000;
+/// Vulkan restarts triangle lists too (`primitiveTopologyListRestart`).
+pub const PN_VKB_DRAW_LIST_RESTART: u32 = 0x800_0000;
 
 /// `VK_PRIMITIVE_TOPOLOGY_PATCH_LIST`.
 pub(crate) const VK_PATCH_LIST: i32 = 10;

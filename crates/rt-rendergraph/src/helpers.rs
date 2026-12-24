@@ -52,14 +52,15 @@ pub extern "C" fn pn_rg_arg_span(n: u32, stride: u32, record_bytes: u32) -> u64 
     }
 }
 
-/// Index count produced by host-side expansion (`expand == 1`: quads as triangles; else line loop).
+/// Index count produced by host-side expansion (`expand == 1`: quads as triangles; 2: line loop; 3: a triangle list with
+/// restarts, at most as many as it has, [`pn_rg_restarted_triangles`] says how many).
 /// Returns 0 if empty or the result does not fit in `u32`.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_rg_expanded_count(expand: i32, count: u32) -> u32 {
-    let n = if expand == 1 {
-        ((count / 4) as u64) * 6
-    } else {
-        (count as u64) + 1
+    let n = match expand {
+        1 => u64::from(count / 4) * 6,
+        3 => u64::from(count),
+        _ => u64::from(count) + 1,
     };
     if count != 0 && n <= u32::MAX as u64 {
         n as u32
@@ -106,6 +107,58 @@ pub unsafe extern "C" fn pn_rg_expand_indices(
             put(i as usize, index(i));
         }
         put(count as usize, index(0));
+    }
+}
+
+/// Writes the triangles of a list that restarts as 32-bit indices, and returns how many indices they are. The index
+/// `restart` ends the triangle begun before it and is no corner itself; a triangle cut short by it or by the end is left
+/// out. `src` holds the draw's `count` indices of `size` bytes (1, 2, else 4), compared as they are, before the base vertex.
+///
+/// # Safety
+/// `src` must hold `count` indices, and `out` have room for as many.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rg_restarted_triangles(
+    src: *const u8,
+    size: u32,
+    count: u32,
+    restart: u32,
+    out: *mut u32,
+) -> u32 {
+    /// `N` bytes an index
+    unsafe fn run<const N: usize>(
+        src: *const u8,
+        count: usize,
+        restart: u32,
+        out: *mut u32,
+        index: impl Fn([u8; N]) -> u32,
+    ) -> u32 {
+        let (mut corners, mut have, mut written) = ([0; 3], 0, 0);
+        for i in 0..count {
+            // SAFETY: `i` is below `count`.
+            let v = index(unsafe { src.add(i * N).cast::<[u8; N]>().read() });
+            if v == restart {
+                have = 0;
+                continue;
+            }
+            corners[have] = v;
+            have += 1;
+            if have == 3 {
+                // SAFETY: no more indices are written than were read.
+                unsafe { out.add(written).cast::<[u32; 3]>().write(corners) };
+                written += 3;
+                have = 0;
+            }
+        }
+        written as u32
+    }
+    let count = count as usize;
+    // SAFETY: as the caller's.
+    unsafe {
+        match size {
+            1 => run(src, count, restart, out, |[b]| b.into()),
+            2 => run(src, count, restart, out, |b| u16::from_ne_bytes(b).into()),
+            _ => run(src, count, restart, out, u32::from_ne_bytes),
+        }
     }
 }
 
@@ -244,6 +297,46 @@ mod tests {
         assert_eq!(pn_rg_expanded_count(2, 4), 5);
         assert_eq!(pn_rg_expanded_count(2, u32::MAX - 1), u32::MAX);
         assert_eq!(pn_rg_expanded_count(2, u32::MAX), 0);
+        assert_eq!(pn_rg_expanded_count(3, 7), 7);
+        assert_eq!(pn_rg_expanded_count(3, u32::MAX), u32::MAX);
+    }
+
+    #[test]
+    fn a_restarted_list_keeps_its_whole_triangles() {
+        const R: u32 = 0xff;
+        let cases: [(&[u32], &[u32]); 9] = [
+            (&[1, 2, 3, 4, 5, 6], &[1, 2, 3, 4, 5, 6]),
+            (&[1, 2, 3, R, 4, 5, 6], &[1, 2, 3, 4, 5, 6]),
+            (&[R, R, 1, 2, 3, R], &[1, 2, 3]),
+            (&[1, R, 2, 3, 4], &[2, 3, 4]),
+            (&[1, 2, R, 3, 4, 5, R, 6], &[3, 4, 5]),
+            (&[1, 2, 3, 4, 5], &[1, 2, 3]),
+            (&[1, 2, R, 3, 4], &[]),
+            (&[R], &[]),
+            (&[], &[]),
+        ];
+        for (list, want) in cases {
+            for size in [1, 2, 4] {
+                // the bytes one off, as a guest's may lie
+                let mut src = vec![0];
+                for i in list {
+                    src.extend(&i.to_le_bytes()[..size]);
+                }
+                let mut out = vec![0xdead; list.len() + 1];
+                // SAFETY: the source holds the list and `out` has the room.
+                let n = unsafe {
+                    pn_rg_restarted_triangles(
+                        src.as_ptr().add(1),
+                        size as u32,
+                        list.len() as u32,
+                        R,
+                        out.as_mut_ptr(),
+                    )
+                };
+                assert_eq!(&out[..n as usize], want, "{list:?}, {size} bytes");
+                assert!(out[n as usize..].iter().all(|i| *i == 0xdead));
+            }
+        }
     }
 
     #[test]

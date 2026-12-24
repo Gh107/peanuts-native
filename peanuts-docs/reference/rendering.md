@@ -2608,9 +2608,19 @@ On the Retroid Pocket Flip 2, PurpleVK T30 (`git-62ac221a33`) reports a 33.11 ns
 
 <!-- an entry of this fork. -->
 - **Symptom:** `[RED] vk: primitive restart index 0xffff is not the all-ones index Vulkan restarts at` when drawing with a non-all-ones NVN restart index (such as `0xffff` over 32-bit indices or state left set across draws).
-- **Cause:** NVN's primitive restart enable/index state remained active during `VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST` and other non-strip/non-fan draws where primitive restart has no effect or triggers Vulkan validation/mismatch diagnostics.
-- **Fix:** gate `vkCmdSetPrimitiveRestartEnable` in `engine/gfx/vk_android/vka_draw.c` so primitive restart is enabled only for strip and fan topologies (`LINE_STRIP`, `TRIANGLE_STRIP`, `TRIANGLE_FAN`, and their `_WITH_ADJACENCY` variants).
+- **Cause:** NVN's primitive restart enable/index state remained active during `VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST` and other non-strip/non-fan draws, where Vulkan without `primitiveTopologyListRestart` does not restart. NVN does restart triangle lists: [the next entry](#restart-indices-in-triangle-lists).
+- **Fix:** gate `vkCmdSetPrimitiveRestartEnable` in `engine/gfx/vk_android/vka_draw.c` so primitive restart is enabled only for strip and fan topologies (`LINE_STRIP`, `TRIANGLE_STRIP`, `TRIANGLE_FAN`, and their `_WITH_ADJACENCY` variants), and for triangle lists as the next entry says.
 - **Found on:** DOOM (2016) (1.4.1, profile pending).
+
+### Restart indices in triangle lists
+
+<!-- an entry of this fork. -->
+- **Symptom:** (Android) long streaks of one colour across the picture, from a mesh drawn as an indexed triangle list with primitive restart on.
+- **Cause:** NVN restarts triangle lists as well as strips and fans: the restart index ends the triangle begun before it, and the next index begins a new one. The replay left the restart off for lists, so the index was drawn as a vertex far outside the mesh, and where a cut-off triangle came before it every later triangle took its corners from two.
+- **Fix:** `list_restart` in `crates/rt-vk-backend/src/dynamic.rs`. Where the driver has `primitiveTopologyListRestart` (`VK_EXT_primitive_topology_list_restart`; the `draw path:` line of the log says `restart in lists yes`) and the restart index is the all-ones one of the index type, Vulkan restarts the list, indirect draws too. Otherwise the CPU makes a direct draw's list without the restart indices and the triangles they cut off (`pn_rg_restarted_triangles` in `rt-rendergraph`). A restart index no index of the type can be, as `0xffffffff` over 16-bit indices, leaves the draw as it is.
+- **Not done:** an indirect list the driver does not restart, and a list captured by transform feedback, are drawn as before with a `[RED]` line said once. Line lists, point lists and quads still ignore the restart.
+- **Check:** `a_triangle_list_restarts_in_vulkan_or_on_the_cpu` (`dynamic.rs`) and `a_restarted_list_keeps_its_whole_triangles` (`rt-rendergraph` `helpers.rs`). No game was run with it on Android.
+- **Found on:** Metal Gear Solid 4 (cyan streaks in the Virtual Range), by nxnative on Metal ([767036e95](https://github.com/seedds/nxnative/commit/767036e95)).
 
 ### Texel buffer copy cache thrashing, GPU-write lock contention, and full-atlas BC alias copies in dense UE4 scenes (Android)
 
