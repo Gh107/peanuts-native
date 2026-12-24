@@ -5652,6 +5652,21 @@ uint32_t pn_vkb_texture_copy(const void *c,
                              uint32_t scale);
 
 /**
+ * Copies the textures `targets` name into the queue's own and has it name those. No pass over them is open.
+ *
+ * # Safety
+ *
+ * `targets` is a [`PSetRt`] with null pointers and textures that can be read, or what an earlier call for the same queue left there.
+ */
+void pn_vkb_targets_keep(uint64_t queue,
+                         void *targets);
+
+/**
+ * The queue is gone.
+ */
+void pn_vkb_targets_forget(uint64_t queue);
+
+/**
  * Hands over what the look needs of the replay. The first call counts.
  *
  * # Safety

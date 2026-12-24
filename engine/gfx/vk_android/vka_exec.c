@@ -169,6 +169,7 @@ void vka_rp_queue_activate(uint64_t serial) {
 void vka_rp_queue_forget(uint64_t serial) {
     for (int i = 0; i < g_nqs; i++) if (g_qs[i].serial == serial) { g_qs[i] = g_qs[--g_nqs]; vka_dstate_moved(&g_qs[i].d, &g_qs[g_nqs].d); break; }
     if (S.serial == serial) memset(&S, 0, sizeof S);
+    pn_vkb_targets_forget(serial);
 }
 // A finalized program leaves the bindings of every queue (upstream nxnative 1440a736, there for Metal): NVN reads a program only when it is bound, so a game may finalize one that a
 // queue still has bound and reuse its memory. Fire Emblem Fortune's Weave does this when its title screen hands over to the opening demo; a binding left in place made the next draw
@@ -561,6 +562,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     int tail = 0;   // counted for the tail floor (DM_VK_GPU_FLOOR_AUTO=2): given back by the span op when it completes
     if (g_cb && g_stat_draws > g_sub_draws0) { int vka_floor_tail_add(void); tail = vka_floor_tail_add(); post((pop){3, 0, (uint32_t)tail, 0, g_job_frame_set ? g_job_frame : g_frame}); }   // the frame's span at the end of this submission with draws (the completion thread)
     if (g_cb) { vka_rp_end_why(PN_RG_END_SUBMISSION); pn_vkb_oq_flush(g_cb); }   // the pass and the submission's last query segment end before its effects are taken
+    if (S.has_rt) pn_vkb_targets_keep(S.serial, &S.rt);   // the record's textures lie in the game's command memory
     bool carried;   // (commits without a signal, vka_qsched.h qs_commit: their effects wait for the first signal that covers their fence, so they land only after their GPU work)
     PnVkbEffects *fx = pn_vkb_effects_commit(fence, signal, &carried);
     if (!g_cb) { vka_shadow_discard(); effects_cpu(signal, fx); return fence; }

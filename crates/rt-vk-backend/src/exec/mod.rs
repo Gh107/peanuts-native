@@ -8,6 +8,7 @@
 //! [`sampled`] draws rectangles out of a texture: DrawTexture, and the depth copies a blit cannot make. [`upscale`] stands in for NVN2's DLSS.
 //! [`conditions`] decides whether the draws under a render condition are made, and [`meshes`] looks ahead for
 //! what a pass's mesh draws need before it opens.
+//! [`kept_targets`] keeps a queue's render targets between its submissions.
 
 /// A command of the table, which has them all on a device that draws.
 macro_rules! call {
@@ -26,6 +27,7 @@ pub mod clears;
 pub mod completion;
 pub mod conditions;
 pub mod copies;
+pub mod kept_targets;
 pub mod meshes;
 pub mod queries;
 mod ran;
