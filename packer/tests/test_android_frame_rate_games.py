@@ -149,14 +149,14 @@ class ReleaseGameCaps(unittest.TestCase):
 
     def test_b4_only_a_defined_frame_step_gives_hold_60(self):
         """Hold 60 fps (Prefs.steps): Age of Calamity only. Link's Awakening's patches.py names FRAME_STEP in its header comment only (it had the row, doing nothing);
-        Astral Chain, Breath of the Wild, Metroid Dread and Tears of the Kingdom define a frame step but step by elapsed time or a clock plan"""
+        Astral Chain, Breath of the Wild, Mario vs. Donkey Kong, Metroid Dread and Tears of the Kingdom define a frame step but step by elapsed time or a clock plan"""
         got = run_harness(release())
         # Paper Mario: The Thousand-Year Door defines a frame step too (its patches.py FRAME_STEP, on the release list 2026-12-01)
         self.assertEqual(sorted(t for t, v in got.items() if v[1] == 'steps'), ['01002B00111A2000', '0100ECD018EBE000'])
         kinds = lock_kinds()
         # plus Paper Mario: The Thousand-Year Door (frame step, 2026-12-01)
         self.assertEqual(sorted(t for t in release() if columns(t, kinds)[18] == '1'),
-                         sorted(['01002B00111A2000', '01007300020FA000', '01007EF00011E000', '010093801237C000', '0100ECD018EBE000', '0100F2C0115B6000']))
+                         sorted(['01002B00111A2000', '01007300020FA000', '01007EF00011E000', '010093801237C000', '0100B99019412000', '0100ECD018EBE000', '0100F2C0115B6000']))
 
     def test_b5_nothing_above_the_display(self):
         got = run_harness(release())
@@ -398,7 +398,7 @@ EXPECTED = {
     '010067300059A000': ('Mario + Rabbids Kingdom Battle', 'target', '-', 'own', 'own', 'own', '60', '-'),
     '0100D9F01D474000': ('Rhythm Heaven Groove', 'target', '-', 'own', 'own', 'own', '60', '-'),
     '0100C1F0051B6000': ('Donkey Kong Country: Tropical Freeze', 'target', '-', 'own', 'own', 'own', '60', '-'),
-    '0100B99019412000': ('Mario vs. Donkey Kong', 'target', '-', 'own', 'own', 'own', '60', '-'),
+    '0100B99019412000': ('Mario vs. Donkey Kong', 'limit', '-', 'own,60,45,40,30', 'own,60,45,40,30', 'own,60,45,40,30', '-', '-'),   # a clock of its own (patches.tsv), 30 on the Mali-G57
     '0100B04011742000': ('Monster Hunter Rise', 'target', '-', 'own,60,45,40,30,20,15', 'own,60,45,40,30,20,15', 'own,60,45,40,30,20,15', 'profile 30', '-'),
     '0100D7C01F254000': ('DRAGON QUEST I & II HD-2D Remake', 'limit', '-', 'own,60,45,40,30,20', 'own,60,45,40,30,20', 'own,60,45,40,30,20', '-', '-'),
     '0100BDE00862A000': ('Mario Tennis Aces', 'target', '-', 'own', 'own', 'own', '60', '-'),

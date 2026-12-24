@@ -38,10 +38,17 @@ app_pool	0xCD500000
 sys_resource	0x0
 
 # ---- Frame rate ----
-# The game counts frames: one step of its logic per presented frame (its countdown falls by one every 60 presents). Its own frame rate controller asks for present
-# interval 2 after a few frames over 16.7 ms, which halves the game's speed instead of costing the few milliseconds that were missing. Display pacing presents every
-# frame as soon as it is done, whatever interval the game asks for. README.md, Frame rate
+# The game counts frames: one step of its logic per update (its countdown falls by one every 60 of them). patches.tsv has its framework run a second update whenever a
+# whole tick of real time is due, so it keeps its speed from 30 to 60 fps. Its own frame rate controller asks for present interval 2 after a few frames over 16.7 ms;
+# display pacing presents every frame as soon as it is done, whatever interval it asks for. README.md, Frame rate
 present_interval	display
+# The limit waits before the present and leaves the steps to that clock (fps_step_elapsed). Under 30 fps two updates a frame are not enough
+fps_target	60
+fps_limit	60
+fps_limit_min	30
+fps_step_elapsed	1
+# Mali-G57: 42 to 50 fps in level 1-1, so a steady 30 by default; 60, 45 and 40 stay in Game settings and the in-game panel (README.md, Frame rate)
+recommend	gpu.vendor=0x13b5,gpu.device&0xffff0000=0x90910000	fps_cap=30
 
 # ---- Graphics ----
 # The game goes on while the GPU still draws the end of its frame (DM_NVN_TAIL_RELEASE; 0 turns it off). The post-processing there reads storage buffers, and is taken
