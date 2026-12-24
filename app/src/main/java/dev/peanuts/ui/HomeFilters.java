@@ -24,6 +24,9 @@ final class HomeFilters {
         return on;
     }
 
+    /** The Building tab's words: what builds or waits, or what stopped (failed, or stopped by the player) when nothing does. The tab holds the cards of both */
+    static String buildTab(int builds, int stopped) { return builds > stopped ? "Building " + (builds - stopped) : "Stopped " + stopped; }
+
     /** The filter Home shows: the chosen one while it has a chip, else All */
     static int shown(int filter, boolean[] chips) {
         return filter >= 0 && filter < chips.length && chips[filter] ? filter : ALL;

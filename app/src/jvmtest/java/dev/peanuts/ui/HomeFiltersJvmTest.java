@@ -26,6 +26,9 @@ public final class HomeFiltersJvmTest {
 
     public static void main(String[] args) {
         // building, ready, build needed, not supported yet
+        check("one builds, two wait", HomeFilters.buildTab(3, 0), "Building 3");
+        check("a stopped build is none that builds", HomeFilters.buildTab(3, 1), "Building 2");
+        check("only stopped ones", HomeFilters.buildTab(1, 1), "Stopped 1");
         check("every game ready: no row (All 12 and Ready 12 say the same)", row(HomeFilters.chips(0, 12, 0, 0)), "-");
         check("every game needs a build", row(HomeFilters.chips(0, 0, 3, 0)), "-");
         check("every game not supported yet", row(HomeFilters.chips(0, 0, 0, 2)), "-");

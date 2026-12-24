@@ -1429,9 +1429,10 @@ public final class Library {
         if (b != null && b.failed && b.step.equals("prepare")) pc = null;   // a build that stopped in Prepare: one card, this build's (its Retry builds again), not upstream's failed card beside it
         boolean buildCard = b != null && !(b.step.equals("prepare") && pc != null && !b.failed);   // during Prepare upstream's own card is the card
         List<BuildQueue.Item> waiting = queueWaiting(), stoppedQ = queueStopped();   // the build queue's other games (issue #348): Up next, and the ones it stopped
-        int building = (pc != null ? 1 : 0) + (buildCard ? 1 : 0) + waiting.size() + stoppedQ.size();
+        int building = (pc != null ? 1 : 0) + (buildCard ? 1 : 0) + waiting.size() + stoppedQ.size(), stopped = stoppedQ.size() + (buildCard && b.failed ? 1 : 0);
+        String builds = HomeFilters.buildTab(building, stopped);
         if (building == 0 && filter == BUILDING) filter = ALL;   // the last job finished: the filter goes away
-        if (building == 0) ScreensOff.hide();   // nothing builds any more: the screens come back by themselves
+        if (building == stopped) ScreensOff.hide();   // nothing builds any more: the screens come back by themselves
         int all = rows.size(), ready = 0, toBuild = 0, noProfile = 0;
         List<Row> bl = new ArrayList<>(), rd = new ArrayList<>(), bd = new ArrayList<>(), np = new ArrayList<>();
         for (Row r : rows) {
@@ -1508,8 +1509,8 @@ public final class Library {
         LinearLayout chipRow = PUi.row(a);
         if (chipsOn[ALL]) chip(chipRow, "All " + all, ALL);
         if (building > 0) {
-            SpannableString s = new SpannableString("Building " + building);
-            if (filter != BUILDING) s.setSpan(new ForegroundColorSpan(PUi.col(a, R.color.pn_primary)), 9, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);   // the count in banana: something runs
+            SpannableString s = new SpannableString(builds);
+            if (filter != BUILDING && building > stopped) s.setSpan(new ForegroundColorSpan(PUi.col(a, R.color.pn_primary)), builds.lastIndexOf(' ') + 1, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);   // the count in banana: something runs
             chip(chipRow, s, BUILDING);
         }
         if (chipsOn[READY]) chip(chipRow, "Ready " + ready, READY);
@@ -1557,7 +1558,7 @@ public final class Library {
                 PUi.add(box, accessNeeded ? underAccess(line, PUi.dp(a, 4)) : line, 0, clp);
             }
             HomeDock dk = HomeDock.of(frame());
-            if (dk != null && dk.getVisibility() == View.VISIBLE) dk.pinTabs(chips, pinnedTabs(all, building, ready, toBuild, noProfile, chipsOn));   // a phone upright: the tabs stay at the top
+            if (dk != null && dk.getVisibility() == View.VISIBLE) dk.pinTabs(chips, pinnedTabs(all, building, builds, ready, toBuild, noProfile, chipsOn));   // a phone upright: the tabs stay at the top
             View on = keyed.get("chip:" + filter);
             if (on != null) chips.post(() -> { if (on.getRight() > chips.getWidth() + chips.getScrollX() || on.getLeft() < chips.getScrollX()) chips.smoothScrollTo(Math.max(0, on.getLeft() - PUi.dp(a, 16)), 0); });   // large type: the chosen tab stays in sight
         }
@@ -1732,10 +1733,10 @@ public final class Library {
     }
 
     /** The tabs again, for the top of a phone's page while it scrolls (HomeDock.pinTabs): a finger's, the controller has L and R */
-    private View pinnedTabs(int all, int building, int ready, int toBuild, int noProfile, boolean[] chipsOn) {
+    private View pinnedTabs(int all, int building, String builds, int ready, int toBuild, int noProfile, boolean[] chipsOn) {
         LinearLayout row = PUi.row(a);
         int[] which = {ALL, BUILDING, READY, BUILD, NO_PROFILE};
-        CharSequence[] words = {"All " + all, "Building " + building, "Ready " + ready, "Build needed " + toBuild, a.getString(R.string.not_supported_yet) + " " + noProfile};
+        CharSequence[] words = {"All " + all, builds, "Ready " + ready, "Build needed " + toBuild, a.getString(R.string.not_supported_yet) + " " + noProfile};
         for (int i = 0; i < which.length; i++) {
             boolean shows = which[i] == BUILDING ? building > 0 : chipsOn[which[i]];
             if (!shows) continue;
