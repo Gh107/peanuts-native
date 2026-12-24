@@ -62,6 +62,25 @@
 #define PN_AUDREN_BAD_RATE -2
 
 /**
+ * The most voices a renderer has.
+ */
+#define PN_AUDREN_SVC_VOICES 1024
+
+/**
+ * The channel resources, each with a volume for every destination buffer.
+ */
+#define PN_AUDREN_SVC_RESOURCES 1024
+
+/**
+ * The mixes of a renderer, the mix buffers they share, and the longest frame in samples.
+ */
+#define PN_AUDREN_SVC_MIXES 32
+
+#define PN_AUDREN_SVC_BUFFERS 24
+
+#define PN_AUDREN_SVC_FRAME 1024
+
+/**
  * The path goes above the mount's root (`ENOENT`).
  */
 #define PN_FS_NOT_FOUND -1
@@ -177,6 +196,126 @@ typedef struct PnAudrenMixer {
      */
     uint32_t pos;
 } PnAudrenMixer;
+
+/**
+ * What a RequestUpdate held, for the log.
+ */
+typedef struct PnAudrenSvcUpdate {
+    /**
+     * The bytes its header asks of the input and, when that fits, of the output. More than there are: nothing was done.
+     */
+    size_t input;
+    size_t output;
+    uint32_t pools;
+    uint32_t voices;
+    uint32_t resources;
+    uint32_t effects;
+    uint32_t mixes;
+    uint32_t sinks;
+    /**
+     * A voice to be reported for its sample format, which is not mixed, or -1. Of several, each update names one.
+     */
+    int32_t unmixed;
+    uint32_t format;
+} PnAudrenSvcUpdate;
+
+typedef struct PnAudrenSvcMix {
+    bool used;
+    int32_t id;
+    int32_t dest;
+    /**
+     * Its buffers: how many, and the first.
+     */
+    uint32_t buffers;
+    uint32_t first;
+    float volume;
+    float matrix[PN_AUDREN_SVC_BUFFERS][PN_AUDREN_SVC_BUFFERS];
+} PnAudrenSvcMix;
+
+/**
+ * A wave buffer of a voice.
+ */
+typedef struct PnAudrenSvcWave {
+    uint64_t address;
+    uint64_t size;
+    uint64_t context;
+    uint64_t context_size;
+    int32_t start;
+    int32_t end;
+    bool loops;
+} PnAudrenSvcWave;
+
+/**
+ * One voice: its parameters from the last update, and where the rendering is in its wave buffers.
+ */
+typedef struct PnAudrenSvcVoice {
+    struct PnAudrenSvcWave wave[4];
+    bool queued[4];
+    /**
+     * The wave buffer that plays, whether it has begun, and the position in it.
+     */
+    uint32_t at;
+    bool begun;
+    double pos;
+    /**
+     * The samples played, with their fraction and as the game is told.
+     */
+    double total;
+    uint64_t played;
+    uint32_t consumed;
+    bool used;
+    uint8_t play;
+    uint8_t format;
+    bool warned;
+    uint32_t rate;
+    uint32_t channels;
+    uint32_t resource[6];
+    int32_t mix;
+    float pitch;
+    float volume;
+    /**
+     * The ADPCM decoder: the next sample to decode, the last two decoded and the history, each with the older one first.
+     */
+    int16_t coef[16];
+    int64_t next;
+    int16_t decoded[2];
+    int16_t history[2];
+    /**
+     * b0 b1 b2 a1 a2, Q14 divided out; per filter and channel the history x1 x2 y1 y2.
+     */
+    bool biquad_on[2];
+    float biquad[2][5];
+    float biquad_history[2][6][4];
+} PnAudrenSvcVoice;
+
+/**
+ * A renderer's state. The C side allocates it zeroed, sets the first three fields and holds its lock across every call.
+ */
+typedef struct PnAudrenSvc {
+    /**
+     * Samples a second (above 0) and in a frame.
+     */
+    int32_t rate;
+    int32_t samples;
+    /**
+     * The voices in use of `voice`.
+     */
+    uint32_t voices;
+    uint32_t mixes;
+    /**
+     * The device sink's inputs, buffers of the final mix.
+     */
+    uint32_t sink_inputs;
+    int8_t sink_input[6];
+    struct PnAudrenSvcMix mix[PN_AUDREN_SVC_MIXES];
+    float resource[PN_AUDREN_SVC_RESOURCES][PN_AUDREN_SVC_BUFFERS];
+    /**
+     * Within a frame: the mix buffers, and a voice's decoded channels.
+     */
+    float buffer[PN_AUDREN_SVC_BUFFERS][PN_AUDREN_SVC_FRAME];
+    float channel[6][PN_AUDREN_SVC_FRAME];
+    struct PnAudrenSvcVoice voice[PN_AUDREN_SVC_VOICES];
+} PnAudrenSvc;
 
 /**
  * What a RomFS's file table holds besides its root directory: directories and files, and the bytes of their entries.
@@ -297,6 +436,30 @@ int32_t pn_hz_audren_mix(struct PnAudrenMixer *mixer,
                          const struct PnAudrenFrame *frame,
                          int16_t *out,
                          bool *loud);
+
+/**
+ * Answers a RequestUpdate and takes over what it says.
+ *
+ * # Safety
+ * `mixer` is a renderer's state that nothing else uses during the call. `input` and `output` are the game's buffers with
+ * their sizes, at least 0x40 bytes each; the ADPCM coefficients the voices name are readable.
+ */
+struct PnAudrenSvcUpdate pn_hz_audren_svc_update(struct PnAudrenSvc *mixer,
+                                                 const uint8_t *input,
+                                                 size_t input_size,
+                                                 uint8_t *output,
+                                                 size_t output_size);
+
+/**
+ * Renders one frame, `samples` at the renderer's rate, into `out` as interleaved stereo at 48000 Hz; returns its length, at
+ * most `PN_AUDREN_SVC_FRAME`.
+ *
+ * # Safety
+ * `mixer` as in [`pn_hz_audren_svc_update`]; `out` has room for `PN_AUDREN_SVC_FRAME` pairs. The samples and contexts of the
+ * wave buffers the game has queued are readable.
+ */
+int32_t pn_hz_audren_svc_render(struct PnAudrenSvc *mixer,
+                                int16_t *out);
 
 /**
  * Horizon's file system accessor turns each backslash in a path into a slash before it normalizes the path

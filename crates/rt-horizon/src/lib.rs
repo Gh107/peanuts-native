@@ -5,6 +5,7 @@
 //!
 //! - [`audren`]: the SDK audio renderer's work buffer size and command lists (`hle_audren.c`).
 //! - [`audren_mix`]: its output, from the mix buffers to 48 kHz stereo (`hle_audren.c`).
+//! - [`audren_svc`]: the audio renderer for an SDK with none of its own, its updates and mix (`hle_audren_svc.c`).
 //! - [`fs_paths`]: how a guest path is read, the size of a RomFS's file table, and a folder deleted with all
 //!   in it (`hle_fs.c`).
 //! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`hle_hid.c`).
@@ -13,5 +14,6 @@
 
 pub mod audren;
 pub mod audren_mix;
+pub mod audren_svc;
 pub mod fs_paths;
 pub mod pads;

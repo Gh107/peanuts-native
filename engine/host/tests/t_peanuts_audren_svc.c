@@ -1,7 +1,6 @@
 // the audio renderer service of an SDK with no renderer of its own (hle_audren_svc.c, with hle_sf.c), without a guest:
-//   - the mixer: a PCM16 voice through two submixes (mix 2 -> mix 1 -> the final mix 0) to the device sink: the submixes are added deepest first, so the voice
-//     reaches the output through both volume matrices; a voice whose channel count is absurd (0x80000000) plays silence and does not divide by zero;
-//   - a renderer opened on a plain session lives on the host session it moves to the client (sf_session_slot), answers there, and closes with it (its thread joined).
+//   - a renderer opened on a plain session lives on the host session it moves to the client (sf_session_slot), answers there, and closes with it (its thread joined);
+//   - an update there reaches the mixer, and one with too short an output is refused (the mixer's own tests: crates/rt-horizon/src/audren_svc.rs).
 // make GAME=<id> peanuts-audren-svc (x86 Linux, built as if for Android arm64 like the other peanuts tests)
 #include "../hle.h"
 #undef HLE_FORCE
@@ -10,7 +9,6 @@
 #define HLE_FORCE_BIG HLE_FORCE
 #include "../hle_sf.c"
 #include "../hle_audren_svc.c"
-#include <math.h>
 
 static int checks, fails;
 #define CHECK(c, msg) do { checks++; if (!(c)) { fails++; fprintf(stderr, "FAIL: %s (line %d)\n", msg, __LINE__); } } while (0)
@@ -30,39 +28,7 @@ void dm_pcmout_wait(void *k, int ms) { (void)k; (void)ms; }
 void *guest_sym(const char *name) { (void)name; return NULL; }   // no ExecuteAudioRendererRendering: the service serves
 uint64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 
-static void mix_set(rmix *m, int32_t id, int32_t dest, uint32_t nbuf, uint32_t off, float vol) {
-    memset(m, 0, sizeof *m); m->use = 1; m->id = id; m->dest = dest; m->nbuf = nbuf; m->off = off; m->vol = vol;
-}
-
 int main(void) {
-    // ---- the mixer, on a renderer set up by hand ----
-    ren_t *r = ren_new(0, 9, 1);
-    CHECK(r != NULL, "a renderer slot");
-    r->rate = 48000; r->samples = 240; r->nv = 2;
-    r->v = calloc(2, sizeof *r->v); r->res = calloc(RES_MAX, sizeof *r->res);
-    static int16_t wave[480]; for (int i = 0; i < 480; i++) wave[i] = 16384;   // 0.5, mono
-    vstate *s = &r->v[0];
-    s->use = 1; s->play = 0; s->fmt = 2; s->rate = 48000; s->nch = 1; s->pitch = 1; s->vol = 1; s->dest = 2; s->resid[0] = 5;
-    s->wb[0] = (rwb){(uint64_t)(uintptr_t)wave, sizeof wave, 0, 0, 0, 480, 0, 0}; s->valid[0] = 1;
-    r->res[5][0] = 1.0f;                                     // the voice into mix 2's buffer 0
-    r->nmix = 3;
-    mix_set(&r->mix[0], 0, -1, 2, 0, 1.0f);                  // the final mix: buffers 0, 1
-    mix_set(&r->mix[1], 1, 0, 1, 2, 1.0f);                   // mix 1 -> final: buffer 2 into 0 and 1, halves
-    r->mix[1].m[0][0] = 0.5f; r->mix[1].m[0][1] = 0.5f;
-    mix_set(&r->mix[2], 2, 1, 1, 3, 0.5f);                   // mix 2 -> mix 1: buffer 3 into 2 at volume 0.5
-    r->mix[2].m[0][0] = 1.0f;
-    r->sink_n = 2; r->sink_in[0] = 0; r->sink_in[1] = 1;
-    int16_t out[FRAME_MAX * 2];
-    int n = render_frame(r, out);
-    CHECK(n == 240, "a frame of 240 samples at 48000 Hz");
-    // 0.5 (the wave) x 0.5 (mix 2's volume) x 0.5 (mix 1's matrix) = 0.125 -> 4096 on each side
-    CHECK(abs(out[0] - 4096) <= 1 && abs(out[1] - 4096) <= 1 && abs(out[2 * 200] - 4096) <= 1, "the voice reaches the sink through both submixes, the deepest first");
-    // an absurd channel count from the game: silence, no division by zero (wb_len)
-    s->nch = 0x80000000u;
-    n = render_frame(r, out);
-    CHECK(n == 240, "a voice with channel count 0x80000000 renders a frame");
-    free(r->v); free(r->res); r->v = NULL; r->res = NULL; r->used = 0;
-
     // ---- a renderer opened on a plain session: it lives on the session it moves to the client ----
     uint32_t mgr = 0;
     CHECK(h_sf_Connect(&mgr, "audren:u") == RES_OK && mgr, "audren:u is served by the host");
@@ -79,6 +45,12 @@ int main(void) {
     CHECK(dm_audren_serve(&g) == RES_OK && g.nout == 4, "GetSampleRate on the renderer's session");
     memcpy(&rate, g.out, 4);
     CHECK(rate == 48000, "the renderer found by its session answers its own rate");
+    static uint32_t in[16 + 8] = {0x31564552, 0, 0x20}; static uint8_t out[0x200];   // one memory pool, asked to attach
+    in[16 + 4] = 4;
+    g.cmd = 4; g.na = g.nb = 1; g.a[0] = (sf_buf){(uintptr_t)in, sizeof in}; g.b[0] = (sf_buf){(uintptr_t)out, sizeof out};
+    CHECK(dm_audren_serve(&g) == RES_OK && out[0x40] == 5, "RequestUpdate attaches the memory pool");
+    g.b[0].size = 0x100;
+    CHECK(dm_audren_serve(&g) == RES_FAIL, "RequestUpdate with too short an output fails");
     sf_req c; memset(&c, 0, sizeof c); c.name = "audren:r"; c.slot = rslot; c.cmd = SF_CLOSE;
     CHECK(dm_audren_serve(&c) == RES_OK, "the session's close");
     CHECK(ren_find(rslot, 0) == NULL, "the renderer closed with its session");

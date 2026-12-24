@@ -1,0 +1,12 @@
+kind	name	function	commit	fate	where	test	why
+function	adpcm_at			moved	crates/rt-horizon/src/audren_svc.rs::adpcm	crates/rt-horizon/src/audren_svc.rs::adpcm_starts_from_the_carried_history_and_loops_from_the_context	
+function	adpcm_step			moved	crates/rt-horizon/src/audren_svc.rs::decode	crates/rt-horizon/src/audren_svc.rs::an_adpcm_sum_past_32_bits_wraps	
+function	mix_by_id			moved	crates/rt-horizon/src/audren_svc.rs::find	crates/rt-horizon/src/audren_svc.rs::a_voice_reaches_the_sink_through_both_submixes_the_deepest_first	
+function	mix_depth			moved	crates/rt-horizon/src/audren_svc.rs::depth	crates/rt-horizon/src/audren_svc.rs::mixes_in_a_circle_and_a_mix_into_itself_end	
+function	pcm16_at			moved	crates/rt-horizon/src/audren_svc.rs::pcm16	crates/rt-horizon/src/audren_svc.rs::a_short_buffer_ends_in_silence_and_a_looping_one_does_not	
+function	render_frame			moved	crates/rt-horizon/src/audren_svc.rs::pn_hz_audren_svc_render	crates/rt-horizon/src/audren_svc.rs::a_voice_reaches_the_sink_through_both_submixes_the_deepest_first	
+function	voice_biquads			moved	crates/rt-horizon/src/audren_svc.rs::filter	crates/rt-horizon/src/audren_svc.rs::a_filter_that_leaves_the_numbers_starts_again	
+function	voice_render			moved	crates/rt-horizon/src/audren_svc.rs::render	crates/rt-horizon/src/audren_svc.rs::a_short_buffer_ends_in_silence_and_a_looping_one_does_not	
+function	voice_update			moved	crates/rt-horizon/src/audren_svc.rs::update	crates/rt-horizon/src/audren_svc.rs::a_stopped_voice_gives_back_all_its_buffers	
+function	wb_begin			moved	crates/rt-horizon/src/audren_svc.rs::begin	crates/rt-horizon/src/audren_svc.rs::adpcm_starts_from_the_carried_history_and_loops_from_the_context	
+function	wb_len			moved	crates/rt-horizon/src/audren_svc.rs::length	crates/rt-horizon/src/audren_svc.rs::an_absurd_channel_count_is_silence_and_no_division_by_zero	
