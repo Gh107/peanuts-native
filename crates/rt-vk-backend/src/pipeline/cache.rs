@@ -723,7 +723,7 @@ pub(super) fn path() -> &'static str {
 
 /// Runs `work`, which asks for no save, while no save does.
 pub(super) fn alone(work: impl FnOnce()) {
-    let _saves = CACHE.get().map(|c| lock(&c.saves));
+    let _saves = CACHE.get().map(Cache::alone);
     work();
 }
 
