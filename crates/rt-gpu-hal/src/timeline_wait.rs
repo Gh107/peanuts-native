@@ -110,8 +110,8 @@ type Create = unsafe extern "C" fn(*mut c_void, *const CreateInfo, *const c_void
 type Destroy = unsafe extern "C" fn(*mut c_void, u64, *const c_void);
 
 /// What the driver itself answers to a semaphore wait that runs into its timeout, for the conformance report: a wait of
-/// 10 ms for a semaphore that nobody signals. 2 (`VK_TIMEOUT`) is right, -4 is the driver [`wait`] is for. 1
-/// (`VK_NOT_READY`) where it could not be asked.
+/// 10 ms for a semaphore that nobody signals. 2 (`VK_TIMEOUT`) is right, -4 is a driver that calls it a lost
+/// device. 1 (`VK_NOT_READY`) where it could not be asked.
 ///
 /// # Safety
 /// `device` is the device of the installed functions; `create` and `destroy` (`vkCreateSemaphore`, `vkDestroySemaphore`)
