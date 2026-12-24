@@ -501,6 +501,50 @@ static void state(void) {
     }
     for (int i = 0; i < TEXTURES; i++) { smap_ent *e = textures[i].serial ? map_get(textures[i].serial) : NULL; put(e ? e->im->serial : 0); }
 }
+#ifdef NEW
+// A GPU-written image whose texture object the game's memory no longer holds, unused for longer than the sweep of the dead images waits: it stays while a texture ID of a pool that is alive
+// names a copy of the object, unless a newer image over the same storage was used
+static int orphans(void) {
+    enum { KEPT, NEVER_REGISTERED, CLEARED, POOL_GONE, NEWER_IMAGE, CASES };
+    static const char *names[CASES] = {"registered in a live pool", "never registered", "its texture ID cleared", "its pool finalized", "registered, with a newer image over its storage"};
+    int wrong = 0;
+    seed = 1, atomic_store(&live.img_dead, 1), atomic_store(&live.img_psi_enabled, 1);
+    setup();
+    for (int c = 0; c < CASES; c++) {
+        tex_t *x = &textures[c];
+        *x = (tex_t){.magic = MAGIC('T', 'E', 'X', 0), .serial = ++serials, .pool = &pools[0], .mem = space + c * 65536};
+        x->d = (nvn_texdesc){.target = 1, .format = 0x25, .width = 100, .height = 64, .depth = 1, .levels = 1}, x->L.size = 40000;
+        gpb_tex_init(x);
+        vka_img *im = made_for(x);
+        uint64_t serial = x->serial;
+        im->gpu_owned = 1;
+        if (c != NEVER_REGISTERED) treg(10 + c, x, NULL, 0);
+        if (c == CLEARED) treg(10 + c, NULL, NULL, 0);
+        memset(x, 0, sizeof *x);   // the game reuses the object's memory, without a Finalize
+        if (c == NEWER_IMAGE) {
+            frame++;
+            tex_t *y = &textures[CASES];
+            *y = (tex_t){.magic = MAGIC('T', 'E', 'X', 0), .serial = ++serials, .pool = &pools[0], .mem = space + c * 65536};
+            y->d = (nvn_texdesc){.target = 1, .format = 0x25, .width = 200, .height = 64, .depth = 1, .levels = 1}, y->L.size = 40000;
+            gpb_tex_init(y);
+            made_for(y);
+        }
+        finished(last++);
+        for (int k = 0; k < 4; k++) {   // (no drop of the finalized pool: only the registration tells)
+            frame += PN_TEX_TL_GPU_FRAMES;
+            if (c == POOL_GONE) pool_gen[0]++;
+            pthread_mutex_lock(&g_tmu); prune(false); pthread_mutex_unlock(&g_tmu);
+            if (c == POOL_GONE) pool_gen[0]--;
+        }
+        int alive = 0;
+        for (int i = 0; i < g_nlive; i++) alive |= g_live[i]->serial == serial;
+        printf("%s: %s\n", names[c], alive ? "kept" : "evicted");
+        wrong += alive != (c == KEPT);
+        if (c == KEPT) treg(10 + c, NULL, NULL, 0);
+    }
+    return wrong != 0;
+}
+#endif
 int main(int argc, char **argv) {
     slots_only = argc > 1;
     space = mmap((void *)0x200000000000, SPACE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -510,6 +554,9 @@ int main(int argc, char **argv) {
     atomic_store(&live.mem_lifetime, -1), atomic_store(&live.img_upgrade, 1);
     float marks[] = {10, 3, 25};
     memcpy(&live.img_psi_hold_bits, &marks[0], 4), memcpy(&live.img_psi_ease_bits, &marks[1], 4), memcpy(&live.img_psi_shrink_bits, &marks[2], 4);
+#ifdef NEW
+    if (argc > 1 && !strcmp(argv[1], "orphans")) return orphans();
+#endif
     for (int round = 0; round < 24; round++) {
         seed = 0x9e3779b97f4a7c15 * (uint64_t)(round + 1);
         linger_rule = round % 4 != 3, fresh_rule = round % 3 - 1;

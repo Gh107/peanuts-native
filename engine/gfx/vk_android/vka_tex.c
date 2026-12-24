@@ -2072,7 +2072,7 @@ static int pool_read(int id, uint64_t frame, uint64_t fence) {
     if (im->last_fence < fence) im->last_fence = fence;
     return 1;
 }
-// DM_VK_EAGER_TEX=1: an image a registered texture has is in use (a finalized pool's registration has none)
+// An image a registered texture has is in use (a finalized pool's registration has none): the sweep of the dead images, and the limit with DM_VK_EAGER_TEX=1
 static int limit_mark_registered(uint64_t frame) {
     int n = 0;
     for (int i = 0; i < g_ntreg; i++) {   // PEANUTS(upstream-candidate)

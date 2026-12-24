@@ -56,7 +56,8 @@ pub struct PnVkbLimitHost {
     pub file_backed: Option<unsafe extern "C" fn() -> u64>,
     /// A movie is playing.
     pub movie: unsafe extern "C" fn() -> c_int,
-    /// `DM_VK_EAGER_TEX=1`: marks the images registered in the texture pool with this frame (`pool_frame`); how many.
+    /// Marks the images registered in a texture pool that is alive with this frame (`pool_frame`); how many it marked. For
+    /// the dead images, and with `DM_VK_EAGER_TEX=1` for the limit.
     pub mark_registered: unsafe extern "C" fn(frame: u64) -> c_int,
     /// The default of a rule that newer games have.
     pub gate: unsafe extern "C" fn(gate: PnEpochGateId) -> c_int,
@@ -299,14 +300,16 @@ impl Tex {
     /// gone. A GPU-written image is no candidate of the prune, and a texture finds one again only by its storage and shape. Unity
     /// draws its targets at a new size over the same memory (1530x861, 1361x766, ...), so every size made an image, and the old ones
     /// stayed until the GPU ran out of memory (issue #1499). `DM_VK_IMG_DEAD=0`: only counted.
-    unsafe fn sweep_dead(&self, c: *mut PnTexCache, frame: u64, urgent: bool) {
+    ///
+    /// Returns how many images `mark_registered` marked, if it had to be asked.
+    unsafe fn sweep_dead(&self, c: *mut PnTexCache, frame: u64, urgent: bool) -> Option<c_int> {
         let host = &self.host.limit;
         // SAFETY: the cache, here to the end.
         let b = unsafe { &raw mut (*c).budget };
         // SAFETY: as above.
         unsafe {
             if !urgent && frame < (*b).sweep_at {
-                return;
+                return None;
             }
             (*b).sweep_at = frame + SWEEP_FRAMES;
         }
@@ -332,6 +335,8 @@ impl Tex {
         let done = unsafe { (self.host.lifetime.done)() };
         let mut dead = Vec::new();
         let mut found = [(0u32, 0u64); 2];
+        let mut marked = None;
+        let mut pooled = (0u32, 0u64);
         // SAFETY: the live images.
         for &at in unsafe { (*c).live() } {
             // SAFETY: as above.
@@ -354,16 +359,39 @@ impl Tex {
                 let newer = self.newer_over(c, at);
                 (newer, !newer && self.texture_gone(c, im.serial))
             };
-            let kind = dead_kind(frame, im.last_frame, true, busy, waits, newer, gone);
-            if kind != 0 {
-                let (n, bytes) = &mut found[kind as usize - 1];
-                *n += 1;
-                *bytes += im.bytes;
-                dead.push(at);
+            let (last, size) = (im.last_frame, im.bytes);
+            // the walk over the pools' textures is made once, at the first image whose object is gone
+            let registered = gone && {
+                // SAFETY: a callback that only writes the images' `pool_frame`; `im` is not used after it.
+                unsafe {
+                    marked.get_or_insert_with(|| (host.mark_registered)(frame));
+                    (*at).pool_frame == frame
+                }
+            };
+            let kind = dead_kind(frame, last, true, busy, waits, newer, gone, registered);
+            let (n, bytes) = match kind {
+                0 if registered => &mut pooled,
+                0 => continue,
+                _ => {
+                    dead.push(at);
+                    &mut found[kind as usize - 1]
+                }
+            };
+            *n += 1;
+            *bytes += size;
+        }
+        if pooled.0 != 0 {
+            static KEPT: AtomicU32 = AtomicU32::new(0);
+            if some(&KEPT, 16) {
+                self.log(format!(
+                    "GPU-written images whose texture object is gone, kept because a texture pool still has them: {} ({:.1} MiB)",
+                    pooled.0,
+                    pooled.1 as f64 / 1_048_576.0
+                ));
             }
         }
         if dead.is_empty() {
-            return;
+            return marked;
         }
         // SAFETY: images found just now that nobody uses; evicting one leaves the others.
         let after = unsafe {
@@ -396,6 +424,7 @@ impl Tex {
                 i32::from(on)
             ));
         }
+        marked
     }
 
     /// Whether another image over the storage of `im` was used after it.
@@ -446,7 +475,7 @@ impl Tex {
             return;
         }
         // SAFETY: the cache, here to the end. Dead targets go whatever the cache's size.
-        unsafe { self.sweep_dead(c, frame, urgent) };
+        let marked = unsafe { self.sweep_dead(c, frame, urgent) };
         let cfg = self.limit_cfg();
         // SAFETY: as above.
         unsafe { self.measure(c, &cfg, frame, urgent) };
@@ -506,7 +535,7 @@ impl Tex {
         });
         // SAFETY: a callback that only writes the images' `pool_frame`.
         let registered = if eager {
-            unsafe { (host.mark_registered)(frame) }
+            marked.unwrap_or_else(|| unsafe { (host.mark_registered)(frame) })
         } else {
             0
         };

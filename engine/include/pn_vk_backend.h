@@ -3565,7 +3565,8 @@ typedef struct PnVkbLimitHost {
      */
     int (*movie)(void);
     /**
-     * `DM_VK_EAGER_TEX=1`: marks the images registered in the texture pool with this frame (`pool_frame`); how many.
+     * Marks the images registered in a texture pool that is alive with this frame (`pool_frame`); how many it marked. For
+     * the dead images, and with `DM_VK_EAGER_TEX=1` for the limit.
      */
     int (*mark_registered)(uint64_t frame);
     /**

@@ -47,6 +47,9 @@ class CState(unittest.TestCase):
     def test_no_pool_slot_names_a_view_that_is_gone(self):
         self.makes_the_old_sums('c_lifetime', '--slots')
 
+    def test_images_without_their_texture_object(self):
+        self.makes_the_old_sums('c_lifetime', '--orphans')
+
     def test_clears_and_copies(self):
         self.makes_the_old_sums('c_replay')
 
