@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_ahb_create			moved	crates/rt-vk-backend/src/memory/alias.rs::Device.imported	tests/test_vk_backend_c_state.py::test_guest_memory	
+function	vka_ahb_fd			moved	crates/rt-vk-backend/src/memory/alias.rs::HardwareBuffer.file	tests/test_vk_backend_c_state.py::test_guest_memory	
+function	vka_fd_create			moved	crates/rt-vk-backend/src/memory/alias.rs::Device.exported	tests/test_vk_backend_c_state.py::test_guest_memory	
+function	vka_fd_destroy			moved	crates/rt-vk-backend/src/memory/alias.rs::Device.end	tests/test_vk_backend_c_state.py::test_guest_memory	

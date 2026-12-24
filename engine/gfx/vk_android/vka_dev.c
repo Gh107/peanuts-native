@@ -301,7 +301,7 @@ static int init_once(void) {
     if (V.display_timing) dext[ndext++] = VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME;
     // a game that imports EGL may share GL textures with NVN (nvn_texture.c GL interop, vka_gl.c): their AHardwareBuffers are imported as images. Other games leave it off
     V.gl_ahb = dm_game_imports("eglGetDisplay") && has_ext(de, nde, VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME) && has_ext(de, nde, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
-    // DM_VK_AHB_ALIAS (vka_fd_alias.h vka_ahb_create): guest memory pools over AHardwareBuffers on a driver without placed maps or an exportable fd; the same two
+    // DM_VK_AHB_ALIAS (rt-vk-backend memory/alias.rs): guest memory pools over AHardwareBuffers on a driver without placed maps or an exportable fd; the same two
     // extensions, then a probe once the device is made (below). -1: the HAL's default for this driver
     int want_ahb = 0;
     {   VkPhysicalDeviceDriverProperties dp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};

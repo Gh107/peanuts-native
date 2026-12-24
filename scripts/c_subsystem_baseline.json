@@ -150,7 +150,7 @@
       "ceiling": 1564,
       "exception": "DM_VK_MSAA_DOWN: a resolve of a 2x texture made with one sample is a copy of the same region"
     },
-    "engine/gfx/vk_android/vka_fd_alias.h": 149,
+    "engine/gfx/vk_android/vka_fd_alias.h": 46,
     "engine/gfx/vk_android/vka_fg_backend.h": 27,
     "engine/gfx/vk_android/vka_fg_zerofg.c": {
       "ceiling": 103,
@@ -189,7 +189,7 @@
     "engine/gfx/vk_android/vka_hal.h": 238,
     "engine/gfx/vk_android/vka_imgmem.c": 302,
     "engine/gfx/vk_android/vka_mclear_spv.h": 44,
-    "engine/gfx/vk_android/vka_mem.c": 2606,
+    "engine/gfx/vk_android/vka_mem.c": 2523,
     "engine/gfx/vk_android/vka_memu.c": 220,
     "engine/gfx/vk_android/vka_memu.h": 34,
     "engine/gfx/vk_android/vka_memu_abi.h": 57,

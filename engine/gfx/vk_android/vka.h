@@ -114,7 +114,7 @@ typedef struct {
     VkQueue pq; uint32_t pqf, pqi; int pq_refused;  // a queue for presents alone, the present thread's: no lock (its family and index: rt-gpu-hal present_queue.rs; NULL without one)
     VkPhysicalDeviceProperties props; VkPhysicalDeviceMemoryProperties memp;
     int placed, placed_range, unmap_reserve, fd_alias, bda, uab, display_timing, has_android_surface;
-    int fd_ahb;   // the exported alias's memory comes from AHardwareBuffers (DM_VK_AHB_ALIAS, vka_fd_alias.h vka_ahb_create)
+    int fd_ahb;   // the exported alias's memory comes from AHardwareBuffers (DM_VK_AHB_ALIAS, rt-vk-backend memory/alias.rs)
     int mem_budget;                                 // VK_EXT_memory_budget: the texture cache's limit reads the image heap's budget and usage (vka_tex.c, crates/rt-texture texlimit.rs)
     int astc_4x4, astc_block_texel;                 // ASTC 4x4 LDR support and Path B block-texel storage image view support (vka_dev.c, vka_tex.c)
     void *perf_hint;                                // vkQueueSetPerfHintQCOM (VK_QCOM_queue_perf_hint), NULL without it: vka_gpu_floor

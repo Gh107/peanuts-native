@@ -115,6 +115,10 @@ typedef struct { int sType; VkBuffer buffer; } VkBufferDeviceAddressInfo;
 enum { VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
 static struct { int bda, fd_alias; uint64_t max_alloc; int dev; } V;
 static struct { VkDeviceAddress (*vkGetBufferDeviceAddress)(int, const VkBufferDeviceAddressInfo *); } vk;
+typedef struct { int none; } PnVkbSegDevice;   // (crates/rt-vk-backend memory/segment.rs)
+static PnVkbSegDevice seg_dev(void) { return (PnVkbSegDevice){0}; }
+#define pn_vkb_seg_address(dev, buffer) ((void)(dev), (void)(buffer), 0)
+#define U64(handle) ((uint64_t)(handle))
 static int vka_ok(void) { return 1; }
 static int vka_init(void) { return 1; }
 static int vka_shadow_on(void) { return 0; }

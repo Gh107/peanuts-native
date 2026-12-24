@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Guest memory's Vulkan objects. What to make and what is kept of it `rt-memory` decides; here it is made, recorded and given
-//! back. So far the windows over virtual pools ([`windows`]); the placed segments are still in `vka_mem.c`.
+//! back: a placed segment's buffer, memory and maps ([`segment`], [`alias`]) and the windows over virtual pools ([`windows`]). When
+//! a segment comes and goes, and what its pages hold meanwhile, is still in `vka_mem.c`.
 
+#[cfg(unix)]
+mod alias;
+mod segment;
 mod vk;
 mod windows;
 
+#[cfg(unix)]
+pub use alias::*;
+pub use segment::*;
 pub use windows::*;
 
 use crate::texture::{PnVkbTexHost, replay};

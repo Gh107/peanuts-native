@@ -19,3 +19,6 @@ rt-pso = { path = "../rt-pso" }
 rt-rendergraph = { path = "../rt-rendergraph" }
 rt-scheduler = { path = "../rt-scheduler" }
 rt-texture = { path = "../rt-texture" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

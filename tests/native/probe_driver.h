@@ -10,6 +10,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 typedef struct {
+    PFN_vkGetDeviceProcAddr vkGetDeviceProcAddr;
     PFN_vkCreateBuffer vkCreateBuffer;
     PFN_vkDestroyBuffer vkDestroyBuffer;
     PFN_vkGetBufferMemoryRequirements vkGetBufferMemoryRequirements;
@@ -20,6 +21,7 @@ typedef struct {
     PFN_vkUnmapMemory vkUnmapMemory;
     PFN_vkMapMemory2KHR vkMapMemory2KHR;
     PFN_vkUnmapMemory2KHR vkUnmapMemory2KHR;
+    PFN_vkGetBufferDeviceAddress vkGetBufferDeviceAddress;
     PFN_vkGetMemoryFdKHR vkGetMemoryFdKHR;
     PFN_vkGetPhysicalDeviceExternalBufferProperties vkGetPhysicalDeviceExternalBufferProperties;
 } vka_fns;

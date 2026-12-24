@@ -543,37 +543,11 @@ extern uint32_t g_diag;
  */
 #define PN_VKB_FS_RETYPE 4
 
-#define MEMORY_DEVICE_LOCAL 1
-
 /**
- * Transfers both ways, texel, uniform, storage, index, vertex and indirect buffers.
+ * The uses of guest memory's buffers, but for device addresses: transfers both ways, texel, uniform, storage, index, vertex and
+ * indirect buffers.
  */
-#define BUFFER_ANY_USE 511
-
-/**
- * `VK_BUFFER_CREATE_SPARSE_BINDING_BIT`, `_SPARSE_RESIDENCY_BIT`.
- */
-#define BUFFER_SPARSE (1 | 2)
-
-#define STAGE_TRANSFER 4096
-
-/**
- * `VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT`, `_COMPUTE_SHADER_BIT`.
- */
-#define STAGE_SHADERS (32768 | 2048)
-
-#define STAGE_ALL 65536
-
-#define ACCESS_SHADER_WRITE 64
-
-#define ACCESS_TRANSFER_READ 2048
-
-#define ACCESS_TRANSFER_WRITE 4096
-
-/**
- * Every read and every write.
- */
-#define ACCESS_MEMORY 98304
+#define PN_VKB_GUEST_USAGE 511
 
 /**
  * [`enter`]: compile without a record (the guard is off or every slot is taken).
@@ -702,6 +676,28 @@ extern uint32_t g_diag;
  * Maximum number of distinct timeline semaphores tracked for monotonicity.
  */
 #define PN_VKB_TLSIG_SEMS 4
+
+/**
+ * What became of a new segment's memory.
+ *
+ */
+typedef enum PnVkbSegMade {
+    PnVkbSegMade_Made = 0,
+    PnVkbSegMade_NoBuffer = 1,
+    /**
+     * The buffer cannot lie in the guest's memory type.
+     */
+    PnVkbSegMade_WrongType = 2,
+    /**
+     * The driver wants more bytes than the range has, and could only map all of them.
+     */
+    PnVkbSegMade_TooLarge = 3,
+    PnVkbSegMade_NoMemory = 4,
+    /**
+     * There was memory, but the buffer could not be bound to it.
+     */
+    PnVkbSegMade_NotBound = 5,
+} PnVkbSegMade;
 
 /**
  * The effects a commit hands over, until [`pn_vkb_effects_ship`].
@@ -2143,6 +2139,106 @@ typedef struct PnVkbIndex {
      */
     uint64_t bytes;
 } PnVkbIndex;
+
+/**
+ * `AHardwareBuffer_allocate`, `_release` and `_sendHandleToUnixSocket`.
+ */
+typedef struct PnVkbHardwareBufferFns {
+    int (*allocate)(const void*, void**);
+    void (*release)(void*);
+    int (*send_handle)(const void*, int);
+} PnVkbHardwareBufferFns;
+
+/**
+ * The Vulkan functions, as in the caller's table; the last five may be missing where nothing asks for them.
+ */
+typedef struct PnVkbSegFns {
+    PnVkbFn proc_address;
+    PnVkbFn create_buffer;
+    PnVkbFn destroy_buffer;
+    PnVkbFn buffer_requirements;
+    PnVkbFn allocate_memory;
+    PnVkbFn free_memory;
+    PnVkbFn bind_buffer_memory;
+    PnVkbFn map_memory;
+    PnVkbFn unmap_memory;
+    /**
+     * `vkMapMemory2`, `vkUnmapMemory2`: placed maps.
+     */
+    PnVkbFn map_placed;
+    PnVkbFn unmap_placed;
+    PnVkbFn buffer_address;
+    /**
+     * `vkGetMemoryFdKHR`, `vkGetPhysicalDeviceExternalBufferProperties`: exported memory.
+     */
+    PnVkbFn memory_fd;
+    PnVkbFn external_buffer;
+} PnVkbSegFns;
+
+/**
+ * A device as guest memory needs it: the replay's, or one that is only being looked at.
+ */
+typedef struct PnVkbSegDevice {
+    void *device;
+    void *physical;
+    /**
+     * `VkPhysicalDeviceMemoryProperties`
+     */
+    const void *memory;
+    /**
+     * The memory type of guest memory, `UINT32_MAX` = none.
+     */
+    uint32_t guest_type;
+    /**
+     * Buffers have device addresses.
+     */
+    bool addresses;
+    /**
+     * A placed map may cover a part of the memory (`memoryMapRangePlaced`), and leave its range reserved when it goes.
+     */
+    bool placed_range;
+    bool unmap_reserve;
+    /**
+     * Exported memory comes from AHardwareBuffers ([`super::alias`]), made by these; null where there are none.
+     */
+    bool hardware_buffers;
+    struct PnVkbHardwareBufferFns hardware_buffer;
+    struct PnVkbSegFns fns;
+} PnVkbSegDevice;
+
+/**
+ * Memory with a file.
+ */
+typedef struct PnVkbAlias {
+    uint64_t buffer;
+    uint64_t memory;
+    /**
+     * All of it mapped where the driver likes, or by the host (`own`: that many bytes), for an AHardwareBuffer's.
+     */
+    void *mapped;
+    size_t own;
+    /**
+     * -1 = none.
+     */
+    int fd;
+} PnVkbAlias;
+
+/**
+ * Hands a `VkSubmitInfo` and its fence to the queue, under the queue's lock.
+ */
+typedef int32_t (*PnVkbSubmit)(const void *info, uint64_t fence);
+
+/**
+ * A buffer over the whole of its memory; and for a line about one that was not made, the `VkResult`, what the driver wants for the
+ * buffer and the memory types it may lie in.
+ */
+typedef struct PnVkbSeg {
+    uint64_t buffer;
+    uint64_t memory;
+    int32_t result;
+    uint64_t wanted;
+    uint32_t types;
+} PnVkbSeg;
 
 /**
  * The part of a placed segment an address lies in.
@@ -4421,6 +4517,130 @@ uint32_t pn_vkb_index_bind(struct PnVkbIndex *i,
 void pn_vkb_key(PnVkbKey *k,
                 struct PnVkbVertex *v,
                 const struct PnVkbFacts *f);
+
+/**
+ * Makes memory with a file; the `VkResult` when it cannot be, with nothing left behind.
+ *
+ * # Safety
+ * `dev` is a device as its type says, and `out` writable.
+ */
+int32_t pn_vkb_alias_new(const struct PnVkbSegDevice *dev, uint64_t len, struct PnVkbAlias *out);
+
+/**
+ * The file is mapped over the guest's pages, and the bytes that were there are copied: the file and the host's own map go, the
+ * buffer, the memory and the driver's map stay.
+ *
+ * # Safety
+ * `alias` is one of [`pn_vkb_alias_new`]'s.
+ */
+void pn_vkb_alias_placed(struct PnVkbAlias *alias);
+
+/**
+ * Takes all of it away.
+ *
+ * # Safety
+ * As [`pn_vkb_alias_new`]; nothing uses it any more.
+ */
+void pn_vkb_alias_end(const struct PnVkbSegDevice *dev, struct PnVkbAlias *alias);
+
+/**
+ * Whether exported memory can be mapped over the guest's pages on this device. `why`: the answer in words, up to `cap` bytes.
+ *
+ * # Safety
+ * As [`pn_vkb_alias_new`]; `why` has room for `cap` bytes.
+ */
+bool pn_vkb_alias_works(const struct PnVkbSegDevice *dev,
+                        char *why,
+                        size_t cap);
+
+/**
+ * Whether the GPU and the CPU see each other's writes in exported memory: 1 = both do, 0 = not, -1 = could not be asked. Asked
+ * once and logged. [`pn_vkb_alias_works`] tells only that the CPU sees the same bytes through both maps: Kirby and the Forgotten
+ * Land on the Adreno 740's system driver never builds its title background (954 pipelines and 11 compute on Turnip at the title,
+ * 140 and 0 there), as if a value the GPU writes and the game polls for never arrives (2026-11-13; open).
+ *
+ * # Safety
+ * As [`pn_vkb_alias_new`]; `submit` reaches a queue of `family` with transfers.
+ */
+int pn_vkb_alias_gpu_works(const struct PnVkbSegDevice *dev,
+                           uint32_t family,
+                           PnVkbSubmit submit);
+
+/**
+ * Makes a buffer of `len` bytes over its own memory of the guest's type. `fits`: the memory will be mapped over exactly those
+ * bytes. `out` holds what was made, or why it was not.
+ *
+ * # Safety
+ * `dev` is a device as its type says, and `out` writable.
+ */
+enum PnVkbSegMade pn_vkb_seg_new(const struct PnVkbSegDevice *dev,
+                                 uint64_t len,
+                                 bool fits,
+                                 struct PnVkbSeg *out);
+
+/**
+ * Destroys a segment's buffer and frees its memory; 0 = there is none.
+ *
+ * # Safety
+ * As [`pn_vkb_seg_new`]; the GPU is done with both, and no placed map is left.
+ */
+void pn_vkb_seg_free(const struct PnVkbSegDevice *dev, uint64_t buffer, uint64_t memory);
+
+/**
+ * The memory mapped where the driver likes, null when it cannot be.
+ *
+ * # Safety
+ * As [`pn_vkb_seg_new`]; the memory is not mapped.
+ */
+void *pn_vkb_seg_map(const struct PnVkbSegDevice *dev, uint64_t memory);
+
+/**
+ * Ends [`pn_vkb_seg_map`].
+ *
+ * # Safety
+ * As [`pn_vkb_seg_new`]; the memory is mapped by that function.
+ */
+void pn_vkb_seg_unmap(const struct PnVkbSegDevice *dev, uint64_t memory);
+
+/**
+ * Maps the memory over `[at, at + len)`, in up to `tries` tries. false: it is not mapped, and what the range had may be gone;
+ * `*result` is the last `VkResult`, 0 where the map landed somewhere else.
+ *
+ * # Safety
+ * As [`pn_vkb_seg_new`]; the memory is not mapped, nobody else changes the range's maps meanwhile, and `result` is writable.
+ */
+bool pn_vkb_seg_place(const struct PnVkbSegDevice *dev,
+                      uint64_t memory,
+                      uint64_t at,
+                      uint64_t len,
+                      uint32_t tries,
+                      int32_t *result);
+
+/**
+ * Ends a placed map; the bytes stay in the memory.
+ *
+ * # Safety
+ * As [`pn_vkb_seg_new`]; the memory is placed.
+ */
+void pn_vkb_seg_unplace(const struct PnVkbSegDevice *dev, uint64_t memory);
+
+/**
+ * The buffer's device address, 0 on a device without them.
+ *
+ * # Safety
+ * As [`pn_vkb_seg_new`].
+ */
+uint64_t pn_vkb_seg_address(const struct PnVkbSegDevice *dev, uint64_t buffer);
+
+/**
+ * The device address of a storage buffer of `len` bytes that lives as long as the process, for raw global memory's accesses
+ * outside every pool; 0 when it cannot be made (logged).
+ *
+ * # Safety
+ * As [`pn_vkb_seg_new`], on a device with addresses.
+ */
+uint64_t pn_vkb_seg_sink(const struct PnVkbSegDevice *dev,
+                         uint64_t len);
 
 /**
  * Whether a mirror holds writes of the GPU's that the memory has not.

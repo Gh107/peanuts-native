@@ -30,3 +30,6 @@ function	vw_pieces			moved	crates/rt-vk-backend/src/memory/windows.rs::Gpu.piece
 function	vw_record_gather			moved	crates/rt-vk-backend/src/memory/windows.rs::Gpu.gather	tests/test_vk_backend_c_state.py::test_windows_over_virtual_pools	
 function	vw_sync			moved	crates/rt-vk-backend/src/memory/windows.rs::Gpu.sync	tests/test_vk_backend_c_state.py::test_windows_over_virtual_pools	
 function	vw_up			moved	crates/rt-memory/src/vwin.rs::gran_up	tests/test_vk_backend_c_state.py::test_windows_over_virtual_pools	
+function	fd_alias_gpu_probe			moved	crates/rt-vk-backend/src/memory/alias.rs::Device.gpu_sees	tests/test_vk_backend_c_state.py::test_guest_memory	
+function	seg_buffer			moved	crates/rt-vk-backend/src/memory/segment.rs::Device.segment	tests/test_vk_backend_c_state.py::test_guest_memory	
+branch	if (!s.fd_alias && waited && t != MAP_FAILED && MEM_LIVE_BOOL(unplace_remap, 0) && (vk.vkMapMemory(V.dev, s.mem, 0, VK_WHOLE_SIZE, 0, &elsewhere) || !elsewhere))	unplace		moved	crates/rt-vk-backend/src/memory/segment.rs::pn_vkb_seg_map	tests/test_vk_backend_c_state.py::test_guest_memory	the map itself is pn_vkb_seg_map, null when it cannot be
