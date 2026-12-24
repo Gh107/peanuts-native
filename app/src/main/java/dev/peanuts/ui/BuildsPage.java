@@ -602,7 +602,7 @@ public final class BuildsPage {
     /** How long a waiting game's build takes here, by its request */
     private static BuildTime.Estimate estimate(Activity a, BuildQueue.Item i) {
         BuildRequest r = i.request;
-        return BuildSteps.estimate(a, i.titleId(), r.needsImport() ? BuildPipeline.importBytes(r) : 0, r.companionPackage != null);
+        return BuildSteps.estimate(a, i.titleId(), r.needsImport() ? BuildPipeline.importBytesShown(r) : 0, r.companionPackage != null);
     }
 
     // ---- History ----

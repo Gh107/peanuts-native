@@ -210,20 +210,28 @@ public final class Job {
         if ("done".equals(state())) o.put("state", "paused").put("reason", "apk");
     }
 
-    public synchronized void save() throws IOException {
-        try {
-            o.put("updated", System.currentTimeMillis());
-        } catch (JSONException e) {
-            throw new IOException(e);
+    private final Object writing = new Object();
+
+    /** Writes the job's file. The write waits for the storage, so it holds a lock of its own: whoever reads the job's state meanwhile (the main thread) does not wait with it */
+    public void save() throws IOException {
+        synchronized (writing) { write(); }
+    }
+
+    private void write() throws IOException {
+        String text;   // taken with the writing lock held: the last write is the newest state
+        synchronized (this) {
+            try {
+                text = o.put("updated", System.currentTimeMillis()).toString(1);
+            } catch (JSONException e) {
+                throw new IOException(e);
+            }
         }
         File dir = file.getParentFile();
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot make " + dir);
         File tmp = new File(dir, file.getName() + ".tmp");
         try (FileOutputStream out = new FileOutputStream(tmp)) {
-            out.write(o.toString(1).getBytes(StandardCharsets.UTF_8));
+            out.write(text.getBytes(StandardCharsets.UTF_8));
             out.getFD().sync();
-        } catch (JSONException e) {
-            throw new IOException(e);
         }
         Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }

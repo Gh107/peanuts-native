@@ -54,7 +54,7 @@ final class BuildSteps {
             if (it != null && n.name.isEmpty()) n.name = it.name();
             n.importing = r != null && r.needsImport();
             n.companion = r != null && r.companionPackage != null;
-            n.estimate = estimate(c, n.titleId, r == null || !r.needsImport() ? 0 : BuildPipeline.importBytes(r), n.companion);
+            n.estimate = estimate(c, n.titleId, r == null || !r.needsImport() ? 0 : BuildPipeline.importBytesShown(r), n.companion);
             n.stage = BuildPipeline.stage();
             n.times = BuildPipeline.stageTimes();
             double f = BuildPipeline.stageFraction();

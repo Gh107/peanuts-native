@@ -187,7 +187,7 @@ public final class PackService extends Service {
                 logPause(w, (from != null ? from : "an intent without \"from\"") + ", a job that waited for the full check");
                 if (w != null && !"done".equals(w.state())) {
                     w.state("paused", "user", null);
-                    try { w.save(); } catch (IOException e) { Log.e(TAG, "job.json: " + e); }   // its file at once: a build that waits for it (Prepare) stops
+                    write(w);   // its file at once: a build that waits for it (Prepare) stops
                     pausedWaiting = w;   // the clients and its notification once the check's worker has ended (checkKept's post): with a worker alive, publish and
                                          // note take a paused job for one the policy holds ("Waiting", ongoing, alive), which nothing removed then
                 }
@@ -198,7 +198,7 @@ public final class PackService extends Service {
             if (worker == null && job != null && afterShortTool.remove(job.file) != null) {
                 logPause(job, (from != null ? from : "an intent without \"from\"") + ", a job that waited for " + shortTool);
                 job.state("paused", "user", null);
-                try { job.save(); } catch (IOException e) { Log.e(TAG, "job.json: " + e); }
+                write(job);
                 publish(job, true);
                 if (afterShortTool.isEmpty()) {
                     stopForeground(STOP_FOREGROUND_REMOVE);
@@ -301,7 +301,7 @@ public final class PackService extends Service {
                         Job w = Job.read(jf);
                         if (upgradedPack != null && GameList.samePath(w.pack().getPath(), upgradedPack)
                                 && Pack.libraryProblem(w.pack(), w.titleId()) == null && w.doneByUpgrade()) {
-                            w.save();
+                            write(w);
                             Log.i(TAG, "upgrade: " + w.titleId() + ": the job that waited had only the shaders left, which the upgrade made: it is done (" + jf + ")");
                             publish(w, true);
                             if (afterShortTool.isEmpty()) {
@@ -386,7 +386,7 @@ public final class PackService extends Service {
             try {
                 Job waiting = Job.read(file);
                 waiting.state("paused", "timeout", null);
-                waiting.save();
+                write(waiting);
             } catch (IOException e) { Log.w(TAG, "timeout: " + file + ": " + e); }
         }
         afterShortTool.clear();
@@ -436,13 +436,30 @@ public final class PackService extends Service {
         int i = j.current();
         if (i < 0) return;
         File logs = new File(j.dir(), "logs");
-        try {
-            logs.mkdirs();
-            Files.write(new File(logs, Job.STEPS[i] + ".log").toPath(), (line + "\n").getBytes(StandardCharsets.UTF_8),
-                    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
-        } catch (IOException e) {
-            Log.w(TAG, "step log: " + e);
-        }
+        onFiles(() -> {
+            try {
+                logs.mkdirs();
+                Files.write(new File(logs, Job.STEPS[i] + ".log").toPath(), (line + "\n").getBytes(StandardCharsets.UTF_8),
+                        java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+            } catch (IOException e) {
+                Log.w(TAG, "step log: " + e);
+            }
+        });
+    }
+
+    private static final java.util.concurrent.ExecutorService files = java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "nxpack-files"));
+
+    /**
+     * Writes in the job's folder: at once on a worker, and from the main thread handed on to one, in their order. The folder may be on a memory card that is busy for
+     * seconds, and Android ends an app whose service does not answer meanwhile ("isn't responding")
+     */
+    private void onFiles(Runnable r) {
+        if (Looper.myLooper() == Looper.getMainLooper()) files.execute(r);
+        else r.run();
+    }
+
+    private void write(Job j) {
+        onFiles(() -> { try { j.save(); } catch (IOException e) { Log.e(TAG, "job.json: " + e); } });
     }
 
     private void requestStop(String reason) {
@@ -462,7 +479,7 @@ public final class PackService extends Service {
                     stopForeground(STOP_FOREGROUND_DETACH);
                     nm.notify(NOTE, note(j));
                 }
-                Process.killProcess(Process.myPid());
+                files.execute(() -> Process.killProcess(Process.myPid()));   // after the job's file and log line
             }
         }, 20_000);
     }
@@ -2155,17 +2172,13 @@ public final class PackService extends Service {
     /** Writes job.json (at most every 2 s unless forced) and tells the notification and the launcher */
     private void save(Job j, boolean force) {
         if (j != null && j == checkJob) return;   // the full check's done job: its job.json may be a new job's by now (checkKept)
-        long now = SystemClock.elapsedRealtime();
+        boolean due;
         synchronized (this) {
-            if (force || now - lastSave >= 2000) {
-                lastSave = now;
-                try {
-                    j.save();
-                } catch (IOException e) {
-                    Log.e(TAG, "job.json: " + e);
-                }
-            }
+            long now = SystemClock.elapsedRealtime();
+            due = force || now - lastSave >= 2000;
+            if (due) lastSave = now;
         }
+        if (due && j != null) write(j);
         main.post(() -> publish(j, force));
     }
 

@@ -142,8 +142,8 @@ public final class Ondevice {
     static void manageJob(MainActivity a) { if (panel != null && panel.a == a) panel.manage(); }
     /** Whether the progress card shows this game (its dump and pack): its card in the list is then the progress card, one card per game */
     static boolean shows(Game g) {
-        Job j = panel != null && panel.view.getVisibility() == View.VISIBLE ? panel.job : null;
-        return j != null && GameList.samePath(g.gameDir, j.dump().getPath()) && GameList.samePath(g.packDir, j.pack().getPath());
+        Panel.Seen s = panel != null && panel.view.getVisibility() == View.VISIBLE ? panel.seen() : null;   // the entry the last look found (no path is resolved here: Home asks for every game at every redraw)
+        return s != null && s.listed != null && g.titleId.equalsIgnoreCase(s.listed.titleId) && g.gameDir.equals(s.listed.gameDir) && g.packDir.equals(s.listed.packDir);
     }
 
     static boolean activityResult(MainActivity a, int request, int result, Intent data) {
@@ -324,7 +324,7 @@ public final class Ondevice {
                 pack = p;
                 playsOld = old;
             }
-            static String key(Job j) { return j.file.getPath() + "@" + j.created() + " " + j.state() + " " + j.pack().getPath(); }
+            static String key(Job j) { return j.file.getPath() + "@" + j.created() + ("done".equals(j.state()) ? " done " : " ") + j.pack().getPath(); }
         }
         private Seen seen;
         private boolean looking;   // a look is under way: never two at once
@@ -354,8 +354,10 @@ public final class Ondevice {
                     lookedAt = SystemClock.elapsedRealtime();
                     if (!resumed || panel != this) return;
                     if (read && began == turn) job = j;
+                    Seen last = seen();
                     if (s != null) seen = s;
                     show();
+                    if (shown && last != null && s != null && (last.listed == null) != (s.listed == null)) a.refresh();   // the list puts this card in its game's place (shows)
                 });
             }, "nxpack-look").start();
         }
@@ -414,7 +416,7 @@ public final class Ondevice {
         public void show() {
             boolean alive = job != null && alive();
             Seen s = seen();
-            if (s == null && job != null && "done".equals(job.state())) { look(false); return; }   // a finished job: the card stays as it is until its files were looked at
+            if (s == null && job != null) { look(false); return; }   // a new or a finished job: the card stays as it is until its files were looked at
             boolean ready = s != null && s.pack != null;
             // A finished job: its game goes into the list with its pack (once), and the card goes: Play is on the game's card
             if (ready && !alive && !addedKey(job).equals(Prefs.open(a, "ondevice").getString("added", ""))) addGame(job, s);
@@ -557,8 +559,10 @@ public final class Ondevice {
             adding = addedKey(j);
             new Thread(() -> {
                 String ready = null;
+                boolean application = false;
                 try {
-                    if (j.program() > 0 && Pack.nupMembers(j.dump()).isEmpty()) addApplication(j);   // program n is started from its application's card (Edition.program); a collection's game has a card of its own
+                    application = j.program() > 0 && Pack.nupMembers(j.dump()).isEmpty();
+                    if (application) addApplication(j);   // program n is started from its application's card (Edition.program); a collection's game has a card of its own
                     else if (s.listed == null && !s.pack.simulated) {
                         Game g = new Game(j.titleId(), s.pack.name.isEmpty() ? j.name() : s.pack.name, j.dump().getPath(), j.pack().getPath());
                         Game.put(a, g);   // one card per game: replaces the entries of the same file or the same title and build (GameList)
@@ -573,10 +577,12 @@ public final class Ondevice {
                 }
                 Prefs.open(a, "ondevice").edit().putString("added", addedKey(j)).apply();
                 String said = ready;
+                boolean another = application;
                 ui(() -> {
                     adding = null;
-                    seen = null;   // its place in the list is another now
-                    a.refresh();
+                    if (another) a.refresh();
+                    lookedAt = 0;
+                    look(false);   // the game is in the list now: the card goes and Home is drawn again (show)
                     if (said != null) android.widget.Toast.makeText(a, said, android.widget.Toast.LENGTH_LONG).show();
                 });
             }, "nxpack-add").start();
