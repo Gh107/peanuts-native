@@ -605,7 +605,7 @@ static int host_path_ex(const char *p, char *out, size_t n, int *ro, int create)
         if (!path_ok(pn_hz_fs_normalize(&rest, normed, sizeof normed))) return 0;
         if (g_mnt[i].overlay[0] && (!create || (create == 2 && g_mnt[i].ro))) return rom_overlay_path(&g_mnt[i], rest, out, n);
         strlcpy(out, g_mnt[i].dir, n);
-        char part[0x301]; int r; bool last;
+        char part[0x301]; int r; bool last = false;
         while ((r = pn_hz_fs_next_part(&rest, part, sizeof part, &last)) > 0)
             if (!path_component(out, n, part, create == 1 && last, g_mnt[i].ro)) return 0;
         return path_ok(r);
