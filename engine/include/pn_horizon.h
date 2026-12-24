@@ -230,6 +230,76 @@ typedef enum PnEfd {
 } PnEfd;
 
 /**
+ * What a memory row writes, or reads.
+ */
+enum PnFpwKind
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint32_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    PnFpwKind_None,
+    PnFpwKind_ZeroI32,
+    PnFpwKind_TargetF32,
+    /**
+     * The milliseconds of a frame.
+     */
+    PnFpwKind_FrameMsF32,
+    /**
+     * The same, cut to two decimals.
+     */
+    PnFpwKind_FrameMs2F32,
+    /**
+     * The display's refreshes a frame.
+     */
+    PnFpwKind_VsyncU32,
+    PnFpwKind_InverseF32,
+    PnFpwKind_FrameScaledF32,
+    PnFpwKind_TargetScaledF32,
+    /**
+     * The seconds of the frame before times the first factor, between the rate's own and the second factor.
+     */
+    PnFpwKind_TimeRatioF32,
+    /**
+     * Never written: a flag of the game's own that sets its rate.
+     */
+    PnFpwKind_FlagCapU8,
+    PnFpwKind_TargetI32,
+    PnFpwKind_ZeroU16,
+    /**
+     * A ratio and seconds in one doubleword, written by `fpslocker_rows.h`.
+     */
+    PnFpwKind_TimeStepPair,
+    PnFpwKind_ConstantI32,
+    /**
+     * The first factor over the seconds of the frame before, within the same limits.
+     */
+    PnFpwKind_ElapsedFpsF32,
+    /**
+     * Never written, as `FlagCapU8`.
+     */
+    PnFpwKind_FlagCapU32Gt,
+    PnFpwKind_StepTicksU32,
+    PnFpwKind_TargetOffsetF32,
+    PnFpwKind_FrameOffsetMsF32,
+    /**
+     * One less than `VsyncU32`.
+     */
+    PnFpwKind_VsyncIndexU32,
+    /**
+     * `VsyncU32` at any rate, at least 1.
+     */
+    PnFpwKind_VsyncFloorU32,
+    PnFpwKind_ZeroU8,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnFpwKind PnFpwKind;
+#else
+typedef uint32_t PnFpwKind;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
  * What an engine limit's field holds, as `hle_fpslock.c` numbers it.
  */
 enum PnFpsKind
@@ -493,10 +563,7 @@ typedef struct PnFpwRow {
     uint64_t offset;
     uint64_t chain[4];
     uint32_t nchain;
-    /**
-     * What it writes: the place in `KINDS`, from 1.
-     */
-    uint32_t kind;
+    PnFpwKind kind;
     /**
      * Consecutive copies of the field.
      */
@@ -519,6 +586,21 @@ typedef struct PnFpwRows {
     struct PnFpwRow row[PN_FPS_ROWS];
     uint32_t n;
 } PnFpwRows;
+
+/**
+ * Copies `n` bytes of the game's memory at `at` to `out`; 0 when it cannot be read.
+ */
+typedef int (*PnFpwRead)(uint64_t at, void *out, size_t n);
+
+/**
+ * The game's memory. Each write is one atomic store: the bytes beside it are the game's.
+ */
+typedef struct PnFpwMemory {
+    PnFpwRead read;
+    void (*write8)(uint64_t at, uint8_t value);
+    void (*write16)(uint64_t at, uint16_t value);
+    void (*write32)(uint64_t at, uint32_t value);
+} PnFpwMemory;
 
 /**
  * An engine limit.
@@ -859,6 +941,40 @@ int pn_hz_select_polls(const struct PnEventFds *table,
 bool pn_hz_select_answer(struct PnFdSets sets,
                          const struct PnPollFd *polls,
                          size_t n);
+
+/**
+ * Whether the rows can hold at `fps`: a count of display refreshes needs a rate that divides 60.
+ */
+bool pn_hz_fpw_rate_ok(const struct PnFpwRows *rows, int fps);
+
+/**
+ * Where the row's field is, from main at `base` and the plan's data page at `aux` (0: none); 0 while a pointer on the way is
+ * not set.
+ */
+uint64_t pn_hz_fpw_address(const struct PnFpwRow *row,
+                           uint64_t base,
+                           uint64_t aux,
+                           PnFpwRead read);
+
+/**
+ * `fps`, or the rate the game runs at now by a flag of its own (a movie, a cutscene).
+ */
+int pn_hz_fpw_effective_cap(const struct PnFpwRows *rows,
+                            uint64_t base,
+                            uint64_t aux,
+                            int fps,
+                            PnFpwRead read);
+
+/**
+ * Writes every row but the time step pairs for a frame at `fps`, `elapsed` seconds after the one before (0: not known). A field
+ * that holds its value already is not written. Returns how many were.
+ */
+uint32_t pn_hz_fpw_apply(const struct PnFpwRows *rows,
+                         uint64_t base,
+                         uint64_t aux,
+                         int fps,
+                         double elapsed,
+                         const struct PnFpwMemory *memory);
 
 /**
  * The memory rows of main build `build` in `out`: how many, or -1 for a malformed spec, which leaves `out` as it was. A NULL

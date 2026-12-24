@@ -92,7 +92,7 @@ static void fpslocker_store(uint64_t a, uint32_t value) {
     uint32_t *p = (uint32_t *)(uintptr_t)a;
     dm_guest_write_prepare(p, sizeof *p); __atomic_store_n(p, value, __ATOMIC_RELAXED);
 }
-static void fpslocker_store8(uint64_t a, uint8_t value) {   // zero_u8 rows (fpw_apply_bytes)
+static void fpslocker_store8(uint64_t a, uint8_t value) {   // zero_u8 rows
     uint8_t *p = (uint8_t *)(uintptr_t)a;
     dm_guest_write_prepare(p, sizeof *p); __atomic_store_n(p, value, __ATOMIC_RELAXED);
 }
@@ -104,6 +104,7 @@ static void fpslocker_store64(uint64_t a, uint64_t value) {
     uint64_t *p = (uint64_t *)(uintptr_t)a;
     dm_guest_write_prepare(p, sizeof *p); __atomic_store_n(p, value, __ATOMIC_RELEASE);
 }
+static const PnFpwMemory g_fpw_memory={rd,fpslocker_store8,fpslocker_store16,fpslocker_store};
 static int limit_raw(void);
 __attribute__((weak)) int dm_fpslocker_plan_active(void) { return 0; }
 static PnFpwRows g_fpw; static uint8_t *g_fpw_main,*g_fpw_aux; static uint64_t g_fpw_last;
@@ -111,7 +112,7 @@ static int g_fpw_pair; static struct fpw_step_filter g_fpw_filter;
 // the game time the plan's time_step_pair_f32 row gave the game since the last take (the game's present adds, peanuts_tick on the present thread takes)
 static _Atomic uint64_t g_fpw_pair_ns; static _Atomic int g_fpw_pair_on;
 int dm_fps_plan_step_take(uint64_t *ns) { *ns=atomic_exchange(&g_fpw_pair_ns,0); return atomic_load(&g_fpw_pair_on); }
-static int fpslocker_effective(int fps) { return g_fpw_main ? fpw_effective_cap(&g_fpw,(uint64_t)(uintptr_t)g_fpw_main,(uint64_t)(uintptr_t)g_fpw_aux,fps,rd) : fps; }
+static int fpslocker_effective(int fps) { return g_fpw_main ? pn_hz_fpw_effective_cap(&g_fpw,(uint64_t)(uintptr_t)g_fpw_main,(uint64_t)(uintptr_t)g_fpw_aux,fps,rd) : fps; }
 static int fpslocker_tick(void) {
     static int state,logged;
     if (!state) {
@@ -120,7 +121,7 @@ static int fpslocker_tick(void) {
         for (int i=0;i<g_nmod;i++) if (!strcmp(g_mod[i].name,"main")) {
             int n=pn_hz_fpw_rows(e,g_mod[i].build_id,&g_fpw);
             if (n>0) {
-                for (unsigned r=0;r<g_fpw.n;r++) if (g_fpw.row[r].kind==13) g_fpw_pair=1;
+                for (unsigned r=0;r<g_fpw.n;r++) if (g_fpw.row[r].kind==PnFpwKind_TimeStepPair) g_fpw_pair=1;
                 g_fpw_main=g_mod[i].base;
                 g_fpw_aux=g_mod[i].fpslocker_data_off?g_mod[i].base+g_mod[i].fpslocker_data_off:NULL;
                 state=1;LOG("main: reviewed FPS memory rows: %d reviewed memory rows for build %s",n,g_mod[i].build_id);
@@ -137,12 +138,11 @@ static int fpslocker_tick(void) {
             pair_elapsed=0;
         static uint64_t held; double s=fpw_pair_seconds(&g_fpw,fps,pair_elapsed);   // after a pause the game steps by the pair it still has
         if (s>0) held=(uint64_t)(s*1e9+.5);
-        int on=held && fpw_rate_ok(&g_fpw,fps);
+        int on=held && pn_hz_fpw_rate_ok(&g_fpw,fps);
         if (on) atomic_fetch_add(&g_fpw_pair_ns,held);
         atomic_store(&g_fpw_pair_on,on);
     }
-    unsigned wrote_bytes=fpw_apply_bytes(&g_fpw,(uint64_t)(uintptr_t)g_fpw_main,(uint64_t)(uintptr_t)g_fpw_aux,fps,rd,fpslocker_store8);   // zero_u8 rows
-    if ((fpw_apply_context_storage(&g_fpw,(uint64_t)(uintptr_t)g_fpw_main,(uint64_t)(uintptr_t)g_fpw_aux,fps,elapsed,pair_elapsed,rd,fpslocker_store,fpslocker_store16,fpslocker_store64) || wrote_bytes) && !logged) {
+    if (fpw_apply_frame(&g_fpw,(uint64_t)(uintptr_t)g_fpw_main,(uint64_t)(uintptr_t)g_fpw_aux,fps,elapsed,pair_elapsed,&g_fpw_memory,fpslocker_store64) && !logged) {
         logged=1;LOG("main: reviewed FPS memory writes applied at %d fps; presentation limiter controls the live cap",fps);
     }
     return 1;

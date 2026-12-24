@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/fpslocker_rows.h.
 //! The rows of a game's profile that say where a main keeps its frame rate limits, by main build (`hle_fpslock.c`, which writes
-//! the places, and `fpslocker_rows.h`, which works out what the memory rows write).
+//! the places; `fps_memory` has what the memory rows write).
 //!
 //! - Memory rows (`game.tsv` `fpslocker` and `fps_memory`, passed as `DM_FPSLOCKER`), reviewed operations of FPSLocker's
 //!   Warehouse: `<main build>,<kind>,<path>,<copies>,<value>`. No row holds an expression to work out.
@@ -31,6 +31,46 @@ pub const PN_DRS_CHECKS: usize = 8;
 /// The longest spec, its 0 included.
 const SPEC_SIZE: usize = 4096;
 
+/// What a memory row writes, or reads.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PnFpwKind {
+    #[default]
+    None,
+    ZeroI32,
+    TargetF32,
+    /// The milliseconds of a frame.
+    FrameMsF32,
+    /// The same, cut to two decimals.
+    FrameMs2F32,
+    /// The display's refreshes a frame.
+    VsyncU32,
+    InverseF32,
+    FrameScaledF32,
+    TargetScaledF32,
+    /// The seconds of the frame before times the first factor, between the rate's own and the second factor.
+    TimeRatioF32,
+    /// Never written: a flag of the game's own that sets its rate.
+    FlagCapU8,
+    TargetI32,
+    ZeroU16,
+    /// A ratio and seconds in one doubleword, written by `fpslocker_rows.h`.
+    TimeStepPair,
+    ConstantI32,
+    /// The first factor over the seconds of the frame before, within the same limits.
+    ElapsedFpsF32,
+    /// Never written, as `FlagCapU8`.
+    FlagCapU32Gt,
+    StepTicksU32,
+    TargetOffsetF32,
+    FrameOffsetMsF32,
+    /// One less than `VsyncU32`.
+    VsyncIndexU32,
+    /// `VsyncU32` at any rate, at least 1.
+    VsyncFloorU32,
+    ZeroU8,
+}
+
 /// A memory row.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -39,8 +79,7 @@ pub struct PnFpwRow {
     pub offset: u64,
     pub chain: [u64; 4],
     pub nchain: u32,
-    /// What it writes: the place in `KINDS`, from 1.
-    pub kind: u32,
+    pub kind: PnFpwKind,
     /// Consecutive copies of the field.
     pub copies: u32,
     pub direct: bool,
@@ -173,35 +212,55 @@ enum Value {
     Ticks,
 }
 
-/// The kinds of memory row; `fpslocker_rows.h` knows them by their place, from 1.
-const KINDS: [(&[u8], Value); 22] = [
-    (b"zero_i32", Value::None),
-    (b"target_f32", Value::None),
-    (b"frame_ms_f32", Value::None),
-    (b"frame_ms2_f32", Value::None),
-    (b"vsync_u32", Value::None),
-    (b"inverse_f32", Value::Factors),
-    (b"frame_scaled_f32", Value::Factors),
-    (b"target_scaled_f32", Value::Factors),
-    (b"time_ratio_f32", Value::Factors),
-    (b"flag_cap_u8", Value::Flag),
-    (b"target_i32", Value::None),
-    (b"zero_u16", Value::None),
-    (TIME_STEP_PAIR, Value::Factors),
-    (b"constant_i32", Value::Constant),
-    (b"elapsed_fps_f32", Value::Factors),
-    (b"flag_cap_u32_gt", Value::FlagAbove),
-    (b"step_ticks_u32", Value::Ticks),
-    (b"target_offset_f32", Value::Offset),
-    (b"frame_offset_ms_f32", Value::Offset),
-    (b"vsync_index_u32", Value::None),
-    (b"vsync_floor_u32", Value::None),
-    (ZERO_BYTE, Value::None),
+/// The kinds of memory row, as a profile names them.
+const KINDS: [(&[u8], PnFpwKind, Value); 22] = [
+    (b"zero_i32", PnFpwKind::ZeroI32, Value::None),
+    (b"target_f32", PnFpwKind::TargetF32, Value::None),
+    (b"frame_ms_f32", PnFpwKind::FrameMsF32, Value::None),
+    (b"frame_ms2_f32", PnFpwKind::FrameMs2F32, Value::None),
+    (b"vsync_u32", PnFpwKind::VsyncU32, Value::None),
+    (b"inverse_f32", PnFpwKind::InverseF32, Value::Factors),
+    (
+        b"frame_scaled_f32",
+        PnFpwKind::FrameScaledF32,
+        Value::Factors,
+    ),
+    (
+        b"target_scaled_f32",
+        PnFpwKind::TargetScaledF32,
+        Value::Factors,
+    ),
+    (b"time_ratio_f32", PnFpwKind::TimeRatioF32, Value::Factors),
+    (b"flag_cap_u8", PnFpwKind::FlagCapU8, Value::Flag),
+    (b"target_i32", PnFpwKind::TargetI32, Value::None),
+    (b"zero_u16", PnFpwKind::ZeroU16, Value::None),
+    (
+        b"time_step_pair_f32",
+        PnFpwKind::TimeStepPair,
+        Value::Factors,
+    ),
+    (b"constant_i32", PnFpwKind::ConstantI32, Value::Constant),
+    (b"elapsed_fps_f32", PnFpwKind::ElapsedFpsF32, Value::Factors),
+    (
+        b"flag_cap_u32_gt",
+        PnFpwKind::FlagCapU32Gt,
+        Value::FlagAbove,
+    ),
+    (b"step_ticks_u32", PnFpwKind::StepTicksU32, Value::Ticks),
+    (
+        b"target_offset_f32",
+        PnFpwKind::TargetOffsetF32,
+        Value::Offset,
+    ),
+    (
+        b"frame_offset_ms_f32",
+        PnFpwKind::FrameOffsetMsF32,
+        Value::Offset,
+    ),
+    (b"vsync_index_u32", PnFpwKind::VsyncIndexU32, Value::None),
+    (b"vsync_floor_u32", PnFpwKind::VsyncFloorU32, Value::None),
+    (b"zero_u8", PnFpwKind::ZeroU8, Value::None),
 ];
-/// A ratio and seconds, written as one doubleword.
-const TIME_STEP_PAIR: &[u8] = b"time_step_pair_f32";
-/// One byte, at any address.
-const ZERO_BYTE: &[u8] = b"zero_u8";
 
 /// A decimal number, at least 0.
 fn factor(s: &[u8]) -> Option<f32> {
@@ -257,21 +316,21 @@ fn memory_row(text: &[u8]) -> Option<(&[u8], PnFpwRow)> {
     if !is_build(build) {
         return None;
     }
-    let at = KINDS.iter().position(|(name, _)| *name == kind)?;
+    let &(_, kind, takes) = KINDS.iter().find(|(name, ..)| *name == kind)?;
     let mut row = PnFpwRow {
-        kind: at as u32 + 1,
+        kind,
         copies: copies(copy)?.into(),
         ..PnFpwRow::default()
     };
-    memory_path(path, kind, &mut row)?;
-    if kind == TIME_STEP_PAIR && row.copies != 1 {
+    memory_path(path, &mut row)?;
+    if kind == PnFpwKind::TimeStepPair && row.copies != 1 {
         return None;
     }
-    memory_value(value, KINDS[at].1, &mut row)?;
+    memory_value(value, takes, &mut row)?;
     Some((build, row))
 }
 
-fn memory_path(path: &[u8], kind: &[u8], row: &mut PnFpwRow) -> Option<()> {
+fn memory_path(path: &[u8], row: &mut PnFpwRow) -> Option<()> {
     row.aux = path.starts_with(b"%");
     row.direct = row.aux || path.starts_with(b"@");
     let mut hops = path[usize::from(row.direct)..].split(|&b| b == b'/');
@@ -279,10 +338,10 @@ fn memory_path(path: &[u8], kind: &[u8], row: &mut PnFpwRow) -> Option<()> {
     if row.offset == 0 && !row.aux {
         return None;
     }
-    let align = match kind {
+    let align = match row.kind {
         _ if !row.direct => 8,
-        TIME_STEP_PAIR => 8,
-        ZERO_BYTE => 1,
+        PnFpwKind::TimeStepPair => 8,
+        PnFpwKind::ZeroU8 => 1,
         _ => 4,
     };
     if row.offset % align != 0 {
@@ -604,15 +663,24 @@ mod tests {
             ),
             (0x100, &[8, 0x10][..], false, false)
         );
-        assert_eq!((row.kind, row.copies, row.a, row.b), (9, 2, 30.0, 0.5));
+        assert_eq!(
+            (row.kind, row.copies, row.a, row.b),
+            (PnFpwKind::TimeRatioF32, 2, 30.0, 0.5)
+        );
         let row = memory("time_step_pair_f32,%0x0,1,60:0.066666667").unwrap();
         assert_eq!(
             (row.kind, row.offset, row.direct, row.aux, row.b),
-            (13, 0, true, true, 0.066_666_67)
+            (PnFpwKind::TimeStepPair, 0, true, true, 0.066_666_67)
         );
         let row = memory("step_ticks_u32,@0x750,1,141120000:1").unwrap();
-        assert_eq!((row.kind, row.ticks, row.ticks_max), (17, 141_120_000, 1));
-        assert_eq!(memory("zero_u8,@0xa17,1,0").map(|r| r.kind), Some(22));
+        assert_eq!(
+            (row.kind, row.ticks, row.ticks_max),
+            (PnFpwKind::StepTicksU32, 141_120_000, 1)
+        );
+        assert_eq!(
+            memory("zero_u8,@0xa17,1,0").map(|r| r.kind),
+            Some(PnFpwKind::ZeroU8)
+        );
         assert_eq!(
             memory("flag_cap_u32_gt,@0x750,1,0:30").map(|r| (r.a, r.b)),
             Some((0.0, 30.0))
@@ -671,8 +739,8 @@ mod tests {
                     .collect::<Vec<_>>()
             })
         };
-        assert_eq!(kinds(B), Ok(vec![2, 1]));
-        assert_eq!(kinds(C), Ok(vec![5]));
+        assert_eq!(kinds(B), Ok(vec![PnFpwKind::TargetF32, PnFpwKind::ZeroI32]));
+        assert_eq!(kinds(C), Ok(vec![PnFpwKind::VsyncU32]));
         assert_eq!(kinds(&"a".repeat(32)), Ok(vec![]));
         let bad = format!("{spec};{C},nothing,0x100,1,0");
         assert_eq!(memory_rows(bad.as_bytes(), B.as_bytes()), Err(Malformed));

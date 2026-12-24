@@ -5,3 +5,12 @@ function	fpl_width			moved	crates/rt-horizon/src/fps_rows.rs::lock_path	crates/r
 function	fpw_factors			moved	crates/rt-horizon/src/fps_rows.rs::factor	crates/rt-horizon/src/fps_rows.rs::a_malformed_memory_row_is_refused	
 function	fpw_hex			moved	crates/rt-horizon/src/rows.rs::hex	crates/rt-horizon/src/rows.rs::a_number_is_0x_and_hex_digits_in_64_bits	
 function	fpw_parse			moved	crates/rt-horizon/src/fps_rows.rs::memory_rows	crates/rt-horizon/src/fps_rows.rs::a_malformed_memory_row_is_refused	
+function	fpw_address			moved	crates/rt-horizon/src/fps_memory.rs::pn_hz_fpw_address	crates/rt-horizon/src/fps_memory.rs::a_path_without_its_pointer_is_left_alone	
+function	fpw_apply			gone			replaced by pn_hz_fpw_apply, tested by packer/tests/test_fpslocker_rows.py
+function	fpw_apply_bytes			moved	crates/rt-horizon/src/fps_memory.rs::pn_hz_fpw_apply	crates/rt-horizon/src/fps_memory.rs::only_a_field_with_another_value_is_written	
+function	fpw_apply_context			gone			replaced by pn_hz_fpw_apply, tested by packer/tests/test_fpslocker_rows.py
+function	fpw_apply_context_storage			moved	crates/rt-horizon/src/fps_memory.rs::pn_hz_fpw_apply	crates/rt-horizon/src/fps_memory.rs::only_a_field_with_another_value_is_written	
+function	fpw_apply_context_width			gone			replaced by pn_hz_fpw_apply, tested by packer/tests/test_fpslocker_rows.py
+function	fpw_clamp_step			moved	crates/rt-horizon/src/fps_memory.rs::clamp_step	crates/rt-horizon/src/fps_memory.rs::a_measured_step_stays_between_the_rates_and_the_ceiling	
+function	fpw_effective_cap			moved	crates/rt-horizon/src/fps_memory.rs::pn_hz_fpw_effective_cap	crates/rt-horizon/src/fps_memory.rs::a_path_without_its_pointer_is_left_alone	
+function	fpw_rate_ok			moved	crates/rt-horizon/src/fps_memory.rs::pn_hz_fpw_rate_ok	crates/rt-horizon/src/fps_memory.rs::a_count_of_refreshes_needs_a_rate_that_divides_60	
