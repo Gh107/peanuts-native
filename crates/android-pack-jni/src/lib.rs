@@ -24,6 +24,7 @@
 pub mod feed;
 mod jvm;
 pub mod nsp_direct;
+pub mod oldkit;
 pub mod streaming_overlay;
 pub mod trust;
 
@@ -47,8 +48,9 @@ use jni_sys::{jboolean, jbyteArray, jclass, jlong, jstring, JNIEnv, JNI_TRUE};
 use pnk::ops::{
     compile_profile_file as pnk_compile_profile_file, diff_kit_impact_files as pnk_diff_kit_impact_files, error_json,
     install_kit_file as pnk_install_kit_file, probe_kit_bytes as pnk_probe_kit_bytes,
-    probe_kit_file as pnk_probe_kit_file, to_json_string,
+    probe_kit_file as pnk_probe_kit_file, to_json_string, ProbeKitResult,
 };
+use pnk::AppSupport;
 use pnk_format::{BaselineWindow, PnkError, TrustPolicy};
 use rewriter::{load_module, rewrite_module, RewriteOptions, RewriteTarget};
 use serde::Serialize;
@@ -127,6 +129,33 @@ pub fn pack_version() -> &'static str {
     PACK_ENGINE_VERSION
 }
 
+/// What this app can do that a `.pnk` kit may ask for in its `[abi] needs`. A kit that names a feature missing here waits for a
+/// newer app, whatever this build's version is called. A change that kits rely on adds its name with the change itself
+/// (peanuts-docs/development/pnk-kits.md, "What a kit needs of the app"); a name is never removed or given another meaning.
+pub const FEATURES: &[&str] = &["kit.options", "kit.recommend"];
+
+/// What the feed is evaluated against: the epoch window and [`FEATURES`].
+pub(crate) fn app_support() -> AppSupport<'static> {
+    AppSupport {
+        epoch_floor: rt_config::PN_EPOCH_FLOOR,
+        epoch_current: rt_config::PN_EPOCH_CURRENT,
+        features: Some(FEATURES),
+        version: None,
+    }
+}
+
+/// The features of `needs` this app does not have.
+fn missing_features(needs: &[String]) -> Vec<String> {
+    needs.iter().filter(|n| !FEATURES.contains(&n.as_str())).cloned().collect()
+}
+
+/// A probe's answer: the `pnk` result, with the features this app lacks as `missing`.
+pub(crate) fn probe_answer(probe: &ProbeKitResult) -> Result<String, PnkError> {
+    let mut answer = serde_json::to_value(probe).map_err(|e| PnkError::new("json", e.to_string()))?;
+    answer["missing"] = missing_features(&probe.needs).into();
+    to_json_string(&answer).map(wrap_ok_json)
+}
+
 /// Active baseline epoch window `[F .. E]` from `rt-config`.
 pub fn app_baseline_window() -> BaselineWindow {
     BaselineWindow {
@@ -135,7 +164,7 @@ pub fn app_baseline_window() -> BaselineWindow {
     }
 }
 
-fn wrap_ok_json(json: String) -> String {
+pub(crate) fn wrap_ok_json(json: String) -> String {
     if let Some(rest) = json.strip_prefix('{') {
         if rest == "}" {
             "{\"ok\":true}".to_string()
@@ -149,8 +178,7 @@ fn wrap_ok_json(json: String) -> String {
 
 /// Pure-Rust implementation of `nativeProbeKit` on an in-memory `.pnk` archive with explicit `TrustPolicy`.
 pub fn probe_kit_bytes_with_policy(pnk_bytes: &[u8], policy: &TrustPolicy) -> Result<String, PnkError> {
-    let res = pnk_probe_kit_bytes(pnk_bytes, policy, Some(app_baseline_window()))?;
-    to_json_string(&res).map(wrap_ok_json)
+    probe_answer(&pnk_probe_kit_bytes(pnk_bytes, policy, Some(app_baseline_window()))?)
 }
 
 /// Convenience helper using [`TrustPolicy::default`].
@@ -160,8 +188,7 @@ pub fn probe_kit_bytes(pnk_bytes: &[u8]) -> Result<String, PnkError> {
 
 /// Pure-Rust implementation of `nativeProbeKit` on a `.pnk` file path.
 pub fn probe_kit_file(pnk_path: &Path, policy: &TrustPolicy) -> Result<String, PnkError> {
-    let res = pnk_probe_kit_file(pnk_path, policy, Some(app_baseline_window()))?;
-    to_json_string(&res).map(wrap_ok_json)
+    probe_answer(&pnk_probe_kit_file(pnk_path, policy, Some(app_baseline_window()))?)
 }
 
 /// Pure-Rust implementation of `nativeInstallKit`.
@@ -1756,6 +1783,20 @@ pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeDiffKitImpact(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativePnkFromFolder(
+    env: *mut JNIEnv,
+    _cls: jclass,
+    dir: jstring,
+    out: jstring,
+) -> jstring {
+    run_json_op(env, || {
+        let dir = jstring_to_rust(env, dir)?;
+        let out = jstring_to_rust(env, out)?;
+        oldkit::pnk_from_folder(Path::new(&dir), Path::new(&out))
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeRewriteNso(
     env: *mut JNIEnv,
     _cls: jclass,
@@ -2575,4 +2616,17 @@ pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeSetTrust(
             min_revocations_serial.max(0) as u64,
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn features_are_names_and_a_kit_learns_what_is_missing() {
+        let own: Vec<String> = FEATURES.iter().map(|f| f.to_string()).collect();
+        pnk_format::check_needs(&own).unwrap();
+        assert!(missing_features(&own).is_empty());
+        assert_eq!(missing_features(&["kit.options".into(), "kit.next".into()]), ["kit.next"]);
+    }
 }

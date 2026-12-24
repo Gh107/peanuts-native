@@ -60,6 +60,7 @@ public final class Job {
         JSONObject o = new JSONObject().put("format", FORMAT).put("title_id", r.titleId).put("name", Profile.of(r.titleId) != null ? Profile.of(r.titleId).name : r.titleId).put("version", r.version)
                 .put("dump", r.dump.getPath()).put("work", r.work.getPath()).put("apk", apk()).put("state", "pending").put("reason", "").put("error", "")
                 .put("step", STEPS[0]).put("created", System.currentTimeMillis()).put("try_anyway", r.untested);
+        if (r.program > 0) o.put("program", r.program);
         // the fake engine never writes over a real pack: its pack is a placeholder in ondevice/
         File pack = "fake".equals(BuildConfig.NX_PACK_ENGINE) ? new File(r.work, "ondevice/fake-pack") : appPack;
         o.put("pack", pack.getPath());

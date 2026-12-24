@@ -9,6 +9,10 @@ On AYN Thor with Turnip v26.2.0 R5, a first walk from the opening beach with an 
 
 The 39-game 0.1.5 verification APK prepared all 418 keys in 10.8 seconds on Turnip R5. Two 112-frame walks from the opening save recorded zero skipped draws, out of 125,170 draws on an empty cache and 125,687 on the warm relaunch.
 
+Those keys are not in the repository: the profile has no `vk_prewarm.bin`, so a first start has only the preparing step.
+
+**Textures and objects popping in on a first start (2026-12-24, Snapdragon 8 Elite Gen 5, Turnip Gen8 V41, main `a6ce40dc…`):** the game sets the depth mode near = -w (GL), and without a `depth_mode` row the preparing step assumed near = 0. A first start prepared 21,409 programs in 185 s, none of them fit, and the session made 1,935 pipelines while playing (757 misses), each with its draws left out until it was there. The second start of the same phone, prepared for near = -w, missed 5. `depth_mode gl` in [`game.tsv`](game.tsv) names the mode for the first start; that start with the row has not been measured yet. The general entry is in [shaders.md](../../peanuts-docs/reference/shaders.md) ("Launch-1 shader parts prepared for near = 0").
+
 ## What it needs
 
 | Setting | Where | Why |

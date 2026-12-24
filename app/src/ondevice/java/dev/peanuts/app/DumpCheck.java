@@ -28,6 +28,7 @@ public final class DumpCheck {
         public long build = -1;            // the profile's build (its build row's version) the version's code is: another number when the dump keeps that build under another version
         public Map<String, String> buildIds = new LinkedHashMap<>();   // module → its NSO build ID (32 hex digits)
         public int dlc;
+        public int program;                // n > 0: the program of the .nup this is of (checkProgram), 0 the game's own
         public long free;
         public boolean otherBuild;   // refused only for its build (DumpLayout.Found.otherBuild): Try anyway can prepare it
         public boolean untested;     // checked with Try anyway: a build the profile does not list
@@ -53,6 +54,7 @@ public final class DumpCheck {
     public static Result checkProgram(File dump, int n, boolean needFree) {
         Result r = new Result();
         r.dump = dump;
+        r.program = n;
         try {
             Nup.Pkg p = Nup.open(dump).newestOf(n);
             if (p == null) { r.error = "The game files have no program " + n + "."; return r; }

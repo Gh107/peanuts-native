@@ -25,9 +25,8 @@ class Text(unittest.TestCase):
 
 class Wiring(unittest.TestCase):
     def test_versions_use_it(self):
-        src = (UI / 'CompanionVersions.java').read_text(encoding='utf-8')
-        self.assertIn('CompanionNotes.summary(item.notes)', src)
-        self.assertIn('CompanionNotes.body(item.notes)', src)
+        src = (UI / 'KitVersions.java').read_text(encoding='utf-8')
+        self.assertIn('CompanionNotes.body(r.notes)', src)
         self.assertIn('GitHubTextStyle.view(', src)
 
     def test_no_api_34_matcher_calls(self):

@@ -14,7 +14,7 @@ You need three things from your own console first: your game dumps, your `prod.k
 the device, on its own storage or its SD card. Then:
 
 1. Install the APK and open the app. Home shows the setup in place of your library: the **Welcome** screen with the
-   app's peanut, still whole. Tap **Set up**. Four steps follow, one at a time, from **Step 1 of 4** to **Step 4 of 4**.
+   app's peanut, still whole. Tap **Set up**. Five steps follow, one at a time, from **Step 1 of 5** to **Step 5 of 5**.
 2. **Allow file access**: tap **Allow access**. Android opens its All files access page for Peanuts Native. Turn the
    switch on, then come back to the app. The step now reads **File access allowed**. Tap **Continue**.
 3. **Add your keys**: tap **Choose prod.keys** and pick the `prod.keys` from your own console. The message
@@ -25,13 +25,15 @@ the device, on its own storage or its SD card. Then:
 5. **Where are your games?**: tap **Add a folder** and pick the folder that holds your dumps. Add every place you keep
    games, on the phone and on the SD card. If your updates and DLC are in a folder of their own, add it with
    **Updates and DLC in a folder of their own? Add it too**. Tap **Continue**.
-6. **All set**: the peanut springs open, **Setting up Peanuts Native** shows while the app reads your folders, and
+6. **Keep your games up to date?**: new games and fixes come as small build kits, without an app update. Leave **Look for
+   new kits** on and the app looks once a day on Wi-Fi, or turn it off. Tap **Continue**.
+7. **All set**: the peanut springs open, **Setting up Peanuts Native** shows while the app reads your folders, and
    Home shows your games as covers. A game that can be built reads **Build needed** on its cover.
-7. Tap a cover. The game's page opens, and its main button reads **Build**. Check the game files the page lists, then
+8. Tap a cover. The game's page opens, and its main button reads **Build**. Check the game files the page lists, then
    tap **Build**. On Android 13 and newer, Android asks whether the app may send notifications: allow it, so you see
    the build's progress outside the app. [Building](building.md) explains the page and the build.
-8. Wait. The cover reads **Building** and how far it is, in percent. You can leave the app while it builds.
-9. When the build ends, the app says the game is ready to play and its cover reads **Ready**. Tap the cover to play.
+9. Wait. The cover reads **Building** and how far it is, in percent. You can leave the app while it builds.
+10. When the build ends, the app says the game is ready to play and its cover reads **Ready**. Tap the cover to play.
    [Playing](playing.md) explains the rest.
 
 The peanut cracks a little further with each step you finish; a step you leave for later cracks nothing. On a device

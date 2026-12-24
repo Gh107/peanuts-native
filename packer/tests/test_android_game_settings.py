@@ -64,7 +64,7 @@ class GameSettingsPage(unittest.TestCase):
         self.assertIn('t.setMaxLines(2);', self.gs.split('private static LinearLayout header(')[1].split('return out;')[0], 'a long name wraps')
         m = ma.split('void gameTab(LinearLayout content, Game g, boolean savesTab) {')[1].split('\n    }\n')[0]
         for s in titles(m): self.assertLessEqual(len(s), MAX_TITLE, s)
-        for call in ('SaveUi.backup(this, g)', 'SaveUi.restoreList(this, g)', 'SaveUi.importPick(this, g)', 'Ondevice.prepare(this, new File(g.gameDir), true)',
+        for call in ('SaveUi.backup(this, g)', 'SaveUi.restoreList(this, g)', 'SaveUi.importPick(this, g)', 'Ondevice.prepare(this, new File(g.gameDir), g.titleId, true)',
                      'Ondevice.manageJob(this)', 'PackUi.exportPick(this, g)', 'PackUi.importPick(this, g)', 'Folders.dialog(this, g)', 'Shortcuts.pin(this, g)', 'shareLog(g.titleId)', 'confirmRemove(g)'):
             self.assertIn(call, m, f'{call}: the page lost it')
         self.assertIn('void gameSettings(Game g)', ma)

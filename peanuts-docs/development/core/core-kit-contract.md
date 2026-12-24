@@ -15,7 +15,7 @@ Peanuts Native enforces a strict declarative boundary between the core engine an
 | 1. nativeProbeKit      -> validates ZIP bounds, zero game data, sig/cert     |
 | 2. nativeDiffKitImpact -> classifies meta / play_only / content / shaders /  |
 |                           code against installed pack                        |
-| 3. PnkCapabilitySheet  -> displays trust tier, holds, capabilities, Tier-2   |
+| 3. KitFile / KitAsk    -> displays trust tier, holds, capabilities, Tier-2   |
 |                           explicit opt-in gate                               |
 | 4. nativeInstallKit    -> extracts verified modules + compiles profile.bin   |
 +--------------------------------------+---------------------------------------+
@@ -111,7 +111,7 @@ App window [F .. E]:   F-------------------E   (PN_EPOCH_FLOOR=0 .. PN_EPOCH_CUR
 
 - baseline < F  -> BelowFloor (legacy path retired; app prompts silent kit update)
 - F <= base <= E -> InWindow / InWindowWithHolds (pinned behavior preserved across APK updates)
-- baseline > E  -> AboveCurrent (active gates up to E apply; PnkCapabilitySheet notes update)
+- baseline > E  -> AboveCurrent (active gates up to E apply; KitFile notes update)
 ```
 
 New games start at `E`. Existing kits advance from an older baseline to `E` only via a `.pnk` kit update (requiring zero APK rebuild) once validated by byte-identical build output, unused subsystem telemetry, direct device smoke pass, or engine-family canary soak.
@@ -378,11 +378,11 @@ On Android, four classes bridge this Rust trust contract to the player without d
 
 - **`dev.peanuts.build.PnkNative`**: thin JNI declarations mapping directly to `crates/android-pack-jni` (`probeKit`, `installKit`, `compileProfile`, `diffKitImpact`).
 - **`dev.peanuts.build.PnkImporter`**: parses Rust JSON contracts into typed Java models (`Tier`, `CapabilityState`, `BaselineStatus`, `ProbeResult`, `DiffResult`, `InstallResult`).
-- **`dev.peanuts.ui.PnkCapabilitySheet`**: renders the kit title, trust tier badge, compatibility chip, signature/key IDs, `[PN_EPOCH_FLOOR .. PN_EPOCH_CURRENT]` baseline status and declared `engine_holds`, requested capability states, granular install impact, and the mandatory **Tier-2 opt-in switch** (`requiresTier2OptIn()`). `install_kit_file` refuses Tier-2 archives with error code `tier_gate` unless `allow_tier2 = true` is explicitly passed after confirmation.
+- **`dev.peanuts.ui.KitFile`** and **`KitAsk`**: ask about the kit by what it is (signed, unsigned, older, for a newer app) and hold back a Tier-2 kit until the mandatory **I trust this file** switch is on. The Details (`KitDetails`) give the compatibility, signature/key IDs, `[PN_EPOCH_FLOOR .. PN_EPOCH_CURRENT]` baseline status and declared `engine_holds`, requested capability states, and granular install impact. `install_kit_file` refuses Tier-2 archives with error code `tier_gate` unless `allow_tier2 = true` is explicitly passed after confirmation.
 - **`dev.peanuts.build.PnkStore`**: persists verified kits under `files/peanuts/pnk/<TITLE_ID>/` with `.installed.json` metadata and atomic replacement, preserving user saves, layouts, and mods when upgrading a local kit to an Official catalog release.
 
 For kit authoring workflows and trust-chain CLI examples, see [pnk-kits.md](../pnk-kits.md). For runtime consumption of `profile.bin` and `PnEpochGateId`, see [runtime-config.md](runtime-config.md).
 
 ## Authorship and licensing
 
-The Core-to-Kit Contract, `.pnk` v1 architecture, `davdxpx/pnk-crates`, `crates/rt-config` policy and epoch boundary, typed `patch-ops/1` lowerer, and Android `PnkImporter` / `PnkCapabilitySheet` pipeline were designed and built by [davdxpx](https://github.com/davdxpx) (**Co-Lead & Chief Architect**), integrating lossless profile conversion and legacy `patches.tsv` support alongside upstream runtime and kit tooling by [igawa6](https://github.com/igawa6). `crates/` and `davdxpx/pnk-crates` are licensed under `GPL-3.0-only`.
+The Core-to-Kit Contract, `.pnk` v1 architecture, `davdxpx/pnk-crates`, `crates/rt-config` policy and epoch boundary, typed `patch-ops/1` lowerer, and Android `PnkImporter` / `PnkStore` pipeline were designed and built by [davdxpx](https://github.com/davdxpx) (**Co-Lead & Chief Architect**), integrating lossless profile conversion and legacy `patches.tsv` support alongside upstream runtime and kit tooling by [igawa6](https://github.com/igawa6). `crates/` and `davdxpx/pnk-crates` are licensed under `GPL-3.0-only`.

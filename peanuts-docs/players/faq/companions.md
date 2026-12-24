@@ -29,12 +29,11 @@ A game without a companion leaves the companion's place to the app's own pages o
 
 ### Which games have a companion?
 
-Open Settings › Screens › **Dual-screen companions**. It shows the catalog: **Your games** first, each with its
-companion or "No dual-screen companion for this game yet", then **For games you have not added yet**. The Companion
-column of the [supported games](../../../README.md#supported-games) table says which games are in the catalog.
+Open Settings › App › **Companions**. **My games** lists your games, each with its companion or "No companion for this
+game yet"; **All** adds the companions of games you do not have. The Companion column of the
+[supported games](../../../README.md#supported-games) table says which games are in the catalog.
 
-The catalog is read from the internet each time you open the page (**Refresh** reads it again), so it can change
-without an app update.
+The catalog is read from the internet, and **Check now** reads it again, so it can change without an app update.
 
 ### What can I do on a companion's pages?
 
@@ -51,7 +50,7 @@ The companions are published, with screenshots and what each one shows, in
 With the build (the usual way):
 
 1. Tap the game's cover to open its sheet.
-2. Look at the row **Install the companion**. It shows the companion's version and size. While its switch is on, the
+2. Look at the row **Install the companion too** under **Kit and companion**. It shows the companion's version and size. While its switch is on, the
    line ends in "after the build". The switch starts on for a device with a second screen, and off for one without.
 3. Tap **Build**. The companion is installed as the build's last step, **Installing the companion**.
 
@@ -62,14 +61,14 @@ step when the installed companion is as new as the catalog's.
 
 Later, for a game that is already built:
 
-1. Open Settings › Screens › **Dual-screen companions**.
-2. Find the game under **Your games** and tap **Install**.
-3. The line at the top says what it does, then "Installed" with the companion's name and version.
+1. Open Settings › App › **Companions**, or the game's page and there **Companion**.
+2. Tap **Install** in the game's row. A bar in the row shows how far it is; you can leave the page meanwhile.
 
-Or on the game's page: hold the cover, open **Companion**, then tap **Install**.
+What you should see: "Shows the next time the game starts", or "Up to date". On Home, the cover can show a small green
+badge with two bars at its bottom right. Start the game: the companion shows.
 
-What you should see: the row says the companion is installed, with its version and "up to date". On Home, the cover
-can show a small green badge with two bars at its bottom right. Start the game: the companion shows.
+**Download** on the page says whether the app keeps the companions of your games up to date by itself (**For my games**)
+or only shows what is new (**Only when I ask**).
 
 Close the game before you install. While it runs, an install is refused with "close the game first. Its companion
 cannot be changed while the game runs."
@@ -79,84 +78,61 @@ cannot be changed while the game runs."
 Install it from its `.dsmod.zip` file, the same file the catalog downloads. The catalog's files are named
 `<title ID>-<name>-<version>.dsmod.zip` and are on the companions' releases page; copy the file to the device.
 
-1. Open Settings › Screens › **Dual-screen companions** and tap **Install from file** ("A .dsmod.zip on this device. No
-   internet needed."). On a game's page it is **Companion** › **Install from file**: that one takes only that game's
-   companion.
-2. Pick the `.dsmod.zip` file.
-3. The app says what happened: **Companion installed**, with the companion's name, version and game; "Updated" from
-   one version to the other; **Already installed** ("Nothing changed."); or **Not installed** and why.
+1. Open Settings › App › **Companions** and tap **Import a file**.
+2. Pick the `.dsmod.zip` file. The app reads it, checks every part of it and looks for it in the catalog.
+3. A file the catalog has is installed as checked. Any other asks for your word first: turn on **I trust this file**,
+   then tap **Install**. A companion runs as a part of the app, so take one only from someone you trust.
 
 The file goes through the same checks as a catalog download: it must be a companion for one game, its zip must be
-whole, its module must match the checksums in its manifest, and it must not need a newer app. A file has no published
-checksum, so the companion shows as "unverified" (in **Versions**: "Installed, not verified.").
+whole, its module must match the checksums in its manifest, and it must not need a newer app. One the catalog does not
+have shows as "From a file, not checked".
 
-- A file for a game that is not in your library yet is installed too: "That game is not in your library yet. The
-  companion is used once you add and build it."
-- A file older than the installed version asks first: **Install an older version?** **Install older** installs it, and
-  the installed version stays on the device under **Versions**.
-- Later, **Update** on the game's page and a **Rebuild** install the catalog's version when it is newer.
+- A file for a game that is not in your library, or not built yet, is installed too and waits for its game.
+- A file older than the installed version asks first, and the installed version stays on the device under its versions.
+- When the catalog gets a companion for that game later, the row says "From a file. The catalog has it now". **Switch**
+  takes the catalog's, **Keep my file** keeps yours until there is a newer one. The app never replaces your file by itself.
 
 What the refusals mean:
 
-- "This file is not a dual-screen companion. Pick a .dsmod.zip file.", or "This file names no game, so it is not a
-  dual-screen companion.": pick the companion's own file.
-- "This companion file is damaged": download it again.
-- "This companion is for another game": you picked it on another game's page. Use that game's page, or Settings.
+- "This is not a kit or a companion": pick the companion's own file.
+- "This file is damaged": download it again.
 - "This companion needs a newer version of the app": update the app first ([how](updates.md)).
 - "close the game first": stop the game, then install.
 
 ### How do I see which version is installed, update it, or go back to an earlier one?
 
-See the version:
+See the version: Settings › App › **Companions**, or the game's page under **Companion**. The row says the installed
+version and "Up to date", or that a newer one is ready.
 
-- Settings › Screens › **Dual-screen companions**: each game's row says "installed" and the version, then "up to date"
-  or the newer version.
-- The game's page, **Companion** › **Dual-screen companion**: "Installed: version" and the version, then "up to date"
-  or "update" and the version "available", with "unverified" for one from a file.
-- The game's sheet: the companion row says the version installed and the one available.
+Update: tap **Update** in the row, or **Update all** at the top of the page. **Rebuild** updates it too: it "makes again
+what no longer fits this app version, and updates the dual-screen companion" ([building](building.md)).
 
-Update: tap **Update** in Settings › Screens › **Dual-screen companions** or on the game's page under **Companion**.
-**Rebuild** updates it too: it "makes again what no longer fits this app version, and updates the dual-screen
-companion" ([building](building.md)).
+Go back to an earlier version, or take another:
 
-Go back to an earlier version, or switch to another:
+1. Tap the row. It lists every version, newest first, with its date and what it changed. The installed one says "In use".
+2. Tap a version: **Update to**, **Go back to** or **Install** does what it says. With a controller, each version is one
+   stop, and A does what its button says.
 
-1. Open **Versions**: on the game's page under **Companion** (or tap the **Dual-screen companion** row), **Versions…**
-   in the game's sheet, or tap the game's row in Settings › Screens › **Dual-screen companions**.
-2. The sheet lists every release, newest first, each with its date and size. The installed one says "Installed and
-   verified." (or "Installed, not verified."), and one kept on this device says "On this device."
-3. Tap a row to read its release notes, with the game version it is for, its release date, its size and its checksum.
-4. Tap **Roll back** on an older version, or **Switch to** on a newer one (**Install** when none is installed).
-
-What you should see: "… is active. It loads at the game's next start." A version you used before is kept on the device
-and switches without a download. **Forget** deletes such a kept version; the catalog can download it again.
-
-Each download is checked against its published checksum before it is used. A release without one says "No checksum, so
-it cannot be installed."
+A version you used before stays on the device and comes back without a download. Each download is checked against its
+published checksum before it is used. A release without one says "No checksum, not installable".
 
 ### How do I remove a companion, or turn the second screen off for one game?
 
-Remove it: tap **Remove** in Settings › Screens › **Dual-screen companions** (shown when the companion is up to date)
-or on the game's page under **Companion**, or **Remove companion** in **Versions**. Every version of it on the device is
-deleted. The game and its saves stay, and the catalog can install the companion again. Close the game first.
+Remove it: open Settings › App › **Companions**, tap the bin at the top, then **Remove** in the game's row. Every version
+of it on the device is deleted. The game and its saves stay, and the catalog can install the companion again. Close the
+game first.
 
-Turn it off without removing it:
+Turn it off without removing it: turn off **Show the companion** on the game's page, under **Kit and companion** or
+**Companion**.
 
-1. Hold the game's cover and open **Companion**.
-2. Tap **Second screen**.
-3. Pick **Off**. **On** turns it back on.
-
-What you should see: the row reads "Off: the companion does not load". It applies from the game's next start. The
+It applies from the game's next start. The
 second screen then shows what Settings › Screens › **Games without a companion** says, and on a device with one screen
 the in-game menu has no **Companion** row.
 
 ### What happens with companions when I am offline?
 
-- Settings › Screens › **Dual-screen companions** says "The catalog could not be loaded. Check the connection, then
-  open it again." **Install from file** still works.
-- On the game's page, **Companion** says "Catalog not loaded. Check the connection." An installed companion keeps its
-  **Remove**.
-- **Versions** needs the catalog too, so you cannot switch versions offline.
+- Settings › App › **Companions** shows what is on this device and says "No internet". **Import a file** still works.
+- A version you used before is on the device, so you can go back to it.
 - The game's sheet may say "None for this game yet" although the game has one: the app reads the catalog when it scans
   your games. Go online, then Settings › Library › **Rescan**.
 - A build still finishes. Only the companion step fails, and the game plays without it until you install it.
@@ -166,7 +142,7 @@ the in-game menu has no **Companion** row.
 
 ### Can I use a companion on a phone with one screen?
 
-Yes. Install it as above (on a device without a second screen, the build's **Install the companion** switch starts off:
+Yes. Install it as above (on a device without a second screen, the build's **Install the companion too** switch starts off:
 turn it on, or install the companion later). Then, while the game runs:
 
 - Without a controller: open the in-game menu ([how](../Side-Panel-In-Game.md#open-and-close-them)) and tap

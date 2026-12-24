@@ -251,7 +251,14 @@ final class ShaderLibs {
         return (paused ? "Ready · shader update paused" : "Ready · updating shaders") + count + (!paused && eta != null && !eta.isEmpty() ? " · " + eta : "");
     }
 
+    /** What a time says while the count of shaders is not known: 0 is Profile.shaderTotal of a game a .pnk kit adds (PnkStore.overlayIndex), not a game without shaders */
+    private static final String UNKNOWN_MINUTES = "a few minutes to over half an hour";
+
+    /** The shaders a Prepare makes, for a sentence: "22,852 shaders", or "the game's shaders" while the count is not known (0) */
+    static String countText(Locale l, int n) { return n > 0 ? String.format(l, "%,d shaders", n) : "the game's shaders"; }
+
     static String minutesText(int n) {
+        if (n <= 0) return UNKNOWN_MINUTES;
         int[] m = minutes(n);
         return String.format(Locale.ROOT, "about %d-%d minutes", m[0], m[1]);
     }
@@ -261,6 +268,7 @@ final class ShaderLibs {
      * (Donkey Kong Bananza 74 s, ONDEVICE.md "Phone test status") and the shaders step as {@link #minutes}. DKB (22,852 shaders) 24-45, Mario Kart World (11,604) 16-30
      */
     static String jobMinutesText(int n) {
+        if (n <= 0) return UNKNOWN_MINUTES;
         int[] m = minutes(n);
         return String.format(Locale.ROOT, "about %d-%d minutes", m[0] + 2, m[1] + 5);
     }

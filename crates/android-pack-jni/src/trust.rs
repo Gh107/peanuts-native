@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::{PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use pnk::ops::{ProbeKitResult, probe_kit_bytes as pnk_probe_kit_bytes, to_json_string};
+use pnk::ops::{ProbeKitResult, probe_kit_bytes as pnk_probe_kit_bytes};
 use pnk_format::{
     DelegationEntry, DelegationRole, MAX_ARCHIVE_BYTES, PnkError, TrustPolicy, check_date_window,
     check_serial_not_rolled_back, open_container, parse_and_verify_delegations,
@@ -375,7 +375,7 @@ pub fn probe_kit_file_trusted(path: &Path) -> Result<String, PnkError> {
     if let Some(s) = guard.as_ref() {
         s.annotate(&mut res, &today);
     }
-    to_json_string(&res).map(crate::wrap_ok_json)
+    crate::probe_answer(&res)
 }
 
 #[cfg(test)]
@@ -551,6 +551,20 @@ mod tests {
             Some(key_id_hex(&pk(&ROOT)).as_str())
         );
         assert_eq!(res.delegation_role.as_deref(), Some("official_catalog"));
+    }
+
+    #[test]
+    fn the_apps_own_probe_says_what_a_kit_needs_more() {
+        let needs = String::from_utf8(open_container(&kit(TITLE, &OFFICIAL, None)).unwrap().kit_toml().to_vec())
+            .unwrap()
+            .replace("[abi]\n", "[abi]\nneeds = [\"kit.options\", \"kit.next\"]\n");
+        let rt = b"format = \"pnk-runtime/1\"\n[engine]\nfamily = \"custom\"\npreset = \"custom_v1\"\n[metadata]\nbaseline = 1\n";
+        let file = std::env::temp_dir().join(format!("pn-needs-{}.pnk", std::process::id()));
+        let zip = build_pnk_zip_with_cert(needs.as_bytes(), None, None, &[("profile/runtime.toml", rt, false)]).unwrap();
+        fs::write(&file, zip).unwrap();
+        let answer: serde_json::Value = serde_json::from_str(&probe_kit_file_trusted(&file).unwrap()).unwrap();
+        fs::remove_file(&file).unwrap();
+        assert_eq!(answer["missing"], serde_json::json!(["kit.next"]));
     }
 
     #[test]

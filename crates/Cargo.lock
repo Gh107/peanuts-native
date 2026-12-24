@@ -40,6 +40,7 @@ dependencies = [
  "mimalloc",
  "pnk",
  "pnk-format",
+ "pnk-profile",
  "rewriter",
  "rt-config",
  "serde",

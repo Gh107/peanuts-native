@@ -211,9 +211,9 @@ fn check_tree<R: Read + Seek>(
 
 /// Streaming NUP index reader over `Read + Seek`.
 ///
-/// Verifies the superblock and TOC SHA-256 using a fixed 64 KiB streaming buffer, then
-/// performs binary-search child lookups directly against the on-disk TOC via `Read + Seek`
-/// without loading the entire directory/file table or string pool into memory.
+/// Verifies the superblock and TOC SHA-256 using a fixed 64 KiB streaming buffer and the directories' tree
+/// ([`check_tree`], which holds the directory and child tables while it runs), then performs binary-search child lookups
+/// directly against the on-disk TOC via `Read + Seek` without keeping the tables or the string pool in memory.
 pub struct NupReader<R> {
     inner: R,
     superblock: NupSuperblock,

@@ -16,7 +16,7 @@ Peanuts Native executes Nintendo Switch 1 titles natively on Android ARM64 handh
 | 2. Android App Shell (dev.peanuts.* plain-Java modules, zero reflection)     |
 |    - MainActivity, GameActivity, Library, ConformanceActivity                |
 |    - PackService (RustPackCutover + RustPackBridge), PnkNative, PnkImporter, |
-|      PnkStore, PnkCapabilitySheet, FrameGenSheet, CompanionDisplayController |
+|      PnkStore, KitFile, KitAsk, FrameGenSheet, CompanionDisplayController    |
 +--------------------------------------+---------------------------------------+
                                        | Direct JNI (libpeanuts_pack.so +
                                        | libnxhost.so) + atomic PnLiveControls
@@ -215,7 +215,7 @@ Per-game intent never lives in shared engine branches; it flows through self-ver
      +--> PnkNative.probeKit        -> checks ZIP bounds, zero game data, Ed25519 tier
      +--> PnkNative.diffKitImpact   -> classifies meta | play_only | content |
      |                                 shaders | code against installed pack
-     +--> PnkCapabilitySheet        -> shows trust tier, holds, Tier-2 opt-in gate
+     +--> KitFile / KitAsk          -> shows trust tier, holds, Tier-2 opt-in gate
      +--> PnkNative.installKit      -> extracts verified modules + compiles profile.bin
                                        (< 10 ms on device, zero PC Gradle rebuild)
 ```
@@ -239,7 +239,7 @@ See [core-kit-contract.md](core-kit-contract.md) and [pnk-kits.md](../pnk-kits.m
 | `XclipseRadv` | `VK_DRIVER_ID_MESA_RADV` (3) | `PlacedMap` / `ExportedAlias` | Driver-probed quirk flags; skips blocking 2 s host-event probe; LSFG 65% flow, async on |
 | `GenericFallback` | PowerVR & Vulkan 1.2+ GPUs | `ShadowBufferPool` | Conservative Vulkan 1.2 fallback; LSFG 50% flow, async off |
 
-On the Android side, `app/src/main/java/dev/peanuts/` enforces static Java dispatch (`scripts/check_no_internal_reflection.py` forbids `Class.forName` over `dev.peanuts.*` or `dev.nxnative.*`). Kit handling sits cleanly in `build/PnkNative`, `build/PnkImporter`, `build/PnkStore`, and `ui/PnkCapabilitySheet`; asset splitting and rewriting route through `PackService`, `RustPackBridge`, and `RustPackCutover`; frame generation UI lives in `ui/FrameGenSheet`; companion display lifecycle is scoped to `CompanionDisplayController`; and standalone hardware diagnostics run in `ConformanceActivity` (`app/src/conformance/`).
+On the Android side, `app/src/main/java/dev/peanuts/` enforces static Java dispatch (`scripts/check_no_internal_reflection.py` forbids `Class.forName` over `dev.peanuts.*` or `dev.nxnative.*`). Kit handling sits cleanly in `build/PnkNative`, `build/PnkImporter`, `build/PnkStore`, and `ui/KitFile`; asset splitting and rewriting route through `PackService`, `RustPackBridge`, and `RustPackCutover`; frame generation UI lives in `ui/FrameGenSheet`; companion display lifecycle is scoped to `CompanionDisplayController`; and standalone hardware diagnostics run in `ConformanceActivity` (`app/src/conformance/`).
 
 ## C99 ABI headers (`cbindgen` boundary in `engine/include/`)
 

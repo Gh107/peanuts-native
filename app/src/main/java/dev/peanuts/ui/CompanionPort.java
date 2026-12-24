@@ -98,6 +98,22 @@ final class CompanionPort {
         return Installer.install(item.raw, root, cacheDir, p, knownBuildId, ctx);
     }
 
+    /** The game's PN_BUILD_ID (dev.peanuts.build.GameEnv.ensureBuildId writes it into the game's env), which a companion's module is checked against; null when it has none yet */
+    static String buildId(Context c, String titleId) {
+        for (String line : dev.peanuts.app.Prefs.gameEnv(c, titleId).split("\n")) {
+            String l = line.trim();
+            if (l.startsWith("PN_BUILD_ID=") && l.length() > 12) return l.substring(12).trim();
+        }
+        return null;
+    }
+
+    /** What install or activateLocalVersion found wrong with a version that is in place now (its module is not for this build of the game); null says nothing */
+    static void warned(android.app.Activity a, String version, String warning) {
+        if (warning != null) a.runOnUiThread(() -> {
+            if (!a.isFinishing() && !a.isDestroyed()) new Sheet(a).setTitle(version + " is active").setMessage(warning).setPositiveButton("OK", null).show();
+        });
+    }
+
     /** Installer.remove(root, package, ctx) */
     static void remove(File root, String packageName, Context ctx) throws IOException {
         Installer.remove(root, packageName, ctx);

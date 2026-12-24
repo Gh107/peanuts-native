@@ -70,6 +70,8 @@ public final class PrepareText {   // Home and Prepare use the same failure summ
     /** What a failure the app cannot name asks of the player: the card keeps the tool's own words for Details and the build log */
     static final String RETRY_SHARE = "Tap Retry. If it stops again, share the build log with a bug report.";
 
+    private static final String STORAGE_FULL = " The storage is full. Free some space, then tap Retry.";
+
     /** A failure: text for the card (short, plain), detail for Details (may be long), fix: FIX_* */
     static final class Failure {
         final String text, detail, fix;
@@ -137,7 +139,7 @@ public final class PrepareText {   // Home and Prepare use the same failure summ
         if (red.contains("MemoryError") || red.contains("out of memory") || code == 137)
             return coded(ID_MEMORY, step, code, red, new Failure(what + " The phone ran out of memory. Close other apps, then tap Retry.", detail, FIX_RETRY));
         if (red.contains("No space left") || red.contains("ENOSPC"))
-            return coded(ID_SPACE, step, code, red, new Failure(what + " The storage is full. Free some space, then tap Retry.", detail, FIX_RETRY));
+            return coded(ID_SPACE, step, code, red, new Failure(what + STORAGE_FULL, detail, FIX_RETRY));
         if (red.contains("did not build: no library written"))
             return coded(ID_SHADERS_FAILED, step, code, red, new Failure(what + " Some shaders could not be made. Try anyway builds the game without them, so some effects may not show.", detail, FIX_ANYWAY));   // build text in the player's words (0.1.8)
         if (red.contains("are not in the package"))
@@ -193,10 +195,15 @@ public final class PrepareText {   // Home and Prepare use the same failure summ
                 + " no data). Copy or dump the game again, then import it again.", detail, FIX_NONE, CAUSE_DAMAGED, 0, 0));
     }
 
-    /** The job itself failed (an exception in the service): plain words, the exception in Details */
+    /**
+     * The job itself failed (an exception in the service): plain words, the exception in Details. A full storage is no problem in the app: what the service writes
+     * itself (the tools it unpacks, a kit it places) meets it too, and says what a tool's stop says
+     */
     static Failure crashed(String step, String exception) {
-        Failure f = new Failure(step + " stopped because of a problem in the app. " + RETRY_SHARE, ID_APP + ": " + step + ", " + exception, FIX_RETRY);
-        f.id = ID_APP;
+        boolean full = exception.contains("No space left") || exception.contains("ENOSPC");
+        String id = full ? ID_SPACE : ID_APP;
+        Failure f = new Failure(step + (full ? " stopped." + STORAGE_FULL : " stopped because of a problem in the app. " + RETRY_SHARE), id + ": " + step + ", " + exception, FIX_RETRY);
+        f.id = id;
         return f;
     }
 

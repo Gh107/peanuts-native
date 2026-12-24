@@ -17,6 +17,55 @@ Container parsing, manifest/signature verification, typed patch-ops, runtime pro
 
 Pinning the same `pnk-crates` commit across the Android pack engine, Mistel Studio, and the kit catalog CI guarantees identical validation and avoids duplicated parsers.
 
+## Importing on Android
+
+**Import a file** on **Settings › App › Build kits** takes a kit, and so does **Import .pnk kit** on the page of a game the app has no
+profile for, which refuses a kit of another game. `KitFile` reads what the file is from what it holds, not from its name: a `.pnk`, an older
+`.zip` kit, a mod kit or a companion each go their own way, and a raw `profile.bin` is refused.
+
+The library reads and checks the kit (`PnkNative`, `PnkImporter`), and `Kits.pnkCodeProblem` refuses one that is not signed and changes the
+game's code; the dialog gives its reason. Every question has the kit's own **Details** (`KitDetails`): who signed it and with which keys, its
+authors, how it was tested, its baseline and holds, what it asks to do, and what it changes against the kit in use. A kit made for an older
+or newer app says so before the yes. What the player is asked depends on the kit:
+
+- signed: one question, and it goes in. A trusted creator's kit (tier 1) says that, not that the project signed it;
+- not signed (tier 2), and the feed has a signed one of the game: the signed one is offered first;
+- not signed, and there is none: it goes in only once **I trust this file** is on. Every file asks again. A kit
+  signed with a key the project does not know is one of these, and the question says so;
+- signed with a revoked key, or changed after it was signed: refused, with the reason;
+- an older `.zip`: the signed kit first, else `OldKit` makes a `.pnk` of it on the device (`crates/android-pack-jni/src/oldkit.rs`), which is
+  then a kit from a file like any other.
+
+Every way ends in `KitWork.put`. The kit is unpacked into a new folder, recorded there (`.installed.json`) and only then takes the place of
+the one before (`PnkStore.install`), in `files/peanuts/pnk/<title ID>/`. The kit it replaced stays beside it as `<title ID>.prev`, and the
+game's versions have **Go back to** it (`PnkStore.goBack`). The bin on the page removes both.
+
+A kit from a file is never replaced by itself. Its maker chose its version, so the number says nothing: the feed offers the signed kit
+whatever the two numbers are (`FeedEntry.fromFile`), until the player keeps the file, and then again only for a newer signed one
+(`PnkFeedClient.hold`). When both hold the same modules, the built game is recorded as built with the signed one and asks for no build.
+
+## What a kit needs of the app
+
+A kit names the app features it does not work without in `kit.toml`'s `[abi] needs`. The app has its own list, `FEATURES` in
+`crates/android-pack-jni/src/lib.rs`, beside the baseline window. Only the two lists decide whether the app can use a kit. The app's version
+name does not, so a build from source and a fork are judged by what they can do. `min_app` is the release those features come with, in words
+for the player.
+
+A change of the app that kits rely on (a new `game.tsv` key, a fix a game does not start without, a new shader archive reader) adds its name to
+`FEATURES` in the same pull request, and a row to `catalog/features.tsv` of peanuts-kits. A name is lower-case words joined by `.`, `-` or `_`,
+and is never removed or given another meaning.
+
+The feed (`PnkFeedClient`) lists the newest version of each kit and, under `older`, the newest version for apps that cannot use that one. So an
+app gets the newest kit it can use, and its versions say which one waits for a newer app. A kit picked by hand that needs more than the app
+has is not used, and the app says so. After an update of the app the kept feed is read again with the new list, without the network.
+
+A game whose tables the app carries itself counts as having the newest version of the app's own notes (`Kits.ownVersions`), so only a kit
+newer than those is an update.
+
+The feed is off in a release until the player allows it, and on in every other build. The setup's last step asks, and **Download** on
+**Settings › App › Build kits** changes it. That also says which kits `KitsAhead` keeps on the device: only their files come, and no game
+changes until the player updates it.
+
 ## Container layout and security bounds
 
 A `.pnk` archive is a bounded ZIP container with strict structural checks enforced on both read and write:
@@ -95,8 +144,16 @@ A kit can bring on-screen controller layouts for its game: each `ux/*.pnc` file 
 | Trusted Creator | `1` | Signed by a user-trusted creator key | `runtime_tuning`, `typed_patches`, `content_recipes`, `native_screen_fill`, `anchors` `auto_allowed`; `raw_code_cuts` and `custom_readers` `notice_required`; `.wasm` readers refused |
 | Local / Unsigned | `2` | Unsigned or unknown key | Data/recipes/screen-fill `auto_allowed`; tuning/patches/anchors `notice_required`; `raw_code_cuts` and `custom_readers` `opt_in_off_by_default` (refused by `install_kit_file` unless `allow_tier2 = true`) |
 
-On Android, `dev.peanuts.build.PnkNative` exposes the four operations implemented in `pnk::ops` (`nativeProbeKit`, `nativeInstallKit`, `nativeCompileProfile`, `nativeDiffKitImpact`), keeping all container hardening, tier gating, `profile.bin` compilation, and update-impact diffing inside Rust rather than duplicating TOML or ZIP parsers in Java. `PnkImporter`, `PnkStore`, `KitImportUi`, and `PnkCapabilitySheet` manage user-facing kit import, persistence, and 3-tier capability gating in the Android app.
+On Android, `dev.peanuts.build.PnkNative` exposes the four operations implemented in `pnk::ops` (`nativeProbeKit`, `nativeInstallKit`, `nativeCompileProfile`, `nativeDiffKitImpact`), keeping all container hardening, tier gating, `profile.bin` compilation, and update-impact diffing inside Rust rather than duplicating TOML or ZIP parsers in Java. `PnkImporter`, `PnkStore`, `KitFile`, and `KitAsk` manage user-facing kit import, persistence, and 3-tier capability gating in the Android app.
 
 The app's trust anchor is bundled in the APK under `app/src/main/assets/pnk-trust/`: `root_keys.toml` holds the official offline root key `peanuts-root` (key ID `4a264e92aec74b19`, checked by `tests/test_pnk_trust.py`), next to the optional root-signed `delegations.toml` and `revocations.toml`. Before the first kit is probed, `PnkTrust` hands the three files to `nativeSetTrust`, which builds the `TrustPolicy` for every later probe, install, diff and overlay plan: `official_catalog` and `trusted_ci` keys verify as Official, `maintainer` keys as Trusted Creator, a delegation only for the title IDs in its `scope_title_ids` and inside its date window (device UTC date), and revoked keys fail. The highest accepted `serial` of each list is kept in the app's prefs; an older list is refused. Each list is judged on its own (`crates/android-pack-jni/src/trust.rs` `TrustStore::update`): a refused one leaves what is held of it and never holds back the other, so a newer revocation list always applies. At the start the higher serial of the downloaded and the bundled copy of each list is used; when a revocation list was accepted before and none of that serial can be read, there is no trust at all (every kit tier 2). A kit feed is not accepted in a sync in which a list the server has was refused, or could not be stored; a list the server does not have (404) is fine. Without `root_keys.toml` the app keeps the default policy.
 
 Portable .pnk build kits were designed and built by [davdxpx](https://github.com/davdxpx).
+
+## Checking a change
+
+- `tests/test_pnk_importer.py`: `PnkImporter` and `PnkStore` on the JVM against the library's answers for made-up kits
+  (`crates/android-pack-jni/examples/pnk_ops_json.rs`), placing and removing, and the patch tables rule.
+- `tests/test_pnk_feed_client.py`: the feed, which version an app is offered, and what a kit's `game.tsv` gives the launcher.
+- `cargo test --workspace --locked` in `crates/` ([rust.md, Checking a change](rust.md#checking-a-change)).
+- `KitLayoutsJvmTest` and `PncJvmTest` (`tests/test_touch_controls.py`) for the controller layouts.

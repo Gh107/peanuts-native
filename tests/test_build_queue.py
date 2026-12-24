@@ -240,7 +240,7 @@ class Wiring(unittest.TestCase):
     def test_ctl(self):
         ctl = read(APP / 'main/java/dev/peanuts/ctl/Ctl.java')
         self.assertIn('queuedAnswer(res, id)', ctl)
-        self.assertIn('dev.peanuts.ui.Library.queuePrepare(a, dump)', ctl)
+        self.assertIn('dev.peanuts.ui.Library.queuePrepare(a, dump, id)', ctl)
         self.assertIn('r.stopAsked()', ctl)
         status = read(APP / 'main/java/dev/peanuts/ctl/Status.java')
         self.assertIn('m.put("queue", BuildPipeline.queueSnapshot());', status)

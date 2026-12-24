@@ -18,7 +18,7 @@ call `Haptics` themselves, and both would play.
 | `MainActivity.build()` | `else if (dev.peanuts.ui.BuildsPage.lay(this, content)) { ... }` before `buildHome`: the Builds page in Home's place while it is open |
 | `MainActivity.fromIntent()` | `dev.peanuts.ui.BuildsPage.fromIntent(this, i);` a build's notification opens the Builds page |
 | `MainActivity.onActivityResult()` | `if (dev.peanuts.ui.LibrarySettings.result(this, request, result, data)) return;` first (requests 60–66) |
-| `AndroidManifest.xml` | `CatalogActivity` under `@style/Theme.Peanuts`; no Peanuts launcher entry (MainActivity keeps LAUNCHER) |
+| `AndroidManifest.xml` | `KitsPage` under `@style/Theme.Peanuts`; no Peanuts launcher entry (MainActivity keeps LAUNCHER) |
 | `src/ondevice/AndroidManifest.xml` | the `BuildService` line (import → Prepare → companion) |
 
 `gameCard`, `manage`, `refresh` stay private in MainActivity: the hook passes them as method references (`addGame` stays in MainActivity, unused by Home since SPEC3).
@@ -59,7 +59,7 @@ call `Haptics` themselves, and both would play.
 - `SettingsSearch`, `AdvancedPort` — Settings' one search: the matching and order (Advanced's rule over every row), and Advanced's own search and page
   reached by reflection (`AdvancedSettings.table`, `AdvancedTable.visible`, `MainActivity.openAdvanced`).
 - `Haptics`, `Motion`: the launcher's feedback, six haptic words (TICK, CLICK, HEAVY, EDGE, DONE, REJECT) and six motion tokens (SNAP, FOCUS, ENTER, EXIT,
-  EMPHASIS, PROGRESS), called from `Library`, `GameSheet`, `LibrarySettings` and `CompanionVersions`, never from inside `PUi` (it stays a verbatim copy). No
+  EMPHASIS, PROGRESS), called from `Library`, `GameSheet`, `LibrarySettings` and `KitVersions`, never from inside `PUi` (it stays a verbatim copy). No
   upstream hook: the D-pad's focus haptic rides on the key listeners the library's own views have, the app-in-front flag and the focus after a game on
   activity lifecycle callbacks `Library.fill` registers, and the sheet and launch animations are resources in `src/main/res` found by name. Animations
   write alpha, translation and scale only, and none runs while a direction is held. `Library.render` skips a rebuild that would show the same thing, and a

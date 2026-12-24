@@ -181,7 +181,7 @@ class CompanionsWithoutASecondScreen(unittest.TestCase):
 
     def test_companion_loads_on_every_device_and_installs_by_default_with_a_second_display(self):
         self.assertIn('return v != null ? v : PHYSICAL;', read('dev/peanuts/settings/CompanionSection.java'))
-        self.assertIn('return of(c).contains(k) ? of(c).getBoolean(k, true) : Companion.hasSecondDisplay(c);', read('dev/peanuts/PeanutsPrefs.java'),
+        self.assertIn('return of(c).contains(k) ? of(c).getBoolean(k, true) : companionsAuto(c) || Companion.hasSecondDisplay(c);', read('dev/peanuts/PeanutsPrefs.java'),
                       'not chosen: a phone downloads no companion it did not ask for')
         self.assertNotIn('scrplay', read('dev/peanuts/settings/CompanionSection.java'))
 

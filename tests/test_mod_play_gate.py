@@ -129,7 +129,7 @@ class WiringTest(unittest.TestCase):
         src = GAME.read_text()
         start = method(src, '    private void start() {')
         hook = start.index('beforeNewBuild(save, game, id, saveId, packDir)')
-        self.assertLess(start.index('save = saveDir(files, game, saveId)'), hook)
+        self.assertLess(start.index('save = saveDir(files, game, saveId, id)'), hook)
         self.assertLess(hook, start.index('"DM_SAVE=" + save'))
         body = method(src, '    private void beforeNewBuild(File save, File game, String id, String saveId, File packDir) throws IOException {')
         # a failed copy stops a start of the game's own pack while code mods are on (Play without mods), the start #514 lost saves to

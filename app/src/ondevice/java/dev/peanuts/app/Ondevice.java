@@ -51,8 +51,8 @@ public final class Ondevice {
         root.addView(panel.view, index);
     }
 
-    /** Prepare the dump (MainActivity's Add game, a game card's Prepare again): checked off the main thread, then asked before anything is written */
-    static void prepare(MainActivity a, File dump, boolean again) { if (dev.peanuts.ui.Library.queuePrepare(a, dump)) return; if (panel != null && panel.a == a) panel.picked(dump, false, null, again); }   // while the library builds, its build queue takes this Prepare (issue #348)
+    /** Prepare the dump (MainActivity's Add game, a game card's Prepare again): checked off the main thread, then asked before anything is written. titleId: the card's */
+    static void prepare(MainActivity a, File dump, String titleId, boolean again) { if (dev.peanuts.ui.Library.queuePrepare(a, dump, titleId)) return; if (panel != null && panel.a == a) panel.picked(dump, titleId, false, null, again, false, false); }   // while the library builds, its build queue takes this Prepare (issue #348)
 
     /** Shaders a delta update of this pack translates (the profile's manifest rows for the pack's older libraries, ShaderLibs.toTranslate), -1 when the manifest has none of them */
     static int deltaShaders(File packDir, String titleId) { return Pack.deltaShaders(packDir, titleId); }
@@ -77,8 +77,8 @@ public final class Ondevice {
      */
     static void autoUpdate(MainActivity a, File dump, File packDir, String titleId) {
         if (panel != null && (panel.moddedAlive || dev.peanuts.build.ModdedBuild.isVariantPack(packDir))) return;   // not beside a build with code mods that runs (the packer runs one job), and never a variant's pack (its own build remakes it)
-        if (panel == null || panel.a != a || panel.alive() || deltaShaders(packDir, titleId) < 0 || !autoTried.add(dump.getPath())) return;
-        panel.picked(dump, true, packDir, false, true);
+        if (panel == null || panel.a != a || panel.alive() || deltaShaders(packDir, titleId) < 0 || !autoTried.add(titleId + ":" + dump.getPath())) return;
+        panel.picked(dump, titleId, true, packDir, false, true, false);
     }
 
     /**
@@ -87,10 +87,10 @@ public final class Ondevice {
      * (the card's check found no problem with it), its build one the profile knows (checked by picked: a build mismatch stops it), and no game or other job
      * running; once per dump per app process. The rewrite goes through the job's staging and swap, so a stopped update never leaves new code beside old tables
      */
-    static boolean autoCodeUpdate(MainActivity a, File dump, File packDir) {
+    static boolean autoCodeUpdate(MainActivity a, File dump, File packDir, String titleId) {
         if (panel != null && (panel.moddedAlive || dev.peanuts.build.ModdedBuild.isVariantPack(packDir))) return false;   // as autoUpdate: no job written while a build with code mods runs, none for a variant's pack
-        if (panel == null || panel.a != a || panel.alive() || gameRunning(a) || !autoTried.add("code:" + dump.getPath())) return false;
-        panel.picked(dump, true, packDir, true, true);
+        if (panel == null || panel.a != a || panel.alive() || gameRunning(a) || !autoTried.add("code:" + titleId + ":" + dump.getPath())) return false;
+        panel.picked(dump, titleId, true, packDir, true, true, false);
         return true;
     }
 
@@ -541,22 +541,23 @@ public final class Ondevice {
          * as it is; a pack that fits in part has only the rest redone; else the whole job. again: the user asked to prepare again (a game card's Manage): a pack
          * whose code another rewriter made has its code redone too
          */
-        public void picked(File dump, boolean start, File packOverride) { picked(dump, start, packOverride, false); }
+        void picked(File dump, boolean start, File packOverride) { picked(dump, null, start, packOverride, false, false, false); }
 
-        public void picked(File dump, boolean start, File packOverride, boolean again) { picked(dump, start, packOverride, again, false); }
-
-        /** card: an automatic update of a game card's pack (autoUpdate): packOverride is that pack, checked as the pack to keep; nothing else is started or asked */
-        void picked(File dump, boolean start, File packOverride, boolean again, boolean card) { picked(dump, start, packOverride, again, card, false); }
-
-        /** anyBuild: Try anyway for a dump of a build this app does not list (asked first: untested); a job beside the dump that was tried anyway keeps it */
-        void picked(File dump, boolean start, File packOverride, boolean again, boolean card, boolean anyBuild) {
+        /**
+         * titleId: the card's title, null for a dump picked without one. A collection's .nup is checked as the card's own program (Pack.memberProgram): the dump's
+         * title is its menu's, which this app has no profile for, and that refused every Prepare of its games (#3791).
+         * card: an automatic update of a game card's pack (autoUpdate): packOverride is that pack, checked as the pack to keep; nothing else is started or asked.
+         * anyBuild: Try anyway for a dump of a build this app does not list (asked first: untested); a job beside the dump that was tried anyway keeps it
+         */
+        public void picked(File dump, String titleId, boolean start, File packOverride, boolean again, boolean card, boolean anyBuild) {
             if (a.needAccess(dump)) return;
             android.widget.Toast.makeText(a, "Checking the game files…", android.widget.Toast.LENGTH_SHORT).show();   // build text in the player's words (0.1.8)
             new Thread(() -> {
                 Found f = new Found();
                 boolean any = anyBuild;
+                int program = Pack.memberProgram(dump, titleId);
                 try {
-                    String id = Pack.titleIdOf(dump);   // a .nup, a folder's base, or an update-only dump's newest update
+                    String id = program > 0 ? titleId : Pack.titleIdOf(dump);   // a .nup, a folder's base, or an update-only dump's newest update
                     File jf = Job.fileOf(DumpCheck.workOf(dump, id));
                     if (jf.isFile()) {
                         f.existing = jf;
@@ -565,7 +566,7 @@ public final class Ondevice {
                 } catch (IOException e) {
                     // DumpCheck says what is wrong
                 }
-                f.r = DumpCheck.check(dump, f.existing == null, any);
+                f.r = program > 0 ? DumpCheck.checkProgram(dump, program, f.existing == null) : DumpCheck.check(dump, f.existing == null, any);
                 if (f.r.ok() && (packOverride == null || card)) {
                     f.packDir = card ? packOverride : Folders.packFor(a, f.r.dump, f.r.titleId);
                     try {
@@ -651,8 +652,8 @@ public final class Ondevice {
             Profile prof = Profile.of(r.titleId);   // DumpCheck refused a dump without one
             // what it makes, how long, and the space it needs, plainly; where the files go is in Details
             String shown = Profile.shownVersion(r.titleId, r.version);   // build text in the player's words (0.1.8)
-            String text = String.format(Locale.getDefault(), "%s, %d DLC.\n\nThe app builds the game from your game files. Converting the game's code takes a few minutes, then it makes %,d shaders for this phone, %s in the background, best on the charger. You can tap Pause at any time.\n\nNeeds about 1.5 GB of free space, %.1f GB free now.",
-                    (!shown.isEmpty() ? PrepareText.capital(shown) : r.version == 0 ? "Base game" : "With an update") + (r.untested ? ", an untested game version" : ""), r.dlc, prof.shaderTotal,
+            String text = String.format(Locale.getDefault(), "%s, %d DLC.\n\nThe app builds the game from your game files. Converting the game's code takes a few minutes, then it makes %s for this phone, %s in the background, best on the charger. You can tap Pause at any time.\n\nNeeds about 1.5 GB of free space, %.1f GB free now.",
+                    (!shown.isEmpty() ? PrepareText.capital(shown) : r.version == 0 ? "Base game" : "With an update") + (r.untested ? ", an untested game version" : ""), r.dlc, ShaderLibs.countText(Locale.getDefault(), prof.shaderTotal),
                     ShaderLibs.jobMinutesText(prof.shaderTotal), r.free / 1073741824.0);
             String where = "Game files: " + r.dump + "\nVersion: " + Profile.versionName(r.version) + "\nWorking files: " + r.work + "\nBuild: " + AppStorage.pack(a, r.titleId)
                     + (r.build >= 0 && r.build != r.version ? "\nIts code is " + prof.buildName(r.build) : "") + (r.buildIds.isEmpty() ? "" : "\nBuild IDs: " + r.buildIds);
@@ -703,7 +704,7 @@ public final class Ondevice {
                 Game.put(a, g);   // one card per game (GameList)
                 a.refresh();
                 // the game's own build fits, but another program of its .nup (NUP.md, Programs) has no build yet: that one is built now
-                Job pj = programDue(r, a);
+                Job pj = r.program > 0 ? null : programDue(r, a);   // a collection's game: each card builds its own
                 if (pj != null) {
                     Job.remember(a, pj.file);
                     job = pj;
@@ -725,7 +726,7 @@ public final class Ondevice {
         void untested(DumpCheck.Result r, boolean start, File packOverride, boolean again) {
             Profile p = Profile.of(r.titleId);
             Ui.explain(a, "Untested game version" + (p != null ? " of " + p.name : ""), r.error + "\n\n" + PrepareText.ANYWAY_WARNING, r.detail)   // build text in the player's words (0.1.8)
-                    .setPositiveButton("Try anyway", (d, w) -> picked(r.dump, start, packOverride, again, false, true))
+                    .setPositiveButton("Try anyway", (d, w) -> picked(r.dump, r.titleId, start, packOverride, again, false, true))
                     .setNeutralButton("Use a pack…", (d, w) -> a.pickPackFor(r.dump, r.titleId))
                     .setNegativeButton("Cancel", null).show();
         }

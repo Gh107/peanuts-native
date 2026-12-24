@@ -38,7 +38,7 @@ Peanuts Native transitions from monolithic C and Python subsystems into the Rust
 | **Build Engine & `.pnk` Foundation** | `archives`, `shader-split`, `spv-passes`, `rewriter`, `golden`, `peanuts-pack`, `android-pack-jni`, `davdxpx/pnk-crates` | 100% SHA-256 parity in `crates/golden`; zero Scudo OOMs on large UE/Unity titles; on-device `profile.bin` compile |
 | **Control Plane & Epochs** | `rt-config`, `vka_rt_config.c`, `vka_ctl.c` | Zero `getenv()` / `VKA_ENV` in `engine/gfx/**`, `engine/host/**` (deny-by-default, allowlist <= 20 entries), `MIGRATED_C_FILES` and `crates/rt-*`; 271/271 `game.tsv` -> `runtime.toml` -> `PnEngineConfig` tests passing |
 | **Multi-GPU HAL & Frame Generation** | `rt-gpu-hal`, `rt-framegen`, `vka_hal.c`, `vka_shadow.c`, `vka_bcn_fallback.c`, `lsfg/*` | 9/9 PASS on `nxconformance` Standard and Simulated Mali modes; `fg.chain_smoke <= 4.0 MiB` RSS delta; `PN_GPU_FLOOR_BEAT=0` verified |
-| **Host, Companion & App Shell** | `rt-companion`, `CompanionDisplayController`, `PnkImporter`, `PnkStore`, `PnkCapabilitySheet` | Zero internal `Class.forName` reflection; `pn_companion_is_active() == 0` zero-idle verified; static Java dispatch |
+| **Host, Companion & App Shell** | `rt-companion`, `CompanionDisplayController`, `PnkImporter`, `PnkStore`, `KitFile` | Zero internal `Class.forName` reflection; `pn_companion_is_active() == 0` zero-idle verified; static Java dispatch |
 
 To track profile coupling across the 271-title corpus, `scripts/game_levels.py` prints each title's depth (`L0` data-only including `patches.tsv`, `L1` repair `goal: host` key or repair option in `docs_patches.py`, `L2` profile Python code in `patches.py`, `L3` game named in shared code), driving `L3` to zero and shrinking `L1` as root-cause fixes land.
 

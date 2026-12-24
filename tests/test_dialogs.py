@@ -99,7 +99,6 @@ class Helpers(unittest.TestCase):
             self.assertNotIn('box.setPadding(', s, name)
 
     def test_live_title_and_message(self):
-        self.assertIn('Sheet.title(dialog, PUi.joined("Versions", gameName));', read(UI / 'CompanionVersions.java'))
         self.assertIn('Sheet.title(d, on ? "Downloading build kits" : "Build kits");', read(UI / 'KitsUi.java'))
         self.assertIn('Sheet.message(d, no + " Press another button, or Back to cancel.");', read(UI / 'QuickButton.java'))
         for p, s in sources().items():

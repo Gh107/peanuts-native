@@ -451,6 +451,9 @@ public final class Pack {
         return out;
     }
 
+    /** The program of a collection's .nup that the card's title is (nupMembers), 0 for every other game: Prepare then checks and builds that program (DumpCheck.checkProgram) */
+    static int memberProgram(File game, String titleId) { return titleId != null && nupMembers(game).contains(titleId) ? Profile.program(titleId) : 0; }
+
     private static long le32(byte[] b, int o) {
         return (b[o] & 0xffL) | (b[o + 1] & 0xffL) << 8 | (b[o + 2] & 0xffL) << 16 | (b[o + 3] & 0xffL) << 24;
     }

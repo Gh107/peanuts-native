@@ -361,7 +361,7 @@ public final class GameCatalogPage extends Activity {
     private Section supported() {
         Section s = new Section("Supported");
         GameCatalog.Facts f = GameCatalog.facts(game.titleId);
-        if (game.companion) s.row("Dual-screen companion", "On the second screen while you play, from Settings, Screens.");
+        if (game.companion) s.row("Dual-screen companion", "On the second screen while you play, from Settings, App.");
         if (LdnGames.tested(game.titleId)) s.row("Play together", "Tested between two devices on the same Wi-Fi.");
         for (ModKits.Mod m : ModKits.mods(this, game.titleId)) {
             ModKits.Kit k = ModKits.newest(this, game.titleId, m.port, false);

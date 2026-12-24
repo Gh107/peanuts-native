@@ -31,7 +31,7 @@ Follow the repository directory layout and subsystem boundaries:
 - `crates/`: Rust Core workspace (`rt-config`, `rt-gpu-hal`, `rt-framegen`, `rt-companion`, `archives`, `shader-split`, `spv-passes`, `rewriter`, `golden`, `android-pack-jni`, `peanuts-pack`). Every new runtime, GPU HAL, frame-generation, companion, or packer subsystem belongs in Rust here rather than as a new C subsystem (enforced by `scripts/check_no_new_c_subsystems.py`).
 - `engine/include/`: generated C99 ABI headers (`cbindgen`: `pn_engine_config.h`, `pn_gpu_hal.h`, `pn_framegen.h`, `pn_core_host_api.h`) bridging `crates/` into C/C++. Never edit these headers by hand; regenerate them from their crates.
 - `engine/gfx/vk_android/`, `engine/gfx/nvn/`, `engine/host/`, `engine/peanuts/`: C/C++ runtime, Vulkan backend, multi-GPU HAL shims (`vka_hal.c`, `vka_shadow.c`, `vka_bcn_fallback.c`, `vka_conformance.c`), companion host hooks (`PnCoreHostApi`), and on-device NSP/XCI importer. Hot-path Vulkan files read configuration through `rt-config` (`vka_rt_config.c` and `PnLiveControls` via `vka_ctl.c`) with zero hot-path `getenv()` calls (enforced by `scripts/check_no_hotpath_env.py`).
-- `app/`: Android launcher (`dev.peanuts.*`), JNI pack bridge (`PnkNative`, `RustPackBridge`, `RustPackCutover`), `.pnk` import and capability UI (`PnkImporter`, `PnkStore`, `PnkCapabilitySheet`), `FrameGenSheet`, and standalone conformance runner (`ConformanceActivity`, `app/src/conformance/`). Internal `Class.forName("dev.peanuts.*")` or `Class.forName("dev.nxnative.*")` reflection is forbidden (enforced by `scripts/check_no_internal_reflection.py`).
+- `app/`: Android launcher (`dev.peanuts.*`), JNI pack bridge (`PnkNative`, `RustPackBridge`, `RustPackCutover`), `.pnk` import and capability UI (`PnkImporter`, `PnkStore`, `KitFile`), `FrameGenSheet`, and standalone conformance runner (`ConformanceActivity`, `app/src/conformance/`). Internal `Class.forName("dev.peanuts.*")` or `Class.forName("dev.nxnative.*")` reflection is forbidden (enforced by `scripts/check_no_internal_reflection.py`).
 - `games/`: per-game profiles (`game.tsv`, shader tables, `README.md`, `smoke.tsv`, optional `patches.py` / `patches.tsv`).
 - `packer/`: shader chain tools (`dmsh_*.py`, `vk_android_*.py`), the container readers (`packer/formats/`), legacy Python fallback helpers, and packer tests.
 - `tools/`: dev and diagnostic tools (`gpuprof.py`, `lint_python.py`, `android_replay.py`, docs gallery, …), none of them part of a build.
@@ -246,7 +246,7 @@ The checks to run on the APK that is to be published, after it is built and sign
 ### Build kits
 
 Build kits and the `.pnk` v1 kit ecosystem are designed by [@davdxpx](https://github.com/davdxpx) ([BUILD-KITS.md](peanuts-docs/development/BUILD-KITS.md), [pnk-kits.md](peanuts-docs/development/pnk-kits.md)) under `GPL-3.0-only`.
-In-app `.pnk` import (`PnkImporter`, `PnkStore`, `PnkCapabilitySheet`) checks a kit against `davdxpx/pnk-crates` and maps its capability tier into
+In-app `.pnk` import (`PnkImporter`, `PnkStore`, `KitFile`) checks a kit against `davdxpx/pnk-crates` and maps its capability tier into
 the launcher and `Profile.reload`.
 
 `scripts/kits.py`'s commands: [BUILD-KITS.md, Making and checking kits](peanuts-docs/development/BUILD-KITS.md#making-and-checking-kits). The commands of a

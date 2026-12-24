@@ -728,14 +728,14 @@ public final class Ctl {
         // while the library builds or its queue waits, Prepare again goes into the build queue (issue #348), as Storage › Prepare again does (Ondevice.prepare)
         if (BuildPipeline.busy()) {
             if (CtlPort.building(a, id)) throw new Request.Bad("busy", g.name + " is being built now.");
-            if (!dev.peanuts.ui.Library.queuePrepare(a, dump)) throw new Request.Bad("refused", "Prepare again could not be added to the build queue.");
+            if (!dev.peanuts.ui.Library.queuePrepare(a, dump, id)) throw new Request.Bad("refused", "Prepare again could not be added to the build queue.");
             if (!queuedAnswer(res, id)) throw new Request.Bad("refused", "Prepare again could not be added to the build queue.");
             return;
         }
         Object panel = Up.panel(a);
         if (panel == null) throw new Request.Bad("no_home", "Home's Prepare card is not there.");
         watch();
-        try { Up.panelPrepareAgain(panel, dump); } catch (ReflectiveOperationException | RuntimeException e) { watched(); throw e; }
+        try { Up.panelPrepareAgain(panel, dump, id); } catch (ReflectiveOperationException | RuntimeException e) { watched(); throw e; }
         long until = System.currentTimeMillis() + PREPARE_MS;
         UI.postDelayed(new Runnable() {
             @Override public void run() {

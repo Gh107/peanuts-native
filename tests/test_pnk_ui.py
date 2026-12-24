@@ -37,13 +37,11 @@ class SettingsAndFeedUi(unittest.TestCase):
             'PnkFeedClient.allowFeed(a, on)',
             'PnkFeedClient.readCachedSnapshot(app)',
             'PnkFeedClient.syncFeed(app,',
-            'PnkFeedClient.fetchKitToStage(app, entry,',
             'PnkFeedClient.entryFor(app, key)',
             'PnkTrust.trustStatus(app)',
             'PnkMigration.hasPendingLegacyMigration(app)',
             'PnkMigration.migrateLegacyIfNeeded(app,',
             'KitImportUi.pickPnk(a,',
-            'KitImportUi.presentStagedPnk(a, staged, entry.titleId,',
             'Sheet.message(d,',
             'static void invalidateFeedCache()',
             'private static void safeDismiss(Activity a, android.app.AlertDialog d)',
@@ -60,11 +58,47 @@ class SettingsAndFeedUi(unittest.TestCase):
         self.assertIn('Use a legacy .zip kit', kits)
         self.assertIn('inFlightEntries', kits)
 
-    def test_staged_pnk_handoff_uses_capability_sheet(self):
-        imp = read_ui('KitImportUi.java')
-        self.assertIn('public static void presentStagedPnk(', imp)
-        self.assertIn('probeAndShowStagedPnk(', imp)
-        self.assertIn('PnkCapabilitySheet.show(', imp)
+    def test_a_kit_goes_in_one_way(self):
+        """A signed kit goes in without a question, one from a file only after the player's word, and both through KitWork.put and its code check"""
+        work, file = read_ui('KitWork.java'), read_ui('KitFile.java')
+        put = work[work.index('static PnkStore.InstalledKit put('):]
+        self.assertLess(put.index('Kits.pnkCodeProblem('), put.index('PnkStore.install('))
+        kit = work[work.index('static void kit(Context c'):work.index('/** Keeps a version that waits')]
+        self.assertIn('probe.tier.level >= 2) throw', kit, 'the feed brings signed kits only')
+        self.assertIn('put(app, staged, probe, false)', kit)
+        unsigned = file[file.index('private void unsigned('):]
+        self.assertIn('.trust()', unsigned[:unsigned.index('.show(')])
+        convert = file[file.index('private void convert('):]
+        self.assertLess(convert.index('Kits.pnkCodeProblem('), convert.index('put(p, true, held)'))
+        self.assertEqual(file.count('KitWork.put(app, f, p, unsigned)'), 1, 'both the .pnk and the one made from a .zip go through put')
+        self.assertEqual(file.count('PnkStore.install('), 0)
+
+    def test_the_signed_kit_never_replaces_a_file_by_itself(self):
+        kits, shelf = read_ui('KitsUi.java'), read_ui('KitShelf.java')
+        get = kits[kits.index('static void downloadPnkUpdate('):]
+        self.assertLess(get.index('if (entry.fromFile) {'), get.index('KitWork.kit('))
+        self.assertIn('if (file) return e != null && e.hasUpdate ? State.SIGNED', shelf)
+        page = read_ui('KitsPage.java')
+        update = page[page.index('private void updateAll() {'):]
+        self.assertIn('i.state == KitShelf.State.UPDATE)', update[:update.index('KitRow.start(')], 'Update all leaves a file\'s kit to its own question')
+
+    def test_two_pages_of_the_same_parts(self):
+        page = read_ui('KitsPage.java')
+        for word in ('"Check now"', '"Download"', '"Import a file"', '"Update all"', '"My games"', '"From a file "', '"Waiting "'):
+            self.assertIn(word, page)
+        versions = read_ui('KitVersions.java')
+        self.assertNotIn('"Remove', versions, 'the versions hold the changelog alone; the bin on the page removes')
+        self.assertNotIn('.toggle(', versions)
+
+    def test_a_game_only_home_knows_is_the_players(self):
+        """Without file access the scan sees no games, and a build in the app's own folder is only in upstream's list: its kit and companion count as the player's"""
+        shelf = read_ui('KitShelf.java')
+        self.assertEqual(shelf.count('for (LibraryScanner.Title t : library(c))'), 2)   # Build kits and Companions
+        self.assertIn('GamePictures.games(Library.titlesNow(), known)', shelf)
+        self.assertIn('throw new IOException("cannot activate " + packageName', (REPO / 'app/src/main/java/dev/peanuts/companion/Installer.java').read_text(encoding='utf-8'))   # KitWork.words knows it by its start
+        for f in ('KitRows.java', 'KitVersions.java', 'KitFile.java', 'KitAsk.java', 'KitWork.java'):
+            self.assertIn('KitShelf.titleOf(', read_ui(f), f)
+            self.assertNotIn('GameSheet.titleOf(', read_ui(f), f)
 
 
 class AboutEntries(unittest.TestCase):
@@ -108,8 +142,6 @@ class UpdateBadges(unittest.TestCase):
         sheet = read_ui('GameSheet.java')
         self.assertIn('KitsUi.cachedEntry(titleId)', sheet)
         self.assertIn('KitsUi.refreshFeedEntryAsync(a, titleId,', sheet)
-        self.assertIn('KitsUi.downloadPnkUpdate(a, entry, this::afterPnkImported)', sheet)
-        self.assertIn('r.view.setEnabled(false);', sheet)
         self.assertNotIn('PnkFeedClient.entryFor(', sheet)
 
         lib = read_ui('Library.java')

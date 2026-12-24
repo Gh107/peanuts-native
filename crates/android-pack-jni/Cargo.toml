@@ -17,6 +17,7 @@ hex.workspace = true
 jni-sys.workspace = true
 pnk.workspace = true
 pnk-format.workspace = true
+pnk-profile.workspace = true
 rewriter = { path = "../rewriter" }
 rt-config = { path = "../rt-config" }
 serde.workspace = true
