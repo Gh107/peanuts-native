@@ -1,13 +1,47 @@
 """Exercise the launch and pack-service profile cache across a same-version APK update, with the pairs and recorded programs made from tools.zip (ProfilePairs, ProfileManifest)."""
 from pathlib import Path
+import importlib.util
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+FORM = ROOT / 'app/src/main/java/dev/peanuts/build/ProfileForm.java'
+# The schemas players' packs have; add each release's (gen_runtime_profile.py schema). core-0.1.5's profiles were shorter: no step can bring them here
+RELEASED = {'core-0.1.6': 1019511622}
+
+
+class ProfileSchema(unittest.TestCase):
+    """A pack keeps the profile.bin of the app version that built it, and the host starts with its own schema alone."""
+    def test_a_changed_schema_has_a_step_from_each_release(self):
+        sys.path.insert(0, str(ROOT / 'games'))
+        self.addCleanup(sys.path.remove, str(ROOT / 'games'))
+        spec = importlib.util.spec_from_file_location('gen_runtime_profile', ROOT / 'engine/peanuts/profile/gen_runtime_profile.py')
+        gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen)
+        form = FORM.read_text(encoding='utf-8')
+        self.assertIn(f'SIZE = {gen.layout_size()};', form)
+        steps = [[int(n.strip().rstrip('L')) for n in row.split(',')] for row in re.findall(r'\{([^{}]+)\}', re.search(r'STEPS = \{(.*?)\};', form, re.S).group(1))]
+        now = gen.schema_version()
+        lacks = [name for name, schema in RELEASED.items() if schema != now and not any(s[:2] == [schema, now] for s in steps)]
+        self.assertFalse(lacks, f"""The form of profile.bin changed: its schema is {now}, and there is no step to it from {', '.join(lacks)}. Games built with a .pnk kit or with mods keep the old
+file and would not start after the update. Add a step to ProfileForm.STEPS with the offsets of the fields that mean something else now, and name these fields below. Where fields moved or the size
+changed no such step can exist: then say in the release notes that these games have to be built again, and in this test why there is none.""")
+        # the step's offsets are the fields' whose meaning changed since core-0.1.6
+        step = [s for s in steps if s[:2] == [RELEASED['core-0.1.6'], now]]
+        game, header = gen.gamepy.all_games()[0], gen.gamepy.header
+        self.addCleanup(setattr, gen.gamepy, 'header', header)
+
+        def built(macro, value):
+            gen.gamepy.header = lambda g: re.sub(rf'(#define DM_GAME_{macro}) \S+', rf'\1 {value}', header(g))
+            return gen.build_profile_bytes(game)
+        at = [next(i for i, (x, y) in enumerate(zip(built(m, 0), built(m, 1))) if x != y) for m in ('TAIL_RELEASE', 'TAIL_DECLARED_SIZES')]
+        self.assertEqual(step[0][2:], at)
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'JDK required')
@@ -37,8 +71,11 @@ public class Context {
     public File getCacheDir() { return new File("private/cache"); }
     public Context getAssets() { return this; }
     public Context getApplicationContext() { return this; }
+    public String kitOnly = "";   // a game the APK has no files of
+    public String[] list(String dir) { return dir.equals("profiles") ? new String[] {"title.seed", "title.profile.bin"} : new String[0]; }
     public InputStream open(String path) throws IOException {
         opens++;
+        if (path.equals("profiles/" + kitOnly + ".profile.bin")) throw new FileNotFoundException(path);
         if (path.equals("pack/tools.zip")) {
             if (tools == null) throw new FileNotFoundException(path);
             return new ByteArrayInputStream(tools);
@@ -57,6 +94,8 @@ public class Context {
         return new AssetFileDescriptor(apk, before.length, tools.length);
     }
 }''',
+            'dev/peanuts/build/ModdedBuild.java': 'package dev.peanuts.build; class ModdedBuild { static boolean isVariantPack(java.io.File f) { return f.getName().startsWith("variant"); } }',
+            'android/util/Log.java': 'package android.util; public class Log { public static int i(String t, String m) { return 0; } }',
             'android/content/res/AssetFileDescriptor.java': '''package android.content.res;
 import java.io.*;
 public class AssetFileDescriptor implements Closeable {
@@ -138,12 +177,50 @@ public class Check {
 
         Path pack = Files.createDirectory(Path.of("mod"));
         Path override = pack.resolve("profile.bin");
-        Files.write(override, new byte[]{4});
+        c.profile = new byte[] {'P', 'N', 'R', 'P', 1, 0, 0, 0, 3};
+        byte[] four = {'P', 'N', 'R', 'P', 1, 0, 0, 0, 4}, five = {'P', 'N', 'R', 'P', 1, 0, 0, 0, 5}, older = {'P', 'N', 'R', 'P', 0, 0, 0, 0, 6};
+        Files.write(override, four);
         Path mod = file(GenericProfile.envLines(c, "title", pack.toFile()).get(0));
-        assert Files.readAllBytes(mod)[0] == 4 && !mod.equals(file(updated.get(0)));
-        Files.write(override, new byte[]{5});
+        assert Files.readAllBytes(mod)[8] == 4 && !mod.equals(file(updated.get(0)));
+        Files.write(override, five);
         GenericProfile.envLines(c, "title", pack.toFile());
-        assert Files.readAllBytes(mod)[0] == 5;
+        assert Files.readAllBytes(mod)[8] == 5 && GenericProfile.outdated(c, "title", pack.toFile()) == null;
+        // one of another app version, which the host refuses: a build with mods says what to do, and the build that makes it new does not read it
+        c.pm.lastUpdateTime++;
+        Files.write(override, older);
+        assert GenericProfile.outdated(c, "title", pack.toFile()).contains("again with its mods");
+        assert Files.readAllBytes(file(GenericProfile.envLines(c, "title", pack.toFile()).get(0)))[8] == 3;
+        // ... a game the app knows, built with a .pnk kit, plays with the app's profile; one that only a kit knows says what to do
+        Files.write(pack.resolve(dev.peanuts.build.PnkStore.BUILT_WITH), "kit\\tid 1.0.1 sha\\n".getBytes());
+        assert GenericProfile.outdated(c, "title", pack.toFile()) == null;
+        c.kitOnly = "kitgame";
+        assert GenericProfile.outdated(c, "kitgame", pack.toFile()).contains("Build the game again to play");
+        // one of the last release is brought to today's form: the fields that mean something else since are not set, the rest stays, and so does the pack's file
+        byte[] host = c.profile, release = new byte[8888];
+        for (int i = 0; i < release.length; i++) release[i] = (byte) (i * 7 + 1);
+        java.nio.ByteBuffer head = java.nio.ByteBuffer.wrap(release).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        head.putInt(0, 0x504e5052).putInt(4, 1019511622);
+        c.profile = java.nio.ByteBuffer.allocate(9).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(0x504e5052).putInt((int) 2534698773L).put((byte) 3).array();
+        byte[] want = release.clone();
+        java.nio.ByteBuffer.wrap(want).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(4, (int) 2534698773L).putInt(2024, 0).putInt(8620, 0);
+        Files.write(override, release);
+        assert GenericProfile.outdated(c, "kitgame", pack.toFile()) == null;
+        assert Arrays.equals(Files.readAllBytes(file(GenericProfile.envLines(c, "kitgame", pack.toFile()).get(0))), want) && Arrays.equals(Files.readAllBytes(override), release);
+        c.pm.lastUpdateTime++;   // (a built-in game with a kit: the app's own, the newer one)
+        assert Files.readAllBytes(file(GenericProfile.envLines(c, "title", pack.toFile()).get(0)))[8] == 3;
+        Files.delete(pack.resolve(dev.peanuts.build.PnkStore.BUILT_WITH));   // a build with mods: its own, which names their modules
+        assert GenericProfile.outdated(c, "title", pack.toFile()) == null && Arrays.equals(Files.readAllBytes(file(GenericProfile.envLines(c, "title", pack.toFile()).get(0))), want);
+        // ... also where a kit is installed: the variant's folder says that it is one
+        Path variant = Files.createDirectory(Path.of("variant"));
+        Files.write(variant.resolve("profile.bin"), release);
+        Files.write(variant.resolve(dev.peanuts.build.PnkStore.BUILT_WITH), "kit\\tid 1.0.1 sha\\n".getBytes());
+        assert Arrays.equals(Files.readAllBytes(file(GenericProfile.envLines(c, "title", variant.toFile()).get(0))), want);
+        Files.write(override, Arrays.copyOf(release, 8000));   // a cut one
+        assert GenericProfile.outdated(c, "title", pack.toFile()).contains("with its mods");
+        c.profile = host;
+        c.pm.lastUpdateTime++;
+        Files.write(override, five);
+        assert GenericProfile.outdated(c, "kitgame", pack.toFile()) == null && GenericProfile.outdated(c, "title", Path.of("none").toFile()) == null;
         // a pack a remote APK built keeps its build kit's play files (<pack>/kit/)
         Path built = Files.createDirectories(Path.of("built/kit"));
         byte[] own = {'P', 'N', 'R', 'P', 1, 0, 0, 0, 10}, kept = {'P', 'N', 'R', 'P', 1, 0, 0, 0, 20}, later = {'P', 'N', 'R', 'P', 2, 0, 0, 0, 30};
@@ -166,8 +243,8 @@ public class Check {
         Files.write(built.resolve("profile.bin"), new byte[]{'P', 'N'});   // a cut one
         assert Arrays.equals(Files.readAllBytes(file(GenericProfile.envLines(c, "title", built.getParent().toFile()).get(0))), later);
         // a mod's own profile.bin still comes first
-        Files.write(built.getParent().resolve("profile.bin"), new byte[]{9});
-        assert Files.readAllBytes(file(GenericProfile.envLines(c, "title", built.getParent().toFile()).get(0)))[0] == 9;
+        Files.write(built.getParent().resolve("profile.bin"), new byte[]{'P', 'N', 'R', 'P', 2, 0, 0, 0, 9});
+        assert Files.readAllBytes(file(GenericProfile.envLines(c, "title", built.getParent().toFile()).get(0)))[8] == 9;
         // a pack a bundled APK built, in a remote one without its kit and without network: the APK's own profile, and the list the bundled APK made
         Path before = Files.createDirectories(Path.of("before"));
         List<String> moved = GenericProfile.envLines(c, "title", before.toFile());
@@ -211,7 +288,7 @@ public class Check {
             (work / 'expected.manifest').write_bytes(bytes.fromhex('00000000000000aa' '00000000000000cc') + bytes(32) + bytes([2, 0, 0, 0, 1, 0, 0, 0]) + bytes(8))
             (work / 'expected.pairs').write_bytes(bytes.fromhex('00000000000000aa00000000000000bb' '00000000000000bb00000000000000aa'))
             build = ROOT / 'app/src/main/java/dev/peanuts/build'
-            subprocess.run(['javac', '-d', '.', *sources, *(build / n for n in ('GenericProfile.java', 'ProfilePairs.java', 'ProfileManifest.java', 'Kits.java', 'ModKits.java', 'KitNotes.java', 'BuildListener.java', 'BuildLogBundle.java', 'BuildLog.java', 'PnkStore.java', 'PnkImporter.java', 'PnkNative.java')),
+            subprocess.run(['javac', '-d', '.', *sources, *(build / n for n in ('GenericProfile.java', 'ProfileForm.java', 'ProfilePairs.java', 'ProfileManifest.java', 'Kits.java', 'ModKits.java', 'KitNotes.java', 'BuildListener.java', 'BuildLogBundle.java', 'BuildLog.java', 'PnkStore.java', 'PnkImporter.java', 'PnkNative.java')),
                             *(build.parent / 'mods' / n for n in ('ModPort.java', 'PortInstall.java', 'ModStore.java', 'Bflan.java', 'Bflyt.java', 'Bntx.java', 'Msbt.java', 'Sarc.java'))], cwd=work, check=True)
             subprocess.run(['java', '-ea', 'Check'], cwd=work, check=True)
 

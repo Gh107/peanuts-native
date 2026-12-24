@@ -1061,6 +1061,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                     "DM_ROMFS=" + romfs, "DM_SAVE=" + save, "DM_TEMP=" + temp, "DM_ROOT=" + root, "DM_AOC_DIR=" + aoc,
                     "HOME=" + files, "TMPDIR=" + getCacheDir(), "DM_BUILD_COMMIT=" + BuildConfig.NX_COMMIT,
                     "DM_CTL=" + new File(files, "ctl.txt"), "NX_EXIT_RECORD=" + ExitWatch.record(this)));   // live control lines (peanuts-docs/development/android/TESTING.md "Live control", tools/nxctl.sh); DM_CTL= in env.txt turns it off
+            String outdated = dev.peanuts.build.GenericProfile.outdated(this, id, packDir);
+            if (outdated != null) throw new IOException(outdated);
             env.addAll(dev.peanuts.build.GenericProfile.envLines(this, id, packDir));   // PEANUTS: packDir: a modded variant's own profile.bin (GenericProfile)   // PEANUTS: -PnxGenericHost=true DM_PROFILE_PATH/DM_PROFILE_SEED; empty list otherwise
             dev.peanuts.build.PnkStore.Compat compat = dev.peanuts.build.PnkStore.compat(this, id);   // the signed .pnk kits' fix tables (pnk-kits.md "Fix table"): the host loads them before any device
             if (!compat.load.isEmpty()) env.add("DM_COMPAT_KITS=" + compat.env());

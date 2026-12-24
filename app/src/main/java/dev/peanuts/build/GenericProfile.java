@@ -39,17 +39,17 @@ public final class GenericProfile {
             installed = 0;   // Still usable. Refresh the assets on this launch.
         }
 
-        File override = packDir == null ? null : new File(packDir, "profile.bin");
+        byte[] own = packDir == null ? null : own(c, titleId, packDir, new File(packDir, "profile.bin"));
         boolean kept = plays(c, titleId, packDir);
         File[] kit = kept ? null : kitPlay(c, titleId, dir);   // a game a build kit added (Kits.overlay), before its pack keeps the kit's: the APK has no play files of it
         boolean pnkInstalled = PnkStore.installedMeta(c, titleId) != null;
         File profile;
-        if (override != null && override.isFile()) {
-            try (InputStream in = new FileInputStream(override)) {
-                profile = install(in, new File(dir, titleId + ".mod.profile.bin"), 0);
-            }
+        if (own != null) {
+            profile = install(new ByteArrayInputStream(own), new File(dir, titleId + ".mod.profile.bin"), 0);
         } else if (kept) {   // a remote build's own, from its build kit (a fix of the play files replaces it)
             profile = Kits.kept(packDir, Kits.PROFILE);
+            byte[] was = Files.readAllBytes(profile.toPath()), now = asHost(c, titleId, was);
+            if (now != null && now != was) profile = install(new ByteArrayInputStream(now), new File(dir, titleId + ".mod.profile.bin"), 0);
         } else if (kit != null) {
             profile = kit[0];
         } else {
@@ -70,6 +70,62 @@ public final class GenericProfile {
                 "DM_PROFILE_PAIRS=" + (pairs != null && pairs.length() > 0 ? pairs.getPath() : ""),
                 "DM_PROFILE_PROGRAMS=" + (programs != null && programs.length() > 0 ? programs.getPath() : ""),
                 "DM_PROFILE_MANIFEST=" + (manifest != null && manifest.length() > 0 ? manifest.getPath() : ""));
+    }
+
+    /**
+     * A profile in the form this app's host reads (ProfileForm; the host refuses to start with any other), null when it cannot be brought there. All profiles of an
+     * APK have one form, so one of a game the APK lacks is held against any of them
+     */
+    private static byte[] asHost(Context c, String titleId, byte[] profile) throws IOException {
+        String mine = titleId + ".profile.bin", any = null;
+        String[] names = c.getAssets().list("profiles");
+        if (names != null) for (String n : names) if (n.endsWith(".profile.bin") && (any == null || n.equals(mine))) any = n;
+        if (any == null) return profile;   // nothing to hold it against
+        try (InputStream in = c.getAssets().open("profiles/" + any)) { return ProfileForm.as(profile, form(in)); }
+    }
+
+    /**
+     * What the pack's own profile (written by the app version that built it) plays with: itself, or brought to this version's form; null without one, when it cannot
+     * be, and for a built-in game built with a .pnk kit under another version: the app's own profile is the newer one then
+     */
+    private static byte[] own(Context c, String titleId, File packDir, File file) throws IOException {
+        if (!file.isFile()) return null;
+        byte[] was = Files.readAllBytes(file.toPath()), now = asHost(c, titleId, was);
+        if (now == was) return now;
+        boolean apps = apps(c, titleId, packDir);
+        android.util.Log.i("PeanutsKits", titleId + ": the pack's profile is of another app version, " + (apps ? "the app's own plays" : now != null ? "brought to this one's form" : "it cannot be read") + " (" + file + ")");
+        return apps ? null : now;
+    }
+
+    /** Whether the app has a profile of the game that can stand in for the pack's: not for a build with mods, whose own names the modules the mods add */
+    private static boolean apps(Context c, String titleId, File packDir) throws IOException {
+        if (ModdedBuild.isVariantPack(packDir) || "none".equals(PnkStore.builtWith(packDir))) return false;   // no kit wrote it, so mods did
+        try (InputStream in = c.getAssets().open("profiles/" + titleId + ".profile.bin")) { return true; }
+        catch (FileNotFoundException e) { return false; }   // a game that only a kit knows
+    }
+
+    /** Whether a build has nothing to do for the pack's own profile: none, or one this app version wrote (Prepare; an older one lacks what its kit or mods say now) */
+    static boolean fresh(Context c, String titleId, File packDir) {
+        try {
+            File own = new File(packDir, "profile.bin");
+            if (!BuildConfig.NX_GENERIC_HOST || !own.isFile()) return true;
+            byte[] was = Files.readAllBytes(own.toPath());
+            return asHost(c, titleId, was) == was;
+        } catch (IOException e) { return true; }
+    }
+
+    /** Whether the pack starts with a profile (outdated). One that cannot be judged counts as fitting */
+    public static boolean current(Context c, String titleId, File packDir) {
+        try { return outdated(c, titleId, packDir) == null; } catch (IOException e) { return true; }
+    }
+
+    /** Why a pack cannot be started because its own profile is of an app version whose form cannot be brought to this one's, null when it can */
+    public static String outdated(Context c, String titleId, File packDir) throws IOException {
+        if (!BuildConfig.NX_GENERIC_HOST) return null;
+        File own = new File(packDir, "profile.bin"), kept = Kits.remote() ? Kits.kept(packDir, Kits.PROFILE) : null;
+        boolean mods = own.isFile() && (ModdedBuild.isVariantPack(packDir) || "none".equals(PnkStore.builtWith(packDir)));
+        if (own.isFile() ? own(c, titleId, packDir, own) != null || apps(c, titleId, packDir) : kept == null || !plays(c, titleId, packDir) || asHost(c, titleId, Files.readAllBytes(kept.toPath())) != null) return null;
+        return "Another version of this app made this build. Build the game again" + (mods ? " with its mods" : "") + " to play it. Your saves are kept, and what did not change is not made again.";
     }
 
     /**

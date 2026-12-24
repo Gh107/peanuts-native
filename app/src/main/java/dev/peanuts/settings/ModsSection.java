@@ -191,11 +191,11 @@ public final class ModsSection {
 
     /**
      * Why a start cannot take the variant's pack, null when it can: there is none, its build did not finish (ModdedBuild.variantProblem), or its own profile
-     * is of another version of the app ({@link #staleProfile}). Play then waits for the build with mods (waitText); "Build with mods" says why
+     * is of another version of the app (dev.peanuts.build.GenericProfile.current). Play then waits for the build with mods (waitText); "Build with mods" says why
      */
     private static String variantProblem(android.content.Context c, String titleId, File normalPack, File variantPack) {
         String why = ModdedBuild.variantProblem(variantPack);
-        if (why == null && staleProfile(c, titleId, variantPack)) why = "it was made by another version of the app";
+        if (why == null && !dev.peanuts.build.GenericProfile.current(c, titleId, variantPack)) why = "it was made by another version of the app";
         // The shader library this app's host loads (Pack.libraryOf): the game's own pack has it and the variant, which copies the game's at its build, has not.
         // The launcher then starts its shader update for the pack it is about to play, a job of the game itself on the variant's folder
         String lib = "shaders/v-" + dev.peanuts.app.BuildConfig.NX_DMSH_VK_CHAIN + "/dmsh_vk.lib";
@@ -233,26 +233,6 @@ public final class ModsSection {
                 android.util.Log.w("peanuts", "mods: " + titleId + ": the game list could not be put right: " + e);
             }
         }, "peanuts-mod-list").start();
-    }
-
-    /**
-     * Whether the variant's own profile (profile.bin beside its pack: scripts/pack_android.py writes one for a build that adds a module or has its own memory
-     * numbers, and the host reads it in place of the app's, dev.peanuts.build.GenericProfile) is of another schema than this app's profile of the game: their
-     * first eight bytes, the magic and the schema version. An update of the app that changes the schema left the variant with a profile the host refuses at
-     * the game's start ("schema version does not match"), until its mods were built again. Without a profile of its own, or without the app's to compare: no
-     */
-    private static boolean staleProfile(android.content.Context c, String titleId, File variantPack) {
-        File own = new File(variantPack, "profile.bin");
-        if (!own.isFile()) return false;
-        byte[] a = new byte[8], b = new byte[8];
-        try (java.io.DataInputStream x = new java.io.DataInputStream(new java.io.FileInputStream(own));
-             java.io.DataInputStream y = new java.io.DataInputStream(c.getAssets().open("profiles/" + titleId + ".profile.bin"))) {
-            x.readFully(a);
-            y.readFully(b);
-            return !java.util.Arrays.equals(a, b);
-        } catch (IOException e) {
-            return false;
-        }
     }
 
     /** The add-ons the game has, for the mods' "Apply files to" rows: read from the dumps once per section, off the UI thread */
