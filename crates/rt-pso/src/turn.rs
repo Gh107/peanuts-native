@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Whose turn it is in a driver's compiler that must not have two threads inside (`compile_lock` in rt-gpu-hal's
-//! `defaults.rs`: Arm's r49). The calls themselves are held in rt-vk-backend's `pipeline/compile.rs`.
+//! `defaults.rs`: Arm's r49, Samsung's). The calls themselves are held in rt-vk-backend's `pipeline/compile.rs`.
 //!
 //! **Who goes first:** a thread under nice 1 (the frame path, the present, one a waiting frame raised) before the
 //! background threads, so the frame waits for the one compile that is running, whose thread is raised meanwhile.

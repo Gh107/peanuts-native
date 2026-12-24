@@ -7,7 +7,7 @@
 
 use crate::hal::{
     PnGpuBackend, VK_DRIVER_ID_ARM_PROPRIETARY, VK_DRIVER_ID_MESA_PANVK, VK_DRIVER_ID_MESA_RADV,
-    VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+    VK_DRIVER_ID_QUALCOMM_PROPRIETARY, VK_DRIVER_ID_SAMSUNG_PROPRIETARY,
 };
 
 /// Layout version of `PnBackendDefaults` and `PnBackendDefaultsInput`; bump on any field change.
@@ -280,7 +280,10 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         scaled_formats_missing: qcom && old,
         turnip_debug_env: turnip,
         skip_timeline_probe: input.driver_id == VK_DRIVER_ID_MESA_RADV,
-        compile_lock: mali_compiler_r49(input.driver_id, input.driver_version),
+        // Samsung's own driver (25.3.17, Exynos 2500) crashed twice in its compiler, at two places, with two threads of the
+        // preparing step in it. That they disturb each other is the suspected cause, not a proven one. Not RADV on the same GPU.
+        compile_lock: mali_compiler_r49(input.driver_id, input.driver_version)
+            || input.driver_id == VK_DRIVER_ID_SAMSUNG_PROPRIETARY,
         present_queue: turnip,
         present_gate_wait_ms: if turnip { 30 } else { 0 },
         zshare_big_color: turnip,

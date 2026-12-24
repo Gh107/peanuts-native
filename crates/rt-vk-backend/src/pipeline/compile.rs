@@ -5,11 +5,11 @@
 //!
 //! - Around each call the crash guard's record (`rt_pso::compile_guard`), and nothing of the engine's own: a crash in the
 //!   engine's code before it blames no pipeline.
-//! - For a driver that crashes in its compiler (`compile_lock` in rt-gpu-hal's `defaults.rs`: Arm's r49) one call at a
-//!   time ([`rt_pso::turn`]), the calls on its pipeline caches too. `DM_VK_PSO_SLOTS=1` alone is not that: it holds the
-//!   background compiles only, and the frame path, the compute lane, the present and the engine's own passes compile
-//!   beside them. `DM_VK_PSO_SLOTS=2` or more (live) lets the calls run at once again. With another driver nothing waits
-//!   here.
+//! - For a driver that crashes in its compiler (`compile_lock` in rt-gpu-hal's `defaults.rs`: Arm's r49, Samsung's)
+//!   one call at a time ([`rt_pso::turn`]), the calls on its pipeline caches too. `DM_VK_PSO_SLOTS=1` alone is not that:
+//!   it holds the background compiles only, and the frame path, the compute lane, the present and the engine's own passes
+//!   compile beside them. `DM_VK_PSO_SLOTS=2` or more (live) lets the calls run at once again. With another driver nothing
+//!   waits here.
 //!
 //! **Lock order:** the turn is the last lock. A thread may come here with a slot of the background gate,
 //! the cache's saves or a claimed library entry in hand; between taking the turn and giving it back there is only the
