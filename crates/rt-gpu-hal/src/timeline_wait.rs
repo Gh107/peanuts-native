@@ -89,6 +89,76 @@ pub unsafe extern "C" fn pn_hal_timeline_wait_install(table: *mut *mut c_void, c
     }
 }
 
+/// `VkSemaphoreTypeCreateInfo`.
+#[repr(C)]
+struct TypeInfo {
+    s_type: i32,
+    next: *const c_void,
+    semaphore_type: i32,
+    initial_value: u64,
+}
+
+/// `VkSemaphoreCreateInfo`.
+#[repr(C)]
+struct CreateInfo {
+    s_type: i32,
+    next: *const c_void,
+    flags: u32,
+}
+
+type Create = unsafe extern "C" fn(*mut c_void, *const CreateInfo, *const c_void, *mut u64) -> i32;
+type Destroy = unsafe extern "C" fn(*mut c_void, u64, *const c_void);
+
+/// What the driver itself answers to a semaphore wait that runs into its timeout, for the conformance report: a wait of
+/// 10 ms for a semaphore that nobody signals. 2 (`VK_TIMEOUT`) is right, -4 is the driver [`wait`] is for. 1
+/// (`VK_NOT_READY`) where it could not be asked.
+///
+/// # Safety
+/// `device` is the device of the installed functions; `create` and `destroy` (`vkCreateSemaphore`, `vkDestroySemaphore`)
+/// are null or the driver's.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hal_timeline_timeout_answer(
+    device: *mut c_void,
+    create: *mut c_void,
+    destroy: *mut c_void,
+) -> i32 {
+    const NOT_READY: i32 = 1;
+    let real = WAIT.load(Relaxed);
+    if real.is_null() || create.is_null() || destroy.is_null() {
+        return NOT_READY;
+    }
+    // SAFETY: the caller's contract; the infos and what they point to live through the calls.
+    unsafe {
+        let kind = TypeInfo {
+            s_type: 1_000_207_002,
+            next: std::ptr::null(),
+            semaphore_type: 1, // VK_SEMAPHORE_TYPE_TIMELINE
+            initial_value: 0,
+        };
+        let info = CreateInfo {
+            s_type: 9,
+            next: (&raw const kind).cast(),
+            flags: 0,
+        };
+        let mut semaphore = 0;
+        let create = std::mem::transmute::<*mut c_void, Create>(create);
+        if create(device, &raw const info, std::ptr::null(), &raw mut semaphore) != 0 {
+            return NOT_READY;
+        }
+        let wait = WaitInfo {
+            s_type: 1_000_207_004,
+            next: std::ptr::null(),
+            flags: 0,
+            count: 1,
+            semaphores: &raw const semaphore,
+            values: &1,
+        };
+        let r = std::mem::transmute::<*mut c_void, Wait>(real)(device, &raw const wait, 10_000_000);
+        std::mem::transmute::<*mut c_void, Destroy>(destroy)(device, semaphore, std::ptr::null());
+        r
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,15 +167,27 @@ mod tests {
     thread_local! {
         /// The driver's wait: its answer, and whether it takes the whole timeout. The counter's answer.
         static DRIVER: Cell<(i32, bool, i32)> = const { Cell::new((0, false, 0)) };
+        /// Semaphores made and not destroyed.
+        static SEMAPHORES: Cell<i32> = const { Cell::new(0) };
     }
 
     unsafe extern "C" fn driver_wait(_: *mut c_void, info: *const WaitInfo, ns: u64) -> i32 {
         let (r, whole, _) = DRIVER.get();
-        assert_eq!(unsafe { (*info).count }, 2);
+        assert_eq!(unsafe { *(*info).semaphores }, 7);
         if whole {
             std::thread::sleep(Duration::from_nanos(ns));
         }
         r
+    }
+    unsafe extern "C" fn driver_create(_: *mut c_void, info: *const CreateInfo, _: *const c_void, s: *mut u64) -> i32 {
+        assert_eq!(unsafe { (*(*info).next.cast::<TypeInfo>()).semaphore_type }, 1);
+        SEMAPHORES.set(SEMAPHORES.get() + 1);
+        unsafe { *s = 7 };
+        0
+    }
+    unsafe extern "C" fn driver_destroy(_: *mut c_void, s: u64, _: *const c_void) {
+        assert_eq!(s, 7);
+        SEMAPHORES.set(SEMAPHORES.get() - 1);
     }
     unsafe extern "C" fn driver_counter(_: *mut c_void, semaphore: u64, value: *mut u64) -> i32 {
         assert_eq!(semaphore, 7);
@@ -147,6 +229,13 @@ mod tests {
             values: values.as_ptr(),
         };
         const MS: u64 = 1_000_000;
+        // the conformance report's question goes to the driver, not to this file's wait
+        for answer in [DEVICE_LOST, TIMEOUT] {
+            DRIVER.set((answer, true, 0));
+            let (create, destroy) = (driver_create as *mut c_void, driver_destroy as *mut c_void);
+            let got = unsafe { pn_hal_timeline_timeout_answer(std::ptr::null_mut(), create, destroy) };
+            assert_eq!((got, SEMAPHORES.get()), (answer, 0));
+        }
         for (answer, whole, counter, timeout, want) in [
             (DEVICE_LOST, true, 0, 20 * MS, TIMEOUT),
             (DEVICE_LOST, false, 0, 0, TIMEOUT),

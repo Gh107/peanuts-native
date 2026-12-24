@@ -1430,6 +1430,19 @@ void pn_hal_push_storage_stats(char *out,
 void pn_hal_timeline_wait_install(void **table,
                                   void *counter);
 
+/**
+ * What the driver itself answers to a semaphore wait that runs into its timeout, for the conformance report: a wait of
+ * 10 ms for a semaphore that nobody signals. 2 (`VK_TIMEOUT`) is right, -4 is the driver [`wait`] is for. 1
+ * (`VK_NOT_READY`) where it could not be asked.
+ *
+ * # Safety
+ * `device` is the device of the installed functions; `create` and `destroy` (`vkCreateSemaphore`, `vkDestroySemaphore`)
+ * are null or the driver's.
+ */
+int32_t pn_hal_timeline_timeout_answer(void *device,
+                                       void *create,
+                                       void *destroy);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus

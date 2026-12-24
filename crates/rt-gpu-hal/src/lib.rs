@@ -50,7 +50,7 @@ pub use caps_off::{
 pub use budget::{pn_budget_hang, pn_budget_note, pn_budget_tiles};
 pub use present_queue::{pn_hal_create_device, pn_hal_present_queue, PnHalCreateDevice};
 pub use push_storage::{pn_hal_push_storage_install, pn_hal_push_storage_stats};
-pub use timeline_wait::pn_hal_timeline_wait_install;
+pub use timeline_wait::{pn_hal_timeline_timeout_answer, pn_hal_timeline_wait_install};
 pub use device_facts::{
     pn_hal_dev_exts, pn_hal_list_complete, pn_hal_queue_family, PnHalDevExts, PN_HAL_NO_QUEUE,
 };
