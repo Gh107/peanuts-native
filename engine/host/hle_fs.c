@@ -32,10 +32,8 @@
 enum { MODE_READ = 1, MODE_WRITE = 2, MODE_APPEND = 4 };
 enum { ENT_DIR = 0, ENT_FILE = 1 };
 enum { DIRMODE_DIR = 1, DIRMODE_FILE = 2 };
-
 typedef struct { char name[0x301]; uint8_t pad0[3]; int8_t type; uint8_t pad1[3]; int64_t size; } DirectoryEntry;
 _Static_assert(sizeof(DirectoryEntry) == 0x310, "DirectoryEntry layout");
-
 #define MAX_MOUNT 512   // Monster Hunter Rise mounts every add-on content it owns (aoc0 … : 252 licences in the folder) right after the first-boot settings: 16 ended in "mount table full"
 // Save transactions (HLE audit items 1–3): on the real device a save can be rolled back as a whole before commit, and after a crash / kill a remount sees only the version from the last Commit.
 // Host: at mount, the committed directory commit (= $DM_SAVE) is clonefile'd as a whole tree into the working directory <commit>.work (APFS copy-on-write, nearly zero cost), and the mount points at the working directory,
@@ -50,7 +48,6 @@ _Static_assert(sizeof(DirectoryEntry) == 0x310, "DirectoryEntry layout");
 #define IMG_M(h) ((int)(((h) >> 32) & 0x3ff))
 #define IMG_G(h) ((uint16_t)(((h) >> 42) & 0xffff))
 #define IMG_K(h) ((uint32_t)(h))
-
 // On Horizon a FileHandle is a pointer to the SDK's FileAccessor, a heap object, so its low bits are clear, and a game may use them: Metroid Prime 4's file device masks
 // them off (handle & ~7) before ReadFile, which read image entry 7 as entry 0 (another file, then a null pointer at boot). The guest sees the host's handle shifted
 // left by 4, 16-byte aligned as AArch64 heap blocks are (the image flag then lands on bit 62, as before): FH_OUT where a handle goes to the guest, FH_IN in each call that takes one
@@ -62,7 +59,6 @@ typedef struct {
     // detached image slot index and non-save mount refcount
     int img_slot;                    // index in g_imgs[], or -1
     int mount_refs;                  // duplicate mount count for non-save mounts
-
     int ro;
     int scratch;                     // owns an empty host directory for a RAM-disk mount
     int txn_root;                    // canonical mount entry for this backing transaction, or -1
@@ -87,7 +83,6 @@ static pthread_mutex_t g_img_lock[MAX_IMG_SLOTS];
 static pthread_once_t g_img_lock_once = PTHREAD_ONCE_INIT;
 static void img_locks_init(void) { for (int i = 0; i < MAX_IMG_SLOTS; i++) pthread_mutex_init(&g_img_lock[i], NULL); }
 static void img_locks_ensure(void) { pthread_once(&g_img_lock_once, img_locks_init); }
-
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_path_lock = PTHREAD_MUTEX_INITIALIZER;
 static void path_unlock(pthread_mutex_t **m) { pthread_mutex_unlock(*m); }
@@ -119,9 +114,6 @@ static void save_poison_txn(int txn, int e) {
     int z = 0;
     atomic_compare_exchange_strong(&g_mnt[txn].poison, &z, e ? e : EIO);
 }
-static void save_poison(int e) { // Test helper: poison the first mounted transaction.
-    for (int i = 0; i < g_nmnt; i++) if (g_mnt[i].txn_root == i) { save_poison_txn(i, e); return; }
-}
 static int save_txn_from_path(const char *hp) {
     int best = -1;
     size_t best_n = 0, hp_n = strlen(hp);
@@ -132,8 +124,11 @@ static int save_txn_from_path(const char *hp) {
     }
     return best;
 }
-// The default weak implementation only logs; a front end that shows the player a notice defines a strong one of the same name (front.h). Called on the game thread, the front end switches to the main thread itself
-__attribute__((weak)) void front_save_failed(int err) { LOG("front_save_failed(errno=%d): no front end attached (default weak implementation)", err); }
+// The player is told by the launcher (nxhost_save_failed_callback, rt-horizon save_notice.rs); a front end of its own defines a strong function of this name (front.h). Called on the game thread, the front end switches to the main thread itself
+__attribute__((weak)) void front_save_failed(int err) {
+    const char *who = pn_hz_save_failed(err) ? "told" : "not told, no launcher listens";
+    LOG("[RED] the game could not save (errno=%d): the player is %s", err, who);
+}
 // DM_FSLOG=<file>: each ReadFile logs one TSV line "seconds since boot\tguest path\toffset\tlength\tguest buffer address" (which bytes boot read, for offline reverse lookup against the manifest)
 static FILE *g_fslog; static char *g_fdpath[4096]; static pthread_mutex_t g_fslog_lock = PTHREAD_MUTEX_INITIALIZER;
 // DM_FSLOG names files of an image mount (a .nup package, a RomFS image) too: their handles carry (image slot, gen, entry), not an fd, so the path
@@ -231,13 +226,11 @@ static int img_get_handle_ref(uint64_t h, int *si_out, uint32_t *k_out) {
 }
 // PEANUTS end
 static void fslog_init(void) { static int done; if (done) return; done = 1; const char *e = pn_env_get("DM_FSLOG"); if (e && !(g_fslog = fopen(e, "w"))) die("cannot open DM_FSLOG %s", e); if (g_fslog) setvbuf(g_fslog, NULL, _IOLBF, 0); }   // line-buffered: runs end at the time-limit alarm or a crash, which never flush stdio
-
 static const char *envdir(const char *var, const char *rel, char *buf, size_t n) {
     const char *v = strcmp(var, "DM_TEMP") ? pn_env_get(var) : pn_env_temp();   // DM_TEMP: the folder rt-config resolved, one the game can write
     if (v) return v;
     snprintf(buf, n, "%s%s/%s", pn_env_get("DM_ROOT") ?: pn_env_get("HOME"), pn_env_get("DM_ROOT") ? "" : "/dm-work", rel); return buf;
 }
-
 // Steps that end in a failed write: test injection DM_TEST_FS_FAILAT=<point>[:<count>][,...] -- in a save transaction, mountclone (clone the work directory at mount),
 // reclone (reclone after a refused commit), guestname (write the guest name after a rename), renameback (rename rollback) fail with ENOSPC for the first <count> times (default 1),
 // to check "no exit, committed version unchanged, next commit works" (tests/t_fs.c 6). Without the variable it costs one getenv
@@ -264,7 +257,6 @@ static romfs_img *img_open(const char *path) {
         else LOG("[RED] fs dumps %s: %s (errno=%d)", path, why, errno);
         return m;
     }
-
     if (nup_is_spec(path)) {
         char why[256] = ""; romfs_img *m = nup_image_open(path, why, sizeof why);
 #ifdef DM_NSP_DIRECT
@@ -274,7 +266,6 @@ static romfs_img *img_open(const char *path) {
             if (c && !strstr(c + 1, ".nsp:") && snprintf(alt, sizeof alt, "nsp:%.*s|%s", (int)(c + 4 - path), path, c + 5) < (int)sizeof alt) {
                 LOG("fs NUP %s: upstream's reader of plaintext NSPs did not take it (%s); read as the add-on's own dump instead", path, why);
                 return img_open(alt); } }
-
 #endif
         if (m) LOG("fs NUP %s: %llu entries, %llu compressed files (decompressed when opened, cache %llu MiB)", path, (unsigned long long)m->n,
                    (unsigned long long)((nup_aux *)m->aux)->nz, (unsigned long long)(((nup_aux *)m->aux)->budget >> 20));
@@ -340,7 +331,6 @@ static int img_path_ex(const char *p, int *mi, int64_t *k, int hold_ref, int *si
 }
 static int img_path(const char *p, int *mi, int64_t *k) { return img_path_ex(p, mi, k, 0, NULL, NULL); }
 static int img_path_ref(const char *p, int *mi, int64_t *k, int *si, uint16_t *gen) { return img_path_ex(p, mi, k, 1, si, gen); }
-
 // soft: game files that cannot be opened answer "target not found" with a [RED] line instead of stopping the host (add-on content: the game runs without that DLC)
 // the RomFS overlay is attached inside the RomFS mount
 // rom: the game's own RomFS (nn::fs::MountRom, under whatever name the game gives it: "rom", Trinity's "data", ...): the mods' folders (DM_ROMFS_OVERLAY) attach to it
@@ -665,7 +655,11 @@ static int sd_view_has(const char *path) {
 static Result err_res(const char *op, const char *path) {
     if (errno == ENOENT || errno == ENOTDIR) { if (g_flag.fs) LOG("fs %s not found: %s", op, path); return RES_PATH_NOT_FOUND; }   // Logged under DM_FS=1 (the game often probes with "not found", not logged by default)
     if (errno == EEXIST) return RES_PATH_EXISTS;
-    LOG("fs %s %s failed errno=%d", op, path, errno); return RES_FAIL;
+    int e = errno;
+    LOG("fs %s %s failed errno=%d", op, path, e);
+    // A save's file the storage could not make, move or delete: the game seldom looks at the result, and a Commit of the rest would be a save without that file
+    if (path[0] == '/' && (e == ENOSPC || e == EDQUOT || e == EIO)) save_poison_txn(in_txn_dir(path), e);
+    return RES_FAIL;
 }
 // Name resolution shares one lock with create/rename/enumerate, aliases and xattr are published to the guest together.
 #define HP_EX(path, create) PATH_LOCK(); char hp[1024]; int ro = 0; if (!host_path_ex(path, hp, sizeof hp, &ro, create)) return err_res("path", path)
@@ -1127,11 +1121,17 @@ static Result commit_mount_locked(int i, int *notify_error) {
     }
     char neu[1100]; snprintf(neu, sizeof neu, "%s.new", g_mnt[i].commit);
     Result r = RES_OK; int sr;
-    if (save_journal_pending(g_mnt[i].commit)) { LOG("[RED] save commit: an earlier commit's journal (%s.pend1 / .pend2) could not be finished; this commit is refused (it is finished at the next mount)", g_mnt[i].commit); r = RES_FAIL; }
-    else if (!access(neu, F_OK) && rm_tree(neu)) { LOG("[RED] save commit: cannot clear the %s left over errno=%d (committed version unchanged)", neu, errno); r = RES_FAIL; }
+    if (save_journal_pending(g_mnt[i].commit)) {
+        *notify_error = EIO;
+        LOG("[RED] save commit: an earlier commit's journal (%s.pend1 / .pend2) could not be finished; this commit is refused (it is finished at the next mount)", g_mnt[i].commit); r = RES_FAIL; }
+    else if (!access(neu, F_OK) && rm_tree(neu)) {
+        *notify_error = errno ?: EIO;
+        LOG("[RED] save commit: cannot clear the %s left over errno=%d (committed version unchanged)", neu, errno); r = RES_FAIL; }
     else if (plat_clone_changed(g_mnt[i].dir, g_mnt[i].commit, neu)) {   // a copy of what changed (#571)
+        *notify_error = errno ?: EIO;
         LOG("[RED] save commit: clonefile %s failed errno=%d (committed version unchanged)", neu, errno); r = RES_FAIL; }
     else if ((sr = plat_rename_swap(neu, g_mnt[i].commit))) {   // -2: failed after the journal marker, so neu stays for the roll-forward
+        *notify_error = errno ?: EIO;
         LOG("[RED] save commit: %s errno=%d", sr == -2 ? "the in-place update failed after its journal marker (it is finished at the next commit or mount)" : "atomic swap failed (committed version unchanged)", errno);
         if (sr != -2) rm_tree(neu);
         r = RES_FAIL; }

@@ -98,6 +98,8 @@ void nxhost_fps_hold60_set(int on);   // hle_fpslock.c: a steps framework held a
 #pragma weak nxhost_ctrl_state
 #pragma weak nxhost_ctrl_button
 #pragma weak nxhost_exec_program_callback
+#pragma weak nxhost_save_failed_callback
+void nxhost_save_failed_callback(void (*fn)(void *ctx, int err), void *ctx);   // crates/rt-horizon save_notice.rs
 
 // ---- Log: the host's stdout and stderr go straight into the log file (nothing is lost when the process dies), and a thread copies new lines to logcat ----
 // At the end of the file the thread sleeps until the file is written (inotify IN_MODIFY), not on a 20 ms timer: the timer woke it 50 times a second for the whole game,
@@ -342,6 +344,29 @@ static void exec_program_setup(JNIEnv *env) {
     g_ep_class = (*env)->NewGlobalRef(env, k); g_ep_exec = m;
     nxhost_exec_program_callback(exec_program_cb, NULL);
 }
+// ---- A save the game could not write (hle_fs.c front_save_failed): the game's thread goes on at once, a thread of this shim has GameActivity.saveFailed say it ----
+static jclass g_sf_class; static jmethodID g_sf_say;
+static void *save_failed_thread(void *err) {
+    JNIEnv *env = NULL; JavaVMAttachArgs a = {JNI_VERSION_1_6, "nxsavefailed", NULL};
+    if ((*g_vm)->AttachCurrentThread(g_vm, &env, &a) != JNI_OK) { fprintf(stderr, "[RED] [nxlaunch] save failed: cannot attach to the VM, the player is not told\n"); return NULL; }
+    (*env)->CallStaticVoidMethod(env, g_sf_class, g_sf_say, (jint)(intptr_t)err);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); (*env)->ExceptionClear(env); fprintf(stderr, "[RED] [nxlaunch] save failed: GameActivity.saveFailed threw, the player is not told\n"); }
+    (*g_vm)->DetachCurrentThread(g_vm);
+    return NULL;
+}
+static void save_failed(void *ctx, int err) {
+    (void)ctx; pthread_t t; int e = pthread_create(&t, NULL, save_failed_thread, (void *)(intptr_t)err);
+    if (e) fprintf(stderr, "[RED] [nxlaunch] save failed: cannot start its thread: %s, the player is not told\n", strerror(e));
+    else pthread_detach(t);
+}
+static void save_failed_setup(JNIEnv *env) {
+    if (!nxhost_save_failed_callback) return;
+    jclass k = (*env)->FindClass(env, "dev/peanuts/app/GameActivity");
+    jmethodID m = k ? (*env)->GetStaticMethodID(env, k, "saveFailed", "(I)V") : NULL;
+    if (!m || (!g_vm && (*env)->GetJavaVM(env, &g_vm) != JNI_OK)) { (*env)->ExceptionClear(env); fprintf(stderr, "[RED] [nxlaunch] save failed: no GameActivity.saveFailed: only the log says it\n"); return; }
+    g_sf_class = (*env)->NewGlobalRef(env, k); g_sf_say = m;
+    nxhost_save_failed_callback(save_failed, NULL);
+}
 static void ctrl_setup(JNIEnv *env) {
     if (!nxhost_ctrl_callback) { fprintf(stderr, "[nxlaunch] controller applet: not in this host (it answers at once)\n"); return; }
     jclass k = (*env)->FindClass(env, "dev/peanuts/app/CtrlScreen");
@@ -430,6 +455,7 @@ JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_start(JNIEnv *env, jclass cls
     user_select_setup(env);
     ctrl_setup(env);
     exec_program_setup(env);
+    save_failed_setup(env);
     pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, HOST_STACK);
     pthread_t t; int r = pthread_create(&t, &a, host_thread, NULL); pthread_attr_destroy(&a);
     if (r) { fprintf(stderr, "[nxlaunch] cannot start the host thread: %s\n", strerror(r)); return -3; }

@@ -27,12 +27,14 @@ static int fake_clonefile(const char *src, const char *dst, uint32_t flags);
 #undef clonefile
 ssize_t pwrite(int, const void *, size_t, off_t);
 ssize_t pread(int, void *, size_t, off_t);   // #1444
+static void save_poison(int e) { // Test helper: poison the first mounted transaction.
+    for (int i = 0; i < g_nmnt; i++) if (g_mnt[i].txn_root == i) { save_poison_txn(i, e); return; }
+}
 static int g_clone_enotsup;                   // 1: clonefile fails as on HFS+ and exFAT (ENOTSUP), checked on disk images of both
 static int fake_clonefile(const char *src, const char *dst, uint32_t flags) {
     if (g_clone_enotsup) { errno = ENOTSUP; return -1; }
     return clonefile(src, dst, flags);
 }
-
 struct dm_flags g_flag; uint64_t g_t0_ns; uint64_t now_ns(void) { return 0; }   // stubs for log timestamps and the read path (not used by the write path)
 static int g_rmode, g_rcalls, g_rprep, g_rfaults, g_rstep_armed;   // #1444 pread EFAULT fault-injection state
 void dm_guest_write_prepare(void *a, size_t n) { (void)a; (void)n; g_rprep++; g_rstep_armed = 0; }   // #1444
@@ -59,7 +61,6 @@ static ssize_t fake_pread(int fd, void *buf, size_t n, off_t off) {
     }
     return pread(fd, buf, n, off);
 }
-
 static int fails, checks;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("  ✗ "); } else printf("  ✓ "); printf(__VA_ARGS__); printf("\n"); } while (0)
 static void put(const char *p, const char *s) { FILE *f = fopen(p, "w"); fputs(s, f); fclose(f); }
@@ -74,7 +75,6 @@ static Result write_save(const char *path, const char *s) {           // open ->
 }
 static int mnt_find(const char *name) { for (int i = 0; i < g_nmnt; i++) if (!strcmp(g_mnt[i].name, name)) return 1; return 0; }
 static int read_fs(const char *path, char *out, size_t n) { uint64_t h; size_t got = 0; if (h_fs_OpenFile(&h, path, MODE_READ)) return 0; Result r = h_fs_ReadFile(&got, h, 0, out, n - 1); h_fs_CloseFile(h); out[got] = 0; return !r; }
-
 // ---------- NUP container (nup_image.h, peanuts-docs/development/android/NUP.md) ----------
 // A .nup written here from SPEC.md's layout, independently of packer/nup_pack.py: four packages (base, two updates, an add-on), raw, empty and
 // zstd files, and one extent shared by two files (dedup)

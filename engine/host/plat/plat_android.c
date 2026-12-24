@@ -669,14 +669,13 @@ static int clone_changed(const char *from, const char *base, const char *to, con
     }
     int er = errno; closedir(d); names_free(&bn); errno = er; return r;
 }
-// Whether the folder's volume folds case (shared storage, SD cards, picked folders): create .DmCase, look it up as .dmcase. Such a volume gets a full copy, since the delta
-// compares names exactly (lstat of the old copy's path) but a case-folding volume finds "save.dat" for "SAVE.DAT", so the entry would be kept in .dm-keep and deleted by stage 1
+// Whether the volume of a folder just made ("<save>.new") folds case (shared storage, SD cards, picked folders): it is there under a name that differs in case. Nothing is written
+// for it: a probe file that could not be deleted again went into the save, and each step costs 10 to 25 ms on shared storage
 static int fs_case_insensitive(const char *dir) {
-    char p[4200], q[4200]; struct stat st;
-    snprintf(p, sizeof p, "%s/.DmCase", dir); snprintf(q, sizeof q, "%s/.dmcase", dir);
-    int fd = open(p, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600); if (fd < 0) return 1;   // cannot probe: the safe answer is a full copy
-    close(fd);
-    int r = !lstat(q, &st); unlink(p); return r;
+    char q[4200]; struct stat st; int n = snprintf(q, sizeof q, "%s", dir);
+    if (n < 1 || n >= (int)sizeof q || !((q[n - 1] | 32) >= 'a' && (q[n - 1] | 32) <= 'z')) return 1;   // cannot tell: the safe answer checks the names
+    q[n - 1] ^= 32;
+    return !lstat(q, &st);
 }
 int plat_clone_changed(const char *from, const char *base, const char *to) {
     snprintf(g_note.root, sizeof g_note.root, "%s", to); g_note.n = g_note.more = 0;   // #1270
@@ -931,7 +930,7 @@ void plat_swap_recover(const char *b) {
         snprintf(m, sizeof m, "%s.pend%d", b, k);
         int fd = open(m, O_RDONLY | O_CLOEXEC); if (fd < 0) continue;
         ssize_t n = read(fd, a, sizeof a - 1); close(fd);
-        if (n <= 0) { unlink(m); continue; }   // written but empty: that stage had not started; the other marker may still hold the swap
+        if (n <= 0 || !a[0]) { unlink(m); continue; }   // written but empty (or zeros, after a power cut): that stage had not started; the other marker may still hold the swap
         a[n] = 0;
         while (n > 0 && (a[n - 1] == '\n' || a[n - 1] == '\r' || a[n - 1] == ' ')) a[--n] = 0;
         struct stat st;

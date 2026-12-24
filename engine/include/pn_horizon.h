@@ -808,6 +808,12 @@ typedef struct PnPadRead {
 } PnPadRead;
 
 /**
+ * The launcher's callback: its context and the errno of the first write that failed (`ENOSPC`: no space left). It is called on
+ * the game's thread, inside a Commit or a mount, and returns at once.
+ */
+typedef void (*PnSaveFailedFn)(void *ctx, int err);
+
+/**
  * Where the SDK's setters put what moves between SDK versions, as offsets in the argument; -1 for what the SDK has no setter
  * for, or one whose code is not known.
  */
@@ -1371,6 +1377,16 @@ uint32_t pn_hz_pad_ids(const uint32_t *ids,
 struct PnPadRead pn_hz_pad_merge(uint64_t buttons,
                                  const uint64_t *axes,
                                  uint32_t n);
+
+/**
+ * The launcher says whom to tell; NULL for nobody.
+ */
+void nxhost_save_failed_callback(PnSaveFailedFn f, void *ctx);
+
+/**
+ * Tells the launcher, if it asked for it; whether it did.
+ */
+bool pn_hz_save_failed(int err);
 
 /**
  * Reads the layout off the code of the SDK's SetInitialText, SetTextCheckCallback and SetTextCheckCallback with user data, each
