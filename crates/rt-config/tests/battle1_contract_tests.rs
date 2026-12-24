@@ -1374,6 +1374,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_ENC_BATCH", "8192"),
         ("DM_VK_ENC_SPIN", "50"),
         ("DM_VK_ENC_TAIL", "4096"),
+        ("DM_VK_ENC_THREADS", "2"),
         ("DM_VK_BAR_NARROW", "0"),
         ("DM_VK_GPUPROF", "8"),
         ("DM_VK_GPUPROF_LIST", "1"),
@@ -1521,6 +1522,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.enc_batch.load(Ordering::Acquire), 8192);
     assert_eq!(live.enc_spin_us.load(Ordering::Acquire), 50);
     assert_eq!(live.enc_tail_every.load(Ordering::Acquire), 4096);
+    assert_eq!(live.enc_threads.load(Ordering::Acquire), 2);
     assert!(!live.bar_narrow.load(Ordering::Acquire));
     assert_eq!(live.gpuprof_every.load(Ordering::Acquire), 8);
     assert!(live.gpuprof_list.load(Ordering::Acquire));

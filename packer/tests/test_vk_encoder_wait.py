@@ -1,129 +1,135 @@
-"""Run the production encoder ring and futex handshake on Linux; mock only driver calls and AArch64 WFE.
+"""Runs the command encoder (engine/gfx/vk_android/vka_enc.c, whole) on Linux with a driver that only writes down what it is called with.
 
-By Nociif, from 71f6a73a on branch fix/mkw of inazuma2k8/BananaNative, without its DM_VK_ENC_WAKE part (not in this change).
-"""
+The replay thread's side is driven as vka_exec.c does: submissions of parts of random length. Checked with one and with two encoder threads: every call arrives once,
+in order and with its arguments; two threads are never in the same command pool; the parts are submitted in order; no
+thread is woken by a timeout alone (every sleep ends by itself after 1 s and says so in red, so a lost wake is slow, not a hang). The pools are the test's own, by the
+part's number as vka_exec.c chunk() has them. After the ring test of Nociif (71f6a73a on branch fix/mkw of inazuma2k8/BananaNative)."""
 from pathlib import Path
 import shutil
-import sys
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+INCLUDES = ('engine/gfx/vk_android', 'engine/include', 'engine/gfx/nvn', 'engine/gfx/nvn/include', 'engine/host', 'engine/peanuts/profile', 'crates/desktop-host/include',
+            'third_party/vulkan-headers/include')
+
+DRIVER = r'''
+#include "vka_enc.c"
+#include <assert.h>
+#include <sched.h>
+vka_fns vk; vka_dev V;
+static struct PnLiveControls live; static PnBackendDefaults defaults;
+struct PnLiveControls *vka_rt_live(void) { return &live; }
+const PnBackendDefaults *vka_hal_defaults(void) { return &defaults; }
+int vka_gp_active;
+int vka_nan_on(void) { return 0; }
+int vka_texstats_on(void) { return 0; }
+void vka_perf_thread(int nice) { (void)nice; }
+uint64_t vka_fp_host(const char *thread) { (void)thread; return 0; }
+void nx_log(const char *f, ...) { (void)f; }
+void pn_vkb_enc_pace(const char *const *names, const PnVkbEncKind *a, const PnVkbEncKind *b, size_t kinds, double frames, char *to, size_t size) { (void)names; (void)a; (void)b; (void)kinds; (void)frames; (void)to; (void)size; }
+static PnVkbEncStats told;
+void pn_vkb_enc_stats(const PnVkbEncStats *t, double frames, char *to, size_t size) { (void)frames; (void)to; (void)size; told = *t; }
+
+enum { PARTS = 64 };
+typedef struct { uint32_t next; int begun, ended; } cb_state;   // a command buffer: the number of its next call
+static cb_state g_cbs[PARTS]; static _Atomic int g_in_pool[2]; static _Atomic uint32_t g_submitted; static _Atomic uint32_t g_overlap; static _Atomic int g_inside;
+static _Atomic unsigned g_slow;
+static cb_state *of(VkCommandBuffer cb) { return &g_cbs[(uintptr_t)cb - 1]; }
+static VkCommandBuffer handle(unsigned part) { return (VkCommandBuffer)(uintptr_t)(part + 1); }
+static void enter(VkCommandBuffer cb) {
+    int pool = (int)(((uintptr_t)cb - 1) & 1);
+    assert(!atomic_exchange(&g_in_pool[pool], 1));   // one thread at a time in a command pool
+    if (atomic_fetch_add(&g_inside, 1)) atomic_fetch_add(&g_overlap, 1);
+    for (volatile unsigned i = 0; i < g_slow; i++) {}
+}
+static void leave(VkCommandBuffer cb) { atomic_fetch_sub(&g_inside, 1); atomic_store(&g_in_pool[((uintptr_t)cb - 1) & 1], 0); }
+static void VKAPI_CALL d_draw(VkCommandBuffer cb, uint32_t n, uint32_t i, uint32_t f, uint32_t fi) {
+    enter(cb); assert(of(cb)->begun && !of(cb)->ended && n == of(cb)->next++ && i == n * 3 && f == n * 5 && fi == n * 7); leave(cb);
+}
+static void VKAPI_CALL d_push(VkCommandBuffer cb, VkPipelineLayout l, VkShaderStageFlags st, uint32_t o, uint32_t n, const void *p) {
+    (void)l; (void)st; enter(cb); assert(o == of(cb)->next++); for (uint32_t k = 0; k < n; k++) assert(((const uint8_t *)p)[k] == (uint8_t)(o + k)); leave(cb);
+}
+typedef struct { unsigned part; uint32_t calls; } part_arg;
+static void begin(const void *a) { part_arg p; memcpy(&p, a, sizeof p); VkCommandBuffer cb = handle(p.part); enter(cb); *of(cb) = (cb_state){.begun = 1}; leave(cb); }
+static void submit(const void *a) {
+    part_arg p; memcpy(&p, a, sizeof p); VkCommandBuffer cb = handle(p.part);
+    enter(cb); assert(of(cb)->begun && !of(cb)->ended && of(cb)->next == p.calls); of(cb)->ended = 1; leave(cb);
+    assert(atomic_fetch_add(&g_submitted, 1) == p.part);
+}
+static uint32_t rnd(void) { static uint32_t x = 2463534242u; x ^= x << 13; x ^= x >> 17; x ^= x << 5; return x; }
+static void calls(VkCommandBuffer cb, uint32_t from, uint32_t n) {
+    static uint8_t bytes[60000];
+    for (uint32_t k = from; k < from + n; k++)
+        if (rnd() % 4) vk.vkCmdDraw(cb, k, k * 3, k * 5, k * 7);
+        else { uint32_t len = rnd() % 64 ? rnd() % 200 : rnd() % sizeof bytes; for (uint32_t i = 0; i < len; i++) bytes[i] = (uint8_t)(k + i); vk.vkCmdPushConstants(cb, VK_NULL_HANDLE, 0, k, len, bytes); }
+}
+static void submission(unsigned parts, unsigned most) {
+    atomic_store(&g_submitted, 0);
+    part_arg p = {0, 0}; begin(&p); vka_enc_start(handle(0));
+    for (p.part = 0;; ) {
+        p.calls = rnd() % most; calls(handle(p.part), 0, p.calls / 2);
+        if (!(rnd() % 8)) { vka_enc_sync(); assert(of(handle(p.part))->next == p.calls / 2); }   // a direct call in the middle
+        calls(handle(p.part), p.calls / 2, p.calls - p.calls / 2);
+        if (p.part + 1 == parts) break;
+        part_arg n = {p.part + 1, 0};
+        assert(vka_enc_part(handle(n.part), submit, &p, begin, &n, sizeof p)); p = n;
+    }
+    vka_enc_stop(); assert(!vka_enc_on()); submit(&p);   // the last part: the replay thread's, once every call is made
+    assert(atomic_load(&g_submitted) == parts);
+}
+int main(int argc, char **argv) {
+    unsigned threads = (unsigned)atoi(argv[1]); (void)argc;
+    atomic_store(&live.enc_enabled, 1); atomic_store(&live.enc_batch, 4096); atomic_store(&live.enc_tail_every, 16384); atomic_store(&live.enc_spin_us, 200);
+    if (threads) atomic_store(&live.enc_threads, threads); else defaults.enc_two = true;   // 0: as the driver has it
+    vk.vkCmdDraw = d_draw; vk.vkCmdPushConstants = d_push; vka_enc_install();
+    { part_arg p = {0, 300}; begin(&p); vka_enc_start(handle(0)); g_slow = 20000;   // the ring is full before the encoder is through
+      static uint8_t big[60000]; for (uint32_t k = 0; k < 300; k++) { for (uint32_t i = 0; i < sizeof big; i++) big[i] = (uint8_t)(k + i); vk.vkCmdPushConstants(handle(0), VK_NULL_HANDLE, 0, k, sizeof big, big); }
+      vka_enc_stop(); assert(L->ph > 2ull * RING); atomic_store(&g_submitted, 0); submit(&p); }
+    VkCommandBuffer none = handle(0); assert(!vka_enc_part(none, submit, NULL, begin, NULL, 0) && !vka_enc_call(begin, NULL, 0));   // nothing is being recorded
+    for (unsigned k = 0; k < 180; k++) {
+        if (k % 50 == 49) atomic_store(&live.enc_spin_us, k % 100 == 99 ? 0 : 200);
+        if (k % 60 == 59) atomic_store(&live.enc_batch, k % 120 == 119 ? 0 : 1 << 20);   // as much as may be handed over at once, or every call by itself
+        g_slow = k % 7 ? rnd() % 60 : 0;
+        submission(1 + rnd() % (k % 3 ? 8 : PARTS), k % 40 ? 700 : 9000);
+    }
+    char b[8]; vka_enc_stats(b, sizeof b, 1.0);
+    assert(told.turn_ns < 1000000000);   // (a lost wake of a thread waiting for its turn)
+    assert(told.calls && told.two == (threads != 1) && g_lane[1].up == (threads != 1) && (atomic_load(&g_overlap) > 0) == (threads != 1));
+    if (threads > 1) { atomic_store(&live.enc_threads, 1); submission(9, 500); assert(!g_two && L == g_lane); atomic_store(&live.enc_threads, 2); submission(9, 500); assert(g_two); }   // live: from the next submission
+    uint64_t t0 = mono_ns();
+    for (enc_lane *l = g_lane; l < g_lane + 2 && l->up; l++) while (!atomic_load(&l->csleep)) { assert(mono_ns() - t0 < 2000000000); sched_yield(); }
+    puts("ok");
+    return 0;
+}
+'''
 
 
+@unittest.skipUnless(shutil.which('gcc'), 'gcc required')
+@unittest.skipUnless(sys.platform.startswith('linux'), 'needs Linux (linux/futex.h, the encoder\'s futex)')
 class EncoderWait(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("cc"), "C compiler required")
-    @unittest.skipUnless(sys.platform.startswith("linux"), "needs Linux (linux/futex.h, the encoder's futex)")
-    def test_ring_sleep_flush_and_wrap(self):
-        src = (ROOT / "engine/gfx/vk_android/vka_enc.c").read_text()
-        ring = src[src.index("enum { RING ="):src.index("// ---------- The records:")]
-        a = ring.index("static inline uint64_t wait_change(")
-        b = ring.index("static uint64_t mono_ns(", a)
-        # Linux x86 has no WFE: model an event-stream wake at 100 us. Keep all
-        # production publication, flag/sequence ordering, futex and ring code.
-        ring = ring[:a] + r'''
-        static _Atomic unsigned monitor_waits;
-        static inline uint64_t wait_change(_Atomic uint64_t *a, uint64_t old) {
-            if (a == &g_head) atomic_fetch_add(&monitor_waits, 1);
-            uint64_t v = atomic_load_explicit(a, memory_order_acquire);
-            if (v == old) { struct timespec ts = {0, 100000}; nanosleep(&ts, NULL); }
-            return v;
-        }
-        ''' + ring[b:]
-        # include the worker's real tail batching and statistics, with a portable counter.
-        start = src.index("static _Atomic uint32_t g_tail_every")
-        worker = src[start:src.index("// ---------- Interface", start)]
-        counter = worker.index("static inline uint64_t enc_cnt(")
-        worker = worker[:counter] + "#define enc_cnt mono_ns\n" + worker[worker.index("#define KADD", counter):]
-        pre = r'''
-        #define _GNU_SOURCE
-        #include <assert.h>
-        #include <errno.h>
-        #include <linux/futex.h>
-        #include <pthread.h>
-        #include <sched.h>
-        #include <stdatomic.h>
-        #include <stdint.h>
-        #include <stdio.h>
-        #include <stdlib.h>
-        #include <string.h>
-        #include <sys/syscall.h>
-        #include <time.h>
-        #include <unistd.h>
-        typedef void *VkCommandBuffer;
-        enum { E_WRAP = 0, E_CALL = 1, E_N };   // PEANUTS: the worker records per-call statistics.
-        #define VRED(...) do { fprintf(stderr, __VA_ARGS__); abort(); } while (0)
-        static void vka_fp_host(const char *thread) { (void)thread; }
-        static void vka_perf_thread(int nice) { (void)nice; }
-        '''
-        driver = r'''
-        static uint64_t expected;
-        static void run(const hdr *r) {
-            const uint64_t *p = (const uint64_t *)(r + 1);
-            assert(r->id == E_CALL && p[0] == expected++);
-            for (unsigned i = 1; i < (r->size - sizeof *r) / sizeof *p; ++i)
-                assert(p[i] == (p[0] ^ (UINT64_C(0x8123987654321000) + i)));
-        }
-        '''
-        post = r'''
-        static void idle(void) {
-            uint64_t t0 = mono_ns();
-            while (!atomic_load(&g_csleep)) {
-                assert(mono_ns() - t0 < 2000000000);
-                sched_yield();
-            }
-        }
-        static void record(uint64_t seq) {
-            size_t n = 64 + seq % 31 * 8;
-            hdr *r = rec_alloc(E_CALL, n);
-            uint64_t *p = (uint64_t *)(r + 1); p[0] = seq;
-            for (unsigned i = 1; i < (n - sizeof *r) / sizeof *p; ++i)
-                p[i] = seq ^ (UINT64_C(0x8123987654321000) + i);
-            rec_done(n);
-        }
-        int main(void) {
-            g_ring = malloc(RING); assert(g_ring);
-            pthread_t th; assert(!pthread_create(&th, NULL, enc_main, NULL));
-            idle();
-            // A 200 us deadline cannot turn into 64 event-stream wakes.
-            assert(atomic_load(&monitor_waits) <= 4);
-            atomic_store_explicit(&g_spin_ns, 0, memory_order_relaxed);
-            unsigned before = atomic_load(&monitor_waits);
-            // A record below the normal batch threshold must be forced out by sync.
-            record(0); assert(atomic_load(&g_head) == 0);
-            wait_tail(g_ph); idle();
-            assert(atomic_load(&monitor_waits) == before);
-            // Wake a sleeping consumer with a run of batches; the flush at the wait stays mandatory.
-            uint64_t seq = 1;
-            for (; seq < 500; seq++) record(seq);
-            wait_tail(g_ph); idle();
-            // Many transitions between idle, publishing, and producer tail waits.
-            g_batch = 0;
-            for (; seq < 20000; seq++) {
-                if (!(seq % 97)) atomic_store_explicit(&g_spin_ns, seq % 2 ? 200000 : 0, memory_order_relaxed);
-                record(seq);
-                if (!(seq % 7)) wait_tail(g_ph);
-            }
-            // Fill past ring capacity with pending unpublished data: rec_alloc must
-            // flush before waiting for room. Unequal record sizes force wrap padding.
-            g_batch = RING * 2;
-            for (; seq < 250000; seq++) record(seq);
-            wait_tail(g_ph); idle();
-            assert(atomic_load(&g_tail) == g_ph && expected == seq && g_ph > RING * 4);
-            puts("production ring: deadlines, zero spin, sleep/wake, flush, capacity and wrap passed");
-            return 0;
-        }
-        '''
+    def run_with(self, *flags):
         with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp) / "encoder.c"
-            binary = Path(tmp) / "encoder"
-            source.write_text(pre + ring + driver + worker + post)
-            subprocess.run(["cc", "-O2", "-g", "-std=c11", "-Wall", "-Wextra",
-                            "-Wno-unused-function", "-Wno-unused-variable", "-Werror",
-                            "-pthread", "-fsanitize=address,undefined", str(source), "-o", str(binary)], check=True)
-            subprocess.run([str(binary)], timeout=20, check=True)
+            source, binary = Path(tmp) / 'encoder.c', Path(tmp) / 'encoder'
+            source.write_text(DRIVER, encoding='utf-8')
+            shutil.copy(ROOT / 'engine/peanuts/profile/game_profile_generic.h', Path(tmp) / 'game_profile.h')
+            subprocess.run(['gcc', '-w', '-O1', '-g', '-std=gnu11', *flags, '-include', 'stdbool.h', '-include', str(ROOT / 'crates/desktop-host/include/desktop_compat.h'),
+                            '-D__ANDROID__=1', '-DPN_HAS_RT_CONFIG=1', f'-I{tmp}', *(f'-I{ROOT / i}' for i in INCLUDES), '-ffunction-sections', '-Wl,--gc-sections',
+                            str(source), '-o', str(binary), '-pthread'], check=True)
+            for threads in '1', '2', '0':   # (setarch: the thread checker needs its addresses free)
+                with self.subTest(threads=threads):
+                    ran = subprocess.run(['setarch', '-R', str(binary), threads], timeout=100, capture_output=True, text=True)
+                    self.assertEqual((ran.returncode, ran.stdout[-3:]), (0, 'ok\n'), ran.stderr[-3000:])
+                    self.assertNotIn('[RED]', ran.stdout + ran.stderr)
+
+    def test_order_pools_and_submits(self):
+        self.run_with('-fsanitize=address,undefined')
+
+    def test_no_data_race(self):
+        self.run_with('-fsanitize=thread')
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

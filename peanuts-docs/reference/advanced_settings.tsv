@@ -398,6 +398,7 @@ DM_VK_ENC	developer	Graphics			text			both
 DM_VK_ENC_BATCH	developer	Graphics			text			both						
 DM_VK_ENC_SPIN	developer	Performance			text			both						
 DM_VK_ENC_TAIL	developer	Graphics			text			both						
+DM_VK_ENC_THREADS	developer	Graphics			text			both						
 DM_VK_EVENT_GATE	developer	Graphics			text			both						
 DM_VK_EVENT_LOG	developer	Diagnostics			text			both						
 DM_VK_EVENT_WAIT	developer	Graphics			text			both						

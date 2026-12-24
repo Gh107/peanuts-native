@@ -693,6 +693,11 @@ typedef struct PnBackendDefaults {
      * `lost_fill.rs`): Qualcomm's driver drops such a one.
      */
     bool fill_split;
+    /**
+     * `DM_VK_ENC_THREADS`: the parts of a submission are recorded on two threads in turn (`vka_enc.c`). Qualcomm's own
+     * driver takes longer to record a frame than the replay thread takes to make its commands, and the replay waited.
+     */
+    bool enc_two;
 } PnBackendDefaults;
 
 /**

@@ -253,6 +253,8 @@ pub struct PnLiveControls {
     pub enc_spin_us: AtomicU32,
     /// `DM_VK_ENC_TAIL`: encoder consumer tail update interval in bytes (default `16384`).
     pub enc_tail_every: AtomicU32,
+    /// `DM_VK_ENC_THREADS`: command encoder threads (`1`, `2`; `0` = HAL default).
+    pub enc_threads: AtomicU32,
     /// `DM_VK_GPUPROF`: profile every Nth frame (`0` = off).
     pub gpuprof_every: AtomicI32,
     /// `DM_VK_GPUPROF_SPLIT`: per-draw pass split stride in profiled frame (`0` = off).
@@ -733,6 +735,7 @@ impl PnLiveControls {
             enc_batch: AtomicU32::new(4096),
             enc_spin_us: AtomicU32::new(200),
             enc_tail_every: AtomicU32::new(16384),
+            enc_threads: AtomicU32::new(0),
             gpuprof_every: AtomicI32::new(0),
             gpuprof_split: AtomicI32::new(0),
             place_join_mb: AtomicI32::new(-1),
@@ -1747,6 +1750,10 @@ impl PnLiveControls {
                 let tb = v.and_then(parse_c_i32).unwrap_or(16384).clamp(0, 1 << 20) as u32;
                 self.enc_tail_every.store(tb, Ordering::Release);
             }
+            "DM_VK_ENC_THREADS" => {
+                let n = v.and_then(parse_c_i32).unwrap_or(0).clamp(0, 2) as u32;
+                self.enc_threads.store(n, Ordering::Release);
+            }
             "DM_VK_BAR_NARROW" => {
                 self.bar_narrow.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
@@ -2124,6 +2131,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_ENC_BATCH",
     "DM_VK_ENC_SPIN",
     "DM_VK_ENC_TAIL",
+    "DM_VK_ENC_THREADS",
     "DM_VK_BAR_NARROW",
     "DM_VK_GPUPROF",
     "DM_VK_GPUPROF_LIST",

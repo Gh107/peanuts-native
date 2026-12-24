@@ -1,2 +1,4 @@
 kind	name	function	commit	fate	where	test	why
 function	vka_enc_total			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
+function	vka_enc_switch		b18a1cb63b	gone			replaced by vka_enc_part in the same file queues the part's end and the next one's begin and picks the thread (packer/tests/test_vk_encoder_wait.py)
+branch	if (!ENC_LIVE_BOOL(enc_enabled, 1) || vka_gp_active || vka_nan_on() || vka_texstats_on() || !up())	vka_enc_start	b18a1cb63b	gone			replaced by the same test stands in vka_enc_start for the first of two threads, up(g_lane) (packer/tests/test_vk_encoder_wait.py)

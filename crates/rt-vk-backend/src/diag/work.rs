@@ -79,7 +79,7 @@ static SUMS: [Sum; NAMES.len()] = [const {
 }; NAMES.len()];
 
 #[cfg(all(target_arch = "aarch64", not(miri)))]
-mod clock {
+pub(super) mod clock {
     use std::arch::asm;
 
     pub fn ticks() -> u64 {
@@ -98,7 +98,7 @@ mod clock {
 }
 
 #[cfg(not(all(target_arch = "aarch64", not(miri))))]
-mod clock {
+pub(super) mod clock {
     use std::sync::LazyLock;
     use std::time::Instant;
 

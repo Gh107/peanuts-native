@@ -98,6 +98,7 @@ fn today(
         rgba8ui_uncompressed: false, // rt-vk-backend texture/images.rs (Adreno 735 and 750: its own test)
         parts_unsure: driver_id == VK_DRIVER_ID_SAMSUNG_PROPRIETARY, // rt-vk-backend pipeline/prepare.rs
         fill_split: q, // rt-vk-backend lost_fill.rs
+        enc_two: q,      // vka_enc.c vka_enc_start
         guarded_log2: m, // rt-pso module/chain.rs prepare
         fixed_topology_gs: m, // rt-vk-backend pipeline/make.rs fixed_topology
         precise_pos: m,  // rt-pso module/chain.rs prepare
@@ -339,6 +340,7 @@ fn layout_is_stable() {
     );
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, parts_unsure), 69);
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, fill_split), 70);
+    assert_eq!(core::mem::offset_of!(PnBackendDefaults, enc_two), 71);
 }
 
 #[test]

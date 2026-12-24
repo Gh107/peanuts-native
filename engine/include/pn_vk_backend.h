@@ -1309,6 +1309,43 @@ typedef struct PnVkbDrawState {
 } PnVkbDrawState;
 
 /**
+ * One kind of call on one encoder thread, which alone writes it: how many, and the time of those that were timed.
+ */
+typedef struct PnVkbEncKind {
+    PN_ATOMIC(uint64_t) n;
+    PN_ATOMIC(uint64_t) ticks;
+    PN_ATOMIC(uint64_t) timed;
+} PnVkbEncKind;
+
+/**
+ * The encoder since the last line.
+ */
+typedef struct PnVkbEncStats {
+    /**
+     * Calls handed over, and those the replay thread made itself to keep the order.
+     */
+    uint64_t calls;
+    uint64_t direct;
+    /**
+     * The replay thread waited for an encoder thread.
+     */
+    uint64_t waits;
+    uint64_t wait_ns;
+    /**
+     * The encoder threads made calls, or waited as `turn_ns` says.
+     */
+    uint64_t busy_ns;
+    /**
+     * An encoder thread waited until the part before its own was submitted.
+     */
+    uint64_t turn_ns;
+    /**
+     * The parts take turns on two threads.
+     */
+    bool two;
+} PnVkbEncStats;
+
+/**
  * One scan to record: a level of a 3D texture, or one layer of a level.
  */
 typedef struct PnVkbNanScan {
@@ -4916,6 +4953,28 @@ void pn_vkb_diag_rt_draw(const struct PnVkbDrawState *s);
 void pn_vkb_diag_zlog_draw(const struct PnVkbDrawState *s,
                            uint64_t pass,
                            bool flip);
+
+/**
+ * The time and number of each kind of call a frame, since the last reading, of both encoder threads together.
+ *
+ * # Safety
+ * `names`, `first` and `second` have `kinds` items, `names` strings; `to` has `size` bytes.
+ */
+void pn_vkb_enc_pace(const char *const *names,
+                     const struct PnVkbEncKind *first,
+                     const struct PnVkbEncKind *second,
+                     size_t kinds,
+                     double frames,
+                     char *to,
+                     size_t size);
+
+/**
+ * The encoder's line of the replay statistics, empty when it had nothing to do.
+ *
+ * # Safety
+ * `t` is valid, `to` has `size` bytes.
+ */
+void pn_vkb_enc_stats(const struct PnVkbEncStats *t, double frames, char *to, size_t size);
 
 /**
  * Reads the startup switches and returns `DM_VK_NANSCAN` as it is in effect: 0 = off, 1 = every pass is scanned, 2 = long

@@ -190,6 +190,7 @@ Switches whose unset value depends on the driver read a typed field of `PnBacken
 | `compile_lock` | (`DM_VK_PSO_SLOTS` of 2 or more turns it off) | on with Arm's proprietary driver of the r49 line and with Samsung's own driver (not RADV) only |
 | `parts_unsure` | (`DM_VK_PSO_PREP=2` turns it off) | on with Samsung's own driver only: the preparing step looks after 16 programs whether the driver keeps their parts, and ends if not |
 | `fill_split` | `DM_VK_FILL_SPLIT` | on with Qualcomm's own driver only (`rt-vk-backend` `lost_fill.rs`) |
+| `enc_two` | `DM_VK_ENC_THREADS` (live) | on `QualcommStock` only: two command encoder threads take the parts of a submission in turn |
 | `guarded_log2` | `DM_VK_GUARDED_LOG2` | on with Arm's proprietary driver only |
 | `precise_pos` | `DM_VK_PRECISE_POS` | on with Arm's proprietary driver only |
 | `push_delta` | `DM_VK_PUSH_DELTA` | on `TurnipAdreno` and `QualcommStock` |

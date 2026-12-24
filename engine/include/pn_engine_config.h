@@ -1256,6 +1256,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(uint32_t) enc_tail_every;
     /**
+     * `DM_VK_ENC_THREADS`: command encoder threads (`1`, `2`; `0` = HAL default).
+     */
+    PN_ATOMIC(uint32_t) enc_threads;
+    /**
      * `DM_VK_GPUPROF`: profile every Nth frame (`0` = off).
      */
     PN_ATOMIC(int32_t) gpuprof_every;

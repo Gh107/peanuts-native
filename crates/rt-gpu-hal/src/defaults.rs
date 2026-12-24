@@ -168,6 +168,9 @@ pub struct PnBackendDefaults {
     /// `DM_VK_FILL_SPLIT`: a buffer fill of less than 64 KiB does not begin at a multiple of 64 KiB (`rt-vk-backend`
     /// `lost_fill.rs`): Qualcomm's driver drops such a one.
     pub fill_split: bool,
+    /// `DM_VK_ENC_THREADS`: the parts of a submission are recorded on two threads in turn (`vka_enc.c`). Qualcomm's own
+    /// driver takes longer to record a frame than the replay thread takes to make its commands, and the replay waited.
+    pub enc_two: bool,
 }
 
 /// A live switch's value, or `default` while it is unset (negative).
@@ -317,6 +320,7 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         // Samsung's 25.3.17 kept nothing of 14,603 programs prepared in 277 s, its 25.3.3 kept 3.8 MB of 434
         parts_unsure: input.driver_id == VK_DRIVER_ID_SAMSUNG_PROPRIETARY,
         fill_split: qcom,
+        enc_two: qcom,
     }
 }
 
