@@ -96,6 +96,15 @@ class SaveUiTakesThePickedUser(unittest.TestCase):
         run = run[:run.index('\n    }\n')]
         self.assertLess(run.index('done.done(fr, fe);'), run.index('UserSaves.changed(a, g);'))
 
+    def test_screen_made_anew_meanwhile(self):
+        """the launcher's screen can be made anew during the work (dark mode, a fold, a keyboard): no dialog is closed or opened on the old one, which would crash"""
+        run = self.src[self.src.index('static void run(MainActivity a, Game g, String wait, Work work, Done done)'):]
+        run = run[:run.index('\n    }\n')]
+        self.assertIn('try { w.dismiss(); } catch (RuntimeException e)', run)
+        self.assertLess(run.index('give(g.titleId);'), run.index('a.isDestroyed()'), 'the game is free for the next backup')
+        self.assertLess(run.index('a.isDestroyed()'), run.index('done.done(fr, fe);'))
+        self.assertIn('err = Ui.why(e);', run, 'an exception without a message is not a success')
+
     def test_restore_list_names_whose(self):
         self.assertIn('l.sort(UserSaves.order(a, g));', self.src)
         self.assertIn('labels[i] = UserSaves.label(a, g, b) + SaveStore.when(b.name)', self.src)

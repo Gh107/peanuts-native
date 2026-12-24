@@ -93,12 +93,16 @@ public final class SaveUi {
         new Thread(() -> {
             String err = null;
             Object r = null;
-            try { r = work.run(); } catch (IOException | RuntimeException e) { err = Ui.why(e); }
+            try { r = work.run(); } catch (IOException | RuntimeException e) { err = Ui.why(e); }   // never null: null is success
             String fe = err;
             Object fr = r;
             a.runOnUiThread(() -> {
                 give(g.titleId);
-                w.dismiss();
+                try { w.dismiss(); } catch (RuntimeException e) { /* the activity went */ }
+                if (a.isFinishing() || a.isDestroyed()) {   // the screen made anew meanwhile (dark mode, a fold): no dialog can open on the old one
+                    dev.peanuts.ui.Toasts.makeText(a.getApplicationContext(), fe == null ? "The screen changed meanwhile. Done: " + wait : "Not done: " + fe, Toast.LENGTH_LONG).show();
+                    return;
+                }
                 done.done(fr, fe);
                 UserSaves.changed(a, g);   // the Saves tab's user cards again (their sizes)
             });
