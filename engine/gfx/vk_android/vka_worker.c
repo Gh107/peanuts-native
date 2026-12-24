@@ -222,7 +222,7 @@ static bool qs_run_cb(void *c, PnQueueSub *p) {
 // A wait for an event the CPU sets: the gate is made (vka_dev.c) and the replay's next submission waits for it
 static int g_gate_on;
 static bool qs_gate_cb(void *c, PnQueueSub *s, size_t w, uint32_t mode, uint32_t value) {
-    (void)c; if (!g_gate_on) return 0;
+    (void)c; if (!g_gate_on || vka_shadow_on()) return 0;   // (the shadow pool copies before the submission: the CPU's data would come after it)
     if (vka_gate_banned(qs_word(w))) { qs_gate_ban(&g_qs, qs_word(w)); return 0; }
     VkEvent ev = VK_NULL_HANDLE;
     uint64_t g = vka_gate_add(qs_word(w), mode, value, s->fence, g_qs.park_ns, &ev);
