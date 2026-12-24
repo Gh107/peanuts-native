@@ -347,7 +347,7 @@ public final class StartCover extends FrameLayout implements Choreographer.Frame
         TextView t = PUi.text(a, afterFirstFrame ? "The game stopped" : "The game stopped while starting", 18, R.color.pn_text, 700);
         t.setGravity(Gravity.CENTER);
         card.addView(t, PUi.wrap());
-        TextView l = PUi.small(a, "Peanuts Native tells you why, and what can help, when you close this.");
+        TextView l = PUi.small(a, a.getIntent().getBooleanExtra("frontend", false) ? "Share log sends what happened, so it can be looked into." : "Peanuts Native tells you why, and what can help, when you close this.");
         l.setGravity(Gravity.CENTER);
         PUi.add(card, l, 6, PUi.wrap());
         View share = PUi.button(a, "Share log", PUi.Kind.PRIMARY, Feel.button(v -> share(a)));

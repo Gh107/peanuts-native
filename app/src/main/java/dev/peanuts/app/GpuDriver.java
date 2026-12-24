@@ -91,7 +91,7 @@ public final class GpuDriver {
         choice(c, titleId, SYSTEM);
     }
 
-    static boolean left(Context c, String titleId) { return SYSTEM.equals(choice(c, titleId)) && Prefs.of(c).contains(Prefs.gameKey("gpu_driver_left", titleId)); }
+    static boolean left(Context c, String titleId) { return SYSTEM.equals(choice(c, titleId)) && Prefs.of(c).getString(Prefs.gameKey("gpu_driver_left", titleId), null) != null; }
 
     /** Pure resolution of a program's driver choice before global fallback: target choice, fallback card choice, target recommended, then fallback recommended. */
     static String resolveChoice(String titleId, String fallbackTitleId,

@@ -889,6 +889,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         dev.peanuts.overlay.Hud.driver(Readiness.running(f, picked == null ? null : picked.dir.getName(), pickedLabel, system));   // PEANUTS: the overlay's DRV row
         String ran = Readiness.customRuns(f, pickedLabel, system);
         if (ran != null) ExitWatch.driver(ran);
+        ExitWatch.card(driverFallbackId());
         // PEANUTS begin: a known bad driver build (KnownDrivers) on this GPU, by the driver's own driverInfo (else the launcher's pick's meta.json): one [RED] line
         boolean ownPick = picked != null && picked.dir.getName().equals(probedChoice);
         KnownDrivers.Bad bad = ownPick ? KnownDrivers.find(f, null, picked.name, picked.description, picked.version) : KnownDrivers.find(f, null);

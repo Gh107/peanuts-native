@@ -87,7 +87,13 @@ public final class ExitWatch {
     /** The custom GPU driver this run uses, by its folder as the host names it; "": the system's (the start-up check's facts) */
     static void driver(String folder) { if (owned) append(recordFile, "driver=" + oneLine(folder) + "\n"); }
 
-    /** The game stopped by itself and its screen said so (StartCover's card): the launcher tells why, and offers what helps */
+    /** The listed game this run was started from, when the program that runs is another one of the same application */
+    static void card(String titleId) { if (owned && titleId != null) append(recordFile, "card=" + oneLine(titleId) + "\n"); }
+
+    /**
+     * The game stopped by itself and its screen said so (StartCover's card): the launcher tells why, and offers what helps. Without Native.stopping: the host's
+     * marks of a compile under way stay, as they do when a crash ends the process at once, so the next start looks at that shader
+     */
     static void died() { if (owned && recordFile != null) append(recordFile, "state=native\n"); }
 
     /** The player stopped the game (Stop, Back at a start that cannot go on): no notice */
@@ -297,7 +303,7 @@ public final class ExitWatch {
                 if (err != null && Errors.fallback(err.id)) err = null;   // a fallback row: ExitNotice's sentence from Android's reason is more exact
                 String url = err != null && !err.doc.isEmpty() ? LogDigest.DOCS_BASE + err.doc : v == null ? null : v.docUrl();
                 String likely = LogDigest.likely(v, end.why);
-                FixFinder.Fix fix = FixOffer.find(a, v, rec);   // "Try: <row>" for this end (FixFinder), on the notice and on What it means
+                FixFinder.Fix fix = help != null ? null : FixOffer.find(a, v, rec);   // "Try: <row>" for this end (FixFinder), on the notice and on What it means
                 String text = err != null ? ExitNotice.errorMessage(rec.get("name"), err.player, help != null ? help.text : err.todo, err.id) : ExitNotice.message(rec.get("name"), end.why, help != null ? null : likely, help != null ? help.text : null);
                 String siteUid = SiteLink.on() ? SiteLink.uidFor(a, rec.get("title")) : null;
                 boolean site = log != null && SiteSend.offered(siteUid);   // the button below is Share or send: say so

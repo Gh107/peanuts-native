@@ -316,8 +316,13 @@ final class Readiness {
         String custom = customRuns(f, label, system), word = driverWord(f);
         if (custom == null) return label != null ? label : system;
         if (custom.isEmpty()) return word != null ? word : folder == null ? system : null;
-        String tag = folder == null ? "" : folder.replaceAll("[^A-Za-z0-9._-]", "_");   // as the host writes it (vka_driver.c set_tag), which also cuts a long one
-        return tag.equals(custom) || custom.length() >= 60 && tag.startsWith(custom) ? label : word != null ? word : custom;
+        return custom.equals(tag(folder)) ? label : word != null ? word : custom;
+    }
+
+    /** A driver folder's name as the host writes it (vka_driver.c set_tag, 95 characters), "" for the system driver (null) */
+    static String tag(String folder) {
+        String t = folder == null ? "" : folder.replaceAll("[^A-Za-z0-9._-]", "_");
+        return t.length() > 95 ? t.substring(0, 95) : t;
     }
 
     /**

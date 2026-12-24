@@ -13,14 +13,16 @@ final class CrashHelp {
     /**
      * The step for an end of the error table, null: not the GPU driver's, the table's own words stand.
      * ran: the folder of the custom driver the run used, "" the system driver, null not known (a run of an older app); picked: the folder the launcher starts the game
-     * with, null the system driver; custom: a custom driver can load on this GPU; arm: an Arm GPU, whose own driver may lack what the game needs (MaliDriver), so it
+     * with, "" the system driver, both as the host writes them (Readiness.tag); where they differ, a line of the environment or a pick that does not load decides, and
+     * another pick would change nothing for a custom driver that ran; custom: a custom driver can load on this GPU; arm: an Arm GPU, whose own driver may lack what the game needs (MaliDriver), so it
      * is never the way out; smaller: the game is drawn at 0.75x or less already
      */
     static Step step(String error, String ran, String picked, boolean custom, boolean arm, boolean smaller) {
         if ("crash-try-anyway".equals(error)) return custom || arm ? Step.DRIVER : null;   // the driver lacks something: only another one helps
         if (!"gpu-lost".equals(error) && !"gpu-hang".equals(error) && !"crash-driver".equals(error)) return null;
-        boolean ownDriver = ran == null ? picked != null : !ran.isEmpty();
-        if (ownDriver && !arm && picked != null) return Step.SYSTEM;
+        if (ran == null) ran = picked;
+        boolean ownDriver = !ran.isEmpty();
+        if (ownDriver && !arm && ran.equals(picked)) return Step.SYSTEM;
         if (custom && !ownDriver || arm && ownDriver) return Step.DRIVER;
         return smaller ? Step.RESTART : Step.SMALLER;
     }
