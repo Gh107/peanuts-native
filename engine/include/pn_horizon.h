@@ -32,7 +32,7 @@
 #define PN_AUDREN_COUNTED (1 << 5)
 
 /**
- * It had no command with the ID `sink_was`: `sink_id` was taken from its size, or (SDK 4 and 5) from theirs, or none fits.
+ * It had no command with the ID `sink_was` that can be a sink: `sink_id` was taken from its size, or (SDK 4 and 5) from theirs, or none fits.
  */
 #define PN_AUDREN_SINK_BY_SIZE (1 << 6)
 
@@ -95,7 +95,11 @@ typedef struct PnAudrenLists {
     bool sink4;
     bool sink5;
     /**
-     * The first full list was seen.
+     * A full list was seen.
+     */
+    bool listed;
+    /**
+     * The sink's ID is certain: no list has to be counted any more.
      */
     bool counted;
     uint32_t bad_command;
@@ -163,8 +167,7 @@ int32_t pn_hz_audren_effects(const uint8_t *param);
  *
  * # Safety
  * `lists` and `frame` are valid and only this call uses them (the render lock); `cl` points to the `len` bytes the SDK's
- * GenerateCommand returned, which it does not rewrite during the call; a
- * command in it with DeviceSink's ID is as long as DeviceSink (not checked).
+ * GenerateCommand returned, which it does not rewrite during the call.
  */
 uint32_t pn_hz_audren_list(struct PnAudrenLists *lists,
                            const uint8_t *cl,

@@ -359,7 +359,7 @@ static int capture(ar_t *a, const uint8_t *cl, size_t len, int16_t *dst) {   // 
     if (seen & PN_AUDREN_COUNTED) LOG("audren: first-frame commands %u, by command ID: %s", fr.commands, g_lists.ids);
     if (seen & PN_AUDREN_SINK_BY_SIZE) LOG("audren: no command with ID %#x in the command list; the only 0x148-byte command is ID %#x, taking it as DeviceSink", g_lists.sink_was, g_lists.sink_id);
     if (seen & PN_AUDREN_SINK_SDK4) LOG("audren: no command with ID %#x in the command list; the only %#x-byte command is ID %#x, taking it as the SDK %d DeviceSink", g_lists.sink_was, g_lists.sink5 ? 0x138 : 0x130, g_lists.sink_id, g_lists.sink5 ? 5 : 4);
-    if (seen & PN_AUDREN_NO_SINK) LOG("[RED] audren: no DeviceSink (ID %#x) in the command list, %d commands of %#x bytes: the game will have no sound", g_lists.sink_was, g_lists.sink_sized, g_lists.sink_size);
+    if (seen & PN_AUDREN_NO_SINK) LOG("[RED] audren: no DeviceSink (ID %#x) in the command list, %d commands of %#x bytes: no sound until a list has one", g_lists.sink_was, g_lists.sink_sized, g_lists.sink_size);
     if (~seen & PN_AUDREN_SINK)
         return 0;
     uint32_t samples = fr.samples, rate = fr.rate, nin = fr.inputs; const int32_t *mix = fr.mix, *up = fr.upsampled; const int16_t *in = fr.input;
@@ -390,7 +390,7 @@ static int capture(ar_t *a, const uint8_t *cl, size_t len, int16_t *dst) {   // 
     uint64_t f = atomic_load(&a->frames); if (f == 200 || f % 12000 == 0) LOG("audren: renderer %d rendered %llu frames, %llu of them not silent", ar_index(a), (unsigned long long)f, (unsigned long long)atomic_load(&a->nonsilent));
     return (int)nout;
 }
-// Render one frame (generate commands + CPU processing); dst = output (stereo int16, *nout samples). All under the render lock: the render thread and a catch-up hold it already, a game that renders by itself does not
+// Render one frame (generate commands + CPU processing); dst = output (stereo int16, *nout samples). All under the render lock: the render thread and a queued catch-up hold it already, a game that renders by itself does not
 // SDK 20's AudioRenderSystem (The Legend of Zelda: Breath of the Wild 1.9.0) has another layout: the member functions for mode / device / command buffer are inlined (sdk+0x22a70c ExecuteAudioRendererRendering:
 //   +0x48 rendering device and +0x4c execution mode, both must be 1; +0xf8 / +0x100 command buffer start / length), GenerateCommand takes a Span<std::byte> and returns a Span (x0 start, x1 length: the generated command list),
 //   and the mutex UpdateImpl holds is at +0x2d0 (+0x1f0 in SDK 16). The layout is recognized by the presence of the Span version of GenerateCommand

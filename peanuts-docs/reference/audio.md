@@ -183,7 +183,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 
 - **Symptom:** no music and no sound effects, only the movies' sound (the log repeats `audren: first-frame commands …` every frame and never prints `DeviceSink inputs`).
 - **Cause:** SDK 8 numbers the DSP commands differently: its command list goes 4×6, 7×24, 11×2, 16×1, 21×1 where SDK 20's goes 7×6, 11×24, 15×2, 20×1, 25×1, and the output command (DeviceSink, the same 0x148-byte layout with device name `MainAudioOut`, six inputs) is 0x10, not SDK 16's 0x13. The host never found it and played silence.
-- **Fix:** when the expected ID is missing from the first full command list, the sink scan (`count` in `crates/rt-horizon/src/audren.rs`) now takes the one 0x148-byte command with 1 to 6 inputs as the sink and logs the ID it adopted.
+- **Fix:** when no command that can hold a DeviceSink has the expected ID (another, shorter command may have it), the sink scan (`count` in `crates/rt-horizon/src/audren.rs`), which looks at every full command list until it knows the sink, takes the one 0x148-byte command with 1 to 6 inputs as the sink and logs the ID it adopted.
 - **Found on:** [The Legend of Zelda: Link's Awakening](../../games/01006BB00C6F0000/README.md) (SDK 8.2.0).
 
 ### SDK 20's `AudioRenderSystem` layout

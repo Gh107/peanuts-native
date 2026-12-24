@@ -185,7 +185,7 @@ pub const PN_AUDREN_WALKS_IN_SEVERAL: u32 = 1 << 3;
 pub const PN_AUDREN_MALFORMED: u32 = 1 << 4;
 /// The first full list: `ids` holds its command IDs.
 pub const PN_AUDREN_COUNTED: u32 = 1 << 5;
-/// It had no command with the ID `sink_was`: `sink_id` was taken from its size, or (SDK 4 and 5) from theirs, or none fits.
+/// It had no command with the ID `sink_was` that can be a sink: `sink_id` was taken from its size, or (SDK 4 and 5) from theirs, or none fits.
 pub const PN_AUDREN_SINK_BY_SIZE: u32 = 1 << 6;
 pub const PN_AUDREN_SINK_SDK4: u32 = 1 << 7;
 pub const PN_AUDREN_NO_SINK: u32 = 1 << 8;
@@ -205,7 +205,9 @@ pub struct PnAudrenLists {
     /// DeviceSink as SDK 4 lays it out; with `sink5` too, as SDK 5 does.
     pub sink4: bool,
     pub sink5: bool,
-    /// The first full list was seen.
+    /// A full list was seen.
+    pub listed: bool,
+    /// The sink's ID is certain: no list has to be counted any more.
     pub counted: bool,
     pub bad_command: u32,
     pub bad_offset: usize,
@@ -386,13 +388,32 @@ impl PnAudrenLists {
         }
     }
 
-    /// The first full command list: its command IDs, and the check of DeviceSink's ID.
+    /// The bytes a command of the sink's has at least: up to the sixth input's index.
+    fn needed(&self) -> i32 {
+        let end = match (self.sink4, self.sink5) {
+            (true, false) => 0x124 + 6,
+            (true, true) => 0x124 + 12,
+            _ => 0x134 + 12,
+        };
+        end + self.body()
+    }
+
+    /// A full command list while the sink's ID is not certain: the IDs of its commands (of the first one), and the check of
+    /// DeviceSink's.
+    ///
+    /// SDKs number their commands differently, so another command may have the ID the sink is looked for by: only one that can
+    /// hold a sink keeps it. Taken for the sink, a shorter one left the game silent for good, without a line about it. Without
+    /// one, the only command of a sink's size is it. In the first full list that is certain; in a later one, after a first
+    /// without a sink, it holds until a command comes that keeps the ID.
     ///
     /// # Safety
     /// Every command of the list fits (`List::malformed`) and stays as it is during the call.
     unsafe fn count(&mut self, list: List, commands: u32) -> u32 {
+        let first = !self.listed;
+        let start = if first { self.sink_id } else { self.sink_was };
         let mut counts = [0u32; 64];
         let (mut sized, mut by_size, mut sized4, mut by_size4) = (0, -1, 0, -1);
+        let (mut kept, mut sink5) = (false, false);
         let h = self.header;
         let sink_size = 0x148 + self.body();
         let inputs = step(0x130, self.body());
@@ -400,41 +421,50 @@ impl PnAudrenLists {
         for _ in 0..commands {
             // SAFETY: the command fits; an input count is read only from a command long enough for it.
             unsafe {
-                let size = list.size(h, at);
-                counts[(list.id(h, at) & 63) as usize] += 1;
+                let (size, id) = (list.size(h, at), list.id(h, at));
+                counts[(id & 63) as usize] += 1;
+                kept |= id == start && size >= sink_size - 8;
                 let one_to_six = |n: u32| n.wrapping_sub(1) < 6;
                 if size == sink_size && one_to_six(list.read(at, inputs)) {
-                    by_size = list.id(h, at);
+                    by_size = id;
                     sized += 1;
                 }
                 if h == PnAudrenHeader::Sdk6
                     && (size == 0x130 || size == 0x138)
                     && one_to_six(list.read(at, 0x120))
                 {
-                    by_size4 = list.id(h, at);
+                    by_size4 = id;
                     sized4 += 1;
-                    self.sink5 = size == 0x138;
+                    sink5 = size == 0x138;
                 }
                 at = step(at, size);
             }
         }
-        write_ids(&mut self.ids, &counts);
-        self.counted = true;
-        self.sink_was = self.sink_id;
-        self.sink_sized = sized;
-        self.sink_size = sink_size;
-        let found = if counts[(self.sink_id & 63) as usize] != 0 {
+        let before = self.sink_id;
+        let found = if kept {
+            (self.sink_id, self.sink4) = (start, false);
             0
         } else if sized == 1 {
-            self.sink_id = by_size;
+            (self.sink_id, self.sink4) = (by_size, false);
             PN_AUDREN_SINK_BY_SIZE
         } else if sized == 0 && sized4 == 1 {
-            self.sink_id = by_size4;
-            self.sink4 = true;
+            (self.sink_id, self.sink4, self.sink5) = (by_size4, true, sink5);
             PN_AUDREN_SINK_SDK4
         } else {
             PN_AUDREN_NO_SINK
         };
+        self.sink_was = start;
+        self.sink_sized = sized;
+        self.sink_size = sink_size;
+        if !first {
+            self.counted = kept;
+            // said once: the ID may change with the lists until one is certain
+            let known = before != start || self.sink_id == start;
+            return if known { 0 } else { found };
+        }
+        self.listed = true;
+        self.counted = found != PN_AUDREN_NO_SINK;
+        write_ids(&mut self.ids, &counts);
         PN_AUDREN_COUNTED | found
     }
 
@@ -449,15 +479,13 @@ impl PnAudrenLists {
         } else {
             (0x128, 0x130, 0x134)
         };
-        // Its last field is the sixth input's index.
         let bytes = self.sink4 && !self.sink5;
-        let needed = indices as i32 + if bytes { 6 } else { 12 } + self.body();
         let mut at = 0x20;
         for _ in 0..frame.commands {
             // SAFETY: the caller's contract; the command holds the fields.
             unsafe {
                 let size = list.size(h, at);
-                if list.id(h, at) == self.sink_id && list.enabled(h, at) && size >= needed {
+                if list.id(h, at) == self.sink_id && list.enabled(h, at) && size >= self.needed() {
                     let b = step(at, self.body());
                     frame.inputs = list.read(b, count);
                     for (j, input) in frame.input.iter_mut().enumerate() {
@@ -518,7 +546,7 @@ pub unsafe extern "C" fn pn_hz_audren_list(
             return seen;
         }
     }
-    // A later list can be incomplete too. Validate every command before consuming the one-time sink scan or returning a sink
+    // A later list can be incomplete too. Validate every command before consuming the sink scan or returning a sink
     // that precedes a malformed tail.
     if let Some((command, offset)) = list.malformed(lists.header, frame.commands) {
         lists.bad_command = command;
@@ -883,6 +911,85 @@ mod tests {
             c[1] = enough;
             let (seen, f) = read(&mut l, &list(&c));
             assert_eq!((seen, f.inputs), (PN_AUDREN_SINK, 0x0101_0101));
+        }
+    }
+
+    #[test]
+    fn another_command_with_the_start_id_does_not_hide_the_sink() {
+        for (sdk, start, seen, id) in [
+            (4, 0x10, PN_AUDREN_SINK_SDK4, 0xf),
+            (5, 0x10, PN_AUDREN_SINK_SDK4, 0xf),
+            (8, 0x13, PN_AUDREN_SINK_BY_SIZE, 0x10),
+        ] {
+            let mut l = lists(0x13);
+            read(&mut l, &list(&full(sdk)[..1])); // the header layout
+            assert_eq!(l.sink_id, start);
+            let mut c = full(sdk);
+            c.insert(2, command(l.header, start as i16, 0x60));
+            let (got, f) = read(&mut l, &list(&c));
+            assert_eq!(got, PN_AUDREN_COUNTED | seen | PN_AUDREN_SINK, "SDK {sdk}");
+            assert_eq!((l.sink_was, l.sink_id, f.inputs), (start, id, 2));
+        }
+    }
+
+    #[test]
+    fn a_sink_that_comes_later_is_learned() {
+        let mut l = lists(0x13);
+        let none = &full(8)[..5];
+        let seen = PN_AUDREN_COUNTED | PN_AUDREN_NO_SINK;
+        assert_eq!(read(&mut l, &list(none)).0, seen);
+        assert_eq!(read(&mut l, &list(none)).0, 0); // said once
+        let seen = PN_AUDREN_SINK_BY_SIZE | PN_AUDREN_SINK;
+        assert_eq!(read(&mut l, &list(&full(8))).0, seen);
+        assert_eq!(read(&mut l, &list(none)).0, 0);
+        assert_eq!(read(&mut l, &list(&full(8))).0, PN_AUDREN_SINK);
+        // with the ID it was looked for by all along
+        for (sdk, start) in [(6, 0x13), (16, 0x13), (21, 0x14)] {
+            let mut l = lists(start);
+            let c = full(sdk);
+            read(&mut l, &list(&c[..5]));
+            let id = l.sink_id;
+            // a command that only looks like a sink does not keep the real one out
+            let mut like = sink(sdk);
+            match l.header {
+                Sdk6 => like[6] = 0x2a,
+                Sdk21 => like[1] = 0x2a,
+                _ => like[5] = 0x2a,
+            }
+            let mut lookalike = c[..5].to_vec();
+            lookalike.push(like);
+            let seen = PN_AUDREN_SINK_BY_SIZE | PN_AUDREN_SINK;
+            assert_eq!(read(&mut l, &list(&lookalike)).0, seen, "SDK {sdk}");
+            assert!(!l.counted && l.sink_id == 0x2a);
+            assert_eq!(read(&mut l, &list(&c)).0, PN_AUDREN_SINK, "SDK {sdk}");
+            assert!(l.counted && l.sink_id == id);
+        }
+    }
+
+    #[test]
+    fn a_find_that_is_not_certain_follows_the_lists() {
+        // SDK 4: the ID it is looked for by never comes
+        let mut l = lists(0x13);
+        let c = full(4);
+        read(&mut l, &list(&c[..5]));
+        let sound = PN_AUDREN_SINK_SDK4 | PN_AUDREN_SINK;
+        let (seen, f) = read(&mut l, &list(&c));
+        assert_eq!((seen, f.input[0], f.input[1]), (sound, 3, -2));
+        // a second one of SDK 5's size: neither is taken for certain, and the first is still read as SDK 4 lays it out
+        let mut both = c.clone();
+        let mut like = sink(5);
+        like[6] = 0x2a;
+        both.push(like.clone());
+        let (seen, f) = read(&mut l, &list(&both));
+        assert_eq!((seen, f.input[0], f.input[1]), (PN_AUDREN_SINK, 3, -2));
+        // lists with the one and the other in turn: found each time, said once
+        let mut other = c[..5].to_vec();
+        other.push(like);
+        for _ in 0..3 {
+            let (seen, f) = read(&mut l, &list(&other));
+            assert_eq!((seen, l.sink_id, f.input[1]), (PN_AUDREN_SINK, 0x2a, -2));
+            let (seen, f) = read(&mut l, &list(&c));
+            assert_eq!((seen, l.sink_id, f.input[1]), (PN_AUDREN_SINK, 0xf, -2));
         }
     }
 
