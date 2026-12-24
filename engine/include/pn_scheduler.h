@@ -162,6 +162,78 @@
 #define PN_ACQ_FENCE_RESET 2
 
 /**
+ * Logical queues with a place of their own.
+ */
+#define PN_QUEUE_COUNT 16
+
+/**
+ * Commits without a signal before every park is released: their completion effects wait for a covering signal.
+ */
+#define PN_QUEUE_DEFER_MAX 32
+
+/**
+ * Submissions behind one park before every park is released.
+ */
+#define PN_QUEUE_BACKLOG_MAX 256
+
+/**
+ * Event words whose releases are counted.
+ */
+#define PN_QUEUE_GATE_WORDS 32
+
+/**
+ * Releases by memory in a row that make a word one the CPU sets.
+ */
+#define PN_QUEUE_GATE_LEARN 2
+
+/**
+ * Why every park was released with its waits passed.
+ */
+#define PN_QUEUE_WHY_PRESENT 0
+
+#define PN_QUEUE_WHY_FORGET 1
+
+#define PN_QUEUE_WHY_CPU_WAIT 2
+
+#define PN_QUEUE_WHY_SLOTS 3
+
+#define PN_QUEUE_WHY_BACKLOG 4
+
+#define PN_QUEUE_WHY_TIMEOUT 5
+
+#define PN_QUEUE_WHY_PROG 6
+
+#define PN_QUEUE_WHYS 7
+
+/**
+ * What `note` is told.
+ */
+#define PN_QUEUE_NOTE_PARKED 0
+
+#define PN_QUEUE_NOTE_RELEASED 1
+
+#define PN_QUEUE_NOTE_GATED 2
+
+/**
+ * A wait that held when first asked (`pass_*`).
+ */
+#define PN_QUEUE_NOTE_PASSED 3
+
+/**
+ * Every park released early (`force_why`); no submission.
+ */
+#define PN_QUEUE_NOTE_FORCED 4
+
+/**
+ * A wait's kind.
+ */
+#define PN_QUEUE_WAIT_NONE 0
+
+#define PN_QUEUE_WAIT_EVENT 1
+
+#define PN_QUEUE_WAIT_FENCE 2
+
+/**
  * Fences above the lowest one still held back that are remembered as handed over.
  */
 #define PN_QUEUE_FENCE_MARKS 256
@@ -826,6 +898,72 @@ typedef struct PnPresentImage {
 } PnPresentImage;
 
 /**
+ * What the scheduler knows of a submission; C keeps its commands behind it, in the same allocation. All zeroes but the
+ * first line and `wait_fence` or `w0*` is a new one. A word is an address in the game's memory, never read here.
+ */
+typedef struct PnQueueSub {
+    struct PnQueueSub *next;
+    uint64_t serial;
+    /**
+     * 0: a queue-level wait for `wait_fence`, no commands.
+     */
+    uint64_t fence;
+    /**
+     * The game's frame.
+     */
+    uint64_t frame;
+    uint64_t seq;
+    /**
+     * `nvnQueueWaitSync`: the fence its queue's later work waits for.
+     */
+    uint64_t wait_fence;
+    /**
+     * The wait it is parked at; `wsig`: the replay signalled the word while it was parked.
+     */
+    size_t word;
+    uint64_t wfence;
+    uint64_t t_park;
+    int32_t wkind;
+    uint32_t mode;
+    uint32_t value;
+    bool wsig;
+    /**
+     * Part of it has been replayed.
+     */
+    bool started;
+    /**
+     * Its first wait when no event signal comes before it: asked before the replay.
+     */
+    int32_t w0kind;
+    uint32_t w0mode;
+    uint32_t w0value;
+    size_t w0word;
+    uint64_t w0fence;
+    /**
+     * The wait it was gated at last: it passes when the replay reaches it.
+     */
+    size_t gword;
+    uint32_t gmode;
+    uint32_t gvalue;
+    /**
+     * The wait asked last: a second ask of the same wait is not counted again.
+     */
+    size_t aword;
+    uint32_t amode;
+    uint32_t avalue;
+} PnQueueSub;
+
+/**
+ * A logical queue's submissions. `head` is parked at its wait, the rest wait behind it.
+ */
+typedef struct PnQueueList {
+    uint64_t serial;
+    struct PnQueueSub *head;
+    struct PnQueueSub *tail;
+    uint32_t n;
+} PnQueueList;
+
+/**
  * The fences handed to the queue. All zeroes is a new timeline.
  */
 typedef struct PnQueueFences {
@@ -887,6 +1025,101 @@ typedef struct PnQueueEvents {
      */
     uint32_t peak;
 } PnQueueEvents;
+
+/**
+ * An event word's releases by memory in a row.
+ */
+typedef struct PnQueueGateWord {
+    size_t word;
+    int32_t cpu;
+} PnQueueGateWord;
+
+/**
+ * The scheduler. All zeroes and the callbacks is a new one; one thread uses it.
+ */
+typedef struct PnQueueSched {
+    struct PnQueueList q[PN_QUEUE_COUNT];
+    uint32_t nq;
+    struct PnQueueFences fences;
+    struct PnQueueEvents events;
+    struct PnQueueGateWord gw[PN_QUEUE_GATE_WORDS];
+    uint32_t ngw;
+    uint32_t ngw_next;
+    uint64_t seq;
+    /**
+     * The submission being replayed.
+     */
+    struct PnQueueSub *cur;
+    /**
+     * Every wait passes: a release in progress.
+     */
+    bool force;
+    /**
+     * Replays a submission from its start or where it was cut, commits it, and says whether it parked at a wait.
+     */
+    bool (*run)(void *ctx, struct PnQueueSub *sub);
+    /**
+     * Gives a submission's memory back.
+     */
+    void (*release)(void *ctx, struct PnQueueSub *sub);
+    /**
+     * The event word in the game's memory.
+     */
+    uint32_t (*read)(void *ctx, size_t word);
+    /**
+     * The last fence completed (its effects landed).
+     */
+    uint64_t (*done)(void *ctx);
+    /**
+     * Nanoseconds.
+     */
+    uint64_t (*now)(void *ctx);
+    /**
+     * A park ran past `park_ns`: told before its release.
+     */
+    void (*timeout)(void *ctx, const struct PnQueueSub *sub);
+    /**
+     * Optional: `PN_QUEUE_NOTE_*`.
+     */
+    void (*note)(void *ctx, int32_t what, const struct PnQueueSub *sub);
+    /**
+     * Optional: true when the GPU waits for a CPU event that does not hold, so the replay goes on; false parks.
+     */
+    bool (*gate)(void *ctx, struct PnQueueSub *sub, size_t word, uint32_t mode, uint32_t value);
+    void *ctx;
+    /**
+     * The longest park, 0 for no limit.
+     */
+    uint64_t park_ns;
+    uint64_t n_park;
+    /**
+     * Parks before any of the submission.
+     */
+    uint64_t n_whole;
+    uint64_t n_release;
+    uint64_t n_gate;
+    uint64_t n_force[PN_QUEUE_WHYS];
+    /**
+     * Waits that held when first asked, by a signal still queued from the waiting submission's frame or a later one.
+     */
+    uint64_t n_pass_queued;
+    /**
+     * The same by one queued in an earlier frame.
+     */
+    uint64_t n_pass_old;
+    /**
+     * The same by the word in memory.
+     */
+    uint64_t n_pass_mem;
+    size_t pass_word;
+    uint32_t pass_mode;
+    uint32_t pass_value;
+    /**
+     * 1 queued, 2 queued in an earlier frame, 3 memory.
+     */
+    uint32_t pass_src;
+    uint32_t force_why;
+} PnQueueSched;
 
 /**
  * The watchdog's state between looks.
@@ -1852,6 +2085,126 @@ struct PnPresentTime pn_sched_present_time(struct PnPresentClock *clock,
                                            const struct PnPresentImage *image);
 
 /**
+ * Takes a submission, or a queue-level wait, in the order the game made them: replays it now, or keeps it behind its
+ * queue's park. `release` gives it back.
+ *
+ * # Safety
+ *
+ * `sched` must be null or point to a `PnQueueSched` that only the calling thread uses, with valid callbacks, and not be
+ * inside one of them; `sub` must be null or a submission no list holds, alive until `release`.
+ */
+void pn_sched_queue_submit(struct PnQueueSched *sched,
+                           struct PnQueueSub *sub);
+
+/**
+ * Parked queues whose wait holds now go on, and a park past `park_ns` is released with its wait passed. Returns how
+ * many went on.
+ *
+ * # Safety
+ *
+ * As for `sched` of [`pn_sched_queue_submit`].
+ */
+uint32_t pn_sched_queue_poll(struct PnQueueSched *sched);
+
+/**
+ * Every parked submission is replayed now in submission order, with its waits passed. `why`: `PN_QUEUE_WHY_*`.
+ *
+ * # Safety
+ *
+ * As for `sched` of [`pn_sched_queue_submit`].
+ */
+void pn_sched_queue_force_all(struct PnQueueSched *sched,
+                              uint32_t why);
+
+/**
+ * A commit of `fence` (`last`: its submission's last part, else the part before a wait). Returns the timeline value its
+ * submit signals, 0 for none yet.
+ *
+ * # Safety
+ *
+ * `sched` must be null or point to a `PnQueueSched` that only the calling thread uses, with valid callbacks. It may be
+ * called inside `run`.
+ */
+uint64_t pn_sched_queue_commit(struct PnQueueSched *sched,
+                               uint64_t fence,
+                               bool last);
+
+/**
+ * Whether the event wait the replay reached holds; false parks the submission there.
+ *
+ * # Safety
+ *
+ * As for [`pn_sched_queue_commit`].
+ */
+bool pn_sched_queue_wait_event(struct PnQueueSched *sched,
+                               size_t word,
+                               uint32_t mode,
+                               uint32_t value);
+
+/**
+ * Whether the wait for `fence` the replay reached holds; false parks the submission there.
+ *
+ * # Safety
+ *
+ * As for [`pn_sched_queue_commit`].
+ */
+bool pn_sched_queue_wait_fence(struct PnQueueSched *sched, uint64_t fence);
+
+/**
+ * The replay reached a signal of the event at `word`: mode 1 adds `value`, any other writes it.
+ *
+ * # Safety
+ *
+ * As for [`pn_sched_queue_commit`].
+ */
+void pn_sched_queue_signal(struct PnQueueSched *sched, size_t word, uint32_t mode, uint32_t value);
+
+/**
+ * The value a wait on `word` sees now.
+ *
+ * # Safety
+ *
+ * As for [`pn_sched_queue_commit`].
+ */
+uint32_t pn_sched_queue_value(struct PnQueueSched *sched, size_t word);
+
+/**
+ * Whether a queue is parked.
+ *
+ * # Safety
+ *
+ * `sched` must be null or point to a `PnQueueSched` that no other thread writes.
+ */
+bool pn_sched_queue_parked(const struct PnQueueSched *sched);
+
+/**
+ * The lowest fence a park holds back, `UINT64_MAX` for none.
+ *
+ * # Safety
+ *
+ * As for [`pn_sched_queue_commit`].
+ */
+uint64_t pn_sched_queue_park_min(struct PnQueueSched *sched);
+
+/**
+ * [`PnQueueSched::cpu_event`] for C.
+ *
+ * # Safety
+ *
+ * `sched` must be null or point to a `PnQueueSched` that no other thread writes.
+ */
+bool pn_sched_queue_cpu_event(const struct PnQueueSched *sched, size_t word);
+
+/**
+ * [`PnQueueSched::gate_ban`] for C.
+ *
+ * # Safety
+ *
+ * As for [`pn_sched_queue_commit`].
+ */
+void pn_sched_queue_gate_ban(struct PnQueueSched *sched, size_t word);
+
+/**
  * [`PnQueueFences::whole`] for the C replay.
  *
  * # Safety
@@ -1859,24 +2212,6 @@ struct PnPresentTime pn_sched_present_time(struct PnPresentClock *clock,
  * `fences` must be null or point to a `PnQueueFences` that no other thread writes.
  */
 bool pn_sched_queue_fence_whole(const struct PnQueueFences *fences, uint64_t fence);
-
-/**
- * [`PnQueueFences::commit`] for the C replay.
- *
- * # Safety
- *
- * `fences` must be null or point to a `PnQueueFences` that only the calling thread uses.
- */
-uint64_t pn_sched_queue_fence_commit(struct PnQueueFences *fences, uint64_t fence, bool last);
-
-/**
- * [`PnQueueFences::lowest_deferred`] for the C replay.
- *
- * # Safety
- *
- * `fences` must be null or point to a `PnQueueFences` that no other thread writes.
- */
-uint64_t pn_sched_queue_fence_lowest_deferred(const struct PnQueueFences *fences);
 
 /**
  * The last signal replayed to the word at address `word`, completed or not; null for none. It holds until the next
@@ -1888,26 +2223,6 @@ uint64_t pn_sched_queue_fence_lowest_deferred(const struct PnQueueFences *fences
  */
 const struct PnQueueEvent *pn_sched_queue_event_find(const struct PnQueueEvents *events,
                                                      size_t word);
-
-/**
- * [`PnQueueEvents::signal`] for the C replay.
- *
- * # Safety
- *
- * `events` must be null or point to a `PnQueueEvents` that only the calling thread uses.
- */
-void pn_sched_queue_event_signal(struct PnQueueEvents *events,
-                                 struct PnQueueEvent event,
-                                 uint64_t done);
-
-/**
- * [`PnQueueEvents::sample_peak`] for the C replay.
- *
- * # Safety
- *
- * `events` must be null or point to a `PnQueueEvents` that only the calling thread uses.
- */
-void pn_sched_queue_events_peak(struct PnQueueEvents *events, uint64_t done);
 
 /**
  * [`PnQueueEvents::free`] for the C replay.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! What the replay worker knows of its fences and event words while queues are parked at GPU waits
-//! (engine/gfx/vk_android/vka_qsched.h, which keeps the parks, the gates and the order of the replay).
+//! (`queue_sched` keeps the parks, the gates and the order of the replay).
 //!
 //! Fences stay one timeline, reserved in submission order. A submission replayed while a lower fence is parked is
 //! handed to the queue without a signal; the next one after which every fence up to some value has been handed over
@@ -9,8 +9,8 @@
 //!
 //! An event word a replayed signal is in flight for has the signal's value for a later wait, until the signal's fence
 //! completes. Every such word is kept: a table of 256 let a wait on a word past it see memory (the last time's value)
-//! and pass before its producer had run. This side never reads the game's memory: C reads a word that has no signal in
-//! flight.
+//! and pass before its producer had run. This side never reads the game's memory: a word with no signal in
+//! flight is read by a callback of C's.
 
 use std::ptr;
 
@@ -267,32 +267,6 @@ pub unsafe extern "C" fn pn_sched_queue_fence_whole(
     unsafe { fences.as_ref() }.is_some_and(|f| f.whole(fence))
 }
 
-/// [`PnQueueFences::commit`] for the C replay.
-///
-/// # Safety
-///
-/// `fences` must be null or point to a `PnQueueFences` that only the calling thread uses.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_sched_queue_fence_commit(
-    fences: *mut PnQueueFences,
-    fence: u64,
-    last: bool,
-) -> u64 {
-    // SAFETY: the caller's contract above.
-    unsafe { fences.as_mut() }.map_or(0, |f| f.commit(fence, last))
-}
-
-/// [`PnQueueFences::lowest_deferred`] for the C replay.
-///
-/// # Safety
-///
-/// `fences` must be null or point to a `PnQueueFences` that no other thread writes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_sched_queue_fence_lowest_deferred(fences: *const PnQueueFences) -> u64 {
-    // SAFETY: the caller's contract above.
-    unsafe { fences.as_ref() }.map_or(u64::MAX, PnQueueFences::lowest_deferred)
-}
-
 /// The last signal replayed to the word at address `word`, completed or not; null for none. It holds until the next
 /// `pn_sched_queue_event_signal` or `pn_sched_queue_events_free`.
 ///
@@ -308,36 +282,6 @@ pub unsafe extern "C" fn pn_sched_queue_event_find(
     unsafe { events.as_ref() }
         .and_then(|e| e.find(word))
         .map_or(ptr::null(), ptr::from_ref)
-}
-
-/// [`PnQueueEvents::signal`] for the C replay.
-///
-/// # Safety
-///
-/// `events` must be null or point to a `PnQueueEvents` that only the calling thread uses.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_sched_queue_event_signal(
-    events: *mut PnQueueEvents,
-    event: PnQueueEvent,
-    done: u64,
-) {
-    // SAFETY: the caller's contract above.
-    if let Some(e) = unsafe { events.as_mut() } {
-        e.signal(event, done);
-    }
-}
-
-/// [`PnQueueEvents::sample_peak`] for the C replay.
-///
-/// # Safety
-///
-/// `events` must be null or point to a `PnQueueEvents` that only the calling thread uses.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_sched_queue_events_peak(events: *mut PnQueueEvents, done: u64) {
-    // SAFETY: the caller's contract above.
-    if let Some(e) = unsafe { events.as_mut() } {
-        e.sample_peak(done);
-    }
 }
 
 /// [`PnQueueEvents::free`] for the C replay.

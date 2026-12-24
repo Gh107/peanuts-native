@@ -11,4 +11,10 @@
 #define E_N sc.nev
 #define E_CAP sc.evcap
 #define E_PEAK sc.evpeak
+#define SUB_T qs_sub
+#define W(s) (*(s))
+#define RUN_T int
+#define WORD_T volatile uint32_t *
+#define INIT (void)0
+#define CPU_EVENT(w) qs_gw_cpu(&sc, w)
 #include "qsched_side.h"
