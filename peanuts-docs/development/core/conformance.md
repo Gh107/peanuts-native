@@ -287,7 +287,7 @@ When a conformance scenario fails or degrades, the scenario ID and `detail` stri
 |---|---|---|
 | `hal.probe` | `no Vulkan library`, `vkCreateInstance`, `truncated` | `vka_readiness.c`: driver loader failure, missing Vulkan ICD, or oversized extension list (`> 131072` B) |
 | `hal.adaptive` | `bcn_mask mismatch`, `adapt step* failed` | `crates/rt-gpu-hal` (`hal.rs`, `adaptive.rs`) and `vka_hal.c`: FFI struct layout or hysteresis regression |
-| `mem.alias` | `vka_addr failed`, `ok1/m1/ok2/m2` mismatch | `vka_shadow.c` (`ShadowBufferPool`), `nvn_dirty.c` write-protect re-arming, or `vka_mem.c` FD/placed alias |
+| `mem.alias` | `vka_addr failed`, `ok1/m1/ok2/m2` mismatch | `crates/rt-vk-backend/src/memory/shadow.rs` (`ShadowBufferPool`), `nvn_dirty.c` write-protect re-arming, or `vka_mem.c` FD/placed alias |
 | `mem.leak_10k` | `placed_delta > 0` or `rss_delta > 4.0 MiB` | `vka_mem.c` / `vka_tex.c`: leaked pool registration or Vulkan memory allocation per `tex_t` lifecycle |
 | `tex.rgba_bcn` | `rgba8 failed`, `BC1 draw failed`, `diff > 2` | `vka_tex.c` format table or `crates/rt-texture/src/bcn.rs` software decoder / staging upload |
 | `tex.rt_linger` | `bad > 0` or `rss_delta > 8.0 MiB` | `vka_tex.c` texture lingering / `mtl_tex_release` deferred destruction or alias reclamation |

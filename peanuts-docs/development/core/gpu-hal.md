@@ -26,8 +26,8 @@
   - PlacedMap               - Hardware BCn bits       - rt-texture texlimit.rs cap
   - ExportedAlias           - rt-texture BCn decode   - pn_hal_adapt_step
   - ShadowBufferPool          for missing formats       (5s vka_perf.c tick)
-    (vka_shadow.c +
-     nvn_dirty.c)
+    (rt-vk-backend's
+     memory/shadow.rs)
 ```
 
 ## Design rationale and legacy failure modes
@@ -264,51 +264,45 @@ Switch NVN games allocate textures, vertex buffers, and command data inside gues
 2. **`PnMemStrategy_ExportedAlias` (`1`)**: Selected when `has_placed` is false and `vka_fd_probe()` succeeds using `VK_KHR_external_memory_fd` (`ExportedAlias`, standard on modern `QualcommStock` devices such as AYN Thor, Poco F6, and Infinix Note 60 Pro). On `MaliStock` the HAL's `ahb_alias` default (`DM_VK_AHB_ALIAS`) takes the same path over AHardwareBuffers instead of an exported fd (`vka_fd_alias.h`), when a startup probe finds the GPU and the CPU seeing each other's writes through the alias; otherwise it stays on `ShadowBufferPool`.
 3. **`PnMemStrategy_ShadowBufferPool` (`2`)**: Selected when neither placed mapping nor FD aliasing is usable, or when `force_shadow` (`DM_VK_FORCE_SHADOW=1`) is active for conformance testing.
 
-### `ShadowBufferPool` architecture (`vka_shadow.c` + `nvn_dirty.c`)
+### `ShadowBufferPool` architecture (`crates/rt-vk-backend/src/memory/shadow.rs`)
 
-`vka_shadow.c` mirrors guest memory ranges into coherent host-visible Vulkan `VkBuffer` slabs (`sh_slab_t`) backed by `VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT` (preferring `V.guest_type` or `HOST_CACHED_BIT` when available, with optional `VkBufferDeviceAddress` support when `V.bda` is set).
+The pool mirrors guest memory ranges into host-visible Vulkan buffers, its slabs (`Slab`). `vka_shadow.c` keeps the switch, so that a device without the pool pays one load a call, and hands the pool the device and the live controls. A slab's memory is of the guest memory's type (`V.guest_type`) or another coherent one; `DM_VK_SHADOW_CACHED` prefers a host-cached type, whose copies are flushed and invalidated where it is not coherent. With `V.bda` set a slab has a device address.
 
-Each `sh_slab_t` partitions `[lo, hi)` into fixed `256 KiB` chunks (`SH_CHUNK_PAGES = 64` x `4 KiB` pages, `SH_CHUNK_SHIFT = 6`, `SH_CHUNK_BYTES = 262144`). Each `sh_chunk_t` maintains:
+A slab's `[lo, hi)` is divided into chunks of `256 KiB` (64 pages of `4 KiB`). Each `Chunk` has:
 
-| Field | Role in `vka_shadow.c` |
+| Field | Role |
 |---|---|
-| `stamp` | `nvn_dirty_now()` generation timestamp recorded when the chunk was last protected/synced |
-| `sync_epoch` | `g_sub_epoch` of the last submission that evaluated this chunk |
-| `active_mask` / `synced_mask` | 64-bit per-page masks tracking which 4 KiB pages are active vs already mirrored |
-| `max_gpu_fence` | Highest GPU submission fence referencing pages inside this chunk |
-| `hot_streak` / `clean_streak` | Consecutive dirty-submission and clean-check counters driving hysteresis |
-| `hot` / `prot_ok` | Mode bit (`0` = write-protected COLD chunk; `1` = unprotected HOT chunk) |
+| `active` / `synced` | 64-bit page masks: the pages the GPU reads, and those whose copy has been made |
+| `stamp` | the dirty tracker's clock when the chunk was last protected; none while it is not |
+| `hot` | `false`: write-protected (cold); `true`: not protected, copied once a submission |
+| `streak` | submissions in a row that found a cold chunk written; for a hot one, submissions since it became hot |
+| `epoch` | the last submission that looked at the chunk |
+| `written` | the newest fence of a submission that writes one of its pages on the GPU |
 
-To avoid scanning tens of megabytes of guest RAM on every GPU submission, `vka_shadow.c` integrates page-level write-protect dirty tracking from `crates/rt-memory/src/dirty/`, by its names in `engine/gfx/nvn/nvn_dirty.h`:
+To avoid scanning tens of megabytes of guest RAM on every GPU submission, the pool uses the page-level write-protect dirty tracking of `crates/rt-memory/src/dirty/`:
 
 ```text
-  sh_slab_t [lo .. hi)
-  +-- divided into 256 KiB chunks (SH_CHUNK_PAGES = 64 x 4 KiB pages)
+  Slab [lo .. hi)
+  +-- divided into 256 KiB chunks (64 x 4 KiB pages)
   |
-  +-- Per submission (vka_shadow_begin_sub increments g_sub_epoch):
-      1. Validate dirty_span handle against nvn_dirty_span(lo, hi - lo).
-         If the pool was retired/recreated, clear stale dirty_span and reset all_prot = 0.
-      2. If chunk is COLD and prot_ok:
-         Query nvn_dirty_since_span(dirty_span, chunk_addr, chunk_len, chunk.stamp).
-         If clean -> fast-skip entire 256 KiB chunk in O(1), reset hot_streak = 0.
-      3. If chunk was written:
-         Increment hot_streak on new submissions.
-         If hot_streak < SH_HOT_THRESH (4):
-           Copy only dirty byte bounds [d_lo, d_hi) from nvn_dirty_bounds_since(),
-           re-protect chunk with nvn_dirty_protect(), advance stamp.
-         If hot_streak >= SH_HOT_THRESH (4):
-           Promote chunk to HOT (n_hot++). Stop calling nvn_dirty_protect() to
-           prevent SIGSEGV fault storms on high-churn staging/uniform buffers.
-      4. Cool-down hysteresis:
-         After SH_COOL_THRESH (60) clean checks, demote HOT chunks back to COLD
-         and restore write-protection.
+  +-- Per submission (vka_shadow_begin_sub):
+      1. Ask the tracker for the slab's span again: a pool may have ended.
+      2. Nothing written anywhere since the slab was last clean:
+         pass over the whole slab (fast_skips).
+      3. A cold chunk that was not written since its stamp:
+         copy only its newly read pages, streak = 0.
+      4. A cold chunk that was written: streak + 1.
+         Below HOT_AFTER (4): protect it again, copy the written pages.
+         From HOT_AFTER on: it becomes hot and is not protected again.
+      5. A hot chunk: copied once a submission. After COOL_AFTER (60)
+         submissions it is protected again and cold.
 ```
 
 Four implementation details make `ShadowBufferPool` safe and fast under heavy game churn:
 
-- **Retired `dirty_span` invalidation**: Before evaluating fast-skip masks or calling `nvn_dirty_protect()`, `vka_shadow.c` re-checks `nvn_dirty_span((const void *)s->lo, (size_t)(s->hi - s->lo))` once per `g_sub_epoch` (`span_check_epoch`). If an underlying NVN pool was destroyed and unmapped, stale `dirty_span` pointers are cleared immediately instead of dereferencing retired tracking slots.
-- **256 KiB hot-chunk hysteresis**: Uniform rings and dynamic vertex buffers change every frame. Repeatedly `mprotect`-ing and faulting on them causes `SIGSEGV` storms in `nvn_dirty`. Promoting a chunk after `SH_HOT_THRESH = 4` consecutive dirty submissions eliminates fault overhead while `SH_COOL_THRESH = 60` restores protection once a buffer goes idle.
-- **Safe unmapped-page copies**: `copy_guest_to_shadow` and `copy_shadow_to_guest` check `dm_guest_unmapped()` and split page-by-page across `4096`-byte boundaries via `dm_guest_read_mapped()` if any guest sub-range is unmapped, preventing host `SIGSEGV` during partial pool reads or GPU-to-CPU write-backs.
+- **The span is asked for once a submission**: a pool of the game's may have been destroyed and unmapped since, and its span is then never handed to the tracker again.
+- **Hot chunks**: uniform rings and dynamic vertex buffers change every frame, and protecting them again each time costs a fault for every page written. A hot chunk costs none, and becomes cold again after 60 submissions, whether it was still written or not.
+- **Safe unmapped-page copies**: both directions ask `dm_guest_unmapped()` first. Where a part of a range is unmapped, `dm_guest_read_mapped()` reads the rest, and what the GPU wrote goes back page by page, preventing host `SIGSEGV` during partial pool reads or GPU-to-CPU write-backs.
 - **Periodic efficiency telemetry (`vka_perf.c`)**: Every 5-second performance tick when `vka_shadow_on()` is active, `vka_perf.c` queries `vka_shadow_stats(&slabs, &syncs, &fast_skips, &pages_copied, &hot_chunks)` and logs `shadow pool (...): slabs=... syncs=... fast_skips=... (... slabs a sync) pages_copied=... hot_chunks=...`.
 
 On Samsung Galaxy S24 FE (`SM-S731B`, Exynos 2400 Xclipse 940, SPAL `25.3.3`), `ShadowBufferPool` eliminated the `116+ ms` CPU stalls observed with full-slab scanning during *Batman: Arkham Asylum* gameplay.

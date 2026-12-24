@@ -7,7 +7,7 @@
 #include <android/hardware_buffer.h>
 #endif
 
-static VkBufferUsageFlags vka_guest_usage(int bda) {
+static inline VkBufferUsageFlags vka_guest_usage(int bda) {
     enum { ALL = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
            VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
            VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT };
@@ -32,7 +32,7 @@ static PnVkbSegDevice vka_seg_device(const vka_fns *f, VkPhysicalDevice pd, VkDe
 #undef FN
 }
 
-static int vka_fd_enabled(void) {
+static inline int vka_fd_enabled(void) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG && defined(__ANDROID__)
     return vka_rt_fd_alias_enabled();
 #else
@@ -40,7 +40,7 @@ static int vka_fd_enabled(void) {
 #endif
 }
 
-static int vka_fd_probe(const vka_fns *f, VkPhysicalDevice pd, VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int bda, int ahb, char *why, size_t whyn) {
+static inline int vka_fd_probe(const vka_fns *f, VkPhysicalDevice pd, VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int bda, int ahb, char *why, size_t whyn) {
     const PnVkbSegDevice d = vka_seg_device(f, pd, dev, mp, UINT32_MAX, bda, ahb);
     return pn_vkb_alias_works(&d, why, whyn);
 }

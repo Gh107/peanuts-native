@@ -1,0 +1,14 @@
+kind	name	function	commit	fate	where	test	why
+function	bounds_to_chunk_mask		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::bits	crates/rt-vk-backend/src/memory/shadow/tests.rs::a_tracked_slab_costs_nothing_until_it_is_written	
+function	chunk_valid_mask		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::bits	crates/rt-vk-backend/src/memory/shadow/tests.rs::untracked_memory_is_copied_once_a_submission	
+function	copy_guest_to_shadow		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::read_guest	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	copy_shadow_to_guest		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::write_guest	crates/rt-vk-backend/src/memory/shadow/tests.rs::what_the_gpu_wrote_comes_back_with_its_fence	
+function	flush_queued_locked		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::sync	crates/rt-vk-backend/src/memory/shadow/tests.rs::cached_memory_is_flushed_and_invalidated_in_whole_atoms	
+function	mark_writes_fence_locked		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::mark	crates/rt-vk-backend/src/memory/shadow/tests.rs::what_the_gpu_wrote_comes_back_with_its_fence	
+function	now_ns		6eb43bedc2	gone			replaced by std::time::Instant
+function	pick_shadow_mem_type		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::shadow_type	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	protect_chunk_stamp		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::protect	crates/rt-vk-backend/src/memory/shadow/tests.rs::a_chunk_written_every_time_is_left_unprotected_for_a_while	
+function	queue_flush_locked		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::flush	crates/rt-vk-backend/src/memory/shadow/tests.rs::cached_memory_is_flushed_and_invalidated_in_whole_atoms	
+function	sh_range		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::range	crates/rt-vk-backend/src/memory/shadow/tests.rs::cached_memory_is_flushed_and_invalidated_in_whole_atoms	
+function	shadow_cached_wanted		6eb43bedc2	gone			replaced by the same check in vka_shadow_alloc
+function	sync_chunk_pages		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::copy	crates/rt-vk-backend/src/memory/shadow/tests.rs::a_tracked_slab_costs_nothing_until_it_is_written	

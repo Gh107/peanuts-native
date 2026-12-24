@@ -136,6 +136,8 @@ info! {
     ExternalBufferProperties = 1_000_071_003 { features: [u32; 3], }
     /// `VkMemoryGetFdInfoKHR`
     MemoryFdInfo = 1_000_074_002 { memory: u64, handle: u32, }
+    /// `VkMappedMemoryRange`
+    MappedRange = 6 { memory: u64, offset: u64, size: u64, }
     /// `VkMemoryMapInfo`
     MapInfo = 1_000_271_000 { flags: u32, memory: u64, offset: u64, size: u64, }
     /// `VkMemoryMapPlacedInfoEXT`
@@ -218,6 +220,7 @@ const _: () = {
     assert!(size_of::<ExternalBufferInfo>() == 32);
     assert!(size_of::<ExternalBufferProperties>() == 32);
     assert!(size_of::<MemoryFdInfo>() == 32);
+    assert!(size_of::<MappedRange>() == 40);
     assert!(size_of::<MapInfo>() == 48);
     assert!(size_of::<UnmapInfo>() == 32);
     assert!(size_of::<HardwareBufferProperties>() == 32);

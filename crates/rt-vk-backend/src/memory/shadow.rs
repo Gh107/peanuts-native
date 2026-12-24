@@ -1,0 +1,863 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// The rules are based on igawa6's C implementation in engine/gfx/vk_android/vka_shadow.c.
+//! The shadow buffer pool: guest memory on a GPU that cannot be given the guest's own pages (no placed maps, no exported memory).
+//! Each segment has a buffer in memory the host sees (a slab). What the GPU will read is copied there before each submission, and
+//! what the GPU wrote is copied back when its fence is done.
+//!
+//! Most of a slab does not change between submissions, so its chunks of 256 KiB are write-protected ([`rt_memory::dirty`]) and
+//! only copied when a page was written. A chunk written in [`HOT_AFTER`] submissions in a row is left unprotected, since the
+//! faults would cost more than the copies; it is copied for every submission until it is tried again after [`COOL_AFTER`].
+//!
+//! The memory is coherent, or cached and not coherent (`DM_VK_SHADOW_CACHED`): then the host's writes are flushed, and its reads
+//! invalidated first.
+
+use super::segment::{Device, PnVkbSegDevice};
+use super::vk::*;
+use crate::texture::PnVkbFn;
+use rt_config::log::{Hex, log};
+use rt_memory::dirty;
+use std::ffi::c_void;
+use std::ops::Range;
+use std::ptr::{
+    copy_nonoverlapping, from_ref, null, with_exposed_provenance, with_exposed_provenance_mut,
+    without_provenance, without_provenance_mut,
+};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+const PAGE: usize = 4096;
+/// One bit of a chunk's masks each.
+const CHUNK_PAGES: usize = 64;
+const CHUNK: usize = CHUNK_PAGES * PAGE;
+const HOT_AFTER: u32 = 4;
+const COOL_AFTER: u32 = 60;
+/// A longer read has no known end.
+const LONGEST_READ: u64 = 16 << 20;
+
+/// The device, and what the pool asks the host for. No callback may be null.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PnVkbShadowHost {
+    pub device: PnVkbSegDevice,
+    /// `vkFlushMappedMemoryRanges`, `vkInvalidateMappedMemoryRanges`
+    pub flush: PnVkbFn,
+    pub invalidate: PnVkbFn,
+    /// `nonCoherentAtomSize`
+    pub atom: u64,
+    /// How many pages of the range the guest has not mapped.
+    pub guest_unmapped: unsafe extern "C" fn(at: usize, len: usize) -> u64,
+    /// Copies guest memory, with zeros for what is not mapped.
+    pub guest_read: unsafe extern "C" fn(to: *mut c_void, at: usize, len: usize) -> u64,
+    /// The host is about to write guest memory: write protection goes.
+    pub guest_write: unsafe extern "C" fn(at: *mut c_void, len: usize),
+}
+
+// SAFETY: the device's handles and tables, and functions, all for any thread.
+unsafe impl Send for PnVkbShadowHost {}
+
+/// A segment's copy.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PnVkbShadowSeg {
+    pub buffer: u64,
+    pub memory: u64,
+    /// The buffer's device address, 0 on a device without them.
+    pub address: u64,
+    pub mapped: *mut u8,
+}
+
+/// What the pool did since the start.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnVkbShadowStats {
+    /// Now.
+    pub slabs: u64,
+    pub hot_chunks: u64,
+    pub syncs: u64,
+    /// Slabs a sync passed over whole, since nothing was written anywhere.
+    pub skipped: u64,
+    /// Pages of 4 KiB copied for the GPU, and the time of all syncs.
+    pub pages: u64,
+    pub ns: u64,
+}
+
+#[derive(Clone, Default)]
+struct Chunk {
+    /// Pages the GPU reads, and those whose copy has been made.
+    active: u64,
+    synced: u64,
+    /// The tracker's clock when the chunk was last protected; none: it is not.
+    stamp: Option<u64>,
+    hot: bool,
+    /// Submissions in a row: that found it written, or, of a hot one, since it became so.
+    streak: u32,
+    /// The last submission it was looked at for.
+    epoch: u64,
+    /// The newest of its pages' `written`.
+    written: u64,
+}
+
+struct Slab {
+    lo: usize,
+    hi: usize,
+    mapped: *mut u8,
+    memory: u64,
+    /// The memory's own size.
+    size: u64,
+    coherent: bool,
+    chunks: Vec<Chunk>,
+    /// Per page the fence of the last submission that writes it on the GPU.
+    written: Vec<u64>,
+    /// The GPU reads some of it, or all.
+    active: bool,
+    all: bool,
+    /// The range that tracks it, null: none; asked for once a submission, as a pool may end.
+    span: *const c_void,
+    epoch: u64,
+    /// The tracker's clock when every active page was synced and protected.
+    clean: Option<u64>,
+}
+
+// SAFETY: `mapped` lives as long as the slab; `span` is only handed back to the tracker.
+unsafe impl Send for Slab {}
+
+struct Pool {
+    host: Option<PnVkbShadowHost>,
+    /// By `lo`. Two overlap only while segments are joined.
+    slabs: Vec<Slab>,
+    /// What the submission being recorded writes, and what those under way do, with their fences.
+    recorded: Vec<Range<u64>>,
+    under_way: Vec<(u64, Range<u64>)>,
+    /// Counts the submissions.
+    epoch: u64,
+    stats: PnVkbShadowStats,
+}
+
+static POOL: Mutex<Pool> = Mutex::new(Pool {
+    host: None,
+    slabs: Vec::new(),
+    recorded: Vec::new(),
+    under_way: Vec::new(),
+    epoch: 1,
+    stats: PnVkbShadowStats {
+        slabs: 0,
+        hot_chunks: 0,
+        syncs: 0,
+        skipped: 0,
+        pages: 0,
+        ns: 0,
+    },
+});
+
+fn pool() -> MutexGuard<'static, Pool> {
+    POOL.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The bits of the pages `first..=last` of a chunk.
+fn bits(first: usize, last: usize) -> u64 {
+    (!0 >> (CHUNK_PAGES - 1 - (last - first))) << first
+}
+
+/// The pages a range of a slab's bytes, not empty, lies in.
+fn pages(bytes: &Range<usize>) -> (usize, usize) {
+    (bytes.start / PAGE, (bytes.end - 1) / PAGE)
+}
+
+/// The slabs `[from, to)` lies in, each with its bytes of it.
+fn within(
+    slabs: &mut [Slab],
+    from: u64,
+    to: u64,
+) -> impl Iterator<Item = (&mut Slab, Range<usize>)> {
+    slabs
+        .iter_mut()
+        .take_while(move |s| (s.lo as u64) < to)
+        .filter(move |s| s.hi as u64 > from)
+        .map(move |s| {
+            let start = (from as usize).max(s.lo) - s.lo;
+            let end = to.min(s.hi as u64) as usize - s.lo;
+            (s, start..end)
+        })
+}
+
+fn end_of(at: u64, len: u64) -> u64 {
+    at.saturating_add(len)
+}
+
+impl PnVkbShadowHost {
+    /// Guest memory into a slab, which is only written: reading memory that is not cached crawls.
+    fn read_guest(&self, to: *mut u8, at: usize, len: usize) {
+        // SAFETY: a part of a live slab, and guest memory the host says is mapped.
+        unsafe {
+            if (self.guest_unmapped)(at, len) == 0 {
+                copy_nonoverlapping(with_exposed_provenance(at), to, len);
+            } else {
+                (self.guest_read)(to.cast(), at, len);
+            }
+        }
+    }
+
+    /// A slab's bytes into the guest's mapped pages.
+    fn write_guest(&self, at: usize, from: *const u8, len: usize) {
+        // SAFETY: as `read_guest`.
+        unsafe {
+            (self.guest_write)(without_provenance_mut(at), len);
+            if (self.guest_unmapped)(at, len) == 0 {
+                return copy_nonoverlapping(from, with_exposed_provenance_mut(at), len);
+            }
+            let mut done = 0;
+            while done < len {
+                let page = (at + done) & !(PAGE - 1);
+                let part = (page + PAGE - at).min(len) - done;
+                if (self.guest_unmapped)(page, PAGE) == 0 {
+                    let to = with_exposed_provenance_mut(at + done);
+                    copy_nonoverlapping(from.add(done), to, part);
+                }
+                done += part;
+            }
+        }
+    }
+
+    /// The host's writes reach the GPU; the `VkResult`.
+    fn flush(&self, ranges: &[MappedRange]) -> i32 {
+        self.with(self.flush, ranges)
+    }
+
+    /// The GPU's writes reach the host.
+    fn invalidate(&self, range: MappedRange) {
+        let r = self.with(self.invalidate, &[range]);
+        if r != 0 {
+            log(format_args!(
+                "[RED] vk: shadow pool: vkInvalidateMappedMemoryRanges {r}"
+            ));
+        }
+    }
+
+    fn with(&self, function: PnVkbFn, ranges: &[MappedRange]) -> i32 {
+        type Any = unsafe extern "C" fn();
+        type Ranges = unsafe extern "C" fn(Handle, u32, *const MappedRange) -> i32;
+        // SAFETY: both functions are of this type, and the ranges of mapped memory.
+        function.map_or(0, |function| unsafe {
+            let function = std::mem::transmute::<Any, Ranges>(function);
+            function(self.device.device, ranges.len() as u32, ranges.as_ptr())
+        })
+    }
+}
+
+/// Protects `[at, at + len)`: the clock's value from before. None: a part of it is not protected.
+fn protect(at: usize, len: usize) -> Option<u64> {
+    let at = without_provenance(at);
+    if dirty::pn_mem_dirty_span(at, len).is_null() {
+        return None;
+    }
+    let failed = || {
+        let (mut fails, mut error) = (0, 0);
+        // SAFETY: both are writable.
+        unsafe { dirty::pn_mem_dirty_mp_fail(&mut fails, &mut error) };
+        fails
+    };
+    let (stamp, before) = (dirty::pn_mem_dirty_now(), failed());
+    dirty::pn_mem_dirty_protect(at, len);
+    (failed() == before).then_some(stamp)
+}
+
+impl Slab {
+    /// Vulkan wants whole atoms, or all up to the memory's end.
+    fn range(&self, bytes: Range<usize>, atom: u64) -> MappedRange {
+        let atom = atom.max(1);
+        let offset = bytes.start as u64 / atom * atom;
+        let end = (bytes.end as u64).div_ceil(atom) * atom;
+        let size = if end >= self.size {
+            WHOLE_SIZE
+        } else {
+            end - offset
+        };
+        MappedRange::new(self.memory, offset, size)
+    }
+
+    fn whole(&self) -> MappedRange {
+        MappedRange::new(self.memory, 0, WHOLE_SIZE)
+    }
+
+    /// The GPU reads these bytes.
+    fn read(&mut self, bytes: &Range<usize>) {
+        self.active = true;
+        if self.all {
+            return;
+        }
+        let (first, last) = pages(bytes);
+        for c in first / CHUNK_PAGES..=last / CHUNK_PAGES {
+            let start = c * CHUNK_PAGES;
+            let read = bits(
+                first.max(start) - start,
+                (last - start).min(CHUNK_PAGES - 1),
+            );
+            let chunk = &mut self.chunks[c];
+            if read & !chunk.active != 0 {
+                chunk.active |= read;
+                self.clean = None;
+            }
+        }
+    }
+
+    fn read_all(&mut self) {
+        self.active = true;
+        if !self.all {
+            self.all = true;
+            self.clean = None;
+        }
+    }
+}
+
+/// One slab's sync: what it works with.
+struct Sync<'a> {
+    host: &'a PnVkbShadowHost,
+    epoch: u64,
+    /// The newest fence the GPU is done with.
+    done: u64,
+    stats: &'a mut PnVkbShadowStats,
+    flushes: &'a mut Vec<MappedRange>,
+}
+
+impl Sync<'_> {
+    fn slab(&mut self, s: &mut Slab) {
+        if s.epoch != self.epoch {
+            s.epoch = self.epoch;
+            let span = dirty::pn_mem_dirty_span(without_provenance(s.lo), s.hi - s.lo);
+            if span != s.span {
+                s.span = span;
+                s.clean = None;
+            }
+        }
+        let now = dirty::pn_mem_dirty_now();
+        if s.clean == Some(now) {
+            self.stats.skipped += 1;
+            return;
+        }
+        let mut clean = !s.span.is_null();
+        for c in 0..s.chunks.len() {
+            let pages = (s.written.len() - c * CHUNK_PAGES).min(CHUNK_PAGES);
+            let valid = bits(0, pages - 1);
+            let active = if s.all { valid } else { s.chunks[c].active };
+            if active == 0 {
+                continue;
+            }
+            if s.span.is_null() {
+                self.untracked(s, c, active);
+            } else {
+                self.tracked(s, c, active);
+            }
+            let chunk = &mut s.chunks[c];
+            chunk.epoch = self.epoch;
+            clean &= chunk.stamp.is_some() && active & !chunk.synced == 0;
+        }
+        s.clean = clean.then_some(now);
+    }
+
+    /// Nothing tells what was written: every active page once a submission.
+    fn untracked(&mut self, s: &mut Slab, c: usize, active: u64) {
+        let chunk = &s.chunks[c];
+        let new = chunk.epoch != self.epoch;
+        let missing = active & !chunk.synced;
+        self.copy(s, c, if new { active } else { missing });
+    }
+
+    /// A chunk is protected before it is copied: a write in between is seen next time.
+    fn tracked(&mut self, s: &mut Slab, c: usize, active: u64) {
+        let at = s.lo + c * CHUNK;
+        let len = (s.hi - at).min(CHUNK);
+        let new = s.chunks[c].epoch != self.epoch;
+        let chunk = &mut s.chunks[c];
+        if chunk.hot {
+            if new {
+                chunk.streak += 1;
+                if chunk.streak >= COOL_AFTER {
+                    (chunk.hot, chunk.streak) = (false, 0);
+                    chunk.stamp = protect(at, len);
+                }
+            }
+            return self.untracked(s, c, active);
+        }
+        let Some(stamp) = chunk.stamp else {
+            chunk.streak = 0;
+            chunk.stamp = protect(at, len);
+            return self.copy(s, c, active);
+        };
+        let missing = active & !chunk.synced;
+        let from = without_provenance(at);
+        // SAFETY: a span asked for in this submission.
+        if unsafe { dirty::pn_mem_dirty_since_span(s.span, from, len, stamp) } == 0 {
+            if new {
+                chunk.streak = 0;
+            }
+            return self.copy(s, c, missing);
+        }
+        chunk.streak += u32::from(new);
+        if chunk.streak >= HOT_AFTER {
+            (chunk.hot, chunk.streak, chunk.stamp) = (true, 0, None);
+        } else {
+            chunk.stamp = protect(at, len);
+        }
+        let (mut lo, mut hi) = (0, 0);
+        // SAFETY: as above; both are writable.
+        let any =
+            unsafe { dirty::pn_mem_dirty_bounds_since(s.span, from, len, stamp, &mut lo, &mut hi) };
+        let dirty = if any != 0 && hi > lo {
+            let (first, last) = pages(&(lo..hi));
+            bits(first, last)
+        } else {
+            0
+        };
+        self.copy(s, c, active & dirty | missing);
+    }
+
+    /// Copies the pages of `mask` for the GPU, but for those it still writes: their bytes come back with its fence.
+    fn copy(&mut self, s: &mut Slab, c: usize, mut mask: u64) {
+        let base = c * CHUNK_PAGES;
+        if s.chunks[c].written > self.done {
+            for (page, written) in s.written[base..].iter().take(CHUNK_PAGES).enumerate() {
+                if *written > self.done {
+                    mask &= !(1 << page);
+                }
+            }
+        }
+        s.chunks[c].synced |= mask;
+        while mask != 0 {
+            let first = mask.trailing_zeros() as usize;
+            let run = (mask >> first).trailing_ones() as usize;
+            mask &= !bits(first, first + run - 1);
+            let start = (base + first) * PAGE;
+            let end = (start + run * PAGE).min(s.hi - s.lo);
+            // SAFETY: inside the slab.
+            let to = unsafe { s.mapped.add(start) };
+            self.host.read_guest(to, s.lo + start, end - start);
+            if !s.coherent {
+                self.flush(s.range(start..end, self.host.atom));
+            }
+            self.stats.pages += run as u64;
+        }
+    }
+
+    /// For the end of the pool's sync, joined with the last one where they touch.
+    fn flush(&mut self, range: MappedRange) {
+        let end = |r: &MappedRange| r.offset.saturating_add(r.size);
+        if let Some(last) = self.flushes.last_mut()
+            && last.memory == range.memory
+            && (last.offset..=end(last)).contains(&range.offset)
+        {
+            last.size = match end(last).max(end(&range)) {
+                WHOLE_SIZE => WHOLE_SIZE,
+                end => end - last.offset,
+            };
+            return;
+        }
+        self.flushes.push(range);
+    }
+}
+
+impl Pool {
+    fn sync(&mut self, done: u64) {
+        let start = Instant::now();
+        let Some(host) = &self.host else { return };
+        self.stats.syncs += 1;
+        let mut flushes = Vec::new();
+        let mut sync = Sync {
+            host,
+            epoch: self.epoch,
+            done,
+            stats: &mut self.stats,
+            flushes: &mut flushes,
+        };
+        for s in self.slabs.iter_mut().filter(|s| s.active) {
+            sync.slab(s);
+        }
+        if !flushes.is_empty() {
+            let (r, n) = (host.flush(&flushes), flushes.len());
+            if r != 0 {
+                log(format_args!(
+                    "[RED] vk: shadow pool: vkFlushMappedMemoryRanges {r} ({n} ranges)"
+                ));
+            }
+        }
+        self.stats.ns += start.elapsed().as_nanos() as u64;
+    }
+
+    /// The recorded writes' pages are the GPU's until `fence` is done.
+    fn mark(&mut self, fence: u64) {
+        for write in &self.recorded {
+            for (s, bytes) in within(&mut self.slabs, write.start, write.end) {
+                let (first, last) = pages(&bytes);
+                for written in &mut s.written[first..=last] {
+                    *written = fence.max(*written);
+                }
+                for chunk in &mut s.chunks[first / CHUNK_PAGES..=last / CHUNK_PAGES] {
+                    chunk.written = fence.max(chunk.written);
+                }
+            }
+        }
+    }
+
+    fn done(&mut self, fence: u64) {
+        let Some(host) = &self.host else { return };
+        self.under_way.retain(|(of, write)| {
+            if *of > fence {
+                return true;
+            }
+            for (s, bytes) in within(&mut self.slabs, write.start, write.end) {
+                if !s.coherent {
+                    host.invalidate(s.range(bytes.clone(), host.atom));
+                }
+                // SAFETY: inside the slab.
+                let from = unsafe { s.mapped.add(bytes.start) };
+                host.write_guest(s.lo + bytes.start, from, bytes.len());
+            }
+            false
+        });
+    }
+}
+
+impl Device<'_> {
+    /// The memory type for a slab's buffer. `cached`: the CPU reads the GPU's results through its cache, even where that costs
+    /// flushes and invalidates.
+    fn shadow_type(&self, types: u32, cached: bool) -> Option<u32> {
+        const SEEN: u32 = MEMORY_HOST_VISIBLE;
+        const COHERENT: u32 = SEEN | MEMORY_HOST_COHERENT;
+        const CACHED: u32 = SEEN | MEMORY_HOST_CACHED;
+        let first = |wanted: &[u32]| wanted.iter().find_map(|w| self.memory_type(types, *w));
+        let guest = self.at.guest_type;
+        cached
+            .then(|| {
+                first(&[
+                    COHERENT | CACHED | MEMORY_DEVICE_LOCAL,
+                    COHERENT | CACHED,
+                    CACHED | MEMORY_DEVICE_LOCAL,
+                    CACHED,
+                ])
+            })
+            .flatten()
+            .or_else(|| (guest < 32 && types >> guest & 1 != 0).then_some(guest))
+            .or_else(|| {
+                first(&[
+                    COHERENT | CACHED | MEMORY_DEVICE_LOCAL,
+                    COHERENT | CACHED,
+                    COHERENT,
+                ])
+            })
+    }
+
+    fn type_flags(&self, memory_type: u32) -> u32 {
+        // SAFETY: the device's own table.
+        let memory = unsafe { &*self.at.memory.cast::<MemoryTypes>() };
+        memory.types[memory_type as usize][0]
+    }
+
+    /// A buffer of `len` bytes, bound and mapped; its memory's type and size. The error: what failed, for a line.
+    fn shadow(
+        &self,
+        len: u64,
+        cached: bool,
+        out: &mut PnVkbShadowSeg,
+    ) -> Result<(u32, u64), String> {
+        let failed = |name: &'static str| move |r: i32| format!("{name} {r}");
+        out.buffer = self
+            .buffer(len, null(), self.guest_usage())
+            .map_err(failed("vkCreateBuffer"))?;
+        let wanted = self.requirements(out.buffer);
+        let kind = self
+            .shadow_type(wanted.types, cached)
+            .ok_or_else(|| format!("no host-visible memory type ({})", Hex(wanted.types.into())))?;
+        let addresses = AllocateFlags::addresses();
+        let next = if self.at.addresses {
+            from_ref(&addresses).cast()
+        } else {
+            null()
+        };
+        out.memory = self
+            .allocate(wanted.size, kind, next)
+            .map_err(|r| format!("vkAllocateMemory {r} ({} bytes)", wanted.size))?;
+        self.bind(out.buffer, out.memory)
+            .map_err(failed("vkBindBufferMemory"))?;
+        out.mapped = self.map(out.memory).map_err(failed("vkMapMemory"))?.cast();
+        if out.mapped.is_null() {
+            return Err(failed("vkMapMemory")(0));
+        }
+        Ok((kind, wanted.size))
+    }
+}
+
+/// The device the pool lives on, before anything else is asked of it.
+///
+/// # Safety
+/// `host` points to a device whose functions are the ones they are named after, and to callbacks for any thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_shadow_start(host: *const PnVkbShadowHost) {
+    // SAFETY: as documented.
+    pool().host = Some(unsafe { *host });
+}
+
+/// A slab for the guest's `[lo, hi)`, filled with what is there. false: it cannot be made; what Vulkan refused is logged.
+///
+/// # Safety
+/// `out` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_shadow_alloc(
+    lo: usize,
+    hi: usize,
+    cached: bool,
+    out: *mut PnVkbShadowSeg,
+) -> bool {
+    static LOGGED: AtomicU32 = AtomicU32::new(u32::MAX);
+    let host = pool().host;
+    // SAFETY: the host's own device.
+    let device = host
+        .as_ref()
+        .and_then(|h| Some((h, unsafe { Device::new(&h.device) }?)));
+    let Some((host, device)) = device.filter(|_| hi > lo) else {
+        return false;
+    };
+    let len = hi - lo;
+    let mut seg = PnVkbShadowSeg {
+        buffer: 0,
+        memory: 0,
+        address: 0,
+        mapped: std::ptr::null_mut(),
+    };
+    let red = |why: String| {
+        let (lo, len) = (Hex(lo as u64), Hex(len as u64));
+        log(format_args!("[RED] vk: shadow pool {lo}+{len}: {why}"));
+    };
+    let (kind, size) = match device.shadow(len as u64, cached, &mut seg) {
+        Ok(made) => made,
+        Err(why) => {
+            red(why);
+            device.destroy(seg.buffer, seg.memory);
+            return false;
+        }
+    };
+    let flags = device.type_flags(kind);
+    let coherent = flags & MEMORY_HOST_COHERENT != 0;
+    if LOGGED.swap(kind, Relaxed) != kind {
+        let how = if coherent {
+            "coherent"
+        } else {
+            "cached, flushed and invalidated"
+        };
+        let flags = Hex(flags.into());
+        log(format_args!(
+            "[vk] shadow pool memory: type {kind} ({flags}), {how}"
+        ));
+    }
+    let slab = Slab {
+        lo,
+        hi,
+        mapped: seg.mapped,
+        memory: seg.memory,
+        size,
+        coherent,
+        chunks: vec![Chunk::default(); len.div_ceil(CHUNK)],
+        written: vec![0; len.div_ceil(PAGE)],
+        active: false,
+        all: false,
+        span: null(),
+        epoch: 0,
+        clean: None,
+    };
+    host.read_guest(slab.mapped, lo, len);
+    let flushed = if coherent {
+        0
+    } else {
+        host.flush(&[slab.whole()])
+    };
+    if flushed != 0 {
+        red(format!("vkFlushMappedMemoryRanges {flushed}"));
+        device.unmap(seg.memory);
+        device.destroy(seg.buffer, seg.memory);
+        return false;
+    }
+    seg.address = device.address(seg.buffer);
+    let mut pool = pool();
+    let at = pool.slabs.partition_point(|s| s.lo < lo);
+    pool.slabs.insert(at, slab);
+    // SAFETY: as documented.
+    unsafe { *out = seg };
+    true
+}
+
+/// The slab of `[lo, hi)` goes. `waited`: the GPU is done with it, so its buffer and memory go too; else they stay for good.
+///
+/// # Safety
+/// `buffer` and `memory` are the slab's, and not used after this.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_shadow_free(
+    lo: usize,
+    hi: usize,
+    buffer: u64,
+    memory: u64,
+    waited: bool,
+) {
+    let mut pool = pool();
+    if let Some(at) = pool.slabs.iter().position(|s| (s.lo, s.hi) == (lo, hi)) {
+        pool.slabs.remove(at);
+    }
+    let host = pool.host;
+    drop(pool);
+    // SAFETY: the host's own device.
+    if let Some(device) = host
+        .as_ref()
+        .filter(|_| waited)
+        .and_then(|h| unsafe { Device::new(&h.device) })
+    {
+        if memory != 0 {
+            device.unmap(memory);
+        }
+        device.destroy(buffer, memory);
+    }
+}
+
+/// A new submission is recorded.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_shadow_begin() {
+    pool().epoch += 1;
+}
+
+/// The GPU reads these bytes from now on; more than 16 MiB: all from `at` on.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_shadow_read(at: u64, len: u64) {
+    if len == 0 {
+        return;
+    }
+    let mut pool = pool();
+    if len > LONGEST_READ {
+        for s in pool.slabs.iter_mut().filter(|s| s.hi as u64 > at) {
+            s.read_all();
+        }
+        return;
+    }
+    for (s, bytes) in within(&mut pool.slabs, at, end_of(at, len)) {
+        s.read(&bytes);
+    }
+}
+
+/// The GPU may read everything.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_shadow_read_all() {
+    pool().slabs.iter_mut().for_each(Slab::read_all);
+}
+
+/// The submission being recorded writes these bytes.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_shadow_write(at: u64, len: u64) {
+    if len == 0 {
+        return;
+    }
+    let end = end_of(at, len);
+    let mut pool = pool();
+    match pool.recorded.last_mut() {
+        Some(last) if at <= last.end && end >= last.start => {
+            *last = at.min(last.start)..end.max(last.end);
+        }
+        _ => pool.recorded.push(at..end),
+    }
+}
+
+/// Copies what the GPU reads and the guest has written, before a submission or a part of one. `done`: the newest fence the GPU is
+/// done with.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_shadow_sync(done: u64) {
+    pool().sync(done);
+}
+
+/// A part of the submission goes to the GPU: what was recorded so far is its own until `fence`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_shadow_mark(fence: u64) {
+    if fence != 0 {
+        pool().mark(fence);
+    }
+}
+
+/// The submission goes to the GPU with `fence`; whether it writes anything, for [`pn_vkb_shadow_done`].
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_shadow_commit(fence: u64) -> bool {
+    let mut pool = pool();
+    pool.mark(fence);
+    let pool = &mut *pool;
+    let any = !pool.recorded.is_empty();
+    pool.under_way
+        .extend(pool.recorded.drain(..).map(|w| (fence, w)));
+    any
+}
+
+/// The submission was not made.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_shadow_discard() {
+    pool().recorded.clear();
+}
+
+/// The GPU is done with `fence`: the guest gets what was written.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_shadow_done(fence: u64) {
+    pool().done(fence);
+}
+
+/// # Safety
+/// `out` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_shadow_stats(out: *mut PnVkbShadowStats) {
+    let pool = pool();
+    let hot = pool.slabs.iter().flat_map(|s| &s.chunks).filter(|c| c.hot);
+    // SAFETY: as documented.
+    unsafe {
+        *out = PnVkbShadowStats {
+            slabs: pool.slabs.len() as u64,
+            hot_chunks: hot.count() as u64,
+            ..pool.stats
+        };
+    }
+}
+
+/// Before a frame capture reads the slabs, with the GPU idle.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_shadow_capture(done: u64) {
+    let mut pool = pool();
+    pool.sync(done);
+    if let Some(host) = &pool.host {
+        for s in pool.slabs.iter().filter(|s| !s.coherent) {
+            host.invalidate(s.whole());
+        }
+    }
+}
+
+/// The GPU's copy of a part of one page; null: it has none.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_shadow_page(at: usize, len: usize) -> *const u8 {
+    let pool = pool();
+    let next = pool.slabs.partition_point(|s| s.lo <= at);
+    let slab = next.checked_sub(1).map(|i| &pool.slabs[i]);
+    let Some(s) = slab.filter(|s| len != 0 && at < s.hi && len <= s.hi - at) else {
+        return null();
+    };
+    let (first, last) = pages(&(at - s.lo..at - s.lo + len));
+    let synced = s.chunks[first / CHUNK_PAGES].synced;
+    if first != last || synced >> (first % CHUNK_PAGES) & 1 == 0 {
+        return null();
+    }
+    // SAFETY: inside the slab.
+    unsafe { s.mapped.add(at - s.lo) }
+}
+
+/// Before a captured frame is replayed again: every copy is made anew. No submission is under way.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_shadow_reset() {
+    for s in &mut pool().slabs {
+        s.clean = None;
+        s.written.fill(0);
+        for chunk in &mut s.chunks {
+            (chunk.synced, chunk.stamp, chunk.written) = (0, None, 0);
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests;

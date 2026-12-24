@@ -266,7 +266,7 @@ impl<'a> Device<'a> {
         }
     }
 
-    fn address(&self, buffer: u64) -> u64 {
+    pub fn address(&self, buffer: u64) -> u64 {
         match self.vk.buffer_address {
             // SAFETY: a buffer made for addresses.
             Some(address) if self.at.addresses => unsafe {

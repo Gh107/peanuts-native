@@ -2590,6 +2590,68 @@ typedef struct PnVkbSeg {
 } PnVkbSeg;
 
 /**
+ * The device, and what the pool asks the host for. No callback may be null.
+ */
+typedef struct PnVkbShadowHost {
+    struct PnVkbSegDevice device;
+    /**
+     * `vkFlushMappedMemoryRanges`, `vkInvalidateMappedMemoryRanges`
+     */
+    PnVkbFn flush;
+    PnVkbFn invalidate;
+    /**
+     * `nonCoherentAtomSize`
+     */
+    uint64_t atom;
+    /**
+     * How many pages of the range the guest has not mapped.
+     */
+    uint64_t (*guest_unmapped)(size_t at, size_t len);
+    /**
+     * Copies guest memory, with zeros for what is not mapped.
+     */
+    uint64_t (*guest_read)(void *to, size_t at, size_t len);
+    /**
+     * The host is about to write guest memory: write protection goes.
+     */
+    void (*guest_write)(void *at, size_t len);
+} PnVkbShadowHost;
+
+/**
+ * A segment's copy.
+ */
+typedef struct PnVkbShadowSeg {
+    uint64_t buffer;
+    uint64_t memory;
+    /**
+     * The buffer's device address, 0 on a device without them.
+     */
+    uint64_t address;
+    uint8_t *mapped;
+} PnVkbShadowSeg;
+
+/**
+ * What the pool did since the start.
+ */
+typedef struct PnVkbShadowStats {
+    /**
+     * Now.
+     */
+    uint64_t slabs;
+    uint64_t hot_chunks;
+    uint64_t syncs;
+    /**
+     * Slabs a sync passed over whole, since nothing was written anywhere.
+     */
+    uint64_t skipped;
+    /**
+     * Pages of 4 KiB copied for the GPU, and the time of all syncs.
+     */
+    uint64_t pages;
+    uint64_t ns;
+} PnVkbShadowStats;
+
+/**
  * The part of a placed segment an address lies in.
  */
 typedef struct PnVkbPlaced {
@@ -5668,6 +5730,104 @@ uint64_t pn_vkb_seg_address(const struct PnVkbSegDevice *dev, uint64_t buffer);
  */
 uint64_t pn_vkb_seg_sink(const struct PnVkbSegDevice *dev,
                          uint64_t len);
+
+/**
+ * The device the pool lives on, before anything else is asked of it.
+ *
+ * # Safety
+ * `host` points to a device whose functions are the ones they are named after, and to callbacks for any thread.
+ */
+void pn_vkb_shadow_start(const struct PnVkbShadowHost *host);
+
+/**
+ * A slab for the guest's `[lo, hi)`, filled with what is there. false: it cannot be made; what Vulkan refused is logged.
+ *
+ * # Safety
+ * `out` must be writable.
+ */
+bool pn_vkb_shadow_alloc(size_t lo,
+                         size_t hi,
+                         bool cached,
+                         struct PnVkbShadowSeg *out);
+
+/**
+ * The slab of `[lo, hi)` goes. `waited`: the GPU is done with it, so its buffer and memory go too; else they stay for good.
+ *
+ * # Safety
+ * `buffer` and `memory` are the slab's, and not used after this.
+ */
+void pn_vkb_shadow_free(size_t lo,
+                        size_t hi,
+                        uint64_t buffer,
+                        uint64_t memory,
+                        bool waited);
+
+/**
+ * A new submission is recorded.
+ */
+void pn_vkb_shadow_begin(void);
+
+/**
+ * The GPU reads these bytes from now on; more than 16 MiB: all from `at` on.
+ */
+void pn_vkb_shadow_read(uint64_t at, uint64_t len);
+
+/**
+ * The GPU may read everything.
+ */
+void pn_vkb_shadow_read_all(void);
+
+/**
+ * The submission being recorded writes these bytes.
+ */
+void pn_vkb_shadow_write(uint64_t at, uint64_t len);
+
+/**
+ * Copies what the GPU reads and the guest has written, before a submission or a part of one. `done`: the newest fence the GPU is
+ * done with.
+ */
+void pn_vkb_shadow_sync(uint64_t done);
+
+/**
+ * A part of the submission goes to the GPU: what was recorded so far is its own until `fence`.
+ */
+void pn_vkb_shadow_mark(uint64_t fence);
+
+/**
+ * The submission goes to the GPU with `fence`; whether it writes anything, for [`pn_vkb_shadow_done`].
+ */
+bool pn_vkb_shadow_commit(uint64_t fence);
+
+/**
+ * The submission was not made.
+ */
+void pn_vkb_shadow_discard(void);
+
+/**
+ * The GPU is done with `fence`: the guest gets what was written.
+ */
+void pn_vkb_shadow_done(uint64_t fence);
+
+/**
+ * # Safety
+ * `out` must be writable.
+ */
+void pn_vkb_shadow_stats(struct PnVkbShadowStats *out);
+
+/**
+ * Before a frame capture reads the slabs, with the GPU idle.
+ */
+void pn_vkb_shadow_capture(uint64_t done);
+
+/**
+ * The GPU's copy of a part of one page; null: it has none.
+ */
+const uint8_t *pn_vkb_shadow_page(size_t at, size_t len);
+
+/**
+ * Before a captured frame is replayed again: every copy is made anew. No submission is under way.
+ */
+void pn_vkb_shadow_reset(void);
 
 /**
  * Whether a mirror holds writes of the GPU's that the memory has not.

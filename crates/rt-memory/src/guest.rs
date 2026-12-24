@@ -204,7 +204,7 @@ pub fn release_part(slo: u64, shi: u64, lo: u64, hi: u64) -> Option<PnMemRange> 
 
 /// A placed segment: guest `[lo, hi)` in `buf` (an opaque buffer id, the `VkBuffer`) from offset 0,
 /// at device address `bda` (0 when it has none), its memory `mem` (the `VkDeviceMemory`) and the
-/// host map of its shadow buffer `shadow` (0: none; `vka_shadow.c`).
+/// host map of its shadow buffer `shadow` (0: none; rt-vk-backend's `memory::shadow`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Segment {
     pub lo: u64,

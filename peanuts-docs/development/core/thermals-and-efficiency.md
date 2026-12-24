@@ -90,7 +90,7 @@ Epoch Gates `NvnDropPoolFtOnFinalize`, `VkImgDead`, `VkImgGpuOnce`, and `VkTexLi
 
 #### `ShadowBufferPool` write-protect pacing and `lslab` bounds
 
-On non-UMA drivers lacking `VK_EXT_map_memory_placed` and `ExportedAlias`, full-slab `memcmp` scans caused 116+ ms/frame CPU stalls on stock Mali and Samsung SPAL drivers. `ShadowBufferPool` (`vka_shadow.c` + `nvn_dirty.c`) replaces brute-force scans with page write-protection tracking:
+On non-UMA drivers lacking `VK_EXT_map_memory_placed` and `ExportedAlias`, full-slab `memcmp` scans caused 116+ ms/frame CPU stalls on stock Mali and Samsung SPAL drivers. `ShadowBufferPool` (`crates/rt-vk-backend/src/memory/shadow.rs`) replaces brute-force scans with page write-protection tracking:
 
 - **Dirty-span invalidation and 256 KiB hot-chunk hysteresis**: retired `dirty_span` ranges are invalidated before fast-path evaluation or re-protection, and repeatedly written 256 KiB chunks bypass repeated trap/re-protect fault storms.
 - **Shadow efficiency telemetry (`vka_perf.c`)**: each 5-second `pace_tick()` emits `shadow pool` deltas (`slabs`, `syncs`, `fast_skips` with the clean slabs passed over a sync, `pages_copied`, `hot_chunks`) via `vka_shadow_stats()`.
