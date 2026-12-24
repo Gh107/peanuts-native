@@ -307,6 +307,19 @@ final class Readiness {
         }
     }
 
+    /**
+     * The driver a game runs on, for the overlay and the session's report: the one the start-up check's facts name (the check opens the driver the game then uses, with the
+     * game's environment lines). folder and label: the launcher's pick, null for the system driver; a line in env.txt or a pick that did not load makes it another.
+     * system: the system driver's name from an earlier check. null: the system driver, with no name known. Facts without a driver (the check did not answer): the pick
+     */
+    static String running(Map<String, String> f, String folder, String label, String system) {
+        if (f == null || !f.containsKey("driver.id")) return label != null ? label : system;
+        String custom = f.getOrDefault("driver.custom", ""), word = driverWord(f);
+        if (custom.isEmpty()) return word != null ? word : folder == null ? system : null;
+        String tag = folder == null ? "" : folder.replaceAll("[^A-Za-z0-9._-]", "_");   // as the host writes it (vka_driver.c set_tag), which also cuts a long one
+        return tag.equals(custom) || custom.length() >= 60 && tag.startsWith(custom) ? label : word != null ? word : custom;
+    }
+
     /** A GPU's name as GLES's renderer string gives it, made short for the chip: "Adreno (TM) 840" reads "Adreno 840"; null or blank: null */
     static String gpuName(String renderer) {
         if (renderer == null) return null;
