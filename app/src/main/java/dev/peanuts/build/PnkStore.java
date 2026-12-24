@@ -1127,7 +1127,7 @@ public final class PnkStore {
             if (fpsLockerPlan != null) row[33] = fpsLockerPlan;
             String fpsPlan120 = formatFourColPlan(rows.get("fps_plan_120"), null);
             if (fpsPlan120 != null) row[36] = fpsPlan120;
-            if (rows.containsKey("fps_step_elapsed")) row[37] = "1";
+            if (rows.containsKey("fps_step_elapsed")) row[37] = anyCol1Equals(rows, "present_interval", "display") ? "60" : "1";   // build.gradle fpsClockOf
             String aspectPlan = formatAspectPlan(rows.get("aspect_plan"));
             if (aspectPlan != null) row[39] = aspectPlan;
             String ueMalloc = formatUeMalloc(rows.get("ue_malloc"));

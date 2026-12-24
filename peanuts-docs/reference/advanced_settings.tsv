@@ -107,6 +107,7 @@ DM_FPSLOCKER	developer	Performance			text			both
 DM_FPSLOCKER_INTERVAL	developer	Performance			text			both						
 DM_FPSLOCKER_OWNED	developer	Performance			text			both						
 DM_FPSLOCKER_PLAN	developer	Performance			text			both						
+DM_FPS_COUNTS_FRAMES	internal	Performance			text			both						Android: a profile that counts frames at 60
 DM_FPS_DECOUPLE	developer	Performance			text			both						
 DM_FPS_ELAPSED_STEP	internal	Performance			text			both						Android: a profile's fps_step_elapsed
 DM_FPS_HOLD	developer	Performance			text			both						

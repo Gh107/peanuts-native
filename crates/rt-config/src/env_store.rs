@@ -154,6 +154,24 @@ pub extern "C" fn pn_rt_env_refresh() {
     let _ = std::panic::catch_unwind(crate::strings::refresh_strings_if_read);
 }
 
+/// What the launcher says of the game's clock, by the profile the app has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GameClock {
+    /// `DM_FPS_ELAPSED_STEP`: a main prepared with this profile steps by elapsed time.
+    pub named: bool,
+    /// `DM_FPS_COUNTS_FRAMES`: without that the game counts frames at 60.
+    pub counts_frames: bool,
+}
+
+/// [`GameClock`], read once.
+pub fn game_clock() -> GameClock {
+    static CLOCK: OnceLock<GameClock> = OnceLock::new();
+    *CLOCK.get_or_init(|| GameClock {
+        named: switch("DM_FPS_ELAPSED_STEP").unwrap_or(false),
+        counts_frames: switch("DM_FPS_COUNTS_FRAMES").unwrap_or(false),
+    })
+}
+
 /// Returns a NUL-terminated pointer to the snapshot value for `key`, or `NULL` if unset.
 ///
 /// The returned pointer stays valid for the lifetime of the process and must never be freed.

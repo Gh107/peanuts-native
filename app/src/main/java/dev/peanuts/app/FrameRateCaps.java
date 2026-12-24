@@ -62,6 +62,22 @@ final class FrameRateCaps {
         return p != null && (steps(p) || p.fpsLocker.contains(",vsync_u32,")) ? new int[] {GAME_OWNED, 0, 30, 20} : rates(paceMax(p), p == null ? 20 : p.fpsLimitMin);
     }
 
+    /**
+     * Whether a rate under 60 would only slow the game down: it counts frames at 60 (Profile.countsFrames), and the pack's main lacks the clock that makes up for a lower rate
+     * (no frame step state page in fixups, the header of its main.fixups.tsv). Such a main is of a version the profile has no patch for, or was prepared before the profile
+     * had it, or with an older build kit. fixups null: nothing prepared yet, and the app prepares it with the clock. The host holds the same line (pn_sched_rate_limit)
+     */
+    static boolean needsClock(Profile p, java.util.Map<String, String> fixups) { return p != null && p.countsFrames && fixups != null && !fixups.containsKey("FPS_STATE_OFF"); }
+    /** The caps such a main keeps: 60 and more. Not Game owned: after a few late frames the game asks for 30 itself, at half its speed */
+    static int[] withoutClock(int[] caps) {
+        int n = 0;
+        for (int v : caps) if (withoutClock(v) == v) n++;
+        int[] out = new int[n]; int i = 0;
+        for (int v : caps) if (withoutClock(v) == v) out[i++] = v;
+        return out;
+    }
+    static int withoutClock(int stored) { return stored < 60 ? 0 : stored; }
+
     /** The display's highest refresh rate as the menus use it: never below 60 (every display shows 60 and the caps under it) */
     static int screenMax(int displayHz) { return Math.max(60, displayHz); }
     /** The caps a display can show: those above 60 only up to its highest refresh rate (Display.getSupportedModes), the rest as they are */

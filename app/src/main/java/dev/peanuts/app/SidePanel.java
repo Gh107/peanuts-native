@@ -508,7 +508,7 @@ final class SidePanel extends FrameLayout {
         int at = dev.peanuts.ingame.Notches.nearestValue(shown, goal);
         if (at != rateRow.at() || own != (ownRow.at() == 1) || !rateSet) { rateSet = true; rateRow.at(at); }
         if (own != (ownRow.at() == 1)) ownRow.at(own ? 1 : 0);
-        ownRow.setEnabled(!fixed);
+        ownRow.setEnabled(!fixed && !Prefs.needsClock(act, g));
 
         String line = null;
         if (heat) line = Prefs.HEAT_TEXT;

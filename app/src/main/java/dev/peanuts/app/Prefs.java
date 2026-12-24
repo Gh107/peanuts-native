@@ -150,10 +150,22 @@ public final class Prefs {
         return displayMaxHz(d);
     }
     /** The frame limits the menus enable for a limited game: paceCaps without those above the display's highest refresh rate */
-    static int[] paceOffered(Context c, String titleId) { return FrameRateCaps.paceOffered(Profile.of(titleId), displayMaxHz(c)); }
-    /** Why a cap the profile allows is greyed on this display, null when none is: "This screen shows up to 60 fps." */
+    static int[] paceOffered(Context c, String titleId) {
+        int[] caps = FrameRateCaps.paceOffered(Profile.of(titleId), displayMaxHz(c));
+        return needsClock(c, titleId) ? FrameRateCaps.withoutClock(caps) : caps;
+    }
+    /** FrameRateCaps.needsClock by the pack of the game's card played last */
+    static boolean needsClock(Context c, String titleId) {
+        Profile p = Profile.of(titleId);
+        return p != null && p.countsFrames && FrameRateCaps.needsClock(p, fixups(c, titleId));
+    }
+    /** The same by the pack that starts, which can be another one: a second version of the game, or one a frontend names */
+    static boolean needsClock(Profile p, java.io.File packDir) { return p != null && p.countsFrames && FrameRateCaps.needsClock(p, fixups(packDir)); }
+    static final String CLOCK_TEXT = "Rates under 60 fps need the game prepared again: this build would only run slower with them.";
+    /** Why a cap the profile allows is greyed on this display or with this build of the game, null when none is: "This screen shows up to 60 fps." */
     public static String screenNote(Context c, String titleId) {
         if (!limited(titleId)) return null;
+        if (needsClock(c, titleId)) return CLOCK_TEXT;
         int hz = displayMaxHz(c);
         return FrameRateCaps.hidesAbove(paceCaps(titleId), hz) ? "This screen shows up to " + FrameRateCaps.screenMax(hz) + " fps." : null;
     }
@@ -179,12 +191,15 @@ public final class Prefs {
         return r >= 0 ? r : startRates(c, titleId);
     }
     /** FrameRateCaps.startRates by the pack of the game's card played last (its main.fixups.tsv, a few header lines), the profile alone without one */
-    static int startRates(Context c, String titleId) {
+    static int startRates(Context c, String titleId) { return FrameRateCaps.startRates(Profile.of(titleId), fixups(c, titleId)); }
+    /** The header of the main.fixups.tsv in the pack of the game's card played last, null without one */
+    private static java.util.Map<String, String> fixups(Context c, String titleId) {
         Game last = null;
         for (Game g : Game.load(c)) if (g.titleId.equalsIgnoreCase(titleId) && (last == null || g.used > last.used)) last = g;
-        java.util.Map<String, String> fixups = null;
-        try { if (last != null) fixups = dev.peanuts.mods.MncfMain.header(new java.io.File(last.packDir, "main.fixups.tsv")); } catch (java.io.IOException e) { fixups = null; }   // not prepared yet
-        return FrameRateCaps.startRates(Profile.of(titleId), fixups);
+        return last == null ? null : fixups(new java.io.File(last.packDir));
+    }
+    private static java.util.Map<String, String> fixups(java.io.File packDir) {
+        try { return dev.peanuts.mods.MncfMain.header(new java.io.File(packDir, "main.fixups.tsv")); } catch (java.io.IOException e) { return null; }   // not prepared yet
     }
     /** The host's rates mask from the game's last run (GameActivity.noteOwnRate, the panel), -1 before one: it adds 40 and 45 for an Unreal game whose t.MaxFPS the rewriter
      *  found, which the profile alone cannot say */
@@ -246,6 +261,7 @@ public final class Prefs {
         int defaultCap = owned ? FrameRateCaps.defaultLimit(p) : of(c).getInt("fps_cap", -1);
         int v = FrameRateCaps.normalize(of(c).getInt(gameKey("fps_cap", titleId), r != null ? r : pl > 0 && !owned ? pl : defaultCap), paceMax(titleId));
         if (p != null && !p.fpsModes.isEmpty()) return p.fpsMode(v);
+        if (needsClock(c, titleId)) return FrameRateCaps.withoutClock(v);   // the saved choice stays for when the game is prepared again
         return v > 0 && p != null && v < p.fpsLimitMin ? p.fpsLimitMin : v;
     }
     /** The recommended frame rate cap as the launcher stores it (Recommend.cap), null for none */
@@ -345,7 +361,7 @@ public final class Prefs {
                       dlss ? GameUpscaler.ownDlssMode(c, titleId) : GameUpscaler.ownMode(c, titleId), r));
         if (steps(titleId)) out.add(state(Recommend.HOLD60, Recommend.onOff(hold60(c, titleId)), own(c, "hold60", titleId), r));
         boolean lim = limited(titleId);
-        out.add(state(Recommend.FPS_CAP, Recommend.capName(lim ? paceCap(c, titleId) : fpsCap(c, titleId), lim), ownFpsCap(c, titleId), r));
+        out.add(state(Recommend.FPS_CAP, Recommend.capName(lim ? paceCap(c, titleId) : fpsCap(c, titleId), lim), ownFpsCap(c, titleId), needsClock(c, titleId) ? java.util.Map.of() : r));   // no recommendation for a build that cannot take it
         if (drsGame(titleId)) out.add(state(Recommend.DRS, Recommend.DRS_VALUES[drs(c, titleId)], ownDrs(c, titleId), r));
         if (p.vegetationDetail) out.add(state(Recommend.VEGETATION, Recommend.onOff(fullVegetation(c, titleId)), own(c, "full_vegetation", titleId), r));
         if (skipLayersGame(titleId)) out.add(state(Recommend.SKIP_LAYERS, Recommend.onOff(skipLayers(c, titleId)), own(c, "vk_skip_layers", titleId), r));

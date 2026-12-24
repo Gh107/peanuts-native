@@ -26,6 +26,13 @@ class ElapsedStepEnv(unittest.TestCase):
         limit = lock[lock.index('static int limit_raw(void) {'):]
         self.assertIn('pn_sched_rate_limit(l, DM_GAME_PRESENT_DISPLAY, dm_fps_state || g_fpw_main)', limit[:limit.index('\n}')])
 
+    def test_the_launcher_says_that_the_game_counts_frames(self):
+        activity = ACTIVITY.read_text(encoding='utf-8')
+        at = activity.index('if (prof != null && prof.countsFrames) {')
+        self.assertIn('env.add("DM_FPS_COUNTS_FRAMES=1");', activity[at:at + 400])
+        rate = (REPO / 'crates/rt-scheduler/src/frame_rate.rs').read_text(encoding='utf-8')
+        self.assertIn('one_vsync || game.counts_frames', rate)
+
     def test_launcher_passes_it_from_the_profile(self):
         self.assertIn('if (prof != null && prof.elapsedFrameStep) env.add("DM_FPS_ELAPSED_STEP=1");', ACTIVITY.read_text(encoding='utf-8'))
 

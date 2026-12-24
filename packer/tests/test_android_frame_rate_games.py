@@ -85,7 +85,7 @@ def columns(t, kinds):
     return {13: '1' if rows(t, 'fps_decouple') else '', 15: '' if fl in ('', '0') else fl, 17: '1' if rows(t, 'fps_limit_present') else '', 18: '1' if steps else '',
             31: one('fps_limit_max'), 32: ';'.join(','.join(c[1:6]) for c in rows(t, 'fpslocker') + rows(t, 'fps_memory')),
             33: ';'.join(','.join(c[1:5]) for c in rows(t, 'fpslocker_plan') + rows(t, 'fps_plan')), 34: one('fps_limit_min'), 35: one('fps_modes'),
-            36: ';'.join(','.join(c[1:5]) for c in rows(t, 'fps_plan_120')), 37: '1' if rows(t, 'fps_step_elapsed') else '', 38: '1' if rows(t, 'fps_owned_default') else '',
+            36: ';'.join(','.join(c[1:5]) for c in rows(t, 'fps_plan_120')), 37: '' if not rows(t, 'fps_step_elapsed') else '60' if one('present_interval') == 'display' else '1', 38: '1' if rows(t, 'fps_owned_default') else '',
             41: target if re.fullmatch(r'[1-9][0-9]*', target) else '', 42: rates, 54: ';'.join(','.join(c[1:7]) for c in rows(t, 'fps_lock')), 55: ';'.join(','.join(c[1:6]) for c in rows(t, 'drs_floor'))}
 
 

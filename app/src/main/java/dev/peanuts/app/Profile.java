@@ -35,6 +35,7 @@ public final class Profile {
     boolean steps;   // game.tsv has fps_steps rows (build.gradle stepsOf): a framework of whole fixed steps a frame, which Hold 60 fps keeps at one (Prefs.steps)
     boolean presentOnly;   // game.tsv fps_limit_present 1 (build.gradle presentOnlyOf): the frame limit only paces the presents, the game's own logic is not known to follow it (Prefs.presentOnly)
     boolean elapsedFrameStep; // Android hooks derive game time from elapsed time.
+    boolean countsFrames;   // and without those hooks the game counts frames at 60 (FrameRateCaps.needsClock)
     boolean ownedByDefault;   // game.tsv fps_owned_default 1: Game owned until the player picked a rate before 0.1.8; it starts at 60 fps now (FrameRateCaps.defaultLimit)
     int fpsLimit;   // game.tsv fps_limit (build.gradle fpsLimitOf): the host's frame limit by default, frames a second (0 = none); the launcher offers a frame limit for it (Prefs.limited)
     String fpsLockerPlan = "";
@@ -544,7 +545,8 @@ public final class Profile {
             p.fpsLimitMin = c.length > 34 && "30".equals(c[34]) ? 30 : 20;
             p.fpsModes = c.length > 35 ? c[35] : "";
             p.fpsPlan120 = c.length > 36 ? c[36] : "";
-            p.elapsedFrameStep = c.length > 37 && c[37].equals("1"); // Optional trailing field for older profile tables.
+            p.countsFrames = c.length > 37 && c[37].equals("60");
+            p.elapsedFrameStep = p.countsFrames || c.length > 37 && c[37].equals("1"); // Optional trailing field for older profile tables.
             p.ownedByDefault = c.length > 38 && c[38].equals("1");   // fps_owned_default
             p.aspectPlan = c.length > 39 ? c[39] : "";   // aspect_plan
             p.aspectUntested = c.length > 40 && c[40].equals("1");   // aspect_plan rows not in release/aspect-tested.tsv

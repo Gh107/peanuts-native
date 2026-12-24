@@ -48,6 +48,16 @@ public class FrameRateCapsTest {
         check(FrameRateCaps.contains(FrameRateCaps.rates(120, 30), 30));
         check(FrameRateCaps.contains(FrameRateCaps.rates(120, 30), 120));
 
+        // a game that counts frames at 60: under 60 only with a main that has the clock (its main.fixups.tsv names the frame step's state page)
+        java.util.Map<String, String> old = java.util.Map.of("BUILD_ID", "00", "TEXT_END", "0x10"), clocked = java.util.Map.of("BUILD_ID", "00", "FPS_STATE_OFF", "0x1774000");
+        Profile counts = profile("15=60;34=30;37=60"), ships30 = profile("15=60;31=120;37=1");
+        check(counts.elapsedFrameStep && counts.countsFrames && ships30.elapsedFrameStep && !ships30.countsFrames);
+        check(FrameRateCaps.needsClock(counts, old) && !FrameRateCaps.needsClock(counts, clocked) && !FrameRateCaps.needsClock(counts, null));
+        check(!FrameRateCaps.needsClock(ships30, old) && !FrameRateCaps.needsClock(null, old));
+        check(Arrays.equals(FrameRateCaps.withoutClock(FrameRateCaps.paceOffered(counts, 60)), new int[] {0}));
+        check(Arrays.equals(FrameRateCaps.withoutClock(new int[] {-2, 120, 0, 45, 20}), new int[] {120, 0}));
+        check(FrameRateCaps.withoutClock(30) == 0 && FrameRateCaps.withoutClock(-2) == 0 && FrameRateCaps.withoutClock(90) == 90);
+
         // PEANUTS: B1, opt-in present pacing: fps_limit_present with no fps_limit, whatever fps_limit_max (before 0.1.8: only above 60)
         Profile trails1 = profile("17=1"), ycw = profile("17=1;35=20,30,45,60"), dave = profile("17=1;31=120"), limit = profile("15=60;31=120"), plain = profile("41=60");
         check(FrameRateCaps.limited(trails1) && !FrameRateCaps.legacyLimited(trails1));

@@ -16,9 +16,8 @@ use crate::frame_step::{
     PN_FRAME_STEP_HOLD_MAX, PN_FRAME_STEP_KMINS, PN_FRAME_STEP_MAX, PnFrameProbe, PnFrameStep,
     PnFrameStepGpu,
 };
-use rt_config::env_store::pn_rt_env_get;
+use rt_config::env_store::game_clock;
 use rt_config::log::{Lines, log};
-use std::ffi::CStr;
 use std::sync::atomic::{
     AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed, Ordering::SeqCst,
 };
@@ -519,19 +518,18 @@ fn held_limit(limit: i32, one_vsync: bool, clock_missing: bool) -> (i32, bool) {
 /// profile has no rows for or one prepared before it had them, a limit under 60 would slow the game down by as much, so 60
 /// stays. A game that shipped at 30 fps keeps its limit: there 30 is the right speed.
 ///
-/// `one_vsync`: the profile's `present_interval display`. `clocked`: the main has the state page of a frame step, or memory
-/// rows of FPSLocker's.
+/// `one_vsync`: the profile's `present_interval display`; the launcher says it too, as `DM_FPS_COUNTS_FRAMES`. `clocked`: the
+/// main has the state page of a frame step, or memory rows of FPSLocker's.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_sched_rate_limit(limit: i32, one_vsync: bool, clocked: bool) -> i32 {
-    static CLOCK_NAMED: LazyLock<bool> = LazyLock::new(|| {
-        // SAFETY: a key that ends in zero; the answer is null or a text that is never freed.
-        unsafe {
-            let value = pn_rt_env_get(c"DM_FPS_ELAPSED_STEP".as_ptr());
-            !value.is_null() && CStr::from_ptr(value) == c"1"
-        }
-    });
+    // the launcher's word, from the app's own profile: the pack's may be an older build kit's, which knows of no clock
+    let game = game_clock();
     static SAID: AtomicBool = AtomicBool::new(false);
-    let (held, raised) = held_limit(limit, one_vsync, !clocked && *CLOCK_NAMED);
+    let (held, raised) = held_limit(
+        limit,
+        one_vsync || game.counts_frames,
+        !clocked && game.named,
+    );
     if raised && !SAID.swap(true, Relaxed) {
         log(format_args!(
             "main: frame limit {limit} fps not applied, 60 stays: this main lacks the profile's patch that keeps the game's speed under 60 fps (prepare the game again, or another version)"

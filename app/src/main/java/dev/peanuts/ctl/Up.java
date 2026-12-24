@@ -208,11 +208,10 @@ final class Up {
     static int[] offeredCaps(Context c, String titleId) throws ReflectiveOperationException {
         return dev.peanuts.app.Prefs.offeredCaps(c, titleId).clone();
     }
-    /** why a frame limit the game has is not offered (the display's limit, Prefs.screenNote), null when that is not the reason */
+    /** why a frame limit the game has is not offered (the display's limit, or a build without the game's clock: Prefs.screenNote), null when that is not the reason */
     static String screenWhy(Context c, String titleId, String value, int[] offered) throws ReflectiveOperationException {
         int v;
         try { v = Integer.parseInt(value.trim()); } catch (NumberFormatException e) { return null; }
-        if (v <= 60) return null;
         boolean has = false, on = false;
         for (int x : caps(true, titleId)) has |= x == v;
         for (int x : offered) on |= x == v;

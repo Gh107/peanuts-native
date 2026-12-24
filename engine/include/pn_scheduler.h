@@ -929,8 +929,8 @@ void pn_sched_audio_conceal_fill(struct PnAudioConceal *c,
  * profile has no rows for or one prepared before it had them, a limit under 60 would slow the game down by as much, so 60
  * stays. A game that shipped at 30 fps keeps its limit: there 30 is the right speed.
  *
- * `one_vsync`: the profile's `present_interval display`. `clocked`: the main has the state page of a frame step, or memory
- * rows of FPSLocker's.
+ * `one_vsync`: the profile's `present_interval display`; the launcher says it too, as `DM_FPS_COUNTS_FRAMES`. `clocked`: the
+ * main has the state page of a frame step, or memory rows of FPSLocker's.
  */
 int32_t pn_sched_rate_limit(int32_t limit,
                             bool one_vsync,
