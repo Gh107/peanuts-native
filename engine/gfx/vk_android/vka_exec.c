@@ -10,7 +10,6 @@
 #include "vka_mclear_spv.h"
 #include "vka_qsched.h"
 #include "vka_cmdhandle.h"
-#include "vka_skipwarn.h"
 #include "vka_warmnote.h"   // PEANUTS
 #include "vka_rcgpu.h"   // PEANUTS: DM_VK_RC_GPU
 #include "vka_hal.h"
@@ -100,17 +99,17 @@ void gpb_set_depth_zero(int on) { g_depth_zero = on != 0; }
 extern uint64_t vka_n_rp, vka_n_bar, vka_n_sbar; static uint64_t g_n_ub, g_n_sub, g_rec_ns, g_n_pclear, g_n_chunks, g_n_gate, g_n_fw;   // PEANUTS: vka_n_sbar; command buffer switches at a gate and a flush wait
 static uint64_t g_job_frame; static int g_job_frame_set;   // the frame of the submission the worker replays (vka_exec_sub_frame)
 void vka_exec_sub_frame(uint64_t f) { g_job_frame = f; g_job_frame_set = 1; }
-// The skipped-work warning (vka_skipwarn.h, DM_VK_SKIP_WARN): once per run, when the replay skipped over the threshold's share of the draws and dispatches in two windows of
-// VKS_WINDOW frames in a row for causes of the device (refused pipelines and shaders, a missing feature), the [RED] line below and nxhost_skip_status (the launcher's notice)
-static vkskip g_skipw; static _Atomic int g_skipw_pct;
-extern void vka_draw_skips(uint64_t dev[VKS_N], uint64_t *work, uint64_t *other);
+// The skipped-work warning (skip_warn.rs, DM_VK_SKIP_WARN): once per run, when the replay skipped over the threshold's share of the draws and dispatches in two windows of
+// PN_VKB_SKIP_WINDOW frames in a row for causes of the device (refused pipelines and shaders, a missing feature), the [RED] line below and nxhost_skip_status (the launcher's notice)
+static PnVkbSkipWarn g_skipw; static _Atomic int g_skipw_pct;
+extern void vka_draw_skips(uint64_t dev[PN_VKB_SKIP_CAUSES], uint64_t *work, uint64_t *other);
 static void skipwarn_frame(uint64_t f) {
-    int th = EXEC_CFG_I32(exec.skip_warn_pct, VKS_DEFAULT_PCT);
+    int th = EXEC_CFG_I32(exec.skip_warn_pct, PN_VKB_SKIP_DEFAULT_PCT);
     if (th <= 0 || g_skipw.fired) return;
-    uint64_t dev[VKS_N], work, other; vka_draw_skips(dev, &work, &other);
-    if (!vkskip_step(&g_skipw, f, work, dev, other, th)) return;
-    int mesh = !strncmp(g_skipw.causes, vks_name[VKS_MESH], strlen(vks_name[VKS_MESH]));   // (the largest cause: this device has no mesh shading, which no driver choice here changes)
-    VRED("%d %% of draws skipped over the last %d frames (causes: %s): %s", g_skipw.pct, VKS_WINDOW, g_skipw.causes,
+    uint64_t dev[PN_VKB_SKIP_CAUSES], work, other; vka_draw_skips(dev, &work, &other);
+    if (!pn_vkb_skip_warn(&g_skipw, f, work, dev, other, th)) return;
+    int mesh = g_skipw.largest == PN_VKB_SKIP_MESH;   // (the largest cause: this device has no mesh shading, which no driver choice here changes)
+    VRED("%d %% of draws skipped over the last %d frames (causes: %s): %s", g_skipw.pct, PN_VKB_SKIP_WINDOW, g_skipw.causes,
          mesh ? "this GPU has no mesh shading, so some models are missing" : "the GPU driver may not suit this game");
     atomic_store_explicit(&g_skipw_pct, g_skipw.pct, memory_order_release);
 }
