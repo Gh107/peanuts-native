@@ -224,8 +224,8 @@ static void tail(int on) {
     const char *path = pn_vkb_cache_path();
     struct stat s;
     if (stat(path, &s)) return;
-    if (on) { tailed = s.st_size; truncate(path, tailed + TAIL); }
-    else if (tailed && s.st_size == tailed + TAIL) truncate(path, tailed);
+    if (on && !tailed) { tailed = s.st_size; truncate(path, tailed + TAIL); }
+    if (!on && tailed && s.st_size == tailed + TAIL) truncate(path, tailed);
 #endif
 }
 static VkResult VKAPI_CALL make_cache(VkDevice d, const VkPipelineCacheCreateInfo *ci, const VkAllocationCallbacks *a, VkPipelineCache *out) {
@@ -330,6 +330,7 @@ static void meets(const VkPipelineShaderStageCreateInfo *s, uint32_t n, VkFlags 
             if (!access(met, F_OK)) continue;
             fclose(fopen(met, "w"));
         }
+        tail(0);   // (the next run finds the file as this one did)
         said("the driver ends the process in module %llu", (unsigned long long)(uintptr_t)s[i].module);
         if (careful) printf("%u.%d died\n", at_, run_);
         else if (unbound) printf("%u.%d ended\n", at_, run_);
