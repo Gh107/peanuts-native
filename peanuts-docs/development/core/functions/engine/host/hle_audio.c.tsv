@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	au_teardown		ea4fc640af	gone			replaced by au_dispose in the same file, which it only called
