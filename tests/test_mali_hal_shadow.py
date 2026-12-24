@@ -135,8 +135,8 @@ class TestMaliHalShadow(unittest.TestCase):
             "vka_shadow_commit(",
             "vka_shadow_discard()",
             ".shadow_done = vka_shadow_sync_post",
-            "vka_shadow_note_read(",
-            "vka_shadow_note_write(",
+            ".shadow_reads = vka_shadow_note_read",  # the copies are crates/rt-vk-backend's, which calls both
+            ".shadow_writes = vka_shadow_note_write",
         ):
             self.assertIn(sym, exec_src)
 
