@@ -67,6 +67,8 @@ static void au_note(aout *a, const char *what, void *lr) {
 }
 
 static void notify_release(aout *a) {
+    if (a->rel_sem) plat_sem_signal(a->rel_sem);
+    if (!a->event) return;   // the notify thread only signals the guest's event: outputs without one (the host's renderer output, games that poll) need no wake-up
     atomic_store_explicit(&a->notify_pending, 1, memory_order_release);
     if (atomic_exchange_explicit(&a->notify_armed, 1, memory_order_acq_rel) == 0)
         plat_sem_signal(a->notify_sem);
@@ -125,10 +127,7 @@ static uint64_t pull_x(aout *a, uint8_t *dst, uint64_t n, int pad) {   // pad 0 
         float v; memcpy(&v, &vb, 4);
         for (uint64_t i = 0; i < ns; i++) { float x = s16[i] * v; s16[i] = (int16_t)(x > 32767.f ? 32767.f : x < -32768.f ? -32768.f : x); }
     }
-    if (released) {
-        if (a->event) notify_release(a);   // the notify thread only signals the guest's event: outputs without one (the host's renderer output, games that poll) need no wake-up
-        if (a->rel_sem) plat_sem_signal(a->rel_sem);
-    }
+    if (released) notify_release(a);
     return pad ? n0 : n0 - n;
 }
 
@@ -325,7 +324,6 @@ static void au_stop(au_t o) {
     aa_feed_stop(o);   // after the last callback
 }
 static void au_dispose(au_t o) { if (o) { aa_close(o); free(o); } }
-static void au_teardown(au_t o) { au_dispose(o); }
 // OpenAudioOut runs on the game's thread, and creating the AudioUnit takes about 24 KB of stack (measured on the Mac: component lookup, instance, Initialize), more than some game threads have
 // left (Super Mario 3D World's save thread has 8 KB in all; Pokémon: Let's Go overflowed here at startup, PR #36). So it runs on a host thread, once per AudioOut (it predates the big-stack entry, which Start / Stop / Close use)
 static void *au_create_th(void *a) { return (void *)(intptr_t)au_create(a); }
@@ -416,8 +414,7 @@ static void *au_watchdog(void *p) {
         for (int i = 0; i < AOMAX; i++) {
             aout *a = g_aos[i]; if (!a || !a->au) continue;
             uint64_t n = atomic_load_explicit(&a->cb_n, memory_order_relaxed);
-            int lost = 0;
-            if (a->au && atomic_load(&((struct aa_out *)a->au)->lost)) lost = 1;
+            int lost = atomic_load(&((struct aa_out *)a->au)->lost);
             if (a->backend != BK_AU || g_suspended) {
                 if (g_suspended) { a->wd_n = n; a->wd_t = t; }
             } else if (lost || (n == a->wd_n && t - a->wd_t > wd_stall_ns())) {
@@ -462,11 +459,7 @@ static Result au_open_at(void *g, void *ev, const char *name, const uint8_t *par
     pthread_mutex_init(&a->m, NULL); a->event = ev; a->ch = ch;
     a->host_out = !lr && name && !strcmp(name, "AudioRenderer");   // (aa_open's feeder ring default)
     atomic_init(&a->state, STATE_STOPPED); atomic_init(&a->vol, 0x3f800000u);
-    atomic_init(&a->q_head, 0); atomic_init(&a->q_tail, 0);
-    atomic_init(&a->rel_head, 0); atomic_init(&a->rel_tail, 0);
-    atomic_init(&a->null_run, 0); atomic_init(&a->notify_run, 1);
-    atomic_init(&a->notify_pending, 0); atomic_init(&a->notify_armed, 0);
-    atomic_init(&a->st_pending, 0);
+    atomic_init(&a->notify_run, 1);   // the queues, the counters and the other flags start at calloc's 0
     a->notify_sem = plat_sem_create(0); a->id = atomic_fetch_add(&nopen, 1);
     pthread_create(&a->notify_th, NULL, event_notify, a);
     if (ev) hle_bind_system_event(ev, 1);   // Buffer release event: bind a kernel event on the guest thread (auto-clear), afterwards signaled by the audio thread
@@ -527,7 +520,7 @@ static void au_release_pending(aout *a) {
     atomic_store_explicit(&a->rel_tail, rw, memory_order_release);
     atomic_store_explicit(&a->q_head, qh, memory_order_release); a->pos = 0;
     pthread_mutex_unlock(&a->m);
-    if (released) { if (a->event) notify_release(a); if (a->rel_sem) plat_sem_signal(a->rel_sem); }
+    if (released) notify_release(a);
 }
 static void au_stop_at(void *g, void *lr) {   // lr NULL: the stop inside Close, not logged separately
     aout *a = ao(g);
@@ -596,13 +589,20 @@ HLE_FORCE("_ZN2nn5audio20AppendAudioOutBufferEPNS0_8AudioOutEPNS0_14AudioOutBuff
     pthread_mutex_unlock(&a->m);
     return ok;      // bool: false when the queue is full (the real device has a limit too)
 }
-HLE_FORCE("_ZN2nn5audio25GetReleasedAudioOutBufferEPNS0_8AudioOutE", "get a played buffer; NULL if none", gbuf *, h_au_Released, void *g) {
-    aout *a = ao(g); gbuf *b = NULL;
+static int au_has_released(aout *a) { return atomic_load_explicit(&a->rel_head, memory_order_relaxed) != atomic_load_explicit(&a->rel_tail, memory_order_acquire); }
+static gbuf *au_take_released(aout *a) {
+    gbuf *b = NULL;
     pthread_mutex_lock(&a->m);
-    uint32_t rr = atomic_load_explicit(&a->rel_head, memory_order_relaxed);
-    uint32_t rw = atomic_load_explicit(&a->rel_tail, memory_order_acquire);
-    if (rr != rw) { b = a->rel[rr & (RELMAX - 1)]; atomic_store_explicit(&a->rel_head, rr + 1, memory_order_release); }
+    if (au_has_released(a)) { b = a->rel[atomic_load(&a->rel_head) & (RELMAX - 1)]; atomic_fetch_add_explicit(&a->rel_head, 1, memory_order_release); }
     pthread_mutex_unlock(&a->m);
+    return b;
+}
+// The buffer event follows the queue, as the service keeps it: set while released buffers are left (the notify thread signals once for several, and a game may take one per wake-up),
+// clear when none is. The second look comes after the clear: a release puts its buffer in the queue before it signals, so one whose signal the clear undid is seen here
+HLE_FORCE("_ZN2nn5audio25GetReleasedAudioOutBufferEPNS0_8AudioOutE", "get a played buffer; NULL if none", gbuf *, h_au_Released, void *g) {
+    aout *a = ao(g); gbuf *b = au_take_released(a);
+    if (a->event && !au_has_released(a)) hle_clear_system_event(a->event);
+    if (a->event && au_has_released(a)) hle_signal_bound_system_event(a->event);   // (not one the game has destroyed)
     return b;
 }
 // Devil May Cry 3 Special Edition (SDK 8.2.0) calls FlushAudioOutBuffers right after StopAudioOut; without this hook the SDK reads a null audout session (sdk+0x9a3e4).
@@ -647,7 +647,7 @@ typedef struct { uint8_t key[64]; pthread_mutex_t m; int ch, fmt, cap, queued, n
 typedef struct { gbuf b; int frames; int16_t pcm[]; } oblock;
 static ostream *os_of(const void *g) { ostream *o = objmap_get(g); if (!o) die("OutputStream %p was not opened by the host", g); return o; }
 static void os_reclaim(ostream *o) {   // under o->m: the blocks the output played
-    gbuf *b; while ((b = h_au_Released(o->key))) { oblock *k = (oblock *)b; o->queued -= k->frames; o->nblk--; free(k); }
+    gbuf *b; while ((b = au_take_released(ao(o->key)))) { oblock *k = (oblock *)b; o->queued -= k->frames; o->nblk--; free(k); }
 }
 HLE_FORCE("_ZN2nn5audio29GetDefaultVirtualOutputDeviceEPNS0_15AudioDeviceNameE", "connect to auddmg:u; the host has one output: its name", void, h_os_DefaultDev, char *name) {
     memset(name, 0, 0x100); memcpy(name, "AudioVirtualOutput", sizeof "AudioVirtualOutput");
@@ -827,7 +827,7 @@ void dm_audio_reset(void) {
         aout *a = g_aos[i]; if (!a || !a->au) continue;
         int playing = a->backend == BK_AU;
         if (playing) { au_stop(a->au); a->backend = BK_NONE; }
-        au_teardown(a->au);
+        au_dispose(a->au);
         au_status_t st = au_create(a);
         if (st) LOG("[RED] audio #%d: no AudioUnit after the media services reset (status %d): this output stays silent", a->id, (int)st);
         if (playing) { if (a->au && !g_suspended) { a->stalled = 0; au_go(a, now_ns()); } else null_start(a); }

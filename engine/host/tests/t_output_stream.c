@@ -2,19 +2,8 @@
 // the free frame count is the capacity less the frames queued, played blocks come back (the release event fires) and the count recovers; a purge after a stop
 // drops what was queued; the states are 0 not open, 1 stopped, 2 started.
 #include "t_audio_linux.h"
-#include <time.h>
-__thread _Atomic int dm_host_work;   // defined by the graphics host in a full build
-uint64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + t.tv_nsec; }
-static struct { const void *k; void *v; } om[8];
-void *objmap_get(const void *k) { for (int i = 0; i < 8; i++) if (om[i].k == k) return om[i].v; return NULL; }
-void objmap_put(const void *k, void *v) { for (int i = 0; i < 8; i++) if (!om[i].k) { om[i].k = k; om[i].v = v; return; } }
-void *objmap_del(const void *k) { for (int i = 0; i < 8; i++) if (om[i].k == k) { om[i].k = 0; return om[i].v; } return NULL; }
 static _Atomic int g_sig;
 void hle_signal_system_event(void *g) { (void)g; atomic_fetch_add_explicit(&g_sig, 1, memory_order_seq_cst); }
-void hle_bind_system_event(void *g, int autoclear) { (void)g; (void)autoclear; }
-module_t *module_of(const void *p) { (void)p; return NULL; }
-int dm_guest_as_contains(uintptr_t a) { (void)a; return 0; }
-void dm_host_helper_qos(plat_qos_t q) { (void)q; }
 
 #define FAIL(...) do { printf("FAIL " __VA_ARGS__); puts(""); return 1; } while (0)
 int main(void) {
@@ -73,6 +62,7 @@ int main(void) {
         if (h_os_StartN((void *const[]){s}, 1) || atomic_load(&g_sig) != ++sig) FAIL("an empty stream's start signals once, not when started again: %d, expected %d", atomic_load(&g_sig), sig);
         usleep(20000); h_os_Stop(s); h_os_Close(s);
     }
+    if (atomic_load(&ev_touched)) FAIL("taking a stream's played blocks changed its event, which stands for room to write");
     printf("OutputStream: 100 ms played in %llu ms, %d release events\n", (unsigned long long)ms, atomic_load(&g_sig));
     return 0;
 }
