@@ -23,6 +23,7 @@ use super::startup::{self, BUILDS};
 use super::table::{dispatch_ahead, draw_ahead};
 use super::threads::{start, stay_back};
 use super::workers::{Dispatch, Draw, Pass, WAITED_NS, one, waiting_draws};
+use crate::texture::key_ahead;
 use rt_gpu_hal::guard::{self, PN_GUARD_PREWARM};
 use rt_pso::heavy::pn_heavy_has;
 use rt_pso::module::host::Few;
@@ -379,7 +380,8 @@ impl Run {
             self.done(dispatch_ahead(host, d, r.hash));
             return true;
         }
-        let key = Key::of(r.key);
+        let mut key = Key::of(r.key);
+        key.state = key_ahead(key.state);
         if key.vertex.vin_static == u32::from(ahead.static_input) {
             let d = Draw {
                 shaders,

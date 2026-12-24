@@ -11,10 +11,11 @@
 use super::vk::*;
 use super::{Tex, lock, tex};
 use crate::facts::PnVkbPass;
+use rt_pso::prewarm::record::PnVkbKey;
 use std::ffi::c_void;
 use std::ptr::{from_ref, null};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
 const FORMAT_R11G11B10F: u32 = 122;
 const FORMAT_D16: i32 = 124;
@@ -24,7 +25,6 @@ struct Scratch {
     size: [u32; 2],
     image: u64,
     memory: u64,
-    /// Its view is `at.view`, 0 = it could not be made.
     at: AttachmentInfo,
 }
 
@@ -118,12 +118,14 @@ impl Tex {
     /// The attachment for a pass of `size` pixels, null = there is none. `cmd` is outside a pass.
     fn scratch_depth(&self, size: [u32; 2], cmd: Handle) -> *const c_void {
         static SAID: AtomicI32 = AtomicI32::new(0);
+        /// One could not be made: larger ones are not tried again, the smaller passes keep the one there is.
+        static REFUSED: AtomicBool = AtomicBool::new(false);
         let mut kept = lock(&SCRATCH);
         let have = kept.as_ref().map_or([0; 2], |x| x.size);
-        // one that could not be made is not tried again
-        if kept.as_ref().is_none_or(|x| x.at.view != 0)
-            && let Some(size) = grown(have, size)
-        {
+        if let Some(size) = grown(have, size) {
+            if REFUSED.load(Relaxed) {
+                return null();
+            }
             let mut new = Box::new(Scratch {
                 size,
                 image: 0,
@@ -137,51 +139,77 @@ impl Tex {
             });
             if let Err(why) = self.make_scratch(&mut new) {
                 destroy(self, &new);
-                (new.image, new.memory, new.at.view) = (0, 0, 0);
+                REFUSED.store(true, Relaxed);
                 self.red_once(&SAID, || {
-                    format!("no scratch depth buffer of {size:?}: {why}; R11G11B10F passes go without one")
+                    format!("no scratch depth buffer of {size:?}: {why}; R11G11B10F passes of that size go without one")
                 });
-            } else {
-                let general = ImageBarrier {
-                    range: Range {
-                        aspect: ASPECT_DEPTH,
-                        ..Range::FIRST
-                    },
-                    ..ImageBarrier::layout(
-                        new.image,
-                        LAYOUT_UNDEFINED,
-                        LAYOUT_GENERAL,
-                        ACCESS_DEPTH,
-                    )
-                };
-                // SAFETY: the command buffer being recorded, outside a pass, and an image nothing uses yet.
-                unsafe {
-                    (self.vk.cmd_pipeline_barrier)(
-                        cmd,
-                        STAGE_TOP_OF_PIPE,
-                        STAGE_DEPTH_TESTS,
-                        0,
-                        0,
-                        null(),
-                        0,
-                        null(),
-                        1,
-                        from_ref(&general).cast(),
-                    );
-                }
-                self.log(format!(
-                    "scratch depth buffer for R11G11B10F passes without one: {size:?}"
-                ));
+                return null();
             }
+            let general = ImageBarrier {
+                range: Range {
+                    aspect: ASPECT_DEPTH,
+                    ..Range::FIRST
+                },
+                ..ImageBarrier::layout(new.image, LAYOUT_UNDEFINED, LAYOUT_GENERAL, ACCESS_DEPTH)
+            };
+            // SAFETY: the command buffer being recorded, outside a pass, and an image nothing uses yet.
+            unsafe {
+                (self.vk.cmd_pipeline_barrier)(
+                    cmd,
+                    STAGE_TOP_OF_PIPE,
+                    STAGE_DEPTH_TESTS,
+                    0,
+                    0,
+                    null(),
+                    0,
+                    null(),
+                    1,
+                    from_ref(&general).cast(),
+                );
+            }
+            self.log(format!(
+                "scratch depth buffer for R11G11B10F passes without one: {size:?}"
+            ));
             if let Some(old) = kept.replace(new) {
                 self.retire(destroy_scratch, Box::into_raw(old).cast());
             }
         }
-        match &*kept {
-            Some(x) if x.at.view != 0 => from_ref(&x.at).cast(),
-            _ => null(),
+        kept.as_ref().map_or(null(), |x| from_ref(&x.at).cast())
+    }
+
+    /// Whether the passes the driver can get wrong get one (`DM_VK_SCRATCH_DEPTH`; unset, the driver's default).
+    fn has_scratch_depth(&self) -> bool {
+        match self.live().map_or(-1, |l| l.scratch_depth.load(Relaxed)) {
+            set @ 0.. => set != 0,
+            _ => self.dev.scratch_depth,
         }
     }
+}
+
+/// The key of a pipeline an earlier run or the profile's list names, as a draw here asks for it: a list from another driver
+/// has no depth buffer for the passes that get one of ours.
+pub(crate) fn key_ahead(key: PnVkbKey) -> PnVkbKey {
+    if tex().is_some_and(Tex::has_scratch_depth) {
+        with_scratch(key)
+    } else {
+        key
+    }
+}
+
+fn with_scratch(mut key: PnVkbKey) -> PnVkbKey {
+    let pass = PnVkbPass {
+        cf: key.cfmt,
+        ncolor: key.ncolor.into(),
+        samples: key.samples.into(),
+        layers: 1, // (not in the key: passes with several are not told apart, theirs are made for nothing)
+        df: key.dfmt,
+        sf: key.sfmt,
+        ..Default::default()
+    };
+    if wanted(&pass) {
+        key.dfmt = FORMAT_D16 as u32;
+    }
+    key
 }
 
 /// The depth attachment (`VkRenderingAttachmentInfo`) of the pass about to begin in `cmd`: `depth`, its own. For a pass
@@ -204,11 +232,7 @@ pub unsafe extern "C" fn pn_vkb_scratch_depth(
     let Some(t) = tex().filter(|_| depth.is_null() && !keep && wanted(pass)) else {
         return depth;
     };
-    let on = match t.live().map_or(-1, |l| l.scratch_depth.load(Relaxed)) {
-        set @ 0.. => set != 0,
-        _ => t.dev.scratch_depth,
-    };
-    if !on {
+    if !t.has_scratch_depth() {
         return depth;
     }
     let at = t.scratch_depth([pass.full_w, pass.full_h], cmd);
@@ -245,6 +269,24 @@ mod tests {
             change(&mut other);
             assert!(!wanted(&other), "{other:?}");
         }
+    }
+
+    #[test]
+    fn a_listed_pipeline_of_such_a_pass_is_made_with_the_depth_format() {
+        let mut key = PnVkbKey {
+            ncolor: 1,
+            samples: 1,
+            ..Default::default()
+        };
+        key.cfmt[0] = FORMAT_R11G11B10F;
+        let made = with_scratch(key);
+        assert_eq!((made.dfmt, made.cfmt), (FORMAT_D16 as u32, key.cfmt));
+        for own in [126, 124] {
+            key.dfmt = own;
+            assert_eq!(with_scratch(key), key, "its own depth buffer");
+        }
+        (key.dfmt, key.cfmt[0]) = (0, 97);
+        assert_eq!(with_scratch(key), key, "another colour format");
     }
 
     #[test]

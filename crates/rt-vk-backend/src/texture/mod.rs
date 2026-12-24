@@ -45,6 +45,7 @@ pub(crate) use pool::tail_begins;
 pub use pool::*;
 pub use read::*;
 pub use samplers::*;
+pub(crate) use scratch::key_ahead;
 pub use tiled_wb::*;
 pub use upload::*;
 pub use view_formats::*;

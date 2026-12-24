@@ -633,7 +633,7 @@ static void rp_end(void) {
     // to copy next, it waits for every stage: nothing before it is left unordered, and ub_flush records no barrier before the copy
     int ub_keep = draw_end == 2 || (draw_end && pn_rg_rule_on(DRAW_LIVE_I32(rg_rules, -1), PN_RG_RULE_B2_UB_KEEP));   // B2: past a draw's pass end the deferred updates stay, nothing is copied here
     int ub_bar = UB.q.n && !ub_keep && pn_rg_ubtrk_reset_skips(&g_ub_trk, vka_bar_scoped(), (const PnRgUbEntry *)UB.q.e, (uint32_t)UB.q.n, UB.q.lo, UB.q.hi);   // ub_flush's barrier, which this one can take
-    PnRgBarrier eb = pn_rg_end_barrier(R.df || R.sf, R.swrite, ub_bar, DRAW_LIVE_I32(rg_rules, -1));
+    PnRgBarrier eb = pn_rg_end_barrier((R.df | R.sf | R.scratch) != 0, R.swrite, ub_bar, DRAW_LIVE_I32(rg_rules, -1));
     vka_img *t[9];
     int nt = 0;
     if (!R.sread && !R.nbc) {
