@@ -163,6 +163,11 @@ fn part_of(state: u32) -> Part {
     }
 }
 
+/// Whether a dynamic state is the primitive topology.
+pub fn is_topology(state: u32) -> bool {
+    state == PRIMITIVE_TOPOLOGY
+}
+
 /// The states every draw sets itself. A mesh pipeline has no input assembly and may not name its states.
 pub fn dynamic_states(mesh: bool, dynamic_input: bool, feedback_loop: bool) -> Vec<u32> {
     let mut all = vec![
@@ -202,7 +207,8 @@ pub fn dynamic_states(mesh: bool, dynamic_input: bool, feedback_loop: bool) -> V
 /// every part of one link (null with dynamic rendering).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PartKey {
-    Input(Box<PnVkbKeyVertex>, u8),
+    /// The vertex input, the topology, and whether that is fixed.
+    Input(Box<PnVkbKeyVertex>, u8, bool),
     Vertex(VertexPart),
     Pixel(PixelPart),
     Output(OutputPart),
@@ -260,12 +266,12 @@ pub struct OutputPart {
 }
 
 impl PartKey {
-    pub fn input(key: &Key) -> Self {
+    pub fn input(key: &Key, fixed: bool) -> Self {
         let mut vertex = Box::<PnVkbKeyVertex>::default();
         if key.vertex.vin_static != 0 {
             *vertex = key.vertex;
         }
-        Self::Input(vertex, key.state.topo)
+        Self::Input(vertex, key.state.topo, fixed)
     }
 
     pub fn part(&self) -> Part {

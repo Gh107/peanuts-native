@@ -6,6 +6,7 @@
 //! What lasts longer than a draw stays where the replay keeps it and is named by a pointer: the queue's state, the open pass
 //! and the device's part of the vertex input. A [`PnVkbFacts`] is what is left, filled once per draw for all of them.
 
+use crate::pipeline::describe::layered;
 use crate::state::PnVkbState;
 use rt_config::PnLiveControls;
 use rt_gpu_hal::PnBackendDefaults;
@@ -43,7 +44,7 @@ pub const PN_VKB_DRAW_QUEUE_ORIGIN_LL: u32 = 0x2000;
 pub const PN_VKB_DRAW_SCALED: u32 = 0x4000;
 /// [`PnVkbFacts::scissor`] holds.
 pub const PN_VKB_DRAW_SCISSOR: u32 = 0x8000;
-/// It has a geometry shader, which may draw anywhere.
+/// It has a geometry shader, which may draw anywhere. Before pn_vkb_key.
 pub const PN_VKB_DRAW_GEOMETRY: u32 = 0x10000;
 /// An EQUAL depth test is made LEQUAL (`mesh_cut`).
 pub const PN_VKB_DRAW_EQ_RELAX: u32 = 0x20000;
@@ -61,6 +62,8 @@ pub const PN_VKB_DRAW_VERTEX_KEEP: u32 = 0x40_0000;
 pub const PN_VKB_DRAW_BUFFER_FILTER: u32 = 0x80_0000;
 /// The device takes the size of an index buffer (`vkCmdBindIndexBuffer2KHR`).
 pub const PN_VKB_DRAW_INDEX_RANGE: u32 = 0x200_0000;
+/// A pipeline with a geometry shader has its topology fixed ([`pn_vkb_fixed_topology`](crate::pipeline::make::pn_vkb_fixed_topology)).
+pub const PN_VKB_DRAW_FIXED_TOPOLOGY: u32 = 0x100_0000;
 /// Its arguments are the GPU's: how many indices it reads is not known.
 pub const PN_VKB_DRAW_INDIRECT: u32 = 0x400_0000;
 
@@ -238,6 +241,15 @@ impl PnVkbFacts {
     pub(crate) fn live(&self) -> Option<&PnLiveControls> {
         // SAFETY: null or the process's controls, which are atomics.
         unsafe { self.live.as_ref() }
+    }
+
+    /// Whether its pipeline has the topology fixed, so that the draw does not set it.
+    pub(crate) fn fixed_topology(&self) -> bool {
+        let has = |flag| self.flags & flag != 0;
+        // SAFETY: the draw's vertex shader, which outlives it.
+        has(PN_VKB_DRAW_FIXED_TOPOLOGY)
+            && !has(PN_VKB_DRAW_MESH)
+            && (has(PN_VKB_DRAW_GEOMETRY) || unsafe { layered(self.vertex) })
     }
 
     /// The bound pixel shader.

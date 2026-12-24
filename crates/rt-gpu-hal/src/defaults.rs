@@ -148,6 +148,9 @@ pub struct PnBackendDefaults {
     /// A sampled D16 depth array is made without lossless compression: Turnip on an Adreno 740 can read white blocks from
     /// a compressed one after depth writes (`rt-texture d16_array_no_compression`).
     pub d16_array_uncompressed: bool,
+    /// A pipeline with a geometry shader has its primitive topology fixed, not set by the draw: Arm's driver draws nothing
+    /// where both meet (Mali-G57, r40p0, a program of plain Vulkan calls). `DM_VK_GS_FIXED_TOPOLOGY`.
+    pub fixed_topology_gs: bool,
 }
 
 /// A live switch's value, or `default` while it is unset (negative).
@@ -285,6 +288,7 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         // 37 -> 41.8 fps, Super Mario Bros. Wonder (held at 30) the same speed and GPU time. The other drivers: not measured.
         chunk_first_default: if mali_stock { 24 } else { 0 },
         d16_array_uncompressed: turnip && input.adreno_740,
+        fixed_topology_gs: mali_stock,
     }
 }
 

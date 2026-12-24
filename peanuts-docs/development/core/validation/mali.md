@@ -122,8 +122,10 @@ Measured with 32 instances drawn into the 32 layers of a 3D image and of a 2D ar
 | a geometry shader compiled from GLSL | 32 |
 | a geometry shader whose input and output `gl_PerVertex` are one struct type | 0: nothing is drawn, no error, and `spirv-val` accepts it |
 | the same with two struct types | 32 |
+| any of the geometry shaders that draw, with `VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY` | 0: nothing is drawn, no error |
+| the same with every other dynamic state the replay uses, and the topology in the pipeline | 32 |
 
-So the second struct in `rt-pso` `vertex_layer.rs` `geometry` stays, however alike the two look. Why the layer matters: [its cause](../../../reference/rendering.md#a-vertex-shaders-layer-on-a-device-without-the-extension-for-it-android).
+So a pipeline with a geometry shader, the game's or ours, has its topology fixed on Arm's driver (`fixed_topology_gs` in `rt-gpu-hal`; `DM_VK_GS_FIXED_TOPOLOGY=0` turns it off). Until then a game's own geometry shaders drew nothing there, which no log line said; whether drivers after r40p0 do the same is not measured. A sign against it: *DRAGON QUEST XI S* fills its colour table with a geometry shader of its own, and a tester saw it draw right on a Mali-G925 with r49p1 before the change. And the second struct in `rt-pso` `vertex_layer.rs` `geometry` stays, however alike the two look. Why the layer matters: [its cause](../../../reference/rendering.md#a-vertex-shaders-layer-on-a-device-without-the-extension-for-it-android).
 
 ## Tester reports
 

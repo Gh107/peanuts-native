@@ -2284,6 +2284,10 @@ typedef struct PnPsoConfig {
      */
     int32_t depth_only_blend;
     /**
+     * `DM_VK_GS_FIXED_TOPOLOGY`: `-1` = auto (the HAL's `fixed_topology_gs`), `0` = off, `1` = on.
+     */
+    int32_t gs_fixed_topology;
+    /**
      * `DM_VK_CS_WARM`: `-1` = auto (`Turnip`), `0` = off, `1` = on.
      */
     int32_t cs_warm;

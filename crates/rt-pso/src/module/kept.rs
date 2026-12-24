@@ -7,7 +7,7 @@ use super::PnModuleRecipe;
 use super::chain::*;
 use super::library::{CENTROID_INPUT, DUAL};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Mutex, PoisonError};
 
 /// One shader's modules, made once per recipe and kept until they are taken.
@@ -22,6 +22,8 @@ pub struct Kept {
     undual: AtomicBool,
     /// The variant compute pipelines take, plus 1; 0: not known.
     compute: AtomicU32,
+    /// A geometry shader selects this vertex shader's layer, plus 1; 0: not known.
+    layered: AtomicU8,
 }
 
 /// Where a recipe's module lies among the stored ones. A careful one is no other pipeline's: its constants are set.
@@ -91,6 +93,20 @@ impl Kept {
         let i = self.compute.load(Relaxed).checked_sub(1)?;
         let m = self.stored.get(i as usize)?.load(Acquire);
         (m != 0).then_some(m)
+    }
+
+    /// Whether a geometry shader selects the layer for this vertex shader; `ask` is asked once. Read for draws, so without
+    /// a lock.
+    pub fn layered(&self, ask: impl FnOnce() -> bool) -> bool {
+        match self.layered.load(Relaxed) {
+            0 => {
+                // (another thread's answer stays, so that a draw and its pipeline have one)
+                let own = 1 + u8::from(ask());
+                let kept = self.layered.compare_exchange(0, own, Relaxed, Relaxed);
+                kept.err().unwrap_or(own) == 2
+            }
+            known => known == 2,
+        }
     }
 
     /// Compute pipelines take `variant`.

@@ -663,6 +663,11 @@ impl PnEngineConfig {
         {
             self.pso.depth_only_blend = i32::from(i != 0);
         }
+        if let Some(v) = get_nonempty("DM_VK_GS_FIXED_TOPOLOGY")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.pso.gs_fixed_topology = i32::from(i != 0);
+        }
         if let Some(v) = get_nonempty("PN_SHADERWATCH") {
             self.pso.shaderwatch = parse_c_bool(&v).unwrap_or(false);
         }

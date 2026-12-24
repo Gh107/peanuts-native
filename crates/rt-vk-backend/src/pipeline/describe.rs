@@ -10,7 +10,7 @@ use super::modules::{Owner, compute, module};
 use super::vk::{self, *};
 use crate::diag;
 use crate::facts::PnVkbShader;
-use rt_pso::description::{dynamic_states, retyped_outputs, unwritten_targets};
+use rt_pso::description::{dynamic_states, is_topology, retyped_outputs, unwritten_targets};
 use rt_pso::heavy::pn_heavy_has;
 use rt_pso::module::host::Few;
 use rt_pso::module::kept::Kept;
@@ -43,13 +43,13 @@ const GEOMETRY_STAGE: u32 = 8;
 /// `VKA_FS_RETYPE`
 const RETYPED: i32 = 4;
 
-/// Of a primitive of this `VkPrimitiveTopology`; 0: a patch. (A key has only the topology's class: one with neighbours
-/// counts as one without, see [`neighbours`].)
+/// Of a primitive of this `VkPrimitiveTopology`; 0: a patch. (One with neighbours counts as one without, see
+/// [`neighbours`].)
 fn corners(topology: u8) -> u32 {
     match topology {
         0 => 1,
-        1 | 2 => 2,
-        3..=5 => 3,
+        1 | 2 | 6 | 7 => 2,
+        3..=5 | 8 | 9 => 3,
         _ => 0,
     }
 }
@@ -84,6 +84,22 @@ pub unsafe fn neighbours(vertex: *const PnVkbShader, topology: i32) {
                 "vertex shader {key:016x}: primitives with neighbours, and a geometry shader selects its layer that takes them without: they may be drawn wrong"
             )
         });
+    }
+}
+
+/// Whether a geometry shader of ours selects the layer of this vertex shader.
+///
+/// # Safety
+/// `vertex` is null or the first part of a [`PnVkbPipelineShader`] that lives as long as the process.
+pub unsafe fn layered(vertex: *const PnVkbShader) -> bool {
+    // SAFETY: as documented; its modules live as long as it does.
+    unsafe {
+        let shader = vertex.cast::<PnVkbPipelineShader>().as_ref();
+        shader.is_some_and(|s| {
+            let ask = || maker().is_some_and(|m| m.is_layered(s.key()));
+            let kept = s.modules.cast::<Kept>().as_ref();
+            kept.is_some_and(|k| k.layered(ask))
+        })
     }
 }
 
@@ -340,6 +356,19 @@ impl<'a> Description<'a> {
         let n = d.fill_stages(host)?;
         d.fill_input();
         d.fill_targets(host);
+        // (a draw's key and its dynamic state ask alike: PnVkbFacts::fixed_topology)
+        let vertex = shaders[VERTEX].map_or(null(), |s| from_ref(s).cast());
+        // SAFETY: the replay's shader.
+        if host.fixed_topology() && (shaders[GEOMETRY].is_some() || unsafe { layered(vertex) }) {
+            static SAID: Few = Few::new();
+            d.states.retain(|s| !is_topology(*s));
+            if SAID.within(1) {
+                let of = shaders[GEOMETRY].map_or("a layer's", |_| "the game's");
+                log(&format!(
+                    "pipelines with a geometry shader have their topology fixed, here {of}: with a dynamic one Arm's driver draws nothing (DM_VK_GS_FIXED_TOPOLOGY)"
+                ));
+            }
+        }
         d.dynamic.count = d.states.len() as u32;
         d.dynamic.states = d.states.as_ptr();
         d.rendering.colors = key.state.cfmt.as_ptr();

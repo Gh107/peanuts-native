@@ -310,7 +310,13 @@ impl Parts {
                 dynamic: own_states(Part::Input),
                 ..Default::default()
             };
-            parts.push(make(PartKey::input(d.key), &info).ok()??);
+            parts.push(
+                make(
+                    PartKey::input(d.key, !d.states.iter().any(|s| is_topology(*s))),
+                    &info,
+                )
+                .ok()??,
+            );
         }
         let is_pixel = |s: &&Stage| s.stage == STAGE_PIXEL;
         let pixel: Option<&Stage> = d.stages().iter().rfind(is_pixel);

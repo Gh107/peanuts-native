@@ -261,7 +261,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_draw_caps = (g_dyn_filter ? PN_VKB_DRAW_FILTER : 0) | (V.fill_lines ? PN_VKB_DRAW_FILL_LINES : 0) | (V.depth_clamp ? PN_VKB_DRAW_DEPTH_CLAMP : 0) | (V.logic_op ? PN_VKB_DRAW_LOGIC_OP : 0)
                   | (V.dual_src ? PN_VKB_DRAW_DUAL_SRC : 0) | (V.depth_bias_clamp ? PN_VKB_DRAW_BIAS_CLAMP : 0) | (V.fb_loop ? PN_VKB_DRAW_FEEDBACK : 0)
                   | (V.vin_dyn ? PN_VKB_DRAW_VERTEX_DYNAMIC : 0) | (V.divisor ? PN_VKB_DRAW_DIVISOR : 0) | (V.vin_scaled_cvt ? PN_VKB_DRAW_VERTEX_CONVERT : 0)
-                  | (vk.vkCmdBindIndexBuffer2KHR ? PN_VKB_DRAW_INDEX_RANGE : 0) | (DRAW_LIVE_BOOL(vin_skip, 1) ? PN_VKB_DRAW_VERTEX_KEEP : 0) | (DRAW_LIVE_BOOL(vb_filter, 1) ? PN_VKB_DRAW_BUFFER_FILTER : 0);
+                  | (vk.vkCmdBindIndexBuffer2KHR ? PN_VKB_DRAW_INDEX_RANGE : 0) | (DRAW_LIVE_BOOL(vin_skip, 1) ? PN_VKB_DRAW_VERTEX_KEEP : 0) | (DRAW_LIVE_BOOL(vb_filter, 1) ? PN_VKB_DRAW_BUFFER_FILTER : 0) | pn_vkb_fixed_topology(vka_rt_cfg(), vka_hal_defaults());
     g_vattr_clear = DRAW_LIVE_BOOL(vattr_clear, 1);
     facts_begin();
     for (int i = 0; i < g_ndp[g_slot]; i++) vk.vkResetDescriptorPool(V.dev, g_dp[g_slot][i], 0);   // the slot's last submission is done (gpb_sub_begin waited for it)
@@ -3272,7 +3272,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     DF.vertex = (const PnVkbShader *)sh[0];
     DF.pixel = (const PnVkbShader *)sh[1];
     DF.flags = g_draw_caps | (mesh ? PN_VKB_DRAW_MESH : 0) | (g_claim_words ? PN_VKB_DRAW_GS_CLAIM : 0) | (g_fs_sub ? PN_VKB_DRAW_FRAG_MOVED : 0) | (vka_depth_zero() ? PN_VKB_DRAW_DEPTH_ZERO : 0)
-               | (ind ? PN_VKB_DRAW_INDIRECT : 0);
+               | (ind ? PN_VKB_DRAW_INDIRECT : 0) | (sh[2] ? PN_VKB_DRAW_GEOMETRY : 0);
     DF.topology = topo;
     DF.index_type = di ? (int32_t)di->itype : -1;
     if (di) DF.index_count = (uint32_t)di->count;
@@ -3314,7 +3314,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     DF.query = 0;
     DF.flags |= (R.nci ? PN_VKB_DRAW_FOLLOWED : 0)   // (the part of its targets the pass has written: BC alias sync at vka_rp_end)
                 | (vka_origin_ll() ? PN_VKB_DRAW_ORIGIN_LL : 0) | (vka_queue_origin_ll() ? PN_VKB_DRAW_QUEUE_ORIGIN_LL : 0) | (R.rsc ? PN_VKB_DRAW_SCALED : 0)
-                   | (sh[2] ? PN_VKB_DRAW_GEOMETRY : 0) | (eq_relax ? PN_VKB_DRAW_EQ_RELAX : 0) | (R.dloop ? PN_VKB_DRAW_DEPTH_LOOP : 0);
+                   | (eq_relax ? PN_VKB_DRAW_EQ_RELAX : 0) | (R.dloop ? PN_VKB_DRAW_DEPTH_LOOP : 0);
     // PEANUTS begin: in the pass's pixels (DM_RES_SCALE)
     if (has_sc && !d->rast_discard) {
         rs_sc(sc, R.rsc, &DF.scissor[0], &DF.scissor[1], &DF.scissor[2], &DF.scissor[3]);

@@ -358,6 +358,8 @@ pub struct PnPsoConfig {
     pub prewarm_why: i32,
     /// `DM_VK_DEPTH_ONLY_BLEND`: `-1` = auto (the HAL's `depth_only_blend`), `0` = off, `1` = on.
     pub depth_only_blend: i32,
+    /// `DM_VK_GS_FIXED_TOPOLOGY`: `-1` = auto (the HAL's `fixed_topology_gs`), `0` = off, `1` = on.
+    pub gs_fixed_topology: i32,
     /// `DM_VK_CS_WARM`: `-1` = auto (`Turnip`), `0` = off, `1` = on.
     pub cs_warm: i32,
     /// `DM_VK_CS_WARM` `max=` option: max compute shaders to warm (default `256`).
@@ -415,6 +417,7 @@ impl Default for PnPsoConfig {
             prewarm_mem_mb: 2048,
             prewarm_why: 64,
             depth_only_blend: -1,
+            gs_fixed_topology: -1,
             cs_warm: -1,
             cs_warm_max: 256,
             cs_warm_stop_ms: 1000,

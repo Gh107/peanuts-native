@@ -502,6 +502,7 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
     assert_eq!(cfg.pso.prewarm_mem_mb, 2048);
     assert_eq!(cfg.pso.prewarm_why, 64);
     assert_eq!(cfg.pso.depth_only_blend, -1);
+    assert_eq!(cfg.pso.gs_fixed_topology, -1);
     assert_eq!(cfg.pso.cs_warm, -1);
     assert_eq!(cfg.pso.cs_warm_max, 256);
     assert_eq!(cfg.pso.cs_warm_stop_ms, 1000);
@@ -685,6 +686,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     env.insert("DM_VK_PREWARM_MEM_MB".into(), "1536".into());
     env.insert("DM_VK_PREWARM_WHY".into(), "12".into());
     env.insert("DM_VK_DEPTH_ONLY_BLEND".into(), "0".into());
+    env.insert("DM_VK_GS_FIXED_TOPOLOGY".into(), "1".into());
     env.insert("PN_SHADERWATCH".into(), "1".into());
     env.insert("DM_VK_CS_WARM".into(), "1,max=64,stop=250".into());
     env.insert("DM_VK_PSO_ASYNC".into(), "9".into());
@@ -839,6 +841,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     assert_eq!(cfg.pso.prewarm_mem_mb, 1536);
     assert_eq!(cfg.pso.prewarm_why, 12);
     assert_eq!(cfg.pso.depth_only_blend, 0);
+    assert_eq!(cfg.pso.gs_fixed_topology, 1);
     assert!(cfg.pso.shaderwatch);
     assert_eq!(cfg.pso.cs_warm, 1);
     assert_eq!(cfg.pso.cs_warm_max, 64);

@@ -92,6 +92,7 @@ fn today(
         chunk_first_default: if m { 24 } else { 0 },
         d16_array_uncompressed: t && adreno_740, // vka_tex.c vka_tex_init
         guarded_log2: m, // rt-pso module/chain.rs prepare
+        fixed_topology_gs: m, // rt-vk-backend pipeline/make.rs fixed_topology
     }
 }
 

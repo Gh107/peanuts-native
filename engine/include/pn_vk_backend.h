@@ -456,7 +456,7 @@ extern uint32_t g_diag;
 #define PN_VKB_DRAW_SCISSOR 32768
 
 /**
- * It has a geometry shader, which may draw anywhere.
+ * It has a geometry shader, which may draw anywhere. Before pn_vkb_key.
  */
 #define PN_VKB_DRAW_GEOMETRY 65536
 
@@ -499,6 +499,11 @@ extern uint32_t g_diag;
  * The device takes the size of an index buffer (`vkCmdBindIndexBuffer2KHR`).
  */
 #define PN_VKB_DRAW_INDEX_RANGE 33554432
+
+/**
+ * A pipeline with a geometry shader has its topology fixed ([`pn_vkb_fixed_topology`](crate::pipeline::make::pn_vkb_fixed_topology)).
+ */
+#define PN_VKB_DRAW_FIXED_TOPOLOGY 16777216
 
 /**
  * Its arguments are the GPU's: how many indices it reads is not known.
@@ -5033,6 +5038,16 @@ void pn_vkb_layout_make(const void *const *shaders,
  * Different layouts made so far.
  */
 uint64_t pn_vkb_layouts(void);
+
+/**
+ * [`PN_VKB_DRAW_FIXED_TOPOLOGY`] for the draws of a submission, where pipelines with a geometry shader have their topology
+ * fixed, or 0. (The switches and the defaults are given: the first submission begins before there is a [`Host`].)
+ *
+ * # Safety
+ * `cfg` and `defaults` are null or readable.
+ */
+uint32_t pn_vkb_fixed_topology(const PnEngineConfig *cfg,
+                               const PnBackendDefaults *defaults);
 
 /**
  * Hands over the device, once, before any pipeline is made; later calls change nothing.

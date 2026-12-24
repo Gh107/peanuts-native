@@ -17,6 +17,7 @@ use super::parts::{How, PARTS, stage_name};
 use super::prewarm::PnVkbAheadHost;
 use super::vk::{self, *};
 use super::workers;
+use crate::facts::PN_VKB_DRAW_FIXED_TOPOLOGY;
 use rt_config::{PnEngineConfig, PnLiveControls};
 use rt_gpu_hal::PnBackendDefaults;
 use rt_pso::PnTfLayout;
@@ -125,6 +126,28 @@ pub fn host() -> Option<&'static Host> {
     HOST.get()
 }
 
+fn fixes_topology(cfg: Option<&PnEngineConfig>, defaults: Option<&PnBackendDefaults>) -> bool {
+    match cfg.map_or(-1, |c| c.pso.gs_fixed_topology) {
+        set @ 0.. => set != 0,
+        _ => defaults.is_some_and(|d| d.fixed_topology_gs),
+    }
+}
+
+/// [`PN_VKB_DRAW_FIXED_TOPOLOGY`] for the draws of a submission, where pipelines with a geometry shader have their topology
+/// fixed, or 0. (The switches and the defaults are given: the first submission begins before there is a [`Host`].)
+///
+/// # Safety
+/// `cfg` and `defaults` are null or readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_fixed_topology(
+    cfg: *const PnEngineConfig,
+    defaults: *const PnBackendDefaults,
+) -> u32 {
+    // SAFETY: as documented.
+    let on = unsafe { fixes_topology(cfg.as_ref(), defaults.as_ref()) };
+    if on { PN_VKB_DRAW_FIXED_TOPOLOGY } else { 0 }
+}
+
 fn result(r: i32, h: u64) -> Result<u64, i32> {
     if r == 0 { Ok(h) } else { Err(r) }
 }
@@ -159,6 +182,11 @@ impl Host {
     pub fn cfg(&self) -> Option<&PnEngineConfig> {
         // SAFETY: the host's function; null or for the process.
         unsafe { self.c.cfg?().as_ref() }
+    }
+
+    /// Whether pipelines with a geometry shader have their topology fixed (`DM_VK_GS_FIXED_TOPOLOGY`).
+    pub fn fixed_topology(&self) -> bool {
+        fixes_topology(self.cfg(), self.defaults())
     }
 
     pub fn live(&self) -> Option<&PnLiveControls> {

@@ -93,6 +93,11 @@ impl Maker {
         made
     }
 
+    /// Whether the vertex shader `key`, whose module is made, has its layer selected by [`Self::layer_shader`]'s.
+    pub fn is_layered(&self, key: u64) -> bool {
+        self.through().contains(&key)
+    }
+
     fn through(&self) -> MutexGuard<'_, HashSet<u64>> {
         let through = self.layers_said.through.lock();
         through.unwrap_or_else(PoisonError::into_inner)
