@@ -777,7 +777,7 @@ final class SidePanel extends FrameLayout {
         k.section("Picture");
         dev.peanuts.ingame.Row[] shape = new dev.peanuts.ingame.Row[1], size = new dev.peanuts.ingame.Row[1];
         Runnable send = () -> { if (ga != null) ga.picture(shape[0].at() == 1, PictureFit.sizeOfStep(size[0].at())); };
-        // Fill is kept at once and applies at the next start (the game's own shape number is set before its code is sealed: aspect_plan.h);
+        // Fill is kept at once and applies at the next start (the game's own shape number is set before its code is sealed: rt-memory aspect_plan.rs);
         // Fit and Stretch after Fill clear it. One line says when this run and the stored choice differ
         Runnable say = () -> {
             boolean want = canFill && GameSettings.filling(act, g);

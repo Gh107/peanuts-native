@@ -42,6 +42,8 @@
 //! - [`zshare`]: zero-shared image memory bookkeeping (`vka_imgmem.c`, `vka_tex.c`).
 //! - [`app_pool`]: the application pool the map limit counts against, and the total GetInfo reports.
 //! - [`sa_align`]: 64 KB alignment of the SDK allocator's large blocks, and its counters.
+//! - [`code_plan`]: code words a profile has written into main before it is sealed: frame rate plans and options (`loader.c`).
+//! - [`aspect_plan`]: a game's own 16:9 number made the picture's shape, at the same point.
 //! - [`live_pools`]: the game's live memory pools, for threads that read a texture's pool later (`nvn_pool.c`, `vka_tex.c`).
 //! - [`flushed`]: what the CPU published with `nvnMemoryPoolFlushMappedRange` (`nvn_pool.c`, `vka_tex.c`).
 //! - `dirty`: what the CPU wrote since the GPU's copy of it was made, by write protection (`nvn_dirty.h`).
@@ -51,8 +53,10 @@
 //!   prune and once at device setup.
 
 pub mod app_pool;
+pub mod aspect_plan;
 pub mod bounds;
 pub mod bss_fileback;
+pub mod code_plan;
 #[cfg(unix)]
 pub mod dirty;
 pub mod extents;

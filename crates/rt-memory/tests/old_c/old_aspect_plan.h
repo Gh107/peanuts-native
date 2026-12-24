@@ -9,7 +9,7 @@
 // halves of the float 16/9 built in a register become the shape's). All rows are checked before any is written.
 #ifndef DM_ASPECT_PLAN_H
 #define DM_ASPECT_PLAN_H
-#include "fpslocker_plan.h"
+#include "old_fpslocker_plan.h"
 #include <math.h>
 #include <stdio.h>
 #define ASP_ROWS 64

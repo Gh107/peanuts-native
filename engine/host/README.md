@@ -10,7 +10,7 @@ to Horizon, as the console would. The Android build takes every `*.c` of this fo
 | `thread.c`, `crash.c`, `probe.c` | guest threads, the crash handler and its log, a debug probe at a guest address |
 | `hle.c`, `hle.h`, `hle_table.c` | import resolution and the libc calls passed straight to the phone's C library |
 | `hle_*.c` | one file per service or SDK area: files (`hle_fs.c`), audio (`hle_audren*.c`), input (`hle_hid.c`), time, threads, network, videos (`hle_movie*.c`), the frame rate (`hle_fpslock.c`), mod libraries (`hle_mod.c`) |
-| `*.h` | shared headers: `dm.h` (the common one), `dm_mod.h` (what a mod library sees), the plans and rows the profile fills in (`aspect_plan.h`, `fpslocker_*.h`) |
+| `*.h` | shared headers: `dm.h` (the common one), `dm_mod.h` (what a mod library sees), the plans and rows the profile fills in (`fpslocker_rows.h`; the code plans are in `crates/rt-memory`) |
 | `save_sync.c` | saves packed for a cloud folder |
 | `android/`, `plat/` | the phone's side (AAudio, AAC and H.264, input, motion, JNI) and the platform layer (threads, guest memory mapping) |
 | `tests/` | the host's C unit tests (`t_*.c`) and their `Makefile` |

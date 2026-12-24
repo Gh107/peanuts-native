@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	dm_option_patch			moved	crates/rt-memory/src/code_plan.rs::pn_mem_option_patch	crates/rt-memory/src/code_plan.rs::options_write_literal_words_into_the_text_only	

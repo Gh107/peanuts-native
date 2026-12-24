@@ -855,13 +855,12 @@ static uint8_t *module_mmap(const char *name, size_t len, int nro) {   // the ne
 }
 
 // apply a reviewed Warehouse plan before executable permissions, without changing any pack file.
-#include "fpslocker_plan.h"
-#include "option_patch.h"
+#include "../include/pn_memory.h"   // what the rows mean, and how they are checked and written: crates/rt-memory (code_plan.rs, aspect_plan.rs)
 static void option_apply_patches(module_t *m) {
     if (strcmp(m->name, "main") || m->nro) return;
     const char *spec = pn_env_get("DM_OPTION_PATCHES");
     if (!spec || !*spec) return;
-    int n = dm_option_patch(spec, m->build_id, m->base, m->text_end);
+    int n = pn_mem_option_patch(spec, m->build_id, m->base, m->text_end);
     if (n < 0) die("Option code patches failed expected-byte/text check (%d); no option writes applied", n);
     if (!n) { LOG("Option code patches: no rows for main build %s; skipped", m->build_id); return; }
     plat_icache_invalidate(m->base, m->text_end);
@@ -870,49 +869,47 @@ static void option_apply_patches(module_t *m) {
 static uint64_t fpslocker_reserve(module_t *m,uint64_t size) {
     if (strcmp(m->name,"main")) return size;
     // arena_reserve sizes the same allocation before map_image consumes it.
-    if (m->fpslocker_plan) return size + (m->fpslocker_code_off ? 2 * FPW_AUX_PAGE : 0);
+    if (m->fpslocker_plan) return size + (m->fpslocker_code_off ? 2 * PN_MEM_PLAN_AUX_PAGE : 0);
     const char *spec=pn_env_get("DM_FPSLOCKER_PLAN");if (!spec || !*spec) return size;
-    struct fpw_plan *p=calloc(1,sizeof *p);if (!p) die("FPSLocker plan allocation");
-    int n=fpw_plan_parse(spec,m->build_id,p);if (n<0) die("FPSLocker plan is malformed");
+    struct PnMemPlan *p=calloc(1,sizeof *p);if (!p) die("FPSLocker plan allocation");
+    int n=pn_mem_plan_parse(spec,m->build_id,p);if (n<0) die("FPSLocker plan is malformed");
     if (!n) { free(p);die("FPSLocker code plan does not match main build %s",m->build_id); }
     int owned=pn_env_get("DM_FPSLOCKER_OWNED") && !strcmp(pn_env_get("DM_FPSLOCKER_OWNED"),"1");
     m->fpslocker_plan=p;m->fpslocker_active=!owned;m->fpslocker_clock=p->clock;
-    if (!owned && p->aux) { m->fpslocker_code_off=size;m->fpslocker_data_off=size+FPW_AUX_PAGE;size+=2*FPW_AUX_PAGE; }
+    if (!owned && p->aux) { m->fpslocker_code_off=size;m->fpslocker_data_off=size+PN_MEM_PLAN_AUX_PAGE;size+=2*PN_MEM_PLAN_AUX_PAGE; }
     return size;
 }
-// aspect rows (game.tsv aspect_plan, aspect_plan.h): the game's own 16:9 number becomes the picture's shape, before code is sealed.
-#include "aspect_plan.h"
+// aspect rows (game.tsv aspect_plan): the game's own 16:9 number becomes the picture's shape, before code is sealed.
 static void aspect_apply_plan(module_t *m) {
     if (strcmp(m->name,"main") || m->nro) return;
     const char *spec=pn_env_get("DM_ASPECT_PLAN");if (!spec || !*spec) return;
-    double shape=asp_shape(pn_env_get("DM_VK_PICTURE_ASPECT"));if (!shape) return;   // 16:9 or no shape: the game as shipped
-    struct asp_plan p;int n=asp_plan_parse(spec,m->build_id,&p);
-    if (n<0) die("Aspect plan is malformed");
-    if (!n) { LOG("[RED] aspect plan: no rows for main build %s; the %.4f picture keeps the game's 16:9 view",m->build_id,shape);return; }
+    double shape=pn_mem_aspect_shape(pn_env_get("DM_VK_PICTURE_ASPECT"));if (!shape) return;   // 16:9 or no shape: the game as shipped
     uint64_t original=m->fpslocker_code_off?m->fpslocker_code_off:m->size;
-    n=asp_plan_apply(&p,m->base,original,shape);
+    struct PnMemAspectSites at;int n=pn_mem_aspect_apply(spec,m->build_id,m->base,original,shape,&at);
+    if (n==-4) die("Aspect plan is malformed");
+    if (!n) { LOG("[RED] aspect plan: no rows for main build %s; the %.4f picture keeps the game's 16:9 view",m->build_id,shape);return; }
     if (n<0) die("Aspect plan for %s failed its expected-word/bounds/width check (%d); nothing written",m->build_id,n);
-    for (unsigned i=0;i<p.n;i++) if (p.row[i].off<m->text_end) plat_icache_invalidate(m->base+p.row[i].off,4);
+    for (int i=0;i<n;i++) if (at.off[i]<m->text_end) plat_icache_invalidate(m->base+at.off[i],4);
     LOG("%s: aspect plan: %d words for the %.4f picture (restart to change)",m->name,n,shape);
 }
 static void fpslocker_apply_plan(module_t *m) {
     aspect_apply_plan(m);   // aspect rows, at the same pre-seal point
-    struct fpw_plan *p=m->fpslocker_plan;if (!p) return;
+    struct PnMemPlan *p=m->fpslocker_plan;if (!p) return;
     uint64_t original=m->fpslocker_code_off?m->fpslocker_code_off:m->size;
-    int n=fpw_plan_apply(p,m->base,original,m->fpslocker_code_off,m->fpslocker_data_off,!m->fpslocker_active);
+    int n=pn_mem_plan_apply(p,m->base,original,m->fpslocker_code_off,m->fpslocker_data_off,!m->fpslocker_active);
     if (n<0) die("FPSLocker plan for %s failed expected-byte/bounds/branch check (%d); no code writes applied",m->build_id,n);
     for (unsigned i=0;i<p->n;i++) {
-        struct fpw_insn *row=&p->row[i];
-        if (strchr("mro",row->where) && row->off<m->text_end) plat_icache_invalidate(m->base+row->off,4);
+        struct PnMemPlanRow *row=&p->row[i];
+        if (strchr("mro",row->place) && row->off<m->text_end) plat_icache_invalidate(m->base+row->off,4);
     }
     LOG("%s: reviewed FPS code plan: %d words; %s",m->name,n,m->fpslocker_active?"selected":"Game owned (legacy FPS cuts restored)");
     free(p);m->fpslocker_plan=NULL;
 }
 static void fpslocker_seal(module_t *m) {
     if (!m->fpslocker_code_off) return;
-    if (mprotect(m->base+m->fpslocker_code_off,FPW_AUX_PAGE,PROT_READ|PROT_EXEC) ||
-        mprotect(m->base+m->fpslocker_data_off,FPW_AUX_PAGE,PROT_READ|PROT_WRITE)) die("FPSLocker auxiliary page permissions");
-    plat_icache_invalidate(m->base+m->fpslocker_code_off,FPW_AUX_PAGE);
+    if (mprotect(m->base+m->fpslocker_code_off,PN_MEM_PLAN_AUX_PAGE,PROT_READ|PROT_EXEC) ||
+        mprotect(m->base+m->fpslocker_data_off,PN_MEM_PLAN_AUX_PAGE,PROT_READ|PROT_WRITE)) die("FPSLocker auxiliary page permissions");
+    plat_icache_invalidate(m->base+m->fpslocker_code_off,PN_MEM_PLAN_AUX_PAGE);
 }
 int dm_fpslocker_plan_active(void) { for (int i=0;i<g_nmod;i++) if (g_mod[i].fpslocker_active) return 1;return 0; }
 static int fpslocker_clock_selected(void) { for (int i=0;i<g_nmod;i++) if (g_mod[i].fpslocker_clock) return 1;return 0; }

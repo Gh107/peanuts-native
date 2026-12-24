@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	fpw_plan_apply			moved	crates/rt-memory/src/code_plan.rs::words	crates/rt-memory/src/code_plan.rs::a_plan_is_relocated_and_written	
+function	fpw_plan_hex			moved	crates/rt-memory/src/code_plan.rs::offset	crates/rt-memory/src/code_plan.rs::malformed_rows_are_refused_for_every_build	
+function	fpw_plan_parse			moved	crates/rt-memory/src/code_plan.rs::parse	crates/rt-memory/src/code_plan.rs::malformed_rows_are_refused_for_every_build	
+function	fpw_plan_word			moved	crates/rt-memory/src/code_plan.rs::file_word	crates/rt-memory/src/code_plan.rs::a_plan_is_relocated_and_written	
+branch	#ifndef DM_FPSLOCKER_PLAN_H			gone			dead: the include guard of a removed header

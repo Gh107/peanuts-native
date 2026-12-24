@@ -88,7 +88,7 @@ public final class Profile {
         return 0;   // an unsupported saved choice returns to the safe 60 fps default
     }
     // game.tsv aspect_plan rows (build.gradle aspectPlanOf): "<main build>,<kind>,m0x<offset>,<expected word>", ';' between them.
-    // The host's loader makes the game's own 16:9 number the picture's shape (engine/host/aspect_plan.h); exact main build only.
+    // The host's loader makes the game's own 16:9 number the picture's shape (crates/rt-memory/src/aspect_plan.rs); exact main build only.
     public String aspectPlan = "";
     public boolean aspectUntested;   // the profile has aspect_plan rows that release/aspect-tested.tsv does not list: candidates from a scan of the game's code, not run on a device; Fill says so
     // PEANUTS: Display › Fill for a pack whose main build is mainBuild (null: not known): the host's camera patch (aspect rows) holds for every build, aspect_plan
