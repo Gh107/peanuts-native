@@ -7069,6 +7069,12 @@ bool pn_vkb_reg_dead(int id,
                      const PnTexReg *r);
 
 /**
+ * Whether the game finalized the pool of the texture `id` stands for. A draw submitted after that has nothing left to read
+ * (Mario Kart 8 Deluxe's icons of a kart's parts): no error of the replay.
+ */
+bool pn_vkb_reg_pool_went(int id);
+
+/**
  * The slots of the textures that have the image `im` are written again at the next submission; how many.
  *
  * # Safety

@@ -278,6 +278,13 @@ pub unsafe extern "C" fn pn_vkb_reg_dead(id: c_int, r: *const PnTexReg) -> bool 
     tex().is_some_and(|t| t.dead(id, unsafe { &*r }))
 }
 
+/// Whether the game finalized the pool of the texture `id` stands for. A draw submitted after that has nothing left to read
+/// (Mario Kart 8 Deluxe's icons of a kart's parts): no error of the replay.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_reg_pool_went(id: c_int) -> bool {
+    tex().is_some_and(|t| t.asked(id, |r| r.t.serial != 0 && t.pool_went(r)))
+}
+
 /// The slots of the textures that have the image `im` are written again at the next submission; how many.
 ///
 /// # Safety
