@@ -213,7 +213,7 @@ int vka_hung(void);
 int vka_queue_idle(void);                           // vkQueueWaitIdle bounded by the hang time (0 = not idle: hung or timed out)                                 // 1 = a GPU hang was declared (vka_dev.c): nothing more is submitted, waits return at once
 void vka_fence_post(uint64_t fence, void *ops, int n, void (*run)(void *ops, int n), uint64_t cut);   // effects run by the completion thread when fence completes; cut: its cut's value, 0 = none
 uint64_t vka_done(void);
-void vka_fence_cpu(uint64_t fence, void *ops, int n, void (*run)(void *ops, int n));   // no GPU behind it (no device, a failed submit): the effects run now and fence is done
+void vka_fence_cpu(uint64_t fence, void *ops, int n, void (*run)(void *ops, int n));   // no GPU behind it (no device, a failed submit): the effects run now, after those of the fences on the queue, and fence is done
 int vka_wait_done(uint64_t fence, uint64_t timeout_ns);
 int vka_wait_released(uint64_t fence, uint64_t timeout_ns);   // for the game's own waits: also done at the frame's tail (DM_NVN_TAIL_RELEASE)
 uint64_t vka_released(void);                // the fence they are done up to; not before vka_done()

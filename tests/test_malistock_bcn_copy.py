@@ -135,6 +135,10 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         wait = _func(self.exec_c, "int vka_rp_flush_wait(void) {")
         self.assertLess(wait.index("pn_vkb_part_wait(r, sync_fence_step, vka_done, vka_hung, vka_queue_idle, vka_gpu_stuck)"), wait.index("g_cb = VK_NULL_HANDLE;"))
         self.assertLess(wait.index("vkCreateFence("), wait.index("vkEndCommandBuffer("))
+        # a fence the host signals waits for the effects of all before it
+        dev_c = (ROOT / "engine/gfx/vk_android/vka_dev.c").read_text(encoding="utf-8")
+        cpu_fence = _func(dev_c, "void vka_fence_cpu(uint64_t fence, void *ops, int n, void (*run)(void *, int)) {")
+        self.assertLess(cpu_fence.index("vka_wait_done(vka_fence_queued(), UINT64_MAX);"), cpu_fence.index("run(ops, n)"))
         # it is over before the submission's fence can be signalled, also where the wait lost the command buffer
         commit = _func(self.exec_c, "static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {")
         after = commit[commit.index("vka_tex_writeback(g_cb);"):]

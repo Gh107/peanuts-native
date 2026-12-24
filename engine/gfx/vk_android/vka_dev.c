@@ -1027,6 +1027,7 @@ void vka_fence_post(uint64_t fence, void *ops, int n, void (*run)(void *, int), 
     pthread_mutex_unlock(&g_fmu);
 }
 void vka_fence_cpu(uint64_t fence, void *ops, int n, void (*run)(void *, int)) {
+    vka_wait_done(vka_fence_queued(), UINT64_MAX);   // the effects of every fence on the queue come first: done passes them below, and nobody would run them any more (a GPU that hangs ends this: the completion thread sees it)
     if (run) run(ops, n); else free(ops);
     pthread_mutex_lock(&g_fmu);
     {   // (diagnostic) done jumps past fences whose GPU work and effects may still be pending: their effects then never run, or run beside these
@@ -1491,8 +1492,7 @@ static void fault_report(void) {
         VRED("GPU hang: vendor fault \"%s\": code %#llx, data %#llx", vi[i].description, (unsigned long long)vi[i].vendorFaultCode, (unsigned long long)vi[i].vendorFaultData);
 }
 void vka_gpu_stuck(int r, const char *what) {   // (once: the first one is said)
-    char w[96];
-    snprintf(w, sizeof w, r == VK_ERROR_DEVICE_LOST ? "%s returned -4 (the device is lost)" : "%s did not end in the hang time", what);
+    char w[96]; snprintf(w, sizeof w, r == VK_ERROR_DEVICE_LOST ? "%s returned -4 (the device is lost)" : "%s did not end in the hang time", what);
     uint64_t d = vka_done(); hang_declare(d + 1, d, 0, w);
 }
 static _Atomic int g_fault_reported;
