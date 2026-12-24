@@ -2031,6 +2031,17 @@ typedef struct PnVkbRcEntry {
 } PnVkbRcEntry;
 
 /**
+ * Draw limits for one submission. Only the current part's limit changes on a split.
+ * The live in-pass override is still read before each draw, even when the default is zero.
+ */
+typedef struct PnVkbChunks {
+    uint32_t draws;
+    uint32_t first;
+    uint32_t limit;
+    int32_t pass_default;
+} PnVkbChunks;
+
+/**
  * The replay, as this part needs it.
  */
 typedef struct PnVkbExecHost {
@@ -4941,6 +4952,16 @@ bool pn_vkb_rc_done(uint64_t sub,
  * `out` is valid.
  */
 bool pn_vkb_rc_find(uint64_t addr, struct PnVkbRcEntry *out);
+
+/**
+ * Resolve the submission settings once, using the same part sizes as the render graph.
+ */
+struct PnVkbChunks pn_vkb_chunks(int32_t draws,
+                                 int32_t first,
+                                 uint32_t default_draws,
+                                 uint32_t default_first,
+                                 uint32_t default_pass,
+                                 bool no_midpass);
 
 /**
  * Hands over the replay's callbacks. The first call counts.

@@ -39,6 +39,57 @@ use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 use vk::Device;
 pub use vk::PnVkbExecFns;
 
+/// Draw limits for one submission. Only the current part's limit changes on a split.
+/// The live in-pass override is still read before each draw, even when the default is zero.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PnVkbChunks {
+    pub draws: u32,
+    pub first: u32,
+    pub limit: u32,
+    pub pass_default: i32,
+}
+
+/// Resolve the submission settings once, using the same part sizes as the render graph.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_chunks(
+    draws: i32,
+    first: i32,
+    default_draws: u32,
+    default_first: u32,
+    default_pass: u32,
+    no_midpass: bool,
+) -> PnVkbChunks {
+    use rt_gpu_hal::defaults::pn_hal_set_or;
+    let draws = pn_hal_set_or(draws, default_draws) as u32;
+    let first = pn_hal_set_or(first, default_first) as u32;
+    PnVkbChunks {
+        draws,
+        first,
+        limit: rt_rendergraph::plan::part_draws(draws, first, 0),
+        pass_default: if no_midpass { 0 } else { default_pass as i32 },
+    }
+}
+
+#[test]
+fn submission_limits_keep_zero_overrides_and_driver_defaults_separate() {
+    let defaults = pn_vkb_chunks(-1, -1, 600, 24, 150, false);
+    assert_eq!(
+        (
+            defaults.draws,
+            defaults.first,
+            defaults.limit,
+            defaults.pass_default
+        ),
+        (600, 24, 24, 150)
+    );
+    let off = pn_vkb_chunks(0, -1, 600, 24, 150, false);
+    assert_eq!((off.limit, off.pass_default), (0, 150));
+    let fixed = pn_vkb_chunks(150, 0, 600, 24, 150, true);
+    assert_eq!((fixed.limit, fixed.pass_default), (150, 0));
+    assert_eq!(pn_vkb_chunks(12, 24, 600, 0, 0, false).limit, 12);
+}
+
 /// The replay, as this part needs it.
 #[repr(C)]
 #[derive(Clone, Copy)]

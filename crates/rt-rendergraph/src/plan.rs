@@ -652,6 +652,7 @@ struct Planner<'t> {
     queued: Vec<Pending>,
     queued_for: Option<RtSet>,
     draws_in_part: u32,
+    part_limit: u32,
     last_op: u32,
     last_pass_discardable: bool,
 }
@@ -852,6 +853,11 @@ impl Planner<'_> {
         if self.can_split() {
             self.plan.splits.push(op);
             self.draws_in_part = 0;
+            self.part_limit = part_draws(
+                self.cfg.chunk_draws,
+                self.cfg.chunk_first_draws,
+                self.plan.splits.len() as u32,
+            );
         }
     }
 
@@ -884,12 +890,7 @@ impl Planner<'_> {
         let queued_same = !self.queued.is_empty() && self.queued_for == Some(targets);
         if self.cfg.chunk_draws > 0
             && self.can_split()
-            && self.draws_in_part
-                >= part_draws(
-                    self.cfg.chunk_draws,
-                    self.cfg.chunk_first_draws,
-                    self.plan.splits.len() as u32,
-                )
+            && self.draws_in_part >= self.part_limit
             && !open_same
             && !queued_same
         {
@@ -1269,6 +1270,7 @@ pub(crate) fn plan_listed<'o>(
         queued: Vec::with_capacity(PENDING_CLEAR_CAP),
         queued_for: None,
         draws_in_part: 0,
+        part_limit: part_draws(cfg.chunk_draws, cfg.chunk_first_draws, 0),
         last_op: 0,
         last_pass_discardable: false,
     };
