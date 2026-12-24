@@ -8,6 +8,8 @@
 //! - `DM_NVN_CAPTURE=<frame>:1:<path>`: the frame-th present, counted from the first.
 //! - `DM_NVN_CAPTURE=@<seconds>:1:<path>`: the first frame that starts after that many seconds of the run (for scripted runs,
 //!   whose frame rate varies).
+//! - `DM_NVN_CAPTURE=d<draws>:1:<path>`: from the first submission on that has that many draws. A frame a game draws once,
+//!   while it loads, has another number in each run.
 //!
 //! At the frame's first submission the file takes the memory pools, the texture and sampler registries, the objects and the
 //! segments the submission reaches, and the images as the GPU has them; at each later one what has changed since, and its
@@ -183,6 +185,10 @@ impl<'a> Ask<'a> {
             at = end + 2;
             let frames = number(s, &mut at)?;
             (seconds > 0.0).then_some((Phase::After(seconds), frames))?
+        } else if s.starts_with(b"d") {
+            at = 1;
+            let draws = number(s, &mut at)?;
+            (draws >= 1).then_some((Phase::Draws(draws as u32), number(s, &mut at)?))?
         } else {
             let frame = number(s, &mut at)?;
             (frame >= 1).then_some((Phase::Frame(frame), number(s, &mut at)?))?
@@ -199,6 +205,8 @@ enum Phase {
     Off,
     /// The frame is chosen at the first present after so many seconds.
     After(f64),
+    /// The frame is chosen at the first submission of so many draws.
+    Draws(u32),
     Frame(i32),
 }
 
@@ -332,6 +340,9 @@ impl Capture {
             Phase::After(s) => self.log(&format!(
                 "capturing the first frame after {s:.1} s into {path}"
             )),
+            Phase::Draws(n) => self.log(&format!(
+                "capturing from the first submission of {n} draws on into {path}"
+            )),
             Phase::Frame(f) => self.log(&format!("capturing frame {f} into {path}")),
             _ => {}
         }
@@ -340,8 +351,14 @@ impl Capture {
 
     /// The submission of these segments follows.
     fn submission(&mut self, segments: &[u64]) {
-        let Phase::Frame(frame) = self.phase() else {
-            return;
+        let frame = match self.phase() {
+            Phase::Frame(frame) => frame,
+            Phase::Draws(n) if draws(self.h.readable, segments, n) => {
+                let frame = self.presents as i32 + 1;
+                self.phase = Phase::Frame(frame);
+                frame
+            }
+            _ => return,
         };
         if self.presents + 1 != frame as u64 {
             return;
@@ -413,7 +430,7 @@ impl Capture {
                 }
                 return;
             }
-            Phase::Unread | Phase::Off => return,
+            Phase::Draws(_) | Phase::Unread | Phase::Off => return,
         };
         if self.presents < frame as u64 {
             return;
@@ -595,6 +612,7 @@ pub unsafe extern "C" fn pn_vkb_cap_present(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rt_ir::*;
 
     #[test]
     fn the_setting_names_a_frame_or_a_time() {
@@ -602,11 +620,43 @@ mod tests {
         let path: &[u8] = b"/tmp/a:b";
         assert_eq!(ask("7:1:/tmp/a:b"), Some((Phase::Frame(7), 1, path)));
         assert_eq!(ask("@2.5:3:/tmp/a:b"), Some((Phase::After(2.5), 3, path)));
+        assert_eq!(ask("d900:1:/tmp/a:b"), Some((Phase::Draws(900), 1, path)));
         for wrong in [
-            "7", "7:1", "7:1:", "0:1:p", "7:x:p", "@0:1:p", "@:1:p", "@2:1:", "p",
+            "7", "7:1", "7:1:", "0:1:p", "7:x:p", "@0:1:p", "@:1:p", "@2:1:", "p", "d0:1:p",
+            "d:1:p", "d9:1:",
         ] {
             assert_eq!(ask(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn draws_are_counted_through_jumps_and_calls() {
+        unsafe extern "C" fn readable(at: u64, _: u64) -> c_int {
+            (at != 0).into()
+        }
+        let rec = |op: u32, payload: &[u64]| {
+            let size = 8 * (1 + payload.len() as u64);
+            [&[u64::from(op) | size << 32], payload].concat()
+        };
+        let at = |s: &Vec<u64>| s.as_ptr().expose_provenance() as u64;
+        let last = [rec(OP_DRAW_IDX, &[0; 4]), rec(OP_END, &[])].concat();
+        let called = [rec(OP_DRAW, &[0; 3]), rec(OP_JUMP, &[at(&last)])].concat();
+        let first = [
+            rec(OP_DRAW, &[0; 3]),
+            rec(OP_CALL, &[at(&called)]),
+            rec(OP_BARRIER, &[0]),
+            rec(OP_DRAW, &[0; 3]),
+            rec(OP_JUMP, &[0]),
+        ]
+        .concat();
+        let has = |segments: &[u64], n| draws(readable, segments, n);
+        let one = [at(&first)];
+        assert!(has(&one, 4) && !has(&one, 5));
+        let two = [at(&first), 0, at(&last)];
+        assert!(has(&two, 5) && !has(&two, 6));
+        let mut circle = rec(OP_JUMP, &[0]);
+        circle[1] = at(&circle);
+        assert!(!has(&[], 1) && !has(&[at(&circle)], 1));
     }
 
     #[test]

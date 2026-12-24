@@ -6,7 +6,9 @@
 
 use super::{Capture, Plain, Table, plain};
 use rt_ir::objects::{PnNvnMemoryPool, PnNvnProgram, PnNvnTexture};
-use rt_ir::{OP_COUNT, OP_END, OP_JUMP};
+use rt_ir::{
+    MAX_CALL_DEPTH, OP_CALL, OP_COUNT, OP_DRAW, OP_DRAW_IDX, OP_DRAW_TEX, OP_END, OP_JUMP,
+};
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
 use std::mem::offset_of;
@@ -170,6 +172,59 @@ impl Objects {
             false => place.join(" in ") + &field,
         }
     }
+}
+
+/// Whether the submission of these segments has `most` draws or more, its jumps and calls followed as the replay does. A list
+/// ends where the replay's would, at a record that cannot be one or a target that is none.
+pub(super) fn draws(
+    readable: unsafe extern "C" fn(addr: u64, n: u64) -> c_int,
+    segments: &[u64],
+    most: u32,
+) -> bool {
+    let record = |at: u64| {
+        // SAFETY: it takes any address.
+        let there = at % 8 == 0 && unsafe { readable(at, HEADER as u64) } != 0;
+        there.then(|| std::ptr::with_exposed_provenance::<u8>(at as usize))
+    };
+    // (more records than a submission has: a list that jumps in a circle)
+    let mut left = 1u32 << 26;
+    let mut draws = 0;
+    for &segment in segments {
+        let mut back = Vec::new();
+        let mut at = record(segment);
+        while let Some(p) = at {
+            // SAFETY: a record, by `readable` or as the one behind another.
+            let [op, size] = unsafe { p.cast::<[u32; 2]>().read_unaligned() };
+            if size < HEADER as u32 || size % 8 != 0 || op >= OP_COUNT {
+                break;
+            }
+            if left == 0 {
+                return false;
+            }
+            left -= 1;
+            // SAFETY: a JUMP and a CALL hold an address.
+            let target = || record(unsafe { p.add(HEADER).cast::<u64>().read_unaligned() });
+            // SAFETY: the segment goes on behind every record but its last.
+            let next = || unsafe { p.add(size as usize) };
+            at = match op {
+                OP_END => back.pop(),
+                OP_JUMP => target(),
+                OP_CALL if back.len() < MAX_CALL_DEPTH => {
+                    back.push(next());
+                    target()
+                }
+                OP_CALL => None,
+                _ => {
+                    draws += u32::from(matches!(op, OP_DRAW | OP_DRAW_IDX | OP_DRAW_TEX));
+                    if draws >= most {
+                        return true;
+                    }
+                    Some(next())
+                }
+            };
+        }
+    }
+    false
 }
 
 impl Capture {
