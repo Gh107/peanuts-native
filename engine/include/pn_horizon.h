@@ -91,6 +91,18 @@
 #define PN_FS_TOO_LONG -2
 
 /**
+ * The default Miis of a console.
+ */
+#define PN_MII_DEFAULTS 6
+
+/**
+ * The sizes of the stand-in's texture and shape files.
+ */
+#define PN_MII_TEXTURE_FILE 9256
+
+#define PN_MII_SHAPE_FILE 85515
+
+/**
  * The players, on npads No1 to No8 (engine/host/dm_input.h `DM_PLAYERS`).
  */
 #define PN_PAD_PLAYERS 8
@@ -328,6 +340,14 @@ typedef struct PnRomfsTables {
 } PnRomfsTables;
 
 /**
+ * nn::mii::CharInfo: +0 create ID (16 bytes), +0x10 nickname (10 UTF-16 units and a 0), then a byte each in the order of
+ * [`MOST`]. Bytes only, so that a game's copy may lie anywhere.
+ */
+typedef struct PnMiiInfo {
+    uint8_t bytes[88];
+} PnMiiInfo;
+
+/**
  * What the game finds on one npad.
  */
 typedef struct PnPad {
@@ -550,6 +570,93 @@ int pn_hz_fs_empty_dir(const char *p);
  * `p` is a C string.
  */
 bool pn_hz_fs_is_empty_dir(const char *p);
+
+/**
+ * Whether a game takes this Mii: CharInfoAccessor::IsValid checks the same.
+ *
+ * # Safety
+ * `info` is readable.
+ */
+bool pn_hz_mii_valid(const struct PnMiiInfo *info);
+
+/**
+ * Database::BuildDefault: default Mii `index`, the first one for an index there is none for.
+ *
+ * # Safety
+ * `out` is writable.
+ */
+void pn_hz_mii_default(int32_t index, struct PnMiiInfo *out);
+
+/**
+ * Database::BuildRandom: a plain Mii of the gender asked for (RandomDesc's: 0 male, 1 female, 2 either), new by its create ID,
+ * which is made from the 128 random bits `low` and `high`.
+ *
+ * # Safety
+ * `out` is writable.
+ */
+void pn_hz_mii_random(int32_t gender,
+                      uint64_t low,
+                      uint64_t high,
+                      struct PnMiiInfo *out);
+
+/**
+ * Database::GetCount for the sources of `flags`, with `own` Miis of the player's.
+ */
+int32_t pn_hz_mii_count(int32_t own, int32_t flags);
+
+/**
+ * Database::Get: up to `room` Miis of the sources of `flags` into `out`, the `own_count` of the player's first; how many.
+ * `elements`: as CharInfoElement, each with its source (u32, 0 database, 1 default) after it. Mario Kart 8 Deluxe asks for the
+ * default ones with room for 6 and never reads the count (main+0x81e954).
+ *
+ * # Safety
+ * `own` holds `own_count` Miis; `out` is null or has room for `room` CharInfo or CharInfoElement.
+ */
+int32_t pn_hz_mii_get(const struct PnMiiInfo *own,
+                      int32_t own_count,
+                      int32_t flags,
+                      uint8_t *out,
+                      int32_t room,
+                      bool elements);
+
+/**
+ * The player's Mii with the create ID of `info`, or -1.
+ *
+ * # Safety
+ * `own` holds `own_count` Miis; `info` is null or readable.
+ */
+int32_t pn_hz_mii_find(const struct PnMiiInfo *own,
+                       int32_t own_count,
+                       const struct PnMiiInfo *info);
+
+/**
+ * The stand-in for NXTexture{Low,Mid}{Linear,SRGB}.dat, every texture absent. As the Mii rendering code an application links
+ * reads it (Mario Kart 8 Deluxe 4.0.0: main+0x8f1400..+0x8fc000): +0xc the largest decompressed size of each of the 11 kinds
+ * of parts, +0x38 their alignments, from +0x64 a 0x1c-byte entry for each part (u32 offset, size, stored size, 4 zlib
+ * parameters, then u16 width and height at +0x14, format, mip count and kind at +0x18), hats 132, eyes 62, eyebrows 24, beards
+ * 2, wrinkles 12, make-up 12, glasses 20, moles 2, mouths 37, mustaches 6, noselines 18 (main+0x8fb0dc). A texture of size 0
+ * is skipped when the model is built (main+0x8faaf4).
+ *
+ * # Safety
+ * `out` has room for `PN_MII_TEXTURE_FILE` bytes.
+ */
+void pn_hz_mii_texture_file(uint8_t *out);
+
+/**
+ * The stand-in for Shape{Mid,High}.dat: +0xc the 12 largest sizes, +0x3c their alignments, from +0x6c a 0x58-byte entry for
+ * each part (offset, size, stored size, zlib parameters, five vertex attribute offsets and sizes, index offset and size,
+ * bounding box), beards 4, facelines 12, masks 12, hats, foreheads and hair in normal and cap form 132 each, glasses 1, noses
+ * 18, noselines 18 (main+0x8faee8); then the hair transforms (132 × 0x48, +0x12704) and the faceline transforms (12 × 0x24,
+ * +0x14c24).
+ *
+ * Shapes cannot all be absent: the faceline is drawn without a check (its position buffer, main+0x8286c4: a null buffer read
+ * at main+0xa690d0). So every entry names one mesh, 0x20 bytes of zeros inflated: one vertex at the origin (attribute 0, the
+ * position: 4 halves) and the triangle (0, 0, 0). It builds, and draws nothing.
+ *
+ * # Safety
+ * `out` has room for `PN_MII_SHAPE_FILE` bytes.
+ */
+void pn_hz_mii_shape_file(uint8_t *out);
 
 /**
  * What the game finds on npad `id`.

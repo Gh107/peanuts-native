@@ -31,7 +31,7 @@ public final class MiiStore {
         Field(String key, int offset, String label, int min, int max, String section) { this.key = key; this.offset = offset; this.label = label; this.min = min; this.max = max; this.section = section; }
     }
 
-    /** In the editor's order. Offsets are the CharInfo's (hle_mii.c mii_charinfo) */
+    /** In the editor's order. Offsets are the CharInfo's (PnMiiInfo, crates/rt-horizon/src/mii.rs) */
     public static final List<Field> FIELDS = new ArrayList<>();
     private static void f(String key, int off, String label, int min, int max, String section) { FIELDS.add(new Field(key, off, label, min, max, section)); }
     static {
@@ -85,7 +85,7 @@ public final class MiiStore {
     public static Field field(String key) { for (Field fd : FIELDS) if (fd.key.equals(key)) return fd; return null; }
 
     /**
-     * The console's six default Miis (three men, three women) as CharInfo values, the editor's starting points; the same table as the host's (hle_mii.c mii_defs,
+     * The console's six default Miis (three men, three women) as CharInfo values, the editor's starting points; the same table as the host's (DEFAULTS in crates/rt-horizon/src/mii.rs,
      * from Ryujinx's DefaultMii, MIT), in FIELDS' keys
      */
     static final int[][] DEFAULTS = {

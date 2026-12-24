@@ -8,6 +8,7 @@
 //! - [`audren_svc`]: the audio renderer for an SDK with none of its own, its updates and mix (`hle_audren_svc.c`).
 //! - [`fs_paths`]: how a guest path is read, the size of a RomFS's file table, and a folder deleted with all
 //!   in it (`hle_fs.c`).
+//! - [`mii`]: the Miis a game sees, and the stand-in for the data their heads are built from (`hle_mii.c`).
 //! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`hle_hid.c`).
 //!
 //! The C side reaches this crate through `engine/include/pn_horizon.h`.
@@ -16,4 +17,5 @@ pub mod audren;
 pub mod audren_mix;
 pub mod audren_svc;
 pub mod fs_paths;
+pub mod mii;
 pub mod pads;

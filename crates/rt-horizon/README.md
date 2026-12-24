@@ -7,7 +7,7 @@ What Horizon does for a game, part by part as it leaves `engine/host`: what its 
 | Layer | `runtime` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_horizon.h` (cbindgen, checked by `tests/header.rs`) |
-| Takes the place of | the audio renderer's work buffer size, effect count and command lists of `engine/host/hle_audren.c` (`audren.rs`) and its mix to 48 kHz stereo (`audren_mix.rs`; the render thread, the locks and the log stay in C), the renderer `engine/host/hle_audren_svc.c` has for an SDK with none of its own (`audren_svc.rs`: what an update changes and answers, and the mix; the sessions, the render thread, the lock and the log stay in C), and how `engine/host/hle_fs.c` reads a guest path and sizes a RomFS's file table, and a folder deleted with all in it (`fs_paths.rs`; the mount table, the lookups on the disk and the save transactions stay in C), and of `engine/host/hle_hid.c` which player sits on which npad and what the sources of a controller read add up to (`pads.rs`; the atomics, press latches, scripts, recording and events stay in C) |
+| Takes the place of | the audio renderer's work buffer size, effect count and command lists of `engine/host/hle_audren.c` (`audren.rs`) and its mix to 48 kHz stereo (`audren_mix.rs`; the render thread, the locks and the log stay in C), the renderer `engine/host/hle_audren_svc.c` has for an SDK with none of its own (`audren_svc.rs`: what an update changes and answers, and the mix; the sessions, the render thread, the lock and the log stay in C), the Miis of `engine/host/hle_mii.c` and its stand-in for their model data (`mii.rs`; the player's file and the log stay in C), and how `engine/host/hle_fs.c` reads a guest path and sizes a RomFS's file table, and a folder deleted with all in it (`fs_paths.rs`; the mount table, the lookups on the disk and the save transactions stay in C), and of `engine/host/hle_hid.c` which player sits on which npad and what the sources of a controller read add up to (`pads.rs`; the atomics, press latches, scripts, recording and events stay in C) |
 | More | [audio.md](../../peanuts-docs/reference/audio.md) |
 
 ## Tests
@@ -15,6 +15,7 @@ What Horizon does for a game, part by part as it leaves `engine/host`: what its 
 ```sh
 cargo test --manifest-path crates/Cargo.toml -p rt-horizon --locked
 python3 -m unittest tests/test_audren_old_c.py   # the audio renderer rules against the C they replaced
+python3 -m unittest tests/test_mii_old_c.py   # the Miis, likewise
 python3 -m unittest tests/test_fs_paths_old_c.py   # the guest path rules, likewise
 python3 -m unittest tests/test_pads_old_c.py   # the players and sticks, likewise
 ```

@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	mii_db_find			moved	crates/rt-horizon/src/mii.rs::pn_hz_mii_find	crates/rt-horizon/src/mii.rs::a_players_mii_is_found_by_its_create_id	
+function	mii_default			moved	crates/rt-horizon/src/mii.rs::new	crates/rt-horizon/src/mii.rs::the_default_miis_are_six_that_a_game_takes	
+function	mii_get			moved	crates/rt-horizon/src/mii.rs::pn_hz_mii_get	crates/rt-horizon/src/mii.rs::the_players_miis_come_before_the_default_ones	
+function	mii_ok			moved	crates/rt-horizon/src/mii.rs::valid	crates/rt-horizon/src/mii.rs::each_part_has_its_range	
+function	mii_shapes			moved	crates/rt-horizon/src/mii.rs::pn_hz_mii_shape_file	crates/rt-horizon/src/mii.rs::every_shape_is_the_one_mesh	
