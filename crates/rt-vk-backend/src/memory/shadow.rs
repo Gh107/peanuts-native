@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The rules are based on igawa6's C implementation in engine/gfx/vk_android/vka_shadow.c.
 //! The shadow buffer pool: guest memory on a GPU that cannot be given the guest's own pages (no placed maps, no exported memory).
 //! Each segment has a buffer in memory the host sees (a slab). What the GPU will read is copied there before each submission, and
 //! what the GPU wrote is copied back when its fence is done.

@@ -229,7 +229,7 @@
     },
     "engine/gfx/vk_android/vka_selftest_spv.h": 444,
     "engine/gfx/vk_android/vka_shader.c": 365,
-    "engine/gfx/vk_android/vka_shadow.c": 990,
+    "engine/gfx/vk_android/vka_shadow.c": 84,
     "engine/gfx/vk_android/vka_shlib.h": 38,
     "engine/gfx/vk_android/vka_sparse.c": 337,
     "engine/gfx/vk_android/vka_sparse_plain.h": 13,
