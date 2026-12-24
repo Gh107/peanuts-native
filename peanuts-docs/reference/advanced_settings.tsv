@@ -567,6 +567,7 @@ DM_VK_PSO_CAREFUL	developer	Performance			text			both
 DM_VK_PSO_FIRST_ATLAS	developer	Performance			toggle		0 (off), 1 on	both						
 DM_VK_PSO_LINK_NOW	developer	Performance			text			both						
 DM_VK_PSO_MISS_BUDGET_MS	developer	Performance			text			both						
+DM_VK_PSO_ORDER	developer	Performance			text			both						
 DM_VK_PSO_PARTS_DELTA	developer	Performance			text			both						
 DM_VK_PSO_PARTS_KEEP_MB	developer	Performance			text			both						
 DM_VK_PSO_PARTS_RECLAIM	developer	Memory			text			both						

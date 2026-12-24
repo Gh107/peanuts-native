@@ -202,6 +202,7 @@ fn used(e: &Entry) -> u64 {
     let pending = state == State::Making;
     if pending {
         SKIPPED.fetch_add(1, Relaxed);
+        e.skip();
     }
     PENDING.set(if pending { BEING_MADE } else { 0 });
     pipeline
@@ -275,6 +276,7 @@ fn dispatch(host: &'static Host, d: Dispatch, frame: bool, ahead: Option<u64>) -
         if e.making() {
             if later {
                 SKIPPED.fetch_add(1, Relaxed);
+                e.skip();
                 PENDING.set(BEING_MADE);
                 return (0, false);
             }

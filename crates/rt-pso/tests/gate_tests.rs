@@ -209,6 +209,7 @@ const MS: u64 = 1_000_000;
 /// One thread takes the jobs (when they come, how long they take, both in ms) from the queue, or in arrival order. When
 /// each was made, and how often the oldest had its turn.
 fn made(jobs: &[(u64, u64)], ordered: bool) -> (Vec<u64>, usize) {
+    const BY_COST: Option<fn(&usize) -> u32> = None;
     let mut queue = Queue::default();
     let (mut done, mut turns) = (vec![0; jobs.len()], 0);
     let (mut now, mut next) = (0, 0);
@@ -224,7 +225,7 @@ fn made(jobs: &[(u64, u64)], ordered: bool) -> (Vec<u64>, usize) {
             });
             next += 1;
         }
-        let (job, oldest) = queue.take(now * MS).unwrap();
+        let (job, oldest) = queue.take(now * MS, BY_COST).unwrap();
         let took = jobs[job.what].1;
         now += took;
         done[job.what] = now;

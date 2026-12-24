@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 //! The threads that make pipelines while the game runs:
 //!
-//! - `vk-psoasync` (`DM_VK_PSO_ASYNC`, 0-4): what draws and dispatches wait for, in the order of
+//! - `vk-psoasync` (`DM_VK_PSO_ASYNC`, 0-4): what draws and dispatches wait for, the most skipped draws first, in the order of
 //!   [`rt_pso::pipeline_queue`], through the gate before anything made ahead. One whose parts came into the caches while
 //!   it was queued is linked without the gate.
 //! - `vk-cslane` (`DM_VK_CS_LANE`, 0-2): the dispatches', beside the gate, so that a compute and a graphics compile run at
@@ -313,7 +313,9 @@ fn make_missing(host: &'static Host) {
             if q.is_empty() {
                 None
             } else {
-                q.take(host.now())
+                let by_draws = host.live().is_none_or(|l| l.pso_order.load(Relaxed));
+                let skipped = |w: &Wanted| w.job.entry().skipped();
+                q.take(host.now(), by_draws.then_some(skipped))
             }
         });
         one(|| missing(host, job, oldest));

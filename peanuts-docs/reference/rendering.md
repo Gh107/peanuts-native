@@ -2182,6 +2182,13 @@ On the Retroid Pocket Flip 2, PurpleVK T30 (`git-62ac221a33`) reports a 33.11 ns
 - **Open:** with classic render passes on, a tester lost the GPU (device lost) on an Adreno 830 with Turnip in 1-2 of 5 starts; the cause is not known, hence off by default. The cost of a draw per object stays.
 - **Found on:** [Donkey Kong Bananza](../../games/040074A01BF12000/README.md) (GitHub PR #46).
 
+### A new scene comes in with its largest things last (Android)
+
+- **Symptom:** (Android, `DM_VK_PSO_ASYNC`) on a first visit figures and buildings are missing for seconds while small things are there. The pipeline line counts tens of thousands of `draws skipped waiting` (101,973 in a life simulation on Turnip, 23,633 in a role-playing game on a Mali-G925, whose longest wait was 8.3 s).
+- **Cause:** the threads made the missing pipeline of least predicted cost first, whatever was drawn with it: one of a single distant draw went before that of a character's fifty.
+- **Fix:** general (`rt-pso` `pipeline_queue.rs`, `DM_VK_PSO_ORDER`, live, on): the next one is that with the most skipped draws a second over the time it is expected to take, which skips the fewest draws in all (Smith's rule). The oldest still has its turn, and a shader known to compile for seconds comes after all others.
+- **Check:** `a_new_scene_skips_far_fewer_draws`: 120 pipelines that come into view at once, one thread: 60,679 draws skipped instead of 134,769. Not measured on a phone.
+
 ### Asynchronous pipelines drain one at a time with classic render passes (Android)
 
 - **Symptom:** (Android, Vulkan, `DM_VK_PSO_ASYNC`, Game settings › Classic render passes on) in a new area objects are missing or the scene looks washed out for minutes: the pipelines line says `asynchronous: 1230 queued, 970 made … deepest queue 431, draws skipped waiting` rising by about 280 draws a frame, the line also says `libraries 0 … 0 linked`, `[longframe]` lines show `vk-psoasync` busy about 400 ms of every 430 ms, and `long compile:` / `being made now: whole graphics pipeline by thread … 'vk-psoasync'` lines report 1-4 s a pipeline.

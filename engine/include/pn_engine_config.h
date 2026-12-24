@@ -1597,6 +1597,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) cs_async_retype;
     /**
+     * `DM_VK_PSO_ORDER`: the missing pipeline most draws are skipped for, for its time, is made first (default `true`), else the one that takes least.
+     */
+    PN_ATOMIC(bool) pso_order;
+    /**
      * `DM_VK_SKIP_NDVE`: skip NDVE compute shaders (default `true`).
      */
     PN_ATOMIC(bool) skip_ndve;

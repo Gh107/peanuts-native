@@ -173,6 +173,8 @@ pub struct Entry {
     pub ahead: bool,
     /// The prewarm record it was made from, until its first use.
     record: AtomicU64,
+    /// The draws skipped while it was missing.
+    skipped: AtomicU32,
 }
 
 static CHANGED: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
@@ -186,6 +188,7 @@ impl Entry {
             maker: AtomicU32::new(maker),
             ahead: ahead.is_some(),
             record: AtomicU64::new(ahead.unwrap_or(0)),
+            skipped: AtomicU32::new(0),
         }
     }
 
@@ -222,6 +225,15 @@ impl Entry {
     pub fn wait(&self) {
         let held = CHANGED.0.lock().unwrap_or_else(PoisonError::into_inner);
         drop(CHANGED.1.wait_while(held, |()| self.making()));
+    }
+
+    /// A draw was skipped for it.
+    pub fn skip(&self) {
+        self.skipped.fetch_add(1, Relaxed);
+    }
+
+    pub fn skipped(&self) -> u32 {
+        self.skipped.load(Relaxed)
     }
 
     pub fn taken_by(&self, thread: u32) {

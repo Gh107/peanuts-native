@@ -165,6 +165,7 @@ const ALL_BATTLE1_ENV_KEYS: &[&str] = &[
     "DM_VK_CS_ASYNC",
     "DM_VK_SKIP_NDVE",
     "DM_VK_CS_ASYNC_RETYPE",
+    "DM_VK_PSO_ORDER",
     // vka_draw.c
     "DM_VK_DRAW",
     "DM_VK_SAMP_LOG",
@@ -1259,6 +1260,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_PSO_FIRST_ATLAS", "1"),
         ("DM_VK_CS_ASYNC", "0"),
         ("DM_VK_CS_ASYNC_RETYPE", "0"),
+        ("DM_VK_PSO_ORDER", "0"),
         ("DM_VK_SKIP_NDVE", "0"),
         ("DM_VK_PUSH_DESC", "0"),
         ("DM_VK_DRAW", "0"),

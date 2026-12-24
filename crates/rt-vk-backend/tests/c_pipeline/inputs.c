@@ -251,6 +251,7 @@ static void linking(uint32_t at) {
     deadly = at % 4 == 1 || careful; refuses_pre = at % 5 == 2 ? 1 + (int)below(2) : 0;
     if (at >= 510) { timed = 1; deadly = at % 2 ? 2 : 0; }
 #ifdef NEW
+    live.pso_order = false;   // (as the old C did)
     cfg.pso.pso_careful = careful || !deadly;   // (where the driver ends no process the switch is on and changes nothing)
 #endif
     pn_compile_lock_install(below(2), (void **)&vk.vkCreateGraphicsPipelines, (void **)&vk.vkCreateComputePipelines, (void **)&vk.vkCreatePipelineCache, (void **)&vk.vkGetPipelineCacheData,
