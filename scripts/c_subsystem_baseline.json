@@ -203,7 +203,7 @@
     "engine/gfx/vk_android/vka_ndsr_sgsr.h": 1726,
     "engine/gfx/vk_android/vka_oqsys.h": 23,
     "engine/gfx/vk_android/vka_perf.c": 473,
-    "engine/gfx/vk_android/vka_present.c": 925,
+    "engine/gfx/vk_android/vka_present.c": 790,
     "engine/gfx/vk_android/vka_present_rot.h": 132,
     "engine/gfx/vk_android/vka_presentpin.h": 9,
     "engine/gfx/vk_android/vka_pso.c": 373,

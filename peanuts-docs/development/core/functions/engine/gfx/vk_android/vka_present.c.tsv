@@ -39,3 +39,6 @@ function	rot_pipeline			moved	crates/rt-vk-backend/src/present/passes.rs::pipeli
 function	rot_ready			moved	crates/rt-vk-backend/src/present/passes.rs::ready	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
 function	sgsr_copy			moved	crates/rt-vk-backend/src/present/passes.rs::draw	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
 function	sgsr_ready			moved	crates/rt-vk-backend/src/present/passes.rs::ready	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	refresh_poll			moved	crates/rt-vk-backend/src/present/swapchain.rs::pn_vkb_swapchain_refresh	tests/test_vk_backend_c_state.py::CState.test_swapchain	
+function	suboptimal			moved	crates/rt-vk-backend/src/present/swapchain.rs::pn_vkb_swapchain_suboptimal	tests/test_vk_backend_c_state.py::CState.test_swapchain	
+function	swap_idle			moved	crates/rt-vk-backend/src/present/swapchain.rs::idle	tests/test_vk_backend_c_state.py::CState.test_swapchain	

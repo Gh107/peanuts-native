@@ -2,16 +2,22 @@
 // Copyright (C) 2026 davdxpx
 //! What the present thread draws into a swapchain image: the game's picture turned for a pre-rotated image or scaled up
 //! ([`passes`]), and the launcher's overlay over it ([`overlay`]). Every step is a triangle over its viewport with one
-//! texture. `vka_present.c` picks the step, acquires the image before and submits after.
+//! texture. [`swapchain`] makes the images: the surface on the launcher's window and what is known of its panel.
+//! `vka_present.c` picks the step, acquires the image before and submits after.
 
 mod overlay;
 mod passes;
 /// cbindgen:ignore
 mod shaders;
+mod swapchain;
 /// cbindgen:ignore
 mod vk;
 
 pub use overlay::{pn_vkb_present_overlay_set, pn_vkb_present_overlay_state};
+pub use swapchain::{
+    PN_VKB_SWAPCHAIN_IMAGES, PnVkbSwapchain, pn_vkb_swapchain_destroy, pn_vkb_swapchain_make,
+    pn_vkb_swapchain_refresh, pn_vkb_swapchain_suboptimal, pn_vkb_swapchain_surface,
+};
 
 use crate::framegen::vk::{Handle, ImageBarrier};
 use crate::texture::{PnVkbFn, PnVkbTexHost, replay};
@@ -20,6 +26,7 @@ use passes::{Crt, Fsr, Scaler, Sgsr, Turned};
 use rt_config::PnLiveControls;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::sync::atomic::{AtomicI32, Ordering};
+use swapchain::Wsi;
 use vk::Vk;
 
 /// Frames in flight: descriptor sets, FSR's images and the overlay's uploads are there once for each (`NFRAME`).
@@ -44,6 +51,20 @@ pub struct PnVkbPresentHost {
     pub turn_vertex_size: usize,
     pub turn_fragment: *const u32,
     pub turn_fragment_size: usize,
+    /// `vkGetInstanceProcAddr` and the `VkInstance`, for the window system's functions.
+    pub get_instance_proc: Option<unsafe extern "C" fn(*mut c_void, *const c_char) -> PnVkbFn>,
+    pub instance: *mut c_void,
+    /// The queue for presents alone and its family, null = there is none.
+    pub present_queue: *mut c_void,
+    pub present_family: u32,
+    /// `VK_GOOGLE_display_timing` is on; `DM_VK_MAILBOX` asks for the mailbox mode.
+    pub display_timing: bool,
+    pub mailbox: bool,
+    /// `DM_VK_SWAP_RB` at the start: only whether the turned copy, which swaps them, is made ahead. What a picture does is in
+    /// [`PnVkbPresentPicture::swap_rb`].
+    pub swap_rb: bool,
+    /// The size of an `ANativeWindow`.
+    pub window_size: unsafe extern "C" fn(window: *mut c_void, width: *mut i32, height: *mut i32),
 }
 
 /// The swapchain image a frame is drawn into, with the command buffer and the slot of the frame.
@@ -102,6 +123,7 @@ pub enum PnVkbPresentScaler {
 pub struct PnVkbPresent {
     host: PnVkbPresentHost,
     gpu: Option<Gpu>,
+    wsi: Option<Wsi>,
     /// A function is missing, said once.
     refused: bool,
     turned: Turned,
@@ -235,6 +257,7 @@ pub unsafe extern "C" fn pn_vkb_present_new(host: *const PnVkbPresentHost) -> *m
     Box::into_raw(Box::new(PnVkbPresent {
         host: *host,
         gpu: None,
+        wsi: None,
         refused: false,
         turned: Turned::default(),
         crt: Scaler::new(Crt),

@@ -22,20 +22,20 @@ class PresentDeadline(unittest.TestCase):
 #include <stddef.h>
 #include <stdatomic.h>
 #include "engine/include/pn_scheduler.h"
-typedef int VkResult;
+typedef int VkResult; typedef uint64_t VkSemaphore, VkSwapchainKHR;
 enum { VK_ERROR_DEVICE_LOST = -4, VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE = 1,
        VK_STRUCTURE_TYPE_PRESENT_INFO_KHR = 2 };
 typedef struct { uint32_t presentID; uint64_t desiredPresentTime; } VkPresentTimeGOOGLE;
 typedef struct { int sType; const void *pNext; unsigned swapchainCount; const VkPresentTimeGOOGLE *pTimes; } VkPresentTimesInfoGOOGLE;
 typedef struct { int sType; const VkPresentTimesInfoGOOGLE *pNext; unsigned waitSemaphoreCount;
-    const int *pWaitSemaphores; unsigned swapchainCount; const int *pSwapchains; const uint32_t *pImageIndices; } VkPresentInfoKHR;
+    const VkSemaphore *pWaitSemaphores; unsigned swapchainCount; const VkSwapchainKHR *pSwapchains; const uint32_t *pImageIndices; } VkPresentInfoKHR;
 static struct { int q, qmu, display_timing, pq; } V = {1, 1, 1, 2};
 static struct { int fence; } g_fr[1];
-static int g_sdone[1], g_swap, g_swap_mailbox, g_fg_on, g_fg_n, fg_grid_on, present_deadline_on = 1, present_queue_on = 1, g_pq_sc, on_queue;
+static struct { uint64_t handle, drawn[1]; int mailbox, own_queue; struct { uint64_t refresh; } rate; } g_sc = {.rate = {8437500}};
+static int g_fg_on, g_fg_n, fg_grid_on, present_deadline_on = 1, present_queue_on = 1, on_queue;
 #define PRES_LIVE_BOOL(field, def) (field##_on)
 static int present_grid_on(void) { return 1; }
 static int present_trace_on(void) { return 0; }
-static uint64_t g_refresh_ns = 8437500;
 static PnPresentClock g_clock;
 static _Atomic uint32_t g_grid_timed, g_grid_late, g_grid_presents;
 static _Atomic uint64_t g_presentation_deadline; // PEANUTS: current display metadata
@@ -89,7 +89,7 @@ int main(void) {
         queue_delay = phase == 1 ? 30000000 : phase == 2 ? 10000000 : 0;
         exercise();
         assert(submitted == 1 && presented == 1 && unlocked == 1);
-        assert(asked.now == 1032000000 && asked.refresh == g_refresh_ns && asked.period == 8333333 && asked.limit == 30 && asked.deadline == 11333333);
+        assert(asked.now == 1032000000 && asked.refresh == g_sc.rate.refresh && asked.period == 8333333 && asked.limit == 30 && asked.deadline == 11333333);
         assert(asked.game && asked.grid_on && !asked.framegen && !asked.generated && !asked.fg_grid_on);
         assert(deadline == 5 && g_grid_timed == 1 && g_grid_presents == 1 && g_grid_late == 1);
     }
@@ -105,11 +105,11 @@ int main(void) {
     }
     // The queue for presents alone: with the driver's and the surface's word for it, switched on, and only with frame generation. The times stay the same
     for (int c = 0; c < 16; c++) {
-        g_pq_sc = c & 1; present_queue_on = c >> 1 & 1; g_fg_on = c >> 2 & 1; reset(); submit_error = c & 8 ? -1 : 0; on_queue = 0; exercise();
+        g_sc.own_queue = c & 1; present_queue_on = c >> 1 & 1; g_fg_on = c >> 2 & 1; reset(); submit_error = c & 8 ? -1 : 0; on_queue = 0; exercise();
         assert(unlocked == 1 && presented == !submit_error && (submit_error || on_queue == ((c & 7) == 7 ? V.pq : V.q)));
         assert(submit_error || deadline == 5);
     }
-    g_pq_sc = 0;
+    g_sc.own_queue = 0;
     reset(); submit_error = -1; exercise();
     assert(submitted == 1 && !presented && unlocked == 1 && !g_grid_presents && !asked.now);
     reset(); hung = 1; exercise();
@@ -138,13 +138,14 @@ int main(void) {
         code = r'''
 #include <assert.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <vulkan/vulkan_core.h>
 static struct { VkFence fence; VkSemaphore acq; void *held; int submitted; } g_fr[1];
 static struct { VkDevice dev; } V;
 static int signalled = 1, waits, swaps = 1, lost, sems = 1, made = 1;
 static int vka_hung(void) { return lost; }
-static void swap_destroy(int surface_too) { (void)surface_too; swaps = 0; }
+static void swap_destroy(bool surface_too) { (void)surface_too; swaps = 0; }
 static VkResult wait_fences(VkDevice d, uint32_t n, const VkFence *f, VkBool32 all, uint64_t t) {
     (void)d; (void)n; (void)f; (void)all; (void)t; assert(++waits < 100); return signalled ? VK_SUCCESS : VK_TIMEOUT;
 }

@@ -35,6 +35,7 @@ pub mod queue_waits;
 /// cbindgen:ignore
 pub mod tail;
 pub mod watchdog;
+pub mod window_rate;
 pub mod yield_sites;
 pub mod yield_wait;
 
@@ -107,6 +108,7 @@ pub use watchdog::{
     PnWatchdog, PnWatchdogAction, PnWatchdogInput, pn_sched_watchdog_look,
     pn_sched_watchdog_slice_ms, watchdog_slice_ms,
 };
+pub use window_rate::{PnWindowRate, pn_sched_window_rate};
 pub use yield_sites::{PN_YIELD_SITES, PnYieldSites};
 pub use yield_wait::{
     PnSpinRules, PnYieldStep, PnYieldWait, pn_sched_poll_begin, pn_sched_poll_timed_out,

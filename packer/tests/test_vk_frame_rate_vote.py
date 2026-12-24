@@ -21,11 +21,12 @@ class FrameRateVote(unittest.TestCase):
 #include <stdint.h>
 static int g_fg_on, cap, queries, polls, votes;
 static double voted;
-static uint64_t g_refresh_ns;   // 0: no refresh period known, so pn_sched_panel_cap_vote leaves the period as it is
+static struct { struct { uint64_t refresh; } rate; } g_sc;   // 0: no refresh period known, so pn_sched_panel_cap_vote leaves the period as it is
 static double pn_sched_panel_cap_vote(double period, int lim, uint64_t refresh_ns) { (void)lim; return refresh_ns ? 1.0 / 120 : period; }
 int nxhost_fps_limit_get(void);
 static void frame_rate(double period) { voted = period; votes++; }
-static void refresh_poll(void) { polls++; }
+static struct { uint64_t last_desired; } g_clock; static void *g_vkp;
+static int pn_vkb_swapchain_refresh(void *present, void *swapchain, int frame_generation) { (void)present; (void)swapchain; (void)frame_generation; polls++; return 0; }
 static void vote(double period) {
     struct { double period; } value = {period};
     const typeof(value) *it = &value;

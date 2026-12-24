@@ -105,21 +105,15 @@ void vka_guest_end_wsi(void) {
 }
 
 // ---------- Swapchain ----------
-enum { NFRAME = 3, MAXIMG = 8, PQ = 8, PRING = 512 };
-static ANativeWindow *g_win; static VkSurfaceKHR g_surf; static VkSwapchainKHR g_swap; static VkFormat g_swap_fmt; static int g_swap_mailbox; static VkExtent2D g_ext;
-static VkImage g_simg[MAXIMG]; static VkSemaphore g_sdone[MAXIMG]; static uint32_t g_nimg;
+enum { NFRAME = 3, PQ = 8, PRING = 512 };
+static ANativeWindow *g_win; static PnVkbSwapchain g_sc;   // the window, the surface and swapchain on it, and its rate: present thread (rt-vk-backend, swapchain.rs)
 static struct { VkCommandBuffer cb; VkFence fence; VkSemaphore acq; vka_img *held; int submitted; VkFence acqf; bool acqf_taken; } g_fr[NFRAME];   // acqf: acq_fence
 static VkCommandPool g_ppool; static unsigned g_fi;
-static uint64_t g_refresh_ns, g_drawable_ns;
+static uint64_t g_drawable_ns;
 static PnPresentClock g_clock;   // the panel's grid and the chains of desired times on it (present thread)
 static uint64_t g_fg_acq_ns, g_fg_gpu_ns;   // present-thread only: swapchain acquire and game GPU-fence waits over one game frame
-static int g_recreate;
 static int g_acq_to;   // acquires that timed out in a row (pn_scheduler.h)
 static struct { uint64_t n; double t; } g_pres[PRING];
-static VkSurfaceTransformFlagBitsKHR g_pre = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;   // the swapchain's preTransform
-static VkImageView g_sview[MAXIMG];   // the swapchain images as colour attachments (pre-rotation, FSR, the overlay)
-static int g_sview_fsr;   // this swapchain made its views for FSR: a missing view then failed, and a new swapchain would not have it either
-static int g_fps_set; static unsigned g_refresh_n;
 static _Atomic int g_place_x = 5000, g_place_y = 5000;   // nxhost_picture_place, in 1/10000 of the free space
 void nxhost_picture_place(float x, float y) {
     x = x < 0 ? 0 : x > 1 ? 1 : x; y = y < 0 ? 0 : y > 1 ? 1 : y;
@@ -134,8 +128,9 @@ static uint64_t sampled_view(void *im, int32_t fmt, bool swap_rb) {
     static const VkComponentMapping swz_rb = {.r = VK_COMPONENT_SWIZZLE_B, .g = VK_COMPONENT_SWIZZLE_G, .b = VK_COMPONENT_SWIZZLE_R, .a = VK_COMPONENT_SWIZZLE_A};
     return (uint64_t)vka_view(im, (VkFormat)fmt, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1, swap_rb ? &swz_rb : NULL);
 }
+static void window_size(void *w, int32_t *width, int32_t *height) { *width = ANativeWindow_getWidth(w); *height = ANativeWindow_getHeight(w); }
 static void drawing_init(void) {
-    const PnVkbPresentHost host = {
+    PnVkbPresentHost host = {
         .get_proc = (PnVkbFn (*)(void *, const char *))vk.vkGetDeviceProcAddr,
         .create_graphics_pipelines = (PnVkbFn)vk.vkCreateGraphicsPipelines,
         .begin_rendering = (PnVkbFn)vk.vkCmdBeginRendering,
@@ -146,7 +141,17 @@ static void drawing_init(void) {
         .turn_vertex_size = sizeof vka_rot_vert,
         .turn_fragment = vka_rot_frag,
         .turn_fragment_size = sizeof vka_rot_frag,
+        .get_instance_proc = (PnVkbFn (*)(void *, const char *))vk.vkGetInstanceProcAddr,
+        .instance = V.inst,
+        .present_queue = V.pq,
+        .present_family = V.pqf,
+        .display_timing = V.display_timing,
+        .swap_rb = vka_swap_rb(),
+        .window_size = window_size,
     };
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    host.mailbox = vka_rt_cfg() && vka_rt_cfg()->present.mailbox;
+#endif
     g_vkp = pn_vkb_present_new(&host);
 }
 static int rot_rotates(VkSurfaceTransformFlagBitsKHR t) { return t == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR || t == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR || t == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR; }
@@ -215,122 +220,25 @@ static int ovl_wanted(void) { return PRES_LIVE_BOOL(overlay_visible, 1); }
 int nxhost_overlay_set(int slot, const void *px, int w, int h, int stride) { return pn_vkb_present_overlay_set(slot, px, w, h, stride) && ovl_wanted(); }
 int nxhost_overlay_state(void) { return ovl_wanted() ? pn_vkb_present_overlay_state() : -1; }
 
-static VkBool32 g_pq_ok;   // the surface takes presents from V.pq too
-static int g_pq_sc;   // this swapchain was made for them: one for frame generation. Images both families use may cost a driver its compression
-static int pq_wanted(void) { return g_pq_ok && nxhost_framegen_enabled() && PRES_LIVE_BOOL(present_queue, 1); }
-static void swap_idle(void) { if (vka_queue_idle() && V.pq) vk.vkQueueWaitIdle(V.pq); }   // nothing uses the swapchain's images or semaphores any more
-static void swap_destroy(int surface_too) {
-    if (!V.dev) return;
-    swap_idle();
-    if (surface_too) for (unsigned k = 0; k < NFRAME; k++) pn_vkb_present_fsr_free(g_vkp, k);   // the window is gone (the queue is idle); a new one makes them at its own size
+static bool pq_wanted(void) { return g_sc.own_queue_ok && nxhost_framegen_enabled() && PRES_LIVE_BOOL(present_queue, 1); }
+static void swap_destroy(bool surface_too) {
+    pn_vkb_swapchain_destroy(g_vkp, &g_sc, surface_too);   // (waits until the queue is idle)
     for (int i = 0; i < NFRAME; i++) if (g_fr[i].held) { vka_tex_drop(g_fr[i].held); g_fr[i].held = NULL; }
-    for (uint32_t i = 0; i < g_nimg; i++) {
-        vk.vkDestroySemaphore(V.dev, g_sdone[i], NULL); g_sdone[i] = VK_NULL_HANDLE;
-        if (g_sview[i]) { vk.vkDestroyImageView(V.dev, g_sview[i], NULL); g_sview[i] = VK_NULL_HANDLE; }
-    }
-    g_nimg = 0;
-    if (g_swap) vk.vkDestroySwapchainKHR(V.dev, g_swap, NULL);
-    g_swap = VK_NULL_HANDLE;
-    g_swap_mailbox = 0;
-    if (surface_too && g_surf) { vk.vkDestroySurfaceKHR(V.inst, g_surf, NULL); g_surf = VK_NULL_HANDLE; }
 }
-static int swap_create(void) {
-    VkSurfaceCapabilitiesKHR caps; VkResult r = vk.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(V.pd, g_surf, &caps);
-    if (r) { VRED("surface capabilities %d", r); return 0; }
-    if (!g_vkp) drawing_init();
-    uint32_t nf = 0; vk.vkGetPhysicalDeviceSurfaceFormatsKHR(V.pd, g_surf, &nf, NULL);
-    VkSurfaceFormatKHR fs[64]; if (nf > 64) nf = 64; vk.vkGetPhysicalDeviceSurfaceFormatsKHR(V.pd, g_surf, &nf, fs);
-    VkSurfaceFormatKHR pick = nf ? fs[0] : (VkSurfaceFormatKHR){VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
-    for (int pass = 0; pass < 2; pass++) for (uint32_t i = 0; i < nf; i++)
-        if (fs[i].format == (pass ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM) && fs[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) { pick = fs[i]; pass = 2; break; }
-    int rot = caps.currentTransform & (VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR);
-    VkExtent2D ext = caps.currentExtent;
-    if (ext.width == UINT32_MAX) ext = (VkExtent2D){(uint32_t)ANativeWindow_getWidth(g_win), (uint32_t)ANativeWindow_getHeight(g_win)};
-    VkSurfaceTransformFlagBitsKHR pre = caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : caps.currentTransform;
-    VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    // Pre-rotation: the surface's own rotation, when the swapchain can take it and the rotated copy is ready
-    if (rot_rotates(caps.currentTransform) && (caps.supportedTransforms & caps.currentTransform) && (caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
-        && rot_wanted() && pn_vkb_present_turned_ready(g_vkp, pick.format)) pre = caps.currentTransform;
-    // The extent: the window's own size (the picture as the user sees it), turned for a quarter-turn preTransform. currentExtent is in the panel's orientation on phones but
-    // already in the window's on the emulator (gfxstream), so the window's size decides, and currentExtent is only the fallback
-    int ww = ANativeWindow_getWidth(g_win), wh = ANativeWindow_getHeight(g_win);
-    if (ww > 0 && wh > 0) ext = rot_quarter(pre) ? (VkExtent2D){(uint32_t)wh, (uint32_t)ww} : (VkExtent2D){(uint32_t)ww, (uint32_t)wh};
-    else if (rot && !rot_quarter(pre)) ext = (VkExtent2D){ext.height, ext.width};
-    if (!ext.width || !ext.height) return 0;
-    uint32_t n = caps.minImageCount < 3 ? 3 : caps.minImageCount; if (caps.maxImageCount && n > caps.maxImageCount) n = caps.maxImageCount; if (n > MAXIMG) n = MAXIMG;
-    VkCompositeAlphaFlagBitsKHR ca = caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR :
-                                     caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR ? VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR : (VkCompositeAlphaFlagBitsKHR)(caps.supportedCompositeAlpha & -caps.supportedCompositeAlpha);
-    int want_mb = 0, has_mb = 0;
-    VkResult mr = VK_SUCCESS;
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    const struct PnEngineConfig *cfg = vka_rt_cfg();
-    want_mb = cfg && cfg->present.mailbox;
-#endif
-    if (want_mb && vk.vkGetPhysicalDeviceSurfacePresentModesKHR) {
-        uint32_t nm = 0;
-        mr = vk.vkGetPhysicalDeviceSurfacePresentModesKHR(V.pd, g_surf, &nm, NULL);
-        if (mr == VK_SUCCESS && nm > 0) {
-            VkPresentModeKHR ms[16] = {0};
-            if (nm > 16) nm = 16;
-            mr = vk.vkGetPhysicalDeviceSurfacePresentModesKHR(V.pd, g_surf, &nm, ms);
-            if (mr == VK_SUCCESS || mr == VK_INCOMPLETE) {
-                for (uint32_t i = 0; i < nm; i++)
-                    if (ms[i] == VK_PRESENT_MODE_MAILBOX_KHR) { has_mb = 1; break; }
-            }
-        }
-    }
-    VkPresentModeKHR mode = (VkPresentModeKHR)pn_sched_pick_present_mode(want_mb, has_mb);
-    if (want_mb && mode != VK_PRESENT_MODE_MAILBOX_KHR)
-        VLOG("present: DM_VK_MAILBOX %s (mr=%d); using FIFO",
-             mr == VK_SUCCESS || mr == VK_INCOMPLETE ? "unsupported" : "query failed", mr);
-    VkSwapchainKHR old = g_swap;
-    g_pq_sc = pq_wanted();
-    VkSwapchainCreateInfoKHR ci = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = g_surf, .minImageCount = n, .imageFormat = pick.format, .imageColorSpace = pick.colorSpace,
-        .imageExtent = ext, .imageArrayLayers = 1, .imageUsage = usage, .imageSharingMode = g_pq_sc && V.pqf != V.qf ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE,
-        .queueFamilyIndexCount = g_pq_sc && V.pqf != V.qf ? 2 : 0, .pQueueFamilyIndices = (const uint32_t[]){V.qf, V.pqf},
-        .preTransform = pre, .compositeAlpha = ca, .presentMode = mode, .clipped = VK_TRUE, .oldSwapchain = old};
-    if (old) { swap_idle(); }
-    VkSwapchainKHR sw; r = vk.vkCreateSwapchainKHR(V.dev, &ci, NULL, &sw);
-    if (old) {
-        for (uint32_t i = 0; i < g_nimg; i++) { vk.vkDestroySemaphore(V.dev, g_sdone[i], NULL); if (g_sview[i]) vk.vkDestroyImageView(V.dev, g_sview[i], NULL); g_sview[i] = VK_NULL_HANDLE; }
-        g_nimg = 0; vk.vkDestroySwapchainKHR(V.dev, old, NULL); g_swap = VK_NULL_HANDLE;
-    }
-    if (r) { VRED("vkCreateSwapchainKHR %ux%u format %d: %d", ext.width, ext.height, pick.format, r); return 0; }
-    g_swap = sw; g_swap_fmt = pick.format; g_ext = ext; g_pre = pre; g_sview_fsr = fsr_wanted();
-    g_swap_mailbox = mode == VK_PRESENT_MODE_MAILBOX_KHR;
-    g_nimg = MAXIMG; vk.vkGetSwapchainImagesKHR(V.dev, sw, &g_nimg, g_simg);
-    VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-    if (rot_rotates(pre) || vka_swap_rb()) pn_vkb_present_turned_ready(g_vkp, pick.format);
-    for (uint32_t i = 0; i < g_nimg; i++) {
-        vk.vkCreateSemaphore(V.dev, &sci, NULL, &g_sdone[i]);
-        {   // the rotated copy, the FSR passes and the overlay draw into the swapchain image
-            VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = g_simg[i], .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = pick.format, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-            if ((r = vk.vkCreateImageView(V.dev, &vi, NULL, &g_sview[i]))) { VRED("swapchain image view %u: %d", i, r); g_sview[i] = VK_NULL_HANDLE; }
-        }
-    }
-    g_refresh_ns = 0;
-    if (V.display_timing && vk.vkGetRefreshCycleDurationGOOGLE) { VkRefreshCycleDurationGOOGLE rc; if (!vk.vkGetRefreshCycleDurationGOOGLE(V.dev, sw, &rc)) g_refresh_ns = rc.refreshDuration; }
-    g_clock.last_desired = 0; g_recreate = 0;
-    g_refresh_n = 0;
-    VLOG("swapchain %ux%u, %u images, format %d, %s, transform %#x (surface %#x%s), refresh %.2f Hz%s%s", ext.width, ext.height, g_nimg, pick.format, g_swap_mailbox ? "MAILBOX" : "FIFO", pre, caps.currentTransform,
-         rot_rotates(pre) ? ": pre-rotated" : rot_rotates(caps.currentTransform) ? ": the compositor rotates" : "", g_refresh_ns ? 1e9 / g_refresh_ns : 0.0,
-         V.display_timing && !g_swap_mailbox ? ", display timing" : "", g_pq_sc ? ", a queue for presents alone (DM_VK_PRESENT_QUEUE)" : "");
-    return 1;
+static bool swap_create(void) {
+    if (!pn_vkb_swapchain_make(g_vkp, &g_sc, g_win, pq_wanted(), fsr_wanted())) return false;
+    g_clock.last_desired = 0;
+    return true;
 }
 static void window_take(void) {   // g_pmu held
     ANativeWindow *w = g_win_new; uint64_t gen = g_win_gen; g_win_new = NULL;
     pthread_mutex_unlock(&g_pmu);
-    swap_destroy(1);
+    swap_destroy(true);
     if (g_win) ANativeWindow_release(g_win);
-    g_win = w; g_fps_set = 0;
+    g_win = w; g_sc.rate.fps = 0;
     if (w && V.has_android_surface) {
-        VkAndroidSurfaceCreateInfoKHR si = {VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR, .window = w};
-        VkResult r = vk.vkCreateAndroidSurfaceKHR(V.inst, &si, NULL, &g_surf); VkBool32 ok = VK_FALSE;
-        if (!r) vk.vkGetPhysicalDeviceSurfaceSupportKHR(V.pd, V.qf, g_surf, &ok);
-        g_pq_ok = VK_FALSE;
-        if (ok && V.pq) vk.vkGetPhysicalDeviceSurfaceSupportKHR(V.pd, V.pqf, g_surf, &g_pq_ok);
-        if (r || !ok) { VRED("surface on window %p: %d, present support %d", (void *)w, r, ok); if (!r) vk.vkDestroySurfaceKHR(V.inst, g_surf, NULL); g_surf = VK_NULL_HANDLE; }
-        else swap_create();
+        if (!g_vkp) drawing_init();
+        if (pn_vkb_swapchain_surface(g_vkp, &g_sc, w)) swap_create();
     }
     pthread_mutex_lock(&g_pmu);
     g_win_ack = gen; pthread_cond_broadcast(&g_pcv);
@@ -347,9 +255,9 @@ static _Atomic uint64_t g_panel_ns, g_panel_seed;
 static _Atomic uint32_t g_grid_timed, g_grid_late, g_grid_presents;
 static void pres_note(uint64_t n, double t) { if (!n) return; g_pres[n % PRING].n = n; g_pres[n % PRING].t = t; }
 static void timing_poll(void) {
-    if (!V.display_timing || g_swap_mailbox || !g_swap || !vk.vkGetPastPresentationTimingGOOGLE) return;
+    if (!V.display_timing || g_sc.mailbox || !g_sc.handle || !vk.vkGetPastPresentationTimingGOOGLE) return;
     VkPastPresentationTimingGOOGLE pt[16]; uint32_t n = 16;
-    if (vk.vkGetPastPresentationTimingGOOGLE(V.dev, g_swap, &n, pt) < 0) return;
+    if (vk.vkGetPastPresentationTimingGOOGLE(V.dev, (VkSwapchainKHR)g_sc.handle, &n, pt) < 0) return;
     for (uint32_t i = 0; i < n; i++) pres_note(pt[i].presentID, pt[i].actualPresentTime / 1e9);
     if (PN_SCHED(pn_sched_latency_on(), 0)) for (uint32_t i = 0; i < n; i++) PN_SCHED(pn_sched_latency_shown(pt[i].presentID, pt[i].actualPresentTime, g_clock.panel.period), (void)0);
     // PEANUTS: raw driver feedback, correlated by present ID with the request below and SurfaceFlinger frame history. Disabled outside diagnosis.
@@ -359,78 +267,34 @@ static void timing_poll(void) {
              (unsigned long long)pt[i].earliestPresentTime, (unsigned long long)pt[i].presentMargin, (unsigned long long)now_ns());
     // every actual present time (generated frames too) also feeds the estimate of the panel's refresh period and phase (pn_scheduler.h). When the estimate is
     // dropped (readings off the grid: the panel changed its mode on its own) the driver's refresh period is read again, as after a window frame rate change
-    pn_sched_panel_seed(&g_clock.panel, g_refresh_ns);
+    pn_sched_panel_seed(&g_clock.panel, g_sc.rate.refresh);
     struct timespec pause = {0, 0};   // ends a display at half its rate (pn_sched_meter_shown)
     for (uint32_t i = 0; i < n; i++) pause.tv_nsec += (long)pn_sched_meter_shown(&g_clock.lead, pt[i].desiredPresentTime, pt[i].actualPresentTime, pt[i].earliestPresentTime, pt[i].presentMargin);
     if (pause.tv_nsec) VLOG("present: the display takes only every second image: the present thread pauses for %ld ms (pause %u in a row, DM_VK_FG_GRID)", pause.tv_nsec / 1000000, g_clock.lead.pauses);
     if (pause.tv_nsec) nanosleep(&pause, NULL);
-    for (uint32_t i = 0; i < n; i++) if (pn_sched_panel_sample(&g_clock.panel, pt[i].actualPresentTime) && !g_refresh_n) g_refresh_n = 1;
+    for (uint32_t i = 0; i < n; i++) if (pn_sched_panel_sample(&g_clock.panel, pt[i].actualPresentTime) && !g_sc.rate.reads) g_sc.rate.reads = 1;
     atomic_store_explicit(&g_panel_ns, g_clock.panel.period, memory_order_relaxed); atomic_store_explicit(&g_panel_seed, g_clock.panel.seed, memory_order_relaxed);
 }
 
-// VK_SUBOPTIMAL_KHR: recreate when the window has a new size, or the surface a new rotation that pre-rotation can follow (the phone turned over: ROTATE_90 ↔ ROTATE_270).
-// Without pre-rotation, a rotation alone stays: Android reports every frame suboptimal then, and the compositor rotates
-static void suboptimal(void) {
-    if (!g_win || g_recreate) return;
-    uint32_t ww = (uint32_t)ANativeWindow_getWidth(g_win), wh = (uint32_t)ANativeWindow_getHeight(g_win);
-    uint32_t ew = rot_quarter(g_pre) ? g_ext.height : g_ext.width, eh = rot_quarter(g_pre) ? g_ext.width : g_ext.height;
-    if ((ww != ew || wh != eh) && (ww != eh || wh != ew)) { g_recreate = 1; return; }
-    if (pn_vkb_present_turned_failed(g_vkp) || !rot_wanted()) return;
-    VkSurfaceCapabilitiesKHR caps;
-    if (!vk.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(V.pd, g_surf, &caps) && caps.currentTransform != g_pre && (rot_rotates(caps.currentTransform) || rot_rotates(g_pre))) {
-        VLOG("surface rotation %#x → %#x: new swapchain", g_pre, caps.currentTransform);
-        g_recreate = 1;
-    }
-}
-// The game's frame rate as the window's (ANativeWindow_setFrameRate): a 60 fps game on a 120 Hz panel lets the system pick 60 Hz, or keep 120 Hz and show each frame twice;
-// display timing holds each image for its period either way. The refresh period is read again after a change (the panel's rate may follow).
-// The window's rate is the highest the game used in the last DM_VK_FRAME_RATE_HOLD ms (default 5000, live; 0 = follow every change): up at once, down only when the lower
-// rate has held that long. Donkey Kong Bananza's controller switches its interval 1 <-> 2 every few seconds on the phone (60 <-> 30 fps); following each switch sent the
-// Honor panel (LTPO) to 30 Hz and back: 24-46 changes to 30 Hz in a 3-minute run (stutter-agent base1 / base2), and the first frames at 60 after each were shown at 30 Hz
-// until the panel came back up, a hitch at every switch. With the panel held at 60 Hz a 30 fps stretch is shown by display timing, each image for two refreshes
+// The game's frame rate as the window's (ANativeWindow_setFrameRate; rt-scheduler, window_rate.rs)
 static void frame_rate(double period) {
-    int fps = period > 0 ? (int)(1 / period + 0.5) : 0;
-    if (fps < 10 || fps > 240 || !g_win) return;
+    if (!g_win || !PRES_LIVE_BOOL(present_frame_rate, 1)) return;
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     struct PnLiveControls *live = vka_rt_live();
-    int fr_on = live ? (atomic_load_explicit(&live->present_frame_rate, memory_order_acquire) ? 1 : 0) : 1;
-    uint64_t hold_ms = live ? (uint64_t)atomic_load_explicit(&live->present_frame_rate_hold_ms, memory_order_acquire) : 5000ull;
+    uint32_t hold_ms = live ? atomic_load_explicit(&live->present_frame_rate_hold_ms, memory_order_acquire) : 5000;
 #else
-    int fr_on = 1;
-    uint64_t hold_ms = 5000ull;
+    uint32_t hold_ms = 5000;
 #endif
-    if (!fr_on) return;
-    {   static int top; static uint64_t top_t;   // the highest rate within the hold; when the game last ran at it
-        uint64_t now = now_ns(), hold = hold_ms * 1000000ull;
-        if (fps >= top || !hold || now - top_t > hold) { top = fps; top_t = now; }
-        fps = top;
-    }
-    if (fps == g_fps_set) return;
+    int fps = pn_sched_window_rate(&g_sc.rate, period, hold_ms, now_ns());
+    if (!fps) return;
     static int (*set_rate)(ANativeWindow *, float, int8_t); static int looked;   // libnativewindow (API 30), not linked: -landroid does not carry it
     if (!looked) { looked = 1; void *h = dlopen("libnativewindow.so", RTLD_NOW); if (h) set_rate = (int (*)(ANativeWindow *, float, int8_t))dlsym(h, "ANativeWindow_setFrameRate"); }
     int r = set_rate ? set_rate(g_win, (float)fps, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) : -1;
     VLOG("window frame rate %d fps%s", fps, r ? " (not taken)" : "");
-    g_fps_set = fps; g_refresh_n = 1;   // the panel may switch within a few frames
 }
-void vka_present_rates(int *fps, double *hz) { if (fps) *fps = g_fps_set; if (hz) *hz = g_refresh_ns ? 1e9 / (double)g_refresh_ns : 0; }   // the pace line (vka_perf.c)
+void vka_present_rates(int *fps, double *hz) { if (fps) *fps = g_sc.rate.fps; if (hz) *hz = g_sc.rate.refresh ? 1e9 / (double)g_sc.rate.refresh : 0; }   // the pace line (vka_perf.c)
 static int g_fg_n;    // generated images shown before the current game frame (present thread)
 static int g_fg_on;   // frame generation on (present thread): its generated frames follow the panel's refresh (vka_framegen.c), so the refresh is read on while it runs
-static void refresh_poll(void) {
-    if (!V.display_timing || !vk.vkGetRefreshCycleDurationGOOGLE) return;
-    // After a window frame rate change every 30 presents until 300; with frame generation on also every 240 after that (the panel may change on its own: LTPO, thermal)
-    static unsigned slow;
-    if (g_refresh_n ? ++g_refresh_n % 30 : !g_fg_on || ++slow % 240) return;
-    VkRefreshCycleDurationGOOGLE rc;
-    // A reading of the same panel mode as the last is the same refresh (the driver's estimate drifts by 0.01-0.02 Hz: 60.22 / 60.23 / 60.24 Hz): taken without a line, and the
-    // chain of desired present times goes on; before 2026-11-03 each drift logged a line and restarted the chain (one frame paced from "now" instead of its slot).
-    // the same mode is within 3 % (pn_scheduler.h pn_sched_panel_same_mode), not 1 %: an AYN Thor's driver alternates between 120.00 Hz and its panel's 117.9-118.4 Hz
-    if (!vk.vkGetRefreshCycleDurationGOOGLE(V.dev, g_swap, &rc) && rc.refreshDuration && rc.refreshDuration != g_refresh_ns) {
-        uint64_t a = rc.refreshDuration, b = g_refresh_ns;
-        if (pn_sched_panel_same_mode(b, a)) g_refresh_ns = a;   // pn_sched_panel_same_mode (was d * 100 < b)
-        else { VLOG("display refresh %.2f Hz", 1e9 / rc.refreshDuration); g_refresh_ns = rc.refreshDuration; g_clock.last_desired = 0; }
-    }
-    if (g_refresh_n > 300) g_refresh_n = 0;   // settled
-}
 static VkFormat present_fmt(const pq_item *it, const vka_img *im) {
     if (!im) return VK_FORMAT_UNDEFINED;
     VkFormat own = pn_tex_raw_unorm_twin(im->f.vk); vka_fmt wf;
@@ -456,10 +320,10 @@ static int local_play(void) {
     return &dm_coop_node_made && dm_coop_node_made();
 }
 static int present_one(const pq_item *it) {
-    if (!g_surf || vka_hung()) return 0;
-    { static int rw = -1; int w = rot_wanted(); if (rw >= 0 && w != rw) { VLOG("DM_VK_PRETRANSFORM=%d: new swapchain", w); g_recreate = 1; } rw = w; }
-    if (g_fg_on && !g_pq_sc && pq_wanted()) g_recreate = 1;   // frame generation switched on in game
-    if (!g_swap || g_recreate) { if (g_swap) { swap_destroy(0); } if (!swap_create()) return 0; }
+    if (!g_sc.surface || vka_hung()) return 0;
+    { static int rw = -1; int w = rot_wanted(); if (rw >= 0 && w != rw) { VLOG("DM_VK_PRETRANSFORM=%d: new swapchain", w); g_sc.renew = true; } rw = w; }
+    if (g_fg_on && !g_sc.own_queue && pq_wanted()) g_sc.renew = true;   // frame generation switched on in game
+    if (!g_sc.handle || g_sc.renew) { if (g_sc.handle) { swap_destroy(false); } if (!swap_create()) return 0; }
     vka_img *im = it->src ? vka_tex_ref(it->src) : vka_tex_acquire(it->t.serial);
     if (!im && !it->src && it->pin) im = vka_tex_ref(it->pin);   // it->pin (DM_VK_PRESENT_BY_STORAGE) only when the serial has no image here either
     g_pfmt = present_fmt(it, im); int ownfmt = im && g_pfmt != pn_tex_raw_unorm_twin(im->f.vk);   // a view in the window texture's format: sampled, never blitted (a blit reads the image's format)
@@ -484,16 +348,16 @@ static int present_one(const pq_item *it) {
     if (!fsr_wanted()) pn_vkb_present_fsr_free(g_vkp, k);   // FSR switched off live: frame k's fence is signalled, so its intermediate image is no longer read
     VkFence af = acq_fence(k);
     uint32_t idx; uint64_t t0 = now_ns();
-    VkResult r = vk.vkAcquireNextImageKHR(V.dev, g_swap, 1000000000ull, g_fr[k].acq, af, &idx);
+    VkResult r = vk.vkAcquireNextImageKHR(V.dev, (VkSwapchainKHR)g_sc.handle, 1000000000ull, g_fr[k].acq, af, &idx);
     if (af) g_fr[k].acqf_taken = pn_sched_acq_took(r);
     uint64_t acq_dt = now_ns() - t0;
     g_drawable_ns += acq_dt;
     g_fg_acq_ns += acq_dt;   // per-game-frame swapchain acquire wait
-    if (r == VK_ERROR_OUT_OF_DATE_KHR) { g_recreate = 1; vka_tex_drop(im); return 0; }
-    if (r == VK_SUBOPTIMAL_KHR) suboptimal();   // presented this once; the next present recreates when the size or the rotation changed
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) { g_sc.renew = true; vka_tex_drop(im); return 0; }
+    if (r == VK_SUBOPTIMAL_KHR) pn_vkb_swapchain_suboptimal(g_vkp, &g_sc, g_win);   // presented this once; the next present recreates when the size or the rotation changed
     if (pn_sched_acq_timeout(&g_acq_to, r == VK_TIMEOUT)) {   // the presentation engine gives no image back: a new swapchain at the next present (pn_scheduler.h)
         static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("vkAcquireNextImageKHR timed out %d times in a row: a new swapchain", PN_ACQ_TIMEOUTS);
-        g_recreate = 1;
+        g_sc.renew = true;
     }
     if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("vkAcquireNextImageKHR");
     if (r && r != VK_SUBOPTIMAL_KHR) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("vkAcquireNextImageKHR %d", r); vka_tex_drop(im); return 0; }
@@ -507,7 +371,7 @@ static int present_one(const pq_item *it) {
     int cx = 0, cy = 0, cw = im ? (int)im->w : 1, ch = im ? (int)im->h : 1;
     if (it->has_crop && it->crop[2] > 0 && it->crop[3] > 0) { cx = it->crop[0]; cy = it->crop[1]; cw = it->crop[2]; ch = it->crop[3];
         if (im && im->rsc && !vka_rs_rect(im, &cx, &cy, &cw, &ch)) { cx = cy = 0; cw = (int)im->w; ch = (int)im->h; } }   // the game's crop in a scaled window texture's pixels (all of it when nothing is left of the crop)
-    int ew = (int)(rot_quarter(g_pre) ? g_ext.height : g_ext.width), eh = (int)(rot_quarter(g_pre) ? g_ext.width : g_ext.height);   // the display, as the user sees it
+    int ew = (int)(rot_quarter(g_sc.turn) ? g_sc.height : g_sc.width), eh = (int)(rot_quarter(g_sc.turn) ? g_sc.width : g_sc.height);   // the display, as the user sees it
     // Fit (keep aspect) or stretch to the whole display (DM_VK_STRETCH), at DM_VK_PICTURE_SIZE % of that, placed by nxhost_picture_place; all live (the in-game panel
     // sends the switches through DM_CTL and gives the launcher's touch mapping the same rectangle, PictureFit.rect)
     // DM_VK_PICTURE_ASPECT=<w>:<h> (live; the launcher's Aspect ratio 4:3 sets 4:3): the picture's shape on screen when it is fitted, in place of the crop's own (a native 4:3
@@ -532,22 +396,22 @@ static int present_one(const pq_item *it) {
               && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
     if (!fsr && fsr_wanted() && im) { static int told; if (!told++) VLOG("FSR wanted but not used: blit %d, picture %dx%d -> %dx%d, usage %#x, linear filter %d", blit, cw, ch, dw, dh,
                                                                    (unsigned)im->usage, (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0); }
-    if (fsr && !g_sview[idx]) {
-        if (!g_sview_fsr) g_recreate = 1;
+    if (fsr && !g_sc.views[idx]) {
+        if (!g_sc.fsr) g_sc.renew = true;
         else VRED_ONCE("FSR: swapchain image %u has no attachment view: blitted", idx);
         fsr = 0;
     }
     // the CRT look in place of every other scaling step; a texture it cannot sample keeps the present's own path
     int crt = crt_mode() && im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
-              && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && g_sview[idx];
+              && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && g_sc.views[idx];
     if (crt_mode() && im && !crt) { static int told; if (!told++) VLOG("CRT wanted but not used: usage %#x, linear filter %d, attachment view %d", (unsigned)im->usage,
-                                                                        (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0, g_sview[idx] != VK_NULL_HANDLE); }
+                                                                        (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0, g_sc.views[idx] != 0); }
     // SGSR 1 for a picture scaled up, on the same conditions as FSR; a texture it cannot sample keeps the present's own path
     int sgsr = !crt && sgsr_wanted() && im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
-               && (dw > cw || dh > ch) && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && g_sview[idx];
+               && (dw > cw || dh > ch) && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && g_sc.views[idx];
     if (!crt && sgsr_wanted() && im && !sgsr && (dw > cw || dh > ch) && !pn_vkb_present_sgsr_failed(g_vkp)) { static int told; if (!told++) VLOG("SGSR 1 wanted but not used: picture %dx%d -> %dx%d, usage %#x, linear filter %d, attachment view %d", cw, ch, dw, dh,
-                                                                                (unsigned)im->usage, (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0, g_sview[idx] != VK_NULL_HANDLE); }
-    const PnVkbPresentTarget to = {cb, k, (uint64_t)g_simg[idx], (uint64_t)g_sview[idx], g_swap_fmt, g_ext.width, g_ext.height, g_pre};
+                                                                                (unsigned)im->usage, (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0, g_sc.views[idx] != 0); }
+    const PnVkbPresentTarget to = {cb, k, g_sc.images[idx], g_sc.views[idx], g_sc.format, g_sc.width, g_sc.height, g_sc.turn};
     PnVkbPresentPicture pic = {.part = {cx, cy, cw, ch}, .place = {dx, dy, dw, dh}, .bottom_up = vka_present_origin_ll(), .swap_rb = vka_swap_rb(),
         .linear = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && !present_nearest()};   // DM_VK_PRESENT_NEAREST: the launcher's Upscaler, nearest neighbor
     if (im) { pic.format = g_pfmt ? g_pfmt : pn_tex_raw_unorm_twin(im->f.vk); pic.serial = im->serial; pic.nvn_format = im->d.format; pic.width = im->w; pic.height = im->h; pic.image = im; }
@@ -557,28 +421,28 @@ static int present_one(const pq_item *it) {
         blit = -1;
     } else if (fsr && pn_vkb_present_scaled(g_vkp, PnVkbPresentScaler_Fsr, &to, &pic)) {
         blit = -1;
-    } else if (rot_rotates(g_pre) || vka_swap_rb() || (ownfmt && g_sview[idx])) {
-        int ok = im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT) && g_sview[idx];
+    } else if (rot_rotates(g_sc.turn) || vka_swap_rb() || (ownfmt && g_sc.views[idx])) {
+        int ok = im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT) && g_sc.views[idx];
         if (ok) vka_barrier(cb);   // the replay's writes to the window texture (earlier submissions, in submission order)
         else if (im) VRED_ONCE("window texture serial %llu (format %#x) cannot be sampled for the rotated copy: presented black", (unsigned long long)im->serial, im->d.format);
         if (!ok) pic.image = NULL;
         pn_vkb_present_turned(g_vkp, &to, &pic);
         blit = -1;
-    } else vka_img_barrier(cb, g_simg[idx], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    } else vka_img_barrier(cb, (VkImage)g_sc.images[idx], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     if (blit < 0) {}
     else if (!blit || dw < ew || dh < eh) {   // the bars: dx or dy is 0 for a picture against an edge
         VkClearColorValue black = {{0, 0, 0, 1}}; VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vk.vkCmdClearColorImage(cb, g_simg[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &rg);
+        vk.vkCmdClearColorImage(cb, (VkImage)g_sc.images[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &rg);
         vka_barrier(cb);
     }
     if (blit > 0) {
         vka_barrier(cb);   // the replay's writes to the window texture (earlier submissions, in submission order)
         int y0 = cy, y1 = cy + ch; if (vka_present_origin_ll()) { y0 = cy + ch; y1 = cy; }   // lower-left origin: the window texture is stored bottom-up (the window's origin, vka_present_origin_ll)
         VkImageBlit b = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{cx, y0, 0}, {cx + cw, y1, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{dx, dy, 0}, {dx + dw, dy + dh, 1}}};
-        vk.vkCmdBlitImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, g_simg[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
+        vk.vkCmdBlitImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, (VkImage)g_sc.images[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
                           (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && !present_nearest() ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
     } else if (im && !blit) VRED_ONCE("window texture serial %llu (format %#x) cannot be blitted to the swapchain: presented black", (unsigned long long)im->serial, im->d.format);
-    if (blit >= 0) vka_img_barrier(cb, g_simg[idx], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    if (blit >= 0) vka_img_barrier(cb, (VkImage)g_sc.images[idx], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     // the launcher's overlay over the picture (generated frames too)
     if (ovl_wanted())
         pn_vkb_present_overlay(g_vkp, &to);
@@ -589,7 +453,7 @@ static int present_one(const pq_item *it) {
     VkSemaphore ws[2] = {g_fr[k].acq, V.tl}; uint64_t wv[2] = {0, it->fence}; VkPipelineStageFlags st[2] = {VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};   // the image's first barrier is ALL_COMMANDS
     VkTimelineSemaphoreSubmitInfo ti = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, .waitSemaphoreValueCount = 2, .pWaitSemaphoreValues = wv, .signalSemaphoreValueCount = 1, .pSignalSemaphoreValues = wv};
     VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = &ti, .waitSemaphoreCount = it->fence ? 2 : 1, .pWaitSemaphores = ws, .pWaitDstStageMask = st,
-                       .commandBufferCount = 1, .pCommandBuffers = &cb, .signalSemaphoreCount = 1, .pSignalSemaphores = &g_sdone[idx]};
+                       .commandBufferCount = 1, .pCommandBuffers = &cb, .signalSemaphoreCount = 1, .pSignalSemaphores = (const VkSemaphore *)&g_sc.drawn[idx]};
     if (!it->fence) ti.waitSemaphoreValueCount = 1;
     // the content-rate hint follows the effective cap; frame generation keeps its output rate.
     double vote_period = it->period;
@@ -597,9 +461,10 @@ static int present_one(const pq_item *it) {
         int nxhost_fps_limit_get(void) __attribute__((weak));
         int lim = &nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0;
         if (lim > 0 && vote_period < 1.0 / lim) vote_period = 1.0 / lim;
-        vote_period = pn_sched_panel_cap_vote(vote_period, lim, g_refresh_ns);   // a cap the panel has no mode for: 120 Hz (pn_scheduler.h)
+        vote_period = pn_sched_panel_cap_vote(vote_period, lim, g_sc.rate.refresh);   // a cap the panel has no mode for: 120 Hz (pn_scheduler.h)
     }
-    frame_rate(vote_period); refresh_poll();
+    frame_rate(vote_period);
+    if (pn_vkb_swapchain_refresh(g_vkp, &g_sc, g_fg_on)) g_clock.last_desired = 0;
 
     // The frame done on the GPU before the queue lock is taken: a submission that waits for a timeline value still pending can block inside vkQueueSubmit until it is
     // signalled (Turnip on KGSL emulates timeline semaphores: 25-35 ms a frame with the lock held, so every replay submission behind it waited; Ocarina of Time's note).
@@ -676,13 +541,13 @@ static int present_one(const pq_item *it) {
     void vka_qhold_add(int k, uint64_t ns); uint64_t th0 = now_ns();
     r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, g_fr[k].fence);
     uint64_t th1 = now_ns();
-    int own = g_fg_on && g_pq_sc && PRES_LIVE_BOOL(present_queue, 1);   // DM_VK_PRESENT_QUEUE: vkQueuePresentKHR waits in Android for the generated image before this one; on a queue of its own the replay's is free
+    int own = g_fg_on && g_sc.own_queue && PRES_LIVE_BOOL(present_queue, 1);   // DM_VK_PRESENT_QUEUE: vkQueuePresentKHR waits in Android for the generated image before this one; on a queue of its own the replay's is free
     if (own) pthread_mutex_unlock(&V.qmu);
     VkResult pr = r;
     if (!r) {
         // The desired time (rt-scheduler present_time.rs), chosen after the GPU, gate and queue waits and the submission
         int nxhost_fps_limit_get(void) __attribute__((weak));
-        const PnPresentImage ask = {.now = now_ns(), .refresh = g_refresh_ns, .period = (uint64_t)((it->hold > 0 ? it->hold : it->period) * 1e9),
+        const PnPresentImage ask = {.now = now_ns(), .refresh = g_sc.rate.refresh, .period = (uint64_t)((it->hold > 0 ? it->hold : it->period) * 1e9),
             // PEANUTS(upstream-candidate): honor the compositor queue deadline, not merely a future desired-present timestamp.
             .deadline = PRES_LIVE_BOOL(present_deadline, 1) ? atomic_load_explicit(&g_presentation_deadline, memory_order_relaxed) : 0,
             .limit = &nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0, .game = it->ticket != 0, .framegen = g_fg_on, .generated = g_fg_n != 0,
@@ -693,7 +558,7 @@ static int present_one(const pq_item *it) {
         atomic_fetch_add_explicit(&g_grid_presents, it->ticket != 0, memory_order_relaxed);
         VkPresentTimeGOOGLE pt = {(uint32_t)it->ticket, at.want};
         VkPresentTimesInfoGOOGLE ptv = {VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, .swapchainCount = 1, .pTimes = &pt};
-        VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .pNext = (V.display_timing && !g_swap_mailbox) ? &ptv : NULL, .waitSemaphoreCount = 1, .pWaitSemaphores = &g_sdone[idx], .swapchainCount = 1, .pSwapchains = &g_swap, .pImageIndices = &idx};
+        VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .pNext = (V.display_timing && !g_sc.mailbox) ? &ptv : NULL, .waitSemaphoreCount = 1, .pWaitSemaphores = (const VkSemaphore *)&g_sc.drawn[idx], .swapchainCount = 1, .pSwapchains = (const VkSwapchainKHR *)&g_sc.handle, .pImageIndices = &idx};
         // PEANUTS: trace the original target as well as the API timestamp; a midpoint request and a missed GPU deadline are different failures.
         int trace = present_trace_on();
         if (trace) VLOG("present trace queue id=%u at=%llu want=%llu grid=%llu panel=%llu period=%llu submit=%llu lead=%llu",
@@ -717,14 +582,14 @@ static int present_one(const pq_item *it) {
         if (r == VK_ERROR_DEVICE_LOST) return 0;
         // The acquired image was not presented and nothing waited on the acquire semaphore: a new swapchain at the next present gives the image back, a new semaphore
         // replaces the signalled one
-        swap_destroy(0);
+        swap_destroy(false);
         VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         vk.vkDestroySemaphore(V.dev, g_fr[k].acq, NULL); vk.vkCreateSemaphore(V.dev, &sci, NULL, &g_fr[k].acq);
         return 0;
     }
     if (!pr || pr == VK_SUBOPTIMAL_KHR) vka_wd_presented();   // (the watchdog's "no present" clock)
-    if (pr == VK_ERROR_OUT_OF_DATE_KHR) g_recreate = 1;
-    else if (pr == VK_SUBOPTIMAL_KHR) suboptimal();
+    if (pr == VK_ERROR_OUT_OF_DATE_KHR) g_sc.renew = true;
+    else if (pr == VK_SUBOPTIMAL_KHR) pn_vkb_swapchain_suboptimal(g_vkp, &g_sc, g_win);
     else if (pr) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("vkQueuePresentKHR %d", pr); }
     timing_poll();
     return 1;
@@ -747,7 +612,7 @@ static void *present_main(void *arg) {
         double hold = 0, out_period = 0;
         uint64_t fg_wait_ns = 0;   // frame generation: the images shown before this frame, each for hold seconds
         if (vka_rs_on()) pthread_mutex_lock(&vka_rs_mu);   // DM_RES_SCALE: frame generation reads the window texture's size and handle too (present_one)
-        int ng = g_surf ? vka_fg_frame(it.t.serial, it.has_crop ? it.crop : NULL, it.period, it.fence, (int)it.t.d.format,
+        int ng = g_sc.surface ? vka_fg_frame(it.t.serial, it.has_crop ? it.crop : NULL, it.period, it.fence, (int)it.t.d.format,
                                        (double)prev_acq_ns / 1e9, (double)(pq_wait_ns + prev_gpu_ns) / 1e9, gen, &hold, &out_period, &fg_wait_ns) : 0;
         if (vka_rs_on()) pthread_mutex_unlock(&vka_rs_mu);
         double game_period = it.period;
@@ -773,7 +638,7 @@ static void *present_main(void *arg) {
         // The game's present already counted this frame (nvn_present.c dump_frame calls dm_guest_frame_tick, the `[nvn] frame` count): a second tick here ran the
         // DM_KEYS / DM_REC frame count and the DM_DETCLOCK clock at twice that count on Android (GitHub issue #2462)
         if (shown && peanuts_tick) peanuts_tick();   // the companion's per-frame tick (engine/peanuts)
-        if (!shown || !V.display_timing || g_swap_mailbox) pres_note(it.ticket, shown ? now_ns() / 1e9 : -1);
+        if (!shown || !V.display_timing || g_sc.mailbox) pres_note(it.ticket, shown ? now_ns() / 1e9 : -1);
         vka_fps_note(shown, 0);
         if (PN_SCHED(pn_sched_latency_on(), 0)) { char line[2048]; if (PN_SCHED(pn_sched_latency_report(it.ticket, line, sizeof line), (line[0] = 0))) VLOG("%s", line); }
         pthread_mutex_lock(&g_pmu);
@@ -851,9 +716,9 @@ uint64_t gpb_acquire_fence(uint64_t presented) { return presented; }
 double gpb_presented_time(uint64_t n) { return g_pres[n % PRING].n == n ? g_pres[n % PRING].t : 0; }
 // The present tickets reserved and shown (the layer's frame history, hle_vi.c ListFrameHistory)
 void gpb_present_progress(uint64_t *queued, uint64_t *done) { pthread_mutex_lock(&g_pmu); *queued = g_pq_in; *done = g_pq_done; pthread_mutex_unlock(&g_pmu); }
-int gpb_has_window(void) { return g_surf != VK_NULL_HANDLE; }
-int gpb_display_hz(void) { return !g_surf ? 0 : g_refresh_ns ? (int)(1e9 / g_refresh_ns + 0.5) : 60; }
-uint64_t vka_refresh_ns(void) { return g_refresh_ns; }   // the panel's refresh period (display timing; 0 = not known). Present thread
+int gpb_has_window(void) { return g_sc.surface != 0; }
+int gpb_display_hz(void) { return !g_sc.surface ? 0 : g_sc.rate.refresh ? (int)(1e9 / g_sc.rate.refresh + 0.5) : 60; }
+uint64_t vka_refresh_ns(void) { return g_sc.rate.refresh; }   // the panel's refresh period (display timing; 0 = not known). Present thread
 int gpb_fps_target(void) {
     static int v = -1;
     if (v < 0) {

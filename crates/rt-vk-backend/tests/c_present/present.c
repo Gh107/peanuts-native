@@ -171,9 +171,10 @@ static struct {
     PFN_vkCmdEndRendering vkCmdEndRendering; PFN_vkDestroyImageView vkDestroyImageView; PFN_vkDestroyImage vkDestroyImage; PFN_vkFreeMemory vkFreeMemory; PFN_vkCreateImage vkCreateImage; PFN_vkGetImageMemoryRequirements vkGetImageMemoryRequirements;
     PFN_vkAllocateMemory vkAllocateMemory; PFN_vkBindImageMemory vkBindImageMemory; PFN_vkCreateImageView vkCreateImageView; PFN_vkDestroyBuffer vkDestroyBuffer; PFN_vkCreateBuffer vkCreateBuffer;
     PFN_vkGetBufferMemoryRequirements vkGetBufferMemoryRequirements; PFN_vkBindBufferMemory vkBindBufferMemory; PFN_vkMapMemory vkMapMemory; PFN_vkCmdCopyBufferToImage vkCmdCopyBufferToImage; PFN_vkCmdPipelineBarrier vkCmdPipelineBarrier;
+    PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr;   // for the swapchain, which no frame here asks for (../c_swapchain)
 } vk = {get_proc, create_shader, create_pipelines, create_set_layout, create_pool, allocate_sets, create_sampler, update_sets, begin_rendering, end_rendering, destroy_view, destroy_image, free_memory, create_image, image_requirements,
         allocate_memory, bind_image_memory, create_view, destroy_buffer, create_buffer, buffer_requirements, bind_buffer_memory, map_memory, copy_buffer_to_image, pipeline_barrier};
-static struct { VkDevice dev; } V = {(VkDevice)0x20};
+static struct { VkDevice dev; void *inst, *pq; uint32_t pqf; bool display_timing; } V = {(VkDevice)0x20};
 
 // ---------- The replay ----------
 static struct PnLiveControls live;
@@ -207,10 +208,20 @@ static int peanuts_ovl_corner(int slot, int usual) { call("corner"); put64(slot)
 enum { NFRAME = 3, MAXIMG = 8 };
 static VkFormat g_swap_fmt; static VkExtent2D g_ext; static VkImage g_simg[MAXIMG]; static VkImageView g_sview[MAXIMG]; static VkSurfaceTransformFlagBitsKHR g_pre = 1;
 int nxhost_overlay_state(void);
+#ifdef NEW
+static PnVkbSwapchain g_sc;   // what the variables above say
+int vka_swap_rb(void);
+static int ANativeWindow_getWidth(void *w) { return 0; }
+static int ANativeWindow_getHeight(void *w) { return 0; }
+#endif
 // ---------- DRAWING
 static VkFormatProperties fp;
 static int scale(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, int crt, int sgsr, int fsr, int ownfmt, int cx, int cy, int cw, int ch, int dx, int dy, int dw, int dh) {
     int blit = 1;
+#ifdef NEW
+    g_sc.images[idx] = (uint64_t)g_simg[idx]; g_sc.views[idx] = (uint64_t)g_sview[idx];
+    g_sc.format = g_swap_fmt; g_sc.width = g_ext.width; g_sc.height = g_ext.height; g_sc.turn = g_pre;
+#endif
 // ---------- SCALING
     return blit;
 }

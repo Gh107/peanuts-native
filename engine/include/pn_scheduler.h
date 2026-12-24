@@ -1163,6 +1163,30 @@ typedef struct PnWatchdogInput {
 } PnWatchdogInput;
 
 /**
+ * Belongs to the present thread. All zero at the start.
+ */
+typedef struct PnWindowRate {
+    /**
+     * The panel's refresh period in ns, 0 = not known.
+     */
+    uint64_t refresh;
+    /**
+     * The rate the window was given last, 0 = none yet.
+     */
+    int32_t fps;
+    /**
+     * Presents since the panel may have changed its rate, 0 = settled.
+     */
+    uint32_t reads;
+    /**
+     * The highest rate within the hold, and when the game last ran at it.
+     */
+    int32_t top;
+    uint64_t top_at;
+    uint32_t later;
+} PnWindowRate;
+
+/**
  * `DM_SPIN`, a comma list: `0` (the spin gate returns at once), `poll=<µs>`, `backoff=0` (off) or
  * `<cap µs>[:<start µs>]` (the longest sleep and the run length after which it starts), `pace=0` (no yield pacing),
  * `sites=<1-4>` (the yields one wait may loop over).
@@ -2247,6 +2271,18 @@ enum PnWatchdogAction pn_sched_watchdog_look(struct PnWatchdog *w,
                                              const struct PnWatchdogInput *input);
 
 uint32_t pn_sched_watchdog_slice_ms(bool on, bool test_period_set);
+
+/**
+ * [`PnWindowRate::vote`]; 0 = the window has that rate.
+ *
+ * # Safety
+ *
+ * `rate` is null or points to the present thread's own.
+ */
+int32_t pn_sched_window_rate(struct PnWindowRate *rate,
+                             double period,
+                             uint32_t hold_ms,
+                             uint64_t now);
 
 /**
  * The rules of `DM_SPIN`'s value (null: not set).

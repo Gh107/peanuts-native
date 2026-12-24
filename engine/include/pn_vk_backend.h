@@ -12,6 +12,7 @@
 #include "pn_memory.h"
 #include "pn_pso.h"
 #include "pn_rendergraph.h"
+#include "pn_scheduler.h"
 #include "pn_texture.h"
 
 /* The diagnostics that are on (PN_VKB_DIAG_*), from each submission's begin (vka_draw.c); 0 = none, and nothing here is called. */
@@ -654,6 +655,11 @@ extern uint32_t g_diag;
  * Frames in flight: descriptor sets, FSR's images and the overlay's uploads are there once for each (`NFRAME`).
  */
 #define PN_VKB_PRESENT_SLOTS 3
+
+/**
+ * The most images a swapchain has here (`MAXIMG`).
+ */
+#define PN_VKB_SWAPCHAIN_IMAGES 8
 
 /**
  * Mesh draws on a device without `VK_EXT_mesh_shader`.
@@ -3223,6 +3229,30 @@ typedef struct PnVkbPresentHost {
     size_t turn_vertex_size;
     const uint32_t *turn_fragment;
     size_t turn_fragment_size;
+    /**
+     * `vkGetInstanceProcAddr` and the `VkInstance`, for the window system's functions.
+     */
+    PnVkbFn (*get_instance_proc)(void*, const char*);
+    void *instance;
+    /**
+     * The queue for presents alone and its family, null = there is none.
+     */
+    void *present_queue;
+    uint32_t present_family;
+    /**
+     * `VK_GOOGLE_display_timing` is on; `DM_VK_MAILBOX` asks for the mailbox mode.
+     */
+    bool display_timing;
+    bool mailbox;
+    /**
+     * `DM_VK_SWAP_RB` at the start: only whether the turned copy, which swaps them, is made ahead. What a picture does is in
+     * [`PnVkbPresentPicture::swap_rb`].
+     */
+    bool swap_rb;
+    /**
+     * The size of an `ANativeWindow`.
+     */
+    void (*window_size)(void *window, int32_t *width, int32_t *height);
 } PnVkbPresentHost;
 
 /**
@@ -3276,6 +3306,46 @@ typedef struct PnVkbPresentPicture {
      */
     bool linear;
 } PnVkbPresentPicture;
+
+/**
+ * The surface and the swapchain of the launcher's window. Belongs to the present thread; all zero = there is none.
+ */
+typedef struct PnVkbSwapchain {
+    /**
+     * `VkSurfaceKHR` and `VkSwapchainKHR`, 0 = none.
+     */
+    uint64_t surface;
+    uint64_t handle;
+    /**
+     * Its images, for each the semaphore the present waits for and a view as a colour attachment (0 = it could not be made).
+     */
+    uint64_t images[PN_VKB_SWAPCHAIN_IMAGES];
+    uint64_t drawn[PN_VKB_SWAPCHAIN_IMAGES];
+    uint64_t views[PN_VKB_SWAPCHAIN_IMAGES];
+    uint32_t count;
+    int32_t format;
+    uint32_t width;
+    uint32_t height;
+    /**
+     * Its `preTransform`.
+     */
+    uint32_t turn;
+    bool mailbox;
+    /**
+     * FSR 1 was wanted when it was made: a view that is missing failed then, and a new swapchain would not have it either.
+     */
+    bool fsr;
+    /**
+     * The surface takes presents from the queue for presents alone, and this swapchain was made for them.
+     */
+    bool own_queue_ok;
+    bool own_queue;
+    /**
+     * A new one is made at the next present.
+     */
+    bool renew;
+    PnWindowRate rate;
+} PnVkbSwapchain;
 
 /**
  * The warning's window and, once it fired, what it says. All zeros at first.
@@ -6203,6 +6273,70 @@ bool pn_vkb_present_overlay_set(int slot,
  * 1 = the present draws the overlay, 0 = it has not yet, below 0 = it cannot: the launcher draws it.
  */
 int pn_vkb_present_overlay_state(void);
+
+/**
+ * The surface on the launcher's `window`, for a swapchain that has none. false = the window cannot be presented to.
+ *
+ * # Safety
+ *
+ * `present` is null or from [`pn_vkb_present_new`](super::pn_vkb_present_new) and `swapchain` the one it is used with, both
+ * used by the present thread alone; `window` is an `ANativeWindow` the caller holds.
+ */
+bool pn_vkb_swapchain_surface(struct PnVkbPresent *present,
+                              struct PnVkbSwapchain *swapchain,
+                              void *window);
+
+/**
+ * A swapchain on the surface in place of the one there is, if any. `own_queue`: images are presented from the queue for
+ * presents alone (one for frame generation; images both families use may cost a driver its compression). false = there is
+ * none now, the next present tries again.
+ *
+ * # Safety
+ *
+ * As [`pn_vkb_swapchain_surface`], with the window the surface is on.
+ */
+bool pn_vkb_swapchain_make(struct PnVkbPresent *present,
+                           struct PnVkbSwapchain *swapchain,
+                           void *window,
+                           bool own_queue,
+                           bool fsr);
+
+/**
+ * Waits until nothing uses the swapchain, and destroys it; with `surface_too` the surface goes, too, and what was made at
+ * the window's size.
+ *
+ * # Safety
+ *
+ * As [`pn_vkb_swapchain_surface`].
+ */
+void pn_vkb_swapchain_destroy(struct PnVkbPresent *present,
+                              struct PnVkbSwapchain *swapchain,
+                              bool surface_too);
+
+/**
+ * `VK_SUBOPTIMAL_KHR`: a new swapchain when the window has a new size, or the surface a new turn that the pre-rotation can
+ * follow (the phone turned over). Without pre-rotation a turn alone stays: Android reports every frame suboptimal then, and
+ * the compositor turns it.
+ *
+ * # Safety
+ *
+ * As [`pn_vkb_swapchain_make`].
+ */
+void pn_vkb_swapchain_suboptimal(struct PnVkbPresent *present,
+                                 struct PnVkbSwapchain *swapchain,
+                                 void *window);
+
+/**
+ * The panel's refresh period read again where it is due (`rt_scheduler::window_rate`). true = another panel mode: the chain
+ * of desired present times starts anew.
+ *
+ * # Safety
+ *
+ * As [`pn_vkb_swapchain_surface`].
+ */
+bool pn_vkb_swapchain_refresh(struct PnVkbPresent *present,
+                              struct PnVkbSwapchain *swapchain,
+                              bool frame_generation);
 
 /**
  * Takes the counters of `frame`, all of them since the start: `work` = draws and dispatches that ran, `dev` = the
