@@ -198,6 +198,48 @@ fn a_register_crosses_an_if_through_its_variable() {
     assert_eq!((count(&ops, STORE), count(&ops, LOAD)), (6, 2 + 3));
 }
 
+/// Mali's driver r40 reads the wrong texels where two textures are sampled at one place with an offset.
+#[test]
+fn no_two_textures_are_sampled_at_one_place_with_an_offset() {
+    const F_ADD: u32 = 129;
+    const SAMPLE_EXPLICIT_LOD: u32 = 88;
+    let places = |offset: Option<[i32; 2]>| {
+        let mut p = Program::new(3);
+        p.raw(88 | 3 << 11, &[0x0010_7000, 1, 0x5555]);
+        p.op(86, &[&to(0, 3, 0), &THREAD]);
+        for register in [0, 1] {
+            let (texture, sampler) = ([0x0010_7e46, register], [0x0010_6000, 0]);
+            let level = [0x0000_4001, 0];
+            let (result, place) = (to(1 + register, 15, 0), from(0, XYZW, 0));
+            let operands = [&result[..], &place, &texture, &sampler, &level].concat();
+            match offset.map(|o| o.map(|n| n as u32 & 15)) {
+                Some([x, y]) => p.raw(
+                    72 | 1 << 31,
+                    &[&[1 | x << 9 | y << 13][..], &operands].concat(),
+                ),
+                None => p.raw(72, &operands),
+            }
+        }
+        p.op(0, &[&to(1, 15, 0), &from(1, XYZW, 0), &from(2, XYZW, 0)]);
+        let s = translate(&p.store(1), true).unwrap();
+        opcodes(&s);
+        let (mut at, mut places, mut moved) = (5, vec![], vec![]);
+        while at < s.words.len() {
+            match s.words[at] & 0xffff {
+                SAMPLE_EXPLICIT_LOD => places.push(s.words[at + 4]),
+                F_ADD => moved.push((s.words[at + 2], s.words[at + 3])),
+                _ => {}
+            }
+            at += (s.words[at] >> 16) as usize;
+        }
+        (places, moved)
+    };
+    let (at, moved) = places(Some([-1, 3]));
+    assert!(moved.contains(&(at[1], at[0])), "the second is the first and a little");
+    let (at, _) = places(None);
+    assert_eq!(at[0], at[1], "without an offset the driver may put them together");
+}
+
 #[test]
 fn whole_numbers_shared_memory_and_sizes() {
     let mut p = Program::new(4);

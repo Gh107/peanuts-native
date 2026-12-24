@@ -46,6 +46,8 @@ const MAX_DEPTH: usize = 32;
 /// Image operands: `Lod`, and `Lod | ConstOffset`.
 const LOD: u32 = 2;
 const LOD_AND_OFFSET: u32 = 2 | 8;
+/// How far apart the samples of two textures are, of the texture's size.
+const ASIDE: f32 = 1e-6;
 /// The capability `ImageQuery`.
 const IMAGE_QUERY: u32 = 50;
 
@@ -1002,8 +1004,18 @@ impl Translation {
         let (Kind::Texture, Kind::Sampler) = (texture.kind, sampler.kind) else {
             return no("a sample from", texture.kind as u32);
         };
-        let at = self.read(at, &[0, 1], Type::F32)?;
+        let mut at = self.read(at, &[0, 1], Type::F32)?;
         let lod = self.read(lod, &[0], Type::F32)?;
+        let register = texture.index[0].base;
+        if i.offset != [0; 2] && register != 0 {
+            // Mali's driver (r40p0, Mali-G57) puts samples of two textures at one place into one instruction, and reads the
+            // wrong texels where they have an offset: from the first program of LSFG 4 with two textures on. So no two
+            // textures are sampled at the same place: at most a few hundredths of a texel lie between them.
+            let aside = (register as f32 * ASIDE).to_bits();
+            let by = self.m.values(Type::F32, &[aside; 2]);
+            let f2 = self.m.vector(Type::F32, 2);
+            at = self.m.emit(op::F_ADD, f2, &[at, by]);
+        }
         let (image, how) = (self.resource(texture)?, self.resource(sampler)?);
         let of = self.bound[&(BindingKind::Texture, texture.index[0].base)].value;
         let of = self.m.type_of(op::TYPE_SAMPLED_IMAGE, &[of]);
