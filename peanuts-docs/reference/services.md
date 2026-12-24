@@ -198,6 +198,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Check:** `t_fs_commit_list` injects write failures after truncation in either of two independent saves, verifies that the other save commits its changes, and checks failure propagation through aliases, rename failure handling, and a failed recovery clone. It blocks writes and size changes through an alias while another save commits, then verifies that both Commit ABIs wait for the affected I/O and refuse its failure. `make -C engine/host/tests GAME=<title ID> fs-tsan` also checks concurrent first writes and failed file I/O concurrent with mounting another alias.
 - **Found on:** the [two-save host regression](../../engine/host/tests/t_fs_commit_list.c). [Mario Kart 8 Deluxe](../../games/0100152000022000/README.md) uses independent device and account saves.
 
+### The root of a mount stays when a game deletes it
+
+- **Symptom:** a game deletes `save:/` with all in it to start afresh (found by Shape6253 by reading, in no game yet). After that every `CreateFile` answers "path not found", every `Commit` fails, a new `MountSaveData` in the same run changes nothing, and what is played until the game is started again is lost. The save committed last is not harmed.
+- **Cause:** `DeleteDirectoryRecursively` and `DeleteDirectory` removed the folder the mount stands on, too: for a save its work directory. A device save was lost for the run in the same way; cache and temporary storage, the SD card and a RAM disk until the game mounted them again; and `DeleteCacheStorage` took a mounted storage's folder away.
+- **Fix:** every game. The root of a mount is emptied and stays (`rm_guest_tree`, `mount_root` in `hle_fs.c`), and `RenameDirectory` does not move it. What a real console answers for a root is not known here; the calls report success. `hle_fs.c` decides which folder is a root, `pn_hz_fs_empty_dir` in `rt-horizon` empties it. A root that cannot be emptied is a `[RED]` line, and the mount goes on with what is left in it.
+- **Check:** `tests/test_mount_root.py` plays starts of a game on real folders with the Android host's own save copies: deleted and written anew, committed, started again; killed between the deletion and the `Commit`, with the old save whole after it; the same on every other mount.
+
 ### A save folder that cannot clone directories
 
 - **Symptom:** `[RED] save transaction: cloning the work directory failed (…, errno=45)` when the save folder (`DM_SAVE`) is on an external drive, then a read-only save mount and every save write failing (South Park: `profile.sys`); now the line reads `the save folder's filesystem cannot clone directories (save transactions need APFS …)`.

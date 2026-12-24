@@ -327,6 +327,22 @@ void pn_hz_fs_romfs_add(struct PnRomfsTables *t, bool file, size_t name_len);
 size_t pn_hz_fs_romfs_work_size(const struct PnRomfsTables *t);
 
 /**
+ * Deletes all in the folder `p`; the folder itself stays. 0, or the errno of the first entry that could not be deleted.
+ *
+ * # Safety
+ * `p` is a C string.
+ */
+int pn_hz_fs_empty_dir(const char *p);
+
+/**
+ * Whether `p` is a folder with nothing in it. One that cannot be read is not.
+ *
+ * # Safety
+ * `p` is a C string.
+ */
+bool pn_hz_fs_is_empty_dir(const char *p);
+
+/**
  * What the game finds on npad `id`.
  */
 struct PnPad pn_hz_pad_on(struct PnPads pads, uint32_t id);

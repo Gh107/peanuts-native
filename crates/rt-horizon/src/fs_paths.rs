@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! The rules `hle_fs.c` reads a guest path (`mount:/folder/name`) with, and the size of a RomFS's file table. Each answer
-//! depends on the arguments alone; the mount table, the lookups on the disk, the case aliases and the save transactions
-//! stay in C.
+//! depends on the arguments alone, but for [`tree`], which deletes; the mount table, the lookups on the disk, the case
+//! aliases and the save transactions stay in C.
 //!
 //! Paths are bytes that end at a NUL, in whatever encoding the game used: nothing here asks for UTF-8, folds case or
 //! shortens a name. A result that does not fit its buffer is refused, never cut: a cut path could name another file, and
@@ -267,6 +267,97 @@ pub extern "C" fn pn_hz_fs_romfs_work_size(t: &PnRomfsTables) -> usize {
         .wrapping_add(t.dir_bytes.wrapping_add(DIR_ENTRY))
         .wrapping_add(buckets(t.files).wrapping_mul(4))
         .wrapping_add(t.file_bytes)
+}
+
+/// A folder deleted with all in it. Which path a game may delete, and what stays of it, is decided in C.
+///
+/// A symlink in a folder is deleted and never followed: a player's own files behind one are not the game's. What cannot be
+/// deleted is left, the rest goes all the same, and the first failure is the answer.
+#[cfg(unix)]
+pub mod tree {
+    use std::ffi::{CStr, OsStr, c_char, c_int};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+    use std::{fs, io};
+
+    fn empty(dir: &Path) -> io::Result<()> {
+        let mut answer = Ok(());
+        for entry in fs::read_dir(dir)? {
+            let gone = entry.and_then(|e| {
+                if e.file_type()?.is_dir() {
+                    empty(&e.path())?;
+                    fs::remove_dir(e.path())
+                } else {
+                    fs::remove_file(e.path())
+                }
+            });
+            answer = answer.and(gone);
+        }
+        answer
+    }
+
+    /// # Safety
+    /// `p` is a C string.
+    unsafe fn path<'a>(p: *const c_char) -> &'a Path {
+        // SAFETY: a C string, as the caller promises.
+        Path::new(OsStr::from_bytes(unsafe { CStr::from_ptr(p) }.to_bytes()))
+    }
+
+    /// Deletes all in the folder `p`; the folder itself stays. 0, or the errno of the first entry that could not be deleted.
+    ///
+    /// # Safety
+    /// `p` is a C string.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn pn_hz_fs_empty_dir(p: *const c_char) -> c_int {
+        // SAFETY: as the caller promises.
+        match empty(unsafe { path(p) }) {
+            Ok(()) => 0,
+            Err(e) => e.raw_os_error().unwrap_or(-1),
+        }
+    }
+
+    /// Whether `p` is a folder with nothing in it. One that cannot be read is not.
+    ///
+    /// # Safety
+    /// `p` is a C string.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn pn_hz_fs_is_empty_dir(p: *const c_char) -> bool {
+        // SAFETY: as the caller promises.
+        fs::read_dir(unsafe { path(p) }).is_ok_and(|mut d| d.next().is_none())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::ffi::CString;
+        use std::os::unix::fs::symlink;
+
+        #[test]
+        fn a_folder_is_emptied_and_stays_and_no_link_is_followed() {
+            let t = std::env::temp_dir().join(format!("pn-fs-tree-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&t);
+            let (dir, others) = (t.join("dir"), t.join("others"));
+            fs::create_dir_all(dir.join("a/b")).unwrap();
+            fs::create_dir_all(&others).unwrap();
+            fs::write(others.join("kept"), "x").unwrap();
+            fs::write(dir.join("a/b/f"), "x").unwrap();
+            fs::write(dir.join(OsStr::from_bytes(b"\xff")), "x").unwrap();
+            symlink(&others, dir.join("a/link")).unwrap();
+            symlink(t.join("nothing"), dir.join("dangling")).unwrap();
+            let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).unwrap();
+            // SAFETY: C strings.
+            unsafe {
+                assert!(!pn_hz_fs_is_empty_dir(c(&dir).as_ptr()));
+                assert_eq!(pn_hz_fs_empty_dir(c(&dir).as_ptr()), 0);
+                assert!(pn_hz_fs_is_empty_dir(c(&dir).as_ptr()));
+                assert_eq!(pn_hz_fs_empty_dir(c(&dir).as_ptr()), 0);
+                assert_ne!(pn_hz_fs_empty_dir(c(&t.join("no")).as_ptr()), 0);
+                assert!(!pn_hz_fs_is_empty_dir(c(&t.join("no")).as_ptr()));
+            }
+            assert!(others.join("kept").exists());
+            fs::remove_dir_all(&t).unwrap();
+        }
+    }
 }
 
 #[cfg(test)]
