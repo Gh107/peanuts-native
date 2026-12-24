@@ -309,7 +309,7 @@ def check_lf_only() -> int:
         ]
         for f in files:
             data = f.read_bytes()
-            if b"\r" in data:
+            if b"\r" in data and b"\0" not in data[:8192]:   # (a binary, such as SPIR-V, has bytes, not lines)
                 bad.append(str(f.relative_to(REPO)))
     if bad:
         print("Found CR bytes (CRLF) in:", file=sys.stderr)
