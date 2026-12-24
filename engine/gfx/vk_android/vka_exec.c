@@ -594,7 +594,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     g_rec_ns += now_ns() - g_sub_t0;
     g_hrec[fence % NHREC] = (typeof(g_hrec[0])){fence, g_frame, S.serial, g_stat_draws - g_sub_draws0, g_stat_ops - g_sub_ops0, g_stat_skipped - g_sub_skip0, now_ns() - g_sub_t0, 0};
     vka_tex_gw_commit(fence);
-    if (vka_shadow_commit(fence) && signal) pn_vkb_effects_add(fx, &(pop){7, .addr = fence});
+    if ((vka_shadow_commit(fence) || signal > fence) && signal) pn_vkb_effects_add(fx, &(pop){7, .addr = signal});   // with what was handed over without a signal while this one was parked
     if (tailed) pn_vkb_effects_add(fx, &(pop){PN_VKB_EFFECT_TAIL, .addr = signal});
     vka_shadow_sync_pre();
     vka_floor_commit(tail);
