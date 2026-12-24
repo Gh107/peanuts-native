@@ -24,6 +24,7 @@ a crate without a layer fails ([Crate layers](../peanuts-docs/development/core/R
 | runtime | [rt-scheduler](rt-scheduler/README.md) | Thread and clock decisions: audio update and catch-up, buffer depth, concealment, the stall watchdog, present pacing on the panel's grid, the GPU clock floor |
 | runtime | [rt-framegen](rt-framegen/README.md) | Frame generation's readiness, image slab, pacer and the bounded `Lossless.dll` reader |
 | runtime | [rt-companion](rt-companion/README.md) | The host API an extension gets, the extension registry and the `anchors.toml` parser |
+| runtime | [rt-horizon](rt-horizon/README.md) | What Horizon does for a game, its services and the rules of its processes, as it leaves `engine/host` |
 | backend | [rt-vk-backend](rt-vk-backend/README.md) | The Vulkan output of the replay as it leaves C: today the NVN state, the pipeline key, the vertex input, the dynamic state, the vertex and index buffers, the draw path's diagnostics and the ring of host-signalled timeline values |
 | backend | [rt-nvn](rt-nvn/README.md) | The NVN front end as it leaves C: today the programs' keys and copies, the device's answers, the descriptor pools' ranges, the shader-code pools, command memory and the textures a flush publishes |
 | link | [rt-host](rt-host/README.md) | `librt_host.a`, the one static library a host binary links |
@@ -52,6 +53,8 @@ first line that fits:
    About passes, their order, barriers and what a draw does to a target: `rt-rendergraph`. About guest memory: `rt-memory`.
 5. It is Vulkan's mechanics (commands, semaphores, objects): `rt-vk-backend`.
 6. It is about when something runs (present pace, threads, the GPU's clock): `rt-scheduler`.
+7. It is what a service of Horizon answers, or a rule for the game's process (files, handles, the audio renderer): `rt-horizon`.
+   Guest memory itself stays in `rt-memory`.
 
 If two of them fit, split the part. If none fits, ask in the pull request before moving it. An exported function that lost its last
 C caller goes with the move.

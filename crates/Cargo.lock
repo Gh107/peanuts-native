@@ -252,6 +252,7 @@ dependencies = [
  "rt-config",
  "rt-framegen",
  "rt-gpu-hal",
+ "rt-horizon",
  "rt-memory",
  "rt-nvn",
  "rt-pso",
@@ -665,6 +666,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rt-horizon"
+version = "0.3.0-alpha.1"
+
+[[package]]
 name = "rt-host"
 version = "0.3.0-alpha.1"
 dependencies = [
@@ -672,6 +677,7 @@ dependencies = [
  "rt-config",
  "rt-framegen",
  "rt-gpu-hal",
+ "rt-horizon",
  "rt-memory",
  "rt-nvn",
  "rt-pso",

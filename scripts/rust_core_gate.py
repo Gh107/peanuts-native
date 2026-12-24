@@ -90,6 +90,7 @@ LF_CHECK_ROOTS = [
     "engine/include/pn_texture.h",
     "engine/include/pn_vk_backend.h",
     "engine/include/pn_nvn.h",
+    "engine/include/pn_horizon.h",
     "engine/include/pn_nvn_objects.h",
     "engine/include/pn_rendergraph.h",
     "engine/include/pn_core_host_api.h",

@@ -612,6 +612,7 @@ def nxRustAndroid = tasks.register('nxRustAndroid') {
     inputs.dir(new File(cratesDir, 'rt-texture/src'))
     inputs.dir(new File(cratesDir, 'rt-vk-backend/src'))
     inputs.dir(new File(cratesDir, 'rt-nvn/src'))
+    inputs.dir(new File(cratesDir, 'rt-horizon/src'))
     inputs.dir(new File(cratesDir, 'rt-host/src'))
     inputs.dir(new File(cratesDir, 'android-pack-jni/src'))
     inputs.dir(new File(cratesDir, 'nx-romfs/src'))

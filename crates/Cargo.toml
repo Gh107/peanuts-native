@@ -22,6 +22,7 @@ members = [
     "rt-pso",
     "rt-vk-backend",
     "rt-nvn",
+    "rt-horizon",
     "rt-host",
     "desktop-host",
     "nx-romfs",

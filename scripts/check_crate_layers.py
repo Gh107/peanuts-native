@@ -4,7 +4,7 @@
 """The Rust workspace keeps one topic per crate and one direction of dependency (peanuts-docs/development/core/README.md, "Crate layers").
 
   base     rt-config (switches), rt-gpu-hal (backend facts and defaults), rt-ir (the command format): no crate of the workspace below them
-  runtime  rt-memory, rt-rendergraph, rt-scheduler, rt-pso, rt-texture, rt-framegen, rt-companion: base only, never another runtime crate
+  runtime  rt-memory, rt-rendergraph, rt-scheduler, rt-pso, rt-texture, rt-framegen, rt-companion, rt-horizon: base only, never another runtime crate
   backend  rt-vk-backend, rt-nvn (the Vulkan output and the NVN front end, which put the runtime parts together): base and runtime
   build    the build engine (archives, shader-split, spv-passes, rewriter, android-pack-jni, peanuts-pack, golden, nx-romfs): build crates and rt-config
   tool     generators and test runners (nvn-ir-gen, conformance): base only
@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LAYERS = {
     "rt-config": "base", "rt-gpu-hal": "base", "rt-ir": "base",
     "rt-memory": "runtime", "rt-rendergraph": "runtime", "rt-scheduler": "runtime", "rt-pso": "runtime", "rt-texture": "runtime",
-    "rt-framegen": "runtime", "rt-companion": "runtime",
+    "rt-framegen": "runtime", "rt-companion": "runtime", "rt-horizon": "runtime",
     "rt-vk-backend": "backend", "rt-nvn": "backend",
     "archives": "build", "shader-split": "build", "spv-passes": "build", "rewriter": "build", "android-pack-jni": "build",
     "peanuts-pack": "build", "golden": "build", "nx-romfs": "build",

@@ -165,6 +165,8 @@ mod platform {
     #[cfg(feature = "native-replay")]
     use rt_gpu_hal as _;
     #[cfg(feature = "native-replay")]
+    use rt_horizon as _;
+    #[cfg(feature = "native-replay")]
     use rt_memory as _;
     #[cfg(feature = "native-replay")]
     use rt_nvn as _;
