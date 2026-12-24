@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""The audio renderer's work buffer and command list rules of rt-horizon against the C they were ported from (crates/rt-horizon/tests/old_c)."""
+"""The audio renderer's work buffer and command list rules of rt-horizon against the C they were ported from (crates/rt-horizon/tests/old_c), and what
+engine/host/hle_audren.c does with them when two threads render for the first time at once."""
 
+import shutil
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 if __package__:
     from .native_tools import ROOT, host_hal_lib, run_native
@@ -14,6 +19,13 @@ class TestAudrenOldC(unittest.TestCase):
         # compare_audren.c by its full path: run_native looks in tests/native
         run_native(str(ROOT / "crates/rt-horizon/tests/old_c/compare_audren.c"), "-O2", f"-I{ROOT / 'engine/include'}",
                    host_hal_lib(), "-lpthread", "-ldl", "-lm")
+
+    @unittest.skipUnless(sys.platform == "linux", "the host's files build as if for Android on Linux")
+    def test_a_late_first_render_does_not_mute_the_game(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copy(ROOT / "engine/peanuts/profile/game_profile_generic.h", Path(tmp) / "game_profile.h")
+            run_native("t_audren_first_render.c", "-w", "-O1", "-g", "-D__ANDROID__=1", "-D__aarch64__=1", "-D_ASM_X86_SIGCONTEXT_H", "-D_GNU_SOURCE", "-include", "stdbool.h",
+                       "-I.", "-Iengine/host", "-Iengine/peanuts/profile", f"-I{tmp}", host_hal_lib(), "-lpthread", "-ldl", "-lm")
 
 
 if __name__ == "__main__":
