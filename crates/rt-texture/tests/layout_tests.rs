@@ -7,7 +7,7 @@ use rt_ir::objects::{PnNvnTexDesc, PnNvnTexLayout};
 use rt_texture::deswizzle::PnTiledLevel;
 use rt_texture::layout::{
     layout, level_offset, pn_tex_layout, pn_tex_level_gobs, pn_tex_level_of, pn_tex_parent_offset,
-    pn_tex_sparse_tiles, tiled_level,
+    pn_tex_sparse_tiles, reported, tiled_level,
 };
 use rt_texture::linear::{LinearWrite, Region, Strides, pn_tex_linear_stride, write_linear};
 use std::cell::RefCell;
@@ -87,6 +87,40 @@ fn storage(d: &PnNvnTexDesc) -> Storage {
 fn storage_is_the_drivers() {
     for (name, d, expected) in &DRIVER {
         assert_eq!(storage(d), *expected, "{name}");
+    }
+}
+
+/// Name, target, format, flags, size, stride; the bytes and alignment the game is told, and the bytes of all its layers.
+#[test]
+fn a_compressible_texture_takes_whole_pages_and_its_layers_stay_packed() {
+    const C: i32 = 0x8;
+    #[rustfmt::skip]
+    let cases = [
+        ("RGBA8 960x540 (STEINS;GATE ELITE)", 1, 0x25, C | 4, [960, 540, 1], 0, (0x260000, 0x10000), 0x258000),
+        ("the same, not compressible", 1, 0x25, 4, [960, 540, 1], 0, (0x258000, 512), 0x258000),
+        ("RGBA8 16x16", 1, 0x25, C, [16, 16, 1], 0, (0x10000, 0x10000), 1024),
+        ("RGBA16F 64x64", 1, 0x29, C, [64, 64, 1], 0, (0x10000, 0x10000), 0x8000),
+        ("RGBA32F 64x64, a whole page already", 1, 0x2e, C, [64, 64, 1], 0, (0x10000, 0x10000), 0x10000),
+        ("STENCIL8 64x64", 1, 0x31, C, [64, 64, 1], 0, (0x10000, 0x10000), 0x1000),
+        ("DEPTH16 64x64", 1, 0x32, C, [64, 64, 1], 0, (0x10000, 0x10000), 0x2000),
+        ("DEPTH32F 960x540", 1, 0x34, C, [960, 540, 1], 0, (0x260000, 0x10000), 0x258000),
+        ("RGBA8 array 64x64x3", 4, 0x25, C, [64, 64, 3], 0, (0x10000, 0x10000), 0xc000),
+        ("R8 64x64", 1, 0x01, C, [64, 64, 1], 0, (0x1000, 512), 0x1000),
+        ("RG8 64x64", 1, 0x0d, C, [64, 64, 1], 0, (0x2000, 512), 0x2000),
+        ("RGB565 320x320", 1, 0x3c, C, [320, 320, 1], 0, (245760, 512), 245760),
+        ("BC7 64x64", 1, 0x4d, C, [64, 64, 1], 0, (0x1000, 512), 0x1000),
+        ("linear RGBA8 64x64", 1, 0x25, C | LINEAR, [64, 64, 1], 256, (0x4000, 32), 0x4000),
+        ("a linear target RGBA8 64x64", 1, 0x25, C | 0x40, [64, 64, 1], 256, (0x4000, 128), 0x4000),
+        ("a buffer of RGBA8", 10, 0x25, C, [64, 1, 1], 0, (256, 4), 256),
+        ("sparse RGBA8 1024x1024", 1, 0x25, C | 0x20, [1024, 1024, 1], 0, (0x400000, 0x10000), 0x400000),
+        ("an unknown format", 1, 0, C, [64, 64, 1], 0, (0, 512), 0),
+    ];
+    for (name, target, format, flags, size, stride, told, texels) in cases {
+        let d = desc(target, format, flags, size, 1, stride, 0);
+        let l = layout(&d, false);
+        assert_eq!(reported(&d, &l), told, "{name}");
+        assert_eq!(l.size, texels, "{name}");
+        assert_eq!(l.layer_size * u64::from(l.layers), texels, "{name}");
     }
 }
 
