@@ -1,7 +1,7 @@
 // opt-in profile code words, independent of the FPS controller.
 // Reuse the expected-byte transaction; allow only literal words in main text.
 #pragma once
-#include "fpslocker_plan.h"
+#include "old_fpslocker_plan.h"
 static inline int dm_option_patch(const char *spec, const char *build,
                                   uint8_t *image, uint64_t text_end) {
     struct fpw_plan p = {0};

@@ -1,0 +1,9 @@
+kind	name	function	commit	fate	where	test	why
+function	asp_fmov_imm8			moved	crates/rt-memory/src/aspect_plan.rs::fmov_imm8	crates/rt-memory/src/aspect_plan.rs::every_shape_has_an_fmov_value_within_3_2_percent	
+function	asp_fmov_value			moved	crates/rt-memory/src/aspect_plan.rs::fmov_value	crates/rt-memory/src/aspect_plan.rs::every_shape_has_an_fmov_value_within_3_2_percent	
+function	asp_plan_apply			moved	crates/rt-memory/src/aspect_plan.rs::words	crates/rt-memory/src/aspect_plan.rs::nothing_is_written_unless_every_row_passes	
+function	asp_plan_parse			moved	crates/rt-memory/src/aspect_plan.rs::parse	crates/rt-memory/src/aspect_plan.rs::malformed_rows_are_refused_for_every_build	
+function	asp_shape			moved	crates/rt-memory/src/aspect_plan.rs::shape	crates/rt-memory/src/aspect_plan.rs::a_shape_is_two_numbers_and_not_16_9	
+function	asp_width			moved	crates/rt-memory/src/aspect_plan.rs::even	crates/rt-memory/src/aspect_plan.rs::widths_and_ratios_follow_the_shape	
+function	asp_word			moved	crates/rt-memory/src/aspect_plan.rs::word	crates/rt-memory/src/aspect_plan.rs::a_ratio_in_registers_follows_the_shape	
+branch	#ifndef DM_ASPECT_PLAN_H			gone			dead: the include guard of a removed header

@@ -23,6 +23,11 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define PN_MEM_SWITCH_APP_POOL 3444572160
 
 /**
+ * Rows of one build.
+ */
+#define PN_MEM_ASPECT_ROWS 64
+
+/**
  * Default bounded capacity for the process-global buffer bounds table.
  */
 #define PN_MEM_BOUNDS_DEFAULT_CAP 16384
@@ -61,6 +66,16 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
  * Default bounded entry limit for the aged hole-punch sweep tracker.
  */
 #define PN_MEM_BSS_SWEEP_DEFAULT_CAP 4096
+
+/**
+ * Rows of one build (NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS 1.70's frame-skip plan has 283).
+ */
+#define PN_MEM_PLAN_ROWS 512
+
+/**
+ * The size of the auxiliary code page, and of the data page after it.
+ */
+#define PN_MEM_PLAN_AUX_PAGE 16384
 
 #define PN_MEM_ABI_VERSION 1
 
@@ -652,6 +667,51 @@ typedef struct PnMapLimit {
     PnMapLimitMode mode;
     PnMapLimitFrom from;
 } PnMapLimit;
+
+/**
+ * The offsets that were written, for the instruction cache.
+ */
+typedef struct PnMemAspectSites {
+    uint64_t off[PN_MEM_ASPECT_ROWS];
+} PnMemAspectSites;
+
+/**
+ * One row of a plan.
+ */
+typedef struct PnMemPlanRow {
+    uint64_t off;
+    /**
+     * The operation's offset (0 for a word).
+     */
+    uint64_t arg;
+    uint32_t expected;
+    uint32_t word;
+    /**
+     * The ADRP's register.
+     */
+    uint32_t reg;
+    /**
+     * The site's letter.
+     */
+    uint8_t place;
+    /**
+     * The operation's letter, `w` for a word.
+     */
+    uint8_t op;
+} PnMemPlanRow;
+
+/**
+ * The rows of the running build.
+ */
+typedef struct PnMemPlan {
+    struct PnMemPlanRow row[PN_MEM_PLAN_ROWS];
+    uint32_t n;
+    bool clock;
+    /**
+     * Whether the plan needs the auxiliary pages.
+     */
+    bool aux;
+} PnMemPlan;
 
 /**
  * How the tracker works, from the switches.
@@ -1314,6 +1374,71 @@ uint64_t pn_mem_map_limit_lift(uint64_t reported,
                                uint64_t margin,
                                uint64_t app_pool,
                                uint64_t limit_pool);
+
+/**
+ * `DM_VK_PICTURE_ASPECT` (`<w>:<h>`) as w / h, or 0: unset, invalid, outside 0.4..4, or within 0.02 of 16:9.
+ *
+ * # Safety
+ * `spec` must be null or NUL-terminated.
+ */
+double pn_mem_aspect_shape(const char *spec);
+
+/**
+ * Writes the rows of `build` for the shape into main: the count (0 when the spec has none for it), -1 (a site outside main),
+ * -2 (a word that is not the expected one), -3 (a width the shape cannot take) or -4 (the spec is malformed). Nothing is
+ * written unless every row passes.
+ *
+ * # Safety
+ * `spec` must be null or NUL-terminated, `build` NUL-terminated, `image` readable and writable for `size` bytes, `sites`
+ * writable.
+ */
+int32_t pn_mem_aspect_apply(const char *spec,
+                            const char *build,
+                            uint8_t *image,
+                            uint64_t size,
+                            double shape,
+                            struct PnMemAspectSites *sites);
+
+/**
+ * Reads the rows of `build` from a spec (`DM_FPSLOCKER_PLAN`; null is an empty one): their count, or -1 when any row is
+ * malformed. `out` is written only when it is not -1.
+ *
+ * # Safety
+ * `spec` must be null or NUL-terminated, `build` NUL-terminated, `out` writable.
+ */
+int32_t pn_mem_plan_parse(const char *spec,
+                          const char *build,
+                          struct PnMemPlan *out);
+
+/**
+ * Writes a plan's words into main and the auxiliary pages: the count, -1 (a site outside main), -2 (a word that is not the
+ * expected one) or -3 (a target out of reach). Nothing is written unless every row passes. `size` is main's without the
+ * auxiliary pages, which start at `code_off` and `data_off`; `owned`: the game keeps its own frame rate, and only the
+ * `r` and `o` rows are written.
+ *
+ * # Safety
+ * `plan` must be one `pn_mem_plan_parse` filled. `image` must be readable and writable for `size` bytes and, unless
+ * `owned`, for the auxiliary pages of a plan with `aux`.
+ */
+int32_t pn_mem_plan_apply(const struct PnMemPlan *plan,
+                          uint8_t *image,
+                          uint64_t size,
+                          uint64_t code_off,
+                          uint64_t data_off,
+                          bool owned);
+
+/**
+ * Writes the words of the player's options (`DM_OPTION_PATCHES`), independent of the frame rate plan: the count (0 when
+ * none is for `build`), -1 (malformed, or a site outside main's text), -2 (a word that is not the expected one) or -4 (a
+ * row that is not a literal word in main). Nothing is written unless every row passes.
+ *
+ * # Safety
+ * `spec` must be null or NUL-terminated, `build` NUL-terminated, `image` readable and writable for `text_end` bytes.
+ */
+int32_t pn_mem_option_patch(const char *spec,
+                            const char *build,
+                            uint8_t *image,
+                            uint64_t text_end);
 
 /**
  * Before the first pool.

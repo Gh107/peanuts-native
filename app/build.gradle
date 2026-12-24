@@ -432,7 +432,7 @@ def recommendOf = { String game ->
 def onlinePlayOf = { String game -> tsvRows(game, 'online_play').with { rs -> rs.isEmpty() || rs[0].size() < 2 ? '' : rs[0].drop(1).collect { it.trim() }.findAll { it }.join(' ').replaceAll(/[\t\n\\"]/, ' ') } }
 def localPlayOf = { String game -> tsvRows(game, 'local_play').with { rs -> rs.isEmpty() || rs[0].size() < 2 ? '' : rs[0].drop(1).collect { it.trim() }.findAll { it }.join(' ').replaceAll(/[\t\n\\"]/, ' ') } }
 def linkPlayOf = { String game -> tsvRows(game, 'link_play').any { it.size() > 1 && it[1].trim() == '1' } ? '1' : '' }   // opt-in join settings only for profiles with checked Link Play
-// game.tsv aspect_plan rows (engine/host/aspect_plan.h): "<main build>,<kind>,m0x<offset>,<expected word>", ';' between them. The loader makes the game's own
+// game.tsv aspect_plan rows (crates/rt-memory/src/aspect_plan.rs): "<main build>,<kind>,m0x<offset>,<expected word>", ';' between them. The loader makes the game's own
 // 16:9 number the picture's shape for a game that needs no camera code of its own. Such a profile gets Game settings > Display > Fill (GameSettings.fillable); fixed
 // shapes under Aspect ratio are its aspect rows, if it has any (aspectsOf)
 def aspectPlanOf = { String game ->

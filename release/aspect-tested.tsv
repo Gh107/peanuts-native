@@ -1,4 +1,4 @@
-# Games whose aspect_plan rows (games/<title ID>/game.tsv, engine/host/aspect_plan.h) were run on a device: a test result, kept out of the profile,
+# Games whose aspect_plan rows (games/<title ID>/game.tsv, crates/rt-memory/src/aspect_plan.rs) were run on a device: a test result, kept out of the profile,
 # which only describes the game. A profile with aspect_plan rows that is not listed here offers Game settings > Display > Fill marked untested on
 # this game (app/build.gradle aspectUntestedOf, the launcher table's column 40, Profile.aspectUntested). Add a game once a device has run
 # its rows, and say in the game's note what was seen; test_aspect_tested.py checks every row names a profile with aspect_plan rows.
