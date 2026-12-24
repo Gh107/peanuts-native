@@ -361,7 +361,7 @@ fn float_format(format: u32) -> Option<(usize, bool)> {
     }
 }
 
-fn half_to_f32(h: u16) -> f32 {
+pub(super) fn half_to_f32(h: u16) -> f32 {
     let (sign, exp, frac) = (u32::from(h >> 15) << 31, h >> 10 & 31, u32::from(h & 1023));
     match exp {
         0 => {

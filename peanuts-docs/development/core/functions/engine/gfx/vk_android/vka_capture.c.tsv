@@ -1,0 +1,33 @@
+kind	name	function	commit	fate	where	test	why
+function	cap_block_hash		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/memory.rs::block_hash	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_block_ptr		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/memory.rs::pieces	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_enc_addr		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/memory.rs::address	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_enc_obj		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/objects.rs::object	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_fail		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/mod.rs::fail	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_flush_objs		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/objects.rs::write_objects	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_hash_block		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/memory.rs::hash	crates/rt-vk-backend/src/diag/capture/memory.rs::a_hash_depends_on_every_byte_and_the_length	
+function	cap_img_read		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/images.rs::read_image	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_in_pool		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/objects.rs::in_pool	crates/rt-vk-backend/src/diag/capture/memory.rs::regions_are_found_by_address	
+function	cap_mem		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/memory.rs::write_memory	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_pool_obj		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/objects.rs::memory_pool	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_pools		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/memory.rs::write_pools	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_put_region		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/memory.rs::write_new_regions	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_reg_add		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/memory.rs::add	crates/rt-vk-backend/src/diag/capture/memory.rs::regions_are_found_by_address	
+function	cap_reg_find		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/memory.rs::find	crates/rt-vk-backend/src/diag/capture/memory.rs::regions_are_found_by_address	
+function	cap_reg_hash		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/memory.rs::write_new_regions	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_reg_write		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/memory.rs::write_new_regions	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_registries		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/registry.rs::write_registries	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_seg_get		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/objects.rs::index	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_seg_write		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/objects.rs::write_segment	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_tex_enc		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/objects.rs::encode_texture	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_tex_obj		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/objects.rs::texture_object	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_tex_read		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/images.rs::read_texture	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_tex_refresh		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/images.rs::read_uploaded_again	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	cap_where		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/objects.rs::place	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	half_f		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/draws.rs::half_to_f32	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	lin8		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/picture.rs::srgb	crates/rt-vk-backend/src/diag/capture/picture.rs::floats_are_shown_as_srgb	
+function	nvn_cap_enabled		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/mod.rs::read_setting	crates/rt-vk-backend/src/diag/capture/mod.rs::the_setting_names_a_frame_or_a_time	
+function	pent_cmp		b2a40a78d1	gone			replaced by the sort by address in memory.rs write_pools
+function	plane_block		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/images.rs::block	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
+function	uf		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/picture.rs::small_float	crates/rt-vk-backend/src/diag/capture/picture.rs::floats_are_shown_as_srgb	
+function	un8		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/picture.rs::unorm	crates/rt-vk-backend/src/diag/capture/picture.rs::floats_are_shown_as_srgb	

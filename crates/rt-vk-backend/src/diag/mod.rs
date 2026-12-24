@@ -12,6 +12,7 @@
 //! The replay thread records; the completion callbacks may run on another thread. All state is behind one lock, except the
 //! dispatch counts, which only the replay thread touches and which must stay as cheap as a table lookup.
 
+mod capture;
 pub(crate) mod cfmt;
 mod conformance;
 mod dispatch;
@@ -29,6 +30,7 @@ mod textures;
 mod watch;
 mod work;
 
+pub use capture::*;
 pub use conformance::*;
 pub use dispatch::*;
 pub use draws::*;

@@ -1,5 +1,5 @@
 line	ref	note	disposition	proof	phase	function
-624	note	the presented window's origin	open		intake	nvn_cap_present
+296	note	the presented window's origin	open		intake	cap_presented
 -	PEANUTS	PEANUTS(upstream-candidate)	obsolete	upstream #3464 removed bare marker comment		cap_registries
 -	PEANUTS	PEANUTS(upstream-candidate)	obsolete	upstream #3464 removed bare marker comment		cap_registries
 -	PEANUTS	PEANUTS: the presented window's origin	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		nvn_cap_present
