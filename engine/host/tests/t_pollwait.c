@@ -53,10 +53,10 @@ static void poll_step(int64_t wait_ns, int sleep_too, uint32_t event) {
 static void poll_run(int64_t wait_ns, int sleep_too, uint32_t event) {
     atomic_fetch_add(&poll_clock, 30000);   // guest work ends the previous run
     uint64_t b0 = backoffs();
-    for (int i = 0; i < 200; i++) {   // 0 through 1.99 ms: no backoff yet
+    for (int left = 2000000, step = wait_ns ? 10000 : 2500; left; left -= step) {   // 0 to just under 2 ms: no backoff yet
         poll_step(wait_ns, sleep_too, event);
         assert(backoffs() == b0);
-        atomic_fetch_add(&poll_clock, 10000);
+        atomic_fetch_add(&poll_clock, step);
     }
     poll_step(wait_ns, sleep_too, event);   // exactly 2 ms: the wait (and any yield) backs off
     assert(backoffs() == b0 + 1 + sleep_too);
@@ -93,11 +93,11 @@ int main(void) {
     assert(backoffs() == b0 + 1);
     puts("PASS: a 20 us gap keeps the run; longer gaps reset it");
 
-    poll_run(500, 0, 0);
+    poll_run(0, 0, 0);
     b0 = backoffs();
     r[0] = 0; r[1] = me_handle; svc_thread(0x0C, r); assert(r[0] == 0);
-    poll_step(500, 0, 0); assert(backoffs() == b0);
-    puts("PASS: an intervening non-poll SVC resets the run");
+    poll_step(0, 0, 0); assert(backoffs() == b0);
+    puts("PASS: waits with a timeout of 0 back off at 2 ms too, and an intervening non-poll SVC resets the run");
 
     poll_run(500, 0, 0);
     b0 = backoffs();

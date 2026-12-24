@@ -153,7 +153,7 @@ static void yield1(uint64_t x19, uint64_t x28) {
 static void poll1(int64_t ns, int woken) {
     int64_t a, b, r = woken ? 0 : R_TIMEOUT;
     svc();
-    BOTH(a = old_poll_begin(ns), b = poll_wait_begin(ns));
+    BOTH(a = old_poll_begin(ns), b = poll_wait_begin(ns, NULL, 0));   // a timeout of 0, new since, never comes here
     if (a != b && nf++ < 5) printf("DIFF DM_SPIN=%s: timeout %lld, was %lld\n", spec ? spec : "(unset)", (long long)b, (long long)a);
     check("timed wait");
     seen[POLL_LONG] += a != ns;

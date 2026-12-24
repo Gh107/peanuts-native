@@ -83,6 +83,16 @@
 //! time), and once the run has lasted the back-off's start its timeout becomes the back-off's sleep, which, unlike the
 //! sleep, ends at once when the wait is signalled. The yields' register test does not apply: at the SVC the SDK's own
 //! frames hold the time left (SDK 3.5.1 InternalConditionVariableImplByHorizon::TimedWait, x21).
+//!
+//! # Waits with a timeout of 0
+//!
+//! TryWaitEvent, TryWaitAny, or a TimedWait with nothing left ask and never wait. On the Switch a loop of them costs a
+//! thread of another core nothing; here it takes a host core from the threads doing the work. They are steps of the
+//! same run, and once it has lasted the back-off's start the question becomes a real wait for the back-off's sleep,
+//! which ends at once with the answer when it is signalled. A loop that works between its questions looks much the
+//! same, and a wait at each would stretch it (5 µs of work a step: about fifty times), so the rule is narrower than
+//! for the short waits: at most 3 µs of guest work between two steps, and the yields' register test, with the return
+//! address and what is asked about.
 
 use crate::yield_sites::PnYieldSites;
 use std::ffi::{CStr, c_char};
@@ -91,6 +101,8 @@ use std::ffi::{CStr, c_char};
 const YIELD_IDLE_NS: u64 = 50_000;
 /// A wait goes on while at most this much guest work comes between its steps (spin gates, short timed waits).
 const SPIN_GAP_NS: u64 = 20_000;
+/// The same for a wait with a timeout of 0: a loop that does short work between its questions is not a wait.
+const ASK_GAP_NS: u64 = 3_000;
 /// The shortest wait at a yield whose period is learned.
 const LEARN_NS: u64 = 1_000_000;
 /// The periods between two such waits that a frame limiter can have.
@@ -252,6 +264,13 @@ pub struct PnYieldWait {
     periods: u32,
 }
 
+/// The registers a loop keeps while it waits, as one number.
+fn signature<'a>(regs: impl IntoIterator<Item = &'a u64>) -> u64 {
+    regs.into_iter().fold(0xcbf2_9ce4_8422_2325, |h: u64, r| {
+        (h ^ r).wrapping_mul(0x100_0000_01b3)
+    })
+}
+
 impl PnYieldWait {
     fn yield_begin(
         &mut self,
@@ -260,9 +279,7 @@ impl PnYieldWait {
         svc: u64,
         now: u64,
     ) -> PnYieldStep {
-        let sig = regs.iter().fold(0xcbf2_9ce4_8422_2325, |h: u64, r| {
-            (h ^ r).wrapping_mul(0x100_0000_01b3)
-        });
+        let sig = signature(regs);
         let same_run = self.svc.wrapping_add(1) == svc;
         let moved = if rules.sites != 0 {
             self.sites.moved(same_run, sig, rules.sites)
@@ -288,6 +305,40 @@ impl PnYieldWait {
         let mut step = self.paced(rules, sleep, now);
         step.ask_idle = rules.cap_ns != 0 && rules.pace && sleep == 0 && run >= YIELD_IDLE_NS;
         step
+    }
+
+    /// A short timed wait → the timeout to wait with.
+    fn poll_begin(&mut self, rules: &PnSpinRules, svc: u64, now: u64, timeout: i64) -> i64 {
+        if self.svc.wrapping_add(1) != svc || now.wrapping_sub(self.ret) > SPIN_GAP_NS {
+            self.t0 = now;
+        }
+        self.svc = svc;
+        let sleep = rules.backoff(now.wrapping_sub(self.t0));
+        if sleep <= timeout as u64 {
+            timeout
+        } else {
+            sleep as i64
+        }
+    }
+
+    /// A wait with a timeout of 0 → the timeout to wait with.
+    fn ask_begin(
+        &mut self,
+        rules: &PnSpinRules,
+        regs: &[u64; 31],
+        what: u64,
+        svc: u64,
+        now: u64,
+    ) -> u64 {
+        let sig = signature(regs[19..29].iter().chain([&regs[30], &what]));
+        let same_run = self.svc.wrapping_add(1) == svc && now.wrapping_sub(self.ret) <= ASK_GAP_NS;
+        if !same_run || (self.sig != sig && self.sig2 != sig) {
+            self.t0 = now;
+        }
+        self.svc = svc;
+        self.sig2 = self.sig;
+        self.sig = sig;
+        rules.backoff(now.wrapping_sub(self.t0))
     }
 
     /// The last run was a wait that ended at `self.ret`: learns the period of waits that recur with the same registers.
@@ -417,24 +468,27 @@ pub extern "C" fn pn_sched_spin_end(w: &mut PnYieldWait, ret: u64) -> u64 {
 }
 
 /// A short timed wait at `now`, the thread's `svc`th SVC → the timeout to wait with: the guest's `timeout`, or the
-/// back-off's sleep when that is longer.
+/// back-off's sleep when that is longer. `x0` (the caller's x0-x30) and `what` (the handle or address it waits on) are
+/// for a timeout of 0.
+///
+/// # Safety
+///
+/// `x0` must point to 31 registers when `timeout` is 0.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_sched_poll_begin(
+pub unsafe extern "C" fn pn_sched_poll_begin(
     w: &mut PnYieldWait,
     rules: &PnSpinRules,
+    x0: *const u64,
+    what: u64,
     svc: u64,
     now: u64,
     timeout: i64,
 ) -> i64 {
-    if w.svc.wrapping_add(1) != svc || now.wrapping_sub(w.ret) > SPIN_GAP_NS {
-        w.t0 = now;
-    }
-    w.svc = svc;
-    let sleep = rules.backoff(now.wrapping_sub(w.t0));
-    if sleep <= timeout as u64 {
-        timeout
+    if timeout == 0 {
+        // SAFETY: the caller's contract above.
+        w.ask_begin(rules, unsafe { &*x0.cast() }, what, svc, now) as i64
     } else {
-        sleep as i64
+        w.poll_begin(rules, svc, now, timeout)
     }
 }
 
@@ -532,7 +586,7 @@ mod tests {
         /// One short timed wait of 500 ns that times out at once; whether its timeout was the back-off's sleep.
         fn poll(&mut self) -> bool {
             self.svc += 1;
-            let to = pn_sched_poll_begin(&mut self.w, &self.rules, self.svc, self.now, 500);
+            let to = self.w.poll_begin(&self.rules, self.svc, self.now, 500);
             pn_sched_poll_timed_out(&mut self.w, self.now);
             to != 500
         }
@@ -545,6 +599,37 @@ mod tests {
                 self.now += 10_000;
             }
             assert!(self.poll(), "at exactly 2 ms");
+        }
+
+        /// One wait with a timeout of 0 on `what`, unanswered, with `x19` and the return address; whether it waited.
+        fn asks(&mut self, x19: u64, lr: u64, what: u64) -> bool {
+            self.svc += 1;
+            let mut regs = [0u64; 31];
+            (regs[19], regs[30]) = (x19, lr);
+            let (rules, x0) = (&self.rules, regs.as_ptr());
+            // SAFETY: x0 points to the 31 registers above.
+            let to =
+                unsafe { pn_sched_poll_begin(&mut self.w, rules, x0, what, self.svc, self.now, 0) };
+            self.now += to as u64;
+            pn_sched_poll_timed_out(&mut self.w, self.now);
+            to != 0
+        }
+
+        /// How long a loop asked, `gap` of work between two questions, before it waited for real; within 5 ms.
+        fn asked(&mut self, gap: u64, mut ask: impl FnMut(&mut Self, u64) -> bool) -> Option<u64> {
+            self.now += 100_000;
+            let t0 = self.now;
+            for i in 0.. {
+                let run = self.now - t0;
+                if run >= 5_000_000 {
+                    break;
+                }
+                if ask(self, i) {
+                    return Some(run);
+                }
+                self.now += gap;
+            }
+            None
         }
 
         /// A pass of a spin wait; whether it gave the core up, and until when the thread counts as waiting.
@@ -705,8 +790,42 @@ mod tests {
     fn a_short_wait_keeps_a_timeout_longer_than_the_sleep() {
         let mut w = PnYieldWait::default();
         let rules = PnSpinRules::parse(b"backoff=10:0");
-        assert_eq!(pn_sched_poll_begin(&mut w, &rules, 1, 5, 15_000), 15_000);
-        assert_eq!(pn_sched_poll_begin(&mut w, &rules, 2, 5, 9_999), 10_000);
+        assert_eq!(w.poll_begin(&rules, 1, 5, 15_000), 15_000);
+        assert_eq!(w.poll_begin(&rules, 2, 5, 9_999), 10_000);
+    }
+
+    #[test]
+    fn waits_with_a_timeout_of_0_wait_for_real_after_2_ms() {
+        let mut t = Thread::new(RULES, false);
+        assert_eq!(t.asked(2_500, |t, _| t.asks(7, 1, 5)), Some(2_000_000));
+        t.now += 3_000;
+        assert!(t.asks(7, 1, 5), "a 3 µs gap keeps the run");
+        pn_sched_poll_woken(&mut t.w);
+        assert!(!t.asks(7, 1, 5), "an answer ends it");
+        let two = t.asked(2_500, |t, i| t.asks(7, 1, i % 2));
+        assert_eq!(two, Some(2_002_500), "two questions in turn");
+        let yields = t.asked(1_000, |t, _| {
+            let waited = t.asks(7, 1, 5);
+            t.yields(9);
+            waited
+        });
+        assert!(yields.is_some_and(|run| (2_000_000..2_010_000).contains(&run)));
+        t.rules.cap_ns = 0;
+        assert_eq!(t.asked(2_500, |t, _| t.asks(7, 1, 5)), None, "backoff=0");
+    }
+
+    #[test]
+    fn a_loop_that_works_between_its_questions_never_waits() {
+        let mut t = Thread::new(RULES, false);
+        assert_eq!(t.asked(3_001, |t, _| t.asks(7, 1, 5)), None, "short work");
+        assert_eq!(t.asked(500, |t, i| t.asks(i, 1, 5)), None, "it moves on");
+        assert_eq!(t.asked(500, |t, i| t.asks(7, i % 3, 5)), None, "places");
+        assert_eq!(t.asked(500, |t, i| t.asks(7, 1, i % 3)), None, "events");
+        let other_call = t.asked(500, |t, _| {
+            t.svc += 1;
+            t.asks(7, 1, 5)
+        });
+        assert_eq!(other_call, None, "another SVC between");
     }
 
     #[test]

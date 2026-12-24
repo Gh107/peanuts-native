@@ -1449,17 +1449,17 @@ void dm_spin_wait(uint64_t gate, uint64_t site) {
     if (s.wait) { me->nyield++; yield_sleep(me, s.sleep_ns); }
     atomic_store_explicit(&me->ypoll_until, pn_sched_spin_end(&me->ywait, now_ns()), memory_order_relaxed);
 }
-// Short timed waits are polls (yield_wait.rs): a wait with a timeout under 20 µs is a step of the run of yields. → the timeout to wait with
-static int64_t poll_wait_begin(int64_t ns) {
-    if (ns <= 0 || ns >= 20000 || dm_detclock_enabled()) return ns;
+// Short timed waits are polls (yield_wait.rs): a wait with a timeout under 20 µs is a step of the run of yields; with one of 0 also by regs and what it asks about. → the timeout to wait with
+static int64_t poll_wait_begin(int64_t ns, const uint64_t *regs, uint64_t what) {
+    if (ns < 0 || ns >= 20000 || dm_detclock_enabled()) return ns;
     thr_t *me = pthread_getspecific(g_keythr); if (!me) return ns;
-    int64_t to = pn_sched_poll_begin(&me->ywait, spin_rules(), me->nsvc, now_ns(), ns);
+    int64_t to = pn_sched_poll_begin(&me->ywait, spin_rules(), regs, what, me->nsvc, now_ns(), ns);
     if (to != ns) { me->nyield++; me->nbackoff++; }   // counted as a yield that backed off (the power line)
     return to;
 }
 // After the wait (ns: the guest's timeout): a signalled wait ends the run, the loop moves on
 static void poll_wait_end(int64_t ns, int64_t r) {
-    if (ns <= 0 || ns >= 20000 || dm_detclock_enabled()) return;
+    if (ns < 0 || ns >= 20000 || dm_detclock_enabled()) return;
     thr_t *me = pthread_getspecific(g_keythr); if (!me) return;
     if (r == R_TIMEOUT) pn_sched_poll_timed_out(&me->ywait, now_ns()); else pn_sched_poll_woken(&me->ywait);
 }
@@ -1717,7 +1717,7 @@ static int svc_thread_impl(int num, uint64_t *regs) {
         st32(key, 1);
         t->wkey = key; t->waddr = addr; t->wtag = (uint32_t)regs[2];
 #endif
-        int64_t r = block(t, 2, poll_wait_begin((int64_t)regs[3]));   // Timeout: the lock is not re-acquired (user mode takes it itself)
+        int64_t r = block(t, 2, poll_wait_begin((int64_t)regs[3], regs, key));   // Timeout: the lock is not re-acquired (user mode takes it itself)
         pthread_mutex_unlock(&G);
         poll_wait_end((int64_t)regs[3], r);
         regs[0] = (uint64_t)r; return 1;
@@ -1740,7 +1740,7 @@ static int svc_thread_impl(int num, uint64_t *regs) {
         int ok = type == 3 ? ld64(addr) == regs[2] : type == 2 ? (int32_t)v == val : (int32_t)v < val;
         if (ok && type == 1) { while (!cas32(addr, &v, v - 1)) if (!((int32_t)v < val)) { ok = 0; break; } }
         if (!ok) r = R_BAD_STATE;
-        else { t->waddr = addr; r = block(t, 3, poll_wait_begin((int64_t)regs[3])); }
+        else { t->waddr = addr; r = block(t, 3, poll_wait_begin((int64_t)regs[3], regs, addr)); }
         pthread_mutex_unlock(&G);
         if (ok) poll_wait_end((int64_t)regs[3], r);
         regs[0] = (uint64_t)r; return 1;
@@ -1788,7 +1788,7 @@ static int svc_thread_impl(int num, uint64_t *regs) {
         regs[0] = (uint64_t)r; return 1;
     }
     case 0x18: {  // WaitSynchronization(→w1 index; x1 handle array, w2 count, x3 timeout)
-        thr_t *t = cur(); const uint32_t *hs = (const uint32_t *)regs[1]; int n = (int)regs[2]; int64_t ns = poll_wait_begin((int64_t)regs[3]);
+        thr_t *t = cur(); const uint32_t *hs = (const uint32_t *)regs[1]; int n = (int)regs[2]; int64_t ns = poll_wait_begin((int64_t)regs[3], regs, n > 0 ? hs[0] : 0);
         int64_t deadline = ns > 0 ? (dm_detclock_enabled() ? (int64_t)guest_ns() : now_mono_ns()) + ns : 0;
         pthread_mutex_lock(&G);
         int64_t r; int idx = -1;

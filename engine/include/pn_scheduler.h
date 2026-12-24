@@ -2295,10 +2295,17 @@ uint64_t pn_sched_spin_end(struct PnYieldWait *w,
 
 /**
  * A short timed wait at `now`, the thread's `svc`th SVC → the timeout to wait with: the guest's `timeout`, or the
- * back-off's sleep when that is longer.
+ * back-off's sleep when that is longer. `x0` (the caller's x0-x30) and `what` (the handle or address it waits on) are
+ * for a timeout of 0.
+ *
+ * # Safety
+ *
+ * `x0` must point to 31 registers when `timeout` is 0.
  */
 int64_t pn_sched_poll_begin(struct PnYieldWait *w,
                             const struct PnSpinRules *rules,
+                            const uint64_t *x0,
+                            uint64_t what,
                             uint64_t svc,
                             uint64_t now,
                             int64_t timeout);
