@@ -45,6 +45,15 @@ class FenceRing(unittest.TestCase):
         self.assertEqual(source.count(WAITS), 1)
         self.assertTrue(any(run.returncode for run in self.runs(source.replace(WAITS, "    "), range(1, 4))))
 
+    def test_the_queue_gets_idle_while_submissions_come_in(self) -> None:
+        source = (ROOT / SOURCE).read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "idle.inc").write_text(between(source, "int vka_queue_idle(void)", "uint64_t vka_fence_queued(void)"), encoding="utf-8")
+            exe = Path(tmp) / "idle"
+            subprocess.run([HOST_CC, "-std=gnu11", "-w", "-g", ROOT / "tests/native/t_queue_idle.c", f"-I{tmp}", f"-I{ROOT / 'third_party/vulkan-headers/include'}", "-o", exe, "-lpthread"], check=True)
+            run = subprocess.run([exe], capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

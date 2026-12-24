@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// vka_queue_idle of vka_dev.c (cut out by tests/test_fence_ring.py) while the replay goes on submitting. Submissions that come in between its wait and the queue's lock are held at gates,
+// which a CPU wait for the last fence or the event of a submission after them opens: vkQueueWaitIdle under the lock would never return.
+#include <assert.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <vulkan/vulkan_core.h>
+
+#define VRED(...) (printf("[RED] " __VA_ARGS__), puts(""))
+static struct { VkDevice dev; VkQueue q; VkSemaphore tl; uint64_t tl_queued; pthread_mutex_t qmu; } V = {.qmu = PTHREAD_MUTEX_INITIALIZER};
+static uint64_t reserved, gpu, now, blocked;   // the last fence reserved, what the GPU has done, the clock, the fence a CPU thread waits for
+static int coming, gates, stuck, idles;        // gated submissions still to come in, closed gates, whether they stay closed, vkQueueWaitIdle calls
+static VkResult answer;
+static uint64_t now_ns(void) { return now; }
+static uint64_t vka_fence_queued(void) { return V.tl_queued; }
+static uint64_t vka_fence_last(void) { return reserved; }
+static uint64_t vka_hang_ns(void) { return 1000000000; }
+static int hung;   // 2: found while the gates are drained
+static int vka_hung(void) { return hung == 1; }
+static int vka_worker_cpu_wait(uint64_t f) { gpu = blocked = f; return 1; }
+static void vka_worker_cpu_wait_end(int w) {   // (a part of a submission: nothing on the timeline tells of it)
+    assert(w), blocked = 0;
+    if (coming) coming--, gates++, reserved++;
+}
+static int vka_gate_pending(void) { return gates; }
+static int vka_gate_drain(uint64_t ns) {
+    assert(!pthread_mutex_trylock(&V.qmu) && !pthread_mutex_unlock(&V.qmu));
+    now += ns;
+    if (hung) hung = 1, gates = 0;
+    if (blocked == reserved && !stuck) gates = 0;
+    return gates;
+}
+static VkResult wait_semaphores(VkDevice d, const VkSemaphoreWaitInfo *i, uint64_t ns) { (void)d, (void)ns; assert(gpu >= *i->pValues); return answer; }
+static VkResult wait_idle(VkQueue q) {
+    (void)q, idles++;
+    assert(pthread_mutex_trylock(&V.qmu));
+    if (gates || hung) puts("the queue waits at a gate while its lock is held"), exit(1);
+    return VK_SUCCESS;
+}
+static struct { PFN_vkWaitSemaphores vkWaitSemaphores; PFN_vkQueueWaitIdle vkQueueWaitIdle; } vk = {wait_semaphores, wait_idle};
+#include "idle.inc"
+int main(void) {
+    V.tl_queued = reserved = 3;
+    assert(vka_queue_idle() == 1 && idles == 1);
+    coming = 12;
+    assert(vka_queue_idle() == 1 && idles == 2 && !coming && !gates);
+    coming = stuck = 1;
+    assert(vka_queue_idle() == 0 && idles == 2 && now >= vka_hang_ns());
+    gates = 0, coming = 1, hung = 2;
+    assert(vka_queue_idle() == 0 && idles == 2);
+    hung = gates = 0, answer = VK_TIMEOUT;
+    assert(vka_queue_idle() == 0 && idles == 2 && !pthread_mutex_trylock(&V.qmu));
+    puts("the queue is idle, and its lock was never held over a gate");
+    return 0;
+}

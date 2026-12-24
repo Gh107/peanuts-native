@@ -194,12 +194,7 @@ int vka_desc_lock_on;
 // Before vka_enc_install, so the encoder's own entry for the push (R.vkCmdPushDescriptorSetKHR) is the locked one
 static void desc_lock_install(const char *driver_name) {
     char ver[32]; vka_qcom_version(V.props.driverVersion, ver, sizeof ver);
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    const struct PnEngineConfig *cfg = vka_rt_cfg();
-    int dl = cfg ? cfg->dev.desc_lock : -1;
-#else
-    int dl = -1;
-#endif
+    int dl = DEV_CFG(dev.desc_lock, -1);
     int set = dl >= 0;
     vka_desc_lock_on = set ? (dl != 0) : vka_hal_defaults()->desc_lock;
     if (vka_desc_lock_on && vk.vkUpdateDescriptorSets && !g_desc_upd) {
@@ -960,6 +955,8 @@ static VkResult submit_x(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, co
 // A CPU wait on that value (vka_worker_cpu_wait): a gate the GPU is held at with nothing before it opens (the GPU would wait for this thread), as for any CPU fence wait.
 // Frame generation's teardown waited with vkQueueWaitIdle on the present thread while a gate held the queue and vka_gate_host_stall kept the gate's time from running:
 // Super Mario Bros. Wonder's program 1 hung when frame generation was switched on and off (the submission behind the gate never ran, the present never came back)
+// vkQueueWaitIdle has the queue's lock, so nothing is submitted meanwhile: a gate that came in after that wait, which only a later submission's event opens, would stay closed. It
+// is called with no gate on the queue (each is counted before its submission takes the lock); one there is opened first, as for a CPU wait on the last fence
 int vka_queue_idle(void) {
     if (vka_hung()) return 0;
     uint64_t q = vka_fence_queued();
@@ -967,9 +964,26 @@ int vka_queue_idle(void) {
     int cw = q ? vka_worker_cpu_wait(q) : 0;
     VkResult r = q ? vk.vkWaitSemaphores(V.dev, &wi, vka_hang_ns()) : VK_SUCCESS;
     vka_worker_cpu_wait_end(cw);
-    if (r) { VRED("queue idle: fence %llu not reached in %.1f s (%d): not waited for", (unsigned long long)q, vka_hang_ns() / 1e9, r); return 0; }
-    pthread_mutex_lock(&V.qmu); vk.vkQueueWaitIdle(V.q); pthread_mutex_unlock(&V.qmu);
-    return 1;
+    if (r) {
+        VRED("queue idle: fence %llu not reached in %.1f s (%d): not waited for", (unsigned long long)q, vka_hang_ns() / 1e9, r);
+        return 0;
+    }
+    for (uint64_t t0 = now_ns();;) {
+        pthread_mutex_lock(&V.qmu);
+        int closed = vka_hung() || vka_gate_pending();   // (after a hang a gate counts as open though nothing opened it)
+        if (!closed)
+            vk.vkQueueWaitIdle(V.q);
+        pthread_mutex_unlock(&V.qmu);
+        if (!closed)
+            return 1;
+        if (vka_hung() || now_ns() - t0 > vka_hang_ns()) {
+            VRED("queue idle: a GPU wait for the CPU did not end in %.1f s: not waited for", (now_ns() - t0) / 1e9);
+            return 0;
+        }
+        cw = vka_worker_cpu_wait(vka_fence_last());
+        vka_gate_drain(50000000);
+        vka_worker_cpu_wait_end(cw);
+    }
 }
 uint64_t vka_fence_queued(void) { return __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE); }
 
