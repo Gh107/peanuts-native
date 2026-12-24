@@ -349,7 +349,9 @@ static void preparing(uint32_t at) {
     if (layers >= 0) {   // (nothing goes wrong, and the draws are triangles, as what is prepared)
         swings = skips_at = deadly = refuses_pre = classic = depth_zero = 0; backend = 0; V.geom = 1;
         cfg.pso.pso_prep = 2; cfg.pso.pso_parts_delta = true; cfg.pso.pso_prep_depth0 = 0; total_mb = 16384; avail_mb = 8192;
+#ifdef NEW
         cfg.shader.vs_layer = layers; cfg.pso.gs_fixed_topology = layers == 2;
+#endif
     }
     if (unknown) {   // (a phone that does not merge its shards, and nothing goes wrong)
         swings = skips_at = deadly = refuses_pre = classic = depth_zero = 0; backend = 0;

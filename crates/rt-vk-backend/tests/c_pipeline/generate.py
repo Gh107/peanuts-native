@@ -26,7 +26,7 @@ from library import changed  # noqa: E402
 # What the old C is given, or the preparing step would never end: a thread held back when the last program was taken went on waiting, and one given up in the
 # driver kept its turn from the others. It also ended early when all its threads had been renewed as it waited for memory, and held a program that was made while it
 # looked for one that was not. And in its files: a stamp only goes with the caches it is of, which go with it; a main file that could not be written is not
-# written again and again; a shard without a part is none
+# written again and again; a shard without a part is none. A save refused after a slow pipeline is made as soon as it may be, not after the long wait
 HELD = '(me >= tgt || (atomic_load(&g_pp_actions) & PN_PREP_ACT_THROTTLE_WAIT))'
 MORE = ' + ({ int n = 0; for (int g = 0; g < %s; g++) n += pn_prep_gone(g); n; })'
 ENDS = {f'if {HELD}': f'if ({HELD} && atomic_load(&g_pp_next) < g_pp_total)', 'int tgt = atomic_load(&g_pp_target_threads);': f'int tgt = atomic_load(&g_pp_target_threads){MORE % "me"};',
@@ -36,7 +36,11 @@ ENDS = {f'if {HELD}': f'if ({HELD} && atomic_load(&g_pp_next) < g_pp_total)', 'i
         'pn_pso_shard_idx_op(g_pcl_path, -1);': 'pn_pso_shard_idx_op(g_pcl_path, -1); unlink(sp); unlink(g_pcl_path);', 'if (!n && !g_nshards) {': 'if (!n && !g_nshards) { unlink(sp);',
         '} else if (q > 0) {': '} else if (q > 32) {', 'if (wrote_stamp && out_persisted && fallback_low': 'if (wrote_stamp) g_learn_main = atomic_load(&g_learn_done);\n        if (wrote_stamp && out_persisted && fallback_low',
         'if (!live) break;': 'if (!live && (stopping || !(atomic_load(&g_pp_actions) & PN_PREP_ACT_THROTTLE_WAIT) || atomic_load(&g_pp_next) >= g_pp_total)) break;',
-        '    uint32_t made_to =': '    low = pp_compute_low_locked(up);\n    uint32_t made_to ='}
+        '    uint32_t made_to =': '    low = pp_compute_low_locked(up);\n    uint32_t made_to =',
+        'void vka_pso_save(int force) {': 'static int slow_waits;\nvoid vka_pso_save(int force) {',
+        'if (s < 1) s = 1;\n        if (force != 2 && made': 'if (s < 1) s = 1;\n        slow_waits |= force == 2; if (slow_waits && s > 3) s = 3;\n        if (!slow_waits && made',
+        '    g_save_ns = t;\n    if (force == 1)': '    g_save_ns = t; slow_waits = 0;\n    if (force == 1)',
+        'if (g_sv_up) { pthread_mutex_lock(&g_sv_mu); g_sv_want = 1;': 'if (g_sv_up) { slow_waits = 0; pthread_mutex_lock(&g_sv_mu); g_sv_want = 1;'}
 STATIC = re.compile(r'^(?:static|typedef)\b[^;={(]*?\b(\w+)(?=\s*(?:\(|=|;|\[))', re.M)
 
 
