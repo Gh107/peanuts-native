@@ -50,6 +50,7 @@ public final class GamePagePort {
         f.savesLine = UserSaves.several(a, g) ? UserSaves.saveOf(a, g, "save").replace(" of " + g.name, "") : null;
         f.meta = done -> GameMeta.loadControl(new File(g.gameDir), Edition.control(a, g), m -> done.meta(m.icon, m.version, m.publisher));
         f.sheet = dev.peanuts.ui.GameSheet.forPage(a, g.titleId, g.name);   // its Build area
+        if (f.sheet.unfinished()) f.play = null;   // its import was stopped part way: the page's yellow button is Build, as Play would refuse it
         String area = dev.peanuts.ui.GamePage.area(g.titleId);
         String was = tab();
         harvesting = true;

@@ -165,8 +165,12 @@ public final class GameSheet {
         return foundLine();
     }
 
+    /** A listed game whose import was stopped part way (LibraryScanner.Title.unfinished): it is built again before it plays */
+    public boolean unfinished() { return title != null && title.unfinished && title.status == LibraryScanner.Status.BUILD; }
+
     /** "Not built yet. Update 1.0.3 and 1 DLC found." */
     private String foundLine() {
+        if (unfinished()) return "Its last import was stopped. Build puts it right.";
         List<String> items = new ArrayList<>();
         if (chosenUpdate != null) items.add("update " + versionWords(chosenUpdate.version));
         int n = dlcIn();

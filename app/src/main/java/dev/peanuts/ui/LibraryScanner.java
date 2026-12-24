@@ -99,7 +99,7 @@ final class LibraryScanner {
         final List<Source> originals = new ArrayList<>();
         Status status = Status.BUILD;
         VersionState versionState = VersionState.UNKNOWN;
-        boolean unfinished;   // a direct game whose import was stopped part way (NspDirect.unfinished): it has a pack, but Play refuses it until it is built again
+        boolean unfinished;   // a direct game whose import was stopped part way (NspDirect.unfinished): it has a pack, and is built again before it plays
         /** The profile's builds (game.tsv build rows, via Profile.buildMap/display): version → display ("1.0.1"), null when game.tsv names none. Empty: no
          *  profile, or the reflective read failed */
         Map<Long, String> supportedBuilds = Collections.emptyMap();
@@ -366,6 +366,12 @@ final class LibraryScanner {
      *  main's build is (LibraryWalk.versionOf: a base or one version's folder that holds an update's whole code, GitHub issue #370), else the base's */
     private List<Source> dump(File d) {
         String id = Upstream.titleIdOf(d);
+        if (id == null && dev.peanuts.build.NspDirect.isDirect(d)) {   // a stopped import has its code aside: the manifest says whose folder it is
+            try {
+                dev.peanuts.build.NspDirect.Manifest m = dev.peanuts.build.NspDirect.read(d);
+                if (m.titleId.length() == 16) return Collections.singletonList(new Source(d, BASE, m.titleId, m.titleId, m.version, "", ""));
+            } catch (IOException e) { /* as a folder that is no game */ }
+        }
         if (id == null) return Collections.emptyList();
         long v = 0;
         File[] ups = new File(d, "updates").listFiles(File::isDirectory);
