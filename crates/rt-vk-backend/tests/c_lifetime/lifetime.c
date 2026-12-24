@@ -241,6 +241,10 @@ static vka_img *live_first(const uint8_t *mem, int *k), *live_next(const vka_img
 #define linger_prune_locked pn_vkb_tex_linger_prune
 #define cancel_region_writes(im) do {} while (0)   // (none wait here: tests/c_writes)
 #define redo_add_locked pn_vkb_tex_read_again
+static void wb_queue_locked(vka_img *im) {   // (a GPU write queues it: tests/c_writes)
+    if (!im->wb_pending && pn_tex_wb_queue_push(g_tc.write_backs, (uint64_t)(uintptr_t)im)) im->wb_pending = 1, im->refs++;
+}
+#define wb_get() g_tc.write_backs
 #define prune_now(urgent) pn_vkb_tex_prune(urgent)
 static int mem_lifetime(void) { return profile.mem_lifetime; }
 static void log_said(const char *line) { log_line("%s", line); }

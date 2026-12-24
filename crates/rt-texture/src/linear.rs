@@ -13,7 +13,7 @@ pub fn is_linear(d: &PnNvnTexDesc) -> bool {
     d.flags & (LINEAR | LINEAR_RENDER_TARGET) != 0
 }
 
-pub(crate) fn stride(d: &PnNvnTexDesc, l: &PnNvnTexLayout, fallback: usize) -> usize {
+pub fn stride(d: &PnNvnTexDesc, l: &PnNvnTexLayout, fallback: usize) -> usize {
     if d.stride != 0 {
         d.stride as usize
     } else if d.height != 0 && is_linear(d) {

@@ -692,12 +692,6 @@ static void passes(void) {
     int p_samples = (int)(below(20) ? 1 : 4), p_pgen = (int)(below(15) != 0), p_track = (int)(below(9) != 0), p_tf = (int)(below(9) == 0), p_tf_key = (int)(below(3) == 0), p_astc_transcode = (int)(below(30) == 0);   // (one after another: C leaves the order of an initializer open)
     image = (vka_img){.img = p_img, .d = t.d, .L = t.L, .mem = t.mem, .serial = t.serial, .samples = p_samples, .levels = t.d.levels, .layers = t.L.layers, .aspect = VK_IMAGE_ASPECT_COLOR_BIT, .w = t.d.width, .h = t.d.height, .pool = &pool, .pgen = p_pgen, .track = p_track, .tf = p_tf, .tf_key = p_tf_key, .astc_transcode = p_astc_transcode};
     image.f.vk = 37, image.f.bpb = bpb, image.f.bw = bw, image.f.bh = bh;
-    if (below(2)) {
-        uint32_t miss = 0;
-        put(tiled_wb_record(cb, &image, below(1u << t.d.levels), below(2) ? &miss : NULL));
-        put(miss);
-        return;
-    }
     unsigned level = below(t.d.levels + (below(9) == 0)), layer = below(t.L.layers);
     uint32_t w = t.d.width >> level ? t.d.width >> level : 1, h = t.d.height >> level ? t.d.height >> level : 1;
     NVNcopyRegion r = {.width = (int)w - (below(9) == 0), .height = (int)h, .depth = 1};

@@ -125,7 +125,7 @@ impl Tex {
         }
     }
 
-    unsafe fn unhold(&self, im: &mut PnTexImg) {
+    pub(super) unsafe fn unhold(&self, im: &mut PnTexImg) {
         im.holds = (im.holds - 1).max(0);
         if im.holds == 0 && !im.zold.is_null() {
             let old = std::mem::replace(&mut im.zold, null_mut());

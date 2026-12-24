@@ -722,15 +722,3 @@ pub fn cold_plan(cands: &[PnEvictCand], cur_frame: u64, cold_frames: u64, out: &
     out.extend((0u32..).zip(cands).filter(|(_, e)| cold(e)).map(|(i, _)| i));
     out.sort_by_key(|&i| cands[i as usize].last_frame);
 }
-
-/// A GPU write in `frame` into `*last` / `*run` (`gpu_wrote`); nothing on a null pointer.
-///
-/// # Safety
-/// `last` and `run` are null or valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_tl_gpu_wrote(last: *mut u64, run: *mut u32, frame: u64) {
-    // SAFETY: the caller passes null or valid pointers.
-    if let (Some(l), Some(r)) = (unsafe { last.as_mut() }, unsafe { run.as_mut() }) {
-        gpu_wrote(l, r, frame);
-    }
-}

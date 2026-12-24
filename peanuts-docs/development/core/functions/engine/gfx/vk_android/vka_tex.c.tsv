@@ -141,3 +141,14 @@ function	tf_img_untracked			moved	crates/rt-vk-backend/src/texture/cpu_writes.rs
 function	tf_mark_mode0			moved	crates/rt-vk-backend/src/texture/cpu_writes.rs::written_early	tests/test_vk_backend_c_state.py::test_writes_into_textures	
 function	tf_skip_locked			moved	crates/rt-vk-backend/src/texture/follow.rs::follow_ends	tests/test_vk_backend_c_state.py::test_writes_into_textures	
 branch	if (top->tf && DM_GAME_TEX_FLUSH_UPLOAD)	gpb_tex_flushed		moved	crates/rt-vk-backend/src/texture/cpu_writes.rs::flushed	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	img_written_core			moved	crates/rt-vk-backend/src/texture/write_back.rs::gpu_wrote	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	tiled_wb_kind			moved	crates/rt-vk-backend/src/texture/write_back.rs::is_tiled_back	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	tiled_wb_record			moved	crates/rt-vk-backend/src/texture/write_back.rs::levels_back	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	wb_geom_fill			moved	crates/rt-vk-backend/src/texture/write_back.rs::level_back	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	wb_get			moved	crates/rt-texture/src/cache.rs::write_backs	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	wb_init_once			moved	crates/rt-texture/src/cache.rs::write_backs	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	wb_linear_run_cb			moved	crates/rt-vk-backend/src/texture/write_back.rs::linear_back	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	wb_queue_locked			moved	crates/rt-texture/src/cache.rs::write_back_due	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+branch	if (!TEX_LIVE_BOOL(b2t_mirror, 1))	vka_tex_b2t_mirror		moved	crates/rt-vk-backend/src/texture/write_back.rs::mirror_copy	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+branch	else if (color_level >= 0 && color_level < 32 && TEX_LIVE_I32(tiled_wb, 1) && tiled_wb_kind(im))	img_written_core		moved	crates/rt-vk-backend/src/texture/write_back.rs::gpu_wrote	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+branch	if (found && (lvls & ~done) && TEX_LIVE_I32(tiled_wb, 1) > 1 && !vka_shadow_on() && !vka_gate_pending() && pn_mem_late_over(mem, mem + sz))	vka_tex_writeback		moved	crates/rt-vk-backend/src/texture/write_back.rs::tiled_back	tests/test_malistock_bcn_copy.py::test_tiled_write_back_looks_up_each_level	

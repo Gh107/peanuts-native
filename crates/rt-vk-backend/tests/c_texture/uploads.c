@@ -13,6 +13,16 @@ static uint64_t open_batch = 0x500, batches_sent, points;
 static int vka_up_is_open(VkCommandBuffer cb) { return (uintptr_t)cb == open_batch; }
 static void vka_up_flush(void) { put(100); put64(open_batch); batches_sent++; open_batch = 0; }
 static VkCommandBuffer vka_up_begin(void) { put(101); if (batches_sent % 31 == 7) return NULL; if (!open_batch) open_batch = 0x500 + batches_sent % 64; return (VkCommandBuffer)(uintptr_t)open_batch; }
+#ifdef NEW   // the way back into the storage (tests/c_writes): not asked for here
+static _Atomic int vka_rb_track;
+enum { VKA_WB_LEVELS_LOST };
+static _Atomic uint64_t vka_swbcn_n[1];
+static uint64_t vka_addr_run(uint64_t addr, uint64_t n, VkBuffer *buf, VkDeviceSize *off) { return 0; }
+static void gpb_pool_need(const void *at, uint64_t n, const char *why) { abort(); }
+static void rb_written_locked(vka_img *im) { abort(); }
+static int vka_shadow_on(void) { return 0; }
+static int vka_gate_pending(void) { return 0; }
+#endif
 static VkCommandBuffer vka_rp_cb(void) { return batches_sent % 3 ? (VkCommandBuffer)0x40 : NULL; }
 static VkCommandBuffer vka_up_point(VkCommandBuffer cb) {
     put(102); put64((uintptr_t)cb);

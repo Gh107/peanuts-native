@@ -183,9 +183,11 @@ class TestMaliHalShadow(unittest.TestCase):
         for sym in (
             "vka_bcn_is_nvn(",
             "vka_hal_bcn_needs_fallback(",
-            "vka_shadow_note_write(",
+            ".storage_written = vka_shadow_note_write,",
         ):
             self.assertIn(sym, tex_src)
+        back = (ROOT / "crates/rt-vk-backend/src/texture/write_back.rs").read_text(encoding="utf-8")
+        self.assertEqual(back.count("(self.host.storage_written)("), 2)
 
     @unittest.skipUnless(NDK_CLANG is not None, "Android NDK clang not found")
     def test_ndk_compile_all_touched_c_files(self) -> None:

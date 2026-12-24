@@ -233,7 +233,7 @@
     "engine/gfx/vk_android/vka_shlib.h": 38,
     "engine/gfx/vk_android/vka_sparse.c": 337,
     "engine/gfx/vk_android/vka_sparse_plain.h": 13,
-    "engine/gfx/vk_android/vka_tex.c": 3644,
+    "engine/gfx/vk_android/vka_tex.c": 3406,
     "engine/gfx/vk_android/vka_tf.c": 313,
     "engine/gfx/vk_android/vka_tf.h": 23,
     "engine/gfx/vk_android/vka_treg.h": {

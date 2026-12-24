@@ -83,7 +83,7 @@ def program(new: bool) -> str:
             between(tex, '// ---------- Texture pool reads (DM_VK_POOL_FB) ----------', 'static void treg('),
             between(tex, '_Static_assert(sizeof(PnTexSampler)', 'void gpb_set_tex_pool_n('),
             between(tex, 'void gpb_read_texels(', '#endif'),
-            between(tex, 'static int tiled_wb_kind(', 'static void img_written_core('),
+            between(tex, 'int vka_tex_b2t_mirror(', 'static void img_written('),
             between(tex, 'typedef struct { const tex_t *t; const uint8_t *c; } first_storage;', 'static uint64_t mem_hash('),
             between(tex, 'static PnTexFirst first_mode(', 'static void img_first_use('),
             '#define samp_id pn_vkb_samp_for_view\n#define fb_pin_of pn_vkb_samp_pin\n#define vka_samp_peek pn_vkb_samp_describe\n#define vka_tbuf_wrote pn_vkb_tbuf_wrote\n',

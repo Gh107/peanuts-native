@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""What becomes of writes into textures' storage (WriteTexels, flushes, levels copied on the GPU) and of the GPU's writes into images with a block-compressed alias: what the C of
+"""What becomes of writes into textures' storage (WriteTexels, flushes, levels copied on the GPU) and of the GPU's writes into images (block-compressed aliases, the way back into the storage): what the C of
 vka_tex.c did with the inputs of writes.c (sums.txt: every Vulkan call with its values, every log line, the bytes mirrored into the storage, and the cache's state after each step).
 
 The C is cut out as it was in BASE, before this part moved to this crate. BASE_LIB is librt_host.a as BASE makes it, LIB today's.
@@ -43,7 +43,8 @@ def program(new: bool) -> str:
     if new:
         parts += [
             between(tex, 'static int gml_pending(', 'static void gml_poll('), between(tex, 'static int treg_dead(int id, const treg_ent *e);', first), between(tex, 'void gpb_tex_cpu_written(', samplers),
-            between(tex, 'static int tex_registered(', 'static void limit_heap('),
+            between(tex, 'static void tex_lock(', 'static void limit_heap('),
+            between(tex, 'static inline int img_wb_kind(', 'int gpb_tex_gpu_owned('),
             'static void made(vka_img *im) { pn_vkb_tex_alias_made(im); }\nstatic void written(vka_img *im) { pn_vkb_tex_follow_gpu_wrote(im); }\n',
             'static void all_aliases(VkCommandBuffer cb) { pn_vkb_tex_alias_copy(cb, NULL, 0, NULL, 0, "submit (previous)"); }\n',
             'static void regions(VkCommandBuffer cb, int n_up) {\n', between(tex, '    PnVkbRegionCopies regions = ', drain), '}\n',
@@ -56,6 +57,7 @@ def program(new: bool) -> str:
             between(tex, 'static int gpu_image_over(', 'typedef struct { const tex_t *t;'),
             'static void redo_add_locked(vka_img *im);\n',
             between(tex, 'typedef PnTexAliasRect bc_rect;', first), between(tex, 'static void redo_add_locked(vka_img *im) {', samplers),
+            between(tex, 'static uint64_t big_min(void) {', 'static int ranges_meet('), between(tex, 'static pthread_once_t g_wb_once', 'int gpb_tex_gpu_owned('),
             'static void made(vka_img *im) {\n', between(tex, '            if (compressed(&im->f) && im->mem) { // PEANUTS (PR #167)', '            big_note(im, t);'), '}\n',
             'static void written(vka_img *im) { tf_gpu_wrote_locked(im); }\n',
             'static void all_aliases(VkCommandBuffer cb) { bc_sync_flush_locked(cb, NULL, 0, NULL, 0, "submit (previous)"); }\n',

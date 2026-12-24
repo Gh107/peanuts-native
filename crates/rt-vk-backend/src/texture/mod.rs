@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! The textures' Vulkan objects: samplers ([`samplers`]) and buffer textures ([`buffers`]), and what the device makes of a
-//! format ([`formats`]); the images ([`images`]) what a new one holds at first ([`first_use`]) their content from the game's memory ([`upload`]) or an earlier image ([`contents`]), what the game writes into it later ([`cpu_writes`], [`follow`]) and what of the GPU's goes into its block-compressed aliases ([`aliases`]), how long they live ([`lifetime`]) and how much they may take ([`limit`]); the textures' own compute passes ([`compute`]): BCn encoded as ASTC ([`astc`]) and levels packed into block-linear storage ([`tiled_wb`]); and what the game reads back from a texture ([`read`]).
+//! format ([`formats`]); the images ([`images`]) what a new one holds at first ([`first_use`]) their content from the game's memory ([`upload`]) or an earlier image ([`contents`]), what the game writes into it later ([`cpu_writes`], [`follow`]) and what of the GPU's goes into its block-compressed aliases ([`aliases`]) and back into its storage ([`write_back`]), how long they live ([`lifetime`]) and how much they may take ([`limit`]); the textures' own compute passes ([`compute`]): BCn encoded as ASTC ([`astc`]) and levels packed into block-linear storage ([`tiled_wb`]); and what the game reads back from a texture ([`read`]).
 //!
 //! What to make, and what is kept of it, `rt-texture` decides; here it is made, recorded and given back. The replay hands
 //! over the device once ([`pn_vkb_tex_init`]).
@@ -28,6 +28,7 @@ mod tiled_wb;
 mod upload;
 mod view_formats;
 pub(crate) mod vk;
+mod write_back;
 
 pub use aliases::*;
 pub use astc::*;
@@ -50,6 +51,7 @@ pub use tiled_wb::*;
 pub use upload::*;
 pub use view_formats::*;
 pub use vk::{PnVkbFn, PnVkbTexFns};
+pub use write_back::*;
 
 use rt_config::PnLiveControls;
 use rt_texture::pool::PnPoolLimit;
@@ -147,6 +149,7 @@ pub struct PnVkbTexHost {
     pub images: PnVkbImageHost,
     pub upload: PnVkbUploadHost,
     pub writes: PnVkbWriteHost,
+    pub write_back: PnVkbWriteBackHost,
     pub lifetime: PnVkbLifetimeHost,
     pub limit: PnVkbLimitHost,
 }
@@ -169,6 +172,9 @@ pub struct PnVkbTexDevice {
     pub max_texel_elements: u32,
     pub texel_buffer_align: u64,
     pub storage_buffer_align: u64,
+    /// `maxStorageBufferRange`, and `maxComputeWorkGroupCount` across.
+    pub storage_buffer_range: u32,
+    pub max_groups: u32,
     /// `samplerFilterMinmax`.
     pub minmax: bool,
     /// A shader can write the blocks of an ASTC image.
@@ -248,6 +254,8 @@ pub unsafe extern "C" fn pn_vkb_tex_init(
     };
     // SAFETY: as documented.
     let push = unsafe { push_set(dev.fns.cmd_push_set) };
+    // SAFETY: the cache, which nothing uses before its device is there; without a lock the queue is only read (`is_empty`).
+    unsafe { (*lifetime::cache()).write_backs() };
     // kept for good: another thread may be using the one before, and a process sets up one device
     TEX.store(
         Box::into_raw(Box::new(Tex {

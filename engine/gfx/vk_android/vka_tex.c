@@ -431,9 +431,10 @@ void vka_tex_watch_dispatch(uint64_t key) {
 }
 // The GPU's view of the same bytes: copied out of the pool's buffer in this submission, compared with what the CPU reads once it is done
 typedef struct { vka_span s; const uint8_t *mem; uint64_t serial; } gv_t;
+void vka_mem_describe(uint64_t addr, char *out, size_t n);   // vka_mem.c
 static void gview_report(void *arg) {
     gv_t *g = arg; char a[40], b[40]; for (int j = 0; j < 16; j++) { snprintf(a + 2 * j, 3, "%02x", g->s.ptr[j]); snprintf(b + 2 * j, 3, "%02x", g->mem[j]); }
-    char sd[400]; void vka_mem_describe(uint64_t, char *, size_t); vka_mem_describe((uint64_t)(uintptr_t)g->mem, sd, sizeof sd);
+    char sd[400]; vka_mem_describe((uint64_t)(uintptr_t)g->mem, sd, sizeof sd);
     char mp_[200] = ""; { FILE *f = fopen("/proc/self/maps", "re"); char ln[512]; uintptr_t ad = (uintptr_t)g->mem;
         while (f && fgets(ln, sizeof ln, f)) { unsigned long lo, hi; if (sscanf(ln, "%lx-%lx", &lo, &hi) == 2 && ad >= lo && ad < hi) { ln[strcspn(ln, "\n")] = 0; snprintf(mp_, sizeof mp_, "%.120s", ln); break; } } if (f) fclose(f); }
     VLOG("NaN scan: watch: serial %llu at %p: the GPU reads %s, the CPU reads %s (%s); %s; maps %s", (unsigned long long)g->serial, (const void *)g->mem, a, b, memcmp(g->s.ptr, g->mem, 256) ? "DIFFERENT memory" : "the same", sd, mp_);
@@ -1543,274 +1544,27 @@ void gpb_tex_release(tex_t *t) {
     pthread_mutex_unlock(&g_tmu);
     if (ended) pn_nvn_ft_forget(t->serial);   // its registration for flushes, unless a copy ended and the original keeps the serial. Not under the lock: a flush takes that one under the registrations'
 }
-// Write-back queue and planners live in crates/rt-texture/src/writeback.rs (PnTexWbQueue).
-static pthread_once_t g_wb_once = PTHREAD_ONCE_INIT;
-static void wb_init_once(void) { g_tc.write_backs = pn_tex_wb_new(); }
-static inline PnTexWbQueue *wb_get(void) { pthread_once(&g_wb_once, wb_init_once); return g_tc.write_backs; }
+// The GPU writes an image, and the way back into the texture's storage: rt-vk-backend src/texture/write_back.rs, rt-texture src/writeback.rs
 static void rb_written_locked(vka_img *im);   // PEANUTS: texture readback (vka_readback.inc, included below)
 static inline int img_wb_kind(const vka_img *im) {
     return pn_tex_img_wb_kind((uint32_t)im->d.flags, im->mem != NULL, IM_GAME_SAMPLES(im), im->f.kind, im->f.bw, vka_bcn_is_nvn(im->d.format) != 0);
 }
-static void wb_queue_locked(vka_img *im) {
-    if (im->wb_pending || !pn_tex_wb_queue_push(wb_get(), (uint64_t)(uintptr_t)im)) return;
-    im->wb_pending = 1;
-    im->refs++;
-}
-static int tiled_wb_kind(const vka_img *im) {
-    int sparse;
-    uint32_t ns = IM_GAME_SAMPLES(im);
-    PnTiledWbKindIn in = {
-        im->track != 0, im->tf != 0, im->tf_key != 0, im->mem != NULL, ns, im->layers,
-        im->d.target, im->w, im->h, im->d.width, im->d.height,
-        im->f.kind, im->f.bw, im->f.bh, im->f.bpb,
-        vka_bcn_is_nvn(im->d.format) != 0, im->d.flags,
-        im->pgen != 0, 0, 0};
-    if (!pn_tex_tiled_wb_kind(&in) || nvn_pool_live(im->pool, &in.pool_flags, &sparse) != im->pgen) return 0;   // (the pool, behind a lock, only for an image that could)
-    in.pool_sparse = sparse != 0;
-    return pn_tex_tiled_wb_kind(&in);
-}
-
-void vka_mem_describe(uint64_t addr, char *out, size_t n);
-typedef struct {
-    uint32_t row, rows, sl, bpb, gobs;
-    unsigned th, td;
-    uint64_t base, bytes;
-    VkBuffer dst;
-    VkDeviceSize doff;
-    int geom_ok, addr_ok;
-} wb_geom;
-static void wb_geom_fill(wb_geom *g, const nvn_texdesc *d, const nvn_texlayout *L, const uint8_t *mem, uint32_t lv, uint32_t ly, uint32_t ibpb) {
-    *g = (wb_geom){0};
-    PnTiledLevel l = nvn_tiled_level(d, L, lv, ly);
-    if (!l.bpb) return;
-    g->geom_ok = 1; g->row = l.row_bytes; g->rows = l.rows; g->sl = l.slices; g->base = l.base;
-    g->th = l.th; g->td = l.td; g->bpb = l.bpb; g->gobs = l.gobs;
-    g->bytes = nvn_tiled_level_bytes(g->gobs, g->rows, g->th);
-    if (!g->td && g->sl == 1 && g->bpb == ibpb && !(g->base % 4) && g->bpb && g->gobs && g->bytes <= L->size && g->base <= L->size - g->bytes)
-        g->addr_ok = vka_addr((uint64_t)(uintptr_t)mem + g->base, g->bytes, &g->dst, &g->doff, NULL) && g->dst;
-}
-static uint32_t tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels, uint32_t *miss_out) {
-    if (miss_out) *miss_out = 0;
-    if (!tiled_wb_kind(im) || !pn_vkb_tiled_wb_ready()) return 0;
-    PnTiledWbLevelIn lin[32];
-    size_t n_in = 0;
-    for (uint32_t lv = 0; lv < im->levels && lv < 32; lv++) {
-        if (!(levels & (UINT32_C(1) << lv))) continue;
-        wb_geom g;
-        wb_geom_fill(&g, &im->d, &im->L, im->mem, lv, 0, im->f.bpb);
-        lin[n_in++] = (PnTiledWbLevelIn){lv, g.row, g.rows, g.sl, g.td, g.bpb, g.base, g.gobs, g.th, g.bytes, g.geom_ok != 0, g.addr_ok != 0, (uint64_t)(uintptr_t)g.dst, g.doff};
-    }
-    if (!n_in) return 0;
-    PnTiledWbPlanIn cfg = {im->f.bpb, im->L.size, V.props.limits.minStorageBufferOffsetAlignment, V.props.limits.maxStorageBufferRange, V.props.limits.maxComputeWorkGroupCount[0], im->L.is_switch2};
-    PnTiledWbLevelPlan lv_p[32];
-    PnTiledWbGroupPlan gp_p[32];
-    PnTiledWbPlanOut out;
-    int valid = pn_tex_tiled_wb_plan(&cfg, lin, n_in, lv_p, 32, gp_p, 32, &out);
-    if (miss_out) *miss_out = out.miss_mask;
-    if (out.miss_mask && !(miss_out && im->mem && im->L.size && !vka_addr((uintptr_t)im->mem, im->L.size, NULL, NULL, NULL))) {
-        static _Atomic unsigned misses;
-        if (atomic_fetch_add(&misses, 1) < 8) {
-            char segs[160];
-            vka_mem_describe((uint64_t)(uintptr_t)im->mem, segs, sizeof segs);
-            VLOG("block-linear texture serial %llu %ux%u format %#x mips %#x: storage not in one placed segment (%s): not written back",
-                 (unsigned long long)im->serial, im->w, im->h, im->d.format, out.miss_mask, segs);
-        }
-    }
-    vka_span staging;
-    if (!valid || !vka_scratch(out.staging_size, out.staging_align, &staging)) return 0;
-    PnVkbTiledWb w = {.image = (uint64_t)(uintptr_t)im->img, .storage = (uint64_t)(uintptr_t)im->mem, .staging = (uint64_t)(uintptr_t)staging.buf, .staging_off = staging.off,
-                      .staging_size = out.staging_size, .levels = lv_p, .groups = gp_p, .n_levels = out.n_levels, .n_groups = out.n_groups};
-    uint32_t done = pn_vkb_tiled_wb_record(cb, &w);
-    static _Atomic unsigned logs;
-    unsigned n = atomic_fetch_add(&logs, 1);
-    if (n < 16 || !(n & 255))
-        VLOG("block-linear write-back #%u serial %llu %ux%u format %#x mips %#x of %#x at %p", n + 1, (unsigned long long)im->serial, im->w, im->h, im->d.format, done, levels, im->mem);
-    return done;
-}
-// PEANUTS(upstream-candidate): LEGO CITY UNDERCOVER moves texture storage with GPU buffer copies (its heap defragmenter); a buffer -> texture copy's result was only in the VkImage, so the moved
-// bytes were stale and the texture made at the new address was uploaded from them (half noise, half black). On the Switch a copy into a texture writes its storage: here the copy's source is packed into the level's block-linear storage by the compute shader of tiled_wb_record, recorded at the copy's place in the queue (a later copy out of the storage reads it right). Whole levels of a 2D texture (any layer, block-compressed or not) in a CPU-accessible, placed, non-sparse pool; returns 1 when the storage was written, 0 when it was left (the copy stands alone, as before). sbuf / soff: the copy's source in the placed memory, row: its row stride in bytes, span: the bytes it reads
 int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, unsigned level, unsigned layer, const NVNcopyRegion *r, VkBuffer sbuf, VkDeviceSize soff, size_t row, size_t span) {
-    static _Atomic int partial_log, skip_log;
-    if (!TEX_LIVE_BOOL(b2t_mirror, 1)) return 0;
-    unsigned pf = 0;
-    int sparse = 0;
-    uint32_t ibpb = im ? im->f.bpb : 0, bw = 1, bh = 1;
-    uint64_t live = (im && im->pgen) ? nvn_pool_live(im->pool, &pf, &sparse) : 0;
-    wb_geom g = {0};
-    if (im && t && t->mem && t->pool && level < t->d.levels) {
-        bw = im->f.bw ? im->f.bw : 1;
-        bh = im->f.bh ? im->f.bh : 1;
-        if (vka_bcn_is_nvn(t->d.format) && !compressed(&im->f)) {
-            int nbw = (int)bw, nbh = (int)bh;
-            ibpb = (uint32_t)nvn_fmt_bpb(t->d.format, &nbw, &nbh);
-            bw = (uint32_t)nbw;
-            bh = (uint32_t)nbh;
-        }
-        int tgt_ok = t->d.target == NVN_TEXTURE_TARGET_2D || t->d.target == NVN_TEXTURE_TARGET_2D_ARRAY ||
-                     t->d.target == NVN_TEXTURE_TARGET_CUBEMAP || t->d.target == NVN_TEXTURE_TARGET_CUBEMAP_ARRAY;
-        int flags_ok = !(t->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET |
-                                       NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_COMPRESSIBLE | NVN_TEXTURE_FLAGS_IMAGE));
-        int pre_ok = sbuf && !im->par && !im->astc_transcode && IM_GAME_SAMPLES(im) <= 1 && im->f.kind < 3 &&
-                     tgt_ok && flags_ok && im->pgen && live == im->pgen && !sparse &&
-                     !(pf & (NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_VIRTUAL)) &&
-                     r && !r->xoffset && !r->yoffset && !(row % 4) && !(soff % 4);
-        // PEANUTS(upstream-candidate): the level alone, not all of the texture: what a lazily placed pool has placed in one piece
-        if (pre_ok) wb_geom_fill(&g, &t->d, &t->L, t->mem, level, layer, ibpb);
-    }
-    uint32_t ns = im ? IM_GAME_SAMPLES(im) : 0;
-    PnB2tMirrorIn in = {
-        sbuf != VK_NULL_HANDLE, im && t, im && im->par, im && im->astc_transcode, t && t->mem && t->pool,
-        ns, im ? im->f.kind : 0,
-        t ? (uint32_t)t->d.flags : 0, t ? (uint32_t)t->d.target : 0, level, t ? t->d.levels : 0,
-        im && im->pgen && live == im->pgen, sparse != 0, pf,
-        g.geom_ok != 0, g.td, g.sl, g.bpb, ibpb, bw, bh, g.base, g.row, g.rows,
-        r ? r->xoffset : 0, r ? r->yoffset : 0, r ? r->width : 0, r ? r->height : 0,
-        g.gobs, g.th, g.bytes, t ? t->L.size : 0, row, soff, span,
-        V.props.limits.minStorageBufferOffsetAlignment, V.props.limits.maxStorageBufferRange,
-        V.props.limits.maxComputeWorkGroupCount[0], t ? t->L.is_switch2 : 0, g.addr_ok != 0, g.doff};
-    PnB2tMirrorPlan plan;
-    if (!pn_tex_b2t_mirror_plan(&in, &plan)) {
-        if (plan.reason == PnB2tSkipReason_PartialRegion && atomic_fetch_add(&partial_log, 1) < 16)
-            VLOG("buffer -> texture copy into serial %llu %ux%u format %#x level %u layer %u: partial level not mirrored", (unsigned long long)(im ? im->serial : 0), im ? im->w : 0, im ? im->h : 0, t ? t->d.format : 0, level, layer);
-        else if (plan.reason != PnB2tSkipReason_PartialRegion && atomic_fetch_add(&skip_log, 1) < 16)
-            VLOG("buffer -> texture copy into serial %llu %ux%u format %#x level %u layer %u: not mirrored (reason %d)", (unsigned long long)(im ? im->serial : 0), im ? im->w : 0, im ? im->h : 0, t ? t->d.format : 0, level, layer, (int)plan.reason);
-        return 0;
-    }
-    PnVkbTiledCopy c = {.src = (uint64_t)(uintptr_t)sbuf, .src_base = plan.src_base, .src_bytes = plan.src_bytes, .dst = (uint64_t)(uintptr_t)g.dst, .dst_base = plan.dst_base,
-                        .dst_bytes = plan.dst_bytes, .groups_x = plan.groups_x};
-    memcpy(c.push_g, plan.push_g, sizeof c.push_g);
-    // PEANUTS(upstream-candidate): recorded between the game's dispatches (copy_bt), so their last compute push is no longer what is bound (another layout disturbs set 0): the next
-    // dispatch pushes again (vka_draw.c push_same), as after nf_pass and the NaN scan. Without it a dispatch with the same descriptors as the one before the copy
-    // ran with this pass's two storage buffers bound
-    if (!pn_vkb_tiled_wb_copy(cb, &c)) return 0;
-    vka_tex_gw_opaque((uint64_t)(uintptr_t)t->mem + g.base, g.bytes);
-    vka_shadow_note_write((uint64_t)(uintptr_t)t->mem + g.base, g.bytes);
-    static _Atomic unsigned logs;
-    unsigned n = atomic_fetch_add(&logs, 1);
-    if (n < 8 || !(n & 1023))
-        VLOG("buffer -> texture copy #%u into serial %llu %ux%u format %#x level %u layer %u: mirrored into its block-linear storage %p+%#llx (%#llx bytes)",
-             n + 1, (unsigned long long)im->serial, im->w, im->h, im->d.format, level, layer, (void *)t->mem, (unsigned long long)g.base, (unsigned long long)g.bytes);
-    return 1;
+    const PnVkbBufferCopy w = {t, level, layer, {r->xoffset, r->yoffset, r->zoffset}, {r->width, r->height, r->depth}, (uint64_t)(uintptr_t)sbuf, soff, row, span};
+    return pn_vkb_tex_mirror_copy(cb, im, &w);
 }
-
-static void img_written_core(vka_img *im, int color_level, int bc_mode, const PnTexAliasRect *rc, const char *file, int line) {   // PEANUTS: bc_mode 0=full, 1=rect, 2=deferred
-    if (!im) return;
-    if (im->par) {
-        img_written_core(im->par, color_level >= 0 ? color_level + (int)im->lvk : -1, rc ? 0 : bc_mode, NULL, file, line);   // PEANUTS: a level child's write syncs the parent whole (its rect's level is the parent's already)
-        color_level = -1;   // the Vulkan subresource belongs to the parent
-    }
-    if (im->is_video) return;
+static void img_written(vka_img *im, PnVkbGpuWrite w) {
     pthread_mutex_lock(&g_tmu);
-    // A zero-shared image must have memory of its own before any write (vka_tex_own at the write's site): this one did not, so every image sharing its memory sees the write
-    if (im->m.z) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("zero-shared image serial %llu %ux%u format %#x written at %s:%d without memory of its own (a write path without vka_tex_own): the images that share its memory see the write",
-                                                                            (unsigned long long)im->serial, im->w, im->h, im->d.format, file, line); }
-    if (!im->gpu_owned && im->m.size >= big_min()) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 64)   // large images: the first GPU write (DM_VK_BIGIMG_MB)
-        VLOG("large image serial %llu %ux%u layers %u format %#x (%.1f MiB): first GPU write at frame %llu (%s:%d), sampled by %u draws before, %u other textures over its storage", (unsigned long long)im->serial,
-             im->w, im->h, im->layers, im->d.format, im->m.size / 1048576.0, (unsigned long long)vka_frame(), file, line, im->nsamp, im->novl); }
-    im->gpu_owned = 1;
-    if (!t_no_wr_stamp) pn_tex_tl_gpu_wrote(&im->wr_last, &im->wr_run, vka_frame());   // PEANUTS: drawn once or redrawn (vktl_gpu_redrawn, the pressure prune)
-    pn_vkb_tex_follow_gpu_wrote(im);   // (texture follow: the GPU-written ranges)
-    im->last_fence = vka_fence_last();
-    if (bc_mode != 2) pn_vkb_tex_alias_due(im, bc_mode ? rc : NULL);   // PEANUTS (PR #167): (1: only the part written)
-    if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed)) rb_written_locked(im);   // PEANUTS: texture readback: the write, its batch and (from the site's vka_rb_color) a colour target's use are noted, once a companion has asked for a texture
-    if (img_wb_kind(im)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 32)   // which GPU writes a copied-back linear texture takes (the copy-back covers the whole image)
-        VLOG("linear texture serial %llu %ux%u format %#x: GPU write at frame %llu (%s:%d)%s", (unsigned long long)im->serial, im->w, im->h, im->d.format,
-             (unsigned long long)vka_frame(), file, line, im->wb_pending ? ", a copy-back already queued" : ""); }
-    if (img_wb_kind(im)) wb_queue_locked(im);   // PEANUTS: a linear copy-back, or below the render-written mips of a block-linear texture
-    else if (color_level >= 0 && color_level < 32
-             && TEX_LIVE_I32(tiled_wb, 1) && tiled_wb_kind(im)) {
-        wb_queue_locked(im);
-        if (im->wb_pending) im->tiled_wb_levels |= UINT32_C(1) << color_level;
-    }
+    pn_vkb_tex_gpu_wrote(im, &w);
     pthread_mutex_unlock(&g_tmu);
 }
-void vka_img_written_at(vka_img *im, int color_level, const char *file, int line) { img_written_core(im, color_level, 0, NULL, file, line); }   // PEANUTS
+void vka_img_written_at(vka_img *im, int color_level, const char *file, int line) { img_written(im, (PnVkbGpuWrite){.level = color_level, .by_slot = t_no_wr_stamp, .file = file, .line = line}); }   // PEANUTS
 void vka_img_written_rect_at(vka_img *im, int color_level, uint32_t lv, uint32_t l0, uint32_t nl, uint32_t x, uint32_t y, uint32_t w, uint32_t h, const char *file, int line) {   // PEANUTS
-    PnTexAliasRect rc = {lv, l0, nl, x, y, w, h};
-    img_written_core(im, color_level, 1, &rc, file, line);
+    img_written(im, (PnVkbGpuWrite){.level = color_level, .part = &(PnTexAliasRect){lv, l0, nl, x, y, w, h}, .file = file, .line = line});
 }
-void vka_img_color_written_nobc_at(vka_img *im, int color_level, const char *file, int line) { img_written_core(im, color_level, 2, NULL, file, line); }   // PEANUTS
-static uint64_t wb_linear_run_cb(void *ctx, uint64_t addr, uint64_t need, uint64_t *ob, uint64_t *oo) {
-    (void)ctx;
-    VkBuffer b = VK_NULL_HANDLE;
-    VkDeviceSize o = 0;
-    uint64_t g = vka_addr_run(addr, need, &b, &o);
-    *ob = (uint64_t)(uintptr_t)b;
-    *oo = o;
-    return g;
-}
-bool vka_tex_writeback_due(void) { return !pn_tex_wb_queue_empty(wb_get()); }
-void vka_tex_writeback(VkCommandBuffer cb) {
-    pthread_mutex_lock(&g_tmu);
-    int any = 0;
-    uint64_t keys[1];
-    size_t n;
-    while ((n = pn_tex_wb_queue_drain(wb_get(), keys, 1)) > 0) {
-        for (size_t i = 0; i < n; i++) {
-            vka_img *im = (vka_img *)(uintptr_t)keys[i];
-            im->wb_pending = 0;
-            if (!cb) { im->tiled_wb_levels = 0; pn_vkb_tex_unref(im); continue; }   // the GPU hangs: a wait below did not end, and nothing is recorded any more
-            if (im->tiled_wb_levels) {
-                uint32_t lvls = im->tiled_wb_levels, miss = 0;
-                im->tiled_wb_levels = 0;
-                uint32_t done = tiled_wb_record(cb, im, lvls, &miss);
-                if (miss && im->mem && im->L.size && !vka_addr((uintptr_t)im->mem, im->L.size, NULL, NULL, NULL)) {
-                    uint64_t mem = (uint64_t)(uintptr_t)im->mem, sz = im->L.size, ser = im->serial;
-                    im->holds++;
-                    pthread_mutex_unlock(&g_tmu);
-                    gpb_pool_need((const void *)(uintptr_t)mem, sz, "block-linear texture writeback");
-                    pthread_mutex_lock(&g_tmu);
-                    pn_vkb_tex_unhold(im);
-                    int lk;
-                    vka_img *found = NULL;
-                    for (vka_img *o = live_first((const uint8_t *)(uintptr_t)mem, &lk); o; o = live_next(o, (const uint8_t *)(uintptr_t)mem, &lk))
-                        if (o == im && o->serial == ser && o->L.size == sz && !pn_vkb_tex_pool_gone(o)) { found = o; break; }
-                    if (found) done |= tiled_wb_record(cb, found, lvls & ~done, NULL);
-                    if (found && (lvls & ~done) && TEX_LIVE_I32(tiled_wb, 1) > 1 && !vka_shadow_on() && !vka_gate_pending() && pn_mem_late_over(mem, mem + sz)) {   // (behind a gate the wait would be for the game)
-                        im->holds++;
-                        pthread_mutex_unlock(&g_tmu);
-                        done |= pn_vkb_tiled_wb_by_cpu(cb, im, lvls & ~done);
-                        cb = vka_rp_cb();
-                        pthread_mutex_lock(&g_tmu);
-                        pn_vkb_tex_unhold(im);
-                    }
-                }
-                if (done) any = 0;
-                if (lvls & ~done) pn_vkb_tiled_wb_lost(im, lvls & ~done, &vka_swbcn_n[VKA_WB_LEVELS_LOST]);
-                pn_vkb_tex_unref(im);
-                continue;
-            }
-            uint32_t bpb = im->f.bpb, h = im->h;
-            size_t row = nvn_tex_linear_stride(&im->d, &im->L, (size_t)im->w * bpb);
-            int pgen_ok = !im->pgen || nvn_pool_live(im->pool, NULL, NULL) == im->pgen;
-            PnLinearWbRun runs[8];
-            int nrun = pn_tex_linear_wb_split((uint64_t)(uintptr_t)im->mem, im->w, h, bpb, row,
-                                              pgen_ok != 0, wb_linear_run_cb, NULL, runs, 8);
-            if (nrun < 0) {
-                char segs[160];
-                vka_mem_describe((uint64_t)(uintptr_t)im->mem, segs, sizeof segs);
-                VRED_ONCE("linear texture serial %llu (format %#x, row %zu): cannot be copied back into its storage (%s): the CPU reads what it held",
-                          (unsigned long long)im->serial, im->d.format, row, segs);
-                pn_vkb_tex_unref(im);
-                continue;
-            }
-            if (!any) { vka_barrier(cb); any = 1; }
-            for (int k = 0; k < nrun; k++) {
-                VkBufferImageCopy c = {runs[k].offset, runs[k].buf_row_len, runs[k].buf_img_h,
-                    {im->aspect, 0, 0, 1}, {0, runs[k].y_off, 0}, {runs[k].w, runs[k].rows, 1}};
-                vk.vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, (VkBuffer)(uintptr_t)runs[k].buf, 1, &c);
-            }
-            vka_shadow_note_write((uint64_t)(uintptr_t)im->mem, (uint64_t)row * (h - 1) + (uint64_t)im->w * bpb);
-            im->wb_fence = vka_fence_last();
-            static _Atomic int nl;
-            if (atomic_fetch_add(&nl, 1) < 4)
-                VLOG("linear texture serial %llu %ux%u format %#x: the GPU's content copied back into its storage",
-                     (unsigned long long)im->serial, im->w, h, im->d.format);
-            pn_vkb_tex_unref(im);
-        }
-    }
-    pthread_mutex_unlock(&g_tmu);
-}
+void vka_img_color_written_nobc_at(vka_img *im, int color_level, const char *file, int line) { img_written(im, (PnVkbGpuWrite){.level = color_level, .alias_later = true, .file = file, .line = line}); }   // PEANUTS
+bool vka_tex_writeback_due(void) { return pn_vkb_tex_write_back_due(); }
+void vka_tex_writeback(VkCommandBuffer cb) { pn_vkb_tex_write_back(cb); }
 int gpb_tex_gpu_owned(uint64_t serial) {   // hle_nvn.c nvn_ft_poll: the GPU has written the image (render target, copy or clear destination)
     pthread_mutex_lock(&g_tmu); smap_ent *e = map_get(serial); int r = e && e->im && (e->im->gpu_owned || (e->im->par && e->im->par->gpu_owned)); pthread_mutex_unlock(&g_tmu); return r;
 }
@@ -1934,6 +1688,9 @@ static int tex_kept_memory(uint64_t n, uint64_t align, PnVkbKeptMemory *out) {
     return 1;
 }
 static int pool_read(int id, uint64_t frame, uint64_t fence);
+static void tex_lock(int on) { if (on) pthread_mutex_lock(&g_tmu); else pthread_mutex_unlock(&g_tmu); }
+static void tex_written(vka_img *im) { if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed)) rb_written_locked(im); }   // PEANUTS: once a companion has asked for a texture
+static int tex_may_wait(void) { return !vka_shadow_on() && !vka_gate_pending(); }
 static int tex_registered(int id, const void *mem, uint64_t *serial) {
     const treg_ent *e = treg_lookup(id);
     if (id <= 0 || !e->t.serial || e->t.mem != mem || treg_dead(id, e)) return 0;
@@ -2007,6 +1764,10 @@ void vka_tex_init(void) {   // vka_dev.c, once every wrapper of a Vulkan functio
 #endif
         },
         .writes = {.registered = tex_registered, .uncompress = tex_uncompress, .unmapped = dm_guest_unmapped},
+        .write_back = {
+            .lock = tex_lock, .written = tex_written, .placed_run = (uint64_t (*)(uint64_t, uint64_t, uint64_t *, uint64_t *))vka_addr_run, .place = gpb_pool_need, .may_wait = tex_may_wait,
+            .recording = (void *(*)(void))vka_rp_cb, .lost = &vka_swbcn_n[VKA_WB_LEVELS_LOST],
+        },
         .lifetime = {.done = vka_done, .free_memory = vka_imem_free, .free_tiles = vks_free, .mem_lifetime = tex_mem_lifetime, .is_texture = tex_obj_holds},
         .limit = {
             .now = now_ns, .memory = pn_hal_memory_sample, .image_heap = limit_heap, .trim = pn_hal_live_cache_trim, .cap = vka_hal_tex_cache_cap_bytes, .budget_mb = vka_hal_tex_cache_budget_mb,
@@ -2023,6 +1784,7 @@ void vka_tex_init(void) {   // vka_dev.c, once every wrapper of a Vulkan functio
         .device = V.dev, .physical = V.pd, .queue_family = V.qf, .live = vka_rt_live(), .max_samplers = l->maxSamplerAllocationCount, .max_aniso = l->maxSamplerAnisotropy,
         .max_lod_bias = l->maxSamplerLodBias, .max_image_1d = l->maxImageDimension1D, .max_image_2d = l->maxImageDimension2D, .max_texel_elements = l->maxTexelBufferElements,
         .texel_buffer_align = l->minTexelBufferOffsetAlignment, .minmax = V.minmax != 0, .storage_buffer_align = V.sb_align ? V.sb_align : 16, .astc_image = V.astc_block_texel != 0,
+        .storage_buffer_range = l->maxStorageBufferRange, .max_groups = l->maxComputeWorkGroupCount[0],
         .astc = V.astc_4x4 != 0, .compression_control = V.comp_ctl != 0, .memory_budget = V.mem_budget != 0, .raw_views = rawview_on() != 0, .families = ifam_on() != 0, .max_allocations = l->maxMemoryAllocationCount,
         .update_after_bind = V.uab != 0, .pool_images = LIMIT(SampledImages), .pool_samplers = LIMIT(Samplers), .pool_storage_images = LIMIT(StorageImages), .pool_buffers = LIMIT(StorageBuffers),
         .sampler_slots = TEX_CFG_U32(tex.samp_slots, 4096u * 8u), .max_sets = l->maxBoundDescriptorSets, .pool_reads = TEX_CFG_BOOL(tex.pool_fb, 1) != 0, .fragment_stores = V.fstores != 0,

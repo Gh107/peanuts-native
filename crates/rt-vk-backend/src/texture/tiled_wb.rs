@@ -75,19 +75,17 @@ impl Tex {
 }
 
 /// Whether block-linear storage can be written by the GPU: makes the pipeline at the first call.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_tiled_wb_ready() -> bool {
+pub(super) fn tiled_wb_ready() -> bool {
     tex().is_some_and(|t| t.tiled_kernel().is_some())
 }
 
 /// Records the levels' write-back into `cmd`, outside a render pass; the levels done, by bit. The caller made the staging
-/// buffer after [`pn_vkb_tiled_wb_ready`].
+/// buffer after [`tiled_wb_ready`].
 ///
 /// # Safety
 ///
 /// `cmd` is being recorded by this thread; `w` is a plan for its image, with its arrays.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_tiled_wb_record(cmd: *mut c_void, w: *const PnVkbTiledWb) -> u32 {
+pub(super) unsafe fn tiled_wb_record(cmd: *mut c_void, w: *const PnVkbTiledWb) -> u32 {
     // SAFETY: as documented.
     let w = unsafe { &*w };
     // SAFETY: as documented.
@@ -160,8 +158,7 @@ pub unsafe extern "C" fn pn_vkb_tiled_wb_record(cmd: *mut c_void, w: *const PnVk
 /// # Safety
 ///
 /// `cmd` is being recorded by this thread; `c` names buffers of this device.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_tiled_wb_copy(cmd: *mut c_void, c: *const PnVkbTiledCopy) -> bool {
+pub(super) unsafe fn tiled_wb_copy(cmd: *mut c_void, c: *const PnVkbTiledCopy) -> bool {
     // SAFETY: as documented.
     let c = unsafe { &*c };
     let Some((t, k)) = tex().and_then(|t| Some((t, t.tiled_kernel()?))) else {
@@ -304,12 +301,7 @@ pub unsafe extern "C" fn pn_vkb_tiled_wb_by_cpu(
 /// # Safety
 ///
 /// Both must be valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_tiled_wb_lost(
-    im: *const PnTexImg,
-    lost: u32,
-    all: *const AtomicU64,
-) {
+pub(super) unsafe fn tiled_wb_lost(im: *const PnTexImg, lost: u32, all: *const AtomicU64) {
     // SAFETY: as documented.
     let (im, all) = unsafe { (&*im, &*all) };
     let was = all.fetch_add(lost.count_ones().into(), Relaxed);

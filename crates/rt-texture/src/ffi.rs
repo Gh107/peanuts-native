@@ -11,10 +11,7 @@ use crate::astc_state;
 use crate::format;
 use crate::gpu_writes::{GwKind, PnGwEntryView, PnGwReadCb, PnTexGw};
 use crate::hot_tbuf::{self, HotScanOutcome, HotTbufTracker};
-use crate::writeback::{
-    self, PnB2tMirrorIn, PnB2tMirrorPlan, PnLinearWbRun, PnTexWbQueue, PnTiledWbGroupPlan,
-    PnTiledWbKindIn, PnTiledWbLevelIn, PnTiledWbLevelPlan, PnTiledWbPlanIn, PnTiledWbPlanOut,
-};
+use crate::writeback::{self, PnTexWbQueue};
 
 /// The sRGB VkFormat viewing a UNORM one, itself when it has none (`format::srgb_twin`).
 #[unsafe(no_mangle)]
@@ -951,36 +948,7 @@ pub unsafe extern "C" fn pn_tex_gw_drain_done_locked(
     Box::into_raw(boxed).cast::<PnGwEntryView>()
 }
 
-// ---------- mip write-back & storage mirror (writeback.rs; vka_tex.c) ----------
-
-/// Callback returning the contiguous buffer-backed byte span at `addr` (up to `need` bytes).
-pub type PnLinearRunFn = Option<
-    unsafe extern "C" fn(
-        ctx: *mut c_void,
-        addr: u64,
-        need: u64,
-        out_buf: *mut u64,
-        out_off: *mut u64,
-    ) -> u64,
->;
-
-/// Allocates a new write-back queue (`pn_tex_wb_free` frees it).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_tex_wb_new() -> *mut PnTexWbQueue {
-    Box::into_raw(Box::new(PnTexWbQueue::new()))
-}
-
-/// Frees a write-back queue allocated by `pn_tex_wb_new` (null: no-op).
-///
-/// # Safety
-/// `q` must be null or a live pointer returned by `pn_tex_wb_new` with no concurrent users.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_wb_free(q: *mut PnTexWbQueue) {
-    if !q.is_null() {
-        // SAFETY: allocated by Box::into_raw in pn_tex_wb_new.
-        drop(unsafe { Box::from_raw(q) });
-    }
-}
+// ---------- mip write-back (writeback.rs): what rt-vk-backend tests/c_lifetime asks of the queue ----------
 
 /// Enqueues `im_key` if non-zero and not already pending (caller holds `g_tmu`).
 ///
@@ -992,28 +960,6 @@ pub unsafe extern "C" fn pn_tex_wb_queue_push(q: *mut PnTexWbQueue, im_key: u64)
         return false;
     };
     catch_unwind(AssertUnwindSafe(|| unsafe { queue.push(im_key) })).unwrap_or(false)
-}
-
-/// Whether no image waits for its write-back. Needs no lock.
-///
-/// # Safety
-/// `q` must be null or a valid queue.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_wb_queue_empty(q: *const PnTexWbQueue) -> bool {
-    // SAFETY: as documented.
-    unsafe { q.as_ref() }.is_none_or(PnTexWbQueue::is_empty)
-}
-
-/// Cancels `im_key` in place, preserving the order of all other entries (caller holds `g_tmu`).
-///
-/// # Safety
-/// `q` must be null or valid with `g_tmu` held.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_wb_queue_cancel(q: *mut PnTexWbQueue, im_key: u64) -> bool {
-    let Some(queue) = (unsafe { q.as_ref() }) else {
-        return false;
-    };
-    catch_unwind(AssertUnwindSafe(|| unsafe { queue.cancel(im_key) })).unwrap_or(false)
 }
 
 /// Drains up to `cap` live entries in recording order into `out` (caller holds `g_tmu`).
@@ -1059,119 +1005,4 @@ pub extern "C" fn pn_tex_img_wb_kind(
     is_bcn_nvn: bool,
 ) -> bool {
     writeback::img_wb_kind(flags, has_mem, samples, fmt_kind, bw, is_bcn_nvn)
-}
-
-/// Whether a block-linear 2D texture qualifies for compute mip write-back.
-///
-/// # Safety
-/// `input` must be null or a valid pointer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_tiled_wb_kind(input: *const PnTiledWbKindIn) -> bool {
-    let Some(inp) = (unsafe { input.as_ref() }) else {
-        return false;
-    };
-    catch_unwind(AssertUnwindSafe(|| writeback::tiled_wb_kind(inp))).unwrap_or(false)
-}
-
-/// Validates and groups block-linear write-back mip levels (`writeback::plan_tiled_wb`).
-///
-/// # Safety
-/// Input and output pointers must be null or valid for their documented element counts.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn pn_tex_tiled_wb_plan(
-    cfg: *const PnTiledWbPlanIn,
-    levels_in: *const PnTiledWbLevelIn,
-    n_in: usize,
-    out_levels: *mut PnTiledWbLevelPlan,
-    levels_cap: usize,
-    out_groups: *mut PnTiledWbGroupPlan,
-    groups_cap: usize,
-    out: *mut PnTiledWbPlanOut,
-) -> bool {
-    let Some(out_ref) = (unsafe { out.as_mut() }) else {
-        return false;
-    };
-    *out_ref = PnTiledWbPlanOut::default();
-    let Some(cfg_ref) = (unsafe { cfg.as_ref() }) else {
-        return false;
-    };
-    if n_in == 0 || levels_in.is_null() || out_levels.is_null() || out_groups.is_null() {
-        return false;
-    }
-    let res = catch_unwind(AssertUnwindSafe(|| {
-        let lin = unsafe { core::slice::from_raw_parts(levels_in, n_in) };
-        let olv = unsafe { core::slice::from_raw_parts_mut(out_levels, levels_cap) };
-        let ogp = unsafe { core::slice::from_raw_parts_mut(out_groups, groups_cap) };
-        writeback::plan_tiled_wb(cfg_ref, lin, olv, ogp)
-    }));
-    match res {
-        Ok(plan) => {
-            *out_ref = plan;
-            plan.valid
-        }
-        Err(_) => false,
-    }
-}
-
-/// Validates and plans a buffer-to-texture block-linear storage mirror (`writeback::plan_b2t_mirror`).
-///
-/// # Safety
-/// `input` and `out` must be null or valid pointers.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_b2t_mirror_plan(
-    input: *const PnB2tMirrorIn,
-    out: *mut PnB2tMirrorPlan,
-) -> bool {
-    let Some(out_ref) = (unsafe { out.as_mut() }) else {
-        return false;
-    };
-    *out_ref = PnB2tMirrorPlan::default();
-    let Some(inp) = (unsafe { input.as_ref() }) else {
-        return false;
-    };
-    match catch_unwind(AssertUnwindSafe(|| writeback::plan_b2t_mirror(inp))) {
-        Ok(plan) => {
-            *out_ref = plan;
-            plan.reason == writeback::PnB2tSkipReason::Ok
-        }
-        Err(_) => false,
-    }
-}
-
-/// Splits a linear texture write-back into contiguous buffer-backed row runs.
-/// Returns the run count (`0..=max_runs`) or `-1` on error/refusal.
-///
-/// # Safety
-/// `out` must be null or writable for `max_runs` elements; `run_cb` may be called with `ctx`.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn pn_tex_linear_wb_split(
-    mem: u64,
-    w: u32,
-    h: u32,
-    bpb: u32,
-    row: usize,
-    pgen_ok: bool,
-    run_cb: PnLinearRunFn,
-    ctx: *mut c_void,
-    out: *mut PnLinearWbRun,
-    max_runs: usize,
-) -> i32 {
-    let Some(cb) = run_cb else {
-        return -1;
-    };
-    if out.is_null() || max_runs == 0 {
-        return -1;
-    }
-    catch_unwind(AssertUnwindSafe(|| {
-        let dst = unsafe { core::slice::from_raw_parts_mut(out, max_runs) };
-        writeback::linear_wb_split(mem, w, h, bpb, row, pgen_ok, dst, |addr, need| {
-            let mut buf = 0u64;
-            let mut off = 0u64;
-            let got = unsafe { cb(ctx, addr, need, &mut buf, &mut off) };
-            (got, buf, off)
-        })
-    }))
-    .unwrap_or(-1)
 }

@@ -9,6 +9,7 @@
 use crate::alias_copies::{PN_TEX_ALIAS_COPIES, PnTexAliasCopy};
 use crate::image::PnTexImg;
 use crate::live_images::{PnTexLive, pn_tex_live_del};
+use crate::pn_tex_hot_remove;
 use crate::region_writes::PnTexRwQueue;
 use crate::relist::{PnTexRelist, pn_tex_relist_forget};
 use crate::serial_map::{PnTexMap, PnTexMapEpochs, pn_tex_map_del_im};
@@ -16,7 +17,6 @@ use crate::texfollow::{PN_TF_N, PnTexGwr, pn_tex_gwr_drop};
 use crate::texlimit::PnTexBudget;
 use crate::texown::PnTexOwnMap;
 use crate::writeback::PnTexWbQueue;
-use crate::{pn_tex_hot_remove, pn_tex_wb_queue_cancel};
 use std::alloc::{Layout, alloc, realloc};
 use std::ops::Range;
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed, Ordering::Release};
@@ -197,6 +197,40 @@ impl PnTexCache {
         unsafe { &*self.region_writes }
     }
 
+    /// The queue of the write-backs. It is there from the first call on, and read for whether it is empty without the lock.
+    pub fn write_backs<'a>(&mut self) -> &'a PnTexWbQueue {
+        if self.write_backs.is_null() {
+            self.write_backs = Box::into_raw(Box::default());
+        }
+        // SAFETY: made above, and never freed.
+        unsafe { &*self.write_backs }
+    }
+
+    /// `im` waits for its way back into its storage, with a reference.
+    ///
+    /// # Safety
+    /// As the methods say.
+    pub unsafe fn write_back_due(&mut self, im: *mut PnTexImg) {
+        // SAFETY: a valid image, and the cache's lock.
+        unsafe {
+            if (*im).wb_pending == 0 && self.write_backs().push(im.expose_provenance() as u64) {
+                (*im).wb_pending = 1;
+                (*im).refs += 1;
+            }
+        }
+    }
+
+    /// The next image that waits so, in the order of their writes: its reference is the caller's.
+    ///
+    /// # Safety
+    /// As the methods say.
+    pub unsafe fn next_write_back(&mut self) -> Option<*mut PnTexImg> {
+        let mut key = [0];
+        // SAFETY: the cache's lock.
+        let n = unsafe { self.write_backs().drain(&mut key) };
+        (n != 0).then(|| std::ptr::with_exposed_provenance_mut(key[0] as usize))
+    }
+
     /// The GPU writes `im`. `follows`: texture follow is on, and asks for the storage such images lie over.
     ///
     /// # Safety
@@ -239,7 +273,7 @@ impl PnTexCache {
         // SAFETY: a valid image and the cache's own queues, which are there when something of it waits.
         unsafe {
             if (*im).wb_pending != 0 {
-                pn_tex_wb_queue_cancel(self.write_backs, im.addr() as u64);
+                self.write_backs().cancel(im.addr() as u64);
                 (*im).wb_pending = 0;
                 (*im).tiled_wb_levels = 0;
             }

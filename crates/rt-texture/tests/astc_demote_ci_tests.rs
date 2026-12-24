@@ -15,11 +15,10 @@ use rt_texture::format::{
 };
 use rt_texture::{
     ASTC_BL_CAP, PN_TEX_ASTC_SKIP_BL, PnAstcDemotePlanIn, PnAstcDemotePreserve, PnB2tMirrorIn,
-    PnB2tSkipReason, PnMirrorMipIn, PnTiledWbGroupPlan, PnTiledWbKindIn, PnTiledWbLevelPlan,
-    PnTiledWbPlanIn, USAGE_STORAGE, USAGE_TRANSFER_DST, USAGE_TRANSFER_SRC, astc_demote_plan,
-    mirror_mip_ok, plan_b2t_mirror, plan_tiled_wb, pn_tex_astc_bl_add, pn_tex_astc_bl_reset,
-    pn_tex_wb_free, pn_tex_wb_new, pn_tex_wb_queue_cancel, pn_tex_wb_queue_drain,
-    pn_tex_wb_queue_push, tiled_wb_kind,
+    PnB2tSkipReason, PnMirrorMipIn, PnTexWbQueue, PnTiledWbGroupPlan, PnTiledWbKindIn,
+    PnTiledWbLevelPlan, PnTiledWbPlanIn, USAGE_STORAGE, USAGE_TRANSFER_DST, USAGE_TRANSFER_SRC,
+    astc_demote_plan, mirror_mip_ok, plan_b2t_mirror, plan_tiled_wb, pn_tex_astc_bl_add,
+    pn_tex_astc_bl_reset, tiled_wb_kind,
 };
 
 const NVN_BC4_UNORM: i32 = 0x49;
@@ -355,18 +354,16 @@ fn writeback_planning_rejects_astc_and_image_demote_cases() {
     );
 
     // Write-back queue cancel-then-repush preserves FIFO order of surviving entries.
-    let q = pn_tex_wb_new();
-    assert!(!q.is_null());
+    let q = PnTexWbQueue::new();
     unsafe {
-        assert!(pn_tex_wb_queue_push(q, 100));
-        assert!(pn_tex_wb_queue_push(q, 200));
-        assert!(pn_tex_wb_queue_push(q, 300));
-        assert!(pn_tex_wb_queue_cancel(q, 200));
-        assert!(pn_tex_wb_queue_push(q, 200));
+        assert!(q.push(100));
+        assert!(q.push(200));
+        assert!(q.push(300));
+        assert!(q.cancel(200));
+        assert!(q.push(200));
         let mut out = [0u64; 3];
-        assert_eq!(pn_tex_wb_queue_drain(q, out.as_mut_ptr(), out.len()), 3);
+        assert_eq!(q.drain(&mut out), 3);
         assert_eq!(out, [100, 300, 200]);
-        pn_tex_wb_free(q);
     }
 }
 

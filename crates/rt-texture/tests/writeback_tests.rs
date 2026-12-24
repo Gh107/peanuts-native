@@ -3,50 +3,49 @@
 // Unit and C ABI tests for crates/rt-texture/src/writeback.rs.
 
 use core::ffi::c_void;
+use core::ptr::null_mut;
 use rt_ir::objects::{PnNvnTexDesc, PnNvnTexLayout};
 use rt_texture::deswizzle::{nvn_tiled_level_bytes, pn_tex_move_tiled};
 use rt_texture::layout::{pn_tex_layout, tiled_level};
 use rt_texture::write_texels::PnTexStored;
 use rt_texture::writeback::{PnTexWbRows, plan_rows, store_rows};
 use rt_texture::{
-    PnB2tMirrorIn, PnB2tMirrorPlan, PnB2tSkipReason, PnLinearWbRun, PnMirrorMipIn,
-    PnTiledWbGroupPlan, PnTiledWbKindIn, PnTiledWbLevelIn, PnTiledWbLevelPlan, PnTiledWbPlanIn,
-    PnTiledWbPlanOut, img_wb_kind, linear_wb_split, mirror_mip_ok, plan_b2t_mirror, plan_tiled_wb,
-    pn_tex_b2t_mirror_plan, pn_tex_img_wb_kind, pn_tex_linear_wb_split, pn_tex_tiled_wb_kind,
-    pn_tex_tiled_wb_plan, pn_tex_wb_free, pn_tex_wb_new, pn_tex_wb_queue_cancel,
+    PnB2tMirrorIn, PnB2tSkipReason, PnLinearWbRun, PnMirrorMipIn, PnTexWbQueue, PnTiledWbGroupPlan,
+    PnTiledWbKindIn, PnTiledWbLevelIn, PnTiledWbLevelPlan, PnTiledWbPlanIn, img_wb_kind,
+    linear_wb_split, mirror_mip_ok, plan_b2t_mirror, plan_tiled_wb, pn_tex_img_wb_kind,
     pn_tex_wb_queue_drain, pn_tex_wb_queue_push, tiled_wb_kind,
 };
 
 #[test]
 fn wb_queue_order_dedup_and_in_place_cancel() {
-    let q = pn_tex_wb_new();
-    assert!(!q.is_null());
+    let q = PnTexWbQueue::new();
+    assert!(q.is_empty());
     unsafe {
-        assert!(!pn_tex_wb_queue_push(q, 0));
-        assert!(pn_tex_wb_queue_push(q, 10));
-        assert!(pn_tex_wb_queue_push(q, 20));
-        assert!(pn_tex_wb_queue_push(q, 30));
+        assert!(!q.push(0));
+        assert!(q.push(10));
+        assert!(q.push(20));
+        assert!(q.push(30));
         // Duplicate rejected.
-        assert!(!pn_tex_wb_queue_push(q, 20));
-        assert!(pn_tex_wb_queue_push(q, 40));
+        assert!(!q.push(20));
+        assert!(q.push(40));
 
         // Cancel middle element in place; order of 10, 30, 40 preserved.
-        assert!(pn_tex_wb_queue_cancel(q, 20));
-        assert!(!pn_tex_wb_queue_cancel(q, 20));
-        assert!(!pn_tex_wb_queue_cancel(q, 999));
+        assert!(q.cancel(20));
+        assert!(!q.cancel(20));
+        assert!(!q.cancel(999));
 
         // Re-pushing cancelled key appends at end.
-        assert!(pn_tex_wb_queue_push(q, 20));
+        assert!(q.push(20));
 
         // Chunked drain preserves exact order: [10, 30], then [40, 20], then 0.
         let mut out = [0u64; 2];
-        assert_eq!(pn_tex_wb_queue_drain(q, out.as_mut_ptr(), out.len()), 2);
+        assert_eq!(q.drain(&mut out), 2);
         assert_eq!(out, [10, 30]);
-        assert_eq!(pn_tex_wb_queue_drain(q, out.as_mut_ptr(), out.len()), 2);
+        assert_eq!(q.drain(&mut out), 2);
         assert_eq!(out, [40, 20]);
-        assert_eq!(pn_tex_wb_queue_drain(q, out.as_mut_ptr(), out.len()), 0);
+        assert_eq!(q.drain(&mut out), 0);
     }
-    unsafe { pn_tex_wb_free(q) };
+    assert!(q.is_empty());
 }
 
 #[test]
@@ -84,7 +83,6 @@ fn img_and_tiled_wb_kind_matrix() {
         pool_flags: 0x4, // CPU_CACHED
     };
     assert!(tiled_wb_kind(&base));
-    assert!(unsafe { pn_tex_tiled_wb_kind(&base) });
 
     // Texture follow rules: tf=true without tf_key excluded; tf_key=true included even if track=false.
     assert!(!tiled_wb_kind(&PnTiledWbKindIn { tf: true, ..base }));
@@ -276,23 +274,6 @@ fn tiled_wb_plan_grouping_and_range_split() {
     assert_eq!(out_gp[2].dst_buf, 200);
     assert_eq!(out_gp[2].bind_base, 0);
     assert_eq!(out_gp[2].bind_size, 128);
-
-    // C ABI matches.
-    let mut ffi_out = PnTiledWbPlanOut::default();
-    let ok = unsafe {
-        pn_tex_tiled_wb_plan(
-            &cfg,
-            levels.as_ptr(),
-            levels.len(),
-            out_lv.as_mut_ptr(),
-            out_lv.len(),
-            out_gp.as_mut_ptr(),
-            out_gp.len(),
-            &mut ffi_out,
-        )
-    };
-    assert!(ok);
-    assert_eq!(ffi_out, out);
 }
 
 #[test]
@@ -801,110 +782,14 @@ fn mirror_mip_ok_sp_all_and_astc_alignment() {
 }
 
 #[test]
-fn ffi_null_safety() {
-    unsafe extern "C" fn dummy_run(
-        _ctx: *mut c_void,
-        _addr: u64,
-        _need: u64,
-        out_buf: *mut u64,
-        out_off: *mut u64,
-    ) -> u64 {
-        unsafe {
-            *out_buf = 1;
-            *out_off = 0;
-        }
-        64
-    }
-
+fn queue_ffi_takes_null() {
+    // SAFETY: null, or a queue of this thread's.
     unsafe {
-        pn_tex_wb_free(core::ptr::null_mut());
-        assert!(!pn_tex_wb_queue_push(core::ptr::null_mut(), 1));
-        assert!(!pn_tex_wb_queue_cancel(core::ptr::null_mut(), 1));
-        assert_eq!(
-            pn_tex_wb_queue_drain(core::ptr::null_mut(), core::ptr::null_mut(), 0),
-            0
-        );
-        let q = pn_tex_wb_new();
-        assert_eq!(pn_tex_wb_queue_drain(q, core::ptr::null_mut(), 4), 0);
-        pn_tex_wb_free(q);
-
-        assert!(!pn_tex_tiled_wb_kind(core::ptr::null()));
-
-        let mut plan_out = PnTiledWbPlanOut::default();
-        assert!(!pn_tex_tiled_wb_plan(
-            core::ptr::null(),
-            core::ptr::null(),
-            0,
-            core::ptr::null_mut(),
-            0,
-            core::ptr::null_mut(),
-            0,
-            &mut plan_out
-        ));
-        assert!(!pn_tex_tiled_wb_plan(
-            core::ptr::null(),
-            core::ptr::null(),
-            0,
-            core::ptr::null_mut(),
-            0,
-            core::ptr::null_mut(),
-            0,
-            core::ptr::null_mut()
-        ));
-
-        let mut b2t_out = PnB2tMirrorPlan::default();
-        assert!(!pn_tex_b2t_mirror_plan(core::ptr::null(), &mut b2t_out));
-        assert!(!pn_tex_b2t_mirror_plan(
-            core::ptr::null(),
-            core::ptr::null_mut()
-        ));
-
-        let mut runs = [PnLinearWbRun::default(); 4];
-        assert_eq!(
-            pn_tex_linear_wb_split(
-                0x1000,
-                8,
-                2,
-                4,
-                32,
-                true,
-                None,
-                core::ptr::null_mut(),
-                runs.as_mut_ptr(),
-                runs.len()
-            ),
-            -1
-        );
-        assert_eq!(
-            pn_tex_linear_wb_split(
-                0x1000,
-                8,
-                2,
-                4,
-                32,
-                true,
-                Some(dummy_run),
-                core::ptr::null_mut(),
-                core::ptr::null_mut(),
-                4
-            ),
-            -1
-        );
-        assert_eq!(
-            pn_tex_linear_wb_split(
-                0x1000,
-                8,
-                2,
-                4,
-                32,
-                true,
-                Some(dummy_run),
-                core::ptr::null_mut(),
-                runs.as_mut_ptr(),
-                0
-            ),
-            -1
-        );
+        assert!(!pn_tex_wb_queue_push(null_mut(), 1));
+        assert_eq!(pn_tex_wb_queue_drain(null_mut(), null_mut(), 0), 0);
+        let mut q = PnTexWbQueue::new();
+        assert!(pn_tex_wb_queue_push(&mut q, 1));
+        assert_eq!(pn_tex_wb_queue_drain(&mut q, null_mut(), 4), 0);
     }
 }
 

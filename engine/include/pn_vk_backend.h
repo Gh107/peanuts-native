@@ -3507,6 +3507,41 @@ typedef struct PnVkbWriteHost {
 } PnVkbWriteHost;
 
 /**
+ * What the way back into the storage asks the replay for.
+ */
+typedef struct PnVkbWriteBackHost {
+    /**
+     * The cache's lock, taken (1) or let go of (0).
+     */
+    void (*lock)(int on);
+    /**
+     * The GPU wrote `im`: for the texture readback of the companion runtime.
+     */
+    void (*written)(vka_img *im);
+    /**
+     * As `PnVkbTexHost::gpu_run`, but only of memory that lies there itself, not through a virtual pool.
+     */
+    uint64_t (*placed_run)(uint64_t addr, uint64_t len, uint64_t *buffer, uint64_t *offset);
+    /**
+     * The GPU needs an address for these bytes. It may wait for the thread that places them: without the cache's lock.
+     */
+    void (*place)(const void *addr, uint64_t len, const char *why);
+    /**
+     * Whether the replay may wait for the GPU here: it neither copies the pools nor has submissions behind a gate, which the
+     * wait would be for.
+     */
+    int (*may_wait)(void);
+    /**
+     * The command buffer being recorded, null = there is none any more.
+     */
+    void *(*recording)(void);
+    /**
+     * Counts rendered levels that did not get back.
+     */
+    const PN_ATOMIC(uint64_t) *lost;
+} PnVkbWriteBackHost;
+
+/**
  * What an image's end asks the replay for.
  */
 typedef struct PnVkbLifetimeHost {
@@ -3705,6 +3740,7 @@ typedef struct PnVkbTexHost {
     struct PnVkbImageHost images;
     struct PnVkbUploadHost upload;
     struct PnVkbWriteHost writes;
+    struct PnVkbWriteBackHost write_back;
     struct PnVkbLifetimeHost lifetime;
     struct PnVkbLimitHost limit;
 } PnVkbTexHost;
@@ -3793,6 +3829,11 @@ typedef struct PnVkbTexDevice {
     uint32_t max_texel_elements;
     uint64_t texel_buffer_align;
     uint64_t storage_buffer_align;
+    /**
+     * `maxStorageBufferRange`, and `maxComputeWorkGroupCount` across.
+     */
+    uint32_t storage_buffer_range;
+    uint32_t max_groups;
     /**
      * `samplerFilterMinmax`.
      */
@@ -4052,42 +4093,49 @@ typedef struct PnVkbSamplerSlot {
 } PnVkbSamplerSlot;
 
 /**
- * An image's rendered levels on their way into the texture's storage.
+ * A write of the GPU's.
  */
-typedef struct PnVkbTiledWb {
-    uint64_t image;
+typedef struct PnVkbGpuWrite {
     /**
-     * The texture's storage in guest memory.
+     * The level of a colour target, -1 = any other write.
      */
-    uint64_t storage;
+    int level;
     /**
-     * A buffer the levels' rows are copied into first.
+     * The part written, null = all, for the copies into block-compressed aliases; or those are asked for later.
      */
-    uint64_t staging;
-    uint64_t staging_off;
-    uint64_t staging_size;
-    const PnTiledWbLevelPlan *levels;
-    const PnTiledWbGroupPlan *groups;
-    uint32_t n_levels;
-    uint32_t n_groups;
-} PnVkbTiledWb;
+    const PnTexAliasRect *part;
+    bool alias_later;
+    /**
+     * A slot of the pool was written, through which a shader may write: no frame's drawing.
+     */
+    bool by_slot;
+    /**
+     * Where the replay recorded it.
+     */
+    const char *file;
+    int line;
+} PnVkbGpuWrite;
 
 /**
- * Rows in one buffer packed into one level's storage in another.
+ * The game's copy from a buffer into a texture, for its storage.
  */
-typedef struct PnVkbTiledCopy {
-    uint64_t src;
-    uint64_t src_base;
-    uint64_t src_bytes;
-    uint64_t dst;
-    uint64_t dst_base;
-    uint64_t dst_bytes;
+typedef struct PnVkbBufferCopy {
+    const PnNvnTexture *texture;
+    uint32_t level;
+    uint32_t layer;
     /**
-     * The shader's push constants, and its groups.
+     * The region (`NVNcopyRegion`): its corner and its size, in texels.
      */
-    uint32_t push_g[9];
-    uint32_t groups_x;
-} PnVkbTiledCopy;
+    int32_t at[3];
+    int32_t extent[3];
+    /**
+     * The copy's source in the placed memory, the bytes from one of its rows to the next, and those it reads.
+     */
+    uint64_t source;
+    uint64_t offset;
+    size_t row;
+    size_t span;
+} PnVkbBufferCopy;
 
 /**
  * What an End or Pause left, by control buffer, for a Resume.
@@ -7058,33 +7106,6 @@ const void *pn_vkb_scratch_depth(void *cmd,
                                  bool keep);
 
 /**
- * Whether block-linear storage can be written by the GPU: makes the pipeline at the first call.
- */
-bool pn_vkb_tiled_wb_ready(void);
-
-/**
- * Records the levels' write-back into `cmd`, outside a render pass; the levels done, by bit. The caller made the staging
- * buffer after [`pn_vkb_tiled_wb_ready`].
- *
- * # Safety
- *
- * `cmd` is being recorded by this thread; `w` is a plan for its image, with its arrays.
- */
-uint32_t pn_vkb_tiled_wb_record(void *cmd,
-                                const struct PnVkbTiledWb *w);
-
-/**
- * Records one level's rows from a buffer into its storage, outside a render pass and between full barriers. false: nothing
- * was recorded.
- *
- * # Safety
- *
- * `cmd` is being recorded by this thread; `c` names buffers of this device.
- */
-bool pn_vkb_tiled_wb_copy(void *cmd,
-                          const struct PnVkbTiledCopy *c);
-
-/**
  * Rendered levels whose storage another thread is giving back, so that the GPU has no address for it: read back and written by the
  * CPU, before the submission that rendered them ends. The levels written, by bit.
  *
@@ -7102,18 +7123,6 @@ bool pn_vkb_tiled_wb_copy(void *cmd,
 uint32_t pn_vkb_tiled_wb_by_cpu(void *cmd,
                                 const vka_img *im,
                                 uint32_t levels);
-
-/**
- * Rendered levels of an image that were not written back: counts them in `all`, and logs when that count has one more binary
- * digit.
- *
- * # Safety
- *
- * Both must be valid.
- */
-void pn_vkb_tiled_wb_lost(const vka_img *im,
-                          uint32_t lost,
-                          const PN_ATOMIC(uint64_t) *all);
 
 /**
  * All of the texture `t`, whose storage holds BCn blocks, into its image as ASTC blocks. `cmd` is what is being recorded,
@@ -7230,6 +7239,40 @@ uint32_t pn_vkb_tex_view_formats(int32_t format,
  * Whether `view` is among them.
  */
 bool pn_vkb_tex_takes_view(int32_t format, int32_t view, uint32_t w, uint32_t h, bool any_size);
+
+/**
+ * The GPU writes `im`, null = nothing, in what is being recorded.
+ *
+ * # Safety
+ * `im` is null or a valid image, `w` a write; the caller holds the cache's lock.
+ */
+void pn_vkb_tex_gpu_wrote(vka_img *im, const struct PnVkbGpuWrite *w);
+
+/**
+ * The game's copy `w` from a buffer into the texture of `im` was recorded into `cmd`: into the texture's storage, too, as on the
+ * console. False: it was not.
+ *
+ * # Safety
+ * `im` is a valid image and `w` names its texture and a buffer of this device; `cmd` is being recorded by this thread, outside
+ * a render pass.
+ */
+bool pn_vkb_tex_mirror_copy(void *cmd,
+                            const vka_img *im,
+                            const struct PnVkbBufferCopy *w);
+
+/**
+ * Whether an image waits for its way back into its storage; without the cache's lock.
+ */
+bool pn_vkb_tex_write_back_due(void);
+
+/**
+ * Records the way back of the images that wait into `cmd`, after the last pass of a submission: before what makes the GPU's writes
+ * visible to the CPU.
+ *
+ * # Safety
+ * `cmd` is being recorded by this thread, outside a render pass; the caller holds neither the cache's lock nor the pools'.
+ */
+void pn_vkb_tex_write_back(void *cmd);
 
 /**
  * Lays out the capture of a draw of `count` vertices or indices, `per` of them a primitive; `count` is at least `per`.

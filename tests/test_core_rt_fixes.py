@@ -469,15 +469,9 @@ class CoreRtStructuralTests(unittest.TestCase):
         self.assertEqual(tiled.count("(t.host.pipeline_changed)()"), 2)
         self.assertIn(".pipeline_changed = vka_dyn_invalidate,", tex_c)
 
-        m_b2t = re.search(r"int vka_tex_b2t_mirror\(.*?\n\}", tex_c, re.DOTALL)
-        self.assertIsNotNone(m_b2t)
-        b2t = m_b2t.group(0)
-        self.assertNotIn('B2T_SKIP("no push descriptors")', b2t)
-        self.assertIn("if (!pn_vkb_tiled_wb_copy(cb, &c)) return 0;", b2t)
-
-        m_iwc = re.search(r"static void img_written_core\(.*?\n\}", tex_c, re.DOTALL)
-        self.assertIsNotNone(m_iwc)
-        self.assertNotIn("V.push_desc", m_iwc.group(0))
+        back = (tex_rs / "write_back.rs").read_text(encoding="utf-8")
+        self.assertIn("if !super::tiled_wb::tiled_wb_copy(cmd, &c) {", back)
+        self.assertNotIn("self.push", back)
 
         # vka_memu.*: vka_memu_helpers + memu_helper
         self.assertIn("int vka_memu_helpers(VkPipeline *setup, VkPipeline *dist, VkPipelineLayout *layout, VkDescriptorSetLayout *dsl);", memu_h)

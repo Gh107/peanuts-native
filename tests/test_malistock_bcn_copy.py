@@ -41,6 +41,13 @@ def _func(src: str, header: str) -> str:
     return src[start:end]
 
 
+def _method(name: str) -> str:
+    """A method of the textures' way back into their storage"""
+    src = (ROOT / "crates/rt-vk-backend/src/texture/write_back.rs").read_text(encoding="utf-8")
+    start = src.index("fn " + name)
+    return src[start:src.index("\n    }\n", start)]
+
+
 class TestMaliStockBcnCopy(unittest.TestCase):
     exec_c = (VKA_DIR / "vka_exec.c").read_text(encoding="utf-8")
     tex_c = (VKA_DIR / "vka_tex.c").read_text(encoding="utf-8")
@@ -60,7 +67,8 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         self.assertIn("vka_tex_b2t_mirror(", self.exec_c)
 
     def test_write_region_and_write_back_exclude_swbcn(self) -> None:
-        self.assertIn("vka_bcn_is_nvn(im->d.format) != 0", _func(self.tex_c, "static int tiled_wb_kind(const vka_img *im) {"))
+        back = _method("is_tiled_back(")
+        self.assertIn("is_bcn_nvn: is_bcn_nvn_format(im.d.format),", back)
         img_wb = _func(self.tex_c, "static inline int img_wb_kind(")
         self.assertIn("vka_bcn_is_nvn(im->d.format) != 0", img_wb)
         # the exclusion itself lives in the Rust validators
@@ -71,7 +79,7 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         self.assertIn("&& !is_bcn_nvn", wb_rs)
         self.assertIn("&& !input.is_bcn_nvn", wb_rs)
         # software-decoded BCn copies still mirror, using the NVN format's block geometry
-        self.assertIn("if (vka_bcn_is_nvn(t->d.format) && !compressed(&im->f)) {", _func(self.tex_c, "int vka_tex_b2t_mirror("))
+        self.assertIn("if is_decoded(&t.d, &f) {", _method("mirror_copy("))
 
     def test_partial_uploads_exclude_astc_transcoded_bcn(self) -> None:
         # a transcoded image's own format is compressed, so "BCn and not compressed" alone lets raw BCn blocks into the ASTC image
@@ -81,36 +89,31 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         self.assertIn("|| input.astc_transcode", rw_rs)
 
     def test_tiled_write_back_looks_up_each_level(self) -> None:
-        rec = _func(self.tex_c, "static uint32_t tiled_wb_record(")
-        geom = _func(self.tex_c, "static void wb_geom_fill(")
-        self.assertNotIn("im->L.size, &dst", rec)
-        self.assertNotIn("im->L.size, &dst", geom)
-        self.assertIn("vka_addr((uint64_t)(uintptr_t)mem + g->base, g->bytes, &g->dst, &g->doff, NULL)", geom)
-        self.assertLess(rec.index("wb_geom_fill(&g, &im->d, &im->L, im->mem, lv, 0, im->f.bpb);"), rec.index("lin[n_in++]"))
-        self.assertIn("vka_mem_describe((uint64_t)(uintptr_t)im->mem, segs, sizeof segs)", rec)
-        self.assertIn("uint32_t done = pn_vkb_tiled_wb_record(cb, &w);", rec)
+        level, rec, wb = _method("level_back("), _method("levels_back("), _method("tiled_back(")
+        self.assertIn("let (start, len) = (mem + at.base, at.bytes);", level)
+        self.assertIn("(self.host.images.placed)(start, len, buffer, offset, null_mut())", level)
+        self.assertLess(rec.index("self.level_back("), rec.index("plan_tiled_wb("))
+        self.assertIn("self.placement(mem)", rec)
+        self.assertIn("super::tiled_wb::tiled_wb_record(cmd, &w)", rec)
         tiled = (ROOT / "crates/rt-vk-backend/src/texture/tiled_wb.rs").read_text(encoding="utf-8")
         self.assertIn("(t.host.storage_written)(w.storage + l.base, l.bytes)", tiled)
         self.assertIn(".storage_written = vka_shadow_note_write,", self.tex_c)
-        wb = _func(self.tex_c, "void vka_tex_writeback(VkCommandBuffer cb) {")
-        # unplaced storage is retried after gpb_pool_need, then the missing levels are logged and counted
-        self.assertNotIn("mtl_pool_need", rec)
-        self.assertIn('gpb_pool_need((const void *)(uintptr_t)mem, sz, "block-linear texture writeback");', wb)
-        self.assertLess(wb.index("gpb_pool_need("), wb.index("tiled_wb_record(cb, found, lvls & ~done, NULL)"))
-        lost = "if (lvls & ~done) pn_vkb_tiled_wb_lost(im, lvls & ~done, &vka_swbcn_n[VKA_WB_LEVELS_LOST]);"
-        self.assertIn(lost, wb)
-        # what another thread is giving back the CPU writes, without the lock (the wait takes it), and never for a later submission
-        self.assertLess(wb.index("tiled_wb_record(cb, found, lvls & ~done, NULL)"), wb.index("pn_vkb_tiled_wb_by_cpu("))
-        self.assertLess(wb.index("pn_vkb_tiled_wb_by_cpu("), wb.index(lost))
-        cpu = wb[wb.index("TEX_LIVE_I32(tiled_wb, 1) > 1"):wb.index(lost)]
-        order = ["im->holds++;", "pthread_mutex_unlock(&g_tmu);", "pn_vkb_tiled_wb_by_cpu(", "cb = vka_rp_cb();", "pthread_mutex_lock(&g_tmu);", "pn_vkb_tex_unhold(im);"]
-        self.assertEqual([cpu.index(o) for o in order], sorted(cpu.index(o) for o in order))
+        # storage without an address is asked for without the lock and tried again; what another thread is giving back the CPU writes, without the lock (the
+        # wait takes it), and never for a later submission; then the missing levels are logged and counted
+        self.assertIn(".place = gpb_pool_need,", self.tex_c)
+        order = ["self.levels_back(cmd, &*im, levels, false)",
+                 "(*im).holds += 1;", "(host.lock)(0);", "(host.place)(", "(host.lock)(1);", "self.unhold(", "self.is_still(", "self.levels_back(cmd, &*im, levels & !done, true)",
+                 "l.tiled_wb.load(Relaxed) > 1", "(host.may_wait)()", "pn_mem_late_over(at, at + len)", "(*im).holds += 1;", "(host.lock)(0);", "pn_vkb_tiled_wb_by_cpu(", "cmd = (host.recording)();", "(host.lock)(1);", "self.unhold(",
+                 "if levels & !done != 0 {", "tiled_wb_lost(im, levels & !done, host.lost)"]
+        at = 0
+        for step in order:
+            at = wb.index(step, at) + 1
         by_cpu = tiled[tiled.index("unsafe fn write_back_by_cpu("):]
         self.assertLess(by_cpu.index("host.storage_written"), by_cpu.index("host.flush_wait"))
         store = ["host.flush_wait)()", "host.pool_use)(1)", "host.images.pool_live)", "store_rows(to, rows,", "host.pool_use)(0)"]
         self.assertEqual([by_cpu.index(o) for o in store], sorted(by_cpu.index(o) for o in store))
         # a slow GPU is waited for, and one that makes no progress is a hang before any fence is published (crates/rt-vk-backend/src/part_wait.rs slow_is_not_hung)
-        self.assertIn("!vka_gate_pending()", wb)
+        self.assertIn("return !vka_shadow_on() && !vka_gate_pending();", _func(self.tex_c, "static int tex_may_wait(void) {"))
         wait = _func(self.exec_c, "int vka_rp_flush_wait(void) {")
         self.assertLess(wait.index("pn_vkb_part_wait(r, sync_fence_step, vka_done, vka_hung, vka_queue_idle, vka_gpu_stuck)"), wait.index("g_cb = VK_NULL_HANDLE;"))
         self.assertLess(wait.index("vkCreateFence("), wait.index("vkEndCommandBuffer("))
@@ -123,11 +126,11 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         after = commit[commit.index("vka_tex_writeback(g_cb);"):]
         self.assertLess(after.index("if (!g_cb) {"), after.index("vka_tex_pfb_commit(g_cb, fence);"))
         self.assertLess(after.index("vka_tex_pfb_commit(g_cb, fence);"), after.index("vka_submit_fence(g_cb, signal,"))
-        self.assertNotIn("VRED_ONCE", wb[wb.index(lost):wb.index("pn_vkb_tex_unref(im);")])
+        self.assertNotIn("red_once", wb)
 
     def test_tiled_write_back_shares_one_set_per_buffer(self) -> None:
         tiled = (ROOT / "crates/rt-vk-backend/src/texture/tiled_wb.rs").read_text(encoding="utf-8")
-        group = tiled[tiled.index("    for g in groups {"):tiled.index("pub unsafe extern \"C\" fn pn_vkb_tiled_wb_copy(")]
+        group = tiled[tiled.index("    for g in groups {"):tiled.index("pub(super) unsafe fn tiled_wb_copy(")]
         # the planner groups levels by destination buffer; one descriptor set per group is bound before its dispatches, not per level
         self.assertEqual(group.count("t.bind_buffers("), 1)
         self.assertLess(group.index("t.bind_buffers("), group.index("for l in levels.iter()"))
@@ -135,14 +138,10 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         self.assertIn("out_levels[j].dst_buf == out_levels[i].dst_buf", wb_rs)
 
     def test_swbcn_copy_mirrors_storage_and_counts_refusals(self) -> None:
-        mirror = _func(self.tex_c, "int vka_tex_b2t_mirror(")
-        self.assertIn("int nbw = (int)bw, nbh = (int)bh;", mirror)
-        self.assertIn("ibpb = (uint32_t)nvn_fmt_bpb(t->d.format, &nbw, &nbh);", mirror)
-        self.assertIn("bw = (uint32_t)nbw;", mirror)
-        self.assertIn("bh = (uint32_t)nbh;", mirror)
-        self.assertLess(mirror.index("ibpb = (uint32_t)nvn_fmt_bpb(t->d.format, &nbw, &nbh);"), mirror.index("PnB2tMirrorIn in = {"))
-        self.assertIn("g.bpb, ibpb, bw, bh,", mirror)
-        self.assertNotIn('B2T_SKIP("software-decoded BCn', mirror)
+        mirror = _method("mirror_copy(")
+        self.assertLess(mirror.index("(bytes, bw, bh) = nvn_block(t.d.format);"), mirror.index("PnB2tMirrorIn {"))
+        for field in ("ibpb: bytes.into(),", "bw: bw.into(),", "bh: bh.into(),"):
+            self.assertIn(field, mirror)
         # pairs past the table are still logged; the window line takes a lock
         self.assertIn("pn_rg_format_swbcn_line(frame, c, buf, sizeof buf)", _func(self.exec_c, "void vka_swbcn_line(unsigned long long frame) {"))
         stats_rs = (ROOT / "crates/rt-rendergraph/src/stats.rs").read_text(encoding="utf-8")

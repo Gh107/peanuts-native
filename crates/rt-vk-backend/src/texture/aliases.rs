@@ -76,7 +76,7 @@ impl Tex {
     }
 
     /// `im` was written: `part` of it, or all. It waits for the copy when it has an alias.
-    unsafe fn alias_due(
+    pub(super) unsafe fn alias_due(
         &self,
         c: *mut PnTexCache,
         im: *mut PnTexImg,

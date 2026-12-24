@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Mip write-back and storage-mirror queue and planners for `vka_tex.c`.
+//! Mip write-back and storage-mirror queue and planners (rt-vk-backend `texture/write_back.rs`).
 //!
 //! Ownership and locking: [`PnTexWbQueue`] stores mutable state inside `UnsafeCell<WbInner>`.
 //! The caller serializes all access externally under `g_tmu` in `vka_tex.c`, so no internal
@@ -257,7 +257,7 @@ pub struct PnTiledWbPlanIn {
     pub is_switch2: u32,
 }
 
-/// Per-level geometry and storage placement queried by C for [`plan_tiled_wb`].
+/// Per-level geometry and storage placement asked for by [`plan_tiled_wb`]'s caller.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnTiledWbLevelIn {
@@ -609,6 +609,32 @@ pub struct PnB2tMirrorIn {
     pub dst_off: u64,
 }
 
+/// Whether the level's place in the storage is worth looking up: nothing known without it rules the copy out.
+pub fn b2t_mirror_asks_storage(i: &PnB2tMirrorIn) -> bool {
+    let target_ok = matches!(
+        i.target,
+        NVN_TEXTURE_TARGET_2D
+            | NVN_TEXTURE_TARGET_2D_ARRAY
+            | NVN_TEXTURE_TARGET_CUBEMAP
+            | NVN_TEXTURE_TARGET_CUBEMAP_ARRAY
+    );
+    i.has_storage
+        && i.level < i.levels
+        && i.has_sbuf
+        && !i.is_child
+        && !i.astc_transcode
+        && i.samples <= 1
+        && i.fmt_kind < 3
+        && target_ok
+        && i.tex_flags & TILED_DISALLOWED_FLAGS == 0
+        && i.pgen_live_match
+        && !i.pool_sparse
+        && i.pool_flags & POOL_DISALLOWED_FLAGS == 0
+        && (i.r_xoffset, i.r_yoffset) == (0, 0)
+        && i.src_row % 4 == 0
+        && i.src_off % 4 == 0
+}
+
 /// Validated dispatch parameters produced by [`plan_b2t_mirror`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -625,7 +651,7 @@ pub struct PnB2tMirrorPlan {
 /// Validates a buffer-to-texture copy for block-linear storage mirroring and computes aligned
 /// buffer bindings, workgroup counts, and push constants.
 ///
-/// The caller runs address lookup (`vka_addr`) before calling when pre-addr checks are needed,
+/// The caller looks the address up before calling when pre-addr checks are needed,
 /// or passes `addr_ok = false` to receive [`PnB2tSkipReason::AddrUnplaced`] in exact order.
 pub fn plan_b2t_mirror(input: &PnB2tMirrorIn) -> PnB2tMirrorPlan {
     let skip = |reason: PnB2tSkipReason| PnB2tMirrorPlan {
@@ -793,7 +819,6 @@ pub struct PnLinearWbRun {
 /// Returns the number of runs written into `out` (`0..=out.len()`), or `-1` if the pool is
 /// invalid, row alignment/stride is bad, a segment ends mid-row, an offset is unaligned, or
 /// more than `out.len()` segments are needed.
-// Public signature re-exported from lib.rs and wrapped by pn_tex_linear_wb_split; grouping arguments would change the API.
 #[allow(clippy::too_many_arguments)]
 pub fn linear_wb_split(
     mem: u64,
