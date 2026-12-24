@@ -225,7 +225,7 @@ impl Copying<'_> {
     }
 
     /// Where all of it lies in one buffer.
-    fn whole(&self, addr: u64, len: u64) -> Option<Place> {
+    pub(super) fn whole(&self, addr: u64, len: u64) -> Option<Place> {
         let (n, place) = if len == 0 {
             return None;
         } else {
@@ -234,7 +234,7 @@ impl Copying<'_> {
         (n == len).then_some(place)
     }
 
-    fn scratch(&self, bytes: u64, align: u64) -> Option<PnVkbScratch> {
+    pub(super) fn scratch(&self, bytes: u64, align: u64) -> Option<PnVkbScratch> {
         let mut out = PnVkbScratch {
             buffer: 0,
             bytes: std::ptr::null_mut(),
@@ -249,7 +249,7 @@ impl Copying<'_> {
         self.scratch(bytes, align).filter(|s| !s.bytes.is_null())
     }
 
-    fn copy(&self, (from, from_at): Place, (to, to_at): Place, bytes: u64) {
+    pub(super) fn copy(&self, (from, from_at): Place, (to, to_at): Place, bytes: u64) {
         let f = &self.d.fns;
         let c = BufferCopy {
             from: from_at,

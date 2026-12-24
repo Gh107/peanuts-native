@@ -451,6 +451,11 @@ extern uint32_t g_diag;
 #define PN_VKB_UNSCALE_STANDIN 4
 
 /**
+ * `NVN_PRIM_MESH`.
+ */
+#define PN_VKB_PRIM_MESH 256
+
+/**
  * `DrawTexture` was recorded (or had nothing to draw).
  */
 #define PN_VKB_TEXTURE_DRAWN 16
@@ -2559,6 +2564,72 @@ typedef struct PnVkbCopyHost {
      */
     const PN_ATOMIC(uint64_t) *decoded;
 } PnVkbCopyHost;
+
+/**
+ * What the look needs of the replay beside the clears' and the copies' callbacks.
+ */
+typedef struct PnVkbMeshHost {
+    /**
+     * Whether a jump's or a call's target cannot be a record (`vka_cmdhandle.h`).
+     */
+    int (*no_record)(const uint8_t *target);
+    /**
+     * Guest bytes as the CPU sees them; 0 = they cannot be read.
+     */
+    int (*read)(uint64_t addr, void *out, size_t bytes);
+    /**
+     * The batch's own draw state: made the queue's as it is now, and given a state record.
+     */
+    void (*state_begins)(void);
+    void (*state_takes)(uint32_t op, const void *record);
+    /**
+     * A phase of the batch, for draw `index` of the look (`p_draw` and its record) under that state, `barriers` behind its
+     * begin, or (null) for all. 0 = the draw is not taken.
+     */
+    int (*batch)(int phase, const void *draw, const uint8_t *record, int index, int barriers);
+    /**
+     * Whether the batch has the draw of a record, and that the replay has come to it.
+     */
+    int (*has)(const uint8_t *record);
+    void (*reached)(const uint8_t *record);
+    /**
+     * A pass was split for a draw the batch had not (for the statistics).
+     */
+    void (*split)(void);
+} PnVkbMeshHost;
+
+/**
+ * A draw the replay has come to.
+ */
+typedef struct PnVkbMeshDraw {
+    const uint8_t *record;
+    /**
+     * Its `p_draw`, null = an indexed draw.
+     */
+    const void *draw;
+    /**
+     * The records after the calls the replay is in.
+     */
+    const uint8_t *const *returns;
+    int depth;
+    uint64_t submission;
+    /**
+     * Draws are left out by a render condition.
+     */
+    bool skip;
+    /**
+     * Mesh draws go through compute.
+     */
+    bool compute;
+    /**
+     * The last look covers the records from here on (the replay's own flag, which it clears where a look would have ended).
+     */
+    bool *covered;
+    /**
+     * Looks that found a draw, by why they ended (`PnReplayStats::stops`).
+     */
+    uint64_t (*stops)[10];
+} PnVkbMeshDraw;
 
 /**
  * What DrawTexture samples: `vka_draw_source`.
@@ -5579,6 +5650,43 @@ uint32_t pn_vkb_buffer_texture(const void *c,
 uint32_t pn_vkb_texture_copy(const void *c,
                              bool scaled,
                              uint32_t scale);
+
+/**
+ * Hands over what the look needs of the replay. The first call counts.
+ *
+ * # Safety
+ *
+ * `m` points to it; the callbacks stay callable from the replay thread.
+ */
+void pn_vkb_mesh_host(const struct PnVkbMeshHost *m);
+
+/**
+ * Game barriers are crossed (`DM_VK_MESH_EMU_BAR`, `DM_VK_BAR_KEEP`).
+ */
+bool pn_vkb_mesh_crosses(void);
+
+/**
+ * Before a draw: looks ahead where a pass is about to open, and ends one for a mesh draw that no look has covered.
+ *
+ * # Safety
+ *
+ * `d` is what its type says; on the replay thread, with a command buffer.
+ */
+void pn_vkb_mesh_before_draw(const struct PnVkbMeshDraw *d);
+
+/**
+ * Something is written that could be an indirect mesh draw's record.
+ */
+void pn_vkb_mesh_write(void);
+
+/**
+ * Where an indirect mesh draw's {count, 1, 1} is; false: it was not copied.
+ *
+ * # Safety
+ *
+ * `buffer` and `offset` are valid.
+ */
+bool pn_vkb_mesh_arguments(uint64_t record, uint64_t *buffer, uint64_t *offset);
 
 /**
  * Whether samples are counted on the GPU (1), or every report is the constant 1 (0). Decided at the first call.

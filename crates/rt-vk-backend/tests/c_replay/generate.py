@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""Makes sums.txt: check sums of what the C of vka_exec.c made of the clears, copies, DrawTexture calls, evaluations of DLSS and render conditions of replay.c (every Vulkan call, every
+"""Makes sums.txt: check sums of what the C of vka_exec.c made of the clears, copies, DrawTexture calls, evaluations of DLSS, render conditions and mesh draws of replay.c (every Vulkan call, every
 call into the rest of the replay and every log line, in order, and the counters). The same program is built around today's vka_exec.c and the Rust
-it calls (src/exec/clears.rs, rect.rs, copies.rs, blits.rs, sampled.rs, upscale.rs, conditions.rs) and has to make the same.
+it calls (src/exec/clears.rs, rect.rs, copies.rs, blits.rs, sampled.rs, upscale.rs, conditions.rs, meshes.rs) and has to make the same.
 
 The old C is cut out of vka_exec.c as it was in BASE, before this part moved to this crate, with BASE's headers; formats.c, which only
 sets up the library both programs link, has today's in both. Needs git with BASE in its history for
@@ -26,8 +26,8 @@ BASE = 'b300d34973'
 EXEC = 'engine/gfx/vk_android/vka_exec.c'
 INCLUDES = ('engine/gfx/vk_android', 'engine/include', 'engine/gfx/nvn', 'engine/gfx/nvn/include', 'engine/host')
 TODAY = ('engine/peanuts/profile', 'crates/desktop-host/include', 'third_party/vulkan-headers/include')
-CASES = tuple(f'case OP_{what}' for what in ('CLEAR_COLOR: if (!S.rc', 'CLEAR_DS: if (!S.rc', 'CLEAR_TEX: if (!S.rc', 'CLEAR_BUF: mdx', 'COPY_B2B: mdx', 'UPDATE_UB: mdx', 'COPY_B2T: if (g_cb', 'COPY_T2B: mdx', 'COPY_T2T: if (g_cb', 'DLSS: if (!S.rc'))
-RUNS = 144
+CASES = tuple(f'case OP_{what}' for what in ('CLEAR_COLOR: if (!S.rc', 'CLEAR_DS: if (!S.rc', 'CLEAR_TEX: if (!S.rc', 'CLEAR_BUF: mdx', 'CLEAR_BUF: pn_vkb_mesh', 'COPY_B2B: mdx', 'COPY_B2B: pn_vkb_mesh', 'UPDATE_UB: mdx', 'UPDATE_UB: pn_vkb_mesh', 'COPY_B2T: if (g_cb', 'COPY_T2B: mdx', 'COPY_T2B: pn_vkb_mesh', 'COPY_T2T: if (g_cb', 'DLSS: if (!S.rc'))
+RUNS = 168
 
 
 def program(new: bool) -> str:
@@ -48,8 +48,10 @@ def program(new: bool) -> str:
         'CLEARS': between('uint32_t vka_fmt_chan_mask(', '// ---------- Copies'),
         'COPIES': between('_Atomic uint64_t vka_swbcn_n[', 'enum { AUX_MAXPOOLS') + between('// Rectangles drawn out of a texture', '// Render conditions are crates/') if new else
         between('static VkImageAspectFlags copy_aspect(', 'enum { AUX_MAXPOOLS') + between('static VkResult sample_rect_init(', 'static int rc_known('),
-        'CONDITIONS': between('// Render conditions are crates/' if new else 'static int rc_known(', '// Indirect mesh records are GPU-written'),
+        'CONDITIONS': between('// Render conditions are crates/' if new else 'static int rc_known(', '// What mesh draws need before' if new else '// Indirect mesh records are GPU-written'),
         'DECIDE': between('        case OP_RENDER_COND: {', '        case OP_RESET_COUNTER:'),
+        'MESH': between('// What mesh draws need before', 'typedef struct { VkCommandBuffer cb; uint32_t q; bool top;') if new else between('// Indirect mesh records are GPU-written', 'static void seg_write('),
+        'COVER': ''.join(line for line in text.splitlines(True) if line.startswith('        if (g_memu_cover && pn_rg_mesh_stop(')),
         'DRAWS': between('        case OP_DRAW: rc', '        case OP_TF_STATE:'),
         'CASES': ''.join(line for line in text.splitlines(True) if line.lstrip().startswith(CASES)),
     }

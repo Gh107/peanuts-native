@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Clears, copies, DrawTexture, DLSS and render conditions on a replay and a GPU of their own making; generate.py puts the code of vka_exec.c in, the one before the move to Rust or today's
+// Clears, copies, DrawTexture, DLSS, render conditions and the look ahead for mesh draws on a replay and a GPU of their own making; generate.py puts the code of vka_exec.c in, the one before the move to Rust or today's
 #define _GNU_SOURCE
 #include <math.h>
 #include <pthread.h>
@@ -24,6 +24,7 @@
 #include "pn_gpu_hal.h"
 #include "pn_rendergraph.h"
 #include "vka_rcgpu.h"
+#include "vka_cmdhandle.h"
 
 // ---------- the check sum
 static uint64_t g_sum = 0xcbf29ce484222325ull;
@@ -236,6 +237,7 @@ void vka_img_written_rect_at(vka_img *im, int cl, uint32_t lv, uint32_t l0, uint
 void vka_img_barrier(VkCommandBuffer cb, VkImage i, VkImageAspectFlags a, VkImageLayout from, VkImageLayout to) { EVENT(61, "lay out"); hash((uintptr_t)cb); hash((uintptr_t)i); hash(a); hash(from); hash(to); }
 // (the old code asked for the memory of an image that could not be made, too)
 uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid) { if (!bits) return ~0u; EVENT(62, "memory type"); hash(bits); hash(want); hash(avoid); return bits & 1 ? 3 : ~0u; }
+static int many;   // depth formats, made up: more pipelines than are kept; or indirect records: more than are copied
 static void mdx_write(void) {}
 void vka_rw_pre(VkCommandBuffer cb) {}
 void vka_rw_point(VkCommandBuffer cb, char what, uint64_t a, uint64_t b, uint64_t c) {}
@@ -462,6 +464,7 @@ void vka_rtlog_skip(const p_set_rt *rt, int has_rt, const vka_dstate *d, const c
 #define draw_idx_rec(a, n, t) ((const p_draw_idx *)(a))
 #define mdx_before_draw(p, d) ((void)(p))
 #define memu_before_draw(p, d) ((void)(p))
+#define mesh_before_draw(p, d) ((void)(p))
 #define oq_skipped() 0
 #define oq_lost(n) ((void)(n))
 #define vka_draw_stats(...) ((void)0)
@@ -475,10 +478,105 @@ static void replay(int op, const void *a) {
     }
 }
 
+// ---------- the look ahead for mesh draws
+#undef draw_rec
+#undef draw_idx_rec
+#undef mdx_before_draw
+#undef memu_before_draw
+#undef mesh_before_draw
+enum { LISTS = 12, LIST = 4096 };
+static uint64_t lists[LISTS][LIST / 8];
+static void hash_record(const uint8_t *p) { hash(p ? p - (const uint8_t *)lists : -1); }
+uint64_t dm_guest_unmapped(uintptr_t a, size_t n) { return a == 0x7000; }
+static int has_mesh, has_compute, any_recorded;
+int vka_mesh_on(void) { return has_mesh; }
+int vka_memu_on(void) { return has_compute; }
+bool meshes_recorded(void) { return any_recorded; }
+#define pn_nvn_rec_meshes meshes_recorded
+int vka_cpu_read(uint64_t a, void *out, size_t n) { EVENT(92, "cpu read"); hash(a); hash(n); guest_bytes(a, n, out); if (a % 64 < 32) memset((uint8_t *)out + 4, 0, 4); return a % 5 != 1; }
+void vka_dstate_moved(vka_dstate *to, const vka_dstate *from) { EVENT(93, "state copied"); hash(from == &S.d); hash(to != from); hash(to->chmask.mask == from->chmask.mask); }
+int vka_state_op(vka_dstate *d, uint32_t op, const void *a) { EVENT(93, "state taken"); hash(d != &S.d); hash(op); hash_record(a); d->chmask.mask++; return 1; }
+int vka_memu_has(const uint8_t *p) { EVENT(94, "has"); hash_record(p); return rnd(3) != 0; }
+void vka_memu_cur(const uint8_t *p) { EVENT(94, "reached"); hash_record(p); }
+void vka_memu_bar_met(int kept) { EVENT(94, "barrier met"); hash(kept); }
+int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8_t *p, int i, int bars) {
+    EVENT(95, "batch"); hash(phase); hash(d ? d->chmask.mask : -1); if (dw) hash_words(dw, sizeof *dw); hash_record(p); hash(i); hash(bars); return rnd(60) != 0;
+}
+uint64_t vka_memu_n_splits;
+static PnReplayStats g_replay_stats;
+#define mdx_write c_write
+// @MESH@
+#undef mdx_write
+#ifdef NEW
+#define before_draw(p, d) mesh_before_draw(p, d)
+#define c_write pn_vkb_mesh_write
+#else
+#define before_draw(p, d) (mdx_before_draw(p, d), memu_before_draw(p, d))
+#endif
+static uint64_t an_indirect(void) { return rnd(30) ? GUEST + (uint64_t)rnd(3) * SEGMENT + 16 * rnd(many ? 2000 : 12) + (rnd(20) ? 0 : 2) : GUEST - 64; }
+static void make_list(int l) {
+    static const int state[] = {OP_SCISSOR, OP_BLEND_COLOR, OP_BIND_PROGRAM, OP_BIND_STATE, OP_VIEWPORTS, OP_COPY_STRIDE, OP_REPORT_COUNTER, OP_DEPTH_RANGE};
+    static const int stops[] = {OP_UPDATE_UB, OP_DISPATCH, OP_SET_RT, OP_COPY_B2B, OP_CLEAR_BUF, OP_COPY_T2B, OP_WAIT_EVENT, OP_RENDER_COND, OP_DRAW_TEX, OP_COPY_T2T, OP_CLEAR_TEX};
+    uint8_t *p = (uint8_t *)lists[l], *end = p + LIST - 128; int meshes = rnd(4), quiet = many ? 1 : rnd(3), crowd = !rnd(4);
+    memset(p, 0, LIST);
+    for (int n = crowd ? 400 : rnd(50); n && p < end; n--) {
+        op_hdr h = {.op = state[rnd(8)], .size = 8 + 8 * rnd(3)}; int k = crowd ? 9 : rnd(40);
+        if (k < 16) {
+            p_draw d = {.prim = rnd(4) < meshes || crowd ? NVN_PRIM_MESH : 1 + rnd(5), .first = rnd(9), .count = rnd(900), .instances = 1, .ind = rnd(2) ? an_indirect() : 0, .mdi_cnt = rnd(9) ? 0 : an_indirect(), .mdi_i = rnd(3)};
+            if (crowd && rnd(3)) d.ind = 0, d.mdi_cnt = 0;
+            h.op = OP_DRAW; h.size = 8 + (d.ind || d.mdi_cnt || !rnd(5) ? sizeof d : offsetof(p_draw, ind)); memcpy(p + 8, &d, h.size - 8);
+        } else if (k < 20) h.op = OP_DRAW_IDX, h.size = 8 + sizeof(p_draw_idx);
+        else if (k < 23) h.op = OP_BARRIER, h.size = 16;
+        else if (k == 23 && !quiet) h.op = stops[rnd(11)], h.size = 24;
+        else if (k == 24 || k == 25) {
+            uint64_t to = rnd(40) ? (uint64_t)(uintptr_t)lists[l + 1 < LISTS ? l + 1 + rnd(LISTS - l - 1) : l] : (uint64_t[]){1, 0x7000, 0x5004}[rnd(3)];
+            if (l + 1 < LISTS || to < 0x10000) { h.op = k == 24 ? OP_CALL : rnd(3) ? h.op : OP_JUMP; h.size = 16; memcpy(p + 8, &to, 8); }
+        } else if (k == 26 && !rnd(20)) {   // (no record: a look ends, and so does the replay, after the draw if it is one)
+            h.size = 0; if (rnd(2)) { const p_draw d = {.prim = NVN_PRIM_MESH, .ind = an_indirect()}; h.op = OP_DRAW; memcpy(p + 8, &d, sizeof d); }
+        }
+        memcpy(p, &h, 8); p += h.size;
+        if (!h.size) return;
+    }
+    // (an end; or, seldom, a list that goes round for ever: a look gives up)
+    if (!rnd(3000)) { op_hdr h = {.op = OP_JUMP, .size = 16}; uint64_t to = (uint64_t)(uintptr_t)lists[l]; memcpy(p, &h, 8); memcpy(p + 8, &to, 8); }
+}
+static int records;   // the replay's, before the harness stops it
+static void run_list(const uint8_t *p, int depth) {
+    for (;;) {
+        op_hdr h; memcpy(&h, p, 8); const void *a = p + 8;
+        if (!records) return;
+        records--;
+// @COVER@
+        hash(g_memu_cover);
+        if (h.op == OP_END) return;
+        if (h.op == OP_JUMP) { memcpy(&p, a, 8); if (vka_cmd_bad(p)) return; continue; }
+        if (h.op == OP_CALL) { const uint8_t *to; memcpy(&to, a, 8); if (!vka_cmd_bad(to) && depth < 16) { g_xret[g_nxret++] = p + h.size; run_list(to, depth + 1); g_nxret--; } }
+        if (h.op == OP_BARRIER && has_compute) { int kept = rnd(2); vka_memu_bar_met(kept); if (!kept) g_memu_cover = 0; }
+        if (h.op == OP_CLEAR_BUF || h.op == OP_COPY_B2B || h.op == OP_UPDATE_UB || h.op == OP_COPY_T2B || h.op == OP_DISPATCH) c_write();
+        if (h.op == OP_DRAW || h.op == OP_DRAW_IDX) {
+            EVENT(89, "a draw"); g_cb = (VkCommandBuffer)(uintptr_t)(0x100 + rnd(3)); S.rc_skip = !rnd(30);
+            next = (typeof(next)){.open = rnd(3) != 0, .lose_at_end = !rnd(30), .no_scratch = !rnd(30)}; live.mesh_emu_bar = rnd(9) != 0; live.bar_keep = rnd(9) != 0; config.exec.mesh_scan_always = !rnd(9);
+            p_draw t; const p_draw *d = h.op == OP_DRAW ? draw_rec(a, h.size, &t) : NULL;
+            before_draw(p, d); hash((uintptr_t)g_cb); hash(g_memu_cover); drop_scratch();
+            VkBuffer b = 0; VkDeviceSize o = 0;
+            if (d && d->ind) { hash(vka_mdx_args(d->ind, &b, &o)); if (b) hash((uintptr_t)b), hash(o); }
+        }
+        if (h.size < 8) return;
+        p += h.size;
+    }
+}
+static void mesh_step(void) {
+    if (!rnd(12)) make_memory();
+    for (int l = 0; l < LISTS; l++) if (!rnd(6)) make_list(l);
+    if (!rnd(many ? 300 : 4)) g_n_sub++;   // (many: more copies than there is room for)
+    any_recorded = rnd(5) != 0; records = 1500; g_nxret = 0; S.d.chmask.mask = rnd(1000);
+    run_list((const uint8_t *)lists[rnd(4)], 0);
+    hash(vka_memu_n_splits); hash_words(g_replay_stats.stops, sizeof g_replay_stats.stops);
+}
+
 // ---------- the clears
 static int blocks;   // 0: clears, or DrawTexture; 1: copies; 2: copies where block compressed images hold decoded texels
 static int drawing, upscaling;
-static int many;   // depth formats, made up: more pipelines than are kept
 static int decoded_blocks(int nf) { return blocks == 2; }
 void replay_counter(void *device, void (*log)(const char *), void (*red)(const char *), int (*repeat)(void), void *proc_addr, void *begin, void *end);
 void replay_formats(void *device, int (*decoded)(int), uint32_t (*memory_type)(uint32_t, uint32_t, uint32_t), void (*log)(const char *), void (*red)(const char *), void *const fns[7]);   // formats.c
@@ -768,20 +866,22 @@ int main(int argc, char **argv) {
     vka_rs_q = run % 2 ? PN_TEX_RS_ONE : (uint32_t[]){2, 3, 6, 8}[run / 2 % 4];
     g_refuses = (int[]){0, 9, 0, 3}[run / 4 % 4]; few = run % 3 * 2; g_repeats = run % 5 ? 1 : 40;
     drawing = run >= 72 && run < 96; clearing = run < 24 || run == 200;
-    upscaling = run >= 96 && run < 120; deciding = run >= 120 && run < 144;
-    blocks = clearing || drawing || upscaling || deciding ? 0 : 1 + run / 3 % 2;   // the later runs copy; in some the images of block formats are scaled, too
-    between = run >= 48 && run < 72; g_formats = between || upscaling ? run : 0; many = run == 56 || run == 65;
+    upscaling = run >= 96 && run < 120; deciding = run >= 120 && run < 144; int looking = run >= 144 && run < 168;
+    blocks = clearing || drawing || upscaling || deciding || looking ? 0 : 1 + run / 3 % 2;   // the later runs copy; in some the images of block formats are scaled, too
+    between = run >= 48 && run < 72; g_formats = between || upscaling ? run : 0; many = run == 56 || run == 65 || run >= 160;
     config.dev.rc_gpu = run % 3 != 0; gpu_can = run % 6 != 1;
     if (mmap(counters, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) != counters) return 1;
     formats(); exec_setup(); make_images(); make_memory(); state();
 #ifdef NEW
     if (run == 200) return stencil_again();
 #endif
-    int steps = blocks ? 5000 : 20000;
+    has_mesh = run % 2; has_compute = !has_mesh && run != 166;
+    if (looking) for (int l = 0; l < LISTS; l++) make_list(l);
+    int steps = blocks ? 5000 : looking ? 200 : 20000;
     for (int i = 1; i <= steps; i++) {
         g_trace = from >= 0 && i > from && i <= from + 1000;
         if (g_trace) fprintf(stderr, "step %d\n", i);
-        if (blocks) copy_step(); else if (drawing) draw_step(); else if (upscaling) upscale_step(); else if (deciding) condition_step(); else step();
+        if (blocks) copy_step(); else if (drawing) draw_step(); else if (upscaling) upscale_step(); else if (deciding) condition_step(); else if (looking) mesh_step(); else step();
         if (i % (steps / 20) == 0) printf("%u %d %016llx\n", run, i, (unsigned long long)g_sum);
     }
 #ifdef NEW
