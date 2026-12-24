@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	block_hash			moved	crates/rt-host/src/nx_verify.rs::block_hash	crates/rt-host/src/nx_verify.rs::a_read_checks_whole_blocks_and_asks_for_the_others	
+function	level_check			moved	crates/rt-host/src/nx_verify.rs::nx_verify_level	crates/rt-host/src/nx_verify.rs::a_read_checks_whole_blocks_and_asks_for_the_others	
+function	u32			moved	crates/rt-host/src/nx_verify.rs::u32le	crates/rt-host/src/nx_verify.rs::slack_in_the_hash_levels_is_not_in_use	
+function	u64			moved	crates/rt-host/src/nx_verify.rs::u64le	crates/rt-host/src/nx_verify.rs::slack_in_the_hash_levels_is_not_in_use	

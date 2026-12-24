@@ -6,7 +6,7 @@ The one static library a host binary links (`librt_host.a`: `libnxhost.so`, `nxr
 |---|---|
 | Layer | `link` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | staticlib (the only one in the workspace) |
-| C header | none of its own: each crate it holds brings its header in `engine/include`; `nx_aes.rs`, `nx_sha256.rs` (`engine/peanuts/import/nx_crypto.h`) and `nx_lz4.rs` are the importer's, which its standalone build compiles from `importer.rs` with a bare rustc |
+| C header | none of its own: each crate it holds brings its header in `engine/include`; `nx_aes.rs`, `nx_sha256.rs` (`engine/peanuts/import/nx_crypto.h`), `nx_lz4.rs` and `nx_verify.rs` are the importer's, which its standalone build compiles from `importer.rs` with a bare rustc |
 | Takes the place of | one static library per crate |
 | More | [core/README.md](../../peanuts-docs/development/core/README.md) |
 

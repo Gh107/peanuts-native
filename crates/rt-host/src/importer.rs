@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! The root file of the standalone importer's Rust: engine/peanuts/import/CMakeLists.txt compiles it with a bare rustc and links the one object. The host
-//! gets the same modules from librt_host.a (lib.rs). They use only `core`, and the object is linked without it: a panic left in one of them, or `std`,
+//! gets those it calls from librt_host.a (lib.rs). They use only `core`, and the object is linked without it: a panic left in one of them, or `std`,
 //! is an undefined symbol there.
 #![no_std]
 mod nx_aes;
 mod nx_lz4;
 mod nx_sha256;
+mod nx_verify;

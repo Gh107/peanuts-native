@@ -2,20 +2,9 @@
 // only: the run-time reader (the host's copy of nx_nca.c) never sets a check, and this file is not among its sources (app/host/CMakeLists.txt NSP_C).
 // Before this check a plain NCA's bytes were never compared with anything (an NCZ's are: nx_ncz.c rebuilds and hashes it whole), so a damaged or cut dump
 // became a .nup with garbled files, and the build stopped later with a raw error (GitHub issue #561: Pokémon Legends: Z-A's data.trpfs, its index garbled).
-// The formats, from switchbrew's NCA page, with LibHac's IntegrityVerificationStorage and hactool's nca_section_check_hash_table for the padding rules:
-// - The NCA header holds the SHA-256 of each fs header (0x280 + 0x20 * section), over its decrypted 0x200 bytes.
-// - A RomFS section (hash type 3, HierarchicalIntegrity) has the IVFC header at fs header + 8: "IVFC", its version, the master hash's size (0x20), the level
-//   count (7), six level records of 0x18 from + 0x10 (logical offset, size, log2 of the block size), the master hash at + 0xC0. Each level is cut into blocks
-//   of its own block size, and each block's SHA-256 is in the level before it (the first level's in the master hash); a short last block is hashed
-//   zero-padded to the block size. The sixth level is the data.
-// - A PFS0 section (hash type 2, HierarchicalSha256) has at fs header + 8 the master hash (the SHA-256 of the hash table), the block size (u32 @ + 0x20), the
-//   layer count (2, @ + 0x24), the hash table's offset and size (@ + 0x28) and the PFS0's (@ + 0x38). Each PFS0 block's SHA-256 is in the hash table; a short
-//   last block is hashed as it is.
-// The hashes cover the section's raw bytes: decrypted, a BKTR section's patched image, a compressed data level as it is stored (Echoes of Wisdom's RomFS:
-// its first data blocks match level 5 as stored, not decompressed). So the check sits below the decompression, in nx_sec_read_raw: the hash levels are read
-// and checked here once, and the data level as the writer reads it, every block once. A hash level can be longer than the level below it needs (a compressed
-// section's are sized for its decompressed data, its unused hashes zeros, with zeros one level up for them): only a level's blocks that hold hashes the next
-// level uses are checked, as the console's integrity storage checks only the blocks a read needs.
+// The formats and the checks themselves are in crates/rt-host/src/nx_verify.rs; here are the memory, the reads and the words of the errors.
+// The hashes cover the bytes as they are stored, so the check sits below the decompression, in nx_sec_read_raw: the hash levels are read
+// and checked here once, and the data level as the writer reads it, every block once.
 // The cost on a phone is CPU only: the writer reads every byte anyway, and a read that covers a block only in part reads the rest of that block (from the
 // page cache, as a rule: its neighbour was just read).
 #define _FILE_OFFSET_BITS 64
@@ -30,15 +19,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-static uint32_t u32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
-static uint64_t u64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
+// ---- nx_verify.rs: its answers, structs and functions
+enum { NXV_OK, NXV_UNKNOWN, NXV_BAD_HEADER, NXV_NO_BASE, NXV_OUTSIDE, NXV_HUGE, NXV_TABLE_OUTSIDE, NXV_MISMATCH, NXV_PART };
+typedef struct NxvLevel { uint64_t off, size, blocks; uint32_t block; } NxvLevel;
+typedef struct NxvLayers { uint8_t master[32]; NxvLevel hash[5], data; int levels, pad, bad; } NxvLayers;
+typedef struct NxvBlock { uint64_t off; size_t len; } NxvBlock;
+int nx_verify_layers(const uint8_t *hdr, int sec, int hash_type, int sparse, const uint64_t *size, NxvLayers *l);
+int nx_verify_level(const NxvLevel *v, const uint8_t *data, const uint8_t *above);
+int nx_verify_read(const NxvLayers *l, const uint8_t *hash, _Atomic uint64_t *done, uint64_t off, const uint8_t *buf, size_t len, NxvBlock *at);
 
 typedef struct Verify {
     NxCheck k;
-    uint64_t doff, dsize;    // the data level in the section
-    uint32_t bs; int pad;    // its block size; pad: a short last block is hashed zero-padded to bs (IVFC), else as it is (HierarchicalSha256)
-    uint8_t *hash;           // one SHA-256 per block of the data level
-    uint64_t nblocks;
+    NxvLayers l;
+    uint8_t *hash;           // the last hash level: one SHA-256 per block of the data level
     _Atomic uint64_t *done;  // a bit per block: checked
     const char *part;        // "RomFS" or "ExeFS", for the messages
     char what[320];          // "<file>: the update v131072"
@@ -52,35 +45,28 @@ static int damaged(const char *what, const char *fmt, ...) {
     return -1;
 }
 
-static const uint8_t zeros[4096];
-// SHA-256 of the n bytes at p followed by len - n zeros
-static void block_hash(const uint8_t *p, size_t n, size_t len, uint8_t out[32]) {
-    NxSha256 h; nx_sha256_init(&h); nx_sha256_update(&h, p, n);
-    for (size_t z = len - n; z; ) { size_t k = z < sizeof zeros ? z : sizeof zeros; nx_sha256_update(&h, zeros, k); z -= k; }
-    nx_sha256_final(&h, out);
-}
-
 // The blocks of the data level that [off, off + len) touches, each checked once: from buf when the read holds the whole block, else read whole first
 static int v_read(NxCheck *k, NxNca *n, int s, uint64_t off, const uint8_t *buf, size_t len) {
-    Verify *v = (Verify *)k; uint64_t end = off + len, dend = v->doff + v->dsize;
-    if (!len || !v->dsize || end <= v->doff || off >= dend) return 0;   // an empty data level has no blocks to check (and hi - 1 would wrap below)
-    uint64_t lo = off > v->doff ? off : v->doff, hi = end < dend ? end : dend;
-    uint8_t *tmp = NULL; int rc = 0;
-    for (uint64_t b = (lo - v->doff) / v->bs, last = (hi - 1 - v->doff) / v->bs; b <= last; b++) {
-        uint64_t bit = 1ull << (b & 63);
-        if (atomic_load_explicit(&v->done[b >> 6], memory_order_relaxed) & bit) continue;
-        uint64_t bo = v->doff + b * v->bs; size_t bl = (size_t)(dend - bo < v->bs ? dend - bo : v->bs);
-        const uint8_t *p;
-        if (bo < off || bo + bl > end) {   // not all in buf: read whole. Point into buf only when it is (for bo < off, bo - off wraps and buf + it overflows)
-            if (!tmp && !(tmp = malloc(v->bs))) { nx_err("out of memory"); rc = -1; break; }
-            if (nx_sec_read_unchecked(n, s, bo, tmp, bl)) { char why[256]; snprintf(why, sizeof why, "%s", nximport_last_error()); rc = damaged(v->what, "its %s cannot be read at %#llx (%s)", v->part, (unsigned long long)bo, why); break; }
-            p = tmp;
-        } else p = buf + (bo - off);
-        uint8_t h[32]; block_hash(p, bl, v->pad ? v->bs : bl, h);
-        if (memcmp(h, v->hash + 32 * b, 32)) { rc = damaged(v->what, "the bytes at %#llx of its %s do not match their checksum", (unsigned long long)bo, v->part); break; }
-        atomic_fetch_or_explicit(&v->done[b >> 6], bit, memory_order_relaxed);
+    Verify *v = (Verify *)k;
+    NxvBlock b;
+    uint8_t *tmp = NULL;
+    int r;
+    while ((r = nx_verify_read(&v->l, v->hash, v->done, off, buf, len, &b)) == NXV_PART) {   // at most twice: the first block and the last
+        if (!tmp && !(tmp = malloc(v->l.data.block))) {
+            nx_err("out of memory");
+            return -1;
+        }
+        if (nx_sec_read_unchecked(n, s, b.off, tmp, b.len)) {
+            char why[256];
+            snprintf(why, sizeof why, "%s", nximport_last_error());
+            free(tmp);
+            return damaged(v->what, "its %s cannot be read at %#llx (%s)", v->part, (unsigned long long)b.off, why);
+        }
+        r = nx_verify_read(&v->l, v->hash, v->done, b.off, tmp, b.len, &b);
+        if (r) break;
     }
-    free(tmp); return rc;
+    free(tmp);
+    return r ? damaged(v->what, "the bytes at %#llx of its %s do not match their checksum", (unsigned long long)b.off, v->part) : 0;
 }
 
 static void v_free(NxCheck *k) { Verify *v = (Verify *)k; if (!v) return; free(v->hash); free((void *)v->done); free(v); }
@@ -96,77 +82,67 @@ static uint8_t *level_read(NxNca *n, int s, const Verify *v, uint64_t off, uint6
     return b;
 }
 
-// the first nb blocks of data (size bytes, blocks of bs) against nh hashes; -1 naming the level when one does not match
-static int level_check(const Verify *v, const uint8_t *data, uint64_t size, uint64_t nb, uint32_t bs, int pad, const uint8_t *hash, uint64_t nh, int level) {
-    if (nb > nh) return damaged(v->what, "level %d of its %s has %llu blocks and only %llu checksums", level, v->part, (unsigned long long)nb, (unsigned long long)nh);
-    for (uint64_t b = 0; b < nb; b++) {
-        size_t bl = (size_t)(size - b * bs < bs ? size - b * bs : bs); uint8_t h[32];
-        block_hash(data + b * bs, bl, pad ? bs : bl, h);
-        if (memcmp(h, hash + 32 * b, 32)) return damaged(v->what, "hash level %d of its %s does not match its checksum", level, v->part);
+// nx_verify_layers' answer as nx_sec_verify's: 0 for a layout that is not checked, else -1 with the reason
+static int layers_error(int r, const Verify *v, const NxNca *n, int s, const char *what) {
+    int bad = v->l.bad;
+    switch (r) {
+    case NXV_BAD_HEADER: return damaged(what, "the header of its %s does not match its checksum", v->part);
+    case NXV_NO_BASE:
+        nx_err("%s: patch section %d has no base yet (nx_nca_set_base first)", n->id, s);
+        return -1;
+    case NXV_OUTSIDE: return damaged(what, "level %d of its %s lies outside it", bad + 1, v->part);
+    case NXV_HUGE: return damaged(what, "hash level %d of its %s is %llu bytes", bad + 1, v->part, (unsigned long long)v->l.hash[bad].size);
+    case NXV_TABLE_OUTSIDE: return damaged(what, "the hash table of its %s lies outside it", v->part);
+    default: return 0;
     }
-    return 0;
+}
+
+// The hash levels from the first down, each read and checked against the one before; the last stays in v->hash
+static int check_levels(Verify *v, NxNca *n, int s, const char *what) {
+    const NxvLayers *l = &v->l;
+    unsigned long long hashes = 1;   // the master hash: the first level's one block
+    for (int i = 0; i < l->levels; i++) {
+        uint8_t *lv = level_read(n, s, v, l->hash[i].off, l->hash[i].size, i + 1);
+        if (!lv)
+            return -1;
+        int bad = l->hash[i].blocks > hashes || nx_verify_level(&l->hash[i], lv, i ? v->hash : l->master);
+        free(v->hash);
+        v->hash = lv;
+        if (l->hash[i].blocks > hashes)
+            return damaged(v->what, "level %d of its %s has %llu blocks and only %llu checksums", i + 1, v->part, (unsigned long long)l->hash[i].blocks, hashes);
+        if (bad && l->levels == 1)
+            return damaged(what, "the hash table of its %s does not match its checksum", v->part);
+        if (bad)
+            return damaged(v->what, "hash level %d of its %s does not match its checksum", i + 1, v->part);
+        hashes = l->hash[i].size / 32;
+    }
+    if (l->data.blocks <= hashes) return 0;
+    return damaged(what, "the data of its %s has %llu blocks and only %llu checksums", v->part, (unsigned long long)l->data.blocks, hashes);
 }
 
 int nx_sec_verify(NxNca *n, int s, const char *what) {
     if (s < 0 || s > 3 || !n->sec[s].present) { nx_err("%s: no section %d", n->id, s); return -1; }
     NxSection *S = &n->sec[s];
     if (S->check) return 0;
-    const uint8_t *fh = n->hdr + 0x400 + 0x200 * s; uint8_t h[32];
     Verify *v = calloc(1, sizeof *v); if (!v) { nx_err("out of memory"); return -1; }
     snprintf(v->what, sizeof v->what, "%s", what); v->part = S->fs_type == NX_FS_ROMFS ? "RomFS" : "ExeFS";
-    // the fs header is the anchor of everything below it: its master hash, offsets and sizes
-    nx_sha256(fh, 0x200, h);
-    if (memcmp(h, n->hdr + 0x280 + 0x20 * s, 32)) { damaged(what, "the header of its %s does not match its checksum", v->part); v_free(&v->k); return -1; }
-    // a sparse base holds only the ranges its update reads (its update's check covers them); a hash type this reader does not know: not checked
-    if (S->sparse || (S->hash_type != 2 && S->hash_type != 3)) { v_free(&v->k); return 0; }
-    uint64_t size = S->crypt_type == 4 ? (S->bktr ? S->bktr->total : 0) : S->size;   // the section as the hashes see it: a patch's image
-    if (S->crypt_type == 4 && !S->bktr) { nx_err("%s: patch section %d has no base yet (nx_nca_set_base first)", n->id, s); v_free(&v->k); return -1; }
-    const uint8_t *hi = fh + 8; uint8_t *prev = NULL;
-    if (S->hash_type == 3) {
-        if (memcmp(hi, "IVFC", 4) || u32(hi + 8) != 0x20 || u32(hi + 0xC) != 7) { v_free(&v->k); return 0; }   // not the IVFC this reader knows: not checked
-        uint64_t off[6], sz[6]; uint32_t bs[6];
-        for (int i = 0; i < 6; i++) {
-            const uint8_t *r = hi + 0x10 + 0x18 * i; uint32_t order = u32(r + 16);
-            off[i] = u64(r); sz[i] = u64(r + 8);
-            if (order < 4 || order > 24) { v_free(&v->k); return 0; }   // a block size no NCA has: a layout this reader does not know
-            bs[i] = 1u << order;
-            if (off[i] > size || sz[i] > size - off[i]) { damaged(what, "level %d of its %s lies outside it", i + 1, v->part); v_free(&v->k); return -1; }
-            if (i < 5 && sz[i] > (256ull << 20)) { damaged(what, "hash level %d of its %s is %llu bytes", i + 1, v->part, (unsigned long long)sz[i]); v_free(&v->k); return -1; }
-        }
-        // A hash level can be longer than the level below it needs: a compressed section's levels are sized for its decompressed data, while they hold
-        // the hashes of the stored data, which is shorter (Echoes of Wisdom's RomFS: level 5 has 958 blocks, the stored data needs the hashes in its first
-        // 686; the other 272 are zeros, and level 4 holds zeros for them, not their hashes). The console's integrity storage checks a block only when a
-        // read needs it, so nothing ever reads those; here too only the blocks that hold hashes the next level uses are checked.
-        // The slack can run more than one level deep (Hollow Knight: Silksong's base RomFS: the data's 147,164 blocks need 288 of level 5's 794, so level 5's
-        // hashes fill 1 of level 4's 2 blocks, and the second is zeros with a zero hash in level 3): what a level must hold is worked out from the data up.
-        uint64_t need[6]; need[5] = sz[5];
-        for (int i = 4; i >= 0; i--) { uint64_t u = (need[i + 1] + bs[i + 1] - 1) / bs[i + 1] * 32; need[i] = u < sz[i] ? u : sz[i]; }
-        const uint8_t *hash = hi + 0xC0; uint64_t nh = 1;   // the master hash: level 1's one block
-        for (int i = 0; i < 5; i++) {
-            uint64_t used = (need[i + 1] + bs[i + 1] - 1) / bs[i + 1] * 32;   // the bytes of this level that hold the hashes the next level's used blocks need
-            uint64_t nb = ((used < sz[i] ? used : sz[i]) + bs[i] - 1) / bs[i];
-            uint8_t *lv = level_read(n, s, v, off[i], sz[i], i + 1);
-            if (!lv || level_check(v, lv, sz[i], nb, bs[i], 1, hash, nh, i + 1)) { free(lv); free(prev); v_free(&v->k); return -1; }
-            free(prev); prev = lv; hash = lv; nh = sz[i] / 32;
-        }
-        v->doff = off[5]; v->dsize = sz[5]; v->bs = bs[5]; v->pad = 1; v->nblocks = (sz[5] + bs[5] - 1) / bs[5];
-        if (v->nblocks > nh) { damaged(what, "the data of its %s has %llu blocks and only %llu checksums", v->part, (unsigned long long)v->nblocks, (unsigned long long)nh); free(prev); v_free(&v->k); return -1; }
-    } else {
-        uint32_t bs = u32(hi + 0x20); uint64_t toff = u64(hi + 0x28), tsz = u64(hi + 0x30), poff = u64(hi + 0x38), psz = u64(hi + 0x40);
-        if (u32(hi + 0x24) != 2 || !bs || bs > (16u << 20)) { v_free(&v->k); return 0; }   // a layout this reader does not know: not checked
-        if (toff > size || tsz > size - toff || poff > size || psz > size - poff || tsz > (64ull << 20)) { damaged(what, "the hash table of its %s lies outside it", v->part); v_free(&v->k); return -1; }
-        if (!(prev = level_read(n, s, v, toff, tsz, 1))) { v_free(&v->k); return -1; }
-        nx_sha256(prev, (size_t)tsz, h);
-        if (memcmp(h, hi, 32)) { damaged(what, "the hash table of its %s does not match its checksum", v->part); free(prev); v_free(&v->k); return -1; }
-        v->doff = poff; v->dsize = psz; v->bs = bs; v->pad = 0; v->nblocks = (psz + bs - 1) / bs;
-        if (v->nblocks > tsz / 32) { damaged(what, "the data of its %s has %llu blocks and only %llu checksums", v->part, (unsigned long long)v->nblocks, (unsigned long long)(tsz / 32)); free(prev); v_free(&v->k); return -1; }
+    const uint64_t *size = &S->size;   // the section as the hashes see it: a patch's image
+    if (S->crypt_type == 4) size = S->bktr ? &S->bktr->total : NULL;
+    int r = nx_verify_layers(n->hdr, s, S->hash_type, S->sparse != NULL, size, &v->l);
+    if (r) {
+        int rc = layers_error(r, v, n, s, what);
+        v_free(&v->k);
+        return rc;
     }
-    v->hash = prev;
-    if (!(v->done = calloc((size_t)((v->nblocks + 63) / 64) + 1, sizeof *v->done))) { nx_err("out of memory"); v_free(&v->k); return -1; }
+    if (check_levels(v, n, s, what)) {
+        v_free(&v->k);
+        return -1;
+    }
+    if (!(v->done = calloc((size_t)((v->l.data.blocks + 63) / 64) + 1, sizeof *v->done))) { nx_err("out of memory"); v_free(&v->k); return -1; }
     v->k.read = v_read; v->k.free = v_free;
     S->check = &v->k;
     if (getenv("NX_DEBUG")) fprintf(stderr, "nximport: %s: section %d (%s) is checked as it is read: %llu blocks of %u bytes from %#llx\n", what, s, v->part,
-                                    (unsigned long long)v->nblocks, v->bs, (unsigned long long)v->doff);
+                                    (unsigned long long)v->l.data.blocks, v->l.data.block, (unsigned long long)v->l.data.off);
     return 0;
 }
 
@@ -175,6 +151,6 @@ void nx_sec_check_count(const NxNca *n, int s, uint64_t *checked, uint64_t *bloc
     *checked = *blocks = 0;
     if (s < 0 || s > 3 || !n->sec[s].check || n->sec[s].check->read != v_read) return;
     const Verify *v = (const Verify *)n->sec[s].check;
-    *blocks = v->nblocks;
-    for (uint64_t w = 0; w < (v->nblocks + 63) / 64; w++) *checked += (uint64_t)__builtin_popcountll(atomic_load_explicit(&v->done[w], memory_order_relaxed));
+    *blocks = v->l.data.blocks;
+    for (uint64_t w = 0; w < (v->l.data.blocks + 63) / 64; w++) *checked += (uint64_t)__builtin_popcountll(atomic_load_explicit(&v->done[w], memory_order_relaxed));
 }
