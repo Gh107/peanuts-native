@@ -1,7 +1,6 @@
 // Shaders of the Vulkan replay: the entries of the libraries played (crates/rt-pso/src/played.rs) as VkShaderModules, and NVN programs resolved to one shader per stage.
 // Modules are made at a program's first draw (the submit thread), not at nvnProgramSetShaders
 #include "vka.h"
-#include "vka_memu_spv.h"
 #include "../nvn/nvn_gpu.h"
 #include "../nvn/nvn_progsnap.h"   // BindProgram records' program copies
 #include "../nvn/dmsh_chain.h"
@@ -67,7 +66,7 @@ static void module_open(void) {
         .texel_atomics = (vka_hal_quirks() & PN_QUIRK_MALI_TEXEL_ATOMIC_WRAP) != 0,
         .defaults = vka_hal_defaults(),
         .one_lane = one_lane, .one_lane_count = DM_GAME_NSUBGROUP_ONE_LANE, .centroid = centroid, .centroid_count = DM_GAME_NCENTROID_INPUT,
-        .decode = ZSTD_decompress, .pool = module_pool, .table_record = module_table, .flat_inputs = vka_memu_fs_flat, .capture = vka_tf_words,
+        .decode = ZSTD_decompress, .pool = module_pool, .table_record = module_table, .capture = vka_tf_words,
         .log = module_log, .red = module_red,
     };
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG

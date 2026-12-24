@@ -15,7 +15,7 @@
 //   - points (OutputPoints, CullPrimitiveEXT) and per-primitive outputs are taken; unwritten primitives are the translator's degenerate (0, 0, 0) triangles or culled points;
 //   - a mesh workgroup's own index is its index among its task's (WorkgroupId), and without a task the draw's first workgroup is applied (it was not with VK_EXT_mesh_shader).
 // GPL-3.0-or-later: see vka_memu_abi.h.
-#include "vka_memu_spv.h"
+#include "old_memu_spv.h"
 #include "vka_memu_abi.h"
 #include <stdarg.h>
 #include <stdio.h>

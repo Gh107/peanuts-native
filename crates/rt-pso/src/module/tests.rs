@@ -66,7 +66,6 @@ fn host() -> Host {
         decode: None,
         pool: Some(pool),
         table_record: Some(to_sampler),
-        flat_inputs: None,
         capture: None,
         log: None,
         red: None,

@@ -79,7 +79,7 @@ def run(tree: Path, lib: Path, tmp: Path, trace: int | None, new: bool = False, 
     source.write_text('#define NEW 1\n' * new + sources(tree, tmp), encoding='utf-8')
     subprocess.run([os.environ.get('CC', 'cc'), '-w', '-O1', '-g', '-std=gnu11', '-funsigned-char', '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections',
                     '-include', 'stdbool.h', '-include', str(tree / 'crates/desktop-host/include/desktop_compat.h'), f'-I{tmp}',
-                    *(f'-D{d}' for d in DEFINES), *(f'-I{tree / i}' for i in INCLUDES), str(source), str(tree / VKA / 'vka_memu_spv.c'), str(tree / VKA / 'vka_bind.c'),
+                    *(f'-D{d}' for d in DEFINES), *(f'-I{tree / i}' for i in INCLUDES), str(source), *map(str, (tree / VKA).glob('vka_memu_spv.c')), str(tree / VKA / 'vka_bind.c'),   # (in BASE: Rust now)
                     str(tree / VKA / 'vka_tf.c'), str(lib), '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
 
     def some(first: int, last: int) -> str:

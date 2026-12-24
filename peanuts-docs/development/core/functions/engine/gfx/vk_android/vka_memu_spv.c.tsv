@@ -1,0 +1,43 @@
+kind	name	function	commit	fate	where	test	why
+function	T_op			moved	crates/rt-pso/src/memu/module.rs::declared	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	T_w			moved	crates/rt-pso/src/memu/module.rs::declared	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	array_len			moved	crates/rt-pso/src/memu/module.rs::array	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	bld_base_types			moved	crates/rt-pso/src/memu/build.rs::new	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	cf			moved	crates/rt-pso/src/memu/build.rs::float	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	chain1			moved	crates/rt-pso/src/memu/build.rs::chain	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	chain2			moved	crates/rt-pso/src/memu/build.rs::chain	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	cmp_u8			gone			replaced by the slice's own sort (memu/layout.rs)
+function	cu			moved	crates/rt-pso/src/memu/build.rs::uint	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	ext			moved	crates/rt-pso/src/memu/build.rs::extract	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	find_type			moved	crates/rt-pso/src/memu/build.rs::ty	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	fn_endif			moved	crates/rt-pso/src/memu/build.rs::end_if	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	fn_if			moved	crates/rt-pso/src/memu/build.rs::begin_if	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	fp_arith			moved	crates/rt-pso/src/memu/compute.rs::is_float_arithmetic	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	gvar			moved	crates/rt-pso/src/memu/build.rs::global	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	label			moved	crates/rt-pso/src/memu/build.rs::label	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	layout_read			moved	crates/rt-pso/src/memu/layout.rs::read	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	ld			moved	crates/rt-pso/src/memu/build.rs::load	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	member_builtins			moved	crates/rt-pso/src/memu/module.rs::member_builtins	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	mod_free			gone			replaced by Drop
+function	mod_read			moved	crates/rt-pso/src/memu/module.rs::read	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	no_result			moved	crates/rt-pso/src/memu/module.rs::no_result	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	op1			moved	crates/rt-pso/src/memu/build.rs::op	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	op2			moved	crates/rt-pso/src/memu/build.rs::op	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	ptr			moved	crates/rt-pso/src/memu/build.rs::pointer	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	ptr_pointee			moved	crates/rt-pso/src/memu/module.rs::pointee	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	sb_ins			moved	crates/rt-pso/src/memu/build.rs::put	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	sb_put			gone			replaced by Vec
+function	sb_raw			gone			replaced by Vec
+function	sb_str_ins			moved	crates/rt-pso/src/memu/build.rs::put_text_op	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	scalar_kind			moved	crates/rt-pso/src/memu/module.rs::scalar	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	sel			moved	crates/rt-pso/src/memu/build.rs::select	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	ty			moved	crates/rt-pso/src/memu/build.rs::ty	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	type_decl			moved	crates/rt-pso/src/memu/module.rs::is_type	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	vka_memu_cs			moved	crates/rt-pso/src/memu/compute.rs::compute	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	vka_memu_fs_flat			moved	crates/rt-pso/src/memu/pixel.rs::flat_inputs	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	vka_memu_fs_input_locs			moved	crates/rt-pso/src/memu/pixel.rs::input_locations	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	vka_memu_layout_of			moved	crates/rt-pso/src/memu/mod.rs::pn_pso_memu_layout_of	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	vka_memu_rec_mesh			moved	crates/rt-pso/src/memu/layout.rs::record	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	vka_memu_vs			moved	crates/rt-pso/src/memu/vertex.rs::vertex	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	vka_memu_vs_locs			moved	crates/rt-pso/src/memu/layout.rs::locations	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	words_block			moved	crates/rt-pso/src/memu/build.rs::words_block	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	

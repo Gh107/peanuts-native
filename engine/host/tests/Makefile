@@ -712,9 +712,9 @@ $(B)/t_android_qsched: t_android_qsched.c $(VKA)/vka_qsched.h ../../include/pn_s
 $(B)/t_android_compwake: t_android_compwake.c $(VKA)/vka_compwake.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_compwake.c -lpthread
 
-# NVN2 task and mesh draws through compute (vka_memu_spv.c): the fixtures in memu/ converted and validated by spirv-val when it is on the PATH; DM_VK_MEMU_LIB=<dmsh_vk.lib> adds every task and mesh module of a real library
-$(B)/t_android_memu: t_android_memu.c $(VKA)/vka_memu_spv.c $(VKA)/vka_memu_spv.h $(VKA)/vka_memu_abi.h $(VKA)/vka_memu_order.h $(VKA)/vka_shlib.h $(VKA)/vka_abi_compat.h $(VKA)/vka_bind.c memu/memu_fixtures.h $(B)/zstddeclib.o $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_memu.c $(VKA)/vka_memu_spv.c $(VKA)/vka_bind.c $(B)/zstddeclib.o $(call RT_LINK,pso)
+# NVN2 task and mesh draws through compute (crates/rt-pso/src/memu): the fixtures in memu/ converted and validated by spirv-val when it is on the PATH; DM_VK_MEMU_LIB=<dmsh_vk.lib> adds every task and mesh module of a real library
+$(B)/t_android_memu: t_android_memu.c ../../include/pn_pso.h $(VKA)/vka_memu_abi.h $(VKA)/vka_memu_order.h $(VKA)/vka_shlib.h $(VKA)/vka_abi_compat.h $(VKA)/vka_bind.c memu/memu_fixtures.h $(B)/zstddeclib.o $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_memu.c $(VKA)/vka_bind.c $(B)/zstddeclib.o $(call RT_LINK,pso)
 # Whether the replay looks ahead for mesh draws (rt-rendergraph)
 $(B)/t_android_memuahead: t_android_memuahead.c ../../include/pn_rendergraph.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_memuahead.c $(call RT_LINK,rendergraph)

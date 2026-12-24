@@ -29,6 +29,7 @@ pub mod img_retype;
 pub mod input_remap;
 mod layouts;
 pub mod learned;
+pub mod memu;
 pub mod module;
 #[cfg(test)]
 #[path = "../tests/modules/mod.rs"]

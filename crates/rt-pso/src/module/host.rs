@@ -8,7 +8,7 @@ use crate::replay::c_words;
 use rt_config::PnEngineConfig;
 use rt_config::vulkan::PnShaderConfig;
 use rt_gpu_hal::PnBackendDefaults;
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{CString, c_char, c_void};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// `ZSTD_decompress`.
@@ -58,9 +58,6 @@ pub struct PnModuleHost {
     pub pool: Option<unsafe extern "C" fn(reads: *mut bool) -> u32>,
     /// A handle table's record made its sampler's (`vka_tabpool_record`).
     pub table_record: Option<unsafe extern "C" fn(record: *mut c_void)>,
-    /// Per-primitive inputs of a pixel shader made flat (`vka_memu_fs_flat`), null: as it is, or refused with `err`.
-    pub flat_inputs:
-        Option<unsafe extern "C" fn(*const u32, usize, *mut usize, *mut c_char, usize) -> *mut u32>,
     /// The capture a transform feedback variant's words get (`vka_tf_words`), null for every other key.
     pub capture: Option<unsafe extern "C" fn(u64, *const u32, usize, *mut usize) -> *mut u32>,
     /// One log line, and one about something the replay cannot do as the game asks.
@@ -129,25 +126,6 @@ impl Host {
         if let Some(f) = self.c.table_record {
             // SAFETY: the replay's function takes one binding record.
             unsafe { f(std::ptr::from_mut(record).cast()) };
-        }
-    }
-
-    pub fn flat_inputs(&self, w: &[u32]) -> Result<Option<Vec<u32>>, String> {
-        let Some(f) = self.c.flat_inputs else {
-            return Ok(None);
-        };
-        let (mut n, mut why) = (0, [0 as c_char; 160]);
-        // SAFETY: readable words, writable length and text.
-        let out = unsafe { f(w.as_ptr(), w.len(), &mut n, why.as_mut_ptr(), why.len()) };
-        if let Some(o) = taken(out, n) {
-            return Ok(Some(o));
-        }
-        // SAFETY: terminated by the callee.
-        let why = unsafe { CStr::from_ptr(why.as_ptr()) }.to_string_lossy();
-        if why.is_empty() {
-            Ok(None)
-        } else {
-            Err(why.into_owned())
         }
     }
 

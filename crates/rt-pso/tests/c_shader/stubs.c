@@ -4,7 +4,6 @@
 // words, the configuration, the driver's defaults and the profile, and a check sum of all that happens in order.
 #include "vka.h"
 #include "vka_hal.h"
-#include "vka_memu_spv.h"
 #include "game_profile.h"
 #include "pn_engine_config.h"
 #include "pn_gpu_hal.h"

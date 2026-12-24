@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // NVN2 task and mesh draws through compute (peanuts-docs/reference/rendering.md "Mesh draws through compute"), the Vulkan side that is not a draw: each task / mesh shader's
-// compute form and vertex shader (made from the library's own modules by vka_memu_spv.c, as derived shaders with keys of their own, so the pipeline cache and the
+// compute form and vertex shader (made from the library's own modules by crates/rt-pso/src/memu, as derived shaders with keys of their own, so the pipeline cache and the
 // prewarm list keep them), the arena the converted modules write into (device-local, one per submission in flight, grown when a submission asked for more), and the
 // helper passes (memu/memu_setup.comp, memu/memu_dist.comp). The batches of a pass's draws are vka_draw.c's (vka_memu_draw.inc); the look-ahead that finds them is
 // vka_exec.c's memu_scan. GPL-3.0-or-later: see vka_memu_abi.h.
@@ -41,7 +41,7 @@ vka_memu_sh *vka_memu_of(vka_shader *s) {
     if (d) { pthread_mutex_unlock(&g_mu); return d->state > 0 ? d : NULL; }
     d = calloc(1, sizeof *d); char err[256] = ""; size_t nb = 0;
     uint32_t *w = vka_shader_memu_words(s, &nb, err, sizeof err);
-    if (w && vka_memu_layout_of(w, nb / 4, &d->L, err, sizeof err)) {
+    if (w && pn_pso_memu_layout_of(w, nb / 4, &d->L, err, sizeof err)) {
         d->state = 1;
         // The storage buffers its stage binds and the emulation's two, within the device's limit for one compute stage (Hokkaido #642). And its workgroup
         uint64_t tm = __atomic_load_n(&s->tbuf_ssbo_mask, __ATOMIC_ACQUIRE);
@@ -77,7 +77,7 @@ vka_shader *vka_memu_cs_of(vka_shader *s, int gl) {
     char err[256] = ""; size_t nb = 0, fn = 0, on = 0;
     uint32_t *w = vka_shader_memu_words(s, &nb, err, sizeof err);
     uint32_t *fz = w ? pn_pso_spec_freeze_alloc(w, nb / 4, DMSH_VK_SPEC_GL_DEPTH, (uint32_t)gl, &fn) : NULL;   // (folded: Qualcomm's lanes read 0 in a compute module with a specialization constant)
-    uint32_t *o = w ? vka_memu_cs(fz ? fz : w, fz ? fn : nb / 4, &on, err, sizeof err) : NULL;
+    uint32_t *o = w ? pn_pso_memu_cs(fz ? fz : w, fz ? fn : nb / 4, &on, err, sizeof err) : NULL;
     VkShaderModule mod = o ? make_module(o, on) : VK_NULL_HANDLE;
     free(w); free(fz); free(o);
     if (!mod) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 16) VRED("%s shader %016llx: its compute form not made (%s); its draws are skipped", stage_name(s->e->stage), (unsigned long long)s->key, err[0] ? err : "vkCreateShaderModule failed"); return NULL; }
@@ -94,7 +94,7 @@ vka_shader *vka_memu_vs_of(vka_shader *s) {
     pthread_mutex_lock(&g_mu); vka_shader *have = d->vs; pthread_mutex_unlock(&g_mu);
     if (have) return have;
     char err[256] = ""; size_t on = 0;
-    uint32_t *o = vka_memu_vs(&d->L, &on, err, sizeof err);
+    uint32_t *o = pn_pso_memu_vs(&d->L, &on, err, sizeof err);
     VkShaderModule mod = o ? make_module(o, on) : VK_NULL_HANDLE; free(o);
     if (!mod) { VRED_ONCE("mesh shader %016llx: the vertex shader of its output not made (%s); its draws are skipped", (unsigned long long)s->key, err[0] ? err : "vkCreateShaderModule failed"); return NULL; }
     vka_shader *v = derive(s, &d->ve, mod, 2);
@@ -120,9 +120,9 @@ int vka_memu_vs_feeds(vka_shader *vs, vka_shader *fs) {
     if (!d) return 1;
     char err[128]; size_t nb = 0; uint64_t in = 0;
     uint32_t *w = vka_shader_memu_words(fs, &nb, err, sizeof err);   // (the pixel shader's base words; their inputs are every module's)
-    int known = w && vka_memu_fs_input_locs(w, nb / 4, &in);
+    int known = w && pn_pso_memu_fs_input_locs(w, nb / 4, &in);
     free(w);
-    return !known || !(in & ~vka_memu_vs_locs(&d->L));
+    return !known || !(in & ~pn_pso_memu_vs_locs(&d->L));
 }
 
 // ---------- The arena ----------

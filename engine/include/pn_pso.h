@@ -449,6 +449,58 @@ typedef struct PnPsoImgDecl {
 } PnPsoImgDecl;
 
 /**
+ * What a task or mesh module of the library is, read from the module itself (the translator's `SpirvMeshEntry.cs` forms).
+ * Words: what one vertex or primitive takes in the arena. A vertex: position x, y, z, w, then the point size (points), then 4
+ * words per per-vertex location in `vloc` order. A primitive: its indices (3, or 1 for a point), then the cull word (points),
+ * then 4 words per per-primitive location in `ploc` order; an indexed draw's primitive is its 3 indices only.
+ */
+typedef struct PnMemuLayout {
+    /**
+     * 1 task (TaskEXT), 0 mesh (MeshEXT).
+     */
+    int task;
+    /**
+     * The workgroup, and its invocations.
+     */
+    uint32_t local[3];
+    uint32_t threads;
+    /**
+     * The task payload the module writes (task) or reads (mesh; 0: it reads none).
+     */
+    uint32_t payload_words;
+    /**
+     * Mesh: OutputVertices, OutputPrimitivesEXT.
+     */
+    uint32_t max_v;
+    uint32_t max_p;
+    /**
+     * Mesh: OutputPoints (else OutputTrianglesEXT).
+     */
+    int points;
+    /**
+     * Mesh: the per-vertex block has PointSize; the CullPrimitiveEXT array is there.
+     */
+    int point_size;
+    int cull;
+    /**
+     * Mesh: the per-vertex and per-primitive generic locations, in arena order (ascending).
+     */
+    uint8_t vloc[32];
+    uint8_t ploc[32];
+    int nvloc;
+    int nploc;
+    /**
+     * Mesh: words per vertex, words per primitive (the expanded form's).
+     */
+    uint32_t vw;
+    uint32_t pw;
+    /**
+     * Mesh: triangles without per-primitive values: drawn indexed.
+     */
+    int indexed;
+} PnMemuLayout;
+
+/**
  * The device, the switches and the profile, read once, and the replay's functions. The words go out as `malloc` memory.
  */
 typedef struct PnModuleHost {
@@ -515,10 +567,6 @@ typedef struct PnModuleHost {
      * A handle table's record made its sampler's (`vka_tabpool_record`).
      */
     void (*table_record)(void *record);
-    /**
-     * Per-primitive inputs of a pixel shader made flat (`vka_memu_fs_flat`), null: as it is, or refused with `err`.
-     */
-    uint32_t *(*flat_inputs)(const uint32_t*, size_t, size_t*, char*, size_t);
     /**
      * The capture a transform feedback variant's words get (`vka_tf_words`), null for every other key.
      */
@@ -908,6 +956,94 @@ int32_t pn_pso_img_float_rule(uint32_t decl,
                               uint32_t tex,
                               int32_t tex_bytes,
                               int32_t decl_views);
+
+/**
+ * The layout of a task or mesh module. 1: known; 0 with the reason in `err` (a form the emulation does not take: lines,
+ * other built-in outputs, 16-bit outputs).
+ *
+ * # Safety
+ * `w` must point to `nw` readable words, `layout` to a writable layout, `err` to `errn` writable bytes (or be null).
+ */
+int pn_pso_memu_layout_of(const uint32_t *w,
+                          size_t nw,
+                          struct PnMemuLayout *layout,
+                          char *err,
+                          size_t errn);
+
+/**
+ * The record words a mesh draw of this layout takes from the host (`vka_memu_abi.h`): `VKA_MEMU_R_VSTRIDE`, `_PSTRIDE`,
+ * `_VW`, `_MAXV`, `_DRAWV` and the `VKA_MEMU_F_INDEXED` / `_INTERLEAVED` flags.
+ *
+ * # Safety
+ * `layout` must be readable, `rec` point to `VKA_MEMU_REC_WORDS` writable words.
+ */
+void pn_pso_memu_rec_mesh(const struct PnMemuLayout *layout,
+                          uint32_t *rec);
+
+/**
+ * The task or mesh module `w` as a GLCompute module (release with free; `*out_nw` words; null with the reason in `err`): its
+ * entry point dispatched over the draw's workgroups (WorkgroupId.x + WorkgroupId.y x NumWorkgroups.x, past
+ * `VKA_MEMU_R_NTASK` / `_TOTAL` returning), its record at the push constant. A task module writes its payload and its mesh
+ * workgroup count into the arena where OpEmitMeshTasksEXT was; a mesh module finds its task by a binary search of the offsets
+ * and copies that task's payload into its own workgroup memory, and stores its vertices and primitives into the arena where it
+ * stored its outputs (no OpSetMeshOutputsEXT). Its workgroup index is the one the program reads as WorkgroupId (CtaId): its
+ * index among its task's mesh workgroups, or, without a task, the draw's first workgroup plus its own index (task: the same).
+ *
+ * # Safety
+ * `w` must point to `nw` readable words; `out_nw` must be writable, `err` too for `errn` bytes (either may be null).
+ */
+uint32_t *pn_pso_memu_cs(const uint32_t *w,
+                         size_t nw,
+                         size_t *out_nw,
+                         char *err,
+                         size_t errn);
+
+/**
+ * The vertex shader that draws a mesh layout's arena words: indexed (VertexIndex = the arena vertex) or expanded
+ * (VertexIndex = slot x DRAWV + primitive x corners + corner), with Position (Invariant), PointSize for points, every
+ * per-vertex location, and every per-primitive location as an output of each of its corners. Set 0 binding
+ * `VKA_MEMU_ARENA_BINDING`. Release with free (`*out_nw` words); null with the reason in `err`.
+ *
+ * # Safety
+ * `layout` must be readable; the rest as [`pn_pso_memu_cs`].
+ */
+uint32_t *pn_pso_memu_vs(const struct PnMemuLayout *layout,
+                         size_t *out_nw,
+                         char *err,
+                         size_t errn);
+
+/**
+ * [`flat_inputs`] for the host tests (`t_android_memu` runs it on a real library; the replay's modules get it in
+ * `src/module/chain.rs`). Release with free (`*out_nw` words); null with `err` empty when the module has no such input.
+ *
+ * # Safety
+ * As [`pn_pso_memu_cs`].
+ */
+uint32_t *pn_pso_memu_fs_flat(const uint32_t *w,
+                              size_t nw,
+                              size_t *out_nw,
+                              char *err,
+                              size_t errn);
+
+/**
+ * The locations a mesh layout's vertex shader ([`pn_pso_memu_vs`]) writes: bit L for location L (per-vertex and
+ * per-primitive ones).
+ *
+ * # Safety
+ * `layout` must be readable.
+ */
+uint64_t pn_pso_memu_vs_locs(const struct PnMemuLayout *layout);
+
+/**
+ * The user input locations a pixel shader reads (bit L for location L; an array takes one location per element) into
+ * `*mask`: 1, or 0 when it cannot tell (a block of inputs, a 64-bit or matrix input, a location past 63, not SPIR-V).
+ *
+ * # Safety
+ * `w` must point to `nw` readable words, `mask` be writable.
+ */
+int pn_pso_memu_fs_input_locs(const uint32_t *w,
+                              size_t nw,
+                              uint64_t *mask);
 
 /**
  * Hands over the device (once, before any module is made; later calls change nothing).

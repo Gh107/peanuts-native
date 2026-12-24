@@ -23,7 +23,7 @@ therefore a GPL-3.0-or-later work whatever `nxLsfg` says, and the Mac and iPhone
 build shader libraries is the same GPL combined work.
 
 **Mesh draws through compute are GPL-3.0-or-later.** On a device without `VK_EXT_mesh_shader` the host draws NVN2 task and mesh programs through compute with
-[`engine/gfx/vk_android/vka_memu.c`](../engine/gfx/vk_android/vka_memu.c), `vka_memu_spv.c`, `vka_memu_draw.inc`, `vka_memu_abi.h` and the passes in `memu/`, after
+[`engine/gfx/vk_android/vka_memu.c`](../engine/gfx/vk_android/vka_memu.c), `vka_memu_draw.inc`, `vka_memu_abi.h`, the passes in `memu/` and [`crates/rt-pso/src/memu`](../crates/rt-pso/src/memu), after
 [Hokkaido](https://github.com/pavelgajdo/Hokkaido)'s compute mesh emulation (GPL-3.0-or-later; its #569 and #642), so every `libnxhost.so` is a GPL-3.0-or-later work as a whole.
 
 **The split's Oodle decoder is GPL-3.0-or-later.** `lib/arm64-v8a/libunoodle.so` is [ooz](https://github.com/powzix/ooz) by Powzix (its

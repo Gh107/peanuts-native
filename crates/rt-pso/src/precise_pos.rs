@@ -11,7 +11,7 @@
 //! pixels unwritten. `Invariant` ([`crate::pos_invariant`]) does not bind the two: their expressions are not the same.
 //!
 //! Every arithmetic result is marked, not only what feeds the position: the position passes through local variables,
-//! and the converted mesh modules are treated the same way (`engine/gfx/vk_android/vka_memu_spv.c` `fp_arith`). An
+//! and the converted mesh modules are treated the same way (`memu/compute.rs` `is_float_arithmetic`). An
 //! `Fma` of the guest is marked too, so it stays one fused operation.
 
 use std::collections::HashSet;

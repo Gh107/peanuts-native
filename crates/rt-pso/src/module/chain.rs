@@ -296,7 +296,7 @@ impl Maker {
         // With the mesh draws drawn through compute, a pixel shader of per-primitive inputs is only ever drawn behind the
         // generated vertex shader: every module of it is made from its words with those inputs flat
         if h.c.mesh_compute && entry.stage == FS && entry.flags & F_MESH_PRIM != 0 {
-            match h.flat_inputs(&w) {
+            match step(|| crate::memu::flat_inputs(&w)) {
                 Ok(Some(o)) => w = o,
                 Err(why) if self.said.flat.within(8) => h.red(&format!(
                     "pixel shader {:016x}: per-primitive inputs not made flat ({why}): its pipelines are refused",
