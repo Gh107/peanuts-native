@@ -95,3 +95,14 @@ function	vka_rcg_begin		ba49dcedb8	moved	crates/rt-vk-backend/src/exec/condition
 function	vka_rcg_close		ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::pn_vkb_rc_close	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
 branch	if (DM_GAME_RENDER_COND && !pn_vkb_rc_note(ad, g_n_sub, t == NVN_COUNTER_TYPE_TIMESTAMP || t == NVN_COUNTER_TYPE_TIMESTAMP_TOP ? RCK_TS : counted ? RCK_OQ : RCK_CONST))	exec	ba49dcedb8	gone			replaced by the same branch, with the names of rt-vk-backend for the kinds of report
 branch	if (e && (e->kind == RCK_TS || !EXEC_LIVE_BOOL(rc_query_mem, 0)))	rc_known	ba49dcedb8	moved	crates/rt-vk-backend/src/exec/conditions.rs::counter	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	mdx_before_draw		96e37d0973	moved	crates/rt-vk-backend/src/exec/meshes.rs::before	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	mdx_copy		96e37d0973	moved	crates/rt-vk-backend/src/exec/meshes.rs::copy	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	mdx_find		96e37d0973	moved	crates/rt-vk-backend/src/exec/meshes.rs::place	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	mdx_on		96e37d0973	moved	crates/rt-vk-backend/src/exec/meshes.rs::pn_vkb_mesh_before_draw	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	mdx_scan		96e37d0973	moved	crates/rt-vk-backend/src/exec/meshes.rs::look	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	mdx_sub		96e37d0973	moved	crates/rt-vk-backend/src/exec/meshes.rs::before	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	mdx_write		96e37d0973	moved	crates/rt-vk-backend/src/exec/meshes.rs::pn_vkb_mesh_write	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	memu_before_draw		96e37d0973	moved	crates/rt-vk-backend/src/exec/meshes.rs::before	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	memu_cross		96e37d0973	moved	crates/rt-vk-backend/src/exec/meshes.rs::pn_vkb_mesh_crosses	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	memu_scan		96e37d0973	moved	crates/rt-vk-backend/src/exec/meshes.rs::look	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	memu_walk		96e37d0973	moved	crates/rt-vk-backend/src/exec/meshes.rs::walk	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
