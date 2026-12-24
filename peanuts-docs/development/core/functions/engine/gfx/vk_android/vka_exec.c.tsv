@@ -68,3 +68,6 @@ function	refusal_count		9072c11bd4	moved	crates/rt-rendergraph/src/stats.rs::pn_
 function	sconv_image		9072c11bd4	moved	crates/rt-vk-backend/src/exec/blits.rs::conversion	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
 function	sconv_image_not		9072c11bd4	moved	crates/rt-vk-backend/src/exec/blits.rs::conversion	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
 branch	if (c->flags & DM_COPY_RESOLVE && IM_GAME_SAMPLES(s) > 1 && d->samples == 1)	copy_t2t	9072c11bd4	moved	crates/rt-vk-backend/src/exec/blits.rs::between_textures	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	exec_log_from		f95a07510	gone			replaced by SUB_LIVE(log_from_frame, 0) in rcl_op, reading the same atomic through the submission controls.
+function	oq_lost		f95a07510	gone			replaced by the shared draw case in exec, reporting one lost sample only on a counted skip.
+function	oq_skipped		f95a07510	gone			replaced by the shared draw case in exec, sampling the skip counter before and after a counted draw.

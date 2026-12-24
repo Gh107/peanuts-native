@@ -20,8 +20,6 @@ void pn_mem_vw_invalidate_gathered(void);
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 #define EXEC_DBG(mask) (__builtin_expect((vka_rt_debug_flags() & (uint64_t)(mask)) != 0, 0))
-#define EXEC_CFG_BOOL(field, def) \
-    ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? (c_->field ? 1 : 0) : (int)(def); })
 #define EXEC_CFG_I32(field, def) \
     ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? (int)c_->field : (int)(def); })
 #define EXEC_LIVE_BOOL(field, def) \
@@ -35,7 +33,6 @@ static struct PnLiveControls *g_sub_live;
 #else
 #define EXEC_STR(id) (NULL)
 #define EXEC_DBG(mask) (0)
-#define EXEC_CFG_BOOL(field, def) ((int)(def))
 #define EXEC_CFG_I32(field, def) ((int)(def))
 #define EXEC_LIVE_BOOL(field, def) ((int)(def))
 #define EXEC_LIVE_I32(field, def) ((int)(def))
@@ -375,8 +372,10 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
                  vka_barrier(g_cb); }   // the re-uploads of CPU-written textures before the submission's draws read them
     vka_draw_sub_begin(g_cb, k);
     { void vka_pso_pause(int on); vka_pso_pause(0); }   // the game submits: resumed (gpb_drain paused the pipeline threads)
-    // Breath of the Wild waits for the GPU each frame. On Thor (Turnip), 600 -> 150 draws cut the idle start from 3.4 to 1.9 ms
-    // (47.2 -> 52.5 fps, 615 -> 680 MHz). Splitting inside a pass at 64 draws cost more (39 fps, 2026-11-21).
+    // 150 (was 600; with DM_VK_CHUNK_PASS 150): the GPU waits for the first part while the rest is recorded, and a game that submits frame N+1 only after frame
+    // N's GPU work (Breath of the Wild) leaves it idle that long every frame; the GPU then also ran under the clock governor's step-up (81 % busy at 550-615 MHz). Breath of
+    // the Wild's field on the Thor (Turnip): 47.2 -> 52.5 fps, head 3.4 -> 1.9 ms, GPU clock 615 -> 680 MHz; 64 for the in-pass split was worse (39 fps), 100 and 250 a
+    // little worse than 150 (2026-11-21)
     const PnBackendDefaults *defaults = vka_hal_defaults();
     g_chunks = pn_vkb_chunks(SUB_LIVE(chunk_draws, -1), SUB_LIVE(chunk_first_draws, -1), defaults->chunk_draws_default,
                              defaults->chunk_first_default, defaults->chunk_pass_default, vka_hal_no_midpass_split());
@@ -493,8 +492,9 @@ int vka_rp_flush_wait(void) {
     g_n_fw++;   // a command buffer switch for the wait (the statistics' flush waits)
     return 1;
 }
-// DM_VK_CHUNK_PASS overrides the HAL default, including on drivers that avoid mid-pass splits.
-static int chunk_pass_eff(int set) { return set >= 0 ? set : g_chunks.pass_default; }
+// DM_VK_CHUNK_PASS defaults come from the HAL (150 on Turnip, 600 on a generic driver; PN_QCOM_CHUNK_PASS_DRAWS on Qualcomm stock; 0 on TBDR Mali, PanVK, PowerVR and the Adreno 810).
+// Each in-pass split ends the pass and opens it again with loadOp LOAD, a store and a load of its targets on a tiler.
+static int chunk_pass_eff(int set) { return set >= 0 ? set : g_chunks.pass_default; }   // PEANUTS: DM_VK_CHUNK_PASS as set (-1: the HAL decides, 0 on TBDR Mali/PowerVR)
 // PEANUTS: DM_VK_RG_SHADOW: the part and pass switches this submission is replayed with, for the render graph to plan with (vka_rg_facts.c)
 int vka_rg_switches(struct PnRgShadowSwitches *s) {
     *s = (struct PnRgShadowSwitches){.chunk_draws = g_chunks.draws, .chunk_first_draws = g_chunks.first, .chunk_pass_draws = (uint32_t)chunk_pass_eff(SUB_LIVE(chunk_pass_draws, -1)), .max_parts = NCHUNK,
@@ -1135,7 +1135,7 @@ static int rc_known(uint64_t a, uint64_t *v) {   // a counter at a: 1 = known (*
 // Settle the slot-local predicate before the first dependent work. Image clears and pass loads
 // still need the CPU answer. See rendering.md, Render conditions on counters GPU work writes.
 _Static_assert((int)NSLOT == (int)VKA_RCG_SLOTS, "the predicate buffer has one region per command buffer slot");
-static int rcg_on(void) { static int on = -1; if (on < 0) on = EXEC_CFG_BOOL(dev.rc_gpu, 0) && vka_rcg_ready(); return on; }
+static int rcg_on(void) { static int on = -1; if (on < 0) on = EXEC_CFG_I32(dev.rc_gpu, 0) && vka_rcg_ready(); return on; }
 static vka_rcs rc_side(uint64_t a, uint64_t *bda) {   // as rc_known; *bda: a memory side's device address (0: the GPU cannot read it)
     vka_rcs r = {VKA_RCS_UNKNOWN, 0}; *bda = 0;
     PnVkbRcEntry ent;
@@ -1332,7 +1332,7 @@ static void memu_scan(const uint8_t *p) {
 }
 bool pn_nvn_rec_meshes(void);   // crates/rt-nvn/src/record/nvn2.rs
 static void memu_before_draw(const uint8_t *p, const p_draw *d) {
-    if (!pn_rg_mesh_look_ahead(vka_memu_on(), pn_nvn_rec_meshes(), EXEC_CFG_BOOL(exec.mesh_scan_always, 0))) return;   // rt-rendergraph
+    if (!pn_rg_mesh_look_ahead(vka_memu_on(), pn_nvn_rec_meshes(), EXEC_CFG_I32(exec.mesh_scan_always, 0))) return;   // rt-rendergraph
     if (g_memu_sub != g_n_sub) { g_memu_sub = g_n_sub; g_memu_cover = 0; }
     int mesh = d && d->prim == NVN_PRIM_MESH;
     if (!vka_rp_is_open()) { if (!g_memu_cover || (mesh && !vka_memu_has(p))) memu_scan(p); }
