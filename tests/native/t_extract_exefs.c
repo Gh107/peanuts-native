@@ -4,11 +4,13 @@
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-static int ops, fail_at, fail_for, giving_up, folders_stay, hide_main, blind;
+static int ops, fail_at, fail_for, giving_up, folders_stay, hide_main, blind, no_way_back, stuck;
 // `fail_for` renames and new folders fail from call `fail_at` on, but none once the extract has given up: what it does then is under test
 static int faulty(void) {
     ops++;
@@ -22,7 +24,7 @@ static int t_stat(const char *p, struct stat *st) {
     return stat(p, st);
 }
 static int t_rename(const char *a, const char *b) {
-    if (faulty()) return -1;
+    if (faulty() || (no_way_back && strstr(a, "/old-"))) { errno = EIO; return -1; }
     if (folders_stay && is_folder(a)) { errno = EPERM; return -1; }   // #2524
     return rename(a, b);
 }
@@ -31,6 +33,12 @@ static struct dirent *t_readdir(DIR *d) {
     if (hide_main == 1 && e && !strcmp(e->d_name, "main")) { errno = EIO; return NULL; }   // the listing breaks off
     if (hide_main == 2 && e && !strcmp(e->d_name, "main")) return readdir(d);              // or leaves an entry out
     return e;
+}
+static DIR *t_opendir(const char *p) { if (stuck && strstr(p, "/old-")) { errno = EIO; return NULL; } return opendir(p); }
+static int t_open(const char *p, int how, ...) {
+    if (no_way_back && strstr(p, "/old-")) { errno = EIO; return -1; }
+    va_list a; va_start(a, how); int mode = how & O_CREAT ? va_arg(a, int) : 0; va_end(a);
+    return open(p, how, mode);
 }
 static int t_mkdir(const char *p, mode_t m) { return faulty() ? -1 : mkdir(p, m); }
 static int t_unlink(const char *p) {
@@ -43,11 +51,15 @@ static int t_unlink(const char *p) {
 #define nx_mkdir t_mkdir
 #define rename t_rename
 #define readdir t_readdir
+#define opendir t_opendir
+#define open t_open
 #define unlink t_unlink
 #define stat(p, st) t_stat(p, st)
 #include "nx_direct.c"
 #undef rename
 #undef readdir
+#undef opendir
+#undef open
 #undef unlink
 #undef stat
 #include "tests/nsp_fixture.h"
@@ -137,6 +149,35 @@ int main(int argc, char **argv) {
     CHECK(extract(v[0].in, v[0].n), "a folder that cannot be looked at stops the swap");
     blind = 0;
     CHECK(sum(out) == v[0].sum, "and is not taken for one that is not there");
+
+    // The way back fails too: the earlier version is not deleted with the staging folder
+    CHECK(!extract(v[0].in, v[0].n), "the base once more");
+    uint64_t code = sum((snprintf(p, sizeof p, "%s/base/exefs", out), p));
+    int lost = 0, stayed = 0;
+    for (int at = 1; at < 12; at++) {
+        no_way_back = fail_for = 1, fail_at = at;
+        int rc = extract(v[1].in, v[1].n);
+        no_way_back = fail_at = 0;
+        snprintf(p, sizeof p, "%s/base/exefs", out);
+        int here = !access(p, F_OK) && sum(p) == code;
+        snprintf(p, sizeof p, "%s/.staging/old-base/exefs", out);
+        int aside = !access(p, F_OK) && sum(p) == code;
+        lost += rc && !here && !aside, stayed += rc && !here && aside;
+        CHECK(!extract(v[0].in, v[0].n) && sum(out) == v[0].sum, "and the next extract is whole");
+    }
+    CHECK(!lost && stayed, "%d times the only copy was deleted, %d times it stayed aside", lost, stayed);
+
+    // An earlier staging folder that cannot be cleared: nothing of it comes back
+    char q[700];
+    snprintf(q, sizeof q, "%s/.staging", out); mkdir(q, 0755);
+    snprintf(q, sizeof q, "%s/.staging/old-base", out); mkdir(q, 0755);
+    snprintf(p, sizeof p, "%s/stale", q); fclose(fopen(p, "wb"));
+    stuck = 1;
+    CHECK(extract(v[1].in, v[1].n) && strstr(nximport_last_error(), "cannot clear"), "it stops: %s", nximport_last_error());
+    stuck = 0;
+    CHECK((unlink)(p) == 0 && !rmdir(q), "the leftover is as it was");
+    snprintf(q, sizeof q, "%s/.staging", out); rmdir(q);
+    CHECK(sum(out) == v[0].sum, "and the version that was there is whole");
 
     // A byte of the hash table of the base's ExeFS
     CHECK(!extract(v[1].in, v[1].n), "the update again");

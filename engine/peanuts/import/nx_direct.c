@@ -243,6 +243,12 @@ static int set_aside(const char *out_dir, const char *stage, int back) {
     return rc;
 }
 
+static int earlier_left(const char *stage) {
+    char base[1400], updates[1400];
+    return snprintf(base, sizeof base, "%s/old-base", stage) >= (int)sizeof base || snprintf(updates, sizeof updates, "%s/old-updates", stage) >= (int)sizeof updates ||
+           !access(base, F_OK) || !access(updates, F_OK);
+}
+
 static int write_node_file(const NxNode *f, const char *dst, long long *done, long long total,
                            void (*progress)(void *, const char *, long long, long long), void *user) {
     char tmp[1400];
@@ -507,6 +513,7 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
     if (mkdirs_p(out_dir)) goto fail;
     if (snprintf(stage, sizeof stage, "%s/.staging", out_dir) >= (int)sizeof stage) { stage[0] = 0; NX_FAIL("output path too long"); }
     rm_tree_best_effort(stage);   // one a crash left
+    if (earlier_left(stage)) NX_FAIL("cannot clear %s", stage);   // what it still holds would come back over the version that is there
 
     char ver_dir[1300], final_dir[1300], exefs_dir[1400];
     if (ver > 0) {
@@ -557,7 +564,7 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
         if (!placed) {
             unlink(mtmp);
             if (aside) { rm_tree_best_effort(final_dir); rmdir(updates); }
-            set_aside(out_dir, stage, 1);
+            if (set_aside(out_dir, stage, 1)) stage[0] = 0;   // the only copy: it stays where it is
             goto fail;
         }
     }
