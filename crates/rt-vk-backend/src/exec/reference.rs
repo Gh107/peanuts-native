@@ -49,6 +49,8 @@ struct World {
     generation: u32,
     config: *mut PnEngineConfig,
     controls: *mut PnLiveControls,
+    /// The pools are shadowed.
+    shadow: bool,
 }
 
 thread_local! {
@@ -267,6 +269,9 @@ extern "C" fn floor_done(n: c_int) {
 extern "C" fn floor_span(frame: u64, ns: u64) {
     world(|w| w.all(&[10, frame, ns]));
 }
+extern "C" fn shadow_on() -> c_int {
+    world(|w| w.shadow.into())
+}
 extern "C" fn shadow_done(fence: u64) {
     world(|w| w.all(&[12, fence]));
 }
@@ -286,6 +291,7 @@ const REPLAY: PnVkbExecHost = PnVkbExecHost {
     report_times,
     floor_done,
     floor_span,
+    shadow_on,
     shadow_done,
 };
 
@@ -373,6 +379,7 @@ fn begin(kind: u32) -> Option<Device> {
         generation: 0,
         config,
         controls: std::ptr::from_ref(controls).cast_mut(),
+        shadow: false,
     };
     WORLD.with(|w| *w.borrow_mut() = Some(world_of));
     // SAFETY: functions with the types of their names.
@@ -713,6 +720,16 @@ fn effects_go_from_the_commit_that_signals_to_their_run_once() {
         assert_eq!((n, others), (1, false));
         completion::pn_vkb_effects_run(effects, n);
         assert_eq!(world(|w| w.memory[8]), 1111);
+        // the shadow pool copies back up to the signal, before the event says that the data is there
+        world(|w| w.shadow = true);
+        completion::pn_vkb_effect_post(&event(1));
+        let (effects, n, _) = commit(4, 6, None);
+        let list = std::slice::from_raw_parts(effects.cast::<PnVkbEffect>(), n as usize);
+        assert_eq!(
+            list.iter().map(|e| (e.kind, e.addr)).collect::<Vec<_>>(),
+            [(7, 6), (1, MEMORY + 8)]
+        );
+        completion::pn_vkb_effects_run(effects, n);
         completion::pn_vkb_effects_run(std::ptr::null_mut(), 0);
     }
 }

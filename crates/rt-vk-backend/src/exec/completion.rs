@@ -23,6 +23,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// `NVN_COUNTER_TYPE_SAMPLES_PASSED`.
 const SAMPLES_PASSED: u32 = 1;
+/// The effect that lets the shadow pool copy back.
+const SHADOW: i32 = 7;
 
 #[derive(Debug)]
 pub(super) struct Completion {
@@ -117,7 +119,7 @@ impl Run<'_> {
                 }
             }
             4 => self.x.completion.written.store(e.addr, Relaxed),
-            7 => (h.shadow_done)(e.addr),
+            SHADOW => (h.shadow_done)(e.addr),
             _ if self.x.counter.done(h, self.d, e, self.ticks) => {}
             // Samples passed that were not counted report 1, so that what a game culls by them stays visible
             _ if e.r#type == SAMPLES_PASSED => h.store(e.addr, &[1, self.ticks]),
@@ -259,13 +261,23 @@ pub unsafe extern "C" fn pn_vkb_effects_commit(
     others: *mut bool,
 ) -> *mut PnVkbEffects {
     let (all, changed) = EXEC.completion.commit(fence, signal);
-    let all = all.unwrap_or_else(|| {
+    let mut all = all.unwrap_or_else(|| {
         static SAID: AtomicI32 = AtomicI32::new(0);
         if let Some(h) = super::host() {
             h.red_once(&SAID, || "completion effects of too many unsignalled commits: dropped (events and counter reports not written)".into());
         }
         Vec::new()
     });
+    // the shadow pool copies back all the signal covers, also what went without one, and first: an event or a report tells the
+    // game that the data is there
+    if signal != 0 && super::host().is_some_and(|h| (h.shadow_on)() != 0) {
+        let back = PnVkbEffect {
+            kind: SHADOW,
+            addr: signal,
+            ..PnVkbEffect::default()
+        };
+        all.insert(0, back);
+    }
     // SAFETY: as documented.
     unsafe { *others = changed };
     Box::into_raw(Box::new(PnVkbEffects(all)))

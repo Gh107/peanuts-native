@@ -65,7 +65,8 @@ pub struct PnVkbExecHost {
     pub floor_span: extern "C" fn(frame: u64, ns: u64),
     /// `DM_VK_SYNCLOG` has lines left for the game's waits.
     pub sync_log: extern "C" fn() -> bool,
-    /// Copies back what the GPU wrote into shadowed pools by `fence`.
+    /// Whether pools are shadowed, and the copy back of what the GPU wrote into them by `fence`.
+    pub shadow_on: extern "C" fn() -> c_int,
     pub shadow_done: extern "C" fn(fence: u64),
 }
 

@@ -231,7 +231,7 @@ static void exec_setup(void) {   // the callbacks, and the device once there is 
     if (!host) {
         const PnVkbExecHost h = {
             .cfg = vka_rt_cfg, .live = vka_rt_live, .log = exec_log, .red = exec_red, .red_repeat = exec_red_repeat, .now = now_ns, .guest_now = post_ns, .store = guest_store,
-            .event = event_store, .sync_log = exec_sync_log, .zero_counters = exec_zero_counters, .report_times = exec_report_times, .floor_done = vka_floor_done, .floor_span = vka_floor_span, .shadow_done = vka_shadow_sync_post,
+            .event = event_store, .sync_log = exec_sync_log, .zero_counters = exec_zero_counters, .report_times = exec_report_times, .floor_done = vka_floor_done, .floor_span = vka_floor_span, .shadow_on = vka_shadow_on, .shadow_done = vka_shadow_sync_post,
         };
         pn_vkb_exec_host(&h);
         pn_vkb_clear_host(&clear_host);
@@ -594,7 +594,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     g_rec_ns += now_ns() - g_sub_t0;
     g_hrec[fence % NHREC] = (typeof(g_hrec[0])){fence, g_frame, S.serial, g_stat_draws - g_sub_draws0, g_stat_ops - g_sub_ops0, g_stat_skipped - g_sub_skip0, now_ns() - g_sub_t0, 0};
     vka_tex_gw_commit(fence);
-    if ((vka_shadow_commit(fence) || signal > fence) && signal) pn_vkb_effects_add(fx, &(pop){7, .addr = signal});   // with what was handed over without a signal while this one was parked
+    vka_shadow_commit(fence);
     if (tailed) pn_vkb_effects_add(fx, &(pop){PN_VKB_EFFECT_TAIL, .addr = signal});
     vka_shadow_sync_pre();
     vka_floor_commit(tail);

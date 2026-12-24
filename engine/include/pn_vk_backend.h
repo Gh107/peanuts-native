@@ -2073,8 +2073,9 @@ typedef struct PnVkbExecHost {
      */
     bool (*sync_log)(void);
     /**
-     * Copies back what the GPU wrote into shadowed pools by `fence`.
+     * Whether pools are shadowed, and the copy back of what the GPU wrote into them by `fence`.
      */
+    int (*shadow_on)(void);
     void (*shadow_done)(uint64_t fence);
 } PnVkbExecHost;
 
@@ -4312,7 +4313,9 @@ bool pn_vkb_cap_picture(const uint8_t *pixels,
                         uint8_t *out);
 
 /**
- * `mem.alias`: a buffer copied, one cleared and copied, and the first copied again after the CPU wrote it.
+ * `mem.alias`: a buffer copied, one cleared and copied, and the first copied again after the CPU wrote it; then a page that
+ * the CPU writes and the GPU clears one half of, in one submission. A shadow pool copies by pages: the CPU's half has to
+ * reach the GPU, and come through the copy back.
  *
  * # Safety
  * `host`'s functions are the replay's, `base` is four pages of a pool of the game's.
