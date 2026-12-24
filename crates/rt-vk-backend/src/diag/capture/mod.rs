@@ -33,6 +33,7 @@ use rt_texture::sampler::PnTexSampler;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
 /// What the capture asks the replay for. Every callback is set.
@@ -527,9 +528,14 @@ unsafe impl Send for Capture {}
 /// them holds it meanwhile; `nvn_cap_submit_end`, which lets them run again, does not take it. A thread that waits here with a
 /// present just then does not count as stopped: the stop times out, says so, and the capture goes on with the others running.
 static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
+/// There is no capture, or it is over: a game's submissions and presents do not take the lock.
+static OFF: AtomicBool = AtomicBool::new(false);
 
 /// Runs `f`; a panic ends the capture and stops here.
 fn with(h: *const PnVkbCapHost, f: impl FnOnce(&mut Capture)) {
+    if OFF.load(Relaxed) {
+        return;
+    }
     // SAFETY: every export documents `h` as null or valid.
     let Some(h) = (unsafe { h.as_ref() }) else {
         return;
@@ -538,6 +544,14 @@ fn with(h: *const PnVkbCapHost, f: impl FnOnce(&mut Capture)) {
     let capture = capture.get_or_insert_with(|| Capture::new(*h));
     if catch_unwind(AssertUnwindSafe(|| f(capture))).is_err() {
         capture.phase = Phase::Off;
+        capture.red("a fault in the capture ended it: the file is not whole");
+        if capture.submits != 0 {
+            // SAFETY: a place for the size. A file closed already stays closed.
+            unsafe { (capture.h.close)(&mut 0) };
+        }
+    }
+    if capture.phase == Phase::Off {
+        OFF.store(true, Relaxed);
     }
 }
 

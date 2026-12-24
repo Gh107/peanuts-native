@@ -107,6 +107,7 @@ static void astc_check(VkCommandBuffer cb) {
 }
 // One dispatch, into the scan's result
 static int scan_one(void *cmd, const PnVkbNanScan *s) {
+    if (!ready()) return 0;   // the game may have come to the first frame since vka_nan_pass asked
     VkCommandBuffer cb = cmd;
     vka_img *im = s->image;
     int v3 = s->depth != 0;   // a whole level of a 3D texture

@@ -198,7 +198,7 @@
     "engine/gfx/vk_android/vka_memu_order.h": 32,
     "engine/gfx/vk_android/vka_memu_spv.c": 715,
     "engine/gfx/vk_android/vka_memu_spv.h": 50,
-    "engine/gfx/vk_android/vka_nanscan.c": 148,
+    "engine/gfx/vk_android/vka_nanscan.c": 149,
     "engine/gfx/vk_android/vka_ndsr_fsr.h": 3528,
     "engine/gfx/vk_android/vka_ndsr_sgsr.h": 1726,
     "engine/gfx/vk_android/vka_oqsys.h": 23,
