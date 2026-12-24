@@ -233,6 +233,21 @@ fn d16_arrays_go_uncompressed_only_where_the_driver_needs_it() {
 }
 
 #[test]
+fn rgba8ui_goes_uncompressed_by_the_driver_or_the_switch() {
+    use rt_texture::format::rgba8ui_no_compression as rule;
+    // VkFormat 41 is R8G8B8A8_UINT; -1 is the switch while it is unset
+    assert!(rule(-1, true, 41));
+    assert!(!rule(-1, false, 41));
+    assert!(rule(1, false, 41));
+    assert!(!rule(0, true, 41));
+    // R8G8B8A8_UNORM, _SINT, _SRGB, R16G16_UINT, R32_UINT keep their compression whatever is set
+    for fmt in [37, 42, 43, 81, 98] {
+        assert!(!rule(-1, true, fmt), "VkFormat {fmt}");
+        assert!(!rule(1, true, fmt), "VkFormat {fmt}");
+    }
+}
+
+#[test]
 fn rgb9e5_compression_guard_rules() {
     use rt_texture::format::needs_no_compression;
 

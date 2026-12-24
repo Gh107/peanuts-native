@@ -458,18 +458,18 @@ const char *vka_hal_mem_name(void) {
 // vka_hal_defaults_init as soon as the driver's properties are known. Until then (or when device setup stops early) the generic driver's values
 static PnBackendDefaults g_hal_defaults = {.version = PN_BACKEND_DEFAULTS_VERSION, .subgroup_pin = true, .subgroup_gs = true, .img_decl = true, .prewarm_threads = 4u,
                                            .prewarm_startup = true, .dyn_filter = true, .chunk_draws_default = 150u, .chunk_pass_default = 600u};
-_Static_assert(sizeof(PnBackendDefaults) == 68 && offsetof(PnBackendDefaults, pso_miss_frame_budget_ms) == 44 && offsetof(PnBackendDefaults, chunk_draws_default) == 52 && offsetof(PnBackendDefaults, chunk_pass_default) == 56 &&
+_Static_assert(sizeof(PnBackendDefaults) == 72 && offsetof(PnBackendDefaults, pso_miss_frame_budget_ms) == 44 && offsetof(PnBackendDefaults, chunk_draws_default) == 52 && offsetof(PnBackendDefaults, chunk_pass_default) == 56 &&
                offsetof(PnBackendDefaults, skip_timeline_probe) == 33 && offsetof(PnBackendDefaults, fsr3_wave) == 41 && offsetof(PnBackendDefaults, ds_clear_pass) == 42 && offsetof(PnBackendDefaults, guarded_log2) == 43 && offsetof(PnBackendDefaults, precise_pos) == 66, "PnBackendDefaults layout (crates/rt-gpu-hal defaults_tests.rs layout_is_stable)");
 
-void vka_hal_defaults_init(int driver_id, uint32_t vendor_id, uint32_t driver_version, int adreno_740, int adreno_810) {
-    (void)vendor_id;   // the defaults key on the driver ID alone (a driver ID the HAL does not know is the generic driver, whatever the vendor)
+void vka_hal_defaults_init(int driver_id, uint32_t driver_version, int adreno_740, int adreno_810, int adreno_735_750) {
     PnBackendDefaults d = g_hal_defaults;
     PnBackendDefaultsInput in = {
-        .backend = (uint8_t)pn_hal_classify_backend((int32_t)driver_id, 0u, 0u),
+        .backend = (uint8_t)pn_hal_classify_backend((int32_t)driver_id, 0u, 0u),   // by the driver ID alone: one the HAL does not know is the generic driver, whatever the vendor
         .driver_id = (int32_t)driver_id,
         .driver_version = driver_version,
         .adreno_740 = adreno_740 != 0,
         .adreno_810 = adreno_810 != 0,
+        .adreno_735_750 = adreno_735_750 != 0,
     };
     // (the call fails only on null pointers or a panic: the generic driver's values stay)
     if (pn_hal_backend_defaults(&in, &d) && d.version == PN_BACKEND_DEFAULTS_VERSION) g_hal_defaults = d;

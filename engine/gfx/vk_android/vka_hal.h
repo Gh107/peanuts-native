@@ -199,7 +199,7 @@ const char *vka_hal_mem_strategy_name_of(int driver_id, uint32_t vendor_id, uint
 const char *vka_hal_vulkan_impl(int driver_id);                         // "mesa:turnip", "mesa:panvk", "mesa:radv" or "native"
 // Typed per-backend defaults of the driver-dependent switches (rt-gpu-hal PnBackendDefaults). Code outside the HAL reads these instead of the driver ID;
 // a switch that is set still wins at its call site. vka_hal_defaults_init: once, in device setup, when the driver's properties are known
-void vka_hal_defaults_init(int driver_id, uint32_t vendor_id, uint32_t driver_version, int adreno_740, int adreno_810);
+void vka_hal_defaults_init(int driver_id, uint32_t driver_version, int adreno_740, int adreno_810, int adreno_735_750);
 const PnBackendDefaults *vka_hal_defaults(void);
 // The driver build by name (rt-gpu-hal PnDriverProfile; 0 none): from driverInfo, once in device setup (vka_dev.c)
 uint8_t vka_hal_driver_profile_init(int driver_id, const char *driver_info);

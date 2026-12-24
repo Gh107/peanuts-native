@@ -105,6 +105,7 @@ fn one_module_of_each_recipe_survives() {
         driver_version: 0,
         adreno_740: false,
         adreno_810: false,
+        adreno_735_750: false,
     });
     // SAFETY: null functions and pointers but for the defaults.
     unsafe {

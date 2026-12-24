@@ -3799,6 +3799,10 @@ typedef struct PnVkbTexDevice {
      */
     bool plain_d16;
     /**
+     * `R8G8B8A8_UINT` images go without lossless compression (`PnBackendDefaults::rgba8ui_uncompressed`).
+     */
+    bool plain_rgba8ui;
+    /**
      * The sample counts colour and depth are both drawn with (`VkSampleCountFlags`).
      */
     uint32_t sample_counts;

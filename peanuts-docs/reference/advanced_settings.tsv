@@ -596,6 +596,7 @@ DM_VK_RELEASE_PART	developer	Graphics			text			both
 DM_VK_REPLAY_NICE	developer	Graphics			text			both						
 DM_VK_REUP_LOG	developer	Diagnostics			text			both						
 DM_VK_REUP_SAME	developer	Graphics			text			both						
+DM_VK_RGBA8UI_PLAIN	developer	Graphics			text		1 on Turnip with an Adreno 735 or 750, 0 on other GPUs and drivers	both						
 DM_VK_RG_RULES	developer	Diagnostics			text			both						
 DM_VK_RG_SHADOW	developer	Diagnostics			text			both						
 DM_VK_ROBUST_BUFFER	developer	Performance			text		1 with Mali's system driver, 0 with others	both						

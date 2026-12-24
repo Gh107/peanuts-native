@@ -465,9 +465,9 @@ thermal_cap_30fps = true
         assert_eq!(size_of::<AtomicBool>(), size_of::<bool>());
         assert_eq!(align_of::<AtomicBool>(), align_of::<bool>());
 
-        // 22 * 8 (176) + 158 * 4 (632) + 106 * 1 (106) = 914 bytes of fields; 920 with the gaps between its size groups.
+        // 22 * 8 (176) + 159 * 4 (636) + 106 * 1 (106) = 918 bytes of fields; 928 with the gaps between its size groups.
         assert_eq!(align_of::<PnLiveControls>(), 8);
-        assert_eq!(size_of::<PnLiveControls>(), 920);
+        assert_eq!(size_of::<PnLiveControls>(), 928);
 
         assert_eq!(size_of::<PnEpochGateId>(), size_of::<u32>());
         assert_eq!(size_of::<PnEpochSubsystem>(), size_of::<u8>());

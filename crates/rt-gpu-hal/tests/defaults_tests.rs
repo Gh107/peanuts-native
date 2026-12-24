@@ -94,6 +94,7 @@ fn today(
         chunk_first_default: if m { 24 } else { 0 },
         d16_array_uncompressed: t && adreno_740, // vka_tex.c vka_tex_init
         scratch_depth: m, // vka_tex.c vka_tex_init
+        rgba8ui_uncompressed: false, // rt-vk-backend texture/images.rs (Adreno 735 and 750: its own test)
         guarded_log2: m, // rt-pso module/chain.rs prepare
         fixed_topology_gs: m, // rt-vk-backend pipeline/make.rs fixed_topology
         precise_pos: m,  // rt-pso module/chain.rs prepare
@@ -124,6 +125,7 @@ fn hal_named(
         driver_version,
         adreno_740,
         adreno_810,
+        adreno_735_750: false,
     })
 }
 
@@ -251,6 +253,7 @@ fn ffi_fills_and_rejects_null() {
         driver_version: 0,
         adreno_740: false,
         adreno_810: false,
+        adreno_735_750: false,
     };
     let mut out = core::mem::MaybeUninit::<PnBackendDefaults>::uninit();
     // SAFETY: valid pointers to a local input and output.
@@ -266,7 +269,7 @@ fn ffi_fills_and_rejects_null() {
 #[test]
 fn layout_is_stable() {
     assert_eq!(core::mem::size_of::<PnBackendDefaultsInput>(), 16);
-    assert_eq!(core::mem::size_of::<PnBackendDefaults>(), 68);
+    assert_eq!(core::mem::size_of::<PnBackendDefaults>(), 72);
     assert_eq!(
         core::mem::offset_of!(PnBackendDefaults, prewarm_threads),
         12
@@ -323,6 +326,34 @@ fn layout_is_stable() {
         core::mem::offset_of!(PnBackendDefaultsInput, adreno_810),
         13
     );
+    assert_eq!(
+        core::mem::offset_of!(PnBackendDefaultsInput, adreno_735_750),
+        14
+    );
+    assert_eq!(
+        core::mem::offset_of!(PnBackendDefaults, rgba8ui_uncompressed),
+        68
+    );
+}
+
+#[test]
+fn rgba8ui_goes_uncompressed_on_turnip_with_an_adreno_735_or_750_only() {
+    let plain = |driver_id, adreno_735_750| {
+        backend_defaults(&PnBackendDefaultsInput {
+            backend: classify_backend(driver_id, 0, 0) as u8,
+            driver_id,
+            driver_version: 0,
+            adreno_740: false,
+            adreno_810: false,
+            adreno_735_750,
+        })
+        .rgba8ui_uncompressed
+    };
+    // the driver IDs of the Vulkan header: 18 Turnip, 8 Qualcomm, 9 Arm
+    assert!(plain(18, true));
+    assert!(!plain(18, false));
+    assert!(!plain(8, true));
+    assert!(!plain(9, true));
 }
 
 #[test]

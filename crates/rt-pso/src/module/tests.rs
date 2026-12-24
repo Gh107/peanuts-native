@@ -38,6 +38,7 @@ fn host() -> Host {
         driver_version: 0,
         adreno_740: false,
         adreno_810: false,
+        adreno_735_750: false,
     });
     let c = PnModuleHost {
         subgroup_size: 64,

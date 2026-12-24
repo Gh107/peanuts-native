@@ -345,7 +345,7 @@ static int init_once(void) {
     VkPhysicalDeviceProperties2 pp0 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &pdr0};
     vk.vkGetPhysicalDeviceProperties2(V.pd, &pp0);
     // The typed per-backend defaults (vka_hal.h): set here, before the first switch below reads them
-    vka_hal_defaults_init((int)pdr0.driverID, V.props.vendorID, V.props.driverVersion, strstr(V.props.deviceName, "Adreno (TM) 740") != NULL, strstr(V.props.deviceName, "Adreno (TM) 810") != NULL);
+    vka_hal_defaults_init((int)pdr0.driverID, V.props.driverVersion, strstr(V.props.deviceName, "Adreno (TM) 740") != NULL, strstr(V.props.deviceName, "Adreno (TM) 810") != NULL, strstr(V.props.deviceName, "Adreno (TM) 735") || strstr(V.props.deviceName, "Adreno (TM) 750"));
     void vka_rt_config_compat(uint32_t vendor, uint32_t device, uint32_t driver_id, uint32_t driver_version, const char *tag);   // vka_rt_config.c
     vka_rt_config_compat(V.props.vendorID, V.props.deviceID, pdr0.driverID, V.props.driverVersion, vka_driver_tag());   // the fix table (compat.tsv of the signed kits): before the switches a row may set are read (DM_VK_PREWARM once more, at the launch prepare, before this)
     int mesh_qcom = mesh_ext && vka_hal_defaults()->mesh_through_compute && mesh_cfg < 0;

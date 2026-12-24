@@ -796,6 +796,16 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
 - **Check:** `cargo test -p rt-vk-backend scratch` (which passes get one) and `cargo test -p rt-gpu-hal` (the default per driver). On the device: `DM_VK_SCRATCH_DEPTH` `0` and `1`, a whole run each: switching inside one run did not show the difference.
 - **Found on:** Super Mario Odyssey (`0100000000010000`), Motorola Razr 2025 (Mali-G615 MC2).
 
+### White blocks from compressed RGBA8_UINT targets (Android, Turnip on Adreno 735 and 750)
+
+- **Symptom:** (Android, Turnip, Adreno 735 or 750) white or bright blocks on sunlit ground and walls that flicker as the camera moves, on a grid of 16x4 pixels. `DM_VK_UBWC=0` draws it right.
+- **Cause:** the game draws two R8G8B8A8_UINT (VkFormat 41) G-buffer targets at the scene's size. The replay makes them without a format list, so Turnip compresses them (`target 1600x900 VkFormat 41: 5869568 bytes (4.08 a texel)`), and on these GPUs a later read returns wrong blocks. With only the RG16_UINT targets uncompressed the blocks stay, with only the RGBA8_UINT ones uncompressed they are gone. Why Turnip reads them wrong is open; it is a driver fault, so this is a workaround.
+- **Fix:** general, on Turnip with an Adreno 735 or 750 (the HAL's `rgba8ui_uncompressed`): `plan_image` (`crates/rt-vk-backend/src/texture/images.rs`) makes an R8G8B8A8_UINT image uncompressed (`rgba8ui_no_compression`) through `VK_EXT_image_compression_control`, which keeps its format list and tiling, or without a list, as `DM_VK_UBWC=0` does, where the device lacks the extension. The log line is `RGBA8UI_PLAIN`. `DM_VK_RGBA8UI_PLAIN=0`: compressed as before; `1`: uncompressed on any GPU.
+- **Cost:** measured with an earlier build of the same rule in another host, on a Galaxy S24 Ultra, GPU held at 231 MHz, one run each: 44.6 / 51.4 fps (street / guild) against 45.4 / 53.6 with compression and 41 / 46.7 with all colour compression off.
+- **Open:** not run on a phone with this host. The Adreno 735 rests on players' reports.
+- **Check:** `cargo test -p rt-gpu-hal` (the default per driver) and `cargo test -p rt-texture` (the rule).
+- **Found on:** Trails in the Sky 1st Chapter (`01002C9022770000`) 1.0.8, Turnip Gen8 V39, Adreno 750 (igawa6/peanuts-native#901, #1387, #2130).
+
 ### Black frames from a depth clear that leaves another value (Android, Turnip)
 
 - **Symptom:** (Android, Turnip) single black frames, in some sessions many a second and in others none: BALL x PIT's base and character menu on an Adreno 650. Recording the screen brings them out.

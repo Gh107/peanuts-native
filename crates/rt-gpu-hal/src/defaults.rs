@@ -11,7 +11,7 @@ use crate::hal::{
 };
 
 /// Layout version of `PnBackendDefaults` and `PnBackendDefaultsInput`; bump on any field change.
-pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 12;
+pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 13;
 
 /// `DM_VK_CHUNK_PASS` on Qualcomm's own driver when unset (`chunk_pass_default`): an open pass is split and submitted
 /// after this many draws. None on the Adreno 810.
@@ -31,6 +31,8 @@ pub struct PnBackendDefaultsInput {
     pub adreno_740: bool,
     /// The device name names an Adreno 810 (probed in `vka_dev.c`).
     pub adreno_810: bool,
+    /// The device name names an Adreno 735 or 750 (probed in `vka_dev.c`).
+    pub adreno_735_750: bool,
 }
 
 /// Typed per-backend defaults. `true` means the switch is on when nothing sets it.
@@ -157,6 +159,9 @@ pub struct PnBackendDefaults {
     /// `DM_VK_SCRATCH_DEPTH`: a pass into one R11G11B10F image without a depth buffer gets one that nothing reads or writes
     /// (Arm's driver at times leaves such a target empty or full of random values).
     pub scratch_depth: bool,
+    /// `DM_VK_RGBA8UI_PLAIN`: an `R8G8B8A8_UINT` image is made without lossless compression. Turnip on an Adreno 735 or 750
+    /// reads wrong 16x4 blocks from a compressed one (`rt-texture rgba8ui_no_compression`).
+    pub rgba8ui_uncompressed: bool,
 }
 
 /// A live switch's value, or `default` while it is unset (negative).
@@ -299,6 +304,7 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         fixed_topology_gs: mali_stock,
         precise_pos: input.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY,
         scratch_depth: input.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY,
+        rgba8ui_uncompressed: turnip && input.adreno_735_750,
     }
 }
 

@@ -162,6 +162,8 @@ pub struct PnLiveControls {
     pub tbuf_log_lines: AtomicI32,
     /// `DM_VK_PUSH_DELTA`: `-1` = auto (`Turnip || Qcom`), `0` = full push, `1` = delta.
     pub push_delta: AtomicI32,
+    /// `DM_VK_RGBA8UI_PLAIN`: `R8G8B8A8_UINT` images without UBWC, `-1` = auto (Turnip on an Adreno 735 or 750), `0` = compressed, `1` = on any GPU.
+    pub rgba8ui_plain: AtomicI32,
     /// `DM_VK_MESH_PREPASS_SKIP`: `-1` = auto (`!memu && Qcom`), `0` = off, `1` = on.
     pub mesh_prepass_skip: AtomicI32,
     /// `DM_VK_DS_CLEAR_PASS`: a whole depth / stencil clear outside a pass, `-1` = auto (`1` on Turnip, `2` on Qualcomm's driver from 512.800 on, else `0`), `0` = image clear, `1` = in a pass of its own, `2` = by that pass's load op.
@@ -684,6 +686,7 @@ impl PnLiveControls {
             tbuf_hot_kb_bits: AtomicU32::new(0.0f32.to_bits()),
             tbuf_log_lines: AtomicI32::new(0),
             push_delta: AtomicI32::new(-1),
+            rgba8ui_plain: AtomicI32::new(-1),
             mesh_prepass_skip: AtomicI32::new(-1),
             ds_clear_pass: AtomicI32::new(-1),
             scratch_depth: AtomicI32::new(-1),
@@ -1330,6 +1333,9 @@ impl PnLiveControls {
             }
             "DM_VK_PUSH_DELTA" => {
                 self.push_delta.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+            }
+            "DM_VK_RGBA8UI_PLAIN" => {
+                self.rgba8ui_plain.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_DS_CLEAR_PASS" => {
                 self.ds_clear_pass.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
@@ -2061,6 +2067,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_TEX_FOLLOW",
     "DM_VK_SPARSE_RES",
     "DM_VK_UBWC",
+    "DM_VK_RGBA8UI_PLAIN",
     "DM_VK_ZSHARE",
     "DM_VK_ZSHARE_MAX_MB",
     "DM_VK_BIGIMG_MB",

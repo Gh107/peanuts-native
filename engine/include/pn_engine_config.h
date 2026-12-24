@@ -1075,6 +1075,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(int32_t) push_delta;
     /**
+     * `DM_VK_RGBA8UI_PLAIN`: `R8G8B8A8_UINT` images without UBWC, `-1` = auto (Turnip on an Adreno 735 or 750), `0` = compressed, `1` = on any GPU.
+     */
+    PN_ATOMIC(int32_t) rgba8ui_plain;
+    /**
      * `DM_VK_MESH_PREPASS_SKIP`: `-1` = auto (`!memu && Qcom`), `0` = off, `1` = on.
      */
     PN_ATOMIC(int32_t) mesh_prepass_skip;

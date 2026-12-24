@@ -430,6 +430,12 @@ pub fn plan(
     })
 }
 
+/// Whether an image is an `R8G8B8A8_UINT` one to make without lossless compression. `set`: `DM_VK_RGBA8UI_PLAIN`, negative
+/// while it is unset; then `driver` decides (`PnBackendDefaults::rgba8ui_uncompressed`: that driver reads wrong blocks).
+pub fn rgba8ui_no_compression(set: i32, driver: bool, vk_format: i32) -> bool {
+    vk_format == vk::R8G8B8A8_UINT && if set < 0 { driver } else { set != 0 }
+}
+
 /// Whether lossless image compression (UBWC / AFBC) should be disabled on an image
 /// to avoid corrupted metadata or texel bits when `R32_UINT` storage views alias
 /// `VK_FORMAT_E5B9G9R9_UFLOAT_PACK32` (shared-exponent RGB9E5).

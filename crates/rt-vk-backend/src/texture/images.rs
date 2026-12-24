@@ -21,6 +21,7 @@ use rt_texture::astc_state::{
 use rt_texture::format::{
     FEAT_STORAGE_IMAGE, PnBcnAstcReason, PnFormatPlan, bcn_astc_skip_hist_summary,
     counted_bcn_astc_reason, d16_array_no_compression, needs_no_compression, raw_unorm_twin,
+    rgba8ui_no_compression,
 };
 use rt_texture::image::{PN_TEX_LISTED, PnTexImg, PnTexMemory, vks_img};
 use rt_texture::layout::{flag, target, tiled_levels};
@@ -617,7 +618,26 @@ impl Tex {
             let drawable = !is_compressed(&f) && !is_bcn(im.d.format);
             usage(self.image_features(f.vk), drawable, written)
         };
-        let listed = astc || self.live_bool(|l| &l.ubwc, true);
+        // R8G8B8A8_UINT without compression: by the extension, which keeps the list, else without a list as DM_VK_UBWC=0
+        let set = self.live().map_or(-1, |l| l.rgba8ui_plain.load(Relaxed));
+        let uints = rgba8ui_no_compression(set, self.dev.plain_rgba8ui, f.vk);
+        if uints {
+            static SAID: AtomicU32 = AtomicU32::new(0);
+            if let Some(n) = nth(&SAID) {
+                self.log(format!(
+                    "RGBA8UI_PLAIN: a {}x{} R8G8B8A8_UINT image made without UBWC ({}); {n} so far",
+                    im.w,
+                    im.h,
+                    if self.dev.compression_control {
+                        "compression control"
+                    } else {
+                        "no format list"
+                    }
+                ));
+            }
+        }
+        let listed =
+            astc || self.live_bool(|l| &l.ubwc, true) && (!uints || self.dev.compression_control);
         let views = if astc {
             Views::astc(self.dev.astc_image)
         } else {
@@ -691,7 +711,7 @@ impl Tex {
                 IMAGE_2D
             },
             views,
-            plain: (raw || mixed || shadows) && self.dev.compression_control,
+            plain: (raw || mixed || shadows || uints) && self.dev.compression_control,
         }
     }
 
