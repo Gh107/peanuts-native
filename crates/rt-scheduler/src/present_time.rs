@@ -74,7 +74,8 @@ pub struct PnPresentTime {
 /// generated ones are handed over back to back, and with a hold under 1.5 refreshes (4x at 25 fps:
 /// 10 ms) they went out untimed, two landed in one refresh and the compositor dropped one (on the
 /// Portal about 48 of 105 a second). On that chain a late pair starts at `now`: the generated image
-/// is due before the first refresh the compositor can reach, and the game frame replaces it.
+/// is due before the first refresh the compositor can reach, and the game frame replaces it. While frame
+/// generation is on and makes nothing (warm-up, no steady rate yet, capped) the frame limit counts here, too.
 pub fn present_time(clock: &mut PnPresentClock, image: &PnPresentImage) -> PnPresentTime {
     let PnPresentImage { now, refresh, .. } = *image;
     let mut at = PnPresentTime {
@@ -82,15 +83,22 @@ pub fn present_time(clock: &mut PnPresentClock, image: &PnPresentImage) -> PnPre
         lead: image.deadline,
         ..PnPresentTime::default()
     };
+    let limit = match image.limit {
+        fps @ 1.. => S / u64::from(fps.unsigned_abs()),
+        _ => 0,
+    };
     if image.framegen {
         at.period = at.period.max(refresh);
+        if image.game && !image.generated {
+            at.period = at.period.max(limit);
+        }
     }
     let r = clock.panel.period;
     let meter = image.framegen && image.fg_grid_on;
     if (meter || (!image.framegen && image.game)) && r != 0 && image.grid_on {
         let mut hold = at.period;
-        if !(meter && image.generated) && image.limit > 0 {
-            hold = hold.max(S / u64::from(image.limit.unsigned_abs()));
+        if !(meter && image.generated) {
+            hold = hold.max(limit);
         }
         let (anchor, mut late) = (clock.panel.last, 0);
         // SAFETY: every pointer is to a field or local of ours, alive through the call.

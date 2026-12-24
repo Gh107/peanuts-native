@@ -107,6 +107,7 @@ fn frame_generation_on_the_grid_and_off_it() {
     for (period, step) in [(2 * R120, 2 * R120), (R120 / 2, R120)] {
         let mut c = clock(R120);
         let image = |now| PnPresentImage {
+            generated: true,
             fg_grid_on: false,
             period,
             ..frame(now)
@@ -150,4 +151,28 @@ fn a_time_without_a_grid_and_none_at_all() {
     let first = present_time(&mut c, &ask(ANCHOR + MS));
     let next = present_time(&mut c, &ask(ANCHOR + 34 * MS));
     assert_eq!(next.grid, first.grid + 4 * R120);
+}
+
+#[test]
+fn the_frame_limit_counts_while_frame_generation_makes_nothing() {
+    let shown = |generated, game, limit| {
+        let image = PnPresentImage {
+            framegen: true,
+            generated,
+            game,
+            limit,
+            fg_grid_on: false,
+            ..game_frame(R120, 8_333_333, 5 * S)
+        };
+        let mut c = clock(R120);
+        present_time(&mut c, &image);
+        let next = present_time(&mut c, &image);
+        next.want - (image.now - R120 / 2)
+    };
+    // the game declares the 120 Hz tick and is held to 60 fps
+    assert_eq!(shown(false, true, 60), S / 60);
+    assert_eq!(shown(false, true, 0), R120);
+    assert_eq!(shown(false, true, 240), R120, "never under a refresh");
+    assert_eq!(shown(true, true, 60), R120, "the pair's own hold");
+    assert_eq!(shown(true, false, 60), R120);
 }
