@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	efd_ready			moved	crates/rt-horizon/src/eventfd.rs::pn_hz_efd_events	crates/rt-horizon/src/eventfd.rs::poll_answers_for_eventfds_only	
+function	efd_slot			moved	crates/rt-horizon/src/eventfd.rs::pn_hz_efd_is	crates/rt-horizon/src/eventfd.rs::a_descriptor_is_open_until_closed	
+branch	if (want[k][fd >> 6] >> (fd & 63) & 1 && np < (EFD_MAX + DM_COOP_FD_MAX) * 3)	dm_sk_select		moved	crates/rt-horizon/src/eventfd.rs::pn_hz_select_polls	crates/rt-horizon/src/eventfd.rs::select_keeps_what_is_ready	

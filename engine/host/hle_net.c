@@ -2,6 +2,7 @@
 // Cuts: nifm reports no network; socket only hooks up Initialize (returns success, creates no session), the rest of socket/ssl/friends are hooked up as failures when they come into use.
 #include "hle.h"
 #include "hle_coop.h"
+#include "../include/pn_horizon.h"   // the eventfd table (crates/rt-horizon/src/eventfd.rs)
 #include <stdatomic.h>
 #include <errno.h>
 #include <pthread.h>
@@ -94,13 +95,10 @@ static int sk_idle(int64_t ms) { sk_sleep_ns((ms < 0 ? 100 : ms) * 1000000); ret
 // gRPC aborted (main+0x21f0c7c). Descriptors 512..575: below select's 1024, and the host makes no other descriptor. Flags as Horizon numbers them (gRPC passes 6:
 // nonblocking + close-on-exec); fcntl's O_NONBLOCK, F_GETFL and F_SETFL are FreeBSD's. A failed read or write also sets the C library's errno, which gRPC reads
 // (Linux numbers: EAGAIN 11, EINTR 4), beside the socket error code
-enum { EFD_BASE = 512, EFD_MAX = 64, EFD_SEMAPHORE = 1, EFD_NONBLOCK = 4, SK_O_NONBLOCK = 4, SK_F_GETFD = 1, SK_F_SETFD = 2, SK_F_GETFL = 3, SK_F_SETFL = 4 };
 enum { SK_EBADF = 9, SK_EAGAIN = 11, SK_EINVAL = 22, LIBC_EBADF = 9, LIBC_EAGAIN = 11, LIBC_EINVAL = 22 };   // SK_EAGAIN Linux's (SK_ENETDOWN)
-enum { SK_POLLIN = 1, SK_POLLOUT = 4, SK_POLLNVAL = 0x20, SK_POLLRDNORM = 0x40, SK_POLLWRNORM = 4 };
-static struct { int used, nonblock, sem; uint64_t count; } g_efd[EFD_MAX];
+static PnEventFds g_efd;   // under g_efd_mu
 static pthread_mutex_t g_efd_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_efd_cv = PTHREAD_COND_INITIALIZER;   // broadcast on every change of a counter
-static int efd_slot(int fd) { int i = fd - EFD_BASE; return i >= 0 && i < EFD_MAX && g_efd[i].used ? i : -1; }   // caller holds g_efd_mu
 static int efd_err(int sk, int libc) {   // -1 with the socket error code and the guest's errno
     static int *(*loc)(void); t_skerr = sk;
     if (!loc) loc = guest_sym("__errno_location");
@@ -122,57 +120,64 @@ static int efd_wait(int64_t ms) {   // waits for a change of any counter, at mos
     return r != ETIMEDOUT;
 }
 static int efd_close(int fd) {   // 1 when fd was an eventfd (now closed)
-    pthread_mutex_lock(&g_efd_mu); int i = efd_slot(fd); if (i >= 0) g_efd[i].used = 0; pthread_mutex_unlock(&g_efd_mu);
-    return i >= 0;
+    pthread_mutex_lock(&g_efd_mu);
+    int was = pn_hz_efd_close(&g_efd, fd);
+    pthread_mutex_unlock(&g_efd_mu);
+    return was;
 }
 static int efd_fcntl(int fd, int cmd, long arg, int *out) {   // 1 when fd was an eventfd (*out: the result)
-    pthread_mutex_lock(&g_efd_mu); int i = efd_slot(fd);
-    if (i >= 0) {
-        if (cmd == SK_F_GETFL) *out = g_efd[i].nonblock ? SK_O_NONBLOCK : 0;
-        else if (cmd == SK_F_SETFL) { g_efd[i].nonblock = (arg & SK_O_NONBLOCK) != 0; *out = 0; }
-        else if (cmd == SK_F_GETFD || cmd == SK_F_SETFD) *out = 0;   // close-on-exec: no exec here
-        else *out = efd_err(SK_EINVAL, LIBC_EINVAL);
+    pthread_mutex_lock(&g_efd_mu);
+    int is = pn_hz_efd_is(&g_efd, fd);
+    if (is) *out = pn_hz_efd_fcntl(&g_efd, fd, cmd, arg);
+    pthread_mutex_unlock(&g_efd_mu);
+    if (is && *out < 0) efd_err(SK_EINVAL, LIBC_EINVAL);
+    return is;
+}
+static int efd_done(PnEfd r) {   // a read's or a write's answer to the game
+    switch (r) {
+        case PnEfd_Done: return 0;
+        case PnEfd_BadFd: return efd_err(SK_EBADF, LIBC_EBADF);
+        case PnEfd_Invalid: return efd_err(SK_EINVAL, LIBC_EINVAL);
+        default: return efd_err(dm_coop_node_made() ? SK_EAGAIN : SK_EAGAIN_OFF, LIBC_EAGAIN);   // 35 without a co-op node, the C errno 11 either way
     }
-    pthread_mutex_unlock(&g_efd_mu); return i >= 0;
 }
 HLE_FORCE("_ZN2nn6socket7EventFdEmNS0_12EventFdFlagsE", "eventfd: a local counter (no network needed)", int, h_sk_EventFd, uint64_t v, int f) {
-    pthread_mutex_lock(&g_efd_mu); int i = 0;
-    while (i < EFD_MAX && g_efd[i].used) i++;
-    if (i < EFD_MAX) { g_efd[i].used = 1; g_efd[i].count = v; g_efd[i].nonblock = (f & EFD_NONBLOCK) != 0; g_efd[i].sem = (f & EFD_SEMAPHORE) != 0; }
+    pthread_mutex_lock(&g_efd_mu);
+    int fd = pn_hz_efd_open(&g_efd, v, f);
     pthread_mutex_unlock(&g_efd_mu);
-    if (i == EFD_MAX) { LOG("[RED] eventfd: more than %d open", EFD_MAX); return efd_err(24, 24); }   // EMFILE
-    { static _Atomic int once; if (!atomic_exchange(&once, 1)) LOG("eventfd: served by the host (first: descriptor %d, flags %#x)", EFD_BASE + i, f); }
-    return EFD_BASE + i;
+    if (fd < 0) {
+        LOG("[RED] eventfd: more than %d open", PN_EFD_MAX);
+        return efd_err(24, 24);   // EMFILE
+    }
+    { static _Atomic int once; if (!atomic_exchange(&once, 1)) LOG("eventfd: served by the host (first: descriptor %d, flags %#x)", fd, f); }
+    return fd;
 }
 HLE_FORCE("_ZN2nn6socket11EventFdReadEiPm", "eventfd: takes the counter (or 1 with the semaphore flag)", int, h_sk_EventFdRead, int fd, uint64_t *v) {
-    pthread_mutex_lock(&g_efd_mu); int i;
-    while ((i = efd_slot(fd)) >= 0 && !g_efd[i].count && !g_efd[i].nonblock) efd_wait(-1);
-    int r = i < 0 ? -2 : !g_efd[i].count ? -1 : 0;
-    if (!r) { uint64_t take = g_efd[i].sem ? 1 : g_efd[i].count; g_efd[i].count -= take; if (v) *v = take; pthread_cond_broadcast(&g_efd_cv); }
+    uint64_t took;
+    PnEfd r;
+    pthread_mutex_lock(&g_efd_mu);
+    while ((r = pn_hz_efd_read(&g_efd, fd, &took)) == PnEfd_Wait) efd_wait(-1);
+    if (r == PnEfd_Done) pthread_cond_broadcast(&g_efd_cv);
     pthread_mutex_unlock(&g_efd_mu);
-    return r == -2 ? efd_err(SK_EBADF, LIBC_EBADF) : r ? efd_err(dm_coop_node_made() ? SK_EAGAIN : SK_EAGAIN_OFF, LIBC_EAGAIN) : 0;   // 35 without a co-op node, the C errno 11 either way
+    if (r == PnEfd_Done && v) *v = took;
+    return efd_done(r);
 }
 HLE_FORCE("_ZN2nn6socket12EventFdWriteEim", "eventfd: adds to the counter", int, h_sk_EventFdWrite, int fd, uint64_t v) {
-    pthread_mutex_lock(&g_efd_mu); int i;
-    if (v == UINT64_MAX) { pthread_mutex_unlock(&g_efd_mu); return efd_err(SK_EINVAL, LIBC_EINVAL); }
-    while ((i = efd_slot(fd)) >= 0 && g_efd[i].count > UINT64_MAX - 1 - v && !g_efd[i].nonblock) efd_wait(-1);
-    int r = i < 0 ? -2 : g_efd[i].count > UINT64_MAX - 1 - v ? -1 : 0;
-    if (!r) { g_efd[i].count += v; pthread_cond_broadcast(&g_efd_cv); }
+    PnEfd r;
+    pthread_mutex_lock(&g_efd_mu);
+    while ((r = pn_hz_efd_write(&g_efd, fd, v)) == PnEfd_Wait) efd_wait(-1);
+    if (r == PnEfd_Done) pthread_cond_broadcast(&g_efd_cv);
     pthread_mutex_unlock(&g_efd_mu);
-    return r == -2 ? efd_err(SK_EBADF, LIBC_EBADF) : r ? efd_err(dm_coop_node_made() ? SK_EAGAIN : SK_EAGAIN_OFF, LIBC_EAGAIN) : 0;   // 35 without a co-op node, the C errno 11 either way
+    return efd_done(r);
 }
 
-typedef struct { int32_t fd; int16_t events, revents; } sk_pollfd;
-static int efd_ready(int i, int ev) {   // the poll events an eventfd has now. Caller holds g_efd_mu
-    return (ev & (SK_POLLIN | SK_POLLRDNORM) & (g_efd[i].count ? ~0 : 0)) | (ev & (SK_POLLOUT | SK_POLLWRNORM) & (g_efd[i].count < UINT64_MAX - 1 ? ~0 : 0));
-}
 // Poll: eventfds are waited on (in slices of at most 100 ms, as an endless wait, sk_idle). A descriptor the host never made (it creates no socket) reports no event: Star Fox's HTTP
 // thread polls two with a zero timeout, its wake-up eventfd that failed (-1) and a garbage one, and takes any failure but EINTR as fatal (main+0xbe2efc4). On a console a socket with
 // nothing to say reports no event at the timeout, so that is the answer for every such descriptor: nothing ready, the timeout waited out, 0. Failing with ENETDOWN here made the loop abort
 // DM_COOP: a poll that has one of the co-op module's virtual sockets in it (descriptors COOP_FD_BASE.. made by coop_vnet_socket) waits in short slices over both kinds: the module's queues for
 // the virtual ones (coop_vnet_poll with no wait), the eventfd table for the others. A wait of -1 is the usual 100 ms idle, as sk_idle. The list is passed to the module 64 descriptors at
 // a time, so one of any length gets every revents written
-static int coop_mixed_poll(coop_node *cn, sk_pollfd *p, uint64_t n, int ms) {
+static int coop_mixed_poll(coop_node *cn, PnPollFd *p, uint64_t n, int ms) {
     int64_t left = ms < 0 ? 100 : ms;
     for (;;) {
         int ready = 0;
@@ -191,11 +196,10 @@ static int coop_mixed_poll(coop_node *cn, sk_pollfd *p, uint64_t n, int ms) {
             pthread_mutex_lock(&g_efd_mu);
             for (uint64_t i = 0; i < count; i++) {
                 uint64_t at = base + i;
-                if (v[i].fd >= 0) p[at].revents = v[i].revents;
-                else {
-                    int k = p[at].fd >= 0 ? efd_slot(p[at].fd) : -1;
-                    p[at].revents = (int16_t)(k >= 0 ? efd_ready(k, p[at].events) : 0);
-                }
+                if (v[i].fd >= 0)
+                    p[at].revents = v[i].revents;
+                else
+                    p[at].revents = pn_hz_efd_events(&g_efd, p[at].fd, p[at].events);
                 ready += p[at].revents != 0;
             }
             pthread_mutex_unlock(&g_efd_mu);
@@ -207,48 +211,39 @@ static int coop_mixed_poll(coop_node *cn, sk_pollfd *p, uint64_t n, int ms) {
     }
 }
 int dm_sk_poll(void *fds, uint64_t n, int ms) {   // also hle_offline.c's plain pollfd form
-    { coop_node *cn = dm_coop_node(); if (cn) { sk_pollfd *q = fds; for (uint64_t i = 0; i < n; i++) if (q[i].fd >= COOP_FD_BASE && coop_vnet_is(cn, q[i].fd)) return coop_mixed_poll(cn, q, n, ms); } }
-    sk_pollfd *p = fds; int any = 0;
+    { coop_node *cn = dm_coop_node(); if (cn) { PnPollFd *q = fds; for (uint64_t i = 0; i < n; i++) if (q[i].fd >= COOP_FD_BASE && coop_vnet_is(cn, q[i].fd)) return coop_mixed_poll(cn, q, n, ms); } }
+    PnPollFd *p = fds; int any = 0;
     pthread_mutex_lock(&g_efd_mu);
     for (uint64_t i = 0; i < n; i++) if (p[i].fd >= 0) {
-        if (efd_slot(p[i].fd) >= 0) { any = 1; continue; }
+        if (pn_hz_efd_is(&g_efd, p[i].fd)) { any = 1; continue; }
         static int once; if (!once++) LOG("socket: Poll of %llu descriptors with one the host never made (fd %d, events %#x; %d ms): nothing ready at the timeout", (unsigned long long)n, p[i].fd, p[i].events, ms);
     }
     if (!any) { pthread_mutex_unlock(&g_efd_mu); for (uint64_t i = 0; i < n; i++) p[i].revents = 0; return sk_idle(ms); }
     int ready;
     for (int64_t left = ms;;) {
-        ready = 0;
-        for (uint64_t i = 0; i < n; i++) { int k = p[i].fd >= 0 ? efd_slot(p[i].fd) : -1; p[i].revents = (int16_t)(k >= 0 ? efd_ready(k, p[i].events) : 0); ready += p[i].revents != 0; }
+        ready = pn_hz_efd_poll(&g_efd, p, n);
         if (ready || !left || !efd_wait(left)) break;   // ready, a zero timeout, or a slice passed with no change
         if (left > 0) left = left > 100 ? left - 100 : 0;
     }
     pthread_mutex_unlock(&g_efd_mu);
     return ready;
 }
+static bool sk_virtual(void *cn, int fd) { return cn && fd >= COOP_FD_BASE && coop_vnet_is((coop_node *)cn, fd); }   // a co-op module's socket
 int dm_sk_select(int nfds, const uint64_t *r, const uint64_t *w, const uint64_t *e, const int64_t *tv) {   // fd_set: 1024 bits; timeval: {i64 seconds, i64 microseconds}
-    uint64_t *sets[3] = {(uint64_t *)r, (uint64_t *)w, (uint64_t *)e}, want[3][16] = {{0}}; int any = 0;
-    if (nfds > 1024) nfds = 1024;
+    PnFdSets sets = {(uint64_t *)r, (uint64_t *)w, (uint64_t *)e};
+    PnPollFd p[(PN_EFD_MAX + DM_COOP_FD_MAX) * 3];
     coop_node *cn = dm_coop_node();   // made (once) before the eventfd lock is taken
     pthread_mutex_lock(&g_efd_mu);
-    for (int k = 0; k < 3; k++) for (int fd = 0; sets[k] && fd < nfds; fd++) if (sets[k][fd >> 6] >> (fd & 63) & 1) {
-        if (efd_slot(fd) < 0 && !(cn && fd >= COOP_FD_BASE && coop_vnet_is(cn, fd))) { pthread_mutex_unlock(&g_efd_mu); return sk_fail(); }
-        want[k][fd >> 6] |= 1ull << (fd & 63); any = 1;
-    }
+    int np = pn_hz_select_polls(&g_efd, nfds, sets, sk_virtual, cn, p, sizeof p / sizeof *p);
     pthread_mutex_unlock(&g_efd_mu);
+    if (np < 0) return sk_fail();
     int64_t ms = tv ? tv[0] * 1000 + tv[1] / 1000 : -1;
-    if (!any) return sk_idle(ms);
-    sk_pollfd p[(EFD_MAX + DM_COOP_FD_MAX) * 3]; unsigned char from[sizeof p / sizeof *p];
-    int np = 0, ev[3] = {SK_POLLIN, SK_POLLOUT, 0};
-    for (int k = 0; k < 3; k++) for (int fd = 0; fd < nfds; fd++) if (want[k][fd >> 6] >> (fd & 63) & 1 && np < (EFD_MAX + DM_COOP_FD_MAX) * 3) {
-        from[np] = (unsigned char)k; p[np++] = (sk_pollfd){fd, (int16_t)ev[k], 0};
-    }
+    if (!np) return sk_idle(ms);
     int got = dm_sk_poll(p, (uint64_t)np, (int)ms);
     if (got < 0) return got;
     // A virtual socket can close after validation. Select reports EBADF, not
     // Poll's POLLNVAL; leave all caller sets untouched on this error.
-    for (int i = 0; i < np; i++) if (p[i].revents & SK_POLLNVAL) return efd_err(SK_EBADF, LIBC_EBADF);
-    for (int k = 0; k < 3; k++) if (sets[k]) for (int fd = 0; fd < nfds; fd++) if (want[k][fd >> 6] >> (fd & 63) & 1) sets[k][fd >> 6] &= ~(1ull << (fd & 63));
-    for (int i = 0; i < np; i++) if (p[i].revents) { int k = from[i]; sets[k][p[i].fd >> 6] |= 1ull << (p[i].fd & 63); }
+    if (!pn_hz_select_answer(sets, p, (size_t)np)) return efd_err(SK_EBADF, LIBC_EBADF);
     return got;
 }
 SKF("_ZN2nn6socket6SocketENS0_6FamilyENS0_4TypeENS0_8ProtocolE", h_sk_Socket, int a, int b, int c) { coop_node *cn = dm_coop_node(); if (cn) return dm_coop_ret(coop_vnet_socket(cn, a, b, c)); return sk_fail(); }

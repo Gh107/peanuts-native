@@ -81,6 +81,33 @@
 #define PN_AUDREN_SVC_FRAME 1024
 
 /**
+ * The first descriptor of an eventfd, and how many there are: below Select's 1024, and the host makes no other from here.
+ */
+#define PN_EFD_BASE 512
+
+#define PN_EFD_MAX 64
+
+/**
+ * EventFd's flags as Horizon numbers them.
+ */
+#define PN_EFD_SEMAPHORE 1
+
+#define PN_EFD_NONBLOCK 4
+
+#define PN_SK_F_GETFL 3
+
+#define PN_SK_F_SETFL 4
+
+#define PN_SK_O_NONBLOCK 4
+
+/**
+ * Poll's events. FreeBSD's POLLWRNORM is POLLOUT.
+ */
+#define PN_SK_POLLIN 1
+
+#define PN_SK_POLLOUT 4
+
+/**
  * The most rows one build has.
  */
 #define PN_FPS_ROWS 16
@@ -178,6 +205,29 @@ typedef enum PnAudrenHeader PnAudrenHeader;
 typedef uint8_t PnAudrenHeader;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
+
+/**
+ * What a read or a write came to.
+ */
+typedef enum PnEfd {
+    PnEfd_Done,
+    /**
+     * The descriptor blocks: wait for a change of a counter, then ask again.
+     */
+    PnEfd_Wait,
+    /**
+     * It does not: EAGAIN.
+     */
+    PnEfd_Again,
+    /**
+     * EBADF: no eventfd has this descriptor.
+     */
+    PnEfd_BadFd,
+    /**
+     * EINVAL: no counter can take 2^64 - 1.
+     */
+    PnEfd_Invalid,
+} PnEfd;
 
 /**
  * What an engine limit's field holds, as `hle_fpslock.c` numbers it.
@@ -399,6 +449,39 @@ typedef struct PnAudrenSvc {
     float channel[6][PN_AUDREN_SVC_FRAME];
     struct PnAudrenSvcVoice voice[PN_AUDREN_SVC_VOICES];
 } PnAudrenSvc;
+
+typedef struct PnEventFd {
+    uint64_t count;
+    bool used;
+    bool nonblock;
+    /**
+     * A read takes 1, not all of it.
+     */
+    bool semaphore;
+} PnEventFd;
+
+typedef struct PnEventFds {
+    struct PnEventFd fd[PN_EFD_MAX];
+} PnEventFds;
+
+/**
+ * nn::socket::PollFd, and the plain pollfd.
+ */
+typedef struct PnPollFd {
+    int32_t fd;
+    int16_t events;
+    int16_t revents;
+} PnPollFd;
+
+/**
+ * The three fd_sets of a Select, NULL for one that is not given: 1024 bits, of which only the words that hold descriptors below
+ * Select's count are touched.
+ */
+typedef struct PnFdSets {
+    uint64_t *read;
+    uint64_t *write;
+    uint64_t *except;
+} PnFdSets;
 
 /**
  * A memory row.
@@ -705,6 +788,77 @@ struct PnAudrenSvcUpdate pn_hz_audren_svc_update(struct PnAudrenSvc *mixer,
  */
 int32_t pn_hz_audren_svc_render(struct PnAudrenSvc *mixer,
                                 int16_t *out);
+
+/**
+ * Makes an eventfd: its descriptor, or -1 when all are open.
+ */
+int32_t pn_hz_efd_open(struct PnEventFds *table, uint64_t count, int32_t flags);
+
+/**
+ * Whether `fd` is an eventfd.
+ */
+bool pn_hz_efd_is(const struct PnEventFds *table, int32_t fd);
+
+/**
+ * Closes `fd`; false when it was no eventfd.
+ */
+bool pn_hz_efd_close(struct PnEventFds *table, int32_t fd);
+
+/**
+ * Takes the counter of `fd`, or 1 of it with the semaphore flag, into `value`, which is written only with `PnEfd::Done`.
+ */
+enum PnEfd pn_hz_efd_read(struct PnEventFds *table,
+                          int32_t fd,
+                          uint64_t *value);
+
+/**
+ * Adds `value` to the counter of `fd`.
+ */
+enum PnEfd pn_hz_efd_write(struct PnEventFds *table, int32_t fd, uint64_t value);
+
+/**
+ * Fcntl on an eventfd: its answer, or -1 for a command it does not know.
+ */
+int32_t pn_hz_efd_fcntl(struct PnEventFds *table, int32_t fd, int32_t command, int64_t arg);
+
+/**
+ * The events of `events` that `fd` has now, 0 for a descriptor that is no eventfd.
+ */
+int16_t pn_hz_efd_events(const struct PnEventFds *table, int32_t fd, int16_t events);
+
+/**
+ * One look of Poll: writes every revents, and says how many descriptors have one.
+ *
+ * # Safety
+ * `polls` has `n` elements.
+ */
+int pn_hz_efd_poll(const struct PnEventFds *table, struct PnPollFd *polls, uint64_t n);
+
+/**
+ * What Select waits for, as a list for Poll: how many, 0 when no descriptor is in any set, -1 when one is neither an eventfd nor
+ * `known`, or `room` is too small.
+ *
+ * # Safety
+ * The sets have the words that hold `count` descriptors, `polls` has room for `room`, and `known` may be called with `context`.
+ */
+int pn_hz_select_polls(const struct PnEventFds *table,
+                       int32_t count,
+                       struct PnFdSets sets,
+                       bool (*known)(void*, int32_t),
+                       void *context,
+                       struct PnPollFd *polls,
+                       size_t room);
+
+/**
+ * Leaves in the sets what Poll found ready of the list from [`pn_hz_select_polls`]. False, with the sets as they were, when a
+ * descriptor was closed since.
+ *
+ * # Safety
+ * `polls` has `n` elements, made from these sets.
+ */
+bool pn_hz_select_answer(struct PnFdSets sets,
+                         const struct PnPollFd *polls,
+                         size_t n);
 
 /**
  * The memory rows of main build `build` in `out`: how many, or -1 for a malformed spec, which leaves `out` as it was. A NULL

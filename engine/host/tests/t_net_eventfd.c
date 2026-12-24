@@ -13,8 +13,7 @@ void *guest_sym(const char *name) { return !strcmp(name, "__errno_location") ? (
 static int checks, fails;
 #define CHECK(c, s) do { checks++; int ok_ = !!(c); fails += !ok_; printf("%s %s\n", ok_ ? "✓" : "✗", s); } while (0)
 static uint64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000; }
-static int g_wfd;
-static void *late_write(void *p) { (void)p; dm_guest_sleep_ns(50000000); h_sk_EventFdWrite(g_wfd, 3); return NULL; }
+static void *late_write(void *fd) { dm_guest_sleep_ns(50000000); h_sk_EventFdWrite(*(int *)fd, 3); return NULL; }
 
 int main(void) {
     CHECK(h_ssl_FinCpp() == 0xca7b, "SSL cleanup before initialization reports not initialized");
@@ -39,21 +38,20 @@ int main(void) {
     CHECK(h_sk_EventFdWrite(fd, UINT64_MAX) == -1 && g_errno == LIBC_EINVAL, "writing 2^64-1: EINVAL");
 
     // semaphore flag: one at a time
-    int sem = h_sk_EventFd(2, EFD_SEMAPHORE | EFD_NONBLOCK);
+    int sem = h_sk_EventFd(2, PN_EFD_SEMAPHORE | PN_EFD_NONBLOCK);
     CHECK(h_sk_EventFdRead(sem, &v) == 0 && v == 1 && h_sk_EventFdRead(sem, &v) == 0 && v == 1 && h_sk_EventFdRead(sem, &v) == -1, "semaphore: 1 per read, then EAGAIN");
 
     // poll: readable only while the counter is not zero; writable always
-    sk_pollfd p[2] = {{fd, SK_POLLIN, 0}, {sem, SK_POLLIN | SK_POLLOUT, 0}};
+    PnPollFd p[2] = {{fd, PN_SK_POLLIN, 0}, {sem, PN_SK_POLLIN | PN_SK_POLLOUT, 0}};
     uint64_t t0 = now_ms();
-    CHECK(dm_sk_poll(p, 2, 0) == 1 && p[0].revents == 0 && p[1].revents == SK_POLLOUT, "poll with timeout 0: nothing readable, one writable");
+    CHECK(dm_sk_poll(p, 2, 0) == 1 && p[0].revents == 0 && p[1].revents == PN_SK_POLLOUT, "poll with timeout 0: nothing readable, one writable");
     CHECK(now_ms() - t0 < 50, "a zero timeout does not wait");
-    p[1].events = SK_POLLIN;
+    p[1].events = PN_SK_POLLIN;
     t0 = now_ms();
     CHECK(dm_sk_poll(p, 2, 30) == 0 && now_ms() - t0 >= 25, "nothing ready: the timeout passes, 0");
-    g_wfd = fd; pthread_t th; pthread_create(&th, NULL, late_write, NULL);
+    pthread_t th; pthread_create(&th, NULL, late_write, &fd);
     t0 = now_ms();
-    int got = dm_sk_poll(p, 2, 2000);
-    CHECK(got == 1 && p[0].revents == SK_POLLIN && now_ms() - t0 < 1000, "a write from another thread wakes the poll");
+    CHECK(dm_sk_poll(p, 2, 2000) == 1 && p[0].revents == PN_SK_POLLIN && now_ms() - t0 < 1000, "a write from another thread wakes the poll");
     pthread_join(th, NULL);
     CHECK(h_sk_EventFdRead(fd, &v) == 0 && v == 3, "and its value is read");
     // a Poll's waits are native waits, so a stop of all threads need not catch the poller in game code (FINAL FANTASY RESONANCE's
@@ -61,10 +59,9 @@ int main(void) {
     int in0 = g_native_in;
     CHECK(dm_sk_poll(p, 2, 30) == 0 && g_native_in > in0 && t_native == 0, "an eventfd poll that waits: inside a native wait, and out of it again");
     in0 = g_native_in; int slept0 = g_slept_in, out0 = g_slept_out;
-    sk_pollfd none = {-1, SK_POLLIN, 0};
+    PnPollFd none = {-1, PN_SK_POLLIN, 0};
     CHECK(dm_sk_poll(&none, 1, 20) == 0 && g_native_in > in0 && g_slept_in > slept0 && g_slept_out == out0 && t_native == 0,
           "a poll with nothing to wait on: its sleep is a native wait too");
-
 
     // select on the same descriptors
     uint64_t rset[16] = {0}, wset[16] = {0}; int64_t tv[2] = {0, 0};
@@ -77,18 +74,21 @@ int main(void) {
 
     // fcntl: O_NONBLOCK on a blocking eventfd
     int b = h_sk_EventFd(0, 0);
-    CHECK(h_nsk_Fcntl(b, SK_F_GETFL, 0) == 0, "F_GETFL of a blocking eventfd: 0");
-    CHECK(h_nsk_Fcntl(b, SK_F_SETFL, SK_O_NONBLOCK) == 0 && h_nsk_Fcntl(b, SK_F_GETFL, 0) == SK_O_NONBLOCK, "F_SETFL O_NONBLOCK sticks");
+    pthread_create(&th, NULL, late_write, &b);
+    CHECK(h_sk_EventFdRead(b, &v) == 0 && v == 3, "a blocking read waits for a write from another thread");
+    pthread_join(th, NULL);
+    CHECK(h_nsk_Fcntl(b, PN_SK_F_GETFL, 0) == 0, "F_GETFL of a blocking eventfd: 0");
+    CHECK(h_nsk_Fcntl(b, PN_SK_F_SETFL, PN_SK_O_NONBLOCK) == 0 && h_nsk_Fcntl(b, PN_SK_F_GETFL, 0) == PN_SK_O_NONBLOCK, "F_SETFL O_NONBLOCK sticks");
     CHECK(h_sk_EventFdRead(b, &v) == -1 && g_errno == LIBC_EAGAIN, "and its empty read no longer blocks");
 
     // everything else stays offline
     CHECK(h_nsk_Socket(2, 1, 0) == -1 && t_skerr == SK_ENETDOWN_OFF, "socket(): still ENETDOWN (50, no co-op node)");   // SK_ENETDOWN_OFF
-    sk_pollfd other = {7, SK_POLLIN, 0};
+    PnPollFd other = {7, PN_SK_POLLIN, 0};
     other.revents = -1;
     CHECK(dm_sk_poll(&other, 1, 0) == 0 && other.revents == 0, "poll on a descriptor the host never made: nothing ready at the timeout (Star Fox)");
     h_sk_EventFdWrite(fd, 1);
-    sk_pollfd mixed[2] = {{7, SK_POLLIN, -1}, {fd, SK_POLLIN, 0}};
-    CHECK(dm_sk_poll(mixed, 2, 0) == 1 && mixed[0].revents == 0 && mixed[1].revents == SK_POLLIN, "with an eventfd beside it: only the eventfd is ready");
+    PnPollFd mixed[2] = {{7, PN_SK_POLLIN, -1}, {fd, PN_SK_POLLIN, 0}};
+    CHECK(dm_sk_poll(mixed, 2, 0) == 1 && mixed[0].revents == 0 && mixed[1].revents == PN_SK_POLLIN, "with an eventfd beside it: only the eventfd is ready");
     h_sk_EventFdRead(fd, &v);
     CHECK(h_sk_Close(7) == -1, "close of one: fails");
     h_sk_Close(fd); h_sk_Close(sem); h_sk_Close(b);

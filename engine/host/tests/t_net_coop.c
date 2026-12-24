@@ -60,8 +60,8 @@ int main(int argc, char **argv) {
         CHECK(h_nsk_Socket(2, 2, 17) == -1 && t_skerr == SK_ENETDOWN_OFF, "C socket stays offline (ENETDOWN 50, as before)");   // SK_ENETDOWN_OFF without a node
         CHECK(plain_h_ldn_WlCtl(0) == RES_FAIL, "no node: SetWirelessControllerRestriction fails, as the other nn::ldn calls");
         CHECK(plain_h_sk_Errno() == 50, "GetLastErrno without a node: 50, as before");   // hle_offline.c SK_ENETDOWN_OFF
-        int fd = h_sk_EventFd(1, 4); sk_pollfd p = {fd, SK_POLLIN, 0};
-        CHECK(fd >= EFD_BASE && dm_sk_poll(&p, 1, 0) == 1 && p.revents == SK_POLLIN, "eventfd still works offline");
+        int fd = h_sk_EventFd(1, 4); PnPollFd p = {fd, PN_SK_POLLIN, 0};
+        CHECK(fd >= PN_EFD_BASE && dm_sk_poll(&p, 1, 0) == 1 && p.revents == PN_SK_POLLIN, "eventfd still works offline");
         h_sk_Close(fd);
         plain_h_nifm_LocalMode(1); CHECK(h_nifm_Available() == 0, "no node: no network, local network mode or not");
         uint8_t key[0x40] = {0}, uid[16] = {1};   // no node, no play history
@@ -88,8 +88,8 @@ int main(int argc, char **argv) {
             return failures != 0;
         }
         int v = h_sk_Socket(2, 2, 17), c = h_nsk_Socket(2, 2, 17), e = h_sk_EventFd(1, 4);
-        CHECK(v >= COOP_FD_BASE && c > v && e >= EFD_BASE, "virtual C/C++ sockets and eventfd have separate ranges");
-        CHECK(h_nsk_Fcntl(c, SK_F_SETFL, SK_O_NONBLOCK) == 0 && h_nsk_Fcntl(c, SK_F_GETFL, 0) == (2 | SK_O_NONBLOCK), "C fcntl reaches virtual socket");
+        CHECK(v >= COOP_FD_BASE && c > v && e >= PN_EFD_BASE, "virtual C/C++ sockets and eventfd have separate ranges");
+        CHECK(h_nsk_Fcntl(c, PN_SK_F_SETFL, PN_SK_O_NONBLOCK) == 0 && h_nsk_Fcntl(c, PN_SK_F_GETFL, 0) == (2 | PN_SK_O_NONBLOCK), "C fcntl reaches virtual socket");
         unsigned char sa[16] = {16, 2}; unsigned len = sizeof sa;
         CHECK(h_nsk_Bind(c, sa, sizeof sa) == 0 && h_nsk_GetSockName(c, sa, &len) == 0 && len == 16, "C bind and getsockname reach virtual socket");
         char one;
@@ -104,12 +104,12 @@ int main(int argc, char **argv) {
         CHECK(plain_h_sk_Bind(-1, sa, sizeof sa) == -1 && plain_h_sk_Errno() == SK_ENETDOWN,
               "plain Bind fallback replaces a prior EAGAIN with ENETDOWN");
         CHECK(h_nsk_Socket(2, 1, 0) == -1 && t_skerr == SK_ENETDOWN, "TCP remains unavailable");
-        sk_pollfd p[160];
-        for (int i = 0; i < 160; i++) p[i] = (sk_pollfd){i & 1 ? v : e, i & 1 ? SK_POLLOUT : SK_POLLIN, -1};
+        PnPollFd p[160];
+        for (int i = 0; i < 160; i++) p[i] = (PnPollFd){i & 1 ? v : e, i & 1 ? PN_SK_POLLOUT : PN_SK_POLLIN, -1};
         int got = dm_sk_poll(p, 160, 0), complete = 1;
         for (int i = 0; i < 160; i++) complete &= p[i].revents == p[i].events;
         CHECK(got == 160 && complete, "mixed poll writes all entries beyond its 64-entry batch");
-        sk_pollfd mixed[3] = {{v, SK_POLLOUT, 0}, {e, SK_POLLIN, 0}, {-1, SK_POLLIN, -1}};
+        PnPollFd mixed[3] = {{v, PN_SK_POLLOUT, 0}, {e, PN_SK_POLLIN, 0}, {-1, PN_SK_POLLIN, -1}};
         CHECK(dm_sk_poll(mixed, 3, 0) == 2 && mixed[2].revents == 0, "mixed poll ignores negative descriptors");
         uint64_t rd[16] = {0}, wr[16] = {0}; int64_t tv[2] = {0, 0}; bit(rd, e); bit(wr, v);
         CHECK(dm_sk_select(1024, rd, wr, NULL, tv) == 2 && has(rd, e) && has(wr, v), "mixed select reports both descriptor kinds");
