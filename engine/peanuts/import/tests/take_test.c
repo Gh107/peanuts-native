@@ -87,6 +87,26 @@ int main(void) {
       }
       CHECK(n > 5 && !bad, "%d files of the base read back, %d differ", n, bad); }
 
+    // two versions of one add-on: the newest goes in, whichever file comes first, also inside one file; left out, neither does
+    { FxAddon v0, v1; char pair[500], out[500], path[300]; fx_addon_v(&k, dir, "dlc3-v0", TID, 3, 0, 0, 3, &v0); fx_addon_v(&k, dir, "dlc3-v1", TID, 3, 0x20000, 0, 3, &v1);
+      snprintf(pair, sizeof pair, "%s/pair.nsp", dir); snprintf(out, sizeof out, "%s/y", dir); snprintf(sel, sizeof sel, "update/131072,addon/%016llx", (unsigned long long)(TID + 0x1003));
+      const char *vs[] = { v0.path, v1.path }; stitch(vs, 2, pair);
+      const char *old_first[] = { g.base, g.upd, v0.path, v1.path }, *new_first[] = { g.base, g.upd, v1.path, v0.path }, *merged[] = { g.base, g.upd, pair };
+      struct { const char **in; int n; const char *what; } c[] = { { old_first, 4, "the old one first" }, { new_first, 4, "the new one first" }, { merged, 3, "both in one file" } };
+      for (int w = 0; w < 3; w++) {
+          CHECK(makes(nup, c[w].in, c[w].n, tid, NULL, sel), "two versions of an add-on, %s: one package", c[w].what);
+          int bad = 0, n = 0;
+          for (int i = 0; i < v1.nf; i++) {
+              snprintf(path, sizeof path, "addon/%016llx/romfs/%s", (unsigned long long)(TID + 0x1003), v1.f[i].path);
+              if (nximport_nup_extract(nup, path, out)) continue;   // a compressed one, as above
+              FILE *f = fopen(out, "rb"); uint8_t *p = malloc((size_t)v1.f[i].size + 1); size_t got = f && p ? fread(p, 1, (size_t)v1.f[i].size + 1, f) : 0; if (f) fclose(f);
+              bad += got != v1.f[i].size || memcmp(p, v1.f[i].data, got); n++; free(p);
+          }
+          CHECK(n > 2 && !bad, "two versions of an add-on, %s: the newest's data (%d files read back, %d differ)", c[w].what, n, bad);
+      }
+      const char *w[] = { strstr(sel, "addon/") + 6 }; NxTake t = { -1, w, 1 }; CHECK(makes(nup, old_first, 4, tid, &t, "update/131072"), "left out: neither version");
+      for (int i = 0; i < v0.nf; i++) { free((void *)v0.f[i].data); free((void *)v1.f[i].data); } free(v0.f); free(v1.f); }
+
     // A single merged NSP holding 70 add-ons before the base and update (72 titles, past the old 32/64 probe caps)
     { enum { NA = 70 }; FxAddon many[NA]; const char *parts72[NA + 2]; char tag[24], big[500];
       for (int i = 0; i < NA; i++) { snprintf(tag, sizeof tag, "pdlc-%02d", i + 1); fx_addon(&k, dir, tag, TID, i + 1, 0, 1, &many[i]); parts72[i] = many[i].path; }

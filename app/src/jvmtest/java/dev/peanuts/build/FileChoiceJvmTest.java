@@ -52,6 +52,14 @@ public final class FileChoiceJvmTest {
         check(FileChoice.ALL.holds(game(131072), game(65536)), "only an older update file left: the .nup's newer one stays");
         check(none.holds(game(131072), Collections.<Reimport.Part>emptyList()) && none.holds(Collections.<Reimport.Part>emptyList(), files), "files or a .nup that cannot be read: as it was");
 
+        // two versions of one DLC: the importer takes the newest, so a .nup with the older one is made again; one with the newer stays
+        List<Reimport.Part> old = game(131072, D1), fresh = game(131072), both = game(131072, D1);
+        fresh.add(part(Reimport.DLC, D1, 65536)); both.add(part(Reimport.DLC, D1, 65536));
+        check(!FileChoice.ALL.holds(old, both) && !FileChoice.ALL.holds(old, fresh), "a newer version of a DLC goes in");
+        check(FileChoice.ALL.holds(fresh, both) && FileChoice.ALL.holds(fresh, old), "the .nup has the newest of a DLC");
+        check(new FileChoice(FileChoice.ANY, Arrays.asList(D1)).holds(game(131072), both), "left out, its versions are no difference");
+        check(FileChoice.ALL.asAll(both) && new FileChoice(131072, Collections.<String>emptyList()).asAll(both), "both versions in the files: a build takes the newest either way");
+
         // direct NSP/XCI takes the newest update and every DLC: only a choice that takes the same goes that way (asAll), else a .nup that honours it
         List<FileChoice> anyUpdate = Arrays.asList(FileChoice.ALL, new FileChoice(FileChoice.ANY, Collections.<String>emptyList()));
         for (FileChoice c : anyUpdate) check(c.asAll(game(131072, D1, D2)) && c.asAll(Collections.<Reimport.Part>emptyList()), "nothing picked: everything");
