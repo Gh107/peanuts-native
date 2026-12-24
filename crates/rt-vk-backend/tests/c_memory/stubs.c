@@ -11,6 +11,7 @@
 #include <signal.h>
 #include <stdarg.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -173,6 +174,8 @@ static void log_lines(void) {
             do out[k++] = *s++; while (s < e && k < sizeof out - 1);
         }
         out[k] = 0;
+        char *at = strstr(out, " at 0x7");   // (where the driver likes: another place each time)
+        if (at) *at = 0;
         event(out, 0);
     }
 }
@@ -193,16 +196,28 @@ static void intrude(void) {
 
 // ---------- The driver ----------
 // Each memory is a memfd; `takes_down`: vkFreeMemory unmaps the placed range, as Adreno's does, else it leaves it reserved
-typedef struct { int fd; size_t size; void *map; size_t mapped; int placed; uint64_t name; } memory;   // placed: 1 over the guest's pages, 2 it was, and the range is reserved
+typedef struct { int fd; size_t size; void *map; size_t mapped; int placed; uint64_t name; int asked; } memory;   // placed: 1 over the guest's pages, 2 it was, and the range is reserved; asked: a placed map was
 typedef struct { uint64_t name; VkDeviceSize size; memory *bound; } buffer;
 static memory memories[4096]; static buffer buffers[4096]; static int nmemories, nbuffers, live_memories, live_buffers;
-static int takes_down = 1, fail_alloc, fail_buffer, fail_place, fail_map, odd_types, wants_more;
+static int takes_down = 1, fail_alloc, fail_buffer, fail_place, fail_map, fail_submit, forgets, odd_types, wants_more;
+struct AHardwareBuffer { int fd; size_t size; };   // (its memory: one more memfd)
 static memory *memory_of(VkDeviceMemory m) { for (int i = 0; i < nmemories; i++) if (memories[i].name == U(m) && memories[i].fd >= 0) return &memories[i]; wrong("memory %#llx is not there", (unsigned long long)U(m)); }
 static buffer *buffer_of(VkBuffer b) { for (int i = 0; i < nbuffers; i++) if (buffers[i].name == U(b) && buffers[i].size) return &buffers[i]; wrong("buffer %#llx is not there", (unsigned long long)U(b)); }
 static int fails(int one_in) { return one_in && !below((uint64_t)one_in); }
+static void chained(const VkBaseInStructure *s) {   // what extends a call's structure, link by link
+    for (; s; s = s->pNext) switch ((int)s->sType) {
+    case VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO: EVENT("  flags", ((const VkMemoryAllocateFlagsInfo *)s)->flags, ((const VkMemoryAllocateFlagsInfo *)s)->deviceMask); break;
+    case VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO: EVENT("  for", U(((const VkMemoryDedicatedAllocateInfo *)s)->image), U(((const VkMemoryDedicatedAllocateInfo *)s)->buffer)); break;
+    case VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO: EVENT("  exported", ((const VkExportMemoryAllocateInfo *)s)->handleTypes); break;
+    case VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO: EVENT("  external", ((const VkExternalMemoryBufferCreateInfo *)s)->handleTypes); break;
+    case VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID: EVENT("  imported", U(((const VkImportAndroidHardwareBufferInfoANDROID *)s)->buffer) != 0); break;
+    default: wrong("an unexpected structure %d", (int)s->sType);
+    }
+}
 static VkResult create_buffer(VkDevice d, const VkBufferCreateInfo *i, const VkAllocationCallbacks *a, VkBuffer *b) {
     (void)a;
     EVENT("vkCreateBuffer", U(d), i->sType, i->flags, i->size, i->usage, i->sharingMode);
+    chained(i->pNext);
     if (fails(fail_buffer)) return VK_ERROR_OUT_OF_HOST_MEMORY;
     if (nbuffers == 4096) wrong("too many buffers");
     buffers[nbuffers] = (buffer){handles += 16, i->size, NULL};
@@ -218,11 +233,13 @@ static VkResult allocate(VkDevice d, const VkMemoryAllocateInfo *i, const VkAllo
     (void)a;
     const VkBaseInStructure *next = i->pNext;
     EVENT("vkAllocateMemory", U(d), i->sType, next ? next->sType : 0, i->allocationSize, i->memoryTypeIndex);
+    chained(next);
     if (fails(fail_alloc)) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     if (nmemories == 4096) wrong("too many memories");
     memory *n = &memories[nmemories++];
-    *n = (memory){memfd_create("memory", MFD_CLOEXEC), i->allocationSize, NULL, 0, 0, handles += 16};
-    if (n->fd < 0 || ftruncate(n->fd, (off_t)n->size)) wrong("no memfd: %s", strerror(errno));
+    const AHardwareBuffer *import = next && next->sType == VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID ? ((const VkImportAndroidHardwareBufferInfoANDROID *)next)->buffer : NULL;
+    *n = (memory){import ? dup(import->fd) : memfd_create("memory", MFD_CLOEXEC), i->allocationSize, NULL, 0, 0, handles += 16};
+    if (n->fd < 0 || (!import && ftruncate(n->fd, (off_t)n->size))) wrong("no memfd: %s", strerror(errno));
     *m = (VkDeviceMemory)(uintptr_t)n->name, live_memories++;
     return VK_SUCCESS;
 }
@@ -265,8 +282,14 @@ static VkResult map_placed(VkDevice d, const VkMemoryMapInfoKHR *i, void **at) {
     EVENT("vkMapMemory2", U(d), U(i->memory), i->flags, i->offset, i->size, U(p->pPlacedAddress));
     memory *g = memory_of(i->memory);
     if (g->map && g->placed != 2) wrong("memory %#llx is mapped twice", (unsigned long long)g->name);
-    if (fails(fail_place)) { if (below(2)) return VK_ERROR_MEMORY_MAP_FAILED; g->map = NULL, g->placed = 0; return VK_ERROR_MEMORY_MAP_FAILED; }
     size_t n = i->size == VK_WHOLE_SIZE ? g->size : i->size;
+    if (!g->asked++ && fails(fail_place)) {   // once for each memory: refused, refused with the range already gone, or mapped somewhere else
+        uint64_t how = below(3);
+        if (how == 1) syscall(SYS_munmap, p->pPlacedAddress, n);
+        if (how < 2) return VK_ERROR_MEMORY_MAP_FAILED;
+        *at = g->map = (void *)syscall(SYS_mmap, NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED, g->fd, 0), g->mapped = n, g->placed = 1;
+        return VK_SUCCESS;
+    }
     if (syscall(SYS_mmap, p->pPlacedAddress, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, g->fd, 0) == -1) wrong("placed map: %s", strerror(errno));
     *at = g->map = p->pPlacedAddress, g->mapped = n, g->placed = 1;
     return VK_SUCCESS;
@@ -279,17 +302,83 @@ static VkResult unmap_placed_(VkDevice d, const VkMemoryUnmapInfoKHR *i) {
     raw_unmap(g, 1), g->placed = 2;
     return VK_SUCCESS;
 }
+// Memory as a file: the driver's own, or an AHardwareBuffer's
+static void external(VkPhysicalDevice d, const VkPhysicalDeviceExternalBufferInfo *i, VkExternalBufferProperties *p) { (void)d; EVENT("external", i->usage, i->handleType); p->externalMemoryProperties.externalMemoryFeatures = VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT; }
+static VkResult memory_fd(VkDevice d, const VkMemoryGetFdInfoKHR *i, int *fd) {
+    EVENT("vkGetMemoryFd", U(d), U(i->memory), i->handleType);
+    if (fails(fail_map)) return VK_ERROR_TOO_MANY_OBJECTS;
+    *fd = fcntl(memory_of(i->memory)->fd, F_DUPFD_CLOEXEC, 0);
+    return VK_SUCCESS;
+}
+static int hardware_buffers;
+int AHardwareBuffer_allocate(const AHardwareBuffer_Desc *d, AHardwareBuffer **b) {
+    const uint64_t gpu_data = 1 << 24 | 1 << 10;   // the NDK's number, and the one of the header this was built with (crates/desktop-host/include)
+    EVENT("AHardwareBuffer_allocate", d->width, d->height, d->layers, d->format, d->usage & ~gpu_data, (d->usage & gpu_data) != 0);
+    if (fails(fail_alloc)) return -1;
+    *b = malloc(sizeof **b), **b = (AHardwareBuffer){memfd_create("ahb", MFD_CLOEXEC), d->width}, hardware_buffers++;
+    return ftruncate((*b)->fd, (off_t)d->width);
+}
+void AHardwareBuffer_release(AHardwareBuffer *b) { EVENT("AHardwareBuffer_release", b->size); close(b->fd), free(b), hardware_buffers--; }
+int AHardwareBuffer_sendHandleToUnixSocket(const AHardwareBuffer *b, int to) {
+    char data = 1, control[CMSG_SPACE(sizeof(int))] = {0};
+    struct iovec io = {&data, 1};
+    struct msghdr m = {.msg_iov = &io, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof control};
+    struct cmsghdr *c = CMSG_FIRSTHDR(&m);
+    c->cmsg_level = SOL_SOCKET, c->cmsg_type = SCM_RIGHTS, c->cmsg_len = CMSG_LEN(sizeof(int)), memcpy(CMSG_DATA(c), &b->fd, sizeof(int));
+    return sendmsg(to, &m, 0) == 1 ? 0 : -1;
+}
+static VkResult ahb_properties(VkDevice d, const AHardwareBuffer *b, VkAndroidHardwareBufferPropertiesANDROID *p) { EVENT("AHB properties", U(d), b->size); p->allocationSize = b->size, p->memoryTypeBits = 0xFE; return VK_SUCCESS; }
+
+// A queue that does what a command buffer says when it is handed over
+static struct { memory *from, *to; size_t n; uint32_t fill; } command[4]; static int ncommands;
+static VkResult create_pool(VkDevice d, const VkCommandPoolCreateInfo *i, const VkAllocationCallbacks *a, VkCommandPool *p) { (void)a; EVENT("vkCreateCommandPool", U(d), i->flags, i->queueFamilyIndex); *p = (VkCommandPool)0x51; return VK_SUCCESS; }
+static VkResult create_cmd(VkDevice d, const VkCommandBufferAllocateInfo *i, VkCommandBuffer *c) { EVENT("vkAllocateCommandBuffers", U(d), U(i->commandPool), i->level, i->commandBufferCount); *c = (VkCommandBuffer)0x52; return VK_SUCCESS; }
+static VkResult create_fence(VkDevice d, const VkFenceCreateInfo *i, const VkAllocationCallbacks *a, VkFence *f) { (void)a; EVENT("vkCreateFence", U(d), i->flags); *f = (VkFence)0x53; return VK_SUCCESS; }
+static void destroy_fence(VkDevice d, VkFence f, const VkAllocationCallbacks *a) { (void)a; EVENT("vkDestroyFence", U(d), U(f)); }
+static VkResult reset_cmd(VkCommandBuffer c, VkCommandBufferResetFlags f) { EVENT("vkResetCommandBuffer", U(c), f); ncommands = 0; return VK_SUCCESS; }
+static VkResult begin_cmd(VkCommandBuffer c, const VkCommandBufferBeginInfo *i) { EVENT("vkBeginCommandBuffer", U(c), i->flags); return VK_SUCCESS; }
+static VkResult end_cmd(VkCommandBuffer c) { EVENT("vkEndCommandBuffer", U(c)); return VK_SUCCESS; }
+static void fill(VkCommandBuffer c, VkBuffer b, VkDeviceSize at, VkDeviceSize n, uint32_t v) { EVENT("vkCmdFillBuffer", U(c), U(b), at, n, v); command[ncommands].from = NULL, command[ncommands].to = buffer_of(b)->bound, command[ncommands].n = n, command[ncommands++].fill = v; }
+static void copy(VkCommandBuffer c, VkBuffer a, VkBuffer b, uint32_t n, const VkBufferCopy *r) { EVENT("vkCmdCopyBuffer", U(c), U(a), U(b), n, r->srcOffset, r->dstOffset, r->size); command[ncommands].from = buffer_of(a)->bound, command[ncommands].to = buffer_of(b)->bound, command[ncommands++].n = r->size; }
+static void barrier(VkCommandBuffer c, VkPipelineStageFlags from, VkPipelineStageFlags to, VkDependencyFlags f, uint32_t n, const VkMemoryBarrier *m, uint32_t nb, const VkBufferMemoryBarrier *b, uint32_t ni, const VkImageMemoryBarrier *i) {
+    (void)b, (void)i;
+    EVENT("vkCmdPipelineBarrier", U(c), from, to, f, n, m->srcAccessMask, m->dstAccessMask, nb + ni);
+}
+static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *i, VkFence f) {
+    EVENT("vkQueueSubmit", U(q), n, i->commandBufferCount, U(i->pCommandBuffers[0]), U(f));
+    if (!pthread_mutex_trylock(&V.qmu)) wrong("the queue's lock is not held");
+    if (fails(fail_submit)) return VK_ERROR_DEVICE_LOST;
+    if (forgets) ncommands = 0;   // (as if the memory of the GPU were another one)
+    for (int k = 0; k < ncommands; k++) for (size_t at = 0; at < command[k].n; at += 4) {
+        uint32_t v = command[k].fill;
+        if ((command[k].from && pread(command[k].from->fd, &v, 4, (off_t)at) != 4) || pwrite(command[k].to->fd, &v, 4, (off_t)at) != 4) wrong("a command: %s", strerror(errno));
+    }
+    return VK_SUCCESS;
+}
+static VkResult reset_fences(VkDevice d, uint32_t n, const VkFence *f) { EVENT("vkResetFences", U(d), n, U(*f)); return VK_SUCCESS; }
+static VkResult wait_fences(VkDevice d, uint32_t n, const VkFence *f, VkBool32 all, uint64_t ns) { EVENT("vkWaitForFences", U(d), n, U(*f), all, ns); return VK_SUCCESS; }
+static PFN_vkVoidFunction proc(VkDevice d, const char *name) {
+    (void)d;
+#define PROC(f) if (!strcmp(name, #f)) return (PFN_vkVoidFunction)vk.f;
+    PROC(vkCreateCommandPool) PROC(vkAllocateCommandBuffers) PROC(vkCreateFence) PROC(vkDestroyFence) PROC(vkResetCommandBuffer) PROC(vkBeginCommandBuffer) PROC(vkEndCommandBuffer)
+    PROC(vkCmdFillBuffer) PROC(vkCmdCopyBuffer) PROC(vkCmdPipelineBarrier) PROC(vkQueueSubmit) PROC(vkResetFences) PROC(vkWaitForFences)
+#undef PROC
+    if (!strcmp(name, "vkGetAndroidHardwareBufferPropertiesANDROID")) return (PFN_vkVoidFunction)ahb_properties;
+    wrong("the driver is asked for %s", name);
+}
 static VkDeviceAddress address(VkDevice d, const VkBufferDeviceAddressInfo *i) { EVENT("vkGetBufferDeviceAddress", U(d), U(i->buffer)); return U(i->buffer) << 24; }
-uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid) { (void)avoid; return want ? bits & 1 ? 0 : UINT32_MAX : 1; }
+uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid) {
+    for (uint32_t i = 0; i < V.memp.memoryTypeCount; i++) if (bits >> i & 1 && (V.memp.memoryTypes[i].propertyFlags & want) == want && !(V.memp.memoryTypes[i].propertyFlags & avoid)) return i;
+    return UINT32_MAX;
+}
 static void driver(void) {
     vk.vkCreateBuffer = create_buffer, vk.vkDestroyBuffer = destroy_buffer, vk.vkGetBufferMemoryRequirements = requirements, vk.vkAllocateMemory = allocate, vk.vkFreeMemory = free_memory;
     vk.vkBindBufferMemory = bind_memory, vk.vkMapMemory = map_memory, vk.vkUnmapMemory = unmap_memory, vk.vkMapMemory2KHR = map_placed, vk.vkUnmapMemory2KHR = unmap_placed_;
-    vk.vkGetBufferDeviceAddress = address;
+    vk.vkGetBufferDeviceAddress = address, vk.vkGetDeviceProcAddr = proc, vk.vkGetMemoryFdKHR = memory_fd, vk.vkGetPhysicalDeviceExternalBufferProperties = external;
+    vk.vkCreateCommandPool = create_pool, vk.vkAllocateCommandBuffers = create_cmd, vk.vkCreateFence = create_fence, vk.vkDestroyFence = destroy_fence, vk.vkResetCommandBuffer = reset_cmd;
+    vk.vkBeginCommandBuffer = begin_cmd, vk.vkEndCommandBuffer = end_cmd, vk.vkCmdFillBuffer = fill, vk.vkCmdCopyBuffer = copy, vk.vkCmdPipelineBarrier = barrier;
+    vk.vkQueueSubmit = submit, vk.vkResetFences = reset_fences, vk.vkWaitForFences = wait_fences;
     V.dev = (VkDevice)0x77, V.placed = V.placed_range = V.unmap_reserve = V.bda = 1, V.placed_align = PAGE, V.max_alloc = 1ull << 30, V.guest_type = 3;
     V.memp.memoryTypeCount = 8;
     for (int i = 0; i < 8; i++) V.memp.memoryTypes[i].propertyFlags = i == 3 ? 0xF : 1;
 }
-// (no such driver here)
-int AHardwareBuffer_allocate(const AHardwareBuffer_Desc *d, AHardwareBuffer **b) { (void)d, (void)b; return -1; }
-void AHardwareBuffer_release(AHardwareBuffer *b) { (void)b; }
-int AHardwareBuffer_sendHandleToUnixSocket(const AHardwareBuffer *b, int fd) { (void)b, (void)fd; return -1; }

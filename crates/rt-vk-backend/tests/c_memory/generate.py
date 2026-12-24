@@ -23,7 +23,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 BASE = 'b300d34973'
-WORLDS, STEPS, AT_ONCE = 120, 400, 4
+WORLDS, STEPS, AT_ONCE = 180, 400, 4
 DEFINES = ('__ANDROID__=1', '_GNU_SOURCE', 'PN_HAS_RT_CONFIG=1', 'PN_HAS_RT_GPU_HAL=1', 'PN_HAS_RT_MEMORY=1', 'PN_HAS_RT_SCHEDULER=1')
 INCLUDES = ('crates/desktop-host/include', 'engine/peanuts/profile', 'engine/include', 'engine/gfx/nvn/include', 'third_party/vulkan-headers/include', 'engine/host',
             'engine/gfx/vk_android', 'engine/gfx/nvn')

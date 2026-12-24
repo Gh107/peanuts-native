@@ -170,6 +170,16 @@ static void world(uint64_t number, int steps) {
     if (below(5) == 0) odd_types = 20;
     if (below(5) == 0) wants_more = 9;
     if (below(6) == 0) fail_map = 25;
+    if (number > 120 && number <= 150) {   // a driver without placed maps: the host maps the memory's file over the guest's pages
+        cfg.mem.place_part_mb = 32, V.placed = V.placed_range = V.unmap_reserve = 0, V.fd_alias = 1, V.fd_ahb = below(2) != 0, V.q = (VkQueue)0x54, V.qf = 2;
+        if (!below(4)) fail_submit = 2;
+        forgets = !below(4);
+        char why[160];
+        int works = vka_fd_probe(&vk, V.pd, V.dev, &V.memp, V.bda, V.fd_ahb, why, sizeof why);
+        event(why, 1, (uint64_t)works);
+        EVENT("the GPU sees it", (int64_t)vka_fd_alias_gpu_ok());
+    }
+    if (number > 150) fail_place = 5;
     pthread_t t;
     if (pthread_create(&t, NULL, game_thread, NULL)) wrong("no thread");
     vka_mem_rec_thread();
@@ -210,7 +220,7 @@ static void world(uint64_t number, int steps) {
     while (npools) on_game_thread(game_ends_pool);
     for (int i = 0; i < 40; i++) atomic_fetch_add(&clock_ns, 10000000000), on_game_thread(sweep);
     log_lines(), check(steps);
-    EVENT("left", live_memories, live_buffers, vka_mem_placed_bytes(NULL));
+    EVENT("left", live_memories, live_buffers + hardware_buffers, vka_mem_placed_bytes(NULL));
     printf("%llu %016llx %llu\n", (unsigned long long)number, (unsigned long long)sum, (unsigned long long)events);
     fflush(stdout);
 }
