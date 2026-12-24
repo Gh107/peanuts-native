@@ -65,8 +65,8 @@ Actions returned by `pn_prep_budget_step()` map directly to runtime operations:
 
 | Action / Field | Runtime Behavior |
 | --- | --- |
-| `target_threads` | Active worker slots `0..target_threads-1`; higher slots set `g_pp_cur[me] = UINT32_MAX` and sleep `200 ms`, until the last program is taken: then they end, as the supervisor joins them (until 2026-12-24 they slept on, and a step that ended with a lowered target stayed on "Preparing shaders" until Play anyway) |
-| `PN_PREP_ACT_THROTTLE_WAIT` | All workers pause between programs in `200 ms` sleeps; stops cleanly after `15 s` or `15` rounds without recovery |
+| `target_threads` | Active worker slots `0..target_threads-1`. On three threads the target falls below that with under 6 GB free or 1.2 GB grown, on two with under 4 GB or 1.8 GB, on PanVK sooner. Higher slots set `g_pp_cur[me] = UINT32_MAX` and sleep `200 ms`, until the last program is taken: then they end, as the supervisor joins them (until 2026-12-24 they slept on, and a step that ended with a lowered target stayed on "Preparing shaders" until Play anyway) |
+| `PN_PREP_ACT_THROTTLE_WAIT` | All workers pause between programs in `200 ms` sleeps, until the last program is taken (then they end, as above); stops cleanly after `15 s` or `15` rounds without recovery |
 | `PN_PREP_ACT_RECYCLE_WORKER` | Requests alive workers to exit cleanly after their current program; supervisor joins and respawns fresh pthreads for active slots to release driver TLS and compiler arenas |
 | `PN_PREP_ACT_PURGE_HEAP` | Calls `heap_purge()` (`mallopt(M_PURGE, 0)` on Bionic, `malloc_trim(0)` on glibc) and `vka_shader_lib_advise_drop()` |
 | `PN_PREP_ACT_DROP_MODS` | Calls `vka_shader_drop_modules()` when dropping is safe |
@@ -118,6 +118,8 @@ All points below are unverified on real hardware and stated as expected behavior
 ## Safety and Edge Cases
 
 - If a `pp_prepare()` worker hangs past `DM_VK_PSO_PREP_STUCK_S`, `vka_shader_pp_allow_drop(0)` disables further module destruction before detaching the worker so in-flight driver calls cannot touch freed handles.
+- A worker given up (`DM_VK_PSO_PREP_STUCK_S`) ends the step: its compile keeps the shard that is being filled from being written, so nothing more could be kept. The log says `stopped at N of M programs (a compile hangs in the driver)`, and the next start goes on from the last shard, with `DM_VK_PSO_PREP_GUARD` on without that program. Until 2026-12-24 the others went on for nothing, or, with a target of 1, were held back for the one that never came back, until Play anyway.
+- A flush takes `g_pcl_rw` to write, which waits for every compile that is running. It looks after a second whether one of them hangs, and gives up when a worker was given up (`pp_alone()`; until 2026-12-24 it waited without end, and neither `DM_VK_PSO_PREP_STUCK_S` nor Play anyway ended the step).
 - If `THROTTLE_WAIT` persists continuously for `15 s` or `15` supervisor budget rounds (for example when a driver retains memory outside malloc), preparation stops cleanly and persists all completed shards rather than stalling indefinitely.
 - Shared vertex shaders across separate flushed shards can be recompiled into a later shard if the earlier shard is closed on disk; gameplay lookup still hits whichever shard contains the part first.
 - Shard discovery caps tracked shards at `PP_MAX_SHARDS` (`256`).

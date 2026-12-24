@@ -416,7 +416,7 @@ cannot take on the device it runs on, and step around it, per GPU and driver bui
   It moved here from `vka_pso.c` and `vka_psoguard.h` with the same file layout.
   A thread that has been inside one program for longer than `DM_VK_PSO_PREP_STUCK_S` (90 s) is given up while the
   step waits (`pn_prep_gone`): its program is left out at once (and in `.skip` for the next start), the thread is detached (back from the driver it
-  ends), the step goes on and Play anyway starts the game; the shader modules are then not dropped after the step.
+  ends), the step ends and the game starts; the shader modules are then not dropped after the step.
 - **`compile_guard.rs` (rt-pso; the same switch):** the pipelines made from a game's shaders outside that step, on any thread.
   `pn_compile_enter` names the pipeline until `pn_compile_leave`; around each driver call between them it stands in a
   mapped page (`<pipeline cache>.inflight`). `crash.c` notes the crashing thread there (`pn_compile_crashed`), and `pn_compile_hold` / `pn_compile_ended` mark an end that

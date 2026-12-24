@@ -11,7 +11,7 @@
 //! A compile can also hang in the driver without taking memory (Hogwarts Legacy on PanVK stayed at program 8,616 of
 //! 20,773 overnight), and Play anyway waits for the threads to finish their programs. So the step's wait asks
 //! [`pn_prep_gone`] about each thread: one that has been inside the same program for longer than
-//! `DM_VK_PSO_PREP_STUCK_S` is given up: the program goes into `.skip` at once, the step goes on without the thread
+//! `DM_VK_PSO_PREP_STUCK_S` is given up: the program goes into `.skip` at once, the step ends without the thread
 //! (it is detached, and when the driver returns it ends without touching the step), and Play anyway starts the game.
 //!
 //! The files keep the layout the C guard wrote: `.inflight` = magic, then one hash per slot; `.skip` = magic, count,
@@ -283,7 +283,7 @@ pub extern "C" fn pn_prep_gone(me: c_int) -> bool {
     use std::io::Write as _;
     let _ = writeln!(
         std::io::stderr(),
-        "[dm] preparing shaders: program {h:016x} has been compiling for over {} s on thread {me}: left out{}, the step goes on without it ({n} skipped: the driver too slow)",
+        "[dm] preparing shaders: program {h:016x} has been compiling for over {} s on thread {me}: left out{}, and the step ends ({n} skipped: the driver too slow)",
         limit / 1000,
         if kept {
             " (this start and the next)"

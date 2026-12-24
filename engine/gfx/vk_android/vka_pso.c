@@ -1242,10 +1242,19 @@ static uint32_t pp_compute_low_locked(int up) {
     pthread_mutex_unlock(&g_pp_claim_mu);
     return low;
 }
+// g_pcl_rw to write, or false when a thread is given up meanwhile: it holds the lock for as long as its compile hangs, and only the step's wait gives it up
+static bool pp_alone(int up) {
+    for (struct timespec t;;) {
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        t.tv_sec++;
+        if (!pthread_rwlock_timedwrlock_monotonic_np(&g_pcl_rw, &t)) return true;
+        for (int i = 0; i < up; i++) if (pn_prep_gone(i)) return false;
+    }
+}
 static int pp_shard_flush(int up, int create_next, int mark_stamp, uint32_t fallback_low, uint32_t *out_persisted) {
     if (pn_prep_gone_any()) return 0;
     if (atomic_load(&g_pp_shard_failed)) {
-        pthread_rwlock_wrlock(&g_pcl_rw);
+        if (!pp_alone(up)) return 0;
         VkPipelineCache old = g_pcl_active;
         g_pcl_active = VK_NULL_HANDLE;
         pthread_rwlock_unlock(&g_pcl_rw);
@@ -1259,11 +1268,10 @@ static int pp_shard_flush(int up, int create_next, int mark_stamp, uint32_t fall
         VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
         if (vk.vkCreatePipelineCache(V.dev, &ci, NULL, &next) || !next) return 0;
     }
-    if (pn_prep_gone_any()) {
+    if (!pp_alone(up)) {
         if (next) vk.vkDestroyPipelineCache(V.dev, next, NULL);
         return 0;
     }
-    pthread_rwlock_wrlock(&g_pcl_rw);
     uint32_t flush_low = pp_compute_low_locked(up);
     uint32_t old_idx = g_pcl_active_idx;
     VkPipelineCache old = g_pcl_active;
@@ -1306,9 +1314,8 @@ static int pp_shard_flush(int up, int create_next, int mark_stamp, uint32_t fall
                     int n1 = snprintf(spath, sizeof spath, "%s.s%04u.bin", g_pcl_path, idx);
                     if (n1 >= 0 && n1 < (int)sizeof spath &&
                         pn_pso_write_whole(spath, d, n)) {
-                        if (!pn_prep_gone_any() && !atomic_load(&g_pp_shard_failed)) {
+                        if (!pn_prep_gone_any() && !atomic_load(&g_pp_shard_failed) && pp_alone(up)) {
                             int slot_idx = -1;
-                            pthread_rwlock_wrlock(&g_pcl_rw);
                             if (g_nshards < PP_MAX_SHARDS) {
                                 slot_idx = g_nshards++;
                                 pp_shard_ent *e = &g_shards[slot_idx];
@@ -1353,8 +1360,7 @@ static int pp_shard_flush(int up, int create_next, int mark_stamp, uint32_t fall
                 }
             }
         }
-        if (shard_empty) {
-            pthread_rwlock_wrlock(&g_pcl_rw);
+        if (shard_empty && pp_alone(up)) {
             g_pcl_active_idx = (uint32_t)g_nshards;
             pn_pso_shard_idx_shift_pending((uint16_t)old_idx);
             pthread_rwlock_unlock(&g_pcl_rw);
@@ -1474,45 +1480,38 @@ static void pp_prepare(void) {
     int cur_target = tgt;
     while (up) {
         usleep(200000);
-        int any_gone = 0;
         for (int i = 0; i < up; i++) {
-            if (alive[i] && pn_prep_gone(i)) any_gone = 1;
+            if (alive[i] && pn_prep_gone(i)) atomic_store(&g_pg_lowmem, 1);   // its compile keeps the shard from being written: what the others would still make is lost, so the step ends
         }
-        if (any_gone) vka_shader_pp_allow_drop(0);
+        if (pn_prep_gone_any()) vka_shader_pp_allow_drop(0);
         low = pp_compute_low_locked(up);
         int stopping = pn_vkb_start_skipped() || atomic_load(&g_pg_lowmem) || pn_vkb_parts_off();
         for (int i = 0; i < up; i++) {
-            if (alive[i] && atomic_load(&g_pp_worker_done[i]) && !pn_prep_gone(i)) {
+            int ended = alive[i] && atomic_load(&g_pp_worker_done[i]) && !pn_prep_gone(i);
+            if (ended) {
                 pthread_join(th[i], NULL);
                 alive[i] = 0;
-                if (!stopping && i < atomic_load(&g_pp_target_threads) && atomic_load(&g_pp_next) < g_pp_total) {
-                    atomic_store(&g_pp_cur[i], UINT32_MAX);
-                    atomic_store(&g_pp_worker_done[i], 0);
-                    atomic_store(&g_pp_recycle_req[i], 0);
-                    if (!pthread_create(&th[i], NULL, pp_main, (void *)(intptr_t)i)) {
-                        alive[i] = 1;
-                        atomic_fetch_add(&g_pp_recycle_count, 1);
-                    }
-                }
-            } else if (!alive[i] && !stopping && i < cur_target && atomic_load(&g_pp_next) < g_pp_total) {
+            }
+            if (!alive[i] && !stopping && i < cur_target && atomic_load(&g_pp_next) < g_pp_total) {
                 atomic_store(&g_pp_cur[i], UINT32_MAX);
                 atomic_store(&g_pp_worker_done[i], 0);
                 atomic_store(&g_pp_recycle_req[i], 0);
                 if (!pthread_create(&th[i], NULL, pp_main, (void *)(intptr_t)i)) {
                     alive[i] = 1;
+                    if (ended) atomic_fetch_add(&g_pp_recycle_count, 1);
                 }
             }
         }
         int live = 0;
+        pthread_mutex_lock(&g_pp_claim_mu);   // (the last program taken and its thread seen at none would end the wait, and the join has no end when that compile hangs)
         for (int i = 0; i < up; i++) {
             uint32_t c = atomic_load(&g_pp_cur[i]);
             if (alive[i] && !pn_prep_gone(i) && (c != UINT32_MAX || (!stopping && atomic_load(&g_pp_next) < g_pp_total))) {
                 live = 1;
                 if (c != UINT32_MAX && c < low) low = c;
-            } else if (alive[i] && c != UINT32_MAX && !pn_prep_gone(i) && c < low) {
-                low = c;
             }
         }
+        pthread_mutex_unlock(&g_pp_claim_mu);
         if (!live) break;
         if (pn_vkb_start_skipped() || pn_vkb_parts_off()) continue;   // (no more saves: the threads are ending)
         uint64_t now = now_ns();
@@ -1610,7 +1609,7 @@ static void pp_prepare(void) {
         pn_vkb_cache_alone(pcl_save_all);
     }
     if (!pn_vkb_parts_off() && made_to < g_pp_total) {
-        const char *why = pn_vkb_start_skipped() ? "skipped" : atomic_load(&g_pg_lowmem) ? "budget/lowmem" : "incomplete";
+        const char *why = pn_vkb_start_skipped() ? "skipped" : pn_prep_gone_any() ? "a compile hangs in the driver" : atomic_load(&g_pg_lowmem) ? "budget/lowmem" : "incomplete";
         VLOG("preparing shaders: stopped at %u of %u programs (%s): the rest is prepared at the next start", made_to, g_pp_total, why);
     }
     // pause detached vk-prewarm workers during pp_prepare and wait only for any already-in-flight build
