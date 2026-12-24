@@ -4977,6 +4977,47 @@ void pn_vkb_enc_pace(const char *const *names,
 void pn_vkb_enc_stats(const struct PnVkbEncStats *t, double frames, char *to, size_t size);
 
 /**
+ * Logs the fault report of a lost device. `get`: `vkGetDeviceFaultInfoEXT`; null: why there is none is `off`.
+ *
+ * # Safety
+ * `device` is the device `get` belongs to, `get` null or the driver's function, `off` NUL-terminated.
+ */
+void pn_vkb_fault_report(void *device,
+                         const void *get,
+                         const char *off);
+
+/**
+ * Before the device is made: reads what the runs before left and sets this one's path in `defaults`.
+ * `temp`: the game's temporary folder, or `home` without one; `on` = `DM_VK_ADAPT`; `tag`: the driver's name when it is
+ * one of the player's.
+ *
+ * # Safety
+ * `temp`, `home` and `tag` are null or NUL-terminated; `ids` are three numbers (vendor, device, driver version);
+ * `defaults` is null or the replay's defaults, which stay where they are.
+ */
+void pn_vkb_lost_open(const char *temp,
+                      const char *home,
+                      const char *tag,
+                      const uint32_t *ids,
+                      PnBackendDefaults *defaults,
+                      bool on);
+
+/**
+ * The GPU was lost in `frame`: written at once, before anything else is asked of the driver, which may not survive it.
+ *
+ * # Safety
+ * `why` is NUL-terminated.
+ */
+void pn_vkb_lost(uint64_t frame,
+                 const char *why);
+
+/**
+ * Whether the launcher may be asked to start the game again. True once in ten minutes: it is noted before the launcher is
+ * asked, as the process may not come back from that.
+ */
+bool pn_vkb_lost_may_restart(void);
+
+/**
  * Reads the startup switches and returns `DM_VK_NANSCAN` as it is in effect: 0 = off, 1 = every pass is scanned, 2 = long
  * passes are split too. The caller keeps the answer.
  *

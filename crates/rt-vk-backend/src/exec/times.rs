@@ -473,6 +473,39 @@ impl Times {
         }
     }
 
+    /// Where the GPU does not go on: of the oldest submission that is not finished, its frame and what its first part without a
+    /// result ran.
+    #[cold]
+    fn stuck(&self, d: &Device) -> Option<(u64, String)> {
+        let pool = self.parts.load(Relaxed);
+        let unfinished = |(k, s): (u32, &Slot)| {
+            let ran = |part: &u32| {
+                let mut t = [[0; 1]; 2];
+                d.results(pool, k * PER_SLOT + 2 * part, &mut t, 0) == 0
+            };
+            let on = pool != 0 && s.timed.load(Relaxed);
+            let parts = s.parts.load(Relaxed).min(PARTS);
+            let part = (0..parts).filter(|_| on).find(|p| !ran(p))?;
+            // (the slots are used in turn)
+            let age = u64::from(s.number.load(Relaxed)) * SLOTS as u64 + u64::from(k);
+            Some((age, s.frame.load(Relaxed), s.ran.of(part + 1)))
+        };
+        let all = (0..).zip(&self.slots).filter_map(unfinished);
+        all.min_by_key(|u| u.0).map(|(_, frame, ran)| (frame, ran))
+    }
+
+    /// Of the submission in slot `k`, being recorded: what its first part ran that was handed over and not seen finished; and
+    /// the most draws a slot's submission has.
+    #[cold]
+    fn unseen(&self, k: u32) -> (Option<String>, u32) {
+        let s = self.slot(k);
+        let handed = s.parts.load(Relaxed).saturating_sub(1);
+        let seen = self.seen.load(Relaxed);
+        let part = s.timed.load(Acquire) && seen < handed;
+        let draws = self.slots.iter().map(|s| s.ran.count()).max();
+        (part.then(|| s.ran.of(seen + 1)), draws.unwrap_or(0))
+    }
+
     /// The use of its slot the report with this query belongs to.
     pub fn slot_use(&self, query: u32) -> u32 {
         self.slot(query / REPORTS).number.load(SeqCst)
@@ -556,6 +589,13 @@ pub extern "C" fn pn_vkb_frame_gpu_span_ms(frame: u64) -> f64 {
 /// A submission of `frame` begins in slot `slot`, in command buffer `cmd`, whose queries are reset here.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_times_begin(cmd: *mut c_void, slot: u32, frame: u64) {
+    crate::diag::lost_frame(frame);
+    // (the submission before in this slot. Without timestamps nothing is counted: then the parts are as large as on the fast path)
+    let counted = EXEC.times.state.load(Relaxed) != 0;
+    crate::diag::lost_draws(match counted {
+        true => EXEC.times.slot(slot).ran.count(),
+        false => u32::MAX,
+    });
     with(|h, d| EXEC.times.begin(h, d, cmd, slot, frame));
 }
 
@@ -646,7 +686,11 @@ pub extern "C" fn pn_vkb_times_report_stamp(cmd: *mut c_void, query: u32, top: b
 /// A fence is not reached: logs how far the GPU got in each slot's submission.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_times_stall() {
-    with(|h, d| EXEC.times.stall(h, d));
+    with(|h, d| {
+        EXEC.times.stall(h, d);
+        let (frame, ran) = EXEC.times.stuck(d).unwrap_or_default();
+        crate::diag::lost_stall(frame, ran);
+    });
 }
 
 /// The GPU hangs: logs how much of the submission in `slot`, still being recorded, it was given and was seen to finish.
@@ -655,4 +699,6 @@ pub extern "C" fn pn_vkb_times_hang(slot: u32) {
     if let Some(h) = super::host() {
         EXEC.times.hang(h, slot);
     }
+    let (ran, draws) = EXEC.times.unseen(slot);
+    crate::diag::lost_part(ran, draws);
 }

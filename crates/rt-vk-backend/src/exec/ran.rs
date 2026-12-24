@@ -77,6 +77,13 @@ impl Ran {
         self.len.store(len as u32 + 1, Release);
     }
 
+    /// Draws and dispatches of the submission.
+    pub fn count(&self) -> u32 {
+        let len = self.len.load(Acquire) as usize;
+        let listed = self.runs.iter().take(len).map(|r| r.count.load(Relaxed));
+        listed.sum::<u32>() + self.more.load(Relaxed)
+    }
+
     pub fn dispatch(&self, part: u32, compute: u64) {
         self.draw(part, compute, DISPATCH);
     }
@@ -149,6 +156,7 @@ mod tests {
             ": 5 draws, 1 dispatches: 4 x 000000000000000a with 000000000000000b, 1 x compute 000000000000000c, 1 x 000000000000000d without a pixel shader"
         );
         assert_eq!(ran.of(3), "");
+        assert_eq!(ran.count(), 7);
         ran.begin();
         assert_eq!(ran.of(2), "");
     }

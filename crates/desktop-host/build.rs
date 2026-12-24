@@ -396,6 +396,7 @@ mod native {
                 "dm_coop_node_made",
                 "dm_fps_cap_get",
                 "dm_fps_hold60",
+                "dm_fs_save_busy",
                 "dm_thread_native_wait",
                 "nxhost_fps_limit_get",
                 "nxhost_peanuts_rt_state",

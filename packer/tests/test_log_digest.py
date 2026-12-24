@@ -133,6 +133,13 @@ class Verdicts(Base):
         self.assertEqual(d['verdict']['sentence'], L.NOTICE['GPU'])
         self.assertEqual(d['verdict']['rule'], 'gpu-hang')
 
+    def test_a_start_after_a_lost_device_is_no_lost_device(self):
+        careful = ('[dm] [vk] careful path: earlier runs lost the GPU 1 time(s) with this driver, the last at frame 1323 (a submission returned -4): smaller parts and checked buffer '
+                   'reads; 3 good start(s) until the fast path (DM_VK_ADAPT=0: always the fast one)')
+        d = self.digest(start()[:20] + [careful, '[dm] FATAL the game files /storage/emulated/0/Switch2/Game/romfs (rom:) are missing: neither a folder nor a RomFS image',
+                                        '[dm] CRASH sig=6 addr=0x1 pc=abort+0xa0 lr=abort+0x7c sp=0x1'])
+        self.assertEqual(d['verdict']['kind'], 'host_fatal')
+
     def test_oom_from_last_exit_and_logcat(self):
         rec = self.root / 'last-exit.txt'
         rec.write_text(f'v=1\ntitle={TID}\nname=Test Game\npid=4242\nstart=1\nstate=running\nlog={TID}-20261109-101010.log\n')
