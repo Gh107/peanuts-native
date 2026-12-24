@@ -349,7 +349,7 @@
     "engine/host/hle_svc.c": 1047,
     "engine/host/hle_swkbd.c": 402,
     "engine/host/hle_table.c": 14,
-    "engine/host/hle_thread.c": 2032,
+    "engine/host/hle_thread.c": 1940,
     "engine/host/hle_time.c": 253,
     "engine/host/hle_touch.c": 210,
     "engine/host/hle_uecvar.c": 43,
