@@ -23,7 +23,9 @@ use super::compile;
 use super::driver::{log, red};
 use super::programs;
 use super::shaders;
-use rt_pso::cache_files::{cache_file_bytes, holds, pn_pso_cache_matches, write_paced, write_whole};
+use rt_pso::cache_files::{
+    cache_file_bytes, holds, pn_pso_cache_matches, write_paced, write_whole,
+};
 use rt_pso::module::host::Few;
 use rt_pso::played::pn_played_content;
 use rt_pso::prewarm::{pn_prewarm_due, pn_prewarm_save};
@@ -465,10 +467,12 @@ impl Cache {
         let (save, hash) = should_save_blob(saves.hash, saves.len, &data);
         // A start whose pipelines were all in the file leaves it as it is: the driver found each of them in its cache, or
         // gives the file's very bytes. Compared here and not at the start, which would wait for it; one that has grown is
-        // not even read. Its stamp may still name an older library
+        // not even read. A file that was removed or changed meanwhile is written. Its stamp may still name an older library
         let all_there = || {
-            let as_large = data.len().abs_diff(self.bytes.load(Relaxed)) <= PADDING;
-            compile::nothing_new() && as_large || holds(path, &data)
+            let read = self.bytes.load(Relaxed);
+            let as_large = data.len().abs_diff(read) <= PADDING;
+            let as_read = || std::fs::metadata(path).is_ok_and(|m| m.len() == read as u64);
+            compile::nothing_new() && as_large && as_read() || holds(path, &data)
         };
         if saves.as_read && save && all_there() {
             self.saved_made.store(made, Relaxed);
@@ -628,7 +632,7 @@ impl Cache {
             if save {
                 self.gap.store(LONGEST_GAP, Relaxed);
             }
-            _ = catch_unwind(AssertUnwindSafe(|| {
+            let done = catch_unwind(AssertUnwindSafe(|| {
                 if let Some(work) = work {
                     work();
                 }
@@ -636,6 +640,9 @@ impl Cache {
                     self.save(false, false);
                 }
             }));
+            if done.is_err() {
+                self.gap.store(0, Relaxed);
+            }
         }
     }
 }

@@ -150,6 +150,11 @@ fn run(case: &str) {
 
     // all in the cache, also one whose maker asks the driver itself, and a compute one
     assert_eq!(draw(7), 0);
+    if case == "gone" {
+        std::fs::remove_file(&path).unwrap(); // by somebody else, since it was read
+        assert!(!left(), "the file is gone and was not written");
+        return std::fs::remove_dir_all(dir).unwrap();
+    }
     let (mut fed, mut stage) = (Fed::default(), Fed::default());
     let theirs = Feedback {
         all: &mut fed,
@@ -205,7 +210,7 @@ fn the_file_is_left_until_something_is_new() {
     if let Ok(case) = std::env::var("CACHE_ORDER") {
         return run(&case);
     }
-    for case in ["new", "silent", "failed", "larger"] {
+    for case in ["new", "silent", "failed", "larger", "gone"] {
         let own = std::env::current_exe().unwrap();
         let r = Command::new(own).env("CACHE_ORDER", case).output().unwrap();
         assert!(
