@@ -18,6 +18,7 @@
 //! With `DM_VK_EVENT_LOG=4000` every park, release and gate of the check is in the log.
 
 use super::conformance::put_text;
+use rt_config::log::log;
 use rt_ir::{
     OP_CLEAR_BUF, OP_COPY_B2B, OP_END, OP_SIGNAL_EVENT, OP_WAIT_EVENT, PClearBuf, PCopyB2b,
     PSignalEvent, PWaitEvent, Payload,
@@ -167,9 +168,14 @@ impl List {
     }
 
     fn clear(self, to: Page, value: u32) -> Self {
+        self.clear_from(to, 0, value)
+    }
+
+    /// Clears the page from this byte on.
+    fn clear_from(self, to: Page, byte: usize, value: u32) -> Self {
         let clear = PClearBuf {
-            addr: to.0.addr() as u64,
-            size: PAGE as u64,
+            addr: (to.0.addr() + byte) as u64,
+            size: (PAGE - byte) as u64,
             value,
             _pad: 0,
         };
@@ -221,7 +227,9 @@ impl Page {
     }
 }
 
-/// `mem.alias`: a buffer copied, one cleared and copied, and the first copied again after the CPU wrote it.
+/// `mem.alias`: a buffer copied, one cleared and copied, and the first copied again after the CPU wrote it; then a page that
+/// the CPU writes and the GPU clears one half of, in one submission. A shadow pool copies by pages: the CPU's half has to
+/// reach the GPU, and come through the copy back.
 ///
 /// # Safety
 /// `host`'s functions are the replay's, `base` is four pages of a pool of the game's.
@@ -237,6 +245,10 @@ pub unsafe extern "C" fn pn_vkb_conf_alias(host: &PnVkbConfHost, base: *mut u8) 
     let lists = [
         both.copy(cleared, cleared_dst).end(),
         List::default().copy(src, dst).end(),
+        List::default()
+            .clear_from(src, PAGE / 2, CLEAR)
+            .copy(src, dst)
+            .end(),
     ];
     let bit = |yes: bool, bit: u32| if yes { bit } else { 0 };
     let done = host.wait(host.submit(0, &lists[0]), 2_000_000_000);
@@ -245,6 +257,21 @@ pub unsafe extern "C" fn pn_vkb_conf_alias(host: &PnVkbConfHost, base: *mut u8) 
     src.write(|i| 0x1234_5600 + i);
     let done = host.wait(host.submit(0, &lists[1]), 2_000_000_000);
     let right = dst.holds(|i| 0x1234_5600 + i);
+    src.write(|i| 0x7a11_0000 + i);
+    let done = done && host.wait(host.submit(0, &lists[2]), 2_000_000_000);
+    let both = |i| match i {
+        i if i < WORDS as u32 / 2 => 0x7a11_0000 + i,
+        _ => CLEAR,
+    };
+    let (read, back) = (dst.holds(both), src.holds(both));
+    if right && done && !(read && back) {
+        log(format_args!(
+            "[RED] vk: mem.alias: a page the CPU and the GPU write in one submission: the GPU read it {}, the game reads it {}",
+            if read { "right" } else { "WRONG" },
+            if back { "right" } else { "WRONG" },
+        ));
+    }
+    let right = right && read && back;
     said |= bit(done, PN_CONF_ALIAS_DONE2) | bit(done && right, PN_CONF_ALIAS_RIGHT2);
     if said & PN_CONF_ALIAS_DONE1 == 0 || !done {
         std::mem::forget(lists); // the replay may still read them
