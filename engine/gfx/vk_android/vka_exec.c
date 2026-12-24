@@ -552,7 +552,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     vka_rw_point(g_cb, 'e', 0, 0, 0); vka_rw_commit(fence);   // DM_VK_RANGE_WATCH: the bytes at the submission's end, logged once it is done
     if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_op(PN_VKB_OP_WRITEBACK);
     vka_tex_writeback(g_cb);   // GPU texture writes made visible in guest storage before the host barrier
-    if (!g_cb) { vka_shadow_discard(); if (signal) vka_fence_cpu(signal, ops, n, post_run); else free(ops); return fence; }   // the GPU hangs: a wait in there did not end
+    if (!g_cb) { vka_shadow_discard(); effects_cpu(signal, fx); return fence; }   // the GPU hangs: a wait in there did not end
     vka_tex_pfb_commit(g_cb, fence);   // the texture IDs its shaders read through the pool: copied out for the host (the barrier below) and cleared
     uint64_t cut = 0;   // the game's fence goes there, and the tail's updates are the CPU's to store; 0: they are copied now
     if (tailed) tailed = pn_vkb_tail_commit(fence, signal, carried, &cut);
