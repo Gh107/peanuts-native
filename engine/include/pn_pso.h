@@ -171,6 +171,11 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_MODULE_COMPUTE_FORM 10
 
 /**
+ * The geometry shader behind a vertex shader that selects a layer, for primitives of `u` corners; none: it needs none.
+ */
+#define PN_MODULE_LAYER 11
+
+/**
  * The device has vertexPipelineStoresAndAtomics: vertex, tessellation and geometry modules may take the code
  * (`VKA_PFB_VTX_STORES`).
  */

@@ -597,6 +597,7 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
     assert_eq!(cfg.shader.gs_fill, -1);
     assert_eq!(cfg.shader.quad_shfl, -1);
     assert_eq!(cfg.shader.guarded_log2, -1);
+    assert_eq!(cfg.shader.vs_layer, -1);
     assert_eq!(cfg.shader.msaa_down, 0);
     assert!(cfg.shader.quad_deriv);
     assert_eq!(cfg.shader.img_decl, -1);
@@ -787,6 +788,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     env.insert("DM_VK_GS_FILL".into(), "1".into());
     env.insert("DM_VK_QUAD_SHFL".into(), "0".into());
     env.insert("DM_VK_GUARDED_LOG2".into(), "1".into());
+    env.insert("DM_VK_VS_LAYER".into(), "2".into());
     env.insert("DM_VK_MSAA_DOWN".into(), "1".into());
     env.insert("DM_VK_QUAD_DERIV".into(), "0".into());
     env.insert("DM_VK_IMG_DECL".into(), "1".into());
@@ -991,6 +993,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     assert_eq!(cfg.shader.gs_fill, 1);
     assert_eq!(cfg.shader.quad_shfl, 0);
     assert_eq!(cfg.shader.guarded_log2, 1);
+    assert_eq!(cfg.shader.vs_layer, 2);
     assert_eq!(cfg.shader.msaa_down, 1);
     assert!(!cfg.shader.quad_deriv);
     assert_eq!(cfg.shader.img_decl, 1);

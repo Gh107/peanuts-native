@@ -31,6 +31,7 @@ struct Said {
     outputs_kept: Few,
     images: Few,
     textures: Few,
+    layer: Few,
 }
 
 static SAID: LazyLock<Said> = LazyLock::new(Said::default);
@@ -227,6 +228,9 @@ fn tell(maker: &Maker, sh: &Shader, r: &PnModuleRecipe, got: &Outcome) {
             "pixel shader {key:016x}: float outputs {u} (uint) / {s} (int) retyped for their integer targets (their bits written as they are)"
         )),
         PN_MODULE_IMAGES => images(key, r, got),
+        PN_MODULE_LAYER if m == 0 && !why.is_empty() && said.layer.within(8) => red(&format!(
+            "vertex shader {key:016x}: no geometry shader made that selects its layer ({why}): all is drawn into the first one"
+        )),
         PN_MODULE_TEXTURES if said.textures.within(32) => {
             if m != 0 {
                 log(&format!(

@@ -6,7 +6,7 @@ use rt_gpu_hal::device_facts::PN_HAL_NO_QUEUE;
 use rt_gpu_hal::present_queue::{offered, pick, pn_hal_create_device, pn_hal_present_queue};
 use rt_gpu_hal::{VK_DRIVER_ID_MESA_TURNIP, VK_DRIVER_ID_QUALCOMM_PROPRIETARY};
 use std::cell::RefCell;
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void};
 use std::ptr::{null, null_mut};
 
 const QUALCOMM: i32 = VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
@@ -70,6 +70,17 @@ struct DeviceInfo {
 /// The queues of one call, as (family, count).
 type Queues = Vec<(u32, u32)>;
 
+/// `VkBaseInStructure`, the end of a chain, and five extensions.
+#[repr(C)]
+struct Rest {
+    s_type: i32,
+    p_next: *const c_void,
+    names: [*const c_char; 5],
+}
+// SAFETY: constants.
+unsafe impl Sync for Rest {}
+static REST: Rest = Rest { s_type: 0, p_next: null(), names: [c"VK_KHR_swapchain".as_ptr(); 5] };
+
 thread_local! {
     /// What each call asked for, and the results still to give.
     static ASKED: RefCell<Vec<Queues>> = const { RefCell::new(Vec::new()) };
@@ -87,9 +98,9 @@ unsafe extern "C" fn create(
     let queues = unsafe {
         let i = &*info.cast::<DeviceInfo>();
         // the rest of the caller's structure comes through
-        assert_eq!((i.s_type, i.p_next as usize, i.flags), (3, 22, 0));
+        assert_eq!((i.s_type, i.p_next, i.flags), (3, (&raw const REST).cast(), 0));
         assert_eq!((i.enabled_layer_count, i.enabled_extension_count), (0, 5));
-        assert_eq!(i.pp_enabled_extension_names as usize, 33);
+        assert_eq!(i.pp_enabled_extension_names, (&raw const REST.names).cast());
         assert!(i.pp_enabled_layer_names.is_null() && i.p_enabled_features.is_null());
         std::slice::from_raw_parts(i.p_queue_create_infos, i.queue_create_info_count as usize)
     };
@@ -123,14 +134,14 @@ fn make(
     ANSWERS.set(answers.to_vec());
     let info = DeviceInfo {
         s_type: 3,
-        p_next: 22 as *const c_void,
+        p_next: (&raw const REST).cast(),
         flags: 0,
         queue_create_info_count: 0,
         p_queue_create_infos: null(),
         enabled_layer_count: 0,
         pp_enabled_layer_names: null(),
         enabled_extension_count: 5,
-        pp_enabled_extension_names: 33 as *const c_void,
+        pp_enabled_extension_names: (&raw const REST.names).cast(),
         p_enabled_features: null(),
     };
     let (mut family, mut index, mut refused, mut device) = (sparse, own, 7, null_mut());

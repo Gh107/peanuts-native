@@ -137,6 +137,8 @@ pub unsafe extern "C" fn pn_hal_create_device(
     // SAFETY: as the caller's; the queues outlive each call.
     unsafe {
         let base = info.cast::<DeviceInfo>().read();
+        let names = base.extension_names.cast();
+        super::vertex_layer::note(base.next, names, base.extensions, driver_id);
         let make = |queues: &[QueueInfo]| {
             let info = DeviceInfo {
                 queue_infos: queues.len() as u32,

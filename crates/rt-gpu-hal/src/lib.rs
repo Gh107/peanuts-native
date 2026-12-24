@@ -23,6 +23,7 @@ pub mod panvk_hints;
 pub mod present_queue;
 pub mod push_storage;
 pub mod timeline_wait;
+pub mod vertex_layer;
 
 pub use adaptive::{
     adapt_init, adapt_step, adpf_format_fail, adpf_session_policy, pn_hal_adapt_init,
@@ -45,10 +46,11 @@ pub use defaults::{
 };
 pub use caps_off::{
     parse_caps_off, pn_hal_caps_off, PN_CAP_OFF_DUAL_SRC, PN_CAP_OFF_IMAGE_ALIAS, PN_CAP_OFF_INST_DIV,
-    PN_CAP_OFF_LOGIC_OP, PN_CAP_OFF_NULL_DESC,
+    PN_CAP_OFF_LOGIC_OP, PN_CAP_OFF_NULL_DESC, PN_CAP_OFF_SHADER_LAYER,
 };
 pub use budget::{pn_budget_hang, pn_budget_note, pn_budget_tiles};
 pub use present_queue::{pn_hal_create_device, pn_hal_present_queue, PnHalCreateDevice};
+pub use vertex_layer::{LayerWay, VertexLayer, vertex_layer};
 pub use push_storage::{pn_hal_push_storage_install, pn_hal_push_storage_stats};
 pub use timeline_wait::{pn_hal_timeline_timeout_answer, pn_hal_timeline_wait_install};
 pub use device_facts::{

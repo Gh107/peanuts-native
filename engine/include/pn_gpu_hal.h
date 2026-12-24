@@ -50,6 +50,11 @@
 #define PN_CAP_OFF_LOGIC_OP (1 << 4)
 
 /**
+ * `shader_layer`: a vertex shader cannot select a layer or viewport (`vertex_layer.rs`).
+ */
+#define PN_CAP_OFF_SHADER_LAYER (1 << 5)
+
+/**
  * Days a row past its review date is still applied.
  */
 #define PN_COMPAT_GRACE_DAYS 90

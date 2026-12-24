@@ -146,11 +146,11 @@ A bit is set only where code outside the HAL acts on it (principle: driver decis
 **Capabilities counted as missing** (`DM_VK_CAPS_OFF`, `caps_off.rs`): to tell a driver's fault from the replay's own
 stand-in path, a device that has a capability can take the path of one that lacks it. `vka_hal_init_caps()` passes the
 switch's names to `pn_hal_caps_off`, which clears the device's `null_desc`, `divisor`, `dual_src` and `logic_op` flags
-it names and returns `PN_CAP_OFF_*` bits; `evaluate_hal` takes them as `caps_off`, counts `nullDescriptor` as missing and
+it names, counts the device as one whose vertex shaders select no layer for `shader_layer`, and returns `PN_CAP_OFF_*` bits; `evaluate_hal` takes them as `caps_off`, counts `nullDescriptor` as missing and
 adds `PN_QUIRK_NO_IMAGE_ALIASING` for `image_alias`. The backend stays the device's own. It is read once, at start, and
 the log names what it turned off (the `draw path` line before it still shows the device's own flags). The RG406V's Mali
-system driver lacks all five (its `draw path` line in job `20261218-094917-2566039-hal-mvdk-bcn2`: null descriptors,
-instance divisors, logic op and dual source no; image aliasing is a `MaliStock` quirk), so `DM_VK_CAPS_OFF=all` on the
+system driver lacks all six (its `draw path` line in job `20261218-094917-2566039-hal-mvdk-bcn2`: null descriptors,
+instance divisors, logic op and dual source no; image aliasing is a `MaliStock` quirk; `shaderOutputLayer` 0 in its `vkjson`), so `DM_VK_CAPS_OFF=all` on the
 Thor replays a capture with its stand-ins (`tools/android_replay.py --env DM_VK_CAPS_OFF=all`). What it does not
 reproduce: the device still enables those features at `vkCreateDevice`, pipelines from the prewarm and hot lists keep
 their recorded keys, the other quirks and defaults of `MaliStock` stay off, and Mali also lacks push descriptors and

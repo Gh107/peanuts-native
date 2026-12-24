@@ -386,6 +386,7 @@ static int init_once(void) {
     if (x_cr) dext[ndext++] = VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME;
     V.mem_budget = has_ext(de, nde, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);   // the image heap's budget, for the texture cache's limit (vka_tex.c img_limit_update)
     if (V.mem_budget) dext[ndext++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
+    if (has_ext(de, nde, VK_EXT_SHADER_VIEWPORT_INDEX_LAYER_EXTENSION_NAME)) dext[ndext++] = VK_EXT_SHADER_VIEWPORT_INDEX_LAYER_EXTENSION_NAME;   // (a module that selects a layer asks for it: rt-gpu-hal vertex_layer.rs)
     // Vulkan 1.2 fallback extensions promoted to core in Vulkan 1.3
     int x_dr = !dev_v13 && has_ext(de, nde, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
     int x_dsr = !dev_v13 && has_ext(de, nde, VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME);
@@ -408,7 +409,6 @@ static int init_once(void) {
     if (x_ssc) dext[ndext++] = VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME;
     if (x_tl) dext[ndext++] = VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME;
     free(de);
-
     // Every feature the device has, but capture-replay and robustness (they cost; buffer robustness is on where a driver needs it, below); the shader side takes what it needs from the same device
     VkPhysicalDeviceMapMemoryPlacedFeaturesEXT fmp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT};
     VkPhysicalDeviceMaintenance5Features fm5 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES};   // bounded draw ranges

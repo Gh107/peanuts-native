@@ -543,3 +543,13 @@ fn a_careful_module_has_no_names_and_no_specialization() {
     );
     assert_eq!(chain::plain(set(7), 1, 0).unwrap(), set(7));
 }
+
+#[test]
+fn a_device_made_out_to_lack_the_layer_after_the_host_was_made() {
+    let m = Maker::new(host());
+    assert_eq!(m.way(true, false), None, "modules stay as they are");
+    let none = std::ptr::null_mut();
+    // SAFETY: a terminated list, no flags.
+    unsafe { rt_gpu_hal::pn_hal_caps_off(c"shader_layer".as_ptr(), none, none, none, none) };
+    assert_eq!(m.way(true, false), Some(rt_gpu_hal::LayerWay::Geometry));
+}

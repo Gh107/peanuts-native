@@ -7,6 +7,7 @@
 
 use crate::diag;
 use crate::facts::*;
+use crate::pipeline::describe::neighbours;
 use crate::state::{Blend, Color, PnVkbState, Polygon};
 use crate::vertex::{PnVkbKeyVertex, PnVkbVertex};
 pub use rt_pso::prewarm::record::{PnVkbKey, PnVkbKeyBlend};
@@ -288,6 +289,10 @@ fn fill(k: &mut PnVkbKey, f: &PnVkbFacts, pass: &PnVkbPass, state: &PnVkbState) 
     k.topo = if has(PN_VKB_DRAW_MESH) {
         0
     } else {
+        if (6..=9).contains(&f.topology) {
+            // SAFETY: the draw's vertex shader, which outlives it.
+            unsafe { neighbours(f.vertex, f.topology) };
+        }
         pn_rg_topology_class(f.topology) as u8
     };
     k.patch_cp = if f.topology == VK_PATCH_LIST {

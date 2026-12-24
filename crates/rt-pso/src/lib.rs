@@ -65,6 +65,7 @@ pub mod table_pool;
 pub mod tbuf_atomic;
 mod tf;
 pub mod turn;
+pub mod vertex_layer;
 pub mod vin_retype;
 mod words;
 pub mod zonly;

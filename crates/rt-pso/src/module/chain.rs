@@ -217,7 +217,7 @@ impl Maker {
     }
 
     /// The base module's words.
-    fn base(&self, sh: &Shader) -> Result<Vec<u32>, String> {
+    pub(super) fn base(&self, sh: &Shader) -> Result<Vec<u32>, String> {
         self.load(sh, BASE)
             .unwrap_or_else(|| Err(String::new()))
             .map(|w| w.0)
@@ -355,6 +355,7 @@ impl Maker {
                 _ => {}
             }
         }
+        w = self.layered(sh, w);
         h.capture(sh.key, &w).unwrap_or(w)
     }
 
@@ -569,6 +570,7 @@ impl Maker {
                     o
                 }))
             }),
+            PN_MODULE_LAYER => self.layer_shader(sh, r.u as u32),
             // A task or mesh shader's base words for its compute form: the rewrite of the device's compute stage, not the
             // mesh stage's
             PN_MODULE_COMPUTE_FORM => match variant(None, BASE, &mut out) {
@@ -762,4 +764,6 @@ mod kinds {
     pub const PN_MODULE_REMAPPED: u32 = 9;
     /// The words a task or mesh shader's compute form is made from.
     pub const PN_MODULE_COMPUTE_FORM: u32 = 10;
+    /// The geometry shader behind a vertex shader that selects a layer, for primitives of `u` corners; none: it needs none.
+    pub const PN_MODULE_LAYER: u32 = 11;
 }

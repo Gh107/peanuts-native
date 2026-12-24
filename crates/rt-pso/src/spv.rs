@@ -118,6 +118,7 @@ pub(crate) const OP_TYPE_ARRAY: u32 = 28;
 pub(crate) const OP_TYPE_RUNTIME_ARRAY: u32 = 29;
 pub(crate) const OP_TYPE_STRUCT: u32 = 30;
 pub(crate) const OP_TYPE_POINTER: u32 = 32;
+pub(crate) const OP_TYPE_FUNCTION: u32 = 33;
 pub(crate) const OP_TYPE_FORWARD_POINTER: u32 = 39;
 pub(crate) const OP_CONSTANT_TRUE: u32 = 41;
 pub(crate) const OP_CONSTANT_FALSE: u32 = 42;

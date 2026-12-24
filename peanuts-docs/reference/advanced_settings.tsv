@@ -690,6 +690,7 @@ DM_VK_VIN_DYN	developer	Graphics			text		On where the device has it; off with Qu
 DM_VK_VIN_SCALED_CVT	developer	Graphics			text		1 on Qualcomm's driver before 512.800 or when scaled vertex formats lack VERTEX_BUFFER, 0 otherwise	both						
 DM_VK_VIN_SKIP	developer	Graphics			text			both						
 DM_VK_VMIRROR	developer	Graphics			text			both						
+DM_VK_VS_LAYER	developer	Graphics			text		what the device has	both						
 DM_VK_VWIN	developer	Graphics			text			both						
 DM_VK_WATCHDOG	developer	Diagnostics			text			both						
 DM_VK_WORKER	developer	Graphics			text			both						

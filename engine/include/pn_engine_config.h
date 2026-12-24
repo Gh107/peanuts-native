@@ -2708,6 +2708,12 @@ typedef struct PnShaderConfig {
      */
     int32_t guarded_log2;
     /**
+     * `DM_VK_VS_LAYER`: how a vertex shader selects the layer it draws into: `-1` = what the device has, `0` = as the
+     * library has it, `1` = with Vulkan 1.2's capabilities, `2` = through a geometry shader, `3` = not at all: all goes into
+     * the first one.
+     */
+    int32_t vs_layer;
+    /**
      * `DM_VK_MSAA_DOWN`: 2x textures made and read as 1x: `0` = off, `1` = where the device has no 2x targets, `2` =
      * everywhere.
      */

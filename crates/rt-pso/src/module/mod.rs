@@ -9,6 +9,7 @@ pub mod chain;
 pub mod host;
 mod images;
 pub mod kept;
+mod layers;
 /// cbindgen:ignore
 pub mod library;
 mod subgroups;
@@ -40,6 +41,7 @@ pub struct Maker {
     one_lane_said: Once,
     base_told: Mutex<Vec<u64>>,
     said: Said,
+    layers_said: layers::Said,
 }
 
 unsafe extern "C" fn undecoded(_: *mut c_void, _: usize, _: *const c_void, _: usize) -> usize {
@@ -57,6 +59,7 @@ impl Maker {
             one_lane_said: Once::new(),
             base_told: Mutex::default(),
             said: Said::default(),
+            layers_said: layers::Said::default(),
         }
     }
 

@@ -1045,6 +1045,11 @@ impl PnEngineConfig {
         {
             self.shader.guarded_log2 = i32::from(i != 0);
         }
+        if let Some(v) = get_nonempty("DM_VK_VS_LAYER")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.shader.vs_layer = i.clamp(-1, 3);
+        }
         if let Some(v) = get_nonempty("DM_VK_MSAA_DOWN")
             && let Some(i) = parse_c_i32(&v)
         {

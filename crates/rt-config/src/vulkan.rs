@@ -749,6 +749,10 @@ pub struct PnShaderConfig {
     pub quad_shfl: i32,
     /// `DM_VK_GUARDED_LOG2`: `-1` = HAL default (`guarded_log2`: Arm's driver), `0` = off, `1` = on.
     pub guarded_log2: i32,
+    /// `DM_VK_VS_LAYER`: how a vertex shader selects the layer it draws into: `-1` = what the device has, `0` = as the
+    /// library has it, `1` = with Vulkan 1.2's capabilities, `2` = through a geometry shader, `3` = not at all: all goes into
+    /// the first one.
+    pub vs_layer: i32,
     /// `DM_VK_MSAA_DOWN`: 2x textures made and read as 1x: `0` = off, `1` = where the device has no 2x targets, `2` =
     /// everywhere.
     pub msaa_down: i32,
@@ -803,6 +807,7 @@ impl Default for PnShaderConfig {
             gs_fill: -1,
             quad_shfl: -1,
             guarded_log2: -1,
+            vs_layer: -1,
             msaa_down: 0,
             quad_deriv: true,
             img_decl: -1,

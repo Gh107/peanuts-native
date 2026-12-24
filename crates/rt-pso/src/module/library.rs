@@ -7,6 +7,7 @@ use crate::shader_library::{View, pn_shlib_decode, pn_shlib_module};
 use std::ffi::{CStr, c_char, c_void};
 
 /// DMSH_VK_STAGE_*
+pub const VS: u8 = 0;
 pub const TCS: u8 = 1;
 pub const TES: u8 = 2;
 pub const GS: u8 = 3;

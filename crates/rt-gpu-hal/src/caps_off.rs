@@ -17,13 +17,16 @@ pub const PN_CAP_OFF_INST_DIV: u32 = 1 << 2;
 pub const PN_CAP_OFF_DUAL_SRC: u32 = 1 << 3;
 /// `logic_op`: no `logicOp`.
 pub const PN_CAP_OFF_LOGIC_OP: u32 = 1 << 4;
+/// `shader_layer`: a vertex shader cannot select a layer or viewport (`vertex_layer.rs`).
+pub const PN_CAP_OFF_SHADER_LAYER: u32 = 1 << 5;
 
-const NAMES: [(&str, u32); 5] = [
+const NAMES: [(&str, u32); 6] = [
     ("null_desc", PN_CAP_OFF_NULL_DESC),
     ("image_alias", PN_CAP_OFF_IMAGE_ALIAS),
     ("inst_div", PN_CAP_OFF_INST_DIV),
     ("dual_src", PN_CAP_OFF_DUAL_SRC),
     ("logic_op", PN_CAP_OFF_LOGIC_OP),
+    ("shader_layer", PN_CAP_OFF_SHADER_LAYER),
 ];
 
 /// The bits of a comma-separated list of names (`all` is every one, `none` or `0` none), and the names it does not know.
@@ -75,6 +78,9 @@ pub unsafe extern "C" fn pn_hal_caps_off(
             unsafe { *flag = 0 };
         }
     }
+    if bits & PN_CAP_OFF_SHADER_LAYER != 0 {
+        crate::vertex_layer::without();
+    }
     let mut err = std::io::stderr();
     if bits != 0 {
         let names: Vec<&str> = NAMES.iter().filter(|(_, b)| bits & b != 0).map(|(n, _)| *n).collect();
@@ -83,7 +89,7 @@ pub unsafe extern "C" fn pn_hal_caps_off(
     if !unknown.is_empty() {
         let _ = writeln!(
             err,
-            "[dm] [RED] hal: DM_VK_CAPS_OFF names {} it does not know (it knows null_desc, image_alias, inst_div, dual_src, logic_op, all, none)",
+            "[dm] [RED] hal: DM_VK_CAPS_OFF names {} it does not know (it knows null_desc, image_alias, inst_div, dual_src, logic_op, shader_layer, all, none)",
             unknown.join(", ")
         );
     }

@@ -5,15 +5,16 @@
 use rt_gpu_hal::{
     bcn_mode_name, evaluate_hal, parse_caps_off, pn_hal_caps_off, PnHalProbeInput,
     PN_CAP_OFF_DUAL_SRC, PN_CAP_OFF_IMAGE_ALIAS, PN_CAP_OFF_INST_DIV, PN_CAP_OFF_LOGIC_OP,
-    PN_CAP_OFF_NULL_DESC, PN_QUIRK_NO_IMAGE_ALIASING, PN_QUIRK_NO_NULL_DESCRIPTOR,
-    VK_DRIVER_ID_MESA_TURNIP, VK_VENDOR_QUALCOMM,
+    PN_CAP_OFF_NULL_DESC, PN_CAP_OFF_SHADER_LAYER, PN_QUIRK_NO_IMAGE_ALIASING, PN_QUIRK_NO_NULL_DESCRIPTOR,
+    VK_DRIVER_ID_MESA_TURNIP, VK_VENDOR_QUALCOMM, VertexLayer, vertex_layer,
 };
 
 const ALL: u32 = PN_CAP_OFF_NULL_DESC
     | PN_CAP_OFF_IMAGE_ALIAS
     | PN_CAP_OFF_INST_DIV
     | PN_CAP_OFF_DUAL_SRC
-    | PN_CAP_OFF_LOGIC_OP;
+    | PN_CAP_OFF_LOGIC_OP
+    | PN_CAP_OFF_SHADER_LAYER;
 
 #[test]
 fn names_parse_to_their_bits_and_unknown_ones_are_returned() {
@@ -25,7 +26,7 @@ fn names_parse_to_their_bits_and_unknown_ones_are_returned() {
         (PN_CAP_OFF_NULL_DESC | PN_CAP_OFF_DUAL_SRC, vec![])
     );
     assert_eq!(
-        parse_caps_off("null_desc,image_alias,inst_div,dual_src,logic_op"),
+        parse_caps_off("null_desc,image_alias,inst_div,dual_src,logic_op,shader_layer"),
         (ALL, vec![])
     );
     assert_eq!(parse_caps_off("all"), (ALL, vec![]));
@@ -56,7 +57,9 @@ fn the_flags_it_names_are_cleared_and_the_others_kept() {
     };
     assert_eq!((bits, null_desc, dual_src), (0, 1, 1));
     let null = core::ptr::null_mut();
+    assert!(vertex_layer().extension, "as it is until a device says otherwise");
     assert_eq!(unsafe { pn_hal_caps_off(c"all".as_ptr(), null, null, null, null) }, ALL);
+    assert_eq!(vertex_layer(), VertexLayer::default());
 }
 
 #[test]

@@ -8,6 +8,7 @@ use super::layouts::PnVkbLayout;
 use super::make::Host;
 use super::modules::{Owner, compute, module};
 use super::vk::{self, *};
+use crate::diag;
 use crate::facts::PnVkbShader;
 use rt_pso::description::{dynamic_states, retyped_outputs, unwritten_targets};
 use rt_pso::heavy::pn_heavy_has;
@@ -20,7 +21,7 @@ use rt_pso::pn_pso_stages_pick;
 use rt_pso::prewarm::record::Key;
 use std::ffi::c_void;
 use std::ptr::{from_ref, null};
-use std::sync::atomic::{AtomicU64, Ordering::Acquire};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Acquire, Ordering::Relaxed};
 
 /// The replay's stages (`VKA_NSTAGE`).
 pub(super) const VERTEX: usize = 0;
@@ -37,8 +38,54 @@ const F_GL_DEPTH: u16 = 1024;
 const F_ALPHA_TEST: u16 = 2048;
 const SPEC_GL_DEPTH: u32 = 0;
 const SPEC_ALPHA_FUNC: u32 = 1;
+/// `VK_SHADER_STAGE_GEOMETRY_BIT`
+const GEOMETRY_STAGE: u32 = 8;
 /// `VKA_FS_RETYPE`
 const RETYPED: i32 = 4;
+
+/// Of a primitive of this `VkPrimitiveTopology`; 0: a patch. (A key has only the topology's class: one with neighbours
+/// counts as one without, see [`neighbours`].)
+fn corners(topology: u8) -> u32 {
+    match topology {
+        0 => 1,
+        1 | 2 => 2,
+        3..=5 => 3,
+        _ => 0,
+    }
+}
+
+/// A geometry shader of ours selects some vertex shader's layer.
+static LAYERED: AtomicBool = AtomicBool::new(false);
+
+/// A draw of lines or triangles with neighbours, which the geometry shader that selects its vertex shader's layer does not
+/// take: said in the log, from the second such draw on.
+///
+/// # Safety
+/// `vertex` is null or the first part of a [`PnVkbPipelineShader`] that lives as long as the process.
+#[cold]
+pub unsafe fn neighbours(vertex: *const PnVkbShader, topology: i32) {
+    static SAID: AtomicI32 = AtomicI32::new(0);
+    if !LAYERED.load(Relaxed) || SAID.load(Relaxed) >= 8 {
+        return;
+    }
+    let r = PnModuleRecipe {
+        kind: PN_MODULE_LAYER,
+        u: if topology < 8 { 2 } else { 3 },
+        ..Default::default()
+    };
+    // SAFETY: as documented; its modules live as long as it does.
+    let made = unsafe {
+        let shader = vertex.cast::<PnVkbPipelineShader>().as_ref();
+        shader.and_then(|s| Some((s.key(), s.modules.cast::<Kept>().as_ref()?.find(&r)?)))
+    };
+    if let Some((key, 1..)) = made {
+        diag::red(&SAID, 8, move || {
+            format!(
+                "vertex shader {key:016x}: primitives with neighbours, and a geometry shader selects its layer that takes them without: they may be drawn wrong"
+            )
+        });
+    }
+}
 
 /// The first part of the replay's `vka_shader` (`vka.h`), read in place.
 #[repr(C)]
@@ -484,6 +531,20 @@ impl<'a> Description<'a> {
             }
             self.stages[n] = stage;
             n += 1;
+            // The device's vertex stage may not select a layer: a geometry shader of ours does (rt-pso vertex_layer.rs)
+            if *at == VERTEX && Some(at) == last {
+                let r = PnModuleRecipe {
+                    kind: PN_MODULE_LAYER,
+                    u: corners(k.topo).into(),
+                    ..Default::default()
+                };
+                let through = s.module(r);
+                if through != 0 {
+                    LAYERED.store(true, Relaxed);
+                    self.stages[n] = vk::stage(GEOMETRY_STAGE, through);
+                    n += 1;
+                }
+            }
         }
         // A pixel module that reports its pool reads was given early depth tests where they give the late ones' result;
         // alpha to coverage, or its alpha test on, takes the twin without them (driver.rs)
