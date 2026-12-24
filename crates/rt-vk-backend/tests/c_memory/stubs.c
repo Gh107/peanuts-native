@@ -103,7 +103,8 @@ uint64_t dm_guest_unmapped(uintptr_t a, size_t n) { (void)a, (void)n; return 0; 
 module_t *module_of(const void *p) { (void)p; return NULL; }
 int nvn_shader_pools_deferred(void) { return 0; }
 int nvn_sparse_has(void) { return 0; }
-uint64_t nvn_sparse_gen(void) { return 1; }
+static uint64_t sparse_maps = 1;
+uint64_t nvn_sparse_gen(void) { return sparse_maps; }
 uint64_t nvn_sparse_run(uint64_t a, uint64_t n, uint64_t *p) { (void)a, (void)n, (void)p; return 0; }
 int nvn_sparse_runs(uint64_t *a, uint64_t *b, uint64_t *p, int max) { (void)a, (void)b, (void)p, (void)max; return 0; }
 int plat_maps_count(int *max) { *max = 65530; return 1000; }

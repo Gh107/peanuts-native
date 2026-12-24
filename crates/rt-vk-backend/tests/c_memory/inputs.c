@@ -115,6 +115,11 @@ static void look_up(void) {
     b = NULL, o = 0;
     uint64_t run = vka_addr_run(at, len, &b, &o);
     EVENT("run", run, U(b), o);
+    for (int i = 0; i < 2; i++) {   // the second time the replay thread may have kept the answer
+        b = NULL, o = 0;
+        run = vka_gpu_addr_run(at, len, &b, &o);
+        EVENT("resolved run", run, U(b), o);
+    }
 }
 static void ask(void) { uint64_t len; uintptr_t at = some(&len); EVENT("need", at, len); if (below(3)) gpb_pool_need((void *)at, len, "a buffer"); else gpb_pool_place((void *)at, len, "a texture"); }
 static void track(void) {   // the pages of a texture are write-protected
@@ -183,6 +188,7 @@ static void world(uint64_t number, int steps) {
     pthread_t t;
     if (pthread_create(&t, NULL, game_thread, NULL)) wrong("no thread");
     vka_mem_rec_thread();
+    sparse_maps = number % 3 == 0;   // (else no virtual pool was ever mapped)
     if (below(2)) {   // its page is one the game keeps, where pools come and go
         intruder_page = (uint32_t)below(2048), intruder_at = (_Atomic uint64_t *)(GUEST + (size_t)intruder_page * PAGE);
         if (pthread_create(&t, NULL, intruder, NULL)) wrong("no thread");
