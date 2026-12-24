@@ -576,6 +576,11 @@ extern uint32_t g_diag;
 #define PN_COMPILE_AGAIN 512
 
 /**
+ * Frames in flight: descriptor sets, FSR's images and the overlay's uploads are there once for each (`NFRAME`).
+ */
+#define PN_VKB_PRESENT_SLOTS 3
+
+/**
  * Mesh draws on a device without `VK_EXT_mesh_shader`.
  */
 #define PN_VKB_SKIP_MESH 0
@@ -700,9 +705,33 @@ typedef enum PnVkbSegMade {
 } PnVkbSegMade;
 
 /**
+ * The steps that scale a picture up in place of the blit.
+ *
+ */
+typedef enum PnVkbPresentScaler {
+    /**
+     * The CRT look (`DM_VK_CRT`).
+     */
+    PnVkbPresentScaler_Crt,
+    /**
+     * Snapdragon Game Super Resolution 1 (`DM_VK_PRESENT_SGSR`).
+     */
+    PnVkbPresentScaler_Sgsr,
+    /**
+     * FSR 1 (`DM_VK_FSR`).
+     */
+    PnVkbPresentScaler_Fsr,
+} PnVkbPresentScaler;
+
+/**
  * The effects a commit hands over, until [`pn_vkb_effects_ship`].
  */
 typedef struct PnVkbEffects PnVkbEffects;
+
+/**
+ * The present thread's steps and their Vulkan objects, each made at its first use and kept.
+ */
+typedef struct PnVkbPresent PnVkbPresent;
 
 /**
  * A piece of the replay's scratch memory: the `VkBuffer` and where in it.
@@ -2712,6 +2741,89 @@ typedef struct PnVkbPipelineCounts {
     uint64_t kept_ns;
     uint64_t waited_ns;
 } PnVkbPipelineCounts;
+
+/**
+ * What the steps ask the replay for beyond [`PnVkbTexHost`].
+ */
+typedef struct PnVkbPresentHost {
+    /**
+     * `vkGetDeviceProcAddr`: the present thread's commands go to the driver, not through the replay's encoder.
+     */
+    PnVkbFn (*get_proc)(void*, const char*);
+    /**
+     * The replay's own `vkCreateGraphicsPipelines`, `vkCmdBeginRendering` and `vkCmdEndRendering`.
+     */
+    PnVkbFn create_graphics_pipelines;
+    PnVkbFn begin_rendering;
+    PnVkbFn end_rendering;
+    /**
+     * A 2D view of level 0 of a held image in `format`, red and blue swapped or not; 0 = it has none.
+     */
+    uint64_t (*view)(void *image, int32_t format, bool swap_rb);
+    /**
+     * The corner chosen for an overlay block (0 the top left; `overlay.rs` `place`), null = the usual one.
+     */
+    int (*corner)(int slot, int usual);
+    /**
+     * SPIR-V of `rot.vert` and `rot.frag`, which the replay's scaled copies draw with, too. Sizes in bytes.
+     */
+    const uint32_t *turn_vertex;
+    size_t turn_vertex_size;
+    const uint32_t *turn_fragment;
+    size_t turn_fragment_size;
+} PnVkbPresentHost;
+
+/**
+ * The swapchain image a frame is drawn into, with the command buffer and the slot of the frame.
+ */
+typedef struct PnVkbPresentTarget {
+    void *cmd;
+    uint32_t slot;
+    uint64_t image;
+    /**
+     * Its view as a colour attachment, 0 = none.
+     */
+    uint64_t view;
+    int32_t format;
+    uint32_t width;
+    uint32_t height;
+    /**
+     * The swapchain's `preTransform`.
+     */
+    uint32_t turn;
+} PnVkbPresentTarget;
+
+/**
+ * The game's picture and where it goes.
+ */
+typedef struct PnVkbPresentPicture {
+    /**
+     * The held `vka_img`, null = there is nothing to draw but the black around it.
+     */
+    void *image;
+    /**
+     * The format to read it in, and the texture's number and `NVNformat` for the log.
+     */
+    int32_t format;
+    uint64_t serial;
+    int nvn_format;
+    /**
+     * The texture's size, the part of it that is shown and the place on the display, as the user sees it: x, y, width, height.
+     */
+    uint32_t width;
+    uint32_t height;
+    int32_t part[4];
+    int32_t place[4];
+    /**
+     * Stored from its lower-left corner.
+     */
+    bool bottom_up;
+    bool swap_rb;
+    /**
+     * Filtered, not the nearest texel ([`pn_vkb_present_turned`] alone).
+     */
+    bool linear;
+} PnVkbPresentPicture;
 
 /**
  * The warning's window and, once it fired, what it says. All zeros at first.
@@ -5135,6 +5247,109 @@ void pn_vkb_parts_line(char *out, size_t n);
  * `out` has `n` writable bytes.
  */
 void pn_vkb_async_line(char *out, size_t n);
+
+/**
+ * The present thread's steps. Nothing is made yet.
+ *
+ * # Safety
+ *
+ * `host` points to a table whose functions are what they are named after and whose shaders outlive the process's Vulkan
+ * device.
+ */
+struct PnVkbPresent *pn_vkb_present_new(const struct PnVkbPresentHost *host);
+
+/**
+ * Whether the turned copy can be drawn into images of `format`; made here if it was not. A failure is logged once and
+ * leaves the turn to the compositor.
+ *
+ * # Safety
+ *
+ * `present` is null or from [`pn_vkb_present_new`], used by the present thread alone.
+ */
+bool pn_vkb_present_turned_ready(struct PnVkbPresent *present,
+                                 int32_t format);
+
+/**
+ * Whether the turned copy failed for good.
+ *
+ * # Safety
+ *
+ * As [`pn_vkb_present_turned_ready`].
+ */
+bool pn_vkb_present_turned_failed(const struct PnVkbPresent *present);
+
+/**
+ * The picture drawn into its place on the target, turned by the swapchain's `preTransform`, black around it. The target
+ * is left ready to present, unless there is nothing to draw with.
+ *
+ * # Safety
+ *
+ * As [`pn_vkb_present_turned_ready`]; the other two point to what their types say, the command buffer is being recorded.
+ */
+void pn_vkb_present_turned(struct PnVkbPresent *present,
+                           const struct PnVkbPresentTarget *target,
+                           const struct PnVkbPresentPicture *picture);
+
+/**
+ * The picture scaled up into its place on the target, turned as [`pn_vkb_present_turned`] does. false = nothing was
+ * recorded (the step cannot be made here, or the picture cannot be sampled): the caller scales it another way.
+ *
+ * # Safety
+ *
+ * As [`pn_vkb_present_turned`], with an image in `picture`; the slot's last frame is done on the GPU.
+ */
+bool pn_vkb_present_scaled(struct PnVkbPresent *present,
+                           enum PnVkbPresentScaler scaler,
+                           const struct PnVkbPresentTarget *target,
+                           const struct PnVkbPresentPicture *picture);
+
+/**
+ * Whether SGSR 1 cannot be drawn on this device: FSR 1 takes its place.
+ *
+ * # Safety
+ *
+ * As [`pn_vkb_present_turned_ready`].
+ */
+bool pn_vkb_present_sgsr_failed(const struct PnVkbPresent *present);
+
+/**
+ * Frees FSR's image between its two passes of `slot`. The GPU is done with the slot's last frame.
+ *
+ * # Safety
+ *
+ * As [`pn_vkb_present_turned_ready`].
+ */
+void pn_vkb_present_fsr_free(struct PnVkbPresent *present, uint32_t slot);
+
+/**
+ * The launcher's blocks drawn over the target, which holds the picture and is ready to present before and after. Nothing
+ * is recorded while no block is set.
+ *
+ * # Safety
+ *
+ * As [`pn_vkb_present_turned`]; the slot's last frame is done on the GPU.
+ */
+void pn_vkb_present_overlay(struct PnVkbPresent *present,
+                            const struct PnVkbPresentTarget *target);
+
+/**
+ * Sets block `slot` from `h` rows of `w` premultiplied RGBA8 pixels, `stride` bytes apart; null or an odd size = no
+ * block. false = the launcher draws it itself.
+ *
+ * # Safety
+ *
+ * `pixels` is null or points to as many rows. Any thread.
+ */
+bool pn_vkb_present_overlay_set(int slot,
+                                const void *pixels,
+                                int w,
+                                int h,
+                                int stride);
+
+/**
+ * 1 = the present draws the overlay, 0 = it has not yet, below 0 = it cannot: the launcher draws it.
+ */
+int pn_vkb_present_overlay_state(void);
 
 /**
  * Takes the counters of `frame`, all of them since the start: `work` = draws and dispatches that ran, `dev` = the

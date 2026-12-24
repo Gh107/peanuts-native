@@ -1,12 +1,12 @@
-"""The CRT filter on the bottom screen's companion page (dev.peanuts.companion.CompanionCrt): the same looks as the top screen's present (crt.frag, vka_present.c
-crt_copy), drawn as an AGSL RuntimeShader on the page's ImageView. The two copies are kept in step by hand; these checks catch them drifting apart."""
+"""The CRT filter on the bottom screen's companion page (dev.peanuts.companion.CompanionCrt): the same looks as the top screen's present (crt.frag, rt-vk-backend's
+present/passes.rs), drawn as an AGSL RuntimeShader on the page's ImageView. The two copies are kept in step by hand; these checks catch them drifting apart."""
 import re
 import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 CRT_JAVA = REPO / 'app/src/main/java/dev/peanuts/companion/CompanionCrt.java'
-PRESENT = REPO / 'engine/gfx/vk_android/vka_present.c'
+PRESENT = REPO / 'crates/rt-vk-backend/src/present/passes.rs'
 FRAG = REPO / 'engine/gfx/vk_android/crt/crt.frag'
 FILTER = REPO / 'app/src/main/java/dev/peanuts/app/CrtFilter.java'
 PAGE = REPO / 'app/src/main/java/dev/peanuts/companion/CompanionPage.java'
@@ -23,12 +23,13 @@ def pad(t, n):
 
 class Looks(unittest.TestCase):
     def test_same_table_as_the_present(self):
-        c = re.search(r'static const float looks\[(\d+)\]\[(\d+)\] = \{(.*?)\};', PRESENT.read_text(), re.S)
+        c = re.search(r'const LOOKS: \[\[f32; (\d+)\]; (\d+)\] = \[(.*?)\];', PRESENT.read_text(encoding='utf-8'), re.S)
         j = re.search(r'static final float\[\]\[\] LOOKS = \{(.*?)\};', CRT_JAVA.read_text(), re.S)
-        self.assertIsNotNone(c, 'vka_present.c has no looks table')
+        self.assertIsNotNone(c, 'passes.rs has no looks table')
         self.assertIsNotNone(j, 'CompanionCrt has no LOOKS table')
-        n, w = int(c.group(1)), int(c.group(2))
-        self.assertEqual(pad(rows(c.group(3)), w), pad(rows(j.group(1)), w))
+        w, n = int(c.group(1)), int(c.group(2))
+        present = [[float(x) for x in r.split(',') if x.strip()] for r in re.findall(r'\[([-0-9., \n]+)\]', c.group(3))]
+        self.assertEqual(present, pad(rows(j.group(1)), w))
         self.assertEqual(len(rows(j.group(1))), n)
 
     def test_one_look_per_choice(self):

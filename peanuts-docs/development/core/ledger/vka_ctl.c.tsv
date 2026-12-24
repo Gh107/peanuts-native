@@ -1,21 +1,19 @@
 line	ref	note	disposition	proof	phase	function
-81	PEANUTS	PEANUTS: the resolution scale (vka_resscale.inc)	open			
-81	PEANUTS	PEANUTS: compile wrappers are installed at device creation	open			
-81	PEANUTS	PEANUTS	open			
-81	PEANUTS	PEANUTS: the device extensions (vka_dev.c)	open			
-84	note	transform feedback (vka_tf.c)	open		intake	
-84	note	the device extension (vka_dev.c)	open		intake	
-84	note	the device extension (vka_dev.c, vka_exec.c)	open		intake	
-84	note	read at pipeline creation (vka_pso.c pstate_fill)	open		intake	
-87	PEANUTS	PEANUTS: a table's first textures made at the draw (vka_draw.c make_images)	open			
-88	PEANUTS	PEANUTS(upstream-candidate)	open			
-89	PEANUTS	PEANUTS	open			
-91	note	the CRT filter (vka_present.c crt_copy)	open		intake	
-92	note	SGSR 1 as the present's scaling step (vka_present.c sgsr_copy)	open		intake	
-398	note	total barriers	open		intake	snap
-424	note	the exact total (vka_shader.c)	open		intake	stats_line
-498	note	the presented window's origin	open		intake	vka_ctl_shot_record
-529	note	DM_VK_IMG_DUMP's files beside the screenshot	open		intake	vka_ctl_shot_done
+70	PEANUTS	PEANUTS: the resolution scale (vka_resscale.inc)	open			
+70	PEANUTS	PEANUTS: compile wrappers are installed at device creation	open			
+70	PEANUTS	PEANUTS	open			
+70	PEANUTS	PEANUTS: the device extensions (vka_dev.c)	open			
+73	note	transform feedback (vka_tf.c)	open		intake	
+73	note	the device extension (vka_dev.c)	open		intake	
+73	note	the device extension (vka_dev.c, vka_exec.c)	open		intake	
+73	note	read at pipeline creation (vka_pso.c pstate_fill)	open		intake	
+76	PEANUTS	PEANUTS: a table's first textures made at the draw (vka_draw.c make_images)	open			
+77	PEANUTS	PEANUTS(upstream-candidate)	open			
+78	PEANUTS	PEANUTS	open			
+378	note	total barriers	open		intake	snap
+404	note	the exact total (vka_shader.c)	open		intake	stats_line
+478	note	the presented window's origin	open		intake	vka_ctl_shot_record
+509	note	DM_VK_IMG_DUMP's files beside the screenshot	open		intake	vka_ctl_shot_done
 -	PEANUTS	PEANUTS: handle tables through the pool (vka_shader.c tabpool)	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
 -	PEANUTS	PEANUTS: compute UBO_PTR storage images (vka_shader.c csimg_of)	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
 -	PEANUTS	PEANUTS: transform feedback (vka_tf.c)	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
@@ -32,3 +30,5 @@ line	ref	note	disposition	proof	phase	function
 -	PEANUTS	PEANUTS: DM_VK_IMG_DUMP's files beside the screenshot	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		vka_ctl_shot_done
 -	note	handle tables through the pool (vka_shader.c tabpool)	obsolete	comment reworded; tracked open by the current row	intake	
 -	note	compute UBO_PTR storage images (vka_shader.c csimg_of)	obsolete	comment reworded; tracked open by the current row	intake	
+-	note	the CRT filter (vka_present.c crt_copy)	obsolete	reworded in place: it names rt-vk-backend's present now	intake	
+-	note	SGSR 1 as the present's scaling step (vka_present.c sgsr_copy)	obsolete	reworded in place: it names rt-vk-backend's present now	intake	

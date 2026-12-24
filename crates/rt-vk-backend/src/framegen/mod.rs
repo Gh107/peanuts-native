@@ -12,7 +12,7 @@ mod lsfg31;
 mod tests;
 mod times;
 /// cbindgen:ignore
-mod vk;
+pub(crate) mod vk;
 
 use crate::texture::{PnVkbTexHost, replay};
 use chain::{Chain, MAX_GENERATED};

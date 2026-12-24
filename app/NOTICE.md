@@ -158,7 +158,7 @@ Thanks to them.
 The Upscaler choice **SGSR 1** (`DM_VK_NDSR=4`, and `DM_VK_PRESENT_SGSR=1` for the picture scaled to the screen) runs Qualcomm's [Snapdragon Game Super Resolution 1](https://github.com/SnapdragonStudios/snapdragon-gsr),
 ported to a compute shader in [`engine/gfx/vk_android/sgsr/ndsr_sgsr.comp`](../engine/gfx/vk_android/sgsr/ndsr_sgsr.comp) and to the present's fragment shader in
 [`engine/gfx/vk_android/sgsr/sgsr_present.frag`](../engine/gfx/vk_android/sgsr/sgsr_present.frag), and built into the host as SPIR-V
-(`engine/gfx/vk_android/vka_ndsr_sgsr.h`, `engine/gfx/vk_android/vka_present_sgsr.h`), under the BSD 3-Clause License:
+(`engine/gfx/vk_android/vka_ndsr_sgsr.h`, `crates/rt-vk-backend/src/present/shaders/sgsr.rs`), under the BSD 3-Clause License:
 
 > Copyright (c) 2023, Qualcomm Innovation Center, Inc. All rights reserved.
 >

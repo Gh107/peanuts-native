@@ -1,7 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 // FSR 1 RCAS: sharpens the EASU output (tex, the intermediate image, the picture unturned) into the swapchain image. The swapchain pixel q is turned back to the picture's
-// pixel by q.x * m.xy + q.y * m.zw + t: the letterbox corner, and for a pre-rotated swapchain the quarter or half turn (vka_present.c fsr_copy)
+// pixel by q.x * m.xy + q.y * m.zw + t: the letterbox corner, and for a pre-rotated swapchain the quarter or half turn (rt-vk-backend present)
 layout(set = 0, binding = 0) uniform sampler2D tex;
 layout(push_constant) uniform P { uvec4 con0; ivec4 m; ivec2 t; } pc;
 layout(location = 0) out vec4 o;

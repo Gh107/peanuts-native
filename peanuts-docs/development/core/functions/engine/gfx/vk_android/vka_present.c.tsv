@@ -18,3 +18,24 @@ function	mtl_snap_acquire_wait		ba5eb6f58a	gone			replaced by gpb_snap_acquire_w
 function	mtl_snap_on		ba5eb6f58a	gone			replaced by gpb_snap_on in upstream #3446
 function	mtl_xv_window_tex		ba5eb6f58a	gone			replaced by gpb_xv_window_tex in upstream #3446
 function	raw_unorm_twin		b742aea6f3	moved	crates/rt-texture/src/format.rs::raw_unorm_twin	crates/rt-texture/tests/format_tests.rs::twins_and_texel_bytes_answer_what_the_c_functions_answered	
+function	crt_copy			moved	crates/rt-vk-backend/src/present/passes.rs::draw	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	crt_ready			moved	crates/rt-vk-backend/src/present/passes.rs::ready	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	fsr_bits			gone			replaced by f32::to_bits
+function	fsr_copy			moved	crates/rt-vk-backend/src/present/passes.rs::draw	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	fsr_free			moved	crates/rt-vk-backend/src/present/passes.rs::free	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	fsr_mid			moved	crates/rt-vk-backend/src/present/passes.rs::between	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	fsr_pipe_lay			moved	crates/rt-vk-backend/src/present/passes.rs::scaler_pipeline	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	fsr_ready			moved	crates/rt-vk-backend/src/present/passes.rs::ready	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	fsr_sharp_stops			moved	crates/rt-vk-backend/src/present/passes.rs::sharpness	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	letterbox_turn			moved	crates/rt-vk-backend/src/present/passes.rs::turn	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	onepass_draw			moved	crates/rt-vk-backend/src/present/passes.rs::one_pass	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	ovl_draw			moved	crates/rt-vk-backend/src/present/overlay.rs::draw_blocks	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	ovl_fail			moved	crates/rt-vk-backend/src/present/overlay.rs::draw	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	ovl_free_image			moved	crates/rt-vk-backend/src/present/overlay.rs::free	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	ovl_image			moved	crates/rt-vk-backend/src/present/overlay.rs::make_room	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	rk_load			moved	crates/rt-vk-backend/src/present/vk.rs::load	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	rot_copy			moved	crates/rt-vk-backend/src/present/passes.rs::draw	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	rot_pipeline			moved	crates/rt-vk-backend/src/present/passes.rs::pipeline	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	rot_ready			moved	crates/rt-vk-backend/src/present/passes.rs::ready	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	sgsr_copy			moved	crates/rt-vk-backend/src/present/passes.rs::draw	tests/test_vk_backend_c_state.py::CState.test_present_drawing	
+function	sgsr_ready			moved	crates/rt-vk-backend/src/present/passes.rs::ready	tests/test_vk_backend_c_state.py::CState.test_present_drawing	

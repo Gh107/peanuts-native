@@ -24,7 +24,7 @@ import java.util.List;
  *   1 Bilinear                                    0           0                       0
  *   2 FSR 1                                       1           0                       0
  *   3 Native                                      0           0                       0      (bilinear: the present has no counterpart)
- *   4 SGSR 1, also the unset default              0           0                       1      (vka_present.c sgsr_copy)
+ *   4 SGSR 1, also the unset default              0           0                       1      (rt-vk-backend present)
  *   >= 5 or < 0 (unknown): as the default (4)     0           0                       1      (SGSR 1 at the present, was FSR 1)
  * </pre>
  * The stored choice drives the present alone (with DM_VK_FSR_SHARP from the stored ndsr_sharp, as for any game); no DM_VK_NDSR line is sent for these games
@@ -62,7 +62,7 @@ final class DlssTune {
             case 0: return PRESENT_NEAREST;
             case 1: case 3: return PRESENT_BILINEAR;
             case 2: return PRESENT_FSR;
-            default: return PRESENT_SGSR;   // 4 SGSR 1 (sgsr_copy)
+            default: return PRESENT_SGSR;   // 4 SGSR 1
         }
     }
 

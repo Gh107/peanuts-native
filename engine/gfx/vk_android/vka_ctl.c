@@ -77,8 +77,8 @@ static const char *const g_live[] = {"DM_VK_TABLE_PREMAKE", /* PEANUTS: a table'
                                      "DM_VK_CHUNK", "DM_VK_PASS_CLEARS", "DM_VK_DS_CLEAR_PASS", "DM_VK_PASS_KEEP", "DM_VK_DYN_FILTER", "DM_VK_DS_PASS" /* PEANUTS(upstream-candidate) */, "DM_VK_PROF", "DM_VK_ROWS", "DM_VK_SYNCLOG", "DM_VK_UBWC", "DM_VK_IMG_UPGRADE", "DM_VK_DONE_LAST", "DM_VK_AFF_REPLAY", "DM_VK_AFF_ALL",
                                      "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_BLEND_COPY" /* PEANUTS */, "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN", "DM_VK_UPLOAD_MT_BCN",
                                      "DM_LSFG", "DM_LSFG_MULT", "DM_LSFG_TARGET", "DM_LSFG_FLOW", "DM_FPS_LIMIT", /* the host's limiter (hle_fpslock.c) */ "DM_VK_DISPATCH_ORDER",
-                                     "DM_VK_NDSR", "DM_VK_NDSR_SHARP", "DM_VK_NDSR_INPUT", "DM_VK_PRESENT_NEAREST", "DM_VK_CRT", "DM_VK_CRT_LINES", /* the CRT filter (vka_present.c crt_copy) */
-                                     "DM_VK_PRESENT_SGSR", /* SGSR 1 as the present's scaling step (vka_present.c sgsr_copy) */
+                                     "DM_VK_NDSR", "DM_VK_NDSR_SHARP", "DM_VK_NDSR_INPUT", "DM_VK_PRESENT_NEAREST", "DM_VK_CRT", "DM_VK_CRT_LINES", /* the CRT filter (rt-vk-backend present) */
+                                     "DM_VK_PRESENT_SGSR", /* SGSR 1 as the present's scaling step (rt-vk-backend present) */
                                      "DM_VK_PICTURE_ASPECT", "DM_VK_SWAP_RB", /* the present (vka_present.c) */ "DM_VK_SKIP_FS", "DM_VK_BISECT", "DM_VK_BIND_LOG", "DM_VK_DRAW_SKIP_KEY",
                                      "DM_VK_DISPATCH_SKIP", "DM_VK_DISPATCH_SKIP_KEY", "DM_VK_PEEK_DUMP", /* the draw and dispatch diagnostics (vka_draw.c) */
                                      "DM_PROBE_LIVE", "DM_PROBE_WATCH", /* with DM_DEVTOOLS=1 (probe.c probe_live) */ "DM_DRS", /* the next decision (probe.c drs_clamp) */

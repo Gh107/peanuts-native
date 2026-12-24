@@ -23,7 +23,7 @@ void pn_graph_plain(int on);
 void pn_graph_solid(int on);
 // The bars' box in the slot-1 block, in its pixels (w or h 0 = none); Bridge.graphRect calls it
 void pn_graph_rect(int x, int y, int w, int h);
-// The place of the stats block (slot 1), as the host's vka_ovl.h: 0 top left, 1 top right (the default), 2 bottom left, 3 bottom right, 4 top centre, 6 bottom centre;
+// The place of the stats block (slot 1), as the host's rt-vk-backend present/overlay.rs: 0 top left, 1 top right (the default), 2 bottom left, 3 bottom right, 4 top centre, 6 bottom centre;
 // Bridge.overlayCorner calls it
 void pn_graph_corner(int corner);
 // The corner of an overlay slot for the host's present: the launcher's choice for slot 1, and the build tag (slot 0) out of the way of a top-left block

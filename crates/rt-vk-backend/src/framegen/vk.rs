@@ -62,6 +62,8 @@ macro_rules! structures {
     )*};
 }
 
+pub(crate) use structures;
+
 structures! {
     AllocateInfo = 5 { size: u64, memory_type: u32, }
     QueryPoolInfo = 11 { flags: u32, query: i32, count: u32, statistics: u32, }
@@ -110,6 +112,13 @@ pub const WHOLE: Range = Range {
     levels: 1,
     layer: 0,
     layers: 1,
+};
+
+/// Every level and layer of a colour image.
+pub const EVERY: Range = Range {
+    levels: !0,
+    layers: !0,
+    ..WHOLE
 };
 
 #[repr(C)]
@@ -180,8 +189,8 @@ const _: () = {
     assert!(size_of::<SetLayoutBinding>() == 24);
 };
 
-type Create<T> = unsafe extern "C" fn(Handle, *const T, *const c_void, *mut u64) -> i32;
-type Destroy = unsafe extern "C" fn(Handle, u64, *const c_void);
+pub type Create<T> = unsafe extern "C" fn(Handle, *const T, *const c_void, *mut u64) -> i32;
+pub type Destroy = unsafe extern "C" fn(Handle, u64, *const c_void);
 /// `vkGetDeviceProcAddr`
 pub type GetProc = unsafe extern "C" fn(Handle, *const c_char) -> PnVkbFn;
 

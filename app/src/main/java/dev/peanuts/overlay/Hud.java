@@ -42,7 +42,7 @@ public final class Hud {
     /** Overlay › With bottom stats: the overlay over the game hides while the second screen shows the stats page (dev.peanuts.ui.GameScreen.statsShowing), on by default */
     public static boolean hideForStats(Context c) { return prefs(c).getBoolean(HIDE_FOR_STATS, true); }
 
-    /** The place keys and the host's value of each (vka_ovl.h: VKO_TOP_LEFT, VKO_TOP_RIGHT, VKO_BOTTOM_LEFT, VKO_BOTTOM_RIGHT, VKO_TOP_CENTER, VKO_BOTTOM_CENTER) */
+    /** The place keys and the host's value of each (rt-vk-backend present/overlay.rs: top left, top right, bottom left, bottom right, top center, bottom center) */
     static final String[] CORNERS = {"tl", "tr", "bl", "br", "tc", "bc"};
     static final int[] CORNER_IDS = {0, 1, 2, 3, 4, 6};
     private static int sentCorner = -1;

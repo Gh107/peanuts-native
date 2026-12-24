@@ -69,14 +69,14 @@ public final class CompanionCrt {
         "  return half4(half3(col * edge), 1.0);\n" +
         "}\n";
 
-    /** vka_present.c crt_copy's looks, by DM_VK_CRT: rows, scanline strength, mask strength, curvature, vignette, brightness, look */
+    /** the present's looks (rt-vk-backend present/passes.rs), by DM_VK_CRT: rows, scanline strength, mask strength, curvature, vignette, brightness, look */
     static final float[][] LOOKS = {{0}, {360, 0.55f, 0, 0, 0, 1.20f, 0}, {270, 0.70f, 0.30f, 0, 0.20f, 1.40f, 0}, {270, 0.70f, 0.30f, 0.035f, 0.40f, 1.45f, 0},
                                     {270, 0, 0, 0, 0, 1, 1}, {180, 0, 0, 0, 0, 1, 2}};
 
-    /** The rows a look draws over a picture h pixels high: at most one per 3 pixels, as crt_copy keeps them */
+    /** The rows a look draws over a picture h pixels high: at most one per 3 pixels, as the present keeps them */
     static float rows(int mode, float h) { return Math.max(1f, Math.min(LOOKS[mode][0], h / 3f)); }
 
-    /** crt_copy's mask pitch: one red, green and blue stripe over 3 pixels, 4 on a dense picture */
+    /** the present's mask pitch: one red, green and blue stripe over 3 pixels, 4 on a dense picture */
     static float maskPitch(float w, float h) { return w >= 2400 || h >= 1400 ? 4f : 3f; }
 
     private static boolean failed;   // the shader did not compile on this phone: logged once, never tried again

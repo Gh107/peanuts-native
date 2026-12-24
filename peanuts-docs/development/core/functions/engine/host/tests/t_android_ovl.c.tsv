@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	main			moved	crates/rt-vk-backend/src/present/overlay.rs::every_pixel_of_a_block_is_its_own_in_every_turn_and_corner	crates/rt-vk-backend/src/present/overlay.rs::every_pixel_of_a_block_is_its_own_in_every_turn_and_corner	
+function	to_image			moved	crates/rt-vk-backend/src/present/overlay.rs::on_image	crates/rt-vk-backend/src/present/overlay.rs::every_pixel_of_a_block_is_its_own_in_every_turn_and_corner	

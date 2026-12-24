@@ -4,8 +4,8 @@
 (crates/rt-vk-backend/tests/c_state). cargo test holds the Rust to the records and the draws; this also covers what stayed in C: programs, pools,
 handles read from guest memory and a mod library's viewport. What vka_tex.c, vka_tbuf.c and vka_bcn_fallback.c made of textures is held
 to the same in tests/c_texture, tests/c_lifetime and tests/c_writes, the windows over virtual pools of vka_mem.c in tests/c_windows and all else in that
-file in tests/c_memory, and the clears and copies of vka_exec.c in tests/c_replay. tests/c_exec has nothing left in C to link: its sums are made again from
-the C before the move."""
+file in tests/c_memory, the clears and copies of vka_exec.c in tests/c_replay, and what vka_present.c drew into the swapchain images in tests/c_present.
+tests/c_exec has nothing left in C to link: its sums are made again from the C before the move."""
 import re
 import subprocess
 import sys
@@ -40,6 +40,9 @@ class CState(unittest.TestCase):
 
     def test_guest_memory(self):
         self.makes_the_old_sums('c_memory')
+
+    def test_present_drawing(self):
+        self.makes_the_old_sums('c_present')
 
     def test_no_pool_slot_names_a_view_that_is_gone(self):
         self.makes_the_old_sums('c_lifetime', '--slots')

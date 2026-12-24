@@ -22,7 +22,7 @@ static int gr_shift;                 // the leading transparent rows moved to th
 static _Atomic int gr_plain;   // pn_graph_plain: on-pace bars light grey (the pill) instead of green (the table, the default)
 static _Atomic int gr_solid;   // pn_graph_solid: the table's bars, on pace in the menu's yellow and slow orange, solid
 static _Atomic int gr_bars = PN_GRAPH_BARS;   // the columns the box is split into (pn_graph_bars: the table 48, the pill fewer)
-static _Atomic int gr_corner = 1;    // the stats block's place, vka_ovl.h: 0 top left, 1 top right, 2 bottom left, 3 bottom right, 4 top centre, 6 bottom centre
+static _Atomic int gr_corner = 1;    // the stats block's place, rt-vk-backend present/overlay.rs: 0 top left, 1 top right, 2 bottom left, 3 bottom right, 4 top centre, 6 bottom centre
 
 static int cmpf(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return (x > y) - (x < y); }
 

@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	vko_place			moved	crates/rt-vk-backend/src/present/overlay.rs::place	tests/test_vk_backend_c_state.py::CState.test_present_drawing	

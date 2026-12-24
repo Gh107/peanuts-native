@@ -6,7 +6,7 @@
 //                              SPDX-License-Identifier: BSD-3-Clause
 //
 //============================================================================================================
-// Snapdragon Game Super Resolution 1 (SGSR 1) as the present's scaling step (vka_present.c sgsr_copy, DM_VK_PRESENT_SGSR), from Qualcomm's
+// Snapdragon Game Super Resolution 1 (SGSR 1) as the present's scaling step (rt-vk-backend present, DM_VK_PRESENT_SGSR), from Qualcomm's
 // sgsr/v1/include/glsl/sgsr1_shader_mobile_edge_direction.frag (https://github.com/SnapdragonStudios/snapdragon-gsr, d926f074), under its licence:
 //
 // Copyright (c) 2023, Qualcomm Innovation Center, Inc. All rights reserved.
@@ -40,7 +40,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //============================================================================================================
 // The window texture's crop drawn into the letterbox of the swapchain image in one pass, drawn with fsr.vert's covering triangle (as the CRT look, crt/crt.frag).
-// The swapchain pixel q is turned back to the letterbox pixel by q.x * m.xy + q.y * m.zw + t (fsr_copy's turns, for a pre-rotated swapchain), and the letterbox's
+// The swapchain pixel q is turned back to the letterbox pixel by q.x * m.xy + q.y * m.zw + t (the turns of rt-scheduler picture_turn.rs, for a pre-rotated swapchain), and the letterbox's
 // own l in 0..1 to the texture coordinate uv.xy + l * uv.zw (uv.w < 0: the texture is stored bottom-up). Qualcomm's configuration as in ndsr_sgsr.comp:
 // OperationMode 1 (RGBA: green leads the edge test), UseEdgeDirection, EdgeThreshold 8/255, EdgeSharpness 2.0. The input is the game's display-encoded picture and
 // the target a UNORM swapchain image, so Qualcomm's clamp to 0..1 stays

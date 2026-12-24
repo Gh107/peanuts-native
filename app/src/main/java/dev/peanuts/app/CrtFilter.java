@@ -7,7 +7,7 @@ import java.io.FileWriter;
 import java.io.IOException;
 
 /**
- * the CRT filter: the present draws the picture as a CRT shows it (engine/gfx/vk_android/vka_present.c crt_copy, DM_VK_CRT): scanlines, and for the CRT looks an
+ * the CRT filter: the present draws the picture as a CRT shows it (rt-vk-backend present/passes.rs, DM_VK_CRT): scanlines, and for the CRT looks an
  * aperture-grille mask and a vignette, the last one curved as well; or as a handheld LCD's dot matrix. It takes the place of the present's scaling of the window to the screen, so it costs one
  * full-screen pass. Settings › Graphics › Picture holds the default for every game, Game settings › Display › CRT filter each game's own, and the in-game panel's Display tab
  * changes it live (a DM_CTL line, as GameUpscaler sends its choice).

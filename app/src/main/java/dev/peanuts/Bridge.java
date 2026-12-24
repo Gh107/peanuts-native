@@ -38,7 +38,7 @@ public final class Bridge {
     public static native void graphPlain(boolean on);
     /** The table's bars: on pace in the menu's yellow, slow orange, solid (peanuts_graph.c pn_graph_solid) */
     public static native void graphSolid(boolean on);
-    /** The corner of the screen for the overlay's stats block (slot 1), as engine/gfx/vk_android/vka_ovl.h: 0 top left, 1 top right, 2 bottom left, 3 bottom right (engine/peanuts/peanuts_graph.c) */
+    /** The corner of the screen for the overlay's stats block (slot 1), as rt-vk-backend present/overlay.rs: 0 top left, 1 top right, 2 bottom left, 3 bottom right (engine/peanuts/peanuts_graph.c) */
     public static native void overlayCorner(int corner);
 
     /** The console mode the game sees now: 1 docked, 0 handheld (engine/peanuts/peanuts_services.c, the host's oe::GetOperationMode); it can change while the game runs */

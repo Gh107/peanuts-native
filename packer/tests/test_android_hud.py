@@ -69,17 +69,17 @@ class Wiring(unittest.TestCase):
         self.assertIn('pn_graph_frame();', (REPO / 'engine' / 'peanuts' / 'peanuts.c').read_text())
         v = (REPO / 'engine' / 'gfx' / 'vk_android' / 'vka_present.c').read_text()
         self.assertRegex(v, r'__attribute__\(\(weak\)\) int peanuts_ovl_corner\(int slot, int dflt\);')
-        self.assertIn('(peanuts_ovl_corner ? peanuts_ovl_corner(s, g_ocorner[s]) : g_ocorner[s])', v)
+        self.assertIn('.corner = peanuts_ovl_corner,', v)
         self.assertIn('public static native void overlayCorner(int corner);', (PEA / 'Bridge.java').read_text())
         h = (OV / 'Hud.java').read_text()
         for k in ('"pn_overlay_corner"', '"pn_overlay_scale"', '{"tl", "tr", "bl", "br", "tc", "bc"}', '{0, 1, 2, 3, 4, 6}', 'Bridge.overlayCorner(c)', 'new RelativeSizeSpan(scale / 100f)'):
             self.assertIn(k, h)
         self.assertIn('Java_dev_peanuts_Bridge_overlayCorner', (REPO / 'engine' / 'peanuts' / 'peanuts_graph.c').read_text())
-        self.assertIn('VKO_TOP_LEFT = 0, VKO_TOP_RIGHT = 1, VKO_BOTTOM_LEFT = 2, VKO_BOTTOM_RIGHT = 3', (REPO / 'engine' / 'gfx' / 'vk_android' / 'vka_ovl.h').read_text())
         self.assertIn('Java_dev_peanuts_Bridge_graphRect', (REPO / 'engine' / 'peanuts' / 'peanuts_graph.c').read_text())
-        o = (REPO / 'engine' / 'gfx' / 'vk_android' / 'vka_ovl.h').read_text()
-        self.assertRegex(o, r'enum \{ VKO_CENTER = 4, VKO_TOP_CENTER = 4, VKO_BOTTOM_CENTER = 6 \};')
-        self.assertRegex(o, r'if \(corner & VKO_CENTER\) dx = \(ew - bw\) / 2;')
+        # the host's side of these values: place() and its tests in the same file
+        o = (REPO / 'crates/rt-vk-backend/src/present/overlay.rs').read_text(encoding='utf-8')
+        for k in ('const RIGHT: c_int = 1;', 'const BOTTOM: c_int = 2;', 'const CENTER: c_int = 4;'):
+            self.assertIn(k, o)
         self.assertIn('corner == 6', (REPO / 'engine' / 'peanuts' / 'peanuts_graph.c').read_text())
 
     def test_pill_tag_keeps_the_table_tag(self):
