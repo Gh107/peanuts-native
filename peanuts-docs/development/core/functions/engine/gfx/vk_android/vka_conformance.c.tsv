@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	conf_platform_arch			moved	crates/rt-vk-backend/src/diag/conformance.rs::pn_vkb_conf_arch	crates/rt-vk-backend/src/diag/conformance.rs::the_library_is_one_the_reader_takes	
+function	json_extract_int			moved	crates/rt-vk-backend/src/diag/conformance.rs::number	crates/rt-vk-backend/src/diag/conformance.rs::values_of_a_flat_object	
+function	json_extract_str			moved	crates/rt-vk-backend/src/diag/conformance.rs::text	crates/rt-vk-backend/src/diag/conformance.rs::values_of_a_flat_object	
+function	rgba8_max_diff			moved	crates/rt-gpu-hal/src/clear_readback.rs::rgba8_max_diff	crates/rt-gpu-hal/tests/clear_readback_tests.rs::rgba8_max_diff_compares_each_channel	

@@ -123,6 +123,18 @@ extern uint32_t g_diag;
 #define PN_VKB_DESC_STORAGE_BUFFER 7
 
 /**
+ * The planes of the table, and its texels across and down.
+ */
+#define PN_CONF_LAYERS 32
+
+/**
+ * The library keys of its vertex and its pixel shader.
+ */
+#define PN_CONF_LAYERS_VS 6782278475970510865
+
+#define PN_CONF_LAYERS_FS 6782278475970510866
+
+/**
  * `VKA_NSTAGE`: 0 vertex, 1 fragment, 2 geometry, 3 tess control, 4 tess evaluation, 5 compute, 6 task, 7 mesh.
  */
 #define PN_VKB_STAGES 8
@@ -3760,6 +3772,53 @@ bool pn_vkb_diag_commit(uint64_t fence);
  * The submission with `fence` has completed: its peeked buffers are read again, and its time is taken.
  */
 void pn_vkb_diag_done(uint64_t fence);
+
+/**
+ * The string `key` of the flat object `json`, cut to `cap` bytes with its zero; false, and an empty one: it has none.
+ *
+ * # Safety
+ * `json` and `key` are strings, `out` has room for `cap` bytes.
+ */
+bool pn_vkb_conf_text(const char *json,
+                      const char *key,
+                      char *out,
+                      size_t cap);
+
+/**
+ * The number `key` of it, `none` when it has none.
+ *
+ * # Safety
+ * `json` and `key` are strings.
+ */
+int pn_vkb_conf_number(const char *json, const char *key, int none);
+
+/**
+ * The processor the suite was built for.
+ */
+const char *pn_vkb_conf_arch(void);
+
+/**
+ * How far two RGBA8 colours are apart, in the channel where they are most.
+ */
+int pn_vkb_conf_apart(uint32_t a, uint32_t b);
+
+/**
+ * The library `tex.layers` draws with, for good; its length goes to `size`.
+ *
+ * # Safety
+ * `chain` and `vk_chain` are strings, `size` is writable.
+ */
+const uint8_t *pn_vkb_conf_layers_library(const char *chain, const char *vk_chain, size_t *size);
+
+/**
+ * How many planes of the table read back (RGBA8, without gaps) are not wholly of the colour the vertex shader gives
+ * them, and in `first` the first of them, -1: none.
+ *
+ * # Safety
+ * `texels` has the table's; `first` is null or writable.
+ */
+uint32_t pn_vkb_conf_layers_wrong(const uint8_t (*texels)[4],
+                                  int *first);
 
 /**
  * Counts a recorded dispatch: its shader, the game's call site and its workgroups (0 = the GPU knows). Always on, and only

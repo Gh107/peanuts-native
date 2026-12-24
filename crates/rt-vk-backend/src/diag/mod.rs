@@ -13,6 +13,7 @@
 //! dispatch counts, which only the replay thread touches and which must stay as cheap as a table lookup.
 
 pub(crate) mod cfmt;
+mod conformance;
 mod dispatch;
 mod draws;
 mod overlap;
@@ -26,6 +27,7 @@ pub(crate) mod testhost;
 mod textures;
 mod watch;
 
+pub use conformance::*;
 pub use dispatch::*;
 pub use draws::*;
 pub use overlap::*;

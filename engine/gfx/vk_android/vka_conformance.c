@@ -1,5 +1,5 @@
 // nxhost_vk_conformance: standalone synthetic Multi-GPU & runtime conformance runner (no game data required).
-// Runs a modular scenario registry (hal.probe, hal.adaptive, hal.watchdog, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.bcn_copy, tex.rt_linger, rg.coalesce, perf.soak, fg.chain_smoke, gfx.clear.readback)
+// Runs a modular scenario registry (hal.probe, hal.adaptive, hal.watchdog, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.bcn_copy, tex.layers, tex.rt_linger, rg.coalesce, perf.soak, fg.chain_smoke, gfx.clear.readback)
 // and emits a privacy-safe "peanuts-conformance/2" JSON report embedding hal.probe's driver_profile and memory/thermal context.
 #if defined(__ANDROID__)
 #include "vka.h"
@@ -301,14 +301,6 @@ static uint32_t rgba8_of(const float c[4]) {
     for (int i = 0; i < 4; i++) v |= (uint32_t)(c[i] * 255.0f + 0.5f) << (8 * i);
     return v;
 }
-static int rgba8_max_diff(uint32_t a, uint32_t b) {
-    int md = 0;
-    for (int ch = 0; ch < 4; ch++) {
-        int d = abs((int)((a >> (8 * ch)) & 0xffu) - (int)((b >> (8 * ch)) & 0xffu));
-        if (d > md) md = d;
-    }
-    return md;
-}
 
 static int conf_ensure_progs(prog_t *gp_out, prog_t *cp_out, char *err, size_t errn) {
     static uint8_t *limg;
@@ -403,39 +395,6 @@ static uint8_t *rec_tri_draw_state(uint8_t *p, const uint8_t *end, prog_t *gp, c
     return p;
 }
 
-static int json_extract_str(const char *json, const char *key, char *out, size_t cap) {
-    if (!json || !key || !out || !cap) return 0;
-    out[0] = 0;
-    char pat[96];
-    snprintf(pat, sizeof pat, "\"%s\"", key);
-    const char *k = strstr(json, pat);
-    if (!k) return 0;
-    const char *c = strchr(k + strlen(pat), ':');
-    if (!c) return 0;
-    const char *q = strchr(c, '"');
-    if (!q) return 0;
-    q++;
-    size_t i = 0;
-    while (q[i] && q[i] != '"' && i + 1 < cap) {
-        if (q[i] == '\\' && q[i + 1]) { q++; }
-        out[i] = q[i];
-        i++;
-    }
-    out[i] = 0;
-    return 1;
-}
-
-static int json_extract_int(const char *json, const char *key, int def) {
-    if (!json || !key) return def;
-    char pat[96];
-    snprintf(pat, sizeof pat, "\"%s\"", key);
-    const char *k = strstr(json, pat);
-    if (!k) return def;
-    const char *c = strchr(k + strlen(pat), ':');
-    if (!c) return def;
-    return atoi(c + 1);
-}
-
 static char g_hal_json[131072];
 static int g_hal_rc = -1;
 static int g_conf_force_shadow = 0;
@@ -456,13 +415,13 @@ static conf_status_t run_hal_probe(ANativeWindow *w, conf_res_t *out) {
     if (g_hal_rc < 0) g_hal_rc = nxhost_vk_hal_probe(g_hal_json, sizeof g_hal_json);
     if (g_hal_rc != 0) {
         char err[160] = "probe failed";
-        json_extract_str(g_hal_json, "error", err, sizeof err);
+        pn_vkb_conf_text(g_hal_json, "error", err, sizeof err);
         snprintf(out->detail, sizeof out->detail, "hal.probe error (%d): %s", g_hal_rc, err);
         return CONF_FAIL;
     }
     char backend[64] = "?", mem[64] = "?";
-    json_extract_str(g_hal_json, "selected_backend", backend, sizeof backend);
-    json_extract_str(g_hal_json, "memory_strategy", mem, sizeof mem);
+    pn_vkb_conf_text(g_hal_json, "selected_backend", backend, sizeof backend);
+    pn_vkb_conf_text(g_hal_json, "memory_strategy", mem, sizeof mem);
     snprintf(out->detail, sizeof out->detail, "backend=%s memory_strategy=%s (before the device's own memory probes: hal.adaptive has the one in use)", backend, mem);
     return CONF_PASS;
 }
@@ -1095,7 +1054,7 @@ static conf_status_t run_tex_bcn_copy(ANativeWindow *w, conf_res_t *out) {
     uint32_t got_bad = 0;
     for (int i = 0; i < nck; i++) {
         uint32_t got; memcpy(&got, rb + 16 * i, 4);
-        int d = rgba8_max_diff(got, ck[i].want);
+        int d = pn_vkb_conf_apart(got, ck[i].want);
         if (d > md) md = d;
         if (d > 1 && bad < 0) { bad = i; got_bad = got; }
     }
@@ -2003,8 +1962,60 @@ static conf_status_t run_fg_chain_smoke(ANativeWindow *w, conf_res_t *out) {
 #endif
 }
 
-static long conf_meminfo_mb(const char *key) {
-    FILE *f = fopen("/proc/meminfo", "r");
+// tex.layers: one draw fills the 32 planes of a colour table, an instance each: its vertex shader selects the plane (crates/rt-vk-backend src/diag/conformance.rs). A device whose
+// vertex stage cannot gets there another way (rt-pso vertex_layer.rs); where that fails every plane lands in the first one, and a game's picture keeps only what has no blue
+static conf_status_t run_tex_layers(ANativeWindow *w, conf_res_t *out) {
+    (void)w;
+    if (!ensure_vka(out)) return CONF_SKIP;
+    enum { N = PN_CONF_LAYERS };
+    static vka_shlib lib;
+    size_t size;
+    const uint8_t *image = pn_vkb_conf_layers_library(DMSH_CHAIN, DMSH_VK_CHAIN, &size);
+    conf_pool_t pool;
+    if (!vka_shlib_check(&lib, image, size, DMSH_CHAIN, DMSH_VK_CHAIN, NULL, NULL, out->detail, sizeof out->detail)) return CONF_FAIL;
+    vka_progsh shaders = {.sh = {vka_shader_make(&lib, PN_CONF_LAYERS_VS), vka_shader_make(&lib, PN_CONF_LAYERS_FS)}};
+    snprintf(out->detail, sizeof out->detail, "no shader or no pool");
+    if (!shaders.sh[0] || !shaders.sh[1] || !conf_pool_create(&pool, 4u << 20, "conformance tex.layers")) return CONF_FAIL;
+    prog_t program = {.magic = MAGIC('P', 'R', 'O', 'G'), .nstage = 2, .serial = nvn_new_serial()};
+    vka_prog_put(program.serial, &shaders);
+    tex_t table = {.magic = MAGIC('T', 'E', 'X', 0), .mem = pool.base, .serial = nvn_new_serial()};
+    table.d = (nvn_texdesc){.target = NVN_TEXTURE_TARGET_3D, .format = NVN_FORMAT_RGBA8, .flags = NVN_TEXTURE_FLAGS_COMPRESSIBLE, .width = N, .height = N, .depth = N, .levels = 1};
+    nvn_tex_layout(&table.d, 0, &table.L);
+    gpb_tex_init(&table);
+    const uint8_t *texels = pool.base + (2u << 20);
+    p_set_rt target = {.n = 1, .color = {&table}};
+    p_bind_program bind = {&program, 0x3};
+    p_viewports view = {.n = 1, .v = {{0, 0, N, N, 0, 1}}};
+    p_scissor all = {0, 0, N, N};
+    p_draw draw = {.prim = NVN_DRAW_PRIMITIVE_TRIANGLES, .count = 3, .instances = N};
+    p_copy_b2t back = {.src = (uintptr_t)texels, .tex = &table, .r = {0, 0, 0, N, N, N}};
+    uint8_t cmd[4096], *p = cmd;
+    const uint8_t *end = cmd + sizeof cmd;
+    p = conf_rec(p, end, OP_SET_RT, &target, sizeof target);
+    p = conf_rec(p, end, OP_SCISSOR, &all, sizeof all);
+    p = conf_rec(p, end, OP_BIND_PROGRAM, &bind, sizeof bind);
+    p = conf_rec(p, end, OP_VIEWPORTS, &view, sizeof view);
+    p = conf_rec(p, end, OP_DRAW, &draw, sizeof draw);
+    p = conf_rec(p, end, OP_COPY_T2B, &back, sizeof back);
+    conf_rec(p, end, OP_END, NULL, 0);
+    uint64_t q = nvn_new_serial();
+    vka_draw_force(1);
+    gpb_queue_activate(q);
+    gpb_sub_begin(); gpb_exec(cmd);
+    int first = -1, done = gpb_wait(gpb_sub_commit(), 2000000000ull);
+    vka_draw_force(0);
+    out->bad_count = (int)pn_vkb_conf_layers_wrong((const uint8_t (*)[4])texels, &first);
+    if (done) out->metrics_mask |= CM_BAD_COUNT;
+    gpb_queue_forget(q);
+    gpb_prog_release(&program);
+    gpb_tex_release(&table);
+    conf_pool_destroy(&pool);
+    snprintf(out->detail, sizeof out->detail, "%d of %d planes wrong, the first %d; %s", out->bad_count, N, first, done ? "done" : "timed out");
+    return done && !out->bad_count ? CONF_PASS : CONF_FAIL;
+}
+
+static long conf_proc_kb(const char *path, const char *key) {
+    FILE *f = fopen(path, "r");
     if (!f) return -1;
     char line[128];
     size_t klen = strlen(key);
@@ -2017,22 +2028,16 @@ static long conf_meminfo_mb(const char *key) {
         }
     }
     fclose(f);
+    return kb;
+}
+
+static long conf_meminfo_mb(const char *key) {
+    long kb = conf_proc_kb("/proc/meminfo", key);
     return kb >= 0 ? kb / 1024L : -1;
 }
 
 static double conf_rss_hwm_mb(void) {
-    FILE *f = fopen("/proc/self/status", "r");
-    if (!f) return conf_rss_mb();
-    char line[128];
-    long kb = -1;
-    while (fgets(line, sizeof line, f)) {
-        if (!strncmp(line, "VmHWM:", 6)) {
-            long val = 0;
-            if (sscanf(line + 6, "%ld", &val) == 1) kb = val;
-            break;
-        }
-    }
-    fclose(f);
+    long kb = conf_proc_kb("/proc/self/status", "VmHWM:");
     return kb >= 0 ? (double)kb / 1024.0 : conf_rss_mb();
 }
 
@@ -2098,18 +2103,6 @@ static int conf_battery_charging(void) {
     return (!strncmp(st, "Charging", 8) || !strncmp(st, "Full", 4)) ? 1 : 0;
 }
 
-static const char *conf_platform_arch(void) {
-#if defined(__aarch64__)
-    return "aarch64";
-#elif defined(__x86_64__)
-    return "x86_64";
-#elif defined(__arm__)
-    return "arm";
-#else
-    return "unknown";
-#endif
-}
-
 static const conf_scenario_t k_scenarios[] = {
     {"hal.probe",     1, "hal",         "Vulkan HAL capabilities, backend selection, memory strategy, formats, subgroups, limits", run_hal_probe},
     {"hal.adaptive",  1, "hal",         "Adaptive HAL device tier, per-format BCn mask, and thermal/memory hysteresis",          run_hal_adaptive},
@@ -2122,6 +2115,7 @@ static const conf_scenario_t k_scenarios[] = {
     {"perf.soak",     1, "perf",        "Synthetic 1,000-draw-call/frame loop measuring frame ms, FPS, RSS drift, temp delta",   run_perf_soak},
     {"fg.chain_smoke",1, "perf",        "LSFG chain dummy-descriptor 1x1 fallback, slab pooling, pcache reuse & rebuild RSS",    run_fg_chain_smoke},
     {"gfx.clear.readback", 1, "textures", "Full and scissored RGBA8 colour clear with texel readback (self-test clear/readback check)", run_gfx_clear_readback},
+    {"tex.layers",    1, "textures",    "One draw fills the 32 planes of a colour table: a vertex shader that selects the layer it draws into", run_tex_layers},
     {"hal.watchdog",  1, "hal",         "Stall watchdog: an injected stall in each blocking call kind is named in its dump within the threshold and one check period", run_hal_watchdog},
 };
 
@@ -2194,6 +2188,8 @@ static void jmetrics(jbuf_t *b, const char *id, const conf_res_t *r) {
         if (m & CM_WD_NAMED) JM_ITEM(b, first, "\"wd_named\": %d", r->wd_named);
         if (m & CM_WD_MAX_AGE_MS) JM_ITEM(b, first, "\"wd_max_age_ms\": %d", r->wd_max_age_ms);
         if (m & CM_WD_CRUMB_OK) JM_ITEM(b, first, "\"wd_crumb_ok\": %d", r->wd_crumb_ok);
+    } else if (!strcmp(id, "tex.layers")) {
+        if (m & CM_BAD_COUNT) JM_ITEM(b, first, "\"bad_count\": %d", r->bad_count);
     } else if (!strcmp(id, "tex.rt_linger")) {
         if (m & CM_ITERATIONS) JM_ITEM(b, first, "\"iterations\": %d", r->iterations);
         if (m & CM_BAD_COUNT) JM_ITEM(b, first, "\"bad_count\": %d", r->bad_count);
@@ -2331,17 +2327,17 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
 
     char gpu_vendor[32] = "", gpu_renderer[128] = "", driver_name[128] = "", driver_ver[32] = "";
     char selected_backend[64] = "", memory_strategy[64] = "";
-    json_extract_str(g_hal_json, "vendor_id", gpu_vendor, sizeof gpu_vendor);
-    json_extract_str(g_hal_json, "gpu_name", gpu_renderer, sizeof gpu_renderer);
-    json_extract_str(g_hal_json, "driver_name", driver_name, sizeof driver_name);
-    json_extract_str(g_hal_json, "driver_version", driver_ver, sizeof driver_ver);
-    json_extract_str(g_hal_json, "selected_backend", selected_backend, sizeof selected_backend);
-    json_extract_str(g_hal_json, "memory_strategy", memory_strategy, sizeof memory_strategy);
+    pn_vkb_conf_text(g_hal_json, "vendor_id", gpu_vendor, sizeof gpu_vendor);
+    pn_vkb_conf_text(g_hal_json, "gpu_name", gpu_renderer, sizeof gpu_renderer);
+    pn_vkb_conf_text(g_hal_json, "driver_name", driver_name, sizeof driver_name);
+    pn_vkb_conf_text(g_hal_json, "driver_version", driver_ver, sizeof driver_ver);
+    pn_vkb_conf_text(g_hal_json, "selected_backend", selected_backend, sizeof selected_backend);
+    pn_vkb_conf_text(g_hal_json, "memory_strategy", memory_strategy, sizeof memory_strategy);
     if (vka_ok()) {
         snprintf(selected_backend, sizeof selected_backend, "%s", vka_hal_backend_name());
         snprintf(memory_strategy, sizeof memory_strategy, "%s", vka_hal_mem_name());
     } else if (g_conf_force_shadow) snprintf(memory_strategy, sizeof memory_strategy, "ShadowBufferPool");
-    int driver_id = json_extract_int(g_hal_json, "driver_id", 0);
+    int driver_id = pn_vkb_conf_number(g_hal_json, "driver_id", 0);
 
     const char *app_ver = getenv("DM_APP_VERSION");
     if (!app_ver || !*app_ver) app_ver = getenv("NX_APP_VERSION");
@@ -2367,7 +2363,7 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
     jput(&jb, "  \"commit\": "); jstr_esc(&jb, commit); jput(&jb, ",\n");
     jput(&jb, "  \"filter\": "); jstr_esc(&jb, filter ? filter : ""); jput(&jb, ",\n");
     jput(&jb, "  \"platform\": \"android\",\n");
-    jput(&jb, "  \"arch\": "); jstr_esc(&jb, conf_platform_arch()); jput(&jb, ",\n");
+    jput(&jb, "  \"arch\": "); jstr_esc(&jb, pn_vkb_conf_arch()); jput(&jb, ",\n");
     jput(&jb, "  \"vulkan_impl\": "); jstr_esc(&jb, vka_hal_vulkan_impl(driver_id)); jput(&jb, ",\n");
     jput(&jb, "  \"device\": {\n");
     jput(&jb, "    \"model\": "); jstr_esc(&jb, dev_model); jput(&jb, ",\n");

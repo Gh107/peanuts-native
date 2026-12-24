@@ -1143,13 +1143,26 @@ fn check_report(
             }
         }
     }
-    let missing: Vec<String> = scenarios
+    // newer than the build that wrote the report, and than its device's baseline (as in `judge_report`): not asked for
+    let newer = |sid: &str| {
+        !present.contains(sid)
+            && scenarios.get(sid).is_some_and(|s| s.new)
+            && baseline.as_ref().is_some_and(|b| {
+                let has = |row: &&Value| row.get("id").map(value_text).as_deref() == Some(sid);
+                !b.results().iter().any(|row| has(&row))
+            })
+    };
+    let (new, asked): (Vec<&str>, Vec<&str>) = scenarios
         .iter()
-        .filter(|(sid, _)| !present.contains(*sid))
-        .map(|(sid, _)| sid.to_string())
+        .map(|(sid, _)| sid)
+        .partition(|sid| newer(sid));
+    let missing: Vec<String> = asked
+        .iter()
+        .filter(|sid| !present.contains(**sid))
+        .map(|sid| sid.to_string())
         .collect();
     let report_count = report.results().len();
-    let registry_count = scenarios.len();
+    let registry_count = asked.len();
     let mut suite_details = Vec::new();
     if !missing.is_empty() {
         suite_details.push(format!("missing={}", summarize(&missing, 8)));
@@ -1160,15 +1173,22 @@ fn check_report(
     if !stale_versions.is_empty() {
         suite_details.push(format!("stale-version={}", summarize(&stale_versions, 8)));
     }
+    // said, though no reason to call the suite stale: a build that has lost one of them looks the same
+    let not_asked = if new.is_empty() {
+        String::new()
+    } else {
+        let new: Vec<String> = new.iter().map(|sid| sid.to_string()).collect();
+        format!(" | not asked, new: {}", summarize(&new, 8))
+    };
     let suite_problem = !missing.is_empty()
         || !unknown.is_empty()
         || !stale_versions.is_empty()
         || report_count != registry_count;
     let suite_display = one_line(&if suite_details.is_empty() {
-        format!("{report_count}/{registry_count} scenarios (match registry)")
+        format!("{report_count}/{registry_count} scenarios (match registry){not_asked}")
     } else {
         format!(
-            "{report_count}/{registry_count} scenarios | {}",
+            "{report_count}/{registry_count} scenarios | {}{not_asked}",
             suite_details.join(" | ")
         )
     });

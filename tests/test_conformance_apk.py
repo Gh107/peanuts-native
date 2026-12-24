@@ -110,7 +110,7 @@ class ConformanceApkTests(unittest.TestCase):
         self.assertIn("int nxhost_conformance_run(", vka_conf)
         self.assertIn("vka_hal_reapply_overrides(", vka_conf)
         self.assertIn('\\"simulation\\"', vka_conf)
-        self.assertIn("rgba8_max_diff(", vka_conf)
+        self.assertIn("pn_vkb_conf_apart(", vka_conf)
         self.assertIn("slope_rss > 2.0", vka_conf)
         self.assertIn("vka_hal_vulkan_impl(driver_id)", vka_conf)   # the Vulkan implementation by driver ID is the HAL's (vka_hal.c)
         for sym in (

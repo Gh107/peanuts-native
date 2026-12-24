@@ -97,7 +97,8 @@ its own `INVALID` block and the good reports are still judged; the overall exit 
 
 Each report gets a short verdict block: device (model, SoC, GPU, backend, driver, RAM, memory class), build
 (`app_version` and `commit`; a missing commit prints `no commit`), suite count against `tests/conformance/scenarios.toml`
-(unknown ids or stale versions are flagged as `stale suite`), the baseline used, verdict counts from the same budget and
+(unknown ids or stale versions are flagged as `stale suite`; a scenario marked `new` that neither the report nor the
+device's own baseline has is named as `not asked` and is no reason to), the baseline used, verdict counts from the same budget and
 tracked-metric rules as `rejudge`/`compare`, non-PASS scenarios with their metrics, labels (device or desktop,
 `simulated`, `injected=<name>`, `headless`) and an `overall:` line of `OK`, `ATTENTION (<reasons>)` or `INVALID`.
 `memory_class_mb: -1` prints and labels `headless`; it is not a failure. Fingerprint fields (`ram_total_mb`,

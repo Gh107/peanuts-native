@@ -13,8 +13,26 @@ use conformance::validate_report::{MAX_FIELD_CHARS, MAX_REPORT_BYTES, MD_COLUMNS
 use conformance::write_state_sidecar;
 use serde_json::{Value, json};
 
+/// A whole report: the baseline's rows, and one for each scenario that is newer than it.
 fn powervr_value(repo: &Path) -> Value {
-    common::baseline_value(repo, "powervr")
+    let mut value = common::baseline_value(repo, "powervr");
+    let rows = value["results"].as_array_mut().expect("results");
+    for (id, scenario) in load_scenarios_default(repo).iter() {
+        if scenario.new && !rows.iter().any(|row| row["id"].as_str() == Some(id)) {
+            let kept = |rule: &conformance::scenarios::Rule| {
+                let limit = ["eq", "max", "min"]
+                    .iter()
+                    .find_map(|k| rule.get(k).cloned());
+                (rule.metric().to_string(), limit.expect("a limit"))
+            };
+            let metrics: serde_json::Map<_, _> = scenario.budgets.iter().map(kept).collect();
+            rows.push(json!({
+                "id": id, "version": scenario.version, "category": "textures", "status": "PASS",
+                "path": "aliased", "simulated": false, "ms": 1.0, "detail": "", "metrics": metrics,
+            }));
+        }
+    }
+    value
 }
 
 fn write_value(temp: &TempDir, name: &str, value: &Value) -> PathBuf {
@@ -64,7 +82,7 @@ fn committed_powervr_baseline_prints_the_verdict_block() {
     let repo = repo_root();
     let scenarios = load_scenarios_default(&repo);
     let path = common::baseline_path(&repo, "powervr");
-    let value = powervr_value(&repo);
+    let value = common::baseline_value(&repo, "powervr");
     let results = value["results"].as_array().expect("results");
     let expected_pass = results
         .iter()
@@ -96,8 +114,16 @@ fn committed_powervr_baseline_prints_the_verdict_block() {
     assert!(proc.stdout.contains(&format!(
         "suite: {}/{} scenarios (match registry)",
         results.len(),
-        scenarios.len()
+        results.len()
     )));
+    // what the baseline does not have yet is new
+    let has = |id: &str| results.iter().any(|row| row["id"].as_str() == Some(id));
+    for (id, _) in scenarios.iter().filter(|(id, _)| !has(id)) {
+        assert!(
+            scenarios.get(id).unwrap().new
+                && proc.stdout.contains(&format!("not asked, new: {id}"))
+        );
+    }
     assert!(
         proc.stdout
             .contains("baseline: powervr.json (certified model Google Pixel 10)")
@@ -533,8 +559,7 @@ fn invalid_inputs_print_invalid_and_exit_two() {
 fn tsv_and_markdown_rows_derive_counts_and_sanitize_text() {
     let repo = repo_root();
     let path = common::baseline_path(&repo, "powervr");
-    let value = powervr_value(&repo);
-    let scenarios = load_scenarios_default(&repo);
+    let value = common::baseline_value(&repo, "powervr");
     let rows = value["results"].as_array().unwrap().len();
     let expected_pass = value["results"]
         .as_array()
@@ -566,7 +591,7 @@ fn tsv_and_markdown_rows_derive_counts_and_sanitize_text() {
     assert_eq!(cell("report"), path_string(&path));
     assert_eq!(cell("PASS"), expected_pass.to_string());
     assert_eq!(cell("scenarios"), rows.to_string());
-    assert_eq!(cell("registry"), scenarios.len().to_string());
+    assert_eq!(cell("registry"), rows.to_string());
     assert_eq!(cell("overall"), "OK");
     assert_eq!(cell("baseline"), "powervr.json");
     assert_eq!(cell("memory"), "headless");

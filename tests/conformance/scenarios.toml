@@ -115,3 +115,11 @@ budgets = [
   { metric = "wd_named", eq = 4 },
   { metric = "wd_max_age_ms", max = 450 },
 ]
+
+[scenario."tex.layers"]
+version = 1
+source = "engine/gfx/vk_android/vka_conformance.c:run_tex_layers"
+new = true
+budgets = [
+  { metric = "bad_count", eq = 0 },
+]
