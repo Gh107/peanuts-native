@@ -534,6 +534,14 @@ Games read this count as a position in their own command memory and size their h
 - **Check:** `crates/rt-texture/tests/layout_tests.rs` has PR #11's six driver shapes with the flag (320×320 RGB565, 260×260 RG8 with 9 levels, 8×1920 R8 with 11, 3D 64×64×8 and ×9, 64×128 RGBA8 that keeps its block) and three from issue #183 (RGB5A1 320×320, a 2D array with mips, a packaged layout over the flag): 23 of 23 match, 17 before. `t_nvn` writes two adjacent 320×320 textures with `WriteTexels` and checks the bytes after each and the texels read back; `t_deswz_gpu` deswizzles the Depths shape and the array on Metal (19 cases pass).
 - **Found on:** [The Legend of Zelda: Tears of the Kingdom](../../games/0100F2C0115B6000/README.md#rendering) (GitHub issue #183, the Depths): two 320×320 RGB5A1 / RGB565 textures before mesh data in one resource take 204,800 bytes each; the host laid them out in 245,760. Found by the issue's reporters (M1 with 1.2.1, replaying the wrong writes reproduced every changed byte of the resource; checked on M4 with 1.4.3).
 
+### Whole pages for compressible textures
+
+- **Symptom:** the game ends itself at boot (`svcExitProcess`), without a `[RED]` line or a crash, as it makes its first render target.
+- **Cause:** the host answered 0x258000 bytes and an alignment of 512 for a 960×540 RGBA8 texture with `NVN_TEXTURE_FLAGS_COMPRESSIBLE` (0x8). On the Switch such a texture lies in memory of a compressible kind, which comes in 64 KB pages, so NVN answers 0x260000 bytes at 64 KB. The game compares that with its own sum.
+- **Fix:** `reported` in `crates/rt-texture/src/layout.rs` rounds the size and the alignment the game is told up to 64 KB, for block-linear textures with the flag and a depth or stencil format or a colour format of 4, 8 or 16 bytes. The layout the replay works with has no padding: a packaged texture's data, the tracking of writes and shared storage end with the last layer, also in a pool that ends there. The storage class the host answers is still 0.
+- **Check:** `crates/rt-texture/tests/layout_tests.rs` has the game's target, depth, stencil and array textures, and those that keep 512 bytes (R8, RG8, RGB565, BC7, linear, buffer). No game was run with it.
+- **Found on:** STEINS;GATE ELITE (`0100F160092D2000`, SDK 5.4.0), by nxnative ([issue #4406](https://github.com/seedds/nxnative/issues/4406), [f9a072ab9](https://github.com/seedds/nxnative/commit/f9a072ab9)). It has no profile here.
+
 ### Linear textures in CPU-visible pools
 
 - **Symptom:** menus and dialogue boxes draw but contain no text, while images and pictogram digits are fine; the sky is black (CPU-written linear colour ramps).

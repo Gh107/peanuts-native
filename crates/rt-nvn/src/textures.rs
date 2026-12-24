@@ -12,7 +12,7 @@ use rt_ir::objects::{
     PnNvnMemoryPool, PnNvnTexDesc, PnNvnTexLayout, PnNvnTexture, PnNvnTextureBuilder,
     PnNvnTextureView,
 };
-use rt_texture::layout::{layout, level_offset, tiled_levels};
+use rt_texture::layout::{layout, level_offset, reported, tiled_levels};
 use std::ffi::{c_int, c_void};
 
 type Builder = PnNvnTextureBuilder;
@@ -195,6 +195,7 @@ mod builder {
 
     pub unsafe extern "C" fn storage_size(b: &Builder) -> usize {
         let l = layout_of(b);
+        let (size, _) = reported(&b.d, &l);
         if l.bpb == 0 {
             log(format_args!(
                 "[RED] TextureBuilderGetStorageSize unknown format {}",
@@ -213,14 +214,14 @@ mod builder {
                 b.d.target,
                 u64::from_be_bytes(b.layout),
                 l.tileH,
-                Hex(l.size)
+                Hex(size)
             );
         }
-        l.size as usize
+        size as usize
     }
 
     pub unsafe extern "C" fn storage_alignment(b: &Builder) -> usize {
-        layout_of(b).align as usize
+        reported(&b.d, &layout_of(b)).1 as usize
     }
 
     pub unsafe extern "C" fn sparse_layout(b: &Builder, to: &mut SparseTiles) {
@@ -356,7 +357,7 @@ mod texture {
     }
 
     pub unsafe extern "C" fn storage_size(t: &Texture) -> c_int {
-        t.L.size as c_int
+        reported(&t.d, &t.L).0 as c_int
     }
 
     pub unsafe extern "C" fn sparse_layout(t: &Texture, to: &mut SparseTiles) {
@@ -617,6 +618,24 @@ pub(crate) static TABLE: &[PnNvnImpl] = implementations! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_compressible_targets_padding_is_the_games_alone() {
+        // SAFETY: zeros are a valid value of both, and they are our own.
+        unsafe {
+            let (mut b, mut t): (Builder, Texture) = (std::mem::zeroed(), std::mem::zeroed());
+            builder::set_defaults(&mut b);
+            builder::set_format(&mut b, 0x25);
+            builder::set_size_2d(&mut b, 960, 540);
+            let asked = |b: &Builder| (builder::storage_size(b), builder::storage_alignment(b));
+            assert_eq!(asked(&b), (0x258000, 512));
+            builder::set_flags(&mut b, 0xc);
+            assert_eq!(asked(&b), (0x260000, 0x10000));
+            (t.d, t.L) = (b.d, layout(&b.d, false));
+            assert_eq!(texture::storage_size(&t), 0x260000);
+            assert_eq!(t.L.size, 0x258000);
+        }
+    }
 
     #[test]
     fn views_compare_by_what_they_set() {

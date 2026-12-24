@@ -65,7 +65,7 @@ pub mod flag {
     /// gave 1024 bytes instead of 2048 and tripped its surface-memory assertion.
     pub const LINEAR_RENDER_TARGET: i32 = 0x40;
 }
-pub(crate) use flag::{LINEAR, LINEAR_RENDER_TARGET, SPARSE};
+pub(crate) use flag::{COMPRESSIBLE, LINEAR, LINEAR_RENDER_TARGET, SPARSE};
 const MINIMAL_LAYOUT: i32 = 0x200;
 
 const GOB_BYTES: u64 = 64;
@@ -73,6 +73,8 @@ const GOB_ROWS: u64 = 8;
 /// log2 of a GOB's bytes.
 const GOB: u32 = 9;
 const SPARSE_TILE: u64 = 0x10000;
+/// The GPU's big page, which memory of a compressible kind is made of.
+const BIG_PAGE: u64 = 0x10000;
 /// The GOBs of a 64 KB tile.
 const TILE_GOBS: u64 = 128;
 /// A copy goes GOB by GOB in levels of at least this many bytes, else row by row.
@@ -430,6 +432,31 @@ pub fn layout(d: &PnNvnTexDesc, is_switch2: bool) -> PnNvnTexLayout {
     PnNvnTexLayout {
         is_switch2: is_switch2.into(),
         ..Shape::new(d).layout(d)
+    }
+}
+
+/// Whether the Switch keeps the texture in memory of a compressible kind: block-linear with the COMPRESSIBLE flag, and a depth or
+/// stencil format or a colour one of 4, 8 or 16 bytes. Smaller colour texels and block-compressed formats have no such kind.
+fn compressible(d: &PnNvnTexDesc) -> bool {
+    let block_linear = d.flags & (LINEAR | LINEAR_RENDER_TARGET) == 0 && d.target != target::BUFFER;
+    d.flags & COMPRESSIBLE != 0
+        && block_linear
+        && match d.format {
+            0x31..=0x36 => true, // STENCIL8 to DEPTH32F_STENCIL8
+            colour => matches!(nvn_block(colour), (4 | 8 | 16, 1, 1)),
+        }
+}
+
+/// The bytes and the alignment NVN tells the game to give a texture of layout `l`: whole 64 KB pages for a compressible one.
+///
+/// STEINS;GATE ELITE (SDK 5.4.0) compares the answer with its own sum for a 960×540 RGBA8 target, 0x260000 bytes, and ends itself
+/// at 0x258000 (found by nxnative, f9a072ab9). The padding holds no texels, so `l` stays without it: what the replay tracks,
+/// uploads and takes for shared storage ends with the last layer, also where a pool ends there.
+pub fn reported(d: &PnNvnTexDesc, l: &PnNvnTexLayout) -> (u64, u32) {
+    if compressible(d) {
+        (l.size.next_multiple_of(BIG_PAGE), BIG_PAGE as u32)
+    } else {
+        (l.size, l.align)
     }
 }
 
