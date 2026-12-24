@@ -47,13 +47,13 @@ function	vka_oq_pass_end		1674682f01	moved	crates/rt-vk-backend/src/exec/queries
 function	vka_oq_sysmem_note		1674682f01	moved	crates/rt-vk-backend/src/exec/queries.rs::pn_vkb_oq_system_memory	crates/rt-vk-backend/src/exec/reference.rs::submissions_are_counted_timed_and_completed_as_in_the_c	
 function	vka_oq_will_begin		1674682f01	moved	crates/rt-vk-backend/src/exec/queries.rs::begins	crates/rt-vk-backend/src/exec/reference.rs::submissions_are_counted_timed_and_completed_as_in_the_c	
 branch	if (ms >= 200 || (EXEC_DBG(PN_DBG_PARTLOG) && EXEC_LIVE_BOOL(partlog, 0)))	parts_peek	1674682f01	moved	crates/rt-vk-backend/src/exec/times.rs::peek	crates/rt-vk-backend/src/exec/reference.rs::submissions_are_counted_timed_and_completed_as_in_the_c	The replay hands the switch over.
-function	clear_color		61b66a2752	moved	crates/rt-vk-backend/src/exec/clears.rs::color	tests/test_vk_backend_c_state.py::CState.test_clears	
-function	clear_ds		61b66a2752	moved	crates/rt-vk-backend/src/exec/clears.rs::depth	tests/test_vk_backend_c_state.py::CState.test_clears	
-function	clear_in_pass		61b66a2752	moved	crates/rt-vk-backend/src/exec/clears.rs::pass_or_end	tests/test_vk_backend_c_state.py::CState.test_clears	
-function	clear_rect		61b66a2752	moved	crates/rt-vk-backend/src/exec/clears.rs::in_own_pass	tests/test_vk_backend_c_state.py::CState.test_clears	
-function	clear_tex		61b66a2752	moved	crates/rt-vk-backend/src/exec/clears.rs::texture	tests/test_vk_backend_c_state.py::CState.test_clears	
-function	cmc_pipeline		61b66a2752	moved	crates/rt-vk-backend/src/exec/rect.rs::color	tests/test_vk_backend_c_state.py::CState.test_clears	
-function	color_masked		61b66a2752	moved	crates/rt-vk-backend/src/exec/clears.rs::channels	tests/test_vk_backend_c_state.py::CState.test_clears	
-function	color_value		61b66a2752	moved	crates/rt-vk-backend/src/exec/clears.rs::color_value	tests/test_vk_backend_c_state.py::CState.test_clears	
-function	smc_pipeline		61b66a2752	moved	crates/rt-vk-backend/src/exec/rect.rs::stencil	tests/test_vk_backend_c_state.py::CState.test_clears	
-function	stencil_masked		61b66a2752	moved	crates/rt-vk-backend/src/exec/clears.rs::stencil_bits	tests/test_vk_backend_c_state.py::CState.test_clears	
+function	clear_color		61b66a2752	moved	crates/rt-vk-backend/src/exec/clears.rs::color	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	clear_ds		61b66a2752	moved	crates/rt-vk-backend/src/exec/clears.rs::depth	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	clear_in_pass		61b66a2752	moved	crates/rt-vk-backend/src/exec/clears.rs::pass_or_end	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	clear_rect		61b66a2752	moved	crates/rt-vk-backend/src/exec/clears.rs::in_own_pass	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	clear_tex		61b66a2752	moved	crates/rt-vk-backend/src/exec/clears.rs::texture	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	cmc_pipeline		61b66a2752	moved	crates/rt-vk-backend/src/exec/rect.rs::color	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	color_masked		61b66a2752	moved	crates/rt-vk-backend/src/exec/clears.rs::channels	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	color_value		61b66a2752	moved	crates/rt-vk-backend/src/exec/clears.rs::color_value	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	smc_pipeline		61b66a2752	moved	crates/rt-vk-backend/src/exec/rect.rs::stencil	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	stencil_masked		61b66a2752	moved	crates/rt-vk-backend/src/exec/clears.rs::stencil_bits	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	

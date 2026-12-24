@@ -211,27 +211,6 @@ int vka_bcn_is_nvn(int nvn_format);
 int vka_bcn_fallback_decode(int nvn_format, uint32_t w, uint32_t h, uint32_t d,
                             const uint8_t *src, size_t src_row_bytes,
                             uint8_t *dst, size_t dst_row_bytes);
-// The guest bytes a buffer <-> texture copy of a 4x4-block format reads: w x h texels (the region as the game gave it), nz slices, block_bytes 8 or 16.
-// row / img: SetCopyRowStride / SetCopyImageStride (0 = tightly packed). Sets *row_out / *img_out to the strides used; 0 = an invalid copy (a row shorter than its blocks)
-static inline uint64_t vka_bcn_copy_span(uint32_t block_bytes, uint32_t w, uint32_t h, uint32_t nz, uint64_t row, uint64_t img, uint64_t *row_out, uint64_t *img_out) {
-    uint64_t bx = ((uint64_t)w + 3u) / 4u, by = ((uint64_t)h + 3u) / 4u, wb = bx * block_bytes;
-    if (!w || !h || !nz || !block_bytes) return 0;
-    if (!row) row = wb;
-    if (!img) img = row * by;
-    if (row < wb) return 0;
-    if (row_out) *row_out = row;
-    if (img_out) *img_out = img;
-    return img * (nz - 1) + row * (by - 1) + wb;
-}
-// NVN BCn formats whose blocks decode alike, for a copy between two software-decoded textures (one class: their decoded texels are copied). An sRGB format is its UNORM
-// twin (the view applies sRGB). BC1 RGB is BC1 RGBA: the same blocks, differing only in punch-through texels (index 3 of a 3-colour block), which RGB reads as opaque
-// black and RGBA as transparent; the copied texels keep the source's alpha there. Any other pair decodes differently
-static inline int vka_bcn_decode_class(int nvn_format) {
-    int f = nvn_format;
-    if (f >= 0x45 && f <= 0x48) f -= 4;
-    else if (f == 0x4E) f = 0x4D;
-    return f == 0x41 ? 0x42 : f;
-}
 
 #if defined(__ANDROID__) || defined(VKA_SHADOW_HOST_TEST)
 // ShadowBufferPool (vka_shadow.c): zero overhead when vka_hal_mem_strategy() != VKA_MEM_SHADOW.

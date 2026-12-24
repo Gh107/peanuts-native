@@ -7,6 +7,7 @@ use super::PnVkbExecDevice;
 use crate::facts::PnVkbRect;
 use crate::pipeline::vk::Graphics;
 use crate::texture::PnVkbFn;
+use crate::texture::vk::{BufferCopy, BufferImageCopy, ImageBlit, ImageCopy};
 use std::ffi::{c_char, c_void};
 use std::ptr::null;
 
@@ -161,6 +162,13 @@ pub struct PnVkbExecFns {
     pub create_pipeline_layout: PnVkbFn,
     pub create_shader: PnVkbFn,
     pub create_pipelines: PnVkbFn,
+    pub copy_buffer: PnVkbFn,
+    pub fill_buffer: PnVkbFn,
+    pub copy_buffer_to_image: PnVkbFn,
+    pub copy_image_to_buffer: PnVkbFn,
+    pub copy_image: PnVkbFn,
+    pub blit_image: PnVkbFn,
+    pub resolve_image: PnVkbFn,
 }
 
 macro_rules! functions {
@@ -208,6 +216,14 @@ functions! {
     create_pipeline_layout: fn(Handle, *const PipelineLayoutInfo, *const c_void, *mut u64) -> i32;
     create_shader: fn(Handle, *const ShaderInfo, *const c_void, *mut u64) -> i32;
     create_pipelines: fn(Handle, u64, u32, *const Graphics, *const c_void, *mut u64) -> i32;
+    copy_buffer: fn(Handle, u64, u64, u32, *const BufferCopy);
+    fill_buffer: fn(Handle, u64, u64, u64, u32);
+    copy_buffer_to_image: fn(Handle, u64, u64, i32, u32, *const BufferImageCopy);
+    copy_image_to_buffer: fn(Handle, u64, i32, u64, u32, *const BufferImageCopy);
+    copy_image: fn(Handle, u64, i32, u64, i32, u32, *const ImageCopy);
+    blit_image: fn(Handle, u64, i32, u64, i32, u32, *const ImageBlit, i32);
+    /// `VkImageResolve` is laid out as a copy.
+    resolve_image: fn(Handle, u64, i32, u64, i32, u32, *const ImageCopy);
 }
 
 macro_rules! own_functions {

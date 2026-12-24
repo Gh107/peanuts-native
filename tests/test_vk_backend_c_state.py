@@ -3,8 +3,8 @@
 """Today's state, key and dynamic state code of vka_draw.c, linked with the Rust it calls, makes what the C made before that part moved to Rust
 (crates/rt-vk-backend/tests/c_state). cargo test holds the Rust to the records and the draws; this also covers what stayed in C: programs, pools,
 handles read from guest memory and a mod library's viewport. What vka_tex.c, vka_tbuf.c and vka_bcn_fallback.c made of textures is held
-to the same in tests/c_texture, tests/c_lifetime and tests/c_writes, the windows over virtual pools of vka_mem.c in tests/c_windows, and the clears of
-vka_exec.c in tests/c_clears. tests/c_exec has nothing left in C to link: its sums are made again from the C before the move."""
+to the same in tests/c_texture, tests/c_lifetime and tests/c_writes, the windows over virtual pools of vka_mem.c in tests/c_windows, and the clears and copies of
+vka_exec.c in tests/c_replay. tests/c_exec has nothing left in C to link: its sums are made again from the C before the move."""
 import re
 import subprocess
 import sys
@@ -40,8 +40,8 @@ class CState(unittest.TestCase):
     def test_no_pool_slot_names_a_view_that_is_gone(self):
         self.makes_the_old_sums('c_lifetime', '--slots')
 
-    def test_clears(self):
-        self.makes_the_old_sums('c_clears')
+    def test_clears_and_copies(self):
+        self.makes_the_old_sums('c_replay')
 
     def test_queries_times_and_effects_after_a_fence(self):
         generate = ROOT / 'crates/rt-vk-backend/tests/c_exec/generate.py'

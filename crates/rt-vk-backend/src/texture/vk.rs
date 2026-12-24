@@ -360,7 +360,7 @@ pub(super) struct PoolSize {
 
 /// `VkBufferCopy`.
 #[repr(C)]
-pub(super) struct BufferCopy {
+pub(crate) struct BufferCopy {
     pub from: u64,
     pub to: u64,
     pub size: u64,
@@ -437,7 +437,7 @@ impl Range {
 /// `VkImageSubresourceLayers`.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub(super) struct Layers {
+pub(crate) struct Layers {
     pub aspect: u32,
     pub level: u32,
     pub layer: u32,
@@ -456,7 +456,7 @@ impl Layers {
 
 /// `VkImageBlit`: each box is its two corners.
 #[repr(C)]
-pub(super) struct ImageBlit {
+pub(crate) struct ImageBlit {
     pub from: Layers,
     pub from_box: [[i32; 3]; 2],
     pub to: Layers,
@@ -465,7 +465,7 @@ pub(super) struct ImageBlit {
 
 /// `VkImageCopy`.
 #[repr(C)]
-pub(super) struct ImageCopy {
+pub(crate) struct ImageCopy {
     pub from: Layers,
     pub from_at: [i32; 3],
     pub to: Layers,
@@ -476,7 +476,7 @@ pub(super) struct ImageCopy {
 /// `VkBufferImageCopy`.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-pub(super) struct BufferImageCopy {
+pub(crate) struct BufferImageCopy {
     pub buffer_offset: u64,
     pub row_length: u32,
     pub image_height: u32,

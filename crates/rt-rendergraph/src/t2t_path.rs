@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// How a texture-to-texture copy is done on Vulkan (`vka_exec.c` `copy_t2t`),
+// How a texture-to-texture copy is done on Vulkan (rt-vk-backend `exec/blits.rs`),
 // retired from `engine/gfx/vk_android/vka_t2tpath.h`.
 
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -4,7 +4,7 @@
 //!
 //! [`queries`] counts samples for the game's reports, [`times`] keeps the GPU times of the submissions and of the reports
 //! inside them, and [`completion`] is what the CPU does for a submission once the GPU has done it. [`clears`] clears the
-//! textures, in the pass over them where it can.
+//! textures, in the pass over them where it can, and [`copies`] copies buffers, and between buffers and textures. [`blits`] copies between textures.
 
 /// A command of the table, which has them all on a device that draws.
 macro_rules! call {
@@ -15,8 +15,13 @@ macro_rules! call {
     };
 }
 
+/// Where a barrier or a write is made, for the lines that say so: the file and the line.
+type Site = (&'static std::ffi::CStr, u32);
+
+pub mod blits;
 pub mod clears;
 pub mod completion;
+pub mod copies;
 pub mod queries;
 mod rect;
 #[cfg(test)]

@@ -348,7 +348,7 @@ mod tests {
         assert_eq!((o, l), (24, 12));
     }
 
-    /// Two rectangles of one size at different offsets round to within a pixel of each other (`vka_exec.c` `copy_t2t`
+    /// Two rectangles of one size at different offsets round to within a pixel of each other (rt-vk-backend `exec/blits.rs`
     /// takes the smaller extent for a plain copy).
     #[test]
     fn equal_sizes_stay_within_a_pixel() {

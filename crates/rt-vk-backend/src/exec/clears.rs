@@ -20,9 +20,10 @@ use rt_texture::image::PnTexImg;
 use rt_texture::res_scale::{pn_tex_rs_region, pn_tex_rs_span};
 use rt_texture::soft::pn_tex_image_level;
 use rt_texture::views::pn_tex_channel_mask;
-use std::ffi::{c_int, c_void};
+use std::ffi::{CStr, c_char, c_int, c_void};
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
+const HERE: &CStr = c"clears.rs";
 /// `VK_FORMAT_D16_UNORM`, `VK_FORMAT_D32_SFLOAT`.
 const D16: i32 = 124;
 const D32F: i32 = 126;
@@ -78,15 +79,21 @@ pub struct PnVkbClearHost {
         layer: u32,
         layers: u32,
     ) -> u64,
-    /// The GPU writes the image; `line` of the file `clears.rs` says where.
-    pub written: unsafe extern "C" fn(image: *mut PnTexImg, line: c_int),
+    /// The GPU writes the image; `line` of `file` says where.
+    pub written: unsafe extern "C" fn(image: *mut PnTexImg, file: *const c_char, line: c_int),
     /// An operation is recorded, before the barrier that ends it: the statistics count it to that barrier.
     pub operation: unsafe extern "C" fn(),
     /// The image is cleared as a colour target through a view that is sRGB or not (texture readback).
     pub as_target: unsafe extern "C" fn(image: *mut PnTexImg, srgb: bool),
     /// A full memory barrier, and one from a stage and its accesses to everything after it.
-    pub barrier: unsafe extern "C" fn(cmd: *mut c_void, line: c_int),
-    pub barrier_from: unsafe extern "C" fn(cmd: *mut c_void, stage: u32, access: u32, line: c_int),
+    pub barrier: unsafe extern "C" fn(cmd: *mut c_void, file: *const c_char, line: c_int),
+    pub barrier_from: unsafe extern "C" fn(
+        cmd: *mut c_void,
+        stage: u32,
+        access: u32,
+        file: *const c_char,
+        line: c_int,
+    ),
     /// Around a pass that only clears the image: before it, and its barrier from a stage and its accesses to everything.
     pub clear_only: unsafe extern "C" fn(cmd: *mut c_void, image: *const PnTexImg),
     pub clear_end:
@@ -124,7 +131,7 @@ struct Part {
 }
 
 /// The layers of a level: a 3D texture's slices.
-fn slices(im: &PnTexImg, level: u32) -> u32 {
+pub(super) fn slices(im: &PnTexImg, level: u32) -> u32 {
     if im.d.target == TARGET_3D {
         (im.depth >> level).max(1)
     } else {
@@ -137,7 +144,7 @@ pub(super) fn level_size(im: &PnTexImg, level: u32) -> (u32, u32) {
 }
 
 /// The texture's level as one of the image's, None where the image leaves it out.
-fn image_level(im: &PnTexImg, mut level: u32) -> Option<u32> {
+pub(super) fn image_level(im: &PnTexImg, mut level: u32) -> Option<u32> {
     // SAFETY: a level of its own.
     let held = unsafe { pn_tex_image_level(im.base, im.levels - im.lvk, &mut level) };
     held.then(|| level + im.lvk)
@@ -160,7 +167,7 @@ fn target_part(im: &PnTexImg, v: Option<&PnNvnTextureView>) -> Option<Part> {
     })
 }
 
-fn format(nvn: i32) -> Option<PnFormatPlan> {
+pub(super) fn format(nvn: i32) -> Option<PnFormatPlan> {
     let mut f = std::mem::MaybeUninit::uninit();
     // SAFETY: a result of its own, written when there is one.
     unsafe { (pn_vkb_tex_format(nvn, f.as_mut_ptr()) != 0).then(|| f.assume_init()) }
@@ -179,7 +186,7 @@ fn color_value(f: &PnFormatPlan, srgb: bool, rgba: &[f32; 4]) -> PnVkbClearValue
     out
 }
 
-fn record_view(words: &[u16; 8], has: u8) -> Option<PnNvnTextureView> {
+pub(super) fn record_view(words: &[u16; 8], has: u8) -> Option<PnNvnTextureView> {
     // SAFETY: a record's view is the object's bytes, integers all of them.
     (has != 0).then(|| unsafe { std::mem::transmute::<[u16; 8], PnNvnTextureView>(*words) })
 }
@@ -255,14 +262,14 @@ impl Clearing<'_> {
     fn written(&self, im: *mut PnTexImg, line: u32) {
         // SAFETY: a live image.
         unsafe {
-            (self.c.written)(im, line as c_int);
+            (self.c.written)(im, HERE.as_ptr(), line as c_int);
             (self.c.operation)();
         }
     }
 
     fn barrier(&self, cmd: Handle, line: u32) {
         // SAFETY: outside a pass.
-        unsafe { (self.c.barrier)(cmd, line as c_int) }
+        unsafe { (self.c.barrier)(cmd, HERE.as_ptr(), line as c_int) }
     }
 
     fn image(&self, t: *const PnNvnTexture) -> *mut PnTexImg {
@@ -494,7 +501,7 @@ impl Clearing<'_> {
 
     fn barrier_from(&self, stage: u32, access: u32, line: u32) {
         // SAFETY: outside a pass.
-        unsafe { (self.c.barrier_from)(self.cmd(), stage, access, line as c_int) }
+        unsafe { (self.c.barrier_from)(self.cmd(), stage, access, HERE.as_ptr(), line as c_int) }
     }
 
     fn clear_end(&self, stage: u32, access: u32, im: *const PnTexImg) {
@@ -531,8 +538,10 @@ impl Clearing<'_> {
             static SAID: AtomicI32 = AtomicI32::new(0);
             match r {
                 Refused::Setup(r) => {
-                    self.h
-                        .red(format!("masked stencil clear: layout / shader {r}"));
+                    static SAID: AtomicI32 = AtomicI32::new(0);
+                    self.h.red_once(&SAID, || {
+                        format!("masked stencil clear: layout / shader {r}")
+                    });
                 }
                 Refused::Pipeline(r) => self.h.red_once(&SAID, || {
                     format!("masked stencil clear pipeline (format {}): {r}", i.f.vk)
@@ -1054,8 +1063,13 @@ pub unsafe extern "C" fn pn_vkb_clear_host(c: *const PnVkbClearHost) {
     }
 }
 
+/// What the replay handed over for the clears.
+pub(super) fn host() -> Option<&'static PnVkbClearHost> {
+    CLEARS.get()
+}
+
 fn clearing<T: Default>(t: PnVkbTargets, f: impl FnOnce(&Clearing<'_>) -> T) -> T {
-    let (Some(h), Some(c), Some(d)) = (super::host(), CLEARS.get(), super::device()) else {
+    let (Some(h), Some(c), Some(d)) = (super::host(), host(), super::device()) else {
         return T::default();
     };
     f(&Clearing {

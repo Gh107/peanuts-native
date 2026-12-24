@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Log-line formatting and delta tracking for render-pass and BCn copy statistics
-//! (`vka_draw.c` `vka_rp_end_stats`, `vka_exec.c` `refusal_count` / `vka_swbcn_line`).
+//! (`vka_draw.c` `vka_rp_end_stats`, rt-vk-backend's copies, `vka_exec.c` `vka_swbcn_line`).
 
 use core::ffi::c_char;
 use std::collections::HashMap;

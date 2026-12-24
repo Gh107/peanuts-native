@@ -949,7 +949,7 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
 }
 
 // tex.bcn_copy: buffer -> texture copies into block-linear BC1 / BC3 textures (the copy path, not the linear upload), each texture then drawn 1:1 through a NEAREST
-// sampler and the drawn texels read back. On a device that decodes BCn in software (path bcn_transcode) this runs vka_exec.c copy_bt_swbcn: the blocks decoded on the CPU,
+// sampler and the drawn texels read back. On a device that decodes BCn in software (path bcn_transcode) this runs rt-vk-backend exec/copies.rs decoded: the blocks decoded on the CPU,
 // with the game's row stride, a part of the level, a GPU copy into the source before it (recorded transfers) and a texture -> buffer copy into it (an opaque GPU write: the
 // replay waits for it), and a 4x4 region into a 2x2 mip (clamped to the level). Natively the same copies go to Vulkan as blocks
 static uint16_t bc_565(int r5, int b5) { return (uint16_t)((r5 << 11) | b5); }

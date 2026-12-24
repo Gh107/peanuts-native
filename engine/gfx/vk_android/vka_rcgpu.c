@@ -64,8 +64,8 @@ int vka_rcg_pred(VkCommandBuffer cb, unsigned slot, uint32_t idx, uint32_t flags
     vk.vkCmdPushConstants(cb, G.lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
     vk.vkCmdDispatch(cb, 1, 1, 1);
     vka_dyn_invalidate();   // (another pipeline layout's push constants: the draws' cached bindings are pushed again)
-    // The predicate word to conditional rendering, and every later command after the pass's reads: the block's inline updates, copies and fills (vka_exec.c buf_update,
-    // buf_copy, buf_fill: no barrier of their own) and shader stores may rewrite the counters right after it (vka_rcgpu.h)
+    // The predicate word to conditional rendering, and every later command after the pass's reads: the block's inline updates, copies and fills (rt-vk-backend
+    // exec/copies.rs: no barrier of their own) and shader stores may rewrite the counters right after it (vka_rcgpu.h)
     vka_barrier_stages(cb, VKA_RCG_POST_SRC_STAGE, VKA_RCG_POST_SRC_ACCESS, VKA_RCG_POST_DST_STAGE, VKA_RCG_POST_DST_ACCESS);
     return 1;
 }

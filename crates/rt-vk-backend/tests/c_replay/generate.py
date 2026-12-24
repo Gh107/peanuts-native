@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""Makes sums.txt: check sums of what the C of vka_exec.c made of the clears of clears.c (every Vulkan call, every call into the rest of the replay and
-every log line, in order, and the counters). The same program is built around today's vka_exec.c and the Rust it calls (src/exec/clears.rs, rect.rs) and
+"""Makes sums.txt: check sums of what the C of vka_exec.c made of the clears and copies of replay.c (every Vulkan call, every call into the rest of the replay and
+every log line, in order, and the counters). The same program is built around today's vka_exec.c and the Rust it calls (src/exec/clears.rs, rect.rs, copies.rs, blits.rs) and
 has to make the same.
 
 The old C is cut out of vka_exec.c as it was in BASE, before this part moved to this crate, with BASE's headers. Needs git with BASE in its history for
@@ -24,8 +24,8 @@ BASE = 'b300d34973'
 EXEC = 'engine/gfx/vk_android/vka_exec.c'
 INCLUDES = ('engine/gfx/vk_android', 'engine/include', 'engine/gfx/nvn', 'engine/gfx/nvn/include', 'engine/host')
 TODAY = ('engine/peanuts/profile', 'crates/desktop-host/include', 'third_party/vulkan-headers/include')
-CASES = tuple(f'case OP_CLEAR_{what}: if (!S.rc_skip' for what in ('COLOR', 'DS', 'TEX'))
-RUNS = 24
+CASES = tuple(f'case OP_{what}' for what in ('CLEAR_COLOR: if (!S.rc_skip', 'CLEAR_DS: if (!S.rc_skip', 'CLEAR_TEX: if (!S.rc_skip', 'CLEAR_BUF: mdx', 'COPY_B2B: mdx', 'UPDATE_UB: mdx', 'COPY_B2T: if (g_cb', 'COPY_T2B: mdx', 'COPY_T2T: if (g_cb'))
+RUNS = 72
 
 
 def program(new: bool) -> str:
@@ -39,11 +39,14 @@ def program(new: bool) -> str:
     parts = {
         'SWITCHES': between('#define EXEC_LIVE_BOOL(', '#define EXEC_LIVE_U32('),
         'SETUP': between('static const PnVkbClearHost clear_host;', 'int vka_oq_on(void)') if new else 'static void exec_setup(void) {}\n',
+        'BUFFERS': '' if new else between('static void buf_copy(', '// ---------- Clears'),
         'CLEARS': between('uint32_t vka_fmt_chan_mask(', '// ---------- Copies'),
+        'COPIES': between('_Atomic uint64_t vka_swbcn_n[', '// A scaled or mirrored depth copy') if new else
+        between('static VkImageAspectFlags copy_aspect(', '// A scaled or mirrored depth copy') + between('static void copy_t2t(', "// NVN2's DLSS"),
         'RECT': between('static VkResult rect_pipeline(', 'enum { AUX_MAXPOOLS') if new else '',
         'CASES': ''.join(line for line in text.splitlines(True) if line.lstrip().startswith(CASES)),
     }
-    out = ('#define NEW 1\n' if new else '') + (HERE / 'clears.c').read_text(encoding='utf-8')
+    out = ('#define NEW 1\n' if new else '') + (HERE / 'replay.c').read_text(encoding='utf-8')
     for name, part in parts.items():
         out = out.replace(f'// @{name}@\n', part)
     return out
@@ -59,15 +62,19 @@ def generate(lib: str, new: bool) -> str:
             subprocess.run(['tar', '-x', '-C', str(root)], input=tar, check=True)
         src.write_text(program(new), encoding='utf-8')
         shutil.copy(ROOT / 'engine/peanuts/profile/game_profile_generic.h', Path(tmp) / 'game_profile.h')
-        includes = [Path(tmp), *(root / i for i in INCLUDES), *(ROOT / i for i in TODAY)]
-        subprocess.run([os.environ.get('CC', 'cc'), '-w', '-O1', '-std=gnu11', '-fsanitize=address,undefined', '-fno-strict-aliasing', '-ffunction-sections', '-Wl,--gc-sections',
-                        '-include', 'stdbool.h', '-include', str(ROOT / 'crates/desktop-host/include/desktop_compat.h'), '-D__ANDROID__=1', '-DPN_HAS_RT_CONFIG=1',
-                        *(f'-I{i}' for i in includes), str(src), lib, '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
+        flags = ['-w', '-O1', '-std=gnu11', '-fsanitize=address,undefined', '-fno-strict-aliasing', '-ffunction-sections', '-Wl,--gc-sections',
+                 '-include', 'stdbool.h', '-include', str(ROOT / 'crates/desktop-host/include/desktop_compat.h'), '-D__ANDROID__=1', '-DPN_HAS_RT_CONFIG=1']
+
+        def includes(tree: Path) -> list[str]:
+            return [f'-I{i}' for i in (tmp, *(tree / i for i in INCLUDES), *(ROOT / i for i in TODAY))]
+        cc, obj = os.environ.get('CC', 'cc'), Path(tmp) / 'formats.o'
+        subprocess.run([cc, *flags, *includes(ROOT), '-c', str(HERE / 'formats.c'), '-o', str(obj)], check=True)
+        subprocess.run([cc, *flags, *includes(root), str(src), str(obj), lib, '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
         env = {**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0'}
-        runs = [subprocess.Popen([str(exe), str(i)], stdout=subprocess.PIPE, env=env) for i in [*range(RUNS), *([99] if new else [])]]
-        out = [r.communicate()[0].decode('utf-8') for r in runs]
-        if any(r.returncode for r in runs):
-            raise SystemExit(f'the program failed in runs {[i for i, r in enumerate(runs) if r.returncode]}')
+        runs = {i: subprocess.Popen([str(exe), str(i)], stdout=subprocess.PIPE, env=env) for i in [*range(RUNS), *([99] if new else [])]}
+        out = [r.communicate()[0].decode('utf-8') for r in runs.values()]
+        if failed := [i for i, r in runs.items() if r.returncode]:
+            raise SystemExit(f'the program failed in runs {failed}')
         return ''.join(out)
 
 

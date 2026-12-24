@@ -269,8 +269,8 @@ unsafe extern "C" fn update_uniform_buffer(
     }
 }
 
-/// The bytes a copy between a buffer and a texture reads or writes in its buffer, as the replay computes them (`vka_exec.c`
-/// `copy_bt`): rows `SetCopyRowStride` apart (tightly packed without it), layers or slices `SetCopyImageStride` apart.
+/// The bytes a copy between a buffer and a texture reads or writes in its buffer, as the replay computes them (rt-vk-backend
+/// `exec/copies.rs`): rows `SetCopyRowStride` apart (tightly packed without it), layers or slices `SetCopyImageStride` apart.
 ///
 /// The copy used to name its address with no length, which a shader-code pool reads as the rest of the pool: LEGO CITY
 /// UNDERCOVER's 1 MiB texture uploads from its 2 GiB pool asked for 272 MiB across 13 parts, more than one join takes

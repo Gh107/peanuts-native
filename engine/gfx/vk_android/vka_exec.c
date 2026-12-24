@@ -226,6 +226,7 @@ static const char *exec_report_times(uint32_t *profile) {
 static const PnVkbClearHost clear_host;   // (Clears)
 // Through the table at each call: the watchdog can be put around the driver's function while the game runs (vka_dev.c wd_install)
 static VkResult exec_pipelines(VkDevice d, VkPipelineCache c, uint32_t n, const VkGraphicsPipelineCreateInfo *i, const VkAllocationCallbacks *a, VkPipeline *p) { return vk.vkCreateGraphicsPipelines(d, c, n, i, a, p); }
+static const PnVkbCopyHost copy_host;   // (Copies)
 static void exec_setup(void) {   // the callbacks, and the device once there is one
     static int host, dev;
     if (!host) {
@@ -235,6 +236,7 @@ static void exec_setup(void) {   // the callbacks, and the device once there is 
         };
         pn_vkb_exec_host(&h);
         pn_vkb_clear_host(&clear_host);
+        pn_vkb_copy_host(&copy_host);
         host = 1;
     }
     if (dev || !vka_ok()) return;
@@ -256,6 +258,8 @@ static void exec_setup(void) {   // the callbacks, and the device once there is 
             .push_constants = FN(vkCmdPushConstants), .set_viewport = FN(vkCmdSetViewport), .set_scissor = FN(vkCmdSetScissor), .set_stencil_write_mask = FN(vkCmdSetStencilWriteMask),
             .set_stencil_reference = FN(vkCmdSetStencilReference), .draw = FN(vkCmdDraw), .create_pipeline_layout = FN(vkCreatePipelineLayout), .create_shader = FN(vkCreateShaderModule),
             .create_pipelines = (PnVkbFn)exec_pipelines,
+            .copy_buffer = FN(vkCmdCopyBuffer), .fill_buffer = FN(vkCmdFillBuffer), .copy_buffer_to_image = FN(vkCmdCopyBufferToImage),
+            .copy_image_to_buffer = FN(vkCmdCopyImageToBuffer), .copy_image = FN(vkCmdCopyImage), .blit_image = FN(vkCmdBlitImage), .resolve_image = FN(vkCmdResolveImage),
 #undef FN
         },
     };
@@ -663,42 +667,6 @@ void gpb_finish(void) { vka_wait_done(vka_fence_last(), UINT64_MAX); }
 void vka_pso_pause(int on);
 void gpb_drain(void) { vka_pso_pause(1); vka_pso_save(1); gpb_present_flush(); gpb_finish(); if (vka_ok()) vka_queue_idle(); }
 
-// ---------- Buffers ----------
-static void buf_copy(uint64_t src, uint64_t dst, uint64_t n) {
-    vka_tex_gw_copy(src, dst, n);
-    vka_shadow_note_read(src, n);
-    if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_read(PN_VKB_READ_COPY, src, n);
-    vka_shadow_note_write(dst, n);
-    while (n) {
-        VkBuffer sb, db; VkDeviceSize so, dof;
-        uint64_t a = vka_gpu_addr_run(src, n, &sb, &so), b = vka_gpu_addr_run(dst, n, &db, &dof), k = a < b ? a : b;   // resolve virtual pool buffers
-        if (!k) { static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8) VRED("buffer copy %#llx → %#llx (%llu bytes): %s is not in placed guest RAM", (unsigned long long)src, (unsigned long long)dst, (unsigned long long)n, a ? "the destination" : "the source"); return; }
-        VkBufferCopy c = {so, dof, k}; vk.vkCmdCopyBuffer(g_cb, sb, db, 1, &c);
-        src += k; dst += k; n -= k;
-    }
-}
-static void buf_fill(uint64_t dst, uint64_t n, uint32_t value) {
-    vka_tex_gw_fill(dst, n, value);
-    vka_shadow_note_write(dst, n);
-    if ((dst | n) & 3) { VRED_ONCE("buffer fill at %#llx of %llu bytes is not 4-byte aligned", (unsigned long long)dst, (unsigned long long)n); return; }
-    while (n) {
-        VkBuffer b; VkDeviceSize o; uint64_t k = vka_gpu_addr_run(dst, n, &b, &o);   // resolve virtual pool buffers
-        if (!k) { VRED_ONCE("buffer fill at %#llx is not in placed guest RAM", (unsigned long long)dst); return; }
-        vk.vkCmdFillBuffer(g_cb, b, o, k & ~3ull, value); dst += k; n -= k;
-    }
-}
-static void buf_update(const void *data, uint64_t dst, uint64_t n) {   // inline data, in GPU order: through scratch memory
-    vka_tex_gw_update(dst, n, data);
-    vka_shadow_note_write(dst, n);
-    vka_span s; if (!n || !vka_scratch(n, 16, &s)) return;
-    memcpy(s.ptr, data, n);
-    for (uint64_t done = 0; done < n;) {
-        VkBuffer b; VkDeviceSize o; uint64_t k = vka_gpu_addr_run(dst + done, n - done, &b, &o);   // resolve virtual pool buffers
-        if (!k) { VRED_ONCE("inline buffer update at %#llx is not in placed guest RAM", (unsigned long long)(dst + done)); return; }
-        VkBufferCopy c = {s.off + done, o, k}; vk.vkCmdCopyBuffer(g_cb, s.buf, b, 1, &c); done += k;
-    }
-}
-
 // ---------- Clears ----------
 uint32_t vka_fmt_chan_mask(VkFormat v) { return pn_tex_channel_mask(v); }
 static void level_size(const vka_img *im, uint32_t lv, uint32_t *w, uint32_t *h) { *w = im->w >> lv ? im->w >> lv : 1; *h = im->h >> lv ? im->h >> lv : 1; }
@@ -712,14 +680,14 @@ static int clr_in_pass(const PnVkbClear *c) { return vka_rp_clear(&S.rt, S.has_r
 static vka_img *clr_image(const PnNvnTexture *t, void *cb) { return vka_tex_get((const tex_t *)t, cb); }
 static void clr_own(vka_img *im, void *cb) { vka_tex_own(im, cb); }
 static uint64_t clr_view(vka_img *im, int fmt, int kind, uint32_t asp, uint32_t lv, uint32_t nlv, uint32_t l0, uint32_t nl) { return (uint64_t)(uintptr_t)vka_view(im, fmt, kind, asp, lv, nlv, l0, nl, NULL); }
-static void clr_written(vka_img *im, int line) { vka_img_written_at(im, -1, "clears.rs", line); }
+static void clr_written(vka_img *im, const char *file, int line) { vka_img_written_at(im, -1, file, line); }
 static void clr_as_target(vka_img *im, bool srgb) {   // texture readback: a colour clear counts as a use as a colour target, as a pass does (noted with the write that follows: vka_readback.inc)
     if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed) && !im->is_video) vka_rb_color = (uint8_t)(1 + srgb);
 }
 static void clr_operation(void) { g_stat_ops++; }
-static void clr_barrier(void *cb, int line) { vka_barrier_at(cb, "clears.rs", line); }
-static void clr_barrier_from(void *cb, uint32_t stage, uint32_t access, int line) {
-    vka_barrier_stages_at(cb, stage, access, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, "clears.rs", line);
+static void clr_barrier(void *cb, const char *file, int line) { vka_barrier_at(cb, file, line); }
+static void clr_barrier_from(void *cb, uint32_t stage, uint32_t access, const char *file, int line) {
+    vka_barrier_stages_at(cb, stage, access, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, file, line);
 }
 static void clr_only(void *cb, const vka_img *im) { vka_gbar_try_clear_only(cb, im); }
 static void clr_end(void *cb, uint32_t stage, uint32_t access, const vka_img *im) {
@@ -739,10 +707,11 @@ static const PnVkbTargets *targets(void) {
 #endif
     return &t;
 }
-static void cleared(uint32_t did) {   // what a clear did, counted
+static void cleared(uint32_t did) {   // what a clear or a copy did, counted
     if (did & PN_VKB_CLEARED_IN_PASS) g_n_pclear++;
     if (did & PN_VKB_CLEAR_UNSCALED) vka_rs_st.skip++;
     if (did & PN_VKB_CLEAR_LOGGED) g_rcl--;
+    if (did & PN_VKB_COPY_RESCALED) vka_rs_st.conv++;
 }
 void vka_clear_outside(const vka_pclear *c) { pn_vkb_clear_outside((const PnVkbClear *)c); }
 static int scissored(const vka_img *im, uint32_t lv, VkRect2D *rc) {   // 1 = the scissor leaves part of the level out; rc = what is left (may be empty)
@@ -750,207 +719,47 @@ static int scissored(const vka_img *im, uint32_t lv, VkRect2D *rc) {   // 1 = th
 }
 
 // ---------- Copies ----------
-static VkImageAspectFlags copy_aspect(const vka_img *im, const char *what) {
-    if (im->f.kind == 0 || im->f.kind == 1 || im->f.kind == 2) return VK_IMAGE_ASPECT_COLOR_BIT;
-    if (im->f.vk == VK_FORMAT_D16_UNORM || im->f.vk == VK_FORMAT_D32_SFLOAT) return VK_IMAGE_ASPECT_DEPTH_BIT;
-    if (im->f.vk == VK_FORMAT_S8_UINT) return VK_IMAGE_ASPECT_STENCIL_BIT;
-    VRED_ONCE("%s of a packed depth-stencil texture (format %#x) is not on Vulkan yet: NVN's buffer layout interleaves what Vulkan copies by aspect", what, im->d.format);
-    return 0;
-}
-// Buffer ↔ texture with a software-decoded BCn texture (its image is in an uncompressed stand-in format, the buffer holds the guest format's 4x4 blocks). Buffer → texture:
-// the blocks are read as the GPU sees them at this point of the queue, decoded on the CPU and uploaded. Texture → buffer would need an encoder: refused, nothing is written
 _Atomic uint64_t vka_swbcn_n[VKA_SWBCN_N];
-// How often a refusal of this kind and format pair was seen (1 = the first), for logging the first and then every 2^k-th case: a copy refused every frame stays
-// visible without flooding the log. Pairs past the table's 32 share one last count, logged the same way
-static uint64_t refusal_count(uint32_t key) { return pn_rg_refusal_count(key); }
-#define LOG_FIRST_POW2(n) ((n) && !((n) & ((n) - 1)))
 void vka_swbcn_line(unsigned long long frame) {
     uint64_t c[VKA_SWBCN_N]; char buf[320];
     for (int i = 0; i < VKA_SWBCN_N; i++) c[i] = atomic_load(&vka_swbcn_n[i]);
     if (pn_rg_format_swbcn_line(frame, c, buf, sizeof buf)) VLOG("%s", buf);
 }
-static void copy_bt_swbcn(const p_copy_b2t *c, int to_tex, vka_img *im, VkImageAspectFlags asp, unsigned lv, unsigned lv_game, unsigned l0) {
-    int nf = im->d.format, sbw = 0, sbh = 0, sbpb = nvn_fmt_bpb(nf, &sbw, &sbh);
-    if (!to_tex) {
-        atomic_fetch_add(&vka_swbcn_n[VKA_SWBCN_T2B_REFUSED], 1);
-        uint64_t n = refusal_count(0x10000u | (uint32_t)nf);
-        if (LOG_FIRST_POW2(n)) VRED("texture → buffer copy of software-decoded BCn texture format %#x: not done (the image holds decoded texels, the buffer wants blocks; %llu so far)", nf, (unsigned long long)n);
-        return;
-    }
-    if (sbpb <= 0 || sbw != 4 || sbh != 4) { VRED_ONCE("buffer → texture copy: software-decoded BCn format %#x has no 4x4 block size", nf); return; }
-    uint32_t lw, lh; level_size(im, lv, &lw, &lh);
-    if (c->r.xoffset < 0 || c->r.yoffset < 0 || c->r.zoffset < 0 || c->r.xoffset % 4 || c->r.yoffset % 4 || (uint32_t)c->r.xoffset >= lw || (uint32_t)c->r.yoffset >= lh) {
-        VRED_ONCE("buffer → texture copy into software-decoded BCn format %#x: region %d,%d,%d is not on a block inside the %ux%u level", nf, c->r.xoffset, c->r.yoffset, c->r.zoffset, lw, lh); return;
-    }
-    // The buffer is laid out for the region as the game gave it; the image takes only the level's own texels (NVN lets a 4x4 region cover a 2x2 mip, Vulkan does not)
-    uint32_t w = (uint32_t)c->r.width < lw - (uint32_t)c->r.xoffset ? (uint32_t)c->r.width : lw - (uint32_t)c->r.xoffset;
-    uint32_t h = (uint32_t)c->r.height < lh - (uint32_t)c->r.yoffset ? (uint32_t)c->r.height : lh - (uint32_t)c->r.yoffset;
-    int is3d = im->depth > 1 || c->tex->d.target == NVN_TEXTURE_TARGET_3D, nz = c->r.depth > 0 ? c->r.depth : 1;
-    if ((uint64_t)(is3d ? 0 : l0) + (uint64_t)c->r.zoffset + (uint64_t)nz > vka_img_slices(im, lv)) {   // the layers (array) or slices (3D) of the level
-        VRED_ONCE("buffer → texture copy into software-decoded BCn format %#x: slices %u+%d+%d beyond the level's %u", nf, is3d ? 0 : l0, c->r.zoffset, nz, vka_img_slices(im, lv)); return;
-    }
-    uint64_t srow = 0, simg = 0, span = vka_bcn_copy_span((uint32_t)sbpb, (uint32_t)c->r.width, (uint32_t)c->r.height, (uint32_t)nz, S.copy_stride, S.copy_img_stride, &srow, &simg);
-    // What the decoder may index: whole rows of blocks in every slice (it is handed ceil(h / 4) rows of srow bytes); the bytes past span are zeros
-    uint64_t need = span ? simg * (uint64_t)(nz - 1) + srow * (((uint64_t)c->r.height + 3) / 4) : 0;
-    uint64_t dpitch = (uint64_t)w * im->f.bpb, dslice = (dpitch * h + 15) & ~(uint64_t)15;
-    if (!span || need > (64u << 20) || dslice * (uint64_t)nz > (128u << 20)) {
-        VRED_ONCE("buffer → texture copy into software-decoded BCn format %#x: %dx%dx%d region, row %llu, image %llu: %llu source bytes not decoded", nf, c->r.width, c->r.height, nz,
-                  (unsigned long long)srow, (unsigned long long)simg, (unsigned long long)span); return;
-    }
-    uint8_t *raw = malloc((size_t)need);
-    const uint8_t *src = raw;
-    if (!raw) { VRED_ONCE("buffer → texture copy into software-decoded BCn: no memory for %llu source bytes", (unsigned long long)need); return; }
-    if (!vka_tex_gw_read(c->src, span, raw)) {
-        // A GPU write that is not in the recorded transfers (a shader store, a texture → buffer copy) lies over the source: read it back once that work is done
-        VkBuffer b; VkDeviceSize o; vka_span rb = {0};
-        if (!vka_gpu_addr(c->src, span, &b, &o) || !vka_scratch(need, 16, &rb) || !rb.ptr) {
-            static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8) VRED("buffer → texture copy source at %#llx (%llu bytes) for software-decoded BCn format %#x: written by the GPU and not in placed guest RAM: not copied",
-                                                                      (unsigned long long)c->src, (unsigned long long)span, nf);
-            goto out;
-        }
-        // vka_rp_flush_wait submits the command buffer as it stands: no pass open, no clear or uniform update pending (the replay loop's order before a copy; kept if it changes)
-        if (vka_rp_is_open()) VRED_ONCE("buffer → texture copy into software-decoded BCn: a render pass was still open before the wait for its source: ended here");
-        vka_rp_end_why(PN_RG_END_WORK); vka_ub_flush();   // (no-ops when nothing is open or pending)
-        vka_barrier(g_cb);
-        VkBufferCopy bc = {o, rb.off, span};
-        vk.vkCmdCopyBuffer(g_cb, b, rb.buf, 1, &bc);
-        if (!vka_rp_flush_wait()) { VRED_ONCE("buffer → texture copy into software-decoded BCn format %#x: the wait for its GPU-written source failed", nf); goto out; }
-        uint64_t k = atomic_fetch_add(&vka_swbcn_n[VKA_SWBCN_WAITS], 1);   // (a full GPU wait each: counted per summary window, vka_swbcn_line)
-        if (k < 8) VLOG("sw-bcn copy waited for GPU source: %#llx (%llu bytes) format %#x level %u", (unsigned long long)c->src, (unsigned long long)span, nf, lv);
-        if (need > span) memset(rb.ptr + span, 0, (size_t)(need - span));
-        src = rb.ptr;   // (scratch: retired with the submission, not freed here)
-    } else if (need > span) memset(raw + span, 0, (size_t)(need - span));
-    vka_span dec = {0};
-    if (!vka_scratch(dslice * (uint64_t)nz, 16, &dec) || !dec.ptr) { VRED_ONCE("buffer → texture copy into software-decoded BCn: no staging for %llu decoded bytes", (unsigned long long)(dslice * (uint64_t)nz)); goto out; }
-    for (int z = 0; z < nz; z++)
-        if (!vka_bcn_fallback_decode(nf, w, h, 1, src + (uint64_t)z * simg, (size_t)srow, dec.ptr + (uint64_t)z * dslice, (size_t)dpitch)) {
-            VRED_ONCE("buffer → texture copy into software-decoded BCn: decode failed for NVN format %#x", nf); goto out;
-        }
-    for (int z = 0; z < nz; z++) {
-        VkBufferImageCopy rg = {dec.off + (uint64_t)z * dslice, 0, 0, {asp, lv, is3d ? 0 : l0 + (uint32_t)c->r.zoffset + (uint32_t)z, 1},
-                                {c->r.xoffset, c->r.yoffset, is3d ? c->r.zoffset + z : 0}, {w, h, 1}};
-        vk.vkCmdCopyBufferToImage(g_cb, dec.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &rg);
-    }
-    vka_img_written(im); g_stat_ops++; atomic_fetch_add(&vka_swbcn_n[VKA_SWBCN_COPIES], 1);
-    // The same blocks into the block-linear storage, in queue order (vka_tex_b2t_mirror: whole levels of placed 2D storage; it reads the copy's source buffer)
-    VkBuffer mb = VK_NULL_HANDLE; VkDeviceSize mo = 0;
-    int placed = !is3d && vka_gpu_addr(c->src, span, &mb, &mo);
-    if (placed && (g_diag & PN_VKB_DIAG_ACCESS)) pn_vkb_overlap_read(PN_VKB_READ_COPY, c->src, span);
-    if (placed)
-        for (int z = 0; z < nz; z++)
-            if (!vka_tex_b2t_mirror(g_cb, im, c->tex, lv_game, l0 + (unsigned)(c->r.zoffset + z), &c->r, mb, mo + (VkDeviceSize)z * simg, (size_t)srow, (size_t)(span - simg * (uint64_t)(nz - 1)))) break;
-    if (!is3d && !placed) {   // (decoded from a CPU read alone: the storage keeps what it held; counted, the first and then every 2^k-th case logged)
-        uint64_t k = atomic_fetch_add(&vka_swbcn_n[VKA_SWBCN_MIRROR_SKIPPED], 1) + 1;
-        if (LOG_FIRST_POW2(k)) VLOG("buffer → texture copy into software-decoded BCn format %#x: source %#llx not in placed guest RAM, its storage not mirrored (%llu so far)", nf, (unsigned long long)c->src, (unsigned long long)k);
-    }
-    vka_barrier(g_cb);
-out:
-    free(raw);
+// The copies are crates/rt-vk-backend/src/exec/copies.rs and blits.rs; this is what they need of the replay beside the clears' callbacks
+_Static_assert(sizeof(PnVkbScratch) == sizeof(vka_span) && offsetof(PnVkbScratch, bytes) == offsetof(vka_span, ptr) && offsetof(PnVkbScratch, offset) == offsetof(vka_span, off), "scratch memory, as the Rust reads it");
+_Static_assert(VKA_SWBCN_COPIES == 0 && VKA_SWBCN_WAITS == 1 && VKA_SWBCN_T2B_REFUSED == 2 && VKA_SWBCN_T2T_REFUSED == 3 && VKA_SWBCN_MIRROR_SKIPPED == 5, "the counters copies.rs counts in");
+static uint64_t cpy_run(uint64_t addr, uint64_t n, uint64_t *b, uint64_t *o) { return vka_gpu_addr_run(addr, n, (VkBuffer *)b, o); }   // (virtual pool buffers, too)
+static int cpy_scratch(uint64_t n, uint64_t align, PnVkbScratch *s) { return vka_scratch(n, align, (vka_span *)s); }
+static vka_img *cpy_image(const PnNvnTexture *t, void *cb, int how) {
+    return how == PN_VKB_COPY_FROM ? vka_tex_get_src((const tex_t *)t, cb) : how == PN_VKB_COPY_INTO_PLAIN ? vka_tex_get_no_astc((const tex_t *)t, cb) : vka_tex_get((const tex_t *)t, cb);
 }
-// Buffer ↔ texture: c->src is the buffer's guest address. Rows are SetCopyRowStride bytes apart (tightly packed without it), layers / slices SetCopyImageStride
-static void copy_bt(const p_copy_b2t *c, int to_tex) {
-    if (!c->tex) return;
-    vka_img *im = to_tex ? vka_tex_get_no_astc(c->tex, g_cb) : vka_tex_get_src(c->tex, g_cb);   // a texture → buffer copy reads it (vka_tex_get_src)
-    if (!im) return;
-    if (to_tex) vka_tex_own(im, g_cb);
-    if (im->astc_transcode) {
-        if (!to_tex && vka_bcn_is_nvn(im->d.format)) {
-            atomic_fetch_add(&vka_swbcn_n[VKA_SWBCN_T2B_REFUSED], 1);
-            VRED_ONCE("astc transcode: copy_t2b of BCn format %#x refused (no ASTC-to-BCn encoder)", im->d.format);
-            return;
-        }
-        const char *why = to_tex ? "copy_b2t" : "copy_t2b";
-        if (!vka_tex_demote_astc(im, g_cb, why)) {
-            VRED_ONCE("astc transcode: %s %#x demote failed: skipped", why, c->tex->d.format);
-            return;
-        }
-        im = to_tex ? vka_tex_get(c->tex, g_cb) : vka_tex_get_src(c->tex, g_cb);
-        if (!im || im->astc_transcode || !im->inited) {
-            VRED_ONCE("astc transcode: %s %#x still transcoded or uninitialized after demote: skipped", why, c->tex->d.format);
-            return;
-        }
-    }
-    // DM_RES_SCALE: the buffer's texels are the texture's size, so a scaled image is made 1x first (and its shape stays 1x: vka_resscale.inc)
-    if (im->rsc && !vka_tex_rs_down(im, g_cb, to_tex ? RS_WHY_B2T : RS_WHY_T2B)) { vka_rs_st.skip++; VRED_ONCE("res scale: a buffer copy with scaled texture serial %llu was left out (it could not be made 1x then)", (unsigned long long)im->serial); return; }
-    VkImageAspectFlags asp = copy_aspect(im, to_tex ? "buffer → texture copy" : "texture → buffer copy"); if (!asp) return;
-    if (IM_GAME_SAMPLES(im) > 1) { VRED_ONCE("buffer copy of a multisampled texture"); return; }
-    const vka_fmt *f = &im->f;
-    unsigned lv = c->has_view && c->view.set_levels ? c->view.base_level : 0, l0 = c->has_view && c->view.set_layers ? c->view.min_layer : 0;
-    vka_tex_soft_copy(im, to_tex ? (int)lv : -1, g_cb);   // (a soft texture copied from, or into at level 0: made whole first)
-    unsigned lv_game = lv;   // the game's level, for the storage mirror below (vka_img_lv maps it to the image's own)
-    if (!vka_img_lv(im, &lv) || c->r.width <= 0 || c->r.height <= 0) return;
-    if (vka_bcn_is_nvn(im->d.format) && f->bw == 1 && f->bh == 1) { copy_bt_swbcn(c, to_tex, im, asp, lv, lv_game, l0); return; }   // the buffer holds blocks, the image decoded texels
-    size_t row = S.copy_stride ? (size_t)S.copy_stride : (size_t)((c->r.width + f->bw - 1) / f->bw) * f->bpb, rows = (size_t)(c->r.height + f->bh - 1) / f->bh;
-    size_t img = S.copy_img_stride ? (size_t)S.copy_img_stride : row * rows;
-    int is3d = im->depth > 1 || c->tex->d.target == NVN_TEXTURE_TARGET_3D, nz = c->r.depth > 0 ? c->r.depth : 1;
-    if (row % f->bpb) { VRED_ONCE("buffer copy row stride %zu is not a whole number of %u-byte blocks", row, f->bpb); return; }
-    uint64_t span = img * (size_t)(nz - 1) + row * (rows - 1) + (size_t)((c->r.width + f->bw - 1) / f->bw) * f->bpb;
-    VkBuffer b; VkDeviceSize o;
-    vka_span stg = {0};
-    VkDeviceSize al = asp == VK_IMAGE_ASPECT_COLOR_BIT ? (f->bpb % 4 == 0 ? f->bpb : f->bpb % 2 == 0 ? 2 * f->bpb : 4 * f->bpb) : 4;   // a whole block and a multiple of 4
-    if (!vka_gpu_addr(c->src, span, &b, &o)) {
-        if (to_tex && span <= (64u << 20) && vka_scratch(span, al * 16, &stg) && stg.ptr && vka_cpu_read_gpu(c->src, span, stg.ptr)) {
-            b = stg.buf; o = stg.off;
-            static _Atomic int nstg;
-            if (atomic_fetch_add(&nstg, 1) < 8) VLOG("buffer -> texture copy: staged %llu bytes from unplaced/virtual source %#llx", (unsigned long long)span, (unsigned long long)c->src);
-        } else {
-            static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8) VRED("%s at %#llx (%llu bytes) is not in placed guest RAM", to_tex ? "buffer → texture copy source" : "texture → buffer copy destination", (unsigned long long)c->src, (unsigned long long)span); return;
-        }
-    }   // PEANUTS: resolve virtual pool buffers, stage unplaced/virtual b2t sources
-    vka_span s = {0};
-    int bounce = o % al != 0 || (img % row) != 0;   // Vulkan wants block-aligned offsets and layers a whole number of rows apart
-    if (bounce) {
-        size_t wb = (size_t)((c->r.width + f->bw - 1) / f->bw) * f->bpb;
-        if (!vka_scratch(wb * rows * (size_t)nz, al * 16, &s)) return;
-        if (to_tex) for (int z = 0; z < nz; z++) for (size_t y = 0; y < rows; y++) { VkBufferCopy bc = {o + z * img + y * row, s.off + (z * rows + y) * wb, wb}; vk.vkCmdCopyBuffer(g_cb, b, s.buf, 1, &bc); }
-        if (to_tex) vka_barrier(g_cb);
-        row = wb; img = wb * rows;
-    }
-    VkBufferImageCopy rg[64]; int n = 0;
-    for (int z = 0; z < (is3d ? 1 : nz) && n < 64; z++)
-        rg[n++] = (VkBufferImageCopy){(bounce ? s.off : o) + (is3d ? 0 : z * img), (uint32_t)(row / f->bpb * f->bw), (uint32_t)(img / row * f->bh),
-            {asp, lv, is3d ? 0 : l0 + (uint32_t)c->r.zoffset + (uint32_t)z, 1}, {c->r.xoffset, c->r.yoffset, is3d ? c->r.zoffset : 0}, {(uint32_t)c->r.width, (uint32_t)c->r.height, is3d ? (uint32_t)nz : 1}};
-    if (to_tex && !stg.ptr && (g_diag & PN_VKB_DIAG_ACCESS)) pn_vkb_overlap_read(PN_VKB_READ_COPY, c->src, span);
-    if (to_tex) { vk.vkCmdCopyBufferToImage(g_cb, bounce ? s.buf : b, im->img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)n, rg); vka_img_written(im);
-        // LEGO CITY UNDERCOVER moves texture storage with GPU buffer copies and the copy's result was only in the VkImage: the same bytes into the block-linear storage, in queue order
-        if (!is3d) for (int z = 0; z < nz; z++) if (!vka_tex_b2t_mirror(g_cb, im, c->tex, lv_game, l0 + (unsigned)(c->r.zoffset + z), &c->r, bounce ? s.buf : b, (bounce ? s.off : o) + (VkDeviceSize)z * img, row, row * rows)) break;
-    }
-    else {
-        vka_tex_gw_opaque(c->src, span);
-        vka_shadow_note_write(c->src, span);
-        vk.vkCmdCopyImageToBuffer(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, bounce ? s.buf : b, (uint32_t)n, rg);
-        if (bounce) {
-            vka_barrier(g_cb);
-            size_t wb = row, srow = S.copy_stride ? (size_t)S.copy_stride : wb, simg = S.copy_img_stride ? (size_t)S.copy_img_stride : srow * rows;
-            for (int z = 0; z < nz; z++) for (size_t y = 0; y < rows; y++) { VkBufferCopy bc = {s.off + (z * rows + y) * wb, o + z * simg + y * srow, wb}; vk.vkCmdCopyBuffer(g_cb, s.buf, b, 1, &bc); }
-        }
-    }
-    g_stat_ops++;
-    vka_barrier(g_cb);
+static int cpy_plain(vka_img *im, void *cb, const char *why) { return vka_tex_demote_astc(im, cb, why); }
+static int cpy_unscale(vka_img *im, void *cb, uint32_t why) {
+    static const int whys[] = {[PN_VKB_UNSCALE_INTO] = RS_WHY_B2T, [PN_VKB_UNSCALE_FROM] = RS_WHY_T2B, [PN_VKB_UNSCALE_RESOLVE] = RS_WHY_RESOLVE, [PN_VKB_UNSCALE_KIND] = RS_WHY_COPY_KIND};
+    return vka_tex_rs_down(im, cb, whys[why]);
 }
-// sRGB<->linear converting copy between formats for copy_t2t (Link's Awakening); general fix, not Peanuts-specific. Covers sconv_image below, the format-mismatch branch in copy_t2t and the plain-copy vs blit condition it changed (s->f.srgb / s->f.vk == d->f.vk && s->f.srgb == d->f.srgb checks further down). Scratch images of a real sRGB format for copy_t2t's sRGB ↔ linear conversions: one per format and size class, transfer use only, kept for the process (a 1080p one is 8 MiB; at most SCONV_N, then the conversion is refused and the plain blit runs). Every transfer op is ordered after the previous one by the replay's barriers, so one image serves every copy
-enum { SCONV_N = 8 };   // 8 (was 4): copy_t2t's copies through a shared image of another format use them too
-static struct { VkImage img; VkDeviceMemory dm; VkFormat f; uint32_t w, h; } g_sconv[SCONV_N]; static int g_sconv_n;
-// not: an image the caller already uses in this copy (a source and a destination scratch of one format must be two images: a blit cannot read and write one)
-static VkImage sconv_image_not(VkFormat f, uint32_t w, uint32_t h, VkImage not) {
-    for (int i = 0; i < g_sconv_n; i++) if (g_sconv[i].f == f && g_sconv[i].w >= w && g_sconv[i].h >= h && g_sconv[i].img != not) return g_sconv[i].img;
-    if (g_sconv_n == SCONV_N) { VRED_ONCE("converting texture copy: no scratch image left for Vulkan format %u (%ux%u): copied without the conversion", f, w, h); return VK_NULL_HANDLE; }
-    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = f, .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1,
-        .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
-    VkImage img = VK_NULL_HANDLE; VkDeviceMemory dm = VK_NULL_HANDLE;
-    VkResult r = vk.vkCreateImage(V.dev, &ci, NULL, &img);
-    VkMemoryRequirements mr = {0}; if (!r) vk.vkGetImageMemoryRequirements(V.dev, img, &mr);
-    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = vka_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0)};
-    if (!r && ai.memoryTypeIndex == UINT32_MAX) r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
-    if (!r) r = vk.vkAllocateMemory(V.dev, &ai, NULL, &dm);
-    if (!r) r = vk.vkBindImageMemory(V.dev, img, dm, 0);
-    if (r) { VRED_ONCE("converting texture copy: scratch image of Vulkan format %u %ux%u not made (%d): copied without the conversion", f, w, h, r); if (img) vk.vkDestroyImage(V.dev, img, NULL); if (dm) vk.vkFreeMemory(V.dev, dm, NULL); return VK_NULL_HANDLE; }
-    vka_img_barrier(g_cb, img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-    g_sconv[g_sconv_n++] = (typeof(g_sconv[0])){img, dm, f, w, h};
-    VLOG("converting texture copy: scratch image of Vulkan format %u %ux%u (%.1f MiB)", f, w, h, mr.size / 1048576.0);
-    return img;
+static int cpy_scale(vka_img *im, void *cb) { return vka_tex_rs_up(im, cb); }
+static int cpy_mirror_copy(const void *c, vka_img *s, vka_img *d) { return vka_tex_mirror_mip(c, s, d); }
+static int t2t_depth_draw(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, VkImageSubresourceLayers ds, int x0, int y0, int x1, int y1, VkRect2D dr, int st);
+static int cpy_draw_depth(vka_img *s, vka_img *d, const PnVkbLayers *ss, const PnVkbLayers *ds, const int32_t (*at)[4], const PnVkbRect *r, int st) {
+    return t2t_depth_draw(s, d, *(const VkImageSubresourceLayers *)ss, *(const VkImageSubresourceLayers *)ds, (*at)[0], (*at)[1], (*at)[2], (*at)[3], *(const VkRect2D *)r, st);
 }
-static VkImage sconv_image(VkFormat f, uint32_t w, uint32_t h) { return sconv_image_not(f, w, h, VK_NULL_HANDLE); }
+static void cpy_written_part(vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl, const PnVkbRect *r, const char *file, int line) {
+    vka_img_written_rect_at(im, -1, lv, l0, nl, (uint32_t)r->x, (uint32_t)r->y, r->width, r->height, file, line);
+}
+static void cpy_lay_out(void *cb, uint64_t img) { vka_img_barrier(cb, (VkImage)(uintptr_t)img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL); }
+static void cpy_complete(vka_img *im, int lv, void *cb) { vka_tex_soft_copy(im, lv, cb); }
+static int cpy_mirror(void *cb, const vka_img *im, const PnNvnTexture *t, uint32_t lv, uint32_t layer, const int32_t (*r)[6], uint64_t b, uint64_t o, size_t row, size_t n) {
+    return vka_tex_b2t_mirror(cb, im, (const tex_t *)t, lv, layer, (const NVNcopyRegion *)r, (VkBuffer)(uintptr_t)b, o, row, n);
+}
+static int cpy_decode(int nf, uint32_t w, uint32_t h, const uint8_t *src, size_t srow, uint8_t *dst, size_t drow) { return vka_bcn_fallback_decode(nf, w, h, 1, src, srow, dst, drow); }
+static const PnVkbCopyHost copy_host = {
+    .gpu_run = cpy_run, .scratch = cpy_scratch, .gpu_copies = vka_tex_gw_copy, .gpu_fills = vka_tex_gw_fill, .gpu_updates = vka_tex_gw_update, .gpu_writes = vka_tex_gw_opaque,
+    .read_as_gpu = vka_tex_gw_read, .read_now = vka_cpu_read_gpu, .shadow_reads = vka_shadow_note_read, .shadow_writes = vka_shadow_note_write, .image = cpy_image, .make_plain = cpy_plain,
+    .unscale = cpy_unscale, .scale = cpy_scale, .mirror_copy = cpy_mirror_copy, .draw_depth = cpy_draw_depth, .written_part = cpy_written_part, .lay_out = cpy_lay_out, .complete = cpy_complete, .mirror = cpy_mirror, .decode = cpy_decode, .pass_open = vka_rp_is_open, .flush_updates = vka_ub_flush,
+    .submit_and_wait = vka_rp_flush_wait, .decoded = vka_swbcn_n,
+};
+static void buf_tex(const void *c, bool into) { cleared(pn_vkb_buffer_texture(c, into, S.copy_stride, S.copy_img_stride)); }
 
 // A scaled or mirrored depth copy into a format the driver has no blit destination for (vka_t2tpath.h T2T_DEPTH_DRAW): per layer, a full-viewport triangle over the destination rectangle (the present's rot.vert, its texture coordinates an affine map onto the source rectangle, so a mirror is a negative scale) whose fragment shader samples the source level (nearest, as the blit) and writes gl_FragDepth, the depth test ALWAYS. One pipeline per depth format. Mario Tennis Fever fills its 7168x7168 static shadow map's level 1 with a scaled copy of level 0 (into a 3584x3584 texture over level 1); blitted on a driver without BLIT_DST for D32, that level stayed unwritten and shadows beyond about 50 units were lost key dcp_pipeline by (format, ms) and select sampler2DMS shader for multisample depth resolve
 static struct { VkFormat f; int ms; VkPipeline p; } g_dcp[16]; static int g_ndcp;
@@ -1244,242 +1053,6 @@ static int draw_texture(const p_draw_tex *c) {
                            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     }
     return complete || drawn;
-}
-
-static void copy_t2t(const p_copy_t2t *c) {
-    if (!c->src || !c->dst) return;
-    vka_img *s = vka_tex_get_src(c->src, g_cb), *d = vka_tex_get(c->dst, g_cb);   // the source is read (vka_tex_get_src)
-    if (!s || !d) return;
-    if (s->astc_transcode || d->astc_transcode) {
-        PnRgT2tAstcCheck ac = {c->sr.xoffset, c->sr.yoffset, c->sr.width, c->sr.height, c->dr.xoffset, c->dr.yoffset, c->dr.width, c->dr.height,
-                               c->flags, DM_COPY_RESOLVE | NVN_COPY_FLAGS_MIRROR_X_BIT | NVN_COPY_FLAGS_MIRROR_Y_BIT | NVN_COPY_FLAGS_MIRROR_Z_BIT,
-                               s->samples, d->samples, s->astc_transcode, d->astc_transcode, s->f.srgb, d->f.srgb, s->f.vk, d->f.vk,
-                               c->src->d.format != s->d.format || c->dst->d.format != d->d.format};
-        const char *why = pn_rg_t2t_astc_demote_why(&ac);
-        if (why) {
-            int need_s = s->astc_transcode != 0;
-            int need_d = d->astc_transcode != 0 && d != s;
-            if ((need_s && !vka_tex_demote_astc(s, g_cb, why)) ||
-                (need_d && !vka_tex_demote_astc(d, g_cb, why))) {
-                VRED_ONCE("astc transcode: copy_t2t %#x -> %#x demote failed (%s): skipped",
-                          c->src->d.format, c->dst->d.format, why);
-                return;
-            }
-            s = vka_tex_get_src(c->src, g_cb);
-            d = vka_tex_get(c->dst, g_cb);
-            if (!s || !d) return;
-            if (s->astc_transcode || d->astc_transcode || !s->inited || !d->inited) {
-                VRED_ONCE("astc transcode: copy_t2t %#x -> %#x still transcoded or uninitialized after demote: skipped",
-                          c->src->d.format, c->dst->d.format);
-                return;
-            }
-        }
-    }
-    vka_tex_own(d, g_cb);
-    // the copy goes by the formats of the two textures the game named, not by their images'. A texture may be a view of an image of another format (textures of two formats over one memory share an image: vka_tex.c, Learned view formats), and judged by the images a copy between two R11G11B10 textures, the second sharing an R32 float texture's image, was a "format-changing" one: the blit converted the colour into the float image (red only), and what read the texture afterwards saw those bits as R11G11B10: Super Mario Odyssey's water, crystal and other refracting materials drew flat bright green with a green bloom (AYN Thor, 2026-11-15; issue #21). tsf / tdf: the textures' formats; fs / fd: that side's image has another format (the copy then goes through a scratch image of the texture's format when it converts)
-    vka_fmt tsf = s->f, tdf = d->f, tq;
-    if (c->src->d.format != s->d.format && vka_fmt_of(c->src->d.format, &tq) && tq.bpb == s->f.bpb && tq.bw == s->f.bw && tq.bh == s->f.bh) tsf = tq;
-    if (c->dst->d.format != d->d.format && vka_fmt_of(c->dst->d.format, &tq) && tq.bpb == d->f.bpb && tq.bw == d->f.bw && tq.bh == d->f.bh) tdf = tq;
-    int fs = tsf.vk != s->f.vk, fd = tdf.vk != d->f.vk;
-    unsigned sl = c->has_sv && c->sv.set_levels ? c->sv.base_level : 0, dl = c->has_dv && c->dv.set_levels ? c->dv.base_level : 0;
-    unsigned sz0 = c->has_sv && c->sv.set_layers ? c->sv.min_layer : 0, dz0 = c->has_dv && c->dv.set_layers ? c->dv.min_layer : 0;
-    vka_tex_soft_copy(s, -1, g_cb); vka_tex_soft_copy(d, (int)dl, g_cb);   // (a soft texture copied from, or into at level 0: made whole first)
-    if (!vka_img_lv(s, &sl) || !vka_img_lv(d, &dl)) return;
-    // resolution scale (vka_resscale.inc). With a scaled image in the copy, c becomes a copy of the record whose rectangles are in the images' pixels (for any other copy it stays the record itself). same: the game named two rectangles of one size, which stays a plain copy between two scaled images (their rectangles round to within a pixel of each other: the smaller extent is taken). Between a scaled and an unscaled image the unscaled one is scaled when it can be (a render target copied before its first pass, the window texture a frame is copied into), else the copy converts: the blit below for float colour, and for depth, integer and resolves the scaled image goes back to 1x
-    p_copy_t2t c_rs;
-    if (vka_rs_on() && (s->rsc || d->rsc)) {
-        NVNcopyRegion sr = c->sr, dr = c->dr; int same = sr.width == dr.width && sr.height == dr.height, lin = 0;
-        int resolve = (c->flags & DM_COPY_RESOLVE) && IM_GAME_SAMPLES(s) > 1 && d->samples == 1;
-        if (s->rsc != d->rsc) {
-            vka_img *lo = s->rsc ? d : s, *hi = s->rsc ? s : d;
-            if (resolve || vka_tex_rs_up(lo, g_cb) <= 0) {
-                int conv = !resolve && s->aspect == VK_IMAGE_ASPECT_COLOR_BIT && d->aspect == VK_IMAGE_ASPECT_COLOR_BIT && !s->f.kind && !d->f.kind && s->f.bw == 1 && d->f.bw == 1 && s->samples == 1 && d->samples == 1
-                           && !(s->depth > 1) && !(d->depth > 1);
-                if (conv) { same = 0; lin = 1; vka_rs_st.conv++; }
-                else if (!vka_tex_rs_down(hi, g_cb, resolve ? RS_WHY_RESOLVE : RS_WHY_COPY_KIND)) {
-                    vka_rs_st.skip++; VRED_ONCE("res scale: a texture copy between scaled serial %llu and an unscaled texture was left out (it could not be made 1x then)", (unsigned long long)hi->serial); return; }
-            }
-        }
-        if (!vka_rs_rect(s, &sr.xoffset, &sr.yoffset, &sr.width, &sr.height) || !vka_rs_rect(d, &dr.xoffset, &dr.yoffset, &dr.width, &dr.height)) return;
-        if (same) { if (dr.width < sr.width) sr.width = dr.width; else dr.width = sr.width; if (dr.height < sr.height) sr.height = dr.height; else dr.height = sr.height; }
-        c_rs = *c; c_rs.sr = sr; c_rs.dr = dr; if (lin) c_rs.flags |= NVN_COPY_FLAGS_LINEAR_FILTER_BIT; c = &c_rs;   // (a change of scale is filtered, whatever the game asked of its same-size copy)
-    }
-
-    VkImageAspectFlags sa = s->aspect & (s->f.kind >= 3 ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_COLOR_BIT), da = d->aspect;
-    if ((sa == VK_IMAGE_ASPECT_COLOR_BIT) != (da == VK_IMAGE_ASPECT_COLOR_BIT)) { VRED_ONCE("texture copy between a color and a depth texture (formats %#x → %#x)", c->src->d.format, c->dst->d.format); return; }
-    sa &= da;
-    {   // Copies that move software-decoded BCn blocks as raw bits: the images hold decoded texels, so neither a copy nor a blit gives the destination what the game wrote.
-        // Between a block and an uncompressed texel of the block's size (NVN moves the blocks as texels), and between two BCn formats that decode differently (a block
-        // reinterpreted). Refused until the blocks are decoded or encoded on the GPU; counted (vka_swbcn_line) and logged per format pair
-        int sf = c->src->d.format, df = c->dst->d.format, sbw, sbh, ssw = vka_bcn_is_nvn(sf) && s->f.bw == 1, dsw = vka_bcn_is_nvn(df) && d->f.bw == 1;
-        int sblk = ssw ? nvn_fmt_bpb(sf, &sbw, &sbh) : 0, dblk = dsw ? nvn_fmt_bpb(df, &sbw, &sbh) : 0;
-        int bits = ssw != dsw ? (ssw ? (tdf.bw == 1 && tdf.bpb == sblk) : (tsf.bw == 1 && tsf.bpb == dblk)) : ssw && vka_bcn_decode_class(sf) != vka_bcn_decode_class(df);
-        if (bits) {
-            atomic_fetch_add(&vka_swbcn_n[VKA_SWBCN_T2T_REFUSED], 1);
-            uint64_t n = refusal_count(((uint32_t)sf & 0xff) << 8 | ((uint32_t)df & 0xff));
-            if (LOG_FIRST_POW2(n)) VRED("texture copy %#x → %#x moves software-decoded BCn blocks as raw bits: not done (needs a GPU BCn decode or encode; %llu so far)", sf, df, (unsigned long long)n);
-            return;
-        }
-    }
-    int s3 = s->depth > 1, d3 = d->depth > 1, nz = c->sr.depth > 0 ? c->sr.depth : 1;
-    VkImageSubresourceLayers ss = {sa, sl, s3 ? 0 : sz0 + (uint32_t)c->sr.zoffset, s3 ? 1 : (uint32_t)nz}, ds = {sa, dl, d3 ? 0 : dz0 + (uint32_t)c->dr.zoffset, d3 ? 1 : (uint32_t)nz};
-    if (ss.baseArrayLayer + ss.layerCount > s->layers || ds.baseArrayLayer + ds.layerCount > d->layers) { VRED_ONCE("texture copy layers out of range"); return; }
-    if (c->flags & DM_COPY_RESOLVE && IM_GAME_SAMPLES(s) > 1 && d->samples == 1) {   // (a 2x source whose image has one sample, DM_VK_MSAA_DOWN: the same region, copied)
-        // Downsample resolves the part both textures have: the extent is the smaller of the two rectangles, kept inside both images' levels. The recording names each whole texture (rec_downsample), and a game may resolve a larger multisample target into a smaller texture: Digimon Story Time Stranger keeps its 4x 1920x1080 scene target in handheld mode, draws a 1280x720 viewport into it and downsamples into 1280x720 textures. Resolved with the source's 1920x1080 extent, the region ran past the destination (invalid in Vulkan), and Adreno wrote the overflow into the image's own tiles: the left half of the picture in 16-pixel tiles (issue #552)
-        uint32_t sw, sh, dw, dh, rw, rh; level_size(s, sl, &sw, &sh); level_size(d, dl, &dw, &dh);
-        int mw = c->sr.width < c->dr.width ? c->sr.width : c->dr.width, mh = c->sr.height < c->dr.height ? c->sr.height : c->dr.height;
-        if (!pn_rg_t2t_clamp_extent(c->sr.xoffset, c->sr.yoffset, c->dr.xoffset, c->dr.yoffset, mw, mh, sw, sh, dw, dh, &rw, &rh)) { VRED_ONCE("multisample resolve with no region inside both textures: not done"); return; }
-        if (((int)rw != c->sr.width || (int)rh != c->sr.height)) { static _Atomic int n; if (!atomic_exchange(&n, 1))
-            VLOG("multisample resolve of %dx%d (serial %llu, %u samples) into %dx%d (serial %llu): the %ux%u both have", c->sr.width, c->sr.height, (unsigned long long)s->serial, s->samples,
-                 c->dr.width, c->dr.height, (unsigned long long)d->serial, rw, rh); }
-        VkImageResolve r = {ss, {c->sr.xoffset, c->sr.yoffset, 0}, ds, {c->dr.xoffset, c->dr.yoffset, 0}, {rw, rh, 1}};
-        int same = s->f.vk == d->f.vk || (sa == VK_IMAGE_ASPECT_COLOR_BIT && s->f.bpb == d->f.bpb);   // (colour texels of one size: copied bit for bit)
-        VkImageCopy one = {r.srcSubresource, r.srcOffset, r.dstSubresource, r.dstOffset, r.extent};
-        if (s->samples == 1 && same) vk.vkCmdCopyImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &one);
-        else if (s->samples == 1 && sa == VK_IMAGE_ASPECT_COLOR_BIT) { VRED_ONCE("resolve of a 2x texture made 1x into a format of another texel size (%#x to %#x): not done", c->src->d.format, c->dst->d.format); return; }
-        else if (sa == VK_IMAGE_ASPECT_COLOR_BIT) vk.vkCmdResolveImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
-        // depth resolve via sampler2DMS draw (works on drivers that skip empty-pass dynamic rendering resolves, e.g. Adreno 512.676)
-        else if (sa & VK_IMAGE_ASPECT_DEPTH_BIT) {
-            if (!t2t_depth_draw(s, d, ss, ds, c->sr.xoffset, c->sr.yoffset, c->sr.xoffset + (int)rw, c->sr.yoffset + (int)rh,
-                                (VkRect2D){{c->dr.xoffset, c->dr.yoffset}, {(uint32_t)rw, (uint32_t)rh}}, 0)) return;
-        } else {
-            VRED_ONCE("stencil-only resolve is not on Vulkan yet"); return;
-        }
-    } else if (c->sr.width == c->dr.width && c->sr.height == c->dr.height && !(c->flags & (NVN_COPY_FLAGS_MIRROR_X_BIT | NVN_COPY_FLAGS_MIRROR_Y_BIT | NVN_COPY_FLAGS_MIRROR_Z_BIT))
-               && s->samples == d->samples && tsf.bpb == tdf.bpb && tsf.bw == tdf.bw && tsf.bh == tdf.bh
-               && ((tsf.vk == tdf.vk && tsf.srgb == tdf.srgb) || sa != VK_IMAGE_ASPECT_COLOR_BIT || (tsf.kind && tsf.kind < 3 && tdf.kind && tdf.kind < 3))) {   // srgb (see above); tsf / tdf: the textures' formats (above)
-        // A plain copy only between equal formats (or depth / stencil, or integer to integer, which a blit cannot convert): NVN's copy converts the texels when the formats differ,
-        // as nvn_mtl.m's copy_t2t draws it. The Legend of Zelda: Link's Awakening copies its B10G11R11 frame into the RGBA8 window every frame, the same size and 4 bytes a texel:
-        // copied bit for bit, the packed float bits showed as rainbow bands over the whole picture (Thor, 2026-11-11); the blit below converts them
-        static _Atomic int noted_; if (tsf.vk != tdf.vk && !atomic_exchange(&noted_, 1)) VLOG("texture copy between formats of one size, %#x → %#x (Vulkan %u → %u): copied as bits, not converted", c->src->d.format, c->dst->d.format, s->f.vk, d->f.vk);   // tsf / tdf (above)
-        // Clamp plain copy extents to both source and destination level dimensions. NVN clips CopyTextureToTexture to
-        // the subresource extents; passing an oversized region (e.g. BioShock Infinite resolving 960x540 and 480x270
-        // targets with a 1920x1080 region) to vkCmdCopyImage is undefined in Vulkan and overflows out of the
-        // destination image on Adreno.
-        uint32_t sw, sh, dw, dh; level_size(s, sl, &sw, &sh); level_size(d, dl, &dw, &dh);
-        uint32_t rw = 0, rh = 0;
-        if (!pn_rg_t2t_clamp_extent(c->sr.xoffset, c->sr.yoffset, c->dr.xoffset, c->dr.yoffset, c->sr.width, c->sr.height, sw, sh, dw, dh, &rw, &rh)) {
-            VRED_ONCE("texture copy with no region inside both textures: not done"); return;
-        }
-        uint32_t rz = pn_rg_t2t_clamp_depth(s3, d3, s->depth, sl, d->depth, dl, c->sr.zoffset, c->dr.zoffset, nz);
-        if (!rz) { VRED_ONCE("texture copy with no depth region inside both textures: not done"); return; }
-        if ((int)rw != c->sr.width || (int)rh != c->sr.height) {
-            static _Atomic int clamped_; if (!atomic_exchange(&clamped_, 1))
-                VLOG("texture copy %dx%d clamped to %ux%u (src serial %llu %ux%u, dst serial %llu %ux%u)",
-                     c->sr.width, c->sr.height, rw, rh, (unsigned long long)s->serial, sw, sh, (unsigned long long)d->serial, dw, dh);
-        }
-        VkImageCopy r = {ss, {c->sr.xoffset, c->sr.yoffset, s3 ? c->sr.zoffset : 0}, ds, {c->dr.xoffset, c->dr.yoffset, d3 ? c->dr.zoffset : 0}, {rw, rh, (uint32_t)rz}};
-        vk.vkCmdCopyImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
-        p_copy_t2t c_cl = *c; c_cl.sr.width = c_cl.dr.width = (int)rw; c_cl.sr.height = c_cl.dr.height = (int)rh;
-        // a copy mirrored into storage is not a GPU-only write to the destination.
-        if (vka_tex_mirror_mip(&c_cl, s, d)) { g_stat_ops++; vka_barrier(g_cb); return; }
-    } else {   // a scaled, mirrored or format-changing copy: a blit (filtered with LINEAR_FILTER), or a draw into a depth format that is no blit destination (pn_rendergraph.h)
-        // the format the blit writes, which is asked for BLIT_DST: the destination's image, or the scratch image of the destination texture's format the copy
-        // goes through below (a texture whose image has another format, or an sRGB destination of a linear source: sconv_image, one layer of a 2D colour texture)
-        VkFormat bdf = d->f.vk;
-        if (sa == VK_IMAGE_ASPECT_COLOR_BIT && !s3 && !d3 && nz == 1 && (fd || (tsf.srgb != tdf.srgb && tdf.srgb))) bdf = tdf.srgb ? tdf.view : tdf.vk;
-        VkFormatProperties dp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, bdf, &dp);   // bdf (upstream: d->f.vk)
-        int path = pn_rg_t2t_path(false, tsf.kind, tdf.kind, tsf.bw > 1 || tdf.bw > 1, s->samples > 1 || d->samples > 1, (dp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) != 0);   // tsf / tdf (above), the textures' formats where upstream asks the images'
-        if (path == PN_RG_T2T_NONE) {
-            VRED_ONCE("texture copy %#x → %#x needs a draw (integer, compressed, multisampled, stencil, or into a format that is no blit destination, VkFormat %d)", c->src->d.format, c->dst->d.format, bdf); return; }   // bdf
-        int x0 = c->sr.xoffset, x1 = x0 + c->sr.width, y0 = c->sr.yoffset, y1 = y0 + c->sr.height, t;
-        if (c->flags & NVN_COPY_FLAGS_MIRROR_X_BIT) { t = x0; x0 = x1; x1 = t; }
-        if (c->flags & NVN_COPY_FLAGS_MIRROR_Y_BIT) { t = y0; y0 = y1; y1 = t; }
-        int dg = pn_rg_t2t_ds_draw_guard(path, (sa & VK_IMAGE_ASPECT_DEPTH_BIT) != 0, c->dr.xoffset, c->dr.yoffset, c->dr.width, c->dr.height);
-        if (dg < 0) { VRED_ONCE("texture copy %#x → %#x %s: not done", c->src->d.format, c->dst->d.format, dg == -1 ? "stencil-only depth-stencil draw" : "invalid depth draw rect"); return; }
-        if (dg == 1) {
-            if (path == PN_RG_T2T_DS_DEPTH_DRAW && pn_rg_t2t_ds_log_once())
-                VLOG("scaled depth-stencil copy via depth draw (VkFormat %d): %#x → %#x, %dx%d", bdf, c->src->d.format, c->dst->d.format, c->dr.width, c->dr.height);
-            VkRect2D dr = {{c->dr.xoffset, c->dr.yoffset}, {(uint32_t)c->dr.width, (uint32_t)c->dr.height}};
-            if (!t2t_depth_draw(s, d, ss, ds, x0, y0, x1, y1, dr, 0)) return;
-            if (path == PN_RG_T2T_DS_DEPTH_DRAW && (sa & VK_IMAGE_ASPECT_STENCIL_BIT))
-                t2t_depth_draw(s, d, ss, ds, x0, y0, x1, y1, dr, 1);
-            vka_img_written(d); g_stat_ops++; vka_barrier(g_cb); return;
-        }
-        VkImageBlit r = {ss, {{x0, y0, 0}, {x1, y1, 1}}, ds, {{c->dr.xoffset, c->dr.yoffset, 0}, {c->dr.xoffset + c->dr.width, c->dr.yoffset + c->dr.height, 1}}};
-        VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, tsf.vk, &fp);   // tsf (above)
-        VkFilter fl = (c->flags & NVN_COPY_FLAGS_LINEAR_FILTER_BIT) && sa == VK_IMAGE_ASPECT_COLOR_BIT && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-        // a converting copy with a side whose image has another format than its texture (fs / fd, above): the blit must read and write the textures' formats, so
-        // that side goes through a scratch image of the texture's format (sconv_image): the source's bytes copied raw into one, the blit made into another whose bytes
-        // are then copied raw into the destination. One layer of a 2D colour texture; anything else is logged and blitted as before
-        if (fs || fd) {
-            static _Atomic int note_; VkImage t1 = VK_NULL_HANDLE, t2 = VK_NULL_HANDLE; VkImageSubresourceLayers ts = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            int ok = sa == VK_IMAGE_ASPECT_COLOR_BIT && !s3 && !d3 && nz == 1;
-            // One texture sRGB and the other linear: an sRGB texture's image holds its UNORM twin, so the blit decodes and encodes only between scratch images of the
-            // real sRGB formats (as the block below does for images of the textures' own formats): that side goes through a scratch too, whatever its image
-            int us = fs || (tsf.srgb != tdf.srgb && tsf.srgb), ud = fd || (tsf.srgb != tdf.srgb && tdf.srgb);
-            if (ok && us) ok = (t1 = sconv_image(tsf.srgb ? tsf.view : tsf.vk, (uint32_t)c->sr.width, (uint32_t)c->sr.height)) != VK_NULL_HANDLE;
-            if (ok && ud) ok = (t2 = sconv_image_not(tdf.srgb ? tdf.view : tdf.vk, (uint32_t)c->dr.width, (uint32_t)c->dr.height, t1)) != VK_NULL_HANDLE;
-            if (!atomic_exchange(&note_, 1)) VLOG("texture copy %#x → %#x between textures whose images have other formats (Vulkan %u in a %u image → %u in a %u image): %s", c->src->d.format, c->dst->d.format,
-                                                  tsf.vk, s->f.vk, tdf.vk, d->f.vk, ok ? "converted through scratch images of the textures' formats" : "no scratch image for it: blitted between the images as they are");
-            if (ok) {
-                VkImage si = s->img; VkImageSubresourceLayers sx = ss; int bx0 = x0, bx1 = x1, by0 = y0, by1 = y1;
-                if (us) {
-                    VkImageCopy cp = {ss, {c->sr.xoffset, c->sr.yoffset, 0}, ts, {0, 0, 0}, {(uint32_t)c->sr.width, (uint32_t)c->sr.height, 1}};
-                    vk.vkCmdCopyImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, t1, VK_IMAGE_LAYOUT_GENERAL, 1, &cp);
-                    vka_barrier(g_cb);
-                    si = t1; sx = ts; bx0 -= c->sr.xoffset; bx1 -= c->sr.xoffset; by0 -= c->sr.yoffset; by1 -= c->sr.yoffset;
-                }
-                if (ud) {
-                    VkImageBlit b = {sx, {{bx0, by0, 0}, {bx1, by1, 1}}, ts, {{0, 0, 0}, {c->dr.width, c->dr.height, 1}}};
-                    vk.vkCmdBlitImage(g_cb, si, VK_IMAGE_LAYOUT_GENERAL, t2, VK_IMAGE_LAYOUT_GENERAL, 1, &b, fl);
-                    vka_barrier(g_cb);
-                    VkImageCopy cp = {ts, {0, 0, 0}, ds, {c->dr.xoffset, c->dr.yoffset, 0}, {(uint32_t)c->dr.width, (uint32_t)c->dr.height, 1}};
-                    vk.vkCmdCopyImage(g_cb, t2, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &cp);
-                } else {
-                    VkImageBlit b = {sx, {{bx0, by0, 0}, {bx1, by1, 1}}, ds, {{c->dr.xoffset, c->dr.yoffset, 0}, {c->dr.xoffset + c->dr.width, c->dr.yoffset + c->dr.height, 1}}};
-                    vk.vkCmdBlitImage(g_cb, si, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &b, fl);
-                }
-                goto done;
-            }
-        }
-        // sconv_image (see above).
-        // One side sRGB, the other linear: 8-bit sRGB images are stored as their UNORM twin, so a blit between the VkImages neither encodes on the write nor decodes on the
-        // read, as the console's copy (and nvn_mtl.m's draw into the sRGB view) does. The blit goes through a scratch image of the real sRGB format: into it (the encode) and
-        // then its bytes copied raw into the destination, or the source's bytes copied raw into it and blitted out (the decode). Link's Awakening's frame copy into its sRGB
-        // window came out too dark without it (Thor, 2026-11-11)
-        if (s->f.srgb != d->f.srgb && sa == VK_IMAGE_ASPECT_COLOR_BIT && !s3 && !d3 && nz == 1) {
-            if (d->f.srgb) {
-                VkImage t = sconv_image(d->f.view, (uint32_t)c->dr.width, (uint32_t)c->dr.height);
-                if (t) {
-                    VkImageSubresourceLayers ts = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-                    VkImageBlit b = {ss, {{x0, y0, 0}, {x1, y1, 1}}, ts, {{0, 0, 0}, {c->dr.width, c->dr.height, 1}}};
-                    vk.vkCmdBlitImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, t, VK_IMAGE_LAYOUT_GENERAL, 1, &b, fl);
-                    vka_barrier(g_cb);
-                    VkImageCopy cp = {ts, {0, 0, 0}, ds, {c->dr.xoffset, c->dr.yoffset, 0}, {(uint32_t)c->dr.width, (uint32_t)c->dr.height, 1}};
-                    vk.vkCmdCopyImage(g_cb, t, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &cp);
-                    goto done;
-                }
-            } else {
-                VkImage t = sconv_image(s->f.view, (uint32_t)c->sr.width, (uint32_t)c->sr.height);
-                if (t) {
-                    VkImageSubresourceLayers ts = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-                    VkImageCopy cp = {ss, {c->sr.xoffset, c->sr.yoffset, 0}, ts, {0, 0, 0}, {(uint32_t)c->sr.width, (uint32_t)c->sr.height, 1}};
-                    vk.vkCmdCopyImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, t, VK_IMAGE_LAYOUT_GENERAL, 1, &cp);
-                    vka_barrier(g_cb);
-                    int tx0 = x0 - c->sr.xoffset, tx1 = x1 - c->sr.xoffset, ty0 = y0 - c->sr.yoffset, ty1 = y1 - c->sr.yoffset;   // the mirrored source rectangle, moved to the scratch's origin
-                    VkImageBlit b = {ts, {{tx0, ty0, 0}, {tx1, ty1, 1}}, ds, {{c->dr.xoffset, c->dr.yoffset, 0}, {c->dr.xoffset + c->dr.width, c->dr.yoffset + c->dr.height, 1}}};
-                    vk.vkCmdBlitImage(g_cb, t, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &b, fl);
-                    goto done;
-                }
-            }
-        }
-        // the blit goes into the destination's image after all (no scratch image was to be had, or none was needed for these two): BLIT_DST was asked
-        // of the scratch image's format above, so it is asked of the image's here, and a format that is no blit destination is left as the rule above leaves it
-        if (bdf != d->f.vk) {
-            VkFormatProperties ip; vk.vkGetPhysicalDeviceFormatProperties(V.pd, d->f.vk, &ip);
-            if (!(ip.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT)) {
-                VRED_ONCE("texture copy %#x → %#x: no scratch image for the conversion, and the destination's image (VkFormat %d) is no blit destination: not done", c->src->d.format, c->dst->d.format, d->f.vk); return; }
-        }
-        vk.vkCmdBlitImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r, fl);
-    }
-done:
-    // pass the copied destination rectangle so BC alias sync copies only the updated region (e.g. UE4 RVT tiles)
-    if (!d3 && c->dr.xoffset >= 0 && c->dr.yoffset >= 0 && c->dr.width > 0 && c->dr.height > 0)
-        vka_img_written_rect(d, dl, ds.baseArrayLayer, ds.layerCount, (uint32_t)c->dr.xoffset, (uint32_t)c->dr.yoffset, (uint32_t)c->dr.width, (uint32_t)c->dr.height);
-    else vka_img_written(d);
-    g_stat_ops++;
-    vka_barrier(g_cb);
 }
 
 // NVN2's DLSS (OP_DLSS, crates/rt-nvn/src/record/nvn2.rs): the network has no Vulkan counterpart, so the replay writes the output texture itself, so the game's post chain reads a
@@ -1899,18 +1472,18 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             else { uint64_t x, y; int known = rc_known(rc->addr, &x) && rc_known(rc->addr + 16, &y); S.rc_skip = known && (rc->mode ? x == y : x != y); }
             if (vka_rg_n && rc->mode < 2) vka_rg_cond((uint32_t)!draw_skip() | (uint32_t)!S.rc_skip << 1 | (uint32_t)S.rcg.on << 2); break; }   // PEANUTS: DM_VK_RG_SHADOW: how it was decided
         case OP_RESET_COUNTER: { uint64_t t; memcpy(&t, a, 8); if (t == NVN_COUNTER_TYPE_SAMPLES_PASSED) pn_vkb_oq_reset(g_cb); break; }
-        case OP_CLEAR_BUF: mdx_write(); if (g_cb) { const p_clear_buf *cb = a; vka_rw_pre(g_cb); buf_fill(cb->addr, cb->size, cb->value); vka_barrier(g_cb); vka_rw_point(g_cb, 'f', 0, cb->value, cb->addr); } break;
-        case OP_COPY_B2B: mdx_write(); if (g_cb) { uint64_t s_, d, n; memcpy(&s_, a, 8); memcpy(&d, (const uint8_t *)a + 8, 8); memcpy(&n, (const uint8_t *)a + 16, 8); vka_rw_pre(g_cb); buf_copy(s_, d, n); vka_barrier(g_cb); vka_rw_point(g_cb, 'c', 0, s_, d); } break;
-        case OP_UPDATE_UB: mdx_write(); g_n_ub++; if (g_cb) { uint64_t d, n; memcpy(&d, a, 8); memcpy(&n, (const uint8_t *)a + 8, 8); if (!n) break; /* PEANUTS */ if (!vka_rp_ub_defer(d, n, (const uint8_t *)a + 16)) { vka_rp_end_why(PN_RG_END_UB); if (!g_cb) break; vka_ub_flush(); vka_disp_settle(g_cb); /* PEANUTS: flush outside-pass UBs and settle dispatches before fallback */ vka_rw_pre(g_cb); buf_update((const uint8_t *)a + 16, d, n); vka_barrier(g_cb); vka_rw_point(g_cb, 'u', 0, n, d); } } break;
+        case OP_CLEAR_BUF: mdx_write(); if (g_cb) { const p_clear_buf *cb = a; vka_rw_pre(g_cb); pn_vkb_buffer_fill(cb->addr, cb->size, cb->value); vka_barrier(g_cb); vka_rw_point(g_cb, 'f', 0, cb->value, cb->addr); } break;
+        case OP_COPY_B2B: mdx_write(); if (g_cb) { uint64_t s_, d, n; memcpy(&s_, a, 8); memcpy(&d, (const uint8_t *)a + 8, 8); memcpy(&n, (const uint8_t *)a + 16, 8); vka_rw_pre(g_cb); pn_vkb_buffer_copy(s_, d, n); vka_barrier(g_cb); vka_rw_point(g_cb, 'c', 0, s_, d); } break;
+        case OP_UPDATE_UB: mdx_write(); g_n_ub++; if (g_cb) { uint64_t d, n; memcpy(&d, a, 8); memcpy(&n, (const uint8_t *)a + 8, 8); if (!n) break; /* PEANUTS */ if (!vka_rp_ub_defer(d, n, (const uint8_t *)a + 16)) { vka_rp_end_why(PN_RG_END_UB); if (!g_cb) break; vka_ub_flush(); vka_disp_settle(g_cb); /* PEANUTS: flush outside-pass UBs and settle dispatches before fallback */ vka_rw_pre(g_cb); pn_vkb_buffer_update((const uint8_t *)a + 16, d, n); vka_barrier(g_cb); vka_rw_point(g_cb, 'u', 0, n, d); } } break;
         case OP_SET_RT: S.rt = *(const p_set_rt *)a; S.has_rt = 1; break;
         case OP_SCISSOR: S.sc = *(const p_scissor *)a; S.has_sc = 1; break;
         case OP_COPY_STRIDE: { const p_copy_stride *cs = a; if (cs->image) S.copy_img_stride = cs->stride; else S.copy_stride = cs->stride; break; }
         case OP_CLEAR_COLOR: if (!S.rc_skip && g_cb) cleared(pn_vkb_clear_color(targets(), a)); break;
         case OP_CLEAR_DS: if (!S.rc_skip && g_cb) cleared(pn_vkb_clear_depth(targets(), a)); break;
         case OP_CLEAR_TEX: if (!S.rc_skip && g_cb) cleared(pn_vkb_clear_texture(targets(), a)); break;
-        case OP_COPY_B2T: if (g_cb) copy_bt(a, 1); break;
-        case OP_COPY_T2B: mdx_write(); if (g_cb) { vka_ub_trk_mark_all(); vka_rw_pre(g_cb); copy_bt(a, 0); vka_rw_point(g_cb, 't', 0, 0, 0); } break;
-        case OP_COPY_T2T: if (g_cb) copy_t2t(a); break;
+        case OP_COPY_B2T: if (g_cb) buf_tex(a, true); break;
+        case OP_COPY_T2B: mdx_write(); if (g_cb) { vka_ub_trk_mark_all(); vka_rw_pre(g_cb); buf_tex(a, false); vka_rw_point(g_cb, 't', 0, 0, 0); } break;
+        case OP_COPY_T2T: if (g_cb) cleared(pn_vkb_texture_copy(a, vka_rs_on() != 0, vka_rs_q)); break;
         case OP_DLSS: if (!S.rc_skip && g_cb) dlss_eval(a); break;
         case OP_BARRIER: if (g_cb && !bar_kept) { int32_t bits; memcpy(&bits, a, 4); if (!vka_gbar_game(g_cb, (uint32_t)bits)) vka_barrier(g_cb); } break;   // (vka_gbar.c: between dispatches, a compute-to-compute barrier at the next one)
         case OP_DRAW: rcg_settle(); if (draw_skip()) vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition");   // draw_skip, rcg_*: DM_VK_RC_GPU

@@ -4,8 +4,8 @@
 // them through their device addresses, and a dispatch under conditional rendering on its word writes a marker. The marker must be there exactly when NVN's comparison
 // of the GPU-time values (vka_rc_pred) draws, so the predicate sees the GPU's writes in queue order and not what memory held when the commands were recorded.
 // Then cases on the barrier after the pass (vka_rcgpu.h VKA_RCG_POST_*, as vka_rcgpu.c records it) and the push constants (vka_rc_pc): the counters are written by
-// vkCmdUpdateBuffer before the pass, and rewritten right after the barrier by vkCmdUpdateBuffer and vkCmdFillBuffer with no barrier of their own, as vka_exec.c's
-// buf_update / buf_fill / buf_copy record a block's inline updates, fills and copies (write after read: the marker must follow the values before the rewrite);
+// vkCmdUpdateBuffer before the pass, and rewritten right after the barrier by vkCmdUpdateBuffer and vkCmdFillBuffer with no barrier of their own, as rt-vk-backend's
+// exec/copies.rs records a block's inline updates, fills and copies (write after read: the marker must follow the values before the rewrite);
 // the value pairs differ only in their high words, or only in their low words, so a 32-bit compare or a read after the rewrite flips the answer
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
@@ -144,7 +144,7 @@ int main(void) {
         barrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);   // vka_barrier
         pass(cb, lay, pipe, fl, ga + o, ga + o + 16, ka, kb, pa + 4 * (uint64_t)n);
         barrier(cb, VKA_RCG_POST_SRC_STAGE, VKA_RCG_POST_SRC_ACCESS, VKA_RCG_POST_DST_STAGE, VKA_RCG_POST_DST_ACCESS);   // vka_rcgpu.c
-        // the block's own writes, with no barrier (vka_exec.c buf_update / buf_fill)
+        // the block's own writes, with no barrier (rt-vk-backend exec/copies.rs)
         if (fill) for (int w = 0; w < 4; w++) vkCmdFillBuffer(cb, gb, o + 16 * (w >> 1) + 4 * (w & 1), 4, (uint32_t)(ap[w >> 1] >> 32 * (w & 1)));
         else { vkCmdUpdateBuffer(cb, gb, o, 8, &ap[0]); vkCmdUpdateBuffer(cb, gb, o + 16, 8, &ap[1]); }
         VkConditionalRenderingBeginInfoEXT cr = {VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT, .buffer = pb, .offset = 4 * (VkDeviceSize)n};

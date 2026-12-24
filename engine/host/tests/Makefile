@@ -607,7 +607,7 @@ $(B)/t_android_psoguard: t_android_psoguard.c ../../include/pn_pso.h $(RT_LIB) |
 $(B)/t_nvn_progsnap: t_nvn_progsnap.c ../../gfx/nvn/nvn_progsnap.h ../../gfx/nvn/nvn_obj.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I../../gfx/nvn/include -o $@ t_nvn_progsnap.c
 run: $(B)/t_nvn_progsnap
-# A scaled texture copy is a blit only into a blit destination; a depth one into a format that is none is a draw (rt-rendergraph/src/t2t_path.rs; vka_exec.c copy_t2t)
+# A scaled texture copy is a blit only into a blit destination; a depth one into a format that is none is a draw (rt-rendergraph/src/t2t_path.rs; rt-vk-backend exec/blits.rs)
 $(B)/t_android_t2tpath: t_android_t2tpath.c ../../include/pn_rendergraph.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_t2tpath.c $(call RT_LINK,rendergraph)
 run: $(B)/t_android_t2tpath
