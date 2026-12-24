@@ -103,7 +103,6 @@ fn all_271_game_tsvs_convert_serialize_and_load_into_rt_config() {
                 assert_eq!(cfg.dev.mesh, -1, "{game_id}: dev.mesh sentinel");
                 assert_eq!(cfg.pso.prewarm, -1, "{game_id}: pso.prewarm sentinel");
                 assert_eq!(cfg.pso.pcache_keep_pct, 50, "{game_id}: pso.pcache_keep_pct");
-                assert_eq!(cfg.present.swap_rb, -1, "{game_id}: present.swap_rb sentinel");
                 assert_eq!(cfg.present.test_hang_at, 600, "{game_id}: present.test_hang_at");
                 assert_eq!(cfg.draw.classic_rp, -1, "{game_id}: draw.classic_rp sentinel");
                 assert_eq!(cfg.draw.shared_spill_mb, 16, "{game_id}: draw.shared_spill_mb");

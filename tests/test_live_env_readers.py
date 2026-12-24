@@ -51,6 +51,14 @@ class LiveEnvReaders(unittest.TestCase):
             text = code((VK / f).read_text(encoding='utf-8'))
             self.assertIsNone(re.search(r'\b(setenv|unsetenv|putenv)\s*\(', text), f)
 
+    def test_a_control_line_starts_from_frame_generations_own_defaults(self):
+        ctl, fg = ((VK / f).read_text(encoding='utf-8') for f in ('vka_ctl.c', 'vka_framegen.c'))
+        start = ctl[ctl.index('static void fg_init_locked(void) {'):]
+        for key, name in (('MULT', 'g_mult'), ('TARGET', 'g_target'), ('FLOW', 'g_flow')):
+            own = re.search(r'static _Atomic int g_on = -1,[^;]*\b' + name + r'(?: = (\d+))?[,;]', fg)
+            self.assertEqual(re.search(r'fg_num\("DM_LSFG_' + key + r'", (\d+)\)', start).group(1), own.group(1) or '0', key)
+        self.assertIn('*f = l->val[0] ? atoi(l->val) : f == &g_fg.mult ? 2 : 0;', ctl)   # "env KEY=" gives the same back
+
     def test_live_switches_are_not_read_with_getenv(self):
         live = table((VK / 'vka_ctl.c').read_text(encoding='utf-8'), 'g_live')
         for k in ('DM_VK_PICTURE_ASPECT', 'DM_VK_SWAP_RB', 'DM_VK_SKIP_FS', 'DM_VK_BISECT', 'DM_VK_BIND_LOG', 'DM_VK_DRAW_SKIP_KEY', 'DM_VK_DISPATCH_SKIP',

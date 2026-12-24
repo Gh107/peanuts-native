@@ -99,7 +99,7 @@ static struct { int init, on, mult, target, flow; } g_fg; static pthread_mutex_t
 static int fg_num(const char *k, int def) { char b[64]; return str_get(k, b, sizeof b) ? atoi(b) : def; }
 static void fg_init_locked(void) {
     if (g_fg.init) return;
-    g_fg.init = 1; g_fg.on = fg_num("DM_LSFG", 0) != 0; g_fg.mult = fg_num("DM_LSFG_MULT", 2); g_fg.target = fg_num("DM_LSFG_TARGET", 0); g_fg.flow = fg_num("DM_LSFG_FLOW", 75);
+    g_fg.init = 1; g_fg.on = fg_num("DM_LSFG", 0) != 0; g_fg.mult = fg_num("DM_LSFG_MULT", 2); g_fg.target = fg_num("DM_LSFG_TARGET", 0); g_fg.flow = fg_num("DM_LSFG_FLOW", 0);
 }
 
 static int lsfg_int(const char *k, int def) { char b[64]; return str_get(k, b, sizeof b) ? atoi(b) : def; }
@@ -332,7 +332,7 @@ static int fg_line(const vka_ctlenv_line *l) {   // under g_fgmu: 1 = a frame ge
     int *f = !strcmp(l->key, "DM_LSFG") ? &g_fg.on : !strcmp(l->key, "DM_LSFG_MULT") ? &g_fg.mult : !strcmp(l->key, "DM_LSFG_TARGET") ? &g_fg.target
            : !strcmp(l->key, "DM_LSFG_FLOW") ? &g_fg.flow : NULL;
     if (!f) return 0;
-    *f = l->val[0] ? atoi(l->val) : f == &g_fg.mult ? 2 : f == &g_fg.flow ? 75 : 0;
+    *f = l->val[0] ? atoi(l->val) : f == &g_fg.mult ? 2 : 0;
     if (f == &g_fg.on) *f = *f != 0;
     return 1;
 }

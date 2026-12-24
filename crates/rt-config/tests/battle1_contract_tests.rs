@@ -489,7 +489,6 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
 
     // PnPresentConfig
     assert_eq!(cfg.present.selftest_frames, 0);
-    assert_eq!(cfg.present.swap_rb, -1);
     assert_eq!(cfg.present.test_hang_mode, 0);
     assert_eq!(cfg.present.test_hang_at, 600);
     assert_eq!(cfg.present.dm_fps, 0);
@@ -822,7 +821,6 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
 
     // Present assertions
     assert_eq!(cfg.present.selftest_frames, 12);
-    assert_eq!(cfg.present.swap_rb, 1);
     assert_eq!(cfg.present.test_hang_mode, 2);
     assert_eq!(cfg.present.test_hang_at, 42);
     assert_eq!(cfg.present.dm_fps, 30);
@@ -1199,6 +1197,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_PRESENT_PREWAIT", "1"),
         ("DM_VK_ACQ_CPU_WAIT", "1"),
         ("DM_VK_PRESENT_QUEUE", "0"),
+        ("DM_VK_SWAP_RB", "1"),
         ("DM_VK_FG_GRID", "1"),
         ("DM_VK_PRESENT_TRACE", "1"),
         ("DM_VK_PRESENT_BY_STORAGE", "0"),
@@ -1540,6 +1539,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.vmirror.load(Ordering::Acquire), 1);
     assert!(live.acq_cpu_wait.load(Ordering::Acquire));
     assert_eq!(live.present_queue.load(Ordering::Acquire), 0);
+    assert_eq!(live.swap_rb.load(Ordering::Acquire), 1);
     assert!(live.fg_grid.load(Ordering::Acquire));
     assert_eq!(live.mem_lifetime.load(Ordering::Acquire), 1);
     assert_eq!(live.upload_mt_bcn.load(Ordering::Acquire), 1);
@@ -1592,6 +1592,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.vmirror.load(Ordering::Acquire), -1);
     assert!(!live.acq_cpu_wait.load(Ordering::Acquire));
     assert_eq!(live.present_queue.load(Ordering::Acquire), -1);
+    assert_eq!(live.swap_rb.load(Ordering::Acquire), -1);
     assert!(!live.fg_grid.load(Ordering::Acquire));
     assert_eq!(live.mem_lifetime.load(Ordering::Acquire), -1);
     assert_eq!(live.upload_mt_bcn.load(Ordering::Acquire), -1);

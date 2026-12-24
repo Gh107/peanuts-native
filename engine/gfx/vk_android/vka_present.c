@@ -173,8 +173,9 @@ static int pace_panel_on(void) { return PRES_LIVE_BOOL(pace_panel, 1); }
 static VkFormat g_pfmt;
 int vka_swap_rb(void) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    const struct PnEngineConfig *cfg = vka_rt_cfg();
-    if (cfg && cfg->present.swap_rb >= 0) return cfg->present.swap_rb;
+    struct PnLiveControls *live = vka_rt_live();
+    int swap = live ? atomic_load_explicit(&live->swap_rb, memory_order_acquire) : -1;
+    if (swap >= 0) return swap;
 #endif
 #if defined(DM_GAME_SWAP_RB)
     return DM_GAME_SWAP_RB;

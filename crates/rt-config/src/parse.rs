@@ -584,11 +584,6 @@ impl PnEngineConfig {
         {
             self.present.selftest_frames = i.max(0);
         }
-        if let Some(v) = get_nonempty("DM_VK_SWAP_RB")
-            && let Some(i) = parse_c_i32(&v)
-        {
-            self.present.swap_rb = i;
-        }
         if let Some(v) = get_nonempty("DM_VK_PRESENT_TL_NO_PREWAIT") {
             self.present.tl_no_prewait = parse_c_bool(&v).unwrap_or(false);
         }

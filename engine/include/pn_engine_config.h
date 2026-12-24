@@ -959,6 +959,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(int32_t) present_queue;
     /**
+     * `DM_VK_SWAP_RB`: the present swaps red and blue, `-1` = as the profile says (default `-1`).
+     */
+    PN_ATOMIC(int32_t) swap_rb;
+    /**
      * `DM_VK_HANG_S`: IEEE-754 f32 bits for GPU hang timeout in seconds (default `6.0`).
      */
     PN_ATOMIC(uint32_t) hang_s_bits;
@@ -2221,10 +2225,6 @@ typedef struct PnPresentConfig {
      * `NXHOST_VK_SELFTEST`: selftest frame count (default `0`).
      */
     int32_t selftest_frames;
-    /**
-     * `DM_VK_SWAP_RB`: `-1` = profile `DM_GAME_SWAP_RB` or `0`, else explicit int.
-     */
-    int32_t swap_rb;
     /**
      * `DM_VK_TEST_HANG`: hang test mode (`0` = off, `1` = next fence, `2` = unreachable).
      */
