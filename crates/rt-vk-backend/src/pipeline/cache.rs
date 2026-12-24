@@ -20,12 +20,13 @@
 
 use super::driver::{log, red};
 use super::programs;
+use super::shaders;
 use rt_pso::cache_files::{cache_file_bytes, pn_pso_cache_matches, write_whole};
 use rt_pso::module::host::Few;
 use rt_pso::played::pn_played_content;
 use rt_pso::prewarm::{pn_prewarm_due, pn_prewarm_save};
 use rt_pso::pso_cache::should_save_blob;
-use rt_pso::stamp::{self, Decision, PnStampEntry, Stamp};
+use rt_pso::stamp::{self, Decision, Stamp};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -68,10 +69,8 @@ pub struct PnVkbCacheHost {
     pub keep: i32,
     /// Pipelines made so far.
     pub made: *const u64,
-    /// The shader library played, opened first if it is not yet (`vka_shader_lib_id`), and the shaders made of it
-    /// (`vka_shader_made`, `malloc`ed).
+    /// The shader library played, opened first if it is not yet (`vka_shader_lib_id`).
     pub library: Option<unsafe extern "C" fn() -> u64>,
-    pub shaders: Option<unsafe extern "C" fn(count: *mut usize) -> *mut PnStampEntry>,
     /// The records the prewarm list keeps at most (`DM_VK_PREWARM_KEEP`, live).
     pub list_keep: Option<unsafe extern "C" fn() -> u32>,
     pub now: Option<unsafe extern "C" fn() -> u64>,
@@ -92,10 +91,6 @@ type Create = unsafe extern "C" fn(*mut c_void, *const CacheInfo, *const c_void,
 type Data = unsafe extern "C" fn(*mut c_void, u64, *mut usize, *mut c_void) -> c_int;
 type Merge = unsafe extern "C" fn(*mut c_void, u64, u32, *const u64) -> c_int;
 type Destroy = unsafe extern "C" fn(*mut c_void, u64, *const c_void);
-
-unsafe extern "C" {
-    fn free(p: *mut c_void);
-}
 
 /// What the saving thread is to do next.
 #[derive(Default)]
@@ -454,19 +449,7 @@ impl Cache {
         if library == 0 {
             return None;
         }
-        let mut count = 0;
-        // SAFETY: the host's function, whose list is ours: `malloc`ed and freed once.
-        unsafe {
-            let made = self.host.shaders;
-            let run = made.map_or(null_mut(), |f| f(&mut count));
-            let list = match run.is_null() {
-                true => &[],
-                false => std::slice::from_raw_parts(run, count),
-            };
-            let text = stamp::format(library, kept, list);
-            free(run.cast());
-            text
-        }
+        stamp::format(library, kept, &shaders::made())
     }
 
     fn save(&self, all: bool) {

@@ -92,7 +92,7 @@ pub use guarded_log2::guarded_log2;
 pub use has_cap::{has_cap, pn_pso_has_cap};
 pub use img_decl::{
     PN_PSO_IMG_DECL_MAX, PN_PSO_IMG_FLOAT_CAST, PN_PSO_IMG_FLOAT_H2, PN_PSO_IMG_FLOAT_H4,
-    PN_PSO_IMG_FLOAT_NONE, PnPsoImgDecl, pn_pso_img_decl_find, pn_pso_img_decl_scan,
+    PN_PSO_IMG_FLOAT_NONE, PnPsoImgDecl, pn_pso_img_decl_find,
     pn_pso_img_float_rule, pn_pso_img_int_bytes,
 };
 pub use img_floatize::img_floatize;
@@ -132,6 +132,7 @@ pub use relay_cache::{
     pn_pso_twin_take, relay_kept,
 };
 pub use replay::{PoolReads, pn_pso_spec_freeze_alloc, pool_reads};
+pub use shader_library::View;
 #[cfg(unix)]
 pub use shader_library::{
     vka_shlib_advise_drop, vka_shlib_candidate_abi, vka_shlib_check_abi, vka_shlib_close,

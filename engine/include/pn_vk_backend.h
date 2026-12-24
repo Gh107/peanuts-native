@@ -2397,11 +2397,9 @@ typedef struct PnVkbCacheHost {
      */
     const uint64_t *made;
     /**
-     * The shader library played, opened first if it is not yet (`vka_shader_lib_id`), and the shaders made of it
-     * (`vka_shader_made`, `malloc`ed).
+     * The shader library played, opened first if it is not yet (`vka_shader_lib_id`).
      */
     uint64_t (*library)(void);
-    PnStampEntry *(*shaders)(size_t *count);
     /**
      * The records the prewarm list keeps at most (`DM_VK_PREWARM_KEEP`, live).
      */
@@ -2799,14 +2797,105 @@ typedef struct PnVkbProgramsHost {
      */
     bool (*shaders)(const uint8_t (*keys)[8], uint32_t count, const struct PnVkbPipelineShader **out);
     /**
-     * The modules of all shaders nothing holds are destroyed; how many.
-     */
-    size_t (*drop_modules)(void);
-    /**
      * The phone is hot.
      */
     bool (*hot)(void);
 } PnVkbProgramsHost;
+
+/**
+ * `vka_span`: a `VkBuffer`, its mapped bytes and the offset of a range in it.
+ */
+typedef struct PnVkbConstants {
+    void *buffer;
+    uint8_t *bytes;
+    uint64_t at;
+} PnVkbConstants;
+
+/**
+ * What making a shader takes of the replay, once the device and the switches are known.
+ */
+typedef struct PnVkbShaderHost {
+    /**
+     * `multiViewport`; mesh draws go through compute (`vka_memu.c`), whose shaders get no module of their own.
+     */
+    bool multi_viewport;
+    bool mesh_compute;
+    /**
+     * A shader's images are viewed in the formats it declares (`DM_VK_IMG_DECL`). Not on Qualcomm's driver (512.676, Adreno
+     * 740): an R32_UINT / R32G32_UINT view puts that format in the image's format list, the driver then makes the image
+     * without UBWC, and Kirby Star Allies' G-buffer, drawn uncompressed, came out in five vertical strips (`DM_VK_UBWC=0`
+     * gives the same strips with no such view; peanuts-docs/reference/rendering.md).
+     */
+    bool declared_views;
+    /**
+     * A geometry shader's memory writes are made once per primitive (`DM_VK_GS_CLAIM`).
+     */
+    bool claims;
+    /**
+     * Whether `DM_RES_SCALE` is on.
+     */
+    bool (*scaled)(void);
+    /**
+     * The shaders made while it is: all, with the translator's fetch helper, with a pixel fetch or size query and no
+     * helper. Three counters only ever changed atomically.
+     */
+    const uint32_t *scale_counts;
+    /**
+     * Puts a shader's constants into a uniform buffer that lives as long as the process; false: no memory.
+     */
+    bool (*constants)(const uint8_t *bytes, uint64_t len, struct PnVkbConstants *out);
+} PnVkbShaderHost;
+
+/**
+ * `vka_shader` (`vka.h`): the shader as the replay reads it. What a derived shader (`vka_memu.c`, `vka_tf.c`, a remapped
+ * one) differs in, its maker sets in a copy.
+ */
+typedef struct PnVkbReplayShader {
+    struct PnVkbPipelineShader drawn;
+    /**
+     * The c1 bytes, when there are any.
+     */
+    struct PnVkbConstants c1;
+    uint64_t c1_size;
+    /**
+     * Refused: it has no module.
+     */
+    int32_t refused;
+    /**
+     * `vka_memu_sh`
+     */
+    void *mesh;
+    uint8_t mesh_form;
+    /**
+     * Its library entry's hash, for the pipeline cache's stamp; 0: it is not in the library.
+     */
+    uint64_t hash;
+    /**
+     * The 2D textures it fetches from or sizes by pixel, which are brought to one scale.
+     */
+    PnPsoRsFetch fetches;
+    /**
+     * Its set 0 images that declare a format, and whether they are viewed in it.
+     */
+    PnPsoImgDecl formats;
+    uint8_t declared_views;
+    /**
+     * It reads the support buffer's scales.
+     */
+    uint8_t scales;
+    /**
+     * The stage its moved texel atomics are numbered by when it is a derived one, 0: its own.
+     */
+    uint8_t atomics_stage;
+} PnVkbReplayShader;
+
+/**
+ * The shaders a program resolved to, by NVN stage, and those that cannot be drawn with (`vka_progsh`).
+ */
+typedef struct PnVkbProgramShaders {
+    struct PnVkbReplayShader *shaders[8];
+    uint32_t bad;
+} PnVkbProgramShaders;
 
 /**
  * What the steps ask the replay for beyond [`PnVkbTexHost`].
@@ -4933,8 +5022,6 @@ int pn_vkb_part_wait(int queued,
                      int (*idle)(void),
                      void (*stuck)(int r, const char *what));
 
-extern void free(void *p);
-
 /**
  * Names the cache's file, once; the files of an earlier generation are removed. "": the cache is not kept.
  *
@@ -5140,16 +5227,6 @@ uint64_t pn_vkb_module(const PnModuleShader *shader,
                        const PnModuleRecipe *recipe);
 
 /**
- * Makes a module of `n` words outside any shader's; 0 and the driver's `VkResult` in `result` when it refused them.
- *
- * # Safety
- * `w` is `n` readable words, `result` null or writable.
- */
-uint64_t pn_vkb_module_make(const uint32_t *w,
-                            size_t n,
-                            int *result);
-
-/**
  * Compute modules whose integer storage images were made float images, and those the rewrite refused.
  *
  * # Safety
@@ -5176,17 +5253,6 @@ void pn_vkb_modules_release(const void *kept);
  * makes pipelines and no kept pipeline library is keyed by a module.
  */
 void pn_vkb_modules_allow_drop(bool on);
-
-/**
- * Destroys the modules of `n` shaders but those held; each is made again at its next use. For the end of the preparing
- * step, which makes the modules of every program of the game to compile them into the driver's cache: tens of thousands,
- * 1.2 GiB in Super Mario Odyssey, of which a session draws with a few hundred. Returns the modules destroyed.
- *
- * # Safety
- * `kept` is `n` entries, each null or of [`pn_vkb_modules_new`]; as for [`pn_vkb_modules_allow_drop`].
- */
-size_t pn_vkb_modules_drop(const void *const *kept,
-                           size_t n);
 
 /**
  * Before the game's code runs: the preparing step, then the parts' caches as the game takes them.
@@ -5250,6 +5316,57 @@ void pn_vkb_program_set(const uint8_t (*stages)[8],
  * `out` points to `n` writable bytes.
  */
 void pn_vkb_programs_line(char *out, size_t n);
+
+/**
+ * What making a shader takes, once, before any is made.
+ *
+ * # Safety
+ * `host` is readable and as [`PnVkbShaderHost`] says.
+ */
+void pn_vkb_shaders_open(const struct PnVkbShaderHost *host);
+
+/**
+ * The shader of `key` in `lib`, made at the first call; null: this device cannot run it, or it is not there (said once).
+ *
+ * # Safety
+ * `lib` is null or a library played, for the life of the process.
+ */
+struct PnVkbReplayShader *pn_vkb_shader_make(const void *lib,
+                                             uint64_t key);
+
+/**
+ * See [`remapped`]; made once per shader and `map`.
+ *
+ * # Safety
+ * `shader` is null or of [`pn_vkb_shader_make`].
+ */
+struct PnVkbReplayShader *pn_vkb_shader_remap(const struct PnVkbReplayShader *shader, uint64_t map);
+
+/**
+ * How many shaders declare an image's format.
+ */
+uint32_t pn_vkb_shaders_declaring(void);
+
+/**
+ * The shaders the program of `serial` resolved to; false: it was not resolved yet. Takes one lock for the copy and logs
+ * nothing: the render graph's comparison reads a submission's programs before the replay draws them.
+ *
+ * # Safety
+ * `out` is writable.
+ */
+bool pn_vkb_program_find(uint64_t serial,
+                         struct PnVkbProgramShaders *out);
+
+/**
+ * # Safety
+ * `shaders` is readable, its shaders for the life of the process.
+ */
+void pn_vkb_program_put(uint64_t serial, const struct PnVkbProgramShaders *shaders);
+
+/**
+ * The game is done with the program of `serial`.
+ */
+void pn_vkb_program_release(uint64_t serial);
 
 /**
  * The game's start begins (`on`), or all it waits for is done.

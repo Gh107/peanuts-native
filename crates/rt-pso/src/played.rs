@@ -210,6 +210,13 @@ impl View {
         }
     }
 
+    /// The c1 bytes of one of its entries.
+    pub fn constants(&self, e: &Entry) -> &[u8] {
+        let at = u64::from(e.c1_off_hi) << 32 | u64::from(e.c1_off);
+        // SAFETY: the check at open placed them inside the blob.
+        unsafe { std::slice::from_raw_parts(self.blob.add(at as usize), e.c1_len as usize) }
+    }
+
     /// An entry's content, whatever library it is in.
     pub fn hash(&self, e: &Entry) -> u64 {
         // SAFETY: an entry of this checked library.
@@ -462,7 +469,7 @@ fn handles(m: &Maker, lib: &View, e: &Entry, records: &[Bind]) -> Option<String>
 }
 
 /// Why this device cannot run a shader: its draws are skipped and counted then.
-fn refusal(m: &Maker, lib: &View, e: &Entry) -> Option<String> {
+pub fn refusal(m: &Maker, lib: &View, e: &Entry) -> Option<String> {
     let c = &m.host.c;
     let (meshes, stage) = (c.mesh || c.mesh_compute, e.stage);
     let task_or_mesh = stage == TS || stage == MS;
@@ -582,35 +589,6 @@ pub extern "C" fn pn_played_advise_drop() {
             unsafe { crate::shader_library::vka_shlib_advise_drop(*l) };
         }
     }
-}
-
-/// Whether this device can run the shader of `entry` in `lib`; if not, why in `why` (`cap` bytes).
-///
-/// # Safety
-/// `lib` is a checked `vka_shlib`, `entry` one of its entries, `why` has `cap` writable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_played_runs(
-    lib: *const c_void,
-    entry: *const c_void,
-    why: *mut c_char,
-    cap: usize,
-) -> bool {
-    let refused = catch_unwind(|| {
-        // SAFETY: per contract.
-        let (lib, e) = unsafe {
-            (
-                lib.cast::<View>().as_ref()?,
-                entry.cast::<Entry>().as_ref()?,
-            )
-        };
-        refusal(maker()?, lib, e)
-    });
-    let refused = refused.unwrap_or_else(|_| Some("rt-pso panicked".into()));
-    if let Some(r) = &refused {
-        // SAFETY: writable per contract.
-        unsafe { crate::replay::put_text(why, cap, r) };
-    }
-    refused.is_none()
 }
 
 /// Shaders with dynamic texture handle arrays: proven to read them from c2's tables, or not (refused).

@@ -88,7 +88,7 @@ struct Id {
 /// buffer: SupportBuffer.cs, member 5 `render_scale`; InstEmitAttribute.cs, TexturePass.cs, HelperFunctionManager.cs):
 /// `PN_PSO_RS_*` bits, 0 for words that are no module (`fetch` then stays as it was). `support`: the support buffer's
 /// binding in set 0 (`u32::MAX`: the module has none). `fetch`: the 2D textures it fetches from or sizes.   (#734)
-fn scan(w: &[u32], support: u32, mut fetch: Option<&mut PnPsoRsFetch>) -> u32 {
+pub fn scan(w: &[u32], support: u32, mut fetch: Option<&mut PnPsoRsFetch>) -> u32 {
     if w.len() < 5 || w[0] != 0x0723_0203 {
         return 0;
     }
@@ -194,29 +194,6 @@ fn scan(w: &[u32], support: u32, mut fetch: Option<&mut PnPsoRsFetch>) -> u32 {
         }
     }
     out
-}
-
-/// What a module does with the resolution scale: `PN_PSO_RS_*` bits, 0 for words that are no module, a null `w` or a panic.
-/// `support`: the support buffer's binding in set 0 (`UINT32_MAX`: the module has none). `fetch` (may be null): the 2D textures it fetches from or sizes.
-///
-/// # Safety
-/// `w` must be null or point to `nw` readable words, `fetch` null or valid for reads and writes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_rs_scan(
-    w: *const u32,
-    nw: usize,
-    support: u32,
-    fetch: *mut PnPsoRsFetch,
-) -> u32 {
-    if w.is_null() {
-        return 0;
-    }
-    // SAFETY: non-null, and valid per contract.
-    let (words, fetch) = unsafe { (core::slice::from_raw_parts(w, nw), fetch.as_mut()) };
-    std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
-        scan(words, support, fetch)
-    }))
-    .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -399,7 +376,7 @@ mod tests {
         m[BOUND] = 4;
         assert_eq!(scan(&m, 130, None), 0, "IDs past the bound");
 
-        // Every cut, every length and every ID out of range: no panic (the C ABI would hide one as 0)
+        // Every cut, every length and every ID out of range: no panic
         for i in 0..whole.len() {
             scan(&whole[..i], 130, Some(&mut PnPsoRsFetch::default()));
             for v in [0, 1, 199, 200, 254, 255, u32::MAX] {
@@ -410,10 +387,7 @@ mod tests {
                 scan(&m, 130, Some(&mut PnPsoRsFetch::default()));
             }
         }
-        let c = unsafe { pn_pso_rs_scan(core::ptr::null(), 9, 130, core::ptr::null_mut()) };
-        assert_eq!(c, 0);
-        let c = unsafe { pn_pso_rs_scan(whole.as_ptr(), whole.len(), 130, core::ptr::null_mut()) };
-        assert_eq!(c, PN_PSO_RS_PIXEL | PN_PSO_RS_FRAG_COORD);
+        assert_eq!(scan(&whole, 130, None), PN_PSO_RS_PIXEL | PN_PSO_RS_FRAG_COORD);
     }
 
     /// #703: a texture a module only samples is not among them, so its scale does not have to match.

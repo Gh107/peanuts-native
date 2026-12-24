@@ -89,8 +89,6 @@ pub struct PnVkbProgramsHost {
             out: *mut *const PnVkbPipelineShader,
         ) -> bool,
     >,
-    /// The modules of all shaders nothing holds are destroyed; how many.
-    pub drop_modules: Option<unsafe extern "C" fn() -> usize>,
     /// The phone is hot.
     pub hot: Option<unsafe extern "C" fn() -> bool>,
 }

@@ -186,9 +186,9 @@ fn one_module_of_each_recipe_survives() {
             assert_eq!((used.len(), live()), (4, used));
             // dropped while held by no one, made again at the next use
             pn_vkb_modules_hold(kept as *const c_void);
-            assert_eq!(pn_vkb_modules_drop(&(kept as *const c_void), 1), 0);
+            assert_eq!(drop_all(&[kept as *const c_void]), 0);
             pn_vkb_modules_release(kept as *const c_void);
-            assert_eq!(pn_vkb_modules_drop(&(kept as *const c_void), 1), 4);
+            assert_eq!(drop_all(&[kept as *const c_void]), 4);
             assert!(live().is_empty());
             assert_ne!(
                 pn_vkb_module(&shader, kept as *const c_void, &recipes[0]),

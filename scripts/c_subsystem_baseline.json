@@ -113,7 +113,7 @@
       "ceiling": 67,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/vk_android/vka.h": 810,
+    "engine/gfx/vk_android/vka.h": 808,
     "engine/gfx/vk_android/vka_abi_compat.h": 49,
     "engine/gfx/vk_android/vka_auto.h": 70,
     "engine/gfx/vk_android/vka_bcn_fallback.c": 51,
@@ -228,7 +228,7 @@
       "exception": "PR #65 DrawTexture and UBO rounding via Rust; closing #endif for __ANDROID__"
     },
     "engine/gfx/vk_android/vka_selftest_spv.h": 444,
-    "engine/gfx/vk_android/vka_shader.c": 544,
+    "engine/gfx/vk_android/vka_shader.c": 365,
     "engine/gfx/vk_android/vka_shadow.c": 990,
     "engine/gfx/vk_android/vka_shlib.h": 38,
     "engine/gfx/vk_android/vka_sparse.c": 337,

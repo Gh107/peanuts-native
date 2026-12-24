@@ -20,6 +20,7 @@ use super::modules::pn_vkb_modules_allow_drop;
 use super::parts::PARTS;
 use super::parts_cache::{Written, patiently, purge};
 use super::programs::{Programs, programs};
+use super::shaders::drop_modules;
 use super::startup::{self, BUILDS};
 use rt_pso::module::host::Few;
 use rt_pso::played::pn_played_advise_drop;
@@ -610,7 +611,7 @@ fn prepare(host: &'static Host, programs: &'static Programs) {
     }
     let quiet = BUILDS.quiet();
     let kept = PARTS.any_compiled();
-    let dropped = if kept || !quiet { 0 } else { drop_modules(programs) };
+    let dropped = if kept || !quiet { 0 } else { drop_modules() };
     step.purge();
     drop(meanwhile);
     let count = |n: &AtomicU64| n.load(SeqCst);
@@ -641,11 +642,6 @@ impl Drop for Meanwhile {
         pn_vkb_modules_allow_drop(false);
         BUILDS.hold(false);
     }
-}
-
-fn drop_modules(programs: &Programs) -> usize {
-    // SAFETY: the host's function.
-    programs.c.drop_modules.map_or(0, |f| unsafe { f() })
 }
 
 /// Once a second or every 16 programs: what the memory asks for. `droppable`: no thread but the step's makes pipelines,
@@ -691,7 +687,7 @@ fn keep_within(
         purged = true;
     }
     if has(PN_PREP_ACT_DROP_MODS) && droppable {
-        drop_modules(step.programs);
+        drop_modules();
     }
     if has(PN_PREP_ACT_PURGE_HEAP) {
         step.since_purge.store(0, SeqCst);

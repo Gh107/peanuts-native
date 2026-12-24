@@ -10,7 +10,7 @@ use rt_pso::module::host::{Few, doubled};
 use rt_pso::module::kept::{Held, Kept};
 use rt_pso::module::library::{BASE, CENTROID_INPUT, DUAL, FS, STAGES, Shader, UINT_MIXED};
 use rt_pso::module::*;
-use std::ffi::{c_int, c_void};
+use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -40,7 +40,7 @@ static HELD: LazyLock<Held> = LazyLock::new(Held::default);
 static FLOATED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 
 /// `%#x`
-fn x(v: u64) -> String {
+pub(super) fn x(v: u64) -> String {
     if v == 0 {
         "0".into()
     } else {
@@ -362,22 +362,6 @@ pub unsafe extern "C" fn pn_vkb_module(
     }
 }
 
-/// Makes a module of `n` words outside any shader's; 0 and the driver's `VkResult` in `result` when it refused them.
-///
-/// # Safety
-/// `w` is `n` readable words, `result` null or writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_module_make(w: *const u32, n: usize, result: *mut c_int) -> u64 {
-    // SAFETY: per contract.
-    let made =
-        catch_unwind(|| unsafe { create(std::slice::from_raw_parts(w, n)) }).unwrap_or(Err(-1));
-    if !result.is_null() {
-        // SAFETY: writable per contract.
-        unsafe { *result = made.err().unwrap_or(0) };
-    }
-    made.unwrap_or(0)
-}
-
 /// Compute modules whose integer storage images were made float images, and those the rewrite refused.
 ///
 /// # Safety
@@ -420,19 +404,9 @@ pub extern "C" fn pn_vkb_modules_allow_drop(on: bool) {
     HELD.allow_drop(on);
 }
 
-/// Destroys the modules of `n` shaders but those held; each is made again at its next use. For the end of the preparing
-/// step, which makes the modules of every program of the game to compile them into the driver's cache: tens of thousands,
-/// 1.2 GiB in Super Mario Odyssey, of which a session draws with a few hundred. Returns the modules destroyed.
-///
-/// # Safety
-/// `kept` is `n` entries, each null or of [`pn_vkb_modules_new`]; as for [`pn_vkb_modules_allow_drop`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_modules_drop(kept: *const *const c_void, n: usize) -> usize {
-    if kept.is_null() {
-        return 0;
-    }
-    // SAFETY: per contract.
-    let all = unsafe { std::slice::from_raw_parts(kept, n) };
+/// Destroys the modules of these shaders ([`pn_vkb_modules_new`]) but for those a thread of the preparing step is at; how
+/// many.
+pub fn drop_all(all: &[*const c_void]) -> usize {
     let modules: Vec<u64> = HELD.others(|free| {
         all.iter()
             .filter(|k| free(**k as usize))

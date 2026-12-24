@@ -2,5 +2,5 @@ kind	name	function	commit	fate	where	test	why
 function	vkid_find			moved	crates/rt-pso/src/img_decl.rs::pn_pso_img_decl_find	crates/rt-pso/src/img_decl.rs::set_0_storage_images_with_their_formats	
 function	vkid_float_rule			moved	crates/rt-pso/src/img_decl.rs::pn_pso_img_float_rule	crates/rt-pso/src/img_decl.rs::float_rule_whatever_the_views	
 function	vkid_int_bytes			moved	crates/rt-pso/src/img_decl.rs::pn_pso_img_int_bytes	crates/rt-pso/src/img_decl.rs::float_rule_whatever_the_views	the rule reads it for every declared format
-function	vkid_spv_scan			moved	crates/rt-pso/src/img_decl.rs::pn_pso_img_decl_scan	crates/rt-pso/src/img_decl.rs::malformed_words	
+function	vkid_spv_scan			moved	crates/rt-pso/src/img_decl.rs::scan	crates/rt-pso/src/img_decl.rs::malformed_words	
 function	vkid_vk_format			moved	crates/rt-pso/src/img_decl.rs::vk_format	crates/rt-pso/src/img_decl.rs::spirv_formats	

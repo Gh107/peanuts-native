@@ -24,7 +24,7 @@ use crate::replay::{c_words, put_text, to_c};
 use crate::shader_library::View;
 use chain::Said;
 use host::{Decode, Host};
-use library::{Entry, Shader};
+use library::{Bind, Entry, Shader};
 use std::ffi::{c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Mutex, Once, OnceLock};
@@ -63,6 +63,18 @@ impl Maker {
         }
     }
 
+    /// The entry and binding records a shader of `lib`'s `e` is drawn with: the library's, or where handle tables are read
+    /// through the texture pool or a compute shader's bindless images are resolved, copies that stay for the process.
+    pub fn records(&self, lib: &'static View, e: &'static Entry) -> (&'static Entry, &'static [Bind]) {
+        if let Some(p) = self.images_of(lib, e) {
+            return (&p.entry, &p.records);
+        }
+        match self.tables_of(lib, e) {
+            Some(t) => (e, &t.records),
+            None => (e, Shader::records(lib, e)),
+        }
+    }
+
     /// The words of a module record of `lib`.
     pub fn decoded(&self, lib: &View, m: &library::Record) -> Result<Vec<u32>, String> {
         library::decode(lib, m, self.decoder)
@@ -83,7 +95,7 @@ pub(crate) fn hex(v: u64) -> String {
     }
 }
 
-/// A shader as the replay names it: its library, its entry there (or the one [`pn_module_records`] gave), its key, and
+/// A shader as the replay names it: its library, its entry there (or the one [`Maker::records`] gave), its key, and
 /// the texel atomics its base module was given as storage buffers.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -225,43 +237,6 @@ pub unsafe extern "C" fn pn_module_compute_variant(
         m.compute_variant(&sh)
     }))
     .unwrap_or(library::BASE)
-}
-
-/// The entry and binding records a shader of `lib`'s `entry` is drawn with, where they are not the library's: handle
-/// tables read through the texture pool, a compute shader's bindless images resolved. They stay for the process.
-///
-/// # Safety
-/// `lib` is a checked `vka_shlib` that stays mapped, `entry` one of its entries; both pointers to pointers are writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_module_records(
-    lib: *const c_void,
-    entry: *mut *const c_void,
-    records: *mut *const c_void,
-) {
-    let _ = catch_unwind(|| {
-        // SAFETY: per contract.
-        let (Some(m), Some(lib), Some(e)) = (unsafe {
-            (
-                MAKER.get(),
-                lib.cast::<View>().as_ref(),
-                (*entry).cast::<Entry>().as_ref(),
-            )
-        }) else {
-            return;
-        };
-        let tables = m.tables_of(lib, e);
-        let images = m.images_of(lib, e);
-        // SAFETY: writable per contract.
-        unsafe {
-            if let Some(t) = tables {
-                *records = t.records.as_ptr().cast();
-            }
-            if let Some(p) = images {
-                *entry = std::ptr::from_ref(&p.entry).cast();
-                *records = p.records.as_ptr().cast();
-            }
-        }
-    });
 }
 
 /// The words of a shader's module by `recipe`, in `malloc` memory that is the caller's; null: `out` says why, or there is

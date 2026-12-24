@@ -138,7 +138,7 @@ static void pc_open_once(void) {
         .device = V.dev, .create = (void *)vk.vkCreatePipelineCache, .data = (void *)vk.vkGetPipelineCacheData, .merge = (void *)vk.vkMergePipelineCaches,
         .destroy = (void *)vk.vkDestroyPipelineCache, .vendor = V.props.vendorID, .device_id = V.props.deviceID,
         .file = e, .folder = t && *t ? t : home, .driver = vka_driver_tag(), .generation = VKA_PCACHE_GEN, .off = PSO_CFG_GET(pcache_disabled, false) || (e && !strcmp(e, "0")),
-        .guest_fp = vka_fp_guest() != 0, .keep = PSO_CFG_GET(pcache_keep_pct, 50), .made = pn_vkb_pipelines_made(), .library = vka_shader_lib_id, .shaders = vka_shader_made,
+        .guest_fp = vka_fp_guest() != 0, .keep = PSO_CFG_GET(pcache_keep_pct, 50), .made = pn_vkb_pipelines_made(), .library = vka_shader_lib_id,
         .list_keep = cache_list_keep, .now = cache_now, .thread = cache_thread,
     };
     memcpy(h.uuid, V.props.pipelineCacheUUID, sizeof h.uuid);
@@ -329,7 +329,7 @@ static void parts_open(void) {
         .seed = dm_vk_prewarm_seed, .seed_len = dm_vk_prewarm_seed_len, .depth_mode = DM_GAME_DEPTH_MODE, .total_mb = pn_mem_total_mb_cached(),
         .panvk = vka_hal_backend() == VKA_BACKEND_MALI_PANVK, .all = parts_all(), .keep_set = keep && *keep, .prefetch_set = pn_env_get("DM_VK_PSO_PREFETCH") != NULL,
         .threads_set = pn_env_get("DM_VK_PSO_PREP_THREADS") != NULL, .reclaim = !reclaim || atoi(reclaim), .skip_floor_mb = skip_floor ? skip_floor : 2560,
-        .classic = parts_classic, .depth_zero = parts_depth_zero, .shaders = parts_shaders, .drop_modules = vka_shader_drop_modules, .hot = parts_hot,
+        .classic = parts_classic, .depth_zero = parts_depth_zero, .shaders = parts_shaders, .hot = parts_hot,
     };
     pn_vkb_programs_open(&h);
 }

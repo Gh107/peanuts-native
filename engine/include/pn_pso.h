@@ -531,7 +531,7 @@ typedef struct PnModuleHost {
 } PnModuleHost;
 
 /**
- * A shader as the replay names it: its library, its entry there (or the one [`pn_module_records`] gave), its key, and
+ * A shader as the replay names it: its library, its entry there (or the one [`Maker::records`] gave), its key, and
  * the texel atomics its base module was given as storage buffers.
  */
 typedef struct PnModuleShader {
@@ -877,17 +877,6 @@ bool pn_pso_facts_get(uint64_t key,
 int32_t pn_pso_has_cap(const uint32_t *w, size_t nw, uint32_t cap);
 
 /**
- * Fills `out` with the storage images of descriptor set 0 that declare a format; returns how many (0 for words that are
- * no module).
- *
- * # Safety
- * `w` must point to `nw` readable words (or be null), `out` to an initialized table apart from them.
- */
-int32_t pn_pso_img_decl_scan(const uint32_t *w,
-                             size_t nw,
-                             struct PnPsoImgDecl *out);
-
-/**
  * The VkFormat the shader image at set 0 `binding` declares; 0: none.
  *
  * # Safety
@@ -937,17 +926,6 @@ void pn_module_open(const struct PnModuleHost *host);
  */
 int pn_module_compute_variant(const struct PnModuleShader *shader,
                               bool *one_lane);
-
-/**
- * The entry and binding records a shader of `lib`'s `entry` is drawn with, where they are not the library's: handle
- * tables read through the texture pool, a compute shader's bindless images resolved. They stay for the process.
- *
- * # Safety
- * `lib` is a checked `vka_shlib` that stays mapped, `entry` one of its entries; both pointers to pointers are writable.
- */
-void pn_module_records(const void *lib,
-                       const void **entry,
-                       const void **records);
 
 /**
  * The words of a shader's module by `recipe`, in `malloc` memory that is the caller's; null: `out` says why, or there is
@@ -1023,14 +1001,6 @@ const void *pn_played_find(uint64_t key, const void **lib);
  * Gives the libraries' pages back; they are read again when they are next used.
  */
 void pn_played_advise_drop(void);
-
-/**
- * Whether this device can run the shader of `entry` in `lib`; if not, why in `why` (`cap` bytes).
- *
- * # Safety
- * `lib` is a checked `vka_shlib`, `entry` one of its entries, `why` has `cap` writable bytes.
- */
-bool pn_played_runs(const void *lib, const void *entry, char *why, size_t cap);
 
 /**
  * Shaders with dynamic texture handle arrays: proven to read them from c2's tables, or not (refused).
@@ -1136,18 +1106,6 @@ uint32_t *pn_pso_xfb_alloc(const uint32_t *w,
  * `f` must be valid for reads.
  */
 bool pn_pso_rs_fetches(const struct PnPsoRsFetch *f, uint32_t binding);
-
-/**
- * What a module does with the resolution scale: `PN_PSO_RS_*` bits, 0 for words that are no module, a null `w` or a panic.
- * `support`: the support buffer's binding in set 0 (`UINT32_MAX`: the module has none). `fetch` (may be null): the 2D textures it fetches from or sizes.
- *
- * # Safety
- * `w` must be null or point to `nw` readable words, `fetch` null or valid for reads and writes.
- */
-uint32_t pn_pso_rs_scan(const uint32_t *w,
-                        size_t nw,
-                        uint32_t support,
-                        struct PnPsoRsFetch *fetch);
 
 /**
  * # Safety

@@ -16,6 +16,7 @@ pub mod parts_cache;
 pub mod prepare;
 pub mod prewarm;
 pub mod programs;
+pub mod shaders;
 pub mod startup;
 pub mod table;
 pub mod threads;

@@ -14,7 +14,9 @@ use rt_pso::description::{dynamic_states, is_topology, retyped_outputs, unwritte
 use rt_pso::heavy::pn_heavy_has;
 use rt_pso::module::host::Few;
 use rt_pso::module::kept::Kept;
-use rt_pso::module::library::{BASE, CENTROID_INPUT, Entry, F_SUBGROUP, UINT_MIXED, base_size};
+use rt_pso::module::library::{
+    BASE, CENTROID_INPUT, Entry, F_SUBGROUP, Shader, UINT_MIXED, base_size,
+};
 use rt_pso::module::*;
 use rt_pso::pipeline_queue::{LONG, UNKNOWN};
 use rt_pso::pn_pso_stages_pick;
@@ -128,19 +130,23 @@ impl PnVkbPipelineShader {
         unsafe { &*self.shader.entry.cast() }
     }
 
+    /// It as its words are made from.
+    pub fn words(&self) -> Option<Shader<'_>> {
+        let shader = PnModuleShader {
+            lib: self.shader.lib,
+            entry: self.shader.entry.cast(),
+            key: self.shader.key,
+            atomics: self.atomics.load(Acquire),
+        };
+        // SAFETY: the replay's shader and its library live as long as the process.
+        unsafe { shader.read() }
+    }
+
     fn owner(&self) -> Option<Owner<'_>> {
-        // SAFETY: the replay's shader, its library and its modules live as long as the process.
-        unsafe {
-            let shader = PnModuleShader {
-                lib: self.shader.lib,
-                entry: self.shader.entry.cast(),
-                key: self.shader.key,
-                atomics: self.atomics.load(Acquire),
-            };
-            let kept = self.modules.cast::<Kept>().as_ref()?;
-            let shader = shader.read()?;
-            Some(Owner { shader, kept })
-        }
+        // SAFETY: as above, its modules too.
+        let kept = unsafe { self.modules.cast::<Kept>().as_ref() }?;
+        let shader = self.words()?;
+        Some(Owner { shader, kept })
     }
 
     /// Its module by `r`; 0: none, or it cannot be made (said in the log).

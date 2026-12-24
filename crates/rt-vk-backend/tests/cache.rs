@@ -89,7 +89,6 @@ fn saves_from_many_threads_are_one_at_a_time_and_whole() {
         keep: 50,
         made: MADE.as_ptr(),
         library: Some(library),
-        shaders: None,
         list_keep: Some(list_keep),
         now: Some(clock),
         thread: Some(thread),

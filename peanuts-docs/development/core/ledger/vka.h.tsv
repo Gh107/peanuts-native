@@ -45,43 +45,42 @@ line	ref	note	disposition	proof	phase	function
 513	note	the same through sampler ID sid (0: not known), whose pinned level a view of the pass's own target follows (vka_tex.c fb_view_levels); actual as above	open		intake	
 530	note	direct combined sampler for this view; UNDEFINED = separate sampler; NULL = not registered	open		intake	
 532	note	combined image+sampler descriptor memo for recording thread	open		intake	
-553	#703	the 2D textures it fetches from or sizes by pixel (pn_pso_rs_scan, #703): the ones rs_fetch_fix brings to one scale	open		intake	
+553	#703	the 2D textures it fetches from or sizes by pixel (rt-pso res_scale.rs, #703): the ones rs_fetch_fix brings to one scale	open		intake	
 554	note	its set 0 shader images that declare a format (rt-pso/src/img_decl.rs): viewed in that format (vka_draw.c)	open		intake	
-556	PEANUTS	PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: pn_pso_rs_scan), read only while DM_RES_SCALE is on	open			
+556	PEANUTS	PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: rt-pso res_scale.rs), read only while DM_RES_SCALE is on	open			
 563	PEANUTS	PEANUTS: as vka_prog_shaders for a program resolved before, made nothing; 0 = not resolved yet	open			
 564	PEANUTS	PEANUTS: a program's shader parts made from now (rt-vk-backend pipeline/programs.rs), from nvnProgramSetShaders	open			
 565	PEANUTS	PEANUTS: (vka_shader.c)	open			
 566	PEANUTS	PEANUTS: (rt-vk-backend texture/pool.rs) before a pipeline layout is made	open			
-567	PEANUTS	PEANUTS: (vka_shader.c) the end of the preparing step	open			
-575	note	the library's keys of one stage (count; -1 no library)	open		intake	
-576	note	shaders made so far that declare a shader image's format (vka_shader.c; the ctl stats line)	open		intake	
-578	note	shader image bindings whose declared-format view could not be made and took the texture's own (vka_draw.c; the ctl stats line)	open		intake	
-604	note	the last lookup's pipeline made on the frame path when a background thread was to make it (DM_VK_PSO_ASYNC; vka_psosync.h)	open		intake	
-606	note	the frame path's last lookup returned no pipeline because a background thread is to make it (DM_VK_PSO_ASYNC), not a refusal	open		intake	
-607	note	pipelines the asynchronous threads have queued or are making	open		intake	
-609	note	with that module (rt-vk-backend pipeline/describe.rs); VK_NULL_HANDLE = none (then the base one) // fmask / h4mask / h2mask (vka_spv_img_floatize)	open		intake	
-625	note	nvnCommandBufferSetPatchSize (OP_PATCH_SIZE); NVN's default 3	open		intake	
-626	note	the transform feedback buffers bound (OP_TF_BIND), for vka_tf.c's captures	open		intake	
-651	PEANUTS	PEANUTS begin: DM_VK_RG_SHADOW (vka_rg_facts.c): the render graph plans each submission's passes next to the replay, and the passes the replay ends are compared	open			
-666	PEANUTS	OP_UPDATE_UB while a pass is open (PEANUTS: or outside with DM_VK_UB_DEFER_OUTSIDE): 1 = kept for the pass's UBOs and flushed at vka_rp_end / vka_ub_flush	open			
-668	PEANUTS	PEANUTS: flush deferred inline uniform updates when no pass is open	open			
-673	note	1 = this indirect-count draw can issue all n records as one native multi-draw // bounded draw ranges	open		intake	
-680	note	depth feedback splits (vka_dloop.h vka_dfeed_split), with the replay statistics	open		intake	
-702	note	DM_VK_DESC_LOCK (vka_dev.c desc_lock_install)	open		intake	
-720	note	render conditions the GPU decides (DM_VK_RC_GPU, vka_exec.c): vka_rcg_begin just before a draw's or a dispatch's own vkCmd* (vka_draw.c), vka_rcg_close after it and before a pass ends (the conditional rendering begun inside a pass ends inside it)	open		intake	
-747	note	an opaque write made by stores through a storage texel buffer (rt-texture texel_buffers.rs)	open		intake	
-748	note	how many writes besides inline updates g_gw has taken (uniform buffer shadows are reused only while it holds)	open		intake	
-749	note	lock-free check whether any pending GPU writes are tracked	open		intake	
-751	note	the newest GPU write's sequence number	open		intake	
-752	note	a GPU write recorded after seq overlaps the range	open		intake	
-753	note	1 = such a write over [addr, addr + n) is not done yet: the CPU does not have its bytes	open		intake	
-754	note	apply pending gw_t writes over guest bytes already read into out (vka_tex_gw.c)	open		intake	
-758	note	a part of the submission goes to the queue: the GPU writes recorded so far are on it (vka_tex_gw.c gw_src_overwritten)	open		intake	
-768	note	compute storage image alias copy	obsolete	Include label; held by crates/rt-texture/src/storage_alias.rs	intake	
-769	note	compute storage image alias copy	open		intake	
-775	note	the presented window's origin (vka_exec.c)	open		intake	
-782	note	Frame generation (vka_framegen.c; LSFG in lsfg/, GPL-3.0-or-later): for the game frame about to be presented (its window texture, crop, period, timeline value, NVN format, and the previous game frame's display-acquire and game-wait durations in seconds), the images to present before it (gen, at most VKA_FG_MAX, the present takes its own references), how long each image of this frame should stay (hold, seconds; 0 = the game's period) and the output period for the window's frame rate (0 = frame generation off). Present thread only	open		intake	
-810	PEANUTS	PEANUTS: NVN transform feedback (vka_tf.c)	open			
+573	note	the library's keys of one stage (count; -1 no library)	open		intake	
+574	note	shaders made so far that declare a shader image's format (vka_shader.c; the ctl stats line)	open		intake	
+576	note	shader image bindings whose declared-format view could not be made and took the texture's own (vka_draw.c; the ctl stats line)	open		intake	
+602	note	the last lookup's pipeline made on the frame path when a background thread was to make it (DM_VK_PSO_ASYNC; vka_psosync.h)	open		intake	
+604	note	the frame path's last lookup returned no pipeline because a background thread is to make it (DM_VK_PSO_ASYNC), not a refusal	open		intake	
+605	note	pipelines the asynchronous threads have queued or are making	open		intake	
+607	note	with that module (rt-vk-backend pipeline/describe.rs); VK_NULL_HANDLE = none (then the base one) // fmask / h4mask / h2mask (vka_spv_img_floatize)	open		intake	
+623	note	nvnCommandBufferSetPatchSize (OP_PATCH_SIZE); NVN's default 3	open		intake	
+624	note	the transform feedback buffers bound (OP_TF_BIND), for vka_tf.c's captures	open		intake	
+649	PEANUTS	PEANUTS begin: DM_VK_RG_SHADOW (vka_rg_facts.c): the render graph plans each submission's passes next to the replay, and the passes the replay ends are compared	open			
+664	PEANUTS	OP_UPDATE_UB while a pass is open (PEANUTS: or outside with DM_VK_UB_DEFER_OUTSIDE): 1 = kept for the pass's UBOs and flushed at vka_rp_end / vka_ub_flush	open			
+666	PEANUTS	PEANUTS: flush deferred inline uniform updates when no pass is open	open			
+671	note	1 = this indirect-count draw can issue all n records as one native multi-draw // bounded draw ranges	open		intake	
+678	note	depth feedback splits (vka_dloop.h vka_dfeed_split), with the replay statistics	open		intake	
+700	note	DM_VK_DESC_LOCK (vka_dev.c desc_lock_install)	open		intake	
+718	note	render conditions the GPU decides (DM_VK_RC_GPU, vka_exec.c): vka_rcg_begin just before a draw's or a dispatch's own vkCmd* (vka_draw.c), vka_rcg_close after it and before a pass ends (the conditional rendering begun inside a pass ends inside it)	open		intake	
+745	note	an opaque write made by stores through a storage texel buffer (rt-texture texel_buffers.rs)	open		intake	
+746	note	how many writes besides inline updates g_gw has taken (uniform buffer shadows are reused only while it holds)	open		intake	
+747	note	lock-free check whether any pending GPU writes are tracked	open		intake	
+749	note	the newest GPU write's sequence number	open		intake	
+750	note	a GPU write recorded after seq overlaps the range	open		intake	
+751	note	1 = such a write over [addr, addr + n) is not done yet: the CPU does not have its bytes	open		intake	
+752	note	apply pending gw_t writes over guest bytes already read into out (vka_tex_gw.c)	open		intake	
+756	note	a part of the submission goes to the queue: the GPU writes recorded so far are on it (vka_tex_gw.c gw_src_overwritten)	open		intake	
+766	note	compute storage image alias copy	obsolete	Include label; held by crates/rt-texture/src/storage_alias.rs	intake	
+767	note	compute storage image alias copy	open		intake	
+773	note	the presented window's origin (vka_exec.c)	open		intake	
+780	note	Frame generation (vka_framegen.c; LSFG in lsfg/, GPL-3.0-or-later): for the game frame about to be presented (its window texture, crop, period, timeline value, NVN format, and the previous game frame's display-acquire and game-wait durations in seconds), the images to present before it (gen, at most VKA_FG_MAX, the present takes its own references), how long each image of this frame should stay (hold, seconds; 0 = the game's period) and the output period for the window's frame rate (0 = frame generation off). Present thread only	open		intake	
+808	PEANUTS	PEANUTS: NVN transform feedback (vka_tf.c)	open			
 -	PEANUTS	PEANUTS	obsolete	upstream #3464 removed bare marker comment		
 -	note	the next vka_oq_draw begins a query (DM_VK_OQ_SYSMEM, vka_oqsys.h)	test	crates/rt-vk-backend/src/exec/reference.rs::submissions_are_counted_timed_and_completed_as_in_the_c: whether the next draw begins a query is asked and compared.	intake	
 -	note	a pass was announced as a feedback loop for its query (counted with the occlusion query statistics)	test	crates/rt-vk-backend/src/exec/reference.rs::submissions_are_counted_timed_and_completed_as_in_the_c: counted in the statistics, whose counts are compared.	intake	
@@ -207,4 +206,7 @@ line	ref	note	disposition	proof	phase	function
 -	PEANUTS	PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: vka_resscale.h vkrs_spv_scan), read only while DM_RES_SCALE is on	obsolete	comment reworded; tracked open by the current row		
 -	note	the in-game parts cache (vka_pso.c pcl_open)	obsolete	comment reworded; tracked open by the current row	intake	
 -	PEANUTS	PEANUTS: a program's shader parts made from now (vka_pso.c pf_main), from nvnProgramSetShaders	obsolete	comment reworded; tracked open by the current row		
+-	PEANUTS	PEANUTS: (vka_shader.c) the end of the preparing step	obsolete	a label of a declaration that is gone: crates/rt-vk-backend/src/pipeline/shaders.rs has the function		
 -	note	compute storage image alias copy	obsolete	reworded; tracked open in this ledger		
+-	#703	the 2D textures it fetches from or sizes by pixel (pn_pso_rs_scan, #703): the ones rs_fetch_fix brings to one scale	obsolete	comment reworded; tracked open by the current row	intake	
+-	PEANUTS	PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: pn_pso_rs_scan), read only while DM_RES_SCALE is on	obsolete	comment reworded; tracked open by the current row		

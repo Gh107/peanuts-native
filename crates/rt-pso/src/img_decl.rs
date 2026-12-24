@@ -54,7 +54,7 @@ struct Id {
 impl PnPsoImgDecl {
     /// Collects the storage images of descriptor set 0 that declare a format. Empty for words that are no module. Images
     /// past [`PN_PSO_IMG_DECL_MAX`] are left out (viewed as if they declared none).
-    fn scan(&mut self, w: &[u32]) {
+    pub fn scan(&mut self, w: &[u32]) {
         self.n = 0;
         if w.len() < 5 || w[0] != SPIRV_MAGIC || w[3] == 0 || w[3] > MAX_BOUND {
             return;
@@ -100,29 +100,6 @@ impl PnPsoImgDecl {
             .find(|&(&b, _)| u32::from(b) == binding)
             .map_or(0, |(_, &f)| f)
     }
-}
-
-/// Fills `out` with the storage images of descriptor set 0 that declare a format; returns how many (0 for words that are
-/// no module).
-///
-/// # Safety
-/// `w` must point to `nw` readable words (or be null), `out` to an initialized table apart from them.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_img_decl_scan(
-    w: *const u32,
-    nw: usize,
-    out: *mut PnPsoImgDecl,
-) -> i32 {
-    let words = if w.is_null() {
-        &[]
-    } else {
-        // SAFETY: non-null, and `nw` readable words per contract.
-        unsafe { std::slice::from_raw_parts(w, nw) }
-    };
-    // SAFETY: an initialized table of the caller's per contract.
-    let out = unsafe { &mut *out };
-    out.scan(words);
-    i32::from(out.n)
 }
 
 /// The VkFormat the shader image at set 0 `binding` declares; 0: none.
@@ -244,9 +221,7 @@ mod tests {
             n: 7,
             ..Default::default()
         };
-        // SAFETY: a live slice and a live table.
-        let n = unsafe { pn_pso_img_decl_scan(w.as_ptr(), w.len(), &mut t) };
-        assert_eq!(n, i32::from(t.n));
+        t.scan(w);
         t
     }
 
@@ -308,12 +283,7 @@ mod tests {
         let mut w = good.clone();
         w[3] = 9;
         assert_eq!(scan(&w).n, 1, "IDs past the bound are skipped");
-        let mut t = PnPsoImgDecl::default();
-        // SAFETY: null words are allowed.
-        assert_eq!(
-            unsafe { pn_pso_img_decl_scan(std::ptr::null(), 0, &mut t) },
-            0
-        );
+        assert_eq!(scan(&[]).n, 0);
     }
 
     #[test]
