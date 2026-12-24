@@ -70,8 +70,8 @@ To avoid blue contraction surprises on hardware decoders, quantized endpoints en
 ### Host Verification
 
 - Both SPIR-V variants compile cleanly with NDK 28.2 `glslc.exe --target-env=vulkan1.1 -O` and pass `spirv-val.exe --target-env vulkan1.1` (exit code 0).
-  - Path A (`ASTC_PATH_A_SPV`): 35,669 words, magic `0x07230203`.
-  - Path B (`ASTC_PATH_B_SPV`): 35,655 words, magic `0x07230203`.
+  - Path A (`ASTC_PATH_A_SPV`): 35,730 words, magic `0x07230203`.
+  - Path B (`ASTC_PATH_B_SPV`): 35,716 words, magic `0x07230203`.
 - Unit and integration tests in `crates/rt-texture/tests/astc_encoder_tests.rs` implement an independent Khronos DFS ASTC 4x4 LDR decoder and verify:
   - Exact 5-trit BISE round-trip across all 243 trit tuples.
   - Strict monotonicity and mirror symmetry across `QUANT_192` (96 half-levels) and `QUANT_48` (24 half-levels).

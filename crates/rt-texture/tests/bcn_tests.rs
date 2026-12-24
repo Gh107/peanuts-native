@@ -228,3 +228,18 @@ fn bcn_decodes_partial_blocks_with_tight_and_padded_rows() {
         }
     }
 }
+
+#[test]
+fn bc1_without_alpha_has_three_colours_and_black_too() {
+    // ends 0 (black) and white, the first the smaller one; indices 0, 1, 2 and 3 in each row
+    let block = [0, 0, 0xFF, 0xFF, 0xE4, 0xE4, 0xE4, 0xE4];
+    let row = |format| {
+        let mut rgba = [0u8; 64];
+        assert!(decode_surface(format, 4, 4, 1, &block, 8, &mut rgba, 16));
+        [0, 4, 8, 12].map(|i| [rgba[i], rgba[i + 3]])
+    };
+    let same = [[0, 255], [255, 255], [127, 255]];
+    for (format, black) in [(0x41, 255), (0x45, 255), (0x42, 0), (0x46, 0)] {
+        assert_eq!(row(format), [same[0], same[1], same[2], [0, black]]);
+    }
+}

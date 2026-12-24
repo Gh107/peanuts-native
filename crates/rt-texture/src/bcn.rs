@@ -141,14 +141,16 @@ fn rgb565_to_rgba8(c: u16) -> [u8; 4] {
     ]
 }
 
-pub fn decode_bc1_block(src: &[u8; 8], opaque_alpha: bool) -> [u8; 64] {
+/// `four`: always four colours (the colours of BC2 and BC3). Else a block whose first end is not the larger one has three,
+/// and transparent black.
+pub fn decode_bc1_block(src: &[u8; 8], four: bool) -> [u8; 64] {
     let c0 = rd16(&src[0..2]);
     let c1 = rd16(&src[2..4]);
     let idx = rd32(&src[4..8]);
     let mut p = [[0u8; 4]; 4];
     p[0] = rgb565_to_rgba8(c0);
     p[1] = rgb565_to_rgba8(c1);
-    if c0 > c1 || opaque_alpha {
+    if c0 > c1 || four {
         let [c0_px, c1_px, c2_px, c3_px] = &mut p;
         for ((c2, c3), (&a, &b)) in c2_px[..3]
             .iter_mut()
@@ -1128,7 +1130,12 @@ pub fn decode_surface(
                     }
                     _ => {
                         let blk = match nvn_format {
-                            0x41 | 0x45 => decode_bc1_block(b.try_into().unwrap(), true),
+                            0x41 | 0x45 => {
+                                // without an alpha its black is not transparent
+                                let mut blk = decode_bc1_block(b.try_into().unwrap(), false);
+                                blk.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
+                                blk
+                            }
                             0x42 | 0x46 => decode_bc1_block(b.try_into().unwrap(), false),
                             0x43 | 0x47 => decode_bc2_block(b.try_into().unwrap()),
                             0x44 | 0x48 => decode_bc3_block(b.try_into().unwrap()),

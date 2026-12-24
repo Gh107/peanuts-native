@@ -76,18 +76,20 @@ uvec4 unpack_rgb565(uint c) {
 
 // ---------- BC1 / BC2 / BC3 decoding ----------
 
-void decode_bc1(uint w0, uint w1, bool allow_punchthrough, out uvec4 px[16]) {
+// four: always four colours (BC2, BC3). Else a block whose first end is not the larger one has three, and black of the alpha
+// `black_a`.
+void decode_bc1(uint w0, uint w1, bool four, uint black_a, out uvec4 px[16]) {
     uint c0 = w0 & 0xFFFFu;
     uint c1 = w0 >> 16u;
     uvec4 pal[4];
     pal[0] = unpack_rgb565(c0);
     pal[1] = unpack_rgb565(c1);
-    if (!allow_punchthrough || c0 > c1) {
+    if (four || c0 > c1) {
         pal[2] = uvec4((2u * pal[0].rgb + pal[1].rgb + 1u) / 3u, 255u);
         pal[3] = uvec4((pal[0].rgb + 2u * pal[1].rgb + 1u) / 3u, 255u);
     } else {
         pal[2] = uvec4((pal[0].rgb + pal[1].rgb) >> 1u, 255u);
-        pal[3] = uvec4(0u, 0u, 0u, 0u);
+        pal[3] = uvec4(0u, 0u, 0u, black_a);
     }
     for (uint i = 0u; i < 16u; i++) {
         uint idx = (w1 >> (i * 2u)) & 3u;
@@ -96,7 +98,7 @@ void decode_bc1(uint w0, uint w1, bool allow_punchthrough, out uvec4 px[16]) {
 }
 
 void decode_bc2(uvec4 blk, out uvec4 px[16]) {
-    decode_bc1(blk.z, blk.w, false, px);
+    decode_bc1(blk.z, blk.w, true, 0u, px);
     for (uint row = 0u; row < 4u; row++) {
         uint word = blk[row >> 1u];
         uint shift = (row & 1u) * 16u;
@@ -143,7 +145,7 @@ void decode_rgtc_unorm(uint w0, uint w1, out uint val[16]) {
 }
 
 void decode_bc3(uvec4 blk, out uvec4 px[16]) {
-    decode_bc1(blk.z, blk.w, false, px);
+    decode_bc1(blk.z, blk.w, true, 0u, px);
     uint alpha[16];
     decode_rgtc_unorm(blk.x, blk.y, alpha);
     for (uint i = 0u; i < 16u; i++) {
@@ -1337,8 +1339,8 @@ bool direct(uint fmt, uint bidx, out uvec4 to) {
         uint si = pc.src_word_off + bidx * 2u;
         uint w0 = src_words[si];
         uint w1 = src_words[si + 1u];
-        if ((fmt == 0x42u || fmt == 0x46u) && (w0 & 0xFFFFu) <= (w0 >> 16u)) {
-            // Three colours and transparent black (index 3), or one colour
+        if ((w0 & 0xFFFFu) <= (w0 >> 16u)) {
+            // Three colours and black (index 3), or one colour
             if ((w0 & 0xFFFFu) != (w0 >> 16u) || (w1 & (w1 >> 1u) & 0x55555555u) != 0u) {
                 return false;
             }
@@ -1392,10 +1394,10 @@ void main() {
     }
     if (fmt == 0x41u || fmt == 0x45u) {
         uint si = pc.src_word_off + bidx * 2u;
-        decode_bc1(src_words[si], src_words[si + 1u], false, px);
+        decode_bc1(src_words[si], src_words[si + 1u], false, 255u, px);
     } else if (fmt == 0x42u || fmt == 0x46u) {
         uint si = pc.src_word_off + bidx * 2u;
-        decode_bc1(src_words[si], src_words[si + 1u], true, px);
+        decode_bc1(src_words[si], src_words[si + 1u], false, 0u, px);
     } else if (fmt == 0x43u || fmt == 0x47u) {
         uint si = pc.src_word_off + bidx * 4u;
         decode_bc2(uvec4(src_words[si], src_words[si + 1u], src_words[si + 2u], src_words[si + 3u]), px);

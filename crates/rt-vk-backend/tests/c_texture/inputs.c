@@ -557,6 +557,7 @@ static void upload(void) {
     if (in_pages && below(4) == 0) t.d.width = 1024 << below(2), t.d.height = 1024, t.d.levels = 1 + below(11);
     vka_fmt f;
     if (!vka_fmt_of(t.d.format, &f)) return;
+    if (f.bw == 1 && (t.d.format == 0x41 || t.d.format == 0x45)) t.d.format++;   // (BC1 without an alpha was decoded with four colours always: bcn_tests.rs)
     int bw = 1, bh = 1, bpb = nvn_fmt_bpb(t.d.format, &bw, &bh);
     if (kind == 0 && below(4)) t.d.stride = (t.d.width + bw - 1) / bw * bpb + below(3) * 64 - (below(20) == 0 ? 4 : 0);
     if (kind == 0 && !t.d.stride && bw > 1 && f.bw == 1) {   // (the C took blocks to be decoded by the length of their rows, whatever the layout's stride: padded_blocks)
