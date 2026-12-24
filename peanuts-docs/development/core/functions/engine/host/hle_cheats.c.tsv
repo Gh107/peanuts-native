@@ -3,8 +3,16 @@ function	cond_met			moved	crates/rt-horizon/src/cheat_vm.rs::met	crates/rt-horiz
 function	float_math			moved	crates/rt-horizon/src/cheat_vm.rs::float_math	crates/rt-horizon/src/cheat_vm.rs::float_math_by_width	
 function	ins_dec			moved	crates/rt-horizon/src/cheat_vm.rs::decode	crates/rt-horizon/src/cheat_vm.rs::verdicts_name_the_first_word_that_cannot_run	
 function	ins_unsupported			moved	crates/rt-horizon/src/cheat_vm.rs::set	crates/rt-horizon/src/cheat_vm.rs::verdicts_name_the_first_word_that_cannot_run	
+function	meta_load			moved	crates/rt-horizon/src/cheat_file.rs::describe	crates/rt-horizon/src/cheat_file.rs::a_meta_row_describes_its_entry	
+function	meta_source			moved	crates/rt-horizon/src/cheat_file.rs::meta_head	crates/rt-horizon/src/cheat_file.rs::the_head_of_a_meta_file	
+function	meta_version			moved	crates/rt-horizon/src/cheat_file.rs::version	crates/rt-horizon/src/cheat_file.rs::the_head_of_a_meta_file	
+function	onoff_split			moved	crates/rt-horizon/src/cheat_file.rs::half	crates/rt-horizon/src/cheat_file.rs::halves_of_a_switch_are_paired	
 function	op_cond_begin			moved	crates/rt-horizon/src/cheat_vm.rs::opens_block	crates/rt-horizon/src/cheat_vm.rs::skipped_blocks_step_over_nested_ones	
 function	op_kind			moved	crates/rt-horizon/src/cheat_vm.rs::opcode	crates/rt-horizon/src/cheat_vm.rs::verdicts_name_the_first_word_that_cannot_run	
+function	pairs_link			moved	crates/rt-horizon/src/cheat_file.rs::link_pairs	crates/rt-horizon/src/cheat_file.rs::halves_of_a_switch_are_paired	
+function	read_text			moved	crates/rt-horizon/src/cheat_file.rs::pieces	crates/rt-horizon/src/cheat_file.rs::a_header_after_a_whole_word_is_split_off	
+function	section_marker			moved	crates/rt-horizon/src/cheat_file.rs::section_mark	crates/rt-horizon/src/cheat_file.rs::labels_and_sections	
+function	tsv_split			moved	crates/rt-horizon/src/cheat_file.rs::read_meta	crates/rt-horizon/src/cheat_file.rs::a_meta_row_describes_its_entry	
 function	value_word			moved	crates/rt-horizon/src/cheat_vm.rs::pn_hz_cheat_value_word	crates/rt-horizon/src/cheat_vm.rs::value_words_and_buttons	
 function	vm_skip			moved	crates/rt-horizon/src/cheat_vm.rs::skip	crates/rt-horizon/src/cheat_vm.rs::skipped_blocks_step_over_nested_ones	
 function	width_ok			moved	crates/rt-horizon/src/cheat_vm.rs::decode	crates/rt-horizon/src/cheat_vm.rs::verdicts_name_the_first_word_that_cannot_run	

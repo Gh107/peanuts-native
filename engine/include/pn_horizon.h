@@ -81,6 +81,31 @@
 #define PN_AUDREN_SVC_FRAME 1024
 
 /**
+ * The most cheats of a file, as Atmosphère's own order of size.
+ */
+#define PN_CHEAT_MAX 256
+
+/**
+ * The most words of one cheat.
+ */
+#define PN_CHEAT_WORDS 8192
+
+/**
+ * The bytes of a name, its 0 included.
+ */
+#define PN_CHEAT_NAME 128
+
+/**
+ * The most words that hold one settable value (a min / max has it twice, an 8-byte value is two words).
+ */
+#define PN_CHEAT_VALUE_WORDS 8
+
+/**
+ * The most cheats listed that the compiler left out.
+ */
+#define PN_CHEAT_LEFT_OUT 64
+
+/**
  * The instructions one cheat may run in a pass (the reference has no limit; a runaway loop must not stall a frame).
  */
 #define PN_CHEAT_STEP_CAP 4000000
@@ -208,6 +233,26 @@ enum PnAudrenHeader
 typedef enum PnAudrenHeader PnAudrenHeader;
 #else
 typedef uint8_t PnAudrenHeader;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
+ * What a label marks.
+ */
+enum PnCheatMark
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    PnCheatMark_None,
+    PnCheatMark_SectionStart,
+    PnCheatMark_SectionEnd,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnCheatMark PnCheatMark;
+#else
+typedef uint8_t PnCheatMark;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
@@ -363,6 +408,11 @@ typedef enum PnFpsKind PnFpsKind;
 typedef uint8_t PnFpsKind;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
+
+/**
+ * A cheat file and its meta file, read.
+ */
+typedef struct PnCheatFile PnCheatFile;
 
 /**
  * What is known of the SDK's command lists, one for all renderers, and what the last list showed for the log. Zeroed at the
@@ -551,6 +601,129 @@ typedef struct PnAudrenSvc {
     float channel[6][PN_AUDREN_SVC_FRAME];
     struct PnAudrenSvcVoice voice[PN_AUDREN_SVC_VOICES];
 } PnAudrenSvc;
+
+/**
+ * What a file holds beside its entries.
+ */
+typedef struct PnCheatFileInfo {
+    uint32_t entries;
+    /**
+     * The lines of prose, and the first of them.
+     */
+    uint32_t prose;
+    uint32_t prose_line;
+    /**
+     * The headers split off a line of words.
+     */
+    uint32_t glued;
+    /**
+     * The cheats the compiler left out.
+     */
+    uint32_t left_out;
+    /**
+     * The display version the meta file has for the build, "" for none.
+     */
+    char version[24];
+} PnCheatFileInfo;
+
+/**
+ * One entry of a file. Every text ends in a 0.
+ */
+typedef struct PnCheatEntry {
+    char name[PN_CHEAT_NAME];
+    /**
+     * The section it lies in, "" outside any.
+     */
+    char section[PN_CHEAT_NAME];
+    /**
+     * Why it is broken, as the menu shows it after the name.
+     */
+    char why[80];
+    /**
+     * How the meta file's anchors were resolved, and its note.
+     */
+    char note[200];
+    /**
+     * `u8` ... `u64`, `s8` ... `s64`, `f32`, `f64`, "" unknown.
+     */
+    char value_type[8];
+    /**
+     * `nwords` words, until the file is closed.
+     */
+    const uint32_t *words;
+    uint32_t nwords;
+    /**
+     * `{Name}`: always on, if it has words.
+     */
+    bool master;
+    /**
+     * It never runs.
+     */
+    bool broken;
+    /**
+     * No words, and nothing the host does for it.
+     */
+    bool label;
+    PnCheatMark mark;
+    /**
+     * One pass, then it turns itself off.
+     */
+    bool once;
+    /**
+     * An anchor of it was resolved weakly.
+     */
+    bool weak;
+    /**
+     * The off half of a pair.
+     */
+    bool pair_off;
+    /**
+     * The other half, -1 for none.
+     */
+    int32_t pair;
+    /**
+     * How many entries before it have its name.
+     */
+    uint32_t dup;
+    /**
+     * The player may set the value in `value_words`.
+     */
+    bool ask;
+    bool has_min;
+    bool has_max;
+    double min;
+    double max;
+    uint32_t value_words[PN_CHEAT_VALUE_WORDS];
+    uint32_t nvalue_words;
+    /**
+     * The host keeps the highest value of region `never_region` (0 main, 1 heap) + `never_off`.
+     */
+    bool never_decrease;
+    uint8_t never_region;
+    uint64_t never_off;
+} PnCheatEntry;
+
+/**
+ * A cheat the compiler left out.
+ */
+typedef struct PnCheatLeftOut {
+    char name[PN_CHEAT_NAME];
+    char why[160];
+} PnCheatLeftOut;
+
+/**
+ * The comment lines a meta file starts with.
+ */
+typedef struct PnCheatMetaHead {
+    /**
+     * The source it was compiled from, "" for none.
+     */
+    char source[256];
+    /**
+     * The display version of the build asked for, "" for none.
+     */
+    char version[24];
+} PnCheatMetaHead;
 
 /**
  * The state the cheats of a game share. Zeroes are a new one.
@@ -958,6 +1131,54 @@ struct PnAudrenSvcUpdate pn_hz_audren_svc_update(struct PnAudrenSvc *mixer,
  */
 int32_t pn_hz_audren_svc_render(struct PnAudrenSvc *mixer,
                                 int16_t *out);
+
+/**
+ * Reads a cheat file of `n` bytes, called `path` in the log, and its meta file of `meta_n` bytes (NULL: it has none) for `build`,
+ * main's first 16 hex digits. The result goes back to [`pn_hz_cheat_file_close`].
+ *
+ * # Safety
+ * `s` and `meta` are NULL or have their bytes, `path` and `build` are C strings.
+ */
+struct PnCheatFile *pn_hz_cheat_file_open(const char *s,
+                                          size_t n,
+                                          const char *path,
+                                          const char *meta,
+                                          size_t meta_n,
+                                          const char *build,
+                                          struct PnCheatFileInfo *info);
+
+/**
+ * Entry `i`, below the file's `entries`. Its words live until the file is closed.
+ */
+void pn_hz_cheat_file_entry(const struct PnCheatFile *f, uint32_t i, struct PnCheatEntry *out);
+
+/**
+ * Cheat `i` of those the compiler left out, below the file's `left_out`.
+ */
+void pn_hz_cheat_file_left_out(const struct PnCheatFile *f, uint32_t i, struct PnCheatLeftOut *out);
+
+/**
+ * Line `i` for the log about what was wrong with the file, NULL after the last. It lives until the file is closed.
+ */
+const char *pn_hz_cheat_file_log(const struct PnCheatFile *f,
+                                 uint32_t i);
+
+/**
+ * # Safety
+ * `f` comes from [`pn_hz_cheat_file_open`] and is not used again.
+ */
+void pn_hz_cheat_file_close(struct PnCheatFile *f);
+
+/**
+ * What the meta file of `n` bytes (NULL: there is none) says it was compiled from, and the version of `build`.
+ *
+ * # Safety
+ * `s` is NULL or has its bytes, `build` is a C string.
+ */
+void pn_hz_cheat_meta_head(const char *s,
+                           size_t n,
+                           const char *build,
+                           struct PnCheatMetaHead *out);
 
 /**
  * A pass starts with `keys` held: every key conditional of the pass sees the same ones.
