@@ -214,10 +214,34 @@ int nx_move_tree(const char *src, const char *dst, int how) {
         rc = nx_move_tree(a, b, how);
     }
     closedir(d);
-    if (!rc) rmdir(src);
-    return rc;
+    // Not empty: the listing broke off or left an entry out, and the caller deletes the source next
+    if (rc)
+        return rc;
+    if (!rmdir(src))
+        return 0;
+    if (errno != ENOTEMPTY && errno != EEXIST) return 0;
+    nx_err("cannot move all of %s", src);
+    return -1;
 }
 
+// The earlier version's folders wait in the staging folder until the new version is in place; back: they return, beside what never left
+static int set_aside(const char *out_dir, const char *stage, int back) {
+    static const char *const names[] = { "base", "updates" };
+    int rc = 0;
+    for (int i = 0; i < 2; i++) {
+        char in[1400], aside[1400];
+        struct stat st;
+        if (snprintf(in, sizeof in, "%s/%s", out_dir, names[i]) >= (int)sizeof in ||
+            snprintf(aside, sizeof aside, "%s/old-%s", stage, names[i]) >= (int)sizeof aside) { nx_err("output path too long"); return -1; }
+        const char *from = back ? aside : in;
+        if (stat(from, &st)) {
+            if (errno == ENOENT) continue;
+            nx_err("cannot look at %s: %s", from, strerror(errno));
+            rc = -1;
+        } else if (back ? nx_move_tree(aside, in, NX_MOVE_FILES) : nx_move_tree(in, aside, NX_MOVE_ANY)) rc = -1;
+    }
+    return rc;
+}
 
 static int write_node_file(const NxNode *f, const char *dst, long long *done, long long total,
                            void (*progress)(void *, const char *, long long, long long), void *user) {
@@ -462,8 +486,10 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
     }
     if (!exe_nca || exe_sec < 0) NX_FAIL("the game %s has no ExeFS section", base_title_id);
 
-    // Verify ExeFS hashes as we read it (small: tens of MB)
-    (void)nx_sec_verify(exe_nca, exe_sec, leaf_of(upd ? upd_path : base_path));
+    // Verify ExeFS hashes as we read it (small: tens of MB); damaged hash layers are refused, as the .nup writer refuses them
+    const char *exe_path = exe_nca == &upd_prog ? upd_path : base_path;
+    int unsound = nx_sec_verify(exe_nca, exe_sec, leaf_of(exe_path));
+    if (unsound) goto fail;
 
     // Measure total ExeFS bytes for progress
     long long total = 0, done = 0;
@@ -517,16 +543,23 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
         if (fsync(fileno(mf))) ferr = 1;
         if (fclose(mf)) ferr = 1;
         if (ferr) { unlink(mtmp); NX_FAIL("failed writing %s", mtmp); }
-        // Only now the earlier version's base/ and updates/ go, so DumpLayout sees only this version, and the staged one takes their place
-        char old[1400];
-        if (snprintf(old, sizeof old, "%s/base", out_dir) < (int)sizeof old) rm_tree_best_effort(old);
-        if (snprintf(old, sizeof old, "%s/updates", out_dir) < (int)sizeof old) rm_tree_best_effort(old);
-        if (ver > 0) {
-            if (snprintf(old, sizeof old, "%s/updates", out_dir) >= (int)sizeof old || mkdirs_p(old)) { unlink(mtmp); NX_FAIL("cannot create %s/updates", out_dir); }
+        // Only now the earlier version's base/ and updates/ go, so DumpLayout sees only this version, and the staged one takes their place. The new manifest is
+        // the last step: whatever fails before it brings the earlier version back
+        char updates[1400];
+        if (snprintf(updates, sizeof updates, "%s/updates", out_dir) >= (int)sizeof updates) { unlink(mtmp); NX_FAIL("output path too long"); }
+        int aside = !set_aside(out_dir, stage, 0);
+        int placed = aside && !(ver > 0 && mkdirs_p(updates));
+        if (placed) placed = !nx_move_tree(ver_dir, final_dir, NX_MOVE_ANY);   // file by file where the folder will not move (#2524)
+#ifdef _WIN32
+        if (placed) unlink(mdst);   // Windows does not rename over a file
+#endif
+        if (placed && rename(mtmp, mdst)) { nx_err("rename %s -> %s failed: %s", mtmp, mdst, strerror(errno)); placed = 0; }
+        if (!placed) {
+            unlink(mtmp);
+            if (aside) { rm_tree_best_effort(final_dir); rmdir(updates); }
+            set_aside(out_dir, stage, 1);
+            goto fail;
         }
-        if (nx_move_tree(ver_dir, final_dir, NX_MOVE_ANY)) { unlink(mtmp); goto fail; }   // file by file where the folder will not move (#2524)
-        unlink(mdst);
-        if (rename(mtmp, mdst)) { unlink(mtmp); NX_FAIL("rename %s -> %s failed: %s", mtmp, mdst, strerror(errno)); }
     }
 
     rc = 0;
