@@ -2407,10 +2407,6 @@ typedef struct PnVkbWriteHost {
      * How many pages of these bytes the game has not mapped.
      */
     uint64_t (*unmapped)(size_t addr, size_t len);
-    /**
-     * The pages of `len` bytes at `addr` are about to be written.
-     */
-    void (*prepare)(void *addr, size_t len);
 } PnVkbWriteHost;
 
 /**

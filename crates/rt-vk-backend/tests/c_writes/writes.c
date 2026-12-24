@@ -197,7 +197,7 @@ static void setup(void) {
     dev.fns.destroy_image_view = (PnVkbFn)destroy_view, dev.fns.destroy_image = (PnVkbFn)destroy_image;
 #ifdef NEW
     host.barrier = said_barrier, host.upload.scratch = scratch;
-    host.writes = (PnVkbWriteHost){tex_registered, tex_uncompress, dm_guest_unmapped, dm_guest_write_prepare};
+    host.writes = (PnVkbWriteHost){tex_registered, tex_uncompress, dm_guest_unmapped}, host.before_store = dm_guest_write_prepare;
     dev.fns.cmd_copy_buffer_to_image = (PnVkbFn)copy_buffer, dev.fns.cmd_copy_image = (PnVkbFn)copy_image;
 #endif
     if (!pn_vkb_tex_init(&host, &dev)) abort();

@@ -42,8 +42,6 @@ pub struct PnVkbWriteHost {
     pub uncompress: unsafe extern "C" fn(im: *mut PnTexImg, cmd: *mut c_void) -> c_int,
     /// How many pages of these bytes the game has not mapped.
     pub unmapped: unsafe extern "C" fn(addr: usize, len: usize) -> u64,
-    /// The pages of `len` bytes at `addr` are about to be written.
-    pub prepare: unsafe extern "C" fn(addr: *mut c_void, len: usize),
 }
 
 /// `WriteTexels` wrote a region of a texture, and no other bytes of its storage.
@@ -465,7 +463,7 @@ impl Tex {
                 || !(m.to_registered || sparse || follows(to))
                 || !self.mirrors(c, m, &*from, false, encoded)
                 || !self.mirrors(c, m, &*to, true, encoded)
-                || !pn_tex_mirror_copy(&m.from, &m.to, self.host.writes.prepare)
+                || !pn_tex_mirror_copy(&m.from, &m.to, self.host.before_store)
             {
                 return false;
             }

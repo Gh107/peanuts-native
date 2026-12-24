@@ -97,7 +97,6 @@ static uint64_t g_rows_up;
 static _Atomic uint64_t g_up_bytes;
 static int demoted;   // what the C does when nothing could be encoded is not part of this
 #ifdef NEW
-static void dm_guest_write_prepare(void *at, size_t n) {}
 static void astc_demote_fill_locked(vka_img *im, VkCommandBuffer cb, const char *why, VkImage oi, VkFormat ovk, VkImageUsageFlags ou, int oin);
 #endif
 static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, int will_reupload, uint32_t extra_flags, int bl_pool, VkImage *old_img_out, VkFormat *old_vk_out,

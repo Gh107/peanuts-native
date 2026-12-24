@@ -2004,7 +2004,7 @@ void vka_tex_init(void) {   // vka_dev.c, once every wrapper of a Vulkan functio
             .decoded = testlab_inject_bcn_corrupt,
 #endif
         },
-        .writes = {.registered = tex_registered, .uncompress = tex_uncompress, .unmapped = dm_guest_unmapped, .prepare = dm_guest_write_prepare},
+        .writes = {.registered = tex_registered, .uncompress = tex_uncompress, .unmapped = dm_guest_unmapped},
         .lifetime = {.done = vka_done, .free_memory = vka_imem_free, .free_tiles = vks_free, .mem_lifetime = tex_mem_lifetime, .is_texture = tex_obj_holds},
         .limit = {
             .now = now_ns, .memory = pn_hal_memory_sample, .image_heap = limit_heap, .trim = pn_hal_live_cache_trim, .cap = vka_hal_tex_cache_cap_bytes, .budget_mb = vka_hal_tex_cache_budget_mb,
