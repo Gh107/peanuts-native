@@ -143,7 +143,7 @@
     "engine/gfx/vk_android/vka_enc.c": {
       "ceiling": 581,
       "exception": "upstream/dev intake ba5eb6f58a",
-      "platform_lines": 11,
+      "platform_lines": 9,
       "platform_exception": "x86_64 desktop replay (testlab level 2): wait_change() without WFE, enc_cnt() and the counter frequency without the ARM64 counter"
     },
     "engine/gfx/vk_android/vka_exec.c": {
