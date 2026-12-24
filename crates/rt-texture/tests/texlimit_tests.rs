@@ -323,19 +323,29 @@ fn candidates_and_gpu_written_images() {
         1000 - PN_TEX_TL_GPU_FRAMES,
         1000 - PN_TEX_TL_GPU_FRAMES + 1,
     );
-    assert_eq!(dead_kind(f, old, true, false, false, true, false), 2);
-    assert_eq!(dead_kind(f, old, true, false, false, false, true), 1);
-    assert_eq!(dead_kind(f, old, true, false, false, true, true), 2);
-    assert_eq!(dead_kind(f, old, true, false, false, false, false), 0);
-    assert_eq!(dead_kind(f, recent, true, false, false, true, true), 0);
-    assert_eq!(dead_kind(f, old, false, false, false, true, true), 0);
+    assert_eq!(dead_kind(f, old, true, false, false, true, false, false), 2);
+    assert_eq!(dead_kind(f, old, true, false, false, false, true, false), 1);
+    assert_eq!(dead_kind(f, old, true, false, false, true, true, false), 2);
+    assert_eq!(
+        dead_kind(f, old, true, false, false, false, false, false),
+        0
+    );
+    // its first texture object is gone, but a texture pool still has the image; a newer image over its storage goes first
+    assert_eq!(dead_kind(f, old, true, false, false, false, true, true), 0);
+    assert_eq!(dead_kind(f, old, true, false, false, true, true, true), 2);
+    assert_eq!(dead_kind(f, old, true, false, false, false, false, true), 0);
+    assert_eq!(
+        dead_kind(f, recent, true, false, false, true, true, false),
+        0
+    );
+    assert_eq!(dead_kind(f, old, false, false, false, true, true, false), 0);
     assert!(
-        dead_kind(f, old, true, true, false, true, true) == 0
-            && dead_kind(f, old, true, false, true, true, true) == 0
+        dead_kind(f, old, true, true, false, true, true, false) == 0
+            && dead_kind(f, old, true, false, true, true, true, false) == 0
     );
     assert!(
-        dead_kind(f, 0, true, false, false, true, true) == 0
-            && dead_kind(5, 9, true, false, false, true, true) == 0
+        dead_kind(f, 0, true, false, false, true, true, false) == 0
+            && dead_kind(5, 9, true, false, false, true, true, false) == 0
     );
 }
 

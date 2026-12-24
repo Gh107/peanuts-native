@@ -2,16 +2,18 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
 """How long textures' images live: what the C of vka_tex.c did with the inputs of lifetime.c (sums.txt: every image destroyed, when and with what, and
-the cache's state after each step), and whether a slot of the texture pool ever names a view that is gone (slots).
+the cache's state after each step), whether a slot of the texture pool ever names a view that is gone (slots), and which images without their texture
+object the sweep of the dead ones leaves (orphans).
 
 The C is cut out as it was in BASE, before this part moved to this crate. BASE_LIB is librt_host.a of the last commit whose rt-texture has the eviction rules as C functions
 (pn_tex_tl_prune_plan); LIB is today's.
-Needs gcc or clang on x86_64 Linux (CC names another one), and git with BASE in its history but for --new and --slots.
+Needs gcc or clang on x86_64 Linux (CC names another one), and git with BASE in its history but for --new, --slots and --orphans.
 
   generate.py BASE_LIB            write sums.txt
   generate.py --check BASE_LIB    exit 1 if sums.txt is not what the C of BASE makes
   generate.py --new LIB      exit 1 if today's C with today's Rust makes something else
   generate.py --slots LIB    exit 1 if a slot names a view that is gone when a submission begins
+  generate.py --orphans LIB  exit 1 if an image a live pool's texture ID names goes with its texture object, or another one stays
   generate.py --slots --old BASE_LIB   the same for the C of BASE, which left some"""
 import os
 import runpy
@@ -98,6 +100,10 @@ def main() -> int:
     lib = next(a for a in args if not a.startswith('--'))
     if '--slots' in args:
         status, out = run(lib, '--old' not in args, 'slots')
+        print(out, end='')
+        return status
+    if '--orphans' in args:
+        status, out = run(lib, True, 'orphans')
         print(out, end='')
         return status
     status, out = run(lib, '--new' in args)
