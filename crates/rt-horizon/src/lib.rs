@@ -6,6 +6,7 @@
 //! - [`audren`]: the SDK audio renderer's work buffer size and command lists (`hle_audren.c`).
 //! - [`audren_mix`]: its output, from the mix buffers to 48 kHz stereo (`hle_audren.c`).
 //! - [`audren_svc`]: the audio renderer for an SDK with none of its own, its updates and mix (`hle_audren_svc.c`).
+//! - [`fps_rows`]: where a game's profile says a main keeps its frame rate limits (`hle_fpslock.c`).
 //! - [`fs_paths`]: how a guest path is read, the size of a RomFS's file table, and a folder deleted with all
 //!   in it (`hle_fs.c`).
 //! - [`mii`]: the Miis a game sees, and the stand-in for the data their heads are built from (`hle_mii.c`).
@@ -18,6 +19,7 @@
 pub mod audren;
 pub mod audren_mix;
 pub mod audren_svc;
+pub mod fps_rows;
 pub mod fs_paths;
 pub mod mii;
 pub mod pads;

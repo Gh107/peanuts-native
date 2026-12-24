@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+function	dfl_parse			moved	crates/rt-horizon/src/fps_rows.rs::drs_floor	crates/rt-horizon/src/fps_rows.rs::a_resolution_floor_is_one_row_a_build	
+function	fpl_parse			moved	crates/rt-horizon/src/fps_rows.rs::lock_rows	crates/rt-horizon/src/fps_rows.rs::a_malformed_engine_limit_is_refused	
+function	fpl_width			moved	crates/rt-horizon/src/fps_rows.rs::lock_path	crates/rt-horizon/src/fps_rows.rs::a_malformed_engine_limit_is_refused	
+function	fpw_factors			moved	crates/rt-horizon/src/fps_rows.rs::factor	crates/rt-horizon/src/fps_rows.rs::a_malformed_memory_row_is_refused	
+function	fpw_hex			moved	crates/rt-horizon/src/rows.rs::hex	crates/rt-horizon/src/rows.rs::a_number_is_0x_and_hex_digits_in_64_bits	
+function	fpw_parse			moved	crates/rt-horizon/src/fps_rows.rs::memory_rows	crates/rt-horizon/src/fps_rows.rs::a_malformed_memory_row_is_refused	

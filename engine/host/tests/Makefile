@@ -353,8 +353,8 @@ audio-device: $(B)/t_audio_device
 $(B)/t_audio_spsc_tsan: t_audio_spsc.c t_audio_linux.h ../hle_audio.c ../hle.h ../dm.h stub_aaudio/aaudio/AAudio.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -fsanitize=thread -Wno-unused-function -D__ANDROID__ -D__aarch64__ -Istub_aaudio -I.. $(GINC) -o $@ t_audio_spsc.c -lpthread
 run: $(B)/t_fps_pace   # t_fps_pace (#887)
-$(B)/t_fpslock: t_fpslock.c ../hle_fpslock.c ../hle.h ../dm.h $(GAME_H) | $(B)
-	$(CLANG) -O1 -g -Wno-unused-function $(GINC) -o $@ t_fpslock.c
+$(B)/t_fpslock: t_fpslock.c ../hle_fpslock.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wno-unused-function $(GINC) -o $@ t_fpslock.c $(call RT_LINK,horizon)
 $(B)/t_fps_pace: t_fps_pace.c ../fps_pace.h | $(B)   # t_fps_pace (#887)
 	$(CLANG) -O1 -Wall -o $@ t_fps_pace.c
 $(B)/t_uecvar: t_uecvar.c ../hle_uecvar.c ../hle.h ../dm.h $(GAME_H) | $(B)
@@ -467,8 +467,8 @@ $(B)/t_guest_layout: t_guest_layout.c ../guest_layout.h | $(B)
 .PHONY: guest-layout
 guest-layout: $(B)/t_guest_layout
 	$(B)/t_guest_layout
-$(B)/t_resolution: t_resolution.c ../hle_fpslock.c ../hle.h ../dm.h $(GAME_H) | $(B)
-	clang -O1 -Wall -Werror -Wno-unused-function -fsanitize=undefined -I.. $(GINC) -o $@ t_resolution.c
+$(B)/t_resolution: t_resolution.c ../hle_fpslock.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
+	clang -O1 -Wall -Werror -Wno-unused-function -fsanitize=undefined -I.. $(GINC) -o $@ t_resolution.c $(call RT_LINK,horizon)
 .PHONY: resolution
 resolution: $(B)/t_resolution
 	@for fps in 0 30 60; do for mode in 0 1 unset invalid; do $(B)/t_resolution $$mode $$fps native || exit 1; done; done

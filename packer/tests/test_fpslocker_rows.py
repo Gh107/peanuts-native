@@ -1,10 +1,14 @@
 """Actual Warehouse evaluator: guarded pointers, exact build gates and live targets."""
 import pathlib
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tests'))
+from native_tools import host_hal_lib  # noqa: E402
+sys.path.pop(0)
 
 class WarehouseRows(unittest.TestCase):
     def test_runtime_writes(self):
@@ -30,8 +34,8 @@ int main(void) {
                       "9fe60a212cff9b9a3656ab63d4f882e5,target_f32,0x108,2,0;"
                       "9fe60a212cff9b9a3656ab63d4f882e5,frame_ms_f32,0x110,2,0;"
                       "9fe60a212cff9b9a3656ab63d4f882e5,frame_ms2_f32,0x118,2,0";
-    struct fpw_rows r = {0}; uint64_t base = (uintptr_t)mem;
-    assert(fpw_parse(cfg, bid, &r) == 4);
+    PnFpwRows r = {0}; uint64_t base = (uintptr_t)mem;
+    assert(pn_hz_fpw_rows(cfg, bid, &r) == 4);
     assert(fpw_apply(&r, base, 120, read_guest, write_guest) == 0); // not initialized
     uintptr_t bad = 1; memcpy(mem + 0x100, &bad, 8);
     assert(fpw_apply(&r, base, 120, read_guest, write_guest) == 0); // inaccessible
@@ -50,16 +54,16 @@ int main(void) {
     assert(fpw_apply(&r, base, 240, read_guest, write_guest) == 0);
     bind(0x108, 0x300); assert(fpw_apply(&r, base, 60, read_guest, write_guest) == 6);
     assert(val(0x300) == 60 && val(0x208) == 30); // moved object
-    assert(fpw_parse(cfg, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", &r) == 0 && r.n == 0);
+    assert(pn_hz_fpw_rows(cfg, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", &r) == 0 && r.n == 0);
     assert(fpw_apply(&r, base, 120, read_guest, write_guest) == 0);
-    assert(fpw_parse("bad,asm_a64,0x100,2,0", bid, &r) == -1);
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,target_f32,0xffffffffffffffff,2,0", bid, &r) == -1);
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,target_f32,0x100,3,0", bid, &r) == -1);
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,exec,0x100,2,0", bid, &r) == -1);
-    char huge[FPW_SPEC_SIZE + 1]; memset(huge, 'x', sizeof huge - 1); huge[sizeof huge - 1] = 0;
-    assert(fpw_parse(huge, bid, &r) == -1);
+    assert(pn_hz_fpw_rows("bad,asm_a64,0x100,2,0", bid, &r) == -1);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,target_f32,0xffffffffffffffff,2,0", bid, &r) == -1);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,target_f32,0x100,3,0", bid, &r) == -1);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,exec,0x100,2,0", bid, &r) == -1);
+    char huge[4096 + 1]; memset(huge, 'x', sizeof huge - 1); huge[sizeof huge - 1] = 0;
+    assert(pn_hz_fpw_rows(huge, bid, &r) == -1);
 
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,target_i32,@0x700,1,0",bid,&r)==1);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,target_i32,@0x700,1,0",bid,&r)==1);
     for (int rate=20;rate<=120;rate+=10) {
         fpw_apply(&r,base,rate,read_guest,write_guest);
         uint32_t integer;memcpy(&integer,mem+0x700,4);assert(integer==(unsigned)rate);
@@ -67,21 +71,21 @@ int main(void) {
     // PEANUTS: The engine interval stays an integer while the host paces non-divisor rates.
     const int rates[] = {20, 30, 40, 45, 60, 90, 120};
     const uint32_t vsyncs[] = {3, 2, 1, 1, 1, 1, 1};
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,vsync_floor_u32,@0x700,1,0",bid,&r)==1);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,vsync_floor_u32,@0x700,1,0",bid,&r)==1);
     for (unsigned i=0; i<sizeof rates/sizeof *rates; i++) {
         fpw_apply(&r,base,rates[i],read_guest,write_guest);
         uint32_t interval; memcpy(&interval,mem+0x700,4);
         assert(interval==vsyncs[i]);
     }
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,vsync_floor_u32,@0x700,1,1:1",bid,&r)==-1);
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,time_ratio_f32,@0x700,1,30:1",bid,&r)==1);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,vsync_floor_u32,@0x700,1,1:1",bid,&r)==-1);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,time_ratio_f32,@0x700,1,30:1",bid,&r)==1);
     fpw_apply_context(&r,base,0,20,0.01,read_guest,write_guest);
     assert(val(0x700)==1.0f);
     // Both timing rows honor the ceiling when it lies below the nominal step.
     const char *bounded =
         "9fe60a212cff9b9a3656ab63d4f882e5,time_ratio_f32,@0x700,1,1:0.0625;"
         "9fe60a212cff9b9a3656ab63d4f882e5,elapsed_fps_f32,@0x704,1,1:0.0625";
-    assert(fpw_parse(bounded,bid,&r)==2);
+    assert(pn_hz_fpw_rows(bounded,bid,&r)==2);
     assert(fpw_clamp_step(.01,1.0/14.0,.0625)==.0625);
     assert(fpw_apply_context(&r,base,0,15,.01,read_guest,write_guest)==2);
     assert(val(0x700)==.0625f && val(0x704)==16.0f);
@@ -96,7 +100,7 @@ int main(void) {
       "9fe60a212cff9b9a3656ab63d4f882e5,time_ratio_f32,%0x8,1,1:0.0666666667;"
       "9fe60a212cff9b9a3656ab63d4f882e5,inverse_f32,%0xc,1,1:1;"
       "9fe60a212cff9b9a3656ab63d4f882e5,flag_cap_u32_gt,@0x750,1,2:30";
-    assert(fpw_parse(dynamic,bid,&r)==6);
+    assert(pn_hz_fpw_rows(dynamic,bid,&r)==6);
     for (int rate=30;rate<=120;rate*=2) {
       const double samples[]={0,1./240,1./120,1./60,1./30,.05,.1};
       for (unsigned i=0;i<sizeof samples/sizeof *samples;i++) {
@@ -119,13 +123,13 @@ int main(void) {
     }
     unsigned wide_state=0x100;memcpy(mem+0x750,&wide_state,4);
     assert(fpw_effective_cap(&r,base,base+0x780,120,read_guest)==30);
-    assert(fpw_parse(dynamic,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",&r)==0);
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,constant_i32,@0x740,1,1.5:1",bid,&r)==-1);
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,constant_i32,@0x740,1,4294967296:1",bid,&r)==-1);
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,flag_cap_u32_gt,@0x750,1,2:240",bid,&r)==-1);
+    assert(pn_hz_fpw_rows(dynamic,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",&r)==0);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,constant_i32,@0x740,1,1.5:1",bid,&r)==-1);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,constant_i32,@0x740,1,4294967296:1",bid,&r)==-1);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,flag_cap_u32_gt,@0x750,1,2:240",bid,&r)==-1);
     // PEANUTS: Unity keeps fixedDeltaTime as integer ticks behind a pointer.
     const char *ticks = "9fe60a212cff9b9a3656ab63d4f882e5,step_ticks_u32,0x158/0x50,1,141120000:1";
-    assert(fpw_parse(ticks, bid, &r) == 1);
+    assert(pn_hz_fpw_rows(ticks, bid, &r) == 1);
     assert(!fpw_apply(&r, base, 20, read_guest, write_guest));
     bind(0x158, 0xa00);
     memset(mem + 0xa50, 0xa5, 8);
@@ -137,12 +141,12 @@ int main(void) {
         memcpy(&neighbor, mem + 0xa54, 4);
         assert(count == 141120000u / (unsigned)caps[i] && neighbor == 0xa5a5a5a5u);
     }
-    assert(fpw_parse(ticks, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", &r) == 0);
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,step_ticks_u32,@0x750,1,4294967296:1",bid,&r)==-1);
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,step_ticks_u32,@0x750,1,141120000.5:1",bid,&r)==-1);
+    assert(pn_hz_fpw_rows(ticks, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", &r) == 0);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,step_ticks_u32,@0x750,1,4294967296:1",bid,&r)==-1);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,step_ticks_u32,@0x750,1,141120000.5:1",bid,&r)==-1);
     // PEANUTS: a measured Trinity step is bounded by the selected cap and the stock ceiling.
     const char *elapsed_ticks = "9fe60a212cff9b9a3656ab63d4f882e5,step_ticks_u32,%0x0,1,1000000000:83333334";
-    assert(fpw_parse(elapsed_ticks, bid, &r) == 1);
+    assert(pn_hz_fpw_rows(elapsed_ticks, bid, &r) == 1);
     const double intervals[] = {0, .01, .02, .2};
     const uint32_t periods[] = {16666666, 16666666, 20000000, 83333334};
     for (unsigned i = 0; i < sizeof intervals / sizeof *intervals; i++) {
@@ -155,7 +159,7 @@ int main(void) {
     const char *offs = "9fe60a212cff9b9a3656ab63d4f882e5,target_offset_f32,@0x760,1,2:1;"
                        "9fe60a212cff9b9a3656ab63d4f882e5,frame_offset_ms_f32,@0x764,1,5:1;"
                        "9fe60a212cff9b9a3656ab63d4f882e5,frame_offset_ms_f32,@0x768,1,5:0.78";
-    assert(fpw_parse(offs, bid, &r) == 3 && r.row[0].kind == 18 && r.row[1].kind == 19);
+    assert(pn_hz_fpw_rows(offs, bid, &r) == 3 && r.row[0].kind == 18 && r.row[1].kind == 19);
     memset(mem + 0x760, 0, 16);
     assert(fpw_apply(&r, base, 60, read_guest, write_guest) == 3);
     float dr[4];
@@ -164,11 +168,11 @@ int main(void) {
     assert(fpw_apply(&r, base, 30, read_guest, write_guest) == 3);
     memcpy(dr, mem + 0x760, 12);
     assert(dr[0] == 32.f && fabsf(dr[1] - 1000.f / 35.f) < 1e-5f);
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,frame_offset_ms_f32,@0x764,1,-15:1",bid,&r)==-1);   // fps + a can reach zero
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,target_offset_f32,@0x760,1,2:0",bid,&r)==-1);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,frame_offset_ms_f32,@0x764,1,-15:1",bid,&r)==-1);   // fps + a can reach zero
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,target_offset_f32,@0x760,1,2:0",bid,&r)==-1);
     // Halfword governor writes must preserve both neighboring bytes and
     // work at the final two bytes of a readable allocation.
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,zero_u16,0x100/0x2,1,0",bid,&r)==1);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,zero_u16,0x100/0x2,1,0",bid,&r)==1);
     bind(0x100,0x800);memset(mem+0x800,0x7f,8);
     assert(fpw_apply_context_width(&r,base,0,120,0,read_guest,write_guest,write_guest16)==1);
     assert(mem[0x801]==0x7f && !mem[0x802] && !mem[0x803] && mem[0x804]==0x7f);
@@ -180,19 +184,19 @@ int main(void) {
     bind(0x100,0x801); // odd field, no atomic halfword store
     assert(!fpw_apply_context_width(&r,base,0,120,0,read_guest,write_guest,write_guest16));
     // PEANUTS: a zero_u8 row clears one byte at any address and leaves its neighbours; the word kinds' writer never takes it
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,zero_u8,@0xa17,1,0",bid,&r)==1 && r.row[0].kind==22);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,zero_u8,@0xa17,1,0",bid,&r)==1 && r.row[0].kind==22);
     memset(mem+0xa14,0x5a,8);unsigned old8=writes8,oldw=writes32;
     assert(fpw_apply_context_storage(&r,base,0,60,.02,.02,read_guest,write_guest,write_guest16,write_guest64)==0 && writes32==oldw);
     assert(fpw_apply_bytes(&r,base,0,60,read_guest,write_guest8)==1 && writes8==old8+1);
     assert(mem[0xa16]==0x5a && !mem[0xa17] && mem[0xa18]==0x5a);
     assert(fpw_apply_bytes(&r,base,0,60,read_guest,write_guest8)==0);   // already 0: no write
     assert(!fpw_apply_bytes(&r,base,0,60,read_guest,NULL));
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,zero_u8,@0xa17,1,1:1",bid,&r)==-1);   // no factors
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,zero_i32,@0xa17,1,0",bid,&r)==-1);   // the word kinds keep their alignment
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,zero_u8,@0xa17,1,1:1",bid,&r)==-1);   // no factors
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,zero_i32,@0xa17,1,0",bid,&r)==-1);   // the word kinds keep their alignment
     // One atomic pair publishes coherent ratio/seconds without touching its
     // neighbors. A fast elapsed sample must not be floored to the chosen cap.
     const char *pair = "9fe60a212cff9b9a3656ab63d4f882e5,time_step_pair_f32,%0x0,1,60:0.066666667";
-    assert(fpw_parse(pair,bid,&r)==1 && r.row[0].kind==13);
+    assert(pn_hz_fpw_rows(pair,bid,&r)==1 && r.row[0].kind==13);
     memset(mem+0x900,0xa5,24);unsigned old32=writes32,old64=writes64;
     assert(fpw_apply_context_width(&r,base,base+0x908,20,1./120,read_guest,write_guest,write_guest16)==0);
     assert(fpw_apply_context_storage(&r,base,base+0x908,20,1./20,1./120,read_guest,write_guest,write_guest16,write_guest64)==1);
@@ -271,11 +275,11 @@ int main(void) {
     assert(!fpw_apply_context_storage(&r,base,base+4096,60,.03,.03,read_guest,write_guest,write_guest16,write_guest64));
     assert(!fpw_apply_context_storage(&r,base,UINT64_MAX-7,60,.03,.03,read_guest,write_guest,write_guest16,write_guest64));
     assert(writes64==old64);
-    assert(fpw_parse(pair,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",&r)==0);
+    assert(pn_hz_fpw_rows(pair,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",&r)==0);
     assert(!fpw_apply_context_storage(&r,base,base+0x908,60,.03,.03,read_guest,write_guest,write_guest16,write_guest64));
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,time_step_pair_f32,%0x0,2,60:0.07",bid,&r)==-1);
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,time_step_pair_f32,%0x4,1,60:0.07",bid,&r)==-1);
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,time_step_pair_f32,%0x0,1,0:0.07",bid,&r)==-1);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,time_step_pair_f32,%0x0,2,60:0.07",bid,&r)==-1);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,time_step_pair_f32,%0x4,1,60:0.07",bid,&r)==-1);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,time_step_pair_f32,%0x0,1,0:0.07",bid,&r)==-1);
     struct fpw_step_filter filter={0};double filtered=99;
     assert(!fpw_step_filter_push(&filter,0,&filtered) && filtered==99);
     const double jitter[]={.004,.008,.012,.016,.020};
@@ -294,11 +298,11 @@ int main(void) {
     assert(!fpw_step_filter_push(&filter,.0009,&filtered) && !filter.count);
     assert(!fpw_step_filter_push(&filter,NAN,&filtered) && !filter.count);
     assert(fpw_step_filter_push(&filter,.2,&filtered) && filtered==.2);
-    assert(fpw_parse(pair,bid,&r)==1);
+    assert(pn_hz_fpw_rows(pair,bid,&r)==1);
     fpw_apply_context_storage(&r,base,base+0x908,120,.2,filtered,read_guest,write_guest,write_guest16,write_guest64);
     assert(fabsf(val(0x908)-4.f)<1e-6); // valid slow sample capped after averaging
     // Filtering/holding the pair does not replace another row's raw elapsed.
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,time_step_pair_f32,%0x0,1,60:0.066666667;9fe60a212cff9b9a3656ab63d4f882e5,time_ratio_f32,%0x8,1,30:2",bid,&r)==2);
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,time_step_pair_f32,%0x0,1,60:0.066666667;9fe60a212cff9b9a3656ab63d4f882e5,time_ratio_f32,%0x8,1,30:2",bid,&r)==2);
     fpw_apply_context_storage(&r,base,base+0x908,120,.02,0,read_guest,write_guest,write_guest16,write_guest64);
     assert(fabsf(val(0x908)-4.f)<1e-6 && fabsf(val(0x910)-.6f)<1e-6);
     const char *unity = "9fe60a212cff9b9a3656ab63d4f882e5,vsync_u32,0x100/0x30/0x68,1,0;"
@@ -306,7 +310,7 @@ int main(void) {
                         "9fe60a212cff9b9a3656ab63d4f882e5,inverse_f32,0x108/0xb8/0x0/0x20,1,30:0.14";
     memset(mem,0,sizeof mem);bind(0x100,0x200);bind(0x230,0x300);
     bind(0x108,0x400);bind(0x4b8,0x500);bind(0x500,0x600);
-    assert(fpw_parse(unity,bid,&r)==3 && fpw_rate_ok(&r,20) && fpw_rate_ok(&r,60));
+    assert(pn_hz_fpw_rows(unity,bid,&r)==3 && fpw_rate_ok(&r,20) && fpw_rate_ok(&r,60));
     assert(!fpw_rate_ok(&r,40) && !fpw_rate_ok(&r,120));
     assert(fpw_apply(&r,base,20,read_guest,write_guest)==3);
     uint32_t count;memcpy(&count,mem+0x368,4);assert(count==3);
@@ -316,16 +320,16 @@ int main(void) {
     // PEANUTS: vsync_index_u32, 60 / fps - 1 (Kirby Star Allies' interval index: 0 at 60, 1 at 30, 3 at 15); no factors, whole vsync divisors only
     const char *allies = "9fe60a212cff9b9a3656ab63d4f882e5,vsync_index_u32,0x100/0x0,1,0";
     memset(mem,0,sizeof mem);bind(0x100,0x200);
-    assert(fpw_parse(allies,bid,&r)==1 && fpw_rate_ok(&r,15) && fpw_rate_ok(&r,60) && !fpw_rate_ok(&r,45) && !fpw_rate_ok(&r,120));
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,vsync_index_u32,0x100/0x0,1,1:1",bid,&r)==-1);
-    assert(fpw_parse(allies,bid,&r)==1);
+    assert(pn_hz_fpw_rows(allies,bid,&r)==1 && fpw_rate_ok(&r,15) && fpw_rate_ok(&r,60) && !fpw_rate_ok(&r,45) && !fpw_rate_ok(&r,120));
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,vsync_index_u32,0x100/0x0,1,1:1",bid,&r)==-1);
+    assert(pn_hz_fpw_rows(allies,bid,&r)==1);
     assert(fpw_apply(&r,base,15,read_guest,write_guest)==1);memcpy(&count,mem+0x200,4);assert(count==3);
     assert(fpw_apply(&r,base,30,read_guest,write_guest)==1);memcpy(&count,mem+0x200,4);assert(count==1);
     assert(fpw_apply(&r,base,60,read_guest,write_guest)==1);memcpy(&count,mem+0x200,4);assert(count==0);
     const char *clock = "9fe60a212cff9b9a3656ab63d4f882e5,time_ratio_f32,%0x0,1,30:2;"
                         "9fe60a212cff9b9a3656ab63d4f882e5,target_scaled_f32,%0x8,1,30:100;"
                         "9fe60a212cff9b9a3656ab63d4f882e5,flag_cap_u8,%0x10,1,0:30";
-    assert(fpw_parse(clock,bid,&r)==3);mem[0x810]=1;
+    assert(pn_hz_fpw_rows(clock,bid,&r)==3);mem[0x810]=1;
     assert(fpw_effective_cap(&r,base,base+0x800,120,read_guest)==120);
     assert(fpw_apply_context(&r,base,base+0x800,120,1./80,read_guest,write_guest)==2);
     assert(fabsf(val(0x800)-.375f)<.00001f && val(0x808)==400);
@@ -349,7 +353,7 @@ int main(void) {
                         "9fe60a212cff9b9a3656ab63d4f882e5,inverse_f32,0x108/0x140/0x1b0/0x20/0x34,1,30:1.95;"
                         "9fe60a212cff9b9a3656ab63d4f882e5,inverse_f32,0x108/0x140/0x1b0/0x20/0x38,1,30:1.7";
     memset(mem,0,sizeof mem);
-    assert(fpw_parse(kirby,bid,&r)==3 && fpw_rate_ok(&r,20) && fpw_rate_ok(&r,120));
+    assert(pn_hz_fpw_rows(kirby,bid,&r)==3 && fpw_rate_ok(&r,20) && fpw_rate_ok(&r,120));
     assert(fpw_apply(&r,base,60,read_guest,write_guest)==0); // nothing bound yet
     bind(0x100,0x200);mem[0x250]=2;
     bind(0x108,0x300);bind(0x440,0x500);bind(0x6b0,0x700);
@@ -361,7 +365,7 @@ int main(void) {
     assert(fpw_apply(&r,base,30,read_guest,write_guest)==2);
     assert(fabsf(val(0x7b4)-1.95f)<.00001f && fabsf(val(0x7b8)-1.7f)<.00001f); // the game's own budget at 30
     assert(fpw_apply(&r,base,120,read_guest,write_guest)==2 && fabsf(val(0x7b4)-.4875f)<.00001f);
-    assert(fpw_parse("9fe60a212cff9b9a3656ab63d4f882e5,inverse_f32,0x108/0x8/0x8/0x8/0x8/0x8,1,30:1",bid,&r)==-1); // five: refused
+    assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,inverse_f32,0x108/0x8/0x8/0x8/0x8/0x8,1,30:1",bid,&r)==-1); // five: refused
     return 0;
 }
 '''
@@ -370,7 +374,7 @@ int main(void) {
             exe = pathlib.Path(tmp) / 'rows'
             src.write_text(source)
             subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined',
-                            '-I', str(ROOT / 'engine/host'), str(src), '-lm', '-o', str(exe)], check=True)
+                            '-I', str(ROOT / 'engine/host'), str(src), str(host_hal_lib()), '-lpthread', '-ldl', '-lm', '-o', str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
 
 if __name__ == '__main__':

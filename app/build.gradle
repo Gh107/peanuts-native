@@ -249,7 +249,7 @@ def fpsLockerOf = { String game ->
     }.join(';')
 }
 // the profile's engine frame-limit rows (game.tsv fps_lock: build, kind, place, copies, scale, name), for DM_FPS_LOCK_ROWS: the host's lock rows (hle_fpslock.c,
-// parsed by fpslocker_rows.h fpl_parse), which follow the frame rate cap. Kinds and places as the host takes them; a malformed row fails the build
+// read by crates/rt-horizon/src/fps_rows.rs), which follow the frame rate cap. Kinds and places as the host takes them; a malformed row fails the build
 def fpsLockOf = { String game ->
     def kinds = ['fps_f32', 'vsyncs_i32', 'ms_f32', 'fps_i32', 'ticks_u32', 'secs_f32', 'mode_u32', 'fps_f64', 'min_vsyncs_i32', 'extra_vsyncs_u8', 'interval_i32', 'interval_mode_u32']
     tsvRows(game, 'fps_lock').collect { c ->
@@ -260,7 +260,7 @@ def fpsLockOf = { String game ->
     }.join(';')
 }
 // The profile's dynamic-resolution floor rows (game.tsv drs_floor: build, place, floor as f32 bits, checks, name), for DM_DRS_FLOOR_ROWS (hle_fpslock.c
-// dynamic_resolution_tick, parsed by fpslocker_rows.h dfl_parse): one per main build; a malformed row fails the build
+// dynamic_resolution_tick, read by crates/rt-horizon/src/fps_rows.rs): one per main build; a malformed row fails the build
 def drsFloorOf = { String game ->
     def rs = tsvRows(game, 'drs_floor')
     if (rs.collect { it.size() > 1 ? it[1] : '' }.unique().size() != rs.size()) throw new GradleException("$game: two drs_floor rows for one build")

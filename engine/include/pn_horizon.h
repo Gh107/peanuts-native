@@ -81,6 +81,21 @@
 #define PN_AUDREN_SVC_FRAME 1024
 
 /**
+ * The most rows one build has.
+ */
+#define PN_FPS_ROWS 16
+
+/**
+ * The bytes of a row's name in the log, its 0 included.
+ */
+#define PN_FPS_NAME 48
+
+/**
+ * The most checks of a dynamic resolution row.
+ */
+#define PN_DRS_CHECKS 8
+
+/**
  * The path goes above the mount's root (`ENOENT`).
  */
 #define PN_FS_NOT_FOUND -1
@@ -161,6 +176,39 @@ enum PnAudrenHeader
 typedef enum PnAudrenHeader PnAudrenHeader;
 #else
 typedef uint8_t PnAudrenHeader;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
+ * What an engine limit's field holds, as `hle_fpslock.c` numbers it.
+ */
+enum PnFpsKind
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    PnFpsKind_FpsF32,
+    PnFpsKind_VsyncsI32,
+    PnFpsKind_MsF32,
+    PnFpsKind_FpsI32,
+    PnFpsKind_TicksU32,
+    PnFpsKind_SecsF32,
+    PnFpsKind_ModeU32,
+    PnFpsKind_FpsF64,
+    PnFpsKind_MinVsyncsI32,
+    /**
+     * A framework's step count: the profile's `fps_steps` rows, never a row here.
+     */
+    PnFpsKind_StepsI32,
+    PnFpsKind_ExtraVsyncsU8,
+    PnFpsKind_IntervalI32,
+    PnFpsKind_IntervalModeU32,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnFpsKind PnFpsKind;
+#else
+typedef uint8_t PnFpsKind;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
@@ -351,6 +399,88 @@ typedef struct PnAudrenSvc {
     float channel[6][PN_AUDREN_SVC_FRAME];
     struct PnAudrenSvcVoice voice[PN_AUDREN_SVC_VOICES];
 } PnAudrenSvc;
+
+/**
+ * A memory row.
+ */
+typedef struct PnFpwRow {
+    /**
+     * From main, or from the plan's data page (`aux`): the field itself (`direct`), else a pointer that `chain` goes on from.
+     */
+    uint64_t offset;
+    uint64_t chain[4];
+    uint32_t nchain;
+    /**
+     * What it writes: the place in `KINDS`, from 1.
+     */
+    uint32_t kind;
+    /**
+     * Consecutive copies of the field.
+     */
+    uint32_t copies;
+    bool direct;
+    bool aux;
+    /**
+     * The two factors of the kinds that take them.
+     */
+    float a;
+    float b;
+    /**
+     * step_ticks_u32: the ticks a second, and the longest step in ticks (1: a fixed step).
+     */
+    uint32_t ticks;
+    uint32_t ticks_max;
+} PnFpwRow;
+
+typedef struct PnFpwRows {
+    struct PnFpwRow row[PN_FPS_ROWS];
+    uint32_t n;
+} PnFpwRows;
+
+/**
+ * An engine limit.
+ */
+typedef struct PnFpsLockRow {
+    char what[PN_FPS_NAME];
+    /**
+     * The global pointer in main, 0 for a field in main itself.
+     */
+    uint64_t ptr_off;
+    uint32_t field;
+    /**
+     * The ticks a second of a ticks row, 0 for every other kind.
+     */
+    uint32_t scale;
+    PnFpsKind kind;
+    uint8_t copies;
+    uint8_t nderef;
+    uint16_t deref[3];
+} PnFpsLockRow;
+
+typedef struct PnFpsLockRows {
+    struct PnFpsLockRow row[PN_FPS_ROWS];
+    uint32_t n;
+} PnFpsLockRows;
+
+/**
+ * What main has at `off`: `width` bytes, 4 or 8.
+ */
+typedef struct PnDrsCheck {
+    uint32_t off;
+    uint8_t width;
+    uint64_t want;
+} PnDrsCheck;
+
+/**
+ * A dynamic resolution floor: the controller's least scale is at main + `place`, its greatest after it.
+ */
+typedef struct PnDrsFloor {
+    char what[PN_FPS_NAME];
+    uint32_t place;
+    uint32_t floor_bits;
+    uint32_t nchecks;
+    struct PnDrsCheck check[PN_DRS_CHECKS];
+} PnDrsFloor;
 
 /**
  * What a RomFS's file table holds besides its root directory: directories and files, and the bytes of their entries.
@@ -575,6 +705,36 @@ struct PnAudrenSvcUpdate pn_hz_audren_svc_update(struct PnAudrenSvc *mixer,
  */
 int32_t pn_hz_audren_svc_render(struct PnAudrenSvc *mixer,
                                 int16_t *out);
+
+/**
+ * The memory rows of main build `build` in `out`: how many, or -1 for a malformed spec, which leaves `out` as it was. A NULL
+ * `spec` has none.
+ *
+ * # Safety
+ * `spec` and `build` are NULL or C strings, `out` is writable.
+ */
+int pn_hz_fpw_rows(const char *spec,
+                   const char *build,
+                   struct PnFpwRows *out);
+
+/**
+ * The engine limits of main build `build` in `out`, in the same way.
+ *
+ * # Safety
+ * `spec` and `build` are NULL or C strings, `out` is writable.
+ */
+int pn_hz_fps_lock_rows(const char *spec, const char *build, struct PnFpsLockRows *out);
+
+/**
+ * The dynamic resolution floor of main build `build`: 1 with it in `out`, 0 for none (`out` is cleared), -1 for a malformed
+ * spec or one with two rows for a build, which leaves `out` as it was.
+ *
+ * # Safety
+ * `spec` and `build` are NULL or C strings, `out` is writable.
+ */
+int pn_hz_drs_floor(const char *spec,
+                    const char *build,
+                    struct PnDrsFloor *out);
 
 /**
  * Horizon's file system accessor turns each backslash in a path into a slash before it normalizes the path

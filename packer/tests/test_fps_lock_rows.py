@@ -1,7 +1,7 @@
 """The profile's engine frame-limit rows (game.tsv fps_lock) against the build-keyed rows they replace in engine/host/hle_fpslock.c's former k_locks table.
 
-build.gradle's own fpsLockOf (run by Groovy) turns each profile's rows into the launcher's DM_FPS_LOCK_ROWS string; the host's parser (engine/host/fpslocker_rows.h
-fpl_parse, built here for Linux) turns that string into rows; every row must equal, field by field and in order, the k_locks entry it replaces (build, name,
+build.gradle's own fpsLockOf (run by Groovy) turns each profile's rows into the launcher's DM_FPS_LOCK_ROWS string; the host's parser (crates/rt-horizon/src/
+fps_rows.rs, linked here) turns that string into rows; every row must equal, field by field and in order, the k_locks entry it replaces (build, name,
 global, field, kind, copies, scale, members), so the host's lock path (lock_find, dm_fps_lock_tick, dm_fps_lock_engine, dm_fps_lock_rates) gets the same rows
 as before. Then the parser's refusals: a malformed row turns every row off, as the reviewed FPSLocker rows do."""
 import glob
@@ -9,11 +9,15 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+from native_tools import host_hal_lib  # noqa: E402
+sys.path.pop(0)
 GRADLE = REPO / 'app/build.gradle'
 KINDS = ['FPS_F32', 'VSYNCS_I32', 'MS_F32', 'FPS_I32', 'TICKS_U32', 'SECS_F32', 'MODE_U32', 'FPS_F64', 'MIN_VSYNCS_I32', 'STEPS_I32', 'EXTRA_VSYNCS_U8', 'INTERVAL_I32', 'INTERVAL_MODE_U32']
 
@@ -40,14 +44,14 @@ REMOVED = [
 ]
 DUMP = r'''
 #include <stdio.h>
-#include "fpslocker_rows.h"
+#include "pn_horizon.h"
 int main(int argc, char **argv) {
     (void)argc;
-    struct fpl_rows r;
-    int n = fpl_parse(argv[1], argv[2], &r);
+    PnFpsLockRows r;
+    int n = pn_hz_fps_lock_rows(argv[1], argv[2], &r);
     printf("%d\n", n);
     for (int i = 0; i < n; i++) {
-        const struct fpl_row *p = &r.row[i];
+        const PnFpsLockRow *p = &r.row[i];
         printf("%s|%llu|%u|%u|%u|%u|%u|%u,%u,%u\n", p->what, (unsigned long long)p->ptr_off, p->field, p->kind, p->copies, p->scale, p->nderef, p->deref[0], p->deref[1], p->deref[2]);
     }
     return 0;
@@ -65,7 +69,7 @@ class Parser:
     def __init__(self, tmp):
         self.exe = Path(tmp) / 'fpl'
         (Path(tmp) / 'fpl.c').write_text(DUMP)
-        subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined', '-I', str(REPO / 'engine/host'), str(Path(tmp) / 'fpl.c'), '-lm', '-o',
+        subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined', '-I', str(REPO / 'engine/include'), str(Path(tmp) / 'fpl.c'), str(host_hal_lib()), '-lpthread', '-ldl', '-lm', '-o',
                         str(self.exe)], check=True)
 
     def rows(self, spec, build):

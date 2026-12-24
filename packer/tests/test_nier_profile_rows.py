@@ -2,9 +2,9 @@
 build-keyed table they replace, engine/host/hle_fpslock.c's former k_nier_dr.
 
 build.gradle's own fpsLockOf and drsFloorOf (run by Groovy) turn each profile's rows into DM_FPS_LOCK_ROWS and DM_DRS_FLOOR_ROWS; the host's parsers
-(engine/host/fpslocker_rows.h fpl_parse and dfl_parse, built here) turn those into rows, which must hold exactly the table's addresses and checks: the frame-interval
+(crates/rt-horizon/src/fps_rows.rs, linked here) turn those into rows, which must hold exactly the table's addresses and checks: the frame-interval
 mode at main + display + 0x504, the present interval at [main + display] + 0x9c160, the scale bounds at main + minimum with the 0.7 floor, and the four checked
-words (the scale clamp, the publish branch, the two fallback floors) in the table's order. Then dfl_parse's refusals, and t_resolution.c (the host's own
+words (the scale clamp, the publish branch, the two fallback floors) in the table's order. Then the floor parser's refusals, and t_resolution.c (the host's own
 test of that path) built on Linux with stand-ins for the platform calls."""
 import glob
 import os
@@ -12,11 +12,15 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+from native_tools import host_hal_lib  # noqa: E402
+sys.path.pop(0)
 GRADLE = REPO / 'app/build.gradle'
 # k_nier_dr as hle_fpslock.c had it: (profile, build, clamp, publish, floor0, floor1, minimum, display)
 REMOVED = [
@@ -30,16 +34,16 @@ ADDED = [
 FLOOR_CODE = 0x72a7f00c5280000c
 DUMP = r'''
 #include <stdio.h>
-#include "fpslocker_rows.h"
+#include "pn_horizon.h"
 int main(int argc, char **argv) {
     (void)argc;
     if (argv[1][0] == 'l') {
-        struct fpl_rows r; int n = fpl_parse(argv[2], argv[3], &r);
+        PnFpsLockRows r; int n = pn_hz_fps_lock_rows(argv[2], argv[3], &r);
         printf("%d\n", n);
-        for (int i = 0; i < n; i++) { const struct fpl_row *p = &r.row[i];
+        for (int i = 0; i < n; i++) { const PnFpsLockRow *p = &r.row[i];
             printf("%s|%llu|%u|%u|%u|%u|%u\n", p->what, (unsigned long long)p->ptr_off, p->field, p->kind, p->copies, p->scale, p->nderef); }
     } else {
-        struct dfl_row r; int n = dfl_parse(argv[2], argv[3], &r);
+        PnDrsFloor r; int n = pn_hz_drs_floor(argv[2], argv[3], &r);
         printf("%d\n", n);
         if (n > 0) { printf("%s|%u|%u", r.what, r.place, r.floor_bits); for (unsigned i = 0; i < r.nchecks; i++) printf("|%u:%u:%llu", r.check[i].off, r.check[i].width, (unsigned long long)r.check[i].want); printf("\n"); }
     }
@@ -69,7 +73,7 @@ class Parsers:
     def __init__(self, tmp):
         self.exe = Path(tmp) / 'rows'
         (Path(tmp) / 'rows.c').write_text(DUMP)
-        subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined', '-I', str(REPO / 'engine/host'), str(Path(tmp) / 'rows.c'), '-lm',
+        subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined', '-I', str(REPO / 'engine/include'), str(Path(tmp) / 'rows.c'), str(host_hal_lib()), '-lpthread', '-ldl', '-lm',
                         '-o', str(self.exe)], check=True)
 
     def run(self, which, spec, build):
@@ -147,7 +151,7 @@ class NierRows(unittest.TestCase):
             (Path(d) / 'shim.c').write_text(SHIM)
             exe = Path(d) / 't_resolution'
             b = subprocess.run(['clang', '-O1', '-Wall', '-Werror', '-Wno-unused-function', '-D__ANDROID__=1', '-D__aarch64__=1', '-D_ASM_X86_SIGCONTEXT_H', '-I', str(REPO / 'engine/host'),
-                                '-I', str(gen), '-I', str(REPO / 'games' / game), '-o', str(exe), str(REPO / 'engine/host/tests/t_resolution.c'), str(Path(d) / 'shim.c'), '-lm'],
+                                '-I', str(gen), '-I', str(REPO / 'games' / game), '-o', str(exe), str(REPO / 'engine/host/tests/t_resolution.c'), str(Path(d) / 'shim.c'), str(host_hal_lib()), '-lpthread', '-ldl', '-lm'],
                                capture_output=True, text=True)
             self.assertEqual(b.returncode, 0, b.stderr[-3000:])
             runs = [(m, f, 'native') for f in ('0', '30', '60') for m in ('0', '1', 'unset', 'invalid')] + [('1', '60', 'old'), ('1', '30', 'wrong'), ('1', '30', 'asia'), ('0', '60', 'asia')]

@@ -6,6 +6,7 @@
 // present interval, rhi.SyncInterval (nvn.SyncInterval in UE 4.18's Switch RHI: DRAGON QUEST XI S). Each is a TAutoConsoleVariable whose +0x10 points to its value, the game thread's
 // copy then the render thread's. The games' configs set the limit to 30 and the interval to 2 (their notes name the .ini files)
 #include "hle.h"
+#include "../include/pn_horizon.h"   // the profile's rows (crates/rt-horizon/src/fps_rows.rs)
 #include "../include/pn_rt_env.h"
 #include "../include/pn_scheduler.h"   // DM_VK_PRESENT_EARLY, DM_VK_PRESENT_DRAIN
 #if defined(PN_HAS_RT_MEMORY) && PN_HAS_RT_MEMORY
@@ -38,7 +39,9 @@
 // And a game's own present interval (1 = 60 fps, 2 = 30 fps) and its interval mode (vsyncs - 1), which the game sets itself (NieR:Automata's display object, its fps_lock
 // rows): written 60 / rate (and that - 1) only while the game holds one of its own two values, never put back at the game's own (the game sets them again), and
 // the interval's change logged as "<name> <was> → <now> (<rate> fps; <source>)" (the mode's not at all)
-enum { FPS_F32, VSYNCS_I32, MS_F32, FPS_I32, TICKS_U32, SECS_F32, MODE_U32, FPS_F64, MIN_VSYNCS_I32, STEPS_I32, EXTRA_VSYNCS_U8, INTERVAL_I32, INTERVAL_MODE_U32 };
+enum { FPS_F32 = PnFpsKind_FpsF32, VSYNCS_I32 = PnFpsKind_VsyncsI32, MS_F32 = PnFpsKind_MsF32, FPS_I32 = PnFpsKind_FpsI32, TICKS_U32 = PnFpsKind_TicksU32,
+       SECS_F32 = PnFpsKind_SecsF32, MODE_U32 = PnFpsKind_ModeU32, FPS_F64 = PnFpsKind_FpsF64, MIN_VSYNCS_I32 = PnFpsKind_MinVsyncsI32, STEPS_I32 = PnFpsKind_StepsI32,
+       EXTRA_VSYNCS_U8 = PnFpsKind_ExtraVsyncsU8, INTERVAL_I32 = PnFpsKind_IntervalI32, INTERVAL_MODE_U32 = PnFpsKind_IntervalModeU32 };
 #define MS_MARGIN 0.5f
 static float ms_want(int fps) { return 1000.0f / (float)fps - (fps == 60 ? MS_MARGIN : 0); }
 // deref: after [main + ptr_off], nderef more pointers, each at the object reached so far + deref[i] (an object behind a global, then members)
@@ -48,10 +51,10 @@ static int follows_game(int kind) { return kind == MIN_VSYNCS_I32 || kind == STE
 // TICKS_U32 too: the frame time it writes is any rate's, but the game presents in whole vsyncs (Pokemon Sword at a 45 or 40 cap: 33.4 ms frames, the same
 // as at 30; AYN Thor, 2026-11-24), so 45 and 40 were applied and shown as caps the game did not run at
 static int rate_ok(int kind, int target) { return !(vsync_kind(kind) || kind == TICKS_U32) || 60 % target == 0; }
-// The rows themselves are the profile's (game.tsv fps_lock rows, one set per main build; the launcher passes them as DM_FPS_LOCK_ROWS, parsed by fpslocker_rows.h
-// fpl_parse): each names its kind, its place (a field at main + offset, or behind a global pointer and up to three members), its copies, its scale (a ticks row's
+// The rows themselves are the profile's (game.tsv fps_lock rows, one set per main build; the launcher passes them as DM_FPS_LOCK_ROWS, read by
+// crates/rt-horizon/src/fps_rows.rs): each names its kind, its place (a field at main + offset, or behind a global pointer and up to three members), its copies, its scale (a ticks row's
 // ticks a second) and its name in the log. What a row's addresses are and how they were found is in its game's README.md
-#define NLOCKS FPL_MAX_ROWS
+#define NLOCKS PN_FPS_ROWS
 // Fixed steps per frame, the profile's fps_steps rows (games/game.py; one per main build): a framework at [main + global] then [that + each member], whose frame function picks
 // a step count into a field from a mode field before its update, runs the update that many fixed steps, and sets the window's present interval to the count. Mario Kart World 1.8.0
 // (games/0400C3F00006E000/README.md, Frame rate cap): procFrame main+0x69cbb0, mode +0x210 (0 = 1 step, or 2 after its own work overran; 1 = 1; 2 = 2, the game's 30 fps form for
@@ -103,7 +106,7 @@ static void fpslocker_store64(uint64_t a, uint64_t value) {
 }
 static int limit_raw(void);
 __attribute__((weak)) int dm_fpslocker_plan_active(void) { return 0; }
-static struct fpw_rows g_fpw; static uint8_t *g_fpw_main,*g_fpw_aux; static uint64_t g_fpw_last;
+static PnFpwRows g_fpw; static uint8_t *g_fpw_main,*g_fpw_aux; static uint64_t g_fpw_last;
 static int g_fpw_pair; static struct fpw_step_filter g_fpw_filter;
 // the game time the plan's time_step_pair_f32 row gave the game since the last take (the game's present adds, peanuts_tick on the present thread takes)
 static _Atomic uint64_t g_fpw_pair_ns; static _Atomic int g_fpw_pair_on;
@@ -115,7 +118,7 @@ static int fpslocker_tick(void) {
         state=-1;const char *e=pn_env_get("DM_FPSLOCKER");
         if (!e || !*e) return dm_fpslocker_plan_active();
         for (int i=0;i<g_nmod;i++) if (!strcmp(g_mod[i].name,"main")) {
-            int n=fpw_parse(e,g_mod[i].build_id,&g_fpw);
+            int n=pn_hz_fpw_rows(e,g_mod[i].build_id,&g_fpw);
             if (n>0) {
                 for (unsigned r=0;r<g_fpw.n;r++) if (g_fpw.row[r].kind==13) g_fpw_pair=1;
                 g_fpw_main=g_mod[i].base;
@@ -145,7 +148,7 @@ static int fpslocker_tick(void) {
     return 1;
 }
 
-// A game's native dynamic resolution, kept to a verified floor (the profile's drs_floor row, DM_DRS_FLOOR_ROWS; fpslocker_rows.h dfl_parse): its controller's scale
+// A game's native dynamic resolution, kept to a verified floor (the profile's drs_floor row, DM_DRS_FLOOR_ROWS; pn_hz_drs_floor): its controller's scale
 // range is two floats at main + place, the minimum then the maximum. DM_DYNAMIC_RESOLUTION=1 (the launcher's Dynamic resolution, offered for a pack whose rewrite
 // carries the DYNAMIC_RESOLUTION capability) with every check holding (the words of the rewritten controller) keeps the minimum at the row's floor and the native
 // current-scale and UV controller intact; otherwise both bounds stay at 1.0, full resolution. Written whenever they differ. Independent of the frame rate cap.
@@ -153,11 +156,11 @@ static int fpslocker_tick(void) {
 static void dynamic_resolution_tick(void) {
     static int state = -1, dynamic;
     static uint8_t *base;
-    static struct dfl_row row;
+    static PnDrsFloor row;
     if (state < 0) {
         state = 0;
         for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) {
-            int n = dfl_parse(pn_env_get("DM_DRS_FLOOR_ROWS"), g_mod[i].build_id, &row);
+            int n = pn_hz_drs_floor(pn_env_get("DM_DRS_FLOOR_ROWS"), g_mod[i].build_id, &row);
             if (n < 0) LOG("[RED] main: DM_DRS_FLOOR_ROWS: a malformed dynamic-resolution floor row (drs_floor); none applied");
             if (n > 0) base = g_mod[i].base;
         }
@@ -271,11 +274,8 @@ static int ue_rows(const module_t *m, lock_t *out, int *missing) {
 #define NROWS (NLOCKS + 4 + NSTEPS)
 static lock_t ue[3], target_lock, steps[NSTEPS > 0 ? NSTEPS : 1]; static const lock_t *rows[NROWS]; static int nrow, ue_missing; static uint8_t *base;
 static pthread_once_t g_found = PTHREAD_ONCE_INIT;
-static struct fpl_rows g_fpl; static lock_t prof_lock[FPL_MAX_ROWS];   // the profile's rows (lock_find): their names stay in g_fpl
-_Static_assert(FPL_FPS_F32 == FPS_F32 && FPL_VSYNCS_I32 == VSYNCS_I32 && FPL_MS_F32 == MS_F32 && FPL_FPS_I32 == FPS_I32 && FPL_TICKS_U32 == TICKS_U32 && FPL_SECS_F32 == SECS_F32 &&
-               FPL_MODE_U32 == MODE_U32 && FPL_FPS_F64 == FPS_F64 && FPL_MIN_VSYNCS_I32 == MIN_VSYNCS_I32 && FPL_STEPS_I32 == STEPS_I32 && FPL_EXTRA_VSYNCS_U8 == EXTRA_VSYNCS_U8 &&
-               FPL_INTERVAL_I32 == INTERVAL_I32 && FPL_INTERVAL_MODE_U32 == INTERVAL_MODE_U32,
-               "fpslocker_rows.h fpl_parse numbers the kinds as lock_t does");
+static PnFpsLockRows g_fpl;   // the profile's rows (lock_find)
+static lock_t prof_lock[PN_FPS_ROWS];   // their names stay in g_fpl
 static void lock_find(void);
 // The loader maps main before the other modules and relocates them all after: a scan then (the launcher's panel polls dm_fps_lock_rates over JNI as soon as main's build is known) read
 // main's name pointers unrelocated, missed Frostbite's fields and was never retried. Units without the loader (the unit tests) have their modules in place
@@ -283,10 +283,10 @@ __attribute__((weak)) int dm_mods_ready = 1;
 static void lock_found(void) { if (__atomic_load_n(&dm_mods_ready, __ATOMIC_ACQUIRE)) pthread_once(&g_found, lock_find); }
 static void lock_find(void) {
     for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) {
-        int nl = fpl_parse(pn_env_get("DM_FPS_LOCK_ROWS"), g_mod[i].build_id, &g_fpl);   // the profile's rows of this build, in the profile's order
+        int nl = pn_hz_fps_lock_rows(pn_env_get("DM_FPS_LOCK_ROWS"), g_mod[i].build_id, &g_fpl);   // the profile's rows of this build, in the profile's order
         if (nl < 0) LOG("[RED] main: DM_FPS_LOCK_ROWS: a malformed engine frame-limit row (fps_lock); none applied");
         for (int k = 0; k < nl; k++) {
-            const struct fpl_row *P = &g_fpl.row[k];
+            const PnFpsLockRow *P = &g_fpl.row[k];
             prof_lock[k] = (lock_t){ g_mod[i].build_id, P->what, P->ptr_off, P->field, P->kind, P->copies, P->scale, P->nderef, {P->deref[0], P->deref[1], P->deref[2]} };
             rows[nrow++] = &prof_lock[k]; base = g_mod[i].base;
         }

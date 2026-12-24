@@ -1,4 +1,4 @@
-"""Every profile's reviewed fpslocker rows, through the host's own parser (fpslocker_rows.h), and the guard on Kirby and the Forgotten Land's frame timer.
+"""Every profile's reviewed fpslocker rows, through the host's own parser (crates/rt-horizon/src/fps_rows.rs), and the guard on Kirby and the Forgotten Land's frame timer.
 
 A row the parser refuses makes the host refuse the whole set ("invalid reviewed rows; no memory writes applied"), so a limit then runs without any of the game's
 writes; the launcher still offers the limits. This compiles every profile's rows for their builds and checks that each set parses in full.
@@ -10,6 +10,11 @@ import pathlib
 import subprocess
 import tempfile
 import unittest
+
+if __package__:
+    from .native_tools import host_hal_lib
+else:
+    from native_tools import host_hal_lib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 GAMES = ROOT / 'games'
@@ -35,15 +40,15 @@ class EveryProfile(unittest.TestCase):
                 cases.append((tsv.parent.name, build, ';'.join(specs), len(specs)))
         self.assertTrue(cases, 'no profile has fpslocker rows')
         body = '\n'.join(
-            f'    n = fpw_parse("{spec}", "{build}", &r); if (n != {count}) {{ printf("%s %s: %d of {count} rows parsed\\n", "{gid}", "{build}", n); bad++; }}'
+            f'    n = pn_hz_fpw_rows("{spec}", "{build}", &r); if (n != {count}) {{ printf("%s %s: %d of {count} rows parsed\\n", "{gid}", "{build}", n); bad++; }}'
             for gid, build, spec, count in cases)
-        source = ('#include <stdio.h>\n#include "fpslocker_rows.h"\n'
-                  'int main(void) {\n    struct fpw_rows r; int n, bad = 0;\n' + body + '\n    return bad;\n}\n')
+        source = ('#include <stdio.h>\n#include "pn_horizon.h"\n'
+                  'int main(void) {\n    PnFpwRows r; int n, bad = 0;\n' + body + '\n    return bad;\n}\n')
         with tempfile.TemporaryDirectory() as tmp:
             src, exe = pathlib.Path(tmp, 'rows.c'), pathlib.Path(tmp, 'rows')
             src.write_text(source)
             subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined',
-                            '-I', str(ROOT / 'engine/host'), str(src), '-lm', '-o', str(exe)], check=True)
+                            '-I', str(ROOT / 'engine/include'), str(src), str(host_hal_lib()), '-lpthread', '-ldl', '-lm', '-o', str(exe)], check=True)
             r = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout)
 
