@@ -477,6 +477,8 @@ pub struct PnLiveControls {
     pub cs_img_alias: AtomicBool,
     /// `DM_VK_TABLE_PREMAKE`: pre-create pool-table textures on draw (default `true`).
     pub table_premake: AtomicBool,
+    /// `DM_VK_TBUF_KEEP_PASS`: a new buffer texture read as an image is made without ending the render pass (default `false`).
+    pub tbuf_keep_pass: AtomicBool,
     /// `DM_VK_VEGETATION`: full vegetation (`true`) vs profile cut (`false`; default `true`).
     pub vegetation: AtomicBool,
     /// `DM_VK_MESH_PREPASS_DEPTH`: draw cut mesh prepass depth in colour pass (default `true`).
@@ -836,6 +838,7 @@ impl PnLiveControls {
             texu_elem: AtomicBool::new(true),
             cs_img_alias: AtomicBool::new(false),
             table_premake: AtomicBool::new(true),
+            tbuf_keep_pass: AtomicBool::new(false),
             vegetation: AtomicBool::new(true),
             mesh_prepass_depth: AtomicBool::new(true),
             mesh_prepass_side: AtomicBool::new(true),
@@ -1357,6 +1360,9 @@ impl PnLiveControls {
             }
             "DM_VK_SCRATCH_DEPTH" => {
                 self.scratch_depth.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+            }
+            "DM_VK_TBUF_KEEP_PASS" => {
+                self.tbuf_keep_pass.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_TABLE_PREMAKE" => {
                 self.table_premake.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
@@ -2064,6 +2070,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_DS_CLEAR_PASS",
     "DM_VK_SCRATCH_DEPTH",
     "DM_VK_TABLE_PREMAKE",
+    "DM_VK_TBUF_KEEP_PASS",
     "DM_VK_VEGETATION",
     "DM_VK_MESH_PREPASS_SKIP",
     "DM_VK_MESH_PREPASS_DEPTH",

@@ -2717,6 +2717,20 @@ int vka_tex_id_decl_pending(int id, VkFormat decl, int mark) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
+// DM_VK_TBUF_KEEP_PASS: makes the image of buffer texture id while a pass is open, where that records nothing into the submission: a new image, whose rows go into the upload batch
+// (vka_dev.c "Upload batches"). 1 = made. 0 = the caller ends the pass as for any other image: one a live image may be taken over for or the GPU drew over, no batch to be had, a remake that waits
+int vka_tex_id_tbuf_make(int id, VkCommandBuffer cb, uint8_t dim) {
+    pthread_mutex_lock(&g_tmu);
+    const treg_ent *te = treg_lookup(id); vka_fmt f; int lk;
+    int r = id > 0 && te->t.serial && te->t.d.target == NVN_TEXTURE_TARGET_BUFFER && te->t.mem && !te->img && TEX_LIVE_I32(tbuf_mode, 1) != 0 && !map_get(te->t.serial) && vka_fmt_of(te->t.d.format, &f) && f.kind < 3;
+    if (r) for (vka_img *o = live_first(te->t.mem, &lk); o && r; o = live_next(o, te->t.mem, &lk)) if (o->gpu_owned || same_shape(o, &te->t, &f, 0)) r = 0;
+    uint64_t addr = r ? (uint64_t)(uintptr_t)te->t.mem : 0, n = r ? te->t.L.size : 0;
+    pthread_mutex_unlock(&g_tmu);
+    if (!r || cb != vka_rp_cb() || vka_tex_gw_tbuf_pending(addr, n) || !vka_up_begin()) return 0;
+    vka_up_end();
+    vka_tex_id_view(id, cb, dim, 0, NULL);
+    return !vka_tex_id_pending(id);
+}
 int vka_tex_id_pending(int id) {
     pthread_mutex_lock(&g_tmu);
     const treg_ent *te = treg_lookup(id);   // PEANUTS(upstream-candidate)
