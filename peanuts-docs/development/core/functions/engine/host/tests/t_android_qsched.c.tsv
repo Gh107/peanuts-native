@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	test_pred			moved	crates/rt-scheduler/src/queue_sched.rs::wait_holds	crates/rt-scheduler/src/queue_sched.rs::the_predicates_wrap	

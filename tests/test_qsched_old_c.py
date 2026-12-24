@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""The replay's queue scheduler with rt-scheduler's fences and event words against the C it was (crates/rt-scheduler/tests/old_c)."""
+"""The replay's queue scheduler (rt-scheduler) against the C it was (crates/rt-scheduler/tests/old_c)."""
 
 import unittest
 

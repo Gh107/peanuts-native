@@ -7,3 +7,15 @@ function	qs_ev_prune			gone			dead: no caller in the engine or its tests
 function	qs_ev_rebuild			moved	crates/rt-scheduler/src/queue_waits.rs::rebuild	crates/rt-scheduler/src/queue_waits.rs::a_rebuild_drops_the_completed_words	
 function	qs_ev_slot			moved	crates/rt-scheduler/src/queue_waits.rs::slot_of	crates/rt-scheduler/src/queue_waits.rs::every_word_in_flight_is_found_past_the_first_table	
 function	qs_whole			moved	crates/rt-scheduler/src/queue_waits.rs::whole	crates/rt-scheduler/src/queue_waits.rs::a_fence_is_signalled_once_every_lower_one_is_handed_over	
+function	qs_drain_queue			moved	crates/rt-scheduler/src/queue_sched.rs::drain	crates/rt-scheduler/src/queue_sched.rs::a_parked_queue_goes_on_after_its_producer	
+function	qs_fence_wait			moved	crates/rt-scheduler/src/queue_sched.rs::wait_fence	crates/rt-scheduler/src/queue_sched.rs::a_wait_for_a_parked_fence_parks_too	
+function	qs_free			gone			replaced by qs_release_cb (vka_qsched.h), which rt-scheduler calls back
+function	qs_gw_cpu			moved	crates/rt-scheduler/src/queue_sched.rs::cpu_event	crates/rt-scheduler/src/queue_sched.rs::a_word_memory_releases_twice_is_gated	
+function	qs_gw_find			moved	crates/rt-scheduler/src/queue_sched.rs::gate_word	crates/rt-scheduler/src/queue_sched.rs::a_word_memory_releases_twice_is_gated	
+function	qs_gw_note			moved	crates/rt-scheduler/src/queue_sched.rs::gate_learn	crates/rt-scheduler/src/queue_sched.rs::a_word_the_replay_signals_is_not_learned	
+function	qs_pred			moved	crates/rt-scheduler/src/queue_sched.rs::wait_holds	crates/rt-scheduler/src/queue_sched.rs::the_predicates_wrap	
+function	qs_queue_of			moved	crates/rt-scheduler/src/queue_sched.rs::queue_of	crates/rt-scheduler/src/queue_sched.rs::more_queues_than_places_release_every_park	
+function	qs_release_by_memory			moved	crates/rt-scheduler/src/queue_sched.rs::released_by_memory	crates/rt-scheduler/src/queue_sched.rs::a_word_the_replay_signals_is_not_learned	
+function	qs_released			moved	crates/rt-scheduler/src/queue_sched.rs::released	crates/rt-scheduler/src/queue_sched.rs::a_parked_queue_goes_on_after_its_producer	
+function	qs_room			moved	crates/rt-scheduler/src/queue_sched.rs::room	crates/rt-scheduler/src/queue_sched.rs::too_many_commits_or_submissions_release_every_park	
+function	qs_run_one			moved	crates/rt-scheduler/src/queue_sched.rs::run_one	crates/rt-scheduler/src/queue_sched.rs::a_first_wait_parks_the_submission_whole	

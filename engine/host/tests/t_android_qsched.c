@@ -64,29 +64,29 @@ static void t_post(uint64_t fence, uint64_t signal) {
     for (int e = 0; e < g_ncur_eff; e++) g_effects[g_neffects++] = g_cur_eff[e];
     g_ncur_eff = 0;
 }
-static int t_run(void *ctx, qs_sub *s) {
-    (void)ctx; int parked = 0;
+static bool t_run(void *ctx, PnQueueSub *p) {
+    qs_sub *s = (qs_sub *)p; int parked = 0;
     while (s->hi < s->nh) {
         int r = s->resumed ? t_resume(&s->cont, &s->cont) : (g_nxret = 0, t_exec(s->h[s->hi], 0, &s->cont));
         if (r) { s->resumed = 1; parked = 1; break; }
         s->resumed = 0; s->hi++;
     }
-    uint64_t sig = qs_commit(&sc, s->fence, !parked);
-    g_commit[g_ncommit].fence = s->fence; g_commit[g_ncommit].signal = sig; g_commit[g_ncommit++].final = !parked;
-    t_post(s->fence, sig);
+    uint64_t sig = qs_commit(&sc, s->sub.fence, !parked);
+    g_commit[g_ncommit].fence = s->sub.fence; g_commit[g_ncommit].signal = sig; g_commit[g_ncommit++].final = !parked;
+    t_post(s->sub.fence, sig);
     return parked;
 }
 static uint64_t t_done(void *c) { (void)c; return g_done; }
 static uint64_t t_now(void *c) { (void)c; return g_now; }
-static void t_timeout(void *c, const qs_sub *s) { (void)c; (void)s; g_timeouts++; }
+static void t_timeout(void *c, const PnQueueSub *s) { (void)c; (void)s; g_timeouts++; }
 static void reset(void) {
-    pn_sched_queue_events_free(&sc.events); memset(&sc, 0, sizeof sc);
+    pn_sched_queue_events_free(&sc.events); sc = (qs){QS_CALLBACKS};
     sc.run = t_run; sc.done = t_done; sc.now = t_now; sc.timeout = t_timeout; sc.park_ns = 200000000;
     g_done = g_now = g_want = 0; g_norder = g_ncommit = g_neffects = g_npend = g_timeouts = g_ncur_eff = 0;
 }
 static uint64_t g_fence;
 static void submit(uint64_t serial, int n, const list_t *const *l, qs_wsnap *ws, int nws) {
-    qs_sub *s = calloc(1, sizeof *s); s->serial = serial; s->fence = ++g_fence; s->nh = n;
+    qs_sub *s = calloc(1, sizeof *s); s->sub.serial = serial; s->sub.fence = ++g_fence; s->nh = n;
     const uint8_t **h = malloc(sizeof *h * (size_t)n); for (int i = 0; i < n; i++) h[i] = l[i]->b; s->h = h;
     if (nws) { s->ws = malloc(sizeof *ws * (size_t)nws); memcpy(s->ws, ws, sizeof *ws * (size_t)nws); s->nws = nws; }
     qs_submit(&sc, s); qs_poll(&sc);
@@ -95,12 +95,6 @@ static void submit1(uint64_t serial, const list_t *l) { submit(serial, 1, &l, NU
 static int order_is(const uint32_t *want, int n) { if (g_norder != n) return 0; for (int i = 0; i < n; i++) if (g_order[i] != want[i]) return 0; return 1; }
 static void print_order(void) { printf("    order:"); for (int i = 0; i < g_norder; i++) printf(" %u", g_order[i]); printf("\n"); }
 
-static void test_pred(void) {
-    CHECK(qs_pred(5, 0, 5) && !qs_pred(6, 0, 5) && !qs_pred(4, 0, 5), "EQUAL is exact equality");
-    CHECK(qs_pred(5, 1, 5) && qs_pred(6, 1, 5) && !qs_pred(4, 1, 5), "GEQUAL_WRAP: at or past the target");
-    CHECK(qs_pred(1, 1, 0xffffffffu) && !qs_pred(0xffffffffu, 1, 1), "GEQUAL_WRAP wraps: (uint32_t)(current - target) < 0x80000000");
-    CHECK(qs_pred(0x7fffffffu, 1, 0) && !qs_pred(0x80000000u, 1, 0), "GEQUAL_WRAP's half range");
-}
 // Ocarina of Time: the ambient-cache consumer (queue 5) is submitted before the SH lighting producer (queue 1) and waits for its event
 static void test_wait_event(void) {
     reset(); g_fence = 0;
@@ -135,9 +129,9 @@ static void test_whole(void) {
     work(&c, 50); ev(&c, T_WAIT, &e, 1, 1); work(&c, 51); end(&c);
     work(&o, 20); end(&o);
     work(&p, 10); ev(&p, T_SIGNAL, &e, 0, 1); end(&p);
-    qs_sub *s = calloc(1, sizeof *s); s->serial = 5; s->fence = ++g_fence; s->nh = 1;
+    qs_sub *s = calloc(1, sizeof *s); s->sub.serial = 5; s->sub.fence = ++g_fence; s->nh = 1;
     const uint8_t **h = malloc(sizeof *h); h[0] = c.b; s->h = h;
-    s->w0kind = 1; s->w0word = &e; s->w0mode = 1; s->w0value = 1;
+    s->sub.w0kind = 1; s->sub.w0word = (size_t)&e; s->sub.w0mode = 1; s->sub.w0value = 1;
     qs_submit(&sc, s); qs_poll(&sc);
     CHECK(!g_norder && !g_ncommit && qs_parked(&sc) && sc.n_whole == 1, "parked whole: nothing replayed, no commit (%d %d)", g_norder, g_ncommit);
     CHECK(qs_park_min(&sc) == 1, "the whole park holds fence 1 back");
@@ -149,8 +143,8 @@ static void test_whole(void) {
     CHECK(g_neffects == 1 && !g_npend && !sc.fences.ndeferred, "effects posted, nothing left unsignalled");
     // Its first wait already holds: replayed at once
     reset(); g_fence = 0; e = 1;
-    s = calloc(1, sizeof *s); s->serial = 5; s->fence = ++g_fence; s->nh = 1; h = malloc(sizeof *h); h[0] = c.b; s->h = h;
-    s->w0kind = 1; s->w0word = &e; s->w0mode = 1; s->w0value = 1;
+    s = calloc(1, sizeof *s); s->sub.serial = 5; s->sub.fence = ++g_fence; s->nh = 1; h = malloc(sizeof *h); h[0] = c.b; s->h = h;
+    s->sub.w0kind = 1; s->sub.w0word = (size_t)&e; s->sub.w0mode = 1; s->sub.w0value = 1;
     qs_submit(&sc, s);
     CHECK(g_norder == 2 && !sc.n_park && g_commit[0].signal == 1, "a first wait that holds: no park");
 }
@@ -238,7 +232,7 @@ static void test_wait_sync(void) {
     reset(); g_fence = 0; e = 0;
     list_t later = {0}; work(&later, 70); end(&later);
     submit1(5, &c);   // 1 parks
-    qs_sub *qw = calloc(1, sizeof *qw); qw->serial = 7; qw->wait_fence = 1; qs_submit(&sc, qw);
+    qs_sub *qw = calloc(1, sizeof *qw); qw->sub.serial = 7; qw->sub.wait_fence = 1; qs_submit(&sc, qw);
     submit1(7, &later);   // 2: behind the queue-level wait
     CHECK(g_norder == 1, "queue 7 waits for fence 1 (%d)", g_norder);
     submit1(1, &p);   // 3
@@ -293,7 +287,7 @@ static void test_pingpong(void) {
 // replay (and that of every queue waiting on it) began only at the CPU's signal; after two releases by memory the word is a CPU event and its waits are gates: the replay
 // goes on and the stand-in GPU waits. A word a replayed signal released is not learned; a banned word parks again
 static int g_ngates, g_gate_ok = 1; static uint32_t g_gate_at[16];
-static int t_gate(void *c, qs_sub *s, volatile uint32_t *w, uint32_t mode, uint32_t value) { (void)c; (void)s; (void)w; (void)mode; (void)value; if (!g_gate_ok) return 0; g_gate_at[g_ngates++] = (uint32_t)g_norder; return 1; }
+static bool t_gate(void *c, PnQueueSub *s, size_t w, uint32_t mode, uint32_t value) { (void)c; (void)s; (void)w; (void)mode; (void)value; if (!g_gate_ok) return 0; g_gate_at[g_ngates++] = (uint32_t)g_norder; return 1; }
 static void test_gate(void) {
     reset(); g_fence = 0; sc.gate = t_gate; g_ngates = 0; g_gate_ok = 1;
     volatile uint32_t cpu = 0, sh = 0;
@@ -303,20 +297,20 @@ static void test_gate(void) {
     for (int frame = 0; frame < 2; frame++) {
         cpu = 0;
         list_t *kk = &k; k.n = 0; work(kk, 50); ev(kk, T_WAIT, &sh, 1, (uint32_t)frame + 1); work(kk, 51); end(kk);
-        qs_sub *s = calloc(1, sizeof *s); s->serial = 5; s->fence = ++g_fence; s->nh = 1; const uint8_t **h = malloc(sizeof *h); h[0] = k.b; s->h = h; qs_submit(&sc, s);
+        qs_sub *s = calloc(1, sizeof *s); s->sub.serial = 5; s->sub.fence = ++g_fence; s->nh = 1; const uint8_t **h = malloc(sizeof *h); h[0] = k.b; s->h = h; qs_submit(&sc, s);
         submit1(1, &m);
         CHECK(qs_parked(&sc) && !g_ngates, "frame %d: the main submission parks at its CPU wait (not learned yet)", frame);
         cpu = 1; qs_poll(&sc);   // the CPU's signal (memory)
         CHECK(!qs_parked(&sc), "frame %d: released by the CPU's signal", frame);
         sh = qs_ev_value(&sc, &sh); g_done = g_fence;   // the frame completes: its signals land
     }
-    CHECK(qs_gw_cpu(&sc, &cpu) && !qs_gw_cpu(&sc, &sh), "the CPU word is learned (%d), the SH word (released by a replayed signal) is not", sc.gw[0].cpu);
+    CHECK(pn_sched_queue_cpu_event(&sc, (size_t)&cpu) && !pn_sched_queue_cpu_event(&sc, (size_t)&sh), "the CPU word is learned (%d), the SH word (released by a replayed signal) is not", sc.gw[0].cpu);
     // Frame 3: gated: replayed at once, the gate asked once (its first wait), the consumer goes on after the main work, nothing parks
     cpu = 0; g_norder = 0; uint64_t parks = sc.n_park;
     k.n = 0; work(&k, 50); ev(&k, T_WAIT, &sh, 1, 3); work(&k, 51); end(&k);
-    qs_sub *s = calloc(1, sizeof *s); s->serial = 5; s->fence = ++g_fence; s->nh = 1; const uint8_t **h = malloc(sizeof *h); h[0] = k.b; s->h = h; qs_submit(&sc, s);
-    s = calloc(1, sizeof *s); s->serial = 1; s->fence = ++g_fence; s->nh = 1; h = malloc(sizeof *h); h[0] = m.b; s->h = h;
-    s->w0kind = 1; s->w0word = &cpu; s->w0mode = 0; s->w0value = 1;
+    qs_sub *s = calloc(1, sizeof *s); s->sub.serial = 5; s->sub.fence = ++g_fence; s->nh = 1; const uint8_t **h = malloc(sizeof *h); h[0] = k.b; s->h = h; qs_submit(&sc, s);
+    s = calloc(1, sizeof *s); s->sub.serial = 1; s->sub.fence = ++g_fence; s->nh = 1; h = malloc(sizeof *h); h[0] = m.b; s->h = h;
+    s->sub.w0kind = 1; s->sub.w0word = (size_t)&cpu; s->sub.w0mode = 0; s->sub.w0value = 1;
     qs_submit(&sc, s); qs_poll(&sc);
     static const uint32_t want[] = {50, 10, 11, 51};
     CHECK(order_is(want, 4), "gated: the main work and the consumer's rest replayed before the CPU's signal"); if (!order_is(want, 4)) print_order();
@@ -324,12 +318,12 @@ static void test_gate(void) {
           g_ngates, g_gate_at[0], (unsigned long long)(sc.n_park - parks));
     // Banned (the gate could not be made): it parks as before
     g_gate_ok = 0; cpu = 0; g_norder = 0; g_done = g_fence;
-    s = calloc(1, sizeof *s); s->serial = 1; s->fence = ++g_fence; s->nh = 1; h = malloc(sizeof *h); h[0] = m.b; s->h = h;
-    s->w0kind = 1; s->w0word = &cpu; s->w0mode = 0; s->w0value = 1;
+    s = calloc(1, sizeof *s); s->sub.serial = 1; s->sub.fence = ++g_fence; s->nh = 1; h = malloc(sizeof *h); h[0] = m.b; s->h = h;
+    s->sub.w0kind = 1; s->sub.w0word = (size_t)&cpu; s->sub.w0mode = 0; s->sub.w0value = 1;
     qs_submit(&sc, s);
     CHECK(qs_parked(&sc) && !g_norder, "no gate: parked whole");
     cpu = 1; qs_poll(&sc); CHECK(!qs_parked(&sc) && g_norder == 2, "released by the CPU's signal");
-    qs_gate_ban(&sc, &cpu); CHECK(!qs_gw_cpu(&sc, &cpu), "a banned word is not a CPU event");
+    qs_gate_ban(&sc, &cpu); CHECK(!pn_sched_queue_cpu_event(&sc, (size_t)&cpu), "a banned word is not a CPU event");
 }
 
 // A GPU word whose park is released after the replayed signal has landed (the waiter is polled only once the frame's fence is done and the GPU's store is in memory): the
@@ -343,33 +337,33 @@ static void test_gate_landed(void) {
     for (int round = 0; round < 3; round++) {
         list_t wr = {0}, pr = {0}; uint32_t val = (uint32_t)round + 1;   // rising values: each frame's signal writes the next one
         work(&wr, 60); ev(&wr, T_WAIT, &x, 0, val); work(&wr, 61); end(&wr); work(&pr, 70); ev(&pr, T_SIGNAL, &x, 0, val); end(&pr);
-        qs_sub *s = calloc(1, sizeof *s); s->serial = 1; s->fence = ++g_fence; s->nh = 1; const uint8_t **h = malloc(sizeof *h); h[0] = wr.b; s->h = h; qs_submit(&sc, s);
-        s = calloc(1, sizeof *s); s->serial = 5; s->fence = ++g_fence; s->nh = 1; h = malloc(sizeof *h); h[0] = pr.b; s->h = h; qs_submit(&sc, s);   // (no poll yet)
+        qs_sub *s = calloc(1, sizeof *s); s->sub.serial = 1; s->sub.fence = ++g_fence; s->nh = 1; const uint8_t **h = malloc(sizeof *h); h[0] = wr.b; s->h = h; qs_submit(&sc, s);
+        s = calloc(1, sizeof *s); s->sub.serial = 5; s->sub.fence = ++g_fence; s->nh = 1; h = malloc(sizeof *h); h[0] = pr.b; s->h = h; qs_submit(&sc, s);   // (no poll yet)
         g_done = g_fence; x = val;   // the signal landed: the GPU's store
         qs_poll(&sc);
         CHECK(!qs_parked(&sc), "round %d: the waiter is released", round);
     }
-    CHECK(!qs_gw_cpu(&sc, &x) && !g_ngates, "a word the replay signals is not learned from releases after its signal landed (count %d)", sc.ngw ? sc.gw[0].cpu : -1);
+    CHECK(!pn_sched_queue_cpu_event(&sc, (size_t)&x) && !g_ngates, "a word the replay signals is not learned from releases after its signal landed (count %d)", sc.ngw ? sc.gw[0].cpu : -1);
     for (int round = 0; round < 2; round++) {
         y = 0;
-        qs_sub *s = calloc(1, sizeof *s); s->serial = 1; s->fence = ++g_fence; s->nh = 1; const uint8_t **h = malloc(sizeof *h); h[0] = wy.b; s->h = h; qs_submit(&sc, s);
-        s = calloc(1, sizeof *s); s->serial = 5; s->fence = ++g_fence; s->nh = 1; h = malloc(sizeof *h); h[0] = py.b; s->h = h; qs_submit(&sc, s);
+        qs_sub *s = calloc(1, sizeof *s); s->sub.serial = 1; s->sub.fence = ++g_fence; s->nh = 1; const uint8_t **h = malloc(sizeof *h); h[0] = wy.b; s->h = h; qs_submit(&sc, s);
+        s = calloc(1, sizeof *s); s->sub.serial = 5; s->sub.fence = ++g_fence; s->nh = 1; h = malloc(sizeof *h); h[0] = py.b; s->h = h; qs_submit(&sc, s);
         g_done = g_fence; y = 2;   // the signal's 1 landed, then the CPU stored 2
         qs_poll(&sc);
         CHECK(!qs_parked(&sc), "round %d: the waiter on the CPU-stored word is released", round);
     }
-    CHECK(qs_gw_cpu(&sc, &y), "a word the CPU stored over a landed signal is learned as a CPU event");
+    CHECK(pn_sched_queue_cpu_event(&sc, (size_t)&y), "a word the CPU stored over a landed signal is learned as a CPU event");
     // A word the GPU signalled once (1, long landed, its record kept) and the CPU then resets and sets to the same 1 every frame: a CPU event, learned although memory equals the record
     volatile uint32_t z = 0; list_t pz = {0}, wz = {0}; work(&pz, 95); ev(&pz, T_SIGNAL, &z, 0, 1); end(&pz); work(&wz, 85); ev(&wz, T_WAIT, &z, 0, 1); work(&wz, 86); end(&wz);
-    qs_sub *s = calloc(1, sizeof *s); s->serial = 5; s->fence = ++g_fence; s->nh = 1; const uint8_t **h = malloc(sizeof *h); h[0] = pz.b; s->h = h; qs_submit(&sc, s);
+    qs_sub *s = calloc(1, sizeof *s); s->sub.serial = 5; s->sub.fence = ++g_fence; s->nh = 1; const uint8_t **h = malloc(sizeof *h); h[0] = pz.b; s->h = h; qs_submit(&sc, s);
     g_done = g_fence; z = 1;
     for (int round = 0; round < 3; round++) {
         z = 0;
-        s = calloc(1, sizeof *s); s->serial = 1; s->fence = ++g_fence; s->nh = 1; h = malloc(sizeof *h); h[0] = wz.b; s->h = h; qs_submit(&sc, s);
-        CHECK(qs_parked(&sc) || qs_gw_cpu(&sc, &z), "round %d: the wait parks (or is gated once learned)", round);
+        s = calloc(1, sizeof *s); s->sub.serial = 1; s->sub.fence = ++g_fence; s->nh = 1; h = malloc(sizeof *h); h[0] = wz.b; s->h = h; qs_submit(&sc, s);
+        CHECK(qs_parked(&sc) || pn_sched_queue_cpu_event(&sc, (size_t)&z), "round %d: the wait parks (or is gated once learned)", round);
         z = 1; qs_poll(&sc); g_done = g_fence;
     }
-    CHECK(qs_gw_cpu(&sc, &z), "a CPU-reset word equal to a long-landed signal's value is learned as a CPU event");
+    CHECK(pn_sched_queue_cpu_event(&sc, (size_t)&z), "a CPU-reset word equal to a long-landed signal's value is learned as a CPU event");
 }
 
 // Many words in flight (more than the 256 the table held before): every one is seen by a wait, none falls back to memory
@@ -378,7 +372,7 @@ static void test_many_words(void) {
     enum { N = 3000 };
     static volatile uint32_t w[N]; static list_t c;
     memset((void *)w, 0, sizeof w); memset(&c, 0, sizeof c);
-    qs_sub prod = {0}; prod.fence = ++g_fence; sc.cur = &prod;   // one producer submission replays N signals (WRITE 1), not done yet
+    qs_sub prod = {0}; prod.sub.fence = ++g_fence; sc.cur = &prod.sub;   // one producer submission replays N signals (WRITE 1), not done yet
     for (int i = 0; i < N; i++) qs_event_replayed(&sc, &w[i], 0, 1);
     sc.cur = NULL;
     int seen = 1; for (int i = 0; i < N; i++) seen &= qs_ev_value(&sc, &w[i]) == 1;
@@ -389,7 +383,7 @@ static void test_many_words(void) {
     CHECK(sc.events.peak == N, "the stats line's words in flight: %u at the commit (it read 0 when only a rebuild sampled it)", sc.events.peak);
     g_done = g_fence; w[5] = 7;
     CHECK(qs_ev_value(&sc, &w[5]) == 7, "done: the word in memory");
-    qs_sub next = {0}; next.fence = ++g_fence; sc.cur = &next;   // signals after they are done: an ADD on memory's value; the done words go at the next rebuild
+    qs_sub next = {0}; next.sub.fence = ++g_fence; sc.cur = &next.sub;   // signals after they are done: an ADD on memory's value; the done words go at the next rebuild
     qs_event_replayed(&sc, &w[1], 1, 2);
     for (int i = 0; i < N; i++) qs_event_replayed(&sc, &w[i], 0, 3);
     sc.cur = NULL;
@@ -399,7 +393,7 @@ static void test_many_words(void) {
 // Waits that hold when first asked, by whom (the stats line, DM_VK_QS_TRACE): a signal queued this frame, one queued in an earlier frame (a double-buffered event word
 // whose last use is still on the GPU: Mario Kart World's 0x...7000 / 0x...7100 pairs alternate frames), or memory. Each wait counts once, also after its park
 static void submit_fr(uint64_t serial, uint64_t frame, const list_t *l) {
-    qs_sub *s = calloc(1, sizeof *s); s->serial = serial; s->fence = ++g_fence; s->frame = frame; s->nh = 1;
+    qs_sub *s = calloc(1, sizeof *s); s->sub.serial = serial; s->sub.fence = ++g_fence; s->sub.frame = frame; s->nh = 1;
     const uint8_t **h = malloc(sizeof *h); h[0] = l->b; s->h = h;
     qs_submit(&sc, s); qs_poll(&sc);
 }
@@ -427,7 +421,7 @@ static void test_pass_sources(void) {
     reset();
 }
 int main(void) {
-    test_many_words(); test_pred(); test_wait_event(); test_whole(); test_queued_values(); test_backlog(); test_nested(); test_wait_sync(); test_valves(); test_pingpong(); test_gate(); test_gate_landed(); test_pass_sources();
+    test_many_words(); test_wait_event(); test_whole(); test_queued_values(); test_backlog(); test_nested(); test_wait_sync(); test_valves(); test_pingpong(); test_gate(); test_gate_landed(); test_pass_sources();
     if (g_fail) { printf("t_android_qsched: %d FAILED\n", g_fail); return 1; }
     printf("PASS: GPU waits across NVN queues (vka_qsched.h): parks, producers, predicates, syncs, signals, valves, gates\n");
     return 0;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The queue scheduler with rt-scheduler's fences and event words against the C it was (old_qsched.h): the same random submissions, completions, CPU stores and releases on
+// rt-scheduler's queue scheduler against the C it was (old_qsched.h): the same random submissions, completions, CPU stores and releases on
 // both, and the same replay order, signals, callbacks and state after every step. It also fails when a state such as a grown table was not reached.
 // Built and run by tests/test_qsched_old_c.py.
 #include <stdio.h>

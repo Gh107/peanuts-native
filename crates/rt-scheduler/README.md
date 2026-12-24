@@ -7,7 +7,7 @@ The decisions behind the runtime's threads and clocks: the audio renderer's upda
 | Layer | `runtime` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_scheduler.h` (cbindgen, checked by `tests/header.rs`) |
-| Takes the place of | the audio update, boost/unboost, and gap-stats decisions in `engine/host/hle_audren.c`; the buffer depth and underrun concealment rules in `engine/host/hle_audio.c`; the stall watchdog's slice and episode rule in `engine/gfx/vk_android/vka_dev.c`; the frame rate rules of `engine/gfx/nvn/nvn_present.c`; the yield back-off, yield pacing, spin wait and short timed wait rules of `engine/host/hle_thread.c`; and `nvn_pace.h`, `nvn_fstep.h`, `nvn_timestamp.h` and `nvn_gpu_ts.h`; `vka_pace.h`, `vka_panel.h`, `vka_acqwait.h`, `vka_present_fit.h` and `engine/peanuts/peanuts_gpufloor.c`; the fences and event words of `vka_qsched.h` (its parks and gates stay in C) |
+| Takes the place of | the audio update, boost/unboost, and gap-stats decisions in `engine/host/hle_audren.c`; the buffer depth and underrun concealment rules in `engine/host/hle_audio.c`; the stall watchdog's slice and episode rule in `engine/gfx/vk_android/vka_dev.c`; the frame rate rules of `engine/gfx/nvn/nvn_present.c`; the yield back-off, yield pacing, spin wait and short timed wait rules of `engine/host/hle_thread.c`; and `nvn_pace.h`, `nvn_fstep.h`, `nvn_timestamp.h` and `nvn_gpu_ts.h`; `vka_pace.h`, `vka_panel.h`, `vka_acqwait.h`, `vka_present_fit.h` and `engine/peanuts/peanuts_gpufloor.c`; the scheduler of `vka_qsched.h` (the command records, the reads of the game's memory and the Vulkan calls stay in C) |
 | Switches | `DM_SPIN`, `DM_AUDREN_BOOST`, `DM_AUDIO_CONCEAL`, `DM_VK_WATCHDOG`, `DM_NVN_GPU_TS`, `DM_PRESENT_HZ`, `DM_PRESENT_INTERVAL`, `DM_THERMAL_CAP`, `DM_FPS_HOLD` (read by `nvn_present.c`), `DM_NVN_REPORT_VALUE_TS`, `DM_VK_ACQ_CPU_WAIT`, `DM_VK_FG_GRID`, `DM_VK_PACE_PANEL`, `DM_VK_PRESENT_GRID`, `DM_VK_PRESENT_PREWAIT`, `PN_GPU_FLOOR_BEAT`, `DM_VK_LATENCY`, `DM_VK_PRESENT_QUEUE_LIMIT`, `DM_VK_PRESENT_EARLY`, `DM_VK_INPUT_PREDICT` |
 
 ## Tests
@@ -16,7 +16,7 @@ The decisions behind the runtime's threads and clocks: the audio renderer's upda
 cargo test --manifest-path crates/Cargo.toml -p rt-scheduler --locked
 python3 -m unittest tests/test_audren_boost.py
 python3 -m unittest tests/test_nvn_old_c.py   # present: the frame rate against the C it replaced
-python3 -m unittest tests/test_qsched_old_c.py   # queue_waits: the whole queue scheduler against the C it was
+python3 -m unittest tests/test_qsched_old_c.py   # queue_sched, queue_waits: the whole queue scheduler against the C it was
 python3 -m unittest tests/test_yield_wait_old_c.py   # yield_wait: hle_thread.c's waits against the C they were
 make -C engine/host/tests audren-hold-rs
 ```
