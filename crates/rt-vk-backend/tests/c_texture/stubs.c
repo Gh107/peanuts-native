@@ -359,8 +359,7 @@ static VkResult create_pipeline_layout(VkDevice d, const VkPipelineLayoutCreateI
 }
 static VkResult create_shader_module(VkDevice d, const VkShaderModuleCreateInfo *i, const VkAllocationCallbacks *a, VkShaderModule *o) {
     put(72);
-    put(i->sType); next_list(i->pNext); put(i->flags); put64(i->codeSize);
-    for (size_t k = 0; k < i->codeSize / 4; k++) put(i->pCode[k]);
+    put(i->sType); next_list(i->pNext); put(i->flags); put(i->codeSize % 4); put(i->pCode[0]);   // (SPIR-V; not which: a shader may change without the C it is called from)
     return made((uint64_t *)o, VK_ERROR_OUT_OF_HOST_MEMORY);
 }
 static VkResult create_compute_pipelines(VkDevice d, VkPipelineCache c, uint32_t n, const VkComputePipelineCreateInfo *i, const VkAllocationCallbacks *a, VkPipeline *o) {
