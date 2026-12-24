@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_gmem_hint_entry			moved	crates/rt-memory/src/gmem_table.rs::fill	crates/rt-memory/src/gmem_table.rs::a_chunk_at_entry_0_leaves_the_sink_alone	
+function	vka_gmem_hints			moved	crates/rt-memory/src/gmem_table.rs::fill	crates/rt-memory/src/gmem_table.rs::the_later_of_two_hints_in_one_entry_stays	
+function	vka_gmem_sink_at			moved	crates/rt-memory/src/gmem_table.rs::pn_mem_gmem_sink_at	crates/rt-memory/src/gmem_table.rs::the_sink_is_aligned_and_inside_its_buffer	

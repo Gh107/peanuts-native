@@ -685,9 +685,9 @@ threadname: $(B)/t_android_thread_name
 run: threadname
 $(B)/t_android_thread_name: t_android_thread_name.c ../plat/plat_thread_name.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_thread_name.c -lpthread
-# Raw global memory's pool table: the lookup hints and the sink (vka_gmem.h; vka_draw.c gmem_map, vka_mem.c vka_mem_sink)
-$(B)/t_android_gmem: t_android_gmem.c $(VKA)/vka_gmem.h ../../gfx/nvn/dmsh_abi.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_gmem.c
+# Raw global memory's pool table: the lookup hints and the sink (crates/rt-memory/src/gmem_table.rs; vka_draw.c gmem_map, vka_mem.c vka_mem_sink)
+$(B)/t_android_gmem: t_android_gmem.c ../../gfx/nvn/dmsh_abi.h ../../include/pn_memory.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_gmem.c $(call RT_LINK,memory)
 # The pace line's parts (crates/rt-scheduler/src/pace.rs)
 $(B)/t_android_pace: t_android_pace.c ../../include/pn_scheduler.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_pace.c $(call RT_LINK,scheduler) -lm

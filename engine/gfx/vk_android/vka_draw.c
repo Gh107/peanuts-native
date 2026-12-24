@@ -75,7 +75,7 @@ static inline int dispatch_skip_key_hit(uint64_t key) {
     return keylist_match(DRAW_STR_ID(PnConfigStrId_DispatchSkipKey), &c, key, 0);
 }
 static void fbl_pass_begin(void);   // PEANUTS: feedback loops (below, beside DY)
-#include "vka_gmem.h"
+#include "../../include/pn_memory.h"
 #include "../nvn/nvn_gpu.h"
 #include "../../host/plat/plat.h"
 #include "vka_gml.h"
@@ -1516,7 +1516,7 @@ static int drv_seg(const vka_dstate *d, int st, int bank, int pool, VkDescriptor
     return 1;
 }
 // Raw global memory's table (dmsh_abi.h DMSH_GMEM_MAP_*): entry 0 empty (its last 8 bytes: the sink, vka_mem_sink), then the placed chunks by address with delta = device address - guest address, unused entries at ~0,
-// and the chunks' lookup hints in word 6 (vka_gmem.h)
+// and the chunks' lookup hints in word 6 (crates/rt-memory/src/gmem_table.rs)
 // (kept while no segment comes or goes: vka_mem_gen, and DM_VK_DRV_MEMO)
 uint64_t vka_mem_gen(void);
 static int gmem_map(VkDescriptorBufferInfo *bi) {
@@ -1526,16 +1526,14 @@ static int gmem_map(VkDescriptorBufferInfo *bi) {
         atomic_store_explicit(&g_gmem_marked, 1, memory_order_relaxed);
         vka_mem_set_gmem_active(1);
     }
+    _Static_assert(PN_MEM_GMEM_ENTRIES == DMSH_GMEM_MAP_ENTRIES && PN_MEM_GMEM_ENTRY == DMSH_GMEM_MAP_ENTRY && PN_MEM_GMEM_HINT_SHIFT == DMSH_GMEM_HINT_SHIFT, "Rust writes the shaders' table");
     size_t n = (size_t)DMSH_GMEM_MAP_ENTRIES * DMSH_GMEM_MAP_ENTRY;
     vka_gmem_gen_t gen = vka_gmem_gen();   // PEANUTS: refresh on segment or virtual-pool map/unmap
     if (g_drv_memo && g_gm.valid && vka_gmem_gen_eq(g_gm.gen, gen)) { *bi = (VkDescriptorBufferInfo){g_gm.s.buf, g_gm.s.off, n}; return 1; }   // PEANUTS
     vka_span s; if (!vka_scratch(n, V.sb_align, &s)) return 0;
-    memset(s.ptr, 0xff, n); memset(s.ptr, 0, DMSH_GMEM_MAP_ENTRY);
-    { uint64_t sink = vka_mem_sink(); memcpy(s.ptr + 24, &sink, 8); }   // entry 0's last words: where an access in no pool goes (vk_android_spv.py gmem_sink)
     static uint64_t lo[DMSH_GMEM_MAP_ENTRIES], hi[DMSH_GMEM_MAP_ENTRIES], bda[DMSH_GMEM_MAP_ENTRIES];
     int k = vka_mem_chunks(lo, hi, bda, DMSH_GMEM_MAP_ENTRIES - 1);
-    for (int i = 0; i < k && i + 1 < DMSH_GMEM_MAP_ENTRIES; i++) { uint64_t e[4] = {lo[i], hi[i], bda[i] - lo[i], 0}; memcpy(s.ptr + (size_t)(i + 1) * DMSH_GMEM_MAP_ENTRY, e, sizeof e); }
-    vka_gmem_hints(s.ptr, lo, hi, k);   // the 2 MiB chunks' lookup hints, none at entry 0 (the sink's words: vka_gmem.h)
+    pn_mem_gmem_table(s.ptr, vka_mem_sink(), lo, hi, bda, k);
     g_gm.valid = 1; g_gm.gen = gen; g_gm.s = s;   // (a segment that came between the read of gen and the table: the next draw sees a new gen and builds it again)
     *bi = (VkDescriptorBufferInfo){s.buf, s.off, n}; return 1;
 }

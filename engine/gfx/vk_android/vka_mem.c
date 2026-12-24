@@ -19,7 +19,6 @@
 #include "vka.h"
 #include "../nvn/nvn_gpu.h"
 #include "../nvn/nvn_dirty.h"
-#include "vka_gmem.h"
 #include "vka_hal.h"
 #include "../../host/dm.h"
 #include <errno.h>
@@ -1272,7 +1271,7 @@ uint64_t vka_mem_sink(void) {
     if (tried || !V.bda) return bda;
     tried = 1;
     const PnVkbSegDevice d = seg_dev();
-    bda = vka_gmem_sink_at(pn_vkb_seg_sink(&d, 2 * VKA_GMEM_SINK_ALIGN));   // 8 KiB aligned inside the buffer: its low word never reads as a hint (vka_gmem.h)
+    bda = pn_mem_gmem_sink_at(pn_vkb_seg_sink(&d, 2 * PN_MEM_GMEM_SINK_ALIGN));   // 8 KiB aligned inside the buffer: its low word never reads as a hint (crates/rt-memory/src/gmem_table.rs)
     return bda;   // (kept for the process's life)
 }
 

@@ -26,6 +26,7 @@
 //! - [`pending_givebacks`]: segments detached and not yet given back, and the wait for them (`vka_mem.c`).
 //! - [`place_diag`]: what placed memory was asked for, and ranges placed again after a give-back (`vka_mem.c`, logging).
 //! - [`pool_parts`]: large memory pools placed by parts, and joining the parts (`vka_mem.c`).
+//! - [`gmem_table`]: the table shaders find a guest address's pool in, with its lookup hints and the sink (`vka_draw.c` `gmem_map`).
 //! - [`gmem_radix`]: 3-level (`9+9+9`) radix page table for 39-bit `gmem_map` guest-to-BDA
 //!   translation with sink fallback.
 //! - [`gml_coalesce`]: guest-memory range coalescing with gap/size caps and single-tenant alias
@@ -70,6 +71,7 @@ pub mod ffi;
 pub mod file_pieces;
 pub mod flushed;
 pub mod gmem_radix;
+pub mod gmem_table;
 pub mod gml_coalesce;
 pub mod guest;
 pub mod imgfam;

@@ -140,6 +140,26 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define PN_MEM_RADIX_VA_LIMIT (1ull << PN_MEM_RADIX_VA_BITS)
 
 /**
+ * The table's entries, `DMSH_GMEM_MAP_ENTRIES` (`vka_draw.c` compares them).
+ */
+#define PN_MEM_GMEM_ENTRIES 8192
+
+/**
+ * The bytes of an entry, `DMSH_GMEM_MAP_ENTRY`.
+ */
+#define PN_MEM_GMEM_ENTRY 32
+
+/**
+ * A hint is for a chunk of this many bytes, as a power of two: `DMSH_GMEM_HINT_SHIFT`.
+ */
+#define PN_MEM_GMEM_HINT_SHIFT 21
+
+/**
+ * The sink's alignment. Its buffer has twice as many bytes.
+ */
+#define PN_MEM_GMEM_SINK_ALIGN 8192
+
+/**
  * Default maximum gap in bytes bridged when coalescing adjacent ranges (`0` = touching only).
  */
 #define PN_MEM_GML_DEFAULT_MAX_GAP 0
@@ -2716,6 +2736,26 @@ void pn_mem_flushed_drop(const PnNvnMemoryPool *pool);
  * Whether the CPU flushed any of the `size` bytes at `at`, in a live pool.
  */
 bool pn_mem_flushed_any(uint64_t at, uint64_t size);
+
+/**
+ * Writes raw global memory's table: `sink`, and the `n` placed chunks `[lo[i], hi[i])` at device address `bda[i]`, in address
+ * order (`vka_mem_chunks`). Chunks past the last entry are left out.
+ *
+ * # Safety
+ * `table` must be writable for [`PN_MEM_GMEM_ENTRIES`] entries of [`PN_MEM_GMEM_ENTRY`] bytes. With `n` above 0, `lo`, `hi`
+ * and `bda` must be readable for `n` values each. None of them may overlap the table.
+ */
+void pn_mem_gmem_table(uint8_t *table,
+                       uint64_t sink,
+                       const uint64_t *lo,
+                       const uint64_t *hi,
+                       const uint64_t *bda,
+                       int32_t n);
+
+/**
+ * The sink's address in a buffer at device address `raw`, of twice [`PN_MEM_GMEM_SINK_ALIGN`] bytes.
+ */
+uint64_t pn_mem_gmem_sink_at(uint64_t raw);
 
 /**
  * Pure shape predicate: returns `1` if a texture may share an allocation with its resolution
