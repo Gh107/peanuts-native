@@ -1,5 +1,5 @@
 // swkbd unit test (takes seconds): lay out a ShowKeyboardArg by hand following the SDK layout, have swkbd_show write back the String, and all expected bytes are computed by hand.
-// Build and run: cd engine/host/tests && clang -O1 -I.. -o /tmp/t_swkbd t_swkbd.c ../hle_swkbd.c && /tmp/t_swkbd
+// Build and run: make -C engine/host/tests GAME=<id> build/t_swkbd, then run it
 #include "../hle.h"
 #include <stdio.h>
 

@@ -1,0 +1,8 @@
+kind	name	function	commit	fate	where	test	why
+function	a64_is_ret			moved	crates/rt-horizon/src/swkbd.rs::setter	crates/rt-horizon/src/swkbd.rs::the_layout_is_read_off_the_setters	
+function	swkbd_a64_ldr_arg			moved	crates/rt-horizon/src/swkbd.rs::work	crates/rt-horizon/src/swkbd.rs::the_layout_is_read_off_the_setters	
+function	swkbd_a64_str_x0			moved	crates/rt-horizon/src/swkbd.rs::setter	crates/rt-horizon/src/swkbd.rs::the_layout_is_read_off_the_setters	
+function	swkbd_a64_strb_x0			moved	crates/rt-horizon/src/swkbd.rs::setter	crates/rt-horizon/src/swkbd.rs::the_layout_is_read_off_the_setters	
+function	swkbd_put			moved	crates/rt-horizon/src/swkbd.rs::pn_hz_swkbd_put	crates/rt-horizon/src/swkbd.rs::the_text_stays_in_the_games_string	
+function	swkbd_u16_to_u8			moved	crates/rt-horizon/src/swkbd.rs::to_utf8	crates/rt-horizon/src/swkbd.rs::texts_go_to_utf8_and_back	
+function	swkbd_u8_to_u16			moved	crates/rt-horizon/src/swkbd.rs::to_utf16	crates/rt-horizon/src/swkbd.rs::no_character_is_cut	

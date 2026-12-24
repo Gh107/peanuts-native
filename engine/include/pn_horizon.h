@@ -108,6 +108,11 @@
 #define PN_PAD_PLAYERS 8
 
 /**
+ * The bytes of the applet's text buffers (GetRequiredStringBufferSize).
+ */
+#define PN_SWKBD_TEXT 2004
+
+/**
  * The layout of the SDK's command headers.
  */
 enum PnAudrenHeader
@@ -400,6 +405,36 @@ typedef struct PnPadRead {
      */
     int32_t axes[4];
 } PnPadRead;
+
+/**
+ * Where the SDK's setters put what moves between SDK versions, as offsets in the argument; -1 for what the SDK has no setter
+ * for, or one whose code is not known.
+ */
+typedef struct PnSwkbdLayout {
+    /**
+     * The work buffer's address.
+     */
+    int32_t work;
+    /**
+     * The text check: whether it is on, the callback, the callback that takes user data, and that data.
+     */
+    int32_t tc_flag;
+    int32_t tc_cb;
+    int32_t tc_cb_ud;
+    int32_t tc_ud;
+} PnSwkbdLayout;
+
+/**
+ * What a keyboard shows: UTF-8 texts that end with a 0, the limit of characters (0 or less: none) and the least.
+ */
+typedef struct PnSwkbdRequest {
+    int32_t max;
+    int32_t min;
+    char title[196];
+    char sub[388];
+    char guide[772];
+    char initial[3007];
+} PnSwkbdRequest;
 
 #ifdef __cplusplus
 extern "C" {
@@ -710,6 +745,67 @@ uint32_t pn_hz_pad_ids(const uint32_t *ids,
 struct PnPadRead pn_hz_pad_merge(uint64_t buttons,
                                  const uint64_t *axes,
                                  uint32_t n);
+
+/**
+ * Reads the layout off the code of the SDK's SetInitialText, SetTextCheckCallback and SetTextCheckCallback with user data, each
+ * null when the SDK has none. Without them: the first SDK's work buffer, and no text check.
+ *
+ * # Safety
+ * The three are null or functions of the SDK; `set_text` has 64 readable instructions, or loads the work buffer before.
+ */
+struct PnSwkbdLayout pn_hz_swkbd_layout(const uint32_t *set_text,
+                                        const uint32_t *set_check,
+                                        const uint32_t *set_check_ud);
+
+/**
+ * [`to_utf8`] of up to `n` units at `text` into `cap` bytes; the rest of them are 0.
+ *
+ * # Safety
+ * `text` is readable up to its 0 or `n` units; `out` has room for `cap` bytes and does not overlap it.
+ */
+size_t pn_hz_swkbd_utf8(const uint16_t *text,
+                        size_t n,
+                        char *out,
+                        size_t cap);
+
+/**
+ * [`to_utf16`] of `text` into `cap` units; the rest of them are 0.
+ *
+ * # Safety
+ * `text` ends with a 0; `out` has room for `cap` units and does not overlap it.
+ */
+size_t pn_hz_swkbd_utf16(const char *text, size_t max, uint16_t *out, size_t cap);
+
+/**
+ * Reads what a ShowKeyboardArg asks the keyboard to show.
+ *
+ * # Safety
+ * `arg` is an argument of the SDK `layout` was read from, with its work buffer; `request` is writable.
+ */
+void pn_hz_swkbd_request(const uint8_t *arg,
+                         struct PnSwkbdLayout layout,
+                         struct PnSwkbdRequest *request);
+
+/**
+ * Writes the text into the game's String (+0 buffer, +8 capacity), in the argument's encoding and cut to `max` UTF-16 units (0
+ * or less: no limit), and zeros after it. ReadCloseResultAndString only reads the capacity (Pikmin 4: sdk+0x39b7d0), so it
+ * stays; a String without a buffer takes nothing.
+ *
+ * # Safety
+ * `string` is a String with its buffer, `arg` a ShowKeyboardArg; `text` ends with a 0.
+ */
+void pn_hz_swkbd_put(const void *string,
+                     const uint8_t *arg,
+                     int32_t max,
+                     const char *text);
+
+/**
+ * The message a text check left in the dialog buffer, as UTF-8 cut to `cap` bytes with its 0.
+ *
+ * # Safety
+ * `arg` is a ShowKeyboardArg; `dialog` has `PN_SWKBD_TEXT` bytes and `message` room for `cap`.
+ */
+void pn_hz_swkbd_dialog(const uint8_t *arg, const uint8_t *dialog, char *message, size_t cap);
 
 #ifdef __cplusplus
 }  // extern "C"

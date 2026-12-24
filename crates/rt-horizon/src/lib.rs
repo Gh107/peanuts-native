@@ -10,6 +10,7 @@
 //!   in it (`hle_fs.c`).
 //! - [`mii`]: the Miis a game sees, and the stand-in for the data their heads are built from (`hle_mii.c`).
 //! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`hle_hid.c`).
+//! - [`swkbd`]: what the software keyboard reads of a game and writes back (`hle_swkbd.c`).
 //!
 //! The C side reaches this crate through `engine/include/pn_horizon.h`.
 
@@ -19,3 +20,4 @@ pub mod audren_svc;
 pub mod fs_paths;
 pub mod mii;
 pub mod pads;
+pub mod swkbd;
