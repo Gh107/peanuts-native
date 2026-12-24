@@ -74,7 +74,12 @@ fn an_image_that_goes_takes_its_slots_with_it() {
     );
     t.again();
     assert_eq!(t.next_lost(), Some(4));
+    assert_eq!(t.zeroed, 0, "an image took slot 1, nothing slot 4");
     assert_eq!(t.put(4, 0xf, 0), Some(0xa), "zeros, of no image that goes");
+    assert_eq!(t.zeroed, 1);
+    assert_eq!(t.put(4, 0xf, 0), None, "zeros already");
+    assert_eq!(t.put(9, 0xf, 0), Some(0xe), "no image went from this one");
+    assert_eq!(t.zeroed, 1);
     t.still_lost(4);
     t.again();
     assert_eq!(t.next_lost(), None);

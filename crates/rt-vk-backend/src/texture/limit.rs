@@ -7,6 +7,7 @@
 //! The caller of everything here holds the cache's lock, unless it says otherwise.
 
 use super::lifetime::{cache, lock_free_pressed};
+use super::pool::zeroed;
 use super::{Tex, tex};
 use crate::diag::cfmt::Hex;
 use rt_config::epochs::PnEpochGateId;
@@ -620,8 +621,13 @@ impl Tex {
         let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
         static PRUNES: AtomicU32 = AtomicU32::new(0);
         if gone != 0 && !quiet && some(&PRUNES, 128) {
+            // the slots of the images evicted here are written at the next submission: the next line counts them
+            let slots = match zeroed() {
+                0 => String::new(),
+                n => format!("; {n} pool slots of images that went given zeros since the start"),
+            };
             self.log(format!(
-                "image cache pruned{}: evicted {gone} images unused for {age}+ frames ({:.1} MiB freed, {} live remaining, {:.1} MiB, limit {:.0} MiB){}",
+                "image cache pruned{}: evicted {gone} images unused for {age}+ frames ({:.1} MiB freed, {} live remaining, {:.1} MiB, limit {:.0} MiB){slots}{}",
                 if cold { " (cold)" } else { "" },
                 mib(freed),
                 // SAFETY: the cache.
