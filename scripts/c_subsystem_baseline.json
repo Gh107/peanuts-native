@@ -560,8 +560,8 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/tests/t_peanuts_kernel.c": {
-      "ceiling": 138,
-      "exception": "upstream/dev intake ba5eb6f58a"
+      "ceiling": 184,
+      "exception": "lock words whose owner is no thread, and those whose owner is one"
     },
     "engine/host/tests/t_peanuts_local.c": 228,
     "engine/host/tests/t_peanuts_lockspin_host.c": {
