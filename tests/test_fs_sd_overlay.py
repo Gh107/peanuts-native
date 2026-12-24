@@ -4,7 +4,7 @@ A path with no mount name never reaches an entry an Unmount freed (its name is e
 A write never changes a mod's file: OpenFile for writing gets the game's own copy (made from the mod's), the game reads that copy back, and a delete of a file
 only a mod has answers "not found" with the mod's file kept. OpenFile's path lines are compiled as they are, so the harness opens files as the host does.
 The path lookup of hle_fs.c (from the case-name comment to host_path_ex) is compiled as it is, with the few host functions it calls stubbed below
-and rt-memory's path rules (pn_fs_*) linked."""
+and rt-horizon's path rules (pn_hz_fs_*) linked."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -30,7 +30,7 @@ HARNESS = r'''
 #include <sys/stat.h>
 #include <sys/xattr.h>
 #include <unistd.h>
-#include "pn_memory.h"
+#include "pn_horizon.h"
 #define PLAT_ENOATTR ENODATA
 static void die(const char *m) { fprintf(stderr, "die: %s\n", m); exit(2); }
 static ssize_t plat_getxattr(const char *p, const char *n, void *b, size_t k) { return lgetxattr(p, n, b, k); }
@@ -67,7 +67,7 @@ WRITES = r'''
 #include <sys/stat.h>
 #include <sys/xattr.h>
 #include <unistd.h>
-#include "pn_memory.h"
+#include "pn_horizon.h"
 #define PLAT_ENOATTR ENODATA
 #define LOG(...) ((void)0)
 #define PATH_LOCK() ((void)0)

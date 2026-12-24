@@ -35,7 +35,6 @@
 //! - [`seg_linger`]: bounded placed-segment linger cache (`refs == 0` grace period) with churn
 //!   detection and adaptive async give-back hysteresis.
 //! - [`extents`]: first-fit aligned free-extent allocator for image memory blocks (`vka_imgmem.c`).
-//! - [`fs_paths`]: how a guest path is read, and the size of a RomFS's file table (`hle_fs.c`).
 //! - `fd_log`: the file descriptors the process has open, for the log (`DM_FD_LOG`).
 //! - [`mapbudget`]: process memory-maps budget policy and zero-allocation `/proc/self/maps` histogram (`vka_mem.c`).
 //! - [`imgfam`]: live resolution-variant image families and shared allocation planning
@@ -63,7 +62,6 @@ pub mod fd_log;
 pub mod ffi;
 pub mod file_pieces;
 pub mod flushed;
-pub mod fs_paths;
 pub mod gmem_radix;
 pub mod gml_coalesce;
 pub mod guest;
@@ -110,7 +108,6 @@ pub use fb_set::{
 
 pub use extents::*;
 pub use ffi::*;
-pub use fs_paths::*;
 pub use gmem_radix::{
     GmemRadix, PN_MEM_RADIX_ENTRIES, PN_MEM_RADIX_LEVEL_BITS, PN_MEM_RADIX_LEVEL_MASK,
     PN_MEM_RADIX_PAGE_MASK, PN_MEM_RADIX_PAGE_SHIFT, PN_MEM_RADIX_PAGE_SIZE, PN_MEM_RADIX_VA_BITS,

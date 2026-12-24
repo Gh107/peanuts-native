@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The path functions of engine/host/hle_fs.c (new_fs_paths.h, cut out of it by tests/test_fs_paths_old_c.py) with rt-memory's rules under them, against the C they were
+// The path functions of engine/host/hle_fs.c (new_fs_paths.h, cut out of it by tests/test_fs_paths_old_c.py) with rt-horizon's rules under them, against the C they were
 // (old_fs_paths.h): the same random guest paths to both, and the same answer, errno, host path and lookups from each. It also fails when a case was never reached.
 #include <errno.h>
 #include <pthread.h>
@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
-#include "pn_memory.h"
+#include "pn_horizon.h"
 
 // The host around those functions: every lookup on the disk is a line in the log
 static char log_text[1 << 16];
@@ -102,8 +102,8 @@ static void one_table(void) {
     size_t ndir = 1, dbytes = 0x18, nfile = 0, fbytes = 0; PnRomfsTables t = {0};
     for (unsigned k = R(R(4) ? 40 : 3000); k; k--) {
         int file = R(3) != 0; size_t nlen = R(0x301);
-        *(file ? &nfile : &ndir) += 1; *(file ? &fbytes : &dbytes) += old_entry(file, nlen); pn_fs_romfs_add(&t, file, nlen);
-        size_t a = old_work_size(ndir, dbytes, nfile, fbytes), b = pn_fs_romfs_work_size(&t);
+        *(file ? &nfile : &ndir) += 1; *(file ? &fbytes : &dbytes) += old_entry(file, nlen); pn_hz_fs_romfs_add(&t, file, nlen);
+        size_t a = old_work_size(ndir, dbytes, nfile, fbytes), b = pn_hz_fs_romfs_work_size(&t);
         if (a != b && failed++ < 5) printf("DIFF table of %zu directories, %zu files: %zu %zu\n", ndir, nfile, a, b);
     }
 }

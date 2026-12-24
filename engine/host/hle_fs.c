@@ -6,7 +6,7 @@
 // Struct layout follows the public Horizon ABI: DirectoryEntry = {char name[0x301], pad[3], s8 type, pad[3], s64 size} (0x310 bytes).
 #include "hle.h"
 #include "../include/pn_rt_env.h"
-#include "../include/pn_memory.h"   // how a guest path is read (pn_fs_*, crates/rt-memory/src/fs_paths.rs)
+#include "../include/pn_horizon.h"   // how a guest path is read (pn_hz_fs_*, crates/rt-horizon/src/fs_paths.rs)
 #include "front.h"
 #include <dirent.h>
 #include <errno.h>
@@ -316,13 +316,13 @@ static int rom_overlay_path(const mount_t *m, const char *rest, char *out, size_
 // A path on an image mount: returns 1 with the mount in *mi and the entry in *k (-1 with errno set when there is none); 0 for a path on any other mount, or one an overlay folder (DM_ROMFS_OVERLAY) has, which then opens as a host file
 // img_path_ref acquires an image slot reference and returns (si, gen) so callers can use g_imgs[si].img safely after releasing PATH_LOCK()
 static int img_path_ex(const char *p, int *mi, int64_t *k, int hold_ref, int *si_out, uint16_t *gen_out) {
-    PATH_LOCK(); char fwd[1024]; p = pn_fs_fwd_slashes(p, fwd, sizeof fwd);
-    size_t ln = pn_fs_mount_len(p); if (!ln) return 0;
+    PATH_LOCK(); char fwd[1024]; p = pn_hz_fs_fwd_slashes(p, fwd, sizeof fwd);
+    size_t ln = pn_hz_fs_mount_len(p); if (!ln) return 0;
     for (int i = 0; i < g_nmnt; i++) {
         if (strlen(g_mnt[i].name) != ln || strncmp(g_mnt[i].name, p, ln)) continue;
         if (!g_mnt[i].img) return 0;
         char normed[1024]; const char *rest = p + ln + 1; *mi = i;
-        if (!path_ok(pn_fs_normalize(&rest, normed, sizeof normed))) { *k = -1; return 1; }
+        if (!path_ok(pn_hz_fs_normalize(&rest, normed, sizeof normed))) { *k = -1; return 1; }
         char ov[1024]; if (g_mnt[i].overlay[0] && rom_overlay_path(&g_mnt[i], rest, ov, sizeof ov)) return 0;
         *k = img_find(g_mnt[i].img, rest);
         if (hold_ref && *k >= 0) {
@@ -556,14 +556,14 @@ static int path_component(char *parent, size_t n, const char *name, int create, 
     if (len + k + 2 > n) { errno = ENAMETOOLONG; return 0; }
     parent[len] = '/'; memcpy(parent + len + 1, physical, k + 1); return 1;
 }
-static int path_ok(int r) {   // whether a pn_fs_* call took the path, with errno as the callers report it
+static int path_ok(int r) {   // whether a pn_hz_fs_* call took the path, with errno as the callers report it
     if (r < 0) errno = r == PN_FS_TOO_LONG ? ENAMETOOLONG : ENOENT;
     return r >= 0;
 }
 static int root_path(const char *root, const char *rest, char *out, size_t n, int ro) {   // ro: the folder never changes, so its name index may be used
     strlcpy(out, root, n);
     char part[0x301]; int r;
-    while ((r = pn_fs_next_part(&rest, part, sizeof part, NULL)) > 0)
+    while ((r = pn_hz_fs_next_part(&rest, part, sizeof part, NULL)) > 0)
         if (!path_component(out, n, part, 0, ro)) return 0;
     return path_ok(r);
 }
@@ -596,17 +596,17 @@ static int rom_overlay_path(const mount_t *m, const char *rest, char *out, size_
 // create 1 only allows the last component to not exist yet; intermediate directories still need an exact match.
 // create 2, a write to an entry that exists: on a writable mount with an overlay (the SD card) only the game's own folder, so a mod's copy is never changed
 static int host_path_ex(const char *p, char *out, size_t n, int *ro, int create) {
-    char fwd[1024]; p = pn_fs_fwd_slashes(p, fwd, sizeof fwd);
-    size_t ln = pn_fs_mount_len(p); if (!ln) { errno = ENOENT; return 0; }
+    char fwd[1024]; p = pn_hz_fs_fwd_slashes(p, fwd, sizeof fwd);
+    size_t ln = pn_hz_fs_mount_len(p); if (!ln) { errno = ENOENT; return 0; }
     for (int i = 0; i < g_nmnt; i++) {
         if (strlen(g_mnt[i].name) != ln || strncmp(g_mnt[i].name, p, ln)) continue;
         if (ro) *ro = g_mnt[i].ro;
         char normed[1024]; const char *rest = p + ln + 1;
-        if (!path_ok(pn_fs_normalize(&rest, normed, sizeof normed))) return 0;
+        if (!path_ok(pn_hz_fs_normalize(&rest, normed, sizeof normed))) return 0;
         if (g_mnt[i].overlay[0] && (!create || (create == 2 && g_mnt[i].ro))) return rom_overlay_path(&g_mnt[i], rest, out, n);
         strlcpy(out, g_mnt[i].dir, n);
         char part[0x301]; int r; bool last;
-        while ((r = pn_fs_next_part(&rest, part, sizeof part, &last)) > 0)
+        while ((r = pn_hz_fs_next_part(&rest, part, sizeof part, &last)) > 0)
             if (!path_component(out, n, part, create == 1 && last, g_mnt[i].ro)) return 0;
         return path_ok(r);
     }
@@ -623,12 +623,12 @@ static int is_save_mount_n(const char *p, size_t ln) {
     return 0;
 }
 static int is_save_path(const char *p) {
-    return is_save_mount_n(p, pn_fs_mount_len(p));
+    return is_save_mount_n(p, pn_hz_fs_mount_len(p));
 }
 
 static int set_guest_name(const char *hp, const char *path) {
     char fwd[1024], guest[0x301];
-    if (!path_ok(pn_fs_last_part(pn_fs_fwd_slashes(path, fwd, sizeof fwd), guest, sizeof guest))) return -1;
+    if (!path_ok(pn_hz_fs_last_part(pn_hz_fs_fwd_slashes(path, fwd, sizeof fwd), guest, sizeof guest))) return -1;
     const char *physical = strrchr(hp, '/') + 1;
     if (strcmp(physical, guest)) return plat_setxattr(hp, FS_GUEST_NAME, guest, strlen(guest));
     if (!plat_removexattr(hp, FS_GUEST_NAME) || errno == PLAT_ENOATTR) return 0;
@@ -655,7 +655,7 @@ static int sd_copy_up(const char *path, char *out, size_t n) {
 }
 // An entry the game sees on the SD card, a mod's too: creating it answers "already exists", as on a console
 static int sd_view_has(const char *path) {
-    size_t ln = pn_fs_mount_len(path); char v[1024];
+    size_t ln = pn_hz_fs_mount_len(path); char v[1024];
     if (!ln) return 0;
     for (int i = 0; i < g_nmnt; i++)
         if (g_mnt[i].overlay[0] && !g_mnt[i].ro && strlen(g_mnt[i].name) == ln && !strncmp(g_mnt[i].name, path, ln))
@@ -711,7 +711,7 @@ static void romfs_tables(const char *dir, PnRomfsTables *t, int depth) {
     if (!d) return;
     while ((e = readdir(d))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || !guest_name(dir, e->d_name, g, sizeof g)) continue;
-        pn_fs_romfs_add(t, e->d_type != DT_DIR, strlen(g));
+        pn_hz_fs_romfs_add(t, e->d_type != DT_DIR, strlen(g));
         if (e->d_type == DT_DIR && depth < 64 && snprintf(hp, sizeof hp, "%s/%s", dir, e->d_name) < (int)sizeof hp) romfs_tables(hp, t, depth + 1);
     }
     closedir(d);
@@ -722,10 +722,10 @@ static size_t romfs_work_size(const char *dir) {
     if (nup_is_spec(dir) || pn_nsp_is_spec(dir) || (!stat(dir, &st) && S_ISREG(st.st_mode))) {   // or a dump spec (peanuts_nsp.h)
         romfs_img *m = img_open(dir);
         if (!m) return 0x1000;
-        for (uint64_t k = 1; k < m->n; k++) pn_fs_romfs_add(&t, m->e[k].type != 0, m->e[k].nlen);
+        for (uint64_t k = 1; k < m->n; k++) pn_hz_fs_romfs_add(&t, m->e[k].type != 0, m->e[k].nlen);
         romfs_image_close(m);
     } else romfs_tables(dir, &t, 0);
-    return pn_fs_romfs_work_size(&t);
+    return pn_hz_fs_romfs_work_size(&t);
 }
 static int aoc_dir(char *dir, size_t n, int index) {
     const char *base = pn_env_get("DM_AOC_DIR"); struct stat st;
@@ -833,7 +833,7 @@ HLE_FORCE("_ZN2nn2fs9IsMountedEPKc", "fsp-srv; looks up the host mount table", i
 // its own empty mount table. Ace Attorney Investigations Collection (Unity 2022 IL2CPP): File.Exists → SystemNative_Stat → stat → open failed with no nn::fs call at all, so Addressables
 // never found StreamingAssets/aa/settings.json and the game crashed on a null asset (main+0x31100ec; found by armyja, GitHub issue #18). The mount name is the part before ':', as in FindFileSystem
 HLE_FORCE("_ZN2nn2fs13IsPathMountedEPKc", "fsp-srv; looks up the host mount table", int, h_fs_IsPathMounted, const char *path) {   // bool in w0: 1 / 0
-    size_t ln = pn_fs_mount_len(path);
+    size_t ln = pn_hz_fs_mount_len(path);
     PATH_LOCK();
     for (int i = 0; ln && i < g_nmnt; i++) if (strlen(g_mnt[i].name) == ln && !strncmp(g_mnt[i].name, path, ln)) return 1;
     if (g_flag.fs) LOG("fs path not mounted: %s", path ? path : "(null)");
@@ -1805,7 +1805,7 @@ HLE_FORCE("_ZN2nn2fs12GetEntryTypeEPNS0_18DirectoryEntryTypeEPKc", "fsp-srv → 
 // ---------- Directories ----------
 typedef struct { DIR *d; char path[1024]; DIR *od; char opath[1024]; DirectoryEntry *snap; int64_t nsnap, psnap; int mode; } dirh_t;
 static void dir_snapshot(dirh_t *h, const mount_t *m, const char *rest) {
-    char fwd[1024]; rest = pn_fs_fwd_slashes(rest, fwd, sizeof fwd);
+    char fwd[1024]; rest = pn_hz_fs_fwd_slashes(rest, fwd, sizeof fwd);
     char *roots = strdup(m->overlay);
     size_t cap = 2048; char (*names)[0x301] = malloc(cap * sizeof *names);
     const char **all = calloc(65, sizeof *all);

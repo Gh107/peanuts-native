@@ -320,10 +320,7 @@
     "engine/host/hle_fontll.c": 167,
     "engine/host/hle_fpslock.c": 887,
     "engine/host/hle_friends.c": 103,
-    "engine/host/hle_fs.c": {
-      "ceiling": 2015,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
+    "engine/host/hle_fs.c": 1953,
     "engine/host/hle_glslc.c": 47,
     "engine/host/hle_guestthread.c": 89,
     "engine/host/hle_haptics.c": 95,

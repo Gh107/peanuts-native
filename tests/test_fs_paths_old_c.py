@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""The path functions of engine/host/hle_fs.c, linked with the rules of rt-memory they call, against the C they were (crates/rt-memory/tests/old_c)."""
+"""The path functions of engine/host/hle_fs.c, linked with the rules of rt-horizon they call, against the C they were (crates/rt-horizon/tests/old_c)."""
 
 import re
 import tempfile
@@ -11,7 +11,7 @@ if __package__:
 else:
     from native_tools import ROOT, host_hal_lib, run_native
 
-OLD_C = ROOT / "crates/rt-memory/tests/old_c"
+OLD_C = ROOT / "crates/rt-horizon/tests/old_c"
 FUNCTIONS = ("path_ok", "img_path_ex", "root_path", "host_path_ex", "is_save_mount_n", "is_save_path", "set_guest_name")
 
 

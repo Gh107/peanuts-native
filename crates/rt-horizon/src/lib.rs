@@ -4,7 +4,9 @@
 //! `engine/host`. Guest memory itself is `rt-memory`'s, threads and pace are `rt-scheduler`'s.
 //!
 //! - [`audren`]: the SDK audio renderer's work buffer size and command lists (`hle_audren.c`).
+//! - [`fs_paths`]: how a guest path is read, and the size of a RomFS's file table (`hle_fs.c`).
 //!
 //! The C side reaches this crate through `engine/include/pn_horizon.h`.
 
 pub mod audren;
+pub mod fs_paths;

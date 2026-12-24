@@ -110,7 +110,7 @@ fn buckets(mut n: usize) -> usize {
 /// # Safety
 /// `p` is null or a C string; `buf` has room for `n` bytes and does not overlap it.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_fs_fwd_slashes(
+pub unsafe extern "C" fn pn_hz_fs_fwd_slashes(
     p: *const c_char,
     buf: *mut c_char,
     n: usize,
@@ -140,7 +140,7 @@ pub unsafe extern "C" fn pn_fs_fwd_slashes(
 /// # Safety
 /// `p` is null or a C string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_fs_mount_len(p: *const c_char) -> usize {
+pub unsafe extern "C" fn pn_hz_fs_mount_len(p: *const c_char) -> usize {
     if p.is_null() {
         return 0;
     }
@@ -154,13 +154,13 @@ pub unsafe extern "C" fn pn_fs_mount_len(p: *const c_char) -> usize {
 /// Metroid Dread's stream sound paths are `rom:/system/snd/../../sounds/streams/...`: ".." used to be reported as not found,
 /// and Atk's stream load task got an unexpected error code and aborted (main+0x1225a8c).
 ///
-/// Only a path with a "/." is normalized: `*rest` is then `out`. Any other is left as it is, for `pn_fs_next_part`. 1, or
+/// Only a path with a "/." is normalized: `*rest` is then `out`. Any other is left as it is, for `pn_hz_fs_next_part`. 1, or
 /// `PN_FS_NOT_FOUND` or `PN_FS_TOO_LONG` with `*rest` as it was.
 ///
 /// # Safety
 /// `*rest` is a C string; `out` has room for `n` bytes and does not overlap it.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_fs_normalize(
+pub unsafe extern "C" fn pn_hz_fs_normalize(
     rest: &mut *const c_char,
     out: *mut c_char,
     n: usize,
@@ -181,13 +181,13 @@ pub unsafe extern "C" fn pn_fs_normalize(
 }
 
 /// The next component of `*rest` that is not ".", copied to `part`, with `*rest` moved behind it: 1; 0 at the end of the path.
-/// ".." is `PN_FS_NOT_FOUND`: no lookup on the disk may leave the mount's folder (`pn_fs_normalize` has resolved the ones a
+/// ".." is `PN_FS_NOT_FOUND`: no lookup on the disk may leave the mount's folder (`pn_hz_fs_normalize` has resolved the ones a
 /// game may use). `last` is null or gets whether nothing but slashes follows.
 ///
 /// # Safety
 /// `*rest` is a C string; `part` has room for `n` bytes and does not overlap it.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_fs_next_part(
+pub unsafe extern "C" fn pn_hz_fs_next_part(
     rest: &mut *const c_char,
     part: *mut c_char,
     n: usize,
@@ -226,7 +226,7 @@ pub unsafe extern "C" fn pn_fs_next_part(
 /// # Safety
 /// `path` is a C string; `name` has room for `n` bytes and does not overlap it.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_fs_last_part(
+pub unsafe extern "C" fn pn_hz_fs_last_part(
     path: *const c_char,
     name: *mut c_char,
     n: usize,
@@ -247,7 +247,7 @@ pub unsafe extern "C" fn pn_fs_last_part(
 
 /// Counts one entry with a name of `name_len` bytes (padded to 4 in the table).
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_fs_romfs_add(t: &mut PnRomfsTables, file: bool, name_len: usize) {
+pub extern "C" fn pn_hz_fs_romfs_add(t: &mut PnRomfsTables, file: bool, name_len: usize) {
     let name = name_len.wrapping_add(3) & !3;
     let (count, bytes, entry) = if file {
         (&mut t.files, &mut t.file_bytes, FILE_ENTRY)
@@ -261,7 +261,7 @@ pub extern "C" fn pn_fs_romfs_add(t: &mut PnRomfsTables, file: bool, name_len: u
 /// The bytes of the file table, as `RomFsFileSystem::GetRequiredWorkingMemorySize` sizes it: the directory and file hash
 /// tables (4 bytes a bucket) and the entries, the root's (a directory with an empty name) included.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_fs_romfs_work_size(t: &PnRomfsTables) -> usize {
+pub extern "C" fn pn_hz_fs_romfs_work_size(t: &PnRomfsTables) -> usize {
     buckets(t.dirs.wrapping_add(1))
         .wrapping_mul(4)
         .wrapping_add(t.dir_bytes.wrapping_add(DIR_ENTRY))
@@ -285,7 +285,7 @@ mod tests {
     fn slashes(p: &[u8], n: usize) -> (bool, Vec<u8>) {
         let (p, mut buf) = (c(p), vec![0x55u8; n]);
         // SAFETY: a C string, and the buffer's own size.
-        let q = unsafe { pn_fs_fwd_slashes(p.as_ptr(), buf.as_mut_ptr().cast(), n) };
+        let q = unsafe { pn_hz_fs_fwd_slashes(p.as_ptr(), buf.as_mut_ptr().cast(), n) };
         // SAFETY: `p`, or the buffer the call filled.
         let out = unsafe { CStr::from_ptr(q) }.to_bytes().to_vec();
         (q != p.as_ptr(), out)
@@ -295,7 +295,7 @@ mod tests {
         let (p, mut out) = (c(p), vec![0x55u8; n]);
         let mut rest = p.as_ptr();
         // SAFETY: a C string, and the buffer's own size.
-        let r = unsafe { pn_fs_normalize(&mut rest, out.as_mut_ptr().cast(), n) };
+        let r = unsafe { pn_hz_fs_normalize(&mut rest, out.as_mut_ptr().cast(), n) };
         if r < 0 {
             assert_eq!(rest, p.as_ptr());
             return Err(r);
@@ -310,8 +310,9 @@ mod tests {
         let (mut rest, mut last) = (p.as_ptr(), false);
         loop {
             // SAFETY: a C string, and the buffer's own size.
-            let r =
-                unsafe { pn_fs_next_part(&mut rest, part.as_mut_ptr().cast(), n, Some(&mut last)) };
+            let r = unsafe {
+                pn_hz_fs_next_part(&mut rest, part.as_mut_ptr().cast(), n, Some(&mut last))
+            };
             if r <= 0 {
                 return (parts, r);
             }
@@ -322,7 +323,7 @@ mod tests {
     fn name(p: &[u8], n: usize) -> Result<Vec<u8>, c_int> {
         let (p, mut out) = (c(p), vec![0x55u8; n]);
         // SAFETY: a C string, and the buffer's own size.
-        let r = unsafe { pn_fs_last_part(p.as_ptr(), out.as_mut_ptr().cast(), n) };
+        let r = unsafe { pn_hz_fs_last_part(p.as_ptr(), out.as_mut_ptr().cast(), n) };
         if r < 0 {
             Err(r)
         } else {
@@ -343,20 +344,22 @@ mod tests {
         assert_eq!(slashes(b"a\\b", 4), (true, b"a/b".to_vec()));
         assert_eq!(slashes(b"a\\bc", 4), (false, b"a\\bc".to_vec()));
         // SAFETY: null is allowed.
-        assert!(unsafe { pn_fs_fwd_slashes(std::ptr::null(), std::ptr::null_mut(), 0) }.is_null());
+        assert!(
+            unsafe { pn_hz_fs_fwd_slashes(std::ptr::null(), std::ptr::null_mut(), 0) }.is_null()
+        );
     }
 
     #[test]
     fn the_mount_name_ends_at_the_first_colon() {
         // SAFETY: a C string.
-        let len = |p: &[u8]| unsafe { pn_fs_mount_len(c(p).as_ptr()) };
+        let len = |p: &[u8]| unsafe { pn_hz_fs_mount_len(c(p).as_ptr()) };
         assert_eq!(len(b"save:/a:b"), 4);
         assert_eq!(len(b"save:"), 4);
         assert_eq!(len(b":/a"), 0);
         assert_eq!(len(b"/a"), 0);
         assert_eq!(len(b""), 0);
         // SAFETY: null is allowed.
-        assert_eq!(unsafe { pn_fs_mount_len(std::ptr::null()) }, 0);
+        assert_eq!(unsafe { pn_hz_fs_mount_len(std::ptr::null()) }, 0);
     }
 
     #[test]
@@ -453,13 +456,13 @@ mod tests {
     fn the_file_table_of_mario_kart_8_deluxe_s_add_on() {
         // contents.dat and version.txt: 0x88 bytes (peanuts-docs/reference/services.md)
         let mut t = PnRomfsTables::default();
-        pn_fs_romfs_add(&mut t, true, "contents.dat".len());
-        pn_fs_romfs_add(&mut t, true, "version.txt".len());
+        pn_hz_fs_romfs_add(&mut t, true, "contents.dat".len());
+        pn_hz_fs_romfs_add(&mut t, true, "version.txt".len());
         assert_eq!((t.files, t.file_bytes), (2, 0x58));
-        assert_eq!(pn_fs_romfs_work_size(&t), 0x88);
-        pn_fs_romfs_add(&mut t, false, 1);
+        assert_eq!(pn_hz_fs_romfs_work_size(&t), 0x88);
+        pn_hz_fs_romfs_add(&mut t, false, 1);
         assert_eq!((t.dirs, t.dir_bytes), (1, 0x1c));
-        assert_eq!(pn_fs_romfs_work_size(&t), 0x88 + 0x1c);
-        assert_eq!(pn_fs_romfs_work_size(&PnRomfsTables::default()), 0x30);
+        assert_eq!(pn_hz_fs_romfs_work_size(&t), 0x88 + 0x1c);
+        assert_eq!(pn_hz_fs_romfs_work_size(&PnRomfsTables::default()), 0x30);
     }
 }

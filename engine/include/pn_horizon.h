@@ -46,6 +46,16 @@
 #define PN_AUDREN_SINK (1 << 9)
 
 /**
+ * The path goes above the mount's root (`ENOENT`).
+ */
+#define PN_FS_NOT_FOUND -1
+
+/**
+ * The path or a component does not fit (`ENAMETOOLONG`).
+ */
+#define PN_FS_TOO_LONG -2
+
+/**
  * The layout of the SDK's command headers.
  */
 enum PnAudrenHeader
@@ -132,6 +142,16 @@ typedef struct PnAudrenFrame {
     int16_t input[6];
 } PnAudrenFrame;
 
+/**
+ * What a RomFS's file table holds besides its root directory: directories and files, and the bytes of their entries.
+ */
+typedef struct PnRomfsTables {
+    size_t dirs;
+    size_t dir_bytes;
+    size_t files;
+    size_t file_bytes;
+} PnRomfsTables;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -173,6 +193,79 @@ uint32_t pn_hz_audren_list(struct PnAudrenLists *lists,
                            const uint8_t *cl,
                            size_t len,
                            struct PnAudrenFrame *frame);
+
+/**
+ * Horizon's file system accessor turns each backslash in a path into a slash before it normalizes the path
+ * (`FileSystemAccessor::SetUpPath`, `InitializeWithReplaceBackslash`), on every mount but the PC host's: Metroid Prime 4
+ * (SDK 19) names its RomFS files `rom:\StartupUI.pak`. Each guest path resolver takes `p` through here first: `p` itself, or
+ * its copy in `buf` with slashes (a path too long for `buf` is left as it is, and is not found).
+ *
+ * # Safety
+ * `p` is null or a C string; `buf` has room for `n` bytes and does not overlap it.
+ */
+const char *pn_hz_fs_fwd_slashes(const char *p,
+                                 char *buf,
+                                 size_t n);
+
+/**
+ * The length of the mount name before the first ':' of a guest path, 0 when it has none (or `p` is null). An empty name
+ * counts as none: an entry of the mount table an Unmount freed has the empty name.
+ *
+ * # Safety
+ * `p` is null or a C string.
+ */
+size_t pn_hz_fs_mount_len(const char *p);
+
+/**
+ * The path after the mount name, normalized lexically as Horizon's PathNormalizer does: "." is dropped, ".." goes up one
+ * level, and going above the root is an error (ResultDirectoryUnobtainable on hardware, `PN_FS_NOT_FOUND` here).
+ * Metroid Dread's stream sound paths are `rom:/system/snd/../../sounds/streams/...`: ".." used to be reported as not found,
+ * and Atk's stream load task got an unexpected error code and aborted (main+0x1225a8c).
+ *
+ * Only a path with a "/." is normalized: `*rest` is then `out`. Any other is left as it is, for `pn_hz_fs_next_part`. 1, or
+ * `PN_FS_NOT_FOUND` or `PN_FS_TOO_LONG` with `*rest` as it was.
+ *
+ * # Safety
+ * `*rest` is a C string; `out` has room for `n` bytes and does not overlap it.
+ */
+int pn_hz_fs_normalize(const char **rest,
+                       char *out,
+                       size_t n);
+
+/**
+ * The next component of `*rest` that is not ".", copied to `part`, with `*rest` moved behind it: 1; 0 at the end of the path.
+ * ".." is `PN_FS_NOT_FOUND`: no lookup on the disk may leave the mount's folder (`pn_hz_fs_normalize` has resolved the ones a
+ * game may use). `last` is null or gets whether nothing but slashes follows.
+ *
+ * # Safety
+ * `*rest` is a C string; `part` has room for `n` bytes and does not overlap it.
+ */
+int pn_hz_fs_next_part(const char **rest,
+                       char *part,
+                       size_t n,
+                       bool *last);
+
+/**
+ * The name a guest path gives its entry, copied to `name`: what follows the last '/' or ':', slashes at the end left out.
+ * Taken as written, so "." and ".." are names here. 1, or `PN_FS_TOO_LONG`.
+ *
+ * # Safety
+ * `path` is a C string; `name` has room for `n` bytes and does not overlap it.
+ */
+int pn_hz_fs_last_part(const char *path,
+                       char *name,
+                       size_t n);
+
+/**
+ * Counts one entry with a name of `name_len` bytes (padded to 4 in the table).
+ */
+void pn_hz_fs_romfs_add(struct PnRomfsTables *t, bool file, size_t name_len);
+
+/**
+ * The bytes of the file table, as `RomFsFileSystem::GetRequiredWorkingMemorySize` sizes it: the directory and file hash
+ * tables (4 bytes a bucket) and the entries, the root's (a directory with an empty name) included.
+ */
+size_t pn_hz_fs_romfs_work_size(const struct PnRomfsTables *t);
 
 #ifdef __cplusplus
 }  // extern "C"

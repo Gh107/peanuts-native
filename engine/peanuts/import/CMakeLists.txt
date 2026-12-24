@@ -172,8 +172,8 @@ else()
     set_source_files_properties(${NSP_HOST_UNITS} PROPERTIES COMPILE_DEFINITIONS "${NSP_AS_HOST}" COMPILE_OPTIONS "-Wno-unused-function;-Wno-format")
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/../peanuts_nup.c PROPERTIES COMPILE_DEFINITIONS "${NSP_AS_HOST};PN_NUP_HOST_TEST" COMPILE_OPTIONS "-Wno-unused-function")
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/../peanuts_nsp.c PROPERTIES COMPILE_DEFINITIONS "DM_NSP_DIRECT" COMPILE_OPTIONS "-Wall;-Wextra;-Wno-unused-function")
-    # how hle_fs.c reads a guest path (pn_fs_*): one file of the host's Rust core that needs no other, with its own copy of Rust's core library
-    set(FS_PATHS_RS ${NSP_ROOT}/crates/rt-memory/src/fs_paths.rs)
+    # how hle_fs.c reads a guest path (pn_hz_fs_*): one file of the host's Rust core that needs no other, with its own copy of Rust's core library
+    set(FS_PATHS_RS ${NSP_ROOT}/crates/rt-horizon/src/fs_paths.rs)
     set(FS_PATHS_LIB ${CMAKE_CURRENT_BINARY_DIR}/libpn_fs_paths.a)
     add_custom_command(OUTPUT ${FS_PATHS_LIB}
       COMMAND ${NX_RUSTC} --edition 2024 --crate-type staticlib --crate-name pn_fs_paths -C panic=abort -O ${FS_PATHS_RS} -o ${FS_PATHS_LIB}

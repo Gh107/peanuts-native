@@ -135,7 +135,7 @@ Most service calls can be found before they crash, before the first boot or the 
 
 - **Symptom:** an Atk task aborts in a `switch` default (`UnexpectedDefaultImpl`, then `AbortImpl`) while a stream sound loads.
 - **Cause:** the stream path was `rom:/system/snd/../../sounds/streams/…`, and the host answered "not found" for any `..` component. Horizon's path normalizer resolves `.` and `..` lexically and fails only above the mount root.
-- **Fix:** `host_path_ex` now does the same (`pn_fs_normalize` in `crates/rt-memory/src/fs_paths.rs`).
+- **Fix:** `host_path_ex` now does the same (`pn_hz_fs_normalize` in `crates/rt-horizon/src/fs_paths.rs`).
 - **Found on:** [Metroid Dread](../../games/010093801237C000/README.md) (`main+0x1225a8c`).
 
 ### RomFS lookups on large directories

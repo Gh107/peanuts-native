@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// engine/host/hle_fs.c's path functions before their rules moved to rt-memory (fs_paths.rs), as they were, without the comments. compare_fs_paths.c runs them beside the new ones.
+// engine/host/hle_fs.c's path functions before their rules moved to rt-horizon (fs_paths.rs), as they were, without the comments. compare_fs_paths.c runs them beside the new ones.
 static int old_norm_rest(const char *rest, char *out, size_t n);
 static const char *old_fwd_slashes(const char *p, char *buf, size_t n) {
     if (!p || !strchr(p, '\\') || strlen(p) >= n) return p;
