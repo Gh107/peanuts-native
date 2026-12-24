@@ -885,8 +885,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         rChecks = l;
         readinessLine = Readiness.summary(id, f, l);
         GpuDriver.Info picked = GpuDriver.selected(this, id, driverFallbackId());
-        dev.peanuts.overlay.Hud.driver(Readiness.running(f, picked == null ? null : picked.dir.getName(), picked == null ? null : picked.label(),
-                Readiness.driverWord(Prefs.facts(this, Recommend.SYSTEM))));   // PEANUTS: the overlay's DRV row
+        String pickedLabel = picked == null ? null : picked.label(), system = Readiness.driverWord(Prefs.facts(this, Recommend.SYSTEM));
+        dev.peanuts.overlay.Hud.driver(Readiness.running(f, picked == null ? null : picked.dir.getName(), pickedLabel, system));   // PEANUTS: the overlay's DRV row
+        String ran = Readiness.customRuns(f, pickedLabel, system);
+        if (ran != null) ExitWatch.driver(ran);
         // PEANUTS begin: a known bad driver build (KnownDrivers) on this GPU, by the driver's own driverInfo (else the launcher's pick's meta.json): one [RED] line
         boolean ownPick = picked != null && picked.dir.getName().equals(probedChoice);
         KnownDrivers.Bad bad = ownPick ? KnownDrivers.find(f, null, picked.name, picked.description, picked.version) : KnownDrivers.find(f, null);
@@ -1347,7 +1349,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void end() {
-        ExitWatch.stopped();
+        if (dev.peanuts.ui.StartCover.stoppedItself()) ExitWatch.died();
+        else ExitWatch.stopped();
         backToFrontend();
         finish();
         // On its own handler: onDestroy clears ui's callbacks

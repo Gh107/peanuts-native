@@ -84,6 +84,12 @@ public final class ExitWatch {
         if (owned) append(recordFile, "log=" + log.getName() + "\n");
     }
 
+    /** The custom GPU driver this run uses, by its folder as the host names it; "": the system's (the start-up check's facts) */
+    static void driver(String folder) { if (owned) append(recordFile, "driver=" + oneLine(folder) + "\n"); }
+
+    /** The game stopped by itself and its screen said so (StartCover's card): the launcher tells why, and offers what helps */
+    static void died() { if (owned && recordFile != null) append(recordFile, "state=native\n"); }
+
     /** The player stopped the game (Stop, Back at a start that cannot go on): no notice */
     public static void stopped() {
         try { Native.stopping(); } catch (UnsatisfiedLinkError e) { /* a process without the host's libraries: nothing to tell */ }
@@ -281,6 +287,7 @@ public final class ExitWatch {
         digesting = true;
         new Thread(() -> {
             LogDigest.Verdict v = digest(a, log, rec, end);
+            CrashOffer help = CrashOffer.find(a, v != null && v.error != null ? v.error.id : end.why.equals(ExitNotice.GPU) ? "gpu-hang" : null, rec);
             UI.post(() -> {
                 digesting = false;
                 if (a.isFinishing() || a.isDestroyed()) return;
@@ -291,12 +298,13 @@ public final class ExitWatch {
                 String url = err != null && !err.doc.isEmpty() ? LogDigest.DOCS_BASE + err.doc : v == null ? null : v.docUrl();
                 String likely = LogDigest.likely(v, end.why);
                 FixFinder.Fix fix = FixOffer.find(a, v, rec);   // "Try: <row>" for this end (FixFinder), on the notice and on What it means
-                String text = err != null ? ExitNotice.errorMessage(rec.get("name"), err.player, err.todo, err.id) : ExitNotice.message(rec.get("name"), end.why, likely);
+                String text = err != null ? ExitNotice.errorMessage(rec.get("name"), err.player, help != null ? help.text : err.todo, err.id) : ExitNotice.message(rec.get("name"), end.why, help != null ? null : likely, help != null ? help.text : null);
                 String siteUid = SiteLink.on() ? SiteLink.uidFor(a, rec.get("title")) : null;
                 boolean site = log != null && SiteSend.offered(siteUid);   // the button below is Share or send: say so
                 AlertDialog.Builder b = new dev.peanuts.ui.Sheet(a).setTitle(ExitNotice.TITLE).setMessage(site ? ExitNotice.siteWords(text) : text)
                         .setPositiveButton("OK", null);
-                FixOffer.add(a, b, fix, rec);
+                if (help != null) help.add(a, b, () -> { if (showing != null) showing.dismiss(); });
+                else FixOffer.add(a, b, fix, rec);
                 Runnable share = () -> dev.peanuts.ui.BuildLogUi.shareLog(a, rec.get("title"), rec.get("name"), log, () -> a.shareLog(log, dg != null && dg.isFile() ? dg : null));   // asks between this run and the game's build when it has one
                 if (log != null) b.setNeutralButton("Share log", (d, w) -> share.run());
                 if (site) b.setNeutralButton("Share or send", (d, w) -> showing = new dev.peanuts.ui.Sheet(a).setTitle("The log")   // peanuts-native.dev: Send report beside Share log (SiteSend)
