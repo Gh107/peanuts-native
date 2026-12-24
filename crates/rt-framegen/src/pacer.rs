@@ -261,7 +261,11 @@ impl PnFgPacer {
         }
         self.burst_streak = 0;
         if raw_interval > 1.0 / MINIMUM_BASE_RATE {
-            self.stabilize(now);
+            // Only a target rate tries out how many frames it can add, and needs a second of even play for that. A
+            // fixed count goes on with the next two frames.
+            if target_rate != 0 {
+                self.stabilize(now);
+            }
             return LsfGPlan::default();
         }
         let interval = if sample_interval > 0.0 {

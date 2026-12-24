@@ -596,3 +596,46 @@ fn checked_in_header_matches_cbindgen() {
         "engine/include/pn_framegen.h is out of date; regenerate with cbindgen"
     );
 }
+
+/// The generated frames after each of a run of game frames, given their times in ms.
+fn paced(target_rate: i32, frames: &[f64]) -> Vec<usize> {
+    let (mut pacer, mut now_s) = (PnFgPacer::new(), 10.0);
+    frames
+        .iter()
+        .map(|ms| {
+            now_s += ms / 1000.0;
+            let input = PnFgPaceInput {
+                capacity: 3,
+                multiplier: 2,
+                target_rate,
+                period_s: 1.0 / 30.0,
+                refresh_ns: 8_333_333,
+                now_s,
+                acq_s: 0.001,
+                game_wait_s: 0.010,
+            };
+            pacer.step(&input).ng
+        })
+        .collect()
+}
+
+#[test]
+fn a_hitch_costs_a_fixed_multiplier_two_frames() {
+    const EVEN: f64 = 1000.0 / 30.0;
+    let mut frames = vec![EVEN; 60];
+    // one long frame, two in a row, and one with a late frame's quick successor
+    frames[20] = 150.0;
+    frames[30] = 110.0;
+    frames[31] = 700.0;
+    frames[45] = 101.0;
+    frames[46] = 12.0;
+    let without: Vec<usize> = (10..60).filter(|&i| paced(0, &frames)[i] == 0).collect();
+    assert_eq!(without, [20, 21, 30, 31, 32, 45, 46]);
+    // a loading screen has none
+    let loading = [[EVEN, 120.0]; 30].concat();
+    assert!(paced(0, &loading)[10..].iter().all(|&n| n == 0));
+    // a target rate tries its steps again only after a second of even play
+    let tried = paced(60, &[vec![EVEN; 90], vec![150.0], vec![EVEN; 60]].concat());
+    assert!(tried[80..90].iter().any(|&n| n > 0));
+    assert!(tried[90..119].iter().all(|&n| n == 0), "{tried:?}");
+}
