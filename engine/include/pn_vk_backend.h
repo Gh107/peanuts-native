@@ -3925,6 +3925,11 @@ typedef struct PnVkbMipCopy {
     const void *from_pool;
     const void *to_pool;
     /**
+     * The textures' own numbers: an image may still have that of the texture it was made for.
+     */
+    uint64_t from_serial;
+    uint64_t to_serial;
+    /**
      * The game's flushes of the destination are looked for.
      */
     bool to_registered;

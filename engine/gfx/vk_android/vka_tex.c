@@ -1872,7 +1872,7 @@ int vka_tex_mirror_mip(const p_copy_t2t *c, vka_img *s, vka_img *d) {   // calle
     const PnVkbMipCopy m = {
         .from = {c->src->d, c->src->L, c->src->mem, sl, sz, {c->sr.xoffset, c->sr.yoffset, c->sr.zoffset}, {c->sr.width, c->sr.height, c->sr.depth}},
         .to = {c->dst->d, c->dst->L, c->dst->mem, dl, dz, {c->dr.xoffset, c->dr.yoffset, c->dr.zoffset}, {c->dr.width, c->dr.height, c->dr.depth}},
-        .from_pool = c->src->pool, .to_pool = c->dst->pool, .to_registered = nvn_ft_tracked(c->dst->serial) != 0, .all_layers = all != 0,
+        .from_pool = c->src->pool, .to_pool = c->dst->pool, .from_serial = c->src->serial, .to_serial = c->dst->serial, .to_registered = nvn_ft_tracked(c->dst->serial) != 0, .all_layers = all != 0,
         .sparse_follows = TEX_CFG_BOOL(tex.sparse_plain_track, 1) != 0, .gpu_writes = gw_get(),
     };
     nvn_pool_use(1);
