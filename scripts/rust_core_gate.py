@@ -82,6 +82,7 @@ UNITTEST_MODULES = [
     "packer/tests/test_android_recommend.py",
     "packer/tests/test_android_stop_paths.py",
     "packer/tests/test_env_switches.py",
+    "packer/tests/test_vk_present_deadline.py",
 ]
 
 LF_CHECK_ROOTS = [

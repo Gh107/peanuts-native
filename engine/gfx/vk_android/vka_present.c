@@ -1265,7 +1265,16 @@ static int present_one(const pq_item *it) {
     if (!r) vka_ctl_shot_done(g_fr[k].fence);
     if (rb) vka_rb_submitted(g_fr[k].fence, !r);   // texture readback: the copies recorded above are done when this fence signals
     if (r == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) vka_device_lost(r ? "the present's submission" : "vkQueuePresentKHR");
-    if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("present submission %d", r); return 0; }
+    if (r) {
+        static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("present submission %d", r);
+        if (r == VK_ERROR_DEVICE_LOST) return 0;
+        // The acquired image was not presented and nothing waited on the acquire semaphore: a new swapchain at the next present gives the image back, a new semaphore
+        // replaces the signalled one
+        swap_destroy(0);
+        VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        vk.vkDestroySemaphore(V.dev, g_fr[k].acq, NULL); vk.vkCreateSemaphore(V.dev, &sci, NULL, &g_fr[k].acq);
+        return 0;
+    }
     if (!pr || pr == VK_SUBOPTIMAL_KHR) vka_wd_presented();   // (the watchdog's "no present" clock)
     if (pr == VK_ERROR_OUT_OF_DATE_KHR) g_recreate = 1;
     else if (pr == VK_SUBOPTIMAL_KHR) suboptimal();

@@ -154,11 +154,13 @@ static VkResult create_sem(VkDevice d, const VkSemaphoreCreateInfo *ci, const Vk
 }
 static struct { PFN_vkWaitForFences vkWaitForFences; PFN_vkDestroySemaphore vkDestroySemaphore; PFN_vkCreateSemaphore vkCreateSemaphore; } vk = {wait_fences, destroy_sem, create_sem};
 #define VRED(...) ((void)0)
+#define PN_SCHED(call, without) (without)   // DM_VK_LATENCY has its own tests
+#define vka_wd_presented() ((void)0)
 #define vka_ctl_shot_done(f) ((void)0)
 #define vka_rb_submitted(f, ok) ((void)0)
 #define vka_device_lost(what) (lost = 1)
 static int present(VkResult submit) {
-    unsigned k = 0; int rb = 0; void *im = 0;
+    unsigned k = 0; int rb = 0; void *im = 0; const struct { uint64_t ticket; } item = {1}, *it = &item;
 ''' + wait + r'''
     (void)rb_fw;
     signalled = 0;   // vkResetFences
