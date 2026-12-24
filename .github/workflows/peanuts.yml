@@ -8,6 +8,10 @@ on:
   push:
     branches: [main, core-v2]
   workflow_dispatch:
+    inputs:
+      base:
+        description: "What this pull request makes fail: the ref the branch is compared with (its merge-base)"
+        default: origin/core-v2
 
 permissions:
   contents: read
@@ -68,10 +72,10 @@ jobs:
   # PEANUTS: what a pull request (not to main) makes fail (scripts/pr_checks.sh): the tool tests (packer/tests, which
   # tests.yml runs only with UPSTREAM_CI), the catalog, issue-form, docs-index, switch-table and profile checks, each at the
   # pull request's head and at its merge-base; only a failure the head adds fails the job (the base already fails some tool tests). Then the publishing
-  # rules (check-publish.sh: no AI attribution in its commits, no private data in the files it changes).
+  # rules (check-publish.sh: no AI attribution in its commits, no private data in the files it changes). Started by hand it compares with the input `base`.
   pr-checks:
     name: What this pull request makes fail
-    if: github.event_name == 'pull_request' && github.base_ref != 'main'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref != 'main')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -91,4 +95,5 @@ jobs:
       - name: Checks, the pull request's head against its merge-base
         env:
           PN_TABLES_REQUIRED: '1'   # pr_checks.sh fetches the large tables of both trees (scripts/tables.py)
-        run: sh scripts/pr_checks.sh "origin/${{ github.base_ref }}"
+          BASE: ${{ inputs.base || format('origin/{0}', github.base_ref) }}
+        run: sh scripts/pr_checks.sh "$BASE"
