@@ -8,6 +8,7 @@
 pub mod container;
 pub mod crypto;
 pub mod direct;
+mod flat_raw;
 pub mod keys;
 pub mod nca;
 pub mod read_at;

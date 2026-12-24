@@ -149,8 +149,8 @@ def classify(inputs):
 
 def importer_sources_newer(exe):
     srcs = sorted(IMPORT_SRC.glob('*.c')) + sorted(IMPORT_SRC.glob('*.h')) + [IMPORT_SRC / 'CMakeLists.txt',
-            *(REPO / 'crates/rt-host/src' / f for f in ('importer.rs', 'nx_aes.rs', 'nx_lz4.rs', 'nx_sha256.rs', 'nx_verify.rs', 'nx_zip.rs')),
-            REPO / 'crates/archives/src/aes_raw.rs', REPO / 'crates/archives/src/lz4_raw.rs', REPO / 'crates/rust-toolchain.toml']
+            *(REPO / 'crates/rt-host/src' / f for f in ('importer.rs', 'nx_aes.rs', 'nx_flat.rs', 'nx_lz4.rs', 'nx_sha256.rs', 'nx_verify.rs', 'nx_zip.rs')),
+            REPO / 'crates/archives/src/aes_raw.rs', REPO / 'crates/archives/src/lz4_raw.rs', REPO / 'crates/archives/src/nx/flat_raw.rs', REPO / 'crates/rust-toolchain.toml']
     t = exe.stat().st_mtime
     return any(s.is_file() and s.stat().st_mtime > t for s in srcs)
 

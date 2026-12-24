@@ -5,6 +5,7 @@
 //! is an undefined symbol there.
 #![no_std]
 mod nx_aes;
+mod nx_flat;
 mod nx_lz4;
 mod nx_sha256;
 mod nx_verify;

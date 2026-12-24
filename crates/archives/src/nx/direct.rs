@@ -7,24 +7,14 @@
 // offset from its section, decrypted as it is read.
 
 use super::container::Container;
+pub use super::flat_raw::RomfsEnt;
+use super::flat_raw::{self, Bad, Kid};
 use super::keys::Keys;
 use super::nca::{CRYPT_BKTR, CRYPT_CTR, CRYPT_NONE, CRYPT_XTS, FS_ROMFS, Nca};
 use super::read_at::{u32le, u64le};
 use super::titles::{Title, TitleKind, titles};
 use super::{NxError, Result};
 use std::path::Path;
-
-/// One entry of the flat index, laid out as libnximport's NxRomfsEnt (nximport.h): a file's size, or a directory's child count and first child
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RomfsEnt {
-    pub size: u64,
-    pub first: u64,
-    pub name_off: u32,
-    pub name_len: u16,
-    pub is_dir: u8,
-    pub pad: u8,
-}
 
 /// The files a spec may name (nx_direct.c DIRECT_MAX_FILES)
 const MAX_FILES: usize = 4;
@@ -186,53 +176,31 @@ fn romfs_tree(n: &Nca, s: usize) -> Result<Node> {
     Ok(root)
 }
 
-/// The tree as one flat index, directories breadth first (build_flat_index)
+fn kids(d: &Node) -> impl Iterator<Item = Kid<'_, &Node>> {
+    d.kids.iter().map(|k| Kid {
+        node: k,
+        name: &k.name,
+        dir: k.dir,
+        size: k.size,
+        off: k.off,
+    })
+}
+
+/// The tree as one flat index (build_flat_index)
 fn flatten(root: &Node) -> Result<(Vec<RomfsEnt>, Vec<u64>, Vec<u8>)> {
-    fn check(d: &Node, n: &mut u64, names: &mut u64) -> bool {
-        d.kids.iter().all(|k| {
-            let l = k.name.len();
-            *n += 1;
-            *names += l as u64;
-            l > 0
-                && l <= 0x300
-                && !k.name.contains(&b'/')
-                && k.name != b"."
-                && k.name != b".."
-                && (!k.dir || check(k, n, names))
+    let c = flat_raw::count(root, kids).map_err(|b| {
+        NxError(match b {
+            Bad::Name => "RomFS contains an invalid entry name".into(),
+            Bad::TooMany => "RomFS has too many entries".into(),
         })
-    }
-    let (mut n, mut names) = (1u64, 0u64);
-    if !check(root, &mut n, &mut names) {
-        return Err(NxError("RomFS contains an invalid entry name".into()));
-    }
-    if n > u32::MAX as u64 || names > u32::MAX as u64 {
-        return Err(NxError("RomFS has too many entries".into()));
-    }
-    let mut e = vec![RomfsEnt::default(); n as usize];
-    let mut offs = vec![0u64; n as usize];
-    let mut pool = Vec::with_capacity(names as usize);
-    e[0].is_dir = 1;
-    let mut queue: std::collections::VecDeque<(&Node, usize)> = [(root, 0usize)].into();
-    let mut k = 1usize;
-    while let Some((d, me)) = queue.pop_front() {
-        e[me].first = k as u64;
-        e[me].size = d.kids.len() as u64;
-        for c in &d.kids {
-            let x = &mut e[k];
-            x.name_off = pool.len() as u32;
-            x.name_len = c.name.len() as u16;
-            pool.extend_from_slice(&c.name);
-            if c.dir {
-                x.is_dir = 1;
-                queue.push_back((c, k));
-            } else {
-                x.size = c.size;
-                offs[k] = c.off;
-            }
-            k += 1;
-        }
-    }
-    Ok((e, offs, pool))
+    })?;
+    let mut e = vec![RomfsEnt::default(); c.entries as usize];
+    let mut offs = vec![0u64; c.entries as usize];
+    let mut names = vec![0u8; c.names as usize];
+    let mut queue = vec![root; c.dirs as usize];
+    flat_raw::fill(root, kids, &mut queue, &mut e, &mut offs, &mut names)
+        .ok_or_else(|| NxError("RomFS has too many entries".into()))?;
+    Ok((e, offs, names))
 }
 
 fn crypt_supported(n: &Nca, s: usize, patch_ok: bool, role: &str) -> Result<()> {
@@ -402,33 +370,7 @@ impl DirectRomfs {
 
     /// The entry of a path relative to the RomFS root ('/' or '\\' between names; "." passed over), 0 the root; None when there is none
     pub fn find(&self, rel: &[u8]) -> Option<usize> {
-        let mut k = 0usize;
-        for part in rel
-            .split(|&b| b == b'/' || b == b'\\')
-            .filter(|p| !p.is_empty() && *p != b".")
-        {
-            let d = &self.entries[k];
-            if d.is_dir == 0 {
-                return None;
-            }
-            let (mut lo, mut hi) = (d.first as usize, (d.first + d.size) as usize);
-            let name = |i: usize| {
-                &self.names[self.entries[i].name_off as usize..]
-                    [..self.entries[i].name_len as usize]
-            };
-            loop {
-                if lo >= hi {
-                    return None;
-                }
-                let mid = lo + (hi - lo) / 2;
-                match name(mid).cmp(part) {
-                    std::cmp::Ordering::Equal => break k = mid,
-                    std::cmp::Ordering::Less => lo = mid + 1,
-                    std::cmp::Ordering::Greater => hi = mid,
-                }
-            }
-        }
-        Some(k)
+        flat_raw::find(&self.entries, &self.names, rel)
     }
 
     /// Up to buf.len() bytes of file entry `idx` from `off`: how many were read (0 at or past the end)
