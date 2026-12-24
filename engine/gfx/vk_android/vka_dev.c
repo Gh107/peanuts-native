@@ -1545,13 +1545,13 @@ static void *completion_main(void *arg) {
         int done_last = DEV_LIVE(done_last, 0) ? 1 : 0;
         uint64_t sub = g_submitted, done = g_done, want = done_last ? sub : done + 1; pthread_mutex_unlock(&g_fmu);
         // DM_NVN_TAIL_RELEASE: at a submission's cut the CPU's part of it is done and the game's fence completes; all of ours waits for g_done. A cut not reached is left to the wait below
-        uint64_t next = want; while (next <= sub && g_post[next % POST_RING].fence != next) next++;
-        post_rec *cp = &g_post[next % POST_RING];
-        if (next <= sub && cp->cut && !vka_hung() && cut_reached(cp->cut, next)) {
+        while (want < sub && g_post[want % POST_RING].fence != want) want++;   // (a fence without a record had no signal of its own: its effects are the next record's, so it is done only after those)
+        post_rec *cp = &g_post[want % POST_RING];
+        if (cp->fence == want && cp->cut && !vka_hung() && cut_reached(cp->cut, want)) {
             cp->cut = 0;
             uint64_t left;   // ns until its reports span their time: nothing else can complete before its end, which ends the wait too
-            while ((left = vka_post_release(cp->ops, cp->n)) && left != UINT64_MAX && vka_tl_wait(V.tl, next, left) == VK_TIMEOUT) {}
-            pthread_mutex_lock(&g_fmu); if (!left) __atomic_store_n(&g_released, next, __ATOMIC_RELEASE);
+            while ((left = vka_post_release(cp->ops, cp->n)) && left != UINT64_MAX && vka_tl_wait(V.tl, want, left) == VK_TIMEOUT) {}
+            pthread_mutex_lock(&g_fmu); if (!left) __atomic_store_n(&g_released, want, __ATOMIC_RELEASE);
             pthread_cond_broadcast(&g_fcv); pthread_mutex_unlock(&g_fmu);
         }
         uint64_t v = 0;
