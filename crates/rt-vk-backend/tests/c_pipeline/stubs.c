@@ -32,10 +32,12 @@ static int hanging;   // with HANGS (generate.py --hangs)
 static int layers = -1, missed_parts, layer_stages;   // with LAYERS (generate.py --layers): the way a vertex shader gets to its layer (DM_VK_VS_LAYER), the draws whose shader parts were not there, and the pipelines with a geometry shader for it
 static int unknown, nkept_parts, in_play, walks, skipped, again[2];   // with UNKNOWN (generate.py --unknown): the parts the shards of the run before hold, and how many of them are compiled again in the preparing step and after it
 static uint64_t kept_parts[8192];
+static int unkept, unkept_said, steps_begun, step_seen;   // with UNKEPT (generate.py --unkept): 1 the driver's caches never hold a part, 2 they do; what the preparing step said of it, and what the launcher saw of the step
 static int swings, hangs, skips_at;   // with `naps`: memory and heat go up and down with the time, the driver hangs in some compiles, the player presses Play anyway at the n-th one
 static uint64_t second(void) { return still / 1000000000; }
 uint8_t vka_hal_live_thermal(void) { return swings && second() % 5 == 2 ? VKA_THERMAL_HOT : 0; }
-uint32_t vka_hal_mem_avail_mb(void) { return swings == 2 && second() % 97 > 90 ? 900 : avail_mb; }
+static void at_work(void);
+uint32_t vka_hal_mem_avail_mb(void) { at_work(); return swings == 2 && second() % 97 > 90 ? 900 : avail_mb; }
 // What the process holds, for the C and for Rust: /proc/self/status
 static int status_file(void) {
     static const int more[] = {0, 100, 700, 2000, 300, 2600, 50, 0};
@@ -155,6 +157,7 @@ static int slept(uint64_t ns) {
     if (yields) turn_over(); else run_threads();
     return 0;
 }
+static void at_work(void) { if (unkept && !in_play && me >= 0) slept(10000000); }   // the preparing step looks while its threads are at work: between two programs, not with the driver held
 static int joined(pthread_t t) {
     if (!yields) return run_threads();
     for (int i = 0; i < nthreads; i++) while (pthread_equal(threads[i].id, t) && !threads[i].over) run_threads();
@@ -299,10 +302,10 @@ static VkResult VKAPI_CALL cache_data(VkDevice d, VkPipelineCache pc, size_t *n,
     ALONE;
     (void)d;
     const cache *c = (const cache *)pc;
-    size_t all = 32 + 8 * (size_t)c->n;
+    size_t all = unkept == 1 ? 52 : 32 + 8 * (size_t)c->n + (unkept && c->n ? 1024 : 0);
     if (!out) { *n = all; return VK_SUCCESS; }
     if (*n < all || cache_grows-- > 0) return VK_INCOMPLETE;
-    memcpy(out, c->head, 32); memcpy((uint8_t *)out + 32, c->made, 8 * (size_t)c->n);
+    memset(out, 0, all); memcpy(out, c->head, 32); if (unkept != 1) memcpy((uint8_t *)out + 32, c->made, 8 * (size_t)c->n);
     *n = all;
     return VK_SUCCESS;
 }
@@ -379,6 +382,8 @@ static void heard(const char *line) {
     careful_made += strstr(line, "careful pipeline, without") != NULL;
     missed_parts += strstr(line, "shader parts: not in the cache for") != NULL;
     walks += strstr(line, "is not in the index") != NULL;
+    unkept_said += strstr(line, "the driver keeps nothing of the parts") != NULL;
+    steps_begun += strstr(line, "preparing shaders: the shader parts of ") != NULL;
     stopped_steps += strstr(line, "preparing shaders: stopped at") != NULL;
     const char *of = strstr(line, "preparing shaders: the shader parts of ");
     if (hanging && strstr(line, "(gpl disabled)")) hanging = 2;   // the driver refused every part: nothing is kept then
@@ -439,8 +444,10 @@ static void takes_time(uint64_t salt) {   // unbound: a compile lets the other t
     if (unbound) nanosleep(&t, NULL);
 }
 void nxhost_prewarm_skip(void);
+int64_t nxhost_prewarm_progress(void);
 static void long_compile(uint64_t what, VkPipelineCache pc, VkFlags flags) {   // in the preparing step: the other threads go on meanwhile
     static int compiles;
+    step_seen |= unkept && steps_begun && nxhost_prewarm_progress() > 0;
     if (flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) return;
     if (skips_at && ++compiles == skips_at) nxhost_prewarm_skip();
     char name[16] = "";

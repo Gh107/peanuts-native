@@ -9,6 +9,7 @@ Built and run as rt-pso/tests/c_shader/generate.py says, with the same options, 
   generate.py --hangs LIB     exit 1 if the preparing step does not end, or not keep all it made, where the driver hangs in some compiles
   generate.py --unknown LIB   exit 1 if parts in the shards core-0.1.6 left, which wrote no index of them, are compiled again
   generate.py --layers LIB    exit 1 if prepared parts are missed because a geometry shader of ours selects a vertex shader's layer
+  generate.py --unkept LIB    exit 1 if the preparing step does not end early, unseen and for good where the driver keeps no part, or does where it keeps them
   generate.py --careful LIB   exit 1 if a game whose driver ends it in some pipelines does not come to run with careful ones in their place"""
 import os
 import re
@@ -123,6 +124,29 @@ def layers(lib: Path) -> int:
     return 0 if ok else 1
 
 
+def unkept(lib: Path) -> int:
+    """Today's C and Rust with a driver that is asked whether it keeps its parts (parts_unsure): 1 if a step of enough programs goes on, is shown or comes again where it
+    keeps none, or if one stops where it keeps them. The third start has another shader library with the same shaders: there the parts are found, not made"""
+    bad, ended, found = [], [], 0
+    for way in ('1', '2'):
+        os.environ['UNKEPT'] = way
+        with tempfile.TemporaryDirectory() as t:
+            runs = [r.replace(',', '').split() for r in run(ROOT, lib, Path(t), None, True, sources=pipelines, configurations=750, first=690).splitlines()]
+        bad += [r for r in runs if len(r) != 12 or r[1] != 'ended'] or ([['no runs']] if len(runs) != 180 else [])
+        if bad: break
+        # run, begun, of the profile, made, unkept, shown
+        said = [(r[0], int(r[3]), int(r[5]), int(r[7]), int(r[9]), int(r[11])) for r in runs]
+        early = {r[0].split('.')[0] for r in said if r[4]}
+        ended.append(len(early))
+        if way == '1': bad += [r for r in said if (r[4] and (r[5] or r[3] > 18)) or (r[0].endswith('.1') and r[2] and r[0].split('.')[0] in early)]
+        else:
+            bad += [r for r in said if r[4]]
+            found = sum(r[0].endswith('.2') and r[2] > 0 and r[3] >= 16 for r in said)
+    ok = not bad and ended[0] > 20 and found > 20
+    print(f'ended early: {ended[0] if ended else 0} steps of a driver that keeps nothing, {found} found their parts again: ' + ('ok' if ok else f'{len(bad)} runs bad, first: {(bad or ["none"])[0]}'))
+    return 0 if ok else 1
+
+
 def careful(lib: Path) -> int:
     """Today's C and Rust over a driver that ends the process in some shaders (DM_VK_PSO_CAREFUL): 1 if a game does not run in the end, all it draws in place
     where the driver takes the careful pipelines, or if they are not left out where it does not, or more than two of them"""
@@ -151,6 +175,8 @@ if __name__ == '__main__':
         raise SystemExit(unknown(Path(sys.argv[2])))
     if sys.argv[1:2] == ['--layers']:
         raise SystemExit(layers(Path(sys.argv[2])))
+    if sys.argv[1:2] == ['--unkept']:
+        raise SystemExit(unkept(Path(sys.argv[2])))
     if sys.argv[1:2] == ['--at-once']:
         raise SystemExit(at_once(Path(sys.argv[2])))
     raise SystemExit(main(__doc__, HERE, sources=pipelines, configurations=120 + 90 + 120 + 120 + 60 + 60 + 120 + 180))

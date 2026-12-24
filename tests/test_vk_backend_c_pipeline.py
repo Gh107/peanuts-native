@@ -38,6 +38,11 @@ class CPipeline(unittest.TestCase):
         r = subprocess.run([sys.executable, str(generate), '--layers', str(host_hal_lib())], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-4000:])
 
+    def test_the_preparing_step_ends_where_the_driver_keeps_nothing(self):
+        generate = ROOT / 'crates/rt-vk-backend/tests/c_pipeline/generate.py'
+        r = subprocess.run([sys.executable, str(generate), '--unkept', str(host_hal_lib())], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-4000:])
+
     def test_a_game_runs_with_careful_pipelines_where_the_driver_crashes(self):
         generate = ROOT / 'crates/rt-vk-backend/tests/c_pipeline/generate.py'
         r = subprocess.run([sys.executable, str(generate), '--careful', str(host_hal_lib())], capture_output=True, text=True)

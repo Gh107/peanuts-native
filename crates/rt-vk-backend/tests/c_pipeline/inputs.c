@@ -305,7 +305,7 @@ static void lists(uint32_t at, int run, const char *dir) {
 }
 static void between(uint32_t at, int run, const char *dir) {   // what the next run finds of the parts' caches
     rng = (at * 8 + (uint32_t)run) * 0x9E3779B97F4A7C15 + 13;
-    if (hanging || unknown || layers >= 0) { str_lib = "0.lib"; cache_grows = cache_refuses = 0; return; }
+    if (hanging || unknown || layers >= 0) { str_lib = unkept && run == 2 ? "carried.lib" : "0.lib"; cache_grows = cache_refuses = 0; return; }
     static const char *const libs[] = {"0.lib", "0.lib", "0.lib", "0.lib", "carried.lib", "half.lib"};
     static const char *const ends[] = {"", ".s0000.bin", ".s0001.bin", ".s0002.bin", ".delta", ".done", ".sidx"};
     str_lib = libs[run ? below(6) : 0];
@@ -351,6 +351,7 @@ static void preparing(uint32_t at) {
         cfg.pso.pso_prep = 2; cfg.pso.pso_parts_delta = true; cfg.pso.pso_prep_depth0 = 0; total_mb = 16384; avail_mb = 8192;
 #ifdef NEW
         cfg.shader.vs_layer = layers; cfg.pso.gs_fixed_topology = layers == 2;
+        if (unkept) { naps = 0; cfg.pso.pso_prep = 1; cfg.pso.pso_prep_threads = 2; defaults.parts_unsure = true; }
 #endif
     }
     if (unknown) {   // (a phone that does not merge its shards, and nothing goes wrong)
@@ -521,6 +522,10 @@ static void draws(uint32_t at, const char *dir, int asked_) {
     }
 #endif
 #ifdef NEW
+    if (unkept) {
+        printf("%u.%u ended begun %d of %d, made %d, unkept %d, shown %d\n", at_, run_, steps_begun, left_to_prepare, made_parts, unkept_said, step_seen);
+        return;
+    }
     if (layers >= 0) {
         printf("%u.%u ended missed %d, geometry %d\n", at_, run_, missed_parts, layer_stages);
         return;
@@ -581,11 +586,12 @@ int main(int argc, char **argv) {
     str_lib = argv[1];
     snprintf(g_profile.id, sizeof g_profile.id, "%s", "HARNESS");
     trace = getenv("TRACE") != NULL; unbound = getenv("UNBOUND") != NULL; careful = getenv("CAREFUL") ? atoi(getenv("CAREFUL")) : 0; hanging = getenv("HANGS") != NULL; unknown = getenv("UNKNOWN") != NULL; layers = getenv("LAYERS") ? atoi(getenv("LAYERS")) : -1;
+    if (getenv("UNKEPT")) { unkept = atoi(getenv("UNKEPT")); layers = 0; }
     for (uint32_t at = (uint32_t)atoi(argv[4]); at < (uint32_t)atoi(argv[5]); at++) {
         char dir[64];
         snprintf(dir, sizeof dir, "files-%u", at);
         mkdir(dir, 0777);
-        for (int run = 0; run < (careful ? 99 : at < 120 ? 2 : at < 330 || LISTED(at) ? 3 : PREPARED(at) ? (hanging || layers >= 0 ? 2 : unknown ? 4 : 5) : 6); run++) {
+        for (int run = 0; run < (careful ? 99 : at < 120 ? 2 : at < 330 || LISTED(at) ? 3 : PREPARED(at) ? (unkept ? 3 : hanging || layers >= 0 ? 2 : unknown ? 4 : 5) : 6); run++) {
             at_ = at; run_ = (uint32_t)run;
             if (LISTED(at)) planned(at, run, dir);
             else if (at >= 330) { str_cache = NULL; keep_pct = 50; cache_grows = cache_refuses = 0; str_lib = argv[1]; dm_vk_prewarm_seed_len = 0; if (PREPARED(at)) { lists(at, run, dir); between(at, run, dir); } }

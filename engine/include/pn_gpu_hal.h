@@ -62,7 +62,7 @@
 /**
  * Layout version of `PnBackendDefaults` and `PnBackendDefaultsInput`; bump on any field change.
  */
-#define PN_BACKEND_DEFAULTS_VERSION 13
+#define PN_BACKEND_DEFAULTS_VERSION 14
 
 /**
  * `DM_VK_CHUNK_PASS` on Qualcomm's own driver when unset (`chunk_pass_default`): an open pass is split and submitted
@@ -683,6 +683,11 @@ typedef struct PnBackendDefaults {
      * reads wrong 16x4 blocks from a compressed one (`rt-texture rgba8ui_no_compression`).
      */
     bool rgba8ui_uncompressed;
+    /**
+     * The preparing step looks after its first programs whether the driver keeps the shader parts it makes, and ends there
+     * if not (`rt-vk-backend` `pipeline/prepare.rs`; `DM_VK_PSO_PREP=2`: it does not look).
+     */
+    bool parts_unsure;
 } PnBackendDefaults;
 
 /**

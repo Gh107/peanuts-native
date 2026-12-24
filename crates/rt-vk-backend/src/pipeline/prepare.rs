@@ -13,6 +13,11 @@
 //! 40 s of it in Super Mario Odyssey. Leaving that thread to finish beside the game's start was tried (2026-11-20): the
 //! game crashed in its own code in one of two starts. Only a thread past `DM_VK_PSO_PREP_STUCK_S` is left so
 //! ([`pn_prep_gone`]): the step goes on without it and keeps what the others make.
+//!
+//! A driver may keep nothing of what it makes here: Samsung's 25.3.17 had 52 bytes after 14,603 programs and 277 s, and made
+//! each part again when a draw asked for it. Where that is known to happen (`PnBackendDefaults.parts_unsure`) the step looks
+//! after its first programs, before the launcher shows it, and with nothing kept it ends and counts as done. (Not where a
+//! file of an earlier start has parts.)
 
 use super::driver::log;
 use super::make::{Host, host, repeat};
@@ -40,6 +45,16 @@ const THREADS: usize = PN_PREP_SLOTS;
 const NONE: u32 = u32::MAX;
 const PAUSE: Duration = Duration::from_millis(200);
 const SECOND: u64 = 1_000_000_000;
+/// After as many programs it is looked whether the driver keeps their parts.
+const SURE: u64 = 16;
+/// A cache with no more bytes than these holds none: its header and some of the driver's own. (A part takes thousands.)
+const NOTHING: usize = 1024;
+
+/// Whether a cache of `bytes` that parts were compiled into has none of them. Not of one the driver says nothing of, or
+/// less than a header: nobody knows then.
+fn keeps_none(bytes: Option<usize>) -> bool {
+    bytes.is_some_and(|n| (32..=NOTHING).contains(&n))
+}
 
 /// One thread's place in the step.
 #[derive(Default)]
@@ -83,6 +98,10 @@ struct Step {
     target: AtomicI32,
     waits: AtomicBool,
     low_memory: AtomicBool,
+    /// The driver keeps nothing of what is made here.
+    unkept: AtomicBool,
+    /// The launcher shows the step: its programs count there.
+    shown: AtomicBool,
     /// A shard could not be written: what was persisted before stays the last word.
     failed: AtomicBool,
     since_purge: AtomicU32,
@@ -124,7 +143,47 @@ impl Step {
     }
 
     fn stopped(&self) -> bool {
-        BUILDS.skipped() || self.low_memory.load(SeqCst) || PARTS.off.load(SeqCst)
+        BUILDS.skipped()
+            || self.low_memory.load(SeqCst)
+            || self.unkept.load(SeqCst)
+            || PARTS.off.load(SeqCst)
+    }
+
+    /// The launcher shows the step from now on, with what is left of it.
+    fn show(&self) {
+        if self.shown.load(SeqCst) {
+            return;
+        }
+        let done = self.made.load(SeqCst) + self.without.load(SeqCst);
+        let done = done as u32 + self.left_out.load(SeqCst);
+        startup::start_count(self.total.saturating_sub(done));
+        self.shown.store(true, SeqCst);
+    }
+
+    /// One more program is done.
+    fn count(&self) {
+        if self.shown.load(SeqCst) {
+            startup::step();
+        }
+    }
+
+    /// Whether the driver keeps the parts it made so far, None: too few to tell.
+    fn keeps(&self) -> Option<bool> {
+        let made = self.made.load(SeqCst);
+        if made < SURE {
+            return None;
+        }
+        let bytes = self.programs.cache.filled();
+        // (the shards before this one too: it may have begun just now)
+        let bytes = bytes.map(|n| n.max(self.shard_peak.load(SeqCst) as usize));
+        let none = self.programs.sharding() && keeps_none(bytes);
+        if none {
+            log(&format!(
+                "preparing shaders: the driver keeps nothing of the parts it makes ({} bytes after {made} programs): left out from here on, a draw's are made when it comes (DM_VK_PSO_PREP=2: all are prepared)",
+                bytes.unwrap_or(0)
+            ));
+        }
+        Some(!none)
     }
 
     /// Whether the thread at place `i` is one of those that may work now.
@@ -196,7 +255,7 @@ impl Step {
             let hash = p.hash();
             if pn_prep_skip(hash) {
                 self.left_out.fetch_add(1, SeqCst);
-                startup::step();
+                self.count();
                 continue;
             }
             pn_prep_slot(id, hash);
@@ -213,7 +272,7 @@ impl Step {
             self.quick
                 .fetch_add((made && ns < 3_000_000).into(), SeqCst);
             self.ns.fetch_add(ns, SeqCst);
-            startup::step();
+            self.count();
             for n in [
                 &self.since_purge,
                 &self.since_renewal,
@@ -503,6 +562,8 @@ fn prepare(host: &'static Host, programs: &'static Programs) {
         target: AtomicI32::new(most),
         waits: AtomicBool::new(false),
         low_memory: AtomicBool::new(false),
+        unkept: AtomicBool::new(false),
+        shown: AtomicBool::new(false),
         failed: AtomicBool::new(false),
         since_purge: AtomicU32::new(0),
         since_renewal: AtomicU32::new(0),
@@ -565,7 +626,14 @@ fn prepare(host: &'static Host, programs: &'static Programs) {
         d.max_rss_delta_mb,
         if sharded { ", sharded" } else { "" }
     ));
-    startup::start_count(total);
+    // (a file with parts says that it keeps them. Without that they would not count: they are found, and nothing goes into
+    // the shard that is looked at)
+    let mut unsure = host.defaults().is_some_and(|d| d.parts_unsure)
+        && cfg.is_none_or(|c| c.pso_prep < 2)
+        && !programs.cache.holds_over(NOTHING);
+    if !unsure {
+        step.show();
+    }
     let mut persisted = 0;
     let mut crew = Crew::new(step, most as usize);
     if crew.up == 0 {
@@ -580,6 +648,15 @@ fn prepare(host: &'static Host, programs: &'static Programs) {
         crew.renew();
         if !crew.works() {
             break;
+        }
+        if unsure {
+            let keeps = step.keeps();
+            unsure = keeps.is_none();
+            if keeps == Some(false) {
+                step.unkept.store(true, SeqCst);
+            } else if !unsure || host.now() - since > 10 * SECOND {
+                step.show(); // (the first programs may take long: the player is to see why)
+            }
         }
         // (no more saves once the player goes on: the threads are ending)
         if !BUILDS.skipped() && !PARTS.off.load(SeqCst) {
@@ -759,6 +836,13 @@ fn finish(step: &Step, up: usize, low: u32, mut persisted: u32) -> u32 {
         programs.cache.walk_done();
     }
     step.flush(up, false, Some(done), &mut persisted);
+    if step.unkept.load(SeqCst) {
+        // all of them, or every start would look again; another driver or shader library does
+        step.mark(step.total);
+        if programs.stamp_shards() {
+            persisted = step.total;
+        }
+    }
     programs.save_learned();
     programs.set_sharding(false);
     persisted
@@ -776,7 +860,20 @@ pub extern "C" fn pn_vkb_programs_prepare() {
 
 #[cfg(test)]
 mod tests {
-    use super::works;
+    use super::{NOTHING, keeps_none, works};
+
+    #[test]
+    fn a_cache_with_no_more_than_its_header_keeps_none() {
+        // Samsung's 25.3.17 after 85 programs; 25.3.3 after 434
+        assert!(keeps_none(Some(52)));
+        assert!(!keeps_none(Some(3_763_510)));
+        assert!(keeps_none(Some(32)) && keeps_none(Some(NOTHING)));
+        assert!(!keeps_none(Some(NOTHING + 1)));
+        assert!(
+            !keeps_none(None) && !keeps_none(Some(0)),
+            "the driver does not say"
+        );
+    }
 
     #[test]
     fn a_thread_given_up_leaves_its_turn_to_the_next() {

@@ -188,6 +188,7 @@ Switches whose unset value depends on the driver read a typed field of `PnBacken
 | `pso_single_slot` | `DM_VK_PSO_SLOTS` (one slot) | on `TurnipAdreno`, `MaliStock` and `QualcommStock` |
 | `chunk_pass_default` | `DM_VK_CHUNK_PASS` | 150 on `QualcommStock` (`PN_QCOM_CHUNK_PASS_DRAWS`), 0 there on the Adreno 810; 0 on `MaliStock`, `MaliPanVk` and `PowerVr`; 600 elsewhere |
 | `compile_lock` | (`DM_VK_PSO_SLOTS` of 2 or more turns it off) | on with Arm's proprietary driver of the r49 line and with Samsung's own driver (not RADV) only |
+| `parts_unsure` | (`DM_VK_PSO_PREP=2` turns it off) | on with Samsung's own driver only: the preparing step looks after 16 programs whether the driver keeps their parts, and ends if not |
 | `guarded_log2` | `DM_VK_GUARDED_LOG2` | on with Arm's proprietary driver only |
 | `precise_pos` | `DM_VK_PRECISE_POS` | on with Arm's proprietary driver only |
 | `push_delta` | `DM_VK_PUSH_DELTA` | on `TurnipAdreno` and `QualcommStock` |

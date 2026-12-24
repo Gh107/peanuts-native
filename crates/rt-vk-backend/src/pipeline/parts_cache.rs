@@ -887,6 +887,14 @@ impl PartsCache {
         (sharded || s.main.is_some()).then_some(sharded)
     }
 
+    /// Whether a file of its own from an earlier start, of this driver, has more than `bytes`. (Not all together: many empty
+    /// ones have.)
+    pub fn holds_over(&self, bytes: usize) -> bool {
+        header(&self.path) > bytes
+            || header(&self.delta_path()) > bytes
+            || self.lock().shards.iter().any(|s| s.bytes > bytes)
+    }
+
     /// The bytes of the shard being filled, None: the driver does not say. Asked while threads compile into it, any of
     /// which may turn out to hang.
     pub fn filled(&self) -> Option<usize> {

@@ -96,6 +96,7 @@ fn today(
         d16_array_uncompressed: t && adreno_740, // vka_tex.c vka_tex_init
         scratch_depth: m, // vka_tex.c vka_tex_init
         rgba8ui_uncompressed: false, // rt-vk-backend texture/images.rs (Adreno 735 and 750: its own test)
+        parts_unsure: driver_id == VK_DRIVER_ID_SAMSUNG_PROPRIETARY, // rt-vk-backend pipeline/prepare.rs
         guarded_log2: m, // rt-pso module/chain.rs prepare
         fixed_topology_gs: m, // rt-vk-backend pipeline/make.rs fixed_topology
         precise_pos: m,  // rt-pso module/chain.rs prepare
@@ -335,6 +336,7 @@ fn layout_is_stable() {
         core::mem::offset_of!(PnBackendDefaults, rgba8ui_uncompressed),
         68
     );
+    assert_eq!(core::mem::offset_of!(PnBackendDefaults, parts_unsure), 69);
 }
 
 #[test]
@@ -622,6 +624,25 @@ fn arms_r49_line_and_samsungs_driver_compile_one_at_a_time() {
         for radv in [VK_DRIVER_ID_MESA_RADV, 0] {
             assert!(!hal(radv, VK_VENDOR_SAMSUNG, version, false).compile_lock, "{radv} {version:#x}");
         }
+    }
+}
+
+#[test]
+fn only_samsungs_driver_is_asked_whether_it_keeps_its_parts() {
+    let asked = |id, version| hal(id, 0, version, false).parts_unsure;
+    // whatever its version: 25.3.3 kept them, 25.3.17 did not
+    assert!(asked(VK_DRIVER_ID_SAMSUNG_PROPRIETARY, 0x0640_3003));
+    assert!(asked(VK_DRIVER_ID_SAMSUNG_PROPRIETARY, 0x0640_3011));
+    for id in [
+        VK_DRIVER_ID_MESA_RADV,
+        VK_DRIVER_ID_MESA_TURNIP,
+        VK_DRIVER_ID_MESA_PANVK,
+        VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+        VK_DRIVER_ID_ARM_PROPRIETARY,
+        VK_DRIVER_ID_IMAGINATION_PROPRIETARY,
+        0,
+    ] {
+        assert!(!asked(id, 0x0640_3011), "{id}");
     }
 }
 
