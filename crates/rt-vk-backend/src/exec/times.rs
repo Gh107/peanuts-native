@@ -84,39 +84,38 @@ pub(super) struct Times {
 
 impl Times {
     pub const fn new() -> Self {
-        const ZERO: AtomicU64 = AtomicU64::new(0);
         Self {
             state: AtomicI32::new(-1),
-            parts: ZERO,
-            reports: ZERO,
+            parts: AtomicU64::new(0),
+            reports: AtomicU64::new(0),
             segments: AtomicI32::new(-1),
             slots: [const {
                 Slot {
                     timed: AtomicBool::new(false),
-                    frame: ZERO,
+                    frame: AtomicU64::new(0),
                     parts: AtomicU32::new(0),
                     number: AtomicU32::new(0),
                     reports: AtomicU32::new(0),
                     kept: [const {
                         Use {
                             number: AtomicU32::new(0),
-                            times: [ZERO; REPORTS as usize],
+                            times: [const { AtomicU64::new(0) }; REPORTS as usize],
                         }
                     }; KEPT],
                 }
             }; SLOTS],
             slot: AtomicU32::new(0),
             seen: AtomicU32::new(0),
-            first_top: ZERO,
+            first_top: AtomicU64::new(0),
             longest: AtomicU64::new(200f64.to_bits()),
             frames: [const {
                 Frame {
-                    number: ZERO,
-                    busy: ZERO,
-                    span: ZERO,
+                    number: AtomicU64::new(0),
+                    busy: AtomicU64::new(0),
+                    span: AtomicU64::new(0),
                     pending: AtomicI32::new(0),
-                    started: ZERO,
-                    started_number: ZERO,
+                    started: AtomicU64::new(0),
+                    started_number: AtomicU64::new(0),
                 }
             }; FRAMES],
         }

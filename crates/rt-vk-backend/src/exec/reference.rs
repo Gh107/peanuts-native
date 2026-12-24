@@ -380,7 +380,7 @@ fn begin(kind: u32) -> Option<Device> {
             Some(std::mem::transmute::<*const (), F>(end_query as *const ())),
         )
     };
-    let made = on(2).then(|| {
+    on(2).then(|| {
         let d = PnVkbExecDevice {
             device: 0x77 as *mut c_void,
             host_query_reset: on(3),
@@ -394,8 +394,7 @@ fn begin(kind: u32) -> Option<Device> {
         };
         // SAFETY: as above.
         unsafe { Device::new(&d) }
-    });
-    made
+    })
 }
 
 fn run(kind: u32) -> Vec<String> {

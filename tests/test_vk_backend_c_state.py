@@ -5,6 +5,7 @@
 handles read from guest memory and a mod library's viewport. What vka_tex.c, vka_tbuf.c and vka_bcn_fallback.c made of textures is held
 to the same in tests/c_texture and tests/c_lifetime, and the windows over virtual pools of vka_mem.c in tests/c_windows. tests/c_exec has nothing left in C to link:
 its sums are made again from the C before the move."""
+import re
 import subprocess
 import sys
 import unittest
@@ -38,6 +39,9 @@ class CState(unittest.TestCase):
 
     def test_queries_times_and_effects_after_a_fence(self):
         generate = ROOT / 'crates/rt-vk-backend/tests/c_exec/generate.py'
+        base = re.search("^BASE = '(.+)'", generate.read_text(encoding='utf-8'), re.M)[1]
+        if subprocess.run(['git', 'cat-file', '-e', base], cwd=ROOT, capture_output=True).returncode:
+            self.skipTest(f'{base} is not in this clone')   # (a shallow one; cargo test holds the Rust to sums.txt all the same)
         r = subprocess.run([sys.executable, str(generate), '--check'], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-4000:])
 
