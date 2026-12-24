@@ -22,8 +22,7 @@
 
 // Every open in the importer is of a binary file and carries O_CLOEXEC. On Windows that flag stands for both things the importer wants there: binary mode
 // (text mode is the default, and would translate line ends and stop at a 0x1A byte) and a handle child processes do not inherit (O_NOINHERIT, which is what
-// close-on-exec means there). Defined whatever the headers say: a toolchain's own O_CLOEXEC would not ask for binary mode.
-// An open added without O_CLOEXEC must pass O_BINARY itself.
+// close-on-exec means there). Defined whatever the headers say: a toolchain's own O_CLOEXEC would not ask for binary mode. An open added without O_CLOEXEC must pass O_BINARY itself.
 #undef O_CLOEXEC
 #define O_CLOEXEC (O_BINARY | O_NOINHERIT)
 

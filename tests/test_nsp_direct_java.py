@@ -212,6 +212,9 @@ public final class NspDirectJvmTest {
         // upToDate + referencedFiles (Free up space safety)
         check(NspDirect.upToDate(direct, Arrays.asList(baseNsp, updNsp, dlcNsp)), "upToDate true for same inputs");
         check(!NspDirect.upToDate(direct, Arrays.asList(baseNsp, updNsp)), "upToDate false when DLC list changed");
+        File killed = new File(direct, NspDirect.MANIFEST + ".partial");
+        check(killed.createNewFile() && !NspDirect.upToDate(direct, Arrays.asList(baseNsp, updNsp, dlcNsp)), "upToDate false after an import killed in its swap");
+        check(killed.delete() && NspDirect.upToDate(direct, Arrays.asList(baseNsp, updNsp, dlcNsp)), "and true once it is right again");
         Set<String> refs = NspDirect.referencedFiles(direct);
         check(refs.contains(NspDirect.canon(baseNsp)) && refs.contains(NspDirect.canon(updNsp)) && refs.contains(NspDirect.canon(dlcNsp)),
                 "referencedFiles protects base, update, and DLC");

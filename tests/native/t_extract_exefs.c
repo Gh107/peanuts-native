@@ -57,6 +57,7 @@ static int t_rmdir(const char *p) {
     step();
     return rmdir(p);
 }
+static int t_fsync(int fd) { step(); (void)fd; return 0; }   // (the test's own disk does not wait for each)
 #include "nx_compat.h"
 #undef nx_mkdir
 #define nx_mkdir t_mkdir
@@ -66,6 +67,7 @@ static int t_rmdir(const char *p) {
 #define open t_open
 #define unlink t_unlink
 #define rmdir t_rmdir
+#define fsync t_fsync
 #define stat(p, st) t_stat(p, st)
 #include "nx_direct.c"
 #undef rename
@@ -74,6 +76,7 @@ static int t_rmdir(const char *p) {
 #undef open
 #undef unlink
 #undef rmdir
+#undef fsync
 #undef stat
 #include "tests/nsp_fixture.h"
 

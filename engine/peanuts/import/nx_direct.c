@@ -224,11 +224,18 @@ int nx_move_tree(const char *src, const char *dst, int how) {
     return -1;
 }
 
+// The steps of the swap in their order also after a power loss, on a card that would write them in another one: waits for the folder, not for all the phone writes (sync)
+static void on_disk(const char *dir) {
+    int fd = open(dir, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) { fsync(fd); close(fd); }
+}
+
 // The earlier version's folders wait in the staging folder until the new version is in place. BACK: they return, beside what never left. DROP: what is in place goes
 enum { ASIDE, BACK, DROP };
 static int set_aside(const char *out_dir, const char *stage, int how) {
     static const char *const names[] = { "base", "updates" };
     int rc = 0;
+    on_disk(stage);
     for (int i = 0; i < 2; i++) {
         char in[1400], aside[1400];
         struct stat st;
@@ -242,6 +249,8 @@ static int set_aside(const char *out_dir, const char *stage, int how) {
             rc = -1;
         } else if (how == DROP || (how == BACK ? nx_move_tree(aside, in, NX_MOVE_FILES) : nx_move_tree(in, aside, NX_MOVE_ANY))) rc = -1;
     }
+    on_disk(stage);
+    on_disk(out_dir);
     return rc;
 }
 
@@ -514,23 +523,17 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
     }
 
     if (mkdirs_p(out_dir)) goto fail;
-    char mtmp[1400], mdst[1400], swapped[1400], updates[1400];
-    char part[32], ver_dir[1300], final_dir[1300], exefs_dir[1400];
+    char part[32], mtmp[1400], mdst[1400], swapped[1400], updates[1400], ver_dir[1300], final_dir[1300], exefs_dir[1400];
     snprintf(part, sizeof part, ver > 0 ? "updates/%u" : "base", ver);
-    if (snprintf(stage, sizeof stage, "%s/.staging", out_dir) >= (int)sizeof stage ||
-        snprintf(mtmp, sizeof mtmp, "%s/nsp-direct.tsv.partial", out_dir) >= (int)sizeof mtmp ||
-        snprintf(mdst, sizeof mdst, "%s/nsp-direct.tsv", out_dir) >= (int)sizeof mdst ||
-        snprintf(swapped, sizeof swapped, "%s/swapped", stage) >= (int)sizeof swapped ||
-        snprintf(updates, sizeof updates, "%s/updates", out_dir) >= (int)sizeof updates ||
-        snprintf(ver_dir, sizeof ver_dir, "%s/%s", stage, part) >= (int)sizeof ver_dir ||
-        snprintf(final_dir, sizeof final_dir, "%s/%s", out_dir, part) >= (int)sizeof final_dir ||
-        snprintf(exefs_dir, sizeof exefs_dir, "%s/exefs", ver_dir) >= (int)sizeof exefs_dir) {
+    if (snprintf(stage, sizeof stage, "%s/.staging", out_dir) >= (int)sizeof stage || snprintf(swapped, sizeof swapped, "%s/swapped", stage) >= (int)sizeof swapped ||
+        snprintf(mdst, sizeof mdst, "%s/nsp-direct.tsv", out_dir) >= (int)sizeof mdst || snprintf(mtmp, sizeof mtmp, "%s.partial", mdst) >= (int)sizeof mtmp ||
+        snprintf(updates, sizeof updates, "%s/updates", out_dir) >= (int)sizeof updates || snprintf(ver_dir, sizeof ver_dir, "%s/%s", stage, part) >= (int)sizeof ver_dir ||
+        snprintf(final_dir, sizeof final_dir, "%s/%s", out_dir, part) >= (int)sizeof final_dir || snprintf(exefs_dir, sizeof exefs_dir, "%s/exefs", ver_dir) >= (int)sizeof exefs_dir) {
         stage[0] = 0;
         NX_FAIL("output path too long");
     }
     // One a killed run left. While its manifest is not in place, the earlier version may be in there
-    if (!access(mtmp, F_OK) && bring_back(out_dir, stage, swapped))
-        NX_FAIL("cannot bring back the earlier version in %s", out_dir);
+    if (!access(mtmp, F_OK) && bring_back(out_dir, stage, swapped)) NX_FAIL("cannot bring back the earlier version in %s", out_dir);
     rm_tree_best_effort(stage);
     if (!access(stage, F_OK)) NX_FAIL("cannot clear %s", stage);   // what it still holds would come back over the version that is there
     unlink(mtmp);
@@ -540,25 +543,21 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
     // Control NACP (optional: display version and supported languages)
     extract_control_nacp(upd && upd->control[0] ? upd : base, ver_dir);
 
-    // Write nsp-direct.tsv atomically
-    {
+    {   // nsp-direct.tsv, written atomically
         FILE *mf = fopen(mtmp, "wb");
         if (!mf) NX_FAIL("cannot create %s: %s", mtmp, strerror(errno));
-        fprintf(mf, "format\t1\n");
-        fprintf(mf, "title_id\t%016llX\n", (unsigned long long)base_tid);
-        fprintf(mf, "version\t%u\n", ver);
+        fprintf(mf, "format\t1\ntitle_id\t%016llX\nversion\t%u\n", (unsigned long long)base_tid, ver);
         if (base_path) fprintf(mf, "base\t%s\n", base_path);
         if (upd_path) fprintf(mf, "update\t%s\n", upd_path);
         for (int i = 0; i < naoc; i++)
             fprintf(mf, "aoc\t%d\t%016llX\t%s\n", aocs[i].index, (unsigned long long)aocs[i].tid, aocs[i].path);
-        int ferr = ferror(mf);
-        if (fflush(mf)) ferr = 1;
-        if (fsync(fileno(mf))) ferr = 1;
-        if (fclose(mf)) ferr = 1;
-        if (ferr) { unlink(mtmp); NX_FAIL("failed writing %s", mtmp); }
+        int ferr = ferror(mf) || fflush(mf) || fsync(fileno(mf));
+        if (fclose(mf) || ferr) { unlink(mtmp); NX_FAIL("failed writing %s", mtmp); }
         // Only now, so that DumpLayout sees one version. The new manifest is the last step: whatever fails before it brings the earlier version back
-        int placed = !set_aside(out_dir, stage, ASIDE) && !mkdirs_p(swapped) && !(ver > 0 && mkdirs_p(updates));
-        if (placed) placed = !nx_move_tree(ver_dir, final_dir, NX_MOVE_ANY);   // file by file where the folder will not move (#2524)
+        int placed = !set_aside(out_dir, stage, ASIDE) && !mkdirs_p(swapped);
+        on_disk(stage);
+        placed = placed && !(ver > 0 && mkdirs_p(updates)) && !nx_move_tree(ver_dir, final_dir, NX_MOVE_ANY);   // file by file where the folder will not move (#2524)
+        on_disk(out_dir);
 #ifdef _WIN32
         if (placed) unlink(mdst);   // Windows does not rename over a file
 #endif
@@ -567,6 +566,7 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
             if (!bring_back(out_dir, stage, swapped)) unlink(mtmp);
             goto fail;
         }
+        on_disk(out_dir);
     }
 
     rc = 0;

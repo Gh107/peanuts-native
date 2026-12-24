@@ -355,6 +355,8 @@ public final class NspDirect {
                     ? new File(directDir, "base/exefs/main")
                     : new File(directDir, "updates/" + m.version + "/exefs/main");
             if (!exefsMain.isFile()) return false;
+            // an import that was killed while it swapped the versions: the next one puts them right (nx_direct.c)
+            if (new File(directDir, MANIFEST + ".partial").exists()) return false;
             File manFile = new File(directDir, MANIFEST);
             long manTime = manFile.lastModified();
             Set<String> want = new LinkedHashSet<>();
