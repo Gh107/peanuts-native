@@ -109,6 +109,11 @@ fn the_file_reads_back_and_bad_text_is_no_history() {
         None,
         "a bare open line is no phase"
     );
+    s.rate = 40;
+    assert_eq!(GuardState::parse(&s.render()), s);
+    for bad in ["", " x", " 0", " 1000"] {
+        assert_eq!(GuardState::parse(&format!("pn-guard 1\nrate{bad}\n")).rate, 0);
+    }
 }
 
 #[test]

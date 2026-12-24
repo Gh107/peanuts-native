@@ -161,6 +161,8 @@ pub struct GameClock {
     pub named: bool,
     /// `DM_FPS_COUNTS_FRAMES`: without that the game counts frames at 60.
     pub counts_frames: bool,
+    /// `DM_FPSLOCKER`: the clock is in memory rows, which this main may not have.
+    pub rows: bool,
 }
 
 /// [`GameClock`], read once.
@@ -169,7 +171,30 @@ pub fn game_clock() -> GameClock {
     *CLOCK.get_or_init(|| GameClock {
         named: switch("DM_FPS_ELAPSED_STEP").unwrap_or(false),
         counts_frames: switch("DM_FPS_COUNTS_FRAMES").unwrap_or(false),
+        rows: get_var("DM_FPSLOCKER").is_some_and(|v| !v.is_empty()),
     })
+}
+
+/// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or
+/// "30-60"), each from and to. Empty: none is known, and the frame rate "Auto" leaves 60 alone.
+pub fn auto_rates() -> &'static [(u32, u32)] {
+    static RATES: OnceLock<Vec<(u32, u32)>> = OnceLock::new();
+    RATES.get_or_init(|| rate_list(&get_var("DM_FPS_AUTO_RATES").unwrap_or_default()))
+}
+
+fn rate_list(text: &str) -> Vec<(u32, u32)> {
+    let one = |part: &str| {
+        let (from, to) = part.split_once('-').unwrap_or((part, part));
+        Some((from.trim().parse().ok()?, to.trim().parse().ok()?))
+    };
+    text.split(',').filter_map(one).collect()
+}
+
+#[test]
+fn a_list_of_rates() {
+    assert_eq!(rate_list("30, 40,45-60"), [(30, 30), (40, 40), (45, 60)]);
+    assert_eq!(rate_list("30,x,,-,4-"), [(30, 30)]);
+    assert!(rate_list("").is_empty());
 }
 
 /// Returns a NUL-terminated pointer to the snapshot value for `key`, or `NULL` if unset.

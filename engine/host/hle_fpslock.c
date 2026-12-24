@@ -576,7 +576,7 @@ static int limit_raw(void) {
         else if (!hot) LOG("main: frame limit %d fps again (thermal cap over)", l);
     }
     if (h) l = 30;
-    l = PN_SCHED(pn_sched_rate_limit(l, hot, DM_GAME_PRESENT_DISPLAY, dm_fps_state || g_fpw_main), l);   // Auto's rate; a main without the clock its profile names is not held under 60
+    l = PN_SCHED(pn_sched_rate_limit(l, DM_GAME_FPS_LIMIT, hot, DM_GAME_PRESENT_DISPLAY, dm_fps_state || g_fpw_main), l);   // Auto's rate; a main without the clock its profile names is not held under 60
     return fpslocker_effective(l > 0 ? l : 0);
 }
 // A game with a frame step (the rewriter's stubs, a state page: loader.c) steps its game time by the vsyncs the host hands it each frame (rt-scheduler frame_rate.rs). The limiter
@@ -596,7 +596,7 @@ void dm_fps_step_fold(void) {
     if (dm_fps_limit_state) {
         int limit = atomic_load(&g_fps_limit);
         if (limit < 0) limit = fps_limit_start();
-        __atomic_store_n(dm_fps_limit_state, (uint32_t)PN_SCHED(pn_sched_rate_chosen(limit), limit), __ATOMIC_RELAXED);
+        __atomic_store_n(dm_fps_limit_state, (uint32_t)PN_SCHED(pn_sched_rate_chosen(limit, DM_GAME_FPS_LIMIT), limit), __ATOMIC_RELAXED);
     }
     if (!dm_fps_state) return;
     // Pass the selected cap to the elapsed-time hook.
@@ -639,7 +639,7 @@ int nxhost_fps_decoupled(void) {
 }
 static void fps_limit_wait(void) {
     if (!PLAT_ANDROID) return;   // only the Android launcher sets a frame limit
-    int lim = limit_raw();
+    int lim = PN_SCHED(pn_sched_rate_held(limit_raw()), limit_raw());
     // Preserve fixed-rate cinematics.
     int fixed = dm_fps_elapsed_step() && (__atomic_load_n((const uint32_t *)(dm_fps_state + 0x24), __ATOMIC_RELAXED) || dm_movie_playing());
     if (fixed) lim = 30;

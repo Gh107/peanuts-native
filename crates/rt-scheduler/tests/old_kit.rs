@@ -15,11 +15,12 @@ fn a_rate_under_60_needs_the_clock_in_main_whatever_the_packs_profile_says() {
     // the pack's profile is this app's (a frame every vsync), or an older build kit's, which has no such row
     for pack_says_one_vsync in [true, false] {
         for limit in [20, 30, 40, 45] {
-            let held = |clocked| pn_sched_rate_limit(limit, false, pack_says_one_vsync, clocked);
+            let held =
+                |clocked| pn_sched_rate_limit(limit, 60, false, pack_says_one_vsync, clocked);
             assert_eq!((held(true), held(false)), (limit, 60));
         }
         for clocked in [true, false] {
-            let held = |limit| pn_sched_rate_limit(limit, false, pack_says_one_vsync, clocked);
+            let held = |limit| pn_sched_rate_limit(limit, 60, false, pack_says_one_vsync, clocked);
             assert_eq!([held(60), held(120), held(0)], [60, 120, 0]);
         }
     }

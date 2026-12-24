@@ -1398,19 +1398,27 @@ uint64_t pn_sched_latency_slip(uint64_t *seen);
  * stays. A game that shipped at 30 fps keeps its limit: there 30 is the right speed.
  *
  * With [`PN_FPS_LIMIT_AUTO`] it is the rate the device holds (`rate_auto`), 30 at the most while heat holds 30 (`hot`).
+ * `own`: the profile's limit (0 = none), where Auto begins in a game not played before.
  *
  * `one_vsync`: the profile's `present_interval display`; the launcher says it too, as `DM_FPS_COUNTS_FRAMES`. `clocked`: the
  * main has the state page of a frame step, or memory rows of FPSLocker's.
  */
 int32_t pn_sched_rate_limit(int32_t limit,
+                            int32_t own,
                             bool hot,
                             bool one_vsync,
                             bool clocked);
 
 /**
+ * The limit after the game's memory rows had their say, which hold some cutscenes at 30: such a stretch says nothing about
+ * what the device holds. Returns it.
+ */
+int32_t pn_sched_rate_held(int32_t limit);
+
+/**
  * The rate that `limit` stands for, whatever heat or a main allow: Auto's, or the limit itself.
  */
-int32_t pn_sched_rate_chosen(int32_t limit);
+int32_t pn_sched_rate_chosen(int32_t limit, int32_t own);
 
 /**
  * `DM_PRESENT_HZ` (0: presents are not paced) and `DM_PRESENT_INTERVAL` (`display`: one frame a vsync).

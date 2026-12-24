@@ -43,6 +43,8 @@ pub struct GuardState {
     pub phases: [GuardPhase; PHASES],
     /// Pixel shaders a draw of which ran past the GPU watchdog, with the tiles their draws are cut into (`budget.rs`).
     pub hangs: Vec<(u64, u32)>,
+    /// The frame rate the game ran at longest under the frame rate "Auto" (`rt-scheduler` `rate_auto.rs`), 0 = none yet.
+    pub rate: u32,
 }
 
 impl GuardState {
@@ -61,6 +63,11 @@ impl GuardState {
                     .next()
                     .and_then(|v| v.parse().ok())
                     .filter(|&p: &u32| (p as usize) < PHASES);
+                continue;
+            }
+            if head == "rate" {
+                let rate = it.next().and_then(|v| v.parse().ok());
+                s.rate = rate.filter(|r| (20..=240).contains(r)).unwrap_or(0);
                 continue;
             }
             if head == "hang" {
@@ -112,6 +119,9 @@ impl GuardState {
         }
         for (k, n) in &self.hangs {
             t += &format!("hang {k:016x} tiles={n}\n");
+        }
+        if self.rate != 0 {
+            t += &format!("rate {}\n", self.rate);
         }
         t
     }
@@ -319,6 +329,22 @@ pub unsafe extern "C" fn pn_guard_open(
         held: None,
     });
     line.is_some_and(|l| set_line(&l))
+}
+
+/// The frame rate this game ran at longest on this GPU and driver build, 0 = not known or the guard is closed.
+pub fn learned_rate() -> u32 {
+    let g = GUARD.lock();
+    g.map_or(0, |g| g.as_ref().map_or(0, |l| l.state.rate))
+}
+
+/// Keeps [`learned_rate`] for the next start. Writes the file, so not on a thread that carries frames.
+pub fn learn_rate(rate: u32) {
+    let Ok(mut g) = GUARD.lock() else { return };
+    let Some(l) = g.as_mut().filter(|l| l.state.rate != rate) else {
+        return;
+    };
+    l.state.rate = rate;
+    save(&l.path, &l.state);
 }
 
 fn step_of(phase: usize) -> u8 {
