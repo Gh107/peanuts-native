@@ -58,3 +58,71 @@ fn rewrites_trinity_and_unity_tsb_patterns() {
     assert_eq!(out.stats.get("unity_tsb").copied(), Some(1));
     assert!(decode_insn(patched_word, 0x10C).is_valid());
 }
+
+fn window_module(words: &[u32], other: &[u32]) -> Vec<u8> {
+    let mut text = 0xD503_201Fu32.to_le_bytes().repeat(0x1000 / 4);
+    for (at, w) in words.iter().enumerate().map(|(k, w)| (0x100 + 4 * k, w)).chain(other.iter().enumerate().map(|(k, w)| (0x200 + 4 * k, w))) {
+        text[at..at + 4].copy_from_slice(&w.to_le_bytes());
+    }
+    text[4..8].copy_from_slice(&0x1000u32.to_le_bytes());
+    let mut ro = vec![0u8; 0x1000];
+    ro[0..4].copy_from_slice(b"MOD0");
+    // .eh_frame_hdr at 0x1800 and .eh_frame at 0x1a00 with the two functions, as test_nso_match.py's image()
+    let functions: Vec<(i32, i32)> = [(0x100, words), (0x200, other)]
+        .iter()
+        .filter(|(_, w)| !w.is_empty())
+        .map(|&(at, w)| (at, 4 * w.len() as i32))
+        .collect();
+    let count = functions.len() as i32;
+    let mut put = |at: i32, v: i32| ro[at as usize - 0x1000..at as usize - 0xFFC].copy_from_slice(&v.to_le_bytes());
+    put(0x1010, 0x800);
+    put(0x1014, 0x80C + 8 * count);
+    put(0x1800, i32::from_le_bytes([1, 0x1B, 3, 0x3B]));
+    put(0x1804, 0x1A00 - 0x1804);
+    put(0x1808, count);
+    for (i, w) in [16, 0, i32::from_le_bytes(*b"\x01zR\0"), 0x011E_7804, 0x1B].into_iter().enumerate() {
+        put(0x1A00 + 4 * i as i32, w);
+    }
+    for (i, &(start, bytes)) in functions.iter().enumerate() {
+        let (row, fde) = (0x180C + 8 * i as i32, 0x1A40 + 24 * i as i32);
+        put(row, start - 0x1800);
+        put(row + 4, fde - 0x1800);
+        put(fde, 16);
+        put(fde + 4, fde + 4 - 0x1A00);
+        put(fde + 8, start - (fde + 8));
+        put(fde + 12, bytes);
+    }
+    build_uncompressed_nso(&text, &ro, &[0u8; 0x1000], 0, [0x78u8; 32])
+}
+
+/// The two layouts of `packer/tests/test_exclusive_window.py` (`over_a_block`, `store_first`), whose stores do not follow their loads:
+/// each is copied whole, and the block between its parts stays as it is.
+#[test]
+fn split_exclusive_windows_are_copied_whole() {
+    let over = [
+        0x3500_0080, 0x085F_FC32, 0x34FF_FFD2, 0x1400_0004, 0xD503_201F, 0xD503_201F, 0xD65F_03C0, 0xD503_201F, 0x0802_FC23, 0x35FF_FEE2,
+        0xD65F_03C0,
+    ];
+    let first = [
+        0x1400_0008, 0xC802_FC23, 0x3500_00C2, 0x1400_000A, 0xD503_3F5F, 0xD503_201F, 0x1400_0002, 0xD503_201F, 0xC85F_FC24, 0xEB12_009F,
+        0x54FF_FEE0, 0x17FF_FFF9, 0xD503_201F, 0xD65F_03C0,
+    ];
+    let options = RewriteOptions { module_name: "main", target: RewriteTarget::Android, ..Default::default() };
+    for (words, parts, between, store) in [
+        (&over[..], ["0x104\tW\t0x110\n", "0x11c\tW\t0x128\n"], 0x110..0x11C, 0x11Cu32),
+        (&first[..], ["0x120\tW\t0x12c\n", "0x104\tW\t0x10c\n"], 0x10C..0x120, 0x104),
+    ] {
+        let module = load_module(&window_module(words, &[]), "main").unwrap();
+        let out = rewrite_module(&module, &options).unwrap();
+        assert_eq!(out.stats.get("retry_window").copied(), Some(1));
+        for part in parts {
+            assert!(out.sites_tsv.contains(part), "{}", out.sites_tsv);
+        }
+        assert_eq!(out.patched_bin[between.clone()], module.image[between]);
+
+        let enter = [0x1400_0000 | ((store.wrapping_sub(0x200) / 4) & 0x03FF_FFFF) | 0x0300_0000, 0xD65F_03C0];
+        let module = load_module(&window_module(words, &enter), "main").unwrap();
+        let error = rewrite_module(&module, &options).unwrap_err().to_string();
+        assert!(error.contains("branch into split window from another function 200"), "{error}");
+    }
+}
