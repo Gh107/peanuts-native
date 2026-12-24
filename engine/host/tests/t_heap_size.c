@@ -42,7 +42,7 @@ void dm_guest_write_prepare(void *addr, size_t size) { (void)addr; (void)size; }
 // This fixture calls the SVC dispatcher directly, without rewritten guest gates.
 void gate_obs_set(int id, void (*fn)(uint64_t *, int)) { (void)id; (void)fn; }
 
-static size_t page, old_size, requested;
+static size_t page, old_size, requested, open_now;   // open_now: what a host reader may use while the pages change, for a smaller size its own (published first)
 static int calls, map_calls, injected_error, injected_map_error, last_prot;
 static volatile sig_atomic_t abort_validated;
 static void *last_addr;
@@ -52,8 +52,7 @@ static const uint64_t sentinel = 0xabcdef1234567890ull;
 
 static int heap_mprotect(void *addr, size_t size, int prot) {
     calls++; last_addr = addr; last_size = size; last_prot = prot;
-    // The production state must not be published before the host operation.
-    assert(g_heap_cur == old_size && regs[0] == sentinel && regs[1] == requested);
+    assert(g_heap_cur == open_now && regs[0] == sentinel && regs[1] == requested);
     if (injected_error) { errno = injected_error; return -1; }
     return mprotect(addr, size, prot);
 }
@@ -61,7 +60,7 @@ static void *heap_mmap(void *addr, size_t size, int prot, int flags, int fd, off
     if (flags & MAP_FIXED) {
         map_calls++; last_addr = addr; last_size = size; last_prot = prot;
         assert(flags == (PLAT_GUEST_MAP | MAP_FIXED) && fd == -1 && offset == 0);   // the guest block's flags (plat_guestmap.h): the range merges with its neighbours again
-        assert(g_heap_cur == old_size && regs[0] == sentinel && regs[1] == requested);
+        assert(g_heap_cur == open_now && regs[0] == sentinel && regs[1] == requested);
         if (injected_map_error) { errno = injected_map_error; return MAP_FAILED; }
     }
     return mmap(addr, size, prot, flags, fd, offset);
@@ -77,14 +76,15 @@ static void aborted(int sig) { _exit(sig == SIGABRT && abort_validated ? 77 : 78
 static _Noreturn void heap_abort(void) {
     // Observe the exact state at die(), before letting the real abort run.
     if (!injected_error || errno != injected_error || !correct_call() ||
-        g_heap_cur != old_size || regs[0] != sentinel || regs[1] != requested ||
-        !dm_guest_heap_readable((uint64_t)g_heap, old_size) ||
-        dm_guest_heap_readable((uint64_t)g_heap, old_size + 1)) _exit(78);
+        g_heap_cur != open_now || regs[0] != sentinel || regs[1] != requested ||
+        !dm_guest_heap_readable((uint64_t)g_heap, open_now) ||
+        dm_guest_heap_readable((uint64_t)g_heap, open_now + 1)) _exit(78);
     abort_validated = 1;   // An unrelated assertion abort must not pass the failure test.
     abort();
 }
 static void request(size_t size) {
     old_size = g_heap_cur; requested = size; calls = map_calls = 0;
+    open_now = size < old_size ? size : old_size;
     memset(regs, 0, sizeof regs); regs[0] = sentinel; regs[1] = size;
     assert(svc_dispatch(0x01, regs, 0) == 0);
 }

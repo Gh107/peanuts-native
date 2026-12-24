@@ -46,7 +46,6 @@ static void host_answers(const char *dir) {   // the host's own answers: nothing
     char p[700]; snprintf(p, sizeof p, "%s/peanuts_extra_cups.bin", dir); assert(access(p, F_OK) != 0);
 }
 
-// The layout of the table: the fields the first ABI 1 libraries (CTGP) were built with keep their offsets; the ones appended after them follow in order
 _Static_assert(offsetof(dm_mod_host_t, abi) == 0 && offsetof(dm_mod_host_t, size) == 4 && offsetof(dm_mod_host_t, log) == 8, "table moved");
 _Static_assert(offsetof(dm_mod_host_t, module_base) == 8 + 1 * sizeof(void *) && offsetof(dm_mod_host_t, guest_x18) == 8 + 2 * sizeof(void *), "table moved");
 _Static_assert(offsetof(dm_mod_host_t, pad_raw) == 8 + 3 * sizeof(void *) && offsetof(dm_mod_host_t, aoc_usable) == 8 + 4 * sizeof(void *), "table moved");
@@ -54,7 +53,8 @@ _Static_assert(offsetof(dm_mod_host_t, gate) == 8 + 5 * sizeof(void *) && offset
 _Static_assert(offsetof(dm_mod_host_t, main_build) == 8 + 7 * sizeof(void *) && offsetof(dm_mod_host_t, frame) == 8 + 8 * sizeof(void *), "appended out of order");
 _Static_assert(offsetof(dm_mod_host_t, vertex_hook) == 8 + 9 * sizeof(void *) && offsetof(dm_mod_host_t, vp_adjust) == 8 + 10 * sizeof(void *), "appended out of order");
 _Static_assert(offsetof(dm_mod_host_t, env_str) == 8 + 11 * sizeof(void *), "appended out of order");
-_Static_assert(sizeof(dm_mod_host_t) == 8 + 12 * sizeof(void *) && DM_MOD_ABI == 1, "the table grows at its end, its ABI stays");
+_Static_assert(offsetof(dm_mod_host_t, env_get) == 8 + 12 * sizeof(void *), "appended out of order");
+_Static_assert(sizeof(dm_mod_host_t) == 8 + 13 * sizeof(void *) && DM_MOD_ABI == 1, "the table grows at its end, its ABI stays");
 _Static_assert(sizeof(dm_mod_vp_adjust_t) == 20 && offsetof(dm_mod_vp_adjust_t, fx) == 4 && offsetof(dm_mod_vp_adjust_t, ky) == 16, "the viewport request moved");
 
 static const char *lib_named(const char *libs, const char *name, char *out, size_t n) {   // DM_MOD_LIBS' path of libpn_mod_<name>.so

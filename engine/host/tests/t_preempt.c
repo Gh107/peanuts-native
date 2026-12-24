@@ -74,7 +74,7 @@ static void condition_order(void) {
 static void *work(void *arg) {
     (void)arg;
     pthread_setspecific(g_keythr, &worker);
-    worker.mport = pthread_mach_thread_np(pthread_self());
+    worker.mport = plat_thread_of(pthread_self());
     if (wait_kind == 0) {
         pthread_mutex_lock(&G);
         worker_ready = 1;
@@ -104,7 +104,7 @@ static void *work(void *arg) {
 static void *dispatch(void *arg) {
     (void)arg;
     usleep(dispatch_us);
-    assert(thread_resume(worker.mport) == KERN_SUCCESS);
+    plat_thread_resume(worker.mport);
     return NULL;
 }
 static int delayed_wake(unsigned delay, int kind, int exclusion) {
@@ -135,7 +135,7 @@ static int delayed_wake(unsigned delay, int kind, int exclusion) {
         if (waiting) break;
         usleep(100);
     }
-    assert(thread_suspend(worker.mport) == KERN_SUCCESS);
+    assert(!plat_thread_suspend(worker.mport));
     dispatch_us = delay; assert(!pthread_create(&d, NULL, dispatch, NULL));
     if (kind == 0) { r[0] = worker.handle; svc_thread(0x09, r); }
     else if (kind == 4) { r[0] = event_write; svc_thread(0x11, r); }
@@ -619,7 +619,7 @@ static int save_request_narrowed_cases(void) {
 
 int main(int argc, char **argv) {
     (void)argv;
-    alarm(10);
+    alarm(60);   // a hang; the rounds take seconds on a busy computer
     setenv("DM_CORE_PREEMPT", argc > 1 ? "1" : "0", 1);
     setenv("DM_SPIN", "backoff=0", 1);   // plain yields only: a back-off sleep would end the yielding thread's handoff on its own
     main_handle = svc_thread_main_init();

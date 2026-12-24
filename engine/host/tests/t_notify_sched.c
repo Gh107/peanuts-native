@@ -29,7 +29,7 @@ static void notify(uint64_t unused) {
     // Exercise the real gate's deferred QoS update after a priority change before StartThread.
     uint64_t regs[32] = {0}; thr_svc_enter(regs, 0); thr_svc_leave();
     pthread_mutex_lock(&G);
-    assert(cur()->host_work == &dm_host_work && cur()->mport == pthread_mach_thread_np(pthread_self()));
+    assert(cur()->host_work == &dm_host_work && cur()->mport == plat_thread_of(pthread_self()));
     assert(!atomic_load(&cur()->qos_pending));
     pthread_mutex_unlock(&G);
     message=h_oe_PopMsg();

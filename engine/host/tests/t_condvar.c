@@ -2,8 +2,7 @@
 // Scenario: W holds the mutex and calls 0x1C to wait on the condition variable; the hook sits in 0x1C "after releasing the lock, before linking into the wait list", and at this moment R acts the way the SDK's user-mode code does:
 //   CAS 0->R to grab the lock -> read the condition key, send svc 0x1D(key, 1) only if non-zero (same as sdk InternalConditionVariable::Signal 0x351140) -> release the lock: CAS->0 if the lock word is still R's tag, svc 0x1B if the waiter bit is set.
 // Expected (Horizon kernel semantics: a waiter publishes "there is a waiter" before releasing the lock => any thread that changes the condition after it releases the lock is bound to see a non-zero key and wake it):
-//   W's 0x1C returns 0; on return the lock word = W's tag (the woken thread holds the lock); condition key = 0 (no remaining waiters).
-// Two builds: t_condvar (current order, must fully pass) and t_condvar_old (-DDM_TEST_CV_OLD_ORDER restores the old order, must detect the lost wakeup = the negative control is valid).
+//   W's 0x1C returns 0; on return the lock word = W's tag (the woken thread holds the lock); condition key = 0 (no remaining waiters). Two builds: t_condvar (current order, must fully pass) and t_condvar_old (-DDM_TEST_CV_OLD_ORDER restores the old order, must detect the lost wakeup = the negative control is valid).
 #include "../dm.h"
 #include <pthread.h>
 #include <stdatomic.h>
@@ -13,7 +12,7 @@ uint32_t svc_thread_main_init(void);
 void (*dm_test_cv_after_release)(void);
 
 static _Atomic uint32_t g_mutex, g_key;            // mutex word, condition key (corresponding to one word of the SDK's InternalCriticalSection / InternalConditionVariable)
-static uint32_t g_wtag, g_rtag = 0x2002;
+static uint32_t g_wtag, g_rtag;
 static _Atomic int g_rstate;                       // 0 not started 1 lock acquired 2 about to send 0x1D 3 done
 static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_c = PTHREAD_COND_INITIALIZER;
 static int g_go, g_wdone; static int64_t g_wret = -1; static uint32_t g_wlock_after;
@@ -42,6 +41,7 @@ static void hook(void) {   // inside W's 0x1C, holding the host global lock G, l
 static void *waiter(void *a) {
     (void)a;
     g_wtag = svc_thread_main_init();
+    uint64_t t[32] = {0, 0, 0, (uint64_t)&g_key, 44}; svc_thread(0x08, t); g_rtag = (uint32_t)t[1];   // R's tag must name a thread (hle_thread.c lock_owner): one that is created, never started
     uint32_t z = 0; atomic_compare_exchange_strong(&g_mutex, &z, g_wtag);                 // W holds the lock
     dm_test_cv_after_release = hook;
     uint64_t r[8] = {(uint64_t)&g_mutex, (uint64_t)&g_key, g_wtag, (uint64_t)-1};

@@ -15,7 +15,7 @@ static void gate(int slot, uint64_t *buttons, int32_t axes[4]) {
 
 extern int front_calls;   // t_peanuts_hid_stubs.c: the front end's join screen, counting its openings
 int main(void) {
-    g_mode = 1; h_hid_SetStyles(7); ids((uint32_t[]){0}, 1); dm_pad_players(1);
+    g_mode = 1; h_hid_SetStyles(7); ids((uint32_t[]){0, NPAD_HANDHELD}, 2); dm_pad_players(1);
     dm_input_set(0, 0, 0, 0, 0); dm_pad_set(0, 0, 0, 0, 0); buttons_of(0, STYLE_FULLKEY);
 
     // dm_pad_raw: every source of player 1, the sticks' direction bits, the npad it is on

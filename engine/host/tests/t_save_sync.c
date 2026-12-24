@@ -18,7 +18,7 @@
 #include <sys/time.h>
 
 struct dm_flags g_flag; uint64_t g_t0_ns;
-uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC); }
+uint64_t now_ns(void) { return plat_clock_ns(CLOCK_MONOTONIC); }
 void dm_guest_write_prepare(void *a, size_t n) { (void)a; (void)n; }
 
 static int fails, checks;
@@ -30,7 +30,7 @@ static int same(const char *p, const char *s) {
 }
 static void mkd(const char *p) { char c[1200]; snprintf(c, sizeof c, "%s", p); for (char *s = c + 1; *s; s++) if (*s == '/') { *s = 0; mkdir(c, 0755); *s = '/'; } mkdir(c, 0755); }
 static void set_mtime(const char *p, time_t t) { struct timeval tv[2] = {{t, 0}, {t, 0}}; utimes(p, tv); }
-static time_t mtime_of(const char *p) { struct stat st; return stat(p, &st) ? 0 : st.st_mtimespec.tv_sec; }
+static time_t mtime_of(const char *p) { struct stat st; return stat(p, &st) ? 0 : st.st_mtim.tv_sec; }
 static int exists(const char *p) { return !access(p, F_OK); }
 
 // The newest backup of a save whose name ends in " <side>", "" when there is none

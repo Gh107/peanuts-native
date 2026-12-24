@@ -1,8 +1,7 @@
 // The DRAGON BALL FighterZ mod library (dbfz_aspect.c, mod_dbfz.c) against a host table of the test's (engine/host/dm_mod.h): t_dbfz <shape> with the shape as the
 // launcher passes it (DM_VK_PICTURE_ASPECT; "none" unset, "other-build" 4:3 with another main build). Its init registers gate 37 by name and number and refuses a
 // table of another ABI or one too short for the fields it uses; at main 1.33 the r.SetRes gate makes the width the shape times the height (1440 rows docked when
-// taller), the camera gate clears the letterbox and picks MaintainXFOV, the first r.SetRes sets the vertex hook, and a 2D-layer draw asks for its viewport through
-// vp_adjust; at another build, 16:9 or no shape nothing changes
+// taller), the camera gate clears the letterbox and picks MaintainXFOV, the first r.SetRes sets the vertex hook, and a 2D-layer draw asks for its viewport through vp_adjust; at another build, 16:9 or no shape nothing changes
 #include "../dbfz_aspect.c"
 #include "../mod_dbfz.c"
 #include <assert.h>
@@ -18,7 +17,8 @@ static uint64_t t_frame(void) { return t_frame_no; }
 static int t_vertex_hook(dm_mod_vertex_hook_t fn) { t_hook = fn; return 0; }
 static dm_mod_vp_adjust_t *t_vp_adjust(void) { t_vp_calls++; return &t_vp; }
 static const dm_mod_host_t t_host = {.abi = DM_MOD_ABI, .size = sizeof(dm_mod_host_t), .log = t_log, .gate = t_gate, .main_build = t_main_build, .frame = t_frame,
-                                     .vertex_hook = t_vertex_hook, .vp_adjust = t_vp_adjust};
+                                     .vertex_hook = t_vertex_hook, .vp_adjust = t_vp_adjust,
+                                     .env_get = (const char *(*)(const char *))getenv};
 
 static void set_res(int32_t w, int32_t h, int32_t *ow, int32_t *oh) {   // the sink's frame: x29 - 0x24 the width, x29 - 0x28 the height
     int32_t fr[16] = {0}; uint64_t r[32] = {0}; uint8_t *x29 = (uint8_t *)fr + 0x30;

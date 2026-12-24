@@ -1,6 +1,6 @@
 // Small synthetic address layout for the production memory SVC tests.
 #pragma once
-#define DM_GAME_MEM_RESERVE UINT64_C(0x14400000)
+#define DM_GAME_MEM_RESERVE (UINT64_C(0x14400000) + DM_SWITCH_APP_POOL - DM_GAME_APP_POOL)   // with the larger pool a heap region past the profile's
 #define DM_GAME_MEM_ALIAS UINT64_C(0x02000000)
 #define DM_GAME_STDALLOC_CAP UINT64_C(0)
 #define DM_GAME_MEM_STACK UINT64_C(0x01400000)

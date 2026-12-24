@@ -159,7 +159,7 @@ Python standard library; LZ4 is loaded when decoding NSO files.
 
 `.github/workflows/peanuts.yml` runs on every pull request: the tests of `tests`, the importer tests (`engine/peanuts/import`, no game data), the profile and runtime-profile checks, and
 `scripts/pr_checks.sh`, which runs the Python tool tests (`packer/tests`) and the generated-page checks on the pull request's head against its merge-base. The host's C tests that
-run on Linux are the `t_android_*` targets of `engine/host/tests/Makefile` (`make -C engine/host/tests GAME=<id> run`).
+run on Linux are those of `make -C engine/host/tests GAME=<id> run`; about thirty of them (`ARM64_T` in the Makefile) need an arm64 computer, which `.github/workflows/rust-core.yml` has.
 
 `.github/workflows/lint-python.yml` lints `scripts/` and the Python tools under
 `packer/` and `tools/` with ruff (rules for bugs, never reformatting) and type-checks them with

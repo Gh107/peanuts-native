@@ -32,25 +32,6 @@
 #include <sys/mman.h>
 #include <ucontext.h>
 #include <unistd.h>
-static __uint128_t g_no_v[32];
-#undef PLAT_UC_X
-#undef PLAT_UC_FP
-#undef PLAT_UC_LR
-#undef PLAT_UC_SP
-#undef PLAT_UC_PC
-#undef PLAT_UC_CPSR
-#undef PLAT_UC_V
-#undef PLAT_UC_FPSR
-#undef PLAT_UC_FPCR
-#define PLAT_UC_X(uc, i) ((uint64_t)((uc) != NULL) * 0 + (uint64_t)(i) * 0)
-#define PLAT_UC_FP(uc) 0
-#define PLAT_UC_LR(uc) 0
-#define PLAT_UC_SP(uc) ((uint64_t)(uc)->uc_mcontext.gregs[REG_RSP])
-#define PLAT_UC_PC(uc) ((uint64_t)(uc)->uc_mcontext.gregs[REG_RIP])
-#define PLAT_UC_CPSR(uc) 0
-#define PLAT_UC_V(uc) g_no_v
-#define PLAT_UC_FPSR(uc) 0
-#define PLAT_UC_FPCR(uc) 0
 #undef dm_slot_get
 #define dm_slot_get(s) ((void *)0)
 // The wall clock as the host reads it: g_wall_ahead seconds ahead of the real one, which is what a deadline taken on it is after the clock was set back by that much

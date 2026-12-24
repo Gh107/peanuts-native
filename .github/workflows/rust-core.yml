@@ -84,6 +84,26 @@ jobs:
       - name: The old C and the Rust with the same inputs
         run: python3 scripts/rust_core_gate.py --ci parity
 
+  host-tests:
+    name: C host tests (arm64)
+    runs-on: ubuntu-24.04-arm   # the host's inline assembly is arm64's: on x86_64 a third of the tests cannot be built (engine/host/tests/Makefile, ARM64_T)
+    timeout-minutes: 15
+    env:
+      GAME: '0100152000022000'   # any profile of games/: the tests bring their own data
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build (side by side; what fails here fails again below)
+        run: |
+          test "$(uname -m)" = aarch64   # elsewhere the Makefile leaves a third of the tests out
+          make -C engine/host/tests -k -j4 run > /dev/null 2>&1 || true
+      - name: The host's tests, one after the other (some measure time)
+        run: make -C engine/host/tests -k run
+      - name: The graphics layer's tests
+        if: ${{ !cancelled() }}
+        run: make -C engine/gfx/tests -k run
+
   c-headers:
     name: C headers under NDK clang
     runs-on: ubuntu-24.04

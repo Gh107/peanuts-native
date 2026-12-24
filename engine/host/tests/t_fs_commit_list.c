@@ -7,12 +7,11 @@ static int fake_ftruncate(int fd, off_t size);
 #include "../hle_fs.c"
 #undef pwrite
 #undef ftruncate
-#include <mach-o/getsect.h>
 ssize_t pwrite(int, const void *, size_t, off_t);
 int ftruncate(int, off_t);
 
 struct dm_flags g_flag; uint64_t g_t0_ns;
-uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC); }
+uint64_t now_ns(void) { return plat_clock_ns(CLOCK_MONOTONIC); }
 void dm_prof_add(int id, uint64_t ns, uint64_t b) { (void)id; (void)ns; (void)b; }
 void dm_guest_write_prepare(void *a, size_t n) { (void)a; (void)n; }
 extern int g_nfail;
@@ -98,10 +97,9 @@ static void *commit_during_io(void *arg) {
     pthread_mutex_unlock(&io_lock);
     return NULL;
 }
-extern const struct mach_header_64 _mh_execute_header;
 static Result (*list_hook(void))(const char *const *, int) {
     unsigned long bytes = 0;
-    const hle_force_ent *e = (const hle_force_ent *)getsectiondata(&_mh_execute_header, "__DATA", "swforce", &bytes);
+    const hle_force_ent *e = (const hle_force_ent *)plat_table("swforce", &bytes);
     for (size_t i = 0; e && i < bytes / sizeof *e; i++)
         if (!strcmp(e[i].name, "_ZN2nn2fs6CommitEPKPKci")) return e[i].fn;
     return NULL;

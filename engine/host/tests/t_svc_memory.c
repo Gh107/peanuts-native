@@ -39,7 +39,7 @@ int svc_thread(int num, uint64_t *regs) { (void)num; (void)regs; return 0; }
 void dm_backtrace(uint64_t fp) { (void)fp; }
 void guest_clock_read_wait(void) {}
 uint64_t guest_ns(void) { return 0; }
-uint64_t guest_ticks(void) { return 0; }
+uint64_t guest_ticks(void) { return 1; }
 uint64_t dm_entropy64(void) { return 0; }
 int thr_limit_used(void) { return 0; }
 int dm_ue_heap_owns(uint64_t a, uint64_t n) { (void)a; (void)n; return 0; } // No Unreal allocator is installed in this fixture.
@@ -120,6 +120,7 @@ static uint64_t pages(int commit, uintptr_t a, size_t n) { return call(commit ? 
 static uint64_t resize(size_t n) { return call(1, 0, n, 0); }
 static uint64_t map(uintptr_t d, uintptr_t s, size_t n) { return call(4, d, s, n); }
 static uint64_t unmap(uintptr_t d, uintptr_t s, size_t n) { return call(5, d, s, n); }
+static int refused(unsigned id) { uint64_t r[31] = {0xdead, id}; svc_dispatch(0x29, r, 0); return r[0] == 0xf001 && r[1] == id; }   // an unknown type: x1 kept
 static uint64_t info(unsigned id) {
     uint64_t r[31] = {0, id}; svc_dispatch(0x29, r, 0); assert(!r[0]); return r[1];
 }
@@ -143,9 +144,8 @@ static void fatal(unsigned svc, uint64_t x0, uint64_t x1, uint64_t x2) {
         alarm(5);
         uint64_t r[31] = {x0, x1, x2}; failure_regs = r;
         memcpy(failure_input, r, sizeof failure_input);
-        failure_mapped = g_alias_mapped; failure_heap = g_heap_cur;
-        // Releases first replace the mapping, then fall back to mprotect. Both
-        // must fail to exercise the fatal path without publishing metadata.
+        failure_mapped = g_alias_mapped; failure_heap = svc == 1 && x1 < g_heap_cur ? x1 : g_heap_cur;   // a smaller heap is published before its pages go
+        // Releases first replace the mapping, then fall back to mprotect. Both must fail to exercise the fatal path without publishing metadata.
         failure_nmap = g_nmap; failure_prepares = prepares; fail_protect = fail_mmap = 1;
         svc_dispatch(svc, r, 0); _exit(79);
     }
@@ -200,22 +200,21 @@ static void ownership(void) {
     assert(map(stack + 8 * P, alias + 2 * P, P) == BAD);
     assert(map(stack + 2 * P, alias + 8 * P, P) == BAD);
     assert(pages(0, alias, 4 * P) == BAD);
-    // SDK StandardAllocator extends committed windows across existing stacks.
-    // Recommit must preserve the borrowed source and its authoritative copy.
+    // SDK StandardAllocator extends committed windows across existing stacks: recommit must preserve the borrowed source and its authoritative copy.
     assert(!pages(1, alias, 4 * P));
     assert(!pages(0, alias, P));
     assert(!pages(1, alias, 4 * P)); // initializes a hole beside the borrowed source
     assert(!pages(1, alias + 15 * P, 2 * P));
     expect(alias + P, alias + P, 2 * P, 5, 1, 0);
     assert(*(uint8_t *)(alias + P) == 0x34);
-    expect(UINTPTR_MAX, UINTPTR_MAX - P + 1, P, 0, 0, 0);
+    memory_info top = query(UINTPTR_MAX); assert(!top.state && !top.attr && !top.perm && top.base + top.size == 0);   // free, to the end of the addresses
     assert(call(2, alias + P, P, 3) == BAD && call(3, alias + P, P, 0) == BAD);
     assert(unmap(stack + P, alias + P, P) == BAD);
     assert(unmap(stack + P, alias + 4 * P, 2 * P) == BAD);
     assert(!pages(0, alias, P) && !pages(1, alias, P));
     assert(*(uint8_t *)(alias + P) == 0x34);
     memset((void *)(stack + P), 0x76, 2 * P);
-    readonly_base = alias; readonly_size = memory_getpagesize();
+    readonly_size = memory_getpagesize(); readonly_base = (alias + P) & ~(readonly_size - 1);   // the host page the copy goes to first
     assert(!mprotect((void *)readonly_base, readonly_size, PROT_READ));
     assert(!unmap(stack + P, alias + P, 2 * P) && !readonly_size);
     for (size_t i = P; i < 3 * P; ++i) assert(((uint8_t *)alias)[i] == 0x76);
@@ -369,11 +368,11 @@ static void fragmented_queries(void) {
 }
 static void lazy_commit(void) {
     size_t n = DM_GAME_APP_POOL - DM_GAME_MEM_USED, pg = memory_getpagesize();
-    char *resident = malloc(n / pg); assert(resident);
+    unsigned char *resident = malloc(n / 4096); assert(resident);   // the kernel counts its own pages, 4 KiB ones also where the test says 16
     assert(!pages(1, alias, n));
     assert(!mincore((void *)alias, n, resident));
     size_t count = 0;
-    for (size_t i = 0; i < n / pg; ++i) count += !!(resident[i] & MINCORE_INCORE);
+    for (size_t i = 0; i < n / (size_t)sysconf(_SC_PAGESIZE); ++i) count += !!(resident[i] & 1);
     assert(count < 32); // metadata scans must not fault the anonymous backing in
     ((uint8_t *)alias)[0] = 0x98;
     assert(!pages(0, alias, pg) && !pages(1, alias, pg));
@@ -537,7 +536,7 @@ static void hook_tables(uint8_t *text) {   // main's rewriter tables: a site at 
 static void hook_run(void) {
     enum { PG = 0x4000, H = 0xFFFF8001 };
     g_hook_pack = 0;
-    assert(!info(65001) && !info(65000));                        // without a hook module: unknown, as before
+    assert(refused(65001) && refused(65000));                        // without a hook module: unknown, as before
     { uint64_t r[31] = {0xdead}; svc_dispatch(0x1E, r, 0); assert(!r[0] && r[1]); }   // GetSystemTick: x0 = Result 0, the tick in x1
     uintptr_t rw = (uintptr_t)g_as + 0x100000, some = 0x10000;   // free ASLR space before the alias region; a host address below every region
     g_hook_pack = 0;
@@ -551,7 +550,7 @@ static void hook_run(void) {
     uint8_t *a = (uint8_t *)(((uintptr_t)raw + 0x3fff) & ~(uintptr_t)0x3fff), *b = a + 3 * RTLD_PAGE;
     assert(raw && !mprotect(a, 3 * RTLD_PAGE + 0x18000, PROT_READ | PROT_WRITE));
     g_rtld = a; g_hook_pack = 1;
-    assert(info(65001) == H && !info(65000));
+    assert(info(65001) == H && refused(65000));
     { uint64_t r[31] = {0xdead}; svc_dispatch(0x1E, r, 0); assert(r[0] && r[0] == r[1]); }   // in a hook run the tick is in x0 as well
     g_mod[0] = (module_t){.name="main", .base=b, .size=0x18000, .text_end=0x8000, .ro_off=0x8000, .data_off=0xc000, .patch_off=0x14000,
                           .key_page_off=0x10000, .key_page_size=0x4000, .build_id="00112233445566778899aabbccddeeff", .loaded=1};
@@ -632,6 +631,7 @@ static void read_mapped_race(void) {
 // it succeeds; a memory read whose used memory, reported as is, comes within 64 MiB of it lifts it to the pool for the session. The profile's pool is small here, so any read lifts
 static void reported_lower(void) {
     const size_t half = DM_GAME_APP_POOL / 2, past = half - DM_GAME_MEM_USED + P;
+    g_rep_total = 0;                                                             // a read before may have lifted it
     assert(reported_total() == DM_GAME_APP_POOL);                                 // no switch: the pool
     g_rep_total = half;
     assert(!pages(1, alias, past));                                              // past the reported total: not refused

@@ -41,7 +41,7 @@ static void test_oom_cb(NVNcommandBuffer *c, NVNcommandBufferMemoryEvent ev, siz
 static void sim_cmd_init(cmd_t *o, uint8_t *mem, size_t n, PFNNVNCOMMANDBUFFERMEMORYCALLBACKPROC cb, void *cb_data) {
     memset(o, 0, sizeof *o);
     o->magic = MAGIC('C', 'M', 'D', 'B');
-    o->cb = cb; o->cb_data = cb_data;
+    o->cb = (void *)cb; o->cb_data = cb_data;
     o->cb_disabled = 0;
     uint8_t *start = (uint8_t *)(((uintptr_t)mem + 7) & ~(uintptr_t)7);
     o->cur = start; o->end = mem + n;
@@ -57,7 +57,7 @@ static uint8_t *sim_alloc_keep(cmd_t *o, uint32_t size, uint32_t keep, int *lent
             o->end = g_host_fallback + sizeof g_host_fallback;
             break;
         }
-        o->cb((NVNcommandBuffer *)o, NVN_COMMAND_BUFFER_MEMORY_EVENT_OUT_OF_COMMAND_MEMORY, size + keep, o->cb_data);
+        ((PFNNVNCOMMANDBUFFERMEMORYCALLBACKPROC)o->cb)((NVNcommandBuffer *)o, NVN_COMMAND_BUFFER_MEMORY_EVENT_OUT_OF_COMMAND_MEMORY, size + keep, o->cb_data);
     }
     uint8_t *p = o->cur; o->cur += size; o->used += size;
     if (o->recording == 2) { o->begin = p; o->recording = 1; }

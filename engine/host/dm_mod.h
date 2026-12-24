@@ -44,12 +44,12 @@ typedef struct dm_mod_host {
     int (*vertex_hook)(dm_mod_vertex_hook_t fn);
     // The calling thread's viewport request for the draw being recorded: call it from the vertex hook, once for a draw it changes
     dm_mod_vp_adjust_t *(*vp_adjust)(void);
-    // Single-boundary environment snapshot lookup (returns NULL when unset).
-    const char *(*env_get)(const char *key);
     // Appended after vp_adjust (check size covers it, and that it is not NULL: a host without live control leaves it NULL): a switch as the host's live control sees
     // it (nxhost_env_str: an "env KEY=VALUE" line in DM_CTL sets it there and never in the process environment, so getenv does not see it). 1 = set and not empty
     // (out holds it, cut at n - 1 characters), 0 = unset or empty
     int (*env_str)(const char *key, char *out, size_t n);
+    // Single-boundary environment snapshot lookup (returns NULL when unset).
+    const char *(*env_get)(const char *key);
 } dm_mod_host_t;
 
 // What a mod library exports (default visibility): the gate numbers it serves, ending with 0, read before anything of the library runs; and its init, called
