@@ -52,6 +52,9 @@ pub struct PnRwValidateIn {
     pub is_rsc: bool,
     pub astc_transcode: bool,
     pub is_bcn_decoded: bool,
+    /// The image's content is the GPU's (`DM_VK_TEX_WRITE_OWNED`): the write goes in as its own region or not at all,
+    /// never as a whole upload from a storage that does not hold what the GPU wrote.
+    pub over_gpu: bool,
 }
 
 impl PnRwValidateIn {
@@ -92,6 +95,7 @@ impl PnRwValidateIn {
             is_rsc: im.rsc != 0,
             astc_transcode: im.astc_transcode != 0,
             is_bcn_decoded: is_decoded(&im.d, &im.f),
+            over_gpu: false,
         }
     }
 }
@@ -128,6 +132,8 @@ pub struct PnRwDrainItem {
     pub w: u32,
     pub h: u32,
     pub overlaps_prev: bool,
+    /// Queued into GPU content on purpose: copied although the image is the GPU's.
+    pub over_gpu: bool,
 }
 
 impl Default for PnRwDrainItem {
@@ -145,6 +151,7 @@ impl Default for PnRwDrainItem {
             w: 0,
             h: 0,
             overlaps_prev: false,
+            over_gpu: false,
         }
     }
 }
@@ -170,6 +177,7 @@ struct RwEntry {
     h: u32,
     data: Vec<u8>,
     copied: bool,
+    over_gpu: bool,
 }
 
 #[derive(Debug)]
@@ -464,6 +472,9 @@ impl PnTexRwQueue {
             return inner.fallback_cancel(im_key, owner_key, false);
         }
         let Some(layout) = validate_region(input, src_cap) else {
+            if input.over_gpu {
+                return PnRwPushResult::default(); // dropped, and what is queued stays
+            }
             return inner.fallback_cancel(im_key, owner_key, false);
         };
         if layout.slice_bytes == 0 {
@@ -477,7 +488,7 @@ impl PnTexRwQueue {
             .pending_count_for(im_key)
             .max(u64::from(input.im_rw_pend));
         let limit = u64::from(coalesce_limit(input.storage_size));
-        if cur_pend.saturating_add(u64::from(layout.nz)) > limit {
+        if !input.over_gpu && cur_pend.saturating_add(u64::from(layout.nz)) > limit {
             return inner.fallback_cancel(im_key, owner_key, true);
         }
 
@@ -514,6 +525,7 @@ impl PnTexRwQueue {
                 h: input.h as u32,
                 data,
                 copied: false,
+                over_gpu: input.over_gpu,
             });
         }
 
@@ -607,6 +619,7 @@ impl PnTexRwQueue {
             w: e.w,
             h: e.h,
             overlaps_prev,
+            over_gpu: e.over_gpu,
         })
     }
 

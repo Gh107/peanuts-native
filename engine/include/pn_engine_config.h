@@ -1886,6 +1886,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) gar_memo;
     /**
+     * `DM_VK_TEX_WRITE_OWNED`: a `WriteTexels` into a texture whose content is the GPU's reaches its image too, the written region only (default `false`).
+     */
+    PN_ATOMIC(bool) tex_write_owned;
+    /**
      * `DM_VK_WATCHDOG`: IEEE-754 f32 bits for the stall watchdog's threshold in seconds; `0` = off (default `0.0`).
      */
     PN_ATOMIC(uint32_t) watchdog_s_bits;

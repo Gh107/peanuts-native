@@ -666,6 +666,7 @@ DM_VK_TEX_STATS_DRAWS	developer	Diagnostics			text			both
 DM_VK_TEX_STATS_LINES	developer	Diagnostics			text			both						
 DM_VK_TEX_STATS_TABLE	developer	Diagnostics			text			both						
 DM_VK_TEX_TRACK	developer	Diagnostics			text			both						
+DM_VK_TEX_WRITE_OWNED	developer	Graphics			text			both						Opt-in until it has run on a device with this core
 DM_VK_TF_PASS	developer	Graphics			text			both						
 DM_VK_TILED_WB	developer	Diagnostics			text			both						Rendered texture storage A/B test
 DM_VK_TL_HOST	developer	Graphics			text			both						

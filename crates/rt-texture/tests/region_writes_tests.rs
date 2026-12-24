@@ -33,6 +33,7 @@ fn base_in(w: i32, h: i32) -> PnRwValidateIn {
         is_rsc: false,
         astc_transcode: false,
         is_bcn_decoded: false,
+        over_gpu: false,
     }
 }
 
@@ -532,6 +533,57 @@ fn push_coalesce_overflow_cancels_im_and_owner_and_reports_exact_counts() {
     assert_eq!(res.dropped_for_im, 60);
     assert_eq!(unsafe { q.len() }, 1);
     assert!(unsafe { q.has_pending(999, 0, 0, false) });
+}
+
+#[test]
+fn a_write_into_gpu_content_stays_its_own_region() {
+    let q = PnTexRwQueue::new();
+    let (im, owner) = (0x10u64, 0x20u64);
+    let px = [7u8; 64 * 64 * 4];
+    let into_gpu = |w, h| PnRwValidateIn {
+        storage_size: 1,
+        over_gpu: true,
+        ..base_in(w, h)
+    };
+    let push = |i: &PnRwValidateIn| unsafe { q.push(im, owner, i, px.as_ptr(), px.len()) };
+
+    // Past the limit where writes become one whole upload (64 here): each is still queued.
+    for n in 0..100u32 {
+        let r = push(&PnRwValidateIn {
+            im_rw_pend: n,
+            ..into_gpu(1, 1)
+        });
+        assert_eq!(
+            (r.enqueued, r.fallback_whole, r.coalesced),
+            (1, false, false),
+            "write {n}"
+        );
+    }
+    // One that cannot be a region copy (a video image, a region past the edge) is dropped alone: no whole upload, nothing queued is lost.
+    for bad in [
+        PnRwValidateIn {
+            is_video: true,
+            ..into_gpu(1, 1)
+        },
+        into_gpu(65, 1),
+    ] {
+        assert_eq!(push(&bad), PnRwPushResult::default());
+    }
+    assert_eq!(unsafe { q.len() }, 100);
+    // An ordinary write queued beside it does not carry the mark: the drain leaves it out if the GPU has written the image since.
+    assert_eq!(
+        unsafe { q.push(owner, owner, &base_in(1, 1), px.as_ptr(), px.len()) }.enqueued,
+        1
+    );
+
+    unsafe { q.drain_begin() };
+    let marks: Vec<(u64, bool)> = std::iter::from_fn(|| unsafe { q.drain_next() })
+        .map(|it| (it.im_key, it.over_gpu))
+        .collect();
+    unsafe { q.drain_end() };
+    assert_eq!(marks.len(), 101);
+    assert!(marks[..100].iter().all(|&m| m == (im, true)));
+    assert_eq!(marks[100], (owner, false));
 }
 
 #[test]

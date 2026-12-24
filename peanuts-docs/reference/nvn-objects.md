@@ -551,6 +551,15 @@ Games read this count as a position in their own command memory and size their h
 - **Found on:** TSUKIHIME -A piece of blue glass moon-, international Switch release, update 1.0.2.
 - **Check:** `crates/rt-texture/tests/layout_tests.rs` covers linear stride resolution and linear `WriteTexels` (full 1920x1080 write, partial writes with padding, explicit stride precedence, and undersized stride / invalid region rejection).
 
+### `WriteTexels` into a texture the GPU has filled
+
+- **Symptom:** Crysis Remastered's distant mountains are flat black shapes in the haze, while the terrain close by is right.
+- **Cause:** the game makes the 128 tiles of its terrain texture pool (256x256 DXT5) and fills each with zeros by `nvnCommandBufferCopyBufferToTexture`. Later it streams the level's tiles into them with `nvnTextureWriteTexels`. The copy makes the image's content the GPU's, and `write_region` (`crates/rt-vk-backend/src/texture/cpu_writes.rs`) drops every CPU write to such an image: the bytes are right in guest memory and zero in the image.
+- **Fix:** off by default, `DM_VK_TEX_WRITE_OWNED=1` (live): the write is queued for such an image too (`crates/rt-texture` `region_writes.rs` `over_gpu`) and the next submission copies it in. Only the written region is copied, because the rest of the image may hold GPU content its storage does not; for the same reason these writes never become one whole upload.
+- **Limits:** a write that cannot be a region copy (a video, 3D, scaled, transcoded or software-decoded image, a level child) is still dropped when the content is the GPU's.
+- **Found on:** Crysis Remastered (0100E66010ADE000, 1.8.0) on an Adreno 740 with Turnip 27.0.0-R2, in another build of this runtime with the same change. This core has not run the game yet.
+- **Check:** `a_write_into_gpu_content_stays_its_own_region` in `crates/rt-texture/tests/region_writes_tests.rs`. The log says `into GPU content, copied into the image` for the first 8 such writes.
+
 ### `WriteTexels` regions written in place by block-linear address
 
 - **Symptom:** after a few minutes of play the main thread spends whole frames in `WriteTexels` (Metroid Dread's frames stopped at about 175 s).
