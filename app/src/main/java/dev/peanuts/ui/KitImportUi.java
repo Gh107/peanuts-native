@@ -54,7 +54,7 @@ public final class KitImportUi {
             return true;
         }
         if (PnkStore.isPnkFileName(file)) {
-            KitFile.take(a, u, () -> { if (then != null) then.run(); end(); });
+            KitFile.take(a, u, then, KitImportUi::end);
             return true;
         }
         boolean explicitZip = file != null && file.toLowerCase(Locale.ROOT).endsWith(".zip");
@@ -78,7 +78,7 @@ public final class KitImportUi {
                         return;
                     }
                     if (PnkStore.isPnkArchive(staged)) {
-                        a.runOnUiThread(() -> KitFile.take(a, u, () -> { if (then != null) then.run(); end(); }));   // a .pnk under another name
+                        a.runOnUiThread(() -> KitFile.take(a, u, then, KitImportUi::end));   // a .pnk under another name
                         return;
                     }
                     try (InputStream in = new FileInputStream(staged)) {
@@ -163,7 +163,7 @@ public final class KitImportUi {
                     return "This file is not a valid .pnk kit archive.";
                 case "manifest":
                     return "This kit file is missing required details or has invalid entries.";
-                case "sig":
+                case "signature":
                     return "This kit file's signature does not match its contents.";
                 case "revoked":
                     return "The signing key for this kit has been revoked.";

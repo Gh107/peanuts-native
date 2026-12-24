@@ -63,9 +63,13 @@ public final class KitRows {
             LibraryScanner.Title t = KitShelf.titleOf(c, titleId);
             KitShelf.Item k = kit == null ? null : KitShelf.kitOf(c, dev.peanuts.build.PnkFeedClient.entryFor(c, titleId), titleId, name, t);
             if (k != null && k.state == KitShelf.State.NONE && Upstream.profiles().containsKey(titleId)) k.state = KitShelf.State.DONE;
-            post(k, KitShelf.companionOf(c, null, titleId, name, t));   // what is installed at once; the catalog may take the network
+            KitShelf.Item here = KitShelf.companionOf(c, null, titleId, name, t);   // what is installed at once; the catalog may take the network
+            if (here.state == KitShelf.State.NONE) here.state = null;   // not known yet
+            post(k, here);
             Map<String, List<CompanionPort.Item>> all = KitShelf.catalog(false);
-            post(k, KitShelf.companionOf(c, all == null ? null : all.get(titleId), titleId, name, t));
+            KitShelf.Item i = KitShelf.companionOf(c, all == null ? null : all.get(titleId), titleId, name, t);
+            i.unread = all == null;
+            post(k, i);
         }, "kit-rows").start();
     }
 

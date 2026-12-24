@@ -62,6 +62,7 @@ public final class KitsPage extends Activity {
     private FrameLayout filters;
     private ImageView bin;
     private String said;   // what the banner says now
+    private String refused;   // why the last check brought nothing though there is a network, null when it did
     private int built;   // the list's build: rows of an older one are not added any more
 
     @Override protected void onCreate(Bundle saved) {
@@ -247,7 +248,7 @@ public final class KitsPage extends Activity {
     private void work() {
         if (isDestroyed()) return;
         if (checking) check.say("Check now", "Looking at GitHub", 0, true, -1);
-        else check.say("Check now", offline ? "No internet" : checked(), offline ? R.color.pn_danger : 0, false, -1);
+        else check.say("Check now", offline ? "No internet" : refused != null ? "It did not work" : checked(), offline || refused != null ? R.color.pn_danger : 0, false, -1);
         Kits.Tally t = KitsAhead.run();
         if (!companions && KitsAhead.running() && t != null && t.end == null)
             download.say("Downloading", t.of == 0 ? "Looking what is new" : t.have + " of " + t.of + " kits", 0, true, t.of == 0 ? -1 : t.permille());
@@ -288,20 +289,29 @@ public final class KitsPage extends Activity {
             if (companions) ok = KitShelf.catalog(true) != null;
             else {
                 PnkFeedClient.FeedSnapshot s = PnkFeedClient.syncFeedManual(c, null);
-                ok = s.signatureVerified && s.error == null;
+                ok = s.signatureVerified;   // a verified list may come with a note about the trust lists: logged below
                 why = s.error;
             }
             String reason = why;
+            boolean net = ok || online(c);
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
                 checking = false;
-                offline = !ok;
-                if (!ok && reason != null) android.util.Log.w("peanuts", "kits: not checked: " + reason);
+                offline = !net;
+                refused = ok || offline ? null : companions ? "The catalog of companions could not be read." : "The list of kits was not used. " + (reason == null ? "" : reason);
+                if (reason != null) android.util.Log.w("peanuts", "kits: not checked: " + reason);
                 if (ok && !companions) KitsUi.kitChanged();
                 work();
                 load();
             });
         }, "kits-check").start();
+    }
+
+    /** Whether the device has a network: a check that failed all the same was refused, or GitHub did not answer */
+    private static boolean online(Context c) {
+        android.net.ConnectivityManager cm = c.getSystemService(android.net.ConnectivityManager.class);
+        try { return cm == null || cm.getActiveNetwork() != null; }
+        catch (SecurityException e) { return false; }
     }
 
     private void updateAll() {
@@ -547,6 +557,7 @@ public final class KitsPage extends Activity {
         for (KitShelf.Item i : items) { KitWork.Step s = KitWork.of(i.key()); if (s != null && !s.runs()) failed++; }
         Kits.Tally t = companions ? null : KitsAhead.run();
         if (offline) { say = "No internet. This is what is on this device."; word = "Try again"; r = this::check; }
+        else if (refused != null) { say = refused; word = "Try again"; r = this::check; }
         else if (failed > 0) {
             say = (failed == 1 ? "1 " + (companions ? "companion" : "kit") : failed + (companions ? " companions" : " kits")) + " could not be downloaded.";
             word = "Try again";

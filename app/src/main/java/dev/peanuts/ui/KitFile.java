@@ -54,12 +54,12 @@ final class KitFile {
         Runnable then = after;
         after = null;
         String id = a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(TITLE, null);
-        if (result == Activity.RESULT_OK && data != null && data.getData() != null) new Import(a, id, then).read(data.getData());
+        if (result == Activity.RESULT_OK && data != null && data.getData() != null) new Import(a, id, then, null).read(data.getData());
         return true;
     }
 
-    /** A picked file whose picker was another's (Use a kit file) */
-    static void take(Activity a, Uri u, Runnable then) { new Import(a, null, then).read(u); }
+    /** A picked file whose picker was another's (Use a kit file). ended: once, whichever way it ends, also when nothing was taken: a mod's install waits for it (ModKitGet) */
+    static void take(Activity a, Uri u, Runnable then, Runnable ended) { new Import(a, null, then, ended).read(u); }
 
     /** What a file holds */
     enum What { PNK, OLD_KIT, MOD_KIT, COMPANION, DAMAGED, OTHER }
@@ -95,15 +95,24 @@ final class KitFile {
         private File file;
         private Steps steps;
         private volatile boolean stopped;
+        private Runnable ended;
 
-        Import(Activity a, String wanted, Runnable then) { this.a = a; app = a.getApplicationContext(); this.wanted = wanted; this.then = then; }
+        Import(Activity a, String wanted, Runnable then, Runnable ended) { this.a = a; app = a.getApplicationContext(); this.wanted = wanted; this.then = then; this.ended = ended; }
 
         // ---- The parts every way shares ----
 
         /** A question about the file: whichever way it closes without a yes, the file is dropped */
         private KitAsk ask(String icon, String title, String sub) { return new KitAsk(a, icon, title, sub).gone(this::drop); }
-        private void ui(Runnable r) { a.runOnUiThread(() -> { if (a.isFinishing() || a.isDestroyed()) drop(); else r.run(); }); }
-        private void drop() { File f = file; file = null; if (f != null) new Thread(() -> PnkStore.deleteQuietly(f), "kit-file-drop").start(); }
+        private void ui(Runnable r) { a.runOnUiThread(() -> { if (stopped || a.isFinishing() || a.isDestroyed()) drop(); else r.run(); }); }
+        /** Every way ends here: the file goes, and whoever waits for the end hears of it */
+        private synchronized void drop() {
+            File f = file;
+            Runnable e = ended;
+            file = null;
+            ended = null;
+            if (f != null) new Thread(() -> PnkStore.deleteQuietly(f), "kit-file-drop").start();
+            if (e != null) a.runOnUiThread(e);
+        }
         private void step(int n) { ui(() -> { if (steps != null && !steps.closed()) steps.to(n); }); }
         private void work(Work w) {
             new Thread(() -> {
@@ -235,8 +244,8 @@ final class KitFile {
                         .card(true, project ? "Signed by peanuts-kits" : "Signed by a creator the project trusts", project ? "Checked by the project, and unchanged since." : "Unchanged since that creator signed it."), p, details).show("Use this kit", () -> put(p, false, null), null, null, "Cancel", null);
             } else if (e != null && e.newest() != null) {
                 PnkFeedClient.KitVersion v = e.newest();
-                String[] refused = KitDetails.refusedSignature(p);
-                about(ask("kit", "There is a signed kit", p.name + ", your file is " + p.version).say((refused == null ? "Your file is not signed." : refused[0] + ".") + " peanuts-kits has a signed kit " + v.version + " for the same game."), p, details)
+                String[] signer = KitDetails.unknownSigner(p);
+                about(ask("kit", "There is a signed kit", p.name + ", your file is " + p.version).say((signer == null ? "Your file is not signed." : signer[0] + ".") + " peanuts-kits has a signed kit " + v.version + " for the same game."), p, details)
                         .card(true, "Signed kit " + v.version, "Checked by the project, and it gets its updates by itself.")
                         .show("Get " + v.version, () -> signedInstead(p.name, e.titleId, v), "Use my file", () -> unsigned(p, "Use your file?", "The signed kit is the safer choice. You can change to it at any time.", v.version, details), "Cancel", null);
             } else unsigned(p, "This kit is not signed", e == null && nothingRead() ? "There is no internet, so the app cannot see whether a signed kit is there. Use the file only if you trust the person it is from."
@@ -247,9 +256,9 @@ final class KitFile {
         private static boolean nothingRead() { return KitsUi.fetchedAt() <= 0; }
 
         private void unsigned(PnkImporter.ProbeResult p, String title, String say, String keepOver, String details) {
-            String[] refused = KitDetails.refusedSignature(p);
-            KitAsk q = ask("warning", refused == null ? title : refused[0], p.name + ", build kit " + p.version);
-            if (refused != null) q.say(refused[1]);
+            String[] signer = KitDetails.unknownSigner(p);
+            KitAsk q = ask("warning", signer == null ? title : signer[0], p.name + ", build kit " + p.version);
+            if (signer != null) q.say(signer[1]);
             about(q.say(say).card(false, "What it can do", KitAsk.UNSIGNED), p, details).trust()
                     .show("Use this kit", () -> put(p, true, keepOver), null, null, "Cancel", null);
         }
@@ -316,7 +325,7 @@ final class KitFile {
         }
 
         private void convert(File zip, String name, String held) {
-            open("folder", "Changing the older kit", name, null, true, "Reading its settings and shader lists", "Checking the new .pnk", "Putting it in place");
+            open("folder", "Changing the older kit", name, null, true, "Reading its settings and shader lists", "Checking the new .pnk");
             work(() -> {
                 File pnk;
                 try { pnk = OldKit.toPnk(zip, PnkStore.stagingDir(app)); } finally { PnkStore.deleteQuietly(zip); }
@@ -330,10 +339,7 @@ final class KitFile {
                     ui(() -> no("This older kit cannot be used", name, "It was not used because " + why + ". On peanuts-kits you can ask for a signed one."));
                     return;
                 }
-                step(2);
-                KitWork.put(app, pnk, p, true);
-                PnkFeedClient.hold(app, id, held);
-                ui(() -> { closeSteps(); drop(); Feel.accepted(a); changed(true); done(name, id, p.version, true); });
+                ui(() -> put(p, true, held));   // from here on it cannot be stopped
             });
         }
 

@@ -13,7 +13,7 @@ import java.util.Locale;
 
 /**
  * The companion catalog and installer (dev.peanuts.companion.Catalog / dev.peanuts.companion.Installer) for the build pipeline and the game settings'
- * Companion section. Same files on disk as CatalogActivity: &lt;companion root&gt;/&lt;package&gt;/ with installed.json.
+ * Companion section. Same files on disk as its own pages (dev.peanuts.ui.KitsPage): &lt;companion root&gt;/&lt;package&gt;/ with installed.json.
  */
 public final class Companions {
     public interface Progress { void on(String what, long done, long total); }

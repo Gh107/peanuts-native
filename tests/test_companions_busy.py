@@ -25,7 +25,9 @@ class Busy(unittest.TestCase):
     def test_remove_asks_and_works_off_the_main_thread(self):
         src = read('KitAsk.java')
         remove = src[src.index('    static void remove(Activity a, KitShelf.Item i, Runnable again) {'):]
-        self.assertLess(remove.index('q.show("Remove", () -> new Thread('), remove.index('CompanionPort.remove('))
+        self.assertLess(remove.index('Steps busy = new Steps('), remove.index('new Thread('), 'said before the delete starts, and nothing else can be tapped')
+        self.assertLess(remove.index('new Thread('), remove.index('CompanionPort.remove('))
+        self.assertIn('busy.close();', remove)
 
 
 if __name__ == '__main__':

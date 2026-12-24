@@ -138,6 +138,7 @@ final class KitWork {
             File staged = PnkFeedClient.fetchVersionToStage(app, id, v, progress(s));
             try {
                 s.checks();
+                dev.peanuts.build.PnkTrust.ensure(app);
                 PnkImporter.ProbeResult probe = new PnkImporter().probeKit(staged);
                 if (!id.equalsIgnoreCase(probe.titleId) || probe.tier.level >= 2) throw new IOException("This is not the signed kit of the game.");
                 PnkFeedClient.FeedEntry e = PnkFeedClient.entryFor(app, id);

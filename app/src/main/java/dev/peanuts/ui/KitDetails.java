@@ -39,14 +39,10 @@ final class KitDetails {
         }
     }
 
-    /** Why a kit that carries a signature still counts as unsigned: {title, sentence}, null for one nobody signed */
-    static String[] refusedSignature(PnkImporter.ProbeResult probe) {
-        switch (probe.signatureState) {
-            case "revoked": return new String[] {"The key of this kit was revoked", "Its signature is no longer valid: the project has withdrawn the key it was made with. The app treats it as a file nobody signed."};
-            case "unknown_key": return new String[] {"This kit has an unknown signature", "It is signed with a key the project does not know. The app treats it as a file nobody signed."};
-            case "invalid": return new String[] {"The signature of this kit is wrong", "The signature does not belong to these contents, so the file was changed. The app treats it as a file nobody signed."};
-            default: return null;
-        }
+    /** For a kit signed with a key the project does not know, which counts as one nobody signed: {title, sentence}, else null. A revoked key and a wrong signature never get here: the library refuses the file */
+    static String[] unknownSigner(PnkImporter.ProbeResult probe) {
+        return !"unknown_key".equals(probe.signatureState) ? null
+                : new String[] {"This kit has an unknown signature", "It is signed with a key the project does not know. The app treats it as a file nobody signed."};
     }
 
     private static String compatBadgeText(String status, String confidence) {
@@ -82,9 +78,6 @@ final class KitDetails {
         }
         if ("unknown_key".equals(probe.signatureState)) {
             return "Signed with an unrecognized key";
-        }
-        if ("revoked".equals(probe.signatureState)) {
-            return "Signature key has been revoked";
         }
         return "Signature state: " + probe.signatureState;
     }

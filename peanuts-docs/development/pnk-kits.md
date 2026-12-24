@@ -31,7 +31,8 @@ or newer app says so before the yes. What the player is asked depends on the kit
 - signed: one question, and it goes in. A trusted creator's kit (tier 1) says that, not that the project signed it;
 - not signed (tier 2), and the feed has a signed one of the game: the signed one is offered first;
 - not signed, and there is none: it goes in only once **I trust this file** is on. Every file asks again. A kit
-  whose key is revoked or unknown is one of these, and the question says why its signature does not count;
+  signed with a key the project does not know is one of these, and the question says so;
+- signed with a revoked key, or changed after it was signed: refused, with the reason;
 - an older `.zip`: the signed kit first, else `OldKit` makes a `.pnk` of it on the device (`crates/android-pack-jni/src/oldkit.rs`), which is
   then a kit from a file like any other.
 

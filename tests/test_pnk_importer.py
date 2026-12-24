@@ -1398,7 +1398,18 @@ class PnkImporterTests(unittest.TestCase):
         self.assertLess(kit_file_src.index("PnkTrust.ensure(app)"), kit_file_src.index("importer.probeKit(f)"), "the project's keys and the revoked ones before the first kit is read")
         self.assertEqual(kit_file_src.count("Kits.pnkCodeProblem("), 2, "a .pnk and a .pnk made from an older .zip")
         self.assertEqual(kit_file_src.count('"It was not used because " + why'), 2, "both say what the check found")
-        self.assertIn("KitDetails.refusedSignature(p)", kit_file_src)   # a revoked key is said, not only that the file is not signed
+        self.assertIn("KitDetails.unknownSigner(p)", kit_file_src)
+        for code in ("revoked", "signature"):   # the library's own codes (pnk-format trust.rs): the player reads why, not only that the file cannot be used
+            self.assertIn(f'case "{code}":', kit_import_src)
+            self.assertIn(f'PnkError::new("{code}"', (ROOT / "third_party/rust-vendor/pnk-format-0.1.0/src/trust.rs").read_text(encoding="utf-8"))
+        # whoever waits for the pick's end hears of it whichever way it ends (ModKitGet blocks on it): every way ends in drop
+        drop = kit_file_src[kit_file_src.index("private synchronized void drop() {"):]
+        self.assertIn("if (e != null) a.runOnUiThread(e);", drop[:drop.index("\n        }\n")])
+        self.assertIn(".gone(this::drop)", kit_file_src)
+        self.assertEqual(kit_import_src.count("KitFile.take(a, u, then, KitImportUi::end)"), 2)
+        details = (ROOT / "app/src/main/java/dev/peanuts/ui/KitDetails.java").read_text(encoding="utf-8")
+        self.assertIn("PnkStore.versionLine(", details)
+        self.assertIn("ignored by this app", details)
         self.assertIn("KitDetails.of(p, d)", kit_file_src)
         self.assertIn('"Import .pnk kit"', GAME_SHEET_JAVA.read_text(encoding="utf-8"))
         for path in (PNK_SHEET_JAVA, KIT_IMPORT_UI_JAVA, GAME_SHEET_JAVA):

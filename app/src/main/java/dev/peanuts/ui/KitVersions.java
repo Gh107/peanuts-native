@@ -192,8 +192,21 @@ final class KitVersions {
 
     /** Deletes a version kept on this device that is not in use */
     private void forget(KitShelf.Item i, String version) {
-        PUi.confirmDanger(a, "Forget " + version + "?", "Its files are deleted from this device. One the catalog has can be downloaded again.", "Forget", () ->
-                KitWork.add(a, i.key(), version, s -> { s.checks(); CompanionPort.forgetLocalVersion(i.root, i.pack, version); }, null));
+        PUi.confirmDanger(a, "Forget " + version + "?", "Its files are deleted from this device. One the catalog has can be downloaded again.", "Forget", () -> {
+            Steps busy = new Steps(a, "trash", "Removing", i.name, null, null, "Deleting version " + version);
+            new Thread(() -> {
+                String failed = null;
+                try { CompanionPort.forgetLocalVersion(i.root, i.pack, version); }
+                catch (java.io.IOException | RuntimeException e) { failed = KitWork.words(e); }
+                String why = failed;
+                a.runOnUiThread(() -> {
+                    if (a.isFinishing() || a.isDestroyed()) return;
+                    busy.close();
+                    if (why != null) { Feel.refused(a); new Sheet(a).setTitle("Not removed").setMessage(why).setPositiveButton("OK", null).show(); }
+                    load(false);
+                });
+            }, "companion-forget").start();
+        });
     }
 
     // ---- The sheet ----

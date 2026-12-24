@@ -46,7 +46,7 @@ exists today); flagging this gap is more useful than quietly working around it.
 ## 3. Match or add a companion
 
 Companions are Eden Duo's package format: a `<TITLEID>-<Name>-<version>.dsmod.zip`, catalog entry
-`dev.peanuts.companion.CatalogActivity` installs into `<title ID>-work/peanuts/<Name>/` beside the pack. If
+the app's **Companions** page installs into `<title ID>-work/peanuts/<Name>/` beside the pack. If
 [eden-duo-companions](https://github.com/igawa6/eden-duo-companions) already has a companion for the title *and the
 pack build you're targeting* (check its manifest's `build_ids` against the `game.tsv` build row: don't assume a
 companion that exists for one build of a title covers all of them), nothing more is needed here beyond verifying it

@@ -18,7 +18,7 @@ call `Haptics` themselves, and both would play.
 | `MainActivity.build()` | `else if (dev.peanuts.ui.BuildsPage.lay(this, content)) { ... }` before `buildHome`: the Builds page in Home's place while it is open |
 | `MainActivity.fromIntent()` | `dev.peanuts.ui.BuildsPage.fromIntent(this, i);` a build's notification opens the Builds page |
 | `MainActivity.onActivityResult()` | `if (dev.peanuts.ui.LibrarySettings.result(this, request, result, data)) return;` first (requests 60–66) |
-| `AndroidManifest.xml` | `CatalogActivity` under `@style/Theme.Peanuts`; no Peanuts launcher entry (MainActivity keeps LAUNCHER) |
+| `AndroidManifest.xml` | `KitsPage` under `@style/Theme.Peanuts`; no Peanuts launcher entry (MainActivity keeps LAUNCHER) |
 | `src/ondevice/AndroidManifest.xml` | the `BuildService` line (import → Prepare → companion) |
 
 `gameCard`, `manage`, `refresh` stay private in MainActivity: the hook passes them as method references (`addGame` stays in MainActivity, unused by Home since SPEC3).

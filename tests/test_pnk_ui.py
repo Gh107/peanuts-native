@@ -69,7 +69,8 @@ class SettingsAndFeedUi(unittest.TestCase):
         unsigned = file[file.index('private void unsigned('):]
         self.assertIn('.trust()', unsigned[:unsigned.index('.show(')])
         convert = file[file.index('private void convert('):]
-        self.assertLess(convert.index('Kits.pnkCodeProblem('), convert.index('KitWork.put('))
+        self.assertLess(convert.index('Kits.pnkCodeProblem('), convert.index('put(p, true, held)'))
+        self.assertEqual(file.count('KitWork.put(app, f, p, unsigned)'), 1, 'both the .pnk and the one made from a .zip go through put')
         self.assertEqual(file.count('PnkStore.install('), 0)
 
     def test_the_signed_kit_never_replaces_a_file_by_itself(self):

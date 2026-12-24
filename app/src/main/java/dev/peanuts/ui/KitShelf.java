@@ -51,6 +51,7 @@ final class KitShelf {
         CompanionPort.Item catalog;         // a companion's newest release
         File root;                          // where the game's companion goes, null without a built game
         String pack;                        // the installed companion's package
+        boolean unread;                     // the catalog was not read, so nothing says that the game has no companion
 
         Item(boolean companion, String titleId, String name, boolean mine) { this.companion = companion; this.titleId = titleId; this.name = name; this.mine = mine; }
         String key() { return (companion ? "c:" : "k:") + titleId; }
@@ -188,7 +189,10 @@ final class KitShelf {
         Set<String> seen = new HashSet<>();
         for (LibraryScanner.Title t : library(c)) {
             String id = t.titleId.toUpperCase(Locale.ROOT);
-            if (seen.add(id)) out.add(companionOf(c, all == null ? null : all.get(id), id, t.name.isEmpty() ? id : t.name, t));
+            if (!seen.add(id)) continue;
+            Item i = companionOf(c, all == null ? null : all.get(id), id, t.name.isEmpty() ? id : t.name, t);
+            i.unread = all == null;
+            out.add(i);
         }
         Map<String, String> names = all == null ? new HashMap<>() : CompanionPort.names(c);
         if (all != null) for (Map.Entry<String, List<CompanionPort.Item>> e : all.entrySet()) {
@@ -226,7 +230,7 @@ final class KitShelf {
             case DONE: return i.have == null ? "Comes with the app" : "Up to date";
             case UNBUILT: return "Build the game first";
             case ADD: return "Add the game first" + size;
-            default: return i.companion ? "No companion for this game yet" : "No build kit for this game yet";
+            default: return i.companion ? i.unread ? "Catalog not loaded. Check the connection" : "No companion for this game yet" : "No build kit for this game yet";
         }
     }
 

@@ -138,19 +138,23 @@ final class KitAsk {
             q.say("The game you built keeps working. " + (own ? "The next build uses what the app brings itself." : "To build it again you need a kit."))
                     .note(i.file() ? "It is gone from the app. Your own copy of the file is not touched." : "It can be downloaded again at any time.");
         }
-        q.show("Remove", () -> new Thread(() -> {
-            String failed = null;
-            try {
-                if (i.companion) CompanionPort.remove(i.root, i.pack, c);
-                else if (!KitWork.remove(c, i.titleId)) failed = "The kit could not be removed.";
-            } catch (java.io.IOException | RuntimeException e) { failed = KitWork.words(e); }
-            String why = failed;
-            a.runOnUiThread(() -> {
-                if (a.isFinishing() || a.isDestroyed()) return;
-                if (why != null) { Feel.refused(a); new Sheet(a).setTitle("Not removed").setMessage(why).setPositiveButton("OK", null).show(); }
-                if (!i.companion) KitsUi.kitChanged();
-                if (again != null) again.run();
-            });
-        }, "kit-remove").start(), null, null, "Cancel", null);
+        q.show("Remove", () -> {
+            Steps busy = new Steps(a, "trash", "Removing", i.name, null, null, i.companion ? "Deleting the companion" : "Deleting the kit");   // the delete may wait for an install of the same companion
+            new Thread(() -> {
+                String failed = null;
+                try {
+                    if (i.companion) CompanionPort.remove(i.root, i.pack, c);
+                    else if (!KitWork.remove(c, i.titleId)) failed = "The kit could not be removed.";
+                } catch (java.io.IOException | RuntimeException e) { failed = KitWork.words(e); }
+                String why = failed;
+                a.runOnUiThread(() -> {
+                    if (a.isFinishing() || a.isDestroyed()) return;
+                    busy.close();
+                    if (why != null) { Feel.refused(a); new Sheet(a).setTitle("Not removed").setMessage(why).setPositiveButton("OK", null).show(); }
+                    if (!i.companion) KitsUi.kitChanged();
+                    if (again != null) again.run();
+                });
+            }, "kit-remove").start();
+        }, null, null, "Cancel", null);
     }
 }
