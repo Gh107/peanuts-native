@@ -993,13 +993,20 @@ def unity_2018_version(img):
     return m.group().decode() if m and m.group().startswith(b'2018.') else None
 UNITY_TSB_PAIRS = {0x118: 0x80, 0x80: 0x118, 0xD8: 0x40, 0x40: 0xD8}   # the field a side stores (stlr), the partner field it loads after it
 STLR_W_B = (bytes(int(x & 0xFC == 0xFC) for x in range(256)), bytes(int(x == 0x9F) for x in range(256)), bytes(int(x == 0x88) for x in range(256)))   # bytes 1-3 of an stlr w
+UNITY_TSB_TAIL = 0x400   # FINAL FANTASY CRYSTAL CHRONICLES 1.0.3: 0x84 bytes from the second check of a function to its last (main+0x1e68498, +0x1e6851c)
 BRANCH_B3 = bytes(int(0x14 <= x <= 0x17 or x in (0x54, 0x34, 0x35, 0xB4, 0xB5, 0x36, 0x37, 0xB6, 0xB7)) for x in range(256))   # byte 3 of b, b.cond, cbz / cbnz, tbz / tbnz
+def unity_tsb_tail(w):
+    """The five words after an stlr are the check that reads its flag through an address kept on the stack: cmp wN, #1; b.eq; ldr xM, [sp, #slot]; ldr (or ldar) wT, [xM]; cbz wT"""
+    return (w[0] & 0xFFFFFC1F == 0x7100041F and w[1] & 0xFF00001F == 0x54000000 and w[2] & 0xFFC003E0 == 0xF94003E0 and w[2] & 31 != 31
+            and w[3] & 0xFFFFFFE0 in (0xB9400000 | (w[2] & 31) << 5, 0x88DFFC00 | (w[2] & 31) << 5) and w[4] & 0xFF00001F == 0x34000000 | w[3] & 31)
 def unity_tsb_sites(img, ranges, ordered=None):
     """Offsets of the plain loads of Unity 2018's ThreadedStreamBuffer handshake (UNITY_TSB_PAIRS):
       add xN, xB, #F1 (one to three words before); stlr wS, [xN]; ... add xM, xB, #F2; ... ldr wT, [xM]
     (F1, F2) one of the four pairs. Forward from the stlr at most 16 words, through a conditional branch (its fall-through), never past another branch, a call or a return, a write to
     xB, or a word some direct branch (b, b.cond, cbz / cbnz, tbz / tbnz) jumps to; between the add and the ldr nothing else touches xM. An ldar there instead (Monster Sanctuary's
-    Unity 2018.4.23 has its two "going to sleep" loads as ldar already) goes to ordered when given. Pokémon Mystery Dungeon DX main 1.0.0: 080140b9 ldr w8,[x8] after
+    Unity 2018.4.23 has its two "going to sleep" loads as ldar already) goes to ordered when given.
+    The last check of a function that moves a position takes the flag's address from the stack instead (unity_tsb_tail). Its slot does not say which field it holds, so it counts only
+    up to UNITY_TSB_TAIL bytes after a load found as above whose stlr stores the same field of the same xB. Pokémon Mystery Dungeon DX main 1.0.0: 080140b9 ldr w8,[x8] after
     add x8, x19, #0x118 (the rows' original words)"""
     from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM, CS_GRP_JUMP, CS_GRP_CALL, CS_GRP_RET, CS_GRP_INT
     cs = Cs(CS_ARCH_ARM64, CS_MODE_ARM); cs.detail = True
@@ -1015,7 +1022,7 @@ def unity_tsb_sites(img, ranges, ordered=None):
         flow = any(i.group(g) for g in (CS_GRP_JUMP, CS_GRP_CALL, CS_GRP_RET, CS_GRP_INT))
         cond = flow and (i.mnemonic.startswith('b.') or i.mnemonic in ('cbz', 'cbnz', 'tbz', 'tbnz'))
         return cond, flow and not cond, nums(rd), nums(wr)
-    hits = []   # (stlr offset, load offset, already ldar)
+    hits, tails = [], []   # (stlr offset, load offset, already ldar, (xB, F1))
     for s, e in ranges:
         n = max(0, (e - s) // 4); t = bytes(img[s:s + 4 * n])
         f = lambda k, tab: int.from_bytes(t[k::4].translate(tab), 'little')
@@ -1032,16 +1039,18 @@ def unity_tsb_sites(img, ranges, ordered=None):
             q = word(at); base, f1 = q >> 5 & 31, q >> 10 & 0xFFF
             if f1 not in UNITY_TSB_PAIRS or base in (rn, 31) or any(base in look(p)[3] for p in range(at + 4, o, 4)): continue
             f2, xm = UNITY_TSB_PAIRS[f1], None
+            if o + 24 <= e and unity_tsb_tail(struct.unpack_from('<5I', img, o + 4)):
+                tails.append((o, o + 16, word(o + 16) & 0xFFFFFC00 == 0x88DFFC00, (base, f1)))
             for a in range(o + 4, min(o + 68, e), 4):
                 q = word(a)
                 if xm is not None and q & 0xFFFFFFE0 in (0xB9400000 | xm << 5, 0x88DFFC00 | xm << 5):   # ldr wT,[xM] (no offset) or ldar wT,[xM]
-                    hits.append((o, a, q & 0xFFFFFFE0 == 0x88DFFC00 | xm << 5)); break
+                    hits.append((o, a, q & 0xFFFFFFE0 == 0x88DFFC00 | xm << 5, (base, f1))); break
                 if xm is None and add(q) and q >> 5 & 31 == base and q >> 10 & 0xFFF == f2 and q & 31 not in (base, 31):
                     xm = q & 31; continue
                 cond, flow, rd, wr = look(a)
                 if flow or base in wr or (xm is not None and xm in rd | wr): break
     if hits:   # a word between the stlr and the load that a branch jumps to: a path that did not store reaches the load
-        inside = {a for o, l, _ in hits for a in range(o + 4, l + 4, 4)}
+        inside = {a for o, l, _, _ in hits for a in range(o + 4, l + 4, 4)}
         near = []   # within 1 MB of a window every direct branch can reach it (b.cond, cbz / cbnz: ±1 MB, tbz / tbnz: ±32 KB); further away only a b (±128 MB)
         for a in sorted(inside):
             if near and a - 0x100000 <= near[-1][1]: near[-1][1] = a + 0x100000
@@ -1060,8 +1069,9 @@ def unity_tsb_sites(img, ranges, ordered=None):
                 else: d = w >> 5 & 0x7FFFF; d -= (d >> 18) << 19
                 if o + 4 * d in inside: targets.add(o + 4 * d)
         hits = [h for h in hits if not any(a in targets for a in range(h[0] + 4, h[1] + 4, 4))]
-    if ordered is not None: ordered.extend(sorted({l for _, l, done in hits if done}))
-    return sorted({l for _, l, done in hits if not done})
+        hits += [t for t in tails if any(h[3] == t[3] and 0 < t[0] - h[0] <= UNITY_TSB_TAIL for h in hits)]
+    if ordered is not None: ordered.extend(sorted({l for _, l, done, _ in hits if done}))
+    return sorted({l for _, l, done, _ in hits if not done})
 def unity_tsb_on(version, rules):
     """(change the loads, a [RED] line when none has the shape) for a module of Unity version (None without the Unity 2018 fingerprint) and the profile's RULES"""
     return bool(version), bool(version) and 'unity_tsb' in rules
