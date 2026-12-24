@@ -272,8 +272,10 @@ fn only_the_compile_inside_is_suspected() {
     let _g = alone();
     let base = open_guard();
     let t = install(true);
+    static ENTERED: AtomicU32 = AtomicU32::new(0);
     let compile = move |key| {
         let token = enter(PN_COMPILE_PIPELINE, key);
+        ENTERED.fetch_add(1, SeqCst);
         make(t.graphics, false);
         compile::leave(token, true);
     };
@@ -281,7 +283,8 @@ fn only_the_compile_inside_is_suspected() {
     let inside = std::thread::spawn(move || compile(77));
     wait_for(|| INSIDE.load(SeqCst) == 1);
     let waits = std::thread::spawn(move || compile(78));
-    std::thread::sleep(Duration::from_millis(50));
+    wait_for(|| ENTERED.load(SeqCst) == 2);
+    std::thread::sleep(Duration::from_millis(50)); // on to the lock
     let page = std::fs::read(PAGE.get().unwrap()).unwrap(); // as a SIGKILL would leave it now
     STAY.store(false, SeqCst);
     inside.join().unwrap();
@@ -296,49 +299,51 @@ fn only_the_compile_inside_is_suspected() {
     compile::leave(token, false);
 }
 
+/// The frame's thread waits at each place among three of the background: which waiting thread the system wakes first is
+/// its own matter.
 #[test]
 fn the_frame_goes_before_the_background_threads() {
-    let lock = OneAtATime::new();
-    let order = Mutex::new(Vec::new());
-    let (l, o) = (&lock, &order);
-    let first = lock.enter(|| 10, Duration::MAX);
-    std::thread::scope(|s| {
-        let go = |nice, name| {
-            s.spawn(move || {
-                let p = l.enter(|| nice, Duration::MAX);
-                o.lock().unwrap().push(name);
-                drop(p);
-            })
-        };
-        for _ in 0..3 {
-            go(10, "background");
-        }
-        std::thread::sleep(Duration::from_millis(100)); // all three wait
-        go(-8, "frame");
-        std::thread::sleep(Duration::from_millis(100));
-        assert!(l.try_enter(LONG).is_none());
-        drop(first);
-    });
-    let order = order.into_inner().unwrap();
-    assert_eq!((order[0], order.len()), ("frame", 4));
-    assert!(!lock.busy(LONG).0);
+    for place in 0..4 {
+        let (lock, queued) = (OneAtATime::new(), AtomicU32::new(0));
+        let order = Mutex::new(Vec::new());
+        let (l, o, q) = (&lock, &order, &queued);
+        let first = lock.enter(|| 10, Duration::MAX);
+        std::thread::scope(|s| {
+            for i in 0..4 {
+                let nice = if i == place { -8 } else { 10 };
+                s.spawn(move || {
+                    let asked = AtomicBool::new(false);
+                    let asks = || {
+                        q.fetch_add(u32::from(!asked.swap(true, SeqCst)), SeqCst);
+                        nice
+                    };
+                    let p = l.enter(asks, Duration::MAX);
+                    o.lock().unwrap().push(nice);
+                    drop(p);
+                });
+                wait_for(|| queued.load(SeqCst) == i + 1);
+            }
+            // A thread is asked for its nice value under the lock, which it lets go of only to wait: all four do by now.
+            assert!(l.try_enter(LONG).is_none());
+            drop(first);
+        });
+        assert_eq!(order.into_inner().unwrap(), [-8, 10, 10, 10], "at {place}");
+        assert!(!lock.busy(LONG).0);
+    }
 }
 
-/// Twelve threads, compiles of 30 ms: the last waits longer than the limit, but never for one compile.
+/// Sixteen threads, compiles of 100 ms: the last waits longer than the limit, but never for one compile.
 #[test]
 fn a_long_queue_is_no_hang() {
     let (lock, inside, most) = (OneAtATime::new(), AtomicU32::new(0), AtomicU32::new(0));
     std::thread::scope(|s| {
-        for i in 0..12 {
+        for i in 0..16 {
             let (lock, inside, most) = (&lock, &inside, &most);
             s.spawn(move || {
-                let pass = lock.enter(
-                    || if i % 3 == 0 { -8 } else { 10 },
-                    Duration::from_millis(200),
-                );
+                let pass = lock.enter(|| if i % 3 == 0 { -8 } else { 10 }, Duration::from_secs(1));
                 assert!(pass.found_hang.is_none() && !pass.beside);
                 most.fetch_max(inside.fetch_add(1, SeqCst) + 1, SeqCst);
-                std::thread::sleep(Duration::from_millis(30));
+                std::thread::sleep(Duration::from_millis(100));
                 inside.fetch_sub(1, SeqCst);
             });
         }
@@ -355,17 +360,13 @@ fn a_hang_is_waited_for_once() {
     let first = lock.enter(|| -8, limit);
     assert!(first.found_hang.is_some() && first.beside && t.elapsed() >= limit);
     assert!(first.waited && !hung.waited);
-    let t = Instant::now();
     for nice in [10, -8, 10] {
         assert!(!lock.busy(LONG).0);
-        assert!(lock.enter(|| nice, limit).found_hang.is_none(), "told once");
+        let later = lock.enter(|| nice, limit);
+        assert!(later.found_hang.is_none(), "told once");
+        assert!(!later.waited, "and no later call waits");
     }
     assert!(lock.try_enter(LONG).is_some());
-    assert!(
-        t.elapsed() < limit / 2,
-        "and no later call waits: {:?}",
-        t.elapsed()
-    );
 
     // it comes back after all: one at a time again, once the one let in beside it is out too
     drop(hung);
@@ -385,9 +386,7 @@ fn a_thread_given_up_by_the_preparing_step_holds_nobody_up() {
     lock.give_up(u32::MAX);
     assert!(lock.busy(LONG).0, "another thread's");
     lock.give_up(compile_guard::thread());
-    let t = Instant::now();
-    drop(lock.enter(|| -8, Duration::MAX));
-    assert!(t.elapsed() < Duration::from_millis(50));
+    assert!(!lock.enter(|| -8, Duration::MAX).waited);
     drop(hung);
     assert!(lock.try_enter(LONG).is_some_and(|_| lock.busy(LONG).0));
 }
@@ -428,15 +427,15 @@ fn the_record_is_around_the_driver_call_alone() {
     });
 }
 
-/// Four threads of the preparing step, programs of 400 ms, a limit of 1 s: the last ones wait longer than the limit for
+/// Four threads of the preparing step, programs of 750 ms, a limit of 2 s: the last ones wait longer than the limit for
 /// their turn, but no program takes that long.
 #[test]
 fn the_preparing_steps_limit_does_not_count_the_wait() {
     let _g = alone();
     let base = open_guard();
     let t = install(true);
-    TAKES_MS.store(400, SeqCst);
-    pn_prep_open(base.to_str().unwrap(), true, 1000);
+    TAKES_MS.store(750, SeqCst);
+    pn_prep_open(base.to_str().unwrap(), true, 2000);
     let done = AtomicU32::new(0);
     std::thread::scope(|s| {
         for me in 0..4 {
