@@ -793,9 +793,13 @@ pub unsafe extern "C" fn pn_hz_cheat_check(
     fault: &mut PnCheatFault,
 ) -> bool {
     // SAFETY: the caller's.
-    let ins = unsafe { std::slice::from_raw_parts(ins, n) };
+    runnable(unsafe { std::slice::from_raw_parts(ins, n) }, fault)
+}
+
+/// Whether every instruction of `ins` can run here; `fault` is the first that cannot.
+pub(crate) fn runnable(ins: &[u32], fault: &mut PnCheatFault) -> bool {
     let mut at = 0;
-    while at < n {
+    while at < ins.len() {
         match decode(&ins[at..]) {
             Ok((_, len)) => at += len,
             Err(bad) => {
@@ -835,7 +839,11 @@ pub unsafe extern "C" fn pn_hz_cheat_waits_on_keys(ins: *const u32, n: usize) ->
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_hz_cheat_value_word(ins: *const u32, n: usize, k: usize) -> bool {
     // SAFETY: the caller's.
-    let ins = unsafe { std::slice::from_raw_parts(ins, n) };
+    value_word(unsafe { std::slice::from_raw_parts(ins, n) }, k)
+}
+
+/// Whether word `k` of `ins` is (part of) the value of an instruction.
+pub(crate) fn value_word(ins: &[u32], k: usize) -> bool {
     let Some((i, words)) = instructions(ins).find(|(_, words)| words.contains(&k)) else {
         return false;
     };
