@@ -392,6 +392,15 @@ extern uint32_t g_diag;
 #define PN_VKB_DYN_DEPTH_LOOP 2147483648
 
 /**
+ * What a report writes: a timestamp, a counter as a constant, or the samples a query counted.
+ */
+#define PN_VKB_RC_TIMESTAMP 1
+
+#define PN_VKB_RC_CONSTANT 2
+
+#define PN_VKB_RC_COUNTED 3
+
+/**
  * A copy brought an image of another scale to the target's by converting it, for the statistics (`DM_RES_SCALE`).
  */
 #define PN_VKB_COPY_RESCALED 8
@@ -405,6 +414,15 @@ extern uint32_t g_diag;
 #define PN_VKB_CLEAR_UNSCALED 2
 
 #define PN_VKB_CLEAR_LOGGED 4
+
+/**
+ * For the predicate pass (`VKA_RCF_*`): drawn if the counters are not equal, and which of them it reads from memory.
+ */
+#define PN_VKB_PREDICATE_NOT_EQUAL 1
+
+#define PN_VKB_PREDICATE_READS_A 2
+
+#define PN_VKB_PREDICATE_READS_B 4
 
 /**
  * How a copy uses the image it asks for ([`PnVkbCopyHost::image`]).
@@ -2036,7 +2054,7 @@ typedef struct PnVkbDepthStats {
 } PnVkbDepthStats;
 
 /**
- * The last report recorded to an address: its submission by number, and what it writes (`RCK_*` in `vka_exec.c`).
+ * The last report recorded to an address: its submission by number, and what it writes (`PN_VKB_RC_*`).
  */
 typedef struct PnVkbRcEntry {
     uint64_t sub;
@@ -2312,6 +2330,115 @@ typedef struct PnVkbTargets {
     bool log;
     uint64_t frame;
 } PnVkbTargets;
+
+/**
+ * What a condition needs of the replay beside the clears' and the copies' callbacks.
+ */
+typedef struct PnVkbConditionHost {
+    /**
+     * The number of the submission recorded last, and whether it still is being recorded.
+     */
+    uint64_t (*submission)(void);
+    int (*recording)(void);
+    /**
+     * The last fence that has passed.
+     */
+    uint64_t (*done)(void);
+    /**
+     * Whether the 8 bytes at `addr` are placed, and their device address, 0 = none.
+     */
+    int (*counter)(uint64_t addr, uint64_t *device);
+    /**
+     * `vka_rcgpu.c`: whether the GPU can decide, and how many predicates a submission has at most.
+     */
+    int (*ready)(void);
+    uint32_t (*most)(void);
+    /**
+     * The command buffer's slot, which has predicates of its own.
+     */
+    uint32_t (*slot)(void);
+    /**
+     * Records the pass for predicate `index` of a slot and says where it is; 0 = it did not.
+     */
+    int (*predicate)(void *cmd,
+                     uint32_t slot,
+                     uint32_t index,
+                     uint32_t flags,
+                     uint64_t a,
+                     uint64_t b,
+                     uint64_t known_a,
+                     uint64_t known_b,
+                     uint32_t *word);
+    /**
+     * Begins conditional rendering by the predicate at `word`, or ends it.
+     */
+    void (*conditional)(void *cmd, uint32_t word, int end);
+    /**
+     * The barrier the dispatches before it left pending.
+     */
+    void (*settle_dispatches)(void *cmd);
+    /**
+     * The key of a program's pixel shader, or of the one it has; 0 = none (`DM_VK_RC_LOG`).
+     */
+    uint64_t (*key)(const void *program);
+} PnVkbConditionHost;
+
+/**
+ * A queue's render condition, zeros = there is none.
+ */
+typedef struct PnVkbCondition {
+    /**
+     * The block is not drawn, as the CPU sees it. What only the CPU can leave out goes by it also where the GPU decides.
+     */
+    bool skip;
+    /**
+     * The GPU decides.
+     */
+    bool gpu;
+    /**
+     * `PN_VKB_PREDICATE_*`.
+     */
+    uint32_t flags;
+    /**
+     * Where the predicate is in its buffer, made in submission `sub` (0 = not yet).
+     */
+    uint32_t word;
+    uint64_t sub;
+    /**
+     * The device addresses of the counters it reads, and the values of the others.
+     */
+    uint64_t memory[2];
+    uint64_t known[2];
+} PnVkbCondition;
+
+/**
+ * What a line of `DM_VK_RC_LOG` is written from.
+ */
+typedef struct PnVkbConditionLog {
+    /**
+     * Lines left, which the clears' take from, too.
+     */
+    int *lines;
+    uint64_t frame;
+    /**
+     * The first frame that is logged.
+     */
+    uint64_t from;
+    /**
+     * The draws of the submission so far.
+     */
+    uint64_t draws;
+    /**
+     * The queue's bound targets (`p_set_rt`), null = none, and its condition.
+     */
+    const void *targets;
+    const struct PnVkbCondition *condition;
+    /**
+     * The programs a draw and a dispatch run.
+     */
+    const void *draw;
+    const void *dispatch;
+} PnVkbConditionLog;
 
 /**
  * Bytes the CPU can write in a buffer, until the submission being recorded is done (`vka_span`).
@@ -5339,6 +5466,67 @@ uint64_t pn_vkb_effects_release(const void *effects,
  * The latest submission, by number, whose reports are written (`DM_VK_RC_LOG`).
  */
 uint64_t pn_vkb_reports_written(void);
+
+/**
+ * Hands over what a condition needs of the replay. The first call counts.
+ *
+ * # Safety
+ *
+ * `c` points to it; the callbacks stay callable from the replay thread.
+ */
+void pn_vkb_condition_host(const struct PnVkbConditionHost *c);
+
+/**
+ * Decides the condition of a record (`OP_RENDER_COND`), which ends the one before it.
+ *
+ * # Safety
+ *
+ * `c` is the queue's, `record` the record's payload; on the replay thread.
+ */
+void pn_vkb_rc_decide(struct PnVkbCondition *c, const void *record);
+
+/**
+ * Has the predicate of a condition the GPU decides made in this submission: before the first draw under it, and before a
+ * write that could change its counters.
+ *
+ * # Safety
+ *
+ * `c` is the queue's; on the replay thread.
+ */
+void pn_vkb_rc_settle(struct PnVkbCondition *c);
+
+/**
+ * A draw or a dispatch of the game's is about to be recorded, under the condition.
+ *
+ * # Safety
+ *
+ * `c` is the queue's; on the replay thread.
+ */
+void pn_vkb_rc_draw_begin(struct PnVkbCondition *c);
+
+/**
+ * It is recorded.
+ */
+void pn_vkb_rc_draw_end(void);
+
+/**
+ * Just before the Vulkan command of a draw or a dispatch: begins conditional rendering where the GPU decides.
+ */
+void pn_vkb_rc_begin(void);
+
+/**
+ * Ends conditional rendering, after the draw or with the pass it began in.
+ */
+void pn_vkb_rc_close(void);
+
+/**
+ * `DM_VK_RC_LOG`: a record has run.
+ *
+ * # Safety
+ *
+ * `l` is what its type says, `record` the payload of a record of kind `op`; on the replay thread.
+ */
+void pn_vkb_rc_log(const struct PnVkbConditionLog *l, uint32_t op, const void *record);
 
 /**
  * Hands over what a copy needs of the replay. The first call counts.

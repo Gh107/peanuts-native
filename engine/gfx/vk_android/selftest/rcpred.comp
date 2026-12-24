@@ -1,5 +1,5 @@
 #version 450
-// DM_VK_RC_GPU (vka_exec.c "Render conditions", vka_rcgpu.h): a render condition's predicate, where the GPU reaches the condition. The two 64-bit counters NVN compares,
+// DM_VK_RC_GPU (rt-vk-backend exec/conditions.rs, vka_rcgpu.h): a render condition's predicate, where the GPU reaches the condition. The two 64-bit counters NVN compares,
 // each read through its device address (a counter memory decides) or given as known (flags, VKA_RCF_*); the predicate word is 1 when the block draws.
 // Push constants: a, b, ka, kb, pred (64-bit addresses and values as two words), flags (1: draw if not equal; 2: a from memory; 4: b from memory)
 #extension GL_EXT_buffer_reference : require

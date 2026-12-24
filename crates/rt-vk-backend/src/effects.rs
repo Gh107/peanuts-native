@@ -69,7 +69,12 @@ pub(crate) fn carry(fence: u64, signal: u64, own: Vec<PnVkbEffect>) -> Option<Ve
     Some(all)
 }
 
-/// The last report recorded to an address: its submission by number, and what it writes (`RCK_*` in `vka_exec.c`).
+/// What a report writes: a timestamp, a counter as a constant, or the samples a query counted.
+pub const PN_VKB_RC_TIMESTAMP: u32 = 1;
+pub const PN_VKB_RC_CONSTANT: u32 = 2;
+pub const PN_VKB_RC_COUNTED: u32 = 3;
+
+/// The last report recorded to an address: its submission by number, and what it writes (`PN_VKB_RC_*`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnVkbRcEntry {

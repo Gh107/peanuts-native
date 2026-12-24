@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Compiles the graphics selftest's shaders (tri.vert, tri.frag, fill.comp, pass.geom: GLSL written for the shader library's descriptor ABI, not game code) to SPIR-V 1.3 with glslangValidator
-# and writes them as word arrays into ../vka_selftest_spv.h, which vka_selftest.c includes (and nanscan.comp, the DM_VK_NANSCAN diagnostic of vka_nanscan.c; rcpred.comp, DM_VK_RC_GPU's predicate pass in vka_exec.c). Run it after changing a shader; needs glslangValidator and spirv-val on PATH
+# and writes them as word arrays into ../vka_selftest_spv.h, which vka_selftest.c includes (and nanscan.comp, the DM_VK_NANSCAN diagnostic of vka_nanscan.c; rcpred.comp, DM_VK_RC_GPU's predicate pass in vka_rcgpu.c). Run it after changing a shader; needs glslangValidator and spirv-val on PATH
 import os, struct, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))

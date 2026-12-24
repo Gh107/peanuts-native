@@ -603,62 +603,6 @@ pub unsafe extern "C" fn pn_rg_format_drv_memo_stats(
     }));
 }
 
-/// Formats one render-condition log address description (`vka_exec.c` `rcl_side`).
-///
-/// # Safety
-/// `out` is null or holds `cap` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_rg_format_rcl_side(
-    addr: u64,
-    val: u64,
-    mem: bool,
-    seen: bool,
-    rep_type: u32,
-    rep_sub: u64,
-    cur_sub: u64,
-    done_sub: u64,
-    ent_kind: u32,
-    pend: bool,
-    out: *mut c_char,
-    cap: usize,
-) {
-    if !out.is_null() && cap > 0 {
-        // SAFETY: `out` is non-null and holds `cap > 0` bytes.
-        unsafe { *out = 0 };
-    }
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        let unm = if mem { "" } else { " (unmapped)" };
-        let addr_s = if addr == 0 {
-            "0".to_string()
-        } else {
-            format!("{addr:#x}")
-        };
-        let s = if !seen {
-            format!("{addr_s} mem {val}{unm}, no report seen")
-        } else {
-            let when = if rep_sub == cur_sub {
-                "this submission"
-            } else if done_sub >= rep_sub {
-                "written"
-            } else {
-                "PENDING"
-            };
-            let tag = match ent_kind {
-                0 => "",
-                2 => " [constant counter: unknown]",
-                _ if !pend => " [done: memory]",
-                1 => " [timestamp in flight: reads 0]",
-                _ => " [counted query in flight: unknown]",
-            };
-            format!(
-                "{addr_s} mem {val}{unm}, last report type {rep_type} in sub {rep_sub} ({when}){tag}"
-            )
-        };
-        // SAFETY: `out` is null or holds `cap` bytes.
-        unsafe { write_cstr(&s, out, cap) };
-    }));
-}
-
 /// Formats the pace line's draw-path summary (`vka_draw.c` `vka_draw_pace`).
 ///
 /// # Safety
@@ -778,47 +722,6 @@ pub unsafe extern "C" fn pn_rg_format_hang_sub(
     }));
 }
 
-/// Formats one render-condition block log line (`vka_exec.c` `rcl_flush`).
-///
-/// # Safety
-/// `clears` is null or a NUL-terminated C string; `out` is null or holds `cap` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_rg_format_rc_block(
-    frame: u64,
-    skip: bool,
-    nd: u32,
-    nc: u32,
-    nx: u32,
-    k0: u64,
-    k1: u64,
-    k2: u64,
-    clears: *const c_char,
-    out: *mut c_char,
-    cap: usize,
-) {
-    if !out.is_null() && cap > 0 {
-        // SAFETY: `out` is non-null and holds `cap > 0` bytes.
-        unsafe { *out = 0 };
-    }
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        let cl = if clears.is_null() {
-            " none"
-        } else {
-            // SAFETY: caller passes null or a valid NUL-terminated C string.
-            let c = unsafe { core::ffi::CStr::from_ptr(clears) }
-                .to_str()
-                .unwrap_or(" none");
-            if c.is_empty() { " none" } else { c }
-        };
-        let state = if skip { "SKIPPED" } else { "run" };
-        let s = format!(
-            "rc block: frame {frame} {state}: {nd} draws, {nc} clears, {nx} dispatches; keys {k0:016x} {k1:016x} {k2:016x}; clears{cl}"
-        );
-        // SAFETY: `out` is null or holds `cap` bytes.
-        unsafe { write_cstr(&s, out, cap) };
-    }));
-}
-
 /// Formats texel-buffer statistics since the previous call into `out` (`vka_draw.c` `vka_tbuf_stats`).
 ///
 /// # Safety
@@ -876,53 +779,6 @@ pub unsafe extern "C" fn pn_rg_format_tbuf_stats(
         // SAFETY: `out` is null or holds `cap` bytes.
         unsafe { write_cstr(&s, out, cap) };
     }));
-}
-
-/// Append a render-condition clear note to `buf[cur_len..cap]` (`vka_exec.c` `rcl_clear_note`).
-///
-/// Returns the updated length (unchanged when `buf` is null or lacks 48 bytes of headroom).
-///
-/// # Safety
-/// `buf` must be null or writable for `cap` bytes; `what` must be null or a NUL-terminated C string.
-#[allow(clippy::too_many_arguments)]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_rg_append_rcl_clear_note(
-    buf: *mut c_char,
-    cap: usize,
-    cur_len: usize,
-    what: *const c_char,
-    has_tex: bool,
-    serial: u64,
-    w: u32,
-    h: u32,
-    d: u32,
-    fmt: u32,
-) -> usize {
-    if buf.is_null() || cap < 48 || cur_len >= cap - 48 {
-        return cur_len;
-    }
-    catch_unwind(AssertUnwindSafe(|| {
-        let what_s = if what.is_null() {
-            ""
-        } else {
-            // SAFETY: caller guarantees NUL-terminated C string when non-null.
-            unsafe { core::ffi::CStr::from_ptr(what) }
-                .to_str()
-                .unwrap_or("")
-        };
-        let mut s = String::new();
-        let _ = write!(s, " {what_s}");
-        if has_tex {
-            let _ = write!(s, "(ser {serial} {w}x{h}x{d} fmt {fmt:#x})");
-        }
-        // SAFETY: `cur_len < cap - 48` and `buf` is writable for `cap` bytes.
-        let dst = unsafe { buf.add(cur_len) };
-        let avail = cap - cur_len;
-        unsafe { write_cstr(&s, dst, avail) };
-        let wrote = s.len().min(avail - 1);
-        cur_len + wrote
-    }))
-    .unwrap_or(cur_len)
 }
 
 #[cfg(test)]
@@ -1120,54 +976,10 @@ mod tests {
             .to_str()
             .unwrap();
         assert!(sdm.ends_with("wrote 25 % of their descriptors"), "{sdm}");
-
-        unsafe {
-            pn_rg_format_rcl_side(
-                0x2000,
-                9,
-                false,
-                false,
-                0,
-                0,
-                0,
-                0,
-                0,
-                false,
-                buf.as_mut_ptr(),
-                buf.len(),
-            )
-        };
-        let sr1 = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr()) }
-            .to_str()
-            .unwrap();
-        assert_eq!(sr1, "0x2000 mem 9 (unmapped), no report seen");
-        unsafe {
-            pn_rg_format_rcl_side(
-                0x3000,
-                7,
-                true,
-                true,
-                3,
-                5,
-                6,
-                4,
-                3,
-                true,
-                buf.as_mut_ptr(),
-                buf.len(),
-            )
-        };
-        let sr2 = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr()) }
-            .to_str()
-            .unwrap();
-        assert_eq!(
-            sr2,
-            "0x3000 mem 7, last report type 3 in sub 5 (PENDING) [counted query in flight: unknown]"
-        );
     }
 
     #[test]
-    fn draw_pace_hang_sub_rc_block_and_tbuf_stats_match_c_format() {
+    fn draw_pace_hang_sub_and_tbuf_stats_match_c_format() {
         let mut buf = [b'x' as c_char; 768];
         let pt = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
         let ps = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5];
@@ -1250,49 +1062,6 @@ mod tests {
             sh2.ends_with("its latest commit is the submit that failed (not handed to the queue)")
         );
 
-        let cl = c" c0(ser 7 16x16x1 fmt 0x25)";
-        unsafe {
-            pn_rg_format_rc_block(
-                9,
-                true,
-                1,
-                2,
-                3,
-                0x11,
-                0x22,
-                0x33,
-                cl.as_ptr(),
-                buf.as_mut_ptr(),
-                buf.len(),
-            )
-        };
-        let sr1 = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr()) }
-            .to_str()
-            .unwrap();
-        assert_eq!(
-            sr1,
-            "rc block: frame 9 SKIPPED: 1 draws, 2 clears, 3 dispatches; keys 0000000000000011 0000000000000022 0000000000000033; clears c0(ser 7 16x16x1 fmt 0x25)"
-        );
-        unsafe {
-            pn_rg_format_rc_block(
-                9,
-                false,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                c"".as_ptr(),
-                buf.as_mut_ptr(),
-                buf.len(),
-            )
-        };
-        let sr2 = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr()) }
-            .to_str()
-            .unwrap();
-        assert!(sr2.contains("frame 9 run:") && sr2.ends_with("; clears none"));
-
         let _ = TBUF_PREV.lock().map(|mut p| *p = [0; 6]);
         let tb = [10u64, 2, 4, 2_000_000, 6, 8, 5, 4, 1, 2, 3, 0, 1, 2];
         unsafe { pn_rg_format_tbuf_stats(tb.as_ptr(), 2.0, buf.as_mut_ptr(), buf.len()) };
@@ -1305,43 +1074,5 @@ mod tests {
         );
         unsafe { pn_rg_format_tbuf_stats(tb.as_ptr(), 0.0, buf.as_mut_ptr(), buf.len()) };
         assert_eq!(buf[0], 0);
-    }
-
-    #[test]
-    fn append_rcl_clear_note_formats_with_and_without_tex() {
-        let mut buf = [0 as c_char; 128];
-        let n1 = unsafe {
-            pn_rg_append_rcl_clear_note(
-                buf.as_mut_ptr(),
-                buf.len(),
-                0,
-                c"color".as_ptr(),
-                true,
-                7,
-                16,
-                32,
-                1,
-                0x25,
-            )
-        };
-        let n2 = unsafe {
-            pn_rg_append_rcl_clear_note(
-                buf.as_mut_ptr(),
-                buf.len(),
-                n1,
-                c"depth".as_ptr(),
-                false,
-                0,
-                0,
-                0,
-                0,
-                0,
-            )
-        };
-        let s = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr()) }
-            .to_str()
-            .unwrap();
-        assert_eq!(s, " color(ser 7 16x32x1 fmt 0x25) depth");
-        assert_eq!(n2, s.len());
     }
 }

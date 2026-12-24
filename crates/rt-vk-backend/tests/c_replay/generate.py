@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""Makes sums.txt: check sums of what the C of vka_exec.c made of the clears, copies, DrawTexture calls and evaluations of DLSS of replay.c (every Vulkan call, every
+"""Makes sums.txt: check sums of what the C of vka_exec.c made of the clears, copies, DrawTexture calls, evaluations of DLSS and render conditions of replay.c (every Vulkan call, every
 call into the rest of the replay and every log line, in order, and the counters). The same program is built around today's vka_exec.c and the Rust
-it calls (src/exec/clears.rs, rect.rs, copies.rs, blits.rs, sampled.rs, upscale.rs) and has to make the same.
+it calls (src/exec/clears.rs, rect.rs, copies.rs, blits.rs, sampled.rs, upscale.rs, conditions.rs) and has to make the same.
 
 The old C is cut out of vka_exec.c as it was in BASE, before this part moved to this crate, with BASE's headers; formats.c, which only
 sets up the library both programs link, has today's in both. Needs git with BASE in its history for
@@ -26,8 +26,8 @@ BASE = 'b300d34973'
 EXEC = 'engine/gfx/vk_android/vka_exec.c'
 INCLUDES = ('engine/gfx/vk_android', 'engine/include', 'engine/gfx/nvn', 'engine/gfx/nvn/include', 'engine/host')
 TODAY = ('engine/peanuts/profile', 'crates/desktop-host/include', 'third_party/vulkan-headers/include')
-CASES = tuple(f'case OP_{what}' for what in ('CLEAR_COLOR: if (!S.rc_skip', 'CLEAR_DS: if (!S.rc_skip', 'CLEAR_TEX: if (!S.rc_skip', 'CLEAR_BUF: mdx', 'COPY_B2B: mdx', 'UPDATE_UB: mdx', 'COPY_B2T: if (g_cb', 'COPY_T2B: mdx', 'COPY_T2T: if (g_cb', 'DLSS: if (!S.rc_skip'))
-RUNS = 120
+CASES = tuple(f'case OP_{what}' for what in ('CLEAR_COLOR: if (!S.rc', 'CLEAR_DS: if (!S.rc', 'CLEAR_TEX: if (!S.rc', 'CLEAR_BUF: mdx', 'COPY_B2B: mdx', 'UPDATE_UB: mdx', 'COPY_B2T: if (g_cb', 'COPY_T2B: mdx', 'COPY_T2T: if (g_cb', 'DLSS: if (!S.rc'))
+RUNS = 144
 
 
 def program(new: bool) -> str:
@@ -39,12 +39,18 @@ def program(new: bool) -> str:
         at = text.index('\n' + first) + 1
         return text[at:text.index('\n' + end, at) + 1]
     parts = {
-        'SWITCHES': between('#define EXEC_LIVE_BOOL(', '#define EXEC_LIVE_U32('),
+        'SWITCHES': between('#define EXEC_CFG_BOOL(', '#define EXEC_LIVE_U32('),
+        'LOG_FROM': between('static inline uint64_t exec_log_from(', '#include <math.h>'),
+        'CONDITION': '' if new else between('typedef struct { int on; uint32_t flags, off;', 'typedef struct { uint64_t serial;'),
+        'SUBMISSIONS': between('static uint64_t g_n_sub;' if new else 'enum { RCK_TS', 'static int g_rcl'),
         'SETUP': between('static const PnVkbClearHost clear_host;', 'int vka_oq_on(void)') if new else 'static void exec_setup(void) {}\n',
         'BUFFERS': '' if new else between('static void buf_copy(', '// ---------- Clears'),
         'CLEARS': between('uint32_t vka_fmt_chan_mask(', '// ---------- Copies'),
-        'COPIES': between('_Atomic uint64_t vka_swbcn_n[', 'enum { AUX_MAXPOOLS') + between('// Rectangles drawn out of a texture', 'static int rc_known(') if new else
+        'COPIES': between('_Atomic uint64_t vka_swbcn_n[', 'enum { AUX_MAXPOOLS') + between('// Rectangles drawn out of a texture', '// Render conditions are crates/') if new else
         between('static VkImageAspectFlags copy_aspect(', 'enum { AUX_MAXPOOLS') + between('static VkResult sample_rect_init(', 'static int rc_known('),
+        'CONDITIONS': between('// Render conditions are crates/' if new else 'static int rc_known(', '// Indirect mesh records are GPU-written'),
+        'DECIDE': between('        case OP_RENDER_COND: {', '        case OP_RESET_COUNTER:'),
+        'DRAWS': between('        case OP_DRAW: rc', '        case OP_TF_STATE:'),
         'CASES': ''.join(line for line in text.splitlines(True) if line.lstrip().startswith(CASES)),
     }
     out = ('#define NEW 1\n' if new else '') + (HERE / 'replay.c').read_text(encoding='utf-8')

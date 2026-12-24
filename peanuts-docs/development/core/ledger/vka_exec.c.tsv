@@ -54,7 +54,7 @@ line	ref	note	disposition	proof	phase	function
 2363	note	OP_UPDATE_UB settles only on fallback / flush	open		intake	exec
 2382	note	a render pass a draw opened stays open across draws and state; anything else closes it first	open	plan: test - rt-rendergraph shadow mode: a draw pass stays open across draws and state; anything else closes it first	1	exec
 2389	note	the pass is ended by the next draw over other targets, or the clear (vka_rp_clear)	open	plan: test - rt-rendergraph shadow mode: a state op leaves the pass open until a draw over other targets or a clear ends it	1	exec
-2431	note	DM_VK_RC_GPU: the block the GPU decided ends	open		intake	exec
+-	note	DM_VK_RC_GPU: the block the GPU decided ends	test	tests/test_vk_backend_c_state.py::test_clears_and_copies: each condition ends the one before it, and what the GPU decided with it.	intake	exec
 -	note	DM_VK_RC_GPU: the block the GPU decided ends (no instanced run across it)	obsolete	Reworded on 2026-12-22, when the instanced runs were removed: "DM_VK_RC_GPU: the block the GPU decided ends".	intake	exec
 2436	PEANUTS	PEANUTS: DM_VK_RG_SHADOW: how it was decided	open			exec
 2440	PEANUTS	PEANUTS	obsolete	Tag on the zero-length update skip, which the line itself states.	1	exec

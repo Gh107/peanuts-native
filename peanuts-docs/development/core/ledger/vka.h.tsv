@@ -67,7 +67,7 @@ line	ref	note	disposition	proof	phase	function
 671	note	1 = this indirect-count draw can issue all n records as one native multi-draw // bounded draw ranges	open		intake	
 678	note	depth feedback splits (vka_dloop.h vka_dfeed_split), with the replay statistics	open		intake	
 700	note	DM_VK_DESC_LOCK (vka_dev.c desc_lock_install)	open		intake	
-718	note	render conditions the GPU decides (DM_VK_RC_GPU, vka_exec.c): vka_rcg_begin just before a draw's or a dispatch's own vkCmd* (vka_draw.c), vka_rcg_close after it and before a pass ends (the conditional rendering begun inside a pass ends inside it)	open		intake	
+-	note	render conditions the GPU decides (DM_VK_RC_GPU, vka_exec.c): vka_rcg_begin just before a draw's or a dispatch's own vkCmd* (vka_draw.c), vka_rcg_close after it and before a pass ends (the conditional rendering begun inside a pass ends inside it)	test	tests/test_vk_backend_c_state.py::test_clears_and_copies: conditional rendering begins with the first command of a draw under a predicate, once, and ends with the draw or the pass.	intake	
 745	note	an opaque write made by stores through a storage texel buffer (rt-texture texel_buffers.rs)	open		intake	
 746	note	how many writes besides inline updates g_gw has taken (uniform buffer shadows are reused only while it holds)	open		intake	
 747	note	lock-free check whether any pending GPU writes are tracked	open		intake	

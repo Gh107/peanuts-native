@@ -2237,25 +2237,6 @@ void pn_rg_format_drv_memo_stats(const uint64_t *counts,
                                  size_t cap);
 
 /**
- * Formats one render-condition log address description (`vka_exec.c` `rcl_side`).
- *
- * # Safety
- * `out` is null or holds `cap` bytes.
- */
-void pn_rg_format_rcl_side(uint64_t addr,
-                           uint64_t val,
-                           bool mem,
-                           bool seen,
-                           uint32_t rep_type,
-                           uint64_t rep_sub,
-                           uint64_t cur_sub,
-                           uint64_t done_sub,
-                           uint32_t ent_kind,
-                           bool pend,
-                           char *out,
-                           size_t cap);
-
-/**
  * Formats the pace line's draw-path summary (`vka_draw.c` `vka_draw_pace`).
  *
  * # Safety
@@ -2289,24 +2270,6 @@ void pn_rg_format_hang_sub(uint64_t fence,
                            size_t cap);
 
 /**
- * Formats one render-condition block log line (`vka_exec.c` `rcl_flush`).
- *
- * # Safety
- * `clears` is null or a NUL-terminated C string; `out` is null or holds `cap` bytes.
- */
-void pn_rg_format_rc_block(uint64_t frame,
-                           bool skip,
-                           uint32_t nd,
-                           uint32_t nc,
-                           uint32_t nx,
-                           uint64_t k0,
-                           uint64_t k1,
-                           uint64_t k2,
-                           const char *clears,
-                           char *out,
-                           size_t cap);
-
-/**
  * Formats texel-buffer statistics since the previous call into `out` (`vka_draw.c` `vka_tbuf_stats`).
  *
  * # Safety
@@ -2317,25 +2280,6 @@ void pn_rg_format_tbuf_stats(const uint64_t *counts,
                              double frames,
                              char *out,
                              size_t cap);
-
-/**
- * Append a render-condition clear note to `buf[cur_len..cap]` (`vka_exec.c` `rcl_clear_note`).
- *
- * Returns the updated length (unchanged when `buf` is null or lacks 48 bytes of headroom).
- *
- * # Safety
- * `buf` must be null or writable for `cap` bytes; `what` must be null or a NUL-terminated C string.
- */
-size_t pn_rg_append_rcl_clear_note(char *buf,
-                                   size_t cap,
-                                   size_t cur_len,
-                                   const char *what,
-                                   bool has_tex,
-                                   uint64_t serial,
-                                   uint32_t w,
-                                   uint32_t h,
-                                   uint32_t d,
-                                   uint32_t fmt);
 
 /**
  * Return the Vulkan 1.1 SPIR-V fragment shader words for the stencil bit-plane copy pass.

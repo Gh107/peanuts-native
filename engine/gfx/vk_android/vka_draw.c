@@ -590,7 +590,7 @@ void vka_rp_end_why(uint32_t why) {
         if (fb & PN_RG_FB_CLASSIC_MISS) __atomic_fetch_add(&g_end_fb[0], 1, __ATOMIC_RELAXED);
         if (fb & PN_RG_FB_AREA_CROP) __atomic_fetch_add(&g_end_fb[1], 1, __ATOMIC_RELAXED);
         if (vka_rg_n) vka_rg_end(c | fb);   // PEANUTS: DM_VK_RG_SHADOW: this submission is compared (vka_rg_facts.c); the bits are PnRgPassEnd.fallback_bits
-    } else if (PC.n && pn_rg_clear_keep(why, vka_vwin_any_dirty(), DRAW_LIVE_I32(rg_rules, -1))) { vka_rcg_close(); PC.bar = 1; return; }   // the clears go on waiting for their pass, the caller records the barrier before them
+    } else if (PC.n && pn_rg_clear_keep(why, vka_vwin_any_dirty(), DRAW_LIVE_I32(rg_rules, -1))) { pn_vkb_rc_close(); PC.bar = 1; return; }   // the clears go on waiting for their pass, the caller records the barrier before them
     if ((g_diag & PN_VKB_DIAG_TAIL) && pn_vkb_tail_keeps_updates(why)) g_ub_draw_end = 2;
     rp_end();
 }
@@ -622,7 +622,7 @@ static void rp_end(void) {
     int draw_end = g_ub_draw_end;
     g_ub_draw_end = 0;
     if (vka_tf_q.ended) draw_end = 0;   // the updates older than a capture that waits go first
-    vka_rcg_close();   // PEANUTS: DM_VK_RC_GPU: a conditional rendering begun in the pass ends in it, before the pending clears (which no render condition covers)
+    pn_vkb_rc_close();   // PEANUTS: DM_VK_RC_GPU: a conditional rendering begun in the pass ends in it, before the pending clears (which no render condition covers)
     if (PC.n) pc_flush();
     if (!R.on) return;
     if (g_zlog_pass && zlog_room()) VLOG("zlog pass %llu end", (unsigned long long)vka_n_rp);
@@ -3377,7 +3377,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (memu_e || ind || mdi_n) vka_ub_trk_mark_all();
     if (memu_e && (g_diag & PN_VKB_DIAG_ACCESS)) pn_vkb_overlap_mark(PN_VKB_BARRIER_MESH);
     if (ind && (g_diag & PN_VKB_DIAG_ACCESS)) pn_vkb_overlap_args(ind, mdi, mdi_n, mdi_st);
-    vka_rcg_begin();   // PEANUTS: DM_VK_RC_GPU: under the render condition the GPU decides (ended after the draw by vka_exec.c, or at the pass end)
+    pn_vkb_rc_begin();   // PEANUTS: DM_VK_RC_GPU: under the render condition the GPU decides (ended after the draw by vka_exec.c, or at the pass end)
     if (memu_e) {   // through compute: the record's arguments, which the batch's passes wrote (vka_memu_draw.inc)
         VkDeviceSize ro = MB.rec.off + ((VkDeviceSize)memu_e->rec * VKA_MEMU_REC_WORDS + VKA_MEMU_R_DRAW) * 4;
         if (memu_e->indexed) { ib_bind(MB.arena, 0, VK_WHOLE_SIZE, VK_INDEX_TYPE_UINT32); vk.vkCmdDrawIndexedIndirect(g_cb, MB.rec.buf, ro, 1, 20); }   // PEANUTS: bounded draw ranges
@@ -3898,7 +3898,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     vka_ub_trk_mark_all();
     if (dp->ind) ovl_read(PN_VKB_READ_INDIRECT, dp->ind, 12);
     vka_rw_pre(g_cb);   // DM_VK_RANGE_WATCH
-    vka_rcg_begin();   // PEANUTS: DM_VK_RC_GPU: under the render condition the GPU decides (ended after the dispatch by vka_exec.c)
+    pn_vkb_rc_begin();   // PEANUTS: DM_VK_RC_GPU: under the render condition the GPU decides (ended after the dispatch by vka_exec.c)
     vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, p);
     if (dp->ind) vk.vkCmdDispatchIndirect(g_cb, ib, io);
     else if (dp->x > 0 && dp->y > 0 && dp->z > 0) {

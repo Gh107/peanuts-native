@@ -113,7 +113,7 @@
       "ceiling": 67,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/vk_android/vka.h": 808,
+    "engine/gfx/vk_android/vka.h": 805,
     "engine/gfx/vk_android/vka_abi_compat.h": 49,
     "engine/gfx/vk_android/vka_auto.h": 70,
     "engine/gfx/vk_android/vka_bcn_fallback.c": 51,
@@ -147,7 +147,7 @@
       "platform_exception": "x86_64 desktop replay (testlab level 2): wait_change() without WFE, enc_cnt() and the counter frequency without the ARM64 counter"
     },
     "engine/gfx/vk_android/vka_exec.c": {
-      "ceiling": 1268,
+      "ceiling": 1185,
       "exception": "DM_VK_MSAA_DOWN: a resolve of a 2x texture made with one sample is a copy of the same region"
     },
     "engine/gfx/vk_android/vka_fd_alias.h": 46,
@@ -209,7 +209,7 @@
     "engine/gfx/vk_android/vka_pso.c": 373,
     "engine/gfx/vk_android/vka_qsched.h": 91,
     "engine/gfx/vk_android/vka_rcgpu.c": 84,
-    "engine/gfx/vk_android/vka_rcgpu.h": 57,
+    "engine/gfx/vk_android/vka_rcgpu.h": 34,
     "engine/gfx/vk_android/vka_readback.h": 114,
     "engine/gfx/vk_android/vka_readback.inc": 289,
     "engine/gfx/vk_android/vka_readiness.c": {
@@ -436,7 +436,6 @@
     "engine/host/tests/t_android_presentpin.c": 33,
     "engine/host/tests/t_android_qsched.c": 428,
     "engine/host/tests/t_android_raw32.c": 22,
-    "engine/host/tests/t_android_rcgpu.c": 52,
     "engine/host/tests/t_android_rcgpu_vk.c": 173,
     "engine/host/tests/t_android_retire.c": {
       "ceiling": 17,

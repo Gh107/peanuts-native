@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Clears, copies, DrawTexture and DLSS on a replay and a GPU of their own making; generate.py puts the code of vka_exec.c in, the one before the move to Rust or today's
+// Clears, copies, DrawTexture, DLSS and render conditions on a replay and a GPU of their own making; generate.py puts the code of vka_exec.c in, the one before the move to Rust or today's
 #define _GNU_SOURCE
 #include <math.h>
 #include <pthread.h>
@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
 #define VK_NO_PROTOTYPES
 #include "vka.h"
@@ -22,6 +23,7 @@
 #include "pn_engine_config.h"
 #include "pn_gpu_hal.h"
 #include "pn_rendergraph.h"
+#include "vka_rcgpu.h"
 
 // ---------- the check sum
 static uint64_t g_sum = 0xcbf29ce484222325ull;
@@ -31,19 +33,33 @@ static void hash_words(const void *p, size_t bytes) { for (size_t i = 0; i < byt
 static int g_trace, g_last;
 static void event(int kind) { g_last = kind; hash(0xe0000 + kind); g_events[kind]++; }
 #define EVENT(kind, name) (event(kind), g_trace ? (void)fprintf(stderr, "  %s %016llx\n", name, (unsigned long long)g_sum) : (void)0)
-static void line(const char *f, ...) {
+static void a_line(const char *f, ...) {
     char b[900]; va_list a; va_start(a, f); int n = vsnprintf(b, sizeof b, f, a); va_end(a);
     event(0); for (int i = 0; i < n; i++) hash((uint8_t)b[i]);
     if (g_trace) fprintf(stderr, "  %s\n", b);
 }
 #undef LOG
-#define LOG(...) line(__VA_ARGS__)
+#define LOG(...) a_line(__VA_ARGS__)
 static uint64_t g_seed;
 static uint32_t rnd(uint32_t n) { g_seed ^= g_seed << 13; g_seed ^= g_seed >> 7; g_seed ^= g_seed << 17; return (uint32_t)(g_seed >> 33) % n; }
 
 // ---------- the replay around the clears
 // @SWITCHES@
-static struct { p_set_rt rt; int has_rt; p_scissor sc; int has_sc, rc_skip; vka_dstate d; int64_t copy_stride, copy_img_stride; } S;
+// @LOG_FROM@
+// @CONDITION@
+#ifdef NEW
+#define rc_skip rc.skip
+#define rcg_on_gpu rc.gpu
+#else
+#define rcg_on_gpu rcg.on
+#endif
+static struct { p_set_rt rt; int has_rt; p_scissor sc; int has_sc;
+#ifdef NEW
+    PnVkbCondition rc;
+#else
+    int rc_skip; rcg_q rcg;
+#endif
+    vka_dstate d; int64_t copy_stride, copy_img_stride; } S;
 static VkCommandBuffer g_cb;
 static uint64_t g_frame, g_stat_ops, g_n_pclear, g_n_ub;
 static int g_rcl;
@@ -184,7 +200,10 @@ VkImageView vka_tex_draw_target(vka_img *im, VkFormat f, uint32_t lv, uint32_t l
     EVENT(77, "target"); hash(im->serial); hash(f); hash(lv); hash(layer);
     return next.no_view && !--next.no_view ? VK_NULL_HANDLE : (VkImageView)(uintptr_t)(0x20000 + im->serial * 64 + layer);
 }
+// @SUBMISSIONS@
+#ifdef NEW
 static int64_t g_rcg_cur = -1;
+#endif
 static void hash_texture(const tex_t *t) { hash(t ? t - textures : -1); }
 static void hash_image(const vka_img *im) { hash(im ? im->serial : 0); }
 static int upscaler_does(void) { return next.upscaler && !--next.upscaler; }   // the first that is asked, or a later one, or none
@@ -222,8 +241,9 @@ void vka_rw_pre(VkCommandBuffer cb) {}
 void vka_rw_point(VkCommandBuffer cb, char what, uint64_t a, uint64_t b, uint64_t c) {}
 void vka_ub_trk_mark_all(void) {}
 int vka_rp_ub_defer(uint64_t d, uint64_t n, const void *p) { return 0; }
-void vka_disp_settle(VkCommandBuffer cb) {}
-uint32_t g_diag;   // (off: whether a copy's reads overlap a write is asked for diagnosis only, and is not compared)
+static int deciding;
+void vka_disp_settle(VkCommandBuffer cb) { if (!deciding) return; EVENT(87, "settle dispatches"); hash((uintptr_t)cb); }
+uint32_t g_diag;   // (off: what a predicate's pass reads, and whether a copy's reads overlap a write is asked for diagnosis only, and is not compared)
 
 // ---------- the GPU
 static uint64_t g_made; static int g_refuses, g_layout_bytes, g_no_shader;   // g_refuses: one of so many creations fails, 0 none
@@ -343,7 +363,44 @@ static PFN_vkVoidFunction f_proc_addr(VkDevice d, const char *name) {
 static void exec_log(const char *l) { VLOG("%s", l); }
 static void exec_red(const char *l) { VRED("%s", l); }
 static int exec_red_repeat(void) { return vka_red_repeat(); }
+
+// ---------- the replay around the render conditions
+typedef PnVkbEffect pop;
+enum { NSLOT = 8, COUNTERS = 40, PROGRAMS = 8 };
+static unsigned g_slot_i; static uint64_t g_stat_draws, g_sub_draws0; static _Atomic uint64_t g_rc_done;
+static uint64_t passed;   // the last fence that has
+static uint64_t *const counters = (uint64_t *)0x50000000;   // the game's memory with them; one in six is not placed, one in five has no device address or a bad one
+static int in_reach(uint64_t i) { return i < COUNTERS && i % 6 != 5; }
+int vka_addr(uint64_t a, uint64_t n, VkBuffer *b, VkDeviceSize *o, VkDeviceAddress *bda) {
+    uint64_t i = (a - (uint64_t)(uintptr_t)counters) / 8;
+    if (!in_reach(i)) return 0;
+    if (bda) *bda = i % 5 == 1 ? 0 : 0x7000000 + a + (i % 5 == 3 ? 4 : 0);
+    return 1;
+}
+uint64_t vka_done(void) { return passed; }
+static int gpu_can;
+int vka_rcg_ready(void) { EVENT(83, "ready"); return gpu_can; }
+uint32_t vka_rcg_per(void) { return 3; }
+int vka_rcg_pred(VkCommandBuffer cb, unsigned slot, uint32_t i, uint32_t f, uint64_t a, uint64_t b, uint64_t ka, uint64_t kb, uint32_t *off) {
+    EVENT(84, "predicate"); hash((uintptr_t)cb); hash(slot); hash(i); hash(f); hash(f & 2 ? a : 0); hash(f & 4 ? b : 0); hash(ka); hash(kb);   // (an address the pass does not read is 0 now)
+    *off = slot * 4096 + i * 4; return rnd(20) != 0;
+}
+void vka_rcg_cmd(VkCommandBuffer cb, uint32_t off, int end) { EVENT(85, "conditional"); hash((uintptr_t)cb); hash(off); hash(end); }
+static prog_t programs[PROGRAMS]; static vka_shader shaders[PROGRAMS];
+int vka_prog_shaders(const prog_t *p, vka_progsh *out) {   // one refused, one with no shader, the others with some
+    int i = p - programs; *out = (vka_progsh){0}; if (i == 1) return 0; if (i == 2) return 1;
+    shaders[i].key = 0x1111 * i; out->sh[i == 3 ? NVN_SHADER_STAGE_COMPUTE : i == 4 ? 0 : i == 5 ? 7 : NVN_SHADER_STAGE_FRAGMENT] = &shaders[i];
+    if (i == 6) out->sh[0] = &shaders[7];
+    return 1;
+}
+static uint32_t rg_records, *rg_on;
+#define vka_rg_n rg_on
+void vka_rg_cond(uint32_t how) { EVENT(86, "decided"); hash(how); }
+static pop posted[64]; static int n_posted;
+static void post(pop o) { if (n_posted < 64) posted[n_posted++] = o; }
 #ifdef NEW
+#define pn_vkb_rc_begin vka_rcg_begin   // (the draws' own: what they are told, not what is done with it)
+#define pn_vkb_rc_close vka_rcg_close
 static void f_features(VkPhysicalDevice p, VkPhysicalDeviceFeatures2 *f) { f->features.occlusionQueryPrecise = 1; ((VkPhysicalDeviceVulkan12Features *)f->pNext)->hostQueryReset = 1; }
 static void f_families(VkPhysicalDevice p, uint32_t *n, VkQueueFamilyProperties *q) { *n = 0; }
 int vka_ok(void) { return 1; }
@@ -364,9 +421,57 @@ static const char *exec_report_times(uint32_t *profile) { *profile = 0; return N
 // @CLEARS@
 // @BUFFERS@
 // @COPIES@
+#undef pn_vkb_rc_begin
+#undef pn_vkb_rc_close
+#define vka_rcg_begin c_begin
+#define vka_rcg_close c_close
+#ifndef NEW   // what the text of DM_VK_RC_LOG was before it came to the decisions
+void pn_rg_format_rcl_side(uint64_t a, uint64_t v, bool mem, bool seen, uint32_t type, uint64_t sub, uint64_t now, uint64_t done, uint32_t kind, bool pend, char *out, size_t n) {
+    int k = snprintf(out, n, "%#llx mem %llu%s", (unsigned long long)a, (unsigned long long)v, mem ? "" : " (unmapped)");
+    if (!seen) { snprintf(out + k, n - k, ", no report seen"); return; }
+    snprintf(out + k, n - k, ", last report type %u in sub %llu (%s)%s", type, (unsigned long long)sub, sub == now ? "this submission" : done >= sub ? "written" : "PENDING",
+             kind == 0 ? "" : kind == 2 ? " [constant counter: unknown]" : !pend ? " [done: memory]" : kind == 1 ? " [timestamp in flight: reads 0]" : " [counted query in flight: unknown]");
+}
+void pn_rg_format_rc_block(uint64_t frame, bool skip, uint32_t nd, uint32_t nc, uint32_t nx, uint64_t a, uint64_t b, uint64_t c, const char *cl, char *out, size_t n) {
+    snprintf(out, n, "rc block: frame %llu %s: %u draws, %u clears, %u dispatches; keys %016llx %016llx %016llx; clears%s", (unsigned long long)frame, skip ? "SKIPPED" : "run", nd, nc, nx,
+             (unsigned long long)a, (unsigned long long)b, (unsigned long long)c, *cl ? cl : " none");
+}
+size_t pn_rg_append_rcl_clear_note(char *b, size_t n, size_t at, const char *what, bool tex, uint64_t serial, uint32_t w, uint32_t h, uint32_t d, uint32_t f) {
+    if (at >= n - 48) return at;
+    int k = tex ? snprintf(b + at, n - at, " %s(ser %llu %ux%ux%u fmt 0x%x)", what, (unsigned long long)serial, w, h, d, f) : snprintf(b + at, n - at, " %s", what);
+    return at + (k < n - at ? k : n - at - 1);
+}
+#endif
+// @CONDITIONS@
+#undef vka_rcg_begin
+#undef vka_rcg_close
+#ifdef NEW
+#define c_begin pn_vkb_rc_begin
+#define c_close pn_vkb_rc_close
+#define rcg_settle rc_settle
+#endif
+// (what a draw does with its condition: begin where its command is, perhaps end with a pass and begin again)
+static void drawn(const void *what) {
+    EVENT(90, "drawn"); hash(what != NULL);
+    if (rnd(9)) c_begin(); if (!rnd(9)) c_begin(); if (!rnd(9)) { c_close(); if (rnd(2)) c_begin(); }
+}
+void vka_draw(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di) { drawn(dw); }
+void vka_dispatch(vka_dstate *d, const p_dispatch *dp) { drawn(NULL); }
+void vka_rtlog_skip(const p_set_rt *rt, int has_rt, const vka_dstate *d, const char *why) { EVENT(91, "left out"); }
+#define draw_rec(a, n, t) ((const p_draw *)(a))
+#define draw_idx_rec(a, n, t) ((const p_draw_idx *)(a))
+#define mdx_before_draw(p, d) ((void)(p))
+#define memu_before_draw(p, d) ((void)(p))
+#define oq_skipped() 0
+#define oq_lost(n) ((void)(n))
+#define vka_draw_stats(...) ((void)0)
+static uint64_t g_oq_lost;
 static void replay(int op, const void *a) {
+    const op_hdr h = {.op = op}; const uint8_t *p = a;
     switch (op) {
 // @CASES@
+// @DECIDE@
+// @DRAWS@
     }
 }
 
@@ -480,6 +585,69 @@ static void upscale_step(void) {   // an evaluation of DLSS
     replay(OP_DLSS, &o);
     hash(g_stat_ops); hash(vka_rs_st.skip); hash((uintptr_t)g_cb);
 }
+// Submissions with their reports: what they write is known once a fence has passed
+static struct { uint64_t fence; pop *ops; int n; } flying[16]; static int n_flying; static uint64_t last_fence;
+static void passes(uint64_t fence) {
+    passed = fence;
+    while (n_flying && flying[0].fence <= passed) {
+#ifdef NEW
+        pn_vkb_effects_run(flying[0].ops, flying[0].n);
+#else
+        for (int i = 0; i < flying[0].n; i++) atomic_store(&g_rc_done, flying[0].ops[i].addr);
+        free(flying[0].ops);
+#endif
+        memmove(flying, flying + 1, --n_flying * sizeof *flying);
+    }
+}
+static void ends(void) {
+    g_rc_rec = 0; pn_vkb_rc_fence(g_n_sub, ++last_fence);
+    pop *ops; int n;
+#ifdef NEW
+    bool others; PnVkbEffects *l = pn_vkb_effects_commit(last_fence, last_fence, &others); ops = pn_vkb_effects_ship(l, &n); pn_vkb_effects_begin();
+#else
+    n = n_posted; ops = malloc((n + 1) * sizeof *ops); memcpy(ops, posted, n * sizeof *ops); n_posted = 0;
+#endif
+    EVENT(88, "submission"); hash(n); for (int i = 0; i < n; i++) { hash(ops[i].kind); hash(ops[i].addr); }
+    if (n_flying == 16) passes(flying[8].fence);
+    flying[n_flying].fence = last_fence; flying[n_flying].ops = ops; flying[n_flying++].n = n;
+}
+static void begins(void) {
+    g_n_sub++; g_rc_rec = 1; g_slot_i++; g_sub_draws0 = g_stat_draws; g_frame += !rnd(4);
+#ifndef NEW
+    g_rcg_n = 0;
+#endif
+}
+static uint64_t a_counter(void) { return rnd(60) ? (uint64_t)(uintptr_t)(counters + rnd(COUNTERS)) : 0; }
+static const prog_t *a_program(void) { return rnd(PROGRAMS) ? &programs[1 + rnd(PROGRAMS - 1)] : NULL; }
+static void logged(uint32_t op, const void *a) { if (g_rcl) rcl_op(op, a); }
+static void condition_step(void) {
+    static int primed; EVENT(89, "step");
+    if (!primed) { primed = 1; begins(); config.exec.rc_log_lines = 5; g_rcl = -1; logged(OP_BARRIER, NULL); }
+    if (!rnd(60)) make_images();
+    if (!rnd(9)) { state(); for (int i = 0; i < 8; i++) S.d.bst[i] = a_program(); S.d.cprog = a_program(); }
+    if (!rnd(30)) g_rcl = rnd(4) ? 60 : rnd(3);
+    live.log_from_frame = rnd(40) ? 0 : g_frame + rnd(3); live.rc_query_mem = !rnd(9);
+    if (!rnd(14)) { ends(); if (rnd(2)) passes(passed + rnd(last_fence - passed + 1)); if (rnd(5)) begins(); else { begins(); g_cb = NULL; } }
+    if (!rnd(3)) counters[rnd(COUNTERS)] = rnd(6) ? rnd(3) : (uint64_t)rnd(9) << 32;
+    g_cb = rnd(40) ? (VkCommandBuffer)(uintptr_t)(0x100 + rnd(3)) : NULL; next = (typeof(next)){.lose_at_end = !rnd(30)};
+    int k = rnd(16);
+    if (k < 4) {
+        uint64_t c[2] = {rnd(4) ? rnd(3) : 0xE + rnd(2), (uint64_t)(uintptr_t)(counters + 8 * rnd(COUNTERS / 8) + rnd(3))};   // (five in eight never have a report)
+        if (!rnd(9)) c[0] = NVN_COUNTER_TYPE_TIMESTAMP;
+        pn_vkb_rc_note(c[1], g_n_sub, c[0] == 0 ? 1 : 2 + rnd(2)); logged(OP_REPORT_COUNTER, c);
+    } else if (k < 8) {
+        p_render_cond c = {rnd(8) ? rnd(2) : 2 + rnd(2), 0, a_counter()};
+        rg_on = rnd(2) ? &rg_records : NULL; replay(OP_RENDER_COND, &c); logged(OP_RENDER_COND, &c);
+    } else if (k < 11) {   // a draw or a dispatch
+        static const p_draw_idx c; int op = (int[]){OP_DRAW, OP_DRAW_IDX, OP_DISPATCH}[rnd(3)];
+        replay(op, &c); hash(g_stat_draws); logged(op, &c);
+    } else if (k == 11) { c_close(); logged(OP_RESET_COUNTER, &(uint64_t){rnd(16)}); }
+    else if (k == 12) { p_clear_color c = {(int)rnd(10) - 1}; logged(OP_CLEAR_COLOR, &c); }
+    else if (k == 13) logged(OP_CLEAR_DS, NULL);
+    else if (k == 14) { p_clear_tex c = {rnd(9) ? &textures[rnd(IMAGES)] : NULL}; logged(OP_CLEAR_TEX, &c); }
+    else rcg_settle();   // before a write
+    hash(S.rc_skip); hash(S.rcg_on_gpu); hash(g_rcl); hash((uintptr_t)g_cb);
+}
 static void draw_step(void);
 static void copy_step(void) {
     if (!rnd(200)) make_images();
@@ -543,7 +711,11 @@ static void draw_step(void) {   // DrawTexture
         S.d.b.tex_first = rnd(2) ? 0 : 256; S.d.b.samp_first = rnd(2) ? 0 : 256; S.d.b.tex_base = rnd(3) * 1000; S.d.b.samp_base = rnd(3) * 1000;
     }
     if (!counts && !rnd(6000)) counts = 1, g_cb = (VkCommandBuffer)0x100, pn_vkb_oq_reset(g_cb);
-    g_cb = (VkCommandBuffer)(uintptr_t)(0x100 + rnd(3)); g_rcg_cur = rnd(4) ? -1 : (int)rnd(90); vka_rb_track = rnd(2); vka_rb_color = 0;
+    g_cb = (VkCommandBuffer)(uintptr_t)(0x100 + rnd(3)); g_rcg_cur = rnd(4) ? -1 : (int)rnd(90);
+#ifdef NEW
+    S.rc.gpu = g_rcg_cur >= 0;
+#endif
+    vka_rb_track = rnd(2); vka_rb_color = 0;
     next = (typeof(next)){.scale = (int)rnd(20) - 1, .no_view = rnd(20) ? 0 : 1 + rnd(3), .no_set = rnd(20) ? 0 : 1 + rnd(3), .no_source = !rnd(30)};
     vka_img *im = &images[rnd(4) || !S.rt.color[0] ? rnd(IMAGES) : S.rt.color[0] - textures];
     source.v = (VkImageView)(uintptr_t)(0x30000 + rnd(9));
@@ -596,9 +768,11 @@ int main(int argc, char **argv) {
     vka_rs_q = run % 2 ? PN_TEX_RS_ONE : (uint32_t[]){2, 3, 6, 8}[run / 2 % 4];
     g_refuses = (int[]){0, 9, 0, 3}[run / 4 % 4]; few = run % 3 * 2; g_repeats = run % 5 ? 1 : 40;
     drawing = run >= 72 && run < 96; clearing = run < 24 || run == 200;
-    upscaling = run >= 96 && run < 120;
-    blocks = clearing || drawing || upscaling ? 0 : 1 + run / 3 % 2;   // the later runs copy; in some the images of block formats are scaled, too
+    upscaling = run >= 96 && run < 120; deciding = run >= 120 && run < 144;
+    blocks = clearing || drawing || upscaling || deciding ? 0 : 1 + run / 3 % 2;   // the later runs copy; in some the images of block formats are scaled, too
     between = run >= 48 && run < 72; g_formats = between || upscaling ? run : 0; many = run == 56 || run == 65;
+    config.dev.rc_gpu = run % 3 != 0; gpu_can = run % 6 != 1;
+    if (mmap(counters, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) != counters) return 1;
     formats(); exec_setup(); make_images(); make_memory(); state();
 #ifdef NEW
     if (run == 200) return stencil_again();
@@ -607,7 +781,7 @@ int main(int argc, char **argv) {
     for (int i = 1; i <= steps; i++) {
         g_trace = from >= 0 && i > from && i <= from + 1000;
         if (g_trace) fprintf(stderr, "step %d\n", i);
-        if (blocks) copy_step(); else if (drawing) draw_step(); else if (upscaling) upscale_step(); else step();
+        if (blocks) copy_step(); else if (drawing) draw_step(); else if (upscaling) upscale_step(); else if (deciding) condition_step(); else step();
         if (i % (steps / 20) == 0) printf("%u %d %016llx\n", run, i, (unsigned long long)g_sum);
     }
 #ifdef NEW

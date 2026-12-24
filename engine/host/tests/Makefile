@@ -100,8 +100,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_cubeview
 # occlusion queries out of tile memory (DM_VK_OQ_SYSMEM)
 	$(B)/t_android_oqsys
-# render conditions the GPU decides (DM_VK_RC_GPU)
-	$(B)/t_android_rcgpu
 # sampler chosen by the view format
 	$(B)/t_android_sampfilter
 # the viewport range of SetViewports and SetViewportSwizzles records
@@ -209,8 +207,6 @@ no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD)) fs-directory audio-device res
 	$(B)/t_android_cubeview
 # PEANUTS: occlusion queries out of tile memory (DM_VK_OQ_SYSMEM)
 	$(B)/t_android_oqsys
-# PEANUTS: render conditions the GPU decides (DM_VK_RC_GPU)
-	$(B)/t_android_rcgpu
 # PEANUTS: sampler chosen by the view format
 	$(B)/t_android_sampfilter
 	$(B)/t_android_pace
@@ -648,10 +644,7 @@ $(B)/t_android_cubeview: t_android_cubeview.c ../../include/pn_texture.h $(RT_LI
 run: $(B)/t_android_oqsys
 $(B)/t_android_oqsys: t_android_oqsys.c $(VKA)/vka_oqsys.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ $<
-# render conditions the GPU decides (DM_VK_RC_GPU, vka_rcgpu.h); android-rcgpu-vk also runs the predicate pass on a desktop Vulkan device (skipped without one)
-run: $(B)/t_android_rcgpu
-$(B)/t_android_rcgpu: t_android_rcgpu.c $(VKA)/vka_rcgpu.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ $<
+# render conditions the GPU decides (DM_VK_RC_GPU, vka_rcgpu.h): android-rcgpu-vk runs the predicate pass on a desktop Vulkan device (skipped without one)
 $(B)/t_android_rcgpu_vk: t_android_rcgpu_vk.c $(VKA)/vka_rcgpu.h $(VKA)/vka_selftest_spv.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -I.. -I../../../third_party/vulkan-headers/include -o $@ $< -ldl
 .PHONY: android-rcgpu-vk

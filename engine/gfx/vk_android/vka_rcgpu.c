@@ -20,7 +20,7 @@ static void rcg_free(void) {   // what a failed vka_rcg_ready made (G.st stays -
     if (G.mem) vk.vkFreeMemory(V.dev, G.mem, NULL);
     G.pipe = VK_NULL_HANDLE; G.lay = VK_NULL_HANDLE; G.buf = VK_NULL_HANDLE; G.mem = VK_NULL_HANDLE; G.bda = 0;
 }
-int vka_rcg_ready(void) {   // only called with DM_VK_RC_GPU=1 (vka_exec.c rcg_on)
+int vka_rcg_ready(void) {   // only called with DM_VK_RC_GPU=1 (exec/conditions.rs)
     if (G.st) return G.st > 0;
     G.st = -1;
     if (!V.cond_render) { VRED("render conditions on the GPU (DM_VK_RC_GPU=1): the device has no VK_EXT_conditional_rendering (or its conditionalRendering feature); decided at record time"); return 0; }
