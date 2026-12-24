@@ -39,7 +39,10 @@ def hits(repo: Path, files: list[str]) -> list[str]:
         data = p.read_bytes()
         if b"\0" in data[:8192]:   # binary
             continue
-        for n, line in enumerate(data.decode("utf-8", errors="replace").split("\n"), 1):
+        text = data.decode("utf-8", errors="replace")
+        if not rel.startswith(BRANCH_FILES) and not NAME.search(text):   # NAME never crosses a line, so no line has it either
+            continue
+        for n, line in enumerate(text.split("\n"), 1):
             if NAME.search(BRANCH_LIST.sub(r"\1", line) if rel.startswith(BRANCH_FILES) else line):
                 out.append(f"{rel}:{n}: {line.strip()[:160]}")
     return out

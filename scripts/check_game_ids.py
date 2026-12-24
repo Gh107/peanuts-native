@@ -39,6 +39,7 @@ class Stripper:
         self.block = None   # '*/' inside a C block comment, or the triple quote inside a Python docstring
 
     def code(self, line):
+        if not self.block and not ('"' in line or "'" in line or ('#' if self.hash else '/') in line): return line   # nothing to strip: most lines
         out, i, n, quote = [], 0, len(line), None
         while i < n:
             if self.block:

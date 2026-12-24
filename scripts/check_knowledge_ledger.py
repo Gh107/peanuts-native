@@ -244,6 +244,19 @@ def git(root: Path, *args: str) -> str:
     ).stdout
 
 
+def texts_at(root: Path, rev: str, paths: list[str]) -> dict[str, str]:
+    """The files at rev from one git: a process per file took most of the time of a check."""
+    out = subprocess.run(["git", "cat-file", "--batch"], cwd=root, check=True, capture_output=True,
+                         input="".join(f"{rev}:{p}\n" for p in paths).encode()).stdout
+    texts, at = {}, 0
+    for p in paths:
+        end = out.index(b"\n", at)
+        size = int(out[at:end].split()[-1])   # "<oid> blob <size>"; "<name> missing" raises, the callers name files that git listed
+        texts[p] = out[end + 1 : end + 1 + size].decode("utf-8", "replace").replace("\r\n", "\n")
+        at = end + size + 2
+    return texts
+
+
 def check(root: Path, base: str | None = None) -> list[str]:
     problems: list[str] = []
     src = sources(root)
@@ -279,11 +292,10 @@ def check(root: Path, base: str | None = None) -> list[str]:
 
 def check_base(root: Path, base: str, ledgers: dict, src: dict[str, Path]) -> list[str]:
     problems: list[str] = []
-    for rel in git(root, "ls-tree", "-r", "--name-only", base, "--", LEDGER_DIR).splitlines():
-        if not rel.endswith(".tsv"):
-            continue
+    listed = [p for p in git(root, "ls-tree", "-r", "--name-only", base, "--", LEDGER_DIR).splitlines() if p.endswith(".tsv")]
+    for rel, text in texts_at(root, base, listed).items():
         name = Path(rel).stem
-        before = read_ledger(git(root, "show", f"{base}:{rel}"))
+        before = read_ledger(text)
         opened = [r for r in before if is_open(r)]
         now = ledgers.get(name, [])
         # all rows of a note that had an open one, so a closed twin cannot hide a removed row

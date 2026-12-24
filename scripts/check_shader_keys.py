@@ -39,6 +39,8 @@ def is_test(rel: str) -> bool:
 
 def count(text: str) -> int:
     code = COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), text)   # keep line numbers
+    if not PATTERN.search(code):   # a match in a line is one in the text
+        return 0
     return sum(1 for line in code.split("\n") if PATTERN.search(line))
 
 

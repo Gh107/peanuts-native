@@ -207,6 +207,8 @@ def find_violations(repo_root: Path, roots: tuple[str, ...] = DEFAULT_ROOTS) -> 
                 continue
             files_scanned += 1
             raw = path.read_text(encoding="utf-8")
+            if "forName" not in raw:   # stripping only blanks characters, so the call cannot appear later
+                continue
             stripped = strip_comments_keep_lines(raw)
             code_only = strip_strings_and_comments(raw)
             folded_file = _fold_string_concats(stripped)

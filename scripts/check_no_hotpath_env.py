@@ -125,6 +125,8 @@ class CodeStripper:
         self.raw_hashes: int | None = None
 
     def strip_line(self, line: str) -> str:
+        if self.raw_hashes is None and self.block_depth == 0 and not ('"' in line or "'" in line or "/" in line):
+            return line   # nothing opens here: most lines
         out: list[str] = []
         i = 0
         n = len(line)

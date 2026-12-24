@@ -51,31 +51,16 @@ PATTERN = re.compile(
 )
 
 
+# every match of PATTERN has one of these (lower case): asked first, the search itself is slow
+WORDS = ("driver", "vendor", "qcom_old", "0x5143", "0x13b5", "0x144d", "devicename", "turnipadreno", "qualcommstock", "malistock", "malipanvk", "xclipseradv", "powervr")
+
+# a literal or comment that never ends runs to the end of the text
+LITERAL_OR_COMMENT = re.compile(r""""(?:[^"\\]|\\.)*(?:"|\\?\Z)|'(?:[^'\\]|\\.)*(?:'|\\?\Z)|//[^\n]*|/\*.*?(?:\*/|\Z)""", re.S)
+
+
 def strip_comments(text: str) -> str:
     """Removes // and /* */ comments, keeping string literals and line numbers."""
-    out = []
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if c == '"' or c == "'":
-            q = c
-            j = i + 1
-            while j < n and text[j] != q:
-                j += 2 if text[j] == "\\" else 1
-            out.append(text[i : j + 1])
-            i = j + 1
-        elif text.startswith("//", i):
-            j = text.find("\n", i)
-            i = n if j < 0 else j
-        elif text.startswith("/*", i):
-            j = text.find("*/", i + 2)
-            j = n if j < 0 else j + 2
-            out.append("\n" * text.count("\n", i, j))
-            i = j
-        else:
-            out.append(c)
-            i += 1
-    return "".join(out)
+    return LITERAL_OR_COMMENT.sub(lambda m: m.group() if m.group()[0] != "/" else "\n" * m.group().count("\n"), text)
 
 
 def matching_lines(text: str) -> list[tuple[int, str]]:
@@ -83,7 +68,7 @@ def matching_lines(text: str) -> list[tuple[int, str]]:
     return [
         (no, line.strip())
         for no, line in enumerate(code.splitlines(), 1)
-        if PATTERN.search(line)
+        if any(w in line.lower() for w in WORDS) and PATTERN.search(line)
     ]
 
 
@@ -170,8 +155,9 @@ def quirk_problems(repo_root: Path) -> list[str]:
                 continue
             code.append(strip_comments(p.read_text(encoding="utf-8", errors="replace")))
     src = "\n".join(code)
-    read = {q for q in bits if re.search(rf"\b{q}\b", src)}
-    read |= {q for fn, q in helpers.items() if re.search(rf"\b{fn}\s*\(", src)}
+    words = set(re.findall(r"\w+", src))   # one pass; a search per name goes over all the sources again
+    read = {q for q in bits if q in words}
+    read |= {q for fn, q in helpers.items() if fn in words and re.search(rf"\b{fn}\s*\(", src)}
     out = []
     for q in bits:
         if q in reserved and q in read:
@@ -179,7 +165,7 @@ def quirk_problems(repo_root: Path) -> list[str]:
         elif q not in reserved and q not in facts and q not in read and q != "PN_QUIRK_NONE":
             out.append(f"{q} is set but nothing outside the HAL reads it: add its reader, or put it in PN_QUIRK_RESERVED_MASK ({HAL_RS})")
     for f in LSFG_FLAGS:
-        has = re.search(rf"(?:->|\.)\s*{f}\b", src) is not None
+        has = f in words and re.search(rf"(?:->|\.)\s*{f}\b", src) is not None
         if f in RESERVED_PROFILE_FLAGS and has:
             out.append(f"profile flag {f} has a reader now: remove it from RESERVED_PROFILE_FLAGS")
         elif f not in RESERVED_PROFILE_FLAGS and not has:
