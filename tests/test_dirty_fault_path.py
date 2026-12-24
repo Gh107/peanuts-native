@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -117,7 +118,9 @@ class DirtyFaultPath(unittest.TestCase):
             # The crate as in a release, its dependencies as the other tests build them
             as_released = ('opt-level=3', 'overflow-checks=false', 'debug-assertions=false', 'codegen-units=1')
             config = [a for option in as_released for a in ('--config', f'profile.dev.package.rt-memory.{option}')]
-            subprocess.run(['cargo', 'rustc', '-q', '-p', 'rt-memory', '--lib', '--locked', *config, '--', f'--emit=asm={asm}'], cwd=ROOT / 'crates', check=True)
+            # A Mac's assembly has other names and calls, so there it is the phone's code that is read
+            target = ['--target', 'aarch64-linux-android'] if sys.platform == 'darwin' else []
+            subprocess.run(['cargo', 'rustc', '-q', '-p', 'rt-memory', '--lib', '--locked', *target, *config, '--', f'--emit=asm={asm}'], cwd=ROOT / 'crates', check=True)
             text = asm.read_text(encoding='utf-8')
         outside = {to: of for to, of in reached(text, ENTRIES).items() if to not in ALLOWED and not to.startswith('__aarch64_')}
         self.assertEqual(outside, {})
