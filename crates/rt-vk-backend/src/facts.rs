@@ -103,6 +103,9 @@ pub struct PnVkbPass {
     pub ckind: [u8; 8],
     pub df: u32,
     pub sf: u32,
+    /// The format of the depth buffer the replay put into a pass without one (`pn_vkb_scratch_depth`), 0 = none. No draw
+    /// tests against it.
+    pub scratch: u32,
 }
 
 /// The rectangle a pass's draws have written, in the replay's record of the pass (`R.bc_full` and the box after it),

@@ -673,6 +673,11 @@ typedef struct PnBackendDefaults {
      * (Arm's driver fuses them differently in two programs that draw the same geometry, and an `EQUAL` depth test fails).
      */
     bool precise_pos;
+    /**
+     * `DM_VK_SCRATCH_DEPTH`: a pass into one R11G11B10F image without a depth buffer gets one that nothing reads or writes
+     * (Arm's driver at times leaves such a target empty or full of random values).
+     */
+    bool scratch_depth;
 } PnBackendDefaults;
 
 /**

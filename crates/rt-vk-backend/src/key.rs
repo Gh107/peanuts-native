@@ -284,7 +284,7 @@ fn fill(k: &mut PnVkbKey, f: &PnVkbFacts, pass: &PnVkbPass, state: &PnVkbState) 
     let (poly, color) = (Polygon(state.poly), Color(state.color));
     k.ncolor = pass.ncolor as u8;
     k.samples = pass.samples as u8;
-    k.dfmt = pass.df;
+    k.dfmt = if pass.df != 0 { pass.df } else { pass.scratch };
     k.sfmt = pass.sf;
     k.topo = if has(PN_VKB_DRAW_MESH) {
         0
@@ -495,5 +495,14 @@ mod tests {
         let k = key(&mut d);
         assert_eq!(k.att, [PnVkbKeyBlend::default(); 8]);
         assert_eq!((k.cfmt[0], k.dfmt, k.ncolor), (37, 126, 1));
+    }
+
+    #[test]
+    fn a_scratch_depth_buffer_counts_only_where_the_pass_has_none() {
+        let mut d = Draw::new();
+        d.pass.scratch = 124;
+        assert_eq!(key(&mut d).dfmt, 126);
+        d.pass.df = 0;
+        assert_eq!(key(&mut d).dfmt, 124);
     }
 }

@@ -15,11 +15,13 @@ pub(super) type Handle = *mut c_void;
 pub(super) const LAYOUT_UNDEFINED: i32 = 0;
 pub(super) const LAYOUT_GENERAL: i32 = 1;
 pub(super) const ASPECT_COLOR: u32 = 1;
+pub(super) const ASPECT_DEPTH: u32 = 2;
 pub(super) const OUT_OF_DEVICE_MEMORY: i32 = -2;
 pub(super) const MEMORY_DEVICE_LOCAL: u32 = 1;
 pub(super) const MEMORY_HOST_VISIBLE: u32 = 2;
 pub(super) const MEMORY_HOST_COHERENT: u32 = 4;
 pub(super) const MEMORY_HOST_CACHED: u32 = 8;
+pub(super) const MEMORY_LAZILY_ALLOCATED: u32 = 0x10;
 pub(super) const WHOLE_SIZE: u64 = !0;
 pub(super) const BUFFER_TRANSFER_SRC: u32 = 1;
 pub(super) const BUFFER_TRANSFER_DST: u32 = 2;
@@ -45,6 +47,8 @@ pub(super) const FEATURE_UNIFORM_TEXEL_BUFFER: u32 = 0x8;
 pub(super) const FEATURE_STORAGE_TEXEL_BUFFER: u32 = 0x10;
 pub(super) const STAGE_TOP_OF_PIPE: u32 = 1;
 pub(super) const STAGE_TRANSFER: u32 = 0x1000;
+/// Both fragment test stages.
+pub(super) const STAGE_DEPTH_TESTS: u32 = 0x300;
 pub(super) const STAGE_VERTEX: u32 = 8;
 pub(super) const STAGE_FRAGMENT: u32 = 0x80;
 pub(super) const STAGE_COMPUTE: u32 = 0x800;
@@ -52,6 +56,8 @@ pub(super) const STAGE_HOST: u32 = 0x4000;
 pub(super) const STAGE_ALL: u32 = 0x1_0000;
 pub(super) const ACCESS_SHADER_READ: u32 = 0x20;
 pub(super) const ACCESS_SHADER_WRITE: u32 = 0x40;
+/// A depth attachment's reads and writes.
+pub(super) const ACCESS_DEPTH: u32 = 0x600;
 pub(super) const ACCESS_TRANSFER_READ: u32 = 0x800;
 pub(super) const ACCESS_TRANSFER_WRITE: u32 = 0x1000;
 pub(super) const ACCESS_HOST_READ: u32 = 0x2000;
@@ -82,6 +88,10 @@ pub(super) const USAGE_SAMPLED: u32 = 4;
 pub(super) const USAGE_STORAGE: u32 = 8;
 pub(super) const USAGE_COLOR: u32 = 0x10;
 pub(super) const USAGE_DEPTH: u32 = 0x20;
+pub(super) const USAGE_TRANSIENT: u32 = 0x40;
+/// `VK_ATTACHMENT_LOAD_OP_DONT_CARE`, `VK_ATTACHMENT_STORE_OP_DONT_CARE`.
+pub(super) const LOAD_DONT_CARE: i32 = 2;
+pub(super) const STORE_DONT_CARE: i32 = 1;
 const QUEUE_FAMILY_IGNORED: u32 = !0;
 
 macro_rules! info {
@@ -188,6 +198,19 @@ info!(
         format: i32,
         swizzle: [i32; 4],
         range: Range,
+    }
+);
+info!(
+    /// `VkRenderingAttachmentInfo`.
+    AttachmentInfo = 1_000_044_001 {
+        view: u64,
+        layout: i32,
+        resolve: u32,
+        resolve_view: u64,
+        resolve_layout: i32,
+        load: i32,
+        store: i32,
+        clear: [u32; 4],
     }
 );
 info!(

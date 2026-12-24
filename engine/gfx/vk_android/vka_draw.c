@@ -295,7 +295,7 @@ static VkDescriptorSet set_alloc(VkDescriptorSetLayout l) {
 // ---------- The render pass ----------
 static struct {
     int on, classic; VkRect2D area; uint32_t full_w, full_h, layers, samples; int area_cut;   // classic: begun as a VkRenderPass (DM_VK_CLASSIC_RP); area_cut: area narrowed by DM_VK_RP_AREA
-    uint32_t ncolor; VkFormat cf[8]; uint8_t ckind[8]; VkFormat df, sf;
+    uint32_t ncolor; VkFormat cf[8]; uint8_t ckind[8]; VkFormat df, sf, scratch;
     uint8_t c_load, c_dc; vka_img *catt[8];              // PEANUTS(upstream-candidate): loaded colour targets & image-only DONT_CARE stores
     vka_img *cim[8]; uint32_t clv[8], cl0[8], cnl_ci[8]; int nci;   // the colour attachments (DM_VK_NANSCAN); PEANUTS: cnl_ci for subregion BC alias sync
     vka_img *dim;                                        // the depth / stencil attachment (vka_gbar_pass_end_imgs)
@@ -1056,15 +1056,15 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
     for (int k = 0; k < nlate; k++) R.dwrote |= (int)(late[k]->asp & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT));
     vka_tex_feedback(fb_im, fb_lv, nfb);
     fbl_pass_begin();   // PEANUTS: the feedback loop state set again at the pass's first draw: Turnip takes a pass out of tile memory when the state is set inside it
+    const void *depth = pn_vkb_scratch_depth(g_cb, (PnVkbPass *)&R.area, dp, sp || vka_classic_rp());   // DM_VK_SCRATCH_DEPTH: dp, or one of ours
     VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = R.area, .layerCount = layers, .colorAttachmentCount = (uint32_t)n, .pColorAttachments = ca,
-                          .pDepthAttachment = dp, .pStencilAttachment = sp};
+                          .pDepthAttachment = depth, .pStencilAttachment = sp};
     if (vka_gp_active) {   // DM_VK_GPUPROF: what the pass is, for the step it ends
         char b[96]; size_t bn = (size_t)snprintf(b, sizeof b, "%ux%ux%u", w, h, layers);
         for (int i = 0; i < n && bn < sizeof b; i++) if (ca[i].imageView) bn += (size_t)snprintf(b + bn, sizeof b - bn, " c%d:%d%s", i, R.cf[i], ca[i].loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR ? "C" : "");
         if (dp || sp) snprintf(b + bn, bn < sizeof b ? sizeof b - bn : 0, " d:%d%s", R.df ? R.df : R.sf, (dp ? dp : sp)->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR ? "C" : "");
         vka_gp_pass(b);
     }
-    R.classic = 0;
     if (vka_classic_rp()) {   // DM_VK_CLASSIC_RP: the same pass as a VkRenderPass with an imageless framebuffer
         rpkey k; memset(&k, 0, sizeof k); fbkey fk; memset(&fk, 0, sizeof fk);
         VkImageView views[9]; VkClearValue cv[9]; uint32_t na = 0;
@@ -1084,10 +1084,10 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         VkRenderPass rp = rp_obtain(&k);
         fk.rp = rp; fk.w = w; fk.h = h; fk.layers = layers; fk.na = na;
         VkFramebuffer fb = rp ? fb_obtain(&fk) : VK_NULL_HANDLE;   // (none only when the driver refused one: the pass falls back to dynamic rendering, logged red)
-        if (fb) {
+        if ((R.classic = fb != VK_NULL_HANDLE)) {   // (stays 0 without DM_VK_CLASSIC_RP, which holds for the whole run)
             VkRenderPassAttachmentBeginInfo ab = {VK_STRUCTURE_TYPE_RENDER_PASS_ATTACHMENT_BEGIN_INFO, NULL, na, views};
             VkRenderPassBeginInfo rb = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .pNext = na ? &ab : NULL, .renderPass = rp, .framebuffer = fb, .renderArea = R.area, .clearValueCount = na, .pClearValues = cv};
-            vk.vkCmdBeginRenderPass(g_cb, &rb, VK_SUBPASS_CONTENTS_INLINE); R.classic = 1;
+            vk.vkCmdBeginRenderPass(g_cb, &rb, VK_SUBPASS_CONTENTS_INLINE);
         }
     }
     if (dp) {   // DM_VK_XP_TS bit 4, narrowed by its bits 16, 32 and 64 (experiment): 16 only when the depth image differs from the last depth pass's, 32 only with a depth clear
@@ -2653,7 +2653,7 @@ static void dyn_set(uint32_t m) {
 #define DRAWN_AT(f) (offsetof(typeof(R), f) - offsetof(typeof(R), bc_full) == offsetof(PnVkbDrawn, f))
 #define KEY_AT(f) (offsetof(PnVkbKey, f) == offsetof(vka_gkey, f))
 _Static_assert(PASS_AT(full_w) && PASS_AT(full_h) && PASS_AT(layers) && PASS_AT(samples) && PASS_AT(area_cut) && PASS_AT(ncolor) && PASS_AT(cf) && PASS_AT(ckind) && PASS_AT(df)
-               && PASS_AT(sf) && DRAWN_AT(bc_x0) && DRAWN_AT(bc_y0) && DRAWN_AT(bc_x1) && DRAWN_AT(bc_y1), "PnVkbPass and PnVkbDrawn are parts of R");
+               && PASS_AT(sf) && PASS_AT(scratch) && DRAWN_AT(bc_x0) && DRAWN_AT(bc_y0) && DRAWN_AT(bc_x1) && DRAWN_AT(bc_y1), "PnVkbPass and PnVkbDrawn are parts of R");
 _Static_assert(KEY_AT(dfmt) && KEY_AT(sfmt) && KEY_AT(ncolor) && KEY_AT(samples) && KEY_AT(topo) && KEY_AT(poly_mode) && KEY_AT(depth_clamp) && KEY_AT(a2c) && KEY_AT(logic_en)
                && KEY_AT(logic_op) && KEY_AT(gl_depth) && KEY_AT(fs_variant) && KEY_AT(alpha_func) && KEY_AT(gs_fx) && KEY_AT(vin_u) && KEY_AT(vin_s) && KEY_AT(patch_cp) && KEY_AT(tex_u)
                && KEY_AT(tex_s) && KEY_AT(att) && KEY_AT(att[0].src) && KEY_AT(att[0].dst) && KEY_AT(att[0].op) && KEY_AT(att[0].srca) && KEY_AT(att[0].dsta) && KEY_AT(att[0].opa)

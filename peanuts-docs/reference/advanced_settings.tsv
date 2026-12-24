@@ -609,6 +609,7 @@ DM_VK_SB_GW	developer	Diagnostics			text		1 (on) for every game	both
 DM_VK_SB_PEEK	developer	Diagnostics			text			both						
 DM_VK_SB_UNBOUNDED	developer	Graphics			text			both						
 DM_VK_SB_WATCH	developer	Diagnostics			text			both						
+DM_VK_SCRATCH_DEPTH	developer	Graphics			text		1 with Arm's driver, 0 on other drivers	both						
 DM_VK_SHADER_STATS	developer	Diagnostics			text			both						
 DM_VK_SHADOW_CACHED	developer	Memory			text			both						
 DM_VK_SHARED_SPILL_MB	developer	Graphics			text			both						

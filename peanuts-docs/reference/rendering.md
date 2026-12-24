@@ -786,6 +786,16 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
 - **Check:** `cargo test -p rt-gpu-hal` (the default per driver) and `cargo test -p rt-texture` (the rule).
 - **Found on:** Banana Native, Adreno 740, Turnip.
 
+### Noise, black surrounds and coloured blocks from passes without a depth buffer (Android, Arm's Mali driver)
+
+- **Symptom:** (Android, Arm's Mali driver) Super Mario Odyssey: green and yellow noise, or black, over the scene outside a soft-edged oval around Mario, and see-through coloured rectangles, for some frames or for seconds at a time.
+- **Cause:** Arm's driver (r44p1, Mali-G615) at times leaves the target of a render pass empty or full of random values when the pass draws into one R11G11B10F image and has no depth buffer. The game makes a half-size copy of its scene with one full-screen triangle (pixel shader `72f0bae5b9472e9a`) and a 200x112 glow with the same kind of pass. Its tone mapping (`b3266a3bd3413be2`) mixes that copy in outside the oval, so an empty copy makes the surroundings black and random values make them noise; a NaN in the glow becomes a rectangle. What goes wrong inside the driver is not known. Ruled out, each alone: the recording thread (`DM_VK_ENC=0`), full waits in place of the render graph's (`DM_VK_RG_RULES=0` with `DM_VK_BAR_SCOPED=0`), images without lossless compression.
+- **Fix:** general, with Arm's driver (the HAL's `scratch_depth`): `pn_vkb_scratch_depth` (`crates/rt-vk-backend/src/texture/scratch.rs`) gives such a pass a D16 depth buffer that is neither loaded nor stored, in lazily allocated memory where the driver has it, one image for all of them. The game's own depth state stays off in it. `DM_VK_SCRATCH_DEPTH=0` (live) turns it off. The log line is `scratch depth buffer for R11G11B10F passes without one`.
+- **Measured (Motorola Razr 2025, Mali-G615 MC2, r44p1, 2026-12-23):** the same scripted 45 s in the Cap Kingdom from one save, about 79 pictures a run, `DM_VK_VIEW_LEARN=0` (which brings the fault out). Off, two runs: noise in 22 and 6 pictures, coloured rectangles in 24 and 7. On, four runs: none of either. At the default settings, two runs of ten minutes with it on: none in 470 pictures. Standing still, switched every 16 s: GPU time 13.4 ms both ways, 44.4 fps off and 43.6 on.
+- **Open:** other colour formats and passes with several targets were not seen to fail and stay as they are. Not run on another Mali GPU or a newer driver. Not done in classic render passes (`DM_VK_CLASSIC_RP`).
+- **Check:** `cargo test -p rt-vk-backend scratch` (which passes get one) and `cargo test -p rt-gpu-hal` (the default per driver). On the device: `DM_VK_SCRATCH_DEPTH` `0` and `1`, a whole run each: switching inside one run did not show the difference.
+- **Found on:** Super Mario Odyssey (`0100000000010000`), Motorola Razr 2025 (Mali-G615 MC2).
+
 ### Black frames from a depth clear that leaves another value (Android, Turnip)
 
 - **Symptom:** (Android, Turnip) single black frames, in some sessions many a second and in others none: BALL x PIT's base and character menu on an Adreno 650. Recording the screen brings them out.

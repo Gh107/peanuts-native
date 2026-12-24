@@ -1514,6 +1514,11 @@ typedef struct PnVkbPass {
     uint8_t ckind[8];
     uint32_t df;
     uint32_t sf;
+    /**
+     * The format of the depth buffer the replay put into a pass without one (`pn_vkb_scratch_depth`), 0 = none. No draw
+     * tests against it.
+     */
+    uint32_t scratch;
 } PnVkbPass;
 
 /**
@@ -3553,6 +3558,10 @@ typedef struct PnVkbTexDevice {
      * The sample counts colour and depth are both drawn with (`VkSampleCountFlags`).
      */
     uint32_t sample_counts;
+    /**
+     * R11G11B10F passes without a depth buffer get one of ours (`PnBackendDefaults::scratch_depth`).
+     */
+    bool scratch_depth;
     struct PnVkbTexFns fns;
 } PnVkbTexDevice;
 
@@ -6438,6 +6447,20 @@ bool pn_vkb_samp_get(int id, PnTexSampler *out);
 void pn_vkb_samp_describe(int id,
                           char *out,
                           size_t size);
+
+/**
+ * The depth attachment (`VkRenderingAttachmentInfo`) of the pass about to begin in `cmd`: `depth`, its own. For a pass
+ * with none that draws into one R11G11B10F image it is a scratch one (`DM_VK_SCRATCH_DEPTH`; unset, the driver's
+ * default), and `pass.scratch` is its format. `keep`: `depth` as it is. The result is read before the next call.
+ *
+ * # Safety
+ *
+ * `pass` is the pass about to begin, `cmd` is being recorded and outside a pass.
+ */
+const void *pn_vkb_scratch_depth(void *cmd,
+                                 struct PnVkbPass *pass,
+                                 const void *depth,
+                                 bool keep);
 
 /**
  * Whether block-linear storage can be written by the GPU: makes the pipeline at the first call.

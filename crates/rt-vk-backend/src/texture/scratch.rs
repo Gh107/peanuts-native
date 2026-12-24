@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! A depth buffer nothing reads or writes, for passes that draw into one R11G11B10F image and have none of their own.
+//! Arm's driver (r44p1, Mali-G615) at times leaves such a pass's target empty or full of random values: Super Mario
+//! Odyssey's half-size copy of the scene and its glow. With a depth buffer attached the same passes come out right, also
+//! with one that is neither loaded nor stored and that no draw tests against.
+//!
+//! One image serves them all, at least as large as the largest pass so far. The game's own depth state stays off: the pass's
+//! record keeps "no depth buffer" (`PnVkbPass::df`), and only the pipelines learn of the image (`PnVkbPass::scratch`).
+
+use super::vk::*;
+use super::{Tex, lock, tex};
+use crate::facts::PnVkbPass;
+use std::ffi::c_void;
+use std::ptr::{from_ref, null};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+
+const FORMAT_R11G11B10F: u32 = 122;
+const FORMAT_D16: i32 = 124;
+const STEP: u32 = 512;
+
+struct Scratch {
+    size: [u32; 2],
+    image: u64,
+    memory: u64,
+    /// Its view is `at.view`, 0 = it could not be made.
+    at: AttachmentInfo,
+}
+
+// SAFETY: the only pointer in it, `at.next`, is null.
+unsafe impl Send for Scratch {}
+
+static SCRATCH: Mutex<Option<Box<Scratch>>> = Mutex::new(None);
+
+/// Whether `pass`, which has no depth buffer, is one of those the driver can get wrong.
+fn wanted(pass: &PnVkbPass) -> bool {
+    [pass.ncolor, pass.layers, pass.samples, pass.cf[0]] == [1, 1, 1, FORMAT_R11G11B10F]
+        && [pass.df, pass.sf] == [0, 0]
+}
+
+/// The size of an image for a pass of `pass` pixels where there is one of `have`, None = that one will do. In steps, or a
+/// game's first small passes would each make another.
+fn grown(have: [u32; 2], pass: [u32; 2]) -> Option<[u32; 2]> {
+    let fit = |i: usize| have[i].max(pass[i].next_multiple_of(STEP));
+    (pass[0] > have[0] || pass[1] > have[1]).then(|| [fit(0), fit(1)])
+}
+
+fn destroy(t: &Tex, x: &Scratch) {
+    for (made, destroy) in [
+        (x.at.view, t.vk.destroy_image_view),
+        (x.image, t.vk.destroy_image),
+        (x.memory, t.vk.free_memory),
+    ] {
+        if made != 0 {
+            // SAFETY: made by this device, in use by nothing.
+            unsafe { destroy(t.device(), made, null()) }
+        }
+    }
+}
+
+unsafe extern "C" fn destroy_scratch(scratch: *mut c_void) {
+    // SAFETY: the box `Tex::scratch_depth` gave up.
+    let scratch = unsafe { Box::from_raw(scratch.cast::<Scratch>()) };
+    if let Some(t) = tex() {
+        destroy(t, &scratch);
+    }
+}
+
+impl Tex {
+    fn make_scratch(&self, x: &mut Scratch) -> Result<(), i32> {
+        let info = ImageInfo {
+            image_type: IMAGE_2D,
+            format: FORMAT_D16,
+            extent: [x.size[0], x.size[1], 1],
+            levels: 1,
+            layers: 1,
+            samples: 1,
+            usage: USAGE_DEPTH | USAGE_TRANSIENT,
+            ..Default::default()
+        };
+        x.image = Vk::make(self.device(), self.vk.create_image, &info)?;
+        let mut need = MemoryRequirements::default();
+        // SAFETY: an image of this device.
+        unsafe { (self.vk.image_requirements)(self.device(), x.image, &mut need) };
+        // memory that is never there where the driver has such: the tiles are not stored
+        let memory_type = [MEMORY_LAZILY_ALLOCATED, MEMORY_DEVICE_LOCAL, 0]
+            .into_iter()
+            // SAFETY: a plain query.
+            .map(|want| unsafe { (self.host.memory_type)(need.types, want, 0) })
+            .find(|ty| *ty != !0)
+            .ok_or(OUT_OF_DEVICE_MEMORY)?;
+        let info = AllocateInfo {
+            size: need.size,
+            memory_type,
+            ..Default::default()
+        };
+        x.memory = Vk::make(self.device(), self.vk.allocate_memory, &info)?;
+        // SAFETY: both made just now, for each other.
+        match unsafe { (self.vk.bind_image_memory)(self.device(), x.image, x.memory, 0) } {
+            0 => {}
+            r => return Err(r),
+        }
+        let info = ImageViewInfo {
+            image: x.image,
+            view_type: VIEW_2D,
+            format: FORMAT_D16,
+            range: Range {
+                aspect: ASPECT_DEPTH,
+                ..Range::FIRST
+            },
+            ..Default::default()
+        };
+        x.at.view = Vk::make(self.device(), self.vk.create_image_view, &info)?;
+        Ok(())
+    }
+
+    /// The attachment for a pass of `size` pixels, null = there is none. `cmd` is outside a pass.
+    fn scratch_depth(&self, size: [u32; 2], cmd: Handle) -> *const c_void {
+        static SAID: AtomicI32 = AtomicI32::new(0);
+        let mut kept = lock(&SCRATCH);
+        let have = kept.as_ref().map_or([0; 2], |x| x.size);
+        // one that could not be made is not tried again
+        if kept.as_ref().is_none_or(|x| x.at.view != 0)
+            && let Some(size) = grown(have, size)
+        {
+            let mut new = Box::new(Scratch {
+                size,
+                image: 0,
+                memory: 0,
+                at: AttachmentInfo {
+                    layout: LAYOUT_GENERAL,
+                    load: LOAD_DONT_CARE,
+                    store: STORE_DONT_CARE,
+                    ..Default::default()
+                },
+            });
+            if let Err(why) = self.make_scratch(&mut new) {
+                destroy(self, &new);
+                (new.image, new.memory, new.at.view) = (0, 0, 0);
+                self.red_once(&SAID, || {
+                    format!("no scratch depth buffer of {size:?}: {why}; R11G11B10F passes go without one")
+                });
+            } else {
+                let general = ImageBarrier {
+                    range: Range {
+                        aspect: ASPECT_DEPTH,
+                        ..Range::FIRST
+                    },
+                    ..ImageBarrier::layout(
+                        new.image,
+                        LAYOUT_UNDEFINED,
+                        LAYOUT_GENERAL,
+                        ACCESS_DEPTH,
+                    )
+                };
+                // SAFETY: the command buffer being recorded, outside a pass, and an image nothing uses yet.
+                unsafe {
+                    (self.vk.cmd_pipeline_barrier)(
+                        cmd,
+                        STAGE_TOP_OF_PIPE,
+                        STAGE_DEPTH_TESTS,
+                        0,
+                        0,
+                        null(),
+                        0,
+                        null(),
+                        1,
+                        from_ref(&general).cast(),
+                    );
+                }
+                self.log(format!(
+                    "scratch depth buffer for R11G11B10F passes without one: {size:?}"
+                ));
+            }
+            if let Some(old) = kept.replace(new) {
+                self.retire(destroy_scratch, Box::into_raw(old).cast());
+            }
+        }
+        match &*kept {
+            Some(x) if x.at.view != 0 => from_ref(&x.at).cast(),
+            _ => null(),
+        }
+    }
+}
+
+/// The depth attachment (`VkRenderingAttachmentInfo`) of the pass about to begin in `cmd`: `depth`, its own. For a pass
+/// with none that draws into one R11G11B10F image it is a scratch one (`DM_VK_SCRATCH_DEPTH`; unset, the driver's
+/// default), and `pass.scratch` is its format. `keep`: `depth` as it is. The result is read before the next call.
+///
+/// # Safety
+///
+/// `pass` is the pass about to begin, `cmd` is being recorded and outside a pass.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_scratch_depth(
+    cmd: *mut c_void,
+    pass: *mut PnVkbPass,
+    depth: *const c_void,
+    keep: bool,
+) -> *const c_void {
+    // SAFETY: as documented.
+    let pass = unsafe { &mut *pass };
+    pass.scratch = 0;
+    let Some(t) = tex().filter(|_| depth.is_null() && !keep && wanted(pass)) else {
+        return depth;
+    };
+    let on = match t.live().map_or(-1, |l| l.scratch_depth.load(Relaxed)) {
+        set @ 0.. => set != 0,
+        _ => t.dev.scratch_depth,
+    };
+    if !on {
+        return depth;
+    }
+    let at = t.scratch_depth([pass.full_w, pass.full_h], cmd);
+    if !at.is_null() {
+        pass.scratch = FORMAT_D16 as u32;
+    }
+    at
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_lone_r11g11b10f_target_without_a_depth_buffer_wants_one() {
+        let mut lone = PnVkbPass {
+            layers: 1,
+            samples: 1,
+            ncolor: 1,
+            ..Default::default()
+        };
+        lone.cf[0] = FORMAT_R11G11B10F;
+        assert!(wanted(&lone));
+        let others: [fn(&mut PnVkbPass); 6] = [
+            |p| p.cf[0] = 97, // R16G16B16A16F
+            |p| p.ncolor = 2,
+            |p| p.layers = 6,
+            |p| p.samples = 4,
+            |p| p.df = 126,
+            |p| p.sf = 127,
+        ];
+        for change in others {
+            let mut other = lone;
+            change(&mut other);
+            assert!(!wanted(&other), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn it_grows_to_the_largest_pass_and_never_shrinks() {
+        assert_eq!(grown([0, 0], [2, 1]), Some([512, 512]));
+        assert_eq!(grown([512, 512], [200, 112]), None);
+        assert_eq!(grown([512, 512], [1600, 900]), Some([2048, 1024]));
+        assert_eq!(grown([2048, 1024], [900, 1600]), Some([2048, 2048]));
+        assert_eq!(grown([2048, 1024], [2048, 1024]), None);
+    }
+
+    #[test]
+    fn a_pass_with_its_own_depth_buffer_keeps_it() {
+        let mut pass = PnVkbPass::default();
+        let own = 0x40 as *const c_void;
+        // SAFETY: a pass of this test; no command is recorded.
+        let at = unsafe { pn_vkb_scratch_depth(std::ptr::null_mut(), &mut pass, own, false) };
+        assert_eq!((at, pass.scratch), (own, 0));
+    }
+}

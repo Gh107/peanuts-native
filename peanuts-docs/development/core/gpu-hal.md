@@ -181,6 +181,7 @@ Switches whose unset value depends on the driver read a typed field of `PnBacken
 | `present_queue` | `DM_VK_PRESENT_QUEUE` (`present_queue.rs`: which queue, and the device made without it when the driver refuses) | on `TurnipAdreno`, off elsewhere |
 | `present_gate_wait_ms` | `DM_VK_PRESENT_GATE_WAIT` | 30 on `TurnipAdreno`, 0 elsewhere |
 | `d16_array_uncompressed` | (a sampled D16 array is made without UBWC, `d16_array_no_compression`) | `TurnipAdreno` on an Adreno 740 |
+| `scratch_depth` | `DM_VK_SCRATCH_DEPTH` (`texture/scratch.rs`: a depth buffer nothing uses for passes into one R11G11B10F image without one) | on with Arm's driver (`MaliStock`), off elsewhere |
 | `terrain_normal_centroid` | (PR #164 variant) | `TurnipAdreno` on an Adreno 740 |
 | `one_lane_profile`, `gs_fill`, `mesh_through_compute`, `mesh_prepass_skip`, `scaled_formats_missing` | `DM_VK_ONE_LANE`, `DM_VK_GS_FILL`, `DM_VK_MESH`, `DM_VK_MESH_PREPASS_SKIP`, the `DM_VK_VIN_SCALED_CVT` log rule | on `QualcommStock` only |
 | `pso_single_slot` | `DM_VK_PSO_SLOTS` (one slot) | on `TurnipAdreno`, `MaliStock` and `QualcommStock` |

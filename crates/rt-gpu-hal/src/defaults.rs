@@ -154,6 +154,9 @@ pub struct PnBackendDefaults {
     /// `DM_VK_PRECISE_POS`: a vertex, tessellation or geometry shader's multiplies and adds round each, as the guest's do
     /// (Arm's driver fuses them differently in two programs that draw the same geometry, and an `EQUAL` depth test fails).
     pub precise_pos: bool,
+    /// `DM_VK_SCRATCH_DEPTH`: a pass into one R11G11B10F image without a depth buffer gets one that nothing reads or writes
+    /// (Arm's driver at times leaves such a target empty or full of random values).
+    pub scratch_depth: bool,
 }
 
 /// A live switch's value, or `default` while it is unset (negative).
@@ -295,6 +298,7 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         d16_array_uncompressed: turnip && input.adreno_740,
         fixed_topology_gs: mali_stock,
         precise_pos: input.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY,
+        scratch_depth: input.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY,
     }
 }
 
