@@ -529,9 +529,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (testSave == null && chosen != null && !dir.isDirectory()) throw new IOException(GameFile.saveGoneText(dir.getName()));
         // The save's lock first (kept while the game runs), then a restore (Restore saves…) or swap stopped part way is finished (SaveStore's journal, the host's
         // rules); one that cannot be finished stops the start: never a half save
-        String back = SaveBack.apply(this, dir);   // the Save timeline's way back to an earlier save, asked for just before this start
+        File played = Users.saveDir(dir, dev.peanuts.users.WhoPlaysActivity.startUser(this, getIntent(), Users.defaultUid(this)));   // the save of the user this start plays as (DM_USER)
+        String back = SaveBack.apply(this, dir, played);   // the Save timeline's way back to an earlier save, asked for just before this start
         if (back != null) dev.peanuts.ui.Toasts.makeText(this, back, Toast.LENGTH_LONG).show();
-        holdLock(dir);
+        holdLock(dir, played);
         try {
             if (SaveStore.recoverLocked(dir)) saveNote = "a save restore or swap that was stopped was finished first";
             { String users = UserSaveDirs.recoverUsers(dir); if (users != null) saveNote = users; }   // each user's save (UserSaveDirs; one that cannot be finished stops no start)
@@ -1421,20 +1422,22 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     /** The save's lock let go before this process ends (ProgramRelay) */
     static synchronized void dropLock() {
-        if (saveLock != null) { try { saveLock.close(); } catch (Exception ignored) { /* the process ends: the lock goes with it */ } saveLock = null; saveLocked = null; }
+        if (saveLock != null) { try { saveLock.close(); } catch (Exception ignored) { /* the process ends: the lock goes with it */ } saveLock = null; saveLocked = null; savePlayed = null; }
     }
 
     private static SaveStore.Lock saveLock;
-    private static File saveLocked;
-    static File runSave() { return saveLocked; }   // the save this game runs on, for the game menu's Back up the save (InGamePanel)
+    private static File saveLocked, savePlayed;
+    static File runSave() { return savePlayed; }   // the save this game runs on, for the game menu's Back up the save (InGamePanel): the started user's own
 
-    private static synchronized void holdLock(File save) throws IOException {
+    /** Takes the game's save lock, which covers every user's save of it; played is the one the started user plays (Users.saveDir) */
+    private static synchronized void holdLock(File save, File played) throws IOException {
         if (saveLock != null && SaveStore.same(saveLocked, save)) return;   // this process holds it already (the game's screen opened again)
         SaveStore.Lock l = SaveStore.tryLock(save);
         if (l == null) throw new IOException("The save " + save + " is in use: a backup or restore of it is working. Try again when it is done.");
         if (saveLock != null) saveLock.close();
         saveLock = l;
         saveLocked = save;
+        savePlayed = played;
     }
 
     /** Environment keys only the launcher sets: a line of env.txt, env-<id>.txt or the game's own lines that names one is refused (DM_SAVE: see allowSave) */

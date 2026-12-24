@@ -109,7 +109,7 @@ class OutOfReach(unittest.TestCase):
 
     def test_game_start_refuses(self):
         g = read('GameActivity.java')
-        d = between(g, 'private File saveDir(', 'holdLock(dir);')
+        d = between(g, 'private File saveDir(', 'holdLock(dir, played);')
         self.assertIn('String why = AppStorage.saveFolderProblem(this, id); if (why != null) throw new IOException(why + " " + DefaultSaves.NOT_STARTED);', d)
         self.assertIn('if (chosen == null) DefaultSaves.played(this, id, dir);', g, 'a game that played from the saves folder is remembered')
 
@@ -231,7 +231,7 @@ class Words(unittest.TestCase):
         self.assertIn('return app.isEmpty() ? save(a, g) : save(a, app, g.gameDir);', folders, "a collection's program plays the application's save")
         self.assertIn('static String saveOverlap(', folders, 'launcher helper detects overlapping save folders')
         ga = read('GameActivity.java')
-        sd = between(ga, 'private File saveDir(', 'holdLock(dir);')
+        sd = between(ga, 'private File saveDir(', 'holdLock(dir, played);')
         self.assertNotIn('SavesFolder.gameOverlap(', sd, 'existing overlapping save folders are still allowed to launch')
         ma = read('MainActivity.java')
         self.assertIn('String saveOverlap = Folders.saveOverlap(this, g);', ma, 'launcher checks save folder overlap on the card')

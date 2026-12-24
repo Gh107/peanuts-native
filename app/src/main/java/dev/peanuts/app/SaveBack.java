@@ -86,8 +86,11 @@ final class SaveBack {
         return null;
     }
 
-    /** GameActivity.saveDir, before the save's lock: carries out the request for this save, if there is a fresh one. What to tell the player, null for nothing */
-    static String apply(Context c, File save) {
+    /**
+     * GameActivity.saveDir, before the save's lock: carries out the request for save, the started user's, if there is a fresh one. game is the game's save folder,
+     * whose lock another user's restore holds too (as UserSaves.locked). What to tell the player, null for nothing
+     */
+    static String apply(Context c, File game, File save) {
         File f = request(c);
         if (!f.isFile()) return null;
         String[] r;
@@ -98,7 +101,7 @@ final class SaveBack {
         if (age < 0 || !SaveStore.same(new File(r[1]), save)) return null;
         if (age > FRESH_MS) return "Your save is as it was: the start took too long to go back. Pick the save again.";   // a notice before the start was left open
         File from = new File(r[0]);
-        try {
+        try (SaveStore.Lock l = SaveStore.same(game, save) ? null : SaveStore.lock(game)) {
             SaveStore.Restored x = SaveStore.restore(from, save, from.getParentFile(), SaveUi.stamp());
             Native.note("save timeline: back at " + from.getName() + " (" + x.now.files + " files)" + (x.before != null ? ", the save before is " + x.before.name : ""));
             java.time.LocalDateTime t = dev.peanuts.ingame.SaveNames.at(from.getName());
