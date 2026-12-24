@@ -1,2 +1,3 @@
 kind	name	function	commit	fate	where	test	why
 function	count_nx_tree			moved	crates/archives/src/nx/flat_raw.rs::count	tests/test_nx_flat_old_c.py::TestNxFlatOldC.test_same_index_and_lookups_as_the_old_c	
+function	earlier_left		8bef47a6ea	gone			replaced by the check that the whole staging folder is gone, in nximport_extract_exefs

@@ -224,8 +224,9 @@ int nx_move_tree(const char *src, const char *dst, int how) {
     return -1;
 }
 
-// The earlier version's folders wait in the staging folder until the new version is in place; back: they return, beside what never left
-static int set_aside(const char *out_dir, const char *stage, int back) {
+// The earlier version's folders wait in the staging folder until the new version is in place. BACK: they return, beside what never left. DROP: what is in place goes
+enum { ASIDE, BACK, DROP };
+static int set_aside(const char *out_dir, const char *stage, int how) {
     static const char *const names[] = { "base", "updates" };
     int rc = 0;
     for (int i = 0; i < 2; i++) {
@@ -233,20 +234,22 @@ static int set_aside(const char *out_dir, const char *stage, int back) {
         struct stat st;
         if (snprintf(in, sizeof in, "%s/%s", out_dir, names[i]) >= (int)sizeof in ||
             snprintf(aside, sizeof aside, "%s/old-%s", stage, names[i]) >= (int)sizeof aside) { nx_err("output path too long"); return -1; }
-        const char *from = back ? aside : in;
+        const char *from = how == BACK ? aside : in;
+        if (how == DROP) rm_tree_best_effort(in);
         if (stat(from, &st)) {
             if (errno == ENOENT) continue;
             nx_err("cannot look at %s: %s", from, strerror(errno));
             rc = -1;
-        } else if (back ? nx_move_tree(aside, in, NX_MOVE_FILES) : nx_move_tree(in, aside, NX_MOVE_ANY)) rc = -1;
+        } else if (how == DROP || (how == BACK ? nx_move_tree(aside, in, NX_MOVE_FILES) : nx_move_tree(in, aside, NX_MOVE_ANY))) rc = -1;
     }
     return rc;
 }
 
-static int earlier_left(const char *stage) {
-    char base[1400], updates[1400];
-    return snprintf(base, sizeof base, "%s/old-base", stage) >= (int)sizeof base || snprintf(updates, sizeof updates, "%s/old-updates", stage) >= (int)sizeof updates ||
-           !access(base, F_OK) || !access(updates, F_OK);
+// `swapped` in the staging folder: all of the earlier version is aside, what is in place is the new one's. A failure empties `stage`, which keeps the only copy there
+static int bring_back(const char *out_dir, char *stage, const char *swapped) {
+    int rc = (!access(swapped, F_OK) && (set_aside(out_dir, stage, DROP) || rmdir(swapped))) || set_aside(out_dir, stage, BACK);
+    if (rc) stage[0] = 0;
+    return rc;
 }
 
 static int write_node_file(const NxNode *f, const char *dst, long long *done, long long total,
@@ -511,19 +514,26 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
     }
 
     if (mkdirs_p(out_dir)) goto fail;
-    if (snprintf(stage, sizeof stage, "%s/.staging", out_dir) >= (int)sizeof stage) { stage[0] = 0; NX_FAIL("output path too long"); }
-    rm_tree_best_effort(stage);   // one a crash left
-    if (earlier_left(stage)) NX_FAIL("cannot clear %s", stage);   // what it still holds would come back over the version that is there
-
-    char ver_dir[1300], final_dir[1300], exefs_dir[1400];
-    if (ver > 0) {
-        if (snprintf(ver_dir, sizeof ver_dir, "%s/updates/%u", stage, ver) >= (int)sizeof ver_dir ||
-            snprintf(final_dir, sizeof final_dir, "%s/updates/%u", out_dir, ver) >= (int)sizeof final_dir) NX_FAIL("output path too long");
-    } else {
-        if (snprintf(ver_dir, sizeof ver_dir, "%s/base", stage) >= (int)sizeof ver_dir ||
-            snprintf(final_dir, sizeof final_dir, "%s/base", out_dir) >= (int)sizeof final_dir) NX_FAIL("output path too long");
+    char mtmp[1400], mdst[1400], swapped[1400], updates[1400];
+    char part[32], ver_dir[1300], final_dir[1300], exefs_dir[1400];
+    snprintf(part, sizeof part, ver > 0 ? "updates/%u" : "base", ver);
+    if (snprintf(stage, sizeof stage, "%s/.staging", out_dir) >= (int)sizeof stage ||
+        snprintf(mtmp, sizeof mtmp, "%s/nsp-direct.tsv.partial", out_dir) >= (int)sizeof mtmp ||
+        snprintf(mdst, sizeof mdst, "%s/nsp-direct.tsv", out_dir) >= (int)sizeof mdst ||
+        snprintf(swapped, sizeof swapped, "%s/swapped", stage) >= (int)sizeof swapped ||
+        snprintf(updates, sizeof updates, "%s/updates", out_dir) >= (int)sizeof updates ||
+        snprintf(ver_dir, sizeof ver_dir, "%s/%s", stage, part) >= (int)sizeof ver_dir ||
+        snprintf(final_dir, sizeof final_dir, "%s/%s", out_dir, part) >= (int)sizeof final_dir ||
+        snprintf(exefs_dir, sizeof exefs_dir, "%s/exefs", ver_dir) >= (int)sizeof exefs_dir) {
+        stage[0] = 0;
+        NX_FAIL("output path too long");
     }
-    if (snprintf(exefs_dir, sizeof exefs_dir, "%s/exefs", ver_dir) >= (int)sizeof exefs_dir) NX_FAIL("output path too long");
+    // One a killed run left. While its manifest is not in place, the earlier version may be in there
+    if (!access(mtmp, F_OK) && bring_back(out_dir, stage, swapped))
+        NX_FAIL("cannot bring back the earlier version in %s", out_dir);
+    rm_tree_best_effort(stage);
+    if (!access(stage, F_OK)) NX_FAIL("cannot clear %s", stage);   // what it still holds would come back over the version that is there
+    unlink(mtmp);
     if (progress) progress(user, "exefs", 0, total);
     if (extract_pfs0_dir(exe_nca, exe_sec, exefs_dir, &done, total, progress, user)) goto fail;
 
@@ -532,10 +542,6 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
 
     // Write nsp-direct.tsv atomically
     {
-        char mtmp[1400], mdst[1400];
-        if (snprintf(mtmp, sizeof mtmp, "%s/nsp-direct.tsv.partial", out_dir) >= (int)sizeof mtmp ||
-            snprintf(mdst, sizeof mdst, "%s/nsp-direct.tsv", out_dir) >= (int)sizeof mdst)
-            NX_FAIL("output path too long");
         FILE *mf = fopen(mtmp, "wb");
         if (!mf) NX_FAIL("cannot create %s: %s", mtmp, strerror(errno));
         fprintf(mf, "format\t1\n");
@@ -550,21 +556,15 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
         if (fsync(fileno(mf))) ferr = 1;
         if (fclose(mf)) ferr = 1;
         if (ferr) { unlink(mtmp); NX_FAIL("failed writing %s", mtmp); }
-        // Only now the earlier version's base/ and updates/ go, so DumpLayout sees only this version, and the staged one takes their place. The new manifest is
-        // the last step: whatever fails before it brings the earlier version back
-        char updates[1400];
-        if (snprintf(updates, sizeof updates, "%s/updates", out_dir) >= (int)sizeof updates) { unlink(mtmp); NX_FAIL("output path too long"); }
-        int aside = !set_aside(out_dir, stage, 0);
-        int placed = aside && !(ver > 0 && mkdirs_p(updates));
+        // Only now, so that DumpLayout sees one version. The new manifest is the last step: whatever fails before it brings the earlier version back
+        int placed = !set_aside(out_dir, stage, ASIDE) && !mkdirs_p(swapped) && !(ver > 0 && mkdirs_p(updates));
         if (placed) placed = !nx_move_tree(ver_dir, final_dir, NX_MOVE_ANY);   // file by file where the folder will not move (#2524)
 #ifdef _WIN32
         if (placed) unlink(mdst);   // Windows does not rename over a file
 #endif
         if (placed && rename(mtmp, mdst)) { nx_err("rename %s -> %s failed: %s", mtmp, mdst, strerror(errno)); placed = 0; }
         if (!placed) {
-            unlink(mtmp);
-            if (aside) { rm_tree_best_effort(final_dir); rmdir(updates); }
-            if (set_aside(out_dir, stage, 1)) stage[0] = 0;   // the only copy: it stays where it is
+            if (!bring_back(out_dir, stage, swapped)) unlink(mtmp);
             goto fail;
         }
     }
