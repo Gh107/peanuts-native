@@ -1407,6 +1407,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_RG_RULES", "2"),
         ("DM_VK_READBACK_LOG", "1"),
         ("DM_NVN_OVERLAP_STATS", "120"),
+        ("DM_VK_BIND_REUSE", "2"),
         ("DM_NVN_TAIL_RELEASE", "2"),
         ("DM_NVN_RECORD_TWIN", "2"),
         ("DM_VK_TF_PASS", "2"),
@@ -1566,6 +1567,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.rg_rules.load(Ordering::Acquire), 2);
     assert_eq!(live.readback_log.load(Ordering::Acquire), 1);
     assert_eq!(live.nvn_overlap_stats.load(Ordering::Acquire), 120);
+    assert_eq!(live.bind_reuse.load(Ordering::Acquire), 2);
     assert_eq!(live.nvn_tail_release.load(Ordering::Acquire), 2);
     assert_eq!(live.nvn_record_twin.load(Ordering::Acquire), 2);
     assert_eq!(live.tf_pass.load(Ordering::Acquire), 2);
@@ -1619,6 +1621,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.rg_rules.load(Ordering::Acquire), -1);
     assert_eq!(live.readback_log.load(Ordering::Acquire), 0);
     assert_eq!(live.nvn_overlap_stats.load(Ordering::Acquire), 0);
+    assert_eq!(live.bind_reuse.load(Ordering::Acquire), 0);
     assert_eq!(live.nvn_tail_release.load(Ordering::Acquire), -1);
     assert_eq!(live.nvn_record_twin.load(Ordering::Acquire), -1);
     assert_eq!(live.tf_pass.load(Ordering::Acquire), 1);

@@ -348,6 +348,7 @@ DM_VK_BCN_ASTC	developer	Graphics			text			both
 DM_VK_BC_RT	developer	Graphics			text			both						
 DM_VK_BIGIMG_MB	developer	Diagnostics			text			both						
 DM_VK_BIND_LOG	developer	Diagnostics			text			both						
+DM_VK_BIND_REUSE	developer	Graphics			text			both						
 DM_VK_BISECT	developer	Diagnostics			text			both						
 DM_VK_BLEND_COPY	developer	Graphics			text			both						
 DM_VK_CAPS_OFF	developer	Diagnostics			text			both						

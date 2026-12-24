@@ -16,8 +16,8 @@ Peanuts Native consolidates startup configuration parsing, typed subsystem polic
                       |                                 |
           O(1) read   |                                 | frame-boundary
           (zero env)  v                                 v atomic sync (vka_ctl.c)
-        Hot Draw / Texture / Exec Loops       PnLiveControls (920 B, 285 atomics)
-        (enforced by check_no_hotpath_env.py)  240 ALL_LIVE_KEYS + PN_DBG_LIVE_MASK
+        Hot Draw / Texture / Exec Loops       PnLiveControls (928 B, 288 atomics)
+        (enforced by check_no_hotpath_env.py)  243 ALL_LIVE_KEYS + PN_DBG_LIVE_MASK
 ```
 
 ## Eliminating global `getenv()` sprawl
@@ -33,7 +33,7 @@ Auditing the 652-row `env_switches.tsv` corpus established that over half of all
 | Audit bucket | Rows | Share | Core target |
 |---|---:|---:|---|
 | Debug, diagnostic, path, test, build, and retired Mac keys | 362 | 55.5% | `PnDebugConfig`, `PnConfigStrTable`, packer CLI flags |
-| Live-mutable UI and control switches | 41 | 6.3% | Lock-free `PnLiveControls` (expanded to 240 `ALL_LIVE_KEYS`) |
+| Live-mutable UI and control switches | 41 | 6.3% | Lock-free `PnLiveControls` (expanded to 243 `ALL_LIVE_KEYS`) |
 | Startup subsystem policies, launch-context fields, and profile bridges | 124 | 19.0% | 80 policy switches -> 15 typed enums, 32 `PnLaunchSession` fields, 12 retired bridges |
 | Driver quirks and capability overrides | 53 | 8.1% | 22 `vka_auto.h` flags + 31 HAL/KGSL quirks -> `crates/rt-gpu-hal` |
 | Remaining legacy compatibility debt | 72 | 11.0% | Bounded escape hatches tracked toward retirement |
@@ -221,19 +221,19 @@ Because early Android surface creation (`nxhost_set_window`), `vka_hal_init`, `v
 
 ## Lock-free `PnLiveControls` and UI synchronization
 
-Live in-game settings and diagnostic toggles bypass startup immutability via `PnLiveControls` (`crates/rt-config/src/live.rs`). Its C ABI layout is verified by compile-time assertions in `crates/rt-config/src/lib.rs` to be **920 bytes** (`align_of::<PnLiveControls>() == 8`, size-grouped ordering using `PN_ATOMIC(T)`, mapping to `_Atomic(T)` in C11 and `std::atomic<T>` in C++):
+Live in-game settings and diagnostic toggles bypass startup immutability via `PnLiveControls` (`crates/rt-config/src/live.rs`). Its C ABI layout is verified by compile-time assertions in `crates/rt-config/src/lib.rs` to be **928 bytes** (`align_of::<PnLiveControls>() == 8`, size-grouped ordering using `PN_ATOMIC(T)`, mapping to `_Atomic(T)` in C11 and `std::atomic<T>` in C++):
 
 | Size group | Count | Byte total | Representative atomic fields |
 |---|---:|---:|---|
 | 64-bit atomics (`PN_ATOMIC(uint64_t)`) | 22 | 176 B | `debug_flags`, `log_from_frame`, `bisect_mask`, `bisect_val`, `dispatch_skip_from`, `dispatch_skip_to`, `skip_fs_keys[8]`, `tex_stats_keys[8]` |
-| 32-bit atomics (`PN_ATOMIC(uint32_t)` / `int32_t`) | 157 | 628 B | `generation`, 22 quick-menu settings (`lsfg_*`, `fsr*`, `ndsr*`, `gsr2_clarity`, `dlss_sharp`, `crt_*`, `picture_*`, `drs_range_packed`, `opmode`, `rumble_gain_bits`, `pad_*_bits`, `motion_sens_bits`), and 134 Vulkan live controls (`chunk_draws`, `chunk_pass_draws`, `gpu_floor_*`, `pcache_save_*`, `tbuf_*`, `gsr2_ovr_*`) |
+| 32-bit atomics (`PN_ATOMIC(uint32_t)` / `int32_t`) | 160 | 640 B | `generation`, 22 quick-menu settings (`lsfg_*`, `fsr*`, `ndsr*`, `gsr2_clarity`, `dlss_sharp`, `crt_*`, `picture_*`, `drs_range_packed`, `opmode`, `rumble_gain_bits`, `pad_*_bits`, `motion_sens_bits`), and 134 Vulkan live controls (`chunk_draws`, `chunk_pass_draws`, `gpu_floor_*`, `pcache_save_*`, `tbuf_*`, `gsr2_ovr_*`) |
 | 1-byte atomics (`PN_ATOMIC(bool)`) | 106 | 106 B | 14 quick-menu booleans (`lsfg_enabled`, `fsr_enabled`, `dlss_enabled`, `overlay_visible`, `pretransform`, `rumble_enabled`, `motion_enabled`) and 92 Vulkan live booleans (`ubwc`, `zshare`, `tex_track`, `pass_keep`, `vb_filter`, `bar_scoped`, `enc_enabled`, `imgmem`, `adpf_gpu`) |
 
 Floating-point live controls are stored as IEEE-754 `f32::to_bits()` integers (`*_bits`) and multi-part fields (`picture_aspect_packed`, `drs_range_packed`) pack `(hi << 16) | lo` into single 32-bit atomics so every field updates atomically with `Ordering::Release` and reads with `Ordering::Acquire` or `Ordering::Relaxed`.
 
 ### Frame-boundary sync in `vka_ctl.c`
 
-`vka_ctl.c` synchronizes **240 registered keys** (`ALL_LIVE_KEYS`) without locking draw or texture threads:
+`vka_ctl.c` synchronizes **243 registered keys** (`ALL_LIVE_KEYS`) without locking draw or texture threads:
 
 1. **Enqueue (`dm_gfx_ctl_env`)**: the `DM_CTL` reader thread pushes incoming `env KEY=VALUE` updates into `g_pend[]` and sets `g_pending = 1` with the current frame index.
 2. **Frame-boundary commit (`vka_ctl_sub`)**: at the first submission after the next present (under the submit lock, when no submission is recording), `apply()` commits `g_pend[]`, updates process env and `g_ovr[]`, routes quick-menu keys in `ctl_sync_live_key()` and remaining keys via `pn_live_controls_apply_kv(live, key, val)` plus `pn_rt_config_set_live_str()`, and atomically increments `live->generation` (`memory_order_acq_rel`).
@@ -299,7 +299,7 @@ During startup, `PnEngineConfig::apply_epoch_gates()` materializes these gates d
 | FFI group | Exported functions | Role |
 |---|---|---|
 | Startup & defaults | `pn_engine_config_from_env`, `pn_engine_config_default`, `pn_engine_config_for_baseline`, `pn_engine_config_is_zero_idle_cost`, `pn_launch_session_default` | Build immutable startup snapshots and default launch contexts |
-| Live controls | `pn_live_controls_init`, `pn_live_controls_from_env`, `pn_live_controls_sync_env`, `pn_live_controls_apply_kv`, `pn_live_controls_debug_flags`, `pn_live_controls_generation` | Initialize, synchronize, and query the 920-byte `PnLiveControls` atomically |
+| Live controls | `pn_live_controls_init`, `pn_live_controls_from_env`, `pn_live_controls_sync_env`, `pn_live_controls_apply_kv`, `pn_live_controls_debug_flags`, `pn_live_controls_generation` | Initialize, synchronize, and query the 928-byte `PnLiveControls` atomically |
 | Epoch gates | `pn_epoch_active`, `pn_epoch_floor`, `pn_epoch_current`, `pn_epoch_hold_bit`, `pn_epoch_window_status`, `pn_epoch_gate_info` | Evaluate compatibility gates and inspect `[F .. E]` window metadata |
 | String table & auto | `pn_rt_config_str`, `pn_rt_config_str_or`, `pn_rt_config_live_str`, `pn_rt_config_set_live_str`, `pn_rt_config_auto_key_is_set` | Resolve startup/live `PnConfigStrId` slots and `AUTO_ENV_KEYS` mask |
 | Pre-init helpers | `pn_rt_config_selftest_frames_env`, `pn_rt_config_red_repeat_env`, `pn_rt_config_force_no_null_desc_env`, `pn_rt_config_lsfg_env`, `pn_rt_config_hal_force_flags_env`, `pn_rt_config_fd_alias_env`, `pn_rt_config_thermal_cap_env` | Early surface/HAL/perf lookups without latching global state |

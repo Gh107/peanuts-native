@@ -3277,6 +3277,64 @@ typedef struct PnVkbPresentPicture {
 } PnVkbPresentPicture;
 
 /**
+ * Scratch memory of the submission being recorded (`vka_span`).
+ */
+typedef struct PnVkbReuseCopy {
+    uint64_t buffer;
+    uint8_t *bytes;
+    uint64_t offset;
+} PnVkbReuseCopy;
+
+/**
+ * What a kept stage still needs of the replay.
+ */
+typedef struct PnVkbReuseHost {
+    /**
+     * The inline updates that are not in guest memory yet.
+     */
+    PnRgUbQueue *updates;
+    /**
+     * The copy of a uniform buffer with those updates in it, for each place of the queue's memo.
+     */
+    const struct PnVkbReuseCopy *copies;
+    /**
+     * How many writes besides inline updates there were: a copy holds only while no other came.
+     */
+    uint64_t (*other_writes)(void);
+    PnRgUbTracker *tracker;
+    /**
+     * The view and the sampler of a texture and a sampler ID, whose image is then used by the submission; 0 = the descriptor
+     * has to be made the long way.
+     */
+    int (*image)(int tid,
+                 int sid,
+                 void *cb,
+                 uint8_t dim,
+                 uint64_t frame,
+                 uint64_t fence,
+                 uint64_t *view,
+                 uint64_t *sampler);
+} PnVkbReuseHost;
+
+/**
+ * The set about to be written, for a draw or a dispatch.
+ */
+typedef struct PnVkbReuseSet {
+    void *cb;
+    uint64_t frame;
+    uint64_t fence;
+    /**
+     * The generations of the placed segments and of the virtual pools: where a guest address lies.
+     */
+    uint64_t segments;
+    uint64_t pools;
+    /**
+     * Descriptors may be kept: nothing that has to see each of them is on.
+     */
+    bool open;
+} PnVkbReuseSet;
+
+/**
  * The warning's window and, once it fired, what it says. All zeros at first.
  */
 typedef struct PnVkbSkipWarn {
@@ -6147,6 +6205,80 @@ bool pn_vkb_present_overlay_set(int slot,
  * 1 = the present draws the overlay, 0 = it has not yet, below 0 = it cannot: the launcher draws it.
  */
 int pn_vkb_present_overlay_state(void);
+
+/**
+ * A submission begins on this thread. False: the switch is off (`DM_VK_BIND_REUSE`), and nothing else here is called for it.
+ *
+ * # Safety
+ *
+ * `host` is null or valid, and its pointers stay valid for the process.
+ */
+bool pn_vkb_reuse_begin(const struct PnVkbReuseHost *host);
+
+/**
+ * The bindings of a stage without a lookup: their number, with `res` and `pool` filled; -1: the lookup has to run, and
+ * [`pn_vkb_reuse_walked`] be called with what it gives.
+ *
+ * # Safety
+ *
+ * `state` is valid, `binds` holds `n_binds` `dmsh_vk_bind`, `res` has room for the most bindings a lookup gives, `pool` is valid.
+ */
+int pn_vkb_reuse_walk(const struct PnVkbState *state,
+                      uint32_t stage,
+                      const void *shader,
+                      const void *binds,
+                      uint32_t n_binds,
+                      struct PnVkbRes *res,
+                      int *pool);
+
+/**
+ * What the lookup of a stage gave: `n` bindings (less than 0: refused).
+ *
+ * # Safety
+ *
+ * `res` holds them.
+ */
+void pn_vkb_reuse_walked(uint32_t stage, uint64_t key, const struct PnVkbRes *res, int n, int pool);
+
+/**
+ * The replay starts to write a set, a dispatch's too.
+ *
+ * # Safety
+ *
+ * `set` is null or valid.
+ */
+void pn_vkb_reuse_set(const struct PnVkbReuseSet *set);
+
+/**
+ * Whether the `n` descriptors of a stage that lie at `writes`, place `at` of the replay's array, are this draw's too. False: they
+ * have to be made, and [`pn_vkb_reuse_written`] be called.
+ *
+ * # Safety
+ *
+ * `state` is valid, `res` holds the stage's `n` bindings, `writes` is that place in the array.
+ */
+bool pn_vkb_reuse_writes(const struct PnVkbState *state,
+                         uint32_t stage,
+                         void *writes,
+                         uint32_t at,
+                         const struct PnVkbRes *res,
+                         uint32_t n);
+
+/**
+ * The descriptors of a stage were made. `in_place`: how many of its uniform buffers were bound where they lie in guest memory.
+ *
+ * # Safety
+ *
+ * As [`pn_vkb_reuse_writes`], with the descriptors in place.
+ */
+void pn_vkb_reuse_written(const struct PnVkbState *state,
+                          uint32_t stage,
+                          uint64_t key,
+                          const void *writes,
+                          uint32_t at,
+                          const struct PnVkbRes *res,
+                          uint32_t n,
+                          uint64_t in_place);
 
 /**
  * Takes the counters of `frame`, all of them since the start: `work` = draws and dispatches that ran, `dev` = the

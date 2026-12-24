@@ -201,9 +201,7 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
 }
 // ---------- Static buffers: zeros, a write sink, the support buffer, the default vertex attribute ----------
 static vka_span g_zero, g_sink, g_support, g_vdef;
-// What a vertex shader input that no enabled attribute feeds reads: (0, 0, 0, 1), as Maxwell gives an unfetched generic attribute (peanuts-docs/reference/rendering.md,
-// "Vertex inputs no attribute feeds"). The same 16 bytes for every input type: the translator declares each input a float vec4 and bitcasts, so an integer input
-// sees the bits of 1.0f as it would through a float declaration
+// What a vertex shader input that no enabled attribute feeds reads: (0, 0, 0, 1), as Maxwell gives an unfetched generic attribute (peanuts-docs/reference/rendering.md, "Vertex inputs no attribute feeds"). The same 16 bytes for every input type: the translator declares each input a float vec4 and bitcasts, so an integer input sees the bits of 1.0f as it would through a float declaration
 static const uint32_t g_vdef_words[4] = {0, 0, 0, 0x3f800000u};
 static uint64_t vtx_place(uint64_t addr, uint64_t size, void **buf, uint64_t *at);
 static PnVkbVertexHost g_vtx_host;
@@ -223,6 +221,7 @@ static void ds_forget(void);   // PEANUTS(upstream-candidate) (below)
 static void drv_memo_reset(void);
 static void rp_miss_reset(void);   // g_miss_n, below: a submission's draws start the render-area miss count again
 static void tbc_reset(void);   // PEANUTS: (below)
+static bool g_reuse, reuse_begin(void);   // DM_VK_BIND_REUSE is on (rt-vk-backend reuse.rs), from each submission's begin; false: nothing of it is called
 static int g_tbs_on; static uint64_t g_tbs_sub = 1;   // PEANUTS: static texel buffers (tbuf_static): DM_VK_TBUF_STATIC as this submission read it, and the submissions recorded with it on
 // PEANUTS: track placed guest memory ranges read/written by GPU work since the last full barrier so ub_flush() can elide its pre-copy WAR barrier when untouched.
 static PnRgUbTracker g_ub_trk;   // (crates/rt-rendergraph ubtrk.rs; its mode is DM_VK_UB_PREBAR_ELIDE, set at each submission's begin)
@@ -253,6 +252,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     rp_miss_reset();
     { void vka_mem_rec_thread(void); vka_mem_rec_thread(); }   // the address lookups' cache outside TLS for the recording thread (vka_mem.c)
     drv_memo_reset();   // the last submission's scratch spans go with its fence
+    g_reuse = reuse_begin();
     tbc_reset();   // PEANUTS: so do the copies of read-only texel buffers (tbuf_view)
     if ((g_tbs_on = DRAW_LIVE_BOOL(tbuf_static, 1) != 0)) g_tbs_sub++;   // PEANUTS: static texel buffers look at each range once a submission (tbuf_static); live, from this submission
     g_prof_all = DRAW_LIVE_BOOL(prof, 0) != 0; g_prof = g_prof_all; g_prof_every = DRAW_LIVE_I32(pace_log_ms, 5000) > 0 ? DRAW_LIVE_I32(pace_prof, 16) : 0;
@@ -321,6 +321,10 @@ static struct {
     PnRgUbQueue q;   // PEANUTS: coalesced inline uniform buffer updates (rt-rendergraph ub_defer.rs)
 } UB;
 void vka_ub_forget(void) { pn_rg_ub_memo_clear(&UB.q); }
+static bool reuse_begin(void) {
+    static const PnVkbReuseHost h = {&UB.q, (const PnVkbReuseCopy *)UB.m_span, vka_tex_gw_other, &g_ub_trk, (int (*)(int, int, void *, uint8_t, uint64_t, uint64_t, uint64_t *, uint64_t *))vka_tex_img_samp_rec};
+    return pn_vkb_reuse_begin(&h);
+}
 static int tail_holds(void) { return (g_diag & PN_VKB_DIAG_TAIL) && pn_vkb_tail_holds(); }   // DM_NVN_TAIL_RELEASE: the updates stay in UB, for the frame's tail is recorded or begins next (rt-vk-backend tail.rs)
 static int ub_overlaps(uint64_t addr, uint64_t size) { return pn_rg_ub_overlaps(&UB.q, addr, size); }   // PEANUTS
 static void ub_apply(uint64_t addr, void *out, size_t size) { pn_rg_ub_apply(&UB.q, addr, (uint8_t *)out, size); }   // PEANUTS
@@ -384,8 +388,7 @@ void vka_ub_flush(void) {
         ub_flush();
     }
 }   // PEANUTS: flush outside-pass deferred UBs
-// Before GPU work outside a pass (vka_exec.c): rule B2 keeps the deferred updates for a draw, which tests ub_hazard itself, unless mesh shaders or their
-// compute path run (their look-ahead reads memory before the draw's own test)
+// Before GPU work outside a pass (vka_exec.c): rule B2 keeps the deferred updates for a draw, which tests ub_hazard itself, unless mesh shaders or their compute path run (their look-ahead reads memory before the draw's own test)
 void vka_ub_flush_before(uint32_t op, const void *a) {
     int draw = op == OP_DRAW_IDX || (op == OP_DRAW && ((const p_draw *)a)->prim != NVN_PRIM_MESH);
     if (draw && !V.mesh && !V.memu && pn_rg_rule_on(DRAW_LIVE_I32(rg_rules, -1), PN_RG_RULE_B2_UB_KEEP))
@@ -458,8 +461,7 @@ int vka_classic_rp(void) {   // decided once, after the device is made (V.imagel
     return on > 0;
 }
 typedef struct { VkFormat cf[8]; uint32_t n; VkFormat ds; uint32_t d, s, samples, clear, store_dc; } rpkey;   // clear: bit i colour i, bit 8 depth, bit 9 stencil; PEANUTS(upstream-candidate): store_dc: colour i DONT_CARE
-// Every shape's render pass is kept for the run (the pipelines made against it hold no reference, but each pass begun with it does until its fence): the list grows, so a
-// shape past any cap never makes a new VkRenderPass per pass (the 256-entry array this was did, and leaked one at each)
+// Every shape's render pass is kept for the run (the pipelines made against it hold no reference, but each pass begun with it does until its fence): the list grows, so a shape past any cap never makes a new VkRenderPass per pass (the 256-entry array this was did, and leaked one at each)
 typedef struct { rpkey k; VkRenderPass rp; } rpent;
 static rpent *g_rpc; static int g_nrpc, g_rpcap; static pthread_mutex_t g_rpmu = PTHREAD_MUTEX_INITIALIZER;
 static VkRenderPass rp_obtain(const rpkey *k) {
@@ -498,9 +500,7 @@ VkRenderPass vka_rp_compat(const VkFormat *cf, uint32_t n, VkFormat df, VkFormat
 }
 typedef struct { VkImageCreateFlags fl; VkImageUsageFlags u; uint32_t w, h, nl, nvf; VkFormat vf[2 + PN_TEX_VL_PER_IMAGE]; } fbatt;
 typedef struct { VkRenderPass rp; uint32_t w, h, layers, na; fbatt a[9]; } fbkey;
-// Imageless framebuffers by shape, kept for the run (they name no image, so an image's end does not end them). An open-addressed table that doubles at half full: with
-// classic passes on, every pipeline is made against a VkRenderPass, so a pass that fell back to dynamic rendering for want of a framebuffer would draw with pipelines
-// it is not compatible with
+// Imageless framebuffers by shape, kept for the run (they name no image, so an image's end does not end them). An open-addressed table that doubles at half full: with classic passes on, every pipeline is made against a VkRenderPass, so a pass that fell back to dynamic rendering for want of a framebuffer would draw with pipelines it is not compatible with
 typedef struct { fbkey k; VkFramebuffer fb; uint64_t h; int used; } fbent;
 static fbent *g_fbc; static uint32_t g_fbcap, g_fbn;
 static uint64_t fb_hash(const fbkey *k) { uint64_t h = 1469598103934665603ull; const uint8_t *p = (const uint8_t *)k; for (size_t i = 0; i < sizeof *k; i++) { h ^= p[i]; h *= 1099511628211ull; } return h; }
@@ -540,10 +540,8 @@ static void bcrt_flush(void);   // block-compressed render targets (below)
 // and by depth writes with ALWAYS / NOT_EQUAL, and is affected by clears inside the pass, stencil, depth bias and discard
 static PnVkbDepthStats g_zs;
 static int g_zdir, g_zlog_pass; static uint32_t g_zlog_n, g_zpart_d;
-// DM_VK_RT_LOG=<w>x<h> (diagnostic, live): every render pass whose render area is that size logs its begin (`rt log pass`: targets, load ops, clear values) and each
-// draw in it (`rt log draw`: shaders, primitive, counts, indirect, raster / depth / stencil state, colour masks, blend, alpha test, viewport, scissor); draws a render
-// condition skips into targets of that size (`rt log draw … skipped by a render condition`, vka_exec.c) and draws that end early (empty scissor, both faces culled). To
-// see why a small pass (Ocarina of Time's 213x120 light-volume tiles) leaves its target as cleared. DM_VK_RT_LOG_LINES (live, default 400): lines in a run, only logged ones count
+// DM_VK_RT_LOG=<w>x<h> (diagnostic, live): every render pass whose render area is that size logs its begin (`rt log pass`: targets, load ops, clear values) and each draw in it (`rt log draw`: shaders, primitive, counts, indirect, raster / depth / stencil state, colour masks, blend, alpha test, viewport, scissor); draws a render condition skips into targets of that size (`rt log draw … skipped by a
+// render condition`, vka_exec.c) and draws that end early (empty scissor, both faces culled). To see why a small pass (Ocarina of Time's 213x120 light-volume tiles) leaves its target as cleared. DM_VK_RT_LOG_LINES (live, default 400): lines in a run, only logged ones count
 static uint32_t g_rtl_d; static int g_rtl_pass;
 static int rtl_size(uint32_t w, uint32_t h) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
@@ -663,12 +661,9 @@ static void rp_end(void) {
     if (g_cb && vka_nan_on()) vka_nan_pass(g_cb, R.cim, R.clv, R.cl0, R.nci);
 }
 static void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl);   // DM_VK_TEX_PEEK
-// Block-compressed textures as render targets. A GPU block encoder (agl's BC4 encoder; Ocarina of Time fills a 64x64x64 BC4 volume one depth plane a pass) draws into
-// a BC texture through a view in an uncompressed format of the block's size (RGBA16UI for BC4's 8-byte blocks), one texel per 4x4 block: on the Switch the view's texels are
-// the texture's blocks. Vulkan attaches no compressed image, so such a pass draws into an uncompressed shadow of blocks x blocks in the view's format (a texture of the
-// replay's own, one per format, size and layer count), filled from the texture's level (or its layers, or a 3D texture's depth planes) by a copy before the pass and copied
-// back after it (vkCmdCopyImage between size-compatible formats: a texel of one is a block of the other). Only levels whose size is a whole number of blocks; others are
-// not drawn into, as before, logged. DM_VK_BC_RT=0: none (the earlier behaviour)
+// Block-compressed textures as render targets. A GPU block encoder (agl's BC4 encoder; Ocarina of Time fills a 64x64x64 BC4 volume one depth plane a pass) draws into a BC texture through a view in an uncompressed format of the block's size (RGBA16UI for BC4's 8-byte blocks), one texel per 4x4 block: on the Switch the view's texels are the texture's blocks. Vulkan attaches no compressed image, so
+// such a pass draws into an uncompressed shadow of blocks x blocks in the view's format (a texture of the replay's own, one per format, size and layer count), filled from the texture's level (or its layers, or a 3D texture's depth planes) by a copy before the pass and copied back after it (vkCmdCopyImage between size-compatible formats: a texel of one is a block of the other). Only levels whose size
+// is a whole number of blocks; others are not drawn into, as before, logged. DM_VK_BC_RT=0: none (the earlier behaviour)
 static int bc_fmt(const vka_fmt *f) { return f->bw > 1 || f->bh > 1; }   // (vka_tex.c compressed)
 typedef struct { int fmt; uint32_t w, h, nl; tex_t t; } bcsh_ent;
 #define BCSH_MAX 256   // shadow shapes at most (the table grows 16, 32, ... up to this; a lookup walks it)
@@ -1500,9 +1495,7 @@ static int drv_seg(const vka_dstate *d, int st, int bank, int pool, VkDescriptor
     if (bank == 0 && c0) { c0->buf = s.buf; c0->off = s.off; }
     return 1;
 }
-// Raw global memory's table (dmsh_abi.h DMSH_GMEM_MAP_*): entry 0 empty (its last 8 bytes: the sink, vka_mem_sink), then the placed chunks by address with delta = device address - guest address, unused entries at ~0,
-// and the chunks' lookup hints in word 6 (vka_gmem.h)
-// (kept while no segment comes or goes: vka_mem_gen, and DM_VK_DRV_MEMO)
+// Raw global memory's table (dmsh_abi.h DMSH_GMEM_MAP_*): entry 0 empty (its last 8 bytes: the sink, vka_mem_sink), then the placed chunks by address with delta = device address - guest address, unused entries at ~0, and the chunks' lookup hints in word 6 (vka_gmem.h) (kept while no segment comes or goes: vka_mem_gen, and DM_VK_DRV_MEMO)
 uint64_t vka_mem_gen(void);
 static int gmem_map(VkDescriptorBufferInfo *bi) {
     if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_mark(PN_VKB_BARRIER_GMEM);
@@ -1524,12 +1517,9 @@ static int gmem_map(VkDescriptorBufferInfo *bi) {
     g_gm.valid = 1; g_gm.gen = gen; g_gm.s = s;   // (a segment that came between the read of gen and the table: the next draw sees a new gen and builds it again)
     *bi = (VkDescriptorBufferInfo){s.buf, s.off, n}; return 1;
 }
-// A compute program's shared memory past the device's limit (DMSH_VK_KIND_SHARED_SPILL; Ryujinx StructuredIr/SharedSpillInfo.cs): one buffer for the process
-// (DM_VK_SHARED_SPILL_MB, default 16 MiB, at least one slice), reused by every such dispatch: each dispatch ends with a barrier (vka_dispatch), so the next one finds it free.
-// A dispatch binds slices for as many workgroups as it has, or as the buffer holds; workgroup w takes slice w mod the slices bound. A dispatch with more workgroups than
-// that runs in parts (vkCmdDispatchBase, a barrier between them), each part's linear indices a contiguous run no longer than the slices, so no two workgroups that may run
-// at once share a slice. An indirect dispatch's group count is known only on the GPU: it gets the whole buffer (open: correct while no two workgroups the buffer's slice
-// count apart run at once, which in-order workgroup launch makes very likely but Vulkan does not promise)
+// A compute program's shared memory past the device's limit (DMSH_VK_KIND_SHARED_SPILL; Ryujinx StructuredIr/SharedSpillInfo.cs): one buffer for the process (DM_VK_SHARED_SPILL_MB, default 16 MiB, at least one slice), reused by every such dispatch: each dispatch ends with a barrier (vka_dispatch), so the next one finds it free. A dispatch binds slices for as many workgroups as it has, or as the
+// buffer holds; workgroup w takes slice w mod the slices bound. A dispatch with more workgroups than that runs in parts (vkCmdDispatchBase, a barrier between them), each part's linear indices a contiguous run no longer than the slices, so no two workgroups that may run at once share a slice. An indirect dispatch's group count is known only on the GPU: it gets the whole buffer (open: correct while no
+// two workgroups the buffer's slice count apart run at once, which in-order workgroup launch makes very likely but Vulkan does not promise)
 static vka_span g_spill; static VkDeviceSize g_spill_cap, g_spill_range;
 static uint32_t spill_bytes(const vka_shader *cs) {
     for (unsigned i = 0; i < cs->e->bind_count; i++) if (cs->b[i].kind == DMSH_VK_KIND_SHARED_SPILL) return cs->b[i].bytes;
@@ -2069,7 +2059,9 @@ static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
     g_wk.has_rw_img = 0;   // PEANUTS(upstream-candidate)
     for (int st = 0; st < VKA_NSTAGE; st++) {
         vka_shader *s = sh[st]; g_wk.n[st] = 0; g_wk.pool[st] = 0; if (!s) continue;
-        g_wk.n[st] = vka_walk(&d->b, st, s->e, s->b, s->lib->h->ssbo_align, V.sb_align, rd_cb, NULL, g_wk.r[st], VKA_DESC_MAX /* PEANUTS */, &g_wk.pool[st], g_wk.why[st], sizeof g_wk.why[st]);
+        int kept = g_reuse ? pn_vkb_reuse_walk((const PnVkbState *)d, (uint32_t)st, s, s->b, s->e->bind_count, (PnVkbRes *)g_wk.r[st], &g_wk.pool[st]) : -1;
+        g_wk.n[st] = kept >= 0 ? kept : vka_walk(&d->b, st, s->e, s->b, s->lib->h->ssbo_align, V.sb_align, rd_cb, NULL, g_wk.r[st], VKA_DESC_MAX /* PEANUTS */, &g_wk.pool[st], g_wk.why[st], sizeof g_wk.why[st]);
+        if (g_reuse && kept < 0) pn_vkb_reuse_walked((uint32_t)st, s->key, (const PnVkbRes *)g_wk.r[st], g_wk.n[st], g_wk.pool[st]);
         if (g_wk.n[st] < 0) vka_ub_trk_mark_all();
         // PEANUTS(upstream-candidate) begin: fast-path check for rp_begin storeOp guard
         if (!g_wk.has_rw_img && !(st == 1 && d->rast_discard))
@@ -2288,13 +2280,22 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
     g_w.n = 0; g_bs_frame = vka_frame(); g_bs_fence = vka_retire_fence();   // PEANUTS
     int any_pool = 0;
     uint64_t t1_ = g_prof ? cntvct() : 0;
+    if (g_reuse) {
+        vka_gmem_gen_t at = vka_gmem_gen();
+        bool open = !g_diag && !g_rtl_pass && !vka_tf_q.ended && !vka_rs_on() && !vka_shadow_on() && !V.memu;   // what has to see each descriptor made is off
+        pn_vkb_reuse_set(&(PnVkbReuseSet){g_cb, g_bs_frame, g_bs_fence, at.seg, at.sparse, open});
+    }
     for (int st = 0; st < VKA_NSTAGE; st++) {
         vka_shader *s = sh[st]; if (!s) continue;
         if (st == 1 && d->rast_discard) continue;   // no fragments: its stage's records are not read (the layout keeps them unwritten: partially bound is not needed for push descriptors)
         int n = g_wk.n[st];
         if (n < 0) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 16) VRED("shader %016llx: %s; skipped", (unsigned long long)s->key, g_wk.why[st]); return 0; }
         any_pool |= g_wk.pool[st] & VKA_POOL_READS;   // PEANUTS: not the dynamic handle arrays' bit
+        uint32_t w0 = g_w.n;
+        uint64_t in_place = g_ubs.in_place;
+        if (g_reuse && pn_vkb_reuse_writes((const PnVkbState *)d, (uint32_t)st, &g_w.w[w0], w0, (const PnVkbRes *)g_wk.r[st], (uint32_t)n)) g_w.n += (uint32_t)n; else
         if (!stage_writes(d, st, s, g_wk.r[st], n, g_wk.pool[st], st == 5 ? c0 : NULL)) return 0;
+        else if (g_reuse) pn_vkb_reuse_written((const PnVkbState *)d, (uint32_t)st, s->key, &g_w.w[w0], w0, (const PnVkbRes *)g_wk.r[st], (uint32_t)n, g_ubs.in_place - in_place);
     }
     if (g_prof) g_ps[1] += cntvct() - t1_;
     if (sh[2] && sh[2]->gs_fx > 0 && bp == VK_PIPELINE_BIND_POINT_GRAPHICS) {   // the claim words, zeroed (vka_spv_gs_claim); bound also when the draw takes no claim (the layout has them)
@@ -2933,9 +2934,7 @@ static int mesh_cut(const vka_dstate *d, const p_set_rt *rt, int has_rt, uint64_
     }
     return 0;
 }
-// The prepass's depth for the colour draw of pair i (mesh_cut): the same draw record with the colour draw's mesh stages and targets, the prepass's pixel shader (moved
-// inputs), pixel bindings and depth / stencil / rasterizer state, no colour channel written. 0 = not drawn (the pixel shader refused the move, or the draw stopped
-// before its draw command): the caller tests LEQUAL
+// The prepass's depth for the colour draw of pair i (mesh_cut): the same draw record with the colour draw's mesh stages and targets, the prepass's pixel shader (moved inputs), pixel bindings and depth / stencil / rasterizer state, no colour channel written. 0 = not drawn (the pixel shader refused the move, or the draw stopped before its draw command): the caller tests LEQUAL
 static int prepass_draw(const vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, int i) {
 #ifdef DM_RUNTIME_PROFILE   // PEANUTS: the generic host reads the profile's own table instead of a static const initialized from the macro
     const uint64_t (*cut)[4] = g_profile.mesh_prepass_cut;

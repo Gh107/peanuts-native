@@ -737,6 +737,104 @@ impl Vk {
     }
 }
 
+/// `VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER`.
+pub(crate) const UNIFORM_BUFFER: i32 = 6;
+
+/// A `VkWriteDescriptorSet` of one descriptor as values that can be compared.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DescriptorWords {
+    pub binding: u32,
+    pub element: u32,
+    pub kind: i32,
+    /// The buffer, offset and range, the sampler, view and layout, or the texel buffer's view.
+    pub values: [u64; 3],
+}
+
+/// `n` `VkWriteDescriptorSet` of one descriptor each.
+///
+/// # Safety
+///
+/// `writes` is null or holds them, with what they point to.
+pub(crate) unsafe fn descriptor_words(writes: *const c_void, n: u32) -> Vec<DescriptorWords> {
+    if writes.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: as documented.
+    let writes = unsafe { std::slice::from_raw_parts(writes.cast::<WriteSet>(), n as usize) };
+    let words = |w: &WriteSet| {
+        // SAFETY: as documented; each is null or one descriptor.
+        let (buffer, image, texels) = unsafe {
+            (
+                w.buffers.as_ref(),
+                w.images.as_ref(),
+                w.texel_views.as_ref(),
+            )
+        };
+        let values = match (buffer, image, texels) {
+            (Some(b), ..) => [b.buffer, b.offset, b.range],
+            (_, Some(i), _) => [i.sampler, i.view, i.layout as u64],
+            (.., Some(view)) => [*view, 0, 0],
+            _ => [0; 3],
+        };
+        DescriptorWords {
+            binding: w.binding,
+            element: w.element,
+            kind: w.kind,
+            values,
+        }
+    };
+    writes.iter().map(words).collect()
+}
+
+/// The bytes the buffer descriptor of write `i` spans; none when it is no buffer's.
+///
+/// # Safety
+///
+/// `writes` holds more than `i` `VkWriteDescriptorSet` of one descriptor each, with what they point to.
+pub(crate) unsafe fn buffer_range(writes: *const c_void, i: usize) -> Option<u64> {
+    // SAFETY: as documented.
+    unsafe {
+        let w = &*writes.cast::<WriteSet>().add(i);
+        w.buffers.as_ref().map(|b| b.range)
+    }
+}
+
+/// Has the buffer descriptor of write `i` cover the same bytes at another place; false when it is no buffer's.
+///
+/// # Safety
+///
+/// As [`set_image`].
+pub(crate) unsafe fn set_buffer(writes: *mut c_void, i: usize, buffer: u64, offset: u64) -> bool {
+    // SAFETY: as documented.
+    unsafe {
+        let part = (*writes.cast::<WriteSet>().add(i)).buffers.cast_mut();
+        if part.is_null() {
+            return false;
+        }
+        (*part).buffer = buffer;
+        (*part).offset = offset;
+    }
+    true
+}
+
+/// Puts another sampler and view into the image descriptor of write `i`; false when it is no image's.
+///
+/// # Safety
+///
+/// As [`buffer_range`], and what the write points to is the caller's to change.
+pub(crate) unsafe fn set_image(writes: *mut c_void, i: usize, sampler: u64, view: u64) -> bool {
+    // SAFETY: as documented.
+    unsafe {
+        let image = (*writes.cast::<WriteSet>().add(i)).images.cast_mut();
+        if image.is_null() {
+            return false;
+        }
+        (*image).sampler = sampler;
+        (*image).view = view;
+    }
+    true
+}
+
 /// `vkCmdPushDescriptorSetKHR`.
 pub(super) type PushSet = unsafe extern "C" fn(Handle, i32, u64, u32, u32, *const WriteSet);
 

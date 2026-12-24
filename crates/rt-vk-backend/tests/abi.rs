@@ -232,6 +232,80 @@ fn a_run_of_the_replay() {
     assert_eq!(pn_vkb_diag_begin(), 0);
     assert!(!pn_vkb_diag_commit(12), "off again");
 
+    // a stage that keeps what the draw before it had, with `VkWriteDescriptorSet` as C has it
+    use rt_vk_backend::reuse::*;
+    #[repr(C)]
+    struct Write {
+        stype: i32,
+        next: *const c_void,
+        set: u64,
+        at: [u32; 3],
+        kind: i32,
+        image: *const [u64; 3],
+        buffer: *const [u64; 3],
+        texels: *const u64,
+    }
+    assert_eq!(size_of::<Write>(), 64);
+    let info = std::cell::Cell::new([5u64, 6, 7]);
+    let write = |kind, image, buffer| Write {
+        stype: 35,
+        next: null(),
+        set: 0,
+        at: [0, 0, 1],
+        kind,
+        image,
+        buffer,
+        texels: null(),
+    };
+    // SAFETY: integers and floats, all of them.
+    let state: Box<rt_vk_backend::state::PnVkbState> = unsafe { Box::new(std::mem::zeroed()) };
+    let host = PnVkbReuseHost {
+        updates: null_mut(),
+        copies: null(),
+        other_writes: None,
+        tracker: null_mut(),
+        image: None,
+    };
+    let set = PnVkbReuseSet {
+        cb: null_mut(),
+        frame: 1,
+        fence: 1,
+        segments: 1,
+        pools: 0,
+        open: true,
+    };
+    let bound = PnVkbRes::default();
+    let mut kept = PnVkbRes::default();
+    let mut array = [write(1, info.as_ptr().cast_const(), null())];
+    let at = array.as_mut_ptr().cast::<c_void>();
+    let mut pool = 0;
+    // SAFETY: valid or null pointers, room for the one binding there is.
+    unsafe {
+        assert!(!pn_vkb_reuse_begin(&host), "off");
+        LIVE.bind_reuse.store(1, Relaxed);
+        assert!(!pn_vkb_reuse_begin(null()));
+        assert!(pn_vkb_reuse_begin(&host));
+        pn_vkb_reuse_set(null());
+        let mut draw = |state| {
+            let n = pn_vkb_reuse_walk(state, 0, null(), null(), 0, &mut kept, &mut pool);
+            if n < 0 {
+                pn_vkb_reuse_walked(0, 7, &bound, 1, 2);
+            }
+            pn_vkb_reuse_set(&set);
+            let same = pn_vkb_reuse_writes(state, 0, at, 0, &bound, 1);
+            if !same {
+                pn_vkb_reuse_written(state, 0, 7, at, 0, &bound, 1, 0);
+            }
+            (n, same)
+        };
+        assert_eq!(draw(null()), (-1, false));
+        assert_eq!(draw(&*state), (-1, false));
+        assert_eq!(draw(&*state), (1, true));
+        assert_eq!(pool, 2);
+        LIVE.bind_reuse.store(0, Relaxed);
+        assert!(!pn_vkb_reuse_begin(&host));
+    }
+
     // the last counter report to an address
     let mut last = PnVkbRcReport::default();
     pn_vkb_rc_report(0x100, 7, 1);

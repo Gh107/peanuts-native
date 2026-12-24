@@ -1450,6 +1450,11 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(int32_t) nvn_overlap_stats;
     /**
+     * `DM_VK_BIND_REUSE`: a stage with the inputs of the draw before keeps its bindings and descriptors (`0` = off, `1` = on,
+     * `2` = made all the same and compared, default `0`).
+     */
+    PN_ATOMIC(int32_t) bind_reuse;
+    /**
      * `DM_NVN_TAIL_RELEASE`: `nvnSyncWait` returns at the frame's tail (`-1` = not set, as the game's profile says
      * (`PnDrawConfig::tail_release`), `0` = off, `1` = on, `2` = on and checked, `3` = on with poison, default `-1`).
      */

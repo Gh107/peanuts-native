@@ -45,6 +45,14 @@ class DiagnosticsOff(unittest.TestCase):
                     self.assertTrue(any(re.search(guard, x) for x in self.lines[max(0, i - above):i]), where)
         self.assertEqual(seen, SAME_LINE | set(BEFORE), 'a call this test expects is gone')
 
+    def test_the_reuse_is_not_called_while_it_is_off(self):
+        lines = (ROOT / 'engine/gfx/vk_android/vka_draw.c').read_text(encoding='utf-8').split('\n')
+        calls = [n for n, line in enumerate(lines) if re.search(r'\bpn_vkb_reuse_(?!begin)\w+\(', line)]
+        self.assertEqual(len(calls), 5)
+        for n in calls:
+            guarded = 'g_reuse' in lines[n] or '    if (g_reuse) {' in lines[n - 4:n]
+            self.assertTrue(guarded, f'vka_draw.c:{n + 1} is reached with DM_VK_BIND_REUSE=0')
+
     def test_the_overlap_statistics_ask_the_mask_first(self):
         calls = {}
         for f in sorted(DRAW.parent.glob('vka*')):

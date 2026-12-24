@@ -118,7 +118,7 @@ pub const PN_VKB_DESC_STORAGE_BUFFER: u8 = 7;
 
 /// One binding of a shader as the binding walker found it: `vka_res` (`vka_bind.h`), read in place.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PnVkbRes {
     pub what: u8,
     pub desc: u8,

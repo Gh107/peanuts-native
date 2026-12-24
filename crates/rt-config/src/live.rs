@@ -46,7 +46,7 @@ pub struct PnLiveControls {
     /// `DM_VK_TEX_STATS`: up to 8 fragment shader keys to inspect sampled textures.
     pub tex_stats_keys: [AtomicU64; 8],
 
-    // ---- 32-bit atomic controls (157 fields: generation, 22 quick-menu, the Vulkan live controls) ----
+    // ---- 32-bit atomic controls (160 fields: generation, 22 quick-menu, the Vulkan live controls) ----
     /// Monotonic generation bumped when any control updates, replacing `vka_env_gen`.
     pub generation: AtomicU32,
 
@@ -353,6 +353,9 @@ pub struct PnLiveControls {
     pub readback_log: AtomicI32,
     /// `DM_NVN_OVERLAP_STATS`: frames between two reports of what an early `nvnSyncWait` could save (`<= 0` = off, default `0`).
     pub nvn_overlap_stats: AtomicI32,
+    /// `DM_VK_BIND_REUSE`: a stage with the inputs of the draw before keeps its bindings and descriptors (`0` = off, `1` = on,
+    /// `2` = made all the same and compared, default `0`).
+    pub bind_reuse: AtomicI32,
     /// `DM_NVN_TAIL_RELEASE`: `nvnSyncWait` returns at the frame's tail (`-1` = not set, as the game's profile says
     /// (`PnDrawConfig::tail_release`), `0` = off, `1` = on, `2` = on and checked, `3` = on with poison, default `-1`).
     pub nvn_tail_release: AtomicI32,
@@ -780,6 +783,7 @@ impl PnLiveControls {
             pso_miss_budget_ms: AtomicI32::new(-1),
             readback_log: AtomicI32::new(0),
             nvn_overlap_stats: AtomicI32::new(0),
+            bind_reuse: AtomicI32::new(0),
             nvn_tail_release: AtomicI32::new(-1),
             nvn_record_twin: AtomicI32::new(-1),
             tf_pass: AtomicI32::new(1),
@@ -1553,6 +1557,9 @@ impl PnLiveControls {
             "DM_NVN_OVERLAP_STATS" => {
                 self.nvn_overlap_stats.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
             }
+            "DM_VK_BIND_REUSE" => {
+                self.bind_reuse.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
+            }
             "DM_VK_TF_PASS" => {
                 self.tf_pass.store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);
             }
@@ -2163,6 +2170,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_RG_RULES",
     "DM_VK_READBACK_LOG",
     "DM_NVN_OVERLAP_STATS",
+    "DM_VK_BIND_REUSE",
     "DM_NVN_TAIL_RELEASE",
     "DM_NVN_RECORD_TWIN",
     "DM_VK_TF_PASS",
