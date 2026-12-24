@@ -343,19 +343,8 @@ static void pn_why(const cheat_t *c, char *out, size_t n) {
     if (L && out[L - 1] == ')') out[L - 1] = 0;
 }
 
-// Does the cheat wait on a button (opcode 8 or C4 anywhere in its program)? Decoded with a scratch cheat, so the cheat itself is never touched
-static int pn_holds(const cheat_t *c) {
-    static cheat_t probe;   // the decoder's scratch (it writes why / broken on a failure); callers hold g_lock
-    if (c->broken || c->label) return 0;
-    for (int a = 0; a < c->nins;) {
-        ins_t in;
-        int len = ins_dec(&probe, c->ins + a, c->nins - a, &in);
-        if (len <= 0) return 0;
-        if (in.op == 8 || in.op == 0xC4) return 1;
-        a += len;
-    }
-    return 0;
-}
+// Does the cheat wait on a button (opcode 8 or C4 anywhere in its program)?
+static int pn_holds(const cheat_t *c) { return !c->broken && !c->label && pn_hz_cheat_waits_on_keys(c->ins, (size_t)c->nins); }
 
 // The reason field: "" or "<token>:<detail>". The tokens the launcher maps to a player's words: rewritten (a word the rewriter changed or moved), nolist (no
 // main.changed.tsv: code writes refused), region (a write past main's image), unsupported (an opcode or form this host does not run), other; on a running cheat

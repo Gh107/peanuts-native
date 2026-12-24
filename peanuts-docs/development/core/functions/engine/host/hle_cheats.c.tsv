@@ -1,0 +1,10 @@
+kind	name	function	commit	fate	where	test	why
+function	cond_met			moved	crates/rt-horizon/src/cheat_vm.rs::met	crates/rt-horizon/src/cheat_vm.rs::comparisons_are_unsigned_and_unread_memory_is_zero	
+function	float_math			moved	crates/rt-horizon/src/cheat_vm.rs::float_math	crates/rt-horizon/src/cheat_vm.rs::float_math_by_width	
+function	ins_dec			moved	crates/rt-horizon/src/cheat_vm.rs::decode	crates/rt-horizon/src/cheat_vm.rs::verdicts_name_the_first_word_that_cannot_run	
+function	ins_unsupported			moved	crates/rt-horizon/src/cheat_vm.rs::set	crates/rt-horizon/src/cheat_vm.rs::verdicts_name_the_first_word_that_cannot_run	
+function	op_cond_begin			moved	crates/rt-horizon/src/cheat_vm.rs::opens_block	crates/rt-horizon/src/cheat_vm.rs::skipped_blocks_step_over_nested_ones	
+function	op_kind			moved	crates/rt-horizon/src/cheat_vm.rs::opcode	crates/rt-horizon/src/cheat_vm.rs::verdicts_name_the_first_word_that_cannot_run	
+function	value_word			moved	crates/rt-horizon/src/cheat_vm.rs::pn_hz_cheat_value_word	crates/rt-horizon/src/cheat_vm.rs::value_words_and_buttons	
+function	vm_skip			moved	crates/rt-horizon/src/cheat_vm.rs::skip	crates/rt-horizon/src/cheat_vm.rs::skipped_blocks_step_over_nested_ones	
+function	width_ok			moved	crates/rt-horizon/src/cheat_vm.rs::decode	crates/rt-horizon/src/cheat_vm.rs::verdicts_name_the_first_word_that_cannot_run	
