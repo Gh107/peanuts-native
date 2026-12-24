@@ -58,7 +58,7 @@ typedef struct NxTake { long long update; const char *const *without; int n_with
 NXIMPORT_API int nximport_write_nup_take(const char *out_nup, const char **inputs, int n_inputs, const char *base_title_id, const NxTake *take,
                         void (*progress)(void *user, const char *step, long long done, long long total), void *user);
 // The writer's reader threads (decrypt + decompress run in parallel; the .nup is the same whatever the count): n <= 0 = automatic (the NXIMPORT_THREADS
-// environment variable if set, else the online CPUs capped at 6). Set before nximport_write_nup; about 256 MiB of buffers are in flight whatever n.
+// environment variable if set, else the online CPUs capped at 6). Set before nximport_write_nup; about 64 MiB of buffers are in flight whatever n.
 NXIMPORT_API void nximport_set_threads(int n);
 // the base package next to an update. An update's package holds a full RomFS (its BKTR patch applied), so once the newest update has its own
 // exefs/main, exefs/main.npdm and a non-empty RomFS the base package is never read to play it: by default it is left out of the .nup (the base dump is

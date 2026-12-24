@@ -134,7 +134,7 @@ compressed file), `unpack` the bytes of its solid NCZs, `check` 0.
 
 `writeNup` is a pipeline: `n` reader threads decrypt + decompress consecutive chunks (4 MiB, cut at LZ4 entry ends) in parallel, one thread hashes in
 order, the calling thread writes in order and keeps every decision (extent places, equal-file sharing, the BKTR shortcut) in file order — the .nup is
-byte-identical whatever `n`, and at most ~256 MiB of chunks is in flight. SHA-256 uses the CPU's SHA instructions (ARMv8 SHA2 / x86 SHA-NI; the hash
+byte-identical whatever `n`, and at most ~64 MiB of chunks is in flight. SHA-256 uses the CPU's SHA instructions (ARMv8 SHA2 / x86 SHA-NI; the hash
 self-tests against FIPS vectors at start and falls back to the portable one). `n` defaults to the online CPUs capped at 6, or `NXIMPORT_THREADS` from
 the environment; `Native.setThreads(int)` (JNI `Java_dev_peanuts_importer_Native_setThreads`, declare it in the Java class to use it — writeNup's
 signature is unchanged) overrides both; `n <= 0` = automatic. `Progress.on` is still called on the calling thread, once per MiB.

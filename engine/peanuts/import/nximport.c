@@ -362,10 +362,10 @@ static void advance(Job *j, const char *step, uint64_t n) { while (n) { uint64_t
 // of consecutive chunks, by `threads` workers each with its own decompression scratch. A chunk (one ring slot, ~PIPE_CHUNK bytes) is a run of segments:
 // pieces of one big file, or many whole small files back to back (so a worker's cache still serves the LZ4 entry two neighbouring files share), cut
 // where an LZ4 entry ends (nx_sec_chunk_end) so no entry is decompressed by two workers. One hasher thread does the SHA-256 in order (the hash is one
-// serial chain per file), the caller's thread writes in order and keeps the bookkeeping. At most PIPE_BUDGET bytes are in flight.
-#define PIPE_SLOTS 64
+// serial chain per file), the caller's thread writes in order and keeps the bookkeeping. Each slot keeps its buffer (64 slots: 256 MB, no faster).
+#define PIPE_SLOTS 16
 #define PIPE_CHUNK (4u << 20)
-#define PIPE_BUDGET (256u << 20)
+#define PIPE_BUDGET (64u << 20)
 #define PIPE_MAX_SEGS 4096
 enum { SL_FREE, SL_QUEUED, SL_READ, SL_HASHED };
 typedef struct Seg { NxNode *f; uint64_t off; size_t len; NxNode *share; int first, last; } Seg;   // share: the base file to share (the BKTR shortcut); len 0 and no share: an empty file
