@@ -51,6 +51,20 @@ struct Slot {
     ran: Ran,
 }
 
+impl Slot {
+    /// What the first three parts after `done` ran, of `parts`: a tiled GPU may have begun the vertex work of the ones after
+    /// the one it is stuck in.
+    #[cold]
+    fn name(&self, h: &PnVkbExecHost, what: &str, done: u32, parts: u32) {
+        for part in done + 1..=parts.min(done + 3) {
+            let ran = self.ran.of(part);
+            if !ran.is_empty() {
+                h.red(format!("GPU {what}: part {part}{ran}"));
+            }
+        }
+    }
+}
+
 /// What a frame's submissions took, in ns on the GPU's clock.
 #[derive(Debug)]
 struct Frame {
@@ -341,11 +355,12 @@ impl Times {
             if ms >= 200.0 || all {
                 let after = top.wrapping_sub(self.first_top.load(Relaxed));
                 h.log(format!(
-                    "GPU time: part {} of the submission of frame {} being recorded ran {ms:.1} ms (top to bottom; its top {:.3} s after the first part's; read at {:.3} s)",
+                    "GPU time: part {} of the submission of frame {} being recorded ran {ms:.1} ms (top to bottom; its top {:.3} s after the first part's; read at {:.3} s){}",
                     seen + 1,
                     s.frame.load(Relaxed),
                     after as f64 * d.d.tick_ns / 1e9,
-                    (h.now)() as f64 / 1e9
+                    (h.now)() as f64 / 1e9,
+                    s.ran.of(seen + 1)
                 ));
             }
             self.seen.store(seen + 1, Relaxed);
@@ -438,13 +453,7 @@ impl Times {
                     s.frame.load(Relaxed),
                     done + 1
                 ));
-                // (a tiled GPU may have begun the vertex work of the ones after it)
-                for part in done + 1..=parts.min(done + 3) {
-                    let ran = s.ran.of(part);
-                    if !ran.is_empty() {
-                        h.red(format!("GPU stall: part {part}{ran}"));
-                    }
-                }
+                s.name(h, "stall", done, parts);
             }
         }
     }
@@ -459,6 +468,8 @@ impl Times {
                 s.parts.load(Relaxed).saturating_sub(1),
                 self.seen.load(Relaxed)
             ));
+            let handed = s.parts.load(Relaxed).saturating_sub(1);
+            s.name(h, "hang", self.seen.load(Relaxed), handed);
         }
     }
 
