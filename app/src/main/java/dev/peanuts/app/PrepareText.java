@@ -18,6 +18,8 @@ public final class PrepareText {   // Home and Prepare use the same failure summ
      * What a failed job's card offers: run the step again, go on with the check relaxed (Job "try_anyway"), nothing (this app cannot do it), or another app build
      * (this build is broken: no Retry; the release app offers Check for updates)
      */
+    /** Whether a failure's fix (Job.fix) says that only another version of the app can mend it */
+    public static boolean fixIsUpdate(String fix) { return FIX_UPDATE.equals(fix); }
     static final String FIX_RETRY = "retry", FIX_ANYWAY = "anyway", FIX_NONE = "none", FIX_UPDATE = "update";
 
     /**

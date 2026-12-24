@@ -367,6 +367,8 @@ final class Prepare {
                     continue;
                 }
                 String detail = o.optString("error_detail");
+                if (dev.peanuts.app.PrepareText.fixIsUpdate(o.optString("fix")) && dev.peanuts.app.Updater.available(c))
+                    throw new BuildListener.Failure(dev.peanuts.app.PrepareText.failureSummary(STEP_TEXT[si], err, detail), BuildListener.APP_UPDATE);
                 throw new BuildListener.Failure(dev.peanuts.app.PrepareText.failureSummary(STEP_TEXT[si], err, detail),
                         BuildWatch.full(err, detail) ? BuildListener.OUT_OF_SPACE : BuildListener.TOOL_STOPPED);   // a full disk: the card's Free up space, then Retry
             }

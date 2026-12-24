@@ -772,6 +772,10 @@ public final class BuildsPage {
             case BuildListener.VERSION_UNPLAYABLE:   // not Retry, which would resume the job and stop the same way (#2184)
                 if (!inArea) main.add(PUi.button(a, "Open the game page", PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> GameSheet.open(a, t.titleId))));
                 break;
+            case BuildListener.APP_UPDATE:
+                main.add(PUi.button(a, "Check for updates", PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> dev.peanuts.app.Updater.checkNow(a))));
+                main.add(PUi.button(a, "Retry", PUi.Kind.SOFT, Haptics.on(Haptics.Word.CLICK, v -> lib.resumeBuild(t))));   // after the update
+                break;
             default:
                 main.add(PUi.button(a, "Retry", PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> lib.resumeBuild(t))));
         }
