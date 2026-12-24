@@ -26,6 +26,24 @@ Push constants occupy 32 bytes: `nvn_format`, `width`, `height`, `row_blocks`, `
 
 Non-multiple-of-4 mip tail edge blocks clamp out-of-bounds texels to the valid sub-rectangle before constant detection and principal-axis fitting.
 
+### Blocks taken over without an encoder
+
+ASTC's 2-bit weights are 0, 21, 43 and 64 of 64: the thirds of BC1. Its 4-bit weights differ from BC7's by at most one. So these blocks keep their weights and endpoints, and nothing is searched:
+
+- **BC1 with four colours**, and with one colour: CEM 8, block mode `0x042`, endpoints of 8 bits.
+- **BC3 whose alpha is the same for all texels**: the same, with CEM 12 where that alpha is under 255.
+- **BC7 mode 6 without alpha**: CEM 8, `0x242`, `QUANT_192` endpoints.
+- **BC7 mode 5 with one alpha and no rotation**: as BC1.
+
+Everything else, and each block at an edge that isn't a multiple of 4, goes the way below. Mean squared error a channel against the decoded source, on 16,384 blocks each (llvmpipe; textures from a capture of Super Mario Odyssey, and pictures compressed with a plain encoder for BC7):
+
+| Blocks | Encoder | Taken over |
+|---|---:|---:|
+| BC1 (`0x46`) | 0.077 | 0.028 |
+| BC3 (`0x44`) | 0.807 | 0.218 |
+| BC3 (`0x48`) | 1.315 | 1.077 |
+| BC7, mode 6 only | 0.161 | 0.385 |
+
 ### ASTC 4x4 LDR Block Encoding
 
 Every 4x4 block selects one of three valid 128-bit ASTC 2D LDR layouts:
@@ -52,8 +70,8 @@ To avoid blue contraction surprises on hardware decoders, quantized endpoints en
 ### Host Verification
 
 - Both SPIR-V variants compile cleanly with NDK 28.2 `glslc.exe --target-env=vulkan1.1 -O` and pass `spirv-val.exe --target-env vulkan1.1` (exit code 0).
-  - Path A (`ASTC_PATH_A_SPV`): 21,498 words, magic `0x07230203`.
-  - Path B (`ASTC_PATH_B_SPV`): 21,486 words, magic `0x07230203`.
+  - Path A (`ASTC_PATH_A_SPV`): 35,669 words, magic `0x07230203`.
+  - Path B (`ASTC_PATH_B_SPV`): 35,655 words, magic `0x07230203`.
 - Unit and integration tests in `crates/rt-texture/tests/astc_encoder_tests.rs` implement an independent Khronos DFS ASTC 4x4 LDR decoder and verify:
   - Exact 5-trit BISE round-trip across all 243 trit tuples.
   - Strict monotonicity and mirror symmetry across `QUANT_192` (96 half-levels) and `QUANT_48` (24 half-levels).

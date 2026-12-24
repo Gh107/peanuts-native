@@ -1231,6 +1231,147 @@ uvec4 encode_bc5_cem4(uint r[16], uint g[16]) {
     return out_blk;
 }
 
+// ---------- Blocks whose weights and endpoints ASTC takes as they are ----------
+
+// The header and the endpoints of a block with one partition, `mode`'s weights and endpoints of 8 bits: CEM 8, with an
+// alpha (the same for all texels) under 255 CEM 12. The ends are ordered against blue contraction; true: swapped.
+bool direct_ends(uint mode, uvec3 e0, uvec3 e1, uint a, out uvec4 blk) {
+    bool swapped = e0.r + e0.g + e0.b > e1.r + e1.g + e1.b;
+    uvec3 lo = swapped ? e1 : e0;
+    uvec3 hi = swapped ? e0 : e1;
+    uint aa = a < 255u ? (a << 1u) | (a << 9u) : 0u;
+    blk = uvec4(mode | ((a < 255u ? 12u : 8u) << 13u) | (lo.r << 17u) | (hi.r << 25u),
+                (hi.r >> 7u) | (lo.g << 1u) | (hi.g << 9u) | (lo.b << 17u) | (hi.b << 25u),
+                (hi.b >> 7u) | aa, 0u);
+    return swapped;
+}
+
+// 16 weights of 2 bits, 0, 1/3, 2/3 and 1 (block mode 0x042, D=0, H=0, R=100): BC1's and BC7's own.
+uvec4 direct_2bit(uvec3 e0, uvec3 e1, uint a, uint weights) {
+    uvec4 blk;
+    if (direct_ends(0x042u, e0, e1, a, blk)) {
+        weights = ~weights;
+    }
+    blk.w = bitfieldReverse(weights);
+    return blk;
+}
+
+// The colours of a BC1 block of four: its indices 0, 1, 2 and 3 stand for the weights 0, 1, 1/3 and 2/3.
+uvec4 direct_bc1(uint w0, uint w1, uint a) {
+    uint lsb = 0x55555555u;
+    uint weights = ((w1 & lsb) << 1u) | ((w1 ^ (w1 >> 1u)) & lsb);
+    return direct_2bit(unpack_rgb565(w0 & 0xFFFFu).rgb, unpack_rgb565(w0 >> 16u).rgb, a, weights);
+}
+
+// The alpha all texels of a BC3 block have, or 256.
+uint one_alpha(uint w0, uint w1) {
+    uint k = (w0 >> 16u) & 7u;
+    uint each = k * 0x49249249u;
+    if (((w0 >> 16u) | (w1 << 16u)) != each || (w1 >> 16u) != (((each << 1u) | (k >> 2u)) & 0xFFFFu)) {
+        return 256u;
+    }
+    uint a0 = w0 & 0xFFu;
+    uint a1 = (w0 >> 8u) & 0xFFu;
+    if (k < 2u) {
+        return k == 0u ? a0 : a1;
+    }
+    if (a0 > a1) {
+        return ((8u - k) * a0 + (k - 1u) * a1 + 3u) / 7u;
+    }
+    return k < 6u ? ((6u - k) * a0 + (k - 1u) * a1 + 2u) / 5u : (k == 6u ? 0u : 255u);
+}
+
+uint bits_at(uvec4 blk, uint pos, uint count) {
+    return read_bits(blk, pos, count);
+}
+
+// BC7's mode 6 without alpha, and its mode 5 with one alpha and no rotation.
+bool direct_bc7(uvec4 blk, out uvec4 to) {
+    uvec3 e0, e1;
+    if ((blk.x & 0x7Fu) == 0x40u && (blk.y >> 17u) == 0x7FFFu && (blk.z & 1u) == 1u) {
+        // Mode 6: 7 bits and a last one an end, 4-bit weights. Alpha is 255 at both ends (bits 49 to 64).
+        uint q[6];
+        uint m[6];
+        uint t[6];
+        for (uint i = 0u; i < 6u; i++) {
+            quant_192((bits_at(blk, 7u + i * 7u, 7u) << 1u) | 1u, m[i], t[i], q[i]);
+        }
+        uint lo = (blk.z & ~15u) | ((blk.z >> 1u) & 7u);
+        uint hi = blk.w;
+        uint o = 0u;
+        if (q[0] + q[2] + q[4] > q[1] + q[3] + q[5]) {
+            o = 1u;
+            lo = ~lo;
+            hi = ~hi;
+        }
+        // Block mode 0x242, CEM 8, QUANT_192 (encode_opaque_cem8)
+        to = uvec4(0x242u | (8u << 13u), 0u, bitfieldReverse(hi), bitfieldReverse(lo));
+        uint pos = 17u;
+        write_bise_trit_group(to, pos, m[o], m[1u - o], m[2u + o], m[3u - o], m[4u + o],
+                              t[o], t[1u - o], t[2u + o], t[3u - o], t[4u + o], 6u, 5u);
+        write_bise_trit_group(to, pos, m[5u - o], 0u, 0u, 0u, 0u, t[5u - o], 0u, 0u, 0u, 0u, 6u, 1u);
+        return true;
+    }
+    if ((blk.x & 0xFFu) == 0x20u) {
+        // Mode 5: 7 bits a colour's end, 8 bits an alpha's, 2-bit weights each
+        uint a = bits_at(blk, 50u, 8u);
+        if (a != bits_at(blk, 58u, 8u)) {
+            return false;
+        }
+        for (uint c = 0u; c < 3u; c++) {
+            e0[c] = bc7_expand(bits_at(blk, 8u + c * 14u, 7u), 7u);
+            e1[c] = bc7_expand(bits_at(blk, 15u + c * 14u, 7u), 7u);
+        }
+        uint weights = (blk.z >> 2u) & 1u;
+        weights |= bits_at(blk, 67u, 30u) << 2u;
+        to = direct_2bit(e0, e1, a, weights);
+        return true;
+    }
+    return false;
+}
+
+// Whether the block needs no encoder, and then its ASTC block.
+bool direct(uint fmt, uint bidx, out uvec4 to) {
+    to = uvec4(0u);
+    if (fmt == 0x41u || fmt == 0x45u || fmt == 0x42u || fmt == 0x46u) {
+        uint si = pc.src_word_off + bidx * 2u;
+        uint w0 = src_words[si];
+        uint w1 = src_words[si + 1u];
+        if ((fmt == 0x42u || fmt == 0x46u) && (w0 & 0xFFFFu) <= (w0 >> 16u)) {
+            // Three colours and transparent black (index 3), or one colour
+            if ((w0 & 0xFFFFu) != (w0 >> 16u) || (w1 & (w1 >> 1u) & 0x55555555u) != 0u) {
+                return false;
+            }
+            to = encode_void_extent(unpack_rgb565(w0 & 0xFFFFu));
+            return true;
+        }
+        to = direct_bc1(w0, w1, 255u);
+        return true;
+    }
+    if (fmt == 0x44u || fmt == 0x48u) {
+        uint si = pc.src_word_off + bidx * 4u;
+        uint a = one_alpha(src_words[si], src_words[si + 1u]);
+        if (a > 255u) {
+            return false;
+        }
+        to = direct_bc1(src_words[si + 2u], src_words[si + 3u], a);
+        return true;
+    }
+    if (fmt == 0x4Du || fmt == 0x4Eu) {
+        uint si = pc.src_word_off + bidx * 4u;
+        return direct_bc7(uvec4(src_words[si], src_words[si + 1u], src_words[si + 2u], src_words[si + 3u]), to);
+    }
+    return false;
+}
+
+void put(uint bx, uint by, uint bidx, uvec4 blk) {
+#if defined(PATH_IMAGE) && PATH_IMAGE
+    imageStore(dst_img, ivec2(int(bx), int(by)), blk);
+#else
+    dst_blocks[pc.dst_block_off + bidx] = blk;
+#endif
+}
+
 void main() {
     uint bx = gl_GlobalInvocationID.x;
     uint by = gl_GlobalInvocationID.y;
@@ -1243,6 +1384,12 @@ void main() {
     uint bidx = by * pc.row_blocks + bx;
     uvec4 px[16];
     uint fmt = pc.nvn_format;
+    // A block at the edge repeats texels, so its weights are not the source's.
+    uvec4 as_it_is;
+    if ((bx + 1u) * 4u <= pc.width && (by + 1u) * 4u <= pc.height && direct(fmt, bidx, as_it_is)) {
+        put(bx, by, bidx, as_it_is);
+        return;
+    }
     if (fmt == 0x41u || fmt == 0x45u) {
         uint si = pc.src_word_off + bidx * 2u;
         decode_bc1(src_words[si], src_words[si + 1u], false, px);
@@ -1342,9 +1489,5 @@ void main() {
         }
     }
 
-#if defined(PATH_IMAGE) && PATH_IMAGE
-    imageStore(dst_img, ivec2(int(bx), int(by)), out_blk);
-#else
-    dst_blocks[pc.dst_block_off + bidx] = out_blk;
-#endif
+    put(bx, by, bidx, out_blk);
 }
