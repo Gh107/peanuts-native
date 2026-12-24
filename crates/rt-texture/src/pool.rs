@@ -97,6 +97,8 @@ pub struct Slots {
     /// Slots written, and of them those that held another view (rewritten under parts that may read it).
     pub writes: u64,
     pub changes: u64,
+    /// Slots of an image that went which hold zeros in its place, or did until an image took them.
+    pub zeroed: u64,
 }
 
 impl Slots {
@@ -108,6 +110,7 @@ impl Slots {
             aside: Vec::new(),
             writes: 0,
             changes: 0,
+            zeroed: 0,
         }
     }
 
@@ -161,6 +164,7 @@ impl Slots {
         };
         self.writes += 1;
         self.changes += u64::from(old.view != 0);
+        self.zeroed += u64::from(old.image == GONE && image == 0);
         Some(old.view)
     }
 

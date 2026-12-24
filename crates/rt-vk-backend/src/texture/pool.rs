@@ -90,6 +90,12 @@ pub(super) fn image_lost(im: *const PnTexImg) {
     }
 }
 
+/// Slots of images that went, evicted or not, which were given zeros, since the start: the placeholders and
+/// [`pn_vkb_pool_rest`]'s.
+pub(super) fn zeroed() -> u64 {
+    SLOTS.iter().map(|slots| lock(slots).zeroed).sum()
+}
+
 impl Tex {
     /// A set of its own with these bindings: its layout and the set, or the `VkResult` that ended it.
     fn lone_set(
