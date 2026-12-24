@@ -390,7 +390,7 @@ impl Nca {
         };
         let mut tb = vec![0u8; tsize as usize];
         if s.crypt_type == CRYPT_NONE {
-            self.file.read_at(self.base_off + at, &mut tb)?;
+            self.raw_read(at, &mut tb)?;
         } else {
             let mut tmpl = s.ctr;
             tmpl[4..8].copy_from_slice(&(generation << 16).to_be_bytes());
@@ -588,6 +588,15 @@ impl Nca {
         }
     }
 
+    /// The NCA's own bytes at `at`, which a damaged table may put anywhere
+    fn raw_read(&self, at: u64, buf: &mut [u8]) -> Result<()> {
+        let pos = self
+            .base_off
+            .checked_add(at)
+            .ok_or_else(|| NxError(format!("{}: offset {at:#x} is outside the file", self.id)))?;
+        Ok(self.file.read_at(pos, buf)?)
+    }
+
     /// A section's own bytes (a patch section's too, its tables: with its own counter)
     fn plain_read(&self, sec: usize, off: u64, buf: &mut [u8]) -> Result<()> {
         let s = self.sec(sec)?;
@@ -604,7 +613,7 @@ impl Nca {
         }
         let abs = s.off + off; // the position in the NCA, which the counter counts
         match s.crypt_type {
-            CRYPT_NONE => Ok(self.file.read_at(self.base_off + abs, buf)?),
+            CRYPT_NONE => self.raw_read(abs, buf),
             CRYPT_CTR | CRYPT_BKTR => self.ctr_read(self.key()?, &s.ctr, abs, abs, buf),
             t => Err(NxError(format!(
                 "{}: section {sec} uses encryption type {t} (not supported)",
@@ -651,7 +660,7 @@ impl Nca {
                         ))
                     })?;
                 match s.crypt_type {
-                    CRYPT_NONE => self.file.read_at(self.base_off + abs, part)?,
+                    CRYPT_NONE => self.raw_read(abs, part)?,
                     CRYPT_CTR => self.ctr_read(self.key()?, &s.ctr, abs, s.off + off, part)?,
                     t => {
                         return Err(NxError(format!(
@@ -812,8 +821,7 @@ impl Nca {
         };
         if head > 0 {
             let mut b = [0u8; 16];
-            self.file
-                .read_at(self.base_off + abs - skip as u64, &mut b)?;
+            self.raw_read(abs - skip as u64, &mut b)?;
             ctr_apply(key, ctr_for(tmpl, cabs - skip as u64), &mut b);
             buf[..head].copy_from_slice(&b[skip..skip + head]);
         }
@@ -821,14 +829,14 @@ impl Nca {
         let (at, cat) = (abs + head as u64, cabs + head as u64);
         if mid > 0 {
             let m = &mut buf[head..head + mid];
-            self.file.read_at(self.base_off + at, m)?;
+            self.raw_read(at, m)?;
             ctr_apply(key, ctr_for(tmpl, cat), m);
         }
         let tail = buf.len() - head - mid;
         if tail > 0 {
             let (at, cat) = (at + mid as u64, cat + mid as u64);
             let mut b = [0u8; 16];
-            self.file.read_at(self.base_off + at, &mut b)?;
+            self.raw_read(at, &mut b)?;
             ctr_apply(key, ctr_for(tmpl, cat), &mut b);
             buf[head + mid..].copy_from_slice(&b[..tail]);
         }
@@ -1056,8 +1064,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_sparse_section() {
+    /// Sparse section 0 of an NCA: `data`'s halves with zeros between; the first half's entry says it lies at `first` (0: where it does)
+    fn sparse_nca(data: &[u8], first: u64, crypt_type: u8) -> Vec<u8> {
         // virtual 0..0x200 from body 0, 0x200..0x400 zeros (the update's), 0x400..0x600 from body 0x200: each decrypted with its virtual position's
         // counter; the table after the data, with the section's counter whose generation half is the sparse generation << 16
         use super::super::crypto::xts_encrypt;
@@ -1066,8 +1074,7 @@ mod tests {
         let mut tmpl = [0u8; 16];
         tmpl[..8].copy_from_slice(&tmpl_hi.to_be_bytes());
         let key = Aes128Key::new(&testdump::BODY_KEY);
-        let data: Vec<u8> = (0..0x400u32).map(|i| (i * 13 + 1) as u8).collect();
-        let mut body = data.clone();
+        let mut body = data.to_vec();
         ctr_apply(&key, ctr_for(&tmpl, 0xC00), &mut body[..0x200]); // virtual 0 at section offset 0xC00
         ctr_apply(&key, ctr_for(&tmpl, 0xC00 + 0x400), &mut body[0x200..]); // virtual 0x400
         let mut table = vec![0u8; 0x8000];
@@ -1076,7 +1083,7 @@ mod tests {
         let set = &mut table[0x4000..];
         set[4..8].copy_from_slice(&3u32.to_le_bytes());
         set[8..16].copy_from_slice(&0x600u64.to_le_bytes());
-        for (j, (virt, phys, patch)) in [(0u64, 0u64, 0u32), (0x200, 0, 1), (0x400, 0x200, 0)]
+        for (j, (virt, phys, patch)) in [(0u64, first, 0u32), (0x200, 0, 1), (0x400, 0x200, 0)]
             .iter()
             .enumerate()
         {
@@ -1087,7 +1094,9 @@ mod tests {
         }
         let mut gtmpl = tmpl;
         gtmpl[4..8].copy_from_slice(&((generation as u32) << 16).to_be_bytes());
-        ctr_apply(&key, ctr_for(&gtmpl, pbase + toff), &mut table);
+        if crypt_type == CRYPT_CTR {
+            ctr_apply(&key, ctr_for(&gtmpl, pbase + toff), &mut table);
+        }
         let mut hdr = vec![0u8; 0xC00];
         hdr[0x200..0x204].copy_from_slice(b"NCA3");
         let total = pbase + toff + table.len() as u64;
@@ -1103,7 +1112,7 @@ mod tests {
         hdr[0x244..0x248].copy_from_slice(&9u32.to_le_bytes());
         let fh = 0x400;
         hdr[fh + 2] = FS_ROMFS;
-        hdr[fh + 4] = CRYPT_CTR;
+        hdr[fh + 4] = crypt_type;
         hdr[fh + 0x140..fh + 0x148].copy_from_slice(&tmpl_hi.to_le_bytes());
         hdr[fh + 0x148..fh + 0x150].copy_from_slice(&toff.to_le_bytes());
         hdr[fh + 0x150..fh + 0x158].copy_from_slice(&(table.len() as u64).to_le_bytes());
@@ -1122,6 +1131,13 @@ mod tests {
         );
         hdr.extend(body);
         hdr.extend(table);
+        hdr
+    }
+
+    #[test]
+    fn a_sparse_section() {
+        let data: Vec<u8> = (0..0x400u32).map(|i| (i * 13 + 1) as u8).collect();
+        let hdr = sparse_nca(&data, 0, CRYPT_CTR);
         let nca = open(
             testdump::nsp(&[("s.nca", &hdr)]),
             "s.nca",
@@ -1145,6 +1161,31 @@ mod tests {
             &data[0x200..0x218],
             "a read across two entries, the second one relocated"
         );
+    }
+
+    /// An entry 16 bytes before 2^64: past it once the NCA's place in its file is added. A whole block, the end of one, the start of one, and plain bytes
+    #[test]
+    fn a_sparse_entry_that_wraps() {
+        let first = u64::MAX - 0xF - 0xC00;
+        for (crypt_type, off, len) in [
+            (CRYPT_CTR, 0, 16),
+            (CRYPT_CTR, 3, 13),
+            (CRYPT_CTR, 0, 5),
+            (CRYPT_NONE, 0, 16),
+        ] {
+            let nca = sparse_nca(&[0; 0x400], first, crypt_type);
+            let nca = open(
+                testdump::nsp(&[("s.nca", &nca)]),
+                "s.nca",
+                &testdump::keys(),
+            )
+            .unwrap();
+            let e = nca.read(0, off, &mut vec![0; len]).unwrap_err();
+            assert!(
+                e.0.contains("0xfffffffffffffff0 is outside the file"),
+                "{e}"
+            );
+        }
     }
 
     #[test]

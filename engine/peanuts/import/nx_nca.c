@@ -358,7 +358,7 @@ static int sparse_load(NxNca *n, int s, const uint8_t *fh) {
     sp->phys_base = pbase;
     if (cnt) {
         if (!n->key_ok && S->crypt_type != 1) NX_FAIL("%s: %s", n->id, n->key_why);
-        if (tsize < 0x8000 || tsize > (256u << 20) || pbase + toff + tsize > n->size) NX_FAIL("%s: section %d: sparse table out of bounds", n->id, s);
+        if (tsize < 0x8000 || tsize > (256u << 20) || pbase > n->size || toff > n->size - pbase || tsize > n->size - pbase - toff) NX_FAIL("%s: section %d: sparse table out of bounds", n->id, s);
         if (!(tb = malloc((size_t)tsize))) NX_FAIL("out of memory");
         uint8_t tmpl[16]; memcpy(tmpl, S->ctr, 16); uint32_t g = (uint32_t)gen << 16; for (int j = 0; j < 4; j++) { tmpl[7 - j] = (uint8_t)g; g >>= 8; }
         if (S->crypt_type == 1 ? nca_read(n, tb, (size_t)tsize, pbase + toff) : ctr_read(n, tmpl, pbase + toff, tb, (size_t)tsize)) goto fail;
@@ -469,7 +469,7 @@ static int comp_load(NxNca *n, int s) {
     NxSection *S = &n->sec[s]; const uint8_t *ci = n->hdr + 0x400 + 0x200 * s + 0x178; uint8_t *tb = NULL; NxComp *c = NULL;
     uint64_t toff = u64(ci), tsize = u64(ci + 8); uint32_t cnt = u32(ci + 0x18);
     if (memcmp(ci + 0x10, "BKTR", 4) || u32(ci + 0x14) != 1) NX_FAIL("%s: section %d: bad compression table header", n->id, s);
-    const uint32_t per = (0x4000 - 0x10) / 0x18, sets = cnt ? (cnt + per - 1) / per : 0;
+    const uint32_t per = (0x4000 - 0x10) / 0x18, sets = cnt / per + (cnt % per != 0);
     if (!cnt || sets > (0x4000 - 0x10) / 8) NX_FAIL("%s: section %d: %u compression entries (not supported)", n->id, s, cnt);   // more than 1.39 M entries would need L2 nodes
     uint64_t need = (uint64_t)0x4000 * (1 + sets);
     if (tsize < need || tsize > (256u << 20) || toff > UINT64_MAX - tsize) NX_FAIL("%s: section %d: compression table out of bounds", n->id, s);
