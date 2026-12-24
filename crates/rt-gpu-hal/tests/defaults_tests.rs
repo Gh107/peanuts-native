@@ -86,6 +86,8 @@ fn today(
             0
         } else if q {
             PN_QCOM_CHUNK_PASS_DRAWS
+        } else if driver_id == VK_DRIVER_ID_MESA_TURNIP {
+            150
         } else {
             600
         },
@@ -510,7 +512,17 @@ fn only_the_adreno_810_keeps_passes_whole_on_qualcomms_driver() {
         assert_eq!(split(q, version, true), 0, "{version:#x}");
         assert_eq!(split(q, version, false), PN_QCOM_CHUNK_PASS_DRAWS, "{version:#x}");
     }
-    assert_eq!(split(VK_DRIVER_ID_MESA_TURNIP, QCOM_512_800_74, true), 600);
+    assert_eq!(split(VK_DRIVER_ID_MESA_TURNIP, QCOM_512_800_74, true), 150);
+}
+
+/// igawa6#1358: from 320 draws a part on, Turnip draws Breath of the Wild's shrines in tile memory and Link comes out black.
+#[test]
+fn turnip_splits_a_pass_before_the_part_has_320_draws() {
+    for a810 in [false, true] {
+        let d = hal_named(VK_DRIVER_ID_MESA_TURNIP, 0x0680_2063, false, a810);
+        assert_eq!((d.chunk_draws_default, d.chunk_pass_default), (150, 150));
+        assert!(d.chunk_draws_default < 320 && (1..320).contains(&d.chunk_pass_default));
+    }
 }
 
 #[test]
@@ -621,7 +633,7 @@ fn chunk_defaults_and_qcom_img_decl_by_backend() {
     assert_eq!((panvk.chunk_draws_default, panvk.chunk_pass_default), (150, 0));
 
     let turnip = hal(VK_DRIVER_ID_MESA_TURNIP, VK_VENDOR_QUALCOMM, 0x0680_2063, false);
-    assert_eq!((turnip.chunk_draws_default, turnip.chunk_pass_default), (150, 600));
+    assert_eq!((turnip.chunk_draws_default, turnip.chunk_pass_default), (150, 150));
 
     let generic = hal(0, 0x1234, 0, false);
     assert_eq!((generic.chunk_draws_default, generic.chunk_pass_default), (150, 600));

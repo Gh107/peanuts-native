@@ -229,6 +229,8 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         // Turnip. Any version of the driver: nothing shows that a newer one does better.
         PnGpuBackend::QualcommStock if input.adreno_810 => (150, 0),
         PnGpuBackend::QualcommStock => (150, PN_QCOM_CHUNK_PASS_DRAWS),
+        // Below 320: Turnip draws larger parts in tile memory, where Breath of the Wild's shrines come out wrong (igawa6#1358).
+        PnGpuBackend::TurnipAdreno => (150, 150),
         _ => (150, 600),
     };
     PnBackendDefaults {

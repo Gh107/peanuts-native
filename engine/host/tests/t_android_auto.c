@@ -10,7 +10,7 @@ enum { VKA_DRV_QCOM = 8, VKA_DRV_TURNIP = 18 };
 static PnBackendDefaults hal_turnip(void) {
     return (PnBackendDefaults){.version = PN_BACKEND_DEFAULTS_VERSION, .subgroup_pin = true, .shuffle_lds = true, .quad_shfl = true, .img_decl = true, .prewarm_threads = 4,
                                .prewarm_startup = true, .pso_single_slot = true, .cs_warm = true, .dyn_filter = true, .push_delta = true, .d16_depth_split = true, .oq_sysmem = true,
-                               .turnip_debug_env = true, .present_queue = true, .present_gate_wait_ms = 30, .zshare_big_color = true, .fsr3_wave = true, .ds_clear_pass = true, .chunk_draws_default = 150, .chunk_pass_default = 600};
+                               .turnip_debug_env = true, .present_queue = true, .present_gate_wait_ms = 30, .zshare_big_color = true, .fsr3_wave = true, .ds_clear_pass = true, .chunk_draws_default = 150, .chunk_pass_default = 150};
 }
 static PnBackendDefaults hal_qcom(int old) {
     return (PnBackendDefaults){.version = PN_BACKEND_DEFAULTS_VERSION, .qcom_old = old, .subgroup_pin = !old, .subgroup_gs = true, .one_lane_profile = true, .gs_fill = true, .img_decl = !old,

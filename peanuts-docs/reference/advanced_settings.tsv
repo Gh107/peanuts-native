@@ -353,7 +353,7 @@ DM_VK_BLEND_COPY	developer	Graphics			text			both
 DM_VK_CAPS_OFF	developer	Diagnostics			text			both						
 DM_VK_CHUNK	developer	Graphics			text		150 (0 on Mali stock and PowerVR)	both						
 DM_VK_CHUNK_FIRST	developer	Graphics			text			both						
-DM_VK_CHUNK_PASS	developer	Graphics			text		600 on Turnip and other drivers; 150 on Qualcomm's driver (0 on the Adreno 810); 0 on Mali, PanVK and PowerVR	both						
+DM_VK_CHUNK_PASS	developer	Graphics			text		150 on Turnip and Qualcomm's driver (0 there on the Adreno 810); 0 on Mali, PanVK and PowerVR; 600 on other drivers	both						
 DM_VK_CLASSIC_RP	advanced	Performance	Classic render passes		toggle			game		Game settings > Classic render passes				
 DM_VK_COALESCE_PCT	developer	Graphics			text			both						
 DM_VK_COMPILE_TRACE	developer	Diagnostics			text			both						

@@ -492,7 +492,7 @@ int vka_rp_flush_wait(void) {
     g_n_fw++;   // a command buffer switch for the wait (the statistics' flush waits)
     return 1;
 }
-// DM_VK_CHUNK_PASS defaults come from the HAL (600 on Turnip/generic; PN_QCOM_CHUNK_PASS_DRAWS on Qualcomm stock; 0 on TBDR Mali, PanVK, PowerVR and the Adreno 810).
+// DM_VK_CHUNK_PASS defaults come from the HAL (150 on Turnip, 600 on a generic driver; PN_QCOM_CHUNK_PASS_DRAWS on Qualcomm stock; 0 on TBDR Mali, PanVK, PowerVR and the Adreno 810).
 // Each in-pass split ends the pass and opens it again with loadOp LOAD, a store and a load of its targets on a tiler.
 static int chunk_pass_eff(int set) { return set >= 0 ? set : vka_hal_no_midpass_split() ? 0 : (int)vka_hal_defaults()->chunk_pass_default; }   // PEANUTS: DM_VK_CHUNK_PASS as set (-1: the HAL decides, 0 on TBDR Mali/PowerVR)
 // PEANUTS: DM_VK_RG_SHADOW: the part and pass switches this submission is replayed with, for the render graph to plan with (vka_rg_facts.c)
