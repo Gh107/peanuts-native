@@ -224,6 +224,8 @@ static const char *exec_report_times(uint32_t *profile) {
     return EXEC_STR(PnConfigStrId_NvnGpuTs);
 }
 static const PnVkbClearHost clear_host;   // (Clears)
+// Through the table at each call: the watchdog can be put around the driver's function while the game runs (vka_dev.c wd_install)
+static VkResult exec_pipelines(VkDevice d, VkPipelineCache c, uint32_t n, const VkGraphicsPipelineCreateInfo *i, const VkAllocationCallbacks *a, VkPipeline *p) { return vk.vkCreateGraphicsPipelines(d, c, n, i, a, p); }
 static void exec_setup(void) {   // the callbacks, and the device once there is one
     static int host, dev;
     if (!host) {
@@ -253,7 +255,7 @@ static void exec_setup(void) {   // the callbacks, and the device once there is 
             .clear_attachments = FN(vkCmdClearAttachments), .clear_color_image = FN(vkCmdClearColorImage), .clear_depth_image = FN(vkCmdClearDepthStencilImage), .bind_pipeline = FN(vkCmdBindPipeline),
             .push_constants = FN(vkCmdPushConstants), .set_viewport = FN(vkCmdSetViewport), .set_scissor = FN(vkCmdSetScissor), .set_stencil_write_mask = FN(vkCmdSetStencilWriteMask),
             .set_stencil_reference = FN(vkCmdSetStencilReference), .draw = FN(vkCmdDraw), .create_pipeline_layout = FN(vkCreatePipelineLayout), .create_shader = FN(vkCreateShaderModule),
-            .create_pipelines = FN(vkCreateGraphicsPipelines),
+            .create_pipelines = (PnVkbFn)exec_pipelines,
 #undef FN
         },
     };
@@ -714,6 +716,7 @@ static void clr_written(vka_img *im, int line) { vka_img_written_at(im, -1, "cle
 static void clr_as_target(vka_img *im, bool srgb) {   // texture readback: a colour clear counts as a use as a colour target, as a pass does (noted with the write that follows: vka_readback.inc)
     if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed) && !im->is_video) vka_rb_color = (uint8_t)(1 + srgb);
 }
+static void clr_operation(void) { g_stat_ops++; }
 static void clr_barrier(void *cb, int line) { vka_barrier_at(cb, "clears.rs", line); }
 static void clr_barrier_from(void *cb, uint32_t stage, uint32_t access, int line) {
     vka_barrier_stages_at(cb, stage, access, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, "clears.rs", line);
@@ -723,21 +726,20 @@ static void clr_end(void *cb, uint32_t stage, uint32_t access, const vka_img *im
     vka_gbar_clear_end(cb, stage, access, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, im);
 }
 static const PnVkbClearHost clear_host = {
-    .cmd = clr_cmd, .end_pass = vka_rp_end_why, .prepare = clr_prepare, .rescale = clr_rescale, .in_pass = clr_in_pass, .image = clr_image, .own = clr_own, .view = clr_view, .written = clr_written,
+    .cmd = clr_cmd, .end_pass = vka_rp_end_why, .prepare = clr_prepare, .rescale = clr_rescale, .in_pass = clr_in_pass, .image = clr_image, .own = clr_own, .view = clr_view, .written = clr_written, .operation = clr_operation,
     .as_target = clr_as_target, .barrier = clr_barrier, .barrier_from = clr_barrier_from, .clear_only = clr_only, .clear_end = clr_end, .pipeline_changed = vka_dyn_invalidate,
 };
 static const PnVkbTargets *targets(void) {
     static PnVkbTargets t;
     t = (PnVkbTargets){.targets = S.has_rt ? &S.rt : NULL, .scissor = S.has_sc ? &S.sc : NULL, .scaled = vka_rs_on() != 0, .scale = vka_rs_q, .log = g_rcl > 0, .frame = g_frame};
 #ifdef TESTLAB_INJECT_CLEAR
-    // Testlab injection: ignore the bound scissor and clear the whole target, so a
+    // Testlab injection: ignore the bound scissor and clear the whole target, colour or depth, so a
     // scissored clear writes outside its rectangle (gfx.clear.readback reads the wrong texel).
     t.scissor = NULL;
 #endif
     return &t;
 }
 static void cleared(uint32_t did) {   // what a clear did, counted
-    g_stat_ops += did & PN_VKB_CLEARS;
     if (did & PN_VKB_CLEARED_IN_PASS) g_n_pclear++;
     if (did & PN_VKB_CLEAR_UNSCALED) vka_rs_st.skip++;
     if (did & PN_VKB_CLEAR_LOGGED) g_rcl--;

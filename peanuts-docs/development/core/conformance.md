@@ -290,7 +290,7 @@ When a conformance scenario fails or degrades, the scenario ID and `detail` stri
 | `rg.coalesce` | `rp > 1` or `bar_kept != 3` | `vka_draw.c` / `vka_exec.c`: accidental RenderPass split or dropped `DM_VK_BAR_KEEP` optimization |
 | `perf.soak` | `timed_out=1`, `slope_rss > 2.0 MiB`, `rss_delta > 12.0 MiB` | `vka_dev.c` queue submission hang, per-frame descriptor/buffer leak, or GPU thermal stall |
 | `fg.chain_smoke` | `dummy=0`, `slabs > 8`, `pcache_hits < 22/22` | `lsfg_chain.c`: broken 1x1 dummy descriptor fallback, `lslab` pool overflow, or `g_pcache` eviction |
-| `gfx.clear.readback` | `full_px_diff > 1`, `scissor_px_diff > 1`, `readback_ok == 0`, `fence=timed out` | `vka_exec.c` (`clear_color`, `vka_clear_outside`, scissor rectangle) or `crates/rt-gpu-hal/src/clear_readback.rs` RGBA8 comparator |
+| `gfx.clear.readback` | `full_px_diff > 1`, `scissor_px_diff > 1`, `readback_ok == 0`, `fence=timed out` | `crates/rt-vk-backend/src/exec/clears.rs` (`color`, `outside`, `scissored`) or `crates/rt-gpu-hal/src/clear_readback.rs` RGBA8 comparator |
 
 ## Contributor and community test workflow
 

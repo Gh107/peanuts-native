@@ -14,7 +14,7 @@ use crate::facts::PnVkbRect;
 use crate::texture::pn_vkb_tex_format;
 use rt_ir::objects::{PnNvnTexture, PnNvnTextureView};
 use rt_ir::{PClearColor, PClearDs, PClearTex, PScissor, PSetRt};
-use rt_rendergraph::{PN_RG_END_CLEAR, pn_rg_color_clear_value};
+use rt_rendergraph::{PN_RG_END_CLEAR, pn_rg_clear_load_ops, pn_rg_color_clear_value};
 use rt_texture::format::PnFormatPlan;
 use rt_texture::image::PnTexImg;
 use rt_texture::res_scale::{pn_tex_rs_region, pn_tex_rs_span};
@@ -80,6 +80,8 @@ pub struct PnVkbClearHost {
     ) -> u64,
     /// The GPU writes the image; `line` of the file `clears.rs` says where.
     pub written: unsafe extern "C" fn(image: *mut PnTexImg, line: c_int),
+    /// An operation is recorded, before the barrier that ends it: the statistics count it to that barrier.
+    pub operation: unsafe extern "C" fn(),
     /// The image is cleared as a colour target through a view that is sRGB or not (texture readback).
     pub as_target: unsafe extern "C" fn(image: *mut PnTexImg, srgb: bool),
     /// A full memory barrier, and one from a stage and its accesses to everything after it.
@@ -108,12 +110,11 @@ pub struct PnVkbTargets {
     pub frame: u64,
 }
 
-/// What a clear did, for the replay's counters: how many it recorded; one into the open pass; it was left out as its targets
-/// could not be brought to one scale; it logged a line for [`PnVkbTargets::log`].
-pub const PN_VKB_CLEARS: u32 = 3;
-pub const PN_VKB_CLEARED_IN_PASS: u32 = 4;
-pub const PN_VKB_CLEAR_UNSCALED: u32 = 8;
-pub const PN_VKB_CLEAR_LOGGED: u32 = 16;
+/// What a clear did, for the replay's counters: it went into the open pass; it was left out as its targets could not be
+/// brought to one scale; it logged a line for [`PnVkbTargets::log`].
+pub const PN_VKB_CLEARED_IN_PASS: u32 = 1;
+pub const PN_VKB_CLEAR_UNSCALED: u32 = 2;
+pub const PN_VKB_CLEAR_LOGGED: u32 = 4;
 
 /// Where a render target's view, or a clear's, lies in an image.
 struct Part {
@@ -253,7 +254,10 @@ impl Clearing<'_> {
 
     fn written(&self, im: *mut PnTexImg, line: u32) {
         // SAFETY: a live image.
-        unsafe { (self.c.written)(im, line as c_int) }
+        unsafe {
+            (self.c.written)(im, line as c_int);
+            (self.c.operation)();
+        }
     }
 
     fn barrier(&self, cmd: Handle, line: u32) {
@@ -320,15 +324,12 @@ impl Clearing<'_> {
             clear: *value,
             ..Default::default()
         };
-        let loaded = |aspect| Attachment {
-            load: if by_load && aspects & aspect != 0 {
-                CLEAR
-            } else {
-                LOAD
-            },
-            ..a
-        };
-        let (depth, stencil) = (loaded(ASPECT_DEPTH), loaded(ASPECT_STENCIL));
+        let (mut depth, mut stencil) = (a, a);
+        // SAFETY: results of its own; `VkAttachmentLoadOp`s.
+        unsafe {
+            let (d, s) = (&raw mut depth.load, &raw mut stencil.load);
+            pn_rg_clear_load_ops(by_load, aspects, d.cast(), s.cast());
+        }
         let on = |a: &Attachment, yes| if yes { &raw const *a } else { std::ptr::null() };
         let i = RenderingInfo {
             area: PnVkbRect {
@@ -759,9 +760,9 @@ impl Clearing<'_> {
                 self.channels(image, &f, &p, rect, c.mask as u32, &clear.outside);
                 self.barrier(self.cmd(), line!());
             }
-            return 1;
+            return 0;
         }
-        let mut did = 1 | self.pass_or_end(&clear);
+        let mut did = self.pass_or_end(&clear);
         if self.cmd().is_null() {
             return did;
         }
@@ -847,20 +848,20 @@ impl Clearing<'_> {
             self.written(image, line!());
             self.barrier(self.cmd(), line!());
             if aspects == 0 {
-                return 1;
+                return 0;
             }
             self.outside(&clear);
             self.written(image, line!());
-            return 2;
+            return 0;
         } else if self.pass_or_end(&clear) != 0 {
             self.written(image, line!());
-            return 1 | PN_VKB_CLEARED_IN_PASS;
+            return PN_VKB_CLEARED_IN_PASS;
         } else if self.cmd().is_null() {
             return 0;
         }
         self.outside(&clear);
         self.written(image, line!());
-        1
+        0
     }
 
     fn texture(&self, c: &PClearTex) -> u32 {
@@ -964,7 +965,7 @@ impl Clearing<'_> {
             );
             self.written(image, line!());
             self.barrier(self.cmd(), line!());
-            return 1;
+            return 0;
         }
         let covers = x == 0 && y == 0 && w as u32 >= lw && h as u32 >= lh;
         if covers && f.vk == im.f.vk && (!volume || (p.layer == 0 && p.layers == all)) {
@@ -990,7 +991,7 @@ impl Clearing<'_> {
             };
             self.in_own_pass(&part, f.vk, ASPECT_COLOR, &value, false);
         }
-        let mut did = 1;
+        let mut did = 0;
         if self.t.log && volume {
             did |= PN_VKB_CLEAR_LOGGED;
             let own = if f.vk == im.f.vk {

@@ -131,7 +131,7 @@ struct Made<K> {
     layout: u64,
     shaders: Vec<u64>,
     pipelines: Vec<(K, u64)>,
-    /// Its layout or its shaders could not be made: not tried again.
+    /// Its layout or its shaders could not be made, and are not tried again (a colour clear's; a stencil clear tries again).
     failed: bool,
 }
 
@@ -197,19 +197,17 @@ impl Rects {
         refused: impl Fn(Refused),
     ) -> (u64, u64) {
         let mut made = lock(&self.stencil);
-        if made.layout == 0 && made.pipelines.is_empty() {
-            let shaders = d
-                .layout(STAGE_VERTEX, PLACE as u32)
-                .and_then(|layout| Ok((layout, d.shader(&d.d.triangle)?)));
-            match shaders {
-                Ok((layout, vertex)) => {
-                    made.layout = layout;
-                    made.shaders = vec![vertex];
+        if made.shaders.is_empty() {
+            let setup = |made: &mut Made<_>| {
+                if made.layout == 0 {
+                    made.layout = d.layout(STAGE_VERTEX, PLACE as u32)?;
                 }
-                Err(r) => {
-                    refused(Refused::Setup(r));
-                    return (0, 0);
-                }
+                made.shaders.push(d.shader(&d.d.triangle)?);
+                Ok(())
+            };
+            if let Err(r) = setup(&mut made) {
+                refused(Refused::Setup(r));
+                return (0, 0);
             }
         }
         let p = made.get((format, samples), 8, |m| {

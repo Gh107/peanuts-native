@@ -21,8 +21,6 @@ pub(super) const VIEW_2D: i32 = 1;
 pub(super) const VIEW_2D_ARRAY: i32 = 5;
 pub(super) const USAGE_COLOR: u32 = 0x10;
 pub(super) const USAGE_DEPTH: u32 = 0x20;
-pub(super) const LOAD: i32 = 0;
-pub(super) const CLEAR: i32 = 1;
 pub(super) const STAGE_VERTEX: u32 = 1;
 pub(super) const STAGE_PIXEL: u32 = 0x10;
 pub(super) const FRONT_AND_BACK: u32 = 3;
@@ -141,7 +139,8 @@ pub struct ClearRect {
     pub layers: u32,
 }
 
-/// The Vulkan functions this part calls, from the replay's table once everything that wraps one is in it.
+/// The Vulkan functions this part calls, from the replay's table once everything that wraps one for good is in it. What is
+/// wrapped while a game runs (`DM_VK_WATCHDOG`) is a function that looks into the table.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PnVkbExecFns {

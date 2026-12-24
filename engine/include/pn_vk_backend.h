@@ -321,16 +321,14 @@ extern uint32_t g_diag;
 #define PN_VKB_DYN_DEPTH_LOOP 2147483648
 
 /**
- * What a clear did, for the replay's counters: how many it recorded; one into the open pass; it was left out as its targets
- * could not be brought to one scale; it logged a line for [`PnVkbTargets::log`].
+ * What a clear did, for the replay's counters: it went into the open pass; it was left out as its targets could not be
+ * brought to one scale; it logged a line for [`PnVkbTargets::log`].
  */
-#define PN_VKB_CLEARS 3
+#define PN_VKB_CLEARED_IN_PASS 1
 
-#define PN_VKB_CLEARED_IN_PASS 4
+#define PN_VKB_CLEAR_UNSCALED 2
 
-#define PN_VKB_CLEAR_UNSCALED 8
-
-#define PN_VKB_CLEAR_LOGGED 16
+#define PN_VKB_CLEAR_LOGGED 4
 
 #define QueryPoolInfo_OCCLUSION 0
 
@@ -1687,7 +1685,8 @@ typedef struct PnVkbSpirv {
 typedef void (*PnVkbFn)(void);
 
 /**
- * The Vulkan functions this part calls, from the replay's table once everything that wraps one is in it.
+ * The Vulkan functions this part calls, from the replay's table once everything that wraps one for good is in it. What is
+ * wrapped while a game runs (`DM_VK_WATCHDOG`) is a function that looks into the table.
  */
 typedef struct PnVkbExecFns {
     PnVkbFn begin_query;
@@ -1824,6 +1823,10 @@ typedef struct PnVkbClearHost {
      * The GPU writes the image; `line` of the file `clears.rs` says where.
      */
     void (*written)(vka_img *image, int line);
+    /**
+     * An operation is recorded, before the barrier that ends it: the statistics count it to that barrier.
+     */
+    void (*operation)(void);
     /**
      * The image is cleared as a colour target through a view that is sRGB or not (texture readback).
      */

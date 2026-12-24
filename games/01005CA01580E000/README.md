@@ -20,7 +20,7 @@ Update 1.0.2 (`v65536`) over the base game, SDK 13.3.2. Atlus GFD / Needle on NV
 - **Resolved:** the first boot trapped in `SetupSurfaceInfoMemoryInside`, at `main+0x1028fbc`, asserting `ctx.memorySize <= localmemsetupinfo.memorySize`. A 16x16 RGBA8 texture with flags `0x44` (`IMAGE | LINEAR_RENDER_TARGET`) and stride 128 received only 1 KB from the host; the game independently calculated 2 KB. The general fix is linked below. No executable cut is needed.
 
 - **Resolved:** the casino clears only alpha on a 1920x1080 RGBA8 texture (`mask 0x8`). The general partial-channel texture clear implementation preserves RGB and supports explicit regions; no game-specific override is needed.
-- **Resolved on Android:** the Vulkan host skipped that alpha-only clear (`[RED] vk: ClearTexture with channel mask 0x8 is not on Vulkan yet: skipped`), and the battle party HUD (portrait, HP/SP) then drew against stale alpha: black portraits with white speckles (issue #433). Channel-masked colour clears are now drawn with the mask as the colour write mask (`vka_exec.c` `color_masked`); log line `colour clear with channel mask 0x8 drawn`. Thor, Turnip, 2026-11-29: party HUD clean in the first casino battle.
+- **Resolved on Android:** the Vulkan host skipped that alpha-only clear (`[RED] vk: ClearTexture with channel mask 0x8 is not on Vulkan yet: skipped`), and the battle party HUD (portrait, HP/SP) then drew against stale alpha: black portraits with white speckles (issue #433). Channel-masked colour clears are now drawn with the mask as the colour write mask (`crates/rt-vk-backend/src/exec/clears.rs` `channels`); log line `colour clear with channel mask 0x8 drawn`. Thor, Turnip, 2026-11-29: party HUD clean in the first casino battle.
 
 ## Files and builds
 

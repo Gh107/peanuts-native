@@ -64,10 +64,10 @@ def generate(lib: str, new: bool) -> str:
                         '-include', 'stdbool.h', '-include', str(ROOT / 'crates/desktop-host/include/desktop_compat.h'), '-D__ANDROID__=1', '-DPN_HAS_RT_CONFIG=1',
                         *(f'-I{i}' for i in includes), str(src), lib, '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
         env = {**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0'}
-        runs = [subprocess.Popen([str(exe), str(i)], stdout=subprocess.PIPE, env=env) for i in range(RUNS)]
+        runs = [subprocess.Popen([str(exe), str(i)], stdout=subprocess.PIPE, env=env) for i in [*range(RUNS), *([99] if new else [])]]
         out = [r.communicate()[0].decode('utf-8') for r in runs]
         if any(r.returncode for r in runs):
-            raise SystemExit('the program failed')
+            raise SystemExit(f'the program failed in runs {[i for i, r in enumerate(runs) if r.returncode]}')
         return ''.join(out)
 
 

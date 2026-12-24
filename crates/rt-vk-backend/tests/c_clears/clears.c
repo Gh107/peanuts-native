@@ -63,7 +63,12 @@ static struct { int lose_at_prepare, lose_at_end, takes, scale, no_view, view_go
 static void lose(int yes) { if (yes) g_cb = NULL; }
 void vka_rp_prep_clear(const p_set_rt *rt, int has) { EVENT(1, "prepare"); hash(rt == &S.rt); hash(has); lose(next.lose_at_prepare); }
 // (the old code ended the pass again right after a depth clear it did not take; there is nothing left to end then)
-void vka_rp_end_why(uint32_t why) { if (g_last == 2) return; EVENT(2, "end pass"); hash(why); lose(next.lose_at_end); }
+void vka_rp_end_why(uint32_t why) {
+#ifndef NEW
+    if (g_last == 2) return;
+#endif
+    EVENT(2, "end pass"); hash(why); lose(next.lose_at_end);
+}
 int vka_rp_rs(const p_set_rt *rt, int has) { EVENT(3, "rescale"); hash(rt == &S.rt); hash(has); return next.scale; }
 int vka_rp_clear(const p_set_rt *rt, int has, const vka_dstate *d, const vka_pclear *c) {
     EVENT(4, "in the pass"); hash(rt == &S.rt); hash(has); hash(d == &S.d); hash(c->ci); hash(c->im->serial); hash(c->fmt); hash(c->asp); hash(c->lv); hash(c->l0); hash(c->nl);
@@ -80,19 +85,21 @@ VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAsp
     return (VkImageView)(uintptr_t)(0x10000 + im->serial * 64 + l0);
 }
 void vka_img_written_at(vka_img *im, int level, const char *file, int at) { EVENT(8, "written"); hash(im->serial); hash(level); hash(vka_rb_color); vka_rb_color = 0; }
-void vka_barrier_at(VkCommandBuffer cb, const char *file, int at) { EVENT(9, "barrier"); hash((uintptr_t)cb); }
+// (the statistics count the operations before a barrier to it)
+void vka_barrier_at(VkCommandBuffer cb, const char *file, int at) { EVENT(9, "barrier"); hash((uintptr_t)cb); hash(g_stat_ops); }
 void vka_barrier_stages_at(VkCommandBuffer cb, VkPipelineStageFlags s, VkAccessFlags sa, VkPipelineStageFlags d, VkAccessFlags da, const char *file, int at) {
-    EVENT(10, "barrier from"); hash((uintptr_t)cb); hash(s); hash(sa); hash(d); hash(da);
+    EVENT(10, "barrier from"); hash((uintptr_t)cb); hash(g_stat_ops); hash(s); hash(sa); hash(d); hash(da);
 }
 void vka_gbar_try_clear_only(VkCommandBuffer cb, const vka_img *im) { EVENT(11, "clear only"); hash((uintptr_t)cb); hash(im->serial); }
 void vka_gbar_clear_end(VkCommandBuffer cb, VkPipelineStageFlags s, VkAccessFlags sa, VkPipelineStageFlags d, VkAccessFlags da, const vka_img *im) {
     EVENT(12, "clear end"); hash((uintptr_t)cb); hash(s); hash(sa); hash(d); hash(da); hash(im->serial);
 }
-// (a draw whose layer had no view: the old code left the draws' state as it was, although it had bound a pipeline for the layers before)
-void vka_dyn_invalidate(void) { if (next.view_gone) return; EVENT(13, "state again"); }
+// (a draw whose layer had no view: the old code left the draws' state as it was, although it had bound a pipeline for the layers before; today's code sets it again)
+static int g_again;
+void vka_dyn_invalidate(void) { if (next.view_gone) { g_again++; return; } EVENT(13, "state again"); }
 
 // ---------- the GPU
-static uint64_t g_made; static int g_refuses, g_layout_bytes;   // g_refuses: one of so many creations fails, 0 none
+static uint64_t g_made; static int g_refuses, g_layout_bytes, g_no_shader;   // g_refuses: one of so many creations fails, 0 none
 static VkResult refused(void) { return g_refuses && !rnd(g_refuses) ? -(int)(1 + rnd(3)) : 0; }
 static VkResult f_layout(VkDevice d, const VkPipelineLayoutCreateInfo *i, const VkAllocationCallbacks *a, VkPipelineLayout *out) {
     EVENT(20, "layout"); hash((uintptr_t)d); hash(i->sType); hash(i->flags); hash(i->setLayoutCount); hash(i->pushConstantRangeCount);
@@ -102,7 +109,7 @@ static VkResult f_layout(VkDevice d, const VkPipelineLayoutCreateInfo *i, const 
 static VkResult f_shader(VkDevice d, const VkShaderModuleCreateInfo *i, const VkAllocationCallbacks *a, VkShaderModule *out) {
     EVENT(21, "shader"); hash(i->sType); hash(i->flags); hash(i->codeSize); hash_words(i->pCode, i->codeSize);
     // (never the stencil clears' shader: the old code went on without one at the next clear)
-    VkResult r = g_layout_bytes == 24 ? 0 : refused(); if (!r) *out = (VkShaderModule)(uintptr_t)++g_made; return r;
+    VkResult r = g_no_shader ? -1 : g_layout_bytes == 24 ? 0 : refused(); if (!r) *out = (VkShaderModule)(uintptr_t)++g_made; return r;
 }
 static void hash_from(const void *p, size_t from, size_t to) { hash_words((const char *)p + from, to - from); }
 #define FROM(p, type, first, last) hash_from(p, offsetof(type, first), offsetof(type, last))
@@ -278,6 +285,20 @@ static void step(void) {
     else helper_pipeline();
     hash(g_stat_ops); hash(g_n_pclear); hash(vka_rs_st.skip); hash(g_rcl); hash((uintptr_t)g_cb);
 }
+#ifdef NEW
+static int stencil_again(void) {   // a stencil clear whose shader is refused is made at the next one, with the layout there is
+    p_clear_ds c = {0, 0, 1, 0x0f};
+    vka_img *im = &images[2]; tex_t *t = &textures[2];
+    has_image[2] = 1; t->d.format = NVN_FORMAT_DEPTH24_STENCIL8; vka_fmt_of(t->d.format, &im->f);
+    im->aspect = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT; im->usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    S.has_rt = 1; S.rt.depth = t; S.rt.has_dview = 0; S.has_sc = 0; S.rc_skip = 0; next = (typeof(next)){.scale = 1}; g_cb = (VkCommandBuffer)0x100;
+    im->base = 0; memset(g_events, 0, sizeof g_events);
+    g_no_shader = 1; replay(OP_CLEAR_DS, &c); replay(OP_CLEAR_DS, &c);
+    if (g_events[20] != 1 || g_events[21] != 2 || g_events[34]) return 1;
+    g_no_shader = 0; replay(OP_CLEAR_DS, &c);
+    return g_events[20] != 1 || g_events[21] != 3 || !g_events[34];
+}
+#endif
 int main(int argc, char **argv) {
     unsigned run = argc > 1 ? atoi(argv[1]) : 0;
     long from = getenv("TRACE") ? atol(getenv("TRACE")) : -1;
@@ -293,12 +314,18 @@ int main(int argc, char **argv) {
     vka_rs_q = run % 2 ? PN_TEX_RS_ONE : (uint32_t[]){2, 3, 6, 8}[run / 2 % 4];
     g_refuses = (int[]){0, 9, 0, 3}[run / 4 % 4]; few = run % 3 * 2; g_repeats = run % 5 ? 1 : 40;
     formats(); exec_setup(); make_images(); state();
+#ifdef NEW
+    if (run == 99) return stencil_again();
+#endif
     for (int i = 1; i <= 20000; i++) {
         g_trace = from >= 0 && i > from && i <= from + 1000;
         if (g_trace) fprintf(stderr, "step %d\n", i);
         step();
         if (i % 1000 == 0) printf("%u %d %016llx\n", run, i, (unsigned long long)g_sum);
     }
+#ifdef NEW
+    if (!g_again) return 1;
+#endif
     if (getenv("EVENTS")) for (int i = 0; i < 35; i++) fprintf(stderr, "%d:%u ", i, g_events[i]);
     return 0;
 }
