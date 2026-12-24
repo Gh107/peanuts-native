@@ -95,6 +95,7 @@ final class KitFile {
         private File file;
         private Steps steps;
         private volatile boolean stopped;
+        private boolean placing;   // the kit is on its way in: a Cancel tapped just before counts no more (main thread)
         private Runnable ended;
 
         Import(Activity a, String wanted, Runnable then, Runnable ended) { this.a = a; app = a.getApplicationContext(); this.wanted = wanted; this.then = then; this.ended = ended; }
@@ -126,7 +127,7 @@ final class KitFile {
         }
         private interface Work { void run() throws IOException, PnkImporter.PnkException; }
         private void closeSteps() { if (steps != null) steps.close(); steps = null; }
-        private void open(String icon, String title, String sub, String note, boolean cancel, String... s) { closeSteps(); steps = new Steps(a, icon, title, sub, note, cancel ? () -> { stopped = true; drop(); } : null, s); }
+        private void open(String icon, String title, String sub, String note, boolean cancel, String... s) { closeSteps(); steps = new Steps(a, icon, title, sub, note, cancel ? () -> { if (placing) return; stopped = true; drop(); } : null, s); }
 
         private static final String NOTHING = "Nothing on this device was changed.";
 
@@ -277,6 +278,7 @@ final class KitFile {
         private void put(PnkImporter.ProbeResult p, boolean unsigned, String held) {
             File f = file;
             if (f == null) return;
+            placing = true;
             open("kit", "Putting the kit in place", p.name + ", build kit " + p.version, "The kit you have now stays in use until this one is complete.", false, "Unpacking the kit", "Making its settings ready");
             work(() -> {
                 String id = p.titleId.toUpperCase(Locale.ROOT);

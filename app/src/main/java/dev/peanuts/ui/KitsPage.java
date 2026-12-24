@@ -298,7 +298,7 @@ public final class KitsPage extends Activity {
                 if (isDestroyed()) return;
                 checking = false;
                 offline = !net;
-                refused = ok || offline ? null : companions ? "The catalog of companions could not be read." : "The list of kits was not used. " + (reason == null ? "" : reason);
+                refused = ok || offline ? null : companions ? CATALOG : "The list of kits was not used. " + (reason == null ? "" : reason);
                 if (reason != null) android.util.Log.w("peanuts", "kits: not checked: " + reason);
                 if (ok && !companions) KitsUi.kitChanged();
                 work();
@@ -306,6 +306,8 @@ public final class KitsPage extends Activity {
             });
         }, "kits-check").start();
     }
+
+    private static final String CATALOG = "The catalog of companions could not be read.";
 
     /** Whether the device has a network: a check that failed all the same was refused, or GitHub did not answer */
     private static boolean online(Context c) {
@@ -415,12 +417,15 @@ public final class KitsPage extends Activity {
                 net = all != null;
                 l = KitShelf.companions(c, all);
             } else l = KitShelf.kits(c);
-            boolean reached = net;
+            boolean reached = net, network = net || online(c);
             runOnUiThread(() -> {
                 loading = false;
                 if (isDestroyed()) return;
                 items = l;
-                if (!reached) offline = true;
+                if (!reached) {
+                    offline = !network;
+                    if (network) refused = CATALOG;
+                }
                 if (again) { again = false; load(); return; }
                 filters();
                 show();

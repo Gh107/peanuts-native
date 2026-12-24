@@ -282,7 +282,7 @@ final class KitVersions {
             PUi.add(c, act, 10, PUi.wrap());
             c.setOnClickListener(Haptics.on(Haptics.Word.CLICK, v -> { if (KitWork.of(item.key()) == null || !KitWork.of(item.key()).runs()) e.run.run(); }));
         }
-        if (e.drop != null) PUi.add(c, PUi.button(a, "Forget", PUi.Kind.QUIET, Haptics.on(Haptics.Word.TICK, v -> e.drop.run())), 6, PUi.wrap());
+        if (e.drop != null) PUi.add(c, PUi.button(a, "Forget", PUi.Kind.QUIET, Haptics.on(Haptics.Word.TICK, v -> { if (KitWork.of(item.key()) == null || !KitWork.of(item.key()).runs()) e.drop.run(); })), 6, PUi.wrap());
         c.setContentDescription(KitShelf.number(e.version) + (day == null ? "" : ", " + day) + (e.state.isEmpty() ? "" : ". " + e.state) + (e.app == null || e.app.isEmpty() ? "" : ". App " + e.app + " or newer") + (e.facts.isEmpty() ? "" : ". " + e.facts)
                 + said(e) + (e.action == null ? "" : ". " + e.action));
         bars.add(new View[] {c, bar, words, act, state});
