@@ -781,6 +781,9 @@ pub struct PnShaderConfig {
     pub fout_comps: bool,
     /// `DM_VK_GS_CLAIM`: wrap geometry shader memory writes in per-primitive claim (default `true`).
     pub gs_claim: bool,
+    /// `DM_VK_DEMOTE_KILL`: a pixel discarded before its shader samples goes on as a helper, as on the console, where the
+    /// device can (`crates/rt-pso` demote_kill; default `true`).
+    pub demote_kill: bool,
     /// `DM_VK_POOL_RELAY`: on a device without vertex-pipeline stores, a vertex module's texture pool reads are passed
     /// to the pixel stage, which reports them (`crates/rt-pso` relay): `0` = off (default), `1` = on.
     pub pool_relay: i32,
@@ -825,6 +828,7 @@ impl Default for PnShaderConfig {
             fout_comps: true,
             gs_claim: true,
             pool_relay: 0,
+            demote_kill: true,
             alpha_freeze: true,
             spec_fold: false,
             pos_invariant: false,

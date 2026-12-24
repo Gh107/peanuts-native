@@ -367,6 +367,7 @@ DM_VK_CS_LANE	developer	Performance			text			both
 DM_VK_CS_WARM	developer	Performance			text		1 on Turnip, 0 elsewhere; DM_VK_CS_WARM=1 forces it on	both						
 DM_VK_CUBE_VIEW_FIX	developer	Diagnostics			text			both						
 DM_VK_DEFER_FREE	developer	Graphics			text			both						
+DM_VK_DEMOTE_KILL	developer	Graphics			toggle		1 (on) where the device can	both						
 DM_VK_DEPTH_EQ_RELAX	developer	Diagnostics			toggle		0 (off), 1 on	both						
 DM_VK_DEPTH_FEEDBACK_SPLIT	developer	Diagnostics			text			both						
 DM_VK_DEPTH_OFF_OP	developer	Diagnostics			text			both						

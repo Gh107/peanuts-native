@@ -1026,6 +1026,9 @@ impl PnEngineConfig {
         if let Some(v) = get_nonempty("DM_VK_POS_INVARIANT") {
             self.shader.pos_invariant = parse_c_bool(&v).unwrap_or(false);
         }
+        if let Some(v) = get_nonempty("DM_VK_DEMOTE_KILL") {
+            self.shader.demote_kill = parse_c_bool(&v).unwrap_or(true);
+        }
         if let Some(v) = get_nonempty("DM_VK_ALPHA_FREEZE") {
             self.shader.alpha_freeze = parse_c_bool(&v).unwrap_or(true);
         }

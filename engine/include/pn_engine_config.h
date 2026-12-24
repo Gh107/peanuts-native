@@ -2773,6 +2773,11 @@ typedef struct PnShaderConfig {
      */
     bool gs_claim;
     /**
+     * `DM_VK_DEMOTE_KILL`: a pixel discarded before its shader samples goes on as a helper, as on the console, where the
+     * device can (`crates/rt-pso` demote_kill; default `true`).
+     */
+    bool demote_kill;
+    /**
      * `DM_VK_POOL_RELAY`: on a device without vertex-pipeline stores, a vertex module's texture pool reads are passed
      * to the pixel stage, which reports them (`crates/rt-pso` relay): `0` = off (default), `1` = on.
      */

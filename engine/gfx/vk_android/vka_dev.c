@@ -471,7 +471,7 @@ static int init_once(void) {
     V.tess = f2.features.tessellationShader; V.depth_clamp = f2.features.depthClamp; V.fill_lines = f2.features.fillModeNonSolid; V.depth_bias_clamp = f2.features.depthBiasClamp;
     V.multi_vp = f2.features.multiViewport;
     V.clip_dist = f2.features.shaderClipDistance;
-    V.demote = dev_v13 ? (int)f13.shaderDemoteToHelperInvocation : 0;
+    V.demote = dev_v13 & (int)f13.shaderDemoteToHelperInvocation & DEV_CFG(shader.demote_kill, 1);
     V.a2c = 1; V.vstores = f2.features.vertexPipelineStoresAndAtomics; V.fstores = f2.features.fragmentStoresAndAtomics; V.mesh = x_mesh && fmesh.meshShader; V.task = V.mesh && fmesh.taskShader;
     int has_tl = f12.timelineSemaphore || (x_tl && f_tl.timelineSemaphore);
     int has_dr = dev_v13 ? f13.dynamicRendering : (x_dr && f_dr.dynamicRendering);

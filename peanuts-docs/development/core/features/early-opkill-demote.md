@@ -26,18 +26,18 @@ This pass runs at shader-module creation time in `rt-pso` (not in the offline sh
 
 ```mermaid
 flowchart TD
-    A["vkCreateShaderModule (vka_shader.c)"] --> B{"g_has_demote != 0?"}
-    B -->|"No (Vulkan < 1.3 or feature false)"| C["Pass SPIR-V unchanged to g_csm_next"]
+    A["vkCreateShaderModule (rt-vk-backend pipeline/driver.rs)"] --> B{"V.demote != 0?"}
+    B -->|"No (Vulkan < 1.3, no feature or DM_VK_DEMOTE_KILL=0)"| C["Pass SPIR-V unchanged to the driver"]
     B -->|"Yes"| D["demote_early_kill(words, true)"]
     D --> E{"Fragment entry point?"}
     E -->|"No (VS/TCS/TES/GS/CS/TS/MS)"| C
     E -->|"Yes"| F{"Any OpKill in void fn before implicit derivative?"}
     F -->|"No (late kill, no deriv, non-void, already demote)"| C
     F -->|"Yes"| G["Insert OpCapability 5379 if missing<br/>Insert OpExtension if SPIR-V < 1.6 and missing<br/>Replace early OpKill with OpDemoteToHelperInvocation + OpBranch to the block after its if"]
-    G --> H["Submit rewritten module to g_csm_next and free buffer"]
+    G --> H["Submit rewritten module to the driver"]
 ```
 
-Derived modules created internally by `crates/rt-pso/src/relay_cache.rs` (texture-pool relay pairs, specialization-folded modules, and `ClipDistance[0]` lowered pairs) call `g_csm_next` directly through `relay_make`, bypassing `csm_pfb`. To cover those modules identically, `pn_pso_relay_init` accepts `PN_PSO_INIT_DEMOTE_KILL` (bit 4, value `16`), and `make_module` applies `demote_early_kill_made` alongside `pos_invariant_made`.
+Derived modules created internally by `crates/rt-pso/src/relay_cache.rs` (texture-pool relay pairs, specialization-folded modules, and `ClipDistance[0]` lowered pairs) go to the driver through `relay_make`. To cover those modules identically, `pn_pso_relay_init` accepts `PN_PSO_INIT_DEMOTE_KILL` (bit 4, value `16`), and `make_module` applies `demote_early_kill_made` alongside `pos_invariant_made`.
 
 ### What follows `OpDemoteToHelperInvocation`
 
@@ -57,7 +57,9 @@ The pass first wrote `OpReturn` there. That ends the pixel just as `OpKill` did:
 | `OpDemoteToHelperInvocation; OpReturn` | Valid in `void` functions | Stops before the samples | Only where there is no block to go on to |
 | `OpDemoteToHelperInvocation; OpBranch` to the merge block of the kill's `if` | Valid: the `if` has no `else`, so its header branches to that block too, and every ID used there is still defined on all paths | Runs the samples and gives its neighbours their derivatives | **Selected** |
 
-The kill keeps the `OpReturn` when its `if` has an `else` (the merge block may use IDs only the other arm defines) and when the merge block starts with `OpPhi` (it would need a value for the new edge).
+The kill keeps the `OpReturn` when its `if` has an `else` (the merge block may use IDs only the other arm defines), when the merge block starts with `OpPhi` (it would need a value for the new edge) or ends nowhere (`OpUnreachable`), and when the block with the kill is no arm of an `if` of its own: one that a loop or a `switch` is left to. `if (c) break;` branches straight to such a block, and a kill there must not lead back into the loop.
+
+Code after a discard now runs in the discarded pixels too, as it does on the console: `DM_VK_DEMOTE_KILL=0` leaves `OpKill` as it was, for a comparison.
 
 For non-void helper functions, non-entry helper functions (which return to a caller instead of terminating the fragment invocation), and entry points shared with any non-Fragment execution model, the pass leaves `OpKill` untouched as a safe conservative fallback.
 
@@ -147,7 +149,7 @@ Expected behavior across supported backends (all unmeasured on real hardware and
 | Backend / Driver | Expected Behavior | Caveat / Risk |
 | --- | --- | --- |
 | Qualcomm Adreno Turnip | Should accept `OpDemoteToHelperInvocation` cleanly on Vulkan 1.3 and keep quad derivatives well-defined on early-discard shaders. | Needs ABBA visual and shader-time checks on alpha-tested foliage and particle titles. |
-| Qualcomm Adreno Stock | Should avoid extra helper-invocation lifetime widening where the driver exposes `shaderDemoteToHelperInvocation`. | Older 512.x drivers must be checked for compiler regressions on `OpDemoteToHelperInvocation; OpReturn`. |
+| Qualcomm Adreno Stock | Should avoid extra helper-invocation lifetime widening where the driver exposes `shaderDemoteToHelperInvocation`. | Older 512.x drivers must be checked for compiler regressions on `OpDemoteToHelperInvocation`. |
 | Arm Mali Stock (TBDR) | Should use native demote semantics in fragment shading on Vulkan 1.3 Valhall/Immortalis GPUs. | Early-Z interaction with `EarlyFragmentTests` twins stays safe because both twins receive the same lowering. |
 | Arm Mali PanVK | Should compile cleanly when Vulkan 1.3 `shaderDemoteToHelperInvocation` is reported true. | If PanVK ever misreports or fails on specific modules, `V.demote` can be gated behind a HAL default in a follow-up patch. |
 | Imagination PowerVR | Should remain a no-op on pre-1.3 drivers and use demote on 1.3 drivers that advertise the feature. | Requires real-device testing on PowerVR hardware before assuming performance improvement. |
@@ -183,7 +185,7 @@ Unit tests in `crates/rt-pso/src/demote_kill.rs`:
 - `shared_entry_point_with_non_fragment_stage_is_skipped`
 - `non_void_helper_function_is_skipped`
 - `invalid_and_truncated_modules_return_none`
-- `c_abi_alloc_and_null_safety`
+- `a_kill_after_a_loop_does_not_go_back_into_it`
 - `crates/rt-pso/tests/header.rs` (`checked_in_header_matches_cbindgen`)
 
 ### Commands Executed

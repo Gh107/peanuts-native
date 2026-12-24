@@ -381,6 +381,7 @@ fn battle1_key_coverage_is_complete_and_unique() {
         "DM_VK_TEX_DYN",
         "DM_VK_CS_IMG_UBO",
         "DM_VK_FOUT_COMPS",
+        "DM_VK_DEMOTE_KILL",
         "DM_VK_GS_CLAIM",
         "DM_VK_POOL_RELAY",
         "DM_VK_ALPHA_FREEZE",
@@ -611,6 +612,7 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
     assert!(cfg.shader.cs_img_ubo);
     assert!(cfg.shader.fout_comps);
     assert!(cfg.shader.gs_claim);
+    assert!(cfg.shader.demote_kill);
     assert_eq!(cfg.shader.pool_relay, 0);
     assert!(cfg.shader.alpha_freeze, "on by default");
     assert!(!cfg.shader.spec_fold, "off until measured");
@@ -785,6 +787,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     env.insert("DM_VK_ONE_LANE".into(), "1,0xaaaa,0xbbbb".into());
     env.insert("DM_VK_FOUT_COMPS".into(), "0".into());
     env.insert("DM_VK_GS_CLAIM".into(), "0".into());
+    env.insert("DM_VK_DEMOTE_KILL".into(), "0".into());
     env.insert("DM_VK_POOL_RELAY".into(), "3".into());
     env.insert("DM_VK_ALPHA_FREEZE".into(), "0".into());
     env.insert("DM_VK_SPEC_FOLD".into(), "1".into());
@@ -991,6 +994,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     assert_eq!(&cfg.shader.one_lane_keys[..2], &[0xaaaa, 0xbbbb]);
     assert!(!cfg.shader.fout_comps);
     assert!(!cfg.shader.gs_claim);
+    assert!(!cfg.shader.demote_kill);
     assert_eq!(cfg.shader.pool_relay, 1, "clamped to 0..=1");
     assert!(!cfg.shader.alpha_freeze);
     assert!(cfg.shader.spec_fold);

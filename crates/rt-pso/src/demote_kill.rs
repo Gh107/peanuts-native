@@ -109,7 +109,10 @@ pub fn demote_early_kill_counted(w: &[u32], has_demote: bool) -> Option<(Vec<u32
     let mut label = 0u32;
     let mut merge: Option<u32> = None;
     let mut after: HashMap<u32, u32> = HashMap::new();
-    let mut phi_blocks: HashSet<u32> = HashSet::new();
+    // where a loop or an `if` ends or goes on: as an arm such a block is a way out, not the arm's own
+    let mut ways_out: HashSet<u32> = HashSet::new();
+    // blocks a helper cannot go on to
+    let mut closed: HashSet<u32> = HashSet::new();
 
     let mut i = 5usize;
     while i < w.len() {
@@ -162,7 +165,7 @@ pub fn demote_early_kill_counted(w: &[u32], has_demote: bool) -> Option<(Vec<u32
                 for &(k, l) in &fn_kills {
                     if k < last_d {
                         let to = after.get(&l).copied();
-                        rewrite_kills.insert(k, to.filter(|m| !phi_blocks.contains(m)));
+                        rewrite_kills.insert(k, to.filter(|m| !closed.contains(m)));
                     }
                 }
             }
@@ -175,19 +178,25 @@ pub fn demote_early_kill_counted(w: &[u32], has_demote: bool) -> Option<(Vec<u32
             if op == OP_LABEL && len == 2 {
                 label = w[i + 1];
                 merge = None;
-            } else if op == OP_PHI {
-                phi_blocks.insert(label);
+            } else if op == OP_PHI || op == OP_UNREACHABLE {
+                closed.insert(label);
+            } else if op == OP_LOOP_MERGE && len >= 4 {
+                ways_out.extend([w[i + 1], w[i + 2]]);
             } else if op == OP_SELECTION_MERGE && len == 3 {
                 merge = Some(w[i + 1]);
+                ways_out.insert(w[i + 1]);
             } else if let (OP_BRANCH_CONDITIONAL | OP_SWITCH, Some(m)) = (op, merge) {
                 if let Some(&outer) = after.get(&label) {
                     after.insert(m, outer);
                 }
                 if op == OP_BRANCH_CONDITIONAL && len >= 4 {
-                    match (w[i + 2], w[i + 3]) {
-                        (t, f) if f == m && t != m => drop(after.insert(t, m)),
-                        (t, f) if t == m && f != m => drop(after.insert(f, m)),
-                        _ => {}
+                    let arm = match (w[i + 2], w[i + 3]) {
+                        (t, f) if f == m => t,
+                        (t, f) if t == m => f,
+                        _ => m,
+                    };
+                    if !ways_out.contains(&arm) {
+                        after.insert(arm, m);
                     }
                 }
             } else if op == OP_KILL && len == 1 {
@@ -453,6 +462,54 @@ mod tests {
         ]
         .concat();
         assert_eq!(tail(&body), (OP_RETURN, vec![]));
+        let body = [
+            &header(21, 22)[..],
+            &kill,
+            &[
+                ins(OP_UNREACHABLE, &[]),
+                ins(OP_LABEL, &[25]),
+                sample(),
+                ret(),
+            ],
+        ]
+        .concat();
+        assert_eq!(tail(&body), (OP_RETURN, vec![]), "it ends nowhere");
+    }
+
+    /// `if (c) break;` branches to the loop's merge block, which is no arm of that `if`: a kill there must not lead back
+    /// into the loop.
+    #[test]
+    fn a_kill_after_a_loop_does_not_go_back_into_it() {
+        // 30: if (a) { for (;;) { if (c) break; } discard; } sample
+        let looped = [
+            ins(OP_LABEL, &[30]),
+            ins(OP_SELECTION_MERGE, &[39, 0]),
+            ins(OP_BRANCH_CONDITIONAL, &[9, 31, 39]),
+            ins(OP_LABEL, &[31]),
+            ins(OP_BRANCH, &[32]),
+            ins(OP_LABEL, &[32]),
+            ins(OP_LOOP_MERGE, &[38, 37, 0]),
+            ins(OP_BRANCH, &[33]),
+            ins(OP_LABEL, &[33]),
+            ins(OP_SELECTION_MERGE, &[34, 0]),
+            ins(OP_BRANCH_CONDITIONAL, &[9, 38, 34]),
+            ins(OP_LABEL, &[34]),
+            ins(OP_BRANCH, &[37]),
+            ins(OP_LABEL, &[37]),
+            ins(OP_BRANCH, &[32]),
+            ins(OP_LABEL, &[38]),
+            ins(OP_KILL, &[]),
+            ins(OP_LABEL, &[39]),
+            ins(OP_IMAGE_SAMPLE_IMPLICIT_LOD, &[10, 11, 12, 13]),
+            ins(OP_RETURN, &[]),
+        ];
+        let m = build_module(SPV_VERSION_1_6, MODEL_FRAGMENT, &[1], &[], 1, &looped);
+        let ops = parse_ops(&demote_early_kill(&m, true).expect("should rewrite"));
+        let d = ops
+            .iter()
+            .position(|(op, _)| *op == OP_DEMOTE_TO_HELPER_INVOCATION)
+            .unwrap();
+        assert_eq!(ops[d + 1], (OP_RETURN, vec![]));
     }
 
     #[test]
