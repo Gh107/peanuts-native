@@ -43,45 +43,64 @@ enum {
     NCZ_HEAD = 0x4000,
     NCZ_MAXSEC = 0x10000,      // ranges: one per BKTR subsection makes thousands in an update; more is no NCZ of a game
     NCZ_WINLOG = 27,           // a solid stream's zstd window: 128 MiB at most (nsz's levels make 8 MiB to 128 MiB; more would not fit an 8 GB phone's import)
-    NCZ_BEXP_MIN = 9, NCZ_BEXP_MAX = 24,   // block sizes 512 B to 16 MiB (nsz writes 16 KiB to 4 GiB, 1 MiB by default; two blocks per reader thread are held)
     NCZ_SLOT = 4 << 20,        // the unpack's and the check's unit
     NCZ_RING_BYTES = 64 << 20  // the check's blocks in flight at most
 };
 
-typedef struct Rng { uint64_t off, end; uint32_t crypt; int key; uint8_t ctr[8]; } Rng;   // a range of the NCA; key: its index in keys
+// The rules: crates/rt-host/src/nx_ncz.rs, with these structs and the refusals. v: the numbers a refusal's message shows
+typedef struct NczRange { uint64_t off, end; uint32_t crypt; int32_t key; uint8_t ctr[8]; } NczRange;   // a range of the NCA; key: its index in keys
+typedef struct NczMap {
+    NczRange *r; uint8_t (*keys)[16]; NxAes *aes; uint64_t *boff; uint32_t *bst;   // block: each block's offset (from the NCZ's start) and stored size
+    uint64_t nca, data;                // the rebuilt NCA's size; where the stream (solid) or the first block (block) begins, from the NCZ's start
+    uint32_t nr, nkeys, nblk, bexp;    // nblk 0: solid; bexp: the block size's exponent
+} NczMap;
+typedef struct NczBlock { uint64_t off; uint32_t i, stored, len, at; } NczBlock;   // at: the position asked for, in the block
+enum { NCZ_OK, NCZ_XTS, NCZ_TYPE, NCZ_RANGE, NCZ_GAP, NCZ_NO_BODY, NCZ_LAYOUT, NCZ_BSIZE, NCZ_MISMATCH, NCZ_TABLE_CUT, NCZ_NO_DATA,
+       NCZ_BLOCK, NCZ_CUT };
+int nx_ncz_ranges(NczMap *m, const uint8_t *tab, uint32_t n, uint64_t v[3]);
+int nx_ncz_block_head(NczMap *m, const uint8_t b[0x18], uint64_t size, uint64_t v[3]);
+int nx_ncz_blocks(const NczMap *m, uint64_t size, uint64_t v[3]);
+size_t nx_ncz_block(const NczMap *m, uint64_t pos, uint64_t len, NczBlock *b);   // pos in the body; how many of len bytes from there block b has
+void nx_ncz_encrypt(const NczMap *m, uint64_t off, uint8_t *buf, size_t len);
+_Bool nx_ncz_is_plain(const NczMap *m, const uint8_t key[16], const uint8_t ctr[8], uint64_t off, uint64_t len);
 
 struct NxNcz {
     NxStore st;                        // first: the store's callbacks get the NCZ back from it
     int fd; uint64_t at, size;         // the NCZ in its container: the file, where it begins, its size
     char name[0x100], src[1024];       // its entry's name and its container's path (messages)
-    uint64_t nca;                      // the rebuilt NCA's size
-    Rng *r; uint32_t nr;
-    uint8_t (*keys)[16]; NxAes *aes; int nkeys;
-    int solid; uint64_t data;          // where the stream (solid) or the first block (block) begins, from the NCZ's start
-    uint32_t bexp, nblk; uint64_t bsize; uint64_t *boff; uint32_t *bst;   // block: each block's offset (from the NCZ's start) and stored size
+    NczMap m;
     int tmp; char tmp_path[1200];      // solid, once unpacked: the body in a temporary file (tmp_path: still to delete, where a file cannot go while open)
     uint64_t uid;                      // the block caches' key: a closed NCZ's blocks are never taken for another's
 };
 
-static uint64_t u64le(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
-static uint32_t u32le(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static const char *leaf(const char *p) { const char *s = strrchr(p, '/'), *b = strrchr(p, '\\'); if (b && (!s || b > s)) s = b; return s ? s + 1 : p; }
 static _Atomic uint64_t next_uid = 1;
 
 // ---------------------------------------------------------------- the tables
-static const Rng *find_rng(const NxNcz *z, uint64_t off) {   // the range holding NCA offset off, NULL outside every range
-    uint32_t lo = 0, hi = z->nr;
-    while (lo < hi) { uint32_t m = (lo + hi) / 2; if (z->r[m].end <= off) lo = m + 1; else hi = m; }
-    return lo < z->nr && z->r[lo].off <= off ? &z->r[lo] : NULL;
-}
-
-static uint64_t blk_len(const NxNcz *z, uint32_t i) { return i + 1 < z->nblk ? z->bsize : (z->nca - NCZ_HEAD) - (uint64_t)(z->nblk - 1) * z->bsize; }
-
 static int st_raw(NxStore *s, uint64_t off, void *buf, size_t len);
 static int st_plain(NxStore *s, const uint8_t key[16], const uint8_t tmpl[16], uint64_t off, void *buf, size_t len);
 static uint64_t st_unit_end(NxStore *s, uint64_t off);
 
 #define ZFAIL(...) do { nx_err(__VA_ARGS__); goto fail; } while (0)
+
+static void refused(const NxNcz *z, int why, const uint64_t v[3]) {
+    const char *s = z->src, *n = z->name; unsigned long long a = v[0], b = v[1], c = v[2];
+    switch (why) {
+    case NCZ_XTS: nx_err("%s: %s has an AES-XTS range, which no game's content uses: the file is damaged", s, n); break;
+    case NCZ_TYPE: nx_err("%s: %s has a range of unknown encryption type %llu: the file is damaged", s, n, a); break;
+    case NCZ_RANGE: nx_err("%s: %s has a bad range table: the file is damaged", s, n); break;
+    case NCZ_GAP: nx_err("%s: %s has a gap or an overlap in its range table at %#llx: the file is damaged", s, n, a); break;
+    case NCZ_NO_BODY: nx_err("%s: %s has no compressed bytes: the file is damaged", s, n); break;
+    case NCZ_LAYOUT: nx_err("%s: %s uses block layout %llu.%llu, which cannot be read here: compress the game again with nsz", s, n, a, b); break;
+    case NCZ_BSIZE: nx_err("%s: %s uses %s blocks, more than this importer reads (16 MiB): compress the game again with a smaller block size", s, n, a > 30 ? "very large" : a > 20 ? "large" : "small"); break;
+    case NCZ_MISMATCH: nx_err("%s: %s: its block table does not match its range table: the file is damaged", s, n); break;
+    case NCZ_TABLE_CUT: nx_err("%s: %s: its block table is cut off", s, n); break;
+    case NCZ_NO_DATA: nx_err("%s: %s is cut off: no compressed data after its tables", s, n); break;
+    case NCZ_BLOCK: nx_err("%s: %s: block %llu claims %llu bytes for %llu: the file is damaged", s, n, a, b, c); break;
+    default: nx_err("%s: %s is cut off: its blocks need %llu bytes, %llu are there", s, n, a, (unsigned long long)z->size);
+    }
+}
+#define ZCHECK(call) do { int why = (call); if (why) { refused(z, why, v); goto fail; } } while (0)
 
 int nx_ncz_open(NxNcz **out, const NxContainer *c, const NxEntry *e) {
     *out = NULL;
@@ -95,56 +114,24 @@ int nx_ncz_open(NxNcz **out, const NxContainer *c, const NxEntry *e) {
     uint8_t h[0x10]; if (nx_pread_all(z->fd, h, sizeof h, z->at + NCZ_HEAD)) goto fail;
     if (!memcmp(h, "NCZSECT2", 8)) ZFAIL("%s: %s uses a newer NCZ layout (NCZSECT2) that cannot be read here: compress the game again with nsz", z->src, z->name);
     if (memcmp(h, "NCZSECTN", 8)) ZFAIL("%s: %s is not a compressed NCA (no NCZSECTN at 0x4000): the file is damaged", z->src, z->name);
-    uint64_t n = u64le(h + 8);
+    uint64_t n, v[3] = {0}; NczMap *m = &z->m;
+    memcpy(&n, h + 8, 8);
     if (!n || n > NCZ_MAXSEC || NCZ_HEAD + 0x10 + 0x40 * n > e->size) ZFAIL("%s: %s has a bad range table (%llu ranges): the file is damaged", z->src, z->name, (unsigned long long)n);
-    if (!(tab = malloc((size_t)(0x40 * n))) || !(z->r = calloc((size_t)n + 1, sizeof *z->r)) || !(z->keys = calloc((size_t)n, 16))) ZFAIL("out of memory");
-    if (nx_pread_all(z->fd, tab, (size_t)(0x40 * n), z->at + NCZ_HEAD + 0x10)) goto fail;
-    for (uint64_t i = 0; i < n; i++) {
-        const uint8_t *t = tab + 0x40 * i; uint64_t off = u64le(t), size = u64le(t + 8), type = u64le(t + 0x10);
-        if (type == 2) ZFAIL("%s: %s has an AES-XTS range, which no game's content uses: the file is damaged", z->src, z->name);
-        if (type == 0 || type > 6) ZFAIL("%s: %s has a range of unknown encryption type %llu: the file is damaged", z->src, z->name, (unsigned long long)type);
-        if (!size) continue;
-        if (off > UINT64_MAX - size) ZFAIL("%s: %s has a bad range table: the file is damaged", z->src, z->name);
-        if (!z->nr && off > NCZ_HEAD) { Rng *g = &z->r[z->nr++]; g->off = NCZ_HEAD; g->end = off; g->crypt = 1; }   // the plain bytes before the first range
-        if (z->nr && z->r[z->nr - 1].end != off) ZFAIL("%s: %s has a gap or an overlap in its range table at %#llx: the file is damaged", z->src, z->name, (unsigned long long)off);
-        if (z->nr == n + 1) ZFAIL("%s: %s has a bad range table: the file is damaged", z->src, z->name);
-        Rng *g = &z->r[z->nr++]; g->off = off; g->end = off + size; g->crypt = (uint32_t)type; memcpy(g->ctr, t + 0x30, 8); g->key = -1;
-        if (type == 3 || type == 4) {
-            int k = 0; while (k < z->nkeys && memcmp(z->keys[k], t + 0x20, 16)) k++;
-            if (k == z->nkeys) memcpy(z->keys[z->nkeys++], t + 0x20, 16);
-            g->key = k;
-        }
+    if (!(tab = malloc(0x40 * n)) || !(m->r = calloc(n + 1, sizeof *m->r)) || !(m->keys = calloc(n, 16))) ZFAIL("out of memory");
+    if (nx_pread_all(z->fd, tab, 0x40 * n, z->at + NCZ_HEAD + 0x10)) goto fail;
+    ZCHECK(nx_ncz_ranges(m, tab, (uint32_t)n, v));
+    if (m->nkeys && !(m->aes = calloc(m->nkeys, sizeof *m->aes))) ZFAIL("out of memory");
+    for (uint32_t k = 0; k < m->nkeys; k++) nx_aes_init(&m->aes[k], m->keys[k]);
+    uint8_t b[0x18] = {0}; uint64_t left = e->size - m->data;
+    if (nx_pread_all(z->fd, b, left < sizeof b ? (size_t)left : sizeof b, z->at + m->data)) goto fail;
+    ZCHECK(nx_ncz_block_head(m, b, e->size, v));
+    if (m->nblk) {
+        size_t nb = m->nblk;
+        if (!(m->bst = malloc(4 * nb)) || !(m->boff = calloc(nb, 8))) ZFAIL("out of memory");
+        if (nx_pread_all(z->fd, m->bst, 4 * nb, z->at + m->data - 4 * nb)) goto fail;
+        ZCHECK(nx_ncz_blocks(m, e->size, v));
     }
-    if (!z->nr || z->r[z->nr - 1].end <= NCZ_HEAD) ZFAIL("%s: %s has no compressed bytes: the file is damaged", z->src, z->name);
-    z->nca = z->r[z->nr - 1].end;
-    if (z->nkeys && !(z->aes = calloc((size_t)z->nkeys, sizeof *z->aes))) ZFAIL("out of memory");
-    for (int k = 0; k < z->nkeys; k++) nx_aes_init(&z->aes[k], z->keys[k]);
-    uint64_t p = NCZ_HEAD + 0x10 + 0x40 * n; uint8_t b[0x18] = {0};
-    if (p + 8 <= e->size && nx_pread_all(z->fd, b, 8, z->at + p)) goto fail;
-    if (p + 8 <= e->size && !memcmp(b, "NCZBLOCK", 8)) {
-        if (p + 0x18 > e->size || nx_pread_all(z->fd, b, 0x18, z->at + p)) ZFAIL("%s: %s: its block table is cut off", z->src, z->name);
-        uint32_t ver = b[8], type = b[9], bexp = b[11], nblk = u32le(b + 12); uint64_t body = u64le(b + 16);
-        if (ver != 2 || type != 1) ZFAIL("%s: %s uses block layout %u.%u, which cannot be read here: compress the game again with nsz", z->src, z->name, ver, type);
-        if (bexp < NCZ_BEXP_MIN || bexp > NCZ_BEXP_MAX) ZFAIL("%s: %s uses %s blocks, more than this importer reads (16 MiB): compress the game again with a smaller block size", z->src, z->name, bexp > 30 ? "very large" : bexp > 20 ? "large" : "small");
-        z->bexp = bexp; z->bsize = 1ull << bexp; z->nblk = nblk;
-        if (body != z->nca - NCZ_HEAD || nblk != body / z->bsize + (body % z->bsize != 0)) ZFAIL("%s: %s: its block table does not match its range table: the file is damaged", z->src, z->name);   // rounded up without body + bsize - 1, which wraps for a body near 2^64 and let a table of 0 blocks through
-        uint64_t t0 = p + 0x18;
-        if (t0 + 4ull * nblk > e->size) ZFAIL("%s: %s: its block table is cut off", z->src, z->name);
-        if (!(z->bst = malloc(4ull * nblk + 4)) || !(z->boff = malloc(8ull * nblk + 8))) ZFAIL("out of memory");
-        if (nx_pread_all(z->fd, z->bst, 4ull * nblk, z->at + t0)) goto fail;
-        uint64_t at = t0 + 4ull * nblk;
-        for (uint32_t i = 0; i < nblk; i++) {
-            uint32_t st = u32le((const uint8_t *)&z->bst[i]); uint64_t want = blk_len(z, i);
-            if (!st || st > want) ZFAIL("%s: %s: block %u claims %u bytes for %llu: the file is damaged", z->src, z->name, i, st, (unsigned long long)want);
-            z->bst[i] = st; z->boff[i] = at; at += st;
-        }
-        if (at > e->size) ZFAIL("%s: %s is cut off: its blocks need %llu bytes, %llu are there", z->src, z->name, (unsigned long long)at, (unsigned long long)e->size);
-        z->data = t0 + 4ull * nblk;
-    } else {
-        if (p >= e->size) ZFAIL("%s: %s is cut off: no compressed data after its tables", z->src, z->name);
-        z->solid = 1; z->data = p;
-    }
-    z->st.size = z->nca; z->st.raw = st_raw; z->st.plain = st_plain; z->st.unit_end = st_unit_end;
+    z->st.size = m->nca; z->st.raw = st_raw; z->st.plain = st_plain; z->st.unit_end = st_unit_end;
     free(tab); *out = z; return 0;
 fail:
     free(tab); nx_ncz_close(z); return -1;
@@ -154,37 +141,14 @@ void nx_ncz_close(NxNcz *z) {
     if (!z) return;
     if (z->tmp >= 0) close(z->tmp);
     if (z->tmp_path[0]) unlink(z->tmp_path);
-    free(z->r); free(z->keys); free(z->aes); free(z->boff); free(z->bst); free(z);
+    free(z->m.r); free(z->m.keys); free(z->m.aes); free(z->m.boff); free(z->m.bst); free(z);
 }
 NxStore *nx_ncz_store(NxNcz *z) { return &z->st; }
-int nx_ncz_solid(const NxNcz *z) { return z->solid; }
-uint64_t nx_ncz_body(const NxNcz *z) { return z->nca - NCZ_HEAD; }
+int nx_ncz_solid(const NxNcz *z) { return !z->m.nblk; }
+uint64_t nx_ncz_body(const NxNcz *z) { return z->m.nca - NCZ_HEAD; }
 int nx_ncz_keys(const NxNcz *z, const uint8_t key[16]) {
-    for (int k = 0; k < z->nkeys; k++) if (memcmp(z->keys[k], key, 16)) return 0;
+    for (uint32_t k = 0; k < z->m.nkeys; k++) if (memcmp(z->m.keys[k], key, 16)) return 0;
     return 1;
-}
-
-// ---------------------------------------------------------------- encrypting again
-// p holds NCA bytes [off, off + n) of range r's key and counter: XOR with its keystream (CTR: encrypting and decrypting are the same)
-static void ctr_xor(const NxAes *a, const uint8_t c8[8], uint64_t off, uint8_t *p, size_t n) {
-    uint8_t ctr[16]; size_t in = (size_t)(off & 15);
-    memcpy(ctr, c8, 8); uint64_t b = off >> 4; for (int j = 0; j < 8; j++) { ctr[15 - j] = (uint8_t)b; b >>= 8; }
-    if (in) {   // the range of this read begins inside a 16-byte block: that block's keystream from its middle
-        uint8_t ks[16] = {0}; nx_aes_ctr(a, ctr, ks, ks, 16);
-        size_t h = 16 - in < n ? 16 - in : n;
-        for (size_t i = 0; i < h; i++) p[i] ^= ks[in + i];
-        p += h; n -= h;
-    }
-    if (n) nx_aes_ctr(a, ctr, p, p, n);
-}
-// buf holds the body's bytes of NCA [off, off + len) (off >= 0x4000): encrypted as the NCA has them
-static void encrypt_again(const NxNcz *z, uint64_t off, uint8_t *buf, size_t len) {
-    const Rng *r = find_rng(z, off);
-    while (len && r && r < z->r + z->nr) {
-        size_t k = len; if (off + k > r->end) k = (size_t)(r->end - off);
-        if (r->crypt == 3 || r->crypt == 4) ctr_xor(&z->aes[r->key], r->ctr, off, buf, k);
-        buf += k; off += k; len -= k; r++;
-    }
 }
 
 // ---------------------------------------------------------------- blocks
@@ -206,16 +170,16 @@ void nx_ncz_thread_done(void) {
     if (t) { pthread_setspecific(tc_key, NULL); tc_free(t); }
 }
 
-// block i decompressed into dst (blk_len bytes), with the caller's scratch for its stored bytes and its context
-static int blk_decode(const NxNcz *z, uint32_t i, uint8_t *dst, uint8_t **in, size_t *incap, ZSTD_DCtx **d) {
-    uint64_t want = blk_len(z, i); uint32_t st = z->bst[i];
-    if (st == want) return nx_pread_all(z->fd, dst, (size_t)want, z->at + z->boff[i]);   // stored as it was: compressing it saved nothing
+// block b decompressed into dst (b->len bytes), with the caller's scratch for its stored bytes and its context
+static int blk_decode(const NxNcz *z, const NczBlock *b, uint8_t *dst, uint8_t **in, size_t *incap, ZSTD_DCtx **d) {
+    uint32_t want = b->len, st = b->stored;
+    if (st == want) return nx_pread_all(z->fd, dst, want, z->at + b->off);   // stored as it was: compressing it saved nothing
     if (*incap < st) { uint8_t *ni = realloc(*in, st); if (!ni) { nx_err("out of memory"); return -1; } *in = ni; *incap = st; }
-    if (nx_pread_all(z->fd, *in, st, z->at + z->boff[i])) return -1;
+    if (nx_pread_all(z->fd, *in, st, z->at + b->off)) return -1;
     if (!*d && !(*d = ZSTD_createDCtx())) { nx_err("out of memory"); return -1; }
-    size_t r = ZSTD_decompressDCtx(*d, dst, (size_t)want, *in, st);
+    size_t r = ZSTD_decompressDCtx(*d, dst, want, *in, st);
     if (ZSTD_isError(r) || r != want) {
-        nx_err("%s: %s: block %u does not decompress (%s): the file is damaged", z->src, z->name, i, ZSTD_isError(r) ? ZSTD_getErrorName(r) : "too short");
+        nx_err("%s: %s: block %u does not decompress (%s): the file is damaged", z->src, z->name, b->i, ZSTD_isError(r) ? ZSTD_getErrorName(r) : "too short");
         return -1;
     }
     return 0;
@@ -224,20 +188,19 @@ static int blk_decode(const NxNcz *z, uint32_t i, uint8_t *dst, uint8_t **in, si
 // the body's bytes [p, p + len)
 static int body_read(NxNcz *z, uint64_t p, uint8_t *buf, size_t len) {
     if (z->tmp >= 0) return nx_pread_all(z->tmp, buf, len, p);   // solid, unpacked
-    if (z->solid) { nx_err("%s: %s is read before it was unpacked", z->src, z->name); return -1; }
+    if (!z->m.nblk) { nx_err("%s: %s is read before it was unpacked", z->src, z->name); return -1; }
     Tc *t = tc_get(); if (!t) return -1;
     while (len) {
-        uint32_t i = (uint32_t)(p >> z->bexp); uint64_t in = p & (z->bsize - 1), bl = blk_len(z, i);
-        size_t k = len; if (k > bl - in) k = (size_t)(bl - in);
-        if (!in && k == bl) { if (blk_decode(z, i, buf, &t->in, &t->incap, &t->d)) return -1; }   // a whole block: straight into the caller's buffer
+        NczBlock b; size_t k = nx_ncz_block(&z->m, p, len, &b);
+        if (k == b.len) { if (blk_decode(z, &b, buf, &t->in, &t->incap, &t->d)) return -1; }   // a whole block: straight into the caller's buffer
         else {
-            if (t->uid != z->uid || t->blk != i) {
-                if (t->outcap < bl) { uint8_t *no = realloc(t->out, (size_t)bl); if (!no) { nx_err("out of memory"); return -1; } t->out = no; t->outcap = (size_t)bl; }
+            if (t->uid != z->uid || t->blk != b.i) {
+                if (t->outcap < b.len) { uint8_t *no = realloc(t->out, b.len); if (!no) { nx_err("out of memory"); return -1; } t->out = no; t->outcap = b.len; }
                 t->blk = UINT32_MAX;
-                if (blk_decode(z, i, t->out, &t->in, &t->incap, &t->d)) return -1;
-                t->uid = z->uid; t->blk = i;
+                if (blk_decode(z, &b, t->out, &t->in, &t->incap, &t->d)) return -1;
+                t->uid = z->uid; t->blk = b.i;
             }
-            memcpy(buf, t->out + in, k);
+            memcpy(buf, t->out + b.at, k);
         }
         buf += k; p += k; len -= k;
     }
@@ -247,7 +210,7 @@ static int body_read(NxNcz *z, uint64_t p, uint8_t *buf, size_t len) {
 // ---------------------------------------------------------------- the store
 static int st_raw(NxStore *s, uint64_t off, void *vbuf, size_t len) {
     NxNcz *z = (NxNcz *)s; uint8_t *buf = vbuf;
-    if (off > z->nca || len > z->nca - off) { nx_err("%s: read past the end of %s (%#llx + %zu)", z->src, z->name, (unsigned long long)off, len); return -1; }
+    if (off > z->m.nca || len > z->m.nca - off) { nx_err("%s: read past the end of %s (%#llx + %zu)", z->src, z->name, (unsigned long long)off, len); return -1; }
     if (off < NCZ_HEAD) {   // the header copy
         size_t k = len; if (k > NCZ_HEAD - off) k = (size_t)(NCZ_HEAD - off);
         if (nx_pread_all(z->fd, buf, k, z->at + off)) return -1;
@@ -255,22 +218,20 @@ static int st_raw(NxStore *s, uint64_t off, void *vbuf, size_t len) {
     }
     if (!len) return 0;
     if (body_read(z, off - NCZ_HEAD, buf, len)) return -1;
-    encrypt_again(z, off, buf, len);
+    nx_ncz_encrypt(&z->m, off, buf, len);
     return 0;
 }
 // the decrypted bytes the reader wants, when the range lies in one of the NCZ's ranges with this key and counter: its body bytes are those already
 static int st_plain(NxStore *s, const uint8_t key[16], const uint8_t tmpl[16], uint64_t off, void *buf, size_t len) {
     NxNcz *z = (NxNcz *)s;
-    if (off < NCZ_HEAD || off > z->nca || len > z->nca - off) return 0;
-    const Rng *r = find_rng(z, off);
-    if (!r || (r->crypt != 3 && r->crypt != 4) || len > r->end - off || memcmp(r->ctr, tmpl, 8) || memcmp(z->keys[r->key], key, 16)) return 0;
+    if (!nx_ncz_is_plain(&z->m, key, tmpl, off, len)) return 0;
     return body_read(z, off - NCZ_HEAD, buf, len) ? -1 : 1;
 }
 static uint64_t st_unit_end(NxStore *s, uint64_t off) {
-    NxNcz *z = (NxNcz *)s;
-    if (z->solid || off <= NCZ_HEAD || off >= z->nca) return off;
-    uint64_t p = off - NCZ_HEAD, e = ((p + z->bsize - 1) >> z->bexp) << z->bexp;
-    return e >= z->nca - NCZ_HEAD ? z->nca : NCZ_HEAD + e;
+    const NczMap *m = &((NxNcz *)s)->m;
+    if (!m->nblk || off <= NCZ_HEAD || off >= m->nca) return off;
+    uint64_t in = (1ull << m->bexp) - 1, e = NCZ_HEAD + ((off - NCZ_HEAD + in) & ~in);
+    return e < m->nca ? e : m->nca;
 }
 
 // ---------------------------------------------------------------- unpacking (solid) and checking (block)
@@ -291,7 +252,7 @@ static void *un_hasher(void *arg) {
         if (u->got == u->put) break;
         UnSlot *s = &u->slot[u->got % UN_SLOTS];
         pthread_mutex_unlock(&u->mu);
-        encrypt_again(u->z, NCZ_HEAD + s->p, s->buf, s->len);
+        nx_ncz_encrypt(&u->z->m, NCZ_HEAD + s->p, s->buf, s->len);
         nx_sha256_update(&u->h, s->buf, s->len);
         pthread_mutex_lock(&u->mu);
         u->got++; pthread_cond_broadcast(&u->cv);
@@ -345,7 +306,7 @@ static int unpack(NxNcz *z, const char *tmp_dir, uint8_t sha[32], void (*tick)(v
     { uint8_t *hb = u->slot[0].buf; if (nx_pread_all(z->fd, hb, NCZ_HEAD, z->at)) goto fail; nx_sha256_init(&u->h); nx_sha256_update(&u->h, hb, NCZ_HEAD); }
     if (pthread_create(&th, NULL, un_hasher, u)) ZFAIL("cannot create a thread: %s", strerror(errno));
     up = 1;
-    uint64_t src = z->at + z->data, src_end = z->at + z->size, body = z->nca - NCZ_HEAD, done = 0; size_t last = 1;
+    uint64_t src = z->at + z->m.data, src_end = z->at + z->size, body = nx_ncz_body(z), done = 0; size_t last = 1;
     ZSTD_inBuffer ib = { in, 0, 0 };
     while (done < body) {
         if (stopped()) goto fail;
@@ -413,7 +374,7 @@ fail:
 typedef struct BkSlot { uint8_t *buf; size_t len; int state, rc; char err[512]; } BkSlot;   // state 0 free, 1 being read, 2 read
 typedef struct Bk {
     NxNcz *z; pthread_mutex_t mu; pthread_cond_t cv_w, cv_m;
-    BkSlot *slot; uint32_t nslot, per, ngrp, claim, done; int stop;
+    BkSlot *slot; uint64_t gbytes; uint32_t nslot, ngrp, claim, done; int stop;   // gbytes: a group's, the last one's fewer
 } Bk;
 static void *bk_worker(void *arg) {
     Bk *b = arg; uint8_t *in = NULL; size_t incap = 0; ZSTD_DCtx *d = NULL;
@@ -423,10 +384,11 @@ static void *bk_worker(void *arg) {
         if (b->stop || b->claim == b->ngrp) break;
         uint32_t g = b->claim++; BkSlot *s = &b->slot[g % b->nslot]; s->state = 1;
         pthread_mutex_unlock(&b->mu);
-        uint32_t b0 = g * b->per, b1 = b0 + b->per < b->z->nblk ? b0 + b->per : b->z->nblk; size_t at = 0; s->rc = 0;
-        for (uint32_t i = b0; i < b1 && !s->rc; i++) {
-            if (blk_decode(b->z, i, s->buf + at, &in, &incap, &d)) { s->rc = -1; snprintf(s->err, sizeof s->err, "%s", nximport_last_error()); }
-            at += (size_t)blk_len(b->z, i);
+        uint64_t p = g * b->gbytes, left = nx_ncz_body(b->z) - p; size_t at = 0, k; s->rc = 0;
+        if (left > b->gbytes) left = b->gbytes;
+        for (; at < left && !s->rc; at += k) {
+            NczBlock bl; k = nx_ncz_block(&b->z->m, p + at, left - at, &bl);
+            if (blk_decode(b->z, &bl, s->buf + at, &in, &incap, &d)) { s->rc = -1; snprintf(s->err, sizeof s->err, "%s", nximport_last_error()); }
         }
         s->len = at;
         pthread_mutex_lock(&b->mu);
@@ -441,9 +403,8 @@ int nx_threads(void);   // nximport.c: the writer's reader threads
 static int check_blocks(NxNcz *z, uint8_t sha[32], void (*tick)(void *, uint64_t), void *user) {
     Bk b; memset(&b, 0, sizeof b); b.z = z; int rc = -1, nth = 0, want = nx_threads(); pthread_t *th = NULL; NxSha256 h;
     pthread_mutex_init(&b.mu, NULL); pthread_cond_init(&b.cv_w, NULL); pthread_cond_init(&b.cv_m, NULL);
-    b.per = z->bsize >= NCZ_SLOT ? 1 : (uint32_t)(NCZ_SLOT / z->bsize);
-    b.ngrp = (z->nblk + b.per - 1) / b.per;
-    uint64_t gbytes = (uint64_t)b.per * z->bsize;
+    uint64_t bsize = 1ull << z->m.bexp, gbytes = bsize > NCZ_SLOT ? bsize : NCZ_SLOT;
+    b.gbytes = gbytes; b.ngrp = (uint32_t)((nx_ncz_body(z) + gbytes - 1) / gbytes);
     b.nslot = (uint32_t)(2 * want); if (b.nslot * gbytes > NCZ_RING_BYTES) b.nslot = (uint32_t)(NCZ_RING_BYTES / gbytes); if (b.nslot < 2) b.nslot = 2;
     if (want > (int)b.nslot) want = (int)b.nslot;
     if (!(b.slot = calloc(b.nslot, sizeof *b.slot)) || !(th = calloc((size_t)want, sizeof *th))) ZFAIL("out of memory");
@@ -458,7 +419,7 @@ static int check_blocks(NxNcz *z, uint8_t sha[32], void (*tick)(void *, uint64_t
         pthread_mutex_unlock(&b.mu);
         if (s->rc) { nx_err("%s", s->err); pthread_mutex_lock(&b.mu); break; }
         if (stopped()) { pthread_mutex_lock(&b.mu); break; }
-        encrypt_again(z, NCZ_HEAD + (uint64_t)g * gbytes, s->buf, s->len);
+        nx_ncz_encrypt(&z->m, NCZ_HEAD + (uint64_t)g * gbytes, s->buf, s->len);
         nx_sha256_update(&h, s->buf, s->len);
         if (tick) tick(user, s->len);
         pthread_mutex_lock(&b.mu);
@@ -477,7 +438,7 @@ fail:
 }
 
 int nx_ncz_prepare(NxNcz *z, const char *tmp_dir, uint8_t sha[32], void (*tick)(void *, uint64_t), void *user) {
-    if (z->solid) {
+    if (!z->m.nblk) {
         if (z->tmp >= 0) { nx_err("%s: %s is unpacked already", z->src, z->name); return -1; }
         return unpack(z, tmp_dir, sha, tick, user);
     }

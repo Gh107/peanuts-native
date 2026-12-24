@@ -9,7 +9,7 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../engine/peanuts/import $
 ```
 
 That is all the native side needs: the target is `nximport` → `libnximport.so` (arm64, 16 KB page aligned, links only `log`), picked up by the
-APK like the other shared libraries in the module. The importer compiles its Rust (LZ4 blocks, AES, SHA-256, hash layers, a zip's directory, flat index, section maps) from
+APK like the other shared libraries in the module. The importer compiles its Rust (LZ4 blocks, AES, SHA-256, hash layers, a zip's directory, flat index, section maps, NCZ tables) from
 `crates/rt-host/src/importer.rs` with a bare rustc, 1.85+ (edition 2024). Install the `aarch64-linux-android` target for Android or `x86_64-pc-windows-gnu`
 for MinGW. The host gets those it calls from `librt_host.a`. The archive reader and importer share `crates/archives/src/lz4_raw.rs`, `aes_raw.rs`, `nx/flat_raw.rs` and `nx/maps_raw.rs`.
 Standalone builds archive only the one object with the C toolchain so MinGW keeps its own CRT. So these modules use only `core` and must hold no code that can

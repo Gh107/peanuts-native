@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+function	blk_len			moved	crates/rt-host/src/nx_ncz.rs::block_len	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_tables_and_pieces_as_the_old_c	
+function	ctr_xor			moved	crates/rt-host/src/nx_ncz.rs::ctr_xor	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_tables_and_pieces_as_the_old_c	
+function	encrypt_again			moved	crates/rt-host/src/nx_ncz.rs::encrypt	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_tables_and_pieces_as_the_old_c	
+function	find_rng			moved	crates/rt-host/src/nx_ncz.rs::ranges_from	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_tables_and_pieces_as_the_old_c	Gives the ranges from the one found on, which the caller goes through.
+function	u32le			gone			replaced by u32::from_le_bytes and u32::from_le
+function	u64le			gone			replaced by u64::from_le_bytes
