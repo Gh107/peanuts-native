@@ -42,7 +42,7 @@ int nx_pread_all(int fd, void *buf, size_t n, uint64_t off);   // 0 ok (short re
 
 // ---- NCA
 struct NxNca;
-typedef struct NxReloc { uint64_t virt, phys, end; uint32_t patch; } NxReloc;
+typedef struct NxReloc { uint64_t virt, phys, end; uint32_t patch, seq; } NxReloc;   // this, NxSubsec and NxCompEntry: crates/archives/src/nx/maps_raw.rs
 typedef struct NxSubsec { uint64_t off, end; uint32_t ctr_val; } NxSubsec;
 typedef struct NxBktr { NxReloc *r; uint32_t nr; NxSubsec *s; uint32_t ns; uint64_t total; uint64_t tables_off; } NxBktr;
 // a sparse section (the fs header's SparseInfo @0x148, Atmosphère SparseStorage): virtual ranges of the section read from the NCA body at phys_base + phys (patch = 0)

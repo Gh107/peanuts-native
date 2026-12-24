@@ -1,0 +1,8 @@
+kind	name	function	commit	fate	where	test	why
+function	cmp_comp			moved	crates/archives/src/nx/maps_raw.rs::sort	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	A sort that keeps equal offsets in table order; qsort left that to the C library.
+function	cmp_reloc			moved	crates/archives/src/nx/maps_raw.rs::sort	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	A sort that keeps equal offsets in table order; qsort left that to the C library.
+function	cmp_sub			moved	crates/archives/src/nx/maps_raw.rs::sort	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	A sort that keeps equal offsets in table order; qsort left that to the C library.
+function	find_comp			moved	crates/rt-host/src/nx_maps.rs::piece	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	With the cut at the entry's end that its callers wrote out.
+function	find_reloc			moved	crates/rt-host/src/nx_maps.rs::piece	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	With the cut at the entry's end that its callers wrote out.
+function	find_reloc_in			moved	crates/rt-host/src/nx_maps.rs::piece	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	With the cut at the entry's end that its callers wrote out.
+function	find_sub			moved	crates/rt-host/src/nx_maps.rs::piece	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	With the cut at the entry's end that its callers wrote out.

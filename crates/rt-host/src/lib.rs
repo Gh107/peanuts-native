@@ -25,6 +25,7 @@ mod nx_aes;
 #[cfg(test)] // the importer's alone (importer.rs)
 mod nx_flat;
 mod nx_lz4;
+mod nx_maps;
 mod nx_sha256;
 #[cfg(test)] // the importer's alone (importer.rs)
 mod nx_verify;

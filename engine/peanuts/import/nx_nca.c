@@ -317,21 +317,24 @@ static int ctr_read_at(NxNca *n, const uint8_t tmpl[16], uint64_t abs, uint64_t 
 }
 static int ctr_read(NxNca *n, const uint8_t tmpl[16], uint64_t abs, uint8_t *buf, size_t len) { return ctr_read_at(n, tmpl, abs, abs, buf, len); }
 
-static int cmp_reloc(const void *a, const void *b);
-static const NxReloc *find_reloc_in(const NxReloc *r, uint32_t nr, uint64_t v) {
-    uint32_t lo = 0, hi = nr;
-    while (lo < hi) { uint32_t m = (lo + hi) / 2; if (r[m].virt <= v) lo = m + 1; else hi = m; }
-    return lo ? &r[lo - 1] : NULL;
-}
+// The section maps (crates/rt-host/src/nx_maps.rs): a table's entries from its bytes, sorted, and the entry of the next piece of a read
+_Static_assert(sizeof(NxReloc) == 32 && sizeof(NxSubsec) == 24 && sizeof(NxCompEntry) == 32, "the entries of maps_raw.rs");
+int64_t nx_map_count(const uint8_t *tb, size_t size, uint32_t per_set, uint32_t *bad_set);   // -1 a bad root, -2 a bad entry set
+void nx_map_relocs(const uint8_t *tb, size_t size, NxReloc *r, uint32_t n);
+void nx_map_subsecs(const uint8_t *tb, size_t size, NxSubsec *s, uint32_t n, uint64_t data_end, uint32_t ctr_val, uint64_t sec_size);
+int64_t nx_map_comps(const uint8_t *tb, size_t size, NxCompEntry *e, uint32_t n, uint64_t table_off, uint32_t *bad);   // -1 a bad entry set, -2 a bad entry
+const NxReloc *nx_map_reloc_at(const NxReloc *r, uint32_t n, uint64_t off, size_t *len);   // NULL: no entry there; *len: cut at the entry's end
+size_t nx_map_subsec_at(const NxSubsec *s, uint32_t n, uint64_t off, size_t len, uint8_t ctr[16]);   // 0: none there
+const NxCompEntry *nx_map_comp_at(const NxCompEntry *e, uint32_t n, uint64_t off, size_t *len);
+_Bool nx_map_to_base(const NxReloc *r, uint32_t n, uint64_t off, uint64_t size, uint64_t *base_off);
 
 // a sparse section's bytes (NxSparse): each entry's range from the body (encrypted as the section, with its virtual position's counter) or zeros
 static int sparse_read(NxNca *n, int s, uint64_t off, uint8_t *buf, size_t len) {
     NxSection *S = &n->sec[s]; const NxSparse *sp = S->sparse;
     while (len) {
-        const NxReloc *r = sp->nr ? find_reloc_in(sp->r, sp->nr, off) : NULL;
         if (!sp->nr) { memset(buf, 0, len); return 0; }
-        if (!r || off >= r->end) { nx_err("%s: offset %llu is outside section %d's sparse table", n->id, (unsigned long long)off, s); return -1; }
-        size_t k = len; if (off + k > r->end) k = (size_t)(r->end - off);
+        size_t k = len; const NxReloc *r = nx_map_reloc_at(sp->r, sp->nr, off, &k);
+        if (!r) { nx_err("%s: offset %llu is outside section %d's sparse table", n->id, (unsigned long long)off, s); return -1; }
         if (r->patch) memset(buf, 0, k);   // storage 1: zeros (the update supplies these bytes)
         else {
             uint64_t abs = sp->phys_base + r->phys + (off - r->virt);
@@ -359,21 +362,17 @@ static int sparse_load(NxNca *n, int s, const uint8_t *fh) {
         if (!(tb = malloc((size_t)tsize))) NX_FAIL("out of memory");
         uint8_t tmpl[16]; memcpy(tmpl, S->ctr, 16); uint32_t g = (uint32_t)gen << 16; for (int j = 0; j < 4; j++) { tmpl[7 - j] = (uint8_t)g; g >>= 8; }
         if (S->crypt_type == 1 ? nca_read(n, tb, (size_t)tsize, pbase + toff) : ctr_read(n, tmpl, pbase + toff, tb, (size_t)tsize)) goto fail;
-        uint32_t nb = u32(tb + 4); uint64_t total = u64(tb + 8);
-        if (nb == 0 || 0x4000 * ((uint64_t)nb + 1) > tsize) NX_FAIL("%s: section %d: bad sparse table (%u entry sets; wrong key or counter?)", n->id, s, nb);
-        for (uint32_t i = 0; i < nb; i++) {
-            const uint8_t *bk = tb + 0x4000 * (i + 1); uint32_t ne = u32(bk + 4); uint64_t vend = u64(bk + 8);
-            if (ne > 0x3FF0 / 0x14) NX_FAIL("%s: section %d: bad sparse entry set %u", n->id, s, i);
-            NxReloc *nr = realloc(sp->r, sizeof *nr * (sp->nr + ne)); if (!nr) NX_FAIL("out of memory"); sp->r = nr;
-            for (uint32_t j = 0; j < ne; j++) { const uint8_t *e = bk + 0x10 + 0x14 * j; NxReloc *x = &sp->r[sp->nr++]; x->virt = u64(e); x->phys = u64(e + 8); x->patch = u32(e + 16); x->end = j + 1 < ne ? u64(e + 0x14) : vend; }
-        }
+        uint32_t bad = 0; int64_t ne = nx_map_count(tb, (size_t)tsize, 0x3FF0 / 0x14, &bad);
+        if (ne == -1) NX_FAIL("%s: section %d: bad sparse table (%u entry sets; wrong key or counter?)", n->id, s, u32(tb + 4));
+        if (ne < 0) NX_FAIL("%s: section %d: bad sparse entry set %u", n->id, s, bad);
+        sp->nr = (uint32_t)ne;
         if (sp->nr != cnt) NX_FAIL("%s: section %d: the sparse table has %u entries, its header %u", n->id, s, sp->nr, cnt);
-        qsort(sp->r, sp->nr, sizeof *sp->r, cmp_reloc);
-        for (uint32_t i = 0; i + 1 < sp->nr; i++) if (sp->r[i].end > sp->r[i + 1].virt) sp->r[i].end = sp->r[i + 1].virt;
-        sp->r[sp->nr - 1].end = total;
+        sp->r = calloc(sp->nr, sizeof *sp->r);
+        if (!sp->r) NX_FAIL("out of memory");
+        nx_map_relocs(tb, (size_t)tsize, sp->r, sp->nr);
         for (uint32_t i = 0; i < sp->nr; i++) if (sp->r[i].patch > 1) NX_FAIL("%s: section %d: sparse entry %u has storage index %u", n->id, s, i, sp->r[i].patch);
         if (getenv("NX_DEBUG")) fprintf(stderr, "nximport: %s section %d: sparse, %u entries, table @%#llx+%#llx, data from %#llx, generation %u, virtual end %#llx\n", n->id, s, sp->nr,
-                                        (unsigned long long)(pbase + toff), (unsigned long long)tsize, (unsigned long long)pbase, gen, (unsigned long long)total);
+                                        (unsigned long long)(pbase + toff), (unsigned long long)tsize, (unsigned long long)pbase, gen, (unsigned long long)sp->r[sp->nr - 1].end);
         free(tb);
     }
     S->sparse = sp;
@@ -391,9 +390,6 @@ static int sec_read_plain(NxNca *n, int s, uint64_t off, uint8_t *buf, size_t le
     nx_err("%s: section %d uses encryption type %d (not supported)", n->id, s, S->crypt_type); return -1;
 }
 
-static int cmp_reloc(const void *a, const void *b) { const NxReloc *x = a, *y = b; return x->virt < y->virt ? -1 : x->virt > y->virt; }
-static int cmp_sub(const void *a, const void *b) { const NxSubsec *x = a, *y = b; return x->off < y->off ? -1 : x->off > y->off; }
-
 int nx_nca_set_base(NxNca *p, int s, NxNca *base, int base_sec) {
     NxSection *S = &p->sec[s]; uint8_t *rb = NULL, *sb = NULL; NxBktr *b = NULL;
     if (S->crypt_type != 4) { nx_err("%s: section %d is not a patch (BKTR) section", p->id, s); return -1; }
@@ -404,32 +400,21 @@ int nx_nca_set_base(NxNca *p, int s, NxNca *base, int base_sec) {
     if (!(rb = malloc((size_t)rsize)) || !(sb = malloc((size_t)ssize)) || !(b = calloc(1, sizeof *b))) NX_FAIL("out of memory");
     if (sec_read_plain(p, s, roff, rb, (size_t)rsize) || sec_read_plain(p, s, soff, sb, (size_t)ssize)) goto fail;
     if (getenv("NX_DEBUG")) { fprintf(stderr, "nximport: %s BKTR reloc @%#llx+%#llx:", p->id, (unsigned long long)roff, (unsigned long long)rsize); for (int i = 0; i < 0x20; i++) fprintf(stderr, " %02x", rb[i]); fprintf(stderr, "\n  subsec @%#llx+%#llx:", (unsigned long long)soff, (unsigned long long)ssize); for (int i = 0; i < 0x20; i++) fprintf(stderr, " %02x", sb[i]); fprintf(stderr, "\n"); }
-    // relocation block: header 0x4000 (num_buckets @4, total_size @8, bucket virtual offsets @0x10), buckets 0x4000 each (num_entries @4, virtual_offset_end @8, entries @0x10, 0x14 each)
-    uint32_t nb = u32(rb + 4); b->total = u64(rb + 8);
-    if (nb == 0 || 0x4000 * ((uint64_t)nb + 1) > rsize) NX_FAIL("%s: bad relocation block", p->id);
-    for (uint32_t i = 0; i < nb; i++) {
-        const uint8_t *bk = rb + 0x4000 * (i + 1); uint32_t ne = u32(bk + 4); uint64_t vend = u64(bk + 8);
-        if (ne > 0x3FF0 / 0x14) NX_FAIL("%s: bad relocation bucket", p->id);
-        NxReloc *nr = realloc(b->r, sizeof *nr * (b->nr + ne)); if (!nr) NX_FAIL("out of memory"); b->r = nr;
-        for (uint32_t j = 0; j < ne; j++) { const uint8_t *e = bk + 0x10 + 0x14 * j; NxReloc *x = &b->r[b->nr++]; x->virt = u64(e); x->phys = u64(e + 8); x->patch = u32(e + 16); x->end = j + 1 < ne ? u64(e + 0x14) : vend; }
-    }
-    qsort(b->r, b->nr, sizeof *b->r, cmp_reloc);
-    for (uint32_t i = 0; i + 1 < b->nr; i++) if (b->r[i].end > b->r[i + 1].virt) b->r[i].end = b->r[i + 1].virt;
-    if (b->nr) b->r[b->nr - 1].end = b->total;
-    // subsection block: same shape, entries 0x10 each (offset @0, ctr_val @0xC); the region after the data (the tables) uses the section's own counter
-    nb = u32(sb + 4);
-    if (nb == 0 || 0x4000 * ((uint64_t)nb + 1) > ssize) NX_FAIL("%s: bad subsection block", p->id);
+    // both blocks: maps_raw.rs. The region after the data (the tables) uses the section's own counter: one subsection more, with section_ctr_low
+    uint32_t bad = 0; int64_t ne = nx_map_count(rb, (size_t)rsize, 0x3FF0 / 0x14, &bad);
+    if (ne == -1) NX_FAIL("%s: bad relocation block", p->id);
+    if (ne < 0) NX_FAIL("%s: bad relocation bucket", p->id);
+    b->total = u64(rb + 8); b->nr = (uint32_t)ne;
+    if (!(b->r = calloc((size_t)b->nr + 1, sizeof *b->r))) NX_FAIL("out of memory");
+    nx_map_relocs(rb, (size_t)rsize, b->r, b->nr);
+    ne = nx_map_count(sb, (size_t)ssize, 0x3FF, &bad);
+    if (ne == -1) NX_FAIL("%s: bad subsection block", p->id);
     uint64_t data_end = u64(sb + 8);   // the patch data's end: the relocation table's offset (newer NCAs) or the subsection's (hactool's check)
     if (data_end != roff && data_end != soff) NX_FAIL("%s: the subsection block's size does not match the tables", p->id);
-    for (uint32_t i = 0; i < nb; i++) {
-        const uint8_t *bk = sb + 0x4000 * (i + 1); uint32_t ne = u32(bk + 4);
-        if (ne > 0x3FF) NX_FAIL("%s: bad subsection bucket", p->id);
-        NxSubsec *ns = realloc(b->s, sizeof *ns * (b->ns + ne + 1)); if (!ns) NX_FAIL("out of memory"); b->s = ns;
-        for (uint32_t j = 0; j < ne; j++) { const uint8_t *e = bk + 0x10 + 0x10 * j; NxSubsec *x = &b->s[b->ns++]; x->off = u64(e); x->ctr_val = u32(e + 0xC); x->end = 0; }
-    }
-    { NxSubsec *x = &b->s[b->ns++]; x->off = data_end; x->ctr_val = u32(fh + 0x140); x->end = S->size; }   // the tables: section_ctr_low (hactool's sentinel)
-    qsort(b->s, b->ns, sizeof *b->s, cmp_sub);
-    for (uint32_t i = 0; i + 1 < b->ns; i++) b->s[i].end = b->s[i + 1].off;
+    if (ne < 0) NX_FAIL("%s: bad subsection bucket", p->id);
+    b->ns = (uint32_t)ne + 1;
+    if (!(b->s = calloc(b->ns, sizeof *b->s))) NX_FAIL("out of memory");
+    nx_map_subsecs(sb, (size_t)ssize, b->s, b->ns, data_end, u32(fh + 0x140), S->size);
     b->tables_off = roff;
     free(rb); free(sb);
     free(S->bktr); S->bktr = b; S->base = base; S->base_sec = base_sec;
@@ -438,30 +423,22 @@ fail:
     free(rb); free(sb); if (b) { free(b->r); free(b->s); free(b); } return -1;
 }
 
-static const NxReloc *find_reloc(const NxBktr *b, uint64_t v) { return find_reloc_in(b->r, b->nr, v); }
-static const NxSubsec *find_sub(const NxBktr *b, uint64_t p) {
-    uint32_t lo = 0, hi = b->ns;
-    while (lo < hi) { uint32_t m = (lo + hi) / 2; if (b->s[m].off <= p) lo = m + 1; else hi = m; }
-    return lo ? &b->s[lo - 1] : NULL;
-}
-
 static int bktr_read(NxNca *n, int s, uint64_t off, uint8_t *buf, size_t len) {
     NxSection *S = &n->sec[s]; const NxBktr *b = S->bktr;
     if (!b) { nx_err("%s: patch section %d has no base (the base game's NSP/XCI is needed)", n->id, s); return -1; }
     while (len) {
-        const NxReloc *r = find_reloc(b, off);
-        if (!r || off >= r->end) { nx_err("%s: offset %llu is outside the patch's relocation table", n->id, (unsigned long long)off); return -1; }
-        size_t k = len; if (off + k > r->end) k = (size_t)(r->end - off);
+        size_t k = len;
+        const NxReloc *r = nx_map_reloc_at(b->r, b->nr, off, &k);
+        if (!r) { nx_err("%s: offset %llu is outside the patch's relocation table", n->id, (unsigned long long)off); return -1; }
         uint64_t phys = r->phys + (off - r->virt);
         if (!r->patch) { if (!S->base) { nx_err("%s: patch section %d has no base", n->id, s); return -1; } if (nx_sec_read_raw(S->base, S->base_sec, phys, buf, k)) return -1; }   // the base's raw bytes: its compression (if any) is below the patch's
         else {
             if (!n->key_ok) { nx_err("%s: %s", n->id, n->key_why); return -1; }
             size_t done = 0;
             while (done < k) {
-                const NxSubsec *ss = find_sub(b, phys + done);
-                if (!ss || phys + done >= ss->end) { nx_err("%s: offset outside the subsection table", n->id); return -1; }   // at or past the section's end (a damaged relocation table): no bytes there, and the length below would be zero or negative
-                size_t m = k - done; if (phys + done + m > ss->end) m = (size_t)(ss->end - (phys + done));
-                uint8_t tmpl[16]; memcpy(tmpl, S->ctr, 16); uint32_t cv = ss->ctr_val; for (int j = 0; j < 4; j++) { tmpl[7 - j] = (uint8_t)cv; cv >>= 8; }
+                uint8_t tmpl[16]; memcpy(tmpl, S->ctr, 16);
+                size_t m = nx_map_subsec_at(b->s, b->ns, phys + done, k - done, tmpl);
+                if (!m) { nx_err("%s: offset outside the subsection table", n->id); return -1; }   // at or past the section's end (a damaged relocation table): no bytes there
                 if (ctr_read(n, tmpl, S->off + phys + done, buf + done, m)) return -1;
                 done += m;
             }
@@ -487,11 +464,7 @@ int nx_sec_read_raw(NxNca *n, int s, uint64_t off, void *buf, size_t len) {
 // ---------------------------------------------------------------- compression
 // NcaFsHeader.CompressionInfo @0x178: table offset (8), table size (8), BucketTree header (0x10: "BKTR", version 1, entry count). The layer sits above the
 // hash layer (Atmosphère's CreateStorageByRawStorage: hash, then compression), so the table offset and the entries' physical offsets count from the data
-// level (S->data_off: the IVFC data level or the PFS0), and the decompressed bytes are the RomFS/PFS0 itself. The table is a bucket tree of 16 KiB nodes:
-// the root node (index, count = entry sets, offset = the virtual end), then the entry sets (index, count, offset = the set's virtual end, entries 0x18 each:
-// virtual offset, physical offset, type (0 none, 1 zeros, 3 LZ4), physical size).
-static int cmp_comp(const void *a, const void *b) { const NxCompEntry *x = a, *y = b; return x->virt < y->virt ? -1 : x->virt > y->virt; }
-
+// level (S->data_off: the IVFC data level or the PFS0), and the decompressed bytes are the RomFS/PFS0 itself. The table: maps_raw.rs.
 static int comp_load(NxNca *n, int s) {
     NxSection *S = &n->sec[s]; const uint8_t *ci = n->hdr + 0x400 + 0x200 * s + 0x178; uint8_t *tb = NULL; NxComp *c = NULL;
     uint64_t toff = u64(ci), tsize = u64(ci + 8); uint32_t cnt = u32(ci + 0x18);
@@ -504,30 +477,11 @@ static int comp_load(NxNca *n, int s) {
     if (nx_sec_read_raw(n, s, S->data_off + toff, tb, (size_t)need)) goto fail;
     if (u32(tb + 4) != sets) NX_FAIL("%s: section %d: compression table root has %u entry sets, expected %u", n->id, s, u32(tb + 4), sets);
     c->total = u64(tb + 8); c->table_off = toff; c->cache.comp = c; c->cache.cached = UINT32_MAX;
-    if (!(c->e = malloc(sizeof *c->e * cnt))) NX_FAIL("out of memory");
-    for (uint32_t i = 0; i < sets; i++) {
-        const uint8_t *bk = tb + 0x4000 * (i + 1); uint32_t ne = u32(bk + 4); uint64_t vend = u64(bk + 8);
-        if (ne != (i + 1 < sets ? per : cnt - per * i)) NX_FAIL("%s: section %d: bad compression entry set %u", n->id, s, i);
-        for (uint32_t j = 0; j < ne; j++) {
-            const uint8_t *e = bk + 0x10 + 0x18 * j; NxCompEntry *x = &c->e[c->n++];
-            x->virt = u64(e); x->phys = u64(e + 8); x->type = e[0x10]; x->psize = u32(e + 0x14); x->end = j + 1 < ne ? u64(e + 0x18) : vend;
-        }
-    }
-    qsort(c->e, c->n, sizeof *c->e, cmp_comp);
-    for (uint32_t i = 0; i < c->n; i++) {
-        NxCompEntry *x = &c->e[i];
-        x->end = i + 1 < c->n ? c->e[i + 1].virt : c->total;
-        uint64_t vs = x->end - x->virt;
-        // an uncompressed ("none") entry is read in place, any size, its physical size unused (Atmosphère ignores it: the Echoes of Wisdom base has one of
-        // 766 MiB with physical size -1); a zeros entry has no bytes; an LZ4 block is decompressed whole, so it is bounded
-        int bad = x->end <= x->virt || (i == 0 && x->virt);
-        if (x->type == 0) bad |= x->phys > toff || vs > toff - x->phys;
-        // (its compressed bytes lie before the table, and are no more than LZ4 can make of vs bytes: vs + vs / 255 + 16, LZ4_compressBound, so a damaged
-        // table cannot ask for gigabytes of scratch)
-        else if (x->type == 3) bad |= vs > (64u << 20) || x->phys > toff || x->psize > toff - x->phys || x->psize > vs + vs / 255 + 16;
-        else if (x->type != 1) bad = 1;
-        if (bad) NX_FAIL("%s: section %d: bad compression entry %u (virtual %#llx..%#llx, physical %#llx+%#x, type %d)", n->id, s, i, (unsigned long long)x->virt, (unsigned long long)x->end, (unsigned long long)x->phys, x->psize, x->type);
-    }
+    if (!(c->e = calloc(cnt, sizeof *c->e))) NX_FAIL("out of memory");
+    uint32_t i = 0; int64_t got = nx_map_comps(tb, (size_t)need, c->e, cnt, toff, &i); const NxCompEntry *x = &c->e[i];
+    if (got == -1) NX_FAIL("%s: section %d: bad compression entry set %u", n->id, s, i);
+    if (got < 0) NX_FAIL("%s: section %d: bad compression entry %u (virtual %#llx..%#llx, physical %#llx+%#x, type %d)", n->id, s, i, (unsigned long long)x->virt, (unsigned long long)x->end, (unsigned long long)x->phys, x->psize, x->type);
+    c->n = (uint32_t)got;
     if (getenv("NX_DEBUG")) fprintf(stderr, "nximport: %s section %d: %u compression entries, table @%#llx+%#llx, %llu bytes decompressed\n", n->id, s, c->n, (unsigned long long)toff, (unsigned long long)tsize, (unsigned long long)c->total);
     free(tb); S->comp = c; return 0;
 fail:
@@ -600,12 +554,6 @@ void nx_shcache_stats(uint64_t *hits, uint64_t *misses, uint64_t *held, uint64_t
 
 static void comp_free(NxComp *c) { if (!c) return; if (c->shared) shc_forget(c); free(c->e); nx_comp_cache_free(&c->cache); free(c); }
 
-static const NxCompEntry *find_comp(const NxComp *c, uint64_t v) {
-    uint32_t lo = 0, hi = c->n;
-    while (lo < hi) { uint32_t m = (lo + hi) / 2; if (c->e[m].virt <= v) lo = m + 1; else hi = m; }
-    return lo ? &c->e[lo - 1] : NULL;
-}
-
 static int comp_read(NxNca *n, int s, uint64_t voff, uint8_t *buf, size_t len, NxCompCache *cc) {   // voff: from the data level's start
     NxSection *S = &n->sec[s]; NxComp *c = S->comp; NxCompCache own; int rc = -1;
     memset(&own, 0, sizeof own);
@@ -613,8 +561,9 @@ static int comp_read(NxNca *n, int s, uint64_t voff, uint8_t *buf, size_t len, N
     if (!c->shared && cc->comp != c) { cc->comp = c; cc->cached = UINT32_MAX; }   // a thread's scratch moving to another section
     if (voff > c->total || len > c->total - voff) { nx_err("%s: read past the decompressed section %d (%llu + %zu > %llu)", n->id, s, (unsigned long long)voff, len, (unsigned long long)c->total); goto out; }
     while (len) {
-        const NxCompEntry *e = find_comp(c, voff); if (!e || voff >= e->end) { nx_err("%s: offset %llu is outside the compression table", n->id, (unsigned long long)voff); goto out; }
-        size_t k = len, vs = (size_t)(e->end - e->virt); if (voff + k > e->end) k = (size_t)(e->end - voff);
+        size_t k = len;
+        const NxCompEntry *e = nx_map_comp_at(c->e, c->n, voff, &k); if (!e) { nx_err("%s: offset %llu is outside the compression table", n->id, (unsigned long long)voff); goto out; }
+        size_t vs = (size_t)(e->end - e->virt);
         if (e->type == 1) memset(buf, 0, k);
         else if (e->type == 0) { if (nx_sec_read_raw(n, s, S->data_off + e->phys + (voff - e->virt), buf, k)) goto out; }   // stored: in place
         else {   // LZ4: the whole block; straight into buf when the read covers it all, else kept for the next read (the shared cache, or the caller's last entry)
@@ -678,7 +627,8 @@ uint64_t nx_sec_chunk_end(NxNca *n, int s, uint64_t off, uint64_t want_end, uint
     }
     if (!S->compressed || !c || want_end >= limit || want_end <= S->data_off) return want_end;
     uint64_t v = want_end - S->data_off; if (v >= c->total) return want_end;
-    const NxCompEntry *e = find_comp(c, v); if (!e || e->type != 3 || v == e->virt) return want_end;   // not inside an LZ4 entry: the boundary is free
+    size_t k = 0;
+    const NxCompEntry *e = nx_map_comp_at(c->e, c->n, v, &k); if (!e || e->type != 3 || v == e->virt) return want_end;   // not inside an LZ4 entry: the boundary is free
     uint64_t end = S->data_off + e->end; (void)off;
     return end < limit ? end : limit;   // the entry ends past limit: the chunk takes the rest anyway
 }
@@ -686,14 +636,7 @@ int nx_bktr_maps_to_base(const NxNca *n, int s, uint64_t off, uint64_t size, uin
     const NxSection *S = &n->sec[s]; if (S->crypt_type != 4 || !S->bktr || !size) return 0;
     if (!S->base) return 0;   // a patch over a base with no RomFS reads only its own data (nximport.c)
     if (S->compressed || S->base->sec[S->base_sec].compressed) return 0;   // the relocations map compressed bytes, not the files' (which the reader decompresses)
-    const NxReloc *r = find_reloc(S->bktr, off); if (!r || r->patch) return 0;
-    uint64_t p0 = r->phys + (off - r->virt), end = off + size, cur = off;
-    while (cur < end) {
-        if (!r || r->patch || cur < r->virt || cur >= r->end) return 0;
-        if (r->phys + (cur - r->virt) != p0 + (cur - off)) return 0;   // not contiguous in the base
-        cur = r->end; if (cur < end) { r = find_reloc(S->bktr, cur); }
-    }
-    *base_off = p0; return 1;
+    return nx_map_to_base(S->bktr->r, S->bktr->nr, off, size, base_off);
 }
 
 static int find_titlekey(const NxContainer *c, const uint8_t rights[16], uint8_t key[16]) {

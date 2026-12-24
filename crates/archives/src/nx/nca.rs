@@ -10,6 +10,8 @@ use super::container::{Container, Entry};
 use super::crypto::Aes128Key;
 use super::crypto::{ctr_apply, ctr_for, ecb_decrypt, xts_decrypt};
 use super::keys::{KAEK_NAMES, Keys};
+pub use super::maps_raw::Reloc;
+use super::maps_raw::{self, Bad, CompEntry, Subsec, find_by_start};
 use super::read_at::{ReadAt, u32le, u64le};
 use super::{NxError, Result};
 use sha2::{Digest, Sha256};
@@ -43,26 +45,10 @@ pub struct Section {
     bktr: Option<Bktr>,
 }
 
-/// A range of virtual offsets [virt, end) read from phys of a storage (patch: 0 the base or the body, 1 the patch or zeros)
-#[derive(Clone, Debug)]
-pub struct Reloc {
-    pub virt: u64,
-    pub phys: u64,
-    pub end: u64,
-    pub patch: u32,
-}
-
 #[derive(Clone, Debug)]
 pub struct Sparse {
     pub r: Vec<Reloc>,
     pub phys_base: u64,
-}
-
-#[derive(Clone, Debug)]
-struct Subsec {
-    off: u64,
-    end: u64,
-    ctr_val: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -71,26 +57,10 @@ struct Bktr {
     s: Vec<Subsec>,
 }
 
-#[derive(Clone, Debug)]
-struct CompEntry {
-    virt: u64,
-    end: u64,
-    phys: u64,
-    psize: u32,
-    /// 0 stored, 1 zeros, 3 LZ4
-    kind: u8,
-}
-
 #[derive(Debug)]
 struct Comp {
     e: Vec<CompEntry>,
     total: u64,
-}
-
-/// The entry of `v`: the last whose start is at or before it
-fn find_by_start<T>(v: &[T], at: u64, start: impl Fn(&T) -> u64) -> Option<&T> {
-    let i = v.partition_point(|x| start(x) <= at);
-    if i == 0 { None } else { Some(&v[i - 1]) }
 }
 
 /// Decoded LZ4 blocks of this NCA, the least recently used dropped first beyond 16 MiB (nx_nca.c NX_SHCACHE_BYTES)
@@ -369,46 +339,17 @@ impl Nca {
             .ok_or_else(|| NxError(format!("{}: no section {sec}", self.id)))
     }
 
-    /// The bucket tree of a BKTR table (a 0x4000 header node: set count @4, end @8; then sets of 0x4000: count @4, end @8, entries @0x10 of `es`
-    /// bytes): its entries' (first u64, second u64, u32 at +16) with each one's end, sorted by start
-    fn relocs(&self, tb: &[u8], max_per_set: u32, what: &str) -> Result<(Vec<Reloc>, u64)> {
-        let nb = u32le(tb, 4);
-        let total = u64le(tb, 8);
-        if nb == 0 || 0x4000 * (nb as u64 + 1) > tb.len() as u64 {
-            return Err(NxError(format!("{}: bad {what}", self.id)));
-        }
-        let mut r = Vec::new();
-        for i in 0..nb as usize {
-            let bk = &tb[0x4000 * (i + 1)..0x4000 * (i + 2)];
-            let (ne, vend) = (u32le(bk, 4), u64le(bk, 8));
-            if ne > max_per_set {
-                return Err(NxError(format!("{}: bad {what} entry set {i}", self.id)));
-            }
-            for j in 0..ne as usize {
-                let e = &bk[0x10 + 0x14 * j..];
-                let end = if j + 1 < ne as usize {
-                    u64le(bk, 0x10 + 0x14 * (j + 1))
-                } else {
-                    vend
-                };
-                r.push(Reloc {
-                    virt: u64le(e, 0),
-                    phys: u64le(e, 8),
-                    patch: u32le(e, 16),
-                    end,
-                });
-            }
-        }
-        r.sort_by_key(|x| x.virt);
-        for i in 0..r.len().saturating_sub(1) {
-            if r[i].end > r[i + 1].virt {
-                r[i].end = r[i + 1].virt;
-            }
-        }
-        if let Some(l) = r.last_mut() {
-            l.end = total;
-        }
-        Ok((r, total))
+    /// A relocation or sparse table's entries (maps_raw.rs)
+    fn relocs(&self, tb: &[u8], what: &str) -> Result<Vec<Reloc>> {
+        let n = maps_raw::count(tb, 0x3FF0 / 0x14).map_err(|e| {
+            NxError(match e {
+                Bad::Set(i) => format!("{}: bad {what} entry set {i}", self.id),
+                _ => format!("{}: bad {what}", self.id),
+            })
+        })?;
+        let mut r = vec![Reloc::default(); n];
+        maps_raw::relocs(tb, &mut r);
+        Ok(r)
     }
 
     /// A sparse section's table (SparseInfo @0x148: table offset and size from physical_offset, BucketTree header @0x158, physical_offset @0x168,
@@ -455,7 +396,7 @@ impl Nca {
             tmpl[4..8].copy_from_slice(&(generation << 16).to_be_bytes());
             self.ctr_read(self.key()?, &tmpl, at, at, &mut tb)?;
         }
-        let (r, _) = self.relocs(&tb, 0x3FF0 / 0x14, "sparse table (wrong key or counter?)")?;
+        let r = self.relocs(&tb, "sparse table (wrong key or counter?)")?;
         if r.len() != cnt as usize {
             return Err(NxError(format!(
                 "{}: section {sec}: the sparse table has {} entries, its header {cnt}",
@@ -509,10 +450,9 @@ impl Nca {
         let (mut rb, mut sb) = (vec![0u8; rsize as usize], vec![0u8; ssize as usize]);
         self.plain_read(sec, roff, &mut rb)?;
         self.plain_read(sec, soff, &mut sb)?;
-        let (r, _) = self.relocs(&rb, 0x3FF0 / 0x14, "relocation block")?;
-        // the subsection block: the same shape, entries of 0x10 (offset @0, ctr_val @0xC); after the patch data, the tables use the section's own counter
-        let nb = u32le(&sb, 4);
-        if nb == 0 || 0x4000 * (nb as u64 + 1) > ssize {
+        let r = self.relocs(&rb, "relocation block")?;
+        let n = maps_raw::count(&sb, 0x3FF);
+        if n == Err(Bad::Root) {
             return Err(NxError(format!("{}: bad subsection block", self.id)));
         }
         let data_end = u64le(&sb, 8);
@@ -522,30 +462,9 @@ impl Nca {
                 self.id
             )));
         }
-        let mut subs = Vec::new();
-        for i in 0..nb as usize {
-            let bk = &sb[0x4000 * (i + 1)..0x4000 * (i + 2)];
-            let ne = u32le(bk, 4) as usize;
-            if ne > 0x3FF {
-                return Err(NxError(format!("{}: bad subsection bucket", self.id)));
-            }
-            for j in 0..ne {
-                subs.push(Subsec {
-                    off: u64le(bk, 0x10 + 0x10 * j),
-                    ctr_val: u32le(bk, 0x10 + 0x10 * j + 0xC),
-                    end: 0,
-                });
-            }
-        }
-        subs.push(Subsec {
-            off: data_end,
-            ctr_val: ctr_low,
-            end: s.size,
-        });
-        subs.sort_by_key(|x| x.off);
-        for i in 0..subs.len() - 1 {
-            subs[i].end = subs[i + 1].off;
-        }
+        let n = n.map_err(|_| NxError(format!("{}: bad subsection bucket", self.id)))?;
+        let mut subs = vec![Subsec::default(); n + 1];
+        maps_raw::subsecs(&sb, &mut subs, data_end, ctr_low, s.size);
         self.sections[sec].as_mut().unwrap().bktr = Some(Bktr { r, s: subs });
         self.base = Some((sec, Box::new(base), base_sec));
         Ok(())
@@ -594,62 +513,20 @@ impl Nca {
             )));
         }
         let total = u64le(&tb, 8);
-        let mut e = Vec::with_capacity(cnt as usize);
-        for i in 0..sets as usize {
-            let bk = &tb[0x4000 * (i + 1)..0x4000 * (i + 2)];
-            let ne = u32le(bk, 4);
-            let want = if (i as u32) + 1 < sets {
-                per
-            } else {
-                cnt - per * i as u32
-            };
-            if ne != want {
-                return Err(NxError(format!(
-                    "{}: section {sec}: bad compression entry set {i}",
-                    self.id
-                )));
-            }
-            for j in 0..ne as usize {
-                let x = &bk[0x10 + 0x18 * j..];
-                e.push(CompEntry {
-                    virt: u64le(x, 0),
-                    phys: u64le(x, 8),
-                    kind: x[0x10],
-                    psize: u32le(x, 0x14),
-                    end: 0,
-                });
-            }
-        }
-        e.sort_by_key(|x| x.virt);
-        for i in 0..e.len() {
-            e[i].end = if i + 1 < e.len() {
-                e[i + 1].virt
-            } else {
-                total
-            };
-            let x = &e[i];
-            let vs = x.end.wrapping_sub(x.virt);
-            // a stored entry is read in place, any size; an LZ4 block is decompressed whole, so it is bounded, and its bytes lie before the table and
-            // are no more than LZ4 can make of vs bytes (LZ4_compressBound)
-            let mut bad = x.end <= x.virt || (i == 0 && x.virt != 0);
-            match x.kind {
-                0 => bad |= x.phys > toff || vs > toff - x.phys,
-                3 => {
-                    bad |= vs > 64 << 20
-                        || x.phys > toff
-                        || x.psize as u64 > toff - x.phys
-                        || x.psize as u64 > vs + vs / 255 + 16
+        let mut e = vec![CompEntry::default(); cnt as usize];
+        maps_raw::comps(&tb, &mut e, toff).map_err(|bad| {
+            NxError(match bad {
+                Bad::Entry(i) => {
+                    let x = &e[i];
+                    format!(
+                        "{}: section {sec}: bad compression entry {i} (virtual {:#x}..{:#x}, physical {:#x}+{:#x}, type {})",
+                        self.id, x.virt, x.end, x.phys, x.psize, x.kind
+                    )
                 }
-                1 => {}
-                _ => bad = true,
-            }
-            if bad {
-                return Err(NxError(format!(
-                    "{}: section {sec}: bad compression entry {i} (virtual {:#x}..{:#x}, physical {:#x}+{:#x}, type {})",
-                    self.id, x.virt, x.end, x.phys, x.psize, x.kind
-                )));
-            }
-        }
+                Bad::Set(i) => format!("{}: section {sec}: bad compression entry set {i}", self.id),
+                Bad::Root => format!("{}: section {sec}: bad compression table", self.id),
+            })
+        })?;
         self.sections[sec].as_mut().unwrap().comp = Some(Arc::new(Comp { e, total }));
         Ok(())
     }

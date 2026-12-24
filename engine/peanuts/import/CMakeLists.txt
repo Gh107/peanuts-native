@@ -13,7 +13,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 # no default visibility of their own, so -fvisibility=hidden covers them (another library of the app with its own zstd never meets this one)
 get_filename_component(NX_ZSTD ${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/zstd/zstddeclib.c ABSOLUTE)
 set_source_files_properties(${NX_ZSTD} PROPERTIES COMPILE_OPTIONS "-w" COMPILE_DEFINITIONS "ZSTDLIB_VISIBLE=;ZSTDERRORLIB_VISIBLE=")
-# The importer's Rust (LZ4 blocks, AES, SHA-256, hash layers, a zip's directory, flat index): one root file, one object, one library, so nothing here ever links two Rust libraries. The host gets those
+# The importer's Rust (LZ4 blocks, AES, SHA-256, hash layers, a zip's directory, flat index, section maps): one root file, one object, one library, so nothing here ever links two Rust libraries. The host gets those
 # it calls from librt_host. Standalone importers need only rustc.
 find_program(NX_RUSTC rustc HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" "$ENV{USERPROFILE}/.cargo/bin" REQUIRED)
 get_filename_component(NX_CRATES ${CMAKE_CURRENT_SOURCE_DIR}/../../../crates ABSOLUTE)
@@ -21,7 +21,7 @@ set(NX_RS_ROOT ${NX_CRATES}/rt-host/src/importer.rs)
 set(NX_RS_SOURCES ${NX_RS_ROOT} ${NX_CRATES}/rt-host/src/nx_aes.rs ${NX_CRATES}/rt-host/src/nx_lz4.rs ${NX_CRATES}/rt-host/src/nx_sha256.rs
     ${NX_CRATES}/archives/src/aes_raw.rs ${NX_CRATES}/archives/src/lz4_raw.rs
     ${NX_CRATES}/rt-host/src/nx_verify.rs ${NX_CRATES}/rt-host/src/nx_zip.rs ${NX_CRATES}/rt-host/src/nx_flat.rs
-    ${NX_CRATES}/archives/src/nx/flat_raw.rs)   # a new module: here, in importer.rs and in rt-host's lib.rs
+    ${NX_CRATES}/rt-host/src/nx_maps.rs ${NX_CRATES}/archives/src/nx/flat_raw.rs ${NX_CRATES}/archives/src/nx/maps_raw.rs)   # a new module: here, in importer.rs and in rt-host's lib.rs
 set(NX_RS_OBJ ${CMAKE_CURRENT_BINARY_DIR}/nx_importer_rs.o)
 set(NX_RS_LIB ${CMAKE_CURRENT_BINARY_DIR}/libnx_importer_rs.a)
 set(NX_RS_WORKDIR ${CMAKE_CURRENT_BINARY_DIR})

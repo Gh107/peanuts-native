@@ -10,6 +10,7 @@ pub mod crypto;
 pub mod direct;
 mod flat_raw;
 pub mod keys;
+mod maps_raw;
 pub mod nca;
 pub mod read_at;
 #[cfg(test)]
