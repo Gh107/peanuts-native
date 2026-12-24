@@ -1605,6 +1605,19 @@ uint32_t pn_mem_abi_version(void);
 double pn_mem_up_cap(double cap_mb, uint32_t burst_pct);
 
 /**
+ * `scratch_keep::common`: the bytes of common scratch blocks a request or a block of `bytes` stands for.
+ */
+uint64_t pn_mem_scratch_common(uint64_t bytes);
+
+/**
+ * `ScratchKeep::idle_cap`: the bytes of idle scratch blocks to keep at `now_ns` next to `live` bytes of common ones in
+ * use; `tight`: the HAL asks for memory back.
+ */
+uint64_t pn_mem_scratch_idle_cap(uint64_t now_ns,
+                                 uint64_t live,
+                                 bool tight);
+
+/**
  * All pipeline work off the frame's path stops (`on`) or goes on: the app went to the background
  * or came back (`vka_pso_pause`).
  */
