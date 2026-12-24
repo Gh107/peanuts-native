@@ -1248,6 +1248,12 @@ typedef struct PnYieldWait {
      */
     uint64_t ret;
     /**
+     * The last step was a wait with a timeout of 0; what it asked with, and the one before it.
+     */
+    bool asked;
+    uint64_t ask_sig;
+    uint64_t ask_sig2;
+    /**
      * The spin wait: the SVC count at its passes, when it began, when the last pass returned.
      */
     uint64_t spin_svc;

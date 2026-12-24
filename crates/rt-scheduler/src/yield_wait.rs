@@ -251,6 +251,10 @@ pub struct PnYieldWait {
     sites: PnYieldSites,
     /// When the last yield or timed-out short wait returned.
     ret: u64,
+    /// The last step was a wait with a timeout of 0; what it asked with, and the one before it.
+    asked: bool,
+    ask_sig: u64,
+    ask_sig2: u64,
     /// The spin wait: the SVC count at its passes, when it began, when the last pass returned.
     spin_svc: u64,
     spin_t0: u64,
@@ -272,6 +276,14 @@ fn signature<'a>(regs: impl IntoIterator<Item = &'a u64>) -> u64 {
 }
 
 impl PnYieldWait {
+    /// A step that follows a wait with a timeout of 0 goes on with its run only within `ASK_GAP_NS`, whatever kind of
+    /// step it is: a loop that asks, works and yields is not a wait.
+    fn after_ask(&mut self, now: u64) {
+        if std::mem::take(&mut self.asked) && now.wrapping_sub(self.ret) > ASK_GAP_NS {
+            self.svc = 0;
+        }
+    }
+
     fn yield_begin(
         &mut self,
         rules: &PnSpinRules,
@@ -279,6 +291,7 @@ impl PnYieldWait {
         svc: u64,
         now: u64,
     ) -> PnYieldStep {
+        self.after_ask(now);
         let sig = signature(regs);
         let same_run = self.svc.wrapping_add(1) == svc;
         let moved = if rules.sites != 0 {
@@ -309,6 +322,7 @@ impl PnYieldWait {
 
     /// A short timed wait → the timeout to wait with.
     fn poll_begin(&mut self, rules: &PnSpinRules, svc: u64, now: u64, timeout: i64) -> i64 {
+        self.after_ask(now);
         if self.svc.wrapping_add(1) != svc || now.wrapping_sub(self.ret) > SPIN_GAP_NS {
             self.t0 = now;
         }
@@ -332,12 +346,13 @@ impl PnYieldWait {
     ) -> u64 {
         let sig = signature(regs[19..29].iter().chain([&regs[30], &what]));
         let same_run = self.svc.wrapping_add(1) == svc && now.wrapping_sub(self.ret) <= ASK_GAP_NS;
-        if !same_run || (self.sig != sig && self.sig2 != sig) {
+        if !same_run || (self.ask_sig != sig && self.ask_sig2 != sig) {
             self.t0 = now;
         }
         self.svc = svc;
-        self.sig2 = self.sig;
-        self.sig = sig;
+        self.asked = true;
+        self.ask_sig2 = self.ask_sig;
+        self.ask_sig = sig;
         rules.backoff(now.wrapping_sub(self.t0))
     }
 
@@ -810,6 +825,11 @@ mod tests {
             waited
         });
         assert!(yields.is_some_and(|run| (2_000_000..2_010_000).contains(&run)));
+        let two = t.asked(1_000, |t, _| {
+            let waited = t.asks(7, 1, 5) || t.asks(7, 2, 6);
+            waited || !t.yields(9).0
+        });
+        assert!(two.is_some_and(|run| (2_000_000..2_010_000).contains(&run)));
         t.rules.cap_ns = 0;
         assert_eq!(t.asked(2_500, |t, _| t.asks(7, 1, 5)), None, "backoff=0");
     }
@@ -826,6 +846,16 @@ mod tests {
             t.asks(7, 1, 5)
         });
         assert_eq!(other_call, None, "another SVC between");
+        for idle in [false, true] {
+            t.idle = idle;
+            let (t0, slept) = (t.now, t.sleeps.len());
+            for _ in 0..1000 {
+                assert!(!t.asks(7, 1, 5), "work between a question and a yield");
+                t.now += 5_000;
+                t.yields(9);
+            }
+            assert_eq!((t.now - t0, t.sleeps.len()), (6_000_000, slept));
+        }
     }
 
     #[test]
