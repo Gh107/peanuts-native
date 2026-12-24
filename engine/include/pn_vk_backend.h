@@ -6456,6 +6456,35 @@ uint64_t pn_vkb_win_run(const struct PnVkbMemHost *mem,
                         uint64_t *offset);
 
 /**
+ * No call is made again from now on.
+ */
+void pn_vkb_no_memory_lost(void);
+
+/**
+ * One submission with `submit` (`vkQueueSubmit`), made again while it has no memory. It waits for no semaphore whose payload
+ * was imported for a time, as a swapchain's image has.
+ *
+ * # Safety
+ * `submit` is the table's function; the rest are its arguments.
+ */
+int32_t pn_vkb_submit_again(const void *submit,
+                            void *queue,
+                            const void *info,
+                            uint64_t fence);
+
+/**
+ * Puts this file's functions in the place of those of the replay's table that are there. Once the table is loaded, before
+ * other threads use it.
+ *
+ * # Safety
+ * Each points to the table's entry for the function of its name, which is null or a function of that type.
+ */
+void pn_vkb_no_memory_install(void **queue_bind_sparse,
+                              void **wait_for_fences,
+                              void **wait_semaphores,
+                              void **signal_semaphore);
+
+/**
  * After the part was handed to the queue with the result `queued`: waits until `step` does not time out any more, and returns its
  * `VkResult`: 0 = the part is done.
  *

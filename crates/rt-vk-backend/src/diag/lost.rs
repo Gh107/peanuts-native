@@ -260,15 +260,18 @@ pub unsafe extern "C" fn pn_vkb_lost_open(
 /// `why` is NUL-terminated.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_lost(frame: u64, why: *const c_char) {
-    GOOD_AT.store(u64::MAX, Relaxed);
     // SAFETY: as documented.
-    let why = unsafe { CStr::from_ptr(why) }
-        .to_string_lossy()
-        .into_owned();
+    lose(frame, &unsafe { CStr::from_ptr(why) }.to_string_lossy());
+}
+
+fn lose(frame: u64, why: &str) {
+    GOOD_AT.store(u64::MAX, Relaxed);
     with(|o| {
         if !std::mem::replace(&mut o.over, true) {
-            o.lost.add(frame, why);
-            o.lost.draws = o.lost.draws.max(MOST.load(Relaxed));
+            o.lost.add(frame, why.into());
+            // (`u32::MAX`: not counted)
+            let most = Some(MOST.load(Relaxed)).filter(|m| *m != u32::MAX);
+            o.lost.draws = o.lost.draws.max(most.unwrap_or(0));
             let stall = held(&STALL);
             if !stall.1.is_empty() && frame.saturating_sub(stall.0) <= STALL_FRAMES {
                 o.lost.part.clone_from(&stall.1);
@@ -482,8 +485,7 @@ mod tests {
         };
         // SAFETY: as above.
         let part = || unsafe { (*to).chunk_draws_default };
-        // SAFETY: a text.
-        let lose = |frame| unsafe { pn_vkb_lost(frame, c"a submission returned -4".as_ptr()) };
+        let lose = |frame| super::lose(frame, "a submission returned -4");
         let file = || Lost::parse(&std::fs::read_to_string(dir.join("gpu-lost.txt")).unwrap());
 
         assert!(!start("a"));

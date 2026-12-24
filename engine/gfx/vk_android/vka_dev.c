@@ -550,6 +550,7 @@ static int init_once(void) {
     if (!vk.vkSignalSemaphore) vk.vkSignalSemaphore = (PFN_vkSignalSemaphore)vk.vkGetDeviceProcAddr(V.dev, "vkSignalSemaphoreKHR");
     if (!vk.vkGetSemaphoreCounterValue) vk.vkGetSemaphoreCounterValue = (PFN_vkGetSemaphoreCounterValue)vk.vkGetDeviceProcAddr(V.dev, "vkGetSemaphoreCounterValueKHR");
     pn_hal_timeline_wait_install((void **)&vk.vkWaitSemaphores, (void *)vk.vkGetSemaphoreCounterValue);   // (a driver that calls a wait's timeout a lost device)
+    pn_vkb_no_memory_install((void **)&vk.vkQueueBindSparse, (void **)&vk.vkWaitForFences, (void **)&vk.vkWaitSemaphores, (void **)&vk.vkSignalSemaphore);
     if (!vk.vkCmdSetCullMode) vk.vkCmdSetCullMode = (PFN_vkCmdSetCullMode)vk.vkGetDeviceProcAddr(V.dev, "vkCmdSetCullModeEXT");
     if (!vk.vkCmdSetFrontFace) vk.vkCmdSetFrontFace = (PFN_vkCmdSetFrontFace)vk.vkGetDeviceProcAddr(V.dev, "vkCmdSetFrontFaceEXT");
     if (!vk.vkCmdSetPrimitiveTopology) vk.vkCmdSetPrimitiveTopology = (PFN_vkCmdSetPrimitiveTopology)vk.vkGetDeviceProcAddr(V.dev, "vkCmdSetPrimitiveTopologyEXT");
@@ -639,11 +640,7 @@ static int init_once(void) {
         VLOG("GPU timestamps: corrected PurpleVK T30 Adreno 650 period to %.2f ns", V.props.limits.timestampPeriod);
     }
     {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-        int want = cfg ? (cfg->dev.gpl ? 1 : 0) : 1;   // restart only: the libraries are made with the device's pipelines
-#else
-        int want = 1;
-#endif
+        int want = DEV_CFG(dev.gpl, 1) ? 1 : 0;   // restart only: the libraries are made with the device's pipelines
         V.gpl = want && x_gpl && fgpl.graphicsPipelineLibrary && pgpl.graphicsPipelineLibraryFastLinking;
         VLOG("graphics pipeline libraries: %s", V.gpl ? "on (a pipeline the cache lacks is linked from stage libraries, the optimized one is made in the background; DM_VK_GPL=0 off)"
              : !x_gpl ? "not on this device" : !fgpl.graphicsPipelineLibrary ? "extension without the feature" : !pgpl.graphicsPipelineLibraryFastLinking ? "no fast linking" : "off (DM_VK_GPL=0)");
@@ -655,11 +652,7 @@ static int init_once(void) {
                   V.mesh_out_p = pmesh.maxMeshOutputPrimitives; V.task_payload = pmesh.maxTaskPayloadSize;
                   V.task_groups = pmesh.maxTaskWorkGroupCount[0]; V.mesh_groups = pmesh.maxMeshWorkGroupCount[0]; }
     {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-        int me = cfg ? cfg->dev.mesh_emu : -1;
-#else
-        int me = -1;
-#endif
+        int me = DEV_CFG(dev.mesh_emu, -1);
         V.cs_groups = V.props.limits.maxComputeWorkGroupCount[0];   // compute through vka_memu.c (peanuts-docs/reference/rendering.md "Mesh draws through compute")
         V.memu = me >= 0 ? (me != 0) : !V.task;
         if (V.memu) VLOG("mesh draws through compute (vka_memu.c): %s", me >= 0 ? "DM_VK_MESH_EMU=1" : V.mesh ? "the device has mesh shaders but no task shaders" : "the device has no mesh shaders (DM_VK_MESH_EMU=0: skipped instead)");
@@ -687,11 +680,7 @@ static int init_once(void) {
     // wherever the device has it, unset as above
     int vin_dyn_ext = V.vin_dyn;
     if (V.vin_dyn) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-        int vd = cfg ? cfg->dev.vin_dyn : -1;
-#else
-        int vd = -1;
-#endif
+        int vd = DEV_CFG(dev.vin_dyn, -1);
         if (vd >= 0) V.vin_dyn = vd != 0; else if (vka_hal_defaults()->vin_dyn_off) V.vin_dyn = 0;
         if (!V.vin_dyn) VLOG("vertex input dynamic state: off (%s; DM_VK_VIN_DYN=1: on), the vertex input goes into the pipeline", vd >= 0 ? "DM_VK_VIN_DYN=0" : "Qualcomm driver before 512.800");
     }
@@ -878,12 +867,7 @@ static void *tls_main(void *arg) {
     return NULL;
 }
 static void tl_host_init(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    const struct PnEngineConfig *cfg = vka_rt_cfg();
-    int th_cfg = cfg ? cfg->dev.tl_host : -1;
-#else
-    int th_cfg = -1;
-#endif
+    int th_cfg = DEV_CFG(dev.tl_host, -1);
     double ms = 0;
     if (th_cfg < 0 && vka_hal_defaults()->skip_timeline_probe) {
         V.tl_host = 0;
@@ -963,7 +947,7 @@ static VkResult submit_x(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, co
     VkTimelineSemaphoreSubmitInfo ti = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, .waitSemaphoreValueCount = nwait, .pWaitSemaphoreValues = wv, .signalSemaphoreValueCount = ns, .pSignalSemaphoreValues = sv};
     VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = &ti, .waitSemaphoreCount = nwait, .pWaitSemaphores = ws, .pWaitDstStageMask = wst,
                        .commandBufferCount = cb ? 1 : 0, .pCommandBuffers = &cb, .signalSemaphoreCount = ns, .pSignalSemaphores = sig};
-    VkResult r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, hf && !fence ? hf : fence);
+    VkResult r = vka_hung() ? VK_ERROR_DEVICE_LOST : pn_vkb_submit_again((void *)vk.vkQueueSubmit, V.q, &si, (uint64_t)(uintptr_t)(hf && !fence ? hf : fence));
     if (!r && hf && fence) { VkSubmitInfo e = {VK_STRUCTURE_TYPE_SUBMIT_INFO}; r = vk.vkQueueSubmit(V.q, 1, &e, hf); }   // the caller's fence and then the host signal's (an empty submission after it)
     if (hf) tls_queued(V.tl, signal, hf, r);
     g_qs_lock_ns += t1 - t0; g_qs_call_ns += now_ns() - t1; g_qs_n++;
@@ -1491,6 +1475,7 @@ static void *hang_exit_main(void *arg) {
 }
 static void hang_declare(uint64_t want, uint64_t at, double s, const char *what) {
     if (atomic_exchange(&g_hung, 1)) return;
+    pn_vkb_no_memory_lost();
     int hang_exit = DEV_LIVE(hang_exit, 1) ? 1 : 0; uint64_t vka_frame(void);
     snprintf(g_lost_why, sizeof g_lost_why, "%s", what);
     if (hang_exit) pn_vkb_lost(vka_frame(), g_lost_why);   // first: the driver may not survive the questions below
@@ -1613,7 +1598,7 @@ static sblk *sblk_new(VkDeviceSize n) {
     VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = t};
     void *p = NULL;
     if (t == UINT32_MAX || vk.vkAllocateMemory(V.dev, &ai, NULL, &b->mem) || vk.vkBindBufferMemory(V.dev, b->buf, b->mem, 0) || vk.vkMapMemory(V.dev, b->mem, 0, VK_WHOLE_SIZE, 0, &p)) {
-        VRED("scratch block of %llu bytes not allocated", (unsigned long long)n); if (b->mem) vk.vkFreeMemory(V.dev, b->mem, NULL); vk.vkDestroyBuffer(V.dev, b->buf, NULL); free(b); return NULL; }
+        if (b->mem) vk.vkFreeMemory(V.dev, b->mem, NULL); vk.vkDestroyBuffer(V.dev, b->buf, NULL); free(b); return NULL; }
     b->ptr = p; atomic_fetch_add(&g_scratch_bytes, n); atomic_fetch_add(&g_scratch_n, 1); vka_mem_grew(n); return b;
 }
 static uint64_t vka_scratch_bytes(uint32_t *blocks) { if (blocks) *blocks = atomic_load(&g_scratch_n); return atomic_load(&g_scratch_bytes); }
@@ -1621,12 +1606,7 @@ void vka_mem_grew(uint64_t bytes) {
     static _Atomic uint64_t acc, step = 1;
     uint64_t s = atomic_load_explicit(&step, memory_order_relaxed);
     if (s == 1) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-        const struct PnEngineConfig *cfg = dev_rt_cfg_ensure();
-        uint64_t mb = cfg ? (uint64_t)cfg->dev.memlog_mb : 512ull;
-#else
-        uint64_t mb = 512ull;
-#endif
+        uint64_t mb = DEV_CFG(dev.memlog_mb, 512);
         s = mb << 20;
         atomic_store_explicit(&step, s, memory_order_relaxed);
     }
@@ -1672,7 +1652,23 @@ int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
         b = NULL; if (best) { b = *best; *best = b->next; }
         sblk_trim(done, udone, n);
         if (!b) b = sblk_new(n > (16u << 20) ? (n + 0xFFFF) & ~(VkDeviceSize)0xFFFF : 16u << 20);
-        if (!b) { pthread_mutex_unlock(&g_smu); return 0; }
+        // No memory: every idle block is freed and a small one is asked for, then twice more once the GPU had 50 ms to finish with others. Without the lock, and not for a fence:
+        // the one a block waits for may be this thread's to signal. For a second after that failed there is one try and no wait: a frame has many requests
+        static uint64_t rest;
+        for (int tries = now_ns() < rest ? 2 : 0; !b && tries < 3; tries++) {
+            int nap = tries && now_ns() >= rest;
+            pthread_mutex_unlock(&g_smu);
+            if (nap) nanosleep(&(struct timespec){0, 50000000}, NULL);
+            pthread_mutex_lock(&g_smu);
+            sblk_trim_cap(vka_done(), up_done(), 0);
+            b = sblk_new(n > (1u << 20) ? (n + 0xFFFF) & ~(VkDeviceSize)0xFFFF : 1u << 20);
+        }
+        if (!b) {
+            if (now_ns() >= rest) VRED("scratch: no memory for %llu bytes: what needs them is left out", (unsigned long long)n);
+            rest = now_ns() + 1000000000ull;
+            pthread_mutex_unlock(&g_smu);
+            return 0;
+        }
         b->used = 0; b->up = c; b->next = g_open[c]; g_open[c] = b; o = 0;
     }
     b->used = o + n; *out = (vka_span){b->buf, b->ptr + o, o};
@@ -1789,7 +1785,7 @@ void vka_up_flush(void) {
     if (!r) {
         vks_queue_locked(&nw, ws, wv, wst);
         ti.waitSemaphoreValueCount = nw; ti.pWaitSemaphoreValues = wv; si.waitSemaphoreCount = nw; si.pWaitSemaphores = ws; si.pWaitDstStageMask = wst;
-        r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, hf);
+        r = vka_hung() ? VK_ERROR_DEVICE_LOST : pn_vkb_submit_again((void *)vk.vkQueueSubmit, V.q, &si, (uint64_t)(uintptr_t)hf);
     }
     if (hf) tls_queued(g_utl, v, hf, r);
     pthread_mutex_unlock(&V.qmu);
