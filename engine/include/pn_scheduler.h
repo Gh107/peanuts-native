@@ -733,6 +733,17 @@ typedef struct PnPresentPace {
 } PnPresentPace;
 
 /**
+ * The swap chain image an acquire hands out, and the order the next acquire picks from.
+ */
+typedef struct PnWindowImage {
+    uint32_t index;
+    /**
+     * The images from the one acquired longest ago on, a byte each from the lowest (0: none acquired yet).
+     */
+    uint32_t order;
+} PnWindowImage;
+
+/**
  * The image's desired time and how it came about.
  */
 typedef struct PnPresentTime {
@@ -1693,6 +1704,11 @@ void pn_sched_picture_uv(const float *unit,
  * [`present_pace`] for the C side.
  */
 struct PnPresentPace pn_sched_present_pace(uint64_t beat, uint64_t now, uint64_t period);
+
+/**
+ * [`window_image`] for the C side.
+ */
+struct PnWindowImage pn_sched_window_image(uint32_t order, int32_t count, int32_t active);
 
 /**
  * Select the swapchain present mode (`VkPresentModeKHR`).

@@ -35,9 +35,97 @@ pub extern "C" fn pn_sched_present_pace(beat: u64, now: u64, period: u64) -> PnP
     present_pace(beat, now, period)
 }
 
+/// The swap chain image an acquire hands out, and the order the next acquire picks from.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnWindowImage {
+    pub index: u32,
+    /// The images from the one acquired longest ago on, a byte each from the lowest (0: none acquired yet).
+    pub order: u32,
+}
+
+/// The image acquired longest ago among a window's first `active` of `count` images (nvnWindowSetNumActiveTextures; an
+/// `active` outside 1..=`count`: all of them). Super Mario Bros. Wonder uses 2 of its 3, so that one frame fewer waits. A
+/// counter taken modulo the number would, at a change of it, hand out the image just presented.
+pub fn window_image(order: u32, count: i32, active: i32) -> PnWindowImage {
+    let mut images = if order == 0 {
+        [0, 1, 2, 3]
+    } else {
+        order.to_le_bytes()
+    };
+    let n = if (1..=count).contains(&active) {
+        active
+    } else {
+        count
+    };
+    let at = images
+        .iter()
+        .position(|&i| i32::from(i) < n)
+        .unwrap_or_default();
+    images[at..].rotate_left(1);
+    PnWindowImage {
+        index: if n > 0 { images[3].into() } else { 0 },
+        order: u32::from_le_bytes(images),
+    }
+}
+
+/// [`window_image`] for the C side.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_sched_window_image(order: u32, count: i32, active: i32) -> PnWindowImage {
+    window_image(order, count, active)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The images handed out for `(active, acquires)` one after another, of a window of `count`.
+    fn images(count: i32, uses: &[(i32, usize)]) -> Vec<u32> {
+        let mut order = 0;
+        let mut out = Vec::new();
+        for &(active, times) in uses {
+            for _ in 0..times {
+                let got = window_image(order, count, active);
+                order = got.order;
+                out.push(got.index);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_window_hands_out_its_active_images_in_turn() {
+        assert_eq!(images(3, &[(0, 7)]), [0, 1, 2, 0, 1, 2, 0], "never set");
+        assert_eq!(images(4, &[(4, 5)]), [0, 1, 2, 3, 0]);
+        assert_eq!(images(3, &[(2, 5)]), [0, 1, 0, 1, 0]);
+        assert_eq!(images(3, &[(1, 3)]), [0, 0, 0]);
+        assert_eq!(images(2, &[(3, 3)]), [0, 1, 0], "more than there are");
+        assert_eq!(images(3, &[(-1, 4)]), [0, 1, 2, 0]);
+        assert_eq!(images(0, &[(0, 2)]), [0, 0], "no images");
+    }
+
+    #[test]
+    fn a_change_of_the_number_never_hands_out_the_image_just_acquired() {
+        assert_eq!(images(3, &[(3, 3), (2, 3)]), [0, 1, 2, 0, 1, 0]);
+        assert_eq!(images(3, &[(3, 4), (2, 2)]), [0, 1, 2, 0, 1, 0]);
+        assert_eq!(images(3, &[(2, 3), (3, 4)]), [0, 1, 0, 2, 1, 0, 2]);
+        for (from, to) in [(2, 3), (3, 2), (2, 4), (4, 2), (3, 4), (4, 3)] {
+            for before in 1..9 {
+                let got = images(4, &[(from, before), (to, 2 * to as usize)]);
+                assert!(
+                    got.windows(2).all(|w| w[0] != w[1]),
+                    "{from} to {to} after {before}: {got:?}"
+                );
+                let mut after = got[before..before + to as usize].to_vec();
+                after.sort_unstable();
+                assert_eq!(
+                    after,
+                    (0..to as u32).collect::<Vec<_>>(),
+                    "{from} to {to} after {before}: {got:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn slots_keep_the_phase_and_a_stall_restarts_it() {
