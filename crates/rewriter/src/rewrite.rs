@@ -852,8 +852,14 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
     let ro_seg = (module.segments[1].0, module.segments[1].1);
     let merged = x18fn::analyse_all(&img, &funcs, &sites18, ro_seg, &fde_map, &func_of, &code_ranges)
         .map_err(RewriteError::Internal)?;
-    let mut windows: Vec<Vec<usize>> = merged.windows;
-    let retries: Vec<(Vec<usize>, usize, Vec<usize>, usize)> = merged.retries;
+    let windows: Vec<Vec<usize>> = merged.windows;
+    let retries: Vec<x18fn::TwoParts> = merged.retries;
+    // [start, end) of each window, a split one's two parts apart
+    let mut win_spans: Vec<(usize, usize)> = windows
+        .iter()
+        .chain(merged.splits.iter().flat_map(|(head, tail)| [head, tail]))
+        .map(|w| (w[0], *w.last().unwrap() + 4))
+        .collect();
     let jumps: Vec<(usize, (usize, usize))> = merged.jumps;
     let tabjumps: Vec<(usize, Vec<usize>)> = merged.tabjumps;
     let tailcalls: BTreeSet<usize> = merged.tailcalls;
@@ -863,6 +869,9 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
     }
     for (rb, _, _, _) in &retries {
         done.extend(rb.iter().copied());
+    }
+    for (_, tail) in &merged.splits {
+        done.extend(tail.iter().copied());
     }
     let jump_map: HashMap<usize, (usize, usize)> = jumps.iter().cloned().collect();
     let tabjump_map: HashMap<usize, Vec<usize>> = tabjumps.iter().cloned().collect();
@@ -963,22 +972,28 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
 
         let mut pos: HashMap<usize, i64> = HashMap::new();
         let mut at = emitter.here();
-        for (seg, _) in [(rb, *ft), (tail, *wft)] {
+        for (seg, seg_ft) in [(rb, *ft), (tail, Some(*wft))] {
             for &a in seg {
                 pos.insert(a, at);
                 at += 4;
             }
-            at += 16;
+            if seg_ft.is_some() {
+                at += 16;
+            }
         }
         let exits = at;
         let mut ex_targets: Vec<usize> = Vec::new();
-        for (seg, seg_ft) in [(rb, *ft), (tail, *wft)] {
+        for (seg, seg_ft) in [(rb, *ft), (tail, Some(*wft))] {
             for &a in seg {
                 let orig_w = word_at(&img, a);
                 let dec = decode_insn(orig_w, a as u64);
                 let mut w = cs_subst_if18(&img, a, s_reg)?;
                 let pc = emitter.here();
-                if matches!(dec.kind, InsnKind::BranchCond | InsnKind::BranchCbz | InsnKind::BranchTbz) {
+                if dec.kind == InsnKind::BranchUncond {
+                    let to = pos.get(&(dec.target(a as i64) as usize));
+                    let to = to.ok_or_else(|| RewriteError::Internal(format!("branch leaves split window {a:x}")))?;
+                    w = enc_b(pc, *to).map_err(RewriteError::Internal)?;
+                } else if matches!(dec.kind, InsnKind::BranchCond | InsnKind::BranchCbz | InsnKind::BranchTbz) {
                     let tgt = dec.target(a as i64) as usize;
                     let newt = if let Some(&p) = pos.get(&tgt) {
                         p
@@ -1003,6 +1018,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
                 }
                 emitter.emit(w);
             }
+            let Some(seg_ft) = seg_ft else { continue };
             emitter.emit(enc_strx(s_reg, t_reg, 0));
             emitter.emit(enc_ldp(s_reg, t_reg, 31, -16));
             let b_ft = enc_b(emitter.here(), seg_ft as i64).map_err(RewriteError::Internal)?;
@@ -1042,7 +1058,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         put_word(&mut img, lo, b_entry);
         bump("spill_loop");
         done.extend(seg.iter().copied()); // from here on as a window: its words run from the copy
-        windows.push(seg);
+        win_spans.push((lo, hi));
     }
 
     // ---- Emit sites in sorted address order ----
@@ -1326,7 +1342,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
 
     // ---- Observation gates: the registered ones, then those the SDK's own symbols name (region_gates, stdalloc_gates), FMallocBinned3, and ue_region ----
     {
-        let in_window = |o: usize| windows.iter().any(|w| w[0] <= o && o < *w.last().unwrap() + 4);
+        let in_window = |o: usize| win_spans.iter().any(|&(lo, hi)| lo <= o && o < hi);
         let (extra, _why_not) = crate::sdkgates::sdk_gates(&img, text_end, &|o| kinds.contains_key(&o) || in_window(o));
         obs_list.extend(extra);
         if let Some(ref um) = ue_malloc {
@@ -1431,7 +1447,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
             emitter: &'a mut PatchEmitter,
             cuts: &'a mut Vec<AppliedCut>,
             kinds: &'a BTreeMap<usize, SiteKind>,
-            windows: &'a [Vec<usize>],
+            win_spans: &'a [(usize, usize)],
             stats: &'a mut BTreeMap<String, usize>,
             put_kind: &'static str,
             fs_state_off: Option<i64>,
@@ -1455,7 +1471,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
                     });
                 }
                 for o in (offset..offset + ob.len()).step_by(4) {
-                    let in_win = self.windows.iter().any(|seg| seg[0] <= o && o < *seg.last().unwrap() + 4);
+                    let in_win = self.win_spans.iter().any(|&(lo, hi)| lo <= o && o < hi);
                     if self.kinds.contains_key(&o) || in_win {
                         return Err(PatchError::Invalid(format!("frame step site is a rewrite site {o:#x}")));
                     }
@@ -1494,7 +1510,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
             emitter: &mut emitter,
             cuts: &mut cuts,
             kinds: &kinds,
-            windows: &windows,
+            win_spans: &win_spans,
             stats: &mut stats,
             put_kind,
             fs_state_off: if fs_clock { Some(fs_state_off as i64) } else { None },
@@ -1767,8 +1783,8 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
             let _ = writeln!(sites_tsv, "{:#x}\t{}", a, k.tag());
         }
     }
-    for wseg in &windows {
-        let _ = writeln!(sites_tsv, "{:#x}\tW\t{:#x}", wseg[0], *wseg.last().unwrap() + 4);
+    for (lo, hi) in &win_spans {
+        let _ = writeln!(sites_tsv, "{lo:#x}\tW\t{hi:#x}");
     }
     for &(a, (b, c)) in &jumps {
         let _ = writeln!(sites_tsv, "{:#x}\tJ\t{:#x}\t{}", a, b, c);
@@ -1799,8 +1815,8 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
             changed_words.insert(w);
         }
     }
-    for wseg in &windows {
-        for o in (wseg[0]..=*wseg.last().unwrap()).step_by(4) {
+    for &(lo, hi) in &win_spans {
+        for o in (lo..hi).step_by(4) {
             changed_words.insert(o);
         }
     }
