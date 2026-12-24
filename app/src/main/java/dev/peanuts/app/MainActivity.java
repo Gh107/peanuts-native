@@ -947,7 +947,7 @@ public final class MainActivity extends Activity {
                 if (problem != null && problem.prepare && !problem.playable && !problem.legacy) {   // the big button prepares (Ondevice asks first and says what it will make)
                     play.setText(problem.resume ? "Continue preparing" : problem.shadersOnly ? "Prepare shaders" : "Prepare");
                     play.setIcon(R.drawable.ic_build);
-                    play.setOnClickListener(v -> { if (!needAccess(new File(g.gameDir))) Ondevice.prepare(this, new File(g.gameDir), false); });
+                    play.setOnClickListener(v -> { if (!needAccess(new File(g.gameDir))) Ondevice.prepare(this, new File(g.gameDir), g.titleId, false); });
                     st.setOnClickListener(v -> play.performClick());   // the state chip does what the state needs
                     st.setContentDescription(play.label.getText() + ": " + st.getText());
                 }
@@ -955,7 +955,7 @@ public final class MainActivity extends Activity {
                 // The app's own pack whose code older tools made (an APK update changed the rewriter or the profile's patches): updated in the background, no question;
                 // the card says so like a shader update. Play stays on: the new code is swapped in only when the rewrite is complete
                 if (own) {
-                    if (Ondevice.autoCodeUpdate(this, new File(g.gameDir), new File(g.packDir))) {
+                    if (Ondevice.autoCodeUpdate(this, new File(g.gameDir), new File(g.packDir), g.titleId)) {
                         Ui.status(st, "Ready · updating game code", R.color.pn_leaf);
                         updating.put(st, g); updateTick();
                     } else Ui.status(st, "Ready · game code update waits", R.color.pn_leaf);   // a game or another job runs (or it was tried this run): the next check starts it
@@ -970,7 +970,7 @@ public final class MainActivity extends Activity {
     void manageGame(Game g) { manage(g); }
 
     /** The optional shader update from the game's page: Home, then Prepare (Ondevice asks first and says what it will make) */
-    // the card's Update shaders opens this fork's build sheet, as the Build again row does (upstream: Ondevice.prepare(this, new File(g.gameDir), true)): a build
+    // the card's Update shaders opens this fork's build sheet, as the Build again row does (upstream: Ondevice.prepare(this, new File(g.gameDir), g.titleId, true)): a build
     // from the sheet keeps the pack's note, its companion and its builds with mods in step (dev.peanuts.build.Prepare), which upstream's own Prepare card does not know
     void updateShaders(Game g) {
         Runnable sheet = () -> { if (isFinishing() || isDestroyed()) return; page(false); dev.peanuts.ui.GameSheet.open(this, g.titleId); };
@@ -1030,7 +1030,7 @@ public final class MainActivity extends Activity {
         Ui.add(content, Ui.section(this, "Pack"), 16);
         LinearLayout pack = Ui.add(content, Ui.listCard(this), 6);
         if (Ondevice.isDump(new File(g.gameDir)) && noProfile == null)
-            pack.addView(new Ui.Setting(this, "🔁", "Prepare again", v -> { page(false); Ondevice.prepare(this, new File(g.gameDir), true); }).value("Remakes what does not fit").chevron(this).view);
+            pack.addView(new Ui.Setting(this, "🔁", "Prepare again", v -> { page(false); Ondevice.prepare(this, new File(g.gameDir), g.titleId, true); }).value("Remakes what does not fit").chevron(this).view);
         if (Ondevice.shows(g))   // its card is the progress card: the job's own Manage (Forget, the deletes)
             pack.addView(new Ui.Setting(this, "⏳", "Preparing", v -> { page(false); Ondevice.manageJob(this); }).value("Forget the job or delete its files").chevron(this).view);
         pack.addView(new Ui.Setting(this, "📦", "Export pack…", v -> PackUi.exportPick(this, g)).value("One .zip, into a folder you pick").chevron(this).view);
@@ -1299,7 +1299,7 @@ public final class MainActivity extends Activity {
         File pd = pp == null ? null : new File(pp);
         try { if (pd != null && !Pack.read(pd).titleId.equals(k.id)) pd = null; } catch (IOException e) { pd = null; }
         k.pack = Folders.find(this, pd, g, k.id);
-        if (k.pack == null) k.found = DumpLayout.find(g);   // no pack: whether Prepare can start from it (any layout), or why not (another build, incomplete)
+        if (k.pack == null) k.found = Pack.memberProgram(g, k.id) > 0 ? new DumpLayout.Found() : DumpLayout.find(g);   // no pack: whether Prepare can start from it (any layout), or why not (another build, incomplete)
         else if (!k.pack.pack.gameVersion(g).equals(k.pack.pack.version))   // the pack's build under another version number of this dump: the same code, played as it is
             android.util.Log.i("nxnative", "Add game: " + g.getName() + " keeps the pack's build (version " + k.pack.pack.version + ") as version " + k.pack.pack.gameVersion(g) + ": same build IDs, same code");
         k.key = Game.key(g.getPath(), k.id);   // read here, off the main thread: the add takes the keys from the cache
@@ -1361,10 +1361,10 @@ public final class MainActivity extends Activity {
                 if (k.found != null && k.found.error == null) {
                     if (k.found.build >= 0 && k.found.build != k.found.version)
                         android.util.Log.i("nxnative", "Add game: " + k.game.getName() + " " + DumpLayout.name(k.found.version) + " is " + Profile.of(k.id).buildName(k.found.build) + " by its build IDs");
-                    Ondevice.prepare(this, k.game, false);
+                    Ondevice.prepare(this, k.game, k.id, false);
                     return;
                 }   // a dump of a supported build: Prepare makes its pack
-                if (k.found != null && k.found.otherBuild) { Ondevice.prepare(this, k.game, false); return; }   // a build this app does not list: Prepare says so and offers Try anyway
+                if (k.found != null && k.found.otherBuild) { Ondevice.prepare(this, k.game, k.id, false); return; }   // a build this app does not list: Prepare says so and offers Try anyway
                 pendingGame = k.game;
                 pendingId = k.id;
                 String what = Nup.isNup(k.game) ? ".nup" : "folder";
@@ -1668,7 +1668,7 @@ public final class MainActivity extends Activity {
                     .setMessage((dump ? Ondevice.shadersText(new File(g.packDir), g.titleId) : "Without them the game draws nothing.")
                             + "\n\n" + lp)
                     .setNeutralButton("Pick pack folder", (d, w) -> pickPack.run()).setNegativeButton("Cancel", null);
-            if (dump) b.setPositiveButton("Prepare", (d, w) -> Ondevice.prepare(this, gd, false));
+            if (dump) b.setPositiveButton("Prepare", (d, w) -> Ondevice.prepare(this, gd, g.titleId, false));
             else b.setPositiveButton("Start anyway", (d, w) -> start(g));
             b.show();
             return;
@@ -1714,7 +1714,7 @@ public final class MainActivity extends Activity {
         AlertDialog.Builder b = Ui.explain(this, "The pack cannot start this game", why + (dump ? "\n\nPrepare again rewrites the game's code from your dump (a few minutes; shaders are kept)." : ""),
                         (detail.isEmpty() ? "" : detail + "\n") + "Pack: " + g.packDir)
                 .setNegativeButton("Cancel", null).setNeutralButton("Pick pack folder", (d, w) -> pickPack.run());
-        if (dump) b.setPositiveButton("Prepare again", (d, w) -> Ondevice.prepare(this, gd, false));
+        if (dump) b.setPositiveButton("Prepare again", (d, w) -> Ondevice.prepare(this, gd, g.titleId, false));
         b.show();
     }
 

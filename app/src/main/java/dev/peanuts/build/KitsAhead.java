@@ -35,7 +35,8 @@ public final class KitsAhead extends JobService {
     private static final String TAG = "PeanutsKits";
     static final int DAILY = 0x6b697401, NOW = 0x6b697402;
 
-    private static boolean wantFeed(Context c) { return PnkFeedClient.feedAllowed(c); }
+    /** Whether the daily check has something of the player's to do: new signed kits, or companions kept up to date */
+    private static boolean wantFeed(Context c) { return PnkFeedClient.feedAllowed(c) || PeanutsPrefs.companionsAuto(c); }
 
     /** The daily check as the setting says (an app start, a scan, a change of the setting); a pending daily check keeps its time */
     public static void schedule(Context c) {
@@ -125,8 +126,8 @@ public final class KitsAhead extends JobService {
         catch (SecurityException e) { return false; }   // no ACCESS_NETWORK_STATE (an APK without it): the daily check on Wi-Fi does it
     }
 
-    static void library(Context c, List<String> titleIds) {
-        if (!Kits.remote()) { schedule(c); return; }   // mod kits: the daily check alone (schedule: when the player allowed downloads)
+    /** The games of the library, kept for the check; a game not seen before asks for one now */
+    public static void library(Context c, List<String> titleIds) {
         File f = new File(Kits.dir(c), "library.txt");
         Set<String> before = new LinkedHashSet<>(read(f));
         Set<String> now = new LinkedHashSet<>(titleIds);
@@ -149,6 +150,67 @@ public final class KitsAhead extends JobService {
             default: return read(new File(Kits.dir(c), "library.txt"));
         }
     }
+
+    /**
+     * The feed's signed kits kept on this device as the setting says: the newest this app can use of each game wanted, and the one that waits for the next app
+     * (Kits for the next app too). Only their files come; no game changes until the player updates or builds it
+     */
+    private static void signed(Context c, PnkFeedClient.FeedSnapshot feed, Kits.Tally t, Kits.Log log) {
+        String mode = PeanutsPrefs.kitsAhead(c);
+        if (mode.equals("build")) { t.end(Kits.Tally.End.ALL); return; }
+        Set<String> mine = mode.equals("all") ? null : new LinkedHashSet<>(read(new File(Kits.dir(c), "library.txt")));
+        List<PnkFeedClient.FeedEntry> games = new ArrayList<>();
+        List<PnkFeedClient.KitVersion> todo = new ArrayList<>();
+        long[] plan = new long[4];   // have, of, their bytes, all bytes
+        for (PnkFeedClient.FeedEntry e : feed.entries) {
+            if ("fixes".equals(e.titleId) || mine != null && !mine.contains(e.titleId)) continue;
+            for (PnkFeedClient.KitVersion v : new PnkFeedClient.KitVersion[] {e.newest(), PeanutsPrefs.kitsNext(c) ? e.waiting() : null}) {
+                if (v == null) continue;
+                boolean here = !e.fromFile && v.version.equals(e.installedVersion) || PnkFeedClient.isAhead(c, e.titleId, v);
+                plan[1]++;
+                plan[3] += v.sizeBytes;
+                if (here) { plan[0]++; plan[2] += v.sizeBytes; } else { games.add(e); todo.add(v); }
+            }
+        }
+        t.plan(plan);
+        if (!todo.isEmpty() && c.getFilesDir().getUsableSpace() < plan[3] - plan[2] + SPARE) { t.end(Kits.Tally.End.SPACE); return; }
+        for (int i = 0; i < todo.size(); i++) {
+            Kits.Tally.End end = t.stop ? Kits.Tally.End.STOPPED : !PnkFeedClient.feedAllowed(c) ? Kits.Tally.End.OFF : !t.network() ? Kits.Tally.End.METERED : null;
+            if (end != null) { t.end(end); return; }
+            String id = games.get(i).titleId;
+            t.now = id;
+            t.at(0, todo.get(i).sizeBytes);
+            try {
+                PnkFeedClient.fetchAhead(c, id, todo.get(i), new PnkFeedClient.Progress() {
+                    @Override public void at(long done, long total) { t.at(done, total); }
+                    @Override public boolean stopped() { return t.stop; }
+                });
+                t.got(todo.get(i).sizeBytes);
+            } catch (IOException | RuntimeException e) {
+                if (t.stop) { t.end(Kits.Tally.End.STOPPED); return; }
+                t.missed();
+                log.line("pnk kit of " + id + " not downloaded: " + e.getMessage());
+                if (Kits.offline(e)) { t.end(Kits.Tally.End.OFFLINE); return; }   // the network went: the others wait for the next check, not a timeout each
+            }
+        }
+        t.end(t.failed > 0 ? Kits.Tally.End.FAILED : Kits.Tally.End.ALL);
+    }
+
+    /** Brings the installed companions to the catalog's newest. One from a file stays: the player chose it. One that was removed is not brought back */
+    private static void companions(Context c, Kits.Tally t, Kits.Log log) {
+        List<Companions.Item> catalog;
+        try { catalog = Companions.fetch(); } catch (IOException e) { log.line("companions: " + e.getMessage()); return; }
+        for (dev.peanuts.ui.CtlPort.Row r : dev.peanuts.ui.CtlPort.rows(c)) {
+            Companions.Item i = r.companionRoot == null || r.titleId == null ? null : Companions.find(catalog, r.titleId);
+            if (i == null || t.stop || !t.network()) continue;
+            String have = Companions.installedVersion(r.companionRoot, i.packageName);
+            if (have == null || !Companions.installedVerified(r.companionRoot, i.packageName) || Companions.compareVersions(i.version, have) <= 0) continue;
+            try { Companions.install(i, r.companionRoot, c.getCacheDir(), null, c); log.line("companion of " + r.titleId + ": " + have + " to " + i.version); }
+            catch (IOException e) { log.line("companion of " + r.titleId + " not updated: " + e.getMessage()); }   // the game runs, or no network: the next check
+        }
+    }
+
+    private static final long SPARE = 64L << 20;   // free space a run of kit downloads leaves on the device
 
     private static List<String> read(File f) {
         try { return new ArrayList<>(Arrays.asList(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).split("\n"))); }
@@ -180,7 +242,7 @@ public final class KitsAhead extends JobService {
 
     /** Syncs the remote `.pnk` feed once per process when allowed and on an allowed network. */
     public static void syncFeedOnce(Context c, Runnable onUpdated) {
-        if (!wantFeed(c) || !mayDownload(c)) return;
+        if (!PnkFeedClient.feedAllowed(c) || !mayDownload(c)) return;
         if (!feedSyncedOnce.compareAndSet(false, true)) return;
         Context app = c.getApplicationContext();
         new Thread(() -> {
@@ -222,6 +284,7 @@ public final class KitsAhead extends JobService {
                 if (!t.network()) t.end(Kits.Tally.End.METERED);
                 else {
                     ModKits.refresh(app, log);
+                    if (PeanutsPrefs.companionsAuto(app)) companions(app, t, log);
                     boolean feedTried = false;
                     boolean feedOk = false;
                     if (PnkFeedClient.feedAllowed(app)) {
@@ -242,7 +305,7 @@ public final class KitsAhead extends JobService {
                     } else if (t.stop) {
                         t.end(Kits.Tally.End.STOPPED);
                     } else if (feedOk) {
-                        t.end(Kits.Tally.End.ALL);
+                        signed(app, PnkFeedClient.readCachedSnapshot(app), t, log);
                     } else {
                         t.failed = Math.max(1, t.failed);
                         t.end(Kits.Tally.End.FAILED);

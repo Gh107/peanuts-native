@@ -171,9 +171,10 @@ public final class LibrarySettings {
             besideRow.view.setOnClickListener(v -> besideRow.toggle.toggle());
             card.addView(besideRow.view);
         }
-        companionsRow = new PUi.Setting(a, "🖥️", "Dual-screen companions", Haptics.on(Haptics.Word.TICK, v -> a.startActivity(new Intent().setClassName(a.getPackageName(), "dev.peanuts.companion.CatalogActivity"))))
+        companionsRow = new PUi.Setting(a, "", "Companions", Haptics.on(Haptics.Word.TICK, v -> KitsPage.open(a, true)))
                 .chevron(a);
         card.addView(companionsRow.view);
+        // Companions (KitsPage; SettingsSections puts the row under App › For your games, beside Build kits)
         // Your own Miis, which games list as the console's (dev.peanuts.mii.MiiActivity, DM_MII_DB)
         card.addView(new PUi.Setting(a, "🙂", "Miis", Haptics.on(Haptics.Word.TICK, v -> a.startActivity(new Intent().setClassName(a.getPackageName(), "dev.peanuts.mii.MiiActivity"))))
                 .value("Make your own Miis for games").chevron(a).view);
@@ -275,9 +276,7 @@ public final class LibrarySettings {
     }
 
     private static CharSequence companionsValue(Activity a) {
-        String base = dev.peanuts.companion.Companion.hasSecondDisplay(a)
-                ? "Pages made for one game that show on the second screen while you play, like its map or items. Install, update or remove them."
-                : "Pages made for one game that show beside it or from the in-game menu while you play, like its map or items. Install, update or remove them.";
+        String base = dev.peanuts.companion.Companion.hasSecondDisplay(a) ? "Pages for your games on the second screen" : "Pages for your games beside them, or in the in-game menu";
         return PeanutsPrefs.developerReadout(a) ? PUi.joined(base, "developer readout on (long press to turn off)") : base;
     }
 
@@ -445,7 +444,8 @@ public final class LibrarySettings {
     public static boolean result(Activity a, int request, int result, Intent data) {
         if (BuildLogUi.result(a, request, result, data)) return true;   // Share build log's Save to a folder (REQ_SAVE 71)
         if (PackImportUi.result(a, request, result, data)) return true;   // the game sheet's Import pack… (72, 73)
-        if (KitImportUi.result(a, request, result, data)) return true;   // Use a kit file… (91, 96)
+        if (KitFile.result(a, request, result, data)) return true;       // Import a file (97)
+        if (KitImportUi.result(a, request, result, data)) return true;   // Use a kit file… (91)
         if (dev.peanuts.mods.CheatImportUi.result(a, request, result, data)) return true;   // Mods & Cheats' Add (83, 84 when it started the pick) and a source's Save as a ZIP (93)
         if (request == ThemePage.REQUEST) { if (result == Activity.RESULT_OK) ThemePage.recreate(a); return true; }   // a theme was chosen: Settings comes back in it (87)
         if (GamePictures.result(a, request, result, data)) return true;   // Game options › Pictures: a game's cover or banner (88, 89)

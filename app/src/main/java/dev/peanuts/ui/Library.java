@@ -1109,14 +1109,15 @@ public final class Library {
     /**
      * Upstream's own Prepare (Ondevice.prepare: Home's Prepare, Storage › Prepare again, a picked dump) while a build runs or waits: the packer runs one job,
      * so it goes into the build queue as a build of that .nup or dump folder (Prepare there does what upstream's card does: what fits is kept, the rest made
-     * again). Returns false when nothing builds: upstream's Prepare goes on as it was. dump: the game file the card names
+     * again). Returns false when nothing builds: upstream's Prepare goes on as it was. dump: the game file the card names; titleId: the card's title
      */
-    public static boolean queuePrepare(Activity a, File dump) {
+    public static boolean queuePrepare(Activity a, File dump, String titleId) {
         if (dump == null || !BuildPipeline.busy()) return false;
         String id = Upstream.titleIdOf(dump);
+        if (!Upstream.hasProfile(id) && Upstream.hasProfile(titleId) && Upstream.otherProgram(titleId, id, dump.getPath())) id = titleId;   // a collection's game: the .nup's own title is its menu's (#3791)
         String name = null;
-        for (Upstream.Entry e : Upstream.games(a)) if (samePath(e.gameDir, dump.getPath())) { if (id == null || id.isEmpty()) id = e.titleId; name = e.name; break; }
-        for (LibraryScanner.Title t : lastTitles) if (t.launch != null && samePath(t.launch.getPath(), dump.getPath())) { if (id == null || id.isEmpty()) id = t.titleId; if (name == null) name = t.name; break; }
+        for (Upstream.Entry e : Upstream.games(a)) if (samePath(e.gameDir, dump.getPath()) && !Upstream.otherProgram(id, e.titleId, e.gameDir)) { if (id == null || id.isEmpty()) id = e.titleId; name = e.name; break; }
+        for (LibraryScanner.Title t : lastTitles) if (t.launch != null && samePath(t.launch.getPath(), dump.getPath()) && !Upstream.otherProgram(id, t.titleId, dump.getPath())) { if (id == null || id.isEmpty()) id = t.titleId; if (name == null) name = t.name; break; }
         if (id == null || id.isEmpty()) return false;   // upstream's own check says what is wrong with the dump
         BuildRequest r = new BuildRequest(id.toUpperCase(Locale.ROOT), name != null ? name : dump.getName(), dump, null, null, null, null);
         r.plainNsp = dev.peanuts.app.DumpLayout.plainNsp(dump);
@@ -3316,7 +3317,7 @@ public final class Library {
         if (remote) {
             SmallerApp.offer(a, ids, packs);   // the first start after an update from an app that carried the tables
             dev.peanuts.build.KitsAhead.library(a, ids, packs);   // a new game's kit comes now, the others with the daily check; the manifest once a start
-        }
+        } else dev.peanuts.build.KitsAhead.library(a, ids);
         dev.peanuts.build.KitsAhead.schedule(a);
         dev.peanuts.build.KitsAhead.syncFeedOnce(a, () -> {
             if (current == this && !a.isFinishing() && !a.isDestroyed()) kits();
@@ -3425,16 +3426,18 @@ public final class Library {
         return true;
     }
 
-    /** Sheet for a compatible .pnk feed update on a ready game: Update kit stages and opens capability review, Play now runs as built. */
+    /** A newer kit for a built game: what it changes, and the choice to take it and build, to play as it is, or to hear no more of this version */
     private void askPnkUpdate(Row r, dev.peanuts.build.PnkFeedClient.FeedEntry fe) {
-        AlertDialog.Builder d = new Sheet(a)
-                .setTitle("Kit update for " + r.name())
-                .setMessage(KitsUi.pnkImpactDetail(fe));
-        if (KitsUi.pnkCanDownload(fe)) {
-            d.setPositiveButton("Update kit", (x, w) -> KitsUi.downloadPnkUpdate(a, fe, this::kits));
-        }
-        d.setNegativeButton("Play now", (x, w) -> { if (r.game != null) play(r); else render(); });
-        d.show();
+        dev.peanuts.build.PnkFeedClient.KitVersion v = fe.newest();
+        if (fe.fromFile || v == null) { KitsUi.downloadPnkUpdate(a, fe, this::kits); return; }   // a file's kit is asked about first (KitAsk.signed)
+        new KitAsk(a, "kit", "New kit for " + r.name(), "Version " + v.version + " takes the place of " + fe.installedVersion)
+                .say("The game is built again with it, which keeps what did not change. You can go back at any time.").changes(fe, fe.installedVersion)
+                .show("Update", () -> KitsUi.downloadPnkUpdate(a, fe, () -> { kits(); if (r.title != null) resumeBuild(r.title); }),
+                        "Skip this version", () -> new Thread(() -> {
+                            dev.peanuts.build.PnkFeedClient.hold(a.getApplicationContext(), fe.titleId, v.version);
+                            UI.post(KitsUi::kitChanged);
+                        }, "kit-skip").start(),
+                        "Play now", () -> { if (r.game != null) play(r); else render(); });
     }
 
     /** Sheet for a compatible .pnk kit available in the feed for a game without a local profile yet. */

@@ -31,7 +31,7 @@ import java.util.zip.ZipInputStream;
 
 /**
  * Installs a companion package: downloads the .dsmod.zip, verifies its sha256, checks that it holds package.json and dualscreen/manifest.json for the expected
- * title, checks it against this app's runtime before ever activating it, and activates it. Layout (dev.peanuts.ui.CompanionVersions, rt_find_package
+ * title, checks it against this app's runtime before ever activating it, and activates it. Layout (dev.peanuts.ui.KitVersions, rt_find_package
  * note, engine/peanuts/peanuts.c's companion-versions comment):
  * <ul>
  * <li>&lt;root&gt;/&lt;package&gt;/ - the one *active* version the host (engine/peanuts/peanuts.c rt_find_package) loads at the next game start. Exactly one folder of
@@ -427,7 +427,7 @@ public final class Installer {
         // leaves oldSlot in place on failure; repair() picks it up next time instead of this call deleting a real version's only copy
     }
 
-    /** Self-heal entry point for callers outside an install/switch/remove - dev.peanuts.ui.CompanionVersions.load() and dev.peanuts.settings.CompanionSection
+    /** Self-heal entry point for callers outside an install/switch/remove - dev.peanuts.ui.KitShelf.companionOf() and dev.peanuts.settings.CompanionSection
      * call this when their screen opens, on their own worker thread, so a half-done swap is noticed without waiting for the next install. Kept for callers
      * with no Context (never skips for a running game - see the Context overload below for why that matters). */
     public static void repair(File root, String packageName) { repair(root, packageName, null); }

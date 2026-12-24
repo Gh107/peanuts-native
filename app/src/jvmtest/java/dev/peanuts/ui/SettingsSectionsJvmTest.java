@@ -135,7 +135,8 @@ public final class SettingsSectionsJvmTest {
         eq("[Second screen, Companion, TV, Display, More]", SettingsSections.groupOrder(SettingsSections.section("screens")));
         eq("screens/Companion", SettingsSections.place("Companion beside the game", null));
         eq("screens/Companion", SettingsSections.place("Companion on a TV", null));
-        eq("screens/Companion", SettingsSections.place("Dual-screen companions", null));
+        eq("app/For your games", SettingsSections.place("Companions", null));
+        eq("app/For your games", SettingsSections.place("Build kits", null));
         eq("screens/TV", SettingsSections.place("TV and monitors", null));
         eq("beside", SettingsSections.icon(SettingsSections.place("Companion beside the game", null), "Companion beside the game", "On", true));
         eq("screen-landscape", SettingsSections.icon(SettingsSections.place("Companion beside the game", null), "Companion beside the game", "Off", false));

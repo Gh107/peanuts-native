@@ -170,7 +170,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('dev.peanuts.build.Kits.runNote(this, id, packDir)', read(APP / 'src/main/java/dev/peanuts/app/GameActivity.java'), 'the run log\'s start lines')
         prof = read(APP / 'src/main/java/dev/peanuts/app/Profile.java')
         self.assertIn('kb.index(table, false)', prof, 'a row of an unsigned kit never costs the signed index')
-        self.assertIn('Allow unsigned build kits', read(ui / 'SettingsHelp.java'))
+        self.assertIn('asks for your word each time', read(ui / 'SettingsHelp.java'))
 
     def test_no_dead_end_after_the_notification(self):
         """The stop's notification opens the Builds page: a missing kit offers the yes there too, not a Retry that stops again (#1377)"""

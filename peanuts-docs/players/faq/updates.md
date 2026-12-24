@@ -116,17 +116,12 @@ in Settings › App › **Build kits**. Android does not install an older versio
 
 ### How do build kits get updated?
 
-In an app that downloads build kits, Settings › App › **Build kits** decides when:
+Settings › App › **Build kits** › **Download** decides when: once a day on Wi-Fi for your games or for every game, only when
+you build, or never. **Check now** looks at once. What each choice does: [Building](building.md#what-can-i-set-in-settings--app--build-kits).
 
-- **Download build kits**: off, nothing is downloaded, and a game builds only with a kit already on the device or a kit file.
-- **For my games** keeps the kits of the games in your library up to date, **For all games** gets every game's kit once, and
-  **Only when I build** downloads a game's kit when you build it.
-- **Use mobile data** lets those downloads use mobile data too; otherwise they wait for Wi-Fi.
-- **Check now** looks at once, and **Use a kit file…** takes a kit downloaded on another device, for building without internet.
-
-A newer kit changes nothing in a game that is built. The **Build kit** row in the game's **Build** area then says "Version" with the
-new number "is ready, rebuild to use it"; tap the row for **What's new in the build kit**, and tap **Rebuild** when you want it.
-How a kit is used in a build: [Building](building.md).
+A newer kit changes nothing in a game that is built. Home asks once with what the kit changes: **Update** takes it and builds
+the game again, **Play now** leaves it for later, and **Skip this version** waits for the next one. The game's **Build** area
+says the same under **Kit and companion**.
 
 ### How do mod kits get updated?
 

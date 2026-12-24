@@ -79,7 +79,7 @@ public final class GameAreas {
         group(OPTIONS, "Game options", "Switch 2 Edition", "cartridge", "Full vegetation", "leaf", "Hidden layers off", "layers", "Cheats", "mods",
                 "Cheat files", "folder", "Link Play", "link", "Game language", "language", "amiibo", "amiibo");
         group(CONTROLS, "Controls", "Rumble", "rumble", "Button mapping", "buttons", "On-screen controller", "touch-controls", "Controller layout", "layers", "Motion sensitivity", "aim");
-        group(COMPANION, "Companion", "Dual-screen companion", "companion", "Install from file", "pack-in", "Second screen", "screens-cover");
+        group(COMPANION, "Companion", "Companion", "companion", "Show the companion", "tv-companion");
         group(SAVES, "Saves", "Back up saves", "save-up", "Restore saves", "history", "Import save", "save-down", "Copy to another user", "users",
                 "Delete save data", "trash");
         group(BUILD, "Prepare", "Prepare again", "prism", "Preparing", "hourglass");
@@ -137,8 +137,7 @@ public final class GameAreas {
      * with a switch has "on" and "off". The table's icon stays when the value says something else
      */
     static final String[][] BY_VALUE = {
-            {"Console mode", "Docked", "docked", "Handheld", "console"},
-            {"Second screen", "On", "screens-cover", "Off", "screens-android"}};
+            {"Console mode", "Docked", "docked", "Handheld", "console"}};
 
     /** The icon of a row as it is set now: by its value or its switch where the row's icon follows them, else the table's (null: keep the emoji) */
     public static String icon(Place p, String title, CharSequence value, Boolean on) {

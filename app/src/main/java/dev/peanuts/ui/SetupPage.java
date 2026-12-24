@@ -94,6 +94,7 @@ final class SetupPage {
         st.keys = PeanutsPrefs.hasKeys(a) && !keysRejected;
         st.firmware = PeanutsPrefs.hasFonts(a);
         st.gameFolders = PeanutsPrefs.gameDirs(a).size();
+        st.kits = dev.peanuts.build.PnkFeedClient.feedAnswered(a);
         st.addonFolders = PeanutsPrefs.addonDirs(a).size();
         st.keysLater = PeanutsPrefs.setupMark(a, "keys_later");
         st.firmwareLater = PeanutsPrefs.setupMark(a, "firmware_later");
@@ -406,6 +407,7 @@ final class SetupPage {
             case KEYS: keys(a, body, st, buttons); break;
             case FIRMWARE: firmware(a, body, st, buttons, wide); break;
             case GAMES: games(a, body, st, buttons); break;
+            case KITS: kits(a, body, st, buttons); break;
             default: done(a, body, st, buttons);
         }
         View spacer = new View(a);
@@ -437,6 +439,7 @@ final class SetupPage {
             case KEYS: return "Add your keys";
             case FIRMWARE: return "Add your firmware";
             case GAMES: return "Where are your games?";
+            case KITS: return "Keep your games up to date?";
             default: {
                 int n = gamesFound();
                 Library lib = Library.now();
@@ -447,11 +450,12 @@ final class SetupPage {
 
     private static String line(Activity a, Step s, SetupSteps.State st) {
         switch (s) {
-            case WELCOME: return "Your own Switch games, built for this device. Four short steps: file access, your keys, your firmware, your games.";
+            case WELCOME: return "Your own Switch games, built for this device. Five short steps: file access, your keys, your firmware, your games and their updates.";
             case ACCESS: return "The app reads your games and your firmware where you keep them, on this device or an SD card. Android asks for this once.";
             case KEYS: return "The prod.keys of your own console. The app opens NSP and XCI files with them; they never leave this device.";
             case FIRMWARE: return "Games take their fonts from it, Miis their parts. The same version as your keys.";
             case GAMES: return "Every folder with NSP, NSZ, XCI, XCZ, .nup files or dump folders. Add each place you keep games.";
+            case KITS: return "New games and fixes come as small build kits, without an app update. The app asks before it changes a game.";
             default:
                 return "In " + count(st.gameFolders, "game folder") + (st.addonFolders > 0 ? ", with " + count(st.addonFolders, "update and DLC folder") : "")
                         + ". Anything here can be changed later in Settings.";
@@ -586,6 +590,33 @@ final class SetupPage {
         buttons.add(next);
     }
 
+    private static Boolean lookForKits;   // the switch as the player left it on this step, null before
+
+    /** Whether the app looks for new build kits: on until the player turns it off, and kept with Continue */
+    private static void kits(Activity a, LinearLayout body, SetupSteps.State st, List<View> buttons) {
+        if (lookForKits == null) lookForKits = !st.kits || dev.peanuts.build.PnkFeedClient.feedAllowed(a);
+        LinearLayout card = PUi.listCard(a);
+        TextView say = PUi.small(a, "");
+        Runnable words = () -> say.setText(lookForKits ? "Every kit is signed, and the app checks it before it uses it." : "Nothing is downloaded. You can turn it on later in Settings, under App.");
+        PUi.Setting look = new PUi.Setting(a, "", "Look for new kits", null).value("Once a day on Wi-Fi, from peanuts-kits on GitHub")
+                .toggle(a, lookForKits, (b, on) -> { Feel.toggled(b, on); lookForKits = on; words.run(); });
+        look.view.setOnClickListener(v -> look.toggle.toggle());
+        look.view.setTag("kits");
+        Icons.tile((TextView) look.view.getChildAt(0), "sync");
+        card.addView(look.view);
+        body.addView(card, PUi.fill());
+        words.run();
+        PUi.add(body, say, 12);
+        View next = main(a, "Continue", null, v -> {
+            dev.peanuts.build.PnkFeedClient.allowFeed(a, lookForKits);
+            dev.peanuts.build.KitsAhead.schedule(a);
+            KitsUi.updateSyncButtons();
+            go(a, SetupSteps.next(Step.KITS));
+        });
+        next.setTag("next");
+        buttons.add(primary = next);
+    }
+
     /** The end: what is set up, and what was left (Settings › Console has it later); no button, it goes on by itself once the kernels have fallen */
     private static void done(Activity a, LinearLayout body, SetupSteps.State st, List<View> buttons) {
         Flow chips = new Flow(a);
@@ -673,11 +704,12 @@ final class SetupPage {
         switch (s) {
             case WELCOME:
                 e.title = "Welcome"; e.place = "Set up";
-                e.text = "Four steps, about a minute. Everything can be changed later in Settings.";
+                e.text = "Five steps, about a minute. Everything can be changed later in Settings.";
                 e.rows.add(new CharSequence[] {"File access", "Step 1"});
                 e.rows.add(new CharSequence[] {"Keys", "Step 2"});
                 e.rows.add(new CharSequence[] {"Firmware", "Step 3"});
                 e.rows.add(new CharSequence[] {"Your games", "Step 4"});
+                e.rows.add(new CharSequence[] {"New kits", "Step 5"});
                 e.keys.add(new String[] {"A", "Set up"});
                 break;
             case ACCESS:
@@ -719,7 +751,7 @@ final class SetupPage {
 
     // ---- Pieces ----
 
-    /** "Step 2 of 4" */
+    /** "Step 2 of 5" */
     private static String place(Step s) { return String.format(Locale.ROOT, "Step %d of %d", SetupSteps.number(s), SetupSteps.COUNTED.size()); }
 
     private enum Chip { NORMAL, ADD, DONE, WARN }

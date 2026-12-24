@@ -1,4 +1,4 @@
-"""Install from file: a dual-screen companion from a .dsmod.zip on the device, without the catalog (peanuts-docs/players/faq/companions.md). dev.peanuts.companion.CompanionFile decides
+"""Import a file: a companion from a .dsmod.zip on the device, without the catalog (peanuts-docs/players/faq/companions.md). dev.peanuts.companion.CompanionFile decides
 what a file is (CompanionFileJvmTest on the JVM, with fixture zips it makes: good, another game's, damaged, needs a newer app, older than the installed one,
 not a companion); the install itself is the catalog's installer (Installer.installFile into extractAndActivate), never a second one. The JVM part is
 skipped without a JDK."""
@@ -35,32 +35,27 @@ class SharedInstaller(unittest.TestCase):
         self.assertIn('put("verified", verified)', inst)
 
     def test_no_second_installer(self):
-        for name in ('companion/CompanionImport.java', 'companion/CatalogActivity.java', 'ctl/CompanionCmd.java', 'settings/CompanionSection.java'):
+        for name in ('companion/CompanionImport.java', 'ui/KitFile.java', 'ctl/CompanionCmd.java', 'settings/CompanionSection.java'):
             s = read(PKG / name)
-            for word in ('ZipInputStream', 'ZipFile', 'renameTo(', 'ZipEntry'):
+            for word in ('ZipInputStream', 'renameTo(', 'getInputStream('):
                 self.assertNotIn(word, s, f'{name} has its own {word}')
         imp = read(PKG / 'companion/CompanionImport.java')
         self.assertIn('CompanionFile.read(zip, fileName)', imp)
         self.assertIn('Installer.installFile(zip, info, t.root, wantTitle, wantName, allowOlder, c, progress)', imp)
 
     def test_the_page_the_section_and_the_command_go_through_it(self):
-        cat = read(PKG / 'companion/CatalogActivity.java')
-        self.assertIn('CompanionImport.install(this, zip, name, forTitle, allowOlder,', cat)
-        self.assertIn('Intent.ACTION_OPEN_DOCUMENT', cat)
-        self.assertIn('"application/zip"', cat)
-        self.assertIn('"application/octet-stream"', cat)
-        self.assertIn('setType("*/*")', cat)
-        self.assertIn('"Install from file"', cat)
-        self.assertIn('CompanionImport.copy(this, uri)', body(cat, 'protected void onActivityResult('))
-        on = body(cat, 'protected void onActivityResult(')
-        self.assertLess(on.index('new Thread('), on.index('CompanionImport.copy('), 'the copy runs off the main thread')
-        f = body(cat, 'private void installFile(')
-        self.assertLess(f.index('new Thread('), f.index('CompanionImport.install('))
-        self.assertIn('"Install an older version?"', f)
+        f = read(PKG / 'ui/KitFile.java')
+        self.assertIn('CompanionImport.install(app, f, fileName, wanted, older,', f)
+        self.assertIn('Intent.ACTION_OPEN_DOCUMENT', f)
+        self.assertIn('"application/zip"', f)
+        self.assertIn('"application/octet-stream"', f)
+        self.assertIn('setType("*/*")', f)
+        self.assertIn('"This companion is older"', f)
         self.assertIn('CompanionFile.Refused.OLDER.equals(e.code)', f)
-        sec = read(PKG / 'settings/CompanionSection.java')
-        self.assertIn('"Install from file"', sec)
-        self.assertIn('dev.peanuts.companion.CatalogActivity.EXTRA_TITLE, titleId', sec)
+        known = f[f.index('if (known != null) {   // the catalog'):]
+        self.assertIn('CompanionPort.install(known, t.root,', known[:known.index('return;')], 'the catalog\'s own file counts as checked')
+        unknown = f[f.index('"This companion is not checked"'):]
+        self.assertIn('.trust()', unknown[:unknown.index('.show("Install"')], 'a file nobody checked needs the player\'s word')
         cmd = read(PKG / 'ctl/CompanionCmd.java')
         self.assertIn('CompanionImport.install(c, f, f.getName(), id, confirm, null)', cmd)
 
@@ -74,13 +69,13 @@ class SharedInstaller(unittest.TestCase):
         self.assertIn('RUNTIME_VERSION, allowOlder)', read(PKG / 'companion/Installer.java'))
 
     def test_voice(self):
-        for name in ('companion/CompanionFile.java', 'companion/CompanionImport.java', 'companion/CatalogActivity.java', 'ctl/CompanionCmd.java', 'settings/CompanionSection.java'):
+        for name in ('companion/CompanionFile.java', 'companion/CompanionImport.java', 'ui/KitFile.java', 'ctl/CompanionCmd.java', 'settings/CompanionSection.java'):
             self.assertNotIn('—', read(PKG / name), name)
 
     def test_faq(self):
         faq = read(REPO / 'peanuts-docs/players/faq/companions.md')
         self.assertIn('How do I install a companion without the internet?', faq)
-        self.assertIn('Install from file', faq)
+        self.assertIn('Import a file', faq)
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

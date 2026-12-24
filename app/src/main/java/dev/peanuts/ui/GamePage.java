@@ -118,6 +118,18 @@ public final class GamePage {
     /** GameSettings.openOn (GamePagePort.at): the page opens at this area (null: the tiles) */
     public static void openAt(String key) { pending = key; }
 
+    private static String companionOf, companionLine;   // the game whose companion was read last, and what its row says
+
+    /** The game's companion was read (KitRows): its tile says what the row says */
+    static void companionSays(String titleId, String line) {
+        companionOf = titleId;
+        companionLine = line;
+        TextView t = tileLines.get(GameAreas.COMPANION);
+        if (t == null) return;
+        t.setText(line);
+        t.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
     /** L1 / R1 (GamePagePort.step): the area before or after; false on the tiles; null when this page does not show */
     public static Boolean step(String titleId, int delta) {
         if (pane == null || !pane.isAttachedToWindow() || !titleId.equals(areaFor)) return null;
@@ -509,7 +521,7 @@ public final class GamePage {
             b.setOnClickListener(null);
             return;
         }
-        b.setText(entry.impact == dev.peanuts.build.PnkFeedClient.UpdateImpact.FRESH_INSTALL
+        b.setText(entry.fromFile ? "Signed kit" : entry.impact == dev.peanuts.build.PnkFeedClient.UpdateImpact.FRESH_INSTALL
                 ? "Get kit"
                 : KitsUi.pnkIsPlayOnly(entry) ? "Update kit" : "Update kit (rebuild)");
         b.setContentDescription(KitsUi.pnkImpactDetail(entry));
@@ -1195,11 +1207,6 @@ public final class GamePage {
                 String icon = GameAreas.icon(p, t, val == null ? null : val.getText(), sw == null ? null : sw.isChecked());
                 if (icon == null && area.equals(GameAreas.COMPANION) && String.valueOf(tileText(v)).startsWith("⚠")) icon = "warning";   // the pack's notice: its title is a sentence
                 if (icon != null && ((LinearLayout) v).getChildAt(0) instanceof TextView) Icons.tile((TextView) ((LinearLayout) v).getChildAt(0), icon);
-                if (area.equals(GameAreas.COMPANION) && t.equals("Dual-screen companion")) {   // the catalog read: the tile says it
-                    values.put("Companion", val == null ? "" : String.valueOf(val.getText()));
-                    TextView tl = tileLines.get(GameAreas.COMPANION);
-                    if (tl != null) { CharSequence l = line(GameAreas.COMPANION); tl.setText(l); tl.setVisibility(l == null || l.length() == 0 ? View.GONE : View.VISIBLE); }
-                }
                 return;
             }
             if (v instanceof ViewGroup && !(v instanceof HorizontalScrollView)) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) icons(((ViewGroup) v).getChildAt(i), area);
@@ -1230,7 +1237,7 @@ public final class GamePage {
                             map == null ? null : map.startsWith("As in Settings") ? "buttons as in Settings" : "own buttons");
                 }
                 case GameAreas.COMPANION:
-                    return sv("Companion");
+                    return f.titleId.equalsIgnoreCase(companionOf) ? companionLine : null;
                 case GameAreas.BUILD:
                     return f.sheet != null ? f.sheet.tileLine() : f.built ? "Rebuild, import again" : "Not built yet";
                 case GameAreas.FILES:

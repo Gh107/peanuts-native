@@ -443,7 +443,7 @@ public final class PeanutsPrefs {
     /** "Install the companion after the build" (the sheet's checkbox; on by default when the catalog has one: a second screen, a TV or the in-game menu shows it) */
     public static boolean installCompanion(Context c, String titleId) {   // not chosen: on with a second display only, so a phone downloads no companion it did not ask for
         String k = key(titleId, "install_companion");
-        return of(c).contains(k) ? of(c).getBoolean(k, true) : Companion.hasSecondDisplay(c);
+        return of(c).contains(k) ? of(c).getBoolean(k, true) : companionsAuto(c) || Companion.hasSecondDisplay(c);
     }
     public static void installCompanion(Context c, String titleId, boolean on) { of(c).edit().putBoolean(key(titleId, "install_companion"), on).apply(); }
 
@@ -467,6 +467,17 @@ public final class PeanutsPrefs {
     /** Settings › App › Build kits › Use mobile data: ready ahead also without Wi-Fi; off by default */
     public static boolean kitsMobile(Context c) { return of(c).getBoolean("kits_mobile", false); }
     public static void kitsMobile(Context c, boolean on) { of(c).edit().putBoolean("kits_mobile", on).apply(); }
+
+    /** Build kits: also download the versions that wait for the next app, so they are here when it comes; on by default */
+    public static boolean kitsNext(Context c) { return of(c).getBoolean("kits_next", true); }
+    public static void kitsNext(Context c, boolean on) { of(c).edit().putBoolean("kits_next", on).apply(); }
+
+    /** The catalog's version of a companion the player keeps a file of their own instead of, "" for none: a newer one is offered again */
+    public static String companionKept(Context c, String titleId) { return of(c).getString(key(titleId, "companion_kept"), ""); }
+    public static void companionKept(Context c, String titleId, String version) { of(c).edit().putString(key(titleId, "companion_kept"), version).apply(); }
+    /** Companions: install and update them for the games by themselves, on Wi-Fi once a day; off: the app shows what is new and waits */
+    public static boolean companionsAuto(Context c) { return of(c).getBoolean("companions_auto", false); }
+    public static void companionsAuto(Context c, boolean on) { of(c).edit().putBoolean("companions_auto", on).apply(); }
 
     /** Settings › App › Beta updates: the update check offers pre-releases too (dev.peanuts.app.UpdateCheck.pick); off by default */
     public static boolean betaUpdates(Context c) { return of(c).getBoolean("beta_updates", false); }

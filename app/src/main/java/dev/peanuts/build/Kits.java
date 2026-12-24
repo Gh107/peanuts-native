@@ -110,7 +110,7 @@ public final class Kits {
      * now and its bytes so far, and at the end why it ended. The run writes it, the dialog reads it; changed() and network() are KitsAhead's
      */
     public static class Tally implements Progress {
-        public enum End { ALL, FAILED, OFFLINE, METERED, STOPPED, OFF }
+        public enum End { ALL, FAILED, OFFLINE, METERED, STOPPED, OFF, SPACE }
         public volatile int have, of, failed;
         public volatile long haveBytes, ofBytes, part;
         public volatile String now;      // the title ID whose kit downloads now, null between kits
@@ -342,6 +342,22 @@ public final class Kits {
         List<KitNotes.Version> out = all == null ? null : all.get(titleId);
         return out == null ? new java.util.ArrayList<>() : out;
     }
+
+    /** The newest version of each game's kit whose tables this APK carries itself, from its own history; a remote APK carries none */
+    static synchronized Map<String, String> ownVersions(Context c) {
+        if (ownVersions == null) {
+            ownVersions = new HashMap<>();
+            Map<String, List<KitNotes.Version>> all = null;
+            if (!remote()) {
+                try (InputStream in = c.getAssets().open(BAKED_HISTORY)) { all = parseHistory(text(in)); }
+                catch (IOException e) { /* no history in the APK */ }
+            }
+            if (all != null) for (Map.Entry<String, List<KitNotes.Version>> e : all.entrySet()) if (!e.getValue().isEmpty()) ownVersions.put(e.getKey(), latest(e.getValue()));
+        }
+        return ownVersions;
+    }
+
+    private static Map<String, String> ownVersions;
 
     /** The game's known issues, from the same history; empty when it has none */
     public static List<KitNotes.Note> known(Context c, String titleId) {
@@ -766,7 +782,7 @@ public final class Kits {
         return conn;
     }
 
-    private static boolean offline(IOException e) {
+    static boolean offline(Throwable e) {
         for (Throwable t = e; t != null; t = t.getCause())
             if (t instanceof UnknownHostException || t instanceof ConnectException || t instanceof SocketTimeoutException) return true;
         return false;

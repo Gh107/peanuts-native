@@ -73,6 +73,9 @@ public final class PnkNative {
     /** Extracts a Switch archive (Yaz0, PFS0, RomFS, NUP, SARC) streamingly with path-traversal guards (JSON). */
     public static native String nativeExtractArchive(String archivePath, String outDir, String filter);
 
+    /** Writes the unsigned .pnk of an older build kit unpacked in dir to out (OldKit): its title_id, name and version */
+    public static native String nativePnkFromFolder(String dir, String out);
+
     /**
      * Verifies an Ed25519-signed `.pnk` feed manifest and diffs it against installed kits and engine epochs (JSON).
      * An empty `pubkeyHex` verifies against the trusted root and unscoped official delegated keys loaded via {@link #nativeSetTrust}.
@@ -140,6 +143,15 @@ public final class PnkNative {
         if (!load()) return unavailableJson();
         try {
             return nativeDiffKitImpact(pnkPath, currentPackDir);
+        } catch (UnsatisfiedLinkError e) {
+            return unavailableJson();
+        }
+    }
+
+    public static String pnkFromFolder(String dir, String out) {
+        if (!load()) return unavailableJson();
+        try {
+            return nativePnkFromFolder(dir, out);
         } catch (UnsatisfiedLinkError e) {
             return unavailableJson();
         }

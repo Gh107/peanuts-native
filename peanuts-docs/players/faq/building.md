@@ -229,49 +229,43 @@ again**. It reads no NSP or XCI file and does not touch the companion. While ano
 
 ### Does building a game use the internet?
 
-Only for the game's build kit, and only in an app that downloads build kits: Settings › App then has **Build kits** under
-**Updates**. An app without that row carries every game's tables and builds without the internet.
+Only for the game's build kit, when it is not on the device yet. A build kit is a small file with what the app needs to know
+of a game to build it: its settings, its shader list and its fixes. The app brings the kits of its own release, and newer
+ones come from peanuts-kits on GitHub, without an app update.
 
-A build kit is a small file with the game's shader list and fixes, from Peanuts Native's releases on GitHub. Nothing is
-downloaded until you allow it: tap **Allow build kit downloads** on the card of a build that stopped for its kit (or on the
-Builds page), or turn on **Download build kits** in Settings › App › **Build kits**. After that the app keeps the kits of your
-games on the phone, so a build starts at once and works without internet.
-
-- A kit holds data only, never code. The app takes the releases' list of kits only when it carries the releases' signature,
-  and a kit only when its checksum is the one the list names.
+- Every kit there is signed. The app checks the signature before it uses a kit, and a kit only when its checksum is the one
+  the signed list names. A kit holds data only, never code.
 - GitHub sees your IP address and which kits are downloaded. Nothing is uploaded: no files, keys or saves.
 - A built game plays without its kit and without internet.
 
 ### What can I set in Settings › App › Build kits?
 
-- **Download build kits**: from Peanuts Native's releases on GitHub. Off, nothing is downloaded, and a game builds only with
-  a kit already on the phone or a kit file.
-- Which kits the phone keeps: **For my games** (the default: the games in your library, kept up to date), **For all games**,
-  or **Only when I build** (a game's kit downloads when you build it).
-- **Use mobile data**: off, downloads wait for Wi-Fi.
-- **Check now**: looks for newer kits and downloads the missing ones, in a dialog. **Hide** leaves it running, **Cancel**
-  stops it.
-- **Use a kit file…**: a kit downloaded on another device, for building without internet.
-- **Allow unsigned build kits** and **Remove unsigned kits**: see
-  [Can I use a build kit that is not from the releases?](#can-i-use-a-build-kit-that-is-not-from-the-releases)
+The page lists your games with the kit each one uses, the app version it needs, and what to do now.
 
-Once downloads are allowed, the app checks once a day on Wi-Fi (or on any network with **Use mobile data**), and when a scan
-finds a new game.
+- **Check now** looks for new kits at once.
+- **Download** says which kits come by themselves, once a day on Wi-Fi: **My games**, **All games** (so every game builds
+  without internet), **Only when I build**, or **Off**. **Kits for the next app too** also keeps kits that wait for a newer
+  app, and **Use mobile data** lets downloads use it. While a download runs, the tile shows how far it is; **Hide** closes
+  its dialog and leaves it running.
+- **Import a file** takes a `.pnk` kit, or an older `.zip` one, from the device.
+- **Update all** takes every update in the list.
+- The choices below show your games, the ones with an update, the ones that wait for a newer app, the ones with a kit from a
+  file, or every game. The glass searches, and the bin removes a kit.
+
+Tap a game for its versions: what each one changed, the app it needs, and a button to update or to go back. A download alone
+changes no game: the new kit is used when you update the game's kit and build the game again.
+
+### A new kit made a game worse. Can I go back?
+
+Yes. Tap the game on Settings › App › **Build kits**, or **Build kit** on the game's page, then the earlier version:
+**Go back to** and its number. Build the game again. The app does not offer the version you left again, only a newer one.
+**Skip this version** in Home's question does the same before you ever take it.
 
 ### Can I build without internet?
 
-Yes, once the game's kit is on the phone. Without it, the build stops before anything is written, and its card offers **Try
-again** (or **Allow build kit downloads**, before you allowed them) and **Use a kit file…**. **Use a kit file…** names the
-file to get: "Download … on another device, copy it to this one, then pick it here. It is in the release called kits on Peanuts
-Native's GitHub page." **Open that page** opens the release, **Pick the file** takes the file you copied, and the build goes
-on.
-
-A kit file a release names is checked and used. A kit file no release names is used only when it holds no code and differs
-from the app's own kit in its shader tables alone. The game's **Build kit** row then says "Not checked, your own file", and
-**Stop using kit files that are not checked** in Settings › App › **Build kits** goes back to the releases' kits. Any other kit
-file is an [unsigned kit](#can-i-use-a-build-kit-that-is-not-from-the-releases).
-
-When a newer kit cannot be downloaded, a build of a game that was built before takes its previous kit and says so.
+Yes, once the game's kit is on the device. The app brings the kits of its own release, **Download** › **All games** on
+Settings › App › **Build kits** keeps the newer ones here too, and **Import a file** on the same page takes a kit you
+downloaded on another device.
 
 ### A cover says "A fix is ready". What is it?
 
@@ -294,21 +288,19 @@ The game's page shows a **What's new** line only while a newer kit is ready that
 
 ### Can I use a build kit that is not from the releases?
 
-Only if you turn on **Allow unsigned build kits** in Settings › App › **Build kits**. It is off by default, and turning it on
-asks once more (**Allow unsigned build kits?** › **Allow**). An unsigned build kit is a kit file no Peanuts Native release
-names, from someone else or made by you. The project has not checked it: it can make that game build or play wrongly. It cannot
-bring code or code patches, because the app refuses a kit with either, but it can change where the app's own hooks sit in that
-game's code, for that game only.
+Yes, with your word for each file. Settings › App › **Build kits** › **Import a file** takes a `.pnk` kit from someone else or
+made by you. The app says that nobody from the project has checked it: turn on **I trust this file**, then tap **Use this
+kit**. Such a kit can change the settings and shader lists of that game, so it can make it build or play wrongly. It cannot
+change the game's code: the app refuses that without a signature.
 
-Pick it with **Use a kit file…**. The app asks **Use an unsigned build kit?** and names the file, its version and source, the
-game and the start of its SHA-256. **Use this kit** is a yes for that one file; any other file asks again. A kit can also add a
-game this app version does not include: the game shows from the next start of the app.
+- When there is a signed kit of the same game, the app offers that one first.
+- When a signed kit comes out later, the game's row says "From a file. The signed kit is here now". **Switch** takes it, and
+  your file stays on the device so you can go back. **Keep my file** asks again only when there is a newer signed kit. The app
+  never replaces your file by itself. If both hold the same, there is nothing to build again.
+- **From a file** on the page lists the games that use one. Please say so in an issue about such a game.
 
-Games that use one say **Unsigned kit** on their cover, their page and in their logs, so please say so in an issue.
-
-Turned off again, nothing is deleted. A game the app includes builds with its signed kit again. A game built with an unsigned
-kit says **Needs a signed kit**, and Play offers **Rebuild** instead. A game only an unsigned kit adds is not supported from the
-next start of the app. **Remove unsigned kits** deletes them from the phone.
+An older `.zip` kit is offered the signed kit first too. Without one, the app can change the file into a `.pnk` on the device,
+which is then a kit from a file like any other. One that changes the game's code cannot be used that way.
 
 ### Do my built games play after the app got smaller?
 
@@ -318,7 +310,7 @@ for my games**, with their size, gets the kits of the games in your library, on 
 each build. You
 can change it later in Settings › App › **Build kits**.
 
-Peanuts Native also supports portable `.pnk` build kits (`pnk/1` format with 3-tier trust verification in `PnkCapabilitySheet` and native `PnkNative` storage via `PnkStore`) alongside the Rust archive, shader-split, and NSO rewriter pipeline (`PackService` with automatic CPython fallback). See [Modular .pnk build kits](../../development/pnk-kits.md) and [Core Architecture](../../development/core/README.md).
+Peanuts Native also supports portable `.pnk` build kits (`pnk/1` format with 3-tier trust verification shown by `KitFile` and native `PnkNative` storage via `PnkStore`) alongside the Rust archive, shader-split, and NSO rewriter pipeline (`PackService` with automatic CPython fallback). See [Modular .pnk build kits](../../development/pnk-kits.md) and [Core Architecture](../../development/core/README.md).
 
 ## Builds made elsewhere
 

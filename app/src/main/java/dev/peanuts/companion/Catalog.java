@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
 /**
  * The companion catalog: the Eden Duo companions' GitHub releases, whose assets are `<TITLEID>-<Name>-<version>.dsmod.zip` (older ones `<TITLEID>.dsmod.zip`); every
  * release is kept (found in review: same GitHub Releases API as today, just stop discarding older releases), newest version first per title, so a game's companion
- * can be installed, switched between versions or rolled back (dev.peanuts.ui.CompanionVersions). Names come from the repository's catalog.json (title id → game name).
+ * can be installed, switched between versions or rolled back (dev.peanuts.ui.KitVersions). Names come from the repository's catalog.json (title id → game name).
  * Same packages, same format as Eden Duo (PACKAGE_FORMAT.md).
  */
 public final class Catalog {
@@ -48,7 +48,7 @@ public final class Catalog {
         return out;
     }
 
-    /** Every release of every title with a companion, newest first per title (dev.peanuts.ui.CompanionVersions' version history); network, call off the main thread */
+    /** Every release of every title with a companion, newest first per title (dev.peanuts.ui.KitVersions' version history); network, call off the main thread */
     public static Map<String, List<Item>> fetchVersions() throws IOException {
         Map<String, String> names = new HashMap<>();
         try {

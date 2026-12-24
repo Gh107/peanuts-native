@@ -675,6 +675,14 @@ class Launcher(unittest.TestCase):
         mkw = [int(x) for x in mkw_match.groups()]
         self.assertTrue(dkb[0] >= int(lo) and 40 <= dkb[1] <= 50 and mkw[0] < dkb[0] and mkw[1] < dkb[1], (dkb, mkw))
 
+    def test_an_unknown_count(self):   # a game a .pnk kit adds has no shader count in its row (PnkStore.overlayIndex): Prepare said "it makes 0 shaders", in 7-14 minutes
+        self.assertEqual([self.java('count', n) for n in (22852, 0)], ['22,852 shaders', "the game's shaders"])
+        self.assertEqual(self.java('job', 0), 'a few minutes to over half an hour')
+        self.assertTrue(self.java('minutes', 0).endswith(' a few minutes to over half an hour'))
+        card = (REPO / 'app/src/ondevice/java/dev/peanuts/app/Ondevice.java').read_text(encoding='utf-8')
+        self.assertIn('then it makes %s for this phone, %s in the background', card)
+        self.assertIn('ShaderLibs.countText(Locale.getDefault(), prof.shaderTotal)', card)
+
 
 class RequireAll(unittest.TestCase):
     """DMSH_VK_REQUIRE_ALL (the phone's shaders step) needs every shader the Mac's full build of the same version holds: a shader the profile's manifest has as "-"

@@ -121,7 +121,7 @@ public final class Companions {
     public static void install(Item item, File root, File cacheDir, Progress progress) throws IOException { install(item, root, cacheDir, progress, null); }
 
     /** As above, plus ctx (nullable): refuses with "close the game first" if this app's own game process is running (Installer.gameRunning) -
-     * CompanionSection's Install/Update can run while a different companion's game session is live, same hazard as CompanionVersions' Switch to. */
+     * CompanionSection's Install/Update can run while a different companion's game session is live, same hazard as KitVersions' switch to. */
     public static void install(Item item, File root, File cacheDir, Progress progress, Context ctx) throws IOException {
         try {
             Installer.Progress p = progress == null ? null : progress::on;

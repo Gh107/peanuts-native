@@ -111,6 +111,14 @@ public final class PrepareTextJvmTest {
         f = PrepareText.crashed("Translating shaders", "java.io.IOException: /data/user/0/x: EACCES");
         plain(f.text, "an exception");
         check(f.detail.contains("EACCES") && f.fix.equals(PrepareText.FIX_RETRY), "the exception in Details");
+        check(f.id.equals(PrepareText.ID_APP) && f.text.contains("a problem in the app"), "an exception the app cannot name: " + f.text);
+        // a full storage the service itself met, as Android's two ways of writing say it: the tools' words, not a problem in the app
+        for (String e : new String[] {"java.io.IOException: write failed: ENOSPC (No space left on device)", "java.nio.file.FileSystemException: /data/user/0/x: No space left on device"}) {
+            f = PrepareText.crashed("Checking the game files", e);
+            plain(f.text, "a full storage in the service");
+            check(f.text.equals("Checking the game files stopped. The storage is full. Free some space, then tap Retry.") && f.id.equals(PrepareText.ID_SPACE)
+                    && f.detail.equals("build-storage-full: Checking the game files, " + e), "a full storage: " + f.text + " | " + f.detail);
+        }
 
         f = PrepareText.killed("Rewriting the game code", 2);
         plain(f.text, "killed");

@@ -77,6 +77,8 @@ the files whose bytes a phone's caches are keyed on (the shader chain, the rewri
    - `app/src/ondevice/java/dev/peanuts/app/Ondevice.java`: (2026-11-18) the Prepare card's progress bar is `dev.peanuts.ui.Strip.card` (the app's one bar: 6 dp, rounded, as the building cover's strip), one line.
      (2026-11-22, the build queue, #348) `prepare()` first asks `dev.peanuts.ui.Library.queuePrepare`: while the library builds or its queue waits, the
      Prepare goes into the build queue as a build of that `.nup` or dump (the packer runs one job), one line.
+     (2026-12-23, #3791) `prepare()`, `autoUpdate()`, `autoCodeUpdate()` and the card's `picked()` take the card's title ID: a game of a collection's `.nup` is
+     checked and built as its own program (`Pack.memberProgram`, `DumpCheck.checkProgram`), not as the `.nup`'s title, its menu, which has no profile.
    - `app/src/ondevice/AndroidManifest.xml`: (2026-11-13, code mods) one new `<service>` line, `dev.peanuts.build.ModBuildService`
      (the modded-variant build, the Mods section's "Build with mods"), beside the existing `BuildService` line.
    - `scripts/pack_android.py`: (2026-11-13, code mods) `--modules`/`--mod-exefs`/`--mod-patches`, block-marked (too much logic for a one-line

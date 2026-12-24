@@ -147,8 +147,8 @@ final class Up {
     static void panelGoOrPause(Object panel) throws ReflectiveOperationException { ((dev.peanuts.app.Ondevice.Panel) panel).goOrPause(); }
 
     /** The card's Prepare again without its question (the path the launcher's own start flag takes): checked off the main thread, then started or refused in a dialog */
-    static void panelPrepareAgain(Object panel, File dump) throws ReflectiveOperationException {
-        ((dev.peanuts.app.Ondevice.Panel) panel).picked(dump, true, null, true);
+    static void panelPrepareAgain(Object panel, File dump, String titleId) throws ReflectiveOperationException {
+        ((dev.peanuts.app.Ondevice.Panel) panel).picked(dump, titleId, true, null, true, false, false);
     }
 
     /** What the card's Try anyway does after its warning was accepted: the job goes on with its checks relaxed, from where it stopped */

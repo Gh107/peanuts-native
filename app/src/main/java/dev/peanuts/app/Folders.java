@@ -164,6 +164,17 @@ public final class Folders {
         return Prefs.migratedFrom(a, titleId) == null && SaveMigrate.needed(old, app) ? old : app;
     }
 
+    /**
+     * The save the game plays now, for savePicked's "Copy the save?". Without a pick of its own a program of a collection plays its application's save (pack.tsv's
+     * application row, as GameActivity), which save(a, g) does not know: it named an empty folder, so the question never came and the pick started a new game
+     */
+    private static File played(Context a, Game g) {
+        if (Prefs.folder(a, "save_" + g.titleId) != null) return save(a, g);
+        String app = "";
+        try { app = Pack.read(new File(g.packDir)).application; } catch (IOException e) { /* no pack: nothing was played yet */ }
+        return app.isEmpty() ? save(a, g) : save(a, app, g.gameDir);
+    }
+
     /** Why this game's save folder overlaps its game or pack files, null when it does not: shown as a warning on the launcher, never blocks Play */
     static String saveOverlap(Context a, Game g) {
         if (g == null) return null;
@@ -310,7 +321,7 @@ public final class Folders {
             return;
         }
         String key = "save_" + g.titleId;
-        File old = save(a, g);
+        File old = played(a, g);
         if (old != null && old.getAbsolutePath().equals(dir.getAbsolutePath())) { dialog(a, g); return; }
         boolean oldSafe = old != null && !SavesFolder.holdsGameFiles(old)
                 && SavesFolder.gameOverlap(old, gameFile) == null

@@ -213,7 +213,7 @@ public final class PnkStore {
     /**
      * Installs a probed kit as the game's kit: the library unpacks it into a new folder beside the installed one, its `.installed.json` is written there, and
      * only then it takes the installed one's place. Any failure leaves the kit before as it was (or none), so an install either worked or says why it did not,
-     * and an update never keeps a file the new kit dropped
+     * and an update never keeps a file the new kit dropped. The kit it replaced stays beside it until the next one (previous, goBack)
      */
     public static InstalledKit install(PnkImporter importer, PnkImporter.ProbeResult probe, File pnk, File pnkRoot, boolean allowTier2)
             throws PnkImporter.PnkException, IOException {
@@ -233,6 +233,13 @@ public final class PnkStore {
             if (dest.exists()) moveReplacing(dest, old);
             moveReplacing(fresh, dest);
             done = true;
+            InstalledKit before = readMeta(old, id);
+            if (before != null && !java.util.Objects.equals(before.contentSha256, kit.contentSha256)) {
+                File prev = confinedChild(pnkRoot, id + PREVIOUS);
+                deleteQuietly(prev);
+                try { moveReplacing(old, prev); }
+                catch (IOException ignored) { }   // the new kit is in place: it only has nothing to go back to
+            }
             return kit;
         } finally {
             if (!done && old.isDirectory() && !dest.exists()) moveReplacing(old, dest);
@@ -418,6 +425,29 @@ public final class PnkStore {
                 contentSha256);
     }
 
+    private static final String PREVIOUS = ".prev";
+
+    /** The kit the installed one replaced, or null: goBack makes it the game's kit again */
+    public static InstalledKit previous(File pnkRoot, String titleId) {
+        if (pnkRoot == null || installedMeta(pnkRoot, titleId) == null) return null;
+        String id = requireTitleId(titleId);
+        try { return readMeta(confinedChild(pnkRoot, id + PREVIOUS), id); }
+        catch (IOException e) { return null; }
+    }
+
+    /** Changes the game's kit back to the one before it, which then is the kit to go back to; the kit in use now, or null when there is none before it */
+    public static InstalledKit goBack(File pnkRoot, String titleId) throws IOException {
+        if (previous(pnkRoot, titleId) == null) return null;
+        String id = requireTitleId(titleId);
+        File dest = kitDir(pnkRoot, id), prev = confinedChild(pnkRoot, id + PREVIOUS), old = confinedChild(pnkRoot, id + ".old");
+        deleteQuietly(old);
+        moveReplacing(dest, old);
+        try { moveReplacing(prev, dest); }
+        catch (IOException e) { moveReplacing(old, dest); throw e; }
+        moveReplacing(old, prev);
+        return installedMeta(pnkRoot, id);
+    }
+
     /** Reads `.installed.json` for `titleId`, returning `null` if absent, invalid, or corrupt. */
     public static InstalledKit installedMeta(File pnkRoot, String titleId) {
         if (pnkRoot == null || !isValidTitleId(titleId)) return null;
@@ -428,6 +458,10 @@ public final class PnkStore {
         } catch (IllegalArgumentException e) {
             return null;
         }
+        return readMeta(dir, id);
+    }
+
+    private static InstalledKit readMeta(File dir, String id) {
         File metaFile = new File(dir, INSTALLED_META);
         if (!metaFile.isFile()) return null;
         try {
@@ -503,6 +537,7 @@ public final class PnkStore {
         File dir = kitDir(pnkRoot, titleId);
         if (!dir.exists()) return false;
         deleteQuietly(dir);
+        deleteQuietly(new File(pnkRoot, requireTitleId(titleId) + PREVIOUS));
         return !dir.exists();
     }
 
@@ -1533,6 +1568,14 @@ public final class PnkStore {
 
     public static InstalledKit installedMeta(Context c, String titleId) {
         return installedMeta(dir(c), titleId);
+    }
+
+    public static InstalledKit previous(Context c, String titleId) {
+        return previous(dir(c), titleId);
+    }
+
+    public static InstalledKit goBack(Context c, String titleId) throws IOException {
+        return goBack(dir(c), titleId);
     }
 
     public static List<InstalledKit> listInstalled(Context c) {

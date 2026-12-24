@@ -7,7 +7,6 @@
 pub use pnk::feed::*;
 
 use crate::trust;
-use rt_config::{PN_EPOCH_CURRENT, PN_EPOCH_FLOOR};
 
 /// Verifies and diffs a feed JSON against either an explicit `pubkey_hex` or (when empty) all active
 /// trusted feed signing keys loaded via `nativeSetTrust`.
@@ -19,13 +18,11 @@ pub fn verify_and_filter_feed_trusted(
 ) -> String {
     let trimmed = pubkey_hex.trim();
     if !trimmed.is_empty() {
-        return verify_and_filter_feed_json(
+        return verify_and_filter_feed_with_keys(
             feed_json,
             sig_hex,
-            trimmed,
+            &[trimmed.to_string()],
             installed_json,
-            PN_EPOCH_FLOOR,
-            PN_EPOCH_CURRENT,
         );
     }
     let keys = trust::active_feed_pubkeys_hex();
@@ -51,14 +48,8 @@ pub(crate) fn verify_and_filter_feed_with_keys(
     }
     let mut last_err = "feed signature did not verify against any active trusted key".to_string();
     for key in keys {
-        let res = verify_and_filter_feed(
-            feed_json,
-            sig_hex,
-            key,
-            installed_json,
-            PN_EPOCH_FLOOR,
-            PN_EPOCH_CURRENT,
-        );
+        let res =
+            verify_and_evaluate_feed(feed_json, sig_hex, key, installed_json, &crate::app_support());
         if res.signature_verified {
             return serde_json::to_string(&res).unwrap_or_else(|e| {
                 serde_json::json!({

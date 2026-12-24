@@ -10,7 +10,7 @@ import java.util.Set;
 /** The second display keeps Peanuts' page while a launcher settings page is in front. */
 public final class AppScreens {
     static final String STATE = "dev.peanuts.APP_PAGE";
-    private static final Set<String> PAGES = Set.of("dev.peanuts.companion.CatalogActivity", DriverActivity.class.getName(), ThemePage.class.getName(), UpdatePage.class.getName(), GameCatalogPage.class.getName(),
+    private static final Set<String> PAGES = Set.of(KitsPage.class.getName(), DriverActivity.class.getName(), ThemePage.class.getName(), UpdatePage.class.getName(), GameCatalogPage.class.getName(),
             "dev.peanuts.app.ReadinessActivity", "dev.peanuts.app.SelftestActivity",
             "dev.peanuts.app.TouchPage", "dev.peanuts.app.TouchEditor");
 
