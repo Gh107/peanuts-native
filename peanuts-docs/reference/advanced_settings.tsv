@@ -405,6 +405,7 @@ DM_VK_FD_ALIAS	developer	Graphics			text			both
 DM_VK_FG	internal	Graphics			text			both						prefix in a skip list, not a switch
 DM_VK_FG_GRID	developer	Performance			toggle		0 (off), 1 on	both						
 DM_VK_FG_REFRESH_CAP	developer	Graphics			text			both						
+DM_VK_FILL_SPLIT	developer	Diagnostics			text		On with Qualcomm's driver, off elsewhere	both						
 DM_VK_FORCE_BCN_FALLBACK	internal	Diagnostics			text			both						test harness
 DM_VK_FORCE_NO_NULL_DESC	internal	Diagnostics			text			both						test harness
 DM_VK_FORCE_NO_VSTORES	internal	Diagnostics			text			both						test harness

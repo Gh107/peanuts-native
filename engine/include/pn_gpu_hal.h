@@ -62,7 +62,7 @@
 /**
  * Layout version of `PnBackendDefaults` and `PnBackendDefaultsInput`; bump on any field change.
  */
-#define PN_BACKEND_DEFAULTS_VERSION 14
+#define PN_BACKEND_DEFAULTS_VERSION 15
 
 /**
  * `DM_VK_CHUNK_PASS` on Qualcomm's own driver when unset (`chunk_pass_default`): an open pass is split and submitted
@@ -688,6 +688,11 @@ typedef struct PnBackendDefaults {
      * if not (`rt-vk-backend` `pipeline/prepare.rs`; `DM_VK_PSO_PREP=2`: it does not look).
      */
     bool parts_unsure;
+    /**
+     * `DM_VK_FILL_SPLIT`: a buffer fill of less than 64 KiB does not begin at a multiple of 64 KiB (`rt-vk-backend`
+     * `lost_fill.rs`): Qualcomm's driver drops such a one.
+     */
+    bool fill_split;
 } PnBackendDefaults;
 
 /**

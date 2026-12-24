@@ -188,6 +188,8 @@ pub struct PnVulkanDevConfig {
     pub desc_lock: i32,
     /// `DM_VK_PUSH_STORAGE`: `-1` = auto (Qualcomm's driver before 512.800), `0` = off, `1` = on, `2` = check mode.
     pub push_storage: i32,
+    /// `DM_VK_FILL_SPLIT`: `-1` = auto (the HAL's `fill_split`), `0` = off, `1` = on.
+    pub fill_split: i32,
     /// `DM_VK_MESH`: `-1` = auto (`!(mesh_ext && driver_id == QCOM)`), `0` = off, `1` = on.
     pub mesh: i32,
     /// `DM_VK_MESH_EMU`: `-1` = auto (`!V.task`), `0` = off, `1` = on.
@@ -266,6 +268,7 @@ impl Default for PnVulkanDevConfig {
         Self {
             desc_lock: -1,
             push_storage: -1,
+            fill_split: -1,
             mesh: -1,
             mesh_emu: -1,
             vin_dyn: -1,

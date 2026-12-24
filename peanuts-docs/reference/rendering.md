@@ -1018,6 +1018,14 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
 - **How it was found:** by reading the driver's code (disassembly of 512.676.53), not from one crash. **Proven on a device:** with `DM_VK_PUSH_STORAGE=2` on an AYN Thor (Adreno 740, 512.676.53, 2026-12-22) 216,637 freed blocks were written to in 2,000 frames of [Mario Kart 8 Deluxe](../../games/0100152000022000/README.md), with the 56-byte records this storage holds. The workaround costs no speed there (the same race: 46.3 fps without it, 49.1 with it; one run each) and no block missed its thread in 5.3 million. **Not yet proven:** that the random crashes stop, which takes many more runs than were made.
 - **Not covered:** a game that draws with its own Vulkan device (`vka_guest.c`) makes its own command pools; they do not get the callbacks.
 
+### A buffer fill at a multiple of 64 KiB writes nothing on Qualcomm's driver (Android)
+
+- **Symptom:** (Android, Qualcomm's driver) a buffer range that a game clears on the GPU keeps what it held: a counter that is not reset, a list that is not emptied. No game is known by it yet. The conformance scenario `queue.waits` fails with `Whole round 1 slot 0 copy 1: 00000000, want 01000100`, though the order of its queues is right.
+- **Cause:** the driver writes nothing for a `vkCmdFillBuffer` of less than 64 KiB that begins at a multiple of 64 KiB in its buffer, other than at 0. A test with a buffer of its own and no memory code of ours found all 15 such places of 1 MiB, with every value, with three kinds of buffer, alone in a command buffer and among others. The same fill 64 bytes further arrives, so does one of 64 KiB, and so do copies and updates at the same places.
+- **Fix:** a rule of the driver, for every game (`PnBackendDefaults::fill_split`, `crates/rt-vk-backend/src/lost_fill.rs`): with Qualcomm's own driver the replay's `vkCmdFillBuffer` writes the first 64 bytes of such a fill with `vkCmdUpdateBuffer` and begins the fill after them. A longer fill is cut at its last whole 64 KiB, as what is left would begin at such a place. Other drivers keep their function. `DM_VK_FILL_SPLIT=0` turns it off.
+- **Found on:** AYN Thor (Adreno 740, 512.676.53), 2026-12-24, in 0.1.6 as well. Other versions of the driver are not tested. Turnip on the same device and Arm's driver (Mali-G57) fill right.
+- **Not covered:** a game that draws with its own Vulkan device (`vka_guest.c`).
+
 ## Vertex input and draws
 
 ### Integer vertex inputs

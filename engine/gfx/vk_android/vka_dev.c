@@ -217,13 +217,7 @@ static void desc_lock_install(const char *driver_name) {
 }
 // DM_VK_PUSH_STORAGE, on with the same driver, which seems to write to a push set's storage it has freed (crates/rt-gpu-hal push_storage.rs). Before the first command pool
 static void push_storage_install(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    const struct PnEngineConfig *cfg = vka_rt_cfg();
-    int sw = cfg ? cfg->dev.push_storage : -1;
-#else
-    int sw = -1;
-#endif
-    pn_hal_push_storage_install((void **)&vk.vkCreateCommandPool, (void **)&vk.vkDestroyCommandPool, sw, vka_hal_defaults()->qcom_old);
+    pn_hal_push_storage_install((void **)&vk.vkCreateCommandPool, (void **)&vk.vkDestroyCommandPool, DEV_CFG(dev.push_storage, -1), vka_hal_defaults()->qcom_old);
 }
 
 static int init_once(void) {
@@ -725,6 +719,8 @@ static int init_once(void) {
                             .prof_one_lane = DM_GAME_NSUBGROUP_ONE_LANE, .prof_prepass_cut = DM_GAME_NMESH_PREPASS_CUT,
                             .prof_push_desc_off = DM_GAME_PUSH_DESC_QCOM_OLD_OFF, .scaled_missing = scaled_missing}, pdr.driverName);   // push_desc_qcom_old
     desc_lock_install(pdr.driverName);   // DM_VK_DESC_LOCK, before the encoder takes the push entry
+    if (pn_vkb_fill_split_install((void *)&vk.vkCmdFillBuffer, (void *)vk.vkCmdUpdateBuffer, DEV_CFG(dev.fill_split, -1), vka_hal_defaults()->fill_split))
+        VLOG("buffer fills: none shorter than 64 KiB begins at a multiple of 64 KiB, which Qualcomm's driver drops (DM_VK_FILL_SPLIT=0: as they come)");   // before the encoder takes the entry
     vka_enc_install();
     vka_gbar_install();   // on top of the encoder: sees every work command the replay records (vka_gbar.c)
     const VkPhysicalDeviceLimits *lim = &V.props.limits;

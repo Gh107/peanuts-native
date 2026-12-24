@@ -7,7 +7,7 @@
 //! over. [`effects`] keeps what the CPU does for a submission until its fence, and [`tail`] lets the game go on before the
 //! GPU is done. [`diag`] holds the draw path's diagnostics: what they log, what they count and the state only they use.
 //! [`skip_warn`] tells the player once when the driver may be why much is skipped.
-//! [`tlsig`] is the queue of the timeline values the host signals in the GPU's place. [`pipeline`] makes the shader
+//! [`lost_fill`] makes the buffer fills that Qualcomm's driver drops. [`tlsig`] is the queue of the timeline values the host signals in the GPU's place. [`pipeline`] makes the shader
 //! modules. [`framegen`] runs LSFG 4 between two game frames, and [`present`] draws a frame into its swapchain image where a blit does not do. [`texture`] makes the textures' Vulkan objects and records their copies and compute passes; every other Vulkan
 //! command the replay records itself. It reaches this crate through `engine/include/pn_vk_backend.h`.
 
@@ -20,6 +20,7 @@ pub mod facts;
 pub mod framegen;
 pub mod index;
 pub mod key;
+pub mod lost_fill;
 pub mod memory;
 pub mod part_wait;
 pub mod pipeline;

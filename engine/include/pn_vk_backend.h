@@ -5423,6 +5423,19 @@ void pn_vkb_key(PnVkbKey *k,
                 const struct PnVkbFacts *f);
 
 /**
+ * Puts [`fill`] in the place of the driver's `vkCmdFillBuffer`. `set`: `DM_VK_FILL_SPLIT`, below 0 while it is unset, then
+ * `default` decides (`PnBackendDefaults::fill_split`). Whether it is there now.
+ *
+ * # Safety
+ * `fill_at` holds the device's `vkCmdFillBuffer` or null, `update` is its `vkCmdUpdateBuffer` or null. Before any thread
+ * records.
+ */
+bool pn_vkb_fill_split_install(PnVkbFn *fill_at,
+                               PnVkbFn update,
+                               int32_t set,
+                               bool default_);
+
+/**
  * Makes memory with a file; the `VkResult` when it cannot be, with nothing left behind.
  *
  * # Safety

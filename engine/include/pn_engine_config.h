@@ -2083,6 +2083,10 @@ typedef struct PnVulkanDevConfig {
      */
     int32_t push_storage;
     /**
+     * `DM_VK_FILL_SPLIT`: `-1` = auto (the HAL's `fill_split`), `0` = off, `1` = on.
+     */
+    int32_t fill_split;
+    /**
      * `DM_VK_MESH`: `-1` = auto (`!(mesh_ext && driver_id == QCOM)`), `0` = off, `1` = on.
      */
     int32_t mesh;

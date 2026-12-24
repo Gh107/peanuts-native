@@ -11,7 +11,7 @@ use crate::hal::{
 };
 
 /// Layout version of `PnBackendDefaults` and `PnBackendDefaultsInput`; bump on any field change.
-pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 14;
+pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 15;
 
 /// `DM_VK_CHUNK_PASS` on Qualcomm's own driver when unset (`chunk_pass_default`): an open pass is split and submitted
 /// after this many draws. None on the Adreno 810.
@@ -165,6 +165,9 @@ pub struct PnBackendDefaults {
     /// The preparing step looks after its first programs whether the driver keeps the shader parts it makes, and ends there
     /// if not (`rt-vk-backend` `pipeline/prepare.rs`; `DM_VK_PSO_PREP=2`: it does not look).
     pub parts_unsure: bool,
+    /// `DM_VK_FILL_SPLIT`: a buffer fill of less than 64 KiB does not begin at a multiple of 64 KiB (`rt-vk-backend`
+    /// `lost_fill.rs`): Qualcomm's driver drops such a one.
+    pub fill_split: bool,
 }
 
 /// A live switch's value, or `default` while it is unset (negative).
@@ -313,6 +316,7 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         rgba8ui_uncompressed: turnip && input.adreno_735_750,
         // Samsung's 25.3.17 kept nothing of 14,603 programs prepared in 277 s, its 25.3.3 kept 3.8 MB of 434
         parts_unsure: input.driver_id == VK_DRIVER_ID_SAMSUNG_PROPRIETARY,
+        fill_split: qcom,
     }
 }
 
