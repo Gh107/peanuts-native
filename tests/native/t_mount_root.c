@@ -148,7 +148,8 @@ int main(int argc, char **argv) {
     char p[800];
     snprintf(p, sizeof p, "%s/temp", base), setenv("DM_TEMP", p, 1), setenv("DM_ROOT", base, 1);
     snprintf(p, sizeof p, "%s/sd", base), setenv("DM_SDCARD", p, 1);
-    static const struct { Result (*wipe)(const char *); const char *root; } how[] = {{h_fs_DeleteDirRec, "save:/"}, {h_fs_DeleteDirRec, "save://"}, {h_fs_DeleteDirRec, "save:/."}, {h_fs_DeleteDirRec, "save:/d/.."}, {h_fs_CleanDirRec, "save:/"}};
+    static const struct { Result (*wipe)(const char *); const char *root; } how[] = {{h_fs_DeleteDirRec, "save:/"}, {h_fs_DeleteDirRec, "save://"}, {h_fs_DeleteDirRec, "save:/."}, {h_fs_DeleteDirRec, "save:/d/.."}, {h_fs_CleanDirRec, "save:/"},
+        {h_fs_DeleteDirRec, "save:"}, {h_fs_DeleteDirRec, "save:\\"}, {h_fs_DeleteDirRec, "save:/./"}, {h_fs_DeleteDirRec, "save:\\d\\..\\"}, {h_fs_DeleteDirRec, "save:/d/.././/"}};
     int n = 0, bad = 0;
 #define STARTS(...) do { \
         void (*const plays[])(void) = {first, __VA_ARGS__}; \
