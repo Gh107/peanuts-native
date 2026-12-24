@@ -268,7 +268,7 @@ pub unsafe extern "C" fn pn_sched_queue_fence_whole(
 }
 
 /// The last signal replayed to the word at address `word`, completed or not; null for none. It holds until the next
-/// `pn_sched_queue_event_signal` or `pn_sched_queue_events_free`.
+/// `pn_sched_queue_signal` or `pn_sched_queue_events_free`.
 ///
 /// # Safety
 ///
