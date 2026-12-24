@@ -646,7 +646,7 @@ public final class TouchPage extends Activity {
                     java.util.Set<String> kept = new java.util.TreeSet<>();
                     edits = Pnc.kitEdits(edits, now, kitGame, kept);
                     if (!kept.isEmpty()) b.left.add("your own " + String.join(", ", kept));
-                } else for (String id : b.games.keySet()) edits.put(KitLayouts.choiceKey(id), KitLayouts.OWN);   // the player's imported layout of a game is drawn, not a kit's it chose before
+                } else for (String id : b.games.keySet()) { String choice = KitLayouts.choiceKey(id); if (choice != null) edits.put(choice, KitLayouts.OWN); }   // the player's imported layout of a game is drawn, not a kit's it chose before
                 if (b.backdrop != null && !EditorBackdrop.own(c, b.backdrop) && EditorBackdrop.OWN.equals(edits.get(EditorBackdrop.PREF)))
                     edits.put(EditorBackdrop.PREF, EditorBackdrop.GAME);   // its picture did not decode: the last game played instead
                 SharedPreferences.Editor e = p.edit();
