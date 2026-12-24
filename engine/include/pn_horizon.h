@@ -46,6 +46,22 @@
 #define PN_AUDREN_SINK (1 << 9)
 
 /**
+ * The most samples a frame can have, before and after the upsampler. Every block a frame is written to has room for this many
+ * stereo samples.
+ */
+#define PN_AUDREN_FRAME_MAX 1024
+
+/**
+ * No frame was made: a DeviceSink without inputs, or more samples than fit.
+ */
+#define PN_AUDREN_NOT_MIXED -1
+
+/**
+ * No frame was made: the renderer's sample rate is neither of the two the SDK takes, 32000 and 48000.
+ */
+#define PN_AUDREN_BAD_RATE -2
+
+/**
  * The path goes above the mount's root (`ENOENT`).
  */
 #define PN_FS_NOT_FOUND -1
@@ -146,6 +162,21 @@ typedef struct PnAudrenFrame {
     const int32_t *upsampled;
     int16_t input[6];
 } PnAudrenFrame;
+
+/**
+ * One renderer's samples between the downmix and the output, and what its upsampler keeps from frame to frame. Zeroed at the
+ * start.
+ */
+typedef struct PnAudrenMixer {
+    /**
+     * The last 15 samples of the frame before, then room for a frame (`PN_AUDREN_FRAME_MAX`).
+     */
+    int32_t samples[1039][2];
+    /**
+     * The next output sample's position in thirds of an input sample, from the frame's start.
+     */
+    uint32_t pos;
+} PnAudrenMixer;
 
 /**
  * What a RomFS's file table holds besides its root directory: directories and files, and the bytes of their entries.
@@ -252,6 +283,20 @@ uint32_t pn_hz_audren_list(struct PnAudrenLists *lists,
                            const uint8_t *cl,
                            size_t len,
                            struct PnAudrenFrame *frame);
+
+/**
+ * Makes the output's 48 kHz stereo frame from the mix buffers `frame` names, into `out`. Returns its samples and sets `loud`
+ * when one of them is not 0; below 0 (`PN_AUDREN_NOT_MIXED`, `PN_AUDREN_BAD_RATE`) nothing is written.
+ *
+ * # Safety
+ * `mixer` is valid and only this call uses it (the render lock); `frame` is a frame `pn_hz_audren_list` found a DeviceSink
+ * for, and every mix buffer that is one of its inputs is there, with nothing writing to it during the call; `out` has room
+ * for `PN_AUDREN_FRAME_MAX` stereo samples; `loud` is valid.
+ */
+int32_t pn_hz_audren_mix(struct PnAudrenMixer *mixer,
+                         const struct PnAudrenFrame *frame,
+                         int16_t *out,
+                         bool *loud);
 
 /**
  * Horizon's file system accessor turns each backslash in a path into a slash before it normalizes the path

@@ -17,7 +17,6 @@
 #include "../include/pn_rt_env.h"
 #include "../include/pn_horizon.h"
 #include "../include/pn_scheduler.h"   // PEANUTS: the update rule (h_ars_Update) is crates/rt-scheduler's; every host links it, and so does t_audren_hold (engine/host/tests/Makefile)
-#include <math.h>
 #include <stdatomic.h>
 #include <time.h>
 #include <unistd.h>
@@ -40,7 +39,7 @@ __attribute__((weak)) int pn_audio_follow(int index, int16_t *buf, int n, int ca
 // PEANUTS(upstream-candidate): clock-paced render thread, general fix for AAudio's bursty release cadence, not Peanuts-specific.
 // NBUF: the render thread's blocks; dm_pcmout_depth says how many are in flight (8, or rt-scheduler's depth rule with DM_AUDIO_DEPTH=1). Android's AAudio stream without a fast track
 // releases a 20 ms burst (four blocks at once), so more than one burst must be queued for the clock-paced renders below to run ahead of the output
-enum { P_DEVICE = 0x2c, P_MODE = 0x30, P_SIZE = 0x40, WORK_PAGE = 0x1000, FRAME_MAX = 1024, NBUF = PN_AUDIO_DEPTH_DEFAULT_MAX, FRAME_NS = 5000000 };
+enum { P_DEVICE = 0x2c, P_MODE = 0x30, P_SIZE = 0x40, WORK_PAGE = 0x1000, FRAME_MAX = PN_AUDREN_FRAME_MAX, NBUF = PN_AUDIO_DEPTH_DEFAULT_MAX, FRAME_NS = 5000000 };
 static void *gsym(const char *n) { void *p = guest_sym(n); if (!p) die("audren: missing SDK symbol %s", n); return p; }
 static void cpu_manual(uint8_t *dst, const uint8_t *src) { memcpy(dst, src, P_SIZE); *(int32_t *)(dst + P_DEVICE) = 1; *(int32_t *)(dst + P_MODE) = 1; }
 
@@ -75,7 +74,7 @@ typedef struct {
     int16_t cq[CQ][FRAME_MAX * 2]; int cq_n[CQ]; _Atomic uint32_t cq_head, cq_tail;   // output queue of catch-up frames
     pthread_mutex_t cq_mu; pthread_cond_t cq_cv;   // the render thread signals each frame it takes off the queue, and each render (catch-up pacing)
     int sink_logged;
-    int32_t up_buf[2 * (15 + FRAME_MAX)]; uint32_t up_pos;   // up_3_2's last samples and position
+    PnAudrenMixer mixer;                     // its downmix, and what the 32 kHz upsampler keeps between frames
     int16_t pcm[NBUF][FRAME_MAX * 2]; gbuf bufs[NBUF];   // the blocks its output plays from: AudioOut queues only the pointer and copies the samples when the sound card asks (nxnative issue #1336)
 } ar_t;
 static ar_t g_ar[AR_MAX];
@@ -123,7 +122,7 @@ static ar_t *ar_of_sys_wait(uint8_t *sys) {
 }
 // The render lock (recursive): the render thread holds it from its choice (a queued catch-up frame, or a render of its own) through the render, an update from its catch-up render
 // through queuing it, so the two never cross. The thread used to decide on an empty queue, wait for the catch-up render in progress, and append its own, later, frame first: two 5 ms blocks swapped, a click
-// PEANUTS: one lock over all renderers (nxnative 18b435ac38): the header layout is worked out once from whichever list comes first (g_lists), and capture's downmix buffer is shared; a frame takes hundredths of a millisecond
+// PEANUTS: one lock over all renderers (nxnative 18b435ac38): the header layout is worked out once from whichever list comes first (g_lists), and capture's command list frame is shared; a frame takes hundredths of a millisecond
 static pthread_mutex_t g_render_mu; static pthread_once_t g_render_mu_once = PTHREAD_ONCE_INIT;
 static void render_mu_init(void) { pthread_mutexattr_t a; pthread_mutexattr_init(&a); pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE); pthread_mutex_init(&g_render_mu, &a); pthread_mutexattr_destroy(&a); }
 // a guest thread that waits for this lock counts as blocked (dm_host_mutex_lock, hle_thread.c's same-core wake handoff): the render thread holds it through the SDK's signal of
@@ -316,37 +315,11 @@ static PnAudrenLists g_lists = {.sink_id = 0x13};   // for all renderers (under 
 // A renderer at 32 kHz (DRAGON QUEST VII Reimagined: 160 samples per 5 ms frame) has its DeviceSink upsampled to the output's 48 kHz by the SDK's upsampler, which AudioRenderSystem::
 //   SetUpRenderResourceSet allocates only for the DSP (SDK 19: sdk+0x21eb6c, sample rate 0x7d00 and rendering device +0x48 == 0). With the host's CPU rendering there is no
 //   UpsamplerManager, and the sink's command generation (GenerateSinkCommands, sdk+0x225a80) called Allocate on null and crashed in its mutex. The takeover below answers "no upsampler"
-//   for a null manager (the generator then skips the upsample command, sdk+0x225b40), and the host upsamples the stereo downmix 3:2 itself: a windowed sinc (Blackman, 16 taps, cutoff 0.9 of
-//   the input's Nyquist) in three phases, evaluated 8 input samples late so every tap is known, with the last 15 samples kept across frames
+//   for a null manager (the generator then skips the upsample command, sdk+0x225b40), and the host upsamples the stereo downmix 3:2 itself (crates/rt-horizon/src/audren_mix.rs)
 HLE_FORCE("_ZN2nn5audio6server16UpsamplerManager8AllocateEv", "upsampler for a DeviceSink below 48 kHz: none with CPU rendering (no manager), the host resamples its output",
           void *, h_up_Allocate, void *mgr) {
     static void *(*orig)(void *); if (!orig) orig = gsym("_ZN2nn5audio6server16UpsamplerManager8AllocateEv");
     return mgr ? orig(mgr) : NULL;
-}
-enum { RS_T = 16 };
-static uint32_t up_3_2(ar_t *a, const int32_t *in, uint32_t n, int32_t *out) {   // the history and position are the renderer's (a->up_buf, a->up_pos)
-    static float h[3][RS_T]; int32_t *buf = a->up_buf; uint32_t pos = a->up_pos;   // pos: the next output's position in thirds of an input sample, from the frame start
-    if (!h[0][RS_T / 2 - 1]) {
-        for (int p = 0; p < 3; p++) {
-            double sum = 0, w[RS_T];
-            for (int k = 0; k < RS_T; k++) {
-                double x = p / 3.0 + RS_T / 2 - 1 - k, fc = 0.9, s = x == 0 ? fc : sin(M_PI * fc * x) / (M_PI * x);
-                double t = (x + RS_T / 2) / RS_T, win = 0.42 - 0.5 * cos(2 * M_PI * t) + 0.08 * cos(4 * M_PI * t);
-                w[k] = s * win; sum += w[k];
-            }
-            for (int k = 0; k < RS_T; k++) h[p][k] = (float)(w[k] / sum);
-        }
-    }
-    memcpy(buf + 2 * (RS_T - 1), in, (size_t)n * 8);   // the frame after the last RS_T - 1 samples of the one before (copied first: out may be in)
-    uint32_t m = 0;
-    for (; pos < 3 * n; pos += 2, m++) {
-        const int32_t *x = buf + 2 * (pos / 3); const float *c = h[pos % 3]; float l = 0, r = 0;
-        for (int k = 0; k < RS_T; k++) { l += c[k] * (float)x[2 * k]; r += c[k] * (float)x[2 * k + 1]; }
-        out[2 * m] = (int32_t)lrintf(l); out[2 * m + 1] = (int32_t)lrintf(r);
-    }
-    a->up_pos = pos - 3 * n;
-    memmove(buf, buf + 2 * n, (RS_T - 1) * 8);
-    return m;
 }
 static int capture(ar_t *a, const uint8_t *cl, size_t len, int16_t *dst) {   // a
     static int logged, skipped; static PnAudrenFrame fr;   // capture runs under g_render_mu
@@ -365,30 +338,13 @@ static int capture(ar_t *a, const uint8_t *cl, size_t len, int16_t *dst) {   // 
     uint32_t samples = fr.samples, rate = fr.rate, nin = fr.inputs; const int32_t *mix = fr.mix, *up = fr.upsampled; const int16_t *in = fr.input;
     if (!a->sink_logged++) LOG("audren: DeviceSink inputs %u (%d %d …) rate %u samples per frame %u mix buffer %p upsample buffer %p%s", nin, nin ? in[0] : -1, nin > 1 ? in[1] : -1, rate, samples, (void *)mix, (void *)up,
                        rate == 32000 ? " (32 kHz: resampled to 48 kHz on the host)" : "");   // logged once per renderer (a->sink_logged)
-    if (!nin || samples > (rate == 48000 ? FRAME_MAX : FRAME_MAX * 2 / 3 - 1)) return 0;
-    if (rate != 48000 && rate != 32000) { static int once; if (!once++) LOG("[RED] audren: renderer sample rate %u (the SDK takes 32000 or 48000): no sound", rate); return 0; }
-    // Input buffers: the mix buffers the DeviceSink inputs name, at the renderer's rate (with CPU rendering the SDK makes no upsampler, below)
-    const int32_t *ch[6]; uint32_t k = nin > 6 ? 6 : nin;
-    for (uint32_t j = 0; j < k; j++) ch[j] = mix + (size_t)in[j] * samples;
-    // Channel order front-left front-right center LFE back-left back-right; 6 → 2 with the system default downmix coefficients (front 1.0, center 0.707, LFE 0.251, back 0.707, Q15)
-    enum { CF = 32768, CC = 23167, CL = 8224, CB = 23167 };
-    static int32_t st[FRAME_MAX * 2];   // the stereo downmix before clamping (capture runs under g_render_mu)
-    for (uint32_t s = 0; s < samples; s++) {
-        int32_t l, r;
-        if (k >= 6) { int64_t c = (int64_t)ch[2][s] * CC + (int64_t)ch[3][s] * CL;
-                      l = (int32_t)(((int64_t)ch[0][s] * CF + c + (int64_t)ch[4][s] * CB) >> 15); r = (int32_t)(((int64_t)ch[1][s] * CF + c + (int64_t)ch[5][s] * CB) >> 15); }
-        else { l = ch[0][s]; r = k > 1 ? ch[1][s] : l; }
-        st[2 * s] = l; st[2 * s + 1] = r;
-    }
-    uint32_t nout = rate == 48000 ? samples : up_3_2(a, st, samples, st);   // a
-    uint64_t loud = 0;
-    for (uint32_t s = 0; s < 2 * nout; s++) {
-        int32_t v = st[s]; v = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
-        dst[s] = (int16_t)v; loud |= (uint64_t)v;
-    }
+    bool loud;
+    int nout = pn_hz_audren_mix(&a->mixer, &fr, dst, &loud);   // the downmix, 48 kHz and the clamp
+    if (nout == PN_AUDREN_BAD_RATE) { static int once; if (!once++) LOG("[RED] audren: renderer sample rate %u (the SDK takes 32000 or 48000): no sound", rate); }
+    if (nout < 0) return 0;
     atomic_fetch_add(&a->frames, 1); if (loud) atomic_fetch_add(&a->nonsilent, 1);   // the renderer's own counts, here and below
     uint64_t f = atomic_load(&a->frames); if (f == 200 || f % 12000 == 0) LOG("audren: renderer %d rendered %llu frames, %llu of them not silent", ar_index(a), (unsigned long long)f, (unsigned long long)atomic_load(&a->nonsilent));
-    return (int)nout;
+    return nout;
 }
 // Render one frame (generate commands + CPU processing); dst = output (stereo int16, *nout samples). All under the render lock: the render thread and a queued catch-up hold it already, a game that renders by itself does not
 // SDK 20's AudioRenderSystem (The Legend of Zelda: Breath of the Wild 1.9.0) has another layout: the member functions for mode / device / command buffer are inlined (sdk+0x22a70c ExecuteAudioRendererRendering:

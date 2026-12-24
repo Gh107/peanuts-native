@@ -8,3 +8,4 @@ function	cmd_on			moved	crates/rt-horizon/src/audren.rs::enabled	crates/rt-horiz
 function	cmd_size			moved	crates/rt-horizon/src/audren.rs::size	crates/rt-horizon/src/audren.rs::headers_unaligned_truncated_and_with_bad_sizes	
 function	cmd_walks			moved	crates/rt-horizon/src/audren.rs::malformed	crates/rt-horizon/src/audren.rs::startup_lists_decide_nothing	
 function	sink_body			moved	crates/rt-horizon/src/audren.rs::body	crates/rt-horizon/src/audren.rs::the_sink_of_every_sdk	
+function	up_3_2			moved	crates/rt-horizon/src/audren_mix.rs::upsample	crates/rt-horizon/src/audren_mix.rs::the_upsampler_goes_on_across_frames	

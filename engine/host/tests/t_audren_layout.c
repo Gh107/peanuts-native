@@ -8,7 +8,7 @@
 #include "../hle_audren.c"
 int dm_audren_served(void) { return 0; }   // the host's audio renderer service (hle_audren_svc.c), not served here
 
-// nxnative 18b435ac38 / a334797d12, more than one audio renderer (the stubs and tests of the two commits; capture and up_3_2 take the renderer)
+// nxnative 18b435ac38 / a334797d12, more than one audio renderer (the stubs and tests of the two commits; capture takes the renderer)
 enum { SAMPLES = 240, NMIX = 8, NCMD = 6 };
 // test_renderer_blocks: the renderer each appended block came from; the output holds what it is given and plays none of it
 static int blocks_on; static gbuf *blocks[AR_MAX][NBUF]; static int blocks_n[AR_MAX];
@@ -106,6 +106,13 @@ static void test(int sdk, int incomplete) {
     for (int s = 0; s < SAMPLES; s++) assert(out[2 * s] == 1000 && out[2 * s + 1] == -1000);
     n = build(sdk, NCMD);
     assert(capture(&g_ar[0], list, n, out) == SAMPLES);   // detection stays valid for later full frames
+    // The 3:2 upsampler's history is each renderer's own: frames of one do not reach the other's output
+    *(uint32_t *)(list + 0x18) = 32000;
+    assert(capture(&g_ar[0], list, n, out) == 360);
+    assert(out[2 * 359] == 1000 && out[2 * 359 + 1] == -1000);
+    memset(mix, 0, sizeof mix);
+    assert(capture(&g_ar[1], list, n, out) == 360);
+    for (int i = 0; i < 2 * 360; i++) assert(out[i] == 0);
 }
 
 // Malformed lists after layout selection must leave the histogram/sink scan pending
@@ -175,13 +182,6 @@ static void test_two_renderers(void) {
     assert(ar_of_sys(&y) == &g_ar[1] && g_ar[1].sys == &y);
     assert(ar_of_sys(&y) == &g_ar[1]);
     assert(ar_of_sys(&z) == NULL);   // no renderer left to be it
-    // The 3:2 upsampler's history is each renderer's own: frames of one do not reach the other's output
-    int32_t quiet[2 * 160] = {0}, loud[2 * 160], out[2 * 240];
-    for (int i = 0; i < 2 * 160; i++) loud[i] = 20000;
-    memset(g_ar, 0, sizeof g_ar);
-    assert(up_3_2(&g_ar[0], loud, 160, out) == 240);
-    assert(up_3_2(&g_ar[1], quiet, 160, out) == 240);
-    for (int i = 0; i < 2 * 240; i++) assert(out[i] == 0);
     memset(g_ar, 0, sizeof g_ar);
 }
 

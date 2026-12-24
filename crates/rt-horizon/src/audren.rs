@@ -2,7 +2,8 @@
 // Copyright (C) 2026 davdxpx
 //! The SDK audio renderer's memory, as the in-process renderer reads it (`hle_audren.c`): the size of the work buffer a game
 //! gives it, the effect count in its parameter, and the command list the SDK writes into its command buffer, down to the
-//! DeviceSink command that names the final mix. Mixing the samples, the locks and the log lines stay in C.
+//! DeviceSink command that names the final mix. Mixing the samples is [`crate::audren_mix`]'s; the locks
+//! and the log lines stay in C.
 //!
 //! What each SDK's list looks like, how that was found and in which games: "Command lists by SDK" in
 //! `peanuts-docs/reference/audio.md`. In short:

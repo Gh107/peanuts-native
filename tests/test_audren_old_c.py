@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""The audio renderer's work buffer and command list rules of rt-horizon against the C they were ported from (crates/rt-horizon/tests/old_c), and what
+"""The audio renderer's work buffer, command list and mix rules of rt-horizon against the C they were ported from (crates/rt-horizon/tests/old_c), and what
 engine/host/hle_audren.c does with them when two threads render for the first time at once."""
 
 import shutil
@@ -15,10 +15,16 @@ else:
 
 
 class TestAudrenOldC(unittest.TestCase):
-    def test_same_answers_state_and_log_as_the_old_c(self) -> None:
-        # compare_audren.c by its full path: run_native looks in tests/native
-        run_native(str(ROOT / "crates/rt-horizon/tests/old_c/compare_audren.c"), "-O2", f"-I{ROOT / 'engine/include'}",
+    def compare(self, name: str) -> None:
+        # by its full path: run_native looks in tests/native
+        run_native(str(ROOT / "crates/rt-horizon/tests/old_c" / name), "-O2", f"-I{ROOT / 'engine/include'}",
                    host_hal_lib(), "-lpthread", "-ldl", "-lm")
+
+    def test_same_answers_state_and_log_as_the_old_c(self) -> None:
+        self.compare("compare_audren.c")
+
+    def test_same_samples_as_the_old_c(self) -> None:
+        self.compare("compare_audren_mix.c")
 
     @unittest.skipUnless(sys.platform == "linux", "the host's files build as if for Android on Linux")
     def test_a_late_first_render_does_not_mute_the_game(self) -> None:
