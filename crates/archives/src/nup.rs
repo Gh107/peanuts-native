@@ -161,6 +161,54 @@ pub enum NupNode {
     File(NupFileRecord),
 }
 
+/// Refuses a package whose directories are not a tree (packer/nup.py `_check_tree`): one that holds a directory above it, or
+/// one directory twice, would keep a walk of the package going for ever. Packages may share a directory.
+fn check_tree<R: Read + Seek>(
+    reader: &mut R,
+    dirs_at: u64,
+    dir_count: u64,
+    kids_at: u64,
+    kid_count: u64,
+    packages: impl Iterator<Item = (u32, [u32; 3])>,
+) -> Result<(), ArchiveError> {
+    let corrupt = |detail: String| ArchiveError::CorruptData { format: "NUP", detail };
+    let mut dirs = vec![0u8; (dir_count * NUP_DIR_RECORD_SIZE) as usize];
+    read_exact_at(reader, dirs_at, &mut dirs)?;
+    let mut kids = vec![0u8; (kid_count * 4) as usize];
+    read_exact_at(reader, kids_at, &mut kids)?;
+    let u32_at = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    for (package, starts) in packages {
+        let mut seen = vec![false; dir_count as usize];
+        // exefs and romfs are most often the root's own children: walked from it, skipped here
+        for start in starts {
+            if start == NUP_NONE || std::mem::replace(&mut seen[start as usize], true) {
+                continue;
+            }
+            let mut stack = vec![start];
+            while let Some(d) = stack.pop() {
+                let rec = d as usize * NUP_DIR_RECORD_SIZE as usize;
+                let first = u32_at(&dirs, rec + 8) as u64;
+                let end = first + u32_at(&dirs, rec + 12) as u64;
+                if end > kid_count {
+                    return Err(corrupt(format!("directory {d} has children out of range")));
+                }
+                for k in first..end {
+                    let kid = u32_at(&kids, k as usize * 4);
+                    if (kid as u64) < dir_count {
+                        if std::mem::replace(&mut seen[kid as usize], true) {
+                            return Err(corrupt(format!(
+                                "directory {kid} is reached twice in package {package} (a cycle or a shared directory)"
+                            )));
+                        }
+                        stack.push(kid);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Streaming NUP index reader over `Read + Seek`.
 ///
 /// Verifies the superblock and TOC SHA-256 using a fixed 64 KiB streaming buffer, then
@@ -408,6 +456,9 @@ impl<R: Read + Seek> NupReader<R> {
                 meta_size,
             ));
         }
+
+        let roots = raw_pkgs.iter().map(|p| (p.0, [p.2, p.3, p.4]));
+        check_tree(&mut reader, toc_offset + o_dir, nd, toc_offset + o_kids, nkids, roots)?;
 
         let packages = raw_pkgs
             .into_iter()

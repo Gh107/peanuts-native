@@ -5,7 +5,10 @@
 
 use std::io::{Cursor, Read, Seek, SeekFrom};
 
-use archives::nup::{build_nup, NupBuildPackage, NupCodec, NupPackageKind, NupReader, NupSubtree};
+use archives::nup::{
+    build_nup, NupBuildPackage, NupCodec, NupPackageKind, NupReader, NupSubtree, NUP_DIR_RECORD_SIZE,
+    NUP_FILE_RECORD_SIZE, NUP_PACKAGE_RECORD_SIZE, NUP_TOC_HEADER_SIZE,
+};
 use archives::pfs0::{build_pfs0, Pfs0Reader};
 use archives::romfs::{build_romfs, RomFsReader, ROMFS_NONE};
 use archives::sarc::{build_sarc, SarcReader};
@@ -451,6 +454,39 @@ fn nup_layered_lookup_and_tamper_detection() {
         NupReader::open(Cursor::new(&bad_flags)),
         Err(ArchiveError::CorruptData { format: "NUP", .. })
     ));
+}
+
+/// A `.nup` whose hashes are right but whose directories are no tree would keep every walk going for ever.
+#[test]
+fn nup_refuses_directories_that_are_not_a_tree() {
+    use sha2::{Digest, Sha256};
+    let good = build_nup(&[NupBuildPackage {
+        title_id: 0x0100_0000_0001_0000,
+        version: 0,
+        kind: NupPackageKind::Base,
+        flags: 0,
+        exefs: &[("main", b"MAIN")],
+        romfs: &[("a/b/c.bin", b"C"), ("a/d.bin", b"D")],
+    }]);
+    let u64_at = |at: usize| u64::from_le_bytes(good[at..at + 8].try_into().unwrap()) as usize;
+    let (toc, toc_size) = (u64_at(8), u64_at(16));
+    let (dirs, files, pool) = (u64_at(toc + 8), u64_at(toc + 16), u64_at(toc + 24));
+    let kids = NUP_TOC_HEADER_SIZE + NUP_PACKAGE_RECORD_SIZE + dirs as u64 * NUP_DIR_RECORD_SIZE
+        + files as u64 * NUP_FILE_RECORD_SIZE;
+    assert!(NupReader::open(Cursor::new(&good)).is_ok());
+    let root = NupReader::open(Cursor::new(&good)).unwrap().packages()[0].root_dir;
+    let mut refused = 0;
+    for slot in (toc + kids as usize..toc + pool).step_by(4) {
+        let mut bad = good.clone();
+        bad[slot..slot + 4].copy_from_slice(&root.to_le_bytes()); // this child is the root again
+        let digest = Sha256::digest(&bad[toc..toc + toc_size]);
+        bad[24..56].copy_from_slice(&digest);
+        match NupReader::open(Cursor::new(&bad)) {
+            Err(ArchiveError::CorruptData { detail, .. }) if detail.contains("reached twice") => refused += 1,
+            other => panic!("a child that is the root again: {:?}", other.err()),
+        }
+    }
+    assert_eq!(refused, dirs - 1 + files);
 }
 
 #[test]
