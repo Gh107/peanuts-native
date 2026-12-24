@@ -5050,7 +5050,8 @@ void pn_vkb_cache_start(void);
 
 /**
  * Saves the cache and the lists beside it when something is new: `how` 0 every `every` seconds (a large cache with few
- * new pipelines every `every_big`), 2 after three seconds at most (a slow pipeline was made), 1 now, on this thread.
+ * new pipelines every `every_big`), 2 three seconds after the last save (a slow pipeline was made; refused for now, it is
+ * made by the next call that may), 1 now, on this thread. After a long write 0 and 2 wait four times as long as it took.
  */
 void pn_vkb_cache_save(int32_t how,
                        int32_t every,
