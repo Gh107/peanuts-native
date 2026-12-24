@@ -25,7 +25,7 @@ use rt_texture::write_texels::{PnTexStored, pn_tex_mirror_copy};
 use rt_texture::writeback::{PnMirrorMipIn, mirror_mip_ok};
 use std::ffi::{c_int, c_void};
 use std::ptr::{null_mut, with_exposed_provenance_mut};
-use std::sync::atomic::{AtomicU32, Ordering::Acquire, Ordering::Relaxed};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering::Acquire, Ordering::Relaxed};
 
 /// `NVN_TEXTURE_FLAGS_SPARSE`.
 const SPARSE: i32 = 0x20;
@@ -264,7 +264,10 @@ impl Tex {
                 .push(key, whole_key, &i, w.texels, usize::MAX);
             if done.enqueued != 0 {
                 (*im).refs += done.enqueued as i32;
-                (*im).rw_pend += done.enqueued;
+                (*im).rw_pend = ((*im).rw_pend + done.enqueued).saturating_sub(done.dropped_for_im);
+                for _ in 0..done.dropped_for_im {
+                    self.unref(c, im); // the waiting ones it replaced
+                }
                 (*im).sb_ok = 0;
                 if over_gpu && some(&OVER_GPU, 8) {
                     self.log(format!(
@@ -272,6 +275,14 @@ impl Tex {
                         (*im).serial, (*im).w, (*im).h
                     ));
                 }
+                return;
+            }
+            if done.dropped {
+                self.lost(
+                    &*im,
+                    [w.level, w.layer],
+                    "it cannot be queued as a region copy",
+                );
                 return;
             }
             if done.coalesced && some(&MANY, 8) {
@@ -299,6 +310,17 @@ impl Tex {
                 }
             }
         }
+    }
+
+    /// A write into GPU content that never reaches its image (`DM_VK_TEX_WRITE_OWNED`): the storage cannot stand in for it.
+    fn lost(&self, im: &PnTexImg, [level, layer]: [u32; 2], why: &str) {
+        static LOST: AtomicI32 = AtomicI32::new(0);
+        self.red(&LOST, 8, || {
+            format!(
+                "region write serial {} ({}x{}) level {level} layer {layer}: into GPU content, dropped: {why} ({} waiting)",
+                im.serial, im.w, im.h, im.rw_pend
+            )
+        });
     }
 
     fn write_barrier(&self, cmd: Handle, line: u32) {
@@ -364,6 +386,8 @@ impl Tex {
                                 (*im).serial, it.w, it.h, it.x, it.y, it.level, it.layer, it.data_len
                             ));
                         }
+                    } else if it.over_gpu {
+                        self.lost(&*im, [it.level, it.layer], "no scratch memory for the copy");
                     } else {
                         // the storage holds the write: it is read again at the next submission
                         (*c).read_again(im);

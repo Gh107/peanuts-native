@@ -105,6 +105,9 @@ impl PnRwValidateIn {
 /// When `fallback_whole` is true, the queue has already cancelled all pending entries
 /// for `owner_key` and (when distinct) `im_key`, and reports the exact counts so the
 /// caller can zero `rw_pend` and release the corresponding references.
+///
+/// A write into GPU content (`over_gpu`) never falls back: `dropped_for_im` then counts the waiting entries of `im_key`
+/// it replaced, and `dropped` says that it was refused and is lost, with the queue as it was.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PnRwPushResult {
     pub enqueued: u32,
@@ -113,6 +116,7 @@ pub struct PnRwPushResult {
     pub fallback_whole: bool,
     pub coalesced: bool,
     pub zero_size: bool,
+    pub dropped: bool,
 }
 
 /// One queued region write yielded by [`PnTexRwQueue::drain_next`].
@@ -348,7 +352,21 @@ impl RwInner {
         (before - self.queue.len()) as u32
     }
 
-    fn fallback_cancel(&mut self, im_key: u64, owner_key: u64, coalesced: bool) -> PnRwPushResult {
+    /// The write cannot be queued. Its storage has the texels, so the image is uploaded whole instead; a write into GPU
+    /// content (`over_gpu`) has no such way out and is dropped alone.
+    fn refuse(
+        &mut self,
+        im_key: u64,
+        owner_key: u64,
+        over_gpu: bool,
+        coalesced: bool,
+    ) -> PnRwPushResult {
+        if over_gpu {
+            return PnRwPushResult {
+                dropped: true,
+                ..PnRwPushResult::default()
+            };
+        }
         let dropped_for_owner = self.cancel_key(owner_key);
         let dropped_for_im = if im_key != owner_key {
             self.cancel_key(im_key)
@@ -361,7 +379,7 @@ impl RwInner {
             dropped_for_owner,
             fallback_whole: true,
             coalesced,
-            zero_size: false,
+            ..PnRwPushResult::default()
         }
     }
 
@@ -465,17 +483,18 @@ impl PnTexRwQueue {
     ) -> PnRwPushResult {
         // SAFETY: caller serializes access externally.
         let inner = unsafe { &mut *self.inner.get() };
+        let over_gpu = input.over_gpu;
         if inner.draining {
-            return PnRwPushResult::default();
+            return PnRwPushResult {
+                dropped: over_gpu,
+                ..PnRwPushResult::default()
+            };
         }
         if src.is_null() {
-            return inner.fallback_cancel(im_key, owner_key, false);
+            return inner.refuse(im_key, owner_key, over_gpu, false);
         }
         let Some(layout) = validate_region(input, src_cap) else {
-            if input.over_gpu {
-                return PnRwPushResult::default(); // dropped, and what is queued stays
-            }
-            return inner.fallback_cancel(im_key, owner_key, false);
+            return inner.refuse(im_key, owner_key, over_gpu, false);
         };
         if layout.slice_bytes == 0 {
             return PnRwPushResult {
@@ -487,20 +506,44 @@ impl PnTexRwQueue {
         let cur_pend = inner
             .pending_count_for(im_key)
             .max(u64::from(input.im_rw_pend));
-        let limit = u64::from(coalesce_limit(input.storage_size));
-        if !input.over_gpu && cur_pend.saturating_add(u64::from(layout.nz)) > limit {
-            return inner.fallback_cancel(im_key, owner_key, true);
+        let first = input.layer0 + input.zoffset as u32;
+        let [x, y, w, h] = [input.x, input.y, input.w, input.h].map(i64::from);
+        // Waiting texels that this write into GPU content covers completely: it takes their place.
+        let covers = |e: &RwEntry| {
+            let [ex, ey] = [e.x, e.y].map(i64::from);
+            over_gpu
+                && e.im_key == im_key
+                && e.level == input.level
+                && (first..first + layout.nz).contains(&e.layer)
+                && x <= ex
+                && y <= ey
+                && ex + i64::from(e.w) <= x + w
+                && ey + i64::from(e.h) <= y + h
+        };
+        // (texels that cannot be read back from the storage get the most room there is, whatever the texture's size)
+        let (limit, replaced) = if over_gpu {
+            let n = inner.queue.iter().filter(|e| covers(e)).count() as u32;
+            (RW_COALESCE_MAX, n)
+        } else {
+            (coalesce_limit(input.storage_size), 0)
+        };
+        if cur_pend
+            .saturating_sub(u64::from(replaced))
+            .saturating_add(u64::from(layout.nz))
+            > u64::from(limit)
+        {
+            return inner.refuse(im_key, owner_key, over_gpu, true);
         }
 
         let mut staged: Vec<RwEntry> = Vec::new();
         if staged.try_reserve_exact(layout.nz as usize).is_err() {
-            return inner.fallback_cancel(im_key, owner_key, false);
+            return inner.refuse(im_key, owner_key, over_gpu, false);
         }
 
         for z in 0..layout.nz {
             let mut data: Vec<u8> = Vec::new();
             if data.try_reserve_exact(layout.slice_bytes).is_err() {
-                return inner.fallback_cancel(im_key, owner_key, false);
+                return inner.refuse(im_key, owner_key, over_gpu, false);
             }
             let slice_off = (z as usize) * layout.src_img;
             // SAFETY: `validate_region` verified every offset/length fits within `src_cap`
@@ -517,7 +560,7 @@ impl PnTexRwQueue {
             staged.push(RwEntry {
                 im_key,
                 level: input.level,
-                layer: input.layer0 + input.zoffset as u32 + z,
+                layer: first + z,
                 x: input.x,
                 y: input.y,
                 z: 0,
@@ -525,7 +568,7 @@ impl PnTexRwQueue {
                 h: input.h as u32,
                 data,
                 copied: false,
-                over_gpu: input.over_gpu,
+                over_gpu,
             });
         }
 
@@ -533,18 +576,18 @@ impl PnTexRwQueue {
         if inner.queue.try_reserve(staged.len()).is_err()
             || inner.pending_counts.try_reserve(1).is_err()
         {
-            return inner.fallback_cancel(im_key, owner_key, false);
+            return inner.refuse(im_key, owner_key, over_gpu, false);
+        }
+        if replaced != 0 {
+            inner.queue.retain(|e| !covers(e));
         }
         inner.queue.extend(staged);
         let count = inner.pending_counts.entry(im_key).or_insert(0);
-        *count = count.saturating_add(enqueued);
+        *count = count.saturating_sub(replaced).saturating_add(enqueued);
         PnRwPushResult {
             enqueued,
-            dropped_for_im: 0,
-            dropped_for_owner: 0,
-            fallback_whole: false,
-            coalesced: false,
-            zero_size: false,
+            dropped_for_im: replaced,
+            ..PnRwPushResult::default()
         }
     }
 

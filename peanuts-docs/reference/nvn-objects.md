@@ -555,10 +555,10 @@ Games read this count as a position in their own command memory and size their h
 
 - **Symptom:** Crysis Remastered's distant mountains are flat black shapes in the haze, while the terrain close by is right.
 - **Cause:** the game makes the 128 tiles of its terrain texture pool (256x256 DXT5) and fills each with zeros by `nvnCommandBufferCopyBufferToTexture`. Later it streams the level's tiles into them with `nvnTextureWriteTexels`. The copy makes the image's content the GPU's, and `write_region` (`crates/rt-vk-backend/src/texture/cpu_writes.rs`) drops every CPU write to such an image: the bytes are right in guest memory and zero in the image.
-- **Fix:** off by default, `DM_VK_TEX_WRITE_OWNED=1` (live): the write is queued for such an image too (`crates/rt-texture` `region_writes.rs` `over_gpu`) and the next submission copies it in. Only the written region is copied, because the rest of the image may hold GPU content its storage does not; for the same reason these writes never become one whole upload.
-- **Limits:** a write that cannot be a region copy (a video, 3D, scaled, transcoded or software-decoded image, a level child) is still dropped when the content is the GPU's.
+- **Fix:** off by default, `DM_VK_TEX_WRITE_OWNED=1` (live): the write is queued for such an image too (`crates/rt-texture` `region_writes.rs` `over_gpu`) and the next submission copies it in. Only the written region is copied, because the rest of the image may hold GPU content its storage does not; for the same reason these writes never become one whole upload. A write takes the place of the waiting ones it covers completely, and at most 2048 (`RW_COALESCE_MAX`) wait for one image.
+- **Limits:** a write that cannot be a region copy (a video, 3D, scaled, transcoded or software-decoded image, a level child) is still dropped when the content is the GPU's, and so is one past the 2048 that may wait. With the switch on, each of the first 8 dropped writes is a red line (`into GPU content, dropped`).
 - **Found on:** Crysis Remastered (0100E66010ADE000, 1.8.0) on an Adreno 740 with Turnip 27.0.0-R2, in another build of this runtime with the same change. This core has not run the game yet.
-- **Check:** `a_write_into_gpu_content_stays_its_own_region` in `crates/rt-texture/tests/region_writes_tests.rs`. The log says `into GPU content, copied into the image` for the first 8 such writes.
+- **Check:** `a_write_into_gpu_content_stays_its_own_region`, `..._replaces_what_it_covers` and `..._past_the_limit_is_dropped` in `crates/rt-texture/tests/region_writes_tests.rs`. The log says `into GPU content, copied into the image` for the first 8 such writes.
 
 ### `WriteTexels` regions written in place by block-linear address
 

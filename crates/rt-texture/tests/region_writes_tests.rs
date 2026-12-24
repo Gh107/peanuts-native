@@ -2,7 +2,9 @@
 // Copyright (C) 2026 davdxpx
 // Unit tests for region_writes (WriteTexels queue, validator, coalescer, overlap tracker).
 
-use rt_texture::{PnRwPushResult, PnRwValidateIn, PnTexRwQueue, RW_SMALL, coalesce_limit};
+use rt_texture::{
+    PnRwPushResult, PnRwValidateIn, PnTexRwQueue, RW_COALESCE_MAX, RW_SMALL, coalesce_limit,
+};
 
 fn base_in(w: i32, h: i32) -> PnRwValidateIn {
     PnRwValidateIn {
@@ -535,6 +537,17 @@ fn push_coalesce_overflow_cancels_im_and_owner_and_reports_exact_counts() {
     assert!(unsafe { q.has_pending(999, 0, 0, false) });
 }
 
+/// What a refused write into GPU content answers: lost, and nothing else changed.
+const DROPPED: PnRwPushResult = PnRwPushResult {
+    enqueued: 0,
+    dropped_for_im: 0,
+    dropped_for_owner: 0,
+    fallback_whole: false,
+    coalesced: false,
+    zero_size: false,
+    dropped: true,
+};
+
 #[test]
 fn a_write_into_gpu_content_stays_its_own_region() {
     let q = PnTexRwQueue::new();
@@ -551,6 +564,8 @@ fn a_write_into_gpu_content_stays_its_own_region() {
     for n in 0..100u32 {
         let r = push(&PnRwValidateIn {
             im_rw_pend: n,
+            x: (n % 64) as i32,
+            y: (n / 64) as i32,
             ..into_gpu(1, 1)
         });
         assert_eq!(
@@ -567,7 +582,7 @@ fn a_write_into_gpu_content_stays_its_own_region() {
         },
         into_gpu(65, 1),
     ] {
-        assert_eq!(push(&bad), PnRwPushResult::default());
+        assert_eq!(push(&bad), DROPPED);
     }
     assert_eq!(unsafe { q.len() }, 100);
     // An ordinary write queued beside it does not carry the mark: the drain leaves it out if the GPU has written the image since.
@@ -584,6 +599,84 @@ fn a_write_into_gpu_content_stays_its_own_region() {
     assert_eq!(marks.len(), 101);
     assert!(marks[..100].iter().all(|&m| m == (im, true)));
     assert_eq!(marks[100], (owner, false));
+}
+
+#[test]
+fn a_write_into_gpu_content_replaces_what_it_covers() {
+    let q = PnTexRwQueue::new();
+    let px = [7u8; 64 * 64 * 4];
+    let at = |x, y, w, h| PnRwValidateIn {
+        x,
+        y,
+        over_gpu: true,
+        ..base_in(w, h)
+    };
+    let push = |im, i: &PnRwValidateIn| {
+        let r = unsafe { q.push(im, im, i, px.as_ptr(), px.len()) };
+        assert_eq!((r.enqueued, r.fallback_whole, r.dropped), (1, false, false));
+        r.dropped_for_im
+    };
+    assert_eq!(push(1, &at(8, 8, 8, 8)), 0);
+    assert_eq!(push(1, &at(16, 8, 8, 8)), 0);
+    assert_eq!(push(2, &at(8, 8, 8, 8)), 0, "another image");
+    // One texel short of the second: only the first goes.
+    assert_eq!(push(1, &at(0, 0, 23, 16)), 1);
+    // The same region again takes its own place, and an ordinary write replaces nothing.
+    assert_eq!(push(1, &at(0, 0, 23, 16)), 1);
+    assert_eq!(
+        push(
+            1,
+            &PnRwValidateIn {
+                over_gpu: false,
+                ..at(0, 0, 64, 64)
+            }
+        ),
+        0
+    );
+
+    unsafe { q.drain_begin() };
+    let left: Vec<_> = std::iter::from_fn(|| unsafe { q.drain_next() })
+        .map(|it| (it.im_key, it.x, it.y, it.w, it.h))
+        .collect();
+    unsafe { q.drain_end() };
+    assert_eq!(
+        left,
+        [
+            (1, 16, 8, 8, 8),
+            (2, 8, 8, 8, 8),
+            (1, 0, 0, 23, 16),
+            (1, 0, 0, 64, 64)
+        ]
+    );
+}
+
+#[test]
+fn a_write_into_gpu_content_past_the_limit_is_dropped() {
+    let q = PnTexRwQueue::new();
+    let px = [7u8; 64 * 64 * 4];
+    let push = |x: u32, y: u32, w, h| {
+        let i = PnRwValidateIn {
+            x: x as i32,
+            y: y as i32,
+            over_gpu: true,
+            ..base_in(w, h)
+        };
+        unsafe { q.push(1, 1, &i, px.as_ptr(), px.len()) }
+    };
+    for n in 0..RW_COALESCE_MAX {
+        assert_eq!(push(n % 64, n / 64, 1, 1).enqueued, 1, "write {n}");
+    }
+    let full = RW_COALESCE_MAX as usize;
+    assert_eq!(push(63, 63, 1, 1), DROPPED);
+    assert_eq!(unsafe { q.len() }, full, "what waits stays");
+    // One that covers a waiting one still has a place, and one that covers them all leaves itself.
+    let r = push(5, 0, 1, 1);
+    assert_eq!((r.enqueued, r.dropped_for_im), (1, 1));
+    assert_eq!(unsafe { q.len() }, full);
+    let r = push(0, 0, 64, 64);
+    assert_eq!((r.enqueued, r.dropped_for_im), (1, RW_COALESCE_MAX));
+    assert_eq!(unsafe { q.len() }, 1);
+    assert_eq!(push(63, 63, 1, 1).enqueued, 1);
 }
 
 #[test]
