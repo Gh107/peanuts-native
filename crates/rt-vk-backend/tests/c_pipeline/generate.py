@@ -10,6 +10,8 @@ Built and run as rt-pso/tests/c_shader/generate.py says, with the same options, 
   generate.py --unknown LIB   exit 1 if parts in the shards core-0.1.6 left, which wrote no index of them, are compiled again
   generate.py --layers LIB    exit 1 if prepared parts are missed because a geometry shader of ours selects a vertex shader's layer
   generate.py --unkept LIB    exit 1 if the preparing step does not end early, unseen and for good where the driver keeps no part, or does where it keeps them
+  generate.py --slow-parts LIB   exit 1 if a driver that takes a hundred times as long for a vertex shader's part as for its whole pipeline goes on making parts, or one
+                              that takes as long for both does not
   generate.py --careful LIB   exit 1 if a game whose driver ends it in some pipelines does not come to run with careful ones in their place"""
 import os
 import re
@@ -124,6 +126,32 @@ def layers(lib: Path) -> int:
     return 0 if ok else 1
 
 
+def slow_parts(lib: Path) -> int:
+    """Today's C and Rust with draws whose parts are not prepared (LINES): 1 if any draw is left without its pipeline, or the way they are made does not follow the driver"""
+    os.environ['LINES'] = '1'
+    bad, parts = [], {}
+    for way in ('1', '2'):
+        os.environ['SLOW'] = way
+        with tempfile.TemporaryDirectory() as t:
+            runs = [r.replace(',', '').split() for r in run(ROOT, lib, Path(t), None, True, sources=pipelines, configurations=750, first=690).splitlines()]
+        bad += [r for r in runs if len(r) != 10 or r[1] != 'ended'] or ([['no runs']] if len(runs) != 120 else [])
+        if bad: break
+        said = [(r[0], int(r[5]), int(r[7]), int(r[9])) for r in runs]
+        bad += [r for r in said if r[3] and way == '1']
+        for n in '01': parts[way + n] = sum(r[1] for r in said if r[0].endswith('.' + n))
+        if way == '2':
+            bad += [r for r in said if r[2] & 6]
+            continue
+        # what held in the first run holds in the second: that says so, and makes no part more
+        found = sum(r[0].endswith('.0') and r[2] & 2 > 0 for r in said)
+        kept = [r for r in said if r[0].endswith('.1') and r[2] & 4]
+        bad += [r for r in kept if r[1]]
+        if found <= 40 or len(kept) <= 15: bad.append([f'only {found} first starts came to the answer and {len(kept)} second ones knew it'])
+    ok = not bad and parts['10'] * 3 < parts['20'] and parts['11'] * 3 < parts['21']
+    print(f'vertex parts made in play, first and second start: {parts}: ' + ('ok' if ok else f'{len(bad)} runs bad, first: {(bad or ["none"])[0]}'))
+    return 0 if ok else 1
+
+
 def unkept(lib: Path) -> int:
     """Today's C and Rust with a driver that is asked whether it keeps its parts (parts_unsure): 1 if a step of enough programs goes on, is shown or comes again where it
     keeps none, or if one stops where it keeps them. The third start has another shader library with the same shaders: there the parts are found, not made"""
@@ -175,6 +203,8 @@ if __name__ == '__main__':
         raise SystemExit(unknown(Path(sys.argv[2])))
     if sys.argv[1:2] == ['--layers']:
         raise SystemExit(layers(Path(sys.argv[2])))
+    if sys.argv[1:2] == ['--slow-parts']:
+        raise SystemExit(slow_parts(Path(sys.argv[2])))
     if sys.argv[1:2] == ['--unkept']:
         raise SystemExit(unkept(Path(sys.argv[2])))
     if sys.argv[1:2] == ['--at-once']:

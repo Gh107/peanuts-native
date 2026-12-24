@@ -26,6 +26,7 @@ use super::parts::PARTS;
 use super::parts_cache::{Written, patiently, purge};
 use super::programs::{Programs, programs};
 use super::shaders::drop_modules;
+use super::slow_parts;
 use super::startup::{self, BUILDS};
 use rt_pso::module::host::Few;
 use rt_pso::played::pn_played_advise_drop;
@@ -534,7 +535,12 @@ fn prepare(host: &'static Host, programs: &'static Programs) {
         programs.learned_done.load(SeqCst),
     );
     let profile = &programs.profile.programs[before.0 as usize..];
-    let learned = programs.learned().programs[before.1 as usize..].to_vec();
+    // (what the game set beside the lists was drawn with another state, and took seconds as parts where they are slow)
+    let learned = if slow_parts::whole() {
+        Vec::new()
+    } else {
+        programs.learned().programs[before.1 as usize..].to_vec()
+    };
     let of_learned = learned.len();
     let total = (profile.len() + of_learned) as u32;
     if total == 0 {

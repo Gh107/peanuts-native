@@ -352,6 +352,7 @@ static void preparing(uint32_t at) {
         cfg.pso.pso_prep = 2; cfg.pso.pso_parts_delta = true; cfg.pso.pso_prep_depth0 = 0; total_mb = 16384; avail_mb = 8192;
 #ifdef NEW
         cfg.shader.vs_layer = layers; cfg.pso.gs_fixed_topology = layers == 2;
+        if (slow_way) { live.gpl_opt = true; live.gpl_giveup = 3; live.gpl_probe = 0; live.pso_prefetch_mode = 1; cfg.pso.pso_async = 1 + (int)below(2); defaults.parts_timed = true; }
         if (unkept) { naps = 0; cfg.pso.pso_prep = 1; cfg.pso.pso_prep_threads = 2; defaults.parts_unsure = true; }
 #endif
     }
@@ -523,6 +524,16 @@ static void draws(uint32_t at, const char *dir, int asked_) {
     }
 #endif
 #ifdef NEW
+    if (slow_way) {
+        for (int turns = 400; turns; turns--) run_threads();
+        int none = 0;
+        for (int i = 0; i < n && i < 32; i++) {
+            vka_layout l;
+            if (vka_layout_of(drawn[i].sh, 0, &l)) none += !vka_gfx_pipeline(drawn[i].sh, &l, &drawn[i].k);
+        }
+        printf("%u.%u ended draws %d, parts %d, said %d, without %d\n", at_, run_, n < 32 ? n : 32, vertex_parts, way_said, none);
+        return;
+    }
     if (unkept) {
         printf("%u.%u ended begun %d of %d, made %d, unkept %d, shown %d\n", at_, run_, steps_begun, left_to_prepare, made_parts, unkept_said, step_seen);
         return;
@@ -587,6 +598,7 @@ int main(int argc, char **argv) {
     str_lib = argv[1];
     snprintf(g_profile.id, sizeof g_profile.id, "%s", "HARNESS");
     trace = getenv("TRACE") != NULL; unbound = getenv("UNBOUND") != NULL; careful = getenv("CAREFUL") ? atoi(getenv("CAREFUL")) : 0; hanging = getenv("HANGS") != NULL; unknown = getenv("UNKNOWN") != NULL; layers = getenv("LAYERS") ? atoi(getenv("LAYERS")) : -1;
+    if (getenv("SLOW")) { slow_way = atoi(getenv("SLOW")); layers = 0; }
     if (getenv("UNKEPT")) { unkept = atoi(getenv("UNKEPT")); layers = 0; }
     for (uint32_t at = (uint32_t)atoi(argv[4]); at < (uint32_t)atoi(argv[5]); at++) {
         char dir[64];

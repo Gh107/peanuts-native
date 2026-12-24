@@ -11,12 +11,14 @@
 //!   15.4 s. It waits while less than `DM_VK_CS_LANE mem=` MiB are available.
 //! - `vk-psopt`: the optimized twins of the linked pipelines, one after another, while no draw waits.
 
+use super::compile::in_driver;
 use super::describe::*;
 use super::driver::{log, red};
 use super::gate::*;
 use super::layouts::PnVkbLayout;
 use super::make::{self, Ask, Host, PnVkbPipelineCounts, STATS};
 use super::parts::PARTS;
+use super::slow_parts;
 use super::table::{self, build, build_dispatch, note_draw, publish};
 use super::threads::{start, stay_back};
 use rt_pso::compile_guard::thread;
@@ -462,29 +464,58 @@ pub fn queue_twin(host: &'static Host, entry: &'static Entry, d: Box<Draw>) {
     });
     if up {
         TWINS_WAITING.fetch_add(1, SeqCst);
-        TWINS.put(|q| q.push_back((entry, d)));
+        // (the one that says whether the parts are worth it goes first)
+        let first = slow_parts::asks(d.counts_as().0);
+        TWINS.put(|q| {
+            if first {
+                q.push_front((entry, d));
+            } else {
+                q.push_back((entry, d));
+            }
+        });
     }
+}
+
+/// Whether the next twin is the one that says if the parts are worth it: it waits for no draw.
+fn asked_next() -> bool {
+    let twins = TWINS.lock();
+    twins
+        .front()
+        .is_some_and(|(_, d)| slow_parts::asks(d.counts_as().0))
 }
 
 fn make_twins(host: &'static Host) {
     loop {
         host.pause(true);
         let (entry, d) = TWINS.take(VecDeque::pop_front);
-        one(|| make_twin(host, entry, &d));
+        let mut asked = slow_parts::asks(d.counts_as().0);
+        while waiting_draws() > 0 && !asked {
+            sleep(Duration::from_millis(2)); // (Turnip compiles one at a time)
+            host.pause(true);
+            if asked_next() {
+                break;
+            }
+            asked = slow_parts::asks(d.counts_as().0);
+        }
+        if !asked && asked_next() {
+            TWINS.lock().insert(1, (entry, d)); // (this one's turn comes after it)
+            continue;
+        }
+        one(|| make_twin(host, entry, &d, asked));
         TWINS_WAITING.fetch_sub(1, SeqCst);
     }
 }
 
-fn make_twin(host: &Host, entry: &Entry, d: &Draw) {
+fn make_twin(host: &Host, entry: &Entry, d: &Draw, asked: bool) {
     let (key, long) = d.counts_as();
-    while waiting_draws() > 0 {
-        sleep(Duration::from_millis(2)); // (Turnip compiles one at a time)
-        host.pause(true);
-    }
-    let pass = Pass::wait(false, long, key);
+    // (whatever comes of it, the question does not stay open)
+    let mut answer = slow_parts::Answer::new(asked.then_some(key));
+    let pass = Pass::wait(asked, long && !asked, key);
+    let before = in_driver();
     let made = make::graphics(host, Ask::Twin, d.shaders, &d.layout, &d.key);
     drop(pass);
     if made.pipeline != 0 {
+        answer.took = Some(in_driver() - before);
         entry.replace(made.pipeline); // (else the linked one stays)
         TWINS_MADE.fetch_add(1, Relaxed);
     }

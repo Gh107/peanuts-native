@@ -33,6 +33,7 @@ static int layers = -1, missed_parts, layer_stages;   // with LAYERS (generate.p
 static int unknown, nkept_parts, in_play, walks, skipped, again[2];   // with UNKNOWN (generate.py --unknown): the parts the shards of the run before hold, and how many of them are compiled again in the preparing step and after it
 static uint64_t kept_parts[8192];
 static int unkept, unkept_said, steps_begun, step_seen;   // with UNKEPT (generate.py --unkept): 1 the driver's caches never hold a part, 2 they do; what the preparing step said of it, and what the launcher saw of the step
+static int slow_way, vertex_parts, way_said;   // with SLOW (generate.py --slow-parts): 1 a pre-rasterization part takes 4 s and anything else 40 ms, 2 all that has a vertex shader takes 4 s; the parts made in play, and what was said of it (1 parts, 2 whole, 4 as in an earlier run)
 static int swings, hangs, skips_at;   // with `naps`: memory and heat go up and down with the time, the driver hangs in some compiles, the player presses Play anyway at the n-th one
 static uint64_t second(void) { return still / 1000000000; }
 uint8_t vka_hal_live_thermal(void) { return swings && second() % 5 == 2 ? VKA_THERMAL_HOT : 0; }
@@ -382,6 +383,7 @@ static void heard(const char *line) {
     careful_made += strstr(line, "careful pipeline, without") != NULL;
     missed_parts += strstr(line, "shader parts: not in the cache for") != NULL;
     walks += strstr(line, "is not in the index") != NULL;
+    way_said |= strstr(line, "this driver keeps making parts") ? 1 : strstr(line, "from here on a pipeline whose parts") ? 2 : strstr(line, "was quicker with whole pipelines") ? 4 : 0;
     unkept_said += strstr(line, "the driver keeps nothing of the parts") != NULL;
     steps_begun += strstr(line, "preparing shaders: the shader parts of ") != NULL;
     stopped_steps += strstr(line, "preparing shaders: stopped at") != NULL;
@@ -424,12 +426,20 @@ static int refused_part(const VkGraphicsPipelineCreateInfo *ci) {
     }
     return pre && (refuses_pre == 1 || (refuses_pre == 2 && rendering));
 }
+static __thread int slow_one;
+static void is_slow(const VkGraphicsPipelineCreateInfo *ci) {
+    int part = 0, vertex = 0;
+    for (const VkBaseInStructure *s = ci->pNext; s; s = s->pNext) if (s->sType == VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT) part = 1;
+    for (uint32_t i = 0; i < ci->stageCount; i++) vertex |= ci->pStages[i].stage == VK_SHADER_STAGE_VERTEX_BIT;
+    slow_one = slow_way && vertex && in_play && (part || slow_way == 2);
+    vertex_parts += slow_one && part && !(ci->flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT);
+}
 static VkResult made(const char *kind, uint64_t what, VkPipelineCache pc, VkFlags flags, const void *next, VkPipeline *out) {
     uint64_t h = 0;
     int only = (flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0, had = in_cache((cache *)pc, what, !only);
     VkResult r = only && !had ? VK_PIPELINE_COMPILE_REQUIRED : answer(what, &h);
     static const uint32_t ms[] = {3, 12, 40, 55, 120, 700, 1400, 4500};
-    if (timed) still += (had ? 1 : only ? 2 : layers >= 0 ? 40 : ms[what / 37 % 8]) * 1000000ull;   // (whole ones: the C added them up as fractions)
+    if (timed) still += (had ? 1 : only ? 2 : slow_one ? 4000 : layers >= 0 ? 40 : ms[what / 37 % 8]) * 1000000ull;   // (whole ones: the C added them up as fractions)
     for (const VkBaseInStructure *s = next; s; s = s->pNext) if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO) {
         const VkPipelineCreationFeedbackCreateInfo *f = (const void *)s;
         f->pPipelineCreationFeedback->flags = VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT | (had ? VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT : 0);
@@ -467,6 +477,7 @@ static VkResult VKAPI_CALL make_graphics(VkDevice d, VkPipelineCache pc, uint32_
     if (unknown && run_ == 1 && at_ % 3 == 1 && !in_play && ci->flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT && ++tries == 12) { skipped = 1; nxhost_prewarm_skip(); }
     for (uint32_t i = 0; i < ci->stageCount; i++) layer_stages += ci->pStages[i].stage == VK_SHADER_STAGE_GEOMETRY_BIT;
     long_compile(graphics_sum(ci), pc, ci->flags);
+    is_slow(ci);
     if (refused_part(ci)) { *out = VK_NULL_HANDLE; said("graphics part %016llx flags %#x refused", (unsigned long long)graphics_sum(ci), ci->flags); return VK_ERROR_UNKNOWN; }
     return made("graphics", graphics_sum(ci), pc, ci->flags, ci->pNext, out);
 }

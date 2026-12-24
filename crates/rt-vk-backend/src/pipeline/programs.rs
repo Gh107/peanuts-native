@@ -31,6 +31,7 @@ use super::make::{self, Host, STATS, host, repeat};
 use super::modules::{pn_vkb_modules_hold, pn_vkb_modules_release};
 use super::parts::PARTS;
 use super::parts_cache::{Delta, PartsCache, patiently, slurp};
+use super::slow_parts;
 use super::threads::stay_back;
 use super::workers::{one, pn_vkb_missing, pn_vkb_twins};
 use rt_pso::cache_files::write_whole;
@@ -555,7 +556,7 @@ impl Programs {
     /// spins on a phone with little memory.
     fn mode(&self, host: &Host) -> i32 {
         let set = host.live().map_or(1, |l| l.pso_prefetch_mode.load(Relaxed));
-        if !host.links() || !self.cache.ready() || self.classic() {
+        if !host.links() || !self.cache.ready() || self.classic() || slow_parts::whole() {
             return 0;
         }
         prewarm_prefetch_mode_for_ram(set, self.c.prefetch_set, self.c.total_mb)
@@ -892,6 +893,7 @@ pub unsafe extern "C" fn pn_vkb_programs_open(host: *const PnVkbProgramsHost) {
     // SAFETY: per contract.
     let c = unsafe { *host };
     one(|| {
+        slow_parts::recall(own);
         PROGRAMS.get_or_init(|| Programs::new(own, c));
     });
 }

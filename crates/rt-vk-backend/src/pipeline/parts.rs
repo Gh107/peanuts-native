@@ -18,9 +18,11 @@
 //! parts there the asynchronous threads made whole pipelines: 0.2-3.8 s each on Turnip, a backlog of 431 for minutes.
 
 use super::cache;
+use super::compile::in_driver;
 use super::describe::{Description, PIXEL, first, key_of};
 use super::driver::{log, red};
 use super::make::{Host, STATS, With};
+use super::slow_parts;
 use super::vk::*;
 use rt_pso::builds;
 use rt_pso::description::*;
@@ -216,6 +218,7 @@ impl Parts {
         };
         let what = (!fetch).then(|| build_name(part));
         let shaders = (of.vertex, of.pixel);
+        let before = in_driver();
         let made = host.make_part(with, part, shaders, how == How::MakeNow, what, &info);
         let ns = host.now() - since;
         let p = made.unwrap_or(0);
@@ -247,6 +250,9 @@ impl Parts {
         }
         s.parts_ns += ns;
         drop(s);
+        if part == Part::Vertex && p != 0 {
+            slow_parts::part_took(host, of.vertex, in_driver() - before);
+        }
         let name = part.name();
         match made {
             Ok(p) => {

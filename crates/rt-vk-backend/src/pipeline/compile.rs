@@ -24,7 +24,7 @@ use super::vk::{Compute, FED_CACHE_HIT, FED_VALID, Fed, Feedback, Graphics};
 use rt_pso::compile_guard::{self, *};
 use rt_pso::prep_guard;
 use rt_pso::turn::{self, HANG, TURN};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use std::time::Instant;
@@ -249,6 +249,15 @@ unsafe fn watched<const I: usize>(
     r
 }
 
+thread_local! {
+    static IN_DRIVER: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The ns this thread has been in the driver's calls that make pipelines, without its waits for the turn.
+pub(super) fn in_driver() -> u64 {
+    IN_DRIVER.get()
+}
+
 unsafe extern "C" fn create<const I: usize>(
     dev: *mut c_void,
     cache: u64,
@@ -262,7 +271,12 @@ unsafe extern "C" fn create<const I: usize>(
         let head = info.cast::<CreateHead>().as_ref();
         let try_only = n == 1 && head.is_some_and(|h| h.flags & FAIL_ON_COMPILE_REQUIRED != 0);
         let f: Create = next::<_, I>();
-        let make = |info| f(dev, cache, n, info, alloc, out);
+        let make = |info| {
+            let since = Instant::now();
+            let r = f(dev, cache, n, info, alloc, out);
+            IN_DRIVER.set(IN_DRIVER.get() + since.elapsed().as_nanos() as u64);
+            r
+        };
         let watch = cache != 0 && cache == WATCHED.load(Ordering::Relaxed);
         if watch && n != 1 {
             WATCHED.store(0, Ordering::Relaxed); // (nobody makes several at once)

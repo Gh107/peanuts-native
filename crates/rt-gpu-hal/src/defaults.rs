@@ -171,6 +171,9 @@ pub struct PnBackendDefaults {
     /// `DM_VK_ENC_THREADS`: the parts of a submission are recorded on two threads in turn (`vka_enc.c`). Qualcomm's own
     /// driver takes longer to record a frame than the replay thread takes to make its commands, and the replay waited.
     pub enc_two: bool,
+    /// A pre-rasterization part that takes over a second is timed against the whole pipeline of its shader, and the quicker
+    /// way is kept (`rt-vk-backend` `pipeline/slow_parts.rs`; `DM_VK_GPL_GIVEUP=0`: off).
+    pub parts_timed: bool,
 }
 
 /// A live switch's value, or `default` while it is unset (negative).
@@ -321,6 +324,8 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         parts_unsure: input.driver_id == VK_DRIVER_ID_SAMSUNG_PROPRIETARY,
         fill_split: qcom,
         enc_two: qcom,
+        // Turnip compiles one at a time and has shaders that take seconds either way: the question would hold up its draws
+        parts_timed: !turnip,
     }
 }
 

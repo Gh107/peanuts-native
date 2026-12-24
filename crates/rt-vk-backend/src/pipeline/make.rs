@@ -17,6 +17,7 @@ use super::parts::{How, PARTS, stage_name};
 use super::parts_cache;
 use super::prewarm::PnVkbAheadHost;
 use super::programs::programs;
+use super::slow_parts;
 use super::vk::{self, *};
 use super::workers;
 use crate::facts::PN_VKB_DRAW_FIXED_TOPOLOGY;
@@ -543,11 +544,17 @@ fn whole(host: &Host, d: &mut Description, ask: Ask, out: &mut Made) -> bool {
     let (pre, fs) = (key_of(first(&sh)), key_of(sh[PIXEL]));
     let since = host.now();
     let build = builds::begin(c"whole graphics pipeline", [pre, fs]);
+    let before = compile::in_driver();
     let made = host.graphics(cache::handle(), &info);
     super::gate::built(build);
     token.leave(true);
     let ns = host.now() - since;
     let frame = ask.place().is_empty();
+    // (one the cache had says nothing of the driver's compiler)
+    let compiled = made.is_ok() && all.flags & FED_CACHE_HIT == 0;
+    if compiled && matches!(ask, Ask::Background | Ask::Frame) && !d.mesh && !d.careful {
+        slow_parts::whole_took(compile::in_driver() - before);
+    }
     {
         let mut s = STATS.lock();
         if made.is_err() {
@@ -746,6 +753,11 @@ fn careful(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask, 
     }
 }
 
+/// How parts that are not there are got: not at all with a driver that is quicker with the whole pipeline.
+fn made_or_fetched(how: How) -> How {
+    if slow_parts::whole() { How::Fetch } else { how }
+}
+
 /// The pipeline by any means.
 fn made(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask) -> Made {
     let mut out = Made::default();
@@ -775,7 +787,7 @@ fn made(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask) -> 
         let links = host.links() && !mesh;
         if linked_only && links {
             let since = host.now();
-            out.pipeline = PARTS.link(host, &d, How::Make);
+            out.pipeline = PARTS.link(host, &d, made_or_fetched(How::Make));
             if out.pipeline != 0 {
                 let mut s = STATS.lock();
                 s.graphics += 1;
@@ -787,7 +799,7 @@ fn made(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask) -> 
             out.pipeline = cached(host, &d);
             if out.pipeline == 0 {
                 let since = host.now();
-                out.pipeline = PARTS.link(host, &d, How::MakeNow);
+                out.pipeline = PARTS.link(host, &d, made_or_fetched(How::MakeNow));
                 out.linked = out.pipeline != 0;
                 let ns = host.now() - since;
                 let mut s = STATS.lock();
@@ -799,7 +811,14 @@ fn made(host: &Host, sh: Shaders, layout: &PnVkbLayout, key: &Key, ask: Ask) -> 
                 }
             }
         }
-        let back = out.pipeline != 0 || whole(host, &mut d, ask, &mut out);
+        let mut back = out.pipeline != 0 || whole(host, &mut d, ask, &mut out);
+        if out.pipeline == 0 && links && !prewarm && slow_parts::whole() {
+            // the driver refused the whole one, or crashed in it before: from its parts, slow as they are
+            out.pipeline = PARTS.link(host, &d, How::Make);
+            out.linked = out.pipeline != 0;
+            back |= out.linked;
+            STATS.lock().graphics += u64::from(out.linked);
+        }
         if !back && again != 0 {
             careful(host, sh, layout, key, ask, &mut out);
         }

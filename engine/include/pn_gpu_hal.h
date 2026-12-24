@@ -698,6 +698,11 @@ typedef struct PnBackendDefaults {
      * driver takes longer to record a frame than the replay thread takes to make its commands, and the replay waited.
      */
     bool enc_two;
+    /**
+     * A pre-rasterization part that takes over a second is timed against the whole pipeline of its shader, and the quicker
+     * way is kept (`rt-vk-backend` `pipeline/slow_parts.rs`; `DM_VK_GPL_GIVEUP=0`: off).
+     */
+    bool parts_timed;
 } PnBackendDefaults;
 
 /**

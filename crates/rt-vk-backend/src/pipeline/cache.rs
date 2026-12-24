@@ -723,6 +723,11 @@ pub(super) fn file_bytes(path: &str, most: usize) -> usize {
     })
 }
 
+/// The driver build's `pipelineCacheUUID`.
+pub(super) fn uuid() -> [u8; 16] {
+    CACHE.get().map_or([0; 16], |c| c.host.uuid)
+}
+
 /// The file, "" when the cache is not kept.
 pub(super) fn path() -> &'static str {
     CACHE.get().map_or("", |c| &c.path)

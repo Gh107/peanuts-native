@@ -99,6 +99,7 @@ fn today(
         parts_unsure: driver_id == VK_DRIVER_ID_SAMSUNG_PROPRIETARY, // rt-vk-backend pipeline/prepare.rs
         fill_split: q, // rt-vk-backend lost_fill.rs
         enc_two: q,      // vka_enc.c vka_enc_start
+        parts_timed: !t, // rt-vk-backend pipeline/slow_parts.rs
         guarded_log2: m, // rt-pso module/chain.rs prepare
         fixed_topology_gs: m, // rt-vk-backend pipeline/make.rs fixed_topology
         precise_pos: m,  // rt-pso module/chain.rs prepare
@@ -341,6 +342,7 @@ fn layout_is_stable() {
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, parts_unsure), 69);
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, fill_split), 70);
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, enc_two), 71);
+    assert_eq!(core::mem::offset_of!(PnBackendDefaults, parts_timed), 72);
 }
 
 #[test]

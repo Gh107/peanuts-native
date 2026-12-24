@@ -74,6 +74,20 @@ pub unsafe fn pn_heavy_load(cache: *const c_char) -> c_int {
     KEYS.read().map_or(0, |k| k.len() as c_int)
 }
 
+/// Forgets all of them, and the file beside `cache`.
+///
+/// # Safety
+/// `cache` must be null or NUL-terminated.
+pub unsafe fn pn_heavy_forget(cache: *const c_char) {
+    if let Ok(mut k) = KEYS.write() {
+        k.clear();
+    }
+    // SAFETY: per contract.
+    if let Some(p) = unsafe { path(cache) } {
+        _ = std::fs::remove_file(p);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,6 +115,9 @@ mod tests {
         // SAFETY: NUL-terminated.
         assert_eq!(unsafe { pn_heavy_load(cache.as_ptr()) }, 3);
         assert!(pn_heavy_has(0xcc));
+        // SAFETY: NUL-terminated.
+        unsafe { pn_heavy_forget(cache.as_ptr()) };
+        assert!(!pn_heavy_has(0xcc) && !file.exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 }
