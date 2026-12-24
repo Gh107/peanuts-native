@@ -1419,6 +1419,17 @@ void pn_hal_push_storage_install(void **create,
 void pn_hal_push_storage_stats(char *out,
                                uintptr_t cap);
 
+/**
+ * Puts this file's wait in the place of `vkWaitSemaphores` in the replay's function table. Call it once the table is loaded,
+ * before other wrappers. Without either function it changes nothing.
+ *
+ * # Safety
+ * `table` points to the table's entry for `vkWaitSemaphores`; it and `counter` (`vkGetSemaphoreCounterValue`) are null or
+ * the driver's.
+ */
+void pn_hal_timeline_wait_install(void **table,
+                                  void *counter);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus

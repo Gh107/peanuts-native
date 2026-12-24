@@ -25,6 +25,8 @@ use core::ptr::{null, null_mut};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+use crate::log;
+
 /// The C library's heap. Callers pass live pointers of this heap, as for the C functions themselves.
 mod heap {
     use core::ffi::c_void;
@@ -462,12 +464,6 @@ unsafe extern "system" fn destroy_pool(
         // SAFETY: the caller's arguments, unchanged but for the callbacks.
         unsafe { destroy(device, pool, callbacks_or(own)) }
     }
-}
-
-fn log(line: &str) {
-    use std::io::Write as _;
-    // One write per line, so that C's lines do not land in the middle of it.
-    let _ = std::io::stderr().write_all(format!("[dm] [vk] {line}\n").as_bytes());
 }
 
 /// Gives every command pool made from here on `push_storage.rs`'s callbacks, by replacing `vkCreateCommandPool` and

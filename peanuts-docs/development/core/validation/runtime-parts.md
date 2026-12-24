@@ -161,7 +161,9 @@ Conformance on the RG406V stayed whole across the moves: 10/10 and 10/10 simulat
 ## Super Mario Odyssey GPU hang on the G57
 
 SMO stops with `VK_ERROR_DEVICE_LOST` in its loading frame (about frame 633) on Mali's system driver r40p0 in every run of
-the 0.1.5 test build and later.
+the 0.1.5 test build and later, up to the fix below. The device was never lost: the driver calls a wait that ran into its
+timeout a lost device ([rendering.md](../../../reference/rendering.md#arms-mali-driver-calls-a-waits-timeout-a-lost-device)),
+and the loading frame takes longer than the 500 ms the host waits at a time. The steps on the way there:
 
 | Step | Job | Result |
 |---|---|---|
@@ -182,11 +184,14 @@ by the user is no crash: `pn_guard_stop`). The GPU-hang budget behind the same s
 Device runs: RG406V `20261217-185946-2250692-hal-guard` (a crash mark, one thread, three clean starts, back up), Thor
 `20261218-030837-2439572-hal-thor-guard` (the file is opened and written on Adreno).
 
-A pass of one pixel cannot outrun the watchdog by its work, and the hang does not shrink with the work per pass, while fewer
-loop passes do get through. So r40p0 most likely compiles this shader's loops into one that does not end; the probe points
-there by elimination only, since neither a disassembly nor a fault report is available. Cutting the draw into tiles does not
-help. The next step is to vary the loops' shape by hand to find what the driver gets wrong, then to rewrite that shape in
-`rt-pso` for the driver builds that hang. That has not given an answer yet, so the hang stays a known issue on r40p0.
+What the steps had in common was the frame's length, not the shader. Whatever made the frame shorter ran through (the draws
+dropped, one round of each loop, the shader skipped), and every variant with the same work ended the game: three more loop
+shapes (`20261220-183803-379279-smo-r40-probes-r3`: checked at the head, the inner loop unrolled, the unroll hint), tiles and
+buffer robustness. In 70 logs of these runs the end came 0.50 s after the last commit 69 times and 0.51 s once, with 0.16 s
+of recording as with 12.5 s: the timeout of the host's own wait. With `DM_VK_TL_POLL=1`, which reads the counter instead of
+waiting, three of three runs got past that frame: two went through (`20261224-023104-1112714-core-mess`, frames 4,422 and
+4,441, 39.5 and 39.8 FPS), one crashed at frame 1,300 in the game's own code (`20261224-024238-1120872-core-mess`). A
+program without the replay showed the driver's answer (`20261224-025242-1130802-core-mess`).
 
 ## Field reports from other devices
 

@@ -53,6 +53,8 @@ class TestWatchdog(unittest.TestCase):
         self.assertLess(self.dev.index("vkWaitSemaphoresKHR"), self.dev.index("    wd_wrap();\n"))
         self.assertLess(self.dev.index("    fp_wrap_compiles();\n"), self.dev.index("    wd_wrap();\n"))
         self.assertLess(load, self.dev.index("    wd_wrap();\n"))
+        self.assertLess(self.dev.index("vkWaitSemaphoresKHR"), self.dev.index("    pn_hal_timeline_wait_install("))
+        self.assertLess(self.dev.index("    pn_hal_timeline_wait_install("), self.dev.index("    wd_wrap();\n"))
         self.assertEqual(self.dev.count("    wd_wrap();\n"), 1)
 
     def test_guest_and_queue_waits_are_stamped(self) -> None:
