@@ -3,6 +3,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -55,6 +56,17 @@ class ConformanceHalWiringTests(unittest.TestCase):
         cmake = (ROOT / 'app/host/CMakeLists.txt').read_text(encoding='utf-8')
         self.assertIn('add_executable(nxconformance EXCLUDE_FROM_ALL nxconformance.c)', cmake)
         self.assertIn('target_link_libraries(nxconformance PRIVATE nxhost)', cmake)
+
+    def test_every_scenario_reports_the_metrics_it_is_judged_by(self):
+        c = (VKA / 'vka_conformance.c').read_text(encoding='utf-8')
+        chain = c[c.index('static void jmetrics('):c.index('int nxhost_vk_conformance(')]
+        branches = {sid: body for ids, body in re.findall(r'if \(((?:!strcmp\(id, "[^"]+"\)(?: \|\| )?)+)\) \{(.*?)\n    \}', chain, re.S)
+                    for sid in re.findall(r'"([^"]+)"', ids)}
+        scenarios = tomllib.loads((ROOT / 'tests/conformance/scenarios.toml').read_text(encoding='utf-8'))['scenario']
+        self.assertIn('queue.waits', scenarios)
+        for sid, scenario in scenarios.items():
+            for rule in scenario.get('budgets', ()):
+                self.assertIn(f'\\"{rule["metric"]}\\"', branches.get(sid, ''), sid)
 
     def test_clear_readback_omits_metrics_on_fence_timeout(self):
         src = (VKA / 'vka_conformance.c').read_text(encoding='utf-8')

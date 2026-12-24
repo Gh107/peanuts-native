@@ -203,6 +203,18 @@
       "metrics": {
         "bad_count": 0
       }
+    },
+    {
+      "id": "queue.waits",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {
+        "bad_count": 0
+      }
     }
   ]
 }

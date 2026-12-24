@@ -48,16 +48,24 @@ pub unsafe extern "C" fn pn_vkb_conf_text(
     // SAFETY: the caller's strings.
     let [json, key] = unsafe { [json, key].map(|s| CStr::from_ptr(s).to_string_lossy()) };
     let found = text(&json, &key);
-    let bytes = found.as_deref().unwrap_or("").as_bytes();
-    let n = bytes.len().min(cap.saturating_sub(1));
+    // SAFETY: the caller's room.
+    unsafe { put_text(found.as_deref().unwrap_or(""), out, cap) };
+    found.is_some()
+}
+
+/// `text` to `out`, cut to `cap` bytes with its zero.
+///
+/// # Safety
+/// `out` has room for `cap` bytes.
+pub(super) unsafe fn put_text(text: &str, out: *mut c_char, cap: usize) {
+    let n = text.len().min(cap.saturating_sub(1));
     if cap != 0 {
         // SAFETY: `n` + 1 of the `cap` bytes.
         unsafe {
-            out.cast::<u8>().copy_from_nonoverlapping(bytes.as_ptr(), n);
+            out.cast::<u8>().copy_from_nonoverlapping(text.as_ptr(), n);
             out.add(n).write(0);
         }
     }
-    found.is_some()
 }
 
 /// The number `key` of it, `none` when it has none.

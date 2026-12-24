@@ -1,5 +1,5 @@
 // nxhost_vk_conformance: standalone synthetic Multi-GPU & runtime conformance runner (no game data required).
-// Runs a modular scenario registry (hal.probe, hal.adaptive, hal.watchdog, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.bcn_copy, tex.layers, tex.rt_linger, rg.coalesce, perf.soak, fg.chain_smoke, gfx.clear.readback)
+// Runs a modular scenario registry (hal.probe, hal.adaptive, hal.watchdog, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.bcn_copy, tex.layers, tex.rt_linger, rg.coalesce, perf.soak, fg.chain_smoke, gfx.clear.readback, queue.waits)
 // and emits a privacy-safe "peanuts-conformance/2" JSON report embedding hal.probe's driver_profile and memory/thermal context.
 #if defined(__ANDROID__)
 #include "vka.h"
@@ -7,6 +7,7 @@
 #include "vka_hal.h"
 #include "vka_selftest_spv.h"
 #include "../../include/pn_gpu_hal.h"
+#include "../../include/pn_scheduler.h"
 #if defined(TESTLAB_INJECT_DEVLOST) && defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"   // (hal.watchdog's injected device loss keeps the host running: hang_exit)
 #endif
@@ -578,6 +579,19 @@ static int ensure_vka(conf_res_t *out) {
     return 0;
 }
 
+// The replay as a game's submissions reach it, for the checks of crates/rt-vk-backend src/diag/conf_submit.rs
+static uint64_t conf_submit(uint64_t queue, const uint8_t *list) {
+    gpb_queue_activate(queue);
+    gpb_sub_begin(); gpb_exec(list);
+    return gpb_sub_commit();
+}
+static bool conf_wait(uint64_t fence, uint64_t ns) { return gpb_wait(fence, ns) != 0; }
+extern PnQueueSched g_qs;   // vka_worker.c
+static PnVkbConfHost conf_host(void) {
+    return (PnVkbConfHost){conf_submit, conf_wait, vka_fence_queued, vka_done, gpb_event_cpu_signal, &g_qs, {nvn_new_serial(), nvn_new_serial(), nvn_new_serial()}};
+}
+static void conf_host_end(const PnVkbConfHost *h) { for (int i = 0; i < 3; i++) gpb_queue_forget(h->queues[i]); }
+
 static conf_status_t run_mem_alias(ANativeWindow *w, conf_res_t *out) {
     (void)w;
     if (!ensure_vka(out)) return CONF_SKIP;
@@ -592,65 +606,16 @@ static conf_status_t run_mem_alias(ANativeWindow *w, conf_res_t *out) {
         snprintf(out->detail, sizeof out->detail, "driver reported placed/fd_alias but vka_addr failed");
         return CONF_FAIL;
     }
-    uint32_t *src = (uint32_t *)(pool.base + 0);
-    uint32_t *dst = (uint32_t *)(pool.base + 4096);
-    uint32_t *clr = (uint32_t *)(pool.base + 8192);
-    uint32_t *clr_dst = (uint32_t *)(pool.base + 12288);
-    for (uint32_t i = 0; i < 1024; i++) src[i] = 0x5eed0000u ^ i;
-    memset(dst, 0, 4096);
-    memset(clr_dst, 0, 4096);
-
-    uint8_t cmd[512];
-    const uint8_t *cmd_end = cmd + sizeof cmd;
-    uint64_t b2b1[3] = {(uint64_t)(uintptr_t)src, (uint64_t)(uintptr_t)dst, 4096};
-    p_clear_buf cb = {(uint64_t)(uintptr_t)clr, 4096, 0xc0ffee42u, 0};
-    uint64_t b2b2[3] = {(uint64_t)(uintptr_t)clr, (uint64_t)(uintptr_t)clr_dst, 4096};
-    uint8_t *p = cmd;
-    p = conf_rec(p, cmd_end, OP_COPY_B2B, b2b1, sizeof b2b1);
-    p = conf_rec(p, cmd_end, OP_CLEAR_BUF, &cb, sizeof cb);
-    p = conf_rec(p, cmd_end, OP_COPY_B2B, b2b2, sizeof b2b2);
-    p = conf_rec(p, cmd_end, OP_END, NULL, 0);
-    if (!p) {
-        conf_pool_destroy(&pool);
-        snprintf(out->detail, sizeof out->detail, "command buffer overflow");
-        return CONF_FAIL;
-    }
-
-    uint64_t q = nvn_new_serial();
-    gpb_queue_activate(q);
-    gpb_sub_begin(); gpb_exec(cmd);
-    uint64_t f1 = gpb_sub_commit();
-    int ok1 = gpb_wait(f1, 2000000000ull);
-
-    int match1 = ok1;
-    for (uint32_t i = 0; i < 1024 && match1; i++) {
-        if (dst[i] != (0x5eed0000u ^ i) || clr_dst[i] != 0xc0ffee42u) match1 = 0;
-    }
-    out->pass1_ok = match1 ? 1 : 0;
-    out->metrics_mask |= CM_PASS1_OK;
-
-    // Second pass: CPU write after GPU use -> GPU copy -> CPU readback
-    for (uint32_t i = 0; i < 1024; i++) src[i] = 0x12345600u + i;
-    p = conf_rec(cmd, cmd_end, OP_COPY_B2B, b2b1, sizeof b2b1);
-    p = conf_rec(p, cmd_end, OP_END, NULL, 0);
-    if (!p) {
-        gpb_queue_forget(q);
-        conf_pool_destroy(&pool);
-        snprintf(out->detail, sizeof out->detail, "command buffer overflow");
-        return CONF_FAIL;
-    }
-    gpb_sub_begin(); gpb_exec(cmd);
-    uint64_t f2 = gpb_sub_commit();
-    int ok2 = gpb_wait(f2, 2000000000ull);
-    int match2 = ok2;
-    for (uint32_t i = 0; i < 1024 && match2; i++) {
-        if (dst[i] != (0x12345600u + i)) match2 = 0;
-    }
-    out->pass2_ok = match2 ? 1 : 0;
-    out->metrics_mask |= CM_PASS2_OK;
+    PnVkbConfHost host = conf_host();
+    uint32_t said = pn_vkb_conf_alias(&host, pool.base);
+    int ok1 = (said & PN_CONF_ALIAS_DONE1) != 0, match1 = (said & PN_CONF_ALIAS_RIGHT1) != 0;
+    int ok2 = (said & PN_CONF_ALIAS_DONE2) != 0, match2 = (said & PN_CONF_ALIAS_RIGHT2) != 0;
+    out->pass1_ok = match1;
+    out->pass2_ok = match2;
+    out->metrics_mask |= CM_PASS1_OK | CM_PASS2_OK;
 
     const char *mode = vka_shadow_on() ? "shadow_pool" : V.placed ? "placed" : V.fd_alias ? "fd_alias" : "mapped_fallback";
-    gpb_queue_forget(q);
+    conf_host_end(&host);
     conf_pool_destroy(&pool);
     if (!match1 || !match2) {
         snprintf(out->detail, sizeof out->detail, "mode=%s ok1=%d m1=%d ok2=%d m2=%d", mode, ok1, match1, ok2, match2);
@@ -2103,6 +2068,24 @@ static int conf_battery_charging(void) {
     return (!strncmp(st, "Charging", 8) || !strncmp(st, "Full", 4)) ? 1 : 0;
 }
 
+// queue.waits: a game's waits between its queues, through the replay worker (conf_submit.rs)
+static conf_status_t run_queue_waits(ANativeWindow *w, conf_res_t *out) {
+    (void)w;
+    if (!ensure_vka(out)) return CONF_SKIP;
+    conf_pool_t pool;
+    snprintf(out->detail, sizeof out->detail, "no replay worker, or no pool");
+    if (!vka_worker_on()) return CONF_SKIP;
+    if (!conf_pool_create(&pool, PN_CONF_WAITS_BYTES, "conformance queue.waits")) return CONF_FAIL;
+    memset(pool.base, 0, pool.size);
+    pn_nvn_rec_note_waits();   // as recording a wait does
+    PnVkbConfHost host = conf_host();
+    out->bad_count = !pn_vkb_conf_waits(&host, pool.base, out->detail, sizeof out->detail);
+    out->metrics_mask |= CM_BAD_COUNT;
+    conf_host_end(&host);
+    conf_pool_destroy(&pool);
+    return out->bad_count ? CONF_FAIL : CONF_PASS;
+}
+
 static const conf_scenario_t k_scenarios[] = {
     {"hal.probe",     1, "hal",         "Vulkan HAL capabilities, backend selection, memory strategy, formats, subgroups, limits", run_hal_probe},
     {"hal.adaptive",  1, "hal",         "Adaptive HAL device tier, per-format BCn mask, and thermal/memory hysteresis",          run_hal_adaptive},
@@ -2116,6 +2099,7 @@ static const conf_scenario_t k_scenarios[] = {
     {"fg.chain_smoke",1, "perf",        "LSFG chain dummy-descriptor 1x1 fallback, slab pooling, pcache reuse & rebuild RSS",    run_fg_chain_smoke},
     {"gfx.clear.readback", 1, "textures", "Full and scissored RGBA8 colour clear with texel readback (self-test clear/readback check)", run_gfx_clear_readback},
     {"tex.layers",    1, "textures",    "One draw fills the 32 planes of a colour table: a vertex shader that selects the layer it draws into", run_tex_layers},
+    {"queue.waits",   1, "queues",      "Waits between queues: consumers submitted before their producers, the CPU as producer, and none", run_queue_waits},
     {"hal.watchdog",  1, "hal",         "Stall watchdog: an injected stall in each blocking call kind is named in its dump within the threshold and one check period", run_hal_watchdog},
 };
 
@@ -2188,7 +2172,7 @@ static void jmetrics(jbuf_t *b, const char *id, const conf_res_t *r) {
         if (m & CM_WD_NAMED) JM_ITEM(b, first, "\"wd_named\": %d", r->wd_named);
         if (m & CM_WD_MAX_AGE_MS) JM_ITEM(b, first, "\"wd_max_age_ms\": %d", r->wd_max_age_ms);
         if (m & CM_WD_CRUMB_OK) JM_ITEM(b, first, "\"wd_crumb_ok\": %d", r->wd_crumb_ok);
-    } else if (!strcmp(id, "tex.layers")) {
+    } else if (!strcmp(id, "tex.layers") || !strcmp(id, "queue.waits")) {
         if (m & CM_BAD_COUNT) JM_ITEM(b, first, "\"bad_count\": %d", r->bad_count);
     } else if (!strcmp(id, "tex.rt_linger")) {
         if (m & CM_ITERATIONS) JM_ITEM(b, first, "\"iterations\": %d", r->iterations);

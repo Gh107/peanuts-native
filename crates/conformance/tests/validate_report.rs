@@ -118,12 +118,14 @@ fn committed_powervr_baseline_prints_the_verdict_block() {
     )));
     // what the baseline does not have yet is new
     let has = |id: &str| results.iter().any(|row| row["id"].as_str() == Some(id));
-    for (id, _) in scenarios.iter().filter(|(id, _)| !has(id)) {
-        assert!(
-            scenarios.get(id).unwrap().new
-                && proc.stdout.contains(&format!("not asked, new: {id}"))
-        );
-    }
+    let new: Vec<&str> = scenarios
+        .iter()
+        .map(|(id, _)| id)
+        .filter(|id| !has(id))
+        .collect();
+    assert!(new.iter().all(|id| scenarios.get(id).unwrap().new));
+    let not_asked = format!("not asked, new: {}\n", new.join(", "));
+    assert!(proc.stdout.contains(&not_asked), "{}", proc.stdout);
     assert!(
         proc.stdout
             .contains("baseline: powervr.json (certified model Google Pixel 10)")

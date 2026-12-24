@@ -123,3 +123,11 @@ new = true
 budgets = [
   { metric = "bad_count", eq = 0 },
 ]
+
+[scenario."queue.waits"]
+version = 1
+source = "engine/gfx/vk_android/vka_conformance.c:run_queue_waits"
+new = true
+budgets = [
+  { metric = "bad_count", eq = 0 },
+]

@@ -85,7 +85,7 @@ static void aff_check(void) {
 uint64_t vka_rp_sub_commit_sig(uint64_t reserved, uint64_t signal);   // vka_exec.c
 int vka_rp_exec_pk(const uint8_t *handle, uint64_t fence, qs_cont *out);
 int vka_rp_resume(const qs_cont *c, uint64_t fence, qs_cont *out);
-static qs g_qs;
+qs g_qs;   // (its counts are read by vka_conformance.c queue.waits)
 static int g_qs_on = -1;   // DM_VK_EVENT_WAIT (default on; read when the worker starts)
 static _Thread_local int t_worker;
 static _Atomic uint64_t g_park_min = UINT64_MAX, g_cpu_want; static _Atomic int g_cpu_nwait; static uint64_t g_stuck_t;   // what a park holds back; the highest fence CPU threads block on, how many; since when the worker is stuck

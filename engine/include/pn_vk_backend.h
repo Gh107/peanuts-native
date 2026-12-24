@@ -140,6 +140,22 @@ extern uint32_t g_diag;
 #define PN_VKB_CAP_MEMORY_POOL 7
 
 /**
+ * `pn_vkb_conf_alias`'s answer: a pass's fence was done, and its results were right.
+ */
+#define PN_CONF_ALIAS_DONE1 1
+
+#define PN_CONF_ALIAS_RIGHT1 2
+
+#define PN_CONF_ALIAS_DONE2 4
+
+#define PN_CONF_ALIAS_RIGHT2 8
+
+/**
+ * The memory `queue.waits` needs.
+ */
+#define PN_CONF_WAITS_BYTES (1 << 20)
+
+/**
  * The planes of the table, and its texels across and down.
  */
 #define PN_CONF_LAYERS 32
@@ -1109,6 +1125,37 @@ typedef struct PnVkbCapHost {
                       const uint8_t **pixels,
                       size_t *n);
 } PnVkbCapHost;
+
+/**
+ * The replay, as a game's submissions reach it.
+ */
+typedef struct PnVkbConfHost {
+    /**
+     * Submits one command list on a logical queue: its fence. The list stays until the fence is done.
+     */
+    uint64_t (*submit)(uint64_t queue, const uint8_t *list);
+    /**
+     * Whether the fence is done within so many ns.
+     */
+    bool (*wait)(uint64_t fence, uint64_t ns);
+    /**
+     * The last fence handed to the GPU, and the last one done.
+     */
+    uint64_t (*queued)(void);
+    uint64_t (*done)(void);
+    /**
+     * The CPU wrote an event word.
+     */
+    void (*signalled)(void);
+    /**
+     * The worker's `PnQueueSched`. Its counts are read once the fences they belong to are done.
+     */
+    const void *sched;
+    /**
+     * Three logical queues of the check's own.
+     */
+    uint64_t queues[3];
+} PnVkbConfHost;
 
 /**
  * A draw or dispatch before it is recorded.
@@ -4263,6 +4310,27 @@ bool pn_vkb_cap_picture(const uint8_t *pixels,
                         int32_t format,
                         bool flip,
                         uint8_t *out);
+
+/**
+ * `mem.alias`: a buffer copied, one cleared and copied, and the first copied again after the CPU wrote it.
+ *
+ * # Safety
+ * `host`'s functions are the replay's, `base` is four pages of a pool of the game's.
+ */
+uint32_t pn_vkb_conf_alias(const struct PnVkbConfHost *host,
+                           uint8_t *base);
+
+/**
+ * `queue.waits`: whether every result was right; the text says what was run or what was wrong.
+ *
+ * # Safety
+ * `host`'s functions are the replay's; `base` is `PN_CONF_WAITS_BYTES` zeroes of a pool of the game's; `text` has room for
+ * `cap` bytes.
+ */
+bool pn_vkb_conf_waits(const struct PnVkbConfHost *host,
+                       uint8_t *base,
+                       char *text,
+                       size_t cap);
 
 /**
  * The string `key` of the flat object `json`, cut to `cap` bytes with its zero; false, and an empty one: it has none.
