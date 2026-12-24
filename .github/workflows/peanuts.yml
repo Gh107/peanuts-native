@@ -11,7 +11,7 @@ on:
     inputs:
       base:
         description: "What this pull request makes fail: the ref the branch is compared with (its merge-base)"
-        default: origin/core-v2
+        required: true
 
 permissions:
   contents: read
