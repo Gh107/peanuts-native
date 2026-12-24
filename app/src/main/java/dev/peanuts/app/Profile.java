@@ -49,7 +49,7 @@ public final class Profile {
     int fpsTarget;   // PEANUTS: game.tsv fps_target (build.gradle fpsTargetOf), 0 without one: the host's default target, which a game without a frame limit starts at until the player picks a cap (Prefs.fpsCap)
     boolean thermalCap;   // PEANUTS: game.tsv thermal_cap 1: the launcher passes DM_THERMAL_CAP=1 (rates above 30 hold 30 while the phone is hot; hle_nvn.c thermal_capped)
     private String threadTuning = "";   // PEANUTS: semicolon-separated model and main Build ID pairs from android_thread_tuning.
-    String ueMalloc = "";   // PEANUTS: game.tsv ue_malloc rows (build.gradle ueMallocOf), passed as DM_UE_MALLOC: Unreal's allocator at fixed addresses of a main build (engine/host/ue_malloc_row.h)
+    String ueMalloc = "";   // PEANUTS: game.tsv ue_malloc rows (build.gradle ueMallocOf), passed as DM_UE_MALLOC: Unreal's allocator at fixed addresses of a main build (crates/rt-horizon/src/ue_malloc.rs)
     // The Console mode row (ScreenMode) and the firmware-font check (dev.peanuts.ui.FontGate, by reflection), game facts from game.tsv (build.gradle, columns 50-53)
     boolean screenModeFree;   // screen_mode_free 1: op_mode handheld for speed only, the player may choose the mode
     String screenModeHandheld = "";   // screen_mode_handheld: "always", "low_ram" (a phone of 12 GB or less without a built-in gamepad) or "" (the profile's op_mode)

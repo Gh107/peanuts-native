@@ -113,6 +113,24 @@
 #define PN_SWKBD_TEXT 2004
 
 /**
+ * The slot layouts, by engine version.
+ */
+#define PN_UE5 0
+
+#define PN_UE4_27 1
+
+#define PN_UE5_6 2
+
+#define PN_UE3 3
+
+#define PN_UE4_20 4
+
+/**
+ * The most words of a vtable any layout has.
+ */
+#define PN_UE_SLOTS 32
+
+/**
  * The layout of the SDK's command headers.
  */
 enum PnAudrenHeader
@@ -435,6 +453,48 @@ typedef struct PnSwkbdRequest {
     char guide[772];
     char initial[3007];
 } PnSwkbdRequest;
+
+/**
+ * Where a main has the allocator, as offsets in main.
+ */
+typedef struct PnUeRow {
+    /**
+     * The slot layout (`PN_UE5` and the others).
+     */
+    int32_t layout;
+    /**
+     * The instruction the rewriter's cut leaves; 0 where the rewriter's own rule found the place.
+     */
+    uint32_t cut_insn;
+    uint64_t obj;
+    uint64_t vtable;
+    uint64_t cut;
+} PnUeRow;
+
+/**
+ * Where main's segments are, as offsets in main; 0 for what the rewriter's table does not name.
+ */
+typedef struct PnUeMain {
+    uint64_t text_end;
+    uint64_t ro_off;
+    uint64_t data_off;
+    uint64_t size;
+} PnUeMain;
+
+/**
+ * The host's functions for a vtable; NULL for one its layouts have no slot for. `allocation_size` is GetAllocationSize, `nothing`
+ * one that does nothing.
+ */
+typedef struct PnUeFns {
+    const void *malloc;
+    const void *try_malloc;
+    const void *realloc;
+    const void *try_realloc;
+    const void *free;
+    const void *quantize_size;
+    const void *allocation_size;
+    const void *nothing;
+} PnUeFns;
 
 #ifdef __cplusplus
 extern "C" {
@@ -806,6 +866,58 @@ void pn_hz_swkbd_put(const void *string,
  * `arg` is a ShowKeyboardArg; `dialog` has `PN_SWKBD_TEXT` bytes and `message` room for `cap`.
  */
 void pn_hz_swkbd_dialog(const uint8_t *arg, const uint8_t *dialog, char *message, size_t cap);
+
+/**
+ * The layout whose name getter is at `slot`, as the rewriter reports it; -1 for none.
+ */
+int32_t pn_hz_ue_layout_at(uint32_t slot);
+
+/**
+ * A layout's name as a profile's row spells it; "?" for a number that is none.
+ */
+const char *pn_hz_ue_layout_name(int32_t number);
+
+/**
+ * The profile's row for main build `build`: 1 with it in `out`, 0 when `spec` (which may be NULL) has none for this build, -1
+ * when the spec is malformed. `out` is written only with a 1.
+ *
+ * # Safety
+ * `spec` and `build` are NULL or C strings, `out` is writable.
+ */
+int pn_hz_ue_row(const char *spec,
+                 const char *build,
+                 struct PnUeRow *out);
+
+/**
+ * Why the row does not fit main, for the log; NULL when it does.
+ */
+const char *pn_hz_ue_row_misfit(struct PnUeRow row, struct PnUeMain image);
+
+/**
+ * The rewriter's cut of Unreal Engine 3's GMalloc setup (`patch_nso.py` ue3_gmalloc_sites; the fixups' `UE3_GMALLOC_OBJ`, `_VT`
+ * and `_CUT`) as a row in `out`, held to what a profile's row is: NULL when it fits main, else why not.
+ *
+ * # Safety
+ * `out` is writable.
+ */
+const char *pn_hz_ue_rule_row(uint64_t obj,
+                              uint64_t vtable,
+                              uint64_t cut,
+                              struct PnUeMain image,
+                              struct PnUeRow *out);
+
+/**
+ * The vtable the host puts in the allocator's object: the guest's, with the host's functions in the slots of the layout;
+ * `narrow` are the ones that take and give 32-bit sizes. Returns the words written, 0 for a layout that is none.
+ *
+ * # Safety
+ * `guest` has the words of the layout's vtable, `out` room for `PN_UE_SLOTS`.
+ */
+size_t pn_hz_ue_vtable(int32_t number,
+                       const void *const *guest,
+                       const struct PnUeFns *wide,
+                       const struct PnUeFns *narrow,
+                       const void **out);
 
 #ifdef __cplusplus
 }  // extern "C"

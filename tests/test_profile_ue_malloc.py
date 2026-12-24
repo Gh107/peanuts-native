@@ -1,4 +1,4 @@
-"""Every profile's ue_malloc rows: what the launcher passes as DM_UE_MALLOC (app/build.gradle ueMallocOf), through the host's own parser (engine/host/ue_malloc_row.h).
+"""Every profile's ue_malloc rows: what the launcher passes as DM_UE_MALLOC (app/build.gradle ueMallocOf), through the host's own parser (crates/rt-horizon/src/ue_malloc.rs).
 
 Batman: Arkham Knight 1.0.5's allocator row was compiled into hle_uemalloc.c (k_ue) until it moved to its profile. These checks hold the move to "no change": the string the
 launcher builds from its game.tsv parses, for that main build, to exactly the values the compiled row had; no other profile gets the environment line; and each row's cut is
@@ -13,13 +13,18 @@ import subprocess
 import tempfile
 import unittest
 
+if __package__:
+    from .native_tools import host_hal_lib
+else:
+    from native_tools import host_hal_lib
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 GAMES = ROOT / 'games'
 GRADLE = ROOT / 'app/build.gradle'
 BATMAN, BATMAN_MAIN = '0100ACD0163D0000', 'feae83dc9e9fb34c77d0a62f1fa9ae9f'
 # hle_uemalloc.c's k_ue row before the move: layout UE3, object, vtable, cut, the instruction the cut leaves
 OLD_K_UE = ('UE3', 0x51818c0, 0x329a408, 0x192ec14, 0x140004a4)
-LAYOUTS = ('UE5', 'UE4_27', 'UE5_6', 'UE3', 'UE4_20')   # ue_malloc_row.h's enum order
+LAYOUTS = ('UE5', 'UE4_27', 'UE5_6', 'UE3', 'UE4_20')   # by their numbers, PN_UE5 and on
 
 
 def ue_malloc_of(gid):
@@ -46,15 +51,15 @@ def groovy_jar():
 
 
 def parse_c(cases):
-    """[(spec, build)] through uem_parse: [(result, layout, obj, vtable, cut, cut_insn)]"""
-    body = '\n'.join(f'    n = uem_parse("{s}", "{b}", &r); printf("%d %d %llx %llx %llx %x\\n", n, n == 1 ? r.layout : -1, (unsigned long long)r.obj,'
-                     f' (unsigned long long)r.vtable, (unsigned long long)r.cut, r.cut_insn); r = (struct uem_row){{0}};' for s, b in cases)
-    src = '#include <stdio.h>\n#include "ue_malloc_row.h"\nint main(void) {\n    struct uem_row r = {0}; int n;\n' + body + '\n    return 0;\n}\n'
+    """[(spec, build)] through pn_hz_ue_row: [(result, layout, obj, vtable, cut, cut_insn)]"""
+    body = '\n'.join(f'    n = pn_hz_ue_row("{s}", "{b}", &r); printf("%d %d %llx %llx %llx %x\\n", n, n == 1 ? r.layout : -1, (unsigned long long)r.obj,'
+                     f' (unsigned long long)r.vtable, (unsigned long long)r.cut, r.cut_insn); r = (PnUeRow){{0}};' for s, b in cases)
+    src = '#include <stdio.h>\n#include "pn_horizon.h"\nint main(void) {\n    PnUeRow r = {0}; int n;\n' + body + '\n    return 0;\n}\n'
     with tempfile.TemporaryDirectory() as tmp:
         c, exe = pathlib.Path(tmp, 'p.c'), pathlib.Path(tmp, 'p')
         c.write_text(src)
         subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined', '-fno-sanitize-recover=all',
-                        '-I', str(ROOT / 'engine/host'), str(c), '-o', str(exe)], check=True)
+                        '-I', str(ROOT / 'engine/include'), str(c), str(host_hal_lib()), '-lpthread', '-ldl', '-lm', '-o', str(exe)], check=True)
         out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout.split('\n')
     return [(int(a), int(b), int(c, 16), int(d, 16), int(e, 16), int(f, 16)) for a, b, c, d, e, f in (l.split() for l in out if l)]
 

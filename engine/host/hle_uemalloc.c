@@ -29,25 +29,13 @@
 // 14 IsInternallyThreadSafe (1), 20 GetAllocationSize (stores a 32-bit size), 21 the TLS cache setup, 22 Trim (main+0x329a408). Its object is in the bss and its constructor is inlined into
 // the GMalloc setup, which has no Binned3 name to find: the rewriter finds the setup by its own code and cuts it (patch_nso.py ue3_gmalloc_sites, rule ue3_gmalloc), and the fixups table
 // names the object, its vtable and the cut (UE3_GMALLOC_OBJ, UE3_GMALLOC_VT, UE3_GMALLOC_CUT), which the host fills before any guest code runs. A profile's row of fixed addresses
-// (game.tsv ue_malloc, passed as DM_UE_MALLOC: ue_malloc_row.h) runs only on the main build it was found in (AGENTS.md), and comes first where both are there
+// (game.tsv ue_malloc, passed as DM_UE_MALLOC) runs only on the main build it was found in (AGENTS.md), and comes first where both are there
 #include "hle.h"
+#include "../include/pn_horizon.h"   // the slot layouts and where a main has the allocator (crates/rt-horizon/src/ue_malloc.rs)
 #include "../include/pn_rt_env.h"
 #include <sys/mman.h>
 #include <stdatomic.h>
-#include <stdbool.h>   // bool (k_lay's size32, the flags below) came only through plat_apple.h's CoreFoundation, so clang-tidy could not read the file elsewhere (#2029)
-#include "ue_malloc_row.h"   // the layouts by name, and a profile's fixed-address row (DM_UE_MALLOC)
-
-// Slot layouts: which slots the host fills and which do nothing (up to 6; 0 ends the list); the others keep the guest's own functions (the enum UE5 ... UE4_20 is in ue_malloc_row.h)
-// name: the slot of the name getter, which the rewriter reports (UE_MALLOC_SLOT); size32: the size arguments and results are 32-bit (UE3); try_malloc / try_realloc 0: no such slot
-static const struct { int name, nslot, malloc_, try_malloc, realloc_, try_realloc, free_, quantize, get_size, nothing[6]; bool size32; } k_lay[] = {
-    [UE5] = { 22, 26, 6, 7, 8, 9, 10, 11, 12, { 13, 14, 15, 19 } },      // Trim, the TLS cache setup and teardown, DumpAllocatorStats
-    [UE4_27] = { 19, 21, 3, 4, 5, 6, 7, 8, 9, { 10, 11, 12, 16 } },
-    [UE5_6] = { 26, 32, 6, 7, 8, 9, 10, 13, 14, { 15, 16, 17, 18, 19, 23 } },   // Trim, the four TLS cache calls, DumpAllocatorStats
-    [UE3] = { -1, 25, 4, 0, 5, 0, 6, 3, 20, { 13, 21, 22 }, true },   // the TLS cache flush and setup, Trim
-    [UE4_20] = { 17, 18, 3, 0, 4, 0, 5, 6, 7, { 8, 9, 10, 14 } },   // Trim, the two TLS cache calls, DumpAllocatorStats; no TryMalloc / TryRealloc
-};
-_Static_assert(sizeof k_lay / sizeof k_lay[0] == UE_NLAYOUT, "ue_malloc_row.h names every slot layout");
-enum { NSLOT = 32 };
+#include <stdbool.h>   // bool (the flags below) came only through plat_apple.h's CoreFoundation, so clang-tidy could not read the file elsewhere (#2029)
 
 static plat_zone_t *g_zone;
 static _Atomic int64_t g_used, g_peak;   // bytes in use (usable sizes) and their high-water mark, for the [mem] line (one per 256 MB of new peak)
@@ -115,7 +103,7 @@ static void *m_Realloc32(void *self, void *p, uint32_t n, uint32_t a) { return m
 static uint32_t m_QuantizeSize32(void *self, uint32_t n, uint32_t a) { (void)self; (void)a; size_t q = plat_malloc_good_size(n); return q > UINT32_MAX ? n : (uint32_t)q; }
 static bool m_GetAllocationSize32(void *self, void *p, uint32_t *out) { (void)self; if (!p) return false; *out = (uint32_t)plat_malloc_size(p); return true; }
 static void m_Nothing(void *self) { (void)self; }   // Trim (its bool argument is ignored), the thread-local cache setup and teardown, DumpAllocatorStats
-static void *g_vt_storage[2 + NSLOT];   // keep the Itanium offset-to-top and RTTI words before the address point
+static void *g_vt_storage[2 + PN_UE_SLOTS];   // keep the Itanium offset-to-top and RTTI words before the address point
 static void **const g_vt = g_vt_storage + 2;
 static const char *g_what;
 
@@ -177,17 +165,14 @@ void dm_ue_heap_why(uint64_t a, uint64_t n, char *buf, size_t len) {
 static int g_layout = -1;   // the slot layout fill() installed (-1: none)
 static void fill(const uint8_t *vtable, int L, const char *what) {
     g_layout = L;
-    ue4_page_allocations = L == UE4_27 || L == UE4_20;   // #236 (BORDERLANDS 3 measures the same virtual-page allocator with its own vtable)
-    memcpy(g_vt, vtable, sizeof g_vt[0] * k_lay[L].nslot);
-    bool s32 = k_lay[L].size32;
-    g_vt[k_lay[L].malloc_] = s32 ? (void *)m_Malloc32 : (void *)m_Malloc; g_vt[k_lay[L].realloc_] = s32 ? (void *)m_Realloc32 : (void *)m_Realloc;
-    if (k_lay[L].try_malloc) g_vt[k_lay[L].try_malloc] = (void *)m_TryMalloc;
-    if (k_lay[L].try_realloc) g_vt[k_lay[L].try_realloc] = (void *)m_TryRealloc;
-    g_vt[k_lay[L].free_] = (void *)m_Free;
-    g_vt[k_lay[L].quantize] = s32 ? (void *)m_QuantizeSize32 : (void *)m_QuantizeSize; g_vt[k_lay[L].get_size] = s32 ? (void *)m_GetAllocationSize32 : (void *)m_GetAllocationSize;
-    for (int s = 0; s < 6 && k_lay[L].nothing[s]; s++) g_vt[k_lay[L].nothing[s]] = (void *)m_Nothing;
+    ue4_page_allocations = L == PN_UE4_27 || L == PN_UE4_20;   // #236 (BORDERLANDS 3 measures the same virtual-page allocator with its own vtable)
+    static const PnUeFns wide = { m_Malloc, m_TryMalloc, m_Realloc, m_TryRealloc, m_Free, m_QuantizeSize, m_GetAllocationSize, m_Nothing };
+    static const PnUeFns narrow = { m_Malloc32, NULL, m_Realloc32, NULL, m_Free, m_QuantizeSize32, m_GetAllocationSize32, m_Nothing };   // Unreal Engine 3, with no Try* slots
+    pn_hz_ue_vtable(L, (const void *const *)vtable, &wide, &narrow, (const void **)g_vt);
     g_zone = plat_zone_create("guest Unreal heap"); g_what = what;
 }
+
+static PnUeMain segments(const module_t *m) { return (PnUeMain){ m->text_end, m->ro_off, m->data_off, m->size }; }
 
 // the profile's ue_malloc row of this main build (DM_UE_MALLOC), installed when it parses, fits main and finds the allocator's cut there: 1; else 0, with a [RED] line for a row that is there
 static int row_install(const module_t *m) {
@@ -196,16 +181,17 @@ static int row_install(const module_t *m) {
     if (!spec || !*spec) return 0;
     // what runs when the row is not taken: the rewriter's cut of UE3's GMalloc setup installs the host allocator next, else the game's own allocator stays
     const char *then = m->ue3_gmalloc_obj ? "the rewriter's ue3_gmalloc cut installs the host allocator instead" : "Unreal's own allocator runs";
-    struct uem_row r; int n = uem_parse(spec, m->build_id, &r);
+    PnUeRow r;
+    int n = pn_hz_ue_row(spec, m->build_id, &r);
     if (n < 0) { LOG("[RED] main %.8s: the profile's ue_malloc rows (DM_UE_MALLOC) are malformed: %s", m->build_id, then); return 0; }
     if (!n) { LOG("[RED] main %.8s: the profile's ue_malloc rows are for other main builds: %s", m->build_id, then); return 0; }
-    const char *why = uem_check(&r, (unsigned)k_lay[r.layout].nslot, m->text_end, m->ro_off, m->data_off, m->size);
+    const char *why = pn_hz_ue_row_misfit(r, segments(m));
     if (why) { LOG("[RED] main %.8s: the profile's ue_malloc row does not fit main (%s): %s", m->build_id, why, then); return 0; }
     if (*(uint32_t *)(b + r.cut) != r.cut_insn) { LOG("[RED] main %.8s: main is rewritten without the allocator cut at main+%#llx (its patches.tsv): %s", m->build_id, (unsigned long long)r.cut, then); return 0; }
     static char what[64]; snprintf(what, sizeof what, "main %.8s", m->build_id);
     fill(b + r.vtable, r.layout, what);
     *(void **)(b + r.obj) = g_vt; atomic_store(&g_taken, 1);
-    LOG("%s: Unreal's allocator (main+%#llx, layout %s, the profile's ue_malloc row) runs on a host malloc zone", what, (unsigned long long)r.obj, uem_layout_name[r.layout]);
+    LOG("%s: Unreal's allocator (main+%#llx, layout %s, the profile's ue_malloc row) runs on a host malloc zone", what, (unsigned long long)r.obj, pn_hz_ue_layout_name(r.layout));
     return 1;
 }
 
@@ -214,8 +200,7 @@ void dm_ue_malloc_install(void) {
     for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) {
         const module_t *m = &g_mod[i]; uint8_t *b = m->base;
         if (m->ue_malloc_vt) {   // found by the rewriter (ue_malloc.py)
-            int L = -1;
-            for (int k = 0; k < (int)(sizeof k_lay / sizeof k_lay[0]); k++) if (k_lay[k].name == (int)m->ue_malloc_slot) L = k;
+            int L = pn_hz_ue_layout_at(m->ue_malloc_slot);
             if (L < 0) { LOG("[RED] main: Unreal's FMallocBinned3 has its name getter at slot %u, a layout the host does not know: Unreal's own allocator runs on cut code", m->ue_malloc_slot); return; }
             if (!gate_obs_present(OBS_UE_MALLOC)) { LOG("[RED] main: the fixups name Unreal's FMallocBinned3 but main has no allocator gate: the allocator would have no vtable"); return; }
             static char what[64]; snprintf(what, sizeof what, "main %.8s", m->build_id);
@@ -229,12 +214,12 @@ void dm_ue_malloc_install(void) {
         // rewriter's cut of its GMalloc setup (rule ue3_gmalloc: the fixups' UE3_GMALLOC_*), or both. The row comes first; a row that does not parse or fit main writes nothing
         if (row_install(m)) return;
         if (!m->ue3_gmalloc_obj) return;
-        struct uem_row r;
-        const char *why = uem_rule_row(m->ue3_gmalloc_obj, m->ue3_gmalloc_vt, m->ue3_gmalloc_cut, &r, (unsigned)k_lay[UE3].nslot, m->text_end, m->ro_off, m->data_off, m->size);
-        if (!why && !uem_cut_is_b(*(uint32_t *)(b + r.cut))) why = "the word at its cut is not a b";
+        PnUeRow r;
+        const char *why = pn_hz_ue_rule_row(m->ue3_gmalloc_obj, m->ue3_gmalloc_vt, m->ue3_gmalloc_cut, segments(m), &r);
+        if (!why && *(uint32_t *)(b + r.cut) >> 26 != 0x05) why = "the word at its cut is not a b";
         if (why) { LOG("[RED] main %.8s: the rewriter cut UE3's GMalloc setup, but its fixups do not fit main (%s): the allocator has no vtable", m->build_id, why); return; }
         static char what[64]; snprintf(what, sizeof what, "main %.8s", m->build_id);
-        fill(b + r.vtable, UE3, what);
+        fill(b + r.vtable, PN_UE3, what);
         *(void **)(b + r.obj) = g_vt; atomic_store(&g_taken, 1);
         LOG("%s: Unreal's allocator (main+%#llx, layout UE3, the rewriter's ue3_gmalloc cut at main+%#llx) runs on a host malloc zone", what, (unsigned long long)r.obj, (unsigned long long)r.cut);
         return;
@@ -242,7 +227,7 @@ void dm_ue_malloc_install(void) {
 }
 
 // whether the host allocator runs with the UE 4.20 layout (BORDERLANDS 3); set by host_preload before any guest code (crates/rt-nvn/src/cmd_memory.rs)
-int dm_ue_malloc_ue4_20(void) { return g_layout == UE4_20; }
+int dm_ue_malloc_ue4_20(void) { return g_layout == PN_UE4_20; }
 
 // nn::os::SetMemoryAllocatorForThreadLocal(alloc, free): the pair the SDK takes the memory of thread-local storage from, which it calls at once for the main thread.
 // Unreal Engine 5.8.1 (Professor Layton and the New World of Steam, main cfeb7d84: nninitStartup main+0x21c514, right after the constructor call the rewriter cuts) hands it a pair

@@ -214,7 +214,7 @@ class OptionGroups(unittest.TestCase):   # option_group rows and group=<name> (o
                 self.assertIn(msg, out)
 
 
-class UeMalloc(unittest.TestCase):   # ue_malloc <main build> <layout> <object> <vtable> <cut> <cut instruction> (hle_uemalloc.c, ue_malloc_row.h)
+class UeMalloc(unittest.TestCase):   # ue_malloc <main build> <layout> <object> <vtable> <cut> <cut instruction> (crates/rt-horizon/src/ue_malloc.rs)
     MAIN = '0123456789abcdef0123456789abcdef'
     BUILD = f'build\tv0\t1.0.0\tmain={MAIN}\n'
     OK = f'ue_malloc\t{MAIN}\tUE3\t0x51818c0\t0x329a408\t0x192ec14\t0x140004a4\n'

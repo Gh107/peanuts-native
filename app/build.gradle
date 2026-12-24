@@ -223,7 +223,7 @@ def androidThreadTuningOf = { String game ->
     }.join(';')
 }
 // Unreal's allocator at fixed addresses (game.tsv ue_malloc rows, for a main the rewriter cannot search: Unreal Engine 3), as the launcher's DM_UE_MALLOC
-// (Profile.ueMalloc): "<main build>,<layout>,<object>,<vtable>,<cut>,<cut instruction>", ';' between rows; engine/host/ue_malloc_row.h parses it, empty without rows
+// (Profile.ueMalloc): "<main build>,<layout>,<object>,<vtable>,<cut>,<cut instruction>", ';' between rows; crates/rt-horizon/src/ue_malloc.rs parses it, empty without rows
 def ueMallocOf = { String game ->
     tsvRows(game, 'ue_malloc').collect { c ->
         c = c.collect { it.trim() }

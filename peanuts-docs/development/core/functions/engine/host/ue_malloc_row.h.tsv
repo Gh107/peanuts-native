@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+branch	#ifndef DM_UE_MALLOC_ROW_H			gone			dead: the include guard of a header that is gone
+function	uem_check			moved	crates/rt-horizon/src/ue_malloc.rs::misfit	crates/rt-horizon/src/ue_malloc.rs::a_row_fits_inside_mains_segments	
+function	uem_cut_is_b			gone			replaced by the comparison itself where dm_ue_malloc_install reads the word (hle_uemalloc.c)
+function	uem_hex			moved	crates/rt-horizon/src/rows.rs::hex	crates/rt-horizon/src/ue_malloc.rs::a_malformed_row_refuses_the_spec_for_every_build	
+function	uem_parse			moved	crates/rt-horizon/src/ue_malloc.rs::find	crates/rt-horizon/src/ue_malloc.rs::a_malformed_row_refuses_the_spec_for_every_build	
+function	uem_rule_row			moved	crates/rt-horizon/src/ue_malloc.rs::pn_hz_ue_rule_row	crates/rt-horizon/src/ue_malloc.rs::the_rewriters_cut_is_held_to_the_same	

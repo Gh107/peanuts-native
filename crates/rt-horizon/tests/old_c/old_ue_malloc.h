@@ -1,9 +1,7 @@
-// a game profile's fixed-address row for Unreal's allocator (game.tsv ue_malloc; app/build.gradle ueMallocOf passes the rows as DM_UE_MALLOC; hle_uemalloc.c).
-// For a main the rewriter cannot search (no FMallocBinned3 name: Unreal Engine 3), the profile names where the allocator object, its vtable and the rewriter's cut are, for one
-// exact main build. Rows: "<main build>,<layout>,<obj>,<vtable>,<cut>,<cut_insn>", ';' between them. Plain C, no host state, so the tests build it on Linux
-// (packer/tests/test_ue_malloc_row.py, tests/test_profile_ue_malloc.py)
-#ifndef DM_UE_MALLOC_ROW_H
-#define DM_UE_MALLOC_ROW_H
+// SPDX-License-Identifier: GPL-3.0-only
+// The rows of engine/host/ue_malloc_row.h, and the slot layouts and vtable filling of engine/host/hle_uemalloc.c, as they were in C: compare_ue_malloc.c holds rt-horizon's ue_malloc to them.
+#ifndef OLD_UE_MALLOC_H
+#define OLD_UE_MALLOC_H
 #include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -77,4 +75,26 @@ static inline const char *uem_rule_row(uint64_t obj, uint64_t vt, uint64_t cut, 
     return uem_check(out, nslot, text_end, ro_off, data_off, size);
 }
 static inline int uem_cut_is_b(uint32_t w) { return w >> 26 == 0x05; }
+
+#include <stdbool.h>
+static const struct { int name, nslot, malloc_, try_malloc, realloc_, try_realloc, free_, quantize, get_size, nothing[6]; bool size32; } k_lay[] = {
+    [UE5] = { 22, 26, 6, 7, 8, 9, 10, 11, 12, { 13, 14, 15, 19 } },      // Trim, the TLS cache setup and teardown, DumpAllocatorStats
+    [UE4_27] = { 19, 21, 3, 4, 5, 6, 7, 8, 9, { 10, 11, 12, 16 } },
+    [UE5_6] = { 26, 32, 6, 7, 8, 9, 10, 13, 14, { 15, 16, 17, 18, 19, 23 } },   // Trim, the four TLS cache calls, DumpAllocatorStats
+    [UE3] = { -1, 25, 4, 0, 5, 0, 6, 3, 20, { 13, 21, 22 }, true },   // the TLS cache flush and setup, Trim
+    [UE4_20] = { 17, 18, 3, 0, 4, 0, 5, 6, 7, { 8, 9, 10, 14 } },   // Trim, the two TLS cache calls, DumpAllocatorStats; no TryMalloc / TryRealloc
+};
+
+// hle_uemalloc.c fill(): fn holds the host's functions, m_Malloc's first, m_Malloc32's from 8
+enum { M_MALLOC, M_TRY_MALLOC, M_REALLOC, M_TRY_REALLOC, M_FREE, M_QUANTIZE, M_SIZE, M_NOTHING, M_32 };
+static void old_fill(void **g_vt, const void *vtable, int L, void *const *fn) {
+    memcpy(g_vt, vtable, sizeof g_vt[0] * (size_t)k_lay[L].nslot);
+    bool s32 = k_lay[L].size32;
+    g_vt[k_lay[L].malloc_] = s32 ? fn[M_32 + M_MALLOC] : fn[M_MALLOC]; g_vt[k_lay[L].realloc_] = s32 ? fn[M_32 + M_REALLOC] : fn[M_REALLOC];
+    if (k_lay[L].try_malloc) g_vt[k_lay[L].try_malloc] = fn[M_TRY_MALLOC];
+    if (k_lay[L].try_realloc) g_vt[k_lay[L].try_realloc] = fn[M_TRY_REALLOC];
+    g_vt[k_lay[L].free_] = fn[M_FREE];
+    g_vt[k_lay[L].quantize] = s32 ? fn[M_32 + M_QUANTIZE] : fn[M_QUANTIZE]; g_vt[k_lay[L].get_size] = s32 ? fn[M_32 + M_SIZE] : fn[M_SIZE];
+    for (int s = 0; s < 6 && k_lay[L].nothing[s]; s++) g_vt[k_lay[L].nothing[s]] = fn[M_NOTHING];
+}
 #endif
