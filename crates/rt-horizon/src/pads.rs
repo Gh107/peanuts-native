@@ -40,7 +40,7 @@ const STICK_THRESH: i32 = 0x4000;
 pub struct PnPads {
     /// The players with a controller.
     pub players: u32,
-    /// The npads the game supports, as [`pn_sched_pad_ids`] gives them.
+    /// The npads the game supports, as [`pn_hz_pad_ids`] gives them.
     pub ids: u32,
     /// Operation mode: handheld, not docked.
     pub handheld: bool,
@@ -167,37 +167,37 @@ fn merge(buttons: u64, axes: &[u64]) -> PnPadRead {
 
 /// What the game finds on npad `id`.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_sched_pad_on(pads: PnPads, id: u32) -> PnPad {
+pub extern "C" fn pn_hz_pad_on(pads: PnPads, id: u32) -> PnPad {
     pads.on(id)
 }
 
 /// The npad ID of player `player`: 0 (or less) is player 1.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_sched_pad_npad(handheld: bool, player: i32) -> u32 {
+pub extern "C" fn pn_hz_pad_npad(handheld: bool, player: i32) -> u32 {
     npad_of(handheld, player)
 }
 
 /// The player whose npad `id` is, with a controller or not; -1 for none.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_sched_pad_player(handheld: bool, id: u32) -> i32 {
+pub extern "C" fn pn_hz_pad_player(handheld: bool, id: u32) -> i32 {
     player_of(handheld, id)
 }
 
 /// The players whose controllers player `player` is read from; 0 when there is no such player.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_sched_pad_sources(players: u32, ids: u32, player: i32) -> u32 {
+pub extern "C" fn pn_hz_pad_sources(players: u32, ids: u32, player: i32) -> u32 {
     sources(players, ids, player)
 }
 
 /// The players the game is told of.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_sched_pad_reported(players: u32, ids: u32) -> u32 {
+pub extern "C" fn pn_hz_pad_reported(players: u32, ids: u32) -> u32 {
     reported(players, ids)
 }
 
 /// The players the game reads: every one in a one-player game, where further controllers feed player 1.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_sched_pad_usable(ids: u32) -> u32 {
+pub extern "C" fn pn_hz_pad_usable(ids: u32) -> u32 {
     if one_player(ids) {
         EVERY_PLAYER
     } else {
@@ -212,7 +212,7 @@ pub extern "C" fn pn_sched_pad_usable(ids: u32) -> u32 {
 ///
 /// `ids` must be null or point to `n` npad IDs.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_sched_pad_ids(ids: *const u32, n: u64) -> u32 {
+pub unsafe extern "C" fn pn_hz_pad_ids(ids: *const u32, n: u64) -> u32 {
     if ids.is_null() {
         return 0;
     }
@@ -227,7 +227,7 @@ pub unsafe extern "C" fn pn_sched_pad_ids(ids: *const u32, n: u64) -> u32 {
 ///
 /// `axes` must point to `n` values.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_sched_pad_merge(buttons: u64, axes: *const u64, n: u32) -> PnPadRead {
+pub unsafe extern "C" fn pn_hz_pad_merge(buttons: u64, axes: *const u64, n: u32) -> PnPadRead {
     // SAFETY: the caller's contract above.
     merge(buttons, unsafe {
         std::slice::from_raw_parts(axes, n as usize)
@@ -256,7 +256,7 @@ mod tests {
 
     fn ids(list: &[u32]) -> u32 {
         // SAFETY: a slice's pointer and length.
-        unsafe { pn_sched_pad_ids(list.as_ptr(), list.len() as u64) }
+        unsafe { pn_hz_pad_ids(list.as_ptr(), list.len() as u64) }
     }
 
     fn pack(a: [i32; 4]) -> u64 {
@@ -269,7 +269,7 @@ mod tests {
         assert_eq!(ids(&[8, 0xf, 0x11, 0x21, 0x100, u32::MAX]), 0, "no npads");
         assert_eq!(ids(&[]), 0);
         // SAFETY: null is allowed.
-        assert_eq!(unsafe { pn_sched_pad_ids(std::ptr::null(), 3) }, 0);
+        assert_eq!(unsafe { pn_hz_pad_ids(std::ptr::null(), 3) }, 0);
     }
 
     #[test]
@@ -309,23 +309,16 @@ mod tests {
                 }
             );
             assert_eq!(pads.on(3), NONE, "no controller");
-            assert_eq!(pn_sched_pad_npad(handheld, 2), 2);
-            assert_eq!(
-                pn_sched_pad_player(handheld, 5),
-                5,
-                "with a controller or not"
-            );
-            assert_eq!(pn_sched_pad_player(handheld, 8), -1);
+            assert_eq!(pn_hz_pad_npad(handheld, 2), 2);
+            assert_eq!(pn_hz_pad_player(handheld, 5), 5, "with a controller or not");
+            assert_eq!(pn_hz_pad_player(handheld, 8), -1);
         }
         assert_eq!(
-            (pn_sched_pad_npad(true, 0), pn_sched_pad_npad(false, -1)),
+            (pn_hz_pad_npad(true, 0), pn_hz_pad_npad(false, -1)),
             (0x20, 0)
         );
         assert_eq!(
-            (
-                pn_sched_pad_player(true, 0x20),
-                pn_sched_pad_player(true, 0)
-            ),
+            (pn_hz_pad_player(true, 0x20), pn_hz_pad_player(true, 0)),
             (0, -1)
         );
     }
@@ -335,8 +328,8 @@ mod tests {
         let one = ids(&[0, 0x20]);
         assert_eq!(docked(0b1001_0011, one).on(0).sources, 0b1001_0011);
         assert_eq!(docked(0b11, one).on(1), NONE);
-        assert_eq!(pn_sched_pad_sources(0b11, one, 0), 0b11);
-        assert_eq!(pn_sched_pad_usable(one), 0xff);
+        assert_eq!(pn_hz_pad_sources(0b11, one, 0), 0b11);
+        assert_eq!(pn_hz_pad_usable(one), 0xff);
     }
 
     #[test]
@@ -345,10 +338,10 @@ mod tests {
         let pads = docked(0b1_1111, four);
         assert_eq!(pads.on(0).sources, 1);
         assert_eq!((pads.on(3).player, pads.on(4)), (3, NONE));
-        assert_eq!(pn_sched_pad_reported(0b1_1111, four), 0b1111);
-        assert_eq!(pn_sched_pad_sources(0b1_1111, four, 0), 1);
-        assert_eq!(pn_sched_pad_usable(four), 0b1111);
-        assert_eq!(pn_sched_pad_sources(0b1_1111, four, -1), 0);
+        assert_eq!(pn_hz_pad_reported(0b1_1111, four), 0b1111);
+        assert_eq!(pn_hz_pad_sources(0b1_1111, four, 0), 1);
+        assert_eq!(pn_hz_pad_usable(four), 0b1111);
+        assert_eq!(pn_hz_pad_sources(0b1_1111, four, -1), 0);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The player and stick rules of engine/host/hle_hid.c as they were in C, their state in plain variables. pads_compare.c checks crates/rt-scheduler/src/pads.rs against them.
+// The player and stick rules of engine/host/hle_hid.c as they were in C, their state in plain variables. pads_compare.c checks crates/rt-horizon/src/pads.rs against them.
 #pragma once
 #include <stdint.h>
 #include "../../../../engine/host/dm_input.h"

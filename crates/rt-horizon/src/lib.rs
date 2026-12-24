@@ -5,8 +5,10 @@
 //!
 //! - [`audren`]: the SDK audio renderer's work buffer size and command lists (`hle_audren.c`).
 //! - [`fs_paths`]: how a guest path is read, and the size of a RomFS's file table (`hle_fs.c`).
+//! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`hle_hid.c`).
 //!
 //! The C side reaches this crate through `engine/include/pn_horizon.h`.
 
 pub mod audren;
 pub mod fs_paths;
+pub mod pads;

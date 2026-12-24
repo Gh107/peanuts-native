@@ -420,9 +420,9 @@ $(B)/t_account: t_account.c ../hle_account.c ../hle.h ../dm.h $(GAME_H) | $(B)
 HID_LINUX = $(if $(filter Linux,$(shell uname -s)),$(ASIF) -Wno-format)
 HID_LINUX_SRC = $(if $(filter Linux,$(shell uname -s)),t_hid_stubs.c -lpthread -lm)
 $(B)/t_hid: t_hid.c t_hid_stubs.c ../hle_hid.c ../motion_fusion.h ../hle_haptics.c ../hle_haptics.h ../pad_slots.h ../pad_join.h ../dm_input.h ../hle.h ../dm.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function $(HID_LINUX) -I.. $(GINC) -o $@ t_hid.c ../hle_haptics.c $(HID_LINUX_SRC) $(call RT_LINK,scheduler)
+	$(CLANG) -O1 -Wall -Werror -Wno-unused-function $(HID_LINUX) -I.. $(GINC) -o $@ t_hid.c ../hle_haptics.c $(HID_LINUX_SRC) $(call RT_LINK,horizon)
 $(B)/t_hid_tsan: t_hid.c ../hle_hid.c ../motion_fusion.h ../hle_haptics.c ../hle_haptics.h ../pad_slots.h ../pad_join.h ../dm_input.h ../hle.h ../dm.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -fsanitize=thread -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_hid.c ../hle_haptics.c $(call RT_LINK,scheduler)
+	$(CLANG) -O1 -g -fsanitize=thread -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_hid.c ../hle_haptics.c $(call RT_LINK,horizon)
 $(B)/t_haptics: t_haptics.c ../hle_haptics.c ../hle_haptics.h ../dm_input.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -I.. -o $@ t_haptics.c ../hle_haptics.c -lm
 $(B)/t_time: t_time.c ../hle_time.c ../hle.h ../dm.h $(GAME_H) | $(B)
@@ -901,7 +901,7 @@ endif
 $(B)/t_peanuts_stopworld: t_peanuts_stopworld.c ../hle_thread.c ../dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -DDM_TEST_THREAD_ENTER -I.. $(GINC) -o $@ t_peanuts_stopworld.c -lpthread -lm
 $(B)/t_peanuts_padgate: t_peanuts_padgate.c t_hid.c t_hid_stubs.c t_peanuts_hid_stubs.c ../hle_hid.c ../hle_haptics.c ../dm_input.h ../dm.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -I.. $(GINC) -o $@ t_peanuts_padgate.c t_hid_stubs.c t_peanuts_hid_stubs.c ../hle_haptics.c $(call RT_LINK,scheduler)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -I.. $(GINC) -o $@ t_peanuts_padgate.c t_hid_stubs.c t_peanuts_hid_stubs.c ../hle_haptics.c $(call RT_LINK,horizon)
 $(B)/t_peanuts_host: t_peanuts_host.c stub_android/android/log.h ../../peanuts/peanuts.c ../../peanuts/peanuts.h ../../peanuts/peanuts_frametime.h ../../peanuts/peanuts_graph.h ../../peanuts/rt/peanuts_rt.h ../dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -Istub_android -I.. $(GINC) -o $@ t_peanuts_host.c -lpthread -lm
 # The ring and graph tests use the same Rust frame times as the Android host.

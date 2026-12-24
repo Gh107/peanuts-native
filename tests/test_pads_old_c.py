@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""The player and stick rules of rt-scheduler (pads) against the C of engine/host/hle_hid.c they were ported from (crates/rt-scheduler/tests/old_c)."""
+"""The player and stick rules of rt-horizon (pads) against the C of engine/host/hle_hid.c they were ported from (crates/rt-horizon/tests/old_c)."""
 
 import unittest
 
@@ -12,7 +12,7 @@ else:
 class TestPadsOldC(unittest.TestCase):
     def test_same_players_and_sticks_as_the_old_c(self) -> None:
         # pads_compare.c by its full path: run_native looks in tests/native
-        run_native(str(ROOT / "crates/rt-scheduler/tests/old_c/pads_compare.c"), "-O2", f"-I{ROOT / 'engine/include'}",
+        run_native(str(ROOT / "crates/rt-horizon/tests/old_c/pads_compare.c"), "-O2", f"-I{ROOT / 'engine/include'}",
                    host_hal_lib(), "-lpthread", "-ldl", "-lm")
 
 

@@ -23,7 +23,6 @@ pub mod latency;
 pub mod meter_lead;
 pub mod pace;
 pub mod pacing;
-pub mod pads;
 pub mod panel;
 pub mod picture_turn;
 pub mod present;
@@ -75,11 +74,6 @@ pub use pace::{
     PN_PACE_MAX_ITV, PN_PACE_N, PnPace, PnPaceThr, pn_sched_pace_frame, pn_sched_pace_gpu_sample,
     pn_sched_pace_interval, pn_sched_pace_intervals, pn_sched_pace_pct, pn_sched_pace_reset,
     pn_sched_pace_schedstat, pn_sched_pace_status, pn_sched_pace_thr_delta, pn_sched_pace_us,
-};
-pub use pads::{
-    PN_PAD_PLAYERS, PnPad, PnPadRead, PnPads, pn_sched_pad_ids, pn_sched_pad_merge,
-    pn_sched_pad_npad, pn_sched_pad_on, pn_sched_pad_player, pn_sched_pad_reported,
-    pn_sched_pad_sources, pn_sched_pad_usable,
 };
 pub use panel::{
     PN_PANEL_BAD, PN_PANEL_BLOCK, PN_PANEL_FIRST, PN_PANEL_GAP, PN_PANEL_MAX_NS, PN_PANEL_MIN_NS,

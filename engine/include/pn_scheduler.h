@@ -100,11 +100,6 @@
 #define PREDICT 4
 
 /**
- * The players, on npads No1 to No8 (engine/host/dm_input.h `DM_PLAYERS`).
- */
-#define PN_PAD_PLAYERS 8
-
-/**
  * Minimum believable refresh period in nanoseconds (5 ms, 200 Hz).
  */
 #define PN_PANEL_MIN_NS 5000000
@@ -636,60 +631,6 @@ typedef struct PnPaceThr {
      */
     uint64_t invol;
 } PnPaceThr;
-
-/**
- * What the game finds on one npad.
- */
-typedef struct PnPad {
-    /**
-     * The player there, -1 for none.
-     */
-    int32_t player;
-    /**
-     * The style the game is told, 0 for none.
-     */
-    uint32_t style;
-    /**
-     * The players whose controllers this one is made of; 0 without a player.
-     */
-    uint32_t sources;
-} PnPad;
-
-/**
- * What decides who is on which npad.
- */
-typedef struct PnPads {
-    /**
-     * The players with a controller.
-     */
-    uint32_t players;
-    /**
-     * The npads the game supports, as [`pn_sched_pad_ids`] gives them.
-     */
-    uint32_t ids;
-    /**
-     * Operation mode: handheld, not docked.
-     */
-    bool handheld;
-    /**
-     * The game has set its supported styles, or read a controller without: until then no npad has a style.
-     */
-    bool styles_set;
-} PnPads;
-
-/**
- * The buttons and sticks of one controller read.
- */
-typedef struct PnPadRead {
-    /**
-     * NpadButton bits: 0 to 15, and the sticks' directions in 16 to 23.
-     */
-    uint64_t buttons;
-    /**
-     * Left x and y, right x and y.
-     */
-    int32_t axes[4];
-} PnPadRead;
 
 /**
  * State for estimating the display panel's actual refresh period and phase from
@@ -1384,59 +1325,6 @@ void pn_sched_pace_reset(struct PnPace *p,
                          uint64_t draws,
                          uint64_t rec,
                          uint64_t cpu);
-
-/**
- * What the game finds on npad `id`.
- */
-struct PnPad pn_sched_pad_on(struct PnPads pads, uint32_t id);
-
-/**
- * The npad ID of player `player`: 0 (or less) is player 1.
- */
-uint32_t pn_sched_pad_npad(bool handheld, int32_t player);
-
-/**
- * The player whose npad `id` is, with a controller or not; -1 for none.
- */
-int32_t pn_sched_pad_player(bool handheld, uint32_t id);
-
-/**
- * The players whose controllers player `player` is read from; 0 when there is no such player.
- */
-uint32_t pn_sched_pad_sources(uint32_t players, uint32_t ids, int32_t player);
-
-/**
- * The players the game is told of.
- */
-uint32_t pn_sched_pad_reported(uint32_t players, uint32_t ids);
-
-/**
- * The players the game reads: every one in a one-player game, where further controllers feed player 1.
- */
-uint32_t pn_sched_pad_usable(uint32_t ids);
-
-/**
- * The supported npads of a SetSupportedNpadIdType list as a mask: bits 0 to 7 for No1 to No8, 8 for Handheld, 9 for
- * Other. An ID that is none of them has no bit.
- *
- * # Safety
- *
- * `ids` must be null or point to `n` npad IDs.
- */
-uint32_t pn_sched_pad_ids(const uint32_t *ids,
-                          uint64_t n);
-
-/**
- * One controller read from `n` sources: `buttons` are theirs ORed (the bits past 15 are dropped), and `axes` one packed
- * value for each, in the order that decides between equal deflections.
- *
- * # Safety
- *
- * `axes` must point to `n` values.
- */
-struct PnPadRead pn_sched_pad_merge(uint64_t buttons,
-                                    const uint64_t *axes,
-                                    uint32_t n);
 
 /**
  * Return the absolute difference `|a - b|`.

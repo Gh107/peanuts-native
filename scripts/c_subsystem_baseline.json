@@ -325,7 +325,7 @@
     "engine/host/hle_guestthread.c": 89,
     "engine/host/hle_haptics.c": 95,
     "engine/host/hle_haptics.h": 23,
-    "engine/host/hle_hid.c": 1166,
+    "engine/host/hle_hid.c": 1130,
     "engine/host/hle_hooks.c": 74,
     "engine/host/hle_lifecycle.c": 25,
     "engine/host/hle_mii.c": 238,
