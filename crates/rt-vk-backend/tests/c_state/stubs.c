@@ -76,6 +76,7 @@ static struct PnLiveControls *vka_rt_live(void) { return &live; }
 #define DRAW_DBG(mask) 1
 static PnBackendDefaults defaults;
 static const PnBackendDefaults *vka_hal_defaults(void) { return &defaults; }
+static const PnEngineConfig *vka_rt_cfg(void) { return NULL; }
 #ifndef NEW   // crates/rt-gpu-hal, crates/rt-rendergraph
 uint32_t pn_hal_depth_eq(int32_t dw, int32_t eq_relax, int32_t live_val, const PnBackendDefaults *d) {
     return eq_relax || (!dw && (live_val >= 0 ? live_val != 0 : d->depth_eq_relax)) ? NVN_DEPTH_FUNC_LEQUAL : NVN_DEPTH_FUNC_EQUAL;
