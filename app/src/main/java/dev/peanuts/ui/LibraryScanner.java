@@ -99,6 +99,7 @@ final class LibraryScanner {
         final List<Source> originals = new ArrayList<>();
         Status status = Status.BUILD;
         VersionState versionState = VersionState.UNKNOWN;
+        boolean unfinished;   // a direct game whose import was stopped part way (NspDirect.unfinished): it has a pack, but Play refuses it until it is built again
         /** The profile's builds (game.tsv build rows, via Profile.buildMap/display): version → display ("1.0.1"), null when game.tsv names none. Empty: no
          *  profile, or the reflective read failed */
         Map<Long, String> supportedBuilds = Collections.emptyMap();
@@ -182,7 +183,8 @@ final class LibraryScanner {
             else {
                 t.packDir = packOf(t, list);
                 boolean directMissing = t.base != null && t.base.isDirect() && !dev.peanuts.build.NspDirect.missingFiles(t.base.file).isEmpty();
-                t.status = t.launch != null && t.packDir != null && !directMissing ? Status.READY : Status.BUILD;
+                t.unfinished = t.base != null && dev.peanuts.build.NspDirect.unfinished(t.base.file);
+                t.status = t.launch != null && t.packDir != null && !directMissing && !t.unfinished ? Status.READY : Status.BUILD;
             }
             Collections.sort(t.updates, (a, b) -> Long.compare(b.version, a.version));
             // P1: the version state (not computed for READY: the pack already fits, and for NO_PROFILE the sheet's Profile.missing sentence is the whole story)
