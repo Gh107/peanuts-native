@@ -4,18 +4,20 @@
 //!
 //! When a fragment shader executes `OpKill` before an implicit-derivative instruction (such as
 //! `OpImageSampleImplicitLod`, `OpImageSampleDrefImplicitLod`, `OpImageQueryLod`, or the
-//! `OpDPdx`/`OpDPdy`/`OpFwidth` family), some mobile GPU compilers widen the helper-invocation
-//! lifetime or emit slower terminate control flow across the entire 2x2 quad.
+//! `OpDPdx`/`OpDPdy`/`OpFwidth` family), the killed pixel stops, and its 2x2 quad neighbours take
+//! their derivatives from a value it never wrote: undefined, on Adreno a texture's smallest level.
+//! A dithered fade kills some pixels of nearly every quad, so the whole object turns flat.
 //!
-//! When the device enables `shaderDemoteToHelperInvocation`, rewriting each early `OpKill` inside
-//! a `void` function to `OpDemoteToHelperInvocation` followed by `OpReturn` preserves the exact
-//! SPIR-V structured control-flow topology (no outgoing edges, same merge blocks and `OpPhi` lists)
-//! while using the demote opcode. For SPIR-V versions below 1.6, the pass ensures
-//! `OpExtension "SPV_EXT_demote_to_helper_invocation"` is declared alongside
+//! The Switch's GPU keeps a killed pixel running as a helper. When the device enables
+//! `shaderDemoteToHelperInvocation`, each early `OpKill` inside a fragment `void` entry point
+//! becomes `OpDemoteToHelperInvocation; OpBranch` to the merge block of its `if`, so the helper
+//! goes on to the samples. An `OpReturn` in its place would stop the helper just as `OpKill` does;
+//! it is left only for a kill with no such block to go on to. For SPIR-V versions below 1.6, the
+//! pass ensures `OpExtension "SPV_EXT_demote_to_helper_invocation"` is declared alongside
 //! `OpCapability DemoteToHelperInvocation` (5379).
 
 use crate::spv::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const EXT_DEMOTE_NAME: &[u8] = b"SPV_EXT_demote_to_helper_invocation";
@@ -75,8 +77,8 @@ fn encode_extension(name: &[u8]) -> Vec<u32> {
 }
 
 /// Lowers early `OpKill` instructions before implicit-derivative operations to
-/// `OpDemoteToHelperInvocation; OpReturn` and returns the rewritten module plus the number of
-/// rewritten sites.
+/// `OpDemoteToHelperInvocation` that goes on after the `if`, and returns the rewritten module plus
+/// the number of rewritten sites.
 ///
 /// Returns `None` when `has_demote` is false, the module is invalid, not a fragment shader, or has
 /// no early `OpKill` inside a `void` function before an implicit-derivative op.
@@ -95,12 +97,19 @@ pub fn demote_early_kill_counted(w: &[u32], has_demote: bool) -> Option<(Vec<u32
     let mut saw_non_cap = false;
     let mut void_types = HashSet::new();
 
-    let mut rewrite_kills = HashSet::new();
+    // each early kill and the block its helper goes on to
+    let mut rewrite_kills: HashMap<usize, Option<u32>> = HashMap::new();
     let mut in_fn = false;
     let mut fn_is_void = false;
     let mut fn_id = 0u32;
-    let mut fn_kills: Vec<usize> = Vec::new();
+    let mut fn_kills: Vec<(usize, u32)> = Vec::new();
     let mut fn_last_deriv: Option<usize> = None;
+    // the block, the merge of its OpSelectionMerge, and for a block in an `if` without `else` that
+    // `if`'s merge: its header branches there too, so another branch to it keeps every ID dominated
+    let mut label = 0u32;
+    let mut merge: Option<u32> = None;
+    let mut after: HashMap<u32, u32> = HashMap::new();
+    let mut phi_blocks: HashSet<u32> = HashSet::new();
 
     let mut i = 5usize;
     while i < w.len() {
@@ -150,9 +159,10 @@ pub fn demote_early_kill_counted(w: &[u32], has_demote: bool) -> Option<(Vec<u32
                 && !other_entry_ids.contains(&fn_id)
                 && let Some(last_d) = fn_last_deriv
             {
-                for &k in &fn_kills {
+                for &(k, l) in &fn_kills {
                     if k < last_d {
-                        rewrite_kills.insert(k);
+                        let to = after.get(&l).copied();
+                        rewrite_kills.insert(k, to.filter(|m| !phi_blocks.contains(m)));
                     }
                 }
             }
@@ -162,8 +172,26 @@ pub fn demote_early_kill_counted(w: &[u32], has_demote: bool) -> Option<(Vec<u32
             fn_kills.clear();
             fn_last_deriv = None;
         } else if in_fn {
-            if op == OP_KILL && len == 1 {
-                fn_kills.push(i);
+            if op == OP_LABEL && len == 2 {
+                label = w[i + 1];
+                merge = None;
+            } else if op == OP_PHI {
+                phi_blocks.insert(label);
+            } else if op == OP_SELECTION_MERGE && len == 3 {
+                merge = Some(w[i + 1]);
+            } else if let (OP_BRANCH_CONDITIONAL | OP_SWITCH, Some(m)) = (op, merge) {
+                if let Some(&outer) = after.get(&label) {
+                    after.insert(m, outer);
+                }
+                if op == OP_BRANCH_CONDITIONAL && len >= 4 {
+                    match (w[i + 2], w[i + 3]) {
+                        (t, f) if f == m && t != m => drop(after.insert(t, m)),
+                        (t, f) if t == m && f != m => drop(after.insert(f, m)),
+                        _ => {}
+                    }
+                }
+            } else if op == OP_KILL && len == 1 {
+                fn_kills.push((i, label));
             } else if is_implicit_derivative(op) {
                 fn_last_deriv = Some(i);
             }
@@ -186,7 +214,7 @@ pub fn demote_early_kill_counted(w: &[u32], has_demote: bool) -> Option<(Vec<u32
         Vec::new()
     };
 
-    let extra = usize::from(need_cap) * 2 + ext_words.len() + rewrite_kills.len();
+    let extra = usize::from(need_cap) * 2 + ext_words.len() + rewrite_kills.len() * 2;
     let mut out = Vec::with_capacity(w.len() + extra);
     out.extend_from_slice(&w[..5]);
 
@@ -205,9 +233,12 @@ pub fn demote_early_kill_counted(w: &[u32], has_demote: bool) -> Option<(Vec<u32
             ext_done = true;
         }
         let len = (w[j] >> 16) as usize;
-        if rewrite_kills.contains(&j) {
+        if let Some(to) = rewrite_kills.get(&j) {
             out.push((1 << 16) | OP_DEMOTE_TO_HELPER_INVOCATION);
-            out.push((1 << 16) | OP_RETURN);
+            match to {
+                Some(m) => out.extend_from_slice(&[(2 << 16) | OP_BRANCH, *m]),
+                None => out.push((1 << 16) | OP_RETURN),
+            }
         } else {
             out.extend_from_slice(&w[j..j + len]);
         }
@@ -225,7 +256,7 @@ pub fn demote_early_kill_counted(w: &[u32], has_demote: bool) -> Option<(Vec<u32
 }
 
 /// Lowers early `OpKill` instructions before implicit-derivative operations to
-/// `OpDemoteToHelperInvocation; OpReturn`. Returns `None` when unchanged or disabled.
+/// `OpDemoteToHelperInvocation`. Returns `None` when unchanged or disabled.
 pub fn demote_early_kill(w: &[u32], has_demote: bool) -> Option<Vec<u32>> {
     demote_early_kill_counted(w, has_demote).map(|(out, _)| out)
 }
@@ -356,6 +387,72 @@ mod tests {
         );
         assert!(ops.iter().any(|(op, _)| *op == OP_RETURN));
         assert!(!ops.iter().any(|(op, _)| *op == OP_KILL));
+    }
+
+    /// `if (c) discard;` then a sample: the demoted pixel must reach the sample.
+    #[test]
+    fn demoted_helper_goes_on_to_the_sample() {
+        let sample = || ins(OP_IMAGE_SAMPLE_IMPLICIT_LOD, &[10, 11, 12, 13]);
+        let tail = |body: &[Vec<u32>]| {
+            let m = build_module(SPV_VERSION_1_6, MODEL_FRAGMENT, &[1], &[], 1, body);
+            let ops = parse_ops(&demote_early_kill(&m, true).expect("should rewrite"));
+            let d = ops
+                .iter()
+                .position(|(op, _)| *op == OP_DEMOTE_TO_HELPER_INVOCATION);
+            ops[d.unwrap() + 1].clone()
+        };
+        let header = |t: u32, f: u32| {
+            [
+                ins(OP_LABEL, &[20]),
+                ins(OP_SELECTION_MERGE, &[22, 0]),
+                ins(OP_BRANCH_CONDITIONAL, &[9, t, f]),
+            ]
+        };
+        let kill = [
+            ins(OP_LABEL, &[21]),
+            ins(OP_KILL, &[]),
+            ins(OP_LABEL, &[22]),
+        ];
+        let ret = || ins(OP_RETURN, &[]);
+
+        let body = [&header(21, 22)[..], &kill, &[sample(), ret()]].concat();
+        assert_eq!(tail(&body), (OP_BRANCH, vec![22]));
+        let body = [&header(22, 21)[..], &kill, &[sample(), ret()]].concat();
+        assert_eq!(tail(&body), (OP_BRANCH, vec![22]));
+
+        // an inner if ends before the kill: its merge block is still in the outer one's arm
+        let inner = [
+            ins(OP_LABEL, &[21]),
+            ins(OP_SELECTION_MERGE, &[24, 0]),
+            ins(OP_BRANCH_CONDITIONAL, &[9, 23, 24]),
+            ins(OP_LABEL, &[23]),
+            ins(OP_BRANCH, &[24]),
+            ins(OP_LABEL, &[24]),
+            ins(OP_KILL, &[]),
+            ins(OP_LABEL, &[22]),
+        ];
+        let body = [&header(21, 22)[..], &inner, &[sample(), ret()]].concat();
+        assert_eq!(tail(&body), (OP_BRANCH, vec![22]));
+
+        // no safe way on: a phi would need a value for the new edge, and after an else the merge
+        // block may use IDs only the else arm defines
+        let body = [
+            &header(21, 22)[..],
+            &kill,
+            &[ins(OP_PHI, &[7, 30, 8, 20]), sample(), ret()],
+        ]
+        .concat();
+        assert_eq!(tail(&body), (OP_RETURN, vec![]));
+        let other = [ins(OP_LABEL, &[23]), ins(OP_BRANCH, &[22])];
+        let body = [
+            &header(21, 23)[..],
+            &kill[..2],
+            &other,
+            &kill[2..],
+            &[sample(), ret()],
+        ]
+        .concat();
+        assert_eq!(tail(&body), (OP_RETURN, vec![]));
     }
 
     #[test]

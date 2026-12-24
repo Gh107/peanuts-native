@@ -2,7 +2,7 @@
 
 Author: `davdxpx` (clean-room implementation in `rt-pso` and `vka_shader.c`).
 
-Status: Rust SPIR-V lowering pass, C ABI exports, `relay_cache.rs` integration, `V.demote` device feature caching in `vka_dev.c`, and `vka_shader.c` wiring are implemented and unit-tested. On-device visual and frame-time verification has not yet been performed.
+Status: Rust SPIR-V lowering pass, C ABI exports, `relay_cache.rs` integration, `V.demote` device feature caching in `vka_dev.c`, and `vka_shader.c` wiring are implemented and unit-tested. The rewrite itself was checked on an Adreno 740 in another tree of this engine (see below); this code has not run on a device yet.
 
 ## Problem and Motivation
 
@@ -33,13 +33,13 @@ flowchart TD
     E -->|"No (VS/TCS/TES/GS/CS/TS/MS)"| C
     E -->|"Yes"| F{"Any OpKill in void fn before implicit derivative?"}
     F -->|"No (late kill, no deriv, non-void, already demote)"| C
-    F -->|"Yes"| G["Insert OpCapability 5379 if missing<br/>Insert OpExtension if SPIR-V < 1.6 and missing<br/>Replace early OpKill with OpDemoteToHelperInvocation + OpReturn"]
+    F -->|"Yes"| G["Insert OpCapability 5379 if missing<br/>Insert OpExtension if SPIR-V < 1.6 and missing<br/>Replace early OpKill with OpDemoteToHelperInvocation + OpBranch to the block after its if"]
     G --> H["Submit rewritten module to g_csm_next and free buffer"]
 ```
 
 Derived modules created internally by `crates/rt-pso/src/relay_cache.rs` (texture-pool relay pairs, specialization-folded modules, and `ClipDistance[0]` lowered pairs) call `g_csm_next` directly through `relay_make`, bypassing `csm_pfb`. To cover those modules identically, `pn_pso_relay_init` accepts `PN_PSO_INIT_DEMOTE_KILL` (bit 4, value `16`), and `make_module` applies `demote_early_kill_made` alongside `pos_invariant_made`.
 
-### Why Lower `OpKill` to `OpDemoteToHelperInvocation; OpReturn`
+### What follows `OpDemoteToHelperInvocation`
 
 In SPIR-V binary encoding:
 
@@ -48,13 +48,16 @@ In SPIR-V binary encoding:
 
 Because `OpDemoteToHelperInvocation` does not terminate its basic block, simply overwriting opcode `252` with `5380` produces invalid SPIR-V. Every replacement must be followed by a valid terminator.
 
-Three candidate replacements exist:
+The pass first wrote `OpReturn` there. That ends the pixel just as `OpKill` did: it never reaches the samples, and its quad neighbours still have no derivatives. On an Adreno 740 (Turnip 27.0.0-R2) Crysis 3 Remastered's crates turned one flat colour while their dithered fade ran, with the pass on. So the helper has to go on:
 
-| Candidate | SPIR-V Validity | CFG / `OpPhi` Impact | Choice |
+| Candidate | SPIR-V validity | What the helper does | Choice |
 | --- | --- | --- | --- |
-| `OpDemoteToHelperInvocation` alone | Invalid (block lacks terminator) | Broken | Rejected |
-| `OpDemoteToHelperInvocation; OpUnreachable` | Valid in void and non-void functions | Identical CFG | Rejected for void functions because executing `OpUnreachable` is technically undefined behavior under strict SPIR-V rules |
-| `OpDemoteToHelperInvocation; OpReturn` | Valid in `void` functions (every fragment entry point is `void`) | Identical CFG (zero outgoing edges, same merge blocks and `OpPhi` lists) | **Selected** |
+| `OpDemoteToHelperInvocation` alone | Invalid (block lacks a terminator) | - | Rejected |
+| `OpDemoteToHelperInvocation; OpUnreachable` | Valid | Undefined when it runs | Rejected |
+| `OpDemoteToHelperInvocation; OpReturn` | Valid in `void` functions | Stops before the samples | Only where there is no block to go on to |
+| `OpDemoteToHelperInvocation; OpBranch` to the merge block of the kill's `if` | Valid: the `if` has no `else`, so its header branches to that block too, and every ID used there is still defined on all paths | Runs the samples and gives its neighbours their derivatives | **Selected** |
+
+The kill keeps the `OpReturn` when its `if` has an `else` (the merge block may use IDs only the other arm defines) and when the merge block starts with `OpPhi` (it would need a value for the new edge).
 
 For non-void helper functions, non-entry helper functions (which return to a caller instead of terminating the fragment invocation), and entry points shared with any non-Fragment execution model, the pass leaves `OpKill` untouched as a safe conservative fallback.
 
@@ -115,9 +118,9 @@ For a pre-1.6 fragment shader containing one early `OpKill` before `OpImageSampl
 - Input header: `[0x0723_0203, 0x0001_0500, generator, bound, schema]` (unchanged; `bound` is not incremented because no new `<id>` is allocated).
 - Inserted capability: `[0x0002_0011, 5379]` (`OpCapability DemoteToHelperInvocation`).
 - Inserted extension: `[0x000A_000A, "SPV_", "EXT_", "demo", "te_t", "o_he", "lper", "_inv", "ocat", "ion\0"]` (10 words, little-endian).
-- Replaced instruction: `[0x0001_00FC]` (`OpKill`) becomes `[0x0001_1504, 0x0001_00FD]` (`OpDemoteToHelperInvocation`, `OpReturn`).
+- Replaced instruction: `[0x0001_00FC]` (`OpKill`) becomes `[0x0001_1504, 0x0002_00F9, merge]` (`OpDemoteToHelperInvocation`, `OpBranch` to the block after the `if`).
 
-Net size delta for this module is `+13` words (`+52` bytes): `+2` capability words, `+10` extension words, and `+1` extra word for the paired `OpReturn`.
+Net size delta for this module is `+14` words (`+56` bytes): `+2` capability words, `+10` extension words, and `+2` words for the `OpBranch`.
 
 ## Rust and C ABI Boundary
 
@@ -153,7 +156,7 @@ Expected behavior across supported backends (all unmeasured on real hardware and
 ## Safety and Failure Modes
 
 1. **Device lacks `shaderDemoteToHelperInvocation`:** `V.demote` stays `0` and `PN_PSO_INIT_DEMOTE_KILL` is not set. Both `Driver::demoted` and `make_module` skip lowering completely with zero memory allocation.
-2. **Idempotence across double-wrapping:** because rewritten `OpKill` instructions become `OpDemoteToHelperInvocation; OpReturn`, running the pass a second time finds zero `OpKill` instructions before derivatives and returns `None` immediately.
+2. **Idempotence across double-wrapping:** because no early `OpKill` is left, running the pass a second time finds zero `OpKill` instructions before derivatives and returns `None` immediately.
 3. **Malformed SPIR-V input:** truncated headers, zero word-length instructions, or instructions extending past `w.len()` cause `demote_early_kill_counted` to return `None`, forwarding the original bytes to the driver untouched.
 4. **Non-fragment stages:** vertex, tessellation, geometry, compute, task, and mesh modules lack `ExecutionModel Fragment` and return `None` immediately.
 5. **Non-void helper functions:** functions whose return type is not registered by `OpTypeVoid` are skipped so `OpReturn` is never emitted in a function that requires `OpReturnValue`.
@@ -168,6 +171,7 @@ Unit tests in `crates/rt-pso/src/demote_kill.rs`:
 
 - `capability_off_is_byte_identical_noop`
 - `early_kill_before_implicit_sample_adds_ext_and_cap_pre_1_6` (checks `OpCapability` precedes `OpExtension`, `OpKill` removed, `OpDemoteToHelperInvocation` + `OpReturn` emitted)
+- `demoted_helper_goes_on_to_the_sample` (branch to the merge block, nested `if`, and the `OpPhi` and `else` cases that keep `OpReturn`)
 - `spirv_1_6_adds_capability_without_extension`
 - `derivative_family_triggers_lowering` (covers all 14 implicit-derivative opcodes)
 - `kill_after_derivative_and_no_derivative_are_untouched`
