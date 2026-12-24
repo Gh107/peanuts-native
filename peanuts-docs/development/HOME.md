@@ -38,14 +38,14 @@ checked by reading the sources (`tests/test_home_views.py`, `test_home_filters.p
 
 ## Tabs
 
-- The states, each only when it has games: All, Building (while something builds, its count in banana), Ready, Build needed, Not Supported Yet. No
+- The states, each only when it has games: All, Building (while something builds, its count in banana), Ready, Build needed, Kit required. No
   tab row when one state has every game.
 - No other tabs: a tab is a state of the games, nothing else.
 - L and R step through the tabs, round.
 
 ## The order
 
-- Sort: Last played (the default), Name A to Z, Recently added, Play time (`LibrarySort`); Ready, Build needed and Not Supported Yet apart unless the
+- Sort: Last played (the default), Name A to Z, Recently added, Play time (`LibrarySort`); Ready, Build needed and Kit required apart unless the
   player joins them. What builds comes first in All.
 
 ## A cover
@@ -55,7 +55,7 @@ checked by reading the sources (`tests/test_home_views.py`, `test_home_filters.p
   arrow (banana while new, quiet once seen), the tool for Build needed, a folder for a file that is gone, layers for a version this app does not
   build, a stop for a build that stopped, the hammer pill with its percent while it builds, "#2" on a pale banana in the queue.
 - "New" at the top left, the mark's height, banana: seen less than 14 days ago and never started (`HomeOrder.isNew`).
-- Not Supported Yet: greyed under a NO SUPPORT tape (only peanuts under 72 dp).
+- Kit required: greyed under a KIT REQUIRED tape (only peanuts under 72 dp).
 - On a letter cover (no picture) the yellow marks get an edge in the letter's colour.
 
 ## Colour

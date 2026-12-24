@@ -352,7 +352,7 @@ def build_problem():
                'from a list.\n'
                f'**The game was built and then misbehaves** when you play? Open a game problem in [peanuts-kits]({KITS_ISSUES}) (or **Game problem** '
                'here for shared engine bugs). **The game is not listed, has no Build '
-               'button, or says Wrong version, File gone or Not Supported Yet**? Use **Setup or app problem**.\n'
+               'button, or says Wrong version, File gone or Kit required**? Use **Setup or app problem**.\n'
                f'{NO_FILES} The build log holds none of them. {LANGUAGE}\n'),
             what('What you did and what you saw.'),
             line('message', 'The message on the card', 'Word for word, as the game\'s card or the Prepare card shows it.',
@@ -423,7 +423,7 @@ def setup_problem():
                 'Keys (prod.keys)',
                 'Firmware',
                 'The game folder or the library (a game is missing, has no cover, or its base, update or DLC is the wrong one)',
-                'A cover says Wrong version, File gone or Not Supported Yet',
+                'A cover says Wrong version, File gone or Kit required',
                 'Storage (microSD, a USB drive, the build folder, file access)',
                 'Installing or picking a GPU driver',
                 'Installing or updating a companion',

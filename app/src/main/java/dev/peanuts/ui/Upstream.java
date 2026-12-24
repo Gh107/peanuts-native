@@ -78,7 +78,7 @@ final class Upstream {
         try {
             return Profile.missing(titleId, name);
         } catch (Throwable t) {
-            return hasProfile(titleId) ? null : "This app version does not include " + name + ". Install an app version that includes it.";
+            return hasProfile(titleId) ? null : "This app version does not include " + name + ". Import its .pnk kit on the game's page, or install an app version that includes it.";
         }
     }
 

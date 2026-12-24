@@ -182,7 +182,7 @@ final class HomeViews {
         return new String[] {PlayLedger.text(ms), " played", lastRun > 0 ? PlayLedger.text(lastRun) : "", lastRun > 0 ? " last time" : ""};
     }
 
-    /** The NO SUPPORT tape's letters in dp: they grow with the cover, 9 to 12; 0 under 72 dp, where the tape has only peanuts and the row says it in words */
+    /** The KIT REQUIRED tape's letters in dp: they grow with the cover, 9 to 12; 0 under 72 dp, where the tape has only peanuts and the row says it in words */
     static float tapeText(float coverDp) {
         if (coverDp < 72) return 0;
         return Math.max(9f, Math.min(12f, coverDp * 0.075f));

@@ -11,7 +11,7 @@ body:
         **Per-game kit problems and kit updates are tracked in [peanuts-kits](https://github.com/davdxpx/peanuts-kits/issues/new/choose).** Use this form here for bugs in the app's import, rewrite, shader translation, or build pipeline itself.
 
         Thanks for the report. A build is traced with its **build log**, so that field matters most. Most other fields are a pick from a list.
-        **The game was built and then misbehaves** when you play? Open a game problem in [peanuts-kits](https://github.com/davdxpx/peanuts-kits/issues/new/choose) (or **Game problem** here for shared engine bugs). **The game is not listed, has no Build button, or says Wrong version, File gone or Not Supported Yet**? Use **Setup or app problem**.
+        **The game was built and then misbehaves** when you play? Open a game problem in [peanuts-kits](https://github.com/davdxpx/peanuts-kits/issues/new/choose) (or **Game problem** here for shared engine bugs). **The game is not listed, has no Build button, or says Wrong version, File gone or Kit required**? Use **Setup or app problem**.
         Never attach game files, keys, firmware or anything extracted from a game. Logs, saves and screenshots are fine. The build log holds none of them. Write in English if you can; another language is fine too.
   - type: textarea
     id: what

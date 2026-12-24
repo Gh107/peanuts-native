@@ -43,7 +43,7 @@ public final class LibrarySortJvmTest {
         check("recently added, tie A-Z", names(sorted("added", kirby, toad, cart, bananza)), "bananza,Cart,Toad,Kirby");
         check("play time, tie A-Z, none last", names(sorted("time", kirby, cart, bananza, toad)), "Toad,bananza,Cart,Kirby");
 
-        // All: building first as given; grouped keeps Ready, Build needed, Not Supported Yet apart; otherwise one list
+        // All: building first as given; grouped keeps Ready, Build needed, Kit required apart; otherwise one list
         G building2 = new G("Zelda", 0, 0, 0), building1 = new G("Arms", 0, 0, 0);
         G buildNeeded = new G("Astro", 0, 99, 0), notSupported = new G("Alpha", 0, 98, 0);
         List<G> bl = new ArrayList<>(Arrays.asList(building2, building1));

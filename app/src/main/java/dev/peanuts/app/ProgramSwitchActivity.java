@@ -46,7 +46,7 @@ public final class ProgramSwitchActivity extends Activity {
         Game target = lost ? new Game(req.getStringExtra("title_id"), req.getStringExtra("name"), gameDir, req.getStringExtra("pack")) : Edition.program(this, card, to);
         if (target == null) { showError(req, card, "Cannot switch game", "Program " + to + " of " + card.name + " was not found, or it has no pack yet. Add its game files, then build it."); return; }
         String missing = Profile.missing(target.titleId, target.name);
-        if (missing != null) { showError(req, card, "Not supported yet", missing); return; }
+        if (missing != null) { showError(req, card, "Kit required", missing); return; }
         // code mods (#514): the pack Play would take; never the plain pack in silence when the build with mods is not ready
         boolean[] notBuilt = {false};
         String modPack = lost ? null : dev.peanuts.settings.ModsSection.packToPlay(this, target.titleId, target.gameDir, target.packDir, () -> notBuilt[0] = true);

@@ -1,5 +1,5 @@
 """Home's filter row shows only what has games: dev.peanuts.ui.HomeFilters (on the JVM with app/src/jvmtest's HomeFiltersJvmTest; skipped without a
-JDK) says which chips show, and Library.render and its L/R shoulder keys follow it. A chip with no games ("Build needed 0", "Not Supported Yet 0") is not
+JDK) says which chips show, and Library.render and its L/R shoulder keys follow it. A chip with no games ("Build needed 0", "Kit required 0") is not
 shown, and when one state has every game the chip row goes ("All 12" beside "Ready 12" said the same twice), while Find, Sort, View and Build all stay
 (in the header, or the dock on a phone held upright). The
 Building chip is as before, the hidden-games toggle shows while games are hidden, and a chosen filter whose last game left goes back to All."""
@@ -49,7 +49,7 @@ class Library(unittest.TestCase):
         for line in ('if (chipsOn[ALL]) chip(chipRow, "All " + all, ALL);',
                      'if (chipsOn[READY]) chip(chipRow, "Ready " + ready, READY);',
                      'if (chipsOn[BUILD]) chip(chipRow, "Build needed " + toBuild, BUILD);',
-                     'if (chipsOn[NO_PROFILE]) chip(chipRow, a.getString(R.string.not_supported_yet) + " " + noProfile, NO_PROFILE);'):
+                     'if (chipsOn[NO_PROFILE]) chip(chipRow, a.getString(R.string.kit_required) + " " + noProfile, NO_PROFILE);'):
             self.assertIn(line, r)
         self.assertIn('if (building > 0) {', r, 'the Building chip as before')
         self.assertIn('if (hidden > 0) {', r, 'the hidden games toggle as before')

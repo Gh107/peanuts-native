@@ -25,7 +25,7 @@ import dev.peanuts.app.R;
  * smaller one. The check for Ready, an arrow for an update found, the tool for Build needed, the folder for a file that is gone, the layers for a version
  * this app does not build, a square for a build that stopped, an hourglass and its place ("#2", on a pale banana) for a game that waits in the build queue. A build that runs grows
  * the mark to the left into a yellow pill (BuildPill): the heavy hammer at its left, the percent at its right, filling from the left. A game without a
- * profile gets the NO SUPPORT tape (Tape) across its greyed cover instead of a mark. The words stay where there is room (the bottom screen's card,
+ * profile gets the KIT REQUIRED tape (Tape) across its greyed cover instead of a mark. The words stay where there is room (the bottom screen's card,
  * Compact, the line under a large cover, the cover's description for TalkBack): the marks are not read out.
  */
 final class CoverMarks {
@@ -276,10 +276,10 @@ final class CoverMarks {
         }
     }
 
-    // ---- The NO SUPPORT tape ----
+    // ---- The KIT REQUIRED tape ----
 
     /**
-     * Across the cover of a game this app has no profile for: a strip of banana-yellow tape at -14 degrees with torn ends, NO SUPPORT once in its middle (so
+     * Across the cover of a game this app has no profile for: a strip of banana-yellow tape at -14 degrees with torn ends, KIT REQUIRED once in its middle (so
      * no word is ever cut), small peanuts on both sides that may run off the edge. The letters grow with the cover (HomeViews.tapeText, 9 to 12 dp); under
      * 72 dp the tape has only peanuts. Drawn in the cover's rounded corners. Drawn once a cover size into a picture that every tape of that size shows:
      * drawn anew, the band's soft shadow is blurred on the GPU and the rounded clip is a path, about 12 GPU steps a cover in every frame (Home redraws
@@ -288,7 +288,7 @@ final class CoverMarks {
     static final class Tape extends View {
         private static final android.util.LruCache<String, android.graphics.Bitmap> DRAWN = new android.util.LruCache<>(6);   // by size and colours
         private static final Paint PICTURE = new Paint(Paint.FILTER_BITMAP_FLAG);
-        private static final String WORDS = "NO SUPPORT";
+        private static final String WORDS = "KIT REQUIRED";
         private final Paint band = new Paint(Paint.ANTI_ALIAS_FLAG), letters = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Drawable peanut;
         private final Path shape = new Path(), round = new Path();
@@ -346,6 +346,7 @@ final class CoverMarks {
             if (textDp > 0) {
                 letters.setTextSize(textDp * density);
                 float tw = letters.measureText(WORDS);
+                if (tw > w * 0.94f) { letters.setTextSize(textDp * density * w * 0.94f / tw); tw = letters.measureText(WORDS); }   // a small cover or a wide font
                 Paint.FontMetrics fm = letters.getFontMetrics();
                 c.drawText(WORDS, (w - tw) / 2f, cy - (fm.ascent + fm.descent) / 2f, letters);
                 half = tw / 2f + bh * 0.45f;

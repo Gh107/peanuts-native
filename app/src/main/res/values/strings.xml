@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="not_supported_yet">Not Supported Yet</string> <!-- the shared library and Prepare label -->
+    <string name="kit_required">Kit required</string> <!-- the shared library and Prepare label -->
     <!-- Cheats (a game whose profile has cheat files: Game settings › Game options, its Cheat files sheet, and the in-game panel's General tab; Cheats.java, CheatsUi.java) -->
     <string name="cheats_title">Cheats</string>
     <string name="cheats_caution">Cheated values are stored when the game saves.</string>

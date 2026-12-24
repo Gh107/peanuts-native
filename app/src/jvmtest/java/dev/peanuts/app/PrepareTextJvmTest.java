@@ -164,7 +164,7 @@ public final class PrepareTextJvmTest {
 
         // The trigger: a job of a game this APK does not include gets one sentence and no Retry
         String missing = Profile.missing("0400A3A01EE4C000", "Pokemon Pokopia");
-        check(missing.equals("This app version does not include Pokemon Pokopia. Install an app version that includes it."), "Profile.missing: " + missing);
+        check(missing.equals("This app version does not include Pokemon Pokopia. Import its .pnk kit on the game's page, or install an app version that includes it."), "Profile.missing: " + missing);
         check(Profile.missing("0400A3A01EE4C000", null).startsWith("This app version does not include this game, 0400A3A01EE4C000."), "Profile.missing without a name: its title ID is all there is to name it");
         check(Profile.missing("040074A01BF12000", "Donkey Kong Bananza") == null, "a game the APK has");
         f = PrepareText.notIncluded(missing);

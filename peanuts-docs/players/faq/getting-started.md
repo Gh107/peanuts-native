@@ -112,7 +112,7 @@ the game's graphics are replayed on Vulkan. After that the game runs directly.
 
 It is not an emulator in the usual sense: it does not emulate the console's hardware while you play. The price is the
 build, once per game, and that each game needs its own profile in the app. A game without one reads
-**Not Supported Yet** on its cover. The games that have one are listed in the
+**Kit required** on its cover. The games that have one are listed in the
 [README](../../../README.md#supported-games).
 
 ### Which devices does it run on?

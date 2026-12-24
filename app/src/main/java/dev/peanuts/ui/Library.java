@@ -65,11 +65,11 @@ import java.util.function.Predicate;
 
 /**
  * Banana's Home is the library (SPEC.md, SPEC3.md): {@link #fill} is the one call MainActivity.refresh makes for its game box. It lays out the tabs (All,
- * Building, Ready, Build needed, Not Supported Yet: words with the accent's bar, as a game's page; a tab only for a state with games, no tabs when one
+ * Building, Ready, Build needed, Kit required: words with the accent's bar, as a game's page; a tab only for a state with games, no tabs when one
  * state has them all: HomeFilters), then the games in the view the player chose (HomeViews: Grid, Row, Compact, Carousel or Covers; the View button and
- * Settings › App › Look), ordered Building → Ready by last played → Build needed A to Z → Not Supported Yet A to Z, no sections. Find, Sort, View and Build all
+ * Settings › App › Look), ordered Building → Ready by last played → Build needed A to Z → Kit required A to Z, no sections. Find, Sort, View and Build all
  * are buttons in Home's bar at the top right with FAQ and Settings ({@link #headerTools}, HomeBar), or on a phone held upright in the dock at the bottom (HomeDock). Each cover
- * carries its state as a mark (CoverMarks: a round mark top right, the yellow pill with the hammer while it builds, the NO SUPPORT tape); the words are in
+ * carries its state as a mark (CoverMarks: a round mark top right, the yellow pill with the hammer while it builds, the KIT REQUIRED tape); the words are in
  * the bottom screen's card, in Compact, at Row's and Carousel's large cover, and in the cover's description. A tap plays a ready game (Banana's launch) or opens the game sheet; a long press (or Y) opens Banana's Manage sheet for a listed game. The Building
  * filter exists only while something runs and holds the full cards: the build card (Ondevice's shape: status, a sentence, the bar, Stop/Retry and a disabled Play)
  * and upstream's progress card (Ondevice); everywhere else the building game is a cover with a progress strip and a "Building · N %" chip that opens that filter.
@@ -182,7 +182,7 @@ public final class Library {
     private final Map<String, Cover> coverOf = new HashMap<>();   // the covers showing, by title ID
     private static final int PANE = 320;
     private List<Row> showNow = Collections.emptyList();   // the games the last render showed, in their order (the jump by letter)
-    private int[] stateCounts = new int[3];   // the last render's Ready, Build needed and Not Supported Yet counts: which chips L/R step through
+    private int[] stateCounts = new int[3];   // the last render's Ready, Build needed and Kit required counts: which chips L/R step through
     private String find = "";
     private boolean showHidden;   // the "Hidden: N missing games · Show/Hide" toggle (found in review): off by default, so a hidden card needs an explicit tap to reveal
     private final Map<String, TextView> tiles = new HashMap<>();   // the tiles of the covers showing, by title ID (icons land while they show)
@@ -1517,7 +1517,7 @@ public final class Library {
         }
         if (chipsOn[READY]) chip(chipRow, "Ready " + ready, READY);
         if (chipsOn[BUILD]) chip(chipRow, "Build needed " + toBuild, BUILD);
-        if (chipsOn[NO_PROFILE]) chip(chipRow, a.getString(R.string.not_supported_yet) + " " + noProfile, NO_PROFILE);
+        if (chipsOn[NO_PROFILE]) chip(chipRow, a.getString(R.string.kit_required) + " " + noProfile, NO_PROFILE);
         if (hidden > 0) {
             // Found in review: lets the player see and remove a confirmed-missing (or currently unreachable) game themselves, through upstream's
             // own "Game file gone → Remove" dialog, instead of this code ever deleting the record on its own
@@ -1738,7 +1738,7 @@ public final class Library {
     private View pinnedTabs(int all, int building, String builds, int ready, int toBuild, int noProfile, boolean[] chipsOn) {
         LinearLayout row = PUi.row(a);
         int[] which = {ALL, BUILDING, READY, BUILD, NO_PROFILE};
-        CharSequence[] words = {"All " + all, builds, "Ready " + ready, "Build needed " + toBuild, a.getString(R.string.not_supported_yet) + " " + noProfile};
+        CharSequence[] words = {"All " + all, builds, "Ready " + ready, "Build needed " + toBuild, a.getString(R.string.kit_required) + " " + noProfile};
         for (int i = 0; i < which.length; i++) {
             boolean shows = which[i] == BUILDING ? building > 0 : chipsOn[which[i]];
             if (!shows) continue;
@@ -2080,7 +2080,7 @@ public final class Library {
         }
         wrap.group(g);
         android.widget.Switch apart = new android.widget.Switch(a);
-        apart.setText("Keep Ready, Build needed and Not supported yet apart");
+        apart.setText("Keep Ready, Build needed and Kit required apart");
         apart.setChecked(PeanutsPrefs.librarySortGrouped(a));
         apart.setMinHeight(PUi.dp(a, 48));
         wrap.group(apart);
@@ -2336,7 +2336,7 @@ public final class Library {
 
     /**
      * One game's cover at coverDp (padDp around it: a grid cell's room for the focus ring), with its mark (marks: Compact's small one has none, its row says
-     * it), the NO SUPPORT tape on a game without a profile, the companion badge; and its tap (plays a ready game, opens Builds for a building one, its
+     * it), the KIT REQUIRED tape on a game without a profile, the companion badge; and its tap (plays a ready game, opens Builds for a building one, its
      * page otherwise) and long press (Manage when listed, the sheet when scanned)
      */
     private Cover cover(Row r, int coverDp, int padDp, boolean marks) {
@@ -2359,7 +2359,7 @@ public final class Library {
         boolean fileGone = vs == LibraryScanner.VersionState.FILE_GONE, wrongVersion = vs == LibraryScanner.VersionState.UNSUPPORTED;
         String buildWords = fileGone ? "File gone" : wrongVersion ? "Wrong version" : "Build needed";
         k.state = k.building ? (k.stopped || k.queueStopped ? "Build stopped" : k.queued ? queuedWords(k.qi) : PUi.joined("Building", k.ownBuild ? b.percent + " %" : "in progress"))
-                : st == READY ? "Ready" : st == BUILD ? buildWords : a.getString(R.string.not_supported_yet);
+                : st == READY ? "Ready" : st == BUILD ? buildWords : a.getString(R.string.kit_required);
         k.stateColor = k.building ? (k.stopped || k.queueStopped ? R.color.pn_danger : k.queued ? R.color.pn_text_2 : R.color.pn_accent)
                 : st == READY ? R.color.pn_text : st == BUILD ? (fileGone || wrongVersion ? R.color.pn_danger : R.color.pn_accent) : R.color.pn_danger;   // Ready reads by its green check
         // a newer update or new add-ons beside a built game's .nup (issue #120): the cover says so, and a tap asks before it takes them in ("Not now" asks no more for these)
@@ -2405,7 +2405,7 @@ public final class Library {
         k.tile = tile;
         if (!k.building && st == NO_PROFILE && !feedFresh) {   // greyed when no compatible kit can be installed right now
             CoverMarks.greyed(tile);
-            if (!feedNewerApp) {   // NO SUPPORT tape only when no kit exists in the feed
+            if (!feedNewerApp) {   // KIT REQUIRED tape only when no kit exists in the feed
                 cover.addView(new CoverMarks.Tape(a, PUi.dp(a, 16)), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, PUi.dp(a, coverDp)));
             }
         } else if (marks) {
@@ -3669,7 +3669,7 @@ public final class Library {
                 k.state = KitsUi.pnkImpactBadge(fe);
             } else {
                 k.kind = BottomScreen.Card.K_NO_PROFILE;
-                k.state = a.getString(R.string.not_supported_yet);
+                k.state = a.getString(R.string.kit_required);
             }
             if (r.game != null) { k.second = hold; k.secondLabel = "Game page"; }
         }

@@ -42,7 +42,7 @@ final class LibrarySort {
 
     /**
      * What All shows: the building games first, as they come, then the rest in the order. Grouped (Keep … apart, the default): Ready, then Build needed,
-     * then Not Supported Yet, each sorted; otherwise one list. Sorts ready, build and notSupported in place, as the filters show them too.
+     * then Kit required, each sorted; otherwise one list. Sorts ready, build and notSupported in place, as the filters show them too.
      */
     static <T> List<T> all(List<T> building, List<T> ready, List<T> build, List<T> notSupported, Comparator<T> order, boolean grouped) {
         ready.sort(order);

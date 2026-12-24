@@ -29,19 +29,20 @@ The scan did not find it. Check, quickest first:
 4. Is it in a folder the scan skips? It does not go into folders named `mods`, `load` or `atmosphere`, nor into a folder whose name starts with a dot. A folder with `exefs` at its top whose `exefs` lacks the game's `main`, `main.npdm` or `sdk` is taken for a mod, not for the game.
 5. Is file access allowed? See [Home shows "Allow file access"](#home-shows-allow-file-access).
 6. Are your keys added (Settings › Console › **Keys**)? Without them the app reads an NSP, XCI, NSZ or XCZ file by its name only: a file whose name has no 16-character title ID is not found, and every version reads as the base game. Add the keys, then **Rescan**.
-7. Is it listed after all, as **Not Supported Yet**? A game this app version does not include has that label and a tab of its own (below).
+7. Is it listed after all, as **Kit required**? A game this app version does not include has that label and a tab of its own (below).
 8. Is it hidden? A built game whose storage is not there is hidden, and a button beside the tabs says how many are (see [the microSD card](#games-are-gone-after-the-microsd-card-was-removed)).
 
 The game's page can say "These game files are not in your game folders, so the app cannot list them here. Add the folder they are in under Settings › Library › Folders to build the game again from this page." Add that folder, then **Rescan**.
 
-## "Not Supported Yet"
+## "Kit required"
 
-This app version has no profile for the game, so it cannot build or play it. Its page says why, most often "This app version does not include …. Install an app version that includes it." Nothing in your files changes that.
+This app version has no profile for the game, so it cannot build or play it. Its page says why, most often "This app version does not include …. Import its .pnk kit on the game's page, or install an app version that includes it." Nothing in your files changes that.
 
 1. Settings › **About** › **Games** lists every game this version includes.
 2. Look for a newer app version: Settings › App › **Check for updates** ([Updates](../faq/updates.md)).
-3. Some games come with the releases' build kits, without an app update, while build kit downloads are allowed ([Building games](../faq/building.md)). Such a game shows from the next start of the app.
-4. If no version includes the game: requests for new games are not taken as issues. The README's [Supported games](../../../README.md#supported-games) lists what the app builds.
+3. Do you have a `.pnk` build kit for the game? Tap **Import .pnk kit** on the game's page.
+4. Some games come with the releases' build kits, without an app update, while build kit downloads are allowed ([Building games](../faq/building.md)). Such a game shows from the next start of the app.
+5. If no version includes the game: requests for new games are not taken as issues. The README's [Supported games](../../../README.md#supported-games) lists what the app builds.
 
 When the page says "These game files hold only the Switch game. This app version runs …, which they do not hold.", the app runs that game's Nintendo Switch 2 Edition: dump the game again with its upgrade, then add the new game files.
 
@@ -92,4 +93,4 @@ The app found an update or DLC of the game, but not the game itself. Put the bas
 
 ## What to send
 
-A missing game, **Wrong version**, **File gone**, file access and storage go to the **Setup or app problem** form. Say what the cover and the game's page show, word for word, and paste the Readiness check's report (Settings › Help › **Readiness check** › **Copy report**). See [Troubleshooting](README.md) for the forms. A game this app version does not include is not a bug: see [Not Supported Yet](#not-supported-yet).
+A missing game, **Wrong version**, **File gone**, file access and storage go to the **Setup or app problem** form. Say what the cover and the game's page show, word for word, and paste the Readiness check's report (Settings › Help › **Readiness check** › **Copy report**). See [Troubleshooting](README.md) for the forms. A game this app version does not include is not a bug: see [Kit required](#kit-required).

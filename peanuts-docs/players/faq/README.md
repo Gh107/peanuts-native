@@ -70,7 +70,7 @@ When something goes wrong, start at [Troubleshooting](../troubleshooting/README.
 - [How do I read the version numbers?](library.md#how-do-i-read-the-version-numbers)
 - [What does "Wrong version" mean, and how do I fix it?](library.md#what-does-wrong-version-mean-and-how-do-i-fix-it)
 - [What does Build anyway do, and what can go wrong?](library.md#what-does-build-anyway-do-and-what-can-go-wrong)
-- [What does "Not Supported Yet" mean, and what can I do?](library.md#what-does-not-supported-yet-mean-and-what-can-i-do)
+- [What does "Kit required" mean, and what can I do?](library.md#what-does-kit-required-mean-and-what-can-i-do)
 - [What does "File gone" mean?](library.md#what-does-file-gone-mean)
 - [Which games are supported?](library.md#which-games-are-supported)
 - [How do I free up storage?](library.md#how-do-i-free-up-storage)

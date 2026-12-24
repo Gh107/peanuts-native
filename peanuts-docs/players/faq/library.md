@@ -153,7 +153,7 @@ under the large cover in **Row** and **Carousel**, on the card of a dual-screen 
 | A red square | **Build stopped** | The build failed or was stopped. A tap opens the Builds page, which says why and what helps. |
 | A yellow arrow | "Update 3.0.4 found", "An add-on found" | A newer update or DLC is beside a built game. See [A built game says an update was found](#a-built-game-says-an-update-was-found-what-do-i-do). |
 | A yellow arrow | "A fix is ready" | A newer build kit changes how the game is built. See [Building games](building.md). |
-| The **NO SUPPORT** tape across a grey cover | **Not Supported Yet** | This app version has no profile for the game. See [What does "Not Supported Yet" mean?](#what-does-not-supported-yet-mean-and-what-can-i-do) |
+| The **KIT REQUIRED** tape across a grey cover | **Kit required** | This app version has no profile for the game. See [What does "Kit required" mean?](#what-does-kit-required-mean-and-what-can-i-do) |
 
 Two more marks can show beside the state:
 
@@ -168,7 +168,7 @@ A long press (or Y on a controller) opens the game's page.
 
 ### How do I find and sort my games?
 
-The tabs above the covers are **All**, **Building**, **Ready**, **Build needed** and **Not Supported Yet**, each with its
+The tabs above the covers are **All**, **Building**, **Ready**, **Build needed** and **Kit required**, each with its
 count. A tab shows only for a state that has games, **Building** only while something builds, and there are no tabs at all
 when every game is in one state. **File gone** and **Wrong version** games are under **Build needed**. With a controller, L
 and R step through the tabs.
@@ -183,7 +183,7 @@ the bar each button is an icon: with a controller, the button you move to shows 
 - **View** changes how Home shows the covers: **Grid**, **Row**, **Compact**, **Carousel** or **Covers**. Hold it to choose.
 - **Build all** shows while some game needs a build: see [Building games](building.md#can-i-build-several-games-one-after-the-other).
 
-In **Sort**, **Keep Ready, Build needed and Not supported yet apart** is on by default: **All** shows the ready games first,
+In **Sort**, **Keep Ready, Build needed and Kit required apart** is on by default: **All** shows the ready games first,
 then the ones that need a build, then the unsupported ones, each in the chosen order. Off, **All** is one list. Games that
 build stay at the top either way. The app remembers your choice.
 
@@ -265,15 +265,17 @@ built this way, say so. **Build all** leaves such a game out: its page asks firs
 
 ## Games the app cannot build
 
-### What does "Not Supported Yet" mean, and what can I do?
+### What does "Kit required" mean, and what can I do?
 
 Every game needs a profile, which the app carries or its build kits bring. This app version has none for that game, so it
-cannot be built or played. Its cover is grey under the **NO SUPPORT** tape, and a tap opens its page, which says why. Most
-often that is "This app version does not include … Install an app version that includes it." When your files hold only the
-Switch game of a game this app runs as its Nintendo Switch 2 Edition, the page says so: dump the game again with its upgrade.
+cannot be built or played. Its cover is grey under the **KIT REQUIRED** tape, and a tap opens its page, which says why. Most
+often that is "This app version does not include … Import its .pnk kit on the game's page, or install an app version that
+includes it." When your files hold only the Switch game of a game this app runs as its Nintendo Switch 2 Edition, the page
+says so: dump the game again with its upgrade.
 
 - To see which games this version includes: Settings › About › **Games**. Its filters show **All**, the games new in this
   version, and those **With a dual-screen companion**.
+- Do you have a `.pnk` build kit for the game? Tap **Import .pnk kit** on the game's page.
 - Look for a newer app version: Settings › App › **Check for updates**, or the project's releases page. See
   [Updating the app](updates.md).
 - A game whose profile needs no code of its own can also come with the releases' build kits, without an app update. It shows
@@ -285,7 +287,7 @@ How the three labels differ:
 
 | Label | The problem | Can you fix it? |
 |---|---|---|
-| **Not Supported Yet** | The app has no profile for the game. | No. Only a newer app version or build kit can. |
+| **Kit required** | The app has no profile for the game. | Yes, if the game has a build kit: import its `.pnk` file on the game's page. Otherwise only a newer app version can. |
 | **Wrong version** | The app supports the game, but not the version you have. | Yes: use a supported update, or try **Build anyway**. |
 | **File gone** | The app supports the game, but a file it found is missing now. | Yes: put the file back, or pick it again. |
 

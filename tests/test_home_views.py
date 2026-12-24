@@ -1,6 +1,6 @@
 """Home's five views (dev.peanuts.ui.HomeViews; on the JVM with app/src/jvmtest's HomeViewsJvmTest, skipped without a JDK): Grid, Row, Compact,
 Carousel and Covers, the View button and Settings › App › Look › Home view, the dock on a phone held upright, the one-screen rule (Row and Carousel
-take the chosen game's facts to its cover when no bottom screen shows its card), the strip's keys and swipes, the covers' marks and the NO SUPPORT tape.
+take the chosen game's facts to its cover when no bottom screen shows its card), the strip's keys and swipes, the covers' marks and the KIT REQUIRED tape.
 The checks below read the sources: what must stay wired for the views to work."""
 import shutil
 import subprocess
@@ -151,7 +151,7 @@ class Library(unittest.TestCase):
     def test_marks(self):
         cover = method(self.src, 'private Cover cover(Row r, int coverDp, int padDp, boolean marks) {')
         self.assertIn('CoverMarks.greyed(tile);', cover)
-        self.assertIn('new CoverMarks.Tape(', cover, 'no profile: the NO SUPPORT tape')
+        self.assertIn('new CoverMarks.Tape(', cover, 'no profile: the KIT REQUIRED tape')
         mark = method(self.src, 'private View mark(Cover k, int markDp) {')
         for icon in ('"stop"', '"update"', '"check"', '"folder"', '"layers"', '"build"'):
             self.assertIn(icon, mark)
@@ -174,7 +174,7 @@ class Library(unittest.TestCase):
         self.assertIn('round(markDp, R.color.pn_primary, edge, "build", R.color.pn_on_primary)', mark, 'Build needed')
         self.assertNotIn('round(markDp, R.color.pn_primary, 0,', mark, 'no yellow mark without the edge on a letter tile')
         marks = (UI / 'CoverMarks.java').read_text(encoding='utf-8')
-        pill = marks[marks.index('static final class BuildPill'):marks.index('// ---- The NO SUPPORT tape ----')]
+        pill = marks[marks.index('static final class BuildPill'):marks.index('// ---- The KIT REQUIRED tape ----')]
         self.assertIn('BuildPill(Context c, int markDp, int percent, boolean edged) {', pill)
         self.assertIn('edge = edged ? onBanana : 0;', pill)
         draw = pill[pill.index('@Override protected void onDraw(Canvas c) {'):]

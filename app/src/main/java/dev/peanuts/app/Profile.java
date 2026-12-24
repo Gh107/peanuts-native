@@ -640,7 +640,7 @@ public final class Profile {
     static Profile first() { return all().get(0); }
 
     /**
-     * Why this APK cannot run a title, in one plain sentence (null when it has its profile). Nothing inside this app can fix it (the host has the profile compiled in),
+     * Why this APK cannot run a title, in one plain sentence (null when it has its profile). A build kit or a newer app brings one,
      * so the sentence says what to get and no button offers Prepare or Retry. name: the game's name when known (a pack's, a job's), else null. The title IDs this app
      * runs are in Settings › About
      */
@@ -671,7 +671,7 @@ public final class Profile {
 
     /** missing's sentence for a title this APK has no profile of, whatever else it has (a dump that holds the other program says only this: DumpLayout.find) */
     static String notIncluded(String titleId, String name) {
-        return NOT_INCLUDED + (name == null || name.isEmpty() || name.equals(titleId) ? "this game, " + titleId : name) + ". Install an app version that includes it.";   // build text in the player's words (0.1.8)
+        return NOT_INCLUDED + (name == null || name.isEmpty() || name.equals(titleId) ? "this game, " + titleId : name) + ". Import its .pnk kit on the game's page, or install an app version that includes it.";   // build text in the player's words (0.1.8)
     }
 
     /** A title ID without its platform byte (01 Switch, 04 Switch 2): scripts/pack_dump.py TITLE_NUMBER */

@@ -152,7 +152,7 @@ public final class GameSheet {
             dev.peanuts.build.PnkFeedClient.FeedEntry fe = KitsUi.cachedEntry(titleId);
             if (KitsUi.pnkCanDownload(fe)) return "Kit available";
             if (fe != null && !fe.compatible) return KitsUi.pnkImpactBadge(fe);
-            return a.getString(R.string.not_supported_yet);
+            return a.getString(R.string.kit_required);
         }
         Library lib = Library.now();
         if (lib != null && lib.building(titleId)) {

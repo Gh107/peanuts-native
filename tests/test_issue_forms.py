@@ -31,7 +31,7 @@ PROBLEM_FORMS = ('1_game_problem.yml', '2_build_problem.yml', '3_setup_problem.y
 APP_WORDS = ('Newest build', 'Newest game run', 'Share log', 'Share log…', 'Save to a folder', 'Readiness check', 'Copy report', 'Ready, with limits', 'Not ready', 'Back up saves',
              'GPU driver', 'Swap screens', 'RAM saver', 'Frame generation', 'Frame rate cap', 'Game owned', 'Hold 60 fps', 'Dynamic resolution',
              'FSR sharpness', 'Upscaler', 'Use fast cores', 'Console mode', 'Advanced switches', 'Tester settings', 'Rebuild', 'Build anyway',
-             'Wrong version', 'File gone', 'Not Supported Yet', 'Firmware', 'Keys', 'Restore saves', 'Import save')
+             'Wrong version', 'File gone', 'Kit required', 'Firmware', 'Keys', 'Restore saves', 'Import save')
 
 
 def element(form, id_):

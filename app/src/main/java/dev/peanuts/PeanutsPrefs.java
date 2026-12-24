@@ -331,7 +331,7 @@ public final class PeanutsPrefs {
     /** Home's Sort: "last" (default: last played, then A–Z), "az", "added" (newest game file first) or "time" (most play time first) */
     public static String librarySort(Context c) { return of(c).getString("library_sort", "last"); }
     public static void librarySort(Context c, String mode) { of(c).edit().putString("library_sort", mode).apply(); }
-    /** Home's Sort: true (default) = Ready, Build needed and Not supported yet stay apart in All, the order applies inside each; false = one list */
+    /** Home's Sort: true (default) = Ready, Build needed and Kit required stay apart in All, the order applies inside each; false = one list */
     public static boolean librarySortGrouped(Context c) { return of(c).getBoolean("library_sort_grouped", true); }
     public static void librarySortGrouped(Context c, boolean on) { of(c).edit().putBoolean("library_sort_grouped", on).apply(); }
     /** Home's view (the View button, Settings › App › Look › Home view): "grid" (default), "row", "compact", "carousel" or "covers" (dev.peanuts.ui.HomeViews) */
