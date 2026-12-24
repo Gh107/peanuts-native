@@ -271,7 +271,6 @@
     },
     "engine/host/android/pad_motion.h": 42,
     "engine/host/android/wide_shape.h": 86,
-    "engine/host/aspect_plan.h": 182,
     "engine/host/crash.c": {
       "ceiling": 339,
       "exception": "upstream/dev intake ba5eb6f58a"
@@ -288,7 +287,6 @@
     "engine/host/eos_exports.h": 700,
     "engine/host/eos_standin.h": 241,
     "engine/host/fps_pace.h": 15,
-    "engine/host/fpslocker_plan.h": 177,
     "engine/host/fpslocker_rows.h": 122,
     "engine/host/front.h": 44,
     "engine/host/game_args.h": 11,
@@ -366,7 +364,6 @@
     "engine/host/movie_vui.h": 54,
     "engine/host/nsp_toc.h": 215,
     "engine/host/nup_image.h": 389,
-    "engine/host/option_patch.h": 14,
     "engine/host/pack_modules.h": 27,
     "engine/host/pad_join.h": 106,
     "engine/host/pad_slots.h": 88,
