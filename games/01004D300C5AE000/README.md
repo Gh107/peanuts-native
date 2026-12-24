@@ -115,7 +115,7 @@ The game's speed was normal by eye at each limit.
 <!-- picture shapes -->
 ## Picture shapes (Android)
 
-Game settings › Display offers **Fill the screen** beside Fit and Stretch (the game draws for the screen's own shape, from the next start), with no code of the game's own: one `aspect_plan` row (`width_movz` at `main+0x747408`). The game builds its screen size there (`mov x8,#1920; movk x8,#1080,lsl #32`, read on the 1.1.0 pack's main), and the loader makes the width the one for the picture's shape before code is sealed: 2520 for 21:9, 1234 for 8:7 ([`aspect_plan.h`](../../engine/host/aspect_plan.h), `test_aspect_plan.py`). The site is the one the community's 21:9 patch for this build changes (Fl4sh9174, Switch-Emulator-Ultrawide-FPS-Mods: 2580 there, for 3440x1440), which says the cameras and part of the menus follow it.
+Game settings › Display offers **Fill the screen** beside Fit and Stretch (the game draws for the screen's own shape, from the next start), with no code of the game's own: one `aspect_plan` row (`width_movz` at `main+0x747408`). The game builds its screen size there (`mov x8,#1920; movk x8,#1080,lsl #32`, read on the 1.1.0 pack's main), and the loader makes the width the one for the picture's shape before code is sealed: 2520 for 21:9, 1234 for 8:7 ([`loader.c`](../../engine/host/loader.c), `test_aspect_plan.py`). The site is the one the community's 21:9 patch for this build changes (Fl4sh9174, Switch-Emulator-Ultrawide-FPS-Mods: 2580 there, for 3440x1440), which says the cameras and part of the menus follow it.
 
 The two runs below used `aspect 21:9` and `aspect 8:7` rows and the Aspect ratio list, before Fill replaced them in this profile at the owner's request.
 
