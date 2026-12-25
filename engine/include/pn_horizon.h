@@ -1936,6 +1936,67 @@ void pn_hz_motion_fill(const struct PnMotion *motion,
                        float *direction);
 
 /**
+ * The picture size a VP9 key frame declares; false, with `w` and `h` as they were, for any other packet.
+ *
+ * # Safety
+ * `packet` is readable for `n` bytes; `w` and `h` are writable.
+ */
+bool pn_hz_movie_vp9_size(const uint8_t *packet,
+                          size_t n,
+                          int32_t *w,
+                          int32_t *h);
+
+/**
+ * The picture size a VP8 key frame declares; false, with `w` and `h` as they were, for any other packet.
+ *
+ * # Safety
+ * `packet` is readable for `n` bytes; `w` and `h` are writable.
+ */
+bool pn_hz_movie_vp8_size(const uint8_t *packet,
+                          size_t n,
+                          int32_t *w,
+                          int32_t *h);
+
+/**
+ * The sequence header OBU of an AV1 temporal unit, `len` bytes from the address given back; null when it has none.
+ *
+ * # Safety
+ * `unit` is readable for `n` bytes; `len` is writable.
+ */
+const uint8_t *pn_hz_movie_av1_sequence(const uint8_t *unit,
+                                        size_t n,
+                                        size_t *len);
+
+/**
+ * The 4 bytes an av1C record has before the sequence header OBU `obu` (with its header and size), and the picture size; false,
+ * with nothing written, when the OBU cannot be read.
+ *
+ * # Safety
+ * `obu` is readable for `n` bytes; `record` is writable for 4 bytes, `w` and `h` are writable.
+ */
+bool pn_hz_movie_av1c(const uint8_t *obu,
+                      size_t n,
+                      uint8_t *record,
+                      int32_t *w,
+                      int32_t *h);
+
+/**
+ * `packet` as an Ogg page of its own at `out`, which has `room` bytes; `first`: the stream's first page. The page's length (up
+ * to 27 + 255 more than the packet's), or 0 with nothing written when it has no room or the packet is over 65,024 bytes, more
+ * than a page holds.
+ *
+ * # Safety
+ * `packet` is readable for `n` bytes; `out` is writable for `room` bytes and apart from them.
+ */
+size_t pn_hz_movie_ogg_page(uint8_t *out,
+                            size_t room,
+                            const uint8_t *packet,
+                            size_t n,
+                            uint32_t sequence,
+                            int64_t granule,
+                            bool first);
+
+/**
  * What the game finds on npad `id`.
  */
 struct PnPad pn_hz_pad_on(struct PnPads pads, uint32_t id);

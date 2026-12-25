@@ -3,6 +3,7 @@
 // The host takes over Decoder (below; VP8 / VP9 are decoded with libvpx, H.264 with VideoToolbox in hle_movie_avc.c, Vorbis audio with stb_vorbis): Engage's movies are 103 VP9 WebM files under RomFS/Data/StreamingAssets/Movie (2.7 GB, no audio track), and the game does not go on until the opening movie S01F has played.
 #include "hle.h"
 #include "../include/pn_rt_env.h"
+#include "../include/pn_horizon.h"   // pn_hz_movie_*: picture sizes and Ogg pages (crates/rt-horizon/src/movie_stream.rs)
 #include <arm_neon.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -200,31 +201,6 @@ static int md_trace_all(void) { static int on = -1; if (on < 0) on = pn_env_get(
 #define MD_TRACE(d, slot, fmt, ...) do { unsigned long n_ = ++(d)->ncall[slot]; if (md_trace_all()) LOG("[movie] [%p] [%p] " fmt, (void *)pthread_self(), (void *)(d), ##__VA_ARGS__); \
                                          else if (n_ <= 12 || !(n_ & (n_ - 1))) LOG("[movie] " fmt, ##__VA_ARGS__); } while (0)
 
-// VP9 key frame uncompressed header → width and height (VP9 spec 6.2: frame_marker, profile, show_existing_frame, frame_type, show_frame, error_resilient_mode, sync code, color config, frame_size)
-static int vp9_size(const uint8_t *p, int n, int *w, int *h) {
-    int bit = 0;
-    #define RB(k) ({ unsigned v_ = 0; for (int i_ = 0; i_ < (k); i_++, bit++) { if (bit >> 3 >= n) return 0; v_ = v_ << 1 | (p[bit >> 3] >> (7 - (bit & 7)) & 1); } v_; })
-    if (RB(2) != 2) return 0;
-    unsigned lo = RB(1), hi = RB(1), prof = hi << 1 | lo;
-    if (prof == 3) RB(1);
-    if (RB(1)) return 0;                       // show_existing_frame
-    if (RB(1) != 0) return 0;                  // not a key frame
-    RB(2);                                     // show_frame, error_resilient_mode
-    if (RB(24) != 0x498342) return 0;
-    if (prof >= 2) RB(1);
-    if (RB(3) != 7) { RB(1); if (prof == 1 || prof == 3) RB(3); }
-    else if (prof == 1 || prof == 3) RB(1);
-    *w = (int)RB(16) + 1; *h = (int)RB(16) + 1;
-    #undef RB
-    return 1;
-}
-// VP8 key frame: frame tag, sync code, then 14-bit width and height (RFC 6386 section 9.1).
-static int vp8_size(const uint8_t *p, int n, int *w, int *h) {
-    if (n < 10 || (p[0] & 1) || memcmp(p + 3, "\x9d\x01\x2a", 3)) return 0;
-    int x = (p[6] | p[7] << 8) & 0x3fff, y = (p[8] | p[9] << 8) & 0x3fff;
-    if (!x || !y) return 0;
-    *w = x; *h = y; return 1;
-}
 static void md_dims(const mdec_t *d, int *w, int *h, int *stride, int *slice) {
     *w = d->w > 0 ? d->w : 1920; *h = d->h > 0 ? d->h : 1080;
     *stride = *w; *slice = *h;
@@ -363,27 +339,17 @@ static int md_vpx(mdec_t *d, const uint8_t *p, int n, int slot) {
 // The demuxer hands over raw Vorbis packets (WebM blocks); stb_vorbis reads Ogg pages, so each packet goes in as one page of its own: the three headers first
 // (identification and setup from Configure, a comment header made up here: stb_vorbis only checks its type), then one page per audio packet. The page CRC is filled in:
 // stb_vorbis checks it while resynchronising after an error
-static uint32_t ogg_crc(const uint8_t *p, size_t n) {
-    static uint32_t t[256]; if (!t[1]) for (uint32_t i = 0; i < 256; i++) { uint32_t r = i << 24; for (int k = 0; k < 8; k++) r = r & 0x80000000u ? r << 1 ^ 0x04c11db7u : r << 1; t[i] = r; }
-    uint32_t c = 0; for (size_t i = 0; i < n; i++) c = c << 8 ^ t[(c >> 24 ^ p[i]) & 0xff]; return c;
-}
-static size_t ogg_page(mdec_t *d, uint8_t *out, const uint8_t *pkt, int n, int bos) {   // out needs n + 27 + 255 bytes; n < 65025
-    int seg = n / 255 + 1; uint8_t *h = out;
-    memcpy(h, "OggS", 4); h[4] = 0; h[5] = bos ? 2 : 0;
-    int64_t g = d->ogg_gran; memcpy(h + 6, &g, 8); uint32_t sn = 0x444d5642u; memcpy(h + 14, &sn, 4);   // granule, serial "BVMD"
-    uint32_t q = d->ogg_seq++; memcpy(h + 18, &q, 4); memset(h + 22, 0, 4); h[26] = (uint8_t)seg;
-    for (int i = 0; i < seg - 1; i++) h[27 + i] = 255;
-    h[27 + seg - 1] = (uint8_t)(n % 255);
-    memcpy(h + 27 + seg, pkt, (size_t)n);
-    size_t len = 27 + (size_t)seg + (size_t)n; uint32_t c = ogg_crc(out, len); memcpy(h + 22, &c, 4);
-    return len;
+static size_t ogg_page(mdec_t *d, uint8_t *out, size_t room, const uint8_t *pkt, int n, int bos) {   // 0 when it has no room or the packet is over 65024 bytes
+    return pn_hz_movie_ogg_page(out, room, pkt, (size_t)n, d->ogg_seq++, d->ogg_gran, bos != 0);
 }
 static int md_vorbis_open(mdec_t *d) {
     if (!d->vhdr[0] || !d->vhdr[1]) { if (!d->red_vb++) LOG("[RED] movie: the Vorbis decoder got no headers (csd-0 / csd-1), outputting silence"); return 0; }
     static const uint8_t comment[] = {3, 'v', 'o', 'r', 'b', 'i', 's', 0, 0, 0, 0, 0, 0, 0, 0, 1};
     size_t cap = (size_t)d->vhdr_n[0] + d->vhdr_n[1] + sizeof comment + 3 * (27 + 255); uint8_t *buf = malloc(cap); if (!buf) return 0;
     d->ogg_seq = 0; d->ogg_gran = 0;
-    size_t n = ogg_page(d, buf, d->vhdr[0], d->vhdr_n[0], 1); n += ogg_page(d, buf + n, comment, sizeof comment, 0); n += ogg_page(d, buf + n, d->vhdr[1], d->vhdr_n[1], 0);
+    size_t n = ogg_page(d, buf, cap, d->vhdr[0], d->vhdr_n[0], 1);
+    n += ogg_page(d, buf + n, cap - n, comment, sizeof comment, 0);
+    n += ogg_page(d, buf + n, cap - n, d->vhdr[1], d->vhdr_n[1], 0);
     int used = 0, err = 0; d->vb = stb_vorbis_open_pushdata(buf, (int)n, &used, &err, NULL); free(buf);
     if (!d->vb) { if (!d->red_vb++) LOG("[RED] movie: Vorbis headers cannot be decoded (stb_vorbis error %d), outputting silence", err); return 0; }
     stb_vorbis_info in = stb_vorbis_get_info(d->vb); d->ch = in.channels; d->rate = (int)in.sample_rate;
@@ -415,8 +381,10 @@ static int md_vorbis_blocksize(const stb_vorbis *f, const uint8_t *p, int n) {
 static int md_vorbis(mdec_t *d, const uint8_t *p, int n, int slot) {
     if (!d->vb && !md_vorbis_open(d)) return 0;
     if (n >= 65025) { if (!d->red_vb++) LOG("[RED] movie: Vorbis packet of %d bytes, larger than a page", n); return 0; }
-    uint8_t *page = malloc((size_t)n + 27 + 255); if (!page) return 0;
-    size_t len = ogg_page(d, page, p, n, 0);
+    size_t room = (size_t)n + 27 + 255;
+    uint8_t *page = malloc(room);
+    if (!page) return 0;
+    size_t len = ogg_page(d, page, room, p, n, 0);
     int cur = md_vorbis_blocksize(d->vb, p, n), prev = d->vb_prev;
     if (cur) d->vb_prev = cur;
     int ch = 0, ns = 0; float **pcm = NULL;
@@ -813,8 +781,8 @@ HLE_FORCE("_ZN5movie7Decoder24SendInputBufferForDecodeEiiilj", "movie decoder: s
     d->inown[i] = d->instale[i] = 0;
     // nxnative 637f3fa7: the duplicate and full-queue checks are made above, before any state change, and in_eos is set below, for an accepted packet only
     int fmt_now = 0;
-    if (d->type == MD_TYPE_VP9 && !d->w && size > 0 && vp9_size(d->in[i] + off, size, &d->w, &d->h)) LOG("[movie] VP9 key frame: %d×%d", d->w, d->h);
-    if (d->type == MD_TYPE_VP8 && !d->w && size > 0 && vp8_size(d->in[i] + off, size, &d->w, &d->h)) LOG("[movie] VP8 key frame: %d×%d", d->w, d->h);
+    if (d->type == MD_TYPE_VP9 && !d->w && size > 0 && pn_hz_movie_vp9_size(d->in[i] + off, (size_t)size, &d->w, &d->h)) LOG("[movie] VP9 key frame: %d×%d", d->w, d->h);
+    if (d->type == MD_TYPE_VP8 && !d->w && size > 0 && pn_hz_movie_vp8_size(d->in[i] + off, (size_t)size, &d->w, &d->h)) LOG("[movie] VP8 key frame: %d×%d", d->w, d->h);
     if (!d->fmt_sent) { d->fmt_sent = 1; fmt_now = 1; if (!d->w && !MD_AUDIO(d)) { d->w = 1920; d->h = 1080; } }   // the size is fixed from here on (slots are allocated by it)
     d->pend[d->npend].in = i; d->pend[d->npend].off = off; d->pend[d->npend].size = size; d->pend[d->npend].pts = pts; d->pend[d->npend].flags = flags; d->npend++;
     if (flags & 4) d->in_eos = 1; // nxnative 637f3fa7 (inputs kept after end of stream); commit only an accepted EOS: no more input until Flush / Stop

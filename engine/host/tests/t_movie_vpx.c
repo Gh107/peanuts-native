@@ -141,8 +141,8 @@ int main(void) {
     vorbis_window_change();
     vorbis_split();
     int w = 0, h = 0;
-    assert(!vp8_size(vp8, 9, &w, &h));
-    assert(vp8_size(vp8, sizeof vp8, &w, &h) && w == 16 && h == 16);
+    assert(!pn_hz_movie_vp8_size(vp8, 9, &w, &h));
+    assert(pn_hz_movie_vp8_size(vp8, sizeof vp8, &w, &h) && w == 16 && h == 16);
     for (int format = MD_FMT_ABGR; format <= MD_FMT_NV12; format++) {
         decode(3, format, vp9, sizeof vp9);
         decode(2, format, vp8, sizeof vp8);

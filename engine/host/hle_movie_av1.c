@@ -11,6 +11,7 @@
 // packets after its packet, so a picture carries its packet's time (mav1_picture.has_pts); the end of a stream drains them all. DM_AV1_DAV1D=1 keeps dav1d
 #include "hle.h"
 #include "../include/pn_rt_env.h"
+#include "../include/pn_horizon.h"   // pn_hz_movie_av1*: the sequence header (crates/rt-horizon/src/movie_stream.rs)
 #include <unistd.h>
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaFormat.h>
@@ -61,92 +62,13 @@ void mav1_free(mav1 *a) {
     free(a);
 }
 
-// ---- The sequence header (AV1 5.5), read as far as the colour config ----
-typedef struct { const uint8_t *p; size_t n, bit; int bad; } av1_bits;
-static uint32_t rb(av1_bits *b, unsigned n) {
-    uint32_t v = 0;
-    if (b->bit + n > b->n * 8) { b->bad = 1; return 0; }
-    while (n--) { v = v << 1 | ((b->p[b->bit / 8] >> (7 - b->bit % 8)) & 1); b->bit++; }
-    return v;
-}
-static void uvlc(av1_bits *b) { unsigned z = 0; while (!b->bad && !rb(b, 1)) if (++z >= 32) return; if (z < 32) rb(b, z); }
-static size_t leb128(const uint8_t *p, size_t n, uint64_t *v) {
-    *v = 0;
-    for (size_t i = 0; i < n && i < 8; i++) { *v |= (uint64_t)(p[i] & 0x7f) << (i * 7); if (!(p[i] & 0x80)) return i + 1; }
-    return 0;
-}
-int mav1_av1c(const uint8_t *obu, size_t n, uint8_t c[4], int *w, int *h) {
-    if (n < 2 || (obu[0] >> 3 & 15) != 1 || !(obu[0] & 2)) return 0;   // a sequence header with a size field
-    size_t at = obu[0] & 4 ? 2 : 1; uint64_t size;
-    size_t l = at < n ? leb128(obu + at, n - at, &size) : 0;
-    if (!l || size > n - at - l) return 0;
-    av1_bits b = {obu + at + l, (size_t)size, 0, 0};
-    unsigned profile = rb(&b, 3); rb(&b, 1); unsigned reduced = rb(&b, 1), level = 0, tier = 0;
-    unsigned decoder_model = 0, delay_len = 0;
-    if (reduced) level = rb(&b, 5);
-    else {
-        if (rb(&b, 1)) {   // timing_info
-            rb(&b, 32); rb(&b, 32); if (rb(&b, 1)) uvlc(&b);
-            if ((decoder_model = rb(&b, 1))) { delay_len = rb(&b, 5) + 1; rb(&b, 32); rb(&b, 5); rb(&b, 5); }
-        }
-        unsigned display_delay = rb(&b, 1), points = rb(&b, 5) + 1;
-        for (unsigned i = 0; i < points && !b.bad; i++) {
-            rb(&b, 12); unsigned lv = rb(&b, 5), t = lv > 7 ? rb(&b, 1) : 0;
-            if (!i) { level = lv; tier = t; }
-            if (decoder_model && rb(&b, 1)) { rb(&b, delay_len); rb(&b, delay_len); rb(&b, 1); }
-            if (display_delay && rb(&b, 1)) rb(&b, 4);
-        }
-    }
-    unsigned wb = rb(&b, 4) + 1, hb = rb(&b, 4) + 1;
-    *w = (int)rb(&b, wb) + 1; *h = (int)rb(&b, hb) + 1;
-    if (!reduced && rb(&b, 1)) { rb(&b, 4); rb(&b, 3); }   // frame ids
-    rb(&b, 3);   // 128x128 superblocks, filter intra, intra edge filter
-    if (!reduced) {
-        rb(&b, 4);   // inter-intra, masked compound, warped motion, dual filter
-        unsigned order_hint = rb(&b, 1);
-        if (order_hint) rb(&b, 2);   // jnt_comp, ref_frame_mvs
-        unsigned tools = rb(&b, 1) ? 2 : rb(&b, 1);
-        if (tools && !rb(&b, 1)) rb(&b, 1);   // force_integer_mv
-        if (order_hint) rb(&b, 3);
-    }
-    rb(&b, 3);   // superres, cdef, restoration
-    unsigned hbd = rb(&b, 1), twelve = profile == 2 && hbd ? rb(&b, 1) : 0, mono = profile == 1 ? 0 : rb(&b, 1), cp = 2, tc = 2, mc = 2, ssx = 1, ssy = 1, pos = 0;
-    if (rb(&b, 1)) { cp = rb(&b, 8); tc = rb(&b, 8); mc = rb(&b, 8); }
-    if (!mono) {
-        if (cp == 1 && tc == 13 && mc == 0) ssx = ssy = 0;   // sRGB
-        else {
-            rb(&b, 1);   // colour range
-            if (profile == 1) ssx = ssy = 0;
-            else if (profile == 2) { if (twelve) { ssx = rb(&b, 1); ssy = ssx ? rb(&b, 1) : 0; } else { ssx = 1; ssy = 0; } }
-            if (ssx && ssy) pos = rb(&b, 2);
-        }
-    }
-    if (b.bad) return 0;
-    c[0] = 0x81;   // marker, version 1
-    c[1] = (uint8_t)(profile << 5 | (level & 31));
-    c[2] = (uint8_t)(tier << 7 | hbd << 6 | twelve << 5 | mono << 4 | ssx << 3 | ssy << 2 | pos);
-    c[3] = 0;
-    return 1;
-}
-// The sequence header OBU of a temporal unit, or none
-static const uint8_t *find_seq(const uint8_t *p, size_t n, size_t *len) {
-    for (size_t i = 0; i < n;) {
-        if (!(p[i] & 2)) return NULL;   // no size field: not the low-overhead format
-        size_t hdr = p[i] & 4 ? 2 : 1; uint64_t size;
-        size_t l = i + hdr < n ? leb128(p + i + hdr, n - i - hdr, &size) : 0;
-        if (!l || size > n - i - hdr - l) return NULL;
-        if ((p[i] >> 3 & 15) == 1) { *len = hdr + l + (size_t)size; return p + i; }
-        i += hdr + l + (size_t)size;
-    }
-    return NULL;
-}
 // ---- MediaCodec (the phone's hardware AV1 decoder) ----
 #define MC_PENDING_MAX 8   // packets in the decoder without a picture out before a decode waits for one
 static int mc_soft_name(const char *n) { return !strncmp(n, "c2.android.", 11) || !strncmp(n, "OMX.google.", 11) || strstr(n, "dav1d") || strstr(n, "gav1") || strstr(n, ".sw."); }
 static int mc_open(mav1 *a, const uint8_t *seq, size_t n) {
     av1_close(a);
     uint8_t rec[4 + sizeof a->seq]; int w = 0, h = 0;
-    if (n > sizeof a->seq || !mav1_av1c(seq, n, rec, &w, &h)) { if (!a->red++) LOG("[RED] movie: an AV1 sequence header the host cannot read (%zu bytes)", n); return 0; }
+    if (n > sizeof a->seq || !pn_hz_movie_av1c(seq, n, rec, &w, &h)) { if (!a->red++) LOG("[RED] movie: an AV1 sequence header the host cannot read (%zu bytes)", n); return 0; }
     memcpy(rec + 4, seq, n);
     a->mc = AMediaCodec_createDecoderByType("video/av01");
     // NULL is also a decoder the phone has but could not give now (its instances taken): this stream stays on dav1d and the next one asks again. A software decoder is the
@@ -311,7 +233,9 @@ static int soft_after_fail(mav1 *a, const uint8_t *data, size_t n, mav1_picture 
 static int decode_mc(mav1 *a, const uint8_t *data, size_t n, mav1_picture *out) {
     if (data && n) {
         if (a->eos_sent) { AMediaCodec_flush(a->mc); for (int i = 0; i < a->nq; i++) free(a->q[i].nv12); a->nq = 0; a->eos_sent = a->eos_done = 0; a->pending = 0; }   // packets after an end of stream: a new stream
-        size_t sl; nx_mck_packet(&a->keep, data, n, a->next_pts, find_seq(data, n, &sl) != NULL); a->pkts++;
+        size_t sl;
+        nx_mck_packet(&a->keep, data, n, a->next_pts, pn_hz_movie_av1_sequence(data, n, &sl) != NULL);
+        a->pkts++;
         uint64_t fail_at = mc_fail_at();
         if (fail_at && a->pkts == fail_at && !a->fail) { a->fail = "DM_AV1_MC_FAIL"; a->fail_code = (long)fail_at; }
         ssize_t i = a->fail ? -1 : mc_input_slot(a);
@@ -419,7 +343,8 @@ int mav1_decode(mav1 *a, const uint8_t *data, size_t n, mav1_picture *out) {
     unlock_picture(a);
     if (a->soft && a->nq) return soft_after_fail(a, data, n, out);   // the hardware decoder failed in this stream: its pictures and the replay's first
     if (a->soft) return decode_dav1d(a, data, n, out);
-    size_t seqn = 0; const uint8_t *seq = data && n ? find_seq(data, n, &seqn) : NULL;
+    size_t seqn = 0;
+    const uint8_t *seq = data && n ? pn_hz_movie_av1_sequence(data, n, &seqn) : NULL;
     if (seq && (seqn != a->nseq || memcmp(seq, a->seq, seqn) || !a->mc) && !mc_open(a, seq, seqn)) {   // no hardware decoder, or one that does not take the stream: dav1d from this temporal unit on
         LOG("[movie] AV1: dav1d decodes the stream"); av1_close(a); a->soft = 1;
         return decode_dav1d(a, data, n, out);

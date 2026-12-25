@@ -282,6 +282,14 @@ A decoder hands out as many outputs as it has slots, and while every slot is tak
 - **Fix:** a Flush closes the Vorbis decoder, and the next packet opens it again from the headers (`md_vorbis_open`), as at the start of a stream. `t_movie_vpx` builds a small Vorbis stream, flushes twice and checks that the same samples come again.
 - **Found on:** [Super Smash Bros. Ultimate](../../games/01006A800016E000/README.md) (13.0.5, iPhone: the opening movie, after the app lost focus once. [#505](https://github.com/seedds/nxnative/issues/505) reported the same silence and was closed after a reinstall, with the app having been backgrounded once in the silent session).
 
+### Vorbis headers longer than an Ogg page
+
+- **Symptom:** none was seen in a game. A movie whose Vorbis setup header (or identification header) is about 190,000 bytes or longer wrote past the end of a heap block as its sound started: a crash or a corrupted heap.
+- **Cause:** `md_vorbis_open` puts each header on an Ogg page of its own, and a page holds at most 65,024 bytes with its 255 lacing values. The length of a header was not checked: a longer one got more lacing values than a page has, and the buffer has room for 255 a page.
+- **Fix:** a page is written only into the room it is given and never for a packet that fits none (`pn_hz_movie_ogg_page`, `crates/rt-horizon/src/movie_stream.rs`). Such a movie plays silent with the `[RED]` line for headers that cannot be decoded, as it did before with headers a little longer than a page.
+- **Check:** `tests/test_movie_streams.py` runs `md_vorbis` with AddressSanitizer on headers up to 4 MB; the C before it stops there with a heap buffer overflow.
+- **Found on:** no game; found while the code moved to Rust, 2026-12-25.
+
 ## The Switch 2's decoder API
 
 ### `nn::codec` video decoders taken over

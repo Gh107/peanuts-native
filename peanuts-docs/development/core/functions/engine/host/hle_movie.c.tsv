@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	ogg_crc			moved	crates/rt-horizon/src/movie_stream.rs::crc	crates/rt-horizon/src/movie_stream.rs::an_ogg_page_around_a_packet	
+function	vp8_size			moved	crates/rt-horizon/src/movie_stream.rs::vp8_size	crates/rt-horizon/src/movie_stream.rs::vp8_key_frames	
+function	vp9_size			moved	crates/rt-horizon/src/movie_stream.rs::vp9_size	crates/rt-horizon/src/movie_stream.rs::vp9_key_frames_of_every_profile	
