@@ -917,8 +917,9 @@ public final class Library {
             t.launch = game;
             t.packDir = e.packDir.isEmpty() ? null : new File(e.packDir);
             boolean directMissing = t.base.isDirect() && !dev.peanuts.build.NspDirect.missingFiles(game).isEmpty();
+            t.unfinished = dev.peanuts.build.NspDirect.unfinished(game);
             t.status = !Upstream.hasProfile(e.titleId) ? LibraryScanner.Status.NO_PROFILE
-                    : directMissing || dev.peanuts.build.NspDirect.unfinished(game) ? LibraryScanner.Status.BUILD : LibraryScanner.Status.READY;
+                    : directMissing || t.unfinished ? LibraryScanner.Status.BUILD : LibraryScanner.Status.READY;
             if (directMissing) t.versionState = LibraryScanner.VersionState.FILE_GONE;
             return t;
         }

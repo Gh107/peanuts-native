@@ -109,7 +109,12 @@ public final class GameSheet {
     private GameSheet(Activity a, String titleId, String name) {
         this.a = a;
         this.titleId = titleId;
-        this.title = titleOf(titleId);
+        LibraryScanner.Title t = titleOf(titleId);
+        if (t == null && Library.now() != null) {   // before the first scan ends, or a folder outside the game folders: only a stopped import needs its Build here
+            LibraryScanner.Title listed = Library.now().title(titleId);
+            if (listed != null && listed.unfinished) t = listed;
+        }
+        this.title = t;
         this.name = title != null && !title.name.isEmpty() ? title.name : name;
         this.companion = CompanionPort.forTitle(Library.catalogNow(), titleId);
         if (title != null) chosenUpdate = chosenOf(a, title);
@@ -170,7 +175,7 @@ public final class GameSheet {
 
     /** "Not built yet. Update 1.0.3 and 1 DLC found." */
     private String foundLine() {
-        if (unfinished()) return "Its last import was stopped. Build puts it right.";
+        if (unfinished() && directMissing().isEmpty()) return "Its last import was stopped. Build puts it right.";
         List<String> items = new ArrayList<>();
         if (chosenUpdate != null) items.add("update " + versionWords(chosenUpdate.version));
         int n = dlcIn();
