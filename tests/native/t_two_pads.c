@@ -67,7 +67,7 @@ static void no_handheld(void) {   // a game for No1 and No2, on a handheld
     nxhost_input_key(ONE, AKEYCODE_BUTTON_A, false);
     atomic_store(&g_style_ev[NPAD_NO1], NULL); g_mode = 1;
 }
-static float turn_of(int p) { motion_state m = {0}; return motion_live(p, &m) ? m.gyro[2] * 2 * (float)M_PI : -1; }   // rad/s, as set
+static float turn_of(int p) { PnMotion m = {0}; return motion_live(p, &m) ? m.gyro[2] * 2 * (float)M_PI : -1; }   // rad/s, as set
 static void aims(void) {   // a one-player game: the controller in use turns the view, not the one on the table
     game_for(1);
     for (int i = 0; i < 6; i++) {
