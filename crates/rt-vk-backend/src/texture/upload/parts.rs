@@ -43,6 +43,7 @@ impl Tex {
         }
         let size = pitch * (y1 - y0) as usize;
         let Some(s) = self.scratch(size, 16) else {
+            self.starved(t.serial);
             return 0;
         };
         let row = row_bytes(im, &t.d, &t.L, pitch);
@@ -81,6 +82,7 @@ impl Tex {
             let next = end.min(at + step);
             let size = pitch * (next - at) as usize;
             let Some(s) = self.scratch(size, 16) else {
+                self.starved(im.serial);
                 return false;
             };
             let start = (at - y0) as usize * pitch;
