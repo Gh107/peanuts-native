@@ -44,3 +44,5 @@ STUTTER-TEST*.md
 *.internal.md
 # scripts/testlab/device.py builds the host for a device here
 /build/testlab/
+# testlab.py corpus: replays of games, with pictures
+/corpus-out/

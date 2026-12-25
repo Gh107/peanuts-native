@@ -2,12 +2,16 @@
 
   testlab.py corpus run   --corpus corpus.tsv --variant old=<dir> --variant new=<dir> [--variant poison=<dir>,KEY=VAL...]
                           [--serial S] [--package P] [--warm 5] [--repeat 3] [--out DIR]
+  testlab.py corpus run   --corpus corpus.tsv --variant new=<dir> --save-baseline base.json     one build, its results kept
+  testlab.py corpus run   --corpus corpus.tsv --variant new=<dir> --against base.json --max-slower 5    one build against the kept results
   testlab.py corpus judge <report.json> [--baseline old] [--max-spread 3]
   testlab.py corpus job   <the run arguments> --job <script.sh>     a q.sh job script that runs `corpus run` on the device
 
 corpus.tsv (a local work folder, never a repository: captures are game data) has the columns
   id, title_id, build, scene, capture_path, frame, device_class, tags      (tags comma separated; # starts a comment)
-capture_path is the capture on the device. A variant is a folder with nxreplay and libnxhost.so built for the device (any other
+capture_path is the capture on the device (/...), or a file on this computer (a path from the corpus file's folder): that one is pushed for its turn and
+taken off again before the next, with <capture without .nvncap>.dmsh_vk.lib beside it when there is one (the shader library it was drawn with, DM_VK_SHLIB).
+A variant is a folder with nxreplay and libnxhost.so built for the device (any other
 .so there goes beside them: DM_VK_DRIVER=<driver on the device> needs libnxadreno.so of the same build, and libhook_impl.so and
 libmain_hook.so unless DM_VK_HOOKDIR names their folder), and optional KEY=VAL settings for the replay (the poison variant: the build
 with the poison switch on; give it --expect-fail).
@@ -19,7 +23,8 @@ Per frame and variant the run records nxreplay's exit (0 equal to the live frame
 pixel difference, and the median over the fresh processes of each process's median warm GPU and CPU time (its best-of line where it printed no replay line), with their spread
 ((max - min) / median). The judgement fails a variant on a frame when it exits worse than the baseline (1 differs, 2 cannot replay), draws
 another frame than the baseline (its digest differs from the baseline's single digest: the gate, old path against new path) or differs in more
-pixels, fails the run when the baseline cannot replay a frame, and flags a GPU spread above --max-spread percent. A variant run with the pass
+pixels, fails the run when the baseline cannot replay a frame, and flags a GPU spread above --max-spread percent. With --max-slower a variant's frame whose
+GPU time is more than that many percent above the baseline's fails too, and one whose time is missing or lost in the spread is not passed either (NOISY). A variant run with the pass
 planner's shadow (DM_VK_RG_SHADOW=1) reports nxreplay's last "render graph comparison" line per frame, in a table of its own (not gated).
 """
 
@@ -47,6 +52,8 @@ HOOK_LIBS = ("libhook_impl.so", "libmain_hook.so")   # vka_driver.c: a named dri
 TITLE_RE = re.compile(r"^[0-9A-Fa-f]{16}$")
 ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 PROFILE_MAGIC = b"RPNP"   # DM_PROFILE_MAGIC (engine/peanuts/profile/profile_rt.h) as stored, little endian
+BASE = "base"   # the stored baseline's variant name (--against)
+BASE_SCHEMA = "peanuts-corpus-base/1"
 REPLAY_TIMEOUT_S = 900   # one frame, all its processes, on the device
 
 
@@ -60,6 +67,7 @@ class Frame:
     frame: str
     device_class: str
     tags: list[str]
+    local: bool = False   # capture_path is a file of this computer
 
 
 @dataclass
@@ -103,7 +111,10 @@ def read_corpus(path: Path) -> list[Frame]:
         if not TITLE_RE.match(f.title_id):
             raise InputError(f"{path}:{n}: title_id {f.title_id!r} is not 16 hex digits")
         if not f.capture_path.startswith("/"):
-            raise InputError(f"{path}:{n}: capture_path must be a device path")
+            local = path.parent / f.capture_path
+            if not local.is_file():
+                raise InputError(f"{path}:{n}: capture_path {f.capture_path} is neither a device path nor a file on this computer")
+            f.capture_path, f.local = str(local.resolve()), True
         seen.add(f.id)
         frames.append(f)
     if not frames:
@@ -113,7 +124,7 @@ def read_corpus(path: Path) -> list[Frame]:
 
 def parse_variant(spec: str) -> Variant:
     name, sep, rest = spec.partition("=")
-    if not sep or not name.isidentifier():
+    if not sep or not name.isidentifier() or name in ("cap", "out"):   # those two are the run's own folders on the device
         raise InputError(f"--variant {spec!r}: expected name=<dir>[,KEY=VAL...]")
     parts = rest.split(",")
     env = {}
@@ -178,7 +189,9 @@ def parse_replay(text: str, frame: str, variant: str) -> Result:
         res.processes = len(_MEDIAN.findall(text) or _BEST.findall(text)) or (1 if m else 0)
         res.matched = res.processes if res.exit == 0 else 0
     red = [ln for ln in text.splitlines() if "[RED] nxreplay:" in ln or ln.startswith("profile:") or ln.startswith("[RED] ")]
-    if res.exit not in (0, 1):   # anything but "equal" or "differs" (2, a timeout 124, not runnable 126 / 127, a signal 128+) cannot be compared
+    if res.exit == 1 and not res.digests:   # ended before it had a picture (a library that does not load exits 1 too)
+        res.exit, res.note = 2, "exit 1 without a picture" + (": " + text.strip().splitlines()[-2][:200] if len(text.strip().splitlines()) > 1 else "")
+    elif res.exit not in (0, 1):   # anything but "equal" or "differs" (2, a timeout 124, not runnable 126 / 127, a signal 128+) cannot be compared
         res.note = f"exit {res.exit}" + (": " + red[0].split("[RED] nxreplay:", 1)[-1].strip()[:200] if red else "") if m else "no exit status in the output"
         if res.exit == 124:
             res.note = "timed out on the device"
@@ -221,8 +234,9 @@ def _remote_md5(serial: str, path: str) -> str:
 
 
 def _push_checked(serial: str, local: Path, remote: str) -> None:
-    want = hashlib.md5(local.read_bytes()).hexdigest()
-    r = _adb(serial, "push", str(local), remote)
+    with local.open("rb") as f:
+        want = hashlib.file_digest(f, "md5").hexdigest()
+    r = _adb(serial, "push", str(local), remote, timeout=1800)   # a capture is up to 2 GB
     if r.returncode or _remote_md5(serial, remote) != want:
         raise InputError(f"push of {local} did not arrive whole: {(r.stdout + r.stderr).strip()[-200:]}")
 
@@ -241,6 +255,20 @@ def _profile(serial: str, package: str, title_id: str, out: Path) -> str:
     return remote
 
 
+def _push_capture(serial: str, capture: Path) -> tuple[str, str]:
+    """A capture of this computer and its shader library ("" when it has none beside it), on the device in place of the frame before"""
+    lib = capture.with_suffix(".dmsh_vk.lib")
+    files = [capture] + ([lib] if lib.is_file() else [])
+    _adb_ok(serial, "shell", f"rm -rf {REMOTE}/cap && mkdir -p {REMOTE}/cap")
+    need = sum(f.stat().st_size for f in files) // 1024 + 512 * 1024
+    free = (_adb_ok(serial, "shell", f"df -k {REMOTE}").splitlines() or [""])[-1].split()
+    if len(free) > 3 and free[3].isdigit() and int(free[3]) < need:
+        raise EnvironmentProblem(f"{capture.name}: {int(free[3]) // 1024} MiB free on the device, {need // 1024} needed")
+    for f in files:
+        _push_checked(serial, f, f"{REMOTE}/cap/{f.name}")
+    return f"{REMOTE}/cap/{capture.name}", f"{REMOTE}/cap/{lib.name}" if len(files) > 1 else ""
+
+
 def _check_variant(v: Variant) -> None:
     """Refuses a variant that lacks its files, or, naming a driver, what loads it (else its replays would quietly time the system driver)"""
     need = ["nxreplay", "libnxhost.so"]
@@ -251,7 +279,7 @@ def _check_variant(v: Variant) -> None:
             raise InputError(f"variant {v.name}: {v.path / f} missing")
 
 
-def run(frames: list[Frame], variants: list[Variant], serial: str, package: str, warm: int, repeat: int, out: Path) -> list[Result]:
+def run(frames: list[Frame], variants: list[Variant], serial: str, package: str, warm: int, repeat: int, out: Path, pictures: bool = False) -> list[Result]:
     """Replays every frame with every variant; the device's work folder is removed afterwards (it holds profiles and builds)"""
     out.mkdir(parents=True, exist_ok=True)
     for v in variants:
@@ -276,13 +304,17 @@ def run(frames: list[Frame], variants: list[Variant], serial: str, package: str,
             own = {t: v.path / f"{t}.profile.bin" for t in titles if (v.path / f"{t}.profile.bin").is_file()}   # the variant's own profiles win
             for t, local in own.items():
                 _push_checked(serial, local, f"{rd}/{t}.profile.bin")
-            for f in frames:
+        for f in frames:   # a frame's variants one after the other: a capture of this computer is on the device once, and alone
+            capture, lib = _push_capture(serial, Path(f.capture_path)) if f.local else (f.capture_path, "")
+            for v in variants:
+                rd = f"{REMOTE}/{v.name}"
                 # DM_VK_GPU_FLOOR=100 holds the GPU clock floor so replays time alike (TESTING.md); a variant's own settings win
-                prof = f"{rd}/{f.title_id}.profile.bin" if f.title_id in own else profiles[f.title_id]
-                env = {"DM_PROFILE_PATH": prof, "DM_VK_GPU_FLOOR": "100", **v.env, "LD_LIBRARY_PATH": rd}
+                prof = f"{rd}/{f.title_id}.profile.bin" if (v.path / f"{f.title_id}.profile.bin").is_file() else profiles[f.title_id]
+                env = {"DM_PROFILE_PATH": prof, "DM_VK_GPU_FLOOR": "100", **({"DM_VK_SHLIB": lib} if lib else {}), **v.env, "LD_LIBRARY_PATH": rd}
+                png = f"--png {REMOTE}/out/frame.png" if pictures else "--no-png"
                 envs = " ".join(f"{k}={shlex.quote(val)}" for k, val in env.items())
-                cmd = (f"cd {rd} || {{ echo 'setup: no {rd}'; echo exit=125; exit 0; }}; {envs} timeout -s KILL {REPLAY_TIMEOUT_S} ./nxreplay {shlex.quote(f.capture_path)} "
-                       f"--warm {warm} --repeat {repeat} --out {REMOTE}/out --no-png; echo exit=$?")
+                cmd = (f"cd {rd} || {{ echo 'setup: no {rd}'; echo exit=125; exit 0; }}; {envs} timeout -s KILL {REPLAY_TIMEOUT_S} ./nxreplay {shlex.quote(capture)} "
+                       f"--warm {warm} --repeat {repeat} --out {REMOTE}/out {png}; echo exit=$?")
                 r = _adb(serial, "shell", cmd, timeout=REPLAY_TIMEOUT_S + 120)
                 text = r.stdout + r.stderr
                 (out / f"{f.id}.{v.name}.txt").write_text(text, encoding="utf-8")
@@ -290,6 +322,8 @@ def run(frames: list[Frame], variants: list[Variant], serial: str, package: str,
                     raise EnvironmentProblem(f"{f.id} {v.name}: adb shell ended without an exit status (rc {r.returncode}): {text.strip()[-200:]}")
                 res = parse_replay(text, f.id, v.name)
                 results.append(res)
+                if pictures and _adb(serial, "pull", f"{REMOTE}/out/frame.png", str(out / f"{f.id}.{v.name}.png")).returncode == 0:
+                    _adb(serial, "shell", f"rm -f {REMOTE}/out/frame.png")
                 print(f"{f.id} {v.name}: exit {res.exit}, GPU {res.gpu_ms} ms ({res.gpu_spread_pct} %), pixels {res.max_pixels}", flush=True)
     finally:
         if results:
@@ -302,6 +336,43 @@ def run(frames: list[Frame], variants: list[Variant], serial: str, package: str,
     return results
 
 
+def _setting(serial: str, frames: list[Frame], v: Variant, warm: int, repeat: int) -> dict:
+    """What must be the same for two runs' times and pictures to compare: the device and its system, the driver, the captures, the replays"""
+    size = {f.id: Path(f.capture_path).stat().st_size if f.local else f.capture_path for f in frames}
+    return {"device": _adb_ok(serial, "shell", "getprop ro.build.fingerprint").strip(), "driver": v.env.get("DM_VK_DRIVER", ""), "warm": warm, "repeat": repeat,
+            "captures": size}
+
+
+def load_baseline(path: Path, frames: list[Frame], now: dict, env: dict[str, str]) -> list[Result]:
+    """The stored results of --save-baseline as the variant "base"; refused when they cannot be compared with this run"""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise InputError(f"{path}: {exc}") from exc
+    if not isinstance(data, dict) or data.get("schema") != BASE_SCHEMA:
+        raise InputError(f"{path}: not a stored corpus baseline")
+    then = data.get("setting") or {}
+    for key in ("device", "driver", "warm", "repeat"):
+        if then.get(key) != now[key]:
+            raise InputError(f"{path}: {key} {then.get(key)!r}, this run {now[key]!r}: save a baseline for it")
+    if data.get("env") != env:
+        print(f"other settings than the baseline's: {data.get('env')} then, {env} now", flush=True)
+    have = {r["frame"]: r for r in data.get("results") or []}
+    gone = sorted(set(have) - {f.id for f in frames})
+    if gone:
+        print(f"in the baseline, not in this corpus: {', '.join(gone)}", flush=True)
+    missing = [f.id for f in frames if f.id not in have]
+    if missing:
+        raise InputError(f"{path}: no baseline for {', '.join(missing)}: save it again")
+    other = [f.id for f in frames if then.get("captures", {}).get(f.id) != now["captures"][f.id]]
+    if other:
+        raise InputError(f"{path}: another capture than the baseline's: {', '.join(other)}: save it again")
+    try:
+        return [Result(**{**have[f.id], "variant": BASE}) for f in frames]
+    except TypeError as exc:
+        raise InputError(f"{path}: {exc}: save it again") from exc
+
+
 def cmd_corpus(args: argparse.Namespace) -> int:
     if args.corpus_cmd == "judge":
         try:
@@ -310,21 +381,31 @@ def cmd_corpus(args: argparse.Namespace) -> int:
             raise InputError(f"{args.report}: {exc}") from exc
         if not isinstance(data, dict):
             raise InputError("expected a corpus report object")
-        for key in ("baseline", "max_spread", "expect_fail"):
-            if getattr(args, key) is not None:
+        for key in ("baseline", "max_spread", "max_slower", "expect_fail"):
+            if getattr(args, key, None) is not None:
                 data[key] = getattr(args, key)
         evaluation = evaluate(data)
         print(evaluation["markdown"], end="")
         return evaluation["exit_code"]
     if not math.isfinite(args.max_spread) or args.max_spread < 0:
         raise InputError("--max-spread must be finite and non-negative")
+    if args.max_slower is not None and not (math.isfinite(args.max_slower) and args.max_slower >= 0):
+        raise InputError("--max-slower must be finite and non-negative")
     frames = read_corpus(Path(args.corpus))
     variants = [parse_variant(s) for s in args.variant]
     if len({v.name for v in variants}) != len(variants):
         raise InputError("two variants with one name")
-    if len(variants) < 2:
+    if args.against and args.save_baseline:
+        raise InputError("--against and --save-baseline: one of them")
+    if args.save_baseline and len(variants) != 1:
+        raise InputError("--save-baseline keeps one variant's results: give one")
+    if args.against:
+        if BASE in {v.name for v in variants}:
+            raise InputError(f'"{BASE}" names the stored baseline: another name for the variant')
+        args.baseline = BASE
+    elif not args.save_baseline and len(variants) < 2:
         raise InputError("expected a baseline and at least one candidate")
-    if args.baseline not in {v.name for v in variants}:
+    elif not args.save_baseline and args.baseline not in {v.name for v in variants}:
         raise InputError(f"--baseline {args.baseline}: no such variant")
     for name in args.expect_fail:
         if name not in {v.name for v in variants} or name == args.baseline:
@@ -334,6 +415,9 @@ def cmd_corpus(args: argparse.Namespace) -> int:
     if args.corpus_cmd == "job":
         argv = [sys.executable, str(Path(__file__).resolve().parents[1] / "testlab.py"), "corpus", "run", "--corpus", str(Path(args.corpus).resolve()),
                 "--warm", str(args.warm), "--repeat", str(args.repeat), "--baseline", args.baseline, "--max-spread", str(args.max_spread), "--package", args.package]
+        argv += (["--max-slower", str(args.max_slower)] if args.max_slower is not None else []) + (["--pictures"] if args.pictures else [])
+        for flag, file in (("--against", args.against), ("--save-baseline", args.save_baseline)):
+            argv += [flag, str(Path(file).resolve())] if file else []
         for name in args.expect_fail:
             argv += ["--expect-fail", name]
         for v in variants:
@@ -348,12 +432,28 @@ def cmd_corpus(args: argparse.Namespace) -> int:
         return 0
     out = Path(args.out)
     ensure_judge_binary()
+    now = _setting(args.serial or "", frames, variants[0], args.warm, args.repeat) if args.against or args.save_baseline else {}
+    stored = load_baseline(Path(args.against), frames, now, variants[0].env) if args.against else []   # before any replay
+    if args.save_baseline and not Path(args.save_baseline).resolve().parent.is_dir():
+        raise InputError(f"--save-baseline {args.save_baseline}: no such folder")
     t0 = time.monotonic()
-    results = run(frames, variants, args.serial or "", args.package, args.warm, args.repeat, out)
+    results = run(frames, variants, args.serial or "", args.package, args.warm, args.repeat, out, args.pictures)
+    if args.save_baseline:
+        # a frame that was not replayed, not twice the same or not timed well compares with nothing
+        bad = [f"{r.frame} (exit {r.exit}, {len(r.digests)} pictures, GPU {r.gpu_ms} ms, spread {r.gpu_spread_pct} %)" for r in results
+               if r.exit == 2 or len(r.digests) != 1 or r.gpu_ms is None or (r.gpu_spread_pct or 0) > args.max_spread]
+        if bad:
+            print(f"baseline not saved, not usable: {', '.join(bad)} (see {out})")
+            return 1
+        base = {"schema": BASE_SCHEMA, "setting": now, "env": variants[0].env, "build": str(variants[0].path), "results": [asdict(r) for r in results]}
+        Path(args.save_baseline).write_text(json.dumps(base, indent=1), encoding="utf-8")
+        print(f"baseline saved: {args.save_baseline} ({len(results)} frames)")
+        return 0
+    results = [r for f in frames for r in (*(s for s in stored if s.frame == f.id), *(r for r in results if r.frame == f.id))]
     total_s = round(time.monotonic() - t0, 1)   # device time of the whole run (whether the device is what holds the gate up)
     report = {"schema": "peanuts-corpus/1", "baseline": args.baseline, "warm": args.warm, "repeat": args.repeat, "total_s": total_s,
-              "frames": [f.id for f in frames], "max_spread": args.max_spread, "expect_fail": args.expect_fail,
-              "variants": [{"name": v.name, "path": str(v.path), "env": v.env} for v in variants],
+              "frames": [f.id for f in frames], "max_spread": args.max_spread, "max_slower": args.max_slower, "expect_fail": args.expect_fail,
+              "variants": ([{"name": BASE, "path": str(args.against), "env": {}}] if args.against else []) + [{"name": v.name, "path": str(v.path), "env": v.env} for v in variants],
               "results": [asdict(r) for r in results]}
     evaluation = evaluate(report)
     report["verdicts"] = evaluation["verdicts"]
@@ -377,6 +477,10 @@ def add_parser(sub) -> None:
         p.add_argument("--warm", type=int, default=5)
         p.add_argument("--repeat", type=int, default=3)
         p.add_argument("--max-spread", type=float, default=3.0, help="GPU spread percent above which a frame is UNSTABLE")
+        p.add_argument("--max-slower", type=float, help="GPU time percent above the baseline's at which a frame fails (default: only reported)")
+        p.add_argument("--against", metavar="FILE", help="judge against the results --save-baseline kept, so one variant is enough")
+        p.add_argument("--save-baseline", metavar="FILE", help="keep the one variant's results as the baseline for --against (a local file: it names games)")
+        p.add_argument("--pictures", action="store_true", help="keep each replay's picture beside its log (game pictures: a local folder only)")
         p.add_argument("--expect-fail", action="append", default=[], metavar="NAME", help="a variant that must differ where the baseline matches (poison)")
         if name == "run":
             p.add_argument("--serial", default="")
@@ -387,6 +491,7 @@ def add_parser(sub) -> None:
     j.add_argument("report")
     j.add_argument("--baseline")
     j.add_argument("--max-spread", type=float)
+    j.add_argument("--max-slower", type=float)
     poison = j.add_mutually_exclusive_group()
     poison.add_argument("--expect-fail", action="append", metavar="NAME")
     poison.add_argument("--no-expect-fail", dest="expect_fail", action="store_const", const=[])

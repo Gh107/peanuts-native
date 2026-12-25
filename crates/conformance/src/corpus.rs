@@ -42,6 +42,7 @@ pub struct Report {
     schema: Option<String>,
     baseline: Option<String>,
     max_spread: Option<f64>,
+    max_slower: Option<f64>,
     #[serde(default)]
     expect_fail: Vec<String>,
     frames: Option<Vec<String>>,
@@ -122,9 +123,10 @@ pub fn judge(report: Report) -> Result<Value, InputError> {
         .as_deref()
         .is_some_and(|s| s != "peanuts-corpus/1")
         || limit < 0.0
+        || report.max_slower.is_some_and(|s| s < 0.0)
     {
         return Err(InputError::new(
-            "unsupported corpus schema or negative spread limit",
+            "unsupported corpus schema or negative spread or slowdown limit",
         ));
     }
     let mut frames = HashSet::new();
@@ -203,6 +205,12 @@ pub fn judge(report: Report) -> Result<Value, InputError> {
             why.push(reason);
         }
         let mut delta = None;
+        let guarded = !poison && r.variant != baseline && report.max_slower.is_some();
+        let timed = |r: &Replay| r.gpu_ms.is_some_and(|m| m > 0.0);
+        if guarded && verdict != "FAIL" && !(timed(r) && timed(b)) {
+            why.push("no GPU time to compare".into());
+            verdict = "NOISY";
+        }
         if r.variant != baseline {
             if !poison && b.digests.len() > 1 {
                 why.push(format!(
@@ -219,12 +227,28 @@ pub fn judge(report: Report) -> Result<Value, InputError> {
             if let (Some(g), Some(base)) =
                 (r.gpu_ms.filter(|m| *m > 0.0), b.gpu_ms.filter(|m| *m > 0.0))
             {
-                delta = Some(round_to(100.0 * (g - base) / base, 2));
+                let slower = round_to(100.0 * (g - base) / base, 2);
+                delta = Some(slower);
+                let noise = r
+                    .gpu_spread_pct
+                    .unwrap_or(0.0)
+                    .max(b.gpu_spread_pct.unwrap_or(0.0));
+                if let Some(max) = report.max_slower.filter(|m| !poison && slower > *m) {
+                    why.push(format!(
+                        "GPU time {slower:+.1} % over {baseline}'s, limit {max} %"
+                    ));
+                    if slower > noise {
+                        verdict = "FAIL";
+                    } else if verdict != "FAIL" {
+                        why.push(format!("the spread is {noise:.1} %: replay it again"));
+                        verdict = "NOISY";
+                    }
+                }
             }
         }
         let why = why.join("; ");
         if verdict != "baseline" {
-            failed |= matches!(verdict, "FAIL" | "BASELINE-RED");
+            failed |= matches!(verdict, "FAIL" | "BASELINE-RED" | "NOISY");
             rows.push(json!({
                 "frame": r.frame, "variant": r.variant, "verdict": verdict, "why": why,
                 "gpu_ms": r.gpu_ms, "gpu_delta_pct": delta, "cpu_ms": r.cpu_ms,

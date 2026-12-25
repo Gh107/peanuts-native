@@ -33,14 +33,15 @@ best of the warm replays: submits CPU 0.30 ms, GPU 20.20 ms, wall 32.00 ms
 3 of 3 fresh replays match the live frame
 exit=0
 """
-OUT_DIFF = """replay 1: 1223 pixels differ from the live frame (largest byte difference 255, x 1-2 y 3-4)
+OUT_DIFF = """replay 1: digest bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb != live cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+replay 1: 1223 pixels differ from the live frame (largest byte difference 255, x 1-2 y 3-4)
 replay 2: 900 pixels differ from the live frame (largest byte difference 9, x 1-2 y 3-4)
 best of the warm replays: submits CPU 0.00 ms, GPU 3.65 ms, wall 6 ms
 best of the warm replays: submits CPU 0.00 ms, GPU 3.81 ms, wall 6 ms
 0 of 2 fresh replays match the live frame
 exit=1
 """
-OUT_WARM1 = "replay 1: 12 pixels differ from the live frame (largest byte difference 3, x 1-2 y 3-4)\nreplay 1: submits CPU 0.50 ms (recording, 1 submits), GPU 7.25 ms, wall 9 ms to the last fence; 5 draws\nexit=1\n"
+OUT_WARM1 = "replay 1: digest bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb != live cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\nreplay 1: 12 pixels differ from the live frame (largest byte difference 3, x 1-2 y 3-4)\nreplay 1: submits CPU 0.50 ms (recording, 1 submits), GPU 7.25 ms, wall 9 ms to the last fence; 5 draws\nexit=1\n"
 OUT_FAIL = "[RED] nxreplay: the capture's command IR is schema 2, this build reads schema 1: capture again\nexit=2\n"
 
 
@@ -72,7 +73,7 @@ class Variants(unittest.TestCase):
     def test_variant_with_settings(self):
         v = corpus.parse_variant("poison=E:/b/new,DM_RG_POISON=1,DM_VK_X=2")
         self.assertEqual((v.name, str(v.path).replace("\\", "/"), v.env), ("poison", "E:/b/new", {"DM_RG_POISON": "1", "DM_VK_X": "2"}))
-        for bad in ["new", "1x=/a", "new=/a,lower=1", "new=/a,NOVALUE"]:
+        for bad in ["new", "cap=/a", "1x=/a", "new=/a,lower=1", "new=/a,NOVALUE"]:
             with self.assertRaises(InputError, msg=bad):
                 corpus.parse_variant(bad)
 
@@ -107,6 +108,11 @@ class Parse(unittest.TestCase):
         )
         r = corpus.parse_replay(with_med, "a", "new")
         self.assertEqual(r.gpu_ms, 20.0)
+
+
+    def test_an_exit_without_a_picture_is_no_difference(self):   # libnxhost.so that does not load: exit 1, as for a frame that differs
+        r = corpus.parse_replay("CANNOT LINK EXECUTABLE: library not found\nexit=1\n", "a", "new")
+        self.assertEqual((r.exit, "CANNOT LINK" in r.note), (2, True))
 
 
 class WarmMedian(unittest.TestCase):
@@ -250,6 +256,59 @@ class Judge(unittest.TestCase):
             self.assertEqual(corpus.cmd_corpus(args), 1)
 
 
+class Stored(unittest.TestCase):
+    """--save-baseline, --against and --max-slower"""
+    FRAME = "a\t0100000000000001\tv\ts\t/a\t1\tmali\t\n"
+
+    def cmd(self, results, *flags):
+        from testlab.cli import build_parser
+        args = build_parser().parse_args(["corpus", "run", "--corpus", str(self.d / "corpus.tsv"), "--out", str(self.d), "--variant", f"new={self.d}", *flags])
+        now = lambda serial, frames, v, warm, repeat: dict(self.now, warm=warm, repeat=repeat, captures={f.id: f.capture_path for f in frames})
+        with mock.patch.object(corpus, "run", return_value=results), mock.patch.object(corpus, "_setting", side_effect=now), \
+                mock.patch("sys.stdout", new=io.StringIO()) as out:
+            return corpus.cmd_corpus(args), out.getvalue()
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d, self.now = Path(tmp.name), {"device": "a/b/c:16", "driver": ""}
+        for name in ("nxreplay", "libnxhost.so"):
+            (self.d / name).touch()
+        (self.d / "corpus.tsv").write_text(self.FRAME, encoding="utf-8")
+        self.base = str(self.d / "base.json")
+
+    def res(self, **kw):
+        return [corpus.Result("a", "new", **{"exit": 0, "gpu_ms": 10.0, "gpu_spread_pct": 1.0, "digests": ["aa"], **kw})]
+
+    def test_one_build_against_the_stored_results(self):
+        self.assertEqual(self.cmd(self.res(), "--save-baseline", self.base)[0], 0)
+        for kw, code, says in (({}, 0, "PASS"), ({"digests": ["bb"]}, 1, "digest"), ({"exit": 2}, 1, "FAIL"), ({"gpu_ms": 10.4}, 0, "PASS"),
+                               ({"gpu_ms": 11.0}, 1, "GPU time +10.0 %"), ({"gpu_ms": 11.0, "gpu_spread_pct": 12.0}, 1, "NOISY"), ({"gpu_ms": None}, 1, "NOISY"), ({"gpu_ms": 8.0}, 0, "PASS")):
+            with self.subTest(kw):
+                rc, out = self.cmd(self.res(**kw), "--against", self.base, "--max-slower", "5")
+                self.assertEqual(rc, code, out)
+                self.assertIn(says, out)
+        self.assertEqual(self.cmd(self.res(gpu_ms=20.0), "--against", self.base)[0], 0)   # without --max-slower only reported
+
+    def test_what_cannot_be_compared_is_refused(self):
+        for kw in ({"exit": 2}, {"digests": ["aa", "bb"]}, {"digests": []}, {"gpu_ms": None}, {"gpu_spread_pct": 40.0}):
+            self.assertEqual(self.cmd(self.res(**kw), "--save-baseline", self.base)[0], 1)
+            self.assertFalse(Path(self.base).exists())
+        self.cmd(self.res(), "--save-baseline", self.base)
+        with self.assertRaises(InputError):
+            self.cmd(self.res(), "--against", self.base, "--warm", "9")
+        (self.d / "corpus.tsv").write_text(self.FRAME + self.FRAME.replace("a", "b", 1), encoding="utf-8")
+        with self.assertRaises(InputError):   # a frame the baseline has not
+            self.cmd(self.res(), "--against", self.base)
+        (self.d / "corpus.tsv").write_text(self.FRAME, encoding="utf-8")
+        for key, other in (("device", "a/b/c:17"), ("driver", "/data/turnip")):
+            with mock.patch.dict(self.now, {key: other}), self.assertRaises(InputError):
+                self.cmd(self.res(), "--against", self.base)
+        (self.d / "corpus.tsv").write_text(self.FRAME.replace("/a", "/other"), encoding="utf-8")   # another capture under the same id
+        with self.assertRaises(InputError):
+            self.cmd(self.res(), "--against", self.base)
+
+
 class Device(unittest.TestCase):
     """run() against a fake adb"""
 
@@ -273,6 +332,41 @@ class Device(unittest.TestCase):
             frame = corpus.Frame("a", "0100000000000001", "v", "s", "/sdcard/a.nvncap", "1", "m", [])
             with mock.patch.object(corpus, "_adb", side_effect=fake), self.assertRaises(EnvironmentProblem):
                 corpus.run([frame], [corpus.Variant("old", v)], "s", "p", 1, 1, Path(d) / "out")
+
+    def test_captures_of_this_computer_take_turns_on_the_device(self):
+        there, seen = {}, []
+        def fake(serial, *args, timeout=600, binary=False):
+            out, cmd = "", args[-1]
+            if args[0] == "push": there[args[2]] = hashlib.md5(Path(args[1]).read_bytes()).hexdigest()
+            elif cmd.startswith("md5sum"): out = there.get(shlex.split(cmd)[1], "") + "  x"
+            elif cmd.startswith("df"): out = f"Filesystem 1K-blocks Used Available Use%\n/dev/x 9 9 {self.free} 1% /data\n"
+            elif cmd.startswith(f"rm -rf {corpus.REMOTE}/cap"):
+                for k in [k for k in there if "/cap/" in k]: del there[k]
+            elif "./nxreplay" in cmd:
+                seen.append((cmd, sorted(k for k in there if "/cap/" in k)))
+                out = OUT_MATCH
+            return subprocess.CompletedProcess(args, 0, out, "")
+        with tempfile.TemporaryDirectory() as d:
+            v = Path(d) / "v"
+            v.mkdir()
+            for f in ("nxreplay", "libnxhost.so"):
+                (v / f).write_bytes(b"x")
+            (v / "0100000000000001.profile.bin").write_bytes(corpus.PROFILE_MAGIC)
+            for f in ("a.nvncap", "a.dmsh_vk.lib", "b.nvncap"):
+                (Path(d) / f).write_bytes(f.encode())
+            tsv = Path(d) / "corpus.tsv"
+            tsv.write_text("".join(f"{n}\t0100000000000001\tv\ts\t{n}.nvncap\t1\tm\t\n" for n in "ab"), encoding="utf-8")
+            frames, self.free = corpus.read_corpus(tsv), 9 << 20
+            go = lambda: corpus.run(frames, [corpus.Variant("x", v), corpus.Variant("y", v)], "s", "p", 1, 1, Path(d) / "out")
+            with mock.patch.object(corpus, "_adb", side_effect=fake), mock.patch("sys.stdout", new=io.StringIO()):
+                self.assertEqual([(r.frame, r.variant) for r in go()], [("a", "x"), ("a", "y"), ("b", "x"), ("b", "y")])
+                cap = f"{corpus.REMOTE}/cap/"
+                self.assertEqual([s[1] for s in seen], [[cap + "a.dmsh_vk.lib", cap + "a.nvncap"]] * 2 + [[cap + "b.nvncap"]] * 2)
+                self.assertIn(f"DM_VK_SHLIB={cap}a.dmsh_vk.lib", seen[0][0])
+                self.assertNotIn("DM_VK_SHLIB", seen[2][0])
+                self.free = 1000
+                with self.assertRaises(EnvironmentProblem):
+                    go()
 
     def test_a_variant_brings_its_own_profile(self):   # the app's profile has another layout than a newer build's: the variant's own is used, no run-as
         calls, files = [], {}

@@ -150,5 +150,9 @@ checked against the frames present in their results.
 
 `testlab.py corpus judge` uses the saved baseline, spread limit and expected
 failures. Missing settings default to `old`, 3 percent and no expected failures.
-Use `--baseline`, `--max-spread` or repeated `--expect-fail` to replace a setting.
+Use `--baseline`, `--max-spread`, `--max-slower` or repeated `--expect-fail` to
+replace a setting. `--max-slower` fails a frame whose GPU time is that many percent
+above the baseline's. Where one of the two spreads is as large as the difference, or
+a time is missing, the verdict is `NOISY`, which fails the run too: replay it again.
+Without the flag the difference is only reported.
 Use `--no-expect-fail` to clear the saved list.
