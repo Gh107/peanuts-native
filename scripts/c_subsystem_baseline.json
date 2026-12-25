@@ -130,7 +130,7 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/vk_android/vka_depthcopy_spv.h": 60,
-    "engine/gfx/vk_android/vka_dev.c": 2112,
+    "engine/gfx/vk_android/vka_dev.c": 2111,
     "engine/gfx/vk_android/vka_dlss.c": 258,
     "engine/gfx/vk_android/vka_dlss_fsr.h": 1448,
     "engine/gfx/vk_android/vka_draw.c": {
