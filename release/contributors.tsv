@@ -211,6 +211,7 @@ delusional-png	Mods		Mods of a game added with the file picker reach the game, a
 delusional-png	Builds		Shaders found in Crystal Dynamics' .tiger sets and in older Unreal Engine paks.	#1438, #1852
 delusional-png	Host		Friend lists for games that ask without a user, and an option that frees placed memory only after the GPU is done with it.	#1431, #1851
 delusional-png	Graphics		A game option that turns feedback loops off (Tomb Raider: Definitive Edition).	#1974
+delusional-png	Builds		A build that looks up a shared library no longer stops with a file not found error, and a game started from a frontend goes back to it with older shaders too.	#3547, #3662
 joonhyuk	Games			
 zeedif	Host		Play statistics without a user, so PICROSS S4 to S9 start.	#1064
 zeedif	App		PanVK faux123 on the Immortalis-G925 in the GPU driver page.	#2449
@@ -284,6 +285,7 @@ SeverusQT	Builds		A Frostbite game whose tables do not fit its files ends as a d
 mooneyes299	App		Kingdom Hearts HD 1.5+2.5 ReMIX on the phone: a card for each game of a .nup of several games, and the phone builds a collection's games from a .nup or from its NSP.	#2626, #2683
 JohnnyM93	Speed		A refresh rate the game's frame rate divides evenly, whole frame steps that keep the game clock at real time, sound that follows the frame step (Super Mario Bros. Wonder), and less replay work: the completion thread, the upload query, the mesh look-ahead and shader-code pool lookups only when they are needed.	#1553, #2741, #3223, #1600, #1616, #1617
 JohnnyM93	Saves		A storage read error no longer drops good save files.	#3410
+JohnnyM93	Speed		NieR:Automata and other games that got slow with 0.2.2 run as fast as before: a check that ran once a draw now reads a count instead of walking a list.	#3470
 CerberusRev	Graphics		Linear NVN texture rows written on Android (Tsukihime's black movies).	#1433
 blocker-3	Sound		Opus voices and music no longer quiet and muffled (Minecraft Dungeons).	#2144
 blocker-3	Graphics		A block-compressed texture read back decoded (FINAL FANTASY VI's world map on the second screen).	#1641
@@ -303,3 +305,6 @@ aidencantcode	Speed		Long sessions keep their speed in Tears of the Kingdom: a f
 mintysheep	Host		Disgaea 4 Complete+ no longer closes at its first sound.	#3808
 mushishixian	Host		Atelier Ayesha DX starts: the played samples of an audio output, and a program's arguments.	#2843, #2845
 gabrie	App		Companions fill the whole second display.	#3038
+zerosparrows	Speed		Games that got slow with 0.2.2, such as NieR:Automata, Persona 5 Royal and MARVEL ULTIMATE ALLIANCE 3, run as fast as before: a check that ran for every draw now reads a count instead of walking a list.	#3578
+siramok	App		A full storage is called a full storage, not a problem in the app.	#3785
+ZahakJ	Graphics		GPU time counts for the frame a game submitted it in, so the clock and the stats follow the game more closely.	#3016

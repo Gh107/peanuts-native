@@ -335,6 +335,7 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Builds:** Shaders found in Crystal Dynamics' .tiger sets and in older Unreal Engine paks. (#1438, #1852)
 - **Host:** Friend lists for games that ask without a user, and an option that frees placed memory only after the GPU is done with it. (#1431, #1851)
 - **Graphics:** A game option that turns feedback loops off (Tomb Raider: Definitive Edition). (#1974)
+- **Builds:** A build that looks up a shared library no longer stops with a file not found error, and a game started from a frontend goes back to it with older shaders too. (#3547, #3662)
 
 ### [joonhyuk](https://github.com/joonhyuk)
 
@@ -527,6 +528,7 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 
 - **Speed:** A refresh rate the game's frame rate divides evenly, whole frame steps that keep the game clock at real time, sound that follows the frame step (Super Mario Bros. Wonder), and less replay work: the completion thread, the upload query, the mesh look-ahead and shader-code pool lookups only when they are needed. (#1553, #2741, #3223, #1600, #1616, #1617)
 - **Saves:** A storage read error no longer drops good save files. (#3410)
+- **Speed:** NieR:Automata and other games that got slow with 0.2.2 run as fast as before: a check that ran once a draw now reads a count instead of walking a list. (#3470)
 
 ### [CerberusRev](https://github.com/CerberusRev)
 
@@ -594,6 +596,18 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 ### [gabrie](https://github.com/gabrie)
 
 - **App:** Companions fill the whole second display. (#3038)
+
+### [zerosparrows](https://github.com/zerosparrows)
+
+- **Speed:** Games that got slow with 0.2.2, such as NieR:Automata, Persona 5 Royal and MARVEL ULTIMATE ALLIANCE 3, run as fast as before: a check that ran for every draw now reads a count instead of walking a list. (#3578)
+
+### [siramok](https://github.com/siramok)
+
+- **App:** A full storage is called a full storage, not a problem in the app. (#3785)
+
+### [ZahakJ](https://github.com/ZahakJ)
+
+- **Graphics:** GPU time counts for the frame a game submitted it in, so the clock and the stats follow the game more closely. (#3016)
 
 ## Features
 
