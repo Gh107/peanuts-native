@@ -356,6 +356,13 @@ Games read this count as a position in their own command memory and size their h
 - **Fix:** a handle that is in the zero page, not 8-byte aligned, or in memory the guest has not mapped (`dm_guest_unmapped`) is left out of the submission with `[RED] … submit: command handle <i> of <n> is <value>, which names no record: left out` (`vka_cmdhandle.h`, `gpb_sub_commit`); the inline replay (`vka_rp_exec`) leaves it out too. A JUMP or CALL target of that kind is not followed (`fence_syncs`, `exec` and its look-aheads `mdx_scan`, `memu_walk`): the list ends at such a JUMP, as the copy of a list already does (`cmd_copy_list`). Every game: no handle the host makes is left out. This keeps the process alive; it is not the cause's fix. The list left out also leaves out its fences and signals, so a wait on them may time out, and an aligned bad pointer outside the guest's alias region and heap still passes the check. Test: `engine/host/tests/t_android_cmdhandle.c`.
 - **Found on:** Assassin's Creed: The Ezio Collection's Revelations (`0100670014482002`, no profile on `dev` yet), once, after 307 s on Qualcomm's driver 676.53; not seen in 603 s on Turnip. With this check, a later Revelations run on the same driver logged `submit: command handle 42 of 92 is 0x102, which names no record: left out (5 of this submission)` at 244 s and played on with no crash until it was stopped at 275 s: the bad values differ from run to run.
 
+### Textures of a copied command list named the source list
+
+- **Symptom:** a list the game copied with `nvnCommandBufferCopyCommands` draws into, copies or clears a texture that is none, or another one than the game recorded, once the game records over the source list.
+- **Cause:** the records of SetRenderTargets, the texture copies, texture clears and DLSS carry copies of their textures and name them by address. CopyCommands copied the records byte for byte, so the copy went on naming the textures inside the source. The replay comes up to a frame later, and NVN lets the game reuse the source as soon as the copy is made.
+- **Fix:** a copied record names the textures it carries itself (`crates/rt-nvn/src/record/lists.rs` `carry`). A buffer's address and a texture that was invalid while recording stay as they are. A test holds the fields to the ones the frame capture knows.
+- **Found on:** source comparison with igawa6/peanuts-native PRs 3326 and 3803; no game run yet.
+
 ## Queues and syncs
 
 ### Bindings belong to each queue

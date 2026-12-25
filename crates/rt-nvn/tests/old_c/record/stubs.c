@@ -19,6 +19,16 @@
 #include "old_nvn_cmdarena.h"
 #include "nvn_progsnap.h"
 typedef nvn_cmdarena PnCmdRooms;
+// a copied record's pointers into the source's payload, moved to its own; the old C left them (generate.py record)
+static void carried(uint32_t op, uint8_t *to, const uint8_t *from, size_t size) {
+    size_t at[9] = {0}; int n = 0;
+    if (op == OP_SET_RT) { for (; n < 8; n++) at[n] = offsetof(p_set_rt, color) + 8 * (size_t)n; at[n++] = offsetof(p_set_rt, depth); }
+    else if (op == OP_COPY_B2T || op == OP_COPY_T2B) at[n++] = offsetof(p_copy_b2t, tex);
+    else if (op == OP_COPY_T2T) { at[n++] = offsetof(p_copy_t2t, src); at[n++] = offsetof(p_copy_t2t, dst); }
+    else if (op == OP_CLEAR_TEX) at[n++] = offsetof(p_clear_tex, tex);
+    else if (op == OP_DLSS) for (; n < DLSS_TEXTURES; n++) at[n] = offsetof(p_dlss, tex) + 8 * (size_t)n;
+    for (int i = 0; i < n; i++) { uint64_t *name = (uint64_t *)(to + at[i]), in = *name - (uint64_t)(uintptr_t)from; if (in < size) *name = (uint64_t)(uintptr_t)to + in; }
+}
 static uint8_t *pn_mem_cmd_room(PnCmdRooms *r, size_t size) { return nvn_cmdarena_take(r, nvn_cmdarena_lane_pick(r), size); }
 static uint8_t *pn_mem_cmd_room_in(PnCmdRooms *r, uint8_t *chunk, size_t len, size_t size) { int lane = nvn_cmdarena_lane_pick(r); nvn_cmdarena_add(r, lane, chunk, len); return nvn_cmdarena_take(r, lane, size); }
 #define pn_mem_cmd_room_end nvn_cmdarena_end

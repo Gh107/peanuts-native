@@ -66,7 +66,12 @@ def record(read, new: bool) -> str:
     shared = between(internal, '#define NVN(name, ret, ...)', '#define OLOG') + between(internal, 'int cs_on(void);' if new else '#define OP_RESERVE', '#endif')
     if not new:
         shared = re.sub(r'(?m)^extern _Atomic int g_shp_n;\n', '', shared) + tex_layout(read, new) + '#include "nvn_vprange.h"\n'
-    return ''.join([shared, *(re.sub(plain, '', read(f'{NVN}/{file}')) for file in ('nvn_cmdmem.c', 'nvn_record.c')),
+    text = [re.sub(plain, '', read(f'{NVN}/{file}')) for file in ('nvn_cmdmem.c', 'nvn_record.c')]
+    if not new:   # changed since: a copied record names the textures it carries where they are now (record/stubs.c)
+        copy = 'memcpy(cmd_alloc(o, h.size), s, h.size);'
+        assert text[0].count(copy) == 1
+        text[0] = text[0].replace(copy, 'uint8_t *d = cmd_alloc(o, h.size); memcpy(d, s, h.size); carried(h.op, d + 8, s + 8, h.size - 8);')
+    return ''.join([shared, *text,
                     '#define MESHES pn_nvn_rec_meshes\n#define WAITS pn_nvn_rec_waits\n' if new else '#define MESHES nvn_mesh_recorded\n#define WAITS nvn_recorded_cmd_sync\n'])
 
 
