@@ -98,7 +98,9 @@ public final class Folders {
     static void savesFolderDialog(MainActivity a, Game g, String why) {
         String root = dev.peanuts.PeanutsPrefs.saveDir(a);
         if (DefaultSaves.unreachable(a, root) != null) {
-            Ui.explain(a, "Saves folder out of reach", why, root).setPositiveButton("Try again", (x, w) -> a.refresh()).setNegativeButton("Cancel", null).show();
+            android.app.AlertDialog.Builder b = Ui.explain(a, "Saves folder out of reach", why, root).setPositiveButton("Try again", (x, w) -> a.refresh()).setNegativeButton("Cancel", null);
+            if (!android.os.Environment.isExternalStorageManager()) b.setNeutralButton("Open settings", (x, w) -> a.openAccessSettings());
+            b.show();
             return;
         }
         File app = AppStorage.appSave(a, g.titleId);

@@ -127,6 +127,7 @@ final class BuildSteps {
             case BuildListener.WRONG_VERSION: return "Stopped: untested game version";
             case BuildListener.INVALID_DUMP: return "Stopped: the game files cannot be used";
             case BuildListener.VERSION_UNPLAYABLE: return "Stopped: it needs another game version";   // a guest Vulkan game's other version (#2184)
+            case BuildListener.APP_UPDATE: return "Stopped: this app version cannot finish it";
             case BuildListener.STALLED: return "Stopped: it made no progress";
             default: return "Stopped";
         }

@@ -38,6 +38,8 @@ public interface BuildListener {
     /** the game plays only from another version than the one built (a guest Vulkan game: PrepareText.CAUSE_GUEST_VULKAN, #2184), so a Retry stops the
      *  same way: the card opens the game page, where that update is added, and its message says which version */
     String VERSION_UNPLAYABLE = "version_unplayable";
+    /** Only another version of the app can finish this build (PrepareText.fixIsUpdate): a Retry stops the same way, so the card offers "Check for updates" */
+    String APP_UPDATE = "app_update";
     /** The game's build kit (Kits) is not on the phone and could not be downloaded (no internet, GitHub busy, a checksum that does not match): nothing was
      *  started; the card offers "Try again" and "Use a kit file…" */
     String NO_KIT = "no_kit";

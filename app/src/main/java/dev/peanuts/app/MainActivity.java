@@ -1061,7 +1061,7 @@ public final class MainActivity extends Activity {
         Ui.add(content, Ui.button(this, "Remove from list", Ui.Kind.DANGER, v -> { page(false); confirmRemove(g); }), 12, Ui.wrap());
     }
 
-    private void openAccessSettings() {
+    void openAccessSettings() {
         try {
             startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())));
         } catch (Exception e) {
@@ -1269,7 +1269,11 @@ public final class MainActivity extends Activity {
     /** A single .nup (NUP.md): its name and access checked here, the rest as every game (addAll) */
     private void nupPicked(File nup) {
         if (Nup.wrongCase(nup)) { error(nup.getName() + ": rename it so that its name ends in \".nup\" or \".nsp\" (lower case); the game and the tools read only that name."); return; }
-        if (!Nup.picked(nup) && !nup.canRead()) { error(nup + " cannot be read. Check that All files access is on."); return; }
+        if (!Nup.picked(nup) && !nup.canRead()) {
+            if (Environment.isExternalStorageManager()) error(nup.getName() + " cannot be read. Check that the storage it is on is still there, then pick it again.");
+            else needAccess(nup);
+            return;
+        }
         addAll(List.of(nup), true);
     }
 
@@ -1570,19 +1574,30 @@ public final class MainActivity extends Activity {
             return;
         }
         String why = Profile.missing(g.titleId, g.name);
-        if (why != null) { error(why); return; }
+        if (why != null) {
+            AlertDialog.Builder b = new dev.peanuts.ui.Sheet(this).setMessage(why);
+            if (why.startsWith(Profile.NOT_INCLUDED) && Updater.available(this)) b.setPositiveButton("Check for updates", (d, w) -> Updater.checkNow(this)).setNegativeButton("Cancel", null);
+            else b.setPositiveButton("OK", null);
+            b.show();
+            return;
+        }
         if (SaveUi.busy(g.titleId)) { error("A save backup or restore of " + g.name + " is still working: Play waits for it."); return; }
         if (PackUi.busy(g.titleId)) { error("An export or import of " + g.name + "'s pack is still working: Play waits for it."); return; }
         File gd = new File(g.gameDir);
         boolean dump = Ondevice.isDump(gd);
+        if (dev.peanuts.build.NspDirect.isDirect(gd) && !dev.peanuts.PeanutsPrefs.hasKeys(this)) {   // the start would stop with this in the game's own screen, where nothing can be picked
+            new dev.peanuts.ui.Sheet(this).setTitle("prod.keys needed").setMessage("This game plays from your NSP or XCI file, which the app can only read with your prod.keys.")
+                    .setPositiveButton("Choose keys", (d, w) -> dev.peanuts.ui.LibrarySettings.pickKeys(this)).setNegativeButton("Cancel", null).show();
+            return;
+        }
         Runnable pickPack = () -> { pendingGame = gd; pendingId = g.titleId; pickFolder(PICK_PACK, "Pick the pack folder (the one with pack.tsv and shaders/)"); };
         Pack p;
         try {
             p = Pack.read(new File(g.packDir));
         } catch (IOException e) {
             if (dump) packProblem(g, "This game has no pack that can be used yet.", e.getMessage(), pickPack);
-            else Ui.explain(this, "No pack for this game", "This game has no pack that can be used. the game page › Folders picks one.", e.getMessage() + "\nPack: " + g.packDir)
-                    .setPositiveButton("OK", null).show();
+            else Ui.explain(this, "Not built yet", "This game has no build, and these game files cannot be built here. Pick the folder of a build made elsewhere.", e.getMessage() + "\nPack: " + g.packDir)
+                    .setPositiveButton("Pick pack folder", (d, w) -> pickPack.run()).setNegativeButton("Cancel", null).show();
             return;
         }
         // The pack's code must be of the game build in the folder (else the game crashes at once): a plain message, and Prepare again from the dump, instead of a
@@ -1664,9 +1679,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (lp != null) {
-            AlertDialog.Builder b = new dev.peanuts.ui.Sheet(this).setTitle("Shaders missing")
-                    .setMessage((dump ? Ondevice.shadersText(new File(g.packDir), g.titleId) : "Without them the game draws nothing.")
-                            + "\n\n" + lp)
+            AlertDialog.Builder b = Ui.explain(this, "Shaders missing", dump ? Ondevice.shadersText(new File(g.packDir), g.titleId) : "Without them the game draws nothing.", lp)
                     .setNeutralButton("Pick pack folder", (d, w) -> pickPack.run()).setNegativeButton("Cancel", null);
             if (dump) b.setPositiveButton("Prepare", (d, w) -> Ondevice.prepare(this, gd, g.titleId, false));
             else b.setPositiveButton("Start anyway", (d, w) -> start(g));
