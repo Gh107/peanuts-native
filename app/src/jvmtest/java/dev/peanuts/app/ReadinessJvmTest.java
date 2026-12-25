@@ -82,6 +82,14 @@ public final class ReadinessJvmTest {
         check(Readiness.of(ahbOff, Readiness.Status.WARNING).stream().filter(c -> c.message.contains("memory.shadowPool=1")).count() == 1
                 && ahbOff.stream().noneMatch(c -> c.message.contains("memory.ahbAlias=1")), "not the default: the shadow pool's warning, as before: " + ahbOff);
         // Below Vulkan 1.2 (Infinix X6833B: 1.1.177) a game cannot start: the notice says why and offers no Try anyway (GameActivity.readinessDecide)
+        // what Automatic did, from the host's lines (crates/rt-scheduler rate_auto.rs status); no reason is made up
+        String both = "fps=30 heat\nres=0.75 gpu";
+        check("Now 30 fps, because the phone is hot.".equals(GameLaunchPolicy.autoText(both, "fps"))
+                && "Drawn at 0.75x, because the graphics chip was too slow at full size.".equals(GameLaunchPolicy.autoText(both, "res"))
+                && "Now 40 fps, because the graphics chip cannot keep more.".equals(GameLaunchPolicy.autoText("fps=40 gpu", "fps"))
+                && "Now 45 fps.".equals(GameLaunchPolicy.autoText("fps=45", "fps")) && "Now 45 fps.".equals(GameLaunchPolicy.autoText("fps=45 other", "fps"))
+                && GameLaunchPolicy.autoText("res=1", "res") == null && GameLaunchPolicy.autoText("res=1", "fps") == null
+                && GameLaunchPolicy.autoText("", "fps") == null && GameLaunchPolicy.autoText(null, "res") == null, "Automatic in words");
         check("1.1.177".equals(GameLaunchPolicy.vulkanTooOld("1.1.177")) && GameLaunchPolicy.vulkanTooOld("1.2.0") == null && GameLaunchPolicy.vulkanTooOld("1.3.250") == null
                 && GameLaunchPolicy.vulkanTooOld(null) == null && GameLaunchPolicy.vulkanTooOld("") == null && GameLaunchPolicy.vulkanTooOld("abc") == null
                 && "1.0".equals(GameLaunchPolicy.vulkanTooOld("1.0")), "Vulkan below 1.2 only");

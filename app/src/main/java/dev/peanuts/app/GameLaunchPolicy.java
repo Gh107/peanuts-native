@@ -333,6 +333,22 @@ final class GameLaunchPolicy {
         }
     }
 
+    /**
+     * What Automatic does now, for the player, from its line of {@code Native.autoStatus()}: key "fps" the frame rate, "res" the picture's size. The reason is told only
+     * where the host knows it. null: no such line, or the picture at its full size
+     */
+    static String autoText(String status, String key) {
+        if (status == null) return null;
+        for (String line : status.split("\n")) {
+            if (!line.startsWith(key + "=")) continue;
+            String[] f = line.substring(key.length() + 1).trim().split(" ");
+            String why = f.length > 1 ? f[1] : "";
+            if (key.equals("res")) return f[0].equals("1") ? null : "Drawn at " + f[0] + "x" + (why.equals("gpu") ? ", because the graphics chip was too slow at full size." : ".");
+            return "Now " + f[0] + " fps" + (why.equals("heat") ? ", because the phone is hot." : why.equals("gpu") ? ", because the graphics chip cannot keep more." : ".");
+        }
+        return null;
+    }
+
     /** Formats the explanatory note for the FPS cap row in the stats/controls panel. */
     static String formatCapNote(
             boolean heldForHeat,

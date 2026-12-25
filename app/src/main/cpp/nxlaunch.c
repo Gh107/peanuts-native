@@ -81,6 +81,8 @@ void peanuts_ovl_block(int slot, void *px, int w, int h, int stride);   // its p
 #pragma weak nxhost_picture_place
 #pragma weak nxhost_fps_cap_set
 #pragma weak nxhost_fps_cap_status
+#pragma weak nxhost_auto_status
+int32_t nxhost_auto_status(char *out, int32_t n);   // crates/rt-scheduler rate_auto.rs: what the automatic settings do now
 #pragma weak nxhost_input_device_player
 #pragma weak nxhost_input_device_first
 #pragma weak nxhost_input_device_setup
@@ -669,6 +671,12 @@ JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_fpsCapSet(JNIEnv *env, jclass
 JNIEXPORT jstring JNICALL Java_dev_peanuts_app_Native_fpsCapStatus(JNIEnv *env, jclass cls) {
     (void)cls; char buf[64] = "-1 0 0";
     if (nxhost_fps_cap_status) nxhost_fps_cap_status(buf, sizeof buf);
+    return (*env)->NewStringUTF(env, buf);
+}
+
+JNIEXPORT jstring JNICALL Java_dev_peanuts_app_Native_autoStatus(JNIEnv *env, jclass cls) {
+    (void)cls; char buf[64] = "";
+    if (nxhost_auto_status) nxhost_auto_status(buf, sizeof buf);
     return (*env)->NewStringUTF(env, buf);
 }
 

@@ -517,6 +517,7 @@ final class SidePanel extends FrameLayout {
         ownRow.setEnabled(!fixed && !Prefs.needsClock(act, g));
         if (autoRow != null) {
             if (auto != autoWas) autoRow.at(auto ? 1 : 0);
+            autoRow.sub(auto ? GameLaunchPolicy.autoText(Native.autoStatus(), "fps") : null);
             autoRow.setEnabled(FrameRateCaps.contains(offered, FrameRateCaps.AUTO));
         }
 
@@ -547,8 +548,10 @@ final class SidePanel extends FrameLayout {
         boolean console = ScreenMode.fixed(g) == null, res = p != null && p.hasResolution();
         boolean simple = Prefs.simpleRes(act, g);   // a game with Resolution presets, tester rows off: no Upscaler or Dynamic resolution here (Settings › Help › Tester settings)
         boolean up = !simple && (Prefs.dlssGame(g) || GameUpscaler.shown(act, g)), drs = Prefs.drsGame(g) && !simple;
-        if (!console && !res && !up && !drs) return;
+        String scale = GameLaunchPolicy.autoText(Native.autoStatus(), "res");   // Resolution scale on Automatic: decided at the start, for the whole run
+        if (!console && !res && !up && !drs && scale == null) return;
         k.section("Picture quality");
+        if (scale != null) k.note("Resolution scale, Automatic: " + scale);
         // Console mode (Docked / Handheld) while the game runs, for a game whose Resolution does not set the mode (ScreenMode): the host changes the
         // operation mode and posts the console's change notifications, as when a Switch is taken out of its dock (Native.graphicsModeSet with the scale following the
         // mode, hle_oe.c nxhost_graphics_mode_set); the choice is kept for the game
